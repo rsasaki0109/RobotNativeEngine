@@ -2,6 +2,7 @@
 
 use crate::frontier::{extract_frontiers, FrontierConfig};
 use crate::gain::{information_gain, SensorModel};
+use crate::localizability::{blind_length_m, Localizability, LocalizabilityConfig};
 use crate::reach::ReachMap;
 use crate::resistance::effective_resistance_to_end;
 use rne_math::Vec3;
@@ -352,6 +353,15 @@ impl Explorer {
         grid: &OccupancyGrid,
         robot: Pose2d,
     ) -> Result<(Vec<Candidate>, Option<ReachMap>), GridError> {
+        self.score_with(grid, robot, None)
+    }
+
+    fn score_with(
+        &self,
+        grid: &OccupancyGrid,
+        robot: Pose2d,
+        camera: Option<(&dyn Localizability, &LocalizabilityConfig)>,
+    ) -> Result<(Vec<Candidate>, Option<ReachMap>), GridError> {
         let costmap = Costmap::from_occupancy(grid, &self.config.costmap)?;
         let robot_m = Vec3::new(robot.x_m, robot.y_m, 0.0);
         let Some(reach) = ReachMap::compute(&costmap, robot_m, self.config.escape_radius_m) else {
@@ -388,12 +398,26 @@ impl Explorer {
             if gain_m2 < self.config.min_gain_m2 {
                 continue;
             }
-            let utility = match self.config.policy {
+            let mut utility = match self.config.policy {
                 ScorePolicy::NearestFrontier => -path_m,
                 ScorePolicy::InformationGain { distance_weight } => {
                     gain_m2 - distance_weight * path_m
                 }
             };
+            if let Some((model, camera)) = camera {
+                let route: Vec<Vec3> = reach
+                    .path_to(cell)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|c| grid.grid_to_world(c))
+                    .collect();
+                let blind_m = blind_length_m(&route, pose, model, camera);
+                let metre = match self.config.policy {
+                    ScorePolicy::NearestFrontier => 1.0,
+                    ScorePolicy::InformationGain { distance_weight } => distance_weight,
+                };
+                utility -= camera.blind_weight * metre * blind_m;
+            }
             candidates.push(Candidate {
                 goal: pose,
                 goal_cell: cell,
@@ -415,6 +439,25 @@ impl Explorer {
     /// [`ExplorerConfig::hysteresis_radius_m`]) is kept.
     pub fn decide(&mut self, grid: &OccupancyGrid, robot: Pose2d) -> Result<Decision, GridError> {
         let (candidates, reach) = self.score(grid, robot)?;
+        self.reach = reach;
+        Ok(self.choose(candidates))
+    }
+
+    /// Like [`Explorer::decide`], keeping a camera localized: each
+    /// frontier's utility is charged [`LocalizabilityConfig::blind_weight`]
+    /// metres of driving (in the policy's distance units) for every metre of
+    /// its route on which `model` scores below
+    /// [`LocalizabilityConfig::min_score`], looking along the direction of
+    /// travel (see [`blind_length_m`]). Of two routes into new space, the
+    /// one past bare walls loses.
+    pub fn decide_localizable(
+        &mut self,
+        grid: &OccupancyGrid,
+        robot: Pose2d,
+        model: &dyn Localizability,
+        config: &LocalizabilityConfig,
+    ) -> Result<Decision, GridError> {
+        let (candidates, reach) = self.score_with(grid, robot, Some((model, config)))?;
         self.reach = reach;
         Ok(self.choose(candidates))
     }
@@ -531,6 +574,39 @@ mod tests {
         // The hall on the right opens far more unknown space.
         assert_eq!(gain[0].goal_cell.x, 9);
         assert!(gain[0].gain_m2 > gain[1].gain_m2);
+    }
+
+    /// Bare (unlocalizable) wherever x > 5.
+    struct BareEast;
+    impl Localizability for BareEast {
+        fn at(&self, pose: Pose2d) -> f64 {
+            if pose.x_m > 5.0 {
+                0.0
+            } else {
+                1.0
+            }
+        }
+    }
+
+    #[test]
+    fn a_camera_aware_explorer_avoids_the_blind_route() {
+        // A corridor open at both ends; the robot a little east of centre,
+        // so the nearest frontier is east, past the bare stretch.
+        let grid = room_grid(&["#############", " ........... ", "#############"]);
+        let robot = Pose2d::new(7.5, 1.5, 0.0);
+        let mut plain = Explorer::new(config(ScorePolicy::NearestFrontier));
+        let Decision::Goal(east) = plain.decide(&grid, robot).unwrap() else {
+            panic!("expected a goal");
+        };
+        assert!(east.goal.x_m > 7.5, "{east:?}");
+        let mut aware = Explorer::new(config(ScorePolicy::NearestFrontier));
+        let Decision::Goal(west) = aware
+            .decide_localizable(&grid, robot, &BareEast, &LocalizabilityConfig::default())
+            .unwrap()
+        else {
+            panic!("expected a goal");
+        };
+        assert!(west.goal.x_m < 5.0, "{west:?}");
     }
 
     #[test]
