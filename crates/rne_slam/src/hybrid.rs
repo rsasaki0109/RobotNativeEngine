@@ -88,6 +88,24 @@ const ODOMETRY_SCALE_MAX_DEVIATION: f64 = 0.05;
 /// surface).
 const ODOMETRY_SCALE_MEMORY_M: f64 = 1000.0;
 
+/// Time over which one gyro-bias sample is taken, seconds
+/// ([`HybridLocalizerConfig::gyro_bias_calibration`]).
+const GYRO_BIAS_SEGMENT_S: f64 = 30.0;
+
+/// Largest heading sigma of the estimate, radians, at both ends of a
+/// gyro-bias sample.
+const GYRO_BIAS_MAX_SIGMA_RAD: f64 = 0.05;
+
+/// Time of samples, seconds, before the calibrated gyro bias is applied.
+const GYRO_BIAS_MIN_TIME_S: f64 = 90.0;
+
+/// Largest gyro-bias sample, rad/s; larger ones are dropped.
+const GYRO_BIAS_MAX_RAD_S: f64 = 0.01;
+
+/// Time, seconds, after which old gyro-bias samples have lost most of their
+/// weight (the bias drifts with temperature).
+const GYRO_BIAS_MEMORY_S: f64 = 600.0;
+
 /// A planar absolute position fix from a satellite receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AbsolutePositionFix {
@@ -323,6 +341,18 @@ pub struct HybridLocalizerConfig {
     /// `ODOMETRY_SCALE_MIN_DISTANCE_M` of samples are in. Off by default.
     #[serde(default)]
     pub odometry_scale_calibration: bool,
+    /// Calibrates the gyro's yaw-rate bias online and subtracts it from every
+    /// yaw rate: wherever the estimate's heading is held to within
+    /// `GYRO_BIAS_MAX_SIGMA_RAD` (and its position as for
+    /// `odometry_scale_calibration`), every `GYRO_BIAS_SEGMENT_S` the gyro's
+    /// heading change is compared with the estimate's. A bias of 0.001 rad/s
+    /// turns the heading 0.3 rad in five minutes of dead reckoning and puts
+    /// the robot tens of metres off across open ground. Samples beyond
+    /// `GYRO_BIAS_MAX_RAD_S` are dropped (the estimate's heading jumped), and
+    /// the bias is applied once about `GYRO_BIAS_MIN_TIME_S` of samples are
+    /// in. Off by default.
+    #[serde(default)]
+    pub gyro_bias_calibration: bool,
 }
 
 impl Default for HybridLocalizerConfig {
@@ -373,6 +403,7 @@ impl Default for HybridLocalizerConfig {
             odometry_linear_variance: 0.0025,
             odometry_angular_variance: 1.0e-4,
             odometry_scale_calibration: false,
+            gyro_bias_calibration: false,
         }
     }
 }
@@ -450,6 +481,16 @@ pub struct HybridLocalizer {
     scale_sums_m: (f64, f64),
     /// The calibrated odometry scale (1 until calibrated).
     odometry_scale: f64,
+    /// Time since the start, seconds (the sum of prediction steps).
+    elapsed_s: f64,
+    /// When the current gyro-bias sample started: the time, the estimate's
+    /// heading and `raw_odometry`'s.
+    gyro_anchor: Option<(f64, f64, f64)>,
+    /// Weighted sums of the gyro's heading change beyond the estimate's
+    /// (rad) and of the time sampled (s).
+    gyro_sums: (f64, f64),
+    /// The calibrated gyro bias, rad/s (0 until calibrated).
+    gyro_bias_rad_s: f64,
 }
 
 impl HybridLocalizer {
@@ -488,6 +529,10 @@ impl HybridLocalizer {
             scale_anchor: None,
             scale_sums_m: (0.0, 0.0),
             odometry_scale: 1.0,
+            elapsed_s: 0.0,
+            gyro_anchor: None,
+            gyro_sums: (0.0, 0.0),
+            gyro_bias_rad_s: 0.0,
         })
     }
 
@@ -528,6 +573,12 @@ impl HybridLocalizer {
         self.odometry_scale
     }
 
+    /// The gyro bias subtracted from yaw rates, rad/s: 0 unless
+    /// [`HybridLocalizerConfig::gyro_bias_calibration`] has calibrated it.
+    pub fn gyro_bias_rad_s(&self) -> f64 {
+        self.gyro_bias_rad_s
+    }
+
     /// Whether the prior map covers a pose.
     pub fn map_covers(&self, pose: Pose2d) -> bool {
         self.map
@@ -549,7 +600,11 @@ impl HybridLocalizer {
                 angular_rad_s * dt_s,
             ));
         }
+        if dt_s.is_finite() {
+            self.elapsed_s += dt_s;
+        }
         let linear_m_s = linear_m_s * self.odometry_scale;
+        let angular_rad_s = angular_rad_s - self.gyro_bias_rad_s;
         self.ekf.predict(dt_s)?;
         if linear_m_s.is_finite() && dt_s.is_finite() {
             self.travelled_since_scan_m += linear_m_s * dt_s;
@@ -636,7 +691,7 @@ impl HybridLocalizer {
         if fix.kind == FixKind::Fixed {
             self.agreed_dead_reckoned = Some(self.ekf.pose());
         }
-        self.sample_odometry_scale();
+        self.sample_odometry_calibration();
         Ok(GnssDecision::Fused)
     }
 
@@ -1096,7 +1151,7 @@ impl HybridLocalizer {
         self.ekf
             .update_position_covariance(m.pose.x_m, m.pose.y_m, m.position_covariance_m2)?;
         self.ekf.update_yaw(m.pose.yaw_rad, m.yaw_variance_rad2)?;
-        self.sample_odometry_scale();
+        self.sample_odometry_calibration();
         Ok(())
     }
 
@@ -1105,6 +1160,56 @@ impl HybridLocalizer {
     /// starts the next one, if the estimate is held tightly now. A loose
     /// estimate drops the open sample: along a tunnel the estimate follows
     /// the wheels, and comparing them with themselves would teach nothing.
+    fn sample_odometry_calibration(&mut self) {
+        self.sample_odometry_scale();
+        self.sample_gyro_bias();
+    }
+
+    /// After an absolute update: closes a gyro-bias sample once
+    /// `GYRO_BIAS_SEGMENT_S` have passed since it started, and starts the
+    /// next one, if the estimate's heading and position are held tightly now;
+    /// a loose estimate drops the open sample.
+    fn sample_gyro_bias(&mut self) {
+        if !self.config.gyro_bias_calibration {
+            return;
+        }
+        let covariance = self.ekf.covariance();
+        let held = covariance[0][0].max(covariance[1][1]).sqrt() <= ODOMETRY_SCALE_MAX_SIGMA_M
+            && covariance[2][2].sqrt() <= GYRO_BIAS_MAX_SIGMA_RAD;
+        let now = (
+            self.elapsed_s,
+            self.ekf.pose().yaw_rad,
+            self.raw_odometry.yaw_rad,
+        );
+        if !held {
+            self.gyro_anchor = None;
+            return;
+        }
+        let Some((t0, yaw0, raw0)) = self.gyro_anchor else {
+            self.gyro_anchor = Some(now);
+            return;
+        };
+        let dt_s = now.0 - t0;
+        if dt_s < GYRO_BIAS_SEGMENT_S {
+            return;
+        }
+        self.gyro_anchor = Some(now);
+        // The gyro's heading change is raw, so its excess over the
+        // estimate's is the whole bias, not what is left of it.
+        let excess_rad = rne_nav::wrap_angle((now.2 - raw0) - (now.1 - yaw0));
+        if (excess_rad / dt_s).abs() > GYRO_BIAS_MAX_RAD_S {
+            return;
+        }
+        let keep = (-dt_s / GYRO_BIAS_MEMORY_S).exp();
+        let (excess_sum, time_sum) = self.gyro_sums;
+        let (excess_sum, time_sum) = (keep * excess_sum + excess_rad, keep * time_sum + dt_s);
+        self.gyro_sums = (excess_sum, time_sum);
+        // The weighted sum stays a little below the time sampled.
+        if time_sum >= 0.9 * GYRO_BIAS_MIN_TIME_S {
+            self.gyro_bias_rad_s = excess_sum / time_sum;
+        }
+    }
+
     fn sample_odometry_scale(&mut self) {
         if !self.config.odometry_scale_calibration {
             return;
@@ -1866,6 +1971,45 @@ mod tests {
         assert!((scale_on - 1.0 / 1.01).abs() < 1e-3, "{scale_on}");
         assert!(error_off > 0.8, "{error_off}");
         assert!(error_on < 0.1, "{error_on}");
+    }
+
+    /// Drives 300 s under RTK fixed fixes and 100 s without, straight, on a
+    /// gyro that reads 0.002 rad/s high; returns the error at the end and the
+    /// bias subtracted.
+    fn drive_on_a_biased_gyro(calibrate: bool) -> (f64, f64) {
+        let config = HybridLocalizerConfig {
+            gyro_bias_calibration: calibrate,
+            ..HybridLocalizerConfig::default()
+        };
+        let mut localizer =
+            HybridLocalizer::new(room_map(), Pose2d::new(0.0, 0.0, 0.0), config).unwrap();
+        let dt = 0.1;
+        for step in 1..=4000 {
+            let t = f64::from(step) * dt;
+            localizer.predict(dt, 1.0, 0.002).unwrap();
+            if step % 10 == 0 {
+                let fix = (t <= 300.0).then(|| AbsolutePositionFix {
+                    time_s: t,
+                    ..rtk_fixed(t)
+                });
+                localizer.update_gnss(fix.as_ref(), t).unwrap();
+            }
+        }
+        let pose = localizer.pose();
+        (
+            (pose.x_m - 400.0).hypot(pose.y_m),
+            localizer.gyro_bias_rad_s(),
+        )
+    }
+
+    #[test]
+    fn calibrating_the_gyro_bias_shortens_the_dead_reckoning_error() {
+        let (error_off, bias_off) = drive_on_a_biased_gyro(false);
+        let (error_on, bias_on) = drive_on_a_biased_gyro(true);
+        assert_eq!(bias_off, 0.0);
+        assert!((bias_on - 0.002).abs() < 2e-4, "{bias_on}");
+        assert!(error_off > 5.0, "{error_off}");
+        assert!(error_on < 0.25 * error_off, "{error_on} vs {error_off}");
     }
 
     #[test]

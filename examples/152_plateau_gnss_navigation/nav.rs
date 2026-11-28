@@ -108,6 +108,14 @@ impl Localizer {
         }
     }
 
+    /// The gyro bias the hybrid calibrated, rad/s (0 for the factor graph).
+    fn gyro_bias_rad_s(&self) -> f64 {
+        match self {
+            Self::Hybrid(h) => h.gyro_bias_rad_s(),
+            Self::Graph(_) => 0.0,
+        }
+    }
+
     fn predict(&mut self, dt_s: f64, v: f64, w: f64) {
         match self {
             Self::Hybrid(h) => h.predict(dt_s, v, w).expect("predict"),
@@ -738,15 +746,17 @@ pub(crate) struct RunReport {
     /// Time with a person or a vehicle within 0.5 m of the robot's centre
     /// (closer than its 0.35 m footprint and a 0.15 m margin), s.
     pub close_s: f64,
-    /// The odometry scale the localizer calibrated by the end (the wheels
-    /// read 1 % long, so 0.990 is right).
-    pub odometry_scale: f64,
+    /// The odometry scale and gyro bias (rad/s) the localizer calibrated by
+    /// the end (the wheels read 1 % long and the gyro 0.001 rad/s high, so
+    /// 0.990 and 0.001 are right).
+    pub odometry_scale: (f64, f64),
     /// `(truth, estimate, source)` every 0.5 s, for drawing.
     pub track: Vec<(Pose2d, Pose2d, LocalizationSource)>,
     /// Errors of the localizer without GNSS every 0.5 s (`--ghost`), meters.
     pub ghost_errors: Vec<f64>,
-    /// The odometry scale the localizer without GNSS calibrated.
-    pub ghost_odometry_scale: Option<f64>,
+    /// The odometry scale and gyro bias the localizer without GNSS
+    /// calibrated.
+    pub ghost_odometry_scale: Option<(f64, f64)>,
     /// Frames for the 3D render (when recording).
     pub frames: Vec<FrameRecord>,
     /// The constellations the receiver tracked, e.g. "GPS+Galileo+QZSS".
@@ -1054,11 +1064,12 @@ fn localizers(
 }
 
 /// The odometry scales the localizer and the one without GNSS calibrated.
-fn odometry_scales(localizer: &Localizer, ghost: Option<&Ghost>) -> (f64, Option<f64>) {
-    (
-        localizer.odometry_scale(),
-        ghost.map(|g| g.localizer.odometry_scale()),
-    )
+fn odometry_scales(
+    localizer: &Localizer,
+    ghost: Option<&Ghost>,
+) -> ((f64, f64), Option<(f64, f64)>) {
+    let scales = |l: &Localizer| (l.odometry_scale(), l.gyro_bias_rad_s());
+    (scales(localizer), ghost.map(|g| scales(&g.localizer)))
 }
 
 /// Index of a source in [`RunReport::time_in`].
@@ -1124,6 +1135,8 @@ fn build_localizer(
     // The wheels read 1 % long: calibrate them wherever RTK or the LiDAR
     // holds the robot, for the stretches (tunnels) where nothing else does.
     config.odometry_scale_calibration = true;
+    // The gyro reads 0.001 rad/s high: calibrate it there too.
+    config.gyro_bias_calibration = true;
     if start_sigma_m > 1.0 {
         config.ekf.initial_position_variance_m2 = start_sigma_m * start_sigma_m;
         config.ekf.initial_yaw_variance_rad2 = 0.04;
