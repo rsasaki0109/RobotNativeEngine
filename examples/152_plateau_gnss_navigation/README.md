@@ -482,11 +482,21 @@ cargo run --release -p plateau_gnss_navigation --features capture --example 152_
 
 | Case (3D LiDAR, BeiDou) | With GNSS: RMSE (max) | Without GNSS: RMSE (max) |
 |------|-----------------------|--------------------------|
-| **Open ground** (`--area suburb`): a synthetic 1.2 km straight road, houses at both ends and 500 m of rice paddies and fields between them | 0.00 m (0.05 m) | 87 m (235 m) |
+| **Open ground** (`--area suburb`): a synthetic 1.2 km straight road, houses at both ends and 500 m of rice paddies and fields between them | 0.00 m (0.11 m) | 25 m (74 m) |
 | **Unknown start** (`--area shibuya --unknown-start`): both start 25 m from the truth with a 30 m sigma | 0.60 m (25 m, the first second) | 61 m (109 m) |
-| **Park** (`--area park`): through Shinjuku Central Park and back | 0.17 m (3.0 m) | 2.1 m (10.5 m) |
-| **Off the map** (`--area shibuya --map-gap 430:570`): the spur north of the route's turn, 140 m there and back, is not in the LiDAR map | 0.10 m (1.6 m) | 1.06 m (5.4 m) |
-| **Construction** (`--area shibuya --map-shift 430:570:2.5:0`): the spur's buildings stand 2.5 m east of where the map has them | 0.02 m (0.22 m) | 1.09 m (2.5 m) |
+| **Park** (`--area park`): through Shinjuku Central Park and back | 0.24 m (3.6 m) | 13 m (52 m) |
+| **Off the map** (`--area shibuya --map-gap 430:570`): the spur north of the route's turn, 140 m there and back, is not in the LiDAR map | 0.18 m (1.4 m) | 0.22 m (1.4 m) |
+| **Construction** (`--area shibuya --map-shift 430:570:2.5:0`): the spur's buildings stand 2.5 m east of where the map has them | 0.16 m (2.5 m) | 1.11 m (2.5 m) |
+
+The wheels read 1 % long and the gyro 0.001 rad/s high, and the hybrid
+calibrates both wherever RTK or the LiDAR holds it
+(`odometry_scale_calibration`, `gyro_bias_calibration`): 0.990 and 0.0010
+rad/s in every run. That shortened what the localizer without GNSS drifts
+while it dead reckons: across the suburb's fields 25 m RMSE instead of 87 m,
+off the map 0.22 m instead of 1.06 m. In the park it still loses itself
+under the trees, and the LiDAR then locks onto the wrong place with a wrong
+heading; how far that drags it is chance (13 m RMSE with both calibrations,
+38 m with the scale's alone, 2.1 m before either).
 
 * **Open ground.** The suburb is made up, not PLATEAU: two-storey gabled
   houses with eaves, balconies and air conditioners behind block walls or
@@ -521,7 +531,7 @@ without GNSS, whose LiDAR still has the first 300 m). GNSS is what carries
 the robot where the sky is open and the map has nothing to hold: fields,
 river banks, car parks, and a start with no idea where it is.
 
-![A synthetic suburb: GNSS takes charge across 500 m of fields where the LiDAR sees only the ground; the localizer without GNSS, which has neither the RTK positions nor the dual-antenna heading, curves 235 m off](../../docs/media/plateau-gnss-suburb.gif)
+![A synthetic suburb before the odometry calibration: GNSS takes charge across 500 m of fields where the LiDAR sees only the ground; the localizer without GNSS, which has neither the RTK positions nor the dual-antenna heading, curves 235 m off](../../docs/media/plateau-gnss-suburb.gif)
 
 The same run from a low camera behind the robot (`--render-cinematic`,
 encoded with `--width 640 --colors 192`):
@@ -623,12 +633,12 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
 
 | RMSE (max), 3D LiDAR, BeiDou | exact map | aged map |
 |------|------|------|
-| Shibuya, with GNSS | 0.01 m (0.07 m) | 0.05 m (0.12 m) |
+| Shibuya, with GNSS | 0.01 m (0.06 m) | 0.05 m (0.12 m) |
 | Shibuya, without GNSS | 0.00 m (0.04 m) | 0.05 m (0.10 m) |
 | Nishi-Shinjuku, with GNSS | 0.01 m (0.25 m) | 0.04 m (0.10 m) |
 | Nishi-Shinjuku, without GNSS | 0.01 m (0.25 m) | 0.04 m (0.10 m) |
-| Suburb, with GNSS | 0.00 m (0.05 m) | 0.04 m (0.16 m) |
-| Suburb, without GNSS | 87 m (235 m) | 86 m (232 m) |
+| Suburb, with GNSS | 0.00 m (0.11 m) | 0.04 m (0.21 m) |
+| Suburb, without GNSS | 25 m (74 m) | 2.7 m (7.4 m) |
 
 The survey's warp is what the LiDAR now reports, a few centimetres; the
 missing furniture and the phantom cars do not break the match among
