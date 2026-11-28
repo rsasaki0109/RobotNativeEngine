@@ -99,7 +99,29 @@ pub struct Slam2d {
     submap_loops: Option<SubmapLoops>,
     /// Every keyframe's scan, kept when a mode above needs it.
     keyframes: Option<KeyframeLog>,
+    /// A single-scan closure waiting for the next keyframes to confirm it.
+    pending_closure: Option<PendingClosure>,
 }
+
+/// A single-scan loop closure found but not yet added; see
+/// [`CONFIRM_TRANSLATION_M`].
+#[derive(Clone, Copy, Debug)]
+struct PendingClosure {
+    candidate: usize,
+    node: usize,
+    measurement: Pose2d,
+    /// Map-frame transform taking the keyframe's pose to the matched pose.
+    correction: Pose2d,
+}
+
+/// A single-scan loop closure is added only once a closure found within
+/// [`CONFIRM_GAP_KEYFRAMES`] keyframes after it corrects the pose the same
+/// way, within this translation and [`CONFIRM_ROTATION_RAD`]. A scan that
+/// fits a wrong place in the map (a repeated corridor, a row of shelves)
+/// rarely fits it again from the next keyframe with the same correction.
+const CONFIRM_TRANSLATION_M: f64 = 0.05;
+const CONFIRM_ROTATION_RAD: f64 = 0.05;
+const CONFIRM_GAP_KEYFRAMES: usize = 3;
 
 /// What [`Slam2d::rebuild_map_on_loop_closure`] keeps to rebuild the map.
 #[derive(Clone, Debug)]
@@ -131,6 +153,7 @@ impl Slam2d {
             rebuild: None,
             submap_loops: None,
             keyframes: None,
+            pending_closure: None,
         }
     }
 
@@ -399,38 +422,63 @@ impl Slam2d {
             return Ok(0);
         }
 
-        let measurement = self.graph.node(candidate).unwrap().inverse().compose(pose);
-        let information = (1.0, 1.0, 1.0);
-        self.graph.add_edge(PoseGraphEdge::loop_closure(
+        let node_pose = self.graph.node(current).expect("current node");
+        let found = PendingClosure {
             candidate,
-            current,
-            measurement,
-            information,
-        ));
-        let edge_index = self.graph.edge_count() - 1;
-        self.loop_edges.push(edge_index);
+            node: current,
+            measurement: self
+                .graph
+                .node(candidate)
+                .expect("candidate node")
+                .inverse()
+                .compose(pose),
+            correction: pose.compose(node_pose.inverse()),
+        };
+        let confirmed = self.pending_closure.take().filter(|pending| {
+            let difference = pending.correction.inverse().compose(found.correction);
+            current - pending.node <= CONFIRM_GAP_KEYFRAMES
+                && difference.x_m.hypot(difference.y_m) <= CONFIRM_TRANSLATION_M
+                && wrap_angle(difference.yaw_rad).abs() <= CONFIRM_ROTATION_RAD
+        });
+        let Some(pending) = confirmed else {
+            self.pending_closure = Some(found);
+            return Ok(0);
+        };
+
+        let first_edge = self.graph.edge_count();
+        for closure in [pending, found] {
+            self.graph.add_edge(PoseGraphEdge::loop_closure(
+                closure.candidate,
+                closure.node,
+                closure.measurement,
+                (1.0, 1.0, 1.0),
+            ));
+        }
+        let edges = first_edge..self.graph.edge_count();
         self.graph
             .optimize(20, 1.0e-3, 0)
             .map_err(|_| GridError::NonFinite)?;
 
-        // Robust back-end: if the optimized loop edge still has a large residual
-        // it is inconsistent with the rest of the graph, so roll it back.
-        if let Some(residual) = self.graph.edge_residual(edge_index) {
-            let translation = residual.0.hypot(residual.1);
-            let rotation = residual.2.abs();
-            if translation > self.config.loop_max_translation_residual_m
-                || rotation > self.config.loop_max_rotation_residual_rad
-            {
-                self.graph.remove_edge(edge_index);
-                self.loop_edges.pop();
-                let _ = self.graph.optimize(20, 1.0e-3, 0);
-                return Ok(0);
+        // Robust back-end: if an optimized loop edge still has a large residual
+        // it is inconsistent with the rest of the graph, so roll both back.
+        let inconsistent = edges.clone().any(|edge| {
+            self.graph.edge_residual(edge).is_some_and(|residual| {
+                residual.0.hypot(residual.1) > self.config.loop_max_translation_residual_m
+                    || residual.2.abs() > self.config.loop_max_rotation_residual_rad
+            })
+        });
+        if inconsistent {
+            for edge in edges.rev() {
+                self.graph.remove_edge(edge);
             }
+            let _ = self.graph.optimize(20, 1.0e-3, 0);
+            return Ok(0);
         }
+        self.loop_edges.extend(edges);
 
         // Keep the scan-matched pose authoritative; the graph is refined in the
         // background so that loop closure does not yank the live trajectory.
-        Ok(1)
+        Ok(2)
     }
 }
 
@@ -699,7 +747,8 @@ mod tests {
         let (rebuilt, truth_x) = out_and_back(true);
         let closures = rebuilt.loop_edge_indices().len();
         assert!(closures > 0, "expected a loop closure on the revisit");
-        assert_eq!(rebuilt.map_rebuilds(), closures);
+        // Closures are added in confirmed pairs, one rebuild per pair.
+        assert_eq!(2 * rebuilt.map_rebuilds(), closures);
         assert!(
             (rebuilt.pose().x_m - truth_x).abs() < 0.3,
             "pose={:?} truth_x={truth_x}",
