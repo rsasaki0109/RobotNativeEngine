@@ -484,7 +484,7 @@ cargo run --release -p plateau_gnss_navigation --features capture --example 152_
 |------|-----------------------|--------------------------|
 | **Open ground** (`--area suburb`): a synthetic 1.2 km straight road, houses at both ends and 500 m of rice paddies and fields between them | 0.00 m (0.11 m) | 25 m (74 m) |
 | **Unknown start** (`--area shibuya --unknown-start`): both start 25 m from the truth with a 30 m sigma | 0.60 m (25 m, the first second) | 61 m (109 m) |
-| **Park** (`--area park`): through Shinjuku Central Park and back | 0.24 m (3.6 m) | 13 m (52 m) |
+| **Park** (`--area park`): through Shinjuku Central Park and back | 0.21 m (3.0 m) | 29 m (109 m) |
 | **Off the map** (`--area shibuya --map-gap 430:570`): the spur north of the route's turn, 140 m there and back, is not in the LiDAR map | 0.18 m (1.4 m) | 0.22 m (1.4 m) |
 | **Construction** (`--area shibuya --map-shift 430:570:2.5:0`): the spur's buildings stand 2.5 m east of where the map has them | 0.16 m (2.5 m) | 1.11 m (2.5 m) |
 
@@ -494,9 +494,13 @@ calibrates both wherever RTK or the LiDAR holds it
 rad/s in every run. That shortened what the localizer without GNSS drifts
 while it dead reckons: across the suburb's fields 25 m RMSE instead of 87 m,
 off the map 0.22 m instead of 1.06 m. In the park it still loses itself
-under the trees, and the LiDAR then locks onto the wrong place with a wrong
-heading; how far that drags it is chance (13 m RMSE with both calibrations,
-38 m with the scale's alone, 2.1 m before either).
+under the trees, and the LiDAR then holds it at a wrong place with a wrong
+heading. A relocalizing match must now agree with the gyro's heading within
+3 sigma (`lidar_relocalize_yaw_gate_sigma`), which keeps two of four noise
+realizations (`--seeds 4`) within 3 m RMSE (2.6 and 2.7 m, against 18 and
+19 m without the gate); in the other two the heading turns while the LiDAR
+tracks, after the relocalization, and the gate cannot help (29 and 37 m,
+against 31 m).
 
 * **Open ground.** The suburb is made up, not PLATEAU: two-storey gabled
   houses with eaves, balconies and air conditioners behind block walls or
