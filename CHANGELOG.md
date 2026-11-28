@@ -7,6 +7,12 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Fixed
 
+- `rne_slam`: `SlamConfig`'s default scan matcher runs five coarse-to-fine levels instead
+  of three, refining to 0.006 rad and 9 mm instead of 0.025 rad and 3.75 cm. A smaller
+  correction was never made, so odometry heading bias passed through every keyframe.
+  Example 164's SLAM error drops in every world (loop worlds 0.62 → 0.15 m and 0.49 →
+  0.13 m, coverage 87–90 % → 97–98 %); replay hash `a4409187cc8867aa`. `ScanMatchConfig`'s
+  own default is unchanged.
 - `rne_slam`: `PoseGraph::optimize` and `PoseGraph3d::optimize` now solve the full normal
   equations. They dropped the blocks coupling an edge's two nodes, so each step was
   block-Jacobi and a long trajectory barely moved under a loop closure. The fixed damping

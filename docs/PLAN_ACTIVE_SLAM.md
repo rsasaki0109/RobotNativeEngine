@@ -490,6 +490,37 @@ runs to 0.03–0.15 m, while replacing the closures does little, except in
 two runs where one closure was wrong. Example 164's replay hash is now
 `230d7c872fe7b908`.
 
+#### The scan matcher let the odometry's heading bias through
+
+The odometry edges are the matched steps, so the matcher was next. Over a
+loop-world run the matched steps' heading errors did not average out:
+they summed to +0.12 to +0.20 rad, the sign of the simulated odometry's
+yaw bias. `Slam2d`'s correlative matcher searched three coarse-to-fine
+levels whose last step is 0.025 rad and 3.75 cm; a correction smaller
+than half a step is never made, so the matcher kept the odometry's
+prediction and its bias. With five levels (0.006 rad, 9 mm) the sums
+fell to within ±0.05 rad and the mean heading error per step halved.
+`SlamConfig`'s default matcher now runs five levels; `ScanMatchConfig`'s
+own default, used by the hybrid localizer and the session matcher, is
+unchanged. Matching costs 5/3 as many score evaluations per keyframe.
+
+Example 164, same binary apart from the levels, mean SLAM error:
+
+| world (runs) | nearest frontier, 3 → 5 levels | information gain, 3 → 5 levels |
+| --- | --- | --- |
+| warehouse (4) | 0.157 → 0.069 m | 0.091 → 0.053 m |
+| office (30) | 0.121 → 0.086 m | 0.165 → 0.131 m |
+| maze (10) | 0.229 → 0.190 m | 0.209 → 0.152 m |
+| loop (20) | 0.616 → 0.146 m | 0.485 → 0.127 m |
+
+On the loop worlds coverage also rose from 87–90 % to 97–98 %, and every
+run reached 90 % (9 and 11 of 20 before), with the same driving: the map
+no longer bends, so the frontier search stops chasing ghost corridors.
+In the warehouse the two policies are now close on SLAM error (0.069
+against 0.053 m), so P1's finding that information gain halves it no
+longer holds. Example 164's replay hash is now
+`a4409187cc8867aa`.
+
 ### P3: legged robot, no goals given
 
 - Example 131's Go2 + Mid-360, with `rne_explore` instead of the hand-given
