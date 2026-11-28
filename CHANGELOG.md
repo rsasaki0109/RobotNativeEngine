@@ -21,6 +21,17 @@ All notable changes to Robot Native Engine are documented in this file. New entr
   closures, which the old solver ignored, now bend the trajectory. Example 164's replay
   hash changes to `230d7c872fe7b908`; see `docs/PLAN_ACTIVE_SLAM.md`.
 
+### Removed
+
+- `modules/robot-foresight`, `modules/robot-navigation`, `modules/robot-manipulation` and
+  examples 165 and 166: they moved, with their history, to
+  [robot-foresight](https://github.com/rsasaki0109/robot-foresight),
+  [robot-navigation](https://github.com/rsasaki0109/robot-navigation) and
+  [robot-manipulation](https://github.com/rsasaki0109/robot-manipulation) (examples
+  `drone_warehouse` and `arm_shared_workspace`), gathered by
+  [robot-stack](https://github.com/rsasaki0109/robot-stack); see ADR 037. `rne_legged` stays
+  and is also published as [robot-locomotion](https://github.com/rsasaki0109/robot-locomotion).
+
 ### Added
 
 - `robot_navigation::planar` now carries the rest of `rne_nav` (everything but its ECS
