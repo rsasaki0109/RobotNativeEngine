@@ -521,7 +521,10 @@ heading; how far that drags it is chance (13 m RMSE with both calibrations,
   On the rebuilt spur the RTK fixed fixes disagree with LiDAR, consistently
   among themselves; after 15 of them the hybrid concludes the map is wrong
   there, re-anchors on GNSS and lets LiDAR back only with a match that
-  agrees (`HybridLocalizerConfig::lidar_keeps_charge`).
+  agrees (`HybridLocalizerConfig::lidar_keeps_charge`). Until it does, the LiDAR
+  can follow the shifted buildings for a few seconds, 2.5 m off: whether it
+  locks onto them first is chance (0.22 m at most in an earlier run, 2.5 m
+  now, with or without the gyro calibration).
 
 Among tall buildings GNSS does not replace the map. With most of
 Shibuya's route left out of the LiDAR map (`--map-gap 300:754`), RTK fixes
