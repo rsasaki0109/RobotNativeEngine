@@ -23,6 +23,13 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Added
 
+- `robot_navigation::planar` now carries the rest of `rne_nav` (everything but its ECS
+  components, resources and systems): layers, elevation and terrain, tiles, map merge and
+  map I/O, scans and point clouds, the transform tree (with `rne_math::Transform3` ported as
+  `planar::Transform3`), EKF and NavSat fusion, avoidance, recovery, behaviour trees, drive
+  models, traffic coordination, buildings, elevators and call buttons. All 125 of their tests
+  carried over and pass; `rne_nav` is unchanged (ADR 037).
+
 - `modules/robot-foresight`, `modules/robot-navigation`, `modules/robot-manipulation`
   (ADR 037, `docs/FORESIGHT.md`): standalone modules, free of RNE crates, for planning
   against forecast world states.

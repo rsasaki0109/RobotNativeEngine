@@ -15,7 +15,9 @@ workspace = true
 glam = { workspace = true }
 robot_foresight = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
 approx = "0.5"
+tempfile = "3"

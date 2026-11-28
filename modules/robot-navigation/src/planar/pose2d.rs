@@ -1,6 +1,8 @@
 //! Planar poses used by maps, scans, and the transform tree.
 
 use glam::{DAffine3, DQuat, DVec3 as Vec3};
+
+use super::transform3::Transform3;
 use serde::{Deserialize, Serialize};
 
 /// A rigid 2D pose `(x, y, yaw)` in meters and radians.
@@ -34,6 +36,14 @@ impl Pose2d {
             y_m: translation_m.y,
             yaw_rad,
         }
+    }
+
+    /// Converts the pose to a [`Transform3`] with no scale.
+    pub fn to_transform3(self) -> Transform3 {
+        Transform3::from_translation_rotation(
+            Vec3::new(self.x_m, self.y_m, 0.0),
+            DQuat::from_rotation_z(self.yaw_rad),
+        )
     }
 
     /// Converts the pose to a rigid 3D transform (rotation about z).

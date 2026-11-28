@@ -74,9 +74,13 @@ println!("{}", decision.summary());
 - `ForecastCertifier`: start state, speed limits, static clearance, forecast
   risk over the trajectory and a hold period after arrival, goal reached.
 
-- `planar`: the classical 2D stack ported from `rne_nav` (occupancy grid,
-  inflated costmap, A* `plan_path`, pure pursuit, DWA), for robots that only
-  need a plane.
+- `planar`: the whole classical 2D stack ported from `rne_nav` (everything
+  but its ECS glue), for robots that only need a plane: occupancy and tiled
+  grids, costmaps with voxel/keepout/speed layers, elevation and terrain,
+  map merge and JSON map I/O, laser scans and point clouds, the transform
+  tree, EKF and NavSat fusion, A*, pure pursuit, DWA, velocity-obstacle
+  avoidance, recovery behaviours, behaviour trees, drive models, multi-robot
+  traffic coordination, and multi-floor buildings with elevators.
 
 Perception enters through `robot_foresight::ObstacleTracker` (ported from
 `rne_nav`): detections in, timestamped `AgentTrack`s out, ready for any
