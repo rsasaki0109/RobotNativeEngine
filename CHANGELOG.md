@@ -7,6 +7,11 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Fixed
 
+- `rne_slam`: `Slam2d`'s default single-scan loop closures are confirmed before they are
+  added: a closure waits until one found within the next three keyframes corrects the pose
+  the same way (5 cm, 0.05 rad), then both are added. Example 164's office runs with
+  information gain had 24 wrong closures of 334 and now none (SLAM error 0.131 →
+  0.082 m); no world got worse.
 - `rne_slam`: `SlamConfig`'s default scan matcher runs five coarse-to-fine levels instead
   of three, refining to 0.006 rad and 9 mm instead of 0.025 rad and 3.75 cm. A smaller
   correction was never made, so odometry heading bias passed through every keyframe.

@@ -560,6 +560,29 @@ single-scan closures still accept wrong ones in the office, and worlds
 whose loops are longer than these (where odometry drift outgrows the 0.1 m
 gate) would need revisits again.
 
+#### Confirmed single-scan closures
+
+The first lead above: `Slam2d`'s default closures (one scan matched
+against the whole map) now wait for confirmation, as the submap ones do.
+A closure is held until one found within the next three keyframes
+corrects the pose the same way (within 5 cm and 0.05 rad); then both are
+added and the graph optimized once. Same worlds, P1 configuration:
+
+| world | policy | before | confirmed | closures (bad), before → confirmed |
+| --- | --- | --- | --- | --- |
+| office | nearest | 0.086 m | 0.084 m | 37 (0) → 24 (0) |
+| office | information gain | 0.131 m | 0.082 m | 334 (24) → 276 (0) |
+| loop | nearest | 0.135 m | 0.126 m | 93 (0) → 82 (0) |
+| loop | information gain | 0.141 m | 0.131 m | 227 (0) → 206 (0) |
+| maze | nearest | 0.190 m | 0.184 m | 39 (0) → 24 (0) |
+| maze | information gain | 0.152 m | 0.148 m | 47 (0) → 26 (0) |
+| warehouse | nearest | 0.069 m | 0.066 m | |
+| warehouse | information gain | 0.053 m | 0.053 m | |
+
+Coverage and driving are unchanged to the tenth. No wrong closure is
+accepted anywhere, and information gain in the office, the one case P2
+still helped, now gets P2's error without P2's driving.
+
 ### P3: legged robot, no goals given
 
 - Example 131's Go2 + Mid-360, with `rne_explore` instead of the hand-given
