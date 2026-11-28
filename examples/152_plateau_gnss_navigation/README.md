@@ -555,8 +555,8 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
 
 | 3D LiDAR, BeiDou | RMSE (max) |
 |------|------|
-| With GNSS | 0.40 m (1.38 m) |
-| Without GNSS (`--ghost`) | 0.40 m (1.38 m) |
+| With GNSS | 0.02 m (0.55 m) |
+| Without GNSS (`--ghost`) | 0.02 m (0.05 m) |
 
 GNSS adds nothing here, and the tunnel is not the hard case it looks:
 the scan's point-to-plane covariance is narrow across the tunnel and wide
@@ -564,8 +564,10 @@ along it, so the hybrid takes the lateral position from LiDAR and the
 along-track position from the wheels, and the far headwall, in reach
 before the exit, takes back what they drifted. The wheels read 1 % long,
 3 m over the tunnel; the hybrid calibrates their scale wherever RTK or the
-LiDAR holds it (`odometry_scale_calibration`, 0.9901 by the tunnel), which
-leaves 1.4 m at most (3.1 m without the calibration). The fields on
+LiDAR holds it (`odometry_scale_calibration`, 0.9901 by the tunnel), and
+the matches keep the wheels' position along the tunnel
+(`remap_weak_ratio`), which leaves 0.55 m at most (3.1 m without either,
+1.4 m with the calibration alone). The fields on
 either side are only 100 m long, and a headwall or the houses are always
 within the LiDAR's 60 m. GNSS (none for 26 % of the run) matters for a
 longer tunnel that opens onto open ground.
@@ -584,8 +586,8 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
 |------|------|
 | 3D LiDAR, BeiDou | `rne_slam` | lidar_localization_ros2 (`--lidarloc`) |
 |------|------|------|
-| With GNSS | 1.49 m (3.89 m) | 0.05 m (0.29 m) |
-| Without GNSS (`--ghost`) | 1.51 m (3.89 m) | 4.1 m (16 m) |
+| With GNSS | 0.02 m (0.61 m) | 0.05 m (0.29 m) |
+| Without GNSS (`--ghost`) | 0.27 m (3.9 m) | 4.1 m (16 m) |
 
 The wheels read 1 % long and the gyro 0.001 rad/s high. Uncalibrated, the
 wheels drifted 11 m along the kilometre of tunnel; at the exit the far
@@ -596,11 +598,13 @@ without GNSS the gyro's bias turned the robot 25 m off across the next
 (17.8 m RMSE, 70 m max). The hybrid now calibrates both wherever RTK or
 the LiDAR holds it (`odometry_scale_calibration`, 0.9901, and
 `gyro_bias_calibration`, 0.0010 rad/s, both from the first town), and the
-robot crosses the fields within a few metres without GNSS. What is left
-with `rne_slam` is along the tunnel: its matches still slide along it by
-up to 3.5 m, by chance (1.1 m in a run without the gyro calibration); with
-lidar_localization_ros2's solution remapping NDT follows the calibrated
-wheels instead and stays within 0.29 m.
+robot crosses the fields within a few metres without GNSS. Along the
+tunnel `rne_slam`'s matches slid by up to 3.5 m, carried by the few lamp
+fittings that pin them along it; its point-cloud matches now drop the
+correction along a direction pinned less than 2 % as hard as the other
+(`PointCloudMatchConfig::remap_weak_ratio`, the solution remapping
+lidar_localization_ros2 also does) and follow the calibrated wheels there
+instead: 0.02 m RMSE, from 1.49 m.
 
 The last 200 m of the tunnel and the fields after it, from a low camera behind
 the robot (`--render-cinematic --render-from 1250 --render-to 1560`):
@@ -719,8 +723,8 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
 | Shibuya, unknown start, without GNSS | 61 m (109 m) | | 0.64 m (25 m) |
 | Suburb, with GNSS | 0.00 m (0.11 m) | 0.10 m (1.87 m) | 0.02 m (0.19 m) |
 | Suburb, without GNSS | 25 m (74 m) | 90 m (242 m) | 19 m (34 m) |
-| Tunnel (`--area tunnel`), with GNSS | 0.40 m (1.38 m) | | 0.04 m (0.29 m) |
-| Tunnel, without GNSS | 0.40 m (1.38 m) | | 0.06 m (0.46 m) |
+| Tunnel (`--area tunnel`), with GNSS | 0.02 m (0.55 m) | | 0.04 m (0.29 m) |
+| Tunnel, without GNSS | 0.02 m (0.05 m) | | 0.06 m (0.46 m) |
 
 * **Unknown start.** lidar_localization_ros2's global search finds the robot
   in the first scan (14 s of computing), without GNSS. `rne_slam` searches
@@ -737,8 +741,8 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
   With their scale calibrated before the tunnel (0.9901, by the hybrid's
   `odometry_scale_calibration`), lidar_localization_ros2 with solution
   remapping follows them through it and stays within 0.29 m (2.82 m before
-  the calibration); `rne_slam`, whose matches still pull the estimate along
-  the tunnel a little, within 1.38 m (3.08 m).
+  the calibration); `rne_slam`, whose matches now remap too, within
+  0.55 m (3.08 m).
 * **What each check is for**, in the tunnel with GNSS (before the odometry
   calibration): without the seed
   correction guards NDT slid along the tunnel (42 m RMSE); without the
