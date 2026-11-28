@@ -698,6 +698,52 @@ settings and was left out. `rne_explore` is unchanged in P3.
   (bare walls), with fewer tracking losses than P1's policy on the same
   scene.
 
+#### P4 first slice: a camera model in RNE (no measurable effect)
+
+The visloc-rs side of P4 needs a localization map of the scene, built from
+renders, which this container could not produce in reasonable time. So
+the first slice stays inside RNE, behind the interface visloc-rs would
+implement:
+
+- `rne_explore::Localizability` scores a pose (0 for lost; the scale is the
+  implementer's), `blind_length_m` sums the stretches of a route where a
+  camera looking along the direction of travel scores below a minimum, and
+  `Explorer::decide_localizable` charges each frontier `blind_weight`
+  metres of driving per blind metre (default 3).
+- Example 164 `--bare F` makes a fraction `F` of the world's 4 m tiles
+  bare. A forward camera (90° field of view, 4 m, 31 rays) tracks while at
+  least 8 rays end on textured walls; that truth scores the runs.
+  `--camera-aware` scores routes with what the camera has seen so far: a
+  texture belief over the SLAM map's wall cells, unseen walls and unmapped
+  space counting as textured with probability 0.5.
+
+With `--bare 0.4`, means per run, seeds 0–9:
+
+| world | policy | track losses, plain → aware | time lost, plain → aware |
+| --- | --- | --- | --- |
+| office (30) | nearest | 7.6 → 7.7 | 20.2 → 20.2 s |
+| office | information gain | 9.4 → 9.7 | 24.8 → 23.3 s |
+| loop (20) | nearest | 7.8 → 8.1 | 39.4 → 40.9 s |
+| loop | information gain | 7.8 → 7.9 | 42.2 → 42.2 s |
+| maze (10) | nearest | 15.1 → 15.0 | 41.5 → 40.9 s |
+| maze | information gain | 13.7 → 12.9 | 44.2 → 44.3 s |
+
+Coverage, driving and SLAM error are unchanged. The reason is where the
+camera is lost: on seeds 0–2 of the maze and the office, 80–90 % of the
+lost time is in space the robot entered less than 3 s before (a first
+visit), 10–20 % passing through space it had already explored, and a few
+seconds turning in place. Exploration has to enter every bare tile once,
+and before it does, nothing tells it the walls there are bare; only the
+passes, a fifth at most, can be routed around.
+
+So the exit as written ("avoids routes where the camera cannot
+localize, with fewer tracking losses than P1") cannot be met by route
+choice when exploration must cover the bare areas. What could: looking
+at textured walls while crossing bare space (heading, or a camera that is
+not fixed forward), or knowing texture before entering (a camera that
+sees further than the LiDAR, which the belief would then use). The
+interface and the camera model stay, opt-in, for those.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
