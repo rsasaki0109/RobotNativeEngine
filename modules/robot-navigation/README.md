@@ -10,10 +10,11 @@ and classical planners competing behind one certifier. See
 - `ShortcutRefiner`; critics `DurationCritic`, `PathLengthCritic`,
   `RiskCritic`, `LearnedCostCritic`
 - `ForecastCertifier`, `check_trajectory`, `default_pipeline`
-- `planar`: occupancy grid, costmap, A*, pure pursuit and DWA, ported from
-  `rne_nav`
+- `planar`: the whole non-ECS 2D stack of `rne_nav` (grids, costmaps and
+  layers, A*, pure pursuit, DWA, avoidance, recovery, behaviour trees, EKF,
+  NavSat, transform tree, map I/O, multi-floor buildings), ported
 
-Dependencies: `robot_foresight`, `glam`, `serde`, `thiserror`. No RNE crate.
+Dependencies: `robot_foresight`, `glam`, `serde`, `serde_json`, `thiserror`. No RNE crate.
 
 ```bash
 cargo test -p robot_navigation
