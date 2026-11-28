@@ -521,6 +521,45 @@ against 0.053 m), so P1's finding that information gain halves it no
 longer holds. Example 164's replay hash is now
 `a4409187cc8867aa`.
 
+#### P2 re-measured with the fixed SLAM
+
+P2 was built because both P1 policies lost the map on the loop worlds.
+With the two fixes above, they no longer do, and the P2 machinery no
+longer earns its driving. Example 164 at `e3435dd`, same binary, means
+over 10 seeds (office: 30 runs, loop: 20, maze: 10):
+
+| world | policy | P1 | closures only | P2 | P2 + `--dopt` |
+| --- | --- | --- | --- | --- | --- |
+| loop | nearest | 0.135 m, 97.4 %, 63 m | 0.119 m, 97.6 %, 63 m | 0.146 m, 97.2 %, 90 m | 0.144 m, 97.2 %, 89 m |
+| loop | information gain | 0.141 m, 97.5 %, 68 m | 0.155 m, 96.7 %, 68 m | 0.127 m, 97.7 %, 90 m | 0.122 m, 97.9 %, 89 m |
+| office | nearest | 0.086 m, 96.4 %, 36 m | | 0.090 m, 96.1 %, 40 m | |
+| office | information gain | 0.131 m, 96.4 %, 42 m | | 0.086 m, 95.9 %, 45 m | |
+| maze | nearest | 0.190 m, 97.4 %, 64 m | | 0.211 m, 96.8 %, 77 m | |
+| maze | information gain | 0.152 m, 97.9 %, 65 m | | 0.156 m, 97.7 %, 79 m | |
+
+(SLAM error, coverage, distance driven. "Closures only" is
+`--rebuild-map --submap-loops`; P2 adds `--revisit`. Warehouse P2:
+0.062 / 0.045 m, against P1's 0.069 / 0.053 m.)
+
+- **P1 now meets P2's exit on its own.** On the loop worlds P1 maps
+  97.4–97.5 % with 0.135–0.141 m of error, and 39 of 40 runs reach 90 %.
+  P2's exit, which asked P2 to beat P1 there, no longer has a gap to close.
+- **Revisits cost driving and buy nothing.** P2 drives 40 % more on the
+  loop worlds (90 m against 63–68 m) and 20 % more in the maze. Its error
+  is within ±0.015 m of P1's on the loop worlds, slightly higher in the
+  maze. `--dopt` is again even with longest-loop revisits.
+- **One place where P2's closures help:** the office with information
+  gain. There P1's single-scan closures include wrong ones (24 of 334 over
+  30 runs) and its error is 0.131 m; P2's verified submap closures (0 bad of
+  614) bring it to 0.086 m.
+
+So with working SLAM these worlds do not need active loop closure; the
+loop worlds' failure in P1 came from `rne_slam`, not from where the robot
+went. The P2 options stay opt-in. Two leads remain open: the default
+single-scan closures still accept wrong ones in the office, and worlds
+whose loops are longer than these (where odometry drift outgrows the 0.1 m
+gate) would need revisits again.
+
 ### P3: legged robot, no goals given
 
 - Example 131's Go2 + Mid-360, with `rne_explore` instead of the hand-given
