@@ -595,10 +595,7 @@ wheels instead and stays within 0.29 m.
 The last 200 m of the tunnel and the fields after it, from a low camera behind
 the robot (`--render-cinematic --render-from 1250 --render-to 1560`):
 
-Before the odometry calibration (11 m of drift at the exit, and the
-localizer without GNSS drifting off across the fields):
-
-![The long tunnel's exit before the odometry calibration: 11 m of drift along a kilometre of tunnel, taken back by the first RTK fixes on leaving it; the localizer without GNSS crosses the fields with it](../../docs/media/plateau-gnss-long-tunnel.gif)
+![The long tunnel's exit with the wheels and the gyro calibrated: the robot leaves the tunnel on the LiDAR, RTK takes over on the fields, and the localizer without GNSS crosses them within a metre](../../docs/media/plateau-gnss-long-tunnel.gif)
 
 ### Crowds and traffic for the 3D LiDAR (`--weather`)
 
