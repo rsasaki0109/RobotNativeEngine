@@ -7,6 +7,8 @@
 //! * [`scene`] — buildings and walls as material-tagged boxes, plus ground.
 //! * [`time`], [`ephemeris`] — GPS time and broadcast ephemerides that
 //!   reproduce the simulated orbits exactly, for external solvers.
+//! * [`rinex`] — real broadcast ephemerides from RINEX 3 navigation files
+//!   (open IGS data): the sky of a real date and place.
 //! * [`atmosphere`] — Klobuchar ionosphere and Saastamoinen troposphere.
 //! * [`raytrace`] — line-of-sight occlusion, multi-bounce specular
 //!   reflections (image method), and knife-edge diffraction over box edges,
@@ -37,6 +39,7 @@ pub mod orbit;
 pub mod raytrace;
 pub mod receiver;
 pub mod resources;
+pub mod rinex;
 pub mod scene;
 pub mod signal;
 pub mod solver;
@@ -61,6 +64,9 @@ pub use receiver::{
     SatelliteObservation, SignalObservation, SignalPath,
 };
 pub use resources::GnssEnvironment;
+pub use rinex::{
+    gnss_time_from_calendar, parse_rinex3_navigation, RinexEphemeris, RinexError, RinexNavigation,
+};
 pub use scene::{
     FacetSource, FoliageVolume, GnssScene, GroundPlane, RayHit, SceneBox, SurfaceMaterial,
 };

@@ -189,7 +189,7 @@ fn constants(system: GnssSystem) -> (f64, f64) {
 }
 
 /// Keplerian elements of an inertial position and velocity.
-fn kepler_from_state(r: Vec3, v: Vec3, mu: f64) -> KeplerOrbit {
+pub(crate) fn kepler_from_state(r: Vec3, v: Vec3, mu: f64) -> KeplerOrbit {
     let radius = r.length();
     let h = r.cross(v);
     let node_vec = Vec3::new(-h.y, h.x, 0.0);

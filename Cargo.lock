@@ -4291,6 +4291,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "real_sky_gnss"
+version = "0.4.0"
+dependencies = [
+ "rne_gnss",
+ "rne_math",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

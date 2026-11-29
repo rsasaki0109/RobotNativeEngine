@@ -21,7 +21,7 @@ office and back, with an RTK base station on a rooftop.
 | Stage | Model |
 |-------|-------|
 | Time, geodesy | GPS week / time of week; exact WGS-84 geodetic ↔ ECEF ↔ local ENU. |
-| Satellites | Keplerian orbits; the nominal 24-slot GPS constellation, a Galileo Walker 24/3/1, QZSS (three quasi-zenith satellites with apogee over 135° E, one geostationary at 127° E), and BeiDou-3 (24 MEO, three IGSO crossing 118° E, geostationary satellites at 80, 110.5 and 140° E). Exported as broadcast ephemerides (`NavigationMessage`) that reproduce the simulated orbits to 0.1 mm with the IS-GPS-200 algorithm (BeiDou's to within 5 cm with the BeiDou ICD's); BeiDou's use the CGCS2000 constants, BeiDou time (GPS time − 14 s) and, for the geostationary satellites, the BeiDou ICD's frame tilted by 5°, so libgnss++ places every satellite where the simulation did. The satellite clock carries the relativistic term `F·e·√A·sin E` (up to 65 m for QZSS's e = 0.075) that receivers correct from the ephemeris. |
+| Satellites | Keplerian orbits; the nominal 24-slot GPS constellation, a Galileo Walker 24/3/1, QZSS (three quasi-zenith satellites with apogee over 135° E, one geostationary at 127° E), and BeiDou-3 (24 MEO, three IGSO crossing 118° E, geostationary satellites at 80, 110.5 and 140° E). Or the real sky of a date from IGS broadcast ephemerides (RINEX 3, see [Real skies](#real-skies-igs-broadcast-ephemerides)). Exported as broadcast ephemerides (`NavigationMessage`) that reproduce the simulated orbits to 0.1 mm with the IS-GPS-200 algorithm (BeiDou's to within 5 cm with the BeiDou ICD's); BeiDou's use the CGCS2000 constants, BeiDou time (GPS time − 14 s) and, for the geostationary satellites, the BeiDou ICD's frame tilted by 5°, so libgnss++ places every satellite where the simulation did. The satellite clock carries the relativistic term `F·e·√A·sin E` (up to 65 m for QZSS's e = 0.075) that receivers correct from the ephemeris. |
 | Signal flight | Satellite position at transmission (light-time iteration) and the Sagnac rotation. |
 | Scene | Axis-aligned boxes and a `TriangleMesh` of arbitrary buildings (for example PLATEAU LOD2, through a BVH), with a reflection loss per material (concrete 8 dB, glass 4 dB, metal 2 dB; `ABSORBER` for poles and trunks, which block but are not traced as reflectors), a ground plane (12 dB), and foliage volumes that attenuate every path by its length inside them (dB/m). Surfaces beyond `max_interaction_distance_m` are not traced; mesh triangles smaller than `min_reflector_area_m2` (4 m², about a Fresnel zone) are not specular reflectors, and two-bounce paths can be limited to the `max_multi_bounce_facets` nearest facets. |
 | Direct path | A ray toward each satellite; any box blocks it. |
@@ -185,6 +185,35 @@ calls a strong signal right 78.5 % of the time against 71 % for the best
 elevation mask.
 
 ![Example 152 rendered in 3D: GNSS and LiDAR navigation among the PLATEAU buildings around Shibuya Station](media/plateau-gnss-shibuya.gif)
+
+## Real skies: IGS broadcast ephemerides
+
+The nominal constellations are idealised slot layouts. `rne_gnss::rinex`
+reads real broadcast ephemerides, which the IGS publishes as open data
+(CC BY 4.0) in daily merged RINEX 3 navigation files
+(`BRDC00IGS_R_<yyyy><ddd>0000_01D_MN.rnx`, for example from
+`igs.bkg.bund.de/root_ftp/IGS/BRDC/`). `parse_rinex3_navigation` reads the
+GPS, Galileo, QZSS and BeiDou Keplerian records (all 16 orbit parameters
+including the harmonic corrections; BeiDou time moved to GPS time) and the
+`GPSA`/`GPSB` Klobuchar coefficients. `RinexNavigation::constellation_at`
+evaluates each healthy satellite's nearest record at a chosen epoch and
+hands the simulation the osculating two-body orbit through that position
+and velocity. The receiver and the exported `NavigationMessage` stay
+consistent with each other, while which satellites are up and where is the
+real sky of that date: within 3 km of the broadcast orbit after 30 minutes
+and 10 km after an hour for GPS, under 0.03° seen from the ground. Two
+consecutive uploads of the same satellite agree within 10 m at their
+midpoint (tested on the bundled file), which checks the parser and the
+propagation together.
+
+`assets/gnss/brdc_20261126_0204.rnx` is a 150 kB excerpt (2026-11-26,
+02:00-04:00) of the IGS file. [Example 165](../examples/165_real_sky_gnss/README.md)
+puts the receiver in Tsukuba at 03:00 GPS time with the published
+Klobuchar coefficients: 38 satellites are above 10° (30 in the nominal
+four-system sky), with BeiDou's geostationary C01 at 47.7° due south as
+geometry predicts for 140° E. In a 20 m street between 40 m glass
+buildings the real sky leaves 9.0 satellites in line of sight against 6.2
+nominal and an HDOP of 0.67 against 1.20.
 
 ## Limits
 
