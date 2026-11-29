@@ -125,30 +125,58 @@ def sky_plot(image, frame, size, heading_rad=None):
     draw.line([cx, cy - r, cx, cy + r], fill=(200, 200, 200, 80))
     label = font(max(9, size // 11))
     draw.text((cx - label.size // 3, cy - r - 1), "N", font=label, fill=(235, 235, 235))
-    dot = max(3, size // 26)
-    tag = font(max(8, size // 15))
-    # Blocked first, so the received ones draw on top; each labelled with its
-    # system letter and PRN (G GPS, E Galileo, J QZSS, C BeiDou).
-    for entry in sorted(sky, key=lambda s: s[2] != "blocked"):
+    dot = max(4, size // 30)
+    tag = font(max(10, size // 17))
+    placed = []  # label boxes, and the satellites' marks, to avoid
+
+    def mark(x, y, system, colour, hollow):
+        outline = colour + (230,) if hollow else (10, 12, 18, 255)
+        fill = None if hollow else colour + (255,)
+        if system == "E":
+            draw.rectangle([x - dot, y - dot, x + dot, y + dot], fill=fill, outline=outline)
+        elif system == "C":
+            draw.polygon([(x, y - dot - 1), (x + dot + 1, y + dot), (x - dot - 1, y + dot)], fill=fill, outline=outline)
+        elif system == "J":
+            d = dot + 1
+            draw.polygon([(x, y - d), (x + d, y), (x, y + d), (x - d, y)], fill=fill, outline=outline)
+        else:
+            draw.ellipse([x - dot, y - dot, x + dot, y + dot], fill=fill, outline=outline)
+
+    points = []
+    for entry in sky:
         az, el, path, system = entry[:4]
         prn = entry[4] if len(entry) > 4 else None
         rr = r * (90 - el) / 90
         a = math.radians(az)
-        x, y = cx + rr * math.sin(a), cy - rr * math.cos(a)
-        colour = SKY_COLOURS.get(path, (200, 200, 200))
-        if path == "blocked":
-            draw.ellipse([x - dot + 1, y - dot + 1, x + dot - 1, y + dot - 1], outline=colour + (220,), width=1)
-        else:
-            draw.ellipse([x - dot, y - dot, x + dot, y + dot], fill=colour + (255,), outline=(10, 12, 18, 255))
-        if prn is not None:
-            name = f"{system}{prn:02d}"
-            shade = (235, 235, 235, 235) if path != "blocked" else (170, 170, 170, 200)
-            draw.text((x + dot + 1, y - tag.size // 2 - 1), name, font=tag, fill=shade)
+        points.append((cx + rr * math.sin(a), cy - rr * math.cos(a), path, system, prn))
+    for x, y, *_ in points:
+        placed.append((x - dot, y - dot, x + dot, y + dot))
+    # Blocked first, so the received ones draw on top.
+    for x, y, path, system, _prn in sorted(points, key=lambda p: p[2] != "blocked"):
+        mark(x, y, system, SKY_COLOURS.get(path, (200, 200, 200)), path == "blocked")
+    # Names where they fit: the reflected and diffracted first, then QZSS,
+    # then the rest received; the blocked are left unnamed.
+    rank = {"nlos": 0, "diffracted": 0, "los": 2}
+    named = [p for p in points if p[2] != "blocked" and p[4] is not None]
+    named.sort(key=lambda p: rank.get(p[2], 3) - (p[3] == "J"))
+    for x, y, path, system, prn in named:
+        name = f"{system}{prn:02d}"
+        w = draw.textlength(name, font=tag)
+        for lx, ly in ((x + dot + 2, y - tag.size / 2), (x - dot - 2 - w, y - tag.size / 2), (x - w / 2, y - dot - tag.size - 1), (x - w / 2, y + dot + 1)):
+            box = (lx - 1, ly, lx + w + 1, ly + tag.size)
+            inside = math.hypot((box[0] + box[2]) / 2 - cx, (box[1] + box[3]) / 2 - cy) < r
+            others = [b for b in placed if not (b[0] <= x <= b[2] and b[1] <= y <= b[3])]
+            if inside and not any(box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3] for b in others):
+                colour = (255, 150, 140) if path in ("nlos", "diffracted") else (235, 235, 235)
+                draw.text((lx, ly - 1), name, font=tag, fill=colour, stroke_width=2, stroke_fill=(10, 12, 18))
+                placed.append(box)
+                break
     counts = {k: sum(1 for s in sky if s[2] == k) for k in SKY_COLOURS}
-    small = font(max(9, size // 12))
+    small = font(max(9, size // 16))
     parts = [
         (f"{counts['los']} direct", SKY_COLOURS["los"]),
-        (f"{counts['nlos'] + counts['diffracted']} reflected", SKY_COLOURS["nlos"]),
+        (f"{counts['nlos']} reflected", (255, 110, 100)),
+        (f"{counts['diffracted']} diffracted", (190, 130, 255)),
         (f"{counts['blocked']} blocked", (190, 190, 190)),
     ]
     gap = draw.textlength("  ", font=small)
@@ -159,6 +187,17 @@ def sky_plot(image, frame, size, heading_rad=None):
     for text, colour in parts:
         draw.text((x, y), text, font=small, fill=colour)
         x += draw.textlength(text, font=small) + gap
+    # The shapes' legend.
+    y += small.size + 4
+    legend = [("G", "GPS"), ("E", "Galileo"), ("C", "BeiDou"), ("J", "QZSS")]
+    widths = [dot * 2 + 4 + draw.textlength(n, font=small) for _, n in legend]
+    tw = sum(widths) + gap * (len(legend) - 1)
+    x = min(cx - tw / 2, image.width - tw - 4)
+    draw.rectangle([x - 3, y, x + tw + 3, y + small.size + 2], fill=(10, 12, 18, 150))
+    for (system, name), w in zip(legend, widths):
+        mark(x + dot, y + small.size / 2 + 1, system, (225, 225, 225), False)
+        draw.text((x + dot * 2 + 4, y), name, font=small, fill=(225, 225, 225))
+        x += w + gap
 
 
 def caption(image, area, frame, width):
@@ -183,7 +222,7 @@ def caption(image, area, frame, width):
         font=small,
         fill=(235, 235, 235),
     )
-    sky_plot(image, frame, width // 4)
+    sky_plot(image, frame, width // 3)
     return image
 
 
