@@ -1,0 +1,8 @@
+- `rne_render_wgpu::SunLight` and `WgpuRenderBackend::set_sun` / `sun`: the direction,
+  ambient, diffuse and shadow strength of the directional light, and an optional
+  `shadow_focus` that fits the shadow map to a horizontal radius around a point instead
+  of the whole scene (a city several hundred metres across otherwise leaves each texel
+  metres wide). Defaults are unchanged.
+- Example 152 `--render-golden-hour`: a low sun from the west-southwest under an evening
+  sky, with the shadow map kept within 90 m of the camera's focus. Untextured concrete
+  is a weathered grey that no longer burns out in the sun.

@@ -18,7 +18,7 @@ use rne_render::{
     Camera, EnvironmentLighting, EnvironmentMap, PbrMaterial, RenderBackend, RenderScene,
     RenderSceneItem, TriangleMesh,
 };
-use rne_render_wgpu::{CameraOrbit, TaaSettings, WgpuRenderBackend};
+use rne_render_wgpu::{CameraOrbit, SunLight, TaaSettings, WgpuRenderBackend};
 use rne_slam::LocalizationSource;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::path::Path;
@@ -163,6 +163,77 @@ fn push(
     }
 }
 
+/// `--render-golden-hour`: a low sun from the west-southwest under a warm
+/// evening sky, with the shadow map kept around the robot.
+fn golden_hour() -> bool {
+    std::env::args().any(|a| a == "--render-golden-hour")
+}
+
+/// The sky and the sun of the render, and the colour it clears to.
+fn lighting(backend: &mut WgpuRenderBackend) -> [f32; 4] {
+    if !golden_hour() {
+        backend.set_environment(environment());
+        return [0.58, 0.70, 0.93, 1.0];
+    }
+    backend.set_environment(evening_environment());
+    // 15 degrees up, from 250 degrees (west-southwest), in the renderer's
+    // frame (x east, y up, z south).
+    let (elevation, azimuth) = (15.0_f64.to_radians(), 250.0_f64.to_radians());
+    let to_sun = p(
+        elevation.cos() * azimuth.sin(),
+        elevation.cos() * azimuth.cos(),
+        elevation.sin(),
+    );
+    backend.set_sun(SunLight {
+        direction: [to_sun.x as f32, to_sun.y as f32, to_sun.z as f32],
+        ambient: 0.34,
+        diffuse: 0.95,
+        shadow_strength: 0.88,
+        shadow_focus: None,
+    });
+    [0.96, 0.74, 0.52, 1.0]
+}
+
+/// Keeps the shadow map within 90 m of `focus` (golden hour only).
+fn focus_shadows(backend: &mut WgpuRenderBackend, focus: Vec3) {
+    if golden_hour() {
+        let sun = SunLight {
+            shadow_focus: Some(([focus.x, focus.y, focus.z], 90.0)),
+            ..backend.sun()
+        };
+        backend.set_sun(sun);
+    }
+}
+
+/// An evening sky: deep blue overhead, orange toward the horizon, warm
+/// ground light.
+fn evening_environment() -> EnvironmentLighting {
+    let (width, height) = (64, 32);
+    let mut rgba = Vec::new();
+    for row in 0..height {
+        let y = row as f32 / (height - 1) as f32;
+        for _ in 0..width {
+            let (r, g, b) = if y < 0.5 {
+                // 0 at the zenith, 1 at the horizon.
+                let h = (y * 2.0).powf(1.6);
+                (0.28 + 0.70 * h, 0.36 + 0.36 * h, 0.62 - 0.12 * h)
+            } else {
+                (0.42, 0.33, 0.26)
+            };
+            rgba.extend([r, g, b, 1.0]);
+        }
+    }
+    EnvironmentLighting {
+        map: Some(Arc::new(
+            EnvironmentMap::from_rgba32f(width, height, rgba).expect("environment"),
+        )),
+        intensity: 0.85,
+        diffuse_strength: 1.0,
+        specular_strength: 0.45,
+        rotation_rad: 0.0,
+    }
+}
+
 /// A clear-day sky.
 fn environment() -> EnvironmentLighting {
     let (width, height) = (64, 32);
@@ -234,7 +305,8 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
     push(
         &mut scene,
         concrete,
-        linear([205, 198, 186]),
+        // Weathered concrete: a lighter grey burns out in a low sun.
+        linear([172, 165, 154]),
         0.85,
         0.0,
         [0.0; 3],
@@ -426,7 +498,8 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
         items.push(item);
     }
     if !plain.positions.is_empty() {
-        items.push(plain.item(linear([190, 186, 178]), 0.85, 0.0, [0.0; 3]));
+        // A mid-grey render, as the photos are: a light one burns out in the sun.
+        items.push(plain.item(linear([138, 132, 124]), 0.85, 0.0, [0.0; 3]));
     }
     println!(
         "  {} facade photos in {atlases} atlases ({cell} px each), {} textured triangles",
@@ -937,7 +1010,7 @@ fn minimap(city: &PlateauCity, route: &[(f64, f64)], run: &RunReport) -> serde_j
 pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let mut backend = WgpuRenderBackend::new()?;
-    backend.set_environment(environment());
+    let clear = lighting(&mut backend);
     let (scene, _) = static_city(city, route);
     let mut camera = Camera::new(WIDTH, HEIGHT, 0.9);
     camera.far_m = if city.scenery.is_some() {
@@ -955,12 +1028,9 @@ pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> R
             distance_m: if k % 2 == 0 { 42.0 } else { 140.0 },
             focus: p(a.0, a.1, city.ground_m(a.0, a.1) + 3.0),
         };
-        let image = backend.render_scene_camera(
-            &camera,
-            &orbit.camera_transform(),
-            &scene,
-            [0.58, 0.70, 0.93, 1.0],
-        )?;
+        focus_shadows(&mut backend, orbit.focus);
+        let image =
+            backend.render_scene_camera(&camera, &orbit.camera_transform(), &scene, clear)?;
         write_png(
             &dir.join(format!("preview_{k}.png")),
             WIDTH,
@@ -986,7 +1056,7 @@ pub(crate) fn render(
         .map_or(Ok(2), |v| v.parse())?;
     std::fs::create_dir_all(dir)?;
     let mut backend = WgpuRenderBackend::new()?;
-    backend.set_environment(environment());
+    let clear = lighting(&mut backend);
     backend.set_taa(TaaSettings {
         enabled: false,
         ..TaaSettings::default()
@@ -1039,12 +1109,9 @@ pub(crate) fn render(
         let orbit = chase.update(frame);
         let mut scene = base_scene.clone();
         frame_items(&mut scene, &gnss_scene, city, &streets, run, frame);
-        let image = backend.render_scene_camera(
-            &camera,
-            &orbit.camera_transform(),
-            &scene,
-            [0.58, 0.70, 0.93, 1.0],
-        )?;
+        focus_shadows(&mut backend, orbit.focus);
+        let image =
+            backend.render_scene_camera(&camera, &orbit.camera_transform(), &scene, clear)?;
         let name = format!("frame_{k:04}.png");
         write_png(&dir.join(&name), WIDTH, HEIGHT, &image.color.rgba8)?;
         let error =

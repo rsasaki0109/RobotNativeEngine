@@ -16,6 +16,7 @@ pub struct WgpuRenderBackend {
     adapter_info: wgpu::AdapterInfo,
     primitive: Option<PrimitiveRenderer>,
     environment: EnvironmentLighting,
+    sun: crate::SunLight,
     taa: TaaSettings,
 }
 
@@ -69,6 +70,7 @@ impl WgpuRenderBackend {
             adapter_info,
             primitive: None,
             environment: EnvironmentLighting::default(),
+            sun: crate::SunLight::default(),
             taa: TaaSettings::default(),
         })
     }
@@ -102,6 +104,20 @@ impl WgpuRenderBackend {
         &self.adapter_info
     }
 
+    /// The directional light of subsequent renders.
+    pub fn sun(&self) -> crate::SunLight {
+        self.sun
+    }
+
+    /// Sets the directional light ("sun") for subsequent renders.
+    pub fn set_sun(&mut self, sun: crate::SunLight) {
+        self.sun = sun;
+        if let Some(renderer) = self.primitive.as_mut() {
+            renderer.set_sun(sun);
+        }
+        self.reset_taa_history();
+    }
+
     /// Replaces the temporal anti-aliasing settings for subsequent renders.
     pub fn set_taa(&mut self, settings: TaaSettings) {
         self.taa = settings.sanitized();
@@ -130,6 +146,7 @@ impl WgpuRenderBackend {
                 wgpu::TextureFormat::Rgba8UnormSrgb,
             );
             renderer.set_taa(self.taa);
+            renderer.set_sun(self.sun);
             self.primitive = Some(renderer);
         }
         Ok(self.primitive.as_mut().expect("primitive renderer"))
