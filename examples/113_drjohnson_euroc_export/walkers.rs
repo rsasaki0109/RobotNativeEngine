@@ -136,6 +136,9 @@ fn unit_random(seed: u64) -> f64 {
 /// per camera frame (the rest is the previous heading), so it turns smoothly.
 const HEADING_BLEND: f64 = 0.25;
 
+/// At most this many walkers with `RNE_WALKER_SCENE` (models are reused).
+const MAX_SCENE_WALKERS: usize = 32;
+
 impl Walkers {
     /// From the environment, or `None` without `RNE_WALKERS`.
     pub(crate) fn from_env() -> Option<Self> {
@@ -144,12 +147,23 @@ impl Walkers {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(4)
-            .min(LINES.len());
+            // Scenes may have more people than lines; they reuse the models.
+            .min(if std::env::var_os("RNE_WALKER_SCENE").is_some() {
+                MAX_SCENE_WALKERS
+            } else {
+                LINES.len()
+            });
         let scale: f64 = std::env::var("RNE_WALKER_SCALE")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(1.0);
-        let phases = (0..count).map(|i| load_phases(&dir, i)).collect::<Vec<_>>();
+        let models = (0..)
+            .take_while(|k| dir.join(format!("walker_{k}_phase_0.ply")).exists())
+            .count()
+            .max(1);
+        let phases = (0..count)
+            .map(|i| load_phases(&dir, i % models))
+            .collect::<Vec<_>>();
         println!(
             "walkers: {count} x {} phases, scale {scale}",
             phases.first().map_or(0, Vec::len)
