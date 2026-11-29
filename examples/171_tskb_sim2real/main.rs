@@ -14,19 +14,24 @@
 //! 2. **Pseudorange residuals.** Real and simulated C1C go through the same
 //!    single-frequency processing (broadcast orbit and clock, Klobuchar,
 //!    Saastamoinen, a common clock per epoch removed); the spread of what is
-//!    left shows whether the simulated error budget is the real one's size.
+//!    left shows whether the simulated error budget is the real one's size,
+//!    with the default ionosphere truth (1.4 x Klobuchar) and with the real
+//!    ionosphere of that hour from a UPC global ionosphere map
+//!    (`assets/gnss/upc_gim_20261126_0204.inx`).
 //!
 //! Run: `cargo run --release -p tskb_sim2real --example 171_tskb_sim2real`
 
 use rne_gnss::{
-    azimuth_elevation, parse_rinex3_navigation, parse_rinex3_observation, saastamoinen_delay_m,
-    EnuFrame, Geodetic, GnssReceiver, GnssScene, GnssSystem, GnssTime, ReceiverConfig,
-    RinexNavigation, SatelliteId, SignalConfig, SignalKind, EARTH_ROTATION_RAD_S,
-    SPEED_OF_LIGHT_M_S,
+    azimuth_elevation, parse_ionex, parse_rinex3_navigation, parse_rinex3_observation,
+    saastamoinen_delay_m, EnuFrame, Geodetic, GnssReceiver, GnssScene, GnssSystem, GnssTime,
+    IonexMaps, ReceiverConfig, RinexNavigation, SatelliteId, SignalConfig, SignalKind,
+    EARTH_ROTATION_RAD_S, SPEED_OF_LIGHT_M_S,
 };
 use rne_math::Vec3;
+use std::sync::Arc;
 
 const OBS: &str = include_str!("../../assets/gnss/tskb_20261126_0204_5min.rnx");
+const GIM: &str = include_str!("../../assets/gnss/upc_gim_20261126_0204.inx");
 const NAV: &str = include_str!("../../assets/gnss/brdc_20261126_0204.rnx");
 const MASK_DEG: f64 = 10.0;
 
@@ -155,6 +160,7 @@ fn simulated_samples(
     times: &[GnssTime],
     receiver: Vec3,
     signal: SignalConfig,
+    ionosphere: Option<Arc<IonexMaps>>,
 ) -> Vec<Sample> {
     let frame = EnuFrame::new(Geodetic::from_ecef(receiver));
     let epoch0 = times[0];
@@ -170,6 +176,7 @@ fn simulated_samples(
         ..ReceiverConfig::default()
     })
     .expect("receiver");
+    sim.set_true_ionosphere(ionosphere);
     // A reference station: open sky, antenna on a pillar 1.5 m above a roof.
     let mut scene = GnssScene::open_sky();
     if let Some(ground) = scene.ground.as_mut() {
@@ -233,6 +240,7 @@ struct Report {
     cn0_rms_calibrated_db: f64,
     residual_rms_real_m: f64,
     residual_rms_sim_m: f64,
+    residual_rms_gim_m: f64,
     tracked_real: f64,
     tracked_sim: f64,
 }
@@ -247,8 +255,10 @@ fn compare(print: bool) -> Report {
         cn0_zenith_dbhz: fitted.1,
         ..default_signal
     };
-    let sim_default = simulated_samples(&nav, &times, receiver, default_signal);
-    let sim_calibrated = simulated_samples(&nav, &times, receiver, calibrated_signal);
+    let sim_default = simulated_samples(&nav, &times, receiver, default_signal, None);
+    let sim_calibrated = simulated_samples(&nav, &times, receiver, calibrated_signal, None);
+    let gim = Arc::new(parse_ionex(GIM).expect("bundled IONEX"));
+    let sim_gim = simulated_samples(&nav, &times, receiver, calibrated_signal, Some(gim));
 
     // C/N0 error of each model against the real samples, by elevation bin.
     let bins: Vec<(f64, f64)> = (1..9)
@@ -288,6 +298,10 @@ fn compare(print: bool) -> Report {
         .iter()
         .map(|r| r.0)
         .collect();
+    let gim_res: Vec<f64> = residuals(&nav, &sim_gim, &times, receiver, false)
+        .iter()
+        .map(|r| r.0)
+        .collect();
     let per_epoch = |s: &[Sample]| s.len() as f64 / times.len() as f64;
     let report = Report {
         fitted,
@@ -295,6 +309,7 @@ fn compare(print: bool) -> Report {
         cn0_rms_calibrated_db: rms(&errors.1),
         residual_rms_real_m: rms(&real_res),
         residual_rms_sim_m: rms(&sim_res),
+        residual_rms_gim_m: rms(&gim_res),
         tracked_real: per_epoch(&real),
         tracked_sim: per_epoch(&sim_default),
     };
@@ -304,8 +319,12 @@ fn compare(print: bool) -> Report {
             report.fitted.0, report.fitted.1, report.cn0_rms_default_db, report.cn0_rms_calibrated_db
         );
         println!(
-            "\nGPS above {MASK_DEG}°: {:.1} tracked per epoch (TSKB) vs {:.1} (simulated)\npseudorange residual RMS after broadcast corrections and a per-epoch clock: TSKB {:.2} m, simulated {:.2} m",
-            report.tracked_real, report.tracked_sim, report.residual_rms_real_m, report.residual_rms_sim_m
+            "\nGPS above {MASK_DEG}°: {:.1} tracked per epoch (TSKB) vs {:.1} (simulated)\npseudorange residual RMS after broadcast corrections and a per-epoch clock:\n  TSKB {:.2} m; simulated {:.2} m (ionosphere 1.4 x Klobuchar), {:.2} m (UPC global ionosphere map)",
+            report.tracked_real,
+            report.tracked_sim,
+            report.residual_rms_real_m,
+            report.residual_rms_sim_m,
+            report.residual_rms_gim_m
         );
     }
     report

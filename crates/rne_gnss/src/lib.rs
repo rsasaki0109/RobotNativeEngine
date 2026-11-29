@@ -11,6 +11,7 @@
 //!   (open IGS data): the sky of a real date and place.
 //! * [`rinex_obs`] — real receiver observations (RINEX 3) to set against
 //!   the simulated receiver.
+//! * [`ionex`] — IGS global ionosphere maps as the true ionosphere.
 //! * [`atmosphere`] — Klobuchar ionosphere and Saastamoinen troposphere.
 //! * [`raytrace`] — line-of-sight occlusion, multi-bounce specular
 //!   reflections (image method), and knife-edge diffraction over box edges,
@@ -36,6 +37,7 @@ pub mod atmosphere;
 pub mod components;
 pub mod ephemeris;
 pub mod geodesy;
+pub mod ionex;
 pub mod mesh;
 pub mod orbit;
 pub mod raytrace;
@@ -56,6 +58,7 @@ pub use atmosphere::{
 pub use components::GnssAntenna;
 pub use ephemeris::{BroadcastEphemeris, Harmonics, NavigationMessage};
 pub use geodesy::{azimuth_elevation, EnuFrame, Geodetic};
+pub use ionex::{l1_delay_m_per_tecu, parse_ionex, IonexError, IonexMaps, IONEX_GPS_MINUS_UTC_S};
 pub use mesh::{box_triangles, DiffractionEdge, MeshTriangle, TriangleMesh};
 pub use orbit::{
     Constellation, GnssSystem, KeplerOrbit, Satellite, SatelliteId, EARTH_ROTATION_RAD_S,

@@ -11,6 +11,9 @@
     # Observations of an IGS station (needs `pip install hatanaka`):
     python3 scripts/fetch_open_geodata.py igsobs --station TSKB00JPN --date 2026-11-26
 
+    # UPC rapid global ionosphere maps (IONEX, hourly):
+    python3 scripts/fetch_open_geodata.py gim --date 2026-11-26
+
     # JMA AMeDAS ten-minute weather of one station and day (last ~10 days only):
     python3 scripts/fetch_open_geodata.py amedas --station 40336 --date 2026-11-26
 
@@ -40,6 +43,7 @@ import datetime
 import gzip
 import math
 import pathlib
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -121,6 +125,21 @@ def fetch_igsobs(args):
     print(path)
 
 
+GIM = "https://chapman.upc.es/tomion/rapid/{year}/{doy:03d}_{yy:02d}{month:02d}{day:02d}.15min/UPC0OPSRAP_{year}{doy:03d}0000_01D_01H_GIM.INX.Z"
+
+
+def fetch_gim(args):
+    date = datetime.date.fromisoformat(args.date)
+    doy = date.timetuple().tm_yday
+    url = GIM.format(year=date.year, doy=doy, yy=date.year % 100, month=date.month, day=date.day)
+    path = OUT / "gim" / pathlib.Path(url).name.removesuffix(".Z")
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # gzip reads Unix compress (.Z) files.
+        path.write_bytes(subprocess.run(["gzip", "-dc"], input=get(url), capture_output=True, check=True).stdout)
+    print(path)
+
+
 AMEDAS = "https://www.jma.go.jp/bosai/amedas/data/point/{station}/{day}_{hour:02d}.json"
 
 
@@ -154,11 +173,13 @@ def main():
     igsobs = sub.add_parser("igsobs", help="IGS station observations (RINEX 3)")
     igsobs.add_argument("--station", required=True, help="9-character name, e.g. TSKB00JPN")
     igsobs.add_argument("--date", required=True, help="YYYY-MM-DD")
+    gim = sub.add_parser("gim", help="UPC rapid global ionosphere maps (IONEX)")
+    gim.add_argument("--date", required=True, help="YYYY-MM-DD")
     amedas = sub.add_parser("amedas", help="JMA AMeDAS ten-minute weather")
     amedas.add_argument("--station", required=True, help="station code, e.g. 40336")
     amedas.add_argument("--date", required=True, help="YYYY-MM-DD (JST)")
     args = parser.parse_args()
-    {"dem": fetch_dem, "brdc": fetch_brdc, "igsobs": fetch_igsobs, "amedas": fetch_amedas}[args.command](args)
+    {"dem": fetch_dem, "brdc": fetch_brdc, "igsobs": fetch_igsobs, "gim": fetch_gim, "amedas": fetch_amedas}[args.command](args)
 
 
 if __name__ == "__main__":

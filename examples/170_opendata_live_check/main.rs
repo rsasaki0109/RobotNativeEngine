@@ -11,7 +11,7 @@
 //!
 //! Run: `cargo run -p opendata_live_check --example 170_opendata_live_check [-- DIR]`
 
-use rne_gnss::{parse_rinex3_navigation, parse_rinex3_observation, GnssSystem};
+use rne_gnss::{parse_ionex, parse_rinex3_navigation, parse_rinex3_observation, GnssSystem};
 use rne_opendata::{decode_gsi_png, parse_amedas_point_json, parse_gsi_txt, TileId};
 use std::path::{Path, PathBuf};
 
@@ -102,6 +102,25 @@ fn check_observations(text: &str) -> Result<String, String> {
     ))
 }
 
+fn check_ionex(text: &str) -> Result<String, String> {
+    let maps = parse_ionex(text).map_err(|e| e.to_string())?;
+    let values: Vec<f64> = maps
+        .vtec_tecu
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|v| v.is_finite())
+        .collect();
+    let max = values.iter().copied().fold(0.0, f64::max);
+    if values.is_empty() || !(1.0..400.0).contains(&max) {
+        return Err(format!("implausible VTEC maximum {max} TECU"));
+    }
+    Ok(format!(
+        "{} maps, VTEC up to {max:.0} TECU",
+        maps.epochs.len()
+    ))
+}
+
 fn check_tile(path: &Path, bytes: &[u8]) -> Result<String, String> {
     let id = tile_id(path).ok_or("path is not <z>/<x>/<y>")?;
     let tile = if path.extension().is_some_and(|e| e == "png") {
@@ -164,6 +183,8 @@ fn check_file(path: &Path) -> Option<Check> {
         && (name.ends_with(".png") || name.ends_with(".txt"))
     {
         check_tile(path, &bytes)
+    } else if name.to_lowercase().ends_with(".inx") {
+        check_ionex(&String::from_utf8_lossy(&bytes))
     } else if name.contains("amedas") && name.ends_with(".json") {
         check_amedas(&String::from_utf8_lossy(&bytes))
     } else {

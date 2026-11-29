@@ -232,7 +232,10 @@ C/N0-against-elevation curve, a least-squares fit (31.0 dB-Hz at the
 horizon, 52.0 at the zenith) brings it within 0.5 dB, both track 7.9
 satellites above 10°, and after the same processing the real pseudorange
 residuals (1.85 m RMS) are about a quarter larger than the simulated ones
-(1.38 m). `RinexEphemeris::tgd_s` carries the broadcast group delay that
+(1.38 m). Taking the real ionosphere of that hour from a UPC global
+ionosphere map (`rne_gnss::ionex`, IONEX; `GnssReceiver::set_true_ionosphere`
+replaces the scaled Klobuchar truth with the maps' single-layer slant delay)
+barely changes that (1.42 m). `RinexEphemeris::tgd_s` carries the broadcast group delay that
 single-frequency processing of real data needs.
 
 Measured surface weather can replace the standard atmosphere as the true

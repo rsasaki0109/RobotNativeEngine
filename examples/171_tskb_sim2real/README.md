@@ -31,7 +31,8 @@ fit to TSKB: horizon 31.0 dB-Hz, zenith 52.0 dB-Hz (default 36.0 / 48.0)
 bin error RMS: default 2.72 dB, calibrated 0.54 dB
 
 GPS above 10°: 7.9 tracked per epoch (TSKB) vs 7.9 (simulated)
-pseudorange residual RMS after broadcast corrections and a per-epoch clock: TSKB 1.85 m, simulated 1.38 m
+pseudorange residual RMS after broadcast corrections and a per-epoch clock:
+  TSKB 1.85 m; simulated 1.38 m (ionosphere 1.4 x Klobuchar), 1.42 m (UPC global ionosphere map)
 ```
 
 * **C/N0.** The default antenna model (36 dB-Hz at the horizon, 48 at the
@@ -49,9 +50,12 @@ pseudorange residual RMS after broadcast corrections and a per-epoch clock: TSKB
   simulated ones 1.38 m: the simulated error budget (satellite errors 0.6 m,
   40 % of the ionosphere left by Klobuchar, thermal noise and multipath) is
   about a quarter too optimistic for this station and hour. The example
-  reports this rather than tuning it away; a larger
-  `ReceiverConfig::satellite_error_std_m` or `iono_truth_scale` would close
-  it.
+  reports this rather than tuning it away.
+* **The real ionosphere.** With a UPC global ionosphere map of that hour as
+  the truth (`rne_gnss::parse_ionex`, `GnssReceiver::set_true_ionosphere`;
+  [`assets/gnss/upc_gim_20261126_0204.inx`](../../assets/gnss/README.md))
+  instead of 1.4 x Klobuchar, the simulated residuals barely change (1.42
+  m): on this quiet day the ionosphere is not what the simulation misses.
 
 GLONASS is skipped (no GLONASS orbits in `rne_gnss`); GEONET stations can
 be compared the same way once their RINEX files are at hand (GSI

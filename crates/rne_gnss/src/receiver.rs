@@ -403,6 +403,7 @@ pub struct GnssReceiver {
     last_epoch: Option<GnssEpoch>,
     tracks: BTreeMap<(SatelliteId, SignalKind), TrackState>,
     arcs: BTreeMap<(SatelliteId, SignalKind), u64>,
+    true_ionosphere: Option<std::sync::Arc<crate::ionex::IonexMaps>>,
 }
 
 impl GnssReceiver {
@@ -423,12 +424,21 @@ impl GnssReceiver {
             last_epoch: None,
             tracks: BTreeMap::new(),
             arcs: BTreeMap::new(),
+            true_ionosphere: None,
         })
     }
 
     /// Configuration.
     pub fn config(&self) -> &ReceiverConfig {
         &self.config
+    }
+
+    /// Makes global ionosphere maps (for example an IGS GIM, see
+    /// [`crate::ionex`]) the true ionosphere, replacing the scaled Klobuchar
+    /// model wherever the maps have a value; `None` restores the model. The
+    /// receiver's own correction stays the broadcast Klobuchar one.
+    pub fn set_true_ionosphere(&mut self, maps: Option<std::sync::Arc<crate::ionex::IonexMaps>>) {
+        self.true_ionosphere = maps;
     }
 
     /// The most recent epoch measured by [`Self::step`].
@@ -554,13 +564,21 @@ impl GnssReceiver {
 
             let propagation = trace_satellite(scene, antenna_enu_m, direction, &self.config.trace);
             let atmosphere = self.config.atmosphere;
-            let iono_l1 = atmosphere.klobuchar.delay_l1_m(
-                time,
-                receiver_geodetic.latitude_rad,
-                receiver_geodetic.longitude_rad,
-                azimuth_rad,
-                elevation_rad,
-            ) * atmosphere.iono_truth_scale;
+            let iono_l1 = self
+                .true_ionosphere
+                .as_ref()
+                .and_then(|maps| {
+                    maps.slant_delay_l1_m(time, &receiver_geodetic, azimuth_rad, elevation_rad)
+                })
+                .unwrap_or_else(|| {
+                    atmosphere.klobuchar.delay_l1_m(
+                        time,
+                        receiver_geodetic.latitude_rad,
+                        receiver_geodetic.longitude_rad,
+                        azimuth_rad,
+                        elevation_rad,
+                    ) * atmosphere.iono_truth_scale
+                });
             let tropo = atmosphere.truth_tropo_delay_m(
                 receiver_geodetic.latitude_rad,
                 receiver_geodetic.height_m,
