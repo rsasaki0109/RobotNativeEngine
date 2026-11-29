@@ -349,7 +349,44 @@ const GRID_YAWS: usize = 8;
 /// Base height of the Dr Johnson robot (its scene spawn).
 const GRID_BASE_Y_M: f64 = 0.25;
 
-/// Renders the left camera at every pose of the localizability grid, as a
+/// The localizability grid's poses `(x, z, yaw)`.
+fn grid_poses() -> Vec<(f64, f64, f64)> {
+    let columns = ((GRID_X.1 - GRID_X.0) / GRID_STEP_M).round() as usize + 1;
+    let rows = ((GRID_Z.1 - GRID_Z.0) / GRID_STEP_M).round() as usize + 1;
+    let mut poses = Vec::new();
+    for row in 0..rows {
+        for column in 0..columns {
+            for k in 0..GRID_YAWS {
+                poses.push((
+                    GRID_X.0 + column as f64 * GRID_STEP_M,
+                    GRID_Z.0 + row as f64 * GRID_STEP_M,
+                    std::f64::consts::TAU * k as f64 / GRID_YAWS as f64,
+                ));
+            }
+        }
+    }
+    poses
+}
+
+/// Poses `x,z,yaw` one per line (`#` comments), for `RNE_POSES`.
+fn read_poses(path: &Path) -> Result<Vec<(f64, f64, f64)>, Box<dyn Error>> {
+    let mut poses = Vec::new();
+    for line in fs::read_to_string(path)?.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let v: Vec<f64> = line.split(',').map(str::parse).collect::<Result<_, _>>()?;
+        if v.len() != 3 {
+            return Err(io::Error::other(format!("RNE_POSES line needs x,z,yaw: {line}")).into());
+        }
+        poses.push((v[0], v[1], v[2]));
+    }
+    Ok(poses)
+}
+
+/// Renders the left camera at every pose of the localizability grid (or,
+/// with `RNE_POSES=FILE`, at the poses listed there), as a
 /// `EuRoC` `mav0/cam0` folder (one image per pose, 1 ms apart) and
 /// `grid.csv` (`timestamp_ns,x,z,yaw`), so a localizer can be run over it
 /// and its result read back per pose.
@@ -373,41 +410,36 @@ fn localizability_grid(output: &Path) -> Result<(), Box<dyn Error>> {
     let camera = Camera::new(CAMERA_WIDTH, CAMERA_HEIGHT, CAMERA_FOV_Y_RAD);
     let mut cam0_csv = String::from("#timestamp [ns],filename\n");
     let mut grid_csv = String::from("timestamp_ns,x,z,yaw\n");
-    let columns = ((GRID_X.1 - GRID_X.0) / GRID_STEP_M).round() as usize + 1;
-    let rows = ((GRID_Z.1 - GRID_Z.0) / GRID_STEP_M).round() as usize + 1;
+    let poses = match std::env::var("RNE_POSES") {
+        Ok(path) => read_poses(Path::new(&path))?,
+        Err(_) => grid_poses(),
+    };
     let mut index = 0_u64;
-    for row in 0..rows {
-        for column in 0..columns {
-            let x = GRID_X.0 + column as f64 * GRID_STEP_M;
-            let z = GRID_Z.0 + row as f64 * GRID_STEP_M;
-            for k in 0..GRID_YAWS {
-                let yaw = std::f64::consts::TAU * k as f64 / GRID_YAWS as f64;
-                let base = Transform3::from_translation_rotation(
-                    Vec3::new(x, GRID_BASE_Y_M, z),
-                    Quat::from_rotation_y(yaw),
-                );
-                let pass = render_hybrid_scene_camera(
-                    &mut backend,
-                    &mut background,
-                    &camera,
-                    &camera_pose(base, -0.5 * STEREO_BASELINE_M),
-                    &hybrid,
-                    CLEAR_COLOR,
-                )
-                .map_err(|error| io::Error::other(format!("grid render: {error}")))?;
-                index += 1;
-                let timestamp_ns = index * 1_000_000;
-                let name = format!("{timestamp_ns}.png");
-                write_gray_png(
-                    &data.join(&name),
-                    pass.color.width,
-                    pass.color.height,
-                    &rgba_to_luma(&pass.color.rgba8),
-                )?;
-                cam0_csv.push_str(&format!("{timestamp_ns},{name}\n"));
-                grid_csv.push_str(&format!("{timestamp_ns},{x:.3},{z:.3},{yaw:.6}\n"));
-            }
-        }
+    for &(x, z, yaw) in &poses {
+        let base = Transform3::from_translation_rotation(
+            Vec3::new(x, GRID_BASE_Y_M, z),
+            Quat::from_rotation_y(yaw),
+        );
+        let pass = render_hybrid_scene_camera(
+            &mut backend,
+            &mut background,
+            &camera,
+            &camera_pose(base, -0.5 * STEREO_BASELINE_M),
+            &hybrid,
+            CLEAR_COLOR,
+        )
+        .map_err(|error| io::Error::other(format!("grid render: {error}")))?;
+        index += 1;
+        let timestamp_ns = index * 1_000_000;
+        let name = format!("{timestamp_ns}.png");
+        write_gray_png(
+            &data.join(&name),
+            pass.color.width,
+            pass.color.height,
+            &rgba_to_luma(&pass.color.rgba8),
+        )?;
+        cam0_csv.push_str(&format!("{timestamp_ns},{name}\n"));
+        grid_csv.push_str(&format!("{timestamp_ns},{x:.3},{z:.3},{yaw:.6}\n"));
     }
     fs::write(output.join("mav0/cam0/data.csv"), cam0_csv)?;
     fs::write(output.join("grid.csv"), grid_csv)?;
