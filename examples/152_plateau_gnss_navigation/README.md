@@ -341,12 +341,21 @@ Nishi-Shinjuku crowd runs, one of which was lost (1.93 / 42.61 m), are
 at 0.19 / 0.23 m.
 
 One cell got worse: the hybrid in the Nishi-Shinjuku crowd + rain, at
-2.21 / 3.25 m (was 1.81 / 13.37 m), with an excursion of 17-29 m and up to
-32 s of dead reckoning in all three runs. Rain triples the range noise and
-returns some beams off drops; a likely cause is that against a field
-that rewards only the facades fewer of those noisy points score, so the
-hybrid's matches fall below its thresholds there for a while. It has not
-been traced yet.
+2.21 / 3.25 m (was 1.81 / 13.37 m), with an excursion of 17-29 m in all
+three runs. A trace found two causes. First, the robot made a safety stop
+(a pedestrian in its way) about 1 m off, its relocalizations failed, and
+after 50 of them the wide lost-robot search, meant for a robot that dead
+reckoned far, found a wrong place 28 m away. `HybridLocalizer` now makes
+that search only once the EKF's 3σ has outgrown the normal window. That
+alone does not rescue the run (2.58 / 3.90 m with it): the robot stopped
+in an open place, around (67, 79) m, with almost no mapped wall within
+the LiDAR's 40 m, so each scan has 1-8 returns, most of them off rain
+drops, and nothing to relocalize on. It waits there for up to 100 s, and
+then fifteen float fixes of the wet sky agree on a place 16 m off and
+re-anchor it. Requiring the wheels to move over such a run
+(`gnss_reanchor_min_travel_m`, 2 m) made it worse (3.61 / 7.80 m) and is
+not used. With BeiDou (next section) the same runs are at 0.08 m: GNSS
+has to hold the robot where a planar LiDAR has nothing to see.
 
 Before this change (the table as it was, RMSE median / worst):
 
