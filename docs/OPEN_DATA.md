@@ -20,6 +20,13 @@ excerpt keeps its source and license next to it.
 (`dem --lat --lon --radius-km [--kind dem5a_png --zoom 15]`,
 `brdc --date YYYY-MM-DD`, `amedas --station CODE --date YYYY-MM-DD`) into `target/opendata/`.
 
+Formats at the sources can change. [Example 170](../examples/170_opendata_live_check/main.rs)
+runs every fetched file through its parser with plausibility checks
+(satellite radii, terrain heights within Japan's range, temperatures), and
+the weekly `opendata-live` workflow fetches fresh IGS, GSI and AMeDAS data
+and runs it, so a change shows up within a week. Without arguments it
+checks the bundled excerpts, which `cargo test` covers.
+
 ## The real GNSS sky
 
 See [GNSS: Real skies](GNSS.md#real-skies-igs-broadcast-ephemerides). The

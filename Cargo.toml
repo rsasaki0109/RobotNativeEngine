@@ -142,6 +142,7 @@ members = [
   "examples/167_hachijojima_storm",
   "examples/168_sanjo_city_terrain",
   "examples/169_sanjo_drone_delivery",
+  "examples/170_opendata_live_check",
   "examples/79_tsukuba_full_run",
   "examples/80_ssl_adapter_smoke",
   "examples/81_g1_head_splat_background",

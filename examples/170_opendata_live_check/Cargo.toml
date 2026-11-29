@@ -1,0 +1,19 @@
+[package]
+name = "opendata_live_check"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+rne_gnss = { workspace = true }
+rne_opendata = { workspace = true }
+
+[[example]]
+name = "170_opendata_live_check"
+path = "main.rs"
+test = true

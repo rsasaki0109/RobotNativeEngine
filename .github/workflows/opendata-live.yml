@@ -1,0 +1,50 @@
+name: Open data live check
+
+# Fetches fresh IGS broadcast ephemerides, GSI elevation tiles and JMA
+# AMeDAS weather and runs them through the rne_gnss and rne_opendata parsers
+# (example 170), so a format change at a source shows up within a week.
+
+on:
+  schedule:
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "crates/rne_opendata/**"
+      - "crates/rne_gnss/src/rinex.rs"
+      - "examples/170_opendata_live_check/**"
+      - "scripts/fetch_open_geodata.py"
+      - ".github/workflows/opendata-live.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: Fetch and parse
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: opendata-live
+
+      - name: Fetch open data
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The IGS merged daily file is complete a day or two later.
+          python3 scripts/fetch_open_geodata.py brdc --date "$(date -u -d '3 days ago' +%F)"
+          python3 scripts/fetch_open_geodata.py dem --lat 36.2265 --lon 140.0977 --radius-km 0.5
+          python3 scripts/fetch_open_geodata.py dem --lat 37.6319 --lon 138.9551 --radius-km 0.3 --kind dem5a_png --zoom 15
+          # JMA keeps about ten days; yesterday in Japan is always online.
+          python3 scripts/fetch_open_geodata.py amedas --station 40336 --date "$(TZ=Asia/Tokyo date -d yesterday +%F)"
+
+      - name: Parse everything fetched
+        run: cargo run --locked -p opendata_live_check --example 170_opendata_live_check -- target/opendata
