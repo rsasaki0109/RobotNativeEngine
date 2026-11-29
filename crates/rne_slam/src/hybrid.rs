@@ -1303,6 +1303,16 @@ impl HybridLocalizer {
         if matched.score < self.config.lidar_init_min_score {
             return Ok(());
         }
+        let covariance = self.match_covariance(&points, sensor_from_base, matched.pose);
+        let mut matched = matched;
+        if self.config.lidar_anisotropic {
+            // Along a street canyon the scan pins the robot only across it:
+            // the best match along the street is arbitrary (a self-similar
+            // facade fits equally well metres away) and would restart the
+            // filter there. Keep the dead-reckoned position along the
+            // degenerate direction, as tracking does.
+            matched.pose = self.drop_degenerate_innovation(matched.pose, covariance);
+        }
         let config = AmclConfig {
             initial_translation_std_m: 0.15,
             initial_rotation_std_rad: 0.05,
@@ -1313,7 +1323,6 @@ impl HybridLocalizer {
         amcl.update(scan, odom_pose, sensor_from_base);
         self.amcl = Some(amcl);
         self.lidar_low_streak = 0;
-        let covariance = self.match_covariance(&points, sensor_from_base, matched.pose);
         self.fuse_lidar_pose(matched.pose, covariance)?;
         self.switch(LocalizationSource::Lidar, time_s);
         Ok(())
@@ -2211,6 +2220,78 @@ mod tests {
         let points = scan_points_2d(&scan_at(truth), 180);
         let c = room.match_covariance(&points, Pose2d::IDENTITY, truth);
         assert!(c[0][0] < 3.0 * c[1][1] && c[1][1] < 3.0 * c[0][0], "{c:?}");
+    }
+
+    #[test]
+    fn relocalizing_in_a_corridor_keeps_the_dead_reckoned_position_along_it() {
+        // A 60 m corridor, 4 m wide, along x: a scan pins y and yaw only.
+        // (In this ideal corridor the matcher also stays at its seed without
+        // the degenerate-direction rule; the rule matters where a nearly
+        // featureless street lets the match slide, as in example 152's
+        // Nishi-Shinjuku. This guards the property, not the mechanism.)
+        let mut grid = OccupancyGrid::new(800, 100, 0.1, Pose2d::new(-40.0, -5.0, 0.0)).unwrap();
+        for y in 0..grid.height() {
+            for x in 0..grid.width() {
+                let coord = GridCoord {
+                    x: x as isize,
+                    y: y as isize,
+                };
+                if grid.grid_to_world(coord).y.abs() >= 2.0 {
+                    grid.mark_occupied(coord);
+                } else {
+                    grid.mark_free(coord);
+                }
+            }
+        }
+        let beams = 180;
+        let scan = LaserScan2d {
+            time_s: 0.0,
+            frame: FrameId::new("laser"),
+            angle_min_rad: 0.0,
+            angle_increment_rad: TAU / beams as f64,
+            range_min_m: 0.05,
+            range_max_m: 12.0,
+            ranges_m: (0..beams)
+                .map(|b| {
+                    let s = (TAU * b as f64 / beams as f64).sin().abs();
+                    if s > 0.1 {
+                        (2.0 / s).min(12.0)
+                    } else {
+                        f64::INFINITY
+                    }
+                })
+                .collect(),
+        };
+        // The robot is at the origin; dead reckoning has it 3 m down the
+        // corridor and 0.6 m off its centre line.
+        let estimate = Pose2d::new(3.0, 0.6, 0.0);
+        let config = HybridLocalizerConfig {
+            lidar_anisotropic: true,
+            amcl: AmclConfig {
+                particle_count: 200,
+                ..AmclConfig::default()
+            },
+            ..HybridLocalizerConfig::default()
+        };
+        let mut localizer = HybridLocalizer::new(grid, estimate, config).unwrap();
+        for _ in 0..3 {
+            localizer
+                .update_gnss(Some(&good_fix(3.0, 0.6)), 0.0)
+                .unwrap();
+        }
+        for step in 0..3 {
+            localizer.update_gnss(None, step as f64).unwrap();
+        }
+        assert!(localizer.lidar_searching());
+        localizer
+            .update_lidar(&scan, Pose2d::IDENTITY, Pose2d::IDENTITY, 4.0)
+            .unwrap();
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
+        let pose = localizer.pose();
+        // Across the corridor the scan corrects it; along it nothing can,
+        // so the relocalization must not move it either way.
+        assert!(pose.y_m.abs() < 0.2, "{pose:?}");
+        assert!((pose.x_m - 3.0).abs() < 0.3, "{pose:?}");
     }
 
     #[test]
