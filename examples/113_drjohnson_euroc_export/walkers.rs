@@ -17,7 +17,10 @@
 //! m/s), across the robot's way, towards it or ahead of it the same way,
 //! facing where it goes; once it is behind the robot or 10 m away it appears
 //! ahead again. Seeded, so an episode repeats exactly. `RNE_CROWD_RANGE_M`
-//! (10) scales those distances, e.g. 4 for a room.
+//! (10) scales those distances. Indoors, `RNE_CROWD_AREA="x0,z0,x1,z1"` (RNE
+//! world) keeps them on that open floor instead: each enters at an edge,
+//! walks straight across to a point on the far side and leaves, so none
+//! walks through the furniture around it.
 //!
 //! With `RNE_WALKER_MODE=still` they stand at the start of their lines,
 //! facing along them, for the whole episode: people waiting or at a desk
@@ -58,6 +61,8 @@ pub(crate) struct Walkers {
     /// `crowd` mode: how far away a walker appears again (m, before
     /// `scale`); where it appears scales with it.
     crowd_range_m: f64,
+    /// `crowd` mode: the open floor (x0, z0, x1, z1) walkers stay on.
+    crowd_area: Option<[f64; 4]>,
     shown: Vec<usize>,
     /// `ahead` mode, per walker: last position (x, z), heading (unit x, z)
     /// and distance covered.
@@ -130,6 +135,13 @@ impl Walkers {
                 .and_then(|v| v.parse().ok())
                 .filter(|v: &f64| *v > 1.0)
                 .unwrap_or(10.0),
+            crowd_area: std::env::var("RNE_CROWD_AREA").ok().and_then(|text| {
+                let v: Vec<f64> = text
+                    .split(',')
+                    .filter_map(|f| f.trim().parse().ok())
+                    .collect();
+                (v.len() == 4 && v[2] > v[0] && v[3] > v[1]).then(|| [v[0], v[1], v[2], v[3]])
+            }),
         })
     }
 
@@ -267,6 +279,55 @@ impl Walkers {
                 spawns: 0,
             },
         };
+        if let Some([x0, z0, x1, z1]) = self.crowd_area {
+            let outside = walker.x < x0 - 0.05
+                || walker.x > x1 + 0.05
+                || walker.z < z0 - 0.05
+                || walker.z > z1 + 0.05;
+            if self.crowd_state[i].is_none() || outside {
+                // Enter at a point on one edge; walk to a point on the far
+                // half of the floor, and on until the far edge.
+                let seed = (i as u64 + 1) * 1_000_003 + walker.spawns * 7919;
+                let r = |n: u64| unit_random(seed + n);
+                let (w, h) = (x1 - x0, z1 - z0);
+                let edge = ((i as u64 + walker.spawns) % 4) as u8;
+                let (sx, sz, tx, tz) = match edge {
+                    0 => (
+                        x0,
+                        z0 + h * r(1),
+                        x0 + w * (0.6 + 0.4 * r(2)),
+                        z0 + h * r(3),
+                    ),
+                    1 => (x1, z0 + h * r(1), x0 + w * 0.4 * r(2), z0 + h * r(3)),
+                    2 => (
+                        x0 + w * r(1),
+                        z0,
+                        x0 + w * r(2),
+                        z0 + h * (0.6 + 0.4 * r(3)),
+                    ),
+                    _ => (x0 + w * r(1), z1, x0 + w * r(2), z0 + h * 0.4 * r(3)),
+                };
+                let (dx, dz) = (tx - sx, tz - sz);
+                let norm = dx.hypot(dz).max(1e-9);
+                // The first walk starts part of the way in, so the floor is
+                // not empty at the start.
+                let start = if self.crowd_state[i].is_none() {
+                    0.3 + 0.5 * r(4)
+                } else {
+                    0.0
+                };
+                walker = CrowdWalker {
+                    x: sx + dx * start,
+                    z: sz + dz * start,
+                    dir: (dx / norm, dz / norm),
+                    speed: s * (0.8 + 0.4 * r(5)),
+                    walked: walker.walked,
+                    t_s,
+                    spawns: walker.spawns + 1,
+                };
+            }
+            return self.crowd_pose(i, walker);
+        }
         let (rx, rz) = (walker.x - base_x, walker.z - base_z);
         let along = rx * forward.0 + rz * forward.1;
         let k = self.crowd_range_m / 10.0;
@@ -303,6 +364,12 @@ impl Walkers {
                 spawns: walker.spawns + 1,
             };
         }
+        self.crowd_pose(i, walker)
+    }
+
+    /// Records walker `i`'s crowd walk and returns its pose and gait phase.
+    fn crowd_pose(&mut self, i: usize, walker: CrowdWalker) -> (Transform3, usize) {
+        let s = self.scale;
         self.crowd_state[i] = Some(walker);
         let yaw = (-walker.dir.1).atan2(walker.dir.0);
         let z_up_to_y_up = Quat::from_rotation_x(-std::f64::consts::FRAC_PI_2);
@@ -347,6 +414,7 @@ mod tests {
             crowd: false,
             crowd_state: vec![None; count],
             crowd_range_m: 10.0,
+            crowd_area: None,
         }
     }
 
@@ -465,6 +533,22 @@ mod tests {
                 ahead_frames > 600,
                 "walker {i} ahead in {ahead_frames} frames"
             );
+        }
+    }
+
+    #[test]
+    fn crowd_walkers_stay_on_the_open_floor() {
+        let mut w = walkers(4, 12, 1.0);
+        w.crowd_area = Some([-3.6, -5.6, -0.2, -2.2]);
+        for k in 0..1600 {
+            let t = f64::from(k) * 0.05;
+            for i in 0..4 {
+                let p = w.state_crowd(i, t, -2.0, -4.0, 0.0).0.translation;
+                assert!(
+                    (-3.7..=-0.1).contains(&p.x) && (-5.7..=-2.1).contains(&p.z),
+                    "{p:?}"
+                );
+            }
         }
     }
 
