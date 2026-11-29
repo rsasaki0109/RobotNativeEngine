@@ -46,6 +46,12 @@ use serde::{Deserialize, Serialize};
 /// the EKF-seeded one scores higher by more than this.
 const LIDAR_SEED_SCORE_MARGIN: f64 = 0.02;
 
+/// Failed relocalization scans in a row before a lost robot's wide search
+/// (`HybridLocalizerConfig::lidar_lost_search_window_m`).
+pub const LOST_SEARCH_AFTER_ATTEMPTS: usize = 50;
+/// While lost, every this many failed scans one searches the wide window.
+pub const LOST_SEARCH_EVERY_ATTEMPTS: usize = 10;
+
 /// Squared Mahalanobis gate (2 DOF, 99 %) for a point-cloud match to take
 /// over from GNSS under `lidar_keeps_charge`.
 const LIDAR_HANDOVER_CHI_SQUARE: f64 = 9.21;
@@ -257,6 +263,15 @@ pub struct HybridLocalizerConfig {
     pub lidar_init_window_m: (f64, f64),
     /// Bounds on the relocalization angular half-window in radians.
     pub lidar_init_window_rad: (f64, f64),
+    /// Half-window of the wide search a lost robot falls back to, meters
+    /// (0 = off). After [`LOST_SEARCH_AFTER_ATTEMPTS`] relocalization scans
+    /// in a row find nothing, every [`LOST_SEARCH_EVERY_ATTEMPTS`]th scan
+    /// searches this far around the estimate at a coarser step. A robot
+    /// that dead reckoned out of the normal window and then stopped (a
+    /// safety stop, GNSS gone in a canyon) otherwise never moves the
+    /// estimate back within reach.
+    #[serde(default)]
+    pub lidar_lost_search_window_m: f64,
     /// Consecutive low-score scans before LiDAR gives up.
     pub lidar_max_low_scores: usize,
     /// Per-axis variance of a fused AMCL position, in m².
@@ -403,6 +418,7 @@ impl Default for HybridLocalizerConfig {
             lidar_map_margin_m: 2.0,
             lidar_init_window_m: (0.5, 6.0),
             lidar_init_window_rad: (0.1, 0.6),
+            lidar_lost_search_window_m: 0.0,
             lidar_max_low_scores: 20,
             lidar_position_variance_m2: 0.01,
             lidar_gate_chi_square: f64::INFINITY,
@@ -453,6 +469,8 @@ pub struct HybridLocalizer {
     field: LikelihoodField,
     amcl: Option<Amcl>,
     lidar_search: bool,
+    /// Relocalization scans in a row that found no match.
+    failed_searches: usize,
     source: LocalizationSource,
     gnss_good_streak: usize,
     gnss_bad_streak: usize,
@@ -523,6 +541,7 @@ impl HybridLocalizer {
             field,
             amcl: None,
             lidar_search: false,
+            failed_searches: 0,
             source: LocalizationSource::Gnss,
             gnss_good_streak: 0,
             gnss_bad_streak: 0,
@@ -676,6 +695,7 @@ impl HybridLocalizer {
             LocalizationSource::Gnss if self.gnss_bad_streak >= self.config.leave_gnss_epochs => {
                 self.switch(LocalizationSource::DeadReckoning, time_s);
                 self.lidar_search = true;
+                self.failed_searches = 0;
             }
             LocalizationSource::Lidar if self.config.lidar_keeps_charge => {}
             LocalizationSource::Lidar | LocalizationSource::DeadReckoning
@@ -1023,6 +1043,7 @@ impl HybridLocalizer {
             self.switch(LocalizationSource::Gnss, time_s);
         } else if self.amcl.take().is_some() || self.source == LocalizationSource::DeadReckoning {
             self.lidar_search = true;
+            self.failed_searches = 0;
             self.switch(LocalizationSource::DeadReckoning, time_s);
         }
         Ok(true)
@@ -1155,6 +1176,7 @@ impl HybridLocalizer {
         {
             self.switch(LocalizationSource::DeadReckoning, time_s);
             self.lidar_search = true;
+            self.failed_searches = 0;
         }
         Ok(())
     }
@@ -1282,10 +1304,22 @@ impl HybridLocalizer {
         let covariance = self.ekf.covariance();
         let (min_m, max_m) = self.config.lidar_init_window_m;
         let (min_rad, max_rad) = self.config.lidar_init_window_rad;
-        let window_m = (3.0 * covariance[0][0].max(covariance[1][1]).sqrt()).clamp(min_m, max_m);
+        let mut window_m =
+            (3.0 * covariance[0][0].max(covariance[1][1]).sqrt()).clamp(min_m, max_m);
         let window_rad = (3.0 * covariance[2][2].sqrt()).clamp(min_rad, max_rad);
-        // About 0.25 m and 0.03 rad between coarse samples, then refine.
-        let linear_samples = ((2.0 * window_m / 0.25).ceil() as usize | 1).max(5);
+        // About 0.25 m and 0.03 rad between coarse samples, then refine; a
+        // lost robot's wide search steps 0.5 m.
+        let mut step_m = 0.25;
+        let lost = self.config.lidar_lost_search_window_m > window_m
+            && self.failed_searches >= LOST_SEARCH_AFTER_ATTEMPTS
+            && self
+                .failed_searches
+                .is_multiple_of(LOST_SEARCH_EVERY_ATTEMPTS);
+        if lost {
+            window_m = self.config.lidar_lost_search_window_m;
+            step_m = 0.5;
+        }
+        let linear_samples = ((2.0 * window_m / step_m).ceil() as usize | 1).max(5);
         let angular_samples = ((2.0 * window_rad / 0.03).ceil() as usize | 1).max(5);
         let matcher = ScanMatcher::new(ScanMatchConfig {
             linear_window_m: window_m,
@@ -1298,11 +1332,14 @@ impl HybridLocalizer {
         let points = scan_points_2d(scan, self.config.amcl.max_beams);
         let Some(matched) = matcher.match_scan(&self.field, &points, sensor_from_base, self.pose())
         else {
+            self.failed_searches += 1;
             return Ok(());
         };
         if matched.score < self.config.lidar_init_min_score {
+            self.failed_searches += 1;
             return Ok(());
         }
+        self.failed_searches = 0;
         let covariance = self.match_covariance(&points, sensor_from_base, matched.pose);
         let mut matched = matched;
         if self.config.lidar_anisotropic {
@@ -2292,6 +2329,59 @@ mod tests {
         // so the relocalization must not move it either way.
         assert!(pose.y_m.abs() < 0.2, "{pose:?}");
         assert!((pose.x_m - 3.0).abs() < 0.3, "{pose:?}");
+    }
+
+    #[test]
+    fn a_lost_robot_widens_its_search_only_when_asked() {
+        // The robot stands in the room; dead reckoning put it 9.7 m north,
+        // beyond the normal 6 m relocalization window.
+        let truth = Pose2d::new(14.0, -0.7, 0.0);
+        let estimate = Pose2d::new(14.0, 9.0, 0.0);
+        let run = |lost_window_m: f64| {
+            let config = HybridLocalizerConfig {
+                amcl: AmclConfig {
+                    particle_count: 200,
+                    ..AmclConfig::default()
+                },
+                lidar_lost_search_window_m: lost_window_m,
+                ..HybridLocalizerConfig::default()
+            };
+            let mut localizer = HybridLocalizer::new(room_map(), estimate, config).unwrap();
+            for _ in 0..3 {
+                localizer
+                    .update_gnss(Some(&good_fix(14.0, 9.0)), 0.0)
+                    .unwrap();
+            }
+            for step in 0..3 {
+                localizer.update_gnss(None, step as f64).unwrap();
+            }
+            assert!(localizer.lidar_searching());
+            let mut scans = 0;
+            while localizer.source() != LocalizationSource::Lidar && scans < 120 {
+                localizer
+                    .update_lidar(&scan_at(truth), Pose2d::IDENTITY, Pose2d::IDENTITY, 4.0)
+                    .unwrap();
+                scans += 1;
+            }
+            // Then a few scans of ordinary tracking.
+            if localizer.source() == LocalizationSource::Lidar {
+                for _ in 0..10 {
+                    localizer
+                        .update_lidar(&scan_at(truth), Pose2d::IDENTITY, Pose2d::IDENTITY, 5.0)
+                        .unwrap();
+                }
+            }
+            (localizer.source(), localizer.pose(), scans)
+        };
+        let (source, _, _) = run(0.0);
+        assert_eq!(source, LocalizationSource::DeadReckoning);
+        let (source, pose, scans) = run(15.0);
+        assert_eq!(source, LocalizationSource::Lidar);
+        assert!(scans <= LOST_SEARCH_AFTER_ATTEMPTS + 1, "{scans}");
+        assert!(
+            (pose.x_m - truth.x_m).hypot(pose.y_m - truth.y_m) < 0.3,
+            "{pose:?}"
+        );
     }
 
     #[test]

@@ -94,6 +94,16 @@ pub struct FactorGraphConfig {
     /// Spread of the rejected fixes' offsets allowed for re-anchoring,
     /// meters (or a tenth of the offset, if larger).
     pub gnss_reanchor_spread_m: f64,
+    /// The least share of a run's offset the estimate must have moved away
+    /// from the wheels since RTK last agreed with it, for the run to
+    /// re-anchor. A lost estimate drifts off the odometry (a scan match
+    /// slid along a street); a wrong RTK fix (ambiguities fixed wrongly
+    /// among towers, the same wrong offset for seconds) jumps while the
+    /// estimate keeps following the wheels and is not taken over. Zero (by
+    /// default) takes every run, as [`crate::HybridLocalizerConfig`]'s
+    /// field of the same name.
+    #[serde(default)]
+    pub gnss_reanchor_min_departure_ratio: f64,
     /// The particle filter's match is preferred unless the graph-seeded one
     /// scores higher by more than this.
     pub lidar_seed_score_margin: f64,
@@ -141,6 +151,7 @@ impl Default for FactorGraphConfig {
             source_hold_s: 1.0,
             gnss_reanchor_fixes: 15,
             gnss_reanchor_spread_m: 0.5,
+            gnss_reanchor_min_departure_ratio: 0.0,
             lidar_seed_score_margin: 0.02,
             lidar_reanchor_m: 2.0,
             lidar_reanchor_scans: 10,
@@ -224,6 +235,9 @@ pub struct FactorGraphLocalizer {
     time_s: f64,
     /// Offsets (fix − estimate) of consecutive rejected RTK fixed fixes.
     rejected_offsets: Vec<(f64, f64)>,
+    /// The estimate when RTK last agreed with it, carried along by the
+    /// wheels alone since (`gnss_reanchor_min_departure_ratio`).
+    wheels: Option<Vec3a>,
 }
 
 impl FactorGraphLocalizer {
@@ -265,6 +279,7 @@ impl FactorGraphLocalizer {
             last_lidar_s: f64::NEG_INFINITY,
             time_s: 0.0,
             rejected_offsets: Vec::new(),
+            wheels: None,
         })
     }
 
@@ -298,6 +313,12 @@ impl FactorGraphLocalizer {
         a.turn_rad += (angular_rad_s * dt_s).abs();
         a.time_s += dt_s;
         self.time_s += dt_s;
+        if let Some(w) = self.wheels.as_mut() {
+            let mid = w[2] + 0.5 * angular_rad_s * dt_s;
+            w[0] += linear_m_s * dt_s * mid.cos();
+            w[1] += linear_m_s * dt_s * mid.sin();
+            w[2] = wrap_angle(w[2] + angular_rad_s * dt_s);
+        }
     }
 
     /// Adds a GNSS position fix (`None` for an epoch without one).
@@ -354,6 +375,11 @@ impl FactorGraphLocalizer {
             self.last_fixed = (self.time_s, fix.x_m - pose[0], fix.y_m - pose[1]);
         }
         if fix.kind != FixKind::Fixed || weight >= 0.1 {
+            if fix.kind == FixKind::Fixed {
+                // RTK agrees: restart the wheels-only track from here.
+                let p = self.pose();
+                self.wheels = Some([p.x_m, p.y_m, p.yaw_rad]);
+            }
             self.rejected_offsets.clear();
             return;
         }
@@ -381,6 +407,19 @@ impl FactorGraphLocalizer {
             self.rejected_offsets.remove(0);
             return;
         }
+        let ratio = self.config.gnss_reanchor_min_departure_ratio;
+        if ratio > 0.0 {
+            let estimate = self.pose();
+            let departure = self.wheels.map_or(f64::INFINITY, |w| {
+                (estimate.x_m - w[0]).hypot(estimate.y_m - w[1])
+            });
+            if departure < ratio * mx.hypot(my) {
+                // The estimate followed the wheels and the fixes jumped: RTK
+                // fixed wrongly. Start over.
+                self.rejected_offsets.clear();
+                return;
+            }
+        }
         // The GNSS position factors now agree; the rest described the old,
         // wrong placement.
         let kept: Vec<Unary> = self
@@ -394,6 +433,8 @@ impl FactorGraphLocalizer {
         self.shift_window(mx, my);
         self.unaries = kept;
         self.optimize();
+        let p = self.pose();
+        self.wheels = Some([p.x_m, p.y_m, p.yaw_rad]);
     }
 
     /// Adds a moving-baseline heading to the newest node.
@@ -1235,12 +1276,53 @@ mod tests {
 
     #[test]
     fn a_run_of_consistent_rejected_rtk_fixes_re_anchors_a_lost_estimate() {
-        let mut graph = FactorGraphLocalizer::new(
-            &open_map(),
-            Pose2d::new(0.0, 0.0, 0.0),
-            FactorGraphConfig::default(),
-        )
-        .unwrap();
+        // With or without the departure guard: the estimate left the wheels.
+        for ratio in [0.0, 0.5] {
+            lost_estimate_re_anchors(FactorGraphConfig {
+                gnss_reanchor_min_departure_ratio: ratio,
+                ..FactorGraphConfig::default()
+            });
+        }
+    }
+
+    #[test]
+    fn a_wrong_rtk_jump_does_not_take_over_an_estimate_on_the_wheels() {
+        let run = |ratio: f64| {
+            let mut graph = FactorGraphLocalizer::new(
+                &open_map(),
+                Pose2d::new(0.0, 0.0, 0.0),
+                FactorGraphConfig {
+                    gnss_reanchor_min_departure_ratio: ratio,
+                    ..FactorGraphConfig::default()
+                },
+            )
+            .unwrap();
+            let mut t = 0.0;
+            for step in 0..80 {
+                graph.predict(0.05, 1.0, 0.0);
+                t += 0.05;
+                if step % 4 == 3 {
+                    graph.update_gnss(Some(&fix(t, 0.0, FixKind::Fixed, 0.01)), t);
+                }
+            }
+            // Wrong ambiguities: RTK "fixed" 30 m to the side, consistently,
+            // while the robot (and the wheels) go straight on.
+            for step in 0..120 {
+                graph.predict(0.05, 1.0, 0.0);
+                t += 0.05;
+                if step % 4 == 3 {
+                    graph.update_gnss(Some(&fix(t, 30.0, FixKind::Fixed, 0.01)), t);
+                }
+            }
+            graph.pose().y_m
+        };
+        assert!(run(0.0) > 25.0, "without the guard the jump takes over");
+        assert!(run(0.5).abs() < 0.5, "{}", run(0.5));
+    }
+
+    fn lost_estimate_re_anchors(config: FactorGraphConfig) {
+        let mut graph =
+            FactorGraphLocalizer::new(&open_map(), Pose2d::new(0.0, 0.0, 0.0), config).unwrap();
         let mut t = 0.0;
         // Converge on RTK at x = t.
         for step in 0..80 {

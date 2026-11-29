@@ -1170,6 +1170,9 @@ fn build_localizer(
     // Pedestrians are not in the map: keep them out of the scan matches.
     config.lidar_drop_unmapped_returns = true;
     config.gnss_reanchor_fixes = 15;
+    // A robot that dead reckoned out of the normal search window and then
+    // stopped (GNSS gone among the towers) searches 25 m around itself.
+    config.lidar_lost_search_window_m = 25.0;
     config.lidar_gate_chi_square = 16.0;
     // The 3D LiDAR holds the robot wherever the map reaches: it keeps
     // charge, and RTK fixes correct it instead of taking over.
@@ -1200,6 +1203,9 @@ fn build_localizer(
                         particle_count: 600,
                         ..AmclConfig::default()
                     },
+                    // As for the hybrid: a run of RTK fixes that jumped while
+                    // the estimate followed the wheels fixed wrongly.
+                    gnss_reanchor_min_departure_ratio: 0.5,
                     ..FactorGraphConfig::default()
                 },
             )
