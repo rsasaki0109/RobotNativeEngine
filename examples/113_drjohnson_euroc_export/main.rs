@@ -21,6 +21,10 @@
 //!   towards and ahead of the robot, appearing ahead again once passed;
 //!   `RNE_WALKER_MODE=still` has them stand at the start of their lines all
 //!   episode. Their positions go to `people.csv`.
+//! - `RNE_WALKER_SCENE=FILE` (with `RNE_WALKERS`): walkers with roles from a
+//!   TOML scene: visiting points of interest and standing at them, passing
+//!   between portals, walking and chatting in pairs; they detour round
+//!   obstacle boxes and yield to the robot (see `scene_walkers.rs`).
 //! - `RNE_START_WAYPOINT=N`: start the route at waypoint N (0), for a query
 //!   episode that differs from the map's.
 //! - Always: `wheel_odom.tum`, the base's wheel odometry (2 % distance and
@@ -34,6 +38,7 @@
 //! - `RNE_NO_PREVIEW=1`: skip the colour previews (every 20th `cam0` one is
 //!   kept) and the fixed overview camera, which halves the rendering.
 
+mod scene_walkers;
 mod walkers;
 mod wheel_odom;
 
@@ -411,6 +416,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     if let Some(w) = walkers.as_mut() {
         w.set_route(&route);
     }
+    // RNE_WALKER_SCENE: walkers with roles (scene_walkers.rs).
+    let mut scene_walkers = match (std::env::var_os("RNE_WALKER_SCENE"), walkers.as_ref()) {
+        (Some(path), Some(w)) => Some(
+            scene_walkers::SceneWalkers::load(Path::new(&path), w.phases.len())
+                .map_err(|error| io::Error::other(format!("walker scene: {error}")))?,
+        ),
+        _ => None,
+    };
     let mut background = match &walkers {
         Some(w) => GaussianSplatBackground::from_environment_with_actors(
             backend.device(),
@@ -479,7 +492,19 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Some(w) = walkers.as_mut() {
                 let t_s = timestamp_ns as f64 * 1e-9;
                 for i in 0..w.phases.len() {
-                    let (pose, phase) = if w.route_mode {
+                    if scene_walkers.as_ref().is_some_and(|sw| i >= sw.len()) {
+                        continue;
+                    }
+                    let (pose, phase) = if let Some(sw) = scene_walkers.as_mut() {
+                        sw.state(
+                            i,
+                            t_s,
+                            (observation.base_x_m, observation.base_z_m),
+                            w.scale,
+                            walkers::STRIDE,
+                            w.phases[i].len(),
+                        )
+                    } else if w.route_mode {
                         w.state_route(i, t_s)
                     } else if w.crowd {
                         w.state_crowd(

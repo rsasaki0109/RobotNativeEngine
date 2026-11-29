@@ -46,7 +46,7 @@ const LINES: &[([f64; 2], [f64; 2])] = &[
     ([-1.4, -5.6], [-1.4, -2.2]),
 ];
 const SPEEDS: &[f64] = &[0.8, 0.6, 0.7, 0.9, 0.75, 0.65];
-const STRIDE: f64 = 1.4;
+pub(crate) const STRIDE: f64 = 1.4;
 /// `ahead` mode: distance in front of the robot, sideways amplitude and
 /// period of each walker's crossing, in metres and seconds.
 const AHEAD_M: &[f64] = &[0.8, 1.2, 1.6, 2.0, 1.0, 1.4];

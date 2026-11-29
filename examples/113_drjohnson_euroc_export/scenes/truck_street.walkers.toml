@@ -1,0 +1,75 @@
+# RNE_WALKER_SCENE for the truck street (tools/prepare_voxel51_truck_3dgs.py;
+# RNE world x, z with the robot's loop -2.2..8.6 x -6.1..-1.9; see scene_walkers.rs).
+
+[[obstacle]]
+name = "truck"
+box = [0.3, -5.4, 6.8, -3.0]
+
+[[poi]]
+name = "tailgate"
+stand = [-0.5, -4.2]
+face = [0.3, -4.2]
+dwell_s = [4.0, 8.0]
+
+[[poi]]
+name = "cab"
+stand = [5.5, -2.3]
+face = [5.5, -3.0]
+dwell_s = [3.0, 6.0]
+
+[[poi]]
+name = "truck bed"
+stand = [2.2, -6.1]
+face = [2.2, -5.3]
+dwell_s = [3.0, 6.0]
+
+[[poi]]
+name = "cafe"
+stand = [-2.8, -7.6]
+face = [-3.6, -8.6]
+dwell_s = [5.0, 9.0]
+chat = true
+
+[[poi]]
+name = "fence"
+stand = [5.2, -7.4]
+face = [5.9, -7.9]
+dwell_s = [3.0, 5.0]
+
+# People passing through, across the robot's loop.
+[[portal]]
+name = "north west"
+at = [-1.0, -10.0]
+
+[[portal]]
+name = "south west"
+at = [-1.0, 2.0]
+
+[[portal]]
+name = "north east"
+at = [9.6, -10.0]
+
+[[portal]]
+name = "south east"
+at = [9.6, 2.0]
+
+[[walker]]
+role = "visitor"
+
+[[walker]]
+role = "follower"
+leader = 0
+
+[[walker]]
+role = "commuter"
+portals = ["north west", "south west"]
+
+[[walker]]
+role = "visitor"
+
+[[walker]]
+role = "commuter"
+portals = ["south east", "north east"]
+
+[[walker]]
+role = "visitor"
