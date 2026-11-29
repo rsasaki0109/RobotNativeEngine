@@ -10,3 +10,6 @@
   transparent sky.
 - Example 152's `encode.py --clean`: one caption line at the bottom instead of the HUD
   and the minimap, for promotional clips.
+- Example 152 `--render-skyline` (with `--render-cinematic`): the camera looks nearly
+  level from farther back, so buildings stand against the sky; `encode.py --grade warm`
+  colour grades the frames for an evening look.

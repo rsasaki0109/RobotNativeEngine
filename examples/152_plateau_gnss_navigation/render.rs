@@ -944,11 +944,24 @@ fn cinematic() -> bool {
     std::env::args().any(|a| a == "--render-cinematic")
 }
 
+/// `--render-skyline`: as `--render-cinematic`, but the camera looks nearly
+/// level from farther back, so the buildings stand against the sky.
+fn skyline() -> bool {
+    std::env::args().any(|a| a == "--render-skyline")
+}
+
 impl Chase {
     fn update(&mut self, frame: &FrameRecord, city: &PlateauCity) -> CameraOrbit {
         let heading = frame.truth.yaw_rad;
         let yaw = (-heading.cos()).atan2(heading.sin());
-        let lift = if self.cinematic { 1.8 } else { 3.0 };
+        let skyline = skyline();
+        let lift = if skyline {
+            6.0
+        } else if self.cinematic {
+            1.8
+        } else {
+            3.0
+        };
         let focus = p(frame.truth.x_m, frame.truth.y_m, frame.ground_m + lift);
         if self.initialized {
             let mut delta = yaw - self.yaw;
@@ -971,7 +984,11 @@ impl Chase {
         }
         // Pitch from the vertical: 1.22 rad puts the camera about 6 m up and
         // 17 m behind, the horizon in view.
-        let (pitch, distance) = if self.cinematic {
+        let (pitch, distance) = if skyline {
+            // Nearly level from farther back: the towers stand against the
+            // sky above the robot.
+            (1.36, 26.0)
+        } else if self.cinematic {
             (1.22, 18.0)
         } else {
             (0.95, 42.0)

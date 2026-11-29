@@ -242,6 +242,17 @@ def with_sky(image, sky):
     return Image.alpha_composite(gradient, image.convert("RGBA")).convert("RGB")
 
 
+def graded(image, grade):
+    """`--grade warm`: an evening grade, warmer highlights and cooler shadows."""
+    if grade is None:
+        return image
+    r, g, b = image.split()
+    r = r.point(lambda v: min(255, round(v * 1.10 + 6)))
+    g = g.point(lambda v: min(255, round(v * 1.00 + 2)))
+    b = b.point(lambda v: min(255, round(v * 0.86 + 10)))
+    return Image.merge("RGB", (r, g, b))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("capture", type=pathlib.Path)
@@ -256,6 +267,7 @@ def main():
         action="store_true",
         help="one caption line at the bottom instead of the HUD and the minimap",
     )
+    parser.add_argument("--grade", choices=["warm"], help="colour grade the frames")
     parser.add_argument(
         "--sky",
         choices=sorted(SKIES),
@@ -269,7 +281,7 @@ def main():
     images = []
     for k in range(0, len(meta["frames"]), args.stride):
         frame = meta["frames"][k]
-        image = with_sky(Image.open(args.capture / frame["file"]), args.sky)
+        image = graded(with_sky(Image.open(args.capture / frame["file"]), args.sky), args.grade)
         area = f"{meta['area']}, {args.label}" if args.label else meta["area"]
         if args.clean:
             images.append(caption(image, area, frame, args.width))
