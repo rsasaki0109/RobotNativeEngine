@@ -113,8 +113,10 @@ every input from open data: PLATEAU buildings on the GSI laser DEM, the
 AMeDAS Sanjo wind carried to flight height with a power law
 (`WeatherObservation::wind_world_at_height_m_s`), and that day's IGS sky
 ray traced through the town for the drone's GNSS. Holding a drop point in
-the 7 m/s westerly takes 13-14° of tilt, and drops land within 0.5-1.3 m on
-single-point GNSS among the buildings.
+the 7 m/s westerly takes a mean 10-11° of tilt, and drops land within
+0.5-1.3 m on single-point GNSS among the buildings. Flown again on eight
+afternoons (2026-11-20 to 27) with each day's wind and sky, every round
+delivers within 1.5 m, the windy one taking 28 % longer.
 
 ## Roads and buildings from OpenStreetMap
 

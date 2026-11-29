@@ -84,8 +84,68 @@ const COARSE_TILES: [(u32, u32, &[u8]); 4] = [
         include_bytes!("../../assets/terrain/gsi_dem_png/14/14516/6341.png"),
     ),
 ];
-const BRDC: &str = include_str!("../../assets/gnss/brdc_20261120_0305.rnx");
-const AMEDAS: &str = include_str!("../../assets/weather/amedas_54396_20261120_12.json");
+/// One real afternoon: November day, broadcast ephemerides and AMeDAS
+/// Sanjo observations from 12:00 JST.
+#[derive(Clone, Copy, Debug)]
+struct Day {
+    day: u32,
+    brdc: &'static str,
+    amedas: &'static str,
+}
+
+macro_rules! day {
+    ($d:literal, $brdc:literal, $amedas:literal) => {
+        Day {
+            day: $d,
+            brdc: include_str!($brdc),
+            amedas: include_str!($amedas),
+        }
+    };
+}
+
+/// 2026-11-20 (the windy afternoon of the main run) to 2026-11-27.
+const DAYS: [Day; 8] = [
+    day!(
+        20,
+        "../../assets/gnss/brdc_20261120_0305.rnx",
+        "../../assets/weather/amedas_54396_20261120_12.json"
+    ),
+    day!(
+        21,
+        "../../assets/gnss/days/brdc_20261121_0405.rnx",
+        "../../assets/weather/sanjo_days/amedas_54396_20261121_12.json"
+    ),
+    day!(
+        22,
+        "../../assets/gnss/days/brdc_20261122_0405.rnx",
+        "../../assets/weather/sanjo_days/amedas_54396_20261122_12.json"
+    ),
+    day!(
+        23,
+        "../../assets/gnss/days/brdc_20261123_0405.rnx",
+        "../../assets/weather/sanjo_days/amedas_54396_20261123_12.json"
+    ),
+    day!(
+        24,
+        "../../assets/gnss/days/brdc_20261124_0405.rnx",
+        "../../assets/weather/sanjo_days/amedas_54396_20261124_12.json"
+    ),
+    day!(
+        25,
+        "../../assets/gnss/days/brdc_20261125_0405.rnx",
+        "../../assets/weather/sanjo_days/amedas_54396_20261125_12.json"
+    ),
+    day!(
+        26,
+        "../../assets/gnss/days/brdc_20261126_0405.rnx",
+        "../../assets/weather/sanjo_days/amedas_54396_20261126_12.json"
+    ),
+    day!(
+        27,
+        "../../assets/gnss/days/brdc_20261127_0405.rnx",
+        "../../assets/weather/sanjo_days/amedas_54396_20261127_12.json"
+    ),
+];
 /// The mission starts at 13:40 JST, as the westerly peaks: 100 minutes into
 /// the AMeDAS file, which starts at 12:00 JST.
 const START_OFFSET_S: f64 = 6_000.0;
@@ -258,10 +318,10 @@ struct Flight<'a> {
 }
 
 impl<'a> Flight<'a> {
-    fn new(town: &'a Town, conditions: Conditions, start: Vec3) -> Self {
-        let nav = parse_rinex3_navigation(BRDC).expect("bundled RINEX");
+    fn new(town: &'a Town, conditions: Conditions, start: Vec3, day: Day) -> Self {
+        let nav = parse_rinex3_navigation(day.brdc).expect("bundled RINEX");
         // 13:40 JST = 04:40 UTC = 04:40:18 GPST.
-        let epoch = gnss_time_from_calendar(GnssSystem::Gps, 2026, 11, 20, 4, 40, 18.0);
+        let epoch = gnss_time_from_calendar(GnssSystem::Gps, 2026, 11, day.day, 4, 40, 18.0);
         let sky = nav.constellation_at(
             epoch,
             &[
@@ -305,7 +365,7 @@ impl<'a> Flight<'a> {
         Self {
             town,
             conditions,
-            weather: parse_amedas_point_json(AMEDAS).expect("bundled AMeDAS"),
+            weather: parse_amedas_point_json(day.amedas).expect("bundled AMeDAS"),
             sky,
             receiver,
             world,
@@ -419,16 +479,19 @@ impl<'a> Flight<'a> {
 
     fn hover(&mut self, goal: Vec3, seconds: f64, leg: &mut Leg) {
         let end = self.time_s + seconds;
+        let (mut sum, mut count) = (0.0, 0.0);
         while self.time_s < end {
             self.step(goal, leg);
             let t = self.world.get::<Transform3>(self.drone).unwrap();
-            let tilt = (t.rotation * Vec3::Y)
+            sum += (t.rotation * Vec3::Y)
                 .y
                 .clamp(-1.0, 1.0)
                 .acos()
                 .to_degrees();
-            leg.hover_tilt_deg = leg.hover_tilt_deg.max(tilt);
+            count += 1.0;
         }
+        // Mean tilt: the steady lean into the wind, not the corrections.
+        leg.hover_tilt_deg = sum / count;
     }
 
     fn leg(&mut self, from: (f64, f64), to: (f64, f64)) -> Leg {
@@ -465,16 +528,71 @@ fn world_pos(p: Vec3) -> Vec3 {
 }
 
 fn mission(town: &Town, conditions: Conditions, legs: usize) -> Vec<Leg> {
+    mission_on(town, conditions, legs, DAYS[0])
+}
+
+fn mission_on(town: &Town, conditions: Conditions, legs: usize, day: Day) -> Vec<Leg> {
     let stops: Vec<(f64, f64)> = STOPS.iter().map(|&s| town.open_spot(s)).collect();
     let depot = stops[0];
     let start = Vec3::new(depot.0, depot.1, town.ground(depot.0, depot.1) + 0.3);
-    let mut flight = Flight::new(town, conditions, start);
+    let mut flight = Flight::new(town, conditions, start, day);
     let mut route = stops.clone();
     route.push(depot);
     route
         .windows(2)
         .take(legs)
         .map(|w| flight.leg(w[0], w[1]))
+        .collect()
+}
+
+/// One afternoon's full round (real conditions).
+#[derive(Clone, Copy, Debug)]
+struct DayResult {
+    day: u32,
+    station_wind_m_s: f64,
+    cruise_wind_m_s: f64,
+    hover_tilt_deg: f64,
+    mean_drop_error_m: f64,
+    max_drop_error_m: f64,
+    min_clearance_m: f64,
+    duration_s: f64,
+}
+
+impl DayResult {
+    /// Every parcel within 1.5 m of its spot and no roof approached.
+    fn delivered(&self) -> bool {
+        self.max_drop_error_m <= 1.5 && self.min_clearance_m > 0.0
+    }
+}
+
+/// The same round on every bundled afternoon.
+fn study(town: &Town) -> Vec<DayResult> {
+    DAYS.iter()
+        .map(|&day| {
+            let legs = mission_on(town, Conditions::Real, 4, day);
+            // AMeDAS mean over 13:40-14:00 JST (100-120 minutes into the file).
+            let winds: Vec<f64> = parse_amedas_point_json(day.amedas)
+                .unwrap_or_default()
+                .iter()
+                .filter(|o| (10..=12).contains(&(o.time_jst.3 * 6 + o.time_jst.4 / 10 - 72)))
+                .filter_map(|o| o.wind_speed_m_s)
+                .collect();
+            let station = winds.iter().sum::<f64>() / winds.len().max(1) as f64;
+            let drops: Vec<f64> = legs.iter().take(3).map(|l| l.drop_error_m).collect();
+            DayResult {
+                day: day.day,
+                station_wind_m_s: station,
+                cruise_wind_m_s: legs.iter().map(|l| l.wind_cruise_m_s).fold(0.0, f64::max),
+                hover_tilt_deg: legs.iter().take(3).map(|l| l.hover_tilt_deg).sum::<f64>() / 3.0,
+                mean_drop_error_m: drops.iter().sum::<f64>() / drops.len() as f64,
+                max_drop_error_m: drops.iter().copied().fold(0.0, f64::max),
+                min_clearance_m: legs
+                    .iter()
+                    .map(|l| l.min_clearance_m)
+                    .fold(f64::INFINITY, f64::min),
+                duration_s: legs.iter().map(|l| l.duration_s).sum(),
+            }
+        })
         .collect()
 }
 
@@ -491,12 +609,12 @@ fn main() {
     println!(
         "Kita-Sanjo 2026-11-20 13:40 JST: {} PLATEAU buildings on the GSI DEM; AMeDAS Sanjo wind {:.1}-{:.1} m/s at 10 m",
         town.buildings.len(),
-        parse_amedas_point_json(AMEDAS)
+        parse_amedas_point_json(DAYS[0].amedas)
             .unwrap()
             .iter()
             .filter_map(|o| o.wind_speed_m_s)
             .fold(f64::INFINITY, f64::min),
-        parse_amedas_point_json(AMEDAS)
+        parse_amedas_point_json(DAYS[0].amedas)
             .unwrap()
             .iter()
             .filter_map(|o| o.wind_speed_m_s)
@@ -537,6 +655,35 @@ fn main() {
             );
         }
     }
+    if smoke {
+        return;
+    }
+    println!(
+        "\nThe same round at 13:40 JST on eight real afternoons (real wind and sky each day)\n{:<11} {:>9} {:>9} {:>10} {:>10} {:>9} {:>7} {:>9}",
+        "day", "wind 10m", "cruise", "hover tilt", "drop mean", "drop max", "time", "delivered"
+    );
+    let results = study(&town);
+    for r in &results {
+        println!(
+            "2026-11-{:02} {:>5.1} m/s {:>5.1} m/s {:>9.1}° {:>8.2} m {:>7.2} m {:>6.0}s {:>9}",
+            r.day,
+            r.station_wind_m_s,
+            r.cruise_wind_m_s,
+            r.hover_tilt_deg,
+            r.mean_drop_error_m,
+            r.max_drop_error_m,
+            r.duration_s,
+            if r.delivered() { "yes" } else { "no" }
+        );
+    }
+    let ok = results.iter().filter(|r| r.delivered()).count();
+    let times: Vec<f64> = results.iter().map(|r| r.duration_s).collect();
+    println!(
+        "{ok} of {} afternoons delivered within 1.5 m; round time {:.0}-{:.0} s",
+        results.len(),
+        times.iter().copied().fold(f64::INFINITY, f64::min),
+        times.iter().copied().fold(0.0, f64::max)
+    );
 }
 
 #[cfg(test)]
