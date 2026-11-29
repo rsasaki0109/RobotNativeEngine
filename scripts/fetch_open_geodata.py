@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Fetches open geodata that rne_gnss and rne_opendata read, into target/opendata/.
+
+    # GSI elevation tiles (国土地理院 標高タイル) around a point:
+    python3 scripts/fetch_open_geodata.py dem --lat 36.2265 --lon 140.0977 --radius-km 2
+    python3 scripts/fetch_open_geodata.py dem --lat 35.6812 --lon 139.7671 --kind dem5a_png --zoom 15
+
+    # The IGS merged broadcast ephemerides (RINEX 3) of one day:
+    python3 scripts/fetch_open_geodata.py brdc --date 2026-11-26
+
+Elevation tiles land in target/opendata/<kind>/<z>/<x>/<y>.<ext>, the layout
+the tile server uses; decode them with rne_opendata::decode_gsi_png (PNG kinds) or
+rne_opendata::parse_gsi_txt (`dem`, `dem5a`, `dem5b`). Kinds: dem_png / dem (DEM10B,
+zoom <= 14, about 10 m), dem5a_png / dem5a and dem5b_png / dem5b (laser
+survey, zoom 15, about 5 m; not everywhere). Tiles outside the coverage
+(open sea) are skipped. Source: Geospatial Information Authority of Japan,
+under the GSI content terms (compatible with CC BY 4.0); credit
+"出典：国土地理院" when redistributing.
+
+The broadcast file lands in target/opendata/brdc/ decompressed; pass its text
+to rne_gnss::parse_rinex3_navigation. Source: International GNSS Service
+(IGS) via the BKG data centre, CC BY 4.0.
+"""
+
+import argparse
+import datetime
+import gzip
+import math
+import pathlib
+import sys
+import urllib.error
+import urllib.request
+
+GSI = "https://cyberjapandata.gsi.go.jp/xyz/{kind}/{z}/{x}/{y}.{ext}"
+BKG = "https://igs.bkg.bund.de/root_ftp/IGS/BRDC/{year}/{doy:03d}/BRDC00IGS_R_{year}{doy:03d}0000_01D_MN.rnx.gz"
+OUT = pathlib.Path("target/opendata")
+AGENT = {"User-Agent": "rne-open-geodata-fetch/1"}
+
+
+def tile_of(z, lat, lon):
+    n = 2**z
+    x = (lon + 180.0) / 360.0 * n
+    y = (1.0 - math.asinh(math.tan(math.radians(lat))) / math.pi) / 2.0 * n
+    return int(x), int(y)
+
+
+def get(url):
+    request = urllib.request.Request(url, headers=AGENT)
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return response.read()
+
+
+def fetch_dem(args):
+    ext = "png" if args.kind.endswith("_png") else "txt"
+    dlat = args.radius_km / 111.0
+    dlon = args.radius_km / (111.0 * math.cos(math.radians(args.lat)))
+    x0, y0 = tile_of(args.zoom, args.lat + dlat, args.lon - dlon)
+    x1, y1 = tile_of(args.zoom, args.lat - dlat, args.lon + dlon)
+    count = 0
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            path = OUT / args.kind / str(args.zoom) / str(x) / f"{y}.{ext}"
+            if path.exists():
+                count += 1
+                continue
+            url = GSI.format(kind=args.kind, z=args.zoom, x=x, y=y, ext=ext)
+            try:
+                data = get(url)
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    print(f"no tile {args.zoom}/{x}/{y} (outside coverage)")
+                    continue
+                raise
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+            count += 1
+            print(f"{path} ({len(data)} bytes)")
+    print(f"{count} tile(s) of {args.kind} zoom {args.zoom} in {OUT / args.kind}")
+
+
+def fetch_brdc(args):
+    date = datetime.date.fromisoformat(args.date)
+    doy = date.timetuple().tm_yday
+    url = BKG.format(year=date.year, doy=doy)
+    path = OUT / "brdc" / pathlib.Path(url).name.removesuffix(".gz")
+    if not path.exists():
+        data = gzip.decompress(get(url))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    print(path)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    dem = sub.add_parser("dem", help="GSI elevation tiles around a point")
+    dem.add_argument("--lat", type=float, required=True)
+    dem.add_argument("--lon", type=float, required=True)
+    dem.add_argument("--radius-km", type=float, default=1.0)
+    dem.add_argument("--zoom", type=int, default=14)
+    dem.add_argument("--kind", default="dem_png")
+    brdc = sub.add_parser("brdc", help="IGS daily broadcast ephemerides")
+    brdc.add_argument("--date", required=True, help="YYYY-MM-DD")
+    args = parser.parse_args()
+    if args.command == "dem":
+        fetch_dem(args)
+    else:
+        fetch_brdc(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -4792,6 +4792,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rne_opendata"
+version = "0.4.0"
+dependencies = [
+ "png",
+ "rne_gnss",
+ "rne_math",
+ "rne_physics",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "rne_openscenario"
 version = "0.4.0"
 dependencies = [
@@ -6051,6 +6062,17 @@ dependencies = [
  "serde",
  "serde_json",
  "toml",
+]
+
+[[package]]
+name = "tsukuba_terrain"
+version = "0.4.0"
+dependencies = [
+ "png",
+ "rne_gnss",
+ "rne_math",
+ "rne_nav",
+ "rne_opendata",
 ]
 
 [[package]]

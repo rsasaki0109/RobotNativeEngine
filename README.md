@@ -239,7 +239,11 @@ a localization arbiter uses GNSS outdoors and LiDAR indoors:
 streets from PLATEAU's LOD2 model, with QZSS:
 [example 152](examples/152_plateau_gnss_navigation/README.md)
 ([Shibuya](docs/media/plateau-gnss-shibuya.gif),
-[Shinjuku](docs/media/plateau-gnss-shinjuku.gif)).
+[Shinjuku](docs/media/plateau-gnss-shinjuku.gif)). Real skies and real
+terrain come from open data too: IGS broadcast ephemerides
+([example 165](examples/165_real_sky_gnss/README.md)) and GSI elevation tiles
+([example 166](examples/166_tsukuba_terrain/README.md)); see
+[Open data for sim2real](docs/OPEN_DATA.md).
 
 ### Foresight: planning against the future, learned and classical together
 

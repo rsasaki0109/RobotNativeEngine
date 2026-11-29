@@ -1,0 +1,21 @@
+//! Offline importers of open geodata for Robot Native Engine.
+//!
+//! Real places and real days, from data that agencies publish openly:
+//!
+//! * [`dem`] — GSI elevation tiles (国土地理院 標高タイル) as ENU elevation
+//!   grids, physics height fields, `rne_nav` elevation points and GNSS
+//!   terrain meshes.
+//!
+//! IGS broadcast ephemerides (the real GNSS sky) are read by
+//! `rne_gnss::rinex`. This crate does no networking: it parses bytes you
+//! fetched, for example with `scripts/fetch_open_geodata.py`. See
+//! `docs/OPEN_DATA.md` for sources, licenses and attribution.
+
+#![deny(missing_docs)]
+
+pub mod dem;
+
+pub use dem::{
+    decode_gsi_png, decode_rgb_height, global_pixel, parse_gsi_txt, DemError, DemMosaic, DemTile,
+    ElevationGrid, TileId, TILE_SIZE,
+};

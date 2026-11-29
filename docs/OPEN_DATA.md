@@ -1,0 +1,63 @@
+# Open data for sim2real
+
+RNE grounds its simulated worlds in published open data wherever a real
+measurement exists, so a scenario reproduces a real place and a real day
+instead of a plausible-looking one. Each source below is read by an offline
+importer or a pure parser; no core crate does networking, and every bundled
+excerpt keeps its source and license next to it.
+
+| What becomes real | Open data | Read by | Bundled excerpt | Example |
+|-------------------|-----------|---------|-----------------|---------|
+| Buildings and roads (GNSS occlusion, LiDAR, rendering) | Project PLATEAU CityGML LOD1/LOD2 (MLIT; PLATEAU policy, CC BY 4.0 compatible) | `rne_plateau`, `scripts/fetch_plateau_tokyo.py` | Tsukuba tiles | [152](../examples/152_plateau_gnss_navigation/README.md), [83](../examples/83_tsukuba_plateau_backdrop) |
+| The GNSS sky: which satellites are where, Klobuchar coefficients | IGS merged broadcast ephemerides, RINEX 3 (CC BY 4.0) | `rne_gnss::rinex` | `assets/gnss/brdc_20261126_0204.rnx` | [165](../examples/165_real_sky_gnss/README.md) |
+| Terrain: slopes for navigation and contact, mountains that mask GNSS | GSI elevation tiles 標高タイル, DEM10B / DEM5A (GSI content terms, CC BY 4.0 compatible) | `rne_opendata` | `assets/terrain/gsi_dem_png/` (Mt. Tsukuba) | [166](../examples/166_tsukuba_terrain/README.md) |
+| GNSS ray tracing checked against a real drive | UrbanNav Tokyo (PolyU) | example 152 `--urbannav` | not bundled | [152](../examples/152_plateau_gnss_navigation/README.md) |
+| Street appearance for driving | KITTI raw (CC BY-NC-SA 3.0, non-commercial) | 3DGS pipeline | not bundled | [160](../examples/160_kitti_splat_drive) |
+
+`scripts/fetch_open_geodata.py` downloads more of the IGS and GSI data
+(`dem --lat --lon --radius-km [--kind dem5a_png --zoom 15]`,
+`brdc --date YYYY-MM-DD`) into `target/opendata/`.
+
+## The real GNSS sky
+
+See [GNSS: Real skies](GNSS.md#real-skies-igs-broadcast-ephemerides). The
+receiver propagates the osculating orbit through each satellite's broadcast
+state at the scenario epoch: exact at the epoch, within 3 km after 30
+minutes and 10 km after an hour (GPS), so start scenarios near the epoch.
+
+## Terrain from the GSI elevation model
+
+`rne_opendata` decodes GSI tiles (CSV text or the RGB-packed PNG,
+`h = 0.01·(2¹⁶R + 2⁸G + B)`, two's complement over 24 bits), mosaics one
+zoom level and interpolates between pixel centres.
+`ElevationGrid::sample` resamples the mosaic onto a regular grid in a local
+WGS-84 ENU frame (orthometric heights plus a constant geoid height, Earth
+curvature included). From the grid:
+
+* `to_height_field` gives a `ColliderShape::HeightField` (world `x` east,
+  `y` up, `z` south);
+* `world_points` feed an `rne_nav::ElevationMap`, so `apply_terrain_layer`
+  turns real slopes into planner costs;
+* `to_gnss_mesh(stride, ...)` gives an `rne_gnss::TriangleMesh`, so ridges
+  block, reflect and diffract satellite signals.
+
+[Example 166](../examples/166_tsukuba_terrain/README.md) does all three
+around Mt. Tsukuba (four zoom-14 tiles, 3.6 km square at 10 m): 56 % of
+the area is steeper than 20°, the planned route from Tsukuba-san shrine to
+the Nyotai-san summit climbs 645 m over 2.5 km with no 20 m stretch steeper
+than 33° (the straight line reaches 46°), and in a gully on the south slope
+the terrain hides 22 % of the sky above 10°, leaving 33.4 of the real
+sky's 38.9 satellites in line of sight.
+
+![Hillshade of the GSI 10 m DEM around Mt. Tsukuba with the planned route from the shrine to the summit](media/tsukuba-terrain-route.png)
+
+## Limits
+
+* The DEM10B tiles are about 10 m (7.7 m pixels at zoom 14, latitude 36°)
+  and smooth rocky summits by a few metres; DEM5A is about 5 m but does
+  not cover every area. Vegetation and buildings are not in the DEM (it is
+  the bare ground); combine with PLATEAU for buildings.
+* The geoid height is one constant per grid. Over a few kilometres the
+  geoid changes by centimetres, which only shifts absolute heights.
+* The real-sky orbits ignore J2 after the epoch (see above), and satellite
+  clock and orbit errors stay the simulation's statistical ones.

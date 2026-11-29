@@ -26,6 +26,7 @@ members = [
   "crates/rne_slam",
   "crates/rne_explore",
   "crates/rne_gnss",
+  "crates/rne_opendata",
   "crates/rne_data",
   "crates/rne_log",
   "crates/rne_sensor",
@@ -137,6 +138,7 @@ members = [
   "examples/163_street_splat_nav",
   "examples/164_active_slam_explore",
   "examples/165_real_sky_gnss",
+  "examples/166_tsukuba_terrain",
   "examples/79_tsukuba_full_run",
   "examples/80_ssl_adapter_smoke",
   "examples/81_g1_head_splat_background",
@@ -299,6 +301,7 @@ rne_nav = { version = "=0.4.0", path = "crates/rne_nav" }
 rne_slam = { version = "=0.4.0", path = "crates/rne_slam" }
 rne_explore = { version = "=0.4.0", path = "crates/rne_explore" }
 rne_gnss = { version = "=0.4.0", path = "crates/rne_gnss" }
+rne_opendata = { version = "=0.4.0", path = "crates/rne_opendata" }
 rne_adapter_gnsspp = { version = "=0.4.0", path = "adapters/gnsspp/rne_adapter_gnsspp" }
 rne_adapter_lidarloc = { version = "=0.4.0", path = "adapters/lidarloc/rne_adapter_lidarloc" }
 rne_sdf = { version = "=0.4.0", path = "crates/rne_sdf" }

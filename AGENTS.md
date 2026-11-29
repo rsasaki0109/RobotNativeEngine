@@ -43,6 +43,7 @@ ROS2 is an adapter only. Do not add ROS2, rclrs, rclcpp, DDS, or ROS message dep
 - `crates/rne_explore`: active SLAM decisions (frontier clusters, reachability, information gain, goal selection with hysteresis); returns goals, does not plan, drive or estimate
 - Forecast-aware navigation and manipulation (`robot_foresight`, `robot_navigation`, `robot_manipulation`) live in their own repositories: [robot-foresight](https://github.com/rsasaki0109/robot-foresight), [robot-navigation](https://github.com/rsasaki0109/robot-navigation), [robot-manipulation](https://github.com/rsasaki0109/robot-manipulation), gathered by [robot-stack](https://github.com/rsasaki0109/robot-stack) (ADR 037). Do not add copies back here; `deny.toml` forbids git dependencies, so RNE does not depend on them either.
 - `crates/rne_gnss`: ray-traced GNSS simulation (WGS-84 geodesy, GPS/Galileo/QZSS orbits and broadcast ephemerides, building occlusion against boxes or a BVH triangle mesh, multi-bounce reflections, knife-edge diffraction, dual-frequency code/carrier/Doppler observations, multi-antenna rigs, built-in SPP with RAIM)
+- `crates/rne_opendata`: offline import of open digital elevation models (GSI elevation tiles): ENU elevation grids, physics height fields, and GNSS terrain meshes
 - `crates/rne_ai`: agent, observation, action, reward, policy traits
 - `crates/rne_accelerator_contract`: vendor-neutral manifest, runtime, and accelerator evidence readers
 - `crates/rne_plugin`: plugin manifest and loading interfaces
@@ -151,6 +152,7 @@ Allowed dependencies:
 - `rne_slam` may depend on `rne_nav`, `rne_core`, `rne_ecs`, and `rne_math`.
 - `rne_explore` may depend on `rne_nav`, `rne_slam`, `rne_core`, `rne_ecs`, and `rne_math`; not on a renderer, a physics backend, ROS 2 or visloc-rs.
 - `rne_gnss` may depend on `rne_core` and `rne_math`.
+- `rne_opendata` may depend on `rne_gnss`, `rne_physics`, and `rne_math`; it does no networking.
 - `rne_accelerator_contract` may depend on `rne_ai`; vendor runtime dependencies remain in adapters.
 - Offline importers such as `rne_plateau` may depend on `rne_traffic`.
 - `adapters/*` may depend on external ecosystems such as ROS2.
