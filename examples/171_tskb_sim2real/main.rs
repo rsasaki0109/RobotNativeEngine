@@ -37,6 +37,30 @@ const GIM: &str = include_str!("../../assets/gnss/upc_gim_20261126_0204.inx");
 const SP3: &str = include_str!("../../assets/gnss/igs_rapid_orb_20261126_0045_0515.sp3");
 const NAV: &str = include_str!("../../assets/gnss/brdc_20261126_0204.rnx");
 const MASK_DEG: f64 = 10.0;
+/// Six IGS stations in Japan, 2026-11-26 02:00-04:00 GPST every 5 minutes.
+const STATIONS: [(&str, &str); 6] = [
+    ("TSKB", OBS),
+    (
+        "MIZU",
+        include_str!("../../assets/gnss/mizu_20261126_0204_5min.rnx"),
+    ),
+    (
+        "USUD",
+        include_str!("../../assets/gnss/usud_20261126_0204_5min.rnx"),
+    ),
+    (
+        "STK2",
+        include_str!("../../assets/gnss/stk2_20261126_0204_5min.rnx"),
+    ),
+    (
+        "CCJ2",
+        include_str!("../../assets/gnss/ccj2_20261126_0204_5min.rnx"),
+    ),
+    (
+        "AIRA",
+        include_str!("../../assets/gnss/aira_20261126_0204_5min.rnx"),
+    ),
+];
 
 /// One GPS L1 C/A measurement.
 #[derive(Clone, Copy, Debug)]
@@ -121,8 +145,8 @@ fn residuals(
 }
 
 /// The real station's GPS L1 C/A samples above the mask.
-fn real_samples(nav: &RinexNavigation) -> (Vec<Sample>, Vec<GnssTime>, Vec3) {
-    let obs = parse_rinex3_observation(OBS).expect("bundled observation file");
+fn real_samples(nav: &RinexNavigation, text: &str) -> (Vec<Sample>, Vec<GnssTime>, Vec3) {
+    let obs = parse_rinex3_observation(text).expect("bundled observation file");
     let receiver = obs.approx_position_ecef_m;
     let frame = EnuFrame::new(Geodetic::from_ecef(receiver));
     let mut samples = Vec::new();
@@ -214,20 +238,16 @@ fn simulated_samples(
     samples
 }
 
-/// Least-squares `cn0 = horizon + (zenith − horizon)·sin(elevation)`.
+/// The library fit of the antenna pattern to the samples' C/N0.
 fn fit_cn0(samples: &[Sample]) -> (f64, f64) {
-    let n = samples.len() as f64;
-    let (sx, sy) = samples.iter().fold((0.0, 0.0), |(a, b), s| {
-        (a + s.elevation_rad.sin(), b + s.cn0_dbhz)
-    });
-    let (mx, my) = (sx / n, sy / n);
-    let (sxy, sxx) = samples.iter().fold((0.0, 0.0), |(a, b), s| {
-        let x = s.elevation_rad.sin() - mx;
-        (a + x * (s.cn0_dbhz - my), b + x * x)
-    });
-    let slope = sxy / sxx;
-    let horizon = my - slope * mx;
-    (horizon, horizon + slope)
+    let points: Vec<(f64, f64)> = samples
+        .iter()
+        .map(|s| (s.elevation_rad, s.cn0_dbhz))
+        .collect();
+    let fitted = SignalConfig::default()
+        .fitted_to_cn0(&points)
+        .expect("samples span elevations");
+    (fitted.cn0_horizon_dbhz, fitted.cn0_zenith_dbhz)
 }
 
 fn bin_mean(samples: &[Sample], lo_deg: f64, hi_deg: f64) -> Option<f64> {
@@ -259,7 +279,7 @@ struct Report {
 
 fn compare(print: bool) -> Report {
     let nav = parse_rinex3_navigation(NAV).expect("bundled RINEX");
-    let (real, times, receiver) = real_samples(&nav);
+    let (real, times, receiver) = real_samples(&nav, OBS);
     let default_signal = SignalConfig::default();
     let fitted = fit_cn0(&real);
     let calibrated_signal = SignalConfig {
@@ -364,8 +384,102 @@ fn compare(print: bool) -> Report {
     report
 }
 
+/// One station in the survey.
+#[derive(Clone, Debug)]
+struct StationRow {
+    name: &'static str,
+    hardware: String,
+    fitted: (f64, f64),
+    rms_default_db: f64,
+    rms_own_db: f64,
+    rms_tskb_db: f64,
+    residual_real_m: f64,
+    residual_sim_m: f64,
+}
+
+/// Bin-mean C/N0 error RMS of a simulated sample set against the real one.
+fn bin_rms(real: &[Sample], sim: &[Sample]) -> f64 {
+    let errors: Vec<f64> = (1..9)
+        .filter_map(|k| {
+            let (lo, hi) = (10.0 * f64::from(k), 10.0 * f64::from(k + 1));
+            Some(bin_mean(sim, lo, hi)? - bin_mean(real, lo, hi)?)
+        })
+        .collect();
+    rms(&errors)
+}
+
+/// Every station: its own fit, TSKB's fit and the default against it, and
+/// pseudorange residuals with the real ionosphere and orbits as truth.
+fn survey() -> Vec<StationRow> {
+    let nav = parse_rinex3_navigation(NAV).expect("bundled RINEX");
+    let gim = Arc::new(parse_ionex(GIM).expect("bundled IONEX"));
+    let precise = Arc::new(parse_sp3(SP3).expect("bundled SP3"));
+    let (tskb_samples, _, _) = real_samples(&nav, OBS);
+    let tskb = fit_cn0(&tskb_samples);
+    let with = |(h, z): (f64, f64)| SignalConfig {
+        cn0_horizon_dbhz: h,
+        cn0_zenith_dbhz: z,
+        ..SignalConfig::default()
+    };
+    STATIONS
+        .iter()
+        .map(|&(name, text)| {
+            let obs = parse_rinex3_observation(text).expect("bundled observation file");
+            let (real, times, receiver) = real_samples(&nav, text);
+            let own = fit_cn0(&real);
+            let sim = |signal| simulated_samples(&nav, &times, receiver, signal, None, None);
+            let truth = simulated_samples(
+                &nav,
+                &times,
+                receiver,
+                with(own),
+                Some(gim.clone()),
+                Some(precise.clone()),
+            );
+            let res = |samples: &[Sample], tgd| -> f64 {
+                rms(&residuals(&nav, samples, &times, receiver, tgd)
+                    .iter()
+                    .map(|r| r.0)
+                    .collect::<Vec<_>>())
+            };
+            StationRow {
+                name,
+                hardware: format!(
+                    "{} / {}",
+                    obs.receiver,
+                    obs.antenna.split_whitespace().next().unwrap_or("")
+                ),
+                fitted: own,
+                rms_default_db: bin_rms(&real, &sim(SignalConfig::default())),
+                rms_own_db: bin_rms(&real, &sim(with(own))),
+                rms_tskb_db: bin_rms(&real, &sim(with(tskb))),
+                residual_real_m: res(&real, true),
+                residual_sim_m: res(&truth, false),
+            }
+        })
+        .collect()
+}
+
 fn main() {
     compare(true);
+    println!(
+        "\nSix IGS stations, same hours, GPS L1 C/A\n{:<5} {:<28} {:>13} | {:>8} {:>8} {:>9} | {:>8} {:>8}",
+        "", "receiver / antenna", "fit hor/zen", "default", "own fit", "TSKB fit", "res real", "res sim"
+    );
+    for r in survey() {
+        println!(
+            "{:<5} {:<28} {:>5.1} / {:>4.1} | {:>5.2} dB {:>5.2} dB {:>6.2} dB | {:>6.2} m {:>6.2} m",
+            r.name,
+            r.hardware,
+            r.fitted.0,
+            r.fitted.1,
+            r.rms_default_db,
+            r.rms_own_db,
+            r.rms_tskb_db,
+            r.residual_real_m,
+            r.residual_sim_m
+        );
+    }
 }
 
 #[cfg(test)]
@@ -393,5 +507,16 @@ mod tests {
             (report.tracked_real - report.tracked_sim).abs() < 1.5,
             "{report:?}"
         );
+    }
+
+    #[test]
+    fn every_station_is_better_with_its_own_fit() {
+        let rows = survey();
+        assert_eq!(rows.len(), 6);
+        for r in &rows {
+            assert!(r.rms_own_db < r.rms_default_db, "{r:?}");
+            assert!(r.rms_own_db < 1.5, "{r:?}");
+            assert!(r.residual_sim_m > 0.3 && r.residual_real_m > 0.3, "{r:?}");
+        }
     }
 }

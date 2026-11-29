@@ -239,7 +239,11 @@ barely changes that (1.42 m); taking the real orbits and clocks from IGS
 rapid precise products (`rne_gnss::sp3`, `Constellation::with_precise_truth`,
 so the receiver keeps the real broadcast error instead of the statistical
 `satellite_error_std_m`) brings it to 1.60 m, 13 % short of the real
-station. `RinexEphemeris::tgd_s` carries the broadcast group delay that
+station. Over six IGS stations in Japan the default pattern is 1.8-3.7 dB
+off and each station's own fit (`SignalConfig::fitted_to_cn0`) 0.4-1.2 dB;
+a fit transfers between receivers of the same make but not across makes,
+and the simulated residuals come to 0.5-1.04 times the real ones, the
+shortfall being each site's multipath. `RinexEphemeris::tgd_s` carries the broadcast group delay that
 single-frequency processing of real data needs.
 
 Measured surface weather can replace the standard atmosphere as the true

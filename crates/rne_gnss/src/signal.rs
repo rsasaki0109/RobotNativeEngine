@@ -181,6 +181,42 @@ impl SignalConfig {
             && self.doppler_noise_hz >= 0.0
     }
 
+    /// This configuration with its antenna pattern fitted to measured C/N0:
+    /// least squares of `cn0 = horizon + (zenith − horizon)·sin(elevation)`
+    /// over `(elevation_rad, cn0_dbhz)` samples of direct signals, for
+    /// example a real receiver's S1C against broadcast elevations
+    /// (`rne_gnss::rinex_obs`). The samples are taken as GPS L1 C/A (the
+    /// pattern's reference signal). `None` with fewer than two distinct
+    /// elevations or non-finite values.
+    pub fn fitted_to_cn0(&self, samples: &[(f64, f64)]) -> Option<Self> {
+        let n = samples.len() as f64;
+        if samples.len() < 2
+            || samples
+                .iter()
+                .any(|(e, c)| !e.is_finite() || !c.is_finite())
+        {
+            return None;
+        }
+        let (sx, sy) = samples
+            .iter()
+            .fold((0.0, 0.0), |(a, b), (e, c)| (a + e.sin(), b + c));
+        let (mx, my) = (sx / n, sy / n);
+        let (sxy, sxx) = samples.iter().fold((0.0, 0.0), |(a, b), (e, c)| {
+            let x = e.sin() - mx;
+            (a + x * (c - my), b + x * x)
+        });
+        if sxx < 1e-12 {
+            return None;
+        }
+        let slope = sxy / sxx;
+        let horizon = my - slope * mx;
+        Some(Self {
+            cn0_horizon_dbhz: horizon,
+            cn0_zenith_dbhz: horizon + slope,
+            ..*self
+        })
+    }
+
     /// C/N0 of an unattenuated signal arriving at `elevation_rad` (antenna
     /// pattern only).
     pub fn antenna_cn0_dbhz(&self, signal: SignalKind, elevation_rad: f64) -> f64 {
@@ -343,5 +379,30 @@ mod tests {
             "{worst}"
         );
         assert!(config.multipath_fading_db(signal, &[(0.5, 0.5 * lambda)]) < -5.0);
+    }
+
+    #[test]
+    fn cn0_fit_recovers_a_known_pattern() {
+        let truth = SignalConfig {
+            cn0_horizon_dbhz: 31.0,
+            cn0_zenith_dbhz: 52.0,
+            ..SignalConfig::default()
+        };
+        let samples: Vec<(f64, f64)> = (10..90)
+            .step_by(5)
+            .map(|d| {
+                let e = f64::from(d).to_radians();
+                (e, truth.antenna_cn0_dbhz(SignalKind::GpsL1Ca, e))
+            })
+            .collect();
+        let fitted = SignalConfig::default().fitted_to_cn0(&samples).unwrap();
+        assert!((fitted.cn0_horizon_dbhz - 31.0).abs() < 1e-9);
+        assert!((fitted.cn0_zenith_dbhz - 52.0).abs() < 1e-9);
+        assert!(SignalConfig::default()
+            .fitted_to_cn0(&[(0.3, 40.0)])
+            .is_none());
+        assert!(SignalConfig::default()
+            .fitted_to_cn0(&[(0.3, 40.0), (0.3, 41.0)])
+            .is_none());
     }
 }

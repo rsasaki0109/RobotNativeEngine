@@ -34,6 +34,15 @@ GPS above 10°: 7.9 tracked per epoch (TSKB) vs 7.9 (simulated)
 pseudorange residual RMS after broadcast corrections and a per-epoch clock:
   TSKB 1.85 m; simulated 1.38 m (ionosphere 1.4 x Klobuchar), 1.42 m (UPC global ionosphere map),
   1.60 m (GIM + IGS precise orbits and clocks as truth, no statistical satellite error)
+
+Six IGS stations, same hours, GPS L1 C/A
+      receiver / antenna             fit hor/zen |  default  own fit  TSKB fit | res real  res sim
+TSKB  TRIMBLE ALLOY / AOAD/M_T      31.0 / 52.0 |  2.72 dB  0.54 dB   0.54 dB |   1.85 m   1.60 m
+MIZU  SEPT POLARX5 / SEPCHOKE_B3E6  32.3 / 50.7 |  1.83 dB  0.69 dB   1.18 dB |   2.89 m   1.44 m
+USUD  SEPT POLARX5 / AOAD/M_T       25.5 / 50.9 |  3.65 dB  1.22 dB   3.01 dB |   1.69 m   1.75 m
+STK2  TRIMBLE ALLOY / TRM59800.00   30.4 / 51.9 |  2.88 dB  1.01 dB   1.01 dB |   1.33 m   1.40 m
+CCJ2  TRIMBLE ALLOY / TRM59800.00   29.3 / 51.5 |  2.56 dB  0.42 dB   1.14 dB |   4.39 m   3.23 m
+AIRA  TRIMBLE ALLOY / TRM59800.00   30.0 / 51.5 |  2.61 dB  0.68 dB   0.90 dB |   2.75 m   2.29 m
 ```
 
 * **C/N0.** The default antenna model (36 dB-Hz at the horizon, 48 at the
@@ -65,6 +74,24 @@ pseudorange residual RMS after broadcast corrections and a per-epoch clock:
   rise to 1.60 m: the gap to TSKB's 1.85 m shrinks from 25 % to 13 %. What
   is left is the station's own multipath and the centre-of-mass versus
   antenna-phase-centre offset, which this example does not model.
+
+**Six stations.** The same comparison at five more IGS stations in Japan
+over the same hours (`assets/gnss/{mizu,usud,stk2,ccj2,aira}_20261126_0204_5min.rnx`),
+with the fit now the library's `SignalConfig::fitted_to_cn0`, shows what
+transfers:
+
+* The default antenna pattern is 1.8-3.7 dB off every station; each
+  station's own fit brings it to 0.4-1.2 dB.
+* TSKB's fit transfers to the Trimble Alloy stations with TRM59800
+  antennas (STK2, CCJ2, AIRA: 0.9-1.1 dB) but not to USUD's Septentrio
+  receiver on the same antenna type (3.0 dB): C/N0 is a receiver's own
+  scale, so calibrate on the receiver you simulate.
+* With the real ionosphere and orbits as truth, the simulated pseudorange
+  residuals match the real ones at USUD and STK2 (within 5 %), are 14-26 %
+  short at TSKB, AIRA and CCJ2 (Chichijima, 27° N, also has the largest
+  residuals in both), and half the real ones at MIZU. What remains is each
+  site's own multipath and surroundings, which open-sky simulation leaves
+  out.
 
 GLONASS is skipped (no GLONASS orbits in `rne_gnss`); GEONET stations can
 be compared the same way once their RINEX files are at hand (GSI
