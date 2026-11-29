@@ -243,20 +243,20 @@ streets from PLATEAU's LOD2 model, with QZSS:
 
 ### Foresight: planning against the future, learned and classical together
 
-`modules/` holds three standalone modules that depend on no RNE crate and can
-move to their own repositories ([ADR 037](docs/adr/037-foresight-modules.md)):
-`robot_foresight` (a forecast of the world as a function of time, and a
-pipeline where learned and classical proposers, refiners, critics and
-certifiers are interchangeable), `robot_navigation` (3D space-time
-navigation) and `robot_manipulation` (forecast-aware arm motion and grasp
-planning). In [example 165](examples/165_foresight_drone_warehouse/main.rs) a
-drone plans down a warehouse aisle past a forklift and a worker about to
-cross: the snapshot plan hits the forklift, the constant-velocity plan hits
-the worker, and the plan on a learned+classical blended forecast passes both
-(0.50 m clear). In [example 166](examples/166_foresight_arm_shared_workspace/main.rs)
-an arm's classical sweep waits 1.8 s for a hand to withdraw, and a learned
-via-point route over the hand certifies and arrives at 1.40 s instead of
-3.00 s. Details: [Foresight](docs/FORESIGHT.md).
+Forecast-aware planning, where the world is a function of time and learned
+and classical algorithms compete behind one certifier, started here and now
+lives in its own repositories ([ADR 037](docs/adr/037-foresight-modules.md)):
+[robot-foresight](https://github.com/rsasaki0109/robot-foresight) (forecasts
+and the hybrid pipeline),
+[robot-navigation](https://github.com/rsasaki0109/robot-navigation) (3D
+space-time navigation and the `rne_nav` 2D stack without its ECS glue),
+[robot-manipulation](https://github.com/rsasaki0109/robot-manipulation)
+(forecast-aware arm motion and grasps) and
+[robot-locomotion](https://github.com/rsasaki0109/robot-locomotion)
+(`rne_legged`'s walking templates), gathered with perception, planning,
+control and localization by
+[robot-stack](https://github.com/rsasaki0109/robot-stack). Overview:
+[Foresight](docs/FORESIGHT.md).
 
 ## Warehouse fleet operations
 
@@ -402,7 +402,6 @@ The workspace is split by responsibility:
 - `rne_planning`/`rne_dynamics`/`rne_legged`/`rne_wbc`/`rne_locomotion`: backend-neutral joint-space planning, articulated dynamics, legged templates, whole-body control, and native legged locomotion.
 - `rne_physics`/`rne_physics_rapier`/`rne_physics_native` and `rne_render`/`rne_render_wgpu`: backend-neutral traits plus the Rapier, native articulated, and wgpu implementations.
 - `rne_asset`/`rne_plugin`/`rne_traffic`: assets, plugin interfaces, backend-neutral traffic.
-- `modules/robot-foresight`/`robot-navigation`/`robot-manipulation`: standalone forecast-aware navigation and manipulation with a hybrid learned/classical pipeline (no RNE dependency).
 - `adapters/ros2`: ROS 2 integration; core crates remain ROS 2-free.
 
 ## Determinism and testing

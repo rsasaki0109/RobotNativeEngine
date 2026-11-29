@@ -1,6 +1,7 @@
 # ADR 037: Foresight modules for space-time navigation and manipulation
 
-- Status: Accepted
+- Status: Accepted; implemented (the modules have moved out, see
+  "Splitting into repositories")
 - Date: 2026-11-28
 
 ## Context
@@ -81,12 +82,26 @@ re-export. Not ported, because they are tied to RNE types: `rne_planning`
 
 ## Splitting into repositories
 
-Each module is a directory with its own `Cargo.toml`, README, sources and
-tests, so `git subtree split --prefix modules/robot-navigation` yields its
-history. A split crate replaces `*.workspace = true` with literal values
-and depends on `robot_foresight` by git or registry. `robot_foresight`
-either becomes a third repository or is vendored into the other two. The
-split itself needs new repositories and is left to the maintainer.
+Done on 2026-11-28. `git subtree split` moved each module out with its
+history:
+
+| from | to |
+|---|---|
+| `modules/robot-foresight` | [robot-foresight](https://github.com/rsasaki0109/robot-foresight) |
+| `modules/robot-navigation` (+ example 165 as `drone_warehouse`) | [robot-navigation](https://github.com/rsasaki0109/robot-navigation) |
+| `modules/robot-manipulation` (+ example 166 as `arm_shared_workspace`) | [robot-manipulation](https://github.com/rsasaki0109/robot-manipulation) |
+| `crates/rne_legged` (copied; RNE keeps its crate) | [robot-locomotion](https://github.com/rsasaki0109/robot-locomotion) |
+
+Each split crate has literal manifest values, its own CI, and depends on
+`robot_foresight` by git at a pinned revision.
+[robot-stack](https://github.com/rsasaki0109/robot-stack) gathers them with
+robot-perception, robot-planning, robot-control and robot-localization.
+
+`modules/` and examples 165 and 166 were then removed from RNE so the code
+has one source. RNE does not depend on the split crates: `deny.toml`
+forbids git dependencies, and nothing in RNE needs them. Fixes go to the
+split repositories (the first, a planar space-time A* fix, landed there
+only).
 
 ## Alternatives considered
 
