@@ -77,6 +77,8 @@ const LOOKAHEAD_M: f64 = 0.5;
 const SAFETY_MARGIN_M: f64 = 0.3;
 /// [`SAFETY_MARGIN_M`] with `--camera-map` (see [`costmap_config`]).
 const CAMERA_MAP_SAFETY_MARGIN_M: f64 = 0.15;
+/// How far from a frontier a camera goal may be (`--camera-map`).
+const VIEWPOINT_STANDOFF_M: f64 = 2.0;
 /// After a bump the robot backs off for this long.
 const BACKOFF_S: f64 = 1.0;
 const BACKOFF_M_S: f64 = 0.2;
@@ -402,6 +404,12 @@ fn explorer_config(policy: ScorePolicy) -> ExplorerConfig {
         switch_margin: 0.5,
         hysteresis_radius_m: 1.0,
         escape_radius_m: 0.3,
+        // A camera sees a frontier from a distance: no need to drive onto it.
+        viewpoint_standoff_m: if flag("--camera-map") && !flag("--no-viewpoints") {
+            VIEWPOINT_STANDOFF_M
+        } else {
+            0.0
+        },
     }
 }
 
