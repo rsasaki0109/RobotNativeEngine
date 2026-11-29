@@ -160,7 +160,7 @@ a sweep), with no latency; `--noise-m` adds seeded Gaussian range noise.
 ```text
 cargo run --release -p kitti_splat_drive --example 165_kitti_splat_lidar -- \
   --render-server visloc-rs/target/release/examples/gsplat_render_server --ply SPLAT.ply \
-  --poses VELODYNE.tum --out DIR [--face-size 512] [--noise-m 0.02] [--seed 0]
+  --poses VELODYNE.tum --out DIR [--face-size 512] [--noise-m 0.02] [--seed 0] [--ground GRD]
 ```
 
 ![KITTI 0018 segment c: the real camera photo above the real Velodyne scan (left) and example 165's scan simulated from the depth-supervised splat at the same pose (right), top view, coloured by height](media/kitti-splat-lidar.gif)
@@ -194,9 +194,41 @@ ground truth. Example 165's own scans of segment c lie a median 0.16 m from the 
 return (0.25 m for the photometric-only splat); that figure also holds the beam spacing and
 the beam layout, which is evenly spread rather than the HDL-64E's own.
 
-**Known limitation.** On the road, the real scan's rings come out as straight streaks across
-the street. `gsplat_render_server --depth` gives each pixel its median depth: the centre depth
-of the splat at which the ray's transmittance reaches 0.5. A large flat splat on the road
-therefore gives one depth to every pixel it covers. The ray's intersection with the splat's
-plane would follow the ground. The opacity-weighted expected depth (the channel the depth loss
-trains), read on the CPU rasterizer, was worse (14.5 % in the camera's view on segment c).
+**The road from the LiDAR map (`--ground`).** The splat's road is uneven: fitted with a plane
+over a 30 x 8 m strip around the car, its simulated returns leave a 6 cm residual against the
+real scan's 3 cm, and a third of them lie more than 15 cm off it. A beam meets the road at a
+grazing angle, so a few centimetres of height become large range errors, and the real scan's
+rings came out as straight streaks across the street. Rendering the planar median depth, a
+flatten loss that thinned every splat into a disc, a depth-normal loss, denser LiDAR depth
+priors (scans of 11 frames per image) and a sub-pixel depth lookup each left the road error at
+6-8 %. So the road comes from LiDAR data instead: `--ground GRD` is a height field in the
+splat's frame, and a beam takes its ground hit when the splat gives none, when the ground
+comes first, or when the splat's return lies less than 0.3 m above the ground; everything
+standing on the road keeps the splat's range (`GroundHeightField::combine`).
+
+```text
+python3 examples/160_kitti_splat_drive/ground_field.py lidar_slam/RUN/map.pcd ground.grd
+```
+
+`ground_field.py` reads a point cloud in the splat's frame (a lidar_slam `map.pcd`, binary
+compressed or not, or an `.npy` of N x 3 points) and keeps, per 0.25 m cell, the 10th-percentile
+height, then the median of its 3 x 3 neighbourhood within 0.3 m of their lowest, so walls and
+cars on the road do not lift it.
+
+| splat, segment | in the camera's view | outside it | the road (returns 1.3 m below the sensor) |
+|---|---:|---:|---:|
+| depth-supervised, c, splat only | 2.5 % | 7.7 % | 6.1 % |
+| depth-supervised, c, with `--ground` | 2.3 % | 5.4 % | 3.1 % |
+| depth-supervised, e, splat only | 3.4 % | 10.8 % | 9.7 % |
+| depth-supervised, e, with `--ground` | 2.5 % | 8.5 % | 3.8 % |
+
+Median range error along each real return's ray, the same 25 held-out frames per segment as
+above. For this measurement the height field was built from the scans of the training frames
+only, so the held-out frames' own scans are not in it. Example 165's scans of segment c lie a
+median 0.13 m from the nearest real return with `--ground` (0.16 m without).
+
+![The real camera photo above three top views of the same frame: the real Velodyne scan, the scan simulated from the splat alone, and with the road from the LiDAR map](media/kitti-splat-lidar-ground.gif)
+
+The real KITTI photo above the real Velodyne scan (left), example 165's scan from the
+depth-supervised splat alone (middle) and with `--ground` (right): the rings around the car
+come back. Top view 44 m wide, coloured by height. KITTI is CC BY-NC-SA 3.0.
