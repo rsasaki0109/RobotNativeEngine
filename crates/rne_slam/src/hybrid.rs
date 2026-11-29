@@ -266,7 +266,8 @@ pub struct HybridLocalizerConfig {
     /// Half-window of the wide search a lost robot falls back to, meters
     /// (0 = off). After [`LOST_SEARCH_AFTER_ATTEMPTS`] relocalization scans
     /// in a row find nothing, every [`LOST_SEARCH_EVERY_ATTEMPTS`]th scan
-    /// searches this far around the estimate at a coarser step. A robot
+    /// searches this far around the estimate at a coarser step, provided the
+    /// EKF's 3σ has reached the normal window's upper bound. A robot
     /// that dead reckoned out of the normal window and then stopped (a
     /// safety stop, GNSS gone in a canyon) otherwise never moves the
     /// estimate back within reach.
@@ -1304,13 +1305,18 @@ impl HybridLocalizer {
         let covariance = self.ekf.covariance();
         let (min_m, max_m) = self.config.lidar_init_window_m;
         let (min_rad, max_rad) = self.config.lidar_init_window_rad;
-        let mut window_m =
-            (3.0 * covariance[0][0].max(covariance[1][1]).sqrt()).clamp(min_m, max_m);
+        let three_sigma_m = 3.0 * covariance[0][0].max(covariance[1][1]).sqrt();
+        let mut window_m = three_sigma_m.clamp(min_m, max_m);
         let window_rad = (3.0 * covariance[2][2].sqrt()).clamp(min_rad, max_rad);
         // About 0.25 m and 0.03 rad between coarse samples, then refine; a
         // lost robot's wide search steps 0.5 m.
         let mut step_m = 0.25;
+        // Only a robot whose uncertainty outgrew the normal window is lost:
+        // one that stopped soon after losing the map (a pedestrian in its
+        // way, scans spoiled by rain) is still within it, and a wide search
+        // there only finds a wrong place.
         let lost = self.config.lidar_lost_search_window_m > window_m
+            && three_sigma_m >= max_m
             && self.failed_searches >= LOST_SEARCH_AFTER_ATTEMPTS
             && self
                 .failed_searches
@@ -2337,8 +2343,10 @@ mod tests {
         // beyond the normal 6 m relocalization window.
         let truth = Pose2d::new(14.0, -0.7, 0.0);
         let estimate = Pose2d::new(14.0, 9.0, 0.0);
-        let run = |lost_window_m: f64| {
-            let config = HybridLocalizerConfig {
+        // `fix_std_m`: how sure GNSS left the estimate (the window grows
+        // with it).
+        let run = |lost_window_m: f64, fix_std_m: f64| {
+            let mut config = HybridLocalizerConfig {
                 amcl: AmclConfig {
                     particle_count: 200,
                     ..AmclConfig::default()
@@ -2346,11 +2354,14 @@ mod tests {
                 lidar_lost_search_window_m: lost_window_m,
                 ..HybridLocalizerConfig::default()
             };
+            config.ekf.initial_position_variance_m2 = 100.0;
             let mut localizer = HybridLocalizer::new(room_map(), estimate, config).unwrap();
             for _ in 0..3 {
-                localizer
-                    .update_gnss(Some(&good_fix(14.0, 9.0)), 0.0)
-                    .unwrap();
+                let fix = AbsolutePositionFix {
+                    horizontal_std_m: fix_std_m,
+                    ..good_fix(14.0, 9.0)
+                };
+                localizer.update_gnss(Some(&fix), 0.0).unwrap();
             }
             for step in 0..3 {
                 localizer.update_gnss(None, step as f64).unwrap();
@@ -2373,9 +2384,13 @@ mod tests {
             }
             (localizer.source(), localizer.pose(), scans)
         };
-        let (source, _, _) = run(0.0);
+        let (source, _, _) = run(0.0, 5.0);
         assert_eq!(source, LocalizationSource::DeadReckoning);
-        let (source, pose, scans) = run(15.0);
+        // GNSS left it sure to within a metre: the robot is not lost (only
+        // its scans fail to match), and a wide search is not made.
+        let (source, _, scans) = run(15.0, 1.0);
+        assert_eq!(source, LocalizationSource::DeadReckoning, "{scans}");
+        let (source, pose, scans) = run(15.0, 5.0);
         assert_eq!(source, LocalizationSource::Lidar);
         assert!(scans <= LOST_SEARCH_AFTER_ATTEMPTS + 1, "{scans}");
         assert!(

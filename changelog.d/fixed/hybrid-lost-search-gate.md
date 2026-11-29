@@ -1,0 +1,1 @@
+- `HybridLocalizer` only makes its wide lost-robot search (`lidar_lost_search_window_m`) once the EKF's 3σ has reached the normal relocalization window's upper bound. A robot that stopped soon after losing the map (a pedestrian in its way, rain spoiling the scans) searched 25 m around itself and jumped 28 m to a wrong place in Nishi-Shinjuku.
