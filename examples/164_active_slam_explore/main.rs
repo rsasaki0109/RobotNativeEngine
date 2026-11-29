@@ -39,15 +39,20 @@
 //! than 0.25 m as bad.
 //! `--dopt` scores revisits by the pose graph's effective resistance (the
 //! D-optimal choice) instead of the trajectory length.
+//! P4 options (`camera.rs`): `--bare F` makes a fraction `F` of the world's
+//! 4 m tiles bare and reports when a forward camera loses track;
+//! `--camera-aware` charges each frontier the metres of its route where the
+//! camera, by what it has seen so far, would not track.
 
+mod camera;
 mod render;
 mod worlds;
 
 use rne_core::SimDuration;
 use rne_data::PointCloud;
 use rne_explore::{
-    extract_frontiers, Decision, Explorer, ExplorerConfig, FrontierConfig, RevisitConfig,
-    ScorePolicy, SensorModel,
+    extract_frontiers, Decision, Explorer, ExplorerConfig, FrontierConfig, LocalizabilityConfig,
+    RevisitConfig, ScorePolicy, SensorModel,
 };
 use rne_math::{Hertz, Quat, Vec3};
 use rne_nav::{CostmapConfig, GridCoord, LaserScan2d, OccupancyGrid, Path2d, Pose2d};
@@ -108,6 +113,8 @@ pub(crate) struct Run {
     pub(crate) trajectory_error_m: f64,
     /// Final odometry position error against truth, meters.
     pub(crate) odometry_error_m: f64,
+    /// With `--bare`: times the camera lost track, and the time it was lost.
+    pub(crate) camera: Option<(usize, f64)>,
     pub(crate) done: bool,
     /// A stable hash of the final state, for the replay check.
     pub(crate) hash: u64,
@@ -299,6 +306,22 @@ fn new_explorer(policy: ScorePolicy) -> Explorer {
     }
 }
 
+/// The command for this step: backing off after a bump, else following
+/// the path.
+fn command(
+    backoff_s: &mut f64,
+    path: Option<&Path2d>,
+    estimate: Pose2d,
+    dt: f64,
+) -> (f64, f64, bool) {
+    if *backoff_s > 0.0 {
+        *backoff_s -= dt;
+        (-BACKOFF_M_S, 0.0, false)
+    } else {
+        path.map_or((0.0, 0.0, false), |path| follow(path, estimate))
+    }
+}
+
 /// Feeds `scan` to SLAM when odometry has moved a keyframe's distance or
 /// turn since the last one; returns whether it did, and the current estimate
 /// (the last keyframe's SLAM pose moved by odometry since).
@@ -397,6 +420,8 @@ fn explore(
     let view = render::View::for_scene(scene);
     let mut explorer = new_explorer(policy);
     let mut loops = LoopBook::default();
+    let mut tracker =
+        number_arg("--bare").map(|fraction| camera::Tracker::new(scene, fraction, slam.grid()));
     let free_samples = free_samples(scene, start);
     let dt = 1.0 / SCAN_HZ;
 
@@ -424,6 +449,9 @@ fn explore(
         if keyframe {
             keyframe_truth.push(start.inverse().compose(truth));
         }
+        if let Some(tracker) = tracker.as_mut() {
+            tracker.sense(scene, truth, keyframe, slam.grid(), start);
+        }
         loops.note_closures(slam.loop_edge_indices().len());
 
         // Decide.
@@ -436,6 +464,7 @@ fn explore(
                 estimate,
                 path.as_ref(),
                 loops.open_loop_m,
+                tracker.as_ref(),
             ) {
                 Choice::Done => done = true,
                 Choice::Path {
@@ -461,15 +490,7 @@ fn explore(
         }
 
         // Act.
-        let (linear, angular, reached) = if backoff_s > 0.0 {
-            backoff_s -= dt;
-            (-BACKOFF_M_S, 0.0, false)
-        } else {
-            match path.as_ref() {
-                Some(path) => follow(path, estimate),
-                None => (0.0, 0.0, false),
-            }
-        };
+        let (linear, angular, reached) = command(&mut backoff_s, path.as_ref(), estimate, dt);
         if reached {
             explorer.clear_goal();
             path = None;
@@ -549,6 +570,7 @@ fn explore(
         revisit_m: loops.revisit_m,
         trajectory_error_m,
         odometry_error_m: (odom.x_m - truth_map.x_m).hypot(odom.y_m - truth_map.y_m),
+        camera: tracker.as_ref().map(|t| t.result(dt)),
         done,
         hash,
         frames,
@@ -697,8 +719,14 @@ fn choose_goal(
     estimate: Pose2d,
     current: Option<&Path2d>,
     open_loop_m: f64,
+    tracker: Option<&camera::Tracker>,
 ) -> Choice {
     let grid = slam.grid();
+    // With `--camera-aware`, routes past walls the camera cannot track on
+    // cost more.
+    let camera = tracker
+        .filter(|_| flag("--camera-aware"))
+        .map(|t| t.model(grid));
     // With `--dopt`, revisits are scored on the pose graph's loop closures
     // (effective resistance) instead of the trajectory length.
     let loops: Vec<(usize, usize)> = if flag("--dopt") {
@@ -711,9 +739,21 @@ fn choose_goal(
     } else {
         Vec::new()
     };
-    let decision = explorer
-        .decide_with_graph(grid, estimate, slam.graph().nodes(), &loops, open_loop_m)
-        .expect("decide");
+    let decision = match camera.as_ref() {
+        Some(model) => explorer.decide_localizable(
+            grid,
+            estimate,
+            model,
+            &LocalizabilityConfig {
+                min_score: 1.0,
+                ..LocalizabilityConfig::default()
+            },
+        ),
+        None => {
+            explorer.decide_with_graph(grid, estimate, slam.graph().nodes(), &loops, open_loop_m)
+        }
+    }
+    .expect("decide");
     let (candidate, revisit) = match decision {
         Decision::Goal(candidate) => (candidate, false),
         Decision::Revisit(candidate) => (candidate, true),
@@ -1046,6 +1086,7 @@ fn report(runs: &[&Run]) {
         "odom err",
         "revisits"
     );
+    let camera = runs.iter().any(|r| r.camera.is_some());
     for run in runs {
         println!(
             "{:<18} {:>5.0}s {:>7.1}m {:>6.1}% {:>9} {:>9} {:>5} {:>6} {:>5} {:>9} {:>7.3}m {:>7.2}m {:>3}/{:>4.1}m{}",
@@ -1067,6 +1108,12 @@ fn report(runs: &[&Run]) {
             run.revisit_m,
             if run.done { "" } else { "  (not done)" },
         );
+        if let (true, Some((losses, lost_s))) = (camera, run.camera) {
+            println!(
+                "{:<18} camera lost track {losses} times, {lost_s:.0} s in all",
+                ""
+            );
+        }
     }
 }
 
