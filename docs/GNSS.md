@@ -228,8 +228,10 @@ the real fleet puts eight or more satellites in view at 42-45 % of street
 points (GPS+Galileo) against 7-9 % for the nominal layout. RTK fixes twice
 as often in Shibuya; among the Shinjuku towers the hybrid arbiter's LiDAR
 relocalization had to learn to keep the dead-reckoned position along a
-street canyon to reach the goal, and still suffers from self-similar
-facades (4.6 m RMSE against the factor graph's 1.0 m); see
+street canyon to reach the goal, and its planar LiDAR still mistakes
+self-similar facades (4.6 m RMSE against the factor graph's 1.0 m) where
+GNSS has nothing reliable to offer; with the 3D LiDAR both areas run at
+1 cm under the real sky; see
 [the example](../examples/152_plateau_gnss_navigation/README.md#the-real-sky---real-sky).
 
 ### Checked against a real receiver

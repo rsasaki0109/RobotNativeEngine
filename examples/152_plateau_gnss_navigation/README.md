@@ -219,24 +219,29 @@ GPS+Galileo+QZSS   8.5 of 20.0 LOS, >= 8: 62 %    9.0 of 20.0 LOS, >= 8: 71 %
 | Shibuya | RMSE 0.12 m, max 1.78 m; RTK fixed 46 % | RMSE 0.28 m, max 2.78 m; RTK fixed 93 % |
 | Nishi-Shinjuku | RMSE 1.26 m, max 10.3 m; RTK fixed 34 % | RMSE 4.61 m, max 10.6 m; RTK fixed 54 % |
 | Nishi-Shinjuku, factor graph | (0.45 m in the full run) | RMSE 1.03 m, max 4.74 m; RTK fixed 73 % |
+| Shibuya, `--lidar3d` | | RMSE 0.01 m, max 0.06 m; RTK fixed 96 % |
+| Nishi-Shinjuku, `--lidar3d` | | RMSE 0.01 m, max 0.26 m; RTK fixed 75 % |
 
 In Shibuya the real sky gives RTK twice the fixed share. Among the
 Nishi-Shinjuku towers the real sky first made the hybrid arbiter lose the
 robot (goal not reached, RMSE 10 m). A trace of the run showed why: with
 GNSS down to five satellites, the arbiter fell back to dead reckoning and
-relocalized the LiDAR at the best match in its search window, which
+relocalized the planar LiDAR at the best match in its search window, which
 along a street canyon is an arbitrary point down the street; it restarted
 there and never recovered. `HybridLocalizer` now keeps the dead-reckoned
 position along a degenerate direction when it relocalizes with
 `lidar_anisotropic` (as tracking already did), and the robot reaches the
-goal. It is still 4.6 m RMSE: further on, a scan fits a self-similar spot
-about 10 m away with a perfect score, and the arbiter tracks it for about
-400 s until enough RTK fixes agree to re-anchor it. Refusing ambiguous
-relocalizations instead (a second-best match nearly as good elsewhere) left
-the robot on dead reckoning for 400 s and lost it; that problem is still
-open. The factor graph reaches the goal at 1.0 m. (The `--quick` numbers
-for the nominal sky are today's; the tables above predate other recent
-changes.)
+goal. It is still 4.6 m RMSE: further on, the planar scan fits a
+self-similar spot about 10 m away with a perfect score, and the arbiter
+tracks it for about 400 s. GNSS cannot correct it there: in that stretch
+the receiver gives no solution or float solutions scattered 9-144 m
+around the truth, and RTK fixes only now and then. Two rules were tried
+and dropped: refusing ambiguous relocalizations (the robot stayed on dead
+reckoning for 400 s and was lost) and re-anchoring on runs of float fixes
+(they never agree). The planar slice is what fails: with the 3D LiDAR,
+which sees the facades above the street furniture, both areas run at 1 cm
+RMSE under the real sky. (The `--quick` numbers for the nominal sky are
+today's; the tables above predate other recent changes.)
 
 ### Crowds, rain and glass canyons (`--conditions --seeds 3`)
 
