@@ -3798,3 +3798,52 @@ fn load_transfer_changes_tire_force_during_hard_acceleration_transient() {
     );
     assert_ne!(with_transfer.state, without_transfer.state);
 }
+
+fn hover_in_wind(wind_m_s: Vec3, seconds: usize) -> (Vec3, f64) {
+    let mut world = World::new();
+    let aircraft = spawn_named(&mut world, "uav_in_wind");
+    let start = Vec3::new(0.0, 30.0, 0.0);
+    world.entity_mut(aircraft).insert((
+        Transform3 {
+            translation: start,
+            ..Transform3::IDENTITY
+        },
+        MultirotorFlight {
+            target_position_m: start,
+            ..MultirotorFlight::default()
+        },
+        MultirotorAero {
+            wind_m_s,
+            ..MultirotorAero::default()
+        },
+    ));
+    let dt = SimDuration::from_seconds(Seconds::new(1.0 / 60.0));
+    for _ in 0..seconds * 60 {
+        multirotor_flight(&mut world, dt);
+    }
+    let transform = world.get::<Transform3>(aircraft).unwrap();
+    let body_up = transform.rotation * Vec3::Y;
+    (
+        transform.translation - start,
+        body_up.dot(Vec3::Y).clamp(-1.0, 1.0).acos(),
+    )
+}
+
+#[test]
+fn multirotor_holds_station_in_moderate_wind_by_tilting_into_it() {
+    // 10 m/s toward +x needs 3.5 m/s² of thrust tilt: atan(3.5/9.81) ≈ 19.6°.
+    let (offset, tilt) = hover_in_wind(Vec3::new(10.0, 0.0, 0.0), 30);
+    assert!(offset.length() < 0.05, "drifted {offset:?}");
+    assert!((tilt - (3.5_f64 / 9.81).atan()).abs() < 0.01, "tilt {tilt}");
+}
+
+#[test]
+fn multirotor_is_blown_downwind_beyond_its_tilt_limit() {
+    // 20 m/s needs 7 m/s², more than the 6 m/s² acceleration limit.
+    let (offset, tilt) = hover_in_wind(Vec3::new(0.0, 0.0, -20.0), 20);
+    assert!(offset.z < -5.0, "offset {offset:?}");
+    assert!(tilt > 0.5, "tilt {tilt}");
+    // Invalid aero data is ignored, leaving the still-air model.
+    let (still, _) = hover_in_wind(Vec3::new(f64::NAN, 0.0, 0.0), 5);
+    assert_eq!(still, Vec3::ZERO);
+}

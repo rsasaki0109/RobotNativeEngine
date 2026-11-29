@@ -13,9 +13,10 @@ use crate::components::{
     CorneringStiffnessLoadSensitivity, DcMotorCompletedTelemetry, DcMotorFailureMode, DcMotorSpec,
     DcMotorState, DrivenAxle, FourWheelVehicleSpec, Joint, JointKind, LongitudinalDrivePathState,
     LongitudinalLoadTransferSpec, LongitudinalMobilityPlantSpec, LongitudinalMobilityPlantState,
-    MultirotorFlight, PwmMotorCommandFrontendSpec, PwmMotorCommandPolarity, RigidRoadPatchSpec,
-    RigidRoadProfileSpec, SteeringActuatorFailureMode, SteeringActuatorSpec, SteeringActuatorState,
-    SuspensionStrutSpec, TransmissionSpec, VehicleDynamics, WheelAssemblySpec, WheelStationSpec,
+    MultirotorAero, MultirotorFlight, PwmMotorCommandFrontendSpec, PwmMotorCommandPolarity,
+    RigidRoadPatchSpec, RigidRoadProfileSpec, SteeringActuatorFailureMode, SteeringActuatorSpec,
+    SteeringActuatorState, SuspensionStrutSpec, TransmissionSpec, VehicleDynamics,
+    WheelAssemblySpec, WheelStationSpec,
 };
 use crate::diff_drive::DifferentialDrive;
 use crate::joint::{validate_joint_position, validate_joint_velocity, JointValidationError};

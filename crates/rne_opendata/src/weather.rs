@@ -12,11 +12,15 @@
 //!
 //! [`WeatherObservation::gnss_weather`] turns an observation into the
 //! [`SurfaceWeather`] that `rne_gnss` uses as the true troposphere, and
-//! [`WeatherObservation::wind_velocity_enu_m_s`] gives the wind as an ENU
-//! vector for vehicle and drone models.
+//! [`WeatherObservation::wind_velocity_enu_m_s`] and
+//! [`WeatherObservation::wind_world_m_s`] give the wind for vehicle and drone
+//! models (`rne_robot::MultirotorAero`), and
+//! [`WeatherObservation::lidar_atmosphere`] the rain, snow and fog that
+//! `rne_sensor` LiDARs see.
 
 use rne_gnss::{GnssTime, SurfaceWeather};
 use rne_math::Vec3;
+use rne_sensor::LidarAtmosphere;
 use serde_json::Value;
 
 /// Errors from [`parse_amedas_point_json`].
@@ -66,6 +70,31 @@ impl WeatherObservation {
         })
     }
 
+    /// Wind velocity in RNE world axes (`x` east, `y` up, `z` south), m/s.
+    pub fn wind_world_m_s(&self) -> Option<Vec3> {
+        self.wind_velocity_enu_m_s()
+            .map(|w| Vec3::new(w.x, 0.0, -w.y))
+    }
+
+    /// What a LiDAR beam crosses: the ten-minute precipitation as a rain
+    /// rate, or as a snow water-equivalent rate at or below
+    /// [`SNOW_BELOW_C`]; and fog from the visibility by Koschmieder's law
+    /// (`σ = 3.912 / V`, less the clear-air value at 20 km), when the
+    /// station reports visibility. Missing values count as clear.
+    pub fn lidar_atmosphere(&self) -> LidarAtmosphere {
+        let rate = self.rain_rate_mm_h().unwrap_or(0.0).max(0.0);
+        let snowing = self.temperature_c.is_some_and(|t| t <= SNOW_BELOW_C);
+        let fog_extinction_per_m = self.visibility_m.filter(|v| *v > 0.0).map_or(0.0, |v| {
+            (KOSCHMIEDER / v - KOSCHMIEDER / CLEAR_VISIBILITY_M).max(0.0)
+        });
+        LidarAtmosphere {
+            fog_extinction_per_m,
+            rain_rate_mm_h: if snowing { 0.0 } else { rate },
+            snow_rate_mm_h: if snowing { rate } else { 0.0 },
+            ..LidarAtmosphere::default()
+        }
+    }
+
     /// The observation as `rne_gnss` surface weather at a station whose
     /// ellipsoidal height is `station_height_m` (the AMeDAS altitude is
     /// above sea level: add the geoid height). `None` without pressure,
@@ -93,6 +122,13 @@ pub fn nearest_observation(
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(o, _)| o)
 }
+
+/// Precipitation at or below this air temperature counts as snow, in °C.
+pub const SNOW_BELOW_C: f64 = 0.5;
+/// Koschmieder constant `−ln(0.02)` for a 2 % contrast threshold.
+const KOSCHMIEDER: f64 = 3.912;
+/// Visibility treated as clear air, in meters.
+const CLEAR_VISIBILITY_M: f64 = 20_000.0;
 
 /// GPS minus UTC in seconds (leap seconds since 2017).
 pub const GPS_MINUS_UTC_S: f64 = 18.0;
@@ -181,6 +217,38 @@ mod tests {
         assert_eq!(first.rain_rate_mm_h(), Some(0.0));
         let weather = first.gnss_weather(65.0).unwrap();
         assert!((weather.temperature_k - 277.95).abs() < 1e-9);
+    }
+
+    #[test]
+    fn hachijojima_storm_maps_to_rain_and_wind() {
+        let storm = parse_amedas_point_json(include_str!(
+            "../../../assets/weather/amedas_44262_20261128_06.json"
+        ))
+        .unwrap();
+        let worst = storm
+            .iter()
+            .max_by(|a, b| {
+                a.rain_rate_mm_h()
+                    .unwrap()
+                    .total_cmp(&b.rain_rate_mm_h().unwrap())
+            })
+            .unwrap();
+        // 9.5 mm in ten minutes at 07:50 JST.
+        assert_eq!(worst.time_jst, (2026, 11, 28, 7, 50));
+        let atmosphere = worst.lidar_atmosphere();
+        assert!((atmosphere.rain_rate_mm_h - 57.0).abs() < 1e-9);
+        assert_eq!(atmosphere.snow_rate_mm_h, 0.0);
+        // 19.4 m/s from the south at 06:00 JST: the air moves north, world -z.
+        let wind = storm[0].wind_world_m_s().unwrap();
+        assert!(wind.z < -19.0 && wind.x.abs() < 1e-9, "{wind}");
+        let snow = WeatherObservation {
+            temperature_c: Some(-1.0),
+            visibility_m: Some(1_000.0),
+            ..*worst
+        };
+        let a = snow.lidar_atmosphere();
+        assert_eq!((a.rain_rate_mm_h, a.snow_rate_mm_h), (0.0, 57.0));
+        assert!((a.fog_extinction_per_m - (3.912e-3 - 3.912 / 20_000.0)).abs() < 1e-12);
     }
 
     #[test]

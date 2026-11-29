@@ -1253,6 +1253,54 @@ impl MultirotorFlight {
     }
 }
 
+/// Steady wind and rotor drag acting on a [`MultirotorFlight`].
+///
+/// A multirotor in wind feels an air-relative drag that is close to linear
+/// in the relative velocity (rotor "H-force" and induced drag):
+/// `a = linear_drag_per_s · (wind − velocity)`. [`crate::multirotor_flight`]
+/// adds this acceleration to the aircraft and lets the controller feed it
+/// forward, as a disturbance observer would, so the aircraft tilts into the
+/// wind; when holding station needs more tilt than
+/// [`MultirotorFlight::max_tilt_rad`] allows, the remainder pushes the
+/// aircraft downwind. Update `wind_m_s` between steps for gusts or measured
+/// time series (for example JMA AMeDAS through `rne_opendata`). Without this
+/// component the flight model is unchanged.
+///
+/// Limits: the drag coefficient must be finite and non-negative and the wind
+/// finite; otherwise [`crate::multirotor_flight`] ignores the component.
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MultirotorAero {
+    /// Wind velocity (where the air moves to) in world axes, meters per second.
+    pub wind_m_s: Vec3,
+    /// Linear rotor-drag coefficient in inverse seconds (0.2-0.6 for small
+    /// quadrotors).
+    pub linear_drag_per_s: f64,
+}
+
+impl Default for MultirotorAero {
+    fn default() -> Self {
+        Self {
+            wind_m_s: Vec3::ZERO,
+            linear_drag_per_s: 0.35,
+        }
+    }
+}
+
+impl MultirotorAero {
+    /// Whether the wind is finite and the drag coefficient finite and non-negative.
+    pub fn is_valid(&self) -> bool {
+        self.wind_m_s.is_finite()
+            && self.linear_drag_per_s.is_finite()
+            && self.linear_drag_per_s >= 0.0
+    }
+
+    /// Drag acceleration on an aircraft moving at `velocity_m_s`, in m/s².
+    pub fn drag_acceleration_m_s2(&self, velocity_m_s: Vec3) -> Vec3 {
+        (self.wind_m_s - velocity_m_s) * self.linear_drag_per_s
+    }
+}
+
 /// Inertial properties for a link.
 #[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Inertial {

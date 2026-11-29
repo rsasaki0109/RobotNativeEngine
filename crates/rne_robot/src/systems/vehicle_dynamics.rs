@@ -29,8 +29,9 @@ pub fn command_multirotor(
 /// The deterministic cascade is position error to desired velocity, desired
 /// velocity to bounded acceleration, then semi-implicit position integration.
 /// A Y-up body attitude follows the required thrust direction without exceeding
-/// [`MultirotorFlight::max_tilt_rad`]. Entities with invalid configurations or
-/// without a [`Transform3`] are left unchanged.
+/// [`MultirotorFlight::max_tilt_rad`]. A valid [`MultirotorAero`] adds wind
+/// drag, which the controller feeds forward within its limits. Entities with
+/// invalid configurations or without a [`Transform3`] are left unchanged.
 pub fn multirotor_flight(world: &mut World, dt: SimDuration) {
     let dt_s = dt.as_seconds().value();
     if !dt_s.is_finite() || dt_s <= 0.0 {
@@ -57,6 +58,12 @@ pub fn multirotor_flight(world: &mut World, dt: SimDuration) {
             continue;
         }
 
+        let aero = world
+            .get::<MultirotorAero>(entity)
+            .copied()
+            .filter(MultirotorAero::is_valid);
+        let drag_m_s2 = aero.map(|a| a.drag_acceleration_m_s2(flight.velocity_m_s));
+
         let position_error_m = flight.target_position_m - transform.translation;
         let mut desired_velocity_m_s = position_error_m * flight.position_gain_s_inv;
         desired_velocity_m_s.y = desired_velocity_m_s
@@ -71,6 +78,10 @@ pub fn multirotor_flight(world: &mut World, dt: SimDuration) {
 
         let mut acceleration_m_s2 =
             (desired_velocity_m_s - flight.velocity_m_s) * flight.velocity_gain_s_inv;
+        if let Some(drag) = drag_m_s2 {
+            // Feed the drag forward: thrust must cancel it.
+            acceleration_m_s2 -= drag;
+        }
         acceleration_m_s2 = clamp_length(acceleration_m_s2, flight.max_acceleration_m_s2);
         let horizontal_tilt_limit_m_s2 = 9.81 * flight.max_tilt_rad.tan();
         let horizontal_acceleration_m_s2 = acceleration_m_s2.x.hypot(acceleration_m_s2.z);
@@ -81,6 +92,9 @@ pub fn multirotor_flight(world: &mut World, dt: SimDuration) {
         }
 
         flight.velocity_m_s += acceleration_m_s2 * dt_s;
+        if let Some(drag) = drag_m_s2 {
+            flight.velocity_m_s += drag * dt_s;
+        }
         flight.velocity_m_s.y = flight
             .velocity_m_s
             .y

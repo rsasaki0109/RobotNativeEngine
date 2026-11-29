@@ -152,7 +152,7 @@ Allowed dependencies:
 - `rne_slam` may depend on `rne_nav`, `rne_core`, `rne_ecs`, and `rne_math`.
 - `rne_explore` may depend on `rne_nav`, `rne_slam`, `rne_core`, `rne_ecs`, and `rne_math`; not on a renderer, a physics backend, ROS 2 or visloc-rs.
 - `rne_gnss` may depend on `rne_core` and `rne_math`.
-- `rne_opendata` may depend on `rne_gnss`, `rne_physics`, and `rne_math`; it does no networking.
+- `rne_opendata` may depend on `rne_gnss`, `rne_physics`, `rne_sensor`, and `rne_math`; it does no networking.
 - `rne_accelerator_contract` may depend on `rne_ai`; vendor runtime dependencies remain in adapters.
 - Offline importers such as `rne_plateau` may depend on `rne_traffic`.
 - `adapters/*` may depend on external ecosystems such as ROS2.

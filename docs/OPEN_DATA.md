@@ -11,7 +11,7 @@ excerpt keeps its source and license next to it.
 | Buildings and roads (GNSS occlusion, LiDAR, rendering) | Project PLATEAU CityGML LOD1/LOD2 (MLIT; PLATEAU policy, CC BY 4.0 compatible) | `rne_plateau`, `scripts/fetch_plateau_tokyo.py` | Tsukuba tiles | [152](../examples/152_plateau_gnss_navigation/README.md), [83](../examples/83_tsukuba_plateau_backdrop) |
 | The GNSS sky: which satellites are where, Klobuchar coefficients | IGS merged broadcast ephemerides, RINEX 3 (CC BY 4.0) | `rne_gnss::rinex` | `assets/gnss/brdc_20261126_0204.rnx` | [165](../examples/165_real_sky_gnss/README.md) |
 | Terrain: slopes for navigation and contact, mountains that mask GNSS | GSI elevation tiles 標高タイル, DEM10B / DEM5A (GSI content terms, CC BY 4.0 compatible) | `rne_opendata` | `assets/terrain/gsi_dem_png/` (Mt. Tsukuba) | [166](../examples/166_tsukuba_terrain/README.md) |
-| Weather: the true GNSS troposphere; wind, rain and visibility records | JMA AMeDAS ten-minute observations (JMA terms, CC BY 4.0 compatible) | `rne_opendata::weather` | `assets/weather/` (Tsukuba, 2026-11-26) | [165](../examples/165_real_sky_gnss/README.md) |
+| Weather: the true GNSS troposphere; wind on drones; rain, snow and fog on LiDAR | JMA AMeDAS ten-minute observations (JMA terms, CC BY 4.0 compatible) | `rne_opendata::weather` | `assets/weather/` (Tsukuba 2026-11-26, Hachijojima storm 2026-11-28) | [165](../examples/165_real_sky_gnss/README.md), [167](../examples/167_hachijojima_storm/README.md) |
 | GNSS ray tracing checked against a real drive | UrbanNav Tokyo (PolyU) | example 152 `--urbannav` | not bundled | [152](../examples/152_plateau_gnss_navigation/README.md) |
 | Street appearance for driving | KITTI raw (CC BY-NC-SA 3.0, non-commercial) | 3DGS pipeline | not bundled | [160](../examples/160_kitti_splat_drive) |
 
@@ -40,6 +40,17 @@ while its own correction keeps the standard atmosphere, as a real
 receiver's does. At Tsukuba on 2026-11-26 12:00 JST (1017.8 hPa, 12.2 °C,
 45 %) the zenith delay is 2.395 m against the standard atmosphere's 2.419
 m, and example 165's real-sky receiver sits 7 cm lower for it.
+
+The same observations drive robots and sensors:
+`WeatherObservation::wind_world_m_s` feeds `rne_robot::MultirotorAero`
+(linear rotor drag, fed forward by the flight controller within its tilt
+and acceleration limits) and `WeatherObservation::lidar_atmosphere` gives
+`rne_sensor::LidarAtmosphere` (rain or snow rate from the ten-minute
+precipitation, fog from visibility by Koschmieder's law).
+[Example 167](../examples/167_hachijojima_storm/README.md) replays a rain
+band at Hachijojima airport: the drone is blown away at 19 m/s and holds
+station with 23° of tilt at 12 m/s; at 57 mm/h a LiDAR keeps 37 % of its
+returns from walls 60 m away.
 
 ## Terrain from the GSI elevation model
 

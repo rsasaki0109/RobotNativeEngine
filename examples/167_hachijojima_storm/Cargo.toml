@@ -1,0 +1,25 @@
+[package]
+name = "hachijojima_storm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+rne_core = { workspace = true }
+rne_ecs = { workspace = true }
+rne_math = { workspace = true }
+rne_opendata = { workspace = true }
+rne_physics = { workspace = true }
+rne_robot = { workspace = true }
+rne_sensor = { workspace = true }
+rne_world = { workspace = true }
+
+[[example]]
+name = "167_hachijojima_storm"
+path = "main.rs"
+test = true

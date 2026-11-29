@@ -23,10 +23,11 @@ pub use components::{
     DcMotorState, Device, DeviceKind, DrivenAxle, FloatingBase, FourWheelVehicleSpec, Joint,
     JointKind, JointLimits, LateralLoadTransferSpec, Link, LinkDevices, LongitudinalDrivePathState,
     LongitudinalLoadTransferSpec, LongitudinalMobilityPlantSpec, LongitudinalMobilityPlantState,
-    MimicJoint, MultirotorFlight, PassiveCasterSpec, PassiveJoint, PwmMotorCommandFrontendSpec,
-    PwmMotorCommandPolarity, RigidRoadPatchSpec, RigidRoadProfileSpec, Robot, RobotId,
-    SteeringActuatorFailureMode, SteeringActuatorSpec, SteeringActuatorState, SuspensionStrutSpec,
-    TransmissionSpec, VehicleDynamics, WheelAssemblySpec, WheelStationSpec, WheelSteeringState,
+    MimicJoint, MultirotorAero, MultirotorFlight, PassiveCasterSpec, PassiveJoint,
+    PwmMotorCommandFrontendSpec, PwmMotorCommandPolarity, RigidRoadPatchSpec, RigidRoadProfileSpec,
+    Robot, RobotId, SteeringActuatorFailureMode, SteeringActuatorSpec, SteeringActuatorState,
+    SuspensionStrutSpec, TransmissionSpec, VehicleDynamics, WheelAssemblySpec, WheelStationSpec,
+    WheelSteeringState,
 };
 pub use controller_io::{
     apply_controller_output, build_controller_io, step_controller, Controller,
