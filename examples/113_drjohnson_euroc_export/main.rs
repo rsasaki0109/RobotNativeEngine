@@ -15,8 +15,10 @@
 //!   sorted with the scene (see `walkers.rs`); `RNE_WALKER_COUNT` (4, at
 //!   most 6) and `RNE_WALKER_SCALE` (1). `RNE_WALKER_MODE=ahead` keeps them
 //!   crossing just in front of the robot instead of pacing lines across its
-//!   route; `RNE_WALKER_MODE=still` has them stand at the start of their
-//!   lines all episode. Their positions go to `people.csv`.
+//!   route; `RNE_WALKER_MODE=crowd` has them walk on their own across,
+//!   towards and ahead of the robot, appearing ahead again once passed;
+//!   `RNE_WALKER_MODE=still` has them stand at the start of their lines all
+//!   episode. Their positions go to `people.csv`.
 //! - `RNE_START_WAYPOINT=N`: start the route at waypoint N (0), for a query
 //!   episode that differs from the map's.
 //! - Always: `wheel_odom.tum`, the base's wheel odometry (2 % distance and
@@ -472,7 +474,15 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Some(w) = walkers.as_mut() {
                 let t_s = timestamp_ns as f64 * 1e-9;
                 for i in 0..w.phases.len() {
-                    let (pose, phase) = if w.ahead {
+                    let (pose, phase) = if w.crowd {
+                        w.state_crowd(
+                            i,
+                            t_s,
+                            observation.base_x_m,
+                            observation.base_z_m,
+                            observation.base_yaw_rad,
+                        )
+                    } else if w.ahead {
                         w.state_ahead(
                             i,
                             t_s,

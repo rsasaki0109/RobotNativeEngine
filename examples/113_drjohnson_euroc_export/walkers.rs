@@ -12,6 +12,12 @@
 //! camera sees. Each faces the way it actually moves (the robot's way plus
 //! its crossing, turned smoothly) and steps with the distance it covers.
 //!
+//! With `RNE_WALKER_MODE=crowd` they walk on their own instead: each appears
+//! 2-9 m ahead of the robot and walks straight on at its own speed (1.0-1.4
+//! m/s), across the robot's way, towards it or ahead of it the same way,
+//! facing where it goes; once it is behind the robot or 10 m away it appears
+//! ahead again. Seeded, so an episode repeats exactly.
+//!
 //! With `RNE_WALKER_MODE=still` they stand at the start of their lines,
 //! facing along them, for the whole episode: people waiting or at a desk
 //! while a map is built, who are gone when the robot localizes in it.
@@ -45,6 +51,9 @@ pub(crate) struct Walkers {
     pub(crate) ahead: bool,
     /// `RNE_WALKER_MODE=still`: stand at the start of their lines.
     pub(crate) still: bool,
+    /// `RNE_WALKER_MODE=crowd`: walk on their own around the robot.
+    pub(crate) crowd: bool,
+    crowd_state: Vec<Option<CrowdWalker>>,
     shown: Vec<usize>,
     /// `ahead` mode, per walker: last position (x, z), heading (unit x, z)
     /// and distance covered.
@@ -57,6 +66,27 @@ struct AheadTrack {
     z: f64,
     heading: (f64, f64),
     walked: f64,
+}
+
+/// `crowd` mode: one walker's straight walk, from where it appeared.
+#[derive(Clone, Copy)]
+struct CrowdWalker {
+    x: f64,
+    z: f64,
+    dir: (f64, f64),
+    speed: f64,
+    walked: f64,
+    t_s: f64,
+    spawns: u64,
+}
+
+/// A small deterministic generator for the `crowd` walks (`splitmix64`).
+fn unit_random(seed: u64) -> f64 {
+    let mut z = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^= z >> 31;
+    (z >> 11) as f64 / (1u64 << 53) as f64
 }
 
 /// `ahead` mode: share of the newest motion direction in a walker's heading
@@ -89,6 +119,8 @@ impl Walkers {
             scale,
             ahead: mode == "ahead",
             still: mode == "still",
+            crowd: mode == "crowd",
+            crowd_state: vec![None; count],
         })
     }
 
@@ -194,6 +226,86 @@ impl Walkers {
         (pose, phase)
     }
 
+    /// `crowd` mode: walker `i` at time `t_s`, for a robot at (`base_x`,
+    /// `base_z`) heading `base_yaw`. Call once per frame, in time order.
+    pub(crate) fn state_crowd(
+        &mut self,
+        i: usize,
+        t_s: f64,
+        base_x: f64,
+        base_z: f64,
+        base_yaw: f64,
+    ) -> (Transform3, usize) {
+        let s = self.scale;
+        let forward = (base_yaw.cos(), -base_yaw.sin());
+        let side = (base_yaw.sin(), base_yaw.cos());
+        let mut walker = match self.crowd_state[i] {
+            Some(mut w) => {
+                let dt = (t_s - w.t_s).max(0.0);
+                w.x += w.dir.0 * w.speed * dt;
+                w.z += w.dir.1 * w.speed * dt;
+                w.walked += w.speed * dt;
+                w.t_s = t_s;
+                w
+            }
+            None => CrowdWalker {
+                x: 0.0,
+                z: 0.0,
+                dir: forward,
+                speed: 0.0,
+                walked: 0.0,
+                t_s,
+                spawns: 0,
+            },
+        };
+        let (rx, rz) = (walker.x - base_x, walker.z - base_z);
+        let along = rx * forward.0 + rz * forward.1;
+        if self.crowd_state[i].is_none() || along < -s || rx.hypot(rz) > 10.0 * s {
+            // Appear ahead again: across the robot's way, towards it, or
+            // ahead of it the same way, at the walker's own pace.
+            let seed = (i as u64 + 1) * 1_000_003 + walker.spawns * 7919;
+            let r = |k: u64| unit_random(seed + k);
+            let kind = (i as u64 + walker.spawns) % 3;
+            let ahead_m = s * (2.0 + 7.0 * r(1));
+            let lateral = s * (0.6 + 0.8 * r(2)) * if r(3) < 0.5 { -1.0 } else { 1.0 };
+            let (start_side, dir) = match kind {
+                0 => (
+                    3.0 * s * lateral.signum(),
+                    (-side.0 * lateral.signum(), -side.1 * lateral.signum()),
+                ),
+                1 => (lateral, (-forward.0, -forward.1)),
+                _ => (lateral, forward),
+            };
+            let ahead_m = if kind == 2 {
+                s * (1.5 + 2.0 * r(1))
+            } else {
+                ahead_m
+            };
+            let jitter = (r(4) - 0.5) * 0.4;
+            let (c, sn) = (jitter.cos(), jitter.sin());
+            walker = CrowdWalker {
+                x: base_x + forward.0 * ahead_m + side.0 * start_side,
+                z: base_z + forward.1 * ahead_m + side.1 * start_side,
+                dir: (dir.0 * c - dir.1 * sn, dir.0 * sn + dir.1 * c),
+                speed: s * (1.0 + 0.4 * r(5)),
+                walked: walker.walked,
+                t_s,
+                spawns: walker.spawns + 1,
+            };
+        }
+        self.crowd_state[i] = Some(walker);
+        let yaw = (-walker.dir.1).atan2(walker.dir.0);
+        let z_up_to_y_up = Quat::from_rotation_x(-std::f64::consts::FRAC_PI_2);
+        let pose = Transform3 {
+            translation: Vec3::new(walker.x, 0.0, walker.z),
+            rotation: (Quat::from_rotation_y(yaw) * z_up_to_y_up).normalize(),
+            scale: Vec3::splat(s),
+        };
+        let phases = self.phases[i].len();
+        let phase = ((walker.walked / (STRIDE * s)) * phases as f64).floor() as usize % phases;
+        (pose, phase)
+    }
+
     /// Whether walker `i` must swap to `phase`; records it.
     pub(crate) fn swap(&mut self, i: usize, phase: usize) -> bool {
         let changed = self.shown[i] != phase;
@@ -222,6 +334,8 @@ mod tests {
             still: false,
             shown: vec![0; count],
             track: vec![None; count],
+            crowd: false,
+            crowd_state: vec![None; count],
         }
     }
 
@@ -295,6 +409,51 @@ mod tests {
                 last = Some(facing);
             }
             assert!(phases.len() > 6, "walker {i} steps through its gait");
+        }
+    }
+
+    #[test]
+    fn crowd_walkers_walk_on_their_own_and_keep_coming_ahead() {
+        // The robot drives +x at 0.4 m/s for 60 s.
+        let mut w = walkers(4, 12, 1.0);
+        let run = |w: &mut Walkers| {
+            let mut out = Vec::new();
+            for k in 0..1200 {
+                let t = f64::from(k) * 0.05;
+                for i in 0..4 {
+                    out.push(w.state_crowd(i, t, 0.4 * t, 0.0, 0.0).0.translation);
+                }
+            }
+            out
+        };
+        let first = run(&mut w);
+        // Deterministic.
+        let mut again = walkers(4, 12, 1.0);
+        assert_eq!(first, run(&mut again));
+        for i in 0..4 {
+            let mut ahead_frames = 0;
+            let mut speeds = Vec::new();
+            for k in 1..1200 {
+                let (p, q) = (first[(k - 1) * 4 + i], first[k * 4 + i]);
+                let robot = 0.4 * f64::from(k as u32) * 0.05;
+                if p.x > robot + 1.0 && (p.x - robot).hypot(p.z) < 10.0 {
+                    ahead_frames += 1;
+                }
+                let step = (q.x - p.x).hypot(q.z - p.z) / 0.05;
+                if step < 5.0 {
+                    speeds.push(step); // not a respawn jump
+                }
+            }
+            // Its own pace, not the robot's, and in front most of the time.
+            let mean = speeds.iter().sum::<f64>() / speeds.len() as f64;
+            assert!(
+                (0.9..=1.5).contains(&mean),
+                "walker {i} walks at {mean} m/s"
+            );
+            assert!(
+                ahead_frames > 600,
+                "walker {i} ahead in {ahead_frames} frames"
+            );
         }
     }
 
