@@ -282,3 +282,127 @@ impl Tracker {
         (self.losses, self.lost_steps as f64 * dt)
     }
 }
+
+/// What the camera has seen (`--camera-map`): the LiDAR's returns within
+/// the camera's field of view, integrated at the SLAM pose, so space counts
+/// as explored only once the camera has looked at it. The explorer then
+/// chooses frontiers of this map, which sends the robot to face every part
+/// of the room: what a visual SLAM needs to map it.
+pub(crate) struct CameraMap {
+    pub(crate) grid: OccupancyGrid,
+    /// The heading the robot is turning to after reaching a goal.
+    look_yaw: Option<f64>,
+}
+
+impl CameraMap {
+    pub(crate) fn new(like: &OccupancyGrid) -> Self {
+        Self {
+            grid: OccupancyGrid::new(
+                like.width(),
+                like.height(),
+                like.resolution_m(),
+                like.origin(),
+            )
+            .expect("camera map grid"),
+            look_yaw: None,
+        }
+    }
+
+    /// At a reached goal: turn to the heading, of eight, from which the
+    /// camera would see the most unknown area.
+    pub(crate) fn look_around(&mut self, at: Pose2d) {
+        let sensor = rne_explore::SensorModel::camera(RANGE_M, FOV_RAD);
+        self.look_yaw = (0..8)
+            .map(|k| {
+                let yaw = std::f64::consts::TAU * f64::from(k) / 8.0;
+                let pose = Pose2d::new(at.x_m, at.y_m, yaw);
+                (
+                    yaw,
+                    rne_explore::information_gain(&self.grid, pose, &sensor),
+                )
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(yaw, _)| yaw);
+    }
+
+    /// While turning to look: the in-place turn command, or `None` once
+    /// done (or not looking).
+    pub(crate) fn look_command(&mut self, estimate: Pose2d) -> Option<(f64, f64)> {
+        let target = self.look_yaw?;
+        let error = (target - estimate.yaw_rad + std::f64::consts::PI)
+            .rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
+        if error.abs() < 0.1 {
+            self.look_yaw = None;
+            return None;
+        }
+        Some((0.0, (2.0 * error).clamp(-1.0, 1.0)))
+    }
+
+    /// Integrates the beams of `scan` within the camera's field of view,
+    /// with the sensor at `pose` (the base, the LiDAR at its centre).
+    pub(crate) fn observe(
+        &mut self,
+        scan: &rne_nav::LaserScan2d,
+        pose: Pose2d,
+        config: &rne_nav::ScanIntegrationConfig,
+    ) {
+        let mut seen = scan.clone();
+        for (i, range) in seen.ranges_m.iter_mut().enumerate() {
+            let angle = scan.angle_min_rad + scan.angle_increment_rad * i as f64;
+            let off = (angle + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+                - std::f64::consts::PI;
+            if off.abs() > 0.5 * FOV_RAD {
+                *range = f64::NAN;
+            }
+        }
+        rne_nav::integrate_scan(&mut self.grid, &seen, pose, config).expect("camera map update");
+    }
+}
+
+/// The truth trajectory as a waypoint route for example 113
+/// (`--route-out FILE`): a waypoint every 0.3 m, and a heading waypoint
+/// where the robot turned in place by 0.5 rad or more, so 113 can drive the
+/// same run with its camera and IMU and export it for visloc-rs. 113's
+/// heading turns the other way round (`yaw` about +y), so it is negated.
+pub(crate) struct RouteLog {
+    points: Vec<(f64, f64, Option<f64>)>,
+    last: Pose2d,
+}
+
+impl RouteLog {
+    pub(crate) fn new(start: Pose2d) -> Self {
+        Self {
+            points: vec![(start.x_m, start.y_m, None)],
+            last: start,
+        }
+    }
+
+    pub(crate) fn record(&mut self, truth: Pose2d) {
+        let moved = (truth.x_m - self.last.x_m).hypot(truth.y_m - self.last.y_m);
+        let turned = (truth.yaw_rad - self.last.yaw_rad + std::f64::consts::PI)
+            .rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
+        if moved >= 0.3 {
+            self.points.push((truth.x_m, truth.y_m, None));
+            self.last = truth;
+        } else if moved < 0.1 && turned.abs() >= 0.5 {
+            self.points
+                .push((truth.x_m, truth.y_m, Some(-truth.yaw_rad)));
+            self.last = truth;
+        }
+    }
+
+    /// `x,z;x,z,yaw;...` for `RNE_WAYPOINTS`.
+    pub(crate) fn write(&self, path: &std::path::Path) {
+        let text: Vec<String> = self
+            .points
+            .iter()
+            .map(|(x, z, yaw)| match yaw {
+                Some(yaw) => format!("{x:.3},{z:.3},{yaw:.4}"),
+                None => format!("{x:.3},{z:.3}"),
+            })
+            .collect();
+        std::fs::write(path, text.join(";")).expect("write the route");
+    }
+}

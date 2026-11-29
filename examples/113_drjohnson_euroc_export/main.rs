@@ -24,7 +24,8 @@
 //!   y left), seconds. The body is the IMU rotated by -90 deg about x.
 //! - `RNE_SPLAT_MANIFEST=FILE`: render another splat scene instead of Dr
 //!   Johnson (its ground at world y = 0, metric scale), with
-//!   `RNE_WAYPOINTS="x,z;x,z;..."` (RNE world, closed loop) as the route and
+//!   `RNE_WAYPOINTS="x,z;x,z;..."` (RNE world, closed loop; `x,z,yaw` turns in
+//!   place to that heading there, and `RNE_ROUTE_ONCE` stops at the end) as the route and
 //!   `RNE_MAX_STEPS` (2400 = 40 s) as the length. The collision scene stays
 //!   the flat Dr Johnson one, so the route must avoid the scene's objects.
 //! - `RNE_NO_PREVIEW=1`: skip the colour previews (every 20th `cam0` one is
@@ -78,33 +79,68 @@ const WAYPOINTS: &[[f64; 2]] = &[
     [-2.0, -4.8],
 ];
 const WAYPOINT_REACHED_M: f64 = 0.35;
+/// Turning in place at a look waypoint: rate, and the heading error that ends it.
+const LOOK_TURN_RAD_S: f64 = 2.0;
+const LOOK_DONE_RAD: f64 = 0.08;
 const DRIVE_FORWARD_RAD_S: f64 = 4.0;
 const DRIVE_TURN_GAIN: f64 = 4.0;
 const DRIVE_TURN_MAX_RAD_S: f64 = 4.0;
 
 /// Differential-drive waypoint follower. Returns wheel velocities.
+///
+/// A waypoint with a heading (`x,z,yaw`, not NaN) is a look: on reaching it
+/// the robot turns in place to that heading before going on. A route from
+/// `RNE_WAYPOINTS` with `RNE_ROUTE_ONCE` stops at its last waypoint instead
+/// of looping.
 fn follow_route(
-    route: &[[f64; 2]],
+    route: &[[f64; 3]],
     waypoint_index: &mut usize,
     x: f64,
     z: f64,
     yaw: f64,
 ) -> DiffDriveAction {
+    let once = std::env::var_os("RNE_ROUTE_ONCE").is_some();
+    if once && *waypoint_index >= route.len() {
+        return DiffDriveAction {
+            left_velocity_rad_s: 0.0,
+            right_velocity_rad_s: 0.0,
+        };
+    }
+    let wrap = |mut a: f64| {
+        while a > std::f64::consts::PI {
+            a -= std::f64::consts::TAU;
+        }
+        while a < -std::f64::consts::PI {
+            a += std::f64::consts::TAU;
+        }
+        a
+    };
     let target = route[*waypoint_index % route.len()];
     let dx = target[0] - x;
     let dz = target[1] - z;
     if (dx * dx + dz * dz).sqrt() < WAYPOINT_REACHED_M {
-        *waypoint_index = (*waypoint_index + 1) % route.len();
+        if target[2].is_finite() {
+            let error = wrap(target[2] - yaw);
+            if error.abs() > LOOK_DONE_RAD {
+                let turn = (DRIVE_TURN_GAIN * error).clamp(-LOOK_TURN_RAD_S, LOOK_TURN_RAD_S);
+                return DiffDriveAction {
+                    left_velocity_rad_s: -turn,
+                    right_velocity_rad_s: turn,
+                };
+            }
+        }
+        *waypoint_index += 1;
+        if once && *waypoint_index >= route.len() {
+            return DiffDriveAction {
+                left_velocity_rad_s: 0.0,
+                right_velocity_rad_s: 0.0,
+            };
+        }
+        *waypoint_index %= route.len();
     }
     let target = route[*waypoint_index % route.len()];
     let desired_yaw = (-(target[1] - z)).atan2(target[0] - x);
-    let mut error = desired_yaw - yaw;
-    while error > std::f64::consts::PI {
-        error -= std::f64::consts::TAU;
-    }
-    while error < -std::f64::consts::PI {
-        error += std::f64::consts::TAU;
-    }
+    let error = wrap(desired_yaw - yaw);
     let turn = (DRIVE_TURN_GAIN * error).clamp(-DRIVE_TURN_MAX_RAD_S, DRIVE_TURN_MAX_RAD_S);
     DiffDriveAction {
         left_velocity_rad_s: DRIVE_FORWARD_RAD_S - turn,
@@ -183,15 +219,19 @@ fn splat_manifest(workspace: &Path) -> PathBuf {
 }
 
 /// Parse `"x,z;x,z;..."` into waypoints (at least two).
-fn parse_route(text: &str) -> Result<Vec<[f64; 2]>, String> {
+fn parse_route(text: &str) -> Result<Vec<[f64; 3]>, String> {
     let route = text
         .split(';')
         .filter(|point| !point.trim().is_empty())
         .map(|point| {
-            let mut parts = point.split(',').map(|v| v.trim().parse::<f64>());
-            match (parts.next(), parts.next(), parts.next()) {
-                (Some(Ok(x)), Some(Ok(z)), None) if x.is_finite() && z.is_finite() => Ok([x, z]),
-                _ => Err(format!("bad waypoint {point:?}, expected x,z")),
+            let values: Result<Vec<f64>, _> =
+                point.split(',').map(|v| v.trim().parse::<f64>()).collect();
+            match values.as_deref() {
+                Ok([x, z]) if x.is_finite() && z.is_finite() => Ok([*x, *z, f64::NAN]),
+                Ok([x, z, yaw]) if x.is_finite() && z.is_finite() && yaw.is_finite() => {
+                    Ok([*x, *z, *yaw])
+                }
+                _ => Err(format!("bad waypoint {point:?}, expected x,z or x,z,yaw")),
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -203,10 +243,10 @@ fn parse_route(text: &str) -> Result<Vec<[f64; 2]>, String> {
 
 /// The route (`RNE_WAYPOINTS`, else the Dr Johnson loop) and the step count
 /// (`RNE_MAX_STEPS`, else 40 s).
-fn route_from_env() -> Result<(Vec<[f64; 2]>, u64), String> {
+fn route_from_env() -> Result<(Vec<[f64; 3]>, u64), String> {
     let route = match std::env::var("RNE_WAYPOINTS") {
         Ok(text) => parse_route(&text)?,
-        Err(_) => WAYPOINTS.to_vec(),
+        Err(_) => WAYPOINTS.iter().map(|&[x, z]| [x, z, f64::NAN]).collect(),
     };
     let steps = match std::env::var("RNE_MAX_STEPS") {
         Ok(text) => text
