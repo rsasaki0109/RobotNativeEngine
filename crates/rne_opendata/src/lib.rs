@@ -5,6 +5,9 @@
 //! * [`dem`] — GSI elevation tiles (国土地理院 標高タイル) as ENU elevation
 //!   grids, physics height fields, `rne_nav` elevation points and GNSS
 //!   terrain meshes.
+//! * [`weather`] — JMA AMeDAS ten-minute surface observations (pressure,
+//!   temperature, humidity, wind, precipitation, visibility) and the true
+//!   GNSS troposphere they imply.
 //!
 //! IGS broadcast ephemerides (the real GNSS sky) are read by
 //! `rne_gnss::rinex`. This crate does no networking: it parses bytes you
@@ -14,8 +17,12 @@
 #![deny(missing_docs)]
 
 pub mod dem;
+pub mod weather;
 
 pub use dem::{
     decode_gsi_png, decode_rgb_height, global_pixel, parse_gsi_txt, DemError, DemMosaic, DemTile,
     ElevationGrid, TileId, TILE_SIZE,
+};
+pub use weather::{
+    nearest_observation, parse_amedas_point_json, WeatherError, WeatherObservation, GPS_MINUS_UTC_S,
 };

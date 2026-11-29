@@ -8,6 +8,9 @@
     # The IGS merged broadcast ephemerides (RINEX 3) of one day:
     python3 scripts/fetch_open_geodata.py brdc --date 2026-11-26
 
+    # JMA AMeDAS ten-minute weather of one station and day (last ~10 days only):
+    python3 scripts/fetch_open_geodata.py amedas --station 40336 --date 2026-11-26
+
 Elevation tiles land in target/opendata/<kind>/<z>/<x>/<y>.<ext>, the layout
 the tile server uses; decode them with rne_opendata::decode_gsi_png (PNG kinds) or
 rne_opendata::parse_gsi_txt (`dem`, `dem5a`, `dem5b`). Kinds: dem_png / dem (DEM10B,
@@ -20,6 +23,13 @@ under the GSI content terms (compatible with CC BY 4.0); credit
 The broadcast file lands in target/opendata/brdc/ decompressed; pass its text
 to rne_gnss::parse_rinex3_navigation. Source: International GNSS Service
 (IGS) via the BKG data centre, CC BY 4.0.
+
+AMeDAS files land in target/opendata/amedas/<station>_<yyyymmdd>_<hh>.json
+(eight three-hour files per day); read them with
+rne_opendata::parse_amedas_point_json. Station codes are in
+https://www.jma.go.jp/bosai/amedas/const/amedastable.json. Source: Japan
+Meteorological Agency, JMA website terms (compatible with CC BY 4.0); credit
+"出典：気象庁".
 """
 
 import argparse
@@ -90,6 +100,25 @@ def fetch_brdc(args):
     print(path)
 
 
+AMEDAS = "https://www.jma.go.jp/bosai/amedas/data/point/{station}/{day}_{hour:02d}.json"
+
+
+def fetch_amedas(args):
+    day = datetime.date.fromisoformat(args.date).strftime("%Y%m%d")
+    for hour in range(0, 24, 3):
+        path = OUT / "amedas" / f"{args.station}_{day}_{hour:02d}.json"
+        if path.exists():
+            continue
+        try:
+            data = get(AMEDAS.format(station=args.station, day=day, hour=hour))
+        except urllib.error.HTTPError as error:
+            print(f"{path.name}: HTTP {error.code} (JMA keeps about ten days)")
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        print(path)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -101,11 +130,11 @@ def main():
     dem.add_argument("--kind", default="dem_png")
     brdc = sub.add_parser("brdc", help="IGS daily broadcast ephemerides")
     brdc.add_argument("--date", required=True, help="YYYY-MM-DD")
+    amedas = sub.add_parser("amedas", help="JMA AMeDAS ten-minute weather")
+    amedas.add_argument("--station", required=True, help="station code, e.g. 40336")
+    amedas.add_argument("--date", required=True, help="YYYY-MM-DD (JST)")
     args = parser.parse_args()
-    if args.command == "dem":
-        fetch_dem(args)
-    else:
-        fetch_brdc(args)
+    {"dem": fetch_dem, "brdc": fetch_brdc, "amedas": fetch_amedas}[args.command](args)
 
 
 if __name__ == "__main__":

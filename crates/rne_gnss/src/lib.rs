@@ -47,7 +47,9 @@ pub mod systems;
 pub mod time;
 
 pub use antenna::{AntennaRig, BodyPose, RigAntenna};
-pub use atmosphere::{saastamoinen_delay_m, AtmosphereConfig, KlobucharParams, GPS_L1_HZ};
+pub use atmosphere::{
+    saastamoinen_delay_m, AtmosphereConfig, KlobucharParams, SurfaceWeather, GPS_L1_HZ,
+};
 pub use components::GnssAntenna;
 pub use ephemeris::{BroadcastEphemeris, NavigationMessage};
 pub use geodesy::{azimuth_elevation, EnuFrame, Geodetic};

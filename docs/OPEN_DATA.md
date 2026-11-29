@@ -11,12 +11,13 @@ excerpt keeps its source and license next to it.
 | Buildings and roads (GNSS occlusion, LiDAR, rendering) | Project PLATEAU CityGML LOD1/LOD2 (MLIT; PLATEAU policy, CC BY 4.0 compatible) | `rne_plateau`, `scripts/fetch_plateau_tokyo.py` | Tsukuba tiles | [152](../examples/152_plateau_gnss_navigation/README.md), [83](../examples/83_tsukuba_plateau_backdrop) |
 | The GNSS sky: which satellites are where, Klobuchar coefficients | IGS merged broadcast ephemerides, RINEX 3 (CC BY 4.0) | `rne_gnss::rinex` | `assets/gnss/brdc_20261126_0204.rnx` | [165](../examples/165_real_sky_gnss/README.md) |
 | Terrain: slopes for navigation and contact, mountains that mask GNSS | GSI elevation tiles 標高タイル, DEM10B / DEM5A (GSI content terms, CC BY 4.0 compatible) | `rne_opendata` | `assets/terrain/gsi_dem_png/` (Mt. Tsukuba) | [166](../examples/166_tsukuba_terrain/README.md) |
+| Weather: the true GNSS troposphere; wind, rain and visibility records | JMA AMeDAS ten-minute observations (JMA terms, CC BY 4.0 compatible) | `rne_opendata::weather` | `assets/weather/` (Tsukuba, 2026-11-26) | [165](../examples/165_real_sky_gnss/README.md) |
 | GNSS ray tracing checked against a real drive | UrbanNav Tokyo (PolyU) | example 152 `--urbannav` | not bundled | [152](../examples/152_plateau_gnss_navigation/README.md) |
 | Street appearance for driving | KITTI raw (CC BY-NC-SA 3.0, non-commercial) | 3DGS pipeline | not bundled | [160](../examples/160_kitti_splat_drive) |
 
 `scripts/fetch_open_geodata.py` downloads more of the IGS and GSI data
 (`dem --lat --lon --radius-km [--kind dem5a_png --zoom 15]`,
-`brdc --date YYYY-MM-DD`) into `target/opendata/`.
+`brdc --date YYYY-MM-DD`, `amedas --station CODE --date YYYY-MM-DD`) into `target/opendata/`.
 
 ## The real GNSS sky
 
@@ -24,6 +25,21 @@ See [GNSS: Real skies](GNSS.md#real-skies-igs-broadcast-ephemerides). The
 receiver propagates the osculating orbit through each satellite's broadcast
 state at the scenario epoch: exact at the epoch, within 3 km after 30
 minutes and 10 km after an hour (GPS), so start scenarios near the epoch.
+
+## Weather from AMeDAS
+
+`rne_opendata::parse_amedas_point_json` reads JMA's ten-minute AMeDAS
+point files (JST time stamps become GPS time; values with a non-normal
+quality flag are dropped): station pressure, temperature, humidity, wind
+(as an ENU velocity), ten-minute precipitation (a rain rate) and
+visibility. `WeatherObservation::gnss_weather` gives an
+`rne_gnss::SurfaceWeather`; set it as `AtmosphereConfig::truth_weather` and
+the receiver's true troposphere follows the measured pressure, temperature
+and humidity (carried to the antenna height with a 6.5 K/km lapse rate)
+while its own correction keeps the standard atmosphere, as a real
+receiver's does. At Tsukuba on 2026-11-26 12:00 JST (1017.8 hPa, 12.2 °C,
+45 %) the zenith delay is 2.395 m against the standard atmosphere's 2.419
+m, and example 165's real-sky receiver sits 7 cm lower for it.
 
 ## Terrain from the GSI elevation model
 

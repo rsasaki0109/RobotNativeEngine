@@ -16,8 +16,13 @@ use rne_gnss::{
     SurfaceMaterial,
 };
 use rne_math::Vec3;
+use rne_opendata::{nearest_observation, parse_amedas_point_json};
 
 const BRDC: &str = include_str!("../../assets/gnss/brdc_20261126_0204.rnx");
+/// JMA AMeDAS Tsukuba (station 40336), 2026-11-26 12:00-14:50 JST.
+const AMEDAS: &str = include_str!("../../assets/weather/amedas_40336_20261126_12.json");
+/// AMeDAS Tsukuba is 25 m above sea level; the geoid is about 40 m there.
+const AMEDAS_ELLIPSOIDAL_HEIGHT_M: f64 = 25.0 + 40.0;
 const SYSTEMS: [GnssSystem; 4] = [
     GnssSystem::Gps,
     GnssSystem::Galileo,
@@ -41,6 +46,8 @@ struct RunStats {
     /// 50th and 95th percentile horizontal errors in meters.
     horizontal_p50_m: f64,
     horizontal_p95_m: f64,
+    /// Mean vertical error (up positive) in meters.
+    vertical_mean_m: f64,
 }
 
 fn street_canyon() -> GnssScene {
@@ -71,7 +78,7 @@ fn run(
     let mut receiver = GnssReceiver::new(config).expect("valid receiver config");
     let antenna = Vec3::new(0.0, 0.0, 1.5);
     let (mut above, mut los, mut nlos, mut epochs) = (0.0, 0.0, 0.0, 0usize);
-    let (mut hdop, mut errors) = (0.0, Vec::new());
+    let (mut hdop, mut errors, mut vertical) = (0.0, Vec::new(), 0.0);
     let mut fixes = 0usize;
     let steps = (duration_s * config.update_rate_hz).round() as usize;
     for step in 0..=steps {
@@ -101,6 +108,7 @@ fn run(
             hdop += fix.dop.hdop;
             let e = fix.position_enu_m - antenna;
             errors.push(e.x.hypot(e.y));
+            vertical += e.z;
         }
     }
     errors.sort_by(f64::total_cmp);
@@ -124,6 +132,7 @@ fn run(
         },
         horizontal_p50_m: pct(0.5),
         horizontal_p95_m: pct(0.95),
+        vertical_mean_m: vertical / errors.len().max(1) as f64,
     }
 }
 
@@ -213,6 +222,57 @@ fn main() {
             s.horizontal_p95_m
         );
     }
+
+    // The true troposphere from the measured weather at the same instant.
+    let observations = parse_amedas_point_json(AMEDAS).expect("bundled AMeDAS file");
+    let observation =
+        nearest_observation(&observations, epoch, 600.0).expect("observation at 03:00 GPST");
+    let weather = observation
+        .gnss_weather(AMEDAS_ELLIPSOIDAL_HEIGHT_M)
+        .expect("pressure, temperature and humidity reported");
+    let receiver = Geodetic::from_ecef(frame.enu_to_ecef(Vec3::new(0.0, 0.0, 1.5)));
+    let zenith = std::f64::consts::FRAC_PI_2;
+    let standard = AtmosphereConfig::default();
+    let measured = AtmosphereConfig {
+        truth_weather: Some(weather),
+        ..AtmosphereConfig::default()
+    };
+    let (y, mo, d, h, mi) = observation.time_jst;
+    println!(
+        "\nAMeDAS Tsukuba {y}-{mo:02}-{d:02} {h:02}:{mi:02} JST: {:.1} hPa, {:.1} C, {:.0} % RH, wind {:.1} m/s",
+        weather.pressure_hpa,
+        weather.temperature_k - 273.15,
+        100.0 * weather.relative_humidity,
+        observation.wind_speed_m_s.unwrap_or(f64::NAN)
+    );
+    println!(
+        "zenith troposphere: {:.3} m measured, {:.3} m standard atmosphere (the receiver's model)",
+        measured.truth_tropo_delay_m(receiver.latitude_rad, receiver.height_m, zenith),
+        standard.truth_tropo_delay_m(receiver.latitude_rad, receiver.height_m, zenith)
+    );
+    // The built-in single-frequency fix keeps the ~40 % of the ionosphere
+    // that Klobuchar misses, which dominates the vertical bias; the weather
+    // shifts it by the troposphere difference.
+    let mut biases = Vec::new();
+    for (name, atmosphere) in [("standard", standard), ("measured", measured)] {
+        let config = ReceiverConfig {
+            atmosphere: AtmosphereConfig {
+                tropo_truth_scale: 1.0,
+                ..atmosphere
+            },
+            ..real_config
+        };
+        let s = run(&GnssScene::open_sky(), &real, config, &frame, duration_s);
+        println!(
+            "open sky / real, {name} truth troposphere: mean vertical error {:+.3} m",
+            s.vertical_mean_m
+        );
+        biases.push(s.vertical_mean_m);
+    }
+    println!(
+        "the measured weather moves the height by {:+.3} m",
+        biases[1] - biases[0]
+    );
 }
 
 #[cfg(test)]

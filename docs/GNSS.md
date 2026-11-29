@@ -215,6 +215,11 @@ geometry predicts for 140° E. In a 20 m street between 40 m glass
 buildings the real sky leaves 9.0 satellites in line of sight against 6.2
 nominal and an HDOP of 0.67 against 1.20.
 
+Measured surface weather can replace the standard atmosphere as the true
+troposphere: `AtmosphereConfig::truth_weather` takes an
+`rne_gnss::SurfaceWeather` (for example from a JMA AMeDAS observation
+through `rne_opendata`; see [Open data](OPEN_DATA.md#weather-from-amedas)).
+
 ## Limits
 
 * Mesh buildings come from LOD2 models: prisms with roofs, no facade

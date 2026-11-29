@@ -543,11 +543,10 @@ impl GnssReceiver {
                 azimuth_rad,
                 elevation_rad,
             ) * atmosphere.iono_truth_scale;
-            let tropo = saastamoinen_delay_m(
+            let tropo = atmosphere.truth_tropo_delay_m(
                 receiver_geodetic.latitude_rad,
                 receiver_geodetic.height_m,
                 elevation_rad,
-                atmosphere.humidity,
             ) * atmosphere.tropo_truth_scale;
             let satellite_error = satellite_error_m(
                 self.config.satellite_error_seed,

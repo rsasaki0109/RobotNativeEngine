@@ -34,6 +34,22 @@ geometry: BeiDou C01, geostationary at 140° E, appears at azimuth 180.1°
 and elevation 47.7° (48.2° expected for 36° N), and the QZSS satellites sit
 between 24 and 62° over Japan.
 
+It then reads the JMA AMeDAS observation at Tsukuba for the same instant
+(12:00 JST = 03:00 UTC; [`assets/weather`](../../assets/weather/README.md))
+and makes it the true troposphere (`AtmosphereConfig::truth_weather`):
+
+```
+AMeDAS Tsukuba 2026-11-26 12:00 JST: 1017.8 hPa, 12.2 C, 45 % RH, wind 2.3 m/s
+zenith troposphere: 2.395 m measured, 2.419 m standard atmosphere (the receiver's model)
+open sky / real, standard truth troposphere: mean vertical error +3.142 m
+open sky / real, measured truth troposphere: mean vertical error +3.070 m
+the measured weather moves the height by -0.071 m
+```
+
+The built-in fix is single-frequency, so the ionosphere that the broadcast
+Klobuchar model misses dominates its vertical bias; the dry, high-pressure
+day removes 2.4 cm of zenith delay, which the fix sees as 7 cm of height.
+
 To use another day, download that day's `BRDC00IGS_R_*_01D_MN.rnx.gz`
 from an IGS data centre (for example
 `https://igs.bkg.bund.de/root_ftp/IGS/BRDC/<yyyy>/<ddd>/`), decompress it,

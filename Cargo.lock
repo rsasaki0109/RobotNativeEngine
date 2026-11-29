@@ -4296,6 +4296,7 @@ version = "0.4.0"
 dependencies = [
  "rne_gnss",
  "rne_math",
+ "rne_opendata",
 ]
 
 [[package]]
@@ -4799,6 +4800,7 @@ dependencies = [
  "rne_gnss",
  "rne_math",
  "rne_physics",
+ "serde_json",
  "thiserror 2.0.18",
 ]
 

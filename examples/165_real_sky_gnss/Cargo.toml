@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 rne_gnss = { workspace = true }
 rne_math = { workspace = true }
+rne_opendata = { workspace = true }
 
 [[example]]
 name = "165_real_sky_gnss"
