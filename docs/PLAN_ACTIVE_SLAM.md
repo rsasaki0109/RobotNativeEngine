@@ -829,22 +829,36 @@ renders the textured mesh (`RNE_MESH_SCENE`). With `--camera-map` the costmap
 keeps a 0.15 m margin over the robot's 0.25 m radius instead of 0.3 m: at
 0.55 m the apartment's doorways and the gaps between its furniture close.
 
+Some rooms stay out of reach even so, behind doors narrower than the
+robot's clearance, but a camera can see into them from outside.
+`ExplorerConfig::viewpoint_standoff_m` (2 m with `--camera-map`): once no
+reachable frontier is left, the goal for an unreachable one is the best
+reachable cell within 2 m of it, facing it, that would see at least
+1.2 m² of unknown space. Used for every frontier, or with the robot
+turning to face the frontier on arrival instead of looking around, it
+made exploration slower; used last, it adds the rooms seen through doors.
+
 | run | time | distance | camera coverage | visloc-rs ATE (RMSE / max) | keyframes / landmarks |
 | --- | --- | --- | --- | --- | --- |
-| nearest frontier | 76 s | 26.8 m | 88.7 % | 8.4 / 22.6 cm (150 s export) | 1015 / 3659 |
+| nearest frontier, no viewpoints | 76 s | 26.8 m | 88.7 % | 8.4 / 22.6 cm (150 s export) | 1015 / 3659 |
+| nearest frontier | 121 s | 41.9 m | 95.1 % (90 % at 111 s) | | |
+| information gain (GIF) | 108 s | 38.3 m | 95.5 % (90 % at 72 s) | 2.3 / 10.9 cm (250 s export) | 875 / 4729 |
+
+In the Dr Johnson room the viewpoints take `--camera-map` from 86.6 to
+97.3 % (nearest frontier).
 
 Reproduce (`S` a scratch directory, the stage at `$S/stage.glb`):
 
 ```bash
 RNE_MESH_SCENE=$S/stage.glb cargo run --release -p active_slam_explore --example 164_active_slam_explore -- \
   --world replicacad --camera-map --dump $S/dump --route-out $S/route
-RNE_MESH_SCENE=$S/stage.glb RNE_MESH_FLIP_V=1 RNE_MESH_OFFSET=-5.04,-5.20 RNE_WAYPOINTS="$(cat $S/route.nearest_frontier)" \
-  RNE_ROUTE_ONCE=1 RNE_MAX_STEPS=9000 cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- $S/export
+RNE_MESH_SCENE=$S/stage.glb RNE_MESH_FLIP_V=1 RNE_MESH_OFFSET=-5.04,-5.20 RNE_WAYPOINTS="$(cat $S/route.information_gain)" \
+  RNE_ROUTE_ONCE=1 RNE_MAX_STEPS=15000 cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- $S/export
 # in visloc-rs:
 basalt_euroc_online_slam_demo --euroc-dir $S/export --calibration $S/export/visloc_calib.json \
   --config configs/basalt/variants/official_euroc_ds/euroc_config.json --out-dir $S/slam --save-map $S/map
-python3 tools/visual_active_slam_gif.py $S/export $S/slam $S/map $S/dump/nearest_frontier out.gif \
-  --bounds=-8.2,-0.2,-10.4,3.2 --landscape --place apartment --size 480x360 --every 2 --ms 150
+python3 tools/visual_active_slam_gif.py $S/export $S/slam $S/map $S/dump/information_gain out.gif \
+  --bounds=-8.2,-0.2,-10.4,3.2 --landscape --place apartment --size 480x360 --every 3 --ms 180
 ```
 
 ## Decisions
