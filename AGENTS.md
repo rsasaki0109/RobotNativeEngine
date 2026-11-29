@@ -43,7 +43,7 @@ ROS2 is an adapter only. Do not add ROS2, rclrs, rclcpp, DDS, or ROS message dep
 - `crates/rne_explore`: active SLAM decisions (frontier clusters, reachability, information gain, goal selection with hysteresis); returns goals, does not plan, drive or estimate
 - Forecast-aware navigation and manipulation (`robot_foresight`, `robot_navigation`, `robot_manipulation`) live in their own repositories: [robot-foresight](https://github.com/rsasaki0109/robot-foresight), [robot-navigation](https://github.com/rsasaki0109/robot-navigation), [robot-manipulation](https://github.com/rsasaki0109/robot-manipulation), gathered by [robot-stack](https://github.com/rsasaki0109/robot-stack) (ADR 037). Do not add copies back here; `deny.toml` forbids git dependencies, so RNE does not depend on them either.
 - `crates/rne_gnss`: ray-traced GNSS simulation (WGS-84 geodesy, GPS/Galileo/QZSS orbits and broadcast ephemerides, building occlusion against boxes or a BVH triangle mesh, multi-bounce reflections, knife-edge diffraction, dual-frequency code/carrier/Doppler observations, multi-antenna rigs, built-in SPP with RAIM)
-- `crates/rne_opendata`: offline importers of open geodata: GSI elevation tiles (ENU elevation grids, physics height fields, GNSS terrain meshes) and JMA AMeDAS surface weather
+- `crates/rne_opendata`: offline importers of open geodata: GSI elevation tiles (ENU elevation grids, physics height fields, GNSS terrain meshes), city models on the DEM, OpenStreetMap roads and buildings, and JMA AMeDAS surface weather
 - `crates/rne_ai`: agent, observation, action, reward, policy traits
 - `crates/rne_accelerator_contract`: vendor-neutral manifest, runtime, and accelerator evidence readers
 - `crates/rne_plugin`: plugin manifest and loading interfaces

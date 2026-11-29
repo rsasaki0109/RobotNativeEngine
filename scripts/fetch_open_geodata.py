@@ -17,6 +17,9 @@
     # UPC rapid global ionosphere maps (IONEX, hourly):
     python3 scripts/fetch_open_geodata.py gim --date 2026-11-26
 
+    # OpenStreetMap extract of a small box (OSM API; ODbL):
+    python3 scripts/fetch_open_geodata.py osm --bbox 138.9511,37.6287,138.9591,37.6351
+
     # JMA AMeDAS ten-minute weather of one station and day (last ~10 days only):
     python3 scripts/fetch_open_geodata.py amedas --station 40336 --date 2026-11-26
 
@@ -158,6 +161,17 @@ def fetch_gim(args):
     print(path)
 
 
+OSM = "https://api.openstreetmap.org/api/0.6/map?bbox={bbox}"
+
+
+def fetch_osm(args):
+    path = OUT / "osm" / ("bbox_" + args.bbox.replace(",", "_") + ".osm")
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(get(OSM.format(bbox=args.bbox)))
+    print(path)
+
+
 AMEDAS = "https://www.jma.go.jp/bosai/amedas/data/point/{station}/{day}_{hour:02d}.json"
 
 
@@ -195,11 +209,13 @@ def main():
     sp3.add_argument("--date", required=True, help="YYYY-MM-DD")
     gim = sub.add_parser("gim", help="UPC rapid global ionosphere maps (IONEX)")
     gim.add_argument("--date", required=True, help="YYYY-MM-DD")
+    osm = sub.add_parser("osm", help="OpenStreetMap extract (OSM API, small boxes)")
+    osm.add_argument("--bbox", required=True, help="west,south,east,north in degrees")
     amedas = sub.add_parser("amedas", help="JMA AMeDAS ten-minute weather")
     amedas.add_argument("--station", required=True, help="station code, e.g. 40336")
     amedas.add_argument("--date", required=True, help="YYYY-MM-DD (JST)")
     args = parser.parse_args()
-    {"dem": fetch_dem, "brdc": fetch_brdc, "igsobs": fetch_igsobs, "gim": fetch_gim, "sp3": fetch_sp3, "amedas": fetch_amedas}[args.command](args)
+    {"dem": fetch_dem, "brdc": fetch_brdc, "igsobs": fetch_igsobs, "gim": fetch_gim, "sp3": fetch_sp3, "osm": fetch_osm, "amedas": fetch_amedas}[args.command](args)
 
 
 if __name__ == "__main__":

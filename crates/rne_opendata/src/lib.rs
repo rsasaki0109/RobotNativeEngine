@@ -7,6 +7,8 @@
 //!   terrain meshes.
 //! * [`city`] — city solids (PLATEAU buildings) placed on the DEM, with a
 //!   check of their bases against the DEM ground and a joint GNSS mesh.
+//! * [`osm`] — OpenStreetMap roads as a routable graph on the DEM, and
+//!   building footprints extruded from it.
 //! * [`weather`] — JMA AMeDAS ten-minute surface observations (pressure,
 //!   temperature, humidity, wind, precipitation, visibility) and the true
 //!   GNSS troposphere they imply.
@@ -20,12 +22,16 @@
 
 pub mod city;
 pub mod dem;
+pub mod osm;
 pub mod weather;
 
 pub use city::{place_on_terrain, terrain_and_city_mesh, GeoSolid, HeightMode, PlacedSolid};
 pub use dem::{
     decode_gsi_png, decode_rgb_height, global_pixel, parse_gsi_txt, DemError, DemMosaic, DemTile,
     ElevationGrid, TileId, TILE_SIZE,
+};
+pub use osm::{
+    building_height_m, building_solids, parse_osm_xml, OsmData, OsmError, OsmWay, RoadGraph, Travel,
 };
 pub use weather::{
     nearest_observation, parse_amedas_point_json, WeatherError, WeatherObservation,

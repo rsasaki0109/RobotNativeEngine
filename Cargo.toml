@@ -144,6 +144,7 @@ members = [
   "examples/169_sanjo_drone_delivery",
   "examples/170_opendata_live_check",
   "examples/171_tskb_sim2real",
+  "examples/172_sanjo_osm_routes",
   "examples/79_tsukuba_full_run",
   "examples/80_ssl_adapter_smoke",
   "examples/81_g1_head_splat_background",

@@ -1,0 +1,19 @@
+[package]
+name = "sanjo_osm_routes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+rne_opendata = { workspace = true }
+rne_plateau = { workspace = true }
+
+[[example]]
+name = "172_sanjo_osm_routes"
+path = "main.rs"
+test = true

@@ -4818,11 +4818,13 @@ dependencies = [
 name = "rne_opendata"
 version = "0.4.0"
 dependencies = [
+ "earcutr",
  "png",
  "rne_gnss",
  "rne_math",
  "rne_physics",
  "rne_sensor",
+ "roxmltree",
  "serde_json",
  "thiserror 2.0.18",
 ]
@@ -5406,6 +5408,14 @@ dependencies = [
  "rne_plateau",
  "rne_robot",
  "rne_world",
+]
+
+[[package]]
+name = "sanjo_osm_routes"
+version = "0.4.0"
+dependencies = [
+ "rne_opendata",
+ "rne_plateau",
 ]
 
 [[package]]

@@ -16,6 +16,7 @@ excerpt keeps its source and license next to it.
 | The true ionosphere of the hour | IGS / UPC-IonSAT rapid global ionosphere maps, IONEX | `rne_gnss::ionex` | `assets/gnss/upc_gim_20261126_0204.inx` | [171](../examples/171_tskb_sim2real/README.md) |
 | The real broadcast orbit and clock error | IGS rapid precise orbits and clocks, SP3 (CC BY 4.0) | `rne_gnss::sp3` | `assets/gnss/igs_rapid_orb_20261126_0045_0515.sp3` | [171](../examples/171_tskb_sim2real/README.md) |
 | The receiver model checked and calibrated on a real one | IGS station TSKB observations, RINEX 3 (CC BY 4.0) | `rne_gnss::rinex_obs` | `assets/gnss/tskb_20261126_0204_5min.rnx` | [171](../examples/171_tskb_sim2real/README.md) |
+| Roads to route on; a second map of the buildings | OpenStreetMap (ODbL 1.0) | `rne_opendata::osm` | `assets/osm/kita_sanjo.osm` | [172](../examples/172_sanjo_osm_routes/README.md) |
 | GNSS ray tracing checked against a real drive | UrbanNav Tokyo (PolyU) | example 152 `--urbannav` | not bundled | [152](../examples/152_plateau_gnss_navigation/README.md) |
 | Street appearance for driving | KITTI raw (CC BY-NC-SA 3.0, non-commercial) | 3DGS pipeline | not bundled | [160](../examples/160_kitti_splat_drive) |
 
@@ -114,6 +115,18 @@ AMeDAS Sanjo wind carried to flight height with a power law
 ray traced through the town for the drone's GNSS. Holding a drop point in
 the 7 m/s westerly takes 13-14° of tilt, and drops land within 0.5-1.3 m on
 single-point GNSS among the buildings.
+
+## Roads and buildings from OpenStreetMap
+
+`rne_opendata::osm` reads OSM XML extracts. `RoadGraph::from_osm` turns the
+highways into a routable graph on the DEM ground (edge lengths along the
+slope; on foot, or by car with one-way streets), and `building_solids`
+extrudes building footprints from the DEM (`height`, else
+`building:levels` x 3 m, else a default) as solids for `place_on_terrain`.
+[Example 172](../examples/172_sanjo_osm_routes/README.md) checks OSM against
+PLATEAU at Kita-Sanjo (98 % of footprints coincide, tagged heights a median
+1.1 m off) and routes a sidewalk robot and a car between example 169's
+stops: 1.84 and 2.07 times the drone's straight line.
 
 ## Limits
 
