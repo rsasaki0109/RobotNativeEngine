@@ -59,6 +59,8 @@ const ARRIVED_M: f64 = 0.3;
 const CLEARANCE_M: f64 = 0.7;
 /// The robot: how close ahead makes a walker yield, and how far it steps aside.
 const YIELD_M: f64 = 1.8;
+/// Anyone closer than this to the robot steps back from it.
+const ROBOT_CLEAR_M: f64 = 0.5;
 /// A guest closer than this to the robot steps back from it.
 const GUEST_ROOM_M: f64 = 0.6;
 /// Followers walk this far to their leader's left.
@@ -747,6 +749,22 @@ impl SceneWalkers {
                 agent.z = nz;
             }
         }
+        // Whatever it is doing, nobody lets the robot run into them: within
+        // ROBOT_CLEAR_M they step back from it at a walking pace.
+        let (ax, az) = (agent.x - base_x, agent.z - base_z);
+        let d = ax.hypot(az);
+        if d < ROBOT_CLEAR_M {
+            let step = (ROBOT_CLEAR_M - d).min(1.0 * dt);
+            let (ux, uz) = if d > 1e-6 {
+                (ax / d, az / d)
+            } else {
+                (-agent.heading.cos(), -agent.heading.sin())
+            };
+            let (nx, nz) = self.clamp(agent.x + ux * step, agent.z + uz * step);
+            agent.walked += (nx - agent.x).hypot(nz - agent.z);
+            agent.x = nx;
+            agent.z = nz;
+        }
         self.agents[i] = agent.clone();
         let yaw = (-agent.heading.sin()).atan2(agent.heading.cos());
         let z_up_to_y_up = Quat::from_rotation_x(-std::f64::consts::FRAC_PI_2);
@@ -887,13 +905,13 @@ offset = 0.6
         }
         assert!(headings.len() > 2, "the guest turns now and then");
         // The robot comes right up to it: it steps back, then returns.
-        let mut farthest = 0.0_f64;
+        let mut from_robot = 0.0_f64;
         for k in 600..700 {
             let t = f64::from(k) * 0.05;
             let p = w.state(0, t, (0.3, 0.0), 1.0, 1.4, 12).0.translation;
-            farthest = farthest.max(p.x.hypot(p.z));
+            from_robot = (p.x - 0.3).hypot(p.z);
         }
-        assert!(farthest > 0.3, "the guest makes room: {farthest}");
+        assert!(from_robot > 0.45, "the guest makes room: {from_robot}");
         for k in 700..900 {
             let t = f64::from(k) * 0.05;
             w.state(0, t, (10.0, 10.0), 1.0, 1.4, 12);
@@ -924,5 +942,21 @@ offset = 0.6
         }
         // 80 s at 1 m/s: twice round the 40 m route.
         assert!(w.agents[1].walked > 70.0);
+    }
+
+    #[test]
+    fn nobody_lets_the_robot_run_into_them() {
+        // The robot drives along z = 0 through the guest's spot.
+        let mut w = SceneWalkers::parse(PARTY_AND_PARADE, 3).unwrap();
+        let mut closest = f64::MAX;
+        for k in 0..400 {
+            let t = f64::from(k) * 0.05;
+            let robot = (-4.0 + 0.4 * t, 0.0);
+            let p = w.state(0, t, robot, 1.0, 1.4, 12).0.translation;
+            if t > 2.0 {
+                closest = closest.min((p.x - robot.0).hypot(p.z - robot.1));
+            }
+        }
+        assert!(closest > 0.35, "the robot runs into the guest: {closest}");
     }
 }
