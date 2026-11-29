@@ -14,6 +14,13 @@ pub struct LikelihoodConfig {
     pub sigma_m: f64,
     /// Distance in meters beyond which the likelihood is zero.
     pub max_distance_m: f64,
+    /// Treat only obstacle cells next to a cell observed free
+    /// (8-neighbourhood) as obstacles. A map sliced through solid models (buildings) is filled
+    /// in; without this a scan point that lands inside a building scores as
+    /// well as one on its facade, and a scan shifted into the buildings
+    /// fits a wrong place perfectly.
+    #[serde(default)]
+    pub surface_only: bool,
 }
 
 impl Default for LikelihoodConfig {
@@ -22,6 +29,7 @@ impl Default for LikelihoodConfig {
             occupied_probability: 0.6,
             sigma_m: 0.2,
             max_distance_m: 1.0,
+            surface_only: false,
         }
     }
 }
@@ -68,6 +76,20 @@ impl LikelihoodField {
                 let probability = grid.probability(coord).unwrap_or(0.5);
                 obstacles[y * width + x] = probability >= config.occupied_probability;
             }
+        }
+        if config.surface_only {
+            // Observed free at least once (unknown cells, at 0.5, are not:
+            // a map that stops inside a building has no facade there).
+            let free = |x: isize, y: isize| {
+                grid.probability(GridCoord { x, y })
+                    .is_some_and(|p| p < 0.5 && p < config.occupied_probability)
+            };
+            obstacles = (0..width * height)
+                .map(|i| {
+                    let (x, y) = ((i % width) as isize, (i / width) as isize);
+                    obstacles[i] && (-1..=1).any(|dy| (-1..=1).any(|dx| free(x + dx, y + dy)))
+                })
+                .collect();
         }
         let distances = chamfer_distance(&obstacles, width, height);
         let two_sigma_squared = 2.0 * config.sigma_m * config.sigma_m;
@@ -271,5 +293,35 @@ mod tests {
         // The obstacle peak survives the max-pool at the coarse cell center.
         let center = grid.grid_to_world(obstacle);
         assert!(coarse.score(center) > 0.5, "score={}", coarse.score(center));
+    }
+
+    #[test]
+    fn surface_only_scores_the_facade_not_the_inside_of_a_building() {
+        // A free street with a solid 3 x 3 m building in the middle.
+        let mut grid = OccupancyGrid::new(100, 100, 0.1, Pose2d::IDENTITY).unwrap();
+        for y in 0..100 {
+            for x in 0..100 {
+                let coord = GridCoord { x, y };
+                if (35..65).contains(&x) && (35..65).contains(&y) {
+                    grid.mark_occupied(coord);
+                } else {
+                    grid.mark_free(coord);
+                }
+            }
+        }
+        let inside = grid.grid_to_world(GridCoord { x: 50, y: 50 });
+        let facade = grid.grid_to_world(GridCoord { x: 35, y: 50 });
+        let filled = LikelihoodField::from_occupancy(&grid, &LikelihoodConfig::default()).unwrap();
+        assert_relative_eq!(filled.score(inside), 1.0, epsilon = 1e-9);
+        let surface = LikelihoodField::from_occupancy(
+            &grid,
+            &LikelihoodConfig {
+                surface_only: true,
+                ..LikelihoodConfig::default()
+            },
+        )
+        .unwrap();
+        assert_relative_eq!(surface.score(facade), 1.0, epsilon = 1e-9);
+        assert_relative_eq!(surface.score(inside), 0.0, epsilon = 1e-9);
     }
 }

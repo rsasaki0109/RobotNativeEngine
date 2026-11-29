@@ -1,0 +1,1 @@
+- Example 152 scores planar scans against the facades only (`LikelihoodConfig::surface_only`), as a SLAM-built map would hold them, and the factor graph re-anchors runs under 2 m without the departure check (`FactorGraphConfig::gnss_reanchor_departure_min_offset_m`).

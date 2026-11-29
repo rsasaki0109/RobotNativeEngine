@@ -10,6 +10,7 @@
 //! ```
 
 // Shared with example 151, which uses all of it.
+mod aliasing;
 mod avoid;
 mod crowd;
 mod explain;
@@ -278,7 +279,7 @@ fn main() -> Result<(), String> {
         let survey = qzss_survey.expect("survey");
         if survey_only {
             let png = PathBuf::from(format!("target/152_{}_sky.png", area.slug));
-            write_map(&png, &city, &survey, &[], None)?;
+            write_map(&png, &city, &survey, &[], None, &[])?;
             println!("  wrote {}", png.display());
             continue;
         }
@@ -301,6 +302,13 @@ fn main() -> Result<(), String> {
             base.y,
             base.z
         );
+        if std::env::args().any(|a| a == "--aliasing") {
+            let marks = aliasing::run(&city, &route)?;
+            let png = PathBuf::from(format!("target/152_{}_aliasing.png", area.slug));
+            write_map(&png, &city, &survey, &route, None, &marks)?;
+            println!("  wrote {}", png.display());
+            continue;
+        }
         if let Some(dir) = std::env::args()
             .skip_while(|a| a != "--render-preview")
             .nth(1)
@@ -364,7 +372,7 @@ fn main() -> Result<(), String> {
             }
         }
         let png = PathBuf::from(format!("target/152_{}_sky.png", area.slug));
-        write_map(&png, &city, &survey, &route, main_run.as_ref())?;
+        write_map(&png, &city, &survey, &route, main_run.as_ref(), &[])?;
         println!("  wrote {}", png.display());
         if let (Some(dir), Some(run)) = (&render_dir, &main_run) {
             render_area(&dir.join(area.slug), &city, &route, base, run)?;
@@ -758,6 +766,7 @@ fn write_map(
     survey: &Survey,
     route: &[(f64, f64)],
     run: Option<&RunReport>,
+    marks: &[(f64, f64, [u8; 3])],
 ) -> Result<(), String> {
     const PX_PER_M: f64 = 1.5;
     let half = SURVEY_RADIUS_M;
@@ -837,6 +846,9 @@ fn write_map(
             };
             plot(truth.x_m, truth.y_m, colour, 1);
         }
+    }
+    for &(x, y, colour) in marks {
+        plot(x, y, colour, 2);
     }
     let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), size as u32, size as u32);

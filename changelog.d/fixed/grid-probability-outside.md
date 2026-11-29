@@ -1,0 +1,1 @@
+- `OccupancyGrid::probability` (and `is_occupied`, `is_free`) no longer panic for cells outside the grid at negative coordinates: the cell index was computed before the bounds check.

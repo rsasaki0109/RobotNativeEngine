@@ -10,6 +10,7 @@
 
 #![deny(missing_docs)]
 
+pub mod aliasing;
 pub mod factor_graph;
 pub mod floor_reacquire;
 pub mod graph_io;
@@ -37,6 +38,7 @@ pub mod slam;
 pub mod slam3d;
 pub mod systems;
 
+pub use aliasing::{AliasingAnalyzer, AliasingConfig, LookAlike};
 pub use factor_graph::{FactorGraphConfig, FactorGraphError, FactorGraphLocalizer};
 pub use floor_reacquire::{
     reacquire_floor, FloorAmbiguity, FloorCandidate, FloorHypothesis, FloorIdentification,

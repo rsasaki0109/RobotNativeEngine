@@ -104,6 +104,12 @@ pub struct FactorGraphConfig {
     /// field of the same name.
     #[serde(default)]
     pub gnss_reanchor_min_departure_ratio: f64,
+    /// Runs offset by less than this re-anchor without the departure check,
+    /// meters: the estimate wanders off the wheels by that much anyway, so
+    /// a short jump does not tell a wrong fix from a lost estimate (and a
+    /// right 1 m correction would be refused). Zero by default.
+    #[serde(default)]
+    pub gnss_reanchor_departure_min_offset_m: f64,
     /// The particle filter's match is preferred unless the graph-seeded one
     /// scores higher by more than this.
     pub lidar_seed_score_margin: f64,
@@ -152,6 +158,7 @@ impl Default for FactorGraphConfig {
             gnss_reanchor_fixes: 15,
             gnss_reanchor_spread_m: 0.5,
             gnss_reanchor_min_departure_ratio: 0.0,
+            gnss_reanchor_departure_min_offset_m: 0.0,
             lidar_seed_score_margin: 0.02,
             lidar_reanchor_m: 2.0,
             lidar_reanchor_scans: 10,
@@ -408,7 +415,7 @@ impl FactorGraphLocalizer {
             return;
         }
         let ratio = self.config.gnss_reanchor_min_departure_ratio;
-        if ratio > 0.0 {
+        if ratio > 0.0 && mx.hypot(my) >= self.config.gnss_reanchor_departure_min_offset_m {
             let estimate = self.pose();
             let departure = self.wheels.map_or(f64::INFINITY, |w| {
                 (estimate.x_m - w[0]).hypot(estimate.y_m - w[1])
@@ -1287,12 +1294,13 @@ mod tests {
 
     #[test]
     fn a_wrong_rtk_jump_does_not_take_over_an_estimate_on_the_wheels() {
-        let run = |ratio: f64| {
+        let run = |ratio: f64, min_offset_m: f64| {
             let mut graph = FactorGraphLocalizer::new(
                 &open_map(),
                 Pose2d::new(0.0, 0.0, 0.0),
                 FactorGraphConfig {
                     gnss_reanchor_min_departure_ratio: ratio,
+                    gnss_reanchor_departure_min_offset_m: min_offset_m,
                     ..FactorGraphConfig::default()
                 },
             )
@@ -1316,8 +1324,15 @@ mod tests {
             }
             graph.pose().y_m
         };
-        assert!(run(0.0) > 25.0, "without the guard the jump takes over");
-        assert!(run(0.5).abs() < 0.5, "{}", run(0.5));
+        assert!(
+            run(0.0, 0.0) > 25.0,
+            "without the guard the jump takes over"
+        );
+        assert!(run(0.5, 0.0).abs() < 0.5, "{}", run(0.5, 0.0));
+        // A 30 m jump is far above a 2 m floor: still refused.
+        assert!(run(0.5, 2.0).abs() < 0.5, "{}", run(0.5, 2.0));
+        // A floor above the jump lets it through.
+        assert!(run(0.5, 40.0) > 25.0, "{}", run(0.5, 40.0));
     }
 
     fn lost_estimate_re_anchors(config: FactorGraphConfig) {

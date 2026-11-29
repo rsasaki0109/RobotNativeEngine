@@ -19,8 +19,8 @@ use rne_nav::{
 };
 use rne_slam::{
     AbsoluteHeadingFix, AbsolutePositionFix, AmclConfig, FactorGraphConfig, FactorGraphLocalizer,
-    FixKind, GnssDecision, HybridLocalizer, HybridLocalizerConfig, LocalizationSource,
-    PointCloudMap,
+    FixKind, GnssDecision, HybridLocalizer, HybridLocalizerConfig, LikelihoodConfig,
+    LocalizationSource, PointCloudMap,
 };
 use std::collections::BinaryHeap;
 use std::f64::consts::TAU;
@@ -29,7 +29,7 @@ const DT_S: f64 = 0.05;
 const LIDAR_EVERY_TICKS: usize = 2;
 pub(crate) const LIDAR_HEIGHT_M: f64 = 0.3;
 const LIDAR_BEAMS: usize = 360;
-const LIDAR_RANGE_M: f64 = 40.0;
+pub(crate) const LIDAR_RANGE_M: f64 = 40.0;
 const LIDAR_NOISE_M: f64 = 0.02;
 const MAP_RESOLUTION_M: f64 = 0.1;
 /// Prior-map cells farther than this from the route are left unknown.
@@ -630,7 +630,7 @@ fn simplify(points: &[(f64, f64)], tolerance: f64) -> Vec<(f64, f64)> {
 }
 
 /// Prior occupancy map at LiDAR height in a corridor along the route.
-fn build_prior_map(city: &PlateauCity, route: &[(f64, f64)]) -> OccupancyGrid {
+pub(crate) fn build_prior_map(city: &PlateauCity, route: &[(f64, f64)]) -> OccupancyGrid {
     let (mut x0, mut y0, mut x1, mut y1) = (
         f64::INFINITY,
         f64::INFINITY,
@@ -1152,11 +1152,21 @@ fn build_localizer(
     factor_graph: bool,
     lidar3d: bool,
 ) -> Localizer {
-    let mut config = HybridLocalizerConfig {
-        amcl: AmclConfig {
-            particle_count: 600,
-            ..AmclConfig::default()
+    // The slice cuts through solid buildings, so the map is filled in;
+    // score scans against the facades only, as a SLAM-built map (walls, the
+    // inside unknown) would. Scored against the filled map, a scan shifted
+    // into the buildings fits a third of Nishi-Shinjuku's route somewhere
+    // else as well as it fits the truth (`--aliasing`).
+    let amcl = AmclConfig {
+        particle_count: 600,
+        likelihood: LikelihoodConfig {
+            surface_only: true,
+            ..LikelihoodConfig::default()
         },
+        ..AmclConfig::default()
+    };
+    let mut config = HybridLocalizerConfig {
+        amcl,
         ..HybridLocalizerConfig::default()
     };
     if uses_libgnss {
@@ -1199,13 +1209,13 @@ fn build_localizer(
                 slice,
                 start,
                 FactorGraphConfig {
-                    amcl: AmclConfig {
-                        particle_count: 600,
-                        ..AmclConfig::default()
-                    },
+                    amcl,
                     // As for the hybrid: a run of RTK fixes that jumped while
-                    // the estimate followed the wheels fixed wrongly.
+                    // the estimate followed the wheels fixed wrongly; runs
+                    // under 2 m are corrections the graph needs (refusing a
+                    // 1 m one let the error grow to 4 m).
                     gnss_reanchor_min_departure_ratio: 0.5,
+                    gnss_reanchor_departure_min_offset_m: 2.0,
                     ..FactorGraphConfig::default()
                 },
             )
