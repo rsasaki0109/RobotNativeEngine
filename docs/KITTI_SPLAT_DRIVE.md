@@ -163,6 +163,12 @@ cargo run --release -p kitti_splat_drive --example 165_kitti_splat_lidar -- \
   --poses VELODYNE.tum --out DIR [--face-size 512] [--noise-m 0.02] [--seed 0]
 ```
 
+![KITTI 0018 segment c: the real camera photo above the real Velodyne scan (left) and example 165's scan simulated from the depth-supervised splat at the same pose (right), top view, coloured by height](media/kitti-splat-lidar.gif)
+
+The real KITTI photo above the real Velodyne scan (left) and example 165's scan of the
+LiDAR-depth-supervised splat at the same pose (right), every fourth frame of segment c, top
+view 50 m wide, coloured by height. KITTI is CC BY-NC-SA 3.0.
+
 `--poses` gives the sensor poses in the splat's own z-up frame (TUM: `t x y z qx qy qz qw`,
 the sensor's x forward, y left, z up). Each pose writes `NNNNNN.bin` in KITTI's format (f32
 x, y, z, intensity 0), which LiDAR tools read directly.
