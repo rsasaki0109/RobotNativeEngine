@@ -297,6 +297,8 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
             &mut concrete
         };
         mesh.triangle(corners, normal);
+        // Both sides, as the facades above.
+        mesh.triangle([corners[0], corners[2], corners[1]], -normal);
     }
     push(
         &mut scene,
@@ -484,9 +486,20 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
                             / size,
                     ]
                 });
+                // Both sides: where a multi-part building's surface came
+                // out inward, its walls were culled and the sky showed
+                // through them.
                 meshes[atlas].textured(corners, normal, uv);
+                meshes[atlas].textured(
+                    [corners[0], corners[2], corners[1]],
+                    -normal,
+                    [uv[0], uv[2], uv[1]],
+                );
             }
-            None => plain.triangle(corners, normal),
+            None => {
+                plain.triangle(corners, normal);
+                plain.triangle([corners[0], corners[2], corners[1]], -normal);
+            }
         }
     }
     let mut items = Vec::new();
