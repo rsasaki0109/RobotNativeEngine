@@ -807,6 +807,46 @@ basalt_euroc_localize_demo --map $S/map --euroc-dir $S/routes/${i}_${tag} --out-
 python3 tools/visloc_localizability.py eval $S/slam/trajectory_online.tum target/drjohnson_map/gt.tum $S/routes 8
 ```
 
+#### Visual active SLAM in a furnished apartment
+
+![Visual active SLAM in the ReplicaCAD apartment](media/visual-active-slam-replicacad.gif)
+
+Exploration and the camera map now come from the same run. Example 164
+`--camera-map` explores what a forward camera (90 deg, 4 m) has seen rather
+than the 360 deg LiDAR map: frontiers are the edges of the camera's view,
+and at each reached goal the robot turns to the heading that sees the most
+unknown space. The route it drove (`--route-out`) is rendered by example 113
+as a stereo + IMU `EuRoC` sequence and mapped by visloc-rs online SLAM, so the
+landmarks in the GIF are visloc-rs's, appearing at the keyframe that first
+saw them.
+
+The world is the [ReplicaCAD](https://aihabitat.org/datasets/replica_cad/)
+apartment (Meta, CC BY 4.0; baked-lighting stage
+`stages_uncompressed/Baked_sc0_staging_00.glb` from the Hugging Face
+`ai-habitat/ReplicaCAD_baked_lighting` dataset, not committed): `--world
+replicacad` builds its floor plan from points sampled on the mesh, and 113
+renders the textured mesh (`RNE_MESH_SCENE`). With `--camera-map` the costmap
+keeps a 0.15 m margin over the robot's 0.25 m radius instead of 0.3 m: at
+0.55 m the apartment's doorways and the gaps between its furniture close.
+
+| run | time | distance | camera coverage | visloc-rs ATE (RMSE / max) | keyframes / landmarks |
+| --- | --- | --- | --- | --- | --- |
+| nearest frontier | 76 s | 26.8 m | 88.7 % | 8.4 / 22.6 cm (150 s export) | 1015 / 3659 |
+
+Reproduce (`S` a scratch directory, the stage at `$S/stage.glb`):
+
+```bash
+RNE_MESH_SCENE=$S/stage.glb cargo run --release -p active_slam_explore --example 164_active_slam_explore -- \
+  --world replicacad --camera-map --dump $S/dump --route-out $S/route
+RNE_MESH_SCENE=$S/stage.glb RNE_MESH_FLIP_V=1 RNE_MESH_OFFSET=-5.04,-5.20 RNE_WAYPOINTS="$(cat $S/route.nearest_frontier)" \
+  RNE_ROUTE_ONCE=1 RNE_MAX_STEPS=9000 cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- $S/export
+# in visloc-rs:
+basalt_euroc_online_slam_demo --euroc-dir $S/export --calibration $S/export/visloc_calib.json \
+  --config configs/basalt/variants/official_euroc_ds/euroc_config.json --out-dir $S/slam --save-map $S/map
+python3 tools/visual_active_slam_gif.py $S/export $S/slam $S/map $S/dump/nearest_frontier out.gif \
+  --bounds=-8.2,-0.2,-10.4,3.2 --landscape --place apartment --size 480x360 --every 2 --ms 150
+```
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

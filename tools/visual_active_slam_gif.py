@@ -18,6 +18,7 @@ example 113 camera frame of the nearest pose along the run.
 Usage:
   visual_active_slam_gif.py EXPORT_DIR SLAM_DIR MAP_DIR DUMP_DIR OUT.gif
       [--bounds X0,X1,Z0,Z1] [--landscape] [--place room] [--size 448x336]
+      [--every N] [--ms 200]
 
 --bounds is the world area the map panel shows (the Dr Johnson room's by
 default); --landscape draws world z across, for a long floor plan; --size is
@@ -41,6 +42,8 @@ parser.add_argument("--bounds", default="-5.9,1.9,-7.1,1.1")
 parser.add_argument("--landscape", action="store_true")
 parser.add_argument("--place", default="room")
 parser.add_argument("--size", default="448x336")
+parser.add_argument("--every", type=int, default=1, help="use every Nth dump step")
+parser.add_argument("--ms", type=int, default=200, help="frame duration")
 args = parser.parse_args()
 EXP, SLAM, MAP, DUMP, OUT = args.export, args.slam, args.map, args.dump, args.out
 
@@ -81,7 +84,7 @@ meta = json.load(open(f"{DUMP}/meta.json"))
 W, H, RES = meta["width"], meta["height"], meta["resolution"]
 OX, OY = meta["origin"][0], meta["origin"][1]
 SX, SZ = meta["start"][0], meta["start"][1]
-steps = [json.loads(l) for l in open(f"{DUMP}/steps.jsonl")]
+steps = [json.loads(l) for l in open(f"{DUMP}/steps.jsonl")][:: args.every]
 
 X0, X1, Z0, Z1 = (float(v) for v in args.bounds.split(","))
 CW, CH = (int(v) for v in args.size.split("x"))
@@ -108,6 +111,18 @@ try:
     small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 13)
 except OSError:
     font = small = ImageFont.load_default()
+
+# Colours the median cut would merge away (small marks), kept exactly.
+KEY_COLOURS = [(255, 40, 200), (235, 40, 40), (255, 150, 30), (255, 225, 60), (80, 210, 235), (255, 255, 255), (120, 255, 140), (255, 200, 90)]
+
+
+def quantize(image):
+    cut = image.quantize(colors=96 - len(KEY_COLOURS), method=Image.Quantize.MEDIANCUT)
+    palette = cut.getpalette()[: 3 * (96 - len(KEY_COLOURS))] + [c for rgb in KEY_COLOURS for c in rgb]
+    reference = Image.new("P", (1, 1))
+    reference.putpalette(palette)
+    return image.quantize(palette=reference, dither=Image.Dither.NONE)
+
 
 frames = []
 k = 0
@@ -140,7 +155,7 @@ for n, st in enumerate(steps + [steps[-1]] * 12):
         d.line([to_px(SX + p[0], SZ + p[1]) for p in st["path"]], fill=(255, 225, 60, 255), width=2)
     if st["goal"] and not done:
         a, b = to_px(SX + st["goal"][0], SZ + st["goal"][1])
-        d.ellipse([a - 6, b - 6, a + 6, b + 6], outline=(255, 70, 190, 255), width=3)
+        d.ellipse([a - 7, b - 7, a + 7, b + 7], outline=(255, 40, 200, 255), width=4)
     rx, rz = to_px(x, z)
     fov, rng = math.pi / 2, 1.4
     wedge = [(rx, rz)] + [to_px(x + rng * math.cos(yaw + a), z + rng * math.sin(yaw + a)) for a in np.linspace(-fov / 2, fov / 2, 12)]
@@ -158,7 +173,7 @@ for n, st in enumerate(steps + [steps[-1]] * 12):
     cd = ImageDraw.Draw(canvas)
     cd.text((10, 8), "robot camera: no map, no goals", font=font, fill=(255, 255, 255))
     cd.text((10, CH - 24), f"t = {st['t']:4.1f} s", font=small, fill=(230, 230, 230))
-    frames.append(canvas.quantize(colors=96, method=Image.Quantize.MEDIANCUT))
-frames[0].save(OUT, save_all=True, append_images=frames[1:], duration=200, loop=0, optimize=True)
+    frames.append(quantize(canvas))
+frames[0].save(OUT, save_all=True, append_images=frames[1:], duration=args.ms, loop=0, optimize=True)
 frames[len(frames) * 3 // 5].convert("RGB").save(OUT[:-4] + ".png")
 print("frames", len(frames), os.path.getsize(OUT))
