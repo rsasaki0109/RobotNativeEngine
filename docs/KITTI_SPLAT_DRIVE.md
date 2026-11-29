@@ -187,3 +187,10 @@ on the training frames, so this measures agreement with that sensor, not an inde
 ground truth. Example 165's own scans of segment c lie a median 0.16 m from the nearest real
 return (0.25 m for the photometric-only splat); that figure also holds the beam spacing and
 the beam layout, which is evenly spread rather than the HDL-64E's own.
+
+**Known limitation.** On the road, the real scan's rings come out as straight streaks across
+the street. `gsplat_render_server --depth` gives each pixel its median depth: the centre depth
+of the splat at which the ray's transmittance reaches 0.5. A large flat splat on the road
+therefore gives one depth to every pixel it covers. The ray's intersection with the splat's
+plane would follow the ground. The opacity-weighted expected depth (the channel the depth loss
+trains), read on the CPU rasterizer, was worse (14.5 % in the camera's view on segment c).
