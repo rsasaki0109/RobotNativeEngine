@@ -744,6 +744,67 @@ not fixed forward), or knowing texture before entering (a camera that
 sees further than the LiDAR, which the belief would then use). The
 interface and the camera model stay, opt-in, for those.
 
+#### P4 with visloc-rs: where the camera localizes, and routes that keep it localized
+
+The camera half of P4, measured with visloc-rs on the Dr Johnson 3DGS
+interior instead of a texture model.
+
+- **Map.** Example 113 exported its 40 s route (800 stereo frames, 20 Hz,
+  and IMU); visloc-rs `basalt_euroc_online_slam_demo --save-map` built a
+  map from it in 19 s: 220 keyframes, 4,859 landmarks, SLAM ATE 1.5 cm.
+  A second episode on another route localized 757 of 800 images against it
+  (`basalt_euroc_localize_demo`), RMSE 3.8 cm, median 0.9 cm.
+- **Where the camera localizes.** Example 113 `--localizability-grid`
+  renders the left camera at every pose of a 0.25 m grid over the floor,
+  eight headings each (1,248 images, 5 min on CPU). Localized against the
+  map one by one, 237 land within 0.3 m of the pose they were rendered at
+  and 3 elsewhere. It depends on both place and heading: in the middle of
+  the room 2–4 of the 8 headings localize, at the edges none; facing 270°
+  localizes at 62 of 156 positions, facing 0° at 13.
+- **Routes.** Over that field, between 415 pairs of positions,
+  `tools/visloc_localizability.py plan` compares the shortest route with
+  one where a metre the camera (facing the direction of travel) would not
+  localize costs 4 m. Predicted: 1.64 against 0.19 blind metres, for
+  2.16 against 2.97 m of driving.
+- **Checked by rendering.** For 8 pairs drawn at random, both routes were
+  rendered every 5 cm and localized in order against the map:
+
+| | images localized | longest stretch without a fix |
+| --- | --- | --- |
+| shortest route | 71 / 310 (23 %) | 0.35–2.30 m |
+| localizability-aware route | 431 / 465 (93 %) | 0–0.35 m |
+
+  No fix on either route was more than 0.3 m off. On five of the eight
+  pairs the shortest route localized nothing for its first 1.6–2.3 m.
+
+So, unlike the texture model above, a real camera localizer gives the
+planner something to work with: here the camera's heading matters as much
+as its position, and a route that faces the room's textured side is up to
+40 % longer but keeps the camera localized. This is navigation between
+known places, not yet exploration: the Dr Johnson collision scene is a
+bare floor, so there is no LiDAR map to explore; the field also had to be
+measured beforehand from a map of the room. Next: a pose-graph SLAM in
+the room from the renders (or depth), so exploration and localizability
+come from the same run.
+
+Reproduce (visloc-rs and RNE checked out side by side; `S` a scratch
+directory):
+
+```bash
+cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- target/drjohnson_map
+cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- target/drjohnson_grid --localizability-grid
+# in visloc-rs, with --features image-io:
+basalt_euroc_online_slam_demo --euroc-dir target/drjohnson_map --calibration target/drjohnson_map/visloc_calib.json \
+  --config configs/basalt/variants/official_euroc_ds/euroc_config.json --out-dir $S/slam --save-map $S/map
+basalt_euroc_localize_demo --map $S/map --euroc-dir target/drjohnson_grid --out-dir $S/grid_loc
+python3 tools/visloc_localizability.py field $S/slam/trajectory_online.tum target/drjohnson_map/gt.tum target/drjohnson_grid $S/grid_loc $S/field.csv
+python3 tools/visloc_localizability.py plan $S/field.csv $S/routes
+# for each route i and tag short/aware:
+RNE_POSES=$S/routes/${i}_${tag}.txt 113_drjohnson_euroc_export $S/routes/${i}_${tag} --localizability-grid
+basalt_euroc_localize_demo --map $S/map --euroc-dir $S/routes/${i}_${tag} --out-dir $S/routes/${i}_${tag}_loc
+python3 tools/visloc_localizability.py eval $S/slam/trajectory_online.tum target/drjohnson_map/gt.tum $S/routes 8
+```
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
