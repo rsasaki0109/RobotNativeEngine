@@ -28,5 +28,7 @@ pub use dem::{
     ElevationGrid, TileId, TILE_SIZE,
 };
 pub use weather::{
-    nearest_observation, parse_amedas_point_json, WeatherError, WeatherObservation, GPS_MINUS_UTC_S,
+    nearest_observation, parse_amedas_point_json, WeatherError, WeatherObservation,
+    AMEDAS_ANEMOMETER_HEIGHT_M, GPS_MINUS_UTC_S, SNOW_BELOW_C, WIND_SHEAR_OPEN,
+    WIND_SHEAR_SUBURBAN,
 };

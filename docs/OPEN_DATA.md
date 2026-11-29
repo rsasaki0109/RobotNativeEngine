@@ -94,6 +94,17 @@ the 10 m DEM. [Example 168](../examples/168_sanjo_city_terrain/README.md)
 does this at Kita-Sanjo Station: the 213 PLATEAU buildings sit 0.22 m
 above the GSI laser DEM (median, 95 % within 0.30 m).
 
+## All of it at once
+
+[Example 169](../examples/169_sanjo_drone_delivery/README.md) flies a
+delivery drone around Kita-Sanjo Station on 2026-11-20 from 13:40 JST with
+every input from open data: PLATEAU buildings on the GSI laser DEM, the
+AMeDAS Sanjo wind carried to flight height with a power law
+(`WeatherObservation::wind_world_at_height_m_s`), and that day's IGS sky
+ray traced through the town for the drone's GNSS. Holding a drop point in
+the 7 m/s westerly takes 13-14° of tilt, and drops land within 0.5-1.3 m on
+single-point GNSS among the buildings.
+
 ## Limits
 
 * The DEM10B tiles are about 10 m (7.7 m pixels at zoom 14, latitude 36°)

@@ -76,6 +76,21 @@ impl WeatherObservation {
             .map(|w| Vec3::new(w.x, 0.0, -w.y))
     }
 
+    /// Wind in RNE world axes at `height_m` above the ground, from the
+    /// station wind measured at `anemometer_height_m` with the power-law
+    /// profile `v(z) = v(z_a)·(z/z_a)^α` (`exponent` α: about
+    /// [`WIND_SHEAR_OPEN`] over open land, [`WIND_SHEAR_SUBURBAN`] over towns).
+    /// Heights are clamped to at least 1 m.
+    pub fn wind_world_at_height_m_s(
+        &self,
+        height_m: f64,
+        anemometer_height_m: f64,
+        exponent: f64,
+    ) -> Option<Vec3> {
+        let scale = (height_m.max(1.0) / anemometer_height_m.max(1.0)).powf(exponent);
+        self.wind_world_m_s().map(|w| w * scale)
+    }
+
     /// What a LiDAR beam crosses: the ten-minute precipitation as a rain
     /// rate, or as a snow water-equivalent rate at or below
     /// [`SNOW_BELOW_C`]; and fog from the visibility by Koschmieder's law
@@ -122,6 +137,14 @@ pub fn nearest_observation(
         .min_by(|a, b| a.1.total_cmp(&b.1))
         .map(|(o, _)| o)
 }
+
+/// Power-law wind-shear exponent over open, flat land.
+pub const WIND_SHEAR_OPEN: f64 = 0.14;
+/// Power-law wind-shear exponent over towns and suburbs.
+pub const WIND_SHEAR_SUBURBAN: f64 = 0.22;
+/// Typical AMeDAS anemometer height above ground, in meters (stations
+/// differ; JMA lists each one's height).
+pub const AMEDAS_ANEMOMETER_HEIGHT_M: f64 = 10.0;
 
 /// Precipitation at or below this air temperature counts as snow, in °C.
 pub const SNOW_BELOW_C: f64 = 0.5;
@@ -241,6 +264,11 @@ mod tests {
         // 19.4 m/s from the south at 06:00 JST: the air moves north, world -z.
         let wind = storm[0].wind_world_m_s().unwrap();
         assert!(wind.z < -19.0 && wind.x.abs() < 1e-9, "{wind}");
+        // Twice as high over a town: 2^0.22 ≈ 1.165 times the wind.
+        let up = storm[0]
+            .wind_world_at_height_m_s(20.0, 10.0, WIND_SHEAR_SUBURBAN)
+            .unwrap();
+        assert!((up.length() / wind.length() - 2.0_f64.powf(0.22)).abs() < 1e-12);
         let snow = WeatherObservation {
             temperature_c: Some(-1.0),
             visibility_m: Some(1_000.0),

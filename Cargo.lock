@@ -5387,6 +5387,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "sanjo_drone_delivery"
+version = "0.4.0"
+dependencies = [
+ "rne_core",
+ "rne_ecs",
+ "rne_gnss",
+ "rne_math",
+ "rne_opendata",
+ "rne_plateau",
+ "rne_robot",
+ "rne_world",
+]
+
+[[package]]
 name = "scene_episode"
 version = "0.4.0"
 dependencies = [
