@@ -77,6 +77,63 @@ pub(crate) struct RunOptions {
     /// Match the 3D scans with lidar_localization_ros2's registration
     /// (`rne_adapter_lidarloc`) instead of `rne_slam::PointCloudMap`.
     pub lidarloc: bool,
+    /// Sensors as they behave on a robot (`--realistic-sensors`): the gyro's
+    /// bias wanders (a random walk of [`GYRO_BIAS_WALK_RAD_S`] per root
+    /// second from 0.001 rad/s), the wheels slip half a percent more on wet
+    /// roads, and each 3D scan is taken over its 0.1 s sweep while the robot
+    /// moves, without deskewing. Without it the bias and the scale are
+    /// constant and every scan is instantaneous.
+    pub realistic_sensors: bool,
+}
+
+/// The gyro bias's random walk with `--realistic-sensors`, rad/s per root
+/// second: about 0.6 mrad/s over a kilometre of driving.
+const GYRO_BIAS_WALK_RAD_S: f64 = 2.0e-5;
+
+/// Extra wheel scale on wet roads with `--realistic-sensors`.
+const WET_SLIP: f64 = 0.005;
+
+/// The wheels and the gyro: 1 % long and 0.001 rad/s high, with
+/// `--realistic-sensors` a wandering bias and wet-road slip.
+struct Odometry {
+    /// Its own stream, so that the run's other draws stay as without
+    /// `--realistic-sensors`.
+    quirks: DeterministicRng,
+    realistic: bool,
+    gyro_bias_rad_s: f64,
+    wheel_scale: f64,
+    /// The last command, `(forward m/s, turn rad/s)`.
+    last_command: (f64, f64),
+}
+
+impl Odometry {
+    fn new(options: &RunOptions, reseed: u64) -> Self {
+        let wet = options.realistic_sensors && options.weather.rain;
+        Self {
+            quirks: DeterministicRng::new(0x0B1A5 ^ reseed),
+            realistic: options.realistic_sensors,
+            gyro_bias_rad_s: 0.001,
+            wheel_scale: if wet { 1.01 + WET_SLIP } else { 1.01 },
+            last_command: (0.0, 0.0),
+        }
+    }
+
+    /// The motion a 3D scan's sweep spans, with `--realistic-sensors`.
+    fn sweep(&self) -> Option<(f64, f64)> {
+        self.realistic.then_some(self.last_command)
+    }
+
+    /// The wheels' speed and the gyro's rate over one step of `command`.
+    fn read(&mut self, command: &VelocityCommand2d, rng: &mut DeterministicRng) -> (f64, f64) {
+        if self.realistic {
+            self.gyro_bias_rad_s += GYRO_BIAS_WALK_RAD_S * DT_S.sqrt() * gaussian(&mut self.quirks);
+        }
+        self.last_command = (command.linear_m_s, command.angular_rad_s);
+        (
+            command.linear_m_s * self.wheel_scale + 0.01 * gaussian(rng),
+            command.angular_rad_s + self.gyro_bias_rad_s + 0.005 * gaussian(rng),
+        )
+    }
 }
 
 /// The robot's localizer: the rule-based arbiter or the factor graph.
@@ -175,7 +232,7 @@ impl Localizer {
         &mut self,
         map: &PointCloudMap,
         city: &PlateauCity,
-        sensed: (&Movers, bool, Pose2d),
+        sensed: (&Movers, bool, Pose2d, Option<(f64, f64)>),
         t: f64,
         state: &mut Lidar3dState,
     ) -> Option<Vec<Vec3>> {
@@ -183,9 +240,9 @@ impl Localizer {
             return None;
         }
         state.last_scan_s = t;
-        let (movers, rain, truth) = sensed;
+        let (movers, rain, truth, sweep) = sensed;
         let ground = city.ground_m(truth.x_m, truth.y_m);
-        let points = lidar3d::scan(city, movers, rain, truth, ground, &mut state.rng);
+        let points = lidar3d::scan(city, movers, rain, truth, ground, sweep, &mut state.rng);
         let points = lidar3d::downsample(&points);
         self.match_lidar3d(map, city, &points, t, &mut state.matching);
         Some(points)
@@ -413,10 +470,18 @@ fn record_scan3d(
     let mut rng = DeterministicRng::new(0x0005_CA3D);
     let (sin, cos) = truth.yaw_rad.sin_cos();
     let origin = Vec3::new(truth.x_m, truth.y_m, ground + lidar3d::SENSOR_HEIGHT_M);
-    lidar3d::scan(city, movers, options.weather.rain, truth, ground, &mut rng)
-        .into_iter()
-        .map(|p| origin + Vec3::new(cos * p.x - sin * p.y, sin * p.x + cos * p.y, p.z))
-        .collect()
+    lidar3d::scan(
+        city,
+        movers,
+        options.weather.rain,
+        truth,
+        ground,
+        None,
+        &mut rng,
+    )
+    .into_iter()
+    .map(|p| origin + Vec3::new(cos * p.x - sin * p.y, sin * p.x + cos * p.y, p.z))
+    .collect()
 }
 
 /// Seconds between recorded frames.
@@ -868,6 +933,7 @@ pub(crate) fn run(
     let slice = build_prior_map(city, route);
     let (mut hybrid, mut ghost) = localizers(&slice, start, gnss.uses_libgnss(), &options, cloud);
     let mut rng = DeterministicRng::new(0x5_1B_0A ^ reseed);
+    let mut odometry = Odometry::new(&options, reseed);
     // The 3D LiDAR draws from its own stream (the rest of the noise is the
     // same as with the planar slice).
     let mut lidar3d_state = Lidar3dState::new(0x3D_11DA ^ reseed, lidarloc(cloud, &options));
@@ -910,8 +976,7 @@ pub(crate) fn run(
         let previous = truth;
         truth = integrate(truth, command.linear_m_s, command.angular_rad_s, DT_S);
         report.distance_m += (truth.x_m - previous.x_m).hypot(truth.y_m - previous.y_m);
-        let odom_v = command.linear_m_s * 1.01 + 0.01 * gaussian(&mut rng);
-        let odom_w = command.angular_rad_s + 0.001 + 0.005 * gaussian(&mut rng);
+        let (odom_v, odom_w) = odometry.read(&command, &mut rng);
         odom = integrate(odom, odom_v, odom_w, DT_S);
         hybrid.predict(DT_S, odom_v, odom_w);
         ghost
@@ -961,7 +1026,7 @@ pub(crate) fn run(
                 .min(scan.ranges_m.iter().copied().fold(f64::INFINITY, f64::min));
             match cloud.filter(|_| options.lidar3d).map(|m| &m.cloud) {
                 Some(map) => {
-                    let sensed = (&movers, options.weather.rain, truth);
+                    let sensed = (&movers, options.weather.rain, truth, odometry.sweep());
                     let points = hybrid.update_lidar3d(map, city, sensed, t, &mut lidar3d_state);
                     if let (Some(g), Some(points)) = (ghost.as_mut(), points) {
                         g.localizer

@@ -152,15 +152,19 @@ impl Facades {
     }
 
     /// The tiles' bridges, railway viaducts and pedestrian decks (`brid`,
-    /// next to the building files) within `radius_m`, for drawing only:
-    /// they are open surfaces, so both sides of each triangle are kept.
+    /// next to the building files) within `radius_m`: drawn, and added to
+    /// `sensed` as concrete for GNSS and the LiDAR (a viaduct over a street
+    /// hides the sky and shows in the scans). They are open surfaces, so both
+    /// sides of each triangle are kept. Returns how many were added.
     fn add_bridges(
         &mut self,
         paths: &[PathBuf],
         to_enu: &dyn Fn([f64; 3]) -> Vec3,
         radius_m: f64,
         index: &mut HashMap<PathBuf, u32>,
-    ) -> Result<(), String> {
+        sensed: &mut Vec<MeshTriangle>,
+    ) -> Result<usize, String> {
+        let mut count = 0;
         for path in paths {
             let Some(brid) = sibling(path, "brid_6697_op.gml") else {
                 continue;
@@ -181,6 +185,17 @@ impl Facades {
                     continue;
                 }
                 let images = self.add_images(index, &folder, &bridge.images);
+                let object = BRIDGE_OBJECT_BASE + count as u32;
+                count += 1;
+                for [a, b, c] in &corners {
+                    for vertices in [[*a, *b, *c], [*a, *c, *b]] {
+                        if let Some(tri) =
+                            MeshTriangle::new(vertices, SurfaceMaterial::CONCRETE, object)
+                        {
+                            sensed.push(tri);
+                        }
+                    }
+                }
                 for (t, [a, b, c]) in bridge.triangles.iter().zip(corners) {
                     let texture = t.texture.and_then(|tex| {
                         let image = images[tex.image as usize]?;
@@ -197,9 +212,13 @@ impl Facades {
                 }
             }
         }
-        Ok(())
+        Ok(count)
     }
 }
+
+/// Object ids of bridges in the sensor mesh, after the buildings' and
+/// before the street furniture's.
+const BRIDGE_OBJECT_BASE: u32 = 500_000;
 
 /// The file of another PLATEAU theme for the same mesh as `path` (a
 /// building file): `53393586_bldg_6697_2_op.gml` and `"tran_6668_op.gml"`
@@ -361,7 +380,7 @@ impl PlateauCity {
                 textured,
             });
         }
-        facades.add_bridges(paths, &to_enu, radius_m, &mut image_index)?;
+        facades.add_bridges(paths, &to_enu, radius_m, &mut image_index, &mut triangles)?;
         if buildings.is_empty() {
             return Err(format!("no buildings within {radius_m} m of {center:?}"));
         }
