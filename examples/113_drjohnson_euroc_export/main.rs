@@ -15,7 +15,9 @@
 //!   sorted with the scene (see `walkers.rs`); `RNE_WALKER_COUNT` (4, at
 //!   most 6) and `RNE_WALKER_SCALE` (1). `RNE_WALKER_MODE=ahead` keeps them
 //!   crossing just in front of the robot instead of pacing lines across its
-//!   route; `RNE_WALKER_MODE=crowd` has them walk on their own across,
+//!   route; `RNE_WALKER_MODE=route` has them walk the route loop all episode,
+//!   each its own way round and pace, as on a pavement; `RNE_WALKER_MODE=crowd`
+//!   has them walk on their own across,
 //!   towards and ahead of the robot, appearing ahead again once passed;
 //!   `RNE_WALKER_MODE=still` has them stand at the start of their lines all
 //!   episode. Their positions go to `people.csv`.
@@ -406,6 +408,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Optional: walkers (RNE_WALKERS), a shifted start waypoint
     // (RNE_START_WAYPOINT), no preview images (RNE_NO_PREVIEW).
     let mut walkers = walkers::Walkers::from_env();
+    if let Some(w) = walkers.as_mut() {
+        w.set_route(&route);
+    }
     let mut background = match &walkers {
         Some(w) => GaussianSplatBackground::from_environment_with_actors(
             backend.device(),
@@ -474,7 +479,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             if let Some(w) = walkers.as_mut() {
                 let t_s = timestamp_ns as f64 * 1e-9;
                 for i in 0..w.phases.len() {
-                    let (pose, phase) = if w.crowd {
+                    let (pose, phase) = if w.route_mode {
+                        w.state_route(i, t_s)
+                    } else if w.crowd {
                         w.state_crowd(
                             i,
                             t_s,

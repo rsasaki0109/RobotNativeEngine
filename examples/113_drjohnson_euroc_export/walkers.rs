@@ -18,9 +18,14 @@
 //! facing where it goes; once it is behind the robot or 10 m away it appears
 //! ahead again. Seeded, so an episode repeats exactly. `RNE_CROWD_RANGE_M`
 //! (10) scales those distances. Indoors, `RNE_CROWD_AREA="x0,z0,x1,z1"` (RNE
-//! world) keeps them on that open floor instead: each enters at an edge,
-//! walks straight across to a point on the far side and leaves, so none
-//! walks through the furniture around it.
+//! world) keeps them on that open floor instead, for the whole episode: each
+//! walks from one random point of it to the next, turning smoothly, so none
+//! walks through the furniture around it and none appears or vanishes.
+//!
+//! With `RNE_WALKER_MODE=route` they walk the episode's route loop for the
+//! whole episode, as people on a pavement: each its own way round (with the
+//! robot or towards it), at its own pace (0.8-1.3 m/s) and a little to one
+//! side of the route, turning smoothly at its corners.
 //!
 //! With `RNE_WALKER_MODE=still` they stand at the start of their lines,
 //! facing along them, for the whole episode: people waiting or at a desk
@@ -63,6 +68,10 @@ pub(crate) struct Walkers {
     crowd_range_m: f64,
     /// `crowd` mode: the open floor (x0, z0, x1, z1) walkers stay on.
     crowd_area: Option<[f64; 4]>,
+    /// `RNE_WALKER_MODE=route`: walk the route loop (see [`Self::set_route`]).
+    pub(crate) route_mode: bool,
+    route: Vec<[f64; 2]>,
+    striders: Vec<Option<Strider>>,
     shown: Vec<usize>,
     /// `ahead` mode, per walker: last position (x, z), heading (unit x, z)
     /// and distance covered.
@@ -88,6 +97,31 @@ struct CrowdWalker {
     t_s: f64,
     spawns: u64,
 }
+
+/// A walker that stays for the whole episode, steering from one target to the
+/// next (`crowd` on an area, and `route`).
+#[derive(Clone, Copy)]
+struct Strider {
+    x: f64,
+    z: f64,
+    heading: (f64, f64),
+    speed: f64,
+    walked: f64,
+    t_s: f64,
+    target: (f64, f64),
+    /// Targets reached so far (seeds the next random one).
+    reached: u64,
+    /// `route`: the route vertex aimed at, the way round (+1 / -1) and the
+    /// sideways offset from the route (m, outwards positive).
+    vertex: usize,
+    way: i64,
+    offset: f64,
+}
+
+/// Steering: the most a strider turns per second, and how close counts as
+/// having reached its target.
+const STRIDER_TURN_RAD_S: f64 = 2.5;
+const STRIDER_REACHED_M: f64 = 0.35;
 
 /// A small deterministic generator for the `crowd` walks (`splitmix64`).
 fn unit_random(seed: u64) -> f64 {
@@ -135,6 +169,9 @@ impl Walkers {
                 .and_then(|v| v.parse().ok())
                 .filter(|v: &f64| *v > 1.0)
                 .unwrap_or(10.0),
+            route_mode: mode == "route",
+            route: Vec::new(),
+            striders: vec![None; count],
             crowd_area: std::env::var("RNE_CROWD_AREA").ok().and_then(|text| {
                 let v: Vec<f64> = text
                     .split(',')
@@ -279,54 +316,8 @@ impl Walkers {
                 spawns: 0,
             },
         };
-        if let Some([x0, z0, x1, z1]) = self.crowd_area {
-            let outside = walker.x < x0 - 0.05
-                || walker.x > x1 + 0.05
-                || walker.z < z0 - 0.05
-                || walker.z > z1 + 0.05;
-            if self.crowd_state[i].is_none() || outside {
-                // Enter at a point on one edge; walk to a point on the far
-                // half of the floor, and on until the far edge.
-                let seed = (i as u64 + 1) * 1_000_003 + walker.spawns * 7919;
-                let r = |n: u64| unit_random(seed + n);
-                let (w, h) = (x1 - x0, z1 - z0);
-                let edge = ((i as u64 + walker.spawns) % 4) as u8;
-                let (sx, sz, tx, tz) = match edge {
-                    0 => (
-                        x0,
-                        z0 + h * r(1),
-                        x0 + w * (0.6 + 0.4 * r(2)),
-                        z0 + h * r(3),
-                    ),
-                    1 => (x1, z0 + h * r(1), x0 + w * 0.4 * r(2), z0 + h * r(3)),
-                    2 => (
-                        x0 + w * r(1),
-                        z0,
-                        x0 + w * r(2),
-                        z0 + h * (0.6 + 0.4 * r(3)),
-                    ),
-                    _ => (x0 + w * r(1), z1, x0 + w * r(2), z0 + h * 0.4 * r(3)),
-                };
-                let (dx, dz) = (tx - sx, tz - sz);
-                let norm = dx.hypot(dz).max(1e-9);
-                // The first walk starts part of the way in, so the floor is
-                // not empty at the start.
-                let start = if self.crowd_state[i].is_none() {
-                    0.3 + 0.5 * r(4)
-                } else {
-                    0.0
-                };
-                walker = CrowdWalker {
-                    x: sx + dx * start,
-                    z: sz + dz * start,
-                    dir: (dx / norm, dz / norm),
-                    speed: s * (0.8 + 0.4 * r(5)),
-                    walked: walker.walked,
-                    t_s,
-                    spawns: walker.spawns + 1,
-                };
-            }
-            return self.crowd_pose(i, walker);
+        if let Some(area) = self.crowd_area {
+            return self.state_strider(i, t_s, Some(area));
         }
         let (rx, rz) = (walker.x - base_x, walker.z - base_z);
         let along = rx * forward.0 + rz * forward.1;
@@ -383,6 +374,142 @@ impl Walkers {
         (pose, phase)
     }
 
+    /// The route loop for `RNE_WALKER_MODE=route` (RNE world x, z).
+    pub(crate) fn set_route(&mut self, route: &[[f64; 2]]) {
+        self.route = route.to_vec();
+    }
+
+    /// `route` mode: walker `i` at time `t_s`, walking the route loop.
+    pub(crate) fn state_route(&mut self, i: usize, t_s: f64) -> (Transform3, usize) {
+        self.state_strider(i, t_s, None)
+    }
+
+    /// The route vertex `k`, moved `offset` metres outwards (away from the
+    /// loop's centre).
+    fn route_point(&self, k: usize, offset: f64) -> (f64, f64) {
+        let n = self.route.len() as f64;
+        let (cx, cz) = self
+            .route
+            .iter()
+            .fold((0.0, 0.0), |(x, z), p| (x + p[0] / n, z + p[1] / n));
+        let p = self.route[k % self.route.len()];
+        let (ox, oz) = (p[0] - cx, p[1] - cz);
+        let norm = ox.hypot(oz).max(1e-9);
+        (p[0] + ox / norm * offset, p[1] + oz / norm * offset)
+    }
+
+    /// A walker that stays all episode: on `area` (random targets) or, with
+    /// `None`, on the route loop (its vertices, offset).
+    fn state_strider(&mut self, i: usize, t_s: f64, area: Option<[f64; 4]>) -> (Transform3, usize) {
+        let s = self.scale;
+        let seed = (i as u64 + 1) * 1_000_003;
+        let r = |n: u64| unit_random(seed + n);
+        let random_target = |reached: u64, [x0, z0, x1, z1]: [f64; 4]| {
+            let q = |n: u64| unit_random(seed + 101 + reached * 13 + n);
+            // Inside a margin, so turning towards it stays on the floor.
+            let m = 0.4_f64.min(0.25 * (x1 - x0)).min(0.25 * (z1 - z0));
+            (
+                x0 + m + (x1 - x0 - 2.0 * m) * q(0),
+                z0 + m + (z1 - z0 - 2.0 * m) * q(1),
+            )
+        };
+        let mut w = match self.striders[i] {
+            Some(w) => w,
+            None => {
+                let (x, z, target, vertex, way, offset) = match area {
+                    Some(a) => {
+                        let start = random_target(1_000_000, a);
+                        (start.0, start.1, random_target(0, a), 0, 1, 0.0)
+                    }
+                    None => {
+                        let n = self.route.len();
+                        let vertex = (i * 3 + 1) % n.max(1);
+                        let way: i64 = if i.is_multiple_of(2) { 1 } else { -1 };
+                        let offset = s * (-0.3 + 1.2 * r(1));
+                        let from = self.route_point(
+                            (vertex as i64 - way).rem_euclid(n as i64) as usize,
+                            offset,
+                        );
+                        let to = self.route_point(vertex, offset);
+                        let f = 0.2 + 0.6 * r(2);
+                        (
+                            from.0 + (to.0 - from.0) * f,
+                            from.1 + (to.1 - from.1) * f,
+                            to,
+                            vertex,
+                            way,
+                            offset,
+                        )
+                    }
+                };
+                let (dx, dz) = (target.0 - x, target.1 - z);
+                let norm = dx.hypot(dz).max(1e-9);
+                Strider {
+                    x,
+                    z,
+                    heading: (dx / norm, dz / norm),
+                    speed: s * (0.8 + 0.5 * r(3)),
+                    walked: 0.0,
+                    t_s,
+                    target,
+                    reached: 0,
+                    vertex,
+                    way,
+                    offset,
+                }
+            }
+        };
+        let dt = (t_s - w.t_s).max(0.0);
+        w.t_s = t_s;
+        if dt > 0.0 {
+            // Turn towards the target at a bounded rate, then step.
+            let (dx, dz) = (w.target.0 - w.x, w.target.1 - w.z);
+            let want = dz.atan2(dx);
+            let have = w.heading.1.atan2(w.heading.0);
+            let mut turn = want - have;
+            while turn > std::f64::consts::PI {
+                turn -= std::f64::consts::TAU;
+            }
+            while turn < -std::f64::consts::PI {
+                turn += std::f64::consts::TAU;
+            }
+            let limit = STRIDER_TURN_RAD_S * dt;
+            let angle = have + turn.clamp(-limit, limit);
+            w.heading = (angle.cos(), angle.sin());
+            // Slow down while turning hard, as people do.
+            let pace = w.speed * (0.5 + 0.5 * turn.cos().max(0.0));
+            w.x += w.heading.0 * pace * dt;
+            w.z += w.heading.1 * pace * dt;
+            if let Some([x0, z0, x1, z1]) = area {
+                w.x = w.x.clamp(x0, x1);
+                w.z = w.z.clamp(z0, z1);
+            }
+            w.walked += pace * dt;
+            if (w.target.0 - w.x).hypot(w.target.1 - w.z) < STRIDER_REACHED_M * s {
+                w.reached += 1;
+                w.target = match area {
+                    Some(a) => random_target(w.reached, a),
+                    None => {
+                        let n = self.route.len() as i64;
+                        w.vertex = (w.vertex as i64 + w.way).rem_euclid(n) as usize;
+                        self.route_point(w.vertex, w.offset)
+                    }
+                };
+            }
+        }
+        self.striders[i] = Some(w);
+        let yaw = (-w.heading.1).atan2(w.heading.0);
+        let z_up_to_y_up = Quat::from_rotation_x(-std::f64::consts::FRAC_PI_2);
+        let pose = Transform3 {
+            translation: Vec3::new(w.x, 0.0, w.z),
+            rotation: (Quat::from_rotation_y(yaw) * z_up_to_y_up).normalize(),
+            scale: Vec3::splat(s),
+        };
+        let phases = self.phases[i].len();
+        let phase = ((w.walked / (STRIDE * s)) * phases as f64).floor() as usize % phases;
+        (pose, phase)
+    }
+
     /// Whether walker `i` must swap to `phase`; records it.
     pub(crate) fn swap(&mut self, i: usize, phase: usize) -> bool {
         let changed = self.shown[i] != phase;
@@ -415,6 +542,9 @@ mod tests {
             crowd_state: vec![None; count],
             crowd_range_m: 10.0,
             crowd_area: None,
+            route_mode: false,
+            route: Vec::new(),
+            striders: vec![None; count],
         }
     }
 
@@ -537,18 +667,59 @@ mod tests {
     }
 
     #[test]
-    fn crowd_walkers_stay_on_the_open_floor() {
+    fn crowd_walkers_on_an_area_stay_on_it_and_never_jump() {
         let mut w = walkers(4, 12, 1.0);
+        w.crowd = true;
         w.crowd_area = Some([-3.6, -5.6, -0.2, -2.2]);
+        let mut last = vec![None; 4];
         for k in 0..1600 {
             let t = f64::from(k) * 0.05;
-            for i in 0..4 {
+            for (i, previous) in last.iter_mut().enumerate() {
                 let p = w.state_crowd(i, t, -2.0, -4.0, 0.0).0.translation;
                 assert!(
-                    (-3.7..=-0.1).contains(&p.x) && (-5.7..=-2.1).contains(&p.z),
+                    (-3.8..=0.0).contains(&p.x) && (-5.8..=-2.0).contains(&p.z),
                     "{p:?}"
                 );
+                if let Some(q) = *previous {
+                    let q: Vec3 = q;
+                    assert!(
+                        (p.x - q.x).hypot(p.z - q.z) < 0.1,
+                        "walker {i} jumps at {t}"
+                    );
+                }
+                *previous = Some(p);
             }
+        }
+    }
+
+    #[test]
+    fn route_walkers_walk_the_loop_both_ways_without_jumping() {
+        let mut w = walkers(4, 12, 1.0);
+        w.route_mode = true;
+        w.set_route(&[[-2.2, -1.9], [8.6, -1.9], [8.6, -6.1], [-2.2, -6.1]]);
+        let mut last = vec![None; 4];
+        let mut covered = [0.0_f64; 4];
+        for k in 0..1600 {
+            let t = f64::from(k) * 0.05;
+            for (i, previous) in last.iter_mut().enumerate() {
+                let p = w.state_route(i, t).0.translation;
+                // Near the loop (within 1.6 m of its edges' box).
+                assert!(
+                    (-3.8..=10.2).contains(&p.x) && (-7.7..=-0.3).contains(&p.z),
+                    "{p:?}"
+                );
+                if let Some(q) = *previous {
+                    let q: Vec3 = q;
+                    let step = (p.x - q.x).hypot(p.z - q.z);
+                    assert!(step < 0.1, "walker {i} jumps at {t}");
+                    covered[i] += step;
+                }
+                *previous = Some(p);
+            }
+        }
+        // 80 s at 0.8-1.3 m/s: well round the 30 m loop, the whole time.
+        for (i, d) in covered.iter().enumerate() {
+            assert!(*d > 40.0, "walker {i} covered {d} m");
         }
     }
 
