@@ -349,8 +349,11 @@ const GRID_YAWS: usize = 8;
 /// Base height of the Dr Johnson robot (its scene spawn).
 const GRID_BASE_Y_M: f64 = 0.25;
 
-/// The localizability grid's poses `(x, z, yaw)`.
-fn grid_poses() -> Vec<(f64, f64, f64)> {
+/// A base pose on the floor: RNE world `x`, `z` and yaw.
+type FloorPose = (f64, f64, f64);
+
+/// The localizability grid's poses.
+fn grid_poses() -> Vec<FloorPose> {
     let columns = ((GRID_X.1 - GRID_X.0) / GRID_STEP_M).round() as usize + 1;
     let rows = ((GRID_Z.1 - GRID_Z.0) / GRID_STEP_M).round() as usize + 1;
     let mut poses = Vec::new();
@@ -369,7 +372,7 @@ fn grid_poses() -> Vec<(f64, f64, f64)> {
 }
 
 /// Poses `x,z,yaw` one per line (`#` comments), for `RNE_POSES`.
-fn read_poses(path: &Path) -> Result<Vec<(f64, f64, f64)>, Box<dyn Error>> {
+fn read_poses(path: &Path) -> Result<Vec<FloorPose>, Box<dyn Error>> {
     let mut poses = Vec::new();
     for line in fs::read_to_string(path)?.lines() {
         let line = line.trim();
