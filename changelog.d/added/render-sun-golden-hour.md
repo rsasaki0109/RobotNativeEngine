@@ -6,3 +6,5 @@
 - Example 152 `--render-golden-hour`: a low sun from the west-southwest under an evening
   sky, with the shadow map kept within 90 m of the camera's focus. Untextured concrete
   is a weathered grey that no longer burns out in the sun.
+- Example 152's `encode.py --sky day|evening` paints a sky gradient behind the frames'
+  transparent sky.

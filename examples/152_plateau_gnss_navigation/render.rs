@@ -9,7 +9,7 @@
 
 use crate::gnss::{SolutionLabel, LEVER_ARMS_M};
 use crate::nav::{FrameRecord, RunReport, LIDAR_HEIGHT_M};
-use crate::plateau::PlateauCity;
+use crate::plateau::{self, PlateauCity};
 use crate::streets::{Streets, ASPHALT_TILE_M, ROAD_LIFT_M};
 use rne_gnss::{trace_satellite, GnssScene, PathKind, SignalPath, SurfaceMaterial};
 use rne_math::{Quat, Vec3};
@@ -277,6 +277,10 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
             .is_some_and(|b| b.textured)
         {
             continue; // drawn with its photos below
+        }
+        let bridge = (plateau::BRIDGE_OBJECT_BASE..1_000_000).contains(&tri.object);
+        if bridge && !city.facades.images.is_empty() {
+            continue; // drawn with the facades, photos where fetched
         }
         let corners = tri.vertices.map(pv);
         let normal = pv(tri.normal);

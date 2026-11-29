@@ -218,7 +218,7 @@ impl Facades {
 
 /// Object ids of bridges in the sensor mesh, after the buildings' and
 /// before the street furniture's.
-const BRIDGE_OBJECT_BASE: u32 = 500_000;
+pub(crate) const BRIDGE_OBJECT_BASE: u32 = 500_000;
 
 /// The file of another PLATEAU theme for the same mesh as `path` (a
 /// building file): `53393586_bldg_6697_2_op.gml` and `"tran_6668_op.gml"`
@@ -355,10 +355,13 @@ impl PlateauCity {
             for (t, [a, b, c]) in building.triangles.iter().zip(&corners) {
                 let material = match t.surface {
                     BuildingSurface::Wall | BuildingSurface::Unknown => wall,
-                    BuildingSurface::Roof | BuildingSurface::OuterCeiling => {
-                        SurfaceMaterial::CONCRETE
-                    }
-                    // Ground and closure surfaces are never seen from outside.
+                    // Closure surfaces close a building part where LOD2 split
+                    // it; where nothing stands against them they face the
+                    // street like a wall.
+                    BuildingSurface::Roof
+                    | BuildingSurface::OuterCeiling
+                    | BuildingSurface::Closure => SurfaceMaterial::CONCRETE,
+                    // Ground surfaces are never seen from outside.
                     _ => SurfaceMaterial::ABSORBER,
                 };
                 let vertices = if flip { [*a, *c, *b] } else { [*a, *b, *c] };

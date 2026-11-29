@@ -186,6 +186,37 @@ def hud(image, area, frame, width, timeline, constellation="GPS+Galileo+QZSS", m
     return image
 
 
+# Sky gradients (zenith, horizon) for `--sky`: the renderer leaves the sky
+# transparent.
+SKIES = {
+    "day": ((96, 140, 205), (196, 214, 232)),
+    "evening": ((58, 74, 128), (246, 168, 104)),
+}
+
+
+def with_sky(image, sky):
+    """Puts a vertical gradient behind the frame's transparent sky."""
+    if sky is None:
+        return image.convert("RGB")
+    (zr, zg, zb), (hr, hg, hb) = SKIES[sky]
+    width, height = image.size
+    horizon = int(height * 0.55)
+    gradient = Image.new("RGBA", (1, height))
+    for y in range(height):
+        f = min(y / horizon, 1.0) ** 1.4
+        gradient.putpixel(
+            (0, y),
+            (
+                round(zr + (hr - zr) * f),
+                round(zg + (hg - zg) * f),
+                round(zb + (hb - zb) * f),
+                255,
+            ),
+        )
+    gradient = gradient.resize((width, height))
+    return Image.alpha_composite(gradient, image.convert("RGBA")).convert("RGB")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("capture", type=pathlib.Path)
@@ -195,6 +226,11 @@ def main():
     parser.add_argument("--width", type=int, default=560)
     parser.add_argument("--colors", type=int, default=64)
     parser.add_argument("--label", default="", help="what the run shows, after the area in the title")
+    parser.add_argument(
+        "--sky",
+        choices=sorted(SKIES),
+        help="paint this sky behind the frames' transparent sky (as rendered without it)",
+    )
     args = parser.parse_args()
 
     meta = json.loads((args.capture / "frames.json").read_text())
@@ -203,7 +239,7 @@ def main():
     images = []
     for k in range(0, len(meta["frames"]), args.stride):
         frame = meta["frames"][k]
-        image = Image.open(args.capture / frame["file"]).convert("RGB")
+        image = with_sky(Image.open(args.capture / frame["file"]), args.sky)
         area = f"{meta['area']}, {args.label}" if args.label else meta["area"]
         images.append(
             hud(
