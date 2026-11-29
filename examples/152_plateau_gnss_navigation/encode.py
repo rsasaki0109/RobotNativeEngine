@@ -12,6 +12,7 @@ example's `--render`. Needs Pillow (see requirements.txt).
 
 import argparse
 import json
+import math
 import pathlib
 
 from PIL import Image, ImageDraw, ImageFont
@@ -97,6 +98,52 @@ class Minimap:
         out.text((x + out.textlength("robot  ", font=small), ly), "without GNSS", font=small, fill=GHOST_COLOUR)
 
 
+SKY_COLOURS = {
+    "los": (60, 230, 120),
+    "nlos": (255, 60, 50),
+    "diffracted": (170, 90, 255),
+    "blocked": (120, 120, 120),
+}
+
+
+def sky_plot(image, frame, size, heading_rad=None):
+    """A sky plot in the top-right corner: north up, the horizon at the rim,
+    the zenith at the centre; each satellite above the horizon coloured by how
+    its signal arrives (line of sight, reflected, diffracted, blocked)."""
+    sky = frame.get("sky")
+    if sky is None:
+        return
+    draw = ImageDraw.Draw(image, "RGBA")
+    pad = max(6, size // 16)
+    cx, cy = image.width - size // 2 - pad, size // 2 + pad
+    r = size // 2 - 2
+    draw.ellipse([cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2], fill=(10, 12, 18, 150))
+    for elevation in (0, 30, 60):
+        rr = r * (90 - elevation) / 90
+        draw.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], outline=(200, 200, 200, 110), width=1)
+    draw.line([cx - r, cy, cx + r, cy], fill=(200, 200, 200, 80))
+    draw.line([cx, cy - r, cx, cy + r], fill=(200, 200, 200, 80))
+    label = font(max(9, size // 11))
+    draw.text((cx - label.size // 3, cy - r - 1), "N", font=label, fill=(235, 235, 235))
+    dot = max(3, size // 26)
+    # Blocked first, so the received ones draw on top.
+    for az, el, path, _system in sorted(sky, key=lambda s: s[2] != "blocked"):
+        rr = r * (90 - el) / 90
+        a = math.radians(az)
+        x, y = cx + rr * math.sin(a), cy - rr * math.cos(a)
+        colour = SKY_COLOURS.get(path, (200, 200, 200))
+        if path == "blocked":
+            draw.ellipse([x - dot + 1, y - dot + 1, x + dot - 1, y + dot - 1], outline=colour + (220,), width=1)
+        else:
+            draw.ellipse([x - dot, y - dot, x + dot, y + dot], fill=colour + (255,), outline=(10, 12, 18, 255))
+    counts = {k: sum(1 for s in sky if s[2] == k) for k in SKY_COLOURS}
+    small = font(max(9, size // 12))
+    text = f"{counts['los']} direct  {counts['nlos'] + counts['diffracted']} bent  {counts['blocked']} blocked"
+    tw = draw.textlength(text, font=small)
+    draw.rectangle([cx - tw / 2 - 3, cy + r + 4, cx + tw / 2 + 3, cy + r + 6 + small.size], fill=(10, 12, 18, 150))
+    draw.text((cx - tw / 2, cy + r + 4), text, font=small, fill=(235, 235, 235))
+
+
 def caption(image, area, frame, width):
     """`--clean`: one caption line at the bottom, nothing over the scene."""
     scale = width / image.width
@@ -119,6 +166,7 @@ def caption(image, area, frame, width):
         font=small,
         fill=(235, 235, 235),
     )
+    sky_plot(image, frame, width // 4)
     return image
 
 

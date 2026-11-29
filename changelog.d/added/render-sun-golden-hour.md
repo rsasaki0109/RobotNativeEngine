@@ -13,3 +13,7 @@
 - Example 152 `--render-skyline` (with `--render-cinematic`): the camera looks nearly
   level from farther back, so buildings stand against the sky; `encode.py --grade warm`
   colour grades the frames for an evening look.
+- Example 152 records each frame's satellites (azimuth, elevation, how the signal
+  arrives) in `frames.json`, and `encode.py --clean` draws them as a sky plot in the
+  top-right corner. `--render-index-only` rewrites `frames.json` for frames already
+  rendered.

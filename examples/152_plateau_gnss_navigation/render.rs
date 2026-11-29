@@ -1110,6 +1110,40 @@ pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> R
     Ok(())
 }
 
+/// The satellites above the horizon at a frame, for the sky plot of
+/// `encode.py`: `[azimuth deg, elevation deg, path, system]`, the path one of
+/// `los`, `nlos`, `diffracted` or `blocked`, the system `G`, `E`, `J` or `C`.
+fn sky_plot(frame: &FrameRecord) -> Vec<serde_json::Value> {
+    let Some(epoch) = &frame.epoch else {
+        return Vec::new();
+    };
+    epoch
+        .observations
+        .iter()
+        .filter(|o| o.elevation_rad > 0.0)
+        .map(|o| {
+            let path = match o.primary().map(|p| p.path) {
+                Some(SignalPath::LineOfSight | SignalPath::LineOfSightMultipath) => "los",
+                Some(SignalPath::NonLineOfSight) => "nlos",
+                Some(SignalPath::Diffracted) => "diffracted",
+                _ => "blocked",
+            };
+            let system = match o.id.system {
+                rne_gnss::GnssSystem::Gps => "G",
+                rne_gnss::GnssSystem::Galileo => "E",
+                rne_gnss::GnssSystem::Qzss => "J",
+                rne_gnss::GnssSystem::BeiDou => "C",
+            };
+            serde_json::json!([
+                (o.azimuth_rad.to_degrees() * 10.0).round() / 10.0,
+                (o.elevation_rad.to_degrees() * 10.0).round() / 10.0,
+                path,
+                system
+            ])
+        })
+        .collect()
+}
+
 /// Renders every `--render-stride`-th recorded frame of the run.
 pub(crate) fn render(
     dir: &Path,
@@ -1156,6 +1190,7 @@ pub(crate) fn render(
         })
     };
     let (from_s, to_s) = (seconds("--render-from")?, seconds("--render-to")?);
+    let index_only = std::env::args().any(|a| a == "--render-index-only");
     let started = std::time::Instant::now();
     let mut index = Vec::new();
     let write_index = |index: &Vec<serde_json::Value>| -> Result<()> {
@@ -1176,13 +1211,17 @@ pub(crate) fn render(
         .filter(|f| from_s.is_none_or(|s| f.t >= s) && to_s.is_none_or(|s| f.t <= s));
     for (k, frame) in frames.step_by(stride.max(1)).enumerate() {
         let orbit = chase.update(frame, city);
-        let mut scene = base_scene.clone();
-        frame_items(&mut scene, &gnss_scene, city, &streets, run, frame);
-        focus_shadows(&mut backend, orbit.focus);
-        let image =
-            backend.render_scene_camera(&camera, &orbit.camera_transform(), &scene, clear)?;
         let name = format!("frame_{k:04}.png");
-        write_png(&dir.join(&name), WIDTH, HEIGHT, &image.color.rgba8)?;
+        // `--render-index-only`: rewrite frames.json for frames already
+        // rendered (the run is deterministic), without rendering them again.
+        if !index_only {
+            let mut scene = base_scene.clone();
+            frame_items(&mut scene, &gnss_scene, city, &streets, run, frame);
+            focus_shadows(&mut backend, orbit.focus);
+            let image =
+                backend.render_scene_camera(&camera, &orbit.camera_transform(), &scene, clear)?;
+            write_png(&dir.join(&name), WIDTH, HEIGHT, &image.color.rgba8)?;
+        }
         let error =
             (frame.estimate.x_m - frame.truth.x_m).hypot(frame.estimate.y_m - frame.truth.y_m);
         let (los, nlos) = frame.epoch.as_ref().map_or((0, 0), |e| {
@@ -1209,6 +1248,7 @@ pub(crate) fn render(
             "ghost": frame.ghost.map(|g| [g.x_m, g.y_m]),
             "los": los,
             "nlos": nlos,
+            "sky": sky_plot(frame),
             "gnss": frame.status.gnss,
             "lidar": frame.status.lidar,
             "event": frame.status.event,
