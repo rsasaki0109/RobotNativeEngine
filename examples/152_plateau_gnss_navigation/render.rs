@@ -908,6 +908,9 @@ struct Chase {
     initialized: bool,
     /// `--render-cinematic`: low and close behind the robot.
     cinematic: bool,
+    /// The camera's distance from the focus, shortened where a building
+    /// stands between them.
+    distance: f64,
 }
 
 /// `--render-cinematic`: a low camera close behind the robot, and only the
@@ -918,7 +921,7 @@ fn cinematic() -> bool {
 }
 
 impl Chase {
-    fn update(&mut self, frame: &FrameRecord) -> CameraOrbit {
+    fn update(&mut self, frame: &FrameRecord, city: &PlateauCity) -> CameraOrbit {
         let heading = frame.truth.yaw_rad;
         let yaw = (-heading.cos()).atan2(heading.sin());
         let lift = if self.cinematic { 1.8 } else { 3.0 };
@@ -939,6 +942,7 @@ impl Chase {
                 focus,
                 initialized: true,
                 cinematic: self.cinematic,
+                distance: 0.0,
             };
         }
         // Pitch from the vertical: 1.22 rad puts the camera about 6 m up and
@@ -948,12 +952,31 @@ impl Chase {
         } else {
             (0.95, 42.0)
         };
-        CameraOrbit {
+        // At a corner the camera behind the robot can end up inside a
+        // building, which then shows its back faces (none) and the sky
+        // through them: pull in to just in front of the first facade
+        // between the focus and the camera, at once, and ease back out.
+        let mut orbit = CameraOrbit {
             yaw_rad: self.yaw,
             pitch_rad: pitch_rad(pitch),
             distance_m: distance,
             focus: self.focus,
-        }
+        };
+        let eye = orbit.camera_transform().translation;
+        // Back from the renderer's frame (x east, y up, z south) to ENU.
+        let enu = |v: Vec3| Vec3::new(v.x, -v.z, v.y);
+        let (from, to) = (enu(self.focus), enu(eye));
+        let clear = city
+            .mesh
+            .raycast(from, (to - from).normalize(), distance)
+            .map_or(distance, |(t, _)| (t - 1.5).max(4.0));
+        self.distance = if self.distance <= 0.0 || clear < self.distance {
+            clear
+        } else {
+            self.distance + 0.15 * (clear - self.distance)
+        };
+        orbit.distance_m = self.distance;
+        orbit
     }
 }
 
@@ -1081,6 +1104,7 @@ pub(crate) fn render(
         focus: Vec3::ZERO,
         initialized: false,
         cinematic: cinematic(),
+        distance: 0.0,
     };
     // `--render-from S` / `--render-to S`: only the frames of that stretch of
     // the run.
@@ -1110,7 +1134,7 @@ pub(crate) fn render(
         .iter()
         .filter(|f| from_s.is_none_or(|s| f.t >= s) && to_s.is_none_or(|s| f.t <= s));
     for (k, frame) in frames.step_by(stride.max(1)).enumerate() {
-        let orbit = chase.update(frame);
+        let orbit = chase.update(frame, city);
         let mut scene = base_scene.clone();
         frame_items(&mut scene, &gnss_scene, city, &streets, run, frame);
         focus_shadows(&mut backend, orbit.focus);
