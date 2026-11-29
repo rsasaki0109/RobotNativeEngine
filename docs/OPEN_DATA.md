@@ -12,6 +12,7 @@ excerpt keeps its source and license next to it.
 | The GNSS sky: which satellites are where, Klobuchar coefficients | IGS merged broadcast ephemerides, RINEX 3 (CC BY 4.0) | `rne_gnss::rinex` | `assets/gnss/brdc_20261126_0204.rnx` | [165](../examples/165_real_sky_gnss/README.md) |
 | Terrain: slopes for navigation and contact, mountains that mask GNSS | GSI elevation tiles 標高タイル, DEM10B / DEM5A (GSI content terms, CC BY 4.0 compatible) | `rne_opendata` | `assets/terrain/gsi_dem_png/` (Mt. Tsukuba) | [166](../examples/166_tsukuba_terrain/README.md) |
 | Weather: the true GNSS troposphere; wind on drones; rain, snow and fog on LiDAR | JMA AMeDAS ten-minute observations (JMA terms, CC BY 4.0 compatible) | `rne_opendata::weather` | `assets/weather/` (Tsukuba 2026-11-26, Hachijojima storm 2026-11-28) | [165](../examples/165_real_sky_gnss/README.md), [167](../examples/167_hachijojima_storm/README.md) |
+| Buildings on real ground, checked against each other | PLATEAU + GSI DEM5A / DEM10B | `rne_opendata::city` | `assets/terrain/gsi_dem5a_png/` (Kita-Sanjo) | [168](../examples/168_sanjo_city_terrain/README.md) |
 | GNSS ray tracing checked against a real drive | UrbanNav Tokyo (PolyU) | example 152 `--urbannav` | not bundled | [152](../examples/152_plateau_gnss_navigation/README.md) |
 | Street appearance for driving | KITTI raw (CC BY-NC-SA 3.0, non-commercial) | 3DGS pipeline | not bundled | [160](../examples/160_kitti_splat_drive) |
 
@@ -77,6 +78,21 @@ the terrain hides 22 % of the sky above 10°, leaving 33.4 of the real
 sky's 38.9 satellites in line of sight.
 
 ![Hillshade of the GSI 10 m DEM around Mt. Tsukuba with the planned route from the shrine to the summit](media/tsukuba-terrain-route.png)
+
+## City models on real ground
+
+`rne_opendata::city` puts city solids given as latitude, longitude and
+orthometric height (PLATEAU CityGML through
+`rne_plateau::parse_building_triangles`, or any other source) into an
+elevation grid's ENU frame with `place_on_terrain`. It records, per
+building, how far the source base is from the DEM ground under its
+footprint, a check of the two surveys against each other, and can snap
+buildings onto the ground (`HeightMode::SnapToGround`).
+`terrain_and_city_mesh` joins terrain and buildings in one GNSS mesh.
+`ElevationGrid::sample_layered` fills the laser DEM's voids over water from
+the 10 m DEM. [Example 168](../examples/168_sanjo_city_terrain/README.md)
+does this at Kita-Sanjo Station: the 213 PLATEAU buildings sit 0.22 m
+above the GSI laser DEM (median, 95 % within 0.30 m).
 
 ## Limits
 

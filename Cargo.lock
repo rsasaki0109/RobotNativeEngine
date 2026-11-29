@@ -5376,6 +5376,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sanjo_city_terrain"
+version = "0.4.0"
+dependencies = [
+ "png",
+ "rne_gnss",
+ "rne_math",
+ "rne_opendata",
+ "rne_plateau",
+]
+
+[[package]]
 name = "scene_episode"
 version = "0.4.0"
 dependencies = [

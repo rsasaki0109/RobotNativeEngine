@@ -329,6 +329,8 @@ pub struct ElevationGrid {
     pub rows: usize,
     /// Up heights in meters, row-major.
     pub up_m: Vec<f64>,
+    /// Geoid height used to turn orthometric heights into ellipsoidal ones.
+    pub geoid_height_m: f64,
 }
 
 impl ElevationGrid {
@@ -348,6 +350,30 @@ impl ElevationGrid {
         spacing_m: f64,
         geoid_height_m: f64,
     ) -> Result<Self, DemError> {
+        Self::sample_layered(
+            &[mosaic],
+            latitude_deg,
+            longitude_deg,
+            size_east_m,
+            size_north_m,
+            spacing_m,
+            geoid_height_m,
+        )
+    }
+
+    /// Like [`Self::sample`], taking each sample from the first mosaic that
+    /// has data there: for example the 5 m laser DEM (DEM5A, which leaves
+    /// voids over water and dense vegetation) over the 10 m DEM (DEM10B).
+    pub fn sample_layered(
+        layers: &[&DemMosaic],
+        latitude_deg: f64,
+        longitude_deg: f64,
+        size_east_m: f64,
+        size_north_m: f64,
+        spacing_m: f64,
+        geoid_height_m: f64,
+    ) -> Result<Self, DemError> {
+        let height_at = |lat: f64, lon: f64| layers.iter().find_map(|m| m.height_at(lat, lon));
         let valid = |v: f64| v.is_finite() && v > 0.0;
         if !(valid(size_east_m)
             && valid(size_north_m)
@@ -356,13 +382,10 @@ impl ElevationGrid {
         {
             return Err(DemError::InvalidGrid);
         }
-        let centre_h =
-            mosaic
-                .height_at(latitude_deg, longitude_deg)
-                .ok_or(DemError::MissingData {
-                    missing: 1,
-                    total: 1,
-                })?;
+        let centre_h = height_at(latitude_deg, longitude_deg).ok_or(DemError::MissingData {
+            missing: 1,
+            total: 1,
+        })?;
         let frame = EnuFrame::new(Geodetic::from_degrees(
             latitude_deg,
             longitude_deg,
@@ -378,7 +401,7 @@ impl ElevationGrid {
                 let north = (0.5 * (rows - 1) as f64 - row as f64) * spacing_m;
                 let g = Geodetic::from_ecef(frame.enu_to_ecef(Vec3::new(east, north, 0.0)));
                 let (lat, lon) = (g.latitude_rad.to_degrees(), g.longitude_rad.to_degrees());
-                match mosaic.height_at(lat, lon) {
+                match height_at(lat, lon) {
                     Some(h) => {
                         let point = Geodetic::from_degrees(lat, lon, h + geoid_height_m).to_ecef();
                         up_m.push(frame.ecef_to_enu(point).z);
@@ -402,7 +425,21 @@ impl ElevationGrid {
             columns,
             rows,
             up_m,
+            geoid_height_m,
         })
+    }
+
+    /// ENU position, in this grid's frame, of a point given as latitude,
+    /// longitude and orthometric height (the datum of GSI and PLATEAU).
+    pub fn enu_of(&self, latitude_deg: f64, longitude_deg: f64, orthometric_m: f64) -> Vec3 {
+        self.frame.ecef_to_enu(
+            Geodetic::from_degrees(
+                latitude_deg,
+                longitude_deg,
+                orthometric_m + self.geoid_height_m,
+            )
+            .to_ecef(),
+        )
     }
 
     /// Extent along east, in meters.
@@ -607,6 +644,52 @@ mod tests {
     }
 
     #[test]
+    fn layers_fill_each_others_voids() {
+        let id = TileId::containing(14, 36.0, 140.0);
+        let mut fine = DemMosaic::new();
+        let mut heights = vec![5.0; TILE_SIZE * TILE_SIZE];
+        for h in heights
+            .iter_mut()
+            .skip(TILE_SIZE * 100)
+            .take(TILE_SIZE * 50)
+        {
+            *h = f32::NAN;
+        }
+        fine.insert(DemTile {
+            id,
+            heights_m: heights,
+        })
+        .unwrap();
+        let mut coarse = DemMosaic::new();
+        coarse
+            .insert(DemTile {
+                id,
+                heights_m: vec![7.0; TILE_SIZE * TILE_SIZE],
+            })
+            .unwrap();
+        // The tile's centre, and a grid well inside it.
+        let world = (TILE_SIZE as f64) * f64::from(1u32 << 14);
+        let (x0, y0) = (f64::from(id.x) + 0.5, f64::from(id.y) + 0.5);
+        let lon = x0 * TILE_SIZE as f64 / world * 360.0 - 180.0;
+        let lat = (PI * (1.0 - 2.0 * y0 * TILE_SIZE as f64 / world))
+            .sinh()
+            .atan()
+            .to_degrees();
+        let size = 1_200.0;
+        let only_fine = ElevationGrid::sample(&fine, lat, lon, size, size, 50.0, 0.0);
+        assert!(
+            matches!(only_fine, Err(DemError::MissingData { .. })),
+            "{only_fine:?}"
+        );
+        let both =
+            ElevationGrid::sample_layered(&[&fine, &coarse], lat, lon, size, size, 50.0, 0.0)
+                .unwrap();
+        let (lo, hi) = both.height_range_m();
+        // Mostly the fine layer, the void filled from the coarse one (2 m higher).
+        assert!(hi - lo > 1.9 && hi - lo < 2.1, "{lo} {hi}");
+    }
+
+    #[test]
     fn missing_tiles_are_reported() {
         let mut mosaic = DemMosaic::new();
         let id = TileId::containing(14, 36.0, 140.0);
@@ -647,6 +730,7 @@ mod tests {
             columns,
             rows,
             up_m,
+            geoid_height_m: 0.0,
         }
     }
 

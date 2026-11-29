@@ -5,6 +5,8 @@
 //! * [`dem`] — GSI elevation tiles (国土地理院 標高タイル) as ENU elevation
 //!   grids, physics height fields, `rne_nav` elevation points and GNSS
 //!   terrain meshes.
+//! * [`city`] — city solids (PLATEAU buildings) placed on the DEM, with a
+//!   check of their bases against the DEM ground and a joint GNSS mesh.
 //! * [`weather`] — JMA AMeDAS ten-minute surface observations (pressure,
 //!   temperature, humidity, wind, precipitation, visibility) and the true
 //!   GNSS troposphere they imply.
@@ -16,9 +18,11 @@
 
 #![deny(missing_docs)]
 
+pub mod city;
 pub mod dem;
 pub mod weather;
 
+pub use city::{place_on_terrain, terrain_and_city_mesh, GeoSolid, HeightMode, PlacedSolid};
 pub use dem::{
     decode_gsi_png, decode_rgb_height, global_pixel, parse_gsi_txt, DemError, DemMosaic, DemTile,
     ElevationGrid, TileId, TILE_SIZE,
