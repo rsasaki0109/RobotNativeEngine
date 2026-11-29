@@ -147,20 +147,23 @@ unless noted).
 
 | Area | Configuration | Goal | Position RMSE / max | RTK fixed | GNSS / LiDAR time | Longest dead reckoning |
 |------|---------------|------|---------------------|-----------|-------------------|------------------------|
-| Shibuya | map-aided GNSS + QZSS | reached, 783 s | 0.12 / 1.78 m | 46 % | 318 / 465 s | 0.1 s |
-| Shibuya | no map aid | reached, 795 s | 0.23 / 1.97 m | 33 % | 282 / 513 s | 0.1 s |
-| Shibuya | no QZSS | reached, 780 s | 0.10 / 1.17 m | 27 % | 164 / 616 s | 0.1 s |
-| Shibuya | **factor graph** | reached, 782 s | 0.31 / 3.31 m | 51 % | — | 0.1 s |
-| Shibuya | factor graph, no map aid | reached, 776 s | 0.11 / 1.37 m | 38 % | — | 0.1 s |
-| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 1029 s | 1.26 / 10.31 m | 34 % | 199 / 826 s | 2.0 s |
-| Nishi-Shinjuku | no map aid | reached, 1048 s | 1.70 / 12.81 m | 13 % | — | 5.1 s |
-| Nishi-Shinjuku | no QZSS | reached, 1045 s | 2.51 / 18.64 m | 19 % | — | 5.1 s |
-| Nishi-Shinjuku | **factor graph** | reached, 988 s | 0.58 / 4.07 m | 33 % | — | 0.1 s |
-| Nishi-Shinjuku | factor graph, no map aid | reached, 981 s | 0.95 / 4.43 m | 12 % | — | 0.1 s |
+| Shibuya | map-aided GNSS + QZSS | reached, 787 s | 0.12 / 1.42 m | 50 % | 340 / 446 s | 0.1 s |
+| Shibuya | no map aid | reached, 785 s | 0.06 / 1.01 m | 33 % | 259 / 526 s | 0.1 s |
+| Shibuya | no QZSS | reached, 778 s | 0.05 / 0.91 m | 25 % | 158 / 620 s | 0.1 s |
+| Shibuya | **factor graph** | reached, 769 s | 0.03 / 0.11 m | 57 % | — | 0.1 s |
+| Shibuya | factor graph, no map aid | reached, 771 s | 0.03 / 0.14 m | 32 % | — | 0.1 s |
+| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 973 s | 0.19 / 1.89 m | 32 % | 223 / 747 s | 2.1 s |
+| Nishi-Shinjuku | no map aid | reached, 970 s | 0.77 / 9.92 m | 10 % | 68 / 900 s | 1.8 s |
+| Nishi-Shinjuku | no QZSS | reached, 974 s | 0.17 / 1.61 m | 20 % | 126 / 846 s | 2.0 s |
+| Nishi-Shinjuku | **factor graph** | reached, 953 s | 0.28 / 2.23 m | 31 % | — | 0.1 s |
+| Nishi-Shinjuku | factor graph, no map aid | reached, 953 s | 0.19 / 1.74 m | 11 % | — | 0.1 s |
 
-Re-run on 2026-11-29 (52 minutes): every configuration reaches the goal.
-The first re-run that day found two Nishi-Shinjuku failures, both traced
-and fixed in `rne_slam`:
+Re-run on 2026-11-29 (52 minutes) with the planar scans scored against
+the facades only (below). Before that change, the same day's runs had
+Nishi-Shinjuku at 1.26 / 10.31 m (hybrid), 0.58 / 4.07 m (factor graph)
+and 2.51 / 18.64 m (no QZSS), and Shibuya's factor graph at 0.31 m. The
+first re-run that day had also found two Nishi-Shinjuku failures, both
+traced and fixed in `rne_slam`:
 
 * **Hybrid, no QZSS** (was lost, 1,171 s of dead reckoning). The LiDAR
   match slid along a street, a relocalization landed 18 m off, and the
@@ -172,10 +175,12 @@ and fixed in `rne_slam`:
   fixed wrongly, all 35 m off the same way, re-anchored the graph.
   `FactorGraphConfig::gnss_reanchor_min_departure_ratio` (0.5 here, as for
   the hybrid) only lets a run re-anchor when the estimate itself has left
-  the wheels.
-
-The dead-reckoning column now counts the longest stretch; GNSS / LiDAR
-times are given for the configurations whose numbers did not change.
+  the wheels. That guard first cost the map-aided factor graph accuracy
+  (0.46 → 0.58 m): a trace showed it refusing a correct 1.0 m re-anchor
+  (the estimate had left the wheels by only 0.28 m), after which the error
+  built up to 4 m before the next one. Runs under 2 m now re-anchor
+  without the check (`gnss_reanchor_departure_min_offset_m`); the 35 m
+  wrong jump is still refused.
 
 The hybrid here runs with three options for streets like these (all off
 by default in `HybridLocalizerConfig`):
@@ -207,6 +212,39 @@ without a stop, even without the NLOS exclusion, though then with one 36 m
 excursion before RTK re-anchors it. Its "GNSS / LiDAR time" is not
 comparable (it does not switch), so the table leaves it out.
 
+### Look-alike places for a planar LiDAR (`--aliasing`)
+
+`--aliasing` looks for the places a planar LiDAR can mistake for others,
+from the prior map alone, before any run: every 5 m along the route,
+`rne_slam::AliasingAnalyzer` predicts the scan, scores it at every pose
+within 25 m (headings within 0.15 rad, as the gyro keeps them) and keeps
+the best rival that is a separate peak (the scores on the way there dip;
+a pose further along a featureless street is degeneracy, not a second
+place). A *danger* zone is one where the rival fits at least 0.95 of the
+truth's score.
+
+| Area | Likelihood field | Danger (≥ 0.95) | Caution (0.9–0.95) |
+|------|------------------|-----------------|--------------------|
+| Shibuya | filled (as before) | 10 % of the route | 15 % |
+| Shibuya | facades only | 0 % | 0 % |
+| Nishi-Shinjuku | filled (as before) | 36 % | 12 % |
+| Nishi-Shinjuku | facades only | 0 % | 2 % |
+
+![Look-alike survey of the Nishi-Shinjuku route against the filled map: red danger zones on the route (white), cyan the rival poses, most of them inside buildings](../../docs/media/plateau-shinjuku-aliasing.png)
+
+The map shows where the look-alikes came from: most rivals (cyan) are
+*inside* buildings. The prior map is a slice through the PLATEAU solids
+at LiDAR height, so buildings are filled in, and a likelihood field built
+from it scores a scan point inside a building as well as one on its
+facade. A scan shifted into the buildings then fits perfectly, a third of
+the Nishi-Shinjuku route over. A map made by a real robot's SLAM holds the
+walls and leaves the inside unknown. `LikelihoodConfig::surface_only`
+scores against obstacle cells next to observed free space only, and the
+danger zones vanish. The localizers in this example now use it; it is
+what brought the Nishi-Shinjuku numbers above down, and it resolves the
+look-alike in the real-sky run below that no rule on the planar scan
+could. The remaining caution spots are two 5 m stretches.
+
 ### The real sky (`--real-sky`)
 
 `--real-sky` replaces the nominal constellations with the real sky of
@@ -228,9 +266,9 @@ GPS+Galileo+QZSS   8.5 of 20.0 LOS, >= 8: 62 %    9.0 of 20.0 LOS, >= 8: 71 %
 
 | `--quick` (map-aided GNSS + QZSS) | nominal sky | real sky |
 |---|---|---|
-| Shibuya | RMSE 0.12 m, max 1.78 m; RTK fixed 46 % | RMSE 0.28 m, max 2.78 m; RTK fixed 93 % |
-| Nishi-Shinjuku | RMSE 1.26 m, max 10.3 m; RTK fixed 34 % | RMSE 4.61 m, max 10.6 m; RTK fixed 54 % |
-| Nishi-Shinjuku, factor graph | (0.45 m in the full run) | RMSE 1.03 m, max 4.74 m; RTK fixed 73 % |
+| Shibuya | RMSE 0.12 m, max 1.42 m; RTK fixed 50 % | RMSE 0.05 m, max 0.85 m; RTK fixed 96 % |
+| Nishi-Shinjuku | RMSE 0.19 m, max 1.89 m; RTK fixed 32 % | RMSE 0.05 m, max 0.53 m; RTK fixed 77 % |
+| Nishi-Shinjuku, factor graph | RMSE 0.28 m, max 2.23 m; RTK fixed 31 % | RMSE 0.08 m, max 1.33 m; RTK fixed 75 % |
 | Shibuya, `--lidar3d` | | RMSE 0.01 m, max 0.06 m; RTK fixed 96 % |
 | Nishi-Shinjuku, `--lidar3d` | | RMSE 0.01 m, max 0.26 m; RTK fixed 75 % |
 
@@ -243,7 +281,8 @@ along a street canyon is an arbitrary point down the street; it restarted
 there and never recovered. `HybridLocalizer` now keeps the dead-reckoned
 position along a degenerate direction when it relocalizes with
 `lidar_anisotropic` (as tracking already did), and the robot reaches the
-goal. It is still 4.6 m RMSE: further on, the planar scan fits a
+goal. It was still 4.6 m RMSE (before the facades-only scoring of
+`--aliasing` above; the table is with it): further on, the planar scan fits a
 self-similar spot about 10 m away with a perfect score, and the arbiter
 tracks it for about 400 s. GNSS cannot correct it there: in that stretch
 the receiver gives no solution or float solutions scattered 9-144 m
@@ -255,10 +294,11 @@ other place an ambiguous relocalization could have chosen and switching
 if it fits better, showed why nothing on the planar scan can help: at
 the critical relocalization both places, 4 m apart, matched every one of
 the next 20 scans with a perfect score. The planar slice of these LOD2
-facades carries no information to tell them apart. With the 3D LiDAR,
-which sees the facades above the street furniture, both areas run at 1 cm
-RMSE under the real sky. (The `--quick` numbers for the nominal sky are
-today's; the tables above predate other recent changes.)
+facades carries no information to tell them apart, as long as a scan
+point inside a building scores like one on a facade. Scored against the
+facades only, the look-alike is gone and the planar hybrid runs at 5 cm
+RMSE under the real sky, as the 3D LiDAR (which sees the facades above
+the street furniture) does at 1 cm.
 
 ### Crowds, rain and glass canyons (`--conditions --seeds 3`)
 
