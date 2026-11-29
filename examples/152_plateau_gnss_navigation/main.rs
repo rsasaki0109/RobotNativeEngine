@@ -436,15 +436,9 @@ fn map_edit() -> lidar3d::MapEdit {
 
 fn survey_constellations() -> [(&'static str, Constellation); 3] {
     [
-        ("GPS+Galileo", Constellation::gps_galileo_nominal()),
-        (
-            "GPS+Galileo+QZSS",
-            Constellation::gps_galileo_qzss_nominal(),
-        ),
-        (
-            "+BeiDou (all four)",
-            Constellation::gps_galileo_qzss_beidou_nominal(),
-        ),
+        ("GPS+Galileo", nav::constellation_for(false, false)),
+        ("GPS+Galileo+QZSS", nav::constellation_for(true, false)),
+        ("+BeiDou (all four)", nav::constellation_for(true, true)),
     ]
 }
 
@@ -720,13 +714,12 @@ impl Survey {
 
 fn satellite_directions(city: &PlateauCity, constellation: &Constellation, at: Vec3) -> Vec<Vec3> {
     let rx = city.frame.enu_to_ecef(at);
-    constellation
-        .satellites()
-        .iter()
-        .filter_map(|s| {
+    let epoch = nav::receiver_config().epoch;
+    (0..constellation.len())
+        .filter_map(|i| {
             let d = city
                 .frame
-                .ecef_vector_to_enu(s.orbit.position_ecef(SKY_EPOCH_S) - rx)
+                .ecef_vector_to_enu(constellation.position_ecef(i, epoch, SKY_EPOCH_S) - rx)
                 .normalize();
             (d.z.asin().to_degrees() >= ELEVATION_MASK_DEG).then_some(d)
         })

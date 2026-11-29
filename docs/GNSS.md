@@ -222,6 +222,14 @@ geometry predicts for 140° E. In a 20 m street between 40 m glass
 buildings the real sky leaves 9.0 satellites in line of sight against 6.2
 nominal and an HDOP of 0.67 against 1.20.
 
+With `--real-sky`, example 152 runs its robot in Shibuya and
+Nishi-Shinjuku under that day's real sky with precise orbits as truth:
+the real fleet puts eight or more satellites in view at 42-45 % of street
+points (GPS+Galileo) against 7-9 % for the nominal layout. RTK fixes twice
+as often in Shibuya, but among the Shinjuku towers the hybrid arbiter
+tuned on the nominal sky loses the robot (the factor graph does not); see
+[the example](../examples/152_plateau_gnss_navigation/README.md#the-real-sky---real-sky).
+
 ### Checked against a real receiver
 
 `rne_gnss::parse_rinex3_observation` reads real receiver observations

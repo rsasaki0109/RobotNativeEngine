@@ -12,7 +12,7 @@ tower district, built from Project PLATEAU's LOD2 city model. The full run
 (both areas, five configurations each) takes about 40 minutes;
 `--quick` runs only the main configuration, `--config "factor graph"` the
 configurations whose label contains the text, `--area shibuya` one area, and
-`--survey` only the sky survey (seconds); `--conditions` runs crowds, rain,
+`--survey` only the sky survey (seconds), `--real-sky` the real sky of 2026-11-26 instead of the nominal constellations; `--conditions` runs crowds, rain,
 glass canyons and rush hour instead, `--seeds N` each N times with
 different noise, `--lidar3d` localizes with a 3D LiDAR, `--avoid` walks
 around people and `--urbannav` checks the ray tracer against a real drive
@@ -194,6 +194,38 @@ rather than being gated by one threshold. It reaches the goal everywhere
 without a stop, even without the NLOS exclusion, though then with one 36 m
 excursion before RTK re-anchors it. Its "GNSS / LiDAR time" is not
 comparable (it does not switch), so the table leaves it out.
+
+### The real sky (`--real-sky`)
+
+`--real-sky` replaces the nominal constellations with the real sky of
+2026-11-26 at noon in Tokyo: the IGS broadcast ephemerides of that day
+(`assets/gnss/brdc_20261126_0204.rnx`, as in example 165), with the IGS
+rapid precise orbits and clocks as the truth (GPS;
+`Constellation::with_precise_truth`), so that the robot's receivers suffer
+that hour's real broadcast error, and the broadcast Klobuchar coefficients
+of that day. The real fleet is larger than the nominal slot layout, and
+that changes the picture:
+
+```
+--survey --real-sky        Shibuya                       Shinjuku
+GPS+Galileo        6.8 of 16.0 LOS, >= 8: 42 %    7.2 of 16.0 LOS, >= 8: 45 %
+GPS+Galileo+QZSS   8.5 of 20.0 LOS, >= 8: 62 %    9.0 of 20.0 LOS, >= 8: 71 %
++BeiDou            13.8 of 39.0 LOS, >= 8: 81 %   15.1 of 39.0 LOS, >= 8: 92 %
+(nominal: GPS+Galileo >= 8 at 7 % and 9 % of points)
+```
+
+| `--quick` (map-aided GNSS + QZSS) | nominal sky | real sky |
+|---|---|---|
+| Shibuya | RMSE 0.12 m, max 1.78 m; RTK fixed 46 % | RMSE 0.28 m, max 2.78 m; RTK fixed 93 % |
+| Nishi-Shinjuku | RMSE 2.32 m, max 8.41 m; RTK fixed 31 % | **goal not reached**: RMSE 10.0 m, max 14.5 m; RTK fixed 20 % |
+| Nishi-Shinjuku, factor graph | (0.45 m in the full run) | RMSE 1.03 m, max 4.74 m; RTK fixed 73 % |
+
+In Shibuya the real sky gives RTK twice the fixed share. Among the
+Nishi-Shinjuku towers, the rule-based hybrid arbiter, tuned on the nominal
+sky, loses the robot under the real one (it spends 1,543 s on LiDAR and
+ends 10 m off), while the factor graph reaches the goal at 1.0 m. The
+hybrid's hand-over rules are what does not transfer; finding out which
+rule fails there is open work.
 
 ### Crowds, rain and glass canyons (`--conditions --seeds 3`)
 

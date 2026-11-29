@@ -801,31 +801,77 @@ impl RunReport {
 }
 
 /// Receivers for a city model: surfaces beyond 90 m are not traced, and
-/// two-bounce paths combine only the 48 nearest facets.
+/// two-bounce paths combine only the 48 nearest facets. With `--real-sky`
+/// the receiver's clock is set so that simulation time [`SKY_EPOCH_S`] is
+/// 2026-11-26 03:00 GPS time (noon in Tokyo) and it corrects with that
+/// day's broadcast Klobuchar coefficients.
 pub(crate) fn receiver_config() -> ReceiverConfig {
-    ReceiverConfig {
+    let mut config = ReceiverConfig {
         trace: TraceConfig {
             max_interaction_distance_m: 90.0,
             max_multi_bounce_facets: 48,
             ..TraceConfig::default()
         },
         ..ReceiverConfig::default()
+    };
+    if real_sky_requested() {
+        let nav = real_navigation();
+        config.epoch = real_sky_epoch().add_seconds(-SKY_EPOCH_S);
+        config.atmosphere.klobuchar = nav.gps_klobuchar.unwrap_or_default();
+    }
+    config
+}
+
+/// `--real-sky`: the IGS broadcast sky of 2026-11-26 instead of the nominal
+/// constellations, with IGS precise orbits and clocks as the truth (GPS).
+pub(crate) fn real_sky_requested() -> bool {
+    std::env::args().any(|a| a == "--real-sky")
+}
+
+fn real_sky_epoch() -> rne_gnss::GnssTime {
+    rne_gnss::gnss_time_from_calendar(rne_gnss::GnssSystem::Gps, 2026, 11, 26, 3, 0, 0.0)
+}
+
+fn real_navigation() -> rne_gnss::RinexNavigation {
+    rne_gnss::parse_rinex3_navigation(include_str!("../../assets/gnss/brdc_20261126_0204.rnx"))
+        .expect("bundled RINEX")
+}
+
+/// The constellation of the chosen systems: nominal, or the real sky with
+/// `--real-sky`.
+pub(crate) fn constellation_for(qzss: bool, beidou: bool) -> Constellation {
+    if real_sky_requested() {
+        use rne_gnss::GnssSystem;
+        let mut systems = vec![GnssSystem::Gps, GnssSystem::Galileo];
+        if qzss {
+            systems.push(GnssSystem::Qzss);
+        }
+        if qzss && beidou {
+            systems.push(GnssSystem::BeiDou);
+        }
+        let precise = rne_gnss::parse_sp3(include_str!(
+            "../../assets/gnss/igs_rapid_orb_20261126_0045_0515.sp3"
+        ))
+        .expect("bundled SP3");
+        return real_navigation()
+            .constellation_at(real_sky_epoch(), &systems)
+            .with_precise_truth(std::sync::Arc::new(precise));
+    }
+    match (qzss, beidou) {
+        (true, true) => Constellation::gps_galileo_qzss_beidou_nominal(),
+        (true, false) => Constellation::gps_galileo_qzss_nominal(),
+        (false, _) => Constellation::gps_galileo_nominal(),
     }
 }
 
 /// The satellites a run's receiver tracks, and their name for the HUD.
 fn constellation(options: &RunOptions) -> (Constellation, &'static str) {
-    match (options.qzss, options.beidou) {
-        (true, true) => (
-            Constellation::gps_galileo_qzss_beidou_nominal(),
-            "GPS+Galileo+QZSS+BeiDou",
-        ),
-        (true, false) => (
-            Constellation::gps_galileo_qzss_nominal(),
-            "GPS+Galileo+QZSS",
-        ),
-        (false, _) => (Constellation::gps_galileo_nominal(), "GPS+Galileo"),
-    }
+    let name = match (options.qzss, options.beidou) {
+        (true, true) => "GPS+Galileo+QZSS+BeiDou",
+        (true, false) => "GPS+Galileo+QZSS",
+        (false, _) => "GPS+Galileo",
+    };
+    (constellation_for(options.qzss, options.beidou), name)
 }
 
 /// The ray-traced GNSS scene (the ground wet in rain), and the city model
