@@ -1192,11 +1192,42 @@ fn main() {
         }
         return;
     }
-    render_media(explore);
+    render_media(explore, std::env::args().any(|arg| arg == "--chase"));
 }
 
-fn render_media(explore: bool) {
-    let view = CameraOrbit {
+/// The chase view (`--chase`): the camera follows 2.6 m behind the Go2 and
+/// 1.3 m up, its heading eased towards the robot's, and walls are drawn to
+/// this height instead of the overview's cutaway.
+const CHASE_WALL_HEIGHT_M: f64 = 0.7;
+const CHASE_DISTANCE_M: f64 = 3.3;
+const CHASE_PITCH_RAD: f64 = 0.98;
+/// The camera sits this far round from straight behind, so the legs show.
+const CHASE_SIDE_RAD: f64 = 0.5;
+/// Returns below this height (the floor) are left out of the chase view,
+/// so the walls' returns stand out.
+const CHASE_MIN_POINT_HEIGHT_M: f64 = 0.06;
+const CHASE_EASE: f64 = 0.25;
+const CHASE_FRAMES_PER_GIF_FRAME: u64 = 4;
+
+/// A camera orbit behind `pose` (navigation frame), eased from `previous`.
+fn chase_view(pose: Pose2d, previous: Option<&CameraOrbit>) -> CameraOrbit {
+    // Behind the robot: the eye sits opposite its heading, which in the world
+    // `(x, z)` plane is `(cos yaw, -sin yaw)`.
+    let behind = (-pose.yaw_rad.cos()).atan2(pose.yaw_rad.sin()) + CHASE_SIDE_RAD;
+    let yaw_rad = previous.map_or(behind, |p| {
+        let delta = (behind - p.yaw_rad + PI).rem_euclid(2.0 * PI) - PI;
+        p.yaw_rad + CHASE_EASE * delta
+    });
+    CameraOrbit {
+        focus: Vec3::new(pose.x_m, 0.25, -pose.y_m),
+        yaw_rad,
+        pitch_rad: CHASE_PITCH_RAD,
+        distance_m: CHASE_DISTANCE_M,
+    }
+}
+
+fn render_media(explore: bool, chase: bool) {
+    let overview = CameraOrbit {
         focus: Vec3::new(2.3, 0.0, 0.2),
         yaw_rad: -2.05,
         pitch_rad: 0.95,
@@ -1206,36 +1237,50 @@ fn render_media(explore: bool) {
     let camera = Camera::new(WIDTH, HEIGHT, std::f64::consts::FRAC_PI_4);
     let mut mesh_cache = MeshRenderCache::new();
     let interior = Interior::new(two_room_floors());
-    let frames_dir = repo_path(if explore {
-        "target/rne-go2-mid360-explore-frames"
+    let name = match (explore, chase) {
+        (true, true) => "go2-mid360-explore-chase",
+        (true, false) => "go2-mid360-explore",
+        (false, true) => "go2-mid360-navigation-chase",
+        (false, false) => "go2-mid360-navigation",
+    };
+    let frames_dir = repo_path(&format!("target/rne-{name}-frames"));
+    let every = if chase {
+        CHASE_FRAMES_PER_GIF_FRAME
     } else {
-        "target/rne-go2-mid360-navigation-frames"
-    });
+        LIDAR_FRAMES_PER_GIF_FRAME
+    };
+    let mut view: Option<CameraOrbit> = None;
     let _ = fs::remove_dir_all(&frames_dir);
     fs::create_dir_all(&frames_dir).expect("create frame directory");
     let mut frame = 0_usize;
     let nav = run(explore, |nav| {
-        if !nav.frame_index.is_multiple_of(LIDAR_FRAMES_PER_GIF_FRAME) {
+        if !nav.frame_index.is_multiple_of(every) {
             return;
         }
+        let (current, wall_cap, min_point) = if chase {
+            let next = chase_view(true_pose(&nav.sim), view.as_ref());
+            view = Some(next);
+            (next, CHASE_WALL_HEIGHT_M, CHASE_MIN_POINT_HEIGHT_M)
+        } else {
+            (overview, CUTAWAY_HEIGHT_M, f64::NEG_INFINITY)
+        };
         let rgba = render_frame(
             &mut backend,
             &camera,
             &mut mesh_cache,
             &interior,
             nav,
-            &view,
+            &FrameStyle {
+                view: current,
+                wall_height_cap_m: wall_cap,
+                min_point_height_m: min_point,
+            },
         );
         write_png(&frames_dir.join(format!("frame-{frame:03}.png")), &rgba).expect("write frame");
         frame += 1;
     });
     report_and_gate(&nav);
     let media_dir = repo_path("docs/media");
-    let name = if explore {
-        "go2-mid360-explore"
-    } else {
-        "go2-mid360-navigation"
-    };
     let gif_path = media_dir.join(format!("{name}.gif"));
     build_gif(&frames_dir, &gif_path).expect("encode gif");
     image::open(frames_dir.join(format!("frame-{:03}.png", frame * 3 / 5)))
@@ -1245,14 +1290,28 @@ fn render_media(explore: bool) {
     println!("wrote {} ({frame} frames)", gif_path.display());
 }
 
+/// How a frame is drawn: the camera, how tall walls are drawn, and the
+/// lowest LiDAR return shown.
+#[derive(Clone, Copy)]
+struct FrameStyle {
+    view: CameraOrbit,
+    wall_height_cap_m: f64,
+    min_point_height_m: f64,
+}
+
 fn render_frame(
     backend: &mut WgpuRenderBackend,
     camera: &Camera,
     mesh_cache: &mut MeshRenderCache,
     interior: &Interior,
     nav: &Nav,
-    view: &CameraOrbit,
+    style: &FrameStyle,
 ) -> Vec<u8> {
+    let FrameStyle {
+        view,
+        wall_height_cap_m,
+        min_point_height_m,
+    } = *style;
     let mut scene = build_visual_render_scene(nav.sim.world());
     // Cutaway: walls drawn 12 cm tall, so the map on the floor and the returns
     // on the walls show. Their true heights are in the scene.
@@ -1260,7 +1319,7 @@ fn render_frame(
         &mut scene,
         nav.sim.world(),
         DecorOptions {
-            wall_height_cap_m: Some(CUTAWAY_HEIGHT_M),
+            wall_height_cap_m: Some(wall_height_cap_m),
         },
     );
     append_occupancy(&mut scene, nav.slam.grid());
@@ -1298,7 +1357,7 @@ fn render_frame(
     }
     push_mesh(&mut scene, trail, [0.55, 0.62, 0.72, 1.0]);
     if let Some(cloud) = &nav.last_cloud {
-        append_height_colored_points(&mut scene, cloud);
+        append_height_colored_points(&mut scene, cloud, min_point_height_m);
     }
     let roots: Vec<&Path> = nav
         .sim
@@ -1341,9 +1400,9 @@ fn append_occupancy(scene: &mut RenderScene, grid: &OccupancyGrid) {
     push_mesh(scene, occupied, [0.92, 0.36, 0.55, 1.0]);
 }
 
-fn append_height_colored_points(scene: &mut RenderScene, cloud: &PointCloud) {
+fn append_height_colored_points(scene: &mut RenderScene, cloud: &PointCloud, min_height_m: f64) {
     let mut buckets: Vec<QuadMesh> = (0..COLORMAP_BUCKETS).map(|_| QuadMesh::default()).collect();
-    for point in &cloud.points_m {
+    for point in cloud.points_m.iter().filter(|p| p.y >= min_height_m) {
         let t = point.y.clamp(0.0, 1.0);
         let bucket =
             ((t * (COLORMAP_BUCKETS - 1) as f64).round() as usize).min(COLORMAP_BUCKETS - 1);
