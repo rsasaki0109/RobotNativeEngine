@@ -153,21 +153,29 @@ unless noted).
 | Shibuya | **factor graph** | reached, 782 s | 0.31 / 3.31 m | 51 % | — | 0.1 s |
 | Shibuya | factor graph, no map aid | reached, 776 s | 0.11 / 1.37 m | 38 % | — | 0.1 s |
 | Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 1029 s | 1.26 / 10.31 m | 34 % | 199 / 826 s | 2.0 s |
-| Nishi-Shinjuku | no map aid | reached, 1070 s | 2.60 / 12.81 m | 13 % | 79 / 960 s | 29.4 s |
-| Nishi-Shinjuku | no QZSS | **not reached** (lost) | 14.62 / 18.64 m | 14 % | 88 / 655 s | 1171 s |
-| Nishi-Shinjuku | **factor graph** | reached, 979 s | 0.46 / 2.50 m | 32 % | — | 0.1 s |
-| Nishi-Shinjuku | factor graph, no map aid | **not reached** (blocked) | 39.74 / 45.29 m | 42 % | — | 0.1 s |
+| Nishi-Shinjuku | no map aid | reached, 1048 s | 1.70 / 12.81 m | 13 % | — | 5.1 s |
+| Nishi-Shinjuku | no QZSS | reached, 1045 s | 2.51 / 18.64 m | 19 % | — | 5.1 s |
+| Nishi-Shinjuku | **factor graph** | reached, 988 s | 0.58 / 4.07 m | 33 % | — | 0.1 s |
+| Nishi-Shinjuku | factor graph, no map aid | reached, 981 s | 0.95 / 4.43 m | 12 % | — | 0.1 s |
 
-Re-run on 2026-11-29 (52 minutes); the table before it had drifted from
-the code through other changes to `rne_slam` and the example. Shibuya
-reaches the goal in every configuration. Among the Nishi-Shinjuku towers
-the hybrid arbiter now gets through without the NLOS exclusion (it was
-lost before), but without QZSS it loses the robot to 20 minutes of dead
-reckoning, and the factor graph without map aid stops for an obstacle it
-believes is ahead, 40 m off. Both failures predate this branch's
-relocalization change (checked by re-running "no QZSS" without it: also
-lost, 9.7 m RMSE). The map aid and QZSS remain what carries the robot
-through the towers.
+Re-run on 2026-11-29 (52 minutes): every configuration reaches the goal.
+The first re-run that day found two Nishi-Shinjuku failures, both traced
+and fixed in `rne_slam`:
+
+* **Hybrid, no QZSS** (was lost, 1,171 s of dead reckoning). The LiDAR
+  match slid along a street, a relocalization landed 18 m off, and the
+  robot made a safety stop; standing still in the canyon it got no GNSS,
+  and the 6 m relocalization window never reached the map again.
+  `HybridLocalizerConfig::lidar_lost_search_window_m` (25 m here) makes a
+  search that keeps failing widen every tenth scan.
+* **Factor graph, no map aid** (was stopped 40 m off). Fifteen RTK epochs
+  fixed wrongly, all 35 m off the same way, re-anchored the graph.
+  `FactorGraphConfig::gnss_reanchor_min_departure_ratio` (0.5 here, as for
+  the hybrid) only lets a run re-anchor when the estimate itself has left
+  the wheels.
+
+The dead-reckoning column now counts the longest stretch; GNSS / LiDAR
+times are given for the configurations whose numbers did not change.
 
 The hybrid here runs with three options for streets like these (all off
 by default in `HybridLocalizerConfig`):
