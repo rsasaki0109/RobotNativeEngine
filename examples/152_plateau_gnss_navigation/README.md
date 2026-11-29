@@ -147,23 +147,27 @@ unless noted).
 
 | Area | Configuration | Goal | Position RMSE / max | RTK fixed | GNSS / LiDAR time | Longest dead reckoning |
 |------|---------------|------|---------------------|-----------|-------------------|------------------------|
-| Shibuya | map-aided GNSS + QZSS | reached, 802 s | 0.18 / 1.51 m | 53 % | 393 / 408 s | 0.1 s |
-| Shibuya | no map aid | reached, 788 s | 0.19 / 1.47 m | 40 % | 317 / 471 s | 0.1 s |
-| Shibuya | no QZSS | reached, 782 s | 0.41 / 2.40 m | 24 % | 157 / 626 s | 0.1 s |
-| Shibuya | **factor graph** | reached, 776 s | 0.30 / 3.31 m | 61 % | — | 0.1 s |
-| Shibuya | factor graph, no map aid | reached, 787 s | 0.27 / 3.52 m | 48 % | — | 0.1 s |
-| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 1059 s | 1.27 / 6.79 m | 31 % | 217 / 835 s | 5.7 s |
-| Nishi-Shinjuku | no map aid | **not reached** (lost) | 35.26 / 75.35 m | 13 % | 98 / 1481 s | 93 s |
-| Nishi-Shinjuku | no QZSS | reached, 1171 s, after a 96 s safety stop | 3.45 / 8.96 m | 18 % | 60 / 1013 s | 96 s |
-| Nishi-Shinjuku | **factor graph** | reached, 986 s | 0.45 / 2.39 m | 35 % | — | 0.1 s |
-| Nishi-Shinjuku | factor graph, no map aid | reached, 995 s | 1.18 / 35.64 m | 12 % | — | 0.1 s |
+| Shibuya | map-aided GNSS + QZSS | reached, 783 s | 0.12 / 1.78 m | 46 % | 318 / 465 s | 0.1 s |
+| Shibuya | no map aid | reached, 795 s | 0.23 / 1.97 m | 33 % | 282 / 513 s | 0.1 s |
+| Shibuya | no QZSS | reached, 780 s | 0.10 / 1.17 m | 27 % | 164 / 616 s | 0.1 s |
+| Shibuya | **factor graph** | reached, 782 s | 0.31 / 3.31 m | 51 % | — | 0.1 s |
+| Shibuya | factor graph, no map aid | reached, 776 s | 0.11 / 1.37 m | 38 % | — | 0.1 s |
+| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 1029 s | 1.26 / 10.31 m | 34 % | 199 / 826 s | 2.0 s |
+| Nishi-Shinjuku | no map aid | reached, 1070 s | 2.60 / 12.81 m | 13 % | 79 / 960 s | 29.4 s |
+| Nishi-Shinjuku | no QZSS | **not reached** (lost) | 14.62 / 18.64 m | 14 % | 88 / 655 s | 1171 s |
+| Nishi-Shinjuku | **factor graph** | reached, 979 s | 0.46 / 2.50 m | 32 % | — | 0.1 s |
+| Nishi-Shinjuku | factor graph, no map aid | **not reached** (blocked) | 39.74 / 45.29 m | 42 % | — | 0.1 s |
 
-The LiDAR map carries the robot through Shibuya with or without the
-GNSS aids. Among the Nishi-Shinjuku towers the hybrid arbiter needs both
-aids: without QZSS it has to stop for 96 s, and without the NLOS exclusion
-it gets lost: wrong RTK fixes that slip through move the estimate, and the
-LiDAR gate below then keeps the scans from pulling it back (with the gate
-off, that run reaches the goal with 6.4 m RMSE).
+Re-run on 2026-11-29 (52 minutes); the table before it had drifted from
+the code through other changes to `rne_slam` and the example. Shibuya
+reaches the goal in every configuration. Among the Nishi-Shinjuku towers
+the hybrid arbiter now gets through without the NLOS exclusion (it was
+lost before), but without QZSS it loses the robot to 20 minutes of dead
+reckoning, and the factor graph without map aid stops for an obstacle it
+believes is ahead, 40 m off. Both failures predate this branch's
+relocalization change (checked by re-running "no QZSS" without it: also
+lost, 9.7 m RMSE). The map aid and QZSS remain what carries the robot
+through the towers.
 
 The hybrid here runs with three options for streets like these (all off
 by default in `HybridLocalizerConfig`):
