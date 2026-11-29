@@ -28,6 +28,11 @@
 //!   place to that heading there, and `RNE_ROUTE_ONCE` stops at the end) as the route and
 //!   `RNE_MAX_STEPS` (2400 = 40 s) as the length. The collision scene stays
 //!   the flat Dr Johnson one, so the route must avoid the scene's objects.
+//! - `RNE_MESH_SCENE=FILE.glb`: render a textured mesh interior instead of
+//!   the splat (no walkers, no fixed overview camera), shifted by
+//!   `RNE_MESH_OFFSET=x,z`, with `RNE_MESH_FLIP_V` for textures whose v
+//!   runs the other way (ReplicaCAD's). `--mesh-test OUT` renders four
+//!   views from its centre to check one.
 //! - `RNE_NO_PREVIEW=1`: skip the colour previews (every 20th `cam0` one is
 //!   kept) and the fixed overview camera, which halves the rendering.
 
@@ -45,7 +50,8 @@ use rne_ai::{
 };
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render::{
-    validate_gaussian_splat_manifest_with_override, Camera, HybridRenderScene, RenderScene,
+    load_mesh_parts, validate_gaussian_splat_manifest_with_override, Camera, HybridRenderScene,
+    RenderBackend, RenderScene, RenderSceneItem, VisualShape,
 };
 use rne_render_3dgs::{
     load_gaussian_splat_background, render_hybrid_scene_camera, GaussianSplatBackground,
@@ -489,8 +495,89 @@ fn localizability_grid(output: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// A textured mesh scene (glTF), drawn as one item per material part
+/// (`RNE_MESH_SCENE`), in place of the splat: its file coordinates shifted by
+/// `RNE_MESH_OFFSET=x,z` (0,0) in x and z, and with `RNE_MESH_FLIP_V` its
+/// textures' v flipped.
+fn mesh_render_scene(path: &Path) -> Result<RenderScene, Box<dyn Error>> {
+    let offset = match std::env::var("RNE_MESH_OFFSET") {
+        Ok(text) => {
+            let v: Vec<f64> = text
+                .split(',')
+                .map(|x| x.trim().parse())
+                .collect::<Result<_, _>>()
+                .map_err(|_| io::Error::other(format!("bad RNE_MESH_OFFSET {text:?}")))?;
+            match v[..] {
+                [x, z] => Vec3::new(x, 0.0, z),
+                _ => return Err(io::Error::other("RNE_MESH_OFFSET is x,z").into()),
+            }
+        }
+        Err(_) => Vec3::ZERO,
+    };
+    let mut scene = RenderScene::new();
+    for mut part in load_mesh_parts(path)? {
+        if std::env::var_os("RNE_MESH_FLIP_V").is_some() {
+            for uv in &mut part.mesh.texcoords {
+                uv[1] = 1.0 - uv[1];
+            }
+        }
+        scene.items.push(RenderSceneItem {
+            transform: Transform3::from_translation_rotation(offset, Quat::IDENTITY),
+            shape: VisualShape::DynamicMesh,
+            color_rgba: part.base_color_rgba.map_or([1.0; 4], |c| c),
+            mesh: Some(std::sync::Arc::new(part.mesh)),
+            base_color_texture: part.base_color_texture.map(std::sync::Arc::new),
+            material: part.material,
+        });
+    }
+    Ok(scene)
+}
+
+/// `--mesh-test OUT`: the bounds of `RNE_MESH_SCENE` and a few camera views
+/// from its centre, to check a mesh scene before using it.
+fn mesh_test(output: &Path) -> Result<(), Box<dyn Error>> {
+    fs::create_dir_all(output)?;
+    let path = std::env::var("RNE_MESH_SCENE").map_err(|_| io::Error::other("RNE_MESH_SCENE"))?;
+    let scene = mesh_render_scene(Path::new(&path))?;
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for item in &scene.items {
+        for p in &item.mesh.as_ref().expect("mesh").positions {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    println!("{} parts, bounds {lo:?} .. {hi:?}", scene.items.len());
+    let mut backend = WgpuRenderBackend::new()
+        .map_err(|error| io::Error::other(format!("wgpu unavailable: {error}")))?;
+    let camera = Camera::new(CAMERA_WIDTH, CAMERA_HEIGHT, CAMERA_FOV_Y_RAD);
+    let centre = Vec3::new(
+        0.5 * f64::from(lo[0] + hi[0]),
+        GRID_BASE_Y_M,
+        0.5 * f64::from(lo[2] + hi[2]),
+    );
+    for k in 0..4 {
+        let yaw = std::f64::consts::FRAC_PI_2 * f64::from(k);
+        let base = Transform3::from_translation_rotation(centre, Quat::from_rotation_y(yaw));
+        let pass = backend
+            .render_scene_camera(&camera, &camera_pose(base, 0.0), &scene, CLEAR_COLOR)
+            .map_err(|error| io::Error::other(format!("mesh render: {error}")))?;
+        write_rgb_png(
+            &output.join(format!("view_{k}.png")),
+            pass.color.width,
+            pass.color.height,
+            &pass.color.rgba8,
+        )?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_lines)] // TODO(cleanup): split (223/150 lines); see PR body
 fn main() -> Result<(), Box<dyn Error>> {
+    if let Some(out) = std::env::args().skip_while(|a| a != "--mesh-test").nth(1) {
+        return mesh_test(Path::new(&out));
+    }
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if raw_args.iter().any(|a| a == "--localizability-grid") {
         let output = raw_args
@@ -579,6 +666,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let no_preview = std::env::var_os("RNE_NO_PREVIEW").is_some();
     let mut people_csv = String::from("timestamp_ns,walker,x,z,yaw_phase\n");
     let hybrid = HybridRenderScene::new(splat_env.clone(), RenderScene::new());
+    let mesh_scene = std::env::var("RNE_MESH_SCENE")
+        .ok()
+        .map(|path| mesh_render_scene(Path::new(&path)))
+        .transpose()?;
     let camera = Camera::new(CAMERA_WIDTH, CAMERA_HEIGHT, CAMERA_FOV_Y_RAD);
     let imu_spec = ImuSpec::default();
 
@@ -665,15 +756,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                 (1_u16, 0.5 * STEREO_BASELINE_M, &mut cam1_csv),
             ] {
                 let pose = camera_pose(base, lateral);
-                let pass = render_hybrid_scene_camera(
-                    &mut backend,
-                    &mut background,
-                    &camera,
-                    &pose,
-                    &hybrid,
-                    CLEAR_COLOR,
-                )
-                .map_err(|error| io::Error::other(format!("hybrid render: {error}")))?;
+                let pass = match &mesh_scene {
+                    Some(scene) => backend.render_scene_camera(&camera, &pose, scene, CLEAR_COLOR),
+                    None => render_hybrid_scene_camera(
+                        &mut backend,
+                        &mut background,
+                        &camera,
+                        &pose,
+                        &hybrid,
+                        CLEAR_COLOR,
+                    ),
+                }
+                .map_err(|error| io::Error::other(format!("render: {error}")))?;
                 let luma = rgba_to_luma(&pass.color.rgba8);
                 let name = format!("{timestamp_ns}.png");
                 let dir = if side == 0 { "cam0" } else { "cam1" };
@@ -697,7 +791,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
 
         // Fixed overview camera: URDF LinkVisuals (base mesh, mast, bar).
-        if !no_preview && step % FIXED_PERIOD_STEPS == 0 {
+        if !no_preview && mesh_scene.is_none() && step % FIXED_PERIOD_STEPS == 0 {
             let fixed_view = fixed_view();
             let fixed_camera = Camera::new(CAMERA_WIDTH, CAMERA_HEIGHT, FIXED_FOV_Y_RAD);
             let mut foreground = build_visual_render_scene(world);

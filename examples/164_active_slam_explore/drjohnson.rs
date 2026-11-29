@@ -106,8 +106,27 @@ fn gaussians() -> Vec<Vec3> {
 
 /// The room as a scene: wall boxes round the free floor.
 pub(crate) fn scene() -> Scene {
-    let points = gaussians();
-    let (x0, x1, z0, z1) = (-7.0, 4.0, -9.0, 3.0);
+    scene_from_points(
+        "drjohnson",
+        &gaussians(),
+        (-7.0, 4.0, -9.0, 3.0),
+        START,
+        WALL_MIN_GAUSSIANS,
+    )
+}
+
+/// A scene from points sampled on a captured or modelled interior (RNE
+/// world, y up), over `bounds` `(x0, x1, z0, z1)`: a cell is an obstacle with
+/// `wall_min` points 0.15-1.2 m up, floor with any point on the floor plane,
+/// and free if floor, not an obstacle and connected to `start`.
+pub(crate) fn scene_from_points(
+    name: &str,
+    points: &[Vec3],
+    bounds: (f64, f64, f64, f64),
+    start_xz: (f64, f64),
+    wall_min: usize,
+) -> Scene {
+    let (x0, x1, z0, z1) = bounds;
     let width = ((x1 - x0) / CELL_M) as isize;
     let height = ((z1 - z0) / CELL_M) as isize;
     let cell = |x: f64, z: f64| {
@@ -118,7 +137,7 @@ pub(crate) fn scene() -> Scene {
     let n = (width * height) as usize;
     let mut wall_count = vec![0_usize; n];
     let mut floor_seen = vec![false; n];
-    for p in &points {
+    for p in points {
         if let Some((cx, cz)) = cell(p.x, p.z) {
             if p.y > WALL_BAND_M.0 && p.y < WALL_BAND_M.1 {
                 wall_count[at(cx, cz)] += 1;
@@ -154,14 +173,14 @@ pub(crate) fn scene() -> Scene {
     let wall = grow(
         &wall_count
             .iter()
-            .map(|&c| c >= WALL_MIN_GAUSSIANS)
+            .map(|&c| c >= wall_min)
             .collect::<Vec<_>>(),
         1,
     );
     let floor = grow(&floor_seen, FLOOR_GROW_CELLS);
     // Free floor connected to the start.
     let mut free = vec![false; n];
-    let start = cell(START.0, START.1).expect("start inside the grid");
+    let start = cell(start_xz.0, start_xz.1).expect("start inside the grid");
     let mut queue = VecDeque::from([start]);
     free[at(start.0, start.1)] = true;
     while let Some((cx, cz)) = queue.pop_front() {
@@ -228,10 +247,10 @@ pub(crate) fn scene() -> Scene {
         }
     }
     Scene {
-        name: "drjohnson".to_string(),
+        name: name.to_string(),
         footprints,
         interior: (min_x, max_x, min_z, max_z),
-        starts: vec![Pose2d::new(START.0, START.1, 0.0)],
+        starts: vec![Pose2d::new(start_xz.0, start_xz.1, 0.0)],
         checkpoints: Vec::new(),
     }
 }

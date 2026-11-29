@@ -44,6 +44,7 @@
 //! `--camera-aware` charges each frontier the metres of its route where the
 //! camera, by what it has seen so far, would not track.
 
+mod apartment;
 mod camera;
 mod drjohnson;
 mod render;
@@ -74,6 +75,8 @@ const MAX_TURN_RAD_S: f64 = 1.0;
 const LOOKAHEAD_M: f64 = 0.5;
 /// Clearance kept from mapped obstacles beyond the robot's radius.
 const SAFETY_MARGIN_M: f64 = 0.3;
+/// [`SAFETY_MARGIN_M`] with `--camera-map` (see [`costmap_config`]).
+const CAMERA_MAP_SAFETY_MARGIN_M: f64 = 0.15;
 /// After a bump the robot backs off for this long.
 const BACKOFF_S: f64 = 1.0;
 const BACKOFF_M_S: f64 = 0.2;
@@ -136,7 +139,7 @@ fn main() {
         return;
     }
     let kind = value("--world").map_or(Kind::Warehouse, |w| {
-        Kind::parse(&w).expect("--world is warehouse, office, loop, maze or drjohnson")
+        Kind::parse(&w).expect("--world is warehouse, office, loop, maze, drjohnson or replicacad")
     });
     let seed: u64 = value("--seed").map_or(0, |s| s.parse().expect("--seed takes a number"));
     let scene = worlds::generate(kind, seed);
@@ -403,11 +406,19 @@ fn explorer_config(policy: ScorePolicy) -> ExplorerConfig {
 }
 
 fn costmap_config() -> CostmapConfig {
+    // The margin over the robot's radius absorbs the SLAM estimate's error
+    // (a few centimetres, up to about 0.3 m). The camera-map runs are in
+    // furnished interiors (`--world drjohnson`, `replicacad`) whose doorways
+    // and gaps between furniture a 0.55 m clearance closes, and their SLAM
+    // error stays at a few centimetres.
+    let margin = if flag("--camera-map") {
+        CAMERA_MAP_SAFETY_MARGIN_M
+    } else {
+        SAFETY_MARGIN_M
+    };
     CostmapConfig {
-        // A margin of 0.2 m over the robot's radius absorbs the SLAM
-        // estimate's error (a few centimetres, up to about 0.3 m).
-        inscribed_radius_m: ROBOT_RADIUS_M + SAFETY_MARGIN_M,
-        inflation_radius_m: ROBOT_RADIUS_M + SAFETY_MARGIN_M + 0.4,
+        inscribed_radius_m: ROBOT_RADIUS_M + margin,
+        inflation_radius_m: ROBOT_RADIUS_M + margin + 0.4,
         ..CostmapConfig::default()
     }
 }
@@ -1006,7 +1017,7 @@ fn drifting_increment(from: Pose2d, to: Pose2d) -> Pose2d {
 
 /// Points of the scene's free floor every 10 cm, in the map frame.
 fn free_samples(scene: &Scene, start: Pose2d) -> Vec<Vec3> {
-    if scene.name == "drjohnson" {
+    if scene.name == "drjohnson" || scene.name == "replicacad" {
         return reachable_samples(scene, start);
     }
     let (min_x, max_x, min_z, max_z) = scene.interior;
