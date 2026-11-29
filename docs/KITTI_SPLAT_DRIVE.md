@@ -145,3 +145,45 @@ off the recorded path to show the street is 3D. KITTI is CC BY-NC-SA 3.0.
 | server-colour maps | 127 / 626 | 6.92 / 66.34 m | 21.04 / 134.44 m |
 | RNE-colour maps, 8-keyframe tracks | 412 / 655 | 2.73 / 33.75 m | 3.45 / 31.78 m |
 | + ratio 0.9, 12 inliers | 580 / 633 | 0.11 / 0.84 m | 0.25 / 2.54 m |
+
+## A spinning LiDAR in the splat (example 165)
+
+The splat street has no surfaces to ray-cast, but visloc-rs `gsplat_render_server --depth`
+renders its depth. Example 165 renders four 90-degree pinhole depth faces around the sensor
+(yaw 0, 90, 180, 270 degrees) and sweeps them into a Velodyne HDL-64E-like scan: 64 beams
+evenly spread from +2.0 to -24.8 degrees, 1800 azimuth steps, 1-120 m. Each beam reads the
+pixel its direction falls in; that pixel's depth over the cosine to the face's axis is the
+range. The beam and range model is `kitti_splat_drive::spin_lidar` (unit-tested on a square
+room, without a renderer). A sweep is taken at one pose and stamped with it (no motion within
+a sweep), with no latency; `--noise-m` adds seeded Gaussian range noise.
+
+```text
+cargo run --release -p kitti_splat_drive --example 165_kitti_splat_lidar -- \
+  --render-server visloc-rs/target/release/examples/gsplat_render_server --ply SPLAT.ply \
+  --poses VELODYNE.tum --out DIR [--face-size 512] [--noise-m 0.02] [--seed 0]
+```
+
+`--poses` gives the sensor poses in the splat's own z-up frame (TUM: `t x y z qx qy qz qw`,
+the sensor's x forward, y left, z up). Each pose writes `NNNNNN.bin` in KITTI's format (f32
+x, y, z, intensity 0), which LiDAR tools read directly.
+
+**How close it is to the real Velodyne.** KITTI 0018 segments c and e (frames 762-1158 and
+1522-1918), the 25 held-out frames of each (every 8th camera view, not used to train the
+splat). Each real return (3-60 m) is compared with the simulated range along its own ray, on
+returns inside the front camera's image and outside it:
+
+| splat | segment | in the camera's view: median range error | within 5 % | outside it: median range error |
+|---|---|---:|---:|---:|
+| photometric only | c | 7.4 % | 39 % | 13.5 % |
+| with LiDAR depth supervision | c | 2.5 % | 71 % | 7.7 % |
+| photometric only | e | 7.9 % | 39 % | 17.8 % |
+| with LiDAR depth supervision | e | 3.4 % | 60 % | 10.8 % |
+
+"With LiDAR depth supervision" is `gsplat_train --depth-prior` with the synced Velodyne scan
+projected into each training image (`--depth-weight 10 --depth-every 4`). The splat answers
+on 98-100 % of the real returns' rays, also behind the car, where the front camera saw the
+street only from further back. The depth-supervised splat was fitted to the same Velodyne
+on the training frames, so this measures agreement with that sensor, not an independent
+ground truth. Example 165's own scans of segment c lie a median 0.16 m from the nearest real
+return (0.25 m for the photometric-only splat); that figure also holds the beam spacing and
+the beam layout, which is evenly spread rather than the HDL-64E's own.
