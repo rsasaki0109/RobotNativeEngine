@@ -14,6 +14,14 @@
 //! - **noise**: zero-mean Gaussian range noise with [`SpinningLidar::range_noise_std_m`],
 //!   from a seeded generator (the same seed gives the same sweep); returns outside
 //!   `min_range_m ..= max_range_m` and beams whose pixel has no depth are dropped.
+//!
+//! **Ground from LiDAR data.** A splat's road is uneven by several centimetres, which a
+//! beam at a grazing angle turns into large range errors (straight streaks across the street
+//! instead of the real rings). [`SpinningLidar::sweep_with_ground`] takes the road from a
+//! [`GroundHeightField`] (built from LiDAR scans or a LiDAR SLAM map of the place) instead: a
+//! beam takes its ground hit when the splat gives none, when the ground comes first, or when
+//! the splat's return lies less than [`GROUND_SNAP_M`] above the ground; everything standing
+//! on the road keeps the splat's range.
 
 /// The beams of a spinning LiDAR and its range model.
 #[derive(Debug, Clone, PartialEq)]
@@ -58,12 +66,33 @@ impl SpinningLidar {
     /// One sweep from four depth faces ([`face_from_sensor`] order), as points in the sensor
     /// frame (x forward, y left, z up), beam by beam within each azimuth step.
     pub fn sweep(&self, faces: &[DepthFace<'_>; 4], seed: u64) -> Vec<[f64; 3]> {
+        self.sweep_with_ground(faces, None, seed)
+    }
+
+    /// [`Self::sweep`] with the road from `ground`: the height field and the sensor's pose in
+    /// its frame (world <- sensor rotation, sensor centre; the field's z up).
+    pub fn sweep_with_ground(
+        &self,
+        faces: &[DepthFace<'_>; 4],
+        ground: Option<SensorOnGround<'_>>,
+        seed: u64,
+    ) -> Vec<[f64; 3]> {
         let mut rng = SplitMix64(seed);
         let mut points = Vec::new();
         for step in 0..self.azimuth_steps {
             for &elevation in &self.elevations_rad {
                 let d = self.beam_direction(elevation, step);
-                let Some(range) = range_along(faces, d) else {
+                let splat = range_along(faces, d);
+                let range = match ground {
+                    Some((field, r_ws, centre)) => {
+                        let dw = std::array::from_fn(|i| {
+                            r_ws[i][0] * d[0] + r_ws[i][1] * d[1] + r_ws[i][2] * d[2]
+                        });
+                        field.combine(centre, dw, splat, self.max_range_m)
+                    }
+                    None => splat,
+                };
+                let Some(range) = range else {
                     continue;
                 };
                 let noisy = range + self.range_noise_std_m * rng.normal();
@@ -73,6 +102,117 @@ impl SpinningLidar {
             }
         }
         points
+    }
+}
+
+/// A ground height field with the sensor's pose in its frame: the field, world <- sensor
+/// rotation, sensor centre.
+pub type SensorOnGround<'a> = (&'a GroundHeightField, &'a [[f64; 3]; 3], [f64; 3]);
+
+/// A splat return less than this far above the ground is taken as the road, metres.
+pub const GROUND_SNAP_M: f64 = 0.3;
+
+/// Step of the ray march through a [`GroundHeightField`], metres.
+pub const GROUND_STEP_M: f64 = 0.05;
+
+/// A ground height grid in a z-up frame: `height_m[iy * nx + ix]` is the ground's z over the
+/// cell `[x0_m + ix * cell_m, +cell_m) x [y0_m + iy * cell_m, +cell_m)`, NaN where unknown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroundHeightField {
+    pub x0_m: f64,
+    pub y0_m: f64,
+    pub cell_m: f64,
+    pub nx: usize,
+    pub ny: usize,
+    pub height_m: Vec<f32>,
+}
+
+/// Magic of the `.grd` file [`GroundHeightField::read`] reads.
+pub const GROUND_MAGIC: &[u8; 8] = b"RNEGRD1\0";
+
+impl GroundHeightField {
+    /// Ground height under `(x, y)`; `None` outside the grid or in an unknown cell.
+    pub fn height_at(&self, x: f64, y: f64) -> Option<f64> {
+        let fx = ((x - self.x0_m) / self.cell_m).floor();
+        let fy = ((y - self.y0_m) / self.cell_m).floor();
+        if fx < 0.0 || fy < 0.0 || fx >= self.nx as f64 || fy >= self.ny as f64 {
+            return None;
+        }
+        let h = self.height_m[fy as usize * self.nx + fx as usize];
+        h.is_finite().then_some(f64::from(h))
+    }
+
+    /// Range along unit world direction `dw` from `origin` to the first ray sample at or
+    /// below the ground (marching [`GROUND_STEP_M`] from 1 m to `max_m`).
+    pub fn ray_hit(&self, origin: [f64; 3], dw: [f64; 3], max_m: f64) -> Option<f64> {
+        if dw[2] >= 0.0 {
+            return None;
+        }
+        let steps = ((max_m - 1.0) / GROUND_STEP_M).ceil() as usize;
+        (0..=steps)
+            .map(|i| 1.0 + i as f64 * GROUND_STEP_M)
+            .find(|&r| {
+                let q = [
+                    origin[0] + r * dw[0],
+                    origin[1] + r * dw[1],
+                    origin[2] + r * dw[2],
+                ];
+                self.height_at(q[0], q[1]).is_some_and(|h| q[2] <= h)
+            })
+    }
+
+    /// One beam's range from the splat's `splat` and the ground: the ground hit when the
+    /// splat has none, when the ground comes first, or when the splat's return lies less than
+    /// [`GROUND_SNAP_M`] above the ground; otherwise the splat's.
+    pub fn combine(
+        &self,
+        origin: [f64; 3],
+        dw: [f64; 3],
+        splat: Option<f64>,
+        max_m: f64,
+    ) -> Option<f64> {
+        let Some(ground) = self.ray_hit(origin, dw, max_m) else {
+            return splat;
+        };
+        let Some(s) = splat else {
+            return Some(ground);
+        };
+        let on_road = self
+            .height_at(origin[0] + s * dw[0], origin[1] + s * dw[1])
+            .is_some_and(|h| origin[2] + s * dw[2] - h < GROUND_SNAP_M);
+        Some(if ground < s || on_road { ground } else { s })
+    }
+
+    /// Reads a `.grd` file: [`GROUND_MAGIC`], u32 `nx`, u32 `ny`, f64 `x0_m`, `y0_m`,
+    /// `cell_m`, then `nx * ny` f32 heights row by row, all little-endian.
+    pub fn read(bytes: &[u8]) -> Result<Self, String> {
+        let take = |at: usize, n: usize| -> Result<&[u8], String> {
+            bytes
+                .get(at..at + n)
+                .ok_or_else(|| "ground file too short".to_string())
+        };
+        if take(0, 8)? != GROUND_MAGIC {
+            return Err("not a ground height file (magic)".into());
+        }
+        let u32_at = |at| take(at, 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+        let f64_at = |at| take(at, 8).map(|b| f64::from_le_bytes(b.try_into().unwrap()));
+        let (nx, ny) = (u32_at(8)?, u32_at(12)?);
+        let (x0_m, y0_m, cell_m) = (f64_at(16)?, f64_at(24)?, f64_at(32)?);
+        if cell_m <= 0.0 {
+            return Err("ground cell size must be positive".into());
+        }
+        let height_m = take(40, nx * ny * 4)?
+            .chunks_exact(4)
+            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        Ok(Self {
+            x0_m,
+            y0_m,
+            cell_m,
+            nx,
+            ny,
+            height_m,
+        })
     }
 }
 
@@ -198,6 +338,84 @@ mod tests {
                 assert!((cross[i] - f[2][i]).abs() < 1e-12);
             }
         }
+    }
+
+    /// A flat field at z = -1.73 m around the origin, 0.25 m cells.
+    fn flat_ground() -> GroundHeightField {
+        GroundHeightField {
+            x0_m: -100.0,
+            y0_m: -100.0,
+            cell_m: 0.25,
+            nx: 800,
+            ny: 800,
+            height_m: vec![-1.73; 800 * 800],
+        }
+    }
+
+    const IDENTITY: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+    #[test]
+    fn ground_rings_come_back_at_height_over_sine() {
+        // No splat depth at all: every downward beam returns the ground.
+        let size = 64;
+        let empty = vec![0.0f32; size * size];
+        let face = DepthFace {
+            size,
+            depth_z_m: &empty,
+        };
+        let lidar = SpinningLidar {
+            azimuth_steps: 90,
+            ..SpinningLidar::hdl64e()
+        };
+        let field = flat_ground();
+        let points = lidar.sweep_with_ground(&[face; 4], Some((&field, &IDENTITY, [0.0; 3])), 0);
+        assert!(!points.is_empty());
+        for p in &points {
+            assert!((p[2] + 1.73).abs() <= GROUND_STEP_M, "{p:?}");
+        }
+    }
+
+    #[test]
+    fn objects_keep_the_splat_and_the_road_snaps_to_the_ground() {
+        let field = flat_ground();
+        // A beam 10 degrees down: the ground is 1.73 / sin(10 deg) = 9.96 m away.
+        let e = (-10.0f64).to_radians();
+        let d = [e.cos(), 0.0, e.sin()];
+        let ground = field.ray_hit([0.0; 3], d, 120.0).unwrap();
+        assert!((ground - 1.73 / 10f64.to_radians().sin()).abs() <= GROUND_STEP_M);
+        // A wall 5 m away: kept.
+        assert_eq!(field.combine([0.0; 3], d, Some(5.0), 120.0), Some(5.0));
+        // A bumpy road return 0.5 m short of the ground (0.09 m above it): snapped.
+        assert_eq!(
+            field.combine([0.0; 3], d, Some(ground - 0.5), 120.0),
+            Some(ground)
+        );
+        // Beyond the ground (the splat's road too low): the ground comes first.
+        assert_eq!(
+            field.combine([0.0; 3], d, Some(ground + 1.0), 120.0),
+            Some(ground)
+        );
+        // Upward beams never meet the ground.
+        assert_eq!(
+            field.combine([0.0; 3], [0.0, 0.0, 1.0], Some(7.0), 120.0),
+            Some(7.0)
+        );
+    }
+
+    #[test]
+    fn ground_file_round_trips() {
+        let mut bytes = GROUND_MAGIC.to_vec();
+        bytes.extend(2u32.to_le_bytes());
+        bytes.extend(1u32.to_le_bytes());
+        for v in [1.0f64, 2.0, 0.5] {
+            bytes.extend(v.to_le_bytes());
+        }
+        bytes.extend(0.25f32.to_le_bytes());
+        bytes.extend(f32::NAN.to_le_bytes());
+        let field = GroundHeightField::read(&bytes).unwrap();
+        assert_eq!(field.height_at(1.2, 2.1), Some(0.25));
+        assert_eq!(field.height_at(1.7, 2.1), None);
+        assert!(GroundHeightField::read(&bytes[..20]).is_err());
     }
 
     #[test]

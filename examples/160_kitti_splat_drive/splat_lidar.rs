@@ -12,9 +12,13 @@
 //! --out DIR             one `NNNNNN.bin` per pose (KITTI format: f32 x y z intensity, the
 //!                       intensity 0) and `times.txt`
 //! [--face-size 512] [--noise-m 0.0] [--seed 0] [--azimuth-steps 1800]
+//! [--ground GRD]        the road from a ground height field in the splat's frame
+//!                       (`ground_field.py`, from LiDAR scans or a LiDAR SLAM map)
 //! ```
 
-use kitti_splat_drive::spin_lidar::{face_from_sensor, DepthFace, SpinningLidar};
+use kitti_splat_drive::spin_lidar::{
+    face_from_sensor, DepthFace, GroundHeightField, SpinningLidar,
+};
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
 use std::path::PathBuf;
@@ -32,6 +36,9 @@ fn main() {
         lidar.azimuth_steps = steps.parse().unwrap();
     }
     let seed: u64 = arg("--seed").map_or(0, |v| v.parse().unwrap());
+    let ground = arg("--ground").map(|path| {
+        GroundHeightField::read(&fs::read(&path).expect("ground file")).expect("ground file")
+    });
     fs::create_dir_all(&out).expect("output directory");
 
     let half = size as f64 / 2.0;
@@ -89,7 +96,11 @@ fn main() {
             size,
             depth_z_m: &depths[k],
         });
-        let points = lidar.sweep(&faces, seed.wrapping_add(index as u64));
+        let points = lidar.sweep_with_ground(
+            &faces,
+            ground.as_ref().map(|g| (g, &r_ws, centre)),
+            seed.wrapping_add(index as u64),
+        );
         let mut scan =
             BufWriter::new(File::create(out.join(format!("{index:06}.bin"))).expect("scan file"));
         for p in &points {

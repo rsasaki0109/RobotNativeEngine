@@ -39,6 +39,11 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Added
 
+- Example 165 `--ground GRD`: the simulated LiDAR's road from a height field built from LiDAR
+  data (`examples/160_kitti_splat_drive/ground_field.py`, e.g. from a lidar_slam `map.pcd`)
+  instead of the splat, whose road is uneven by several centimetres. On KITTI 0018's held-out
+  frames the road's median range error drops from 6.1 / 9.7 % to 3.1 / 3.8 % (segments c / e)
+  and the real scan's rings come back; `kitti_splat_drive::spin_lidar::GroundHeightField`.
 - Example 165 (`165_kitti_splat_lidar`, package `kitti_splat_drive`): a spinning LiDAR
   in a 3D Gaussian Splatting street. Four pinhole depth faces rendered by visloc-rs
   `gsplat_render_server --depth` are swept into a Velodyne HDL-64E-like scan
