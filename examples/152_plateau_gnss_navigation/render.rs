@@ -436,7 +436,15 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
     let per_atlas = per_row * per_row;
     let inner = cell - 2 * ATLAS_PAD_PX;
     let atlases = total.div_ceil(per_atlas) as usize;
-    let mut pixels = vec![vec![0_u8; (ATLAS_PX * ATLAS_PX * 4) as usize]; atlases];
+    // Opaque grey where no photo lands: a triangle whose texture coordinates
+    // reach an empty cell would otherwise draw clear pixels that still hide
+    // what stands behind it.
+    let grey: Vec<u8> = [128_u8, 124, 118, 255]
+        .into_iter()
+        .cycle()
+        .take((ATLAS_PX * ATLAS_PX * 4) as usize)
+        .collect();
+    let mut pixels = vec![grey; atlases];
     let mut missing = 0;
     for (k, path) in facades.images.iter().enumerate() {
         let k = k as u32;
@@ -457,7 +465,10 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
                 let sx = x.saturating_sub(ATLAS_PAD_PX).min(inner - 1);
                 let sy = y.saturating_sub(ATLAS_PAD_PX).min(inner - 1);
                 let o = (((cy + y) * ATLAS_PX + cx + x) * 4) as usize;
-                pixels[atlas][o..o + 4].copy_from_slice(&photo.get_pixel(sx, sy).0);
+                // Opaque: a photo with an alpha channel (some bridges') would
+                // otherwise draw clear pixels that still hide what is behind.
+                let [r, g, b, _] = photo.get_pixel(sx, sy).0;
+                pixels[atlas][o..o + 4].copy_from_slice(&[r, g, b, 255]);
             }
         }
     }
