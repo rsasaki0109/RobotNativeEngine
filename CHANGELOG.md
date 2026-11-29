@@ -39,6 +39,10 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Added
 
+- `docs/KITTI_SPLAT_DRIVE.md`: lidar_slam on example 165's simulated scans of KITTI 0018 segment
+  c maps the 285 m within 0.16 m (RMSE, `--ground`; 0.24 m splat only; real scans at the same
+  5 Hz: 0.11 m) of the trajectory mapped from the real Velodyne; what example 165 does not model
+  (intensity, missing returns) and why.
 - Example 165 `--ground GRD`: the simulated LiDAR's road from a height field built from LiDAR
   data (`examples/160_kitti_splat_drive/ground_field.py`, e.g. from a lidar_slam `map.pcd`)
   instead of the splat, whose road is uneven by several centimetres. On KITTI 0018's held-out

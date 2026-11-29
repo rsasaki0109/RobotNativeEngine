@@ -232,3 +232,24 @@ median 0.13 m from the nearest real return with `--ground` (0.16 m without).
 The real KITTI photo above the real Velodyne scan (left), example 165's scan from the
 depth-supervised splat alone (middle) and with `--ground` (right): the rings around the car
 come back. Top view 44 m wide, coloured by height. KITTI is CC BY-NC-SA 3.0.
+
+**LiDAR SLAM on the simulated scans.** lidar_slam (RKO-LIO odometry and its graph backend, the
+settings that mapped segment c from the real Velodyne) was run on example 165's scans of segment
+c instead of the real ones: 199 scans at 5 Hz (every second KITTI frame), the real IMU, the same
+stamps. Against the trajectory mapped from the real scans at 10 Hz, after an SE(3) alignment:
+
+| scans (5 Hz) | travelled | trajectory error RMSE | median | max |
+|---|---:|---:|---:|---:|
+| real Velodyne | 283.4 m | 0.11 m | 0.07 m | 1.04 m |
+| example 165, splat only | 285.2 m | 0.24 m | 0.19 m | 0.49 m |
+| example 165, `--ground` | 285.1 m | 0.16 m | 0.14 m | 0.30 m |
+
+Both simulated runs complete the 285 m, within 0.6 % of the real run's length. The splat and the
+camera poses it was trained on come from a LiDAR SLAM run of the same scans, so this shows the
+simulated scans are consistent enough for scan matching, not an independent ground truth.
+
+**Not modelled.** Intensity is 0: the splat's colour does not predict the Velodyne's intensity
+(rank correlation 0.05), and intensity copied from the nearest real map points (0.32) was no
+closer than a constant. Every beam that meets the splat returns. Thinning the returns to the
+real scans' density per elevation and range brings the per-bin counts close (error 1.5 -> 0.27)
+but leaves 17 % fewer points than the real scans, so it is not in the example.
