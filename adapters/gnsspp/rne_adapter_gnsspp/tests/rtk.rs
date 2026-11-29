@@ -355,3 +355,99 @@ fn beidou_joins_spp_and_rtk_with_its_geostationary_satellites() {
     assert!(fixed >= 50, "{fixed} fixed epochs");
     assert!(last_error < 0.05, "RTK error {last_error} m");
 }
+
+#[test]
+fn real_igs_records_place_satellites_where_the_simulation_did() {
+    if !is_available() {
+        return;
+    }
+    // The real 2026-11-26 sky from IGS broadcast ephemerides: the receiver
+    // uses the full broadcast model, and the exported records (with their
+    // harmonic corrections) must give libgnss++ the same satellites. Without
+    // the harmonics the satellites move by up to a few hundred metres and
+    // single-system SPP fails by tens of metres.
+    let nav = rne_gnss::parse_rinex3_navigation(include_str!(
+        "../../../../assets/gnss/brdc_20261126_0204.rnx"
+    ))
+    .unwrap();
+    let epoch =
+        rne_gnss::gnss_time_from_calendar(rne_gnss::GnssSystem::Gps, 2026, 11, 26, 2, 30, 0.0);
+    let config = ReceiverConfig {
+        epoch,
+        atmosphere: rne_gnss::AtmosphereConfig {
+            klobuchar: nav.gps_klobuchar.unwrap(),
+            ..rne_gnss::AtmosphereConfig::default()
+        },
+        ..ReceiverConfig::default()
+    };
+    let frame = EnuFrame::new(Geodetic::from_degrees(36.08, 140.08, 25.0));
+    let scene = GnssScene::open_sky();
+    let antenna = Vec3::new(0.0, 0.0, 1.5);
+    let truth = frame.enu_to_ecef(antenna);
+    for (system, limit_m) in [
+        (rne_gnss::GnssSystem::Gps, 8.0),
+        (rne_gnss::GnssSystem::Galileo, 8.0),
+        (rne_gnss::GnssSystem::BeiDou, 8.0),
+    ] {
+        let sky = nav.constellation_at(epoch, &[system]);
+        // An hour in, after the records have switched to newer uploads.
+        let t = 3_600.0;
+        let message =
+            NavigationMessage::from_constellation(&sky, epoch, t, config.atmosphere.klobuchar);
+        assert!(message.ephemerides.iter().all(|e| !e.harmonics.is_zero()));
+        let navigation = Navigation::new(&message).unwrap();
+        let mut receiver = GnssReceiver::new(config).unwrap();
+        let epoch_obs = receiver.observe(&scene, &sky, &frame, antenna, t);
+        let solution = Spp::new(10.0)
+            .unwrap()
+            .process(&epoch_obs, None, &navigation)
+            .unwrap();
+        assert!(solution.status.has_position(), "{system:?}: no SPP");
+        let error = frame.ecef_vector_to_enu(solution.position_ecef_m - truth);
+        assert!(error.length() < limit_m, "{system:?} SPP error {error:?}");
+    }
+
+    // RTK on the real four-system sky fixes to centimetres.
+    let sky = nav.constellation_at(
+        epoch,
+        &[
+            rne_gnss::GnssSystem::Gps,
+            rne_gnss::GnssSystem::Galileo,
+            rne_gnss::GnssSystem::Qzss,
+            rne_gnss::GnssSystem::BeiDou,
+        ],
+    );
+    let message =
+        NavigationMessage::from_constellation(&sky, epoch, 0.0, config.atmosphere.klobuchar);
+    let navigation = Navigation::new(&message).unwrap();
+    let base_enu = Vec3::new(-150.0, 80.0, 12.0);
+    let base_ecef = frame.enu_to_ecef(base_enu);
+    let mut base = GnssReceiver::new(ReceiverConfig { seed: 1, ..config }).unwrap();
+    let mut rover = GnssReceiver::new(ReceiverConfig { seed: 3, ..config }).unwrap();
+    let mut rtk = Rtk::new(RtkMode::Kinematic, 10.0, 3.0).unwrap();
+    rtk.set_base_position(base_ecef).unwrap();
+    let (mut fixed, mut last_error) = (0, f64::INFINITY);
+    for step in 0..100 {
+        let t = f64::from(step) * 0.2;
+        let antenna = Vec3::new(t, 0.0, 0.8);
+        let base_epoch = base.observe(&scene, &sky, &frame, base_enu, t);
+        let rover_epoch = rover.observe(&scene, &sky, &frame, antenna, t);
+        let solution = rtk
+            .process(
+                &rover_epoch,
+                None,
+                &base_epoch,
+                Some(base_ecef),
+                &navigation,
+            )
+            .unwrap();
+        if solution.status == SolutionStatus::Fixed {
+            fixed += 1;
+            last_error = frame
+                .ecef_vector_to_enu(solution.position_ecef_m - frame.enu_to_ecef(antenna))
+                .length();
+        }
+    }
+    assert!(fixed >= 50, "{fixed} fixed epochs");
+    assert!(last_error < 0.05, "RTK error {last_error} m");
+}

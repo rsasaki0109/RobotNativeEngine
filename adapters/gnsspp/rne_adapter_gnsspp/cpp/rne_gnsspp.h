@@ -17,6 +17,8 @@ typedef struct {
     double toe_tow;
     double sqrt_a, e, i0, omega0, omega, m0, delta_n, omega_dot, idot;
     double af0, af1;
+    // Second-harmonic corrections (zero for simulated two-body orbits).
+    double cuc, cus, crc, crs, cic, cis;
 } rne_gnsspp_ephemeris;
 
 // signal: 0 = GPS L1 C/A, 1 = GPS L2C, 2 = Galileo E1, 3 = Galileo E5a.

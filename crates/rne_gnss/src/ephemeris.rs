@@ -51,6 +51,36 @@ pub struct BroadcastEphemeris {
     pub af1: f64,
     /// Issue of data.
     pub iode: u16,
+    /// Second-harmonic orbit corrections; zero for records exported from
+    /// the simulation's two-body orbits, set for real records
+    /// (`rne_gnss::rinex`).
+    #[serde(default)]
+    pub harmonics: Harmonics,
+}
+
+/// The six second-harmonic corrections of a broadcast orbit (IS-GPS-200
+/// Table 20-III): to the argument of latitude, radius and inclination.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Harmonics {
+    /// Cosine correction to the argument of latitude in radians.
+    pub cuc_rad: f64,
+    /// Sine correction to the argument of latitude in radians.
+    pub cus_rad: f64,
+    /// Cosine correction to the orbit radius in meters.
+    pub crc_m: f64,
+    /// Sine correction to the orbit radius in meters.
+    pub crs_m: f64,
+    /// Cosine correction to the inclination in radians.
+    pub cic_rad: f64,
+    /// Sine correction to the inclination in radians.
+    pub cis_rad: f64,
+}
+
+impl Harmonics {
+    /// Whether every correction is zero.
+    pub fn is_zero(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 impl BroadcastEphemeris {
@@ -86,6 +116,7 @@ impl BroadcastEphemeris {
             af0_s: 0.0,
             af1: 0.0,
             iode: 1,
+            harmonics: Harmonics::default(),
         }
     }
 
@@ -128,7 +159,28 @@ impl BroadcastEphemeris {
             af0_s: 0.0,
             af1: 0.0,
             iode: 1,
+            harmonics: Harmonics::default(),
         }
+    }
+
+    /// The relativistic satellite-clock offset `F·e·√A·sin E` at `time`, in
+    /// seconds (IS-GPS-200 20.3.3.3.3.1).
+    pub fn relativistic_clock_s(&self, time: GnssTime) -> f64 {
+        const F: f64 = -4.442_807_633e-10;
+        let (mu, _) = constants(self.id.system);
+        let a = self.sqrt_a * self.sqrt_a;
+        let n = (mu / (a * a * a)).sqrt() + self.delta_n_rad_s;
+        let mean = self.m0_rad + n * time.seconds_since(self.toe);
+        let e = self.eccentricity;
+        let mut eccentric = mean;
+        for _ in 0..12 {
+            let step = (eccentric - e * eccentric.sin() - mean) / (1.0 - e * eccentric.cos());
+            eccentric -= step;
+            if step.abs() < 1.0e-14 {
+                break;
+            }
+        }
+        F * e * self.sqrt_a * eccentric.sin()
     }
 
     /// ECEF satellite position at `time` (IS-GPS-200 algorithm; the BeiDou
@@ -149,9 +201,16 @@ impl BroadcastEphemeris {
             }
         }
         let true_anomaly = ((1.0 - e * e).sqrt() * eccentric.sin()).atan2(eccentric.cos() - e);
-        let u = true_anomaly + self.omega_rad;
-        let r = a * (1.0 - e * eccentric.cos());
-        let inclination = self.i0_rad + self.idot_rad_s * tk;
+        let mut u = true_anomaly + self.omega_rad;
+        let mut r = a * (1.0 - e * eccentric.cos());
+        let mut inclination = self.i0_rad + self.idot_rad_s * tk;
+        if !self.harmonics.is_zero() {
+            let h = self.harmonics;
+            let (sin2, cos2) = (2.0 * u).sin_cos();
+            u += h.cus_rad * sin2 + h.cuc_rad * cos2;
+            r += h.crs_m * sin2 + h.crc_m * cos2;
+            inclination += h.cis_rad * sin2 + h.cic_rad * cos2;
+        }
         let (x, y) = (r * u.cos(), r * u.sin());
         let (sin_i, cos_i) = inclination.sin_cos();
         if self.id.is_beidou_geo() {

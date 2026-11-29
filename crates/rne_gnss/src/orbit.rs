@@ -174,9 +174,20 @@ pub struct Satellite {
 }
 
 /// A set of satellites, kept sorted by id for deterministic iteration.
+///
+/// A constellation built from real broadcast records
+/// ([`Constellation::from_broadcast`]) also keeps those records: the
+/// receiver then evaluates the full broadcast model (harmonic corrections,
+/// node and inclination rates), switching to each satellite's record with
+/// the nearest reference time as a real receiver does, and each
+/// [`Satellite::orbit`] is only the two-body orbit through the state at
+/// the constellation epoch.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Constellation {
     satellites: Vec<Satellite>,
+    /// Broadcast records per satellite (same order), sorted by toe.
+    #[serde(default)]
+    broadcast: Vec<Vec<crate::ephemeris::BroadcastEphemeris>>,
 }
 
 /// GPS nominal semi-major axis in meters.
@@ -189,7 +200,110 @@ impl Constellation {
     pub fn new(mut satellites: Vec<Satellite>) -> Self {
         satellites.sort_by_key(|s| s.id);
         satellites.dedup_by_key(|s| s.id);
-        Self { satellites }
+        Self {
+            satellites,
+            broadcast: Vec::new(),
+        }
+    }
+
+    /// A constellation driven by broadcast records. Every satellite with a
+    /// record whose toe lies within `max_age_s` of `epoch` is included; its
+    /// [`Satellite::orbit`] is the osculating two-body orbit through its
+    /// broadcast state at `epoch` (orbit time zero = `epoch`), while
+    /// positions come from the records themselves
+    /// ([`Self::position_ecef`]).
+    pub fn from_broadcast(
+        records: &[crate::ephemeris::BroadcastEphemeris],
+        epoch: crate::time::GnssTime,
+        max_age_s: f64,
+    ) -> Self {
+        let mut by_id: std::collections::BTreeMap<SatelliteId, Vec<_>> =
+            std::collections::BTreeMap::new();
+        for record in records {
+            by_id.entry(record.id).or_default().push(*record);
+        }
+        let mut satellites = Vec::new();
+        let mut broadcast = Vec::new();
+        for (id, mut list) in by_id {
+            list.sort_by(|a, b| a.toe.seconds_since(b.toe).total_cmp(&0.0));
+            list.dedup_by(|a, b| a.toe == b.toe);
+            let Some(record) = nearest_record(&list, epoch) else {
+                continue;
+            };
+            if epoch.seconds_since(record.toe).abs() > max_age_s {
+                continue;
+            }
+            let r = record.position_ecef(epoch);
+            let dt = 0.5;
+            let v_ecef = (record.position_ecef(epoch.add_seconds(dt))
+                - record.position_ecef(epoch.add_seconds(-dt)))
+                / (2.0 * dt);
+            let v_inertial = v_ecef + Vec3::new(0.0, 0.0, EARTH_ROTATION_RAD_S).cross(r);
+            let orbit = crate::ephemeris::kepler_from_state(r, v_inertial, EARTH_MU_M3_S2);
+            if !(orbit.semi_major_axis_m.is_finite() && orbit.eccentricity < 0.5) {
+                continue;
+            }
+            satellites.push(Satellite { id, orbit });
+            broadcast.push(list);
+        }
+        Self {
+            satellites,
+            broadcast,
+        }
+    }
+
+    /// Whether positions come from broadcast records.
+    pub fn is_broadcast(&self) -> bool {
+        !self.broadcast.is_empty()
+    }
+
+    /// The broadcast record satellite `index` uses at `time`: the one with
+    /// the nearest toe. `None` for a two-body constellation.
+    pub fn broadcast_record(
+        &self,
+        index: usize,
+        time: crate::time::GnssTime,
+    ) -> Option<&crate::ephemeris::BroadcastEphemeris> {
+        nearest_record(self.broadcast.get(index)?, time)
+    }
+
+    /// ECEF position of satellite `index` at `time_s` after `epoch` (the
+    /// orbits' time zero; for a broadcast constellation the same epoch it
+    /// was built for, so both views agree).
+    pub fn position_ecef(&self, index: usize, epoch: crate::time::GnssTime, time_s: f64) -> Vec3 {
+        let time = epoch.add_seconds(time_s);
+        match self.broadcast_record(index, time) {
+            Some(record) => record.position_ecef(time),
+            None => self.satellites[index].orbit.position_ecef(time_s),
+        }
+    }
+
+    /// Broadcast clock-polynomial offset of satellite `index` at `time_s`
+    /// after `epoch`, in seconds (zero for two-body constellations).
+    pub fn satellite_clock_s(
+        &self,
+        index: usize,
+        epoch: crate::time::GnssTime,
+        time_s: f64,
+    ) -> f64 {
+        let time = epoch.add_seconds(time_s);
+        self.broadcast_record(index, time)
+            .map_or(0.0, |r| r.af0_s + r.af1 * time.seconds_since(r.toe))
+    }
+
+    /// Relativistic clock offset of satellite `index` at `time_s` after
+    /// `epoch`, in seconds.
+    pub fn relativistic_clock_s(
+        &self,
+        index: usize,
+        epoch: crate::time::GnssTime,
+        time_s: f64,
+    ) -> f64 {
+        let time = epoch.add_seconds(time_s);
+        match self.broadcast_record(index, time) {
+            Some(record) => record.relativistic_clock_s(time),
+            None => self.satellites[index].orbit.relativistic_clock_s(time_s),
+        }
     }
 
     /// The nominal 24-slot GPS constellation: six planes at 55° inclination
@@ -378,6 +492,13 @@ impl Constellation {
         epoch: crate::time::GnssTime,
         reference_s: f64,
     ) -> Vec<crate::ephemeris::BroadcastEphemeris> {
+        if self.is_broadcast() {
+            // The real records nearest the reference time.
+            let reference = epoch.add_seconds(reference_s);
+            return (0..self.satellites.len())
+                .filter_map(|i| self.broadcast_record(i, reference).copied())
+                .collect();
+        }
         self.satellites
             .iter()
             .map(|s| {
@@ -400,6 +521,18 @@ impl Constellation {
     pub fn is_empty(&self) -> bool {
         self.satellites.is_empty()
     }
+}
+
+/// The record with the toe nearest `time` (the earlier on a tie).
+fn nearest_record(
+    records: &[crate::ephemeris::BroadcastEphemeris],
+    time: crate::time::GnssTime,
+) -> Option<&crate::ephemeris::BroadcastEphemeris> {
+    records.iter().min_by(|a, b| {
+        time.seconds_since(a.toe)
+            .abs()
+            .total_cmp(&time.seconds_since(b.toe).abs())
+    })
 }
 
 /// Wraps an angle to `[0, 2π)`.

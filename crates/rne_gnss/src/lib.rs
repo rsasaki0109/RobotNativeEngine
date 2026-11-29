@@ -51,7 +51,7 @@ pub use atmosphere::{
     saastamoinen_delay_m, AtmosphereConfig, KlobucharParams, SurfaceWeather, GPS_L1_HZ,
 };
 pub use components::GnssAntenna;
-pub use ephemeris::{BroadcastEphemeris, NavigationMessage};
+pub use ephemeris::{BroadcastEphemeris, Harmonics, NavigationMessage};
 pub use geodesy::{azimuth_elevation, EnuFrame, Geodetic};
 pub use mesh::{box_triangles, DiffractionEdge, MeshTriangle, TriangleMesh};
 pub use orbit::{

@@ -53,6 +53,7 @@ day removes 2.4 cm of zenith delay, which the fix sees as 7 cm of height.
 To use another day, download that day's `BRDC00IGS_R_*_01D_MN.rnx.gz`
 from an IGS data centre (for example
 `https://igs.bkg.bund.de/root_ftp/IGS/BRDC/<yyyy>/<ddd>/`), decompress it,
-and pass its text to `rne_gnss::parse_rinex3_navigation`. Start the
-scenario near the chosen epoch: the two-body orbits drift from the real
-ones by a few kilometres per hour (see `docs/GNSS.md`).
+and pass its text to `rne_gnss::parse_rinex3_navigation`
+(`scripts/fetch_open_geodata.py brdc --date YYYY-MM-DD` does both). The
+receiver follows the real records, uploads and satellite clocks for as
+long as the file covers.

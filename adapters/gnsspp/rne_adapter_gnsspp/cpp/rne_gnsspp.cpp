@@ -120,6 +120,12 @@ int rne_gnsspp_nav_add_ephemeris(void* nav, const rne_gnsspp_ephemeris* in) {
         eph.i_dot = in->idot;
         eph.af0 = in->af0;
         eph.af1 = in->af1;
+        eph.cuc = in->cuc;
+        eph.cus = in->cus;
+        eph.crc = in->crc;
+        eph.crs = in->crs;
+        eph.cic = in->cic;
+        eph.cis = in->cis;
         eph.week = static_cast<uint16_t>(in->toe_week);
         eph.iode = in->iode;
         eph.iodc = in->iode;

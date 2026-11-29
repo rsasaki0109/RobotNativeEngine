@@ -30,9 +30,7 @@
 
 use crate::atmosphere::{saastamoinen_delay_m, AtmosphereConfig};
 use crate::geodesy::{azimuth_elevation, EnuFrame, Geodetic};
-use crate::orbit::{
-    Constellation, KeplerOrbit, SatelliteId, EARTH_ROTATION_RAD_S, SPEED_OF_LIGHT_M_S,
-};
+use crate::orbit::{Constellation, SatelliteId, EARTH_ROTATION_RAD_S, SPEED_OF_LIGHT_M_S};
 use crate::raytrace::{trace_satellite, PathKind, Propagation, TraceConfig};
 use crate::scene::{FacetSource, GnssScene};
 use crate::signal::{SignalConfig, SignalKind};
@@ -256,6 +254,12 @@ pub struct SatelliteObservation {
     /// pseudorange, meters (zero for circular orbits).
     #[serde(default)]
     pub relativistic_correction_m: f64,
+    /// The satellite clock offset `c·(af0 + af1·(t − toc))` from the
+    /// broadcast clock polynomial, which a receiver adds back to the
+    /// pseudorange, meters (zero for the simulation's own orbits; up to
+    /// hundreds of kilometres for real records).
+    #[serde(default)]
+    pub satellite_clock_m: f64,
     /// Signals tracked for this satellite (primary first).
     pub signals: Vec<SignalObservation>,
 }
@@ -493,7 +497,7 @@ impl GnssReceiver {
         let receiver_ecef = frame.enu_to_ecef(antenna_enu_m);
         let receiver_geodetic = Geodetic::from_ecef(receiver_ecef);
         let mut observations = Vec::with_capacity(constellation.len());
-        for satellite in constellation.satellites() {
+        for (index, satellite) in constellation.satellites().iter().enumerate() {
             // A fixed number of draws per satellite and signal.
             let mut draws = [[0.0; 4]; 4];
             for row in &mut draws {
@@ -502,16 +506,29 @@ impl GnssReceiver {
                 }
             }
 
-            let satellite_ecef = transmit_position(satellite.orbit, receiver_ecef, time_s);
+            let satellite_ecef = transmit_position(
+                |t| constellation.position_ecef(index, self.config.epoch, t),
+                receiver_ecef,
+                time_s,
+            );
             let line_ecef = satellite_ecef - receiver_ecef;
             let range = line_ecef.length();
             // The satellite clock runs with the periodic relativistic offset
             // of an eccentric orbit, which the broadcast clock polynomial
             // leaves for the receiver to correct.
             let relativistic_m = SPEED_OF_LIGHT_M_S
-                * satellite
-                    .orbit
-                    .relativistic_clock_s(time_s - range / SPEED_OF_LIGHT_M_S);
+                * constellation.relativistic_clock_s(
+                    index,
+                    self.config.epoch,
+                    time_s - range / SPEED_OF_LIGHT_M_S,
+                );
+            // A real satellite's clock runs off by its broadcast polynomial.
+            let satellite_clock_m = SPEED_OF_LIGHT_M_S
+                * constellation.satellite_clock_s(
+                    index,
+                    self.config.epoch,
+                    time_s - range / SPEED_OF_LIGHT_M_S,
+                );
             let direction = frame.ecef_vector_to_enu(line_ecef / range);
             let (azimuth_rad, elevation_rad) = azimuth_elevation(direction);
             let mut observation = SatelliteObservation {
@@ -520,6 +537,7 @@ impl GnssReceiver {
                 elevation_rad,
                 satellite_ecef_m: satellite_ecef,
                 relativistic_correction_m: relativistic_m,
+                satellite_clock_m,
                 signals: Vec::new(),
             };
             let signals: Vec<SignalKind> = self.config.tracked_signals(satellite.id).collect();
@@ -565,7 +583,7 @@ impl GnssReceiver {
                     SignalKind::GalE5a => 3,
                 };
                 let draw = draws[row];
-                let common = range + satellite_error + tropo - relativistic_m;
+                let common = range + satellite_error + tropo - relativistic_m - satellite_clock_m;
                 let signal_obs = self.track_signal(
                     satellite.id,
                     signal,
@@ -774,7 +792,8 @@ impl GnssReceiver {
             inputs.push(PseudorangeInput {
                 id: o.id,
                 satellite_ecef_m: o.satellite_ecef_m,
-                pseudorange_m: pseudorange + o.relativistic_correction_m - correction,
+                pseudorange_m: pseudorange + o.relativistic_correction_m + o.satellite_clock_m
+                    - correction,
                 sigma_m: self.measurement_sigma_m(o.elevation_rad, primary.cn0_dbhz),
             });
         }
@@ -860,11 +879,15 @@ impl GnssReceiver {
 
 /// Satellite position at signal transmission, expressed in the Earth-fixed
 /// frame at reception (light-time iteration plus Sagnac rotation).
-fn transmit_position(orbit: KeplerOrbit, receiver_ecef_m: Vec3, time_s: f64) -> Vec3 {
+fn transmit_position(
+    position_ecef: impl Fn(f64) -> Vec3,
+    receiver_ecef_m: Vec3,
+    time_s: f64,
+) -> Vec3 {
     let mut flight_s = 0.075;
     let mut rotated = Vec3::ZERO;
     for _ in 0..3 {
-        let at_transmit = orbit.position_ecef(time_s - flight_s);
+        let at_transmit = position_ecef(time_s - flight_s);
         let angle = EARTH_ROTATION_RAD_S * flight_s;
         let (sin, cos) = angle.sin_cos();
         rotated = Vec3::new(

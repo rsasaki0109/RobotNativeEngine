@@ -22,9 +22,9 @@ excerpt keeps its source and license next to it.
 ## The real GNSS sky
 
 See [GNSS: Real skies](GNSS.md#real-skies-igs-broadcast-ephemerides). The
-receiver propagates the osculating orbit through each satellite's broadcast
-state at the scenario epoch: exact at the epoch, within 3 km after 30
-minutes and 10 km after an hour (GPS), so start scenarios near the epoch.
+receiver evaluates the real broadcast records themselves (harmonic
+corrections, hourly uploads, satellite clocks), so a scenario stays on the
+real orbits for as long as the file has records.
 
 ## Weather from AMeDAS
 
@@ -75,5 +75,6 @@ sky's 38.9 satellites in line of sight.
   the bare ground); combine with PLATEAU for buildings.
 * The geoid height is one constant per grid. Over a few kilometres the
   geoid changes by centimetres, which only shifts absolute heights.
-* The real-sky orbits ignore J2 after the epoch (see above), and satellite
-  clock and orbit errors stay the simulation's statistical ones.
+* The real-sky orbits and clocks are the broadcast ones, which the
+  simulation treats as truth; the metre-level difference between broadcast
+  and precise orbits stays the simulation's statistical satellite error.

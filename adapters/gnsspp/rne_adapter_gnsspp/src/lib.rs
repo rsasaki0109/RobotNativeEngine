@@ -175,6 +175,12 @@ mod ffi {
         pub(crate) idot: f64,
         pub(crate) af0: f64,
         pub(crate) af1: f64,
+        pub(crate) cuc: f64,
+        pub(crate) cus: f64,
+        pub(crate) crc: f64,
+        pub(crate) crs: f64,
+        pub(crate) cic: f64,
+        pub(crate) cis: f64,
     }
 
     #[repr(C)]
@@ -373,6 +379,12 @@ impl Navigation {
                     idot: eph.idot_rad_s,
                     af0: eph.af0_s,
                     af1: eph.af1,
+                    cuc: eph.harmonics.cuc_rad,
+                    cus: eph.harmonics.cus_rad,
+                    crc: eph.harmonics.crc_m,
+                    crs: eph.harmonics.crs_m,
+                    cic: eph.harmonics.cic_rad,
+                    cis: eph.harmonics.cis_rad,
                 };
                 // SAFETY: `handle` is a live NavigationData from the shim and
                 // `record` outlives the call, which copies it.

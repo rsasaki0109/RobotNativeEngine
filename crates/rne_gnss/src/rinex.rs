@@ -9,27 +9,24 @@
 //! from its header.
 //!
 //! [`RinexNavigation::constellation_at`] turns the records into the sky of a
-//! real date and place: each satellite's position and velocity at the chosen
-//! epoch, computed with the full broadcast model (harmonic corrections,
-//! secular node and inclination rates, the BeiDou GEO frame), become the
-//! osculating [`KeplerOrbit`] the simulation propagates. The simulation then
-//! stays self-consistent (its own [`crate::NavigationMessage`] reproduces the
-//! orbits it uses) while the satellite geometry — which satellites are up,
-//! where, and therefore visibility, DOP and multipath in a street canyon — is
-//! the real one. Two-body propagation drifts from the real orbit by a few
-//! kilometres per hour (under 0.01° seen from the ground; see
-//! [`RinexNavigation::constellation_at`]), so scenarios should start near the
-//! chosen epoch.
+//! real date and place: a [`Constellation`] that keeps every healthy record
+//! and evaluates the full broadcast model (harmonic corrections, secular
+//! node and inclination rates, the BeiDou GEO frame), switching each
+//! satellite to the record with the nearest reference time as a real
+//! receiver does. Its exported [`crate::NavigationMessage`] carries the same
+//! records, so a solver places every satellite where the simulation did.
+//! Scenarios can run as long as the file has records (a daily file covers
+//! the day).
 //!
 //! Times are GPS time. Galileo and QZSS records are already in GPS-aligned
 //! weeks; BeiDou records (BDT) are moved to GPS time (`GPST = BDT + 14 s`,
 //! BDT week 0 = GPS week 1356).
 
 use crate::atmosphere::KlobucharParams;
-use crate::ephemeris::kepler_from_state;
+use crate::ephemeris::{BroadcastEphemeris, Harmonics};
 use crate::orbit::{
-    Constellation, GnssSystem, Satellite, SatelliteId, BEIDOU_MU_M3_S2, BEIDOU_ROTATION_RAD_S,
-    EARTH_MU_M3_S2, EARTH_ROTATION_RAD_S,
+    Constellation, GnssSystem, SatelliteId, BEIDOU_MU_M3_S2, BEIDOU_ROTATION_RAD_S, EARTH_MU_M3_S2,
+    EARTH_ROTATION_RAD_S,
 };
 use crate::time::GnssTime;
 use rne_math::Vec3;
@@ -132,6 +129,41 @@ impl RinexEphemeris {
             GnssSystem::Galileo => self.health & 0b111 == 0,
             GnssSystem::Qzss => self.health & 0b10_0000 == 0,
             _ => self.health == 0,
+        }
+    }
+
+    /// The record in this crate's [`BroadcastEphemeris`] form (GPS-time toe;
+    /// a BeiDou record's node is moved by the 14 s between BDT and GPS time
+    /// so that both forms give the same positions).
+    pub fn broadcast(&self) -> BroadcastEphemeris {
+        let omega0_rad = if self.id.system == GnssSystem::BeiDou {
+            self.omega0_rad + BEIDOU_ROTATION_RAD_S * BEIDOU_TIME_OFFSET_S
+        } else {
+            self.omega0_rad
+        };
+        BroadcastEphemeris {
+            id: self.id,
+            toe: self.toe,
+            sqrt_a: self.sqrt_a,
+            eccentricity: self.eccentricity,
+            i0_rad: self.i0_rad,
+            omega0_rad,
+            omega_rad: self.omega_rad,
+            m0_rad: self.m0_rad,
+            delta_n_rad_s: self.delta_n_rad_s,
+            omega_dot_rad_s: self.omega_dot_rad_s,
+            idot_rad_s: self.idot_rad_s,
+            af0_s: self.af0_s + self.af1 * self.toe.seconds_since(self.toc),
+            af1: self.af1,
+            iode: self.iode,
+            harmonics: Harmonics {
+                cuc_rad: self.cuc_rad,
+                cus_rad: self.cus_rad,
+                crc_m: self.crc_m,
+                crs_m: self.crs_m,
+                cic_rad: self.cic_rad,
+                cis_rad: self.cis_rad,
+            },
         }
     }
 
@@ -245,37 +277,20 @@ impl RinexNavigation {
     }
 
     /// The real constellation of `systems` at `epoch`: every healthy
-    /// satellite with a record within [`DEFAULT_MAX_AGE_S`] of `epoch`
-    /// becomes the osculating two-body orbit through its broadcast position
-    /// and velocity at `epoch`. The orbits' time zero is `epoch`, so the
-    /// receiver's `ReceiverConfig::epoch` must be set to the same time.
-    ///
-    /// The fit is exact at `epoch`; two-body propagation then departs from
-    /// the broadcast orbit by under 3 km after 30 minutes and under 10 km
-    /// after an hour for GPS (pinned by this crate's tests), which moves a
-    /// satellite by well under 0.03° in the sky.
+    /// satellite with a record within [`DEFAULT_MAX_AGE_S`] of `epoch`,
+    /// driven by all of its healthy records (see
+    /// [`Constellation::from_broadcast`]). Each [`crate::Satellite::orbit`] is the
+    /// two-body orbit through the broadcast state at `epoch` (for sky plots
+    /// and similar); the receiver uses the records. Set the receiver's
+    /// `ReceiverConfig::epoch` to `epoch`.
     pub fn constellation_at(&self, epoch: GnssTime, systems: &[GnssSystem]) -> Constellation {
-        let mut satellites = Vec::new();
-        for id in self.satellites() {
-            if !systems.contains(&id.system) {
-                continue;
-            }
-            let Some(record) = self.nearest(id, epoch, DEFAULT_MAX_AGE_S) else {
-                continue;
-            };
-            let r = record.position_ecef(epoch);
-            let dt = 0.5;
-            let v_ecef = (record.position_ecef(epoch.add_seconds(dt))
-                - record.position_ecef(epoch.add_seconds(-dt)))
-                / (2.0 * dt);
-            // Inertial velocity in the frame aligned with ECEF at `epoch`.
-            let v_inertial = v_ecef + Vec3::new(0.0, 0.0, EARTH_ROTATION_RAD_S).cross(r);
-            let orbit = kepler_from_state(r, v_inertial, EARTH_MU_M3_S2);
-            if orbit.semi_major_axis_m.is_finite() && orbit.eccentricity < 0.5 {
-                satellites.push(Satellite { id, orbit });
-            }
-        }
-        Constellation::new(satellites)
+        let records: Vec<BroadcastEphemeris> = self
+            .ephemerides
+            .iter()
+            .filter(|r| systems.contains(&r.id.system) && r.is_healthy())
+            .map(RinexEphemeris::broadcast)
+            .collect();
+        Constellation::from_broadcast(&records, epoch, DEFAULT_MAX_AGE_S)
     }
 }
 
@@ -636,6 +651,53 @@ mod tests {
                 assert!(d < tolerance_m, "{} at {dt} s: {d} m", satellite.id);
             }
         }
+    }
+
+    #[test]
+    fn broadcast_form_reproduces_every_record() {
+        let nav = nav();
+        for record in &nav.ephemerides {
+            let b = record.broadcast();
+            for dt in [-3_600.0, 0.0, 1_800.0, 7_200.0] {
+                let t = record.toe.add_seconds(dt);
+                let d = (b.position_ecef(t) - record.position_ecef(t)).length();
+                assert!(d < 1e-3, "{} at {dt}: {d} m", record.id);
+            }
+            assert!((b.af0_s - record.clock_bias_s(record.toe)).abs() < 1e-15);
+        }
+    }
+
+    #[test]
+    fn constellation_follows_the_records_for_hours_and_switches_uploads() {
+        let nav = nav();
+        let epoch = gnss_time_from_calendar(GnssSystem::Gps, 2026, 11, 26, 2, 0, 0.0);
+        let sky = nav.constellation_at(epoch, &[GnssSystem::Gps, GnssSystem::BeiDou]);
+        assert!(sky.is_broadcast());
+        for (index, satellite) in sky.satellites().iter().enumerate() {
+            for t in [0.0, 1_700.0, 4_000.0, 7_200.0] {
+                let time = epoch.add_seconds(t);
+                let record = nav
+                    .ephemerides
+                    .iter()
+                    .filter(|r| r.id == satellite.id && r.is_healthy())
+                    .min_by(|a, b| {
+                        time.seconds_since(a.toe)
+                            .abs()
+                            .total_cmp(&time.seconds_since(b.toe).abs())
+                    })
+                    .unwrap();
+                let d = (sky.position_ecef(index, epoch, t) - record.position_ecef(time)).length();
+                assert!(d < 1e-3, "{} at {t}: {d} m", satellite.id);
+            }
+            // The two-body view agrees at the epoch.
+            let d = (sky.position_ecef(index, epoch, 0.0) - satellite.orbit.position_ecef(0.0))
+                .length();
+            assert!(d < 1.0, "{}: {d}", satellite.id);
+        }
+        // The exported navigation message is the real records.
+        let message = sky.broadcast_ephemerides(epoch, 3_600.0);
+        assert_eq!(message.len(), sky.len());
+        assert!(message.iter().all(|r| !r.harmonics.is_zero()));
     }
 
     #[test]

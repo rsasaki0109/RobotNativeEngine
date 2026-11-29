@@ -196,12 +196,19 @@ reads real broadcast ephemerides, which the IGS publishes as open data
 GPS, Galileo, QZSS and BeiDou Keplerian records (all 16 orbit parameters
 including the harmonic corrections; BeiDou time moved to GPS time) and the
 `GPSA`/`GPSB` Klobuchar coefficients. `RinexNavigation::constellation_at`
-evaluates each healthy satellite's nearest record at a chosen epoch and
-hands the simulation the osculating two-body orbit through that position
-and velocity. The receiver and the exported `NavigationMessage` stay
-consistent with each other, while which satellites are up and where is the
-real sky of that date: within 3 km of the broadcast orbit after 30 minutes
-and 10 km after an hour for GPS, under 0.03° seen from the ground. Two
+builds a `Constellation` that keeps every healthy record: the receiver
+evaluates the full broadcast model, switching each satellite to the record
+with the nearest reference time as a real receiver does, and adds the
+broadcast satellite clock (`af0 + af1·dt`, up to hundreds of kilometres of
+range; `SatelliteObservation::satellite_clock_m`) that a receiver removes
+again. The exported `NavigationMessage` carries the same records with
+their harmonic corrections (`BroadcastEphemeris::harmonics`), which the
+libgnss++ adapter passes on, so a solver places every satellite where the
+simulation did: libgnss++ SPP on the real GPS, Galileo or BeiDou sky an
+hour after the epoch stays within 8 m and four-system RTK fixes to
+centimetres (`adapters/gnsspp` test `real_igs_records_...`; without the
+harmonics GPS SPP is off by 400 m). Scenarios can run as long as the file
+has records. Two
 consecutive uploads of the same satellite agree within 10 m at their
 midpoint (tested on the bundled file), which checks the parser and the
 propagation together.
