@@ -16,7 +16,8 @@
 //! 2-9 m ahead of the robot and walks straight on at its own speed (1.0-1.4
 //! m/s), across the robot's way, towards it or ahead of it the same way,
 //! facing where it goes; once it is behind the robot or 10 m away it appears
-//! ahead again. Seeded, so an episode repeats exactly.
+//! ahead again. Seeded, so an episode repeats exactly. `RNE_CROWD_RANGE_M`
+//! (10) scales those distances, e.g. 4 for a room.
 //!
 //! With `RNE_WALKER_MODE=still` they stand at the start of their lines,
 //! facing along them, for the whole episode: people waiting or at a desk
@@ -54,6 +55,9 @@ pub(crate) struct Walkers {
     /// `RNE_WALKER_MODE=crowd`: walk on their own around the robot.
     pub(crate) crowd: bool,
     crowd_state: Vec<Option<CrowdWalker>>,
+    /// `crowd` mode: how far away a walker appears again (m, before
+    /// `scale`); where it appears scales with it.
+    crowd_range_m: f64,
     shown: Vec<usize>,
     /// `ahead` mode, per walker: last position (x, z), heading (unit x, z)
     /// and distance covered.
@@ -121,6 +125,11 @@ impl Walkers {
             still: mode == "still",
             crowd: mode == "crowd",
             crowd_state: vec![None; count],
+            crowd_range_m: std::env::var("RNE_CROWD_RANGE_M")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .filter(|v: &f64| *v > 1.0)
+                .unwrap_or(10.0),
         })
     }
 
@@ -260,24 +269,25 @@ impl Walkers {
         };
         let (rx, rz) = (walker.x - base_x, walker.z - base_z);
         let along = rx * forward.0 + rz * forward.1;
-        if self.crowd_state[i].is_none() || along < -s || rx.hypot(rz) > 10.0 * s {
+        let k = self.crowd_range_m / 10.0;
+        if self.crowd_state[i].is_none() || along < -s * k || rx.hypot(rz) > 10.0 * s * k {
             // Appear ahead again: across the robot's way, towards it, or
             // ahead of it the same way, at the walker's own pace.
             let seed = (i as u64 + 1) * 1_000_003 + walker.spawns * 7919;
-            let r = |k: u64| unit_random(seed + k);
+            let r = |n: u64| unit_random(seed + n);
             let kind = (i as u64 + walker.spawns) % 3;
-            let ahead_m = s * (2.0 + 7.0 * r(1));
-            let lateral = s * (0.6 + 0.8 * r(2)) * if r(3) < 0.5 { -1.0 } else { 1.0 };
+            let ahead_m = s * k * (2.0 + 7.0 * r(1));
+            let lateral = s * k.max(0.5) * (0.6 + 0.8 * r(2)) * if r(3) < 0.5 { -1.0 } else { 1.0 };
             let (start_side, dir) = match kind {
                 0 => (
-                    3.0 * s * lateral.signum(),
+                    3.0 * s * k.max(0.5) * lateral.signum(),
                     (-side.0 * lateral.signum(), -side.1 * lateral.signum()),
                 ),
                 1 => (lateral, (-forward.0, -forward.1)),
                 _ => (lateral, forward),
             };
             let ahead_m = if kind == 2 {
-                s * (1.5 + 2.0 * r(1))
+                s * k.max(0.5) * (1.5 + 2.0 * r(1))
             } else {
                 ahead_m
             };
@@ -336,6 +346,7 @@ mod tests {
             track: vec![None; count],
             crowd: false,
             crowd_state: vec![None; count],
+            crowd_range_m: 10.0,
         }
     }
 
