@@ -9,8 +9,14 @@ appears at the time of the first keyframe that saw it; the SLAM trajectory
 and the landmarks are put in the RNE world by the rigid fit of the SLAM
 trajectory to the export's ground truth.
 
+The map panel is the exploration as the robot saw it (example 164
+--dump): what its camera has seen so far, light on dark; the frontiers
+(orange), the goal it chose and its path; the camera's field of view; and
+the visloc-rs landmarks on top. Each panel frame is matched to the
+example 113 camera frame of the nearest pose along the run.
+
 Usage:
-  visual_active_slam_gif.py EXPORT_DIR SLAM_DIR MAP_DIR OUT.gif
+  visual_active_slam_gif.py EXPORT_DIR SLAM_DIR MAP_DIR DUMP_DIR OUT.gif
 """
 
 import csv
@@ -21,105 +27,117 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-PLY = os.path.join(os.path.dirname(__file__), "..", "assets", "environments",
-                   "voxel51_drjohnson_3dgs", "drjohnson_dc_every4.ply")
+
+import json, math
+
+EXP, SLAM, MAP, DUMP, OUT = sys.argv[1:6]
 
 
-def wall_grid():
-    """Opaque Gaussians 0.15-1.2 m up, counted on a 5 cm grid from (-7, -9)."""
-    raw = open(PLY, "rb").read()
-    h = raw.index(b"end_header\n") + len(b"end_header\n")
-    n = int(raw[:h].split(b"element vertex ")[1].split(b"\n")[0])
-    d = np.frombuffer(raw[h:h + n * 14 * 4], dtype="<f4").reshape(n, 14)
-    pos = d[:, :3].astype(np.float64)
-    opac = 1 / (1 + np.exp(-d[:, 6]))
-    qx, qy, qz, qw = 0.40191308385120356, 0.0, 0.5896453610141602, 0.7005599340982157
-    r = np.array([[1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw)],
-                  [2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw)],
-                  [2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)]])
-    w = (pos @ r.T + np.array([0.0, 1.4536229671489928, 0.0]))[opac > 0.5]
-    band = w[(w[:, 1] > 0.15) & (w[:, 1] < 1.2)]
-    grid = np.zeros((240, 220))
-    ix = ((band[:, 0] + 7) / 0.05).astype(int)
-    iz = ((band[:, 2] + 9) / 0.05).astype(int)
-    ok = (ix >= 0) & (ix < 220) & (iz >= 0) & (iz < 240)
-    np.add.at(grid, (iz[ok], ix[ok]), 1)
-    return grid
-
-
-EXP, SLAM, MAP, OUT = sys.argv[1:5]
 def load(p, scale):
     d = {}
     for line in open(p):
-        if line.startswith('#') or not line.strip(): continue
+        if line.startswith("#") or not line.strip():
+            continue
         v = [float(x) for x in line.split()]
-        d[round(v[0]*scale/1e6)] = np.array(v[1:4])
+        d[round(v[0] * scale / 1e6)] = v[1:]
     return d
+
+
 est, gt = load(f"{SLAM}/trajectory_online.tum", 1e9), load(f"{EXP}/gt.tum", 1.0)
-keys = sorted(set(est) & set(gt)); A = np.array([est[k] for k in keys]); B = np.array([gt[k] for k in keys])
+keys = sorted(set(est) & set(gt))
+A = np.array([est[k][:3] for k in keys]); B = np.array([gt[k][:3] for k in keys])
 ma, mb = A.mean(0), B.mean(0)
-U, _, Vt = np.linalg.svd((B-mb).T @ (A-ma)); D = np.eye(3); D[2,2] = np.sign(np.linalg.det(U @ Vt)); R = U @ D @ Vt
-tw = lambda P: (R @ (P - ma).T).T + mb
-est_w = {k: tw(v[None])[0] for k, v in est.items()}
-img_ts = {int(r['image_id']): int(r['timestamp_ns']) // 1_000_000 for r in csv.DictReader(open(f"{MAP}/images.csv"))}
+U, _, Vt = np.linalg.svd((B - mb).T @ (A - ma)); D = np.eye(3); D[2, 2] = np.sign(np.linalg.det(U @ Vt)); R = U @ D @ Vt
+tw = lambda P: (R @ (np.atleast_2d(P) - ma).T).T + mb
+img_ts = {int(r["image_id"]): int(r["timestamp_ns"]) // 1_000_000 for r in csv.DictReader(open(f"{MAP}/images.csv"))}
 pts, first = [], []
 for line in open(f"{MAP}/sparse/points3D.txt"):
-    if line.startswith('#'): continue
+    if line.startswith("#"):
+        continue
     v = line.split()
-    track = [int(x) for x in v[8::2]]
-    pts.append([float(v[1]), float(v[2]), float(v[3])]); first.append(min(img_ts.get(i, 10**12) for i in track))
+    pts.append([float(v[1]), float(v[2]), float(v[3])])
+    first.append(min(img_ts.get(int(i), 10 ** 12) for i in v[8::2]))
 pts = tw(np.array(pts)); first = np.array(first)
-kf_ts = sorted(set(img_ts.values()))
-walls = wall_grid()
-x0, z0, res = -7.0, -9.0, 0.05
-# map panel bounds
-X0, X1, Z0, Z1 = -5.4, 0.9, -6.7, -0.7
-PW, PH = 336, 336
-scale = min(PW / (X1 - X0), PH / (Z1 - Z0)) * 0.98
+
+# 113 frames: time (ms), x, z, yaw (113's yaw about +y; 164's is its negative).
+gt_keys = sorted(gt)
+g113 = np.array([[k, gt[k][0], gt[k][2], -2 * math.atan2(gt[k][4], gt[k][6])] for k in gt_keys])
+cams = sorted(glob.glob(f"{EXP}/preview_rgb/cam0/*.png"), key=lambda p: int(os.path.basename(p)[:-4]))
+cam_ts = np.array([int(os.path.basename(p)[:-4]) // 1_000_000 for p in cams])
+
+meta = json.load(open(f"{DUMP}/meta.json"))
+W, H, RES = meta["width"], meta["height"], meta["resolution"]
+OX, OY = meta["origin"][0], meta["origin"][1]
+SX, SZ = meta["start"][0], meta["start"][1]
+steps = [json.loads(l) for l in open(f"{DUMP}/steps.jsonl")]
+
+X0, X1, Z0, Z1 = -5.9, 1.9, -7.1, 1.1
+PW = PH = 336
+scale = min(PW / (X1 - X0), PH / (Z1 - Z0))
 ox = (PW - (X1 - X0) * scale) / 2; oz = (PH - (Z1 - Z0) * scale) / 2
-def to_px(x, z):  # rotate so the room reads landscape: x right, z down
-    return ox + (x - X0) * scale, oz + (z - Z0) * scale
-base = Image.new('RGB', (PW, PH), (18, 20, 26)); bd = ImageDraw.Draw(base)
-zs, xs = np.nonzero(walls >= 2)
-for zi, xi in zip(zs, xs):
-    x, z = x0 + (xi + 0.5) * res, z0 + (zi + 0.5) * res
-    if X0 <= x <= X1 and Z0 <= z <= Z1:
-        px, pz = to_px(x, z); bd.rectangle([px-1, pz-1, px+1, pz+1], fill=(70, 74, 86))
+to_px = lambda x, z: (ox + (x - X0) * scale, oz + (z - Z0) * scale)
+# Grid cells inside the panel, as world positions.
+ii, jj = np.meshgrid(np.arange(W), np.arange(H))
+wx = SX + OX + (ii + 0.5) * RES; wz = SZ + OY + (jj + 0.5) * RES
+inside = (wx >= X0) & (wx <= X1) & (wz >= Z0) & (wz <= Z1)
+px_all = ((wx - X0) * scale + ox).astype(int); pz_all = ((wz - Z0) * scale + oz).astype(int)
+
 try:
     font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 16)
     small = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 13)
 except OSError:
     font = small = ImageFont.load_default()
-fixed = sorted(glob.glob(f"{EXP}/preview_fixed/*.png"), key=lambda p: int(os.path.basename(p)[:-4]))
-cams = sorted(glob.glob(f"{EXP}/preview_rgb/cam0/*.png"), key=lambda p: int(os.path.basename(p)[:-4]))
-cam_ts = np.array([int(os.path.basename(p)[:-4]) for p in cams])
-gt_keys = sorted(gt); est_keys = sorted(est_w)
+
 frames = []
-for fp in fixed[::3]:
-    t_ns = int(os.path.basename(fp)[:-4]); t = t_ns // 1_000_000
-    canvas = Image.new('RGB', (784, 336), (12, 13, 17))
-    ci = int(np.argmin(np.abs(cam_ts - t_ns)))
-    canvas.paste(Image.open(cams[ci]).convert('RGB').resize((448, 336)), (0, 0))
-    panel = base.copy(); d = ImageDraw.Draw(panel)
-    seen = first <= t
+k = 0
+for n, st in enumerate(steps + [steps[-1]] * 12):
+    done = n >= len(steps)
+    x, z, yaw = st["truth"]
+    # The 113 frame of the nearest pose, moving forward only.
+    best, best_cost = k, 1e9
+    for j in range(k, min(k + 120, len(g113))):
+        c = math.hypot(g113[j, 1] - x, g113[j, 2] - z) + 0.3 * abs((g113[j, 3] - yaw + math.pi) % math.tau - math.pi)
+        if c < best_cost:
+            best, best_cost = j, c
+    k = best
+    t113 = int(g113[k, 0])
+    cells = np.fromfile(f"{DUMP}/grid_{st['grid']}.bin", dtype=np.uint8).reshape(H, W)
+    panel = np.zeros((PH, PW, 3), np.uint8); panel[:] = (14, 15, 20)
+    for value, colour in ((1, (58, 66, 84)), (2, (225, 228, 235))):
+        sel = inside & (cells == value)
+        panel[np.clip(pz_all[sel], 0, PH - 1), np.clip(px_all[sel], 0, PW - 1)] = colour
+    img = Image.fromarray(panel)
+    img = img.filter(__import__("PIL.ImageFilter", fromlist=["MaxFilter"]).MaxFilter(3))
+    d = ImageDraw.Draw(img, "RGBA")
+    for cx, cy in st["frontiers"]:
+        fx, fz = to_px(SX + OX + (cx + 0.5) * RES, SZ + OY + (cy + 0.5) * RES)
+        d.rectangle([fx - 1, fz - 1, fx + 1, fz + 1], fill=(255, 150, 30, 255))
+    seen = first <= t113
     for p in pts[seen]:
-        px, pz = to_px(p[0], p[2]); d.point((px, pz), fill=(80, 210, 230))
-    g = [to_px(gt[k][0], gt[k][2]) for k in gt_keys if k <= t]
-    if len(g) > 1: d.line(g, fill=(235, 235, 235), width=2)
-    e = [to_px(est_w[k][0], est_w[k][2]) for k in est_keys if k <= t]
-    if len(e) > 1: d.line(e, fill=(255, 150, 40), width=2)
-    if g:
-        px, pz = g[-1]; d.ellipse([px-6, pz-6, px+6, pz+6], outline=(255, 70, 70), width=3)
-    nkf = sum(1 for k in kf_ts if k <= t) // 2
-    d.text((10, 8), f"visloc-rs map", font=font, fill=(240, 240, 240))
-    d.text((10, 32), f"{nkf} keyframes, {int(seen.sum())} landmarks", font=small, fill=(200, 230, 240))
-    d.text((10, PH - 44), "white: true path  orange: visloc SLAM", font=small, fill=(190, 190, 190))
-    d.text((10, PH - 24), "cyan: landmarks", font=small, fill=(120, 210, 230))
-    canvas.paste(panel, (448, 0))
+        a, b = to_px(p[0], p[2]); d.point((a, b), fill=(80, 210, 235, 255))
+    if st["path"] and not done:
+        d.line([to_px(SX + p[0], SZ + p[1]) for p in st["path"]], fill=(255, 225, 60, 255), width=2)
+    if st["goal"] and not done:
+        a, b = to_px(SX + st["goal"][0], SZ + st["goal"][1])
+        d.ellipse([a - 6, b - 6, a + 6, b + 6], outline=(255, 70, 190, 255), width=3)
+    rx, rz = to_px(x, z)
+    fov, rng = math.pi / 2, 1.4 * scale
+    wedge = [(rx, rz)] + [(rx + rng * math.cos(yaw + a), rz + rng * math.sin(yaw + a)) for a in np.linspace(-fov / 2, fov / 2, 12)]
+    d.polygon(wedge, fill=(80, 210, 235, 60), outline=(80, 210, 235, 200))
+    d.ellipse([rx - 7, rz - 7, rx + 7, rz + 7], fill=(235, 40, 40, 255), outline=(255, 255, 255, 255), width=2)
+    state = "DONE: nothing left to see" if done else ("looking around" if st["looking"] else "driving to the next frontier")
+    d.text((10, 8), "what the robot has seen", font=font, fill=(240, 240, 240, 255))
+    d.text((10, 30), f"{100 * st['coverage']:.0f} % of the room  |  {int(seen.sum())} visloc landmarks", font=small, fill=(200, 230, 240, 255))
+    d.text((10, PH - 42), state, font=font, fill=(255, 200, 90, 255) if not done else (120, 255, 140, 255))
+    d.text((10, PH - 20), "orange: frontier  pink: goal  cyan: landmarks", font=small, fill=(180, 180, 180, 255))
+    canvas = Image.new("RGB", (784, 336), (12, 13, 17))
+    ci = int(np.argmin(np.abs(cam_ts - t113)))
+    canvas.paste(Image.open(cams[ci]).convert("RGB").resize((448, 336)), (0, 0))
+    canvas.paste(img, (448, 0))
     cd = ImageDraw.Draw(canvas)
     cd.text((10, 8), "robot camera: no map, no goals", font=font, fill=(255, 255, 255))
-    cd.text((10, 312), f"t = {t/1000:4.1f} s", font=small, fill=(230, 230, 230))
-    frames.append(canvas.quantize(colors=64, method=Image.Quantize.MEDIANCUT))
-frames[0].save(OUT, save_all=True, append_images=frames[1:], duration=150, loop=0, optimize=True)
-frames[len(frames)*3//4].convert('RGB').save(OUT[:-4] + '.png')
+    cd.text((10, 312), f"t = {st['t']:4.1f} s", font=small, fill=(230, 230, 230))
+    frames.append(canvas.quantize(colors=96, method=Image.Quantize.MEDIANCUT))
+frames[0].save(OUT, save_all=True, append_images=frames[1:], duration=200, loop=0, optimize=True)
+frames[len(frames) * 3 // 5].convert("RGB").save(OUT[:-4] + ".png")
 print("frames", len(frames), os.path.getsize(OUT))

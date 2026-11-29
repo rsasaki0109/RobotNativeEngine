@@ -406,3 +406,107 @@ impl RouteLog {
         std::fs::write(path, text.join(";")).expect("write the route");
     }
 }
+
+/// Run state for a figure (`--dump DIR`, with `--camera-map`): every other
+/// step, the camera map (`grid_N.bin`, one byte a cell: 0 unknown, 1 free,
+/// 2 occupied), its frontiers, the goal and path (map frame), the true pose
+/// (world), coverage and whether the robot is turning to look, as one JSON
+/// line of `steps.jsonl`. `meta.json` holds the grid's shape and the start.
+pub(crate) struct Dumper {
+    dir: std::path::PathBuf,
+    lines: String,
+    count: usize,
+}
+
+impl Dumper {
+    pub(crate) fn new(dir: &str, grid: &OccupancyGrid, start: Pose2d) -> Self {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).expect("dump directory");
+        let origin = grid.origin();
+        std::fs::write(
+            dir.join("meta.json"),
+            format!(
+                "{{\"width\":{},\"height\":{},\"resolution\":{},\"origin\":[{},{},{}],\"start\":[{},{},{}]}}",
+                grid.width(),
+                grid.height(),
+                grid.resolution_m(),
+                origin.x_m,
+                origin.y_m,
+                origin.yaw_rad,
+                start.x_m,
+                start.y_m,
+                start.yaw_rad
+            ),
+        )
+        .expect("write meta.json");
+        Self {
+            dir,
+            lines: String::new(),
+            count: 0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record(
+        &mut self,
+        time_s: f64,
+        grid: &OccupancyGrid,
+        truth: Pose2d,
+        goal: Option<Pose2d>,
+        path: Option<&rne_nav::Path2d>,
+        coverage: f64,
+        looking: bool,
+    ) {
+        let cells: Vec<u8> = (0..grid.height())
+            .flat_map(|y| (0..grid.width()).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let c = GridCoord {
+                    x: x as isize,
+                    y: y as isize,
+                };
+                if grid.is_occupied(c) {
+                    2
+                } else if grid.is_known(c) {
+                    1
+                } else {
+                    0
+                }
+            })
+            .collect();
+        std::fs::write(self.dir.join(format!("grid_{}.bin", self.count)), cells).expect("grid");
+        let frontiers: Vec<String> = rne_explore::extract_frontiers(
+            grid,
+            &rne_explore::FrontierConfig {
+                min_cluster_cells: 8,
+            },
+        )
+        .iter()
+        .flat_map(|f| f.cells.iter().map(|c| format!("[{},{}]", c.x, c.y)))
+        .collect();
+        let path: Vec<String> = path
+            .map(|p| {
+                p.waypoints()
+                    .iter()
+                    .map(|w| format!("[{:.3},{:.3}]", w.x_m, w.y_m))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let goal = goal.map_or("null".to_string(), |g| {
+            format!("[{:.3},{:.3}]", g.x_m, g.y_m)
+        });
+        self.lines.push_str(&format!(
+            "{{\"t\":{time_s:.2},\"grid\":{},\"truth\":[{:.3},{:.3},{:.4}],\"goal\":{goal},\"path\":[{}],\"frontiers\":[{}],\"coverage\":{coverage:.4},\"looking\":{looking}}}\n",
+            self.count,
+            truth.x_m,
+            truth.y_m,
+            truth.yaw_rad,
+            path.join(","),
+            frontiers.join(",")
+        ));
+        self.count += 1;
+    }
+
+    pub(crate) fn finish(&self) {
+        std::fs::write(self.dir.join("steps.jsonl"), &self.lines).expect("write steps.jsonl");
+    }
+}

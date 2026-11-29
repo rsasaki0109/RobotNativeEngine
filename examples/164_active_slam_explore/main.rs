@@ -430,6 +430,18 @@ fn explore(
         number_arg("--bare").map(|fraction| camera::Tracker::new(scene, fraction, slam.grid()));
     let mut camera_map = flag("--camera-map").then(|| camera::CameraMap::new(slam.grid()));
     let mut route_log = camera::RouteLog::new(start);
+    let mut dumper = camera_map.as_ref().and_then(|m| {
+        std::env::args()
+            .skip_while(|a| a != "--dump")
+            .nth(1)
+            .map(|dir| {
+                camera::Dumper::new(
+                    &format!("{dir}/{}", name.to_lowercase().replace(' ', "_")),
+                    &m.grid,
+                    start,
+                )
+            })
+    });
     let free_samples = free_samples(scene, start);
     let dt = 1.0 / SCAN_HZ;
 
@@ -543,6 +555,19 @@ fn explore(
             time_to_90_s = Some(time_s);
             distance_to_90_m = Some(distance_m);
         }
+        if let (Some(d), Some(m), true) =
+            (dumper.as_mut(), camera_map.as_ref(), step.is_multiple_of(2))
+        {
+            d.record(
+                time_s,
+                &m.grid,
+                truth,
+                explorer.current().map(|c| c.goal),
+                path.as_ref(),
+                coverage,
+                looking.is_some(),
+            );
+        }
         if render && step.is_multiple_of(FRAME_EVERY_STEPS) {
             frames.push(snapshot(
                 &view,
@@ -574,6 +599,9 @@ fn explore(
             &view, start, &slam, &scan, truth, estimate, &trail, None, None, time_s, distance_m,
             coverage,
         ));
+    }
+    if let Some(d) = dumper.as_ref() {
+        d.finish();
     }
     if let Some(out) = std::env::args().skip_while(|a| a != "--route-out").nth(1) {
         route_log.write(std::path::Path::new(&format!(
