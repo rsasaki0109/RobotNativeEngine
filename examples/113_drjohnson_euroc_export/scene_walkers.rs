@@ -59,6 +59,10 @@ const ARRIVED_M: f64 = 0.3;
 const CLEARANCE_M: f64 = 0.7;
 /// The robot: how close ahead makes a walker yield, and how far it steps aside.
 const YIELD_M: f64 = 1.8;
+/// The phase (of a 12-phase gait cycle) with the feet closest together
+/// (0.35 m apart against 0.5-1.0 m in the others, for all six walker models),
+/// shown while standing so people do not freeze mid-stride.
+const STANDING_PHASE_OF_12: usize = 1;
 /// Anyone closer than this to the robot steps back from it.
 const ROBOT_CLEAR_M: f64 = 0.5;
 /// A guest closer than this to the robot steps back from it.
@@ -773,8 +777,12 @@ impl SceneWalkers {
             rotation: (Quat::from_rotation_y(yaw) * z_up_to_y_up).normalize(),
             scale: Vec3::splat(scale),
         };
-        let phase =
-            ((agent.walked / (stride * scale)) * phases as f64).floor() as usize % phases.max(1);
+        let phase = if matches!(agent.activity, Activity::Standing { .. }) {
+            // Standing: the gait phase with the feet closest together.
+            (STANDING_PHASE_OF_12 * phases / 12) % phases.max(1)
+        } else {
+            ((agent.walked / (stride * scale)) * phases as f64).floor() as usize % phases.max(1)
+        };
         (pose, phase)
     }
 }
@@ -958,5 +966,14 @@ offset = 0.6
             }
         }
         assert!(closest > 0.35, "the robot runs into the guest: {closest}");
+    }
+
+    #[test]
+    fn standing_people_take_the_standing_pose() {
+        let mut w = SceneWalkers::parse(PARTY_AND_PARADE, 3).unwrap();
+        for k in 0..100 {
+            let (_, phase) = w.state(0, f64::from(k) * 0.05, (10.0, 10.0), 1.0, 1.4, 12);
+            assert_eq!(phase, STANDING_PHASE_OF_12);
+        }
     }
 }
