@@ -1171,6 +1171,8 @@ dependencies = [
  "rne_render_3dgs",
  "rne_render_wgpu",
  "rne_sensor",
+ "serde",
+ "toml",
 ]
 
 [[package]]
