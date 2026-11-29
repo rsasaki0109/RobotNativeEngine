@@ -353,6 +353,19 @@ pub struct HybridLocalizerConfig {
     /// in. Off by default.
     #[serde(default)]
     pub gyro_bias_calibration: bool,
+    /// While dead reckoning, a match that would relocalize the robot must
+    /// agree with the estimate's heading within this many sigma (of both
+    /// headings combined). After a long stretch without a fix the position is
+    /// loose enough that the search window holds other places that fit, and
+    /// a wrong one usually needs a wrong heading too; the gyro keeps the
+    /// heading within a few hundredths of a radian over minutes. Infinite
+    /// (off) by default.
+    #[serde(default = "infinite")]
+    pub lidar_relocalize_yaw_gate_sigma: f64,
+}
+
+fn infinite() -> f64 {
+    f64::INFINITY
 }
 
 impl Default for HybridLocalizerConfig {
@@ -404,6 +417,7 @@ impl Default for HybridLocalizerConfig {
             odometry_angular_variance: 1.0e-4,
             odometry_scale_calibration: false,
             gyro_bias_calibration: false,
+            lidar_relocalize_yaw_gate_sigma: f64::INFINITY,
         }
     }
 }
@@ -1091,9 +1105,15 @@ impl HybridLocalizer {
                         m.position_covariance_m2,
                     ) <= LIDAR_HANDOVER_CHI_SQUARE
                 };
+                let heading_agrees = || {
+                    let innovation = rne_nav::wrap_angle(m.pose.yaw_rad - self.ekf.pose().yaw_rad);
+                    let sigma = (self.ekf.covariance()[2][2] + m.yaw_variance_rad2).sqrt();
+                    innovation.abs() <= self.config.lidar_relocalize_yaw_gate_sigma * sigma
+                };
                 let searching = self.lidar_search
                     && self.source == LocalizationSource::DeadReckoning
-                    && (!self.lidar_distrusted || agrees());
+                    && (!self.lidar_distrusted || agrees())
+                    && heading_agrees();
                 let certain = {
                     let c = self.ekf.covariance();
                     (c[0][0] + c[1][1]).sqrt() <= LIDAR_HANDOVER_MAX_SIGMA_M
@@ -1738,6 +1758,32 @@ mod tests {
             fit_fraction: 0.9,
             converged: true,
         }
+    }
+
+    #[test]
+    fn a_relocalizing_match_must_agree_with_the_heading() {
+        let config = HybridLocalizerConfig {
+            lidar_relocalize_yaw_gate_sigma: 3.0,
+            ..HybridLocalizerConfig::default()
+        };
+        let mut localizer =
+            HybridLocalizer::new(room_map(), Pose2d::new(13.0, 0.0, 0.0), config).unwrap();
+        for step in 0..3 {
+            localizer.update_gnss(None, f64::from(step)).unwrap();
+        }
+        assert_eq!(localizer.source(), LocalizationSource::DeadReckoning);
+        // A place that fits only turned 0.5 rad from the gyro's heading.
+        let turned = PointCloudMatch {
+            pose: Pose2d::new(14.0, 0.0, 0.5),
+            ..cloud_match(14.0, 0.0, [0.01, 0.01])
+        };
+        localizer.update_lidar_match(Some(&turned), 3.0).unwrap();
+        assert_eq!(localizer.source(), LocalizationSource::DeadReckoning);
+        // One that agrees with it relocalizes the robot.
+        localizer
+            .update_lidar_match(Some(&cloud_match(14.0, 0.0, [0.01, 0.01])), 3.1)
+            .unwrap();
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
     }
 
     #[test]

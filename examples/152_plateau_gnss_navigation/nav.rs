@@ -1137,6 +1137,9 @@ fn build_localizer(
     config.odometry_scale_calibration = true;
     // The gyro reads 0.001 rad/s high: calibrate it there too.
     config.gyro_bias_calibration = true;
+    // After long dead reckoning a relocalizing match must agree with the
+    // gyro's heading: in the park a wrong place fits only turned.
+    config.lidar_relocalize_yaw_gate_sigma = 3.0;
     if start_sigma_m > 1.0 {
         config.ekf.initial_position_variance_m2 = start_sigma_m * start_sigma_m;
         config.ekf.initial_yaw_variance_rad2 = 0.04;

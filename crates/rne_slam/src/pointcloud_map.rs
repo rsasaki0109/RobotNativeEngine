@@ -64,6 +64,15 @@ pub struct PointCloudMatchConfig {
     pub max_position_variance_m2: f64,
     /// Floor on the yaw variance, rad².
     pub min_yaw_variance_rad2: f64,
+    /// Solution remapping: where the scan constrains the weaker horizontal
+    /// direction less than this share of the stronger one (the eigenvalues of
+    /// the planar position information), the match keeps the start's position
+    /// along it and reports `max_position_variance_m2` there. Along a tunnel
+    /// or a corridor the walls pin the position across it and the few
+    /// fittings on them barely along it; the fit still moves along it, and
+    /// scan after scan those moves add up. Zero (off) by default.
+    #[serde(default)]
+    pub remap_weak_ratio: f64,
 }
 
 impl Default for PointCloudMatchConfig {
@@ -79,8 +88,31 @@ impl Default for PointCloudMatchConfig {
             min_position_variance_m2: 4.0e-4,
             max_position_variance_m2: 100.0,
             min_yaw_variance_rad2: 1.0e-5,
+            remap_weak_ratio: 0.0,
         }
     }
+}
+
+/// The unit horizontal direction the planar block of the information `h`
+/// constrains least, when its eigenvalue is below `ratio` of the larger one.
+fn weak_horizontal_direction(h: &[[f64; 4]; 4], ratio: f64) -> Option<(f64, f64)> {
+    let (a, b, d) = (h[0][0], h[0][1], h[1][1]);
+    let mean = 0.5 * (a + d);
+    let spread = (0.25 * (a - d) * (a - d) + b * b).sqrt();
+    let (small, large) = (mean - spread, mean + spread);
+    if large.is_nan() || large <= 0.0 || small >= ratio * large {
+        return None;
+    }
+    // Eigenvector of the smaller eigenvalue.
+    let (x, y) = if b.abs() > 1.0e-12 * large {
+        (b, small - a)
+    } else if a <= d {
+        (1.0, 0.0)
+    } else {
+        (0.0, 1.0)
+    };
+    let norm = x.hypot(y);
+    Some((x / norm, y / norm))
 }
 
 /// A scan's pose in the map.
@@ -192,6 +224,14 @@ impl PointCloudMap {
         if inliers < config.min_inliers || fraction < config.min_inlier_fraction {
             return None;
         }
+        let weak = (config.remap_weak_ratio > 0.0)
+            .then(|| weak_horizontal_direction(&h, config.remap_weak_ratio))
+            .flatten();
+        if let Some((wx, wy)) = weak {
+            let along = (state[0] - initial.x_m) * wx + (state[1] - initial.y_m) * wy;
+            state[0] -= along * wx;
+            state[1] -= along * wy;
+        }
         // Covariance from the inverse information, in the world frame.
         let sigma2 = config.point_sigma_m * config.point_sigma_m;
         let mut damped = h;
@@ -210,7 +250,7 @@ impl PointCloudMap {
             config.min_position_variance_m2,
             config.max_position_variance_m2,
         );
-        let position_covariance_m2 = clamp_covariance(
+        let mut position_covariance_m2 = clamp_covariance(
             [
                 [sigma2 * c0[0], sigma2 * c1[0]],
                 [sigma2 * c0[1], sigma2 * c1[1]],
@@ -218,6 +258,16 @@ impl PointCloudMap {
             lo,
             hi,
         );
+        if let Some((wx, wy)) = weak {
+            // Raise the variance along the dropped direction to the cap.
+            let c = position_covariance_m2;
+            let along = wx * (c[0][0] * wx + c[0][1] * wy) + wy * (c[1][0] * wx + c[1][1] * wy);
+            let extra = (hi - along).max(0.0);
+            position_covariance_m2 = [
+                [c[0][0] + extra * wx * wx, c[0][1] + extra * wx * wy],
+                [c[1][0] + extra * wx * wy, c[1][1] + extra * wy * wy],
+            ];
+        }
         Some(PointCloudMatch {
             pose: Pose2d::new(state[0], state[1], rne_nav::wrap_angle(state[3])),
             z_m: state[2],
@@ -467,6 +517,53 @@ mod tests {
         let [[xx, _], [_, yy]] = m.position_covariance_m2;
         assert!(xx < 1.0e-2 && yy < 1.0e-3, "{m:?}");
         assert!((m.pose.x_m).abs() < 0.05, "{m:?}");
+    }
+
+    #[test]
+    fn remapping_keeps_the_start_along_a_weakly_pinned_street() {
+        // The corner pins the street along it, weakly next to the facades;
+        // with remapping the match keeps the start's position along it.
+        let (points, normals) = street(true);
+        let map = PointCloudMap::new(&points, &normals, 1.0).unwrap();
+        let config = PointCloudMatchConfig {
+            remap_weak_ratio: 0.9,
+            ..PointCloudMatchConfig::default()
+        };
+        let m = map
+            .match_scan(
+                &scan(true, 0.0, 0.0, 0.6),
+                Pose2d::new(0.2, 0.2, 0.0),
+                0.6,
+                &config,
+            )
+            .unwrap();
+        let [[xx, _], [_, yy]] = m.position_covariance_m2;
+        assert!((m.pose.x_m - 0.2).abs() < 1.0e-6, "{m:?}");
+        assert!(m.pose.y_m.abs() < 0.05, "{m:?}");
+        assert!(xx >= 0.99 * config.max_position_variance_m2, "{m:?}");
+        assert!(yy < 1.0e-3, "{m:?}");
+        // The weak direction is reported only below the ratio.
+        assert!(
+            weak_horizontal_direction(
+                &[
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 100.0, 0.0, 0.0],
+                    [0.0; 4],
+                    [0.0; 4]
+                ],
+                0.05
+            ) == Some((1.0, 0.0))
+        );
+        assert!(weak_horizontal_direction(
+            &[
+                [50.0, 0.0, 0.0, 0.0],
+                [0.0, 100.0, 0.0, 0.0],
+                [0.0; 4],
+                [0.0; 4]
+            ],
+            0.05
+        )
+        .is_none());
     }
 
     #[test]

@@ -547,6 +547,10 @@ pub(crate) fn match_config() -> PointCloudMatchConfig {
     PointCloudMatchConfig {
         max_correspondence_distance_m: 1.0,
         min_inlier_fraction: 0.5,
+        // Along a tunnel the walls pin nothing along it and the lamps on them
+        // barely: keep the start's position along a direction pinned less
+        // than 2 % as hard as the other.
+        remap_weak_ratio: 0.02,
         ..PointCloudMatchConfig::default()
     }
 }
