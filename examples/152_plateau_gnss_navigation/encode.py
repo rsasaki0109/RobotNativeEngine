@@ -138,10 +138,19 @@ def sky_plot(image, frame, size, heading_rad=None):
             draw.ellipse([x - dot, y - dot, x + dot, y + dot], fill=colour + (255,), outline=(10, 12, 18, 255))
     counts = {k: sum(1 for s in sky if s[2] == k) for k in SKY_COLOURS}
     small = font(max(9, size // 12))
-    text = f"{counts['los']} direct  {counts['nlos'] + counts['diffracted']} bent  {counts['blocked']} blocked"
-    tw = draw.textlength(text, font=small)
-    draw.rectangle([cx - tw / 2 - 3, cy + r + 4, cx + tw / 2 + 3, cy + r + 6 + small.size], fill=(10, 12, 18, 150))
-    draw.text((cx - tw / 2, cy + r + 4), text, font=small, fill=(235, 235, 235))
+    parts = [
+        (f"{counts['los']} direct", SKY_COLOURS["los"]),
+        (f"{counts['nlos'] + counts['diffracted']} reflected", SKY_COLOURS["nlos"]),
+        (f"{counts['blocked']} blocked", (190, 190, 190)),
+    ]
+    gap = draw.textlength("  ", font=small)
+    tw = sum(draw.textlength(t, font=small) for t, _ in parts) + gap * (len(parts) - 1)
+    x = min(cx - tw / 2, image.width - tw - 4)
+    y = cy + r + 4
+    draw.rectangle([x - 3, y, x + tw + 3, y + small.size + 2], fill=(10, 12, 18, 150))
+    for text, colour in parts:
+        draw.text((x, y), text, font=small, fill=colour)
+        x += draw.textlength(text, font=small) + gap
 
 
 def caption(image, area, frame, width):
