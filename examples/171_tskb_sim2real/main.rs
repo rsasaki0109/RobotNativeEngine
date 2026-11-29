@@ -17,21 +17,24 @@
 //!    left shows whether the simulated error budget is the real one's size,
 //!    with the default ionosphere truth (1.4 x Klobuchar) and with the real
 //!    ionosphere of that hour from a UPC global ionosphere map
-//!    (`assets/gnss/upc_gim_20261126_0204.inx`).
+//!    (`assets/gnss/upc_gim_20261126_0204.inx`), and finally with IGS rapid
+//!    precise orbits and clocks as the truth so that the broadcast error is
+//!    the real one (`assets/gnss/igs_rapid_orb_20261126_0045_0515.sp3`).
 //!
 //! Run: `cargo run --release -p tskb_sim2real --example 171_tskb_sim2real`
 
 use rne_gnss::{
-    azimuth_elevation, parse_ionex, parse_rinex3_navigation, parse_rinex3_observation,
+    azimuth_elevation, parse_ionex, parse_rinex3_navigation, parse_rinex3_observation, parse_sp3,
     saastamoinen_delay_m, EnuFrame, Geodetic, GnssReceiver, GnssScene, GnssSystem, GnssTime,
-    IonexMaps, ReceiverConfig, RinexNavigation, SatelliteId, SignalConfig, SignalKind,
-    EARTH_ROTATION_RAD_S, SPEED_OF_LIGHT_M_S,
+    IonexMaps, PreciseOrbits, ReceiverConfig, RinexNavigation, SatelliteId, SignalConfig,
+    SignalKind, EARTH_ROTATION_RAD_S, SPEED_OF_LIGHT_M_S,
 };
 use rne_math::Vec3;
 use std::sync::Arc;
 
 const OBS: &str = include_str!("../../assets/gnss/tskb_20261126_0204_5min.rnx");
 const GIM: &str = include_str!("../../assets/gnss/upc_gim_20261126_0204.inx");
+const SP3: &str = include_str!("../../assets/gnss/igs_rapid_orb_20261126_0045_0515.sp3");
 const NAV: &str = include_str!("../../assets/gnss/brdc_20261126_0204.rnx");
 const MASK_DEG: f64 = 10.0;
 
@@ -161,14 +164,22 @@ fn simulated_samples(
     receiver: Vec3,
     signal: SignalConfig,
     ionosphere: Option<Arc<IonexMaps>>,
+    precise: Option<Arc<PreciseOrbits>>,
 ) -> Vec<Sample> {
     let frame = EnuFrame::new(Geodetic::from_ecef(receiver));
     let epoch0 = times[0];
-    let sky = nav.constellation_at(epoch0, &[GnssSystem::Gps]);
+    let mut sky = nav.constellation_at(epoch0, &[GnssSystem::Gps]);
+    // With the real orbits and clocks as truth the broadcast error is the
+    // real one, so the statistical satellite error is switched off.
+    let satellite_error_std_m = if precise.is_some() { 0.0 } else { 0.6 };
+    if let Some(orbits) = precise {
+        sky = sky.with_precise_truth(orbits);
+    }
     let mut sim = GnssReceiver::new(ReceiverConfig {
         epoch: epoch0,
         signal,
         elevation_mask_rad: MASK_DEG.to_radians(),
+        satellite_error_std_m,
         atmosphere: rne_gnss::AtmosphereConfig {
             klobuchar: nav.gps_klobuchar.unwrap_or_default(),
             ..rne_gnss::AtmosphereConfig::default()
@@ -241,6 +252,7 @@ struct Report {
     residual_rms_real_m: f64,
     residual_rms_sim_m: f64,
     residual_rms_gim_m: f64,
+    residual_rms_precise_m: f64,
     tracked_real: f64,
     tracked_sim: f64,
 }
@@ -255,10 +267,26 @@ fn compare(print: bool) -> Report {
         cn0_zenith_dbhz: fitted.1,
         ..default_signal
     };
-    let sim_default = simulated_samples(&nav, &times, receiver, default_signal, None);
-    let sim_calibrated = simulated_samples(&nav, &times, receiver, calibrated_signal, None);
+    let sim_default = simulated_samples(&nav, &times, receiver, default_signal, None, None);
+    let sim_calibrated = simulated_samples(&nav, &times, receiver, calibrated_signal, None, None);
     let gim = Arc::new(parse_ionex(GIM).expect("bundled IONEX"));
-    let sim_gim = simulated_samples(&nav, &times, receiver, calibrated_signal, Some(gim));
+    let sim_gim = simulated_samples(
+        &nav,
+        &times,
+        receiver,
+        calibrated_signal,
+        Some(gim.clone()),
+        None,
+    );
+    let precise = Arc::new(parse_sp3(SP3).expect("bundled SP3"));
+    let sim_real = simulated_samples(
+        &nav,
+        &times,
+        receiver,
+        calibrated_signal,
+        Some(gim),
+        Some(precise),
+    );
 
     // C/N0 error of each model against the real samples, by elevation bin.
     let bins: Vec<(f64, f64)> = (1..9)
@@ -302,6 +330,10 @@ fn compare(print: bool) -> Report {
         .iter()
         .map(|r| r.0)
         .collect();
+    let precise_res: Vec<f64> = residuals(&nav, &sim_real, &times, receiver, false)
+        .iter()
+        .map(|r| r.0)
+        .collect();
     let per_epoch = |s: &[Sample]| s.len() as f64 / times.len() as f64;
     let report = Report {
         fitted,
@@ -310,6 +342,7 @@ fn compare(print: bool) -> Report {
         residual_rms_real_m: rms(&real_res),
         residual_rms_sim_m: rms(&sim_res),
         residual_rms_gim_m: rms(&gim_res),
+        residual_rms_precise_m: rms(&precise_res),
         tracked_real: per_epoch(&real),
         tracked_sim: per_epoch(&sim_default),
     };
@@ -319,12 +352,13 @@ fn compare(print: bool) -> Report {
             report.fitted.0, report.fitted.1, report.cn0_rms_default_db, report.cn0_rms_calibrated_db
         );
         println!(
-            "\nGPS above {MASK_DEG}°: {:.1} tracked per epoch (TSKB) vs {:.1} (simulated)\npseudorange residual RMS after broadcast corrections and a per-epoch clock:\n  TSKB {:.2} m; simulated {:.2} m (ionosphere 1.4 x Klobuchar), {:.2} m (UPC global ionosphere map)",
+            "\nGPS above {MASK_DEG}°: {:.1} tracked per epoch (TSKB) vs {:.1} (simulated)\npseudorange residual RMS after broadcast corrections and a per-epoch clock:\n  TSKB {:.2} m; simulated {:.2} m (ionosphere 1.4 x Klobuchar), {:.2} m (UPC global ionosphere map),\n  {:.2} m (GIM + IGS precise orbits and clocks as truth, no statistical satellite error)",
             report.tracked_real,
             report.tracked_sim,
             report.residual_rms_real_m,
             report.residual_rms_sim_m,
-            report.residual_rms_gim_m
+            report.residual_rms_gim_m,
+            report.residual_rms_precise_m
         );
     }
     report

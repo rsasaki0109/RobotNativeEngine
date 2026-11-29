@@ -12,6 +12,7 @@
 //! * [`rinex_obs`] — real receiver observations (RINEX 3) to set against
 //!   the simulated receiver.
 //! * [`ionex`] — IGS global ionosphere maps as the true ionosphere.
+//! * [`sp3`] — IGS precise orbits and clocks as the true satellite motion.
 //! * [`atmosphere`] — Klobuchar ionosphere and Saastamoinen troposphere.
 //! * [`raytrace`] — line-of-sight occlusion, multi-bounce specular
 //!   reflections (image method), and knife-edge diffraction over box edges,
@@ -48,6 +49,7 @@ pub mod rinex_obs;
 pub mod scene;
 pub mod signal;
 pub mod solver;
+pub mod sp3;
 pub mod systems;
 pub mod time;
 
@@ -86,5 +88,6 @@ pub use solver::{
     chi_square_quantile, solve_position, Dop, PositionSolution, PseudorangeInput, SolveError,
     SolverConfig,
 };
+pub use sp3::{parse_sp3, PreciseOrbits, Sp3Error, Sp3Sample};
 pub use systems::step_gnss_antennas;
 pub use time::{GnssTime, SECONDS_PER_WEEK};

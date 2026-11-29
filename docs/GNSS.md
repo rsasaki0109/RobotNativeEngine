@@ -235,7 +235,11 @@ residuals (1.85 m RMS) are about a quarter larger than the simulated ones
 (1.38 m). Taking the real ionosphere of that hour from a UPC global
 ionosphere map (`rne_gnss::ionex`, IONEX; `GnssReceiver::set_true_ionosphere`
 replaces the scaled Klobuchar truth with the maps' single-layer slant delay)
-barely changes that (1.42 m). `RinexEphemeris::tgd_s` carries the broadcast group delay that
+barely changes that (1.42 m); taking the real orbits and clocks from IGS
+rapid precise products (`rne_gnss::sp3`, `Constellation::with_precise_truth`,
+so the receiver keeps the real broadcast error instead of the statistical
+`satellite_error_std_m`) brings it to 1.60 m, 13 % short of the real
+station. `RinexEphemeris::tgd_s` carries the broadcast group delay that
 single-frequency processing of real data needs.
 
 Measured surface weather can replace the standard atmosphere as the true

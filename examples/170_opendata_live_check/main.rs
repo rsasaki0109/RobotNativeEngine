@@ -11,7 +11,9 @@
 //!
 //! Run: `cargo run -p opendata_live_check --example 170_opendata_live_check [-- DIR]`
 
-use rne_gnss::{parse_ionex, parse_rinex3_navigation, parse_rinex3_observation, GnssSystem};
+use rne_gnss::{
+    parse_ionex, parse_rinex3_navigation, parse_rinex3_observation, parse_sp3, GnssSystem,
+};
 use rne_opendata::{decode_gsi_png, parse_amedas_point_json, parse_gsi_txt, TileId};
 use std::path::{Path, PathBuf};
 
@@ -121,6 +123,28 @@ fn check_ionex(text: &str) -> Result<String, String> {
     ))
 }
 
+fn check_sp3(text: &str) -> Result<String, String> {
+    let orbits = parse_sp3(text).map_err(|e| e.to_string())?;
+    let mut samples = 0;
+    for (id, list) in &orbits.satellites {
+        for s in list.iter().flatten() {
+            let r = s.position_ecef_m.length();
+            if !(2.0e7..4.6e7).contains(&r) {
+                return Err(format!("{id} at radius {r:.0} m"));
+            }
+            samples += 1;
+        }
+    }
+    if samples == 0 {
+        return Err("no positions".into());
+    }
+    Ok(format!(
+        "{} epochs, {} satellites, {samples} positions",
+        orbits.epochs.len(),
+        orbits.satellites.len()
+    ))
+}
+
 fn check_tile(path: &Path, bytes: &[u8]) -> Result<String, String> {
     let id = tile_id(path).ok_or("path is not <z>/<x>/<y>")?;
     let tile = if path.extension().is_some_and(|e| e == "png") {
@@ -183,6 +207,8 @@ fn check_file(path: &Path) -> Option<Check> {
         && (name.ends_with(".png") || name.ends_with(".txt"))
     {
         check_tile(path, &bytes)
+    } else if name.to_lowercase().ends_with(".sp3") {
+        check_sp3(&String::from_utf8_lossy(&bytes))
     } else if name.to_lowercase().ends_with(".inx") {
         check_ionex(&String::from_utf8_lossy(&bytes))
     } else if name.contains("amedas") && name.ends_with(".json") {

@@ -188,6 +188,9 @@ pub struct Constellation {
     /// Broadcast records per satellite (same order), sorted by toe.
     #[serde(default)]
     broadcast: Vec<Vec<crate::ephemeris::BroadcastEphemeris>>,
+    /// Precise orbits and clocks used as truth where they have a value.
+    #[serde(skip)]
+    precise: Option<std::sync::Arc<crate::sp3::PreciseOrbits>>,
 }
 
 /// GPS nominal semi-major axis in meters.
@@ -203,6 +206,7 @@ impl Constellation {
         Self {
             satellites,
             broadcast: Vec::new(),
+            precise: None,
         }
     }
 
@@ -249,7 +253,18 @@ impl Constellation {
         Self {
             satellites,
             broadcast,
+            precise: None,
         }
+    }
+
+    /// Makes precise orbits and clocks (IGS SP3, see [`crate::sp3`]) the
+    /// truth: positions and clock offsets come from them wherever they have
+    /// a value, and from the broadcast records or two-body orbits
+    /// elsewhere. The exported navigation message stays the broadcast one,
+    /// so a receiver keeps the real broadcast error.
+    pub fn with_precise_truth(mut self, orbits: std::sync::Arc<crate::sp3::PreciseOrbits>) -> Self {
+        self.precise = Some(orbits);
+        self
     }
 
     /// Whether positions come from broadcast records.
@@ -272,6 +287,13 @@ impl Constellation {
     /// was built for, so both views agree).
     pub fn position_ecef(&self, index: usize, epoch: crate::time::GnssTime, time_s: f64) -> Vec3 {
         let time = epoch.add_seconds(time_s);
+        if let Some(p) = self
+            .precise
+            .as_ref()
+            .and_then(|o| o.position_ecef(self.satellites[index].id, time))
+        {
+            return p;
+        }
         match self.broadcast_record(index, time) {
             Some(record) => record.position_ecef(time),
             None => self.satellites[index].orbit.position_ecef(time_s),
@@ -287,6 +309,13 @@ impl Constellation {
         time_s: f64,
     ) -> f64 {
         let time = epoch.add_seconds(time_s);
+        if let Some(c) = self
+            .precise
+            .as_ref()
+            .and_then(|o| o.clock_s(self.satellites[index].id, time))
+        {
+            return c;
+        }
         self.broadcast_record(index, time)
             .map_or(0.0, |r| r.af0_s + r.af1 * time.seconds_since(r.toe))
     }

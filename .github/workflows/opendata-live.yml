@@ -45,6 +45,7 @@ jobs:
           python3 scripts/fetch_open_geodata.py dem --lat 37.6319 --lon 138.9551 --radius-km 0.3 --kind dem5a_png --zoom 15
           pip install hatanaka
           python3 scripts/fetch_open_geodata.py igsobs --station TSKB00JPN --date "$(date -u -d '3 days ago' +%F)"
+          python3 scripts/fetch_open_geodata.py sp3 --date "$(date -u -d '3 days ago' +%F)"
           python3 scripts/fetch_open_geodata.py gim --date "$(date -u -d '3 days ago' +%F)"
           # JMA keeps about ten days; yesterday in Japan is always online.
           python3 scripts/fetch_open_geodata.py amedas --station 40336 --date "$(TZ=Asia/Tokyo date -d yesterday +%F)"

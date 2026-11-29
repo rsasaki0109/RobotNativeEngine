@@ -32,7 +32,8 @@ bin error RMS: default 2.72 dB, calibrated 0.54 dB
 
 GPS above 10°: 7.9 tracked per epoch (TSKB) vs 7.9 (simulated)
 pseudorange residual RMS after broadcast corrections and a per-epoch clock:
-  TSKB 1.85 m; simulated 1.38 m (ionosphere 1.4 x Klobuchar), 1.42 m (UPC global ionosphere map)
+  TSKB 1.85 m; simulated 1.38 m (ionosphere 1.4 x Klobuchar), 1.42 m (UPC global ionosphere map),
+  1.60 m (GIM + IGS precise orbits and clocks as truth, no statistical satellite error)
 ```
 
 * **C/N0.** The default antenna model (36 dB-Hz at the horizon, 48 at the
@@ -56,6 +57,14 @@ pseudorange residual RMS after broadcast corrections and a per-epoch clock:
   [`assets/gnss/upc_gim_20261126_0204.inx`](../../assets/gnss/README.md))
   instead of 1.4 x Klobuchar, the simulated residuals barely change (1.42
   m): on this quiet day the ionosphere is not what the simulation misses.
+* **The real orbits and clocks.** With IGS rapid precise orbits and clocks
+  as the truth (`rne_gnss::parse_sp3`, `Constellation::with_precise_truth`;
+  [`assets/gnss/igs_rapid_orb_20261126_0045_0515.sp3`](../../assets/gnss/README.md))
+  and the statistical satellite error switched off, the receiver suffers the
+  real broadcast orbit and clock error of that hour. The simulated residuals
+  rise to 1.60 m: the gap to TSKB's 1.85 m shrinks from 25 % to 13 %. What
+  is left is the station's own multipath and the centre-of-mass versus
+  antenna-phase-centre offset, which this example does not model.
 
 GLONASS is skipped (no GLONASS orbits in `rne_gnss`); GEONET stations can
 be compared the same way once their RINEX files are at hand (GSI
