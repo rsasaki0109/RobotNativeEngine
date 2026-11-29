@@ -775,12 +775,14 @@ interior instead of a texture model.
 | localizability-aware route | 431 / 465 (93 %) | 0–0.35 m |
 
   No fix on either route was more than 0.3 m off. On five of the eight
-  pairs the shortest route localized nothing for its first 1.6–2.3 m.
+  pairs the shortest route localized nothing over its whole length
+  (1.6–2.3 m).
 
 So, unlike the texture model above, a real camera localizer gives the
 planner something to work with: here the camera's heading matters as much
-as its position, and a route that faces the room's textured side is up to
-40 % longer but keeps the camera localized. This is navigation between
+as its position, and a route that faces the room's textured side is longer (2.97
+against 2.16 m on average over the 415 pairs) but keeps the camera
+localized. This is navigation between
 known places, not yet exploration: the Dr Johnson collision scene is a
 bare floor, so there is no LiDAR map to explore; the field also had to be
 measured beforehand from a map of the room. Next: a pose-graph SLAM in
