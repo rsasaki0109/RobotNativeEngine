@@ -250,7 +250,12 @@ the receiver gives no solution or float solutions scattered 9-144 m
 around the truth, and RTK fixes only now and then. Two rules were tried
 and dropped: refusing ambiguous relocalizations (the robot stayed on dead
 reckoning for 400 s and was lost) and re-anchoring on runs of float fixes
-(they never agree). The planar slice is what fails: with the 3D LiDAR,
+(they never agree). A third, keeping a shadow particle filter at the
+other place an ambiguous relocalization could have chosen and switching
+if it fits better, showed why nothing on the planar scan can help: at
+the critical relocalization both places, 4 m apart, matched every one of
+the next 20 scans with a perfect score. The planar slice of these LOD2
+facades carries no information to tell them apart. With the 3D LiDAR,
 which sees the facades above the street furniture, both areas run at 1 cm
 RMSE under the real sky. (The `--quick` numbers for the nominal sky are
 today's; the tables above predate other recent changes.)
