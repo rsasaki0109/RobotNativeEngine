@@ -8,3 +8,5 @@
   is a weathered grey that no longer burns out in the sun.
 - Example 152's `encode.py --sky day|evening` paints a sky gradient behind the frames'
   transparent sky.
+- Example 152's `encode.py --clean`: one caption line at the bottom instead of the HUD
+  and the minimap, for promotional clips.

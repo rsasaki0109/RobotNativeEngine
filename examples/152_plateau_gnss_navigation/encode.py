@@ -97,6 +97,31 @@ class Minimap:
         out.text((x + out.textlength("robot  ", font=small), ly), "without GNSS", font=small, fill=GHOST_COLOUR)
 
 
+def caption(image, area, frame, width):
+    """`--clean`: one caption line at the bottom, nothing over the scene."""
+    scale = width / image.width
+    image = image.resize((width, round(image.height * scale)), Image.LANCZOS)
+    draw = ImageDraw.Draw(image, "RGBA")
+    small = font(max(11, width // 48))
+    pad = width // 60
+    top = image.height - small.size - 2 * pad
+    draw.rectangle([0, top, width, image.height], fill=(10, 12, 18, 150))
+    colour = SOURCE_COLOURS.get(frame["source"], (220, 220, 220))
+    name = SOURCE_NAMES.get(frame["source"], frame["source"])
+    text = f"{area}   localization: "
+    draw.text((pad, top + pad), text, font=small, fill=(235, 235, 235))
+    x = pad + draw.textlength(text, font=small)
+    draw.text((x, top + pad), name, font=small, fill=colour)
+    x += draw.textlength(name + "   ", font=small)
+    draw.text(
+        (x, top + pad),
+        f"error {frame['error_m']:.2f} m",
+        font=small,
+        fill=(235, 235, 235),
+    )
+    return image
+
+
 def hud(image, area, frame, width, timeline, constellation="GPS+Galileo+QZSS", minimap=None):
     scale = width / image.width
     image = image.resize((width, round(image.height * scale)), Image.LANCZOS)
@@ -227,6 +252,11 @@ def main():
     parser.add_argument("--colors", type=int, default=64)
     parser.add_argument("--label", default="", help="what the run shows, after the area in the title")
     parser.add_argument(
+        "--clean",
+        action="store_true",
+        help="one caption line at the bottom instead of the HUD and the minimap",
+    )
+    parser.add_argument(
         "--sky",
         choices=sorted(SKIES),
         help="paint this sky behind the frames' transparent sky (as rendered without it)",
@@ -241,6 +271,9 @@ def main():
         frame = meta["frames"][k]
         image = with_sky(Image.open(args.capture / frame["file"]), args.sky)
         area = f"{meta['area']}, {args.label}" if args.label else meta["area"]
+        if args.clean:
+            images.append(caption(image, area, frame, args.width))
+            continue
         images.append(
             hud(
                 image,
