@@ -126,8 +126,12 @@ def sky_plot(image, frame, size, heading_rad=None):
     label = font(max(9, size // 11))
     draw.text((cx - label.size // 3, cy - r - 1), "N", font=label, fill=(235, 235, 235))
     dot = max(3, size // 26)
-    # Blocked first, so the received ones draw on top.
-    for az, el, path, _system in sorted(sky, key=lambda s: s[2] != "blocked"):
+    tag = font(max(8, size // 15))
+    # Blocked first, so the received ones draw on top; each labelled with its
+    # system letter and PRN (G GPS, E Galileo, J QZSS, C BeiDou).
+    for entry in sorted(sky, key=lambda s: s[2] != "blocked"):
+        az, el, path, system = entry[:4]
+        prn = entry[4] if len(entry) > 4 else None
         rr = r * (90 - el) / 90
         a = math.radians(az)
         x, y = cx + rr * math.sin(a), cy - rr * math.cos(a)
@@ -136,6 +140,10 @@ def sky_plot(image, frame, size, heading_rad=None):
             draw.ellipse([x - dot + 1, y - dot + 1, x + dot - 1, y + dot - 1], outline=colour + (220,), width=1)
         else:
             draw.ellipse([x - dot, y - dot, x + dot, y + dot], fill=colour + (255,), outline=(10, 12, 18, 255))
+        if prn is not None:
+            name = f"{system}{prn:02d}"
+            shade = (235, 235, 235, 235) if path != "blocked" else (170, 170, 170, 200)
+            draw.text((x + dot + 1, y - tag.size // 2 - 1), name, font=tag, fill=shade)
     counts = {k: sum(1 for s in sky if s[2] == k) for k in SKY_COLOURS}
     small = font(max(9, size // 12))
     parts = [

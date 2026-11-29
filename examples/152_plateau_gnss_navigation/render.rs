@@ -761,6 +761,10 @@ fn push_lidar(scene: &mut RenderScene, city: &PlateauCity, frame: &FrameRecord) 
 
 /// A 3D LiDAR scan: every other return as a small cube, coloured from cyan
 /// near the ground to white up the facades.
+/// How far ground returns are drawn above the ground: over the covers (a
+/// curb's 0.15 m up) and their 0.07 m boxes.
+const GROUND_RETURN_LIFT_M: f64 = 0.2;
+
 fn push_lidar3d(scene: &mut RenderScene, frame: &FrameRecord) {
     let mut bands: [SolidMesh; 3] = Default::default();
     for (i, point) in frame.scan3d.iter().enumerate() {
@@ -768,6 +772,13 @@ fn push_lidar3d(scene: &mut RenderScene, frame: &FrameRecord) {
             continue;
         }
         let height = point.z - frame.ground_m;
+        // Returns off the ground: drawn just above the field and verge
+        // covers, which lie a curb's height up and would hide them.
+        let point = if height < 0.3 {
+            Vec3::new(point.x, point.y, point.z + GROUND_RETURN_LIFT_M)
+        } else {
+            *point
+        };
         let band = if height < 1.5 {
             0
         } else if height < 6.0 {
@@ -775,7 +786,7 @@ fn push_lidar3d(scene: &mut RenderScene, frame: &FrameRecord) {
         } else {
             2
         };
-        bands[band].box_at(pv(*point), Vec3::splat(0.07), Quat::IDENTITY);
+        bands[band].box_at(pv(point), Vec3::splat(0.07), Quat::IDENTITY);
     }
     for (mesh, (colour, glow)) in bands.into_iter().zip([
         ([40, 230, 255], [0.15, 0.8, 1.0]),
@@ -1111,7 +1122,7 @@ pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> R
 }
 
 /// The satellites above the horizon at a frame, for the sky plot of
-/// `encode.py`: `[azimuth deg, elevation deg, path, system]`, the path one of
+/// `encode.py`: `[azimuth deg, elevation deg, path, system, PRN]`, the path one of
 /// `los`, `nlos`, `diffracted` or `blocked`, the system `G`, `E`, `J` or `C`.
 fn sky_plot(frame: &FrameRecord) -> Vec<serde_json::Value> {
     let Some(epoch) = &frame.epoch else {
@@ -1138,7 +1149,8 @@ fn sky_plot(frame: &FrameRecord) -> Vec<serde_json::Value> {
                 (o.azimuth_rad.to_degrees() * 10.0).round() / 10.0,
                 (o.elevation_rad.to_degrees() * 10.0).round() / 10.0,
                 path,
-                system
+                system,
+                o.id.prn
             ])
         })
         .collect()
