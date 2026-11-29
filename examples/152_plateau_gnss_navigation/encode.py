@@ -247,9 +247,8 @@ def graded(image, grade):
     if grade is None:
         return image
     r, g, b = image.split()
-    r = r.point(lambda v: min(255, round(v * 1.10 + 6)))
-    g = g.point(lambda v: min(255, round(v * 1.00 + 2)))
-    b = b.point(lambda v: min(255, round(v * 0.86 + 10)))
+    r = r.point(lambda v: min(255, round(v * 1.08)))
+    b = b.point(lambda v: round(v * 0.90))
     return Image.merge("RGB", (r, g, b))
 
 
