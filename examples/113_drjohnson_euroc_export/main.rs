@@ -338,7 +338,6 @@ fn fixed_test(output: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-#[allow(clippy::too_many_lines)] // TODO(cleanup): split (223/150 lines); see PR body
 /// The grid `--localizability-grid` renders: base positions (RNE world
 /// `x`, `z`) every 0.25 m over the open floor around the route, each facing
 /// eight ways.
@@ -450,6 +449,7 @@ fn localizability_grid(output: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)] // TODO(cleanup): split (223/150 lines); see PR body
 fn main() -> Result<(), Box<dyn Error>> {
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if raw_args.iter().any(|a| a == "--localizability-grid") {
