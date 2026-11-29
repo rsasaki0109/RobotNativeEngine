@@ -1,2 +1,3 @@
 - Example 152 scores planar scans against the facades only (`LikelihoodConfig::surface_only`), as a SLAM-built map would hold them, and the factor graph re-anchors runs under 2 m without the departure check (`FactorGraphConfig::gnss_reanchor_departure_min_offset_m`).
 - Example 152's navigation and real-sky tables are re-run with it: Nishi-Shinjuku's hybrid goes from 1.26 to 0.19 m RMSE (real sky 4.61 to 0.05 m), the factor graph from 0.58 to 0.28 m; a new `--aliasing` section maps the look-alike stretches.
+- Example 152's conditions and BeiDou tables are re-run too: all 96 runs reach the goal; the hybrid's Nishi-Shinjuku crowd + rain runs are the one cell that got worse (2.21 m RMSE median, was 1.81 m).

@@ -319,65 +319,53 @@ runs the map-aided GNSS + QZSS configuration with both localizers under:
 
 `--seeds N` repeats each with N different noise realizations (receiver
 noise, satellite errors, LiDAR noise, pedestrians); seed 0 is the run
-above. Summary over 3 seeds:
+above. Summary over 3 seeds (re-run on 2026-11-29 with the facades-only
+likelihood field of `--aliasing`; the old values are below):
 
 | Area | Condition | Hybrid: goal | RMSE median / worst | Max | Factor graph: goal | RMSE median / worst | Max |
 |------|-----------|--------------|---------------------|-----|--------------------|---------------------|-----|
-| Shibuya | clear | 3/3 | 0.18 / 0.39 m | 2.8 m | 3/3 | 0.12 / 0.31 m | 3.3 m |
-| Shibuya | crowd | 3/3 | 0.44 / 1.02 m | 5.9 m | 3/3 | 0.48 / 0.52 m | 4.8 m |
-| Shibuya | crowd + rain | 3/3 | 0.83 / 0.91 m | 7.3 m | 3/3 | 0.68 / 0.80 m | 6.3 m |
-| Shibuya | glass from 20 m | 3/3 | 0.24 / 0.30 m | 2.4 m | 3/3 | 0.07 / 0.07 m | 0.8 m |
-| Nishi-Shinjuku | clear | 3/3 | 1.27 / 3.81 m | 9.3 m | 3/3 | 0.61 / 1.17 m | 8.7 m |
-| Nishi-Shinjuku | crowd | **2/3** | 1.93 / 42.61 m | 60.2 m | 3/3 | 1.13 / 1.83 m | 13.7 m |
-| Nishi-Shinjuku | crowd + rain | 3/3 | 1.81 / 13.37 m | 47.8 m | 3/3 | 1.54 / 1.63 m | 12.6 m |
-| Nishi-Shinjuku | glass from 20 m | 3/3 | 1.19 / 1.36 m | 11.6 m | 3/3 | 0.59 / 0.84 m | 5.3 m |
+| Shibuya | clear | 3/3 | 0.18 / 0.33 m | 3.1 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
+| Shibuya | crowd | 3/3 | 0.21 / 0.60 m | 6.2 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
+| Shibuya | crowd + rain | 3/3 | 0.11 / 0.70 m | 4.1 m | 3/3 | 0.03 / 0.05 m | 1.6 m |
+| Shibuya | glass from 20 m | 3/3 | 0.18 / 0.29 m | 2.9 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
+| Nishi-Shinjuku | clear | 3/3 | 0.19 / 0.37 m | 3.8 m | 3/3 | 0.14 / 0.28 m | 2.2 m |
+| Nishi-Shinjuku | crowd | 3/3 | 0.19 / 0.23 m | 3.3 m | 3/3 | 0.23 / 0.52 m | 4.7 m |
+| Nishi-Shinjuku | crowd + rain | 3/3 | 2.21 / 3.25 m | 28.7 m | 3/3 | 0.13 / 0.32 m | 2.3 m |
+| Nishi-Shinjuku | glass from 20 m | 3/3 | 0.26 / 0.38 m | 5.2 m | 3/3 | 0.34 / 0.36 m | 3.1 m |
 
-Before the three options above, the hybrid reached the goal in 2/3
-Shibuya crowd + rain runs (RMSE median 15 m) and in 0/3 Nishi-Shinjuku
-crowd and crowd + rain runs.
+All 48 runs reach the goal. Scoring the scans against the facades
+only (instead of the filled-in slice) helps most where it was worst: the
+factor graph runs at 3 cm in every Shibuya condition (it was 0.07-0.68 m)
+and at 0.13-0.34 m in Nishi-Shinjuku (0.59-1.54 m), and the hybrid's
+Nishi-Shinjuku crowd runs, one of which was lost (1.93 / 42.61 m), are
+at 0.19 / 0.23 m.
 
-Both localizers keep the robot going through crowds, rain and glass in
-47 of 48 runs. The factor graph reaches the goal in all 24 and never
-dead-reckons for more than 0.1 s; the crowd and the rain roughly double or
-triple its error, and its worst moments (up to 14 m in the Nishi-Shinjuku
-crowd) are short and corrected by the next good RTK fix. The hybrid is now
-as accurate in Shibuya, a little less so in Nishi-Shinjuku, and has the
-one failure. Approaching a corner west of the station (about (−20, −45) m)
-along a street that constrains the scan only across it, the estimate
-stops while the robot walks on: for over a second both scan matches pull
-it back to the same spot with high scores (0.92–0.96) and a tight
-covariance, while the robot swerves and briefly waits for a pedestrian
-beside it. A person walking within a metre of a facade or pole is not
-dropped as unmapped, and one who keeps pace with the robot looks like a
-fixed feature. The particle filter's estimate is right along the street
-at that moment, but 1.5 m off across it, so it is re-seeded onto the
-EKF's match rather than the other way round. The estimate leaves the
-corner 2–4 m off, the robot drifts into a deep canyon and stops there for
-613 s, where the receiver tracks 5–6 satellites and its float solutions
-wander by metres, so nothing trustworthy can re-anchor it. Dropping
+One cell got worse: the hybrid in the Nishi-Shinjuku crowd + rain, at
+2.21 / 3.25 m (was 1.81 / 13.37 m), with an excursion of 17-29 m and up to
+32 s of dead reckoning in all three runs. Rain triples the range noise and
+returns some beams off drops; a likely cause is that against a field
+that rewards only the facades fewer of those noisy points score, so the
+hybrid's matches fall below its thresholds there for a while. It has not
+been traced yet.
+
+Before this change (the table as it was, RMSE median / worst):
+
+| Area | Condition | Hybrid | Factor graph |
+|------|-----------|--------|--------------|
+| Shibuya | clear / crowd / crowd + rain / glass | 0.18 / 0.44 / 0.83 / 0.24 m | 0.12 / 0.48 / 0.68 / 0.07 m |
+| Nishi-Shinjuku | clear / crowd / crowd + rain / glass | 1.27 / 1.93 (one run lost, 42.61) / 1.81 / 1.19 m | 0.61 / 1.13 / 1.54 / 0.59 m |
+
+That one lost run was traced: approaching a corner west of the station
+(about (−20, −45) m) along a street that constrains the scan only across
+it, both scan matches pulled the estimate back to the same spot with high
+scores while the robot walked on beside a pedestrian, and the robot
+drifted into a deep canyon and stopped there for 613 s. Two remedies were
+tried then and dropped, each moving the failure to another run: dropping
 returns from 0.5 m of mapped structure (`lidar_unmapped_distance_m`)
-instead of 1 m gets this run through and improves the rain runs (worst
-RMSE 4.2 m instead of 13.4 m), but loses another crowd run, so the
-example keeps 1 m.
-
-`lidar_motion_check_scans` targets the lock itself: when the matched
-positions stay put while the wheels move, the matches are not fused until
-one agrees with the estimate again. It gets the stuck run through too,
-but over the 24 runs the hybrid still reaches the goal in 23, with the
-failure elsewhere (RMSE median, m):
-
-| Hybrid | Shibuya clear / crowd / rain / glass | Nishi-Shinjuku clear / crowd / rain / glass | Failed run |
-|--------|--------------------------------------|---------------------------------------------|------------|
-| as above | 0.18 / 0.44 / 0.83 / 0.24 | 1.27 / 1.93 / 1.81 / 1.19 | Nishi-Shinjuku crowd (lost) |
-| + motion check (10 scans) | 0.23 / 0.57 / 0.25 / 0.21 | 1.61 / 1.29 / 4.07 / 2.38 | Nishi-Shinjuku crowd + rain (lost) |
-
-Every fix for one run moves the failure to another: a switching arbiter
-that trusts one source at a time stays brittle among these towers,
-which the factor graph, weighing a few seconds of all of them together,
-is not. The example leaves the motion check off. Its other dead reckoning stretches (up to
-183 s) are also safety stops, not driving blind. The glass canyon matters
-less than expected: more multipath, but the NLOS exclusion and the robust
-kernels take most of it.
+instead of 1 m, and `lidar_motion_check_scans`, which does not fuse
+matches that stay put while the wheels move. The example leaves both
+off. The glass canyon matters less than expected: more multipath, but the
+NLOS exclusion and the robust kernels take most of it.
 
 ### With BeiDou (`--beidou`)
 
@@ -388,22 +376,24 @@ max error):
 
 | Area | Condition | Hybrid: goal | RMSE | Max | Factor graph: goal | RMSE | Max |
 |------|-----------|--------------|------|-----|--------------------|------|-----|
-| Shibuya | clear | 3/3 | 0.31 / 0.35 m | 4.8 m | 3/3 | 0.06 / 0.13 m | 1.7 m |
-| Shibuya | crowd | 3/3 | 0.10 / 0.14 m | 1.7 m | 3/3 | 0.45 / 0.67 m | 7.0 m |
-| Shibuya | crowd + rain | 3/3 | 0.43 / 1.80 m | 10.0 m | 3/3 | 0.29 / 0.51 m | 5.0 m |
-| Shibuya | glass from 20 m | 3/3 | 0.13 / 0.27 m | 3.0 m | 3/3 | 0.07 / 0.36 m | 3.1 m |
-| Nishi-Shinjuku | clear | 3/3 | 1.58 / 1.59 m | 9.0 m | 3/3 | 0.68 / 0.75 m | 5.4 m |
-| Nishi-Shinjuku | crowd | 3/3 | 1.14 / 1.35 m | 7.1 m | 3/3 | 0.76 / 1.00 m | 6.8 m |
-| Nishi-Shinjuku | crowd + rain | 3/3 | 1.39 / 1.66 m | 9.1 m | 3/3 | 0.86 / 5.86 m | 26.1 m |
-| Nishi-Shinjuku | glass from 20 m | 3/3 | 1.13 / 1.37 m | 9.5 m | 3/3 | 0.64 / 0.71 m | 6.1 m |
+| Shibuya | clear | 3/3 | 0.20 / 0.24 m | 2.7 m | 3/3 | 0.03 / 0.40 m | 2.9 m |
+| Shibuya | crowd | 3/3 | 0.16 / 0.30 m | 4.2 m | 3/3 | 0.03 / 0.03 m | 0.2 m |
+| Shibuya | crowd + rain | 3/3 | 0.10 / 0.18 m | 1.7 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
+| Shibuya | glass from 20 m | 3/3 | 0.25 / 0.48 m | 3.8 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
+| Nishi-Shinjuku | clear | 3/3 | 0.07 / 0.08 m | 1.9 m | 3/3 | 0.14 / 0.25 m | 2.3 m |
+| Nishi-Shinjuku | crowd | 3/3 | 0.10 / 0.12 m | 1.5 m | 3/3 | 0.09 / 0.09 m | 1.0 m |
+| Nishi-Shinjuku | crowd + rain | 3/3 | 0.08 / 0.09 m | 1.0 m | 3/3 | 0.06 / 0.19 m | 1.8 m |
+| Nishi-Shinjuku | glass from 20 m | 3/3 | 0.11 / 0.16 m | 1.8 m | 3/3 | 0.08 / 0.09 m | 0.9 m |
 
-RTK fixed rises from 37–60 % to 68–89 % of the time in Shibuya and from
-28–37 % to 49–59 % in Nishi-Shinjuku, and the time without any solution
-drops from 7–10 % to 2–3 % and from 35–37 % to 17–20 %. Both localizers
-reach the goal in all 48 runs; the hybrid's Nishi-Shinjuku crowd failure
-is gone. Most medians improve; the hybrid in clear Nishi-Shinjuku does
-not (1.58 m, with one 42 s dead-reckoning stretch), and one factor-graph rain run there has a 26 m excursion
-before a fix pulls it back.
+Re-run on 2026-11-29 with the facades-only field. Both localizers reach
+the goal in all 48 runs, and every Nishi-Shinjuku cell is now under
+0.15 m RMSE median (the hybrid was 1.13-1.58 m, the factor graph
+0.64-0.86 m, with one 26 m rain excursion). BeiDou also takes away the
+hybrid's crowd + rain regression above (0.08 m instead of 2.21 m): with
+more satellites GNSS holds the robot where the LiDAR gives up. RTK fixed
+rises from 37–60 % to 68–89 % of the time in Shibuya and from 28–37 % to
+49–59 % in Nishi-Shinjuku, and the time without any solution drops from
+7–10 % to 2–3 % and from 35–37 % to 17–20 %.
 
 The first BeiDou runs found a factor-graph failure (2 of 3 Nishi-Shinjuku
 crowd and crowd + rain runs, up to 590 m off). Along a street that
@@ -441,18 +431,19 @@ the planar scan match (`update_lidar_match`); while the hybrid is dead
 reckoning, a search over its uncertainty, once a second, relocalizes it.
 
 Summary over 3 seeds, RMSE median (the 2D slice's, from the table above, in
-brackets):
+brackets, as re-run with the facades-only field; the 3D runs themselves
+were not re-run, as their matches do not use the planar field):
 
 | Area | Condition | Hybrid: goal | RMSE median | Factor graph: goal | RMSE median |
 |------|-----------|--------------|-------------|--------------------|-------------|
-| Shibuya | clear | 3/3 | 0.03 m (0.18) | 3/3 | 0.00 m (0.12) |
-| Shibuya | crowd | 3/3 | 0.02 m (0.44) | 3/3 | 0.00 m (0.48) |
-| Shibuya | crowd + rain | 3/3 | 0.03 m (0.83) | 3/3 | 0.00 m (0.68) |
-| Shibuya | glass from 20 m | 3/3 | 0.03 m (0.24) | 3/3 | 0.00 m (0.07) |
-| Nishi-Shinjuku | clear | 3/3 | 0.01 m (1.27) | 3/3 | 0.00 m (0.61) |
-| Nishi-Shinjuku | crowd | 3/3 | 0.01 m (1.93, 2/3) | 3/3 | 0.00 m (1.13) |
-| Nishi-Shinjuku | crowd + rain | 3/3 | 0.01 m (1.81) | 3/3 | 0.00 m (1.54) |
-| Nishi-Shinjuku | glass from 20 m | 3/3 | 0.01 m (1.19) | 3/3 | 0.00 m (0.59) |
+| Shibuya | clear | 3/3 | 0.03 m (0.18) | 3/3 | 0.00 m (0.03) |
+| Shibuya | crowd | 3/3 | 0.02 m (0.21) | 3/3 | 0.00 m (0.03) |
+| Shibuya | crowd + rain | 3/3 | 0.03 m (0.11) | 3/3 | 0.00 m (0.03) |
+| Shibuya | glass from 20 m | 3/3 | 0.03 m (0.18) | 3/3 | 0.00 m (0.03) |
+| Nishi-Shinjuku | clear | 3/3 | 0.01 m (0.19) | 3/3 | 0.00 m (0.14) |
+| Nishi-Shinjuku | crowd | 3/3 | 0.01 m (0.19) | 3/3 | 0.00 m (0.23) |
+| Nishi-Shinjuku | crowd + rain | 3/3 | 0.01 m (2.21) | 3/3 | 0.00 m (0.13) |
+| Nishi-Shinjuku | glass from 20 m | 3/3 | 0.01 m (0.26) | 3/3 | 0.00 m (0.34) |
 
 Both reach the goal in all 24 runs and never dead-reckon for more than
 0.2 s. The scan sees over the crowd to the facades, their setbacks and the
