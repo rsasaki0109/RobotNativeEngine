@@ -5419,6 +5419,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "sanjo_sidewalk_robot"
+version = "0.4.0"
+dependencies = [
+ "rne_core",
+ "rne_gnss",
+ "rne_math",
+ "rne_nav",
+ "rne_opendata",
+ "rne_plateau",
+ "rne_slam",
+]
+
+[[package]]
 name = "scene_episode"
 version = "0.4.0"
 dependencies = [

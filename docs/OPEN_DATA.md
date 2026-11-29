@@ -130,6 +130,17 @@ PLATEAU at Kita-Sanjo (98 % of footprints coincide, tagged heights a median
 1.1 m off) and routes a sidewalk robot and a car between example 169's
 stops: 1.84 and 2.07 times the drone's straight line.
 
+## A sidewalk robot on real roads
+
+[Example 173](../examples/173_sanjo_sidewalk_robot/README.md) walks a
+delivery robot 1.06 km along OSM's foot route at Kita-Sanjo, localizing
+with single-point GNSS under the real sky and a planar LiDAR matched to a
+map rasterized from PLATEAU (OSM footprints where PLATEAU's tile ends).
+Single-point GNSS holds it to 1-2 m; led by a 60 m LiDAR, the hybrid
+localizer holds 0.49 m and every drop lands within 0.41 m. The localizer
+needs example 152's settings for PLATEAU streets: with its defaults, a
+featureless street left the LiDAR estimate 52 m behind the robot.
+
 ## Limits
 
 * The DEM10B tiles are about 10 m (7.7 m pixels at zoom 14, latitude 36°)
