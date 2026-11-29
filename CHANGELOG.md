@@ -7,6 +7,11 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Fixed
 
+- `rne_slam`: `Slam2d`'s default single-scan loop closures are confirmed before they are
+  added: a closure waits until one found within the next three keyframes corrects the pose
+  the same way (5 cm, 0.05 rad), then both are added. Example 164's office runs with
+  information gain had 24 wrong closures of 334 and now none (SLAM error 0.131 →
+  0.082 m); no world got worse.
 - `rne_slam`: `SlamConfig`'s default scan matcher runs five coarse-to-fine levels instead
   of three, refining to 0.006 rad and 9 mm instead of 0.025 rad and 3.75 cm. A smaller
   correction was never made, so odometry heading bias passed through every keyframe.
@@ -21,7 +26,25 @@ All notable changes to Robot Native Engine are documented in this file. New entr
   closures, which the old solver ignored, now bend the trajectory. Example 164's replay
   hash changes to `230d7c872fe7b908`; see `docs/PLAN_ACTIVE_SLAM.md`.
 
+### Removed
+
+- `modules/robot-foresight`, `modules/robot-navigation`, `modules/robot-manipulation` and
+  examples 165 and 166: they moved, with their history, to
+  [robot-foresight](https://github.com/rsasaki0109/robot-foresight),
+  [robot-navigation](https://github.com/rsasaki0109/robot-navigation) and
+  [robot-manipulation](https://github.com/rsasaki0109/robot-manipulation) (examples
+  `drone_warehouse` and `arm_shared_workspace`), gathered by
+  [robot-stack](https://github.com/rsasaki0109/robot-stack); see ADR 037. `rne_legged` stays
+  and is also published as [robot-locomotion](https://github.com/rsasaki0109/robot-locomotion).
+
 ### Added
+
+- `robot_navigation::planar` now carries the rest of `rne_nav` (everything but its ECS
+  components, resources and systems): layers, elevation and terrain, tiles, map merge and
+  map I/O, scans and point clouds, the transform tree (with `rne_math::Transform3` ported as
+  `planar::Transform3`), EKF and NavSat fusion, avoidance, recovery, behaviour trees, drive
+  models, traffic coordination, buildings, elevators and call buttons. All 125 of their tests
+  carried over and pass; `rne_nav` is unchanged (ADR 037).
 
 - `modules/robot-foresight`, `modules/robot-navigation`, `modules/robot-manipulation`
   (ADR 037, `docs/FORESIGHT.md`): standalone modules, free of RNE crates, for planning

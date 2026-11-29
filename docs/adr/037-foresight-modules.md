@@ -1,6 +1,7 @@
 # ADR 037: Foresight modules for space-time navigation and manipulation
 
-- Status: Accepted
+- Status: Accepted; implemented (the modules have moved out, see
+  "Splitting into repositories")
 - Date: 2026-11-28
 
 ## Context
@@ -45,7 +46,7 @@ Dependency rules (added to `AGENTS.md`):
 
 - `robot_foresight` depends on `glam`, `serde`, `serde_json` and `thiserror`
   only; the other two add `robot_foresight` (and `robot_navigation` keeps
-  `thiserror` for the ported 2D errors).
+  `thiserror` and `serde_json` for the ported 2D errors and map files).
 - None of them depends on an RNE crate, a renderer, a physics backend, ROS 2,
   Nav2 or a learning runtime. Learned models are `InferenceModel`
   implementations supplied by the caller (an adapter wraps ONNX or an
@@ -69,7 +70,7 @@ with `rne_math::Vec3` replaced by `glam::DVec3`, behaviour and tests intact:
 
 | from | to | change |
 |---|---|---|
-| `rne_nav::{pose2d, grid, costmap, path, planner, control, dwa}` | `robot_navigation::planar` | `Pose2d::to_transform3` → `to_affine3` (`glam::DAffine3`) |
+| every `rne_nav` module except `components`, `resources` and `systems` (ECS glue) | `robot_navigation::planar` | `rne_math::Transform3` ported as `planar::Transform3`; `Pose2d::to_affine3` added |
 | `rne_nav::ObstacleTracker` | `robot_foresight::ObstacleTracker` | 3D, own clock, bounded timestamped history, `agent_tracks()` for forecasters; `ForesightError` instead of `DynamicError` |
 
 `rne_nav` keeps its copies: it is a published crate in the Rust API
@@ -77,19 +78,30 @@ baseline, and re-exporting from the modules would change its public types.
 Once the modules leave the workspace, `rne_nav` can depend on them and
 re-export. Not ported, because they are tied to RNE types: `rne_planning`
 (planning scene and groups over `rne_robot` entities and the ECS), the
-`rne_nav` ECS resources and systems, and `rne_slam`. The remaining
-`rne_nav` modules that depend only on `rne_math` (layers, recovery,
-avoidance, coordination, tf, map I/O, the multi-floor building model) can
-move the same way when a module needs them.
+`rne_nav` ECS components, resources and systems, and `rne_slam`.
 
 ## Splitting into repositories
 
-Each module is a directory with its own `Cargo.toml`, README, sources and
-tests, so `git subtree split --prefix modules/robot-navigation` yields its
-history. A split crate replaces `*.workspace = true` with literal values
-and depends on `robot_foresight` by git or registry. `robot_foresight`
-either becomes a third repository or is vendored into the other two. The
-split itself needs new repositories and is left to the maintainer.
+Done on 2026-11-28. `git subtree split` moved each module out with its
+history:
+
+| from | to |
+|---|---|
+| `modules/robot-foresight` | [robot-foresight](https://github.com/rsasaki0109/robot-foresight) |
+| `modules/robot-navigation` (+ example 165 as `drone_warehouse`) | [robot-navigation](https://github.com/rsasaki0109/robot-navigation) |
+| `modules/robot-manipulation` (+ example 166 as `arm_shared_workspace`) | [robot-manipulation](https://github.com/rsasaki0109/robot-manipulation) |
+| `crates/rne_legged` (copied; RNE keeps its crate) | [robot-locomotion](https://github.com/rsasaki0109/robot-locomotion) |
+
+Each split crate has literal manifest values, its own CI, and depends on
+`robot_foresight` by git at a pinned revision.
+[robot-stack](https://github.com/rsasaki0109/robot-stack) gathers them with
+robot-perception, robot-planning, robot-control and robot-localization.
+
+`modules/` and examples 165 and 166 were then removed from RNE so the code
+has one source. RNE does not depend on the split crates: `deny.toml`
+forbids git dependencies, and nothing in RNE needs them. Fixes go to the
+split repositories (the first, a planar space-time A* fix, landed there
+only).
 
 ## Alternatives considered
 

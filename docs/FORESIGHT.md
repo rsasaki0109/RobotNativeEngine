@@ -1,9 +1,19 @@
 # Foresight: navigation and manipulation against the future
 
-`modules/robot-foresight`, `modules/robot-navigation` and
-`modules/robot-manipulation` are standalone Rust crates for planning in a
-world that moves. They depend on no RNE crate ([ADR 037](adr/037-foresight-modules.md))
-and are meant to become their own repositories.
+Forecast-aware planning started in RNE and now lives in its own
+repositories ([ADR 037](adr/037-foresight-modules.md)), Rust crates that
+depend on no RNE crate:
+
+| repository | crate | contents |
+|---|---|---|
+| [robot-foresight](https://github.com/rsasaki0109/robot-foresight) | `robot_foresight` | forecasts, the hybrid learned/classical pipeline, tracking |
+| [robot-navigation](https://github.com/rsasaki0109/robot-navigation) | `robot_navigation` | 3D space-time navigation; `planar`, the `rne_nav` 2D stack without its ECS glue |
+| [robot-manipulation](https://github.com/rsasaki0109/robot-manipulation) | `robot_manipulation` | forecast-aware arm motion and grasp planning |
+| [robot-locomotion](https://github.com/rsasaki0109/robot-locomotion) | `robot_locomotion` | `rne_legged`'s walking templates |
+| [robot-stack](https://github.com/rsasaki0109/robot-stack) | `robot_stack` | all of the above plus perception, planning, control and localization, pinned together; a tracker-to-forecast bridge |
+
+This page is the overview; each repository's README and rustdoc is the
+reference.
 
 | | 2D costmap stack (`rne_nav`, Nav2-style) | foresight modules |
 |---|---|---|
@@ -74,9 +84,13 @@ println!("{}", decision.summary());
 - `ForecastCertifier`: start state, speed limits, static clearance, forecast
   risk over the trajectory and a hold period after arrival, goal reached.
 
-- `planar`: the classical 2D stack ported from `rne_nav` (occupancy grid,
-  inflated costmap, A* `plan_path`, pure pursuit, DWA), for robots that only
-  need a plane.
+- `planar`: the whole classical 2D stack ported from `rne_nav` (everything
+  but its ECS glue), for robots that only need a plane: occupancy and tiled
+  grids, costmaps with voxel/keepout/speed layers, elevation and terrain,
+  map merge and JSON map I/O, laser scans and point clouds, the transform
+  tree, EKF and NavSat fusion, A*, pure pursuit, DWA, velocity-obstacle
+  avoidance, recovery behaviours, behaviour trees, drive models, multi-robot
+  traffic coordination, and multi-floor buildings with elevators.
 
 Perception enters through `robot_foresight::ObstacleTracker` (ported from
 `rne_nav`): detections in, timestamped `AgentTrack`s out, ready for any
@@ -100,20 +114,24 @@ forecaster.
 
 ## Examples
 
-- [Example 165](../examples/165_foresight_drone_warehouse/main.rs): a drone
+- [robot-navigation `drone_warehouse`](https://github.com/rsasaki0109/robot-navigation/blob/main/examples/drone_warehouse.rs) (formerly RNE example 165): a drone
   in a 20 × 12 × 3 m warehouse aisle, a forklift head-on and a worker about
   to cross. Planned on a snapshot, the drone hits the forklift (−0.65 m);
   on a constant-velocity forecast it passes the forklift on the worker's
   side and hits the worker (−0.65 m); on the blended learned + constant-velocity
   forecast it passes on the other side, 0.50 m clear of both.
-- [Example 166](../examples/166_foresight_arm_shared_workspace/main.rs): an
+- [robot-manipulation `arm_shared_workspace`](https://github.com/rsasaki0109/robot-manipulation/blob/main/examples/arm_shared_workspace.rs) (formerly RNE example 166): an
   antipodal grasp is chosen by friction and a learned scorer and certified
   by IK; the swing across the table must pass where a hand rests until
   t = 2 s. The classical direct sweep waits 1.8 s and arrives at 3.00 s; the
   learned via-point route lifts the elbow over the hand, certifies, and
   arrives at 1.40 s.
 
-The models in both examples are labelled stand-ins (`*_standin_v0`): small
+- [robot-stack `warehouse_pick`](https://github.com/rsasaki0109/robot-stack/blob/main/examples/warehouse_pick.rs):
+  tracker, forecast, space-time base navigation, grasp and an arm reach
+  retimed around a coworker's hand, through four crates.
+
+The models in the first two examples are labelled stand-ins (`*_standin_v0`): small
 closures with the shapes a trained network would have. The numbers above
 show the plumbing and the safety gate, not the quality of a trained model.
 
