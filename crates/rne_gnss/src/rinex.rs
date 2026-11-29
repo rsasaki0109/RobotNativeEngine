@@ -117,6 +117,10 @@ pub struct RinexEphemeris {
     /// Broadcast health word as written in the file (see
     /// [`Self::is_healthy`]).
     pub health: u32,
+    /// Broadcast group delay in seconds (GPS/QZSS TGD, Galileo BGD E5a/E1,
+    /// BeiDou TGD1): single-frequency L1/E1/B1 users subtract it from the
+    /// satellite clock.
+    pub tgd_s: f64,
 }
 
 impl RinexEphemeris {
@@ -480,6 +484,7 @@ fn parse_record(
         GnssTime::new(week as u32, toe_sow)
     };
     let health = field(6, 1)? as u32;
+    let tgd_s = field(6, 2)?;
     Ok(RinexEphemeris {
         id: SatelliteId { system, prn },
         toc,
@@ -504,6 +509,7 @@ fn parse_record(
         omega_dot_rad_s: field(4, 3)?,
         idot_rad_s: field(5, 0)?,
         health,
+        tgd_s,
     })
 }
 

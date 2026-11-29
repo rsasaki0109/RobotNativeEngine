@@ -222,6 +222,19 @@ geometry predicts for 140° E. In a 20 m street between 40 m glass
 buildings the real sky leaves 9.0 satellites in line of sight against 6.2
 nominal and an HDOP of 0.67 against 1.20.
 
+### Checked against a real receiver
+
+`rne_gnss::parse_rinex3_observation` reads real receiver observations
+(RINEX 3). [Example 171](../examples/171_tskb_sim2real/README.md) puts the
+simulated receiver at the IGS station TSKB in Tsukuba under the same real
+sky and compares GPS L1 C/A: the default antenna model is 2.7 dB off TSKB's
+C/N0-against-elevation curve, a least-squares fit (31.0 dB-Hz at the
+horizon, 52.0 at the zenith) brings it within 0.5 dB, both track 7.9
+satellites above 10°, and after the same processing the real pseudorange
+residuals (1.85 m RMS) are about a quarter larger than the simulated ones
+(1.38 m). `RinexEphemeris::tgd_s` carries the broadcast group delay that
+single-frequency processing of real data needs.
+
 Measured surface weather can replace the standard atmosphere as the true
 troposphere: `AtmosphereConfig::truth_weather` takes an
 `rne_gnss::SurfaceWeather` (for example from a JMA AMeDAS observation

@@ -6058,6 +6058,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tskb_sim2real"
+version = "0.4.0"
+dependencies = [
+ "rne_gnss",
+ "rne_math",
+]
+
+[[package]]
 name = "tsukuba_3dgs_background"
 version = "0.4.0"
 dependencies = [

@@ -11,7 +11,7 @@
 //!
 //! Run: `cargo run -p opendata_live_check --example 170_opendata_live_check [-- DIR]`
 
-use rne_gnss::{parse_rinex3_navigation, GnssSystem};
+use rne_gnss::{parse_rinex3_navigation, parse_rinex3_observation, GnssSystem};
 use rne_opendata::{decode_gsi_png, parse_amedas_point_json, parse_gsi_txt, TileId};
 use std::path::{Path, PathBuf};
 
@@ -75,6 +75,33 @@ fn check_rinex(text: &str) -> Result<String, String> {
     ))
 }
 
+fn check_observations(text: &str) -> Result<String, String> {
+    let obs = parse_rinex3_observation(text).map_err(|e| e.to_string())?;
+    if obs.epochs.is_empty() {
+        return Err("no epochs".into());
+    }
+    let mut ranges = 0;
+    for epoch in &obs.epochs {
+        for s in &epoch.satellites {
+            if let Some(range) = obs.value(s, "C1C") {
+                // GNSS pseudoranges from the ground: 19,000-48,000 km.
+                if !(1.9e7..4.8e7).contains(&range) {
+                    return Err(format!("{} C1C {range:.0} m out of range", s.id));
+                }
+                ranges += 1;
+            }
+        }
+    }
+    if ranges == 0 {
+        return Err("no C1C pseudoranges".into());
+    }
+    Ok(format!(
+        "{} at {} epochs, {ranges} C1C pseudoranges",
+        obs.marker,
+        obs.epochs.len()
+    ))
+}
+
 fn check_tile(path: &Path, bytes: &[u8]) -> Result<String, String> {
     let id = tile_id(path).ok_or("path is not <z>/<x>/<y>")?;
     let tile = if path.extension().is_some_and(|e| e == "png") {
@@ -123,7 +150,16 @@ fn check_file(path: &Path) -> Option<Check> {
     let name = path.to_string_lossy();
     let bytes = std::fs::read(path).ok()?;
     let result = if name.ends_with(".rnx") {
-        check_rinex(&String::from_utf8_lossy(&bytes))
+        let text = String::from_utf8_lossy(&bytes);
+        if text
+            .lines()
+            .next()
+            .is_some_and(|l| l.get(20..21) == Some("O"))
+        {
+            check_observations(&text)
+        } else {
+            check_rinex(&text)
+        }
     } else if (name.contains("dem") || name.contains("gsi"))
         && (name.ends_with(".png") || name.ends_with(".txt"))
     {

@@ -9,6 +9,8 @@
 //!   reproduce the simulated orbits exactly, for external solvers.
 //! * [`rinex`] — real broadcast ephemerides from RINEX 3 navigation files
 //!   (open IGS data): the sky of a real date and place.
+//! * [`rinex_obs`] — real receiver observations (RINEX 3) to set against
+//!   the simulated receiver.
 //! * [`atmosphere`] — Klobuchar ionosphere and Saastamoinen troposphere.
 //! * [`raytrace`] — line-of-sight occlusion, multi-bounce specular
 //!   reflections (image method), and knife-edge diffraction over box edges,
@@ -40,6 +42,7 @@ pub mod raytrace;
 pub mod receiver;
 pub mod resources;
 pub mod rinex;
+pub mod rinex_obs;
 pub mod scene;
 pub mod signal;
 pub mod solver;
@@ -68,6 +71,9 @@ pub use receiver::{
 pub use resources::GnssEnvironment;
 pub use rinex::{
     gnss_time_from_calendar, parse_rinex3_navigation, RinexEphemeris, RinexError, RinexNavigation,
+};
+pub use rinex_obs::{
+    parse_rinex3_observation, ObservationEpoch, RinexObsError, RinexObservations, SatelliteRecord,
 };
 pub use scene::{
     FacetSource, FoliageVolume, GnssScene, GroundPlane, RayHit, SceneBox, SurfaceMaterial,

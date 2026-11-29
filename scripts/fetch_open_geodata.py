@@ -8,6 +8,9 @@
     # The IGS merged broadcast ephemerides (RINEX 3) of one day:
     python3 scripts/fetch_open_geodata.py brdc --date 2026-11-26
 
+    # Observations of an IGS station (needs `pip install hatanaka`):
+    python3 scripts/fetch_open_geodata.py igsobs --station TSKB00JPN --date 2026-11-26
+
     # JMA AMeDAS ten-minute weather of one station and day (last ~10 days only):
     python3 scripts/fetch_open_geodata.py amedas --station 40336 --date 2026-11-26
 
@@ -100,6 +103,24 @@ def fetch_brdc(args):
     print(path)
 
 
+IGSOBS = "https://igs.bkg.bund.de/root_ftp/IGS/obs/{year}/{doy:03d}/{station}_R_{year}{doy:03d}0000_01D_30S_MO.crx.gz"
+
+
+def fetch_igsobs(args):
+    date = datetime.date.fromisoformat(args.date)
+    doy = date.timetuple().tm_yday
+    url = IGSOBS.format(year=date.year, doy=doy, station=args.station)
+    path = OUT / "igsobs" / pathlib.Path(url).name.replace(".crx.gz", ".rnx")
+    if not path.exists():
+        try:
+            import hatanaka
+        except ImportError:
+            sys.exit("igsobs needs the hatanaka package: pip install hatanaka")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(hatanaka.decompress(get(url)))
+    print(path)
+
+
 AMEDAS = "https://www.jma.go.jp/bosai/amedas/data/point/{station}/{day}_{hour:02d}.json"
 
 
@@ -130,11 +151,14 @@ def main():
     dem.add_argument("--kind", default="dem_png")
     brdc = sub.add_parser("brdc", help="IGS daily broadcast ephemerides")
     brdc.add_argument("--date", required=True, help="YYYY-MM-DD")
+    igsobs = sub.add_parser("igsobs", help="IGS station observations (RINEX 3)")
+    igsobs.add_argument("--station", required=True, help="9-character name, e.g. TSKB00JPN")
+    igsobs.add_argument("--date", required=True, help="YYYY-MM-DD")
     amedas = sub.add_parser("amedas", help="JMA AMeDAS ten-minute weather")
     amedas.add_argument("--station", required=True, help="station code, e.g. 40336")
     amedas.add_argument("--date", required=True, help="YYYY-MM-DD (JST)")
     args = parser.parse_args()
-    {"dem": fetch_dem, "brdc": fetch_brdc, "amedas": fetch_amedas}[args.command](args)
+    {"dem": fetch_dem, "brdc": fetch_brdc, "igsobs": fetch_igsobs, "amedas": fetch_amedas}[args.command](args)
 
 
 if __name__ == "__main__":
