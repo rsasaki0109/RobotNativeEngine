@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""GIF of visual active SLAM in the Dr Johnson room: the robot's camera, and the visloc-rs map growing.
+"""GIF of visual active SLAM (Dr Johnson room, ReplicaCAD apartment): the robot's camera, and the visloc-rs map growing.
 
 Inputs: an example 113 export with previews (RNE_WAYPOINTS from example 164
---world drjohnson --camera-map --route-out), the visloc-rs online SLAM run
-over it (basalt_euroc_online_slam_demo --out-dir SLAM --save-map MAP), and
-the Dr Johnson PLY for the floor plan drawn under the map. Each landmark
+--world drjohnson|replicacad --camera-map --route-out), the visloc-rs online
+SLAM run over it (basalt_euroc_online_slam_demo --out-dir SLAM --save-map
+MAP), and example 164's --dump of the same run. Each landmark
 appears at the time of the first keyframe that saw it; the SLAM trajectory
 and the landmarks are put in the RNE world by the rigid fit of the SLAM
 trajectory to the export's ground truth.
@@ -17,20 +17,32 @@ example 113 camera frame of the nearest pose along the run.
 
 Usage:
   visual_active_slam_gif.py EXPORT_DIR SLAM_DIR MAP_DIR DUMP_DIR OUT.gif
+      [--bounds X0,X1,Z0,Z1] [--landscape] [--place room] [--size 448x336]
+
+--bounds is the world area the map panel shows (the Dr Johnson room's by
+default); --landscape draws world z across, for a long floor plan; --size is
+each panel's size.
 """
 
+import argparse
 import csv
 import glob
+import json
+import math
 import os
-import sys
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-
-import json, math
-
-EXP, SLAM, MAP, DUMP, OUT = sys.argv[1:6]
+parser = argparse.ArgumentParser()
+for name in ("export", "slam", "map", "dump", "out"):
+    parser.add_argument(name)
+parser.add_argument("--bounds", default="-5.9,1.9,-7.1,1.1")
+parser.add_argument("--landscape", action="store_true")
+parser.add_argument("--place", default="room")
+parser.add_argument("--size", default="448x336")
+args = parser.parse_args()
+EXP, SLAM, MAP, DUMP, OUT = args.export, args.slam, args.map, args.dump, args.out
 
 
 def load(p, scale):
@@ -71,16 +83,25 @@ OX, OY = meta["origin"][0], meta["origin"][1]
 SX, SZ = meta["start"][0], meta["start"][1]
 steps = [json.loads(l) for l in open(f"{DUMP}/steps.jsonl")]
 
-X0, X1, Z0, Z1 = -5.9, 1.9, -7.1, 1.1
-PW = PH = 336
-scale = min(PW / (X1 - X0), PH / (Z1 - Z0))
-ox = (PW - (X1 - X0) * scale) / 2; oz = (PH - (Z1 - Z0) * scale) / 2
-to_px = lambda x, z: (ox + (x - X0) * scale, oz + (z - Z0) * scale)
+X0, X1, Z0, Z1 = (float(v) for v in args.bounds.split(","))
+CW, CH = (int(v) for v in args.size.split("x"))
+PW, PH = CW, CH
+# Panel axes: world (x, z) across and down, or (z, x) with --landscape.
+U0, U1, V0, V1 = (Z0, Z1, X0, X1) if args.landscape else (X0, X1, Z0, Z1)
+scale = min(PW / (U1 - U0), PH / (V1 - V0))
+ou = (PW - (U1 - U0) * scale) / 2; ov = (PH - (V1 - V0) * scale) / 2
+
+
+def to_px(x, z):
+    u, v = (z, x) if args.landscape else (x, z)
+    return ou + (u - U0) * scale, ov + (v - V0) * scale
+
+
 # Grid cells inside the panel, as world positions.
 ii, jj = np.meshgrid(np.arange(W), np.arange(H))
 wx = SX + OX + (ii + 0.5) * RES; wz = SZ + OY + (jj + 0.5) * RES
 inside = (wx >= X0) & (wx <= X1) & (wz >= Z0) & (wz <= Z1)
-px_all = ((wx - X0) * scale + ox).astype(int); pz_all = ((wz - Z0) * scale + oz).astype(int)
+px_all, pz_all = (a.astype(int) for a in to_px(wx, wz))
 
 try:
     font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 16)
@@ -107,7 +128,7 @@ for n, st in enumerate(steps + [steps[-1]] * 12):
         sel = inside & (cells == value)
         panel[np.clip(pz_all[sel], 0, PH - 1), np.clip(px_all[sel], 0, PW - 1)] = colour
     img = Image.fromarray(panel)
-    img = img.filter(__import__("PIL.ImageFilter", fromlist=["MaxFilter"]).MaxFilter(3))
+    img = img.filter(ImageFilter.MaxFilter(3))
     d = ImageDraw.Draw(img, "RGBA")
     for cx, cy in st["frontiers"]:
         fx, fz = to_px(SX + OX + (cx + 0.5) * RES, SZ + OY + (cy + 0.5) * RES)
@@ -121,22 +142,22 @@ for n, st in enumerate(steps + [steps[-1]] * 12):
         a, b = to_px(SX + st["goal"][0], SZ + st["goal"][1])
         d.ellipse([a - 6, b - 6, a + 6, b + 6], outline=(255, 70, 190, 255), width=3)
     rx, rz = to_px(x, z)
-    fov, rng = math.pi / 2, 1.4 * scale
-    wedge = [(rx, rz)] + [(rx + rng * math.cos(yaw + a), rz + rng * math.sin(yaw + a)) for a in np.linspace(-fov / 2, fov / 2, 12)]
+    fov, rng = math.pi / 2, 1.4
+    wedge = [(rx, rz)] + [to_px(x + rng * math.cos(yaw + a), z + rng * math.sin(yaw + a)) for a in np.linspace(-fov / 2, fov / 2, 12)]
     d.polygon(wedge, fill=(80, 210, 235, 60), outline=(80, 210, 235, 200))
     d.ellipse([rx - 7, rz - 7, rx + 7, rz + 7], fill=(235, 40, 40, 255), outline=(255, 255, 255, 255), width=2)
     state = "DONE: nothing left to see" if done else ("looking around" if st["looking"] else "driving to the next frontier")
     d.text((10, 8), "what the robot has seen", font=font, fill=(240, 240, 240, 255))
-    d.text((10, 30), f"{100 * st['coverage']:.0f} % of the room  |  {int(seen.sum())} visloc landmarks", font=small, fill=(200, 230, 240, 255))
+    d.text((10, 30), f"{100 * st['coverage']:.0f} % of the {args.place}  |  {int(seen.sum())} visloc landmarks", font=small, fill=(200, 230, 240, 255))
     d.text((10, PH - 42), state, font=font, fill=(255, 200, 90, 255) if not done else (120, 255, 140, 255))
     d.text((10, PH - 20), "orange: frontier  pink: goal  cyan: landmarks", font=small, fill=(180, 180, 180, 255))
-    canvas = Image.new("RGB", (784, 336), (12, 13, 17))
+    canvas = Image.new("RGB", (CW + PW, CH), (12, 13, 17))
     ci = int(np.argmin(np.abs(cam_ts - t113)))
-    canvas.paste(Image.open(cams[ci]).convert("RGB").resize((448, 336)), (0, 0))
-    canvas.paste(img, (448, 0))
+    canvas.paste(Image.open(cams[ci]).convert("RGB").resize((CW, CH)), (0, 0))
+    canvas.paste(img, (CW, 0))
     cd = ImageDraw.Draw(canvas)
     cd.text((10, 8), "robot camera: no map, no goals", font=font, fill=(255, 255, 255))
-    cd.text((10, 312), f"t = {st['t']:4.1f} s", font=small, fill=(230, 230, 230))
+    cd.text((10, CH - 24), f"t = {st['t']:4.1f} s", font=small, fill=(230, 230, 230))
     frames.append(canvas.quantize(colors=96, method=Image.Quantize.MEDIANCUT))
 frames[0].save(OUT, save_all=True, append_images=frames[1:], duration=200, loop=0, optimize=True)
 frames[len(frames) * 3 // 5].convert("RGB").save(OUT[:-4] + ".png")
