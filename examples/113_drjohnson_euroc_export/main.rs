@@ -25,7 +25,7 @@
 //!   TOML scene: visiting points of interest and standing at them, passing
 //!   between portals, walking and chatting in pairs, standing in circles
 //!   (`guest`), marching a route in procession (`marcher`); they detour round
-//!   obstacle boxes and yield to the robot (see `scene_walkers.rs`). Up to 32
+//!   obstacle boxes and yield to the robot (see `scene_walkers.rs`). Up to 64
 //!   walkers then (`RNE_WALKER_COUNT`), the models reused in turn. Scenes
 //!   under `scenes/`, e.g. `drjohnson_party` (17) and `truck_parade` (20).
 //! - `RNE_START_WAYPOINT=N`: start the route at waypoint N (0), for a query

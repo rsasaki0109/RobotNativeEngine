@@ -137,7 +137,7 @@ fn unit_random(seed: u64) -> f64 {
 const HEADING_BLEND: f64 = 0.25;
 
 /// At most this many walkers with `RNE_WALKER_SCENE` (models are reused).
-const MAX_SCENE_WALKERS: usize = 32;
+const MAX_SCENE_WALKERS: usize = 64;
 
 impl Walkers {
     /// From the environment, or `None` without `RNE_WALKERS`.
