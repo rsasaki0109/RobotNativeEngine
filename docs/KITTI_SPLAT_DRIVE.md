@@ -248,6 +248,46 @@ Both simulated runs complete the 285 m, within 0.6 % of the real run's length. T
 camera poses it was trained on come from a LiDAR SLAM run of the same scans, so this shows the
 simulated scans are consistent enough for scan matching, not an independent ground truth.
 
+**Training the splat from the LiDAR's own views.** The camera sees only the front of the car, so
+the splat is least accurate where most of the LiDAR's returns are. visloc-rs `gsplat_train
+--lidar-views DIR [--lidar-weight 10] [--lidar-every 4]` adds depth-only training views at the
+Velodyne: per training frame, four 90-degree faces around the sensor (pitched 11 degrees down,
+at the training image size) with that frame's real scan projected in; every fourth step trains
+one of them instead of a photo. On the same held-out frames, splat only (without `--ground`):
+
+| segment, LiDAR-view weight | in the camera's view | outside it | the road | held-out photo PSNR |
+|---|---:|---:|---:|---:|
+| c, none | 2.5 % | 7.7 % | 6.1 % | 20.34 dB |
+| c, 1 | 2.6 % | 6.5 % | 5.9 % | 19.73 dB |
+| c, 3 | 2.2 % | 5.9 % | 5.5 % | 19.80 dB |
+| c, 10 | 2.2 % | 5.7 % | 5.5 % | 19.49 dB |
+| e, none | 3.4 % | 10.8 % | 9.7 % | 19.89 dB |
+| e, 10 | 2.9 % | 8.5 % | 6.7 % | 19.52 dB |
+
+Outside the camera's view the error drops by a quarter on both segments (with `--ground`: c 5.4
+-> 3.7 %, e 8.5 -> 5.1 %). The photos cost 0.4-0.9 dB, already at weight 1, so no weight gives
+one splat that is as good for the camera as without the LiDAR views: keep a separate splat for
+each sensor, or take weight 3 when one splat must serve both. Example 165's scans of segment c
+from the weight-10 splat with `--ground` gave the same SLAM result as the table above (0.16 m).
+
+**The whole drive.** The same test over the whole of KITTI 0018 (frames 2-2678, 2.1 km), each
+frame simulated from the nearest of seven segment splats (LiDAR views weight 10, `--ground` from
+each segment's training scans), 1339 scans at 5 Hz, against the trajectory mapped from all 2677
+real scans at 10 Hz:
+
+| scans (5 Hz) | travelled | trajectory error RMSE | each segment aligned on its own | odometry only |
+|---|---:|---:|---:|---:|
+| real Velodyne | 2119.4 m | 0.86 m | 0.08-0.17 m | 2.32 m |
+| example 165 | 2124.2 m | 4.35 m | 0.14-0.36 m | 4.50 m |
+
+The simulated run completes the drive within 0.2 % of the real run's length, and within each
+segment it maps nearly as well as the real scans (lengths over 100 m off by a median 0.10 m, the
+real scans 0.07 m). Over the drive it drifts twice as fast, reaching 10 m in the last segment, and
+its loop closures fit an order of magnitude worse (median fitness 0.26 against 0.02, 9 loop edges
+against 12): where the car comes back, the scans are rendered from another segment's splat and do
+not match the first pass as closely as two real scans of the place do. For kilometre-scale drift
+and loop closure the simulated scans are not yet a stand-in for the real ones.
+
 **Not modelled.** Intensity is 0: the splat's colour does not predict the Velodyne's intensity
 (rank correlation 0.05), and intensity copied from the nearest real map points (0.32) was no
 closer than a constant. Every beam that meets the splat returns. Thinning the returns to the
