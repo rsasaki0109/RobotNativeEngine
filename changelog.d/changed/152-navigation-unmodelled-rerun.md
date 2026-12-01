@@ -1,0 +1,1 @@
+- Example 152's navigation, conditions and BeiDou tables are re-run with the unmodelled GNSS paths. The factor graph is unchanged or better everywhere; the planar hybrid now loses one of three Nishi-Shinjuku crowd + rain runs (and with BeiDou makes one 28 m excursion there).

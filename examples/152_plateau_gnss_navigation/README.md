@@ -147,19 +147,29 @@ unless noted).
 
 | Area | Configuration | Goal | Position RMSE / max | RTK fixed | GNSS / LiDAR time | Longest dead reckoning |
 |------|---------------|------|---------------------|-----------|-------------------|------------------------|
-| Shibuya | map-aided GNSS + QZSS | reached, 787 s | 0.12 / 1.42 m | 50 % | 340 / 446 s | 0.1 s |
-| Shibuya | no map aid | reached, 785 s | 0.06 / 1.01 m | 33 % | 259 / 526 s | 0.1 s |
-| Shibuya | no QZSS | reached, 778 s | 0.05 / 0.91 m | 25 % | 158 / 620 s | 0.1 s |
-| Shibuya | **factor graph** | reached, 769 s | 0.03 / 0.11 m | 57 % | — | 0.1 s |
-| Shibuya | factor graph, no map aid | reached, 771 s | 0.03 / 0.14 m | 32 % | — | 0.1 s |
-| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 973 s | 0.19 / 1.89 m | 32 % | 223 / 747 s | 2.1 s |
-| Nishi-Shinjuku | no map aid | reached, 970 s | 0.77 / 9.92 m | 10 % | 68 / 900 s | 1.8 s |
-| Nishi-Shinjuku | no QZSS | reached, 974 s | 0.17 / 1.61 m | 20 % | 126 / 846 s | 2.0 s |
-| Nishi-Shinjuku | **factor graph** | reached, 953 s | 0.28 / 2.23 m | 31 % | — | 0.1 s |
-| Nishi-Shinjuku | factor graph, no map aid | reached, 953 s | 0.19 / 1.74 m | 11 % | — | 0.1 s |
+| Shibuya | map-aided GNSS + QZSS | reached, 796 s | 0.14 / 1.78 m | 51 % | 368 / 427 s | 0.1 s |
+| Shibuya | no map aid | reached, 782 s | 0.08 / 1.17 m | 33 % | 243 / 538 s | 0.1 s |
+| Shibuya | no QZSS | reached, 776 s | 0.05 / 0.91 m | 26 % | 162 / 615 s | 0.1 s |
+| Shibuya | **factor graph** | reached, 769 s | 0.03 / 0.14 m | 51 % | — | 0.1 s |
+| Shibuya | factor graph, no map aid | reached, 771 s | 0.03 / 0.14 m | 34 % | — | 0.1 s |
+| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 976 s | 0.20 / 2.14 m | 29 % | 244 / 729 s | 1.9 s |
+| Nishi-Shinjuku | no map aid | reached, 977 s | 0.22 / 1.95 m | 10 % | 78 / 897 s | 1.9 s |
+| Nishi-Shinjuku | no QZSS | reached, 966 s | 0.18 / 2.34 m | 21 % | 116 / 847 s | 2.2 s |
+| Nishi-Shinjuku | **factor graph** | reached, 951 s | 0.07 / 0.72 m | 29 % | — | 0.1 s |
+| Nishi-Shinjuku | factor graph, no map aid | reached, 953 s | 0.22 / 1.68 m | 9 % | — | 0.1 s |
 
-Re-run on 2026-11-29 (52 minutes) with the planar scans scored against
-the facades only (below). Before that change, the same day's runs had
+Re-run on 2026-12-01 with the satellites the ray tracer calls blocked
+given paths it does not model ([below](#signals-the-model-does-not-find);
+`--traced-only` turns them off). Nishi-Shinjuku now tracks 3.7 NLOS
+signals a second instead of 2.9, Shibuya 2.9 instead of 2.5. Most rows
+moved by a few centimetres. The two that moved most did not get worse:
+the hybrid without map aid went from 0.77 / 9.92 m to 0.22 / 1.95 m and
+the factor graph from 0.28 / 2.23 m to 0.07 / 0.72 m. Single runs are
+noisy (one seed); the spread over three seeds is in the conditions table
+below, and that is where the new signals did harm.
+
+Before that, re-run on 2026-11-29 (52 minutes) with the planar scans
+scored against the facades only (below). Before that change, the same day's runs had
 Nishi-Shinjuku at 1.26 / 10.31 m (hybrid), 0.58 / 4.07 m (factor graph)
 and 2.51 / 18.64 m (no QZSS), and Shibuya's factor graph at 0.31 m. The
 first re-run that day had also found two Nishi-Shinjuku failures, both
@@ -319,8 +329,32 @@ runs the map-aided GNSS + QZSS configuration with both localizers under:
 
 `--seeds N` repeats each with N different noise realizations (receiver
 noise, satellite errors, LiDAR noise, pedestrians); seed 0 is the run
-above. Summary over 3 seeds (re-run on 2026-11-29 with the facades-only
-likelihood field of `--aliasing`; the old values are below):
+above. Summary over 3 seeds, re-run on 2026-12-01 with the
+[unmodelled paths](#signals-the-model-does-not-find):
+
+| Area | Condition | Hybrid: goal | RMSE median / worst | Max | Factor graph: goal | RMSE median / worst | Max |
+|------|-----------|--------------|---------------------|-----|--------------------|---------------------|-----|
+| Shibuya | clear | 3/3 | 0.15 / 0.32 m | 2.9 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
+| Shibuya | crowd | 3/3 | 0.11 / 0.16 m | 1.6 m | 3/3 | 0.03 / 0.06 m | 1.7 m |
+| Shibuya | crowd + rain | 3/3 | 0.13 / 0.13 m | 1.7 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
+| Shibuya | glass from 20 m | 3/3 | 0.19 / 0.24 m | 2.7 m | 3/3 | 0.04 / 0.05 m | 1.6 m |
+| Nishi-Shinjuku | clear | 3/3 | 0.20 / 0.37 m | 3.3 m | 3/3 | 0.13 / 0.42 m | 3.5 m |
+| Nishi-Shinjuku | crowd | 3/3 | 0.22 / 0.30 m | 3.3 m | 3/3 | 0.10 / 0.11 m | 1.0 m |
+| Nishi-Shinjuku | crowd + rain | **2/3** | 0.18 / 80.69 m | 104.6 m | 3/3 | 0.11 / 0.15 m | 1.2 m |
+| Nishi-Shinjuku | glass from 20 m | 3/3 | 0.22 / 0.35 m | 4.3 m | 3/3 | 0.16 / 0.25 m | 2.2 m |
+
+The factor graph reaches the goal in all 24 runs and is as good as or
+better than before in every cell. The hybrid is not: in the
+Nishi-Shinjuku crowd + rain, one of the three runs is lost (it stops
+752 m along the route after 1,916 s, up to 105 m off, with 72 % of the
+time without a GNSS solution), while the other two are at 0.10 and
+0.18 m, better than the 2.2-3.3 m all three had before. This run has
+not been traced yet; the hybrid in that cell was already the weak spot
+(below), and the extra late signals are enough to tip one realization
+over. The other cells moved by a few centimetres either way.
+
+As of 2026-11-29, before the unmodelled paths (with the facades-only
+likelihood field of `--aliasing`; older values further below):
 
 | Area | Condition | Hybrid: goal | RMSE median / worst | Max | Factor graph: goal | RMSE median / worst | Max |
 |------|-----------|--------------|---------------------|-----|--------------------|---------------------|-----|
@@ -388,6 +422,27 @@ max error):
 
 | Area | Condition | Hybrid: goal | RMSE | Max | Factor graph: goal | RMSE | Max |
 |------|-----------|--------------|------|-----|--------------------|------|-----|
+| Shibuya | clear | 3/3 | 0.05 / 0.13 m | 1.1 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
+| Shibuya | crowd | 3/3 | 0.06 / 0.10 m | 1.1 m | 3/3 | 0.03 / 0.03 m | 0.2 m |
+| Shibuya | crowd + rain | 3/3 | 0.15 / 0.26 m | 2.0 m | 3/3 | 0.03 / 0.06 m | 1.2 m |
+| Shibuya | glass from 20 m | 3/3 | 0.09 / 0.15 m | 2.3 m | 3/3 | 0.03 / 0.03 m | 0.2 m |
+| Nishi-Shinjuku | clear | 3/3 | 0.06 / 0.09 m | 1.0 m | 3/3 | 0.09 / 0.19 m | 2.2 m |
+| Nishi-Shinjuku | crowd | 3/3 | 0.08 / 0.10 m | 1.9 m | 3/3 | 0.04 / 0.04 m | 0.4 m |
+| Nishi-Shinjuku | crowd + rain | 3/3 | 0.10 / 2.85 m | 28.0 m | 3/3 | 0.06 / 0.10 m | 0.9 m |
+| Nishi-Shinjuku | glass from 20 m | 3/3 | 0.08 / 0.15 m | 2.0 m | 3/3 | 0.12 / 0.13 m | 1.5 m |
+
+Re-run on 2026-12-01 with the unmodelled paths. All 48 runs reach the
+goal. With BeiDou the hybrid is better than before in most cells
+(Shibuya from 0.10-0.25 m to 0.05-0.15 m RMSE median), but one
+Nishi-Shinjuku crowd + rain run makes a 28 m excursion (2.85 m RMSE,
+36 s of dead reckoning) where all three were under 0.1 m before: the same
+cell, and probably the same weakness, as the lost run without BeiDou.
+The factor graph stays at 0.03-0.12 m everywhere.
+
+As of 2026-11-29, before the unmodelled paths:
+
+| Area | Condition | Hybrid: goal | RMSE | Max | Factor graph: goal | RMSE | Max |
+|------|-----------|--------------|------|-----|--------------------|------|-----|
 | Shibuya | clear | 3/3 | 0.20 / 0.24 m | 2.7 m | 3/3 | 0.03 / 0.40 m | 2.9 m |
 | Shibuya | crowd | 3/3 | 0.16 / 0.30 m | 4.2 m | 3/3 | 0.03 / 0.03 m | 0.2 m |
 | Shibuya | crowd + rain | 3/3 | 0.10 / 0.18 m | 1.7 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
@@ -397,7 +452,7 @@ max error):
 | Nishi-Shinjuku | crowd + rain | 3/3 | 0.08 / 0.09 m | 1.0 m | 3/3 | 0.06 / 0.19 m | 1.8 m |
 | Nishi-Shinjuku | glass from 20 m | 3/3 | 0.11 / 0.16 m | 1.8 m | 3/3 | 0.08 / 0.09 m | 0.9 m |
 
-Re-run on 2026-11-29 with the facades-only field. Both localizers reach
+On 2026-11-29, with the facades-only field, both localizers reached
 the goal in all 48 runs, and every Nishi-Shinjuku cell is now under
 0.15 m RMSE median (the hybrid was 1.13-1.58 m, the factor graph
 0.64-0.86 m, with one 26 m rain excursion). BeiDou also takes away the
@@ -598,11 +653,34 @@ two in five "diffracted" signals are more than 5 m late (one in ten more
 than 40 m), reflections the model missed. The largest gap is the last row: 8 % of the
 tracked signals came by paths the model does not find (beyond its 90 m
 reach, off details LOD2 does not have, or scattered), a median 24 m late,
-and the simulated receiver does not track them at all. Tracing out to
+and the ray-traced receiver alone does not track them at all. Tracing out to
 300 m finds a third of them but makes the reflections longer still
-(46 m predicted against 24 m measured), so the simulation hands the
-positioning fewer bad pseudoranges than the street does, and its NLOS
-results are on the optimistic side.
+(46 m predicted against 24 m measured). Left at that, the simulation
+would hand the positioning fewer bad pseudoranges than the street does;
+the next section adds them.
+
+### Signals the model does not find
+
+`rne_gnss::UnmodelledPathConfig::urbannav_shinjuku()` gives a satellite
+the trace found no path for one anyway, as often, as late and as weak as
+the drive above measured: with probability 9 % at 5-15° elevation, 19 %
+at 15-30° and about 52 % above 30°; a fifth of them within 3 m of on time
+(13 dB below a direct signal), the rest log-normally late (median 34 m,
+σ of the logarithm 1.09, 18 dB below). The draw holds per satellite and
+per 10 m cell of the antenna's position, so a stopped robot keeps its
+sky; the cell size is a choice, not a measurement. The receiver sees
+these as NLOS signals with no geometry behind them, so a map-aided
+receiver cannot exclude them by ray tracing. The library default is off;
+this example turns it on, and `--traced-only` runs it without.
+
+Two things keep it short of the street. The simulated receiver drops
+signals under 28 dB-Hz, and the u-blox in the drive tracked down to about
+15, so most of these late, weak signals never reach the positioning in
+the simulation (tracked NLOS signals rise only from 2.9 to 3.7 a second
+in Nishi-Shinjuku). And the same draw applies everywhere, though it was
+measured in one district on one day. The navigation tables above were
+re-run with it; the factor graph did not notice, the planar hybrid lost
+one of three Nishi-Shinjuku crowd + rain runs.
 
 ### What GNSS adds (`--ghost`)
 
