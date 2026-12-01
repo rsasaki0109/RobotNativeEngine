@@ -1027,18 +1027,6 @@ pub(crate) fn run(
             .errors
             .push((estimate.x_m - truth.x_m).hypot(estimate.y_m - truth.y_m));
         report.time_in[source_index(hybrid.source())] += DT_S;
-        if std::env::var("RNE_TRACE").is_ok() && tick.is_multiple_of(5) {
-            eprintln!(
-                "TR t={t:.1} e={:.2} src={:?} {} truth=({:.1},{:.1}) est=({:.1},{:.1})",
-                report.errors.last().copied().unwrap_or(0.0),
-                hybrid.source(),
-                hybrid.lidar_words(None, false),
-                truth.x_m,
-                truth.y_m,
-                estimate.x_m,
-                estimate.y_m
-            );
-        }
         if tick.is_multiple_of(10) {
             report.track.push((truth, estimate, hybrid.source()));
             report

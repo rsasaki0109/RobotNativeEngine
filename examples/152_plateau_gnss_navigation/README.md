@@ -345,9 +345,12 @@ One cell got worse: the hybrid in the Nishi-Shinjuku crowd + rain, at
 three runs. A trace found two causes. First, the robot made a safety stop
 (a pedestrian in its way) about 1 m off, its relocalizations failed, and
 after 50 of them the wide lost-robot search, meant for a robot that dead
-reckoned far, found a wrong place 28 m away. `HybridLocalizer` now makes
-that search only once the EKF's 3σ has outgrown the normal window. That
-alone does not rescue the run (2.58 / 3.90 m with it): the robot stopped
+reckoned far, found a wrong place 28 m away. Making that search only once
+the EKF's 3σ has outgrown the normal window was tried and is not used: it
+does not rescue the run (2.58 / 3.90 m with it, up to 111 s of dead
+reckoning), and elsewhere it left robots dead reckoning longer (Shibuya
+crowd worst 1.15 m, from 0.60 m, with 27 s of dead reckoning; one of the
+three Shibuya glass runs with BeiDou missed the goal). The robot stopped
 in an open place, around (67, 79) m, with almost no mapped wall within
 the LiDAR's 40 m, so each scan has 1-8 returns, most of them off rain
 drops, and nothing to relocalize on. It waits there for up to 100 s, and
@@ -440,8 +443,9 @@ the planar scan match (`update_lidar_match`); while the hybrid is dead
 reckoning, a search over its uncertainty, once a second, relocalizes it.
 
 Summary over 3 seeds, RMSE median (the 2D slice's, from the table above, in
-brackets, as re-run with the facades-only field; the 3D runs themselves
-were not re-run, as their matches do not use the planar field):
+brackets, as re-run with the facades-only field; the factor graph's 3D
+runs re-run with its 2 m re-anchor floor, with the same results; the
+hybrid's 3D matches do not use the planar field and were not re-run):
 
 | Area | Condition | Hybrid: goal | RMSE median | Factor graph: goal | RMSE median |
 |------|-----------|--------------|-------------|--------------------|-------------|
@@ -488,14 +492,14 @@ localizers keep it:
 
 | Area | Localizer | `--avoid` | Goal | Time | RMSE median | Waiting for obstacles | Someone within 0.5 m |
 |------|-----------|-----------|------|------|-------------|-----------------------|----------------------|
-| Shibuya | hybrid | – | 3/3 | 770-772 s | 0.02 m | 1 s | 0.0-1.9 s |
-| Shibuya | hybrid | ✓ | 3/3 | 812-914 s | 0.04 m | 0 s | 7.2-9.2 s |
-| Shibuya | factor graph | – | 3/3 | 769-770 s | 0.00 m | 1-2 s | 0.0-1.2 s |
-| Shibuya | factor graph | ✓ | 3/3 | 837-912 s | 0.00 m | 0 s | 7.4-18.4 s |
-| Nishi-Shinjuku | hybrid | – | 3/3 | 1034-1035 s | 0.01 m | 85-87 s | 10.4-82.3 s |
-| Nishi-Shinjuku | hybrid | ✓ | 3/3 | 1046-1114 s | 0.01 m | 0 s | 8.8-11.5 s |
-| Nishi-Shinjuku | factor graph | – | 3/3 | 1033-1036 s | 0.00 m | 86-89 s | 9.4-85.9 s |
-| Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1048-1124 s | 0.03 m | 0 s | 8.9-15.7 s |
+| Shibuya | hybrid | – | 3/3 | 769-770 s | 0.01 m | 1-2 s | 0.0-1.2 s |
+| Shibuya | hybrid | ✓ | 3/3 | 803-812 s | 0.01 m | 0 s | 4.7-9.5 s |
+| Shibuya | factor graph | – | 3/3 | 769-771 s | 0.00 m | 1-2 s | 0.0-1.2 s |
+| Shibuya | factor graph | ✓ | 3/3 | 839-912 s | 0.00 m | 0 s | 7.4-18.4 s |
+| Nishi-Shinjuku | hybrid | – | 3/3 | 1033-1035 s | 0.01 m | 85-86 s | 14.5-88.3 s |
+| Nishi-Shinjuku | hybrid | ✓ | 3/3 | 1048-1116 s | 0.01 m | 0 s | 8.2-14.9 s |
+| Nishi-Shinjuku | factor graph | – | 3/3 | 1034-1036 s | 0.00 m | 86-88 s | 9.4-85.9 s |
+| Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1048-1116 s | 0.00 m | 0 s | 7.7-12.0 s |
 
 "Someone within 0.5 m" is the time a person's body or a vehicle was closer
 than 0.5 m to the robot's centre (its footprint is 0.35 m): a near miss or
@@ -694,8 +698,6 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
   --quick --area longtunnel --lidar3d --beidou --ghost
 ```
 
-| 3D LiDAR, BeiDou | RMSE (max) |
-|------|------|
 | 3D LiDAR, BeiDou | `rne_slam` | lidar_localization_ros2 (`--lidarloc`) |
 |------|------|------|
 | With GNSS | 0.02 m (0.61 m) | 0.05 m (0.29 m) |
@@ -749,12 +751,12 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
 
 | RMSE (max), 3D LiDAR, BeiDou | exact map | aged map |
 |------|------|------|
-| Shibuya, with GNSS | 0.01 m (0.06 m) | 0.05 m (0.12 m) |
-| Shibuya, without GNSS | 0.00 m (0.04 m) | 0.05 m (0.10 m) |
+| Shibuya, with GNSS | 0.01 m (0.06 m) | 0.05 m (0.11 m) |
+| Shibuya, without GNSS | 0.00 m (0.04 m) | 0.05 m (0.09 m) |
 | Nishi-Shinjuku, with GNSS | 0.01 m (0.25 m) | 0.04 m (0.10 m) |
-| Nishi-Shinjuku, without GNSS | 0.01 m (0.25 m) | 0.04 m (0.10 m) |
+| Nishi-Shinjuku, without GNSS | 0.01 m (0.25 m) | 0.04 m (0.09 m) |
 | Suburb, with GNSS | 0.00 m (0.11 m) | 0.04 m (0.21 m) |
-| Suburb, without GNSS | 25 m (74 m) | 2.7 m (7.4 m) |
+| Suburb, without GNSS | 25 m (74 m) | 2.3 m (7.9 m) |
 
 The survey's warp is what the LiDAR now reports, a few centimetres; the
 missing furniture and the phantom cars do not break the match among
