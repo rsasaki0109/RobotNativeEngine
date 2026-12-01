@@ -570,6 +570,40 @@ the predicted blocked ones were still tracked (diffraction the model
 underestimates, and buildings whose LOD2 outline is larger than the real
 one).
 
+The signal strength says which path arrived; the pseudorange says how late.
+`urbannav.py` also writes each pseudorange's error: the rover's minus the
+base station's (9 km away, so the satellite clock, the ionosphere and the
+troposphere cancel), less the true geometry, the receivers' clock
+difference (per second, the median over the GPS satellites above 30° and
+at 42 dB-Hz or more) and each system's constant code bias against GPS
+(Galileo −0.3 m, QZSS +1.4 m, BeiDou −1.4 m); a constant 0.4 m vector
+fitted over the drive takes up the base's surveyed position and the
+antenna's offset from the reference point. On 24 665 satellite-epochs
+(those seconds with three such GPS satellites):
+
+| Predicted | Measured error p10 / median / p90 | Later than 5 m | Predicted extra path, median |
+|-----------|------|------|------|
+| line of sight | −1.3 / −0.1 / 1.6 m | 5.0 % | 0 |
+| reflected | 0.0 / 20.1 / 137.2 m | 73.3 % | 36.5 m |
+| diffracted | −2.4 / 2.1 / 41.7 m | 39.2 % | 0.2 m |
+| blocked (but tracked) | −0.0 / 23.8 / 121.3 m | 72.7 % | – |
+
+Line of sight is right to a metre and a half. The NLOS delays have the
+right scale and correlate with the measured ones (0.56), but they are not
+a forecast: the predicted delay is within 3 m of the measured one for 36 %
+of the NLOS signals and within 10 m for 59 %, little better than one
+constant for all of them. The reflections the model traces are mostly
+longer than the ones the receiver tracked (36.5 m against 20.1 m), and
+about one in five "diffracted" signals is in fact tens of metres late, a
+reflection the model missed. The largest gap is the last row: 8 % of the
+tracked signals came by paths the model does not find (beyond its 90 m
+reach, off details LOD2 does not have, or scattered), a median 24 m late,
+and the simulated receiver does not track them at all. Tracing out to
+300 m finds a third of them but makes the reflections longer still
+(46 m predicted against 24 m measured), so the simulation hands the
+positioning fewer bad pseudoranges than the street does, and its NLOS
+results are on the optimistic side.
+
 ### What GNSS adds (`--ghost`)
 
 With the map the world is made of, a known start and a route the map
