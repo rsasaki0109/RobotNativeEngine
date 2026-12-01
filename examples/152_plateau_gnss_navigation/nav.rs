@@ -12,7 +12,7 @@ use crate::plateau::PlateauCity;
 use crate::traffic::{vehicle_range_planar, Movers, Street};
 use rne_core::DeterministicRng;
 use rne_gnss::{
-    BodyPose, Constellation, GnssScene, ReceiverConfig, SignalPath, TraceConfig,
+    BodyPose, Constellation, GnssScene, ReceiverConfig, SignalConfig, SignalPath, TraceConfig,
     UnmodelledPathConfig,
 };
 use rne_math::Vec3;
@@ -804,8 +804,9 @@ impl RunReport {
 }
 
 /// Receivers for a city model: surfaces beyond 90 m are not traced, and
-/// two-bounce paths combine only the 48 nearest facets, and blocked
-/// satellites get the unmodelled paths measured in Shinjuku. With `--real-sky`
+/// two-bounce paths combine only the 48 nearest facets, blocked
+/// satellites get the unmodelled paths measured in Shinjuku, and signals
+/// are tracked down to [`tracking_threshold_dbhz`], as there. With `--real-sky`
 /// the receiver's clock is set so that simulation time [`SKY_EPOCH_S`] is
 /// 2026-11-26 03:00 GPS time (noon in Tokyo) and it corrects with that
 /// day's broadcast Klobuchar coefficients.
@@ -823,6 +824,10 @@ pub(crate) fn receiver_config() -> ReceiverConfig {
         } else {
             UnmodelledPathConfig::urbannav_shinjuku()
         },
+        signal: SignalConfig {
+            tracking_threshold_dbhz: tracking_threshold_dbhz(),
+            ..SignalConfig::default()
+        },
         ..ReceiverConfig::default()
     };
     if real_sky_requested() {
@@ -832,6 +837,21 @@ pub(crate) fn receiver_config() -> ReceiverConfig {
     }
     config
 }
+
+/// The weakest signal the receiver keeps tracking, dB-Hz:
+/// `--tracking-threshold <dB-Hz>`, else 15. The u-blox F9P of the UrbanNav
+/// Shinjuku drive reported signals down to 10 dB-Hz, 1 % of them under 16
+/// (the library's default, 28, is a geodetic receiver's).
+pub(crate) fn tracking_threshold_dbhz() -> f64 {
+    std::env::args()
+        .skip_while(|a| a != "--tracking-threshold")
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(URBAN_TRACKING_THRESHOLD_DBHZ)
+}
+
+/// The tracking threshold measured on the UrbanNav Shinjuku drive, dB-Hz.
+pub(crate) const URBAN_TRACKING_THRESHOLD_DBHZ: f64 = 15.0;
 
 /// `--real-sky`: the IGS broadcast sky of 2026-11-26 instead of the nominal
 /// constellations, with IGS precise orbits and clocks as the truth (GPS).
@@ -1520,6 +1540,20 @@ mod tests {
         assert!(path.iter().all(|&k| clearance[k] >= 1.5));
         // It had to pass the wall's opening.
         assert!(path.iter().any(|&k| k % w == 15 && k / w >= 16));
+    }
+
+    #[test]
+    fn the_receiver_tracks_as_weak_signals_as_the_urbannav_drive() {
+        let config = receiver_config();
+        assert!(config.is_valid());
+        assert_eq!(
+            config.signal.tracking_threshold_dbhz,
+            URBAN_TRACKING_THRESHOLD_DBHZ
+        );
+        assert!(
+            config.signal.tracking_threshold_dbhz < SignalConfig::default().tracking_threshold_dbhz
+        );
+        assert!(config.unmodelled.is_enabled());
     }
 
     #[test]
