@@ -1,0 +1,1 @@
+- Example 152's `--urbannav` compares the measured pseudorange errors of the UrbanNav Tokyo Shinjuku drive (rover minus base, less the true geometry and the clocks; `urbannav.py` now writes them) with the extra path length the ray tracer predicts, by predicted class (line of sight, reflected, diffracted, blocked).

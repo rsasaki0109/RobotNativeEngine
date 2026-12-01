@@ -7,10 +7,12 @@
 //! through the PLATEAU model of the same streets: line of sight, NLOS (only
 //! a reflected or diffracted path reaches the antenna) or blocked. The
 //! measured C/N0 of each class shows whether the model's predictions are
-//! the ones the street produced.
+//! the ones the street produced, and the measured pseudorange errors
+//! whether the extra path length the model predicts for an NLOS signal is
+//! the delay the receiver saw.
 
 use crate::plateau::PlateauCity;
-use rne_gnss::{trace_satellite, Geodetic, GnssScene};
+use rne_gnss::{trace_satellite, Geodetic, GnssScene, PathKind, Propagation};
 use rne_math::Vec3;
 use std::path::{Path, PathBuf};
 
@@ -27,7 +29,10 @@ const GROUND_TP_M: f64 = 38.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Class {
     LineOfSight,
+    /// Only a reflected path reaches the antenna, or one is the strongest.
     Nlos,
+    /// The strongest path is diffracted over or around an edge.
+    Diffracted,
     Blocked,
 }
 
@@ -42,6 +47,9 @@ struct Row {
     az_deg: f64,
     el_deg: f64,
     cn0_dbhz: Option<f64>,
+    /// The pseudorange's measured error (rover minus base, less the true
+    /// geometry and the clocks), meters, where the base tracked it too.
+    pr_error_m: Option<f64>,
 }
 
 fn read(path: &Path) -> Result<Vec<Row>, String> {
@@ -62,6 +70,11 @@ fn read(path: &Path) -> Result<Vec<Row>, String> {
             az_deg: num(f[5])?,
             el_deg: num(f[6])?,
             cn0_dbhz: (!f[7].trim().is_empty()).then(|| num(f[7])).transpose()?,
+            pr_error_m: f
+                .get(8)
+                .filter(|v| !v.trim().is_empty())
+                .map(|v| num(v))
+                .transpose()?,
         });
     }
     Ok(rows)
@@ -117,6 +130,7 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
     };
     let trace = crate::nav::receiver_config().trace;
     let mut classes = Vec::with_capacity(rows.len());
+    let mut delays = Vec::with_capacity(rows.len());
     let mut heights = Vec::new();
     let mut last_tow = f64::NAN;
     for row in &rows {
@@ -129,18 +143,17 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
         }
         let (az, el) = (row.az_deg.to_radians(), row.el_deg.to_radians());
         let u = Vec3::new(az.sin() * el.cos(), az.cos() * el.cos(), el.sin());
-        let class = if !city.mesh.occluded(antenna, u, 3_000.0) {
-            Class::LineOfSight
-        } else if trace_satellite(&scene, antenna, u, &trace)
-            .indirect_paths()
-            .next()
-            .is_some()
-        {
-            Class::Nlos
+        let (class, delay) = if !city.mesh.occluded(antenna, u, 3_000.0) {
+            (Class::LineOfSight, Some(0.0))
         } else {
-            Class::Blocked
+            match tracked_path(&trace_satellite(&scene, antenna, u, &trace)) {
+                Some((delay, true)) => (Class::Diffracted, Some(delay)),
+                Some((delay, false)) => (Class::Nlos, Some(delay)),
+                None => (Class::Blocked, None),
+            }
         };
         classes.push(class);
+        delays.push(delay);
     }
     let epochs = heights.len();
     println!(
@@ -152,13 +165,13 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
     println!("  predicted          share   tracked   C/N0 median   C/N0 >= 40 dB-Hz");
     for (class, name) in [
         (Class::LineOfSight, "line of sight"),
-        (Class::Nlos, "NLOS (reflected)"),
+        (Class::Nlos, "NLOS"),
         (Class::Blocked, "blocked"),
     ] {
         let members: Vec<&Row> = rows
             .iter()
             .zip(&classes)
-            .filter(|(_, c)| **c == class)
+            .filter(|(_, c)| c.coarse() == class)
             .map(|(r, _)| r)
             .collect();
         let tracked: Vec<f64> = members.iter().filter_map(|r| r.cn0_dbhz).collect();
@@ -247,7 +260,126 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
          correlation {:.2}",
         cov / (sp * ss)
     );
+    print_pseudorange_errors(&rows, &classes, &delays);
     Ok(())
+}
+
+impl Class {
+    /// Diffracted counted as NLOS (only an indirect path).
+    fn coarse(self) -> Self {
+        match self {
+            Self::Diffracted => Self::Nlos,
+            other => other,
+        }
+    }
+}
+
+/// The extra path length of the path a receiver would track among the
+/// indirect ones: the strongest at L1 (the receiver model's choice; the
+/// antenna's gain by arrival direction is left out), the shortest of equals;
+/// and whether it is diffracted.
+fn tracked_path(propagation: &Propagation) -> Option<(f64, bool)> {
+    const L1_WAVELENGTH_M: f64 = 0.190_293_672_798;
+    propagation
+        .indirect_paths()
+        .min_by(|a, b| {
+            a.loss_db(L1_WAVELENGTH_M)
+                .total_cmp(&b.loss_db(L1_WAVELENGTH_M))
+                .then(a.excess_delay_m.total_cmp(&b.excess_delay_m))
+        })
+        .map(|p| (p.excess_delay_m, p.kind == PathKind::Diffracted))
+}
+
+/// The measured pseudorange errors by predicted class, and for the NLOS
+/// signals how the measured delay compares with the predicted one.
+fn print_pseudorange_errors(rows: &[Row], classes: &[Class], delays: &[Option<f64>]) {
+    let quantile = |mut v: Vec<f64>, q: f64| {
+        if v.is_empty() {
+            return f64::NAN;
+        }
+        v.sort_by(f64::total_cmp);
+        v[((v.len() - 1) as f64 * q).round() as usize]
+    };
+    let measured: Vec<(f64, Class, Option<f64>)> = rows
+        .iter()
+        .zip(classes)
+        .zip(delays)
+        .filter_map(|((r, c), d)| r.pr_error_m.map(|e| (e, *c, *d)))
+        .collect();
+    println!(
+        "  pseudorange errors measured ({} tracked satellite-epochs, rover minus base, less the \
+         true geometry and the clocks):",
+        measured.len()
+    );
+    println!("  predicted          count   measured p10 / median / p90    > 5 m   predicted delay median");
+    for (class, name) in [
+        (Class::LineOfSight, "line of sight"),
+        (Class::Nlos, "NLOS, reflected"),
+        (Class::Diffracted, "NLOS, diffracted"),
+        (Class::Blocked, "blocked"),
+    ] {
+        let errors: Vec<f64> = measured
+            .iter()
+            .filter(|m| m.1 == class)
+            .map(|m| m.0)
+            .collect();
+        let late = errors.iter().filter(|e| **e > 5.0).count();
+        let predicted: Vec<f64> = measured
+            .iter()
+            .filter(|m| m.1 == class)
+            .filter_map(|m| m.2)
+            .collect();
+        println!(
+            "  {name:<17} {:6}   {:6.1} / {:5.1} / {:5.1} m       {:5.1} %   {}",
+            errors.len(),
+            quantile(errors.clone(), 0.1),
+            quantile(errors.clone(), 0.5),
+            quantile(errors.clone(), 0.9),
+            100.0 * late as f64 / errors.len().max(1) as f64,
+            if predicted.is_empty() {
+                "-".to_string()
+            } else {
+                format!("{:.1} m", quantile(predicted, 0.5))
+            }
+        );
+    }
+    // For NLOS: does the predicted delay say how late the signal is, better
+    // than one constant (the median measured NLOS error)?
+    let nlos: Vec<(f64, f64)> = measured
+        .iter()
+        .filter(|m| m.1.coarse() == Class::Nlos)
+        .filter_map(|m| m.2.map(|d| (m.0, d)))
+        .collect();
+    if nlos.len() < 2 {
+        return;
+    }
+    let constant = quantile(nlos.iter().map(|n| n.0).collect(), 0.5);
+    let model_abs = quantile(nlos.iter().map(|(e, d)| (e - d).abs()).collect(), 0.5);
+    let constant_abs = quantile(
+        nlos.iter().map(|(e, _)| (e - constant).abs()).collect(),
+        0.5,
+    );
+    let within = |tol: f64| {
+        100.0 * nlos.iter().filter(|(e, d)| (e - d).abs() <= tol).count() as f64 / nlos.len() as f64
+    };
+    let n = nlos.len() as f64;
+    let (me, md) = (
+        nlos.iter().map(|n| n.0).sum::<f64>() / n,
+        nlos.iter().map(|n| n.1).sum::<f64>() / n,
+    );
+    let cov = nlos.iter().map(|(e, d)| (e - me) * (d - md)).sum::<f64>() / n;
+    let (se, sd) = (
+        (nlos.iter().map(|(e, _)| (e - me).powi(2)).sum::<f64>() / n).sqrt(),
+        (nlos.iter().map(|(_, d)| (d - md).powi(2)).sum::<f64>() / n).sqrt(),
+    );
+    println!(
+        "  NLOS: measured minus predicted delay, median |difference| {model_abs:.1} m (one constant, \
+         {constant:.1} m: {constant_abs:.1} m); within 3 m {:.0} %, within 10 m {:.0} %; \
+         correlation {:.2}",
+        within(3.0),
+        within(10.0),
+        cov / (se * sd)
+    );
 }
 
 /// How often the line-of-sight call agrees with a strong signal, per system.
