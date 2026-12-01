@@ -93,6 +93,10 @@ pub enum PathKind {
     },
     /// Single diffraction over a box edge.
     Diffracted,
+    /// A path the model's surfaces do not make (see
+    /// [`crate::unmodelled`]): no interaction points, a statistical delay
+    /// and loss.
+    Scattered,
 }
 
 /// One propagation path from a satellite to the antenna.

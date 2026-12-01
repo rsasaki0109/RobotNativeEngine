@@ -11,7 +11,10 @@ use crate::lidar3d;
 use crate::plateau::PlateauCity;
 use crate::traffic::{vehicle_range_planar, Movers, Street};
 use rne_core::DeterministicRng;
-use rne_gnss::{BodyPose, Constellation, GnssScene, ReceiverConfig, SignalPath, TraceConfig};
+use rne_gnss::{
+    BodyPose, Constellation, GnssScene, ReceiverConfig, SignalPath, TraceConfig,
+    UnmodelledPathConfig,
+};
 use rne_math::Vec3;
 use rne_nav::{
     pure_pursuit_follow, FrameId, GridCoord, LaserScan2d, OccupancyGrid, Path2d, Pose2d,
@@ -801,7 +804,8 @@ impl RunReport {
 }
 
 /// Receivers for a city model: surfaces beyond 90 m are not traced, and
-/// two-bounce paths combine only the 48 nearest facets. With `--real-sky`
+/// two-bounce paths combine only the 48 nearest facets, and blocked
+/// satellites get the unmodelled paths measured in Shinjuku. With `--real-sky`
 /// the receiver's clock is set so that simulation time [`SKY_EPOCH_S`] is
 /// 2026-11-26 03:00 GPS time (noon in Tokyo) and it corrects with that
 /// day's broadcast Klobuchar coefficients.
@@ -811,6 +815,13 @@ pub(crate) fn receiver_config() -> ReceiverConfig {
             max_interaction_distance_m: 90.0,
             max_multi_bounce_facets: 48,
             ..TraceConfig::default()
+        },
+        // The paths a LOD2 street has beyond the traced ones, as measured
+        // on the UrbanNav Shinjuku drive (`--traced-only` leaves them out).
+        unmodelled: if std::env::args().any(|a| a == "--traced-only") {
+            UnmodelledPathConfig::default()
+        } else {
+            UnmodelledPathConfig::urbannav_shinjuku()
         },
         ..ReceiverConfig::default()
     };

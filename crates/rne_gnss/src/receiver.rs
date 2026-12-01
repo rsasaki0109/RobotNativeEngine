@@ -20,7 +20,9 @@
 //!   scaled by the truth factors), a receiver clock random walk, DLL and PLL
 //!   thermal noise from the ray-traced C/N0, code and carrier multipath from
 //!   every replica sharing the tracked correlation peak, the full excess path
-//!   of NLOS and diffracted receptions, C/N0-dependent cycle slips, a slip
+//!   of NLOS and diffracted receptions (and, with
+//!   [`ReceiverConfig::unmodelled`], of paths the scene does not have),
+//!   C/N0-dependent cycle slips, a slip
 //!   whenever the tracked path changes (its phase jumps by the change in
 //!   path length), and
 //!   Doppler noise. All draws come from a seeded
@@ -36,6 +38,7 @@ use crate::scene::{FacetSource, GnssScene};
 use crate::signal::{SignalConfig, SignalKind};
 use crate::solver::{solve_position, Dop, PseudorangeInput, SolverConfig};
 use crate::time::GnssTime;
+use crate::unmodelled::UnmodelledPathConfig;
 use rne_core::DeterministicRng;
 use rne_math::Vec3;
 use serde::{Deserialize, Serialize};
@@ -74,6 +77,10 @@ pub struct ReceiverConfig {
     pub atmosphere: AtmosphereConfig,
     /// Ray-tracing options.
     pub trace: TraceConfig,
+    /// Paths the ray tracer does not find, added to blocked satellites (off
+    /// by default).
+    #[serde(default)]
+    pub unmodelled: UnmodelledPathConfig,
     /// Built-in position solver.
     pub solver: SolverConfig,
     /// Receiver clock.
@@ -109,6 +116,7 @@ impl Default for ReceiverConfig {
             dual_frequency: true,
             atmosphere: AtmosphereConfig::default(),
             trace: TraceConfig::default(),
+            unmodelled: UnmodelledPathConfig::default(),
             solver: SolverConfig::default(),
             clock: ClockConfig::default(),
             epoch: GnssTime::default(),
@@ -130,6 +138,7 @@ impl ReceiverConfig {
     pub fn is_valid(&self) -> bool {
         self.signal.is_valid()
             && self.atmosphere.is_valid()
+            && self.unmodelled.is_valid()
             && self.trace.max_diffraction_excess_m.is_finite()
             && self.elevation_mask_rad.is_finite()
             && self.fix_cn0_mask_dbhz.is_finite()
@@ -377,6 +386,8 @@ fn path_signature(path: &crate::raytrace::PropagationPath) -> u64 {
         PathKind::Direct => 1_u64,
         PathKind::Reflected { bounces } => 2 + u64::from(bounces),
         PathKind::Diffracted => 7,
+        // One per draw: a new cell's path is another path.
+        PathKind::Scattered => 11 ^ path.excess_delay_m.to_bits(),
     };
     for source in &path.sources {
         let code = match source {
@@ -562,7 +573,16 @@ impl GnssReceiver {
                 continue;
             }
 
-            let propagation = trace_satellite(scene, antenna_enu_m, direction, &self.config.trace);
+            let mut propagation =
+                trace_satellite(scene, antenna_enu_m, direction, &self.config.trace);
+            if !propagation.line_of_sight && propagation.paths.is_empty() {
+                propagation.paths.extend(self.config.unmodelled.path(
+                    satellite.id,
+                    antenna_enu_m,
+                    direction,
+                    elevation_rad,
+                ));
+            }
             let atmosphere = self.config.atmosphere;
             let iono_l1 = self
                 .true_ionosphere
@@ -687,7 +707,7 @@ impl GnssReceiver {
         let class = match path.kind {
             PathKind::Direct if wall_replica => SignalPath::LineOfSightMultipath,
             PathKind::Direct => SignalPath::LineOfSight,
-            PathKind::Reflected { .. } => SignalPath::NonLineOfSight,
+            PathKind::Reflected { .. } | PathKind::Scattered => SignalPath::NonLineOfSight,
             PathKind::Diffracted => SignalPath::Diffracted,
         };
         if cn0 < tracking.tracking_threshold_dbhz {
@@ -1143,6 +1163,49 @@ mod tests {
         let fix = receiver.solve(&epoch, &frame());
         assert_eq!(fix.status, FixStatus::NoFix);
         assert_eq!(fix.satellites_tracked, 0);
+    }
+
+    #[test]
+    fn unmodelled_paths_reach_a_blocked_antenna_late() {
+        // Under a roof nothing is traced; with the UrbanNav-measured model
+        // some satellites are tracked anyway, weak and late, as NLOS.
+        let mut scene = GnssScene::open_sky();
+        scene.add_box(SceneBox::new(
+            Vec3::new(-20.0, -20.0, 3.0),
+            Vec3::new(20.0, 20.0, 3.3),
+            SurfaceMaterial::CONCRETE,
+        ));
+        let constellation = Constellation::gps_galileo_nominal();
+        let mut receiver = GnssReceiver::new(ReceiverConfig {
+            unmodelled: UnmodelledPathConfig::urbannav_shinjuku(),
+            ..ReceiverConfig::default()
+        })
+        .unwrap();
+        let (mut tracked, mut above) = (0, 0);
+        for step in 0..10 {
+            let epoch = receiver.observe(
+                &scene,
+                &constellation,
+                &frame(),
+                Vec3::new(f64::from(step) * 1.5, 0.0, 1.0),
+                f64::from(step) * 900.0,
+            );
+            for o in &epoch.observations {
+                let Some(s) = o.primary() else { continue };
+                if s.path == SignalPath::BelowMask {
+                    continue;
+                }
+                above += 1;
+                if s.path.is_tracked() {
+                    // Low satellites also diffract around the roof's edge.
+                    assert!(s.path.is_indirect(), "{:?}", s.path);
+                    assert!(s.excess_path_m >= 0.0);
+                    tracked += usize::from(s.path == SignalPath::NonLineOfSight);
+                    assert!(s.cn0_dbhz < 45.0, "{}", s.cn0_dbhz);
+                }
+            }
+        }
+        assert!(tracked > 0 && tracked < above, "{tracked} of {above}");
     }
 
     #[test]

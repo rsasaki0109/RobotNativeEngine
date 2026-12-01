@@ -52,6 +52,7 @@ pub mod solver;
 pub mod sp3;
 pub mod systems;
 pub mod time;
+pub mod unmodelled;
 
 pub use antenna::{AntennaRig, BodyPose, RigAntenna};
 pub use atmosphere::{
@@ -91,3 +92,4 @@ pub use solver::{
 pub use sp3::{parse_sp3, PreciseOrbits, Sp3Error, Sp3Sample};
 pub use systems::step_gnss_antennas;
 pub use time::{GnssTime, SECONDS_PER_WEEK};
+pub use unmodelled::UnmodelledPathConfig;
