@@ -594,8 +594,8 @@ a forecast: the predicted delay is within 3 m of the measured one for 36 %
 of the NLOS signals and within 10 m for 59 %, little better than one
 constant for all of them. The reflections the model traces are mostly
 longer than the ones the receiver tracked (36.5 m against 20.1 m), and
-about one in five "diffracted" signals is in fact tens of metres late, a
-reflection the model missed. The largest gap is the last row: 8 % of the
+two in five "diffracted" signals are more than 5 m late (one in ten more
+than 40 m), reflections the model missed. The largest gap is the last row: 8 % of the
 tracked signals came by paths the model does not find (beyond its 90 m
 reach, off details LOD2 does not have, or scattered), a median 24 m late,
 and the simulated receiver does not track them at all. Tracing out to
