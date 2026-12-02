@@ -1,0 +1,1 @@
+- Example 152's `--urbannav-rtk DIR` replays the robot's GNSS (receiver model, base station, libgnss++ RTK) along the UrbanNav Tokyo Shinjuku drive under that morning's broadcast sky, to compare its RTK fix share with libgnss++ on the drive's own RINEX.

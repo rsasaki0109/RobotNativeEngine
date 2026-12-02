@@ -101,6 +101,11 @@ fn median(mut v: Vec<f64>) -> f64 {
 /// Loads the PLATEAU tiles the drive crosses from `data` and validates
 /// against the CSV.
 pub(crate) fn run(data: &Path, csv: &Path) -> Result<(), String> {
+    validate(&load_city(data)?, csv)
+}
+
+/// The PLATEAU buildings around the drive, from `data`.
+pub(crate) fn load_city(data: &Path) -> Result<PlateauCity, String> {
     let paths: Vec<PathBuf> = TILES
         .iter()
         .map(|mesh| data.join(format!("{mesh}_bldg_6697_2_op.gml")))
@@ -127,7 +132,7 @@ pub(crate) fn run(data: &Path, csv: &Path) -> Result<(), String> {
         city.mesh.triangles().len(),
         started.elapsed().as_secs_f64()
     );
-    validate(&city, csv)
+    Ok(city)
 }
 
 /// Traces every satellite-epoch of the CSV and prints how the measured

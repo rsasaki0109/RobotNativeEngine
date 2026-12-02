@@ -27,6 +27,7 @@ mod streets;
 mod suburb;
 mod traffic;
 mod urbannav;
+mod urbannav_rtk;
 
 #[cfg(feature = "capture")]
 fn render_area(
@@ -228,6 +229,16 @@ fn load_city(area: &Area, data: &Path) -> Result<PlateauCity, String> {
     )
 }
 
+/// `--urbannav-rtk DIR` or `--urbannav CSV`: the checks against the
+/// UrbanNav drive, if asked for.
+fn urbannav_mode(data: &Path, beidou: bool) -> Option<Result<(), String>> {
+    let value = |flag: &str| std::env::args().skip_while(|a| a != flag).nth(1);
+    if let Some(dir) = value("--urbannav-rtk") {
+        return Some(urbannav_rtk::run(data, Path::new(&dir), beidou));
+    }
+    value("--urbannav").map(|csv| urbannav::run(data, Path::new(&csv)))
+}
+
 fn main() -> Result<(), String> {
     let data = PathBuf::from(
         std::env::args()
@@ -252,8 +263,8 @@ fn main() -> Result<(), String> {
         .nth(1)
         .map(PathBuf::from);
     let constellations = survey_constellations();
-    if let Some(csv) = std::env::args().skip_while(|a| a != "--urbannav").nth(1) {
-        return urbannav::run(&data, Path::new(&csv));
+    if let Some(result) = urbannav_mode(&data, beidou) {
+        return result;
     }
     let only = std::env::args().skip_while(|a| a != "--area").nth(1);
     for area in AREAS.iter().filter(|a| {
