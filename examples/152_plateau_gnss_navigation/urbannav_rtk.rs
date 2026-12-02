@@ -229,12 +229,33 @@ fn run_simulated(drive: &Drive, city: &crate::plateau::PlateauCity) -> Result<()
     receiver.update_rate_hz = f64::from(drive.rate_hz);
     receiver.dual_frequency = !single_frequency();
     receiver.atmosphere.klobuchar = drive.navigation.gps_klobuchar.unwrap_or_default();
+    // `--base-km D`: the base moved toward the route's centre, D km from
+    // it, along the line to the real one (at the real one's height).
+    let mut base_enu_m = city.frame.ecef_to_enu(drive.base_ecef_m);
+    if let Some(km) = std::env::args()
+        .skip_while(|a| a != "--base-km")
+        .nth(1)
+        .and_then(|v| v.parse::<f64>().ok())
+    {
+        let horizontal = Vec3::new(base_enu_m.x, base_enu_m.y, 0.0);
+        let moved = horizontal * (1000.0 * km / horizontal.length().max(1.0));
+        base_enu_m = Vec3::new(moved.x, moved.y, base_enu_m.z);
+    }
+    // `--base-height H`: the base H m above the city's ground plane.
+    if let Some(height) = std::env::args()
+        .skip_while(|a| a != "--base-height")
+        .nth(1)
+        .and_then(|v| v.parse::<f64>().ok())
+    {
+        base_enu_m.z = height;
+    }
+    let base_ecef_m = city.frame.enu_to_ecef(base_enu_m);
     let mut gnss = RobotGnss::new(
         &drive.constellation,
         city.frame,
         receiver,
         0.5 * drive.duration_s(),
-        city.frame.ecef_to_enu(drive.base_ecef_m),
+        base_enu_m,
     );
     let scene = GnssScene {
         mesh: Some(city.mesh.clone()),
@@ -263,7 +284,7 @@ fn run_simulated(drive: &Drive, city: &crate::plateau::PlateauCity) -> Result<()
                     rover,
                     city.frame.enu_to_ecef(rover.antenna_enu_m),
                     base,
-                    drive.base_ecef_m,
+                    base_ecef_m,
                     pose.speed_m_s < STILL_M_S,
                 );
             }
@@ -513,11 +534,14 @@ fn to_epoch(
             let mut signal = SignalObservation::untracked(kind, SignalPath::LineOfSight);
             signal.cn0_dbhz = cn0;
             signal.pseudorange_m = Some(pseudorange + range_rate * dt);
+            // LLI bit 1: the half-cycle ambiguity is not resolved yet; such
+            // a phase cannot take an integer ambiguity, so it is left out.
+            let lli = file.lli(record, &format!("L{code}"));
             signal.carrier_phase_cycles = value('L')
-                .filter(|_| doppler.is_some())
+                .filter(|_| doppler.is_some() && lli & 2 == 0)
                 .map(|l| l - doppler.unwrap_or(0.0) * dt);
             signal.doppler_hz = doppler;
-            signal.loss_of_lock = file.lli(record, &format!("L{code}")) & 1 != 0;
+            signal.loss_of_lock = lli & 1 != 0;
             signals.push(signal);
         }
         if signals.is_empty() {

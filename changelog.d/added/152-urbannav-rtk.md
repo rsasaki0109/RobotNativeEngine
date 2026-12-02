@@ -2,3 +2,4 @@
 - `--urbannav-rtk DIR --real` runs the example's own RTK (the same libgnss++ adapter and settings) on the drive's RINEX, and `--rate HZ` sets the replay rate; `rne_gnss::SignalObservation::untracked` is public, to build observations from a real receiver's.
 - `rne_gnss::RinexObservations::lli` and `SatelliteRecord::lli`: the RINEX loss-of-lock indicators; `--urbannav-rtk --real` passes them on, and takes `--l1` and `--base-hold S`.
 - `--urbannav-rtk` also measures the L1 carrier phase and code scatter of the rover-minus-base single differences while the vehicle stands still, on the real data and in simulation.
+- `--urbannav-rtk --real` leaves out carrier phases flagged with an unresolved half-cycle ambiguity (RINEX loss-of-lock bit 1); the simulated replay takes `--base-km D` and `--base-height H` to move its base.

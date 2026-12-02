@@ -789,10 +789,14 @@ B2I) are not simulated, so on the real data those two systems are L1 only;
 
 | RTK fixed, share of 2,095 s at 1 Hz | Real | Simulated, measured street | Simulated, as first built |
 |------|------|------|------|
-| GPS + Galileo + QZSS | 5.7 % | 37.5 % | – |
-| + BeiDou | 17.4 % | 58.4 % | – |
-| L1 only, GPS + Galileo + QZSS | 1.5 % | 6.7 % | – |
-| L1 only, + BeiDou | 7.9 % | 26.6 % | – |
+| GPS + Galileo + QZSS | 5.9 % | 37.5 % | – |
+| + BeiDou | 21.4 % | 58.4 % | – |
+| L1 only, GPS + Galileo + QZSS | 2.9 % | 6.7 % | – |
+| L1 only, + BeiDou | 5.0 % | 26.6 % | – |
+
+(The real phases the u-blox flags with an unresolved half-cycle ambiguity,
+RINEX loss-of-lock bit 1, 15 % of its GPS L1 phases, are left out; with
+them the real shares were 5.7, 17.4, 1.5 and 7.9 %.)
 
 (At 5 Hz the simulation fixes 50.1 %, 67.5 % with BeiDou, 72.5 % and
 76.7 % as first built. The real data at 5 Hz, each base epoch held up to
@@ -833,6 +837,18 @@ only with motion. The candidates are the atmosphere over the 9.6 km
 baseline (the simulation's ionosphere is the smooth broadcast model at
 both ends), carrier phase biases of reflected signals while the car
 moves, and the antenna on its roof. None is measured yet.
+
+The baseline, tried in simulation (`--base-km D --base-height 30`, the
+base moved along the line to the real one and set 30 m above the ground
+plane; the real base's ellipsoidal height, 59.7 m, puts it below the
+city's ground plane at 9.6 km): RTK fixes 29.8 % of the time with the
+base 1.5 km away, 41.5 % at 9.6 km and none at 30 km. The simulated
+atmosphere does part two receivers 30 km apart, but nothing between 1.5
+and 9.6 km is lost, so this cannot say whether the real 9.6 km is what
+the simulation misses; that would take real data with a short baseline.
+Leaving out Galileo or QZSS on the real data lowers its fixed share
+(to 3.0 and 1.3 %), so neither system's phases are at odds with the
+others.
 
 An earlier comparison ran libgnss++'s own `gnss_solve` on the RINEX (40.4 %
 fixed at 5 Hz, 51.1 % with BeiDou) and found it gave no solution a third of
