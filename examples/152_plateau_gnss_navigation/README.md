@@ -695,16 +695,60 @@ down to 15 dB-Hz (`--tracking-threshold`), which brings them to 6.0 a
 second. The RTK engine (gnss++) has no C/N0 mask; it weights each double
 difference by C/N0, as a receiver's would.
 
-That may now overshoot. In Nishi-Shinjuku the simulated receiver tracks
-57 % of the satellites it does not see directly (6.0 of 10.5); the
-receiver in the drive tracked 37 % of them (15.3 % of all
-satellite-epochs, of 41.7 % not in line of sight). The routes differ, a
-car in the middle of wide roads against a robot on the sidewalk under the
-facades, so this is a hint, not a measurement. And the same draw applies
-everywhere, though it was measured in one district on one day. The
-navigation tables above were re-run with both; the factor graph barely
-noticed, the planar hybrid keeps an excursion of 25-31 m in two of six
-Nishi-Shinjuku crowd runs without BeiDou.
+### The simulated receiver on the drive
+
+Tracking down to 15 dB-Hz overshot. `--urbannav` also runs the example's
+receiver model (the same propagation and tracking choice as
+`GnssReceiver`, on each system's L1 signal) on every satellite-epoch of
+the drive above the 10° mask, at the drive's true antenna positions, and
+compares it with what the u-blox did there:
+
+| Simulated sky | Share | Tracked: real / sim, as first built | C/N0 p10 / median / p90, real / sim |
+|------|------|------|------|
+| line of sight | 61.4 % | 93.2 % / 100.0 % | 32 / 44 / 48 vs 41 / 46 / 48 dB-Hz |
+| not in line of sight | 38.6 % | 41.0 % / 51.7 % | 20 / 29 / 37 vs 18 / 29 / 40 dB-Hz |
+| … by a traced reflection or diffraction | 15.1 % | 61.8 % / 92.0 % | |
+| … no traced path | 23.6 % | 27.7 % / 26.0 % | |
+
+The satellites without a traced path matched (the unmodelled paths above
+were measured on them). The receiver model was too good everywhere else:
+it tracked every satellite in line of sight, 9 dB too strong at the low
+end, and nine in ten of those reached by a traced reflection or
+diffraction, where the u-blox tracked six. The street has more in the
+way than LOD2: elevated roads, footbridges, trucks, trees, signs, and
+facades that are not flat mirrors.
+
+`rne_gnss::UnmodelledLossConfig::urbannav_shinjuku()` adds that
+attenuation to the traced paths, drawn per satellite and 10 m cell like
+the unmodelled paths, fitted so that the simulated C/N0 distribution
+(above 15-46 dB-Hz) matches the measured one in each elevation band:
+
+* in line of sight, the satellite is lost (40 dB) with probability 26 %
+  at 10-20°, 40 % at 20-30°, 4-8 % at 30-60° and 2 % above, and a third of
+  the rest are 10 ± 6 dB weaker;
+* by a traced reflection or diffraction, it is lost half the time at
+  10-20°, a sixth to a quarter at 20-60° and 4 % above, and the rest are
+  1 ± 3 dB weaker.
+
+With it (and the 15 dB-Hz threshold):
+
+| Simulated sky | Tracked: real / sim | C/N0 p10 / median / p90, real / sim |
+|------|------|------|
+| line of sight | 93.2 % / 92.6 % | 32 / 44 / 48 vs 33 / 45 / 48 dB-Hz |
+| not in line of sight | 41.0 % / 41.5 % | 20 / 29 / 37 vs 19 / 29 / 39 dB-Hz |
+| … by a traced reflection or diffraction | 61.8 % / 65.6 % | 22 / 31 / 38 vs 18 / 31 / 40 dB-Hz |
+| per second | 19.4 / 19.3 tracked, 4.2 / 4.3 not in line of sight | |
+
+This is fitted on the same drive, so the match is no proof. Fitted on the
+first half of the drive alone and run on the second (other streets), the
+model tracks 93.8 % of the satellites in line of sight (the u-blox 91.9 %;
+without the model 100 %) and 57.7 % of those reached by a traced path
+(59.2 %; without it 90.9 %), but 67.6 % of the line-of-sight signals at
+40 dB-Hz or more against 62.3 %. The band-by-band probabilities move by up
+to a factor of two between the halves, so read them as about, not as
+measured to the percent. And all of it comes from one district, one car
+and one day; a robot on the sidewalk, closer to the facades and under the
+awnings, may well see a different street.
 
 ### What GNSS adds (`--ghost`)
 
