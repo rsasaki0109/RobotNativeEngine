@@ -38,7 +38,7 @@ use crate::scene::{FacetSource, GnssScene};
 use crate::signal::{SignalConfig, SignalKind};
 use crate::solver::{solve_position, Dop, PseudorangeInput, SolverConfig};
 use crate::time::GnssTime;
-use crate::unmodelled::UnmodelledPathConfig;
+use crate::unmodelled::{UnmodelledLossConfig, UnmodelledPathConfig};
 use rne_core::DeterministicRng;
 use rne_math::Vec3;
 use serde::{Deserialize, Serialize};
@@ -81,6 +81,10 @@ pub struct ReceiverConfig {
     /// by default).
     #[serde(default)]
     pub unmodelled: UnmodelledPathConfig,
+    /// Attenuation of the traced paths by what the scene does not model
+    /// (off by default).
+    #[serde(default)]
+    pub unmodelled_loss: UnmodelledLossConfig,
     /// Built-in position solver.
     pub solver: SolverConfig,
     /// Receiver clock.
@@ -109,6 +113,44 @@ pub struct ReceiverConfig {
     pub seed: u64,
 }
 
+impl ReceiverConfig {
+    /// The paths by which satellite `id`, in direction `direction` (unit,
+    /// ENU) at `elevation_rad`, reaches an antenna at `antenna_enu_m`: the
+    /// traced ones, attenuated as [`UnmodelledLossConfig`] draws, or when
+    /// the trace finds none and the satellite is blocked, the
+    /// [`UnmodelledPathConfig`] path if it draws one.
+    pub fn propagation(
+        &self,
+        scene: &GnssScene,
+        id: SatelliteId,
+        antenna_enu_m: Vec3,
+        direction: Vec3,
+        elevation_rad: f64,
+    ) -> Propagation {
+        let mut propagation = trace_satellite(scene, antenna_enu_m, direction, &self.trace);
+        if !propagation.paths.is_empty() {
+            let loss = self.unmodelled_loss.loss_db(
+                id,
+                antenna_enu_m,
+                elevation_rad,
+                propagation.line_of_sight,
+            );
+            for path in &mut propagation.paths {
+                path.unmodelled_loss_db = loss;
+            }
+        }
+        if !propagation.line_of_sight && propagation.paths.is_empty() {
+            propagation.paths.extend(self.unmodelled.path(
+                id,
+                antenna_enu_m,
+                direction,
+                elevation_rad,
+            ));
+        }
+        propagation
+    }
+}
+
 impl Default for ReceiverConfig {
     fn default() -> Self {
         Self {
@@ -117,6 +159,7 @@ impl Default for ReceiverConfig {
             atmosphere: AtmosphereConfig::default(),
             trace: TraceConfig::default(),
             unmodelled: UnmodelledPathConfig::default(),
+            unmodelled_loss: UnmodelledLossConfig::default(),
             solver: SolverConfig::default(),
             clock: ClockConfig::default(),
             epoch: GnssTime::default(),
@@ -139,6 +182,7 @@ impl ReceiverConfig {
         self.signal.is_valid()
             && self.atmosphere.is_valid()
             && self.unmodelled.is_valid()
+            && self.unmodelled_loss.is_valid()
             && self.trace.max_diffraction_excess_m.is_finite()
             && self.elevation_mask_rad.is_finite()
             && self.fix_cn0_mask_dbhz.is_finite()
@@ -381,6 +425,76 @@ struct TrackState {
 
 /// A stable identity for a propagation path: its kind and the surfaces it
 /// touches.
+/// The path a receiver's loop locks onto among a satellite's propagation
+/// paths, with the C/N0 it sees (before the tracking threshold).
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackedPath {
+    /// Index into [`Propagation::paths`].
+    pub index: usize,
+    /// C/N0 of the tracked path with the later replicas' fading, dB-Hz.
+    pub cn0_dbhz: f64,
+    /// Later replicas sharing the correlation peak: amplitude relative to
+    /// the tracked path, and delay behind it in meters.
+    pub replicas: Vec<(f64, f64)>,
+    /// Whether a replica within a chip came off a wall (not the ground).
+    pub wall_replica: bool,
+}
+
+/// The path `signal` is tracked on: the direct one in line of sight, else
+/// the strongest (the earliest of equals). `None` with no path at all.
+/// Its C/N0 is the antenna's gain toward the arrival direction less the
+/// path's losses, with the fading of the later replicas; whether it is
+/// above the tracking threshold is the caller's question.
+pub fn tracked_path(
+    tracking: &SignalConfig,
+    signal: SignalKind,
+    propagation: &Propagation,
+) -> Option<TrackedPath> {
+    let lambda = signal.wavelength_m();
+    let powers: Vec<f64> = propagation
+        .paths
+        .iter()
+        .map(|p| {
+            let (_, arrival_el) = azimuth_elevation(p.arrival_direction);
+            tracking.antenna_cn0_dbhz(signal, arrival_el) - p.loss_db(lambda)
+        })
+        .collect();
+    let tracked = if propagation.line_of_sight {
+        Some(0)
+    } else {
+        (0..powers.len()).max_by(|&a, &b| {
+            powers[a].total_cmp(&powers[b]).then(
+                propagation.paths[b]
+                    .excess_delay_m
+                    .total_cmp(&propagation.paths[a].excess_delay_m),
+            )
+        })
+    }?;
+    let excess = propagation.paths.get(tracked)?.excess_delay_m;
+    let mut wall_replica = false;
+    let replicas: Vec<(f64, f64)> = propagation
+        .paths
+        .iter()
+        .zip(&powers)
+        .enumerate()
+        .filter(|(i, (p, _))| *i != tracked && p.excess_delay_m > excess)
+        .map(|(_, (p, power))| {
+            let delay = p.excess_delay_m - excess;
+            if delay < signal.chip_length_m() && p.sources.iter().any(|s| *s != FacetSource::Ground)
+            {
+                wall_replica = true;
+            }
+            (10.0_f64.powf((power - powers[tracked]) / 20.0), delay)
+        })
+        .collect();
+    Some(TrackedPath {
+        index: tracked,
+        cn0_dbhz: powers[tracked] + tracking.multipath_fading_db(signal, &replicas),
+        replicas,
+        wall_replica,
+    })
+}
+
 fn path_signature(path: &crate::raytrace::PropagationPath) -> u64 {
     let mut hash = match path.kind {
         PathKind::Direct => 1_u64,
@@ -573,16 +687,13 @@ impl GnssReceiver {
                 continue;
             }
 
-            let mut propagation =
-                trace_satellite(scene, antenna_enu_m, direction, &self.config.trace);
-            if !propagation.line_of_sight && propagation.paths.is_empty() {
-                propagation.paths.extend(self.config.unmodelled.path(
-                    satellite.id,
-                    antenna_enu_m,
-                    direction,
-                    elevation_rad,
-                ));
-            }
+            let propagation = self.config.propagation(
+                scene,
+                satellite.id,
+                antenna_enu_m,
+                direction,
+                elevation_rad,
+            );
             let atmosphere = self.config.atmosphere;
             let iono_l1 = self
                 .true_ionosphere
@@ -659,51 +770,18 @@ impl GnssReceiver {
         let tracking = self.config.signal;
         let lambda = signal.wavelength_m();
         let key = (id, signal);
-        // Power of every path at this frequency.
-        let powers: Vec<f64> = propagation
-            .paths
-            .iter()
-            .map(|p| {
-                let (_, arrival_el) = azimuth_elevation(p.arrival_direction);
-                tracking.antenna_cn0_dbhz(signal, arrival_el) - p.loss_db(lambda)
-            })
-            .collect();
-        let tracked = if propagation.line_of_sight {
-            Some(0)
-        } else {
-            (0..powers.len()).max_by(|&a, &b| {
-                powers[a].total_cmp(&powers[b]).then(
-                    propagation.paths[b]
-                        .excess_delay_m
-                        .total_cmp(&propagation.paths[a].excess_delay_m),
-                )
-            })
-        };
-        let Some(tracked) = tracked else {
+        let Some(TrackedPath {
+            index: tracked,
+            cn0_dbhz: cn0,
+            replicas,
+            wall_replica,
+        }) = tracked_path(&tracking, signal, propagation)
+        else {
             self.tracks.remove(&key);
             return SignalObservation::untracked(signal, SignalPath::Blocked);
         };
         let path = &propagation.paths[tracked];
         let excess = path.excess_delay_m;
-        // Later replicas sharing the correlation peak.
-        let mut wall_replica = false;
-        let replicas: Vec<(f64, f64)> = propagation
-            .paths
-            .iter()
-            .zip(&powers)
-            .enumerate()
-            .filter(|(i, (p, _))| *i != tracked && p.excess_delay_m > excess)
-            .map(|(_, (p, power))| {
-                let delay = p.excess_delay_m - excess;
-                if delay < signal.chip_length_m()
-                    && p.sources.iter().any(|s| *s != FacetSource::Ground)
-                {
-                    wall_replica = true;
-                }
-                (10.0_f64.powf((power - powers[tracked]) / 20.0), delay)
-            })
-            .collect();
-        let cn0 = powers[tracked] + tracking.multipath_fading_db(signal, &replicas);
         let class = match path.kind {
             PathKind::Direct if wall_replica => SignalPath::LineOfSightMultipath,
             PathKind::Direct => SignalPath::LineOfSight,
@@ -1206,6 +1284,36 @@ mod tests {
             }
         }
         assert!(tracked > 0 && tracked < above, "{tracked} of {above}");
+    }
+
+    #[test]
+    fn unmodelled_losses_drop_and_weaken_open_sky_satellites() {
+        let scene = GnssScene::open_sky();
+        let constellation = Constellation::gps_galileo_nominal();
+        let count = |unmodelled_loss| {
+            let mut receiver = GnssReceiver::new(ReceiverConfig {
+                unmodelled_loss,
+                ..ReceiverConfig::default()
+            })
+            .unwrap();
+            let (mut tracked, mut cn0) = (0, 0.0);
+            for step in 0..20 {
+                let at = Vec3::new(f64::from(step) * 25.0, 0.0, 1.0);
+                let epoch = receiver.observe(&scene, &constellation, &frame(), at, 0.0);
+                for s in epoch.observations.iter().filter_map(|o| o.primary()) {
+                    if s.path.is_tracked() {
+                        tracked += 1;
+                        cn0 += s.cn0_dbhz;
+                    }
+                }
+            }
+            (tracked, cn0 / f64::from(tracked.max(1) as u32))
+        };
+        let (clear, clear_cn0) = count(UnmodelledLossConfig::default());
+        let (street, street_cn0) = count(UnmodelledLossConfig::urbannav_shinjuku());
+        assert!(street < clear, "{street} of {clear}");
+        assert!(street > clear / 2, "{street} of {clear}");
+        assert!(street_cn0 < clear_cn0 - 1.0, "{street_cn0} vs {clear_cn0}");
     }
 
     #[test]

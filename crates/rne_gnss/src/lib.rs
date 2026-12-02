@@ -71,8 +71,8 @@ pub use raytrace::{
     knife_edge_loss_db, trace_satellite, PathKind, Propagation, PropagationPath, TraceConfig,
 };
 pub use receiver::{
-    ClockConfig, FixStatus, GnssEpoch, GnssFix, GnssReceiver, ReceiverConfig, ReceiverError,
-    SatelliteObservation, SignalObservation, SignalPath,
+    tracked_path, ClockConfig, FixStatus, GnssEpoch, GnssFix, GnssReceiver, ReceiverConfig,
+    ReceiverError, SatelliteObservation, SignalObservation, SignalPath, TrackedPath,
 };
 pub use resources::GnssEnvironment;
 pub use rinex::{
@@ -92,4 +92,4 @@ pub use solver::{
 pub use sp3::{parse_sp3, PreciseOrbits, Sp3Error, Sp3Sample};
 pub use systems::step_gnss_antennas;
 pub use time::{GnssTime, SECONDS_PER_WEEK};
-pub use unmodelled::UnmodelledPathConfig;
+pub use unmodelled::{UnmodelledLossConfig, UnmodelledPathConfig};

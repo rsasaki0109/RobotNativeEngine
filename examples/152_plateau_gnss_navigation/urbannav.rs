@@ -12,7 +12,10 @@
 //! the delay the receiver saw.
 
 use crate::plateau::PlateauCity;
-use rne_gnss::{trace_satellite, Geodetic, GnssScene, PathKind, Propagation};
+use rne_gnss::{
+    trace_satellite, Geodetic, GnssScene, GnssSystem, PathKind, Propagation, SatelliteId,
+    SignalKind,
+};
 use rne_math::Vec3;
 use std::path::{Path, PathBuf};
 
@@ -41,6 +44,8 @@ struct Row {
     tow_s: f64,
     /// The RINEX system letter (G, E, J, C).
     system: char,
+    /// The satellite number within its system.
+    prn: u8,
     lat_deg: f64,
     lon_deg: f64,
     height_m: f64,
@@ -64,6 +69,11 @@ fn read(path: &Path) -> Result<Vec<Row>, String> {
         rows.push(Row {
             tow_s: num(f[0])?,
             system: f[4].trim().chars().next().unwrap_or('?'),
+            prn: f[4]
+                .trim()
+                .get(1..)
+                .and_then(|n| n.parse().ok())
+                .unwrap_or(0),
             lat_deg: num(f[1])?,
             lon_deg: num(f[2])?,
             height_m: num(f[3])?,
@@ -128,7 +138,9 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
         mesh: Some(city.mesh.clone()),
         ..GnssScene::open_sky()
     };
-    let trace = crate::nav::receiver_config().trace;
+    let receiver = crate::nav::receiver_config();
+    let trace = receiver.trace;
+    let mut simulated = Vec::with_capacity(rows.len());
     let mut classes = Vec::with_capacity(rows.len());
     let mut delays = Vec::with_capacity(rows.len());
     let mut heights = Vec::new();
@@ -154,6 +166,7 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
         };
         classes.push(class);
         delays.push(delay);
+        simulated.push(simulate(&receiver, &scene, row, antenna, u));
     }
     let epochs = heights.len();
     println!(
@@ -261,7 +274,158 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
         cov / (sp * ss)
     );
     print_pseudorange_errors(&rows, &classes, &delays);
+    print_simulated_receiver(&rows, &simulated);
     Ok(())
+}
+
+/// A row label of the simulated-receiver table and its members.
+type Group<'a> = (&'a str, &'a dyn Fn(&Simulated) -> bool);
+
+/// What the example's simulated receiver sees of one satellite-epoch:
+/// whether the satellite is in line of sight, and the C/N0 of the path it
+/// would track (before the tracking threshold; `None` with no path). The
+/// same propagation (traced and unmodelled paths) and tracking choice as
+/// `GnssReceiver`, on the primary signal of the satellite's system.
+struct Simulated {
+    line_of_sight: bool,
+    /// Whether the tracked path is an unmodelled one (none was traced).
+    unmodelled: bool,
+    cn0_dbhz: Option<f64>,
+}
+
+fn simulate(
+    receiver: &rne_gnss::ReceiverConfig,
+    scene: &GnssScene,
+    row: &Row,
+    antenna: Vec3,
+    direction: Vec3,
+) -> Option<Simulated> {
+    let (system, signal) = match row.system {
+        'G' => (GnssSystem::Gps, SignalKind::GpsL1Ca),
+        'E' => (GnssSystem::Galileo, SignalKind::GalE1),
+        'J' => (GnssSystem::Qzss, SignalKind::QzsL1Ca),
+        'C' => (GnssSystem::BeiDou, SignalKind::BdsB1I),
+        _ => return None,
+    };
+    let elevation = row.el_deg.to_radians();
+    if elevation < receiver.elevation_mask_rad {
+        return None;
+    }
+    let id = SatelliteId {
+        system,
+        prn: row.prn,
+    };
+    let propagation = receiver.propagation(scene, id, antenna, direction, elevation);
+    Some(Simulated {
+        line_of_sight: propagation.line_of_sight,
+        unmodelled: propagation
+            .paths
+            .iter()
+            .any(|p| p.kind == PathKind::Scattered),
+        cn0_dbhz: rne_gnss::tracked_path(&receiver.signal, signal, &propagation)
+            .map(|t| t.cn0_dbhz),
+    })
+}
+
+/// The simulated receiver against the real one on the same satellites at
+/// the same places: how often each tracks a satellite in and out of line
+/// of sight, and at what C/N0.
+fn print_simulated_receiver(rows: &[Row], simulated: &[Option<Simulated>]) {
+    let threshold = crate::nav::tracking_threshold_dbhz();
+    let quantiles = |mut v: Vec<f64>| {
+        if v.is_empty() {
+            return "    -".to_string();
+        }
+        v.sort_by(f64::total_cmp);
+        let q = |f: f64| v[((v.len() - 1) as f64 * f).round() as usize];
+        format!("{:4.0} / {:2.0} / {:2.0}", q(0.1), q(0.5), q(0.9))
+    };
+    let pairs: Vec<(&Row, &Simulated)> = rows
+        .iter()
+        .zip(simulated)
+        .filter_map(|(r, s)| s.as_ref().map(|s| (r, s)))
+        .collect();
+    let epochs = {
+        let mut t: Vec<u64> = pairs.iter().map(|(r, _)| r.tow_s.to_bits()).collect();
+        t.dedup();
+        t.len().max(1) as f64
+    };
+    println!(
+        "  the simulated receiver on the same satellites (above the {:.0}° mask, {} satellite-epochs):",
+        crate::nav::receiver_config().elevation_mask_rad.to_degrees(),
+        pairs.len()
+    );
+    println!(
+        "  simulated sky        share   tracked: real / sim at {threshold:.0} / sim at 28 dB-Hz   \
+         C/N0 p10 / median / p90: real / sim"
+    );
+    let groups: [Group; 5] = [
+        ("line of sight", &|s| s.line_of_sight),
+        ("not in line of sight", &|s| !s.line_of_sight),
+        ("  traced path", &|s| {
+            !s.line_of_sight && !s.unmodelled && s.cn0_dbhz.is_some()
+        }),
+        ("  unmodelled path", &|s| s.unmodelled),
+        ("  no path", &|s| !s.line_of_sight && s.cn0_dbhz.is_none()),
+    ];
+    for (name, member) in groups {
+        let members: Vec<&(&Row, &Simulated)> = pairs.iter().filter(|(_, s)| member(s)).collect();
+        let n = members.len().max(1) as f64;
+        let real: Vec<f64> = members.iter().filter_map(|(r, _)| r.cn0_dbhz).collect();
+        let sim_at = |t: f64| -> Vec<f64> {
+            members
+                .iter()
+                .filter_map(|(_, s)| s.cn0_dbhz.filter(|c| *c >= t))
+                .collect()
+        };
+        let sim = sim_at(threshold);
+        println!(
+            "  {name:<20} {:5.1} %   {:5.1} % / {:5.1} % / {:5.1} %   {} dB-Hz / {} dB-Hz",
+            100.0 * members.len() as f64 / pairs.len().max(1) as f64,
+            100.0 * real.len() as f64 / n,
+            100.0 * sim.len() as f64 / n,
+            100.0 * sim_at(28.0).len() as f64 / n,
+            quantiles(real),
+            quantiles(sim),
+        );
+    }
+    // The threshold at which the simulated receiver tracks as many of the
+    // satellites out of line of sight as the real one did.
+    let hidden: Vec<&(&Row, &Simulated)> = pairs.iter().filter(|(_, s)| !s.line_of_sight).collect();
+    let real_share = hidden.iter().filter(|(r, _)| r.cn0_dbhz.is_some()).count() as f64
+        / hidden.len().max(1) as f64;
+    let sim_share = |t: f64| {
+        hidden
+            .iter()
+            .filter(|(_, s)| s.cn0_dbhz.is_some_and(|c| c >= t))
+            .count() as f64
+            / hidden.len().max(1) as f64
+    };
+    let matching = (10..=35)
+        .map(f64::from)
+        .min_by(|a, b| {
+            (sim_share(*a) - real_share)
+                .abs()
+                .total_cmp(&(sim_share(*b) - real_share).abs())
+        })
+        .unwrap_or(f64::NAN);
+    println!(
+        "  out of line of sight the simulated receiver tracks the real share ({:.1} %) at a \
+         {matching:.0} dB-Hz threshold ({:.1} %)",
+        100.0 * real_share,
+        100.0 * sim_share(matching)
+    );
+    let count = |f: &dyn Fn(&(&Row, &Simulated)) -> bool| {
+        pairs.iter().filter(|p| f(p)).count() as f64 / epochs
+    };
+    println!(
+        "  per second: real {:.1} tracked ({:.1} not in simulated line of sight), simulated {:.1} \
+         ({:.1})",
+        count(&|(r, _)| r.cn0_dbhz.is_some()),
+        count(&|(r, s)| r.cn0_dbhz.is_some() && !s.line_of_sight),
+        count(&|(_, s)| s.cn0_dbhz.is_some_and(|c| c >= threshold)),
+        count(&|(_, s)| !s.line_of_sight && s.cn0_dbhz.is_some_and(|c| c >= threshold)),
+    );
 }
 
 impl Class {

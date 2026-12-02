@@ -113,6 +113,11 @@ pub struct PropagationPath {
     pub reflection_loss_db: f64,
     /// Attenuation through foliage along the whole path, in dB.
     pub foliage_loss_db: f64,
+    /// Attenuation by what the scene does not model (vehicles, street
+    /// furniture, facade detail), in dB: see
+    /// [`crate::UnmodelledLossConfig`]. The trace leaves it zero.
+    #[serde(default)]
+    pub unmodelled_loss_db: f64,
     /// Interaction points from the antenna outward, in ENU meters.
     pub points_m: Vec<Vec3>,
     /// The surfaces (or, for diffraction, the box) involved, in order.
@@ -120,8 +125,9 @@ pub struct PropagationPath {
 }
 
 impl PropagationPath {
-    /// Total path loss in dB at a carrier wavelength (reflection loss plus,
-    /// for a diffracted path, the knife-edge loss).
+    /// Total path loss in dB at a carrier wavelength: the reflection loss
+    /// (for a diffracted path, the knife-edge loss), the foliage and the
+    /// unmodelled attenuation.
     pub fn loss_db(&self, wavelength_m: f64) -> f64 {
         let interaction = match self.kind {
             PathKind::Diffracted => {
@@ -129,7 +135,7 @@ impl PropagationPath {
             }
             _ => self.reflection_loss_db,
         };
-        interaction + self.foliage_loss_db
+        interaction + self.foliage_loss_db + self.unmodelled_loss_db
     }
 }
 
@@ -193,6 +199,7 @@ pub fn trace_satellite(
             arrival_direction: u,
             reflection_loss_db: 0.0,
             foliage_loss_db: scene.foliage_loss_db(antenna_m, u, f64::INFINITY),
+            unmodelled_loss_db: 0.0,
             points_m: Vec::new(),
             sources: Vec::new(),
         });
@@ -369,6 +376,7 @@ fn trace_sequence(
         arrival_direction: look,
         reflection_loss_db: loss,
         foliage_loss_db: foliage,
+        unmodelled_loss_db: 0.0,
         points_m: points,
         sources: sequence.iter().map(|&i| facets[i].source).collect(),
     })
@@ -446,6 +454,7 @@ fn trace_diffraction(
                 arrival_direction: toward,
                 reflection_loss_db: 0.0,
                 foliage_loss_db: foliage,
+                unmodelled_loss_db: 0.0,
                 points_m: vec![point],
                 sources: vec![FacetSource::Box(box_index)],
             });
@@ -556,6 +565,7 @@ fn trace_mesh_diffraction(
             arrival_direction: toward,
             reflection_loss_db: 0.0,
             foliage_loss_db: foliage,
+            unmodelled_loss_db: 0.0,
             points_m: vec![point],
             sources: vec![source],
         });
