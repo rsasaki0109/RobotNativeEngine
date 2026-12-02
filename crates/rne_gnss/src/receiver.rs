@@ -274,7 +274,10 @@ pub struct SignalObservation {
 }
 
 impl SignalObservation {
-    fn untracked(signal: SignalKind, path: SignalPath) -> Self {
+    /// A signal with no measurement: C/N0 −∞, no pseudorange, carrier
+    /// phase or Doppler, no errors. Fill in what was measured, for example
+    /// to feed a real receiver's observations to a solver.
+    pub fn untracked(signal: SignalKind, path: SignalPath) -> Self {
         Self {
             signal,
             path,

@@ -53,6 +53,18 @@ enum Solver {
     BuiltIn,
 }
 
+/// The rover's RTK settings: libgnss++'s urban "low-cost" tuning, with a
+/// clean ambiguity reacquisition after 50 epochs without a fix (canyon
+/// exits).
+pub(crate) fn rover_rtk_config() -> RtkConfig {
+    RtkConfig {
+        elevation_mask_deg: ELEVATION_MASK_DEG,
+        preset: "low-cost".to_string(),
+        max_nonfix_for_reset: 50,
+        ..RtkConfig::new(RtkMode::Kinematic)
+    }
+}
+
 /// The robot's GNSS pipeline.
 pub(crate) struct RobotGnss {
     rig: AntennaRig,
@@ -88,15 +100,7 @@ impl RobotGnss {
                 config.atmosphere.klobuchar,
             );
             let navigation = Navigation::new(&message).ok()?;
-            // libgnss++'s urban "low-cost" tuning, with a clean ambiguity
-            // reacquisition after 10 s without a fix (canyon exits).
-            let mut rtk = Rtk::with_config(&RtkConfig {
-                elevation_mask_deg: ELEVATION_MASK_DEG,
-                preset: "low-cost".to_string(),
-                max_nonfix_for_reset: 50,
-                ..RtkConfig::new(RtkMode::Kinematic)
-            })
-            .ok()?;
+            let mut rtk = Rtk::with_config(&rover_rtk_config()).ok()?;
             rtk.set_base_position(frame.enu_to_ecef(base_enu_m)).ok()?;
             let heading = Rtk::with_config(&RtkConfig {
                 elevation_mask_deg: ELEVATION_MASK_DEG,
