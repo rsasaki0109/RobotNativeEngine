@@ -1330,6 +1330,13 @@ impl HybridLocalizer {
             ..ScanMatchConfig::default()
         });
         let points = scan_points_2d(scan, self.config.amcl.max_beams);
+        // A scan with fewer returns than the particle filter would score
+        // (a crowd around the robot, an open square) fits somewhere in any
+        // window, the wide one most of all: skip it. It says nothing about
+        // whether the estimate is lost, so it does not count as a failure.
+        if points.len() < self.config.amcl.min_valid_beams {
+            return Ok(());
+        }
         let Some(matched) = matcher.match_scan(&self.field, &points, sensor_from_base, self.pose())
         else {
             self.failed_searches += 1;
@@ -2382,6 +2389,54 @@ mod tests {
             (pose.x_m - truth.x_m).hypot(pose.y_m - truth.y_m) < 0.3,
             "{pose:?}"
         );
+    }
+
+    #[test]
+    fn a_lost_robot_does_not_relocalize_on_a_nearly_empty_scan() {
+        // The same lost robot, but a crowd around it leaves the LiDAR a
+        // handful of returns: even the wide search must not take them.
+        let truth = Pose2d::new(14.0, -0.7, 0.0);
+        let config = HybridLocalizerConfig {
+            amcl: AmclConfig {
+                particle_count: 200,
+                ..AmclConfig::default()
+            },
+            lidar_lost_search_window_m: 15.0,
+            ..HybridLocalizerConfig::default()
+        };
+        let mut localizer =
+            HybridLocalizer::new(room_map(), Pose2d::new(14.0, 9.0, 0.0), config).unwrap();
+        for _ in 0..3 {
+            localizer
+                .update_gnss(Some(&good_fix(14.0, 9.0)), 0.0)
+                .unwrap();
+        }
+        for step in 0..3 {
+            localizer.update_gnss(None, step as f64).unwrap();
+        }
+        let mut sparse = scan_at(truth);
+        // Six returns, fewer than the particle filter scores.
+        let kept = sparse.beam_count() / 6;
+        for (beam, range) in sparse.ranges_m.iter_mut().enumerate() {
+            if beam % kept != 0 {
+                *range = f64::INFINITY;
+            }
+        }
+        for _ in 0..(3 * LOST_SEARCH_AFTER_ATTEMPTS) {
+            localizer
+                .update_lidar(&sparse, Pose2d::IDENTITY, Pose2d::IDENTITY, 4.0)
+                .unwrap();
+        }
+        assert_eq!(localizer.source(), LocalizationSource::DeadReckoning);
+        // A full scan still brings it back.
+        let mut scans = 0;
+        while localizer.source() != LocalizationSource::Lidar && scans < 120 {
+            localizer
+                .update_lidar(&scan_at(truth), Pose2d::IDENTITY, Pose2d::IDENTITY, 5.0)
+                .unwrap();
+            scans += 1;
+        }
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
     }
 
     #[test]
