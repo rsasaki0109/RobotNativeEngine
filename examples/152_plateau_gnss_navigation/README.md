@@ -808,10 +808,31 @@ simulation 8 %, 35 %, 51 % and 73 %. Nor is it cycle slips: the u-blox's
 GPS L1 carrier breaks (lost lock, a missing epoch or a jump in the
 geometry-free combination) about 30 times per 1,000 satellite-epochs at
 5 Hz, 32 at 40-45 dB-Hz and 23 at 45-50; the simulated receiver about 47,
-37 and 16. The base is clean (0.4 per 1,000). What is left is the carrier
-phase itself: noise and multipath of a low-cost receiver and its antenna
-on a car roof, and the atmosphere over a 9.6 km baseline, neither
-measured here yet.
+37 and 16. The base is clean (0.4 per 1,000). Nor is it the carrier phase's
+noise. The drive stops 18 times for 10 to 64 s (about ten minutes in
+all); there the run also measures each satellite's L1 rover-minus-base
+single difference less the true geometry, differenced epoch to epoch,
+less the epoch's median (the clocks), summed back along each unbroken arc
+and detrended within the stop. Robust sigma (5-95 % width):
+
+| Within stops, L1 | Real phase | Simulated phase | Real code | Simulated code |
+|------|------|------|------|------|
+| all | 2.6 mm (12 mm) | 1.7 mm (9 mm) | 0.32 m (1.6 m) | 0.98 m (5.0 m) |
+| 25-35 dB-Hz | 5.3 mm (34 mm) | 2.7 mm (10 mm) | 0.61 m (4.3 m) | 1.57 m (5.0 m) |
+| 35-40 dB-Hz | 4.3 mm (25 mm) | 2.3 mm (9 mm) | 0.44 m (2.9 m) | 1.21 m (5.8 m) |
+| 40-45 dB-Hz | 2.6 mm (11 mm) | 1.9 mm (17 mm) | 0.33 m (1.4 m) | 1.09 m (8.6 m) |
+| 45+ dB-Hz | 1.9 mm (7 mm) | 1.3 mm (7 mm) | 0.25 m (1.0 m) | 0.84 m (4.7 m) |
+
+The real phase is up to twice as noisy at low C/N0, but millimetres
+either way, far below what keeps ambiguities from fixing; and the
+simulated code is three times noisier than the u-blox's (which likely
+smooths its pseudoranges with the carrier), which makes the simulation
+harder, not easier. So what the simulation lacks is slower: errors that
+stay put through a stop and the detrending takes away, or that come
+only with motion. The candidates are the atmosphere over the 9.6 km
+baseline (the simulation's ionosphere is the smooth broadcast model at
+both ends), carrier phase biases of reflected signals while the car
+moves, and the antenna on its roof. None is measured yet.
 
 An earlier comparison ran libgnss++'s own `gnss_solve` on the RINEX (40.4 %
 fixed at 5 Hz, 51.1 % with BeiDou) and found it gave no solution a third of

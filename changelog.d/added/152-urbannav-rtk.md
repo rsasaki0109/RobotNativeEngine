@@ -1,3 +1,4 @@
 - Example 152's `--urbannav-rtk DIR` replays the robot's GNSS (receiver model, base station, libgnss++ RTK) along the UrbanNav Tokyo Shinjuku drive under that morning's broadcast sky, to compare its RTK fix share with libgnss++ on the drive's own RINEX.
 - `--urbannav-rtk DIR --real` runs the example's own RTK (the same libgnss++ adapter and settings) on the drive's RINEX, and `--rate HZ` sets the replay rate; `rne_gnss::SignalObservation::untracked` is public, to build observations from a real receiver's.
 - `rne_gnss::RinexObservations::lli` and `SatelliteRecord::lli`: the RINEX loss-of-lock indicators; `--urbannav-rtk --real` passes them on, and takes `--l1` and `--base-hold S`.
+- `--urbannav-rtk` also measures the L1 carrier phase and code scatter of the rover-minus-base single differences while the vehicle stands still, on the real data and in simulation.

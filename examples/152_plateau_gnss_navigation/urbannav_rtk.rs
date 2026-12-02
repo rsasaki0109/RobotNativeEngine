@@ -16,7 +16,7 @@ use rne_gnss::Geodetic;
 use rne_gnss::{
     BodyPose, Constellation, GnssEpoch, GnssScene, GnssSystem, GnssTime, NavigationMessage,
     ObservationEpoch, RinexNavigation, RinexObservations, SatelliteObservation, SignalKind,
-    SignalObservation, SignalPath,
+    SignalObservation, SignalPath, EARTH_ROTATION_RAD_S, SPEED_OF_LIGHT_M_S,
 };
 use rne_math::Vec3;
 use std::path::Path;
@@ -27,6 +27,8 @@ struct Pose {
     geodetic: Geodetic,
     /// Heading from north, clockwise, degrees.
     heading_deg: f64,
+    /// Horizontal speed, m/s.
+    speed_m_s: f64,
 }
 
 fn read_reference(path: &Path, rate_hz: u32) -> Result<Vec<Pose>, String> {
@@ -38,7 +40,7 @@ fn read_reference(path: &Path, rate_hz: u32) -> Result<Vec<Pose>, String> {
             .split(',')
             .map(|v| v.trim().parse().unwrap_or(f64::NAN))
             .collect();
-        if f.len() < 11 || f[..5].iter().any(|v| !v.is_finite()) {
+        if f.len() < 13 || f[..5].iter().any(|v| !v.is_finite()) {
             continue;
         }
         // The u-blox measured at 5 Hz, on even tenths of a second.
@@ -49,6 +51,7 @@ fn read_reference(path: &Path, rate_hz: u32) -> Result<Vec<Pose>, String> {
             tow_s: f[0],
             geodetic: Geodetic::from_degrees(f[2], f[3], f[4]),
             heading_deg: f[10],
+            speed_m_s: f[11].hypot(f[12]),
         });
     }
     Ok(poses)
@@ -238,6 +241,7 @@ fn run_simulated(drive: &Drive, city: &crate::plateau::PlateauCity) -> Result<()
         ..GnssScene::open_sky()
     };
     let (mut tally, started) = (Tally::default(), std::time::Instant::now());
+    let mut scatter = Scatter::default();
     for pose in &drive.poses {
         let antenna = city.frame.ecef_to_enu(pose.geodetic.to_ecef());
         let yaw = (90.0 - pose.heading_deg).to_radians();
@@ -251,6 +255,19 @@ fn run_simulated(drive: &Drive, city: &crate::plateau::PlateauCity) -> Result<()
         };
         let time_s = pose.tow_s - drive.start_s;
         let outputs = gnss.step(&scene, None, &drive.constellation, truth, truth, time_s);
+        if let (Some(rover), Some(base)) = (gnss.rear_epoch(), gnss.base_epoch()) {
+            if (rover.time_s - time_s).abs() < 1.0e-6 && (base.time_s - time_s).abs() < 1.0e-6 {
+                scatter.add(
+                    &drive.constellation,
+                    drive.epoch,
+                    rover,
+                    city.frame.enu_to_ecef(rover.antenna_enu_m),
+                    base,
+                    drive.base_ecef_m,
+                    pose.speed_m_s < STILL_M_S,
+                );
+            }
+        }
         let output = outputs.first();
         let label = output.map_or(SolutionLabel::None, |o| o.label);
         let error = output
@@ -259,7 +276,197 @@ fn run_simulated(drive: &Drive, city: &crate::plateau::PlateauCity) -> Result<()
         tally.add(label, error);
     }
     tally.print(drive.poses.len(), started);
+    scatter.print();
     Ok(())
+}
+
+/// Below this speed the vehicle counts as standing still, m/s.
+const STILL_M_S: f64 = 0.05;
+
+/// Carrier phase and code scatter while the vehicle stands still: for
+/// each satellite's L1 signal, the rover-minus-base single difference less
+/// the true geometry, differenced epoch to epoch (which removes the
+/// ambiguity), less the epoch's median over the satellites (the receiver
+/// clocks), summed back up along each unbroken 1 Hz arc and detrended. What
+/// is left is the noise and the multipath that change within a stop; the
+/// constant part (the antenna's offset from the reference point, the
+/// atmosphere over the baseline) goes with the trend.
+#[derive(Default)]
+struct Scatter {
+    /// Per satellite: the open arc of (time, phase, code) residual sums.
+    arcs: std::collections::BTreeMap<rne_gnss::SatelliteId, Arc>,
+    /// The previous epoch's single differences, per satellite.
+    previous: std::collections::BTreeMap<rne_gnss::SatelliteId, (f64, f64, f64)>,
+    /// Detrended residuals, meters, with the rover's C/N0.
+    phase: Vec<(f64, f64)>,
+    code: Vec<(f64, f64)>,
+}
+
+#[derive(Default)]
+struct Arc {
+    samples: Vec<(f64, f64, f64, f64)>,
+    phase_sum: f64,
+    code_sum: f64,
+}
+
+impl Scatter {
+    /// Adds one epoch of a stop. `still` false closes every arc.
+    #[allow(clippy::too_many_arguments)]
+    fn add(
+        &mut self,
+        constellation: &Constellation,
+        epoch0: GnssTime,
+        rover: &GnssEpoch,
+        rover_ecef_m: Vec3,
+        base: &GnssEpoch,
+        base_ecef_m: Vec3,
+        still: bool,
+    ) {
+        if !still {
+            let ids: Vec<_> = self.arcs.keys().copied().collect();
+            ids.into_iter().for_each(|id| self.close(id));
+            self.previous.clear();
+            return;
+        }
+        let t = rover.time.seconds_since(epoch0);
+        let mut single = Vec::new();
+        for (index, satellite) in constellation.satellites().iter().enumerate() {
+            let id = satellite.id;
+            let find = |e: &GnssEpoch| {
+                e.observations
+                    .iter()
+                    .find(|o| o.id == id)
+                    .and_then(|o| o.primary().cloned())
+            };
+            let (Some(r), Some(b)) = (find(rover), find(base)) else {
+                continue;
+            };
+            let (Some(rp), Some(bp), Some(rc), Some(bc)) = (
+                r.carrier_phase_cycles,
+                b.carrier_phase_cycles,
+                r.pseudorange_m,
+                b.pseudorange_m,
+            ) else {
+                continue;
+            };
+            let range = |at: Vec3| {
+                let mut tau = 0.07;
+                let mut p = Vec3::ZERO;
+                for _ in 0..2 {
+                    p = constellation.position_ecef(index, epoch0, t - tau);
+                    let w = EARTH_ROTATION_RAD_S * tau;
+                    p = Vec3::new(
+                        p.x * w.cos() + p.y * w.sin(),
+                        p.y * w.cos() - p.x * w.sin(),
+                        p.z,
+                    );
+                    tau = (p - at).length() / SPEED_OF_LIGHT_M_S;
+                }
+                (p - at).length()
+            };
+            let geometry = range(rover_ecef_m) - range(base_ecef_m);
+            let lambda = r.signal.wavelength_m();
+            let phase = lambda * (rp - bp) - geometry;
+            let code = rc - bc - geometry;
+            let broken = r.loss_of_lock || b.loss_of_lock;
+            single.push((id, phase, code, r.cn0_dbhz, broken));
+        }
+        // Epoch-to-epoch changes, less their median (the clocks).
+        let mut deltas = Vec::new();
+        for &(id, phase, code, cn0, broken) in &single {
+            match self.previous.get(&id) {
+                Some(&(pt, pp, pc)) if !broken && t - pt < 1.5 => {
+                    deltas.push((id, phase - pp, code - pc, cn0));
+                }
+                _ => self.close(id),
+            }
+        }
+        let median = |mut v: Vec<f64>| {
+            v.sort_by(f64::total_cmp);
+            v.get(v.len() / 2).copied().unwrap_or(0.0)
+        };
+        let (mp, mc) = (
+            median(deltas.iter().map(|d| d.1).collect()),
+            median(deltas.iter().map(|d| d.2).collect()),
+        );
+        if deltas.len() >= 4 {
+            for (id, dp, dc, cn0) in deltas {
+                let arc = self.arcs.entry(id).or_default();
+                arc.phase_sum += dp - mp;
+                arc.code_sum += dc - mc;
+                arc.samples.push((t, arc.phase_sum, arc.code_sum, cn0));
+            }
+        }
+        self.previous = single.iter().map(|s| (s.0, (t, s.1, s.2))).collect();
+    }
+
+    fn close(&mut self, id: rne_gnss::SatelliteId) {
+        let Some(arc) = self.arcs.remove(&id) else {
+            return;
+        };
+        let n = arc.samples.len();
+        if n < 10 {
+            return;
+        }
+        // Detrend (least-squares line) each series.
+        let fit = |k: usize| {
+            let (st, sy) = arc
+                .samples
+                .iter()
+                .fold((0.0, 0.0), |a, s| (a.0 + s.0, a.1 + [s.1, s.2][k]));
+            let (mt, my) = (st / n as f64, sy / n as f64);
+            let (sxy, sxx) = arc.samples.iter().fold((0.0, 0.0), |a, s| {
+                (
+                    a.0 + (s.0 - mt) * ([s.1, s.2][k] - my),
+                    a.1 + (s.0 - mt).powi(2),
+                )
+            });
+            let slope = sxy / sxx.max(1.0e-9);
+            move |s: &(f64, f64, f64, f64)| [s.1, s.2][k] - my - slope * (s.0 - mt)
+        };
+        let (phase, code) = (fit(0), fit(1));
+        for s in &arc.samples {
+            self.phase.push((phase(s), s.3));
+            self.code.push((code(s), s.3));
+        }
+    }
+
+    fn print(mut self) {
+        let ids: Vec<_> = self.arcs.keys().copied().collect();
+        ids.into_iter().for_each(|id| self.close(id));
+        let spread = |v: &[(f64, f64)], lo: f64, hi: f64| {
+            let mut r: Vec<f64> = v
+                .iter()
+                .filter(|(_, c)| (lo..hi).contains(c))
+                .map(|(r, _)| *r)
+                .collect();
+            r.sort_by(f64::total_cmp);
+            let q = |f: f64| {
+                r.get(((r.len().max(1) - 1) as f64 * f) as usize)
+                    .copied()
+                    .unwrap_or(f64::NAN)
+            };
+            (r.len(), (q(0.75) - q(0.25)) / 1.349, q(0.95) - q(0.05))
+        };
+        println!("  still: L1 residuals within stops, robust sigma (IQR/1.349) and 5-95 % width:");
+        for (lo, hi) in [
+            (0.0, 99.0),
+            (25.0, 35.0),
+            (35.0, 40.0),
+            (40.0, 45.0),
+            (45.0, 99.0),
+        ] {
+            let (n, ps, pw) = spread(&self.phase, lo, hi);
+            let (_, cs, cw) = spread(&self.code, lo, hi);
+            println!(
+                "    C/N0 {lo:>2.0}-{hi:<2.0} dB-Hz: {n:>6} samples; phase {:.1} mm ({:.0} mm), code {:.2} m ({:.1} m)",
+                1000.0 * ps,
+                1000.0 * pw,
+                cs,
+                cw
+            );
+        }
+    }
 }
 
 /// The signals both receivers of the drive share with the simulation's
@@ -372,6 +579,7 @@ fn run_real(drive: &Drive, dir: &Path) -> Result<(), String> {
         .collect();
     let frame = rne_gnss::EnuFrame::new(Geodetic::from_ecef(drive.base_ecef_m));
     let (mut tally, started) = (Tally::default(), std::time::Instant::now());
+    let mut scatter = Scatter::default();
     let mut base_index = 0;
     for pose in &drive.poses {
         // The rover epoch of this pose (2 ms after it) and the base epoch of
@@ -401,10 +609,21 @@ fn run_real(drive: &Drive, dir: &Path) -> Result<(), String> {
             continue;
         };
         let at = rover_epoch.time;
+        let rover_obs = to_epoch(&rover, rover_epoch, true, at, &systems);
+        let base_obs = to_epoch(&base, base_epoch, false, at, &systems);
+        scatter.add(
+            &drive.constellation,
+            drive.epoch,
+            &rover_obs,
+            pose.geodetic.to_ecef(),
+            &base_obs,
+            drive.base_ecef_m,
+            pose.speed_m_s < STILL_M_S,
+        );
         let solution = rtk.process(
-            &to_epoch(&rover, rover_epoch, true, at, &systems),
+            &rover_obs,
             None,
-            &to_epoch(&base, base_epoch, false, at, &systems),
+            &base_obs,
             Some(drive.base_ecef_m),
             &navigation,
         );
@@ -423,12 +642,110 @@ fn run_real(drive: &Drive, dir: &Path) -> Result<(), String> {
         tally.add(label, Some((fix.x - truth.x).hypot(fix.y - truth.y)));
     }
     tally.print(drive.poses.len(), started);
+    scatter.print();
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scatter_removes_ambiguities_clocks_and_geometry() {
+        // A still rover and a base 10 km apart see every GPS satellite with
+        // exact phases plus an integer ambiguity and a jumping clock: the
+        // residuals are zero but for a 2 mm wobble put on one satellite.
+        let constellation = Constellation::gps_nominal();
+        let epoch0 = GnssTime::new(2032, 281_275.0);
+        let frame = rne_gnss::EnuFrame::new(Geodetic::from_degrees(35.69, 139.69, 40.0));
+        let (rover_m, base_m) = (
+            frame.enu_to_ecef(Vec3::ZERO),
+            frame.enu_to_ecef(Vec3::new(10_000.0, 0.0, 0.0)),
+        );
+        let wobbled = (0..constellation.len()).find(|&i| {
+            frame
+                .ecef_to_enu(constellation.position_ecef(i, epoch0, 0.0))
+                .z
+                > 0.0
+        });
+        let epoch_at = |t: f64, at: Vec3, clock_m: f64, wobble: bool| {
+            let observations = constellation
+                .satellites()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, satellite)| {
+                    let mut tau = 0.07;
+                    let mut p = Vec3::ZERO;
+                    for _ in 0..2 {
+                        p = constellation.position_ecef(index, epoch0, t - tau);
+                        let w = EARTH_ROTATION_RAD_S * tau;
+                        p = Vec3::new(
+                            p.x * w.cos() + p.y * w.sin(),
+                            p.y * w.cos() - p.x * w.sin(),
+                            p.z,
+                        );
+                        tau = (p - at).length() / SPEED_OF_LIGHT_M_S;
+                    }
+                    let up = (frame.ecef_to_enu(p)).z > 0.0;
+                    up.then(|| {
+                        let range = (p - at).length()
+                            + clock_m
+                            + if wobble && Some(index) == wobbled {
+                                0.002 * (t * 1.3).sin()
+                            } else {
+                                0.0
+                            };
+                        let kind = SignalKind::GpsL1Ca;
+                        let mut signal =
+                            SignalObservation::untracked(kind, SignalPath::LineOfSight);
+                        signal.cn0_dbhz = 45.0;
+                        signal.pseudorange_m = Some(range);
+                        signal.carrier_phase_cycles =
+                            Some(range / kind.wavelength_m() + f64::from(index as u32) * 1_000.0);
+                        SatelliteObservation {
+                            id: satellite.id,
+                            azimuth_rad: 0.0,
+                            elevation_rad: 0.0,
+                            satellite_ecef_m: p,
+                            relativistic_correction_m: 0.0,
+                            satellite_clock_m: 0.0,
+                            signals: vec![signal],
+                        }
+                    })
+                })
+                .collect();
+            GnssEpoch {
+                time_s: t,
+                time: epoch0.add_seconds(t),
+                antenna_enu_m: Vec3::ZERO,
+                observations,
+            }
+        };
+        let mut scatter = Scatter::default();
+        for k in 0..60 {
+            let t = f64::from(k);
+            let rover = epoch_at(t, rover_m, 300.0 * (t * 0.7).sin(), true);
+            let base = epoch_at(t, base_m, -50.0 * t, false);
+            scatter.add(&constellation, epoch0, &rover, rover_m, &base, base_m, true);
+        }
+        scatter.add(
+            &constellation,
+            epoch0,
+            &epoch_at(60.0, rover_m, 0.0, false),
+            rover_m,
+            &epoch_at(60.0, base_m, 0.0, false),
+            base_m,
+            false,
+        );
+        assert!(scatter.phase.len() > 300, "{}", scatter.phase.len());
+        let largest = scatter
+            .phase
+            .iter()
+            .map(|(r, _)| r.abs())
+            .fold(0.0, f64::max);
+        assert!(largest < 0.004, "{largest}");
+        assert!(largest > 0.001, "{largest}");
+    }
 
     #[test]
     fn reads_the_5_hz_poses_and_the_base_position() {
@@ -438,10 +755,10 @@ mod tests {
         std::fs::write(
             &reference,
             "GPS TOW (s), GPS Week, Latitude (deg), Longitude (deg), Ellipsoid Height (m), X, Y, Z, Roll, Pitch, Heading\n\
-             281275.10, 2032, 35.687, 139.692, 80.27, 0, 0, 0, 0, 0, 258.8\n\
-             281275.20, 2032, 35.687, 139.692, 80.27, 0, 0, 0, 0, 0, 258.9\n\
-             281275.30, 2032, 35.687, 139.692, 80.27, 0, 0, 0, 0, 0, 259.0\n\
-             281275.40, 2032, 35.687, 139.692, 80.27, 0, 0, 0, 0, 0, 259.1\n",
+             281275.10, 2032, 35.687, 139.692, 80.27, 0, 0, 0, 0, 0, 258.8, 0.5, 0\n\
+             281275.20, 2032, 35.687, 139.692, 80.27, 0, 0, 0, 0, 0, 258.9, 0.5, 0\n\
+             281275.30, 2032, 35.687, 139.692, 80.27, 0, 0, 0, 0, 0, 259.0, 0.5, 0\n\
+             281275.40, 2032, 35.687, 139.692, 80.27, 0, 0, 0, 0, 0, 259.1, 0.5, 0\n",
         )
         .unwrap();
         let poses = read_reference(&reference, 5).unwrap();
