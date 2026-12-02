@@ -532,7 +532,7 @@ pub struct GnssReceiver {
     tracks: BTreeMap<(SatelliteId, SignalKind), TrackState>,
     arcs: BTreeMap<(SatelliteId, SignalKind), u64>,
     /// Signals whose phase is in an outage ([`crate::PhaseOutageConfig`]).
-    outages: BTreeMap<(SatelliteId, SignalKind), bool>,
+    outages: BTreeMap<(SatelliteId, SignalKind), crate::signal::PhaseSpell>,
     outage_rng: DeterministicRng,
     /// The antenna's last position and time, and its speed, m/s.
     last_antenna: Option<(f64, Vec3)>,
@@ -848,12 +848,13 @@ impl GnssReceiver {
         let mut loss_of_lock = false;
         let outage = tracking.phase_outage;
         let phase_lost = outage.is_enabled() && {
-            let was = self.outages.get(&key).copied().unwrap_or(false);
+            let spell = self.outages.get(&key).copied().unwrap_or_default();
             let dt = previous.map_or(1.0 / self.config.update_rate_hz, |s| time_s - s.last_time_s);
             let u = self.outage_rng.uniform_f64(0.0, 1.0);
-            let lost = outage.step(was, cn0, self.speed_m_s, dt, u);
-            self.outages.insert(key, lost);
-            lost
+            let v = self.outage_rng.uniform_f64(0.0, 1.0);
+            let next = outage.step(spell, cn0, self.speed_m_s, dt, u, v);
+            self.outages.insert(key, next);
+            next.lost
         };
         let ambiguity = if cn0 >= tracking.phase_lock_threshold_dbhz && !phase_lost {
             let margin = ((tracking.phase_lock_threshold_dbhz + 6.0 - cn0) / 6.0).clamp(0.0, 1.0);

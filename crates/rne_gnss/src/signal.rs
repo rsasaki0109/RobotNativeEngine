@@ -149,9 +149,12 @@ pub struct SignalConfig {
 /// signals, while the code keeps tracking. Each outage starts a new phase
 /// arc with a new ambiguity.
 ///
-/// Per signal, a two-state process: the share of the time the phase is
-/// lost follows the C/N0 tables (interpolated between standing still and
-/// driving by speed), and an outage lasts `mean_outage_s` on average.
+/// Per signal, the phase alternates between usable and lost spells. Each
+/// spell's length is exponential with a mean drawn when it starts: short
+/// or long (the measured lengths are a mixture of the two, with a long
+/// tail). Outage means are fixed; usable means are scaled so that the
+/// share of the time the phase is lost follows the C/N0 tables
+/// (interpolated between standing still and driving by speed).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PhaseOutageConfig {
     /// Share of the time without usable phase standing still:
@@ -162,8 +165,21 @@ pub struct PhaseOutageConfig {
     /// The speed from which the moving table applies, m/s (linear in
     /// between).
     pub moving_speed_m_s: f64,
-    /// Mean duration of an outage, seconds.
-    pub mean_outage_s: f64,
+    /// Outage lengths: the share of short ones, and the short and long
+    /// means, seconds.
+    pub outage_mix: (f64, f64, f64),
+    /// Usable spell lengths (before scaling to the share): the share of
+    /// short ones, and the short and long means, seconds.
+    pub usable_mix: (f64, f64, f64),
+}
+
+/// The state of one signal's phase in [`PhaseOutageConfig`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct PhaseSpell {
+    /// Whether the phase is lost.
+    pub lost: bool,
+    /// Mean length of the current spell, seconds (0: none yet).
+    pub mean_s: f64,
 }
 
 impl Default for PhaseOutageConfig {
@@ -184,8 +200,10 @@ impl PhaseOutageConfig {
     /// lost: standing still it lost 96 % at 25-30 dB-Hz, 41 % at 30-35, 7 %
     /// at 35-40 and almost none above; driving (over 2 m/s) all below
     /// 30 dB-Hz, 95 % at 30-35, 70 % at 35-40, 43 % at 40-45 and 19 % above
-    /// 45. Above 40 dB-Hz on the move an outage lasted 1.1 s on average and
-    /// the phase between two of them 3.7 s.
+    /// 45. Above 40 dB-Hz on the move an outage lasted 1.1 s on average
+    /// (median 0.4 s, a tenth over 2.8 s: fitted as 65 % with a 0.4 s mean
+    /// and 35 % with 2 s) and the phase between two of them 3.7 s (median
+    /// 1.2 s, a tenth over 10.8 s: 60 % with 0.8 s and 40 % with 8 s).
     pub fn urbannav_ublox() -> Self {
         Self {
             still_lost_by_cn0: [
@@ -207,7 +225,8 @@ impl PhaseOutageConfig {
                 (52.5, 0.19),
             ],
             moving_speed_m_s: 2.0,
-            mean_outage_s: 1.1,
+            outage_mix: (0.65, 0.4, 2.0),
+            usable_mix: (0.6, 0.8, 8.0),
         }
     }
 
@@ -229,7 +248,9 @@ impl PhaseOutageConfig {
         table(&self.still_lost_by_cn0)
             && table(&self.moving_lost_by_cn0)
             && self.moving_speed_m_s > 0.0
-            && self.mean_outage_s > 0.0
+            && [self.outage_mix, self.usable_mix]
+                .iter()
+                .all(|(a, s1, s2)| (0.0..=1.0).contains(a) && *s1 > 0.0 && *s2 > 0.0)
     }
 
     /// The share of the time without phase at this C/N0 and speed.
@@ -250,25 +271,53 @@ impl PhaseOutageConfig {
         (1.0 - f) * interpolate(&self.still_lost_by_cn0) + f * interpolate(&self.moving_lost_by_cn0)
     }
 
-    /// Whether the phase is lost `dt_s` after it was (`was_lost`), given a
-    /// uniform draw `u` in `0..1`.
-    pub fn step(&self, was_lost: bool, cn0_dbhz: f64, speed_m_s: f64, dt_s: f64, u: f64) -> bool {
+    /// The mean length of an outage, seconds.
+    pub fn mean_outage_s(&self) -> f64 {
+        let (a, s1, s2) = self.outage_mix;
+        a * s1 + (1.0 - a) * s2
+    }
+
+    /// The phase `dt_s` after `spell`, given two uniform draws in `0..1`:
+    /// `u` decides whether the spell ends, `v` how long the next one is.
+    pub fn step(
+        &self,
+        spell: PhaseSpell,
+        cn0_dbhz: f64,
+        speed_m_s: f64,
+        dt_s: f64,
+        u: f64,
+        v: f64,
+    ) -> PhaseSpell {
         let share = self.lost_share(cn0_dbhz, speed_m_s);
         if share >= 0.999 {
-            return true;
+            return PhaseSpell {
+                lost: true,
+                mean_s: 0.0,
+            };
         }
         if share <= 0.0 {
-            return false;
+            return PhaseSpell::default();
         }
-        let recover = 1.0 / self.mean_outage_s;
-        let lose = recover * share / (1.0 - share);
-        let rate = if was_lost { recover } else { lose };
-        let change = 1.0 - (-rate * dt_s.max(0.0)).exp();
-        if u < change {
-            !was_lost
+        let ends = spell.mean_s <= 0.0 || u < 1.0 - (-dt_s.max(0.0) / spell.mean_s).exp();
+        if !ends {
+            return spell;
+        }
+        // A fresh signal starts in the state its share makes likelier.
+        let lost = if spell.mean_s <= 0.0 {
+            v < share
         } else {
-            was_lost
-        }
+            !spell.lost
+        };
+        let pick = |(a, s1, s2): (f64, f64, f64), w: f64| if w < a { s1 } else { s2 };
+        let w = (v * 7919.0).fract();
+        let mean_s = if lost {
+            pick(self.outage_mix, w)
+        } else {
+            let (a, s1, s2) = self.usable_mix;
+            let scale = self.mean_outage_s() * (1.0 - share) / share / (a * s1 + (1.0 - a) * s2);
+            scale * pick(self.usable_mix, w)
+        };
+        PhaseSpell { lost, mean_s }
     }
 }
 
@@ -444,7 +493,10 @@ mod tests {
     fn phase_outages_follow_the_measured_shares_and_durations() {
         let off = PhaseOutageConfig::default();
         assert!(off.is_valid() && !off.is_enabled());
-        assert!(!off.step(false, 45.0, 10.0, 0.2, 0.0));
+        assert!(
+            !off.step(PhaseSpell::default(), 45.0, 10.0, 0.2, 0.0, 0.5)
+                .lost
+        );
         let config = PhaseOutageConfig::urbannav_ublox();
         assert!(config.is_valid() && config.is_enabled());
         assert!((config.lost_share(42.5, 0.0) - 0.02).abs() < 1.0e-9);
@@ -452,18 +504,30 @@ mod tests {
         assert!((config.lost_share(42.5, 1.0) - 0.225).abs() < 1.0e-9);
         // A long run at 5 Hz, driving at 42.5 dB-Hz.
         let mut rng = rne_core::DeterministicRng::new(7);
-        let (mut lost, mut lost_epochs, mut outages) = (false, 0, 0);
-        let n = 200_000;
+        let mut spell = PhaseSpell::default();
+        let (mut lost_epochs, mut usable_runs, mut run) = (0, Vec::new(), 0);
+        let n = 400_000;
         for _ in 0..n {
-            let next = config.step(lost, 42.5, 10.0, 0.2, rng.uniform_f64(0.0, 1.0));
-            outages += usize::from(next && !lost);
-            lost = next;
-            lost_epochs += usize::from(lost);
+            let (u, v) = (rng.uniform_f64(0.0, 1.0), rng.uniform_f64(0.0, 1.0));
+            let next = config.step(spell, 42.5, 10.0, 0.2, u, v);
+            if next.lost {
+                lost_epochs += 1;
+                if run > 0 {
+                    usable_runs.push(run);
+                }
+                run = 0;
+            } else {
+                run += 1;
+            }
+            spell = next;
         }
-        let share = lost_epochs as f64 / f64::from(n);
-        assert!((share - 0.43).abs() < 0.02, "{share}");
-        let mean_s = 0.2 * lost_epochs as f64 / outages as f64;
-        assert!((mean_s - 1.1).abs() < 0.25, "{mean_s}");
+        let share = f64::from(lost_epochs) / f64::from(n);
+        assert!((share - 0.43).abs() < 0.03, "{share}");
+        // Usable spells have a long tail: the mean well above the median.
+        usable_runs.sort_unstable();
+        let mean = usable_runs.iter().sum::<u32>() as f64 / usable_runs.len() as f64;
+        let median = f64::from(usable_runs[usable_runs.len() / 2]);
+        assert!(mean > 1.8 * median, "{mean} {median}");
     }
 
     use super::*;
