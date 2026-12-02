@@ -858,30 +858,31 @@ the phase lasted 3.7 s on average (median 1.2 s) between outages of
 receiver kept every signal above 31 dB-Hz locked.
 
 `rne_gnss::PhaseOutageConfig::urbannav_ublox()` (in `SignalConfig`, off by
-default; this example turns it on) gives each signal a two-state outage
-process: the share of the time it is lost follows those tables by C/N0,
-from the standing to the driving one as the antenna's speed goes from 0
-to 2 m/s, and an outage lasts 1.1 s on average. The same drive, at 1 Hz
-and at 5 Hz (the real data with each 1 Hz base epoch held up to 1 s,
+default; this example turns it on) alternates each signal's phase between
+usable and lost spells. Their lengths are a mixture fitted to the drive's
+(usable: 60 % with a 0.8 s mean, 40 % with 8 s; lost: 65 % with 0.4 s,
+35 % with 2 s), and the usable spells are scaled so that the share of the
+time the phase is lost follows those tables by C/N0, from the standing to
+the driving one as the antenna's speed goes from 0 to 2 m/s. The same
+drive at 5 Hz (the real data with each 1 Hz base epoch held up to 1 s,
 `--base-hold 1`; the real base corrected for its header's 0.72 m error):
 
-| RTK fixed | Real | Simulated, with phase outages | Simulated, before |
-|------|------|------|------|
-| 1 Hz, GPS + Galileo + QZSS | 9.0 % | 4.7 % | 37.5 % |
-| 1 Hz, + BeiDou | 21.1 % | 12.6 % | 58.4 % |
-| 5 Hz, GPS + Galileo + QZSS | 17.0 % | 10.1 % | 50.1 % |
-| 5 Hz, + BeiDou | 36.7 % | 22.4 % | 67.5 % |
+| RTK fixed, 5 Hz | Real | Simulated, phase spells | Simulated, one outage length | Simulated, no outages |
+|------|------|------|------|------|
+| GPS + Galileo + QZSS | 17.0 % | 15.1 % | 10.1 % | 50.1 % |
+| + BeiDou | 36.7 % | 31.0 % | 22.4 % | 67.5 % |
+| fixed more than 2 m off | 7.3 %, 1.8 % | 7.7 %, 3.3 % | 6.4 %, 3.5 % | 3.4 %, 0.6 % |
 
-From three to six times too kind to about half as often as the real
-receiver: now a little too harsh. Part of it shows in the 10 s moving
-windows of the scatter measurement: the real phase has 2,933 samples of
-arcs unbroken for 10 s while driving at 1 Hz, the simulated one none, so
-the simulated outages break the phase more evenly than the real ones,
-whose unbroken runs have a long tail (a tenth of them over 11 s). And the
-simulated fixes are wrong more often (more than 2 m off: 15 % at 1 Hz
-without BeiDou, 2-6 % otherwise, against 0-7 % real). The tables are
+From three to four times too kind to within a sixth, a little on the
+harsh side. With a single outage length (exponential spells, 1.1 s) the
+phase broke too evenly: no arc survived 10 s of driving, where the real
+one has a long tail of unbroken spells. At 1 Hz the simulation fixes
+3.6 % and 11.8 % against the real 9.0 % and 21.1 %, but that comparison
+flatters the real data: taking every fifth epoch of the 5 Hz RINEX drops
+the loss-of-lock flags of the four epochs in between, so outages that
+end before the next whole second go unseen. The tables and mixtures are
 measured, not tuned to the fix rate; they come from one receiver on one
-car.
+car, on one day.
 
 The baseline, tried in simulation (`--base-km D --base-height 30`, the
 base moved along the line to the real one and set 30 m above the ground
