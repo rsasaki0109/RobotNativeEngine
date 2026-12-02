@@ -838,6 +838,51 @@ baseline (the simulation's ionosphere is the smooth broadcast model at
 both ends), carrier phase biases of reflected signals while the car
 moves, and the antenna on its roof. None is measured yet.
 
+### Carrier phase on the move
+
+What the simulation did lack shows in how many satellites have a usable
+phase. Standing still, the u-blox had an L1 phase on 11.0 of the 14.1
+satellites it tracked (the simulated receiver 10.7 of 13.1); driving, on
+6.3 of 13.7 (the simulated one 10.5 of 13.0). Counted from its RINEX at
+5 Hz (GPS, Galileo and QZSS L1; a phase flagged with an unresolved
+half-cycle counts as lost):
+
+| Phase usable | 25-30 dB-Hz | 30-35 | 35-40 | 40-45 | 45-50 | 50+ |
+|------|------|------|------|------|------|------|
+| standing still | 4 % | 59 % | 93 % | 98 % | 100 % | 100 % |
+| driving (> 2 m/s) | 0 % | 5 % | 30 % | 57 % | 81 % | 70 % |
+
+On the move the carrier loop drops even strong signals: above 40 dB-Hz
+the phase lasted 3.7 s on average (median 1.2 s) between outages of
+1.1 s (median 0.4 s), each starting a new ambiguity. The simulated
+receiver kept every signal above 31 dB-Hz locked.
+
+`rne_gnss::PhaseOutageConfig::urbannav_ublox()` (in `SignalConfig`, off by
+default; this example turns it on) gives each signal a two-state outage
+process: the share of the time it is lost follows those tables by C/N0,
+from the standing to the driving one as the antenna's speed goes from 0
+to 2 m/s, and an outage lasts 1.1 s on average. The same drive, at 1 Hz
+and at 5 Hz (the real data with each 1 Hz base epoch held up to 1 s,
+`--base-hold 1`; the real base corrected for its header's 0.72 m error):
+
+| RTK fixed | Real | Simulated, with phase outages | Simulated, before |
+|------|------|------|------|
+| 1 Hz, GPS + Galileo + QZSS | 9.0 % | 4.7 % | 37.5 % |
+| 1 Hz, + BeiDou | 21.1 % | 12.6 % | 58.4 % |
+| 5 Hz, GPS + Galileo + QZSS | 17.0 % | 10.1 % | 50.1 % |
+| 5 Hz, + BeiDou | 36.7 % | 22.4 % | 67.5 % |
+
+From three to six times too kind to about half as often as the real
+receiver: now a little too harsh. Part of it shows in the 10 s moving
+windows of the scatter measurement: the real phase has 2,933 samples of
+arcs unbroken for 10 s while driving at 1 Hz, the simulated one none, so
+the simulated outages break the phase more evenly than the real ones,
+whose unbroken runs have a long tail (a tenth of them over 11 s). And the
+simulated fixes are wrong more often (more than 2 m off: 15 % at 1 Hz
+without BeiDou, 2-6 % otherwise, against 0-7 % real). The tables are
+measured, not tuned to the fix rate; they come from one receiver on one
+car.
+
 The baseline, tried in simulation (`--base-km D --base-height 30`, the
 base moved along the line to the real one and set 30 m above the ground
 plane; the real base's ellipsoidal height, 59.7 m, puts it below the
