@@ -138,6 +138,138 @@ pub struct SignalConfig {
     pub slip_probability_at_threshold: f64,
     /// One-sigma Doppler noise in Hz.
     pub doppler_noise_hz: f64,
+    /// Carrier phase outages of a receiver on the move (off by default).
+    #[serde(default)]
+    pub phase_outage: PhaseOutageConfig,
+}
+
+/// Carrier phase outages: the carrier loop of a low-cost receiver on a
+/// moving vehicle drops its phase (or reports it with an unresolved
+/// half-cycle) for a second or so, again and again, even on strong
+/// signals, while the code keeps tracking. Each outage starts a new phase
+/// arc with a new ambiguity.
+///
+/// Per signal, a two-state process: the share of the time the phase is
+/// lost follows the C/N0 tables (interpolated between standing still and
+/// driving by speed), and an outage lasts `mean_outage_s` on average.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PhaseOutageConfig {
+    /// Share of the time without usable phase standing still:
+    /// `(cn0_dbhz, share)` points, interpolated, held beyond the ends.
+    pub still_lost_by_cn0: [(f64, f64); 7],
+    /// The same at `moving_speed_m_s` or faster.
+    pub moving_lost_by_cn0: [(f64, f64); 7],
+    /// The speed from which the moving table applies, m/s (linear in
+    /// between).
+    pub moving_speed_m_s: f64,
+    /// Mean duration of an outage, seconds.
+    pub mean_outage_s: f64,
+}
+
+impl Default for PhaseOutageConfig {
+    /// Off.
+    fn default() -> Self {
+        Self {
+            still_lost_by_cn0: [(0.0, 0.0); 7],
+            moving_lost_by_cn0: [(0.0, 0.0); 7],
+            ..Self::urbannav_ublox()
+        }
+    }
+}
+
+impl PhaseOutageConfig {
+    /// As the u-blox F9P of the UrbanNav Tokyo Shinjuku drive (19 December
+    /// 2018, on a car roof) reported its GPS, Galileo and QZSS L1 phase at
+    /// 5 Hz, counting a phase flagged with an unresolved half-cycle as
+    /// lost: standing still it lost 96 % at 25-30 dB-Hz, 41 % at 30-35, 7 %
+    /// at 35-40 and almost none above; driving (over 2 m/s) all below
+    /// 30 dB-Hz, 95 % at 30-35, 70 % at 35-40, 43 % at 40-45 and 19 % above
+    /// 45. Above 40 dB-Hz on the move an outage lasted 1.1 s on average and
+    /// the phase between two of them 3.7 s.
+    pub fn urbannav_ublox() -> Self {
+        Self {
+            still_lost_by_cn0: [
+                (22.5, 1.0),
+                (27.5, 0.96),
+                (32.5, 0.41),
+                (37.5, 0.07),
+                (42.5, 0.02),
+                (47.5, 0.0),
+                (52.5, 0.0),
+            ],
+            moving_lost_by_cn0: [
+                (22.5, 1.0),
+                (27.5, 1.0),
+                (32.5, 0.95),
+                (37.5, 0.70),
+                (42.5, 0.43),
+                (47.5, 0.19),
+                (52.5, 0.19),
+            ],
+            moving_speed_m_s: 2.0,
+            mean_outage_s: 1.1,
+        }
+    }
+
+    /// Whether the model drops any phase.
+    pub fn is_enabled(&self) -> bool {
+        self.still_lost_by_cn0
+            .iter()
+            .chain(&self.moving_lost_by_cn0)
+            .any(|(_, p)| *p > 0.0)
+    }
+
+    /// Whether the configuration is usable.
+    pub fn is_valid(&self) -> bool {
+        let table = |t: &[(f64, f64); 7]| {
+            t.iter()
+                .all(|(c, p)| c.is_finite() && (0.0..=1.0).contains(p))
+                && t.windows(2).all(|w| w[0].0 <= w[1].0)
+        };
+        table(&self.still_lost_by_cn0)
+            && table(&self.moving_lost_by_cn0)
+            && self.moving_speed_m_s > 0.0
+            && self.mean_outage_s > 0.0
+    }
+
+    /// The share of the time without phase at this C/N0 and speed.
+    pub fn lost_share(&self, cn0_dbhz: f64, speed_m_s: f64) -> f64 {
+        let interpolate = |t: &[(f64, f64); 7]| {
+            if cn0_dbhz <= t[0].0 {
+                return t[0].1;
+            }
+            for w in t.windows(2) {
+                if cn0_dbhz <= w[1].0 {
+                    let f = (cn0_dbhz - w[0].0) / (w[1].0 - w[0].0).max(1.0e-9);
+                    return w[0].1 + f * (w[1].1 - w[0].1);
+                }
+            }
+            t[t.len() - 1].1
+        };
+        let f = (speed_m_s / self.moving_speed_m_s).clamp(0.0, 1.0);
+        (1.0 - f) * interpolate(&self.still_lost_by_cn0) + f * interpolate(&self.moving_lost_by_cn0)
+    }
+
+    /// Whether the phase is lost `dt_s` after it was (`was_lost`), given a
+    /// uniform draw `u` in `0..1`.
+    pub fn step(&self, was_lost: bool, cn0_dbhz: f64, speed_m_s: f64, dt_s: f64, u: f64) -> bool {
+        let share = self.lost_share(cn0_dbhz, speed_m_s);
+        if share >= 0.999 {
+            return true;
+        }
+        if share <= 0.0 {
+            return false;
+        }
+        let recover = 1.0 / self.mean_outage_s;
+        let lose = recover * share / (1.0 - share);
+        let rate = if was_lost { recover } else { lose };
+        let change = 1.0 - (-rate * dt_s.max(0.0)).exp();
+        if u < change {
+            !was_lost
+        } else {
+            was_lost
+        }
+    }
 }
 
 impl Default for SignalConfig {
@@ -161,6 +293,7 @@ impl SignalConfig {
             phase_lock_threshold_dbhz: 31.0,
             slip_probability_at_threshold: 0.05,
             doppler_noise_hz: 0.05,
+            phase_outage: PhaseOutageConfig::default(),
         }
     }
 
@@ -179,6 +312,7 @@ impl SignalConfig {
             && self.phase_lock_threshold_dbhz.is_finite()
             && (0.0..=1.0).contains(&self.slip_probability_at_threshold)
             && self.doppler_noise_hz >= 0.0
+            && self.phase_outage.is_valid()
     }
 
     /// This configuration with its antenna pattern fitted to measured C/N0:
@@ -305,6 +439,33 @@ fn composite(signal: SignalKind, replicas: &[(f64, f64)]) -> (f64, f64) {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn phase_outages_follow_the_measured_shares_and_durations() {
+        let off = PhaseOutageConfig::default();
+        assert!(off.is_valid() && !off.is_enabled());
+        assert!(!off.step(false, 45.0, 10.0, 0.2, 0.0));
+        let config = PhaseOutageConfig::urbannav_ublox();
+        assert!(config.is_valid() && config.is_enabled());
+        assert!((config.lost_share(42.5, 0.0) - 0.02).abs() < 1.0e-9);
+        assert!((config.lost_share(42.5, 5.0) - 0.43).abs() < 1.0e-9);
+        assert!((config.lost_share(42.5, 1.0) - 0.225).abs() < 1.0e-9);
+        // A long run at 5 Hz, driving at 42.5 dB-Hz.
+        let mut rng = rne_core::DeterministicRng::new(7);
+        let (mut lost, mut lost_epochs, mut outages) = (false, 0, 0);
+        let n = 200_000;
+        for _ in 0..n {
+            let next = config.step(lost, 42.5, 10.0, 0.2, rng.uniform_f64(0.0, 1.0));
+            outages += usize::from(next && !lost);
+            lost = next;
+            lost_epochs += usize::from(lost);
+        }
+        let share = lost_epochs as f64 / f64::from(n);
+        assert!((share - 0.43).abs() < 0.02, "{share}");
+        let mean_s = 0.2 * lost_epochs as f64 / outages as f64;
+        assert!((mean_s - 1.1).abs() < 0.25, "{mean_s}");
+    }
+
     use super::*;
     use approx::assert_relative_eq;
 

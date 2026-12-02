@@ -12,8 +12,8 @@ use crate::plateau::PlateauCity;
 use crate::traffic::{vehicle_range_planar, Movers, Street};
 use rne_core::DeterministicRng;
 use rne_gnss::{
-    BodyPose, Constellation, GnssScene, ReceiverConfig, SignalConfig, SignalPath, TraceConfig,
-    UnmodelledLossConfig, UnmodelledPathConfig,
+    BodyPose, Constellation, GnssScene, PhaseOutageConfig, ReceiverConfig, SignalConfig,
+    SignalPath, TraceConfig, UnmodelledLossConfig, UnmodelledPathConfig,
 };
 use rne_math::Vec3;
 use rne_nav::{
@@ -832,8 +832,14 @@ pub(crate) fn receiver_config() -> ReceiverConfig {
         } else {
             UnmodelledLossConfig::urbannav_shinjuku()
         },
+        // ... and the carrier phase outages its u-blox had on the move.
         signal: SignalConfig {
             tracking_threshold_dbhz: tracking_threshold_dbhz(),
+            phase_outage: if traced_only {
+                PhaseOutageConfig::default()
+            } else {
+                PhaseOutageConfig::urbannav_ublox()
+            },
             ..SignalConfig::default()
         },
         ..ReceiverConfig::default()
@@ -1563,6 +1569,7 @@ mod tests {
         );
         assert!(config.unmodelled.is_enabled());
         assert!(config.unmodelled_loss.is_enabled());
+        assert!(config.signal.phase_outage.is_enabled());
     }
 
     #[test]

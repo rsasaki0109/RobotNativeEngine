@@ -262,7 +262,7 @@ fn run_simulated(drive: &Drive, city: &crate::plateau::PlateauCity) -> Result<()
         ..GnssScene::open_sky()
     };
     let (mut tally, started) = (Tally::default(), std::time::Instant::now());
-    let mut scatter = Scatter::default();
+    let (mut still, mut moving) = scatters();
     for pose in &drive.poses {
         let antenna = city.frame.ecef_to_enu(pose.geodetic.to_ecef());
         let yaw = (90.0 - pose.heading_deg).to_radians();
@@ -278,15 +278,21 @@ fn run_simulated(drive: &Drive, city: &crate::plateau::PlateauCity) -> Result<()
         let outputs = gnss.step(&scene, None, &drive.constellation, truth, truth, time_s);
         if let (Some(rover), Some(base)) = (gnss.rear_epoch(), gnss.base_epoch()) {
             if (rover.time_s - time_s).abs() < 1.0e-6 && (base.time_s - time_s).abs() < 1.0e-6 {
-                scatter.add(
-                    &drive.constellation,
-                    drive.epoch,
-                    rover,
-                    city.frame.enu_to_ecef(rover.antenna_enu_m),
-                    base,
-                    base_ecef_m,
-                    pose.speed_m_s < STILL_M_S,
-                );
+                let rover_ecef_m = city.frame.enu_to_ecef(rover.antenna_enu_m);
+                for (scatter, active) in [
+                    (&mut still, pose.speed_m_s < STILL_M_S),
+                    (&mut moving, pose.speed_m_s > MOVING_M_S),
+                ] {
+                    scatter.add(
+                        &drive.constellation,
+                        drive.epoch,
+                        rover,
+                        rover_ecef_m,
+                        base,
+                        base_ecef_m,
+                        active,
+                    );
+                }
             }
         }
         let output = outputs.first();
@@ -297,8 +303,37 @@ fn run_simulated(drive: &Drive, city: &crate::plateau::PlateauCity) -> Result<()
         tally.add(label, error);
     }
     tally.print(drive.poses.len(), started);
-    scatter.print();
+    still.print("standing still");
+    moving.print("moving, 10 s windows");
     Ok(())
+}
+
+/// The two scatter measurements: within stops, and over 10 s windows
+/// while the vehicle drives.
+fn scatters() -> (Scatter, Scatter) {
+    (
+        Scatter::default(),
+        Scatter {
+            window_s: 10.0,
+            ..Scatter::default()
+        },
+    )
+}
+
+/// Above this speed the vehicle counts as moving, m/s.
+const MOVING_M_S: f64 = 2.0;
+
+/// The dataset's base station is not where its RINEX header puts it: RTK
+/// fixed solutions against that position sit 0.72 m west, 0.03 m south
+/// and 0.06 m below the reference trajectory, the same in every
+/// direction of travel (interquartile range 7 cm over 5,591 fixed epochs
+/// of a forward-backward libgnss++ run). Moved by that much, ENU meters.
+const BASE_HEADER_ERROR_ENU_M: Vec3 = Vec3::new(-0.72, -0.03, -0.06);
+
+/// The base station's position corrected for its header's error.
+fn corrected_base(header_ecef_m: Vec3) -> Vec3 {
+    rne_gnss::EnuFrame::new(Geodetic::from_ecef(header_ecef_m))
+        .enu_to_ecef(-BASE_HEADER_ERROR_ENU_M)
 }
 
 /// Below this speed the vehicle counts as standing still, m/s.
@@ -321,6 +356,9 @@ struct Scatter {
     /// Detrended residuals, meters, with the rover's C/N0.
     phase: Vec<(f64, f64)>,
     code: Vec<(f64, f64)>,
+    /// Arcs are closed (and detrended) after this long, seconds (0: only
+    /// when they break or the epochs stop being active).
+    window_s: f64,
 }
 
 #[derive(Default)]
@@ -341,9 +379,9 @@ impl Scatter {
         rover_ecef_m: Vec3,
         base: &GnssEpoch,
         base_ecef_m: Vec3,
-        still: bool,
+        active: bool,
     ) {
-        if !still {
+        if !active {
             let ids: Vec<_> = self.arcs.keys().copied().collect();
             ids.into_iter().for_each(|id| self.close(id));
             self.previous.clear();
@@ -410,14 +448,19 @@ impl Scatter {
             median(deltas.iter().map(|d| d.1).collect()),
             median(deltas.iter().map(|d| d.2).collect()),
         );
+        let mut full = Vec::new();
         if deltas.len() >= 4 {
             for (id, dp, dc, cn0) in deltas {
                 let arc = self.arcs.entry(id).or_default();
                 arc.phase_sum += dp - mp;
                 arc.code_sum += dc - mc;
                 arc.samples.push((t, arc.phase_sum, arc.code_sum, cn0));
+                if self.window_s > 0.0 && t - arc.samples[0].0 >= self.window_s - 0.5 {
+                    full.push(id);
+                }
             }
         }
+        full.into_iter().for_each(|id| self.close(id));
         self.previous = single.iter().map(|s| (s.0, (t, s.1, s.2))).collect();
     }
 
@@ -452,7 +495,7 @@ impl Scatter {
         }
     }
 
-    fn print(mut self) {
+    fn print(mut self, what: &str) {
         let ids: Vec<_> = self.arcs.keys().copied().collect();
         ids.into_iter().for_each(|id| self.close(id));
         let spread = |v: &[(f64, f64)], lo: f64, hi: f64| {
@@ -469,7 +512,7 @@ impl Scatter {
             };
             (r.len(), (q(0.75) - q(0.25)) / 1.349, q(0.95) - q(0.05))
         };
-        println!("  still: L1 residuals within stops, robust sigma (IQR/1.349) and 5-95 % width:");
+        println!("  {what}: L1 residuals, robust sigma (IQR/1.349) and 5-95 % width:");
         for (lo, hi) in [
             (0.0, 99.0),
             (25.0, 35.0),
@@ -593,7 +636,8 @@ fn run_real(drive: &Drive, dir: &Path) -> Result<(), String> {
     let navigation = drive.rtk_navigation()?;
     let mut rtk =
         Rtk::with_config(&crate::gnss::rover_rtk_config()).map_err(|e| format!("{e:?}"))?;
-    rtk.set_base_position(drive.base_ecef_m)
+    let base_ecef_m = corrected_base(drive.base_ecef_m);
+    rtk.set_base_position(base_ecef_m)
         .map_err(|e| format!("{e:?}"))?;
     let systems: Vec<GnssSystem> = drive
         .constellation
@@ -603,7 +647,7 @@ fn run_real(drive: &Drive, dir: &Path) -> Result<(), String> {
         .collect();
     let frame = rne_gnss::EnuFrame::new(Geodetic::from_ecef(drive.base_ecef_m));
     let (mut tally, started) = (Tally::default(), std::time::Instant::now());
-    let mut scatter = Scatter::default();
+    let (mut still, mut moving) = scatters();
     let mut base_index = 0;
     for pose in &drive.poses {
         // The rover epoch of this pose (2 ms after it) and the base epoch of
@@ -635,22 +679,21 @@ fn run_real(drive: &Drive, dir: &Path) -> Result<(), String> {
         let at = rover_epoch.time;
         let rover_obs = to_epoch(&rover, rover_epoch, true, at, &systems);
         let base_obs = to_epoch(&base, base_epoch, false, at, &systems);
-        scatter.add(
-            &drive.constellation,
-            drive.epoch,
-            &rover_obs,
-            pose.geodetic.to_ecef(),
-            &base_obs,
-            drive.base_ecef_m,
-            pose.speed_m_s < STILL_M_S,
-        );
-        let solution = rtk.process(
-            &rover_obs,
-            None,
-            &base_obs,
-            Some(drive.base_ecef_m),
-            &navigation,
-        );
+        for (scatter, active) in [
+            (&mut still, pose.speed_m_s < STILL_M_S),
+            (&mut moving, pose.speed_m_s > MOVING_M_S),
+        ] {
+            scatter.add(
+                &drive.constellation,
+                drive.epoch,
+                &rover_obs,
+                pose.geodetic.to_ecef(),
+                &base_obs,
+                base_ecef_m,
+                active,
+            );
+        }
+        let solution = rtk.process(&rover_obs, None, &base_obs, Some(base_ecef_m), &navigation);
         let Ok(solution) = solution else {
             tally.add(SolutionLabel::None, None);
             continue;
@@ -666,7 +709,8 @@ fn run_real(drive: &Drive, dir: &Path) -> Result<(), String> {
         tally.add(label, Some((fix.x - truth.x).hypot(fix.y - truth.y)));
     }
     tally.print(drive.poses.len(), started);
-    scatter.print();
+    still.print("standing still");
+    moving.print("moving, 10 s windows");
     Ok(())
 }
 

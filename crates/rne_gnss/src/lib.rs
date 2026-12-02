@@ -84,7 +84,7 @@ pub use rinex_obs::{
 pub use scene::{
     FacetSource, FoliageVolume, GnssScene, GroundPlane, RayHit, SceneBox, SurfaceMaterial,
 };
-pub use signal::{SignalConfig, SignalKind};
+pub use signal::{PhaseOutageConfig, SignalConfig, SignalKind};
 pub use solver::{
     chi_square_quantile, solve_position, Dop, PositionSolution, PseudorangeInput, SolveError,
     SolverConfig,

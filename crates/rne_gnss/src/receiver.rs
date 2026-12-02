@@ -531,6 +531,12 @@ pub struct GnssReceiver {
     last_epoch: Option<GnssEpoch>,
     tracks: BTreeMap<(SatelliteId, SignalKind), TrackState>,
     arcs: BTreeMap<(SatelliteId, SignalKind), u64>,
+    /// Signals whose phase is in an outage ([`crate::PhaseOutageConfig`]).
+    outages: BTreeMap<(SatelliteId, SignalKind), bool>,
+    outage_rng: DeterministicRng,
+    /// The antenna's last position and time, and its speed, m/s.
+    last_antenna: Option<(f64, Vec3)>,
+    speed_m_s: f64,
     true_ionosphere: Option<std::sync::Arc<crate::ionex::IonexMaps>>,
 }
 
@@ -552,6 +558,10 @@ impl GnssReceiver {
             last_epoch: None,
             tracks: BTreeMap::new(),
             arcs: BTreeMap::new(),
+            outages: BTreeMap::new(),
+            outage_rng: DeterministicRng::new(config.seed ^ 0x0F7A_6E5D),
+            last_antenna: None,
+            speed_m_s: 0.0,
             true_ionosphere: None,
         })
     }
@@ -631,6 +641,13 @@ impl GnssReceiver {
         time_s: f64,
     ) -> GnssEpoch {
         self.advance_clock(time_s);
+        if let Some((t, p)) = self.last_antenna {
+            if time_s > t {
+                let d = antenna_enu_m - p;
+                self.speed_m_s = d.x.hypot(d.y) / (time_s - t);
+            }
+        }
+        self.last_antenna = Some((time_s, antenna_enu_m));
         let time = self.config.epoch.add_seconds(time_s);
         let receiver_ecef = frame.enu_to_ecef(antenna_enu_m);
         let receiver_geodetic = Geodetic::from_ecef(receiver_ecef);
@@ -829,7 +846,16 @@ impl GnssReceiver {
         // Carrier phase: locked above the threshold; a slip or a fresh lock
         // starts a new arc with a new integer ambiguity.
         let mut loss_of_lock = false;
-        let ambiguity = if cn0 >= tracking.phase_lock_threshold_dbhz {
+        let outage = tracking.phase_outage;
+        let phase_lost = outage.is_enabled() && {
+            let was = self.outages.get(&key).copied().unwrap_or(false);
+            let dt = previous.map_or(1.0 / self.config.update_rate_hz, |s| time_s - s.last_time_s);
+            let u = self.outage_rng.uniform_f64(0.0, 1.0);
+            let lost = outage.step(was, cn0, self.speed_m_s, dt, u);
+            self.outages.insert(key, lost);
+            lost
+        };
+        let ambiguity = if cn0 >= tracking.phase_lock_threshold_dbhz && !phase_lost {
             let margin = ((tracking.phase_lock_threshold_dbhz + 6.0 - cn0) / 6.0).clamp(0.0, 1.0);
             let slip = 0.5 * (1.0 + erf_approx(draw[2] / std::f64::consts::SQRT_2))
                 < tracking.slip_probability_at_threshold * margin;
