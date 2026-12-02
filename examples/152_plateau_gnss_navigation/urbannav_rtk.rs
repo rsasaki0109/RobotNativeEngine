@@ -165,8 +165,7 @@ impl Tally {
             share(SolutionLabel::Fixed),
             share(SolutionLabel::Float),
             share(SolutionLabel::Single),
-            100.0 - share(SolutionLabel::Fixed) - share(SolutionLabel::Float)
-                - share(SolutionLabel::Single),
+            share(SolutionLabel::None),
             started.elapsed().as_secs_f64()
         );
         let e = &mut self.fixed_errors_m;
@@ -189,8 +188,9 @@ impl Tally {
 /// `--urbannav-rtk DIR`: replays the drive in `dir` (the dataset's
 /// `Shinjuku` folder) in simulation, or with `--real` runs the same RTK on
 /// the drive's own RINEX, at `--rate` Hz (5, the u-blox's, by default; 1
-/// matches the base's rate without holding it); prints the RTK solution
-/// shares and the fixed solutions' errors.
+/// matches the base's rate without holding it), with `--l1` on L1-band
+/// signals only; prints the RTK solution shares and the fixed solutions'
+/// errors.
 pub(crate) fn run(data: &Path, dir: &Path, beidou: bool) -> Result<(), String> {
     let rate_hz = std::env::args()
         .skip_while(|a| a != "--rate")
@@ -224,6 +224,7 @@ fn run_simulated(drive: &Drive, city: &crate::plateau::PlateauCity) -> Result<()
     let mut receiver = crate::nav::receiver_config();
     receiver.epoch = drive.epoch;
     receiver.update_rate_hz = f64::from(drive.rate_hz);
+    receiver.dual_frequency = !single_frequency();
     receiver.atmosphere.klobuchar = drive.navigation.gps_klobuchar.unwrap_or_default();
     let mut gnss = RobotGnss::new(
         &drive.constellation,
@@ -292,7 +293,7 @@ fn to_epoch(
         }
         let mut signals = Vec::new();
         for (system, kind, rover_code, base_code) in SIGNALS {
-            if system != record.id.system {
+            if system != record.id.system || (single_frequency() && !kind.is_primary()) {
                 continue;
             }
             let code = if rover { rover_code } else { base_code };
@@ -309,6 +310,7 @@ fn to_epoch(
                 .filter(|_| doppler.is_some())
                 .map(|l| l - doppler.unwrap_or(0.0) * dt);
             signal.doppler_hz = doppler;
+            signal.loss_of_lock = file.lli(record, &format!("L{code}")) & 1 != 0;
             signals.push(signal);
         }
         if signals.is_empty() {
@@ -331,6 +333,22 @@ fn to_epoch(
         antenna_enu_m: Vec3::ZERO,
         observations,
     }
+}
+
+/// `--base-hold S`: use a base epoch up to `S` seconds old, its
+/// observations moved to the rover's time along their Doppler (0: only the
+/// base epoch of the same second).
+fn base_hold_s() -> f64 {
+    std::env::args()
+        .skip_while(|a| a != "--base-hold")
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.0)
+}
+
+/// `--l1`: L1-band signals only, in the simulation and on the real data.
+fn single_frequency() -> bool {
+    std::env::args().any(|a| a == "--l1")
 }
 
 fn read_observations(path: &Path) -> Result<RinexObservations, String> {
@@ -377,7 +395,7 @@ fn run_real(drive: &Drive, dir: &Path) -> Result<(), String> {
         let base_epoch = base
             .epochs
             .get(base_index)
-            .filter(|e| e.time.seconds_since(wanted).abs() < 0.05);
+            .filter(|e| e.time.seconds_since(wanted).abs() < 0.05 + base_hold_s());
         let (Some(rover_epoch), Some(base_epoch)) = (rover_epoch, base_epoch) else {
             tally.add(SolutionLabel::None, None);
             continue;

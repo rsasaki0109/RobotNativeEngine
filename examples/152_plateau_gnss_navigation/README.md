@@ -767,47 +767,57 @@ model, and Nishi-Shinjuku leans on the LiDAR even with BeiDou.
 
 ### RTK on the drive (`--urbannav-rtk`)
 
-Is that too harsh? libgnss++ on the drive's own RINEX (the u-blox rover
-against the dataset's Trimble base 9.6 km away), with the settings the
-example uses (the `low-cost` preset, 10° mask, real time: no data from
-later epochs, the 1 Hz base held up to 1 s), and the same pipeline
-replayed in simulation along the drive's reference trajectory, under that
-morning's broadcast sky, with the base where the dataset's was:
+Is that too harsh? `--urbannav-rtk` replays the example's GNSS pipeline
+(receiver model, base station, libgnss++ RTK through `rne_adapter_gnsspp`
+with the example's settings: the `low-cost` preset, 10° mask, real time)
+along the drive's reference trajectory, under that morning's broadcast
+sky, with the base where the dataset's Trimble was (9.6 km away). With
+`--real` the same RTK code runs on the drive's own RINEX instead, so the
+two differ only in where the observations come from:
 
 ```bash
-# libgnss++ (target/gnsspp/src/build: make gnss_solve)
-gnss_solve --rover rover_ublox.obs --base base_trimble.obs --nav base.nav \
-  --preset low-cost --realtime --base-hold-seconds 1.0 --mode kinematic \
-  --elevation-mask-deg 10 --no-glonass [--no-beidou]
-# the simulation of the same drive
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
-  --urbannav-rtk target/urbannav/Shinjuku [--beidou] [--traced-only --tracking-threshold 28]
+  --urbannav-rtk target/urbannav/Shinjuku [--real] [--rate 1] [--l1] [--beidou] \
+  [--traced-only --tracking-threshold 28]
 ```
 
-| Share of the 2,095 s at 5 Hz | Fixed | Float | Single | None | Fixed off by > 2 m |
-|------|------|------|------|------|------|
-| **Real**, GPS + Galileo + QZSS | **40.4 %** | 23.3 % | 2.1 % | 34.2 % | 0.5 % |
-| Simulated, the measured street | 50.1 % | 32.4 % | 17.5 % | 0.0 % | 3.4 % |
-| Simulated, as first built | 72.5 % | 18.9 % | 8.4 % | 0.1 % | 0.5 % |
-| **Real**, + BeiDou | **51.1 %** | 17.2 % | 1.7 % | 30.0 % | 0.8 % |
-| Simulated, the measured street | 67.5 % | 21.9 % | 10.6 % | 0.0 % | 0.6 % |
-| Simulated, as first built | 76.7 % | 15.2 % | 8.0 % | 0.1 % | 0.5 % |
+The base logged once a second, so the fair comparison is at 1 Hz (rover
+epochs 2 ms after the base's, moved to the same instant along their
+Doppler). The real receivers' second Galileo and BeiDou frequencies (E5b,
+B2I) are not simulated, so on the real data those two systems are L1 only;
+`--l1` makes every system L1 only on both sides.
 
-(The real fixed solutions are compared with the Applanix reference
-point, about 0.7 m from the antenna, so "off by more than 2 m" counts
-wrong fixes only roughly; the simulated ones with the truth.)
+| RTK fixed, share of 2,095 s at 1 Hz | Real | Simulated, measured street | Simulated, as first built |
+|------|------|------|------|
+| GPS + Galileo + QZSS | 5.7 % | 37.5 % | – |
+| + BeiDou | 17.4 % | 58.4 % | – |
+| L1 only, GPS + Galileo + QZSS | 1.5 % | 6.7 % | – |
+| L1 only, + BeiDou | 7.9 % | 26.6 % | – |
 
-Not too harsh: still too kind. The measured street halves the gap in
-fixed share (from +32 to +10 points without BeiDou, from +26 to +16 with
-it), but the simulation still fixes more often than the real drive. The
-largest difference left is the last column but one: for a third of the
-drive libgnss++ gives no solution at all from the real data, in 491 gaps
-of up to 17 s, although the rover tracks a median 25 satellites then; the
-simulation always has one. Why has not been found yet (libgnss++ drops
-an epoch when its checks reject the solution, and something in the real
-pseudoranges trips them that the simulated ones do not). So the 9-21 %
-fixed of the Nishi-Shinjuku robot runs, on sidewalks deeper in the
-canyon than this car on wide roads, are if anything still optimistic.
+(At 5 Hz the simulation fixes 50.1 %, 67.5 % with BeiDou, 72.5 % and
+76.7 % as first built. The real data at 5 Hz, each base epoch held up to
+1 s and moved along its Doppler (`--base-hold 1`), fixes 14.1 % and 35.0 %,
+11 % and 1.6 % of them more than 2 m off.)
+
+Not too harsh: still too kind, by a factor of three to six in fixed share,
+although the receiver model now tracks as many satellites as the u-blox,
+as strongly. It is not the buildings alone: binned by how many satellites
+the model has in line of sight, the real drive fixes 0 % of the time with
+6-8 of them, 2 % with 9-11, 11 % with 12-14 and 22 % with 15 or more; the
+simulation 8 %, 35 %, 51 % and 73 %. Nor is it cycle slips: the u-blox's
+GPS L1 carrier breaks (lost lock, a missing epoch or a jump in the
+geometry-free combination) about 30 times per 1,000 satellite-epochs at
+5 Hz, 32 at 40-45 dB-Hz and 23 at 45-50; the simulated receiver about 47,
+37 and 16. The base is clean (0.4 per 1,000). What is left is the carrier
+phase itself: noise and multipath of a low-cost receiver and its antenna
+on a car roof, and the atmosphere over a 9.6 km baseline, neither
+measured here yet.
+
+An earlier comparison ran libgnss++'s own `gnss_solve` on the RINEX (40.4 %
+fixed at 5 Hz, 51.1 % with BeiDou) and found it gave no solution a third of
+the time. That was `gnss_solve`'s own output guards (jumps from the last
+output, drift from the last fix), which the example's RTK does not have;
+through the example's code the real data always has a solution.
 
 ### What GNSS adds (`--ghost`)
 

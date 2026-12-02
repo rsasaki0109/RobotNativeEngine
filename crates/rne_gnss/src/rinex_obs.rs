@@ -38,6 +38,10 @@ pub struct SatelliteRecord {
     pub id: SatelliteId,
     /// Observation values.
     pub values: Vec<Option<f64>>,
+    /// Loss-of-lock indicators, in the same order (0 when blank; bit 0
+    /// set: lost lock since the previous epoch, a cycle slip is possible).
+    #[serde(default)]
+    pub lli: Vec<u8>,
 }
 
 /// One observation epoch.
@@ -75,12 +79,23 @@ pub struct RinexObservations {
 impl RinexObservations {
     /// The value of observation `code` for `record`, if present.
     pub fn value(&self, record: &SatelliteRecord, code: &str) -> Option<f64> {
-        let index = self
-            .types
+        let index = self.index(record, code)?;
+        record.values.get(index).copied().flatten()
+    }
+
+    /// The loss-of-lock indicator of an observation (0 when blank or
+    /// absent).
+    pub fn lli(&self, record: &SatelliteRecord, code: &str) -> u8 {
+        self.index(record, code)
+            .and_then(|i| record.lli.get(i).copied())
+            .unwrap_or(0)
+    }
+
+    fn index(&self, record: &SatelliteRecord, code: &str) -> Option<usize> {
+        self.types
             .get(&record.id.system)?
             .iter()
-            .position(|c| c == code)?;
-        record.values.get(index).copied().flatten()
+            .position(|c| c == code)
     }
 }
 
@@ -217,9 +232,19 @@ pub fn parse_rinex3_observation(text: &str) -> Result<RinexObservations, RinexOb
                         .and_then(|t| t.trim().parse().ok())
                 })
                 .collect();
+            let lli = (0..n)
+                .map(|k| {
+                    let at = 3 + 16 * k + 14;
+                    record
+                        .get(at..at + 1)
+                        .and_then(|t| t.trim().parse().ok())
+                        .unwrap_or(0)
+                })
+                .collect();
             satellites.push(SatelliteRecord {
                 id: SatelliteId { system, prn },
                 values,
+                lli,
             });
         }
         obs.epochs.push(ObservationEpoch {
@@ -266,6 +291,28 @@ mod tests {
             assert!((1.9e7..2.7e7).contains(&range), "{range}");
             assert!((20.0..60.0).contains(&cn0), "{cn0}");
         }
+    }
+
+    #[test]
+    fn reads_loss_of_lock_indicators() {
+        let header = |content: &str, label: &str| format!("{content:<60}{label}\n");
+        let text = [
+            header(
+                "     3.04           OBSERVATION DATA    M",
+                "RINEX VERSION / TYPE",
+            ),
+            header("G    2 C1C L1C", "SYS / # / OBS TYPES"),
+            header("", "END OF HEADER"),
+            "> 2018 12 19  6  7 55.0020000  0  1\n".to_string(),
+            "G05  20000000.000   105000000.12315\n".to_string(),
+        ]
+        .concat();
+        let obs = parse_rinex3_observation(&text).unwrap();
+        let record = &obs.epochs[0].satellites[0];
+        assert_eq!(obs.value(record, "C1C"), Some(20_000_000.0));
+        assert_eq!(obs.lli(record, "C1C"), 0);
+        assert_eq!(obs.lli(record, "L1C"), 1);
+        assert_eq!(obs.lli(record, "L2C"), 0);
     }
 
     #[test]
