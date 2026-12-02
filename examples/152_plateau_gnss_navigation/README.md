@@ -763,10 +763,51 @@ awnings, may well see a different street.
 
 What it does to navigation is in the tables above (re-run on
 2026-12-02): RTK fixes a third as often as with the earlier receiver
-model, and Nishi-Shinjuku leans on the LiDAR even with BeiDou. Whether
-21 % fixed is what a real RTK engine gets there has not been checked:
-the drive's base station is 9 km away, and gnss++ has not yet been run
-on its RINEX.
+model, and Nishi-Shinjuku leans on the LiDAR even with BeiDou.
+
+### RTK on the drive (`--urbannav-rtk`)
+
+Is that too harsh? libgnss++ on the drive's own RINEX (the u-blox rover
+against the dataset's Trimble base 9.6 km away), with the settings the
+example uses (the `low-cost` preset, 10° mask, real time: no data from
+later epochs, the 1 Hz base held up to 1 s), and the same pipeline
+replayed in simulation along the drive's reference trajectory, under that
+morning's broadcast sky, with the base where the dataset's was:
+
+```bash
+# libgnss++ (target/gnsspp/src/build: make gnss_solve)
+gnss_solve --rover rover_ublox.obs --base base_trimble.obs --nav base.nav \
+  --preset low-cost --realtime --base-hold-seconds 1.0 --mode kinematic \
+  --elevation-mask-deg 10 --no-glonass [--no-beidou]
+# the simulation of the same drive
+cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
+  --urbannav-rtk target/urbannav/Shinjuku [--beidou] [--traced-only --tracking-threshold 28]
+```
+
+| Share of the 2,095 s at 5 Hz | Fixed | Float | Single | None | Fixed off by > 2 m |
+|------|------|------|------|------|------|
+| **Real**, GPS + Galileo + QZSS | **40.4 %** | 23.3 % | 2.1 % | 34.2 % | 0.5 % |
+| Simulated, the measured street | 50.1 % | 32.4 % | 17.5 % | 0.0 % | 3.4 % |
+| Simulated, as first built | 72.5 % | 18.9 % | 8.4 % | 0.1 % | 0.5 % |
+| **Real**, + BeiDou | **51.1 %** | 17.2 % | 1.7 % | 30.0 % | 0.8 % |
+| Simulated, the measured street | 67.5 % | 21.9 % | 10.6 % | 0.0 % | 0.6 % |
+| Simulated, as first built | 76.7 % | 15.2 % | 8.0 % | 0.1 % | 0.5 % |
+
+(The real fixed solutions are compared with the Applanix reference
+point, about 0.7 m from the antenna, so "off by more than 2 m" counts
+wrong fixes only roughly; the simulated ones with the truth.)
+
+Not too harsh: still too kind. The measured street halves the gap in
+fixed share (from +32 to +10 points without BeiDou, from +26 to +16 with
+it), but the simulation still fixes more often than the real drive. The
+largest difference left is the last column but one: for a third of the
+drive libgnss++ gives no solution at all from the real data, in 491 gaps
+of up to 17 s, although the rover tracks a median 25 satellites then; the
+simulation always has one. Why has not been found yet (libgnss++ drops
+an epoch when its checks reject the solution, and something in the real
+pseudoranges trips them that the simulated ones do not). So the 9-21 %
+fixed of the Nishi-Shinjuku robot runs, on sidewalks deeper in the
+canyon than this car on wide roads, are if anything still optimistic.
 
 ### What GNSS adds (`--ghost`)
 
