@@ -87,8 +87,8 @@ struct Area {
     /// Without tiles: the synthetic suburb's road length, its open middle
     /// and the tunnel in it ([`suburb::build`]), meters.
     synthetic: (f64, f64, f64),
-    /// The OpenStreetMap extract `--osm-scenery` reads (the `--bbox` of
-    /// `scripts/fetch_open_geodata.py osm`), if the area has one.
+    /// The OpenStreetMap extract of hedges, fences and trees the area adds
+    /// (the `--bbox` of `scripts/fetch_open_geodata.py osm`), if it has one.
     osm_bbox: Option<&'static str>,
 }
 
@@ -211,21 +211,20 @@ const ANTENNA_HEIGHT_M: f64 = 1.5;
 const ELEVATION_MASK_DEG: f64 = 10.0;
 const SKY_EPOCH_S: f64 = 20_000.0;
 
-/// The area's PLATEAU buildings, or the synthetic suburb for an area
-/// without tiles.
-/// `--osm-scenery`: the area's OpenStreetMap hedges, fences, walls and
-/// trees along the route.
+/// Adds the area's OpenStreetMap hedges, fences, walls and trees along the
+/// route, if it has an extract (Shibuya and Nishi-Shinjuku), unless
+/// `--no-osm-scenery`.
 fn add_osm_scenery(
     area: &Area,
     city: &mut PlateauCity,
     route: &[(f64, f64)],
 ) -> Result<(), String> {
     let Some(bbox) = area.osm_bbox else {
-        return Err(format!(
-            "--osm-scenery: no OpenStreetMap extract for {}",
-            area.name
-        ));
+        return Ok(());
     };
+    if std::env::args().any(|a| a == "--no-osm-scenery") {
+        return Ok(());
+    }
     let path = PathBuf::from(format!(
         "target/opendata/osm/bbox_{}.osm",
         bbox.replace(',', "_")
@@ -248,6 +247,8 @@ fn add_osm_scenery(
     Ok(())
 }
 
+/// The area's PLATEAU buildings, or the synthetic suburb for an area
+/// without tiles.
 fn load_city(area: &Area, data: &Path) -> Result<PlateauCity, String> {
     if area.tiles.is_empty() {
         let (length, open, tunnel) = area.synthetic;

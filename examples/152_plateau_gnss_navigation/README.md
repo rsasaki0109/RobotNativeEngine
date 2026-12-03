@@ -2,6 +2,8 @@
 
 ```bash
 python3 scripts/fetch_plateau_tokyo.py            # once: ~450 MB of CityGML
+python3 scripts/fetch_open_geodata.py osm --bbox 139.6983,35.6589,139.7019,35.6618  # once: OSM, Shibuya
+python3 scripts/fetch_open_geodata.py osm --bbox 139.6937,35.6887,139.6977,35.6927  # once: OSM, Nishi-Shinjuku
 scripts/build_gnsspp.sh                           # once: libgnss++ for RTK
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation
 ```
@@ -1267,14 +1269,15 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
   portals (12 m at most); without solution remapping it slid along the
   tunnel together with the point-to-plane fit (95 m at most).
 
-### Hedges, fences and trees from OpenStreetMap (`--osm-scenery`)
+### Hedges, fences and trees from OpenStreetMap (`--no-osm-scenery` to leave out)
 
 PLATEAU LOD2 has buildings, roads and bridges; the 2020 Tokyo data has no
 vegetation, and its city furniture is two objects by Shinjuku station.
 The open stretch in Nishi-Shinjuku where both localizers drift (see the
 navigation section) is a wide junction among the towers, but
 OpenStreetMap has a 211 m hedge 14 m from it and street trees beside it.
-`--osm-scenery` reads an OSM extract of the route and adds, within 40 m
+Shibuya and Nishi-Shinjuku read an OSM extract of the route (by default;
+`--no-osm-scenery` leaves it out) and add, within 40 m
 of it, hedges (`barrier=hedge`, 1.0 m tall, 0.8 m wide), fences (1.2 m,
 0.1 m thick), low walls (1.0 m, 0.25 m) and tree trunks (`natural=tree`,
 0.4 m, 3 m tall), for the sensors and the prior map alike; nothing within
@@ -1312,8 +1315,11 @@ on average and passes through a 0.8 m hedge about one time in fourteen.
 That costs a few centimetres (the estimate follows the leaves a little),
 but most of the gain stays: a fifth of the error without the hedges, and
 the 2-3 m excursions at the open junction are gone, in a crowd as well.
-Shibuya's route has no hedges, so the model changes nothing there. The
-other results in this README are without OSM scenery.
+Shibuya's route has no hedges, so the model changes nothing there.
+Since 2026-12-03 this is the default; the navigation, conditions and
+BeiDou tables are being re-run with it, and the sections after those
+(the 3D LiDAR, rush hour, `--ghost`, `--aged-map` and the rest) are
+still from runs without it.
 
 ## Limits
 
