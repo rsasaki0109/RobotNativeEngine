@@ -1,0 +1,1 @@
+- Example 152's safety stop lets the hybrid drive on dead reckoning past 3 s while its position uncertainty stays under 1 m, for at most 30 s. The lost BeiDou Nishi-Shinjuku crowd run now reaches the goal, and the hybrid's Nishi-Shinjuku crowd rows improve (worst RMSE 2.07 → 0.26 m and 27.68 → 0.17 m); every other row is unchanged.

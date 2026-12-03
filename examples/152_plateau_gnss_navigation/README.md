@@ -115,8 +115,10 @@ count toward taking over. Two escapes keep a wrong estimate from locking
 GNSS out: 15 gate-rejected RTK fixed solutions that agree with each other
 relative to the odometry re-anchor the estimate on them, and a solution
 that has failed only the gate for 30 s is taken anyway if it is RTK fixed
-or the EKF's own uncertainty has grown past 3 m. After 3 s of dead reckoning the robot stops until GNSS or the
-LiDAR has it again. The factor graph does not switch: it weighs the last
+or the EKF's own uncertainty has grown past 3 m. After 3 s of dead
+reckoning the robot stops until GNSS or the LiDAR has it again, unless
+the hybrid's position uncertainty is still under 1 m: then it drives on,
+for at most 30 s. The factor graph does not switch: it weighs the last
 seconds of all sources together, and its HUD lines report the inputs
 instead of verdicts.
 
@@ -364,17 +366,19 @@ phase outages on the move), on 2026-12-02:
 | Shibuya | crowd + rain | 3/3 | 0.05 / 0.11 m | 1.4 m | 3/3 | 0.04 / 0.04 m | 0.2 m |
 | Shibuya | glass from 20 m | 3/3 | 0.04 / 0.05 m | 0.6 m | 3/3 | 0.03 / 0.04 m | 0.1 m |
 | Nishi-Shinjuku | clear | 3/3 | 0.23 / 0.25 m | 2.0 m | 3/3 | 0.25 / 0.29 m | 2.5 m |
-| Nishi-Shinjuku | crowd | 3/3 | 0.26 / 2.07 m | 22.5 m | 3/3 | 0.21 / 0.39 m | 3.0 m |
-| Nishi-Shinjuku | crowd + rain | 3/3 | 0.29 / 0.33 m | 3.4 m | 3/3 | 0.22 / 0.29 m | 2.7 m |
+| Nishi-Shinjuku | crowd | 3/3 | 0.17 / 0.26 m | 2.1 m | 3/3 | 0.21 / 0.39 m | 3.0 m |
+| Nishi-Shinjuku | crowd + rain | 3/3 | 0.13 / 0.29 m | 2.5 m | 3/3 | 0.22 / 0.29 m | 2.7 m |
 | Nishi-Shinjuku | glass from 20 m | 3/3 | 0.19 / 0.23 m | 2.0 m | 3/3 | 0.20 / 0.61 m | 4.6 m |
 
 RTK fixes 2 % of the time in Shibuya and 1 % in Nishi-Shinjuku (it was
 16 % and 10 % before the phase outages, 48 % and 28 % before the
 attenuation). All 48 runs reach the goal again. Shibuya does not mind;
 the planar LiDAR carries it. In Nishi-Shinjuku the factor graph's RMSE
-medians move to 0.20-0.25 m (from 0.09-0.29 m), and the hybrid still
-makes one 22 m excursion in a crowd run (2.07 m RMSE; the other two at
-0.17 and 0.26 m), as it did in each receiver model so far.
+medians move to 0.20-0.25 m (from 0.09-0.29 m). The hybrid's crowd rows
+are from 2026-12-03, after the safety stop learned to let a placed robot
+drive on (see the BeiDou section below). Before, it made one 22 m
+excursion in a crowd run (0.26 / 2.07 m RMSE, 22.5 m max), as it did in
+each receiver model so far, and crowd + rain was at 0.29 / 0.33 m, 3.4 m.
 
 Earlier on 2026-12-02, with the attenuation but no phase outages, the
 rows were (hybrid RMSE median / worst, max; factor graph the same):
@@ -469,8 +473,8 @@ max error):
 | Shibuya | crowd + rain | 3/3 | 0.06 / 0.16 m | 1.6 m | 3/3 | 0.04 / 0.04 m | 0.2 m |
 | Shibuya | glass from 20 m | 3/3 | 0.06 / 0.08 m | 0.9 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
 | Nishi-Shinjuku | clear | 3/3 | 0.17 / 0.22 m | 2.1 m | 3/3 | 0.14 / 0.34 m | 2.5 m |
-| Nishi-Shinjuku | crowd | **2/3** | 0.14 / 27.68 m | 60.9 m | 3/3 | 0.23 / 0.30 m | 2.6 m |
-| Nishi-Shinjuku | crowd + rain | 3/3 | 0.33 / 0.98 m | 9.4 m | 3/3 | 0.11 / 0.34 m | 2.7 m |
+| Nishi-Shinjuku | crowd | 3/3 | 0.14 / 0.17 m | 1.5 m | 3/3 | 0.23 / 0.30 m | 2.6 m |
+| Nishi-Shinjuku | crowd + rain | 3/3 | 0.22 / 0.31 m | 2.6 m | 3/3 | 0.11 / 0.34 m | 2.7 m |
 | Nishi-Shinjuku | glass from 20 m | 3/3 | 0.25 / 0.33 m | 2.8 m | 3/3 | 0.13 / 0.22 m | 1.8 m |
 
 Re-run on 2026-12-02 with the measured street, carrier phase outages
@@ -478,7 +482,7 @@ included. RTK fixes 5 % of the time in Shibuya and 3 % in Nishi-Shinjuku
 (26 % and 21 % without the outages, 80 % and 54 % before the
 attenuation). The factor graph reaches the goal in all 24 runs, at
 0.03-0.04 m RMSE median in Shibuya and 0.11-0.23 m in Nishi-Shinjuku.
-The hybrid loses one Nishi-Shinjuku crowd run: after 686 s on the LiDAR
+The hybrid lost one Nishi-Shinjuku crowd run: after 686 s on the LiDAR
 it dead-reckons for 1,172 s with three safety stops and stops 699 m
 along the route, up to 61 m off (the other two at 0.12 and 0.14 m).
 Traced on 2026-12-03, it fails at the open spot near (67, 79) m behind
@@ -492,6 +496,16 @@ through the second. It also strands every Nishi-Shinjuku hybrid run in
 clear weather: there even an empty street leaves fewer than ten returns
 at that spot, and the robot never relocalizes after its safety stop. It
 was reverted.
+
+What does work is the safety stop. At that spot the robot came off the
+LiDAR placed to within 0.7-0.9 m (1-sigma) and stopped after 3 s
+anyway, where the scan had nothing to match; standing there is what let
+the float fixes pile up. It now drives on while the hybrid's position
+uncertainty is under 1 m, for at most 30 s. The lost run then reaches
+the goal at 0.17 m RMSE with 5.2 s of dead reckoning and no safety stop,
+and the hybrid crowd rows above (re-run on 2026-12-03) improve in both
+tables: here crowd + rain from 0.33 / 0.98 m and 9.4 m. Every other
+hybrid row, and every factor graph row, is unchanged to the digit.
 
 Earlier on 2026-12-02, with the attenuation but no phase outages, all 48
 runs reached the goal; the hybrid was at 0.08-0.15 m RMSE median in

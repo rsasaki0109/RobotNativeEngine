@@ -40,6 +40,11 @@ const MAP_CORRIDOR_M: f64 = LIDAR_RANGE_M + 4.0;
 /// Route planning grid and clearance.
 const PLAN_CELL_M: f64 = 1.0;
 const MAX_DEAD_RECKONING_S: f64 = 3.0;
+/// The hybrid keeps driving on dead reckoning past [`MAX_DEAD_RECKONING_S`]
+/// while its position uncertainty stays under this, m...
+const STOP_SIGMA_M: f64 = 1.0;
+/// ...but no longer than this, s.
+const MAX_DEAD_RECKONING_PLACED_S: f64 = 30.0;
 const STOP_DISTANCE_M: f64 = 0.6;
 /// Constellation time at the start of the run (sets the sky geometry).
 pub(crate) const SKY_EPOCH_S: f64 = 20_000.0;
@@ -100,6 +105,18 @@ impl Localizer {
         match self {
             Self::Hybrid(h) => h.source(),
             Self::Graph(g) => g.source(),
+        }
+    }
+
+    /// The hybrid's 1-sigma position uncertainty, m (infinite for the
+    /// factor graph, which keeps the plain dead-reckoning time limit).
+    fn position_sigma_m(&self) -> f64 {
+        match self {
+            Self::Hybrid(h) => {
+                let c = h.ekf().covariance();
+                (c[0][0] + c[1][1]).sqrt()
+            }
+            Self::Graph(_) => f64::INFINITY,
         }
     }
 
@@ -991,7 +1008,7 @@ pub(crate) fn run(
         let command = drive.command(
             route,
             &mut leg,
-            (hybrid.pose(), hybrid.source()),
+            (hybrid.pose(), hybrid.source(), hybrid.position_sigma_m()),
             &mut report,
         );
         let Some(command) = command else {
@@ -1342,7 +1359,7 @@ impl Driver {
         &mut self,
         route: &[(f64, f64)],
         leg: &mut usize,
-        (estimate, source): (Pose2d, LocalizationSource),
+        (estimate, source, sigma_m): (Pose2d, LocalizationSource, f64),
         report: &mut RunReport,
     ) -> Option<VelocityCommand2d> {
         let mut command = follow_route(route, leg, estimate)?;
@@ -1351,13 +1368,14 @@ impl Driver {
         }
         Some(
             self.safety
-                .gate(command, source, self.front_clearance_m, report),
+                .gate(command, source, sigma_m, self.front_clearance_m, report),
         )
     }
 }
 
-/// Stops after 3 s of dead reckoning (until GNSS or LiDAR localizes again)
-/// and stops forward motion before anything within 0.6 m ahead.
+/// Stops after 3 s of dead reckoning once the position uncertainty is over
+/// 1 m, or after 30 s regardless (until GNSS or LiDAR localizes again), and
+/// stops forward motion before anything within 0.6 m ahead.
 #[derive(Debug, Default)]
 struct Safety {
     dead_reckoning_s: f64,
@@ -1369,6 +1387,7 @@ impl Safety {
         &mut self,
         mut command: VelocityCommand2d,
         source: LocalizationSource,
+        sigma_m: f64,
         front_clearance_m: f64,
         report: &mut RunReport,
     ) -> VelocityCommand2d {
@@ -1379,7 +1398,9 @@ impl Safety {
         }
         report.longest_dead_reckoning_s =
             report.longest_dead_reckoning_s.max(self.dead_reckoning_s);
-        if self.dead_reckoning_s > MAX_DEAD_RECKONING_S {
+        if self.dead_reckoning_s > MAX_DEAD_RECKONING_S
+            && (sigma_m > STOP_SIGMA_M || self.dead_reckoning_s > MAX_DEAD_RECKONING_PLACED_S)
+        {
             if !self.stopped {
                 report.safety_stops += 1;
             }
@@ -1554,6 +1575,42 @@ mod tests {
         assert!(path.iter().all(|&k| clearance[k] >= 1.5));
         // It had to pass the wall's opening.
         assert!(path.iter().any(|&k| k % w == 15 && k / w >= 16));
+    }
+
+    #[test]
+    fn a_placed_robot_drives_on_dead_reckoning_until_its_uncertainty_or_time_runs_out() {
+        let forward = VelocityCommand2d::new(0.5, 0.0);
+        let dr = LocalizationSource::DeadReckoning;
+        let ticks = |s: f64| (s / DT_S).round() as usize;
+        let run = |sigma_m: f64, seconds: f64| {
+            let mut safety = Safety::default();
+            let mut report = RunReport::default();
+            let mut last = forward;
+            for _ in 0..ticks(seconds) {
+                last = safety.gate(forward, dr, sigma_m, f64::INFINITY, &mut report);
+            }
+            (last, report.safety_stops)
+        };
+        // Uncertain: the old 3 s limit.
+        assert_eq!(run(1.5, 2.9), (forward, 0));
+        assert_eq!(run(1.5, 3.2), (VelocityCommand2d::ZERO, 1));
+        // Placed to within a metre: on past 3 s, but not past 30 s.
+        assert_eq!(run(0.8, 10.0), (forward, 0));
+        assert_eq!(run(0.8, 30.2), (VelocityCommand2d::ZERO, 1));
+        // A localized tick resets the clock.
+        let mut safety = Safety::default();
+        let mut report = RunReport::default();
+        for _ in 0..ticks(3.2) {
+            safety.gate(forward, dr, 1.5, f64::INFINITY, &mut report);
+        }
+        let resumed = safety.gate(
+            forward,
+            LocalizationSource::Lidar,
+            1.5,
+            f64::INFINITY,
+            &mut report,
+        );
+        assert_eq!(resumed, forward);
     }
 
     #[test]
