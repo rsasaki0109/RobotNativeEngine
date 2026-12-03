@@ -1267,6 +1267,43 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
   portals (12 m at most); without solution remapping it slid along the
   tunnel together with the point-to-plane fit (95 m at most).
 
+### Hedges, fences and trees from OpenStreetMap (`--osm-scenery`)
+
+PLATEAU LOD2 has buildings, roads and bridges; the 2020 Tokyo data has no
+vegetation, and its city furniture is two objects by Shinjuku station.
+The open stretch in Nishi-Shinjuku where both localizers drift (see the
+navigation section) is a wide junction among the towers, but
+OpenStreetMap has a 211 m hedge 14 m from it and street trees beside it.
+`--osm-scenery` reads an OSM extract of the route and adds, within 40 m
+of it, hedges (`barrier=hedge`, 1.0 m tall, 0.8 m wide), fences (1.2 m,
+0.1 m thick), low walls (1.0 m, 0.25 m) and tree trunks (`natural=tree`,
+0.4 m, 3 m tall), for the sensors and the prior map alike; nothing within
+1.5 m of the route. Fetch the extracts once:
+
+```bash
+python3 scripts/fetch_open_geodata.py osm --bbox 139.6983,35.6589,139.7019,35.6618  # Shibuya
+python3 scripts/fetch_open_geodata.py osm --bbox 139.6937,35.6887,139.6977,35.6927  # Nishi-Shinjuku
+```
+
+Nishi-Shinjuku gets 2,090 m of hedges, 169 m of fences and walls and 33
+trees; central Shibuya 20 m of fences and 13 trees. Clear weather, three
+seeds (RMSE median / worst, max error), on 2026-12-03:
+
+| Area | Localizer | Without | With `--osm-scenery` |
+|------|-----------|---------|----------------------|
+| Shibuya | hybrid | 0.04 / 0.05 m, 0.5 m | 0.04 / 0.05 m, 0.5 m |
+| Shibuya | factor graph | 0.03 / 0.03 m, 0.1 m | 0.03 / 0.03 m, 0.1 m |
+| Nishi-Shinjuku | hybrid | 0.23 / 0.25 m, 2.0 m | 0.03 / 0.03 m, 0.5 m |
+| Nishi-Shinjuku | factor graph | 0.25 / 0.29 m, 2.5 m | 0.02 / 0.02 m, 0.1 m |
+
+The hedges at scan height are what the planar LiDAR was missing in
+Nishi-Shinjuku: with them the junction no longer lets the heading drift
+carry the estimate across the street, and the factor graph is as good
+there as in Shibuya. The map has them exactly as the simulation does,
+which flatters it: real hedges are trimmed, grow and let some beams
+through, and OSM puts them a metre or two off. The other results in this
+README are without it.
+
 ## Limits
 
 * LOD2 buildings are prisms with roofs: no balconies, signs, glass detail or
