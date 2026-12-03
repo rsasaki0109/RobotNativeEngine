@@ -1,1 +1,0 @@
-- `rne_slam::HybridLocalizer` no longer relocalizes on a scan with fewer returns than the particle filter scores (`AmclConfig::min_valid_beams`), and such scans no longer count towards the lost robot's wide search. In example 152, a crowd left the planar LiDAR two to six returns, and the 25 m search matched them 22 m away.
