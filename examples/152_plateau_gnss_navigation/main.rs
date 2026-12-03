@@ -87,6 +87,9 @@ struct Area {
     /// Without tiles: the synthetic suburb's road length, its open middle
     /// and the tunnel in it ([`suburb::build`]), meters.
     synthetic: (f64, f64, f64),
+    /// The OpenStreetMap extract `--osm-scenery` reads (the `--bbox` of
+    /// `scripts/fetch_open_geodata.py osm`), if the area has one.
+    osm_bbox: Option<&'static str>,
 }
 
 const AREAS: [Area; 6] = [
@@ -103,6 +106,7 @@ const AREAS: [Area; 6] = [
         base: (35.6690, 139.6950),
         by_name_only: false,
         synthetic: (0.0, 0.0, 0.0),
+        osm_bbox: Some("139.6983,35.6589,139.7019,35.6618"),
     },
     Area {
         name: "Shinjuku",
@@ -122,6 +126,7 @@ const AREAS: [Area; 6] = [
         base: (35.6850, 139.7090),
         by_name_only: false,
         synthetic: (0.0, 0.0, 0.0),
+        osm_bbox: Some("139.6937,35.6887,139.6977,35.6927"),
     },
     Area {
         name: "Shinjuku Central Park",
@@ -144,6 +149,7 @@ const AREAS: [Area; 6] = [
         base: (35.6850, 139.7090),
         by_name_only: true,
         synthetic: (0.0, 0.0, 0.0),
+        osm_bbox: None,
     },
     Area {
         name: "Suburb",
@@ -158,6 +164,7 @@ const AREAS: [Area; 6] = [
         base: (35.6910, 139.4500),
         by_name_only: true,
         synthetic: (SUBURB_LENGTH_M, SUBURB_OPEN_M, 0.0),
+        osm_bbox: None,
     },
     Area {
         name: "Tunnel",
@@ -171,6 +178,7 @@ const AREAS: [Area; 6] = [
         base: (35.6910, 139.4500),
         by_name_only: true,
         synthetic: (SUBURB_LENGTH_M, SUBURB_OPEN_M, TUNNEL_M),
+        osm_bbox: None,
     },
     Area {
         name: "Long tunnel",
@@ -184,6 +192,7 @@ const AREAS: [Area; 6] = [
         base: (35.6910, 139.4500),
         by_name_only: true,
         synthetic: (2400.0, 1700.0, 1000.0),
+        osm_bbox: None,
     },
 ];
 
@@ -204,6 +213,41 @@ const SKY_EPOCH_S: f64 = 20_000.0;
 
 /// The area's PLATEAU buildings, or the synthetic suburb for an area
 /// without tiles.
+/// `--osm-scenery`: the area's OpenStreetMap hedges, fences, walls and
+/// trees along the route.
+fn add_osm_scenery(
+    area: &Area,
+    city: &mut PlateauCity,
+    route: &[(f64, f64)],
+) -> Result<(), String> {
+    let Some(bbox) = area.osm_bbox else {
+        return Err(format!(
+            "--osm-scenery: no OpenStreetMap extract for {}",
+            area.name
+        ));
+    };
+    let path = PathBuf::from(format!(
+        "target/opendata/osm/bbox_{}.osm",
+        bbox.replace(',', "_")
+    ));
+    let text = std::fs::read_to_string(&path).map_err(|e| {
+        format!(
+            "{}: {e}: run `python3 scripts/fetch_open_geodata.py osm --bbox {bbox}` first",
+            path.display()
+        )
+    })?;
+    let osm = rne_opendata::parse_osm_xml(&text).map_err(|e| e.to_string())?;
+    let added = city.add_osm_scenery(&osm, route);
+    println!(
+        "  OpenStreetMap: {:.0} m of hedges, {:.0} m of fences and walls, {} trees within {:.0} m of the route",
+        added.hedges_m,
+        added.fences_m,
+        added.trees,
+        plateau::OSM_REACH_M
+    );
+    Ok(())
+}
+
 fn load_city(area: &Area, data: &Path) -> Result<PlateauCity, String> {
     if area.tiles.is_empty() {
         let (length, open, tunnel) = area.synthetic;
@@ -301,6 +345,7 @@ fn main() -> Result<(), String> {
         } else {
             city.add_street_furniture(&route)
         };
+        add_osm_scenery(area, &mut city, &route)?;
         let length: f64 = route
             .windows(2)
             .map(|s| (s[1].0 - s[0].0).hypot(s[1].1 - s[0].1))

@@ -525,6 +525,103 @@ impl PlateauCity {
         placed.len()
     }
 
+    /// Adds what OpenStreetMap maps within [`OSM_REACH_M`] of a route and
+    /// LOD2 leaves out: hedges (`barrier=hedge`, 1.0 m tall and 0.8 m
+    /// wide), fences (`barrier=fence`, 1.2 m, 0.1 m thick) and low walls
+    /// (`barrier=wall` or `retaining_wall`, 1.0 m, 0.25 m thick) as boxes along
+    /// each way, cut into pieces of at most 5 m, and trees (`natural=tree`)
+    /// as 0.4 m trunks 3 m tall. A `height` tag overrides the default.
+    /// Nothing within 1.5 m of the route itself is placed (the mapped
+    /// position is a metre or two off, and the route was planned without
+    /// them). Like the street furniture they are in the city for the
+    /// sensors and the prior map, and small absorbers for GNSS.
+    pub(crate) fn add_osm_scenery(
+        &mut self,
+        osm: &rne_opendata::OsmData,
+        route: &[(f64, f64)],
+    ) -> OsmScenery {
+        const PIECE_M: f64 = 5.0;
+        const CLEAR_M: f64 = 1.5;
+        let local = |(lat, lon): (f64, f64)| {
+            let p = self
+                .frame
+                .ecef_to_enu(Geodetic::from_degrees(lat, lon, 0.0).to_ecef());
+            (p.x, p.y)
+        };
+        let from_route = |x: f64, y: f64| {
+            route
+                .windows(2)
+                .map(|s| segment_distance((x, y), s[0], s[1]))
+                .fold(f64::INFINITY, f64::min)
+        };
+        let mut triangles = self.mesh.triangles().to_vec();
+        let mut object = self.buildings.len() as u32 + 2_000_000;
+        let mut added = OsmScenery::default();
+        for way in &osm.ways {
+            let (default_height, thickness, hedge) = match way.tag("barrier") {
+                Some("hedge") => (1.0, 0.8, true),
+                Some("fence") => (1.2, 0.1, false),
+                Some("wall" | "retaining_wall") => (1.0, 0.25, false),
+                _ => continue,
+            };
+            let height = way
+                .tag("height")
+                .and_then(|h| h.trim_end_matches(" m").parse::<f64>().ok())
+                .filter(|h| *h > 0.0 && *h < 10.0)
+                .unwrap_or(default_height);
+            let points: Vec<(f64, f64)> = way
+                .nodes
+                .iter()
+                .filter_map(|id| osm.nodes.get(id).copied().map(local))
+                .collect();
+            for pair in points.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                let length = (b.0 - a.0).hypot(b.1 - a.1);
+                let pieces = (length / PIECE_M).ceil().max(1.0) as usize;
+                for k in 0..pieces {
+                    let t0 = k as f64 / pieces as f64;
+                    let t1 = (k + 1) as f64 / pieces as f64;
+                    let p0 = (a.0 + (b.0 - a.0) * t0, a.1 + (b.1 - a.1) * t0);
+                    let p1 = (a.0 + (b.0 - a.0) * t1, a.1 + (b.1 - a.1) * t1);
+                    let (cx, cy) = (0.5 * (p0.0 + p1.0), 0.5 * (p0.1 + p1.1));
+                    let near = segment_distance_to_route(route, p0, p1);
+                    if near < CLEAR_M || from_route(cx, cy) > OSM_REACH_M {
+                        continue;
+                    }
+                    let piece = length / pieces as f64;
+                    let yaw = (b.1 - a.1).atan2(b.0 - a.0);
+                    triangles.extend(oriented_box(
+                        (cx, cy, self.ground_m(cx, cy)),
+                        yaw,
+                        (piece, thickness, height),
+                        object,
+                    ));
+                    object += 1;
+                    if hedge {
+                        added.hedges_m += piece;
+                    } else {
+                        added.fences_m += piece;
+                    }
+                }
+            }
+        }
+        for (x, y) in osm.tagged_nodes("natural", "tree").into_iter().map(local) {
+            if from_route(x, y) < CLEAR_M || from_route(x, y) > OSM_REACH_M {
+                continue;
+            }
+            triangles.extend(oriented_box(
+                (x, y, self.ground_m(x, y)),
+                0.0,
+                (0.4, 0.4, 3.0),
+                object,
+            ));
+            object += 1;
+            added.trees += 1;
+        }
+        self.mesh = Arc::new(TriangleMesh::new(triangles));
+        added
+    }
+
     /// The same city with other surface materials: walls of buildings at
     /// least `glass_from_m` tall as glass curtain walls, and, when `wet`,
     /// rain-wet surfaces (stronger reflectors).
@@ -564,5 +661,154 @@ impl PlateauCity {
         self.mesh
             .raycast(Vec3::new(x, y, top), Vec3::NEG_Z, 2.0 * top)
             .map(|(t, _)| top - t)
+    }
+}
+
+/// How far from the route [`PlateauCity::add_osm_scenery`] adds objects:
+/// the LiDAR's range, m.
+pub(crate) const OSM_REACH_M: f64 = 40.0;
+
+/// What [`PlateauCity::add_osm_scenery`] added.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct OsmScenery {
+    /// Hedges, m.
+    pub(crate) hedges_m: f64,
+    /// Fences and walls, m.
+    pub(crate) fences_m: f64,
+    /// Tree trunks.
+    pub(crate) trees: usize,
+}
+
+/// Distance from a point to a segment, m.
+fn segment_distance(p: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0.0 {
+        (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+}
+
+/// The least distance between a short segment and a route, m (sampled
+/// along the segment every 0.25 m).
+fn segment_distance_to_route(route: &[(f64, f64)], p0: (f64, f64), p1: (f64, f64)) -> f64 {
+    let steps = ((p1.0 - p0.0).hypot(p1.1 - p0.1) / 0.25).ceil().max(1.0) as usize;
+    (0..=steps)
+        .map(|i| {
+            let t = i as f64 / steps as f64;
+            let p = (p0.0 + (p1.0 - p0.0) * t, p0.1 + (p1.1 - p0.1) * t);
+            route
+                .windows(2)
+                .map(|s| segment_distance(p, s[0], s[1]))
+                .fold(f64::INFINITY, f64::min)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// A box standing on `(x, y, ground)`, `size` = (length along `yaw`,
+/// width, height), sunk 0.5 m into the ground like the street furniture;
+/// an absorber for GNSS.
+fn oriented_box(
+    (x, y, ground): (f64, f64, f64),
+    yaw: f64,
+    (length, width, height): (f64, f64, f64),
+    object: u32,
+) -> Vec<MeshTriangle> {
+    let (c, s) = (yaw.cos(), yaw.sin());
+    rne_gnss::box_triangles(
+        Vec3::new(-0.5 * length, -0.5 * width, ground - 0.5),
+        Vec3::new(0.5 * length, 0.5 * width, ground + height),
+        SurfaceMaterial::ABSORBER,
+        object,
+    )
+    .into_iter()
+    .filter_map(|t| {
+        let v = t
+            .vertices
+            .map(|p| Vec3::new(x + c * p.x - s * p.y, y + s * p.x + c * p.y, p.z));
+        MeshTriangle::new(v, t.material, t.object)
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn osm_hedges_fences_and_trees_stand_beside_the_route() {
+        let center = (35.6905, 139.6955);
+        let mut city = PlateauCity::synthetic(
+            "test",
+            center,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            200.0,
+            Scenery::default(),
+        );
+        // Degrees per metre at the center.
+        let (dlat, dlon) = (
+            1.0 / 110_940.0,
+            1.0 / (111_320.0 * center.0.to_radians().cos()),
+        );
+        let at = |x: f64, y: f64| (center.0 + y * dlat, center.1 + x * dlon);
+        let mut osm = rne_opendata::OsmData::default();
+        let mut node = |id: i64, x: f64, y: f64| {
+            osm.nodes.insert(id, at(x, y));
+            id
+        };
+        let hedge = vec![node(1, -20.0, 5.0), node(2, 20.0, 5.0)];
+        let fence = vec![node(3, -20.0, -3.0), node(4, 20.0, -3.0)];
+        // Across the route: only the parts at least 1.5 m off it stay.
+        let across = vec![node(5, 10.0, -10.0), node(6, 10.0, 10.0)];
+        let far = vec![node(7, -20.0, 80.0), node(8, 20.0, 80.0)];
+        node(9, 0.0, 10.0);
+        node(10, 0.0, 0.5);
+        let way = |id: i64, nodes: Vec<i64>, kind: &str| rne_opendata::OsmWay {
+            id,
+            nodes,
+            tags: [("barrier".to_string(), kind.to_string())].into(),
+        };
+        osm.ways = vec![
+            way(100, hedge, "hedge"),
+            way(101, fence, "fence"),
+            way(102, across, "hedge"),
+            way(103, far, "hedge"),
+        ];
+        for id in [9, 10] {
+            osm.node_tags
+                .insert(id, [("natural".to_string(), "tree".to_string())].into());
+        }
+        let route = [(-30.0, 0.0), (30.0, 0.0)];
+        let added = city.add_osm_scenery(&osm, &route);
+        // 40 m of hedge along the route and the 20 m across it less the
+        // pieces (up to 5 m) over the route, and nothing 80 m away. The
+        // test's degrees-to-metres scale is a little off the ENU frame's.
+        assert!(
+            added.hedges_m > 40.0 + 10.0 && added.hedges_m < 40.0 + 17.0,
+            "{added:?}"
+        );
+        assert!((added.fences_m - 40.0).abs() < 0.2, "{added:?}");
+        // The tree on the route is left out.
+        assert_eq!(added.trees, 1);
+        // A scan at 0.3 m from the route sees the hedge 5 m to the north
+        // (its near face 0.4 m closer) and the fence 3 m to the south.
+        let up = |x: f64, d: Vec3| {
+            city.mesh
+                .raycast(Vec3::new(x, 0.0, 0.3), d, 30.0)
+                .map(|h| h.0)
+        };
+        let north = up(-5.0, Vec3::new(0.0, 1.0, 0.0)).expect("hedge");
+        assert!((north - 4.6).abs() < 0.05, "{north}");
+        let south = up(-5.0, Vec3::new(0.0, -1.0, 0.0)).expect("fence");
+        assert!((south - 2.95).abs() < 0.05, "{south}");
+        // The hedge is 1 m tall: a beam at 1.5 m passes over it.
+        let over = city
+            .mesh
+            .raycast(Vec3::new(-5.0, 0.0, 1.5), Vec3::new(0.0, 1.0, 0.0), 30.0);
+        assert!(over.is_none());
     }
 }

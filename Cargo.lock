@@ -3884,6 +3884,7 @@ dependencies = [
  "rne_gnss",
  "rne_math",
  "rne_nav",
+ "rne_opendata",
  "rne_plateau",
  "rne_render",
  "rne_render_wgpu",

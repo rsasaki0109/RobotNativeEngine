@@ -52,9 +52,24 @@ pub struct OsmData {
     pub nodes: BTreeMap<i64, (f64, f64)>,
     /// Ways in file order.
     pub ways: Vec<OsmWay>,
+    /// Tags of the nodes that carry any (point features such as
+    /// `natural=tree` or `highway=street_lamp`), by node id.
+    pub node_tags: BTreeMap<i64, BTreeMap<String, String>>,
 }
 
-/// Parses OSM XML (nodes and ways; relations are ignored).
+impl OsmData {
+    /// Positions (latitude, longitude in degrees) of the nodes tagged
+    /// `key=value`, in node id order.
+    pub fn tagged_nodes(&self, key: &str, value: &str) -> Vec<(f64, f64)> {
+        self.node_tags
+            .iter()
+            .filter(|(_, tags)| tags.get(key).is_some_and(|v| v == value))
+            .filter_map(|(id, _)| self.nodes.get(id).copied())
+            .collect()
+    }
+}
+
+/// Parses OSM XML (nodes with their tags, and ways; relations are ignored).
 pub fn parse_osm_xml(text: &str) -> Result<OsmData, OsmError> {
     let document = roxmltree::Document::parse(text).map_err(|e| OsmError::Xml(e.to_string()))?;
     let root = document.root_element();
@@ -72,6 +87,14 @@ pub fn parse_osm_xml(text: &str) -> Result<OsmData, OsmError> {
                     get("lon"),
                 ) {
                     data.nodes.insert(id, (lat, lon));
+                    let tags: BTreeMap<String, String> = element
+                        .children()
+                        .filter(|c| c.has_tag_name("tag"))
+                        .filter_map(|c| Some((c.attribute("k")?.into(), c.attribute("v")?.into())))
+                        .collect();
+                    if !tags.is_empty() {
+                        data.node_tags.insert(id, tags);
+                    }
                 }
             }
             "way" => {
@@ -409,6 +432,32 @@ mod tests {
  <way id="102"><nd ref="3"/><nd ref="1"/><tag k="highway" v="primary"/><tag k="oneway" v="yes"/></way>
  <way id="200"><nd ref="10"/><nd ref="11"/><nd ref="12"/><nd ref="13"/><nd ref="10"/><tag k="building" v="yes"/><tag k="building:levels" v="4"/></way>
 </osm>"#;
+
+    #[test]
+    fn tagged_nodes_keep_their_tags() {
+        let xml = r#"<osm version="0.6">
+ <node id="1" lat="36.0" lon="140.0"><tag k="natural" v="tree"/><tag k="leaf_type" v="broadleaved"/></node>
+ <node id="2" lat="36.1" lon="140.1"/>
+ <node id="3" lat="36.2" lon="140.2"><tag k="highway" v="street_lamp"/></node>
+ <node id="4" lat="36.3" lon="140.3"><tag k="natural" v="tree"/></node>
+</osm>"#;
+        let data = parse_osm_xml(xml).unwrap();
+        assert_eq!(data.nodes.len(), 4);
+        // Untagged nodes have no entry.
+        assert_eq!(data.node_tags.len(), 3);
+        assert_eq!(data.node_tags[&1]["leaf_type"], "broadleaved");
+        assert_eq!(
+            data.tagged_nodes("natural", "tree"),
+            vec![(36.0, 140.0), (36.3, 140.3)]
+        );
+        assert_eq!(
+            data.tagged_nodes("highway", "street_lamp"),
+            vec![(36.2, 140.2)]
+        );
+        assert!(data.tagged_nodes("natural", "rock").is_empty());
+        // The road fixture has no tagged nodes.
+        assert!(parse_osm_xml(XML).unwrap().node_tags.is_empty());
+    }
 
     fn flat_grid() -> ElevationGrid {
         let (columns, rows) = (61, 61);

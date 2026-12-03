@@ -1,0 +1,1 @@
+- `rne_opendata::OsmData` keeps the tags of tagged nodes (`node_tags`, `tagged_nodes`), so point features such as `natural=tree` can be read from an OSM extract.

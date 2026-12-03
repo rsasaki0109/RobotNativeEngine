@@ -1,0 +1,1 @@
+- Example 152's `--osm-scenery` adds OpenStreetMap hedges, fences, low walls and tree trunks within 40 m of the route to the city (for the sensors and the prior map): 2.1 km of hedges in Nishi-Shinjuku, almost nothing in central Shibuya.
