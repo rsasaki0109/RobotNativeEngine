@@ -183,6 +183,14 @@ max, RTK fixed): Shibuya 0.08 / 0.95 m 21 %, 0.16 / 1.68 m 18 %, 0.05 /
 %, 0.06 / 0.37 m 10 %, 0.30 / 2.40 m 6 %. Losing RTK costs the map-aided
 factor graph in Nishi-Shinjuku the most (0.06 to 0.29 m); the hybrid
 without map aid there gains, because it no longer follows wrong fixes.
+Traced on 2026-12-03 over three seeds in clear weather (0.25 / 0.29 m
+RMSE median / worst): without GNSS the graph gets worse (0.30 / 0.31 m),
+and so it does without the single-point solutions (0.50 / 0.55 m), so
+the float and single solutions help. Raising the single-point floor
+(`gnss_floor_single_m`, 3 m) gives no trend: 5 m 0.25 / 0.29, 8 m
+0.22 / 0.33, 10 m 0.15 / 0.16, 12 m 0.22 / 0.55, 15 m 0.13 / 0.24 and
+30 m 0.24 / 0.34 m. The 2-2.5 m maximum errors stay in every variant,
+GNSS off included, so they come from the LiDAR side; the floor stays.
 
 Earlier on 2026-12-01, with the unmodelled paths and the 15 dB-Hz
 threshold but no attenuation, the rows were (RMSE / max, RTK fixed):
