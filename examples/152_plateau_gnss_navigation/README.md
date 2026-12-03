@@ -1286,15 +1286,18 @@ python3 scripts/fetch_open_geodata.py osm --bbox 139.6937,35.6887,139.6977,35.69
 ```
 
 Nishi-Shinjuku gets 2,090 m of hedges, 169 m of fences and walls and 33
-trees; central Shibuya 20 m of fences and 13 trees. Clear weather, three
-seeds (RMSE median / worst, max error), on 2026-12-03:
+trees; central Shibuya 20 m of fences and 13 trees. Three seeds (RMSE
+median / worst, max error), on 2026-12-03; "as surveyed" is the hedges
+on the run exactly as in the map, "as they grow" the model below:
 
-| Area | Localizer | Without | With `--osm-scenery` |
-|------|-----------|---------|----------------------|
-| Shibuya | hybrid | 0.04 / 0.05 m, 0.5 m | 0.04 / 0.05 m, 0.5 m |
-| Shibuya | factor graph | 0.03 / 0.03 m, 0.1 m | 0.03 / 0.03 m, 0.1 m |
-| Nishi-Shinjuku | hybrid | 0.23 / 0.25 m, 2.0 m | 0.03 / 0.03 m, 0.5 m |
-| Nishi-Shinjuku | factor graph | 0.25 / 0.29 m, 2.5 m | 0.02 / 0.02 m, 0.1 m |
+| Area | Condition | Localizer | Without | As surveyed | As they grow |
+|------|-----------|-----------|---------|-------------|--------------|
+| Shibuya | clear | hybrid | 0.04 / 0.05 m, 0.5 m | 0.04 / 0.05 m, 0.5 m | |
+| Shibuya | clear | factor graph | 0.03 / 0.03 m, 0.1 m | 0.03 / 0.03 m, 0.1 m | |
+| Nishi-Shinjuku | clear | hybrid | 0.23 / 0.25 m, 2.0 m | 0.03 / 0.03 m, 0.5 m | 0.06 / 0.06 m, 0.6 m |
+| Nishi-Shinjuku | clear | factor graph | 0.25 / 0.29 m, 2.5 m | 0.02 / 0.02 m, 0.1 m | 0.04 / 0.04 m, 0.2 m |
+| Nishi-Shinjuku | crowd | hybrid | 0.17 / 0.26 m, 2.1 m | | 0.06 / 0.06 m, 0.6 m |
+| Nishi-Shinjuku | crowd | factor graph | 0.21 / 0.39 m, 3.0 m | | 0.04 / 0.04 m, 0.2 m |
 
 The hedges at scan height are what the planar LiDAR was missing in
 Nishi-Shinjuku: with them the junction no longer lets the heading drift
@@ -1306,7 +1309,11 @@ map against it), but as they were. On the run each hedge piece is now up
 to 30 % narrower or wider than surveyed (trimmed or grown, fixed per
 piece), and its leaves let the beams in: a beam returns from 0.3 m inside
 on average and passes through a 0.8 m hedge about one time in fourteen.
-The other results in this README are without OSM scenery.
+That costs a few centimetres (the estimate follows the leaves a little),
+but most of the gain stays: a fifth of the error without the hedges, and
+the 2-3 m excursions at the open junction are gone, in a crowd as well.
+Shibuya's route has no hedges, so the model changes nothing there. The
+other results in this README are without OSM scenery.
 
 ## Limits
 
