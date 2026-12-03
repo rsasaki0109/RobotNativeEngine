@@ -191,6 +191,15 @@ the float and single solutions help. Raising the single-point floor
 0.22 / 0.33, 10 m 0.15 / 0.16, 12 m 0.22 / 0.55, 15 m 0.13 / 0.24 and
 30 m 0.24 / 0.34 m. The 2-2.5 m maximum errors stay in every variant,
 GNSS off included, so they come from the LiDAR side; the floor stays.
+They all come from one place. On seed 0, 98 % of the factor graph's
+squared error falls in 70 s (7 % of the run) on the open stretch from
+(57, 89) to (75, 67) m, the spot where the hybrid got lost above; the
+rest of the run is at 0.04 m RMSE (0.05 m without GNSS), better than the
+0.06 m with RTK. The error there is across the track, up to 2.2 m: the
+heading drifts from 0.005 to 0.04 rad over the 15 s before, while the
+scans still match, and nothing in the map pulls the estimate back until
+the street narrows again. The hybrid has the same excursion (73 % of
+its squared error).
 
 Earlier on 2026-12-01, with the unmodelled paths and the 15 dB-Hz
 threshold but no attenuation, the rows were (RMSE / max, RTK fixed):
