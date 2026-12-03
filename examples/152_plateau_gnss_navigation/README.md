@@ -480,9 +480,18 @@ attenuation). The factor graph reaches the goal in all 24 runs, at
 0.03-0.04 m RMSE median in Shibuya and 0.11-0.23 m in Nishi-Shinjuku.
 The hybrid loses one Nishi-Shinjuku crowd run: after 686 s on the LiDAR
 it dead-reckons for 1,172 s with three safety stops and stops 699 m
-along the route, up to 61 m off (the other two at 0.12 and 0.14 m). It
-has not been traced yet; the 2026-11-29 hybrid failure with no QZSS
-looked the same (a relocalization that never reached the map again).
+along the route, up to 61 m off (the other two at 0.12 and 0.14 m).
+Traced on 2026-12-03, it fails at the open spot near (67, 79) m behind
+the 2026-11-29 failures above, for the same two reasons. Pedestrians
+leave the scan two to six mapped returns, and the 25 m lost search
+matches them 22 m away. Later the robot is in a safety stop, and
+fifteen float fixes from the standing receiver, all with the same NLOS
+bias, re-anchor it 28 m off. Skipping relocalization on scans with
+fewer than ten returns removes the first cause but leaves this run lost
+through the second. It also strands every Nishi-Shinjuku hybrid run in
+clear weather: there even an empty street leaves fewer than ten returns
+at that spot, and the robot never relocalizes after its safety stop. It
+was reverted.
 
 Earlier on 2026-12-02, with the attenuation but no phase outages, all 48
 runs reached the goal; the hybrid was at 0.08-0.15 m RMSE median in
