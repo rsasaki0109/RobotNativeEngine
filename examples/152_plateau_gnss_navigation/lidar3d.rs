@@ -159,7 +159,7 @@ pub(crate) struct Map3d {
 }
 
 /// A fixed pseudo-random number in [0, 1) for `key` and `salt`.
-fn unit_hash(key: u64, salt: u64) -> f64 {
+pub(crate) fn unit_hash(key: u64, salt: u64) -> f64 {
     let mut h = key.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ salt.wrapping_mul(0xC2B2_AE3D_27D4_EB4F);
     h ^= h >> 31;
     h = h.wrapping_mul(0xBF58_476D_1CE4_E5B9);

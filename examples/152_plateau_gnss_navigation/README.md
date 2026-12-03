@@ -1299,10 +1299,14 @@ seeds (RMSE median / worst, max error), on 2026-12-03:
 The hedges at scan height are what the planar LiDAR was missing in
 Nishi-Shinjuku: with them the junction no longer lets the heading drift
 carry the estimate across the street, and the factor graph is as good
-there as in Shibuya. The map has them exactly as the simulation does,
-which flatters it: real hedges are trimmed, grow and let some beams
-through, and OSM puts them a metre or two off. The other results in this
-README are without it.
+there as in Shibuya. Those rows had the map exactly as the simulation,
+which flatters it. A prior map is a survey: it has the hedges where they
+are (OSM's own metre or two of error moves the simulated world, not the
+map against it), but as they were. On the run each hedge piece is now up
+to 30 % narrower or wider than surveyed (trimmed or grown, fixed per
+piece), and its leaves let the beams in: a beam returns from 0.3 m inside
+on average and passes through a 0.8 m hedge about one time in fourteen.
+The other results in this README are without OSM scenery.
 
 ## Limits
 

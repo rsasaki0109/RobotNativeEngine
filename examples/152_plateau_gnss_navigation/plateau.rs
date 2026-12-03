@@ -67,6 +67,10 @@ pub(crate) struct PlateauCity {
     /// type), one triangle list per polygon.
     #[cfg_attr(not(feature = "capture"), allow(dead_code))]
     pub(crate) junctions: Arc<Vec<Vec<[Vec3; 3]>>>,
+    /// The hedges [`Self::add_osm_scenery`] placed, as surveyed (the
+    /// prior map has them so; a run sees them as [`crate::nav`]'s
+    /// foliage model does).
+    pub(crate) hedges: Arc<Vec<HedgePiece>>,
     /// Terrain heights on a grid (see [`TERRAIN_CELL_M`]).
     terrain: Vec<f64>,
     terrain_half_cells: usize,
@@ -377,6 +381,7 @@ impl PlateauCity {
             junctions: Arc::new(junctions),
             terrain: Vec::new(),
             terrain_half_cells: (radius_m / TERRAIN_CELL_M).ceil() as usize + 1,
+            hedges: Arc::new(Vec::new()),
             scenery: None,
         };
         let n = 2 * city.terrain_half_cells + 1;
@@ -416,6 +421,7 @@ impl PlateauCity {
             junctions: Arc::new(Vec::new()),
             terrain: vec![0.0; n * n],
             terrain_half_cells,
+            hedges: Arc::new(Vec::new()),
             scenery: Some(Arc::new(scenery)),
         }
     }
@@ -557,6 +563,7 @@ impl PlateauCity {
         let mut triangles = self.mesh.triangles().to_vec();
         let mut object = self.buildings.len() as u32 + 2_000_000;
         let mut added = OsmScenery::default();
+        let mut hedges = self.hedges.as_ref().clone();
         for way in &osm.ways {
             let (default_height, thickness, hedge) = match way.tag("barrier") {
                 Some("hedge") => (1.0, 0.8, true),
@@ -596,6 +603,15 @@ impl PlateauCity {
                         (piece, thickness, height),
                         object,
                     ));
+                    if hedge {
+                        hedges.push(HedgePiece {
+                            center: (cx, cy),
+                            yaw,
+                            length_m: piece,
+                            width_m: thickness,
+                            object,
+                        });
+                    }
                     object += 1;
                     if hedge {
                         added.hedges_m += piece;
@@ -619,6 +635,7 @@ impl PlateauCity {
             added.trees += 1;
         }
         self.mesh = Arc::new(TriangleMesh::new(triangles));
+        self.hedges = Arc::new(hedges);
         added
     }
 
@@ -667,6 +684,27 @@ impl PlateauCity {
 /// How far from the route [`PlateauCity::add_osm_scenery`] adds objects:
 /// the LiDAR's range, m.
 pub(crate) const OSM_REACH_M: f64 = 40.0;
+
+/// One piece of a hedge as surveyed: a box `length_m` along `yaw` and
+/// `width_m` across, centred on `center` (ENU m).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HedgePiece {
+    pub(crate) center: (f64, f64),
+    pub(crate) yaw: f64,
+    pub(crate) length_m: f64,
+    pub(crate) width_m: f64,
+    /// The mesh object id (a stable key for its per-run change).
+    pub(crate) object: u32,
+}
+
+impl HedgePiece {
+    /// Whether a point is inside the piece when it is `width_m` wide.
+    pub(crate) fn contains(&self, (x, y): (f64, f64), width_m: f64) -> bool {
+        let (c, s) = (self.yaw.cos(), self.yaw.sin());
+        let (dx, dy) = (x - self.center.0, y - self.center.1);
+        (c * dx + s * dy).abs() <= 0.5 * self.length_m && (-s * dx + c * dy).abs() <= 0.5 * width_m
+    }
+}
 
 /// What [`PlateauCity::add_osm_scenery`] added.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]

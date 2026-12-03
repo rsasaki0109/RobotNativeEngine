@@ -649,6 +649,116 @@ fn simplify(points: &[(f64, f64)], tolerance: f64) -> Vec<(f64, f64)> {
     left
 }
 
+/// A hedge's width on the run against the survey: up to this share
+/// narrower (trimmed) or wider (grown), fixed per piece.
+const HEDGE_WIDTH_CHANGE: f64 = 0.3;
+/// How far a beam goes into foliage on average before it returns, m (it
+/// passes through a 0.8 m hedge about one time in fourteen).
+const FOLIAGE_DEPTH_M: f64 = 0.3;
+
+/// The hedges as the planar LiDAR sees them on a run, against the survey
+/// the prior map has: each piece trimmed or grown by up to
+/// [`HEDGE_WIDTH_CHANGE`] of its width, and leaves that beams go into
+/// ([`FOLIAGE_DEPTH_M`]). `None` without hedges.
+pub(crate) struct Foliage {
+    /// The map with the hedges as they are now.
+    world: OccupancyGrid,
+    /// Which of `world`'s cells are foliage.
+    mask: Vec<bool>,
+}
+
+impl Foliage {
+    pub(crate) fn new(map: &OccupancyGrid, city: &PlateauCity) -> Option<Self> {
+        if city.hedges.is_empty() {
+            return None;
+        }
+        let mut world = map.clone();
+        let mut mask = vec![false; map.width() * map.height()];
+        let now = |h: &crate::plateau::HedgePiece| {
+            let u = lidar3d::unit_hash(u64::from(h.object), 0x4ED6);
+            h.width_m * (1.0 + HEDGE_WIDTH_CHANGE * (2.0 * u - 1.0))
+        };
+        // The cells around a piece, with their centres.
+        let cells = |h: &crate::plateau::HedgePiece, width: f64| {
+            let reach = 0.5 * h.length_m.hypot(width) + map.resolution_m();
+            // Clamped to the grid: a piece may reach past its edge.
+            let index = |v: f64, origin: f64, n: usize| {
+                (((v - origin) / map.resolution_m()).floor().max(0.0) as isize).min(n as isize - 1)
+            };
+            let origin = map.origin();
+            let lo = GridCoord {
+                x: index(h.center.0 - reach, origin.x_m, map.width()),
+                y: index(h.center.1 - reach, origin.y_m, map.height()),
+            };
+            let hi = GridCoord {
+                x: index(h.center.0 + reach, origin.x_m, map.width()),
+                y: index(h.center.1 + reach, origin.y_m, map.height()),
+            };
+            let mut out = Vec::new();
+            for y in lo.y..=hi.y {
+                for x in lo.x..=hi.x {
+                    let coord = GridCoord { x, y };
+                    let c = map.grid_to_world(coord);
+                    out.push((coord, (c.x, c.y)));
+                }
+            }
+            out
+        };
+        // Clear the hedges as surveyed, then draw them as they are now.
+        for h in city.hedges.iter() {
+            for (coord, c) in cells(h, h.width_m) {
+                if h.contains(c, h.width_m) {
+                    world.mark_free(coord);
+                }
+            }
+        }
+        for h in city.hedges.iter() {
+            let width = now(h);
+            for (coord, c) in cells(h, width) {
+                if h.contains(c, width) {
+                    world.mark_occupied(coord);
+                    mask[coord.y as usize * map.width() + coord.x as usize] = true;
+                }
+            }
+        }
+        Some(Self { world, mask })
+    }
+}
+
+/// What the planar LiDAR scans: the prior map's slice, with the hedges as
+/// they are on the run if there are any.
+struct ScanWorld<'a> {
+    slice: &'a OccupancyGrid,
+    foliage: Option<Foliage>,
+}
+
+impl<'a> ScanWorld<'a> {
+    fn new(slice: &'a OccupancyGrid, city: &PlateauCity) -> Self {
+        Self {
+            slice,
+            foliage: Foliage::new(slice, city),
+        }
+    }
+
+    fn scan(
+        &self,
+        movers: &Movers,
+        rain: bool,
+        pose: Pose2d,
+        t: f64,
+        rng: &mut DeterministicRng,
+    ) -> LaserScan2d {
+        lidar_scan(
+            (self.slice, self.foliage.as_ref()),
+            movers,
+            rain,
+            pose,
+            t,
+            rng,
+        )
+    }
+}
+
 /// Prior occupancy map at LiDAR height in a corridor along the route.
 pub(crate) fn build_prior_map(city: &PlateauCity, route: &[(f64, f64)]) -> OccupancyGrid {
     let (mut x0, mut y0, mut x1, mut y1) = (
@@ -974,6 +1084,7 @@ pub(crate) fn run(
     // The terrain-following slice at LiDAR height along the route: what the
     // simulated LiDAR sees and the robot's prior map.
     let slice = build_prior_map(city, route);
+    let world = ScanWorld::new(&slice, city);
     let (mut hybrid, mut ghost) = localizers(&slice, start, gnss.uses_libgnss(), &options, cloud);
     let mut rng = DeterministicRng::new(0x5_1B_0A ^ reseed);
     // The 3D LiDAR draws from its own stream (the rest of the noise is the
@@ -998,8 +1109,7 @@ pub(crate) fn run(
     let mut tick = 0_usize;
     let wall = std::time::Instant::now();
     let verbose = std::env::args().any(|a| a == "--verbose");
-    let mut last_scan = Vec::new();
-    let mut last_label = None;
+    let (mut last_scan, mut last_label) = (Vec::new(), None);
     loop {
         let t = tick as f64 * DT_S;
         if t > timeout_s {
@@ -1059,7 +1169,7 @@ pub(crate) fn run(
             report.count(output.label);
         }
         if tick.is_multiple_of(LIDAR_EVERY_TICKS) {
-            let scan = lidar_scan(&slice, &movers, options.weather.rain, truth, t, &mut rng);
+            let scan = world.scan(&movers, options.weather.rain, truth, t, &mut rng);
             if options.record {
                 last_scan = scan_points(&scan, truth);
             }
@@ -1447,7 +1557,7 @@ fn integrate(pose: Pose2d, v: f64, w: f64, dt: f64) -> Pose2d {
 /// that the prior map also rasterizes. On a slope this keeps uphill
 /// buildings in view, as a 3D sensor would.
 fn lidar_scan(
-    slice: &OccupancyGrid,
+    (map, foliage): (&OccupancyGrid, Option<&Foliage>),
     movers: &Movers,
     rain: bool,
     pose: Pose2d,
@@ -1455,6 +1565,10 @@ fn lidar_scan(
     rng: &mut DeterministicRng,
 ) -> LaserScan2d {
     const STEP_M: f64 = 0.05;
+    let slice = foliage.map_or(map, |f| &f.world);
+    // Chance a beam stops in each step through foliage.
+    let stop_in_foliage = 1.0 - (-STEP_M / FOLIAGE_DEPTH_M).exp();
+    let scan_key = (t / DT_S).round() as u64;
     let ranges_m = (0..LIDAR_BEAMS)
         .map(|beam| {
             let angle = pose.yaw_rad + TAU * beam as f64 / LIDAR_BEAMS as f64;
@@ -1472,8 +1586,20 @@ fn lidar_scan(
                 let p = Vec3::new(pose.x_m + r * dx, pose.y_m + r * dy, 0.0);
                 match slice.world_to_grid(p) {
                     Some(coord) if slice.is_occupied(coord) => {
-                        range = r;
-                        break;
+                        let cell = coord.y as usize * slice.width() + coord.x as usize;
+                        let leafy = foliage.is_some_and(|f| f.mask[cell]);
+                        if !leafy
+                            || lidar3d::unit_hash(
+                                // Per scan, beam and step (a cell spans two steps).
+                                scan_key.wrapping_mul(1_000_003)
+                                    ^ ((r / STEP_M).round() as u64) << 9
+                                    ^ beam as u64,
+                                0xF01A,
+                            ) < stop_in_foliage
+                        {
+                            range = r;
+                            break;
+                        }
                     }
                     Some(_) => {}
                     None => break,
@@ -1672,20 +1798,111 @@ mod tests {
             people: vec![(1.5, 0.0)],
             vehicles: Vec::new(),
         };
-        let scan = lidar_scan(&slice, &person, false, pose, 0.0, &mut rng);
+        let scan = lidar_scan((&slice, None), &person, false, pose, 0.0, &mut rng);
         let ahead = front_range(&scan);
         assert!((ahead - 1.25).abs() < 0.1, "{ahead}");
         // Rain: some beams drop out, a few return from drops close by.
         let dry = scan.ranges_m.iter().filter(|r| r.is_finite()).count();
         let mut finite = 0;
         for _ in 0..20 {
-            let wet = lidar_scan(&slice, &person, true, pose, 0.0, &mut rng);
+            let wet = lidar_scan((&slice, None), &person, true, pose, 0.0, &mut rng);
             finite += wet.ranges_m.iter().filter(|r| r.is_finite()).count();
         }
         assert!((15..30).contains(&dry), "only the pedestrian: {dry}");
         assert!(
             finite > 20 * dry,
             "drops return beams that would see nothing: {finite}"
+        );
+    }
+
+    #[test]
+    fn hedges_change_width_on_the_run_and_let_some_beams_through() {
+        // A 20 x 20 m slice with a 0.8 m hedge across it 3 m ahead, as surveyed.
+        let mut slice =
+            OccupancyGrid::new(200, 200, 0.1, Pose2d::new(-10.0, -10.0, 0.0)).expect("map");
+        let mut city = PlateauCity::synthetic(
+            "test",
+            (35.69, 139.69),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            50.0,
+            crate::plateau::Scenery::default(),
+        );
+        let pieces: Vec<_> = (0..4)
+            .map(|k| crate::plateau::HedgePiece {
+                center: (3.0, -7.5 + 5.0 * f64::from(k)),
+                yaw: std::f64::consts::FRAC_PI_2,
+                length_m: 5.0,
+                width_m: 0.8,
+                object: 7 + k as u32,
+            })
+            .collect();
+        let mut surveyed = 0;
+        for j in 0..200 {
+            for i in 0..200 {
+                let coord = GridCoord { x: i, y: j };
+                let c = slice.grid_to_world(coord);
+                if pieces.iter().any(|h| h.contains((c.x, c.y), h.width_m)) {
+                    slice.mark_occupied(coord);
+                    surveyed += 1;
+                } else {
+                    slice.mark_free(coord);
+                }
+            }
+        }
+        assert!(Foliage::new(&slice, &city).is_none());
+        city.hedges = std::sync::Arc::new(pieces);
+        let foliage = Foliage::new(&slice, &city).expect("hedges");
+        let now = foliage.mask.iter().filter(|&&m| m).count();
+        // Each piece is up to 30 % narrower or wider, and not all the same.
+        assert!(now != surveyed, "{now} vs {surveyed}");
+        let share = now as f64 / surveyed as f64;
+        assert!((0.65..1.35).contains(&share), "{share}");
+        // Beams into the hedge return from inside it, a few from beyond.
+        let mut rng = DeterministicRng::new(5);
+        let none = Movers {
+            people: Vec::new(),
+            vehicles: Vec::new(),
+        };
+        let (mut inside, mut through, mut total) = (0, 0, 0);
+        for k in 0..50 {
+            let scan = lidar_scan(
+                (&slice, Some(&foliage)),
+                &none,
+                false,
+                Pose2d::new(0.0, 0.0, 0.0),
+                f64::from(k) * DT_S,
+                &mut rng,
+            );
+            // The beams within 20 degrees of straight ahead.
+            for (beam, r) in scan.ranges_m.iter().enumerate() {
+                if !(beam < 20 || beam > LIDAR_BEAMS - 20) {
+                    continue;
+                }
+                total += 1;
+                if r.is_infinite() {
+                    through += 1;
+                } else if *r > 2.7 {
+                    inside += 1;
+                }
+            }
+        }
+        assert!(inside > total * 3 / 4, "{inside} of {total}");
+        assert!(through > 0 && through < total / 5, "{through} of {total}");
+        // Without the foliage model the hedge is the surveyed wall.
+        let wall = lidar_scan(
+            (&slice, None),
+            &none,
+            false,
+            Pose2d::new(0.0, 0.0, 0.0),
+            0.0,
+            &mut rng,
+        );
+        assert!(
+            (front_range(&wall) - 2.6).abs() < 0.1,
+            "{}",
+            front_range(&wall)
         );
     }
 }
