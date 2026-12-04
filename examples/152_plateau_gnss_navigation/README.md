@@ -1469,6 +1469,16 @@ gains less than the one before (the map's error across the pieces goes
 and the leaves let the beams in 0.3 m, which the fit takes for the
 hedge's face.
 
+Shibuya does not need any of it. Its route has 20 m of fences and walls
+and 13 trees from OSM and no hedges, between buildings on both sides, so
+the buildings carry the match: with 1 m of survey error and nothing done
+about it the error stays 0.04 m RMSE (max 0.13 m factor graph, 0.33 m
+hybrid; seed 0, clear, on 2026-12-04), and with `--osm-map-sigma 1` and
+three remap passes it stays there too (0.03-0.04 m) while the map's 18
+objects come from 1.82 m to 1.14 m off. A map from OpenStreetMap only
+matters where the OSM objects are much of what the LiDAR sees, as along
+Nishi-Shinjuku's hedged plazas.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those
