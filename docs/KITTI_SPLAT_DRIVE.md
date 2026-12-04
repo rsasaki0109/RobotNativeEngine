@@ -285,8 +285,28 @@ segment it maps nearly as well as the real scans (lengths over 100 m off by a me
 real scans 0.07 m). Over the drive it drifts twice as fast, reaching 10 m in the last segment, and
 its loop closures fit an order of magnitude worse (median fitness 0.26 against 0.02, 9 loop edges
 against 12): where the car comes back, the scans are rendered from another segment's splat and do
-not match the first pass as closely as two real scans of the place do. For kilometre-scale drift
-and loop closure the simulated scans are not yet a stand-in for the real ones.
+not match the first pass as closely as two real scans of the place do.
+
+Two changes close most of that gap. First, a frame where the car comes back (within 3 m of where
+it was at least 80 m of travel earlier; 217 of the 1339) is rendered from the splat of the first
+pass, at its pose carried into that splat's frame. The loop closures then fit like the real
+scans' (median 0.019), but the run still ends 4.4 m off: at the end of the drive, where the car
+comes back to the start, the simulated odometry is 10 m off (the real 3-4 m), too far for the
+backend's loop registration (0.5 m correspondences) to converge, so that loop never closes. The
+simulated odometry overestimates distance by 0.1-0.3 % in every segment (the real scans
+underestimate it by 0.04-0.13 %), which grows into those 10 m. Second, lidar_slam's coarse loop
+search (Scan Context candidates with a 3D-BBS initial guess, the values of
+`lidarslam_mid360_rko_graph_3dbbs.yaml`) finds that loop, the same settings for both runs:
+
+| scans (5 Hz), coarse loop search | travelled | trajectory error RMSE | max | loop edges |
+|---|---:|---:|---:|---:|
+| real Velodyne | 2119.5 m | 0.95 m | 2.24 m | 15 |
+| example 165, revisits from the first pass | 2125.0 m | 1.29 m | 2.67 m | 11 |
+
+Both runs close the loop from the end of the drive back to its start. With the coarse search the
+simulated scans map the drive within 1.4 times the real scans' error, but their odometry alone is
+still twice as far off (4.6 m against 2.3 m): the simulated scans need loop closure where the
+real ones would not yet.
 
 **Not modelled.** Intensity is 0: the splat's colour does not predict the Velodyne's intensity
 (rank correlation 0.05), and intensity copied from the nearest real map points (0.32) was no
