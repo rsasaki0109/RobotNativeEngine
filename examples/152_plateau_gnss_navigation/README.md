@@ -1420,6 +1420,33 @@ scored too low for their matches to be accepted, and the localizers
 dead-reckoned for up to 20 minutes. The default stays 0 (the map taken
 as exact).
 
+The robot can also fix the map itself, as a mapping pass would:
+`--osm-remap` drives the route once on the OSM map, keeps the scan points
+that fall within 2.5 m of a mapped OSM object and clear of the buildings
+(placed by the pose the localizer estimated), moves each OSM way and tree
+as a whole onto them (translation only, the mean offset through gates
+narrowing from 2.5 to 0.5 m, objects with fewer than 20 points left
+alone: `remap.rs`), and drives again on the corrected map; that second
+run is the one reported. Nishi-Shinjuku, 1 m survey error,
+`--osm-map-sigma 1`, two seeds, on 2026-12-04:
+
+| Condition | Localizer | First run (OSM map) | Second run (corrected map) |
+|-----------|-----------|---------------------|----------------------------|
+| clear | hybrid | 0.48-0.52 m, 2.2 m | 2/2, 0.28 / 0.33 m, 1.5 m |
+| clear | factor graph | 0.48 m, 1.9 m | 2/2, 0.28 / 0.29 m, 1.3 m |
+| crowd | hybrid | 0.50-0.55 m, 2.1 m | 2/2, 0.32 / 0.33 m, 1.7 m |
+| crowd | factor graph | 0.47-0.48 m, 1.9 m | 2/2, 0.29 / 0.29 m, 1.6 m |
+
+The fit moves about 595 of the 632 OSM objects, and their error falls
+from 1.56 m RMS to 0.90 m (across the pieces, what a scan of a straight
+hedge can see, from 1.09 m to 0.64 m), the error a mapping run on a
+0.5 m estimate can reach; the RMS counts every object within 40 m of the
+route, seen well or not. The second run's error falls by about 40 %,
+crowd or not, but stays above leaving the hedges out of the map
+(0.17-0.25 m). Trusting the corrected map more on the second run does not
+help: `--osm-remap-sigma 0.5` gives 0.31-0.37 m and 0.3 gives
+0.33-0.39 m (clear), so the default keeps `--osm-map-sigma`.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those

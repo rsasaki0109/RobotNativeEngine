@@ -75,6 +75,9 @@ pub(crate) struct PlateauCity {
     /// against where it stands: an offset per mesh object, m (see
     /// [`Self::as_surveyed`]).
     osm_survey_error: Arc<HashMap<u32, (f64, f64)>>,
+    /// The OpenStreetMap objects' footprints where they stand, for fitting
+    /// the survey to a run's scans (`crate::remap`).
+    pub(crate) osm_pieces: Arc<Vec<OsmPiece>>,
     /// Terrain heights on a grid (see [`TERRAIN_CELL_M`]).
     terrain: Vec<f64>,
     terrain_half_cells: usize,
@@ -387,6 +390,7 @@ impl PlateauCity {
             terrain_half_cells: (radius_m / TERRAIN_CELL_M).ceil() as usize + 1,
             hedges: Arc::new(Vec::new()),
             osm_survey_error: Arc::new(HashMap::new()),
+            osm_pieces: Arc::new(Vec::new()),
             scenery: None,
         };
         let n = 2 * city.terrain_half_cells + 1;
@@ -428,6 +432,7 @@ impl PlateauCity {
             terrain_half_cells,
             hedges: Arc::new(Vec::new()),
             osm_survey_error: Arc::new(HashMap::new()),
+            osm_pieces: Arc::new(Vec::new()),
             scenery: Some(Arc::new(scenery)),
         }
     }
@@ -575,6 +580,7 @@ impl PlateauCity {
         let mut added = OsmScenery::default();
         let mut hedges = self.hedges.as_ref().clone();
         let mut survey_error = self.osm_survey_error.as_ref().clone();
+        let mut footprints = self.osm_pieces.as_ref().clone();
         // The survey's error for an OSM id: a 2D Gaussian, fixed per id.
         let error = |id: i64| {
             let key = id as u64;
@@ -623,6 +629,13 @@ impl PlateauCity {
                         object,
                     ));
                     survey_error.insert(object, error(way.id));
+                    footprints.push(OsmPiece {
+                        group: way.id,
+                        object,
+                        center: (cx, cy),
+                        yaw,
+                        size_m: (piece, thickness),
+                    });
                     if hedge {
                         hedges.push(HedgePiece {
                             center: (cx, cy),
@@ -651,6 +664,14 @@ impl PlateauCity {
                 continue;
             }
             survey_error.insert(object, error(id));
+            footprints.push(OsmPiece {
+                // Node and way ids are separate: trees go negative.
+                group: -id,
+                object,
+                center: (x, y),
+                yaw: 0.0,
+                size_m: (0.4, 0.4),
+            });
             triangles.extend(oriented_box(
                 (x, y, self.ground_m(x, y)),
                 0.0,
@@ -663,7 +684,32 @@ impl PlateauCity {
         self.mesh = Arc::new(TriangleMesh::new(triangles));
         self.hedges = Arc::new(hedges);
         self.osm_survey_error = Arc::new(survey_error);
+        self.osm_pieces = Arc::new(footprints);
         added
+    }
+
+    /// Where the survey puts an OpenStreetMap object against where it
+    /// stands, m (zero for anything else).
+    pub(crate) fn osm_survey_error(&self, object: u32) -> (f64, f64) {
+        self.osm_survey_error
+            .get(&object)
+            .copied()
+            .unwrap_or((0.0, 0.0))
+    }
+
+    /// The same city with its survey corrected: each OpenStreetMap object
+    /// in `moves` moved by that much in the prior map (`crate::remap`).
+    pub(crate) fn with_survey_moved(&self, moves: &HashMap<u32, (f64, f64)>) -> Self {
+        let mut survey_error = self.osm_survey_error.as_ref().clone();
+        for (object, (dx, dy)) in moves {
+            if let Some(e) = survey_error.get_mut(object) {
+                *e = (e.0 + dx, e.1 + dy);
+            }
+        }
+        Self {
+            osm_survey_error: Arc::new(survey_error),
+            ..self.clone()
+        }
     }
 
     /// The city as the robot's survey has it: each OpenStreetMap object
@@ -748,6 +794,22 @@ impl PlateauCity {
 /// How far from the route [`PlateauCity::add_osm_scenery`] adds objects:
 /// the LiDAR's range, m.
 pub(crate) const OSM_REACH_M: f64 = 40.0;
+
+/// One OpenStreetMap object's footprint (a piece of a way, or a tree):
+/// a box where it stands, ENU m.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct OsmPiece {
+    /// The OSM way (or, negated, the tree node) the piece belongs to: the
+    /// survey error is the same over it.
+    pub(crate) group: i64,
+    /// The mesh object id.
+    pub(crate) object: u32,
+    /// Where the piece stands, m.
+    pub(crate) center: (f64, f64),
+    pub(crate) yaw: f64,
+    /// Length along `yaw` and width across it, m.
+    pub(crate) size_m: (f64, f64),
+}
 
 /// One piece of a hedge as surveyed: a box `length_m` along `yaw` and
 /// `width_m` across, centred on `center` (ENU m).

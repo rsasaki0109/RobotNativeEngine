@@ -20,6 +20,7 @@ mod gnss;
 mod lidar3d;
 mod nav;
 mod plateau;
+mod remap;
 #[cfg(feature = "capture")]
 mod render;
 #[cfg(feature = "capture")]
@@ -432,13 +433,12 @@ fn main() -> Result<(), String> {
                     avoid,
                     ..options
                 });
-                let report = nav::run(
-                    styled.as_ref().unwrap_or(&city),
-                    &route,
-                    base,
-                    options,
-                    cloud.as_ref(),
-                );
+                let styled = styled.as_ref().unwrap_or(&city);
+                let report = if options.osm_remap {
+                    remap_and_run(styled, &route, base, options, cloud.as_ref())
+                } else {
+                    nav::run(styled, &route, base, options, cloud.as_ref())
+                };
                 print_report(label, &report, started.elapsed().as_secs_f64());
                 summary.push(report.summary());
                 if seed == 0 {
@@ -488,12 +488,81 @@ fn weather_flag() -> Result<Option<Weather>, String> {
     }))
 }
 
+/// `--osm-remap`: a first run keeps the scan points near the mapped
+/// OpenStreetMap objects, the map's objects are moved onto them
+/// ([`remap::fit`]), and a second run on the corrected map is the one
+/// reported. Prints the first run and how far the map is off before and
+/// after.
+fn remap_and_run(
+    city: &PlateauCity,
+    route: &[(f64, f64)],
+    base: Vec3,
+    options: RunOptions,
+    cloud: Option<&lidar3d::Map3d>,
+) -> RunReport {
+    let started = std::time::Instant::now();
+    let first = nav::run(city, route, base, options, cloud);
+    print_report("  mapping run", &first, started.elapsed().as_secs_f64());
+    let gate = remap::Gate::new(city, route);
+    let moves = remap::fit(&gate, &first.osm_points);
+    let corrected = city.with_survey_moved(&moves);
+    // RMS of the survey error, and of its part across the pieces (what
+    // a scan of a straight hedge can see; trees count whole).
+    let rms = |c: &PlateauCity| {
+        let n = city.osm_pieces.len().max(1) as f64;
+        let (all, across) = city.osm_pieces.iter().fold((0.0, 0.0), |(a, b), p| {
+            let (dx, dy) = c.osm_survey_error(p.object);
+            let across = if p.size_m.0 > p.size_m.1 {
+                (-p.yaw.sin() * dx + p.yaw.cos() * dy).powi(2)
+            } else {
+                dx * dx + dy * dy
+            };
+            (a + dx * dx + dy * dy, b + across)
+        });
+        ((all / n).sqrt(), (across / n).sqrt())
+    };
+    let (before, after) = (rms(city), rms(&corrected));
+    println!(
+        "    map: {} of {} OSM objects moved ({} scan points); error RMS {:.2} m -> {:.2} m, across them {:.2} m -> {:.2} m",
+        moves.len(),
+        city.osm_pieces.len(),
+        first.osm_points.len(),
+        before.0,
+        after.0,
+        before.1,
+        after.1
+    );
+    nav::run(
+        &corrected,
+        route,
+        base,
+        RunOptions {
+            osm_remap: false,
+            osm_map_sigma_m: remap_sigma_m().unwrap_or(options.osm_map_sigma_m),
+            ..options
+        },
+        cloud,
+    )
+}
+
+/// `--osm-remap-sigma <m>`: the OSM objects' uncertainty on the corrected
+/// map (else that of `--osm-map-sigma`).
+fn remap_sigma_m() -> Option<f64> {
+    std::env::args()
+        .skip_while(|a| a != "--osm-remap-sigma")
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &f64| *v >= 0.0)
+}
+
 /// `--ghost` and `--unknown-start` on a run's options.
 fn with_flags(options: RunOptions) -> RunOptions {
     RunOptions {
         ghost: std::env::args().any(|a| a == "--ghost"),
         unknown_start: std::env::args().any(|a| a == "--unknown-start"),
         lidarloc: std::env::args().any(|a| a == "--lidarloc"),
+        osm_map_sigma_m: nav::osm_map_sigma_m(),
+        osm_remap: std::env::args().any(|a| a == "--osm-remap"),
         ..options
     }
 }
@@ -561,6 +630,8 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 ghost: false,
                 unknown_start: false,
                 lidarloc: false,
+                osm_map_sigma_m: 0.0,
+                osm_remap: false,
             },
         ),
         (
@@ -578,6 +649,8 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 ghost: false,
                 unknown_start: false,
                 lidarloc: false,
+                osm_map_sigma_m: 0.0,
+                osm_remap: false,
             },
         ),
         (
@@ -595,6 +668,8 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 ghost: false,
                 unknown_start: false,
                 lidarloc: false,
+                osm_map_sigma_m: 0.0,
+                osm_remap: false,
             },
         ),
         (
@@ -612,6 +687,8 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 ghost: false,
                 unknown_start: false,
                 lidarloc: false,
+                osm_map_sigma_m: 0.0,
+                osm_remap: false,
             },
         ),
         (
@@ -629,6 +706,8 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 ghost: false,
                 unknown_start: false,
                 lidarloc: false,
+                osm_map_sigma_m: 0.0,
+                osm_remap: false,
             },
         ),
     ]
@@ -662,6 +741,8 @@ fn condition_runs() -> Vec<(&'static str, RunOptions, f64)> {
         ghost: false,
         unknown_start: false,
         lidarloc: false,
+        osm_map_sigma_m: 0.0,
+        osm_remap: false,
     };
     let crowd = Weather {
         pedestrians: PEDESTRIANS,

@@ -85,6 +85,12 @@ pub(crate) struct RunOptions {
     /// Match the 3D scans with lidar_localization_ros2's registration
     /// (`rne_adapter_lidarloc`) instead of `rne_slam::PointCloudMap`.
     pub lidarloc: bool,
+    /// How far the localizers allow the prior map's OpenStreetMap objects
+    /// to be off, 1-sigma, m (`--osm-map-sigma`; 0: the map is exact).
+    pub osm_map_sigma_m: f64,
+    /// Keep the scan points near the mapped OSM objects
+    /// ([`RunReport::osm_points`], `--osm-remap`).
+    pub osm_remap: bool,
 }
 
 /// The robot's localizer: the rule-based arbiter or the factor graph.
@@ -760,15 +766,19 @@ struct ScanWorld {
     /// The prior map where it differs from `slice`.
     surveyed: Option<OccupancyGrid>,
     foliage: Option<Foliage>,
+    /// The mapped OSM objects, to keep the scan points near them
+    /// (`--osm-remap`).
+    remap: Option<crate::remap::Gate>,
 }
 
 impl ScanWorld {
-    fn new(city: &PlateauCity, route: &[(f64, f64)]) -> Self {
+    fn new(city: &PlateauCity, route: &[(f64, f64)], options: &RunOptions) -> Self {
+        let osm_map_sigma_m = options.osm_map_sigma_m;
         let slice = build_prior_map(city, route);
         let mut surveyed = city.as_surveyed().map(|c| build_prior_map(&c, route));
         // With `--osm-map-sigma`, the map marks the OSM objects as less sure
         // (see `OSM_MAP_PROBABILITY`): the cells occupied only with them.
-        if let Some(bare) = city.without_osm().filter(|_| osm_map_sigma_m() > 0.0) {
+        if let Some(bare) = city.without_osm().filter(|_| osm_map_sigma_m > 0.0) {
             let bare = build_prior_map(&bare, route);
             let map = surveyed.get_or_insert_with(|| slice.clone());
             for i in 0..map.len() {
@@ -785,8 +795,33 @@ impl ScanWorld {
         Self {
             surveyed,
             foliage: Foliage::new(&slice, city),
+            remap: options
+                .osm_remap
+                .then(|| crate::remap::Gate::new(city, route)),
             slice,
         }
+    }
+
+    /// What a run keeps of a scan: the nearest return
+    /// ([`RunReport::clearance_m`]) and, with `--osm-remap`, the points
+    /// near the mapped OSM objects placed by the estimated pose, one scan
+    /// in [`crate::remap::SCAN_STRIDE`].
+    fn record(&self, tick: usize, scan: &LaserScan2d, estimate: Pose2d, report: &mut RunReport) {
+        report.clearance_m = report
+            .clearance_m
+            .min(scan.ranges_m.iter().copied().fold(f64::INFINITY, f64::min));
+        let Some(gate) = self
+            .remap
+            .as_ref()
+            .filter(|_| (tick / LIDAR_EVERY_TICKS).is_multiple_of(crate::remap::SCAN_STRIDE))
+        else {
+            return;
+        };
+        report.osm_points.extend(
+            scan_points(scan, estimate)
+                .into_iter()
+                .filter(|p| gate.keeps(*p)),
+        );
     }
 
     /// The robot's prior map.
@@ -943,6 +978,9 @@ pub(crate) struct RunReport {
     pub ghost_odometry_scale: Option<(f64, f64)>,
     /// Frames for the 3D render (when recording).
     pub frames: Vec<FrameRecord>,
+    /// Scan points near the mapped OpenStreetMap objects, placed by the
+    /// estimated pose (with [`RunOptions::osm_remap`]; see `crate::remap`).
+    pub osm_points: Vec<(f64, f64)>,
     /// The constellations the receiver tracked, e.g. "GPS+Galileo+QZSS".
     #[cfg_attr(not(feature = "capture"), allow(dead_code))]
     pub constellation: &'static str,
@@ -1135,7 +1173,7 @@ pub(crate) fn run(
         route[0].1,
         (route[1].1 - route[0].1).atan2(route[1].0 - route[0].0),
     );
-    let world = ScanWorld::new(city, route);
+    let world = ScanWorld::new(city, route, &options);
     let (mut hybrid, mut ghost) =
         localizers(world.map(), start, gnss.uses_libgnss(), &options, cloud);
     let mut rng = DeterministicRng::new(0x5_1B_0A ^ reseed);
@@ -1226,9 +1264,6 @@ pub(crate) fn run(
                 last_scan = scan_points(&scan, truth);
             }
             drive.sense(&scan, hybrid.pose(), world.map(), t);
-            report.clearance_m = report
-                .clearance_m
-                .min(scan.ranges_m.iter().copied().fold(f64::INFINITY, f64::min));
             match cloud.filter(|_| options.lidar3d).map(|m| &m.cloud) {
                 Some(map) => {
                     let sensed = (&movers, options.weather.rain, truth);
@@ -1240,6 +1275,7 @@ pub(crate) fn run(
                 }
                 None => hybrid.update_lidar(&scan, odom, t),
             }
+            world.record(tick, &scan, hybrid.pose(), &mut report);
         }
         explain.lidar(hybrid.lidar_words(
             lidar3d_state.matching.last_fit,
@@ -1324,7 +1360,12 @@ fn localizers(
 ) -> (Localizer, Option<Ghost>) {
     let initial = initial_estimate(start, options);
     let localizer = |factor_graph: bool| {
-        build_localizer(slice, initial, uses_libgnss, factor_graph, options.lidar3d)
+        build_localizer(
+            slice,
+            initial,
+            (uses_libgnss, factor_graph, options.lidar3d),
+            options.osm_map_sigma_m,
+        )
     };
     let ghost = (options.ghost && options.lidar3d).then(|| Ghost {
         localizer: localizer(false),
@@ -1372,9 +1413,8 @@ fn initial_estimate(start: Pose2d, options: &RunOptions) -> (Pose2d, f64) {
 fn build_localizer(
     slice: &OccupancyGrid,
     (start, start_sigma_m): (Pose2d, f64),
-    uses_libgnss: bool,
-    factor_graph: bool,
-    lidar3d: bool,
+    (uses_libgnss, factor_graph, lidar3d): (bool, bool, bool),
+    osm_map_sigma_m: f64,
 ) -> Localizer {
     // The slice cuts through solid buildings, so the map is filled in;
     // score scans against the facades only, as a SLAM-built map (walls, the
@@ -1385,8 +1425,8 @@ fn build_localizer(
         particle_count: 600,
         likelihood: LikelihoodConfig {
             surface_only: true,
-            uncertain_position_sigma_m: osm_map_sigma_m(),
-            ..if osm_map_sigma_m() > 0.0 {
+            uncertain_position_sigma_m: osm_map_sigma_m,
+            ..if osm_map_sigma_m > 0.0 {
                 LikelihoodConfig {
                     occupied_probability: CERTAIN_PROBABILITY,
                     uncertain_probability: OSM_UNCERTAIN_PROBABILITY,
