@@ -1,0 +1,1 @@
+- Example 152 `--area park` adds OpenStreetMap hedges, fences and trees (fetch `osm --bbox 139.6888,35.6870,139.6925,35.6920`); the README compares exact, 1 m off and remapped OSM maps there, one seed.

@@ -4,6 +4,7 @@
 python3 scripts/fetch_plateau_tokyo.py            # once: ~450 MB of CityGML
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6983,35.6589,139.7019,35.6618  # once: OSM, Shibuya
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6937,35.6887,139.6977,35.6927  # once: OSM, Nishi-Shinjuku
+python3 scripts/fetch_open_geodata.py osm --bbox 139.6888,35.6870,139.6925,35.6920  # once: OSM, Central Park
 scripts/build_gnsspp.sh                           # once: libgnss++ for RTK
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation
 ```
@@ -1045,7 +1046,7 @@ cargo run --release -p plateau_gnss_navigation --features capture --example 152_
 |------|-----------------------|--------------------------|
 | **Open ground** (`--area suburb`): a synthetic 1.2 km straight road, houses at both ends and 500 m of rice paddies and fields between them | 0.00 m (0.11 m) | 25 m (74 m) |
 | **Unknown start** (`--area shibuya --unknown-start`): both start 25 m from the truth with a 30 m sigma | 0.60 m (25 m, the first second) | 61 m (109 m) |
-| **Park** (`--area park`): through Shinjuku Central Park and back | 0.21 m (3.0 m) | 29 m (109 m) |
+| **Park** (`--area park`, before its OSM scenery): through Shinjuku Central Park and back | 0.21 m (3.0 m) | 29 m (109 m) |
 | **Off the map** (`--area shibuya --map-gap 430:570`): the spur north of the route's turn, 140 m there and back, is not in the LiDAR map | 0.18 m (1.4 m) | 0.22 m (1.4 m) |
 | **Construction** (`--area shibuya --map-shift 430:570:2.5:0`): the spur's buildings stand 2.5 m east of where the map has them | 0.16 m (2.5 m) | 1.11 m (2.5 m) |
 
@@ -1333,6 +1334,7 @@ of it, hedges (`barrier=hedge`, 1.0 m tall, 0.8 m wide), fences (1.2 m,
 ```bash
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6983,35.6589,139.7019,35.6618  # Shibuya
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6937,35.6887,139.6977,35.6927  # Nishi-Shinjuku
+python3 scripts/fetch_open_geodata.py osm --bbox 139.6888,35.6870,139.6925,35.6920  # Central Park
 ```
 
 Nishi-Shinjuku gets 2,090 m of hedges, 169 m of fences and walls and 33
@@ -1478,6 +1480,29 @@ three remap passes it stays there too (0.03-0.04 m) while the map's 18
 objects come from 1.82 m to 1.14 m off. A map from OpenStreetMap only
 matters where the OSM objects are much of what the LiDAR sees, as along
 Nishi-Shinjuku's hedged plazas.
+
+Shinjuku Central Park (`--area park`) is such a place: since 2026-12-04
+it has its OSM scenery too, 1160 m of hedges, 225 m of fences and walls
+and 3 trees within 40 m of its 1022 m route, where the middle of the park
+has no building in the LiDAR's reach. One seed (0), clear, planar LiDAR,
+on 2026-12-04 (RMSE, max):
+
+| Map | Factor graph | Hybrid |
+|-----|--------------|--------|
+| No OSM scenery (`--no-osm-scenery`) | 0.63 m, 3.2 m | 1.41 m, 8.7 m (1504 s) |
+| OSM, exact | 0.26 m, 1.5 m | 0.92 m, 4.7 m |
+| OSM, 1 m survey error | 0.91 m, 3.0 m | 0.89 m, 3.2 m |
+| same, `--osm-map-sigma 1` (mapping run 1) | 0.72 m, 3.0 m | 0.86 m, 3.2 m |
+| same, after 1 / 2 / 3 remap passes | 0.60 / 0.57 / 0.53 m, 2.5 m | 1.27 / 0.52 / 1.21 m, 6.0 m |
+
+The hedges help here (the factor graph's 0.63 m without them becomes
+0.26 m with an exact map), a metre of map error takes all of it back
+(0.91 m), and the remedies give back a third of the difference
+(0.53 m); the map's error falls from 1.44 m to 0.81 m RMS, about as in
+Nishi-Shinjuku. The hybrid is too unsteady from run to run on this route
+to read anything from one seed (0.52-1.27 m on maps that differ little).
+All runs reach the goal. More seeds are needed before these numbers
+mean more than a direction.
 
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after

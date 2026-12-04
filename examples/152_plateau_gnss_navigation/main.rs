@@ -150,7 +150,7 @@ const AREAS: [Area; 6] = [
         base: (35.6850, 139.7090),
         by_name_only: true,
         synthetic: (0.0, 0.0, 0.0),
-        osm_bbox: None,
+        osm_bbox: Some("139.6888,35.6870,139.6925,35.6920"),
     },
     Area {
         name: "Suburb",
