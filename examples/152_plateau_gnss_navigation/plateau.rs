@@ -673,23 +673,34 @@ impl PlateauCity {
         if self.osm_survey_error.values().all(|e| *e == (0.0, 0.0)) {
             return None;
         }
+        Some(self.with_osm_moved(true))
+    }
+
+    /// The city without its OpenStreetMap objects; `None` when it has none.
+    pub(crate) fn without_osm(&self) -> Option<Self> {
+        (!self.osm_survey_error.is_empty()).then(|| self.with_osm_moved(false))
+    }
+
+    /// The OSM objects moved by their survey errors, or left out.
+    fn with_osm_moved(&self, keep: bool) -> Self {
         let triangles = self
             .mesh
             .triangles()
             .iter()
             .filter_map(|tri| match self.osm_survey_error.get(&tri.object) {
-                Some(&(dx, dy)) => MeshTriangle::new(
+                Some(&(dx, dy)) if keep => MeshTriangle::new(
                     tri.vertices.map(|p| Vec3::new(p.x + dx, p.y + dy, p.z)),
                     tri.material,
                     tri.object,
                 ),
+                Some(_) => None,
                 None => Some(*tri),
             })
             .collect();
-        Some(Self {
+        Self {
             mesh: Arc::new(TriangleMesh::new(triangles)),
             ..self.clone()
-        })
+        }
     }
 
     /// The same city with other surface materials: walls of buildings at

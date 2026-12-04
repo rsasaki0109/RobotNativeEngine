@@ -725,6 +725,32 @@ impl Foliage {
     }
 }
 
+/// How sure the prior map is of an OpenStreetMap object with
+/// `--osm-map-sigma`, log-odds: occupancy probability 0.657, still
+/// occupied for the planner and the avoidance layer (0.65) but below a
+/// once-marked PLATEAU cell (0.70), so the likelihood field can tell them
+/// apart with [`OSM_UNCERTAIN_PROBABILITY`] and [`CERTAIN_PROBABILITY`].
+const OSM_MAP_LOG_ODDS: f64 = 0.65;
+
+/// Likelihood-field threshold for an uncertain (OpenStreetMap) obstacle.
+const OSM_UNCERTAIN_PROBABILITY: f64 = 0.65;
+
+/// Likelihood-field threshold for a certain obstacle when OpenStreetMap
+/// objects are marked uncertain.
+const CERTAIN_PROBABILITY: f64 = 0.68;
+
+/// How far the localizers allow the prior map's OpenStreetMap objects to
+/// be off, 1-sigma, m: `--osm-map-sigma <m>`, else 0 (the map is exact).
+/// See `LikelihoodConfig::uncertain_position_sigma_m`.
+pub(crate) fn osm_map_sigma_m() -> f64 {
+    std::env::args()
+        .skip_while(|a| a != "--osm-map-sigma")
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &f64| *v >= 0.0)
+        .unwrap_or(0.0)
+}
+
 /// What the planar LiDAR scans, and the robot's prior map of it: the
 /// terrain-following slice of the city at LiDAR height along the route,
 /// with the hedges as they are on the run if there are any, and the map
@@ -739,8 +765,25 @@ struct ScanWorld {
 impl ScanWorld {
     fn new(city: &PlateauCity, route: &[(f64, f64)]) -> Self {
         let slice = build_prior_map(city, route);
+        let mut surveyed = city.as_surveyed().map(|c| build_prior_map(&c, route));
+        // With `--osm-map-sigma`, the map marks the OSM objects as less sure
+        // (see `OSM_MAP_PROBABILITY`): the cells occupied only with them.
+        if let Some(bare) = city.without_osm().filter(|_| osm_map_sigma_m() > 0.0) {
+            let bare = build_prior_map(&bare, route);
+            let map = surveyed.get_or_insert_with(|| slice.clone());
+            for i in 0..map.len() {
+                let coord = GridCoord {
+                    x: (i % map.width()) as isize,
+                    y: (i / map.width()) as isize,
+                };
+                if map.is_occupied(coord) && !bare.is_occupied(coord) {
+                    map.reset(coord);
+                    map.apply_occupied(coord, OSM_MAP_LOG_ODDS);
+                }
+            }
+        }
         Self {
-            surveyed: city.as_surveyed().map(|c| build_prior_map(&c, route)),
+            surveyed,
             foliage: Foliage::new(&slice, city),
             slice,
         }
@@ -1342,7 +1385,16 @@ fn build_localizer(
         particle_count: 600,
         likelihood: LikelihoodConfig {
             surface_only: true,
-            ..LikelihoodConfig::default()
+            uncertain_position_sigma_m: osm_map_sigma_m(),
+            ..if osm_map_sigma_m() > 0.0 {
+                LikelihoodConfig {
+                    occupied_probability: CERTAIN_PROBABILITY,
+                    uncertain_probability: OSM_UNCERTAIN_PROBABILITY,
+                    ..LikelihoodConfig::default()
+                }
+            } else {
+                LikelihoodConfig::default()
+            }
         },
         ..AmclConfig::default()
     };

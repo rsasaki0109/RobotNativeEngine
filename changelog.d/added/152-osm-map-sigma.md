@@ -1,0 +1,2 @@
+- `LikelihoodConfig::uncertain_probability` and `uncertain_position_sigma_m`: cells between the two occupancy thresholds are obstacles whose position is known only to that sigma, and their part of the likelihood field is widened to match (zero, the default, keeps the old field).
+- Example 152 `--osm-map-sigma <m>` marks the OpenStreetMap objects as that uncertain in the prior map; with 1 m of OSM survey error every Nishi-Shinjuku run reaches the goal (0.5 m RMSE) where one to two of three did without it.

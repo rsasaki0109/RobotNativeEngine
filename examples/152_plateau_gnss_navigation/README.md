@@ -1392,6 +1392,34 @@ building the simulated world, but not as the robot's map: a LiDAR prior
 map needs the robot's own survey, or the localizer has to trust such
 features less than the buildings. The default stays the exact survey.
 
+The second remedy is `--osm-map-sigma <m>`: the prior map marks the OSM
+objects a little less surely than the buildings (occupancy 0.66 against
+0.70 and up, both still obstacles for the planner and the avoidance
+layer), and the localizers' likelihood field widens their part to
+`√(0.2² + σ²)` m with the same peak
+(`LikelihoodConfig::uncertain_position_sigma_m`), so a hedge scores the
+scan points near it without dragging the pose onto where the map put it.
+Nishi-Shinjuku with `--osm-map-sigma 1`, on 2026-12-04 (clear: two seeds,
+crowd: three):
+
+| Condition | Localizer | Exact map | 1 m map error |
+|-----------|-----------|-----------|---------------|
+| clear | hybrid | 2/2, 0.11 / 0.11 m, 1.1 m | 2/2, 0.52 / 0.52 m, 2.2 m |
+| clear | factor graph | 2/2, 0.10 / 0.10 m, 0.7 m | 2/2, 0.48 / 0.48 m, 1.9 m |
+| crowd | hybrid | 3/3, 0.10 / 0.11 m, 0.8 m | 3/3, 0.51 / 0.55 m, 2.2 m |
+| crowd | factor graph | 3/3, 0.10 / 0.11 m, 0.8 m | 3/3, 0.48 / 0.48 m, 2.0 m |
+
+Every run reaches the goal with a metre of map error, against one to two
+of three without it, and none dead-reckons or stops. It is not free: with
+an exact map the error rises from 0.04-0.06 m to 0.10 m, and with the
+erroneous one it stays at about 0.5 m, still worse than leaving the
+hedges out of the map (0.17-0.25 m). A first try that also lowered the
+widened field's peak by `σ / √(σ² + σ_map²)`, as a Gaussian position
+would, lost every run, exact map included: the scans along the hedges
+scored too low for their matches to be accepted, and the localizers
+dead-reckoned for up to 20 minutes. The default stays 0 (the map taken
+as exact).
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those

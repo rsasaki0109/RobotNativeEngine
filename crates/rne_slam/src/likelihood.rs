@@ -21,6 +21,27 @@ pub struct LikelihoodConfig {
     /// fits a wrong place perfectly.
     #[serde(default)]
     pub surface_only: bool,
+    /// Cells with an occupancy probability at or above this and below
+    /// [`Self::occupied_probability`] are mapped obstacles whose position is
+    /// known only to [`Self::uncertain_position_sigma_m`] (1-sigma): from a
+    /// source less precise than the rest of the map, such as features
+    /// traced from aerial imagery. Unused while that sigma is zero.
+    #[serde(default = "default_uncertain_probability")]
+    pub uncertain_probability: f64,
+    /// Position uncertainty of the uncertain obstacles, m. Their part of
+    /// the field is the obstacle's Gaussian widened by it, to
+    /// `σ_u = √(σ² + this²)`, with the same peak of 1 and reaching
+    /// [`Self::max_distance_m`] plus twice this, so a scan point near
+    /// such an obstacle scores without pulling the pose onto where the
+    /// map put it. (Lowering the peak by `σ / σ_u`, as a Gaussian position
+    /// would, made scans along such features score too low to be
+    /// accepted.) Zero (the default) treats them as free space, as before.
+    #[serde(default)]
+    pub uncertain_position_sigma_m: f64,
+}
+
+fn default_uncertain_probability() -> f64 {
+    0.52
 }
 
 impl Default for LikelihoodConfig {
@@ -30,6 +51,8 @@ impl Default for LikelihoodConfig {
             sigma_m: 0.2,
             max_distance_m: 1.0,
             surface_only: false,
+            uncertain_probability: default_uncertain_probability(),
+            uncertain_position_sigma_m: 0.0,
         }
     }
 }
@@ -59,6 +82,9 @@ impl LikelihoodField {
             || !config.max_distance_m.is_finite()
             || config.max_distance_m <= 0.0
             || !config.occupied_probability.is_finite()
+            || !config.uncertain_probability.is_finite()
+            || !config.uncertain_position_sigma_m.is_finite()
+            || config.uncertain_position_sigma_m < 0.0
         {
             return Err(GridError::NonFinite);
         }
@@ -66,17 +92,25 @@ impl LikelihoodField {
         let height = grid.height();
         let resolution = grid.resolution_m();
 
-        let mut obstacles = vec![false; width * height];
-        for y in 0..height {
-            for x in 0..width {
-                let coord = GridCoord {
-                    x: x as isize,
-                    y: y as isize,
-                };
-                let probability = grid.probability(coord).unwrap_or(0.5);
-                obstacles[y * width + x] = probability >= config.occupied_probability;
-            }
-        }
+        let probability = |i: usize| {
+            grid.probability(GridCoord {
+                x: (i % width) as isize,
+                y: (i / width) as isize,
+            })
+            .unwrap_or(0.5)
+        };
+        let uncertain_sigma = config.uncertain_position_sigma_m;
+        let (mut obstacles, mut uncertain): (Vec<bool>, Vec<bool>) = (0..width * height)
+            .map(|i| {
+                let p = probability(i);
+                (
+                    p >= config.occupied_probability,
+                    uncertain_sigma > 0.0
+                        && p >= config.uncertain_probability
+                        && p < config.occupied_probability,
+                )
+            })
+            .unzip();
         if config.surface_only {
             // Observed free at least once (unknown cells, at 0.5, are not:
             // a map that stops inside a building has no facade there).
@@ -84,27 +118,47 @@ impl LikelihoodField {
                 grid.probability(GridCoord { x, y })
                     .is_some_and(|p| p < 0.5 && p < config.occupied_probability)
             };
+            let surface = |i: usize| {
+                let (x, y) = ((i % width) as isize, (i / width) as isize);
+                (-1..=1).any(|dy| (-1..=1).any(|dx| free(x + dx, y + dy)))
+            };
             obstacles = (0..width * height)
-                .map(|i| {
-                    let (x, y) = ((i % width) as isize, (i / width) as isize);
-                    obstacles[i] && (-1..=1).any(|dy| (-1..=1).any(|dx| free(x + dx, y + dy)))
-                })
+                .map(|i| obstacles[i] && surface(i))
+                .collect();
+            uncertain = (0..width * height)
+                .map(|i| uncertain[i] && surface(i))
                 .collect();
         }
-        let distances = chamfer_distance(&obstacles, width, height);
-        let two_sigma_squared = 2.0 * config.sigma_m * config.sigma_m;
-        let max_distance = config.max_distance_m;
-        let values = distances
-            .iter()
-            .map(|cells| {
+        let gaussian = |distances: Vec<f64>, sigma: f64, reach: f64, peak: f64| {
+            distances.into_iter().map(move |cells| {
                 let distance_m = cells * resolution;
-                if distance_m >= max_distance {
+                if distance_m >= reach {
                     0.0
                 } else {
-                    (-(distance_m * distance_m) / two_sigma_squared).exp()
+                    peak * (-(distance_m * distance_m) / (2.0 * sigma * sigma)).exp()
                 }
             })
-            .collect();
+        };
+        let certain = gaussian(
+            chamfer_distance(&obstacles, width, height),
+            config.sigma_m,
+            config.max_distance_m,
+            1.0,
+        );
+        let values = if uncertain.iter().any(|u| *u) {
+            let widened = config.sigma_m.hypot(uncertain_sigma);
+            certain
+                .zip(gaussian(
+                    chamfer_distance(&uncertain, width, height),
+                    widened,
+                    config.max_distance_m + 2.0 * uncertain_sigma,
+                    1.0,
+                ))
+                .map(|(a, b)| a.max(b))
+                .collect()
+        } else {
+            certain.collect()
+        };
 
         Ok(Self {
             width,
@@ -293,6 +347,47 @@ mod tests {
         // The obstacle peak survives the max-pool at the coarse cell center.
         let center = grid.grid_to_world(obstacle);
         assert!(coarse.score(center) > 0.5, "score={}", coarse.score(center));
+    }
+
+    #[test]
+    fn uncertain_obstacles_score_wider() {
+        // A wall mapped for certain at x = 1.0 m and a hedge mapped less
+        // surely (probability 0.55) at x = 4.0 m, on a free street.
+        let mut grid = OccupancyGrid::new(80, 20, 0.1, Pose2d::IDENTITY).unwrap();
+        for y in 0..20 {
+            for x in 0..80 {
+                let coord = GridCoord { x, y };
+                match x {
+                    10 => _ = grid.mark_occupied(coord),
+                    40 => _ = grid.apply_occupied(coord, 0.2),
+                    _ => _ = grid.mark_free(coord),
+                }
+            }
+        }
+        let at = |x: f64| Vec3::new(x + 0.05, 1.05, 0.0);
+        let config = LikelihoodConfig::default();
+        let off = LikelihoodField::from_occupancy(&grid, &config).unwrap();
+        assert_relative_eq!(off.score(at(1.0)), 1.0, epsilon = 1e-9);
+        // Without a position sigma the hedge is not an obstacle.
+        assert_eq!(off.score(at(4.0)), 0.0);
+        let field = LikelihoodField::from_occupancy(
+            &grid,
+            &LikelihoodConfig {
+                uncertain_position_sigma_m: 1.0,
+                ..config
+            },
+        )
+        .unwrap();
+        // The wall is as before.
+        assert_relative_eq!(field.score(at(1.0)), 1.0, epsilon = 1e-9);
+        assert_relative_eq!(field.score(at(1.2)), off.score(at(1.2)), epsilon = 1e-9);
+        // The hedge peaks at 1 too and still scores 1.5 m off it, where a
+        // certain obstacle's field has long ended.
+        let widened = 0.2_f64.hypot(1.0);
+        assert_relative_eq!(field.score(at(4.0)), 1.0, epsilon = 1e-9);
+        let expected = (-(1.5_f64 * 1.5) / (2.0 * widened * widened)).exp();
+        assert_relative_eq!(field.score(at(5.5)), expected, epsilon = 1e-9);
+        assert_eq!(field.score(at(7.9)), 0.0);
     }
 
     #[test]

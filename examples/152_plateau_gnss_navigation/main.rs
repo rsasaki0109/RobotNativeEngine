@@ -261,6 +261,10 @@ fn add_osm_scenery(
     if sigma > 0.0 {
         println!("  the prior map has them {sigma} m off (1-sigma per axis, per way and tree)");
     }
+    let map_sigma = nav::osm_map_sigma_m();
+    if map_sigma > 0.0 {
+        println!("  the localizers take them as {map_sigma} m uncertain (1-sigma)");
+    }
     Ok(())
 }
 
