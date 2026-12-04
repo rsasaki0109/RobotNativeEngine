@@ -151,16 +151,25 @@ unless noted).
 
 | Area | Configuration | Goal | Position RMSE / max | RTK fixed | GNSS / LiDAR time | Longest dead reckoning |
 |------|---------------|------|---------------------|-----------|-------------------|------------------------|
-| Shibuya | map-aided GNSS + QZSS | reached, 775 s | 0.04 / 0.38 m | 1 % | 0 / 775 s | 0.0 s |
-| Shibuya | no map aid | reached, 775 s | 0.04 / 0.38 m | 1 % | 0 / 775 s | 0.0 s |
-| Shibuya | no QZSS | reached, 775 s | 0.04 / 0.38 m | 0 % | 0 / 775 s | 0.0 s |
+| Shibuya | map-aided GNSS + QZSS | reached, 778 s | 0.04 / 0.26 m | 1 % | 0 / 778 s | 0.0 s |
+| Shibuya | no map aid | reached, 778 s | 0.04 / 0.26 m | 1 % | 0 / 778 s | 0.0 s |
+| Shibuya | no QZSS | reached, 778 s | 0.04 / 0.26 m | 1 % | 0 / 778 s | 0.0 s |
 | Shibuya | **factor graph** | reached, 768 s | 0.03 / 0.12 m | 1 % | — | 0.1 s |
-| Shibuya | factor graph, no map aid | reached, 770 s | 0.04 / 0.15 m | 1 % | — | 0.1 s |
-| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 977 s | 0.23 / 2.04 m | 1 % | 0 / 976 s | 1.2 s |
-| Nishi-Shinjuku | no map aid | reached, 977 s | 0.23 / 2.04 m | 1 % | 0 / 976 s | 1.2 s |
-| Nishi-Shinjuku | no QZSS | reached, 977 s | 0.23 / 2.04 m | 1 % | 0 / 976 s | 1.2 s |
-| Nishi-Shinjuku | **factor graph** | reached, 951 s | 0.29 / 2.24 m | 1 % | — | 0.1 s |
-| Nishi-Shinjuku | factor graph, no map aid | reached, 951 s | 0.21 / 1.78 m | 1 % | — | 1.2 s |
+| Shibuya | factor graph, no map aid | reached, 769 s | 0.04 / 0.14 m | 1 % | — | 0.1 s |
+| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 963 s | 0.06 / 0.52 m | 1 % | 0 / 962 s | 0.0 s |
+| Nishi-Shinjuku | no map aid | reached, 963 s | 0.06 / 0.52 m | 0 % | 0 / 962 s | 0.0 s |
+| Nishi-Shinjuku | no QZSS | reached, 963 s | 0.06 / 0.52 m | 1 % | 0 / 962 s | 0.0 s |
+| Nishi-Shinjuku | **factor graph** | reached, 950 s | 0.04 / 0.23 m | 1 % | — | 0.1 s |
+| Nishi-Shinjuku | factor graph, no map aid | reached, 952 s | 0.04 / 0.18 m | 0 % | — | 0.1 s |
+
+Re-run on 2026-12-04 with the hedges, fences and trees from
+OpenStreetMap ([below](#hedges-fences-and-trees-from-openstreetmap---no-osm-scenery-to-leave-out),
+as they grow; the default since 2026-12-03). Nishi-Shinjuku goes from
+0.21-0.29 m RMSE to 0.04-0.06 m, and its 1.8-2.2 m maximum errors at the
+open junction to 0.2-0.5 m: the hedges are what a planar LiDAR sees
+there. Shibuya's route has only 20 m of fences and 13 trees near it, and
+its rows move by a centimetre at most. The rest of this section is from
+the runs without them (`--no-osm-scenery`):
 
 Re-run on 2026-12-02 with the street as the UrbanNav drive measured it
 ([below](#the-simulated-receiver-on-the-drive); `--traced-only` turns it
@@ -172,8 +181,10 @@ goes on the move as it did on the drive
 time in both areas. The hybrid never trusts GNSS enough to switch to it
 and runs the whole route on the LiDAR, so map aid and QZSS make no
 difference to it; the factor graph keeps using the float and single
-solutions. Every run reaches the goal, and positions stay at
-0.03-0.04 m RMSE in Shibuya and 0.21-0.29 m in Nishi-Shinjuku. One seed
+solutions. Every run reached the goal, and positions stayed at
+0.03-0.04 m RMSE in Shibuya and 0.21-0.29 m in Nishi-Shinjuku (rows:
+Shibuya 0.04 / 0.38 m three times, 0.03 / 0.12 m, 0.04 / 0.15 m;
+Nishi-Shinjuku 0.23 / 2.04 m three times, 0.29 / 2.24 m, 0.21 / 1.78 m). One seed
 per row; the spread over three is below.
 
 Earlier on 2026-12-02, with the attenuation but carrier phase that
@@ -373,27 +384,46 @@ runs the map-aided GNSS + QZSS configuration with both localizers under:
 
 `--seeds N` repeats each with N different noise realizations (receiver
 noise, satellite errors, LiDAR noise, pedestrians); seed 0 is the run
-above. Summary over 3 seeds, re-run on 2026-12-01 with the
+above. Summary over 3 seeds, re-run on 2026-12-04 with the
 [measured street](#the-simulated-receiver-on-the-drive) (unmodelled
 paths, 15 dB-Hz tracking threshold, unmodelled attenuation, carrier
-phase outages on the move), on 2026-12-02:
+phase outages on the move) and the hedges, fences and trees from
+OpenStreetMap, as they grow:
 
 | Area | Condition | Hybrid: goal | RMSE median / worst | Max | Factor graph: goal | RMSE median / worst | Max |
 |------|-----------|--------------|---------------------|-----|--------------------|---------------------|-----|
 | Shibuya | clear | 3/3 | 0.04 / 0.05 m | 0.5 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
-| Shibuya | crowd | 3/3 | 0.05 / 0.05 m | 0.7 m | 3/3 | 0.03 / 0.04 m | 0.1 m |
-| Shibuya | crowd + rain | 3/3 | 0.05 / 0.11 m | 1.4 m | 3/3 | 0.04 / 0.04 m | 0.2 m |
-| Shibuya | glass from 20 m | 3/3 | 0.04 / 0.05 m | 0.6 m | 3/3 | 0.03 / 0.04 m | 0.1 m |
-| Nishi-Shinjuku | clear | 3/3 | 0.23 / 0.25 m | 2.0 m | 3/3 | 0.25 / 0.29 m | 2.5 m |
-| Nishi-Shinjuku | crowd | 3/3 | 0.17 / 0.26 m | 2.1 m | 3/3 | 0.21 / 0.39 m | 3.0 m |
-| Nishi-Shinjuku | crowd + rain | 3/3 | 0.13 / 0.29 m | 2.5 m | 3/3 | 0.22 / 0.29 m | 2.7 m |
-| Nishi-Shinjuku | glass from 20 m | 3/3 | 0.19 / 0.23 m | 2.0 m | 3/3 | 0.20 / 0.61 m | 4.6 m |
+| Shibuya | crowd | 3/3 | 0.05 / 0.05 m | 0.5 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
+| Shibuya | crowd + rain | 3/3 | 0.05 / 0.05 m | 0.4 m | 3/3 | 0.04 / 0.04 m | 0.2 m |
+| Shibuya | glass from 20 m | 3/3 | 0.04 / 0.06 m | 0.7 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
+| Nishi-Shinjuku | clear | 3/3 | 0.06 / 0.06 m | 0.6 m | 3/3 | 0.04 / 0.04 m | 0.2 m |
+| Nishi-Shinjuku | crowd | 3/3 | 0.06 / 0.06 m | 0.6 m | 3/3 | 0.04 / 0.04 m | 0.2 m |
+| Nishi-Shinjuku | crowd + rain | 3/3 | 0.07 / 0.07 m | 0.8 m | 3/3 | 0.04 / 0.04 m | 0.2 m |
+| Nishi-Shinjuku | glass from 20 m | 3/3 | 0.06 / 0.06 m | 0.5 m | 3/3 | 0.04 / 0.04 m | 0.2 m |
 
-RTK fixes 2 % of the time in Shibuya and 1 % in Nishi-Shinjuku (it was
-16 % and 10 % before the phase outages, 48 % and 28 % before the
-attenuation). All 48 runs reach the goal again. Shibuya does not mind;
+All 48 runs reach the goal, with no dead reckoning longer than 0.1 s.
+With the hedges Nishi-Shinjuku is nearly as good as Shibuya in every
+condition: the factor graph at 0.04 m RMSE and at most 0.2 m off, the
+hybrid at 0.06-0.07 m and at most 0.8 m. The spread over seeds is gone
+too (the worst run equals the median). Rain, crowds and glass no longer
+show in the numbers, because the planar LiDAR now has something to
+match at the open junction where they used to tip it over. Shibuya,
+with almost nothing from OSM near its route, is unchanged within a
+centimetre, apart from its crowd + rain hybrid worst run (0.11 to
+0.05 m). RTK fixes about 1 % of the time in both areas.
+
+Without the OSM scenery (`--no-osm-scenery`; run on 2026-12-02, the
+hybrid crowd rows on 2026-12-03), the rows were (hybrid RMSE median /
+worst, max; factor graph the same): Shibuya 0.04 / 0.05 m 0.5 m, 0.03 /
+0.03 m 0.1 m; 0.05 / 0.05 m 0.7 m, 0.03 / 0.04 m 0.1 m; 0.05 / 0.11 m
+1.4 m, 0.04 / 0.04 m 0.2 m; 0.04 / 0.05 m 0.6 m, 0.03 / 0.04 m 0.1 m;
+Nishi-Shinjuku 0.23 / 0.25 m 2.0 m, 0.25 / 0.29 m 2.5 m; 0.17 / 0.26 m
+2.1 m, 0.21 / 0.39 m 3.0 m; 0.13 / 0.29 m 2.5 m, 0.22 / 0.29 m 2.7 m;
+0.19 / 0.23 m 2.0 m, 0.20 / 0.61 m 4.6 m. RTK fixed 2 % of the time in Shibuya and 1 % in
+Nishi-Shinjuku (it was 16 % and 10 % before the phase outages, 48 % and 28 % before the
+attenuation). All 48 runs reached the goal again. Shibuya did not mind;
 the planar LiDAR carries it. In Nishi-Shinjuku the factor graph's RMSE
-medians move to 0.20-0.25 m (from 0.09-0.29 m). The hybrid's crowd rows
+medians moved to 0.20-0.25 m (from 0.09-0.29 m). The hybrid's crowd rows
 are from 2026-12-03, after the safety stop learned to let a placed robot
 drive on (see the BeiDou section below). Before, it made one 22 m
 excursion in a crowd run (0.26 / 2.07 m RMSE, 22.5 m max), as it did in
@@ -1316,8 +1346,9 @@ That costs a few centimetres (the estimate follows the leaves a little),
 but most of the gain stays: a fifth of the error without the hedges, and
 the 2-3 m excursions at the open junction are gone, in a crowd as well.
 Shibuya's route has no hedges, so the model changes nothing there.
-Since 2026-12-03 this is the default; the navigation, conditions and
-BeiDou tables are being re-run with it, and the sections after those
+Since 2026-12-03 this is the default; the navigation and conditions
+tables were re-run with it on 2026-12-04, the BeiDou table is being
+re-run, and the sections after those
 (the 3D LiDAR, rush hour, `--ghost`, `--aged-map` and the rest) are
 still from runs without it.
 
