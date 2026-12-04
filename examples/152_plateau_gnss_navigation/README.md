@@ -517,19 +517,36 @@ max error):
 
 | Area | Condition | Hybrid: goal | RMSE | Max | Factor graph: goal | RMSE | Max |
 |------|-----------|--------------|------|-----|--------------------|------|-----|
-| Shibuya | clear | 3/3 | 0.05 / 0.07 m | 0.7 m | 3/3 | 0.03 / 0.03 m | 0.2 m |
-| Shibuya | crowd | 3/3 | 0.06 / 0.07 m | 0.6 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
-| Shibuya | crowd + rain | 3/3 | 0.06 / 0.16 m | 1.6 m | 3/3 | 0.04 / 0.04 m | 0.2 m |
-| Shibuya | glass from 20 m | 3/3 | 0.06 / 0.08 m | 0.9 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
-| Nishi-Shinjuku | clear | 3/3 | 0.17 / 0.22 m | 2.1 m | 3/3 | 0.14 / 0.34 m | 2.5 m |
-| Nishi-Shinjuku | crowd | 3/3 | 0.14 / 0.17 m | 1.5 m | 3/3 | 0.23 / 0.30 m | 2.6 m |
-| Nishi-Shinjuku | crowd + rain | 3/3 | 0.22 / 0.31 m | 2.6 m | 3/3 | 0.11 / 0.34 m | 2.7 m |
-| Nishi-Shinjuku | glass from 20 m | 3/3 | 0.25 / 0.33 m | 2.8 m | 3/3 | 0.13 / 0.22 m | 1.8 m |
+| Shibuya | clear | 3/3 | 0.07 / 0.13 m | 1.0 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
+| Shibuya | crowd | 3/3 | 0.05 / 0.12 m | 1.5 m | 3/3 | 0.03 / 0.03 m | 0.2 m |
+| Shibuya | crowd + rain | 3/3 | 0.10 / 0.13 m | 1.6 m | 3/3 | 0.03 / 0.04 m | 0.1 m |
+| Shibuya | glass from 20 m | 3/3 | 0.07 / 0.07 m | 0.8 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
+| Nishi-Shinjuku | clear | 3/3 | 0.08 / 0.11 m | 1.3 m | 3/3 | 0.04 / 0.04 m | 0.3 m |
+| Nishi-Shinjuku | crowd | 3/3 | 0.07 / 0.08 m | 1.1 m | 3/3 | 0.04 / 0.04 m | 0.2 m |
+| Nishi-Shinjuku | crowd + rain | 3/3 | 0.09 / 0.09 m | 1.0 m | 3/3 | 0.04 / 0.05 m | 0.2 m |
+| Nishi-Shinjuku | glass from 20 m | 3/3 | 0.07 / 0.09 m | 1.4 m | 3/3 | 0.04 / 0.04 m | 0.2 m |
 
-Re-run on 2026-12-02 with the measured street, carrier phase outages
-included. RTK fixes 5 % of the time in Shibuya and 3 % in Nishi-Shinjuku
+Re-run on 2026-12-04 with the OpenStreetMap scenery. All 48 runs reach
+the goal, none dead reckoning longer than 0.1 s. The factor graph is at
+0.03-0.04 m RMSE in both areas, as without BeiDou. The hybrid is at
+0.05-0.10 m, slightly worse than without BeiDou (0.04-0.07 m) and with
+larger maximum errors (1.0-1.6 m against 0.4-0.8 m): with more
+satellites it switches to GNSS more often, and now that the planar LiDAR
+has the hedges, the float and single solutions it switches to are the
+less accurate source. RTK fixes 4.5 % of the time in Shibuya and 2.5 % in
+Nishi-Shinjuku.
+
+Without the OSM scenery, the rows were (hybrid RMSE median / worst, max;
+factor graph the same): Shibuya 0.05 / 0.07 m 0.7 m, 0.03 / 0.03 m
+0.2 m; 0.06 / 0.07 m 0.6 m, 0.03 / 0.03 m 0.1 m; 0.06 / 0.16 m 1.6 m,
+0.04 / 0.04 m 0.2 m; 0.06 / 0.08 m 0.9 m, 0.03 / 0.03 m 0.1 m;
+Nishi-Shinjuku 0.17 / 0.22 m 2.1 m, 0.14 / 0.34 m 2.5 m; 0.14 / 0.17 m
+1.5 m, 0.23 / 0.30 m 2.6 m; 0.22 / 0.31 m 2.6 m, 0.11 / 0.34 m 2.7 m;
+0.25 / 0.33 m 2.8 m, 0.13 / 0.22 m 1.8 m. They were run on 2026-12-02
+with the measured street, carrier phase outages included (the hybrid
+crowd rows on 2026-12-03). RTK fixed 5 % of the time in Shibuya and 3 % in Nishi-Shinjuku
 (26 % and 21 % without the outages, 80 % and 54 % before the
-attenuation). The factor graph reaches the goal in all 24 runs, at
+attenuation). The factor graph reached the goal in all 24 runs, at
 0.03-0.04 m RMSE median in Shibuya and 0.11-0.23 m in Nishi-Shinjuku.
 The hybrid lost one Nishi-Shinjuku crowd run: after 686 s on the LiDAR
 it dead-reckons for 1,172 s with three safety stops and stops 699 m
@@ -552,8 +569,8 @@ anyway, where the scan had nothing to match; standing there is what let
 the float fixes pile up. It now drives on while the hybrid's position
 uncertainty is under 1 m, for at most 30 s. The lost run then reaches
 the goal at 0.17 m RMSE with 5.2 s of dead reckoning and no safety stop,
-and the hybrid crowd rows above (re-run on 2026-12-03) improve in both
-tables: here crowd + rain from 0.33 / 0.98 m and 9.4 m. Every other
+and the hybrid crowd rows without the OSM scenery (re-run on
+2026-12-03) improved in both tables: here crowd + rain from 0.33 / 0.98 m and 9.4 m. Every other
 hybrid row, and every factor graph row, is unchanged to the digit.
 
 Earlier on 2026-12-02, with the attenuation but no phase outages, all 48
@@ -1346,9 +1363,9 @@ That costs a few centimetres (the estimate follows the leaves a little),
 but most of the gain stays: a fifth of the error without the hedges, and
 the 2-3 m excursions at the open junction are gone, in a crowd as well.
 Shibuya's route has no hedges, so the model changes nothing there.
-Since 2026-12-03 this is the default; the navigation and conditions
-tables were re-run with it on 2026-12-04, the BeiDou table is being
-re-run, and the sections after those
+Since 2026-12-03 this is the default; the navigation, conditions and
+BeiDou tables were re-run with it on 2026-12-04, and the sections after
+those
 (the 3D LiDAR, rush hour, `--ghost`, `--aged-map` and the rest) are
 still from runs without it.
 
