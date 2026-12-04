@@ -71,6 +71,10 @@ pub(crate) struct PlateauCity {
     /// prior map has them so; a run sees them as [`crate::nav`]'s
     /// foliage model does).
     pub(crate) hedges: Arc<Vec<HedgePiece>>,
+    /// Where the survey (the prior map) puts each OpenStreetMap object
+    /// against where it stands: an offset per mesh object, m (see
+    /// [`Self::as_surveyed`]).
+    osm_survey_error: Arc<HashMap<u32, (f64, f64)>>,
     /// Terrain heights on a grid (see [`TERRAIN_CELL_M`]).
     terrain: Vec<f64>,
     terrain_half_cells: usize,
@@ -382,6 +386,7 @@ impl PlateauCity {
             terrain: Vec::new(),
             terrain_half_cells: (radius_m / TERRAIN_CELL_M).ceil() as usize + 1,
             hedges: Arc::new(Vec::new()),
+            osm_survey_error: Arc::new(HashMap::new()),
             scenery: None,
         };
         let n = 2 * city.terrain_half_cells + 1;
@@ -422,6 +427,7 @@ impl PlateauCity {
             terrain: vec![0.0; n * n],
             terrain_half_cells,
             hedges: Arc::new(Vec::new()),
+            osm_survey_error: Arc::new(HashMap::new()),
             scenery: Some(Arc::new(scenery)),
         }
     }
@@ -540,11 +546,15 @@ impl PlateauCity {
     /// Nothing within 1.5 m of the route itself is placed (the mapped
     /// position is a metre or two off, and the route was planned without
     /// them). Like the street furniture they are in the city for the
-    /// sensors and the prior map, and small absorbers for GNSS.
+    /// sensors, and small absorbers for GNSS. The city has them where
+    /// OpenStreetMap does; the robot's survey of them is off by an error
+    /// of `survey_sigma_m` (1-sigma per axis), fixed per way and per tree:
+    /// see [`Self::as_surveyed`].
     pub(crate) fn add_osm_scenery(
         &mut self,
         osm: &rne_opendata::OsmData,
         route: &[(f64, f64)],
+        survey_sigma_m: f64,
     ) -> OsmScenery {
         const PIECE_M: f64 = 5.0;
         const CLEAR_M: f64 = 1.5;
@@ -564,6 +574,15 @@ impl PlateauCity {
         let mut object = self.buildings.len() as u32 + 2_000_000;
         let mut added = OsmScenery::default();
         let mut hedges = self.hedges.as_ref().clone();
+        let mut survey_error = self.osm_survey_error.as_ref().clone();
+        // The survey's error for an OSM id: a 2D Gaussian, fixed per id.
+        let error = |id: i64| {
+            let key = id as u64;
+            let u = 1.0 - crate::lidar3d::unit_hash(key, 0x05E1);
+            let angle = std::f64::consts::TAU * crate::lidar3d::unit_hash(key, 0x05E2);
+            let r = survey_sigma_m * (-2.0 * u.ln()).sqrt();
+            (r * angle.cos(), r * angle.sin())
+        };
         for way in &osm.ways {
             let (default_height, thickness, hedge) = match way.tag("barrier") {
                 Some("hedge") => (1.0, 0.8, true),
@@ -603,6 +622,7 @@ impl PlateauCity {
                         (piece, thickness, height),
                         object,
                     ));
+                    survey_error.insert(object, error(way.id));
                     if hedge {
                         hedges.push(HedgePiece {
                             center: (cx, cy),
@@ -621,10 +641,16 @@ impl PlateauCity {
                 }
             }
         }
-        for (x, y) in osm.tagged_nodes("natural", "tree").into_iter().map(local) {
+        let trees = osm.node_tags.iter().filter_map(|(id, tags)| {
+            (tags.get("natural").map(String::as_str) == Some("tree"))
+                .then(|| osm.nodes.get(id).map(|&p| (*id, local(p))))
+                .flatten()
+        });
+        for (id, (x, y)) in trees {
             if from_route(x, y) < CLEAR_M || from_route(x, y) > OSM_REACH_M {
                 continue;
             }
+            survey_error.insert(object, error(id));
             triangles.extend(oriented_box(
                 (x, y, self.ground_m(x, y)),
                 0.0,
@@ -636,7 +662,34 @@ impl PlateauCity {
         }
         self.mesh = Arc::new(TriangleMesh::new(triangles));
         self.hedges = Arc::new(hedges);
+        self.osm_survey_error = Arc::new(survey_error);
         added
+    }
+
+    /// The city as the robot's survey has it: each OpenStreetMap object
+    /// moved by its survey error, the rest unchanged. `None` when there is
+    /// no OSM scenery, or its survey is exact.
+    pub(crate) fn as_surveyed(&self) -> Option<Self> {
+        if self.osm_survey_error.values().all(|e| *e == (0.0, 0.0)) {
+            return None;
+        }
+        let triangles = self
+            .mesh
+            .triangles()
+            .iter()
+            .filter_map(|tri| match self.osm_survey_error.get(&tri.object) {
+                Some(&(dx, dy)) => MeshTriangle::new(
+                    tri.vertices.map(|p| Vec3::new(p.x + dx, p.y + dy, p.z)),
+                    tri.material,
+                    tri.object,
+                ),
+                None => Some(*tri),
+            })
+            .collect();
+        Some(Self {
+            mesh: Arc::new(TriangleMesh::new(triangles)),
+            ..self.clone()
+        })
     }
 
     /// The same city with other surface materials: walls of buildings at
@@ -821,7 +874,10 @@ mod tests {
                 .insert(id, [("natural".to_string(), "tree".to_string())].into());
         }
         let route = [(-30.0, 0.0), (30.0, 0.0)];
-        let added = city.add_osm_scenery(&osm, &route);
+        let mut exact = city.clone();
+        assert_eq!(exact.add_osm_scenery(&osm, &route, 0.0).trees, 1);
+        assert!(exact.as_surveyed().is_none());
+        let added = city.add_osm_scenery(&osm, &route, 1.0);
         // 40 m of hedge along the route and the 20 m across it less the
         // pieces (up to 5 m) over the route, and nothing 80 m away. The
         // test's degrees-to-metres scale is a little off the ENU frame's.
@@ -848,5 +904,31 @@ mod tests {
             .mesh
             .raycast(Vec3::new(-5.0, 0.0, 1.5), Vec3::new(0.0, 1.0, 0.0), 30.0);
         assert!(over.is_none());
+        // The survey has each way and tree off by its own error (here the
+        // hedge's and the fence's, seen from the route), the buildings
+        // and the rest where they are.
+        let surveyed = city.as_surveyed().expect("survey error");
+        let off = |d: Vec3, expected: f64| {
+            let at = surveyed
+                .mesh
+                .raycast(Vec3::new(-5.0, 0.0, 0.3), d, 30.0)
+                .map(|h| h.0)
+                .expect("still there");
+            at - expected
+        };
+        let (hedge_off, fence_off) = (
+            off(Vec3::new(0.0, 1.0, 0.0), north),
+            off(Vec3::new(0.0, -1.0, 0.0), south),
+        );
+        assert!(
+            hedge_off.abs() > 1e-3 && hedge_off.abs() < 4.0,
+            "{hedge_off}"
+        );
+        assert!(
+            fence_off.abs() > 1e-3 && fence_off.abs() < 4.0,
+            "{fence_off}"
+        );
+        assert!((hedge_off - fence_off).abs() > 1e-3);
+        assert_eq!(surveyed.mesh.triangles().len(), city.mesh.triangles().len());
     }
 }

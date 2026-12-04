@@ -1363,6 +1363,35 @@ That costs a few centimetres (the estimate follows the leaves a little),
 but most of the gain stays: a fifth of the error without the hedges, and
 the 2-3 m excursions at the open junction are gone, in a crowd as well.
 Shibuya's route has no hedges, so the model changes nothing there.
+
+All of that assumes the robot's map has the hedges where they stand, as
+a mapping run of its own would. A map taken from OpenStreetMap itself
+does not: `--osm-survey-error <m>` moves each OSM way and tree in the
+prior map (not in the world the sensors see) by a 2D Gaussian error of
+that 1-sigma per axis, fixed per way, and leaves the buildings alone.
+Nishi-Shinjuku, three seeds, on 2026-12-04 (goal reached, RMSE median /
+worst, max error):
+
+| Condition | Localizer | Exact (default) | 1 m (about 1.25 m on average) | 2 m |
+|-----------|-----------|-----------------|-------------------------------|-----|
+| clear | hybrid | 3/3, 0.06 / 0.06 m, 0.6 m | 2/3, 1.11 / 1.84 m, 4.2 m | 0/3, 2.36 / 2.37 m, 3.1 m |
+| clear | factor graph | 3/3, 0.04 / 0.04 m, 0.2 m | 1/3, 1.81 / 1.85 m, 2.3 m | 0/3, 2.34 / 2.36 m, 3.1 m |
+| crowd | hybrid | 3/3, 0.06 / 0.06 m, 0.6 m | 2/3, 0.91 / 1.82 m, 3.3 m | 0/3, 2.36 / 2.38 m, 3.3 m |
+| crowd | factor graph | 3/3, 0.04 / 0.04 m, 0.2 m | 0/3, 1.80 / 1.85 m, 2.7 m | 0/3, 2.35 / 2.35 m, 2.8 m |
+
+A metre of map error is enough to undo the hedges' gain and more. The
+scans match the hedges as mapped, the estimate follows them 1-3 m off,
+and the robot, steering by that estimate, walks into something beside
+the route: every failed run stands with an obstacle 0.1-0.4 m ahead
+(no dead reckoning, no safety stop) at the same spot, 591 m along the
+route with 1 m and 446 m with 2 m, waiting there for the rest of the
+32 minutes. The runs that reach the goal are at 0.7-1.1 m RMSE, worse
+than without the hedges at all (0.17-0.25 m). Where the robot stands
+and what it walks into was not traced further. So OSM is good for
+building the simulated world, but not as the robot's map: a LiDAR prior
+map needs the robot's own survey, or the localizer has to trust such
+features less than the buildings. The default stays the exact survey.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those
@@ -1382,7 +1411,8 @@ still from runs without it.
   constant speed (no signals, no turning; they are left out where a lane
   would run into a building or within 1.5 m of the route).
 * The 3D LiDAR's map is the mesh the world is made of, so map error and
-  change are absent and its accuracy is optimistic.
+  change are absent and its accuracy is optimistic (`--osm-survey-error`
+  moves the OSM objects in the planar map only).
 * Rain does not attenuate GNSS (well under 0.1 dB at L-band) and does not
   change the LiDAR's maximum range.
 * The terrain is interpolated from building bases, not a road surface model.

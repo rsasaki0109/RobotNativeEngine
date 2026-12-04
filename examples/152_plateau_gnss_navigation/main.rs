@@ -211,6 +211,19 @@ const ANTENNA_HEIGHT_M: f64 = 1.5;
 const ELEVATION_MASK_DEG: f64 = 10.0;
 const SKY_EPOCH_S: f64 = 20_000.0;
 
+/// How far the robot's prior map has each OpenStreetMap object from where
+/// it stands, 1-sigma per axis, m: `--osm-survey-error <m>`, else 0 (the
+/// map is the robot's own survey). About 1 m (1.25 m on average) is a map
+/// taken from OpenStreetMap itself: objects traced from aerial imagery.
+fn osm_survey_error_m() -> f64 {
+    std::env::args()
+        .skip_while(|a| a != "--osm-survey-error")
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &f64| *v >= 0.0)
+        .unwrap_or(0.0)
+}
+
 /// Adds the area's OpenStreetMap hedges, fences, walls and trees along the
 /// route, if it has an extract (Shibuya and Nishi-Shinjuku), unless
 /// `--no-osm-scenery`.
@@ -236,7 +249,8 @@ fn add_osm_scenery(
         )
     })?;
     let osm = rne_opendata::parse_osm_xml(&text).map_err(|e| e.to_string())?;
-    let added = city.add_osm_scenery(&osm, route);
+    let sigma = osm_survey_error_m();
+    let added = city.add_osm_scenery(&osm, route, sigma);
     println!(
         "  OpenStreetMap: {:.0} m of hedges, {:.0} m of fences and walls, {} trees within {:.0} m of the route",
         added.hedges_m,
@@ -244,6 +258,9 @@ fn add_osm_scenery(
         added.trees,
         plateau::OSM_REACH_M
     );
+    if sigma > 0.0 {
+        println!("  the prior map has them {sigma} m off (1-sigma per axis, per way and tree)");
+    }
     Ok(())
 }
 

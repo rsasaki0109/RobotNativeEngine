@@ -725,19 +725,30 @@ impl Foliage {
     }
 }
 
-/// What the planar LiDAR scans: the prior map's slice, with the hedges as
-/// they are on the run if there are any.
-struct ScanWorld<'a> {
-    slice: &'a OccupancyGrid,
+/// What the planar LiDAR scans, and the robot's prior map of it: the
+/// terrain-following slice of the city at LiDAR height along the route,
+/// with the hedges as they are on the run if there are any, and the map
+/// as surveyed ([`PlateauCity::as_surveyed`]).
+struct ScanWorld {
+    slice: OccupancyGrid,
+    /// The prior map where it differs from `slice`.
+    surveyed: Option<OccupancyGrid>,
     foliage: Option<Foliage>,
 }
 
-impl<'a> ScanWorld<'a> {
-    fn new(slice: &'a OccupancyGrid, city: &PlateauCity) -> Self {
+impl ScanWorld {
+    fn new(city: &PlateauCity, route: &[(f64, f64)]) -> Self {
+        let slice = build_prior_map(city, route);
         Self {
+            surveyed: city.as_surveyed().map(|c| build_prior_map(&c, route)),
+            foliage: Foliage::new(&slice, city),
             slice,
-            foliage: Foliage::new(slice, city),
         }
+    }
+
+    /// The robot's prior map.
+    fn map(&self) -> &OccupancyGrid {
+        self.surveyed.as_ref().unwrap_or(&self.slice)
     }
 
     fn scan(
@@ -749,7 +760,7 @@ impl<'a> ScanWorld<'a> {
         rng: &mut DeterministicRng,
     ) -> LaserScan2d {
         lidar_scan(
-            (self.slice, self.foliage.as_ref()),
+            (&self.slice, self.foliage.as_ref()),
             movers,
             rain,
             pose,
@@ -1081,11 +1092,9 @@ pub(crate) fn run(
         route[0].1,
         (route[1].1 - route[0].1).atan2(route[1].0 - route[0].0),
     );
-    // The terrain-following slice at LiDAR height along the route: what the
-    // simulated LiDAR sees and the robot's prior map.
-    let slice = build_prior_map(city, route);
-    let world = ScanWorld::new(&slice, city);
-    let (mut hybrid, mut ghost) = localizers(&slice, start, gnss.uses_libgnss(), &options, cloud);
+    let world = ScanWorld::new(city, route);
+    let (mut hybrid, mut ghost) =
+        localizers(world.map(), start, gnss.uses_libgnss(), &options, cloud);
     let mut rng = DeterministicRng::new(0x5_1B_0A ^ reseed);
     // The 3D LiDAR draws from its own stream (the rest of the noise is the
     // same as with the planar slice).
@@ -1173,7 +1182,7 @@ pub(crate) fn run(
             if options.record {
                 last_scan = scan_points(&scan, truth);
             }
-            drive.sense(&scan, hybrid.pose(), &slice, t);
+            drive.sense(&scan, hybrid.pose(), world.map(), t);
             report.clearance_m = report
                 .clearance_m
                 .min(scan.ranges_m.iter().copied().fold(f64::INFINITY, f64::min));
