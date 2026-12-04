@@ -293,8 +293,10 @@ pass, at its pose carried into that splat's frame. The loop closures then fit li
 scans' (median 0.019), but the run still ends 4.4 m off: at the end of the drive, where the car
 comes back to the start, the simulated odometry is 10 m off (the real 3-4 m), too far for the
 backend's loop registration (0.5 m correspondences) to converge, so that loop never closes. The
-simulated odometry overestimates distance by 0.1-0.3 % in every segment (the real scans
-underestimate it by 0.04-0.13 %), which grows into those 10 m. Second, lidar_slam's coarse loop
+simulated odometry's distance is close (0.04-0.15 % longer than the reference trajectory's in
+each segment, the real 0.06-0.09 % shorter), and fitting a scale removes none of its error: by the
+end of the drive it is 13 m too low (the real 1 m), most of it in the last segment, so the drift
+is vertical, not scale. Second, lidar_slam's coarse loop
 search (Scan Context candidates with a 3D-BBS initial guess, the values of
 `lidarslam_mid360_rko_graph_3dbbs.yaml`) finds that loop, the same settings for both runs:
 
