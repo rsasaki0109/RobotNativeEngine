@@ -488,11 +488,11 @@ fn weather_flag() -> Result<Option<Weather>, String> {
     }))
 }
 
-/// `--osm-remap`: a first run keeps the scan points near the mapped
-/// OpenStreetMap objects, the map's objects are moved onto them
-/// ([`remap::fit`]), and a second run on the corrected map is the one
-/// reported. Prints the first run and how far the map is off before and
-/// after.
+/// `--osm-remap`: a mapping run keeps the scan points near the mapped
+/// OpenStreetMap objects and the map's objects are moved onto them
+/// ([`remap::fit`]), [`remap_passes`] times, each on the map the one before
+/// corrected; a run on the corrected map is the one reported. Prints each
+/// mapping run and how far the map is off before and after it.
 fn remap_and_run(
     city: &PlateauCity,
     route: &[(f64, f64)],
@@ -500,40 +500,32 @@ fn remap_and_run(
     options: RunOptions,
     cloud: Option<&lidar3d::Map3d>,
 ) -> RunReport {
-    let started = std::time::Instant::now();
-    let first = nav::run(city, route, base, options, cloud);
-    print_report("  mapping run", &first, started.elapsed().as_secs_f64());
-    let gate = remap::Gate::new(city, route);
-    let moves = remap::fit(&gate, &first.osm_points);
-    let corrected = city.with_survey_moved(&moves);
-    // RMS of the survey error, and of its part across the pieces (what
-    // a scan of a straight hedge can see; trees count whole).
-    let rms = |c: &PlateauCity| {
-        let n = city.osm_pieces.len().max(1) as f64;
-        let (all, across) = city.osm_pieces.iter().fold((0.0, 0.0), |(a, b), p| {
-            let (dx, dy) = c.osm_survey_error(p.object);
-            let across = if p.size_m.0 > p.size_m.1 {
-                (-p.yaw.sin() * dx + p.yaw.cos() * dy).powi(2)
-            } else {
-                dx * dx + dy * dy
-            };
-            (a + dx * dx + dy * dy, b + across)
-        });
-        ((all / n).sqrt(), (across / n).sqrt())
-    };
-    let (before, after) = (rms(city), rms(&corrected));
-    println!(
-        "    map: {} of {} OSM objects moved ({} scan points); error RMS {:.2} m -> {:.2} m, across them {:.2} m -> {:.2} m",
-        moves.len(),
-        city.osm_pieces.len(),
-        first.osm_points.len(),
-        before.0,
-        after.0,
-        before.1,
-        after.1
-    );
+    let mut map = city.clone();
+    for pass in 1..=remap_passes() {
+        let started = std::time::Instant::now();
+        let mapping = nav::run(&map, route, base, options, cloud);
+        print_report(
+            &format!("  mapping run {pass}"),
+            &mapping,
+            started.elapsed().as_secs_f64(),
+        );
+        let moves = remap::fit(&remap::Gate::new(&map, route), &mapping.osm_points);
+        let corrected = map.with_survey_moved(&moves);
+        let (before, after) = (osm_map_error(&map), osm_map_error(&corrected));
+        println!(
+            "    map: {} of {} OSM objects moved ({} scan points); error RMS {:.2} m -> {:.2} m, across them {:.2} m -> {:.2} m",
+            moves.len(),
+            city.osm_pieces.len(),
+            mapping.osm_points.len(),
+            before.0,
+            after.0,
+            before.1,
+            after.1
+        );
+        map = corrected;
+    }
     nav::run(
-        &corrected,
+        &map,
         route,
         base,
         RunOptions {
@@ -543,6 +535,33 @@ fn remap_and_run(
         },
         cloud,
     )
+}
+
+/// RMS of the prior map's OSM survey error, and of its part across the
+/// pieces (what a scan of a straight hedge can see; trees count whole), m.
+fn osm_map_error(city: &PlateauCity) -> (f64, f64) {
+    let n = city.osm_pieces.len().max(1) as f64;
+    let (all, across) = city.osm_pieces.iter().fold((0.0, 0.0), |(a, b), p| {
+        let (dx, dy) = city.osm_survey_error(p.object);
+        let across = if p.size_m.0 > p.size_m.1 {
+            (-p.yaw.sin() * dx + p.yaw.cos() * dy).powi(2)
+        } else {
+            dx * dx + dy * dy
+        };
+        (a + dx * dx + dy * dy, b + across)
+    });
+    ((all / n).sqrt(), (across / n).sqrt())
+}
+
+/// `--osm-remap-passes <n>`: how many mapping runs correct the map before
+/// the reported run, each on the map the one before corrected (default 1).
+fn remap_passes() -> usize {
+    std::env::args()
+        .skip_while(|a| a != "--osm-remap-passes")
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .filter(|n: &usize| *n >= 1)
+        .unwrap_or(1)
 }
 
 /// `--osm-remap-sigma <m>`: the OSM objects' uncertainty on the corrected

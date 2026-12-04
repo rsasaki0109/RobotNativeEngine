@@ -1447,6 +1447,28 @@ crowd or not, but stays above leaving the hedges out of the map
 help: `--osm-remap-sigma 0.5` gives 0.31-0.37 m and 0.3 gives
 0.33-0.39 m (clear), so the default keeps `--osm-map-sigma`.
 
+Driving again helps more: `--osm-remap-passes <n>` repeats the mapping
+run on the map the run before corrected, and the better each run's pose,
+the better the map it leaves. Seed 0, three passes, on 2026-12-04 (RMSE
+of mapping runs 1, 2 and 3, then of the reported run; the map's error
+RMS after each pass):
+
+| Condition | Localizer | Runs 1 / 2 / 3 / reported | Map error after passes 1 / 2 / 3 |
+|-----------|-----------|---------------------------|----------------------------------|
+| clear | hybrid | 0.48 / 0.28 / 0.23 / 0.20 m | 0.88 / 0.79 / 0.75 m |
+| clear | factor graph | 0.48 / 0.29 / 0.23 / 0.21 m | 0.90 / 0.80 / 0.76 m |
+| crowd | hybrid | 0.55 / 0.33 / 0.26 / 0.21 m | 0.90 / 0.81 / 0.77 m |
+| crowd | factor graph | 0.47 / 0.29 / 0.23 / 0.21 m | 0.88 / 0.79 / 0.74 m |
+
+After three passes the error is where leaving the hedges out of the map
+puts it (0.17-0.25 m) and every max is down to 0.9-1.3 m; each pass
+gains less than the one before (the map's error across the pieces goes
+0.63, 0.57, 0.55 m), so the hedges' own gain with an exact map
+(0.04-0.06 m) is not reached this way. What keeps the map's error at
+0.75 m was not traced; the RMS counts objects seen poorly or not at all,
+and the leaves let the beams in 0.3 m, which the fit takes for the
+hedge's face.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those

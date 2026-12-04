@@ -1,1 +1,2 @@
 - Example 152 `--osm-remap` (with `--osm-remap-sigma <m>`): a first run keeps the scan points near the mapped OpenStreetMap objects, each OSM way and tree is moved onto them, and a second run drives on the corrected map; with 1 m of OSM survey error Nishi-Shinjuku's error falls from about 0.5 m to 0.3 m RMSE.
+- Example 152 `--osm-remap-passes <n>` repeats the mapping run on the corrected map; after three passes Nishi-Shinjuku's error with 1 m of OSM survey error is 0.20-0.21 m RMSE, as without the hedges in the map.
