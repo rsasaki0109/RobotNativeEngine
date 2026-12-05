@@ -1,0 +1,1 @@
+- Example 152 README: the Central Park OSM table is over three seeds; `--first-seed K` starts a sweep at seed K so one can be split over processes.

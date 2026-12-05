@@ -319,11 +319,7 @@ fn main() -> Result<(), String> {
     let avoid = std::env::args().any(|a| a == "--avoid");
     let beidou = std::env::args().any(|a| a == "--beidou");
     let conditions = std::env::args().any(|a| a == "--conditions");
-    let seeds: u64 = std::env::args()
-        .skip_while(|a| a != "--seeds")
-        .nth(1)
-        .map_or(Ok(1), |n| n.parse())
-        .map_err(|e| format!("--seeds: {e}"))?;
+    let seeds = seed_range()?;
     let only_config = std::env::args().skip_while(|a| a != "--config").nth(1);
     let render_dir = std::env::args()
         .skip_while(|a| a != "--render")
@@ -424,7 +420,7 @@ fn main() -> Result<(), String> {
             let styled = (options.weather.rain || glass_from_m != plateau::GLASS_TOWER_HEIGHT_M)
                 .then(|| city.restyled(glass_from_m, options.weather.rain));
             let mut summary = Vec::new();
-            for seed in 0..seeds {
+            for seed in seeds.clone() {
                 let started = std::time::Instant::now();
                 let options = with_flags(RunOptions {
                     seed,
@@ -445,7 +441,7 @@ fn main() -> Result<(), String> {
                     main_run.get_or_insert(report);
                 }
             }
-            if seeds > 1 {
+            if seeds.end - seeds.start > 1 {
                 print_summary(label, &summary);
             }
         }
@@ -460,6 +456,21 @@ fn main() -> Result<(), String> {
 }
 
 /// The constellations the sky survey compares.
+/// The seeds to run: `--seeds N` of them (1 by default) from
+/// `--first-seed K` (0 by default), so a long sweep can be split over
+/// several processes.
+fn seed_range() -> Result<std::ops::Range<u64>, String> {
+    let number = |flag: &str, default: u64| -> Result<u64, String> {
+        std::env::args()
+            .skip_while(|a| a != flag)
+            .nth(1)
+            .map_or(Ok(default), |n| n.parse())
+            .map_err(|e| format!("{flag}: {e}"))
+    };
+    let first = number("--first-seed", 0)?;
+    Ok(first..first + number("--seeds", 1)?)
+}
+
 /// `--weather crowd|rain|rush`: the runs' conditions, as in `--conditions`
 /// (a crowd along the route; the crowd in rain; rush hour, with a scramble
 /// crossing and traffic).

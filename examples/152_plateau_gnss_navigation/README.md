@@ -385,7 +385,8 @@ runs the map-aided GNSS + QZSS configuration with both localizers under:
 
 `--seeds N` repeats each with N different noise realizations (receiver
 noise, satellite errors, LiDAR noise, pedestrians); seed 0 is the run
-above. Summary over 3 seeds, re-run on 2026-12-04 with the
+above. `--first-seed K` starts from seed K instead of 0, to split a long
+sweep over several processes. Summary over 3 seeds, re-run on 2026-12-04 with the
 [measured street](#the-simulated-receiver-on-the-drive) (unmodelled
 paths, 15 dB-Hz tracking threshold, unmodelled attenuation, carrier
 phase outages on the move) and the hedges, fences and trees from
@@ -1484,25 +1485,29 @@ Nishi-Shinjuku's hedged plazas.
 Shinjuku Central Park (`--area park`) is such a place: since 2026-12-04
 it has its OSM scenery too, 1160 m of hedges, 225 m of fences and walls
 and 3 trees within 40 m of its 1022 m route, where the middle of the park
-has no building in the LiDAR's reach. One seed (0), clear, planar LiDAR,
-on 2026-12-04 (RMSE, max):
+has no building in the LiDAR's reach. Three seeds, clear, planar LiDAR,
+on 2026-12-04/05 (RMSE median / worst; every run reaches the goal):
 
 | Map | Factor graph | Hybrid |
 |-----|--------------|--------|
-| No OSM scenery (`--no-osm-scenery`) | 0.63 m, 3.2 m | 1.41 m, 8.7 m (1504 s) |
-| OSM, exact | 0.26 m, 1.5 m | 0.92 m, 4.7 m |
-| OSM, 1 m survey error | 0.91 m, 3.0 m | 0.89 m, 3.2 m |
-| same, `--osm-map-sigma 1` (mapping run 1) | 0.72 m, 3.0 m | 0.86 m, 3.2 m |
-| same, after 1 / 2 / 3 remap passes | 0.60 / 0.57 / 0.53 m, 2.5 m | 1.27 / 0.52 / 1.21 m, 6.0 m |
+| No OSM scenery (`--no-osm-scenery`) | 0.53 / 0.63 m | 1.90 / 2.78 m (max 20 m) |
+| OSM, exact | 0.26 / 0.36 m | 0.41 / 0.92 m |
+| OSM, 1 m survey error | 0.75 / 0.91 m | 0.89 / 0.98 m |
+| same, `--osm-map-sigma 1` (mapping run 1) | 0.72 / 0.92 m | 0.86 / 1.16 m |
+| same, after three remap passes | 0.53 / 0.63 m | 0.61 / 1.21 m |
 
-The hedges help here (the factor graph's 0.63 m without them becomes
-0.26 m with an exact map), a metre of map error takes all of it back
-(0.91 m), and the remedies give back a third of the difference
-(0.53 m); the map's error falls from 1.44 m to 0.81 m RMS, about as in
-Nishi-Shinjuku. The hybrid is too unsteady from run to run on this route
-to read anything from one seed (0.52-1.27 m on maps that differ little).
-All runs reach the goal. More seeds are needed before these numbers
-mean more than a direction.
+The hedges matter more here than in Nishi-Shinjuku: with an exact map
+they halve the factor graph's error and take the hybrid's from 1.9 m to
+0.4 m (without them it wanders up to 20 m off and once took 1524 s).
+A metre of map error takes the factor graph to worse than no hedges at
+all (0.75 m against 0.53 m) and leaves the hybrid at 0.9 m. Three remap
+passes bring the factor graph back to where it is without hedges
+(0.53 m), not to the exact map's 0.26 m, and the hybrid to 0.61 m, still
+better than without hedges, though one seed of three stays at 1.21 m.
+The map's error stalls at 0.8 m RMS after the second pass (0.6 m across
+the pieces), as in Nishi-Shinjuku, and here that is too much to gain
+from the hedges: the park is where the robot leans on them most, and
+where a map surveyed better than OSM would pay off.
 
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
