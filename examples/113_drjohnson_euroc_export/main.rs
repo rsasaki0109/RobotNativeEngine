@@ -667,7 +667,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     // (RNE_START_WAYPOINT), no preview images (RNE_NO_PREVIEW).
     let mut walkers = walkers::Walkers::from_env();
     if let Some(w) = walkers.as_mut() {
-        w.set_route(&route);
+        // The walkers keep to the route's positions (headings aside).
+        w.set_route(&route.iter().map(|&[x, z, _]| [x, z]).collect::<Vec<_>>());
     }
     // RNE_WALKER_SCENE: walkers with roles (scene_walkers.rs).
     let mut scene_walkers = match (std::env::var_os("RNE_WALKER_SCENE"), walkers.as_ref()) {
