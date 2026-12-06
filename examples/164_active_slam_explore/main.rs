@@ -44,7 +44,9 @@
 //! `--camera-aware` charges each frontier the metres of its route where the
 //! camera, by what it has seen so far, would not track.
 
+mod apartment;
 mod camera;
+mod drjohnson;
 mod render;
 mod worlds;
 
@@ -73,6 +75,10 @@ const MAX_TURN_RAD_S: f64 = 1.0;
 const LOOKAHEAD_M: f64 = 0.5;
 /// Clearance kept from mapped obstacles beyond the robot's radius.
 const SAFETY_MARGIN_M: f64 = 0.3;
+/// [`SAFETY_MARGIN_M`] with `--camera-map` (see [`costmap_config`]).
+const CAMERA_MAP_SAFETY_MARGIN_M: f64 = 0.15;
+/// How far from a frontier a camera goal may be (`--camera-map`).
+const VIEWPOINT_STANDOFF_M: f64 = 2.0;
 /// After a bump the robot backs off for this long.
 const BACKOFF_S: f64 = 1.0;
 const BACKOFF_M_S: f64 = 0.2;
@@ -135,7 +141,7 @@ fn main() {
         return;
     }
     let kind = value("--world").map_or(Kind::Warehouse, |w| {
-        Kind::parse(&w).expect("--world is warehouse, office, loop or maze")
+        Kind::parse(&w).expect("--world is warehouse, office, loop, maze, drjohnson or replicacad")
     });
     let seed: u64 = value("--seed").map_or(0, |s| s.parse().expect("--seed takes a number"));
     let scene = worlds::generate(kind, seed);
@@ -383,10 +389,14 @@ fn explorer_config(policy: ScorePolicy) -> ExplorerConfig {
         frontier: FrontierConfig {
             min_cluster_cells: 8,
         },
-        sensor: SensorModel {
-            range_m: LIDAR_RANGE_M,
-            fov_rad: std::f64::consts::TAU,
-            rays: 180,
+        sensor: if flag("--camera-map") {
+            SensorModel::camera(camera::RANGE_M, camera::FOV_RAD)
+        } else {
+            SensorModel {
+                range_m: LIDAR_RANGE_M,
+                fov_rad: std::f64::consts::TAU,
+                rays: 180,
+            }
         },
         costmap: costmap_config(),
         policy,
@@ -394,20 +404,35 @@ fn explorer_config(policy: ScorePolicy) -> ExplorerConfig {
         switch_margin: 0.5,
         hysteresis_radius_m: 1.0,
         escape_radius_m: 0.3,
+        // A camera sees a frontier from a distance: no need to drive onto it.
+        viewpoint_standoff_m: if flag("--camera-map") && !flag("--no-viewpoints") {
+            VIEWPOINT_STANDOFF_M
+        } else {
+            0.0
+        },
     }
 }
 
 fn costmap_config() -> CostmapConfig {
+    // The margin over the robot's radius absorbs the SLAM estimate's error
+    // (a few centimetres, up to about 0.3 m). The camera-map runs are in
+    // furnished interiors (`--world drjohnson`, `replicacad`) whose doorways
+    // and gaps between furniture a 0.55 m clearance closes, and their SLAM
+    // error stays at a few centimetres.
+    let margin = if flag("--camera-map") {
+        CAMERA_MAP_SAFETY_MARGIN_M
+    } else {
+        SAFETY_MARGIN_M
+    };
     CostmapConfig {
-        // A margin of 0.2 m over the robot's radius absorbs the SLAM
-        // estimate's error (a few centimetres, up to about 0.3 m).
-        inscribed_radius_m: ROBOT_RADIUS_M + SAFETY_MARGIN_M,
-        inflation_radius_m: ROBOT_RADIUS_M + SAFETY_MARGIN_M + 0.4,
+        inscribed_radius_m: ROBOT_RADIUS_M + margin,
+        inflation_radius_m: ROBOT_RADIUS_M + margin + 0.4,
         ..CostmapConfig::default()
     }
 }
 
 /// Explores the warehouse with `policy` until nothing reachable is left.
+#[allow(clippy::too_many_lines)] // TODO(cleanup): split the run loop (175/150 lines)
 fn explore(
     name: &'static str,
     policy: ScorePolicy,
@@ -422,6 +447,20 @@ fn explore(
     let mut loops = LoopBook::default();
     let mut tracker =
         number_arg("--bare").map(|fraction| camera::Tracker::new(scene, fraction, slam.grid()));
+    let mut camera_map = flag("--camera-map").then(|| camera::CameraMap::new(slam.grid()));
+    let mut route_log = camera::RouteLog::new(start);
+    let mut dumper = camera_map.as_ref().and_then(|m| {
+        std::env::args()
+            .skip_while(|a| a != "--dump")
+            .nth(1)
+            .map(|dir| {
+                camera::Dumper::new(
+                    &format!("{dir}/{}", name.to_lowercase().replace(' ', "_")),
+                    &m.grid,
+                    start,
+                )
+            })
+    });
     let free_samples = free_samples(scene, start);
     let dt = 1.0 / SCAN_HZ;
 
@@ -452,11 +491,15 @@ fn explore(
         if let Some(tracker) = tracker.as_mut() {
             tracker.sense(scene, truth, keyframe, slam.grid(), start);
         }
+        if let (true, Some(map)) = (keyframe, camera_map.as_mut()) {
+            map.observe(&scan, slam.pose(), &SlamConfig::default().scan);
+        }
         loops.note_closures(slam.loop_edge_indices().len());
 
         // Decide.
         since_plan_s += dt;
-        if path.is_none() || since_plan_s >= REPLAN_S {
+        let looking = camera_map.as_mut().and_then(|m| m.look_command(estimate));
+        if looking.is_none() && (path.is_none() || since_plan_s >= REPLAN_S) {
             since_plan_s = 0.0;
             match choose_goal(
                 &mut explorer,
@@ -465,6 +508,7 @@ fn explore(
                 path.as_ref(),
                 loops.open_loop_m,
                 tracker.as_ref(),
+                camera_map.as_ref().map(|m| &m.grid),
             ) {
                 Choice::Done => done = true,
                 Choice::Path {
@@ -490,10 +534,16 @@ fn explore(
         }
 
         // Act.
-        let (linear, angular, reached) = command(&mut backoff_s, path.as_ref(), estimate, dt);
+        let (linear, angular, reached) = looking.map_or_else(
+            || command(&mut backoff_s, path.as_ref(), estimate, dt),
+            |(linear, angular)| (linear, angular, false),
+        );
         if reached {
             explorer.clear_goal();
             path = None;
+            if let Some(map) = camera_map.as_mut() {
+                map.look_around(estimate);
+            }
         }
         let next = integrate(truth, linear, angular, dt);
         if scene.collides(next.x_m, next.y_m, ROBOT_RADIUS_M) {
@@ -514,11 +564,28 @@ fn explore(
         }
         odom = odom.compose(drifting_increment(trail[trail.len() - 1], truth));
         trail.push(truth);
+        route_log.record(truth);
 
-        let coverage = coverage(slam.grid(), &free_samples);
+        let coverage = coverage(
+            camera_map.as_ref().map_or(slam.grid(), |m| &m.grid),
+            &free_samples,
+        );
         if coverage >= 0.9 && time_to_90_s.is_none() {
             time_to_90_s = Some(time_s);
             distance_to_90_m = Some(distance_m);
+        }
+        if let (Some(d), Some(m), true) =
+            (dumper.as_mut(), camera_map.as_ref(), step.is_multiple_of(2))
+        {
+            d.record(
+                time_s,
+                &m.grid,
+                truth,
+                explorer.current().map(|c| c.goal),
+                path.as_ref(),
+                coverage,
+                looking.is_some(),
+            );
         }
         if render && step.is_multiple_of(FRAME_EVERY_STEPS) {
             frames.push(snapshot(
@@ -540,7 +607,10 @@ fn explore(
     }
 
     let time_s = step as f64 * dt;
-    let coverage = coverage(slam.grid(), &free_samples);
+    let coverage = coverage(
+        camera_map.as_ref().map_or(slam.grid(), |m| &m.grid),
+        &free_samples,
+    );
     let estimate = slam.pose();
     if render {
         let scan = scan_at(&backend, physics_world, truth, &spec);
@@ -548,6 +618,15 @@ fn explore(
             &view, start, &slam, &scan, truth, estimate, &trail, None, None, time_s, distance_m,
             coverage,
         ));
+    }
+    if let Some(d) = dumper.as_ref() {
+        d.finish();
+    }
+    if let Some(out) = std::env::args().skip_while(|a| a != "--route-out").nth(1) {
+        route_log.write(std::path::Path::new(&format!(
+            "{out}.{}",
+            name.to_lowercase().replace(' ', "_")
+        )));
     }
     let trajectory_error_m = mean_position_error(slam.graph().nodes(), &keyframe_truth);
     let bad_closures = bad_loop_closures(slam.graph(), &keyframe_truth);
@@ -720,8 +799,11 @@ fn choose_goal(
     current: Option<&Path2d>,
     open_loop_m: f64,
     tracker: Option<&camera::Tracker>,
+    explored: Option<&OccupancyGrid>,
 ) -> Choice {
-    let grid = slam.grid();
+    // With `--camera-map`, the frontiers are those of what the camera has
+    // seen; otherwise of the SLAM map.
+    let grid = explored.unwrap_or(slam.grid());
     // With `--camera-aware`, routes past walls the camera cannot track on
     // cost more.
     let camera = tracker
@@ -943,6 +1025,9 @@ fn drifting_increment(from: Pose2d, to: Pose2d) -> Pose2d {
 
 /// Points of the scene's free floor every 10 cm, in the map frame.
 fn free_samples(scene: &Scene, start: Pose2d) -> Vec<Vec3> {
+    if scene.name == "drjohnson" || scene.name == "replicacad" {
+        return reachable_samples(scene, start);
+    }
     let (min_x, max_x, min_z, max_z) = scene.interior;
     let step = 0.1;
     let mut samples = Vec::new();
@@ -956,6 +1041,34 @@ fn free_samples(scene: &Scene, start: Pose2d) -> Vec<Vec3> {
             x += step;
         }
         z += step;
+    }
+    samples
+}
+
+/// Floor samples every 0.1 m reachable from the start without crossing a
+/// footprint (checked at each sample and between neighbours): for a scene
+/// whose footprints only outline its floor, as `drjohnson`'s do.
+fn reachable_samples(scene: &Scene, start: Pose2d) -> Vec<Vec3> {
+    let step = 0.1;
+    let mut seen = std::collections::HashSet::new();
+    let mut queue = std::collections::VecDeque::from([(0_i64, 0_i64)]);
+    seen.insert((0_i64, 0_i64));
+    let mut samples = Vec::new();
+    while let Some((i, j)) = queue.pop_front() {
+        let (x, z) = (start.x_m + i as f64 * step, start.y_m + j as f64 * step);
+        samples.push(start.inverse().transform_point(Vec3::new(x, z, 0.0)));
+        for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let (ni, nj) = (i + di, j + dj);
+            let (nx, nz) = (start.x_m + ni as f64 * step, start.y_m + nj as f64 * step);
+            let (mx, mz) = (0.5 * (x + nx), 0.5 * (z + nz));
+            if !seen.contains(&(ni, nj))
+                && !scene.collides(nx, nz, 0.02)
+                && !scene.collides(mx, mz, 0.02)
+            {
+                seen.insert((ni, nj));
+                queue.push_back((ni, nj));
+            }
+        }
     }
     samples
 }

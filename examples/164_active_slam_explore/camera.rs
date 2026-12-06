@@ -282,3 +282,231 @@ impl Tracker {
         (self.losses, self.lost_steps as f64 * dt)
     }
 }
+
+/// What the camera has seen (`--camera-map`): the LiDAR's returns within
+/// the camera's field of view, integrated at the SLAM pose, so space counts
+/// as explored only once the camera has looked at it. The explorer then
+/// chooses frontiers of this map, which sends the robot to face every part
+/// of the room: what a visual SLAM needs to map it.
+pub(crate) struct CameraMap {
+    pub(crate) grid: OccupancyGrid,
+    /// The heading the robot is turning to after reaching a goal.
+    look_yaw: Option<f64>,
+}
+
+impl CameraMap {
+    pub(crate) fn new(like: &OccupancyGrid) -> Self {
+        Self {
+            grid: OccupancyGrid::new(
+                like.width(),
+                like.height(),
+                like.resolution_m(),
+                like.origin(),
+            )
+            .expect("camera map grid"),
+            look_yaw: None,
+        }
+    }
+
+    /// At a reached goal: turn to the heading, of eight, from which the
+    /// camera would see the most unknown area.
+    pub(crate) fn look_around(&mut self, at: Pose2d) {
+        let sensor = rne_explore::SensorModel::camera(RANGE_M, FOV_RAD);
+        self.look_yaw = (0..8)
+            .map(|k| {
+                let yaw = std::f64::consts::TAU * f64::from(k) / 8.0;
+                let pose = Pose2d::new(at.x_m, at.y_m, yaw);
+                (
+                    yaw,
+                    rne_explore::information_gain(&self.grid, pose, &sensor),
+                )
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(yaw, _)| yaw);
+    }
+
+    /// While turning to look: the in-place turn command, or `None` once
+    /// done (or not looking).
+    pub(crate) fn look_command(&mut self, estimate: Pose2d) -> Option<(f64, f64)> {
+        let target = self.look_yaw?;
+        let error = (target - estimate.yaw_rad + std::f64::consts::PI)
+            .rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
+        if error.abs() < 0.1 {
+            self.look_yaw = None;
+            return None;
+        }
+        Some((0.0, (2.0 * error).clamp(-1.0, 1.0)))
+    }
+
+    /// Integrates the beams of `scan` within the camera's field of view,
+    /// with the sensor at `pose` (the base, the LiDAR at its centre).
+    pub(crate) fn observe(
+        &mut self,
+        scan: &rne_nav::LaserScan2d,
+        pose: Pose2d,
+        config: &rne_nav::ScanIntegrationConfig,
+    ) {
+        let mut seen = scan.clone();
+        for (i, range) in seen.ranges_m.iter_mut().enumerate() {
+            let angle = scan.angle_min_rad + scan.angle_increment_rad * i as f64;
+            let off = (angle + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU)
+                - std::f64::consts::PI;
+            if off.abs() > 0.5 * FOV_RAD {
+                *range = f64::NAN;
+            }
+        }
+        rne_nav::integrate_scan(&mut self.grid, &seen, pose, config).expect("camera map update");
+    }
+}
+
+/// The truth trajectory as a waypoint route for example 113
+/// (`--route-out FILE`): a waypoint every 0.3 m, and a heading waypoint
+/// where the robot turned in place by 0.5 rad or more, so 113 can drive the
+/// same run with its camera and IMU and export it for visloc-rs. 113's
+/// heading turns the other way round (`yaw` about +y), so it is negated.
+pub(crate) struct RouteLog {
+    points: Vec<(f64, f64, Option<f64>)>,
+    last: Pose2d,
+}
+
+impl RouteLog {
+    pub(crate) fn new(start: Pose2d) -> Self {
+        Self {
+            points: vec![(start.x_m, start.y_m, None)],
+            last: start,
+        }
+    }
+
+    pub(crate) fn record(&mut self, truth: Pose2d) {
+        let moved = (truth.x_m - self.last.x_m).hypot(truth.y_m - self.last.y_m);
+        let turned = (truth.yaw_rad - self.last.yaw_rad + std::f64::consts::PI)
+            .rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
+        if moved >= 0.3 {
+            self.points.push((truth.x_m, truth.y_m, None));
+            self.last = truth;
+        } else if moved < 0.1 && turned.abs() >= 0.5 {
+            self.points
+                .push((truth.x_m, truth.y_m, Some(-truth.yaw_rad)));
+            self.last = truth;
+        }
+    }
+
+    /// `x,z;x,z,yaw;...` for `RNE_WAYPOINTS`.
+    pub(crate) fn write(&self, path: &std::path::Path) {
+        let text: Vec<String> = self
+            .points
+            .iter()
+            .map(|(x, z, yaw)| match yaw {
+                Some(yaw) => format!("{x:.3},{z:.3},{yaw:.4}"),
+                None => format!("{x:.3},{z:.3}"),
+            })
+            .collect();
+        std::fs::write(path, text.join(";")).expect("write the route");
+    }
+}
+
+/// Run state for a figure (`--dump DIR`, with `--camera-map`): every other
+/// step, the camera map (`grid_N.bin`, one byte a cell: 0 unknown, 1 free,
+/// 2 occupied), its frontiers, the goal and path (map frame), the true pose
+/// (world), coverage and whether the robot is turning to look, as one JSON
+/// line of `steps.jsonl`. `meta.json` holds the grid's shape and the start.
+pub(crate) struct Dumper {
+    dir: std::path::PathBuf,
+    lines: String,
+    count: usize,
+}
+
+impl Dumper {
+    pub(crate) fn new(dir: &str, grid: &OccupancyGrid, start: Pose2d) -> Self {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).expect("dump directory");
+        let origin = grid.origin();
+        std::fs::write(
+            dir.join("meta.json"),
+            format!(
+                "{{\"width\":{},\"height\":{},\"resolution\":{},\"origin\":[{},{},{}],\"start\":[{},{},{}]}}",
+                grid.width(),
+                grid.height(),
+                grid.resolution_m(),
+                origin.x_m,
+                origin.y_m,
+                origin.yaw_rad,
+                start.x_m,
+                start.y_m,
+                start.yaw_rad
+            ),
+        )
+        .expect("write meta.json");
+        Self {
+            dir,
+            lines: String::new(),
+            count: 0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn record(
+        &mut self,
+        time_s: f64,
+        grid: &OccupancyGrid,
+        truth: Pose2d,
+        goal: Option<Pose2d>,
+        path: Option<&rne_nav::Path2d>,
+        coverage: f64,
+        looking: bool,
+    ) {
+        let cells: Vec<u8> = (0..grid.height())
+            .flat_map(|y| (0..grid.width()).map(move |x| (x, y)))
+            .map(|(x, y)| {
+                let c = GridCoord {
+                    x: x as isize,
+                    y: y as isize,
+                };
+                if grid.is_occupied(c) {
+                    2
+                } else if grid.is_known(c) {
+                    1
+                } else {
+                    0
+                }
+            })
+            .collect();
+        std::fs::write(self.dir.join(format!("grid_{}.bin", self.count)), cells).expect("grid");
+        let frontiers: Vec<String> = rne_explore::extract_frontiers(
+            grid,
+            &rne_explore::FrontierConfig {
+                min_cluster_cells: 8,
+            },
+        )
+        .iter()
+        .flat_map(|f| f.cells.iter().map(|c| format!("[{},{}]", c.x, c.y)))
+        .collect();
+        let path: Vec<String> = path
+            .map(|p| {
+                p.waypoints()
+                    .iter()
+                    .map(|w| format!("[{:.3},{:.3}]", w.x_m, w.y_m))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let goal = goal.map_or("null".to_string(), |g| {
+            format!("[{:.3},{:.3}]", g.x_m, g.y_m)
+        });
+        self.lines.push_str(&format!(
+            "{{\"t\":{time_s:.2},\"grid\":{},\"truth\":[{:.3},{:.3},{:.4}],\"goal\":{goal},\"path\":[{}],\"frontiers\":[{}],\"coverage\":{coverage:.4},\"looking\":{looking}}}\n",
+            self.count,
+            truth.x_m,
+            truth.y_m,
+            truth.yaw_rad,
+            path.join(","),
+            frontiers.join(",")
+        ));
+        self.count += 1;
+    }
+
+    pub(crate) fn finish(&self) {
+        std::fs::write(self.dir.join("steps.jsonl"), &self.lines).expect("write steps.jsonl");
+    }
+}

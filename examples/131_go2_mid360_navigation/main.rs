@@ -878,6 +878,7 @@ fn explorer_config() -> ExplorerConfig {
         switch_margin: 0.5,
         hysteresis_radius_m: 1.0,
         escape_radius_m: 0.3,
+        viewpoint_standoff_m: 0.0,
     }
 }
 
