@@ -1,10 +1,13 @@
-//! Shared input parsing for the KITTI splat drive examples (160, 161).
+//! Shared input parsing for the KITTI splat drive examples (160, 161), and the spinning
+//! LiDAR model of example 165 ([`spin_lidar`]).
 //!
 //! A long drive is reconstructed as several splats, one per stretch of the route, because one
 //! splat of the whole route does not fit a CPU renderer's buffers. The examples switch splat
 //! (and localization map) by the KITTI frame of the car's closest path point.
 
 use rne_math::{DMat4, DVec3, Quat, Transform3, Vec3};
+
+pub mod spin_lidar;
 use std::path::{Path, PathBuf};
 
 /// The path the car follows, thinned to points at least 1 m apart.
