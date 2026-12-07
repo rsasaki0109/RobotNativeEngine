@@ -1,0 +1,1 @@
+- Example 152: `--pointcloud-map` gives the robot a prior map of PLATEAU's buildings plus the point cloud's low single-return cells (hard objects, not leaves). It is a little better than buildings alone in Nishi-Shinjuku and worse in the park; a map holding every low cell, even the world's own, makes the scan matches slide among shrubs.

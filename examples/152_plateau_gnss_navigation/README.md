@@ -1617,6 +1617,37 @@ is near its error in the box world (0.46-0.75 m). So with the real
 world as the test, the map to use is PLATEAU's buildings alone, or a map
 built from the point cloud, not OSM's objects.
 
+`--pointcloud-map` (which implies `--pointcloud-world`) tries the last:
+the map is PLATEAU's buildings and the cloud's low cells as the world
+has them, but only from pulses that came back once, as walls, planters,
+bollards and cars return them; leaves let the beam through and return
+it several times. Those cells (2544 of 5635 m² in Nishi-Shinjuku, 1372
+of 5084 m² in the park) are not the world's own cells, since leaves at
+the edge of a solid cell are not in the map. Clear, three seeds, on
+2026-12-07 (RMSE; the PLATEAU-only column repeats the table above):
+
+| Area | Localizer | PLATEAU only | + every low cell of the cloud (the world's own) | + its single returns (`--pointcloud-map`) |
+|------|-----------|--------------|------------------------------------------------|------------------------------------------|
+| Nishi-Shinjuku | factor graph | 0.26 / 0.15 / 0.26 m | 0.44 / 0.32 / 0.20 m | 0.19 / 0.15 / 0.18 m |
+| Nishi-Shinjuku | hybrid | 0.21 / 0.26 / 0.37 m | 0.29 / 0.30 / 0.29 m | 0.20 / 0.39 / 0.22 m |
+| Central Park | factor graph | 0.55 / 0.64 / 0.46 m | 1.43 / 4.29 / 0.90 m | 0.91 / 0.75 / 0.79 m |
+| Central Park | hybrid | 0.93 / 2.05 / 0.65 m | 2.37 / 4.65 m, and one run of three short of the goal (9.6 m) | 1.13 / 2.12 / 1.39 m |
+
+Even the world's own cells as the map make things worse, so the map's
+accuracy is not what limits it. Traced (park, seed 1, factor graph), the
+scan matches 20-35 s in pull the estimate 3-4 m off where the path runs
+between shrubs, and it stays 5-9 m off for a minute and a half before
+GNSS brings it back. With the shrubs in the map every scan point lies
+near something, so a shifted scan scores about as well as the true one;
+with buildings alone the scan's returns from the shrubs are left out as
+unmapped (as pedestrians are), and what is left, the buildings, fixes the
+pose. Keeping only the single returns fixes most of that (4.29 to
+0.75 m) and in Nishi-Shinjuku makes the factor graph a little better
+than buildings alone (0.15-0.19 m), but in the park it is still worse
+than buildings alone. There the hybrid's trouble is the same with every
+map: 5-12 safety stops a walk at clutter beside the path and minutes of
+dead reckoning.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those

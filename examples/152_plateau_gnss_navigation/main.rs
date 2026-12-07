@@ -1067,19 +1067,28 @@ fn write_map(
     writer.write_image_data(&rgb).map_err(|e| e.to_string())
 }
 
-/// Whether `--pointcloud-world` was given.
+/// Whether `--pointcloud-world` or `--pointcloud-map` was given.
 fn pointcloud_world() -> bool {
-    std::env::args().any(|a| a == "--pointcloud-world")
+    std::env::args().any(|a| a == "--pointcloud-world" || a == "--pointcloud-map")
 }
 
 /// With `--pointcloud-world`, how much of Tokyo's point cloud the LiDAR
 /// sees along `route`.
 fn describe_pointcloud_world(city: &PlateauCity, route: &[(f64, f64)]) -> Result<(), String> {
     if pointcloud_world() {
-        let clutter = survey::clutter(city, route)?;
+        let (clutter, map) = survey::clutter(city, route)?;
+        let area = |c: &survey::Clutter| c.cells.len() as f64 * c.cell_m * c.cell_m;
+        let map = if std::env::args().any(|a| a == "--pointcloud-map") {
+            format!(
+                "the map is PLATEAU's buildings and the single returns of it ({:.0} m²)",
+                area(&map)
+            )
+        } else {
+            "the map is as before".to_owned()
+        };
         println!(
-            "  the planar LiDAR sees PLATEAU's buildings and Tokyo's point cloud: {:.0} m² of it stands 0.15-1.6 m tall within reach ({} cells cleared from the route's way); the map is as before",
-            clutter.cells.len() as f64 * clutter.cell_m * clutter.cell_m,
+            "  the planar LiDAR sees PLATEAU's buildings and Tokyo's point cloud: {:.0} m² of it stands 0.15-1.6 m tall within reach ({} cells cleared from the route's way); {map}",
+            area(&clutter),
             clutter.cleared
         );
     }

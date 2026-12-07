@@ -145,15 +145,33 @@ pub(crate) struct Clutter {
     pub(crate) cleared: usize,
 }
 
-/// The point cloud's low returns near the route, gathered in cells.
-pub(crate) fn clutter(city: &PlateauCity, route: &[(f64, f64)]) -> Result<Clutter, String> {
-    Ok(clutter_cells(&load(city, route)?, route))
+/// The point cloud's low returns near the route, gathered in cells: all
+/// of them (the world for `--pointcloud-world`), and those of pulses that
+/// came back once (the map for `--pointcloud-map`: walls, planters,
+/// bollards, cars; leaves let the beam through and return it several
+/// times, and the scans they give are left out of the matches as
+/// unmapped).
+pub(crate) fn clutter(
+    city: &PlateauCity,
+    route: &[(f64, f64)],
+) -> Result<(Clutter, Clutter), String> {
+    let cloud = load(city, route)?;
+    Ok((
+        clutter_cells(&cloud, route, false),
+        clutter_cells(&cloud, route, true),
+    ))
 }
 
-fn clutter_cells(cloud: &Cloud, route: &[(f64, f64)]) -> Clutter {
+/// Gathers the cloud's low returns in cells; `solid_only` keeps the
+/// pulses that came back once.
+fn clutter_cells(cloud: &Cloud, route: &[(f64, f64)], solid_only: bool) -> Clutter {
     let key = |x: f64| (x / CLUTTER_CELL_M).floor() as i64;
     let mut counts: HashMap<(i64, i64), u32> = HashMap::new();
-    for (p, _) in &cloud.points {
+    for (p, _) in cloud
+        .points
+        .iter()
+        .filter(|(_, several)| !(solid_only && *several))
+    {
         if (CLUTTER_BAND_M.0..=CLUTTER_BAND_M.1).contains(&f64::from(p[2])) {
             *counts
                 .entry((key(f64::from(p[0])), key(f64::from(p[1]))))
@@ -589,13 +607,35 @@ mod tests {
             ground_cells: 0,
             sheets: Vec::new(),
         };
-        let clutter = clutter_cells(&cloud, &[(-20.0, 0.0), (20.0, 0.0)]);
+        let clutter = clutter_cells(&cloud, &[(-20.0, 0.0), (20.0, 0.0)], false);
         assert!(clutter.cleared >= 1);
         assert!(!clutter.cells.is_empty());
         assert!(clutter
             .cells
             .iter()
             .all(|&(x, y)| (9.9..11.1).contains(&x) && (2.9..3.5).contains(&y)));
+    }
+
+    #[test]
+    fn the_map_keeps_what_returned_the_beam_once() {
+        let route = [(-20.0, 0.0), (20.0, 0.0)];
+        let mut points = Vec::new();
+        for k in 0..5 {
+            // A planter 3 m north: single returns.
+            points.push(([0.1 * k as f32, 3.05, 0.6], false));
+            // Shrubs 3 m south: the beam goes on through the leaves.
+            points.push(([0.1 * k as f32, -3.05, 0.6], true));
+        }
+        let cloud = Cloud {
+            points,
+            ground_cells: 0,
+            sheets: Vec::new(),
+        };
+        let world = clutter_cells(&cloud, &route, false);
+        let map = clutter_cells(&cloud, &route, true);
+        assert!(world.cells.iter().any(|&(_, y)| y < 0.0));
+        assert!(map.cells.iter().any(|&(_, y)| y > 0.0));
+        assert!(map.cells.iter().all(|&(_, y)| y > 0.0));
     }
 
     #[test]

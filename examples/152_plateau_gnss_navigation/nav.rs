@@ -757,39 +757,52 @@ pub(crate) fn osm_map_sigma_m() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// `--pointcloud-world`.
+/// `--pointcloud-world`, or `--pointcloud-map` (which implies it).
 fn pointcloud_world_flag() -> bool {
-    std::env::args().any(|a| a == "--pointcloud-world")
+    std::env::args().any(|a| a == "--pointcloud-world" || a == "--pointcloud-map")
+}
+
+/// `--pointcloud-map`.
+fn pointcloud_map_flag() -> bool {
+    std::env::args().any(|a| a == "--pointcloud-map")
 }
 
 /// With `--pointcloud-world`, the slice the LiDAR scans: PLATEAU's
 /// buildings alone, and every cell the point cloud's low returns fall in
-/// ([`crate::survey::clutter`]).
-fn pointcloud_world(city: &PlateauCity, route: &[(f64, f64)]) -> Option<OccupancyGrid> {
+/// ([`crate::survey::clutter`]); with `--pointcloud-map` also the prior
+/// map, built the same way from every other return.
+fn pointcloud_world(
+    city: &PlateauCity,
+    route: &[(f64, f64)],
+) -> Option<(OccupancyGrid, Option<OccupancyGrid>)> {
     if !pointcloud_world_flag() {
         return None;
     }
-    let mut slice = build_prior_map(&city.buildings_only(), route);
-    let clutter =
+    let buildings = build_prior_map(&city.buildings_only(), route);
+    let (world, map) =
         crate::survey::clutter(city, route).unwrap_or_else(|e| panic!("--pointcloud-world: {e}"));
-    let fine = (clutter.cell_m / slice.resolution_m()).round().max(1.0) as isize;
-    for &(x, y) in &clutter.cells {
-        let corner = (
-            x - 0.5 * clutter.cell_m + 0.5 * slice.resolution_m(),
-            y - 0.5 * clutter.cell_m + 0.5 * slice.resolution_m(),
-        );
-        if let Some(c) = slice.world_to_grid(Vec3::new(corner.0, corner.1, 0.0)) {
-            for dy in 0..fine {
-                for dx in 0..fine {
-                    slice.mark_occupied(GridCoord {
-                        x: c.x + dx,
-                        y: c.y + dy,
-                    });
+    let draw = |clutter: &crate::survey::Clutter| {
+        let mut slice = buildings.clone();
+        let fine = (clutter.cell_m / slice.resolution_m()).round().max(1.0) as isize;
+        for &(x, y) in &clutter.cells {
+            let corner = (
+                x - 0.5 * clutter.cell_m + 0.5 * slice.resolution_m(),
+                y - 0.5 * clutter.cell_m + 0.5 * slice.resolution_m(),
+            );
+            if let Some(c) = slice.world_to_grid(Vec3::new(corner.0, corner.1, 0.0)) {
+                for dy in 0..fine {
+                    for dx in 0..fine {
+                        slice.mark_occupied(GridCoord {
+                            x: c.x + dx,
+                            y: c.y + dy,
+                        });
+                    }
                 }
             }
         }
-    }
-    Some(slice)
+        slice
+    };
+    Some((draw(&world), pointcloud_map_flag().then(|| draw(&map))))
 }
 
 /// What the planar LiDAR scans, and the robot's prior map of it: the
@@ -831,7 +844,8 @@ impl ScanWorld {
         // whatever the point cloud has standing low (crate::survey), not the
         // synthetic furniture and OSM boxes; the map stays as it was.
         let (slice, surveyed) = match pointcloud_world(city, route) {
-            Some(world) => (world, Some(surveyed.unwrap_or(slice))),
+            Some((world, Some(map))) => (world, Some(map)),
+            Some((world, None)) => (world, Some(surveyed.unwrap_or(slice))),
             None => (slice, surveyed),
         };
         Self {
