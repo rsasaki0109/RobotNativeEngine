@@ -408,6 +408,7 @@ fn with_flags(options: RunOptions) -> RunOptions {
         ghost: std::env::args().any(|a| a == "--ghost"),
         unknown_start: std::env::args().any(|a| a == "--unknown-start"),
         lidarloc: std::env::args().any(|a| a == "--lidarloc"),
+        realistic_sensors: std::env::args().any(|a| a == "--realistic-sensors"),
         ..options
     }
 }
@@ -481,6 +482,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 ghost: false,
                 unknown_start: false,
                 lidarloc: false,
+                realistic_sensors: false,
             },
         ),
         (
@@ -498,6 +500,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 ghost: false,
                 unknown_start: false,
                 lidarloc: false,
+                realistic_sensors: false,
             },
         ),
         (
@@ -515,6 +518,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 ghost: false,
                 unknown_start: false,
                 lidarloc: false,
+                realistic_sensors: false,
             },
         ),
         (
@@ -532,6 +536,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 ghost: false,
                 unknown_start: false,
                 lidarloc: false,
+                realistic_sensors: false,
             },
         ),
         (
@@ -549,6 +554,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 ghost: false,
                 unknown_start: false,
                 lidarloc: false,
+                realistic_sensors: false,
             },
         ),
     ]
@@ -582,6 +588,7 @@ fn condition_runs() -> Vec<(&'static str, RunOptions, f64)> {
         ghost: false,
         unknown_start: false,
         lidarloc: false,
+        realistic_sensors: false,
     };
     let crowd = Weather {
         pedestrians: PEDESTRIANS,

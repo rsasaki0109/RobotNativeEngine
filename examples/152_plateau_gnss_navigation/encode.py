@@ -12,6 +12,7 @@ example's `--render`. Needs Pillow (see requirements.txt).
 
 import argparse
 import json
+import math
 import pathlib
 
 from PIL import Image, ImageDraw, ImageFont
@@ -95,6 +96,134 @@ class Minimap:
         ly = y + self.size + 2
         out.text((x, ly), "robot", font=small, fill=ROBOT_COLOUR)
         out.text((x + out.textlength("robot  ", font=small), ly), "without GNSS", font=small, fill=GHOST_COLOUR)
+
+
+SKY_COLOURS = {
+    "los": (60, 230, 120),
+    "nlos": (255, 60, 50),
+    "diffracted": (170, 90, 255),
+    "blocked": (120, 120, 120),
+}
+
+
+def sky_plot(image, frame, size, heading_rad=None):
+    """A sky plot in the top-right corner: north up, the horizon at the rim,
+    the zenith at the centre; each satellite above the horizon coloured by how
+    its signal arrives (line of sight, reflected, diffracted, blocked)."""
+    sky = frame.get("sky")
+    if sky is None:
+        return
+    draw = ImageDraw.Draw(image, "RGBA")
+    pad = max(6, size // 16)
+    cx, cy = image.width - size // 2 - pad, size // 2 + pad
+    r = size // 2 - 2
+    draw.ellipse([cx - r - 2, cy - r - 2, cx + r + 2, cy + r + 2], fill=(10, 12, 18, 150))
+    for elevation in (0, 30, 60):
+        rr = r * (90 - elevation) / 90
+        draw.ellipse([cx - rr, cy - rr, cx + rr, cy + rr], outline=(200, 200, 200, 110), width=1)
+    draw.line([cx - r, cy, cx + r, cy], fill=(200, 200, 200, 80))
+    draw.line([cx, cy - r, cx, cy + r], fill=(200, 200, 200, 80))
+    label = font(max(9, size // 11))
+    draw.text((cx - label.size // 3, cy - r - 1), "N", font=label, fill=(235, 235, 235))
+    dot = max(4, size // 30)
+    tag = font(max(10, size // 17))
+    placed = []  # label boxes, and the satellites' marks, to avoid
+
+    def mark(x, y, system, colour, hollow):
+        outline = colour + (230,) if hollow else (10, 12, 18, 255)
+        fill = None if hollow else colour + (255,)
+        if system == "E":
+            draw.rectangle([x - dot, y - dot, x + dot, y + dot], fill=fill, outline=outline)
+        elif system == "C":
+            draw.polygon([(x, y - dot - 1), (x + dot + 1, y + dot), (x - dot - 1, y + dot)], fill=fill, outline=outline)
+        elif system == "J":
+            d = dot + 1
+            draw.polygon([(x, y - d), (x + d, y), (x, y + d), (x - d, y)], fill=fill, outline=outline)
+        else:
+            draw.ellipse([x - dot, y - dot, x + dot, y + dot], fill=fill, outline=outline)
+
+    points = []
+    for entry in sky:
+        az, el, path, system = entry[:4]
+        prn = entry[4] if len(entry) > 4 else None
+        rr = r * (90 - el) / 90
+        a = math.radians(az)
+        points.append((cx + rr * math.sin(a), cy - rr * math.cos(a), path, system, prn))
+    for x, y, *_ in points:
+        placed.append((x - dot, y - dot, x + dot, y + dot))
+    # Blocked first, so the received ones draw on top.
+    for x, y, path, system, _prn in sorted(points, key=lambda p: p[2] != "blocked"):
+        mark(x, y, system, SKY_COLOURS.get(path, (200, 200, 200)), path == "blocked")
+    # Names where they fit: the reflected and diffracted first, then QZSS,
+    # then the rest received; the blocked are left unnamed.
+    rank = {"nlos": 0, "diffracted": 0, "los": 2}
+    named = [p for p in points if p[2] != "blocked" and p[4] is not None]
+    named.sort(key=lambda p: rank.get(p[2], 3) - (p[3] == "J"))
+    for x, y, path, system, prn in named:
+        name = f"{system}{prn:02d}"
+        w = draw.textlength(name, font=tag)
+        for lx, ly in ((x + dot + 2, y - tag.size / 2), (x - dot - 2 - w, y - tag.size / 2), (x - w / 2, y - dot - tag.size - 1), (x - w / 2, y + dot + 1)):
+            box = (lx - 1, ly, lx + w + 1, ly + tag.size)
+            inside = math.hypot((box[0] + box[2]) / 2 - cx, (box[1] + box[3]) / 2 - cy) < r
+            others = [b for b in placed if not (b[0] <= x <= b[2] and b[1] <= y <= b[3])]
+            if inside and not any(box[0] < b[2] and b[0] < box[2] and box[1] < b[3] and b[1] < box[3] for b in others):
+                colour = (255, 150, 140) if path in ("nlos", "diffracted") else (235, 235, 235)
+                draw.text((lx, ly - 1), name, font=tag, fill=colour, stroke_width=2, stroke_fill=(10, 12, 18))
+                placed.append(box)
+                break
+    counts = {k: sum(1 for s in sky if s[2] == k) for k in SKY_COLOURS}
+    small = font(max(9, size // 16))
+    parts = [
+        (f"{counts['los']} direct", SKY_COLOURS["los"]),
+        (f"{counts['nlos']} reflected", (255, 110, 100)),
+        (f"{counts['diffracted']} diffracted", (190, 130, 255)),
+        (f"{counts['blocked']} blocked", (190, 190, 190)),
+    ]
+    gap = draw.textlength("  ", font=small)
+    tw = sum(draw.textlength(t, font=small) for t, _ in parts) + gap * (len(parts) - 1)
+    x = min(cx - tw / 2, image.width - tw - 4)
+    y = cy + r + 4
+    draw.rectangle([x - 3, y, x + tw + 3, y + small.size + 2], fill=(10, 12, 18, 150))
+    for text, colour in parts:
+        draw.text((x, y), text, font=small, fill=colour)
+        x += draw.textlength(text, font=small) + gap
+    # The shapes' legend.
+    y += small.size + 4
+    legend = [("G", "GPS"), ("E", "Galileo"), ("C", "BeiDou"), ("J", "QZSS")]
+    widths = [dot * 2 + 4 + draw.textlength(n, font=small) for _, n in legend]
+    tw = sum(widths) + gap * (len(legend) - 1)
+    x = min(cx - tw / 2, image.width - tw - 4)
+    draw.rectangle([x - 3, y, x + tw + 3, y + small.size + 2], fill=(10, 12, 18, 150))
+    for (system, name), w in zip(legend, widths):
+        mark(x + dot, y + small.size / 2 + 1, system, (225, 225, 225), False)
+        draw.text((x + dot * 2 + 4, y), name, font=small, fill=(225, 225, 225))
+        x += w + gap
+
+
+def caption(image, area, frame, width):
+    """`--clean`: one caption line at the bottom, nothing over the scene."""
+    scale = width / image.width
+    image = image.resize((width, round(image.height * scale)), Image.LANCZOS)
+    draw = ImageDraw.Draw(image, "RGBA")
+    small = font(max(11, width // 48))
+    pad = width // 60
+    top = image.height - small.size - 2 * pad
+    draw.rectangle([0, top, width, image.height], fill=(10, 12, 18, 150))
+    colour = SOURCE_COLOURS.get(frame["source"], (220, 220, 220))
+    name = SOURCE_NAMES.get(frame["source"], frame["source"])
+    text = f"{area}   localization: "
+    draw.text((pad, top + pad), text, font=small, fill=(235, 235, 235))
+    x = pad + draw.textlength(text, font=small)
+    draw.text((x, top + pad), name, font=small, fill=colour)
+    x += draw.textlength(name + "   ", font=small)
+    draw.text(
+        (x, top + pad),
+        f"error {frame['error_m']:.2f} m",
+        font=small,
+        fill=(235, 235, 235),
+    )
+    sky_plot(image, frame, width // 3)
+    return image
 
 
 def hud(image, area, frame, width, timeline, constellation="GPS+Galileo+QZSS", minimap=None):
@@ -186,6 +315,47 @@ def hud(image, area, frame, width, timeline, constellation="GPS+Galileo+QZSS", m
     return image
 
 
+# Sky gradients (zenith, horizon) for `--sky`: the renderer leaves the sky
+# transparent.
+SKIES = {
+    "day": ((96, 140, 205), (196, 214, 232)),
+    "evening": ((58, 74, 128), (246, 168, 104)),
+}
+
+
+def with_sky(image, sky):
+    """Puts a vertical gradient behind the frame's transparent sky."""
+    if sky is None:
+        return image.convert("RGB")
+    (zr, zg, zb), (hr, hg, hb) = SKIES[sky]
+    width, height = image.size
+    horizon = int(height * 0.55)
+    gradient = Image.new("RGBA", (1, height))
+    for y in range(height):
+        f = min(y / horizon, 1.0) ** 1.4
+        gradient.putpixel(
+            (0, y),
+            (
+                round(zr + (hr - zr) * f),
+                round(zg + (hg - zg) * f),
+                round(zb + (hb - zb) * f),
+                255,
+            ),
+        )
+    gradient = gradient.resize((width, height))
+    return Image.alpha_composite(gradient, image.convert("RGBA")).convert("RGB")
+
+
+def graded(image, grade):
+    """`--grade warm`: an evening grade, warmer highlights and cooler shadows."""
+    if grade is None:
+        return image
+    r, g, b = image.split()
+    r = r.point(lambda v: min(255, round(v * 1.08)))
+    b = b.point(lambda v: round(v * 0.90))
+    return Image.merge("RGB", (r, g, b))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("capture", type=pathlib.Path)
@@ -195,6 +365,17 @@ def main():
     parser.add_argument("--width", type=int, default=560)
     parser.add_argument("--colors", type=int, default=64)
     parser.add_argument("--label", default="", help="what the run shows, after the area in the title")
+    parser.add_argument(
+        "--clean",
+        action="store_true",
+        help="one caption line at the bottom instead of the HUD and the minimap",
+    )
+    parser.add_argument("--grade", choices=["warm"], help="colour grade the frames")
+    parser.add_argument(
+        "--sky",
+        choices=sorted(SKIES),
+        help="paint this sky behind the frames' transparent sky (as rendered without it)",
+    )
     args = parser.parse_args()
 
     meta = json.loads((args.capture / "frames.json").read_text())
@@ -203,8 +384,11 @@ def main():
     images = []
     for k in range(0, len(meta["frames"]), args.stride):
         frame = meta["frames"][k]
-        image = Image.open(args.capture / frame["file"]).convert("RGB")
+        image = graded(with_sky(Image.open(args.capture / frame["file"]), args.sky), args.grade)
         area = f"{meta['area']}, {args.label}" if args.label else meta["area"]
+        if args.clean:
+            images.append(caption(image, area, frame, args.width))
+            continue
         images.append(
             hud(
                 image,
