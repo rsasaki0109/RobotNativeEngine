@@ -1509,6 +1509,25 @@ the pieces), as in Nishi-Shinjuku, and here that is too much to gain
 from the hedges: the park is where the robot leans on them most, and
 where a map surveyed better than OSM would pay off.
 
+Why the map's error stalls was traced on 2026-12-06/07 (factor graph,
+clear, seed 0, two passes) by placing the kept scan points by the true
+pose instead of the estimate. The fences and trees then come out almost
+exact (0.04-0.06 m across the fences, against 0.2-0.5 m placed by the
+estimate), so for them the rest is the estimate's own error, written
+into the map. The hedges did not (0.35-0.38 m across even from the true
+pose): the fit pulled the points that came back from inside the leaves
+onto the face, pushing each hedge away from the robot by about the
+beams' 0.3 m depth. It now leaves points inside an object alone and
+moves the object by the points outside it only (`remap.rs`), which takes
+the hedges to 0.13-0.15 m across from the true pose. Placed by the
+estimate, as the robot has to, the gain is smaller (the hedges' error
+across goes 0.63 to 0.48 m in Nishi-Shinjuku and 0.62 to 0.56 m in the
+park after two passes; the run on that map 0.23 to 0.21 m and 0.57 to
+0.52 m), and the tables above are from before the change. What is left
+is mostly the estimate's error: with the true pose the run on the
+remapped map is 0.12-0.13 m in Nishi-Shinjuku and 0.37-0.38 m in the
+park.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those

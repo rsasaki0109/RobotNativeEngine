@@ -1,0 +1,1 @@
+- Example 152 `--osm-remap` no longer pulls the returns from inside a hedge's leaves onto its face, which pushed each remapped hedge about 0.3 m away from the robot.

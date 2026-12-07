@@ -101,7 +101,7 @@ impl Gate {
     }
 
     /// The piece nearest a point within `gate`, with each group moved by
-    /// `shift`, and the nearest point on its outline.
+    /// `shift`, and its point nearest (see [`nearest_point`]).
     fn nearest(
         &self,
         p: (f64, f64),
@@ -114,7 +114,7 @@ impl Gate {
             .map(|&i| {
                 let piece = &self.pieces[i];
                 let (sx, sy) = shift.get(&piece.group).copied().unwrap_or((0.0, 0.0));
-                let q = outline_point(piece, (sx, sy), p);
+                let q = nearest_point(piece, (sx, sy), p);
                 (i, q, (p.0 - q.0).hypot(p.1 - q.1))
             })
             .filter(|(_, _, d)| *d < gate)
@@ -130,51 +130,53 @@ fn bucket(p: (f64, f64)) -> (i64, i64) {
     )
 }
 
-/// The point on a piece's outline (moved by `shift`) nearest `p`: a scan
-/// point lies on the surface, whether `p` is outside the box or in it.
-fn outline_point(piece: &OsmPiece, shift: (f64, f64), p: (f64, f64)) -> (f64, f64) {
+/// The point of a piece (moved by `shift`), taken as filled, nearest
+/// `p`: `p` itself when it is inside. A beam goes into a hedge's leaves
+/// before it returns (0.3 m on average), so a point inside the box is
+/// where the hedge is and says nothing about where to move it; pulling it
+/// onto the face would push the hedge away from the robot by about that
+/// depth.
+fn nearest_point(piece: &OsmPiece, shift: (f64, f64), p: (f64, f64)) -> (f64, f64) {
     let (c, s) = (piece.yaw.cos(), piece.yaw.sin());
     let (cx, cy) = (piece.center.0 + shift.0, piece.center.1 + shift.1);
     let (dx, dy) = (p.0 - cx, p.1 - cy);
     let (u, v) = (c * dx + s * dy, -s * dx + c * dy);
     let (a, b) = (0.5 * piece.size_m.0, 0.5 * piece.size_m.1);
-    let (mut qu, mut qv) = (u.clamp(-a, a), v.clamp(-b, b));
-    if u.abs() <= a && v.abs() <= b {
-        // Inside: onto the nearest face.
-        if a - u.abs() < b - v.abs() {
-            qu = a.copysign(u);
-        } else {
-            qv = b.copysign(v);
-        }
-    }
+    let (qu, qv) = (u.clamp(-a, a), v.clamp(-b, b));
     (cx + c * qu - s * qv, cy + s * qu + c * qv)
 }
 
 /// How far to move each mapped OSM object (by mesh object id) onto the
 /// scan points a run kept ([`Gate::keeps`]): one translation per way or
-/// tree, fitted by moving it by the mean offset of the points nearest it,
-/// through narrowing gates ([`FIT_GATES_M`]). Objects with fewer than
-/// [`MIN_POINTS`] points stay where they are.
+/// tree, fitted by moving it by the mean offset of the points nearest it
+/// that lie outside it ([`nearest_point`]), through narrowing gates
+/// ([`FIT_GATES_M`]). Objects with fewer than [`MIN_POINTS`] points stay
+/// where they are.
 pub(crate) fn fit(gate: &Gate, points: &[(f64, f64)]) -> HashMap<u32, (f64, f64)> {
     let mut shift: HashMap<i64, (f64, f64)> = HashMap::new();
     let mut counts: HashMap<i64, usize> = HashMap::new();
     for &g in &FIT_GATES_M {
         for _ in 0..3 {
-            let mut sums: HashMap<i64, (f64, f64, usize)> = HashMap::new();
+            // Per group: the offsets of the points outside it, how many
+            // those are, and how many points it has in all.
+            let mut sums: HashMap<i64, (f64, f64, usize, usize)> = HashMap::new();
             for &p in points {
                 if let Some((i, q)) = gate.nearest(p, &shift, g) {
                     let entry = sums.entry(gate.pieces[i].group).or_default();
-                    entry.0 += p.0 - q.0;
-                    entry.1 += p.1 - q.1;
-                    entry.2 += 1;
+                    if q != p {
+                        entry.0 += p.0 - q.0;
+                        entry.1 += p.1 - q.1;
+                        entry.2 += 1;
+                    }
+                    entry.3 += 1;
                 }
             }
-            counts = sums.iter().map(|(k, v)| (*k, v.2)).collect();
-            for (group, (sx, sy, n)) in sums {
-                if n >= MIN_POINTS {
+            counts = sums.iter().map(|(k, v)| (*k, v.3)).collect();
+            for (group, (sx, sy, outside, all)) in sums {
+                if all >= MIN_POINTS && outside > 0 {
                     let t = shift.entry(group).or_default();
-                    t.0 += sx / n as f64;
-                    t.1 += sy / n as f64;
+                    t.0 += sx / outside as f64;
+                    t.1 += sy / outside as f64;
                 }
             }
         }
@@ -224,9 +226,12 @@ mod tests {
         let mut points = Vec::new();
         for k in 0..100 {
             let s = k as f64 * 0.1;
-            // The south face of the x pieces, the west face of the y one.
+            // The south face of the x pieces, the west face of the y one,
+            // and returns from inside the leaves behind them.
             points.push((s, -0.4));
             points.push((-0.4, s * 0.5));
+            points.push((s, -0.1));
+            points.push((-0.1, s * 0.5));
         }
         let gate = Gate::from_pieces(mapped, None);
         assert!(points.iter().all(|p| gate.keeps(*p)));
