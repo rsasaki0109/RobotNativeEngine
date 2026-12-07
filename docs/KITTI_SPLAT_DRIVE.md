@@ -315,3 +315,13 @@ real ones would not yet.
 closer than a constant. Every beam that meets the splat returns. Thinning the returns to the
 real scans' density per elevation and range brings the per-bin counts close (error 1.5 -> 0.27)
 but leaves 17 % fewer points than the real scans, so it is not in the example.
+
+The splat's median depth is range-compressed: against the real return along the same ray (held-out
+frames of segments c and f, above the road), near surfaces come back too far (+0.4-0.9 % at 3-10 m)
+and far ones too near (-0.5-1.0 % at 45-60 m). As the car drives on, what lies ahead sinks a little
+and what lies behind rises, and scan matching reads that as pitch: GICP between consecutive simulated
+scans of segment e, started at the true motion, pitches by -0.015 degrees per scan pair on average,
+where the real scans show no bias, and over the drive this is the simulated odometry's vertical
+drift. Correcting the ranges by the measured compression halves the bias of the returns above the
+road; with 1024-pixel faces as well, the whole bias drops by about a third (to -0.0095 degrees per
+pair), the rest coming from the ground field and the splat itself.
