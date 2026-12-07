@@ -160,7 +160,8 @@ a sweep), with no latency; `--noise-m` adds seeded Gaussian range noise.
 ```text
 cargo run --release -p kitti_splat_drive --example 165_kitti_splat_lidar -- \
   --render-server visloc-rs/target/release/examples/gsplat_render_server --ply SPLAT.ply \
-  --poses VELODYNE.tum --out DIR [--face-size 512] [--noise-m 0.02] [--seed 0] [--ground GRD]
+  --poses VELODYNE.tum --out DIR [--face-size 512] [--noise-m 0.02] [--seed 0] [--ground GRD] \
+  [--planar-depth]
 ```
 
 ![KITTI 0018 segment c: the real camera photo above the real Velodyne scan (left) and example 165's scan simulated from the depth-supervised splat at the same pose (right), top view, coloured by height](media/kitti-splat-lidar.gif)
@@ -324,4 +325,10 @@ scans of segment e, started at the true motion, pitches by -0.015 degrees per sc
 where the real scans show no bias, and over the drive this is the simulated odometry's vertical
 drift. Correcting the ranges by the measured compression halves the bias of the returns above the
 road; with 1024-pixel faces as well, the whole bias drops by about a third (to -0.0095 degrees per
-pair), the rest coming from the ground field and the splat itself.
+pair), the rest coming from the ground field and the splat itself. A splat's centre depth is the
+same for every pixel it covers; `--planar-depth` (visloc-rs `gsplat_render_server --planar-depth`)
+takes each pixel's depth where its ray passes densest through the splat instead. That removes the
+bias of the returns above the road (-0.026 to -0.007 degrees per pair, the real scans -0.006), though
+not the range compression, and the whole bias drops to -0.011 degrees per pair; the range errors
+against the real scans stay as they were (segment f: 1.9 / 3.3 / 2.1 % in view / outside / road,
+against 1.8 / 3.4 / 2.3 % from centre depths).

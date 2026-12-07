@@ -14,6 +14,8 @@
 //! [--face-size 512] [--noise-m 0.0] [--seed 0] [--azimuth-steps 1800]
 //! [--ground GRD]        the road from a ground height field in the splat's frame
 //!                       (`ground_field.py`, from LiDAR scans or a LiDAR SLAM map)
+//! [--planar-depth]      each pixel's depth where its ray passes densest through the splat
+//!                       (the server's `--planar-depth`) instead of the splat's centre depth
 //! ```
 
 use kitti_splat_drive::spin_lidar::{
@@ -36,6 +38,7 @@ fn main() {
         lidar.azimuth_steps = steps.parse().unwrap();
     }
     let seed: u64 = arg("--seed").map_or(0, |v| v.parse().unwrap());
+    let planar_depth = std::env::args().any(|a| a == "--planar-depth");
     let ground = arg("--ground").map(|path| {
         GroundHeightField::read(&fs::read(&path).expect("ground file")).expect("ground file")
     });
@@ -43,8 +46,12 @@ fn main() {
 
     let half = size as f64 / 2.0;
     let camera = format!("PINHOLE {size} {size} {half} {half} {half} {half}");
-    let mut child = Command::new(&server)
-        .args(["--ply", &ply, "--camera", &camera, "--depth"])
+    let mut command = Command::new(&server);
+    command.args(["--ply", &ply, "--camera", &camera, "--depth"]);
+    if planar_depth {
+        command.arg("--planar-depth");
+    }
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
