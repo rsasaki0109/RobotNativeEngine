@@ -698,6 +698,169 @@ settings and was left out. `rne_explore` is unchanged in P3.
   (bare walls), with fewer tracking losses than P1's policy on the same
   scene.
 
+#### P4 first slice: a camera model in RNE (no measurable effect)
+
+The visloc-rs side of P4 needs a localization map of the scene, built from
+renders, which this container could not produce in reasonable time. So
+the first slice stays inside RNE, behind the interface visloc-rs would
+implement:
+
+- `rne_explore::Localizability` scores a pose (0 for lost; the scale is the
+  implementer's), `blind_length_m` sums the stretches of a route where a
+  camera looking along the direction of travel scores below a minimum, and
+  `Explorer::decide_localizable` charges each frontier `blind_weight`
+  metres of driving per blind metre (default 3).
+- Example 164 `--bare F` makes a fraction `F` of the world's 4 m tiles
+  bare. A forward camera (90° field of view, 4 m, 31 rays) tracks while at
+  least 8 rays end on textured walls; that truth scores the runs.
+  `--camera-aware` scores routes with what the camera has seen so far: a
+  texture belief over the SLAM map's wall cells, unseen walls and unmapped
+  space counting as textured with probability 0.5.
+
+With `--bare 0.4`, means per run, seeds 0–9:
+
+| world | policy | track losses, plain → aware | time lost, plain → aware |
+| --- | --- | --- | --- |
+| office (30) | nearest | 7.6 → 7.7 | 20.2 → 20.2 s |
+| office | information gain | 9.4 → 9.7 | 24.8 → 23.3 s |
+| loop (20) | nearest | 7.8 → 8.1 | 39.4 → 40.9 s |
+| loop | information gain | 7.8 → 7.9 | 42.2 → 42.2 s |
+| maze (10) | nearest | 15.1 → 15.0 | 41.5 → 40.9 s |
+| maze | information gain | 13.7 → 12.9 | 44.2 → 44.3 s |
+
+Coverage, driving and SLAM error are unchanged. The reason is where the
+camera is lost: on seeds 0–2 of the maze and the office, 80–90 % of the
+lost time is in space the robot entered less than 3 s before (a first
+visit), 10–20 % passing through space it had already explored, and a few
+seconds turning in place. Exploration has to enter every bare tile once,
+and before it does, nothing tells it the walls there are bare; only the
+passes, a fifth at most, can be routed around.
+
+So the exit as written ("avoids routes where the camera cannot
+localize, with fewer tracking losses than P1") cannot be met by route
+choice when exploration must cover the bare areas. What could: looking
+at textured walls while crossing bare space (heading, or a camera that is
+not fixed forward), or knowing texture before entering (a camera that
+sees further than the LiDAR, which the belief would then use). The
+interface and the camera model stay, opt-in, for those.
+
+#### P4 with visloc-rs: where the camera localizes, and routes that keep it localized
+
+The camera half of P4, measured with visloc-rs on the Dr Johnson 3DGS
+interior instead of a texture model.
+
+- **Map.** Example 113 exported its 40 s route (800 stereo frames, 20 Hz,
+  and IMU); visloc-rs `basalt_euroc_online_slam_demo --save-map` built a
+  map from it in 19 s: 220 keyframes, 4,859 landmarks, SLAM ATE 1.5 cm.
+  A second episode on another route localized 757 of 800 images against it
+  (`basalt_euroc_localize_demo`), RMSE 3.8 cm, median 0.9 cm.
+- **Where the camera localizes.** Example 113 `--localizability-grid`
+  renders the left camera at every pose of a 0.25 m grid over the floor,
+  eight headings each (1,248 images, 5 min on CPU). Localized against the
+  map one by one, 237 land within 0.3 m of the pose they were rendered at
+  and 3 elsewhere. It depends on both place and heading: in the middle of
+  the room 2–4 of the 8 headings localize, at the edges none; facing 270°
+  localizes at 62 of 156 positions, facing 0° at 13.
+- **Routes.** Over that field, between 415 pairs of positions,
+  `tools/visloc_localizability.py plan` compares the shortest route with
+  one where a metre the camera (facing the direction of travel) would not
+  localize costs 4 m. Predicted: 1.64 against 0.19 blind metres, for
+  2.16 against 2.97 m of driving.
+- **Checked by rendering.** For 8 pairs drawn at random, both routes were
+  rendered every 5 cm and localized in order against the map:
+
+| | images localized | longest stretch without a fix |
+| --- | --- | --- |
+| shortest route | 71 / 310 (23 %) | 0.35–2.30 m |
+| localizability-aware route | 431 / 465 (93 %) | 0–0.35 m |
+
+  No fix on either route was more than 0.3 m off. On five of the eight
+  pairs the shortest route localized nothing over its whole length
+  (1.6–2.3 m).
+
+So, unlike the texture model above, a real camera localizer gives the
+planner something to work with: here the camera's heading matters as much
+as its position, and a route that faces the room's textured side is longer (2.97
+against 2.16 m on average over the 415 pairs) but keeps the camera
+localized. This is navigation between
+known places, not yet exploration: the Dr Johnson collision scene is a
+bare floor, so there is no LiDAR map to explore; the field also had to be
+measured beforehand from a map of the room. Next: a pose-graph SLAM in
+the room from the renders (or depth), so exploration and localizability
+come from the same run.
+
+Reproduce (visloc-rs and RNE checked out side by side; `S` a scratch
+directory):
+
+```bash
+cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- target/drjohnson_map
+cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- target/drjohnson_grid --localizability-grid
+# in visloc-rs, with --features image-io:
+basalt_euroc_online_slam_demo --euroc-dir target/drjohnson_map --calibration target/drjohnson_map/visloc_calib.json \
+  --config configs/basalt/variants/official_euroc_ds/euroc_config.json --out-dir $S/slam --save-map $S/map
+basalt_euroc_localize_demo --map $S/map --euroc-dir target/drjohnson_grid --out-dir $S/grid_loc
+python3 tools/visloc_localizability.py field $S/slam/trajectory_online.tum target/drjohnson_map/gt.tum target/drjohnson_grid $S/grid_loc $S/field.csv
+python3 tools/visloc_localizability.py plan $S/field.csv $S/routes
+# for each route i and tag short/aware:
+RNE_POSES=$S/routes/${i}_${tag}.txt 113_drjohnson_euroc_export $S/routes/${i}_${tag} --localizability-grid
+basalt_euroc_localize_demo --map $S/map --euroc-dir $S/routes/${i}_${tag} --out-dir $S/routes/${i}_${tag}_loc
+python3 tools/visloc_localizability.py eval $S/slam/trajectory_online.tum target/drjohnson_map/gt.tum $S/routes 8
+```
+
+#### Visual active SLAM in a furnished apartment
+
+![Visual active SLAM in the ReplicaCAD apartment](media/visual-active-slam-replicacad.gif)
+
+Exploration and the camera map now come from the same run. Example 164
+`--camera-map` explores what a forward camera (90 deg, 4 m) has seen rather
+than the 360 deg LiDAR map: frontiers are the edges of the camera's view,
+and at each reached goal the robot turns to the heading that sees the most
+unknown space. The route it drove (`--route-out`) is rendered by example 113
+as a stereo + IMU `EuRoC` sequence and mapped by visloc-rs online SLAM, so the
+landmarks in the GIF are visloc-rs's, appearing at the keyframe that first
+saw them.
+
+The world is the [ReplicaCAD](https://aihabitat.org/datasets/replica_cad/)
+apartment (Meta, CC BY 4.0; baked-lighting stage
+`stages_uncompressed/Baked_sc0_staging_00.glb` from the Hugging Face
+`ai-habitat/ReplicaCAD_baked_lighting` dataset, not committed): `--world
+replicacad` builds its floor plan from points sampled on the mesh, and 113
+renders the textured mesh (`RNE_MESH_SCENE`). With `--camera-map` the costmap
+keeps a 0.15 m margin over the robot's 0.25 m radius instead of 0.3 m: at
+0.55 m the apartment's doorways and the gaps between its furniture close.
+
+Some rooms stay out of reach even so, behind doors narrower than the
+robot's clearance, but a camera can see into them from outside.
+`ExplorerConfig::viewpoint_standoff_m` (2 m with `--camera-map`): once no
+reachable frontier is left, the goal for an unreachable one is the best
+reachable cell within 2 m of it, facing it, that would see at least
+1.2 m² of unknown space. Used for every frontier, or with the robot
+turning to face the frontier on arrival instead of looking around, it
+made exploration slower; used last, it adds the rooms seen through doors.
+
+| run | time | distance | camera coverage | visloc-rs ATE (RMSE / max) | keyframes / landmarks |
+| --- | --- | --- | --- | --- | --- |
+| nearest frontier, no viewpoints | 76 s | 26.8 m | 88.7 % | 8.4 / 22.6 cm (150 s export) | 1015 / 3659 |
+| nearest frontier | 121 s | 41.9 m | 95.1 % (90 % at 111 s) | | |
+| information gain (GIF) | 108 s | 38.3 m | 95.5 % (90 % at 72 s) | 2.3 / 10.9 cm (250 s export) | 875 / 4729 |
+
+In the Dr Johnson room the viewpoints take `--camera-map` from 86.6 to
+97.3 % (nearest frontier).
+
+Reproduce (`S` a scratch directory, the stage at `$S/stage.glb`):
+
+```bash
+RNE_MESH_SCENE=$S/stage.glb cargo run --release -p active_slam_explore --example 164_active_slam_explore -- \
+  --world replicacad --camera-map --dump $S/dump --route-out $S/route
+RNE_MESH_SCENE=$S/stage.glb RNE_MESH_FLIP_V=1 RNE_MESH_OFFSET=-5.04,-5.20 RNE_WAYPOINTS="$(cat $S/route.information_gain)" \
+  RNE_ROUTE_ONCE=1 RNE_MAX_STEPS=15000 cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- $S/export
+# in visloc-rs:
+basalt_euroc_online_slam_demo --euroc-dir $S/export --calibration $S/export/visloc_calib.json \
+  --config configs/basalt/variants/official_euroc_ds/euroc_config.json --out-dir $S/slam --save-map $S/map
+python3 tools/visual_active_slam_gif.py $S/export $S/slam $S/map $S/dump/information_gain out.gif \
+  --bounds=-8.2,-0.2,-10.4,3.2 --landscape --place apartment --size 480x360 --every 3 --ms 180
+```
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

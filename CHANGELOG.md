@@ -39,6 +39,23 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Added
 
+- `docs/KITTI_SPLAT_DRIVE.md`: lidar_slam on example 165's simulated scans of KITTI 0018 segment
+  c maps the 285 m within 0.16 m (RMSE, `--ground`; 0.24 m splat only; real scans at the same
+  5 Hz: 0.11 m) of the trajectory mapped from the real Velodyne; what example 165 does not model
+  (intensity, missing returns) and why.
+- Example 165 `--ground GRD`: the simulated LiDAR's road from a height field built from LiDAR
+  data (`examples/160_kitti_splat_drive/ground_field.py`, e.g. from a lidar_slam `map.pcd`)
+  instead of the splat, whose road is uneven by several centimetres. On KITTI 0018's held-out
+  frames the road's median range error drops from 6.1 / 9.7 % to 3.1 / 3.8 % (segments c / e)
+  and the real scan's rings come back; `kitti_splat_drive::spin_lidar::GroundHeightField`.
+- Example 165 (`165_kitti_splat_lidar`, package `kitti_splat_drive`): a spinning LiDAR
+  in a 3D Gaussian Splatting street. Four pinhole depth faces rendered by visloc-rs
+  `gsplat_render_server --depth` are swept into a Velodyne HDL-64E-like scan
+  (`kitti_splat_drive::spin_lidar`: beams, range model, seeded range noise), written in
+  KITTI's `.bin` format. On KITTI 0018's held-out frames the range along each real return's
+  ray is within a median 2.5-3.4 % of the real Velodyne's in the front camera's view with a
+  LiDAR-depth-supervised splat (7.4-7.9 % photometric only); see
+  `docs/KITTI_SPLAT_DRIVE.md`.
 - `robot_navigation::planar` now carries the rest of `rne_nav` (everything but its ECS
   components, resources and systems): layers, elevation and terrain, tiles, map merge and
   map I/O, scans and point clouds, the transform tree (with `rne_math::Transform3` ported as

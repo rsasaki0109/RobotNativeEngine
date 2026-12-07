@@ -2,6 +2,7 @@
 
 use crate::frontier::{extract_frontiers, FrontierConfig};
 use crate::gain::{information_gain, SensorModel};
+use crate::localizability::{blind_length_m, Localizability, LocalizabilityConfig};
 use crate::reach::ReachMap;
 use crate::resistance::effective_resistance_to_end;
 use rne_math::Vec3;
@@ -30,6 +31,12 @@ impl Default for ScorePolicy {
     }
 }
 
+/// Viewpoints nearer the robot than this (path length) are not goals.
+const MIN_VIEWPOINT_PATH_M: f64 = 0.5;
+/// A viewpoint must see this many times [`ExplorerConfig::min_gain_m2`]:
+/// slivers along walls are not worth the drive.
+const VIEWPOINT_GAIN_FACTOR: f64 = 4.0;
+
 /// Settings of [`Explorer`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ExplorerConfig {
@@ -53,6 +60,13 @@ pub struct ExplorerConfig {
     /// Within this path length of the robot, inscribed cells are traversable
     /// (see [`ReachMap::compute`]), so a robot close to a wall can leave.
     pub escape_radius_m: f64,
+    /// With a sensor that sees far (a camera), a frontier the robot cannot
+    /// reach can still be seen: its goal is then the best reachable cell up
+    /// to this far from its centroid (rings every 0.5 m, 16 bearings),
+    /// facing it, at least 0.5 m of driving away and seeing four times
+    /// `min_gain_m2`. These goals come once no
+    /// frontier the robot can reach is left. `0`: such frontiers are left.
+    pub viewpoint_standoff_m: f64,
 }
 
 impl Default for ExplorerConfig {
@@ -66,6 +80,7 @@ impl Default for ExplorerConfig {
             switch_margin: 0.5,
             hysteresis_radius_m: 1.0,
             escape_radius_m: 0.5,
+            viewpoint_standoff_m: 0.0,
         }
     }
 }
@@ -352,12 +367,24 @@ impl Explorer {
         grid: &OccupancyGrid,
         robot: Pose2d,
     ) -> Result<(Vec<Candidate>, Option<ReachMap>), GridError> {
+        self.score_with(grid, robot, None)
+    }
+
+    fn score_with(
+        &self,
+        grid: &OccupancyGrid,
+        robot: Pose2d,
+        camera: Option<(&dyn Localizability, &LocalizabilityConfig)>,
+    ) -> Result<(Vec<Candidate>, Option<ReachMap>), GridError> {
         let costmap = Costmap::from_occupancy(grid, &self.config.costmap)?;
         let robot_m = Vec3::new(robot.x_m, robot.y_m, 0.0);
         let Some(reach) = ReachMap::compute(&costmap, robot_m, self.config.escape_radius_m) else {
             return Ok((Vec::new(), None));
         };
         let mut candidates = Vec::new();
+        // Goals at viewpoints of frontiers the robot cannot reach: only
+        // when no frontier it can reach is left.
+        let mut seen_from_afar = Vec::new();
         for frontier in extract_frontiers(grid, &self.config.frontier) {
             // The reachable cluster cell nearest the centroid.
             let goal = frontier
@@ -373,35 +400,73 @@ impl Explorer {
                         .distance_squared(frontier.centroid_m);
                     da.total_cmp(&db).then_with(|| a.0.cmp(&b.0))
                 });
-            let Some((cell, path_m)) = goal else {
-                continue;
-            };
-            let position = grid.grid_to_world(cell);
-            let (dx, dy) = (position.x - robot.x_m, position.y - robot.y_m);
-            let yaw = if dx == 0.0 && dy == 0.0 {
-                robot.yaw_rad
-            } else {
-                dy.atan2(dx)
-            };
-            let pose = Pose2d::new(position.x, position.y, yaw);
-            let gain_m2 = information_gain(grid, pose, &self.config.sensor);
-            if gain_m2 < self.config.min_gain_m2 {
-                continue;
-            }
-            let utility = match self.config.policy {
+            let utility_of = |gain_m2: f64, path_m: f64| match self.config.policy {
                 ScorePolicy::NearestFrontier => -path_m,
                 ScorePolicy::InformationGain { distance_weight } => {
                     gain_m2 - distance_weight * path_m
                 }
             };
-            candidates.push(Candidate {
+            // The frontier cell itself, if reachable and worth seeing.
+            let on_frontier = goal.and_then(|(cell, path_m)| {
+                let position = grid.grid_to_world(cell);
+                let (dx, dy) = (position.x - robot.x_m, position.y - robot.y_m);
+                let yaw = if dx == 0.0 && dy == 0.0 {
+                    robot.yaw_rad
+                } else {
+                    dy.atan2(dx)
+                };
+                let pose = Pose2d::new(position.x, position.y, yaw);
+                let gain_m2 = information_gain(grid, pose, &self.config.sensor);
+                (gain_m2 >= self.config.min_gain_m2).then_some((cell, path_m, pose, gain_m2))
+            });
+            // A frontier the robot cannot drive to (seen through a doorway,
+            // or along a wall) can still be seen from a viewpoint. A
+            // viewpoint where the robot already is would be reached at once
+            // and reveal no more than it sees now.
+            let viewpoint = on_frontier.is_none();
+            let best = on_frontier.or_else(|| {
+                self.viewpoints(grid, &reach, frontier.centroid_m)
+                    .into_iter()
+                    .filter(|v| {
+                        v.3 >= VIEWPOINT_GAIN_FACTOR * self.config.min_gain_m2
+                            && v.1 >= MIN_VIEWPOINT_PATH_M
+                    })
+                    .max_by(|a, b| utility_of(a.3, a.1).total_cmp(&utility_of(b.3, b.1)))
+            });
+            let Some((cell, path_m, pose, gain_m2)) = best else {
+                continue;
+            };
+            let mut utility = utility_of(gain_m2, path_m);
+            if let Some((model, camera)) = camera {
+                let route: Vec<Vec3> = reach
+                    .path_to(cell)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|c| grid.grid_to_world(c))
+                    .collect();
+                let blind_m = blind_length_m(&route, pose, model, camera);
+                let metre = match self.config.policy {
+                    ScorePolicy::NearestFrontier => 1.0,
+                    ScorePolicy::InformationGain { distance_weight } => distance_weight,
+                };
+                utility -= camera.blind_weight * metre * blind_m;
+            }
+            let candidate = Candidate {
                 goal: pose,
                 goal_cell: cell,
                 path_m,
                 gain_m2,
                 frontier_cells: frontier.len(),
                 utility,
-            });
+            };
+            if viewpoint {
+                seen_from_afar.push(candidate);
+            } else {
+                candidates.push(candidate);
+            }
+        }
+        if candidates.is_empty() {
+            candidates = seen_from_afar;
         }
         candidates.sort_by(compare_candidates);
         Ok((candidates, Some(reach)))
@@ -417,6 +482,63 @@ impl Explorer {
         let (candidates, reach) = self.score(grid, robot)?;
         self.reach = reach;
         Ok(self.choose(candidates))
+    }
+
+    /// Like [`Explorer::decide`], keeping a camera localized: each
+    /// frontier's utility is charged [`LocalizabilityConfig::blind_weight`]
+    /// metres of driving (in the policy's distance units) for every metre of
+    /// its route on which `model` scores below
+    /// [`LocalizabilityConfig::min_score`], looking along the direction of
+    /// travel (see [`blind_length_m`]). Of two routes into new space, the
+    /// one past bare walls loses.
+    pub fn decide_localizable(
+        &mut self,
+        grid: &OccupancyGrid,
+        robot: Pose2d,
+        model: &dyn Localizability,
+        config: &LocalizabilityConfig,
+    ) -> Result<Decision, GridError> {
+        let (candidates, reach) = self.score_with(grid, robot, Some((model, config)))?;
+        self.reach = reach;
+        Ok(self.choose(candidates))
+    }
+
+    /// Reachable viewpoints of a frontier (see
+    /// [`ExplorerConfig::viewpoint_standoff_m`]): cell, path length, pose
+    /// facing the centroid, gain.
+    fn viewpoints(
+        &self,
+        grid: &OccupancyGrid,
+        reach: &ReachMap,
+        centroid_m: Vec3,
+    ) -> Vec<(GridCoord, f64, Pose2d, f64)> {
+        const RING_M: f64 = 0.5;
+        const BEARINGS: u32 = 16;
+        let mut out = Vec::new();
+        let mut radius = RING_M;
+        while radius <= self.config.viewpoint_standoff_m + 1e-9 {
+            for k in 0..BEARINGS {
+                let bearing = std::f64::consts::TAU * f64::from(k) / f64::from(BEARINGS);
+                let at = centroid_m + Vec3::new(bearing.cos(), bearing.sin(), 0.0) * radius;
+                let Some(cell) = grid.world_to_grid(at) else {
+                    continue;
+                };
+                let Some(path_m) = reach.distance_m(cell) else {
+                    continue;
+                };
+                let position = grid.grid_to_world(cell);
+                let yaw = (centroid_m.y - position.y).atan2(centroid_m.x - position.x);
+                let pose = Pose2d::new(position.x, position.y, yaw);
+                out.push((
+                    cell,
+                    path_m,
+                    pose,
+                    information_gain(grid, pose, &self.config.sensor),
+                ));
+            }
+            radius += RING_M;
+        }
+        out
     }
 
     /// The frontier decision over scored candidates, with hysteresis.
@@ -474,6 +596,7 @@ mod tests {
             switch_margin: 0.5,
             hysteresis_radius_m: 1.0,
             escape_radius_m: 0.0,
+            viewpoint_standoff_m: 0.0,
         }
     }
 
@@ -495,6 +618,41 @@ mod tests {
             "#?#######################", // y = 1
             "#########################", // y = 0
         ])
+    }
+
+    #[test]
+    fn a_frontier_past_a_narrow_door_is_seen_from_a_viewpoint() {
+        // The door is one cell wide, so with a 1 m inscribed radius the
+        // robot cannot pass it; the space beyond is seen through it.
+        let grid = room_grid(&[
+            "#########??", //
+            "#.......#??", //
+            "#.......#??", //
+            "#..........", // y = 3
+            "#.......#??", //
+            "#.......#??", //
+            "#########??", // y = 0
+        ]);
+        let narrow = |standoff_m| ExplorerConfig {
+            costmap: CostmapConfig {
+                inscribed_radius_m: 1.0,
+                inflation_radius_m: 1.0,
+                ..CostmapConfig::default()
+            },
+            viewpoint_standoff_m: standoff_m,
+            ..config(ScorePolicy::NearestFrontier)
+        };
+        let robot = Pose2d::new(3.5, 3.5, 0.0);
+        assert_eq!(
+            Explorer::new(narrow(0.0)).decide(&grid, robot).unwrap(),
+            Decision::Done
+        );
+        let Decision::Goal(goal) = Explorer::new(narrow(4.0)).decide(&grid, robot).unwrap() else {
+            panic!("a viewpoint goal");
+        };
+        // Inside the room, facing the door.
+        assert!(goal.goal.x_m < 8.0, "{goal:?}");
+        assert!(goal.goal.yaw_rad.cos() > 0.5, "{goal:?}");
     }
 
     #[test]
@@ -531,6 +689,39 @@ mod tests {
         // The hall on the right opens far more unknown space.
         assert_eq!(gain[0].goal_cell.x, 9);
         assert!(gain[0].gain_m2 > gain[1].gain_m2);
+    }
+
+    /// Bare (unlocalizable) wherever x > 5.
+    struct BareEast;
+    impl Localizability for BareEast {
+        fn at(&self, pose: Pose2d) -> f64 {
+            if pose.x_m > 5.0 {
+                0.0
+            } else {
+                1.0
+            }
+        }
+    }
+
+    #[test]
+    fn a_camera_aware_explorer_avoids_the_blind_route() {
+        // A corridor open at both ends; the robot a little east of centre,
+        // so the nearest frontier is east, past the bare stretch.
+        let grid = room_grid(&["#############", " ........... ", "#############"]);
+        let robot = Pose2d::new(7.5, 1.5, 0.0);
+        let mut plain = Explorer::new(config(ScorePolicy::NearestFrontier));
+        let Decision::Goal(east) = plain.decide(&grid, robot).unwrap() else {
+            panic!("expected a goal");
+        };
+        assert!(east.goal.x_m > 7.5, "{east:?}");
+        let mut aware = Explorer::new(config(ScorePolicy::NearestFrontier));
+        let Decision::Goal(west) = aware
+            .decide_localizable(&grid, robot, &BareEast, &LocalizabilityConfig::default())
+            .unwrap()
+        else {
+            panic!("expected a goal");
+        };
+        assert!(west.goal.x_m < 5.0, "{west:?}");
     }
 
     #[test]

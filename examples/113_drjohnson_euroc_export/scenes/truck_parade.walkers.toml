@@ -1,0 +1,128 @@
+# RNE_WALKER_SCENE: a parade round the truck street (RNE world x, z; see
+# scene_walkers.rs). Two processions march a loop 1.6-1.9 m outside the
+# robot's (x -2.2..8.6, z -6.1..-1.9), two abreast, with spectators
+# lining the street outside it.
+
+[[walker]]
+role = "marcher"
+route = [[-4.00, -0.30], [10.40, -0.30], [10.40, -8.00], [-4.00, -8.00]]
+offset = -0.45
+start_m = 2.00
+pace = 0.80
+
+[[walker]]
+role = "marcher"
+route = [[-4.00, -0.30], [10.40, -0.30], [10.40, -8.00], [-4.00, -8.00]]
+offset = 0.45
+start_m = 2.00
+pace = 0.80
+
+[[walker]]
+role = "marcher"
+route = [[-4.00, -0.30], [10.40, -0.30], [10.40, -8.00], [-4.00, -8.00]]
+offset = -0.45
+start_m = 0.70
+pace = 0.80
+
+[[walker]]
+role = "marcher"
+route = [[-4.00, -0.30], [10.40, -0.30], [10.40, -8.00], [-4.00, -8.00]]
+offset = 0.45
+start_m = 0.70
+pace = 0.80
+
+[[walker]]
+role = "marcher"
+route = [[-4.00, -0.30], [10.40, -0.30], [10.40, -8.00], [-4.00, -8.00]]
+offset = -0.45
+start_m = -0.60
+pace = 0.80
+
+[[walker]]
+role = "marcher"
+route = [[-4.00, -0.30], [10.40, -0.30], [10.40, -8.00], [-4.00, -8.00]]
+offset = 0.45
+start_m = -0.60
+pace = 0.80
+
+[[walker]]
+role = "marcher"
+route = [[-4.00, -0.30], [10.40, -0.30], [10.40, -8.00], [-4.00, -8.00]]
+offset = -0.45
+start_m = 24.00
+pace = 0.80
+
+[[walker]]
+role = "marcher"
+route = [[-4.00, -0.30], [10.40, -0.30], [10.40, -8.00], [-4.00, -8.00]]
+offset = 0.45
+start_m = 24.00
+pace = 0.80
+
+[[walker]]
+role = "marcher"
+route = [[-4.00, -0.30], [10.40, -0.30], [10.40, -8.00], [-4.00, -8.00]]
+offset = -0.45
+start_m = 22.70
+pace = 0.80
+
+[[walker]]
+role = "marcher"
+route = [[-4.00, -0.30], [10.40, -0.30], [10.40, -8.00], [-4.00, -8.00]]
+offset = 0.45
+start_m = 22.70
+pace = 0.80
+
+[[walker]]
+role = "marcher"
+route = [[-4.00, -0.30], [10.40, -0.30], [10.40, -8.00], [-4.00, -8.00]]
+offset = -0.45
+start_m = 21.40
+pace = 0.80
+
+[[walker]]
+role = "marcher"
+route = [[-4.00, -0.30], [10.40, -0.30], [10.40, -8.00], [-4.00, -8.00]]
+offset = 0.45
+start_m = 21.40
+pace = 0.80
+
+[[walker]]
+role = "guest"
+at = [-2.00, 1.10]
+face = [-2.00, -0.30]
+
+[[walker]]
+role = "guest"
+at = [0.50, 1.10]
+face = [0.50, -0.30]
+
+[[walker]]
+role = "guest"
+at = [3.00, 1.10]
+face = [3.00, -0.30]
+
+[[walker]]
+role = "guest"
+at = [5.50, 1.10]
+face = [5.50, -0.30]
+
+[[walker]]
+role = "guest"
+at = [8.00, 1.10]
+face = [8.00, -0.30]
+
+[[walker]]
+role = "guest"
+at = [0.00, -9.40]
+face = [0.00, -8.00]
+
+[[walker]]
+role = "guest"
+at = [3.50, -9.40]
+face = [3.50, -8.00]
+
+[[walker]]
+role = "guest"
+at = [7.00, -9.40]
+face = [7.00, -8.00]

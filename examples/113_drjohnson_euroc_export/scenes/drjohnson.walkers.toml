@@ -1,0 +1,50 @@
+# RNE_WALKER_SCENE for the Dr Johnson interior (RNE world x, z; see scene_walkers.rs).
+# The open floor around the robot's loop; the points of interest stand at its edge.
+area = [-3.7, -5.7, 0.2, -2.1]
+
+[[poi]]
+name = "fireplace"
+stand = [-3.4, -3.0]
+face = [-5.0, -3.0]
+dwell_s = [5.0, 9.0]
+chat = true
+
+[[poi]]
+name = "radiator"
+stand = [-0.5, -4.7]
+face = [0.4, -4.7]
+dwell_s = [3.0, 6.0]
+
+[[poi]]
+name = "door"
+stand = [-2.2, -2.3]
+face = [-2.4, -1.3]
+dwell_s = [3.0, 5.0]
+
+[[poi]]
+name = "table"
+stand = [-3.0, -5.4]
+face = [-3.0, -6.3]
+dwell_s = [4.0, 7.0]
+
+[[portal]]
+name = "doorway"
+at = [0.1, -3.7]
+
+[[portal]]
+name = "hall"
+at = [-3.6, -2.3]
+
+[[walker]]
+role = "visitor"
+
+[[walker]]
+role = "follower"
+leader = 0
+
+[[walker]]
+role = "commuter"
+portals = ["doorway", "hall"]
+
+[[walker]]
+role = "visitor"
