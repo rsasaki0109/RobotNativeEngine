@@ -562,7 +562,6 @@ impl PlateauCity {
         survey_sigma_m: f64,
     ) -> OsmScenery {
         const PIECE_M: f64 = 5.0;
-        const CLEAR_M: f64 = 1.5;
         let local = |(lat, lon): (f64, f64)| {
             let p = self
                 .frame
@@ -617,7 +616,7 @@ impl PlateauCity {
                     let p1 = (a.0 + (b.0 - a.0) * t1, a.1 + (b.1 - a.1) * t1);
                     let (cx, cy) = (0.5 * (p0.0 + p1.0), 0.5 * (p0.1 + p1.1));
                     let near = segment_distance_to_route(route, p0, p1);
-                    if near < CLEAR_M || from_route(cx, cy) > OSM_REACH_M {
+                    if near < OSM_CLEAR_M || from_route(cx, cy) > OSM_REACH_M {
                         continue;
                     }
                     let piece = length / pieces as f64;
@@ -660,7 +659,7 @@ impl PlateauCity {
                 .flatten()
         });
         for (id, (x, y)) in trees {
-            if from_route(x, y) < CLEAR_M || from_route(x, y) > OSM_REACH_M {
+            if from_route(x, y) < OSM_CLEAR_M || from_route(x, y) > OSM_REACH_M {
                 continue;
             }
             survey_error.insert(object, error(id));
@@ -695,6 +694,59 @@ impl PlateauCity {
             .get(&object)
             .copied()
             .unwrap_or((0.0, 0.0))
+    }
+
+    /// The same city with its OpenStreetMap objects standing elsewhere:
+    /// each object in `moves` moved by that much in the world (its mesh,
+    /// footprint and hedge piece), while the prior map keeps it where it
+    /// was (its survey error takes the opposite move).
+    pub(crate) fn with_osm_relocated(&self, moves: &HashMap<u32, (f64, f64)>) -> Self {
+        let shifted = |object: u32, (x, y): (f64, f64)| {
+            let (dx, dy) = moves.get(&object).copied().unwrap_or((0.0, 0.0));
+            (x + dx, y + dy)
+        };
+        let triangles = self
+            .mesh
+            .triangles()
+            .iter()
+            .filter_map(|tri| match moves.get(&tri.object) {
+                Some(&(dx, dy)) => MeshTriangle::new(
+                    tri.vertices.map(|p| Vec3::new(p.x + dx, p.y + dy, p.z)),
+                    tri.material,
+                    tri.object,
+                ),
+                None => Some(*tri),
+            })
+            .collect();
+        let mut survey_error = self.osm_survey_error.as_ref().clone();
+        for (object, (dx, dy)) in moves {
+            if let Some(e) = survey_error.get_mut(object) {
+                *e = (e.0 - dx, e.1 - dy);
+            }
+        }
+        Self {
+            mesh: Arc::new(TriangleMesh::new(triangles)),
+            osm_pieces: Arc::new(
+                self.osm_pieces
+                    .iter()
+                    .map(|p| OsmPiece {
+                        center: shifted(p.object, p.center),
+                        ..*p
+                    })
+                    .collect(),
+            ),
+            hedges: Arc::new(
+                self.hedges
+                    .iter()
+                    .map(|h| HedgePiece {
+                        center: shifted(h.object, h.center),
+                        ..*h
+                    })
+                    .collect(),
+            ),
+            osm_survey_error: Arc::new(survey_error),
+            ..self.clone()
+        }
     }
 
     /// The same city with its survey corrected: each OpenStreetMap object
@@ -795,6 +847,11 @@ impl PlateauCity {
 /// the LiDAR's range, m.
 pub(crate) const OSM_REACH_M: f64 = 40.0;
 
+/// How close to the route an OSM object may stand, m: the route is drawn
+/// through PLATEAU's streets, and an object nearer than this would stand
+/// in the way.
+pub(crate) const OSM_CLEAR_M: f64 = 1.5;
+
 /// One OpenStreetMap object's footprint (a piece of a way, or a tree):
 /// a box where it stands, ENU m.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -809,6 +866,21 @@ pub(crate) struct OsmPiece {
     pub(crate) yaw: f64,
     /// Length along `yaw` and width across it, m.
     pub(crate) size_m: (f64, f64),
+}
+
+impl OsmPiece {
+    /// Whether the piece, moved by `shift`, keeps [`OSM_CLEAR_M`] from the
+    /// route (its centre line, as `PlateauCity::add_osm_scenery` checks).
+    pub(crate) fn clear_of(&self, route: &[(f64, f64)], shift: (f64, f64)) -> bool {
+        let (c, s) = (self.yaw.cos(), self.yaw.sin());
+        let half = 0.5 * self.size_m.0;
+        let (x, y) = (self.center.0 + shift.0, self.center.1 + shift.1);
+        segment_distance_to_route(
+            route,
+            (x - c * half, y - s * half),
+            (x + c * half, y + s * half),
+        ) >= OSM_CLEAR_M
+    }
 }
 
 /// One piece of a hedge as surveyed: a box `length_m` along `yaw` and
@@ -900,6 +972,29 @@ fn oriented_box(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_moved_osm_piece_must_keep_clear_of_the_route() {
+        // A 5 m hedge along a route on the x axis, 2 m north of it.
+        let route = [(-20.0, 0.0), (20.0, 0.0)];
+        let hedge = OsmPiece {
+            group: 1,
+            object: 7,
+            center: (0.0, 2.0),
+            yaw: 0.0,
+            size_m: (5.0, 0.8),
+        };
+        assert!(hedge.clear_of(&route, (0.0, 0.0)));
+        assert!(hedge.clear_of(&route, (3.0, -0.5)));
+        assert!(!hedge.clear_of(&route, (0.0, -0.6)));
+        // Turned across the route, its end comes close.
+        let across = OsmPiece {
+            yaw: std::f64::consts::FRAC_PI_2,
+            center: (0.0, 3.5),
+            ..hedge
+        };
+        assert!(!across.clear_of(&route, (0.0, 0.0)));
+    }
 
     #[test]
     fn osm_hedges_fences_and_trees_stand_beside_the_route() {

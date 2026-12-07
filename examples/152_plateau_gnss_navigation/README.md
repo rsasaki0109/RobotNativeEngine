@@ -1537,6 +1537,33 @@ Nishi-Shinjuku and 0.30 in the park (eaves, walkways and the park's
 pavilions differ from footprints), which also checks the plane-coordinate
 conversion.
 
+With those measurements the map's error need not be assumed:
+`--osm-real-world` puts each OSM object in the world where the point
+cloud fit puts it, and leaves the prior map at OSM's (objects that would
+then stand within 1.5 m of the route, which is drawn through PLATEAU's
+streets and not round the real hedges, stay where OSM has them: 19 of
+632 in Nishi-Shinjuku, 2 of 369 in the park; without that the robot
+walked into one once the map was good). Clear, on 2026-12-07 (RMSE;
+three seeds for the OSM map as published, seed 0 with three remap
+passes, `--osm-map-sigma 1`):
+
+| Area | Localizer | Exact map (above) | Real error, OSM map | same, `--osm-map-sigma 1` | after three remap passes |
+|------|-----------|-------------------|---------------------|---------------------------|--------------------------|
+| Nishi-Shinjuku | factor graph | 0.04 m | 0.24-0.27 m (max 1.5 m) | 0.19 m | 0.15 m |
+| Nishi-Shinjuku | hybrid | 0.06 m | 0.26-0.27 m (max 1.6 m) | 0.21 m | 0.15 m |
+| Central Park | factor graph | 0.26 m (median) | 1.04-1.31 m (max 3.9 m) | 1.78 m (max 8.4 m) | 0.66 m |
+| Central Park | hybrid | 0.41 m (median) | 1.12-1.25 m, and one run of three stuck against a hedge for 20 minutes | 1.10 m | 0.84 m |
+
+The real error is kinder than the assumed one in Nishi-Shinjuku (0.98 m
+RMS from OSM, but half the hedges are within 0.6 m and few far out):
+the OSM map as published gives 0.24-0.27 m where the assumed 1 m gave
+0.48 m and lost runs, and the remap passes bring it to 0.15 m. In the
+park it is harsher (1.56 m RMS): the published map costs a metre of
+error, more than leaving the hedges out (0.53 m), one hybrid run of
+three ends against a hedge, and three remap passes recover only half
+(the map's error stays 0.97 m RMS). Treating the OSM objects as
+uncertain without remapping does not help there (1.78 m on seed 0).
+
 Why the map's error stalls was traced on 2026-12-06/07 (factor graph,
 clear, seed 0, two passes) by placing the kept scan points by the true
 pose instead of the estimate. The fences and trees then come out almost

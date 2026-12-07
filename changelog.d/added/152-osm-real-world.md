@@ -1,0 +1,1 @@
+- Example 152 `--osm-real-world` puts the OSM hedges, fences and trees in the world where Tokyo's point cloud puts them and leaves the robot's map at OSM's: real map error instead of an assumed one (Nishi-Shinjuku 0.24-0.27 m RMSE on the published OSM map, 0.15 m after three remap passes; Central Park 1.0-1.3 m and 0.66-0.84 m).

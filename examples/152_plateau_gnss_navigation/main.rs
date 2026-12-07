@@ -263,6 +263,18 @@ fn add_osm_scenery(
     if sigma > 0.0 {
         println!("  the prior map has them {sigma} m off (1-sigma per axis, per way and tree)");
     }
+    if std::env::args().any(|a| a == "--osm-real-world") {
+        let (moves, in_the_way) = survey::osm_moves(city, route)?;
+        let rms = (moves.values().map(|(x, y)| x * x + y * y).sum::<f64>()
+            / moves.len().max(1) as f64)
+            .sqrt();
+        *city = city.with_osm_relocated(&moves);
+        println!(
+            "  the world has {} of {} OSM objects where Tokyo's point cloud puts them ({rms:.2} m RMS from OSM; {in_the_way} left where OSM has them, as there they would stand in the route's way); the prior map keeps OSM's",
+            moves.len(),
+            city.osm_pieces.len()
+        );
+    }
     let map_sigma = nav::osm_map_sigma_m();
     if map_sigma > 0.0 {
         println!("  the localizers take them as {map_sigma} m uncertain (1-sigma)");

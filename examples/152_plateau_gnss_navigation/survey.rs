@@ -277,6 +277,54 @@ fn kind(size: (f64, f64)) -> &'static str {
     }
 }
 
+/// Each OSM object's move onto the point cloud's low returns near it
+/// (where it stands, against where OSM has it), and how many returns
+/// there were.
+fn fit_osm(
+    city: &PlateauCity,
+    route: &[(f64, f64)],
+    cloud: &Cloud,
+) -> (HashMap<u32, (f64, f64)>, usize) {
+    let gate = remap::Gate::new(city, route);
+    let low: Vec<(f64, f64)> = cloud
+        .points
+        .iter()
+        .map(|(p, _)| p)
+        .filter(|p| (LOW_BAND_M.0..=LOW_BAND_M.1).contains(&f64::from(p[2])))
+        .map(|p| (f64::from(p[0]), f64::from(p[1])))
+        .filter(|p| gate.keeps(*p))
+        .collect();
+    (remap::fit(&gate, &low), low.len())
+}
+
+/// A move per mesh object id, m.
+type Moves = HashMap<u32, (f64, f64)>;
+
+/// `--osm-real-world`: where Tokyo's point cloud puts each of the city's
+/// OSM objects, as a move from where OSM has it, and how many moves were
+/// left out because they would put the object in the route's way (within
+/// [`crate::plateau::OSM_CLEAR_M`]; the route is drawn through PLATEAU's streets, not
+/// round the real hedges). Objects it cannot place stay.
+pub(crate) fn osm_moves(
+    city: &PlateauCity,
+    route: &[(f64, f64)],
+) -> Result<(Moves, usize), String> {
+    let mut moves = fit_osm(city, route, &load(city, route)?).0;
+    let before = moves.len();
+    let clear: HashMap<u32, bool> = city
+        .osm_pieces
+        .iter()
+        .map(|p| {
+            (
+                p.object,
+                moves.get(&p.object).is_none_or(|m| p.clear_of(route, *m)),
+            )
+        })
+        .collect();
+    moves.retain(|object, _| clear.get(object).copied().unwrap_or(true));
+    Ok((moves.clone(), before - moves.len()))
+}
+
 /// Per kind of OSM object: how many pieces, how many fitted, and how far
 /// each fitted one moved (in all, and across it), m.
 type KindFit = (usize, usize, Vec<f64>, Vec<f64>);
@@ -288,16 +336,7 @@ fn osm_against_cloud(city: &PlateauCity, route: &[(f64, f64)], cloud: &Cloud) {
         println!("  OSM: no scenery here");
         return;
     }
-    let gate = remap::Gate::new(city, route);
-    let low: Vec<(f64, f64)> = cloud
-        .points
-        .iter()
-        .map(|(p, _)| p)
-        .filter(|p| (LOW_BAND_M.0..=LOW_BAND_M.1).contains(&f64::from(p[2])))
-        .map(|p| (f64::from(p[0]), f64::from(p[1])))
-        .filter(|p| gate.keeps(*p))
-        .collect();
-    let moves = remap::fit(&gate, &low);
+    let (moves, low) = fit_osm(city, route, cloud);
     let mut by_kind: HashMap<&str, KindFit> = HashMap::new();
     for piece in city.osm_pieces.iter() {
         let entry = by_kind.entry(kind(piece.size_m)).or_default();
@@ -312,9 +351,7 @@ fn osm_against_cloud(city: &PlateauCity, route: &[(f64, f64)], cloud: &Cloud) {
     }
     println!(
         "  OSM against the point cloud ({} returns {:.2}-{:.2} m above the ground near them):",
-        low.len(),
-        LOW_BAND_M.0,
-        LOW_BAND_M.1
+        low, LOW_BAND_M.0, LOW_BAND_M.1
     );
     let mut kinds: Vec<_> = by_kind.into_iter().collect();
     kinds.sort_by_key(|(k, _)| *k);
