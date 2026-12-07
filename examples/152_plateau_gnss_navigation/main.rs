@@ -372,7 +372,9 @@ fn main() -> Result<(), String> {
         }
         let route = nav::plan_route(&city, area.waypoints);
         // The synthetic suburb has its own poles.
-        let furniture = if area.tiles.is_empty() {
+        // With `--pointcloud-world` the point cloud has the real poles, and a
+        // map from PLATEAU and OSM has no synthetic ones.
+        let furniture = if area.tiles.is_empty() || pointcloud_world() {
             0
         } else {
             city.add_street_furniture(&route)
@@ -390,6 +392,7 @@ fn main() -> Result<(), String> {
             base.y,
             base.z
         );
+        describe_pointcloud_world(&city, &route)?;
         if std::env::args().any(|a| a == "--pointcloud-survey") {
             survey::run(&city, &route)?;
             continue;
@@ -1062,4 +1065,23 @@ fn write_map(
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
     writer.write_image_data(&rgb).map_err(|e| e.to_string())
+}
+
+/// Whether `--pointcloud-world` was given.
+fn pointcloud_world() -> bool {
+    std::env::args().any(|a| a == "--pointcloud-world")
+}
+
+/// With `--pointcloud-world`, how much of Tokyo's point cloud the LiDAR
+/// sees along `route`.
+fn describe_pointcloud_world(city: &PlateauCity, route: &[(f64, f64)]) -> Result<(), String> {
+    if pointcloud_world() {
+        let clutter = survey::clutter(city, route)?;
+        println!(
+            "  the planar LiDAR sees PLATEAU's buildings and Tokyo's point cloud: {:.0} m² of it stands 0.15-1.6 m tall within reach ({} cells cleared from the route's way); the map is as before",
+            clutter.cells.len() as f64 * clutter.cell_m * clutter.cell_m,
+            clutter.cleared
+        );
+    }
+    Ok(())
 }

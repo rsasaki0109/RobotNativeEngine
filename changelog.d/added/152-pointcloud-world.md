@@ -1,0 +1,1 @@
+- Example 152: `--pointcloud-world` makes Tokyo's airborne point cloud the world the planar LiDAR sees (PLATEAU buildings plus everything 0.15-1.6 m above ground, cleared within 1 m of the route), with the prior map unchanged; against it, OSM's hedges in the map make Nishi-Shinjuku's hybrid localizer worse (0.2-0.4 m with buildings only, 1.3-1.5 m with them).

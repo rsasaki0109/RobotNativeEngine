@@ -1583,6 +1583,40 @@ is mostly the estimate's error: with the true pose the run on the
 remapped map is 0.12-0.13 m in Nishi-Shinjuku and 0.37-0.38 m in the
 park.
 
+The point cloud can also be the world itself. With `--pointcloud-world`
+the planar LiDAR sees PLATEAU's buildings and whatever the cloud has
+0.15-1.6 m above its ground, in 0.2 m cells (a cell counts when its 3×3
+neighbourhood has at least three returns, so single strays stay out),
+in place of the OSM boxes and the synthetic poles: the real hedges with
+their gaps, planters, bollards, parked bicycles and cars, benches and
+tree trunks. Cells within 1.0 m of the route are cleared, because the
+route is drawn through PLATEAU's streets and not round what stands on
+them (3918 cells in Nishi-Shinjuku). The prior map is as before
+(PLATEAU, plus OSM's objects unless `--no-osm-scenery`). Clear, three
+seeds each, on 2026-12-07 (RMSE, all runs reached the goal):
+
+| Area | Localizer | Map: PLATEAU + OSM | Map: PLATEAU only |
+|------|-----------|--------------------|-------------------|
+| Nishi-Shinjuku | factor graph | 0.31 / 0.42 / 0.64 m | 0.26 / 0.15 / 0.26 m |
+| Nishi-Shinjuku | hybrid | 1.54 / 1.26 / 1.36 m (max 9.1 m) | 0.21 / 0.26 / 0.37 m |
+| Central Park | factor graph | 0.75 / 0.52 / 0.51 m | 0.55 / 0.64 / 0.46 m |
+| Central Park | hybrid | 1.69 / 2.95 / 0.77 m (max 12.7 m) | 0.93 / 2.05 / 0.65 m (max 13.9 m) |
+
+Against the real street, OSM's hedges in the map do harm rather than
+good: in Nishi-Shinjuku the hybrid, which leans on the LiDAR for almost
+the whole walk, goes from 0.2-0.4 m with buildings only to 1.3-1.5 m
+with them, and the factor graph from 0.15-0.26 m to 0.31-0.64 m. A box
+0.8 m wide where the scan sees leaves, gaps and the planters beside them
+matches worse than nothing, which the OSM-box world above could not
+show, since there the world was made of the same boxes. In the park the
+hybrid loses its way either way: the clutter left beside the path stops
+it 6-7 times a walk, and it spends 90-500 s on dead reckoning (one walk
+368 s at once), where in the OSM-box world it did not stop at all; the
+factor graph keeps to GNSS there (LiDAR for 11-28 s of 930 s) and
+is near its error in the box world (0.46-0.75 m). So with the real
+world as the test, the map to use is PLATEAU's buildings alone, or a map
+built from the point cloud, not OSM's objects.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those

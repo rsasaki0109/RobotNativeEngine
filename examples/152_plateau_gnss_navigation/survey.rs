@@ -45,6 +45,24 @@ const FOOTPRINT_CELL_M: f64 = 0.5;
 /// How far the footprint comparison shifts PLATEAU, m.
 const FOOTPRINT_SEARCH_M: f64 = 3.0;
 
+/// Returns this high above the ground are taken for something standing on
+/// it in the planar LiDAR's way (0.3 m up): hedges, planters, bicycles,
+/// cars, poles, m. An airborne survey sees their tops, not under them; a
+/// tree's canopy (above) is left out, and with it the trunk under it.
+const CLUTTER_BAND_M: (f64, f64) = (0.15, 1.6);
+
+/// The cell the clutter is gathered in, m.
+const CLUTTER_CELL_M: f64 = 0.2;
+
+/// Returns a clutter cell's 3 x 3 neighbourhood needs, so that a stray
+/// return does not stand a post in the street.
+const CLUTTER_MIN_RETURNS: u32 = 3;
+
+/// Clutter this close to the route is cleared, m: the route is drawn
+/// through PLATEAU's streets, and whatever stood on it on the survey day
+/// (a parked car, a delivery van) would block it.
+const CLUTTER_ROUTE_CLEAR_M: f64 = 1.0;
+
 /// The point cloud near a route, in the city's ENU frame.
 struct Cloud {
     /// Non-ground returns: east, north, height above the ground, and
@@ -113,6 +131,62 @@ pub(crate) fn run(city: &PlateauCity, route: &[(f64, f64)]) -> Result<(), String
     osm_against_cloud(city, route, &cloud);
     footprints_against_cloud(city, route, &cloud);
     Ok(())
+}
+
+/// What the point cloud has standing low near the route
+/// ([`CLUTTER_BAND_M`]), for `--pointcloud-world`.
+pub(crate) struct Clutter {
+    /// The centres of the [`CLUTTER_CELL_M`] cells with something in
+    /// them, ENU m.
+    pub(crate) cells: Vec<(f64, f64)>,
+    /// The cell size, m.
+    pub(crate) cell_m: f64,
+    /// Cells cleared from the route's way ([`CLUTTER_ROUTE_CLEAR_M`]).
+    pub(crate) cleared: usize,
+}
+
+/// The point cloud's low returns near the route, gathered in cells.
+pub(crate) fn clutter(city: &PlateauCity, route: &[(f64, f64)]) -> Result<Clutter, String> {
+    Ok(clutter_cells(&load(city, route)?, route))
+}
+
+fn clutter_cells(cloud: &Cloud, route: &[(f64, f64)]) -> Clutter {
+    let key = |x: f64| (x / CLUTTER_CELL_M).floor() as i64;
+    let mut counts: HashMap<(i64, i64), u32> = HashMap::new();
+    for (p, _) in &cloud.points {
+        if (CLUTTER_BAND_M.0..=CLUTTER_BAND_M.1).contains(&f64::from(p[2])) {
+            *counts
+                .entry((key(f64::from(p[0])), key(f64::from(p[1]))))
+                .or_default() += 1;
+        }
+    }
+    let mut cleared = 0;
+    let cells = counts
+        .keys()
+        .filter(|&&(i, j)| {
+            let around: u32 = (-1..=1)
+                .flat_map(|di| (-1..=1).map(move |dj| (i + di, j + dj)))
+                .filter_map(|k| counts.get(&k))
+                .sum();
+            around >= CLUTTER_MIN_RETURNS
+        })
+        .map(|&(i, j)| {
+            (
+                (i as f64 + 0.5) * CLUTTER_CELL_M,
+                (j as f64 + 0.5) * CLUTTER_CELL_M,
+            )
+        })
+        .filter(|&(x, y)| {
+            let clear = distance_to_route(route, x, y) >= CLUTTER_ROUTE_CLEAR_M;
+            cleared += usize::from(!clear);
+            clear
+        })
+        .collect();
+    Clutter {
+        cells,
+        cell_m: CLUTTER_CELL_M,
+        cleared,
+    }
 }
 
 /// The sheets covering the route, read and kept near it.
@@ -488,6 +562,40 @@ mod tests {
         // centre the lowest of its filled neighbours, that one.
         assert!((filled[&(0, 0)] - 39.8).abs() < 1e-9);
         assert!((filled[&(-1, 0)] - 39.8).abs() < 1e-9);
+    }
+
+    #[test]
+    fn clutter_needs_a_few_returns_and_keeps_off_the_route() {
+        let at = |x: f32, y: f32, h: f32| ([x, y, h], false);
+        let mut points = vec![
+            // A stray return 5 m north of the route: no clutter.
+            at(0.0, 5.0, 0.5),
+            // Canopy over the route: too high.
+            at(2.0, 0.1, 4.0),
+            at(2.0, 0.1, 4.1),
+            at(2.0, 0.1, 4.2),
+            // A car on the route: cleared.
+            at(4.0, 0.1, 1.2),
+            at(4.0, 0.1, 1.3),
+            at(4.1, 0.1, 1.4),
+        ];
+        // A hedge top 3 m north: a 1 x 0.4 m patch of returns.
+        for k in 0..10 {
+            points.push(at(10.0 + 0.1 * k as f32, 3.05, 1.0));
+            points.push(at(10.0 + 0.1 * k as f32, 3.25, 1.0));
+        }
+        let cloud = Cloud {
+            points,
+            ground_cells: 0,
+            sheets: Vec::new(),
+        };
+        let clutter = clutter_cells(&cloud, &[(-20.0, 0.0), (20.0, 0.0)]);
+        assert!(clutter.cleared >= 1);
+        assert!(!clutter.cells.is_empty());
+        assert!(clutter
+            .cells
+            .iter()
+            .all(|&(x, y)| (9.9..11.1).contains(&x) && (2.9..3.5).contains(&y)));
     }
 
     #[test]

@@ -774,6 +774,23 @@ impl PlateauCity {
         Some(self.with_osm_moved(true))
     }
 
+    /// The city's buildings (and bridges) alone: no street furniture
+    /// (`add_street_furniture`) and no OpenStreetMap objects.
+    pub(crate) fn buildings_only(&self) -> Self {
+        let first_furniture = self.buildings.len() as u32 + 1_000_000;
+        let triangles = self
+            .mesh
+            .triangles()
+            .iter()
+            .filter(|tri| tri.object < first_furniture)
+            .copied()
+            .collect();
+        Self {
+            mesh: Arc::new(TriangleMesh::new(triangles)),
+            ..self.clone()
+        }
+    }
+
     /// The city without its OpenStreetMap objects; `None` when it has none.
     pub(crate) fn without_osm(&self) -> Option<Self> {
         (!self.osm_survey_error.is_empty()).then(|| self.with_osm_moved(false))
