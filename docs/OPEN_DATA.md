@@ -17,6 +17,7 @@ excerpt keeps its source and license next to it.
 | The real broadcast orbit and clock error | IGS rapid precise orbits and clocks, SP3 (CC BY 4.0) | `rne_gnss::sp3` | `assets/gnss/igs_rapid_orb_20261126_0045_0515.sp3` | [171](../examples/171_tskb_sim2real/README.md) |
 | The receiver model checked and calibrated on a real one | IGS station TSKB observations, RINEX 3 (CC BY 4.0) | `rne_gnss::rinex_obs` | `assets/gnss/tskb_20261126_0204_5min.rnx` | [171](../examples/171_tskb_sim2real/README.md) |
 | Roads to route on; a second map of the buildings | OpenStreetMap (ODbL 1.0) | `rne_opendata::osm` | `assets/osm/kita_sanjo.osm` | [172](../examples/172_sanjo_osm_routes/README.md) |
+| What stands there, to check the maps against: hedges, fences, roofs | Tokyo 23-ward airborne laser point cloud, LAS (Tokyo Metropolitan Government, G-Spatial Information Center `tokyopc-23ku-2024`, CC BY 4.0) | `rne_opendata::pointcloud`, `scripts/fetch_open_geodata.py tokyopc` | not bundled (about 200 MB per sheet) | [152](../examples/152_plateau_gnss_navigation/README.md) `--pointcloud-survey` |
 | GNSS ray tracing checked against a real drive | UrbanNav Tokyo (PolyU) | example 152 `--urbannav` | not bundled | [152](../examples/152_plateau_gnss_navigation/README.md) |
 | Street appearance for driving | KITTI raw (CC BY-NC-SA 3.0, non-commercial) | 3DGS pipeline | not bundled | [160](../examples/160_kitti_splat_drive) |
 

@@ -1,0 +1,2 @@
+- `rne_opendata::pointcloud`: a streaming LAS reader (formats 0-3), Japan Plane Rectangular Coordinate System conversions (JGD2011, zones I-XIX) and 1/500 map sheet names, for Tokyo's 23-ward airborne laser point cloud (`scripts/fetch_open_geodata.py tokyopc`).
+- Example 152 `--pointcloud-survey` measures the OSM hedges, fences and trees and the PLATEAU footprints against Tokyo's point cloud: OSM hedges are 1.0 m RMS off in Nishi-Shinjuku and 1.6 m in Central Park.

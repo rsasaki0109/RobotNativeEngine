@@ -9,6 +9,9 @@
 //!   check of their bases against the DEM ground and a joint GNSS mesh.
 //! * [`osm`] — OpenStreetMap roads as a routable graph on the DEM, and
 //!   building footprints extruded from it.
+//! * [`pointcloud`] — airborne laser point clouds (LAS) in the Japan Plane
+//!   Rectangular Coordinate System, as Tokyo publishes its 23 wards, and
+//!   the plane coordinates' conversion and map sheets.
 //! * [`weather`] — JMA AMeDAS ten-minute surface observations (pressure,
 //!   temperature, humidity, wind, precipitation, visibility) and the true
 //!   GNSS troposphere they imply.
@@ -23,6 +26,7 @@
 pub mod city;
 pub mod dem;
 pub mod osm;
+pub mod pointcloud;
 pub mod weather;
 
 pub use city::{place_on_terrain, terrain_and_city_mesh, GeoSolid, HeightMode, PlacedSolid};
@@ -32,6 +36,10 @@ pub use dem::{
 };
 pub use osm::{
     building_height_m, building_solids, parse_osm_xml, OsmData, OsmError, OsmWay, RoadGraph, Travel,
+};
+pub use pointcloud::{
+    geodetic_to_plane, plane_to_geodetic, sheet_500, sheet_500_bounds, LasError, LasPoint,
+    LasPoints, CLASS_GROUND,
 };
 pub use weather::{
     nearest_observation, parse_amedas_point_json, WeatherError, WeatherObservation,

@@ -26,6 +26,7 @@ mod render;
 #[cfg(feature = "capture")]
 mod streets;
 mod suburb;
+mod survey;
 mod traffic;
 mod urbannav;
 mod urbannav_rtk;
@@ -377,6 +378,10 @@ fn main() -> Result<(), String> {
             base.y,
             base.z
         );
+        if std::env::args().any(|a| a == "--pointcloud-survey") {
+            survey::run(&city, &route)?;
+            continue;
+        }
         if std::env::args().any(|a| a == "--aliasing") {
             let marks = aliasing::run(&city, &route)?;
             let png = PathBuf::from(format!("target/152_{}_aliasing.png", area.slug));

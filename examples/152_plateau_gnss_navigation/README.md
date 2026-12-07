@@ -5,6 +5,7 @@ python3 scripts/fetch_plateau_tokyo.py            # once: ~450 MB of CityGML
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6983,35.6589,139.7019,35.6618  # once: OSM, Shibuya
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6937,35.6887,139.6977,35.6927  # once: OSM, Nishi-Shinjuku
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6888,35.6870,139.6925,35.6920  # once: OSM, Central Park
+python3 scripts/fetch_open_geodata.py tokyopc --sheets 09LD1637 09LD1638 09LD1639 09LD1647 09LD1648 09LD1649 09LD1657 09LD1658 09LD1659  # optional, 2 GB: Tokyo's laser point cloud, Nishi-Shinjuku and Central Park (`--pointcloud-survey`)
 scripts/build_gnsspp.sh                           # once: libgnss++ for RTK
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation
 ```
@@ -1508,6 +1509,33 @@ The map's error stalls at 0.8 m RMS after the second pass (0.6 m across
 the pieces), as in Nishi-Shinjuku, and here that is too much to gain
 from the hedges: the park is where the robot leans on them most, and
 where a map surveyed better than OSM would pay off.
+
+How far off OpenStreetMap really is can be measured: Tokyo publishes
+its 23 wards as an airborne laser point cloud (2023 survey, CC BY 4.0;
+`fetch_open_geodata.py tokyopc`, read by `rne_opendata::pointcloud`), a
+survey of what stands there independent of both maps. `--pointcloud-survey`
+reads the sheets around the route, takes the returns 0.15-1.2 m above the
+ground (the planar LiDAR's and the hedges' height; ground from the
+cloud's own ground class), and moves each OSM object onto them as
+`--osm-remap` moves it onto a run's scans. On 2026-12-07:
+
+| Area | Hedges: off (RMS / median / 90 %) | across them | Fences | Trees fitted |
+|------|-----------------------------------|-------------|--------|--------------|
+| Nishi-Shinjuku | 554 of 554: 1.03 / 0.57 / 1.67 m | 0.72 / 0.28 / 1.33 m | 43 of 45: 0.80 / 0.34 / 1.37 m | 4 of 33 (trunks under the canopy) |
+| Central Park | 304 of 304: 1.62 / 1.00 / 2.59 m | 1.28 / 0.77 / 2.24 m | 51 of 51: 1.06 / 0.72 / 1.78 m | 0 of 3 |
+
+So the 1 m (per axis) assumed above is about right for Nishi-Shinjuku's
+plazas and optimistic for the park, where half the hedges are a metre or
+more off and a tenth over 2.5 m (the fit's reach, so those are counted
+short). The fit moves by whatever stands low near an object (planters,
+bicycles, parked cars as well as the hedge), so single objects can be
+wrong; the distribution is the point. PLATEAU's buildings, compared the
+same way with the cloud's roofs (cells whose returns 3 m up are mostly
+single, as roofs give and leaves do not), line up as they are: the best
+shift within 3 m is half a cell (0.5 m) or none, overlap 0.58 in
+Nishi-Shinjuku and 0.30 in the park (eaves, walkways and the park's
+pavilions differ from footprints), which also checks the plane-coordinate
+conversion.
 
 Why the map's error stalls was traced on 2026-12-06/07 (factor graph,
 clear, seed 0, two passes) by placing the kept scan points by the true

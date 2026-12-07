@@ -23,6 +23,9 @@
     # JMA AMeDAS ten-minute weather of one station and day (last ~10 days only):
     python3 scripts/fetch_open_geodata.py amedas --station 40336 --date 2026-11-26
 
+    # Tokyo's airborne laser point cloud (23 wards, 2023 survey), 1/500 sheets:
+    python3 scripts/fetch_open_geodata.py tokyopc --sheets 09LD1648 09LD1649
+
 Elevation tiles land in target/opendata/<kind>/<z>/<x>/<y>.<ext>, the layout
 the tile server uses; decode them with rne_opendata::decode_gsi_png (PNG kinds) or
 rne_opendata::parse_gsi_txt (`dem`, `dem5a`, `dem5b`). Kinds: dem_png / dem (DEM10B,
@@ -42,6 +45,13 @@ rne_opendata::parse_amedas_point_json. Station codes are in
 https://www.jma.go.jp/bosai/amedas/const/amedastable.json. Source: Japan
 Meteorological Agency, JMA website terms (compatible with CC BY 4.0); credit
 "出典：気象庁".
+
+Point cloud sheets land in target/opendata/tokyopc/<sheet>.las (about 200 MB
+each, 16+ points per square metre, classified, plane rectangular zone IX,
+JGD2011, orthometric heights); stream them with rne_opendata::LasPoints and
+find the sheets of a place with rne_opendata::sheet_500. Source: Tokyo
+Metropolitan Government, 東京都デジタルツイン実現プロジェクト 区部点群データ
+(G-Spatial Information Center, tokyopc-23ku-2024), CC BY 4.0.
 """
 
 import argparse
@@ -172,6 +182,23 @@ def fetch_osm(args):
     print(path)
 
 
+TOKYOPC = "https://gic-tokyo.s3.ap-northeast-1.amazonaws.com/2024/dig/lp/{sheet}.zip"
+
+
+def fetch_tokyopc(args):
+    import io
+    import zipfile
+
+    for sheet in args.sheets:
+        path = OUT / "tokyopc" / (sheet + ".las")
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(io.BytesIO(get(TOKYOPC.format(sheet=sheet)))) as archive:
+                member = next(n for n in archive.namelist() if n.lower().endswith(".las"))
+                path.write_bytes(archive.read(member))
+        print(path)
+
+
 AMEDAS = "https://www.jma.go.jp/bosai/amedas/data/point/{station}/{day}_{hour:02d}.json"
 
 
@@ -214,8 +241,10 @@ def main():
     amedas = sub.add_parser("amedas", help="JMA AMeDAS ten-minute weather")
     amedas.add_argument("--station", required=True, help="station code, e.g. 40336")
     amedas.add_argument("--date", required=True, help="YYYY-MM-DD (JST)")
+    tokyopc = sub.add_parser("tokyopc", help="Tokyo 23-ward laser point cloud sheets (LAS)")
+    tokyopc.add_argument("--sheets", nargs="+", required=True, help="1/500 sheets, e.g. 09LD1648")
     args = parser.parse_args()
-    {"dem": fetch_dem, "brdc": fetch_brdc, "igsobs": fetch_igsobs, "gim": fetch_gim, "sp3": fetch_sp3, "osm": fetch_osm, "amedas": fetch_amedas}[args.command](args)
+    {"dem": fetch_dem, "brdc": fetch_brdc, "igsobs": fetch_igsobs, "gim": fetch_gim, "sp3": fetch_sp3, "osm": fetch_osm, "amedas": fetch_amedas, "tokyopc": fetch_tokyopc}[args.command](args)
 
 
 if __name__ == "__main__":
