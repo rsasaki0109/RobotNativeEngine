@@ -21,6 +21,7 @@ rover_ublox.obs}; see https://github.com/IPNL-POLYU/UrbanNavDataset).
 import argparse
 import bisect
 import csv
+import datetime
 import math
 import pathlib
 
@@ -32,6 +33,7 @@ OMEGA = {"G": OMEGA_E, "J": OMEGA_E, "E": OMEGA_E, "C": 7.292115e-5}
 BDT_MINUS_GPST_S = -14.0
 SYSTEMS = "GEJC"
 MASK_DEG = 5.0
+C = 299792458.0
 
 
 def number(text):
@@ -138,18 +140,18 @@ def az_el(rx, lat, lon, sat):
     )
 
 
-def read_obs(path):
-    """C/N0 on L1 per satellite for whole-second epochs: {tow: {sat: cn0}}."""
-    snr_index = {}
+def read_obs(path, every=1.0):
+    """L1 code and C/N0 per satellite at the epochs a multiple of `every`
+    seconds apart: {tow: {sat: (pseudorange_m, cn0)}} (either may be None)."""
+    code_index, snr_index = {}, {}
     epochs = {}
     with open(path) as f:
         for line in f:
-            if "SYS / # / OBS TYPES" in line:
+            if "SYS / # / OBS TYPES" in line and line[0] != " ":
                 sys = line[0]
                 types = line[7:58].split()
-                snr_index[sys] = next(
-                    (k for k, t in enumerate(types) if t.startswith("S1")), None
-                )
+                code_index[sys] = next((k for k, t in enumerate(types) if t.startswith("C1")), None)
+                snr_index[sys] = next((k for k, t in enumerate(types) if t.startswith("S1")), None)
             if "END OF HEADER" in line:
                 break
         current = None
@@ -159,24 +161,74 @@ def read_obs(path):
                 y, mo, d, h, mi = (int(v) for v in parts[:5])
                 sec = float(parts[5])
                 # GPS time of week (the run is within one week, 2018-12-19).
-                days = (
-                    __import__("datetime").date(y, mo, d)
-                    - __import__("datetime").date(1980, 1, 6)
-                ).days
+                days = (datetime.date(y, mo, d) - datetime.date(1980, 1, 6)).days
                 tow = (days % 7) * 86400 + h * 3600 + mi * 60 + sec
-                current = {} if abs(tow - round(tow)) < 0.01 else None
+                whole = round(tow / every) * every
+                current = {} if abs(tow - whole) < 0.01 else None
                 if current is not None:
-                    epochs[round(tow)] = current
+                    # The receiver's own time tag, which may be off whole
+                    # seconds (the u-blox tags 2 ms late).
+                    current["_tag"] = tow
+                    epochs[round(whole)] = current
                 continue
             if current is None or line[:1] not in SYSTEMS:
                 continue
-            k = snr_index.get(line[0])
-            if k is None:
-                continue
-            field = line[3 + 16 * k : 3 + 16 * k + 14]
-            if field.strip():
-                current[line[:3].replace(" ", "0")] = number(field)
+            field = lambda k: (
+                None if k is None or not line[3 + 16 * k : 17 + 16 * k].strip()
+                else number(line[3 + 16 * k : 17 + 16 * k])
+            )
+            code, cn0 = field(code_index.get(line[0])), field(snr_index.get(line[0]))
+            if code is not None or cn0 is not None:
+                current[line[:3].replace(" ", "0")] = (code, cn0)
     return epochs
+
+
+def sat_clock_m(eph, sys, tow):
+    if sys == "C":
+        tow += BDT_MINUS_GPST_S
+    dt = ((tow - eph["toe"] + 302400) % 604800) - 302400
+    return C * (eph["af0"] + eph["af1"] * dt)
+
+
+def range_m(eph, sys, prn, tow, rx):
+    """Geometric range from the satellite at emission to `rx` (ECEF) at GPS
+    time `tow`, with the Earth's rotation during the flight."""
+    rho = 2.0e7
+    for _ in range(3):
+        pos = sat_position(eph, sys, tow - rho / C, prn)
+        theta = OMEGA_E * rho / C
+        pos = (
+            pos[0] * math.cos(theta) + pos[1] * math.sin(theta),
+            -pos[0] * math.sin(theta) + pos[1] * math.cos(theta),
+            pos[2],
+        )
+        rho = math.dist(pos, rx)
+    return rho, pos
+
+
+def clock_s(epoch, ephs, tow_tag, rx):
+    """The receiver's clock offset (s) from its pseudoranges: the median of
+    code minus range plus satellite clock, good to the few meters of
+    atmosphere, which is all the time tag needs."""
+    offsets = []
+    for sat, value in epoch.items():
+        if sat == "_tag" or value[0] is None or sat not in ephs:
+            continue
+        code = value[0]
+        eph = best_ephemeris(ephs[sat], tow_tag)
+        rho, _ = range_m(eph, sat[0], int(sat[1:]), tow_tag, rx)
+        offsets.append(code - rho + sat_clock_m(eph, sat[0], tow_tag))
+    offsets.sort()
+    return offsets[len(offsets) // 2] / C if offsets else 0.0
+
+
+def interpolate(reference, times, tow):
+    """The reference (lat, lon, h, x, y, z) at `tow`, linearly interpolated."""
+    k = bisect.bisect_left(times, tow)
+    if k == 0 or k >= len(times) or times[k] - times[k - 1] > 0.2:
+        return None
+    w = (tow - times[k - 1]) / (times[k] - times[k - 1])
+    return tuple(a + w * (b - a) for a, b in zip(reference[k - 1][1:], reference[k][1:]))
 
 
 def main():
@@ -186,6 +238,15 @@ def main():
     args = parser.parse_args()
     ephs = read_nav(args.run / "base.nav")
     obs = read_obs(args.run / "rover_ublox.obs")
+    base_path = args.run / "base_trimble.obs"
+    base = read_obs(base_path) if base_path.exists() else {}
+    base_rx = None
+    if base:
+        with open(base_path) as f:
+            for line in f:
+                if "APPROX POSITION XYZ" in line:
+                    base_rx = tuple(float(v) for v in line[:42].split())
+                    break
     reference = []
     with open(args.run / "reference.csv") as f:
         rows = csv.reader(f)
@@ -195,11 +256,25 @@ def main():
     times = [r[0] for r in reference]
     rows = []
     for tow in sorted(obs):
-        k = bisect.bisect_left(times, tow)
-        if k >= len(times) or abs(times[k] - tow) > 0.06:
+        epoch = obs[tow]
+        at_tag = interpolate(reference, times, epoch["_tag"])
+        if at_tag is None:
             continue
-        _, lat, lon, h, x, y, z = reference[k]
+        # The pseudoranges were measured at the true time of the receiver's
+        # tag: the tag less its clock offset. Satellites move up to 800 m/s
+        # in range, so a millisecond matters.
+        rover_t = epoch["_tag"] - clock_s(epoch, ephs, epoch["_tag"], at_tag[3:])
+        truth = interpolate(reference, times, rover_t)
+        if truth is None:
+            continue
+        lat, lon, h, x, y, z = truth
         rx = (x, y, z)
+        base_epoch = base.get(tow)
+        base_t = (
+            base_epoch["_tag"] - clock_s(base_epoch, ephs, base_epoch["_tag"], base_rx)
+            if base_epoch and base_rx
+            else None
+        )
         for sat, candidates in sorted(ephs.items()):
             eph = best_ephemeris(candidates, tow)
             pos = sat_position(eph, sat[0], tow - 0.075, int(sat[1:]))
@@ -213,8 +288,23 @@ def main():
             az, el = az_el(rx, math.radians(lat), math.radians(lon), pos)
             if el < MASK_DEG:
                 continue
-            cn0 = obs[tow].get(sat)
-            rows.append([tow, lat, lon, h, sat, f"{az:.2f}", f"{el:.2f}", "" if cn0 is None else cn0])
+            code, cn0 = epoch.get(sat, (None, None))
+            # Between-receiver single difference: the rover's code minus its
+            # true range, less the base's. The satellite clock and orbit
+            # cancel, and over the 9 km to the base so does nearly all of the
+            # atmosphere: what remains is the rover's multipath and NLOS
+            # delay, its noise and the two receivers' clocks (common to every
+            # satellite of a system at an epoch).
+            single_difference = ""
+            base_code = base_epoch.get(sat, (None, None))[0] if base_t else None
+            if code is not None and base_code is not None:
+                rover_range, _ = range_m(eph, sat[0], int(sat[1:]), rover_t, rx)
+                base_range, _ = range_m(eph, sat[0], int(sat[1:]), base_t, base_rx)
+                single_difference = f"{(code - rover_range) - (base_code - base_range):.3f}"
+            rows.append(
+                [tow, lat, lon, h, sat, f"{az:.2f}", f"{el:.2f}",
+                 "" if cn0 is None else cn0, single_difference]
+            )
     # Satellites the receiver never tracked anywhere on the drive say nothing
     # about the street: its 2018 firmware decoded neither BeiDou's
     # geostationary satellites nor the then-new BDS-3.
@@ -223,11 +313,18 @@ def main():
     rows = [r for r in rows if r[4] in tracked]
     with open(args.output, "w", newline="") as out:
         w = csv.writer(out)
-        w.writerow(["tow_s", "lat_deg", "lon_deg", "height_m", "sat", "az_deg", "el_deg", "cn0_dbhz"])
+        w.writerow(
+            ["tow_s", "lat_deg", "lon_deg", "height_m", "sat", "az_deg", "el_deg", "cn0_dbhz",
+             "code_sd_m"]
+        )
         w.writerows(rows)
     written = len(rows)
+    differenced = sum(1 for r in rows if r[8] != "")
     print(f"never tracked, left out: {' '.join(dropped) or 'none'}")
-    print(f"wrote {args.output}: {written} satellite-epochs over {len(obs)} epochs")
+    print(
+        f"wrote {args.output}: {written} satellite-epochs over {len(obs)} epochs, "
+        f"{differenced} with a code single difference to the base"
+    )
 
 
 if __name__ == "__main__":
