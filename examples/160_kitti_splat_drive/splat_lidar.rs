@@ -14,6 +14,8 @@
 //! [--face-size 512] [--noise-m 0.0] [--seed 0] [--azimuth-steps 1800]
 //! [--ground GRD]        the road from a ground height field in the splat's frame
 //!                       (`ground_field.py`, from LiDAR scans or a LiDAR SLAM map)
+//! [--ground-snap 0.3]   with `--ground`: a splat return less than this many metres above the
+//!                       ground is taken as the road
 //! [--planar-depth]      each pixel's depth where its ray passes densest through the splat
 //!                       (the server's `--planar-depth`) instead of the splat's centre depth
 //! ```
@@ -37,6 +39,7 @@ fn main() {
     if let Some(steps) = arg("--azimuth-steps") {
         lidar.azimuth_steps = steps.parse().unwrap();
     }
+    lidar.ground_snap_m = arg("--ground-snap").map_or(lidar.ground_snap_m, |v| v.parse().unwrap());
     let seed: u64 = arg("--seed").map_or(0, |v| v.parse().unwrap());
     let planar_depth = std::env::args().any(|a| a == "--planar-depth");
     let ground = arg("--ground").map(|path| {
