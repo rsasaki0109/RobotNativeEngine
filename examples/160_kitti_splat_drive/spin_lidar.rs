@@ -36,6 +36,9 @@ pub struct SpinningLidar {
     pub max_range_m: f64,
     /// Standard deviation of the Gaussian range noise, metres.
     pub range_noise_std_m: f64,
+    /// With a ground field, a splat return less than this far above the ground is taken as
+    /// the road, metres ([`GROUND_SNAP_M`] by default).
+    pub ground_snap_m: f64,
 }
 
 impl SpinningLidar {
@@ -51,6 +54,7 @@ impl SpinningLidar {
             min_range_m: 1.0,
             max_range_m: 120.0,
             range_noise_std_m: 0.0,
+            ground_snap_m: GROUND_SNAP_M,
         }
     }
 
@@ -88,7 +92,13 @@ impl SpinningLidar {
                         let dw = std::array::from_fn(|i| {
                             r_ws[i][0] * d[0] + r_ws[i][1] * d[1] + r_ws[i][2] * d[2]
                         });
-                        field.combine(centre, dw, splat, self.max_range_m)
+                        field.combine_with_snap(
+                            centre,
+                            dw,
+                            splat,
+                            self.max_range_m,
+                            self.ground_snap_m,
+                        )
                     }
                     None => splat,
                 };
@@ -109,7 +119,8 @@ impl SpinningLidar {
 /// rotation, sensor centre.
 pub type SensorOnGround<'a> = (&'a GroundHeightField, &'a [[f64; 3]; 3], [f64; 3]);
 
-/// A splat return less than this far above the ground is taken as the road, metres.
+/// A splat return less than this far above the ground is taken as the road, metres (the
+/// default of [`SpinningLidar::ground_snap_m`]).
 pub const GROUND_SNAP_M: f64 = 0.3;
 
 /// Step of the ray march through a [`GroundHeightField`], metres.
@@ -171,6 +182,18 @@ impl GroundHeightField {
         splat: Option<f64>,
         max_m: f64,
     ) -> Option<f64> {
+        self.combine_with_snap(origin, dw, splat, max_m, GROUND_SNAP_M)
+    }
+
+    /// [`Self::combine`] with the snap height `snap_m` in place of [`GROUND_SNAP_M`].
+    pub fn combine_with_snap(
+        &self,
+        origin: [f64; 3],
+        dw: [f64; 3],
+        splat: Option<f64>,
+        max_m: f64,
+        snap_m: f64,
+    ) -> Option<f64> {
         let Some(ground) = self.ray_hit(origin, dw, max_m) else {
             return splat;
         };
@@ -179,7 +202,7 @@ impl GroundHeightField {
         };
         let on_road = self
             .height_at(origin[0] + s * dw[0], origin[1] + s * dw[1])
-            .is_some_and(|h| origin[2] + s * dw[2] - h < GROUND_SNAP_M);
+            .is_some_and(|h| origin[2] + s * dw[2] - h < snap_m);
         Some(if ground < s || on_road { ground } else { s })
     }
 
@@ -399,6 +422,21 @@ mod tests {
         assert_eq!(
             field.combine([0.0; 3], [0.0, 0.0, 1.0], Some(7.0), 120.0),
             Some(7.0)
+        );
+    }
+
+    #[test]
+    fn a_higher_snap_takes_low_objects_as_the_road() {
+        let field = flat_ground();
+        let e = (-10.0f64).to_radians();
+        let d = [e.cos(), 0.0, e.sin()];
+        let ground = field.ray_hit([0.0; 3], d, 120.0).unwrap();
+        // 2.5 m short of the ground: 2.5 sin(10 deg) = 0.43 m above it.
+        let low = Some(ground - 2.5);
+        assert_eq!(field.combine([0.0; 3], d, low, 120.0), low);
+        assert_eq!(
+            field.combine_with_snap([0.0; 3], d, low, 120.0, 0.5),
+            Some(ground)
         );
     }
 
