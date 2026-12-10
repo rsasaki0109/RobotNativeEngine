@@ -1788,6 +1788,43 @@ hybrid, seed 0): 15.9 m in the park and lost in Nishi-Shinjuku, so the
 cloud's ground, walls and low objects are what the map needs; the
 leaves are what it can do without.
 
+The aged leafless map in the crowds and rain of `--conditions` (60
+pedestrians; them in rain; rush hour with 150 pedestrians, a scramble
+crossing and 40 vehicles), on 2026-12-10 (RMSE; seeds 0 / 1 / 2, and
+the fresh cloud map, seed 0, for reference):
+
+| Area | Localizer | Conditions | aged leafless map | cloud map |
+|------|-----------|------------|-------------------|-----------|
+| Nishi-Shinjuku | factor graph | crowd | 0.07 / 0.07 / 0.07 m | 0.03 m |
+| Nishi-Shinjuku | factor graph | crowd + rain | 0.08 / 0.08 / 0.08 m | 0.03 m |
+| Nishi-Shinjuku | factor graph | rush hour | 0.07 / 0.07 / 0.07 m | 0.03 m |
+| Nishi-Shinjuku | hybrid | crowd | 0.08 / 0.08 / 0.09 m | 0.03 m |
+| Nishi-Shinjuku | hybrid | crowd + rain | 0.09 / **9.80** / **25.97** m | 0.03 m |
+| Nishi-Shinjuku | hybrid | rush hour | 0.09 / 0.09 / 0.09 m | 0.03 m |
+| Central Park | factor graph | crowd | 0.35 / 0.47 / 0.45 m | 0.04 m |
+| Central Park | factor graph | crowd + rain | 0.47 / 0.49 / 0.53 m | 0.04 m |
+| Central Park | factor graph | rush hour | 0.52 / 0.48 / 0.46 m | 0.05 m |
+| Central Park | hybrid | crowd | 0.50 / 0.49 / 0.41 m | 0.05 m |
+| Central Park | hybrid | crowd + rain | 0.63 / 0.34 / 0.30 m | 0.08 m |
+| Central Park | hybrid | rush hour | 0.60 / 0.42 / 0.46 m | 0.07 m |
+
+Every run reached the goal. Crowds and traffic cost little: the walkers
+are within 1 m of the map's ground, so they count against the fit the
+way the shrubs do, but they are a small share of a 3D scan. Rain is what
+breaks it, in one place: the open ground with shrubs in Nishi-Shinjuku
+near (-50, 115) m, the same place that set the acceptance test's
+numbers. There, with the pose 0.1-0.25 m off, 59 % of the scan found the
+map in rain and 23-29 % fitted it, a ratio of 0.40-0.48 against the 0.5
+the test asks; in clear weather it was 0.55-0.65. The rain's dropped
+returns, threefold range noise and beams returned by drops take what
+little margin the shrubs left. The hybrid then dead reckons (433 and
+474 s in seeds 1 and 2), the safety rule stops it, and the search at
+the wrong place does not find it again for minutes; seed 0 got through
+with a 14 s gap. The fresh cloud map, which has the shrubs, is not
+troubled. An acceptance test that knows the scan's noise, or one that
+asks the covariance rather than a share of fitted points, is the next
+thing to try for it.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those

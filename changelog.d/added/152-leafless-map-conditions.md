@@ -1,0 +1,1 @@
+- Example 152: README results for the aged leafless 3D LiDAR map in crowds, rain and rush hour. Crowds and traffic cost little (Nishi-Shinjuku 0.07-0.09 m, the park 0.35-0.63 m), but rain loses the hybrid in Nishi-Shinjuku in two of three seeds (9.8 m and 26 m RMSE) on open ground with shrubs, where the leafless acceptance test has the least margin.
