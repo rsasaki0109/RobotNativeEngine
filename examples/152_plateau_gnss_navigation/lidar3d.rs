@@ -593,6 +593,15 @@ const LEAFLESS_MIN_FIT_SHARE: f64 = 0.25;
 /// leaves within a metre of a wall.
 const LEAFLESS_MIN_MAPPED_FIT: f64 = 0.5;
 
+/// With `--leafless-map`, the share of the whole scan that must lie on
+/// mapped surfaces for a match that agrees with the odometry
+/// ([`acceptable_from`]).
+const LEAFLESS_TRACKING_MIN_FIT_SHARE: f64 = 0.2;
+
+/// How far a match may move the pose from its odometry seed and still count
+/// as tracking it, meters: lidar_localization_ros2's seed guard.
+const TRACKING_SHIFT_M: f64 = 0.5;
+
 /// `--leafless-map`: the point cloud's map leaves out what is mostly leaves
 /// (they grow, are cut and move in the wind), and a match is judged on the
 /// scan's points that found the map, not on the whole scan
@@ -625,9 +634,33 @@ fn fits_on(m: &PointCloudMatch, leafless: bool) -> bool {
 /// the RMS residual would also count people next to walls), and something
 /// in it pins the position in at least one horizontal direction.
 pub(crate) fn acceptable(m: &PointCloudMatch) -> bool {
+    fits(m) && pins(m)
+}
+
+/// Whether something in a match pins the position in at least one
+/// horizontal direction.
+fn pins(m: &PointCloudMatch) -> bool {
     let [[xx, xy], [_, yy]] = m.position_covariance_m2;
     let smaller = 0.5 * (xx + yy) - (0.25 * (xx - yy).powi(2) + xy * xy).sqrt();
-    fits(m) && smaller < UNCONSTRAINED_VARIANCE_M2
+    smaller < UNCONSTRAINED_VARIANCE_M2
+}
+
+/// Whether a match seeded at the odometry's `seed` is good enough to use.
+/// It is [`acceptable`]; or, with `--leafless-map`, it agrees with the
+/// odometry (within [`TRACKING_SHIFT_M`]), pins the position and has
+/// [`LEAFLESS_TRACKING_MIN_FIT_SHARE`] of the scan on mapped surfaces. A
+/// match that keeps the pose where the odometry put it needs less evidence
+/// than one that moves it: rain and shrubs over the mapped ground lower the
+/// share of points that fit, and a wrong fit near the seed costs little.
+/// Relocalizing ([`search`]) still asks for [`acceptable`].
+pub(crate) fn acceptable_from(m: &PointCloudMatch, seed: Pose2d) -> bool {
+    acceptable(m) || (leafless() && tracks(m, seed))
+}
+
+/// The tracking part of [`acceptable_from`].
+fn tracks(m: &PointCloudMatch, seed: Pose2d) -> bool {
+    let shift = (m.pose.x_m - seed.x_m).hypot(m.pose.y_m - seed.y_m);
+    shift <= TRACKING_SHIFT_M && m.fit_fraction >= LEAFLESS_TRACKING_MIN_FIT_SHARE && pins(m)
 }
 
 /// A relocalizing match: tries starts on a grid over `±window_m` around
@@ -696,5 +729,22 @@ mod tests {
         // Too little of the scan on the map at all.
         assert!(!fits_on(&matched(0.1, 0.12), true));
         assert!(fits_on(&matched(0.7, 0.9), false));
+    }
+
+    #[test]
+    fn a_match_that_keeps_to_the_odometry_needs_less_of_the_scan() {
+        // Rain over shrubs: a quarter of the scan fits, under half of what
+        // found the map.
+        let rain = matched(0.25, 0.6);
+        assert!(!fits_on(&rain, true));
+        assert!(tracks(&rain, Pose2d::new(0.1, -0.2, 0.0)));
+        // The same match a metre from where the odometry seeded it.
+        assert!(!tracks(&rain, Pose2d::new(1.0, 0.0, 0.0)));
+        // Too little of the scan on the map at all.
+        assert!(!tracks(&matched(0.15, 0.6), Pose2d::new(0.0, 0.0, 0.0)));
+        // Open ground pins nothing.
+        let mut open = matched(0.5, 0.6);
+        open.position_covariance_m2 = [[100.0, 0.0], [0.0, 100.0]];
+        assert!(!tracks(&open, Pose2d::new(0.0, 0.0, 0.0)));
     }
 }

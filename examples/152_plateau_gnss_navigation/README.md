@@ -1825,6 +1825,40 @@ troubled. An acceptance test that knows the scan's noise, or one that
 asks the covariance rather than a share of fitted points, is the next
 thing to try for it.
 
+Since 2026-12-10 `--leafless-map` also takes a match with less of the
+scan when it agrees with the odometry: one that moves the pose at most
+0.5 m from where the odometry put it (lidar_localization_ros2's seed
+guard), pins the position in some direction (the covariance test above)
+and has a fifth of the scan on mapped surfaces. A match that keeps the
+pose where it was needs less evidence than one that moves it, and a
+wrong fit near the seed costs little. Relocalizing after an outage still
+asks for the stricter test. The fifth is again from the trace at
+(-50, 115) m (23-29 % in rain). Rerun on 2026-12-10 (RMSE; seeds
+0 / 1 / 2; before → after):
+
+| Area | Localizer | Map, conditions | before | after |
+|------|-----------|-----------------|--------|-------|
+| Nishi-Shinjuku | hybrid | aged leafless, crowd + rain | 0.09 / 9.80 / 25.97 m | 0.09 / 0.09 / 0.09 m |
+| Nishi-Shinjuku | factor graph | aged leafless, crowd + rain | 0.08 / 0.08 / 0.08 m | 0.07 / 0.08 / 0.08 m |
+| Nishi-Shinjuku | hybrid | aged leafless, rush hour | 0.09 / 0.09 / 0.09 m | 0.09 / 0.08 / 0.08 m |
+| Nishi-Shinjuku | hybrid | aged leafless, clear | 0.08 / 0.08 / 0.08 m | 0.08 / 0.08 / 0.08 m |
+| Nishi-Shinjuku | factor graph | aged leafless, clear | 0.07 / 0.07 / 0.07 m | 0.07 / 0.07 / 0.07 m |
+| Nishi-Shinjuku | hybrid | leafless, clear | 0.06 / 0.06 / 0.06 m | 0.06 / 0.06 / 0.06 m |
+| Central Park | hybrid | aged leafless, crowd + rain | 0.63 / 0.34 / 0.30 m | 0.39 / 0.31 / 0.32 m |
+| Central Park | factor graph | aged leafless, crowd + rain | 0.47 / 0.49 / 0.53 m | 0.50 / 0.40 / 0.48 m |
+| Central Park | hybrid | aged leafless, rush hour | 0.60 / 0.42 / 0.46 m | 0.49 / 0.44 / 0.40 m |
+| Central Park | hybrid | aged leafless, clear | 0.51 / 0.33 / 0.33 m | 0.34 / 0.32 / 0.32 m |
+| Central Park | factor graph | aged leafless, clear | 0.53 / 0.41 / 0.46 m | 0.36 / 0.46 / 0.48 m |
+| Central Park | hybrid | leafless, clear | 0.29 / 0.40 / 0.65 m | 0.37 / 0.32 / 0.34 m |
+
+Every run reached the goal, and the two lost in the rain are back at
+centimetres, on LiDAR all the way. Nothing got worse beyond the spread
+between seeds. In the park the hybrid dead reckons 16-41 s instead of
+35-72 s, and its error is a steadier third of a metre; it is still not
+the fresh cloud map's 0.05 m, since between the trees the map holds
+little but the ground. The park's factor graph keeps to GNSS (LiDAR
+0-24 s) either way.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those

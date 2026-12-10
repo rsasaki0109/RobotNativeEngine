@@ -261,7 +261,7 @@ impl Localizer {
             *open_ground = m
                 .as_ref()
                 .is_some_and(|m| lidar3d::fits(m) && !lidar3d::acceptable(m));
-            m.filter(lidar3d::acceptable)
+            m.filter(|m| lidar3d::acceptable_from(m, pose))
         };
         match self {
             Self::Hybrid(h) => match h.source() {
