@@ -1754,6 +1754,40 @@ the PLATEAU-only map above too. A map that leaves out the vegetation,
 together with an acceptance test that judges the fit on what is mapped
 rather than on the whole scan, is the next thing to try.
 
+`--leafless-map` tries it. The map leaves out every voxel that is mostly
+leaves (more than half its returns from pulses with several returns),
+so 200 006 voxels are left in Nishi-Shinjuku (192 826 aged) and 135 941
+in the park (132 068 aged); the world keeps them. With it a match is
+accepted when half the scan points that found the map (within 1 m) fit
+it within 0.2 m, and at least a quarter of the whole scan does, instead
+of 60 % of the whole scan. The two numbers come from one trace in
+Nishi-Shinjuku, where the hybrid with a stricter first try (60 % and a
+fifth) was lost on correct matches: shrubs on open ground are within
+1 m of the mapped ground but not on it, and 55-65 % of the found points
+fitted while the pose was 0.06 m off.
+
+Clear, on 2026-12-10, point-cloud world (RMSE; seeds 0 / 1 / 2):
+
+| Area | Localizer | cloud map | leafless map | aged leafless map |
+|------|-----------|-----------|--------------|-------------------|
+| Nishi-Shinjuku | factor graph | 0.03 / 0.03 / 0.03 m | | 0.07 / 0.07 / 0.07 m |
+| Nishi-Shinjuku | hybrid | 0.03 / 0.03 / 0.03 m | 0.06 / 0.06 / 0.06 m | 0.08 / 0.08 / 0.08 m |
+| Central Park | factor graph | 0.04 / 0.04 / 0.04 m | | 0.53 / 0.41 / 0.46 m |
+| Central Park | hybrid | 0.05 / 0.05 / 0.05 m | 0.29 / 0.40 / 0.65 m | 0.51 / 0.33 / 0.33 m |
+
+Every run reached the goal. Against the aged cloud map, which lost the
+LiDAR in both areas, the aged leafless map keeps Nishi-Shinjuku at
+centimetres on LiDAR alone and the park hybrid at a third of a metre
+(it was 6-11 m). In the park the factor graph still keeps to GNSS
+(LiDAR used 0-17 s). The price is the fresh map's accuracy in the park:
+without the leaves the hybrid is 0.3-0.65 m, not 0.05 m, and it dead
+reckons 35-47 s with up to two safety stops, because between the trees
+little else is left to match. The relaxed test does not rescue the
+PLATEAU-only map (`--pointcloud-world --no-osm-scenery --leafless-map`,
+hybrid, seed 0): 15.9 m in the park and lost in Nishi-Shinjuku, so the
+cloud's ground, walls and low objects are what the map needs; the
+leaves are what it can do without.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those

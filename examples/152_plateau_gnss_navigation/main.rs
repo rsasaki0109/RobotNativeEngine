@@ -1073,13 +1073,24 @@ fn write_map(
 /// buildings and the surfaces of the point cloud.
 fn lidar3d_world(city: &mut PlateauCity, route: &[(f64, f64)]) -> Result<lidar3d::Map3d, String> {
     if pointcloud_world() {
-        let world = survey::cloud_world(city, route, map_edit().aged)?;
+        let world = survey::cloud_world(city, route, map_edit().aged, lidar3d::leafless())?;
         println!(
             "  the 3D LiDAR sees PLATEAU's buildings and {} voxels ({VOXEL:.1} m) of the point cloud ({} columns cleared from the route's way)",
             world.voxels.occupied,
             world.voxels.cleared,
             VOXEL = 0.3
         );
+        if std::env::args().any(|a| a == "--pointcloud-map") {
+            println!(
+                "  the 3D map has {} of the point cloud's voxels{}",
+                world.map.occupied,
+                if lidar3d::leafless() {
+                    " (no leaves)"
+                } else {
+                    ""
+                }
+            );
+        }
         if map_edit().aged && std::env::args().any(|a| a == "--pointcloud-map") {
             println!(
                 "  the map's survey is aged: {} voxels of leaves grown over since, {} of {} small low objects moved",

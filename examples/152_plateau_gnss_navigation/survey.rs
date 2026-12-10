@@ -266,13 +266,14 @@ impl Voxels {
     /// returns) are not there; and of the low objects standing apart, at
     /// most [`MOVABLE_M`] across and nothing above
     /// [`VOXEL_CLEAR_BELOW_M`] (cars, bicycles, benches, planters), a third
-    /// have been moved since and are left out.
+    /// have been moved since and are left out. `leafless` leaves out the
+    /// voxels that are mostly leaves (`--leafless-map`).
     fn build(
         cloud: &Cloud,
         route: &[(f64, f64)],
         ground_m: impl Fn(f64, f64) -> f64,
         (stride, phase): (usize, f64),
-        aged: bool,
+        (aged, leafless): (bool, bool),
     ) -> Self {
         let shift = phase * VOXEL_M;
         let key = |x: f32| ((f64::from(x) - shift) / VOXEL_M).floor() as i64;
@@ -324,6 +325,9 @@ impl Voxels {
             for key in outer {
                 kept.remove(&key);
             }
+        }
+        if leafless {
+            kept.retain(|_, leaves| !*leaves);
         }
         let mut columns: HashMap<(i64, i64), u64> = HashMap::new();
         for &(i, j, k) in kept.keys() {
@@ -655,18 +659,20 @@ fn move_low_objects(columns: &mut HashMap<(i64, i64), u64>, clear_levels: u32) -
 /// map is made of with `--pointcloud-map`: every other return, on a grid
 /// shifted half a voxel, so that the map is a second sampling of the street
 /// and not the world's own voxels; `aged` (`--aged-map`) ages that sampling
+/// and `leafless` (`--leafless-map`) leaves out the leaves
 /// ([`Voxels::build`]).
 pub(crate) fn cloud_world(
     city: &PlateauCity,
     route: &[(f64, f64)],
     aged: bool,
+    leafless: bool,
 ) -> Result<CloudWorld, String> {
     let cloud = load(city, route)?;
     let ground = |x: f64, y: f64| city.ground_m(x, y);
     Ok(CloudWorld {
         mesh: city.buildings_only().mesh,
-        voxels: Voxels::build(&cloud, route, ground, (1, 0.0), false),
-        map: Voxels::build(&cloud, route, ground, (2, 0.5), aged),
+        voxels: Voxels::build(&cloud, route, ground, (1, 0.0), (false, false)),
+        map: Voxels::build(&cloud, route, ground, (2, 0.5), (aged, leafless)),
     })
 }
 
@@ -1101,7 +1107,7 @@ mod tests {
             &[(-50.0, -20.0), (50.0, -20.0)],
             |_, _| 0.0,
             (1, 0.0),
-            false,
+            (false, false),
         );
         assert!(voxels.occupied > 0);
         let origin = Vec3::new(0.0, 0.15, 0.6);
@@ -1161,10 +1167,27 @@ mod tests {
                 &[(-50.0, -20.0), (150.0, -20.0)],
                 |_, _| 0.0,
                 (1, 0.0),
-                aged,
+                (aged, false),
             )
         };
         let (new, old) = (build(false), build(true));
+        // Without the leaves: the crown is gone, cars and hedge stay.
+        let bare = Voxels::build(
+            &cloud,
+            &[(-50.0, -20.0), (150.0, -20.0)],
+            |_, _| 0.0,
+            (1, 0.0),
+            (false, true),
+        );
+        assert!(bare
+            .raycast(Vec3::new(-5.0, 30.45, 5.1), Vec3::X, 20.0)
+            .is_none());
+        assert!(bare
+            .raycast(Vec3::new(-5.0, 60.15, 0.6), Vec3::X, 20.0)
+            .is_some());
+        assert!(bare
+            .raycast(Vec3::new(-5.0, 50.15, 0.6), Vec3::X, 20.0)
+            .is_some());
         assert_eq!((new.eroded, new.moved), (0, (0, 0)));
         // The crown's outer 26 voxels are gone, its heart stays.
         assert_eq!(old.eroded, 26);

@@ -260,7 +260,7 @@ impl Localizer {
             let m = raw();
             *open_ground = m
                 .as_ref()
-                .is_some_and(|m| m.fit_fraction >= 0.6 && !lidar3d::acceptable(m));
+                .is_some_and(|m| lidar3d::fits(m) && !lidar3d::acceptable(m));
             m.filter(lidar3d::acceptable)
         };
         match self {

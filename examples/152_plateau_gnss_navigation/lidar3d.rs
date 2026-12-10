@@ -561,7 +561,12 @@ pub(crate) fn downsample(points: &[Vec3]) -> Vec<Vec3> {
 pub(crate) fn match_config() -> PointCloudMatchConfig {
     PointCloudMatchConfig {
         max_correspondence_distance_m: 1.0,
-        min_inlier_fraction: 0.5,
+        // With `--leafless-map` the leaves find no map, and are not counted.
+        min_inlier_fraction: if leafless() {
+            LEAFLESS_MIN_FIT_SHARE
+        } else {
+            0.5
+        },
         // Along a tunnel the walls pin nothing along it and the lamps on them
         // barely: keep the start's position along a direction pinned less
         // than 2 % as hard as the other.
@@ -574,13 +579,55 @@ pub(crate) fn match_config() -> PointCloudMatchConfig {
 /// on open ground the scan holds only the ground, which fits anywhere.
 const UNCONSTRAINED_VARIANCE_M2: f64 = 25.0;
 
-/// Whether a match is good enough to use: most of the scan lies on mapped
-/// surfaces (the RMS residual would also count people next to walls), and
-/// something in it pins the position in at least one horizontal direction.
+/// The share of the scan that must lie on mapped surfaces (within twice
+/// the Huber threshold, 0.2 m) for a match to be used.
+const MIN_FIT: f64 = 0.6;
+
+/// With `--leafless-map`, the share of the whole scan that must still lie
+/// on mapped surfaces.
+const LEAFLESS_MIN_FIT_SHARE: f64 = 0.25;
+
+/// With `--leafless-map`, the share of the scan's points within a metre of
+/// a mapped surface that must lie on it (within 0.2 m). Below 1 for more
+/// than noise: shrubs on the open ground are within a metre of it, and
+/// leaves within a metre of a wall.
+const LEAFLESS_MIN_MAPPED_FIT: f64 = 0.5;
+
+/// `--leafless-map`: the point cloud's map leaves out what is mostly leaves
+/// (they grow, are cut and move in the wind), and a match is judged on the
+/// scan's points that found the map, not on the whole scan
+/// ([`fits`]).
+pub(crate) fn leafless() -> bool {
+    static LEAFLESS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LEAFLESS.get_or_init(|| std::env::args().any(|a| a == "--leafless-map"))
+}
+
+/// Whether a match lies on the map: [`MIN_FIT`] of the scan within 0.2 m
+/// of a mapped surface; with `--leafless-map`,
+/// [`LEAFLESS_MIN_MAPPED_FIT`] of the points within a metre of one (what is
+/// mapped is where it was), and at least [`LEAFLESS_MIN_FIT_SHARE`] of the
+/// scan.
+pub(crate) fn fits(m: &PointCloudMatch) -> bool {
+    fits_on(m, leafless())
+}
+
+/// [`fits`], with or without `--leafless-map`.
+fn fits_on(m: &PointCloudMatch, leafless: bool) -> bool {
+    if leafless {
+        m.fit_fraction >= LEAFLESS_MIN_FIT_SHARE
+            && m.fit_fraction >= LEAFLESS_MIN_MAPPED_FIT * m.inlier_fraction
+    } else {
+        m.fit_fraction >= MIN_FIT
+    }
+}
+
+/// Whether a match is good enough to use: it lies on the map ([`fits`];
+/// the RMS residual would also count people next to walls), and something
+/// in it pins the position in at least one horizontal direction.
 pub(crate) fn acceptable(m: &PointCloudMatch) -> bool {
     let [[xx, xy], [_, yy]] = m.position_covariance_m2;
     let smaller = 0.5 * (xx + yy) - (0.25 * (xx - yy).powi(2) + xy * xy).sqrt();
-    m.fit_fraction >= 0.6 && smaller < UNCONSTRAINED_VARIANCE_M2
+    fits(m) && smaller < UNCONSTRAINED_VARIANCE_M2
 }
 
 /// A relocalizing match: tries starts on a grid over `±window_m` around
@@ -617,4 +664,37 @@ pub(crate) fn search(
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn matched(fit_fraction: f64, inlier_fraction: f64) -> PointCloudMatch {
+        PointCloudMatch {
+            pose: Pose2d::new(0.0, 0.0, 0.0),
+            z_m: 0.6,
+            position_covariance_m2: [[0.01, 0.0], [0.0, 0.01]],
+            yaw_variance_rad2: 1.0e-4,
+            rmse_m: 0.05,
+            inlier_fraction,
+            fit_fraction,
+            converged: true,
+        }
+    }
+
+    #[test]
+    fn a_leafless_map_judges_the_fit_on_what_found_it() {
+        // Buildings are a third of the scan and fit; the leaves find no map.
+        let buildings = matched(0.3, 0.35);
+        assert!(!fits_on(&buildings, false));
+        assert!(fits_on(&buildings, true));
+        // Shrubs over the mapped ground: within a metre of it, not on it.
+        assert!(fits_on(&matched(0.33, 0.58), true));
+        // Grown leaves a little off the map count against the fit.
+        assert!(!fits_on(&matched(0.3, 0.9), true));
+        // Too little of the scan on the map at all.
+        assert!(!fits_on(&matched(0.1, 0.12), true));
+        assert!(fits_on(&matched(0.7, 0.9), false));
+    }
 }
