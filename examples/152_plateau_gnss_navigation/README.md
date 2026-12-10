@@ -1672,6 +1672,44 @@ In the OSM-box world the robot never dead reckons long enough for
 either to act, and the hybrid's runs there are the same to the
 centimetre (checked on three seeds in each area).
 
+With `--lidar3d` the 3D LiDAR sees the point cloud as well: PLATEAU's
+buildings, plus the cloud's returns in 0.3 m voxels (a voxel counts when
+its 3×3×3 neighbourhood has three returns; a column with something below
+1.6 m is filled down to the ground, since the airborne cloud sees the
+tops of hedges and cars and not their sides). Low voxels within 1.0 m of
+the route are cleared, and canopies above 2.5 m are kept, so the beams
+pass under the trees and hit their crowns (1.5 million voxels in the
+park, 1.1 million in Nishi-Shinjuku). The map is either PLATEAU alone,
+or (`--pointcloud-map`) PLATEAU plus the surface of voxels built from
+every other return on a grid shifted by half a voxel. That is a survey
+of the same day with a different sampling, so it shows what an
+up-to-date map gives, not what an old one does. Clear, three seeds, on
+2026-12-10 (RMSE; the OSM-box world with its own map for reference):
+
+| Area | Localizer | OSM-box world | Point-cloud world, PLATEAU-only map | Point-cloud world, `--pointcloud-map` |
+|------|-----------|---------------|-------------------------------------|----------------------------------------|
+| Nishi-Shinjuku | factor graph | 0.00 / 0.00 / 0.00 m | | 0.03 / 0.03 / 0.03 m (max 0.14 m) |
+| Nishi-Shinjuku | hybrid | 0.00 / 0.00 / 0.00 m | lost: stands still from 60 s (seed 0) | 0.03 / 0.03 / 0.03 m (max 0.18 m) |
+| Central Park | factor graph | 1.68 / 0.76 / 0.99 m | | 0.04 / 0.04 / 0.04 m (max 0.22 m) |
+| Central Park | hybrid | 0.34 / 0.57 / 0.15 m | lost: 40 m off, then stands still (seed 0) | 0.05 / 0.05 / 0.05 m (max 0.44 m) |
+
+With PLATEAU alone the 3D matcher never accepts a scan in the point-cloud
+world: the trees, hedges and cars are most of what it sees, and less
+than 60 % of the scan fits the map. The hybrid then dead reckons, the
+safety rule stops it, and the search for a match every second makes
+the run so slow that neither walk finished in 100 minutes (the
+Nishi-Shinjuku one stood 0.15 m from the truth all that time, waiting;
+the park one was 30-40 m off for a while before GNSS brought it back,
+and then stood). With the cloud's own map, the scan sees what is in the map, the
+hybrid stays on LiDAR for all but 1-4 s, and the error is centimetres
+in both areas, ten times below the box world's in the park. The 3D
+LiDAR, unlike the planar one, is not confused by the shrubs: it sees
+their height, the canopies and the buildings behind them in one scan.
+What this does not test is a map that differs from the world (trees
+grown, cars moved, the sides and trunks the airborne cloud lacks), so
+the centimetres are a bound, not a forecast; a 3D map without the
+cloud's vegetation is the case that fails.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those

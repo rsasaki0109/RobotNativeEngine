@@ -60,11 +60,18 @@ pub(crate) fn scan(
             );
             let (sin_w, cos_w) = (pose.yaw_rad + az).sin_cos();
             let world = Vec3::new(cos_el * cos_w, cos_el * sin_w, sin_el);
-            let mut range = city
-                .mesh
+            let mesh = city.cloud_world.as_ref().map_or(&city.mesh, |w| &w.mesh);
+            let mut range = mesh
                 .raycast(origin, world, RANGE_M)
                 .map_or(f64::INFINITY, |(t, _)| t);
             if let Some(t) = ground_hit(city, origin, world, range) {
+                range = t;
+            }
+            if let Some(t) = city
+                .cloud_world
+                .as_ref()
+                .and_then(|w| w.voxels.raycast(origin, world, range.min(RANGE_M)))
+            {
                 range = t;
             }
             if let Some(t) = person_hit(city, &movers.people, origin, world) {
@@ -291,13 +298,15 @@ fn phantom_cars(city: &PlateauCity, route: &[(f64, f64)]) -> (Vec<Vec3>, Vec<Vec
 
 /// The prior map: the mesh's surfaces and the open terrain within
 /// `corridor_m` of the route, up to `MAP_MAX_HEIGHT_M` above the ground,
-/// sampled every `MAP_SPACING_M`, with exact normals, as edited by `edit`.
+/// sampled every `MAP_SPACING_M`, with exact normals, as edited by `edit`,
+/// and the `extra` points with their normals (a surveyed point cloud).
 /// Prints its size.
 pub(crate) fn build_map(
     city: &PlateauCity,
     route: &[(f64, f64)],
     corridor_m: f64,
     edit: MapEdit,
+    extra: &[(Vec3, Vec3)],
 ) -> Map3d {
     let started = std::time::Instant::now();
     let within = |s: f64, range: (f64, f64)| (range.0..=range.1).contains(&s);
@@ -370,6 +379,12 @@ pub(crate) fn build_map(
                 points.push(Aging::surveyed(p));
                 normals.push(n);
             }
+        }
+    }
+    for &(p, n) in extra {
+        if place(p, false).is_some() {
+            points.push(p);
+            normals.push(n);
         }
     }
     let map = PointCloudMap::new(&points, &normals, 1.0).expect("point-cloud map");

@@ -85,6 +85,10 @@ pub(crate) struct PlateauCity {
     /// paved ground.
     #[cfg_attr(not(feature = "capture"), allow(dead_code))]
     pub(crate) scenery: Option<Arc<Scenery>>,
+    /// With `--pointcloud-world --lidar3d`, what the 3D LiDAR sees in
+    /// place of [`Self::mesh`]: PLATEAU's buildings and Tokyo's point cloud
+    /// ([`crate::survey::CloudWorld`]).
+    pub(crate) cloud_world: Option<Arc<crate::survey::CloudWorld>>,
 }
 
 /// A ground cover of a synthetic area.
@@ -392,6 +396,7 @@ impl PlateauCity {
             osm_survey_error: Arc::new(HashMap::new()),
             osm_pieces: Arc::new(Vec::new()),
             scenery: None,
+            cloud_world: None,
         };
         let n = 2 * city.terrain_half_cells + 1;
         let half = city.terrain_half_cells as f64;
@@ -434,6 +439,7 @@ impl PlateauCity {
             osm_survey_error: Arc::new(HashMap::new()),
             osm_pieces: Arc::new(Vec::new()),
             scenery: Some(Arc::new(scenery)),
+            cloud_world: None,
         }
     }
 

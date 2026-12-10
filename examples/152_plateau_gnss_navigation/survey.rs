@@ -17,10 +17,12 @@ use crate::nav::{build_prior_map, distance_to_route};
 use crate::plateau::PlateauCity;
 use crate::remap;
 use rne_gnss::Geodetic;
+use rne_gnss::TriangleMesh;
 use rne_math::Vec3;
 use rne_opendata::{geodetic_to_plane, sheet_500, LasPoints, CLASS_GROUND};
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// The plane rectangular zone of Tokyo's data.
 const ZONE: u8 = 9;
@@ -205,6 +207,346 @@ fn clutter_cells(cloud: &Cloud, route: &[(f64, f64)], solid_only: bool) -> Clutt
         cell_m: CLUTTER_CELL_M,
         cleared,
     }
+}
+
+/// The voxel of the 3D world, m.
+const VOXEL_M: f64 = 0.3;
+/// Height above the ground of the lowest voxel's floor, m (below it is the
+/// ground's own return).
+const VOXEL_BASE_M: f64 = 0.15;
+/// Voxel levels per column (one bit each): up to 19.35 m.
+const VOXEL_LEVELS: usize = 64;
+/// Within [`CLUTTER_ROUTE_CLEAR_M`] of the route, voxels below this height
+/// are cleared (a canopy over the way stays), m.
+const VOXEL_CLEAR_BELOW_M: f64 = 2.5;
+
+/// The 3D LiDAR's world with `--pointcloud-world`: PLATEAU's buildings and
+/// the point cloud in voxels.
+#[derive(Debug)]
+pub(crate) struct CloudWorld {
+    /// PLATEAU's buildings, without OSM's objects or the synthetic poles.
+    pub(crate) mesh: Arc<TriangleMesh>,
+    pub(crate) voxels: Voxels,
+    /// The map's voxels ([`cloud_world`]).
+    pub(crate) map: Voxels,
+}
+
+/// The point cloud's returns near the route in [`VOXEL_M`] voxels, by
+/// columns: a bit per level above the column's ground. A voxel counts when
+/// its 3 x 3 x 3 neighbourhood holds at least [`CLUTTER_MIN_RETURNS`]
+/// returns. An airborne survey sees tops and not sides, so a column with
+/// something below 1.6 m (a hedge, a car) is filled from the ground up to
+/// it; a canopy stays where its returns are, with what is under it as the
+/// survey saw it (trunks mostly not).
+#[derive(Debug)]
+pub(crate) struct Voxels {
+    x0: f64,
+    y0: f64,
+    /// Height above the ground of the lowest level's floor, m.
+    base_m: f64,
+    nx: usize,
+    ny: usize,
+    bits: Vec<u64>,
+    ground: Vec<f32>,
+    /// Voxels in the world.
+    pub(crate) occupied: usize,
+    /// Columns cleared from the route's way.
+    pub(crate) cleared: usize,
+}
+
+impl Voxels {
+    /// The voxels of every `stride`th return, on a grid shifted by
+    /// `phase` voxels (all three axes).
+    fn build(
+        cloud: &Cloud,
+        route: &[(f64, f64)],
+        ground_m: impl Fn(f64, f64) -> f64,
+        (stride, phase): (usize, f64),
+    ) -> Self {
+        let shift = phase * VOXEL_M;
+        let key = |x: f32| ((f64::from(x) - shift) / VOXEL_M).floor() as i64;
+        let mut counts: HashMap<(i64, i64, i64), u32> = HashMap::new();
+        for (p, _) in cloud.points.iter().step_by(stride.max(1)) {
+            let level = ((f64::from(p[2]) - VOXEL_BASE_M - shift) / VOXEL_M).floor();
+            if (0.0..VOXEL_LEVELS as f64).contains(&level) {
+                *counts
+                    .entry((key(p[0]), key(p[1]), level as i64))
+                    .or_default() += 1;
+            }
+        }
+        let mut columns: HashMap<(i64, i64), u64> = HashMap::new();
+        for &(i, j, k) in counts.keys() {
+            let around: u32 = (-1..=1)
+                .flat_map(|di| (-1..=1).flat_map(move |dj| (-1..=1).map(move |dk| (di, dj, dk))))
+                .filter_map(|(di, dj, dk)| counts.get(&(i + di, j + dj, k + dk)))
+                .sum();
+            if around >= CLUTTER_MIN_RETURNS {
+                *columns.entry((i, j)).or_default() |= 1 << k;
+            }
+        }
+        let low_levels = ((CLUTTER_BAND_M.1 - VOXEL_BASE_M) / VOXEL_M).ceil() as u32;
+        let clear_levels = ((VOXEL_CLEAR_BELOW_M - VOXEL_BASE_M) / VOXEL_M).ceil() as u32;
+        let mut cleared = 0;
+        for (&(i, j), bits) in &mut columns {
+            let low = *bits & ((1_u64 << low_levels) - 1);
+            if low != 0 {
+                let top = 63 - low.leading_zeros();
+                *bits |= (1_u64 << (top + 1)) - 1;
+            }
+            let (x, y) = (
+                shift + (i as f64 + 0.5) * VOXEL_M,
+                shift + (j as f64 + 0.5) * VOXEL_M,
+            );
+            if distance_to_route(route, x, y) < CLUTTER_ROUTE_CLEAR_M
+                && *bits & ((1_u64 << clear_levels) - 1) != 0
+            {
+                *bits &= !((1_u64 << clear_levels) - 1);
+                cleared += 1;
+            }
+        }
+        columns.retain(|_, bits| *bits != 0);
+        let (i0, j0, i1, j1) = columns
+            .keys()
+            .fold((i64::MAX, i64::MAX, i64::MIN, i64::MIN), |b, &(i, j)| {
+                (b.0.min(i), b.1.min(j), b.2.max(i), b.3.max(j))
+            });
+        if columns.is_empty() {
+            return Self {
+                x0: 0.0,
+                y0: 0.0,
+                base_m: VOXEL_BASE_M,
+                nx: 0,
+                ny: 0,
+                bits: Vec::new(),
+                ground: Vec::new(),
+                occupied: 0,
+                cleared,
+            };
+        }
+        let (nx, ny) = ((i1 - i0 + 1) as usize, (j1 - j0 + 1) as usize);
+        let (x0, y0) = (shift + i0 as f64 * VOXEL_M, shift + j0 as f64 * VOXEL_M);
+        let mut bits = vec![0_u64; nx * ny];
+        let mut ground = vec![0.0_f32; nx * ny];
+        let mut occupied = 0;
+        for (&(i, j), &b) in &columns {
+            let k = (j - j0) as usize * nx + (i - i0) as usize;
+            bits[k] = b;
+            let (x, y) = (
+                shift + (i as f64 + 0.5) * VOXEL_M,
+                shift + (j as f64 + 0.5) * VOXEL_M,
+            );
+            ground[k] = ground_m(x, y) as f32;
+            occupied += b.count_ones() as usize;
+        }
+        Self {
+            x0,
+            y0,
+            base_m: VOXEL_BASE_M + shift,
+            nx,
+            ny,
+            bits,
+            ground,
+            occupied,
+            cleared,
+        }
+    }
+
+    /// The voxels' surfaces as map points with normals: each voxel with an
+    /// empty neighbour across a face, its normal pointing away from its
+    /// occupied neighbours (up where that cancels), the point on the face
+    /// that way.
+    pub(crate) fn surface(&self) -> Vec<(Vec3, Vec3)> {
+        let bits = |i: isize, j: isize| {
+            if i < 0 || j < 0 || i >= self.nx as isize || j >= self.ny as isize {
+                0
+            } else {
+                self.bits[j as usize * self.nx + i as usize]
+            }
+        };
+        let occupied = |i: isize, j: isize, k: isize| {
+            (0..VOXEL_LEVELS as isize).contains(&k) && bits(i, j) >> k & 1 == 1
+        };
+        let mut out = Vec::new();
+        for j in 0..self.ny as isize {
+            for i in 0..self.nx as isize {
+                let column = bits(i, j);
+                if column == 0 {
+                    continue;
+                }
+                let ground = f64::from(self.ground[j as usize * self.nx + i as usize]);
+                for k in 0..VOXEL_LEVELS as isize {
+                    if column >> k & 1 == 0 {
+                        continue;
+                    }
+                    let faces = [
+                        (1, 0, 0),
+                        (-1, 0, 0),
+                        (0, 1, 0),
+                        (0, -1, 0),
+                        (0, 0, 1),
+                        (0, 0, -1),
+                    ];
+                    if faces
+                        .iter()
+                        .all(|&(di, dj, dk)| occupied(i + di, j + dj, k + dk))
+                    {
+                        continue;
+                    }
+                    let mut away = Vec3::ZERO;
+                    for di in -1..=1 {
+                        for dj in -1..=1 {
+                            for dk in -1..=1 {
+                                if occupied(i + di, j + dj, k + dk) {
+                                    away -= Vec3::new(di as f64, dj as f64, dk as f64);
+                                }
+                            }
+                        }
+                    }
+                    let normal = if away.length() < 0.5 {
+                        Vec3::Z
+                    } else {
+                        away / away.length()
+                    };
+                    let center = Vec3::new(
+                        self.x0 + (i as f64 + 0.5) * VOXEL_M,
+                        self.y0 + (j as f64 + 0.5) * VOXEL_M,
+                        ground + self.base_m + (k as f64 + 0.5) * VOXEL_M,
+                    );
+                    out.push((center + normal * (0.5 * VOXEL_M), normal));
+                }
+            }
+        }
+        out
+    }
+
+    /// The range along the unit ray from `origin` to the first voxel it
+    /// enters, before `max_t`.
+    pub(crate) fn raycast(&self, origin: Vec3, dir: Vec3, max_t: f64) -> Option<f64> {
+        if self.nx == 0 || dir.x.hypot(dir.y) < 1.0e-9 {
+            return None;
+        }
+        // Clip to the grid's extent.
+        let (x1, y1) = (
+            self.x0 + self.nx as f64 * VOXEL_M,
+            self.y0 + self.ny as f64 * VOXEL_M,
+        );
+        let slab = |o: f64, d: f64, lo: f64, hi: f64| {
+            if d.abs() < 1.0e-12 {
+                if (lo..hi).contains(&o) {
+                    (f64::NEG_INFINITY, f64::INFINITY)
+                } else {
+                    (f64::INFINITY, f64::NEG_INFINITY)
+                }
+            } else {
+                let (a, b) = ((lo - o) / d, (hi - o) / d);
+                (a.min(b), a.max(b))
+            }
+        };
+        let (ax, bx) = slab(origin.x, dir.x, self.x0, x1);
+        let (ay, by) = slab(origin.y, dir.y, self.y0, y1);
+        let (enter, leave) = (ax.max(ay).max(0.0), bx.min(by).min(max_t));
+        if enter >= leave {
+            return None;
+        }
+        let at = |t: f64| origin + dir * t;
+        let p = at(enter + 1.0e-9);
+        let mut i = (((p.x - self.x0) / VOXEL_M).floor() as isize).clamp(0, self.nx as isize - 1);
+        let mut j = (((p.y - self.y0) / VOXEL_M).floor() as isize).clamp(0, self.ny as isize - 1);
+        let step = |d: f64| if d >= 0.0 { 1 } else { -1 };
+        let (si, sj) = (step(dir.x), step(dir.y));
+        let next = |idx: isize, s: isize, o: f64, d: f64, base: f64| {
+            if d.abs() < 1.0e-12 {
+                f64::INFINITY
+            } else {
+                let edge = base + (idx + isize::from(s > 0)) as f64 * VOXEL_M;
+                (edge - o) / d
+            }
+        };
+        let mut tx = next(i, si, origin.x, dir.x, self.x0);
+        let mut ty = next(j, sj, origin.y, dir.y, self.y0);
+        let (dtx, dty) = (
+            VOXEL_M / dir.x.abs().max(1.0e-12),
+            VOXEL_M / dir.y.abs().max(1.0e-12),
+        );
+        let mut t = enter;
+        loop {
+            let exit = tx.min(ty).min(leave);
+            let k = j as usize * self.nx + i as usize;
+            let bits = self.bits[k];
+            if bits != 0 {
+                if let Some(hit) =
+                    self.first_level(bits, f64::from(self.ground[k]), origin, dir, (t, exit))
+                {
+                    return Some(hit);
+                }
+            }
+            if exit >= leave {
+                return None;
+            }
+            t = exit;
+            if tx <= ty {
+                i += si;
+                tx += dtx;
+            } else {
+                j += sj;
+                ty += dty;
+            }
+            if i < 0 || j < 0 || i >= self.nx as isize || j >= self.ny as isize {
+                return None;
+            }
+        }
+    }
+
+    /// Where the ray, within a column between `t0` and `t1`, first enters
+    /// one of its levels.
+    fn first_level(
+        &self,
+        bits: u64,
+        ground_m: f64,
+        origin: Vec3,
+        dir: Vec3,
+        (t0, t1): (f64, f64),
+    ) -> Option<f64> {
+        let level = |z: f64| (z - ground_m - self.base_m) / VOXEL_M;
+        let (l0, l1) = (level(origin.z + dir.z * t0), level(origin.z + dir.z * t1));
+        let (lo, hi) = (l0.min(l1), l0.max(l1));
+        if hi < 0.0 || lo >= VOXEL_LEVELS as f64 {
+            return None;
+        }
+        let (lo, hi) = (lo.max(0.0) as u32, (hi as u32).min(VOXEL_LEVELS as u32 - 1));
+        let mask = (u64::MAX >> (63 - hi)) & (u64::MAX << lo);
+        let hits = bits & mask;
+        if hits == 0 {
+            return None;
+        }
+        // The level entered first: the lowest going up, the highest going
+        // down; the ray enters it at its floor or ceiling, or at the column's
+        // side if already within it.
+        if dir.z.abs() < 1.0e-12 {
+            return Some(t0);
+        }
+        let face = if dir.z > 0.0 {
+            hits.trailing_zeros()
+        } else {
+            64 - hits.leading_zeros()
+        };
+        let z = ground_m + self.base_m + f64::from(face) * VOXEL_M;
+        Some(((z - origin.z) / dir.z).clamp(t0, t1))
+    }
+}
+
+/// The 3D world for `--pointcloud-world --lidar3d`, and the voxels its
+/// map is made of with `--pointcloud-map`: every other return, on a grid
+/// shifted half a voxel, so that the map is a second sampling of the street
+/// and not the world's own voxels.
+pub(crate) fn cloud_world(city: &PlateauCity, route: &[(f64, f64)]) -> Result<CloudWorld, String> {
+    let cloud = load(city, route)?;
+    let ground = |x: f64, y: f64| city.ground_m(x, y);
+    Ok(CloudWorld {
+        mesh: city.buildings_only().mesh,
+        voxels: Voxels::build(&cloud, route, ground, (1, 0.0)),
+        map: Voxels::build(&cloud, route, ground, (2, 0.5)),
+    })
 }
 
 /// The sheets covering the route, read and kept near it.
@@ -614,6 +956,51 @@ mod tests {
             .cells
             .iter()
             .all(|&(x, y)| (9.9..11.1).contains(&x) && (2.9..3.5).contains(&y)));
+    }
+
+    #[test]
+    fn rays_stop_at_the_voxels_and_pass_under_a_canopy() {
+        let mut points = Vec::new();
+        for k in 0..4 {
+            let d = 0.1 * k as f32;
+            // A hedge top 1 m high, 5 m east: filled down to the ground.
+            points.push(([5.05 + d, 0.05, 1.0], false));
+            points.push(([5.05 + d, 0.15, 1.0], false));
+            // A canopy 4-5 m up, 10 m north.
+            points.push(([0.05 + d, 10.05, 4.5], true));
+            points.push(([0.05 + d, 10.15, 4.5], true));
+        }
+        let cloud = Cloud {
+            points,
+            ground_cells: 0,
+            sheets: Vec::new(),
+        };
+        let voxels = Voxels::build(
+            &cloud,
+            &[(-50.0, -20.0), (50.0, -20.0)],
+            |_, _| 0.0,
+            (1, 0.0),
+        );
+        assert!(voxels.occupied > 0);
+        let origin = Vec3::new(0.0, 0.15, 0.6);
+        // Level east at 0.6 m: the filled hedge stops it about 5 m on.
+        let t = voxels.raycast(origin, Vec3::X, 60.0).unwrap();
+        assert!((4.7..5.2).contains(&t), "{t}");
+        // Level north passes under the canopy; a ray up 15 degrees meets it.
+        let north = Vec3::new(0.0, 1.0, 0.0);
+        assert_eq!(voxels.raycast(Vec3::new(0.1, 0.0, 0.6), north, 60.0), None);
+        let up = Vec3::new(0.0, 15f64.to_radians().cos(), 15f64.to_radians().sin());
+        let t = voxels.raycast(Vec3::new(0.1, -4.0, 0.6), up, 60.0).unwrap();
+        let hit = Vec3::new(0.1, -4.0, 0.6) + up * t;
+        assert!(
+            (3.5..5.0).contains(&hit.z) && (9.0..11.0).contains(&hit.y),
+            "{hit:?}"
+        );
+        // The hedge's west face is in the map facing west, on the face.
+        let surface = voxels.surface();
+        assert!(surface
+            .iter()
+            .any(|(p, n)| (p.x - 4.8).abs() < 0.05 && p.z < 0.6 && n.x < -0.5));
     }
 
     #[test]

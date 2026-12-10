@@ -420,9 +420,9 @@ fn main() -> Result<(), String> {
                 std::env::args().any(|a| a == "--render-weather"),
             )
         };
-        // The 3D LiDAR's prior map: the mesh and terrain along the route.
         let cloud = use_lidar3d
-            .then(|| lidar3d::build_map(&city, &route, lidar3d::RANGE_M + 4.0, map_edit()));
+            .then(|| lidar3d_world(&mut city, &route))
+            .transpose()?;
         let weather = weather_flag()?;
         for (label, options, glass_from_m) in runs {
             let options = RunOptions {
@@ -1065,6 +1065,33 @@ fn write_map(
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
     writer.write_image_data(&rgb).map_err(|e| e.to_string())
+}
+
+/// The 3D LiDAR's world and prior map. With `--pointcloud-world` the
+/// LiDAR sees the point cloud's voxels too; the map is the mesh and
+/// terrain along the route, or with `--pointcloud-map` PLATEAU's
+/// buildings and the surfaces of the point cloud.
+fn lidar3d_world(city: &mut PlateauCity, route: &[(f64, f64)]) -> Result<lidar3d::Map3d, String> {
+    if pointcloud_world() {
+        let world = survey::cloud_world(city, route)?;
+        println!(
+            "  the 3D LiDAR sees PLATEAU's buildings and {} voxels ({VOXEL:.1} m) of the point cloud ({} columns cleared from the route's way)",
+            world.voxels.occupied,
+            world.voxels.cleared,
+            VOXEL = 0.3
+        );
+        city.cloud_world = Some(std::sync::Arc::new(world));
+    }
+    Ok(match city.cloud_world.as_ref() {
+        Some(world) if std::env::args().any(|a| a == "--pointcloud-map") => lidar3d::build_map(
+            &city.buildings_only(),
+            route,
+            lidar3d::RANGE_M + 4.0,
+            map_edit(),
+            &world.map.surface(),
+        ),
+        _ => lidar3d::build_map(city, route, lidar3d::RANGE_M + 4.0, map_edit(), &[]),
+    })
 }
 
 /// Whether `--pointcloud-world` or `--pointcloud-map` was given.
