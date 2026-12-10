@@ -55,8 +55,9 @@ struct Prediction {
     excess_m: Option<f64>,
     /// The C/N0 of that path before multipath fading (dB-Hz).
     cn0_dbhz: Option<f64>,
-    /// That path is diffracted over an edge rather than reflected.
-    diffracted: bool,
+    /// The reflections on that path: 0 for a path diffracted over an edge
+    /// (or the direct one).
+    bounces: u8,
 }
 
 fn read(path: &Path) -> Result<Vec<Row>, String> {
@@ -148,7 +149,7 @@ fn predict(
             class: Class::LineOfSight,
             excess_m: Some(0.0),
             cn0_dbhz: Some(config.signal.antenna_cn0_dbhz(signal, el)),
-            diffracted: false,
+            bounces: 0,
         }
     } else {
         // As the simulated receiver does: it tracks the strongest path.
@@ -162,22 +163,25 @@ fn predict(
                 (
                     power,
                     p.excess_delay_m,
-                    matches!(p.kind, rne_gnss::PathKind::Diffracted),
+                    match p.kind {
+                        rne_gnss::PathKind::Reflected { bounces } => bounces,
+                        _ => 0,
+                    },
                 )
             })
             .max_by(|a, b| a.0.total_cmp(&b.0));
         match strongest {
-            Some((power, excess, diffracted)) => Prediction {
+            Some((power, excess, bounces)) => Prediction {
                 class: Class::Nlos,
                 excess_m: Some(excess),
                 cn0_dbhz: Some(power),
-                diffracted,
+                bounces,
             },
             None => Prediction {
                 class: Class::Blocked,
                 excess_m: None,
                 cn0_dbhz: None,
-                diffracted: false,
+                bounces: 0,
             },
         }
     }
@@ -444,24 +448,31 @@ fn print_pseudoranges(rows: &[Row], predictions: &[Prediction]) {
             over(&measured),
         );
     }
-    for (diffracted, name) in [(false, "reflected"), (true, "diffracted")] {
+    for (bounces, name) in [
+        (1, "reflected once"),
+        (2, "reflected twice"),
+        (0, "diffracted"),
+    ] {
         let members: Vec<(f64, f64)> = residuals
             .iter()
             .filter(|(i, _)| {
-                predictions[*i].class == Class::Nlos && predictions[*i].diffracted == diffracted
+                predictions[*i].class == Class::Nlos && predictions[*i].bounces == bounces
             })
             .filter_map(|(i, e)| predictions[*i].excess_m.map(|x| (*e, x)))
             .collect();
         let measured: Vec<f64> = members.iter().map(|m| m.0).collect();
         let model: Vec<f64> = members.iter().map(|m| m.1).collect();
+        let paired: Vec<f64> = members.iter().map(|m| m.0 - m.1).collect();
         println!(
-            "    of which {name:<10} {:5}: measured median {:5.1} m, p90 {:5.1} m; \
-             model median {:5.1} m, p90 {:5.1} m",
+            "    of which {name:<15} {:5}: measured median {:5.1} m, p90 {:5.1} m; \
+             model median {:5.1} m, p90 {:5.1} m; measured minus model, satellite by \
+             satellite, median {:+5.1} m",
             members.len(),
             percentile(measured.clone(), 0.5),
             percentile(measured, 0.9),
             percentile(model.clone(), 0.5),
-            percentile(model, 0.9)
+            percentile(model, 0.9),
+            percentile(paired, 0.5)
         );
     }
     // Satellite by satellite in NLOS: does the predicted delay match?
