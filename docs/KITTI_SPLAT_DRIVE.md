@@ -161,7 +161,7 @@ a sweep), with no latency; `--noise-m` adds seeded Gaussian range noise.
 cargo run --release -p kitti_splat_drive --example 165_kitti_splat_lidar -- \
   --render-server visloc-rs/target/release/examples/gsplat_render_server --ply SPLAT.ply \
   --poses VELODYNE.tum --out DIR [--face-size 512] [--noise-m 0.02] [--seed 0] [--ground GRD] \
-  [--planar-depth]
+  [--ground-snap 0.3] [--planar-depth]
 ```
 
 ![KITTI 0018 segment c: the real camera photo above the real Velodyne scan (left) and example 165's scan simulated from the depth-supervised splat at the same pose (right), top view, coloured by height](media/kitti-splat-lidar.gif)
@@ -204,7 +204,7 @@ flatten loss that thinned every splat into a disc, a depth-normal loss, denser L
 priors (scans of 11 frames per image) and a sub-pixel depth lookup each left the road error at
 6-8 %. So the road comes from LiDAR data instead: `--ground GRD` is a height field in the
 splat's frame, and a beam takes its ground hit when the splat gives none, when the ground
-comes first, or when the splat's return lies less than 0.3 m above the ground; everything
+comes first, or when the splat's return lies less than 0.3 m (`--ground-snap`) above the ground; everything
 standing on the road keeps the splat's range (`GroundHeightField::combine`).
 
 ```text
@@ -305,11 +305,15 @@ search (Scan Context candidates with a 3D-BBS initial guess, the values of
 |---|---:|---:|---:|---:|
 | real Velodyne | 2119.5 m | 0.95 m | 2.24 m | 15 |
 | example 165, revisits from the first pass | 2125.0 m | 1.29 m | 2.67 m | 11 |
+| ... with `--planar-depth` | 2126.0 m | 1.15 m | 2.35 m | 13 |
+| ... with `--planar-depth --ground-snap 0.5` | 2125.6 m | 0.92 m | 1.79 m | 12 |
 
 Both runs close the loop from the end of the drive back to its start. With the coarse search the
 simulated scans map the drive within 1.4 times the real scans' error, but their odometry alone is
 still twice as far off (4.6 m against 2.3 m): the simulated scans need loop closure where the
-real ones would not yet.
+real ones would not yet. Rendering with `--planar-depth --ground-snap 0.5` (see "Not modelled"
+below) brings the mapped drive to the real scans' error (0.92 m against 0.95 m) and the odometry
+alone to 4.2 m, ending 9.0 m too low instead of 14.1 m (the real 2.8 m).
 
 **Not modelled.** Intensity is 0: the splat's colour does not predict the Velodyne's intensity
 (rank correlation 0.05), and intensity copied from the nearest real map points (0.32) was no
@@ -325,10 +329,16 @@ scans of segment e, started at the true motion, pitches by -0.015 degrees per sc
 where the real scans show no bias, and over the drive this is the simulated odometry's vertical
 drift. Correcting the ranges by the measured compression halves the bias of the returns above the
 road; with 1024-pixel faces as well, the whole bias drops by about a third (to -0.0095 degrees per
-pair), the rest coming from the ground field and the splat itself. A splat's centre depth is the
+pair). A splat's centre depth is the
 same for every pixel it covers; `--planar-depth` (visloc-rs `gsplat_render_server --planar-depth`)
 takes each pixel's depth where its ray passes densest through the splat instead. That removes the
 bias of the returns above the road (-0.026 to -0.007 degrees per pair, the real scans -0.006), though
 not the range compression, and the whole bias drops to -0.011 degrees per pair; the range errors
 against the real scans stay as they were (segment f: 1.9 / 3.3 / 2.1 % in view / outside / road,
-against 1.8 / 3.4 / 2.3 % from centre depths).
+against 1.8 / 3.4 / 2.3 % from centre depths). What is left does not come from the ground field: the
+returns that take the ground field's hit show no bias (-0.001 degrees per pair), and taking the
+splat's returns away from the beams with no ground under them removes the bias (+0.0005), so it comes
+with the splat's surfaces standing on and beyond the road, spread over near range and below the
+sensor's height. The splat's returns 0.3-0.5 m above the ground carry about half of it:
+`--ground-snap 0.5` takes them as the road and the bias drops to -0.006 degrees per pair (a higher
+snap does no better), at the cost of flattening kerbs and other objects lower than that.
