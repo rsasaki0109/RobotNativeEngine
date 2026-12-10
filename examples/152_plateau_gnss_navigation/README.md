@@ -476,13 +476,14 @@ error left, over 28 816 satellite-epochs, with the excess delay of the
 path the simulated receiver would track (the strongest; zero in line of
 sight):
 
-| Predicted | Measured code error, median | p90 | > 5 m | Model, median | p90 | > 5 m |
-|-----------|------|------|------|------|------|------|
-| line of sight | 0.0 m | 1.3 m | 4.5 % | 0 | 0 | 0 % |
-| NLOS, reflected (1 634) | 21.9 m | 87.1 m | | 35.3 m | 90.7 m | |
-| NLOS, diffracted (2 077) | 2.5 m | 37.9 m | | 0.2 m | 1.2 m | |
-| NLOS, either | 8.9 m | 66.3 m | 57 % | 1.1 m | 74.1 m | 41 % |
-| blocked, still tracked | 22.8 m | 110.2 m | 75 % | no path | | |
+| Predicted | Measured code error, median | p90 | Model, median | p90 | Measured minus model, satellite by satellite, median |
+|-----------|------|------|------|------|------|
+| line of sight | 0.0 m | 1.3 m | 0 | 0 | 0.0 m |
+| NLOS, reflected once (1 474) | 20.8 m | 98.0 m | 33.6 m | 92.0 m | −2.4 m |
+| NLOS, reflected twice (160) | 32.0 m | 64.4 m | 74.6 m | 75.2 m | −16.1 m |
+| NLOS, diffracted (2 077) | 2.5 m | 37.9 m | 0.2 m | 1.2 m | +2.3 m |
+| NLOS, any | 8.9 m | 66.3 m | 1.1 m | 74.1 m | |
+| blocked, still tracked | 22.8 m | 110.2 m | no path | | |
 
 Where the model sees the satellite the code is right: 90 % of the signals
 are within 1.3 m once the clocks are off (the median is zero by
@@ -496,19 +497,23 @@ the model's in line of sight and 0.8 dB below it in NLOS (medians; the
 NLOS spread, ±12 dB, is the fading of several reflections adding up,
 which the comparison leaves out).
 
-Where it is off, it errs in both directions. Its reflections are too
-long, 35 m against 22 m at the median: the real street has surfaces LOD2
-does not (signboards, balconies, the glass of lower floors) which reflect
-earlier than the building's outline. Its diffraction is too short, 0.2 m
-against 2.5 m with a tail to 38 m: where it predicts a signal bent over an
-edge, the receiver often tracked a reflection instead. And the satellites
-it calls blocked but the receiver still tracked arrived 23 m late at the
-median: reflections it misses, not diffraction. Two changes to the
-receiver did not close these gaps: searching for reflectors up to 300 m
-away instead of 90 m (the delays of what stays blocked grow, the
-correlation falls to 0.47), and tracking the earliest path within 3, 6 or
-10 dB of the strongest (correlation 0.55-0.56, median difference 6.1-6.5
-m), so the receiver keeps the strongest path.
+The medians of a class can mislead: single reflections are 21 m late
+against the model's 34 m, but satellite by satellite the model is only 2.4
+m long at the median; the two distributions differ in which satellites
+fill their middles, not in how far the model is off for each. Where it is
+off, it is off in three places. Double reflections run long, 75 m against
+32 m: the receiver tracked something shorter than the model's strongest
+path (160 satellite-epochs, too few to say what). Diffraction runs short,
+0.2 m against 2.5 m with a tail to 38 m: where it predicts a signal bent
+over an edge, the receiver often tracked a reflection instead. And the
+satellites it calls blocked but the receiver still tracked arrived 23 m
+late at the median: reflections it misses, not diffraction. None of the
+changes tried closed these gaps (each moved the satellite-by-satellite
+correlation by at most 0.02 and the median difference by at most 0.7 m):
+searching for reflectors up to 300 m away instead of 90 m, tracking the
+earliest path within 3, 6 or 10 dB of the strongest, tracing single
+reflections only, and treating the towers' facades as concrete instead of
+glass. The receiver model is left as it was.
 
 ### What GNSS adds (`--ghost`)
 

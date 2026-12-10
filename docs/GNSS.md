@@ -185,8 +185,9 @@ calls a strong signal right 80 % of the time against 71 % for the best
 elevation mask. Against the code (single differences to the dataset's base
 station), signals it predicts in line of sight are within 1.3 m for 90 % of
 satellite-epochs, and NLOS ones arrive late by about the delay it predicts
-(correlation 0.54, median difference 6.8 m); its reflections run long and
-its diffraction short.
+(correlation 0.54, median difference 6.8 m; single reflections 2.4 m long
+at the median, satellite by satellite); its double reflections run long
+and its diffraction short.
 
 ![Example 152 rendered in 3D: GNSS and LiDAR navigation among the PLATEAU buildings around Shibuya Station](media/plateau-gnss-shibuya.gif)
 
