@@ -1,0 +1,1 @@
+- Example 152: `--aged-map` with `--pointcloud-map` ages the 3D LiDAR's point-cloud map: the vegetation has grown 0.3 m since and a third of the small low objects (cars, bicycles, benches) have moved. Moved objects do no harm; the grown leaves drop the matcher's fit below its 60 % gate and the LiDAR is lost, in Nishi-Shinjuku too.

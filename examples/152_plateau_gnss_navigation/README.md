@@ -1710,6 +1710,50 @@ grown, cars moved, the sides and trunks the airborne cloud lacks), so
 the centimetres are a bound, not a forecast; a 3D map without the
 cloud's vegetation is the case that fails.
 
+Tokyo has published one survey of the wards (2023), so an older map
+cannot come from an older cloud. `--aged-map` with `--pointcloud-map`
+ages the cloud's map instead, on top of what `--aged-map` does to the
+mesh (2 cm noise and a warp of up to 8 cm on every point, the cloud's
+too, and parked cars that have gone):
+
+* the vegetation has grown a voxel (0.3 m) since: the outer voxels of
+  whatever is mostly leaves (pulses with several returns) are not in the
+  map (426 000 voxels in Nishi-Shinjuku, 773 000 in the park; a hedge one
+  voxel thick is gone from it altogether);
+* of the low objects standing apart, at most 6 m across and nothing above
+  2.5 m (cars, bicycles, benches, planters), a third have moved since and
+  are not in the map (757 of 2176 in Nishi-Shinjuku, 631 of 1791 in the
+  park).
+
+Clear, on 2026-12-10 (RMSE; seeds 0 / 1 / 2):
+
+| Area | Localizer | OSM-box world, aged map | Point-cloud world, aged cloud map |
+|------|-----------|-------------------------|-----------------------------------|
+| Nishi-Shinjuku | factor graph | 0.04 / 0.04 / 0.04 m | lost: 23 / 28 / 16 m, none reached the goal |
+| Nishi-Shinjuku | hybrid | 0.04 / 0.04 / 0.04 m | lost (seed 0, 15 m, 74 m walked); seeds 1 and 2 not finished in two hours |
+| Central Park | factor graph | 1.58 / 1.01 / 1.45 m | 1.10 / 0.31 / 0.38 m, LiDAR used 0 s (GNSS only) |
+| Central Park | hybrid | 0.27 / 0.39 / 0.22 m | 7.3 m (not reached) / 11.1 / 6.3 m, 32-34 safety stops |
+
+Taking the two changes apart (hybrid, seed 0):
+
+| Aged map with | Nishi-Shinjuku | Central Park |
+|---------------|----------------|--------------|
+| noise, warp, gone cars only | 0.05 m | 0.06 m |
+| + a third of the low objects moved | 0.05 m | 0.06 m |
+| + the leaves grown 0.3 m | not finished in 50 min | not finished in 50 min |
+
+So moved cars and benches do no harm, and 0.3 m of leaves takes the
+LiDAR out entirely, among Nishi-Shinjuku's towers as well. The 3D
+matcher accepts a scan when 60 % of its points are within 0.2 m (twice
+the Huber threshold) of a map surface. Street trees and the park's
+woods are most of what a 3D scan sees, and with them 0.3 m off it falls
+below that; the buildings fit as well as before but are too few. The
+factor graph in the park keeps to GNSS and does well; the hybrid, which
+trusts LiDAR, dead reckons and stops. The leaves were the trouble with
+the PLATEAU-only map above too. A map that leaves out the vegetation,
+together with an acceptance test that judges the fit on what is mapped
+rather than on the whole scan, is the next thing to try.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those

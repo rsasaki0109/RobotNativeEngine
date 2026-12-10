@@ -383,7 +383,7 @@ pub(crate) fn build_map(
     }
     for &(p, n) in extra {
         if place(p, false).is_some() {
-            points.push(p);
+            points.push(if edit.aged { Aging::surveyed(p) } else { p });
             normals.push(n);
         }
     }

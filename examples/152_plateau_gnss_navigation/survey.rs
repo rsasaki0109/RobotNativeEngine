@@ -252,37 +252,82 @@ pub(crate) struct Voxels {
     pub(crate) occupied: usize,
     /// Columns cleared from the route's way.
     pub(crate) cleared: usize,
+    /// Aged ([`Voxels::build`]): vegetation voxels left out as grown since.
+    pub(crate) eroded: usize,
+    /// Aged: low objects left out as moved since, of those small enough.
+    pub(crate) moved: (usize, usize),
 }
 
 impl Voxels {
     /// The voxels of every `stride`th return, on a grid shifted by
-    /// `phase` voxels (all three axes).
+    /// `phase` voxels (all three axes). `aged` makes them a survey from
+    /// some time ago (`--aged-map`): the vegetation has grown a voxel since,
+    /// so the outer voxels of what is mostly leaves (pulses with several
+    /// returns) are not there; and of the low objects standing apart, at
+    /// most [`MOVABLE_M`] across and nothing above
+    /// [`VOXEL_CLEAR_BELOW_M`] (cars, bicycles, benches, planters), a third
+    /// have been moved since and are left out.
     fn build(
         cloud: &Cloud,
         route: &[(f64, f64)],
         ground_m: impl Fn(f64, f64) -> f64,
         (stride, phase): (usize, f64),
+        aged: bool,
     ) -> Self {
         let shift = phase * VOXEL_M;
         let key = |x: f32| ((f64::from(x) - shift) / VOXEL_M).floor() as i64;
-        let mut counts: HashMap<(i64, i64, i64), u32> = HashMap::new();
-        for (p, _) in cloud.points.iter().step_by(stride.max(1)) {
+        // Returns per voxel: all, and those of pulses with several.
+        let mut counts: HashMap<(i64, i64, i64), (u32, u32)> = HashMap::new();
+        for (p, several) in cloud.points.iter().step_by(stride.max(1)) {
             let level = ((f64::from(p[2]) - VOXEL_BASE_M - shift) / VOXEL_M).floor();
             if (0.0..VOXEL_LEVELS as f64).contains(&level) {
-                *counts
+                let count = counts
                     .entry((key(p[0]), key(p[1]), level as i64))
-                    .or_default() += 1;
+                    .or_default();
+                count.0 += 1;
+                count.1 += u32::from(*several);
             }
         }
-        let mut columns: HashMap<(i64, i64), u64> = HashMap::new();
-        for &(i, j, k) in counts.keys() {
+        // The voxels kept, and whether each is mostly leaves.
+        let mut kept: HashMap<(i64, i64, i64), bool> = HashMap::new();
+        for (&(i, j, k), &(all, several)) in &counts {
             let around: u32 = (-1..=1)
                 .flat_map(|di| (-1..=1).flat_map(move |dj| (-1..=1).map(move |dk| (di, dj, dk))))
                 .filter_map(|(di, dj, dk)| counts.get(&(i + di, j + dj, k + dk)))
+                .map(|c| c.0)
                 .sum();
             if around >= CLUTTER_MIN_RETURNS {
-                *columns.entry((i, j)).or_default() |= 1 << k;
+                kept.insert((i, j, k), 2 * several > all);
             }
+        }
+        let mut eroded = 0;
+        if aged {
+            const FACES: [(i64, i64, i64); 6] = [
+                (1, 0, 0),
+                (-1, 0, 0),
+                (0, 1, 0),
+                (0, -1, 0),
+                (0, 0, 1),
+                (0, 0, -1),
+            ];
+            let outer: Vec<_> = kept
+                .iter()
+                .filter(|&(&(i, j, k), &leaves)| {
+                    leaves
+                        && FACES
+                            .iter()
+                            .any(|&(di, dj, dk)| !kept.contains_key(&(i + di, j + dj, k + dk)))
+                })
+                .map(|(&key, _)| key)
+                .collect();
+            eroded = outer.len();
+            for key in outer {
+                kept.remove(&key);
+            }
+        }
+        let mut columns: HashMap<(i64, i64), u64> = HashMap::new();
+        for &(i, j, k) in kept.keys() {
+            *columns.entry((i, j)).or_default() |= 1 << k;
         }
         let low_levels = ((CLUTTER_BAND_M.1 - VOXEL_BASE_M) / VOXEL_M).ceil() as u32;
         let clear_levels = ((VOXEL_CLEAR_BELOW_M - VOXEL_BASE_M) / VOXEL_M).ceil() as u32;
@@ -305,6 +350,11 @@ impl Voxels {
             }
         }
         columns.retain(|_, bits| *bits != 0);
+        let moved = if aged {
+            move_low_objects(&mut columns, clear_levels)
+        } else {
+            (0, 0)
+        };
         let (i0, j0, i1, j1) = columns
             .keys()
             .fold((i64::MAX, i64::MAX, i64::MIN, i64::MIN), |b, &(i, j)| {
@@ -321,6 +371,8 @@ impl Voxels {
                 ground: Vec::new(),
                 occupied: 0,
                 cleared,
+                eroded,
+                moved,
             };
         }
         let (nx, ny) = ((i1 - i0 + 1) as usize, (j1 - j0 + 1) as usize);
@@ -348,6 +400,8 @@ impl Voxels {
             ground,
             occupied,
             cleared,
+            eroded,
+            moved,
         }
     }
 
@@ -535,17 +589,84 @@ impl Voxels {
     }
 }
 
+/// The widest a low object standing apart can be and still be moved
+/// ([`Voxels::build`]), m: a car's length and a little.
+const MOVABLE_M: f64 = 6.0;
+
+/// Of the share of movable objects gone or moved since an aged survey.
+const MOVED_SHARE: f64 = 0.35;
+
+/// Leaves out a [`MOVED_SHARE`] of the low objects standing apart (columns
+/// with nothing at or above `clear_levels`, 8-connected, at most
+/// [`MOVABLE_M`] across), picked by a fixed hash. Returns how many were
+/// left out, and of how many.
+fn move_low_objects(columns: &mut HashMap<(i64, i64), u64>, clear_levels: u32) -> (usize, usize) {
+    let low = |bits: u64| bits >> clear_levels == 0;
+    let mut seen: BTreeSet<(i64, i64)> = BTreeSet::new();
+    let (mut moved, mut movable) = (0, 0);
+    let mut starts: Vec<(i64, i64)> = columns
+        .iter()
+        .filter(|&(_, &b)| low(b))
+        .map(|(&k, _)| k)
+        .collect();
+    starts.sort_unstable();
+    let widest = (MOVABLE_M / VOXEL_M).round() as i64;
+    for start in starts {
+        if !seen.insert(start) {
+            continue;
+        }
+        // The object: low columns 8-connected to `start`; it stands apart
+        // when no column next to it has anything higher.
+        let (mut object, mut stack, mut apart) = (vec![start], vec![start], true);
+        while let Some((i, j)) = stack.pop() {
+            for (di, dj) in (-1..=1).flat_map(|di| (-1..=1).map(move |dj| (di, dj))) {
+                let next = (i + di, j + dj);
+                match columns.get(&next) {
+                    Some(&b) if !low(b) => apart = false,
+                    Some(_) if seen.insert(next) => {
+                        object.push(next);
+                        stack.push(next);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (i0, j0, i1, j1) = object
+            .iter()
+            .fold((i64::MAX, i64::MAX, i64::MIN, i64::MIN), |b, &(i, j)| {
+                (b.0.min(i), b.1.min(j), b.2.max(i), b.3.max(j))
+            });
+        if !apart || i1 - i0 >= widest || j1 - j0 >= widest {
+            continue;
+        }
+        movable += 1;
+        let key = (start.0 as u64) << 32 ^ (start.1 as u64 & 0xFFFF_FFFF);
+        if crate::lidar3d::unit_hash(key, 0xA6ED) < MOVED_SHARE {
+            moved += 1;
+            for k in &object {
+                columns.remove(k);
+            }
+        }
+    }
+    (moved, movable)
+}
+
 /// The 3D world for `--pointcloud-world --lidar3d`, and the voxels its
 /// map is made of with `--pointcloud-map`: every other return, on a grid
 /// shifted half a voxel, so that the map is a second sampling of the street
-/// and not the world's own voxels.
-pub(crate) fn cloud_world(city: &PlateauCity, route: &[(f64, f64)]) -> Result<CloudWorld, String> {
+/// and not the world's own voxels; `aged` (`--aged-map`) ages that sampling
+/// ([`Voxels::build`]).
+pub(crate) fn cloud_world(
+    city: &PlateauCity,
+    route: &[(f64, f64)],
+    aged: bool,
+) -> Result<CloudWorld, String> {
     let cloud = load(city, route)?;
     let ground = |x: f64, y: f64| city.ground_m(x, y);
     Ok(CloudWorld {
         mesh: city.buildings_only().mesh,
-        voxels: Voxels::build(&cloud, route, ground, (1, 0.0)),
-        map: Voxels::build(&cloud, route, ground, (2, 0.5)),
+        voxels: Voxels::build(&cloud, route, ground, (1, 0.0), false),
+        map: Voxels::build(&cloud, route, ground, (2, 0.5), aged),
     })
 }
 
@@ -980,6 +1101,7 @@ mod tests {
             &[(-50.0, -20.0), (50.0, -20.0)],
             |_, _| 0.0,
             (1, 0.0),
+            false,
         );
         assert!(voxels.occupied > 0);
         let origin = Vec3::new(0.0, 0.15, 0.6);
@@ -1001,6 +1123,63 @@ mod tests {
         assert!(surface
             .iter()
             .any(|(p, n)| (p.x - 4.8).abs() < 0.05 && p.z < 0.6 && n.x < -0.5));
+    }
+
+    #[test]
+    fn an_aged_survey_has_smaller_trees_and_some_cars_elsewhere() {
+        let mut points = Vec::new();
+        // A crown of leaves 3 x 3 x 3 voxels, 4.65-5.55 m up.
+        for (i, j, k) in
+            (0..3).flat_map(|i| (0..3).flat_map(move |j| (0..3).map(move |k| (i, j, k))))
+        {
+            let at = [
+                0.15 + 0.3 * i as f32,
+                30.15 + 0.3 * j as f32,
+                4.8 + 0.3 * k as f32,
+            ];
+            points.extend([(at, true); 3]);
+        }
+        // Forty cars' tops (0.6 x 0.6 m, 1.2 m up) 3 m apart, and a hedge
+        // 10 m long.
+        for c in 0..40 {
+            for (dx, dy) in [(0.0, 0.0), (0.3, 0.0), (0.0, 0.3), (0.3, 0.3)] {
+                let at = [3.0 * c as f32 + 0.15 + dx, 50.15 + dy, 1.2];
+                points.extend([(at, false); 3]);
+            }
+        }
+        for x in 0..34 {
+            points.extend([([0.15 + 0.3 * x as f32, 60.15, 1.0], false); 3]);
+        }
+        let cloud = Cloud {
+            points,
+            ground_cells: 0,
+            sheets: Vec::new(),
+        };
+        let build = |aged| {
+            Voxels::build(
+                &cloud,
+                &[(-50.0, -20.0), (150.0, -20.0)],
+                |_, _| 0.0,
+                (1, 0.0),
+                aged,
+            )
+        };
+        let (new, old) = (build(false), build(true));
+        assert_eq!((new.eroded, new.moved), (0, (0, 0)));
+        // The crown's outer 26 voxels are gone, its heart stays.
+        assert_eq!(old.eroded, 26);
+        assert!(old
+            .raycast(Vec3::new(-5.0, 30.45, 5.1), Vec3::X, 20.0)
+            .is_some());
+        assert!(old
+            .raycast(Vec3::new(-5.0, 30.15, 5.1), Vec3::X, 20.0)
+            .is_none());
+        // The cars may have moved, the hedge not.
+        assert_eq!(old.moved.1, 40);
+        assert!((6..=22).contains(&old.moved.0), "{:?}", old.moved);
+        assert!(old
+            .raycast(Vec3::new(-5.0, 60.15, 0.6), Vec3::X, 20.0)
+            .is_some());
     }
 
     #[test]
