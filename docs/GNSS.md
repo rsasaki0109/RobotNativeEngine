@@ -179,10 +179,14 @@ which pin the robot along the street where the planar slice could not.
 The ray tracer was checked against a real drive through the same streets:
 `--urbannav` traces the satellites of the UrbanNav Tokyo Shinjuku run
 (u-blox F9P, Applanix reference) through PLATEAU. Signals it predicts in
-line of sight were tracked 96 % of the time at a median 44 dB-Hz, NLOS 65 %
-at 31 dB-Hz and blocked 27 % at 26 dB-Hz; between 20 and 60° elevation it
-calls a strong signal right 78.5 % of the time against 71 % for the best
-elevation mask.
+line of sight were tracked 96 % of the time at a median 45 dB-Hz, NLOS 66 %
+at 31 dB-Hz and blocked 30 % at 27 dB-Hz; between 20 and 60° elevation it
+calls a strong signal right 80 % of the time against 71 % for the best
+elevation mask. Against the code (single differences to the dataset's base
+station), signals it predicts in line of sight are within 1.3 m for 90 % of
+satellite-epochs, and NLOS ones arrive late by about the delay it predicts
+(correlation 0.54, median difference 6.8 m); its reflections run long and
+its diffraction short.
 
 ![Example 152 rendered in 3D: GNSS and LiDAR navigation among the PLATEAU buildings around Shibuya Station](media/plateau-gnss-shibuya.gif)
 

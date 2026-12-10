@@ -419,7 +419,8 @@ How close is the simulated sky to the real one in these streets? The
 19 December 2018 with a u-blox F9P receiver and an Applanix POS LV620
 reference. `urbannav.py` reads its rover RINEX, the broadcast ephemerides
 and the reference, and lists once a second every GPS, Galileo, QZSS and
-BeiDou satellite above 5° with its direction at the true position and the
+BeiDou satellite above 5° with its direction at the true position (at the
+time the receiver measured, its clock offset taken off its time tag) and the
 C/N0 the receiver measured (BeiDou in BeiDou time, with its own Earth
 constants and the geostationary satellites' tilted-frame orbit formula).
 Satellites the receiver never tracked anywhere on the drive are left out:
@@ -430,36 +431,84 @@ of sight, NLOS (only a reflected or diffracted path) and blocked:
 
 ```bash
 python3 scripts/fetch_plateau_tokyo.py 53394514 53394515 53394524 53394534
-# Tokyo_Data/Shinjuku/{reference.csv, base.nav, rover_ublox.obs} from the dataset
+# Tokyo_Data/Shinjuku/{reference.csv, base.nav, rover_ublox.obs, base_trimble.obs} from the dataset
 python3 examples/152_plateau_gnss_navigation/urbannav.py target/urbannav/Shinjuku target/urbannav/shinjuku_sky.csv
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- --urbannav target/urbannav/shinjuku_sky.csv
 ```
 
-| Predicted | Share of 58 913 satellite-epochs | Tracked by the receiver | C/N0 median | ≥ 40 dB-Hz |
+| Predicted | Share of 58 885 satellite-epochs | Tracked by the receiver | C/N0 median | ≥ 40 dB-Hz |
 |-----------|-------|---------|------|------|
-| line of sight | 58.3 % | 92.8 % | 44 dB-Hz | 66.0 % |
-| NLOS (reflected or diffracted) | 14.9 % | 60.0 % | 31 dB-Hz | 4.6 % |
-| blocked | 26.9 % | 23.6 % | 26 dB-Hz | 0.4 % |
+| line of sight | 56.5 % | 93.0 % | 44 dB-Hz | 67.9 % |
+| NLOS (reflected or diffracted) | 15.2 % | 61.8 % | 31 dB-Hz | 5.0 % |
+| blocked | 28.4 % | 26.3 % | 27 dB-Hz | 0.5 % |
 
 The classes separate the way the physics says they should: what the model
 calls line of sight is tracked and strong, what it calls NLOS is tracked but
 about 13 dB weaker (the reflection loss), and what it calls blocked is
 mostly lost. 98 % of the strong signals were predicted line of sight. As a
-classifier of strong signals the model agrees with the receiver on 79 % of
-the satellite-epochs, about as often as the best elevation mask (53°,
+classifier of strong signals the model agrees with the receiver on 81 % of
+the satellite-epochs, against 79 % for the best elevation mask (53°,
 chosen after the fact); between 20 and 60° elevation, where the street
-rather than the elevation decides, 75 % against 72 %. By system it agrees
-on 84 % of the GPS and Galileo satellite-epochs and on 74 % of the QZSS
-and BeiDou ones (without BeiDou: 82 % overall, against 79 % for the best
-mask, and 78.5 % against 71 % between 20 and 60°). Over the drive it predicts 16.4 satellites in line of
-sight per second (10.9 without BeiDou); the receiver tracked 11.0 at 40
-dB-Hz or more (7.7). Its misses: 34 %
-of the predicted line-of-sight signals were weaker than 40 dB-Hz (trees,
-overpasses and pedestrian decks are not in LOD2, and the reference point is
-the vehicle's IMU, 2.8 m above the terrain, not the antenna), and 24 % of
-the predicted blocked ones were still tracked (diffraction the model
-underestimates, and buildings whose LOD2 outline is larger than the real
-one).
+rather than the elevation decides, 77.5 % against 72 %. By system it agrees
+on 86 % of the GPS and 85 % of the Galileo satellite-epochs and on 76 % of
+the QZSS and BeiDou ones (without BeiDou: 83 % overall, against 79 %
+for the best mask, and 80 % against 71 % between 20 and 60°). Over the drive it
+predicts 15.9 satellites in line of sight per second (10.6 without
+BeiDou); the receiver tracked 11.0 at 40 dB-Hz or more (7.7). Its
+misses: 32 % of the predicted line-of-sight signals were weaker than 40
+dB-Hz (trees, overpasses and pedestrian decks are not in LOD2, and the
+reference point is the vehicle's IMU, 2.8 m above the terrain, not the
+antenna), and 26 % of the predicted blocked ones were still tracked
+(through reflections the model misses: see their code below).
+
+#### Code errors
+
+The receiver's pseudoranges say more than its C/N0: how late each signal
+arrived. With the dataset's base station (a Trimble receiver 9 km away),
+`urbannav.py` also writes each satellite's L1 code single difference,
+rover minus base, less the true ranges. The satellite's clock and orbit
+cancel in it, and over 9 km so does nearly all of the atmosphere; what is
+left is the rover's own code error plus the two receivers' clocks.
+`--urbannav` takes the clocks off (one offset per second and a constant per
+system, both the median over the signals at 45 dB-Hz or more, which are
+within a meter of the truth whatever the model says) and compares the
+error left, over 28 816 satellite-epochs, with the excess delay of the
+path the simulated receiver would track (the strongest; zero in line of
+sight):
+
+| Predicted | Measured code error, median | p90 | > 5 m | Model, median | p90 | > 5 m |
+|-----------|------|------|------|------|------|------|
+| line of sight | 0.0 m | 1.3 m | 4.5 % | 0 | 0 | 0 % |
+| NLOS, reflected (1 634) | 21.9 m | 87.1 m | | 35.3 m | 90.7 m | |
+| NLOS, diffracted (2 077) | 2.5 m | 37.9 m | | 0.2 m | 1.2 m | |
+| NLOS, either | 8.9 m | 66.3 m | 57 % | 1.1 m | 74.1 m | 41 % |
+| blocked, still tracked | 22.8 m | 110.2 m | 75 % | no path | | |
+
+Where the model sees the satellite the code is right: 90 % of the signals
+are within 1.3 m once the clocks are off (the median is zero by
+construction, the clocks coming from the strong signals, most of which are
+these). Where it predicts
+NLOS the code is late, by about what the model says: satellite by
+satellite, the predicted and measured delays correlate 0.54, 72 % agree
+within 20 m and the median difference is 6.8 m, against delays of up to a
+hundred meters. The model's C/N0 matches too: the measured is 1.6 dB below
+the model's in line of sight and 0.8 dB below it in NLOS (medians; the
+NLOS spread, ±12 dB, is the fading of several reflections adding up,
+which the comparison leaves out).
+
+Where it is off, it errs in both directions. Its reflections are too
+long, 35 m against 22 m at the median: the real street has surfaces LOD2
+does not (signboards, balconies, the glass of lower floors) which reflect
+earlier than the building's outline. Its diffraction is too short, 0.2 m
+against 2.5 m with a tail to 38 m: where it predicts a signal bent over an
+edge, the receiver often tracked a reflection instead. And the satellites
+it calls blocked but the receiver still tracked arrived 23 m late at the
+median: reflections it misses, not diffraction. Two changes to the
+receiver did not close these gaps: searching for reflectors up to 300 m
+away instead of 90 m (the delays of what stays blocked grow, the
+correlation falls to 0.47), and tracking the earliest path within 3, 6 or
+10 dB of the strongest (correlation 0.55-0.56, median difference 6.1-6.5
+m), so the receiver keeps the strongest path.
 
 ### What GNSS adds (`--ghost`)
 
