@@ -1257,6 +1257,10 @@ fn build_localizer(
                         particle_count: 600,
                         ..AmclConfig::default()
                     },
+                    // As for the hybrid: where the LiDAR holds the estimate
+                    // to the wheels, a run of wrongly fixed RTK solutions
+                    // (2.2 m off in Shibuya) does not move the window.
+                    gnss_reanchor_min_departure_ratio: 0.5,
                     ..FactorGraphConfig::default()
                 },
             )
