@@ -55,6 +55,8 @@ struct Prediction {
     excess_m: Option<f64>,
     /// The C/N0 of that path before multipath fading (dB-Hz).
     cn0_dbhz: Option<f64>,
+    /// That path is diffracted over an edge rather than reflected.
+    diffracted: bool,
 }
 
 fn read(path: &Path) -> Result<Vec<Row>, String> {
@@ -133,7 +135,13 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
         mesh: Some(city.mesh.clone()),
         ..GnssScene::open_sky()
     };
-    let config = crate::nav::receiver_config();
+    let mut config = crate::nav::receiver_config();
+    if let Ok(v) = std::env::var("XP_RANGE") {
+        config.trace.max_interaction_distance_m = v.parse().unwrap();
+    }
+    if let Ok(v) = std::env::var("XP_DIFF") {
+        config.trace.diffraction = v == "1";
+    }
     let mut predictions = Vec::with_capacity(rows.len());
     let mut heights = Vec::new();
     let mut last_tow = f64::NAN;
@@ -158,6 +166,7 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
                 class: Class::LineOfSight,
                 excess_m: Some(0.0),
                 cn0_dbhz: Some(config.signal.antenna_cn0_dbhz(signal, el)),
+                diffracted: false,
             }
         } else {
             // As the simulated receiver does: it tracks the strongest path.
@@ -168,19 +177,25 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
                     let (_, arrival_el) = azimuth_elevation(p.arrival_direction);
                     let power = config.signal.antenna_cn0_dbhz(signal, arrival_el)
                         - p.loss_db(signal.wavelength_m());
-                    (power, p.excess_delay_m)
+                    (
+                        power,
+                        p.excess_delay_m,
+                        matches!(p.kind, rne_gnss::PathKind::Diffracted),
+                    )
                 })
                 .max_by(|a, b| a.0.total_cmp(&b.0));
             match strongest {
-                Some((power, excess)) => Prediction {
+                Some((power, excess, diffracted)) => Prediction {
                     class: Class::Nlos,
                     excess_m: Some(excess),
                     cn0_dbhz: Some(power),
+                    diffracted,
                 },
                 None => Prediction {
                     class: Class::Blocked,
                     excess_m: None,
                     cn0_dbhz: None,
+                    diffracted: false,
                 },
             }
         });
@@ -416,6 +431,28 @@ fn print_pseudoranges(rows: &[Row], predictions: &[Prediction]) {
             percentile(measured.clone(), 0.5),
             percentile(measured.clone(), 0.9),
             over(&measured),
+        );
+    }
+    for (diffracted, name) in [
+        (false, "  of which reflected"),
+        (true, "  of which diffracted"),
+    ] {
+        let members: Vec<(f64, f64)> = residuals
+            .iter()
+            .filter(|(i, _)| {
+                predictions[*i].class == Class::Nlos && predictions[*i].diffracted == diffracted
+            })
+            .filter_map(|(i, e)| predictions[*i].excess_m.map(|x| (*e, x)))
+            .collect();
+        let measured: Vec<f64> = members.iter().map(|m| m.0).collect();
+        let model: Vec<f64> = members.iter().map(|m| m.1).collect();
+        println!(
+            "  {name:<19} n {} measured median {:.1} p90 {:.1}; model median {:.1} p90 {:.1}",
+            members.len(),
+            percentile(measured.clone(), 0.5),
+            percentile(measured, 0.9),
+            percentile(model.clone(), 0.5),
+            percentile(model, 0.9)
         );
     }
     // Satellite by satellite in NLOS: does the predicted delay match?
