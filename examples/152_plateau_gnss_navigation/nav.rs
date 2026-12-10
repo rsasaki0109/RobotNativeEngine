@@ -1230,6 +1230,11 @@ fn build_localizer(
     // the wheels; among Nishi-Shinjuku's towers RTK fixes its ambiguities
     // wrongly and jumps 3.5 m while the estimate follows the wheels.
     config.gnss_reanchor_min_departure_ratio = 0.5;
+    // After a long stretch without an RTK fix that agrees with the map the
+    // wheels have drifted by decimetres, and a run of wrongly fixed
+    // solutions 0.3 m off passed the check above in Shibuya's rush hour.
+    // A rebuilt street moves facades by metres (2.5 m in `--map-shift`).
+    config.gnss_reanchor_min_offset_m = 1.0;
     // The wheels read 1 % long: calibrate them wherever RTK or the LiDAR
     // holds the robot, for the stretches (tunnels) where nothing else does.
     config.odometry_scale_calibration = true;
