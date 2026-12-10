@@ -127,6 +127,62 @@ pub(crate) fn run(data: &Path, csv: &Path) -> Result<(), String> {
     validate(&city, csv)
 }
 
+/// The model's prediction for one satellite-epoch at the antenna (ENU).
+fn predict(
+    city: &PlateauCity,
+    scene: &GnssScene,
+    config: &rne_gnss::ReceiverConfig,
+    row: &Row,
+    antenna: Vec3,
+) -> Prediction {
+    let (az, el) = (row.az_deg.to_radians(), row.el_deg.to_radians());
+    let u = Vec3::new(az.sin() * el.cos(), az.cos() * el.cos(), el.sin());
+    let signal = match row.system {
+        'E' => SignalKind::GalE1,
+        'J' => SignalKind::QzsL1Ca,
+        'C' => SignalKind::BdsB1I,
+        _ => SignalKind::GpsL1Ca,
+    };
+    if !city.mesh.occluded(antenna, u, 3_000.0) {
+        Prediction {
+            class: Class::LineOfSight,
+            excess_m: Some(0.0),
+            cn0_dbhz: Some(config.signal.antenna_cn0_dbhz(signal, el)),
+            diffracted: false,
+        }
+    } else {
+        // As the simulated receiver does: it tracks the strongest path.
+        let propagation = trace_satellite(scene, antenna, u, &config.trace);
+        let strongest = propagation
+            .indirect_paths()
+            .map(|p| {
+                let (_, arrival_el) = azimuth_elevation(p.arrival_direction);
+                let power = config.signal.antenna_cn0_dbhz(signal, arrival_el)
+                    - p.loss_db(signal.wavelength_m());
+                (
+                    power,
+                    p.excess_delay_m,
+                    matches!(p.kind, rne_gnss::PathKind::Diffracted),
+                )
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        match strongest {
+            Some((power, excess, diffracted)) => Prediction {
+                class: Class::Nlos,
+                excess_m: Some(excess),
+                cn0_dbhz: Some(power),
+                diffracted,
+            },
+            None => Prediction {
+                class: Class::Blocked,
+                excess_m: None,
+                cn0_dbhz: None,
+                diffracted: false,
+            },
+        }
+    }
+}
+
 /// Traces every satellite-epoch of the CSV and prints how the measured
 /// signals compare with the predictions.
 fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
@@ -135,13 +191,7 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
         mesh: Some(city.mesh.clone()),
         ..GnssScene::open_sky()
     };
-    let mut config = crate::nav::receiver_config();
-    if let Ok(v) = std::env::var("XP_RANGE") {
-        config.trace.max_interaction_distance_m = v.parse().unwrap();
-    }
-    if let Ok(v) = std::env::var("XP_DIFF") {
-        config.trace.diffraction = v == "1";
-    }
+    let config = crate::nav::receiver_config();
     let mut predictions = Vec::with_capacity(rows.len());
     let mut heights = Vec::new();
     let mut last_tow = f64::NAN;
@@ -153,59 +203,7 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
             heights.push(antenna.z - city.ground_m(antenna.x, antenna.y));
             last_tow = row.tow_s;
         }
-        let (az, el) = (row.az_deg.to_radians(), row.el_deg.to_radians());
-        let u = Vec3::new(az.sin() * el.cos(), az.cos() * el.cos(), el.sin());
-        let signal = match row.system {
-            'E' => SignalKind::GalE1,
-            'J' => SignalKind::QzsL1Ca,
-            'C' => SignalKind::BdsB1I,
-            _ => SignalKind::GpsL1Ca,
-        };
-        predictions.push(if !city.mesh.occluded(antenna, u, 3_000.0) {
-            Prediction {
-                class: Class::LineOfSight,
-                excess_m: Some(0.0),
-                cn0_dbhz: Some(config.signal.antenna_cn0_dbhz(signal, el)),
-                diffracted: false,
-            }
-        } else {
-            // As the simulated receiver does: it tracks the strongest path.
-            let propagation = trace_satellite(&scene, antenna, u, &config.trace);
-            let paths: Vec<(f64, f64, bool)> = propagation
-                .indirect_paths()
-                .map(|p| {
-                    let (_, arrival_el) = azimuth_elevation(p.arrival_direction);
-                    let power = config.signal.antenna_cn0_dbhz(signal, arrival_el)
-                        - p.loss_db(signal.wavelength_m());
-                    (
-                        power,
-                        p.excess_delay_m,
-                        matches!(p.kind, rne_gnss::PathKind::Diffracted),
-                    )
-                })
-                .collect();
-            let best = paths.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
-            let within: f64 = std::env::var("XP_WITHIN").map_or(0.0, |v| v.parse().unwrap());
-            let strongest = paths
-                .iter()
-                .filter(|p| p.0 >= best - within)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .copied();
-            match strongest {
-                Some((power, excess, diffracted)) => Prediction {
-                    class: Class::Nlos,
-                    excess_m: Some(excess),
-                    cn0_dbhz: Some(power),
-                    diffracted,
-                },
-                None => Prediction {
-                    class: Class::Blocked,
-                    excess_m: None,
-                    cn0_dbhz: None,
-                    diffracted: false,
-                },
-            }
-        });
+        predictions.push(predict(city, &scene, &config, row, antenna));
     }
     let classes: Vec<Class> = predictions.iter().map(|p| p.class).collect();
     let epochs = heights.len();
@@ -325,14 +323,14 @@ fn percentile(mut v: Vec<f64>, q: f64) -> f64 {
     v[((v.len() - 1) as f64 * q).round() as usize]
 }
 
-/// The code errors the drive measured against the ones the model predicts.
+/// Each satellite-epoch's measured code error (m), by row index.
 ///
 /// A code single difference holds the rover's error and the two receivers'
 /// clocks: one offset per epoch, plus a constant per system (the receivers'
 /// inter-system biases). Both are the median over the strong (>= 45 dB-Hz)
 /// signals, which are within a meter of the truth whatever the model says, so
 /// the residual left is the rover's own code error, independent of the model.
-fn print_pseudoranges(rows: &[Row], predictions: &[Prediction]) {
+fn code_errors(rows: &[Row]) -> Vec<(usize, f64)> {
     const STRONG_DBHZ: f64 = 45.0;
     let strong = |r: &Row| r.code_sd_m.is_some() && r.cn0_dbhz.is_some_and(|c| c >= STRONG_DBHZ);
     // Epochs as index ranges (rows come sorted by time).
@@ -401,6 +399,12 @@ fn print_pseudoranges(rows: &[Row], predictions: &[Prediction]) {
             }
         }
     }
+    residuals
+}
+
+/// The code errors the drive measured against the ones the model predicts.
+fn print_pseudoranges(rows: &[Row], predictions: &[Prediction]) {
+    let residuals = code_errors(rows);
     println!(
         "  code error (single difference to the base, clocks removed): {} satellite-epochs",
         residuals.len()
@@ -440,10 +444,7 @@ fn print_pseudoranges(rows: &[Row], predictions: &[Prediction]) {
             over(&measured),
         );
     }
-    for (diffracted, name) in [
-        (false, "  of which reflected"),
-        (true, "  of which diffracted"),
-    ] {
+    for (diffracted, name) in [(false, "reflected"), (true, "diffracted")] {
         let members: Vec<(f64, f64)> = residuals
             .iter()
             .filter(|(i, _)| {
@@ -454,7 +455,8 @@ fn print_pseudoranges(rows: &[Row], predictions: &[Prediction]) {
         let measured: Vec<f64> = members.iter().map(|m| m.0).collect();
         let model: Vec<f64> = members.iter().map(|m| m.1).collect();
         println!(
-            "  {name:<19} n {} measured median {:.1} p90 {:.1}; model median {:.1} p90 {:.1}",
+            "    of which {name:<10} {:5}: measured median {:5.1} m, p90 {:5.1} m; \
+             model median {:5.1} m, p90 {:5.1} m",
             members.len(),
             percentile(measured.clone(), 0.5),
             percentile(measured, 0.9),

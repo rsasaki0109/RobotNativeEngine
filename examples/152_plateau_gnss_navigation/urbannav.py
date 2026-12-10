@@ -6,16 +6,20 @@ u-blox F9P rover's RINEX observations, the broadcast ephemerides and the
 Applanix POS LV620 ground truth. Writes, once a second, every GPS, Galileo,
 QZSS and BeiDou satellite above the elevation mask with its azimuth and elevation
 at the true antenna position and the C/N0 the receiver measured on L1 (B1I
-for BeiDou; empty when it did not track the satellite):
+for BeiDou; empty when it did not track the satellite) and, where the
+base station tracked it too, the L1 code's single difference to the base
+less the true ranges (the rover's code error plus the receivers' clocks):
 
     python3 examples/152_plateau_gnss_navigation/urbannav.py \\
         target/urbannav/Shinjuku target/urbannav/shinjuku_sky.csv
 
 Example 152's `--urbannav` then ray traces the same directions through the
 PLATEAU model and compares line of sight, NLOS and blocked predictions with
-the measured signals. Fetch the four input files from the dataset's
-Tokyo_Data.zip (Tokyo_Data/Shinjuku/{reference.csv, base.nav,
-rover_ublox.obs}; see https://github.com/IPNL-POLYU/UrbanNavDataset).
+the measured signals and code errors. Fetch the input files from the
+dataset's Tokyo_Data.zip (Tokyo_Data/Shinjuku/{reference.csv, base.nav,
+rover_ublox.obs, base_trimble.obs}; see
+https://github.com/IPNL-POLYU/UrbanNavDataset). Without base_trimble.obs
+the code column is left empty.
 """
 
 import argparse
