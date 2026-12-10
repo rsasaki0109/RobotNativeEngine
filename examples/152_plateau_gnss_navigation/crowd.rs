@@ -25,6 +25,78 @@ pub(crate) struct Weather {
     pub scramble: usize,
     /// Vehicles on the street beside the route.
     pub vehicles: usize,
+    /// Fog or falling snow, for the LiDARs ([`Air::through`]).
+    pub air: Air,
+}
+
+/// What the air holds besides rain, as the LiDARs see it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) enum Air {
+    /// Nothing.
+    #[default]
+    Clear,
+    /// Dense fog: [`FOG_VISIBILITY_M`].
+    Fog,
+    /// Moderate snowfall: [`SNOW_VISIBILITY_M`].
+    Snow,
+}
+
+/// Visibility in dense fog, m: the Japan Meteorological Agency's threshold
+/// for a dense-fog warning on land.
+pub(crate) const FOG_VISIBILITY_M: f64 = 100.0;
+/// Visibility in moderate snowfall, m.
+pub(crate) const SNOW_VISIBILITY_M: f64 = 500.0;
+/// Range at which an average target's return is just detected in clear
+/// air, m (a 16-beam LiDAR's rated 100 m); the LiDARs use less of it.
+const NOMINAL_RANGE_M: f64 = 100.0;
+/// Fog returns a beam from within this depth of it, m.
+const FOG_ECHO_DEPTH_M: f64 = 2.0;
+/// Share of beams a snowflake returns early.
+const SNOW_HIT_SHARE: f64 = 0.05;
+/// Falling snow returns beams up to this range, m.
+const SNOW_ECHO_M: f64 = 8.0;
+
+impl Air {
+    /// Extinction coefficient at the LiDAR's 905 nm, 1/m, from the
+    /// visibility by Koschmieder's law (3.912 / visibility); fog's and
+    /// snow's particles are large against the wavelength, so it is about
+    /// the same as in visible light.
+    pub(crate) fn extinction_per_m(self) -> f64 {
+        match self {
+            Self::Clear => 0.0,
+            Self::Fog => 3.912 / FOG_VISIBILITY_M,
+            Self::Snow => 3.912 / SNOW_VISIBILITY_M,
+        }
+    }
+
+    /// What a beam returns through this air: the target at `range` (or
+    /// none) if its echo, attenuated both ways, still clears the
+    /// detection threshold (`draws[0]` sets the target's reflectivity,
+    /// 0.5-1.5 of an average one); or an echo off the fog or a snowflake
+    /// in front of it (`draws[1]` whether, `draws[2]` where). Three draws
+    /// per beam in [0, 1), so runs in the same air stay comparable.
+    pub(crate) fn through(self, range: Option<f64>, draws: [f64; 3]) -> Option<f64> {
+        if self == Self::Clear {
+            return range;
+        }
+        let alpha = self.extinction_per_m();
+        let target = range.filter(|&r| {
+            let reflectivity = 0.5 + draws[0];
+            reflectivity * (NOMINAL_RANGE_M / r.max(0.1)).powi(2) * (-2.0 * alpha * r).exp() >= 1.0
+        });
+        let echo = match self {
+            Self::Clear => None,
+            // Backscatter from the fog close to the sensor, where the beam
+            // is strongest.
+            Self::Fog => (draws[1] < 1.0 - (-2.0 * alpha * FOG_ECHO_DEPTH_M).exp())
+                .then(|| 0.5 + 3.0 * draws[2]),
+            Self::Snow => (draws[1] < SNOW_HIT_SHARE).then(|| 0.3 + (SNOW_ECHO_M - 0.3) * draws[2]),
+        };
+        match (target, echo) {
+            (Some(t), Some(e)) => Some(t.min(e)),
+            (t, e) => t.or(e),
+        }
+    }
 }
 
 /// One pedestrian walking back and forth along a stretch of the route.
@@ -333,5 +405,25 @@ mod tests {
             "{r}"
         );
         assert!(pedestrian_range(&people, 0.0, 0.0, -1.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn fog_shortens_the_reach_and_snow_returns_beams_early() {
+        // Clear air passes everything through.
+        assert_eq!(Air::Clear.through(Some(55.0), [0.0; 3]), Some(55.0));
+        assert_eq!(Air::Clear.through(None, [0.0; 3]), None);
+        // Dense fog: an average target at 20 m is seen, at 40 m not.
+        let average = [0.5, 1.0, 0.0];
+        assert_eq!(Air::Fog.through(Some(20.0), average), Some(20.0));
+        assert_eq!(Air::Fog.through(Some(40.0), average), None);
+        // Snow attenuates little: 50 m is still seen.
+        assert_eq!(Air::Snow.through(Some(50.0), average), Some(50.0));
+        // An echo off the fog or a flake in front of the target wins, and
+        // returns a beam that hit nothing.
+        let r = Air::Fog.through(Some(20.0), [0.5, 0.0, 0.5]).unwrap();
+        assert!((r - 2.0).abs() < 1e-9, "{r}");
+        let r = Air::Snow.through(None, [0.5, 0.01, 1.0]).unwrap();
+        assert!((r - 8.0).abs() < 1e-9, "{r}");
+        assert_eq!(Air::Snow.through(None, [0.5, 0.5, 0.5]), None);
     }
 }

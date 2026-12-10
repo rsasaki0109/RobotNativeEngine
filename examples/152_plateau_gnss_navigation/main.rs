@@ -63,7 +63,7 @@ fn render_area(
     Err("--render needs `--features capture`".into())
 }
 
-use crowd::Weather;
+use crowd::{Air, Weather};
 use nav::{RunOptions, RunReport};
 use plateau::PlateauCity;
 use rne_gnss::Constellation;
@@ -491,9 +491,10 @@ fn seed_range() -> Result<std::ops::Range<u64>, String> {
     Ok(first..first + number("--seeds", 1)?)
 }
 
-/// `--weather crowd|rain|rush`: the runs' conditions, as in `--conditions`
-/// (a crowd along the route; the crowd in rain; rush hour, with a scramble
-/// crossing and traffic).
+/// `--weather crowd|rain|rush|fog|snow`: the runs' conditions, as in
+/// `--conditions` (a crowd along the route; the crowd in rain; rush hour,
+/// with a scramble crossing and traffic), or the crowd in dense fog or
+/// falling snow ([`Air`]).
 fn weather_flag() -> Result<Option<Weather>, String> {
     let Some(name) = std::env::args().skip_while(|a| a != "--weather").nth(1) else {
         return Ok(None);
@@ -514,8 +515,21 @@ fn weather_flag() -> Result<Option<Weather>, String> {
             rain: false,
             scramble: SCRAMBLE_CROSSERS,
             vehicles: RUSH_HOUR_VEHICLES,
+            air: Air::Clear,
         },
-        other => return Err(format!("--weather {other}: clear, crowd, rain or rush")),
+        "fog" => Weather {
+            air: Air::Fog,
+            ..crowd
+        },
+        "snow" => Weather {
+            air: Air::Snow,
+            ..crowd
+        },
+        other => {
+            return Err(format!(
+                "--weather {other}: clear, crowd, rain, rush, fog or snow"
+            ))
+        }
     }))
 }
 
@@ -669,6 +683,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                         rain: true,
                         scramble: SCRAMBLE_CROSSERS,
                         vehicles: RUSH_HOUR_VEHICLES,
+                        air: Air::Clear,
                     }
                 } else {
                     Weather::default()
@@ -799,12 +814,14 @@ fn condition_runs() -> Vec<(&'static str, RunOptions, f64)> {
         rain: false,
         scramble: 0,
         vehicles: 0,
+        air: Air::Clear,
     };
     let rain = Weather {
         pedestrians: PEDESTRIANS,
         rain: true,
         scramble: 0,
         vehicles: 0,
+        air: Air::Clear,
     };
     // Rush hour: a denser crowd along the route, a scramble crossing at its
     // start and end, and traffic on the street.
@@ -813,6 +830,7 @@ fn condition_runs() -> Vec<(&'static str, RunOptions, f64)> {
         rain: false,
         scramble: SCRAMBLE_CROSSERS,
         vehicles: RUSH_HOUR_VEHICLES,
+        air: Air::Clear,
     };
     let glass = plateau::GLASS_TOWER_HEIGHT_M;
     let clear = Weather::default();
@@ -1081,10 +1099,11 @@ fn lidar3d_world(city: &mut PlateauCity, route: &[(f64, f64)]) -> Result<lidar3d
             VOXEL = 0.3
         );
         if survey::trunks() {
+            let listed = world.trunks.iter().filter(|t| t.listed).count();
             println!(
-                "  the point cloud's trees stand on {} trunks ({:.1} m square, up to their crowns)",
+                "  the point cloud's trees stand on {} trunks up to their crowns: {listed} where Tokyo's street tree register lists them, {} inferred from the crowns (0.3 m square)",
                 world.trunks.len(),
-                0.3
+                world.trunks.len() - listed
             );
         }
         if std::env::args().any(|a| a == "--pointcloud-map") {

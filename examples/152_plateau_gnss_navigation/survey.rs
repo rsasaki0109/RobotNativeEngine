@@ -232,7 +232,17 @@ const TRUNK_SIDE_M: f64 = 0.3;
 /// No trunk is placed this close to the route, m (as OpenStreetMap's trees).
 const TRUNK_ROUTE_CLEAR_M: f64 = 1.5;
 
-/// A tree trunk `--trunks` stands under a crown of the point cloud.
+/// A listed tree's trunk is at least this thick, and at most, m.
+const LISTED_TRUNK_SIDE_M: (f64, f64) = (0.1, 1.2);
+/// A listed tree stands for the inferred trunks within this much of it, or
+/// within half its crown's width if that is more, m.
+const LISTED_TREE_REACH_M: f64 = 2.0;
+/// A listed tree with no crown of the point cloud over it branches out this
+/// high, m.
+const LISTED_CROWN_BASE_M: f64 = 2.5;
+
+/// A tree trunk `--trunks` stands under a crown of the point cloud, or
+/// `--street-trees` where Tokyo's register lists a tree.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Trunk {
     /// East, north, m.
@@ -241,13 +251,143 @@ pub(crate) struct Trunk {
     pub(crate) ground_m: f64,
     /// Up to the crown, above the ground, m.
     pub(crate) height_m: f64,
+    /// Its square section's side, m.
+    pub(crate) side_m: f64,
+    /// From the register (`--street-trees`), not inferred.
+    pub(crate) listed: bool,
 }
 
 /// `--trunks`: the point-cloud world's trees stand on trunks
 /// ([`cloud_world`]), and the map has them, leaves or not.
+/// `--street-trees` implies it.
 pub(crate) fn trunks() -> bool {
     static TRUNKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *TRUNKS.get_or_init(|| std::env::args().any(|a| a == "--trunks"))
+    *TRUNKS.get_or_init(|| street_trees() || std::env::args().any(|a| a == "--trunks"))
+}
+
+/// `--street-trees`: the trees along the metropolitan roads stand where
+/// Tokyo's register has them, as thick as their listed girth
+/// ([`listed_trees`]); elsewhere the trunks are inferred from the crowns.
+pub(crate) fn street_trees() -> bool {
+    static LISTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *LISTED.get_or_init(|| std::env::args().any(|a| a == "--street-trees"))
+}
+
+/// A tree of the register: where it stands (east, north, m), its trunk's
+/// girth (m, if listed) and its crown's width (m, if listed).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ListedTree {
+    pub(crate) at: (f64, f64),
+    pub(crate) girth_m: Option<f64>,
+    pub(crate) crown_m: Option<f64>,
+}
+
+/// The register's tall trees within [`REACH_M`] of `route`, from
+/// `target/opendata/gairoju/tall_trees.csv`
+/// (`scripts/fetch_open_geodata.py gairoju`; Tokyo Metropolitan Government
+/// Bureau of Construction, 都道の街路樹, CC BY).
+pub(crate) fn listed_trees(
+    city: &PlateauCity,
+    route: &[(f64, f64)],
+) -> Result<Vec<ListedTree>, String> {
+    let path = "target/opendata/gairoju/tall_trees.csv";
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        format!("{path}: {e}: run `python3 scripts/fetch_open_geodata.py gairoju` first")
+    })?;
+    let (lat0, lon0) = {
+        let g = Geodetic::from_ecef(city.frame.enu_to_ecef(Vec3::ZERO));
+        (g.latitude_rad.to_degrees(), g.longitude_rad.to_degrees())
+    };
+    Ok(parse_listed_trees(&text, (lat0, lon0), |lat, lon| {
+        let p = city
+            .frame
+            .ecef_to_enu(Geodetic::from_degrees(lat, lon, 0.0).to_ecef());
+        let at = (p.x, p.y);
+        (distance_to_route(route, at.0, at.1) <= REACH_M).then_some(at)
+    }))
+}
+
+/// The rows of the register (`lon,lat,girth_cm,crown_m,...`) within about
+/// a kilometre of `near` (latitude, longitude), placed by `place`.
+fn parse_listed_trees(
+    text: &str,
+    near: (f64, f64),
+    place: impl Fn(f64, f64) -> Option<(f64, f64)>,
+) -> Vec<ListedTree> {
+    let number = |s: Option<&str>| s.and_then(|v| v.trim().parse::<f64>().ok());
+    text.lines()
+        .skip(1)
+        .filter_map(|line| {
+            let mut fields = line.split(',');
+            let lon = number(fields.next())?;
+            let lat = number(fields.next())?;
+            if (lat - near.0).abs() > 0.01 || (lon - near.1).abs() > 0.012 {
+                return None;
+            }
+            let girth_m = number(fields.next())
+                .filter(|g| *g > 0.0)
+                .map(|g| g / 100.0);
+            let crown_m = number(fields.next()).filter(|c| *c > 0.0);
+            Some(ListedTree {
+                at: place(lat, lon)?,
+                girth_m,
+                crown_m,
+            })
+        })
+        .collect()
+}
+
+/// The trunks: the listed trees (their side the girth's diameter, up to
+/// the lowest crown voxel over them, else [`LISTED_CROWN_BASE_M`]), and the
+/// inferred ones (`crowns`, as [`Voxels::crowns`]) that no listed tree
+/// stands for; none within [`TRUNK_ROUTE_CLEAR_M`] of the route.
+fn place_trunks(
+    crowns: &[((f64, f64), f64)],
+    listed: &[ListedTree],
+    route: &[(f64, f64)],
+    ground: impl Fn(f64, f64) -> f64,
+) -> Vec<Trunk> {
+    let clear = |(x, y): (f64, f64)| distance_to_route(route, x, y) >= TRUNK_ROUTE_CLEAR_M;
+    let reach = |t: &ListedTree| LISTED_TREE_REACH_M.max(0.5 * t.crown_m.unwrap_or(0.0));
+    let apart = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+    let mut trunks: Vec<Trunk> = listed
+        .iter()
+        .filter(|t| clear(t.at))
+        .map(|t| {
+            let base = crowns
+                .iter()
+                .filter(|(at, _)| apart(*at, t.at) <= reach(t))
+                .map(|&(_, base)| base)
+                .fold(f64::INFINITY, f64::min);
+            Trunk {
+                at: t.at,
+                ground_m: ground(t.at.0, t.at.1),
+                height_m: if base.is_finite() {
+                    base + VOXEL_M
+                } else {
+                    LISTED_CROWN_BASE_M
+                },
+                side_m: t.girth_m.map_or(TRUNK_SIDE_M, |g| {
+                    (g / std::f64::consts::PI).clamp(LISTED_TRUNK_SIDE_M.0, LISTED_TRUNK_SIDE_M.1)
+                }),
+                listed: true,
+            }
+        })
+        .collect();
+    trunks.extend(
+        crowns
+            .iter()
+            .filter(|&&(at, _)| clear(at) && listed.iter().all(|t| apart(at, t.at) > reach(t)))
+            .map(|&(at, base)| Trunk {
+                at,
+                ground_m: ground(at.0, at.1),
+                // Into the crown's lowest voxel.
+                height_m: base + VOXEL_M,
+                side_m: TRUNK_SIDE_M,
+                listed: false,
+            }),
+    );
+    trunks
 }
 
 /// The 3D LiDAR's world with `--pointcloud-world`: PLATEAU's buildings and
@@ -267,9 +407,9 @@ impl CloudWorld {
     /// The trunks' sides as map points with normals, one per
     /// [`VOXEL_M`] of height on each side, like the voxels' faces.
     pub(crate) fn trunk_surface(&self) -> Vec<(Vec3, Vec3)> {
-        let half = 0.5 * TRUNK_SIDE_M;
         let mut out = Vec::new();
         for t in &self.trunks {
+            let half = 0.5 * t.side_m;
             let levels = (t.height_m / VOXEL_M).floor() as usize;
             for k in 0..levels {
                 let z = t.ground_m + VOXEL_BASE_M + (k as f64 + 0.5) * VOXEL_M;
@@ -729,17 +869,12 @@ pub(crate) fn cloud_world(
     let ground = |x: f64, y: f64| city.ground_m(x, y);
     let voxels = Voxels::build(&cloud, route, ground, (1, 0.0), (false, false));
     let trunks: Vec<Trunk> = if trunks() {
-        voxels
-            .crowns
-            .iter()
-            .filter(|&&((x, y), _)| distance_to_route(route, x, y) >= TRUNK_ROUTE_CLEAR_M)
-            .map(|&(at, base)| Trunk {
-                at,
-                ground_m: ground(at.0, at.1),
-                // Into the crown's lowest voxel.
-                height_m: base + VOXEL_M,
-            })
-            .collect()
+        let listed = if street_trees() {
+            listed_trees(city, route)?
+        } else {
+            Vec::new()
+        };
+        place_trunks(&voxels.crowns, &listed, route, ground)
     } else {
         Vec::new()
     };
@@ -748,7 +883,7 @@ pub(crate) fn cloud_world(
         mesh.extend(crate::plateau::oriented_box(
             (t.at.0, t.at.1, t.ground_m),
             0.0,
-            (TRUNK_SIDE_M, TRUNK_SIDE_M, t.height_m),
+            (t.side_m, t.side_m, t.height_m),
             TRUNK_OBJECT + n as u32,
         ));
     }
@@ -1288,6 +1423,39 @@ mod tests {
         assert!(surface
             .iter()
             .any(|(p, n)| (p.x - 4.8).abs() < 0.05 && p.z < 0.6 && n.x < -0.5));
+    }
+
+    #[test]
+    fn a_listed_tree_stands_for_the_trunks_under_its_crown() {
+        let text = "lon,lat,girth_cm,crown_m,height_m,species\n\
+                    139.7000,35.6900,157,8,12,ケヤキ\n\
+                    139.7001,35.6901,,,6,イチョウ\n\
+                    139.8000,35.6900,100,4,8,far away\n";
+        // A metre east per 1e-5 degree of longitude, north per latitude.
+        let listed = parse_listed_trees(text, (35.69, 139.70), |lat, lon| {
+            Some(((lon - 139.70) * 1.0e5, (lat - 35.69) * 1.0e5))
+        });
+        assert_eq!(listed.len(), 2);
+        assert!((listed[0].girth_m.unwrap() - 1.57).abs() < 1e-9);
+        assert_eq!((listed[1].girth_m, listed[1].crown_m), (None, None));
+        let crowns = [
+            ((2.0, 1.0), 3.15),   // under the first's 8 m crown
+            ((10.0, 12.5), 2.85), // 2.5 m from the second: another tree
+            ((30.0, 0.0), 4.05),
+        ];
+        let trunks = place_trunks(
+            &crowns,
+            &listed,
+            &[(-50.0, -20.0), (50.0, -20.0)],
+            |_, _| 0.0,
+        );
+        assert_eq!(trunks.len(), 4);
+        let first = trunks[0];
+        assert!(first.listed && (first.side_m - 0.5).abs() < 1e-3);
+        assert!((first.height_m - 3.45).abs() < 1e-9);
+        // No crown over the second: it branches out at 2.5 m, 0.3 m thick.
+        assert_eq!((trunks[1].height_m, trunks[1].side_m), (2.5, 0.3));
+        assert!(trunks[2..].iter().all(|t| !t.listed));
     }
 
     #[test]

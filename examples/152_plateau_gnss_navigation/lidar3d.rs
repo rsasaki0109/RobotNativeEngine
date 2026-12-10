@@ -1,7 +1,7 @@
 //! A 16-ring 3D LiDAR on the robot, ray traced through the PLATEAU mesh,
 //! and its prior map: points sampled from the same mesh and the terrain.
 
-use crate::crowd::{PEDESTRIAN_HEIGHT_M, PEDESTRIAN_RADIUS_M};
+use crate::crowd::{Air, Weather, PEDESTRIAN_HEIGHT_M, PEDESTRIAN_RADIUS_M};
 use crate::nav::gaussian;
 use crate::plateau::PlateauCity;
 use crate::traffic::{vehicle_range, Movers};
@@ -36,16 +36,18 @@ fn elevation(ring: usize) -> f64 {
 /// One scan in the level sensor frame (x forward), from the sensor at
 /// `pose` (planar) and height `ground_m + SENSOR_HEIGHT_M`. Pedestrians are
 /// upright cylinders; rain drops returns, adds noise and returns some beams
-/// early off drops. The random draws per ray are fixed, so runs stay
+/// early off drops; fog and snow shorten the reach and return beams off
+/// themselves ([`Air::through`]). The random draws per ray are fixed, so runs stay
 /// comparable.
 pub(crate) fn scan(
     city: &PlateauCity,
     movers: &Movers,
-    rain: bool,
+    weather: Weather,
     pose: Pose2d,
     ground_m: f64,
     rng: &mut DeterministicRng,
 ) -> Vec<Vec3> {
+    let (rain, air) = (weather.rain, weather.air);
     let origin = Vec3::new(pose.x_m, pose.y_m, ground_m + SENSOR_HEIGHT_M);
     let mut out = Vec::with_capacity(RINGS * AZIMUTHS);
     for ring in 0..RINGS {
@@ -58,6 +60,12 @@ pub(crate) fn scan(
                 rng.uniform_f64(0.0, 1.0),
                 rng.uniform_f64(0.3, 4.0),
             );
+            // Three more in fog or snow only, so clear runs are as before.
+            let air_draws = if air == Air::Clear {
+                [0.0; 3]
+            } else {
+                [(); 3].map(|()| rng.uniform_f64(0.0, 1.0))
+            };
             let (sin_w, cos_w) = (pose.yaw_rad + az).sin_cos();
             let world = Vec3::new(cos_el * cos_w, cos_el * sin_w, sin_el);
             let mesh = city.cloud_world.as_ref().map_or(&city.mesh, |w| &w.mesh);
@@ -80,9 +88,10 @@ pub(crate) fn scan(
             if let Some(t) = vehicle_range(&movers.vehicles, origin, world) {
                 range = range.min(t);
             }
-            if !range.is_finite() || range > RANGE_M {
+            let seen = (range.is_finite() && range <= RANGE_M).then_some(range);
+            let Some(range) = air.through(seen, air_draws).filter(|&r| r <= RANGE_M) else {
                 continue;
-            }
+            };
             let range = if rain {
                 if drop < 0.15 {
                     continue;

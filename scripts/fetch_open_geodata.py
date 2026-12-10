@@ -26,6 +26,9 @@
     # Tokyo's airborne laser point cloud (23 wards, 2023 survey), 1/500 sheets:
     python3 scripts/fetch_open_geodata.py tokyopc --sheets 09LD1648 09LD1649
 
+    # Tokyo's register of the trees along metropolitan roads (23 wards):
+    python3 scripts/fetch_open_geodata.py gairoju
+
 Elevation tiles land in target/opendata/<kind>/<z>/<x>/<y>.<ext>, the layout
 the tile server uses; decode them with rne_opendata::decode_gsi_png (PNG kinds) or
 rne_opendata::parse_gsi_txt (`dem`, `dem5a`, `dem5b`). Kinds: dem_png / dem (DEM10B,
@@ -52,6 +55,14 @@ JGD2011, orthometric heights); stream them with rne_opendata::LasPoints and
 find the sheets of a place with rne_opendata::sheet_500. Source: Tokyo
 Metropolitan Government, 東京都デジタルツイン実現プロジェクト 区部点群データ
 (G-Spatial Information Center, tokyopc-23ku-2024), CC BY 4.0.
+
+The street tree register lands in target/opendata/gairoju/tall_trees.csv:
+the tall trees (高木) only, as longitude, latitude (JGD2011), trunk girth
+(cm), crown width (m), height (m) and species, in UTF-8. It covers the trees
+the metropolitan government manages along its roads, not ward roads or parks.
+Source: Tokyo Metropolitan Government Bureau of Construction, 都道の街路樹
+(https://www.opendata.metro.tokyo.lg.jp/kensetsu/tokyo_gairoju.csv), CC BY;
+credit "出典：東京都建設局".
 """
 
 import argparse
@@ -199,6 +210,30 @@ def fetch_tokyopc(args):
         print(path)
 
 
+GAIROJU = "https://www.opendata.metro.tokyo.lg.jp/kensetsu/tokyo_gairoju.csv"
+
+
+def fetch_gairoju(args):
+    import csv
+    import io
+
+    path = OUT / "gairoju" / "tall_trees.csv"
+    if not path.exists():
+        rows = csv.DictReader(io.StringIO(get(GAIROJU).decode("cp932")))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("w", encoding="utf-8", newline="") as out:
+            writer = csv.writer(out)
+            writer.writerow(["lon", "lat", "girth_cm", "crown_m", "height_m", "species"])
+            for row in rows:
+                if row["区分"] != "高木":
+                    continue
+                girth = next(v for k, v in row.items() if k.startswith("幹周"))
+                writer.writerow(
+                    [row["経度"], row["緯度"], girth, row["枝張(m)"], row["樹高(m)"], row["樹種"]]
+                )
+    print(path)
+
+
 AMEDAS = "https://www.jma.go.jp/bosai/amedas/data/point/{station}/{day}_{hour:02d}.json"
 
 
@@ -243,8 +278,9 @@ def main():
     amedas.add_argument("--date", required=True, help="YYYY-MM-DD (JST)")
     tokyopc = sub.add_parser("tokyopc", help="Tokyo 23-ward laser point cloud sheets (LAS)")
     tokyopc.add_argument("--sheets", nargs="+", required=True, help="1/500 sheets, e.g. 09LD1648")
+    sub.add_parser("gairoju", help="Tokyo's register of trees along metropolitan roads")
     args = parser.parse_args()
-    {"dem": fetch_dem, "brdc": fetch_brdc, "igsobs": fetch_igsobs, "gim": fetch_gim, "sp3": fetch_sp3, "osm": fetch_osm, "amedas": fetch_amedas, "tokyopc": fetch_tokyopc}[args.command](args)
+    {"dem": fetch_dem, "brdc": fetch_brdc, "igsobs": fetch_igsobs, "gim": fetch_gim, "sp3": fetch_sp3, "osm": fetch_osm, "amedas": fetch_amedas, "tokyopc": fetch_tokyopc, "gairoju": fetch_gairoju}[args.command](args)
 
 
 if __name__ == "__main__":

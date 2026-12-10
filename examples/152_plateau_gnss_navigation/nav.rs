@@ -4,7 +4,7 @@
 //! `rne_slam::HybridLocalizer` with the same safety logic.
 
 use crate::avoid::Avoider;
-use crate::crowd::{pedestrian_range, Weather};
+use crate::crowd::{pedestrian_range, Air, Weather};
 use crate::explain::{Explainer, Status};
 use crate::gnss::{GnssOutput, RobotGnss, SolutionLabel, BODY_HEIGHT_M};
 use crate::lidar3d;
@@ -201,7 +201,7 @@ impl Localizer {
         &mut self,
         map: &PointCloudMap,
         city: &PlateauCity,
-        sensed: (&Movers, bool, Pose2d),
+        sensed: (&Movers, Weather, Pose2d),
         t: f64,
         state: &mut Lidar3dState,
     ) -> Option<Vec<Vec3>> {
@@ -209,9 +209,9 @@ impl Localizer {
             return None;
         }
         state.last_scan_s = t;
-        let (movers, rain, truth) = sensed;
+        let (movers, weather, truth) = sensed;
         let ground = city.ground_m(truth.x_m, truth.y_m);
-        let points = lidar3d::scan(city, movers, rain, truth, ground, &mut state.rng);
+        let points = lidar3d::scan(city, movers, weather, truth, ground, &mut state.rng);
         let points = lidar3d::downsample(&points);
         self.match_lidar3d(map, city, &points, t, &mut state.matching);
         Some(points)
@@ -439,7 +439,7 @@ fn record_scan3d(
     let mut rng = DeterministicRng::new(0x0005_CA3D);
     let (sin, cos) = truth.yaw_rad.sin_cos();
     let origin = Vec3::new(truth.x_m, truth.y_m, ground + lidar3d::SENSOR_HEIGHT_M);
-    lidar3d::scan(city, movers, options.weather.rain, truth, ground, &mut rng)
+    lidar3d::scan(city, movers, options.weather, truth, ground, &mut rng)
         .into_iter()
         .map(|p| origin + Vec3::new(cos * p.x - sin * p.y, sin * p.x + cos * p.y, p.z))
         .collect()
@@ -888,7 +888,7 @@ impl ScanWorld {
     fn scan(
         &self,
         movers: &Movers,
-        rain: bool,
+        weather: Weather,
         pose: Pose2d,
         t: f64,
         rng: &mut DeterministicRng,
@@ -896,7 +896,7 @@ impl ScanWorld {
         lidar_scan(
             (&self.slice, self.foliage.as_ref()),
             movers,
-            rain,
+            weather,
             pose,
             t,
             rng,
@@ -1315,14 +1315,14 @@ pub(crate) fn run(
             report.count(output.label);
         }
         if tick.is_multiple_of(LIDAR_EVERY_TICKS) {
-            let scan = world.scan(&movers, options.weather.rain, truth, t, &mut rng);
+            let scan = world.scan(&movers, options.weather, truth, t, &mut rng);
             if options.record {
                 last_scan = scan_points(&scan, truth);
             }
             drive.sense(&scan, hybrid.pose(), world.map(), t);
             match cloud.filter(|_| options.lidar3d).map(|m| &m.cloud) {
                 Some(map) => {
-                    let sensed = (&movers, options.weather.rain, truth);
+                    let sensed = (&movers, options.weather, truth);
                     let points = hybrid.update_lidar3d(map, city, sensed, t, &mut lidar3d_state);
                     if let (Some(g), Some(points)) = (ghost.as_mut(), points) {
                         g.localizer
@@ -1725,11 +1725,12 @@ fn integrate(pose: Pose2d, v: f64, w: f64, dt: f64) -> Pose2d {
 fn lidar_scan(
     (map, foliage): (&OccupancyGrid, Option<&Foliage>),
     movers: &Movers,
-    rain: bool,
+    weather: Weather,
     pose: Pose2d,
     t: f64,
     rng: &mut DeterministicRng,
 ) -> LaserScan2d {
+    let (rain, air) = (weather.rain, weather.air);
     const STEP_M: f64 = 0.05;
     let slice = foliage.map_or(map, |f| &f.world);
     // Chance a beam stops in each step through foliage.
@@ -1745,6 +1746,11 @@ fn lidar_scan(
                 rng.uniform_f64(0.0, 1.0),
                 rng.uniform_f64(0.3, 4.0),
             );
+            let air_draws = if air == Air::Clear {
+                [0.0; 3]
+            } else {
+                [(); 3].map(|()| rng.uniform_f64(0.0, 1.0))
+            };
             let (dx, dy) = (angle.cos(), angle.sin());
             let mut r = STEP_M;
             let mut range = f64::INFINITY;
@@ -1780,6 +1786,9 @@ fn lidar_scan(
             {
                 range = range.min(car);
             }
+            let range = air
+                .through(range.is_finite().then_some(range), air_draws)
+                .unwrap_or(f64::INFINITY);
             if rain {
                 // Rain: wet, scattered returns drop out, ranges get noisier,
                 // and drops close to the sensor return the beam early.
@@ -1964,14 +1973,31 @@ mod tests {
             people: vec![(1.5, 0.0)],
             vehicles: Vec::new(),
         };
-        let scan = lidar_scan((&slice, None), &person, false, pose, 0.0, &mut rng);
+        let scan = lidar_scan(
+            (&slice, None),
+            &person,
+            Weather::default(),
+            pose,
+            0.0,
+            &mut rng,
+        );
         let ahead = front_range(&scan);
         assert!((ahead - 1.25).abs() < 0.1, "{ahead}");
         // Rain: some beams drop out, a few return from drops close by.
         let dry = scan.ranges_m.iter().filter(|r| r.is_finite()).count();
         let mut finite = 0;
         for _ in 0..20 {
-            let wet = lidar_scan((&slice, None), &person, true, pose, 0.0, &mut rng);
+            let wet = lidar_scan(
+                (&slice, None),
+                &person,
+                Weather {
+                    rain: true,
+                    ..Weather::default()
+                },
+                pose,
+                0.0,
+                &mut rng,
+            );
             finite += wet.ranges_m.iter().filter(|r| r.is_finite()).count();
         }
         assert!((15..30).contains(&dry), "only the pedestrian: {dry}");
@@ -2036,7 +2062,7 @@ mod tests {
             let scan = lidar_scan(
                 (&slice, Some(&foliage)),
                 &none,
-                false,
+                Weather::default(),
                 Pose2d::new(0.0, 0.0, 0.0),
                 f64::from(k) * DT_S,
                 &mut rng,
@@ -2060,7 +2086,7 @@ mod tests {
         let wall = lidar_scan(
             (&slice, None),
             &none,
-            false,
+            Weather::default(),
             Pose2d::new(0.0, 0.0, 0.0),
             0.0,
             &mut rng,

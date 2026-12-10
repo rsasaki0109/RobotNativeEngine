@@ -1185,7 +1185,8 @@ the robot (`--render-cinematic --render-from 1250 --render-to 1560`):
 `--weather crowd|rain|rush` runs the main configuration in the conditions
 of `--conditions` (60 pedestrians; them in rain; rush hour with 150
 pedestrians, a scramble crossing and 40 vehicles), so that they can be
-combined with `--lidar3d` and `--lidarloc` (results above).
+combined with `--lidar3d` and `--lidarloc` (results above); `fog` and
+`snow` put the 60 in dense fog or falling snow (see below).
 
 ### An aged map (`--aged-map`)
 
@@ -1899,6 +1900,112 @@ surveyed by the robot would, though one built from the airborne survey
 could not, since it does not see them. Tokyo's and Shinjuku's street
 tree registers (position, species and girth) would check both, and are
 the next thing to bring in.
+
+### Tokyo's street tree register (`--street-trees`)
+
+The metropolitan government publishes its register of the trees along
+its roads: position, species, height, crown width and trunk girth, tree
+by tree (東京都建設局「都道の街路樹」, CC BY; Shinjuku surveyed in
+2022; `python3 scripts/fetch_open_geodata.py gairoju`). It covers the
+metropolitan roads only: not ward roads, the plazas around the towers or
+the inside of the park (the ward counts 789 trees in it, without
+positions, and OpenStreetMap maps 8). Within 45 m of the routes it lists
+108 tall trees in Nishi-Shinjuku and 40 along the park's streets,
+mostly zelkovas and ginkgos with a median girth of 1.44-1.57 m.
+
+Against it, the trunks inferred from the crowns find the trees but
+stand on too many:
+
+| Area | listed tall trees with an inferred trunk within 1 / 2 / 3 m (median) | inferred trunks along the listed streets within 3 m of a listed tree |
+|------|------------------------------------------------------|------------------------------------------------------|
+| Nishi-Shinjuku | 29 / 70 / 94 % (1.7 m) | 26 % of 611 |
+| Central Park | 5 / 52 / 98 % (2.0 m) | 15 % of 335 |
+
+Some of the others will be trees the register leaves out (on plazas,
+or medium trees), but most are crowns cut into two or three. Tops 6 or
+8 m apart instead of 4 find fewer of the listed trees (80 % and 64 %
+within 3 m in Nishi-Shinjuku) and are not much more often right (27 %
+and 30 %), so the spacing stays. And the listed trunks are thicker:
+girth 1.44-1.57 m is 0.46-0.50 m across, not 0.3 m.
+
+`--street-trees` (which implies `--trunks`) stands the listed trees
+where the register has them, their square section as wide as the
+girth's diameter, up to the lowest crown voxel over them (2.5 m where
+none); the inferred trunks within half a listed tree's crown (at least
+2 m) of it are dropped, and the others kept: 107 listed and 1399
+inferred in Nishi-Shinjuku, 40 and 1954 in the park. On 2026-12-10
+(RMSE; seeds 0 / 1 / 2):
+
+| Area | Localizer | Map, conditions | inferred trunks | with the register |
+|------|-----------|-----------------|-----------------|-------------------|
+| Nishi-Shinjuku | hybrid | leafless, clear | 0.03 / 0.03 / 0.03 m | 0.04 / 0.04 / 0.04 m |
+| Nishi-Shinjuku | hybrid | aged leafless, clear | 0.05 / 0.05 / 0.05 m | 0.05 / 0.05 / 0.05 m |
+| Nishi-Shinjuku | factor graph | aged leafless, clear | 0.05 / 0.05 / 0.05 m | 0.05 / 0.05 / 0.05 m |
+| Nishi-Shinjuku | hybrid | aged leafless, crowd + rain | 0.06 / 0.06 / 0.06 m | 0.06 / 0.06 / 0.06 m |
+| Central Park | hybrid | leafless, clear | 0.02 / 0.02 / 0.02 m | 0.02 / 0.03 / 0.02 m |
+| Central Park | hybrid | aged leafless, clear | 0.05 / 0.05 / 0.05 m | 0.05 / 0.05 / 0.05 m |
+| Central Park | factor graph | aged leafless, clear | 0.05 / 0.05 / 0.05 m | 0.05 / 0.05 / 0.05 m |
+| Central Park | hybrid | aged leafless, crowd + rain | 0.05 / 0.05 / 0.05 m | 0.06 / 0.05 / 0.05 m |
+
+The real street trees change nothing that matters: a few hundred of some
+3500 trunks are replaced, all of them still in both the world and the
+map. What the register cannot settle is the trunks it does not cover,
+nine in ten of them, and those are the ones the park's centimetres rest
+on; they stay a model.
+
+### Fog and snow (`--weather fog|snow`)
+
+`--weather fog` and `--weather snow` put the crowd of `--weather crowd`
+in dense fog or falling snow, for both LiDARs:
+
+* the beam is attenuated both ways by the air's extinction coefficient,
+  from the visibility by Koschmieder's law (3.912 / visibility, about the
+  same at 905 nm as in visible light for droplets and flakes this
+  large): 100 m in dense fog (the Japan Meteorological Agency's threshold
+  for a dense-fog warning on land), 500 m in moderate snowfall. A target
+  is seen when its echo is still above the threshold at which an average
+  one is seen at 100 m in clear air (the rating of a 16-beam LiDAR),
+  with its reflectivity drawn from 0.5-1.5 times the average; in the fog
+  that is about 30 m, in the snow about 60 m;
+* the fog returns a beam off itself, 0.5-3.5 m out, with the chance that
+  the beam is scattered within 2 m (15 % in dense fog); in snow 5 % of
+  the beams hit a flake within 8 m.
+
+The threshold, the share of flakes and the echoes' ranges are
+assumptions, not measured; fog in particular would differ with the
+sensor. Aged leafless map with inferred trunks, on 2026-12-10 (RMSE;
+seeds 0 / 1 / 2; the fresh cloud map, seed 0, for reference):
+
+| Area | Localizer | fog | snow | cloud map: fog / snow |
+|------|-----------|-----|------|-----------------------|
+| Nishi-Shinjuku | hybrid | 0.07 / 0.07 / 0.07 m | 0.06 / 0.06 / 0.06 m | 0.03 / 0.02 m |
+| Nishi-Shinjuku | factor graph | 0.06 / 0.06 / 0.06 m | 0.05 / 0.05 / 0.05 m | |
+| Central Park | hybrid | 0.14 / 0.07 / 0.08 m | 0.05 / 0.05 / 0.06 m | 0.04 / 0.02 m |
+| Central Park | factor graph | 0.07 / 0.07 / 0.06 m | 0.05 / 0.05 / 0.05 m | |
+
+Every run reached the goal. Snow costs nothing: the flakes are a few
+percent of the scan, near the sensor and far from the map. Fog costs a
+few centimetres and, in the park, a moment: with 30 m of reach the scan
+holds the nearer trunks, walls and ground, enough to match, and the
+hybrid dead reckoned for 3 s once and was 1.8 m off at worst (seed 0).
+
+### How crowded is Nishi-Shinjuku?
+
+The pedestrians above (60 for a crowd, 150 at rush hour) are made up.
+MLIT's people-flow open data (全国の人流オープンデータ, 1 km mesh,
+2019-2021, from smartphone location data; CC BY 4.0 compatible) gives the
+people present in mesh 53394525, which holds both the towers and the
+park: in 2019 on average 242 000 on weekdays between 11:00 and 15:00
+(226 000-250 000 by month), 91 000 on holidays, 40 000 on weekday nights
+(出典：「全国の人流オープンデータ」（国土交通省）を加工して作成). That is
+everyone, in the towers, the city hall, the hotels and the passages
+under them, in one number for both places, and averaged over 11:00-15:00,
+so there is no rush hour in it. If the 10 m wide way along a 1 km route
+had its share of them (1 %) and 2-5 % of those were outdoors, it would
+hold 50-120 people on a weekday and 20-45 on a holiday: the 60 and 150
+above are not out of line, but the outdoor share is a guess, and a
+pedestrian count (歩行者交通量調査) would be needed to set them. So
+the crowds stay as they are.
 
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
