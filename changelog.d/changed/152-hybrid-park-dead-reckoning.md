@@ -1,0 +1,1 @@
+- Example 152's hybrid localizer turns both on: in Shinjuku Central Park's point-cloud world it no longer stands for minutes waiting for an RTK fixed streak (0.93/2.05/0.65 m to 0.66/0.76/0.44 m, walks 2-4 minutes shorter), and runs elsewhere are unchanged.

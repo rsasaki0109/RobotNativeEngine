@@ -1,0 +1,1 @@
+- `rne_slam::HybridLocalizerConfig::dead_reckoning_enter_min_kind` lets a streak of gated RTK float solutions take over from dead reckoning when fixed ones are required otherwise, and `lidar_lost_search_gnss_check_s` makes a lost robot's wide LiDAR search agree with the latest RTK solution carried forward by odometry. Both are off by default.

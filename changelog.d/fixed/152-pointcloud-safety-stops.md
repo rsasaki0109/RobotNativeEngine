@@ -1,0 +1,1 @@
+- Example 152's README said the park's safety stops in the point-cloud world were at clutter beside the path; they are dead-reckoning stops.

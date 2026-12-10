@@ -1501,6 +1501,11 @@ fn build_localizer(
     if uses_libgnss {
         config.enter_gnss_min_kind = FixKind::Fixed;
         config.min_float_variance_m2 = 4.0;
+        // While dead reckoning, a streak of floats that pass the gate takes
+        // over too: in the park, with its trees unmapped, the robot otherwise
+        // stops for minutes waiting for a fixed streak (RTK fixes a fifth of
+        // the time there and floats three fifths).
+        config.dead_reckoning_enter_min_kind = Some(FixKind::Float);
     }
     // PLATEAU LOD2 streets are featureless corridors at LiDAR height: fuse
     // scan matches with their degeneracy-aware covariance, preferring the
@@ -1512,6 +1517,10 @@ fn build_localizer(
     // A robot that dead reckoned out of the normal search window and then
     // stopped (GNSS gone among the towers) searches 25 m around itself.
     config.lidar_lost_search_window_m = 25.0;
+    // That search must land where the latest RTK float or fixed solution
+    // (at most 10 s old, carried forward) puts the robot: along a park's
+    // edge it found the same street 22 m back.
+    config.lidar_lost_search_gnss_check_s = 10.0;
     config.lidar_gate_chi_square = 16.0;
     // The 3D LiDAR holds the robot wherever the map reaches: it keeps
     // charge, and RTK fixes correct it instead of taking over.

@@ -217,6 +217,14 @@ pub struct HybridLocalizerConfig {
     /// [`FixKind::Fixed`]: float solutions coming out of an urban canyon can
     /// carry metres of bias with a confident covariance.
     pub enter_gnss_min_kind: FixKind,
+    /// Least solution type that counts toward taking over while dead
+    /// reckoning, if lower than `enter_gnss_min_kind` (`None`: the same).
+    /// Where nothing in the map is in reach (a park, its trees unmapped)
+    /// and RTK floats far more often than it fixes, a robot that waits for
+    /// a fixed streak dead reckons and stops for minutes; floats that pass
+    /// the gate, against a dead-reckoned estimate whose covariance has
+    /// grown, are the better bet there.
+    pub dead_reckoning_enter_min_kind: Option<FixKind>,
     /// Consecutive unhealthy epochs before GNSS hands over.
     pub leave_gnss_epochs: usize,
     /// Consecutive gate-only rejections after which a fix is accepted anyway,
@@ -377,6 +385,16 @@ pub struct HybridLocalizerConfig {
     /// (off) by default.
     #[serde(default = "infinite")]
     pub lidar_relocalize_yaw_gate_sigma: f64,
+    /// A lost robot's wide search
+    /// (`lidar_lost_search_window_m`) must land where the latest RTK float
+    /// or fixed solution passing the quality checks puts the robot, carried
+    /// forward by the estimate's motion since, if that solution is at most
+    /// this old, seconds (0 = off): within three of its sigma plus 1 m. The
+    /// wide window holds other stretches of the same street that fit the
+    /// scan nearly as well (in Shinjuku Central Park one 22 m back did), and
+    /// a float solution, though not trusted to take over, tells them apart.
+    #[serde(default)]
+    pub lidar_lost_search_gnss_check_s: f64,
 }
 
 fn infinite() -> f64 {
@@ -406,6 +424,7 @@ impl Default for HybridLocalizerConfig {
             heading_gate_sigma: 4.0,
             enter_gnss_epochs: 5,
             enter_gnss_min_kind: FixKind::Single,
+            dead_reckoning_enter_min_kind: None,
             leave_gnss_epochs: 3,
             gate_reset_epochs: 150,
             gate_reset_min_std_m: 3.0,
@@ -434,6 +453,7 @@ impl Default for HybridLocalizerConfig {
             odometry_scale_calibration: false,
             gyro_bias_calibration: false,
             lidar_relocalize_yaw_gate_sigma: f64::INFINITY,
+            lidar_lost_search_gnss_check_s: 0.0,
         }
     }
 }
@@ -471,6 +491,10 @@ pub struct HybridLocalizer {
     lidar_search: bool,
     /// Relocalization scans in a row that found no match.
     failed_searches: usize,
+    /// The latest RTK solution passing the quality checks: where it put the
+    /// robot, its sigma, when, and the estimate then
+    /// (`lidar_lost_search_gnss_check_s`).
+    last_rtk: Option<(f64, f64, f64, f64, Pose2d)>,
     source: LocalizationSource,
     gnss_good_streak: usize,
     gnss_bad_streak: usize,
@@ -542,6 +566,7 @@ impl HybridLocalizer {
             amcl: None,
             lidar_search: false,
             failed_searches: 0,
+            last_rtk: None,
             source: LocalizationSource::Gnss,
             gnss_good_streak: 0,
             gnss_bad_streak: 0,
@@ -665,6 +690,16 @@ impl HybridLocalizer {
         time_s: f64,
     ) -> Result<GnssDecision, HybridError> {
         let (decision, gate_reset) = self.judge_gnss(fix);
+        if let Some(fix) = fix.filter(|f| {
+            f.kind >= FixKind::Float
+                && !matches!(
+                    decision,
+                    GnssDecision::RejectedQuality | GnssDecision::Missing
+                )
+        }) {
+            let sigma_m = self.gnss_variance_m2(fix).sqrt();
+            self.last_rtk = Some((fix.x_m, fix.y_m, sigma_m, time_s, self.ekf.pose()));
+        }
         if let Some(fix) = fix {
             if self.reanchor_on_rejected_fixes(fix, decision, time_s)? {
                 return Ok(GnssDecision::RejectedGate);
@@ -679,7 +714,13 @@ impl HybridLocalizer {
                 .update_position(fix.x_m, fix.y_m, self.gnss_variance_m2(fix))?;
         }
         if healthy {
-            let qualifies = fix.is_some_and(|f| f.kind >= self.config.enter_gnss_min_kind);
+            let min_kind = match self.config.dead_reckoning_enter_min_kind {
+                Some(kind) if self.source == LocalizationSource::DeadReckoning => {
+                    kind.min(self.config.enter_gnss_min_kind)
+                }
+                _ => self.config.enter_gnss_min_kind,
+            };
+            let qualifies = fix.is_some_and(|f| f.kind >= min_kind);
             self.gnss_good_streak = if qualifies {
                 self.gnss_good_streak + 1
             } else {
@@ -1339,6 +1380,10 @@ impl HybridLocalizer {
             self.failed_searches += 1;
             return Ok(());
         }
+        if lost && !self.agrees_with_recent_rtk(matched.pose, time_s) {
+            self.failed_searches += 1;
+            return Ok(());
+        }
         self.failed_searches = 0;
         let covariance = self.match_covariance(&points, sensor_from_base, matched.pose);
         let mut matched = matched;
@@ -1363,6 +1408,22 @@ impl HybridLocalizer {
         self.fuse_lidar_pose(matched.pose, covariance)?;
         self.switch(LocalizationSource::Lidar, time_s);
         Ok(())
+    }
+
+    /// Whether `pose` agrees with the latest RTK solution carried forward by
+    /// the estimate's motion since (`lidar_lost_search_gnss_check_s`); true
+    /// with the check off or no recent solution.
+    fn agrees_with_recent_rtk(&self, pose: Pose2d, time_s: f64) -> bool {
+        let max_age_s = self.config.lidar_lost_search_gnss_check_s;
+        let Some((x, y, sigma_m, at_s, then)) = self.last_rtk else {
+            return true;
+        };
+        if max_age_s <= 0.0 || time_s - at_s > max_age_s {
+            return true;
+        }
+        let now = self.ekf.pose();
+        let expected = (x + now.x_m - then.x_m, y + now.y_m - then.y_m);
+        (pose.x_m - expected.0).hypot(pose.y_m - expected.1) <= 3.0 * sigma_m + 1.0
     }
 
     fn fuse_lidar_pose(
@@ -1886,6 +1947,38 @@ mod tests {
     }
 
     #[test]
+    fn floats_take_over_from_dead_reckoning_only_when_allowed() {
+        let float = AbsolutePositionFix {
+            horizontal_std_m: 0.3,
+            kind: FixKind::Float,
+            ..good_fix(13.0, 0.0)
+        };
+        for (allowed, expected) in [
+            (None, LocalizationSource::DeadReckoning),
+            (Some(FixKind::Float), LocalizationSource::Gnss),
+        ] {
+            let config = HybridLocalizerConfig {
+                enter_gnss_min_kind: FixKind::Fixed,
+                dead_reckoning_enter_min_kind: allowed,
+                ..HybridLocalizerConfig::default()
+            };
+            let mut localizer =
+                HybridLocalizer::new(room_map(), Pose2d::new(13.0, 0.0, 0.0), config).unwrap();
+            // GNSS goes, and the robot dead reckons.
+            for step in 0..config.leave_gnss_epochs {
+                localizer.update_gnss(None, step as f64).unwrap();
+            }
+            assert_eq!(localizer.source(), LocalizationSource::DeadReckoning);
+            for step in 0..10 {
+                localizer
+                    .update_gnss(Some(&float), 10.0 + f64::from(step))
+                    .unwrap();
+            }
+            assert_eq!(localizer.source(), expected, "{allowed:?}");
+        }
+    }
+
+    #[test]
     fn with_lidar_keeping_charge_gnss_corrects_it_instead_of_taking_over() {
         let config = HybridLocalizerConfig {
             lidar_keeps_charge: true,
@@ -2329,6 +2422,48 @@ mod tests {
         // so the relocalization must not move it either way.
         assert!(pose.y_m.abs() < 0.2, "{pose:?}");
         assert!((pose.x_m - 3.0).abs() < 0.3, "{pose:?}");
+    }
+
+    #[test]
+    fn a_lost_robots_wide_search_must_agree_with_a_recent_rtk_float() {
+        // As in the test below: the robot stands in the room at the truth,
+        // dead reckoning put the estimate 9.7 m north. A float solution
+        // arrives just before the search, either near the truth (the wide
+        // search's match agrees) or near the estimate (it does not).
+        let truth = Pose2d::new(14.0, -0.7, 0.0);
+        let estimate = Pose2d::new(14.0, 9.0, 0.0);
+        let run = |float_at: (f64, f64)| {
+            let config = HybridLocalizerConfig {
+                amcl: AmclConfig {
+                    particle_count: 200,
+                    ..AmclConfig::default()
+                },
+                lidar_lost_search_window_m: 15.0,
+                lidar_lost_search_gnss_check_s: 30.0,
+                enter_gnss_min_kind: FixKind::Fixed,
+                ..HybridLocalizerConfig::default()
+            };
+            let mut localizer = HybridLocalizer::new(room_map(), estimate, config).unwrap();
+            for step in 0..3 {
+                localizer.update_gnss(None, step as f64).unwrap();
+            }
+            let float = AbsolutePositionFix {
+                horizontal_std_m: 0.5,
+                kind: FixKind::Float,
+                ..good_fix(float_at.0, float_at.1)
+            };
+            localizer.update_gnss(Some(&float), 3.0).unwrap();
+            let mut scans = 0;
+            while localizer.source() != LocalizationSource::Lidar && scans < 120 {
+                localizer
+                    .update_lidar(&scan_at(truth), Pose2d::IDENTITY, Pose2d::IDENTITY, 4.0)
+                    .unwrap();
+                scans += 1;
+            }
+            localizer.source()
+        };
+        assert_eq!(run((14.0, -0.5)), LocalizationSource::Lidar);
+        assert_eq!(run((14.0, 9.0)), LocalizationSource::DeadReckoning);
     }
 
     #[test]

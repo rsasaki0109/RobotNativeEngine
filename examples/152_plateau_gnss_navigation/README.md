@@ -1609,10 +1609,10 @@ with them, and the factor graph from 0.15-0.26 m to 0.31-0.64 m. A box
 0.8 m wide where the scan sees leaves, gaps and the planters beside them
 matches worse than nothing, which the OSM-box world above could not
 show, since there the world was made of the same boxes. In the park the
-hybrid loses its way either way: the clutter left beside the path stops
-it 6-7 times a walk, and it spends 90-500 s on dead reckoning (one walk
-368 s at once), where in the OSM-box world it did not stop at all; the
-factor graph keeps to GNSS there (LiDAR for 11-28 s of 930 s) and
+hybrid loses its way either way: with the trees unmapped LiDAR loses the
+robot, it dead reckons for 90-500 s (one walk 368 s at once) and stops
+6-7 times waiting to be localized again (see below), where in the
+OSM-box world it did not stop at all; the factor graph keeps to GNSS there (LiDAR for 11-28 s of 930 s) and
 is near its error in the box world (0.46-0.75 m). So with the real
 world as the test, the map to use is PLATEAU's buildings alone, or a map
 built from the point cloud, not OSM's objects.
@@ -1645,8 +1645,32 @@ pose. Keeping only the single returns fixes most of that (4.29 to
 0.75 m) and in Nishi-Shinjuku makes the factor graph a little better
 than buildings alone (0.15-0.19 m), but in the park it is still worse
 than buildings alone. There the hybrid's trouble is the same with every
-map: 5-12 safety stops a walk at clutter beside the path and minutes of
-dead reckoning.
+map: 5-12 safety stops a walk and minutes of dead reckoning.
+
+Those stops are not at obstacles (it waited for none): they are the
+safety rule's, which stops the robot after 3 s of dead reckoning with
+more than a metre of uncertainty until it is localized again. In the
+park little that is mapped is in reach, so LiDAR loses the robot, and
+GNSS took over from dead reckoning only after a streak of RTK fixed
+solutions, which come a fifth of the time there (floats three fifths);
+the robot stood for up to 213 s waiting. Two changes to the hybrid
+localizer (`rne_slam`, both off by default and on in this example since
+2026-12-10): `dead_reckoning_enter_min_kind` lets a streak of floats that
+pass the gate take over from dead reckoning, and
+`lidar_lost_search_gnss_check_s` makes a lost robot's 25 m search land
+where the latest float or fixed solution, carried forward by odometry,
+puts it. Without the second, one walk's wide search found the same street
+22 m back (score 0.95) and followed it for half a minute, 34 m off.
+Hybrid, clear, `--pointcloud-world --no-osm-scenery`, on 2026-12-10:
+
+| Area | Before (RMSE; time; longest dead reckoning) | Floats take over | + the search checked against RTK |
+|------|---------------------------------------------|------------------|----------------------------------|
+| Central Park | 0.93 / 2.05 / 0.65 m; 1286 / 1122 / 1129 s; up to 213 s | 0.66 / 6.01 / 0.44 m (one walk 34 m off) | 0.66 / 0.76 / 0.44 m; 1024 / 1028 / 1007 s; up to 30 s |
+| Nishi-Shinjuku | 0.21 / 0.26 / 0.37 m | 0.21 / 0.26 / 0.34 m | 0.21 / 0.26 / 0.34 m |
+
+In the OSM-box world the robot never dead reckons long enough for
+either to act, and the hybrid's runs there are the same to the
+centimetre (checked on three seeds in each area).
 
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
