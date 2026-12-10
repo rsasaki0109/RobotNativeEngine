@@ -969,7 +969,7 @@ fn segment_distance_to_route(route: &[(f64, f64)], p0: (f64, f64), p1: (f64, f64
 /// A box standing on `(x, y, ground)`, `size` = (length along `yaw`,
 /// width, height), sunk 0.5 m into the ground like the street furniture;
 /// an absorber for GNSS.
-fn oriented_box(
+pub(crate) fn oriented_box(
     (x, y, ground): (f64, f64, f64),
     yaw: f64,
     (length, width, height): (f64, f64, f64),

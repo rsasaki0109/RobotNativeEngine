@@ -1080,6 +1080,13 @@ fn lidar3d_world(city: &mut PlateauCity, route: &[(f64, f64)]) -> Result<lidar3d
             world.voxels.cleared,
             VOXEL = 0.3
         );
+        if survey::trunks() {
+            println!(
+                "  the point cloud's trees stand on {} trunks ({:.1} m square, up to their crowns)",
+                world.trunks.len(),
+                0.3
+            );
+        }
         if std::env::args().any(|a| a == "--pointcloud-map") {
             println!(
                 "  the 3D map has {} of the point cloud's voxels{}",
@@ -1105,7 +1112,7 @@ fn lidar3d_world(city: &mut PlateauCity, route: &[(f64, f64)]) -> Result<lidar3d
             route,
             lidar3d::RANGE_M + 4.0,
             map_edit(),
-            &world.map.surface(),
+            &[world.map.surface(), world.trunk_surface()].concat(),
         ),
         _ => lidar3d::build_map(city, route, lidar3d::RANGE_M + 4.0, map_edit(), &[]),
     })

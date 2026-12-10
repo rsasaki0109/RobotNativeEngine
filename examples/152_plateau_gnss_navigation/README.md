@@ -1859,6 +1859,47 @@ the fresh cloud map's 0.05 m, since between the trees the map holds
 little but the ground. The park's factor graph keeps to GNSS (LiDAR
 0-24 s) either way.
 
+### Trunks under the crowns (`--trunks`)
+
+An airborne survey sees the crowns and hardly the trunks, so the
+point-cloud world's trees were crowns in the air, and a map without the
+leaves had nothing of them. `--trunks` stands each tree on a trunk: a
+column that is mostly leaves, with nothing under it below 2 m and
+reaching 4 m, is crown; the highest crown column is a tree top, nothing
+within 4 m of it another; each crown column belongs to the nearest top,
+and a 0.3 m square trunk stands under the centre of the tree's columns,
+from the ground into its lowest voxel. Within 1.5 m of the route none
+is placed. That makes 2105 trunks in the park and 1713 in
+Nishi-Shinjuku. The trunks are in the world and in the map, leafless or
+not (they do not grow); an aged map has them with its noise and warp,
+none moved. Clear and in rain, on 2026-12-10 (RMSE; seeds 0 / 1 / 2;
+without trunks from the tables above):
+
+| Area | Localizer | Map, conditions | without trunks | with trunks |
+|------|-----------|-----------------|----------------|-------------|
+| Nishi-Shinjuku | hybrid | leafless, clear | 0.06 / 0.06 / 0.06 m | 0.03 / 0.03 / 0.03 m |
+| Nishi-Shinjuku | hybrid | aged leafless, clear | 0.08 / 0.08 / 0.08 m | 0.05 / 0.05 / 0.05 m |
+| Nishi-Shinjuku | factor graph | aged leafless, clear | 0.07 / 0.07 / 0.07 m | 0.05 / 0.05 / 0.05 m |
+| Nishi-Shinjuku | hybrid | aged leafless, crowd + rain | 0.09 / 0.09 / 0.09 m | 0.06 / 0.06 / 0.06 m |
+| Central Park | hybrid | cloud map (leaves too), clear | 0.05 / 0.05 / 0.05 m | 0.02 / 0.02 / 0.03 m |
+| Central Park | hybrid | leafless, clear | 0.37 / 0.32 / 0.34 m | 0.02 / 0.02 / 0.02 m |
+| Central Park | hybrid | aged leafless, clear | 0.34 / 0.32 / 0.32 m | 0.05 / 0.05 / 0.05 m |
+| Central Park | factor graph | aged leafless, clear | 0.36 / 0.46 / 0.48 m | 0.05 / 0.05 / 0.05 m |
+| Central Park | hybrid | aged leafless, crowd + rain | 0.39 / 0.31 / 0.32 m | 0.05 / 0.05 / 0.05 m |
+
+Every run reached the goal, and the hybrid stays on LiDAR the whole way
+in both areas (no dead reckoning, no safety stop); in the park it was on
+dead reckoning 16-41 s without them. A map without the leaves but with
+the trunks is as good as one with the leaves, aged or not. Two cautions.
+The trunks stand where the crowns say, not where the trees are, and
+nothing here checks how many there are: a broad crown may stand on two,
+and a tree under a hedge or a taller neighbour on none. And the map has
+each trunk exactly where the world has it, but for the aging; a map
+surveyed by the robot would, though one built from the airborne survey
+could not, since it does not see them. Tokyo's and Shinjuku's street
+tree registers (position, species and girth) would check both, and are
+the next thing to bring in.
+
 Since 2026-12-03 this is the default; the navigation, conditions and
 BeiDou tables were re-run with it on 2026-12-04, and the sections after
 those

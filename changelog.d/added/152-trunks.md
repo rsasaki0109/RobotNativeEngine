@@ -1,0 +1,1 @@
+- Example 152: `--trunks` stands the point-cloud world's trees on 0.3 m trunks under the centres of their crowns (the airborne survey hardly sees trunks), and the 3D LiDAR's map keeps them without the leaves. With the aged leafless map the park is at 0.05 m instead of 0.3 m, on LiDAR the whole way, in rain too.

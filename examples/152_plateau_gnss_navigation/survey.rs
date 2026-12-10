@@ -220,6 +220,36 @@ const VOXEL_LEVELS: usize = 64;
 /// are cleared (a canopy over the way stays), m.
 const VOXEL_CLEAR_BELOW_M: f64 = 2.5;
 
+/// A crown ([`Voxels::crowns`]) is mostly leaves with nothing under it
+/// below this height, m.
+const CROWN_MIN_BASE_M: f64 = 2.0;
+/// ... and reaches at least this high, m.
+const CROWN_MIN_TOP_M: f64 = 4.0;
+/// Tree tops closer than this are one tree, m.
+const TREE_SPACING_M: f64 = 4.0;
+/// A trunk's side, m (a street tree's trunk is 0.2-0.4 m across).
+const TRUNK_SIDE_M: f64 = 0.3;
+/// No trunk is placed this close to the route, m (as OpenStreetMap's trees).
+const TRUNK_ROUTE_CLEAR_M: f64 = 1.5;
+
+/// A tree trunk `--trunks` stands under a crown of the point cloud.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Trunk {
+    /// East, north, m.
+    pub(crate) at: (f64, f64),
+    /// The ground under it, m.
+    pub(crate) ground_m: f64,
+    /// Up to the crown, above the ground, m.
+    pub(crate) height_m: f64,
+}
+
+/// `--trunks`: the point-cloud world's trees stand on trunks
+/// ([`cloud_world`]), and the map has them, leaves or not.
+pub(crate) fn trunks() -> bool {
+    static TRUNKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *TRUNKS.get_or_init(|| std::env::args().any(|a| a == "--trunks"))
+}
+
 /// The 3D LiDAR's world with `--pointcloud-world`: PLATEAU's buildings and
 /// the point cloud in voxels.
 #[derive(Debug)]
@@ -229,6 +259,27 @@ pub(crate) struct CloudWorld {
     pub(crate) voxels: Voxels,
     /// The map's voxels ([`cloud_world`]).
     pub(crate) map: Voxels,
+    /// With `--trunks`, the trunks under the crowns (in `mesh`).
+    pub(crate) trunks: Vec<Trunk>,
+}
+
+impl CloudWorld {
+    /// The trunks' sides as map points with normals, one per
+    /// [`VOXEL_M`] of height on each side, like the voxels' faces.
+    pub(crate) fn trunk_surface(&self) -> Vec<(Vec3, Vec3)> {
+        let half = 0.5 * TRUNK_SIDE_M;
+        let mut out = Vec::new();
+        for t in &self.trunks {
+            let levels = (t.height_m / VOXEL_M).floor() as usize;
+            for k in 0..levels {
+                let z = t.ground_m + VOXEL_BASE_M + (k as f64 + 0.5) * VOXEL_M;
+                for n in [Vec3::X, -Vec3::X, Vec3::Y, -Vec3::Y] {
+                    out.push((Vec3::new(t.at.0 + n.x * half, t.at.1 + n.y * half, z), n));
+                }
+            }
+        }
+        out
+    }
 }
 
 /// The point cloud's returns near the route in [`VOXEL_M`] voxels, by
@@ -256,6 +307,10 @@ pub(crate) struct Voxels {
     pub(crate) eroded: usize,
     /// Aged: low objects left out as moved since, of those small enough.
     pub(crate) moved: (usize, usize),
+    /// The crowns: where each tree's trunk would stand (the centre of its
+    /// crown), and how high the crown's lowest voxel is above the ground,
+    /// m. Found before aging.
+    pub(crate) crowns: Vec<((f64, f64), f64)>,
 }
 
 impl Voxels {
@@ -301,6 +356,7 @@ impl Voxels {
                 kept.insert((i, j, k), 2 * several > all);
             }
         }
+        let crowns = crowns(&kept, shift);
         let mut eroded = 0;
         if aged {
             const FACES: [(i64, i64, i64); 6] = [
@@ -377,6 +433,7 @@ impl Voxels {
                 cleared,
                 eroded,
                 moved,
+                crowns,
             };
         }
         let (nx, ny) = ((i1 - i0 + 1) as usize, (j1 - j0 + 1) as usize);
@@ -406,6 +463,7 @@ impl Voxels {
             cleared,
             eroded,
             moved,
+            crowns,
         }
     }
 
@@ -669,11 +727,112 @@ pub(crate) fn cloud_world(
 ) -> Result<CloudWorld, String> {
     let cloud = load(city, route)?;
     let ground = |x: f64, y: f64| city.ground_m(x, y);
+    let voxels = Voxels::build(&cloud, route, ground, (1, 0.0), (false, false));
+    let trunks: Vec<Trunk> = if trunks() {
+        voxels
+            .crowns
+            .iter()
+            .filter(|&&((x, y), _)| distance_to_route(route, x, y) >= TRUNK_ROUTE_CLEAR_M)
+            .map(|&(at, base)| Trunk {
+                at,
+                ground_m: ground(at.0, at.1),
+                // Into the crown's lowest voxel.
+                height_m: base + VOXEL_M,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let mut mesh = city.buildings_only().mesh.triangles().to_vec();
+    for (n, t) in trunks.iter().enumerate() {
+        mesh.extend(crate::plateau::oriented_box(
+            (t.at.0, t.at.1, t.ground_m),
+            0.0,
+            (TRUNK_SIDE_M, TRUNK_SIDE_M, t.height_m),
+            TRUNK_OBJECT + n as u32,
+        ));
+    }
     Ok(CloudWorld {
-        mesh: city.buildings_only().mesh,
-        voxels: Voxels::build(&cloud, route, ground, (1, 0.0), (false, false)),
+        mesh: Arc::new(TriangleMesh::new(mesh)),
+        voxels,
         map: Voxels::build(&cloud, route, ground, (2, 0.5), (aged, leafless)),
+        trunks,
     })
+}
+
+/// The first trunk's object id in the point-cloud world's mesh.
+const TRUNK_OBJECT: u32 = 3_500_000;
+
+/// The crowns among `kept` voxels (each `true` when mostly leaves), as
+/// [`Voxels::crowns`]: columns mostly of leaves, with nothing below
+/// [`CROWN_MIN_BASE_M`] and reaching [`CROWN_MIN_TOP_M`]; the highest is a
+/// tree top, nothing within [`TREE_SPACING_M`] of it another, and each
+/// column belongs to the nearest top within that, whose trunk stands under
+/// the centre of its columns.
+fn crowns(kept: &HashMap<(i64, i64, i64), bool>, shift: f64) -> Vec<((f64, f64), f64)> {
+    let height = |k: i64| VOXEL_BASE_M + shift + k as f64 * VOXEL_M;
+    // Per column: lowest and highest level, leaf voxels, voxels.
+    let mut columns: HashMap<(i64, i64), (i64, i64, u32, u32)> = HashMap::new();
+    for (&(i, j, k), &leaves) in kept {
+        let c = columns.entry((i, j)).or_insert((k, k, 0, 0));
+        c.0 = c.0.min(k);
+        c.1 = c.1.max(k);
+        c.2 += u32::from(leaves);
+        c.3 += 1;
+    }
+    let mut crown: Vec<((i64, i64), i64, i64)> = columns
+        .iter()
+        .filter(|(_, &(lo, hi, leaves, all))| {
+            height(lo) >= CROWN_MIN_BASE_M
+                && height(hi) + VOXEL_M >= CROWN_MIN_TOP_M
+                && 2 * leaves > all
+        })
+        .map(|(&key, &(lo, hi, _, _))| (key, lo, hi))
+        .collect();
+    crown.sort_unstable_by_key(|&((i, j), _, hi)| (std::cmp::Reverse(hi), i, j));
+    let reach = (TREE_SPACING_M / VOXEL_M).ceil() as i64;
+    let cell = |(i, j): (i64, i64)| (i.div_euclid(reach), j.div_euclid(reach));
+    let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+    let mut tops: Vec<(i64, i64)> = Vec::new();
+    let nearest = |grid: &HashMap<(i64, i64), Vec<usize>>, tops: &[(i64, i64)], key: (i64, i64)| {
+        let (ci, cj) = cell(key);
+        (-1..=1)
+            .flat_map(|di| (-1..=1).map(move |dj| (ci + di, cj + dj)))
+            .filter_map(|c| grid.get(&c))
+            .flatten()
+            .map(|&n| {
+                let (i, j) = tops[n];
+                (
+                    ((i - key.0).pow(2) + (j - key.1).pow(2)) as f64 * VOXEL_M * VOXEL_M,
+                    n,
+                )
+            })
+            .filter(|&(d2, _)| d2 < TREE_SPACING_M * TREE_SPACING_M)
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+            .map(|(_, n)| n)
+    };
+    for &(key, _, _) in &crown {
+        if nearest(&grid, &tops, key).is_none() {
+            grid.entry(cell(key)).or_default().push(tops.len());
+            tops.push(key);
+        }
+    }
+    // Each tree's columns: the sum of their positions, how many, and the
+    // lowest level.
+    let mut trees = vec![(0.0, 0.0, 0_u32, i64::MAX); tops.len()];
+    for &((i, j), lo, _) in &crown {
+        if let Some(n) = nearest(&grid, &tops, (i, j)) {
+            let t = &mut trees[n];
+            t.0 += shift + (i as f64 + 0.5) * VOXEL_M;
+            t.1 += shift + (j as f64 + 0.5) * VOXEL_M;
+            t.2 += 1;
+            t.3 = t.3.min(lo);
+        }
+    }
+    trees
+        .into_iter()
+        .map(|(x, y, n, lo)| ((x / f64::from(n), y / f64::from(n)), height(lo)))
+        .collect()
 }
 
 /// The sheets covering the route, read and kept near it.
@@ -1189,6 +1348,15 @@ mod tests {
             .raycast(Vec3::new(-5.0, 50.15, 0.6), Vec3::X, 20.0)
             .is_some());
         assert_eq!((new.eroded, new.moved), (0, (0, 0)));
+        // One tree, its trunk under the crown's centre, up to 4.65 m; the
+        // cars and the hedge are not crowns.
+        assert_eq!(new.crowns.len(), 1);
+        let ((x, y), base) = new.crowns[0];
+        assert!(
+            (x - 0.45).abs() < 1e-6 && (y - 30.45).abs() < 1e-6,
+            "{x} {y}"
+        );
+        assert!((base - 4.65).abs() < 1e-6, "{base}");
         // The crown's outer 26 voxels are gone, its heart stays.
         assert_eq!(old.eroded, 26);
         assert!(old
