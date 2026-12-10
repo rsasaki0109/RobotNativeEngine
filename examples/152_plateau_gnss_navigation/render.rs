@@ -9,7 +9,7 @@
 
 use crate::gnss::{SolutionLabel, LEVER_ARMS_M};
 use crate::nav::{FrameRecord, RunReport, LIDAR_HEIGHT_M};
-use crate::plateau::PlateauCity;
+use crate::plateau::{self, PlateauCity};
 use crate::streets::{Streets, ASPHALT_TILE_M, ROAD_LIFT_M};
 use rne_gnss::{trace_satellite, GnssScene, PathKind, SignalPath, SurfaceMaterial};
 use rne_math::{Quat, Vec3};
@@ -18,7 +18,7 @@ use rne_render::{
     Camera, EnvironmentLighting, EnvironmentMap, PbrMaterial, RenderBackend, RenderScene,
     RenderSceneItem, TriangleMesh,
 };
-use rne_render_wgpu::{CameraOrbit, TaaSettings, WgpuRenderBackend};
+use rne_render_wgpu::{CameraOrbit, SunLight, TaaSettings, WgpuRenderBackend};
 use rne_slam::LocalizationSource;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::path::Path;
@@ -163,6 +163,77 @@ fn push(
     }
 }
 
+/// `--render-golden-hour`: a low sun from the west-southwest under a warm
+/// evening sky, with the shadow map kept around the robot.
+fn golden_hour() -> bool {
+    std::env::args().any(|a| a == "--render-golden-hour")
+}
+
+/// The sky and the sun of the render, and the colour it clears to.
+fn lighting(backend: &mut WgpuRenderBackend) -> [f32; 4] {
+    if !golden_hour() {
+        backend.set_environment(environment());
+        return [0.58, 0.70, 0.93, 1.0];
+    }
+    backend.set_environment(evening_environment());
+    // 15 degrees up, from 250 degrees (west-southwest), in the renderer's
+    // frame (x east, y up, z south).
+    let (elevation, azimuth) = (15.0_f64.to_radians(), 250.0_f64.to_radians());
+    let to_sun = p(
+        elevation.cos() * azimuth.sin(),
+        elevation.cos() * azimuth.cos(),
+        elevation.sin(),
+    );
+    backend.set_sun(SunLight {
+        direction: [to_sun.x as f32, to_sun.y as f32, to_sun.z as f32],
+        ambient: 0.34,
+        diffuse: 0.95,
+        shadow_strength: 0.88,
+        shadow_focus: None,
+    });
+    [0.96, 0.74, 0.52, 1.0]
+}
+
+/// Keeps the shadow map within 90 m of `focus` (golden hour only).
+fn focus_shadows(backend: &mut WgpuRenderBackend, focus: Vec3) {
+    if golden_hour() {
+        let sun = SunLight {
+            shadow_focus: Some(([focus.x, focus.y, focus.z], 90.0)),
+            ..backend.sun()
+        };
+        backend.set_sun(sun);
+    }
+}
+
+/// An evening sky: deep blue overhead, orange toward the horizon, warm
+/// ground light.
+fn evening_environment() -> EnvironmentLighting {
+    let (width, height) = (64, 32);
+    let mut rgba = Vec::new();
+    for row in 0..height {
+        let y = row as f32 / (height - 1) as f32;
+        for _ in 0..width {
+            let (r, g, b) = if y < 0.5 {
+                // 0 at the zenith, 1 at the horizon.
+                let h = (y * 2.0).powf(1.6);
+                (0.28 + 0.70 * h, 0.36 + 0.36 * h, 0.62 - 0.12 * h)
+            } else {
+                (0.42, 0.33, 0.26)
+            };
+            rgba.extend([r, g, b, 1.0]);
+        }
+    }
+    EnvironmentLighting {
+        map: Some(Arc::new(
+            EnvironmentMap::from_rgba32f(width, height, rgba).expect("environment"),
+        )),
+        intensity: 0.85,
+        diffuse_strength: 1.0,
+        specular_strength: 0.45,
+        rotation_rad: 0.0,
+    }
+}
+
 /// A clear-day sky.
 fn environment() -> EnvironmentLighting {
     let (width, height) = (64, 32);
@@ -207,6 +278,10 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
         {
             continue; // drawn with its photos below
         }
+        let bridge = (plateau::BRIDGE_OBJECT_BASE..1_000_000).contains(&tri.object);
+        if bridge && !city.facades.images.is_empty() {
+            continue; // drawn with the facades, photos where fetched
+        }
         let corners = tri.vertices.map(pv);
         let normal = pv(tri.normal);
         let mesh = if tri.material == SurfaceMaterial::ABSORBER {
@@ -222,6 +297,8 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
             &mut concrete
         };
         mesh.triangle(corners, normal);
+        // Both sides, as the facades above.
+        mesh.triangle([corners[0], corners[2], corners[1]], -normal);
     }
     push(
         &mut scene,
@@ -234,7 +311,8 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
     push(
         &mut scene,
         concrete,
-        linear([205, 198, 186]),
+        // Weathered concrete: a lighter grey burns out in a low sun.
+        linear([172, 165, 154]),
         0.85,
         0.0,
         [0.0; 3],
@@ -358,7 +436,15 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
     let per_atlas = per_row * per_row;
     let inner = cell - 2 * ATLAS_PAD_PX;
     let atlases = total.div_ceil(per_atlas) as usize;
-    let mut pixels = vec![vec![0_u8; (ATLAS_PX * ATLAS_PX * 4) as usize]; atlases];
+    // Opaque grey where no photo lands: a triangle whose texture coordinates
+    // reach an empty cell would otherwise draw clear pixels that still hide
+    // what stands behind it.
+    let grey: Vec<u8> = [128_u8, 124, 118, 255]
+        .into_iter()
+        .cycle()
+        .take((ATLAS_PX * ATLAS_PX * 4) as usize)
+        .collect();
+    let mut pixels = vec![grey; atlases];
     let mut missing = 0;
     for (k, path) in facades.images.iter().enumerate() {
         let k = k as u32;
@@ -379,7 +465,10 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
                 let sx = x.saturating_sub(ATLAS_PAD_PX).min(inner - 1);
                 let sy = y.saturating_sub(ATLAS_PAD_PX).min(inner - 1);
                 let o = (((cy + y) * ATLAS_PX + cx + x) * 4) as usize;
-                pixels[atlas][o..o + 4].copy_from_slice(&photo.get_pixel(sx, sy).0);
+                // Opaque: a photo with an alpha channel (some bridges') would
+                // otherwise draw clear pixels that still hide what is behind.
+                let [r, g, b, _] = photo.get_pixel(sx, sy).0;
+                pixels[atlas][o..o + 4].copy_from_slice(&[r, g, b, 255]);
             }
         }
     }
@@ -408,9 +497,20 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
                             / size,
                     ]
                 });
+                // Both sides: where a multi-part building's surface came
+                // out inward, its walls were culled and the sky showed
+                // through them.
                 meshes[atlas].textured(corners, normal, uv);
+                meshes[atlas].textured(
+                    [corners[0], corners[2], corners[1]],
+                    -normal,
+                    [uv[0], uv[2], uv[1]],
+                );
             }
-            None => plain.triangle(corners, normal),
+            None => {
+                plain.triangle(corners, normal);
+                plain.triangle([corners[0], corners[2], corners[1]], -normal);
+            }
         }
     }
     let mut items = Vec::new();
@@ -426,7 +526,8 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
         items.push(item);
     }
     if !plain.positions.is_empty() {
-        items.push(plain.item(linear([190, 186, 178]), 0.85, 0.0, [0.0; 3]));
+        // A mid-grey render, as the photos are: a light one burns out in the sun.
+        items.push(plain.item(linear([138, 132, 124]), 0.85, 0.0, [0.0; 3]));
     }
     println!(
         "  {} facade photos in {atlases} atlases ({cell} px each), {} textured triangles",
@@ -660,6 +761,10 @@ fn push_lidar(scene: &mut RenderScene, city: &PlateauCity, frame: &FrameRecord) 
 
 /// A 3D LiDAR scan: every other return as a small cube, coloured from cyan
 /// near the ground to white up the facades.
+/// How far ground returns are drawn above the ground: over the covers (a
+/// curb's 0.15 m up) and their 0.07 m boxes.
+const GROUND_RETURN_LIFT_M: f64 = 0.2;
+
 fn push_lidar3d(scene: &mut RenderScene, frame: &FrameRecord) {
     let mut bands: [SolidMesh; 3] = Default::default();
     for (i, point) in frame.scan3d.iter().enumerate() {
@@ -667,6 +772,13 @@ fn push_lidar3d(scene: &mut RenderScene, frame: &FrameRecord) {
             continue;
         }
         let height = point.z - frame.ground_m;
+        // Returns off the ground: drawn just above the field and verge
+        // covers, which lie a curb's height up and would hide them.
+        let point = if height < 0.3 {
+            Vec3::new(point.x, point.y, point.z + GROUND_RETURN_LIFT_M)
+        } else {
+            *point
+        };
         let band = if height < 1.5 {
             0
         } else if height < 6.0 {
@@ -674,7 +786,7 @@ fn push_lidar3d(scene: &mut RenderScene, frame: &FrameRecord) {
         } else {
             2
         };
-        bands[band].box_at(pv(*point), Vec3::splat(0.07), Quat::IDENTITY);
+        bands[band].box_at(pv(point), Vec3::splat(0.07), Quat::IDENTITY);
     }
     for (mesh, (colour, glow)) in bands.into_iter().zip([
         ([40, 230, 255], [0.15, 0.8, 1.0]),
@@ -831,6 +943,9 @@ struct Chase {
     initialized: bool,
     /// `--render-cinematic`: low and close behind the robot.
     cinematic: bool,
+    /// The camera's distance from the focus, shortened where a building
+    /// stands between them.
+    distance: f64,
 }
 
 /// `--render-cinematic`: a low camera close behind the robot, and only the
@@ -840,11 +955,24 @@ fn cinematic() -> bool {
     std::env::args().any(|a| a == "--render-cinematic")
 }
 
+/// `--render-skyline`: as `--render-cinematic`, but the camera looks nearly
+/// level from farther back, so the buildings stand against the sky.
+fn skyline() -> bool {
+    std::env::args().any(|a| a == "--render-skyline")
+}
+
 impl Chase {
-    fn update(&mut self, frame: &FrameRecord) -> CameraOrbit {
+    fn update(&mut self, frame: &FrameRecord, city: &PlateauCity) -> CameraOrbit {
         let heading = frame.truth.yaw_rad;
         let yaw = (-heading.cos()).atan2(heading.sin());
-        let lift = if self.cinematic { 1.8 } else { 3.0 };
+        let skyline = skyline();
+        let lift = if skyline {
+            6.0
+        } else if self.cinematic {
+            1.8
+        } else {
+            3.0
+        };
         let focus = p(frame.truth.x_m, frame.truth.y_m, frame.ground_m + lift);
         if self.initialized {
             let mut delta = yaw - self.yaw;
@@ -862,21 +990,45 @@ impl Chase {
                 focus,
                 initialized: true,
                 cinematic: self.cinematic,
+                distance: 0.0,
             };
         }
         // Pitch from the vertical: 1.22 rad puts the camera about 6 m up and
         // 17 m behind, the horizon in view.
-        let (pitch, distance) = if self.cinematic {
+        let (pitch, distance) = if skyline {
+            // Nearly level from farther back: the towers stand against the
+            // sky above the robot.
+            (1.36, 26.0)
+        } else if self.cinematic {
             (1.22, 18.0)
         } else {
             (0.95, 42.0)
         };
-        CameraOrbit {
+        // At a corner the camera behind the robot can end up inside a
+        // building, which then shows its back faces (none) and the sky
+        // through them: pull in to just in front of the first facade
+        // between the focus and the camera, at once, and ease back out.
+        let mut orbit = CameraOrbit {
             yaw_rad: self.yaw,
             pitch_rad: pitch_rad(pitch),
             distance_m: distance,
             focus: self.focus,
-        }
+        };
+        let eye = orbit.camera_transform().translation;
+        // Back from the renderer's frame (x east, y up, z south) to ENU.
+        let enu = |v: Vec3| Vec3::new(v.x, -v.z, v.y);
+        let (from, to) = (enu(self.focus), enu(eye));
+        let clear = city
+            .mesh
+            .raycast(from, (to - from).normalize(), distance)
+            .map_or(distance, |(t, _)| (t - 1.5).max(4.0));
+        self.distance = if self.distance <= 0.0 || clear < self.distance {
+            clear
+        } else {
+            self.distance + 0.15 * (clear - self.distance)
+        };
+        orbit.distance_m = self.distance;
+        orbit
     }
 }
 
@@ -937,7 +1089,7 @@ fn minimap(city: &PlateauCity, route: &[(f64, f64)], run: &RunReport) -> serde_j
 pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let mut backend = WgpuRenderBackend::new()?;
-    backend.set_environment(environment());
+    let clear = lighting(&mut backend);
     let (scene, _) = static_city(city, route);
     let mut camera = Camera::new(WIDTH, HEIGHT, 0.9);
     camera.far_m = if city.scenery.is_some() {
@@ -955,12 +1107,9 @@ pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> R
             distance_m: if k % 2 == 0 { 42.0 } else { 140.0 },
             focus: p(a.0, a.1, city.ground_m(a.0, a.1) + 3.0),
         };
-        let image = backend.render_scene_camera(
-            &camera,
-            &orbit.camera_transform(),
-            &scene,
-            [0.58, 0.70, 0.93, 1.0],
-        )?;
+        focus_shadows(&mut backend, orbit.focus);
+        let image =
+            backend.render_scene_camera(&camera, &orbit.camera_transform(), &scene, clear)?;
         write_png(
             &dir.join(format!("preview_{k}.png")),
             WIDTH,
@@ -970,6 +1119,41 @@ pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> R
     }
     println!("  wrote 8 previews to {}", dir.display());
     Ok(())
+}
+
+/// The satellites above the horizon at a frame, for the sky plot of
+/// `encode.py`: `[azimuth deg, elevation deg, path, system, PRN]`, the path one of
+/// `los`, `nlos`, `diffracted` or `blocked`, the system `G`, `E`, `J` or `C`.
+fn sky_plot(frame: &FrameRecord) -> Vec<serde_json::Value> {
+    let Some(epoch) = &frame.epoch else {
+        return Vec::new();
+    };
+    epoch
+        .observations
+        .iter()
+        .filter(|o| o.elevation_rad > 0.0)
+        .map(|o| {
+            let path = match o.primary().map(|p| p.path) {
+                Some(SignalPath::LineOfSight | SignalPath::LineOfSightMultipath) => "los",
+                Some(SignalPath::NonLineOfSight) => "nlos",
+                Some(SignalPath::Diffracted) => "diffracted",
+                _ => "blocked",
+            };
+            let system = match o.id.system {
+                rne_gnss::GnssSystem::Gps => "G",
+                rne_gnss::GnssSystem::Galileo => "E",
+                rne_gnss::GnssSystem::Qzss => "J",
+                rne_gnss::GnssSystem::BeiDou => "C",
+            };
+            serde_json::json!([
+                (o.azimuth_rad.to_degrees() * 10.0).round() / 10.0,
+                (o.elevation_rad.to_degrees() * 10.0).round() / 10.0,
+                path,
+                system,
+                o.id.prn
+            ])
+        })
+        .collect()
 }
 
 /// Renders every `--render-stride`-th recorded frame of the run.
@@ -986,7 +1170,7 @@ pub(crate) fn render(
         .map_or(Ok(2), |v| v.parse())?;
     std::fs::create_dir_all(dir)?;
     let mut backend = WgpuRenderBackend::new()?;
-    backend.set_environment(environment());
+    let clear = lighting(&mut backend);
     backend.set_taa(TaaSettings {
         enabled: false,
         ..TaaSettings::default()
@@ -1007,6 +1191,7 @@ pub(crate) fn render(
         focus: Vec3::ZERO,
         initialized: false,
         cinematic: cinematic(),
+        distance: 0.0,
     };
     // `--render-from S` / `--render-to S`: only the frames of that stretch of
     // the run.
@@ -1017,6 +1202,7 @@ pub(crate) fn render(
         })
     };
     let (from_s, to_s) = (seconds("--render-from")?, seconds("--render-to")?);
+    let index_only = std::env::args().any(|a| a == "--render-index-only");
     let started = std::time::Instant::now();
     let mut index = Vec::new();
     let write_index = |index: &Vec<serde_json::Value>| -> Result<()> {
@@ -1036,17 +1222,18 @@ pub(crate) fn render(
         .iter()
         .filter(|f| from_s.is_none_or(|s| f.t >= s) && to_s.is_none_or(|s| f.t <= s));
     for (k, frame) in frames.step_by(stride.max(1)).enumerate() {
-        let orbit = chase.update(frame);
-        let mut scene = base_scene.clone();
-        frame_items(&mut scene, &gnss_scene, city, &streets, run, frame);
-        let image = backend.render_scene_camera(
-            &camera,
-            &orbit.camera_transform(),
-            &scene,
-            [0.58, 0.70, 0.93, 1.0],
-        )?;
+        let orbit = chase.update(frame, city);
         let name = format!("frame_{k:04}.png");
-        write_png(&dir.join(&name), WIDTH, HEIGHT, &image.color.rgba8)?;
+        // `--render-index-only`: rewrite frames.json for frames already
+        // rendered (the run is deterministic), without rendering them again.
+        if !index_only {
+            let mut scene = base_scene.clone();
+            frame_items(&mut scene, &gnss_scene, city, &streets, run, frame);
+            focus_shadows(&mut backend, orbit.focus);
+            let image =
+                backend.render_scene_camera(&camera, &orbit.camera_transform(), &scene, clear)?;
+            write_png(&dir.join(&name), WIDTH, HEIGHT, &image.color.rgba8)?;
+        }
         let error =
             (frame.estimate.x_m - frame.truth.x_m).hypot(frame.estimate.y_m - frame.truth.y_m);
         let (los, nlos) = frame.epoch.as_ref().map_or((0, 0), |e| {
@@ -1073,6 +1260,7 @@ pub(crate) fn render(
             "ghost": frame.ghost.map(|g| [g.x_m, g.y_m]),
             "los": los,
             "nlos": nlos,
+            "sky": sky_plot(frame),
             "gnss": frame.status.gnss,
             "lidar": frame.status.lidar,
             "event": frame.status.event,

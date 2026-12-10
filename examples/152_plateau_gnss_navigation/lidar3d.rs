@@ -37,28 +37,53 @@ fn elevation(ring: usize) -> f64 {
 /// `pose` (planar) and height `ground_m + SENSOR_HEIGHT_M`. Pedestrians are
 /// upright cylinders; rain drops returns, adds noise and returns some beams
 /// early off drops. The random draws per ray are fixed, so runs stay
-/// comparable.
+/// comparable. With `sweep`, the robot's forward speed and turn rate, the
+/// scan is not instantaneous: the head turns once in [`SWEEP_S`], each
+/// azimuth is measured from where the sensor was then, and the points are
+/// reported in the frame at `pose` (the end of the sweep) without
+/// deskewing, as a spinning LiDAR's driver hands them over.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn scan(
     city: &PlateauCity,
     movers: &Movers,
     rain: bool,
     pose: Pose2d,
     ground_m: f64,
+    sweep: Option<(f64, f64)>,
     rng: &mut DeterministicRng,
 ) -> Vec<Vec3> {
-    let origin = Vec3::new(pose.x_m, pose.y_m, ground_m + SENSOR_HEIGHT_M);
+    let end = Vec3::new(pose.x_m, pose.y_m, ground_m + SENSOR_HEIGHT_M);
     let mut out = Vec::with_capacity(RINGS * AZIMUTHS);
     for ring in 0..RINGS {
         let (sin_el, cos_el) = elevation(ring).sin_cos();
         for k in 0..AZIMUTHS {
             let az = std::f64::consts::TAU * k as f64 / AZIMUTHS as f64;
+            // Where the sensor was when it measured this azimuth: `ago`
+            // seconds before the end of the sweep, moving back along the arc.
+            let (origin, yaw) = match sweep {
+                Some((v, w)) => {
+                    let ago = SWEEP_S * (1.0 - k as f64 / AZIMUTHS as f64);
+                    let yaw = pose.yaw_rad - w * ago;
+                    let heading = pose.yaw_rad - 0.5 * w * ago;
+                    let back = v * ago;
+                    (
+                        Vec3::new(
+                            end.x - back * heading.cos(),
+                            end.y - back * heading.sin(),
+                            end.z,
+                        ),
+                        yaw,
+                    )
+                }
+                None => (end, pose.yaw_rad),
+            };
             let (noise, drop, rain_hit, rain_range) = (
                 gaussian(rng),
                 rng.uniform_f64(0.0, 1.0),
                 rng.uniform_f64(0.0, 1.0),
                 rng.uniform_f64(0.3, 4.0),
             );
-            let (sin_w, cos_w) = (pose.yaw_rad + az).sin_cos();
+            let (sin_w, cos_w) = (yaw + az).sin_cos();
             let world = Vec3::new(cos_el * cos_w, cos_el * sin_w, sin_el);
             let mut range = city
                 .mesh
@@ -88,12 +113,26 @@ pub(crate) fn scan(
             } else {
                 range + NOISE_M * noise
             };
-            let (sin_a, cos_a) = az.sin_cos();
-            out.push(Vec3::new(cos_el * cos_a, cos_el * sin_a, sin_el) * range);
+            if sweep.is_some() {
+                // The point in the world, then in the frame at the end.
+                let p = origin + world * range - end;
+                let (sin_y, cos_y) = pose.yaw_rad.sin_cos();
+                out.push(Vec3::new(
+                    cos_y * p.x + sin_y * p.y,
+                    -sin_y * p.x + cos_y * p.y,
+                    p.z,
+                ));
+            } else {
+                let (sin_a, cos_a) = az.sin_cos();
+                out.push(Vec3::new(cos_el * cos_a, cos_el * sin_a, sin_el) * range);
+            }
         }
     }
     out
 }
+
+/// Time the LiDAR's head takes to turn once, seconds (10 Hz).
+pub(crate) const SWEEP_S: f64 = 0.1;
 
 /// First crossing of the terrain along a downward ray before `max_t`.
 fn ground_hit(city: &PlateauCity, origin: Vec3, dir: Vec3, max_t: f64) -> Option<f64> {
