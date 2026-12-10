@@ -171,7 +171,7 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
         } else {
             // As the simulated receiver does: it tracks the strongest path.
             let propagation = trace_satellite(&scene, antenna, u, &config.trace);
-            let strongest = propagation
+            let paths: Vec<(f64, f64, bool)> = propagation
                 .indirect_paths()
                 .map(|p| {
                     let (_, arrival_el) = azimuth_elevation(p.arrival_direction);
@@ -183,7 +183,14 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
                         matches!(p.kind, rne_gnss::PathKind::Diffracted),
                     )
                 })
-                .max_by(|a, b| a.0.total_cmp(&b.0));
+                .collect();
+            let best = paths.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+            let within: f64 = std::env::var("XP_WITHIN").map_or(0.0, |v| v.parse().unwrap());
+            let strongest = paths
+                .iter()
+                .filter(|p| p.0 >= best - within)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .copied();
             match strongest {
                 Some((power, excess, diffracted)) => Prediction {
                     class: Class::Nlos,
