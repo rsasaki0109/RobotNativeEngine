@@ -47,8 +47,8 @@ struct Crosser {
 }
 
 /// Signal cycle of the scramble crossing, seconds, and its walk phase.
-pub(crate) const SIGNAL_CYCLE_S: f64 = 100.0;
-pub(crate) const WALK_PHASE_S: f64 = 45.0;
+const SIGNAL_CYCLE_S: f64 = 100.0;
+const WALK_PHASE_S: f64 = 45.0;
 /// Half-size of the crossing (corner to centre along each axis), meters.
 const CROSSING_HALF_M: f64 = 14.0;
 
