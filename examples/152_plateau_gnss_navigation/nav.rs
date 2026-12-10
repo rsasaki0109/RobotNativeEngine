@@ -9,7 +9,7 @@ use crate::explain::{Explainer, Status};
 use crate::gnss::{GnssOutput, RobotGnss, SolutionLabel, BODY_HEIGHT_M};
 use crate::lidar3d;
 use crate::plateau::PlateauCity;
-use crate::traffic::{vehicle_range_planar, Movers, Street};
+use crate::traffic::{vehicle_range, vehicle_range_planar, Movers, Street};
 use rne_core::DeterministicRng;
 use rne_gnss::{BodyPose, Constellation, GnssScene, ReceiverConfig, SignalPath, TraceConfig};
 use rne_math::Vec3;
@@ -800,6 +800,11 @@ pub(crate) struct RunReport {
     pub los: f64,
     pub nlos: f64,
     pub tracked: f64,
+    /// Satellites whose direct path the buildings leave open but a vehicle
+    /// blocks, summed over the sky epochs.
+    pub vehicle_hidden: f64,
+    /// Sky epochs with at least one such satellite.
+    pub vehicle_hidden_epochs: usize,
     pub epochs: usize,
     pub time_in: [f64; 3],
     pub longest_dead_reckoning_s: f64,
@@ -846,8 +851,12 @@ impl RunReport {
         (rmse, self.errors.iter().copied().fold(0.0, f64::max))
     }
 
-    fn record_sky(&mut self, epoch: &rne_gnss::GnssEpoch) {
+    /// Counts an epoch's sky, with `vehicle_hidden` satellites only
+    /// vehicles hide.
+    fn record_sky(&mut self, epoch: &rne_gnss::GnssEpoch, vehicle_hidden: usize) {
         self.epochs += 1;
+        self.vehicle_hidden += vehicle_hidden as f64;
+        self.vehicle_hidden_epochs += usize::from(vehicle_hidden > 0);
         self.tracked += epoch
             .observations
             .iter()
@@ -863,6 +872,30 @@ impl RunReport {
         let n = (self.fixed + self.float + self.single + self.none).max(1) as f64;
         [self.fixed, self.float, self.single, self.none].map(|c| 100.0 * c as f64 / n)
     }
+}
+
+/// Satellites of `epoch` the buildings leave in view of the antenna at
+/// `at` but a vehicle hides.
+fn hidden_by_vehicles(
+    epoch: &rne_gnss::GnssEpoch,
+    at: BodyPose,
+    movers: &Movers,
+    city: &PlateauCity,
+) -> usize {
+    if movers.vehicles.is_empty() {
+        return 0;
+    }
+    let antenna = Vec3::new(at.x_m, at.y_m, at.z_m);
+    epoch
+        .observations
+        .iter()
+        .filter(|o| {
+            let (az, el) = (o.azimuth_rad, o.elevation_rad);
+            let u = Vec3::new(az.sin() * el.cos(), az.cos() * el.cos(), el.sin());
+            vehicle_range(&movers.vehicles, antenna, u).is_some()
+                && !city.mesh.occluded(antenna, u, 3_000.0)
+        })
+        .count()
 }
 
 /// Receivers for a city model: surfaces beyond 90 m are not traced, and
@@ -1002,7 +1035,7 @@ pub(crate) fn run(
         );
         if let Some(epoch) = gnss.rear_epoch() {
             if (epoch.time_s - (SKY_EPOCH_S + t)).abs() < 1.0e-9 {
-                report.record_sky(epoch);
+                report.record_sky(epoch, hidden_by_vehicles(epoch, body(truth), &movers, city));
             }
         }
         for output in &outputs {
@@ -1197,6 +1230,11 @@ fn build_localizer(
     // the wheels; among Nishi-Shinjuku's towers RTK fixes its ambiguities
     // wrongly and jumps 3.5 m while the estimate follows the wheels.
     config.gnss_reanchor_min_departure_ratio = 0.5;
+    // After a long stretch without an RTK fix that agrees with the map the
+    // wheels have drifted by decimetres, and a run of wrongly fixed
+    // solutions 0.3 m off passed the check above in Shibuya's rush hour.
+    // A rebuilt street moves facades by metres (2.5 m in `--map-shift`).
+    config.gnss_reanchor_min_offset_m = 1.0;
     // The wheels read 1 % long: calibrate them wherever RTK or the LiDAR
     // holds the robot, for the stretches (tunnels) where nothing else does.
     config.odometry_scale_calibration = true;

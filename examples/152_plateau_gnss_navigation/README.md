@@ -392,6 +392,23 @@ localizers keep it:
 | Nishi-Shinjuku | factor graph | – | 3/3 | 1033-1036 s | 0.00 m | 86-89 s | 9.4-85.9 s |
 | Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1048-1124 s | 0.03 m | 0 s | 8.9-15.7 s |
 
+The table above was measured with the vehicles at constant speed. They
+now follow one another (the intelligent driver model: 1.5 m/s² to
+accelerate, 2 m/s² to brake, a 2 m gap at a standstill, 1.5 s of headway)
+and stop at the scramble crossing's stop line through its walk phase and
+4 s of all-red, so queues build up beside the crossing. The run reports how
+often they hide a satellite the buildings leave in view: in 6–8 % of GNSS
+epochs in Shibuya and 7 % in Nishi-Shinjuku (about 0.1 satellite per
+epoch). The queues first cost the hybrid with `--lidar3d` a metre in
+Shibuya: after a long stretch without an RTK fix that agreed with the map,
+the wheels had drifted half a metre from the LiDAR estimate, and a run of
+wrongly fixed solutions 0.3 m off passed the check meant for a rebuilt
+street and took charge (0.87 m off for 3 s). A rebuilt street moves the
+facades by metres, so a run must now be at least 1 m off
+(`gnss_reanchor_min_offset_m`); Shibuya at rush hour is back to an RMSE of
+0.01 m (0.07 m at worst) in 3 seeds, and the construction run
+(`--map-shift`) is unchanged.
+
 "Someone within 0.5 m" is the time a person's body or a vehicle was closer
 than 0.5 m to the robot's centre (its footprint is 0.35 m): a near miss or
 worse. Without `--avoid` the robot follows the route and stops for anything
@@ -820,9 +837,10 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
   material.
 * The street furniture, the pedestrians and the traffic are synthetic:
   pedestrians walk fixed stretches or straight across the crossing and do
-  not obstruct one another; vehicles keep to two lanes beside the route at
-  constant speed (no signals, no turning; they are left out where a lane
-  would run into a building or within 1.5 m of the route).
+  not obstruct one another; vehicles keep to two lanes beside the route,
+  follow one another and stop for the crossing at the start, but do not
+  turn, change lanes or stop at other intersections (they are left out
+  where a lane would run into a building or within 1.5 m of the route).
 * The 3D LiDAR's map is the mesh the world is made of, so map error and
   change are absent and its accuracy is optimistic.
 * Rain does not attenuate GNSS (well under 0.1 dB at L-band) and does not
