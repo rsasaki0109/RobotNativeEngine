@@ -22,7 +22,7 @@ on:
 
 jobs:
   openarm_adapter:
-    name: OpenArm adapter / Gazebo Harmonic 8.15.0
+    name: OpenArm adapter / Gazebo Harmonic 8.16.0
     runs-on: ubuntu-22.04
     timeout-minutes: 25
     steps:
@@ -30,7 +30,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.95.0
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: gazebo-harmonic-8.15.0
+          shared-key: gazebo-harmonic-8.16.0
       - name: Install pinned Gazebo runtime and Python bindings
         shell: bash
         run: |
@@ -44,11 +44,11 @@ jobs:
             | sudo tee /etc/apt/sources.list.d/gazebo-stable.list >/dev/null
           sudo apt-get update
           sudo apt-get install -y \
-            gz-sim8-cli=8.15.0-1~jammy \
-            libgz-sim8=8.15.0-1~jammy \
-            libgz-sim8-plugins=8.15.0-1~jammy \
-            python3-gz-sim8=8.15.0-1~jammy
-          test "$(gz sim --versions | tail -n 1)" = "8.15.0"
+            gz-sim8-cli=8.16.0-1~jammy \
+            libgz-sim8=8.16.0-1~jammy \
+            libgz-sim8-plugins=8.16.0-1~jammy \
+            python3-gz-sim8=8.16.0-1~jammy
+          test "$(gz sim --versions | tail -n 1)" = "8.16.0"
           python3 -c 'import gz.sim8'
       - name: Run real fixed-step adapter conformance
         shell: bash
@@ -81,5 +81,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: gazebo-openarm-conformance-8.15.0
+          name: gazebo-openarm-conformance-8.16.0
           path: artifacts/gazebo-openarm-conformance/conformance.report.json

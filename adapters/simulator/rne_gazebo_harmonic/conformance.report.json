@@ -12,7 +12,7 @@
     "task_file": "openarm_right_joint_tracking.task.json",
     "task_sha256": "f1d7f575ab843df41210a2902182c132ef565b9b3e08610d093773c001c20e5b",
     "runtime_manifest_file": "runtime.json",
-    "runtime_manifest_sha256": "c38682ca39aa45f9c1184c47958d8d300044ff03e0b8a79d788e296d412eb75f",
+    "runtime_manifest_sha256": "e58033fb2a9dc7d15f67b8ce793fe2e1227d05f4f010f02b5f4c39a21d3ca170",
     "runtime_manifest_size_bytes": 824,
     "runtime_artifacts": [
       {
@@ -37,7 +37,7 @@
   },
   "adapter": {
     "simulator_id": "gazebo_sim",
-    "simulator_version": "8.15.0",
+    "simulator_version": "8.16.0",
     "adapter_id": "rne.gazebo_harmonic.openarm_right.v1",
     "task_id": "rne.openarm.right_joint_tracking.v1",
     "wire_schema_version": 1,
@@ -49,7 +49,7 @@
     {
       "id": "open_identity",
       "status": "passed",
-      "detail": "simulator_id=gazebo_sim simulator_version=8.15.0 adapter_id=rne.gazebo_harmonic.openarm_right.v1"
+      "detail": "simulator_id=gazebo_sim simulator_version=8.16.0 adapter_id=rne.gazebo_harmonic.openarm_right.v1"
     },
     {
       "id": "task_binding",

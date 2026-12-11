@@ -343,7 +343,7 @@ without executing the untrusted adapter. Readiness v7 requires that complete
 Gazebo adapter submission rather than another in-repository simulator demo.
 
 The in-repository Gazebo reference now also runs its ten-check process
-conformance in dedicated Ubuntu 22.04 CI against pinned Gazebo Harmonic 8.15.0
+conformance in dedicated Ubuntu 22.04 CI against pinned Gazebo Harmonic 8.16.0
 packages. CI byte-compares the freshly generated report with the committed
 report, closing the earlier gap where a semantically changed adapter could
 leave a stale passing digest behind. This reference still does not count as

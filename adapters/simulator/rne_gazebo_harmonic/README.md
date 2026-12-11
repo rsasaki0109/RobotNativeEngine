@@ -312,7 +312,7 @@ target/debug/rne-simulator-conformance \
 
 `.github/workflows/gazebo.yml` runs this same command on Ubuntu 22.04 with
 the exact `gz-sim8-cli`, `libgz-sim8`, `libgz-sim8-plugins`, and
-`python3-gz-sim8` 8.15.0 Jammy packages. It requires the
+`python3-gz-sim8` 8.16.0 Jammy packages. It requires the
 fresh report to be byte-identical to `conformance.report.json`; changing the
 adapter, TaskSpec, runtime manifest, world, robot model, adapter config, launch
 arguments, handshake, or any canonical verdict therefore fails CI until real

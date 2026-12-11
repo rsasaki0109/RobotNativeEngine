@@ -332,7 +332,7 @@ path = "openarm_configuration.rne.robot.toml"
             "kind": "rne_external_simulator_runtime_manifest",
             "schema_version": 1,
             "simulator_id": "gazebo_sim",
-            "simulator_version": "8.15.0",
+            "simulator_version": "8.16.0",
             "distribution": "harmonic_ubuntu_22.04_amd64",
             "fixed_delta_ticks": 16_666_667,
             "artifacts": [
