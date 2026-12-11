@@ -2146,6 +2146,22 @@ send two of its runs on another course, with errors up to 6.7 m (seed
 sensitive in fog either way (0.12-0.24 m and up to 3.6 m unfiltered);
 the factor graph on the same map is not.
 
+Traced, all three runs go wrong at the same place: the corner in the
+park's south-west, about (−60, −190) m, some 715 s in. There the fog
+leaves the scan the ground, a few trunks and little else, and the
+matches slip back along the path, 0.5-2 m behind the robot, each with a
+covariance of a few centimetres. Each slip passes the hybrid's
+chi-square gate (16, against the estimate's covariance and the match's),
+and they add up; the always-filtered run slipped 1.4 m there before it
+recovered, the others 6-7 m. Two remedies were tried (seeds 0 / 1 / 2)
+and dropped, each moving the failure to another run, as with the planar
+LiDAR before: the motion check (`lidar_motion_check_scans` = 10,
+2 s: 0.21 / 0.32 / 2.18 m, up to 13.9 m) and the factor graph's 0.5 m
+seed guard for the hybrid's tracking (0.18 / 2.96 / 0.21 m, up to
+19.3 m). What would help is an honest covariance for a scan that holds
+so little; the matcher's comes from the fit's curvature and does not
+know that the fog took the walls away.
+
 ### How crowded is Nishi-Shinjuku?
 
 The pedestrians above (60 for a crowd, 150 at rush hour) are made up.
