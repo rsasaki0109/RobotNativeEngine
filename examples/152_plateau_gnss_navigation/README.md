@@ -2162,6 +2162,37 @@ seed guard for the hybrid's tracking (0.18 / 2.96 / 0.21 m, up to
 so little; the matcher's comes from the fit's curvature and does not
 know that the fog took the walls away.
 
+`--match-spread` tries that, after Brossard, Bonnabel and Barrau ("A
+New Approach to 3D ICP Covariance Estimation", RA-L 2020): the
+curvature's covariance ignores where the fit would have settled from a
+slightly different start. Each tracking match is run again from 0.5 m
+ahead of, behind and to either side of its seed; where the scan pins
+the position the five settle together, where it holds only the ground
+and a few trunks they stay near where they started. Adding their
+scatter to the covariance made it worse (the park's three runs 5.78 /
+0.30 / 1.84 m): a wider covariance widens the hybrid's chi-square gate
+as much as it lowers the match's weight. So the flag drops a match
+whose five positions spread more than 0.2 m (standard deviation, along
+any direction). Auto-filtered fog on the aged leafless map, 2026-12-11
+(RMSE, max; seeds 0 / 1 / 2 unless noted):
+
+| Area | Localizer, conditions | without | `--match-spread` |
+|------|-----------------------|---------|------------------|
+| Central Park | hybrid, fog | 0.58 / 0.66 / 0.16 m (6.7 / 6.3 / 1.1 m) | 0.18 / 0.26 / 0.18 m (1.7 / 3.6 / 1.2 m) |
+| Central Park | factor graph, fog (seed 0) | 0.13 m (0.7 m) | 0.13 m (0.6 m) |
+| Central Park | hybrid, clear (seed 0) | 0.05 m (0.4 m) | 0.06 m (1.6 m) |
+| Central Park | hybrid, crowd + rain (seed 0) | 0.06 m (0.5 m) | 0.09 m (2.0 m) |
+| Nishi-Shinjuku | hybrid, fog | 0.13 / 0.13 / 0.13 m (0.8-1.0 m) | 0.13 / 0.13 / 0.13 m (0.9-1.0 m) |
+| Nishi-Shinjuku | hybrid, clear (seed 0) | 0.05 m (0.3 m) | 0.05 m (0.4 m) |
+
+It does what it was for: the park's slips in fog stay within 1.2-3.6 m
+and the runs at 0.18-0.26 m. Elsewhere it changes nothing or costs: in
+the park's open stretches in clear air and in rain it drops good
+matches too, and the hybrid runs on the wheels between the few it keeps,
+with larger maxima. Five matches a scan also take the runs 3.5 times as
+long. It stays off by default: a fix for one corner in dense fog, not
+yet an honest covariance.
+
 ### How crowded is Nishi-Shinjuku?
 
 The pedestrians above (60 for a crowd, 150 at rush hour) are made up.

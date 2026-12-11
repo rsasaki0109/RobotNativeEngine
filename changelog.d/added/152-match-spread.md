@@ -1,0 +1,1 @@
+- Example 152: `--match-spread` drops a 3D tracking match when matches started 0.5 m around its seed settle more than 0.2 m apart (after Brossard et al. 2020); it keeps the park's hybrid within 0.18-0.26 m in fog instead of slipping 6 m, at 3.5 times the run time and some cost in clear air and rain, so it is off by default.

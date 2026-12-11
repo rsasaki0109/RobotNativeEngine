@@ -271,7 +271,13 @@ impl Localizer {
             None => map.match_scan(points, pose, z, &lidar3d::match_config()),
         };
         let mut local = || {
-            let m = raw();
+            let m = raw().and_then(|m| {
+                if lidar3d::match_spread() {
+                    lidar3d::with_spread(map, points, m, pose, z)
+                } else {
+                    Some(m)
+                }
+            });
             *open_ground = m
                 .as_ref()
                 .is_some_and(|m| lidar3d::fits(m) && !lidar3d::acceptable(m));

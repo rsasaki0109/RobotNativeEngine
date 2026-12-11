@@ -815,6 +815,71 @@ pub(crate) fn acceptable_from(m: &PointCloudMatch, seed: Pose2d) -> bool {
     acceptable(m) || (leafless() && tracks(m, seed))
 }
 
+/// `--match-spread`: a tracking match counts only if matches started
+/// around its seed settle with it ([`with_spread`]).
+pub(crate) fn match_spread() -> bool {
+    static SPREAD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SPREAD.get_or_init(|| std::env::args().any(|a| a == "--match-spread"))
+}
+
+/// How far, meters, [`with_spread`] moves the extra starts from the seed:
+/// the seed guard's reach.
+const SPREAD_START_M: f64 = TRACKING_SHIFT_M;
+
+/// The largest standard deviation, meters, of where [`with_spread`]'s
+/// matches settle, along any horizontal direction, for the match to count.
+const SPREAD_MAX_SIGMA_M: f64 = 0.2;
+
+/// `m`, if the matches started [`SPREAD_START_M`] ahead of, behind and to
+/// either side of `seed` settle with it: their positions' standard
+/// deviation along any horizontal direction is at most
+/// [`SPREAD_MAX_SIGMA_M`]. The covariance from the fit's curvature ignores
+/// where the fit would have settled from a slightly different start
+/// (Brossard, Bonnabel, Barrau, "A New Approach to 3D ICP Covariance
+/// Estimation", RA-L 2020); where the scan pins the position the starts
+/// all settle on `m`, where it holds only the ground and a few trunks they
+/// stay near where they started. Adding their scatter to the covariance
+/// instead was tried: it widened the hybrid's chi-square gate as much as
+/// it lowered the match's weight, and the park's runs in fog got worse.
+pub(crate) fn with_spread(
+    map: &PointCloudMap,
+    points: &[Vec3],
+    m: PointCloudMatch,
+    seed: Pose2d,
+    z_m: f64,
+) -> Option<PointCloudMatch> {
+    let config = match_config();
+    let (sin, cos) = seed.yaw_rad.sin_cos();
+    let starts = [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0)].map(|(a, l)| {
+        Pose2d::new(
+            seed.x_m + SPREAD_START_M * (a * cos - l * sin),
+            seed.y_m + SPREAD_START_M * (a * sin + l * cos),
+            seed.yaw_rad,
+        )
+    });
+    let mut ends = vec![(m.pose.x_m, m.pose.y_m)];
+    ends.extend(
+        starts
+            .iter()
+            .filter_map(|&s| map.match_scan(points, s, z_m, &config))
+            .map(|e| (e.pose.x_m, e.pose.y_m)),
+    );
+    (largest_spread_m2(&ends) <= SPREAD_MAX_SIGMA_M * SPREAD_MAX_SIGMA_M).then_some(m)
+}
+
+/// The largest variance, m², of planar positions along any direction.
+fn largest_spread_m2(ends: &[(f64, f64)]) -> f64 {
+    let n = ends.len() as f64;
+    let (mx, my) = ends
+        .iter()
+        .fold((0.0, 0.0), |(x, y), e| (x + e.0 / n, y + e.1 / n));
+    let (xx, xy, yy) = ends.iter().fold((0.0, 0.0, 0.0), |(xx, xy, yy), e| {
+        let (dx, dy) = (e.0 - mx, e.1 - my);
+        (xx + dx * dx / n, xy + dx * dy / n, yy + dy * dy / n)
+    });
+    0.5 * (xx + yy) + (0.25 * (xx - yy).powi(2) + xy * xy).sqrt()
+}
+
 /// The tracking part of [`acceptable_from`].
 fn tracks(m: &PointCloudMatch, seed: Pose2d) -> bool {
     keeps_to(m, seed) && m.fit_fraction >= LEAFLESS_TRACKING_MIN_FIT_SHARE && pins(m)
@@ -926,6 +991,69 @@ mod tests {
         assert!((0..25).all(|_| fog.update(0.1, LIDAR3D_PERIOD_S)));
         // It lifts.
         assert!((0..100).any(|_| !fog.update(0.02, LIDAR3D_PERIOD_S)));
+    }
+
+    #[test]
+    fn matches_that_settle_where_they_start_do_not_count() {
+        // A wall along y at x = 5 and the ground: across the wall the
+        // starts settle together, along it each stays where it started.
+        let mut cloud = Vec::new();
+        let mut normals = Vec::new();
+        for i in -40..=40 {
+            for k in 0..=20 {
+                cloud.push(Vec3::new(5.0, 0.25 * f64::from(i), 0.1 * f64::from(k)));
+                normals.push(Vec3::new(-1.0, 0.0, 0.0));
+            }
+            for j in -40..=19 {
+                cloud.push(Vec3::new(0.25 * f64::from(j), 0.25 * f64::from(i), 0.0));
+                normals.push(Vec3::new(0.0, 0.0, 1.0));
+            }
+        }
+        let wall = PointCloudMap::new(&cloud, &normals, 1.0).expect("map");
+        // And a second wall across y at y = 6: a corner pins both.
+        for j in -40..=19 {
+            for k in 0..=20 {
+                cloud.push(Vec3::new(0.25 * f64::from(j), 6.0, 0.1 * f64::from(k)));
+                normals.push(Vec3::new(0.0, -1.0, 0.0));
+            }
+        }
+        let corner = PointCloudMap::new(&cloud, &normals, 1.0).expect("map");
+        let mut scan = Vec::new();
+        for k in 0..AZIMUTHS {
+            let a = std::f64::consts::TAU * k as f64 / AZIMUTHS as f64;
+            for ring in 0..RINGS {
+                let (sin_el, cos_el) = elevation(ring).sin_cos();
+                let dir = Vec3::new(cos_el * a.cos(), cos_el * a.sin(), sin_el);
+                let mut range = f64::INFINITY;
+                if dir.x > 1.0e-6 {
+                    range = range.min(5.0 / dir.x);
+                }
+                if dir.y > 1.0e-6 {
+                    range = range.min(6.0 / dir.y);
+                }
+                if dir.z < -1.0e-6 {
+                    range = range.min(SENSOR_HEIGHT_M / -dir.z);
+                }
+                if range <= 20.0 {
+                    scan.push(dir * range);
+                }
+            }
+        }
+        let seed = Pose2d::new(0.0, 0.0, 0.0);
+        let z = SENSOR_HEIGHT_M;
+        let on_corner = corner
+            .match_scan(&scan, seed, z, &match_config())
+            .expect("corner");
+        assert!(with_spread(&corner, &scan, on_corner, seed, z).is_some());
+        let only_wall: Vec<Vec3> = scan
+            .iter()
+            .copied()
+            .filter(|p| p.y < 5.0 || p.z < -0.3)
+            .collect();
+        let on_wall = wall
+            .match_scan(&only_wall, seed, z, &match_config())
+            .expect("wall");
+        assert!(with_spread(&wall, &only_wall, on_wall, seed, z).is_none());
     }
 
     #[test]
