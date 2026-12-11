@@ -2047,8 +2047,8 @@ Nishi-Shinjuku, where GNSS cannot catch it, it drifted 86 m and never
 arrived. The first model's fog (15 % of the beams, not most of the
 empty ones) hid this. A real localizer would not take the fog's echoes
 as they come: it would crop the points nearest the sensor or filter
-out the weak, scattered returns of fog and snow; neither is modelled
-here.
+out the weak, scattered returns of fog and snow, as `--weather-filter`
+does (next section).
 
 Sources: Bijelic, Gruber, Ritter, "A Benchmark for Lidar Sensors in
 Fog" (IEEE IV 2018, arXiv:1912.03251); Li et al., "What Happens for a
@@ -2060,6 +2060,59 @@ Simulation" (CVPR 2022, arXiv:2203.15118); Pitropov et al., "Canadian
 Adverse Driving Conditions Dataset" (arXiv:2001.10117); Kurup, Bos,
 "DSOR: A Scalable Statistical Filter for Removing Falling Snow from
 LiDAR Point Clouds" (WADS, arXiv:2109.07078).
+
+### Filtering out fog and snow (`--weather-filter`)
+
+`--weather-filter` drops the 3D scan's isolated points before it is
+matched, with dynamic radius outlier removal (DROR; Charron, Phillips,
+Waslander, "De-noising of Lidar Point Clouds Corrupted by Snowfall",
+CRV 2018): a point stays when at least 3 others lie within 3 times the
+arc between neighbouring azimuths at its range (at least 4 cm). Walls,
+trunks and the ground return neighbouring beams at neighbouring ranges
+and keep their points; the fog's echoes and the flakes come back at
+random ranges and lose theirs.
+
+It turned up a gap in the factor graph. The hybrid gates every match
+by its Mahalanobis distance from the estimate; the graph has only a
+Huber kernel. With the fog's echoes gone, matches that slide over the
+park's ground and a few trunks keep enough of the scan on the map to
+pass the gate, and the graph took matches 20-35 m from its estimate
+with centimetre covariances: 12, 31 (never arriving) and 87 m RMSE.
+The graph now takes a local match only if it stayed within 0.5 m of its
+seed (lidar_localization_ros2's seed guard, as the leafless gate's
+tracking already did). Without the filter no match moves that far, and
+the runs without it are unchanged to the centimetre. On 2026-12-11
+(RMSE; seeds 0 / 1 / 2; trunks inferred):
+
+| Area | Localizer | Map | fog | fog, filtered |
+|------|-----------|-----|-----|---------------|
+| Nishi-Shinjuku | hybrid | cloud map | lost, 72-78 m | 0.08 / 0.08 / 0.07 m |
+| Nishi-Shinjuku | hybrid | aged leafless | 0.19 / 0.11 / 0.14 m | 0.14 / 0.13 / 0.15 m |
+| Nishi-Shinjuku | factor graph | aged leafless | 0.11 / 0.11 / 0.10 m | 0.12 / 0.12 / 0.11 m |
+| Central Park | hybrid | cloud map | 18.9 / 13.8 / 14.0 m | 0.12 / 0.17 / 0.11 m |
+| Central Park | hybrid | aged leafless | 0.14 / 0.24 / 0.12 m | 0.20 / 0.20 / 0.17 m |
+| Central Park | factor graph | aged leafless | 0.10 / 0.10 / 0.09 m | 0.13 / 0.13 / 0.12 m |
+
+The filter is what lets the cloud map, with its strict gate, through
+the fog: from lost to under 0.2 m, on the LiDAR all the way. On the
+leafless map, whose gates already let the fog through, it changes
+little, and in the park it costs a few centimetres. Away from fog it
+costs too, because it also drops real points that stand alone (thin
+trunks, edges, far ground between the rings):
+
+| Area | Localizer, map, conditions | unfiltered | filtered |
+|------|----------------------------|------------|----------|
+| Nishi-Shinjuku | hybrid, cloud map, clear (seed 0) | 0.02 m | 0.03 m |
+| Nishi-Shinjuku | hybrid, cloud map, snow (seed 0) | 0.02 m | 0.03 m |
+| Nishi-Shinjuku | hybrid, aged leafless, crowd + rain | 0.06 / 0.06 / 0.06 m | 0.08 / 0.08 / 0.08 m |
+| Central Park | hybrid, cloud map, clear (seed 0) | 0.02 m | 0.04 m |
+| Central Park | hybrid, cloud map, snow (seed 0) | 0.02 m | 0.04 m |
+| Central Park | hybrid, aged leafless, crowd + rain | 0.05 / 0.05 / 0.05 m | 0.11 / 0.10 / 0.09 m |
+
+So it is a filter for fog, not for every day: a robot would switch it on
+when it knows it is in fog, as LiDARs can tell from their own scans
+(Heinzler et al. 2019 classify fog and rain from a scan's echoes). That
+switch is not modelled; the flag is on for the whole run.
 
 ### How crowded is Nishi-Shinjuku?
 

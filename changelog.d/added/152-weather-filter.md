@@ -1,0 +1,1 @@
+- Example 152: `--weather-filter` drops the 3D scan's isolated points (dynamic radius outlier removal) before matching; in dense fog it keeps the fresh cloud map on the LiDAR (0.07-0.17 m RMSE instead of lost), at a few centimetres' cost in clear weather and rain.

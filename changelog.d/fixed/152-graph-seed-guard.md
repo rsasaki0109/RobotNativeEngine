@@ -1,0 +1,1 @@
+- Example 152's factor graph takes a 3D match only if it stayed within 0.5 m of its seed: with fog's echoes filtered out, matches sliding metres away with confident covariances dragged it off the route.

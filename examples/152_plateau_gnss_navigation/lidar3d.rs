@@ -566,6 +566,85 @@ pub(crate) fn downsample(points: &[Vec3]) -> Vec<Vec3> {
     voxel_downsample(points, SCAN_VOXEL_M)
 }
 
+/// `--weather-filter`: the localizer drops the scan's isolated points
+/// ([`weather_filter`]) before matching.
+pub(crate) fn weather_filtering() -> bool {
+    static FILTER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *FILTER.get_or_init(|| std::env::args().any(|a| a == "--weather-filter"))
+}
+
+/// The search radius of [`weather_filter`] in multiples of the arc between
+/// neighbouring azimuths at the point's range (Charron et al.'s β).
+const DROR_RADIUS_MULTIPLIER: f64 = 3.0;
+
+/// The smallest search radius of [`weather_filter`], meters.
+const DROR_MIN_RADIUS_M: f64 = 0.04;
+
+/// How many neighbours within the search radius keep a point.
+const DROR_MIN_NEIGHBOURS: usize = 3;
+
+/// How many azimuths and rings either side [`weather_filter`] looks:
+/// beyond them, neighbours lie further than its search radius.
+const DROR_AZIMUTH_REACH: i64 = 3;
+const DROR_RING_REACH: i64 = 1;
+
+/// Dynamic radius outlier removal (Charron, Phillips, Waslander, "De-noising
+/// of Lidar Point Clouds Corrupted by Snowfall", CRV 2018): a point is kept
+/// when at least [`DROR_MIN_NEIGHBOURS`] other points lie within a radius
+/// that grows with its horizontal range (the azimuth step's arc there
+/// times [`DROR_RADIUS_MULTIPLIER`]). Surfaces return neighbouring beams at
+/// neighbouring ranges and keep their points; fog's echoes and flakes come
+/// back at random ranges and lose theirs. `points` are a scan from
+/// [`scan`], in the sensor frame: their ring and azimuth follow from their
+/// direction, so the neighbours are looked for among the nearby beams only.
+pub(crate) fn weather_filter(points: &[Vec3]) -> Vec<Vec3> {
+    let step = std::f64::consts::TAU / AZIMUTHS as f64;
+    let index = |p: &Vec3| {
+        let horizontal = p.x.hypot(p.y);
+        let ring = ((p.z.atan2(horizontal).to_degrees() + 15.0) / 2.0).round() as i64;
+        let azimuth = (p.y.atan2(p.x) / step).round() as i64;
+        (ring, azimuth.rem_euclid(AZIMUTHS as i64))
+    };
+    let mut grid: Vec<Option<Vec3>> = vec![None; RINGS * AZIMUTHS];
+    let cell = |ring: i64, azimuth: i64| {
+        (0..RINGS as i64)
+            .contains(&ring)
+            .then(|| ring as usize * AZIMUTHS + azimuth.rem_euclid(AZIMUTHS as i64) as usize)
+    };
+    for p in points {
+        let (ring, azimuth) = index(p);
+        if let Some(c) = cell(ring, azimuth) {
+            grid[c] = Some(*p);
+        }
+    }
+    points
+        .iter()
+        .filter(|p| {
+            let (ring, azimuth) = index(p);
+            let radius = (DROR_RADIUS_MULTIPLIER * step * p.x.hypot(p.y)).max(DROR_MIN_RADIUS_M);
+            let mut neighbours = 0;
+            for dr in -DROR_RING_REACH..=DROR_RING_REACH {
+                for da in -DROR_AZIMUTH_REACH..=DROR_AZIMUTH_REACH {
+                    if (dr, da) == (0, 0) {
+                        continue;
+                    }
+                    let near = cell(ring + dr, azimuth + da)
+                        .and_then(|c| grid[c])
+                        .is_some_and(|q| (q - **p).length() <= radius);
+                    if near {
+                        neighbours += 1;
+                        if neighbours >= DROR_MIN_NEIGHBOURS {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        })
+        .copied()
+        .collect()
+}
+
 /// Matching tuning: a scan's points beyond a metre from the map are ignored.
 pub(crate) fn match_config() -> PointCloudMatchConfig {
     PointCloudMatchConfig {
@@ -668,8 +747,16 @@ pub(crate) fn acceptable_from(m: &PointCloudMatch, seed: Pose2d) -> bool {
 
 /// The tracking part of [`acceptable_from`].
 fn tracks(m: &PointCloudMatch, seed: Pose2d) -> bool {
-    let shift = (m.pose.x_m - seed.x_m).hypot(m.pose.y_m - seed.y_m);
-    shift <= TRACKING_SHIFT_M && m.fit_fraction >= LEAFLESS_TRACKING_MIN_FIT_SHARE && pins(m)
+    keeps_to(m, seed) && m.fit_fraction >= LEAFLESS_TRACKING_MIN_FIT_SHARE && pins(m)
+}
+
+/// Whether a match seeded at `seed` stayed within [`TRACKING_SHIFT_M`] of
+/// it: lidar_localization_ros2's seed guard. The factor graph, which has
+/// no gate of its own, takes only such matches; with `--weather-filter`
+/// the scan loses the points that would have kept a sliding match below
+/// [`fits`], and some slide metres away with a confident covariance.
+pub(crate) fn keeps_to(m: &PointCloudMatch, seed: Pose2d) -> bool {
+    (m.pose.x_m - seed.x_m).hypot(m.pose.y_m - seed.y_m) <= TRACKING_SHIFT_M
 }
 
 /// A relocalizing match: tries starts on a grid over `±window_m` around
@@ -723,6 +810,35 @@ mod tests {
             fit_fraction,
             converged: true,
         }
+    }
+
+    #[test]
+    fn the_weather_filter_keeps_surfaces_and_drops_scattered_echoes() {
+        let beam = |ring: usize, k: usize, range: f64| {
+            let (sin_el, cos_el) = elevation(ring).sin_cos();
+            let (sin_a, cos_a) = (std::f64::consts::TAU * k as f64 / AZIMUTHS as f64).sin_cos();
+            Vec3::new(cos_el * cos_a, cos_el * sin_a, sin_el) * range
+        };
+        let mut rng = DeterministicRng::new(7);
+        let mut points = Vec::new();
+        // A wall 10 m round on the lower rings, a little noisy.
+        for ring in 0..8 {
+            for k in 0..AZIMUTHS {
+                points.push(beam(ring, k, 10.0 + 0.02 * gaussian(&mut rng)));
+            }
+        }
+        // Fog's echoes on the upper rings, 1.5-5 m out at random.
+        for ring in 8..RINGS {
+            for k in 0..AZIMUTHS {
+                points.push(beam(ring, k, rng.uniform_f64(1.5, 5.0)));
+            }
+        }
+        let kept = weather_filter(&points);
+        let wall = kept.iter().filter(|p| p.z < 0.0).count();
+        let fog = kept.len() - wall;
+        // Every wall point but those on the top ring's edge, few fog echoes.
+        assert!(wall >= 8 * AZIMUTHS - 5, "{wall}");
+        assert!(fog < 8 * AZIMUTHS / 10, "{fog}");
     }
 
     #[test]

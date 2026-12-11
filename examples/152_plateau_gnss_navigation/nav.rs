@@ -212,7 +212,11 @@ impl Localizer {
         let (movers, weather, truth) = sensed;
         let ground = city.ground_m(truth.x_m, truth.y_m);
         let points = lidar3d::scan(city, movers, weather, truth, ground, &mut state.rng);
-        let points = lidar3d::downsample(&points);
+        let points = if lidar3d::weather_filtering() {
+            lidar3d::downsample(&lidar3d::weather_filter(&points))
+        } else {
+            lidar3d::downsample(&points)
+        };
         self.match_lidar3d(map, city, &points, t, &mut state.matching);
         Some(points)
     }
@@ -301,7 +305,9 @@ impl Localizer {
                 _ => {}
             },
             Self::Graph(g) => {
-                let m = local();
+                // The graph has no gate of its own, only a Huber kernel: a
+                // match that leaves the seed is a registration gone wrong.
+                let m = local().filter(|m| lidar3d::keeps_to(m, pose));
                 *last_fit = m.map(|m| m.fit_fraction);
                 if let Some(m) = m {
                     g.update_lidar_match(&m, t);
