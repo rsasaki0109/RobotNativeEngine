@@ -1,0 +1,1 @@
+- Example 152: the fog detector of `--weather-filter auto` and `--match-spread auto` also watches the scan's farthest return and acts only on dense fog (reach below 47 m, about 200 m visibility and below); at 400 m visibility the flags now stay off, where they only cost.

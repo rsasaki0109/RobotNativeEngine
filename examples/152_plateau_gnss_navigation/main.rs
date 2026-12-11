@@ -894,7 +894,7 @@ fn print_report(label: &str, report: &RunReport, wall_s: f64) {
     );
     if let Some(share) = report.foggy_share {
         println!(
-            "  {:<24} fog detector (auto): {:.0} % of the 3D scans taken as foggy",
+            "  {:<24} fog detector (auto): {:.0} % of the 3D scans taken as in dense fog",
             "",
             100.0 * share
         );

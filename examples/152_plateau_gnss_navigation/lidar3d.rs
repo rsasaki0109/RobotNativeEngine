@@ -608,26 +608,64 @@ const FOG_AVERAGING_S: f64 = 5.0;
 const FOG_ON_SHARE: f64 = 0.12;
 const FOG_OFF_SHARE: f64 = 0.08;
 
-/// Tells fog from the scans, for `--weather-filter auto`: an exponential
-/// average of [`fog_share`] with hysteresis.
-#[derive(Clone, Copy, Debug, Default)]
+/// The scan's farthest return, meters: how far the LiDAR sees through the
+/// air. Clear air, rain and snow leave it at 50-60 m in Nishi-Shinjuku and
+/// the park; fog shortens it with the visibility (measured, averaged over
+/// [`FOG_AVERAGING_S`]: 36-44 m at 200 m visibility, 23-32 m at 100 m,
+/// 45-59 m at 400 m).
+pub(crate) fn farthest_m(points: &[Vec3]) -> f64 {
+    points.iter().map(|p| p.length()).fold(0.0, f64::max)
+}
+
+/// The averaged [`farthest_m`] below which [`FogDetector`] takes fog as
+/// dense enough to act on, and above which it takes it as thin again: on
+/// at 200 m visibility and below, off at 400 m and in clear air.
+const DENSE_FOG_ON_REACH_M: f64 = 47.0;
+const DENSE_FOG_OFF_REACH_M: f64 = 50.0;
+
+/// Tells dense fog from the scans, for `--weather-filter auto` and
+/// `--match-spread auto`: exponential averages, with hysteresis, of
+/// [`fog_share`] (whether the fog's echoes are there) and of
+/// [`farthest_m`] (whether the fog is dense enough to shorten the reach).
+/// The echoes alone come back at every visibility tried, even 400 m, where
+/// neither flag helps.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct FogDetector {
     level: f64,
+    reach_m: f64,
     foggy: bool,
+    dense: bool,
+}
+
+impl Default for FogDetector {
+    fn default() -> Self {
+        Self {
+            level: 0.0,
+            reach_m: RANGE_M,
+            foggy: false,
+            dense: false,
+        }
+    }
 }
 
 impl FogDetector {
-    /// Takes a scan's [`fog_share`] `dt_s` after the last one; returns
-    /// whether the air is foggy now.
-    pub(crate) fn update(&mut self, share: f64, dt_s: f64) -> bool {
+    /// Takes a scan's [`fog_share`] and [`farthest_m`] `dt_s` after the
+    /// last one; returns whether the air is foggy, and the fog dense, now.
+    pub(crate) fn update(&mut self, share: f64, farthest_m: f64, dt_s: f64) -> bool {
         let gain = 1.0 - (-dt_s / FOG_AVERAGING_S).exp();
         self.level += gain * (share - self.level);
+        self.reach_m += gain * (farthest_m - self.reach_m);
         if self.level >= FOG_ON_SHARE {
             self.foggy = true;
         } else if self.level <= FOG_OFF_SHARE {
             self.foggy = false;
         }
-        self.foggy
+        if self.reach_m <= DENSE_FOG_ON_REACH_M {
+            self.dense = true;
+        } else if self.reach_m >= DENSE_FOG_OFF_REACH_M {
+            self.dense = false;
+        }
+        self.foggy && self.dense
     }
 }
 
@@ -993,15 +1031,24 @@ mod tests {
         // Rain's bursts: a second at 0.2 among scans at 0.04.
         for k in 0..200 {
             let share = if k % 50 < 5 { 0.2 } else { 0.04 };
-            assert!(!fog.update(share, LIDAR3D_PERIOD_S), "scan {k}");
+            assert!(!fog.update(share, 59.0, LIDAR3D_PERIOD_S), "scan {k}");
         }
-        // Fog sets in, at 0.3.
-        let found = (0..100).position(|_| fog.update(0.3, LIDAR3D_PERIOD_S));
-        assert!(found.is_some_and(|k| k < 25), "{found:?}");
+        // Dense fog sets in: echoes at 0.3, the reach down to 30 m.
+        let found = (0..100).position(|_| fog.update(0.3, 30.0, LIDAR3D_PERIOD_S));
+        assert!(found.is_some_and(|k| k < 40), "{found:?}");
         // A street between towers, at 0.1 for five seconds: still fog.
-        assert!((0..25).all(|_| fog.update(0.1, LIDAR3D_PERIOD_S)));
+        assert!((0..25).all(|_| fog.update(0.1, 30.0, LIDAR3D_PERIOD_S)));
         // It lifts.
-        assert!((0..100).any(|_| !fog.update(0.02, LIDAR3D_PERIOD_S)));
+        assert!((0..100).any(|_| !fog.update(0.02, 59.0, LIDAR3D_PERIOD_S)));
+    }
+
+    #[test]
+    fn thin_fog_is_left_alone() {
+        // 400 m visibility: the echoes are there, the reach barely shorter.
+        let mut fog = FogDetector::default();
+        assert!((0..500).all(|_| !fog.update(0.3, 56.0, LIDAR3D_PERIOD_S)));
+        // It thickens to 200 m.
+        assert!((0..100).any(|_| fog.update(0.3, 42.0, LIDAR3D_PERIOD_S)));
     }
 
     #[test]

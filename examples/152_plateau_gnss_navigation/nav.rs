@@ -219,7 +219,8 @@ impl Localizer {
         let foggy = match &kept {
             Some(kept) if detect => {
                 let share = lidar3d::fog_share(&points, kept);
-                state.fog.update(share, lidar3d::LIDAR3D_PERIOD_S)
+                let farthest = lidar3d::farthest_m(&points);
+                state.fog.update(share, farthest, lidar3d::LIDAR3D_PERIOD_S)
             }
             _ => false,
         };
@@ -364,7 +365,7 @@ struct Lidar3dState {
     matching: MatchState,
     /// `--weather-filter auto`'s judgement of the air.
     fog: lidar3d::FogDetector,
-    /// Scans taken, and those found foggy.
+    /// Scans taken, and those found in dense fog.
     scans: usize,
     foggy_scans: usize,
 }
@@ -414,7 +415,7 @@ struct MatchState {
     open_ground: bool,
     /// lidar_localization_ros2's tracking, with `--lidarloc`.
     lidarloc: Option<lidar3d::Tracker>,
-    /// Whether [`lidar3d::FogDetector`] finds fog in the latest scan.
+    /// Whether [`lidar3d::FogDetector`] finds dense fog in the latest scan.
     foggy: bool,
 }
 
@@ -445,7 +446,7 @@ impl Lidar3dState {
     }
 
     /// With `--weather-filter auto` or `--match-spread auto`, the share of
-    /// the scans found foggy.
+    /// the scans found in dense fog.
     fn foggy_share(&self) -> Option<f64> {
         (lidar3d::detects_fog() && self.scans > 0)
             .then(|| self.foggy_scans as f64 / self.scans as f64)
@@ -1092,7 +1093,7 @@ pub(crate) struct RunReport {
     /// estimated pose (with [`RunOptions::osm_remap`]; see `crate::remap`).
     pub osm_points: Vec<(f64, f64)>,
     /// With `--weather-filter auto` or `--match-spread auto`, the share of
-    /// the 3D scans found foggy.
+    /// the 3D scans found in dense fog.
     pub foggy_share: Option<f64>,
     /// The constellations the receiver tracked, e.g. "GPS+Galileo+QZSS".
     #[cfg_attr(not(feature = "capture"), allow(dead_code))]
