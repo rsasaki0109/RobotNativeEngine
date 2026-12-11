@@ -7,7 +7,7 @@ use crate::avoid::Avoider;
 use crate::crowd::{pedestrian_range, Air, Weather};
 use crate::explain::{Explainer, Status};
 use crate::gnss::{GnssOutput, RobotGnss, SolutionLabel, BODY_HEIGHT_M};
-use crate::lidar3d::{self, WeatherFiltering};
+use crate::lidar3d::{self, WhenToApply};
 use crate::plateau::PlateauCity;
 use crate::traffic::{vehicle_range_planar, Movers, Street};
 use rne_core::DeterministicRng;
@@ -212,19 +212,27 @@ impl Localizer {
         let (movers, weather, truth) = sensed;
         let ground = city.ground_m(truth.x_m, truth.y_m);
         let points = lidar3d::scan(city, movers, weather, truth, ground, &mut state.rng);
-        let points = match lidar3d::weather_filtering() {
-            WeatherFiltering::Off => lidar3d::downsample(&points),
-            WeatherFiltering::Always => lidar3d::downsample(&lidar3d::weather_filter(&points)),
-            WeatherFiltering::InFog => {
-                let kept = lidar3d::weather_filter(&points);
-                let share = lidar3d::fog_share(&points, &kept);
-                if state.fog.update(share, lidar3d::LIDAR3D_PERIOD_S) {
-                    state.foggy_scans += 1;
-                    lidar3d::downsample(&kept)
-                } else {
-                    lidar3d::downsample(&points)
-                }
+        let detect = lidar3d::detects_fog();
+        let filtering = lidar3d::weather_filtering();
+        let kept =
+            (detect || filtering != WhenToApply::Off).then(|| lidar3d::weather_filter(&points));
+        let foggy = match &kept {
+            Some(kept) if detect => {
+                let share = lidar3d::fog_share(&points, kept);
+                state.fog.update(share, lidar3d::LIDAR3D_PERIOD_S)
             }
+            _ => false,
+        };
+        state.foggy_scans += usize::from(foggy);
+        state.matching.foggy = foggy;
+        let filter = match filtering {
+            WhenToApply::Off => false,
+            WhenToApply::Always => true,
+            WhenToApply::InFog => foggy,
+        };
+        let points = match kept {
+            Some(kept) if filter => lidar3d::downsample(&kept),
+            _ => lidar3d::downsample(&points),
         };
         state.scans += 1;
         self.match_lidar3d(map, city, &points, t, &mut state.matching);
@@ -249,7 +257,13 @@ impl Localizer {
             last_fit,
             open_ground,
             lidarloc,
+            foggy,
         } = state;
+        let spread = match lidar3d::match_spread() {
+            WhenToApply::Off => false,
+            WhenToApply::Always => true,
+            WhenToApply::InFog => *foggy,
+        };
         let pose = self.pose();
         let z = city.ground_m(pose.x_m, pose.y_m) + lidar3d::SENSOR_HEIGHT_M;
         let tracked_by_lidarloc = lidarloc.is_some();
@@ -272,7 +286,7 @@ impl Localizer {
         };
         let mut local = || {
             let m = raw().and_then(|m| {
-                if lidar3d::match_spread() {
+                if spread {
                     lidar3d::with_spread(map, points, m, pose, z)
                 } else {
                     Some(m)
@@ -350,7 +364,7 @@ struct Lidar3dState {
     matching: MatchState,
     /// `--weather-filter auto`'s judgement of the air.
     fog: lidar3d::FogDetector,
-    /// Scans taken, and those filtered as foggy.
+    /// Scans taken, and those found foggy.
     scans: usize,
     foggy_scans: usize,
 }
@@ -400,6 +414,8 @@ struct MatchState {
     open_ground: bool,
     /// lidar_localization_ros2's tracking, with `--lidarloc`.
     lidarloc: Option<lidar3d::Tracker>,
+    /// Whether [`lidar3d::FogDetector`] finds fog in the latest scan.
+    foggy: bool,
 }
 
 impl MatchState {
@@ -411,6 +427,7 @@ impl MatchState {
             last_fit: None,
             open_ground: false,
             lidarloc,
+            foggy: false,
         }
     }
 }
@@ -427,9 +444,10 @@ impl Lidar3dState {
         }
     }
 
-    /// With `--weather-filter auto`, the share of the scans filtered.
+    /// With `--weather-filter auto` or `--match-spread auto`, the share of
+    /// the scans found foggy.
     fn foggy_share(&self) -> Option<f64> {
-        (lidar3d::weather_filtering() == WeatherFiltering::InFog && self.scans > 0)
+        (lidar3d::detects_fog() && self.scans > 0)
             .then(|| self.foggy_scans as f64 / self.scans as f64)
     }
 }
@@ -1073,8 +1091,8 @@ pub(crate) struct RunReport {
     /// Scan points near the mapped OpenStreetMap objects, placed by the
     /// estimated pose (with [`RunOptions::osm_remap`]; see `crate::remap`).
     pub osm_points: Vec<(f64, f64)>,
-    /// With `--weather-filter auto`, the share of the 3D scans taken as
-    /// foggy and filtered.
+    /// With `--weather-filter auto` or `--match-spread auto`, the share of
+    /// the 3D scans found foggy.
     pub foggy_share: Option<f64>,
     /// The constellations the receiver tracked, e.g. "GPS+Galileo+QZSS".
     #[cfg_attr(not(feature = "capture"), allow(dead_code))]
@@ -1364,6 +1382,7 @@ pub(crate) fn run(
                     let sensed = (&movers, options.weather, truth);
                     let points = hybrid.update_lidar3d(map, city, sensed, t, &mut lidar3d_state);
                     if let (Some(g), Some(points)) = (ghost.as_mut(), points) {
+                        g.matching.foggy = lidar3d_state.matching.foggy;
                         g.localizer
                             .match_lidar3d(map, city, &points, t, &mut g.matching);
                     }

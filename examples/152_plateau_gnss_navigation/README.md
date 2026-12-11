@@ -2193,6 +2193,31 @@ with larger maxima. Five matches a scan also take the runs 3.5 times as
 long. It stays off by default: a fix for one corner in dense fog, not
 yet an honest covariance.
 
+`--match-spread auto` applies it only while the fog detector of
+`--weather-filter auto` finds fog, which is where it helps. With both
+on auto (`--weather-filter auto --match-spread auto`), on 2026-12-11
+(RMSE, max; seeds 0 / 1 / 2 unless noted; share of scans found foggy):
+
+| Area | Localizer, map, conditions | RMSE | max | foggy |
+|------|----------------------------|------|-----|-------|
+| Central Park | hybrid, aged leafless, fog | 0.19 / 0.26 / 0.18 m | 1.4 / 3.6 / 1.2 m | 100 % |
+| Central Park | factor graph, aged leafless, fog | 0.12 / 0.13 / 0.12 m | 0.5-0.8 m | 100 % |
+| Central Park | hybrid, cloud map, fog (seed 0) | 0.09 m | 1.1 m | 100 % |
+| Central Park | hybrid, aged leafless, crowd + rain | 0.06 / 0.05 / 0.05 m | 0.3-0.5 m | 1-2 % |
+| Central Park | hybrid, aged leafless, clear (seed 0) | 0.05 m | 0.4 m | 0 % |
+| Nishi-Shinjuku | hybrid, aged leafless, fog | 0.13 / 0.13 / 0.13 m | 0.9-1.0 m | 99 % |
+| Nishi-Shinjuku | factor graph, aged leafless, fog (seed 0) | 0.11 m | 0.7 m | 99 % |
+| Nishi-Shinjuku | hybrid, cloud map, fog (seed 0) | 0.07 m | 0.8 m | 99 % |
+| Nishi-Shinjuku | hybrid, aged leafless, crowd + rain | 0.06 / 0.06 / 0.06 m | 0.4-0.5 m | 2-4 % |
+| Nishi-Shinjuku | hybrid, aged leafless, clear (seed 0) | 0.05 m | 0.4 m | 0 % |
+
+Every run reaches the goal on the LiDAR. Clear air and rain come out as
+without either flag, in the same time; fog gets the filter and the
+spread check, and the park's hybrid keeps within 0.18-0.26 m. Its 3.6 m
+(seed 1) is 1.8 s in, while GNSS is still placing the robot, and is
+there without either flag too. The fog runs take 1.3-1.8 times as
+long as without the spread check.
+
 ### How crowded is Nishi-Shinjuku?
 
 The pedestrians above (60 for a crowd, 150 at rush hour) are made up.

@@ -566,29 +566,17 @@ pub(crate) fn downsample(points: &[Vec3]) -> Vec<Vec3> {
     voxel_downsample(points, SCAN_VOXEL_M)
 }
 
-/// When the localizer drops the scan's isolated points
-/// ([`weather_filter`]) before matching.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WeatherFiltering {
-    /// Never (the default).
-    Off,
-    /// Every scan (`--weather-filter`).
-    Always,
-    /// While [`FogDetector`] finds fog (`--weather-filter auto`).
-    InFog,
+/// `--weather-filter [auto]`: when the localizer drops the scan's
+/// isolated points ([`weather_filter`]) before matching.
+pub(crate) fn weather_filtering() -> WhenToApply {
+    static FILTER: std::sync::OnceLock<WhenToApply> = std::sync::OnceLock::new();
+    *FILTER.get_or_init(|| when_to_apply("--weather-filter"))
 }
 
-/// The `--weather-filter [auto]` option.
-pub(crate) fn weather_filtering() -> WeatherFiltering {
-    static FILTER: std::sync::OnceLock<WeatherFiltering> = std::sync::OnceLock::new();
-    *FILTER.get_or_init(|| {
-        let args: Vec<String> = std::env::args().collect();
-        match args.iter().position(|a| a == "--weather-filter") {
-            None => WeatherFiltering::Off,
-            Some(i) if args.get(i + 1).is_some_and(|a| a == "auto") => WeatherFiltering::InFog,
-            Some(_) => WeatherFiltering::Always,
-        }
-    })
+/// Whether anything asks [`FogDetector`]: `--weather-filter auto` or
+/// `--match-spread auto`.
+pub(crate) fn detects_fog() -> bool {
+    weather_filtering() == WhenToApply::InFog || match_spread() == WhenToApply::InFog
 }
 
 /// How close, meters, a point on an upward beam must be for
@@ -815,11 +803,34 @@ pub(crate) fn acceptable_from(m: &PointCloudMatch, seed: Pose2d) -> bool {
     acceptable(m) || (leafless() && tracks(m, seed))
 }
 
-/// `--match-spread`: a tracking match counts only if matches started
-/// around its seed settle with it ([`with_spread`]).
-pub(crate) fn match_spread() -> bool {
-    static SPREAD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SPREAD.get_or_init(|| std::env::args().any(|a| a == "--match-spread"))
+/// `--match-spread [auto]`: a tracking match counts only if matches
+/// started around its seed settle with it ([`with_spread`]); always, or
+/// with `auto` while [`FogDetector`] finds fog.
+pub(crate) fn match_spread() -> WhenToApply {
+    static SPREAD: std::sync::OnceLock<WhenToApply> = std::sync::OnceLock::new();
+    *SPREAD.get_or_init(|| when_to_apply("--match-spread"))
+}
+
+/// When an option that takes `auto` applies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WhenToApply {
+    /// Never (the option is not given).
+    Off,
+    /// Every scan (the option alone).
+    Always,
+    /// While [`FogDetector`] finds fog (the option followed by `auto`).
+    InFog,
+}
+
+/// Whether and when the command line's `flag` (optionally followed by
+/// `auto`) applies.
+fn when_to_apply(flag: &str) -> WhenToApply {
+    let args: Vec<String> = std::env::args().collect();
+    match args.iter().position(|a| a == flag) {
+        None => WhenToApply::Off,
+        Some(i) if args.get(i + 1).is_some_and(|a| a == "auto") => WhenToApply::InFog,
+        Some(_) => WhenToApply::Always,
+    }
 }
 
 /// How far, meters, [`with_spread`] moves the extra starts from the seed:

@@ -1,0 +1,1 @@
+- Example 152: `--match-spread auto` checks the matches' spread only while the fog detector finds fog; with `--weather-filter auto` too, every run reaches the goal on the LiDAR, fog at 0.07-0.26 m RMSE, and clear air and rain come out as without either flag in the same time.
