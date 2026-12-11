@@ -2218,6 +2218,60 @@ spread check, and the park's hybrid keeps within 0.18-0.26 m. Its 3.6 m
 there without either flag too. The fog runs take 1.3-1.8 times as
 long as without the spread check.
 
+### Thicker and thinner fog (`--visibility <m>`)
+
+`--visibility <m>` sets the visibility of `--weather fog` (default
+100 m, the warning threshold for dense fog) or `--weather snow`
+(default 500 m). Thinning the fog lets the beams reach further and
+leaves fewer of them ending in the fog's own echo. For an average
+target, and for beams with nothing to hit:
+
+| Visibility | LiDAR reach | empty beams echoed by the fog |
+|------------|-------------|-------------------------------|
+| 50 m | 19 m | 96 % |
+| 100 m | 28 m | 93 % |
+| 200 m | 40 m | 86 % |
+| 400 m | 54 m | 71 % |
+
+Fog on the aged leafless map, 2026-12-11 (RMSE, max; seeds 0 / 1 / 2
+for the hybrid with both flags on auto, seed 0 otherwise; the 100 m
+rows are the runs above). "neither" runs without `--weather-filter` or
+`--match-spread`; "auto" runs with both on auto; "cloud map" is the
+fresh cloud map with both on auto:
+
+| Area | Visibility | hybrid, neither | hybrid, auto | factor graph, auto | cloud map, auto | foggy |
+|------|------------|-----------------|--------------|--------------------|-----------------|-------|
+| Central Park | 50 m | not reached (27 m) | 0.41 / 2.74 / 1.77 m (2.9 / 16.8 / 9.9 m) | 0.15 m (0.5 m) | 0.25 m (2.3 m) | 100 % |
+| Central Park | 100 m | 0.14 m (seed 0) | 0.19 / 0.26 / 0.18 m (1.4 / 3.6 / 1.2 m) | 0.12 m (0.5 m) | 0.09 m (1.1 m) | 100 % |
+| Central Park | 200 m | 0.10 m (1.5 m) | 0.12 / 0.10 / 0.11 m (1.5 / 0.6 / 0.9 m) | 0.09 m (0.5 m) | 0.06 m (0.8 m) | 98 % |
+| Central Park | 400 m | 0.05 m (0.4 m) | 0.09 / 0.09 / 0.09 m (0.5-0.7 m) | 0.08 m (0.4 m) | 0.04 m (0.7 m) | 98 % |
+| Nishi-Shinjuku | 50 m | not reached (47 m) | 0.23 / 0.38 / 0.24 m (1.6 / 2.5 / 1.5 m) | 0.17 m (0.6 m) | 0.18 m (1.4 m) | 100 % |
+| Nishi-Shinjuku | 100 m | 0.19 m (seed 0) | 0.13 / 0.13 / 0.13 m (0.9-1.0 m) | 0.11 m (0.7 m) | 0.07 m (0.8 m) | 99 % |
+| Nishi-Shinjuku | 200 m | 0.07 m (0.5 m) | 0.09 / 0.09 / 0.09 m (0.4-0.6 m) | 0.08 m (0.3 m) | 0.04 m (0.3 m) | 84 % |
+| Nishi-Shinjuku | 400 m | 0.06 m (0.4 m) | 0.09 / 0.09 / 0.09 m (0.8-0.9 m) | 0.06 m (0.4 m) | 0.03 m (0.2 m) | 43 % |
+
+At 50 m the localizer without the flags loses its place within the
+first 200 m and does not reach the goal (in Nishi-Shinjuku it also
+waits 20 minutes for obstacles that are the fog's echoes). With both
+flags on auto every run reaches the goal, but the park's hybrid slips
+by up to 17 m (seed 1, with one safety stop) and runs at 0.4-2.7 m;
+the factor graph keeps within 0.15-0.17 m. So 50 m is past what the
+hybrid's gate can hold on the leafless map, and the graph, which leans
+on GNSS for most of the park, is the one to use there.
+
+From 200 m on the fog costs little, and the flags cost a little: the
+hybrid without them does as well or better (0.05-0.10 m against
+0.09-0.12 m), because the spread check drops good matches along with
+the bad. The detector finds fog in most scans at every visibility
+tried, since even at 400 m 71 % of the beams to the sky come back as
+echoes; between Nishi-Shinjuku's towers, where more beams hit a wall
+first, it falls to 84 % at 200 m and 43 % at 400 m. It switches the
+flags on from about 400 m, then, where they are no longer needed; a
+threshold on the echoes' share alone cannot tell how dense the fog is.
+The visibilities are the model's: how a real sensor's echo and reach
+change with the fog's droplets is only fitted at 100 m (see the fog
+section above).
+
 ### How crowded is Nishi-Shinjuku?
 
 The pedestrians above (60 for a crowd, 150 at rush hour) are made up.

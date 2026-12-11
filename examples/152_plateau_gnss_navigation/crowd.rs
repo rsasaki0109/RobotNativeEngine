@@ -35,9 +35,9 @@ pub(crate) enum Air {
     /// Nothing.
     #[default]
     Clear,
-    /// Dense fog: [`FOG_VISIBILITY_M`].
+    /// Dense fog: [`FOG_VISIBILITY_M`], or `--visibility`.
     Fog,
-    /// Moderate snowfall: [`SNOW_VISIBILITY_M`].
+    /// Moderate snowfall: [`SNOW_VISIBILITY_M`], or `--visibility`.
     Snow,
 }
 
@@ -74,15 +74,39 @@ const SNOW_HIT_SHARE: f64 = 0.02;
 /// (WADS: most snow returns within 5 m), m.
 const SNOW_ECHO_RANGE_M: (f64, f64) = (1.0, 6.0);
 
+/// `--visibility <m>`: the fog's or the snowfall's visibility instead of
+/// [`FOG_VISIBILITY_M`] or [`SNOW_VISIBILITY_M`].
+fn visibility_override_m() -> Option<f64> {
+    static VISIBILITY: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    *VISIBILITY.get_or_init(|| {
+        let args: Vec<String> = std::env::args().collect();
+        args.iter()
+            .position(|a| a == "--visibility")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+    })
+}
+
 impl Air {
+    /// Visibility, m: [`FOG_VISIBILITY_M`] or [`SNOW_VISIBILITY_M`], or
+    /// `--visibility`; infinite in clear air.
+    pub(crate) fn visibility_m(self) -> f64 {
+        match self {
+            Self::Clear => f64::INFINITY,
+            Self::Fog => visibility_override_m().unwrap_or(FOG_VISIBILITY_M),
+            Self::Snow => visibility_override_m().unwrap_or(SNOW_VISIBILITY_M),
+        }
+    }
+
     /// Extinction coefficient at the LiDAR's 905 nm for the range it loses,
     /// 1/m ([`FOG_EXTINCTION_TIMES_VISIBILITY`],
     /// [`SNOW_EXTINCTION_TIMES_VISIBILITY`]).
     pub(crate) fn extinction_per_m(self) -> f64 {
         match self {
             Self::Clear => 0.0,
-            Self::Fog => FOG_EXTINCTION_TIMES_VISIBILITY / FOG_VISIBILITY_M,
-            Self::Snow => SNOW_EXTINCTION_TIMES_VISIBILITY / SNOW_VISIBILITY_M,
+            Self::Fog => FOG_EXTINCTION_TIMES_VISIBILITY / self.visibility_m(),
+            Self::Snow => SNOW_EXTINCTION_TIMES_VISIBILITY / self.visibility_m(),
         }
     }
 
@@ -110,7 +134,7 @@ impl Air {
         match self {
             Self::Clear => range,
             Self::Fog => {
-                let fog = 2.0 * draws[1] * FOG_ECHO_TIMES_VISIBILITY_M / FOG_VISIBILITY_M;
+                let fog = 2.0 * draws[1] * FOG_ECHO_TIMES_VISIBILITY_M / self.visibility_m();
                 let stronger = fog >= 1.0 && target.is_none_or(|r| fog > echo(r));
                 if stronger {
                     let (near, far) = FOG_ECHO_RANGE_M;

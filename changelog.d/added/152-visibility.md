@@ -1,0 +1,1 @@
+- Example 152: `--visibility <m>` sets how dense `--weather fog` or `--weather snow` is; the README compares 50, 100, 200 and 400 m with and without `--weather-filter auto --match-spread auto`.
