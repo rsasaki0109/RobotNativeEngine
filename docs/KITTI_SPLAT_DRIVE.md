@@ -342,3 +342,18 @@ with the splat's surfaces standing on and beyond the road, spread over near rang
 sensor's height. The splat's returns 0.3-0.5 m above the ground carry about half of it:
 `--ground-snap 0.5` takes them as the road and the bias drops to -0.006 degrees per pair (a higher
 snap does no better), at the cost of flattening kerbs and other objects lower than that.
+Neither a range correction fitted on segments c and f (-0.0062 to -0.0067 degrees per pair) nor a
+depth-variance loss on the LiDAR views at training time (-0.010, and 8.4 % range error outside the
+camera's view against 5.1 %) removed what is left.
+
+**Off the recorded path, and against the real world's map.** On segment e, each odd frame's scan
+was localized by GICP against a map of the even frames' real scans, started 0.6 m and 1 degree off.
+Real scans land 0.011 m from the truth (median; an optimistic control, the map being the same
+sensor's scans). Example 165's scans (`--planar-depth --ground --ground-snap 0.5`) land 0.13 m off
+on the recorded path and 0.13-0.16 m off with the sensor moved 0.5-2 m sideways, 93-97 % of them
+within 0.3 m and 1 degree: leaving the path costs little. The 0.13 m is the splat's geometry, not
+the rendering or the poses: against a map of simulated scans, simulated scans land 0.018 m off; the
+error against the real map changes smoothly along the street (lag-1 autocorrelation 0.5, mostly
+forward), and the splat's Velodyne poses agree with the real scans' SLAM trajectory to 1-2 cm over
+1-10 frames. So a test run entirely in the simulator sees about 0.02 m, while simulated scans
+matched to a map of the real place are off by the splat's range error (2-5 %, 0.1-0.3 m at 5-10 m).
