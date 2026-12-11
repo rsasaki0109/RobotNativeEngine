@@ -1,5 +1,5 @@
 schema_version = 1
-release_version = "0.4.0"
+release_version = "0.4.1"
 baseline_revision = "aa4aa7b46bcb3486042b346be6dfdd14b7cbcf6a"
 baseline_tree = "41e0c9db2aee1bc65c92804a3fd022984d8f1629"
 cargo_semver_checks_version = "0.49.0"

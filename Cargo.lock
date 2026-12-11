@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "active_slam_explore"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_core",
@@ -29,7 +29,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "agent_policy"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_ecs",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "asset_hot_reload"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_assets",
 ]
@@ -582,7 +582,7 @@ checksum = "1e748733b7cbc798e1434b6ac524f0c1ff2ab456fe201501e6497c8417a4fc33"
 
 [[package]]
 name = "calibrex_rig_bag"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_adapter_ros2",
  "rne_core",
@@ -633,7 +633,7 @@ dependencies = [
 
 [[package]]
 name = "car_race"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -735,7 +735,7 @@ checksum = "c8d4a3bb8b1e0c1050499d1815f5ab16d04f0959b233085fb31653fbfc9d98f9"
 
 [[package]]
 name = "clutter_pick_place_e2e"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
@@ -761,7 +761,7 @@ dependencies = [
 
 [[package]]
 name = "collision_bake"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_collision_bake",
  "rne_core",
@@ -825,7 +825,7 @@ dependencies = [
 
 [[package]]
 name = "contact_closed_form"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "contact_motor_stages"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "flate2",
  "postcard",
@@ -854,7 +854,7 @@ dependencies = [
 
 [[package]]
 name = "contact_slide"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -867,7 +867,7 @@ dependencies = [
 
 [[package]]
 name = "control_eval_demo"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -924,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "cpu_render"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_math",
@@ -1032,7 +1032,7 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
 name = "deformable_cable"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_assets",
  "rne_deformable",
@@ -1045,7 +1045,7 @@ dependencies = [
 
 [[package]]
 name = "deformable_cloth"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_assets",
  "rne_deformable",
@@ -1079,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "diff_drive_dataset_capture"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_core",
@@ -1095,7 +1095,7 @@ dependencies = [
 
 [[package]]
 name = "diff_drive_lidar"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_data",
@@ -1163,7 +1163,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "drjohnson_euroc_export"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_ai",
@@ -1178,7 +1178,7 @@ dependencies = [
 
 [[package]]
 name = "dynamics_diagnostics"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_dynamics",
  "rne_ecs",
@@ -1204,7 +1204,7 @@ checksum = "91622ff5e7162018101f2fea40d6ebf4a78bbe5a49736a2020649edf9693679e"
 
 [[package]]
 name = "elevator_call_button"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -1217,7 +1217,7 @@ dependencies = [
 
 [[package]]
 name = "elevator_ride"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "episode_diff_drive"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
@@ -1329,7 +1329,7 @@ dependencies = [
 
 [[package]]
 name = "external_urdf"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_render",
@@ -1337,7 +1337,7 @@ dependencies = [
 
 [[package]]
 name = "falling_cube"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -1388,7 +1388,7 @@ checksum = "1d674e81391d1e1ab681a28d99df07927c6d4aa5b027d7da16ba32d1d21ecd99"
 
 [[package]]
 name = "flagship_validation_workflow"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "bevy_ecs",
@@ -1530,14 +1530,14 @@ dependencies = [
 
 [[package]]
 name = "g1_commanded_locomotion"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "g1_forward_stride"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_math",
@@ -1545,7 +1545,7 @@ dependencies = [
 
 [[package]]
 name = "g1_head_splat_background"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_ai",
@@ -1560,14 +1560,14 @@ dependencies = [
 
 [[package]]
 name = "g1_heading_turn"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "g1_learned_stride"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_math",
@@ -1575,7 +1575,7 @@ dependencies = [
 
 [[package]]
 name = "g1_photoreal_capture"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -1587,7 +1587,7 @@ dependencies = [
 
 [[package]]
 name = "g1_rgbd_sensor"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -1608,7 +1608,7 @@ dependencies = [
 
 [[package]]
 name = "g1_sim2sim"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_ai",
@@ -1626,7 +1626,7 @@ dependencies = [
 
 [[package]]
 name = "g1_stride_gif"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -1638,7 +1638,7 @@ dependencies = [
 
 [[package]]
 name = "g1_sustained_walk_gif"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -1650,7 +1650,7 @@ dependencies = [
 
 [[package]]
 name = "g1_workbench_mission"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
@@ -1801,7 +1801,7 @@ dependencies = [
 
 [[package]]
 name = "gltf_humanoid_gpu"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_math",
@@ -1821,7 +1821,7 @@ dependencies = [
 
 [[package]]
 name = "gnss_lidar_navigation"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_adapter_gnsspp",
@@ -1838,7 +1838,7 @@ dependencies = [
 
 [[package]]
 name = "go2_authority_turn"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_math",
@@ -1846,7 +1846,7 @@ dependencies = [
 
 [[package]]
 name = "go2_contact_terrain"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_dynamics",
  "rne_ecs",
@@ -1859,7 +1859,7 @@ dependencies = [
 
 [[package]]
 name = "go2_door"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "go2_indoor",
  "png",
@@ -1879,7 +1879,7 @@ dependencies = [
 
 [[package]]
 name = "go2_fall_vs_save"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -1891,7 +1891,7 @@ dependencies = [
 
 [[package]]
 name = "go2_feedback_trot"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_locomotion",
@@ -1901,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "go2_heading_steer"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -1914,7 +1914,7 @@ dependencies = [
 
 [[package]]
 name = "go2_indoor"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ecs",
  "rne_math",
@@ -1926,7 +1926,7 @@ dependencies = [
 
 [[package]]
 name = "go2_jump"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_math",
@@ -1965,7 +1965,7 @@ dependencies = [
 
 [[package]]
 name = "go2_learned_sprint"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_math",
@@ -1973,7 +1973,7 @@ dependencies = [
 
 [[package]]
 name = "go2_learned_turn"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -1985,7 +1985,7 @@ dependencies = [
 
 [[package]]
 name = "go2_learning"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_core",
@@ -2002,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "go2_mid360_navigation"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "go2_indoor",
  "image",
@@ -2022,7 +2022,7 @@ dependencies = [
 
 [[package]]
 name = "go2_mid360_room"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -2038,7 +2038,7 @@ dependencies = [
 
 [[package]]
 name = "go2_native_backend"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -2053,7 +2053,7 @@ dependencies = [
 
 [[package]]
 name = "go2_parallel_rl"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_locomotion",
@@ -2063,7 +2063,7 @@ dependencies = [
 
 [[package]]
 name = "go2_people"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_ai",
@@ -2082,7 +2082,7 @@ dependencies = [
 
 [[package]]
 name = "go2_pure_torque"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_math",
@@ -2090,7 +2090,7 @@ dependencies = [
 
 [[package]]
 name = "go2_push_recovery"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_legged",
@@ -2099,7 +2099,7 @@ dependencies = [
 
 [[package]]
 name = "go2_steered_turn"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_math",
@@ -2107,7 +2107,7 @@ dependencies = [
 
 [[package]]
 name = "go2_stepped_turn"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -2119,7 +2119,7 @@ dependencies = [
 
 [[package]]
 name = "go2_terrain_trot"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_dynamics",
  "rne_ecs",
@@ -2132,7 +2132,7 @@ dependencies = [
 
 [[package]]
 name = "go2_torque_policy"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_math",
@@ -2140,7 +2140,7 @@ dependencies = [
 
 [[package]]
 name = "go2_torque_turn"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_math",
@@ -2148,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "go2_turn_gif"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -2160,7 +2160,7 @@ dependencies = [
 
 [[package]]
 name = "go2_velocity_terrain"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_math",
@@ -2168,7 +2168,7 @@ dependencies = [
 
 [[package]]
 name = "go2_walk_vs_stand_push"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -2180,7 +2180,7 @@ dependencies = [
 
 [[package]]
 name = "goal_conditioned_agent"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_ecs",
@@ -2307,7 +2307,7 @@ dependencies = [
 
 [[package]]
 name = "heavy_grasp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -2328,7 +2328,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hello_world"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "rne_core",
@@ -2351,7 +2351,7 @@ checksum = "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df"
 
 [[package]]
 name = "house_3dgs_hybrid"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_math",
@@ -2365,7 +2365,7 @@ dependencies = [
 
 [[package]]
 name = "house_mobile_lift_hero"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "image",
@@ -2385,7 +2385,7 @@ dependencies = [
 
 [[package]]
 name = "humanoid_stand"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
@@ -2432,7 +2432,7 @@ checksum = "89194689a993ab15268672e99e7b0e19da2da3268ac682e8f02d29d4d1434cd7"
 
 [[package]]
 name = "imu_dead_reckoning"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -2464,7 +2464,7 @@ checksum = "a257582fdcde896fd96463bf2d40eefea0580021c0712a0e2b028b60b47a837a"
 
 [[package]]
 name = "interactive_viewer"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64",
  "rne_ai",
@@ -2500,7 +2500,7 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
 name = "isolated_motor_construction_collector"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "flate2",
  "postcard",
@@ -2622,7 +2622,7 @@ checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
 name = "kick_comparison"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_ai",
@@ -2642,7 +2642,7 @@ dependencies = [
 
 [[package]]
 name = "kitti_splat_drive"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_core",
@@ -2658,7 +2658,7 @@ dependencies = [
 
 [[package]]
 name = "latency_in_the_loop"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -2688,7 +2688,7 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "legged_pattern"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_legged",
 ]
@@ -2739,7 +2739,7 @@ dependencies = [
 
 [[package]]
 name = "lidar_render"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_data",
@@ -2756,7 +2756,7 @@ dependencies = [
 
 [[package]]
 name = "lifelong_slam"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -2776,7 +2776,7 @@ dependencies = [
 
 [[package]]
 name = "lift_pick_place_hero"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -2823,7 +2823,7 @@ dependencies = [
 
 [[package]]
 name = "locomotion_vectorized"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
@@ -2914,21 +2914,21 @@ dependencies = [
 
 [[package]]
 name = "mobile_clutter_pick_place_e2e"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "mobile_lift_friction_pick_place"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "mobile_manipulator_arm"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -2941,84 +2941,84 @@ dependencies = [
 
 [[package]]
 name = "mobile_manipulator_curriculum"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "mobile_manipulator_episode"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "mobile_manipulator_grasp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "mobile_manipulator_lift"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "mobile_manipulator_lift_pick_place"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "mobile_manipulator_place"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "mobile_manipulator_reach"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "mobile_manipulator_transport"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "mobile_manipulator_vectorized"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "mobile_manipulator_wrist_cam"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "mobile_so101_clutter"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "motion_planning"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ecs",
  "rne_math",
@@ -3029,7 +3029,7 @@ dependencies = [
 
 [[package]]
 name = "motion_planning_media"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_ai",
@@ -3065,7 +3065,7 @@ dependencies = [
 
 [[package]]
 name = "multi_floor_media"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -3082,7 +3082,7 @@ dependencies = [
 
 [[package]]
 name = "multi_floor_mission"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_math",
  "rne_nav",
@@ -3090,7 +3090,7 @@ dependencies = [
 
 [[package]]
 name = "multi_robot_agent"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_math",
@@ -3099,7 +3099,7 @@ dependencies = [
 
 [[package]]
 name = "multi_robot_avoidance"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_math",
  "rne_nav",
@@ -3107,7 +3107,7 @@ dependencies = [
 
 [[package]]
 name = "multi_robot_collision"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
@@ -3164,7 +3164,7 @@ dependencies = [
 
 [[package]]
 name = "nav_elevation_icp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_math",
  "rne_nav",
@@ -3173,7 +3173,7 @@ dependencies = [
 
 [[package]]
 name = "nav_map_media"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_math",
@@ -3185,7 +3185,7 @@ dependencies = [
 
 [[package]]
 name = "nav_occupancy_grid"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ecs",
  "rne_math",
@@ -3194,7 +3194,7 @@ dependencies = [
 
 [[package]]
 name = "nav_planning"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_math",
  "rne_nav",
@@ -3202,7 +3202,7 @@ dependencies = [
 
 [[package]]
 name = "nav_slam_mapping"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ecs",
  "rne_nav",
@@ -3211,7 +3211,7 @@ dependencies = [
 
 [[package]]
 name = "nav_slam_physics"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_data",
@@ -3598,21 +3598,21 @@ dependencies = [
 
 [[package]]
 name = "office_agv_delivery"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "office_agv_desk_place"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "office_agv_shared_aisle"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
@@ -3757,7 +3757,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "perception_tasks"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_core",
@@ -3832,7 +3832,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "plateau_drone_gif"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -3855,7 +3855,7 @@ dependencies = [
 
 [[package]]
 name = "plateau_gnss_navigation"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -3899,7 +3899,7 @@ dependencies = [
 
 [[package]]
 name = "policy_artifact"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
@@ -3932,7 +3932,7 @@ checksum = "c33a9471896f1c69cecef8d20cbe2f7accd12527ce60845ff44c153bb2a21b49"
 
 [[package]]
 name = "position_motor_calibration"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "postcard",
  "rapier3d",
@@ -4113,7 +4113,7 @@ dependencies = [
 
 [[package]]
 name = "quadruped_stand"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
@@ -4322,7 +4322,7 @@ dependencies = [
 
 [[package]]
 name = "render_clear"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_render",
  "rne_render_wgpu",
@@ -4330,7 +4330,7 @@ dependencies = [
 
 [[package]]
 name = "render_primitives"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ecs",
  "rne_math",
@@ -4354,7 +4354,7 @@ checksum = "47b34b781b31e5d73e9fbc8689c70551fd1ade9a19e3e28cfec8580a79290cc4"
 
 [[package]]
 name = "rne_accelerator_contract"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "serde",
@@ -4366,7 +4366,7 @@ dependencies = [
 
 [[package]]
 name = "rne_adapter_gnsspp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cc",
  "rne_gnss",
@@ -4376,7 +4376,7 @@ dependencies = [
 
 [[package]]
 name = "rne_adapter_lidarloc"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_math",
  "thiserror 2.0.18",
@@ -4384,7 +4384,7 @@ dependencies = [
 
 [[package]]
 name = "rne_adapter_ros2"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "rne_core",
@@ -4397,7 +4397,7 @@ dependencies = [
 
 [[package]]
 name = "rne_adapter_ssl"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "prost",
  "thiserror 2.0.18",
@@ -4405,7 +4405,7 @@ dependencies = [
 
 [[package]]
 name = "rne_ai"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "bevy_ecs",
@@ -4431,7 +4431,7 @@ dependencies = [
 
 [[package]]
 name = "rne_asset_cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -4468,7 +4468,7 @@ dependencies = [
 
 [[package]]
 name = "rne_assets"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "rne_data",
@@ -4488,7 +4488,7 @@ dependencies = [
 
 [[package]]
 name = "rne_collision_bake"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_math",
  "rne_physics",
@@ -4500,7 +4500,7 @@ dependencies = [
 
 [[package]]
 name = "rne_compatibility_suite"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "rne_accelerator_contract",
@@ -4524,7 +4524,7 @@ dependencies = [
 
 [[package]]
 name = "rne_core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "rne_math",
@@ -4535,7 +4535,7 @@ dependencies = [
 
 [[package]]
 name = "rne_data"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "rne_core",
@@ -4550,7 +4550,7 @@ dependencies = [
 
 [[package]]
 name = "rne_deformable"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "bevy_ecs",
@@ -4564,7 +4564,7 @@ dependencies = [
 
 [[package]]
 name = "rne_determinism_tests"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "rne_ai",
@@ -4582,7 +4582,7 @@ dependencies = [
 
 [[package]]
 name = "rne_dynamics"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "rne_ecs",
@@ -4595,7 +4595,7 @@ dependencies = [
 
 [[package]]
 name = "rne_dynamics_tests"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "rne_core",
@@ -4610,7 +4610,7 @@ dependencies = [
 
 [[package]]
 name = "rne_ecs"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "serde",
@@ -4620,7 +4620,7 @@ dependencies = [
 
 [[package]]
 name = "rne_explore"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_math",
  "rne_nav",
@@ -4628,7 +4628,7 @@ dependencies = [
 
 [[package]]
 name = "rne_fuzz_smoke"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_data",
  "rne_mjcf",
@@ -4644,7 +4644,7 @@ dependencies = [
 
 [[package]]
 name = "rne_gnss"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "bevy_ecs",
@@ -4656,7 +4656,7 @@ dependencies = [
 
 [[package]]
 name = "rne_hardware_gateway"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "rne_ai",
@@ -4668,7 +4668,7 @@ dependencies = [
 
 [[package]]
 name = "rne_hardware_lekiwi"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_hardware_gateway",
@@ -4680,7 +4680,7 @@ dependencies = [
 
 [[package]]
 name = "rne_legged"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "rne_math",
@@ -4690,7 +4690,7 @@ dependencies = [
 
 [[package]]
 name = "rne_locomotion"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_dynamics",
@@ -4705,7 +4705,7 @@ dependencies = [
 
 [[package]]
 name = "rne_log"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_data",
@@ -4720,7 +4720,7 @@ dependencies = [
 
 [[package]]
 name = "rne_math"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "glam",
@@ -4729,7 +4729,7 @@ dependencies = [
 
 [[package]]
 name = "rne_mjcf"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_urdf_import",
  "roxmltree",
@@ -4738,7 +4738,7 @@ dependencies = [
 
 [[package]]
 name = "rne_mobility_benchmark"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "rne_ai",
@@ -4761,7 +4761,7 @@ dependencies = [
 
 [[package]]
 name = "rne_nav"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "bevy_ecs",
@@ -4774,7 +4774,7 @@ dependencies = [
 
 [[package]]
 name = "rne_oc"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "rne_dynamics",
@@ -4788,7 +4788,7 @@ dependencies = [
 
 [[package]]
 name = "rne_openscenario"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -4803,7 +4803,7 @@ dependencies = [
 
 [[package]]
 name = "rne_physics"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "bevy_ecs",
@@ -4818,7 +4818,7 @@ dependencies = [
 
 [[package]]
 name = "rne_physics_analytic"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -4829,7 +4829,7 @@ dependencies = [
 
 [[package]]
 name = "rne_physics_conformance"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -4845,7 +4845,7 @@ dependencies = [
 
 [[package]]
 name = "rne_physics_conformance_suite"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "rne_ai",
@@ -4863,7 +4863,7 @@ dependencies = [
 
 [[package]]
 name = "rne_physics_mujoco"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "mujoco-rs",
  "rne_core",
@@ -4876,7 +4876,7 @@ dependencies = [
 
 [[package]]
 name = "rne_physics_native"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_dynamics",
@@ -4892,7 +4892,7 @@ dependencies = [
 
 [[package]]
 name = "rne_physics_rapier"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "postcard",
@@ -4907,7 +4907,7 @@ dependencies = [
 
 [[package]]
 name = "rne_planning"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "bevy_ecs",
@@ -4922,7 +4922,7 @@ dependencies = [
 
 [[package]]
 name = "rne_plateau"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "earcutr",
  "image",
@@ -4940,7 +4940,7 @@ dependencies = [
 
 [[package]]
 name = "rne_plateau_import"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -4949,7 +4949,7 @@ dependencies = [
 
 [[package]]
 name = "rne_plugin"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "libloading",
  "rne_plugin_sdk",
@@ -4961,22 +4961,22 @@ dependencies = [
 
 [[package]]
 name = "rne_plugin_example_velocity_servo"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_plugin_sdk",
 ]
 
 [[package]]
 name = "rne_plugin_legacy_v2_fixture"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "rne_plugin_sdk"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "rne_py"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "pyo3",
@@ -4987,7 +4987,7 @@ dependencies = [
 
 [[package]]
 name = "rne_py_locomotion"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "pyo3",
  "rne_locomotion",
@@ -4996,7 +4996,7 @@ dependencies = [
 
 [[package]]
 name = "rne_render"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "bevy_ecs",
@@ -5015,7 +5015,7 @@ dependencies = [
 
 [[package]]
 name = "rne_render_3dgs"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "glam",
@@ -5032,7 +5032,7 @@ dependencies = [
 
 [[package]]
 name = "rne_render_cpu"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "glam",
@@ -5044,7 +5044,7 @@ dependencies = [
 
 [[package]]
 name = "rne_render_wgpu"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "bytemuck",
@@ -5062,7 +5062,7 @@ dependencies = [
 
 [[package]]
 name = "rne_robot"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "bevy_ecs",
@@ -5078,7 +5078,7 @@ dependencies = [
 
 [[package]]
 name = "rne_scenario_scale"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "rne_openscenario",
@@ -5089,7 +5089,7 @@ dependencies = [
 
 [[package]]
 name = "rne_sdf"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_urdf_import",
  "roxmltree",
@@ -5098,7 +5098,7 @@ dependencies = [
 
 [[package]]
 name = "rne_sensor"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "bevy_ecs",
@@ -5117,7 +5117,7 @@ dependencies = [
 
 [[package]]
 name = "rne_slam"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "bevy_ecs",
@@ -5131,7 +5131,7 @@ dependencies = [
 
 [[package]]
 name = "rne_sumo"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_traffic",
  "roxmltree",
@@ -5140,7 +5140,7 @@ dependencies = [
 
 [[package]]
 name = "rne_traci"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ecs",
  "rne_traffic",
@@ -5150,7 +5150,7 @@ dependencies = [
 
 [[package]]
 name = "rne_traffic"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "rne_core",
@@ -5163,7 +5163,7 @@ dependencies = [
 
 [[package]]
 name = "rne_urdf_import"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "rne_collision_bake",
@@ -5181,7 +5181,7 @@ dependencies = [
 
 [[package]]
 name = "rne_usd"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "rne_math",
@@ -5190,7 +5190,7 @@ dependencies = [
 
 [[package]]
 name = "rne_wbc"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "rne_dynamics",
@@ -5205,7 +5205,7 @@ dependencies = [
 
 [[package]]
 name = "rne_world"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "approx",
  "bevy_ecs",
@@ -5218,7 +5218,7 @@ dependencies = [
 
 [[package]]
 name = "robot_kinematics"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ecs",
  "rne_math",
@@ -5228,7 +5228,7 @@ dependencies = [
 
 [[package]]
 name = "robot_workbench"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "base64",
@@ -5344,7 +5344,7 @@ dependencies = [
 
 [[package]]
 name = "scene_episode"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
  "rne_ecs",
@@ -5358,7 +5358,7 @@ dependencies = [
 
 [[package]]
 name = "scene_load"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_assets",
  "rne_core",
@@ -5373,7 +5373,7 @@ dependencies = [
 
 [[package]]
 name = "scene_replay_render"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_math",
@@ -5482,7 +5482,7 @@ dependencies = [
 
 [[package]]
 name = "shared_world_agent"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
@@ -5495,7 +5495,7 @@ checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
 name = "showcase_captures"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "png",
@@ -5660,7 +5660,7 @@ dependencies = [
 
 [[package]]
 name = "ssl_adapter_smoke"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "prost",
  "rne_adapter_ssl",
@@ -5668,7 +5668,7 @@ dependencies = [
 
 [[package]]
 name = "ssl_physics_coupling"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_adapter_ssl",
  "rne_ai",
@@ -5676,7 +5676,7 @@ dependencies = [
 
 [[package]]
 name = "ssl_small_pitch"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
@@ -5695,7 +5695,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "street_splat_nav"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_math",
@@ -5975,7 +5975,7 @@ dependencies = [
 
 [[package]]
 name = "traffic_city_replay"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "rne_core",
@@ -5986,14 +5986,14 @@ dependencies = [
 
 [[package]]
 name = "trainer"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "tsukuba_3dgs_background"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_math",
@@ -6006,7 +6006,7 @@ dependencies = [
 
 [[package]]
 name = "tsukuba_3dgs_depth"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_math",
@@ -6019,21 +6019,21 @@ dependencies = [
 
 [[package]]
 name = "tsukuba_confirmation"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "tsukuba_full_run"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "tsukuba_plateau_backdrop"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_ai",
@@ -6062,7 +6062,7 @@ checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
 name = "uav_race"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_core",
@@ -6107,7 +6107,7 @@ checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
 
 [[package]]
 name = "unitree_g1_cloth_handling"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_ai",
@@ -6118,7 +6118,7 @@ dependencies = [
 
 [[package]]
 name = "unitree_g1_dex3_pick_place"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_ai",
@@ -6129,14 +6129,14 @@ dependencies = [
 
 [[package]]
 name = "unitree_g1_factory_inspection"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "unitree_g1_gif"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -6148,7 +6148,7 @@ dependencies = [
 
 [[package]]
 name = "unitree_g1_parts_pick_place"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -6160,7 +6160,7 @@ dependencies = [
 
 [[package]]
 name = "unitree_go2_gif"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -6172,7 +6172,7 @@ dependencies = [
 
 [[package]]
 name = "urdf_import"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ecs",
  "rne_urdf_import",
@@ -6180,7 +6180,7 @@ dependencies = [
 
 [[package]]
 name = "urdf_mesh_render"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ecs",
  "rne_math",
@@ -6225,14 +6225,14 @@ dependencies = [
 
 [[package]]
 name = "vectorized_episode"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_ai",
 ]
 
 [[package]]
 name = "vehicle_dynamics_compare"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -6264,7 +6264,7 @@ dependencies = [
 
 [[package]]
 name = "warehouse_fleet"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "png",
  "rne_core",
@@ -6280,7 +6280,7 @@ dependencies = [
 
 [[package]]
 name = "warehouse_logistics"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -6297,7 +6297,7 @@ dependencies = [
 
 [[package]]
 name = "warehouse_relay"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "image",
  "png",
@@ -6644,7 +6644,7 @@ dependencies = [
 
 [[package]]
 name = "whole_body_control"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_dynamics",
  "rne_ecs",
@@ -6976,7 +6976,7 @@ checksum = "3ae8337f8a065cfc972643663ea4279e04e7256de865aa66fe25cec5fb912d3f"
 
 [[package]]
 name = "xtask"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "image",

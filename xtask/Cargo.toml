@@ -16,7 +16,7 @@ rne_accelerator_contract = { workspace = true }
 rne_assets = { workspace = true }
 rne_ai = { workspace = true }
 rne_asset_cli = { workspace = true }
-rne_compatibility_suite = { version = "=0.4.0", path = "../tests/compatibility" }
+rne_compatibility_suite = { version = "=0.4.1", path = "../tests/compatibility" }
 rne_core = { workspace = true }
 rne_data = { workspace = true }
 rne_fuzz_smoke = { workspace = true }

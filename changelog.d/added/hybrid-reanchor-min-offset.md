@@ -1,1 +1,0 @@
-- `rne_slam`: `HybridLocalizerConfig::gnss_reanchor_min_offset_m`, the least offset a run of rejected RTK fixes must show to take charge from a 3D LiDAR that keeps it. After a long stretch without an RTK fix that agrees with the map, the wheels drift by decimetres, and wrongly fixed solutions a few decimetres off could pass the departure check. Example 152 sets it to 1 m.

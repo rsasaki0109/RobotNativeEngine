@@ -2691,7 +2691,7 @@ report = {{ path = "{report_name}", sha256 = "{}" }}
             report.to_json_pretty().unwrap(),
         )
         .unwrap();
-        let release_name = "rne-0.4.0-x86_64-unknown-linux-gnu.tar.gz";
+        let release_name = "rne-0.4.1-x86_64-unknown-linux-gnu.tar.gz";
         fs::write(temp.path().join(release_name), b"official release archive").unwrap();
         fs::write(temp.path().join("submission.json"), b"candidate bytes").unwrap();
         fs::write(temp.path().join("stdout.txt"), b"passed\n").unwrap();
@@ -2711,7 +2711,7 @@ report = {{ path = "{report_name}", sha256 = "{}" }}
             "repository": "https://github.com/external-owner/gazebo",
             "revision": "1111111111111111111111111111111111111111",
             "author_assistance": false,
-            "release_tag": "v0.4.0",
+            "release_tag": "v0.4.1",
             "release_target": "x86_64-unknown-linux-gnu",
             "operating_system": "linux",
             "architecture": "x86_64",
@@ -2736,7 +2736,7 @@ report = {{ path = "{report_name}", sha256 = "{}" }}
         let manifest_text = format!(
             r#"
 schema_version = 9
-release_version = "0.4.0"
+release_version = "0.4.1"
 project_owner = "project-owner"
 minimum_stability_days = 183
 minimum_external_projects = 2

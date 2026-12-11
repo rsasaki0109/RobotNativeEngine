@@ -814,7 +814,7 @@ After merging release changes, set `RNE_VERSION` to the exact version being
 shipped and run the clean release gate before creating generated release notes:
 
 ```bash
-RNE_VERSION=0.4.0
+RNE_VERSION=0.4.1
 cargo run --locked -p xtask -- ci
 cargo run --locked -p xtask -- release-exit --output artifacts/release-exit/report.json
 git diff --exit-code

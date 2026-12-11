@@ -1,8 +1,8 @@
 {
   "kind": "rne_one_zero_readiness_report",
   "schema_version": 1,
-  "manifest_sha256": "sha256:7a8e7eb640059141857f1883488c22b213a140e75bd1e8104063e6cd76ff8986",
-  "release_version": "0.4.0",
+  "manifest_sha256": "sha256:2f3966977003ab496350b7c3fe7634c7f2b64d161a0e4a328e092d5468f3f147",
+  "release_version": "0.4.1",
   "as_of": "2026-09-26",
   "candidate_revision": "aa4aa7b46bcb3486042b346be6dfdd14b7cbcf6a",
   "candidate_tree": "41e0c9db2aee1bc65c92804a3fd022984d8f1629",
@@ -69,6 +69,7 @@
         "sha256:6c9c0e93b0d22e86ce87bb028f08e9005a008a9a6494f76acf52ebf78af48b2c",
         "sha256:6cec3d06de73e9443dc28139f0b4a1c300b227d5e32a92eb92d662892ed87217",
         "sha256:6e659e42ae0cd7970a10dcf21064d0a5d2f3531f18ff7a336e4a64c313f3647a",
+        "sha256:75b541f53701f25cd77023b7edbc4edcdea2291f53d75066cdae77b51c05503d",
         "sha256:7ea7b47394e3ab3541bb129d9cb7a7c673adaa49f7c7c0b64c3a4dc544e5ecc5",
         "sha256:87aea0aed415beb06bb321bf7d234516c53f16df3e1ccad1ef244e1d2beddeb2",
         "sha256:890bf3040331544873bdba7ffe3142d54f210f0475ec2fc64511a6defc6ab8a8",
@@ -79,16 +80,15 @@
         "sha256:9d8c2f31dae25f1a276124905acc0d432d14b4db346774b9ce90842c3cf9c1d3",
         "sha256:a17643456136ebb956a1d8f1a0ccb969e7636a98ace5e94c13a00fe1f80ee6fe",
         "sha256:a41686c482d86c73067aa404c5bb20dcb00b8c79cbced4407e50ea3a62c7bed5",
-        "sha256:ac9954b5f3d7f7d195ee44a80a6f87ee7cf0b7a2647ac4fdf8bae230b1eb9f2b",
         "sha256:ad79d0c78ed2f6bc45c3dcdfc4000e4e7897e42732ec48e22779bbd81424c332",
-        "sha256:ba587e0c0c42d75165f51b932559fe25cd652248d0d54a61148194aa9f47607d",
+        "sha256:bbc6c191fb44e8d2dce42caf4de40603cbb20bdd56a3b464543bb353756d0516",
         "sha256:be30a0bdc92f8fe099410f166c02abc096fab503d40a32b943f0aae7544ea2a8",
         "sha256:bf66f667d02795b1496481f2dfbc6c609070203d0fd98417494022ae7cda4caa",
         "sha256:c1770f8fa459e900b7118ec9454cf7df0ba1b7aa60ead57a56403f462ada1509",
         "sha256:c4cffa03ee47dfc92fe748cda9d7f84d5b0283ad20d44a6da1f4bbbe865d4264",
-        "sha256:c520232d064e9c9db00dfdf6a4678767caaf2068b3fa5869cd2c5890e023034b",
         "sha256:c71158474fe59b24f8cc37fefe54cbd8d7029caf839687f82af14449dd805036",
         "sha256:d09bf2d9079fe607373b6376c7fa4d0cbde3be4ce1787914702ccf4caa06aa16",
+        "sha256:d5766db496aae193d0ae1a273390052d8d73115fcdfdcab68df15cf65c0d6dab",
         "sha256:d69d3577146f3c20769b5e74593a32f720553567db6a80acab81e346f4b9f672",
         "sha256:d6e954b5baf91fadae0809dabd54ec67f8ff2a0b3ea05fe4fef73e4dd1d58246",
         "sha256:de0a74009df2054cb63e04b6614348078e82ec29451c67fe92d11e75d8db7b0e",
@@ -103,7 +103,7 @@
       "status": "passed",
       "detail": "release blocker registry has zero open P0/P1 entries",
       "evidence_sha256": [
-        "sha256:788ccf124e337108fa6017f01584c1bb8c7e8d5bc70fd7c2b1be0199a8e29f3d"
+        "sha256:ed67c2f7328d4faf1fe378e0e32df11130c423cc1c9e3db552ecc5cb00339854"
       ]
     },
     {
