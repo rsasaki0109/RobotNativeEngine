@@ -386,7 +386,7 @@ localizers keep it:
 | Shibuya | hybrid | – | 3/3 | 877-878 s | 0.01 m | 1 s | 0.0-1.2 s |
 | Shibuya | hybrid | ✓ | 3/3 | 894-935 s | 0.01 m | 0 s | 4.8-11.2 s |
 | Shibuya | factor graph | – | 3/3 | 877 s | 0.00 m | 0-1 s | 0.0-1.2 s |
-| Shibuya | factor graph | ✓ | 3/3 | 906-934 s | 0.00 m | 0 s | 4.7-11.3 s |
+| Shibuya | factor graph | ✓ | 3/3 | 905-934 s | 0.00 m | 0 s | 4.7-11.3 s |
 | Nishi-Shinjuku | hybrid | – | 3/3 | 1034-1036 s | 0.01 m | 84-87 s | 12.7-87.7 s |
 | Nishi-Shinjuku | hybrid | ✓ | 3/3 | 1048-1123 s | 0.01 m | 0 s | 8.6-15.9 s |
 | Nishi-Shinjuku | factor graph | – | 3/3 | 1033-1036 s | 0.00 m | 86-89 s | 9.4-88.2 s |
@@ -410,9 +410,14 @@ facades by metres, so a run must now be at least 1 m off
 without even the hybrid's departure check: in Shibuya it moved its window
 five times onto a run of RTK fixed solutions 2.2 m off, and stayed there
 for 12 s once the LiDAR lost the match (RMSE median 0.19 m, 4.3 m at
-worst). It now re-anchors only where the estimate has left the wheels
-(`gnss_reanchor_min_departure_ratio`), as the hybrid does; one seed in
-three still reaches 1.2–2.0 m for a moment, with and without `--avoid`.
+worst). Both localizers now re-anchor only on a run that agrees with
+where the wheels put the robot (`gnss_reanchor_min_departure_ratio`): a
+rebuilt street pulls the estimate off the odometry while the fixes stay
+with it, and a wrong fix jumps away from both. Checking only how far the
+estimate had left the wheels was not enough: they drift a metre over a
+long stretch without an agreeing fix, and a wrong run 1.2 m off passed.
+The factor graph's worst error in Shibuya at rush hour is now 0.02 m in
+every seed, with and without `--avoid`.
 The construction run's factor graph improves too (0.06 m, 2.40 m at
 worst, to 0.03 m, 0.11 m).
 
