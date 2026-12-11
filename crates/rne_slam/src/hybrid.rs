@@ -238,13 +238,14 @@ pub struct HybridLocalizerConfig {
     /// robot moves, the bias changes with the geometry. Zero by default.
     pub gnss_reanchor_min_travel_m: f64,
     /// With `lidar_keeps_charge`, the least share of a run's offset the
-    /// LiDAR estimate must have moved away from the wheels (since the last
-    /// RTK fixed fix that agreed with it) for the run to show the map
-    /// wrong. A rebuilt street pulls the matches,
-    /// and the estimate with them, off the odometry; a wrong RTK fix (the
-    /// ambiguities fixed wrongly in a canyon) jumps while the estimate
-    /// follows the wheels, and is not taken over. Zero (by default) takes
-    /// every run.
+    /// wheels must explain for the run to show the map wrong: the fixes
+    /// must lie within `1 - ratio` of the offset from where the odometry
+    /// alone (since the last RTK fixed fix that agreed with the estimate)
+    /// puts the robot. A rebuilt street pulls the matches, and the
+    /// estimate with them, off the odometry while the fixes stay with it; a
+    /// wrong RTK fix (the ambiguities fixed wrongly in a canyon) jumps away
+    /// from both, and is not taken over even after the wheels have drifted
+    /// by as much. Zero (by default) takes every run.
     pub gnss_reanchor_min_departure_ratio: f64,
     /// With `lidar_keeps_charge`, the least offset (meters) a run of
     /// rejected fixes must show for it to take charge from the LiDAR. The
@@ -1002,13 +1003,16 @@ impl HybridLocalizer {
         {
             return Ok(false);
         }
-        let estimate = self.ekf.pose();
-        let departure = self.agreed_dead_reckoned.map_or(f64::INFINITY, |a| {
-            (estimate.x_m - a.x_m).hypot(estimate.y_m - a.y_m)
-        });
         let offset = mx.hypot(my);
+        // How far the fixes sit from where the wheels put the robot: near
+        // zero where the map moved the estimate, the whole offset where the
+        // fixes jumped while the estimate followed the wheels.
+        let from_wheels = self.agreed_dead_reckoned.map_or(0.0, |a| {
+            (origin.x_m + mx - a.x_m).hypot(origin.y_m + my - a.y_m)
+        });
+        let ratio = self.config.gnss_reanchor_min_departure_ratio;
         if map_is_wrong
-            && (departure < self.config.gnss_reanchor_min_departure_ratio * offset
+            && ((ratio > 0.0 && offset - from_wheels < ratio * offset)
                 || offset < self.config.gnss_reanchor_min_offset_m)
         {
             // The estimate followed the wheels and the fixes jumped: RTK
@@ -2094,10 +2098,12 @@ mod tests {
     }
 
     /// The estimate drifts half a metre off the wheels while the matches
-    /// hold it (the wheels, not the map, are off), then RTK fixes its
-    /// ambiguities wrongly 0.3 m from the estimate; returns the source and
-    /// how far the estimate moved.
-    fn wrong_fix_after_wheel_drift(min_offset_m: f64) -> (LocalizationSource, f64) {
+    /// hold it, then a run of RTK fixed fixes reports `fix_x(held)`;
+    /// returns the source and how far the estimate moved.
+    fn fixes_after_wheel_drift(
+        min_offset_m: f64,
+        fix_x: impl Fn(f64) -> f64,
+    ) -> (LocalizationSource, f64) {
         let mut localizer = keeping_charge_at_13();
         localizer.config.gnss_reanchor_min_offset_m = min_offset_m;
         for step in 0..100 {
@@ -2108,23 +2114,35 @@ mod tests {
                 .unwrap();
         }
         let held = localizer.pose().x_m;
+        assert!(held < 12.6, "{held}");
         for step in 0..10 {
             let t = 6.0 + f64::from(step);
             localizer
                 .update_lidar_match(Some(&cloud_match(held, 0.0, [1e-4, 1e-4])), t)
                 .unwrap();
             localizer
-                .update_gnss(Some(&rtk_fixed(held - 0.3)), t)
+                .update_gnss(Some(&rtk_fixed(fix_x(held))), t)
                 .unwrap();
         }
         (localizer.source(), localizer.pose().x_m - held)
     }
 
     #[test]
-    fn a_wrong_fix_a_few_decimetres_off_does_not_take_over_past_the_min_offset() {
-        let (source, _) = wrong_fix_after_wheel_drift(0.0);
+    fn a_wrong_fix_away_from_drifted_wheels_does_not_take_over() {
+        // The wheels stand at 13, half a metre or more from the estimate;
+        // RTK fixes its ambiguities wrongly 0.3 m the other way.
+        let (source, moved) = fixes_after_wheel_drift(0.0, |held| held - 0.3);
+        assert_eq!(source, LocalizationSource::Lidar);
+        assert!(moved.abs() < 0.05, "{moved}");
+    }
+
+    #[test]
+    fn a_run_on_the_wheels_less_than_the_min_offset_off_does_not_take_over() {
+        // The fixes agree with the wheels at 13, as for a rebuilt street,
+        // but only half a metre from the estimate.
+        let (source, _) = fixes_after_wheel_drift(0.0, |_| 13.0);
         assert_eq!(source, LocalizationSource::Gnss);
-        let (source, moved) = wrong_fix_after_wheel_drift(1.0);
+        let (source, moved) = fixes_after_wheel_drift(1.0, |_| 13.0);
         assert_eq!(source, LocalizationSource::Lidar);
         assert!(moved.abs() < 0.05, "{moved}");
     }

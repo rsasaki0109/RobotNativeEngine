@@ -94,12 +94,14 @@ pub struct FactorGraphConfig {
     /// Spread of the rejected fixes' offsets allowed for re-anchoring,
     /// meters (or a tenth of the offset, if larger).
     pub gnss_reanchor_spread_m: f64,
-    /// The least share of a run's offset the estimate must have moved away
-    /// from the wheels since the last RTK fixed fix that agreed with it, for
-    /// the run to re-anchor the window. Where the map holds the estimate
-    /// to the wheels, a run of wrongly fixed solutions (the ambiguities
-    /// fixed wrongly in a canyon) is not taken over; an estimate that went
-    /// astray left the wheels behind. Zero (by default) takes every run.
+    /// The least share of a run's offset the wheels must explain for the
+    /// run to re-anchor the window: the fixes must lie within `1 - ratio`
+    /// of the offset from where the odometry alone (since the last RTK
+    /// fixed fix that agreed with the estimate) puts the robot. An estimate
+    /// that went astray left the wheels, and the fixes, behind; a run of
+    /// wrongly fixed solutions (the ambiguities fixed wrongly in a canyon)
+    /// jumps away from both, and is not taken over even after the wheels
+    /// have drifted by as much. Zero (by default) takes every run.
     pub gnss_reanchor_min_departure_ratio: f64,
     /// The particle filter's match is preferred unless the graph-seeded one
     /// scores higher by more than this.
@@ -403,11 +405,16 @@ impl FactorGraphLocalizer {
             self.rejected_offsets.remove(0);
             return;
         }
+        // How far the fixes sit from where the wheels put the robot: near
+        // zero where the estimate went astray, the whole offset where the
+        // fixes jumped while the estimate followed the wheels.
         let now = self.pose();
-        let departure = self
+        let offset = mx.hypot(my);
+        let from_wheels = self
             .agreed_dead_reckoned
-            .map_or(f64::INFINITY, |a| (now.x_m - a[0]).hypot(now.y_m - a[1]));
-        if departure < self.config.gnss_reanchor_min_departure_ratio * mx.hypot(my) {
+            .map_or(0.0, |a| (now.x_m + mx - a[0]).hypot(now.y_m + my - a[1]));
+        let ratio = self.config.gnss_reanchor_min_departure_ratio;
+        if ratio > 0.0 && offset - from_wheels < ratio * offset {
             // The estimate followed the wheels and the fixes jumped: RTK
             // fixed wrongly, the map is right. Start over.
             self.rejected_offsets.clear();
