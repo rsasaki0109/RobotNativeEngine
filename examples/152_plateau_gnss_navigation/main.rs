@@ -892,6 +892,13 @@ fn print_report(label: &str, report: &RunReport, wall_s: f64) {
         report.odometry_scale.0,
         report.odometry_scale.1,
     );
+    if let Some(share) = report.foggy_share {
+        println!(
+            "  {:<24} weather filter (auto): {:.0} % of the 3D scans taken as foggy",
+            "",
+            100.0 * share
+        );
+    }
     if !report.ghost_errors.is_empty() {
         let e = &report.ghost_errors;
         let rmse = (e.iter().map(|v| v * v).sum::<f64>() / e.len() as f64).sqrt();

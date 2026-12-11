@@ -7,7 +7,7 @@ use crate::avoid::Avoider;
 use crate::crowd::{pedestrian_range, Air, Weather};
 use crate::explain::{Explainer, Status};
 use crate::gnss::{GnssOutput, RobotGnss, SolutionLabel, BODY_HEIGHT_M};
-use crate::lidar3d;
+use crate::lidar3d::{self, WeatherFiltering};
 use crate::plateau::PlateauCity;
 use crate::traffic::{vehicle_range_planar, Movers, Street};
 use rne_core::DeterministicRng;
@@ -212,11 +212,21 @@ impl Localizer {
         let (movers, weather, truth) = sensed;
         let ground = city.ground_m(truth.x_m, truth.y_m);
         let points = lidar3d::scan(city, movers, weather, truth, ground, &mut state.rng);
-        let points = if lidar3d::weather_filtering() {
-            lidar3d::downsample(&lidar3d::weather_filter(&points))
-        } else {
-            lidar3d::downsample(&points)
+        let points = match lidar3d::weather_filtering() {
+            WeatherFiltering::Off => lidar3d::downsample(&points),
+            WeatherFiltering::Always => lidar3d::downsample(&lidar3d::weather_filter(&points)),
+            WeatherFiltering::InFog => {
+                let kept = lidar3d::weather_filter(&points);
+                let share = lidar3d::fog_share(&points, &kept);
+                if state.fog.update(share, lidar3d::LIDAR3D_PERIOD_S) {
+                    state.foggy_scans += 1;
+                    lidar3d::downsample(&kept)
+                } else {
+                    lidar3d::downsample(&points)
+                }
+            }
         };
+        state.scans += 1;
         self.match_lidar3d(map, city, &points, t, &mut state.matching);
         Some(points)
     }
@@ -332,6 +342,11 @@ struct Lidar3dState {
     rng: DeterministicRng,
     last_scan_s: f64,
     matching: MatchState,
+    /// `--weather-filter auto`'s judgement of the air.
+    fog: lidar3d::FogDetector,
+    /// Scans taken, and those filtered as foggy.
+    scans: usize,
+    foggy_scans: usize,
 }
 
 /// [`TIMEOUT_S`], or [`TIMEOUT_S_PER_M`] a metre of the route if longer.
@@ -400,7 +415,16 @@ impl Lidar3dState {
             rng: DeterministicRng::new(seed),
             last_scan_s: f64::NEG_INFINITY,
             matching: MatchState::new(lidarloc),
+            fog: lidar3d::FogDetector::default(),
+            scans: 0,
+            foggy_scans: 0,
         }
+    }
+
+    /// With `--weather-filter auto`, the share of the scans filtered.
+    fn foggy_share(&self) -> Option<f64> {
+        (lidar3d::weather_filtering() == WeatherFiltering::InFog && self.scans > 0)
+            .then(|| self.foggy_scans as f64 / self.scans as f64)
     }
 }
 
@@ -1043,6 +1067,9 @@ pub(crate) struct RunReport {
     /// Scan points near the mapped OpenStreetMap objects, placed by the
     /// estimated pose (with [`RunOptions::osm_remap`]; see `crate::remap`).
     pub osm_points: Vec<(f64, f64)>,
+    /// With `--weather-filter auto`, the share of the 3D scans taken as
+    /// foggy and filtered.
+    pub foggy_share: Option<f64>,
     /// The constellations the receiver tracked, e.g. "GPS+Galileo+QZSS".
     #[cfg_attr(not(feature = "capture"), allow(dead_code))]
     pub constellation: &'static str,
@@ -1378,6 +1405,7 @@ pub(crate) fn run(
         tick += 1;
     }
     report.duration_s = tick as f64 * DT_S;
+    report.foggy_share = lidar3d_state.foggy_share();
     (report.odometry_scale, report.ghost_odometry_scale) = odometry_scales(&hybrid, ghost.as_ref());
     report
 }

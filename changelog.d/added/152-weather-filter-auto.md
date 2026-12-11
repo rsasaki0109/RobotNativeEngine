@@ -1,0 +1,1 @@
+- Example 152: `--weather-filter auto` filters the 3D scans only while it finds fog, from the share of upward beams that come back within 6 m at isolated points (averaged over 5 s, with hysteresis); clear air and snow are never filtered, and the summary reports the share of scans filtered.

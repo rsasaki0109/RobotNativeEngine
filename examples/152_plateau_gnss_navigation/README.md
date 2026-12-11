@@ -2111,8 +2111,40 @@ trunks, edges, far ground between the rings):
 
 So it is a filter for fog, not for every day: a robot would switch it on
 when it knows it is in fog, as LiDARs can tell from their own scans
-(Heinzler et al. 2019 classify fog and rain from a scan's echoes). That
-switch is not modelled; the flag is on for the whole run.
+(Heinzler et al. 2019 classify fog and rain from a scan's echoes).
+
+`--weather-filter auto` does that. Upward beams find little near the
+sensor that stands alone, but in fog most of those that find nothing
+nearer than its reach come back a few metres out, at random ranges. The
+share of the upward beams that return within 6 m at a point the filter
+drops is, per scan over whole runs, a median of 0.29-0.52 in fog,
+0.03-0.05 in a crowd in rain and 0.01-0.03 in clear air and snow; but
+rain reaches 0.21 at times and fog between towers falls to 0.10. So it
+is averaged over 5 s, and the filter goes on above 0.12 and off below
+0.08. On 2026-12-11 (RMSE; seeds 0 / 1 / 2; share of scans filtered):
+
+| Area | Localizer, map, conditions | auto | filtered |
+|------|----------------------------|------|----------|
+| Nishi-Shinjuku | hybrid, cloud map, fog | 0.08 / 0.07 / 0.08 m | 99 % |
+| Nishi-Shinjuku | hybrid, aged leafless, fog | 0.13 / 0.13 / 0.13 m | 99 % |
+| Nishi-Shinjuku | factor graph, aged leafless, fog | 0.12 / 0.11 / 0.11 m | 99 % |
+| Nishi-Shinjuku | hybrid, aged leafless, crowd + rain | 0.06 / 0.06 / 0.06 m | 2-4 % |
+| Nishi-Shinjuku | hybrid, cloud map, clear / snow (seed 0) | 0.02 / 0.02 m | 0 % |
+| Central Park | hybrid, cloud map, fog | 0.10 / 0.13 / 0.12 m | 100 % |
+| Central Park | hybrid, aged leafless, fog | 0.58 / 0.66 / 0.16 m | 100 % |
+| Central Park | factor graph, aged leafless, fog | 0.13 / 0.15 / 0.13 m | 100 % |
+| Central Park | hybrid, aged leafless, crowd + rain | 0.06 / 0.05 / 0.05 m | 1-2 % |
+| Central Park | hybrid, cloud map, clear / snow (seed 0) | 0.02 / 0.02 m | 0 % |
+
+Clear air and snow are never filtered and come out exactly as without
+the flag; in rain a few percent of the scans are, at no cost. In fog
+the filter is on within seconds and stays on, and the cloud map gets
+through as with `--weather-filter`. The exception is the park's hybrid
+on the leafless map: the first seconds of fog unfiltered were enough to
+send two of its runs on another course, with errors up to 6.7 m (seed
+0) where the always-filtered runs stayed within 1.8 m. That pairing is
+sensitive in fog either way (0.12-0.24 m and up to 3.6 m unfiltered);
+the factor graph on the same map is not.
 
 ### How crowded is Nishi-Shinjuku?
 

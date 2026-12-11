@@ -566,11 +566,81 @@ pub(crate) fn downsample(points: &[Vec3]) -> Vec<Vec3> {
     voxel_downsample(points, SCAN_VOXEL_M)
 }
 
-/// `--weather-filter`: the localizer drops the scan's isolated points
+/// When the localizer drops the scan's isolated points
 /// ([`weather_filter`]) before matching.
-pub(crate) fn weather_filtering() -> bool {
-    static FILTER: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *FILTER.get_or_init(|| std::env::args().any(|a| a == "--weather-filter"))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WeatherFiltering {
+    /// Never (the default).
+    Off,
+    /// Every scan (`--weather-filter`).
+    Always,
+    /// While [`FogDetector`] finds fog (`--weather-filter auto`).
+    InFog,
+}
+
+/// The `--weather-filter [auto]` option.
+pub(crate) fn weather_filtering() -> WeatherFiltering {
+    static FILTER: std::sync::OnceLock<WeatherFiltering> = std::sync::OnceLock::new();
+    *FILTER.get_or_init(|| {
+        let args: Vec<String> = std::env::args().collect();
+        match args.iter().position(|a| a == "--weather-filter") {
+            None => WeatherFiltering::Off,
+            Some(i) if args.get(i + 1).is_some_and(|a| a == "auto") => WeatherFiltering::InFog,
+            Some(_) => WeatherFiltering::Always,
+        }
+    })
+}
+
+/// How close, meters, a point on an upward beam must be for
+/// [`fog_share`] to count it.
+const FOG_ECHO_REACH_M: f64 = 6.0;
+
+/// The share of the scan's upward beams (above the horizon) that came back
+/// within [`FOG_ECHO_REACH_M`] at a point [`weather_filter`] drops, from the
+/// scan and what the filter kept of it. Upward beams find little near the
+/// sensor that stands alone: walls, trees and people return neighbouring
+/// beams too. Fog returns most of those that find nothing nearer than its
+/// reach as echoes a few metres out, at random ranges (Bijelic et al. 2018;
+/// Heinzler et al. 2019 tell fog from rain by such echoes). Measured over
+/// whole runs at 100 m visibility, per scan: a median of 0.29-0.52 in fog,
+/// 0.03-0.05 in a crowd in rain, 0.01-0.03 in clear air and snow.
+pub(crate) fn fog_share(points: &[Vec3], kept: &[Vec3]) -> f64 {
+    let up_near = |p: &&Vec3| p.z > 0.0 && p.length() < FOG_ECHO_REACH_M;
+    let dropped = points.iter().filter(up_near).count() - kept.iter().filter(up_near).count();
+    dropped as f64 / (RINGS / 2 * AZIMUTHS) as f64
+}
+
+/// The time constant, seconds, over which [`FogDetector`] averages
+/// [`fog_share`]: rain's and passers-by's bursts are shorter.
+const FOG_AVERAGING_S: f64 = 5.0;
+
+/// The averaged [`fog_share`] above which [`FogDetector`] finds fog, and
+/// below which it finds it gone again. Per scan, fog's 1st percentile is
+/// 0.10 and rain's maximum 0.21; averaged, they part.
+const FOG_ON_SHARE: f64 = 0.12;
+const FOG_OFF_SHARE: f64 = 0.08;
+
+/// Tells fog from the scans, for `--weather-filter auto`: an exponential
+/// average of [`fog_share`] with hysteresis.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FogDetector {
+    level: f64,
+    foggy: bool,
+}
+
+impl FogDetector {
+    /// Takes a scan's [`fog_share`] `dt_s` after the last one; returns
+    /// whether the air is foggy now.
+    pub(crate) fn update(&mut self, share: f64, dt_s: f64) -> bool {
+        let gain = 1.0 - (-dt_s / FOG_AVERAGING_S).exp();
+        self.level += gain * (share - self.level);
+        if self.level >= FOG_ON_SHARE {
+            self.foggy = true;
+        } else if self.level <= FOG_OFF_SHARE {
+            self.foggy = false;
+        }
+        self.foggy
+    }
 }
 
 /// The search radius of [`weather_filter`] in multiples of the arc between
@@ -839,6 +909,23 @@ mod tests {
         // Every wall point but those on the top ring's edge, few fog echoes.
         assert!(wall >= 8 * AZIMUTHS - 5, "{wall}");
         assert!(fog < 8 * AZIMUTHS / 10, "{fog}");
+    }
+
+    #[test]
+    fn the_fog_detector_waits_out_bursts_and_holds_through_dips() {
+        let mut fog = FogDetector::default();
+        // Rain's bursts: a second at 0.2 among scans at 0.04.
+        for k in 0..200 {
+            let share = if k % 50 < 5 { 0.2 } else { 0.04 };
+            assert!(!fog.update(share, LIDAR3D_PERIOD_S), "scan {k}");
+        }
+        // Fog sets in, at 0.3.
+        let found = (0..100).position(|_| fog.update(0.3, LIDAR3D_PERIOD_S));
+        assert!(found.is_some_and(|k| k < 25), "{found:?}");
+        // A street between towers, at 0.1 for five seconds: still fog.
+        assert!((0..25).all(|_| fog.update(0.1, LIDAR3D_PERIOD_S)));
+        // It lifts.
+        assert!((0..100).any(|_| !fog.update(0.02, LIDAR3D_PERIOD_S)));
     }
 
     #[test]
