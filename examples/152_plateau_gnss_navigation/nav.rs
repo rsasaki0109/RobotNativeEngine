@@ -303,7 +303,13 @@ impl Localizer {
                 // While GNSS is in charge a match that agrees with it takes
                 // over (with `lidar_keeps_charge`; ignored otherwise).
                 LocalizationSource::Lidar | LocalizationSource::Gnss => {
-                    let m = local();
+                    let m = local().map(|m| {
+                        if *foggy {
+                            lidar3d::loosened_for_dense_fog(m)
+                        } else {
+                            m
+                        }
+                    });
                     *last_fit = m.map(|m| m.fit_fraction);
                     h.update_lidar_match(m.as_ref(), t).expect("lidar");
                 }

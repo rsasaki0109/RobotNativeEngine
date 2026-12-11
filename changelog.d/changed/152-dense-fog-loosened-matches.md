@@ -1,0 +1,1 @@
+- Example 152: in dense fog (the `auto` fog detector) the hybrid takes each 3D match with 0.3 m added to its position sigma and its yaw sigma at least 0.02 rad, so RTK fixes are no longer gated out by sliding, over-confident matches; the park's worst slip at 50 m visibility falls from 16.8 m to 2.9 m.

@@ -934,6 +934,33 @@ fn tracks(m: &PointCloudMatch, seed: Pose2d) -> bool {
     keeps_to(m, seed) && m.fit_fraction >= LEAFLESS_TRACKING_MIN_FIT_SHARE && pins(m)
 }
 
+/// Position sigma, meters, added to a match's covariance in dense fog
+/// ([`FogDetector`]), for the hybrid. With the reach down to 20-30 m a
+/// scan holds the ground and a few trunks; in the park at 50 m visibility
+/// matches slid away from the robot at 0.1-0.5 m a scan while claiming
+/// centimetres (fit 0.7, sigma 0.03 m), and the hybrid's gate turned away
+/// the RTK fixed fixes (sigma 0.14 m) that sat on the robot, until it was
+/// 17 m off. Loosened, the matches leave room for those fixes. 0.6 m held
+/// the park better still but let Nishi-Shinjuku's towers, with little
+/// GNSS to fall back on, drift to 0.56 m.
+const DENSE_FOG_MATCH_SIGMA_M: f64 = 0.3;
+
+/// Smallest yaw sigma, radians, of a match in dense fog, for the same
+/// reason: the sliding matches turned the heading too.
+const DENSE_FOG_MATCH_YAW_SIGMA_RAD: f64 = 0.02;
+
+/// A match loosened for dense fog ([`DENSE_FOG_MATCH_SIGMA_M`],
+/// [`DENSE_FOG_MATCH_YAW_SIGMA_RAD`]).
+pub(crate) fn loosened_for_dense_fog(mut m: PointCloudMatch) -> PointCloudMatch {
+    let variance = DENSE_FOG_MATCH_SIGMA_M * DENSE_FOG_MATCH_SIGMA_M;
+    m.position_covariance_m2[0][0] += variance;
+    m.position_covariance_m2[1][1] += variance;
+    m.yaw_variance_rad2 = m
+        .yaw_variance_rad2
+        .max(DENSE_FOG_MATCH_YAW_SIGMA_RAD * DENSE_FOG_MATCH_YAW_SIGMA_RAD);
+    m
+}
+
 /// Whether a match seeded at `seed` stayed within [`TRACKING_SHIFT_M`] of
 /// it: lidar_localization_ros2's seed guard. The factor graph, which has
 /// no gate of its own, takes only such matches; with `--weather-filter`
@@ -1040,6 +1067,26 @@ mod tests {
         assert!((0..25).all(|_| fog.update(0.1, 30.0, LIDAR3D_PERIOD_S)));
         // It lifts.
         assert!((0..100).any(|_| !fog.update(0.02, 59.0, LIDAR3D_PERIOD_S)));
+    }
+
+    #[test]
+    fn dense_fog_loosens_a_match_but_keeps_its_shape() {
+        let m = PointCloudMatch {
+            pose: Pose2d::new(1.0, 2.0, 0.3),
+            z_m: 0.6,
+            position_covariance_m2: [[0.001, 0.0005], [0.0005, 0.004]],
+            yaw_variance_rad2: 1.0e-5,
+            rmse_m: 0.1,
+            inlier_fraction: 0.9,
+            fit_fraction: 0.7,
+            converged: true,
+        };
+        let l = loosened_for_dense_fog(m);
+        assert_eq!(l.pose, m.pose);
+        assert!((l.position_covariance_m2[0][0] - 0.091).abs() < 1e-12);
+        assert!((l.position_covariance_m2[1][1] - 0.094).abs() < 1e-12);
+        assert_eq!(l.position_covariance_m2[0][1], 0.0005);
+        assert!((l.yaw_variance_rad2 - 4.0e-4).abs() < 1e-12);
     }
 
     #[test]
