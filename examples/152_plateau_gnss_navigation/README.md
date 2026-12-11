@@ -383,17 +383,16 @@ localizers keep it:
 
 | Area | Localizer | `--avoid` | Goal | Time | RMSE median | Waiting for obstacles | Someone within 0.5 m |
 |------|-----------|-----------|------|------|-------------|-----------------------|----------------------|
-| Shibuya | hybrid | – | 3/3 | 770-772 s | 0.02 m | 1 s | 0.0-1.9 s |
-| Shibuya | hybrid | ✓ | 3/3 | 812-914 s | 0.04 m | 0 s | 7.2-9.2 s |
-| Shibuya | factor graph | – | 3/3 | 769-770 s | 0.00 m | 1-2 s | 0.0-1.2 s |
-| Shibuya | factor graph | ✓ | 3/3 | 837-912 s | 0.00 m | 0 s | 7.4-18.4 s |
-| Nishi-Shinjuku | hybrid | – | 3/3 | 1034-1035 s | 0.01 m | 85-87 s | 10.4-82.3 s |
-| Nishi-Shinjuku | hybrid | ✓ | 3/3 | 1046-1114 s | 0.01 m | 0 s | 8.8-11.5 s |
-| Nishi-Shinjuku | factor graph | – | 3/3 | 1033-1036 s | 0.00 m | 86-89 s | 9.4-85.9 s |
-| Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1048-1124 s | 0.03 m | 0 s | 8.9-15.7 s |
+| Shibuya | hybrid | – | 3/3 | 877-878 s | 0.01 m | 1 s | 0.0-1.2 s |
+| Shibuya | hybrid | ✓ | 3/3 | 894-935 s | 0.01 m | 0 s | 4.8-11.2 s |
+| Shibuya | factor graph | – | 3/3 | 877 s | 0.00 m | 0-1 s | 0.0-1.2 s |
+| Shibuya | factor graph | ✓ | 3/3 | 906-934 s | 0.00 m | 0 s | 4.7-11.3 s |
+| Nishi-Shinjuku | hybrid | – | 3/3 | 1034-1036 s | 0.01 m | 84-87 s | 12.7-87.7 s |
+| Nishi-Shinjuku | hybrid | ✓ | 3/3 | 1048-1123 s | 0.01 m | 0 s | 8.6-15.9 s |
+| Nishi-Shinjuku | factor graph | – | 3/3 | 1033-1036 s | 0.00 m | 86-89 s | 9.4-88.2 s |
+| Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1048-1124 s | 0.00 m | 0 s | 9.5-16.1 s |
 
-The table above was measured with the vehicles at constant speed. They
-now follow one another (the intelligent driver model: 1.5 m/s² to
+The vehicles follow one another (the intelligent driver model: 1.5 m/s² to
 accelerate, 2 m/s² to brake, a 2 m gap at a standstill, 1.5 s of headway)
 and stop at the scramble crossing's stop line through its walk phase and
 4 s of all-red, so queues build up beside the crossing. The run reports how
@@ -407,24 +406,32 @@ street and took charge (0.87 m off for 3 s). A rebuilt street moves the
 facades by metres, so a run must now be at least 1 m off
 (`gnss_reanchor_min_offset_m`); Shibuya at rush hour is back to an RMSE of
 0.01 m (0.07 m at worst) in 3 seeds, and the construction run
-(`--map-shift`) is unchanged.
+(`--map-shift`) is unchanged. The factor graph had the same weakness
+without even the hybrid's departure check: in Shibuya it moved its window
+five times onto a run of RTK fixed solutions 2.2 m off, and stayed there
+for 12 s once the LiDAR lost the match (RMSE median 0.19 m, 4.3 m at
+worst). It now re-anchors only where the estimate has left the wheels
+(`gnss_reanchor_min_departure_ratio`), as the hybrid does; one seed in
+three still reaches 1.2–2.0 m for a moment, with and without `--avoid`.
+The construction run's factor graph improves too (0.06 m, 2.40 m at
+worst, to 0.03 m, 0.11 m).
 
 "Someone within 0.5 m" is the time a person's body or a vehicle was closer
 than 0.5 m to the robot's centre (its footprint is 0.35 m): a near miss or
 worse. Without `--avoid` the robot follows the route and stops for anything
 within 0.6 m ahead. In Nishi-Shinjuku the crossing at the start catches it:
 it stops for about 85 s while the crowd crosses, and the people who do not
-give way walk into it from the sides, for up to 86 s in a run. `--avoid`
+give way walk into it from the sides, for up to 88 s in a run. `--avoid`
 clusters the returns the map cannot explain into people (cutting long
 clusters, the sides of buses, into 1 m pieces), tracks them, and picks the
 command nearest the route follower's whose rollout clears them, for 2 s or,
 in a crowd where nothing does, for 1 or 0.5 s (standing still among people
 who do not give way is not safer than moving on). It never waits there and
-keeps the near misses under 16 s in every run. In Shibuya, where the robot
+keeps the near misses to about 16 s or less in every run. In Shibuya, where the robot
 starts in the middle of the crossing just as the walk phase begins, the
 plain follower walks straight out ahead of the crowd; `--avoid` slows down
-to weave and is caught by it, with more near misses (5-18 s) and one to
-two minutes longer to the goal. A planner that avoids people reactively helps where the
+to weave and is caught by it, with more near misses (5-11 s) and half a
+minute to a minute longer to the goal. A planner that avoids people reactively helps where the
 robot would otherwise stand in their way, and hurts where pressing on was
 the safer choice; deciding which is the open problem.
 
