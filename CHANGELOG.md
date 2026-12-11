@@ -5,6 +5,122 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-11
+
+### Added
+
+- Changelog fragments: entries go in `changelog.d/<section>/<name>.md` instead of
+  `CHANGELOG.md`'s `[Unreleased]` section, so parallel branches no longer conflict
+  on it. `cargo run -p xtask -- changelog` previews them, `--check` validates them
+  (run by `ci-lint`), and `--fold` / `--release VERSION --date DATE` move them into
+  `CHANGELOG.md`.
+- `rne_explore::Localizability`, `LocalizabilityConfig`, `blind_length_m` and
+  `Explorer::decide_localizable`: exploration that charges each frontier for the stretch of
+  its route where a camera would not localize. Example 164 `--bare F` and
+  `--camera-aware` model a forward camera in front of bare walls. On the generated worlds
+  it does not reduce tracking losses, most of which happen on first visits; see
+  `docs/PLAN_ACTIVE_SLAM.md` P4.
+- `rne_slam`: `FactorGraphConfig::gnss_reanchor_min_departure_ratio`, the hybrid's guard against re-anchoring on a run of wrongly fixed RTK solutions: the window moves onto a run only if the estimate has moved away from the wheels since the last RTK fixed fix that agreed with it. Example 152 sets it to 0.5; in Shibuya at rush hour a run 2.2 m off had moved the window five times.
+- `rne_slam::HybridLocalizerConfig::gyro_bias_calibration` (off by default) and
+  `HybridLocalizer::gyro_bias_rad_s`: wherever the estimate's heading (within 0.05 rad)
+  and position are held, every 30 s the gyro's heading change is compared with the
+  estimate's, and the calibrated bias is subtracted from every yaw rate. Example 152
+  turns it on (its gyro reads 0.001 rad/s high) and reports the bias.
+  Without GNSS, the long tunnel drops from 42 m RMSE (187 m max) to 1.5 m (3.9 m) and
+  the suburb's fields from 87 m to 25 m.
+- `rne_slam::HybridLocalizerConfig::odometry_scale_calibration` (off by default) and
+  `HybridLocalizer::odometry_scale`: wherever RTK fixed fixes or LiDAR matches hold the
+  estimate within 0.15 m, every 20 m of wheel travel is compared with how far the
+  estimate moved, and the calibrated scale is applied to the odometry. Example 152
+  turns it on (its wheels read 1 % long): through the 300 m tunnel with
+  `--lidarloc` the error drops from 0.83 m RMSE (2.82 m max) to 0.04 m (0.27 m).
+- `rne_slam`: `HybridLocalizerConfig::gnss_reanchor_min_offset_m`, the least offset a run of rejected RTK fixes must show to take charge from a 3D LiDAR that keeps it. After a long stretch without an RTK fix that agrees with the map, the wheels drift by decimetres, and wrongly fixed solutions a few decimetres off could pass the departure check. Example 152 sets it to 1 m.
+- Example 152: PLATEAU's bridges, viaducts and pedestrian decks (`brid`) are now part
+  of the GNSS and LiDAR models, not only drawn: around Shibuya Station they take the
+  satellites in line of sight (GPS+Galileo) from 4.0 to 3.6 on average, and the street
+  points with fewer than four from 41 % to 51 %.
+- Example 152 `--realistic-sensors`: the gyro's bias wanders (a random walk of
+  2e-5 rad/s per root second), the wheels slip 0.5 % more on wet roads, and each 3D
+  scan spans its 0.1 s sweep while the robot moves, without deskewing.
+- `rne_render_wgpu::SunLight` and `WgpuRenderBackend::set_sun` / `sun`: the direction,
+  ambient, diffuse and shadow strength of the directional light, and an optional
+  `shadow_focus` that fits the shadow map to a horizontal radius around a point instead
+  of the whole scene (a city several hundred metres across otherwise leaves each texel
+  metres wide). Defaults are unchanged.
+- Example 152 `--render-golden-hour`: a low sun from the west-southwest under an evening
+  sky, with the shadow map kept within 90 m of the camera's focus. Untextured concrete
+  is a weathered grey that no longer burns out in the sun.
+- Example 152's `encode.py --sky day|evening` paints a sky gradient behind the frames'
+  transparent sky.
+- Example 152's `encode.py --clean`: one caption line at the bottom instead of the HUD
+  and the minimap, for promotional clips.
+- Example 152 `--render-skyline` (with `--render-cinematic`): the camera looks nearly
+  level from farther back, so buildings stand against the sky; `encode.py --grade warm`
+  colour grades the frames for an evening look.
+- Example 152 records each frame's satellites (azimuth, elevation, how the signal
+  arrives) in `frames.json`, and `encode.py --clean` draws them as a sky plot in the
+  top-right corner. `--render-index-only` rewrites `frames.json` for frames already
+  rendered.
+- `rne_slam::PointCloudMatchConfig::remap_weak_ratio` (off by default): solution
+  remapping for point-cloud matches. Where the scan pins the weaker horizontal direction
+  less than this share of the stronger one, the match keeps the start's position along
+  it and reports the variance cap there.
+- `rne_slam::HybridLocalizerConfig::lidar_relocalize_yaw_gate_sigma` (off by default):
+  while dead reckoning, a match that would relocalize the robot must agree with the
+  estimate's heading within this many sigma.
+- Example 152's `--urbannav` compares the UrbanNav Shinjuku drive's code
+  errors with the ray tracer's: `urbannav.py` writes each satellite's code
+  single difference to the dataset's base station less the true ranges,
+  and the satellite directions are now taken at the time the receiver
+  measured. Line-of-sight signals are within 1.3 m for 90 % of
+  satellite-epochs; NLOS delays correlate 0.54 with the predicted ones
+  (median difference 6.8 m), the model's reflections running long (35 m
+  against 22 m) and its diffraction short.
+- Example 113 `--localizability-grid` renders the left camera over a pose grid (or the
+  poses in `RNE_POSES`) as a `EuRoC` folder, and `tools/visloc_localizability.py` turns a
+  visloc-rs localizer's result over it into a localizability field, plans routes that keep
+  the camera localized, and scores them. In the Dr Johnson room, routes chosen this way
+  localized 93 % of their images against 23 % for the shortest; see
+  `docs/PLAN_ACTIVE_SLAM.md` P4.
+- Visual active SLAM in the ReplicaCAD apartment (CC BY 4.0, not committed): example 164
+  `--world replicacad --camera-map` explores what a forward camera has seen (95.5 % in
+  108 s, rooms past narrow doors seen from viewpoints: `ExplorerConfig::viewpoint_standoff_m`), example 113 renders the route from the textured mesh (`RNE_MESH_SCENE`), and
+  visloc-rs maps it (2.3 cm ATE); `tools/visual_active_slam_gif.py` draws the GIF. See
+  `docs/PLAN_ACTIVE_SLAM.md` P4.
+
+### Changed
+
+- Bump every workspace package and exact internal dependency requirement from
+  `0.4.0` to `0.4.1`, along with the release registries, xtask's
+  `RELEASE_VERSION` and `FUZZ_SMOKE_RELEASE_VERSION`, bundle identities, the
+  Python API contract version and the installation docs. This is a patch
+  release on the `0.4.0` Rust API baseline: the baseline revision, tree and
+  package list are unchanged, and `cargo-semver-checks` passes with
+  `--release-type patch`. The external-evidence campaign now qualifies only
+  `v0.4.1` official assets.
+- Example 152: the vehicles follow one another (intelligent driver model) and stop at the scramble crossing through its walk phase, so queues build up beside it; the run reports how often they hide a satellite the buildings leave in view (6–8 % of epochs in Shibuya, 7 % in Nishi-Shinjuku).
+- `rne_slam`: `gnss_reanchor_min_departure_ratio` (hybrid and factor graph) now asks the fixes to agree with where the wheels put the robot, not only that the estimate has moved away from the wheels by as much: a run of rejected RTK fixes re-anchors only if it lies within `1 - ratio` of its offset from the odometry since the last agreeing RTK fixed fix. A wrongly fixed run passed the old check once the wheels had drifted by a metre, as they do over a long stretch, and moved the factor graph 1.2 m in Shibuya at rush hour.
+- Example 152's `--urbannav` reports the NLOS code errors of single and
+  double reflections apart, with the satellite-by-satellite difference: the
+  model's single reflections are 2.4 m long at the median, not the 13 m the
+  class medians suggest; its double reflections run long (75 m against 32
+  m). Longer reflector searches, glass towers as concrete and single
+  reflections only were tried and left out: none moved the agreement.
+
+### Fixed
+
+- Example 152: PLATEAU closure surfaces (`bldg:ClosureSurface`, where LOD2 splits a
+  building) are concrete instead of absorbers, so the render no longer shows holes in
+  buildings and GNSS reflects off them; bridges are no longer drawn twice when the
+  photos were fetched.
+- Example 152's facade atlases are opaque grey where no photo lands, and every photo is
+  drawn opaque: a facade whose texture coordinates reached an empty cell drew clear
+  pixels that still hid the street behind it, and the sky showed through.
+
+### Security
+
+- Bumped `serde_json` to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+
 ### Fixed
 
 - `rne_slam`: `Slam2d`'s default single-scan loop closures are confirmed before they are

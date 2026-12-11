@@ -234,7 +234,7 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/rsasaki0109/RobotNativeEngine"
 rust-version = "1.88.0"
-version = "0.4.0"
+version = "0.4.1"
 
 [workspace.lints.rust]
 # CI runs clippy with `-D warnings`, so warn-level here is enforced as deny in CI.
@@ -252,62 +252,62 @@ dbg_macro = "deny"
 too_many_lines = "warn"
 
 [workspace.dependencies]
-go2_indoor = { version = "=0.4.0", path = "examples/go2_indoor" }
+go2_indoor = { version = "=0.4.1", path = "examples/go2_indoor" }
 # Internal crates use exact release requirements so packaged manifests resolve the
 # same release set from a registry after Cargo removes local paths.
-rne_adapter_ros2 = { version = "=0.4.0", path = "adapters/ros2/rne_adapter_ros2" }
-rne_adapter_ssl = { version = "=0.4.0", path = "adapters/ssl/rne_adapter_ssl" }
-rne_accelerator_contract = { version = "=0.4.0", path = "crates/rne_accelerator_contract" }
-rne_hardware_gateway = { version = "=0.4.0", path = "adapters/hardware/rne_hardware_gateway" }
-rne_hardware_lekiwi = { version = "=0.4.0", path = "adapters/hardware/rne_hardware_lekiwi" }
-rne_ai = { version = "=0.4.0", path = "crates/rne_ai" }
-rne_asset_cli = { version = "=0.4.0", path = "tools/rne_asset_cli" }
-rne_assets = { version = "=0.4.0", path = "crates/rne_assets" }
-rne_collision_bake = { version = "=0.4.0", path = "crates/rne_collision_bake" }
-rne_core = { version = "=0.4.0", path = "crates/rne_core" }
-rne_data = { version = "=0.4.0", path = "crates/rne_data" }
-rne_deformable = { version = "=0.4.0", path = "crates/rne_deformable" }
-rne_dynamics = { version = "=0.4.0", path = "crates/rne_dynamics" }
-rne_oc = { version = "=0.4.0", path = "crates/rne_oc" }
-rne_legged = { version = "=0.4.0", path = "crates/rne_legged" }
-rne_locomotion = { version = "=0.4.0", path = "crates/rne_locomotion" }
-rne_wbc = { version = "=0.4.0", path = "crates/rne_wbc" }
-rne_ecs = { version = "=0.4.0", path = "crates/rne_ecs" }
-rne_fuzz_smoke = { version = "=0.4.0", path = "tests/fuzz_smoke" }
-rne_log = { version = "=0.4.0", path = "crates/rne_log" }
-rne_math = { version = "=0.4.0", path = "crates/rne_math" }
-rne_mjcf = { version = "=0.4.0", path = "crates/rne_mjcf" }
-rne_openscenario = { version = "=0.4.0", path = "crates/rne_openscenario" }
-rne_physics = { version = "=0.4.0", path = "crates/rne_physics" }
-rne_physics_conformance = { version = "=0.4.0", path = "crates/rne_physics_conformance" }
-rne_physics_analytic = { version = "=0.4.0", path = "crates/rne_physics_analytic" }
-rne_physics_mujoco = { version = "=0.4.0", path = "crates/rne_physics_mujoco" }
-rne_physics_native = { version = "=0.4.0", path = "crates/rne_physics_native" }
-rne_physics_rapier = { version = "=0.4.0", path = "crates/rne_physics_rapier" }
-rne_planning = { version = "=0.4.0", path = "crates/rne_planning" }
-rne_plateau = { version = "=0.4.0", path = "crates/rne_plateau" }
-rne_plugin_sdk = { version = "=0.4.0", path = "crates/rne_plugin_sdk" }
-rne_plugin = { version = "=0.4.0", path = "crates/rne_plugin" }
-rne_py = { version = "=0.4.0", path = "crates/rne_py" }
-rne_render = { version = "=0.4.0", path = "crates/rne_render" }
-rne_render_3dgs = { version = "=0.4.0", path = "crates/rne_render_3dgs" }
-rne_render_cpu = { version = "=0.4.0", path = "crates/rne_render_cpu" }
-rne_render_wgpu = { version = "=0.4.0", path = "crates/rne_render_wgpu" }
-rne_robot = { version = "=0.4.0", path = "crates/rne_robot" }
-rne_nav = { version = "=0.4.0", path = "crates/rne_nav" }
-rne_slam = { version = "=0.4.0", path = "crates/rne_slam" }
-rne_explore = { version = "=0.4.0", path = "crates/rne_explore" }
-rne_gnss = { version = "=0.4.0", path = "crates/rne_gnss" }
-rne_adapter_gnsspp = { version = "=0.4.0", path = "adapters/gnsspp/rne_adapter_gnsspp" }
-rne_adapter_lidarloc = { version = "=0.4.0", path = "adapters/lidarloc/rne_adapter_lidarloc" }
-rne_sdf = { version = "=0.4.0", path = "crates/rne_sdf" }
-rne_sensor = { version = "=0.4.0", path = "crates/rne_sensor" }
-rne_sumo = { version = "=0.4.0", path = "crates/rne_sumo" }
-rne_traci = { version = "=0.4.0", path = "crates/rne_traci" }
-rne_traffic = { version = "=0.4.0", path = "crates/rne_traffic" }
-rne_urdf_import = { version = "=0.4.0", path = "crates/rne_urdf_import" }
-rne_usd = { version = "=0.4.0", path = "crates/rne_usd" }
-rne_world = { version = "=0.4.0", path = "crates/rne_world" }
+rne_adapter_ros2 = { version = "=0.4.1", path = "adapters/ros2/rne_adapter_ros2" }
+rne_adapter_ssl = { version = "=0.4.1", path = "adapters/ssl/rne_adapter_ssl" }
+rne_accelerator_contract = { version = "=0.4.1", path = "crates/rne_accelerator_contract" }
+rne_hardware_gateway = { version = "=0.4.1", path = "adapters/hardware/rne_hardware_gateway" }
+rne_hardware_lekiwi = { version = "=0.4.1", path = "adapters/hardware/rne_hardware_lekiwi" }
+rne_ai = { version = "=0.4.1", path = "crates/rne_ai" }
+rne_asset_cli = { version = "=0.4.1", path = "tools/rne_asset_cli" }
+rne_assets = { version = "=0.4.1", path = "crates/rne_assets" }
+rne_collision_bake = { version = "=0.4.1", path = "crates/rne_collision_bake" }
+rne_core = { version = "=0.4.1", path = "crates/rne_core" }
+rne_data = { version = "=0.4.1", path = "crates/rne_data" }
+rne_deformable = { version = "=0.4.1", path = "crates/rne_deformable" }
+rne_dynamics = { version = "=0.4.1", path = "crates/rne_dynamics" }
+rne_oc = { version = "=0.4.1", path = "crates/rne_oc" }
+rne_legged = { version = "=0.4.1", path = "crates/rne_legged" }
+rne_locomotion = { version = "=0.4.1", path = "crates/rne_locomotion" }
+rne_wbc = { version = "=0.4.1", path = "crates/rne_wbc" }
+rne_ecs = { version = "=0.4.1", path = "crates/rne_ecs" }
+rne_fuzz_smoke = { version = "=0.4.1", path = "tests/fuzz_smoke" }
+rne_log = { version = "=0.4.1", path = "crates/rne_log" }
+rne_math = { version = "=0.4.1", path = "crates/rne_math" }
+rne_mjcf = { version = "=0.4.1", path = "crates/rne_mjcf" }
+rne_openscenario = { version = "=0.4.1", path = "crates/rne_openscenario" }
+rne_physics = { version = "=0.4.1", path = "crates/rne_physics" }
+rne_physics_conformance = { version = "=0.4.1", path = "crates/rne_physics_conformance" }
+rne_physics_analytic = { version = "=0.4.1", path = "crates/rne_physics_analytic" }
+rne_physics_mujoco = { version = "=0.4.1", path = "crates/rne_physics_mujoco" }
+rne_physics_native = { version = "=0.4.1", path = "crates/rne_physics_native" }
+rne_physics_rapier = { version = "=0.4.1", path = "crates/rne_physics_rapier" }
+rne_planning = { version = "=0.4.1", path = "crates/rne_planning" }
+rne_plateau = { version = "=0.4.1", path = "crates/rne_plateau" }
+rne_plugin_sdk = { version = "=0.4.1", path = "crates/rne_plugin_sdk" }
+rne_plugin = { version = "=0.4.1", path = "crates/rne_plugin" }
+rne_py = { version = "=0.4.1", path = "crates/rne_py" }
+rne_render = { version = "=0.4.1", path = "crates/rne_render" }
+rne_render_3dgs = { version = "=0.4.1", path = "crates/rne_render_3dgs" }
+rne_render_cpu = { version = "=0.4.1", path = "crates/rne_render_cpu" }
+rne_render_wgpu = { version = "=0.4.1", path = "crates/rne_render_wgpu" }
+rne_robot = { version = "=0.4.1", path = "crates/rne_robot" }
+rne_nav = { version = "=0.4.1", path = "crates/rne_nav" }
+rne_slam = { version = "=0.4.1", path = "crates/rne_slam" }
+rne_explore = { version = "=0.4.1", path = "crates/rne_explore" }
+rne_gnss = { version = "=0.4.1", path = "crates/rne_gnss" }
+rne_adapter_gnsspp = { version = "=0.4.1", path = "adapters/gnsspp/rne_adapter_gnsspp" }
+rne_adapter_lidarloc = { version = "=0.4.1", path = "adapters/lidarloc/rne_adapter_lidarloc" }
+rne_sdf = { version = "=0.4.1", path = "crates/rne_sdf" }
+rne_sensor = { version = "=0.4.1", path = "crates/rne_sensor" }
+rne_sumo = { version = "=0.4.1", path = "crates/rne_sumo" }
+rne_traci = { version = "=0.4.1", path = "crates/rne_traci" }
+rne_traffic = { version = "=0.4.1", path = "crates/rne_traffic" }
+rne_urdf_import = { version = "=0.4.1", path = "crates/rne_urdf_import" }
+rne_usd = { version = "=0.4.1", path = "crates/rne_usd" }
+rne_world = { version = "=0.4.1", path = "crates/rne_world" }
 
 anyhow = "1"
 base64 = "0.13.1"

@@ -2,20 +2,20 @@
   "kind": "rne_archive_install_rehearsal",
   "schema_version": 2,
   "archive": {
-    "file": "rne-0.4.0-x86_64-pc-windows-msvc.zip",
+    "file": "rne-0.4.1-x86_64-pc-windows-msvc.zip",
     "size_bytes": 27,
     "sha256": "sha256:a584daf42486d7c87e4513fdcca9c58d2e2ec897774bafdbd43e6c0696c29979"
   },
-  "bundle_root": "rne-0.4.0-x86_64-pc-windows-msvc",
+  "bundle_root": "rne-0.4.1-x86_64-pc-windows-msvc",
   "release_report": {
     "path": "release-report.json",
     "size_bytes": 1451,
-    "sha256": "835467b25f58f2a1953562f482add3f65df2bf633b858561f53eda654bacf93f"
+    "sha256": "8284cd3ed216aa358cb941d7005a413ddd7751f4bebb659e9c89b5b52b689f3e"
   },
   "checksum_manifest": {
     "path": "SHA256SUMS",
     "size_bytes": 258,
-    "sha256": "3982311e11f557f440b5056d5b4cced6d125f807f4dfd11e69ad94b3169eaae5"
+    "sha256": "c41028eb41d293d340c643729f8ccac90372c52525c362589a1340dfe7c866f3"
   },
   "time_to_proof": {
     "path": "flagship-proof/time-to-proof-report.json",
@@ -24,7 +24,7 @@
   },
   "rehearsal": {
     "schema_version": 7,
-    "release_version": "0.4.0",
+    "release_version": "0.4.1",
     "target": "x86_64-pc-windows-msvc",
     "status": "passed",
     "checks": [

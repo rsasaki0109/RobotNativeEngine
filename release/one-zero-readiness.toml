@@ -14,7 +14,7 @@ schema_version = 9
 # Schema v9 makes one independently reproduced installed flagship run an
 # explicit gate and binds its archive, proof bundle, candidate, logs, and
 # maintainer verification report.
-release_version = "0.4.0"
+release_version = "0.4.1"
 project_owner = "rsasaki0109"
 minimum_stability_days = 183
 minimum_external_projects = 2
@@ -24,7 +24,7 @@ blocker_registry = "release/blockers.toml"
 required_platforms = ["linux_x86_64", "windows_x86_64"]
 accelerator_adapter = []
 installed_flagship_reproduction = []
-compatibility_report = { path = "evidence/compatibility-report-v1.json", sha256 = "sha256:ba587e0c0c42d75165f51b932559fe25cd652248d0d54a61148194aa9f47607d" }
+compatibility_report = { path = "evidence/compatibility-report-v1.json", sha256 = "sha256:75b541f53701f25cd77023b7edbc4edcdea2291f53d75066cdae77b51c05503d" }
 
 [candidate]
 revision = "aa4aa7b46bcb3486042b346be6dfdd14b7cbcf6a"

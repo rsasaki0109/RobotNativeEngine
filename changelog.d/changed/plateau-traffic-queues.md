@@ -1,1 +1,0 @@
-- Example 152: the vehicles follow one another (intelligent driver model) and stop at the scramble crossing through its walk phase, so queues build up beside it; the run reports how often they hide a satellite the buildings leave in view (6–8 % of epochs in Shibuya, 7 % in Nishi-Shinjuku).

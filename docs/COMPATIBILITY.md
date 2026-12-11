@@ -51,7 +51,7 @@ Patch releases must not retarget the baseline. A deliberate pre-1.0 baseline
 change requires a minor version, migration notes, an ADR, and a final passing
 comparison against the prior baseline before the registry changes. Workspace
 CI rejects changes to an already-present registry relative to the pull-request
-base or push parent while the release remains 0.4.0.
+base or push parent while the release remains 0.4.1.
 
 A pull request must not be merged while `semver` or the aggregate `workspace`
 job is failing. The 0.3.0 baseline was broken 94 times precisely because it was

@@ -1,5 +1,5 @@
 schema_version = 1
-release_version = "0.4.0"
+release_version = "0.4.1"
 
 # P0: exploitable safety/security issue, data loss, or universal crash.
 # P1: release-blocking correctness, compatibility, determinism, or install issue.

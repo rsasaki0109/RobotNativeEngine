@@ -20,7 +20,7 @@ its manifest is left alone. It is excluded when publishing instead
 (`--exclude rne_py`): a PyO3 `cdylib` is of no use as a crates.io dependency.
 
 All `rne_*` dependencies are declared in the root `Cargo.toml` as
-`{ version = "=0.4.0", path = ... }`, so the packaged crates resolve each other
+`{ version = "=0.4.1", path = ... }`, so the packaged crates resolve each other
 on crates.io at exactly the workspace version. Bumping the version therefore
 means changing the workspace version and every `=x.y.z` pin together.
 

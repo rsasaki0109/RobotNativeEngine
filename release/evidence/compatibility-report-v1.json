@@ -1,8 +1,8 @@
 {
   "kind": "rne_compatibility_fixture_report",
   "schema_version": 1,
-  "release_version": "0.4.0",
-  "registry_sha256": "sha256:c520232d064e9c9db00dfdf6a4678767caaf2068b3fa5869cd2c5890e023034b",
+  "release_version": "0.4.1",
+  "registry_sha256": "sha256:bbc6c191fb44e8d2dce42caf4de40603cbb20bdd56a3b464543bb353756d0516",
   "checks": [
     {
       "id": "accelerator_capability_v1",
@@ -309,7 +309,7 @@
       "contract": "physics_conformance",
       "schema_version": 2,
       "path": "tests/golden/physics/conformance-report-v2.json",
-      "canonical_json_sha256": "sha256:ac9954b5f3d7f7d195ee44a80a6f87ee7cf0b7a2647ac4fdf8bae230b1eb9f2b",
+      "canonical_json_sha256": "sha256:d5766db496aae193d0ae1a273390052d8d73115fcdfdcab68df15cf65c0d6dab",
       "accepted": true,
       "future_schema_rejected": true,
       "unknown_field_rejected": true,

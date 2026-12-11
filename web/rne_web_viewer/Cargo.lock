@@ -2190,7 +2190,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rne_ai"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "rne_assets",
@@ -2214,7 +2214,7 @@ dependencies = [
 
 [[package]]
 name = "rne_assets"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_data",
  "rne_deformable",
@@ -2233,7 +2233,7 @@ dependencies = [
 
 [[package]]
 name = "rne_collision_bake"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_math",
  "rne_physics",
@@ -2245,7 +2245,7 @@ dependencies = [
 
 [[package]]
 name = "rne_core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_math",
  "serde",
@@ -2254,7 +2254,7 @@ dependencies = [
 
 [[package]]
 name = "rne_data"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -2267,7 +2267,7 @@ dependencies = [
 
 [[package]]
 name = "rne_deformable"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "rne_ecs",
@@ -2280,7 +2280,7 @@ dependencies = [
 
 [[package]]
 name = "rne_ecs"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "serde",
@@ -2290,7 +2290,7 @@ dependencies = [
 
 [[package]]
 name = "rne_log"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_core",
  "rne_data",
@@ -2304,7 +2304,7 @@ dependencies = [
 
 [[package]]
 name = "rne_math"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "glam",
  "serde",
@@ -2312,7 +2312,7 @@ dependencies = [
 
 [[package]]
 name = "rne_nav"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "rne_math",
@@ -2323,7 +2323,7 @@ dependencies = [
 
 [[package]]
 name = "rne_physics"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "rne_core",
@@ -2336,7 +2336,7 @@ dependencies = [
 
 [[package]]
 name = "rne_physics_rapier"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rapier3d",
  "rne_core",
@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "rne_planning"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "rne_ecs",
@@ -2360,7 +2360,7 @@ dependencies = [
 
 [[package]]
 name = "rne_render"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "gltf",
@@ -2378,7 +2378,7 @@ dependencies = [
 
 [[package]]
 name = "rne_render_wgpu"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bytemuck",
  "pollster",
@@ -2391,7 +2391,7 @@ dependencies = [
 
 [[package]]
 name = "rne_robot"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "rne_core",
@@ -2406,7 +2406,7 @@ dependencies = [
 
 [[package]]
 name = "rne_sensor"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "rne_core",
@@ -2423,7 +2423,7 @@ dependencies = [
 
 [[package]]
 name = "rne_urdf_import"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rne_collision_bake",
  "rne_core",
@@ -2468,7 +2468,7 @@ dependencies = [
 
 [[package]]
 name = "rne_world"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bevy_ecs",
  "petgraph 0.7.1",

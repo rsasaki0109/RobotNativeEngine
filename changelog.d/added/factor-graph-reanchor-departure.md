@@ -1,1 +1,0 @@
-- `rne_slam`: `FactorGraphConfig::gnss_reanchor_min_departure_ratio`, the hybrid's guard against re-anchoring on a run of wrongly fixed RTK solutions: the window moves onto a run only if the estimate has moved away from the wheels since the last RTK fixed fix that agreed with it. Example 152 sets it to 0.5; in Shibuya at rush hour a run 2.2 m off had moved the window five times.

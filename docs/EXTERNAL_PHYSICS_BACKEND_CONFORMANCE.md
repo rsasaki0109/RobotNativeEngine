@@ -17,8 +17,8 @@ Use the exact RNE release shared by the backend:
 
 ```toml
 [dev-dependencies]
-rne_physics = "=0.4.0"
-rne_physics_conformance = "=0.4.0"
+rne_physics = "=0.4.1"
+rne_physics_conformance = "=0.4.1"
 ```
 
 Then bind the exact implementation artifact or deterministic source bundle,
