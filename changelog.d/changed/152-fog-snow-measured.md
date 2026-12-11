@@ -1,0 +1,1 @@
+- Example 152's fog and snow follow published LiDAR measurements: fog attenuates by 4.5 / visibility and echoes from 1.5-5 m only when stronger than the target, snow attenuates by half of Koschmieder's figure and clutters 2 % of the beams within 6 m. In dense fog the fresh cloud map's strict gate now loses the robot; the leafless map's gate holds.

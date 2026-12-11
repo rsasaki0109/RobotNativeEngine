@@ -1925,7 +1925,7 @@ Some of the others will be trees the register leaves out (on plazas,
 or medium trees), but most are crowns cut into two or three. Tops 6 or
 8 m apart instead of 4 find fewer of the listed trees (80 % and 64 %
 within 3 m in Nishi-Shinjuku) and are not much more often right (27 %
-and 30 %), so the spacing stays. And the listed trunks are thicker:
+and 30 %), so the spacing stays (but see [How many trunks?](#how-many-trunks---tree-spacing-m) for their number). And the listed trunks are thicker:
 girth 1.44-1.57 m is 0.46-0.50 m across, not 0.3 m.
 
 `--street-trees` (which implies `--trunks`) stands the listed trees
@@ -1953,41 +1953,113 @@ map. What the register cannot settle is the trunks it does not cover,
 nine in ten of them, and those are the ones the park's centimetres rest
 on; they stay a model.
 
+### How many trunks? (`--tree-spacing <m>`)
+
+The park's trunks cannot be checked tree by tree, but their number can be
+calibrated where the register is complete. Near the listed streets
+(within 4 m of a listed tall tree), each listed tree was paired with at
+most one inferred trunk within 3 m:
+
+| tops at least | inferred per listed tree | inferred trunks with a listed tree (precision) | listed trees with an inferred trunk (recall) |
+|---------------|--------------------------|-----------------------------------------------|----------------------------------------------|
+| 4 m (default) | 2.8-3.0 | 33-34 % | 94-98 % |
+| 6 m | 1.41 / 1.25 | 57 / 40 % | 80 / 50 % |
+| 8 m | 1.06 / 0.85 | 60 / 38 % | 63 / 32 % |
+
+(Nishi-Shinjuku / Central Park.) The default finds the trees but stands
+about three trunks on each; tops 8 m apart give about the register's
+count. `--tree-spacing <m>` sets the spacing. If the park's crowns are
+like its streets', 8 m is the better guess for its number of trunks,
+and the accuracy depends on it (aged leafless map with the register,
+RMSE; seeds 0 / 1 / 2, 2026-12-11):
+
+| Area | Localizer, conditions | 4 m (default) | 8 m | 11 m |
+|------|-----------------------|---------------|-----|------|
+| Nishi-Shinjuku | hybrid, clear | 0.05 / 0.05 / 0.05 m | 0.06 / 0.06 / 0.06 m | 0.07 / 0.07 / 0.07 m |
+| Nishi-Shinjuku | factor graph, clear | 0.05 / 0.05 / 0.05 m | 0.06 / 0.06 / 0.06 m | 0.06 / 0.06 / 0.06 m |
+| Nishi-Shinjuku | hybrid, crowd + rain | 0.06 / 0.06 / 0.06 m | 0.07 / 0.07 / 0.07 m | 0.07 / 0.07 / 0.07 m |
+| Central Park | hybrid, clear | 0.05 / 0.05 / 0.05 m | 0.10 / 0.10 / 0.11 m | 0.19 / 0.15 / 0.20 m |
+| Central Park | factor graph, clear | 0.05 / 0.05 / 0.05 m | 0.09 / 0.09 / 0.09 m | 0.19 / 0.15 / 0.13 m |
+| Central Park | hybrid, crowd + rain | 0.06 / 0.05 / 0.05 m | 0.12 / 0.11 / 0.12 m | 0.19 / 0.20 / 0.20 m |
+
+Nishi-Shinjuku hardly notices: its walls carry the match. The park
+does: with the register's count it is about 0.1 m, not 0.05 m, still on
+the LiDAR all the way with at most one safety stop; with too few trunks
+(11 m) it is 0.15-0.20 m, with up to 2.2 m errors and two safety stops.
+The park's 0.05 m in the sections above assumes three trunks per crown
+and is better read as an optimistic bound; 0.1 m is the estimate.
+
 ### Fog and snow (`--weather fog|snow`)
 
 `--weather fog` and `--weather snow` put the crowd of `--weather crowd`
 in dense fog or falling snow, for both LiDARs:
 
-* the beam is attenuated both ways by the air's extinction coefficient,
-  from the visibility by Koschmieder's law (3.912 / visibility, about the
-  same at 905 nm as in visible light for droplets and flakes this
-  large): 100 m in dense fog (the Japan Meteorological Agency's threshold
-  for a dense-fog warning on land), 500 m in moderate snowfall. A target
-  is seen when its echo is still above the threshold at which an average
-  one is seen at 100 m in clear air (the rating of a 16-beam LiDAR),
-  with its reflectivity drawn from 0.5-1.5 times the average; in the fog
-  that is about 30 m, in the snow about 60 m;
-* the fog returns a beam off itself, 0.5-3.5 m out, with the chance that
-  the beam is scattered within 2 m (15 % in dense fog); in snow 5 % of
-  the beams hit a flake within 8 m.
+* the beam is attenuated both ways by the air's extinction coefficient.
+  In fog it is 4.5 / visibility: Koschmieder's 3.912 / visibility
+  under-predicts what LiDARs lose in fog chambers, where at 100 m
+  visibility they still see an average target at about 24-31 m (Bijelic
+  et al. 2018; Li et al. 2020). In snow it is half of 3.912 / visibility,
+  since flakes much larger than the wavelength scatter mostly forward:
+  measured in snowfall, the maximum range falls by about a fifth, not by
+  Koschmieder's figure (Hahner et al. 2022; this one is an estimate, not
+  a measurement). 100 m visibility in dense fog (the Japan Meteorological
+  Agency's threshold for a dense-fog warning on land), 500 m in moderate
+  snowfall. A target is seen when its echo is still above the threshold
+  at which an average one is seen at 100 m in clear air (the rating of a
+  16-beam LiDAR), with its reflectivity drawn from 0.5-1.5 times the
+  average: about 28 m in the fog, 75 m (so the full 60 m) in the snow;
+* the fog itself echoes back from 1.5-5 m (Bijelic et al. 2018; Heinzler
+  et al. 2019), and that echo wins only when it is stronger than the
+  target's: on most beams that find nothing (the sky, for the upper
+  rings) and on far, dark targets, but rarely on near ones. Its
+  strength, drawn per beam, is set so that at 100 m visibility it beats
+  a dark target beyond about 10 m and a bright one beyond about 20 m,
+  where Hahner et al.'s (2021) fog model puts the crossover;
+* in snow 2 % of the beams hit a flake, 1-6 m out and mostly near the
+  sensor: medium to heavy snowfall clutters 0.4-1.3 % of a scan
+  (Canadian Adverse Driving Conditions dataset), within about 5 m
+  (Winter Adverse Driving dataset); the 5 % of an earlier version is
+  extreme snow.
 
-The threshold, the share of flakes and the echoes' ranges are
-assumptions, not measured; fog in particular would differ with the
-sensor. Aged leafless map with inferred trunks, on 2026-12-10 (RMSE;
-seeds 0 / 1 / 2; the fresh cloud map, seed 0, for reference):
+The model is fitted to these published numbers, not to a measured scan
+of this sensor: nobody has published what share of a 16-beam LiDAR's
+beams the fog fills at exactly 100 m visibility, and the snowfall rate
+behind 500 m visibility is uncertain. Aged leafless map with inferred
+trunks, on 2026-12-11 (RMSE; seeds 0 / 1 / 2; in brackets the first
+version of the model; the fresh cloud map, seed 0, for reference):
 
 | Area | Localizer | fog | snow | cloud map: fog / snow |
 |------|-----------|-----|------|-----------------------|
-| Nishi-Shinjuku | hybrid | 0.07 / 0.07 / 0.07 m | 0.06 / 0.06 / 0.06 m | 0.03 / 0.02 m |
-| Nishi-Shinjuku | factor graph | 0.06 / 0.06 / 0.06 m | 0.05 / 0.05 / 0.05 m | |
-| Central Park | hybrid | 0.14 / 0.07 / 0.08 m | 0.05 / 0.05 / 0.06 m | 0.04 / 0.02 m |
-| Central Park | factor graph | 0.07 / 0.07 / 0.06 m | 0.05 / 0.05 / 0.05 m | |
+| Nishi-Shinjuku | hybrid | 0.19 / 0.11 / 0.14 m (0.07 / 0.07 / 0.07) | 0.05 / 0.05 / 0.05 m (0.06) | **lost, 74 m** (0.03) / 0.02 m |
+| Nishi-Shinjuku | factor graph | 0.11 / 0.11 / 0.10 m (0.06) | 0.05 / 0.05 / 0.05 m (0.05) | |
+| Central Park | hybrid | 0.14 / 0.24 / 0.12 m (0.14 / 0.07 / 0.08) | 0.05 / 0.05 / 0.05 m (0.05-0.06) | **18.9 m** (0.04) / 0.02 m |
+| Central Park | factor graph | 0.10 / 0.10 / 0.09 m (0.07 / 0.07 / 0.06) | 0.05 / 0.05 / 0.05 m (0.05) | |
 
-Every run reached the goal. Snow costs nothing: the flakes are a few
-percent of the scan, near the sensor and far from the map. Fog costs a
-few centimetres and, in the park, a moment: with 30 m of reach the scan
-holds the nearer trunks, walls and ground, enough to match, and the
-hybrid dead reckoned for 3 s once and was 1.8 m off at worst (seed 0).
+Snow still costs nothing: the flakes are a few percent of the scan and
+near the sensor. Fog now costs more: on the leafless map with its
+odometry-consistent gate, every run reached the goal on the LiDAR, but
+the errors doubled and peaked at 2.5 m (Nishi-Shinjuku, seed 0) and
+3.6 m (the park, seed 1). On the fresh cloud map, whose gate asks for
+60 % of the whole scan on the map, the fog's echoes from the empty
+beams sink every match below it: the hybrid dead reckoned, was stopped
+25 times in the park and reached the goal 19 m RMSE off, and in
+Nishi-Shinjuku, where GNSS cannot catch it, it drifted 86 m and never
+arrived. The first model's fog (15 % of the beams, not most of the
+empty ones) hid this. A real localizer would not take the fog's echoes
+as they come: it would crop the points nearest the sensor or filter
+out the weak, scattered returns of fog and snow; neither is modelled
+here.
+
+Sources: Bijelic, Gruber, Ritter, "A Benchmark for Lidar Sensors in
+Fog" (IEEE IV 2018, arXiv:1912.03251); Li et al., "What Happens for a
+ToF LiDAR in Fog?" (arXiv:2003.06660); Heinzler et al., "Weather
+Influence and Classification with Automotive Lidar Sensors" (IEEE IV
+2019, arXiv:1906.07675); Hahner et al., "Fog Simulation on Real LiDAR
+Point Clouds" (ICCV 2021, arXiv:2108.05249) and "LiDAR Snowfall
+Simulation" (CVPR 2022, arXiv:2203.15118); Pitropov et al., "Canadian
+Adverse Driving Conditions Dataset" (arXiv:2001.10117); Kurup, Bos,
+"DSOR: A Scalable Statistical Filter for Removing Falling Snow from
+LiDAR Point Clouds" (WADS, arXiv:2109.07078).
 
 ### How crowded is Nishi-Shinjuku?
 

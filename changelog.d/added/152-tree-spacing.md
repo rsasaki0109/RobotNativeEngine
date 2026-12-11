@@ -1,0 +1,1 @@
+- Example 152: `--tree-spacing <m>` sets how far apart the inferred trunks' crown tops must be; 8 m matches the street tree register's count, and the README gives the accuracy at 4, 8 and 11 m.

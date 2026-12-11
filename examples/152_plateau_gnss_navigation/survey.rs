@@ -225,8 +225,23 @@ const VOXEL_CLEAR_BELOW_M: f64 = 2.5;
 const CROWN_MIN_BASE_M: f64 = 2.0;
 /// ... and reaches at least this high, m.
 const CROWN_MIN_TOP_M: f64 = 4.0;
-/// Tree tops closer than this are one tree, m.
+/// Tree tops closer than this are one tree, m (`--tree-spacing` sets
+/// another: [`tree_spacing_m`]).
 const TREE_SPACING_M: f64 = 4.0;
+
+/// `--tree-spacing <m>`: tree tops closer than this are one tree; 4 m
+/// without it.
+pub(crate) fn tree_spacing_m() -> f64 {
+    static SPACING: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    *SPACING.get_or_init(|| {
+        std::env::args()
+            .skip_while(|a| a != "--tree-spacing")
+            .nth(1)
+            .and_then(|v| v.parse().ok())
+            .filter(|m: &f64| *m > 0.0)
+            .unwrap_or(TREE_SPACING_M)
+    })
+}
 /// A trunk's side, m (a street tree's trunk is 0.2-0.4 m across).
 const TRUNK_SIDE_M: f64 = 0.3;
 /// No trunk is placed this close to the route, m (as OpenStreetMap's trees).
@@ -901,7 +916,7 @@ const TRUNK_OBJECT: u32 = 3_500_000;
 /// The crowns among `kept` voxels (each `true` when mostly leaves), as
 /// [`Voxels::crowns`]: columns mostly of leaves, with nothing below
 /// [`CROWN_MIN_BASE_M`] and reaching [`CROWN_MIN_TOP_M`]; the highest is a
-/// tree top, nothing within [`TREE_SPACING_M`] of it another, and each
+/// tree top, nothing within [`tree_spacing_m`] of it another, and each
 /// column belongs to the nearest top within that, whose trunk stands under
 /// the centre of its columns.
 fn crowns(kept: &HashMap<(i64, i64, i64), bool>, shift: f64) -> Vec<((f64, f64), f64)> {
@@ -925,7 +940,8 @@ fn crowns(kept: &HashMap<(i64, i64, i64), bool>, shift: f64) -> Vec<((f64, f64),
         .map(|(&key, &(lo, hi, _, _))| (key, lo, hi))
         .collect();
     crown.sort_unstable_by_key(|&((i, j), _, hi)| (std::cmp::Reverse(hi), i, j));
-    let reach = (TREE_SPACING_M / VOXEL_M).ceil() as i64;
+    let spacing = tree_spacing_m();
+    let reach = (spacing / VOXEL_M).ceil() as i64;
     let cell = |(i, j): (i64, i64)| (i.div_euclid(reach), j.div_euclid(reach));
     let mut grid: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
     let mut tops: Vec<(i64, i64)> = Vec::new();
@@ -942,7 +958,7 @@ fn crowns(kept: &HashMap<(i64, i64, i64), bool>, shift: f64) -> Vec<((f64, f64),
                     n,
                 )
             })
-            .filter(|&(d2, _)| d2 < TREE_SPACING_M * TREE_SPACING_M)
+            .filter(|&(d2, _)| d2 < spacing * spacing)
             .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
             .map(|(_, n)| n)
     };
