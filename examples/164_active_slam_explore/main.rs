@@ -48,6 +48,7 @@ mod apartment;
 mod camera;
 mod drjohnson;
 mod render;
+mod visual;
 mod worlds;
 
 use rne_core::SimDuration;
@@ -154,9 +155,11 @@ fn main() {
     let mut runs: Vec<Vec<Run>> = Vec::new();
     for (index, start) in starts.iter().enumerate() {
         // Only the first start is drawn.
-        let render = !smoke && index == 0;
+        let render = !smoke && index == 0 && visloc_args().is_none();
         let pair: Vec<Run> = policies
             .iter()
+            // Visual SLAM runs are slow: only the information gain policy.
+            .filter(|(name, _)| visloc_args().is_none() || *name == "INFORMATION GAIN")
             .map(|(name, policy)| explore(name, *policy, &scene, *start, render))
             .collect();
         println!(
@@ -187,6 +190,9 @@ fn main() {
         println!("smoke ok");
         return;
     }
+    if visloc_args().is_some() {
+        return;
+    }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let gif = if kind == Kind::Warehouse {
         root.join("docs/media/active-slam-explore.gif")
@@ -202,6 +208,14 @@ fn main() {
     )
     .expect("render the GIF");
     println!("wrote {}", gif.display());
+}
+
+/// `--visloc SERVER DIR`: the visloc-rs stream server and the output directory.
+fn visloc_args() -> Option<(String, String)> {
+    let mut args = std::env::args().skip_while(|a| a != "--visloc").skip(1);
+    let server = args.next()?;
+    let dir = args.next().expect("--visloc SERVER DIR");
+    Some((server, dir))
 }
 
 /// Whether a command-line flag is present.
@@ -463,6 +477,15 @@ fn explore(
     });
     let free_samples = free_samples(scene, start);
     let dt = 1.0 / SCAN_HZ;
+    // `--visloc SERVER DIR`: steer on visual SLAM instead (visual.rs).
+    let mut visual = visloc_args().map(|(server, dir)| {
+        assert!(visual::supported(scene), "--visloc needs --world replicacad");
+        visual::VisualSlam::start(
+            &server,
+            &std::path::Path::new(&dir).join(name.to_lowercase().replace(' ', "_")),
+            start,
+        )
+    });
 
     let mut truth = start;
     let mut odom = Pose2d::IDENTITY;
@@ -485,6 +508,7 @@ fn explore(
         // Sense, and map on keyframes.
         let scan = scan_at(&backend, physics_world, truth, &spec);
         let (keyframe, estimate) = map_keyframe(&mut slam, &scan, odom, &mut keyframe_odom);
+        let estimate = visual.as_ref().map_or(estimate, visual::VisualSlam::estimate);
         if keyframe {
             keyframe_truth.push(start.inverse().compose(truth));
         }
@@ -492,7 +516,12 @@ fn explore(
             tracker.sense(scene, truth, keyframe, slam.grid(), start);
         }
         if let (true, Some(map)) = (keyframe, camera_map.as_mut()) {
-            map.observe(&scan, slam.pose(), &SlamConfig::default().scan);
+            let pose = if visual.is_some() {
+                estimate
+            } else {
+                slam.pose()
+            };
+            map.observe(&scan, pose, &SlamConfig::default().scan);
         }
         loops.note_closures(slam.loop_edge_indices().len());
 
@@ -545,22 +574,42 @@ fn explore(
                 map.look_around(estimate);
             }
         }
-        let next = integrate(truth, linear, angular, dt);
-        if scene.collides(next.x_m, next.y_m, ROBOT_RADIUS_M) {
-            collisions += 1;
-            // A bump: turning in place is still allowed; back off, and choose
-            // a goal afresh from wherever that leaves the robot.
-            truth.yaw_rad = next.yaw_rad;
-            if backoff_s <= 0.0 {
-                backoff_s = BACKOFF_S;
-                explorer.clear_goal();
-                path = None;
+        if let Some(v) = visual.as_mut() {
+            // The base follows the command with bounded acceleration, for
+            // the IMU; a bump stops it.
+            let (next, bumped) = v.drive(truth, linear, angular, dt, |x, y| {
+                scene.collides(x, y, ROBOT_RADIUS_M)
+            });
+            if bumped {
+                collisions += 1;
+                if backoff_s <= 0.0 {
+                    backoff_s = BACKOFF_S;
+                    explorer.clear_goal();
+                    path = None;
+                }
             }
-        } else {
             let step_m = (next.x_m - truth.x_m).hypot(next.y_m - truth.y_m);
             distance_m += step_m;
             loops.drive(step_m);
             truth = next;
+        } else {
+            let next = integrate(truth, linear, angular, dt);
+            if scene.collides(next.x_m, next.y_m, ROBOT_RADIUS_M) {
+                collisions += 1;
+                // A bump: turning in place is still allowed; back off, and
+                // choose a goal afresh from wherever that leaves the robot.
+                truth.yaw_rad = next.yaw_rad;
+                if backoff_s <= 0.0 {
+                    backoff_s = BACKOFF_S;
+                    explorer.clear_goal();
+                    path = None;
+                }
+            } else {
+                let step_m = (next.x_m - truth.x_m).hypot(next.y_m - truth.y_m);
+                distance_m += step_m;
+                loops.drive(step_m);
+                truth = next;
+            }
         }
         odom = odom.compose(drifting_increment(trail[trail.len() - 1], truth));
         trail.push(truth);
@@ -621,6 +670,14 @@ fn explore(
     }
     if let Some(d) = dumper.as_ref() {
         d.finish();
+    }
+    if let Some(v) = visual {
+        let (mean, max) = v.error();
+        println!(
+            "{name}: visual SLAM estimate error mean {mean:.3} m, max {max:.3} m, {} mapper corrections",
+            v.corrections
+        );
+        v.finish();
     }
     if let Some(out) = std::env::args().skip_while(|a| a != "--route-out").nth(1) {
         route_log.write(std::path::Path::new(&format!(

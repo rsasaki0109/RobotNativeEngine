@@ -1,0 +1,424 @@
+//! `--visloc SERVER DIR`: the robot steers on visual SLAM (P4,
+//! `docs/PLAN_ACTIVE_SLAM.md`). A stereo camera is rendered from the mesh
+//! interior (`RNE_MESH_SCENE`, the ReplicaCAD stage) at the true pose, an
+//! IMU is simulated from the true motion, and both go frame by frame to
+//! visloc-rs `basalt_vio_stream_server` (stereo-inertial VIO with the online
+//! mapper's corrections), whose pose replaces the LiDAR SLAM estimate: the
+//! robot plans, follows paths and integrates the camera map on it.
+//!
+//! The sensors are 113's: 640x480 stereo at 20 Hz, 1.2 rad vertical field
+//! of view, 6 cm baseline, 0.2 m ahead of and 0.35 m above the base (itself
+//! 0.25 m above the floor); the IMU at the base, 200 Hz, with the noise
+//! `visloc_calib.json` states. To give the IMU a smooth signal the base's
+//! speed and turn rate follow the commands with bounded acceleration, in
+//! 5 ms steps. `DIR` gets the run as a `EuRoC` tree (`mav0/{cam0,cam1,imu0}`,
+//! `gt.tum`, `visloc_calib.json`) and the server's output in `DIR/slam`, so
+//! the visual SLAM tools take it like a 113 export.
+//!
+//! Frames: 164's plan is RNE's (x, z) with the heading negated (see
+//! `camera::RouteLog`); the IMU is RNE's base (x forward, y up, z right),
+//! and the VIO world is gravity-aligned at the first frame (x forward,
+//! y left, z up).
+
+use crate::apartment::APARTMENT_OFFSET;
+use crate::worlds::Scene;
+use rne_math::{Quat, Transform3, Vec3};
+use rne_nav::Pose2d;
+use rne_render::{load_mesh_parts, Camera, RenderBackend, RenderScene, RenderSceneItem, VisualShape};
+use rne_render_wgpu::WgpuRenderBackend;
+use rne_world::WorldRandom;
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 480;
+const FOV_Y_RAD: f64 = 1.2;
+const CAMERA_FORWARD_M: f64 = 0.20;
+const CAMERA_UP_M: f64 = 0.35;
+const BASELINE_M: f64 = 0.06;
+const BASE_HEIGHT_M: f64 = 0.25;
+const CLEAR: [f32; 4] = [0.05, 0.06, 0.08, 1.0];
+/// IMU period, and IMU samples per camera frame (20 Hz).
+const IMU_DT_NS: i64 = 5_000_000;
+const IMU_PER_FRAME: u64 = 10;
+const IMU_RATE_HZ: f64 = 200.0;
+const ACCEL_NOISE: f64 = 0.016;
+const GYRO_NOISE: f64 = 0.000_282;
+/// Bounds on the base's acceleration, so the IMU sees a smooth motion.
+const MAX_ACCEL_M_S2: f64 = 2.0;
+const MAX_ANGULAR_ACCEL_RAD_S2: f64 = 8.0;
+const GRAVITY: f64 = 9.81;
+
+/// The camera, the IMU and the visloc-rs server for one run.
+pub(crate) struct VisualSlam {
+    dir: PathBuf,
+    server: Child,
+    to_server: BufWriter<ChildStdin>,
+    from_server: BufReader<ChildStdout>,
+    backend: WgpuRenderBackend,
+    scene: RenderScene,
+    camera: Camera,
+    start: Pose2d,
+    rng: WorldRandom,
+    /// The base's speed and turn rate (164's sense: positive turns towards +y).
+    linear: f64,
+    angular: f64,
+    tick: u64,
+    imu_lines: String,
+    cam_csv: String,
+    imu_csv: String,
+    gt_tum: String,
+    /// The latest visual estimate, in the map frame (the start at the origin).
+    estimate: Pose2d,
+    /// Estimate error against truth, per frame (m).
+    errors: Vec<f64>,
+    /// Corrections the mapper has made, and the frame's tracked features.
+    pub(crate) corrections: usize,
+    pub(crate) observations: usize,
+}
+
+fn mesh_scene() -> RenderScene {
+    let path = std::env::var("RNE_MESH_SCENE").expect("--visloc needs RNE_MESH_SCENE");
+    let offset = Vec3::new(APARTMENT_OFFSET.0, 0.0, APARTMENT_OFFSET.1);
+    let mut scene = RenderScene::new();
+    for mut part in load_mesh_parts(Path::new(&path)).expect("load RNE_MESH_SCENE") {
+        // ReplicaCAD's textures run v the other way (113's RNE_MESH_FLIP_V).
+        for uv in &mut part.mesh.texcoords {
+            uv[1] = 1.0 - uv[1];
+        }
+        scene.items.push(RenderSceneItem {
+            transform: Transform3::from_translation_rotation(offset, Quat::IDENTITY),
+            shape: VisualShape::DynamicMesh,
+            color_rgba: part.base_color_rgba.unwrap_or([1.0; 4]),
+            mesh: Some(std::sync::Arc::new(part.mesh)),
+            base_color_texture: part.base_color_texture.map(std::sync::Arc::new),
+            material: part.material,
+        });
+    }
+    scene
+}
+
+/// RNE's base transform at a 164 pose.
+fn base_transform(pose: Pose2d) -> Transform3 {
+    Transform3::from_translation_rotation(
+        Vec3::new(pose.x_m, BASE_HEIGHT_M, pose.y_m),
+        Quat::from_rotation_y(-pose.yaw_rad),
+    )
+}
+
+/// One stereo side's camera (113's `camera_pose`).
+fn camera_pose(base: Transform3, lateral_m: f64) -> Transform3 {
+    base.mul_transform(&Transform3::from_translation_rotation(
+        Vec3::new(CAMERA_FORWARD_M, CAMERA_UP_M, lateral_m),
+        Quat::from_rotation_y(-std::f64::consts::FRAC_PI_2),
+    ))
+}
+
+fn gaussian(rng: &mut WorldRandom) -> f64 {
+    let u = rng.uniform_f64(1e-12, 1.0);
+    let v = rng.uniform_f64(0.0, 1.0);
+    (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()
+}
+
+fn write_gray_png(path: &Path, rgba: &[u8]) {
+    let luma: Vec<u8> = rgba
+        .chunks_exact(4)
+        .map(|p| {
+            (0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2]))
+                .round()
+                .clamp(0.0, 255.0) as u8
+        })
+        .collect();
+    let file = fs::File::create(path).expect("create a camera image");
+    let mut encoder = png::Encoder::new(BufWriter::new(file), WIDTH, HEIGHT);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .and_then(|mut w| w.write_image_data(&luma))
+        .expect("write a camera image");
+}
+
+fn wrap(angle: f64) -> f64 {
+    (angle + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
+}
+
+impl VisualSlam {
+    /// Starts the server and sends the first frame, the robot at rest at
+    /// `start`.
+    pub(crate) fn start(server: &str, dir: &Path, start: Pose2d) -> Self {
+        for sub in ["mav0/cam0/data", "mav0/cam1/data", "mav0/imu0"] {
+            fs::create_dir_all(dir.join(sub)).expect("create the export directory");
+        }
+        fs::write(dir.join("visloc_calib.json"), calibration()).expect("write the calibration");
+        let config = std::env::var("VISLOC_CONFIG").unwrap_or_else(|_| {
+            Path::new(server)
+                .ancestors()
+                .nth(4)
+                .map(|root| root.join("configs/basalt/variants/official_euroc_ds/euroc_config.json"))
+                .expect("set VISLOC_CONFIG to visloc-rs's Basalt config")
+                .display()
+                .to_string()
+        });
+        let mut command = Command::new(server);
+        command
+            .arg("--calibration")
+            .arg(dir.join("visloc_calib.json"))
+            .arg("--config")
+            .arg(&config)
+            .arg("--out-dir")
+            .arg(dir.join("slam"))
+            .arg("--save-map")
+            .arg(dir.join("map"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(
+                fs::File::create(dir.join("server.log")).expect("create the server log"),
+            ));
+        let mut child = command.spawn().expect("start the visloc-rs server");
+        let to_server = BufWriter::new(child.stdin.take().expect("server stdin"));
+        let from_server = BufReader::new(child.stdout.take().expect("server stdout"));
+        let mut slam = Self {
+            dir: dir.to_path_buf(),
+            server: child,
+            to_server,
+            from_server,
+            backend: WgpuRenderBackend::new().expect("wgpu"),
+            scene: mesh_scene(),
+            camera: Camera::new(WIDTH, HEIGHT, FOV_Y_RAD),
+            start,
+            rng: WorldRandom::new(0x5_1a_7e),
+            linear: 0.0,
+            angular: 0.0,
+            tick: 0,
+            imu_lines: String::new(),
+            cam_csv: String::from("#timestamp [ns],filename\n"),
+            imu_csv: String::from(
+                "#timestamp [ns],w_RS_S_x [rad s^-1],w_RS_S_y [rad s^-1],w_RS_S_z [rad s^-1],\
+                 a_RS_S_x [m s^-2],a_RS_S_y [m s^-2],a_RS_S_z [m s^-2]\n",
+            ),
+            gt_tum: String::new(),
+            estimate: Pose2d::IDENTITY,
+            errors: Vec::new(),
+            corrections: 0,
+            observations: 0,
+        };
+        slam.imu(0.0);
+        slam.frame(start);
+        slam
+    }
+
+    /// The latest visual estimate (map frame).
+    pub(crate) const fn estimate(&self) -> Pose2d {
+        self.estimate
+    }
+
+    fn time_ns(&self) -> i64 {
+        self.tick as i64 * IMU_DT_NS
+    }
+
+    /// One IMU sample at the current tick, for a body accelerating at
+    /// `forward` m/s^2 along its heading.
+    fn imu(&mut self, forward: f64) {
+        let t = self.time_ns();
+        // Body frame: x forward, y up, z right; 164's positive turn is to
+        // the right, so the centripetal acceleration is +z and the rate
+        // about +y is negative.
+        let a = [forward, GRAVITY, self.linear * self.angular];
+        let w = [0.0, -self.angular, 0.0];
+        let mut fields = [0.0; 6];
+        for i in 0..3 {
+            fields[i] = w[i] + GYRO_NOISE * gaussian(&mut self.rng);
+            fields[3 + i] = a[i] + ACCEL_NOISE * gaussian(&mut self.rng);
+        }
+        let text = fields
+            .iter()
+            .map(|v| format!("{v:.9}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let _ = writeln!(self.imu_lines, "I {t} {text}");
+        let _ = writeln!(self.imu_csv, "{t},{}", text.replace(' ', ","));
+    }
+
+    /// Drives the base for `dt` towards `(linear, angular)` from `truth`,
+    /// stopping where `collides` says it would hit something. Returns the
+    /// new pose and whether it bumped.
+    pub(crate) fn drive(
+        &mut self,
+        truth: Pose2d,
+        linear: f64,
+        angular: f64,
+        dt: f64,
+        collides: impl Fn(f64, f64) -> bool,
+    ) -> (Pose2d, bool) {
+        let h = IMU_DT_NS as f64 * 1e-9;
+        let steps = (dt / h).round() as usize;
+        let mut pose = truth;
+        let mut bumped = false;
+        for _ in 0..steps {
+            let dv = (linear - self.linear).clamp(-MAX_ACCEL_M_S2 * h, MAX_ACCEL_M_S2 * h);
+            let dw = (angular - self.angular)
+                .clamp(-MAX_ANGULAR_ACCEL_RAD_S2 * h, MAX_ANGULAR_ACCEL_RAD_S2 * h);
+            let v0 = self.linear;
+            self.linear += dv;
+            self.angular += dw;
+            let v = 0.5 * (v0 + self.linear);
+            let yaw = pose.yaw_rad + 0.5 * self.angular * h;
+            let next = Pose2d::new(
+                pose.x_m + v * h * yaw.cos(),
+                pose.y_m + v * h * yaw.sin(),
+                wrap(pose.yaw_rad + self.angular * h),
+            );
+            let mut forward = dv / h;
+            if collides(next.x_m, next.y_m) {
+                // A bump: the base stops dead (a jolt the IMU feels).
+                bumped = true;
+                forward = -self.linear / h;
+                self.linear = 0.0;
+                pose.yaw_rad = next.yaw_rad;
+            } else {
+                pose = next;
+            }
+            self.tick += 1;
+            self.imu(forward.clamp(-50.0, 50.0));
+            if self.tick.is_multiple_of(IMU_PER_FRAME) {
+                self.frame(pose);
+            }
+        }
+        (pose, bumped)
+    }
+
+    /// Renders the stereo pair at `truth`, sends it with the IMU since the
+    /// last frame, and takes the server's pose.
+    fn frame(&mut self, truth: Pose2d) {
+        let t = self.time_ns();
+        let base = base_transform(truth);
+        let name = format!("{t}.png");
+        for (side, lateral) in [("cam0", -0.5 * BASELINE_M), ("cam1", 0.5 * BASELINE_M)] {
+            let pass = self
+                .backend
+                .render_scene_camera(&self.camera, &camera_pose(base, lateral), &self.scene, CLEAR)
+                .expect("render the camera");
+            write_gray_png(
+                &self.dir.join(format!("mav0/{side}/data/{name}")),
+                &pass.color.rgba8,
+            );
+        }
+        let _ = writeln!(self.cam_csv, "{t},{name}");
+        let q = Quat::from_rotation_y(-truth.yaw_rad);
+        let _ = writeln!(
+            self.gt_tum,
+            "{t} {} {BASE_HEIGHT_M} {} {} {} {} {}",
+            truth.x_m, truth.y_m, q.x, q.y, q.z, q.w
+        );
+        let cam = |side: &str| self.dir.join(format!("mav0/{side}/data/{name}"));
+        let message = format!(
+            "{}F {t} {} {}\n",
+            std::mem::take(&mut self.imu_lines),
+            cam("cam0").display(),
+            cam("cam1").display()
+        );
+        self.to_server
+            .write_all(message.as_bytes())
+            .and_then(|()| self.to_server.flush())
+            .expect("send a frame to the visloc-rs server");
+        let mut line = String::new();
+        self.from_server
+            .read_line(&mut line)
+            .expect("read the visloc-rs server");
+        let v: Vec<f64> = line
+            .split_whitespace()
+            .skip(2)
+            .map(|f| f.parse().expect("server pose"))
+            .collect();
+        assert!(v.len() == 16, "visloc-rs server: {line:?} (see server.log)");
+        // The IMU's forward axis (x) in the VIO world gives the heading.
+        let (qx, qy, qz, qw) = (v[3], v[4], v[5], v[6]);
+        let hx = 1.0 - 2.0 * (qy * qy + qz * qz);
+        let hy = 2.0 * (qx * qy + qw * qz);
+        self.estimate = Pose2d::new(v[0], -v[1], -hy.atan2(hx));
+        self.observations = v[14] as usize;
+        self.corrections = v[15] as usize;
+        let truth_map = self.start.inverse().compose(truth);
+        self.errors.push(
+            (self.estimate.x_m - truth_map.x_m).hypot(self.estimate.y_m - truth_map.y_m),
+        );
+    }
+
+    /// Mean and largest estimate error so far (m).
+    pub(crate) fn error(&self) -> (f64, f64) {
+        let n = self.errors.len().max(1) as f64;
+        (
+            self.errors.iter().sum::<f64>() / n,
+            self.errors.iter().copied().fold(0.0, f64::max),
+        )
+    }
+
+    /// Ends the run: the server's final optimization, its trajectories and
+    /// map, and the `EuRoC` manifests.
+    pub(crate) fn finish(mut self) {
+        let _ = self.to_server.write_all(b"Q\n");
+        let _ = self.to_server.flush();
+        drop(self.to_server);
+        let status = self.server.wait().expect("wait for the visloc-rs server");
+        assert!(status.success(), "visloc-rs server failed (see server.log)");
+        for side in ["cam0", "cam1"] {
+            fs::write(self.dir.join(format!("mav0/{side}/data.csv")), &self.cam_csv)
+                .expect("write a camera manifest");
+        }
+        fs::write(self.dir.join("mav0/imu0/data.csv"), &self.imu_csv).expect("write the IMU");
+        fs::write(self.dir.join("gt.tum"), &self.gt_tum).expect("write the ground truth");
+    }
+}
+
+/// 113's calibration (double-sphere with xi = alpha = 0, a pinhole), at
+/// 200 Hz.
+fn calibration() -> String {
+    let f = (f64::from(HEIGHT) / 2.0) / (FOV_Y_RAD / 2.0).tan();
+    let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
+    // RNE's camera is OpenGL (x right, y up, -z forward), Basalt's OpenCV.
+    let q = Quat::from_rotation_y(-std::f64::consts::FRAC_PI_2)
+        * Quat::from_rotation_x(std::f64::consts::PI);
+    let cam = |pz: f64| {
+        format!(
+            r#"{{"px": {CAMERA_FORWARD_M}, "py": {CAMERA_UP_M}, "pz": {pz}, "qx": {}, "qy": {}, "qz": {}, "qw": {}}}"#,
+            q.x, q.y, q.z, q.w
+        )
+    };
+    let intrinsics = format!(
+        r#"{{"camera_type": "ds", "intrinsics": {{"fx": {f}, "fy": {f}, "cx": {cx}, "cy": {cy}, "xi": 0.0, "alpha": 0.0}}}}"#
+    );
+    let identity = r#"{"px": 0.0, "py": 0.0, "pz": 0.0, "qx": 0.0, "qy": 0.0, "qz": 0.0, "qw": 1.0}"#;
+    format!(
+        r#"{{
+  "value0": {{
+    "T_imu_cam": [{}, {}],
+    "intrinsics": [{intrinsics}, {intrinsics}],
+    "resolution": [[{WIDTH}, {HEIGHT}], [{WIDTH}, {HEIGHT}]],
+    "calib_accel_bias": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "calib_gyro_bias": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "imu_update_rate": {IMU_RATE_HZ},
+    "accel_noise_std": [{ACCEL_NOISE}, {ACCEL_NOISE}, {ACCEL_NOISE}],
+    "gyro_noise_std": [{GYRO_NOISE}, {GYRO_NOISE}, {GYRO_NOISE}],
+    "accel_bias_std": [0.001, 0.001, 0.001],
+    "gyro_bias_std": [0.0001, 0.0001, 0.0001],
+    "T_mocap_world": {identity},
+    "T_imu_marker": {identity},
+    "mocap_time_offset_ns": 0,
+    "mocap_to_imu_offset_ns": 0,
+    "cam_time_offset_ns": 0
+  }}
+}}
+"#,
+        cam(-0.5 * BASELINE_M),
+        cam(0.5 * BASELINE_M)
+    )
+}
+
+/// Whether `scene` is the apartment the camera renders.
+pub(crate) fn supported(scene: &Scene) -> bool {
+    scene.name == "replicacad"
+}
