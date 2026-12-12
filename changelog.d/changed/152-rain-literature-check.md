@@ -1,0 +1,1 @@
+- Example 152's README checks the rain model against published measurements (Jokela et al. 2021, Goodin et al. 2019) and gives what the larger published range noise would cost the 3D LiDAR hybrid.

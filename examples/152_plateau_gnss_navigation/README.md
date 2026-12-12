@@ -384,6 +384,24 @@ runs the map-aided GNSS + QZSS configuration with both localizers under:
 * **glass from 20 m** — every facade of a building at least 20 m tall is a
   glass curtain wall (instead of from 45 m): stronger multipath everywhere.
 
+The rain is heavy rain by the published measurements. In a rain chamber
+at 20-90 mm/h, 905 nm automotive LiDARs kept from about 70 % to nearly
+all of their points on a target, depending on the sensor (Jokela et al.
+2021); Goodin et al. (2019), fitting a VLP-16's outdoor returns
+(Filgueira et al. 2017), find the range a 64-beam LiDAR detects an
+obstacle at shortened by only 6 m at 45 mm/h, so the model leaves the
+reach alone. Two parts are less settled. Goodin et al. hold returns off
+drops very unlikely for modern sensors, while Jokela et al. counted the
+most noise points at 20 mm/h; the model's 2 % may be pessimistic. And
+they put the range noise in rain at up to 2 % of the range, against the
+model's 6 cm (0.3 % at 20 m). With that noise instead (3D LiDAR, aged
+leafless map with trunks, both weather flags on auto, crowd + rain,
+seeds 0-2) the hybrid's RMSE rose from 0.05 / 0.05 / 0.05 m to 0.08 /
+0.08 / 0.08 m in the park and from 0.06 / 0.06 / 0.06 m to 0.09 / 0.09 /
+0.09 m in Nishi-Shinjuku, the largest error from at most 0.5 m to at
+most 0.7 m; every run reached the goal. Rain's noise, whichever figure
+is right, costs centimetres, not the way.
+
 `--seeds N` repeats each with N different noise realizations (receiver
 noise, satellite errors, LiDAR noise, pedestrians); seed 0 is the run
 above. `--first-seed K` starts from seed K instead of 0, to split a long
