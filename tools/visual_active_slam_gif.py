@@ -20,6 +20,9 @@ Usage:
       [--bounds X0,X1,Z0,Z1] [--landscape] [--place room] [--size 448x336]
       [--every N] [--ms 200]
 
+OUT may end in .mp4 instead (H.264 through ffmpeg, full colour; --ms sets
+the frame duration there too), which is what social media plays best.
+
 --bounds is the world area the map panel shows (the Dr Johnson room's by
 default); --landscape draws world z across, for a long floor plan; --size is
 each panel's size.
@@ -31,6 +34,8 @@ import glob
 import json
 import math
 import os
+import subprocess
+import tempfile
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
@@ -126,7 +131,8 @@ def quantize(image):
 
 frames = []
 k = 0
-for n, st in enumerate(steps + [steps[-1]] * 12):
+# The end held for about 2.4 s.
+for n, st in enumerate(steps + [steps[-1]] * max(12, round(2400 / args.ms))):
     done = n >= len(steps)
     x, z, yaw = st["truth"]
     # The 113 frame of the nearest pose, moving forward only.
@@ -173,7 +179,17 @@ for n, st in enumerate(steps + [steps[-1]] * 12):
     cd = ImageDraw.Draw(canvas)
     cd.text((10, 8), "robot camera: no map, no goals", font=font, fill=(255, 255, 255))
     cd.text((10, CH - 24), f"t = {st['t']:4.1f} s", font=small, fill=(230, 230, 230))
-    frames.append(quantize(canvas))
-frames[0].save(OUT, save_all=True, append_images=frames[1:], duration=args.ms, loop=0, optimize=True)
+    frames.append(canvas if OUT.endswith(".mp4") else quantize(canvas))
 frames[len(frames) * 3 // 5].convert("RGB").save(OUT[:-4] + ".png")
+if OUT.endswith(".mp4"):
+    with tempfile.TemporaryDirectory() as tmp:
+        for i, frame in enumerate(frames):
+            frame.save(f"{tmp}/{i:05d}.png")
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-framerate", f"{1000 / args.ms:g}", "-i", f"{tmp}/%05d.png",
+             "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", "-preset", "slow", "-movflags", "+faststart", OUT],
+            check=True,
+        )
+else:
+    frames[0].save(OUT, save_all=True, append_images=frames[1:], duration=args.ms, loop=0, optimize=True)
 print("frames", len(frames), os.path.getsize(OUT))
