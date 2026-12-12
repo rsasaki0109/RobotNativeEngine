@@ -45,13 +45,19 @@
 //! camera, by what it has seen so far, would not track.
 //! `--visloc SERVER DIR` (with `--world replicacad --camera-map`): the robot
 //! steers on visloc-rs visual SLAM instead of the LiDAR SLAM estimate; only
-//! the information gain policy runs (`visual.rs`).
+//! the information gain policy runs (`visual.rs`). It reports how much of
+//! the apartment's surface the camera saw in 3D. With `--nbv3d` too, once
+//! the floor is explored the robot drives to 3D next-best views for up to
+//! `--nbv-time S` seconds (default 120; `--nbv-weight W`, frontier voxels a
+//! metre of driving must buy, default 15); `--nbv-random` drives to random
+//! reachable views instead, the baseline (`voxels.rs`).
 
 mod apartment;
 mod camera;
 mod drjohnson;
 mod render;
 mod visual;
+mod voxels;
 mod worlds;
 
 use rne_core::SimDuration;
@@ -493,6 +499,41 @@ fn explore(
         )
     });
 
+    // With `--visloc`, the 3D voxel map and the true surface it is scored
+    // against; with `--nbv3d` too, next-best-view goals once the floor is
+    // explored (voxels.rs).
+    let mut voxel_map = visual
+        .as_ref()
+        .zip(camera_map.as_ref())
+        .map(|(_, m)| voxels::VoxelMap::new(&m.grid));
+    let mut surface = voxel_map.as_ref().map(|_| {
+        let mesh = std::env::var("RNE_MESH_SCENE").expect("--visloc needs RNE_MESH_SCENE");
+        let truth = voxels::SurfaceTruth::new(
+            &camera_map.as_ref().expect("camera map").grid,
+            &apartment::samples(std::path::Path::new(&mesh)),
+            &free_samples,
+            start,
+            visual::camera_geometry(),
+        );
+        println!(
+            "{name}: {} surface voxels observable from the floor",
+            truth.observable_count()
+        );
+        truth
+    });
+    let nbv3d = (flag("--nbv3d") || flag("--nbv-random")) && voxel_map.is_some();
+    if flag("--nbv-random") {
+        if let Some(voxels) = voxel_map.as_mut() {
+            voxels.randomize(0x9e37_79b9_7f4a_7c15);
+        }
+    }
+    let nbv_weight = number_arg("--nbv-weight").unwrap_or(voxels::DISTANCE_WEIGHT);
+    let nbv_time_s = number_arg("--nbv-time").unwrap_or(voxels::PHASE_TIME_S);
+    // The floor plan's exploration finished: time and 3D coverage then.
+    let mut floor_done: Option<(f64, f64)> = None;
+    let mut nbv_goal: Option<Pose2d> = None;
+    let mut nbv_views = 0;
+
     let mut truth = start;
     let mut odom = Pose2d::IDENTITY;
     let mut keyframe_odom: Option<Pose2d> = None;
@@ -525,7 +566,15 @@ fn explore(
         }
         match (visual.as_ref(), camera_map.as_mut()) {
             // With `--visloc`, the depth camera every step, at the estimate.
-            (Some(v), Some(map)) => map.observe_depth(v.depth(), estimate),
+            (Some(v), Some(map)) => {
+                map.observe_depth(v.depth(), estimate);
+                if let Some(voxels) = voxel_map.as_mut() {
+                    voxels.observe(v.depth(), estimate);
+                }
+                if let Some(surface) = surface.as_mut() {
+                    surface.see(v.depth(), start.inverse().compose(v.depth().truth));
+                }
+            }
             (None, Some(map)) if keyframe => {
                 map.observe(&scan, slam.pose(), &SlamConfig::default().scan);
             }
@@ -536,7 +585,41 @@ fn explore(
         // Decide.
         since_plan_s += dt;
         let looking = camera_map.as_mut().and_then(|m| m.look_command(estimate));
-        if looking.is_none() && (path.is_none() || since_plan_s >= REPLAN_S) {
+        if floor_done.is_some() {
+            // Next-best-view goals: a new one once the last is reached.
+            if floor_done.is_some_and(|(t, _)| time_s - t > nbv_time_s) {
+                done = true;
+            } else if looking.is_none() && path.is_none() {
+                let grid = &camera_map.as_ref().expect("camera map").grid;
+                match voxel_map.as_mut().expect("voxel map").best_view(
+                    grid,
+                    &costmap_config(),
+                    explorer.config().escape_radius_m,
+                    estimate,
+                    visual::camera_geometry(),
+                    nbv_weight,
+                ) {
+                    Some(view) => {
+                        println!(
+                            "{name}: {time_s:.0}s 3D surface seen {:.1}%; view {} at ({:.1}, {:.1}) facing {:.0} deg: {} frontier voxels",
+                            100.0 * surface.as_ref().map_or(0.0, voxels::SurfaceTruth::coverage),
+                            nbv_views + 1,
+                            view.pose.x_m,
+                            view.pose.y_m,
+                            view.pose.yaw_rad.to_degrees(),
+                            view.gain_voxels
+                        );
+                        nbv_views += 1;
+                        goals += 1;
+                        // Not chosen again, even if a bump cuts the drive short.
+                        voxel_map.as_mut().expect("voxel map").tried(view.pose);
+                        nbv_goal = Some(view.pose);
+                        path = Some(Path2d::from_points(&view.path));
+                    }
+                    None => done = true,
+                }
+            }
+        } else if looking.is_none() && (path.is_none() || since_plan_s >= REPLAN_S) {
             since_plan_s = 0.0;
             match choose_goal(
                 &mut explorer,
@@ -547,6 +630,15 @@ fn explore(
                 tracker.as_ref(),
                 camera_map.as_ref().map(|m| &m.grid),
             ) {
+                Choice::Done if nbv3d => {
+                    let seen = surface.as_ref().map_or(0.0, voxels::SurfaceTruth::coverage);
+                    println!(
+                        "{name}: floor explored at {time_s:.0}s, 3D surface seen {:.1}%; next-best views follow",
+                        100.0 * seen
+                    );
+                    floor_done = Some((time_s, seen));
+                    path = None;
+                }
                 Choice::Done => done = true,
                 Choice::Path {
                     path: planned,
@@ -579,7 +671,10 @@ fn explore(
             explorer.clear_goal();
             path = None;
             if let Some(map) = camera_map.as_mut() {
-                map.look_around(estimate);
+                match nbv_goal.take() {
+                    Some(view) => map.look_to(view.yaw_rad),
+                    None => map.look_around(estimate),
+                }
             }
         }
         if let Some(v) = visual.as_mut() {
@@ -678,6 +773,19 @@ fn explore(
     }
     if let Some(d) = dumper.as_ref() {
         d.finish();
+    }
+    if let Some(surface) = surface.as_ref() {
+        let known = voxel_map.as_ref().map_or(0, voxels::VoxelMap::known);
+        let floor = floor_done.map_or(String::new(), |(t, seen)| {
+            format!(
+                "; {:.1}% when the floor was explored at {t:.0}s, then {nbv_views} next-best views",
+                100.0 * seen
+            )
+        });
+        println!(
+            "{name}: 3D surface seen {:.1}% of the observable{floor}; {known} voxels known",
+            100.0 * surface.coverage()
+        );
     }
     if let Some(v) = visual {
         let (mean, max) = v.error();
