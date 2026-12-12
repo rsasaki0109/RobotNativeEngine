@@ -1,0 +1,352 @@
+#!/usr/bin/env python3
+"""MP4 of a dense 3D reconstruction from the robot's RGB-D camera on visual SLAM.
+
+Input is an example 164 `--visloc` run directory (`preview_rgb/cam0` and
+`preview_depth/cam0` every third frame, `visloc_calib.json`, the visloc-rs
+output in `slam/`). Each depth image is fused, with its colour, into a
+truncated signed distance field (TSDF; Curless and Levoy) at the camera pose
+visloc-rs gave for that frame: `slam/trajectory_causal.tum` by default, the
+pose the robot steered on, or any other trajectory file with `--poses`. No
+ground truth is used.
+
+The video shows, left, the camera image and its depth; right, the
+reconstruction so far, drawn as the TSDF's zero crossings shaded by the
+field's gradient, the estimated trajectory and the camera, from an orbiting
+view with everything above `--cut` metres over the floor cut away so the
+rooms can be seen from above. It ends with a full turn around the result.
+
+Usage:
+  visual_active_slam_tsdf.py RUN_DIR OUT.mp4 [--poses slam/trajectory_causal.tum]
+      [--voxel 0.04] [--trunc 0.12] [--cut 1.9] [--fps 20] [--orbit 6]
+"""
+
+import argparse
+import glob
+import json
+import math
+import os
+import subprocess
+import tempfile
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+parser = argparse.ArgumentParser()
+parser.add_argument("run")
+parser.add_argument("out")
+parser.add_argument("--poses", default="slam/trajectory_causal.tum")
+parser.add_argument("--voxel", type=float, default=0.04)
+parser.add_argument("--trunc", type=float, default=0.12)
+parser.add_argument("--max-depth", type=float, default=4.0)
+parser.add_argument("--cut", type=float, default=1.9)
+parser.add_argument("--fps", type=float, default=20)
+parser.add_argument("--orbit", type=float, default=6.0, help="seconds of the final turn")
+parser.add_argument("--frames", type=int, default=0, help="only the first N frames (testing)")
+args = parser.parse_args()
+
+OUT_W, OUT_H = 1280, 720
+SIDE_W, SIDE_H = 400, 300
+VIEW_W, VIEW_H = OUT_W - SIDE_W, OUT_H
+BASE_HEIGHT_M = 0.25
+
+
+def qrot(qx, qy, qz, qw):
+    return np.array([
+        [1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qz * qw), 2 * (qx * qz + qy * qw)],
+        [2 * (qx * qy + qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qx * qw)],
+        [2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)],
+    ])
+
+
+def se3(p):
+    T = np.eye(4)
+    T[:3, :3] = qrot(p["qx"], p["qy"], p["qz"], p["qw"])
+    T[:3, 3] = [p["px"], p["py"], p["pz"]]
+    return T
+
+
+with open(os.path.join(args.run, "visloc_calib.json")) as f:
+    calib = json.load(f)["value0"]
+T_IMU_CAM = se3(calib["T_imu_cam"][0])
+intr = calib["intrinsics"][0]["intrinsics"]
+FX, FY, CX, CY = intr["fx"], intr["fy"], intr["cx"], intr["cy"]
+IMG_W, IMG_H = calib["resolution"][0]
+
+traj = []
+with open(os.path.join(args.run, args.poses)) as f:
+    lines = f.readlines()
+for line in lines:
+    if line.startswith("#") or not line.strip():
+        continue
+    v = [float(x) for x in line.split()]
+    T = np.eye(4)
+    T[:3, :3] = qrot(*v[4:8])
+    T[:3, 3] = v[1:4]
+    traj.append((v[0], T))
+traj_t = np.array([t for t, _ in traj])
+
+frames = []
+for path in sorted(glob.glob(os.path.join(args.run, "preview_depth/cam0/*.png")),
+                   key=lambda p: int(os.path.basename(p)[:-4])):
+    name = os.path.basename(path)
+    t = int(name[:-4]) * 1e-9
+    i = int(np.argmin(np.abs(traj_t - t)))
+    if abs(traj_t[i] - t) > 0.03:
+        continue
+    frames.append((t, os.path.join(args.run, "preview_rgb/cam0", name), path, traj[i][1] @ T_IMU_CAM))
+if args.frames:
+    frames = frames[: args.frames]
+if not frames:
+    raise SystemExit("no frame has both a depth image and a pose")
+print(f"{len(frames)} frames")
+
+FLOOR_Z = float(np.median([T[2, 3] for _, _, _, T in frames])) - 0.35 - BASE_HEIGHT_M
+
+v, u = np.mgrid[0:IMG_H, 0:IMG_W]
+RAY_X = (u - CX) / FX
+RAY_Y = (v - CY) / FY
+
+
+def load_depth(path):
+    d = np.asarray(Image.open(path)).astype(np.float32) * 1e-3
+    d[(d <= 0.05) | (d > args.max_depth)] = 0.0
+    return d
+
+
+def cloud(depth, T, step=8):
+    d = depth[::step, ::step]
+    ok = d > 0
+    P = np.stack([RAY_X[::step, ::step][ok] * d[ok], RAY_Y[::step, ::step][ok] * d[ok], d[ok]], 1)
+    return P @ T[:3, :3].T + T[:3, 3]
+
+
+# The volume: the extent of every frame's points, with a margin.
+lo = np.full(3, np.inf)
+hi = np.full(3, -np.inf)
+for _, _, dpath, T in frames[::3]:
+    P = cloud(load_depth(dpath), T)
+    if len(P):
+        lo = np.minimum(lo, P.min(0))
+        hi = np.maximum(hi, P.max(0))
+lo -= 0.2
+hi += 0.2
+lo[2] = max(lo[2], FLOOR_Z - 0.3)
+hi[2] = min(hi[2], FLOOR_Z + 3.2)
+DIMS = np.ceil((hi - lo) / args.voxel).astype(int)
+print(f"volume {DIMS} voxels of {args.voxel} m from {lo.round(2)} to {hi.round(2)}")
+
+tsdf = np.ones(DIMS, np.float32)
+weight = np.zeros(DIMS, np.float32)
+colour = np.zeros(tuple(DIMS) + (3,), np.float32)
+
+
+def integrate(rgb, depth, T):
+    """Fuses one RGB-D frame: every voxel in the frustum's bounding box."""
+    P = cloud(depth, T, step=4)
+    cam = T[:3, 3]
+    box_lo = np.minimum(P.min(0) if len(P) else cam, cam) - args.trunc
+    box_hi = np.maximum(P.max(0) if len(P) else cam, cam) + args.trunc
+    i0 = np.clip(np.floor((box_lo - lo) / args.voxel).astype(int), 0, DIMS)
+    i1 = np.clip(np.ceil((box_hi - lo) / args.voxel).astype(int) + 1, 0, DIMS)
+    if np.any(i1 <= i0):
+        return
+    ix, iy, iz = np.meshgrid(np.arange(i0[0], i1[0]), np.arange(i0[1], i1[1]),
+                             np.arange(i0[2], i1[2]), indexing="ij")
+    W = np.stack([ix, iy, iz], -1).reshape(-1, 3)
+    X = lo + (W + 0.5) * args.voxel
+    R, t = T[:3, :3], T[:3, 3]
+    C = (X - t) @ R
+    z = C[:, 2]
+    front = z > 0.05
+    u = np.full(len(z), -1)
+    v = np.full(len(z), -1)
+    u[front] = np.round(C[front, 0] / z[front] * FX + CX).astype(int)
+    v[front] = np.round(C[front, 1] / z[front] * FY + CY).astype(int)
+    ok = front & (u >= 0) & (u < IMG_W) & (v >= 0) & (v < IMG_H)
+    W, z, u, v = W[ok], z[ok], u[ok], v[ok]
+    d = depth[v, u]
+    sdf = d - z
+    keep = (d > 0) & (sdf > -args.trunc)
+    W, sdf, u, v = W[keep], np.minimum(1.0, sdf[keep] / args.trunc), u[keep], v[keep]
+    a, b, c = W[:, 0], W[:, 1], W[:, 2]
+    w0 = weight[a, b, c]
+    w1 = np.minimum(w0 + 1.0, 64.0)
+    tsdf[a, b, c] = (tsdf[a, b, c] * w0 + sdf) / (w0 + 1.0)
+    near = np.abs(sdf) < 1.0
+    cw = w0[near]
+    colour[a[near], b[near], c[near]] = (
+        colour[a[near], b[near], c[near]] * cw[:, None] + rgb[v[near], u[near]]
+    ) / (cw[:, None] + 1.0)
+    weight[a, b, c] = w1
+
+
+def surface():
+    """The zero crossings below the cut: points, colours and normals."""
+    top = min(DIMS[2], math.ceil((FLOOR_Z + args.cut - lo[2]) / args.voxel))
+    S = tsdf[:, :, :top]
+    Wt = weight[:, :, :top] > 0
+    cross = np.zeros(S.shape, bool)
+    for axis in range(3):
+        a = [slice(None)] * 3
+        b = [slice(None)] * 3
+        a[axis] = slice(0, -1)
+        b[axis] = slice(1, None)
+        sa, sb = S[tuple(a)], S[tuple(b)]
+        flip = (np.sign(sa) != np.sign(sb)) & Wt[tuple(a)] & Wt[tuple(b)] & (np.abs(sa - sb) < 1.5)
+        cross[tuple(a)] |= flip & (np.abs(sa) <= np.abs(sb))
+        cross[tuple(b)] |= flip & (np.abs(sb) < np.abs(sa))
+    idx = np.argwhere(cross)
+    if not len(idx):
+        return np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3))
+    G = np.stack(np.gradient(tsdf), -1)
+    n = G[idx[:, 0], idx[:, 1], idx[:, 2]]
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9
+    P = lo + (idx + 0.5) * args.voxel
+    rgb = colour[idx[:, 0], idx[:, 1], idx[:, 2]]
+    return P, rgb, n
+
+
+CENTRE = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, FLOOR_Z + 0.5])
+SPAN = max(hi[0] - lo[0], hi[1] - lo[1])
+FOCAL = 0.9 * VIEW_H
+LIGHT = np.array([0.4, 0.3, 0.85])
+LIGHT /= np.linalg.norm(LIGHT)
+
+
+ELEVATION = math.radians(52)
+
+
+def orbit(azimuth, elevation=ELEVATION):
+    dist = 1.05 * SPAN / (2 * math.tan(math.atan(VIEW_W / 2 / FOCAL))) + 1.0
+    eye = CENTRE + dist * np.array([math.cos(elevation) * math.cos(azimuth),
+                                    math.cos(elevation) * math.sin(azimuth),
+                                    math.sin(elevation)])
+    fwd = CENTRE - eye
+    fwd /= np.linalg.norm(fwd)
+    right = np.cross(fwd, [0, 0, 1.0])
+    right /= np.linalg.norm(right)
+    down = np.cross(fwd, right)
+    return eye, np.stack([right, down, fwd])
+
+
+def project(R, eye, P):
+    C = (P - eye) @ R.T
+    z = C[:, 2]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return C[:, 0] / z * FOCAL + VIEW_W / 2, C[:, 1] / z * FOCAL + VIEW_H / 2, z
+
+
+def render_view(P, rgb, n, R, eye, path_pts, cam_T):
+    img = np.zeros((VIEW_H, VIEW_W, 3), np.float32)
+    img[:] = np.array([16, 18, 24], np.float32)
+    zbuf = np.full((VIEW_H, VIEW_W), np.inf, np.float32)
+    if len(P):
+        x, y, z = project(R, eye, P)
+        view = P - eye
+        facing = np.sign(-(n * view).sum(1))[:, None]
+        nn = n * facing
+        shade = 0.45 + 0.55 * np.clip(nn @ LIGHT, 0, 1)
+        col = np.clip(rgb * shade[:, None], 0, 255)
+        size = np.clip(FOCAL * args.voxel / np.maximum(z, 1e-3) * 1.6, 1, 6).astype(int)
+        ok = (z > 0.1) & (x > -6) & (x < VIEW_W + 6) & (y > -6) & (y < VIEW_H + 6)
+        x, y, z, col, size = x[ok], y[ok], z[ok], col[ok], size[ok]
+        order = np.argsort(-z)
+        x, y, z, col, size = x[order], y[order], z[order], col[order], size[order]
+        xi, yi = np.round(x).astype(int), np.round(y).astype(int)
+        for s in np.unique(size):
+            m = size == s
+            for dy in range(-(s // 2), s - s // 2):
+                for dx in range(-(s // 2), s - s // 2):
+                    px, py = xi[m] + dx, yi[m] + dy
+                    inside = (px >= 0) & (px < VIEW_W) & (py >= 0) & (py < VIEW_H)
+                    px, py, pz, pc = px[inside], py[inside], z[m][inside], col[m][inside]
+                    # Far to near within this size; a nearer splat of another size wins below.
+                    closer = pz < zbuf[py, px]
+                    zbuf[py[closer], px[closer]] = pz[closer]
+                    img[py[closer], px[closer]] = pc[closer]
+    out = Image.fromarray(img.astype(np.uint8))
+    draw = ImageDraw.Draw(out)
+    if len(path_pts) > 1:
+        x, y, z = project(R, eye, np.array(path_pts))
+        pts = [(a, b) for a, b, c in zip(x, y, z) if c > 0.1]
+        draw.line(pts, fill=(255, 196, 40), width=3)
+    if cam_T is not None:
+        o = cam_T[:3, 3]
+        far = 0.6
+        corners = [cam_T[:3, :3] @ np.array([(cu - CX) / FX * far, (cv - CY) / FY * far, far]) + o
+                   for cu, cv in ((0, 0), (IMG_W, 0), (IMG_W, IMG_H), (0, IMG_H))]
+        x, y, _ = project(R, eye, np.array([o] + corners))
+        q = list(zip(x, y))
+        for k in range(4):
+            draw.line([q[0], q[1 + k]], fill=(80, 230, 255), width=2)
+            draw.line([q[1 + k], q[1 + (k + 1) % 4]], fill=(80, 230, 255), width=2)
+    return out
+
+
+def turbo_depth(depth):
+    t = np.clip(depth / args.max_depth, 0, 1)
+    r = np.clip(34.61 + t * (1172.33 - t * (10793.56 - t * (33300.12 - t * (38394.49 - t * 14825.05)))), 0, 255)
+    g = np.clip(23.31 + t * (557.33 + t * (1225.33 - t * (3574.96 - t * (1073.77 + t * 707.56)))), 0, 255)
+    b = np.clip(27.2 + t * (3211.1 - t * (15327.97 - t * (27814 - t * (22569.18 - t * 6838.66)))), 0, 255)
+    img = np.stack([r, g, b], -1)
+    img[depth <= 0] = 0
+    return Image.fromarray(img.astype(np.uint8))
+
+
+try:
+    FONT = ImageFont.truetype("DejaVuSans.ttf", 18)
+    SMALL = ImageFont.truetype("DejaVuSans.ttf", 14)
+except OSError:
+    FONT = SMALL = ImageFont.load_default()
+
+
+def compose(view, rgb_img, depth, caption):
+    frame = Image.new("RGB", (OUT_W, OUT_H), (10, 11, 15))
+    frame.paste(view, (SIDE_W, 0))
+    if rgb_img is not None:
+        frame.paste(rgb_img.resize((SIDE_W, SIDE_H)), (0, 0))
+        frame.paste(turbo_depth(depth).resize((SIDE_W, SIDE_H)), (0, SIDE_H))
+    d = ImageDraw.Draw(frame)
+    d.text((10, 8), "camera", fill=(255, 255, 255), font=FONT)
+    d.text((10, SIDE_H + 8), f"depth (0-{args.max_depth:.0f} m)", fill=(255, 255, 255), font=FONT)
+    d.text((SIDE_W + 14, 10), "dense reconstruction on visual SLAM poses", fill=(255, 255, 255), font=FONT)
+    d.text((SIDE_W + 14, 34), caption, fill=(190, 196, 210), font=SMALL)
+    d.text((10, 2 * SIDE_H + 14), "TSDF fusion of the RGB-D camera\nat the pose visloc-rs estimated\n"
+           "(stereo-inertial VIO + mapper);\nno ground truth, no LiDAR", fill=(190, 196, 210), font=SMALL)
+    return frame
+
+
+tmp = tempfile.mkdtemp(prefix="tsdf_")
+n_out = 0
+path_pts = []
+az0 = -math.pi / 2 - 0.5
+for k, (t, rgb_path, depth_path, T) in enumerate(frames):
+    rgb_img = Image.open(rgb_path).convert("RGB")
+    depth = load_depth(depth_path)
+    integrate(np.asarray(rgb_img, np.float32), depth, T)
+    path_pts.append(T[:3, 3] - np.array([0, 0, 0.35 + BASE_HEIGHT_M]) + np.array([0, 0, 0.02]))
+    P, rgb, n = surface()
+    az = az0 + 0.35 * k / max(1, len(frames) - 1) * 2 * math.pi
+    eye, R = orbit(az)
+    view = render_view(P, rgb, n, R, eye, path_pts, T)
+    caption = f"t = {t:5.1f} s   {len(P):,} surface voxels"
+    compose(view, rgb_img, depth, caption).save(os.path.join(tmp, f"{n_out:05d}.png"))
+    n_out += 1
+    if k % 20 == 0:
+        print(f"frame {k}/{len(frames)}: {len(P)} surface voxels", flush=True)
+
+P, rgb, n = surface()
+az_end = az0 + 0.35 * 2 * math.pi
+turn = int(args.orbit * args.fps)
+for j in range(turn):
+    eye, R = orbit(az_end + 2 * math.pi * j / turn, math.radians(52 + 10 * math.sin(math.pi * j / turn)))
+    view = render_view(P, rgb, n, R, eye, path_pts, None)
+    compose(view, rgb_img, depth, f"final: {len(P):,} surface voxels, {len(frames)} RGB-D frames").save(
+        os.path.join(tmp, f"{n_out:05d}.png"))
+    n_out += 1
+
+subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(args.fps),
+                "-i", os.path.join(tmp, "%05d.png"), "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                "-crf", "23", "-movflags", "+faststart", args.out], check=True)
+Image.open(os.path.join(tmp, f"{n_out - 1:05d}.png")).save(os.path.splitext(args.out)[0] + ".png")
+print(f"wrote {args.out} ({n_out} frames)")
