@@ -19,8 +19,8 @@ configurations whose label contains the text, `--area shibuya` one area, and
 `--survey` only the sky survey (seconds), `--real-sky` the real sky of 2026-11-26 instead of the nominal constellations; `--conditions` runs crowds, rain,
 glass canyons and rush hour instead, `--seeds N` each N times with
 different noise, `--lidar3d` localizes with a 3D LiDAR, `--avoid` walks
-around people and `--urbannav` checks the ray tracer against a real drive
-(below).
+around people, `--urbannav` checks the ray tracer against a real drive
+and `--shadow-matching` tries shadow matching on it (below).
 
 ![3D render in RNE: the robot walks from the Shibuya scramble crossing west and up Koen-dori among the PLATEAU LOD2 buildings at rush hour in the rain (a scramble crossing, crowds on the sidewalks, traffic); green rays are line-of-sight satellites, red NLOS reflections off the facades, purple diffraction over roof edges; cyan points are the 3D LiDAR's returns; the trail is blue while RTK localizes it and magenta while the LiDAR map does](../../docs/media/plateau-gnss-shibuya.gif)
 
@@ -1024,6 +1024,50 @@ fixed at 5 Hz, 51.1 % with BeiDou) and found it gave no solution a third of
 the time. That was `gnss_solve`'s own output guards (jumps from the last
 output, drift from the last fix), which the example's RTK does not have;
 through the example's code the real data always has a solution.
+
+### Shadow matching on the drive (`--shadow-matching`)
+
+Which satellites a street hides depends on where across it the antenna
+is, so the pattern of strong and lost signals says where it is: shadow
+matching (Groves 2011; Wang, Groves and Ziebart 2013). For each candidate
+on a 1 m grid within 20 m of a prior, `shadow.rs` asks PLATEAU which
+satellites are in line of sight and scores how well that explains which
+ones the receiver tracks at 40 dB-Hz or more (a satellite in line of
+sight is that strong with probability 0.7, one hidden 0.03, rounded from
+the table above, so in-sample); candidates under a roof are left out. A
+window of epochs is scored together, each candidate moved along by the
+car's own displacement (standing in for odometry), and the estimate is
+the posterior mean, flat over the grid or with the prior's own spread.
+Every 5 s of the drive while the car moves (252 epochs), from a prior off
+by up to 10 m each way, against the reference (median / 68 % / 95 %):
+
+```bash
+cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- --shadow-matching target/urbannav/shinjuku_sky.csv
+```
+
+| Signals | Window | Across the street | Along it |
+|---------|--------|-------------------|----------|
+| (the prior) | | 4.2 / 6.0 / 10.3 m | 4.1 / 6.1 / 10.0 m |
+| u-blox F9P | 1 s | 3.8 / 6.1 / 14.2 m | 4.4 / 6.9 / 15.8 m |
+| u-blox F9P | 1 s, with the prior | 2.6 / 4.3 / 9.1 m | 3.5 / 4.8 / 10.4 m |
+| u-blox F9P | 5 s, with the prior | 2.3 / 4.3 / 15.0 m | 2.3 / 4.3 / 13.7 m |
+| u-blox F9P | 10 s | 2.2 / 3.7 / 20.0 m | 2.4 / 4.7 / 17.1 m |
+| u-blox F9P | 10 s, with the prior | 1.8 / 2.9 / 18.4 m | 2.0 / 3.0 / 11.8 m |
+| simulated receiver | 1 s, with the prior | 2.1 / 4.0 / 8.8 m | 3.2 / 5.1 / 9.7 m |
+| simulated receiver | 10 s, with the prior | 1.1 / 2.3 / 8.8 m | 1.0 / 1.9 / 11.5 m |
+
+One epoch alone hardly beats the prior: the true position scores in the
+top 8 % of the candidates (median), but tens of others score as well.
+Ten seconds of the drive narrow it to about 2 m, across the street and,
+as the car passes side streets and gaps, along it too; the prior keeps
+most epochs from jumping to a look-alike, though one in twenty still
+lands 12-18 m off. The simulated receiver at the same places does
+better (1.1 m against 1.8 m, and no 18 m tail): its signals follow the
+model's line of sight more closely than the street's do, so a shadow
+matcher tuned on the simulation would expect too much of the real one.
+A couple of metres is no help to the robot while RTK or the LiDAR map
+hold it to decimetres; where it could help is finding the robot again
+after both are lost, which the example does not try yet.
 
 ### What GNSS adds (`--ghost`)
 

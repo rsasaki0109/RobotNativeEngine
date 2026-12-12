@@ -23,6 +23,7 @@ mod plateau;
 mod remap;
 #[cfg(feature = "capture")]
 mod render;
+mod shadow;
 #[cfg(feature = "capture")]
 mod streets;
 mod suburb;
@@ -309,12 +310,15 @@ fn load_city(area: &Area, data: &Path) -> Result<PlateauCity, String> {
     )
 }
 
-/// `--urbannav-rtk DIR` or `--urbannav CSV`: the checks against the
+/// `--urbannav-rtk DIR`, `--shadow-matching CSV` or `--urbannav CSV`: the checks against the
 /// UrbanNav drive, if asked for.
 fn urbannav_mode(data: &Path, beidou: bool) -> Option<Result<(), String>> {
     let value = |flag: &str| std::env::args().skip_while(|a| a != flag).nth(1);
     if let Some(dir) = value("--urbannav-rtk") {
         return Some(urbannav_rtk::run(data, Path::new(&dir), beidou));
+    }
+    if let Some(csv) = value("--shadow-matching") {
+        return Some(shadow::run(data, Path::new(&csv)));
     }
     value("--urbannav").map(|csv| urbannav::run(data, Path::new(&csv)))
 }

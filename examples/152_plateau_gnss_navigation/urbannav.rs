@@ -40,24 +40,24 @@ enum Class {
 }
 
 /// One satellite at one epoch.
-struct Row {
-    tow_s: f64,
+pub(crate) struct Row {
+    pub(crate) tow_s: f64,
     /// The RINEX system letter (G, E, J, C).
-    system: char,
+    pub(crate) system: char,
     /// The satellite number within its system.
-    prn: u8,
-    lat_deg: f64,
-    lon_deg: f64,
-    height_m: f64,
-    az_deg: f64,
-    el_deg: f64,
-    cn0_dbhz: Option<f64>,
+    pub(crate) prn: u8,
+    pub(crate) lat_deg: f64,
+    pub(crate) lon_deg: f64,
+    pub(crate) height_m: f64,
+    pub(crate) az_deg: f64,
+    pub(crate) el_deg: f64,
+    pub(crate) cn0_dbhz: Option<f64>,
     /// The pseudorange's measured error (rover minus base, less the true
     /// geometry and the clocks), meters, where the base tracked it too.
-    pr_error_m: Option<f64>,
+    pub(crate) pr_error_m: Option<f64>,
 }
 
-fn read(path: &Path) -> Result<Vec<Row>, String> {
+pub(crate) fn read(path: &Path) -> Result<Vec<Row>, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut rows = Vec::new();
     for line in text.lines().skip(1) {
@@ -291,14 +291,14 @@ type Group<'a> = (&'a str, &'a dyn Fn(&Simulated) -> bool);
 /// would track (before the tracking threshold; `None` with no path). The
 /// same propagation (traced and unmodelled paths) and tracking choice as
 /// `GnssReceiver`, on the primary signal of the satellite's system.
-struct Simulated {
-    line_of_sight: bool,
+pub(crate) struct Simulated {
+    pub(crate) line_of_sight: bool,
     /// Whether the tracked path is an unmodelled one (none was traced).
-    unmodelled: bool,
-    cn0_dbhz: Option<f64>,
+    pub(crate) unmodelled: bool,
+    pub(crate) cn0_dbhz: Option<f64>,
 }
 
-fn simulate(
+pub(crate) fn simulate(
     receiver: &rne_gnss::ReceiverConfig,
     scene: &GnssScene,
     row: &Row,
