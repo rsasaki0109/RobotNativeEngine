@@ -27,7 +27,8 @@
 //!   (`guest`), marching a route in procession (`marcher`); they detour round
 //!   obstacle boxes and yield to the robot (see `scene_walkers.rs`). Up to 64
 //!   walkers then (`RNE_WALKER_COUNT`), the models reused in turn. Scenes
-//!   under `scenes/`, e.g. `drjohnson_party` (17) and `truck_parade` (20).
+//!   under `scenes/`, e.g. `drjohnson_party` (17), `truck_parade` (20) and
+//!   `drjohnson_crowd`, `drjohnson_crowd48`, `drjohnson_crowd64` (32-64).
 //! - `RNE_START_WAYPOINT=N`: start the route at waypoint N (0), for a query
 //!   episode that differs from the map's.
 //! - Always: `wheel_odom.tum`, the base's wheel odometry (2 % distance and
@@ -44,6 +45,9 @@
 //!   `RNE_MESH_OFFSET=x,z`, with `RNE_MESH_FLIP_V` for textures whose v
 //!   runs the other way (ReplicaCAD's). `--mesh-test OUT` renders four
 //!   views from its centre to check one.
+//! - `RNE_PEOPLE_MASKS=1` (with `RNE_WALKERS`): also `mav0/cam0_mask/<ns>.png`, the
+//!   walkers' silhouettes in cam0 (255 where they change the image, occlusion
+//!   included), from a second cam0 render with them hidden.
 //! - `RNE_NO_PREVIEW=1`: skip the colour previews (every 20th `cam0` one is
 //!   kept) and the fixed overview camera, which halves the rendering.
 
@@ -190,6 +194,22 @@ fn camera_pose(base: Transform3, lateral_m: f64) -> Transform3 {
 }
 
 /// RGBA8 -> 8-bit luma (`EuRoC` grayscale convention).
+/// 255 where the walkers change a pixel (any channel by more than 8), else 0.
+fn people_mask(with_people: &[u8], without: &[u8]) -> Vec<u8> {
+    with_people
+        .chunks_exact(4)
+        .zip(without.chunks_exact(4))
+        .map(|(a, b)| {
+            let changed = a[..3].iter().zip(&b[..3]).any(|(x, y)| x.abs_diff(*y) > 8);
+            if changed {
+                255
+            } else {
+                0
+            }
+        })
+        .collect()
+}
+
 fn rgba_to_luma(rgba: &[u8]) -> Vec<u8> {
     rgba.chunks_exact(4)
         .map(|p| {
@@ -688,6 +708,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     .map_err(|error| io::Error::other(format!("splat background: {error}")))?;
     let no_preview = std::env::var_os("RNE_NO_PREVIEW").is_some();
+    let people_masks = std::env::var_os("RNE_PEOPLE_MASKS").is_some();
+    if people_masks {
+        fs::create_dir_all(output.join("mav0/cam0_mask"))?;
+    }
     let mut people_csv = String::from("timestamp_ns,walker,x,z,yaw_phase\n");
     let hybrid = HybridRenderScene::new(splat_env.clone(), RenderScene::new());
     let mesh_scene = std::env::var("RNE_MESH_SCENE")
@@ -747,6 +771,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             Quat::from_rotation_y(observation.base_yaw_rad),
         );
         if step % CAMERA_PERIOD_STEPS == 0 {
+            let mut walker_poses: Vec<(usize, Transform3)> = Vec::new();
             if let Some(w) = walkers.as_mut() {
                 let t_s = timestamp_ns as f64 * 1e-9;
                 for i in 0..w.phases.len() {
@@ -791,6 +816,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     background
                         .set_actor_pose(backend.queue(), i, Some(&pose))
                         .map_err(|error| io::Error::other(format!("walker: {error}")))?;
+                    walker_poses.push((i, pose));
                     people_csv.push_str(&format!(
                         "{timestamp_ns},{i},{:.4},{:.4},{phase}\n",
                         pose.translation.x, pose.translation.z
@@ -829,6 +855,34 @@ fn main() -> Result<(), Box<dyn Error>> {
                         pass.color.width,
                         pass.color.height,
                         &pass.color.rgba8,
+                    )?;
+                }
+                if side == 0 && people_masks && mesh_scene.is_none() && !walker_poses.is_empty() {
+                    for (i, _) in &walker_poses {
+                        background
+                            .set_actor_pose(backend.queue(), *i, None)
+                            .map_err(|error| io::Error::other(format!("walker: {error}")))?;
+                    }
+                    let empty = render_hybrid_scene_camera(
+                        &mut backend,
+                        &mut background,
+                        &camera,
+                        &pose,
+                        &hybrid,
+                        CLEAR_COLOR,
+                    )
+                    .map_err(|error| io::Error::other(format!("mask render: {error}")))?;
+                    for (i, walker_pose) in &walker_poses {
+                        background
+                            .set_actor_pose(backend.queue(), *i, Some(walker_pose))
+                            .map_err(|error| io::Error::other(format!("walker: {error}")))?;
+                    }
+                    let mask = people_mask(&pass.color.rgba8, &empty.color.rgba8);
+                    write_gray_png(
+                        &output.join(format!("mav0/cam0_mask/{name}")),
+                        pass.color.width,
+                        pass.color.height,
+                        &mask,
                     )?;
                 }
                 csv.push_str(&format!("{timestamp_ns},{name}\n"));
@@ -946,17 +1000,28 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_route;
+    use super::{parse_route, people_mask};
+
+    #[test]
+    fn people_mask_marks_the_pixels_the_walkers_change() {
+        // Three RGBA pixels: unchanged, changed by 9 in green, changed by 8 only.
+        let with = [10, 20, 30, 255, 10, 29, 30, 255, 18, 20, 30, 255];
+        let without = [10, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 0];
+        assert_eq!(people_mask(&with, &without), vec![0, 255, 0]);
+    }
 
     #[test]
     fn route_parses_and_rejects_bad_input() {
+        let route = parse_route("1,2; -3.5,4 ;").unwrap();
         assert_eq!(
-            parse_route("1,2; -3.5,4 ;").unwrap(),
+            route.iter().map(|p| [p[0], p[1]]).collect::<Vec<_>>(),
             vec![[1.0, 2.0], [-3.5, 4.0]]
         );
+        assert!(route.iter().all(|p| p[2].is_nan()));
+        assert_eq!(parse_route("1,2;3,4,0.5").unwrap()[1], [3.0, 4.0, 0.5]);
         assert!(parse_route("1,2").is_err());
         assert!(parse_route("1,2;3").is_err());
-        assert!(parse_route("1,2;3,4,5").is_err());
+        assert!(parse_route("1,2;3,4,5,6").is_err());
         assert!(parse_route("1,2;x,4").is_err());
     }
 }
