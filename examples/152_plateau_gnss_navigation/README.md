@@ -2300,10 +2300,34 @@ metres. Predicting them from the true pose instead gave the park 0.34 /
 1.18 / 1.24 m and Nishi-Shinjuku 0.59 / 0.53 / 0.37 m, no better; with no
 map aid at all the park came to 0.27 / 0.26 / 0.30 m (its sky is open)
 and Nishi-Shinjuku to 0.59 / 0.26 / 0.44 m; clear air stayed at 0.05 m
-throughout. That an oracle does worse says less about the oracle than
-about the runs: at 50 m any change sends a run down a different path,
-and three seeds swing by more than these changes move them, so
-differences under about 0.3 m here are not to be read as gains.
+throughout.
+
+How far do the runs swing on their own? Ten seeds of the hybrid as it
+now is (both flags on auto, the cloud map off) give:
+
+| Area | Air | RMSE, median (range) | RMSE, mean ± sd | Max, range | Reached |
+|---|---|---|---|---|---|
+| Shinjuku Central Park | clear | 0.05 m (0.05-0.05) | 0.05 ± 0.00 m | 0.2-0.4 m | 10/10 |
+| Shinjuku Central Park | fog, 100 m | 0.21 m (0.13-0.66) | 0.24 ± 0.14 m | 0.8-5.1 m | 10/10 |
+| Shinjuku Central Park | fog, 50 m | 0.35 m (0.22-0.69) | 0.36 ± 0.12 m | 1.6-4.3 m | 10/10 |
+| Nishi-Shinjuku | clear | 0.05 m (0.05-0.05) | 0.05 ± 0.00 m | 0.3-0.5 m | 10/10 |
+| Nishi-Shinjuku | fog, 100 m | 0.11 m (0.11-0.11) | 0.11 ± 0.00 m | 0.7-0.9 m | 10/10 |
+| Nishi-Shinjuku | fog, 50 m | 0.26 m (0.20-0.60) | 0.31 ± 0.14 m | 1.4-3.1 m | 10/10 |
+
+Clear air and Nishi-Shinjuku at 100 m barely move from seed to seed, so
+a few centimetres there is a real change. In the fog the runs spread
+with a long tail: most seeds sit within 0.1 m of the median and one or
+two in ten slip to 0.6-0.7 m. With an sd of 0.12-0.14 m, the means of
+two sets of three seeds differ by up to about 0.25 m by chance alone
+(twice the sd of their difference), and of two sets of ten by about
+0.13 m; a single run past the range above (a failure, a maximum past
+5 m) is worth more than a shift in the mean. By that measure the
+measured sigma's Nishi-Shinjuku seed 0, which lost its place, and the
+true-pose map aid's park seeds 1 and 2 (1.18 and 1.24 m, maxima 8.9 and
+8.5 m, past all ten) are real setbacks, not chance, though why the true
+pose made the park worse is not traced yet; the rest of those runs, and
+the map aid turned off, are within chance. The loosening's gain at 50 m
+(the park's maxima from 16.8 m to under 4.3 m) is well past it.
 
 At 200 m the leafless map needs neither flag (0.07-0.10 m without,
 0.09-0.12 m with: the spread check drops good matches along with the

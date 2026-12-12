@@ -1,0 +1,1 @@
+- Example 152's README gives the seed-to-seed spread of the hybrid over ten seeds in clear air and 50 m and 100 m fog, and what size of difference it takes to be more than chance.
