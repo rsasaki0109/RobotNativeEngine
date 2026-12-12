@@ -2294,6 +2294,17 @@ slide that builds up a little at a time keeps each scan close to the
 last plus the odometry, so the gap stays small just when the matches
 are going wrong; the fixed floor does not wait to see it.
 
+Nor is the map aid's pose the limit. It predicts which satellites the
+buildings hide from the hybrid's estimate, which at 50 m slides by a few
+metres. Predicting them from the true pose instead gave the park 0.34 /
+1.18 / 1.24 m and Nishi-Shinjuku 0.59 / 0.53 / 0.37 m, no better; with no
+map aid at all the park came to 0.27 / 0.26 / 0.30 m (its sky is open)
+and Nishi-Shinjuku to 0.59 / 0.26 / 0.44 m; clear air stayed at 0.05 m
+throughout. That an oracle does worse says less about the oracle than
+about the runs: at 50 m any change sends a run down a different path,
+and three seeds swing by more than these changes move them, so
+differences under about 0.3 m here are not to be read as gains.
+
 At 200 m the leafless map needs neither flag (0.07-0.10 m without,
 0.09-0.12 m with: the spread check drops good matches along with the
 bad), but the cloud map, with its stricter gate, does in the park

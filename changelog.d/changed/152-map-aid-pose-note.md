@@ -1,0 +1,1 @@
+- Example 152's README records that predicting NLOS satellites from the true pose instead of the estimate does not help in 50 m fog, and that three seeds there swing by more than such changes.
