@@ -943,6 +943,40 @@ The server's Basalt configuration is
 `configs/basalt/variants/official_euroc_ds/euroc_config.json` in the
 visloc-rs checkout the server was built in (`VISLOC_CONFIG` overrides it).
 
+#### Dense reconstruction from the same run
+
+[![The apartment reconstructed from the robot's RGB-D camera at the visual SLAM poses](media/visual-slam-replicacad-tsdf.png)](media/visual-slam-replicacad-tsdf.mp4)
+
+The [MP4](media/visual-slam-replicacad-tsdf.mp4) rebuilds the apartment in 3D
+from the same camera.
+
+- **Input.** The `--visloc` run also writes cam0's depth every third frame
+  (`preview_depth/cam0`, 16-bit millimetres, beside `preview_rgb/cam0`).
+- **Fusion.**
+  - `tools/visual_active_slam_tsdf.py` fuses each RGB-D frame into a coloured
+    TSDF (4 cm voxels, 12 cm truncation, depth up to 4 m).
+  - Each frame goes in at the pose visloc-rs answered for it
+    (`slam/trajectory_causal.tum`): the pose the robot steered on.
+  - Ground truth is not used.
+- **Rendering.** The TSDF's zero crossings are drawn shaded by the field's
+  gradient. Everything 1.9 m above the floor is cut away, so the rooms can be
+  seen from above.
+- **Result.**
+  - 417 frames (62 s, 96.3 % explored) give about 115,000 surface voxels.
+  - The sofa, tables, chairs, stairs and walls line up across visits. The
+    frames checked show no doubled wall where the robot came back.
+  - The floor right around the robot stays empty: the camera, 0.6 m up with a
+    1.2 rad field of view, does not see the floor within about 1.1 m of the
+    base.
+- **Cost.** The fusion and the frames take about 5 minutes on 4 CPU cores
+  (numpy and Pillow, no GPU).
+
+Reproduce, after the run above:
+
+```bash
+python3 tools/visual_active_slam_tsdf.py $S/vl/information_gain out.mp4
+```
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

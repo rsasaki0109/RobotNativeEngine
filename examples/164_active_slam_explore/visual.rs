@@ -12,8 +12,9 @@
 //! `visloc_calib.json` states. To give the IMU a smooth signal the base's
 //! speed and turn rate follow the commands with bounded acceleration, in
 //! 5 ms steps. `DIR` gets the run as a `EuRoC` tree (`mav0/{cam0,cam1,imu0}`,
-//! `gt.tum`, `visloc_calib.json`, a colour `preview_rgb/cam0` image every
-//! third frame) and the server's output in `DIR/slam` and `DIR/map`, so the
+//! `gt.tum`, `visloc_calib.json`, a colour `preview_rgb/cam0` image and its
+//! depth, `preview_depth/cam0` (16-bit, millimetres, 0 where nothing was
+//! hit), every third frame) and the server's output in `DIR/slam` and `DIR/map`, so the
 //! visual SLAM tools take it like a 113 export.
 //!
 //! The camera map is built from cam0's depth image (an RGB-D camera; the
@@ -263,6 +264,28 @@ fn write_rgb_png(path: &Path, rgba: &[u8]) {
         .expect("write a preview image");
 }
 
+fn write_depth_png(path: &Path, depth_m: &[f32]) {
+    let bytes: Vec<u8> = depth_m
+        .iter()
+        .map(|&d| {
+            if d.is_finite() && d > 0.0 && d < 65.0 {
+                (f64::from(d) * 1000.0).round() as u16
+            } else {
+                0
+            }
+        })
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    let file = fs::File::create(path).expect("create a depth image");
+    let mut encoder = png::Encoder::new(BufWriter::new(file), WIDTH, HEIGHT);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::Sixteen);
+    encoder
+        .write_header()
+        .and_then(|mut w| w.write_image_data(&bytes))
+        .expect("write a depth image");
+}
+
 fn wrap(angle: f64) -> f64 {
     (angle + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
 }
@@ -276,6 +299,7 @@ impl VisualSlam {
             "mav0/cam1/data",
             "mav0/imu0",
             "preview_rgb/cam0",
+            "preview_depth/cam0",
         ] {
             fs::create_dir_all(dir.join(sub)).expect("create the export directory");
         }
@@ -452,6 +476,10 @@ impl VisualSlam {
                 write_rgb_png(
                     &self.dir.join(format!("preview_rgb/cam0/{name}")),
                     &pass.color.rgba8,
+                );
+                write_depth_png(
+                    &self.dir.join(format!("preview_depth/cam0/{name}")),
+                    &pass.depth.depth_m,
                 );
             }
         }
