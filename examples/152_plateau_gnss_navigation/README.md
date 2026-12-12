@@ -2427,6 +2427,20 @@ had drifted out of reach. The park at 50 m moved within chance (mean
 0.33 to 0.35 m); nothing else changed. The check stays on the lost
 robot's wide search only.
 
+Nor does a shorter wait help on balance. Letting five fixed solutions
+that agree to 0.2 m re-anchor the estimate, without waiting for fifteen,
+took the park's seed 4 at 100 m from 0.79 m (max 6.2 m) to 0.36 m
+(3.5 m). At 50 m, though, seeds 1 and 5 went from 0.37 m to 0.74 and
+0.69 m; the means moved from 0.26 to 0.21 m at 100 m and from 0.33 to
+0.39 m at 50 m, both within chance, and nothing else changed. Traced, seed
+1's re-anchor came 2 s sooner, as meant. After it the run drove a
+different path, and at 394 s it met a slip of its own: 62 s and 3.6 m in
+a stretch where every solution was a float or single that failed the
+quality checks. No count of fixed solutions reaches a stretch with none.
+The slips that remain start where the fog-loosened matches keep passing
+the gate while nothing else holds the robot. A sooner re-anchor only
+reshuffles which of them a run meets.
+
 At 200 m the leafless map needs neither flag (0.07-0.10 m without,
 0.09-0.12 m with: the spread check drops good matches along with the
 bad), but the cloud map, with its stricter gate, does in the park

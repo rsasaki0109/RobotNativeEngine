@@ -1,0 +1,1 @@
+- Example 152's README records that re-anchoring on five agreeing RTK fixed solutions instead of fifteen is neutral over ten seeds: it re-anchors sooner as meant, but the remaining fog slips happen where no fixed solution arrives.
