@@ -1,0 +1,1 @@
+- Example 152's README records that sizing the dense-fog match sigma from the match-versus-odometry gap did worse than the fixed 0.3 m loosening, and why.

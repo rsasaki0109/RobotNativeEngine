@@ -2282,6 +2282,18 @@ little GNSS to fall back on, drift to 0.56 m. Loosening the matches
 does not make them honest: they are still wrong by up to a few metres
 at 50 m, and the fixes now outvote them where RTK reaches.
 
+A measured sigma did worse than the fixed 0.3 m. The slide shows as
+the gap between where a match puts the robot and where the previous
+match plus the wheels' odometry puts it, so one try added the mean
+square of that gap over the last ten scans to each match's covariance
+in place of the 0.3 m. In dense fog only, it gave the park at 50 m
+0.60 / 0.33 / 0.35 m and Nishi-Shinjuku 0.34 / 0.58 / 0.33 m, and on
+every match (clear air included) Nishi-Shinjuku seed 0 lost its place
+at 50 m (10.8 m) while clear air and rain stayed at 0.05-0.06 m. A
+slide that builds up a little at a time keeps each scan close to the
+last plus the odometry, so the gap stays small just when the matches
+are going wrong; the fixed floor does not wait to see it.
+
 At 200 m the leafless map needs neither flag (0.07-0.10 m without,
 0.09-0.12 m with: the spread check drops good matches along with the
 bad), but the cloud map, with its stricter gate, does in the park
