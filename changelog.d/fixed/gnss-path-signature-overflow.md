@@ -1,0 +1,1 @@
+- `rne_gnss` receiver: the multipath path signature no longer overflows in debug builds on the `usize::MAX` "no triangle" facet of a scattered path (release builds already wrapped; example 173's test panicked).
