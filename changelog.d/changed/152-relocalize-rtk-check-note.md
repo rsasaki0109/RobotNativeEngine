@@ -1,0 +1,1 @@
+- Example 152's README records a negative result: holding every point-cloud relocalization to a recent RTK float or fixed solution lost three of ten Nishi-Shinjuku runs at 50 m visibility and did not catch the park slip it was aimed at.

@@ -2413,6 +2413,20 @@ then differs, and a separate bad match at 711 s jumped the estimate
 from 2.4 to 5.9 m. The other 58 runs are identical, as is the Sanjo
 sidewalk robot (example 173), which uses the same count.
 
+That second slip ended in a relocalization: the robot had dropped to
+dead reckoning, and a search 5.9 m off was taken a second after fixed
+solutions 0.1-0.2 m from the truth. Holding every point-cloud
+relocalization to the latest float or fixed solution of the last 10 s
+(within three of its sigma plus 1 m, the check the lost robot's wide
+search already makes) did not catch it: the newest solution there was a
+float, and a float's floor sigma leaves room for 5.9 m. And it cost
+Nishi-Shinjuku dearly. At 50 m three of ten seeds (1-3) lost their way
+for good (9.5, 17.7 and 62.4 m, maxima to 121 m), because the canyon's
+floats, metres off, turned away the right matches until dead reckoning
+had drifted out of reach. The park at 50 m moved within chance (mean
+0.33 to 0.35 m); nothing else changed. The check stays on the lost
+robot's wide search only.
+
 At 200 m the leafless map needs neither flag (0.07-0.10 m without,
 0.09-0.12 m with: the spread check drops good matches along with the
 bad), but the cloud map, with its stricter gate, does in the park
