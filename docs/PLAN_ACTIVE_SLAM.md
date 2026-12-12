@@ -877,15 +877,23 @@ python3 tools/visual_active_slam_video.py $S/export $S/slam $S/map $S/dump/infor
 
 Above, visloc-rs mapped a route 164 had already driven on its LiDAR SLAM
 estimate. With `--visloc SERVER DIR` the loop is closed: the robot plans,
-follows its path and integrates the camera map on visloc-rs's pose, and the
-LiDAR SLAM estimate is no longer used (the LiDAR scan, cut to the camera's
-field of view, still stands in for depth).
+follows its path and integrates the camera map on visloc-rs's pose. Neither
+its pose nor its map comes from the LiDAR any more; the camera map is built
+from cam0's depth image, as from an RGB-D camera. (The LiDAR's 2D SLAM
+still runs, only for the report's "SLAM err" column.)
 
 - **Sensors** (`visual.rs`, 113's rig). The stereo pair is rendered from
   the ReplicaCAD stage at the true pose at 20 Hz. The IMU is simulated at
   200 Hz from the base's motion. To keep that signal smooth, the base's
   speed and turn rate follow the commands with bounded acceleration
   (2 m/s², 8 rad/s²), in 5 ms steps; a bump stops it dead.
+- **Depth.** cam0's depth image is the render's, exact. Points 0.15–1.2 m
+  above the floor (the floor plan's obstacle band) are obstacles. A cell an
+  obstacle was ever seen in stays an obstacle: under a table the floor
+  shows between the legs, but the robot cannot pass. Floor points mark
+  their cells free, and so does the space up to the nearest obstacle or
+  farthest floor point in each direction. Before this rule the tables were
+  free inside and the robot drove at them until the time limit.
 - **SLAM.** visloc-rs `basalt_vio_stream_server` takes the frames one at a
   time over stdin. It answers each with the VIO pose, corrected by the
   newest keyframe of the online mapper's last merged optimization (one every
@@ -894,23 +902,31 @@ field of view, still stands in for depth).
   colour cam0 preview every third frame), the server's trajectories and
   its map, so the tools above take it like a 113 export.
 
-Two runs, information gain:
+Information gain, two runs per row:
 
-| run | time | distance | camera coverage | estimate error (mean / max) | mapper corrections | collisions |
+| pose / camera map from | time | distance | camera coverage | estimate error (mean / max) | mapper corrections | collisions |
 | --- | --- | --- | --- | --- | --- | --- |
-| LiDAR SLAM estimate (above) | 108 s | 38.3 m | 95.5 % (90 % at 72 s) | | | |
-| visual SLAM estimate | 144 s | 47.7 m | 94.3 % (90 % at 83 s) | 3.8 / 13.1 cm | 29 | 2 |
-| visual SLAM estimate (MP4) | 131 s | 46.1 m | 94.1 % (90 % at 85 s) | 3.8 / 13.2 cm | 26 | 1 |
+| LiDAR SLAM / LiDAR in the camera's view (above) | 108 s | 38.3 m | 95.5 % (90 % at 72 s) | | | |
+| visual SLAM / LiDAR in the camera's view | 144 s | 47.7 m | 94.3 % (90 % at 83 s) | 3.8 / 13.1 cm | 29 | 2 |
+| | 131 s | 46.1 m | 94.1 % (90 % at 85 s) | 3.8 / 13.2 cm | 26 | 1 |
+| visual SLAM / depth image (MP4) | 65 s | 25.3 m | 95.7 % (90 % at 54 s) | 11.5 / 24.5 cm | 13 | 1 |
+| | 62 s | 24.7 m | 96.0 % (90 % at 55 s) | 10.7 / 18.0 cm | 12 | 1 |
 
 - The error is the estimate's distance from the truth in the start frame,
-  with no alignment. On the MP4 run, VIO alone was 4.4 cm off on average;
-  after the final optimization it was 3.8 cm.
+  with no alignment.
+- With the depth image the run is twice as fast. The camera sees the floor
+  wider and farther than the 4 m LiDAR beams cut to its view, so frontiers
+  clear sooner.
+- The estimate is further off with the depth image. It is a consistent
+  offset rather than noise: aligned to the truth as a whole, the final
+  trajectory of the MP4 run is 2.5 cm off (RMSE). The cause is not traced.
+- On the LiDAR map, exploring took longer with the visual estimate than
+  with the LiDAR one. The cause is not traced; the bounded acceleration is
+  one candidate.
 - The runs differ because the mapper optimizes in the background, on wall
   time.
-- Exploring took longer than on the LiDAR estimate. The cause is not
-  traced; the bounded acceleration is one candidate.
-- Each run takes about 8 minutes on 4 CPU cores. Rendering and VIO run at
-  about 5 frames a second.
+- Rendering and VIO run at about 5 frames a second on 4 CPU cores: a 60 s
+  run takes about 4 minutes.
 
 Reproduce (visloc-rs checked out beside RNE and built with
 `cargo build --release --features image-io --example basalt_vio_stream_server`):

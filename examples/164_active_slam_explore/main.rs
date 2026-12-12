@@ -525,7 +525,7 @@ fn explore(
         }
         match (visual.as_ref(), camera_map.as_mut()) {
             // With `--visloc`, the depth camera every step, at the estimate.
-            (Some(v), Some(map)) => map.observe_beams(v.beams(), estimate),
+            (Some(v), Some(map)) => map.observe_depth(v.depth(), estimate),
             (None, Some(map)) if keyframe => {
                 map.observe(&scan, slam.pose(), &SlamConfig::default().scan);
             }

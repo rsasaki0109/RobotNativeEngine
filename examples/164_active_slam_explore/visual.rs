@@ -17,9 +17,11 @@
 //! visual SLAM tools take it like a 113 export.
 //!
 //! The camera map is built from cam0's depth image (an RGB-D camera; the
-//! render's depth, exact), not the LiDAR: per direction, the nearest point
-//! 0.15-1.2 m above the floor is an obstacle, and the floor seen before it is
-//! free. Neither the robot's pose nor its map then comes from the LiDAR (its
+//! render's depth, exact), not the LiDAR. Points 0.15-1.2 m above the floor
+//! are obstacles, and a cell an obstacle was seen in stays one: under a table
+//! the floor shows between the legs, but the robot cannot pass. Floor points
+//! mark their cells free, and so does the space between the camera and the
+//! nearest obstacle or farthest floor point in each direction. Neither the robot's pose nor its map then comes from the LiDAR (its
 //! 2D SLAM still runs, only for the report's "SLAM err" column).
 //!
 //! Frames: 164's plan is RNE's (x, z) with the heading negated (see
@@ -86,8 +88,8 @@ pub(crate) struct VisualSlam {
     estimate: Pose2d,
     /// Estimate error against truth, per frame (m).
     errors: Vec<f64>,
-    /// The latest cam0 depth image as beams in the base frame.
-    beams: Vec<Beam>,
+    /// What the latest cam0 depth image saw, in the base frame.
+    depth: DepthView,
     /// Corrections the mapper has made, and the frame's tracked features.
     pub(crate) corrections: usize,
     pub(crate) observations: usize,
@@ -149,23 +151,34 @@ const BEAM_BIN_RAD: f64 = 0.01;
 const DEPTH_STRIDE: usize = 2;
 const DEPTH_RANGE_M: f64 = 4.0;
 
-/// The depth image of the camera at `lateral` as beams from the base: per
-/// direction, the nearest point in the obstacle band, else the farthest
-/// floor point seen (free space up to it), within [`DEPTH_RANGE_M`].
-fn depth_beams(depth_m: &[f32], lateral_m: f64) -> Vec<Beam> {
+/// What a depth image saw, in the base frame (x forward, then right):
+/// per direction, a beam to the nearest obstacle or the farthest floor
+/// point; and the floor and obstacle points themselves (every
+/// [`POINT_STRIDE`]th pixel).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DepthView {
+    pub(crate) beams: Vec<Beam>,
+    pub(crate) floor: Vec<(f64, f64)>,
+    pub(crate) obstacles: Vec<(f64, f64)>,
+}
+
+const POINT_STRIDE: usize = 4;
+
+/// The depth image of the camera at `lateral_m` from the base.
+fn depth_view(depth_m: &[f32], lateral_m: f64) -> DepthView {
     let f = (f64::from(HEIGHT) / 2.0) / (FOV_Y_RAD / 2.0).tan();
     let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
     let half = (cx / f).atan() + 0.05;
     let bins = (2.0 * half / BEAM_BIN_RAD).ceil() as usize;
     let mut obstacle = vec![f64::INFINITY; bins];
     let mut floor = vec![0.0_f64; bins];
+    let mut view = DepthView::default();
     for v in (0..HEIGHT as usize).step_by(DEPTH_STRIDE) {
         for u in (0..WIDTH as usize).step_by(DEPTH_STRIDE) {
             let d = f64::from(depth_m[v * WIDTH as usize + u]);
             if !(d > 0.05 && d < DEPTH_RANGE_M + 1.0) {
                 continue;
             }
-            // Base frame: x forward, z right, height above the floor.
             let x = CAMERA_FORWARD_M + d;
             let z = lateral_m + (u as f64 + 0.5 - cx) / f * d;
             let height = BASE_HEIGHT_M + CAMERA_UP_M - (v as f64 + 0.5 - cy) / f * d;
@@ -173,35 +186,41 @@ fn depth_beams(depth_m: &[f32], lateral_m: f64) -> Vec<Beam> {
             if range > DEPTH_RANGE_M {
                 continue;
             }
+            let point = u.is_multiple_of(POINT_STRIDE) && v.is_multiple_of(POINT_STRIDE);
             let bin = ((z.atan2(x) + half) / BEAM_BIN_RAD) as usize;
-            if bin >= bins {
-                continue;
-            }
             if height > OBSTACLE_BAND_M.0 && height < OBSTACLE_BAND_M.1 {
-                obstacle[bin] = obstacle[bin].min(range);
+                if bin < bins {
+                    obstacle[bin] = obstacle[bin].min(range);
+                }
+                if point {
+                    view.obstacles.push((x, z));
+                }
             } else if height < FLOOR_TOP_M {
-                floor[bin] = floor[bin].max(range);
+                if bin < bins {
+                    floor[bin] = floor[bin].max(range);
+                }
+                if point {
+                    view.floor.push((x, z));
+                }
             }
         }
     }
-    (0..bins)
+    view.beams = (0..bins)
         .filter_map(|i| {
             let angle_rad = -half + (i as f64 + 0.5) * BEAM_BIN_RAD;
-            if obstacle[i].is_finite() {
-                Some(Beam {
-                    angle_rad,
-                    range_m: obstacle[i],
-                    hit: true,
-                })
+            let range_m = if obstacle[i].is_finite() {
+                obstacle[i]
             } else {
-                (floor[i] > 0.0).then_some(Beam {
-                    angle_rad,
-                    range_m: floor[i],
-                    hit: false,
-                })
-            }
+                floor[i]
+            };
+            (range_m > 0.0).then_some(Beam {
+                angle_rad,
+                range_m,
+                hit: obstacle[i].is_finite(),
+            })
         })
-        .collect()
+        .collect();
+    view
 }
 
 fn gaussian(rng: &mut WorldRandom) -> f64 {
@@ -312,7 +331,7 @@ impl VisualSlam {
             gt_tum: String::new(),
             estimate: Pose2d::IDENTITY,
             errors: Vec::new(),
-            beams: Vec::new(),
+            depth: DepthView::default(),
             corrections: 0,
             observations: 0,
         };
@@ -321,9 +340,9 @@ impl VisualSlam {
         slam
     }
 
-    /// What the latest depth image saw, as beams from the base.
-    pub(crate) fn beams(&self) -> &[Beam] {
-        &self.beams
+    /// What the latest depth image saw, from the base.
+    pub(crate) const fn depth(&self) -> &DepthView {
+        &self.depth
     }
 
     /// The latest visual estimate (map frame).
@@ -427,7 +446,7 @@ impl VisualSlam {
                 &pass.color.rgba8,
             );
             if side == "cam0" {
-                self.beams = depth_beams(&pass.depth.depth_m, lateral);
+                self.depth = depth_view(&pass.depth.depth_m, lateral);
             }
             if side == "cam0" && (self.tick / IMU_PER_FRAME).is_multiple_of(PREVIEW_EVERY) {
                 write_rgb_png(
