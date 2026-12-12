@@ -2386,10 +2386,32 @@ two sets of three seeds differ by up to about 0.25 m by chance alone
 5 m) is worth more than a shift in the mean. By that measure the
 measured sigma's Nishi-Shinjuku seed 0, which lost its place, and the
 true-pose map aid's park seeds 1 and 2 (1.18 and 1.24 m, maxima 8.9 and
-8.5 m, past all ten) are real setbacks, not chance, though why the true
-pose made the park worse is not traced yet; the rest of those runs, and
-the map aid turned off, are within chance. The loosening's gain at 50 m
-(the park's maxima from 16.8 m to under 4.3 m) is well past it.
+8.5 m, past all ten) are real setbacks, not chance (traced below); the
+rest of those runs, and the map aid turned off, are within chance. The
+loosening's gain at 50 m (the park's maxima from 16.8 m to under 4.3 m)
+is well past it.
+
+The true pose was not to blame. Tracing the park's seed 1 epoch by
+epoch, a bad match at 155.6 s put the estimate 2.5 m out; the fixed
+RTK solutions that followed were right to a centimetre but failed the
+gate around the wrong estimate, and the hybrid only takes them back
+after 15 of them in a row agree with each other. It never got there:
+the float solutions in between, a few decimetres from the truth, passed
+the gate around the slid estimate (it is 2.5 m out, they are 0.3 m
+sure of themselves, but the gate is wide while LiDAR leads) and each
+one started the count again. The best run was ten, and the error grew to
+8.9 m before the count came through at 187 s. Any seed can hit it; the
+estimated-pose runs had been spared by luck. A float that passes the
+gate while the robot is not lost no longer resets the count: it agrees
+with the estimate only to within its own metres, so it cannot outvote
+fixed solutions that disagree. Over the same ten seeds only two runs
+changed. The park's seed 5 at 50 m went from 0.69 m (max 4.3 m) to
+0.37 m (3.8 m). Its seed 4 at 100 m went from 0.66 m (5.1 m) to 0.79 m
+(6.2 m), but not because of the change: the change cut that run's first
+slip short (383-425 s and 5.1 m became 383-407 s and 3.6 m). Its path
+then differs, and a separate bad match at 711 s jumped the estimate
+from 2.4 to 5.9 m. The other 58 runs are identical, as is the Sanjo
+sidewalk robot (example 173), which uses the same count.
 
 At 200 m the leafless map needs neither flag (0.07-0.10 m without,
 0.09-0.12 m with: the spread check drops good matches along with the

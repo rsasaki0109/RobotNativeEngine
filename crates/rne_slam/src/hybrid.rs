@@ -1001,6 +1001,10 @@ impl HybridLocalizer {
             (GnssDecision::RejectedGate, FixKind::Float) if lost => {}
             // Other rejections neither confirm nor break a run.
             (GnssDecision::RejectedGate | GnssDecision::RejectedQuality, _) => return Ok(false),
+            // Nor does a float that passes the gate while the robot is not
+            // lost: it agrees with the estimate only to within its own
+            // metres, so it cannot outvote fixed solutions that disagree.
+            (_, FixKind::Float) if !lost => return Ok(false),
             _ => {
                 self.rejected_offsets.clear();
                 return Ok(false);
@@ -2085,6 +2089,46 @@ mod tests {
             .update_lidar_match(Some(&cloud_match(13.0, 0.0, [1e-4, 1e-4])), 18.0)
             .unwrap();
         assert_eq!(localizer.source(), LocalizationSource::Lidar);
+    }
+
+    #[test]
+    fn floats_that_agree_with_a_sliding_estimate_do_not_hold_off_rtk() {
+        // As above, the matches pull the estimate away from the wheels,
+        // but now a float solution near the pulled estimate passes the gate
+        // between the fixed ones (in dense fog, say, the float is off by
+        // its metres). It must not reset the run of fixed solutions.
+        let mut localizer = keeping_charge_at_13();
+        for step in 0..100 {
+            let t = 5.1 + 0.005 * f64::from(step);
+            let x = 13.0 - 0.02 * f64::from(step + 1);
+            localizer
+                .update_lidar_match(Some(&cloud_match(x, 0.0, [1e-4, 1e-4])), t)
+                .unwrap();
+        }
+        let pulled = localizer.pose().x_m;
+        assert!(pulled < 12.6, "{:?}", localizer.pose());
+        let float = AbsolutePositionFix {
+            kind: FixKind::Float,
+            horizontal_std_m: 0.3,
+            ..good_fix(pulled, 0.0)
+        };
+        for step in 0..10 {
+            let t = 6.0 + f64::from(step);
+            localizer
+                .update_lidar_match(Some(&cloud_match(pulled, 0.0, [1e-4, 1e-4])), t)
+                .unwrap();
+            localizer.update_gnss(Some(&rtk_fixed(13.0)), t).unwrap();
+            if localizer.source() == LocalizationSource::Lidar {
+                let decision = localizer.update_gnss(Some(&float), t + 0.5).unwrap();
+                assert_eq!(decision, GnssDecision::Healthy, "step {step}");
+            }
+        }
+        assert_eq!(localizer.source(), LocalizationSource::Gnss);
+        assert!(
+            (localizer.pose().x_m - 13.0).abs() < 0.1,
+            "{:?}",
+            localizer.pose()
+        );
     }
 
     /// The configuration and the start of the two runs below: LiDAR in

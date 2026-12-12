@@ -1,0 +1,1 @@
+- `rne_slam` hybrid localizer: a float GNSS solution that passes the gate while the robot is not lost no longer resets the run of rejected fixed solutions that re-anchors a slid estimate, so floats interleaved with fixes can no longer hold off RTK for tens of seconds (traced in example 152's park, where it let a 2.5 m slip grow to 8.9 m).
