@@ -1,0 +1,1 @@
+- Example 152's README records that holding back fog-loosened lidar matches whose recent corrections exceed their covariance helps the park but loses Nishi-Shinjuku at 50 m visibility (one run lost), so it was not adopted.

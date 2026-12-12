@@ -2441,6 +2441,26 @@ The slips that remain start where the fog-loosened matches keep passing
 the gate while nothing else holds the robot. A sooner re-anchor only
 reshuffles which of them a run meets.
 
+Holding those matches back does not work everywhere either. Traced per
+scan in four runs with slips, the plain size of a match's correction
+does not tell a slip from tracking. The mean over 1 s of each
+correction's squared size against the match's own covariance does
+better: it stays below 1 on about 98 % of tracking scans, and it passed
+1 at or before the start of 14 of the 16 stretches with more than 1 m
+of error, mostly 1-6 s early. So a trial held a match back, as if the
+scan had found none, while the fog was detected, the lidar led, and that
+mean was above 1. Clear air was left alone, since its matches are tight
+enough that the same bar would refuse most of them. The park gained: at
+100 m the mean went from 0.26 to 0.19 m and the worst max from 6.2 to
+3.6 m (seed 4: 0.79 to 0.15 m), and at 50 m from 0.33 to 0.31 m.
+Nishi-Shinjuku at 50 m lost badly, though. Its median went from 0.26 m
+to 0.54 m, eight of ten seeds got worse, and seed 2 got lost (25.7 m,
+goal not reached).
+Among the buildings the fog-loosened matches are what hold the robot,
+and each one held back leaves it on odometry with only canyon fixes to
+lean on. The bar was picked on those four runs, three of them in the
+park, so it does not carry over. The check was not adopted.
+
 At 200 m the leafless map needs neither flag (0.07-0.10 m without,
 0.09-0.12 m with: the spread check drops good matches along with the
 bad), but the cloud map, with its stricter gate, does in the park
