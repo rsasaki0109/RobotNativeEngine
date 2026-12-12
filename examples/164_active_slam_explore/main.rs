@@ -523,13 +523,13 @@ fn explore(
         if let Some(tracker) = tracker.as_mut() {
             tracker.sense(scene, truth, keyframe, slam.grid(), start);
         }
-        if let (true, Some(map)) = (keyframe, camera_map.as_mut()) {
-            let pose = if visual.is_some() {
-                estimate
-            } else {
-                slam.pose()
-            };
-            map.observe(&scan, pose, &SlamConfig::default().scan);
+        match (visual.as_ref(), camera_map.as_mut()) {
+            // With `--visloc`, the depth camera every step, at the estimate.
+            (Some(v), Some(map)) => map.observe_depth(v.depth(), estimate),
+            (None, Some(map)) if keyframe => {
+                map.observe(&scan, slam.pose(), &SlamConfig::default().scan);
+            }
+            _ => {}
         }
         loops.note_closures(slam.loop_edge_indices().len());
 

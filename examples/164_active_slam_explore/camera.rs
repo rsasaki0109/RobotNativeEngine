@@ -292,6 +292,8 @@ pub(crate) struct CameraMap {
     pub(crate) grid: OccupancyGrid,
     /// The heading the robot is turning to after reaching a goal.
     look_yaw: Option<f64>,
+    /// With a depth camera: cells an obstacle was ever seen in.
+    solid: Vec<bool>,
 }
 
 impl CameraMap {
@@ -305,6 +307,7 @@ impl CameraMap {
             )
             .expect("camera map grid"),
             look_yaw: None,
+            solid: Vec::new(),
         }
     }
 
@@ -357,6 +360,60 @@ impl CameraMap {
             }
         }
         rne_nav::integrate_scan(&mut self.grid, &seen, pose, config).expect("camera map update");
+    }
+}
+
+impl CameraMap {
+    /// Integrates a depth image (`visual.rs`) with the base at `pose`.
+    /// Obstacle cells are remembered and never cleared again.
+    pub(crate) fn observe_depth(&mut self, view: &crate::visual::DepthView, pose: Pose2d) {
+        use rne_nav::grid::{DEFAULT_FREE_LOG_ODDS, DEFAULT_OCCUPIED_LOG_ODDS};
+        let (c, s) = (pose.yaw_rad.cos(), pose.yaw_rad.sin());
+        // Base frame (forward, right) to the map: right is +y at yaw 0.
+        let world =
+            |(x, z): (f64, f64)| Vec3::new(pose.x_m + x * c - z * s, pose.y_m + x * s + z * c, 0.0);
+        let width = self.grid.width();
+        if self.solid.len() != width * self.grid.height() {
+            self.solid = vec![false; width * self.grid.height()];
+        }
+        let index = |cell: GridCoord| cell.y as usize * width + cell.x as usize;
+        for &point in &view.obstacles {
+            if let Some(cell) = self.grid.world_to_grid(world(point)) {
+                self.solid[index(cell)] = true;
+            }
+        }
+        let origin = Vec3::new(pose.x_m, pose.y_m, 0.0);
+        for beam in &view.beams {
+            let angle = pose.yaw_rad + beam.angle_rad;
+            let end = Vec3::new(
+                pose.x_m + beam.range_m * angle.cos(),
+                pose.y_m + beam.range_m * angle.sin(),
+                0.0,
+            );
+            let cells = self.grid.raycast(origin, end);
+            let free = if beam.hit {
+                cells.len().saturating_sub(1)
+            } else {
+                cells.len()
+            };
+            for cell in &cells[..free] {
+                if !self.solid[index(*cell)] {
+                    self.grid.apply_free(*cell, DEFAULT_FREE_LOG_ODDS);
+                }
+            }
+        }
+        for &point in &view.floor {
+            if let Some(cell) = self.grid.world_to_grid(world(point)) {
+                if !self.solid[index(cell)] {
+                    self.grid.apply_free(cell, DEFAULT_FREE_LOG_ODDS);
+                }
+            }
+        }
+        for &point in &view.obstacles {
+            if let Some(cell) = self.grid.world_to_grid(world(point)) {
+                self.grid.apply_occupied(cell, DEFAULT_OCCUPIED_LOG_ODDS);
+            }
+        }
     }
 }
 
