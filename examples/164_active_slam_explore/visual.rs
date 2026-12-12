@@ -12,8 +12,9 @@
 //! `visloc_calib.json` states. To give the IMU a smooth signal the base's
 //! speed and turn rate follow the commands with bounded acceleration, in
 //! 5 ms steps. `DIR` gets the run as a `EuRoC` tree (`mav0/{cam0,cam1,imu0}`,
-//! `gt.tum`, `visloc_calib.json`) and the server's output in `DIR/slam`, so
-//! the visual SLAM tools take it like a 113 export.
+//! `gt.tum`, `visloc_calib.json`, a colour `preview_rgb/cam0` image every
+//! third frame) and the server's output in `DIR/slam` and `DIR/map`, so the
+//! visual SLAM tools take it like a 113 export.
 //!
 //! Frames: 164's plan is RNE's (x, z) with the heading negated (see
 //! `camera::RouteLog`); the IMU is RNE's base (x forward, y up, z right),
@@ -51,6 +52,8 @@ const GYRO_NOISE: f64 = 0.000_282;
 const MAX_ACCEL_M_S2: f64 = 2.0;
 const MAX_ANGULAR_ACCEL_RAD_S2: f64 = 8.0;
 const GRAVITY: f64 = 9.81;
+/// A colour preview of cam0 every this many frames, for the figures.
+const PREVIEW_EVERY: u64 = 3;
 
 /// The camera, the IMU and the visloc-rs server for one run.
 pub(crate) struct VisualSlam {
@@ -142,6 +145,18 @@ fn write_gray_png(path: &Path, rgba: &[u8]) {
         .expect("write a camera image");
 }
 
+fn write_rgb_png(path: &Path, rgba: &[u8]) {
+    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let file = fs::File::create(path).expect("create a preview image");
+    let mut encoder = png::Encoder::new(BufWriter::new(file), WIDTH, HEIGHT);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .and_then(|mut w| w.write_image_data(&rgb))
+        .expect("write a preview image");
+}
+
 fn wrap(angle: f64) -> f64 {
     (angle + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
 }
@@ -150,7 +165,7 @@ impl VisualSlam {
     /// Starts the server and sends the first frame, the robot at rest at
     /// `start`.
     pub(crate) fn start(server: &str, dir: &Path, start: Pose2d) -> Self {
-        for sub in ["mav0/cam0/data", "mav0/cam1/data", "mav0/imu0"] {
+        for sub in ["mav0/cam0/data", "mav0/cam1/data", "mav0/imu0", "preview_rgb/cam0"] {
             fs::create_dir_all(dir.join(sub)).expect("create the export directory");
         }
         fs::write(dir.join("visloc_calib.json"), calibration()).expect("write the calibration");
@@ -306,6 +321,9 @@ impl VisualSlam {
                 &self.dir.join(format!("mav0/{side}/data/{name}")),
                 &pass.color.rgba8,
             );
+            if side == "cam0" && (self.tick / IMU_PER_FRAME).is_multiple_of(PREVIEW_EVERY) {
+                write_rgb_png(&self.dir.join(format!("preview_rgb/cam0/{name}")), &pass.color.rgba8);
+            }
         }
         let _ = writeln!(self.cam_csv, "{t},{name}");
         let q = Quat::from_rotation_y(-truth.yaw_rad);
