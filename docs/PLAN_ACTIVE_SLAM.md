@@ -811,6 +811,8 @@ python3 tools/visloc_localizability.py eval $S/slam/trajectory_online.tum target
 
 ![Visual active SLAM in the ReplicaCAD apartment](media/visual-active-slam-replicacad.gif)
 
+([MP4](media/visual-active-slam-replicacad.mp4), full colour and every step)
+
 Exploration and the camera map now come from the same run. Example 164
 `--camera-map` explores what a forward camera (90 deg, 4 m) has seen rather
 than the 360 deg LiDAR map: frontiers are the edges of the camera's view,
@@ -859,6 +861,9 @@ basalt_euroc_online_slam_demo --euroc-dir $S/export --calibration $S/export/visl
   --config configs/basalt/variants/official_euroc_ds/euroc_config.json --out-dir $S/slam --save-map $S/map
 python3 tools/visual_active_slam_gif.py $S/export $S/slam $S/map $S/dump/information_gain out.gif \
   --bounds=-8.2,-0.2,-10.4,3.2 --landscape --place apartment --size 480x360 --every 3 --ms 180
+# the same as an MP4 (media/visual-active-slam-replicacad.mp4), every step at 3x speed:
+python3 tools/visual_active_slam_gif.py $S/export $S/slam $S/map $S/dump/information_gain out.mp4 \
+  --bounds=-8.2,-0.2,-10.4,3.2 --landscape --place apartment --size 640x480 --every 1 --ms 67
 ```
 
 ## Decisions
