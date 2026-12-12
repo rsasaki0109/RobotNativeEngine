@@ -360,6 +360,37 @@ impl CameraMap {
     }
 }
 
+impl CameraMap {
+    /// Integrates depth-camera beams (`visual.rs`) with the base at `pose`:
+    /// free cells up to each beam's end, and an occupied one where it hit.
+    pub(crate) fn observe_beams(&mut self, beams: &[crate::visual::Beam], pose: Pose2d) {
+        let origin = Vec3::new(pose.x_m, pose.y_m, 0.0);
+        for beam in beams {
+            let angle = pose.yaw_rad + beam.angle_rad;
+            let end = Vec3::new(
+                pose.x_m + beam.range_m * angle.cos(),
+                pose.y_m + beam.range_m * angle.sin(),
+                0.0,
+            );
+            let cells = self.grid.raycast(origin, end);
+            let Some((last, before)) = cells.split_last() else {
+                continue;
+            };
+            for cell in before {
+                self.grid
+                    .apply_free(*cell, rne_nav::grid::DEFAULT_FREE_LOG_ODDS);
+            }
+            if beam.hit {
+                self.grid
+                    .apply_occupied(*last, rne_nav::grid::DEFAULT_OCCUPIED_LOG_ODDS);
+            } else {
+                self.grid
+                    .apply_free(*last, rne_nav::grid::DEFAULT_FREE_LOG_ODDS);
+            }
+        }
+    }
+}
+
 /// The truth trajectory as a waypoint route for example 113
 /// (`--route-out FILE`): a waypoint every 0.3 m, and a heading waypoint
 /// where the robot turned in place by 0.5 rad or more, so 113 can drive the
