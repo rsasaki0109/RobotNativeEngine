@@ -25,7 +25,9 @@ use crate::apartment::APARTMENT_OFFSET;
 use crate::worlds::Scene;
 use rne_math::{Quat, Transform3, Vec3};
 use rne_nav::Pose2d;
-use rne_render::{load_mesh_parts, Camera, RenderBackend, RenderScene, RenderSceneItem, VisualShape};
+use rne_render::{
+    load_mesh_parts, Camera, RenderBackend, RenderScene, RenderSceneItem, VisualShape,
+};
 use rne_render_wgpu::WgpuRenderBackend;
 use rne_world::WorldRandom;
 use std::fmt::Write as _;
@@ -146,7 +148,10 @@ fn write_gray_png(path: &Path, rgba: &[u8]) {
 }
 
 fn write_rgb_png(path: &Path, rgba: &[u8]) {
-    let rgb: Vec<u8> = rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+    let rgb: Vec<u8> = rgba
+        .chunks_exact(4)
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
     let file = fs::File::create(path).expect("create a preview image");
     let mut encoder = png::Encoder::new(BufWriter::new(file), WIDTH, HEIGHT);
     encoder.set_color(png::ColorType::Rgb);
@@ -165,7 +170,12 @@ impl VisualSlam {
     /// Starts the server and sends the first frame, the robot at rest at
     /// `start`.
     pub(crate) fn start(server: &str, dir: &Path, start: Pose2d) -> Self {
-        for sub in ["mav0/cam0/data", "mav0/cam1/data", "mav0/imu0", "preview_rgb/cam0"] {
+        for sub in [
+            "mav0/cam0/data",
+            "mav0/cam1/data",
+            "mav0/imu0",
+            "preview_rgb/cam0",
+        ] {
             fs::create_dir_all(dir.join(sub)).expect("create the export directory");
         }
         fs::write(dir.join("visloc_calib.json"), calibration()).expect("write the calibration");
@@ -173,7 +183,9 @@ impl VisualSlam {
             Path::new(server)
                 .ancestors()
                 .nth(4)
-                .map(|root| root.join("configs/basalt/variants/official_euroc_ds/euroc_config.json"))
+                .map(|root| {
+                    root.join("configs/basalt/variants/official_euroc_ds/euroc_config.json")
+                })
                 .expect("set VISLOC_CONFIG to visloc-rs's Basalt config")
                 .display()
                 .to_string()
@@ -315,14 +327,22 @@ impl VisualSlam {
         for (side, lateral) in [("cam0", -0.5 * BASELINE_M), ("cam1", 0.5 * BASELINE_M)] {
             let pass = self
                 .backend
-                .render_scene_camera(&self.camera, &camera_pose(base, lateral), &self.scene, CLEAR)
+                .render_scene_camera(
+                    &self.camera,
+                    &camera_pose(base, lateral),
+                    &self.scene,
+                    CLEAR,
+                )
                 .expect("render the camera");
             write_gray_png(
                 &self.dir.join(format!("mav0/{side}/data/{name}")),
                 &pass.color.rgba8,
             );
             if side == "cam0" && (self.tick / IMU_PER_FRAME).is_multiple_of(PREVIEW_EVERY) {
-                write_rgb_png(&self.dir.join(format!("preview_rgb/cam0/{name}")), &pass.color.rgba8);
+                write_rgb_png(
+                    &self.dir.join(format!("preview_rgb/cam0/{name}")),
+                    &pass.color.rgba8,
+                );
             }
         }
         let _ = writeln!(self.cam_csv, "{t},{name}");
@@ -361,9 +381,8 @@ impl VisualSlam {
         self.observations = v[14] as usize;
         self.corrections = v[15] as usize;
         let truth_map = self.start.inverse().compose(truth);
-        self.errors.push(
-            (self.estimate.x_m - truth_map.x_m).hypot(self.estimate.y_m - truth_map.y_m),
-        );
+        self.errors
+            .push((self.estimate.x_m - truth_map.x_m).hypot(self.estimate.y_m - truth_map.y_m));
     }
 
     /// Mean and largest estimate error so far (m).
@@ -384,8 +403,11 @@ impl VisualSlam {
         let status = self.server.wait().expect("wait for the visloc-rs server");
         assert!(status.success(), "visloc-rs server failed (see server.log)");
         for side in ["cam0", "cam1"] {
-            fs::write(self.dir.join(format!("mav0/{side}/data.csv")), &self.cam_csv)
-                .expect("write a camera manifest");
+            fs::write(
+                self.dir.join(format!("mav0/{side}/data.csv")),
+                &self.cam_csv,
+            )
+            .expect("write a camera manifest");
         }
         fs::write(self.dir.join("mav0/imu0/data.csv"), &self.imu_csv).expect("write the IMU");
         fs::write(self.dir.join("gt.tum"), &self.gt_tum).expect("write the ground truth");
@@ -409,7 +431,8 @@ fn calibration() -> String {
     let intrinsics = format!(
         r#"{{"camera_type": "ds", "intrinsics": {{"fx": {f}, "fy": {f}, "cx": {cx}, "cy": {cy}, "xi": 0.0, "alpha": 0.0}}}}"#
     );
-    let identity = r#"{"px": 0.0, "py": 0.0, "pz": 0.0, "qx": 0.0, "qy": 0.0, "qz": 0.0, "qw": 1.0}"#;
+    let identity =
+        r#"{"px": 0.0, "py": 0.0, "pz": 0.0, "qx": 0.0, "qy": 0.0, "qz": 0.0, "qw": 1.0}"#;
     format!(
         r#"{{
   "value0": {{

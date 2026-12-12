@@ -871,6 +871,62 @@ python3 tools/visual_active_slam_gif.py $S/export $S/slam $S/map $S/dump/informa
 python3 tools/visual_active_slam_video.py $S/export $S/slam $S/map $S/dump/information_gain out.mp4 --every 3 --fps 30
 ```
 
+#### Steering on visual SLAM
+
+[![The robot steering on visloc-rs: tracked map points and the landmarks in 3D](media/visual-slam-replicacad-closed-loop.png)](media/visual-slam-replicacad-closed-loop.mp4)
+
+Above, visloc-rs mapped a route 164 had already driven on its LiDAR SLAM
+estimate. With `--visloc SERVER DIR` the loop is closed: the robot plans,
+follows its path and integrates the camera map on visloc-rs's pose, and the
+LiDAR SLAM estimate is no longer used (the LiDAR scan, cut to the camera's
+field of view, still stands in for depth).
+
+- **Sensors** (`visual.rs`, 113's rig). The stereo pair is rendered from
+  the ReplicaCAD stage at the true pose at 20 Hz. The IMU is simulated at
+  200 Hz from the base's motion. To keep that signal smooth, the base's
+  speed and turn rate follow the commands with bounded acceleration
+  (2 m/s², 8 rad/s²), in 5 ms steps; a bump stops it dead.
+- **SLAM.** visloc-rs `basalt_vio_stream_server` takes the frames one at a
+  time over stdin. It answers each with the VIO pose, corrected by the
+  newest keyframe of the online mapper's last merged optimization (one every
+  20 keyframes). The answer becomes the robot's estimate.
+- **Output.** `DIR/information_gain` gets the run as a `EuRoC` tree (with a
+  colour cam0 preview every third frame), the server's trajectories and
+  its map, so the tools above take it like a 113 export.
+
+Two runs, information gain:
+
+| run | time | distance | camera coverage | estimate error (mean / max) | mapper corrections | collisions |
+| --- | --- | --- | --- | --- | --- | --- |
+| LiDAR SLAM estimate (above) | 108 s | 38.3 m | 95.5 % (90 % at 72 s) | | | |
+| visual SLAM estimate | 144 s | 47.7 m | 94.3 % (90 % at 83 s) | 3.8 / 13.1 cm | 29 | 2 |
+| visual SLAM estimate (MP4) | 131 s | 46.1 m | 94.1 % (90 % at 85 s) | 3.8 / 13.2 cm | 26 | 1 |
+
+- The error is the estimate's distance from the truth in the start frame,
+  with no alignment. On the MP4 run, VIO alone was 4.4 cm off on average;
+  after the final optimization it was 3.8 cm.
+- The runs differ because the mapper optimizes in the background, on wall
+  time.
+- Exploring took longer than on the LiDAR estimate. The cause is not
+  traced; the bounded acceleration is one candidate.
+- Each run takes about 8 minutes on 4 CPU cores. Rendering and VIO run at
+  about 5 frames a second.
+
+Reproduce (visloc-rs checked out beside RNE and built with
+`cargo build --release --features image-io --example basalt_vio_stream_server`):
+
+```bash
+RNE_MESH_SCENE=$S/stage.glb cargo run --release -p active_slam_explore --example 164_active_slam_explore -- \
+  --world replicacad --camera-map --dump $S/dump \
+  --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server $S/vl
+python3 tools/visual_active_slam_video.py $S/vl/information_gain $S/vl/information_gain/slam $S/vl/information_gain/map \
+  $S/dump/information_gain out.mp4 --every 1 --fps 30
+```
+
+The server's Basalt configuration is
+`configs/basalt/variants/official_euroc_ds/euroc_config.json` in the
+visloc-rs checkout the server was built in (`VISLOC_CONFIG` overrides it).
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

@@ -43,6 +43,9 @@
 //! 4 m tiles bare and reports when a forward camera loses track;
 //! `--camera-aware` charges each frontier the metres of its route where the
 //! camera, by what it has seen so far, would not track.
+//! `--visloc SERVER DIR` (with `--world replicacad --camera-map`): the robot
+//! steers on visloc-rs visual SLAM instead of the LiDAR SLAM estimate; only
+//! the information gain policy runs (`visual.rs`).
 
 mod apartment;
 mod camera;
@@ -479,7 +482,10 @@ fn explore(
     let dt = 1.0 / SCAN_HZ;
     // `--visloc SERVER DIR`: steer on visual SLAM instead (visual.rs).
     let mut visual = visloc_args().map(|(server, dir)| {
-        assert!(visual::supported(scene), "--visloc needs --world replicacad");
+        assert!(
+            visual::supported(scene),
+            "--visloc needs --world replicacad"
+        );
         visual::VisualSlam::start(
             &server,
             &std::path::Path::new(&dir).join(name.to_lowercase().replace(' ', "_")),
@@ -508,7 +514,9 @@ fn explore(
         // Sense, and map on keyframes.
         let scan = scan_at(&backend, physics_world, truth, &spec);
         let (keyframe, estimate) = map_keyframe(&mut slam, &scan, odom, &mut keyframe_odom);
-        let estimate = visual.as_ref().map_or(estimate, visual::VisualSlam::estimate);
+        let estimate = visual
+            .as_ref()
+            .map_or(estimate, visual::VisualSlam::estimate);
         if keyframe {
             keyframe_truth.push(start.inverse().compose(truth));
         }
