@@ -144,6 +144,10 @@ struct Mounting {
     mirrored: bool,
     /// Seconds added to the scans' stamps to put them on GPS time.
     dt_s: f64,
+    /// The sensor's own roll and pitch on the car, radians (right side
+    /// down and nose up positive, about the sensor's axes before `yaw_rad`):
+    /// the drive's VLP-32C is mounted pitched about 15° nose down.
+    tilt_rad: (f64, f64),
 }
 
 /// One beam of a placed scan, in the level sensor frame of the scan's
@@ -219,8 +223,9 @@ fn place(city: &PlateauCity, refs: &[Reference], scan: &Scan, mount: Mounting) -
             } else {
                 f64::from(az)
             };
-            let (az, el) = (az + mount.yaw_rad, f64::from(el));
+            let el = f64::from(el);
             let d = Vec3::new(el.cos() * az.cos(), el.cos() * az.sin(), el.sin());
+            let d = rotate_z(level(d, mount.tilt_rad.0, mount.tilt_rad.1), mount.yaw_rad);
             let range = f64::from(range);
             beams.push(Beam {
                 origin,
@@ -426,7 +431,12 @@ fn facade_agreement(
 /// spread over the drive: the yaw, the offset forward, left and up, and the
 /// time offset, each by a search for the best [`facade_agreement`], twice
 /// over.
-fn calibrate(city: &PlateauCity, refs: &[Reference], scans: &[&Scan]) -> Mounting {
+fn calibrate(
+    city: &PlateauCity,
+    refs: &[Reference],
+    scans: &[&Scan],
+    tilt_rad: (f64, f64),
+) -> Mounting {
     let sample: Vec<&Scan> = scans
         .iter()
         .step_by((scans.len() / 40).max(1))
@@ -437,6 +447,7 @@ fn calibrate(city: &PlateauCity, refs: &[Reference], scans: &[&Scan]) -> Mountin
         offset_m: Vec3::new(0.0, 0.0, 0.0),
         mirrored: false,
         dt_s: 0.0,
+        tilt_rad,
     };
     let mut score = facade_agreement(city, refs, &sample, mount);
     for round in 0..2 {
@@ -481,6 +492,111 @@ fn calibrate(city: &PlateauCity, refs: &[Reference], scans: &[&Scan]) -> Mountin
     );
     println!("  mirrored instead: {:.1} %", 100.0 * mirrored);
     mount
+}
+
+/// Returns this far from the ground plane are on it, meters (the first
+/// passes, then the last).
+const GROUND_BAND_M: (f64, f64) = (0.4, 0.1);
+
+/// The sensor's roll and pitch on the car (as in [`Mounting::tilt_rad`])
+/// from the road under it: in every fifth scan, a plane is fitted to the
+/// returns within 25 m by least squares, keeping those near it (starting
+/// from a road 2 m below, flat), and the plane's median slopes are the
+/// tilt (the road's own slopes average out over the drive). Prints the
+/// tilt and the sensor's height above the road.
+fn ground_tilt(scans: &[&Scan]) -> (f64, f64) {
+    let (mut along, mut across, mut height) = (Vec::new(), Vec::new(), Vec::new());
+    for scan in scans.iter().step_by(5) {
+        let points: Vec<Vec3> = scan
+            .beams
+            .iter()
+            .filter(|b| (MIN_RANGE_M..25.0).contains(&f64::from(b.2)))
+            .map(|&(az, el, r)| {
+                let (az, el, r) = (f64::from(az), f64::from(el), f64::from(r));
+                Vec3::new(
+                    r * el.cos() * az.cos(),
+                    r * el.cos() * az.sin(),
+                    r * el.sin(),
+                )
+            })
+            .collect();
+        if let Some(p) = fit_ground(&points) {
+            along.push(p[0]);
+            across.push(p[1]);
+            height.push(p[2]);
+        }
+    }
+    let median = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v.get(v.len() / 2).copied().unwrap_or(0.0)
+    };
+    let (a, b, h) = (median(&mut along), median(&mut across), median(&mut height));
+    // A nose-down sensor sees the road rise ahead: pitch = -atan(dz/dx);
+    // a right-down one sees it rise on the right (y left): roll = -atan(dz/dy).
+    let tilt = (-b.atan(), -a.atan());
+    println!(
+        "  sensor tilt from the road ({} scans): pitch {:.2}°, roll {:.2}°, {:.2} m above it",
+        along.len(),
+        tilt.1.to_degrees(),
+        tilt.0.to_degrees(),
+        -h
+    );
+    tilt
+}
+
+/// Least-squares plane `z = a x + b y + c` through the points near it,
+/// as `[a, b, c]`.
+fn fit_ground(points: &[Vec3]) -> Option<[f64; 3]> {
+    let mut p = [0.0, 0.0, -2.0];
+    for pass in 0..8 {
+        let band = if pass < 4 {
+            GROUND_BAND_M.0
+        } else {
+            GROUND_BAND_M.1
+        };
+        // Normal equations.
+        let (mut m, mut v, mut n) = ([[0.0; 3]; 3], [0.0; 3], 0);
+        for q in points {
+            if (q.z - (p[0] * q.x + p[1] * q.y + p[2])).abs() > band {
+                continue;
+            }
+            let row = [q.x, q.y, 1.0];
+            for i in 0..3 {
+                for j in 0..3 {
+                    m[i][j] += row[i] * row[j];
+                }
+                v[i] += row[i] * q.z;
+            }
+            n += 1;
+        }
+        if n < 200 {
+            return None;
+        }
+        p = solve3(m, v)?;
+    }
+    Some(p)
+}
+
+/// Solves the 3x3 system `m x = v` (Cramer's rule).
+fn solve3(m: [[f64; 3]; 3], v: [f64; 3]) -> Option<[f64; 3]> {
+    let det = |m: [[f64; 3]; 3]| {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    };
+    let d = det(m);
+    if d.abs() < 1.0e-12 {
+        return None;
+    }
+    let mut x = [0.0; 3];
+    for (k, out) in x.iter_mut().enumerate() {
+        let mut mk = m;
+        for i in 0..3 {
+            mk[i][k] = v[i];
+        }
+        *out = det(mk) / d;
+    }
+    Some(x)
 }
 
 /// Fit, error and usability of matches, real or simulated.
@@ -659,7 +775,9 @@ fn corridor_map(
 
 /// `--mounting YAW_DEG,FORWARD_M,LEFT_M,UP_M,CLOCK_S`: a mounting fitted
 /// before, instead of fitting it again.
-fn mounting_flag() -> Option<Mounting> {
+/// `--mounting yaw,forward,left,up,clock[,pitch,roll]` (degrees, meters,
+/// seconds); without the last two, the sensor's tilt is `tilt_rad`.
+fn mounting_flag(tilt_rad: (f64, f64)) -> Option<Mounting> {
     let v: Vec<f64> = std::env::args()
         .skip_while(|a| a != "--mounting")
         .nth(1)?
@@ -672,6 +790,14 @@ fn mounting_flag() -> Option<Mounting> {
             offset_m: Vec3::new(forward, left, up),
             mirrored: false,
             dt_s: clock,
+            tilt_rad,
+        }),
+        [yaw, forward, left, up, clock, pitch, roll] => Some(Mounting {
+            yaw_rad: yaw.to_radians(),
+            offset_m: Vec3::new(forward, left, up),
+            mirrored: false,
+            dt_s: clock,
+            tilt_rad: (roll.to_radians(), pitch.to_radians()),
         }),
         _ => None,
     }
@@ -707,9 +833,10 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
             (p.x, p.y)
         })
         .collect();
-    let mount = match mounting_flag() {
+    let tilt = ground_tilt(&on_drive);
+    let mount = match mounting_flag(tilt) {
         Some(m) => m,
-        None => calibrate(&city, &refs, &on_drive),
+        None => calibrate(&city, &refs, &on_drive, tilt),
     };
     let mut city = city;
     let map = if crate::nav::pointcloud_world_flag() {
@@ -1170,5 +1297,37 @@ mod tests {
         let roll = 5.0_f64.to_radians();
         let left = level(Vec3::new(0.0, 1.0, 0.0), roll, 0.0);
         assert!((left.z - roll.sin()).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn the_road_under_a_tilted_sensor_gives_its_tilt() {
+        // A sensor 2 m above a flat road, pitched 15° nose down and rolled
+        // 3° right side down.
+        let (roll, pitch) = (3.0_f64.to_radians(), -15.0_f64.to_radians());
+        let mut beams = Vec::new();
+        for a in 0..360 {
+            for e in 0..32 {
+                let (az, el) = (
+                    f64::from(a).to_radians(),
+                    (-25.0 + f64::from(e)).to_radians(),
+                );
+                let d = Vec3::new(el.cos() * az.cos(), el.cos() * az.sin(), el.sin());
+                let down = -level(d, roll, pitch).z;
+                let range = if down > 0.0 { 2.0 / down } else { 0.0 };
+                beams.push((az as f32, el as f32, range as f32));
+            }
+        }
+        let scan = Scan { unix_s: 0.0, beams };
+        let (r, p) = ground_tilt(&[&scan]);
+        assert!(
+            (r - roll).abs() < 0.2_f64.to_radians(),
+            "roll {}",
+            r.to_degrees()
+        );
+        assert!(
+            (p - pitch).abs() < 0.2_f64.to_radians(),
+            "pitch {}",
+            p.to_degrees()
+        );
     }
 }
