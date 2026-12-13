@@ -1184,8 +1184,37 @@ Nishi-Shinjuku's, point cloud and all. What it does not yet say is why
 the real scans fit so little: the 2018 street against a 2023 survey,
 traffic at the density these scans show (the run's own movers are not
 in this comparison), or a mounting off by more than its fit suggests.
-Matching the real scans from the true pose, and against a map made
-from the drive's own scans, would tell those apart.
+Two more runs tell them apart. The matches now also report their
+signed offsets from the truth.
+
+* Matched from the true pose instead (in the point-cloud world), the
+  real scans fit no better (median 0.13) and settle without a bias:
+  0.02 m forward, 0.06 m left, −0.05° (interquartile spreads 0.34 m,
+  0.45 m, 0.8°). A mounting off by more than its fit suggests would
+  pull every match the same way, and so it is not the mounting.
+* `--self-map` matches the scans where the drive comes back within 5 m
+  of itself (310 of them, two minutes or more apart) against a map made
+  of the drive's own scans from the other half of the drive: the street
+  of that morning, placed with the same mounting. From the true pose
+  they fit at a median 0.41 (within 1 m 0.77), three times what the
+  PLATEAU and 2023 point-cloud map gives, and 27 % pass the example's
+  checks against none. They settle 0.27 m from the truth (p90 0.45 m),
+  again with no bias.
+
+So most of the gap is the map: the model and the years between the
+survey and the drive. The rest, a scan that fits its own street's map
+only at 0.41, is traffic that moved between the visits and the 0.2 m
+bar. A third finding is about the matcher. From a start 1 m and 2° off,
+the real scans do not pull in, not even onto their own street's map.
+Of the 2°, 1.94° is still there after matching, and the position stays
+0.9 m off. The simulated scans come back to 0.01 m. (Along a street,
+where the scan pins the position least, the match keeps the start by
+design (`remap_weak_ratio`), but that does not hold the yaw.) Real
+clutter gives the nearest-neighbour correspondences places to agree
+with a wrong pose, and clean simulated scans do not. The simulation
+therefore overstates how far off the localizer may start and still
+recover. The robot tracks from an odometry seed centimetres off, not a
+metre, so this bears on recovery more than on tracking.
 
 ### Shadow matching on the drive (`--shadow-matching`)
 

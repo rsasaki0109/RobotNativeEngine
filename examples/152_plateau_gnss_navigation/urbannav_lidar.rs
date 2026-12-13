@@ -467,6 +467,9 @@ struct Matches {
     inliers: Vec<f64>,
     errors_m: Vec<f64>,
     yaw_errors_deg: Vec<f64>,
+    /// Signed offsets of the match from the truth, in the truth's frame:
+    /// forward, left (m) and yaw (degrees).
+    offsets: [Vec<f64>; 3],
     usable: usize,
     failed: usize,
 }
@@ -486,6 +489,13 @@ impl Matches {
             .rem_euclid(std::f64::consts::TAU)
             - std::f64::consts::PI;
         self.yaw_errors_deg.push(dyaw.abs().to_degrees());
+        let d = rotate_z(
+            Vec3::new(m.pose.x_m - truth.x_m, m.pose.y_m - truth.y_m, 0.0),
+            -truth.yaw_rad,
+        );
+        self.offsets[0].push(d.x);
+        self.offsets[1].push(d.y);
+        self.offsets[2].push(dyaw.to_degrees());
     }
 
     fn print(mut self, name: &str) {
@@ -495,7 +505,10 @@ impl Matches {
             &mut self.inliers,
             &mut self.errors_m,
             &mut self.yaw_errors_deg,
-        ] {
+        ]
+        .into_iter()
+        .chain(self.offsets.iter_mut())
+        {
             v.sort_by(f64::total_cmp);
         }
         let q = |v: &[f64], f: f64| {
@@ -505,8 +518,9 @@ impl Matches {
         };
         println!(
             "  {name}: {n} scans; fit (on a surface within 0.2 m) p10 / median / p90 {:.2} / \
-             {:.2} / {:.2}; within 1 m {:.2}; usable {:.1} %; error from a start 1 m and 2° off \
-             median {:.2} m, p90 {:.2} m, yaw p90 {:.2}°; no match {}",
+             {:.2} / {:.2}; within 1 m {:.2}; usable {:.1} %; error median {:.2} m, p90 {:.2} m, \
+             yaw p90 {:.2}°; median offset forward {:+.2} m, left {:+.2} m, yaw {:+.2}° \
+             (p25-p75 {:.2} m, {:.2} m, {:.2}°); no match {}",
             q(&self.fits, 0.1),
             q(&self.fits, 0.5),
             q(&self.fits, 0.9),
@@ -515,6 +529,12 @@ impl Matches {
             q(&self.errors_m, 0.5),
             q(&self.errors_m, 0.9),
             q(&self.yaw_errors_deg, 0.9),
+            q(&self.offsets[0], 0.5),
+            q(&self.offsets[1], 0.5),
+            q(&self.offsets[2], 0.5),
+            q(&self.offsets[0], 0.75) - q(&self.offsets[0], 0.25),
+            q(&self.offsets[1], 0.75) - q(&self.offsets[1], 0.25),
+            q(&self.offsets[2], 0.75) - q(&self.offsets[2], 0.25),
             self.failed
         );
     }
@@ -683,9 +703,14 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
     } else {
         corridor_map(&city, &route, &[])
     };
+    if std::env::args().any(|a| a == "--self-map") {
+        self_map(&city, &refs, &on_drive, mount);
+        return Ok(());
+    }
     let config = measuring_config();
     let (mut up, mut down) = (Beams::default(), Beams::default());
-    let (mut real, mut sim) = (Matches::default(), Matches::default());
+    let (mut real, mut sim, mut held) =
+        (Matches::default(), Matches::default(), Matches::default());
     for scan in &on_drive {
         let Some(s) = place(&city, &refs, scan, mount) else {
             continue;
@@ -713,12 +738,91 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
             map.match_scan(&points(&city, &s, true), start, s.z_m, &config),
             s.sensor,
         );
+        held.add(
+            map.match_scan(&points(&city, &s, false), s.sensor, s.z_m, &config),
+            s.sensor,
+        );
     }
     up.print("beams 2° or more above level");
     down.print("beams below that");
-    real.print("real scans");
-    sim.print("simulated scans, same beams");
+    real.print("real scans, from a start 1 m and 2° off");
+    sim.print("simulated scans, same beams, from that start");
+    held.print("real scans, from the true pose");
     Ok(())
+}
+
+/// Time, s, a revisit must come after (or before) a scan to count.
+const REVISIT_AFTER_S: f64 = 120.0;
+
+/// `--self-map`: each scan where the drive comes back within 5 m of
+/// itself, matched against a map made from the real scans of the other
+/// visit (the drive split at half time), from the true pose and from a
+/// start 1 m and 2° off. The map is the street as it was that morning,
+/// placed with the same mounting, so what this does not fit is neither
+/// the model nor the years since the survey.
+fn self_map(city: &PlateauCity, refs: &[Reference], scans: &[&Scan], mount: Mounting) {
+    let started = std::time::Instant::now();
+    let placed: Vec<Placed> = scans
+        .iter()
+        .filter_map(|s| place(city, refs, s, mount))
+        .collect();
+    let half = placed.len() / 2;
+    let world = |s: &Placed| -> Vec<Vec3> {
+        let origin = Vec3::new(s.sensor.x_m, s.sensor.y_m, s.z_m);
+        points(city, s, false)
+            .into_iter()
+            .map(|p| origin + rotate_z(p, s.sensor.yaw_rad))
+            .collect()
+    };
+    let build = |part: &[Placed]| {
+        let all: Vec<Vec3> = part.iter().flat_map(world).collect();
+        let points = rne_slam::voxel_downsample(&all, 0.2);
+        let normals = rne_slam::estimate_normals(&points, 0.6);
+        let (kept, normals): (Vec<Vec3>, Vec<Vec3>) = points
+            .into_iter()
+            .zip(normals)
+            .filter_map(|(p, n)| n.map(|n| (p, n)))
+            .unzip();
+        rne_slam::PointCloudMap::new(&kept, &normals, 1.0).expect("scan map")
+    };
+    let maps = [build(&placed[..half]), build(&placed[half..])];
+    println!(
+        "  maps from the drive's own scans: {} and {} points ({:.0} s)",
+        maps[0].len(),
+        maps[1].len(),
+        started.elapsed().as_secs_f64()
+    );
+    let config = measuring_config();
+    let (mut held, mut off) = (Matches::default(), Matches::default());
+    for (k, s) in placed.iter().enumerate() {
+        // Scans are a second apart: a revisit is another visit's scan within
+        // 5 m, more than REVISIT_AFTER_S away in time.
+        let other = if k < half {
+            half..placed.len()
+        } else {
+            0..half
+        };
+        let revisited = other.into_iter().any(|j| {
+            let o = &placed[j];
+            k.abs_diff(j) as f64 > REVISIT_AFTER_S
+                && (o.sensor.x_m - s.sensor.x_m).hypot(o.sensor.y_m - s.sensor.y_m) < 5.0
+        });
+        if !revisited {
+            continue;
+        }
+        let map = &maps[usize::from(k < half)];
+        let scan = points(city, s, false);
+        held.add(map.match_scan(&scan, s.sensor, s.z_m, &config), s.sensor);
+        let a = s.sensor.x_m + s.sensor.y_m;
+        let start = Pose2d::new(
+            s.sensor.x_m + a.cos(),
+            s.sensor.y_m + a.sin(),
+            s.sensor.yaw_rad + 2.0_f64.to_radians(),
+        );
+        off.add(map.match_scan(&scan, start, s.z_m, &config), s.sensor);
+    }
+    held.print("real scans on the other visit's map, from the true pose");
+    off.print("real scans on the other visit's map, from a start 1 m and 2° off");
 }
 
 #[cfg(test)]

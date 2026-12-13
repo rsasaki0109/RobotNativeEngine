@@ -1,0 +1,1 @@
+- `--urbannav-lidar --self-map` matches the drive's revisits against a map of its own scans, and the matches report signed offsets. The real scans fit their own street's map three times as well as the PLATEAU and point-cloud map (0.41 against 0.13), with no mounting bias. Started 1 m and 2° off, they do not pull in even there, where the model's scans do.
