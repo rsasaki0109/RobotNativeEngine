@@ -916,15 +916,7 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
         return Ok(());
     }
     if std::env::args().any(|a| a == "--robust-match") {
-        robust_match(
-            &city,
-            &refs,
-            &on_drive,
-            mount,
-            street.as_ref(),
-            &map,
-            road_m,
-        );
+        robust_match(&city, &refs, &on_drive, mount, street.as_ref(), &map);
         return Ok(());
     }
     if std::env::args().any(|a| a == "--self-map") {
@@ -1410,7 +1402,6 @@ impl Matcher {
         scan: &[Vec3],
         start: Pose2d,
         z_m: f64,
-        road_m: f64,
     ) -> Option<PointCloudMatch> {
         let mut config = measuring_config();
         if matches!(self, Matcher::NoRemap | Matcher::YawStartsNoRemap) {
@@ -1422,7 +1413,7 @@ impl Matcher {
                 .into_iter()
                 .filter_map(|d| {
                     let s = Pose2d::new(start.x_m, start.y_m, start.yaw_rad + d.to_radians());
-                    Matcher::CoarseToFine.run(map, scan, s, z_m, road_m)
+                    Matcher::CoarseToFine.run(map, scan, s, z_m)
                 })
                 .max_by(|a, b| a.fit_fraction.total_cmp(&b.fit_fraction)),
             Matcher::CoarseToFine => {
@@ -1452,7 +1443,6 @@ impl Matcher {
 
 /// `--robust-match`: every eighth scan, real and simulated, matched by
 /// each [`Matcher`] from the start 1 m and 2° off the truth.
-#[allow(clippy::too_many_arguments)]
 fn robust_match(
     city: &PlateauCity,
     refs: &[Reference],
@@ -1460,7 +1450,6 @@ fn robust_match(
     mount: Mounting,
     street: Option<&Street>,
     map: &rne_slam::PointCloudMap,
-    road_m: f64,
 ) {
     let mut real: Vec<Matches> = Matcher::RUN.iter().map(|_| Matches::default()).collect();
     let mut sim: Vec<Matches> = Matcher::RUN.iter().map(|_| Matches::default()).collect();
@@ -1479,13 +1468,10 @@ fn robust_match(
             s.sensor.yaw_rad + 2.0_f64.to_radians(),
         );
         let (r, m) = (points(city, &s, false), points(city, &s, true));
-        truth.add(
-            Matcher::Plain.run(map, &r, s.sensor, s.z_m, road_m),
-            s.sensor,
-        );
+        truth.add(Matcher::Plain.run(map, &r, s.sensor, s.z_m), s.sensor);
         for (k, matcher) in Matcher::RUN.iter().enumerate() {
-            real[k].add(matcher.run(map, &r, start, s.z_m, road_m), s.sensor);
-            sim[k].add(matcher.run(map, &m, start, s.z_m, road_m), s.sensor);
+            real[k].add(matcher.run(map, &r, start, s.z_m), s.sensor);
+            sim[k].add(matcher.run(map, &m, start, s.z_m), s.sensor);
         }
     }
     truth.print("real scans, Plain, from the true pose");
