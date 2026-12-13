@@ -504,7 +504,7 @@ const GROUND_BAND_M: (f64, f64) = (0.4, 0.1);
 /// from a road 2 m below, flat), and the plane's median slopes are the
 /// tilt (the road's own slopes average out over the drive). Prints the
 /// tilt and the sensor's height above the road.
-fn ground_tilt(scans: &[&Scan]) -> (f64, f64) {
+fn ground_tilt(scans: &[&Scan]) -> ((f64, f64), f64) {
     let (mut along, mut across, mut height) = (Vec::new(), Vec::new(), Vec::new());
     for scan in scans.iter().step_by(5) {
         let points: Vec<Vec3> = scan
@@ -541,7 +541,40 @@ fn ground_tilt(scans: &[&Scan]) -> (f64, f64) {
         tilt.0.to_degrees(),
         -h
     );
-    tilt
+    (tilt, -h)
+}
+
+/// `mount` with its height set so that the sensor stands `road_m` above
+/// the model's terrain (median over every tenth scan), as the road under
+/// the real scans has it: the facades fix the height only loosely.
+fn match_height(
+    city: &PlateauCity,
+    refs: &[Reference],
+    scans: &[&Scan],
+    mount: Mounting,
+    road_m: f64,
+) -> Mounting {
+    let mut heights: Vec<f64> = scans
+        .iter()
+        .step_by(10)
+        .filter_map(|scan| {
+            let t = scan.unix_s - GPS_WEEK_START_UNIX_S + mount.dt_s;
+            let (at, ..) = sensor_at(city, refs, t, mount)?;
+            Some(at.z - city.ground_m(at.x, at.y))
+        })
+        .collect();
+    heights.sort_by(f64::total_cmp);
+    let Some(&model) = heights.get(heights.len() / 2) else {
+        return mount;
+    };
+    let mut m = mount;
+    m.offset_m.z += road_m - model;
+    println!(
+        "  sensor height above the model's terrain {model:.2} m, above the real road \
+         {road_m:.2} m: offset up {:.2} m -> {:.2} m",
+        mount.offset_m.z, m.offset_m.z
+    );
+    m
 }
 
 /// Least-squares plane `z = a x + b y + c` through the points near it,
@@ -853,11 +886,12 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
             (p.x, p.y)
         })
         .collect();
-    let tilt = ground_tilt(&on_drive);
+    let (tilt, road_m) = ground_tilt(&on_drive);
     let mount = match mounting_flag(tilt) {
         Some(m) => m,
         None => calibrate(&city, &refs, &on_drive, tilt),
     };
+    let mount = match_height(&city, &refs, &on_drive, mount, road_m);
     let mut city = city;
     let map = if crate::nav::pointcloud_world_flag() {
         let sparse: Vec<(f64, f64)> = route.iter().step_by(5).copied().collect();
@@ -1338,7 +1372,8 @@ mod tests {
             }
         }
         let scan = Scan { unix_s: 0.0, beams };
-        let (r, p) = ground_tilt(&[&scan]);
+        let ((r, p), h) = ground_tilt(&[&scan]);
+        assert!((h - 2.0).abs() < 0.05, "height {h}");
         assert!(
             (r - roll).abs() < 0.2_f64.to_radians(),
             "roll {}",
