@@ -915,6 +915,18 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
         count_vehicles(&city, &refs, &on_drive, mount, street.as_ref());
         return Ok(());
     }
+    if std::env::args().any(|a| a == "--robust-match") {
+        robust_match(
+            &city,
+            &refs,
+            &on_drive,
+            mount,
+            street.as_ref(),
+            &map,
+            road_m,
+        );
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--self-map") {
         self_map(&city, &refs, &on_drive, mount);
         return Ok(());
@@ -1356,6 +1368,126 @@ impl Revisits {
             mount.tilt_rad.1.to_degrees(),
             mount.tilt_rad.0.to_degrees()
         );
+    }
+}
+
+/// Ways of matching a scan from a start off the truth, set side by side
+/// by `--robust-match`.
+#[derive(Clone, Copy, Debug)]
+enum Matcher {
+    /// One match with the example's settings (1 m correspondences).
+    Plain,
+    /// Correspondences within 3 m, then 2 m, then 1 m (Huber 0.3, 0.2,
+    /// 0.1 m), each from where the last ended: a start a metre or two
+    /// degrees off leaves far points more than 1 m from their surfaces.
+    CoarseToFine,
+    /// The scan's road returns (within [`ROAD_CUT_M`] of the road under
+    /// the sensor) left out: the road pins only the height, and with the
+    /// sensor pitched down it is most of the scan.
+    NoRoad,
+    /// Both.
+    CoarseToFineNoRoad,
+    /// Plain matches from the start's yaw and 1.5° and 3° either side,
+    /// keeping the one with the most of the scan on the map.
+    YawStarts,
+}
+
+/// Returns within this of the road under the sensor are road, meters.
+const ROAD_CUT_M: f64 = 0.3;
+
+impl Matcher {
+    const ALL: [Matcher; 5] = [
+        Matcher::Plain,
+        Matcher::CoarseToFine,
+        Matcher::NoRoad,
+        Matcher::CoarseToFineNoRoad,
+        Matcher::YawStarts,
+    ];
+
+    fn run(
+        self,
+        map: &rne_slam::PointCloudMap,
+        scan: &[Vec3],
+        start: Pose2d,
+        z_m: f64,
+        road_m: f64,
+    ) -> Option<PointCloudMatch> {
+        let config = measuring_config();
+        let off_road: Vec<Vec3>;
+        let scan = match self {
+            Matcher::NoRoad | Matcher::CoarseToFineNoRoad => {
+                off_road = scan
+                    .iter()
+                    .copied()
+                    .filter(|p| p.z > -road_m + ROAD_CUT_M)
+                    .collect();
+                &off_road[..]
+            }
+            _ => scan,
+        };
+        match self {
+            Matcher::Plain | Matcher::NoRoad => map.match_scan(scan, start, z_m, &config),
+            Matcher::CoarseToFine | Matcher::CoarseToFineNoRoad => {
+                let (mut pose, mut z) = (start, z_m);
+                for (gate, huber) in [(3.0, 0.3), (2.0, 0.2)] {
+                    let coarse = rne_slam::PointCloudMatchConfig {
+                        max_correspondence_distance_m: gate,
+                        huber_m: huber,
+                        ..config
+                    };
+                    if let Some(m) = map.match_scan(scan, pose, z, &coarse) {
+                        (pose, z) = (m.pose, m.z_m);
+                    }
+                }
+                map.match_scan(scan, pose, z, &config)
+            }
+            Matcher::YawStarts => [-3.0_f64, -1.5, 0.0, 1.5, 3.0]
+                .into_iter()
+                .filter_map(|d| {
+                    let s = Pose2d::new(start.x_m, start.y_m, start.yaw_rad + d.to_radians());
+                    map.match_scan(scan, s, z_m, &config)
+                })
+                .max_by(|a, b| a.fit_fraction.total_cmp(&b.fit_fraction)),
+        }
+    }
+}
+
+/// `--robust-match`: every fourth scan, real and simulated, matched by
+/// each [`Matcher`] from the start 1 m and 2° off the truth.
+#[allow(clippy::too_many_arguments)]
+fn robust_match(
+    city: &PlateauCity,
+    refs: &[Reference],
+    scans: &[&Scan],
+    mount: Mounting,
+    street: Option<&Street>,
+    map: &rne_slam::PointCloudMap,
+    road_m: f64,
+) {
+    let mut real: Vec<Matches> = Matcher::ALL.iter().map(|_| Matches::default()).collect();
+    let mut sim: Vec<Matches> = Matcher::ALL.iter().map(|_| Matches::default()).collect();
+    for scan in scans.iter().step_by(4) {
+        let Some(mut s) = place(city, refs, scan, mount) else {
+            continue;
+        };
+        if let Some(street) = street {
+            s.vehicles = street.around(city, &s, scan.unix_s - GPS_WEEK_START_UNIX_S);
+        }
+        let a = s.sensor.x_m + s.sensor.y_m;
+        let start = Pose2d::new(
+            s.sensor.x_m + a.cos(),
+            s.sensor.y_m + a.sin(),
+            s.sensor.yaw_rad + 2.0_f64.to_radians(),
+        );
+        let (r, m) = (points(city, &s, false), points(city, &s, true));
+        for (k, matcher) in Matcher::ALL.iter().enumerate() {
+            real[k].add(matcher.run(map, &r, start, s.z_m, road_m), s.sensor);
+            sim[k].add(matcher.run(map, &m, start, s.z_m, road_m), s.sensor);
+        }
+    }
+    for (k, matcher) in Matcher::ALL.iter().enumerate() {
+        std::mem::take(&mut real[k]).print(&format!("real scans, {matcher:?}"));
+        std::mem::take(&mut sim[k]).print(&format!("simulated scans, {matcher:?}"));
     }
 }
 
