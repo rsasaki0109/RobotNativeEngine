@@ -1051,6 +1051,7 @@ turn once round, fly to 3D next-best views until none is worth it (or
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | truth (body 0.18 m) | 244 s (time up) | 97.3 % | 31 | 83.4 m | floor, flat | 1 (a door frame) | | |
 | visloc-rs (MP4) | 242 s (time up) | 94.9 % | 29 | 77.0 m | floor, flat, 0.18 m from the site | 0 | 19.1 / 83.0 cm | 47 |
+| visloc-rs with the pose graph (below) | 245 s (time up) | 95.0 % | 26 | 60.4 m | a surface 0.65 m up, flat | 5 (one spot) | 8.4 / 17.2 cm | 152 |
 
 - 27,445 surface voxels are observable from the flying space.
 - On visloc-rs, 90 % is seen at 140 s. After 180 s each view adds under
@@ -1059,13 +1060,48 @@ turn once round, fly to 3D next-best views until none is worth it (or
 - Every view chosen was at 1.5 m, the highest candidate: the camera looks
   0.35 rad down, so from up there it sees the most. The candidate heights
   are worth revisiting.
-- The estimate drifts more than on the ground robot (164: 11 cm mean).
-  The drone landed 0.18 m from the site it picked, on the same flat floor.
-  The cause of the larger error is not traced; the flight's tilt and the
-  faster turns are candidates.
+- Without the pose graph the estimate drifted more than on the ground
+  robot (164: 11 cm mean), and the drone landed 0.18 m from the site it
+  picked. Traced below.
 - With the body at 0.18 m the truth run touched a door frame once: the
   flying space's 3-voxel clearance left about 2 cm. The body is now 0.15 m.
 - A 240 s flight takes about 16 minutes on 4 CPU cores with visloc-rs.
+- The five collisions of the pose-graph run are one spot touched again and
+  again between 162 and 169 s (the drone pushes back towards its target),
+  not a correction's jump: the largest jump of the answered pose was 0.14 m,
+  at 227 s. The flying space's margin (about 0.15 m past the body) is thin
+  against the estimate's error; the truth run touched once too.
+
+##### Where the drift came from, and the pose graph
+
+The run above answered the drone's pose 19 cm off on average, 83 cm at
+worst. Fed the same recording again (the stereo pair is rendered at the true
+pose, so the input does not depend on the estimate), the server reproduces
+it within a few centimetres, so it could be measured open loop.
+
+- **VIO.** The yaw is good to 0.4 degrees for 90 s, then drifts 4.5 degrees
+  in 30 s while the drone turns fast (up to 46 degrees/s) along a hallway of
+  blank walls. Halving the turn rate cost views (16 instead of 29); its
+  error was not measured, because the run ran out of time before landing
+  and a panic lost its trajectories (now the report says "NOT landed" and
+  keeps the run).
+- **The mapper saw it.** From 184 s it accepted dozens of loops back to the
+  hallway's first visit, each measuring a rotation 4.6 degrees off the VIO.
+- **It corrected late.** The background global BA ran on one thread; at
+  about 1000 keyframes a pass took 50-60 s, so those loops moved the
+  answered pose at 235 s. More iterations a pass made the passes slower and
+  fewer. With visloc-rs's loop-closure factors the estimate broke (1.3 m
+  mean): a loop 21 degrees off was among those accepted.
+- **And at the wrong end.** The mapper leaves the gauge free, so the pass
+  that took the loops in turned the map's start, not its end. Taken back to
+  the first keyframe's VIO pose, the final error went from 28 to 5 cm, but
+  the mean did not change.
+- **The fix** (visloc-rs `basalt_vio_stream_server --pose-graph`, which 165
+  uses). Each accepted loop gets a relative pose from a rigid fit of the
+  two keyframes' stereo points, and a 4-DoF pose graph (position and yaw
+  over the keyframes' VIO poses, loops that disagree dropped) is solved on
+  every loop, in about 90 ms at 1000 keyframes. On the replay: 23 to 9 cm
+  mean, 85 to 30 cm worst. Flying on it, the table's last row.
 
 Reproduce (visloc-rs as above):
 
