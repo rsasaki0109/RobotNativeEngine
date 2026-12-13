@@ -19,6 +19,7 @@
 
 use crate::lidar3d;
 use crate::plateau::PlateauCity;
+use crate::traffic::{vehicle_range, VehicleBox};
 use rne_gnss::Geodetic;
 use rne_math::Vec3;
 use rne_nav::Pose2d;
@@ -162,6 +163,8 @@ struct Placed {
     sensor: Pose2d,
     z_m: f64,
     beams: Vec<Beam>,
+    /// Vehicles the simulated beams also see (`--sim-vehicles`).
+    vehicles: Vec<VehicleBox>,
 }
 
 fn rotate_z(v: Vec3, a: f64) -> Vec3 {
@@ -230,12 +233,32 @@ fn place(city: &PlateauCity, refs: &[Reference], scan: &Scan, mount: Mounting) -
         sensor: Pose2d::new(at.x, at.y, yaw),
         z_m: at.z,
         beams,
+        vehicles: Vec::new(),
     })
 }
 
-/// The range along a beam to the first PLATEAU surface or the terrain,
-/// and whether it is the terrain.
+/// The range along a beam to the first surface of the simulated world
+/// (the static world of [`static_range`] and the scan's vehicles), and
+/// whether it is the terrain.
 fn simulated_range(city: &PlateauCity, s: &Placed, beam: &Beam) -> Option<(f64, bool)> {
+    let solid = static_range(city, s, beam);
+    if s.vehicles.is_empty() {
+        return solid;
+    }
+    let origin =
+        Vec3::new(s.sensor.x_m, s.sensor.y_m, s.z_m) + rotate_z(beam.origin, s.sensor.yaw_rad);
+    let world = rotate_z(beam.dir, s.sensor.yaw_rad);
+    match (vehicle_range(&s.vehicles, origin, world), solid) {
+        (Some(v), Some((t, _))) if v < t => Some((v, false)),
+        (Some(v), None) if v <= COMPARE_RANGE_M => Some((v, false)),
+        (_, solid) => solid,
+    }
+}
+
+/// The range along a beam to the first PLATEAU surface or the terrain
+/// (and, with `--pointcloud-world`, the point cloud's voxels and the
+/// trunks), and whether it is the terrain.
+fn static_range(city: &PlateauCity, s: &Placed, beam: &Beam) -> Option<(f64, bool)> {
     let origin =
         Vec3::new(s.sensor.x_m, s.sensor.y_m, s.z_m) + rotate_z(beam.origin, s.sensor.yaw_rad);
     let world = rotate_z(beam.dir, s.sensor.yaw_rad);
@@ -703,8 +726,9 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
     } else {
         corridor_map(&city, &route, &[])
     };
+    let street = sim_vehicles_flag().map(|per_100m| Street::new(&route, refs[0].tow_s, per_100m));
     if std::env::args().any(|a| a == "--count-vehicles") {
-        count_vehicles(&city, &refs, &on_drive, mount);
+        count_vehicles(&city, &refs, &on_drive, mount, street.as_ref());
         return Ok(());
     }
     if std::env::args().any(|a| a == "--self-map") {
@@ -716,9 +740,12 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
     let (mut real, mut sim, mut held) =
         (Matches::default(), Matches::default(), Matches::default());
     for scan in &on_drive {
-        let Some(s) = place(&city, &refs, scan, mount) else {
+        let Some(mut s) = place(&city, &refs, scan, mount) else {
             continue;
         };
+        if let Some(street) = &street {
+            s.vehicles = street.around(&city, &s, scan.unix_s - GPS_WEEK_START_UNIX_S);
+        }
         for beam in &s.beams {
             let beams = if beam.dir.z >= FACADE_MIN_ELEVATION_RAD.sin() {
                 &mut up
@@ -770,89 +797,251 @@ const OBJECT_EXTENT_M: (f64, f64) = (1.5, 14.0);
 
 /// `--count-vehicles` (with `--pointcloud-map`): per scan, the objects on
 /// the road the static world (PLATEAU, the point cloud, the trunks) lacks:
-/// real returns in [`ROAD_BAND_M`] within [`COUNT_REACH_M`] that come
-/// [`UNMAPPED_NEARER_M`] nearer than the world, gathered into 1 m cells
-/// joined with their neighbours, kept when vehicle-sized. Prints their
-/// count per scan and per 100 m of the drive's street in view, moving and
-/// standing still.
-fn count_vehicles(city: &PlateauCity, refs: &[Reference], scans: &[&Scan], mount: Mounting) {
-    let (mut moving, mut still) = (Vec::new(), Vec::new());
+/// returns in [`ROAD_BAND_M`] within [`COUNT_REACH_M`] that come
+/// [`UNMAPPED_NEARER_M`] nearer than the static world, gathered into 1 m
+/// cells joined with their neighbours, kept when vehicle-sized. Prints
+/// their count per scan and per 100 m of the drive's street in view,
+/// moving and standing still, in the real scans and (with
+/// `--sim-vehicles`) in the simulated ones, so the simulated traffic can
+/// be set to the real density.
+fn count_vehicles(
+    city: &PlateauCity,
+    refs: &[Reference],
+    scans: &[&Scan],
+    mount: Mounting,
+    street: Option<&Street>,
+) {
+    let mut counts: [[Vec<usize>; 2]; 2] = Default::default();
     for scan in scans {
-        let Some(s) = place(city, refs, scan, mount) else {
+        let Some(mut s) = place(city, refs, scan, mount) else {
             continue;
         };
-        let mut cells: std::collections::HashMap<(i64, i64), usize> =
-            std::collections::HashMap::new();
+        if let Some(street) = street {
+            s.vehicles = street.around(city, &s, scan.unix_s - GPS_WEEK_START_UNIX_S);
+        }
+        let speed = sensor_speed(city, refs, scan, mount);
+        let moving = if speed > 2.0 {
+            0
+        } else if speed < 0.3 {
+            1
+        } else {
+            continue;
+        };
+        let (mut real, mut sim) = (Cells::new(), Cells::new());
         for beam in &s.beams {
-            let Some(r) = beam
+            let world = static_range(city, &s, beam).map_or(f64::INFINITY, |(t, _)| t);
+            let real_range = beam
                 .range
-                .filter(|r| (MIN_RANGE_M..=COMPARE_RANGE_M).contains(r))
-            else {
-                continue;
-            };
-            let p = beam.origin + beam.dir * r;
-            if !(ROAD_BAND_M.0..=ROAD_BAND_M.1).contains(&p.z) || p.x.hypot(p.y) > COUNT_REACH_M {
-                continue;
-            }
-            let world = simulated_range(city, &s, beam).map_or(f64::INFINITY, |(t, _)| t);
-            if world - r > UNMAPPED_NEARER_M {
-                *cells
-                    .entry((p.x.floor() as i64, p.y.floor() as i64))
-                    .or_default() += 1;
+                .filter(|r| (MIN_RANGE_M..=COMPARE_RANGE_M).contains(r));
+            for (cells, range) in [
+                (&mut real, real_range),
+                (&mut sim, simulated_range(city, &s, beam).map(|(t, _)| t)),
+            ] {
+                let Some(r) = range else { continue };
+                let p = beam.origin + beam.dir * r;
+                if (ROAD_BAND_M.0..=ROAD_BAND_M.1).contains(&p.z)
+                    && p.x.hypot(p.y) <= COUNT_REACH_M
+                    && world - r > UNMAPPED_NEARER_M
+                {
+                    *cells
+                        .entry((p.x.floor() as i64, p.y.floor() as i64))
+                        .or_default() += 1;
+                }
             }
         }
-        // Connected groups of cells.
-        let mut seen = std::collections::HashSet::new();
-        let mut objects = 0;
-        let keys: Vec<_> = cells.keys().copied().collect();
-        for start in keys {
-            if !seen.insert(start) {
-                continue;
-            }
-            let (mut stack, mut returns) = (vec![start], 0);
-            let (mut lo, mut hi) = (start, start);
-            while let Some((i, j)) = stack.pop() {
-                returns += cells[&(i, j)];
-                lo = (lo.0.min(i), lo.1.min(j));
-                hi = (hi.0.max(i), hi.1.max(j));
-                for di in -1..=1 {
-                    for dj in -1..=1 {
-                        let n = (i + di, j + dj);
-                        if cells.contains_key(&n) && seen.insert(n) {
-                            stack.push(n);
-                        }
+        counts[0][moving].push(vehicle_sized(&real));
+        counts[1][moving].push(vehicle_sized(&sim));
+    }
+    for (scans, counts) in ["real", "simulated"].into_iter().zip(counts) {
+        if scans == "simulated" && street.is_none() {
+            continue;
+        }
+        for (name, mut v) in ["moving (> 2 m/s)", "standing (< 0.3 m/s)"]
+            .into_iter()
+            .zip(counts)
+        {
+            v.sort_unstable();
+            let mean = v.iter().sum::<usize>() as f64 / v.len().max(1) as f64;
+            println!(
+                "  unmapped objects on the road within {COUNT_REACH_M} m, {scans} scans, {name}: \
+                 {} scans; per scan p25 / median / p75 {} / {} / {}, mean {mean:.1} \
+                 ({:.1} per 100 m of street)",
+                v.len(),
+                v.get(v.len() / 4).copied().unwrap_or(0),
+                v.get(v.len() / 2).copied().unwrap_or(0),
+                v.get(3 * v.len() / 4).copied().unwrap_or(0),
+                100.0 * mean / (2.0 * COUNT_REACH_M)
+            );
+        }
+    }
+}
+
+/// Returns per 1 m cell.
+type Cells = std::collections::HashMap<(i64, i64), usize>;
+
+/// The vehicle-sized groups of neighbouring cells: at least
+/// [`OBJECT_MIN_RETURNS`] returns over an extent in [`OBJECT_EXTENT_M`].
+fn vehicle_sized(cells: &Cells) -> usize {
+    let mut seen = std::collections::HashSet::new();
+    let mut objects = 0;
+    for &start in cells.keys() {
+        if !seen.insert(start) {
+            continue;
+        }
+        let (mut stack, mut returns) = (vec![start], 0);
+        let (mut lo, mut hi) = (start, start);
+        while let Some((i, j)) = stack.pop() {
+            returns += cells[&(i, j)];
+            lo = (lo.0.min(i), lo.1.min(j));
+            hi = (hi.0.max(i), hi.1.max(j));
+            for di in -1..=1 {
+                for dj in -1..=1 {
+                    let n = (i + di, j + dj);
+                    if cells.contains_key(&n) && seen.insert(n) {
+                        stack.push(n);
                     }
                 }
             }
-            let extent = ((hi.0 - lo.0 + 1) as f64).max((hi.1 - lo.1 + 1) as f64);
-            if returns >= OBJECT_MIN_RETURNS
-                && (OBJECT_EXTENT_M.0..=OBJECT_EXTENT_M.1).contains(&extent)
-            {
-                objects += 1;
-            }
         }
-        let speed = sensor_speed(city, refs, scan, mount);
-        if speed > 2.0 {
-            moving.push(objects);
-        } else if speed < 0.3 {
-            still.push(objects);
+        let extent = ((hi.0 - lo.0 + 1) as f64).max((hi.1 - lo.1 + 1) as f64);
+        if returns >= OBJECT_MIN_RETURNS
+            && (OBJECT_EXTENT_M.0..=OBJECT_EXTENT_M.1).contains(&extent)
+        {
+            objects += 1;
         }
     }
-    for (name, mut v) in [
-        ("moving (> 2 m/s)", moving),
-        ("standing (< 0.3 m/s)", still),
-    ] {
-        v.sort_unstable();
-        let mean = v.iter().sum::<usize>() as f64 / v.len().max(1) as f64;
-        println!(
-            "  unmapped objects on the road within {COUNT_REACH_M} m, {name}: {} scans; per scan \
-             p25 / median / p75 {} / {} / {}, mean {mean:.1} ({:.1} per 100 m of street)",
-            v.len(),
-            v.get(v.len() / 4).copied().unwrap_or(0),
-            v.get(v.len() / 2).copied().unwrap_or(0),
-            v.get(3 * v.len() / 4).copied().unwrap_or(0),
-            100.0 * mean / (2.0 * COUNT_REACH_M)
-        );
+    objects
+}
+
+/// Lateral offsets, meters (left positive), of the lanes vehicles take
+/// around the drive: its own lane (ahead and behind), and the next one
+/// and the one after on either side.
+const STREET_LANES_M: [f64; 5] = [0.0, 3.3, -3.3, 6.6, -6.6];
+/// Vehicles in the drive's own lane keep this far ahead or behind, meters.
+const OWN_LANE_GAP_M: f64 = 7.0;
+/// Reach of the street around the sensor, meters along the drive.
+const STREET_REACH_M: f64 = 40.0;
+
+/// `--sim-vehicles PER_100M`: vehicles per 100 m of street for the
+/// simulated beams.
+fn sim_vehicles_flag() -> Option<f64> {
+    std::env::args()
+        .skip_while(|a| a != "--sim-vehicles")
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+}
+
+/// The drive's street: buses, trucks and cars (the shares of
+/// [`crate::traffic`]) placed at random in [`STREET_LANES_M`] along the
+/// drive's own path around each scan, at a given density, each scan on
+/// its own draw (each is matched on its own). A vehicle is left out where
+/// its footprint would be inside a building or overlap one already
+/// placed.
+struct Street {
+    route: Vec<(f64, f64)>,
+    cumulative_m: Vec<f64>,
+    start_tow_s: f64,
+    per_100m: f64,
+}
+
+impl Street {
+    /// `route` is the drive once a second from `start_tow_s`.
+    fn new(route: &[(f64, f64)], start_tow_s: f64, per_100m: f64) -> Self {
+        let mut cumulative_m = vec![0.0];
+        for pair in route.windows(2) {
+            let step = (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
+            cumulative_m.push(cumulative_m.last().expect("start") + step);
+        }
+        Self {
+            route: route.to_vec(),
+            cumulative_m,
+            start_tow_s,
+            per_100m,
+        }
+    }
+
+    /// The point `lateral_m` left of the drive at arc length `s_m`, and
+    /// the drive's heading there.
+    fn along(&self, s_m: f64, lateral_m: f64) -> Option<(f64, f64, f64)> {
+        let k = self.cumulative_m.partition_point(|&c| c <= s_m);
+        if k == 0 || k >= self.route.len() {
+            return None;
+        }
+        let (a, b) = (self.route[k - 1], self.route[k]);
+        let step = (b.0 - a.0).hypot(b.1 - a.1);
+        if step < 0.5 {
+            return None;
+        }
+        let f = (s_m - self.cumulative_m[k - 1]) / step;
+        let (dx, dy) = ((b.0 - a.0) / step, (b.1 - a.1) / step);
+        Some((
+            a.0 + f * (b.0 - a.0) - dy * lateral_m,
+            a.1 + f * (b.1 - a.1) + dx * lateral_m,
+            dy.atan2(dx),
+        ))
+    }
+
+    /// The vehicles around the scan `s` taken at `tow_s`.
+    fn around(&self, city: &PlateauCity, s: &Placed, tow_s: f64) -> Vec<VehicleBox> {
+        let index = ((tow_s - self.start_tow_s).round().max(0.0) as usize)
+            .min(self.route.len().saturating_sub(1));
+        let here = self.cumulative_m[index];
+        let mut rng = rne_core::DeterministicRng::new(tow_s.to_bits());
+        let wanted = self.per_100m * 2.0 * STREET_REACH_M / 100.0;
+        let count =
+            wanted.floor() as usize + usize::from(rng.uniform_f64(0.0, 1.0) < wanted.fract());
+        let mut placed: Vec<(VehicleBox, usize, f64)> = Vec::new();
+        for _ in 0..count {
+            let lane = (rng.uniform_f64(0.0, STREET_LANES_M.len() as f64) as usize)
+                .min(STREET_LANES_M.len() - 1);
+            let offset = rng.uniform_f64(-STREET_REACH_M, STREET_REACH_M);
+            let pick = rng.uniform_f64(0.0, 1.0);
+            let size = if pick < 0.15 {
+                (11.0, 2.5, 3.2)
+            } else if pick < 0.35 {
+                (7.5, 2.3, 3.0)
+            } else {
+                (4.5, 1.8, 1.5)
+            };
+            let (hl, hw) = (0.5 * size.0, 0.5 * size.1);
+            if lane == 0 && offset.abs() < OWN_LANE_GAP_M + hl {
+                continue;
+            }
+            let Some((x, y, yaw)) = self.along(here + offset, STREET_LANES_M[lane]) else {
+                continue;
+            };
+            if (x - s.sensor.x_m).hypot(y - s.sensor.y_m) < OWN_LANE_GAP_M {
+                continue;
+            }
+            let overlaps = placed
+                .iter()
+                .any(|(v, l, o)| *l == lane && (o - offset).abs() < v.half.0 + hl + 1.0);
+            let ground = city.ground_m(x, y);
+            let (sin, cos) = yaw.sin_cos();
+            let inside = [(0.0, 0.0), (hl, hw), (hl, -hw), (-hl, hw), (-hl, -hw)]
+                .iter()
+                .any(|(a, b)| {
+                    city.mesh.contains(Vec3::new(
+                        x + a * cos - b * sin,
+                        y + a * sin + b * cos,
+                        ground + 1.0,
+                    ))
+                });
+            if overlaps || inside {
+                continue;
+            }
+            placed.push((
+                VehicleBox {
+                    center: (x, y),
+                    ground_m: ground,
+                    yaw_rad: yaw,
+                    half: (hl, hw, 0.5 * size.2),
+                },
+                lane,
+                offset,
+            ));
+        }
+        placed.into_iter().map(|(v, ..)| v).collect()
     }
 }
 
