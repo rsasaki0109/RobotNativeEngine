@@ -1,0 +1,1 @@
+- `--urbannav-lidar` (example 152) and `urbannav_lidar.py` compare the 3D LiDAR model with the real VLP-32C scans of the UrbanNav Shinjuku drive, beam by beam and by matching against the PLATEAU point-cloud map. A tenth of a real scan lies on the map (median fit 0.10, against 0.97 for the model), and no real scan passes the example's checks.

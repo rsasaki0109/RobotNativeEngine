@@ -19,8 +19,9 @@ configurations whose label contains the text, `--area shibuya` one area, and
 `--survey` only the sky survey (seconds), `--real-sky` the real sky of 2026-11-26 instead of the nominal constellations; `--conditions` runs crowds, rain,
 glass canyons and rush hour instead, `--seeds N` each N times with
 different noise, `--lidar3d` localizes with a 3D LiDAR, `--avoid` walks
-around people, `--urbannav` checks the ray tracer against a real drive
-and `--shadow-matching` tries shadow matching on it (below).
+around people, `--urbannav` checks the ray tracer against a real drive,
+`--urbannav-lidar` the 3D LiDAR against its scans, and `--shadow-matching`
+tries shadow matching on it (below).
 
 ![3D render in RNE: the robot walks from the Shibuya scramble crossing west and up Koen-dori among the PLATEAU LOD2 buildings at rush hour in the rain (a scramble crossing, crowds on the sidewalks, traffic); green rays are line-of-sight satellites, red NLOS reflections off the facades, purple diffraction over roof edges; cyan points are the 3D LiDAR's returns; the trail is blue while RTK localizes it and magenta while the LiDAR map does](../../docs/media/plateau-gnss-shibuya.gif)
 
@@ -1074,6 +1075,85 @@ fixed at 5 Hz, 51.1 % with BeiDou) and found it gave no solution a third of
 the time. That was `gnss_solve`'s own output guards (jumps from the last
 output, drift from the last fix), which the example's RTK does not have;
 through the example's code the real data always has a solution.
+
+### The 3D LiDAR against the drive's scans (`--urbannav-lidar`)
+
+The GNSS above has been held up against the real street. The LiDAR had
+not. The same drive carried a Velodyne VLP-32C on the car's roof, logged
+as raw packets (`lidar.bag`, 3.8 GB; the dataset publishes neither the
+sensor's calibration nor its mounting). `urbannav_lidar.py` decodes them
+with the `rosbags` package (no ROS needed) into beams, once a second, with
+Velodyne's default VLP-32C angles. `--urbannav-lidar` places each scan at
+the reference pose, with its roll and pitch and each firing column at its
+own time, and casts every beam through the same PLATEAU model from the
+same pose:
+
+```bash
+pip install rosbags
+python3 examples/152_plateau_gnss_navigation/urbannav_lidar.py \
+  Tokyo_Data/Shinjuku/lidar.bag target/urbannav/shinjuku_scans.bin
+cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
+  --urbannav-lidar target/urbannav/shinjuku_scans.bin
+```
+
+The mounting and the scans' clock offset are fitted to the scans
+themselves: the yaw, offset and clock under which most beams that look
+2° or more up return where the model has a facade (4° yaw, 1.3 m ahead
+of and 0.7 m left of the reference point, 0.2 m below it, clock +0.38 s).
+The fit is shallow. Only 6.4 % of those beams come back within 0.5 m of
+the model, against 1.2 % with the azimuths mirrored, so the mounting is
+known to a few tenths of a metre and a degree or two, not better. Laid
+over the PLATEAU walls in the map frame, 30 s of real returns do line
+up with the facades they face, so the scans are where they should be.
+Over the 2,055 scans on the reference trajectory (60 m reach; the car's
+own roof, under 2.5 m, left out):
+
+| Real return, where the model's beam hits | a building, beam 2°+ up | a building, lower beam | the terrain |
+|------|------|------|------|
+| within 0.3 m of it | 5.7 % | 3.0 % | 1.0 % |
+| nearer | 54.0 % | 60.4 % | 51.5 % |
+| beyond | 22.8 % | 16.6 % | 18.0 % |
+| no return | 17.5 % | 20.0 % | 29.4 % |
+
+Of the real returns, 47 % of those looking up and 27 % of the rest come
+from where the model has nothing at all within 60 m. They are the
+elevated expressway and the decks of the west exit plaza (the beams that
+look up hit something 3-6 m overhead), street trees, signs, and the
+buses and cars queued around the car. The model's facades are often
+beyond what the beam hits, and a fifth of them return nothing: glass,
+and buildings a tree or a truck hides. The terrain, interpolated from
+the buildings' bases, is rarely within 0.3 m of the road. The sensor's
+height is uncertain by about as much, so that column says less than the
+other two.
+
+Then each scan's real returns, and the model's returns along the same
+beams (with the model's 2 cm noise), are matched against the point-cloud
+map as the robot's localizer matches its scans (reduced to 0.6 m voxels,
+correspondences within 1 m), from a start 1 m and 2° off the true pose:
+
+| Scans matched to the PLATEAU map | Real | Simulated, same beams |
+|------|------|------|
+| fit: on a mapped surface within 0.2 m, p10 / median / p90 | 0.04 / 0.10 / 0.16 | 0.69 / 0.97 / 1.00 |
+| within 1 m of one, median | 0.38 | 0.99 |
+| usable by the example's checks (fit 0.6 or more) | 0.0 % | 99.5 % |
+| error after matching, median / p90 | 0.90 / 2.39 m | 0.00 / 0.01 m |
+
+This is the largest gap the simulation has yet shown. A street of bare
+LOD2 buildings promises a scan that lies on the map and a match that
+lands on the true pose to a centimetre. The real street gives a scan of
+which a tenth lies on the map, and a match that barely moves from where
+it started. Every one of the real scans would be refused. Read it as a
+measure of the bare building model, not of the example's whole world,
+which adds vehicles, people, trunks, hedges, an aged and a leafless map,
+none of which this comparison loads. Nor is it the robot's view: a car
+in traffic, with its LiDAR on the roof, sees more vehicles and more of
+the overpasses than a robot on the sidewalk would. And it is one drive,
+on one day, with a mounting fitted to it. What it does say is that the
+example's clean-air LiDAR results rest on a far tidier world than
+Nishi-Shinjuku's. The next steps are plain: the overpasses and decks
+(PLATEAU's bridge and road layers), the street trees with their leaves,
+and traffic at the density these scans show, each then measured again
+with this comparison.
 
 ### Shadow matching on the drive (`--shadow-matching`)
 

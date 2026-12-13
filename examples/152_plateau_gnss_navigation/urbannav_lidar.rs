@@ -1,0 +1,713 @@
+//! `--urbannav-lidar SCANS`: the 3D LiDAR model against the real scans of
+//! the UrbanNav Tokyo Shinjuku drive.
+//!
+//! `urbannav_lidar.py` decodes the drive's VLP-32C packets into beams
+//! (direction and range, or no return), once a second. Each scan is placed
+//! at the drive's reference pose (`reference.csv`: the Applanix solution,
+//! with roll and pitch), each firing column at its own time. The LiDAR's
+//! mounting and the scans' clock offset are not published with the
+//! dataset; they are estimated here as the ones under which the most beams
+//! that look up onto the facades return where the PLATEAU model of the
+//! same streets has them. Every beam is then cast through the model from
+//! the same pose, so each real return can be set against the one the
+//! simulation would give: on a modelled surface, in front of one (cars,
+//! trees, people, signs, elevated roads the model lacks), behind one or
+//! missing. Last, the real and the simulated beams of each scan are
+//! matched against the point-cloud map, as the robot's localizer matches
+//! its scans, so the fit and the error the model promises can be set
+//! against what the street gives.
+
+use crate::lidar3d;
+use crate::plateau::PlateauCity;
+use rne_gnss::Geodetic;
+use rne_math::Vec3;
+use rne_nav::Pose2d;
+use rne_slam::PointCloudMatch;
+use std::path::Path;
+
+/// Seconds from the Unix epoch to the start of GPS week 2032, less the 18
+/// leap seconds GPS time was ahead of UTC in December 2018.
+const GPS_WEEK_START_UNIX_S: f64 = 315_964_800.0 + 2032.0 * 604_800.0 - 18.0;
+/// Beams are compared out to this range, meters (the robot's LiDAR model
+/// reaches 60 m).
+const COMPARE_RANGE_M: f64 = 60.0;
+/// Real and simulated ranges within this of each other agree, meters.
+const AGREE_M: f64 = 0.3;
+/// Returns closer than this are the car itself, meters.
+const MIN_RANGE_M: f64 = 2.5;
+/// Half-width of the map's corridor around the drive, meters.
+const CORRIDOR_M: f64 = 70.0;
+
+/// One reference pose: GPS time of week, position, attitude (degrees).
+#[derive(Clone, Copy)]
+struct Reference {
+    tow_s: f64,
+    lat_deg: f64,
+    lon_deg: f64,
+    height_m: f64,
+    roll_deg: f64,
+    pitch_deg: f64,
+    heading_deg: f64,
+}
+
+fn read_reference(path: &Path) -> Result<Vec<Reference>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut out = Vec::new();
+    for line in text.lines().skip(1) {
+        let f: Vec<f64> = line
+            .split(',')
+            .map(|v| v.trim().parse().unwrap_or(f64::NAN))
+            .collect();
+        if f.len() < 11 || f.iter().take(11).any(|v| !v.is_finite()) {
+            continue;
+        }
+        out.push(Reference {
+            tow_s: f[0],
+            lat_deg: f[2],
+            lon_deg: f[3],
+            height_m: f[4],
+            roll_deg: f[8],
+            pitch_deg: f[9],
+            heading_deg: f[10],
+        });
+    }
+    Ok(out)
+}
+
+/// The reference at `tow_s`, interpolated (angles along the short way).
+fn reference_at(refs: &[Reference], tow_s: f64) -> Option<Reference> {
+    let i = refs.partition_point(|r| r.tow_s <= tow_s);
+    let (a, b) = (refs.get(i.checked_sub(1)?)?, refs.get(i)?);
+    if b.tow_s - a.tow_s > 0.5 {
+        return None;
+    }
+    let f = (tow_s - a.tow_s) / (b.tow_s - a.tow_s);
+    let lerp = |x: f64, y: f64| x + (y - x) * f;
+    let angle = |x: f64, y: f64| x + (y - x + 540.0).rem_euclid(360.0) * f - 180.0 * f;
+    Some(Reference {
+        tow_s,
+        lat_deg: lerp(a.lat_deg, b.lat_deg),
+        lon_deg: lerp(a.lon_deg, b.lon_deg),
+        height_m: lerp(a.height_m, b.height_m),
+        roll_deg: lerp(a.roll_deg, b.roll_deg),
+        pitch_deg: lerp(a.pitch_deg, b.pitch_deg),
+        heading_deg: angle(a.heading_deg, b.heading_deg),
+    })
+}
+
+/// One decoded scan: Unix time and beams (azimuth, elevation, range; range
+/// 0 for no return), in the LiDAR's frame (x forward, y left, z up).
+struct Scan {
+    unix_s: f64,
+    beams: Vec<(f32, f32, f32)>,
+}
+
+fn read_scans(path: &Path) -> Result<Vec<Scan>, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut scans = Vec::new();
+    let mut at = 0;
+    let take = |at: &mut usize, n: usize| -> Result<&[u8], String> {
+        let s = bytes
+            .get(*at..*at + n)
+            .ok_or_else(|| format!("{}: truncated", path.display()))?;
+        *at += n;
+        Ok(s)
+    };
+    let f32_at = |s: &[u8], i: usize| f32::from_le_bytes([s[i], s[i + 1], s[i + 2], s[i + 3]]);
+    while at < bytes.len() {
+        let head = take(&mut at, 12)?;
+        let unix_s = f64::from_le_bytes(head[..8].try_into().map_err(|_| "header")?);
+        let n = u32::from_le_bytes(head[8..12].try_into().map_err(|_| "header")?) as usize;
+        let body = take(&mut at, 12 * n)?;
+        let beams = (0..n)
+            .map(|k| {
+                (
+                    f32_at(body, 12 * k),
+                    f32_at(body, 12 * k + 4),
+                    f32_at(body, 12 * k + 8),
+                )
+            })
+            .collect();
+        scans.push(Scan { unix_s, beams });
+    }
+    Ok(scans)
+}
+
+/// The LiDAR's mounting on the car: yaw from the car's heading (radians)
+/// and offset from the reference point (forward, left, up, meters).
+#[derive(Clone, Copy, Debug)]
+struct Mounting {
+    yaw_rad: f64,
+    offset_m: Vec3,
+    /// Whether the decoded azimuths run the other way.
+    mirrored: bool,
+    /// Seconds added to the scans' stamps to put them on GPS time.
+    dt_s: f64,
+}
+
+/// One beam of a placed scan, in the level sensor frame of the scan's
+/// time (x along the sensor's heading then): where the sensor was when it
+/// fired (the car moves up to 1.5 m during a revolution), its direction,
+/// and its real range.
+#[derive(Clone, Copy)]
+struct Beam {
+    origin: Vec3,
+    dir: Vec3,
+    range: Option<f64>,
+}
+
+/// A scan placed on the drive: the true sensor pose and height at the
+/// scan's time, and its beams.
+struct Placed {
+    sensor: Pose2d,
+    z_m: f64,
+    beams: Vec<Beam>,
+}
+
+fn rotate_z(v: Vec3, a: f64) -> Vec3 {
+    let (s, c) = a.sin_cos();
+    Vec3::new(c * v.x - s * v.y, s * v.x + c * v.y, v.z)
+}
+
+/// Rotates a vector of the car's frame (x forward, y left, z up) into the
+/// level frame along its heading, by its roll (right side down positive)
+/// and pitch (nose up positive).
+fn level(v: Vec3, roll_rad: f64, pitch_rad: f64) -> Vec3 {
+    let (sr, cr) = roll_rad.sin_cos();
+    let v = Vec3::new(v.x, cr * v.y - sr * v.z, sr * v.y + cr * v.z);
+    let (sp, cp) = pitch_rad.sin_cos();
+    Vec3::new(cp * v.x - sp * v.z, v.y, sp * v.x + cp * v.z)
+}
+
+/// Seconds a VLP-32C takes for a revolution at its 10 Hz.
+const REVOLUTION_S: f64 = 0.1;
+
+/// The sensor's position (map frame), heading and attitude at `tow_s`.
+fn sensor_at(
+    city: &PlateauCity,
+    refs: &[Reference],
+    tow_s: f64,
+    mount: Mounting,
+) -> Option<(Vec3, f64, f64, f64)> {
+    let r = reference_at(refs, tow_s)?;
+    let p = city
+        .frame
+        .ecef_to_enu(Geodetic::from_degrees(r.lat_deg, r.lon_deg, r.height_m).to_ecef());
+    let yaw = (90.0 - r.heading_deg).to_radians();
+    let (roll, pitch) = (r.roll_deg.to_radians(), r.pitch_deg.to_radians());
+    let at = p + rotate_z(level(mount.offset_m, roll, pitch), yaw);
+    Some((at, yaw, roll, pitch))
+}
+
+/// Places `scan` (its header stamp taken as the end of the revolution)
+/// at the reference, each firing column at its own time.
+fn place(city: &PlateauCity, refs: &[Reference], scan: &Scan, mount: Mounting) -> Option<Placed> {
+    let end = scan.unix_s - GPS_WEEK_START_UNIX_S + mount.dt_s;
+    let (at, yaw, _, _) = sensor_at(city, refs, end, mount)?;
+    let columns = (scan.beams.len() / 32).max(1);
+    let mut beams = Vec::with_capacity(scan.beams.len());
+    for (c, column) in scan.beams.chunks(32).enumerate() {
+        let t = end - REVOLUTION_S * (1.0 - c as f64 / columns as f64);
+        let (here, here_yaw, roll, pitch) = sensor_at(city, refs, t, mount)?;
+        let origin = rotate_z(here - at, -yaw);
+        for &(az, el, range) in column {
+            let az = if mount.mirrored {
+                -f64::from(az)
+            } else {
+                f64::from(az)
+            };
+            let (az, el) = (az + mount.yaw_rad, f64::from(el));
+            let d = Vec3::new(el.cos() * az.cos(), el.cos() * az.sin(), el.sin());
+            let range = f64::from(range);
+            beams.push(Beam {
+                origin,
+                dir: rotate_z(level(d, roll, pitch), here_yaw - yaw),
+                range: (range > 0.0).then_some(range),
+            });
+        }
+    }
+    Some(Placed {
+        sensor: Pose2d::new(at.x, at.y, yaw),
+        z_m: at.z,
+        beams,
+    })
+}
+
+/// The range along a beam to the first PLATEAU surface or the terrain,
+/// and whether it is the terrain.
+fn simulated_range(city: &PlateauCity, s: &Placed, beam: &Beam) -> Option<(f64, bool)> {
+    let origin =
+        Vec3::new(s.sensor.x_m, s.sensor.y_m, s.z_m) + rotate_z(beam.origin, s.sensor.yaw_rad);
+    let world = rotate_z(beam.dir, s.sensor.yaw_rad);
+    let mesh = city
+        .mesh
+        .raycast(origin, world, COMPARE_RANGE_M)
+        .map(|(t, _)| t);
+    match (
+        mesh,
+        lidar3d::ground_hit(city, origin, world, COMPARE_RANGE_M),
+    ) {
+        (Some(m), Some(g)) if g < m => Some((g, true)),
+        (Some(m), _) => Some((m, false)),
+        (None, Some(g)) => Some((g, true)),
+        (None, None) => None,
+    }
+}
+
+/// The scan's real returns (or, with `simulated`, the model's returns
+/// along the same beams, with the model's range noise), as points in the
+/// level sensor frame, reduced for matching.
+fn points(city: &PlateauCity, s: &Placed, simulated: bool) -> Vec<Vec3> {
+    let mut rng = rne_core::DeterministicRng::new(s.sensor.x_m.to_bits() ^ s.sensor.y_m.to_bits());
+    let all: Vec<Vec3> = s
+        .beams
+        .iter()
+        .filter_map(|beam| {
+            let range = if simulated {
+                simulated_range(city, s, beam)
+                    .map(|(r, _)| r + 0.02 * crate::nav::gaussian(&mut rng))
+            } else {
+                beam.range
+                    .filter(|r| (MIN_RANGE_M..=COMPARE_RANGE_M).contains(r))
+            }?;
+            Some(beam.origin + beam.dir * range)
+        })
+        .collect();
+    lidar3d::downsample(&all)
+}
+
+/// Per-beam outcome counts.
+#[derive(Default)]
+struct Beams {
+    /// Both return, within [`AGREE_M`]: on terrain, on a building.
+    agree: [usize; 2],
+    /// The real return is nearer than the model's surface.
+    nearer: [usize; 2],
+    /// The real return is beyond the model's surface.
+    beyond: [usize; 2],
+    /// The model's surface returns nothing in reality.
+    lost: [usize; 2],
+    /// A real return where the model has nothing.
+    unmodelled: usize,
+    /// Neither returns.
+    open: usize,
+}
+
+impl Beams {
+    fn add(&mut self, real: Option<f64>, sim: Option<(f64, bool)>) {
+        let real = real.filter(|r| (MIN_RANGE_M..=COMPARE_RANGE_M).contains(r));
+        match (real, sim) {
+            (Some(r), Some((m, ground))) => {
+                let k = usize::from(!ground);
+                if (r - m).abs() <= AGREE_M {
+                    self.agree[k] += 1;
+                } else if r < m {
+                    self.nearer[k] += 1;
+                } else {
+                    self.beyond[k] += 1;
+                }
+            }
+            (None, Some((_, ground))) => self.lost[usize::from(!ground)] += 1,
+            (Some(_), None) => self.unmodelled += 1,
+            (None, None) => self.open += 1,
+        }
+    }
+
+    fn print(&self, name: &str) {
+        println!("  {name}:");
+        let modelled = |k: usize| self.agree[k] + self.nearer[k] + self.beyond[k] + self.lost[k];
+        let pct = |a: usize, b: usize| 100.0 * a as f64 / b.max(1) as f64;
+        for (k, name) in [(1, "on a building"), (0, "on the terrain")] {
+            let n = modelled(k);
+            println!(
+                "    model hits {name}: {n} beams; real return within {AGREE_M} m {:.1} %, \
+                 nearer {:.1} %, beyond {:.1} %, none {:.1} %",
+                pct(self.agree[k], n),
+                pct(self.nearer[k], n),
+                pct(self.beyond[k], n),
+                pct(self.lost[k], n)
+            );
+        }
+        let real = self
+            .agree
+            .iter()
+            .chain(&self.nearer)
+            .chain(&self.beyond)
+            .sum::<usize>()
+            + self.unmodelled;
+        println!(
+            "    real returns within {COMPARE_RANGE_M} m: {real}; on a modelled surface {:.1} %, \
+             nearer than one {:.1} %, beyond one {:.1} %, where the model has nothing {:.1} %; \
+             beams with neither {}",
+            pct(self.agree.iter().sum(), real),
+            pct(self.nearer.iter().sum(), real),
+            pct(self.beyond.iter().sum(), real),
+            pct(self.unmodelled, real),
+            self.open
+        );
+    }
+}
+
+/// The matching config with no inlier floor, so that every match reports.
+fn measuring_config() -> rne_slam::PointCloudMatchConfig {
+    rne_slam::PointCloudMatchConfig {
+        min_inlier_fraction: 0.0,
+        ..lidar3d::match_config()
+    }
+}
+
+/// Whether the robot's localizer would use the match: the inlier floor of
+/// [`lidar3d::match_config`] and [`lidar3d::acceptable`].
+fn usable(m: &PointCloudMatch) -> bool {
+    m.inlier_fraction >= lidar3d::match_config().min_inlier_fraction && lidar3d::acceptable(m)
+}
+
+/// Lowest elevation of the beams the mounting is fitted on, radians: above
+/// the cars and buses around the car, on the facades.
+const FACADE_MIN_ELEVATION_RAD: f64 = 0.035;
+
+/// Share of the sampled scans' facade beams (real range 5-60 m) whose real
+/// range is within 0.5 m of the model's, with `mount`.
+fn facade_agreement(
+    city: &PlateauCity,
+    refs: &[Reference],
+    sample: &[&Scan],
+    mount: Mounting,
+) -> f64 {
+    let (mut agree, mut n) = (0usize, 0usize);
+    for scan in sample {
+        let Some(s) = place(city, refs, scan, mount) else {
+            continue;
+        };
+        for beam in &s.beams {
+            let Some(range) = beam.range.filter(|r| (5.0..=COMPARE_RANGE_M).contains(r)) else {
+                continue;
+            };
+            if beam.dir.z < FACADE_MIN_ELEVATION_RAD.sin() {
+                continue;
+            }
+            n += 1;
+            agree += usize::from(
+                simulated_range(city, &s, beam).is_some_and(|(m, _)| (m - range).abs() <= 0.5),
+            );
+        }
+    }
+    agree as f64 / n.max(1) as f64
+}
+
+/// Estimates the mounting and the clock on the facade beams of 40 scans
+/// spread over the drive: the yaw, the offset forward, left and up, and the
+/// time offset, each by a search for the best [`facade_agreement`], twice
+/// over.
+fn calibrate(city: &PlateauCity, refs: &[Reference], scans: &[&Scan]) -> Mounting {
+    let sample: Vec<&Scan> = scans
+        .iter()
+        .step_by((scans.len() / 40).max(1))
+        .copied()
+        .collect();
+    let mut mount = Mounting {
+        yaw_rad: 0.0,
+        offset_m: Vec3::new(0.0, 0.0, 0.0),
+        mirrored: false,
+        dt_s: 0.0,
+    };
+    let mut score = facade_agreement(city, refs, &sample, mount);
+    for round in 0..2 {
+        let scale = if round == 0 { 1.0 } else { 0.25 };
+        for axis in 0..5 {
+            for k in -8..=8 {
+                let mut m = mount;
+                let step = scale * f64::from(k);
+                match axis {
+                    0 => m.yaw_rad += (1.5 * step).to_radians(),
+                    1 => m.offset_m.x += 0.25 * step,
+                    2 => m.offset_m.y += 0.25 * step,
+                    3 => m.offset_m.z += 0.25 * step,
+                    _ => m.dt_s += 0.1 * step,
+                }
+                let fit = facade_agreement(city, refs, &sample, m);
+                if fit > score {
+                    (score, mount) = (fit, m);
+                }
+            }
+        }
+        println!(
+            "  mounting, round {}: yaw {:.2}°, offset forward {:.2} m, left {:.2} m, up {:.2} m, \
+             clock {:+.3} s; {:.1} % of the facade beams agree",
+            round + 1,
+            mount.yaw_rad.to_degrees(),
+            mount.offset_m.x,
+            mount.offset_m.y,
+            mount.offset_m.z,
+            mount.dt_s,
+            100.0 * score
+        );
+    }
+    let mirrored = facade_agreement(
+        city,
+        refs,
+        &sample,
+        Mounting {
+            mirrored: true,
+            ..mount
+        },
+    );
+    println!("  mirrored instead: {:.1} %", 100.0 * mirrored);
+    mount
+}
+
+/// Fit, error and usability of matches, real or simulated.
+#[derive(Default)]
+struct Matches {
+    fits: Vec<f64>,
+    inliers: Vec<f64>,
+    errors_m: Vec<f64>,
+    yaw_errors_deg: Vec<f64>,
+    usable: usize,
+    failed: usize,
+}
+
+impl Matches {
+    fn add(&mut self, m: Option<PointCloudMatch>, truth: Pose2d) {
+        let Some(m) = m else {
+            self.failed += 1;
+            return;
+        };
+        self.fits.push(m.fit_fraction);
+        self.inliers.push(m.inlier_fraction);
+        self.usable += usize::from(usable(&m));
+        self.errors_m
+            .push((m.pose.x_m - truth.x_m).hypot(m.pose.y_m - truth.y_m));
+        let dyaw = (m.pose.yaw_rad - truth.yaw_rad + std::f64::consts::PI)
+            .rem_euclid(std::f64::consts::TAU)
+            - std::f64::consts::PI;
+        self.yaw_errors_deg.push(dyaw.abs().to_degrees());
+    }
+
+    fn print(mut self, name: &str) {
+        let n = self.fits.len() + self.failed;
+        for v in [
+            &mut self.fits,
+            &mut self.inliers,
+            &mut self.errors_m,
+            &mut self.yaw_errors_deg,
+        ] {
+            v.sort_by(f64::total_cmp);
+        }
+        let q = |v: &[f64], f: f64| {
+            v.get(((v.len().max(1) - 1) as f64 * f).round() as usize)
+                .copied()
+                .unwrap_or(f64::NAN)
+        };
+        println!(
+            "  {name}: {n} scans; fit (on a surface within 0.2 m) p10 / median / p90 {:.2} / \
+             {:.2} / {:.2}; within 1 m {:.2}; usable {:.1} %; error from a start 1 m and 2° off \
+             median {:.2} m, p90 {:.2} m, yaw p90 {:.2}°; no match {}",
+            q(&self.fits, 0.1),
+            q(&self.fits, 0.5),
+            q(&self.fits, 0.9),
+            q(&self.inliers, 0.5),
+            100.0 * self.usable as f64 / n.max(1) as f64,
+            q(&self.errors_m, 0.5),
+            q(&self.errors_m, 0.9),
+            q(&self.yaw_errors_deg, 0.9),
+            self.failed
+        );
+    }
+}
+
+/// Cells of [`CELL_M`] within [`CORRIDOR_M`] of the drive.
+struct Corridor {
+    cells: std::collections::HashSet<(i64, i64)>,
+}
+
+/// Cell size of [`Corridor`], meters.
+const CELL_M: f64 = 10.0;
+
+impl Corridor {
+    fn new(route: &[(f64, f64)]) -> Self {
+        let reach = (CORRIDOR_M / CELL_M).ceil() as i64;
+        let mut cells = std::collections::HashSet::new();
+        for &(x, y) in route {
+            let (i, j) = ((x / CELL_M).floor() as i64, (y / CELL_M).floor() as i64);
+            for di in -reach..=reach {
+                for dj in -reach..=reach {
+                    cells.insert((i + di, j + dj));
+                }
+            }
+        }
+        Self { cells }
+    }
+
+    fn contains(&self, x: f64, y: f64) -> bool {
+        self.cells
+            .contains(&((x / CELL_M).floor() as i64, (y / CELL_M).floor() as i64))
+    }
+}
+
+/// The prior map as [`lidar3d::build_map`] samples it (the exact PLATEAU
+/// surfaces up to [`lidar3d::MAP_MAX_HEIGHT_M`] above the ground and the
+/// open terrain, every [`lidar3d::MAP_SPACING_M`]), around the drive.
+fn corridor_map(city: &PlateauCity, route: &[(f64, f64)]) -> rne_slam::PointCloudMap {
+    let started = std::time::Instant::now();
+    let corridor = Corridor::new(route);
+    let spacing = lidar3d::MAP_SPACING_M;
+    let (mut points, mut normals) = (Vec::new(), Vec::new());
+    for triangle in city.mesh.triangles() {
+        let [a, b, c] = triangle.vertices;
+        if ![a, b, c].iter().any(|v| corridor.contains(v.x, v.y)) {
+            continue;
+        }
+        let longest = (b - a).length().max((c - b).length()).max((a - c).length());
+        let k = (longest / spacing).ceil().max(1.0) as usize;
+        for i in 0..=k {
+            for j in 0..=(k - i) {
+                let (u, v) = (i as f64 / k as f64, j as f64 / k as f64);
+                let p = a + (b - a) * u + (c - a) * v;
+                if p.z - city.ground_m(p.x, p.y) <= lidar3d::MAP_MAX_HEIGHT_M {
+                    points.push(p);
+                    normals.push(triangle.normal);
+                }
+            }
+        }
+    }
+    let mut cells: Vec<_> = corridor.cells.iter().copied().collect();
+    cells.sort_unstable();
+    let steps = (CELL_M / spacing).round() as i64;
+    for (i, j) in cells {
+        for a in 0..steps {
+            for b in 0..steps {
+                let x = (i as f64) * CELL_M + a as f64 * spacing;
+                let y = (j as f64) * CELL_M + b as f64 * spacing;
+                let z = city.ground_m(x, y);
+                if city.mesh.contains(Vec3::new(x, y, z + 0.3)) {
+                    continue;
+                }
+                let e = 0.5;
+                let gx = (city.ground_m(x + e, y) - city.ground_m(x - e, y)) / (2.0 * e);
+                let gy = (city.ground_m(x, y + e) - city.ground_m(x, y - e)) / (2.0 * e);
+                points.push(Vec3::new(x, y, z));
+                normals.push(Vec3::new(-gx, -gy, 1.0));
+            }
+        }
+    }
+    let map = rne_slam::PointCloudMap::new(&points, &normals, 1.0).expect("point-cloud map");
+    println!(
+        "  3D LiDAR map: {} points ({:.1} s)",
+        map.len(),
+        started.elapsed().as_secs_f64()
+    );
+    map
+}
+
+/// `--urbannav-lidar SCANS`: compares the decoded real scans in `scans`
+/// with the model along the drive (`--reference CSV`, the dataset's
+/// `reference.csv`; by default under `target/urbannav/Shinjuku`).
+pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
+    let reference = std::env::args()
+        .skip_while(|a| a != "--reference")
+        .nth(1)
+        .unwrap_or_else(|| "target/urbannav/Shinjuku/reference.csv".to_string());
+    let refs = read_reference(Path::new(&reference))?;
+    let scans = read_scans(scans)?;
+    let on_drive: Vec<&Scan> = scans
+        .iter()
+        .filter(|s| reference_at(&refs, s.unix_s - GPS_WEEK_START_UNIX_S).is_some())
+        .collect();
+    println!(
+        "UrbanNav Shinjuku LiDAR: {} scans, {} on the reference trajectory",
+        scans.len(),
+        on_drive.len()
+    );
+    let city = crate::urbannav::load_city(data)?;
+    let route: Vec<(f64, f64)> = refs
+        .iter()
+        .step_by(10)
+        .map(|r| {
+            let p = city
+                .frame
+                .ecef_to_enu(Geodetic::from_degrees(r.lat_deg, r.lon_deg, r.height_m).to_ecef());
+            (p.x, p.y)
+        })
+        .collect();
+    let map = corridor_map(&city, &route);
+    let mount = calibrate(&city, &refs, &on_drive);
+    let config = measuring_config();
+    let (mut up, mut down) = (Beams::default(), Beams::default());
+    let (mut real, mut sim) = (Matches::default(), Matches::default());
+    for scan in &on_drive {
+        let Some(s) = place(&city, &refs, scan, mount) else {
+            continue;
+        };
+        for beam in &s.beams {
+            let beams = if beam.dir.z >= FACADE_MIN_ELEVATION_RAD.sin() {
+                &mut up
+            } else {
+                &mut down
+            };
+            beams.add(beam.range, simulated_range(&city, &s, beam));
+        }
+        // From a start 1 m off (rotating with the drive) and 2° off.
+        let a = s.sensor.x_m + s.sensor.y_m;
+        let start = Pose2d::new(
+            s.sensor.x_m + a.cos(),
+            s.sensor.y_m + a.sin(),
+            s.sensor.yaw_rad + 2.0_f64.to_radians(),
+        );
+        real.add(
+            map.match_scan(&points(&city, &s, false), start, s.z_m, &config),
+            s.sensor,
+        );
+        sim.add(
+            map.match_scan(&points(&city, &s, true), start, s.z_m, &config),
+            s.sensor,
+        );
+    }
+    up.print("beams 2° or more above level");
+    down.print("beams below that");
+    real.print("real scans");
+    sim.print("simulated scans, same beams");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(tow_s: f64, heading_deg: f64) -> Reference {
+        Reference {
+            tow_s,
+            lat_deg: 35.0,
+            lon_deg: 139.0,
+            height_m: 40.0,
+            roll_deg: 0.0,
+            pitch_deg: 0.0,
+            heading_deg,
+        }
+    }
+
+    #[test]
+    fn heading_interpolates_the_short_way_round() {
+        let refs = [at(0.0, 350.0), at(0.1, 10.0)];
+        let r = reference_at(&refs, 0.05).expect("between");
+        assert!(
+            (r.heading_deg.rem_euclid(360.0) - 0.0).abs() < 1.0e-9
+                || (r.heading_deg - 360.0).abs() < 1.0e-9
+        );
+        let r = reference_at(&[at(0.0, 10.0), at(0.1, 20.0)], 0.025).expect("between");
+        assert!((r.heading_deg - 12.5).abs() < 1.0e-9);
+        // Outside the trajectory, or across a gap, there is no pose.
+        assert!(reference_at(&refs, 0.2).is_none());
+        assert!(reference_at(&[at(0.0, 0.0), at(1.0, 0.0)], 0.5).is_none());
+    }
+
+    #[test]
+    fn nose_up_pitch_and_right_down_roll_tilt_the_beams() {
+        let pitch = 10.0_f64.to_radians();
+        let forward = level(Vec3::new(1.0, 0.0, 0.0), 0.0, pitch);
+        assert!((forward.z - pitch.sin()).abs() < 1.0e-12);
+        let roll = 5.0_f64.to_radians();
+        let left = level(Vec3::new(0.0, 1.0, 0.0), roll, 0.0);
+        assert!((left.z - roll.sin()).abs() < 1.0e-12);
+    }
+}

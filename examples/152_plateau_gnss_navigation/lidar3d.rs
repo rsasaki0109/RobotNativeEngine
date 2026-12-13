@@ -23,9 +23,9 @@ pub(crate) const SENSOR_HEIGHT_M: f64 = 0.6;
 const NOISE_M: f64 = 0.02;
 /// Map points are kept up to this height above the local ground, meters
 /// (the top ring reaches 0.6 + 60 tan 15° ≈ 16.7 m at full range).
-const MAP_MAX_HEIGHT_M: f64 = 18.0;
+pub(crate) const MAP_MAX_HEIGHT_M: f64 = 18.0;
 /// Spacing of the map's samples on facades and the ground, meters.
-const MAP_SPACING_M: f64 = 0.4;
+pub(crate) const MAP_SPACING_M: f64 = 0.4;
 /// Scan voxel size for matching, meters.
 const SCAN_VOXEL_M: f64 = 0.6;
 
@@ -112,7 +112,7 @@ pub(crate) fn scan(
 }
 
 /// First crossing of the terrain along a downward ray before `max_t`.
-fn ground_hit(city: &PlateauCity, origin: Vec3, dir: Vec3, max_t: f64) -> Option<f64> {
+pub(crate) fn ground_hit(city: &PlateauCity, origin: Vec3, dir: Vec3, max_t: f64) -> Option<f64> {
     if dir.z >= -1.0e-3 {
         return None;
     }
