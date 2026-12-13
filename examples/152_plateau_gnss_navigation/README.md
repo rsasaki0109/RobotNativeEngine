@@ -1216,6 +1216,59 @@ therefore overstates how far off the localizer may start and still
 recover. The robot tracks from an odometry seed centimetres off, not a
 metre, so this bears on recovery more than on tracking.
 
+Two more checks followed: traffic in the simulated scans, and the
+sensor's own tilt.
+
+* **Traffic at the real density.** `--count-vehicles` counts, per
+  scan, the vehicle-sized objects on the road (returns 0.3-3.5 m above
+  it, within 30 m) that come 1 m or more nearer than the static world
+  (PLATEAU, the point cloud, the trunks). The real scans have a mean of
+  3.7 of them moving and 3.6 standing. `--sim-vehicles PER_100M` puts
+  buses, trucks and cars at random into five lanes along the drive
+  (its own lane ahead and behind, two on either side) for the simulated
+  beams. The same count gives 2.4 at 8 per 100 m and 3.5 / 3.6 at 13,
+  so 13 matches. At that density the simulated scans barely change:
+  fit median 0.60 to 0.57, and they still come back from 1 m and 2° off
+  to 0.01 m. Traffic is not what separates them from the real ones.
+* **The sensor's tilt.** The drive's VLP-32C is mounted pitched about
+  15° nose down, which the dataset does not say and the fit above did
+  not search. In the decoded scans, the lower beams in front return at
+  3.9-7 m in every scan and those behind reach 50-120 m. (The packets'
+  product byte, 0x28, confirms the sensor is a VLP-32C, so the angle
+  table is right.) A plane fitted to the road under every fifth scan
+  gives pitch −14.67°, roll 0.06° and 1.93 m above the road, in 411
+  scans with an interquartile spread of 0.4°. The mounting now carries
+  that tilt (`ground_tilt`). The yaw, offset and clock are refitted with
+  it (8.6° yaw, clock +0.58 s; 7.7 % of the facade beams agree, against
+  6.4 % before). The model also had the sensor 2.70 m above its
+  terrain, so the height is set from the road (`match_height`, 0.77 m
+  lower).
+
+| Point-cloud world, 13 vehicles per 100 m in the simulation | Mounting without tilt | With tilt and road height |
+|------|------|------|
+| real returns within 0.3 m of the model's, up / lower | 3.8 / 2.6 % | 3.7 / 4.8 % |
+| real returns beyond the model's surface, up / lower | 36.1 / 32.9 % | 54.1 / 49.1 % |
+| real scans from 1 m and 2° off: fit median, error median / p90 | 0.13, 0.81 / 1.40 m | 0.17, 0.70 / 1.20 m |
+| real scans from the true pose: fit median, error median | 0.13, 0.36 m | 0.18, 0.44 m |
+| real scans from the true pose: offset forward, left, yaw | +0.02 m, +0.06 m, −0.05° | −0.09 m, +0.25 m, +0.71° |
+| simulated scans (with vehicles): fit median, error median | 0.57, 0.01 m | 0.56, 0.02 m |
+
+The tilt was a real error and fixing it helps, but only a little: the
+real fit goes from 0.13 to 0.18, and the gap to the simulated 0.56 stays.
+Two things here are worse, not better. From the true pose the real
+scans now settle with a bias, 0.25 m left and 0.7°. And half of the
+real returns now lie beyond the model's surface. The bias says the
+refitted yaw and lateral offset are still a few tenths off, since the
+facade fit stays shallow at 7.7 %. The returns beyond the surface point
+to the voxels and the 2023 survey's parked cars. Even on the terrain,
+only 5 % of the real returns land within 0.3 m of the model's, with as
+many nearer as beyond. At 15° down, the beams meet the road at 1-16°,
+where a tenth of a metre in height is metres in range. So the 0.3 m
+test on the terrain mostly measures the road's height, not its place.
+What stands after these checks: neither traffic nor the tilt explains
+why the real scans fit the map so little and do not pull in, and the
+example's traffic model is left as it is.
+
 ### Shadow matching on the drive (`--shadow-matching`)
 
 Which satellites a street hides depends on where across it the antenna
