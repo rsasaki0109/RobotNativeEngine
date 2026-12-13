@@ -703,6 +703,10 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
     } else {
         corridor_map(&city, &route, &[])
     };
+    if std::env::args().any(|a| a == "--count-vehicles") {
+        count_vehicles(&city, &refs, &on_drive, mount);
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--self-map") {
         self_map(&city, &refs, &on_drive, mount);
         return Ok(());
@@ -749,6 +753,119 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
     sim.print("simulated scans, same beams, from that start");
     held.print("real scans, from the true pose");
     Ok(())
+}
+
+/// The band, meters relative to the sensor, of returns counted as
+/// standing on the road (the sensor is about 2.3 m up: 0.3-3.5 m above the
+/// road), so that the terrain model's error does not enter.
+const ROAD_BAND_M: (f64, f64) = (-2.0, 1.2);
+/// Reach, meters, of the vehicle count around the sensor.
+const COUNT_REACH_M: f64 = 30.0;
+/// A return this much nearer than the static world is something it lacks.
+const UNMAPPED_NEARER_M: f64 = 1.0;
+/// Fewest returns (of the decoded quarter of the beams) of a counted
+/// object, and its least and greatest footprint extent, meters.
+const OBJECT_MIN_RETURNS: usize = 12;
+const OBJECT_EXTENT_M: (f64, f64) = (1.5, 14.0);
+
+/// `--count-vehicles` (with `--pointcloud-map`): per scan, the objects on
+/// the road the static world (PLATEAU, the point cloud, the trunks) lacks:
+/// real returns in [`ROAD_BAND_M`] within [`COUNT_REACH_M`] that come
+/// [`UNMAPPED_NEARER_M`] nearer than the world, gathered into 1 m cells
+/// joined with their neighbours, kept when vehicle-sized. Prints their
+/// count per scan and per 100 m of the drive's street in view, moving and
+/// standing still.
+fn count_vehicles(city: &PlateauCity, refs: &[Reference], scans: &[&Scan], mount: Mounting) {
+    let (mut moving, mut still) = (Vec::new(), Vec::new());
+    for scan in scans {
+        let Some(s) = place(city, refs, scan, mount) else {
+            continue;
+        };
+        let mut cells: std::collections::HashMap<(i64, i64), usize> =
+            std::collections::HashMap::new();
+        for beam in &s.beams {
+            let Some(r) = beam
+                .range
+                .filter(|r| (MIN_RANGE_M..=COMPARE_RANGE_M).contains(r))
+            else {
+                continue;
+            };
+            let p = beam.origin + beam.dir * r;
+            if !(ROAD_BAND_M.0..=ROAD_BAND_M.1).contains(&p.z) || p.x.hypot(p.y) > COUNT_REACH_M {
+                continue;
+            }
+            let world = simulated_range(city, &s, beam).map_or(f64::INFINITY, |(t, _)| t);
+            if world - r > UNMAPPED_NEARER_M {
+                *cells
+                    .entry((p.x.floor() as i64, p.y.floor() as i64))
+                    .or_default() += 1;
+            }
+        }
+        // Connected groups of cells.
+        let mut seen = std::collections::HashSet::new();
+        let mut objects = 0;
+        let keys: Vec<_> = cells.keys().copied().collect();
+        for start in keys {
+            if !seen.insert(start) {
+                continue;
+            }
+            let (mut stack, mut returns) = (vec![start], 0);
+            let (mut lo, mut hi) = (start, start);
+            while let Some((i, j)) = stack.pop() {
+                returns += cells[&(i, j)];
+                lo = (lo.0.min(i), lo.1.min(j));
+                hi = (hi.0.max(i), hi.1.max(j));
+                for di in -1..=1 {
+                    for dj in -1..=1 {
+                        let n = (i + di, j + dj);
+                        if cells.contains_key(&n) && seen.insert(n) {
+                            stack.push(n);
+                        }
+                    }
+                }
+            }
+            let extent = ((hi.0 - lo.0 + 1) as f64).max((hi.1 - lo.1 + 1) as f64);
+            if returns >= OBJECT_MIN_RETURNS
+                && (OBJECT_EXTENT_M.0..=OBJECT_EXTENT_M.1).contains(&extent)
+            {
+                objects += 1;
+            }
+        }
+        let speed = sensor_speed(city, refs, scan, mount);
+        if speed > 2.0 {
+            moving.push(objects);
+        } else if speed < 0.3 {
+            still.push(objects);
+        }
+    }
+    for (name, mut v) in [
+        ("moving (> 2 m/s)", moving),
+        ("standing (< 0.3 m/s)", still),
+    ] {
+        v.sort_unstable();
+        let mean = v.iter().sum::<usize>() as f64 / v.len().max(1) as f64;
+        println!(
+            "  unmapped objects on the road within {COUNT_REACH_M} m, {name}: {} scans; per scan \
+             p25 / median / p75 {} / {} / {}, mean {mean:.1} ({:.1} per 100 m of street)",
+            v.len(),
+            v.get(v.len() / 4).copied().unwrap_or(0),
+            v.get(v.len() / 2).copied().unwrap_or(0),
+            v.get(3 * v.len() / 4).copied().unwrap_or(0),
+            100.0 * mean / (2.0 * COUNT_REACH_M)
+        );
+    }
+}
+
+/// The sensor's horizontal speed at the scan, m/s.
+fn sensor_speed(city: &PlateauCity, refs: &[Reference], scan: &Scan, mount: Mounting) -> f64 {
+    let t = scan.unix_s - GPS_WEEK_START_UNIX_S + mount.dt_s;
+    match (
+        sensor_at(city, refs, t - 0.5, mount),
+        sensor_at(city, refs, t + 0.5, mount),
+    ) {
+        (Some((a, ..)), Some((b, ..))) => (b.x - a.x).hypot(b.y - a.y),
+        _ => f64::NAN,
+    }
 }
 
 /// Time, s, a revisit must come after (or before) a scan to count.
