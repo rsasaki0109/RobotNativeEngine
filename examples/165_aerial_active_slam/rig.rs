@@ -527,6 +527,10 @@ fn start_server(server: &str, dir: &Path) -> Server {
         .arg(dir.join("slam"))
         .arg("--save-map")
         .arg(dir.join("map"))
+        // Correct the answers on every accepted loop (a 4-DoF pose graph)
+        // rather than when the background optimization merges, a minute
+        // later at this map size.
+        .arg("--pose-graph")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(
