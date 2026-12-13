@@ -1500,6 +1500,90 @@ mod tests {
         assert!(final_x > 1.5, "expected forward motion, got x={final_x}");
     }
 
+    /// Drives at a fixed wall 0.5 m ahead and returns the furthest base x reached.
+    fn furthest_x_toward_wall(fixture: &str) -> f64 {
+        let scene_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rne_assets/tests/fixtures")
+            .join(fixture);
+        let mut sim = DiffDriveSim::from_scene_path(&scene_path).expect("load scene");
+        (0..240)
+            .map(|_| sim.step(6.0, 6.0).base_x_m)
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    #[test]
+    fn joint_driven_robot_stops_at_fixed_obstacle() {
+        // Wall face at x = 0.45 m; the base reaches 0.07 m ahead of its centre.
+        let furthest_x_m = furthest_x_toward_wall("diff_drive_wall_joint_driven.rne.scene.toml");
+        assert!(
+            (0.3..0.4).contains(&furthest_x_m),
+            "joint-driven robot should stop at the wall, got x={furthest_x_m}"
+        );
+    }
+
+    #[test]
+    fn kinematic_robot_passes_through_fixed_obstacle() {
+        // Documented on `DiffDriveDriveMode::Kinematic`: the analytic base ignores colliders.
+        let furthest_x_m = furthest_x_toward_wall("diff_drive_wall_kinematic.rne.scene.toml");
+        assert!(
+            furthest_x_m > 0.6,
+            "kinematic robot is expected to pass the wall, got x={furthest_x_m}"
+        );
+    }
+
+    #[test]
+    fn initial_yaw_turns_the_robot_before_it_moves() {
+        let directory =
+            std::env::temp_dir().join(format!("rne-initial-yaw-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("temp dir");
+        for mode in ["kinematic", "joint_driven"] {
+            std::fs::write(
+                directory.join(format!("{mode}.rne.robot.toml")),
+                format!(
+                    "kind = \"diff_drive\"\nmodel_name = \"yawed\"\n[diff_drive]\n\
+                     wheel_radius_m = 0.035\ntrack_width_m = 0.15\n\
+                     base_half_extents_m = [0.07, 0.04, 0.06]\n\
+                     initial_translation_m = [1.0, 0.08, 2.0]\n\
+                     initial_yaw_rad = {}\ndrive_mode = \"{mode}\"\n",
+                    std::f64::consts::FRAC_PI_2
+                ),
+            )
+            .expect("robot asset");
+            let scene_path = directory.join(format!("{mode}.rne.scene.toml"));
+            std::fs::write(
+                &scene_path,
+                format!(
+                    "[world]\ngravity_m_s2 = [0.0, -9.81, 0.0]\nseed = 3\n[ground]\n\
+                     enabled = true\n[[robots]]\npath = \"{mode}.rne.robot.toml\"\n"
+                ),
+            )
+            .expect("scene asset");
+            let mut sim = DiffDriveSim::from_scene_path(&scene_path).expect("load scene");
+            let start = sim.reset();
+            assert!(
+                (start.base_yaw_rad - std::f64::consts::FRAC_PI_2).abs() < 1e-6,
+                "{mode}: start yaw {}",
+                start.base_yaw_rad
+            );
+            let mut obs = start;
+            for _ in 0..120 {
+                obs = sim.step(6.0, 6.0);
+            }
+            // Facing -Z, forward motion decreases z and leaves x unchanged.
+            assert!(
+                obs.base_z_m < start.base_z_m - 0.3,
+                "{mode}: z {}",
+                obs.base_z_m
+            );
+            assert!(
+                (obs.base_x_m - start.base_x_m).abs() < 0.05,
+                "{mode}: x {}",
+                obs.base_x_m
+            );
+        }
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
     #[test]
     fn world_random_snapshot_restores_main_stream_position() {
         let scene_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
