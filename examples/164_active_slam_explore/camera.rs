@@ -328,6 +328,11 @@ impl CameraMap {
             .map(|(yaw, _)| yaw);
     }
 
+    /// Turns in place to `yaw` next.
+    pub(crate) fn look_to(&mut self, yaw: f64) {
+        self.look_yaw = Some(yaw);
+    }
+
     /// While turning to look: the in-place turn command, or `None` once
     /// done (or not looking).
     pub(crate) fn look_command(&mut self, estimate: Pose2d) -> Option<(f64, f64)> {

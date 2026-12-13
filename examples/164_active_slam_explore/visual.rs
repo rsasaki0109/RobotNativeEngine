@@ -161,6 +161,28 @@ pub(crate) struct DepthView {
     pub(crate) beams: Vec<Beam>,
     pub(crate) floor: Vec<(f64, f64)>,
     pub(crate) obstacles: Vec<(f64, f64)>,
+    /// The camera's centre and every [`POINT_STRIDE`]th pixel's point within
+    /// [`DEPTH_RANGE_M`], as (forward, height above the floor, right).
+    pub(crate) origin: [f64; 3],
+    pub(crate) points: Vec<[f64; 3]>,
+    /// The true pose the image was rendered at (for scoring only).
+    pub(crate) truth: Pose2d,
+}
+
+/// The depth camera for a view: its centre in the base frame (forward,
+/// height above the floor, right) and its field of view (horizontal,
+/// vertical).
+pub(crate) fn camera_geometry() -> ([f64; 3], (f64, f64)) {
+    let f = (f64::from(HEIGHT) / 2.0) / (FOV_Y_RAD / 2.0).tan();
+    let fov_x = 2.0 * (f64::from(WIDTH) / 2.0 / f).atan();
+    (
+        [
+            CAMERA_FORWARD_M,
+            BASE_HEIGHT_M + CAMERA_UP_M,
+            -0.5 * BASELINE_M,
+        ],
+        (fov_x, FOV_Y_RAD),
+    )
 }
 
 const POINT_STRIDE: usize = 4;
@@ -173,7 +195,10 @@ fn depth_view(depth_m: &[f32], lateral_m: f64) -> DepthView {
     let bins = (2.0 * half / BEAM_BIN_RAD).ceil() as usize;
     let mut obstacle = vec![f64::INFINITY; bins];
     let mut floor = vec![0.0_f64; bins];
-    let mut view = DepthView::default();
+    let mut view = DepthView {
+        origin: [CAMERA_FORWARD_M, BASE_HEIGHT_M + CAMERA_UP_M, lateral_m],
+        ..DepthView::default()
+    };
     for v in (0..HEIGHT as usize).step_by(DEPTH_STRIDE) {
         for u in (0..WIDTH as usize).step_by(DEPTH_STRIDE) {
             let d = f64::from(depth_m[v * WIDTH as usize + u]);
@@ -188,6 +213,9 @@ fn depth_view(depth_m: &[f32], lateral_m: f64) -> DepthView {
                 continue;
             }
             let point = u.is_multiple_of(POINT_STRIDE) && v.is_multiple_of(POINT_STRIDE);
+            if point {
+                view.points.push([x, height, z]);
+            }
             let bin = ((z.atan2(x) + half) / BEAM_BIN_RAD) as usize;
             if height > OBSTACLE_BAND_M.0 && height < OBSTACLE_BAND_M.1 {
                 if bin < bins {
@@ -471,6 +499,7 @@ impl VisualSlam {
             );
             if side == "cam0" {
                 self.depth = depth_view(&pass.depth.depth_m, lateral);
+                self.depth.truth = truth;
             }
             if side == "cam0" && (self.tick / IMU_PER_FRAME).is_multiple_of(PREVIEW_EVERY) {
                 write_rgb_png(

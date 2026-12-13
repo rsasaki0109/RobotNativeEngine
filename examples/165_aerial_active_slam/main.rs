@@ -1,0 +1,358 @@
+//! Aerial active SLAM: a drone explores the `ReplicaCAD` apartment in 3D
+//! with a stereo camera and an IMU, then finds somewhere flat and lands
+//! (`docs/PLAN_ACTIVE_SLAM.md`, "Flying").
+//!
+//! The mission: take off from a pad to 1 m, turn once round, then fly to
+//! next-best views in 3D until none sees enough of the unknown (or the time
+//! is up), then pick the nearest landing site the map shows and land on it.
+//! Everything the drone decides comes from its own map ([`map3d`]: a voxel
+//! map from its depth camera at its estimated pose) and its estimate (the
+//! truth, or visloc-rs visual-inertial SLAM with `--visloc`, [`rig`]).
+//! Ground truth only scores the run ([`world`]): the share of the surface
+//! the camera could see that it did see, collisions, and whether the drone
+//! came down on a flat spot.
+//!
+//! ```text
+//! RNE_MESH_SCENE=stage.glb cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
+//!   [--visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server] [--out DIR] \
+//!   [--time 240] [--nbv-weight 15]
+//! ```
+//!
+//! The stage is `ReplicaCAD`'s (as for example 164's `--world replicacad`;
+//! not committed). `--time S` bounds the exploration (default 240 s);
+//! `--nbv-weight W` is the frontier voxels a metre of flight must buy
+//! (default 15). The run goes to `DIR` (default `target/aerial_active_slam`)
+//! as a `EuRoC` tree that `tools/visual_active_slam_tsdf.py` takes.
+
+mod map3d;
+mod rig;
+mod world;
+
+use map3d::{View, VoxelMap};
+use rig::{Rig, DRONE_RADIUS_M, REST_HEIGHT_M};
+use rne_math::Vec3;
+use std::path::PathBuf;
+use world::{Apartment, Coverage};
+
+/// The take-off pad (example 164's start) and heading.
+const PAD: (f64, f64) = (-2.2, -4.0);
+const PAD_YAW_RAD: f64 = 0.0;
+/// Take-off height above the pad.
+const TAKEOFF_M: f64 = 1.0;
+/// Control period.
+const CONTROL_S: f64 = 0.1;
+/// The carrot's distance ahead along the path.
+const LOOKAHEAD_M: f64 = 0.35;
+/// Arrival tolerances, and how long to hold a view.
+const ARRIVE_M: f64 = 0.15;
+const ARRIVE_RAD: f64 = 0.15;
+const HOLD_S: f64 = 0.5;
+/// A view not reached in this long is abandoned.
+const VIEW_TIMEOUT_S: f64 = 40.0;
+/// Within this of the goal the drone turns to the view's heading; before,
+/// it faces where it flies.
+const FACE_GOAL_M: f64 = 0.6;
+/// The legs' radius, the only part that may touch down.
+const LEGS_RADIUS_M: f64 = 0.08;
+
+enum Phase {
+    TakeOff,
+    LookAround {
+        turns: u32,
+    },
+    Explore {
+        view: Option<(View, f64)>,
+        held_s: f64,
+    },
+    Approach {
+        site: Vec3,
+        path: Vec<Vec3>,
+    },
+    Descend {
+        site: Vec3,
+    },
+    Landed,
+}
+
+fn number_arg(name: &str) -> Option<f64> {
+    let args: Vec<String> = std::env::args().collect();
+    let i = args.iter().position(|a| a == name)?;
+    Some(
+        args.get(i + 1)?
+            .parse()
+            .unwrap_or_else(|_| panic!("{name} takes a number")),
+    )
+}
+
+fn string_arg(name: &str) -> Option<String> {
+    std::env::args().skip_while(|a| a != name).nth(1)
+}
+
+/// The point `lookahead` along `path` past the point nearest `at`, and the
+/// direction of the path there.
+fn carrot(path: &[Vec3], at: Vec3, lookahead: f64) -> (Vec3, Vec3) {
+    let mut best = (f64::INFINITY, 0, 0.0);
+    for i in 0..path.len().saturating_sub(1) {
+        let (a, b) = (path[i], path[i + 1]);
+        let ab = b - a;
+        let t = ((at - a).dot(ab) / ab.length_squared().max(1e-9)).clamp(0.0, 1.0);
+        let d = (a + ab * t - at).length();
+        if d < best.0 {
+            best = (d, i, t);
+        }
+    }
+    let (_, mut i, t) = best;
+    let mut point = path[i] + (path[(i + 1).min(path.len() - 1)] - path[i]) * t;
+    let mut left = lookahead;
+    loop {
+        let next = path[(i + 1).min(path.len() - 1)];
+        let seg = (next - point).length();
+        if seg >= left || i + 1 >= path.len() - 1 {
+            let dir = (next - point).normalize_or_zero();
+            let target = if seg >= left {
+                point + dir * left
+            } else {
+                next
+            };
+            let heading = if dir.length() > 0.0 {
+                dir
+            } else {
+                (path[path.len() - 1] - path[0]).normalize_or_zero()
+            };
+            return (target, heading);
+        }
+        left -= seg;
+        point = next;
+        i += 1;
+    }
+}
+
+/// RNE's yaw (`Quat::from_rotation_y`) facing horizontal direction `d`.
+fn yaw_of(d: Vec3) -> f64 {
+    (-d.z).atan2(d.x)
+}
+
+#[allow(clippy::too_many_lines)]
+fn main() {
+    let server = string_arg("--visloc");
+    let dir =
+        PathBuf::from(string_arg("--out").unwrap_or_else(|| "target/aerial_active_slam".into()));
+    let max_time_s = number_arg("--time").unwrap_or(240.0);
+    let weight = number_arg("--nbv-weight").unwrap_or(15.0);
+
+    let apartment = Apartment::load();
+    let camera = rig::camera_model();
+    let pad = Vec3::new(PAD.0, REST_HEIGHT_M, PAD.1);
+    let hover = pad + Vec3::new(0.0, TAKEOFF_M, 0.0);
+    let mut coverage = Coverage::new(&apartment, &camera, hover);
+    println!(
+        "{} surface voxels observable from the flying space",
+        coverage.observable_count()
+    );
+    let mut map = VoxelMap::new(apartment.lattice);
+    // The space over the pad is taken to be clear before the camera, which
+    // looks ahead and down, has seen it.
+    map.assume_free(pad, 0.6, 0.1, 1.7);
+    let mut rig = Rig::new(&apartment, pad, PAD_YAW_RAD, &dir, server.as_deref());
+
+    let mut phase = Phase::TakeOff;
+    let mut target = hover;
+    let mut yaw = PAD_YAW_RAD;
+    let mut views = 0;
+    let mut explored: Option<(f64, f64)> = None;
+    let mut distance_m = 0.0;
+    let mut last = rig.truth().translation;
+    let mut since_check_s = 0.0;
+    while !matches!(phase, Phase::Landed) {
+        let time_s = rig.time_s();
+        assert!(time_s < max_time_s + 120.0, "the mission did not end");
+        for frame in rig.take_frames() {
+            map.observe(frame.origin_est, &frame.points_est);
+            coverage.see(&frame.points_true);
+        }
+        let est = rig.estimate();
+        let at = est.translation;
+        let est_yaw = rig.estimate_yaw();
+        since_check_s += CONTROL_S;
+        let mut radius = DRONE_RADIUS_M;
+        phase = match phase {
+            Phase::TakeOff => {
+                target = hover;
+                if (at - hover).length() < ARRIVE_M {
+                    Phase::LookAround { turns: 0 }
+                } else {
+                    Phase::TakeOff
+                }
+            }
+            Phase::LookAround { turns } => {
+                yaw = map3d::wrap(PAD_YAW_RAD + std::f64::consts::FRAC_PI_2 * f64::from(turns + 1));
+                if map3d::wrap(yaw - est_yaw).abs() < ARRIVE_RAD {
+                    if turns + 1 == 4 {
+                        Phase::Explore {
+                            view: None,
+                            held_s: 0.0,
+                        }
+                    } else {
+                        Phase::LookAround { turns: turns + 1 }
+                    }
+                } else {
+                    Phase::LookAround { turns }
+                }
+            }
+            Phase::Explore { view, held_s } => {
+                let view = view.or_else(|| {
+                    if time_s > max_time_s {
+                        return None;
+                    }
+                    let chosen = map.best_view(&camera, at, 0.0, weight)?;
+                    views += 1;
+                    println!(
+                        "{time_s:5.1}s 3D surface seen {:4.1}%; view {views} at ({:.1}, {:.1}, {:.1}) facing {:.0} deg: {} frontier voxels",
+                        100.0 * coverage.fraction(),
+                        chosen.position.x,
+                        chosen.position.y,
+                        chosen.position.z,
+                        chosen.yaw_rad.to_degrees(),
+                        chosen.gain_voxels
+                    );
+                    since_check_s = 0.0;
+                    Some((chosen, time_s))
+                });
+                match view {
+                    None => {
+                        explored = Some((time_s, coverage.fraction()));
+                        println!(
+                            "{time_s:5.1}s explored: 3D surface seen {:.1}% after {views} views",
+                            100.0 * coverage.fraction()
+                        );
+                        match map.landing_site(at) {
+                            Some((site, path)) => {
+                                println!(
+                                    "{time_s:5.1}s landing site at ({:.2}, {:.2}, {:.2})",
+                                    site.x, site.y, site.z
+                                );
+                                Phase::Approach { site, path }
+                            }
+                            None => {
+                                println!("{time_s:5.1}s no landing site: landing below");
+                                Phase::Descend {
+                                    site: Vec3::new(at.x, 0.0, at.z),
+                                }
+                            }
+                        }
+                    }
+                    Some((v, since)) => {
+                        let to_goal = (v.position - at).length();
+                        let (carrot_at, heading) = carrot(&v.path, at, LOOKAHEAD_M);
+                        target = carrot_at;
+                        yaw = if to_goal > FACE_GOAL_M && heading.x.hypot(heading.z) > 0.3 {
+                            yaw_of(heading)
+                        } else {
+                            v.yaw_rad
+                        };
+                        let arrived = to_goal < ARRIVE_M
+                            && map3d::wrap(v.yaw_rad - est_yaw).abs() < ARRIVE_RAD;
+                        let blocked = since_check_s >= 1.0 && {
+                            since_check_s = 0.0;
+                            !map.path_clear(&v.path, 1)
+                        };
+                        let timed_out = time_s - since > VIEW_TIMEOUT_S;
+                        let done = arrived && held_s + CONTROL_S >= HOLD_S;
+                        if blocked || timed_out || done {
+                            Phase::Explore {
+                                view: None,
+                                held_s: 0.0,
+                            }
+                        } else {
+                            Phase::Explore {
+                                view: Some((v, since)),
+                                held_s: if arrived { held_s + CONTROL_S } else { 0.0 },
+                            }
+                        }
+                    }
+                }
+            }
+            Phase::Approach { site, path } => {
+                let end = path[path.len() - 1];
+                let (carrot_at, heading) = carrot(&path, at, LOOKAHEAD_M);
+                target = carrot_at;
+                if heading.x.hypot(heading.z) > 0.3 && (end - at).length() > FACE_GOAL_M {
+                    yaw = yaw_of(heading);
+                }
+                if (end - at).length() < ARRIVE_M {
+                    Phase::Descend { site }
+                } else {
+                    Phase::Approach { site, path }
+                }
+            }
+            Phase::Descend { site } => {
+                radius = LEGS_RADIUS_M;
+                target = site + Vec3::new(0.0, REST_HEIGHT_M - 0.02, 0.0);
+                if at.y - (site.y + REST_HEIGHT_M) < 0.03 && rig.velocity().length() < 0.05 {
+                    Phase::Landed
+                } else {
+                    Phase::Descend { site }
+                }
+            }
+            Phase::Landed => Phase::Landed,
+        };
+        rig.fly(&apartment, target, yaw, CONTROL_S, radius);
+        let now = rig.truth().translation;
+        distance_m += (now - last).length();
+        last = now;
+    }
+
+    for frame in rig.take_frames() {
+        coverage.see(&frame.points_true);
+    }
+    let truth = rig.truth().translation;
+    let landing = match apartment.support(truth, 0.12) {
+        Some((lo, hi)) if hi - lo < 0.05 && (truth.y - hi) < 0.25 => {
+            if hi < 0.1 {
+                "on the floor, flat".to_string()
+            } else {
+                format!("on a surface {hi:.2} m up, flat")
+            }
+        }
+        Some((lo, hi)) => format!(
+            "NOT flat: support {lo:.2}-{hi:.2} m, body at {:.2} m",
+            truth.y
+        ),
+        None => "outside the apartment".to_string(),
+    };
+    for (i, c) in rig.contacts.iter().enumerate().take(12) {
+        println!(
+            "collision {} at ({:.2}, {:.2}, {:.2})",
+            i + 1,
+            c.x,
+            c.y,
+            c.z
+        );
+    }
+    let (mean, max) = rig.error();
+    let (explored_s, explored_seen) = explored.unwrap_or((rig.time_s(), coverage.fraction()));
+    println!(
+        "3D surface seen {:.1}% of the observable ({} voxels) when explored at {explored_s:.0}s after {views} views; {:.1}% at the end",
+        100.0 * explored_seen,
+        coverage.observable_count(),
+        100.0 * coverage.fraction()
+    );
+    println!(
+        "landed at {:.0}s at ({:.2}, {:.2}, {:.2}) {landing}; flew {distance_m:.1} m, {} collisions, map knows {} voxels",
+        rig.time_s(),
+        truth.x,
+        truth.y,
+        truth.z,
+        rig.collisions,
+        map.known()
+    );
+    println!(
+        "estimate error mean {mean:.3} m, max {max:.3} m{}",
+        if server.is_some() {
+            format!(", {} mapper corrections", rig.corrections)
+        } else {
+            " (ground-truth poses)".to_string()
+        }
+    );
+    rig.finish();
+}

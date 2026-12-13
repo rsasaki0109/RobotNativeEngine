@@ -1,0 +1,641 @@
+//! The drone's 3D map and what it plans on it: a voxel map from the depth
+//! camera, the free space a drone fits through, 3D paths, next-best views and
+//! landing sites.
+//!
+//! [`VoxelMap`] holds log-odds per [`VOXEL_M`] cube of the [`Lattice`]:
+//! unknown (never touched), free or occupied. Flying space is the free voxels
+//! at least [`CLEARANCE_VOXELS`] voxels (Chebyshev, so at least that far in
+//! any direction) from every occupied or unknown voxel: the drone does not
+//! fly next to space it has not seen. Paths run through flying space
+//! (Dijkstra on the 26-neighbourhood).
+//!
+//! A view is a hover position and heading. Its gain is the 3D frontier
+//! voxels (unknown, next to free) its camera would see: rays across the
+//! image, through free space to the first voxel that is not free, counting it
+//! if it is on the frontier. The next view maximises gain minus a weight
+//! times the path length. Frontier voxels a view promised but did not see
+//! are given up, so a blind spot does not draw the drone back forever.
+//!
+//! A landing site is the top of an occupied layer, flat over the drone's
+//! footprint and free above it, below flying space the drone can reach.
+
+use rne_math::{Quat, Vec3};
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
+
+/// Voxel edge.
+pub(crate) const VOXEL_M: f64 = 0.1;
+/// Flying space keeps this many voxels from occupied and unknown ones.
+pub(crate) const CLEARANCE_VOXELS: u8 = 3;
+/// Log-odds per hit and per pass, and the clamp.
+const HIT: i8 = 4;
+const PASS: i8 = 1;
+const CLAMP: i8 = 40;
+/// Candidate views: every this many voxels across, and these heights.
+const CANDIDATE_STEP: usize = 4;
+const CANDIDATE_HEIGHTS_M: [f64; 3] = [0.7, 1.1, 1.5];
+const HEADINGS: usize = 8;
+/// Candidate rays across the image (columns, rows), and their range.
+const VIEW_RAYS: (usize, usize) = (40, 30);
+pub(crate) const RANGE_M: f64 = 4.0;
+/// Candidate rays start this far out: the camera never sees its own voxel.
+const CAMERA_CLEAR_M: f64 = 0.3;
+/// A view must see this many frontier voxels.
+pub(crate) const MIN_GAIN_VOXELS: usize = 30;
+/// Views within this distance and heading of one already chosen are not
+/// chosen again.
+const TRIED_RADIUS_M: f64 = 0.3;
+const TRIED_YAW_RAD: f64 = 0.5;
+/// Paths may leave flying space within this distance of their start, so a
+/// drone that has ended up near a wall can still move away.
+const ESCAPE_M: f64 = 0.5;
+/// A landing site is flat over this radius and free this high above.
+const LANDING_RADIUS_VOXELS: i64 = 2;
+const LANDING_HEADROOM_VOXELS: usize = 6;
+
+/// The voxel lattice: `nx` by `ny` (height) by `nz` cubes from `min`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Lattice {
+    pub(crate) min: Vec3,
+    pub(crate) nx: usize,
+    pub(crate) ny: usize,
+    pub(crate) nz: usize,
+}
+
+impl Lattice {
+    /// Covers `min` to `max` (world, Y up).
+    pub(crate) fn new(min: Vec3, max: Vec3) -> Self {
+        let n = |a: f64, b: f64| ((b - a) / VOXEL_M).ceil().max(1.0) as usize;
+        Self {
+            min,
+            nx: n(min.x, max.x),
+            ny: n(min.y, max.y),
+            nz: n(min.z, max.z),
+        }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.nx * self.ny * self.nz
+    }
+
+    pub(crate) fn coords(&self, v: usize) -> (usize, usize, usize) {
+        (
+            v % self.nx,
+            (v / self.nx) % self.ny,
+            v / (self.nx * self.ny),
+        )
+    }
+
+    pub(crate) fn at(&self, i: usize, j: usize, k: usize) -> usize {
+        (k * self.ny + j) * self.nx + i
+    }
+
+    pub(crate) fn index(&self, p: Vec3) -> Option<usize> {
+        let f = |x: f64, lo: f64, n: usize| {
+            let i = ((x - lo) / VOXEL_M).floor();
+            (i >= 0.0 && (i as usize) < n).then_some(i as usize)
+        };
+        Some(self.at(
+            f(p.x, self.min.x, self.nx)?,
+            f(p.y, self.min.y, self.ny)?,
+            f(p.z, self.min.z, self.nz)?,
+        ))
+    }
+
+    pub(crate) fn centre(&self, v: usize) -> Vec3 {
+        let (i, j, k) = self.coords(v);
+        self.min + Vec3::new(i as f64 + 0.5, j as f64 + 0.5, k as f64 + 0.5) * VOXEL_M
+    }
+
+    /// The up to 26 neighbours of `v` with their distances.
+    fn neighbours(&self, v: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
+        let (i, j, k) = self.coords(v);
+        (-1_i64..=1)
+            .flat_map(|a| (-1_i64..=1).flat_map(move |b| (-1_i64..=1).map(move |c| (a, b, c))))
+            .filter(|&d| d != (0, 0, 0))
+            .filter_map(move |(a, b, c)| {
+                let (x, y, z) = (i as i64 + a, j as i64 + b, k as i64 + c);
+                (x >= 0
+                    && y >= 0
+                    && z >= 0
+                    && (x as usize) < self.nx
+                    && (y as usize) < self.ny
+                    && (z as usize) < self.nz)
+                    .then(|| {
+                        (
+                            self.at(x as usize, y as usize, z as usize),
+                            VOXEL_M * ((a * a + b * b + c * c) as f64).sqrt(),
+                        )
+                    })
+            })
+    }
+
+    /// Walks from `from` along the unit `dir`, from `start` to `range`, in
+    /// half-voxel steps, calling `visit` once per voxel entered until it
+    /// returns false or the ray leaves the lattice.
+    pub(crate) fn walk(
+        &self,
+        from: Vec3,
+        dir: Vec3,
+        start: f64,
+        range: f64,
+        mut visit: impl FnMut(usize) -> bool,
+    ) {
+        let mut last = usize::MAX;
+        let mut t = start;
+        while t <= range {
+            let Some(v) = self.index(from + dir * t) else {
+                return;
+            };
+            if v != last {
+                last = v;
+                if !visit(v) {
+                    return;
+                }
+            }
+            t += 0.5 * VOXEL_M;
+        }
+    }
+}
+
+/// Chebyshev distance (voxels, capped at 255) from every voxel to the nearest
+/// one `blocked` says is blocked.
+pub(crate) fn distance_field(lattice: &Lattice, blocked: impl Fn(usize) -> bool) -> Vec<u8> {
+    let mut dist = vec![u8::MAX; lattice.len()];
+    let mut queue = std::collections::VecDeque::new();
+    for (v, d) in dist.iter_mut().enumerate() {
+        if blocked(v) {
+            *d = 0;
+            queue.push_back(v);
+        }
+    }
+    while let Some(v) = queue.pop_front() {
+        let next = dist[v].saturating_add(1);
+        for (n, _) in lattice.neighbours(v) {
+            if dist[n] > next {
+                dist[n] = next;
+                queue.push_back(n);
+            }
+        }
+    }
+    dist
+}
+
+/// The camera on the drone: where it sits on the body, how far it is pitched
+/// down, and its pinhole (focal length in pixels, image size).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CameraModel {
+    pub(crate) offset: Vec3,
+    pub(crate) pitch_rad: f64,
+    pub(crate) focal_px: f64,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+}
+
+impl CameraModel {
+    /// The body-to-camera rotation, the camera in `OpenCV`'s convention
+    /// (x right, y down, z forward); the body is x forward, y up, z right.
+    pub(crate) fn body_from_camera(&self) -> Quat {
+        Quat::from_rotation_z(-self.pitch_rad)
+            * Quat::from_rotation_y(-std::f64::consts::FRAC_PI_2)
+            * Quat::from_rotation_x(std::f64::consts::PI)
+    }
+
+    /// The camera's centre and rotation (`OpenCV`) for a level body at
+    /// `position` facing `yaw` (RNE's sense: `Quat::from_rotation_y(yaw)`).
+    pub(crate) fn pose(&self, position: Vec3, yaw: f64) -> (Vec3, Quat) {
+        let body = Quat::from_rotation_y(yaw);
+        (
+            position + body * self.offset,
+            body * self.body_from_camera(),
+        )
+    }
+}
+
+/// A chosen view: where to fly and which way to face.
+#[derive(Clone, Debug)]
+pub(crate) struct View {
+    pub(crate) position: Vec3,
+    pub(crate) yaw_rad: f64,
+    pub(crate) gain_voxels: usize,
+    pub(crate) path: Vec<Vec3>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Node(f64, usize);
+
+impl Eq for Node {}
+
+impl Ord for Node {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .0
+            .total_cmp(&self.0)
+            .then_with(|| other.1.cmp(&self.1))
+    }
+}
+
+impl PartialOrd for Node {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Path lengths through flying space from one voxel.
+pub(crate) struct Reach {
+    dist: Vec<f64>,
+    from: Vec<usize>,
+}
+
+impl Reach {
+    pub(crate) fn distance_m(&self, v: usize) -> Option<f64> {
+        self.dist[v].is_finite().then_some(self.dist[v])
+    }
+
+    /// The voxels from the start to `v`.
+    pub(crate) fn path(&self, v: usize) -> Option<Vec<usize>> {
+        self.distance_m(v)?;
+        let mut path = vec![v];
+        let mut at = v;
+        while self.from[at] != usize::MAX {
+            at = self.from[at];
+            path.push(at);
+        }
+        path.reverse();
+        Some(path)
+    }
+}
+
+/// The drone's map.
+pub(crate) struct VoxelMap {
+    pub(crate) lattice: Lattice,
+    log_odds: Vec<i8>,
+    frontier: Vec<bool>,
+    promised: Vec<usize>,
+    given_up: Vec<bool>,
+    stamp: Vec<u32>,
+    epoch: u32,
+    tried: Vec<(Vec3, f64)>,
+}
+
+impl VoxelMap {
+    pub(crate) fn new(lattice: Lattice) -> Self {
+        Self {
+            lattice,
+            log_odds: vec![0; lattice.len()],
+            frontier: vec![false; lattice.len()],
+            promised: Vec::new(),
+            given_up: vec![false; lattice.len()],
+            stamp: vec![0; lattice.len()],
+            epoch: 0,
+            tried: Vec::new(),
+        }
+    }
+
+    pub(crate) fn is_free(&self, v: usize) -> bool {
+        self.log_odds[v] < 0
+    }
+
+    pub(crate) fn is_occupied(&self, v: usize) -> bool {
+        self.log_odds[v] > 0
+    }
+
+    /// Voxels known (free or occupied).
+    pub(crate) fn known(&self) -> usize {
+        self.log_odds.iter().filter(|&&l| l != 0).count()
+    }
+
+    /// Marks the voxels within `radius` of `centre` horizontally, from
+    /// `bottom` to `top` high, free: the space around the take-off pad,
+    /// assumed empty before the camera has seen it.
+    pub(crate) fn assume_free(&mut self, centre: Vec3, radius: f64, bottom: f64, top: f64) {
+        for v in 0..self.lattice.len() {
+            let c = self.lattice.centre(v);
+            if (c.x - centre.x).hypot(c.z - centre.z) <= radius && c.y >= bottom && c.y <= top {
+                self.log_odds[v] = -CLAMP / 2;
+            }
+        }
+    }
+
+    /// Integrates the depth image's points (world) seen from `origin`: free
+    /// along each ray, occupied where it ends.
+    pub(crate) fn observe(&mut self, origin: Vec3, points: &[Vec3]) {
+        let mut hits = Vec::with_capacity(points.len());
+        for &p in points {
+            let d = p - origin;
+            let len = d.length();
+            if len < 1e-6 {
+                continue;
+            }
+            let end = self.lattice.index(p);
+            let log_odds = &mut self.log_odds;
+            self.lattice.walk(origin, d / len, 0.0, len, |v| {
+                if Some(v) == end {
+                    return false;
+                }
+                log_odds[v] = (log_odds[v] - PASS).max(-CLAMP);
+                true
+            });
+            hits.extend(end);
+        }
+        for v in hits {
+            self.log_odds[v] = (self.log_odds[v] + HIT).min(CLAMP);
+        }
+    }
+
+    /// Distance (voxels) from each voxel to the nearest occupied or unknown.
+    pub(crate) fn clearance(&self) -> Vec<u8> {
+        distance_field(&self.lattice, |v| self.log_odds[v] >= 0)
+    }
+
+    /// Path lengths from `start` through flying space (`clearance` at least
+    /// [`CLEARANCE_VOXELS`]), leaving it only within [`ESCAPE_M`] of the start.
+    pub(crate) fn reach(&self, start: Vec3, clearance: &[u8]) -> Option<Reach> {
+        let s = self.lattice.index(start)?;
+        let mut dist = vec![f64::INFINITY; self.lattice.len()];
+        let mut from = vec![usize::MAX; self.lattice.len()];
+        let mut heap = BinaryHeap::new();
+        dist[s] = 0.0;
+        heap.push(Node(0.0, s));
+        while let Some(Node(d, v)) = heap.pop() {
+            if d > dist[v] {
+                continue;
+            }
+            for (n, step) in self.lattice.neighbours(v) {
+                let nd = d + step;
+                let flyable = clearance[n] >= CLEARANCE_VOXELS
+                    || (nd <= ESCAPE_M && self.is_free(n) && clearance[n] >= 1);
+                if flyable && nd < dist[n] {
+                    dist[n] = nd;
+                    from[n] = v;
+                    heap.push(Node(nd, n));
+                }
+            }
+        }
+        Some(Reach { dist, from })
+    }
+
+    fn update_frontier(&mut self) {
+        let l = self.lattice;
+        for v in 0..l.len() {
+            self.frontier[v] = self.log_odds[v] == 0 && !self.given_up[v] && {
+                let (i, j, k) = l.coords(v);
+                let free = |a: usize| self.log_odds[a] < 0;
+                (i > 0 && free(v - 1))
+                    || (i + 1 < l.nx && free(v + 1))
+                    || (j > 0 && free(v - l.nx))
+                    || (j + 1 < l.ny && free(v + l.nx))
+                    || (k > 0 && free(v - l.nx * l.ny))
+                    || (k + 1 < l.nz && free(v + l.nx * l.ny))
+            };
+        }
+    }
+
+    /// Distinct frontier voxels the camera sees from a level body at
+    /// `position` facing `yaw`.
+    fn gain(
+        &mut self,
+        camera: &CameraModel,
+        position: Vec3,
+        yaw: f64,
+        mut seen: Option<&mut Vec<usize>>,
+    ) -> usize {
+        self.epoch += 1;
+        let (origin, rotation) = camera.pose(position, yaw);
+        let (nu, nv) = VIEW_RAYS;
+        let (w, h) = (f64::from(camera.width), f64::from(camera.height));
+        let mut count = 0;
+        for a in 0..nu {
+            for b in 0..nv {
+                let u = (a as f64 + 0.5) / nu as f64 * w - 0.5 * w;
+                let v = (b as f64 + 0.5) / nv as f64 * h - 0.5 * h;
+                let dir = (rotation * Vec3::new(u / camera.focal_px, v / camera.focal_px, 1.0))
+                    .normalize();
+                let (log_odds, frontier) = (&self.log_odds, &self.frontier);
+                let (stamp, epoch) = (&mut self.stamp, self.epoch);
+                self.lattice
+                    .walk(origin, dir, CAMERA_CLEAR_M, RANGE_M, |v| {
+                        if log_odds[v] < 0 {
+                            return true;
+                        }
+                        if frontier[v] && stamp[v] != epoch {
+                            stamp[v] = epoch;
+                            count += 1;
+                            if let Some(seen) = seen.as_mut() {
+                                seen.push(v);
+                            }
+                        }
+                        false
+                    });
+            }
+        }
+        count
+    }
+
+    /// The best view from `position`, if any sees [`MIN_GAIN_VOXELS`].
+    pub(crate) fn best_view(
+        &mut self,
+        camera: &CameraModel,
+        position: Vec3,
+        floor_y: f64,
+        distance_weight: f64,
+    ) -> Option<View> {
+        for &v in &self.promised {
+            if self.log_odds[v] == 0 {
+                self.given_up[v] = true;
+            }
+        }
+        self.promised.clear();
+        self.update_frontier();
+        let clearance = self.clearance();
+        let reach = self.reach(position, &clearance)?;
+        let l = self.lattice;
+        let mut best: Option<(f64, Vec3, f64, usize, usize)> = None;
+        for height in CANDIDATE_HEIGHTS_M {
+            let Some(j) = l
+                .index(Vec3::new(l.min.x, floor_y + height, l.min.z))
+                .map(|v| l.coords(v).1)
+            else {
+                continue;
+            };
+            for k in (0..l.nz).step_by(CANDIDATE_STEP) {
+                for i in (0..l.nx).step_by(CANDIDATE_STEP) {
+                    let v = l.at(i, j, k);
+                    if clearance[v] < CLEARANCE_VOXELS {
+                        continue;
+                    }
+                    let Some(path_m) = reach.distance_m(v) else {
+                        continue;
+                    };
+                    let at = l.centre(v);
+                    for h in 0..HEADINGS {
+                        let yaw = std::f64::consts::TAU * h as f64 / HEADINGS as f64;
+                        if self.tried.iter().any(|(p, y)| {
+                            (*p - at).length() < TRIED_RADIUS_M
+                                && wrap(y - yaw).abs() < TRIED_YAW_RAD
+                        }) {
+                            continue;
+                        }
+                        let gain = self.gain(camera, at, yaw, None);
+                        if gain < MIN_GAIN_VOXELS {
+                            continue;
+                        }
+                        let utility = gain as f64 - distance_weight * path_m;
+                        if best.as_ref().is_none_or(|b| utility > b.0) {
+                            best = Some((utility, at, yaw, gain, v));
+                        }
+                    }
+                }
+            }
+        }
+        let (_, at, yaw, gain_voxels, v) = best?;
+        let mut promised = std::mem::take(&mut self.promised);
+        self.gain(camera, at, yaw, Some(&mut promised));
+        self.promised = promised;
+        self.tried.push((at, yaw));
+        let mut path: Vec<Vec3> = reach.path(v)?.into_iter().map(|p| l.centre(p)).collect();
+        path[0] = position;
+        Some(View {
+            position: at,
+            yaw_rad: yaw,
+            gain_voxels,
+            path,
+        })
+    }
+
+    /// Whether every voxel along `path` (from `from` on) is still free.
+    pub(crate) fn path_clear(&self, path: &[Vec3], from: usize) -> bool {
+        path.iter()
+            .skip(from)
+            .filter_map(|p| self.lattice.index(*p))
+            .all(|v| !self.is_occupied(v))
+    }
+
+    /// The nearest reachable landing site from `position`: the surface point
+    /// to touch down on and the path to the point [`LANDING_HEADROOM_VOXELS`]
+    /// above it.
+    pub(crate) fn landing_site(&self, position: Vec3) -> Option<(Vec3, Vec<Vec3>)> {
+        let clearance = self.clearance();
+        let reach = self.reach(position, &clearance)?;
+        let l = self.lattice;
+        let r = LANDING_RADIUS_VOXELS;
+        let mut best: Option<(f64, usize, usize)> = None;
+        for k in 0..l.nz {
+            for i in 0..l.nx {
+                for j in 0..l.ny.saturating_sub(LANDING_HEADROOM_VOXELS + 1) {
+                    // A flat top: occupied here, free above, over the footprint.
+                    let flat = (-r..=r).all(|a| {
+                        (-r..=r).all(|c| {
+                            let (x, z) = (i as i64 + a, k as i64 + c);
+                            if x < 0 || z < 0 || x as usize >= l.nx || z as usize >= l.nz {
+                                return false;
+                            }
+                            let (x, z) = (x as usize, z as usize);
+                            self.is_occupied(l.at(x, j, z))
+                                && (1..=LANDING_HEADROOM_VOXELS)
+                                    .all(|up| self.is_free(l.at(x, j + up, z)))
+                        })
+                    });
+                    if !flat {
+                        continue;
+                    }
+                    let hover = l.at(i, j + LANDING_HEADROOM_VOXELS, k);
+                    let Some(path_m) = reach.distance_m(hover) else {
+                        continue;
+                    };
+                    if best.is_none_or(|b| path_m < b.0) {
+                        best = Some((path_m, hover, l.at(i, j, k)));
+                    }
+                }
+            }
+        }
+        let (_, hover, surface) = best?;
+        let mut path: Vec<Vec3> = reach
+            .path(hover)?
+            .into_iter()
+            .map(|p| l.centre(p))
+            .collect();
+        path[0] = position;
+        let top = l.centre(surface) + Vec3::new(0.0, 0.5 * VOXEL_M, 0.0);
+        Some((top, path))
+    }
+}
+
+pub(crate) fn wrap(angle: f64) -> f64 {
+    (angle + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CAMERA: CameraModel = CameraModel {
+        offset: Vec3::new(0.1, 0.0, 0.0),
+        pitch_rad: 0.35,
+        focal_px: 350.0,
+        width: 640,
+        height: 480,
+    };
+
+    /// A 4 x 2.5 x 4 m room, seen all round from its centre.
+    fn room() -> (VoxelMap, Vec3) {
+        let lattice = Lattice::new(Vec3::new(-2.0, -0.05, -2.0), Vec3::new(2.0, 2.45, 2.0));
+        let mut map = VoxelMap::new(lattice);
+        let eye = Vec3::new(0.0, 1.2, 0.0);
+        let mut points = Vec::new();
+        for a in 0..360 {
+            for e in -60..60 {
+                let (az, el) = (f64::from(a).to_radians(), f64::from(e).to_radians());
+                let d = Vec3::new(az.cos() * el.cos(), el.sin(), az.sin() * el.cos());
+                // The first wall, floor or ceiling the ray meets.
+                let t = [
+                    (1.95 / d.x.abs()),
+                    (1.95 / d.z.abs()),
+                    if d.y < 0.0 { 1.2 / -d.y } else { 1.2 / d.y },
+                ]
+                .into_iter()
+                .fold(f64::INFINITY, f64::min);
+                points.push(eye + d * t);
+            }
+        }
+        map.observe(eye, &points);
+        (map, eye)
+    }
+
+    #[test]
+    fn the_room_is_flyable_and_paths_stay_clear_of_walls() {
+        let (map, eye) = room();
+        let clearance = map.clearance();
+        let reach = map.reach(eye, &clearance).expect("reach");
+        let goal = map.lattice.index(Vec3::new(1.4, 0.8, -1.4)).expect("goal");
+        let path = reach.path(goal).expect("a path to the corner");
+        for v in &path[1..] {
+            assert!(clearance[*v] >= CLEARANCE_VOXELS);
+        }
+        // Not within clearance of a wall.
+        let wall = map.lattice.index(Vec3::new(1.85, 1.0, 0.0)).expect("wall");
+        assert!(reach.distance_m(wall).is_none());
+    }
+
+    #[test]
+    fn a_seen_room_offers_no_view_and_the_floor_is_a_landing_site() {
+        let (mut map, eye) = room();
+        // Everything inside was seen; only slivers can remain.
+        let view = map.best_view(&CAMERA, eye, 0.0, 15.0);
+        assert!(view.is_none_or(|v| v.gain_voxels < 200));
+        let (site, path) = map.landing_site(eye).expect("a landing site");
+        assert!(site.y.abs() < 0.11, "lands on the floor: {site:?}");
+        assert!(path.len() >= 2);
+    }
+
+    #[test]
+    fn an_unseen_half_draws_the_view() {
+        let lattice = Lattice::new(Vec3::new(-2.0, -0.05, -2.0), Vec3::new(2.0, 2.45, 2.0));
+        let mut map = VoxelMap::new(lattice);
+        map.assume_free(Vec3::new(0.0, 0.0, 0.0), 0.8, 0.0, 2.0);
+        let view = map
+            .best_view(&CAMERA, Vec3::new(0.0, 1.1, 0.0), 0.0, 15.0)
+            .expect("a view of the unknown");
+        assert!(view.gain_voxels >= MIN_GAIN_VOXELS);
+    }
+}

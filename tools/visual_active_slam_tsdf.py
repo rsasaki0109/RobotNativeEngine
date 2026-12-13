@@ -9,15 +9,24 @@ visloc-rs gave for that frame: `slam/trajectory_causal.tum` by default, the
 pose the robot steered on, or any other trajectory file with `--poses`. No
 ground truth is used.
 
+The truncation grows with depth beyond 1.5 m: a floor seen at a grazing
+angle far away is otherwise a band thinner than a voxel and breaks into
+stripes.
+
 The video shows, left, the camera image and its depth; right, the
-reconstruction so far, drawn as the TSDF's zero crossings shaded by the
-field's gradient, the estimated trajectory and the camera, from an orbiting
-view with everything above `--cut` metres over the floor cut away so the
-rooms can be seen from above. It ends with a full turn around the result.
+reconstruction so far, the estimated trajectory and the camera, from an
+orbiting view with everything above `--cut` metres over the floor cut away
+so the rooms can be seen from above. It ends with a full turn around the
+result. The reconstruction is ray cast (KinectFusion's rendering: each
+pixel's ray marches through the field to its first + to - crossing, shaded
+by the field's gradient), or drawn as the zero-crossing voxels with
+`--surface points`. With `--nbv-at T` (example 164 `--nbv3d`'s "floor
+explored at T s") the trajectory after T, the 3D next-best views, is pink.
 
 Usage:
   visual_active_slam_tsdf.py RUN_DIR OUT.mp4 [--poses slam/trajectory_causal.tum]
       [--voxel 0.04] [--trunc 0.12] [--cut 1.9] [--fps 20] [--orbit 6]
+      [--surface raycast|points] [--render-every 1] [--nbv-at T]
 """
 
 import argparse
@@ -39,15 +48,24 @@ parser.add_argument("--voxel", type=float, default=0.04)
 parser.add_argument("--trunc", type=float, default=0.12)
 parser.add_argument("--max-depth", type=float, default=4.0)
 parser.add_argument("--cut", type=float, default=1.9)
+parser.add_argument("--aerial", action="store_true",
+                    help="an example 165 run: the trajectory is drawn where the drone flew, "
+                         "and the floor is its pad's (--poses slam/trajectory_truth.tum without --visloc)")
 parser.add_argument("--fps", type=float, default=20)
+parser.add_argument("--surface", choices=("raycast", "points"), default="raycast")
 parser.add_argument("--orbit", type=float, default=6.0, help="seconds of the final turn")
 parser.add_argument("--frames", type=int, default=0, help="only the first N frames (testing)")
+parser.add_argument("--render-every", type=int, default=1,
+                    help="fuse every frame, draw every Nth (long runs)")
+parser.add_argument("--nbv-at", type=float, default=None,
+                    help="time (s) the floor plan was explored and 3D next-best views began (164 --nbv3d)")
 args = parser.parse_args()
 
 OUT_W, OUT_H = 1280, 720
 SIDE_W, SIDE_H = 400, 300
 VIEW_W, VIEW_H = OUT_W - SIDE_W, OUT_H
 BASE_HEIGHT_M = 0.25
+TRUNC_GROWS_FROM_M = 1.5
 
 
 def qrot(qx, qy, qz, qw):
@@ -100,7 +118,13 @@ if not frames:
     raise SystemExit("no frame has both a depth image and a pose")
 print(f"{len(frames)} frames")
 
-FLOOR_Z = float(np.median([T[2, 3] for _, _, _, T in frames])) - 0.35 - BASE_HEIGHT_M
+# The floor: below a ground robot's camera (example 164's rig), or below the
+# drone's take-off point (example 165's resting body height, 0.12 m; the VIO
+# world's origin is the body at the first frame).
+if args.aerial:
+    FLOOR_Z = -0.12
+else:
+    FLOOR_Z = float(np.median([T[2, 3] for _, _, _, T in frames])) - 0.35 - BASE_HEIGHT_M
 
 v, u = np.mgrid[0:IMG_H, 0:IMG_W]
 RAY_X = (u - CX) / FX
@@ -144,8 +168,9 @@ def integrate(rgb, depth, T):
     """Fuses one RGB-D frame: every voxel in the frustum's bounding box."""
     P = cloud(depth, T, step=4)
     cam = T[:3, 3]
-    box_lo = np.minimum(P.min(0) if len(P) else cam, cam) - args.trunc
-    box_hi = np.maximum(P.max(0) if len(P) else cam, cam) + args.trunc
+    margin = args.trunc * max(1.0, args.max_depth / TRUNC_GROWS_FROM_M)
+    box_lo = np.minimum(P.min(0) if len(P) else cam, cam) - margin
+    box_hi = np.maximum(P.max(0) if len(P) else cam, cam) + margin
     i0 = np.clip(np.floor((box_lo - lo) / args.voxel).astype(int), 0, DIMS)
     i1 = np.clip(np.ceil((box_hi - lo) / args.voxel).astype(int) + 1, 0, DIMS)
     if np.any(i1 <= i0):
@@ -166,8 +191,11 @@ def integrate(rgb, depth, T):
     W, z, u, v = W[ok], z[ok], u[ok], v[ok]
     d = depth[v, u]
     sdf = d - z
-    keep = (d > 0) & (sdf > -args.trunc)
-    W, sdf, u, v = W[keep], np.minimum(1.0, sdf[keep] / args.trunc), u[keep], v[keep]
+    # The truncation grows with depth: a floor seen at a grazing angle far
+    # away is otherwise a band thinner than a voxel, and breaks into stripes.
+    trunc = args.trunc * np.maximum(1.0, d / TRUNC_GROWS_FROM_M)
+    keep = (d > 0) & (sdf > -trunc)
+    W, sdf, u, v = W[keep], np.minimum(1.0, sdf[keep] / trunc[keep]), u[keep], v[keep]
     a, b, c = W[:, 0], W[:, 1], W[:, 2]
     w0 = weight[a, b, c]
     w1 = np.minimum(w0 + 1.0, 64.0)
@@ -211,6 +239,7 @@ SPAN = max(hi[0] - lo[0], hi[1] - lo[1])
 FOCAL = 0.9 * VIEW_H
 LIGHT = np.array([0.4, 0.3, 0.85])
 LIGHT /= np.linalg.norm(LIGHT)
+BACKGROUND = np.array([16, 18, 24], np.float32)
 
 
 ELEVATION = math.radians(52)
@@ -236,9 +265,10 @@ def project(R, eye, P):
         return C[:, 0] / z * FOCAL + VIEW_W / 2, C[:, 1] / z * FOCAL + VIEW_H / 2, z
 
 
-def render_view(P, rgb, n, R, eye, path_pts, cam_T):
+def render_points(P, rgb, n, R, eye):
+    """The zero crossings as shaded splats (`--surface points`)."""
     img = np.zeros((VIEW_H, VIEW_W, 3), np.float32)
-    img[:] = np.array([16, 18, 24], np.float32)
+    img[:] = BACKGROUND
     zbuf = np.full((VIEW_H, VIEW_W), np.inf, np.float32)
     if len(P):
         x, y, z = project(R, eye, P)
@@ -264,12 +294,107 @@ def render_view(P, rgb, n, R, eye, path_pts, cam_T):
                     closer = pz < zbuf[py, px]
                     zbuf[py[closer], px[closer]] = pz[closer]
                     img[py[closer], px[closer]] = pc[closer]
+    return img
+
+
+def trilinear(field, X):
+    """`field` (voxel grid, optionally with a trailing channel axis) at world points X."""
+    g = (X - lo) / args.voxel - 0.5
+    i0 = np.floor(g).astype(int)
+    f = (g - i0).astype(np.float32)
+    i0 = np.clip(i0, 0, DIMS - 2)
+    f = np.clip(f, 0, 1)
+    out = 0
+    for dx in (0, 1):
+        wx = f[:, 0] if dx else 1 - f[:, 0]
+        for dy in (0, 1):
+            wy = f[:, 1] if dy else 1 - f[:, 1]
+            for dz in (0, 1):
+                wz = f[:, 2] if dz else 1 - f[:, 2]
+                w = wx * wy * wz
+                v = field[i0[:, 0] + dx, i0[:, 1] + dy, i0[:, 2] + dz]
+                out = out + (w[:, None] * v if v.ndim == 2 else w * v)
+    return out
+
+
+def render_raycast(R, eye):
+    """Ray casts the TSDF from the view (KinectFusion's rendering): each
+    pixel's ray marches through the field, skipping by the distance it
+    holds, to the first + to - crossing below the cut; the crossing is
+    refined on the trilinear field, shaded by its gradient and coloured by
+    the fused colour."""
+    img = np.zeros((VIEW_H, VIEW_W, 3), np.float32)
+    img[:] = BACKGROUND
+    top = min(DIMS[2], math.ceil((FLOOR_Z + args.cut - lo[2]) / args.voxel))
+    field = np.where(weight > 0, tsdf, np.float32(1.0))
+    field[:, :, top:] = 1.0
+    box_hi = np.array([hi[0], hi[1], lo[2] + top * args.voxel])
+    v, u = np.mgrid[0:VIEW_H, 0:VIEW_W]
+    D = np.stack([(u - VIEW_W / 2) / FOCAL, (v - VIEW_H / 2) / FOCAL, np.ones_like(u, float)], -1).reshape(-1, 3)
+    D = D @ R
+    D /= np.linalg.norm(D, axis=1, keepdims=True)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        inv = 1.0 / D
+        t1 = (lo - eye) * inv
+        t2 = (box_hi - eye) * inv
+    tn = np.nanmax(np.minimum(t1, t2), 1)
+    tf = np.nanmin(np.maximum(t1, t2), 1)
+    rays = np.nonzero(tf > np.maximum(tn, 0))[0]
+    t = np.maximum(tn[rays], 0) + 1e-3
+    prev_t = t.copy()
+    prev_s = np.ones(len(rays), np.float32)
+    hit_ray, hit_a, hit_b = [], [], []
+    while len(rays):
+        X = eye + D[rays] * t[:, None]
+        g = np.floor((X - lo) / args.voxel).astype(int)
+        g = np.clip(g, 0, DIMS - 1)
+        s = field[g[:, 0], g[:, 1], g[:, 2]]
+        crossed = (s < 0) & (prev_s > 0)
+        if crossed.any():
+            hit_ray.append(rays[crossed])
+            hit_a.append(prev_t[crossed])
+            hit_b.append(t[crossed])
+        step = np.maximum(0.8 * s * args.trunc, 0.5 * args.voxel)
+        keep = ~crossed & (t + step < tf[rays])
+        rays, prev_t, prev_s = rays[keep], t[keep], s[keep]
+        t = t[keep] + step[keep]
+    if not hit_ray:
+        return img
+    rays = np.concatenate(hit_ray)
+    a = np.concatenate(hit_a)
+    b = np.concatenate(hit_b)
+    sa = trilinear(field, eye + D[rays] * a[:, None])
+    sb = trilinear(field, eye + D[rays] * b[:, None])
+    for _ in range(4):
+        with np.errstate(divide="ignore", invalid="ignore"):
+            m = np.where(np.abs(sa - sb) > 1e-6, a + (b - a) * sa / (sa - sb), 0.5 * (a + b))
+        m = np.clip(m, np.minimum(a, b), np.maximum(a, b))
+        sm = trilinear(field, eye + D[rays] * m[:, None])
+        pos = sm > 0
+        a, sa = np.where(pos, m, a), np.where(pos, sm, sa)
+        b, sb = np.where(pos, b, m), np.where(pos, sb, sm)
+    X = eye + D[rays] * m[:, None]
+    h = 0.5 * args.voxel
+    n = np.stack([trilinear(field, X + h * e) - trilinear(field, X - h * e) for e in np.eye(3)], 1)
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9
+    n *= -np.sign((n * D[rays]).sum(1, keepdims=True))
+    rgb = trilinear(colour, X)
+    shade = 0.32 + 0.53 * np.clip(n @ LIGHT, 0, 1) + 0.15 * np.clip(-(n * D[rays]).sum(1), 0, 1)
+    img.reshape(-1, 3)[rays] = np.clip(rgb * shade[:, None], 0, 255)
+    return img
+
+
+def render_view(R, eye, path_pts, cam_T, P=None, rgb=None, n=None):
+    img = render_points(P, rgb, n, R, eye) if args.surface == "points" else render_raycast(R, eye)
     out = Image.fromarray(img.astype(np.uint8))
     draw = ImageDraw.Draw(out)
     if len(path_pts) > 1:
         x, y, z = project(R, eye, np.array(path_pts))
-        pts = [(a, b) for a, b, c in zip(x, y, z) if c > 0.1]
-        draw.line(pts, fill=(255, 196, 40), width=3)
+        split = len(path_pts) if args.nbv_at is None else int(np.searchsorted(path_t, args.nbv_at))
+        for lo_i, hi_i, colour_ in ((0, split + 1, (255, 196, 40)), (split, len(path_pts), (255, 90, 200))):
+            pts = [(a, b) for a, b, c in zip(x[lo_i:hi_i], y[lo_i:hi_i], z[lo_i:hi_i]) if c > 0.1]
+            if len(pts) > 1:
+                draw.line(pts, fill=colour_, width=3)
     if cam_T is not None:
         o = cam_T[:3, 3]
         far = 0.6
@@ -319,29 +444,39 @@ def compose(view, rgb_img, depth, caption):
 tmp = tempfile.mkdtemp(prefix="tsdf_")
 n_out = 0
 path_pts = []
+path_t = []
 az0 = -math.pi / 2 - 0.5
 for k, (t, rgb_path, depth_path, T) in enumerate(frames):
     rgb_img = Image.open(rgb_path).convert("RGB")
     depth = load_depth(depth_path)
     integrate(np.asarray(rgb_img, np.float32), depth, T)
-    path_pts.append(T[:3, 3] - np.array([0, 0, 0.35 + BASE_HEIGHT_M]) + np.array([0, 0, 0.02]))
-    P, rgb, n = surface()
+    if args.aerial:
+        path_pts.append((T @ np.linalg.inv(T_IMU_CAM))[:3, 3])
+    else:
+        path_pts.append(T[:3, 3] - np.array([0, 0, 0.35 + BASE_HEIGHT_M]) + np.array([0, 0, 0.02]))
+    path_t.append(t)
+    if k % args.render_every and k != len(frames) - 1:
+        continue
+    P, rgb, n = surface() if args.surface == "points" else (None, None, None)
+    observed = int((weight > 0).sum())
     az = az0 + 0.35 * k / max(1, len(frames) - 1) * 2 * math.pi
     eye, R = orbit(az)
-    view = render_view(P, rgb, n, R, eye, path_pts, T)
-    caption = f"t = {t:5.1f} s   {len(P):,} surface voxels"
+    view = render_view(R, eye, path_pts, T, P, rgb, n)
+    caption = f"t = {t:5.1f} s   {observed:,} voxels observed"
+    if args.nbv_at is not None:
+        caption += "   3D next-best views" if t >= args.nbv_at else "   exploring the floor plan"
     compose(view, rgb_img, depth, caption).save(os.path.join(tmp, f"{n_out:05d}.png"))
     n_out += 1
     if k % 20 == 0:
-        print(f"frame {k}/{len(frames)}: {len(P)} surface voxels", flush=True)
+        print(f"frame {k}/{len(frames)}: {observed} voxels observed", flush=True)
 
-P, rgb, n = surface()
+P, rgb, n = surface() if args.surface == "points" else (None, None, None)
 az_end = az0 + 0.35 * 2 * math.pi
 turn = int(args.orbit * args.fps)
 for j in range(turn):
     eye, R = orbit(az_end + 2 * math.pi * j / turn, math.radians(52 + 10 * math.sin(math.pi * j / turn)))
-    view = render_view(P, rgb, n, R, eye, path_pts, None)
-    compose(view, rgb_img, depth, f"final: {len(P):,} surface voxels, {len(frames)} RGB-D frames").save(
+    view = render_view(R, eye, path_pts, None, P, rgb, n)
+    compose(view, rgb_img, depth, f"final: {observed:,} voxels observed, {len(frames)} RGB-D frames").save(
         os.path.join(tmp, f"{n_out:05d}.png"))
     n_out += 1
 

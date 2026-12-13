@@ -1,0 +1,644 @@
+//! The drone and its sensors: a [`MultirotorFlight`] body (RNE's bounded
+//! position-velocity-acceleration cascade with a tilting attitude), a
+//! forward stereo camera pitched down, an IMU, and optionally the visloc-rs
+//! server estimating its pose from them.
+//!
+//! The flight steps at 200 Hz. The IMU is the body's specific force,
+//! `R^T (a + g)`, and its rate, from consecutive attitudes, with 113's
+//! noise. The cameras render the stage at 20 Hz (640x480, 1.2 rad vertical
+//! field of view, 6 cm baseline, pitched [`PITCH_RAD`] down, 10 cm ahead of
+//! the body centre). cam0's depth (exact, the render's) is the drone's depth
+//! camera, up to [`RANGE_M`].
+//!
+//! With `--visloc SERVER DIR` each frame goes to visloc-rs
+//! `basalt_vio_stream_server` with the IMU since the last one (as example
+//! 164 does), and its corrected pose is the drone's estimate; without it the
+//! estimate is the truth. `DIR` gets the run as a `EuRoC` tree with
+//! `preview_rgb/cam0` and `preview_depth/cam0` every third frame and the true
+//! trajectory in the VIO world's convention (`slam/trajectory_truth.tum`),
+//! so `tools/visual_active_slam_tsdf.py` takes it.
+//!
+//! Frames: RNE's world is Y up; the body is x forward, y up, z right
+//! (`Quat::from_rotation_y(yaw)` turns it); the VIO world is gravity-aligned
+//! at the first frame, x forward, y left, z up, at the body's start.
+
+use crate::map3d::{CameraModel, RANGE_M};
+use crate::world::Apartment;
+use rne_core::SimDuration;
+use rne_ecs::{spawn_named, Entity, World};
+use rne_math::{Quat, Seconds, Vec3};
+use rne_physics::RigidBody;
+use rne_render::{Camera, RenderBackend};
+use rne_render_wgpu::WgpuRenderBackend;
+use rne_robot::{command_multirotor, multirotor_flight, MultirotorFlight};
+use rne_world::Transform3;
+use rne_world::WorldRandom;
+use std::fmt::Write as _;
+use std::fs;
+use std::io::{BufRead, BufReader, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 480;
+const FOV_Y_RAD: f64 = 1.2;
+const BASELINE_M: f64 = 0.06;
+pub(crate) const PITCH_RAD: f64 = 0.35;
+const CAMERA_FORWARD_M: f64 = 0.10;
+const CLEAR: [f32; 4] = [0.05, 0.06, 0.08, 1.0];
+const IMU_DT_S: f64 = 0.005;
+const IMU_DT_NS: i64 = 5_000_000;
+const IMU_PER_FRAME: u64 = 10;
+const PREVIEW_EVERY: u64 = 3;
+const ACCEL_NOISE: f64 = 0.016;
+const GYRO_NOISE: f64 = 0.000_282;
+const GRAVITY: f64 = 9.81;
+/// The drone's radius, propellers included.
+pub(crate) const DRONE_RADIUS_M: f64 = 0.15;
+/// The body centre's height when resting on its legs.
+pub(crate) const REST_HEIGHT_M: f64 = 0.12;
+
+/// The drone's camera as the planner sees it.
+pub(crate) fn camera_model() -> CameraModel {
+    CameraModel {
+        offset: Vec3::new(CAMERA_FORWARD_M, 0.0, -0.5 * BASELINE_M),
+        pitch_rad: PITCH_RAD,
+        focal_px: (f64::from(HEIGHT) / 2.0) / (FOV_Y_RAD / 2.0).tan(),
+        width: WIDTH,
+        height: HEIGHT,
+    }
+}
+
+/// An indoor drone: slow, gentle, and quick to stop.
+fn flight() -> MultirotorFlight {
+    MultirotorFlight {
+        max_horizontal_speed_m_s: 0.7,
+        max_climb_speed_m_s: 0.4,
+        max_acceleration_m_s2: 1.5,
+        max_yaw_rate_rad_s: 0.8,
+        max_tilt_rad: 0.3,
+        position_gain_s_inv: 1.2,
+        velocity_gain_s_inv: 3.0,
+        attitude_response_s: 0.1,
+        ..MultirotorFlight::default()
+    }
+}
+
+struct Server {
+    child: Child,
+    to: BufWriter<ChildStdin>,
+    from: BufReader<ChildStdout>,
+}
+
+/// What the depth camera saw in the last frame, in the world: with the
+/// true pose (for scoring) and with the estimate (for the map).
+pub(crate) struct DepthFrame {
+    pub(crate) points_true: Vec<Vec3>,
+    pub(crate) origin_est: Vec3,
+    pub(crate) points_est: Vec<Vec3>,
+}
+
+pub(crate) struct Rig {
+    world: World,
+    drone: Entity,
+    backend: WgpuRenderBackend,
+    camera: Camera,
+    rng: WorldRandom,
+    tick: u64,
+    dir: PathBuf,
+    server: Option<Server>,
+    start: Transform3,
+    last_rotation: Quat,
+    imu_lines: String,
+    cam_csv: String,
+    imu_csv: String,
+    gt_tum: String,
+    truth_tum: String,
+    estimate: Transform3,
+    errors: Vec<f64>,
+    frames: Vec<DepthFrame>,
+    pub(crate) collisions: usize,
+    /// Where each collision happened.
+    pub(crate) contacts: Vec<Vec3>,
+    in_contact: bool,
+    pub(crate) corrections: usize,
+}
+
+/// The VIO world's axes (x forward, y left, z up) in the start body's
+/// (x forward, y up, z right).
+fn vio_to_body() -> Quat {
+    Quat::from_rotation_x(-std::f64::consts::FRAC_PI_2)
+}
+
+impl Rig {
+    /// The drone resting at `pad` facing `yaw`; with `server`, visloc-rs
+    /// estimates its pose.
+    pub(crate) fn new(
+        apartment: &Apartment,
+        pad: Vec3,
+        yaw: f64,
+        dir: &Path,
+        server: Option<&str>,
+    ) -> Self {
+        for sub in [
+            "mav0/cam0/data",
+            "mav0/cam1/data",
+            "mav0/imu0",
+            "preview_rgb/cam0",
+            "preview_depth/cam0",
+            "slam",
+        ] {
+            fs::create_dir_all(dir.join(sub)).expect("create the run directory");
+        }
+        fs::write(dir.join("visloc_calib.json"), calibration()).expect("write the calibration");
+        let mut world = World::new();
+        let drone = spawn_named(&mut world, "drone");
+        let mut body = flight();
+        body.yaw_rad = yaw;
+        body.target_yaw_rad = yaw;
+        body.target_position_m = pad;
+        let start = Transform3::from_translation_rotation(pad, Quat::from_rotation_y(yaw));
+        world
+            .entity_mut(drone)
+            .insert((body, start, RigidBody::default()));
+        let server = server.map(|path| start_server(path, dir));
+        let mut rig = Self {
+            world,
+            drone,
+            backend: WgpuRenderBackend::new().expect("wgpu"),
+            camera: Camera::new(WIDTH, HEIGHT, FOV_Y_RAD),
+            rng: WorldRandom::new(0x0d_0e_e5),
+            tick: 0,
+            dir: dir.to_path_buf(),
+            server,
+            start,
+            last_rotation: start.rotation,
+            imu_lines: String::new(),
+            cam_csv: String::from("#timestamp [ns],filename\n"),
+            imu_csv: String::from(
+                "#timestamp [ns],w_RS_S_x [rad s^-1],w_RS_S_y [rad s^-1],w_RS_S_z [rad s^-1],\
+                 a_RS_S_x [m s^-2],a_RS_S_y [m s^-2],a_RS_S_z [m s^-2]\n",
+            ),
+            gt_tum: String::new(),
+            truth_tum: String::from("# timestamp tx ty tz qx qy qz qw\n"),
+            estimate: start,
+            errors: Vec::new(),
+            frames: Vec::new(),
+            collisions: 0,
+            contacts: Vec::new(),
+            in_contact: false,
+            corrections: 0,
+        };
+        rig.imu(Vec3::ZERO, Vec3::new(0.0, GRAVITY, 0.0));
+        rig.render(apartment);
+        rig
+    }
+
+    pub(crate) fn time_s(&self) -> f64 {
+        self.tick as f64 * IMU_DT_S
+    }
+
+    pub(crate) fn truth(&self) -> Transform3 {
+        *self
+            .world
+            .get::<Transform3>(self.drone)
+            .expect("drone pose")
+    }
+
+    pub(crate) fn velocity(&self) -> Vec3 {
+        self.world
+            .get::<MultirotorFlight>(self.drone)
+            .expect("flight")
+            .velocity_m_s
+    }
+
+    /// The pose the drone plans on.
+    pub(crate) const fn estimate(&self) -> Transform3 {
+        self.estimate
+    }
+
+    /// The estimate's heading (RNE's sense).
+    pub(crate) fn estimate_yaw(&self) -> f64 {
+        let x = self.estimate.rotation * Vec3::X;
+        (-x.z).atan2(x.x)
+    }
+
+    /// Takes the depth camera's frames since the last call.
+    pub(crate) fn take_frames(&mut self) -> Vec<DepthFrame> {
+        std::mem::take(&mut self.frames)
+    }
+
+    /// Flies for `dt` towards `target` (in the estimate's frame: the offset
+    /// from the estimate is applied to the true body, as a flight controller
+    /// on the estimate would) facing `yaw`. A sphere of `radius` touching
+    /// the stage stops the drone where it was (a collision).
+    pub(crate) fn fly(
+        &mut self,
+        apartment: &Apartment,
+        target: Vec3,
+        yaw: f64,
+        dt: f64,
+        radius: f64,
+    ) {
+        let steps = (dt / IMU_DT_S).round() as usize;
+        let dt_step = SimDuration::from_seconds(Seconds::new(IMU_DT_S));
+        for _ in 0..steps {
+            let truth = self.truth();
+            // The controller closes its loop on the estimate.
+            let true_target = truth.translation + (target - self.estimate.translation);
+            let yaw_offset = crate::map3d::wrap(yaw - self.estimate_yaw());
+            let truth_yaw = {
+                let x = truth.rotation * Vec3::X;
+                (-x.z).atan2(x.x)
+            };
+            let _ = command_multirotor(
+                &mut self.world,
+                self.drone,
+                true_target,
+                truth_yaw + yaw_offset,
+            );
+            let before = self.truth();
+            let velocity_before = self.velocity();
+            multirotor_flight(&mut self.world, dt_step);
+            let mut after = self.truth();
+            let mut acceleration = (self.velocity() - velocity_before) / IMU_DT_S;
+            if apartment.collides(after.translation, radius)
+                && !apartment.collides(before.translation, radius)
+            {
+                // One collision per contact, not per blocked step.
+                if !self.in_contact {
+                    self.collisions += 1;
+                    self.contacts.push(after.translation);
+                }
+                self.in_contact = true;
+                after.translation = before.translation;
+                acceleration = -velocity_before / IMU_DT_S;
+                let mut flight = *self
+                    .world
+                    .get::<MultirotorFlight>(self.drone)
+                    .expect("flight");
+                flight.velocity_m_s = Vec3::ZERO;
+                self.world.entity_mut(self.drone).insert((flight, after));
+            } else {
+                self.in_contact = false;
+            }
+            let omega = {
+                let dq = self.last_rotation.inverse() * after.rotation;
+                let (axis, angle) = dq.to_axis_angle();
+                axis * (angle / IMU_DT_S)
+            };
+            self.last_rotation = after.rotation;
+            self.tick += 1;
+            let force = after.rotation.inverse() * (acceleration + Vec3::new(0.0, GRAVITY, 0.0));
+            self.imu(omega, force);
+            if self.tick.is_multiple_of(IMU_PER_FRAME) {
+                self.render(apartment);
+            }
+        }
+    }
+
+    fn imu(&mut self, omega: Vec3, force: Vec3) {
+        let t = self.tick as i64 * IMU_DT_NS;
+        let w = [omega.x, omega.y, omega.z];
+        let a = [force.x, force.y, force.z];
+        let mut fields = [0.0; 6];
+        for i in 0..3 {
+            fields[i] = w[i] + GYRO_NOISE * gaussian(&mut self.rng);
+            fields[3 + i] = a[i] + ACCEL_NOISE * gaussian(&mut self.rng);
+        }
+        let text = fields
+            .iter()
+            .map(|v| format!("{v:.9}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let _ = writeln!(self.imu_lines, "I {t} {text}");
+        let _ = writeln!(self.imu_csv, "{t},{}", text.replace(' ', ","));
+    }
+
+    /// Renders the stereo pair at the true pose, sends it to the server (if
+    /// any) and keeps cam0's depth.
+    fn render(&mut self, apartment: &Apartment) {
+        let scene = &apartment.render;
+        let t = self.tick as i64 * IMU_DT_NS;
+        let truth = self.truth();
+        let name = format!("{t}.png");
+        let model = camera_model();
+        let mut depth = Vec::new();
+        for (side, lateral) in [("cam0", -0.5 * BASELINE_M), ("cam1", 0.5 * BASELINE_M)] {
+            if side == "cam1" && self.server.is_none() {
+                continue;
+            }
+            let local = Transform3::from_translation_rotation(
+                Vec3::new(CAMERA_FORWARD_M, 0.0, lateral),
+                Quat::from_rotation_z(-PITCH_RAD)
+                    * Quat::from_rotation_y(-std::f64::consts::FRAC_PI_2),
+            );
+            let world_pose = truth.mul_transform(&local);
+            let pose = rne_math::Transform3::from_translation_rotation(
+                world_pose.translation,
+                world_pose.rotation,
+            );
+            let pass = self
+                .backend
+                .render_scene_camera(&self.camera, &pose, scene, CLEAR)
+                .expect("render the camera");
+            if self.server.is_some() {
+                write_gray_png(
+                    &self.dir.join(format!("mav0/{side}/data/{name}")),
+                    &pass.color.rgba8,
+                );
+            }
+            if side == "cam0" {
+                depth.clone_from(&pass.depth.depth_m);
+                if (self.tick / IMU_PER_FRAME).is_multiple_of(PREVIEW_EVERY) {
+                    write_rgb_png(
+                        &self.dir.join(format!("preview_rgb/cam0/{name}")),
+                        &pass.color.rgba8,
+                    );
+                    write_depth_png(
+                        &self.dir.join(format!("preview_depth/cam0/{name}")),
+                        &pass.depth.depth_m,
+                    );
+                }
+            }
+        }
+        let _ = writeln!(self.cam_csv, "{t},{name}");
+        let q = truth.rotation;
+        let p = truth.translation;
+        let _ = writeln!(
+            self.gt_tum,
+            "{t} {} {} {} {} {} {} {}",
+            p.x, p.y, p.z, q.x, q.y, q.z, q.w
+        );
+        // The truth in the VIO world's convention, for the TSDF tool.
+        let (tv, qv) = self.to_vio(truth);
+        let _ = writeln!(
+            self.truth_tum,
+            "{} {} {} {} {} {} {} {}",
+            t as f64 * 1e-9,
+            tv.x,
+            tv.y,
+            tv.z,
+            qv.x,
+            qv.y,
+            qv.z,
+            qv.w
+        );
+        if self.server.is_some() {
+            self.exchange(t, &name);
+        } else {
+            self.estimate = truth;
+        }
+        self.errors
+            .push((self.estimate.translation - truth.translation).length());
+        let cam_pose = |body: Transform3| model.pose_of(body);
+        let (origin_true, rot_true) = cam_pose(truth);
+        let (origin_est, rot_est) = cam_pose(self.estimate);
+        let local = back_project(&depth, &model);
+        self.frames.push(DepthFrame {
+            points_true: local.iter().map(|p| origin_true + rot_true * *p).collect(),
+            origin_est,
+            points_est: local.iter().map(|p| origin_est + rot_est * *p).collect(),
+        });
+    }
+
+    /// A body pose in the VIO world.
+    fn to_vio(&self, body: Transform3) -> (Vec3, Quat) {
+        let to = vio_to_body().inverse() * self.start.rotation.inverse();
+        (
+            to * (body.translation - self.start.translation),
+            (to * body.rotation).normalize(),
+        )
+    }
+
+    fn exchange(&mut self, t: i64, name: &str) {
+        let server = self.server.as_mut().expect("server");
+        let cam = |side: &str| self.dir.join(format!("mav0/{side}/data/{name}"));
+        let message = format!(
+            "{}F {t} {} {}\n",
+            std::mem::take(&mut self.imu_lines),
+            cam("cam0").display(),
+            cam("cam1").display()
+        );
+        server
+            .to
+            .write_all(message.as_bytes())
+            .and_then(|()| server.to.flush())
+            .expect("send a frame to the visloc-rs server");
+        let mut line = String::new();
+        server
+            .from
+            .read_line(&mut line)
+            .expect("read the visloc-rs server");
+        let v: Vec<f64> = line
+            .split_whitespace()
+            .skip(2)
+            .map(|f| f.parse().expect("server pose"))
+            .collect();
+        assert!(v.len() == 16, "visloc-rs server: {line:?} (see server.log)");
+        let p = Vec3::new(v[0], v[1], v[2]);
+        let q = Quat::from_xyzw(v[3], v[4], v[5], v[6]).normalize();
+        let from = self.start.rotation * vio_to_body();
+        self.estimate = Transform3::from_translation_rotation(
+            self.start.translation + from * p,
+            (from * q).normalize(),
+        );
+        self.corrections = v[15] as usize;
+    }
+
+    /// Mean and largest estimate error so far (m).
+    pub(crate) fn error(&self) -> (f64, f64) {
+        let n = self.errors.len().max(1) as f64;
+        (
+            self.errors.iter().sum::<f64>() / n,
+            self.errors.iter().copied().fold(0.0, f64::max),
+        )
+    }
+
+    /// Ends the run: the server's final optimization and the manifests.
+    pub(crate) fn finish(mut self) {
+        if let Some(mut server) = self.server.take() {
+            let _ = server.to.write_all(b"Q\n");
+            let _ = server.to.flush();
+            drop(server.to);
+            let status = server.child.wait().expect("wait for the visloc-rs server");
+            assert!(status.success(), "visloc-rs server failed (see server.log)");
+        }
+        for side in ["cam0", "cam1"] {
+            fs::write(
+                self.dir.join(format!("mav0/{side}/data.csv")),
+                &self.cam_csv,
+            )
+            .expect("write a camera manifest");
+        }
+        fs::write(self.dir.join("mav0/imu0/data.csv"), &self.imu_csv).expect("write the IMU");
+        fs::write(self.dir.join("gt.tum"), &self.gt_tum).expect("write the ground truth");
+        fs::write(self.dir.join("slam/trajectory_truth.tum"), &self.truth_tum)
+            .expect("write the true trajectory");
+    }
+}
+
+impl CameraModel {
+    /// The camera's centre and rotation (`OpenCV`) for a body pose.
+    pub(crate) fn pose_of(&self, body: Transform3) -> (Vec3, Quat) {
+        (
+            body.translation + body.rotation * self.offset,
+            body.rotation * self.body_from_camera(),
+        )
+    }
+}
+
+/// Every 4th pixel's point within [`RANGE_M`], in the camera (`OpenCV`).
+fn back_project(depth: &[f32], model: &CameraModel) -> Vec<Vec3> {
+    let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
+    let mut points = Vec::new();
+    for v in (0..HEIGHT as usize).step_by(4) {
+        for u in (0..WIDTH as usize).step_by(4) {
+            let d = f64::from(depth[v * WIDTH as usize + u]);
+            if !(d > 0.05 && d <= RANGE_M) {
+                continue;
+            }
+            points.push(Vec3::new(
+                (u as f64 + 0.5 - cx) / model.focal_px * d,
+                (v as f64 + 0.5 - cy) / model.focal_px * d,
+                d,
+            ));
+        }
+    }
+    points
+}
+
+fn start_server(server: &str, dir: &Path) -> Server {
+    let config = std::env::var("VISLOC_CONFIG").unwrap_or_else(|_| {
+        Path::new(server)
+            .ancestors()
+            .nth(4)
+            .map(|root| root.join("configs/basalt/variants/official_euroc_ds/euroc_config.json"))
+            .expect("set VISLOC_CONFIG to visloc-rs's Basalt config")
+            .display()
+            .to_string()
+    });
+    let mut child = Command::new(server)
+        .arg("--calibration")
+        .arg(dir.join("visloc_calib.json"))
+        .arg("--config")
+        .arg(&config)
+        .arg("--out-dir")
+        .arg(dir.join("slam"))
+        .arg("--save-map")
+        .arg(dir.join("map"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::from(
+            fs::File::create(dir.join("server.log")).expect("create the server log"),
+        ))
+        .spawn()
+        .expect("start the visloc-rs server");
+    Server {
+        to: BufWriter::new(child.stdin.take().expect("server stdin")),
+        from: BufReader::new(child.stdout.take().expect("server stdout")),
+        child,
+    }
+}
+
+/// The cameras' calibration: pinhole (double-sphere with xi = alpha = 0),
+/// 200 Hz IMU in the body frame.
+fn calibration() -> String {
+    let model = camera_model();
+    let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
+    let f = model.focal_px;
+    let q = model.body_from_camera();
+    let cam = |pz: f64| {
+        format!(
+            r#"{{"px": {CAMERA_FORWARD_M}, "py": 0.0, "pz": {pz}, "qx": {}, "qy": {}, "qz": {}, "qw": {}}}"#,
+            q.x, q.y, q.z, q.w
+        )
+    };
+    let intrinsics = format!(
+        r#"{{"camera_type": "ds", "intrinsics": {{"fx": {f}, "fy": {f}, "cx": {cx}, "cy": {cy}, "xi": 0.0, "alpha": 0.0}}}}"#
+    );
+    let identity =
+        r#"{"px": 0.0, "py": 0.0, "pz": 0.0, "qx": 0.0, "qy": 0.0, "qz": 0.0, "qw": 1.0}"#;
+    format!(
+        r#"{{
+  "value0": {{
+    "T_imu_cam": [{}, {}],
+    "intrinsics": [{intrinsics}, {intrinsics}],
+    "resolution": [[{WIDTH}, {HEIGHT}], [{WIDTH}, {HEIGHT}]],
+    "calib_accel_bias": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "calib_gyro_bias": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+    "imu_update_rate": 200.0,
+    "accel_noise_std": [{ACCEL_NOISE}, {ACCEL_NOISE}, {ACCEL_NOISE}],
+    "gyro_noise_std": [{GYRO_NOISE}, {GYRO_NOISE}, {GYRO_NOISE}],
+    "accel_bias_std": [0.001, 0.001, 0.001],
+    "gyro_bias_std": [0.0001, 0.0001, 0.0001],
+    "T_mocap_world": {identity},
+    "T_imu_marker": {identity},
+    "mocap_time_offset_ns": 0,
+    "mocap_to_imu_offset_ns": 0,
+    "cam_time_offset_ns": 0
+  }}
+}}
+"#,
+        cam(-0.5 * BASELINE_M),
+        cam(0.5 * BASELINE_M)
+    )
+}
+
+fn gaussian(rng: &mut WorldRandom) -> f64 {
+    let u = rng.uniform_f64(1e-12, 1.0);
+    let v = rng.uniform_f64(0.0, 1.0);
+    (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()
+}
+
+fn write_gray_png(path: &Path, rgba: &[u8]) {
+    let luma: Vec<u8> = rgba
+        .chunks_exact(4)
+        .map(|p| {
+            (0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2]))
+                .round()
+                .clamp(0.0, 255.0) as u8
+        })
+        .collect();
+    write_png(path, png::ColorType::Grayscale, png::BitDepth::Eight, &luma);
+}
+
+fn write_rgb_png(path: &Path, rgba: &[u8]) {
+    let rgb: Vec<u8> = rgba
+        .chunks_exact(4)
+        .flat_map(|p| [p[0], p[1], p[2]])
+        .collect();
+    write_png(path, png::ColorType::Rgb, png::BitDepth::Eight, &rgb);
+}
+
+/// 16-bit millimetres, 0 where nothing was hit.
+fn write_depth_png(path: &Path, depth_m: &[f32]) {
+    let bytes: Vec<u8> = depth_m
+        .iter()
+        .map(|&d| {
+            if d.is_finite() && d > 0.0 && d < 65.0 {
+                (f64::from(d) * 1000.0).round() as u16
+            } else {
+                0
+            }
+        })
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    write_png(
+        path,
+        png::ColorType::Grayscale,
+        png::BitDepth::Sixteen,
+        &bytes,
+    );
+}
+
+fn write_png(path: &Path, color: png::ColorType, depth: png::BitDepth, data: &[u8]) {
+    let file = fs::File::create(path).expect("create an image");
+    let mut encoder = png::Encoder::new(BufWriter::new(file), WIDTH, HEIGHT);
+    encoder.set_color(color);
+    encoder.set_depth(depth);
+    encoder
+        .write_header()
+        .and_then(|mut w| w.write_image_data(data))
+        .expect("write an image");
+}

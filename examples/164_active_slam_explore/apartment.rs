@@ -21,7 +21,7 @@ pub(crate) const APARTMENT_OFFSET: (f64, f64) = (-5.04, -5.20);
 const SAMPLE_M: f64 = 0.03;
 
 /// Points on the stage's triangles, in the shifted world.
-fn samples(path: &Path) -> Vec<Vec3> {
+pub(crate) fn samples(path: &Path) -> Vec<Vec3> {
     let parts = rne_render::load_mesh_parts(path).expect("load the apartment glTF");
     let mut points = Vec::new();
     for part in parts {

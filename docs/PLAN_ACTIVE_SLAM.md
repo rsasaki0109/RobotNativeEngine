@@ -958,9 +958,13 @@ from the same camera.
   - Each frame goes in at the pose visloc-rs answered for it
     (`slam/trajectory_causal.tum`): the pose the robot steered on.
   - Ground truth is not used.
-- **Rendering.** The TSDF's zero crossings are drawn shaded by the field's
-  gradient. Everything 1.9 m above the floor is cut away, so the rooms can be
-  seen from above.
+- **Rendering.** The MP4 above draws the TSDF's zero crossings as points,
+  shaded by the field's gradient (`--surface points`). The tool now ray casts
+  the surface instead by default (`--surface raycast`): sphere tracing on the
+  field, a secant step on the trilinear field for the hit, gradient normals.
+  The truncation grows with depth (×d/1.5 m beyond 1.5 m): with a fixed one,
+  the floor seen at a grazing angle broke into stripes. Everything 1.9 m
+  above the floor is cut away (`--cut`), so the rooms can be seen from above.
 - **Result.**
   - 417 frames (62 s, 96.3 % explored) give about 115,000 surface voxels.
   - The sofa, tables, chairs, stairs and walls line up across visits. The
@@ -975,6 +979,100 @@ Reproduce, after the run above:
 
 ```bash
 python3 tools/visual_active_slam_tsdf.py $S/vl/information_gain out.mp4
+```
+
+#### Next-best views in 3D (`--nbv3d`)
+
+The floor plan is done when no frontier is left on it, but the walls above
+the obstacle band, the shelves and the furniture's sides are only partly
+seen by then. With `--visloc --nbv3d` the robot goes on, for `--nbv-time`
+seconds (default 120), to views chosen on a 3D map (`voxels.rs`).
+
+- **Map.** 10 cm voxels from 5 cm under the floor to 1.9 m, log-odds from
+  cam0's depth at the estimated pose (every fourth pixel up to 4 m).
+- **Gain.** A 3D frontier voxel is unknown and next to a free one. A
+  candidate view (every 0.4 m of reachable floor, 8 headings) scores the
+  distinct frontier voxels its rays (40 × 24 through the camera's frustum)
+  hit first, past 0.3 m. A view needs 30 to be worth going to, and pays 15
+  per metre of path (`--nbv-weight`).
+- **Bookkeeping.** A view is not chosen twice. Frontier voxels a view
+  promised and did not reveal are given up: they are behind something the
+  camera cannot get round.
+- **Score.** Ground truth only: the mesh voxelized at 10 cm; the surface
+  voxels a camera ray from the reachable floor can hit are "observable"; a
+  voxel is seen when a depth point, placed with the true pose, lands in it
+  or next to it.
+
+Share of the observable surface seen, 120 s after the floor was done:
+
+| next view | floor done | after 120 s | distance | collisions |
+| --- | --- | --- | --- | --- |
+| best view (`--nbv3d`) | 78.0 % | 87.0 % | 61 m | 1 |
+| | 77.0 % | 86.5 % | | |
+| random reachable view (`--nbv-random SEED`) | 77.0 % | 86.2 % | 72 m | |
+| | 76.1 % | 83.9 % | | |
+
+- The best view gains +9.0 and +9.5 points, the random one +9.2 and +7.8.
+  50 s in, about +7.0 against +5.8. The edge is within the run-to-run spread
+  of two runs a row.
+- What stays unseen was not traced. One reading: from a camera fixed at
+  0.6 m on the floor, most views see most of what a better one would, so
+  the choice matters little. A drone chooses height too (example 165).
+
+#### Flying (example 165)
+
+[![A drone exploring the apartment in 3D on visual-inertial SLAM, then landing](media/visual-slam-aerial-tsdf.png)](media/visual-slam-aerial-tsdf.mp4)
+
+Example 165 (`aerial_active_slam`) puts the stereo camera and IMU on a
+quadrotor in the same apartment. The mission: take off from a pad to 1 m,
+turn once round, fly to 3D next-best views until none is worth it (or
+`--time`, default 240 s), then land on the nearest flat spot its map shows.
+
+- **Vehicle.** `rne_robot::MultirotorFlight`: position → velocity →
+  acceleration cascade with tilt (0.7 m/s, 0.4 m/s climb, 1.5 m/s²). Its
+  body is a 0.15 m sphere against a 5 cm grid of the mesh; a contact stops
+  it. The IMU (200 Hz) is the flight's acceleration and turn rate; the
+  stereo pair (20 Hz) looks 0.35 rad down.
+- **Map** (`map3d.rs`). 10 cm voxels up to 2.4 m from the depth camera at
+  the estimated pose. Flying space is free and at least 3 voxels from
+  anything occupied or unknown; paths are Dijkstra on the 26-neighbourhood
+  of that space. Candidate views: every 0.4 m of it at 0.7, 1.1 and 1.5 m,
+  8 headings, scored as in 164.
+- **Following.** A carrot 0.35 m ahead on the path; the drone faces where it
+  flies until 0.6 m from the view, then turns to the view's heading. The
+  path is rechecked against the map every second.
+- **Landing.** A site is an occupied layer flat over 5 × 5 voxels with 0.6 m
+  free above it; the nearest by path wins. The drone flies over it and
+  descends until it rests.
+- **Score.** Observable surface: what rays from the reachable flying space
+  (0.45–2.05 m) can hit; seen as in 164.
+
+| pose | explored | surface seen (end) | views | distance | landed | collisions | estimate error (mean / max) | mapper corrections |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| truth (body 0.18 m) | 244 s (time up) | 97.3 % | 31 | 83.4 m | floor, flat | 1 (a door frame) | | |
+| visloc-rs (MP4) | 242 s (time up) | 94.9 % | 29 | 77.0 m | floor, flat, 0.18 m from the site | 0 | 19.1 / 83.0 cm | 47 |
+
+- 27,445 surface voxels are observable from the flying space.
+- On visloc-rs, 90 % is seen at 140 s. After 180 s each view adds under
+  0.5 point: the views left promise 30–60 frontier voxels and mostly do not
+  deliver them.
+- Every view chosen was at 1.5 m, the highest candidate: the camera looks
+  0.35 rad down, so from up there it sees the most. The candidate heights
+  are worth revisiting.
+- The estimate drifts more than on the ground robot (164: 11 cm mean).
+  The drone landed 0.18 m from the site it picked, on the same flat floor.
+  The cause of the larger error is not traced; the flight's tilt and the
+  faster turns are candidates.
+- With the body at 0.18 m the truth run touched a door frame once: the
+  flying space's 3-voxel clearance left about 2 cm. The body is now 0.15 m.
+- A 240 s flight takes about 16 minutes on 4 CPU cores with visloc-rs.
+
+Reproduce (visloc-rs as above):
+
+```bash
+RNE_MESH_SCENE=$S/stage.glb cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
+  --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/drone
+python3 tools/visual_active_slam_tsdf.py $S/drone out.mp4 --aerial
 ```
 
 ## Decisions
