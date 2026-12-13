@@ -534,6 +534,9 @@ fn ground_tilt(scans: &[&Scan]) -> ((f64, f64), f64) {
     // A nose-down sensor sees the road rise ahead: pitch = -atan(dz/dx);
     // a right-down one sees it rise on the right (y left): roll = -atan(dz/dy).
     let tilt = (-b.atan(), -a.atan());
+    // The plane's height at the sensor along the sensor's z, to its
+    // distance from the sensor.
+    let h = h / (1.0 + a * a + b * b).sqrt();
     println!(
         "  sensor tilt from the road ({} scans): pitch {:.2}°, roll {:.2}°, {:.2} m above it",
         along.len(),
