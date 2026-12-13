@@ -545,9 +545,28 @@ fn ground_tilt(scans: &[&Scan]) -> (f64, f64) {
 }
 
 /// Least-squares plane `z = a x + b y + c` through the points near it,
-/// as `[a, b, c]`.
+/// as `[a, b, c]`: refined from road planes 1.5-2.5 m below, tilted -30°
+/// to 30° forward, keeping the one with the most points near it.
 fn fit_ground(points: &[Vec3]) -> Option<[f64; 3]> {
-    let mut p = [0.0, 0.0, -2.0];
+    let mut best: Option<([f64; 3], usize)> = None;
+    for slope_deg in (-30..=30).step_by(5) {
+        for depth in [1.5, 2.0, 2.5] {
+            let start = [f64::from(slope_deg).to_radians().tan(), 0.0, -depth];
+            if let Some((p, n)) = refine_ground(points, start) {
+                if best.is_none_or(|(_, m)| n > m) {
+                    best = Some((p, n));
+                }
+            }
+        }
+    }
+    best.map(|(p, _)| p)
+}
+
+/// Refines the plane `p` by least squares on the points near it, and
+/// counts them at the end.
+fn refine_ground(points: &[Vec3], mut p: [f64; 3]) -> Option<([f64; 3], usize)> {
+    let near =
+        |p: [f64; 3], q: &Vec3, band: f64| (q.z - (p[0] * q.x + p[1] * q.y + p[2])).abs() <= band;
     for pass in 0..8 {
         let band = if pass < 4 {
             GROUND_BAND_M.0
@@ -556,10 +575,7 @@ fn fit_ground(points: &[Vec3]) -> Option<[f64; 3]> {
         };
         // Normal equations.
         let (mut m, mut v, mut n) = ([[0.0; 3]; 3], [0.0; 3], 0);
-        for q in points {
-            if (q.z - (p[0] * q.x + p[1] * q.y + p[2])).abs() > band {
-                continue;
-            }
+        for q in points.iter().filter(|q| near(p, q, band)) {
             let row = [q.x, q.y, 1.0];
             for i in 0..3 {
                 for j in 0..3 {
@@ -574,7 +590,11 @@ fn fit_ground(points: &[Vec3]) -> Option<[f64; 3]> {
         }
         p = solve3(m, v)?;
     }
-    Some(p)
+    let n = points
+        .iter()
+        .filter(|q| near(p, q, GROUND_BAND_M.1))
+        .count();
+    Some((p, n))
 }
 
 /// Solves the 3x3 system `m x = v` (Cramer's rule).
