@@ -54,6 +54,21 @@ const VIEW_TIMEOUT_S: f64 = 40.0;
 const FACE_GOAL_M: f64 = 0.6;
 /// The legs' radius, the only part that may touch down.
 const LEGS_RADIUS_M: f64 = 0.08;
+/// Time after `--time` for the flight to the landing site and the descent.
+const LANDING_TIME_S: f64 = 120.0;
+
+impl Phase {
+    fn name(&self) -> &'static str {
+        match self {
+            Phase::TakeOff => "taking off",
+            Phase::LookAround { .. } => "looking around",
+            Phase::Explore { .. } => "exploring",
+            Phase::Approach { .. } => "flying to the landing site",
+            Phase::Descend { .. } => "descending",
+            Phase::Landed => "landed",
+        }
+    }
+}
 
 enum Phase {
     TakeOff,
@@ -165,7 +180,12 @@ fn main() {
     let mut since_check_s = 0.0;
     while !matches!(phase, Phase::Landed) {
         let time_s = rig.time_s();
-        assert!(time_s < max_time_s + 120.0, "the mission did not end");
+        if time_s >= max_time_s + LANDING_TIME_S {
+            // Keep the run (the server's trajectories, the report) rather
+            // than lose it to a panic; the report says it did not land.
+            println!("{time_s:.1}s did not land: {}", phase.name());
+            break;
+        }
         for frame in rig.take_frames() {
             map.observe(frame.origin_est, &frame.points_est);
             coverage.see(&frame.points_true);
@@ -307,6 +327,7 @@ fn main() {
     }
     let truth = rig.truth().translation;
     let landing = match apartment.support(truth, 0.12) {
+        _ if !matches!(phase, Phase::Landed) => "NOT landed (out of time)".to_string(),
         Some((lo, hi)) if hi - lo < 0.05 && (truth.y - hi) < 0.25 => {
             if hi < 0.1 {
                 "on the floor, flat".to_string()
@@ -338,7 +359,7 @@ fn main() {
         100.0 * coverage.fraction()
     );
     println!(
-        "landed at {:.0}s at ({:.2}, {:.2}, {:.2}) {landing}; flew {distance_m:.1} m, {} collisions, map knows {} voxels",
+        "ended at {:.0}s at ({:.2}, {:.2}, {:.2}) {landing}; flew {distance_m:.1} m, {} collisions, map knows {} voxels",
         rig.time_s(),
         truth.x,
         truth.y,
