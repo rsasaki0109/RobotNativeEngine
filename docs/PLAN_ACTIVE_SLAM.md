@@ -1047,7 +1047,25 @@ turn once round, fly to 3D next-best views until none is worth it (or
 - **Score.** Observable surface: what rays from the reachable flying space
   (0.45–2.05 m) can hit; seen as in 164.
 
-RESULTS_TABLE
+| pose | explored | surface seen (end) | views | distance | landed | collisions | estimate error (mean / max) | mapper corrections |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| truth (body 0.18 m) | 244 s (time up) | 97.3 % | 31 | 83.4 m | floor, flat | 1 (a door frame) | | |
+| visloc-rs (MP4) | 242 s (time up) | 94.9 % | 29 | 77.0 m | floor, flat, 0.18 m from the site | 0 | 19.1 / 83.0 cm | 47 |
+
+- 27,445 surface voxels are observable from the flying space.
+- On visloc-rs, 90 % is seen at 140 s. After 180 s each view adds under
+  0.5 point: the views left promise 30–60 frontier voxels and mostly do not
+  deliver them.
+- Every view chosen was at 1.5 m, the highest candidate: the camera looks
+  0.35 rad down, so from up there it sees the most. The candidate heights
+  are worth revisiting.
+- The estimate drifts more than on the ground robot (164: 11 cm mean).
+  The drone landed 0.18 m from the site it picked, on the same flat floor.
+  The cause of the larger error is not traced; the flight's tilt and the
+  faster turns are candidates.
+- With the body at 0.18 m the truth run touched a door frame once: the
+  flying space's 3-voxel clearance left about 2 cm. The body is now 0.15 m.
+- A 240 s flight takes about 16 minutes on 4 CPU cores with visloc-rs.
 
 Reproduce (visloc-rs as above):
 
