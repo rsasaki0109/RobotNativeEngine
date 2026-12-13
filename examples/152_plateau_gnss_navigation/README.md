@@ -1269,6 +1269,35 @@ What stands after these checks: neither traffic nor the tilt explains
 why the real scans fit the map so little and do not pull in, and the
 example's traffic model is left as it is.
 
+That leaves the mounting's yaw and lateral offset, which the facades fix
+only loosely. `--self-map` now also reads them off the revisits, with no
+map involved. Two visits the same way share a mounting error and cannot
+see it. Two opposite ways would see it twice over. A clock off by `dt`
+shows up between visits the same way as `dt` times their difference in
+speed. All 262 usable revisits of this drive run the same way. So the
+self-consistency check fixes only the clock: forward offset
++0.11 m + 0.032 s × (v′ − v), so the clock is right to 0.03 s. The yaw
+and lateral offset can then only come from the map. With them moved by
+the bias the PLATEAU matches showed from the true pose (yaw 8.63° to
+9.34°, left 0.31 to 0.56 m, clock +0.543 s, so `--mounting
+9.34,-0.06,0.56,-0.89,0.543,-14.67,0.06`):
+
+| Real scans, point-cloud world | Mounting refitted with tilt | Bias moved into the mounting |
+|------|------|------|
+| from the true pose: offset forward, left, yaw | −0.09 m, +0.25 m, +0.71° | −0.04 m, +0.03 m, +0.22° |
+| from the true pose: error median, yaw p90 | 0.44 m, 1.33° | 0.41 m, 0.91° |
+| from the true pose: fit median | 0.18 | 0.18 |
+| from 1 m and 2° off: error median, yaw left over (median) | 0.70 m, +1.51° | 0.65 m, +1.16° |
+
+The bias goes and the matches tighten. The fit does not move at all.
+The mounting is now known to a few centimetres and a fraction of a
+degree, with the clock checked independently of any map. What is left
+of the gap is the world and the matcher, not the sensor's placement.
+The real scans fit the PLATEAU-and-2023 map at 0.18 against the
+simulation's 0.56. They fit their own street's map at 0.47. From 1 m and
+2° off they still keep most of the yaw error, while the simulated ones
+lose it all.
+
 ### Shadow matching on the drive (`--shadow-matching`)
 
 Which satellites a street hides depends on where across it the antenna
