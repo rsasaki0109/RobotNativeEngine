@@ -1298,6 +1298,46 @@ simulation's 0.56. They fit their own street's map at 0.47. From 1 m and
 2° off they still keep most of the yaw error, while the simulated ones
 lose it all.
 
+Whether a different matcher pulls the real scans in is tested next.
+`--robust-match` matches every eighth scan, real and simulated, from the
+start 1 m and 2° off, in five ways (with the mounting above, the
+point-cloud world and 13 vehicles per 100 m in the simulation). Plain is
+the example's own match. Coarse to fine gates the correspondences at
+3 m, then 2 m, then 1 m. Yaw starts begins from the start's yaw and
+1.5° and 3° either side, and keeps the match with the most of the scan
+on the map. The other two are yaw starts with each start coarse to
+fine, and the plain match without the remapping that keeps the start
+along a weakly pinned direction:
+
+| 257 scans, from 1 m and 2° off | Real: error median / p90 | Real: yaw p90 | Real: fit median | Simulated: error median |
+|------|------|------|------|------|
+| plain | 0.67 / 1.16 m | 2.37° | 0.17 | 0.02 m |
+| coarse to fine | 0.66 / 1.96 m | 3.20° | 0.20 | 0.02 m |
+| yaw starts | **0.59 / 1.23 m** | **2.05°** | 0.19 | 0.02 m |
+| yaw starts, coarse to fine | 0.70 / 2.15 m | 4.09° | 0.20 | 0.02 m |
+| no remapping | 0.67 / 1.16 m | 2.37° | 0.17 | 0.02 m |
+| *plain, from the true pose* | *0.42 / 0.82 m* | *0.96°* | *0.18* | |
+
+An earlier run on every fourth scan also tried leaving out the scan's
+road returns, the points within 0.3 m of the road. The road pins only
+the height, and with the sensor pitched down it is most of the scan.
+Left out, the fit fell (0.14) and nothing else changed.
+
+Yaw starts help the real scans a little. The yaw left over goes from
+1.18° to 0.37° (median), and the error from 0.67 to 0.59 m, against
+0.42 m when the match starts on the truth. Coarse to fine lets the
+clutter in. The wider gate finds more of the scan on the map, but often
+the wrong part of it, so the tails grow (p90 1.96 m). The remapping
+never fires on these scans. On the simulated scans every one of these
+matchers lands at 0.02 m. That is the finding that matters for the
+simulation. Its scans cannot tell matchers apart, because every
+matcher looks perfect on them. Choosing or tuning the robot's matcher
+in this world would rest on a difference that only real scans show.
+The example's matcher is left as it is. The robot tracks from an
+odometry seed centimetres off, where yaw starts would not help and
+would cost five matches a scan. Its `--match-spread` check already
+starts matches around the seed to judge one.
+
 ### Shadow matching on the drive (`--shadow-matching`)
 
 Which satellites a street hides depends on where across it the antenna
