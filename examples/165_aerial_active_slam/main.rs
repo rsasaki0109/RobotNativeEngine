@@ -54,6 +54,9 @@ const VIEW_TIMEOUT_S: f64 = 40.0;
 const FACE_GOAL_M: f64 = 0.6;
 /// The legs' radius, the only part that may touch down.
 const LEGS_RADIUS_M: f64 = 0.08;
+/// Radius of the map region marked occupied where the drone bumped into
+/// something.
+const BUMP_RADIUS_M: f64 = 0.15;
 /// Time after `--time` for the flight to the landing site and the descent.
 const LANDING_TIME_S: f64 = 120.0;
 
@@ -188,6 +191,7 @@ fn main() {
         }
         for frame in rig.take_frames() {
             map.observe(frame.origin_est, &frame.points_est);
+            map.see_texture(&frame.points_est, &frame.textured);
             coverage.see(&frame.points_true);
         }
         let est = rig.estimate();
@@ -227,13 +231,14 @@ fn main() {
                     let chosen = map.best_view(&camera, at, 0.0, weight)?;
                     views += 1;
                     println!(
-                        "{time_s:5.1}s 3D surface seen {:4.1}%; view {views} at ({:.1}, {:.1}, {:.1}) facing {:.0} deg: {} frontier voxels",
+                        "{time_s:5.1}s 3D surface seen {:4.1}%; view {views} at ({:.1}, {:.1}, {:.1}) facing {:.0} deg: {} frontier voxels, {} textured rays",
                         100.0 * coverage.fraction(),
                         chosen.position.x,
                         chosen.position.y,
                         chosen.position.z,
                         chosen.yaw_rad.to_degrees(),
-                        chosen.gain_voxels
+                        chosen.gain_voxels,
+                        chosen.textured_rays
                     );
                     since_check_s = 0.0;
                     Some((chosen, time_s))
@@ -317,6 +322,25 @@ fn main() {
             Phase::Landed => Phase::Landed,
         };
         rig.fly(&apartment, target, yaw, CONTROL_S, radius);
+        if let Some(direction) = rig.take_bump() {
+            // Something the map did not show: mark it where the body
+            // touched it (on the estimate) and plan again from here.
+            let at = rig.estimate().translation;
+            map.mark_bump(at + direction * (radius + BUMP_RADIUS_M), BUMP_RADIUS_M);
+            phase = match phase {
+                Phase::Explore { .. } => Phase::Explore {
+                    view: None,
+                    held_s: 0.0,
+                },
+                Phase::Approach { .. } => match map.landing_site(at) {
+                    Some((site, path)) => Phase::Approach { site, path },
+                    None => Phase::Descend {
+                        site: Vec3::new(at.x, 0.0, at.z),
+                    },
+                },
+                other => other,
+            };
+        }
         let now = rig.truth().translation;
         distance_m += (now - last).length();
         last = now;

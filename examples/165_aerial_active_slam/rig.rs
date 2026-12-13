@@ -96,6 +96,8 @@ pub(crate) struct DepthFrame {
     pub(crate) points_true: Vec<Vec3>,
     pub(crate) origin_est: Vec3,
     pub(crate) points_est: Vec<Vec3>,
+    /// Whether the image around each point has texture a tracker can use.
+    pub(crate) textured: Vec<bool>,
 }
 
 pub(crate) struct Rig {
@@ -121,6 +123,10 @@ pub(crate) struct Rig {
     /// Where each collision happened.
     pub(crate) contacts: Vec<Vec3>,
     in_contact: bool,
+    /// The direction the drone was moving in when it last bumped into
+    /// something, until [`Rig::take_bump`] (what a flight controller feels
+    /// as a jolt in the accelerometer).
+    bump: Option<Vec3>,
     pub(crate) corrections: usize,
 }
 
@@ -187,6 +193,7 @@ impl Rig {
             collisions: 0,
             contacts: Vec::new(),
             in_contact: false,
+            bump: None,
             corrections: 0,
         };
         rig.imu(Vec3::ZERO, Vec3::new(0.0, GRAVITY, 0.0));
@@ -221,6 +228,11 @@ impl Rig {
     pub(crate) fn estimate_yaw(&self) -> f64 {
         let x = self.estimate.rotation * Vec3::X;
         (-x.z).atan2(x.x)
+    }
+
+    /// The direction of the last bump since the last call, if any.
+    pub(crate) fn take_bump(&mut self) -> Option<Vec3> {
+        self.bump.take()
     }
 
     /// Takes the depth camera's frames since the last call.
@@ -269,6 +281,13 @@ impl Rig {
                 if !self.in_contact {
                     self.collisions += 1;
                     self.contacts.push(after.translation);
+                    let moved = after.translation - before.translation;
+                    let direction = if moved.length() > 1e-6 {
+                        moved
+                    } else {
+                        velocity_before
+                    };
+                    self.bump = Some(direction.normalize_or_zero());
                 }
                 self.in_contact = true;
                 after.translation = before.translation;
@@ -324,6 +343,7 @@ impl Rig {
         let name = format!("{t}.png");
         let model = camera_model();
         let mut depth = Vec::new();
+        let mut texture = Vec::new();
         for (side, lateral) in [("cam0", -0.5 * BASELINE_M), ("cam1", 0.5 * BASELINE_M)] {
             if side == "cam1" && self.server.is_none() {
                 continue;
@@ -350,6 +370,7 @@ impl Rig {
             }
             if side == "cam0" {
                 depth.clone_from(&pass.depth.depth_m);
+                texture = texture_mask(&pass.color.rgba8);
                 if (self.tick / IMU_PER_FRAME).is_multiple_of(PREVIEW_EVERY) {
                     write_rgb_png(
                         &self.dir.join(format!("preview_rgb/cam0/{name}")),
@@ -394,11 +415,12 @@ impl Rig {
         let cam_pose = |body: Transform3| model.pose_of(body);
         let (origin_true, rot_true) = cam_pose(truth);
         let (origin_est, rot_est) = cam_pose(self.estimate);
-        let local = back_project(&depth, &model);
+        let (local, textured) = back_project(&depth, &texture, &model);
         self.frames.push(DepthFrame {
             points_true: local.iter().map(|p| origin_true + rot_true * *p).collect(),
             origin_est,
             points_est: local.iter().map(|p| origin_est + rot_est * *p).collect(),
+            textured,
         });
     }
 
@@ -489,12 +511,16 @@ impl CameraModel {
 }
 
 /// Every 4th pixel's point within [`RANGE_M`], in the camera (`OpenCV`).
-fn back_project(depth: &[f32], model: &CameraModel) -> Vec<Vec3> {
+/// Camera-frame points for every 4th pixel with depth in range, and
+/// whether each sits on texture (see [`texture_mask`]).
+fn back_project(depth: &[f32], texture: &[bool], model: &CameraModel) -> (Vec<Vec3>, Vec<bool>) {
     let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
     let mut points = Vec::new();
+    let mut textured = Vec::new();
     for v in (0..HEIGHT as usize).step_by(4) {
         for u in (0..WIDTH as usize).step_by(4) {
-            let d = f64::from(depth[v * WIDTH as usize + u]);
+            let i = v * WIDTH as usize + u;
+            let d = f64::from(depth[i]);
             if !(d > 0.05 && d <= RANGE_M) {
                 continue;
             }
@@ -503,9 +529,59 @@ fn back_project(depth: &[f32], model: &CameraModel) -> Vec<Vec3> {
                 (v as f64 + 0.5 - cy) / model.focal_px * d,
                 d,
             ));
+            textured.push(texture.get(i).copied().unwrap_or(false));
         }
     }
-    points
+    (points, textured)
+}
+
+/// Mean intensity gradient (|dx| + |dy|, 0–255 grey levels) over a window
+/// at or above which a pixel counts as textured: edges and grain pass,
+/// blank walls do not.
+const TEXTURE_GRADIENT: f64 = 2.0;
+/// Half the side of that window (px).
+const TEXTURE_HALF_WINDOW: usize = 4;
+
+/// Which pixels of an RGBA image sit on texture a feature tracker can
+/// follow.
+fn texture_mask(rgba: &[u8]) -> Vec<bool> {
+    let (w, h) = (WIDTH as usize, HEIGHT as usize);
+    let grey = |x: usize, y: usize| {
+        let p = &rgba[4 * (y * w + x)..];
+        0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2])
+    };
+    // An integral image of the gradient, one row and column of padding.
+    let mut sum = vec![0.0; (w + 1) * (h + 1)];
+    for y in 0..h {
+        let mut row = 0.0;
+        for x in 0..w {
+            let g = grey(x, y);
+            let dx = if x + 1 < w {
+                (grey(x + 1, y) - g).abs()
+            } else {
+                0.0
+            };
+            let dy = if y + 1 < h {
+                (grey(x, y + 1) - g).abs()
+            } else {
+                0.0
+            };
+            row += dx + dy;
+            sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row;
+        }
+    }
+    let r = TEXTURE_HALF_WINDOW;
+    let mut mask = vec![false; w * h];
+    for y in 0..h {
+        let (y0, y1) = (y.saturating_sub(r), (y + r + 1).min(h));
+        for x in 0..w {
+            let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(w));
+            let total = sum[y1 * (w + 1) + x1] - sum[y0 * (w + 1) + x1] - sum[y1 * (w + 1) + x0]
+                + sum[y0 * (w + 1) + x0];
+            mask[y * w + x] = total / ((y1 - y0) * (x1 - x0)) as f64 >= TEXTURE_GRADIENT;
+        }
+    }
+    mask
 }
 
 fn start_server(server: &str, dir: &Path) -> Server {
