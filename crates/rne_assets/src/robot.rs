@@ -172,9 +172,6 @@ pub struct DiffDriveRobotAsset {
     /// Initial base translation in meters.
     #[serde(default = "default_initial_translation_m")]
     pub initial_translation_m: [f64; 3],
-    /// Initial heading in radians about +Y (up): 0 faces +X, positive turns toward -Z.
-    #[serde(default)]
-    pub initial_yaw_rad: f64,
     /// Wheel actuation model used when spawning the robot.
     ///
     /// `kinematic` (the default) moves the base straight from the wheel commands and
@@ -284,7 +281,6 @@ impl DiffDriveRobotAsset {
             base_half_extents_m: vec3_from_array(self.base_half_extents_m),
             max_wheel_velocity_rad_s: self.max_wheel_velocity_rad_s,
             initial_translation_m: vec3_from_array(self.initial_translation_m),
-            initial_yaw_rad: self.initial_yaw_rad,
             drive_mode: self.drive_mode,
         }
     }

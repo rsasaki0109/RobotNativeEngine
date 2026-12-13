@@ -1532,59 +1532,6 @@ mod tests {
     }
 
     #[test]
-    fn initial_yaw_turns_the_robot_before_it_moves() {
-        let directory =
-            std::env::temp_dir().join(format!("rne-initial-yaw-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("temp dir");
-        for mode in ["kinematic", "joint_driven"] {
-            std::fs::write(
-                directory.join(format!("{mode}.rne.robot.toml")),
-                format!(
-                    "kind = \"diff_drive\"\nmodel_name = \"yawed\"\n[diff_drive]\n\
-                     wheel_radius_m = 0.035\ntrack_width_m = 0.15\n\
-                     base_half_extents_m = [0.07, 0.04, 0.06]\n\
-                     initial_translation_m = [1.0, 0.08, 2.0]\n\
-                     initial_yaw_rad = {}\ndrive_mode = \"{mode}\"\n",
-                    std::f64::consts::FRAC_PI_2
-                ),
-            )
-            .expect("robot asset");
-            let scene_path = directory.join(format!("{mode}.rne.scene.toml"));
-            std::fs::write(
-                &scene_path,
-                format!(
-                    "[world]\ngravity_m_s2 = [0.0, -9.81, 0.0]\nseed = 3\n[ground]\n\
-                     enabled = true\n[[robots]]\npath = \"{mode}.rne.robot.toml\"\n"
-                ),
-            )
-            .expect("scene asset");
-            let mut sim = DiffDriveSim::from_scene_path(&scene_path).expect("load scene");
-            let start = sim.reset();
-            assert!(
-                (start.base_yaw_rad - std::f64::consts::FRAC_PI_2).abs() < 1e-6,
-                "{mode}: start yaw {}",
-                start.base_yaw_rad
-            );
-            let mut obs = start;
-            for _ in 0..120 {
-                obs = sim.step(6.0, 6.0);
-            }
-            // Facing -Z, forward motion decreases z and leaves x unchanged.
-            assert!(
-                obs.base_z_m < start.base_z_m - 0.3,
-                "{mode}: z {}",
-                obs.base_z_m
-            );
-            assert!(
-                (obs.base_x_m - start.base_x_m).abs() < 0.05,
-                "{mode}: x {}",
-                obs.base_x_m
-            );
-        }
-        std::fs::remove_dir_all(&directory).ok();
-    }
-
-    #[test]
     fn world_random_snapshot_restores_main_stream_position() {
         let scene_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../rne_assets/tests/fixtures/episode_diff_drive.rne.scene.toml");

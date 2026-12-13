@@ -53,8 +53,6 @@ pub struct DiffDriveConfig {
     pub model_name: String,
     /// Initial base translation in meters.
     pub initial_translation_m: Vec3,
-    /// Initial heading in radians about +Y (up): 0 faces +X, positive turns toward -Z.
-    pub initial_yaw_rad: f64,
     /// Wheel radius in meters.
     pub wheel_radius_m: f64,
     /// Track width in meters.
@@ -72,7 +70,6 @@ impl Default for DiffDriveConfig {
         Self {
             model_name: "diff_drive".into(),
             initial_translation_m: Vec3::new(0.0, 0.25, 0.0),
-            initial_yaw_rad: 0.0,
             wheel_radius_m: 0.1,
             track_width_m: 0.45,
             base_half_extents_m: Vec3::new(0.25, 0.15, 0.2),
@@ -116,9 +113,6 @@ pub fn spawn_diff_drive_robot(world: &mut World, config: &DiffDriveConfig) -> Di
     // the chassis bottom so the wheel radius provides ground clearance.
     let wheel_offset = Vec3::new(0.0, -config.base_half_extents_m.y, 0.0);
     let base_translation = base_translation_for_mode(config, wheel_offset.y);
-    // Body-frame offsets below are rotated by the initial heading; joint anchors stay
-    // in the parent's frame and need no change.
-    let heading = Quat::from_rotation_y(config.initial_yaw_rad);
 
     world.entity_mut(robot).insert(Robot {
         robot_id: RobotId::default(),
@@ -136,7 +130,7 @@ pub fn spawn_diff_drive_robot(world: &mut World, config: &DiffDriveConfig) -> Di
             robot,
             name: "base_link".into(),
         },
-        Transform3::from_translation_rotation(base_translation, heading),
+        Transform3::from_translation_rotation(base_translation, Quat::IDENTITY),
         RigidBody {
             body_type: base_body_type,
             mass_kg: 5.0,
@@ -149,8 +143,7 @@ pub fn spawn_diff_drive_robot(world: &mut World, config: &DiffDriveConfig) -> Di
         (left_wheel, "left_wheel", -half_track, left_actuator),
         (right_wheel, "right_wheel", half_track, right_actuator),
     ] {
-        let wheel_translation =
-            base_translation + heading * Vec3::new(0.0, wheel_offset.y, z_offset);
+        let wheel_translation = base_translation + Vec3::new(0.0, wheel_offset.y, z_offset);
         world.entity_mut(wheel).insert((
             Link {
                 robot,
@@ -166,7 +159,7 @@ pub fn spawn_diff_drive_robot(world: &mut World, config: &DiffDriveConfig) -> Di
                 position: 0.0,
                 velocity: 0.0,
             },
-            Transform3::from_translation_rotation(wheel_translation, heading),
+            Transform3::from_translation_rotation(wheel_translation, Quat::IDENTITY),
         ));
 
         if config.drive_mode == DiffDriveDriveMode::JointDriven {
@@ -255,7 +248,7 @@ pub fn spawn_diff_drive_robot(world: &mut World, config: &DiffDriveConfig) -> Di
                     robot,
                     name: name.into(),
                 },
-                Transform3::from_translation_rotation(base_translation + heading * offset, heading),
+                Transform3::from_translation_rotation(base_translation + offset, Quat::IDENTITY),
                 RigidBody {
                     body_type: RigidBodyType::Dynamic,
                     mass_kg: 0.05,
