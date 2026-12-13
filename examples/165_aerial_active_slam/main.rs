@@ -42,7 +42,7 @@ const TAKEOFF_M: f64 = 1.0;
 /// Control period.
 const CONTROL_S: f64 = 0.1;
 /// The carrot's distance ahead along the path.
-const LOOKAHEAD_M: f64 = 0.5;
+const LOOKAHEAD_M: f64 = 0.35;
 /// Arrival tolerances, and how long to hold a view.
 const ARRIVE_M: f64 = 0.15;
 const ARRIVE_RAD: f64 = 0.15;
@@ -256,12 +256,9 @@ fn main() {
                             since_check_s = 0.0;
                             !map.path_clear(&v.path, 1)
                         };
-                        if blocked || time_s - since > VIEW_TIMEOUT_S {
-                            Phase::Explore {
-                                view: None,
-                                held_s: 0.0,
-                            }
-                        } else if arrived && held_s + CONTROL_S >= HOLD_S {
+                        let timed_out = time_s - since > VIEW_TIMEOUT_S;
+                        let done = arrived && held_s + CONTROL_S >= HOLD_S;
+                        if blocked || timed_out || done {
                             Phase::Explore {
                                 view: None,
                                 held_s: 0.0,

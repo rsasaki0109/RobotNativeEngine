@@ -54,7 +54,7 @@ const ACCEL_NOISE: f64 = 0.016;
 const GYRO_NOISE: f64 = 0.000_282;
 const GRAVITY: f64 = 9.81;
 /// The drone's radius, propellers included.
-pub(crate) const DRONE_RADIUS_M: f64 = 0.18;
+pub(crate) const DRONE_RADIUS_M: f64 = 0.15;
 /// The body centre's height when resting on its legs.
 pub(crate) const REST_HEIGHT_M: f64 = 0.12;
 

@@ -48,6 +48,9 @@ parser.add_argument("--voxel", type=float, default=0.04)
 parser.add_argument("--trunc", type=float, default=0.12)
 parser.add_argument("--max-depth", type=float, default=4.0)
 parser.add_argument("--cut", type=float, default=1.9)
+parser.add_argument("--aerial", action="store_true",
+                    help="an example 165 run: the trajectory is drawn where the drone flew, "
+                         "and the floor is its pad's (--poses slam/trajectory_truth.tum without --visloc)")
 parser.add_argument("--fps", type=float, default=20)
 parser.add_argument("--surface", choices=("raycast", "points"), default="raycast")
 parser.add_argument("--orbit", type=float, default=6.0, help="seconds of the final turn")
@@ -115,7 +118,13 @@ if not frames:
     raise SystemExit("no frame has both a depth image and a pose")
 print(f"{len(frames)} frames")
 
-FLOOR_Z = float(np.median([T[2, 3] for _, _, _, T in frames])) - 0.35 - BASE_HEIGHT_M
+# The floor: below a ground robot's camera (example 164's rig), or below the
+# drone's take-off point (example 165's resting body height, 0.12 m; the VIO
+# world's origin is the body at the first frame).
+if args.aerial:
+    FLOOR_Z = -0.12
+else:
+    FLOOR_Z = float(np.median([T[2, 3] for _, _, _, T in frames])) - 0.35 - BASE_HEIGHT_M
 
 v, u = np.mgrid[0:IMG_H, 0:IMG_W]
 RAY_X = (u - CX) / FX
@@ -441,7 +450,10 @@ for k, (t, rgb_path, depth_path, T) in enumerate(frames):
     rgb_img = Image.open(rgb_path).convert("RGB")
     depth = load_depth(depth_path)
     integrate(np.asarray(rgb_img, np.float32), depth, T)
-    path_pts.append(T[:3, 3] - np.array([0, 0, 0.35 + BASE_HEIGHT_M]) + np.array([0, 0, 0.02]))
+    if args.aerial:
+        path_pts.append((T @ np.linalg.inv(T_IMU_CAM))[:3, 3])
+    else:
+        path_pts.append(T[:3, 3] - np.array([0, 0, 0.35 + BASE_HEIGHT_M]) + np.array([0, 0, 0.02]))
     path_t.append(t)
     if k % args.render_every and k != len(frames) - 1:
         continue
