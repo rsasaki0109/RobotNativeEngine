@@ -1,0 +1,1 @@
+- Example 152 holds back a fog-loosened lidar match while the last second's matches pull the estimate harder than their covariance allows, if an RTK fixed solution arrived in the last 5 s: the park's worst slip at 100 m visibility (max 6.2 m) goes, and Nishi-Shinjuku is unchanged.

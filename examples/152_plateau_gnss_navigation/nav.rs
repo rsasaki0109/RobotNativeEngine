@@ -259,6 +259,8 @@ impl Localizer {
             open_ground,
             lidarloc,
             foggy,
+            innovations,
+            last_fixed_s,
         } = state;
         let spread = match lidar3d::match_spread() {
             WhenToApply::Off => false,
@@ -310,6 +312,14 @@ impl Localizer {
                             m
                         }
                     });
+                    let tracking = *foggy && h.source() == LocalizationSource::Lidar;
+                    let m = if tracking {
+                        let anchored = t - *last_fixed_s <= SLIP_FIXED_RECENT_S;
+                        m.filter(|m| !(slipping(innovations, m, h.pose(), t) && anchored))
+                    } else {
+                        innovations.clear();
+                        m
+                    };
                     *last_fit = m.map(|m| m.fit_fraction);
                     h.update_lidar_match(m.as_ref(), t).expect("lidar");
                 }
@@ -385,6 +395,51 @@ fn timeout_s(route: &[(f64, f64)]) -> f64 {
     TIMEOUT_S.max(TIMEOUT_S_PER_M * route_m)
 }
 
+/// Window, seconds, of [`slipping`].
+const SLIP_WINDOW_S: f64 = 1.0;
+
+/// How recently, seconds, an RTK fixed solution must have arrived for
+/// [`slipping`] matches to be held back: under open sky the fixes catch
+/// the robot once the matches stop, while among buildings the loosened
+/// matches are all that holds it.
+const SLIP_FIXED_RECENT_S: f64 = 5.0;
+
+/// Largest mean normalized squared innovation of the fog-loosened matches
+/// over [`SLIP_WINDOW_S`] (an honest covariance would average 2; the
+/// loosened one, while tracking holds, averages 0.04).
+const SLIP_MAX_MEAN: f64 = 1.0;
+
+/// Whether the fog-loosened matches keep pulling the estimate harder than
+/// their covariance allows: each passes the hybrid's gate, but together
+/// they drag the estimate off the map's structure. Records `m`'s
+/// normalized squared innovation against `estimate` (matches the gate
+/// would reject anyway are left out) and judges the window's mean.
+fn slipping(
+    window: &mut std::collections::VecDeque<(f64, f64)>,
+    m: &rne_slam::PointCloudMatch,
+    estimate: Pose2d,
+    t: f64,
+) -> bool {
+    let (dx, dy) = (m.pose.x_m - estimate.x_m, m.pose.y_m - estimate.y_m);
+    let [[a, b], [_, d]] = m.position_covariance_m2;
+    let det = a * d - b * b;
+    if det <= 0.0 {
+        return false;
+    }
+    let nis = (d * dx * dx - 2.0 * b * dx * dy + a * dy * dy) / det;
+    if nis <= 16.0 {
+        window.push_back((t, nis));
+    }
+    while window
+        .front()
+        .is_some_and(|(at, _)| *at < t - SLIP_WINDOW_S)
+    {
+        window.pop_front();
+    }
+    !window.is_empty()
+        && window.iter().map(|(_, v)| v).sum::<f64>() / window.len() as f64 > SLIP_MAX_MEAN
+}
+
 /// Position sigma, meters, below which the localizer counts as placed.
 const PLACED_SIGMA_M: f64 = 1.0;
 
@@ -423,6 +478,11 @@ struct MatchState {
     lidarloc: Option<lidar3d::Tracker>,
     /// Whether [`lidar3d::FogDetector`] finds dense fog in the latest scan.
     foggy: bool,
+    /// Times and normalized squared innovations of the latest fog-loosened
+    /// matches, over [`SLIP_WINDOW_S`].
+    innovations: std::collections::VecDeque<(f64, f64)>,
+    /// Time of the latest RTK fixed solution, seconds.
+    last_fixed_s: f64,
 }
 
 impl MatchState {
@@ -435,6 +495,15 @@ impl MatchState {
             open_ground: false,
             lidarloc,
             foggy: false,
+            innovations: std::collections::VecDeque::new(),
+            last_fixed_s: f64::NEG_INFINITY,
+        }
+    }
+
+    /// Notes the time of an RTK fixed solution for the slip check.
+    fn note_fix(&mut self, fix: Option<&AbsolutePositionFix>, t: f64) {
+        if fix.is_some_and(|f| f.kind == FixKind::Fixed) {
+            self.last_fixed_s = t;
         }
     }
 }
@@ -1123,7 +1192,12 @@ impl RunReport {
         (rmse, self.errors.iter().copied().fold(0.0, f64::max))
     }
 
-    fn record_sky(&mut self, epoch: &rne_gnss::GnssEpoch) {
+    /// Counts the sky of the receiver's latest epoch, if it is the one at
+    /// `now` (GNSS time, seconds).
+    fn record_sky(&mut self, epoch: Option<&rne_gnss::GnssEpoch>, now: f64) {
+        let Some(epoch) = epoch.filter(|e| (e.time_s - now).abs() < 1.0e-9) else {
+            return;
+        };
         self.epochs += 1;
         self.tracked += epoch
             .observations
@@ -1355,22 +1429,20 @@ pub(crate) fn run(
         // the very satellites that could relocalize it.
         let map_aid =
             options.map_aided_gnss && hybrid.source() != LocalizationSource::DeadReckoning;
+        let now = SKY_EPOCH_S + t;
         let outputs: Vec<GnssOutput> = gnss.step(
             &scene,
             map_aid.then_some(&model),
             &constellation,
             body(truth),
             body(hybrid.pose()),
-            SKY_EPOCH_S + t,
+            now,
         );
-        if let Some(epoch) = gnss.rear_epoch() {
-            if (epoch.time_s - (SKY_EPOCH_S + t)).abs() < 1.0e-9 {
-                report.record_sky(epoch);
-            }
-        }
+        report.record_sky(gnss.rear_epoch(), now);
         for output in &outputs {
             last_label = Some(output.label);
             let decision = hybrid.update_gnss(output.fix.as_ref(), output.heading.as_ref(), t);
+            lidar3d_state.matching.note_fix(output.fix.as_ref(), t);
             // No solution, ever: it hands over to the LiDAR at once.
             ghost
                 .iter_mut()
@@ -1919,6 +1991,39 @@ pub(crate) fn gaussian(rng: &mut DeterministicRng) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steady_pulls_beyond_the_covariance_count_as_slipping() {
+        let at = |x_m: f64| rne_slam::PointCloudMatch {
+            pose: Pose2d::new(x_m, 0.0, 0.0),
+            z_m: 0.0,
+            position_covariance_m2: [[0.1, 0.0], [0.0, 0.1]],
+            yaw_variance_rad2: 1.0e-4,
+            rmse_m: 0.05,
+            inlier_fraction: 0.8,
+            fit_fraction: 0.8,
+            converged: true,
+        };
+        let estimate = Pose2d::new(0.0, 0.0, 0.0);
+        let mut window = std::collections::VecDeque::new();
+        // Tracking: 0.1 m pulls against 0.1 m² average 0.1.
+        for i in 0..10 {
+            assert!(!slipping(
+                &mut window,
+                &at(0.1),
+                estimate,
+                0.1 * f64::from(i)
+            ));
+        }
+        // A slip: 0.5 m pulls (2.5 each) lift the 1 s mean past 1.
+        let slipped =
+            (10..20).any(|i| slipping(&mut window, &at(0.5), estimate, 0.1 * f64::from(i)));
+        assert!(slipped);
+        // A jump the gate rejects anyway is left out of the window.
+        let mut window = std::collections::VecDeque::new();
+        assert!(!slipping(&mut window, &at(5.0), estimate, 0.0));
+        assert!(window.is_empty());
+    }
 
     #[test]
     fn astar_goes_around_a_wall_and_keeps_clear_of_it() {

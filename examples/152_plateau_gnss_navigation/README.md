@@ -2459,7 +2459,24 @@ goal not reached).
 Among the buildings the fog-loosened matches are what hold the robot,
 and each one held back leaves it on odometry with only canyon fixes to
 lean on. The bar was picked on those four runs, three of them in the
-park, so it does not carry over. The check was not adopted.
+park, so it does not carry over. The check was not adopted in that form.
+
+What it lacked was a reason to trust anything but the matches. So it now
+holds a slipping match back only if an RTK fixed solution arrived within
+the last 5 s. Under open sky the fixes catch the robot once the matches
+stop; among buildings, with no recent fix, the matches go on holding
+it. Over the same ten seeds, Nishi-Shinjuku came back to where it was
+(at 50 m a mean of 0.32 m against 0.31 m and a median of 0.25 m against
+0.26 m; at 100 m 0.11 m on nine seeds, 0.12 m on one), and every run
+reached its goal.
+The park at 100 m kept the gain: its mean went from 0.26 to 0.18 m and
+its worst max from 6.2 to 3.6 m, with seed 4 at 0.17 m instead of
+0.79 m. At 50 m it moved within chance: the median went from 0.35 to
+0.30 m, the mean from 0.33 to 0.34 m (seed 3 0.35 to 0.66 m, seed 8
+0.38 to 0.51 m), and the worst max stayed at 3.7 m. Clear air does not
+use the check. Only the long slip at 100 m clearly went away. The rest
+is within the 0.13 m that ten seeds can tell apart, and the bar of 1 and
+the 5 s were both chosen with these runs in view.
 
 At 200 m the leafless map needs neither flag (0.07-0.10 m without,
 0.09-0.12 m with: the spread check drops good matches along with the
