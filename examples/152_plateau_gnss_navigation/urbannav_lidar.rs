@@ -1243,20 +1243,34 @@ fn sensor_speed(city: &PlateauCity, refs: &[Reference], scan: &Scan, mount: Moun
 
 /// Revisits matched from the true pose: per pair, whether the visits ran
 /// the same way (headings within 45°) or opposite ways (within 45° of
-/// 180°), the two visits' summed speed (m/s), and the match's offset
-/// (forward, left, meters; yaw, degrees) in the scan's frame.
+/// 180°), the scan's speed and the other visit's (m/s), and the match's
+/// offset (forward, left, meters; yaw, degrees) in the scan's frame.
 ///
 /// A mounting off by `e` forward and `l` left, and a clock off by `dt`,
 /// place each scan `e + v dt` too far ahead and `l` too far left, along
-/// its own heading. Two visits the same way share the error and see none
-/// of it; two opposite ways see it twice: forward offset
-/// `-2e - dt (v + v')`, left `-2l`. The mounting's yaw turns each scan
-/// about its own sensor, which the match on the other visit's map hardly
-/// sees either way.
+/// its own heading; the other visit's map is off the same way along its
+/// heading. Two visits the same way see `dt (v' - v)` forward of it; two
+/// opposite ways `-2e - dt (v + v')` forward and `-2l` left. The
+/// mounting's yaw turns each scan about its own sensor, which the match on
+/// the other visit's map hardly sees either way.
 #[derive(Default)]
 struct Revisits {
-    same: Vec<(f64, [f64; 3])>,
-    opposite: Vec<(f64, [f64; 3])>,
+    same: Vec<(f64, f64, [f64; 3])>,
+    opposite: Vec<(f64, f64, [f64; 3])>,
+}
+
+/// Least-squares line `y = a + b x`, as `(a, b, n)`.
+fn line_fit(points: &[(f64, f64)]) -> (f64, f64, usize) {
+    let n = points.len() as f64;
+    let (sx, sy) = points
+        .iter()
+        .fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
+    let (mx, my) = (sx / n.max(1.0), sy / n.max(1.0));
+    let (sxx, sxy) = points.iter().fold((0.0, 0.0), |a, p| {
+        (a.0 + (p.0 - mx).powi(2), a.1 + (p.0 - mx) * (p.1 - my))
+    });
+    let b = if sxx > 1.0e-9 { sxy / sxx } else { 0.0 };
+    (my - b * mx, b, points.len())
 }
 
 impl Revisits {
@@ -1269,7 +1283,7 @@ impl Revisits {
             (b.sensor.x_m - a.sensor.x_m).hypot(b.sensor.y_m - a.sensor.y_m) / 2.0
         };
         let (s, o) = (&placed[k].sensor, &placed[j].sensor);
-        let turn = (o.yaw_rad - s.yaw_rad).sin_cos();
+        let turn = (o.yaw_rad - s.yaw_rad).cos();
         let d = rotate_z(
             Vec3::new(m.pose.x_m - s.x_m, m.pose.y_m - s.y_m, 0.0),
             -s.yaw_rad,
@@ -1277,20 +1291,20 @@ impl Revisits {
         let dyaw = (m.pose.yaw_rad - s.yaw_rad + std::f64::consts::PI)
             .rem_euclid(std::f64::consts::TAU)
             - std::f64::consts::PI;
-        let entry = (speed(k) + speed(j), [d.x, d.y, dyaw.to_degrees()]);
-        if turn.1 > std::f64::consts::FRAC_1_SQRT_2 {
+        let entry = (speed(k), speed(j), [d.x, d.y, dyaw.to_degrees()]);
+        if turn > std::f64::consts::FRAC_1_SQRT_2 {
             self.same.push(entry);
-        } else if turn.1 < -std::f64::consts::FRAC_1_SQRT_2 {
+        } else if turn < -std::f64::consts::FRAC_1_SQRT_2 {
             self.opposite.push(entry);
         }
     }
 
-    /// Prints the median offsets of each kind, and the mounting the
-    /// opposite visits call for: forward offset fitted by least squares
-    /// as `a + b (v + v')` (so `e = -a / 2`, `dt = -b`), left `-2l`.
+    /// Prints the median offsets of each kind, and the clock (from the
+    /// visits the same way: forward offset against `v' - v`) and the
+    /// offsets (from the visits opposite ways, if any) they call for.
     fn print(&self, mount: Mounting) {
-        let median = |v: &[(f64, [f64; 3])], i: usize| {
-            let mut x: Vec<f64> = v.iter().map(|e| e.1[i]).collect();
+        let median = |v: &[(f64, f64, [f64; 3])], i: usize| {
+            let mut x: Vec<f64> = v.iter().map(|e| e.2[i]).collect();
             x.sort_by(f64::total_cmp);
             x.get(x.len() / 2).copied().unwrap_or(f64::NAN)
         };
@@ -1307,29 +1321,33 @@ impl Revisits {
                 median(v, 2)
             );
         }
-        // Forward offset against summed speed, least squares on the
-        // offsets within 1.5 m (failed matches left out).
-        let fit: Vec<(f64, f64)> = self
-            .opposite
-            .iter()
-            .filter(|e| e.1[0].abs() < 1.5)
-            .map(|e| (e.0, e.1[0]))
-            .collect();
-        let n = fit.len() as f64;
-        if n < 10.0 {
-            return;
-        }
-        let (sx, sy) = fit.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
-        let (mx, my) = (sx / n, sy / n);
-        let (sxx, sxy) = fit.iter().fold((0.0, 0.0), |a, p| {
-            (a.0 + (p.0 - mx).powi(2), a.1 + (p.0 - mx) * (p.1 - my))
-        });
-        let b = if sxx > 1.0e-9 { sxy / sxx } else { 0.0 };
-        let a = my - b * mx;
-        let (e, dt, l) = (-a / 2.0, -b, -median(&self.opposite, 1) / 2.0);
+        // Failed matches (offsets of 1.5 m or more) left out.
+        let (a, dt, n) = line_fit(
+            &self
+                .same
+                .iter()
+                .filter(|e| e.2[0].abs() < 1.5)
+                .map(|e| (e.1 - e.0, e.2[0]))
+                .collect::<Vec<_>>(),
+        );
         println!(
-            "  so the mounting is off by {e:+.2} m forward, {l:+.2} m left, clock {dt:+.3} s: \
-             --mounting {:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2}",
+            "  the same way, forward offset against the speed difference ({n} scans): \
+             {a:+.2} m {dt:+.3} s x (v' - v), so the clock is off by {dt:+.3} s"
+        );
+        let (mut e, mut l) = (0.0, 0.0);
+        if self.opposite.len() >= 10 {
+            let (a, _, _) = line_fit(
+                &self
+                    .opposite
+                    .iter()
+                    .filter(|e| e.2[0].abs() < 1.5)
+                    .map(|e| (e.0 + e.1, e.2[0] + dt * (e.0 + e.1)))
+                    .collect::<Vec<_>>(),
+            );
+            (e, l) = (-a / 2.0, -median(&self.opposite, 1) / 2.0);
+        }
+        println!(
+            "  so: --mounting {:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2}",
             mount.yaw_rad.to_degrees(),
             mount.offset_m.x - e,
             mount.offset_m.y - l,
