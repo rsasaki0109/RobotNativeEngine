@@ -1025,6 +1025,38 @@ end before the next whole second go unseen. The tables and mixtures are
 measured, not tuned to the fix rate; they come from one receiver on one
 car, on one day.
 
+How far off are the solutions that are not fixed? The fixed share is
+only part of what the navigation sees: on the drive four in five
+solutions are float or single, and those are what a robot gets in the
+fog stretches where its LiDAR slips. The same 5 Hz runs, every
+solution's horizontal error against the reference (on the real data the
+antenna against the Applanix reference point, which also holds a small
+lever arm), and that error over the horizontal sigma the solution
+reported:
+
+| 5 Hz, GPS + Galileo + QZSS (+ BeiDou) | Real | Simulated |
+|------|------|------|
+| float: error median / p90 | 2.5 / 17.6 m (2.9 / 17.3 m) | 2.6 / 30.9 m (2.2 / 31.8 m) |
+| float: error / sigma, median | 18 (20) | 18 (15) |
+| single: error median / p90 | 12.7 / 34.9 m (12.3 / 32.1 m) | 6.3 / 36.3 m (8.4 / 54.5 m) |
+| single: error / sigma, median | 1.2 (1.1) | 0.6 (0.8) |
+| fixed: error / sigma, over 3 | 20 % (12 %) | 17 % (14 %) |
+
+The float solutions match where it counts for the localizer: as often
+metres off as on the real drive (median 2.5 against 2.6 m) and just as
+overconfident. On both, a float's reported sigma is a twentieth of its
+error, so a filter that took it at its word would be dragged metres off;
+the example's gates were tuned against the simulated ones, and the
+real ones behave the same. The simulated floats have a heavier tail
+(p90 31 against 18 m). The single solutions are too good by half in the
+middle (median 6-8 against 12-13 m) with the tail about right, and their
+reported sigma is honest on both. A fixed solution more than three of
+its sigmas off, a wrong fix, is about as common on both (12-20 %). The
+localizer hands over to GNSS only on fixed solutions, or on floats
+while dead reckoning, never on singles, so the too-kind singles touch
+it little. This is one drive, one receiver, and the errors of
+consecutive solutions are far from independent.
+
 The baseline, tried in simulation (`--base-km D --base-height 30`, the
 base moved along the line to the real one and set 30 m above the ground
 plane; the real base's ellipsoidal height, 59.7 m, puts it below the

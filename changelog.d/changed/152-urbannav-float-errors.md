@@ -1,0 +1,1 @@
+- `--urbannav-rtk` now also prints the float and single solutions' horizontal errors and every kind's error over its reported sigma. Example 152's README compares them on the UrbanNav Shinjuku drive: the simulated floats match the real ones (median 2.6 against 2.5 m, both about 18 times their reported sigma), and the simulated singles are half as far off in the median.

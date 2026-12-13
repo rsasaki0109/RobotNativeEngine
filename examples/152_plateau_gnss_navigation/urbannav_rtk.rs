@@ -143,19 +143,34 @@ impl Drive {
     }
 }
 
-/// RTK solution counts (none, single, float, fixed) and the fixed
-/// solutions' horizontal errors.
+/// RTK solution counts (none, single, float, fixed) and, per kind, the
+/// solutions' horizontal errors and those errors over the sigma the
+/// solution reported.
 #[derive(Default)]
 struct Tally {
     counts: [usize; 4],
-    fixed_errors_m: Vec<f64>,
+    errors_m: [Vec<f64>; 4],
+    normalized: [Vec<f64>; 4],
+}
+
+/// The `f` quantile of sorted `v` (NaN when empty).
+fn quantile(v: &[f64], f: f64) -> f64 {
+    v.get(((v.len().max(1) - 1) as f64 * f).round() as usize)
+        .copied()
+        .unwrap_or(f64::NAN)
 }
 
 impl Tally {
-    fn add(&mut self, label: SolutionLabel, fixed_error_m: Option<f64>) {
-        self.counts[label as usize] += 1;
-        if label == SolutionLabel::Fixed {
-            self.fixed_errors_m.extend(fixed_error_m);
+    /// Counts a solution of kind `label`; `error` is its horizontal error
+    /// and reported horizontal sigma, meters, when it has a position.
+    fn add(&mut self, label: SolutionLabel, error: Option<(f64, f64)>) {
+        let k = label as usize;
+        self.counts[k] += 1;
+        if let Some((e, sigma)) = error {
+            self.errors_m[k].push(e);
+            if sigma.is_finite() && sigma > 0.0 {
+                self.normalized[k].push(e / sigma);
+            }
         }
     }
 
@@ -171,29 +186,53 @@ impl Tally {
             share(SolutionLabel::None),
             started.elapsed().as_secs_f64()
         );
-        let e = &mut self.fixed_errors_m;
-        e.sort_by(f64::total_cmp);
-        let q = |f: f64| {
-            e.get(((e.len().max(1) - 1) as f64 * f).round() as usize)
-                .copied()
-                .unwrap_or(f64::NAN)
-        };
-        println!(
-            "  fixed: horizontal error median {:.2} m, p90 {:.2} m, p99 {:.2} m; over 2 m {:.1} %",
-            q(0.5),
-            q(0.9),
-            q(0.99),
-            100.0 * e.iter().filter(|v| **v > 2.0).count() as f64 / e.len().max(1) as f64
-        );
+        for v in self.errors_m.iter_mut().chain(self.normalized.iter_mut()) {
+            v.sort_by(f64::total_cmp);
+        }
+        for (label, name) in [
+            (SolutionLabel::Fixed, "fixed"),
+            (SolutionLabel::Float, "float"),
+            (SolutionLabel::Single, "single"),
+        ] {
+            let (e, z) = (
+                &self.errors_m[label as usize],
+                &self.normalized[label as usize],
+            );
+            println!(
+                "  {name}: horizontal error median {:.2} m, p90 {:.2} m, p99 {:.2} m; over 2 m \
+                 {:.1} %; error / reported sigma median {:.2}, p90 {:.2}, over 3 {:.1} %",
+                quantile(e, 0.5),
+                quantile(e, 0.9),
+                quantile(e, 0.99),
+                100.0 * e.iter().filter(|v| **v > 2.0).count() as f64 / e.len().max(1) as f64,
+                quantile(z, 0.5),
+                quantile(z, 0.9),
+                100.0 * z.iter().filter(|v| **v > 3.0).count() as f64 / z.len().max(1) as f64,
+            );
+        }
     }
+}
+
+/// Horizontal one-sigma, meters, of `solution`'s ECEF covariance at
+/// `frame`'s origin (NaN when it reported none).
+fn horizontal_sigma_m(frame: &rne_gnss::EnuFrame, solution: &rne_adapter_gnsspp::Solution) -> f64 {
+    let c = solution.covariance_ecef_m2;
+    let quad = |a: Vec3| {
+        let v = [a.x, a.y, a.z];
+        (0..3)
+            .map(|i| (0..3).map(|j| v[i] * c[i][j] * v[j]).sum::<f64>())
+            .sum::<f64>()
+    };
+    (quad(frame.enu_vector_to_ecef(Vec3::X)) + quad(frame.enu_vector_to_ecef(Vec3::Y))).sqrt()
 }
 
 /// `--urbannav-rtk DIR`: replays the drive in `dir` (the dataset's
 /// `Shinjuku` folder) in simulation, or with `--real` runs the same RTK on
 /// the drive's own RINEX, at `--rate` Hz (5, the u-blox's, by default; 1
 /// matches the base's rate without holding it), with `--l1` on L1-band
-/// signals only; prints the RTK solution shares and the fixed solutions'
-/// errors.
+/// signals only; prints the RTK solution shares and, for fixed, float and
+/// single solutions, the horizontal errors and the errors over the sigma
+/// each solution reported.
 pub(crate) fn run(data: &Path, dir: &Path, beidou: bool) -> Result<(), String> {
     let rate_hz = std::env::args()
         .skip_while(|a| a != "--rate")
@@ -297,9 +336,10 @@ fn run_simulated(drive: &Drive, city: &crate::plateau::PlateauCity) -> Result<()
         }
         let output = outputs.first();
         let label = output.map_or(SolutionLabel::None, |o| o.label);
-        let error = output
-            .and_then(|o| o.fix.as_ref())
-            .map(|fix| (fix.x_m - truth.x_m).hypot(fix.y_m - truth.y_m));
+        let error = output.and_then(|o| o.fix.as_ref()).map(|fix| {
+            let e = (fix.x_m - truth.x_m).hypot(fix.y_m - truth.y_m);
+            (e, fix.horizontal_std_m)
+        });
         tally.add(label, error);
     }
     tally.print(drive.poses.len(), started);
@@ -706,7 +746,8 @@ fn run_real(drive: &Drive, dir: &Path) -> Result<(), String> {
         };
         let truth = frame.ecef_to_enu(pose.geodetic.to_ecef());
         let fix = frame.ecef_to_enu(solution.position_ecef_m);
-        tally.add(label, Some((fix.x - truth.x).hypot(fix.y - truth.y)));
+        let error = (fix.x - truth.x).hypot(fix.y - truth.y);
+        tally.add(label, Some((error, horizontal_sigma_m(&frame, &solution))));
     }
     tally.print(drive.poses.len(), started);
     still.print("standing still");
