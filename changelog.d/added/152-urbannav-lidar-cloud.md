@@ -1,0 +1,1 @@
+- `--urbannav-lidar` also runs in example 152's point-cloud world (`--pointcloud-map`) and takes a fitted `--mounting`. Tokyo's point cloud takes the real returns that come from where the model has nothing down by more than half, but a real scan still fits its map at a median 0.13, against 0.60 for the model's scans.

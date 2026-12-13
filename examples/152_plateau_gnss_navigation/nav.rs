@@ -888,7 +888,7 @@ pub(crate) fn osm_map_sigma_m() -> f64 {
 }
 
 /// `--pointcloud-world`, or `--pointcloud-map` (which implies it).
-fn pointcloud_world_flag() -> bool {
+pub(crate) fn pointcloud_world_flag() -> bool {
     std::env::args().any(|a| a == "--pointcloud-world" || a == "--pointcloud-map")
 }
 

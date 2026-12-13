@@ -239,18 +239,22 @@ fn simulated_range(city: &PlateauCity, s: &Placed, beam: &Beam) -> Option<(f64, 
     let origin =
         Vec3::new(s.sensor.x_m, s.sensor.y_m, s.z_m) + rotate_z(beam.origin, s.sensor.yaw_rad);
     let world = rotate_z(beam.dir, s.sensor.yaw_rad);
-    let mesh = city
-        .mesh
-        .raycast(origin, world, COMPARE_RANGE_M)
-        .map(|(t, _)| t);
-    match (
-        mesh,
-        lidar3d::ground_hit(city, origin, world, COMPARE_RANGE_M),
-    ) {
+    // With `--pointcloud-world`, as the robot's LiDAR sees it: PLATEAU's
+    // buildings (and the trunks) and the point cloud's voxels.
+    let cloud = city.cloud_world.as_deref();
+    let mesh = cloud.map_or(&city.mesh, |w| &w.mesh);
+    let mesh = mesh.raycast(origin, world, COMPARE_RANGE_M).map(|(t, _)| t);
+    let ground = lidar3d::ground_hit(city, origin, world, COMPARE_RANGE_M);
+    let solid = match (mesh, ground) {
         (Some(m), Some(g)) if g < m => Some((g, true)),
         (Some(m), _) => Some((m, false)),
         (None, Some(g)) => Some((g, true)),
         (None, None) => None,
+    };
+    let reach = solid.map_or(COMPARE_RANGE_M, |(t, _)| t);
+    match cloud.and_then(|w| w.voxels.raycast(origin, world, reach)) {
+        Some(t) => Some((t, false)),
+        None => solid,
     }
 }
 
@@ -548,7 +552,11 @@ impl Corridor {
 /// The prior map as [`lidar3d::build_map`] samples it (the exact PLATEAU
 /// surfaces up to [`lidar3d::MAP_MAX_HEIGHT_M`] above the ground and the
 /// open terrain, every [`lidar3d::MAP_SPACING_M`]), around the drive.
-fn corridor_map(city: &PlateauCity, route: &[(f64, f64)]) -> rne_slam::PointCloudMap {
+fn corridor_map(
+    city: &PlateauCity,
+    route: &[(f64, f64)],
+    extra: &[(Vec3, Vec3)],
+) -> rne_slam::PointCloudMap {
     let started = std::time::Instant::now();
     let corridor = Corridor::new(route);
     let spacing = lidar3d::MAP_SPACING_M;
@@ -591,6 +599,12 @@ fn corridor_map(city: &PlateauCity, route: &[(f64, f64)]) -> rne_slam::PointClou
             }
         }
     }
+    for &(p, n) in extra {
+        if corridor.contains(p.x, p.y) {
+            points.push(p);
+            normals.push(n);
+        }
+    }
     let map = rne_slam::PointCloudMap::new(&points, &normals, 1.0).expect("point-cloud map");
     println!(
         "  3D LiDAR map: {} points ({:.1} s)",
@@ -598,6 +612,26 @@ fn corridor_map(city: &PlateauCity, route: &[(f64, f64)]) -> rne_slam::PointClou
         started.elapsed().as_secs_f64()
     );
     map
+}
+
+/// `--mounting YAW_DEG,FORWARD_M,LEFT_M,UP_M,CLOCK_S`: a mounting fitted
+/// before, instead of fitting it again.
+fn mounting_flag() -> Option<Mounting> {
+    let v: Vec<f64> = std::env::args()
+        .skip_while(|a| a != "--mounting")
+        .nth(1)?
+        .split(',')
+        .filter_map(|x| x.parse().ok())
+        .collect();
+    match v[..] {
+        [yaw, forward, left, up, clock] => Some(Mounting {
+            yaw_rad: yaw.to_radians(),
+            offset_m: Vec3::new(forward, left, up),
+            mirrored: false,
+            dt_s: clock,
+        }),
+        _ => None,
+    }
 }
 
 /// `--urbannav-lidar SCANS`: compares the decoded real scans in `scans`
@@ -630,8 +664,25 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
             (p.x, p.y)
         })
         .collect();
-    let map = corridor_map(&city, &route);
-    let mount = calibrate(&city, &refs, &on_drive);
+    let mount = match mounting_flag() {
+        Some(m) => m,
+        None => calibrate(&city, &refs, &on_drive),
+    };
+    let mut city = city;
+    let map = if crate::nav::pointcloud_world_flag() {
+        let sparse: Vec<(f64, f64)> = route.iter().step_by(5).copied().collect();
+        let world = crate::survey::cloud_world(&city, &sparse, false, lidar3d::leafless())?;
+        println!(
+            "  the LiDAR sees PLATEAU's buildings and {} voxels of the point cloud, {} trunks",
+            world.voxels.occupied,
+            world.trunks.len()
+        );
+        let extra = [world.map.surface(), world.trunk_surface()].concat();
+        city.cloud_world = Some(std::sync::Arc::new(world));
+        corridor_map(&city.buildings_only(), &route, &extra)
+    } else {
+        corridor_map(&city, &route, &[])
+    };
     let config = measuring_config();
     let (mut up, mut down) = (Beams::default(), Beams::default());
     let (mut real, mut sim) = (Matches::default(), Matches::default());

@@ -1142,18 +1142,50 @@ This is the largest gap the simulation has yet shown. A street of bare
 LOD2 buildings promises a scan that lies on the map and a match that
 lands on the true pose to a centimetre. The real street gives a scan of
 which a tenth lies on the map, and a match that barely moves from where
-it started. Every one of the real scans would be refused. Read it as a
-measure of the bare building model, not of the example's whole world,
-which adds vehicles, people, trunks, hedges, an aged and a leafless map,
-none of which this comparison loads. Nor is it the robot's view: a car
+it started. Every one of the real scans would be refused. That was the bare
+building model. The example's own 3D LiDAR world is fuller, so
+`--pointcloud-map` (with `--leafless-map --trunks`, as the example's
+runs have it) runs the comparison in it. The LiDAR then also sees
+Tokyo's airborne point cloud of 2023 in 0.3 m voxels, and 12,304 trunks
+under its crowns, with the map built from the point cloud's other
+returns and PLATEAU, as in the example. It needs 16 of the point
+cloud's sheets along the drive (`fetch_open_geodata.py tokyopc`, 3.9 GB),
+and the mounting is the one fitted above (`--mounting
+4.12,1.25,0.69,-0.19,0.375`):
+
+| Same scans, the example's point-cloud world | Bare buildings | Point-cloud world |
+|------|------|------|
+| real returns where the model has nothing, beams 2°+ up / lower | 46.8 / 26.7 % | 18.4 / 11.0 % |
+| real returns within 0.3 m of the model's, up / lower | 3.7 / 2.0 % | 3.8 / 2.6 % |
+| real returns beyond the model's surface, up / lower | 14.7 / 16.8 % | 36.1 / 32.9 % |
+| real scans: fit median (within 1 m) | 0.10 (0.38) | 0.13 (0.44) |
+| simulated scans: fit median (within 1 m) | 0.97 (0.99) | 0.60 (0.81) |
+| usable, real / simulated | 0.0 / 99.5 % | 0.0 / 99.9 % |
+| error after matching, median, real / simulated | 0.90 / 0.00 m | 0.81 / 0.01 m |
+
+The point cloud has most of what the bare buildings lacked: the
+overpasses, the decks and the trees take the returns from nowhere down
+by more than half. What it adds is often not where the 2018 street
+was. A third of the real beams now go past something the model has in
+their way: the 2023 survey's parked cars and grown trees, and the 0.3 m
+voxels. The simulated scans got harder too (fit 0.60 against 0.97). But
+the real ones barely moved (0.13), and still not one passes the
+example's checks, with or without the leafless judging. The matched
+pose is a median 0.8 m from the reference. That mixes the mounting's
+uncertainty, a few tenths of a metre, with the match's failure to pull
+in, so it is the fit, not this error, that shows the gap.
+
+Neither world is the robot's view, though. A car
 in traffic, with its LiDAR on the roof, sees more vehicles and more of
 the overpasses than a robot on the sidewalk would. And it is one drive,
 on one day, with a mounting fitted to it. What it does say is that the
 example's clean-air LiDAR results rest on a far tidier world than
-Nishi-Shinjuku's. The next steps are plain: the overpasses and decks
-(PLATEAU's bridge and road layers), the street trees with their leaves,
-and traffic at the density these scans show, each then measured again
-with this comparison.
+Nishi-Shinjuku's, point cloud and all. What it does not yet say is why
+the real scans fit so little: the 2018 street against a 2023 survey,
+traffic at the density these scans show (the run's own movers are not
+in this comparison), or a mounting off by more than its fit suggests.
+Matching the real scans from the true pose, and against a map made
+from the drive's own scans, would tell those apart.
 
 ### Shadow matching on the drive (`--shadow-matching`)
 
