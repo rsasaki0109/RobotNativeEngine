@@ -1381,27 +1381,27 @@ enum Matcher {
     /// 0.1 m), each from where the last ended: a start a metre or two
     /// degrees off leaves far points more than 1 m from their surfaces.
     CoarseToFine,
-    /// The scan's road returns (within [`ROAD_CUT_M`] of the road under
-    /// the sensor) left out: the road pins only the height, and with the
-    /// sensor pitched down it is most of the scan.
-    NoRoad,
-    /// Both.
-    CoarseToFineNoRoad,
     /// Plain matches from the start's yaw and 1.5° and 3° either side,
     /// keeping the one with the most of the scan on the map.
     YawStarts,
+    /// [`Matcher::YawStarts`], each start coarse to fine.
+    YawStartsCoarseToFine,
+    /// A plain match without the remapping that keeps the start's
+    /// position along a weakly pinned direction.
+    NoRemap,
+    /// [`Matcher::YawStarts`] without that remapping.
+    YawStartsNoRemap,
 }
 
-/// Returns within this of the road under the sensor are road, meters.
-const ROAD_CUT_M: f64 = 0.3;
-
 impl Matcher {
-    const ALL: [Matcher; 5] = [
+    /// The ones `--robust-match` runs.
+    const RUN: [Matcher; 6] = [
         Matcher::Plain,
         Matcher::CoarseToFine,
-        Matcher::NoRoad,
-        Matcher::CoarseToFineNoRoad,
         Matcher::YawStarts,
+        Matcher::YawStartsCoarseToFine,
+        Matcher::NoRemap,
+        Matcher::YawStartsNoRemap,
     ];
 
     fn run(
@@ -1412,22 +1412,20 @@ impl Matcher {
         z_m: f64,
         road_m: f64,
     ) -> Option<PointCloudMatch> {
-        let config = measuring_config();
-        let off_road: Vec<Vec3>;
-        let scan = match self {
-            Matcher::NoRoad | Matcher::CoarseToFineNoRoad => {
-                off_road = scan
-                    .iter()
-                    .copied()
-                    .filter(|p| p.z > -road_m + ROAD_CUT_M)
-                    .collect();
-                &off_road[..]
-            }
-            _ => scan,
-        };
+        let mut config = measuring_config();
+        if matches!(self, Matcher::NoRemap | Matcher::YawStartsNoRemap) {
+            config.remap_weak_ratio = 0.0;
+        }
         match self {
-            Matcher::Plain | Matcher::NoRoad => map.match_scan(scan, start, z_m, &config),
-            Matcher::CoarseToFine | Matcher::CoarseToFineNoRoad => {
+            Matcher::Plain | Matcher::NoRemap => map.match_scan(scan, start, z_m, &config),
+            Matcher::YawStartsCoarseToFine => [-3.0_f64, -1.5, 0.0, 1.5, 3.0]
+                .into_iter()
+                .filter_map(|d| {
+                    let s = Pose2d::new(start.x_m, start.y_m, start.yaw_rad + d.to_radians());
+                    Matcher::CoarseToFine.run(map, scan, s, z_m, road_m)
+                })
+                .max_by(|a, b| a.fit_fraction.total_cmp(&b.fit_fraction)),
+            Matcher::CoarseToFine => {
                 let (mut pose, mut z) = (start, z_m);
                 for (gate, huber) in [(3.0, 0.3), (2.0, 0.2)] {
                     let coarse = rne_slam::PointCloudMatchConfig {
@@ -1441,7 +1439,7 @@ impl Matcher {
                 }
                 map.match_scan(scan, pose, z, &config)
             }
-            Matcher::YawStarts => [-3.0_f64, -1.5, 0.0, 1.5, 3.0]
+            Matcher::YawStarts | Matcher::YawStartsNoRemap => [-3.0_f64, -1.5, 0.0, 1.5, 3.0]
                 .into_iter()
                 .filter_map(|d| {
                     let s = Pose2d::new(start.x_m, start.y_m, start.yaw_rad + d.to_radians());
@@ -1452,7 +1450,7 @@ impl Matcher {
     }
 }
 
-/// `--robust-match`: every fourth scan, real and simulated, matched by
+/// `--robust-match`: every eighth scan, real and simulated, matched by
 /// each [`Matcher`] from the start 1 m and 2° off the truth.
 #[allow(clippy::too_many_arguments)]
 fn robust_match(
@@ -1464,9 +1462,10 @@ fn robust_match(
     map: &rne_slam::PointCloudMap,
     road_m: f64,
 ) {
-    let mut real: Vec<Matches> = Matcher::ALL.iter().map(|_| Matches::default()).collect();
-    let mut sim: Vec<Matches> = Matcher::ALL.iter().map(|_| Matches::default()).collect();
-    for scan in scans.iter().step_by(4) {
+    let mut real: Vec<Matches> = Matcher::RUN.iter().map(|_| Matches::default()).collect();
+    let mut sim: Vec<Matches> = Matcher::RUN.iter().map(|_| Matches::default()).collect();
+    let mut truth = Matches::default();
+    for scan in scans.iter().step_by(8) {
         let Some(mut s) = place(city, refs, scan, mount) else {
             continue;
         };
@@ -1480,12 +1479,17 @@ fn robust_match(
             s.sensor.yaw_rad + 2.0_f64.to_radians(),
         );
         let (r, m) = (points(city, &s, false), points(city, &s, true));
-        for (k, matcher) in Matcher::ALL.iter().enumerate() {
+        truth.add(
+            Matcher::Plain.run(map, &r, s.sensor, s.z_m, road_m),
+            s.sensor,
+        );
+        for (k, matcher) in Matcher::RUN.iter().enumerate() {
             real[k].add(matcher.run(map, &r, start, s.z_m, road_m), s.sensor);
             sim[k].add(matcher.run(map, &m, start, s.z_m, road_m), s.sensor);
         }
     }
-    for (k, matcher) in Matcher::ALL.iter().enumerate() {
+    truth.print("real scans, Plain, from the true pose");
+    for (k, matcher) in Matcher::RUN.iter().enumerate() {
         std::mem::take(&mut real[k]).print(&format!("real scans, {matcher:?}"));
         std::mem::take(&mut sim[k]).print(&format!("simulated scans, {matcher:?}"));
     }
