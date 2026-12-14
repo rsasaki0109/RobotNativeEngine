@@ -735,6 +735,18 @@ mod tests {
     }
 
     #[test]
+    fn a_path_back_ends_near_the_goal_or_not_at_all() {
+        let (map, eye) = room();
+        // A corner in flying space: the path ends within the slack of it.
+        let corner = Vec3::new(1.3, 0.9, -1.3);
+        let path = map.path_to(eye, corner, 0.2).expect("a path to the corner");
+        assert_eq!(path[0], eye);
+        assert!((path[path.len() - 1] - corner).length() <= 0.2);
+        // Inside a wall: nothing within the slack is flyable.
+        assert!(map.path_to(eye, Vec3::new(1.97, 1.0, 0.0), 0.1).is_none());
+    }
+
+    #[test]
     fn a_bump_blocks_the_way_and_rays_do_not_clear_it() {
         let (mut map, eye) = room();
         let goal = map.lattice.index(Vec3::new(1.4, 0.8, -1.4)).expect("goal");

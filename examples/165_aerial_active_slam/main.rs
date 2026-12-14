@@ -15,7 +15,7 @@
 //! ```text
 //! RNE_MESH_SCENE=stage.glb cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
 //!   [--visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server] [--out DIR] \
-//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23]
+//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23] [--revisit-after M]
 //! ```
 //!
 //! The stage is `ReplicaCAD`'s (as for example 164's `--world replicacad`;
@@ -23,7 +23,9 @@
 //! ([`city`]; tiles from `scripts/fetch_plateau_tokyo.py --textures
 //! --texture-size 1024`), flown at city scale ([`scale::CITY`]). `--time S` bounds the exploration (default 240 s);
 //! `--nbv-weight W` is the frontier voxels a metre of flight must buy
-//! (default 15). The run goes to `DIR` (default `target/aerial_active_slam`)
+//! (default 15). `--revisit-after M` flies back to an earlier view every
+//! M metres for visloc-rs to close a loop (150 over the city, off in the
+//! apartment). The run goes to `DIR` (default `target/aerial_active_slam`)
 //! as a `EuRoC` tree that `tools/visual_active_slam_tsdf.py` takes.
 
 mod city;

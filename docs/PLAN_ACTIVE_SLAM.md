@@ -1152,9 +1152,10 @@ scramble crossing, where the LOD2 buildings stand closest (102 of them,
 
 - **Scale** (`scale.rs`). The mission's distances move into one place: 1 m
   voxels, 35 m camera range, candidate views every 6 m at 8-28 m within
-  70 m, a 0.5 m drone at 3 m/s, a 0.2 m stereo baseline (at 20 m a 6 cm
-  one sees about a pixel of disparity). The apartment's values are the
-  default, unchanged.
+  70 m, a 0.5 m drone at 3 m/s, a 0.6 m stereo baseline (at 20 m a 6 cm
+  one sees about a pixel of disparity; the runs in the table below flew
+  0.2 m, the loop runs further down 0.6 m). The apartment's values are
+  the default, unchanged.
 - **Stage** (`city.rs`). Buildings with their photos packed into atlases
   (1024 px a photo), a terrain from the buildings' ground heights, the
   roads draped on it, and both paved with textures that do not repeat
@@ -1179,6 +1180,40 @@ scramble crossing, where the LOD2 buildings stand closest (102 of them,
 - A third of the observable surface in 240 s: the block is large for the
   time; coverage was still rising about a point every 4 s.
 - A city run takes about 30 minutes on 4 CPU cores with visloc-rs.
+
+###### Closing loops on purpose
+
+The Dogenzaka run above got no correction from visloc-rs: its loops
+matched buildings 20-60 m away, and the pose graph's loop fit (a rigid
+fit of the two keyframes' stereo points) took points within 8 m only.
+Three changes, two in visloc-rs and one in the mission:
+
+- **Reach.** The server takes stereo points out to 60 m for a loop
+  (`--loop-depth`, `loop_depth_m` in `scale.rs`).
+- **Angles, not points.** At 40 m a 0.6 m stereo pair's depth is good to
+  about 4 m, and a rigid fit of such points was off by metres and degrees
+  against the truth. The loop is fitted instead to the angles between one
+  keyframe's stereo points and the other keyframe's rays
+  (`--loop-pointwise 0.5`), which depth errors hardly move: replaying a
+  recorded flight, the loop edges came to 0.1-0.4 m of the truth and the
+  answers' error from 0.83 m mean / 2.68 m max to 0.52 / 1.30 m.
+- **Going back.** A flight that only explores seldom sees a place twice.
+  Every 150 m flown (on the estimate) the drone flies back to the earliest
+  view it held within 105 m (where it had drifted least), faces the way
+  it faced then and holds up to 6 s for visloc-rs to recognise the place,
+  then explores on (`--revisit-after M`; off in the apartment).
+
+| run (0.6 m baseline, same mission) | revisits | surface seen | distance | landed | collisions | estimate error (mean / max / at the end) |
+| --- | --- | --- | --- | --- | --- | --- |
+| exploring only | 0 | 34.8 % | 503 m | a surface 11.4 m up, flat | 0 | 1.02 / 2.92 / 2.79 m |
+| going back every 150 m | 3 (each closed a loop) | 32.5 % | 553 m | on the pad's ground, flat | 0 | **0.56 / 1.26 / 0.26 m** |
+
+- Going back costs a little exploration (two points of surface in
+  240 s) and halves the error; the final error is a tenth.
+- A loop to a view that had already drifted takes only the drift since:
+  revisiting the nearest view, the first try's loop at 120 s left the
+  error at 1.1 m. The earliest view in reach was the take-off hover each
+  time after that.
 
 ```bash
 python3 scripts/fetch_plateau_tokyo.py --textures --texture-size 1024 --output target/plateau/tokyo23_1k \
