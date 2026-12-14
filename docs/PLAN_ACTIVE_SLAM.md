@@ -1037,13 +1037,29 @@ turn once round, fly to 3D next-best views until none is worth it (or
   the estimated pose. Flying space is free and at least 3 voxels from
   anything occupied or unknown; paths are Dijkstra on the 26-neighbourhood
   of that space. Candidate views: every 0.4 m of it at 0.7, 1.1 and 1.5 m,
-  8 headings, scored as in 164.
+  8 headings, scored as in 164, then scaled by what the tracker would
+  have to hold on to (below).
+- **Texture.** Each depth point carries whether cam0's image around it is
+  textured: the mean intensity gradient over 9 × 9 pixels is at least 2
+  grey levels (edges, grain and patterns pass, blank walls do not). Each
+  voxel keeps that evidence (+2 a textured hit, −1 a blank one). A view's
+  rays that end on a known textured voxel are counted; under 150 of its
+  1200, its gain is scaled down in proportion, to no less than a quarter.
 - **Following.** A carrot 0.35 m ahead on the path; the drone faces where it
   flies until 0.6 m from the view, then turns to the view's heading. The
   path is rechecked against the map every second.
+- **Bumps.** A contact is what a flight controller would feel: the
+  direction it was moving. The map marks a 0.15 m ball just past the body
+  that way as occupied, which the camera's rays no longer clear (the
+  underside of the stairs, seen from above through its back face, is free
+  to the camera), and the drone plans again from there. Contacts less than
+  a second apart are one collision.
 - **Landing.** A site is an occupied layer flat over 5 × 5 voxels with 0.6 m
   free above it; the nearest by path wins. The drone flies over it and
-  descends until it rests.
+  descends until it rests, or until its legs touch down: a downward contact
+  while descending is a landing, even when the estimate is a few
+  centimetres high (without that, one run pressed on the floor for two
+  minutes).
 - **Score.** Observable surface: what rays from the reachable flying space
   (0.45–2.05 m) can hit; seen as in 164.
 
@@ -1052,6 +1068,8 @@ turn once round, fly to 3D next-best views until none is worth it (or
 | truth (body 0.18 m) | 244 s (time up) | 97.3 % | 31 | 83.4 m | floor, flat | 1 (a door frame) | | |
 | visloc-rs (MP4) | 242 s (time up) | 94.9 % | 29 | 77.0 m | floor, flat, 0.18 m from the site | 0 | 19.1 / 83.0 cm | 47 |
 | visloc-rs with the pose graph (below) | 245 s (time up) | 95.0 % | 26 | 60.4 m | a surface 0.65 m up, flat | 5 (one spot) | 8.4 / 17.2 cm | 152 |
+| with bumps and texture, run 1 | 253 s (time up) | 95.2 % | 23 | 68.9 m | floor, flat | 3 | 8.2 / 55.5 cm | 45 |
+| with bumps and texture, run 2 | 246 s (time up) | 96.2 % | 24 | 67.2 m | floor, flat | 3 | 8.1 / 29.1 cm | 28 |
 
 - 27,445 surface voxels are observable from the flying space.
 - On visloc-rs, 90 % is seen at 140 s. After 180 s each view adds under
@@ -1071,6 +1089,17 @@ turn once round, fly to 3D next-best views until none is worth it (or
   not a correction's jump: the largest jump of the answered pose was 0.14 m,
   at 227 s. The flying space's margin (about 0.15 m past the body) is thin
   against the estimate's error; the truth run touched once too.
+- With bumps and texture (the last two rows; collisions counted a second
+  apart, so the rows above count more for the same contacts), the stairs
+  are touched once instead of again and again, and both runs land on the
+  floor. The other two contacts are the same in both runs, at 43 and 125 s:
+  a door frame and a shelf's edge beside the drone, out of the camera's
+  view. A run with bumps alone hit the stairs seven times and pressed on
+  the floor until time ran out (the touchdown above came from it).
+- The textured-ray count of the views chosen runs from 17 to 764;
+  how much it changes the tracking is not measured yet: the runs vary
+  (the mapper's loop search is seeded from the clock), and the mean error
+  is the same as without it.
 
 ##### Where the drift came from, and the pose graph
 
