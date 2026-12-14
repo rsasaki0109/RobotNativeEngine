@@ -1247,6 +1247,37 @@ are within 3 m over it (where traffic leaves its marks).
   4679 of the visloc-rs run are mostly walls doubled by the 1-3 m drift,
   at any height.
 
+###### Several drones
+
+`--drones N` flies N drones from pads 20 m apart (the clear spots nearest
+the centre), each with its own rig, visloc-rs server and output folder
+(`DIR/droneN`), taking turns one control period each so they keep time.
+They build and plan on one voxel map, each at its own estimate. A view's
+gain leaves out frontier another drone's view was promised, so two drones
+do not fly to see the same unknown; views and landing sites keep 10 m
+(`separation_m`) from the other drones and their goals. Each camera sees
+the others (a hub, crossed arms and four rotors, `DroneLook`), and the
+report gives how close they came. Three drones, the same 240 s, no
+traffic, with revisits:
+
+| run | surface seen | estimate error (mean per drone) | closest | stray voxels | collisions |
+| --- | --- | --- | --- | --- | --- |
+| one drone | 27.0 % | 0.38 m | — | 0 | 0 |
+| three drones, unseen by each other | 42.0 % | 0.40 / 0.17 / 0.43 m | 11.8 m | 0 | 0 |
+| three drones, seen by each other | 48.5 % | 0.52 / 0.22 / 0.51 m | 8.8 m | 376 (0.5 %) | 0 |
+
+Every revisit but one closed a loop. The drones seen by the others leave a
+few stray voxels where they were, and their tracks are among those the
+moving-track filter drops. One drone of each three-drone run came down on
+a site the map had as flat that is not (a 0.25 m step on a roof edge, the
+Dogenzaka slope): the landing site's flatness is the map's, at 1 m
+voxels.
+
+```bash
+cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
+  --city target/plateau/tokyo23_1k --drones 3 --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/swarm
+```
+
 ```bash
 python3 scripts/fetch_plateau_tokyo.py --textures --texture-size 1024 --output target/plateau/tokyo23_1k \
   53393585 53393586 53393595 53393596

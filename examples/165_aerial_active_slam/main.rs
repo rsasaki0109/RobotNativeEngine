@@ -15,7 +15,7 @@
 //! ```text
 //! RNE_MESH_SCENE=stage.glb cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
 //!   [--visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server] [--out DIR] \
-//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23 [--movers]] [--revisit-after M]
+//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23 [--movers] [--drones N]] [--revisit-after M]
 //! ```
 //!
 //! The stage is `ReplicaCAD`'s (as for example 164's `--world replicacad`;
@@ -26,8 +26,10 @@
 //! (default 15). `--revisit-after M` flies back to an earlier view every
 //! M metres for visloc-rs to close a loop (150 over the city, off in the
 //! apartment). `--movers` puts cars and people on the city's roads
-//! ([`movers`]). The run goes to `DIR` (default `target/aerial_active_slam`)
-//! as a `EuRoC` tree that `tools/visual_active_slam_tsdf.py` takes.
+//! ([`movers`]). `--drones N` flies N drones over the city on one shared
+//! map, each from its own pad. The run goes to `DIR` (default `target/aerial_active_slam`)
+//! as a `EuRoC` tree that `tools/visual_active_slam_tsdf.py` takes (each
+//! drone's in `DIR/droneN`).
 
 mod city;
 mod map3d;
