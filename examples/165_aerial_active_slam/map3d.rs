@@ -568,6 +568,44 @@ impl VoxelMap {
             .all(|v| !self.is_occupied(v))
     }
 
+    /// A path from `position` through flying space to `goal` (to the free
+    /// voxel nearest it with room for the drone, within `slack_m`).
+    pub(crate) fn path_to(&self, position: Vec3, goal: Vec3, slack_m: f64) -> Option<Vec<Vec3>> {
+        let clearance = self.clearance();
+        let reach = self.reach(position, &clearance)?;
+        let l = self.lattice;
+        let r = (slack_m / scale().voxel_m).ceil() as i64;
+        let g = l.index(goal)?;
+        let (gi, gj, gk) = l.coords(g);
+        let mut best: Option<(f64, usize)> = None;
+        for a in -r..=r {
+            for b in -r..=r {
+                for c in -r..=r {
+                    let (i, j, k) = (gi as i64 + a, gj as i64 + b, gk as i64 + c);
+                    if i < 0 || j < 0 || k < 0 {
+                        continue;
+                    }
+                    let (i, j, k) = (i as usize, j as usize, k as usize);
+                    if i >= l.nx || j >= l.ny || k >= l.nz {
+                        continue;
+                    }
+                    let v = l.at(i, j, k);
+                    if clearance[v] < scale().clearance_voxels || reach.distance_m(v).is_none() {
+                        continue;
+                    }
+                    let off = (l.centre(v) - goal).length();
+                    if off <= slack_m && best.is_none_or(|b| off < b.0) {
+                        best = Some((off, v));
+                    }
+                }
+            }
+        }
+        let (_, v) = best?;
+        let mut path: Vec<Vec3> = reach.path(v)?.into_iter().map(|p| l.centre(p)).collect();
+        path[0] = position;
+        Some(path)
+    }
+
     /// The nearest reachable landing site from `position`: the surface point
     /// to touch down on and the path to the point `landing_headroom_voxels`
     /// above it.
@@ -694,6 +732,18 @@ mod tests {
         // Not within clearance of a wall.
         let wall = map.lattice.index(Vec3::new(1.85, 1.0, 0.0)).expect("wall");
         assert!(reach.distance_m(wall).is_none());
+    }
+
+    #[test]
+    fn a_path_back_ends_near_the_goal_or_not_at_all() {
+        let (map, eye) = room();
+        // A corner in flying space: the path ends within the slack of it.
+        let corner = Vec3::new(1.3, 0.9, -1.3);
+        let path = map.path_to(eye, corner, 0.2).expect("a path to the corner");
+        assert_eq!(path[0], eye);
+        assert!((path[path.len() - 1] - corner).length() <= 0.2);
+        // Inside a wall: nothing within the slack is flyable.
+        assert!(map.path_to(eye, Vec3::new(1.97, 1.0, 0.0), 0.1).is_none());
     }
 
     #[test]
