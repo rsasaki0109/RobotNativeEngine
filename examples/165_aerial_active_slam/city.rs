@@ -29,6 +29,8 @@ pub(crate) const HALF_M: f64 = 110.0;
 /// The take-off pad is the clear spot nearest the centre: nothing within
 /// this radius up to this height.
 const PAD_CLEAR_M: (f64, f64) = (5.0, 15.0);
+/// Take-off pads are this far apart at least (m).
+const PAD_SPACING_M: f64 = 20.0;
 /// The map's top above the crossing (m).
 const TOP_M: f64 = 60.0;
 /// Terrain grid cell (m).
@@ -252,9 +254,9 @@ impl Terrain {
     }
 }
 
-/// Loads the block from the tiles in `dir`, and the ground at the take-off
-/// pad.
-pub(crate) fn load(dir: &Path, traffic: bool) -> (Stage, Vec3) {
+/// Loads the block from the tiles in `dir`, and the ground at `drones`
+/// take-off pads.
+pub(crate) fn load(dir: &Path, traffic: bool, drones: usize) -> (Stage, Vec<Vec3>) {
     let buildings = Buildings::load(dir);
     let terrain = Terrain::new(&buildings);
     let mut solid: Vec<[Vec3; 3]> = Vec::new();
@@ -278,15 +280,17 @@ pub(crate) fn load(dir: &Path, traffic: bool) -> (Stage, Vec3) {
         Vec3::new(HALF_M, TOP_M, HALF_M),
         low - 1.0,
     );
-    let pad = pad(&stage, &terrain);
-    println!(
-        "  take-off pad at ({:.1}, {:.1}, {:.1})",
-        pad.x, pad.y, pad.z
-    );
+    let pads = pads(&stage, &terrain, drones);
+    for pad in &pads {
+        println!(
+            "  take-off pad at ({:.1}, {:.1}, {:.1})",
+            pad.x, pad.y, pad.z
+        );
+    }
     if traffic {
         let movers = Movers::place(
             HALF_M,
-            pad,
+            &pads,
             |x, z| road.at(x, z),
             |x, z| terrain.at(x, z) + ROAD_LIFT_M,
             |p| !stage.collides(p + Vec3::new(0.0, 1.2, 0.0), 1.0),
@@ -295,11 +299,12 @@ pub(crate) fn load(dir: &Path, traffic: bool) -> (Stage, Vec3) {
         println!("  traffic: {cars} cars, {people} people");
         stage.movers = Some(movers);
     }
-    (stage, pad)
+    (stage, pads)
 }
 
-/// The ground at the clear spot nearest the centre (see [`PAD_CLEAR_M`]).
-fn pad(stage: &Stage, terrain: &Terrain) -> Vec3 {
+/// The ground at the `n` clear spots nearest the centre (see
+/// [`PAD_CLEAR_M`]), [`PAD_SPACING_M`] apart at least.
+fn pads(stage: &Stage, terrain: &Terrain, n: usize) -> Vec<Vec3> {
     let (radius, height) = PAD_CLEAR_M;
     let clear = |x: f64, z: f64| {
         let ground = terrain.at(x, z);
@@ -312,19 +317,31 @@ fn pad(stage: &Stage, terrain: &Terrain) -> Vec3 {
         }
         Some(Vec3::new(x, ground, z))
     };
+    let mut pads = Vec::new();
     for ring in 0..(HALF_M / 2.0) as i64 {
         for a in -ring..=ring {
             for b in -ring..=ring {
                 if a.abs().max(b.abs()) != ring {
                     continue;
                 }
-                if let Some(at) = clear(2.0 * a as f64, 2.0 * b as f64) {
-                    return at;
+                if pads.len() == n {
+                    return pads;
+                }
+                let (x, z) = (2.0 * a as f64, 2.0 * b as f64);
+                if pads
+                    .iter()
+                    .any(|p: &Vec3| (p.x - x).hypot(p.z - z) < PAD_SPACING_M)
+                {
+                    continue;
+                }
+                if let Some(at) = clear(x, z) {
+                    pads.push(at);
                 }
             }
         }
     }
-    panic!("no clear spot for the take-off pad");
+    assert!(pads.len() == n, "no clear spot for {n} take-off pads");
+    pads
 }
 
 /// The buildings, `ground_m` lower, as draw items: their photos packed into

@@ -264,7 +264,11 @@ pub(crate) struct VoxelMap {
     pub(crate) lattice: Lattice,
     log_odds: Vec<i8>,
     frontier: Vec<bool>,
-    promised: Vec<usize>,
+    /// Per drone, the frontier voxels its current view promised.
+    promised: Vec<Vec<usize>>,
+    /// The drone (plus one; zero for none) a frontier voxel is promised
+    /// to: the others' views do not count it.
+    claim: Vec<u8>,
     given_up: Vec<bool>,
     stamp: Vec<u32>,
     epoch: u32,
@@ -283,6 +287,7 @@ impl VoxelMap {
             log_odds: vec![0; lattice.len()],
             frontier: vec![false; lattice.len()],
             promised: Vec::new(),
+            claim: vec![0; lattice.len()],
             given_up: vec![false; lattice.len()],
             stamp: vec![0; lattice.len()],
             epoch: 0,
@@ -449,8 +454,10 @@ impl VoxelMap {
         camera: &CameraModel,
         position: Vec3,
         yaw: f64,
+        who: usize,
         mut seen: Option<&mut Vec<usize>>,
     ) -> (usize, usize) {
+        let mine = u8::try_from(who + 1).expect("fewer than 255 drones");
         self.epoch += 1;
         let (origin, rotation) = camera.pose(position, yaw);
         let (nu, nv) = VIEW_RAYS;
@@ -463,7 +470,8 @@ impl VoxelMap {
                 let v = (b as f64 + 0.5) / nv as f64 * h - 0.5 * h;
                 let dir = (rotation * Vec3::new(u / camera.focal_px, v / camera.focal_px, 1.0))
                     .normalize();
-                let (log_odds, frontier, texture) = (&self.log_odds, &self.frontier, &self.texture);
+                let (log_odds, frontier, texture, claim) =
+                    (&self.log_odds, &self.frontier, &self.texture, &self.claim);
                 let (stamp, epoch) = (&mut self.stamp, self.epoch);
                 self.lattice
                     .walk(origin, dir, scale().camera_clear_m, scale().range_m, |v| {
@@ -473,7 +481,7 @@ impl VoxelMap {
                         if log_odds[v] > 0 && texture[v] > 0 {
                             textured += 1;
                         }
-                        if frontier[v] && stamp[v] != epoch {
+                        if frontier[v] && stamp[v] != epoch && (claim[v] == 0 || claim[v] == mine) {
                             stamp[v] = epoch;
                             count += 1;
                             if let Some(seen) = seen.as_mut() {
@@ -487,20 +495,37 @@ impl VoxelMap {
         (count, textured)
     }
 
-    /// The best view from `position`, if any sees `min_gain_voxels`.
+    /// Gives up what drone `who` was promised and has not seen, and frees
+    /// the rest for the others.
+    pub(crate) fn release(&mut self, who: usize) {
+        if who >= self.promised.len() {
+            return;
+        }
+        let mine = u8::try_from(who + 1).expect("fewer than 255 drones");
+        for v in std::mem::take(&mut self.promised[who]) {
+            if self.log_odds[v] == 0 {
+                self.given_up[v] = true;
+            }
+            if self.claim[v] == mine {
+                self.claim[v] = 0;
+            }
+        }
+    }
+
+    /// The best view for drone `who` from `position`, if any sees
+    /// `min_gain_voxels` (of frontier no other drone was promised), at
+    /// least `separation_m` from every point in `keep_off` (the other
+    /// drones and where they are going).
     pub(crate) fn best_view(
         &mut self,
         camera: &CameraModel,
         position: Vec3,
         floor_y: f64,
         distance_weight: f64,
+        who: usize,
+        keep_off: &[Vec3],
     ) -> Option<View> {
-        for &v in &self.promised {
-            if self.log_odds[v] == 0 {
-                self.given_up[v] = true;
-            }
-        }
-        self.promised.clear();
+        self.release(who);
         self.update_frontier();
         let clearance = self.clearance();
         let reach = self.reach(position, &clearance)?;
@@ -523,7 +548,11 @@ impl VoxelMap {
                         continue;
                     };
                     let at = l.centre(v);
-                    if (at - position).length() > scale().candidate_radius_m {
+                    if (at - position).length() > scale().candidate_radius_m
+                        || keep_off
+                            .iter()
+                            .any(|p| (*p - at).length() < scale().separation_m)
+                    {
                         continue;
                     }
                     for h in 0..HEADINGS {
@@ -534,7 +563,7 @@ impl VoxelMap {
                         }) {
                             continue;
                         }
-                        let (gain, textured) = self.gain(camera, at, yaw, None);
+                        let (gain, textured) = self.gain(camera, at, yaw, who, None);
                         if gain < scale().min_gain_voxels {
                             continue;
                         }
@@ -550,9 +579,18 @@ impl VoxelMap {
             }
         }
         let (_, at, yaw, gain_voxels, textured_rays, v) = best?;
-        let mut promised = std::mem::take(&mut self.promised);
-        self.gain(camera, at, yaw, Some(&mut promised));
-        self.promised = promised;
+        let mut promised = Vec::new();
+        self.gain(camera, at, yaw, who, Some(&mut promised));
+        let mine = u8::try_from(who + 1).expect("fewer than 255 drones");
+        for &v in &promised {
+            if self.claim[v] == 0 {
+                self.claim[v] = mine;
+            }
+        }
+        if self.promised.len() <= who {
+            self.promised.resize(who + 1, Vec::new());
+        }
+        self.promised[who] = promised;
         self.tried.push((at, yaw));
         let mut path: Vec<Vec3> = reach.path(v)?.into_iter().map(|p| l.centre(p)).collect();
         path[0] = position;
@@ -611,10 +649,15 @@ impl VoxelMap {
         Some(path)
     }
 
-    /// The nearest reachable landing site from `position`: the surface point
-    /// to touch down on and the path to the point `landing_headroom_voxels`
+    /// The nearest reachable landing site from `position`, at least
+    /// `separation_m` from every point in `keep_off`: the surface point to
+    /// touch down on and the path to the point `landing_headroom_voxels`
     /// above it.
-    pub(crate) fn landing_site(&self, position: Vec3) -> Option<(Vec3, Vec<Vec3>)> {
+    pub(crate) fn landing_site(
+        &self,
+        position: Vec3,
+        keep_off: &[Vec3],
+    ) -> Option<(Vec3, Vec<Vec3>)> {
         let clearance = self.clearance();
         let reach = self.reach(position, &clearance)?;
         let l = self.lattice;
@@ -640,6 +683,12 @@ impl VoxelMap {
                         continue;
                     }
                     let hover = l.at(i, j + scale().landing_headroom_voxels, k);
+                    if keep_off
+                        .iter()
+                        .any(|p| (*p - l.centre(hover)).length() < scale().separation_m)
+                    {
+                        continue;
+                    }
                     let Some(path_m) = reach.distance_m(hover) else {
                         continue;
                     };
@@ -717,7 +766,7 @@ mod tests {
         let rays: Vec<usize> = (0..HEADINGS)
             .map(|h| {
                 let yaw = std::f64::consts::TAU * h as f64 / HEADINGS as f64;
-                map.gain(&CAMERA, eye, yaw, None).1
+                map.gain(&CAMERA, eye, yaw, 0, None).1
             })
             .collect();
         assert!(rays.iter().any(|&r| r >= TRACKING_RAYS), "{rays:?}");
@@ -779,9 +828,9 @@ mod tests {
     fn a_seen_room_offers_no_view_and_the_floor_is_a_landing_site() {
         let (mut map, eye) = room();
         // Everything inside was seen; only slivers can remain.
-        let view = map.best_view(&CAMERA, eye, 0.0, 15.0);
+        let view = map.best_view(&CAMERA, eye, 0.0, 15.0, 0, &[]);
         assert!(view.is_none_or(|v| v.gain_voxels < 200));
-        let (site, path) = map.landing_site(eye).expect("a landing site");
+        let (site, path) = map.landing_site(eye, &[]).expect("a landing site");
         assert!(site.y.abs() < 0.11, "lands on the floor: {site:?}");
         assert!(path.len() >= 2);
     }
@@ -792,8 +841,35 @@ mod tests {
         let mut map = VoxelMap::new(lattice);
         map.assume_free(Vec3::new(0.0, 0.0, 0.0), 0.8, 0.0, 2.0);
         let view = map
-            .best_view(&CAMERA, Vec3::new(0.0, 1.1, 0.0), 0.0, 15.0)
+            .best_view(&CAMERA, Vec3::new(0.0, 1.1, 0.0), 0.0, 15.0, 0, &[])
             .expect("a view of the unknown");
         assert!(view.gain_voxels >= scale().min_gain_voxels);
+    }
+
+    #[test]
+    fn a_second_drone_does_not_count_what_the_first_was_promised() {
+        let lattice = Lattice::new(Vec3::new(-2.0, -0.05, -2.0), Vec3::new(2.0, 2.45, 2.0));
+        let mut map = VoxelMap::new(lattice);
+        map.assume_free(Vec3::new(0.0, 0.0, 0.0), 0.8, 0.0, 2.0);
+        let eye = Vec3::new(0.0, 1.1, 0.0);
+        let first = map
+            .best_view(&CAMERA, eye, 0.0, 15.0, 0, &[])
+            .expect("a view for the first drone");
+        let (for_first, _) = map.gain(&CAMERA, first.position, first.yaw_rad, 0, None);
+        let (for_second, _) = map.gain(&CAMERA, first.position, first.yaw_rad, 1, None);
+        assert_eq!(for_first, first.gain_voxels);
+        assert_eq!(
+            for_second, 0,
+            "the first drone's view holds nothing for the second"
+        );
+        // The second drone keeps off the first and its view.
+        let second = map.best_view(&CAMERA, eye, 0.0, 15.0, 1, &[first.position]);
+        assert!(
+            second.is_none_or(|v| (v.position - first.position).length() >= scale().separation_m)
+        );
+        // Released, the first drone's promise counts for the second again.
+        map.release(0);
+        let (after, _) = map.gain(&CAMERA, first.position, first.yaw_rad, 1, None);
+        assert_eq!(after, first.gain_voxels);
     }
 }

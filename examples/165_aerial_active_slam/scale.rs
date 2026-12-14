@@ -22,6 +22,9 @@ pub(crate) struct Scale {
     pub(crate) camera_clear_m: f64,
     /// A view must see this many frontier voxels.
     pub(crate) min_gain_voxels: usize,
+    /// Drones keep their views and landing sites this far (m) from each
+    /// other.
+    pub(crate) separation_m: f64,
     /// Views this close (m) to one already chosen are not chosen again.
     pub(crate) tried_radius_m: f64,
     /// Paths may leave flying space this close to their start.
@@ -97,6 +100,7 @@ pub(crate) const APARTMENT: Scale = Scale {
     range_m: 4.0,
     camera_clear_m: 0.3,
     min_gain_voxels: 30,
+    separation_m: 1.0,
     tried_radius_m: 0.3,
     escape_m: 0.5,
     landing_radius_voxels: 2,
@@ -141,6 +145,7 @@ pub(crate) const CITY: Scale = Scale {
     range_m: 35.0,
     camera_clear_m: 2.0,
     min_gain_voxels: 30,
+    separation_m: 10.0,
     tried_radius_m: 4.0,
     escape_m: 3.0,
     landing_radius_voxels: 2,
