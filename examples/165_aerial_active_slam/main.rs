@@ -571,9 +571,16 @@ fn main() {
     );
     let occupied = map.occupied().count();
     let ghosts = stage.off_surface(map.occupied());
+    // Traffic leaves its marks low over the street; a drifted estimate
+    // doubles walls at any height.
+    let low = ghosts
+        .iter()
+        .filter(|&&v| stage.height_over_surface(v).is_some_and(|h| h <= 3.0))
+        .count();
     println!(
-        "map holds {occupied} occupied voxels, {ghosts} ({:.1}%) more than a voxel from any surface",
-        100.0 * ghosts as f64 / occupied.max(1) as f64
+        "map holds {occupied} occupied voxels, {} ({:.1}%) more than a voxel from any surface, {low} of them within 3 m over it",
+        ghosts.len(),
+        100.0 * ghosts.len() as f64 / occupied.max(1) as f64
     );
     println!(
         "estimate error mean {mean:.3} m, max {max:.3} m{}",

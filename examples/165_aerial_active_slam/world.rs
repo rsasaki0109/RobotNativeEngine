@@ -136,7 +136,7 @@ impl Stage {
     /// How many of `voxels` are more than a voxel from the stage's
     /// surface: what the map holds that is not there (traffic that has
     /// moved on, or a drifted estimate's doubles).
-    pub(crate) fn off_surface(&self, voxels: impl Iterator<Item = usize>) -> usize {
+    pub(crate) fn off_surface(&self, voxels: impl Iterator<Item = usize>) -> Vec<usize> {
         let l = self.lattice;
         voxels
             .filter(|&v| {
@@ -148,7 +148,18 @@ impl Stage {
                     })
                 })
             })
-            .count()
+            .collect()
+    }
+
+    /// How high voxel `v` is over the stage's surface below it (m), if
+    /// there is any.
+    pub(crate) fn height_over_surface(&self, v: usize) -> Option<f64> {
+        let l = self.lattice;
+        let (i, j, k) = l.coords(v);
+        (0..j)
+            .rev()
+            .find(|&b| self.surface[l.at(i, b, k)])
+            .map(|b| (j - b) as f64 * scale().voxel_m)
     }
 
     /// Whether a sphere of `radius` at `centre` touches the stage.
