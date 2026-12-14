@@ -42,6 +42,17 @@ pub(crate) const RANGE_M: f64 = 4.0;
 const CAMERA_CLEAR_M: f64 = 0.3;
 /// A view must see this many frontier voxels.
 pub(crate) const MIN_GAIN_VOXELS: usize = 30;
+/// Rays (of [`VIEW_RAYS`]) ending on a known textured surface for a view to
+/// count in full; a view with fewer is worth proportionally less, so the
+/// drone prefers views the visual tracker can follow.
+const TRACKING_RAYS: usize = 150;
+/// What a view with no textured surface in sight is still worth (a
+/// fraction of its gain): never nothing, as a fresh map knows no texture.
+const TRACKING_FLOOR: f64 = 0.25;
+/// How fast texture evidence rises per textured hit (it falls by one per
+/// blank hit), and its bound.
+const TEXTURE_UP: i8 = 2;
+const TEXTURE_CLAMP: i8 = 8;
 /// Views within this distance and heading of one already chosen are not
 /// chosen again.
 const TRIED_RADIUS_M: f64 = 0.3;
@@ -218,6 +229,8 @@ pub(crate) struct View {
     pub(crate) position: Vec3,
     pub(crate) yaw_rad: f64,
     pub(crate) gain_voxels: usize,
+    /// Rays ending on a known textured surface.
+    pub(crate) textured_rays: usize,
     pub(crate) path: Vec<Vec3>,
 }
 
@@ -276,6 +289,11 @@ pub(crate) struct VoxelMap {
     stamp: Vec<u32>,
     epoch: u32,
     tried: Vec<(Vec3, f64)>,
+    /// Voxels the drone bumped into: occupied whatever the camera says.
+    bumped: Vec<bool>,
+    /// Evidence that a voxel's surface has texture a tracker can use:
+    /// up for textured hits, down for blank ones.
+    texture: Vec<i8>,
 }
 
 impl VoxelMap {
@@ -289,6 +307,8 @@ impl VoxelMap {
             stamp: vec![0; lattice.len()],
             epoch: 0,
             tried: Vec::new(),
+            bumped: vec![false; lattice.len()],
+            texture: vec![0; lattice.len()],
         }
     }
 
@@ -317,6 +337,20 @@ impl VoxelMap {
         }
     }
 
+    /// Marks the voxels within `radius` of `at` occupied for good: the drone
+    /// felt a bump there. The camera can miss what it hit (the underside of
+    /// the stairs, which a camera looking down never sees, or a surface
+    /// whose back the renderer does not draw), so its rays must not clear
+    /// them again.
+    pub(crate) fn mark_bump(&mut self, at: Vec3, radius: f64) {
+        for v in 0..self.lattice.len() {
+            if (self.lattice.centre(v) - at).length() <= radius {
+                self.log_odds[v] = CLAMP;
+                self.bumped[v] = true;
+            }
+        }
+    }
+
     /// Integrates the depth image's points (world) seen from `origin`: free
     /// along each ray, occupied where it ends.
     pub(crate) fn observe(&mut self, origin: Vec3, points: &[Vec3]) {
@@ -328,18 +362,30 @@ impl VoxelMap {
                 continue;
             }
             let end = self.lattice.index(p);
-            let log_odds = &mut self.log_odds;
+            let (log_odds, bumped) = (&mut self.log_odds, &self.bumped);
             self.lattice.walk(origin, d / len, 0.0, len, |v| {
                 if Some(v) == end {
                     return false;
                 }
-                log_odds[v] = (log_odds[v] - PASS).max(-CLAMP);
+                if !bumped[v] {
+                    log_odds[v] = (log_odds[v] - PASS).max(-CLAMP);
+                }
                 true
             });
             hits.extend(end);
         }
         for v in hits {
             self.log_odds[v] = (self.log_odds[v] + HIT).min(CLAMP);
+        }
+    }
+
+    /// Records whether the surface at each point looked textured.
+    pub(crate) fn see_texture(&mut self, points: &[Vec3], textured: &[bool]) {
+        for (&p, &t) in points.iter().zip(textured) {
+            if let Some(v) = self.lattice.index(p) {
+                let step = if t { TEXTURE_UP } else { -1 };
+                self.texture[v] = (self.texture[v] + step).clamp(-TEXTURE_CLAMP, TEXTURE_CLAMP);
+            }
         }
     }
 
@@ -392,31 +438,36 @@ impl VoxelMap {
     }
 
     /// Distinct frontier voxels the camera sees from a level body at
-    /// `position` facing `yaw`.
+    /// `position` facing `yaw`, and how many of its rays end on a known
+    /// textured surface (something for the tracker to hold on to).
     fn gain(
         &mut self,
         camera: &CameraModel,
         position: Vec3,
         yaw: f64,
         mut seen: Option<&mut Vec<usize>>,
-    ) -> usize {
+    ) -> (usize, usize) {
         self.epoch += 1;
         let (origin, rotation) = camera.pose(position, yaw);
         let (nu, nv) = VIEW_RAYS;
         let (w, h) = (f64::from(camera.width), f64::from(camera.height));
         let mut count = 0;
+        let mut textured = 0;
         for a in 0..nu {
             for b in 0..nv {
                 let u = (a as f64 + 0.5) / nu as f64 * w - 0.5 * w;
                 let v = (b as f64 + 0.5) / nv as f64 * h - 0.5 * h;
                 let dir = (rotation * Vec3::new(u / camera.focal_px, v / camera.focal_px, 1.0))
                     .normalize();
-                let (log_odds, frontier) = (&self.log_odds, &self.frontier);
+                let (log_odds, frontier, texture) = (&self.log_odds, &self.frontier, &self.texture);
                 let (stamp, epoch) = (&mut self.stamp, self.epoch);
                 self.lattice
                     .walk(origin, dir, CAMERA_CLEAR_M, RANGE_M, |v| {
                         if log_odds[v] < 0 {
                             return true;
+                        }
+                        if log_odds[v] > 0 && texture[v] > 0 {
+                            textured += 1;
                         }
                         if frontier[v] && stamp[v] != epoch {
                             stamp[v] = epoch;
@@ -429,7 +480,7 @@ impl VoxelMap {
                     });
             }
         }
-        count
+        (count, textured)
     }
 
     /// The best view from `position`, if any sees [`MIN_GAIN_VOXELS`].
@@ -450,7 +501,7 @@ impl VoxelMap {
         let clearance = self.clearance();
         let reach = self.reach(position, &clearance)?;
         let l = self.lattice;
-        let mut best: Option<(f64, Vec3, f64, usize, usize)> = None;
+        let mut best: Option<(f64, Vec3, f64, usize, usize, usize)> = None;
         for height in CANDIDATE_HEIGHTS_M {
             let Some(j) = l
                 .index(Vec3::new(l.min.x, floor_y + height, l.min.z))
@@ -476,19 +527,22 @@ impl VoxelMap {
                         }) {
                             continue;
                         }
-                        let gain = self.gain(camera, at, yaw, None);
+                        let (gain, textured) = self.gain(camera, at, yaw, None);
                         if gain < MIN_GAIN_VOXELS {
                             continue;
                         }
-                        let utility = gain as f64 - distance_weight * path_m;
+                        let tracking = TRACKING_FLOOR
+                            + (1.0 - TRACKING_FLOOR)
+                                * (textured as f64 / TRACKING_RAYS as f64).min(1.0);
+                        let utility = gain as f64 * tracking - distance_weight * path_m;
                         if best.as_ref().is_none_or(|b| utility > b.0) {
-                            best = Some((utility, at, yaw, gain, v));
+                            best = Some((utility, at, yaw, gain, textured, v));
                         }
                     }
                 }
             }
         }
-        let (_, at, yaw, gain_voxels, v) = best?;
+        let (_, at, yaw, gain_voxels, textured_rays, v) = best?;
         let mut promised = std::mem::take(&mut self.promised);
         self.gain(camera, at, yaw, Some(&mut promised));
         self.promised = promised;
@@ -499,6 +553,7 @@ impl VoxelMap {
             position: at,
             yaw_rad: yaw,
             gain_voxels,
+            textured_rays,
             path,
         })
     }
@@ -579,6 +634,12 @@ mod tests {
 
     /// A 4 x 2.5 x 4 m room, seen all round from its centre.
     fn room() -> (VoxelMap, Vec3) {
+        let (map, eye, _) = room_points();
+        (map, eye)
+    }
+
+    /// [`room`] and the surface points the camera saw.
+    fn room_points() -> (VoxelMap, Vec3, Vec<Vec3>) {
         let lattice = Lattice::new(Vec3::new(-2.0, -0.05, -2.0), Vec3::new(2.0, 2.45, 2.0));
         let mut map = VoxelMap::new(lattice);
         let eye = Vec3::new(0.0, 1.2, 0.0);
@@ -599,7 +660,23 @@ mod tests {
             }
         }
         map.observe(eye, &points);
-        (map, eye)
+        (map, eye, points)
+    }
+
+    #[test]
+    fn views_of_a_textured_wall_have_something_to_track() {
+        let (mut map, eye, points) = room_points();
+        // Only the +x wall has texture.
+        let textured: Vec<bool> = points.iter().map(|p| p.x > 1.9).collect();
+        map.see_texture(&points, &textured);
+        let rays: Vec<usize> = (0..HEADINGS)
+            .map(|h| {
+                let yaw = std::f64::consts::TAU * h as f64 / HEADINGS as f64;
+                map.gain(&CAMERA, eye, yaw, None).1
+            })
+            .collect();
+        assert!(rays.iter().any(|&r| r >= TRACKING_RAYS), "{rays:?}");
+        assert!(rays.contains(&0), "{rays:?}");
     }
 
     #[test]
@@ -615,6 +692,30 @@ mod tests {
         // Not within clearance of a wall.
         let wall = map.lattice.index(Vec3::new(1.85, 1.0, 0.0)).expect("wall");
         assert!(reach.distance_m(wall).is_none());
+    }
+
+    #[test]
+    fn a_bump_blocks_the_way_and_rays_do_not_clear_it() {
+        let (mut map, eye) = room();
+        let goal = map.lattice.index(Vec3::new(1.4, 0.8, -1.4)).expect("goal");
+        let bump = Vec3::new(0.7, 0.8, -0.7);
+        map.mark_bump(bump, 0.15);
+        // The camera looks straight through it again, as through the back
+        // of a surface it cannot see.
+        for _ in 0..60 {
+            map.observe(eye, &[Vec3::new(1.85, 0.8, -1.85)]);
+        }
+        let v = map.lattice.index(bump).expect("bump");
+        assert!(map.is_occupied(v));
+        let clearance = map.clearance();
+        let reach = map.reach(eye, &clearance).expect("reach");
+        let path = reach.path(goal).expect("a way round");
+        for &v in &path {
+            assert!(
+                (map.lattice.centre(v) - bump).length() > 0.3,
+                "the path goes round the bump"
+            );
+        }
     }
 
     #[test]
