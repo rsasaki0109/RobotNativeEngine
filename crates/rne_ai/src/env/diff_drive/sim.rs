@@ -1500,6 +1500,37 @@ mod tests {
         assert!(final_x > 1.5, "expected forward motion, got x={final_x}");
     }
 
+    /// Drives at a fixed wall 0.5 m ahead and returns the furthest base x reached.
+    fn furthest_x_toward_wall(fixture: &str) -> f64 {
+        let scene_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rne_assets/tests/fixtures")
+            .join(fixture);
+        let mut sim = DiffDriveSim::from_scene_path(&scene_path).expect("load scene");
+        (0..240)
+            .map(|_| sim.step(6.0, 6.0).base_x_m)
+            .fold(f64::NEG_INFINITY, f64::max)
+    }
+
+    #[test]
+    fn joint_driven_robot_stops_at_fixed_obstacle() {
+        // Wall face at x = 0.45 m; the base reaches 0.07 m ahead of its centre.
+        let furthest_x_m = furthest_x_toward_wall("diff_drive_wall_joint_driven.rne.scene.toml");
+        assert!(
+            (0.3..0.4).contains(&furthest_x_m),
+            "joint-driven robot should stop at the wall, got x={furthest_x_m}"
+        );
+    }
+
+    #[test]
+    fn kinematic_robot_passes_through_fixed_obstacle() {
+        // Documented on `DiffDriveDriveMode::Kinematic`: the analytic base ignores colliders.
+        let furthest_x_m = furthest_x_toward_wall("diff_drive_wall_kinematic.rne.scene.toml");
+        assert!(
+            furthest_x_m > 0.6,
+            "kinematic robot is expected to pass the wall, got x={furthest_x_m}"
+        );
+    }
+
     #[test]
     fn world_random_snapshot_restores_main_stream_position() {
         let scene_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

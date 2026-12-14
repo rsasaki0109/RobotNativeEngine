@@ -3999,6 +3999,7 @@ fn mobile_manipulator_rl_smokes() -> anyhow::Result<()> {
         run_step(&format!("{host_python} -m venv .venv"))?;
     }
     run_program(&venv_py, &["release/test_python_api_compat.py"])?;
+    run_program(&venv_py, &["release/test_glibc_ceiling.py"])?;
     run_program(
         &venv_py,
         &["-m", "pip", "install", "-q", "--upgrade", "pip", "maturin"],

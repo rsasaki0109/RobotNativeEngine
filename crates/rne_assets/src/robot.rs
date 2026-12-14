@@ -173,6 +173,10 @@ pub struct DiffDriveRobotAsset {
     #[serde(default = "default_initial_translation_m")]
     pub initial_translation_m: [f64; 3],
     /// Wheel actuation model used when spawning the robot.
+    ///
+    /// `kinematic` (the default) moves the base straight from the wheel commands and
+    /// passes through fixed obstacles; `joint_driven` drives it with wheel motors so
+    /// obstacles stop it.
     #[serde(default)]
     pub drive_mode: DiffDriveDriveMode,
 }

@@ -16,7 +16,9 @@ env:
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
+    # Built on the oldest supported Ubuntu so the bundle and wheel load on glibc 2.35
+    # (Ubuntu 22.04) and newer; ubuntu-latest pulled in glibc 2.43 symbols for v0.4.1.
+    runs-on: ubuntu-22.04
     permissions:
       contents: read
       id-token: write
@@ -64,6 +66,7 @@ jobs:
         run: |
           python -m pip install --disable-pip-version-check "maturin==${MATURIN_VERSION}"
           maturin build --locked --release --features extension-module \
+            --compatibility manylinux_2_35 \
             --manifest-path crates/rne_py/Cargo.toml --out artifacts/wheels
       - name: Assemble and test the native bundle
         shell: bash
@@ -78,6 +81,11 @@ jobs:
             --wheel "$wheel" \
             --python python \
             "${tag_args[@]}"
+      - name: Check the glibc floor of the bundle and wheel
+        run: |
+          python release/test_glibc_ceiling.py
+          python release/glibc_ceiling.py --max 2.35 \
+            "artifacts/release/rne-${RELEASE_VERSION}-x86_64-unknown-linux-gnu" artifacts/wheels
       - name: Archive, extract, and independently rehearse
         shell: bash
         run: |

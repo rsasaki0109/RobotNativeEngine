@@ -1,0 +1,10 @@
+kind = "diff_drive"
+model_name = "diff_drive_joint_driven"
+
+[diff_drive]
+wheel_radius_m = 0.035
+track_width_m = 0.15
+base_half_extents_m = [0.07, 0.04, 0.06]
+max_wheel_velocity_rad_s = 10.0
+initial_translation_m = [0.0, 0.08, 0.0]
+drive_mode = "joint_driven"

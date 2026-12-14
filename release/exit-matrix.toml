@@ -175,11 +175,13 @@ id = "clean_release_linux"
 scope = "release"
 workflow = ".github/workflows/release.yml"
 job = "linux"
-runner = "ubuntu-latest"
+# The oldest supported Ubuntu, so the bundle and wheel load on glibc 2.35 and newer.
+runner = "ubuntu-22.04"
 clean_checkout = true
 commands = [
-  "maturin build --locked --release --features extension-module --manifest-path crates/rne_py/Cargo.toml --out artifacts/wheels",
+  "maturin build --locked --release --features extension-module --compatibility manylinux_2_35 --manifest-path crates/rne_py/Cargo.toml --out artifacts/wheels",
   "cargo run --locked -p xtask -- release-bundle --target x86_64-unknown-linux-gnu",
+  "python release/glibc_ceiling.py --max 2.35",
   "cargo run --locked -p xtask -- release-install-smoke",
 ]
 

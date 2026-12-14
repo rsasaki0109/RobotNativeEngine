@@ -17,9 +17,15 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum DiffDriveDriveMode {
     /// Analytic kinematics on the base link (legacy default).
+    ///
+    /// The base is a kinematic body moved straight from the wheel commands, so it
+    /// passes through fixed obstacles and walls: contacts are reported for nothing it
+    /// drives into. Use [`Self::JointDriven`] when the robot must stop at obstacles.
     #[default]
     Kinematic,
     /// Rapier revolute joints with velocity motors on each wheel.
+    ///
+    /// The base is a dynamic body pushed by the wheels, so fixed obstacles stop it.
     JointDriven,
 }
 
