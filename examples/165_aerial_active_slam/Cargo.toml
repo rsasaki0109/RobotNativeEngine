@@ -10,11 +10,13 @@ publish = false
 workspace = true
 
 [dependencies]
+image = { workspace = true }
 png = { workspace = true }
 rne_core = { workspace = true }
 rne_ecs = { workspace = true }
 rne_math = { workspace = true }
 rne_physics = { workspace = true }
+rne_plateau = { workspace = true }
 rne_render = { workspace = true }
 rne_render_wgpu = { workspace = true }
 rne_robot = { workspace = true }

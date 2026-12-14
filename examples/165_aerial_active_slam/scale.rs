@@ -1,0 +1,164 @@
+//! The distances the mission works in: an apartment's (the default) or a
+//! city block's (`--city`). Everything else is the same code at either
+//! scale.
+
+use std::sync::OnceLock;
+
+/// Lengths, speeds and counts that change with the place flown in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Scale {
+    /// Map voxel edge (m).
+    pub(crate) voxel_m: f64,
+    /// Flying space keeps this many voxels from occupied and unknown ones.
+    pub(crate) clearance_voxels: u8,
+    /// Candidate views: every this many voxels across, at these heights
+    /// above the map's floor, within this distance of the drone.
+    pub(crate) candidate_step: usize,
+    pub(crate) candidate_heights_m: &'static [f64],
+    pub(crate) candidate_radius_m: f64,
+    /// The depth camera's and the planner's range (m).
+    pub(crate) range_m: f64,
+    /// Candidate rays start this far out.
+    pub(crate) camera_clear_m: f64,
+    /// A view must see this many frontier voxels.
+    pub(crate) min_gain_voxels: usize,
+    /// Views this close (m) to one already chosen are not chosen again.
+    pub(crate) tried_radius_m: f64,
+    /// Paths may leave flying space this close to their start.
+    pub(crate) escape_m: f64,
+    /// A landing site is flat over this radius and free this high above.
+    pub(crate) landing_radius_voxels: i64,
+    pub(crate) landing_headroom_voxels: usize,
+    /// Stereo baseline (m).
+    pub(crate) baseline_m: f64,
+    /// The body's and the legs' radius (m), and how high the body rests
+    /// above what it stands on.
+    pub(crate) drone_radius_m: f64,
+    pub(crate) legs_radius_m: f64,
+    pub(crate) rest_height_m: f64,
+    /// Take-off height above the pad.
+    pub(crate) takeoff_m: f64,
+    /// Path following: the carrot's lead, arrival tolerance and where the
+    /// drone turns to the view's heading.
+    pub(crate) lookahead_m: f64,
+    pub(crate) arrive_m: f64,
+    pub(crate) face_goal_m: f64,
+    /// The descent aims this far below the landing site's height in the
+    /// map, so it ends on touchdown where the map's voxels are coarse.
+    pub(crate) descend_below_m: f64,
+    /// Radius of the map region marked occupied where the drone bumped.
+    pub(crate) bump_radius_m: f64,
+    /// A view not reached in this long is abandoned.
+    pub(crate) view_timeout_s: f64,
+    /// Flight limits: horizontal and climb speed, acceleration, tilt.
+    pub(crate) speed_m_s: f64,
+    pub(crate) climb_m_s: f64,
+    pub(crate) acceleration_m_s2: f64,
+    pub(crate) tilt_rad: f64,
+    /// Ground truth: triangle sample spacing and collision cell (m).
+    pub(crate) sample_m: f64,
+    pub(crate) fine_m: f64,
+    /// Ground truth: the heights the observable surface is seen from, and
+    /// the grid it is seen from (voxels).
+    pub(crate) observe_heights_m: (f64, f64),
+    pub(crate) observe_step: usize,
+    /// The space over the pad taken to be clear before the camera has seen
+    /// it: radius, bottom and top (m).
+    pub(crate) pad_clear_m: (f64, f64, f64),
+    /// Whether pixels that saw nothing in range clear the space they look
+    /// through (the sky outdoors).
+    pub(crate) clear_misses: bool,
+    /// What the camera sees where nothing is, and how far it draws (m).
+    pub(crate) sky_rgba: [f32; 4],
+    pub(crate) far_m: f64,
+}
+
+/// Inside the `ReplicaCAD` apartment.
+pub(crate) const APARTMENT: Scale = Scale {
+    voxel_m: 0.1,
+    clearance_voxels: 3,
+    candidate_step: 4,
+    candidate_heights_m: &[0.7, 1.1, 1.5],
+    candidate_radius_m: f64::INFINITY,
+    range_m: 4.0,
+    camera_clear_m: 0.3,
+    min_gain_voxels: 30,
+    tried_radius_m: 0.3,
+    escape_m: 0.5,
+    landing_radius_voxels: 2,
+    landing_headroom_voxels: 6,
+    baseline_m: 0.06,
+    drone_radius_m: 0.15,
+    legs_radius_m: 0.08,
+    rest_height_m: 0.12,
+    takeoff_m: 1.0,
+    lookahead_m: 0.35,
+    arrive_m: 0.15,
+    face_goal_m: 0.6,
+    descend_below_m: 0.02,
+    bump_radius_m: 0.15,
+    view_timeout_s: 40.0,
+    speed_m_s: 0.7,
+    climb_m_s: 0.4,
+    acceleration_m_s2: 1.5,
+    tilt_rad: 0.3,
+    sample_m: 0.03,
+    fine_m: 0.05,
+    observe_heights_m: (0.45, 2.05),
+    observe_step: 5,
+    pad_clear_m: (0.6, 0.1, 1.7),
+    clear_misses: false,
+    sky_rgba: [0.05, 0.06, 0.08, 1.0],
+    far_m: 100.0,
+};
+
+/// Over a city block: a larger drone among buildings.
+pub(crate) const CITY: Scale = Scale {
+    voxel_m: 1.0,
+    clearance_voxels: 3,
+    candidate_step: 6,
+    candidate_heights_m: &[8.0, 14.0, 20.0, 28.0],
+    candidate_radius_m: 70.0,
+    range_m: 35.0,
+    camera_clear_m: 2.0,
+    min_gain_voxels: 30,
+    tried_radius_m: 4.0,
+    escape_m: 3.0,
+    landing_radius_voxels: 2,
+    landing_headroom_voxels: 6,
+    baseline_m: 0.2,
+    drone_radius_m: 0.5,
+    legs_radius_m: 0.25,
+    rest_height_m: 0.3,
+    takeoff_m: 8.0,
+    lookahead_m: 3.0,
+    arrive_m: 1.0,
+    face_goal_m: 5.0,
+    descend_below_m: 1.5,
+    bump_radius_m: 1.0,
+    view_timeout_s: 60.0,
+    speed_m_s: 3.0,
+    climb_m_s: 1.5,
+    acceleration_m_s2: 2.5,
+    tilt_rad: 0.35,
+    sample_m: 0.12,
+    fine_m: 0.25,
+    observe_heights_m: (6.0, 30.0),
+    observe_step: 4,
+    pad_clear_m: (5.0, 0.5, 14.0),
+    clear_misses: true,
+    sky_rgba: [0.55, 0.68, 0.85, 1.0],
+    far_m: 400.0,
+};
+
+static SCALE: OnceLock<Scale> = OnceLock::new();
+
+/// Sets the scale once, before anything uses it.
+pub(crate) fn set(scale: Scale) {
+    assert!(SCALE.set(scale).is_ok(), "the scale is set once");
+}
+
+/// The scale in use: [`APARTMENT`] unless [`set`] said otherwise.
+pub(crate) fn scale() -> &'static Scale {
+    SCALE.get_or_init(|| APARTMENT)
+}
