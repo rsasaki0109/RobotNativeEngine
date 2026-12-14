@@ -568,6 +568,44 @@ impl VoxelMap {
             .all(|v| !self.is_occupied(v))
     }
 
+    /// A path from `position` through flying space to `goal` (to the free
+    /// voxel nearest it with room for the drone, within `slack_m`).
+    pub(crate) fn path_to(&self, position: Vec3, goal: Vec3, slack_m: f64) -> Option<Vec<Vec3>> {
+        let clearance = self.clearance();
+        let reach = self.reach(position, &clearance)?;
+        let l = self.lattice;
+        let r = (slack_m / scale().voxel_m).ceil() as i64;
+        let g = l.index(goal)?;
+        let (gi, gj, gk) = l.coords(g);
+        let mut best: Option<(f64, usize)> = None;
+        for a in -r..=r {
+            for b in -r..=r {
+                for c in -r..=r {
+                    let (i, j, k) = (gi as i64 + a, gj as i64 + b, gk as i64 + c);
+                    if i < 0 || j < 0 || k < 0 {
+                        continue;
+                    }
+                    let (i, j, k) = (i as usize, j as usize, k as usize);
+                    if i >= l.nx || j >= l.ny || k >= l.nz {
+                        continue;
+                    }
+                    let v = l.at(i, j, k);
+                    if clearance[v] < scale().clearance_voxels || reach.distance_m(v).is_none() {
+                        continue;
+                    }
+                    let off = (l.centre(v) - goal).length();
+                    if off <= slack_m && best.is_none_or(|b| off < b.0) {
+                        best = Some((off, v));
+                    }
+                }
+            }
+        }
+        let (_, v) = best?;
+        let mut path: Vec<Vec3> = reach.path(v)?.into_iter().map(|p| l.centre(p)).collect();
+        path[0] = position;
+        Some(path)
+    }
+
     /// The nearest reachable landing site from `position`: the surface point
     /// to touch down on and the path to the point `landing_headroom_voxels`
     /// above it.

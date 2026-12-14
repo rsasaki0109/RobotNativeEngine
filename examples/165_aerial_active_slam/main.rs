@@ -58,6 +58,7 @@ impl Phase {
             Phase::TakeOff => "taking off",
             Phase::LookAround { .. } => "looking around",
             Phase::Explore { .. } => "exploring",
+            Phase::Revisit { .. } => "revisiting for a loop",
             Phase::Approach { .. } => "flying to the landing site",
             Phase::Descend { .. } => "descending",
             Phase::Landed => "landed",
@@ -74,6 +75,15 @@ enum Phase {
         view: Option<(View, f64)>,
         held_s: f64,
     },
+    /// Back to an earlier view (`anchor`) to close a loop: `since` the
+    /// start, `held_s` there, and the corrections count on setting off.
+    Revisit {
+        anchor: Anchor,
+        path: Vec<Vec3>,
+        since: f64,
+        held_s: f64,
+        corrections: usize,
+    },
     Approach {
         site: Vec3,
         path: Vec<Vec3>,
@@ -82,6 +92,43 @@ enum Phase {
         site: Vec3,
     },
     Landed,
+}
+
+/// A place the drone held a view from (on the estimate), to come back to.
+#[derive(Clone, Copy)]
+struct Anchor {
+    position: Vec3,
+    yaw_rad: f64,
+    time_s: f64,
+}
+
+/// An anchor this old at least is worth coming back to (a loop with a
+/// newer one is one the tracker never lost).
+const ANCHOR_AGE_S: f64 = 40.0;
+
+/// The earlier view to fly back to from `at`: among anchors at least
+/// [`ANCHOR_AGE_S`] old, the nearest the map has a path to (trying the
+/// three nearest).
+fn pick_anchor(
+    map: &VoxelMap,
+    anchors: &[Anchor],
+    at: Vec3,
+    time_s: f64,
+) -> Option<(Anchor, Vec<Vec3>)> {
+    let mut old: Vec<Anchor> = anchors
+        .iter()
+        .filter(|a| time_s - a.time_s >= ANCHOR_AGE_S)
+        .copied()
+        .collect();
+    old.sort_by(|a, b| {
+        (a.position - at)
+            .length()
+            .total_cmp(&(b.position - at).length())
+    });
+    old.into_iter().take(3).find_map(|a| {
+        map.path_to(at, a.position, 2.0 * scale().voxel_m)
+            .map(|path| (a, path))
+    })
 }
 
 fn number_arg(name: &str) -> Option<f64> {
@@ -182,6 +229,15 @@ fn main() {
     let mut distance_m = 0.0;
     let mut last = rig.truth().translation;
     let mut since_check_s = 0.0;
+    // Active loop closure: views held (to come back to), metres flown on
+    // the estimate, and where the last correction from visloc-rs was.
+    let revisit_after_m = number_arg("--revisit-after").unwrap_or(scale().revisit_after_m);
+    let mut anchors: Vec<Anchor> = Vec::new();
+    let mut flown_est_m = 0.0;
+    let mut last_est = rig.estimate().translation;
+    let mut fix_at_m = 0.0;
+    let mut corrections_seen = 0;
+    let mut revisits = 0;
     while !matches!(phase, Phase::Landed) {
         let time_s = rig.time_s();
         if time_s >= max_time_s + LANDING_TIME_S {
@@ -199,6 +255,12 @@ fn main() {
         let est = rig.estimate();
         let at = est.translation;
         let est_yaw = rig.estimate_yaw();
+        flown_est_m += (at - last_est).length();
+        last_est = at;
+        if rig.corrections != corrections_seen {
+            corrections_seen = rig.corrections;
+            fix_at_m = flown_est_m;
+        }
         since_check_s += CONTROL_S;
         let mut radius = scale().drone_radius_m;
         phase = match phase {
@@ -213,6 +275,11 @@ fn main() {
             Phase::LookAround { turns } => {
                 yaw = map3d::wrap(PAD_YAW_RAD + std::f64::consts::FRAC_PI_2 * f64::from(turns + 1));
                 if map3d::wrap(yaw - est_yaw).abs() < ARRIVE_RAD {
+                    anchors.push(Anchor {
+                        position: at,
+                        yaw_rad: yaw,
+                        time_s,
+                    });
                     if turns + 1 == 4 {
                         Phase::Explore {
                             view: None,
@@ -223,6 +290,86 @@ fn main() {
                     }
                 } else {
                     Phase::LookAround { turns }
+                }
+            }
+            Phase::Explore { view: None, .. }
+                if time_s <= max_time_s && flown_est_m - fix_at_m > revisit_after_m =>
+            {
+                // Drifting with no correction: go back to an earlier view
+                // for visloc-rs to recognise, or (none reachable) wait for
+                // another stretch before asking again.
+                fix_at_m = flown_est_m;
+                match pick_anchor(&map, &anchors, at, time_s) {
+                    Some((anchor, path)) => {
+                        revisits += 1;
+                        println!(
+                            "{time_s:5.1}s no correction for {revisit_after_m:.0} m: revisit {revisits}, back to the view at ({:.1}, {:.1}, {:.1}) from {:.0}s",
+                            anchor.position.x,
+                            anchor.position.y,
+                            anchor.position.z,
+                            anchor.time_s
+                        );
+                        Phase::Revisit {
+                            anchor,
+                            path,
+                            since: time_s,
+                            held_s: 0.0,
+                            corrections: rig.corrections,
+                        }
+                    }
+                    None => Phase::Explore {
+                        view: None,
+                        held_s: 0.0,
+                    },
+                }
+            }
+            Phase::Revisit {
+                anchor,
+                path,
+                since,
+                held_s,
+                corrections,
+            } => {
+                let to_goal = (anchor.position - at).length();
+                let (carrot_at, heading) = carrot(&path, at, scale().lookahead_m);
+                target = carrot_at;
+                yaw = if to_goal > scale().face_goal_m && heading.x.hypot(heading.z) > 0.3 {
+                    yaw_of(heading)
+                } else {
+                    anchor.yaw_rad
+                };
+                let arrived = to_goal < scale().arrive_m
+                    && map3d::wrap(anchor.yaw_rad - est_yaw).abs() < ARRIVE_RAD;
+                let closed = rig.corrections != corrections;
+                let blocked = since_check_s >= 1.0 && {
+                    since_check_s = 0.0;
+                    !map.path_clear(&path, 1)
+                };
+                if closed
+                    || blocked
+                    || held_s >= scale().revisit_hold_s
+                    || time_s - since > scale().view_timeout_s
+                {
+                    println!(
+                        "{time_s:5.1}s revisit {revisits} {}",
+                        if closed {
+                            "closed a loop"
+                        } else {
+                            "ended without a correction"
+                        }
+                    );
+                    Phase::Explore {
+                        view: None,
+                        held_s: 0.0,
+                    }
+                } else {
+                    Phase::Revisit {
+                        anchor,
+                        path,
+                        since,
+                        held_s: if arrived { held_s + CONTROL_S } else { held_s },
+                        corrections,
+                    }
                 }
             }
             Phase::Explore { view, held_s } => {
@@ -285,6 +432,13 @@ fn main() {
                         };
                         let timed_out = time_s - since > scale().view_timeout_s;
                         let done = arrived && held_s + CONTROL_S >= HOLD_S;
+                        if done {
+                            anchors.push(Anchor {
+                                position: at,
+                                yaw_rad: v.yaw_rad,
+                                time_s,
+                            });
+                        }
                         if blocked || timed_out || done {
                             Phase::Explore {
                                 view: None,
@@ -342,7 +496,7 @@ fn main() {
                     scale().bump_radius_m,
                 );
                 phase = match phase {
-                    Phase::Explore { .. } => Phase::Explore {
+                    Phase::Explore { .. } | Phase::Revisit { .. } => Phase::Explore {
                         view: None,
                         held_s: 0.0,
                     },
@@ -409,7 +563,10 @@ fn main() {
     println!(
         "estimate error mean {mean:.3} m, max {max:.3} m{}",
         if server.is_some() {
-            format!(", {} mapper corrections", rig.corrections)
+            format!(
+                ", {} mapper corrections, {revisits} revisits",
+                rig.corrections
+            )
         } else {
             " (ground-truth poses)".to_string()
         }

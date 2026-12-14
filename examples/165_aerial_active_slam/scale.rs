@@ -71,6 +71,14 @@ pub(crate) struct Scale {
     /// What the camera sees where nothing is, and how far it draws (m).
     pub(crate) sky_rgba: [f32; 4],
     pub(crate) far_m: f64,
+    /// Farthest stereo point (m) visloc-rs fits a loop's relative pose to
+    /// (`--loop-depth`; `None` keeps the server's 8 m).
+    pub(crate) loop_depth_m: Option<f64>,
+    /// Active loop closure: after this many metres flown (on the estimate)
+    /// with no correction from visloc-rs, fly back to an earlier view to
+    /// let it recognise the place; hold there at most this long.
+    pub(crate) revisit_after_m: f64,
+    pub(crate) revisit_hold_s: f64,
 }
 
 /// Inside the `ReplicaCAD` apartment.
@@ -110,6 +118,9 @@ pub(crate) const APARTMENT: Scale = Scale {
     clear_misses: false,
     sky_rgba: [0.05, 0.06, 0.08, 1.0],
     far_m: 100.0,
+    loop_depth_m: None,
+    revisit_after_m: f64::INFINITY,
+    revisit_hold_s: 4.0,
 };
 
 /// Over a city block: a larger drone among buildings.
@@ -149,6 +160,9 @@ pub(crate) const CITY: Scale = Scale {
     clear_misses: true,
     sky_rgba: [0.55, 0.68, 0.85, 1.0],
     far_m: 400.0,
+    loop_depth_m: Some(30.0),
+    revisit_after_m: 150.0,
+    revisit_hold_s: 6.0,
 };
 
 static SCALE: OnceLock<Scale> = OnceLock::new();

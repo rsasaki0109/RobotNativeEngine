@@ -625,6 +625,12 @@ fn start_server(server: &str, dir: &Path) -> Server {
         // rather than when the background optimization merges, a minute
         // later at this map size.
         .arg("--pose-graph")
+        .args(
+            scale()
+                .loop_depth_m
+                .map(|m| vec!["--loop-depth".to_string(), m.to_string()])
+                .unwrap_or_default(),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(
