@@ -27,6 +27,11 @@ Usage:
   visual_active_slam_tsdf.py RUN_DIR OUT.mp4 [--poses slam/trajectory_causal.tum]
       [--voxel 0.04] [--trunc 0.12] [--cut 1.9] [--fps 20] [--orbit 6]
       [--surface raycast|points] [--render-every 1] [--nbv-at T]
+      [--aerial [--rest-height 0.12]] [--height 3.2] [--below 0.3]
+
+Example 165 over a city block (`--city`):
+  visual_active_slam_tsdf.py RUN_DIR OUT.mp4 --aerial --rest-height 0.3 --voxel 0.4 \
+      --trunc 1.0 --max-depth 35 --cut 60 --height 50 --below 15 --lens 2 --render-every 4
 """
 
 import argparse
@@ -51,6 +56,15 @@ parser.add_argument("--cut", type=float, default=1.9)
 parser.add_argument("--aerial", action="store_true",
                     help="an example 165 run: the trajectory is drawn where the drone flew, "
                          "and the floor is its pad's (--poses slam/trajectory_truth.tum without --visloc)")
+parser.add_argument("--rest-height", type=float, default=0.12,
+                    help="--aerial: the drone's body height above its pad at rest (example 165 --city: 0.3)")
+parser.add_argument("--height", type=float, default=3.2,
+                    help="the volume's top above the floor (m)")
+parser.add_argument("--below", type=float, default=0.3,
+                    help="how far below the floor the volume reaches (m; a city's ground slopes)")
+parser.add_argument("--lens", type=float, default=1.0,
+                    help="the orbiting view's focal length, times the default (longer: less "
+                         "perspective, for tall buildings)")
 parser.add_argument("--fps", type=float, default=20)
 parser.add_argument("--surface", choices=("raycast", "points"), default="raycast")
 parser.add_argument("--orbit", type=float, default=6.0, help="seconds of the final turn")
@@ -122,7 +136,7 @@ print(f"{len(frames)} frames")
 # drone's take-off point (example 165's resting body height, 0.12 m; the VIO
 # world's origin is the body at the first frame).
 if args.aerial:
-    FLOOR_Z = -0.12
+    FLOOR_Z = -args.rest_height
 else:
     FLOOR_Z = float(np.median([T[2, 3] for _, _, _, T in frames])) - 0.35 - BASE_HEIGHT_M
 
@@ -154,8 +168,8 @@ for _, _, dpath, T in frames[::3]:
         hi = np.maximum(hi, P.max(0))
 lo -= 0.2
 hi += 0.2
-lo[2] = max(lo[2], FLOOR_Z - 0.3)
-hi[2] = min(hi[2], FLOOR_Z + 3.2)
+lo[2] = max(lo[2], FLOOR_Z - args.below)
+hi[2] = min(hi[2], FLOOR_Z + args.height)
 DIMS = np.ceil((hi - lo) / args.voxel).astype(int)
 print(f"volume {DIMS} voxels of {args.voxel} m from {lo.round(2)} to {hi.round(2)}")
 
@@ -236,7 +250,7 @@ def surface():
 
 CENTRE = np.array([(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, FLOOR_Z + 0.5])
 SPAN = max(hi[0] - lo[0], hi[1] - lo[1])
-FOCAL = 0.9 * VIEW_H
+FOCAL = 0.9 * VIEW_H * args.lens
 LIGHT = np.array([0.4, 0.3, 0.85])
 LIGHT /= np.linalg.norm(LIGHT)
 BACKGROUND = np.array([16, 18, 24], np.float32)
