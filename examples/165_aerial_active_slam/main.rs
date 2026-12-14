@@ -57,6 +57,9 @@ const LEGS_RADIUS_M: f64 = 0.08;
 /// Radius of the map region marked occupied where the drone bumped into
 /// something.
 const BUMP_RADIUS_M: f64 = 0.15;
+/// How straight down (cosine from the vertical) a contact while descending
+/// must be to count as a touchdown.
+const TOUCHDOWN_COS: f64 = 0.7;
 /// Time after `--time` for the flight to the landing site and the descent.
 const LANDING_TIME_S: f64 = 120.0;
 
@@ -323,23 +326,31 @@ fn main() {
         };
         rig.fly(&apartment, target, yaw, CONTROL_S, radius);
         if let Some(direction) = rig.take_bump() {
-            // Something the map did not show: mark it where the body
-            // touched it (on the estimate) and plan again from here.
-            let at = rig.estimate().translation;
-            map.mark_bump(at + direction * (radius + BUMP_RADIUS_M), BUMP_RADIUS_M);
-            phase = match phase {
-                Phase::Explore { .. } => Phase::Explore {
-                    view: None,
-                    held_s: 0.0,
-                },
-                Phase::Approach { .. } => match map.landing_site(at) {
-                    Some((site, path)) => Phase::Approach { site, path },
-                    None => Phase::Descend {
-                        site: Vec3::new(at.x, 0.0, at.z),
+            if matches!(phase, Phase::Descend { .. }) && direction.y < -TOUCHDOWN_COS {
+                // The legs met the ground on the way down: a touchdown, as a
+                // flight controller's landing detector would call it, even
+                // if the estimate puts the drone a few centimetres higher.
+                rig.touched_down();
+                phase = Phase::Landed;
+            } else {
+                // Something the map did not show: mark it where the body
+                // touched it (on the estimate) and plan again from here.
+                let at = rig.estimate().translation;
+                map.mark_bump(at + direction * (radius + BUMP_RADIUS_M), BUMP_RADIUS_M);
+                phase = match phase {
+                    Phase::Explore { .. } => Phase::Explore {
+                        view: None,
+                        held_s: 0.0,
                     },
-                },
-                other => other,
-            };
+                    Phase::Approach { .. } => match map.landing_site(at) {
+                        Some((site, path)) => Phase::Approach { site, path },
+                        None => Phase::Descend {
+                            site: Vec3::new(at.x, 0.0, at.z),
+                        },
+                    },
+                    other => other,
+                };
+            }
         }
         let now = rig.truth().translation;
         distance_m += (now - last).length();

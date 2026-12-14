@@ -90,6 +90,9 @@ struct Server {
     from: BufReader<ChildStdout>,
 }
 
+/// Contacts closer together than this (s) count as one collision.
+const CONTACT_GAP_S: f64 = 1.0;
+
 /// What the depth camera saw in the last frame, in the world: with the
 /// true pose (for scoring) and with the estimate (for the map).
 pub(crate) struct DepthFrame {
@@ -122,7 +125,8 @@ pub(crate) struct Rig {
     pub(crate) collisions: usize,
     /// Where each collision happened.
     pub(crate) contacts: Vec<Vec3>,
-    in_contact: bool,
+    /// The tick of the last step that touched the stage.
+    last_contact: Option<u64>,
     /// The direction the drone was moving in when it last bumped into
     /// something, until [`Rig::take_bump`] (what a flight controller feels
     /// as a jolt in the accelerometer).
@@ -192,7 +196,7 @@ impl Rig {
             frames: Vec::new(),
             collisions: 0,
             contacts: Vec::new(),
-            in_contact: false,
+            last_contact: None,
             bump: None,
             corrections: 0,
         };
@@ -228,6 +232,13 @@ impl Rig {
     pub(crate) fn estimate_yaw(&self) -> f64 {
         let x = self.estimate.rotation * Vec3::X;
         (-x.z).atan2(x.x)
+    }
+
+    /// The last contact was the legs landing, not a collision.
+    pub(crate) fn touched_down(&mut self) {
+        if self.contacts.pop().is_some() {
+            self.collisions -= 1;
+        }
     }
 
     /// The direction of the last bump since the last call, if any.
@@ -277,8 +288,10 @@ impl Rig {
             if apartment.collides(after.translation, radius)
                 && !apartment.collides(before.translation, radius)
             {
-                // One collision per contact, not per blocked step.
-                if !self.in_contact {
+                // One collision per contact, not per blocked step: a drone
+                // pushed back and pressing on again is the same collision.
+                let gap = (CONTACT_GAP_S / IMU_DT_S) as u64;
+                if self.last_contact.is_none_or(|last| self.tick > last + gap) {
                     self.collisions += 1;
                     self.contacts.push(after.translation);
                     let moved = after.translation - before.translation;
@@ -289,7 +302,7 @@ impl Rig {
                     };
                     self.bump = Some(direction.normalize_or_zero());
                 }
-                self.in_contact = true;
+                self.last_contact = Some(self.tick);
                 after.translation = before.translation;
                 acceleration = -velocity_before / IMU_DT_S;
                 let mut flight = *self
@@ -298,8 +311,6 @@ impl Rig {
                     .expect("flight");
                 flight.velocity_m_s = Vec3::ZERO;
                 self.world.entity_mut(self.drone).insert((flight, after));
-            } else {
-                self.in_contact = false;
             }
             let omega = {
                 let dq = self.last_rotation.inverse() * after.rotation;
