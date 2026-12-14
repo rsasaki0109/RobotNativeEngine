@@ -1215,6 +1215,38 @@ Three changes, two in visloc-rs and one in the mission:
   error at 1.1 m. The earliest view in reach was the take-off hover each
   time after that.
 
+###### Traffic
+
+`--movers` puts 24 cars (5-10 m/s) and 60 people (1-1.6 m/s) on the
+block, each going to and fro along a straight stretch of road (the
+PLATEAU roads rasterized at 1 m), drawn in every camera frame but not in
+the ground truth's surface. Where each is depends on the time alone, so
+a run is reproducible (`movers.rs`). The report now counts the map's
+occupied voxels more than a voxel from any surface, and how many of those
+are within 3 m over it (where traffic leaves its marks).
+
+| run (with revisits) | estimate error (mean / max / at the end) | stray voxels (of occupied) | landed |
+| --- | --- | --- | --- |
+| no traffic | 0.38 / 1.48 / 0.30 m | 0 | flat |
+| traffic | diverged at 60 s (162 m) | — | not flat, out of the map |
+| traffic, `--moving-tracks` | 1.08 / 3.14 / 3.11 m | 4679 (10.9 %) | flat |
+| traffic, ground-truth poses | 0 | 143 (0.4 %), all within 3 m over the street | flat |
+
+- **Tracking.** A car seen from 10-30 m is a few pixels, but its tracks
+  move against the IMU's prediction, and with 84 of them about the VIO
+  ran away at 60 s. visloc-rs's box-free moving-track filter (a track
+  whose error against the IMU-predicted pose is over 3 px and 4 times
+  the frame's 30th-percentile error for two frames is left out for a
+  second; `--moving-tracks`, on over the city) kept it: 1.08 m mean, with
+  the loops still closing on each revisit. Traffic still costs accuracy
+  (0.38 m without); tighter thresholds (2 px, 3 times) gave 0.80 m
+  replaying the same flight, one replay, so the defaults stay.
+- **Mapping.** With the poses right, the cars and people left 143 stray
+  voxels: where they stood when last seen. Rays to the street behind a
+  car's old place clear it; the rest are places not looked at again. The
+  4679 of the visloc-rs run are mostly walls doubled by the 1-3 m drift,
+  at any height.
+
 ```bash
 python3 scripts/fetch_plateau_tokyo.py --textures --texture-size 1024 --output target/plateau/tokyo23_1k \
   53393585 53393586 53393595 53393596
