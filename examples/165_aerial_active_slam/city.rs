@@ -1,12 +1,13 @@
 //! A PLATEAU city block (`--city DIR`): the LOD2 buildings of Tokyo's
-//! 2020 `CityGML` around Shibuya's scramble crossing, with their photo
+//! 2020 `CityGML` west of Shibuya's scramble crossing, up Dogenzaka (where
+//! the LOD2 buildings stand closest together), with their photo
 //! textures, on a terrain interpolated from the buildings' ground heights,
 //! with the roads draped on it. The tiles come from
 //! `scripts/fetch_plateau_tokyo.py --textures` (3D City Model (Tokyo 23
 //! wards) 2020, Project PLATEAU / MLIT, CC BY 4.0 compatible).
 //!
 //! The frame is the renderer's (x east, y up, z south), with the origin on
-//! the ground at the crossing.
+//! the ground at the block's centre.
 
 use crate::world::Stage;
 use rne_math::Vec3;
@@ -18,12 +19,15 @@ use std::sync::Arc;
 
 /// The tiles (third-level meshes) around Shibuya station.
 const TILES: [&str; 4] = ["53393585", "53393586", "53393595", "53393596"];
-/// Shibuya scramble crossing (latitude, longitude): the origin.
-const CENTRE: (f64, f64) = (35.659_42, 139.700_56);
-/// The take-off pad (x, z): on the crossing.
-pub(crate) const PAD: (f64, f64) = (0.0, 0.0);
+/// Shibuya scramble crossing (latitude, longitude).
+const CROSSING: (f64, f64) = (35.659_42, 139.700_56);
+/// The block's centre from the crossing (m east, north): the origin.
+const CENTRE_FROM_CROSSING_M: (f64, f64) = (-130.0, -20.0);
 /// Half the side of the square flown over (m).
-pub(crate) const HALF_M: f64 = 120.0;
+pub(crate) const HALF_M: f64 = 110.0;
+/// The take-off pad is the clear spot nearest the centre: nothing within
+/// this radius up to this height.
+const PAD_CLEAR_M: (f64, f64) = (5.0, 15.0);
 /// The map's top above the crossing (m).
 const TOP_M: f64 = 60.0;
 /// Terrain grid cell (m).
@@ -31,7 +35,7 @@ const TERRAIN_CELL_M: f64 = 2.0;
 /// Roads sit this far above the terrain, so they win the depth test.
 const ROAD_LIFT_M: f64 = 0.05;
 /// One tile of the ground textures covers this (m).
-const PAVING_TILE_M: f64 = 6.0;
+const PAVING_TILE_M: f64 = 14.0;
 /// Atlas size for the facade photos (px), the largest cell a photo gets,
 /// and the most atlases.
 const ATLAS_PX: u32 = 4096;
@@ -50,8 +54,9 @@ struct Facade {
 /// The local frame of a `CityGML` vertex (latitude, longitude degrees,
 /// height above sea level).
 fn to_local(lat: f64, lon: f64, h: f64) -> Vec3 {
-    let e = (lon - CENTRE.1).to_radians() * EARTH_M * CENTRE.0.to_radians().cos();
-    let n = (lat - CENTRE.0).to_radians() * EARTH_M;
+    let e = (lon - CROSSING.1).to_radians() * EARTH_M * CROSSING.0.to_radians().cos()
+        - CENTRE_FROM_CROSSING_M.0;
+    let n = (lat - CROSSING.0).to_radians() * EARTH_M - CENTRE_FROM_CROSSING_M.1;
     Vec3::new(e, h, -n)
 }
 
@@ -246,8 +251,9 @@ impl Terrain {
     }
 }
 
-/// Loads the block from the tiles in `dir`.
-pub(crate) fn load(dir: &Path) -> Stage {
+/// Loads the block from the tiles in `dir`, and the ground at the take-off
+/// pad.
+pub(crate) fn load(dir: &Path) -> (Stage, Vec3) {
     let buildings = Buildings::load(dir);
     let terrain = Terrain::new(&buildings);
     let mut solid: Vec<[Vec3; 3]> = Vec::new();
@@ -258,19 +264,54 @@ pub(crate) fn load(dir: &Path) -> Stage {
     let (roads, road_count) = road_item(dir, &terrain);
     scene.items.extend(roads);
     println!(
-        "  {} buildings, {} facade photos ({missing} unreadable) in {atlases} atlases, {road_count} roads; ground {:.1} m above sea level at the crossing",
+        "  {} buildings, {} facade photos ({missing} unreadable) in {atlases} atlases, {road_count} roads; ground {:.1} m above sea level at the centre",
         buildings.list.len(),
         buildings.images.len(),
         terrain.origin_m
     );
     let low = terrain.lowest();
-    Stage::new(
+    let stage = Stage::new(
         scene,
         &solid,
         Vec3::new(-HALF_M, low - 1.0, -HALF_M),
         Vec3::new(HALF_M, TOP_M, HALF_M),
         low - 1.0,
-    )
+    );
+    let pad = pad(&stage, &terrain);
+    println!(
+        "  take-off pad at ({:.1}, {:.1}, {:.1})",
+        pad.x, pad.y, pad.z
+    );
+    (stage, pad)
+}
+
+/// The ground at the clear spot nearest the centre (see [`PAD_CLEAR_M`]).
+fn pad(stage: &Stage, terrain: &Terrain) -> Vec3 {
+    let (radius, height) = PAD_CLEAR_M;
+    let clear = |x: f64, z: f64| {
+        let ground = terrain.at(x, z);
+        let mut h = radius + 0.5;
+        while h <= height {
+            if stage.collides(Vec3::new(x, ground + h, z), radius) {
+                return None;
+            }
+            h += radius;
+        }
+        Some(Vec3::new(x, ground, z))
+    };
+    for ring in 0..(HALF_M / 2.0) as i64 {
+        for a in -ring..=ring {
+            for b in -ring..=ring {
+                if a.abs().max(b.abs()) != ring {
+                    continue;
+                }
+                if let Some(at) = clear(2.0 * a as f64, 2.0 * b as f64) {
+                    return at;
+                }
+            }
+        }
+    }
+    panic!("no clear spot for the take-off pad");
 }
 
 /// The buildings, `ground_m` lower, as draw items: their photos packed into
@@ -403,49 +444,88 @@ fn drape(corners: [Vec3; 3], terrain: &Terrain, mesh: &mut Mesh) {
     mesh.flat(lifted);
 }
 
-/// A paving texture: concrete slabs, or asphalt with aggregate (`road`).
-/// Grain a tracker can hold on to, seen from above.
+/// A paving texture: concrete slabs of uneven sizes in running bond, or
+/// asphalt with aggregate (`road`); both stained here and there. Nothing
+/// repeats within a tile, which spans [`PAVING_TILE_M`]: a regular grid
+/// would give a feature tracker look-alike corners.
 fn paving(road: bool) -> ImageFrame {
-    const N: u32 = 512;
-    let mut rgba = Vec::with_capacity((N * N * 4) as usize);
+    const N: usize = 1024;
     let mut seed = if road { 0x9e37_79b9_u32 } else { 0x85eb_ca6b };
     let mut next = move || {
         seed ^= seed << 13;
         seed ^= seed >> 17;
         seed ^= seed << 5;
-        seed
+        f64::from(seed % 10_000) / 10_000.0
     };
-    let noise: Vec<f32> = (0..N * N)
-        .map(|_| (next() % 1000) as f32 / 1000.0)
-        .collect();
-    let blur = |x: u32, y: u32, r: u32| {
-        let mut s = 0.0;
-        for dy in 0..r {
-            for dx in 0..r {
-                s += noise[(((y + dy) % N) * N + (x + dx) % N) as usize];
-            }
+    // Low-frequency tone: value noise on a 16 x 16 grid, wrapped.
+    let coarse: Vec<f64> = (0..256).map(|_| next()).collect();
+    let tone = |x: usize, y: usize| {
+        let (gx, gy) = (x as f64 / 64.0, y as f64 / 64.0);
+        let (i, j) = (gx.floor() as usize, gy.floor() as usize);
+        let (fx, fy) = (gx - i as f64, gy - j as f64);
+        let c = |i: usize, j: usize| coarse[(j % 16) * 16 + i % 16];
+        (c(i, j) * (1.0 - fx) + c(i + 1, j) * fx) * (1.0 - fy)
+            + (c(i, j + 1) * (1.0 - fx) + c(i + 1, j + 1) * fx) * fy
+    };
+    let mut value = vec![0.0_f64; N * N];
+    if road {
+        for (k, v) in value.iter_mut().enumerate() {
+            *v = 0.28 + 0.12 * (tone(k % N, k / N) - 0.5);
         }
-        s / (r * r) as f32
-    };
-    for y in 0..N {
-        for x in 0..N {
-            let grain = noise[(y * N + x) as usize];
-            let blotch = blur(x, y, 12);
-            let v = if road {
-                0.30 + 0.25 * grain + 0.35 * (blotch - 0.5)
-            } else {
-                let joint = x % 128 < 3 || y % 128 < 3;
-                if joint {
-                    0.35
-                } else {
-                    0.62 + 0.18 * grain + 0.4 * (blotch - 0.5)
+    } else {
+        // Rows of slabs, each its own shade, with dark joints.
+        let mut y0 = 0;
+        while y0 < N {
+            let rows = (40.0 + 60.0 * next()) as usize;
+            let mut x0 = (next() * 80.0) as usize;
+            let first = x0;
+            let mut shade = 0.6 + 0.12 * (next() - 0.5);
+            for x in 0..first {
+                for y in y0..(y0 + rows).min(N) {
+                    value[y * N + x] = shade;
                 }
-            };
-            let c = (v.clamp(0.0, 1.0) * 255.0) as u8;
-            rgba.extend([c, c, c.saturating_sub(4), 255]);
+            }
+            while x0 < N {
+                let width = (60.0 + 120.0 * next()) as usize;
+                shade = 0.6 + 0.12 * (next() - 0.5);
+                for y in y0..(y0 + rows).min(N) {
+                    for x in x0..(x0 + width).min(N) {
+                        let joint = y - y0 < 2 || x - x0 < 2;
+                        value[y * N + x] = if joint { 0.36 } else { shade };
+                    }
+                }
+                x0 += width;
+            }
+            y0 += rows;
+        }
+        for (k, v) in value.iter_mut().enumerate() {
+            *v += 0.15 * (tone(k % N, k / N) - 0.5);
         }
     }
-    ImageFrame::from_rgba8(N, N, rgba)
+    // Stains: dark ellipses of all sizes.
+    for _ in 0..if road { 70 } else { 45 } {
+        let (cx, cy) = (next() * N as f64, next() * N as f64);
+        let (rx, ry) = (6.0 + 40.0 * next(), 6.0 + 40.0 * next());
+        let dark = 0.05 + 0.15 * next();
+        let (x0, x1) = ((cx - rx).max(0.0) as usize, ((cx + rx) as usize).min(N - 1));
+        let (y0, y1) = ((cy - ry).max(0.0) as usize, ((cy + ry) as usize).min(N - 1));
+        for y in y0..=y1 {
+            for x in x0..=x1 {
+                let (dx, dy) = ((x as f64 - cx) / rx, (y as f64 - cy) / ry);
+                if dx * dx + dy * dy <= 1.0 {
+                    value[y * N + x] -= dark;
+                }
+            }
+        }
+    }
+    let rgba = value
+        .iter()
+        .flat_map(|&v| {
+            let c = ((v + 0.16 * (next() - 0.5)).clamp(0.0, 1.0) * 255.0) as u8;
+            [c, c, c.saturating_sub(4), 255]
+        })
+        .collect();
+    ImageFrame::from_rgba8(N as u32, N as u32, rgba)
 }
 
 /// Weathered concrete for the walls without photos.

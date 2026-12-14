@@ -63,7 +63,7 @@ pub(crate) struct Scale {
     pub(crate) observe_heights_m: (f64, f64),
     pub(crate) observe_step: usize,
     /// The space over the pad taken to be clear before the camera has seen
-    /// it: radius, bottom and top (m).
+    /// it: radius, and bottom and top above the ground (m).
     pub(crate) pad_clear_m: (f64, f64, f64),
     /// Whether pixels that saw nothing in range clear the space they look
     /// through (the sky outdoors).

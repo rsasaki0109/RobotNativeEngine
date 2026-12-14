@@ -152,12 +152,13 @@ fn main() {
     if city.is_some() {
         scale::set(scale::CITY);
     }
-    let (stage, pad) = match &city {
-        Some(dir) => (city::load(dir), city::PAD),
-        None => (Stage::apartment(), PAD),
+    // The stage, and the ground under the take-off pad.
+    let (stage, ground) = match &city {
+        Some(dir) => city::load(dir),
+        None => (Stage::apartment(), Vec3::new(PAD.0, 0.0, PAD.1)),
     };
     let camera = rig::camera_model();
-    let pad = Vec3::new(pad.0, scale().rest_height_m, pad.1);
+    let pad = ground + Vec3::new(0.0, scale().rest_height_m, 0.0);
     let hover = pad + Vec3::new(0.0, scale().takeoff_m, 0.0);
     let mut coverage = Coverage::new(&stage, &camera, hover);
     println!(
@@ -168,7 +169,7 @@ fn main() {
     // The space over the pad is taken to be clear before the camera, which
     // looks ahead and down, has seen it.
     let (radius, bottom, top) = scale().pad_clear_m;
-    map.assume_free(pad, radius, bottom, top);
+    map.assume_free(pad, radius, ground.y + bottom, ground.y + top);
     let mut rig = Rig::new(&stage, pad, PAD_YAW_RAD, &dir, server.as_deref());
 
     let mut phase = Phase::TakeOff;
