@@ -5,6 +5,67 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-14
+
+### Added
+
+- Example 164 `--visloc --nbv3d`: after the floor plan is explored, the robot
+  goes on to next-best views chosen on a 3D voxel map from its depth camera,
+  scored by the share of the mesh's observable surface it has seen
+  (`--nbv-time`, `--nbv-weight`, `--nbv-random SEED` as a baseline).
+- Example 165 (`aerial_active_slam`): a quadrotor with a stereo camera and an
+  IMU explores the `ReplicaCAD` apartment by 3D next-best views on its own
+  voxel map, on the truth or on visloc-rs visual-inertial SLAM (`--visloc`),
+  then picks a flat landing site from the map and lands
+  (`docs/PLAN_ACTIVE_SLAM.md`, "Flying").
+- Example 113: `RNE_PEOPLE_MASKS=1` also writes `mav0/cam0_mask/<ns>.png`, the walkers'
+  silhouettes in cam0 (occlusion included), from a second cam0 render with them hidden.
+  `scenes/make_crowd_scene.py --singles` fills the floor with people standing alone where no
+  group fits; scenes `drjohnson_crowd48` and `drjohnson_crowd64` pack the Dr Johnson party
+  to 48 and 64 people.
+- Example 164 `--visloc SERVER DIR`: the robot explores the ReplicaCAD apartment
+  steering on visloc-rs visual SLAM instead of LiDAR SLAM. A stereo camera and an
+  IMU are simulated and fed frame by frame to visloc-rs `basalt_vio_stream_server`,
+  whose pose drives planning, path following and the camera map. 94 % of the
+  apartment was seen, with the estimate 3.8 cm off the truth on average. See
+  `docs/PLAN_ACTIVE_SLAM.md`, "Steering on visual SLAM", and the new MP4.
+- Example 164 `--visloc`: the camera map is built from the camera's depth image
+  (an RGB-D camera) instead of the LiDAR, so neither the robot's pose nor its map
+  comes from the LiDAR. A cell an obstacle was seen in stays one, so tables
+  whose floor shows between the legs are not driven at. The ReplicaCAD apartment
+  is 96 % explored in about 63 s, against 131–144 s with the LiDAR-based map.
+- Example 164 `--visloc` writes cam0's depth every third frame
+  (`preview_depth/cam0`). `tools/visual_active_slam_tsdf.py` fuses it into a
+  coloured TSDF at the visual SLAM poses and renders an MP4 of the apartment
+  being reconstructed (`docs/media/visual-slam-replicacad-tsdf.mp4`).
+- `tools/visual_active_slam_video.py`: the visual active SLAM run as an MP4 drawn the way
+  visual SLAM is usually shown (the map points visloc-rs tracks on the camera, and the
+  landmarks, trajectory and camera frustum in 3D over the explored floor and frontiers);
+  `tools/visual_active_slam_gif.py` writes MP4 too. See `docs/PLAN_ACTIVE_SLAM.md` P4.
+
+### Changed
+
+- Example 165 asks the visloc-rs server for pose-graph corrections
+  (`--pose-graph`, visloc-rs PR 635): the drone's estimate error went from
+  19 / 83 cm (mean / max) to 8 / 17 cm. A mission out of time now ends the
+  run and says it did not land, instead of panicking and losing the run.
+- `DiffDriveDriveMode` and the robot asset's `drive_mode` document that `kinematic`
+  (the default) moves the base straight from the wheel commands and passes through
+  fixed obstacles, while `joint_driven` is stopped by them. Two tests drive at a wall
+  in each mode to keep the documentation true.
+- `tools/visual_active_slam_tsdf.py` ray casts the TSDF surface by default
+  (`--surface points` keeps the old point rendering), grows the truncation
+  with depth, and takes example 165's drone runs (`--aerial`), `--nbv-at`
+  and `--render-every`.
+
+### Fixed
+
+- The Linux release bundle and wheel are built on Ubuntu 22.04 again, and the wheel is
+  tagged `manylinux_2_35`. Built on `ubuntu-latest`, v0.4.1's binaries and wheel needed
+  glibc 2.43 and failed to load on Ubuntu 22.04 and 24.04. `release/glibc_ceiling.py`
+  (run by the release workflow, tested by `release/test_glibc_ceiling.py`) fails the
+  release when any ELF file in the bundle or a wheel needs a glibc newer than 2.35.
+
 ## [0.4.1] - 2026-12-11
 
 ### Added
