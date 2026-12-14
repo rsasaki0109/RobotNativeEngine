@@ -631,6 +631,12 @@ fn start_server(server: &str, dir: &Path) -> Server {
                 .map(|m| vec!["--loop-depth".to_string(), m.to_string()])
                 .unwrap_or_default(),
         )
+        .args(
+            scale()
+                .loop_pointwise_deg
+                .map(|d| vec!["--loop-pointwise".to_string(), d.to_string()])
+                .unwrap_or_default(),
+        )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(

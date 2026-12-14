@@ -74,6 +74,9 @@ pub(crate) struct Scale {
     /// Farthest stereo point (m) visloc-rs fits a loop's relative pose to
     /// (`--loop-depth`; `None` keeps the server's 8 m).
     pub(crate) loop_depth_m: Option<f64>,
+    /// Fit loops to point-to-ray angles within this many degrees
+    /// (`--loop-pointwise`; `None` keeps the server's rigid point fit).
+    pub(crate) loop_pointwise_deg: Option<f64>,
     /// Active loop closure: after this many metres flown (on the estimate)
     /// with no correction from visloc-rs, fly back to an earlier view to
     /// let it recognise the place; hold there at most this long.
@@ -119,6 +122,7 @@ pub(crate) const APARTMENT: Scale = Scale {
     sky_rgba: [0.05, 0.06, 0.08, 1.0],
     far_m: 100.0,
     loop_depth_m: None,
+    loop_pointwise_deg: None,
     revisit_after_m: f64::INFINITY,
     revisit_hold_s: 4.0,
 };
@@ -161,6 +165,7 @@ pub(crate) const CITY: Scale = Scale {
     sky_rgba: [0.55, 0.68, 0.85, 1.0],
     far_m: 400.0,
     loop_depth_m: Some(60.0),
+    loop_pointwise_deg: Some(0.5),
     revisit_after_m: 150.0,
     revisit_hold_s: 6.0,
 };
