@@ -1187,6 +1187,20 @@ cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
   --city target/plateau/tokyo23_1k --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/city
 ```
 
+[![The Dogenzaka run fused into a TSDF on the visloc-rs poses, seen from above](media/visual-slam-aerial-city-tsdf.png)](media/visual-slam-aerial-city-tsdf.mp4)
+
+The video fuses the run's 1729 RGB-D frames at the poses visloc-rs
+estimated (no ground truth, no LiDAR) into a 0.4 m TSDF of about
+200 x 215 x 50 m, with the flown path in yellow. The tool's city options
+set the drone's rest height, the volume's top and how far below the pad
+it reaches (the street climbs Dogenzaka), and a longer lens so the tall
+buildings lean out less:
+
+```bash
+python3 tools/visual_active_slam_tsdf.py $S/city docs/media/visual-slam-aerial-city-tsdf.mp4 --aerial \
+  --rest-height 0.3 --voxel 0.4 --trunc 1.0 --max-depth 35 --cut 60 --height 50 --below 15 --lens 2 --render-every 4
+```
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
