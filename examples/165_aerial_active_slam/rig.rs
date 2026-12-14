@@ -638,6 +638,7 @@ fn start_server(server: &str, dir: &Path) -> Server {
                 .map(|d| vec!["--loop-pointwise".to_string(), d.to_string()])
                 .unwrap_or_default(),
         )
+        .args(scale().moving_tracks.then_some("--moving-tracks"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(
