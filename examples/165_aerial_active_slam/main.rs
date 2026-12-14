@@ -15,48 +15,37 @@
 //! ```text
 //! RNE_MESH_SCENE=stage.glb cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
 //!   [--visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server] [--out DIR] \
-//!   [--time 240] [--nbv-weight 15]
+//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23]
 //! ```
 //!
 //! The stage is `ReplicaCAD`'s (as for example 164's `--world replicacad`;
-//! not committed). `--time S` bounds the exploration (default 240 s);
+//! not committed), or with `--city DIR` a PLATEAU block of Shibuya
+//! ([`city`]; tiles from `scripts/fetch_plateau_tokyo.py --textures
+//! --texture-size 1024`), flown at city scale ([`scale::CITY`]). `--time S` bounds the exploration (default 240 s);
 //! `--nbv-weight W` is the frontier voxels a metre of flight must buy
 //! (default 15). The run goes to `DIR` (default `target/aerial_active_slam`)
 //! as a `EuRoC` tree that `tools/visual_active_slam_tsdf.py` takes.
 
+mod city;
 mod map3d;
 mod rig;
+mod scale;
 mod world;
 
 use map3d::{View, VoxelMap};
-use rig::{Rig, DRONE_RADIUS_M, REST_HEIGHT_M};
+use rig::Rig;
 use rne_math::Vec3;
+use scale::scale;
 use std::path::PathBuf;
-use world::{Apartment, Coverage};
+use world::{Coverage, Stage};
 
 /// The take-off pad (example 164's start) and heading.
 const PAD: (f64, f64) = (-2.2, -4.0);
 const PAD_YAW_RAD: f64 = 0.0;
-/// Take-off height above the pad.
-const TAKEOFF_M: f64 = 1.0;
 /// Control period.
 const CONTROL_S: f64 = 0.1;
-/// The carrot's distance ahead along the path.
-const LOOKAHEAD_M: f64 = 0.35;
-/// Arrival tolerances, and how long to hold a view.
-const ARRIVE_M: f64 = 0.15;
 const ARRIVE_RAD: f64 = 0.15;
 const HOLD_S: f64 = 0.5;
-/// A view not reached in this long is abandoned.
-const VIEW_TIMEOUT_S: f64 = 40.0;
-/// Within this of the goal the drone turns to the view's heading; before,
-/// it faces where it flies.
-const FACE_GOAL_M: f64 = 0.6;
-/// The legs' radius, the only part that may touch down.
-const LEGS_RADIUS_M: f64 = 0.08;
-/// Radius of the map region marked occupied where the drone bumped into
-/// something.
-const BUMP_RADIUS_M: f64 = 0.15;
 /// How straight down (cosine from the vertical) a contact while descending
 /// must be to count as a touchdown.
 const TOUCHDOWN_COS: f64 = 0.7;
@@ -161,20 +150,29 @@ fn main() {
     let max_time_s = number_arg("--time").unwrap_or(240.0);
     let weight = number_arg("--nbv-weight").unwrap_or(15.0);
 
-    let apartment = Apartment::load();
+    let city = string_arg("--city").map(PathBuf::from);
+    if city.is_some() {
+        scale::set(scale::CITY);
+    }
+    // The stage, and the ground under the take-off pad.
+    let (stage, ground) = match &city {
+        Some(dir) => city::load(dir),
+        None => (Stage::apartment(), Vec3::new(PAD.0, 0.0, PAD.1)),
+    };
     let camera = rig::camera_model();
-    let pad = Vec3::new(PAD.0, REST_HEIGHT_M, PAD.1);
-    let hover = pad + Vec3::new(0.0, TAKEOFF_M, 0.0);
-    let mut coverage = Coverage::new(&apartment, &camera, hover);
+    let pad = ground + Vec3::new(0.0, scale().rest_height_m, 0.0);
+    let hover = pad + Vec3::new(0.0, scale().takeoff_m, 0.0);
+    let mut coverage = Coverage::new(&stage, &camera, hover);
     println!(
         "{} surface voxels observable from the flying space",
         coverage.observable_count()
     );
-    let mut map = VoxelMap::new(apartment.lattice);
+    let mut map = VoxelMap::new(stage.lattice);
     // The space over the pad is taken to be clear before the camera, which
     // looks ahead and down, has seen it.
-    map.assume_free(pad, 0.6, 0.1, 1.7);
-    let mut rig = Rig::new(&apartment, pad, PAD_YAW_RAD, &dir, server.as_deref());
+    let (radius, bottom, top) = scale().pad_clear_m;
+    map.assume_free(pad, radius, ground.y + bottom, ground.y + top);
+    let mut rig = Rig::new(&stage, pad, PAD_YAW_RAD, &dir, server.as_deref());
 
     let mut phase = Phase::TakeOff;
     let mut target = hover;
@@ -194,6 +192,7 @@ fn main() {
         }
         for frame in rig.take_frames() {
             map.observe(frame.origin_est, &frame.points_est);
+            map.observe_free(frame.origin_est, &frame.misses_est);
             map.see_texture(&frame.points_est, &frame.textured);
             coverage.see(&frame.points_true);
         }
@@ -201,11 +200,11 @@ fn main() {
         let at = est.translation;
         let est_yaw = rig.estimate_yaw();
         since_check_s += CONTROL_S;
-        let mut radius = DRONE_RADIUS_M;
+        let mut radius = scale().drone_radius_m;
         phase = match phase {
             Phase::TakeOff => {
                 target = hover;
-                if (at - hover).length() < ARRIVE_M {
+                if (at - hover).length() < scale().arrive_m {
                     Phase::LookAround { turns: 0 }
                 } else {
                     Phase::TakeOff
@@ -271,20 +270,20 @@ fn main() {
                     }
                     Some((v, since)) => {
                         let to_goal = (v.position - at).length();
-                        let (carrot_at, heading) = carrot(&v.path, at, LOOKAHEAD_M);
+                        let (carrot_at, heading) = carrot(&v.path, at, scale().lookahead_m);
                         target = carrot_at;
-                        yaw = if to_goal > FACE_GOAL_M && heading.x.hypot(heading.z) > 0.3 {
+                        yaw = if to_goal > scale().face_goal_m && heading.x.hypot(heading.z) > 0.3 {
                             yaw_of(heading)
                         } else {
                             v.yaw_rad
                         };
-                        let arrived = to_goal < ARRIVE_M
+                        let arrived = to_goal < scale().arrive_m
                             && map3d::wrap(v.yaw_rad - est_yaw).abs() < ARRIVE_RAD;
                         let blocked = since_check_s >= 1.0 && {
                             since_check_s = 0.0;
                             !map.path_clear(&v.path, 1)
                         };
-                        let timed_out = time_s - since > VIEW_TIMEOUT_S;
+                        let timed_out = time_s - since > scale().view_timeout_s;
                         let done = arrived && held_s + CONTROL_S >= HOLD_S;
                         if blocked || timed_out || done {
                             Phase::Explore {
@@ -302,21 +301,23 @@ fn main() {
             }
             Phase::Approach { site, path } => {
                 let end = path[path.len() - 1];
-                let (carrot_at, heading) = carrot(&path, at, LOOKAHEAD_M);
+                let (carrot_at, heading) = carrot(&path, at, scale().lookahead_m);
                 target = carrot_at;
-                if heading.x.hypot(heading.z) > 0.3 && (end - at).length() > FACE_GOAL_M {
+                if heading.x.hypot(heading.z) > 0.3 && (end - at).length() > scale().face_goal_m {
                     yaw = yaw_of(heading);
                 }
-                if (end - at).length() < ARRIVE_M {
+                if (end - at).length() < scale().arrive_m {
                     Phase::Descend { site }
                 } else {
                     Phase::Approach { site, path }
                 }
             }
             Phase::Descend { site } => {
-                radius = LEGS_RADIUS_M;
-                target = site + Vec3::new(0.0, REST_HEIGHT_M - 0.02, 0.0);
-                if at.y - (site.y + REST_HEIGHT_M) < 0.03 && rig.velocity().length() < 0.05 {
+                radius = scale().legs_radius_m;
+                target =
+                    site + Vec3::new(0.0, scale().rest_height_m - scale().descend_below_m, 0.0);
+                if at.y - (site.y + scale().rest_height_m) < 0.03 && rig.velocity().length() < 0.05
+                {
                     Phase::Landed
                 } else {
                     Phase::Descend { site }
@@ -324,7 +325,7 @@ fn main() {
             }
             Phase::Landed => Phase::Landed,
         };
-        rig.fly(&apartment, target, yaw, CONTROL_S, radius);
+        rig.fly(&stage, target, yaw, CONTROL_S, radius);
         if let Some(direction) = rig.take_bump() {
             if matches!(phase, Phase::Descend { .. }) && direction.y < -TOUCHDOWN_COS {
                 // The legs met the ground on the way down: a touchdown, as a
@@ -336,7 +337,10 @@ fn main() {
                 // Something the map did not show: mark it where the body
                 // touched it (on the estimate) and plan again from here.
                 let at = rig.estimate().translation;
-                map.mark_bump(at + direction * (radius + BUMP_RADIUS_M), BUMP_RADIUS_M);
+                map.mark_bump(
+                    at + direction * (radius + scale().bump_radius_m),
+                    scale().bump_radius_m,
+                );
                 phase = match phase {
                     Phase::Explore { .. } => Phase::Explore {
                         view: None,
@@ -361,7 +365,7 @@ fn main() {
         coverage.see(&frame.points_true);
     }
     let truth = rig.truth().translation;
-    let landing = match apartment.support(truth, 0.12) {
+    let landing = match stage.support(truth, 0.12) {
         _ if !matches!(phase, Phase::Landed) => "NOT landed (out of time)".to_string(),
         Some((lo, hi)) if hi - lo < 0.05 && (truth.y - hi) < 0.25 => {
             if hi < 0.1 {
@@ -374,7 +378,7 @@ fn main() {
             "NOT flat: support {lo:.2}-{hi:.2} m, body at {:.2} m",
             truth.y
         ),
-        None => "outside the apartment".to_string(),
+        None => "outside the map".to_string(),
     };
     for (i, c) in rig.contacts.iter().enumerate().take(12) {
         println!(

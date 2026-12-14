@@ -32,11 +32,13 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 name = "aerial_active_slam"
 version = "0.4.2"
 dependencies = [
+ "image",
  "png",
  "rne_core",
  "rne_ecs",
  "rne_math",
  "rne_physics",
+ "rne_plateau",
  "rne_render",
  "rne_render_wgpu",
  "rne_robot",

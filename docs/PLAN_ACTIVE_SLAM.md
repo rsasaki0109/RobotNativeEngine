@@ -1140,6 +1140,53 @@ RNE_MESH_SCENE=$S/stage.glb cargo run --release -p aerial_active_slam --example 
 python3 tools/visual_active_slam_tsdf.py $S/drone out.mp4 --aerial
 ```
 
+##### Over Shibuya (PLATEAU)
+
+![The drone over Dogenzaka, Shibuya: PLATEAU LOD2 buildings with their photos](media/visual-slam-aerial-city.png)
+
+The same mission over a city block: `--city DIR` loads PLATEAU's 2020 Tokyo
+LOD2 buildings (`scripts/fetch_plateau_tokyo.py --textures --texture-size
+1024`, CC BY 4.0 compatible) in a 220 m square up Dogenzaka from the
+scramble crossing, where the LOD2 buildings stand closest (102 of them,
+105 photos; round the crossing itself, 66 in a 240 m square).
+
+- **Scale** (`scale.rs`). The mission's distances move into one place: 1 m
+  voxels, 35 m camera range, candidate views every 6 m at 8-28 m within
+  70 m, a 0.5 m drone at 3 m/s, a 0.2 m stereo baseline (at 20 m a 6 cm
+  one sees about a pixel of disparity). The apartment's values are the
+  default, unchanged.
+- **Stage** (`city.rs`). Buildings with their photos packed into atlases
+  (1024 px a photo), a terrain from the buildings' ground heights, the
+  roads draped on it, and both paved with textures that do not repeat
+  within 14 m: a regular slab grid gave the tracker look-alike corners. The
+  collision grid is a bitset at 0.25 m. The take-off pad is the clear spot
+  nearest the centre.
+- **Sky.** Pixels that see nothing within range clear the space they look
+  through; otherwise the sky above the drone stays unknown and there is no
+  flying space.
+- **Landing.** With 1 m voxels the map does not know a surface's height to
+  the centimetre; the descent aims 1.5 m below it and ends on touchdown.
+
+| run | explored | surface seen | views | distance | landed | collisions | estimate error (mean / max) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| round the crossing, square ground grid | — | 25.0 % | 41 | 317 m | lost (outside the map) | 1 | diverged after 130 s |
+| Dogenzaka, irregular paving | 240 s (time up) | 34.8 % | 58 | 523 m | a surface 0.37 m up, flat | 0 | 2.5 / 5.7 m |
+
+- The first run drifted to 3 m in 120 s, then flew out over the empty
+  ground east of the crossing, where only the grid was in view, and the
+  estimate ran away. The second, among more buildings and on irregular
+  paving, held: 2.5 m mean over 523 m (about 0.5 % of the distance).
+- A third of the observable surface in 240 s: the block is large for the
+  time; coverage was still rising about a point every 4 s.
+- A city run takes about 30 minutes on 4 CPU cores with visloc-rs.
+
+```bash
+python3 scripts/fetch_plateau_tokyo.py --textures --texture-size 1024 --output target/plateau/tokyo23_1k \
+  53393585 53393586 53393595 53393596
+cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
+  --city target/plateau/tokyo23_1k --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/city
+```
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

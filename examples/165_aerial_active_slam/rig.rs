@@ -8,7 +8,7 @@
 //! noise. The cameras render the stage at 20 Hz (640x480, 1.2 rad vertical
 //! field of view, 6 cm baseline, pitched [`PITCH_RAD`] down, 10 cm ahead of
 //! the body centre). cam0's depth (exact, the render's) is the drone's depth
-//! camera, up to [`RANGE_M`].
+//! camera, up to `range_m`.
 //!
 //! With `--visloc SERVER DIR` each frame goes to visloc-rs
 //! `basalt_vio_stream_server` with the IMU since the last one (as example
@@ -22,8 +22,9 @@
 //! (`Quat::from_rotation_y(yaw)` turns it); the VIO world is gravity-aligned
 //! at the first frame, x forward, y left, z up, at the body's start.
 
-use crate::map3d::{CameraModel, RANGE_M};
-use crate::world::Apartment;
+use crate::map3d::CameraModel;
+use crate::scale::scale;
+use crate::world::Stage;
 use rne_core::SimDuration;
 use rne_ecs::{spawn_named, Entity, World};
 use rne_math::{Quat, Seconds, Vec3};
@@ -42,10 +43,8 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 480;
 const FOV_Y_RAD: f64 = 1.2;
-const BASELINE_M: f64 = 0.06;
 pub(crate) const PITCH_RAD: f64 = 0.35;
 const CAMERA_FORWARD_M: f64 = 0.10;
-const CLEAR: [f32; 4] = [0.05, 0.06, 0.08, 1.0];
 const IMU_DT_S: f64 = 0.005;
 const IMU_DT_NS: i64 = 5_000_000;
 const IMU_PER_FRAME: u64 = 10;
@@ -53,15 +52,11 @@ const PREVIEW_EVERY: u64 = 3;
 const ACCEL_NOISE: f64 = 0.016;
 const GYRO_NOISE: f64 = 0.000_282;
 const GRAVITY: f64 = 9.81;
-/// The drone's radius, propellers included.
-pub(crate) const DRONE_RADIUS_M: f64 = 0.15;
-/// The body centre's height when resting on its legs.
-pub(crate) const REST_HEIGHT_M: f64 = 0.12;
 
 /// The drone's camera as the planner sees it.
 pub(crate) fn camera_model() -> CameraModel {
     CameraModel {
-        offset: Vec3::new(CAMERA_FORWARD_M, 0.0, -0.5 * BASELINE_M),
+        offset: Vec3::new(CAMERA_FORWARD_M, 0.0, -0.5 * scale().baseline_m),
         pitch_rad: PITCH_RAD,
         focal_px: (f64::from(HEIGHT) / 2.0) / (FOV_Y_RAD / 2.0).tan(),
         width: WIDTH,
@@ -72,11 +67,11 @@ pub(crate) fn camera_model() -> CameraModel {
 /// An indoor drone: slow, gentle, and quick to stop.
 fn flight() -> MultirotorFlight {
     MultirotorFlight {
-        max_horizontal_speed_m_s: 0.7,
-        max_climb_speed_m_s: 0.4,
-        max_acceleration_m_s2: 1.5,
+        max_horizontal_speed_m_s: scale().speed_m_s,
+        max_climb_speed_m_s: scale().climb_m_s,
+        max_acceleration_m_s2: scale().acceleration_m_s2,
         max_yaw_rate_rad_s: 0.8,
-        max_tilt_rad: 0.3,
+        max_tilt_rad: scale().tilt_rad,
         position_gain_s_inv: 1.2,
         velocity_gain_s_inv: 3.0,
         attitude_response_s: 0.1,
@@ -101,6 +96,9 @@ pub(crate) struct DepthFrame {
     pub(crate) points_est: Vec<Vec3>,
     /// Whether the image around each point has texture a tracker can use.
     pub(crate) textured: Vec<bool>,
+    /// Where the camera saw nothing in range: ends of rays through free
+    /// space, with the estimate.
+    pub(crate) misses_est: Vec<Vec3>,
 }
 
 pub(crate) struct Rig {
@@ -144,7 +142,7 @@ impl Rig {
     /// The drone resting at `pad` facing `yaw`; with `server`, visloc-rs
     /// estimates its pose.
     pub(crate) fn new(
-        apartment: &Apartment,
+        stage: &Stage,
         pad: Vec3,
         yaw: f64,
         dir: &Path,
@@ -176,7 +174,10 @@ impl Rig {
             world,
             drone,
             backend: WgpuRenderBackend::new().expect("wgpu"),
-            camera: Camera::new(WIDTH, HEIGHT, FOV_Y_RAD),
+            camera: Camera {
+                far_m: scale().far_m,
+                ..Camera::new(WIDTH, HEIGHT, FOV_Y_RAD)
+            },
             rng: WorldRandom::new(0x0d_0e_e5),
             tick: 0,
             dir: dir.to_path_buf(),
@@ -201,7 +202,7 @@ impl Rig {
             corrections: 0,
         };
         rig.imu(Vec3::ZERO, Vec3::new(0.0, GRAVITY, 0.0));
-        rig.render(apartment);
+        rig.render(stage);
         rig
     }
 
@@ -255,14 +256,7 @@ impl Rig {
     /// from the estimate is applied to the true body, as a flight controller
     /// on the estimate would) facing `yaw`. A sphere of `radius` touching
     /// the stage stops the drone where it was (a collision).
-    pub(crate) fn fly(
-        &mut self,
-        apartment: &Apartment,
-        target: Vec3,
-        yaw: f64,
-        dt: f64,
-        radius: f64,
-    ) {
+    pub(crate) fn fly(&mut self, stage: &Stage, target: Vec3, yaw: f64, dt: f64, radius: f64) {
         let steps = (dt / IMU_DT_S).round() as usize;
         let dt_step = SimDuration::from_seconds(Seconds::new(IMU_DT_S));
         for _ in 0..steps {
@@ -285,8 +279,8 @@ impl Rig {
             multirotor_flight(&mut self.world, dt_step);
             let mut after = self.truth();
             let mut acceleration = (self.velocity() - velocity_before) / IMU_DT_S;
-            if apartment.collides(after.translation, radius)
-                && !apartment.collides(before.translation, radius)
+            if stage.collides(after.translation, radius)
+                && !stage.collides(before.translation, radius)
             {
                 // One collision per contact, not per blocked step: a drone
                 // pushed back and pressing on again is the same collision.
@@ -322,7 +316,7 @@ impl Rig {
             let force = after.rotation.inverse() * (acceleration + Vec3::new(0.0, GRAVITY, 0.0));
             self.imu(omega, force);
             if self.tick.is_multiple_of(IMU_PER_FRAME) {
-                self.render(apartment);
+                self.render(stage);
             }
         }
     }
@@ -347,15 +341,18 @@ impl Rig {
 
     /// Renders the stereo pair at the true pose, sends it to the server (if
     /// any) and keeps cam0's depth.
-    fn render(&mut self, apartment: &Apartment) {
-        let scene = &apartment.render;
+    fn render(&mut self, stage: &Stage) {
+        let scene = &stage.render;
         let t = self.tick as i64 * IMU_DT_NS;
         let truth = self.truth();
         let name = format!("{t}.png");
         let model = camera_model();
         let mut depth = Vec::new();
         let mut texture = Vec::new();
-        for (side, lateral) in [("cam0", -0.5 * BASELINE_M), ("cam1", 0.5 * BASELINE_M)] {
+        for (side, lateral) in [
+            ("cam0", -0.5 * scale().baseline_m),
+            ("cam1", 0.5 * scale().baseline_m),
+        ] {
             if side == "cam1" && self.server.is_none() {
                 continue;
             }
@@ -371,7 +368,7 @@ impl Rig {
             );
             let pass = self
                 .backend
-                .render_scene_camera(&self.camera, &pose, scene, CLEAR)
+                .render_scene_camera(&self.camera, &pose, scene, scale().sky_rgba)
                 .expect("render the camera");
             if self.server.is_some() {
                 write_gray_png(
@@ -426,12 +423,13 @@ impl Rig {
         let cam_pose = |body: Transform3| model.pose_of(body);
         let (origin_true, rot_true) = cam_pose(truth);
         let (origin_est, rot_est) = cam_pose(self.estimate);
-        let (local, textured) = back_project(&depth, &texture, &model);
+        let (local, textured, misses) = back_project(&depth, &texture, &model);
         self.frames.push(DepthFrame {
             points_true: local.iter().map(|p| origin_true + rot_true * *p).collect(),
             origin_est,
             points_est: local.iter().map(|p| origin_est + rot_est * *p).collect(),
             textured,
+            misses_est: misses.iter().map(|p| origin_est + rot_est * *p).collect(),
         });
     }
 
@@ -521,29 +519,38 @@ impl CameraModel {
     }
 }
 
-/// Every 4th pixel's point within [`RANGE_M`], in the camera (`OpenCV`).
-/// Camera-frame points for every 4th pixel with depth in range, and
-/// whether each sits on texture (see [`texture_mask`]).
-fn back_project(depth: &[f32], texture: &[bool], model: &CameraModel) -> (Vec<Vec3>, Vec<bool>) {
+/// Camera-frame (`OpenCV`) points for every 4th pixel with depth in range,
+/// whether each sits on texture (see [`texture_mask`]), and, where
+/// `clear_misses`, the pixels that saw nothing in range (the sky, or far
+/// away) as points at the range: space the camera saw through.
+fn back_project(
+    depth: &[f32],
+    texture: &[bool],
+    model: &CameraModel,
+) -> (Vec<Vec3>, Vec<bool>, Vec<Vec3>) {
     let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
+    let range = scale().range_m;
     let mut points = Vec::new();
     let mut textured = Vec::new();
+    let mut misses = Vec::new();
     for v in (0..HEIGHT as usize).step_by(4) {
         for u in (0..WIDTH as usize).step_by(4) {
             let i = v * WIDTH as usize + u;
             let d = f64::from(depth[i]);
-            if !(d > 0.05 && d <= RANGE_M) {
-                continue;
+            let ray = Vec3::new(
+                (u as f64 + 0.5 - cx) / model.focal_px,
+                (v as f64 + 0.5 - cy) / model.focal_px,
+                1.0,
+            );
+            if d > 0.05 && d <= range {
+                points.push(ray * d);
+                textured.push(texture.get(i).copied().unwrap_or(false));
+            } else if scale().clear_misses && !(d > 0.0 && d <= 0.05) {
+                misses.push(ray.normalize() * range);
             }
-            points.push(Vec3::new(
-                (u as f64 + 0.5 - cx) / model.focal_px * d,
-                (v as f64 + 0.5 - cy) / model.focal_px * d,
-                d,
-            ));
-            textured.push(texture.get(i).copied().unwrap_or(false));
         }
     }
-    (points, textured)
+    (points, textured, misses)
 }
 
 /// Mean intensity gradient (|dx| + |dy|, 0–255 grey levels) over a window
@@ -671,8 +678,8 @@ fn calibration() -> String {
   }}
 }}
 "#,
-        cam(-0.5 * BASELINE_M),
-        cam(0.5 * BASELINE_M)
+        cam(-0.5 * scale().baseline_m),
+        cam(0.5 * scale().baseline_m)
     )
 }
 

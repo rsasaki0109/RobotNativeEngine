@@ -1,9 +1,11 @@
-//! The apartment the drone explores: the `ReplicaCAD` stage (`RNE_MESH_SCENE`,
-//! as in example 164) as a render scene, and as ground truth for scoring:
-//! its surface voxelized, a fine occupancy grid for collisions, and the part
-//! of the surface the drone's camera could see from anywhere it can fly.
+//! The place the drone explores, as a render scene and as ground truth for
+//! scoring: its surface voxelized, a fine occupancy grid for collisions, and
+//! the part of the surface the drone's camera could see from anywhere it can
+//! fly. The `ReplicaCAD` apartment (`RNE_MESH_SCENE`, as in example 164), or
+//! a PLATEAU city block ([`crate::city`]).
 
-use crate::map3d::{distance_field, CameraModel, Lattice, CLEARANCE_VOXELS, RANGE_M, VOXEL_M};
+use crate::map3d::{distance_field, CameraModel, Lattice};
+use crate::scale::scale;
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render::{load_mesh_parts, RenderScene, RenderSceneItem, VisualShape};
 use std::path::Path;
@@ -12,62 +14,37 @@ use std::path::Path;
 const APARTMENT_OFFSET: (f64, f64) = (-5.04, -5.20);
 /// The apartment's floor plan bounds (x, z) after the offset.
 const BOUNDS: (f64, f64, f64, f64) = (-9.0, 1.0, -11.0, 4.0);
-/// The map's top: the drone flies below the ceiling's lights and beams.
-pub(crate) const TOP_M: f64 = 2.4;
-/// Triangle sample spacing, and the collision grid's cell.
-const SAMPLE_M: f64 = 0.03;
-const FINE_M: f64 = 0.05;
+/// The apartment map's top: the drone flies below the ceiling's lights and
+/// beams.
+const TOP_M: f64 = 2.4;
 
-pub(crate) struct Apartment {
+pub(crate) struct Stage {
     pub(crate) render: RenderScene,
     pub(crate) lattice: Lattice,
     /// Voxels the stage's surface passes through.
     surface: Vec<bool>,
-    /// Collision grid.
-    fine: Vec<bool>,
+    /// Collision grid, one bit a cell, from `fine_min`.
+    fine: Vec<u64>,
+    fine_min: Vec3,
     fine_n: (usize, usize, usize),
 }
 
-impl Apartment {
-    pub(crate) fn load() -> Self {
+impl Stage {
+    /// The `ReplicaCAD` apartment.
+    pub(crate) fn apartment() -> Self {
         let path = std::env::var("RNE_MESH_SCENE")
             .expect("set RNE_MESH_SCENE to the ReplicaCAD stage .glb (see example 164)");
         let parts = load_mesh_parts(Path::new(&path)).expect("load RNE_MESH_SCENE");
-        let lattice = Lattice::new(
-            Vec3::new(BOUNDS.0, -0.5 * VOXEL_M, BOUNDS.2),
-            Vec3::new(BOUNDS.1, TOP_M, BOUNDS.3),
-        );
-        let fine_n = (
-            ((BOUNDS.1 - BOUNDS.0) / FINE_M).ceil() as usize,
-            ((TOP_M + 0.5) / FINE_M).ceil() as usize,
-            ((BOUNDS.3 - BOUNDS.2) / FINE_M).ceil() as usize,
-        );
-        let mut surface = vec![false; lattice.len()];
-        let mut fine = vec![false; fine_n.0 * fine_n.1 * fine_n.2];
         let offset = Vec3::new(APARTMENT_OFFSET.0, 0.0, APARTMENT_OFFSET.1);
         let mut render = RenderScene::new();
+        let mut triangles = Vec::new();
         for mut part in parts {
             let p = &part.mesh.positions;
             for tri in part.mesh.indices.chunks_exact(3) {
-                let [a, b, c] = [0, 1, 2].map(|k| {
+                triangles.push([0, 1, 2].map(|k| {
                     let v = p[tri[k] as usize];
                     Vec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2])) + offset
-                });
-                let n = (((b - a).length().max((c - a).length())) / SAMPLE_M)
-                    .ceil()
-                    .max(1.0) as usize;
-                for i in 0..=n {
-                    for j in 0..=(n - i) {
-                        let q =
-                            a + (b - a) * (i as f64 / n as f64) + (c - a) * (j as f64 / n as f64);
-                        if let Some(v) = lattice.index(q) {
-                            surface[v] = true;
-                        }
-                        if let Some(f) = fine_index(fine_n, q) {
-                            fine[f] = true;
-                        }
-                    }
-                }
+                }));
             }
             // ReplicaCAD's textures run v the other way (113's RNE_MESH_FLIP_V).
             for uv in &mut part.mesh.texcoords {
@@ -82,19 +59,70 @@ impl Apartment {
                 material: part.material,
             });
         }
+        Self::new(
+            render,
+            &triangles,
+            Vec3::new(BOUNDS.0, -0.5 * scale().voxel_m, BOUNDS.2),
+            Vec3::new(BOUNDS.1, TOP_M, BOUNDS.3),
+            -0.5,
+        )
+    }
+
+    /// A stage drawn as `render` whose surface is `triangles`, mapped from
+    /// `min` to `max`; the collision grid starts at height `fine_floor`.
+    pub(crate) fn new(
+        render: RenderScene,
+        triangles: &[[Vec3; 3]],
+        min: Vec3,
+        max: Vec3,
+        fine_floor: f64,
+    ) -> Self {
+        let lattice = Lattice::new(min, max);
+        let fine_m = scale().fine_m;
+        let fine_min = Vec3::new(min.x, fine_floor, min.z);
+        let fine_n = (
+            ((max.x - min.x) / fine_m).ceil() as usize,
+            ((max.y - fine_floor) / fine_m).ceil() as usize,
+            ((max.z - min.z) / fine_m).ceil() as usize,
+        );
+        let mut surface = vec![false; lattice.len()];
+        let mut fine = vec![0_u64; (fine_n.0 * fine_n.1 * fine_n.2).div_ceil(64)];
+        for &[a, b, c] in triangles {
+            let n = (((b - a).length().max((c - a).length())) / scale().sample_m)
+                .ceil()
+                .max(1.0) as usize;
+            for i in 0..=n {
+                for j in 0..=(n - i) {
+                    let q = a + (b - a) * (i as f64 / n as f64) + (c - a) * (j as f64 / n as f64);
+                    if let Some(v) = lattice.index(q) {
+                        surface[v] = true;
+                    }
+                    if let Some(f) = fine_index(fine_min, fine_n, q) {
+                        fine[f / 64] |= 1 << (f % 64);
+                    }
+                }
+            }
+        }
         Self {
             render,
             lattice,
             surface,
             fine,
+            fine_min,
             fine_n,
         }
     }
 
+    fn fine_at(&self, x: usize, y: usize, z: usize) -> bool {
+        let f = (z * self.fine_n.1 + y) * self.fine_n.0 + x;
+        self.fine[f / 64] >> (f % 64) & 1 == 1
+    }
+
     /// Whether a sphere of `radius` at `centre` touches the stage.
     pub(crate) fn collides(&self, centre: Vec3, radius: f64) -> bool {
-        let r = (radius / FINE_M).ceil() as i64;
-        let Some(c) = fine_coords(self.fine_n, centre) else {
+        let fine_m = scale().fine_m;
+        let r = (radius / fine_m).ceil() as i64;
+        let Some(c) = fine_coords(self.fine_min, self.fine_n, centre) else {
             return true;
         };
         for a in -r..=r {
@@ -108,14 +136,9 @@ impl Apartment {
                     if x >= self.fine_n.0 || y >= self.fine_n.1 || z >= self.fine_n.2 {
                         continue;
                     }
-                    let cell = Vec3::new(
-                        BOUNDS.0 + (x as f64 + 0.5) * FINE_M,
-                        -0.5 + (y as f64 + 0.5) * FINE_M,
-                        BOUNDS.2 + (z as f64 + 0.5) * FINE_M,
-                    );
-                    if self.fine[(z * self.fine_n.1 + y) * self.fine_n.0 + x]
-                        && (cell - centre).length() < radius
-                    {
+                    let cell = self.fine_min
+                        + Vec3::new(x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5) * fine_m;
+                    if self.fine_at(x, y, z) && (cell - centre).length() < radius {
                         return true;
                     }
                 }
@@ -127,8 +150,9 @@ impl Apartment {
     /// The height of the stage's top surface under `at` within `radius`
     /// (highest and lowest), for judging a landing.
     pub(crate) fn support(&self, at: Vec3, radius: f64) -> Option<(f64, f64)> {
-        let r = (radius / FINE_M).ceil() as i64;
-        let c = fine_coords(self.fine_n, at)?;
+        let fine_m = scale().fine_m;
+        let r = (radius / fine_m).ceil() as i64;
+        let c = fine_coords(self.fine_min, self.fine_n, at)?;
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
         for a in -r..=r {
             for d in -r..=r {
@@ -139,8 +163,8 @@ impl Apartment {
                 let (x, z) = (x as usize, z as usize);
                 let top = (0..=c.1.max(0) as usize)
                     .rev()
-                    .find(|&y| self.fine[(z * self.fine_n.1 + y) * self.fine_n.0 + x])?;
-                let h = -0.5 + (top as f64 + 1.0) * FINE_M;
+                    .find(|&y| self.fine_at(x, y, z))?;
+                let h = self.fine_min.y + (top as f64 + 1.0) * fine_m;
                 lo = lo.min(h);
                 hi = hi.max(h);
             }
@@ -149,11 +173,12 @@ impl Apartment {
     }
 }
 
-fn fine_coords(n: (usize, usize, usize), p: Vec3) -> Option<(i64, i64, i64)> {
+fn fine_coords(min: Vec3, n: (usize, usize, usize), p: Vec3) -> Option<(i64, i64, i64)> {
+    let fine_m = scale().fine_m;
     let c = (
-        ((p.x - BOUNDS.0) / FINE_M).floor() as i64,
-        ((p.y + 0.5) / FINE_M).floor() as i64,
-        ((p.z - BOUNDS.2) / FINE_M).floor() as i64,
+        ((p.x - min.x) / fine_m).floor() as i64,
+        ((p.y - min.y) / fine_m).floor() as i64,
+        ((p.z - min.z) / fine_m).floor() as i64,
     );
     (c.0 >= 0
         && c.1 >= 0
@@ -164,8 +189,8 @@ fn fine_coords(n: (usize, usize, usize), p: Vec3) -> Option<(i64, i64, i64)> {
         .then_some(c)
 }
 
-fn fine_index(n: (usize, usize, usize), p: Vec3) -> Option<usize> {
-    let (x, y, z) = fine_coords(n, p)?;
+fn fine_index(min: Vec3, n: (usize, usize, usize), p: Vec3) -> Option<usize> {
+    let (x, y, z) = fine_coords(min, n, p)?;
     Some((z as usize * n.1 + y as usize) * n.0 + x as usize)
 }
 
@@ -180,11 +205,11 @@ pub(crate) struct Coverage {
 
 impl Coverage {
     /// The surface voxels the camera sees from some position the drone can
-    /// fly to from `start` (true flying space: [`CLEARANCE_VOXELS`] from the
-    /// stage), every half metre across, at 0.5-2 m, facing 12 headings.
-    pub(crate) fn new(apartment: &Apartment, camera: &CameraModel, start: Vec3) -> Self {
-        let l = apartment.lattice;
-        let surface = apartment.surface.clone();
+    /// fly to from `start` (true flying space: `clearance_voxels` from the
+    /// stage), every few voxels across, at `observe_heights_m`, facing 12 headings.
+    pub(crate) fn new(stage: &Stage, camera: &CameraModel, start: Vec3) -> Self {
+        let l = stage.lattice;
+        let surface = stage.surface.clone();
         let clearance = distance_field(&l, |v| surface[v]);
         let mut reached = vec![false; l.len()];
         let mut queue = std::collections::VecDeque::new();
@@ -213,7 +238,7 @@ impl Coverage {
                     continue;
                 }
                 let n = l.at(x as usize, y as usize, z as usize);
-                if !reached[n] && clearance[n] >= CLEARANCE_VOXELS {
+                if !reached[n] && clearance[n] >= scale().clearance_voxels {
                     reached[n] = true;
                     queue.push_back(n);
                 }
@@ -224,7 +249,8 @@ impl Coverage {
         for v in (0..l.len()).filter(|&v| reached[v]) {
             let (i, j, k) = l.coords(v);
             let c = l.centre(v);
-            if i % 5 != 0 || k % 5 != 0 || j % 5 != 0 || c.y < 0.45 || c.y > 2.05 {
+            let (step, (low, high)) = (scale().observe_step, scale().observe_heights_m);
+            if i % step != 0 || k % step != 0 || j % step != 0 || c.y < low || c.y > high {
                 continue;
             }
             for yaw_step in 0..12 {
@@ -237,7 +263,7 @@ impl Coverage {
                         let dir = (rotation
                             * Vec3::new(u / camera.focal_px, v / camera.focal_px, 1.0))
                         .normalize();
-                        l.walk(origin, dir, 0.0, RANGE_M, |x| {
+                        l.walk(origin, dir, 0.0, scale().range_m, |x| {
                             if surface[x] {
                                 observable[x] = true;
                                 return false;
@@ -274,7 +300,7 @@ impl Coverage {
             for d in near {
                 if let Some(v) = self
                     .lattice
-                    .index(p + d * (0.5 * VOXEL_M))
+                    .index(p + d * (0.5 * scale().voxel_m))
                     .filter(|&v| self.surface[v])
                 {
                     self.seen[v] = true;
