@@ -30,6 +30,7 @@
 
 mod city;
 mod map3d;
+mod movers;
 mod rig;
 mod scale;
 mod world;
@@ -214,7 +215,7 @@ fn main() {
     }
     // The stage, and the ground under the take-off pad.
     let (stage, ground) = match &city {
-        Some(dir) => city::load(dir),
+        Some(dir) => city::load(dir, std::env::args().any(|a| a == "--movers")),
         None => (Stage::apartment(), Vec3::new(PAD.0, 0.0, PAD.1)),
     };
     let camera = rig::camera_model();
@@ -567,6 +568,12 @@ fn main() {
         truth.z,
         rig.collisions,
         map.known()
+    );
+    let occupied = map.occupied().count();
+    let ghosts = stage.off_surface(map.occupied());
+    println!(
+        "map holds {occupied} occupied voxels, {ghosts} ({:.1}%) more than a voxel from any surface",
+        100.0 * ghosts as f64 / occupied.max(1) as f64
     );
     println!(
         "estimate error mean {mean:.3} m, max {max:.3} m{}",
