@@ -137,7 +137,7 @@ pub(crate) const CITY: Scale = Scale {
     escape_m: 3.0,
     landing_radius_voxels: 2,
     landing_headroom_voxels: 6,
-    baseline_m: 0.2,
+    baseline_m: 0.6,
     drone_radius_m: 0.5,
     legs_radius_m: 0.25,
     rest_height_m: 0.3,
@@ -160,7 +160,7 @@ pub(crate) const CITY: Scale = Scale {
     clear_misses: true,
     sky_rgba: [0.55, 0.68, 0.85, 1.0],
     far_m: 400.0,
-    loop_depth_m: Some(30.0),
+    loop_depth_m: Some(60.0),
     revisit_after_m: 150.0,
     revisit_hold_s: 6.0,
 };
