@@ -15,7 +15,7 @@
 //! ```text
 //! RNE_MESH_SCENE=stage.glb cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
 //!   [--visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server] [--out DIR] \
-//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23] [--revisit-after M]
+//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23 [--movers]] [--revisit-after M]
 //! ```
 //!
 //! The stage is `ReplicaCAD`'s (as for example 164's `--world replicacad`;
@@ -25,11 +25,13 @@
 //! `--nbv-weight W` is the frontier voxels a metre of flight must buy
 //! (default 15). `--revisit-after M` flies back to an earlier view every
 //! M metres for visloc-rs to close a loop (150 over the city, off in the
-//! apartment). The run goes to `DIR` (default `target/aerial_active_slam`)
+//! apartment). `--movers` puts cars and people on the city's roads
+//! ([`movers`]). The run goes to `DIR` (default `target/aerial_active_slam`)
 //! as a `EuRoC` tree that `tools/visual_active_slam_tsdf.py` takes.
 
 mod city;
 mod map3d;
+mod movers;
 mod rig;
 mod scale;
 mod world;
@@ -214,7 +216,7 @@ fn main() {
     }
     // The stage, and the ground under the take-off pad.
     let (stage, ground) = match &city {
-        Some(dir) => city::load(dir),
+        Some(dir) => city::load(dir, std::env::args().any(|a| a == "--movers")),
         None => (Stage::apartment(), Vec3::new(PAD.0, 0.0, PAD.1)),
     };
     let camera = rig::camera_model();
@@ -567,6 +569,19 @@ fn main() {
         truth.z,
         rig.collisions,
         map.known()
+    );
+    let occupied = map.occupied().count();
+    let ghosts = stage.off_surface(map.occupied());
+    // Traffic leaves its marks low over the street; a drifted estimate
+    // doubles walls at any height.
+    let low = ghosts
+        .iter()
+        .filter(|&&v| stage.height_over_surface(v).is_some_and(|h| h <= 3.0))
+        .count();
+    println!(
+        "map holds {occupied} occupied voxels, {} ({:.1}%) more than a voxel from any surface, {low} of them within 3 m over it",
+        ghosts.len(),
+        100.0 * ghosts.len() as f64 / occupied.max(1) as f64
     );
     println!(
         "estimate error mean {mean:.3} m, max {max:.3} m{}",

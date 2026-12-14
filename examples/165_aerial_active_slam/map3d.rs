@@ -301,6 +301,11 @@ impl VoxelMap {
     }
 
     /// Voxels known (free or occupied).
+    /// The voxels the map holds occupied.
+    pub(crate) fn occupied(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.lattice.len()).filter(|&v| self.is_occupied(v))
+    }
+
     pub(crate) fn known(&self) -> usize {
         self.log_odds.iter().filter(|&&l| l != 0).count()
     }

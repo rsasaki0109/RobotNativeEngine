@@ -9,6 +9,7 @@
 //! The frame is the renderer's (x east, y up, z south), with the origin on
 //! the ground at the block's centre.
 
+use crate::movers::Movers;
 use crate::world::Stage;
 use rne_math::Vec3;
 use rne_plateau::BuildingSurface;
@@ -253,7 +254,7 @@ impl Terrain {
 
 /// Loads the block from the tiles in `dir`, and the ground at the take-off
 /// pad.
-pub(crate) fn load(dir: &Path) -> (Stage, Vec3) {
+pub(crate) fn load(dir: &Path, traffic: bool) -> (Stage, Vec3) {
     let buildings = Buildings::load(dir);
     let terrain = Terrain::new(&buildings);
     let mut solid: Vec<[Vec3; 3]> = Vec::new();
@@ -261,7 +262,7 @@ pub(crate) fn load(dir: &Path) -> (Stage, Vec3) {
     let (items, atlases, missing) = facade_items(&buildings, terrain.origin_m, &mut solid);
     scene.items.extend(items);
     scene.items.push(terrain.item(&mut solid));
-    let (roads, road_count) = road_item(dir, &terrain);
+    let (roads, road_count, road) = road_item(dir, &terrain);
     scene.items.extend(roads);
     println!(
         "  {} buildings, {} facade photos ({missing} unreadable) in {atlases} atlases, {road_count} roads; ground {:.1} m above sea level at the centre",
@@ -270,7 +271,7 @@ pub(crate) fn load(dir: &Path) -> (Stage, Vec3) {
         terrain.origin_m
     );
     let low = terrain.lowest();
-    let stage = Stage::new(
+    let mut stage = Stage::new(
         scene,
         &solid,
         Vec3::new(-HALF_M, low - 1.0, -HALF_M),
@@ -282,6 +283,18 @@ pub(crate) fn load(dir: &Path) -> (Stage, Vec3) {
         "  take-off pad at ({:.1}, {:.1}, {:.1})",
         pad.x, pad.y, pad.z
     );
+    if traffic {
+        let movers = Movers::place(
+            HALF_M,
+            pad,
+            |x, z| road.at(x, z),
+            |x, z| terrain.at(x, z) + ROAD_LIFT_M,
+            |p| !stage.collides(p + Vec3::new(0.0, 1.2, 0.0), 1.0),
+        );
+        let (cars, people) = movers.count();
+        println!("  traffic: {cars} cars, {people} people");
+        stage.movers = Some(movers);
+    }
     (stage, pad)
 }
 
@@ -405,10 +418,59 @@ fn facade_items(
     (items, atlases, missing)
 }
 
-/// The roads over the block, draped on the terrain, and how many the
-/// tiles hold.
-fn road_item(dir: &Path, terrain: &Terrain) -> (Option<RenderSceneItem>, usize) {
+/// Where the roads are, a metre a cell.
+struct RoadGrid {
+    n: usize,
+    cells: Vec<bool>,
+}
+
+impl RoadGrid {
+    const CORNER: f64 = -HALF_M - 10.0;
+
+    fn new() -> Self {
+        let n = (2.0 * (HALF_M + 10.0)).ceil() as usize;
+        Self {
+            n,
+            cells: vec![false; n * n],
+        }
+    }
+
+    /// Marks the cells whose centres a flat triangle covers.
+    fn fill(&mut self, [a, b, c]: [Vec3; 3]) {
+        let side =
+            |p: (f64, f64), q: Vec3, r: Vec3| (r.x - q.x) * (p.1 - q.z) - (r.z - q.z) * (p.0 - q.x);
+        let lo = |f: fn(f64, f64) -> f64, g: fn(Vec3) -> f64| f(f(g(a), g(b)), g(c));
+        let (x0, x1) = (lo(f64::min, |v| v.x), lo(f64::max, |v| v.x));
+        let (z0, z1) = (lo(f64::min, |v| v.z), lo(f64::max, |v| v.z));
+        let cell = |v: f64| ((v - Self::CORNER).floor().max(0.0) as usize).min(self.n - 1);
+        for i in cell(x0)..=cell(x1) {
+            for k in cell(z0)..=cell(z1) {
+                let p = (Self::CORNER + i as f64 + 0.5, Self::CORNER + k as f64 + 0.5);
+                let (s1, s2, s3) = (side(p, a, b), side(p, b, c), side(p, c, a));
+                let inside =
+                    (s1 >= 0.0 && s2 >= 0.0 && s3 >= 0.0) || (s1 <= 0.0 && s2 <= 0.0 && s3 <= 0.0);
+                if inside {
+                    self.cells[k * self.n + i] = true;
+                }
+            }
+        }
+    }
+
+    fn at(&self, x: f64, z: f64) -> bool {
+        let (i, k) = ((x - Self::CORNER).floor(), (z - Self::CORNER).floor());
+        i >= 0.0
+            && k >= 0.0
+            && (i as usize) < self.n
+            && (k as usize) < self.n
+            && self.cells[k as usize * self.n + i as usize]
+    }
+}
+
+/// The roads over the block, draped on the terrain, how many the tiles
+/// hold, and where they are.
+fn road_item(dir: &Path, terrain: &Terrain) -> (Option<RenderSceneItem>, usize, RoadGrid) {
     let mut roads = Mesh::default();
+    let mut grid = RoadGrid::new();
     let mut count = 0;
     for tile in TILES {
         let path = dir.join(format!("{tile}_tran_6668_op.gml"));
@@ -420,13 +482,14 @@ fn road_item(dir: &Path, terrain: &Terrain) -> (Option<RenderSceneItem>, usize) 
             for t in road.triangles {
                 let flat = t.map(|v| to_local(v[0], v[1], 0.0));
                 if flat.iter().any(|p| inside(*p, 10.0)) {
+                    grid.fill(flat);
                     drape(flat, terrain, &mut roads);
                 }
             }
         }
     }
     let item = (!roads.is_empty()).then(|| roads.item([0.55, 0.55, 0.57, 1.0], Some(paving(true))));
-    (item, count)
+    (item, count, grid)
 }
 
 /// Splits a flat road triangle until its edges are at most 4 m, so it

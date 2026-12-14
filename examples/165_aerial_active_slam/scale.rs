@@ -77,6 +77,9 @@ pub(crate) struct Scale {
     /// Fit loops to point-to-ray angles within this many degrees
     /// (`--loop-pointwise`; `None` keeps the server's rigid point fit).
     pub(crate) loop_pointwise_deg: Option<f64>,
+    /// Ask visloc-rs to leave out tracks that move against the IMU's
+    /// prediction (`--moving-tracks`): traffic in view.
+    pub(crate) moving_tracks: bool,
     /// Active loop closure: every this many metres flown (on the
     /// estimate), fly back to an earlier view to let visloc-rs recognise
     /// the place; hold there at most this long.
@@ -123,6 +126,7 @@ pub(crate) const APARTMENT: Scale = Scale {
     far_m: 100.0,
     loop_depth_m: None,
     loop_pointwise_deg: None,
+    moving_tracks: false,
     revisit_after_m: f64::INFINITY,
     revisit_hold_s: 4.0,
 };
@@ -166,6 +170,7 @@ pub(crate) const CITY: Scale = Scale {
     far_m: 400.0,
     loop_depth_m: Some(60.0),
     loop_pointwise_deg: Some(0.5),
+    moving_tracks: true,
     revisit_after_m: 150.0,
     revisit_hold_s: 6.0,
 };

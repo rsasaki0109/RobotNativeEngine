@@ -27,6 +27,8 @@ pub(crate) struct Stage {
     fine: Vec<u64>,
     fine_min: Vec3,
     fine_n: (usize, usize, usize),
+    /// Traffic drawn over the stage (not part of its surface).
+    pub(crate) movers: Option<crate::movers::Movers>,
 }
 
 impl Stage {
@@ -110,12 +112,54 @@ impl Stage {
             fine,
             fine_min,
             fine_n,
+            movers: None,
+        }
+    }
+
+    /// The scene as the cameras see it at `t_s`: the stage and its traffic.
+    pub(crate) fn scene_at(&self, t_s: f64) -> std::borrow::Cow<'_, RenderScene> {
+        match &self.movers {
+            None => std::borrow::Cow::Borrowed(&self.render),
+            Some(movers) => {
+                let mut scene = self.render.clone();
+                scene.items.extend(movers.items(t_s));
+                std::borrow::Cow::Owned(scene)
+            }
         }
     }
 
     fn fine_at(&self, x: usize, y: usize, z: usize) -> bool {
         let f = (z * self.fine_n.1 + y) * self.fine_n.0 + x;
         self.fine[f / 64] >> (f % 64) & 1 == 1
+    }
+
+    /// How many of `voxels` are more than a voxel from the stage's
+    /// surface: what the map holds that is not there (traffic that has
+    /// moved on, or a drifted estimate's doubles).
+    pub(crate) fn off_surface(&self, voxels: impl Iterator<Item = usize>) -> Vec<usize> {
+        let l = self.lattice;
+        voxels
+            .filter(|&v| {
+                let (i, j, k) = l.coords(v);
+                !(i.saturating_sub(1)..=(i + 1).min(l.nx - 1)).any(|a| {
+                    (j.saturating_sub(1)..=(j + 1).min(l.ny - 1)).any(|b| {
+                        (k.saturating_sub(1)..=(k + 1).min(l.nz - 1))
+                            .any(|c| self.surface[l.at(a, b, c)])
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// How high voxel `v` is over the stage's surface below it (m), if
+    /// there is any.
+    pub(crate) fn height_over_surface(&self, v: usize) -> Option<f64> {
+        let l = self.lattice;
+        let (i, j, k) = l.coords(v);
+        (0..j)
+            .rev()
+            .find(|&b| self.surface[l.at(i, b, k)])
+            .map(|b| (j - b) as f64 * scale().voxel_m)
     }
 
     /// Whether a sphere of `radius` at `centre` touches the stage.

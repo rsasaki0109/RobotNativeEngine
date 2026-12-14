@@ -342,7 +342,8 @@ impl Rig {
     /// Renders the stereo pair at the true pose, sends it to the server (if
     /// any) and keeps cam0's depth.
     fn render(&mut self, stage: &Stage) {
-        let scene = &stage.render;
+        let scene = stage.scene_at(self.time_s());
+        let scene = scene.as_ref();
         let t = self.tick as i64 * IMU_DT_NS;
         let truth = self.truth();
         let name = format!("{t}.png");
@@ -637,6 +638,7 @@ fn start_server(server: &str, dir: &Path) -> Server {
                 .map(|d| vec!["--loop-pointwise".to_string(), d.to_string()])
                 .unwrap_or_default(),
         )
+        .args(scale().moving_tracks.then_some("--moving-tracks"))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(
