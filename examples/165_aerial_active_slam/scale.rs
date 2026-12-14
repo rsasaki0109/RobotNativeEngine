@@ -77,9 +77,9 @@ pub(crate) struct Scale {
     /// Fit loops to point-to-ray angles within this many degrees
     /// (`--loop-pointwise`; `None` keeps the server's rigid point fit).
     pub(crate) loop_pointwise_deg: Option<f64>,
-    /// Active loop closure: after this many metres flown (on the estimate)
-    /// with no correction from visloc-rs, fly back to an earlier view to
-    /// let it recognise the place; hold there at most this long.
+    /// Active loop closure: every this many metres flown (on the
+    /// estimate), fly back to an earlier view to let visloc-rs recognise
+    /// the place; hold there at most this long.
     pub(crate) revisit_after_m: f64,
     pub(crate) revisit_hold_s: f64,
 }

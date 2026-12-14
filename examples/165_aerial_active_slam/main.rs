@@ -107,13 +107,15 @@ struct Anchor {
 const ANCHOR_AGE_S: f64 = 40.0;
 
 /// The earlier view to fly back to from `at`: among anchors at least
-/// [`ANCHOR_AGE_S`] old, the nearest the map has a path to (trying the
-/// three nearest).
+/// [`ANCHOR_AGE_S`] old, the earliest within `reach_m` (the estimate had
+/// drifted least there, and a loop to it takes the drift since away), else
+/// the nearest; the first of three the map has a path to.
 fn pick_anchor(
     map: &VoxelMap,
     anchors: &[Anchor],
     at: Vec3,
     time_s: f64,
+    reach_m: f64,
 ) -> Option<(Anchor, Vec<Vec3>)> {
     let mut old: Vec<Anchor> = anchors
         .iter()
@@ -121,9 +123,16 @@ fn pick_anchor(
         .copied()
         .collect();
     old.sort_by(|a, b| {
-        (a.position - at)
-            .length()
-            .total_cmp(&(b.position - at).length())
+        let key = |x: &Anchor| {
+            let d = (x.position - at).length();
+            if d <= reach_m {
+                (0, x.time_s)
+            } else {
+                (1, d)
+            }
+        };
+        let (ka, kb) = (key(a), key(b));
+        ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
     });
     old.into_iter().take(3).find_map(|a| {
         map.path_to(at, a.position, 2.0 * scale().voxel_m)
@@ -230,13 +239,14 @@ fn main() {
     let mut last = rig.truth().translation;
     let mut since_check_s = 0.0;
     // Active loop closure: views held (to come back to), metres flown on
-    // the estimate, and where the last correction from visloc-rs was.
+    // the estimate, and where the last revisit set off. Every correction
+    // is not a sign the drift is bounded (most close loops over a few
+    // seconds), so the drone goes back every `revisit_after_m` regardless.
     let revisit_after_m = number_arg("--revisit-after").unwrap_or(scale().revisit_after_m);
     let mut anchors: Vec<Anchor> = Vec::new();
     let mut flown_est_m = 0.0;
     let mut last_est = rig.estimate().translation;
     let mut fix_at_m = 0.0;
-    let mut corrections_seen = 0;
     let mut revisits = 0;
     while !matches!(phase, Phase::Landed) {
         let time_s = rig.time_s();
@@ -257,10 +267,6 @@ fn main() {
         let est_yaw = rig.estimate_yaw();
         flown_est_m += (at - last_est).length();
         last_est = at;
-        if rig.corrections != corrections_seen {
-            corrections_seen = rig.corrections;
-            fix_at_m = flown_est_m;
-        }
         since_check_s += CONTROL_S;
         let mut radius = scale().drone_radius_m;
         phase = match phase {
@@ -295,15 +301,15 @@ fn main() {
             Phase::Explore { view: None, .. }
                 if time_s <= max_time_s && flown_est_m - fix_at_m > revisit_after_m =>
             {
-                // Drifting with no correction: go back to an earlier view
+                // Far enough on dead reckoning: go back to an earlier view
                 // for visloc-rs to recognise, or (none reachable) wait for
                 // another stretch before asking again.
                 fix_at_m = flown_est_m;
-                match pick_anchor(&map, &anchors, at, time_s) {
+                match pick_anchor(&map, &anchors, at, time_s, 0.7 * revisit_after_m) {
                     Some((anchor, path)) => {
                         revisits += 1;
                         println!(
-                            "{time_s:5.1}s no correction for {revisit_after_m:.0} m: revisit {revisits}, back to the view at ({:.1}, {:.1}, {:.1}) from {:.0}s",
+                            "{time_s:5.1}s {revisit_after_m:.0} m since the last revisit: revisit {revisits}, back to the view at ({:.1}, {:.1}, {:.1}) from {:.0}s",
                             anchor.position.x,
                             anchor.position.y,
                             anchor.position.z,
