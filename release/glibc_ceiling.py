@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fail when a release bundle needs a newer glibc than the supported Linux floor.
 
-    python release/glibc_ceiling.py --max 2.35 artifacts/release/rne-0.4.1-x86_64-unknown-linux-gnu
+    python release/glibc_ceiling.py --max 2.35 artifacts/release/rne-0.4.2-x86_64-unknown-linux-gnu
 
 Every ELF file under the given paths is checked, including shared libraries inside
 wheels (.whl files are zip archives). An ELF file records the glibc symbol versions
