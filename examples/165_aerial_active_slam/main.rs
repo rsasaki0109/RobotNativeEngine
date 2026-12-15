@@ -118,10 +118,12 @@ const ANCHOR_AGE_S: f64 = 40.0;
 
 /// Meetings (`--meet`): a drone tries to match its camera to another's
 /// frame this often (s), to frames whose estimated camera was within
-/// `MEET_RANGE_M` and faced within `MEET_ANGLE_RAD` of its own.
+/// `MEET_RANGE_M` and faced within `MEET_ANGLE_RAD` of its own (a revisit
+/// flies to such a frame's pose: across a street, a frame a few metres off
+/// already sees other walls).
 const MEET_EVERY_S: f64 = 2.0;
-const MEET_RANGE_M: f64 = 8.0;
-const MEET_ANGLE_RAD: f64 = 0.5;
+const MEET_RANGE_M: f64 = 3.0;
+const MEET_ANGLE_RAD: f64 = 0.3;
 /// A drone keeps a frame for the others every this many metres or radians
 /// of turn on its estimate.
 const SNAPSHOT_SPACING_M: f64 = 4.0;
@@ -258,7 +260,8 @@ struct Mission<'a> {
     fleet: bool,
     /// Drones match their cameras to each other's frames (`--meet`).
     meet: bool,
-    /// With `meet`, the other drones' anchors, for the drone stepping.
+    /// With `meet`, the other drones' unused frames as anchors, for the
+    /// drone stepping.
     shared: Vec<Anchor>,
 }
 
@@ -810,6 +813,26 @@ impl Drone {
 /// `i`'s now. Each server takes that as a prior on its pose graph, with
 /// the noise of the match and of the other's estimate, so a drone that has
 /// drifted less moves the other more than it is moved.
+/// The other drones' frames drone `i` has not matched to yet, as anchors
+/// for its revisits (`--meet`).
+fn shared_frames(drones: &[Drone], i: usize) -> Vec<Anchor> {
+    drones
+        .iter()
+        .enumerate()
+        .filter(|&(j, _)| j != i)
+        .flat_map(|(j, d)| d.snapshots.iter().map(move |(s, _)| (j, s)))
+        .filter(|(j, s)| !drones[i].used.contains(&(*j, s.t)))
+        .map(|(_, s)| {
+            let x = s.estimate.rotation * Vec3::X;
+            Anchor {
+                position: s.estimate.translation,
+                yaw_rad: (-x.z).atan2(x.x),
+                time_s: s.t as f64 * 1e-9,
+            }
+        })
+        .collect()
+}
+
 fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     let time_s = drones[i].rig.time_s();
     if !drones[i].cruising() || time_s - drones[i].met_at_s < MEET_EVERY_S {
@@ -985,12 +1008,7 @@ fn main() {
                 })
                 .collect();
             mission.shared = if mission.meet {
-                drones
-                    .iter()
-                    .enumerate()
-                    .filter(|&(j, _)| j != i)
-                    .flat_map(|(_, d)| d.anchors.iter().copied())
-                    .collect()
+                shared_frames(&drones, i)
             } else {
                 Vec::new()
             };
