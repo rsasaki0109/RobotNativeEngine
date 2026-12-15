@@ -1278,6 +1278,20 @@ cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
   --city target/plateau/tokyo23_1k --drones 3 --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/swarm
 ```
 
+[![Three drones over Dogenzaka fused into one TSDF on their visloc-rs poses](media/visual-slam-aerial-swarm-tsdf.png)](media/visual-slam-aerial-swarm-tsdf.mp4)
+
+The video fuses the 4612 RGB-D frames of the run where the drones see each
+other into one 0.4 m TSDF, each at the pose its own visloc-rs estimated,
+with drone 1's path in orange, drone 2's in green and drone 3's in pink.
+Each drone's estimate starts at its pad, so `--also` places the other runs
+by where their pads are from the first:
+
+```bash
+python3 tools/visual_active_slam_tsdf.py $S/swarm/drone1 docs/media/visual-slam-aerial-swarm-tsdf.mp4 \
+  --also $S/swarm/drone2 $S/swarm/drone3 --aerial --rest-height 0.3 --voxel 0.4 --trunc 1.0 \
+  --max-depth 35 --cut 60 --height 50 --below 15 --lens 2 --render-every 12
+```
+
 ```bash
 python3 scripts/fetch_plateau_tokyo.py --textures --texture-size 1024 --output target/plateau/tokyo23_1k \
   53393585 53393586 53393595 53393596
