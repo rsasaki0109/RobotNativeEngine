@@ -39,7 +39,7 @@ mod scale;
 mod world;
 
 use map3d::{View, VoxelMap};
-use rig::Rig;
+use rig::{Rig, Snapshot};
 use rne_math::{Quat, Vec3};
 use scale::scale;
 use std::path::PathBuf;
@@ -111,6 +111,26 @@ struct Anchor {
 /// An anchor this old at least is worth coming back to (a loop with a
 /// newer one is one the tracker never lost).
 const ANCHOR_AGE_S: f64 = 40.0;
+
+/// Meetings (`--meet`): a drone tries to match its camera to another's
+/// frame this often (s), to frames whose estimated camera was within
+/// `MEET_RANGE_M` and faced within `MEET_ANGLE_RAD` of its own.
+const MEET_EVERY_S: f64 = 2.0;
+const MEET_RANGE_M: f64 = 8.0;
+const MEET_ANGLE_RAD: f64 = 0.5;
+/// A drone keeps a frame for the others every this many metres or radians
+/// of turn on its estimate.
+const SNAPSHOT_SPACING_M: f64 = 4.0;
+const SNAPSHOT_TURN_RAD: f64 = 0.35;
+/// A match placing the drone further than this from its estimate is
+/// taken for a false one (m).
+const MEET_GATE_M: f64 = 4.0;
+/// How far off a match is by itself (m, degrees), and how far a drone's
+/// estimate is taken to drift per metre flown since its last fix: the
+/// noise each drone's server is told.
+const MATCH_SIGMA_M: f64 = 0.15;
+const MATCH_SIGMA_DEG: f64 = 2.0;
+const DRIFT_PER_M: f64 = 0.004;
 
 /// The earlier view to fly back to from `at`: among anchors at least
 /// [`ANCHOR_AGE_S`] old, the earliest within `reach_m` (the estimate had
@@ -232,6 +252,8 @@ struct Mission<'a> {
     views: usize,
     /// More than one drone: their lines say which.
     fleet: bool,
+    /// Drones match their cameras to each other's frames (`--meet`).
+    meet: bool,
 }
 
 /// One drone: its rig (body, cameras, visloc-rs server) and where it is in
@@ -259,6 +281,16 @@ struct Drone {
     last_est: Vec3,
     fix_at_m: f64,
     revisits: usize,
+    // Meetings: frames kept for the others (with how far the estimate was
+    // taken to be off then), metres flown on the estimate when it was last
+    // fixed (a loop, a meeting), the last try, and the others' frames used.
+    snapshots: Vec<(Snapshot, f64)>,
+    fixed_at_m: f64,
+    corrections_seen: usize,
+    met_at_s: f64,
+    used: Vec<(usize, i64)>,
+    meetings: usize,
+    match_errors: Vec<f64>,
 }
 
 impl Drone {
@@ -291,6 +323,51 @@ impl Drone {
             last_est,
             fix_at_m: 0.0,
             revisits: 0,
+            snapshots: Vec::new(),
+            fixed_at_m: 0.0,
+            corrections_seen: 0,
+            met_at_s: 0.0,
+            used: Vec::new(),
+            meetings: 0,
+            match_errors: Vec::new(),
+        }
+    }
+
+    /// How far the estimate is taken to be off: a match's own error and
+    /// the drift since the last fix.
+    fn drift_m(&self) -> f64 {
+        MATCH_SIGMA_M + DRIFT_PER_M * (self.flown_est_m - self.fixed_at_m).max(0.0)
+    }
+
+    /// Whether the drone is up and flying a mission (frames worth keeping
+    /// and matching).
+    fn cruising(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Explore { .. } | Phase::Revisit { .. } | Phase::Approach { .. }
+        )
+    }
+
+    /// Keeps the newest frame with depth for the others, every
+    /// [`SNAPSHOT_SPACING_M`] or [`SNAPSHOT_TURN_RAD`].
+    fn keep_snapshot(&mut self) {
+        let Some(snapshot) = self.rig.take_snapshot() else {
+            return;
+        };
+        if !self.cruising() {
+            return;
+        }
+        let far = self.snapshots.last().is_none_or(|(last, _)| {
+            let moved = (snapshot.estimate.translation - last.estimate.translation).length();
+            let turned = snapshot
+                .estimate
+                .rotation
+                .angle_between(last.estimate.rotation);
+            moved >= SNAPSHOT_SPACING_M || turned >= SNAPSHOT_TURN_RAD
+        });
+        if far {
+            let drift = self.drift_m();
+            self.snapshots.push((snapshot, drift));
         }
     }
 
@@ -359,6 +436,14 @@ impl Drone {
         let now = self.rig.truth().translation;
         self.distance_m += (now - self.last).length();
         self.last = now;
+        if self.rig.corrections != self.corrections_seen {
+            // A loop closed: the drift since is what counts.
+            self.corrections_seen = self.rig.corrections;
+            self.fixed_at_m = self.flown_est_m;
+        }
+        if m.meet {
+            self.keep_snapshot();
+        }
     }
 
     #[allow(clippy::too_many_lines)]
@@ -681,8 +766,19 @@ impl Drone {
             "{tag}estimate error mean {mean:.3} m, max {max:.3} m{}",
             if server {
                 format!(
-                    ", {} mapper corrections, {} revisits",
-                    self.rig.corrections, self.revisits
+                    ", {} mapper corrections, {} revisits{}",
+                    self.rig.corrections,
+                    self.revisits,
+                    if m.meet {
+                        let n = self.match_errors.len().max(1) as f64;
+                        format!(
+                            ", {} meetings (match error against the truth mean {:.2} m)",
+                            self.meetings,
+                            self.match_errors.iter().sum::<f64>() / n
+                        )
+                    } else {
+                        String::new()
+                    }
                 )
             } else {
                 " (ground-truth poses)".to_string()
@@ -690,6 +786,97 @@ impl Drone {
         );
         self.rig.finish();
     }
+}
+
+/// Drone `i` looks for a frame another drone kept from about where its
+/// estimate is, facing about the same way, and matches its newest camera
+/// image to it. A match places each drone by the other's estimate: drone
+/// `i` now by the other's when it kept the frame, the other then by drone
+/// `i`'s now. Each server takes that as a prior on its pose graph, with
+/// the noise of the match and of the other's estimate, so a drone that has
+/// drifted less moves the other more than it is moved.
+fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
+    let time_s = drones[i].rig.time_s();
+    if !drones[i].cruising() || time_s - drones[i].met_at_s < MEET_EVERY_S {
+        return;
+    }
+    let est = drones[i].rig.estimate();
+    let (centre, rotation) = m.camera.pose_of(est);
+    let forward = rotation * Vec3::new(0.0, 0.0, 1.0);
+    let candidate = drones
+        .iter()
+        .enumerate()
+        .filter(|&(j, _)| j != i)
+        .flat_map(|(j, d)| d.snapshots.iter().map(move |s| (j, s)))
+        .filter(|(j, (s, _))| !drones[i].used.contains(&(*j, s.t)))
+        .filter_map(|(j, (s, drift))| {
+            let (c, r) = m.camera.pose_of(s.estimate);
+            let gap = (c - centre).length();
+            let angle = (r * Vec3::new(0.0, 0.0, 1.0)).angle_between(forward);
+            (gap <= MEET_RANGE_M && angle <= MEET_ANGLE_RAD).then_some((j, s, *drift, gap))
+        })
+        .min_by(|a, b| a.3.total_cmp(&b.3))
+        .map(|(j, s, drift, _)| (j, s.clone(), drift));
+    let Some((j, snapshot, their_drift)) = candidate else {
+        return;
+    };
+    drones[i].met_at_s = time_s;
+    drones[i].used.push((j, snapshot.t));
+    // Drone i's camera by the other's estimate, and the other's by i's.
+    let (c, r) = m.camera.pose_of(snapshot.estimate);
+    let guess = (
+        r.inverse() * (centre - c),
+        (r.inverse() * rotation).normalize(),
+    );
+    let Some(found) = drones[i].rig.match_peer(&snapshot, guess) else {
+        return;
+    };
+    let placed_i = m
+        .camera
+        .body_of(c + r * found.translation, r * found.rotation);
+    let back = found.rotation.inverse();
+    let placed_j = m.camera.body_of(
+        centre + rotation * (back * -found.translation),
+        rotation * back,
+    );
+    let off = (placed_i.translation - est.translation).length();
+    let tag = drones[i].tag(m);
+    if off > MEET_GATE_M {
+        println!(
+            "{tag}{time_s:5.1}s match to drone {}'s frame dropped: {} inliers, {off:.1} m from the estimate",
+            j + 1,
+            found.inliers
+        );
+        return;
+    }
+    let my_drift = drones[i].drift_m();
+    let sigma_i = MATCH_SIGMA_M.hypot(their_drift);
+    let sigma_j = MATCH_SIGMA_M.hypot(my_drift);
+    let took_i = drones[i]
+        .rig
+        .add_prior(found.t, placed_i, sigma_i, MATCH_SIGMA_DEG);
+    let took_j = drones[j]
+        .rig
+        .add_prior(snapshot.t, placed_j, sigma_j, MATCH_SIGMA_DEG);
+    // How far the match put drone i from where it was (the truth, for the
+    // report only).
+    let error = (placed_i.translation - drones[i].rig.truth().translation).length();
+    drones[i].match_errors.push(error);
+    drones[i].meetings += 1;
+    drones[j].meetings += 1;
+    if sigma_i < my_drift {
+        // Fixed by a drone that had drifted less: its drift, combined.
+        let fused = 1.0 / (my_drift.powi(-2) + sigma_i.powi(-2)).sqrt();
+        drones[i].fixed_at_m =
+            drones[i].flown_est_m - ((fused - MATCH_SIGMA_M) / DRIFT_PER_M).max(0.0);
+    }
+    println!(
+        "{tag}{time_s:5.1}s met drone {}'s frame from {:.0}s: {} inliers, {off:.2} m from the estimate (sigma {sigma_i:.2} m here, {sigma_j:.2} m there{}); the match is {error:.2} m off the truth",
+        j + 1,
+        snapshot.t as f64 * 1e-9,
+        found.inliers,
+        if took_i && took_j { "" } else { ", not taken" }
+    );
 }
 
 fn main() {
@@ -743,6 +930,7 @@ fn main() {
         revisit_after_m: number_arg("--revisit-after").unwrap_or(scale().revisit_after_m),
         views: 0,
         fleet: count > 1,
+        meet: count > 1 && server.is_some() && std::env::args().any(|a| a == "--meet"),
     };
     // One drone flies into `DIR`, more each into `DIR/droneN`.
     let mut drones: Vec<Drone> = pads
@@ -781,6 +969,9 @@ fn main() {
                 })
                 .collect();
             drones[i].step(&mut mission, &others, &seen);
+            if mission.meet {
+                meet(&mut drones, i, &mission);
+            }
         }
         for (i, a) in drones.iter().enumerate() {
             for b in &drones[i + 1..] {
