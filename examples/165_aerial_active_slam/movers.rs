@@ -3,6 +3,9 @@
 //! not in the ground truth's static surface, so they are what a mapper
 //! must not keep and a tracker must not follow. Where everything is at a
 //! time is a function of the time alone, so a run is reproducible.
+//!
+//! With more than one drone ([`DroneLook`]), each camera sees the others
+//! too.
 
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render::{ImageFrame, PbrMaterial, RenderScene, RenderSceneItem, TriangleMesh};
@@ -18,7 +21,7 @@ const PERSON_SPEED: (f64, f64) = (1.0, 1.6);
 /// Body size (length, height, width) of a car and of a person (m).
 const CAR_SIZE: (f64, f64, f64) = (4.4, 1.5, 1.8);
 const PERSON_SIZE: (f64, f64, f64) = (0.45, 1.7, 0.35);
-/// Nothing moves this close to the take-off pad (m).
+/// Nothing moves this close to a take-off pad (m).
 const PAD_KEEP_M: f64 = 10.0;
 /// Headings tried for a stretch of road.
 const HEADINGS: usize = 16;
@@ -77,11 +80,11 @@ impl Random {
 impl Movers {
     /// Places the traffic on `road` (whether a ground point is road), on
     /// the ground `ground(x, z)`, where `clear(p)` (a body standing at
-    /// ground point `p` touches nothing), away from `pad`, within `half` of
+    /// ground point `p` touches nothing), away from the `pads`, within `half` of
     /// the centre.
     pub(crate) fn place(
         half: f64,
-        pad: Vec3,
+        pads: &[Vec3],
         road: impl Fn(f64, f64) -> bool,
         ground: impl Fn(f64, f64) -> f64,
         clear: impl Fn(Vec3) -> bool,
@@ -92,7 +95,9 @@ impl Movers {
             x.abs() < half
                 && z.abs() < half
                 && road(x, z)
-                && (x - pad.x).hypot(z - pad.z) > PAD_KEEP_M
+                && pads
+                    .iter()
+                    .all(|pad| (x - pad.x).hypot(z - pad.z) > PAD_KEEP_M)
                 && clear(Vec3::new(x, ground(x, z), z))
         };
         for car in [true, false] {
@@ -185,6 +190,82 @@ impl Movers {
             item
         })
     }
+}
+
+/// A drone as the other drones' cameras see it: a hub, two crossed arms
+/// and a rotor at each arm's end, as wide as the body's radius says.
+pub(crate) struct DroneLook {
+    /// Each part, and where it sits on the body.
+    parts: Vec<(RenderSceneItem, Transform3)>,
+}
+
+impl DroneLook {
+    pub(crate) fn new(radius: f64) -> Self {
+        let paint = drone_paint();
+        let arm = 2.0 * radius * 0.9;
+        let mut parts = vec![(
+            body((0.5 * radius, 0.18 * radius, 0.5 * radius), &paint),
+            Transform3::from_translation_rotation(
+                Vec3::new(0.0, -0.09 * radius, 0.0),
+                Quat::IDENTITY,
+            ),
+        )];
+        for k in 0..2 {
+            let yaw = std::f64::consts::FRAC_PI_4 + std::f64::consts::FRAC_PI_2 * f64::from(k);
+            parts.push((
+                body((arm, 0.06 * radius, 0.08 * radius), &paint),
+                Transform3::from_translation_rotation(
+                    Vec3::new(0.0, -0.03 * radius, 0.0),
+                    Quat::from_rotation_y(yaw),
+                ),
+            ));
+        }
+        for k in 0..4 {
+            let yaw = std::f64::consts::FRAC_PI_4 + std::f64::consts::FRAC_PI_2 * f64::from(k);
+            let at = Quat::from_rotation_y(yaw) * Vec3::new(0.5 * arm, 0.03 * radius, 0.0);
+            parts.push((
+                body((0.5 * radius, 0.03 * radius, 0.5 * radius), &paint),
+                Transform3::from_translation_rotation(at, Quat::from_rotation_y(yaw)),
+            ));
+        }
+        Self { parts }
+    }
+
+    /// The drones at `poses` (body position and rotation) as draw items.
+    pub(crate) fn items<'a>(
+        &'a self,
+        poses: &'a [(Vec3, Quat)],
+    ) -> impl Iterator<Item = RenderSceneItem> + 'a {
+        poses.iter().flat_map(move |&(p, q)| {
+            let pose = Transform3::from_translation_rotation(p, q);
+            self.parts.iter().map(move |(part, local)| {
+                let mut item = part.clone();
+                item.transform = pose.mul_transform(local);
+                item
+            })
+        })
+    }
+}
+
+/// A drone's paint: dark grey sides with a light band, an orange top.
+fn drone_paint() -> ImageFrame {
+    const W: u32 = 16;
+    const H: u32 = 64;
+    let rgba = (0..H)
+        .flat_map(|y| {
+            (0..W).flat_map(move |_| {
+                let v = f64::from(y) / f64::from(H);
+                if v >= 0.75 {
+                    [240, 120, 20, 255]
+                } else if (v - 0.35).abs() < 0.08 {
+                    [200, 200, 200, 255]
+                } else {
+                    [40, 40, 45, 255]
+                }
+            })
+        })
+        .collect();
+    ImageFrame::from_rgba8(W, H, rgba)
 }
 
 /// A box standing on its base, `size` (length along x, height, width
@@ -335,7 +416,7 @@ mod tests {
     #[test]
     fn traffic_keeps_to_the_road_and_off_the_pad() {
         let road = |x: f64, z: f64| z.abs() < 4.0 || x.abs() < 3.0;
-        let movers = Movers::place(60.0, Vec3::ZERO, road, |_, _| 0.0, |_| true);
+        let movers = Movers::place(60.0, &[Vec3::ZERO], road, |_, _| 0.0, |_| true);
         let (cars, people) = movers.count();
         assert!(cars > 0 && people > 0, "{cars} cars, {people} people");
         for t in [0.0, 13.0, 77.0] {

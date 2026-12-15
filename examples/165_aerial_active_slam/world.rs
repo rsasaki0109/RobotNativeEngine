@@ -29,6 +29,8 @@ pub(crate) struct Stage {
     fine_n: (usize, usize, usize),
     /// Traffic drawn over the stage (not part of its surface).
     pub(crate) movers: Option<crate::movers::Movers>,
+    /// How the drones look to each other's cameras, with more than one.
+    pub(crate) drone_look: Option<crate::movers::DroneLook>,
 }
 
 impl Stage {
@@ -113,19 +115,29 @@ impl Stage {
             fine_min,
             fine_n,
             movers: None,
+            drone_look: None,
         }
     }
 
-    /// The scene as the cameras see it at `t_s`: the stage and its traffic.
-    pub(crate) fn scene_at(&self, t_s: f64) -> std::borrow::Cow<'_, RenderScene> {
-        match &self.movers {
-            None => std::borrow::Cow::Borrowed(&self.render),
-            Some(movers) => {
-                let mut scene = self.render.clone();
-                scene.items.extend(movers.items(t_s));
-                std::borrow::Cow::Owned(scene)
-            }
+    /// The scene as the cameras see it at `t_s`: the stage, its traffic
+    /// and the other drones, at `drones` (body position and rotation).
+    pub(crate) fn scene_at(
+        &self,
+        t_s: f64,
+        drones: &[(Vec3, Quat)],
+    ) -> std::borrow::Cow<'_, RenderScene> {
+        let look = self.drone_look.as_ref().filter(|_| !drones.is_empty());
+        if self.movers.is_none() && look.is_none() {
+            return std::borrow::Cow::Borrowed(&self.render);
         }
+        let mut scene = self.render.clone();
+        if let Some(movers) = &self.movers {
+            scene.items.extend(movers.items(t_s));
+        }
+        if let Some(look) = look {
+            scene.items.extend(look.items(drones));
+        }
+        std::borrow::Cow::Owned(scene)
     }
 
     fn fine_at(&self, x: usize, y: usize, z: usize) -> bool {

@@ -202,7 +202,7 @@ impl Rig {
             corrections: 0,
         };
         rig.imu(Vec3::ZERO, Vec3::new(0.0, GRAVITY, 0.0));
-        rig.render(stage);
+        rig.render(stage, &[]);
         rig
     }
 
@@ -255,8 +255,17 @@ impl Rig {
     /// Flies for `dt` towards `target` (in the estimate's frame: the offset
     /// from the estimate is applied to the true body, as a flight controller
     /// on the estimate would) facing `yaw`. A sphere of `radius` touching
-    /// the stage stops the drone where it was (a collision).
-    pub(crate) fn fly(&mut self, stage: &Stage, target: Vec3, yaw: f64, dt: f64, radius: f64) {
+    /// the stage stops the drone where it was (a collision). The cameras
+    /// see the other drones at `others` (true body position and rotation).
+    pub(crate) fn fly(
+        &mut self,
+        stage: &Stage,
+        target: Vec3,
+        yaw: f64,
+        dt: f64,
+        radius: f64,
+        others: &[(Vec3, Quat)],
+    ) {
         let steps = (dt / IMU_DT_S).round() as usize;
         let dt_step = SimDuration::from_seconds(Seconds::new(IMU_DT_S));
         for _ in 0..steps {
@@ -316,7 +325,7 @@ impl Rig {
             let force = after.rotation.inverse() * (acceleration + Vec3::new(0.0, GRAVITY, 0.0));
             self.imu(omega, force);
             if self.tick.is_multiple_of(IMU_PER_FRAME) {
-                self.render(stage);
+                self.render(stage, others);
             }
         }
     }
@@ -341,8 +350,8 @@ impl Rig {
 
     /// Renders the stereo pair at the true pose, sends it to the server (if
     /// any) and keeps cam0's depth.
-    fn render(&mut self, stage: &Stage) {
-        let scene = stage.scene_at(self.time_s());
+    fn render(&mut self, stage: &Stage, others: &[(Vec3, Quat)]) {
+        let scene = stage.scene_at(self.time_s(), others);
         let scene = scene.as_ref();
         let t = self.tick as i64 * IMU_DT_NS;
         let truth = self.truth();
