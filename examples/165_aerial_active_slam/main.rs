@@ -122,12 +122,12 @@ const ANCHOR_AGE_S: f64 = 40.0;
 /// flies to such a frame's pose: across a street, a frame a few metres off
 /// already sees other walls).
 const MEET_EVERY_S: f64 = 2.0;
-/// The pose graph's noise on the VIO between two keyframes with meetings
-/// (visloc-rs's `--odometry-sigma`; 0.01 by default): over the 500 or so
-/// keyframes of 200 m the graph then allows 0.7 m of drift, near the metre
-/// the VIO drifts here, so a prior's 0.2 m outweighs the drift. At 0.01 it
-/// allowed 0.22 m and a meeting corrected half of a metre.
-const MEET_ODOMETRY_SIGMA_M: f64 = 0.03;
+/// A meeting's prior goes to the pose graph this much tighter than its
+/// noise: the graph takes the VIO between keyframes to 0.01 m (tight, so
+/// it drops false loops), which over the 500 or so keyframes of 200 m
+/// allows 0.22 m of drift where the VIO drifts a metre; at its own 0.2 m a
+/// prior corrected half of that, at a quarter of it most of it.
+const MEET_PRIOR_SCALE: f64 = 0.25;
 const MEET_RANGE_M: f64 = 3.0;
 const MEET_ANGLE_RAD: f64 = 0.3;
 /// A drone keeps a frame for the others every this many metres or radians
@@ -314,7 +314,7 @@ impl Drone {
         stage: &Stage,
         pad: Vec3,
         dir: &std::path::Path,
-        server: Option<(&str, &[String])>,
+        server: Option<&str>,
     ) -> Self {
         let rig = Rig::new(stage, pad, PAD_YAW_RAD, dir, server);
         let hover = pad + Vec3::new(0.0, scale().takeoff_m, 0.0);
@@ -896,16 +896,22 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     let my_drift = drones[i].drift_m();
     let sigma_i = MATCH_SIGMA_M.hypot(their_drift);
     let sigma_j = MATCH_SIGMA_M.hypot(my_drift);
-    let took_i = drones[i]
-        .rig
-        .add_prior(found.t, placed_i, sigma_i, MATCH_SIGMA_DEG);
+    let took_i = drones[i].rig.add_prior(
+        found.t,
+        placed_i,
+        sigma_i * MEET_PRIOR_SCALE,
+        MATCH_SIGMA_DEG,
+    );
     // The other drone's frame is placed by this drone's estimate only if
     // this one has drifted less than that frame had.
     let send_j = my_drift < their_drift;
     let took_j = !send_j
-        || drones[j]
-            .rig
-            .add_prior(snapshot.t, placed_j, sigma_j, MATCH_SIGMA_DEG);
+        || drones[j].rig.add_prior(
+            snapshot.t,
+            placed_j,
+            sigma_j * MEET_PRIOR_SCALE,
+            MATCH_SIGMA_DEG,
+        );
     // How far the match put drone i from where it was (the truth, for the
     // report only).
     let error = (placed_i.translation - drones[i].rig.truth().translation).length();
@@ -986,13 +992,6 @@ fn main() {
         meet: count > 1 && server.is_some() && std::env::args().any(|a| a == "--meet"),
         shared: Vec::new(),
     };
-    // With meetings, the pose graph lets the VIO drift as far as it does
-    // here, so a meeting's prior corrects it rather than half of it.
-    let extra: Vec<String> = if mission.meet {
-        vec!["--odometry-sigma".into(), MEET_ODOMETRY_SIGMA_M.to_string()]
-    } else {
-        Vec::new()
-    };
     // One drone flies into `DIR`, more each into `DIR/droneN`.
     let mut drones: Vec<Drone> = pads
         .iter()
@@ -1003,13 +1002,7 @@ fn main() {
             } else {
                 dir.clone()
             };
-            Drone::new(
-                id,
-                &stage,
-                *pad,
-                &dir,
-                server.as_deref().map(|s| (s, &extra[..])),
-            )
+            Drone::new(id, &stage, *pad, &dir, server.as_deref())
         })
         .collect();
 

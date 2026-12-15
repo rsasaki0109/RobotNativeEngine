@@ -185,7 +185,7 @@ impl Rig {
         pad: Vec3,
         yaw: f64,
         dir: &Path,
-        server: Option<(&str, &[String])>,
+        server: Option<&str>,
     ) -> Self {
         for sub in [
             "mav0/cam0/data",
@@ -208,7 +208,7 @@ impl Rig {
         world
             .entity_mut(drone)
             .insert((body, start, RigidBody::default()));
-        let server = server.map(|(path, extra)| start_server(path, extra, dir));
+        let server = server.map(|path| start_server(path, dir));
         let mut rig = Self {
             world,
             drone,
@@ -731,8 +731,7 @@ fn texture_mask(rgba: &[u8]) -> Vec<bool> {
     mask
 }
 
-/// `extra`: more of the server's options (`--odometry-sigma` with `--meet`).
-fn start_server(server: &str, extra: &[String], dir: &Path) -> Server {
+fn start_server(server: &str, dir: &Path) -> Server {
     let config = std::env::var("VISLOC_CONFIG").unwrap_or_else(|_| {
         Path::new(server)
             .ancestors()
@@ -768,7 +767,6 @@ fn start_server(server: &str, extra: &[String], dir: &Path) -> Server {
                 .unwrap_or_default(),
         )
         .args(scale().moving_tracks.then_some("--moving-tracks"))
-        .args(extra)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::from(
