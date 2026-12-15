@@ -85,6 +85,41 @@ struct Server {
     from: BufReader<ChildStdout>,
 }
 
+impl Server {
+    /// Sends one message and reads the server's one-line answer.
+    fn ask(&mut self, message: &str) -> String {
+        self.to
+            .write_all(message.as_bytes())
+            .and_then(|()| self.to.flush())
+            .expect("send to the visloc-rs server");
+        let mut line = String::new();
+        self.from
+            .read_line(&mut line)
+            .expect("read the visloc-rs server");
+        line
+    }
+}
+
+/// A frame another drone can match its own against: cam0's image and
+/// depth, and where this drone's estimate had the body then.
+#[derive(Clone, Debug)]
+pub(crate) struct Snapshot {
+    pub(crate) t: i64,
+    pub(crate) cam0: PathBuf,
+    pub(crate) depth: PathBuf,
+    pub(crate) estimate: Transform3,
+}
+
+/// A match of this drone's newest frame to another's [`Snapshot`]: the
+/// frame's time, this camera's pose in the other camera's frame (`OpenCV`
+/// axes), and the inliers.
+pub(crate) struct PeerMatch {
+    pub(crate) t: i64,
+    pub(crate) translation: Vec3,
+    pub(crate) rotation: Quat,
+    pub(crate) inliers: usize,
+}
+
 /// Contacts closer together than this (s) count as one collision.
 const CONTACT_GAP_S: f64 = 1.0;
 
@@ -130,6 +165,10 @@ pub(crate) struct Rig {
     /// as a jolt in the accelerometer).
     bump: Option<Vec3>,
     pub(crate) corrections: usize,
+    /// The newest frame's time, and the newest frame with a saved depth
+    /// image until [`Rig::take_snapshot`].
+    frame_t: i64,
+    snapshot: Option<Snapshot>,
 }
 
 /// The VIO world's axes (x forward, y left, z up) in the start body's
@@ -200,6 +239,8 @@ impl Rig {
             last_contact: None,
             bump: None,
             corrections: 0,
+            frame_t: 0,
+            snapshot: None,
         };
         rig.imu(Vec3::ZERO, Vec3::new(0.0, GRAVITY, 0.0));
         rig.render(stage, &[]);
@@ -359,6 +400,7 @@ impl Rig {
         let model = camera_model();
         let mut depth = Vec::new();
         let mut texture = Vec::new();
+        let mut preview = false;
         for (side, lateral) in [
             ("cam0", -0.5 * scale().baseline_m),
             ("cam1", 0.5 * scale().baseline_m),
@@ -398,6 +440,7 @@ impl Rig {
                         &self.dir.join(format!("preview_depth/cam0/{name}")),
                         &pass.depth.depth_m,
                     );
+                    preview = true;
                 }
             }
         }
@@ -425,6 +468,15 @@ impl Rig {
         );
         if self.server.is_some() {
             self.exchange(t, &name);
+            self.frame_t = t;
+            if preview {
+                self.snapshot = Some(Snapshot {
+                    t,
+                    cam0: self.dir.join(format!("mav0/cam0/data/{name}")),
+                    depth: self.dir.join(format!("preview_depth/cam0/{name}")),
+                    estimate: self.estimate,
+                });
+            }
         } else {
             self.estimate = truth;
         }
@@ -487,6 +539,66 @@ impl Rig {
         self.corrections = v[15] as usize;
     }
 
+    /// The newest frame with a depth image since the last call.
+    pub(crate) fn take_snapshot(&mut self) -> Option<Snapshot> {
+        self.snapshot.take()
+    }
+
+    /// Matches the newest cam0 image to another drone's snapshot (the
+    /// server's `M`), searching near where `guess` (this camera in the
+    /// other's frame, from the estimates) puts it; `None` without a server
+    /// or a match.
+    pub(crate) fn match_peer(&mut self, peer: &Snapshot, guess: (Vec3, Quat)) -> Option<PeerMatch> {
+        let query = self
+            .dir
+            .join(format!("mav0/cam0/data/{}.png", self.frame_t));
+        let (t, q) = guess;
+        let line = self.server.as_mut()?.ask(&format!(
+            "M {} {} {} {} {} {} {} {} {} {}\n",
+            query.display(),
+            peer.cam0.display(),
+            peer.depth.display(),
+            t.x,
+            t.y,
+            t.z,
+            q.x,
+            q.y,
+            q.z,
+            q.w
+        ));
+        let v: Vec<f64> = line
+            .split_whitespace()
+            .skip(1)
+            .map(|f| f.parse().expect("server match"))
+            .collect();
+        (v.len() == 8 && v[0] >= 1.0).then(|| PeerMatch {
+            t: self.frame_t,
+            translation: Vec3::new(v[1], v[2], v[3]),
+            rotation: Quat::from_xyzw(v[4], v[5], v[6], v[7]).normalize(),
+            inliers: v[0] as usize,
+        })
+    }
+
+    /// Tells the server where the body was at frame `t` (the server's `A`),
+    /// with the position (m) and yaw (degrees) noise; whether it took it.
+    pub(crate) fn add_prior(
+        &mut self,
+        t: i64,
+        body: Transform3,
+        sigma_m: f64,
+        sigma_deg: f64,
+    ) -> bool {
+        let (p, q) = self.to_vio(body);
+        let Some(server) = self.server.as_mut() else {
+            return false;
+        };
+        let line = server.ask(&format!(
+            "A {t} {sigma_m} {sigma_deg} {} {} {} {} {} {} {}\n",
+            p.x, p.y, p.z, q.x, q.y, q.z, q.w
+        ));
+        line.trim() == "A ok"
+    }
+
     /// Mean and largest estimate error so far (m).
     pub(crate) fn error(&self) -> (f64, f64) {
         let n = self.errors.len().max(1) as f64;
@@ -526,6 +638,13 @@ impl CameraModel {
             body.translation + body.rotation * self.offset,
             body.rotation * self.body_from_camera(),
         )
+    }
+
+    /// The body pose whose camera is at `centre` turned by `rotation`
+    /// ([`CameraModel::pose_of`] backwards).
+    pub(crate) fn body_of(&self, centre: Vec3, rotation: Quat) -> Transform3 {
+        let body = (rotation * self.body_from_camera().inverse()).normalize();
+        Transform3::from_translation_rotation(centre - body * self.offset, body)
     }
 }
 
