@@ -1292,6 +1292,37 @@ python3 tools/visual_active_slam_tsdf.py $S/swarm/drone1 docs/media/visual-slam-
   --max-depth 35 --cut 60 --height 50 --below 15 --lens 2 --render-every 12
 ```
 
+With `--meet` the drones correct each other. Each keeps a cam0 frame with
+its depth every 4 m or 0.35 rad of turn, with its estimate and how far it
+has flown since its last fix (a loop closed or a meeting). With
+`--meet`, a revisit flies to the pose of a frame another drone kept, not
+to one of its own. There visloc-rs's `M` matches the camera to that frame:
+ORB features of the frame with depth, searched near where the two
+estimates put them, then P3P RANSAC. Each drone is placed by the other's
+estimate and handed to its own server's pose graph as a prior (`A`). The
+prior's sigma is 0.15 m combined with the other's drift (0.15 m + 0.4 % of
+the metres flown since its fix), and it is dropped beyond 3 sigma or 4 m
+from the estimate. The drones explore apart, so before this they never saw
+the same place close enough to match: across a street, a view a few metres
+off already sees other walls.
+
+In the same three-drone run, drone 3 met drone 1's frame from 14 s twice.
+At 123 s it had drifted 1.04 m on visual-inertial odometry. The match put
+it 0.07 m from the truth with 30 inliers, and its estimate dropped to
+0.45 m at once. At 180 s the match was 0.04 m off the truth with 52
+inliers, and the error went from 0.46 m to 0.32 m. The prior pulls
+against the pose graph's odometry, so a meeting corrects only part of
+the drift. The run's means (1.12 / 0.19 / 0.47 m) are not a fair test of
+the meetings against the run above, because the routes differ. Drone 1
+had drifted 1.1 m in height before anyone met it, and a meeting fixes
+only a drone whose own estimate is off: the frame it meets is an old,
+accurate one.
+
+```bash
+cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
+  --city target/plateau/tokyo23_1k --drones 3 --meet --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/meet
+```
+
 ```bash
 python3 scripts/fetch_plateau_tokyo.py --textures --texture-size 1024 --output target/plateau/tokyo23_1k \
   53393585 53393586 53393595 53393596
