@@ -29,6 +29,12 @@ Usage:
       [--surface raycast|points] [--render-every 1] [--nbv-at T]
       [--aerial [--rest-height 0.12]] [--height 3.2] [--below 0.3]
 
+With `--also RUN_DIR ...` (example 165 `--drones N`: `DIR/drone2`, ...) the
+other drones' frames are fused into the same volume, each at its pose moved
+by where its pad is from the first drone's (from `gt.tum`; every drone takes
+off facing the same way), each drone's path in its own colour and its
+camera on the left.
+
 Example 165 over a city block (`--city`):
   visual_active_slam_tsdf.py RUN_DIR OUT.mp4 --aerial --rest-height 0.3 --voxel 0.4 \
       --trunc 1.0 --max-depth 35 --cut 60 --height 50 --below 15 --lens 2 --render-every 4
@@ -53,6 +59,8 @@ parser.add_argument("--voxel", type=float, default=0.04)
 parser.add_argument("--trunc", type=float, default=0.12)
 parser.add_argument("--max-depth", type=float, default=4.0)
 parser.add_argument("--cut", type=float, default=1.9)
+parser.add_argument("--also", nargs="+", default=[],
+                    help="more example 165 run directories (the other drones of --drones N)")
 parser.add_argument("--aerial", action="store_true",
                     help="an example 165 run: the trajectory is drawn where the drone flew, "
                          "and the floor is its pad's (--poses slam/trajectory_truth.tum without --visloc)")
@@ -104,28 +112,55 @@ intr = calib["intrinsics"][0]["intrinsics"]
 FX, FY, CX, CY = intr["fx"], intr["fy"], intr["cx"], intr["cy"]
 IMG_W, IMG_H = calib["resolution"][0]
 
-traj = []
-with open(os.path.join(args.run, args.poses)) as f:
-    lines = f.readlines()
-for line in lines:
-    if line.startswith("#") or not line.strip():
-        continue
-    v = [float(x) for x in line.split()]
-    T = np.eye(4)
-    T[:3, :3] = qrot(*v[4:8])
-    T[:3, 3] = v[1:4]
-    traj.append((v[0], T))
-traj_t = np.array([t for t, _ in traj])
+RUNS = [args.run] + args.also
+PATH_COLOURS = [(255, 196, 40), (90, 220, 120), (255, 90, 200), (120, 170, 255)]
 
+
+def pad_at(run):
+    """The drone's first true position (RNE world: x forward, y up, z right)."""
+    with open(os.path.join(run, "gt.tum")) as f:
+        for line in f:
+            if line.strip() and not line.startswith("#"):
+                return np.array([float(x) for x in line.split()[1:4]])
+    raise SystemExit(f"no pose in {run}/gt.tum")
+
+
+def load_frames(run, offset):
+    traj = []
+    with open(os.path.join(run, args.poses)) as f:
+        lines = f.readlines()
+    for line in lines:
+        if line.startswith("#") or not line.strip():
+            continue
+        v = [float(x) for x in line.split()]
+        T = np.eye(4)
+        T[:3, :3] = qrot(*v[4:8])
+        T[:3, 3] = v[1:4]
+        traj.append((v[0], T))
+    traj_t = np.array([t for t, _ in traj])
+    out = []
+    for path in sorted(glob.glob(os.path.join(run, "preview_depth/cam0/*.png")),
+                       key=lambda p: int(os.path.basename(p)[:-4])):
+        name = os.path.basename(path)
+        t = int(name[:-4]) * 1e-9
+        i = int(np.argmin(np.abs(traj_t - t)))
+        if abs(traj_t[i] - t) > 0.03:
+            continue
+        out.append((t, os.path.join(run, "preview_rgb/cam0", name), path, offset @ traj[i][1] @ T_IMU_CAM))
+    return out
+
+
+# Each drone's VIO world starts at its body on its pad (x forward, y left,
+# z up); the pads all face the same way, so the others' worlds are the
+# first's moved by the pads' offset.
 frames = []
-for path in sorted(glob.glob(os.path.join(args.run, "preview_depth/cam0/*.png")),
-                   key=lambda p: int(os.path.basename(p)[:-4])):
-    name = os.path.basename(path)
-    t = int(name[:-4]) * 1e-9
-    i = int(np.argmin(np.abs(traj_t - t)))
-    if abs(traj_t[i] - t) > 0.03:
-        continue
-    frames.append((t, os.path.join(args.run, "preview_rgb/cam0", name), path, traj[i][1] @ T_IMU_CAM))
+origin = pad_at(args.run)
+for r, run in enumerate(RUNS):
+    d = pad_at(run) - origin
+    offset = np.eye(4)
+    offset[:3, 3] = [d[0], -d[2], d[1]]
+    frames += [f + (r,) for f in load_frames(run, offset)]
+frames.sort(key=lambda f: (f[0], f[4]))
 if args.frames:
     frames = frames[: args.frames]
 if not frames:
@@ -138,7 +173,7 @@ print(f"{len(frames)} frames")
 if args.aerial:
     FLOOR_Z = -args.rest_height
 else:
-    FLOOR_Z = float(np.median([T[2, 3] for _, _, _, T in frames])) - 0.35 - BASE_HEIGHT_M
+    FLOOR_Z = float(np.median([T[2, 3] for _, _, _, T, _ in frames])) - 0.35 - BASE_HEIGHT_M
 
 v, u = np.mgrid[0:IMG_H, 0:IMG_W]
 RAY_X = (u - CX) / FX
@@ -161,7 +196,7 @@ def cloud(depth, T, step=8):
 # The volume: the extent of every frame's points, with a margin.
 lo = np.full(3, np.inf)
 hi = np.full(3, -np.inf)
-for _, _, dpath, T in frames[::3]:
+for _, _, dpath, T, _ in frames[::3]:
     P = cloud(load_depth(dpath), T)
     if len(P):
         lo = np.minimum(lo, P.min(0))
@@ -398,18 +433,25 @@ def render_raycast(R, eye):
     return img
 
 
-def render_view(R, eye, path_pts, cam_T, P=None, rgb=None, n=None):
+def render_view(R, eye, paths, cams, P=None, rgb=None, n=None):
+    """The reconstruction with each run's path (`paths[r]`: points and
+    times) and camera (`cams[r]`, None for none)."""
     img = render_points(P, rgb, n, R, eye) if args.surface == "points" else render_raycast(R, eye)
     out = Image.fromarray(img.astype(np.uint8))
     draw = ImageDraw.Draw(out)
-    if len(path_pts) > 1:
+    for r, (path_pts, path_t) in enumerate(paths):
+        if len(path_pts) < 2:
+            continue
         x, y, z = project(R, eye, np.array(path_pts))
+        first = PATH_COLOURS[r % len(PATH_COLOURS)]
         split = len(path_pts) if args.nbv_at is None else int(np.searchsorted(path_t, args.nbv_at))
-        for lo_i, hi_i, colour_ in ((0, split + 1, (255, 196, 40)), (split, len(path_pts), (255, 90, 200))):
+        for lo_i, hi_i, colour_ in ((0, split + 1, first), (split, len(path_pts), (255, 90, 200))):
             pts = [(a, b) for a, b, c in zip(x[lo_i:hi_i], y[lo_i:hi_i], z[lo_i:hi_i]) if c > 0.1]
             if len(pts) > 1:
                 draw.line(pts, fill=colour_, width=3)
-    if cam_T is not None:
+    for r, cam_T in enumerate(cams):
+        if cam_T is None:
+            continue
         o = cam_T[:3, 3]
         far = 0.6
         corners = [cam_T[:3, :3] @ np.array([(cu - CX) / FX * far, (cv - CY) / FY * far, far]) + o
@@ -419,6 +461,10 @@ def render_view(R, eye, path_pts, cam_T, P=None, rgb=None, n=None):
         for k in range(4):
             draw.line([q[0], q[1 + k]], fill=(80, 230, 255), width=2)
             draw.line([q[1 + k], q[1 + (k + 1) % 4]], fill=(80, 230, 255), width=2)
+        if len(cams) > 1:
+            # Too small to see over a city: a dot in the drone's colour.
+            draw.ellipse([q[0][0] - 6, q[0][1] - 6, q[0][0] + 6, q[0][1] + 6],
+                         fill=PATH_COLOURS[r % len(PATH_COLOURS)], outline=(255, 255, 255))
     return out
 
 
@@ -439,6 +485,25 @@ except OSError:
     FONT = SMALL = ImageFont.load_default()
 
 
+def compose_many(view, rgb_imgs, caption):
+    """Several drones: each one's camera down the left, labelled in its
+    path's colour."""
+    frame = Image.new("RGB", (OUT_W, OUT_H), (10, 11, 15))
+    frame.paste(view, (SIDE_W, 0))
+    h = OUT_H // len(rgb_imgs)
+    d = ImageDraw.Draw(frame)
+    for r, img in enumerate(rgb_imgs):
+        if img is not None:
+            frame.paste(img.resize((SIDE_W, min(h, SIDE_W * IMG_H // IMG_W))), (0, r * h))
+        d.text((10, r * h + 6), f"drone {r + 1}", fill=PATH_COLOURS[r % len(PATH_COLOURS)], font=FONT)
+    d.text((SIDE_W + 14, 10), f"{len(rgb_imgs)} drones, one dense reconstruction on visual SLAM poses",
+           fill=(255, 255, 255), font=FONT)
+    d.text((SIDE_W + 14, 34), caption, fill=(190, 196, 210), font=SMALL)
+    d.text((SIDE_W + 14, OUT_H - 26), "TSDF fusion of every drone's RGB-D camera at the pose its "
+           "visloc-rs estimated; no ground truth, no LiDAR", fill=(190, 196, 210), font=SMALL)
+    return frame
+
+
 def compose(view, rgb_img, depth, caption):
     frame = Image.new("RGB", (OUT_W, OUT_H), (10, 11, 15))
     frame.paste(view, (SIDE_W, 0))
@@ -457,29 +522,36 @@ def compose(view, rgb_img, depth, caption):
 
 tmp = tempfile.mkdtemp(prefix="tsdf_")
 n_out = 0
-path_pts = []
-path_t = []
+paths = [([], []) for _ in RUNS]
+cams = [None for _ in RUNS]
+rgb_imgs = [None for _ in RUNS]
 az0 = -math.pi / 2 - 0.5
-for k, (t, rgb_path, depth_path, T) in enumerate(frames):
+for k, (t, rgb_path, depth_path, T, r) in enumerate(frames):
     rgb_img = Image.open(rgb_path).convert("RGB")
     depth = load_depth(depth_path)
     integrate(np.asarray(rgb_img, np.float32), depth, T)
+    path_pts, path_t = paths[r]
     if args.aerial:
         path_pts.append((T @ np.linalg.inv(T_IMU_CAM))[:3, 3])
     else:
         path_pts.append(T[:3, 3] - np.array([0, 0, 0.35 + BASE_HEIGHT_M]) + np.array([0, 0, 0.02]))
     path_t.append(t)
+    cams[r] = T
+    rgb_imgs[r] = rgb_img
     if k % args.render_every and k != len(frames) - 1:
         continue
     P, rgb, n = surface() if args.surface == "points" else (None, None, None)
     observed = int((weight > 0).sum())
     az = az0 + 0.35 * k / max(1, len(frames) - 1) * 2 * math.pi
     eye, R = orbit(az)
-    view = render_view(R, eye, path_pts, T, P, rgb, n)
+    view = render_view(R, eye, paths, cams, P, rgb, n)
     caption = f"t = {t:5.1f} s   {observed:,} voxels observed"
     if args.nbv_at is not None:
         caption += "   3D next-best views" if t >= args.nbv_at else "   exploring the floor plan"
-    compose(view, rgb_img, depth, caption).save(os.path.join(tmp, f"{n_out:05d}.png"))
+    if len(RUNS) > 1:
+        compose_many(view, rgb_imgs, caption).save(os.path.join(tmp, f"{n_out:05d}.png"))
+    else:
+        compose(view, rgb_img, depth, caption).save(os.path.join(tmp, f"{n_out:05d}.png"))
     n_out += 1
     if k % 20 == 0:
         print(f"frame {k}/{len(frames)}: {observed} voxels observed", flush=True)
@@ -489,9 +561,13 @@ az_end = az0 + 0.35 * 2 * math.pi
 turn = int(args.orbit * args.fps)
 for j in range(turn):
     eye, R = orbit(az_end + 2 * math.pi * j / turn, math.radians(52 + 10 * math.sin(math.pi * j / turn)))
-    view = render_view(R, eye, path_pts, None, P, rgb, n)
-    compose(view, rgb_img, depth, f"final: {observed:,} voxels observed, {len(frames)} RGB-D frames").save(
-        os.path.join(tmp, f"{n_out:05d}.png"))
+    view = render_view(R, eye, paths, [None for _ in RUNS], P, rgb, n)
+    caption = f"final: {observed:,} voxels observed, {len(frames)} RGB-D frames"
+    if len(RUNS) > 1:
+        frame = compose_many(view, rgb_imgs, caption)
+    else:
+        frame = compose(view, rgb_img, depth, caption)
+    frame.save(os.path.join(tmp, f"{n_out:05d}.png"))
     n_out += 1
 
 subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(args.fps),
