@@ -82,7 +82,8 @@ enum Phase {
         held_s: f64,
     },
     /// Back to an earlier view (`anchor`) to close a loop: `since` the
-    /// start, `held_s` there, and the corrections count on setting off.
+    /// start, `held_s` there, and the corrections and meetings counted on
+    /// setting off.
     Revisit {
         anchor: Anchor,
         path: Vec<Vec3>,
@@ -254,6 +255,8 @@ struct Mission<'a> {
     fleet: bool,
     /// Drones match their cameras to each other's frames (`--meet`).
     meet: bool,
+    /// With `meet`, the other drones' anchors, for the drone stepping.
+    shared: Vec<Anchor>,
 }
 
 /// One drone: its rig (body, cameras, visloc-rs server) and where it is in
@@ -494,12 +497,21 @@ impl Drone {
                 // Far enough on dead reckoning: go back to an earlier view
                 // for visloc-rs to recognise, or (none reachable) wait for
                 // another stretch before asking again.
+                // With `--meet`, another drone's view first: matching to it
+                // ties the two estimates together (`meet`).
                 self.fix_at_m = self.flown_est_m;
-                match pick_anchor(&m.map, &self.anchors, at, time_s, 0.7 * m.revisit_after_m) {
+                let reach_m = 0.7 * m.revisit_after_m;
+                let theirs = pick_anchor(&m.map, &m.shared, at, time_s, reach_m);
+                let whose = if theirs.is_some() {
+                    "another drone's"
+                } else {
+                    "the"
+                };
+                match theirs.or_else(|| pick_anchor(&m.map, &self.anchors, at, time_s, reach_m)) {
                     Some((anchor, path)) => {
                         self.revisits += 1;
                         println!(
-                            "{tag}{time_s:5.1}s {:.0} m since the last revisit: revisit {}, back to the view at ({:.1}, {:.1}, {:.1}) from {:.0}s",
+                            "{tag}{time_s:5.1}s {:.0} m since the last revisit: revisit {}, back to {whose} view at ({:.1}, {:.1}, {:.1}) from {:.0}s",
                             m.revisit_after_m,
                             self.revisits,
                             anchor.position.x,
@@ -512,7 +524,7 @@ impl Drone {
                             path,
                             since: time_s,
                             held_s: 0.0,
-                            corrections: self.rig.corrections,
+                            corrections: self.rig.corrections + self.meetings,
                         }
                     }
                     None => Phase::Explore {
@@ -538,7 +550,7 @@ impl Drone {
                 };
                 let arrived = to_goal < scale().arrive_m
                     && map3d::wrap(anchor.yaw_rad - est_yaw).abs() < ARRIVE_RAD;
-                let closed = self.rig.corrections != corrections;
+                let closed = self.rig.corrections + self.meetings != corrections;
                 let blocked = self.since_check_s >= 1.0 && {
                     self.since_check_s = 0.0;
                     !m.map.path_clear(&path, 1)
@@ -931,6 +943,7 @@ fn main() {
         views: 0,
         fleet: count > 1,
         meet: count > 1 && server.is_some() && std::env::args().any(|a| a == "--meet"),
+        shared: Vec::new(),
     };
     // One drone flies into `DIR`, more each into `DIR/droneN`.
     let mut drones: Vec<Drone> = pads
@@ -968,6 +981,16 @@ fn main() {
                     (pose.translation, pose.rotation)
                 })
                 .collect();
+            mission.shared = if mission.meet {
+                drones
+                    .iter()
+                    .enumerate()
+                    .filter(|&(j, _)| j != i)
+                    .flat_map(|(_, d)| d.anchors.iter().copied())
+                    .collect()
+            } else {
+                Vec::new()
+            };
             drones[i].step(&mut mission, &others, &seen);
             if mission.meet {
                 meet(&mut drones, i, &mission);
