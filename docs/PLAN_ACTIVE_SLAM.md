@@ -1345,6 +1345,18 @@ meeting. It then flew 90 m away to explore and drifted back to 1.1 m.
 The trips also took time from exploring. A meeting removes the drift
 once, but the drift returns within the next 150 m.
 
+Own loops close to frames a few seconds old and do not bound the
+drift, so a drone now also goes to meet after it has drifted 0.45 m
+by its drift model since its last meeting, about 75 m. It goes only
+to another drone's frame within half that, and looks again every
+quarter. In that run drones 1 and 3 met five times each between 133 s
+and 218 s. Drone 1 fell from 0.80 m to 0.24 m and stayed near 0.2 to
+0.35 m. The means are 0.37 / 0.27 / 0.54 m (0.39 m across the three)
+with 47.2 % of the surface seen, against 0.42 m across the three
+without meetings. Drone 2 never met anyone; its error is its own
+route's. The late matches to drone 3's newer frames were 0.33 m off
+the truth, because those frames had drifted too.
+
 ```bash
 cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
   --city target/plateau/tokyo23_1k --drones 3 --meet --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/meet
