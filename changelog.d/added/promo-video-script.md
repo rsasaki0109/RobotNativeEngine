@@ -1,0 +1,1 @@
+- `scripts/make_promo_video.py` cuts the README showcase GIFs into one captioned 1280x720 promotional MP4 (about 100 s) with title and closing cards. `--skip GIF` leaves out a clip, for example the non-commercial KITTI banner.

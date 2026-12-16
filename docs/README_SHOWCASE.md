@@ -137,3 +137,21 @@ GPU capture remains opt-in so simulation CI stays renderer-independent. The
 committed metadata records sampled simulation steps, phase labels, replay
 digests, camera parameters, render hashes, and encoding settings needed to
 audit each artifact.
+
+## Promotional video
+
+`scripts/make_promo_video.py` cuts the showcase GIFs into one captioned
+1280x720 MP4, with a title card first and a card with the repository last.
+Long clips are sped up, and each caption sits in a band below the picture,
+so it never covers the GIF's own labels. The video is not committed. It is
+about 17 MB, and it rebuilds from the committed GIFs in about a minute with
+ffmpeg and Pillow:
+
+```bash
+python3 scripts/make_promo_video.py docs/media target/rne-promo.mp4
+python3 scripts/make_promo_video.py docs/media target/rne-promo.mp4 --skip kitti-splat-hero
+```
+
+The second command leaves out the KITTI banner, whose data is
+CC BY-NC-SA 3.0 (non-commercial only). Use that cut wherever the video may
+serve a commercial purpose.
