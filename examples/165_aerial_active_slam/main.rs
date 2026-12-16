@@ -15,7 +15,7 @@
 //! ```text
 //! RNE_MESH_SCENE=stage.glb cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
 //!   [--visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server] [--out DIR] \
-//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23 [--movers] [--drones N [--meet]]] [--revisit-after M]
+//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23 [--movers] [--drones N [--meet [--meet-drift 0.45]]]] [--revisit-after M]
 //! ```
 //!
 //! The stage is `ReplicaCAD`'s (as for example 164's `--world replicacad`;
@@ -30,7 +30,9 @@
 //! map, each from its own pad; with `--meet` (and `--visloc`) a revisit
 //! flies to another drone's view and matches the camera to that drone's
 //! frame, so each estimate becomes a pose-graph prior for the other's
-//! server (`meet`). The run goes to `DIR` (default `target/aerial_active_slam`)
+//! server (`meet`); a drone that has drifted `--meet-drift D` metres
+//! (0.45) since its last meeting also flies to another drone's view
+//! nearby. The run goes to `DIR` (default `target/aerial_active_slam`)
 //! as a `EuRoC` tree that `tools/visual_active_slam_tsdf.py` takes (each
 //! drone's in `DIR/droneN`).
 
@@ -147,6 +149,11 @@ const MEET_GATE_M: f64 = 4.0;
 const MATCH_SIGMA_M: f64 = 0.15;
 const MATCH_SIGMA_DEG: f64 = 2.0;
 const DRIFT_PER_M: f64 = 0.004;
+/// A drone's own loops do not bound its drift (they close to frames a few
+/// seconds old), only a meeting does. So a drone that has drifted this far
+/// since its last meeting (m, at `DRIFT_PER_M`) flies to another drone's
+/// frame within half that distance flown, and asks again after a quarter.
+const MEET_DRIFT_M: f64 = 0.45;
 
 /// The earlier view to fly back to from `at`: among anchors at least
 /// [`ANCHOR_AGE_S`] old, the earliest within `reach_m` (the estimate had
@@ -180,6 +187,12 @@ fn pick_anchor(
         map.path_to(at, a.position, 2.0 * scale().voxel_m)
             .map(|path| (a, path))
     })
+}
+
+/// Metres since its last meeting after which a drone goes to meet
+/// another: `--meet-drift D` (m) at [`DRIFT_PER_M`].
+fn meet_after_m() -> f64 {
+    (number_arg("--meet-drift").unwrap_or(MEET_DRIFT_M) - MATCH_SIGMA_M).max(0.05) / DRIFT_PER_M
 }
 
 fn number_arg(name: &str) -> Option<f64> {
@@ -264,6 +277,9 @@ struct Mission<'a> {
     max_time_s: f64,
     weight: f64,
     revisit_after_m: f64,
+    /// With `meet`, metres flown since the last meeting after which a drone
+    /// goes to meet another ([`MEET_DRIFT_M`]).
+    meet_after_m: f64,
     /// Views chosen by any drone.
     views: usize,
     /// More than one drone: their lines say which.
@@ -310,6 +326,10 @@ struct Drone {
     used: Vec<(usize, i64)>,
     meetings: usize,
     match_errors: Vec<f64>,
+    // Metres flown on the estimate at the last meeting that moved it, and
+    // at the last time it set off (or failed to) to meet.
+    met_at_m: f64,
+    meet_try_at_m: f64,
 }
 
 impl Drone {
@@ -349,6 +369,8 @@ impl Drone {
             used: Vec::new(),
             meetings: 0,
             match_errors: Vec::new(),
+            met_at_m: 0.0,
+            meet_try_at_m: 0.0,
         }
     }
 
@@ -514,6 +536,51 @@ impl Drone {
                     }
                 } else {
                     Phase::LookAround { turns }
+                }
+            }
+            Phase::Explore { view: None, .. }
+                if m.meet
+                    && time_s <= m.max_time_s
+                    && self.flown_est_m - self.met_at_m > m.meet_after_m
+                    && self.flown_est_m - self.meet_try_at_m > 0.25 * m.meet_after_m =>
+            {
+                // Drifted far since the last meeting: another drone's
+                // frame close by, or (none) explore on and ask again.
+                self.meet_try_at_m = self.flown_est_m;
+                let reach_m = 0.5 * m.meet_after_m;
+                let near: Vec<Anchor> = m
+                    .shared
+                    .iter()
+                    .filter(|a| (a.position - at).length() <= reach_m)
+                    .copied()
+                    .collect();
+                match pick_anchor(&m.map, &near, at, time_s, reach_m) {
+                    Some((anchor, path)) => {
+                        self.revisits += 1;
+                        // The routine revisit waits its full stretch again.
+                        self.fix_at_m = self.flown_est_m;
+                        println!(
+                            "{tag}{time_s:5.1}s {:.0} m since the last meeting: revisit {}, to another drone's view at ({:.1}, {:.1}, {:.1}) from {:.0}s",
+                            self.flown_est_m - self.met_at_m,
+                            self.revisits,
+                            anchor.position.x,
+                            anchor.position.y,
+                            anchor.position.z,
+                            anchor.time_s
+                        );
+                        Phase::Revisit {
+                            anchor,
+                            path,
+                            since: time_s,
+                            held_s: 0.0,
+                            peer: true,
+                            corrections: self.fixes(true),
+                        }
+                    }
+                    None => Phase::Explore {
+                        view: None,
+                        held_s: 0.0,
+                    },
                 }
             }
             Phase::Explore { view: None, .. }
@@ -928,6 +995,12 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     drones[i].match_errors.push(error);
     drones[i].meetings += 1;
     drones[j].meetings += 1;
+    if took_i {
+        drones[i].met_at_m = drones[i].flown_est_m;
+    }
+    if send_j && took_j {
+        drones[j].met_at_m = drones[j].flown_est_m;
+    }
     if sigma_i < my_drift {
         // Fixed by a drone that had drifted less: its drift, combined.
         let fused = 1.0 / (my_drift.powi(-2) + sigma_i.powi(-2)).sqrt();
@@ -997,6 +1070,7 @@ fn main() {
         max_time_s,
         weight,
         revisit_after_m: number_arg("--revisit-after").unwrap_or(scale().revisit_after_m),
+        meet_after_m: meet_after_m(),
         views: 0,
         fleet: count > 1,
         meet: count > 1 && server.is_some() && std::env::args().any(|a| a == "--meet"),
