@@ -1310,13 +1310,28 @@ In the same three-drone run, drone 3 met drone 1's frame from 14 s twice.
 At 123 s it had drifted 1.04 m on visual-inertial odometry. The match put
 it 0.07 m from the truth with 30 inliers, and its estimate dropped to
 0.45 m at once. At 180 s the match was 0.04 m off the truth with 52
-inliers, and the error went from 0.46 m to 0.32 m. The prior pulls
-against the pose graph's odometry, so a meeting corrects only part of
-the drift. The run's means (1.12 / 0.19 / 0.47 m) are not a fair test of
-the meetings against the run above, because the routes differ. Drone 1
-had drifted 1.1 m in height before anyone met it, and a meeting fixes
-only a drone whose own estimate is off: the frame it meets is an old,
-accurate one.
+inliers, and the error went from 0.46 m to 0.32 m. That run corrected
+only part of the drift: the graph's VIO edges (0.01 m a keyframe, kept tight so false loops are dropped) let
+it bend about 0.2 m over 500 keyframes, as far as the prior's own sigma.
+Loosening them to 0.03 m let four false loops through at 27 s and threw
+drone 3 1.9 m off. So the servers now weigh a meeting's prior as if its
+sigma were a quarter of its own (visloc-rs's `--prior-sigma-scale 0.25`),
+and still drop it past three of its own sigmas. Weighting it at a quarter
+of its sigma and gating it there too dropped drone 1's correct match 1.5 m
+from its estimate. A drone also places the other's frame only if it had
+drifted less than that frame had.
+
+A meeting now takes back the whole drift. With the gate also at a
+quarter, drone 3 met drone 1's frame at 156 s and went from 0.32 m to
+0.05 m, staying near 0.2 m to the end. With the gate at the prior's own
+sigma, drone 1 met drone 3's frame at 162 s and went from 0.30 m to
+0.09 m. That run's means are 0.40 / 0.15 / 0.92 m, with 54.9 % of
+the surface seen, against 0.52 / 0.22 / 0.51 m and 48.5 % without
+meetings. Drone 3 met no one in that run: its frame from 16 s was placed
+by drone 1, which fixed that old frame but not the metre it had drifted
+since. Each run has one or two meetings, and the routes differ from run
+to run, so a single run's means do not yet show the meetings beating
+their absence.
 
 ```bash
 cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
