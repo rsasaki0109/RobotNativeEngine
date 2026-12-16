@@ -122,6 +122,13 @@ const ANCHOR_AGE_S: f64 = 40.0;
 /// flies to such a frame's pose: across a street, a frame a few metres off
 /// already sees other walls).
 const MEET_EVERY_S: f64 = 2.0;
+/// With meetings, each server weighs a prior as if its noise were this
+/// much of its own (visloc-rs's `--prior-sigma-scale`), and still drops it
+/// past three of its own: the graph takes the VIO between keyframes to
+/// 0.01 m (tight, so it drops false loops), which over the 500 or so
+/// keyframes of 200 m allows 0.22 m of drift where the VIO drifts a metre;
+/// at its own 0.2 m a prior corrected half of that, at a quarter of it most.
+const MEET_PRIOR_SCALE: f64 = 0.25;
 const MEET_RANGE_M: f64 = 3.0;
 const MEET_ANGLE_RAD: f64 = 0.3;
 /// A drone keeps a frame for the others every this many metres or radians
@@ -308,7 +315,7 @@ impl Drone {
         stage: &Stage,
         pad: Vec3,
         dir: &std::path::Path,
-        server: Option<&str>,
+        server: Option<(&str, &[String])>,
     ) -> Self {
         let rig = Rig::new(stage, pad, PAD_YAW_RAD, dir, server);
         let hover = pad + Vec3::new(0.0, scale().takeoff_m, 0.0);
@@ -893,9 +900,13 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     let took_i = drones[i]
         .rig
         .add_prior(found.t, placed_i, sigma_i, MATCH_SIGMA_DEG);
-    let took_j = drones[j]
-        .rig
-        .add_prior(snapshot.t, placed_j, sigma_j, MATCH_SIGMA_DEG);
+    // The other drone's frame is placed by this drone's estimate only if
+    // this one has drifted less than that frame had.
+    let send_j = my_drift < their_drift;
+    let took_j = !send_j
+        || drones[j]
+            .rig
+            .add_prior(snapshot.t, placed_j, sigma_j, MATCH_SIGMA_DEG);
     // How far the match put drone i from where it was (the truth, for the
     // report only).
     let error = (placed_i.translation - drones[i].rig.truth().translation).length();
@@ -909,10 +920,15 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
             drones[i].flown_est_m - ((fused - MATCH_SIGMA_M) / DRIFT_PER_M).max(0.0);
     }
     println!(
-        "{tag}{time_s:5.1}s met drone {}'s frame from {:.0}s: {} inliers, {off:.2} m from the estimate (sigma {sigma_i:.2} m here, {sigma_j:.2} m there{}); the match is {error:.2} m off the truth",
+        "{tag}{time_s:5.1}s met drone {}'s frame from {:.0}s: {} inliers, {off:.2} m from the estimate (sigma {sigma_i:.2} m here, {}{}); the match is {error:.2} m off the truth",
         j + 1,
         snapshot.t as f64 * 1e-9,
         found.inliers,
+        if send_j {
+            format!("{sigma_j:.2} m there")
+        } else {
+            "none there".to_string()
+        },
         if took_i && took_j { "" } else { ", not taken" }
     );
 }
@@ -971,6 +987,11 @@ fn main() {
         meet: count > 1 && server.is_some() && std::env::args().any(|a| a == "--meet"),
         shared: Vec::new(),
     };
+    let extra: Vec<String> = if mission.meet {
+        vec!["--prior-sigma-scale".into(), MEET_PRIOR_SCALE.to_string()]
+    } else {
+        Vec::new()
+    };
     // One drone flies into `DIR`, more each into `DIR/droneN`.
     let mut drones: Vec<Drone> = pads
         .iter()
@@ -981,7 +1002,13 @@ fn main() {
             } else {
                 dir.clone()
             };
-            Drone::new(id, &stage, *pad, &dir, server.as_deref())
+            Drone::new(
+                id,
+                &stage,
+                *pad,
+                &dir,
+                server.as_deref().map(|s| (s, &extra[..])),
+            )
         })
         .collect();
 
