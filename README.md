@@ -375,6 +375,14 @@ puts joint sliders, a floor/obstacle editor, and RGB/depth/LiDAR views for a
 URDF or MJCF model in one browser window:
 `cargo run --release --locked -p robot_workbench`.
 
+Without installing anything, the
+[visual-inertial SLAM simulator](https://rsasaki0109.github.io/RobotNativeEngine/vio_sim/)
+flies a phone camera and IMU through a living room, a corridor, a warehouse
+or a street in the browser, with lens distortion, rolling shutter, auto
+exposure, walking people and failing lights, and runs the
+[visloc-rs](https://github.com/rsasaki0109/visloc-rs) odometry on it against
+ground truth ([source](web/vio_sim/README.md)).
+
 ## Independent integrations
 
 The native release archive includes a one-command installed product proof:
