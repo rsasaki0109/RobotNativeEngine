@@ -85,13 +85,16 @@ enum Phase {
         held_s: f64,
     },
     /// Back to an earlier view (`anchor`) to close a loop: `since` the
-    /// start, `held_s` there, and the corrections and meetings counted on
-    /// setting off.
+    /// start, `held_s` there, and the fixes counted on setting off. To
+    /// another drone's view (`peer`) only a meeting counts: the drone's own
+    /// loops close every few seconds and would turn it back before it got
+    /// there.
     Revisit {
         anchor: Anchor,
         path: Vec<Vec3>,
         since: f64,
         held_s: f64,
+        peer: bool,
         corrections: usize,
     },
     Approach {
@@ -355,6 +358,16 @@ impl Drone {
         MATCH_SIGMA_M + DRIFT_PER_M * (self.flown_est_m - self.fixed_at_m).max(0.0)
     }
 
+    /// The fixes that end a revisit: meetings, and to its own view also the
+    /// loops its server closed.
+    fn fixes(&self, peer: bool) -> usize {
+        if peer {
+            self.meetings
+        } else {
+            self.rig.corrections + self.meetings
+        }
+    }
+
     /// Whether the drone is up and flying a mission (frames worth keeping
     /// and matching).
     fn cruising(&self) -> bool {
@@ -515,11 +528,8 @@ impl Drone {
                 self.fix_at_m = self.flown_est_m;
                 let reach_m = 0.7 * m.revisit_after_m;
                 let theirs = pick_anchor(&m.map, &m.shared, at, time_s, reach_m);
-                let whose = if theirs.is_some() {
-                    "another drone's"
-                } else {
-                    "the"
-                };
+                let peer = theirs.is_some();
+                let whose = if peer { "another drone's" } else { "the" };
                 match theirs.or_else(|| pick_anchor(&m.map, &self.anchors, at, time_s, reach_m)) {
                     Some((anchor, path)) => {
                         self.revisits += 1;
@@ -537,7 +547,8 @@ impl Drone {
                             path,
                             since: time_s,
                             held_s: 0.0,
-                            corrections: self.rig.corrections + self.meetings,
+                            peer,
+                            corrections: self.fixes(peer),
                         }
                     }
                     None => Phase::Explore {
@@ -551,6 +562,7 @@ impl Drone {
                 path,
                 since,
                 held_s,
+                peer,
                 corrections,
             } => {
                 let to_goal = (anchor.position - at).length();
@@ -563,7 +575,7 @@ impl Drone {
                 };
                 let arrived = to_goal < scale().arrive_m
                     && map3d::wrap(anchor.yaw_rad - est_yaw).abs() < ARRIVE_RAD;
-                let closed = self.rig.corrections + self.meetings != corrections;
+                let closed = self.fixes(peer) != corrections;
                 let blocked = self.since_check_s >= 1.0 && {
                     self.since_check_s = 0.0;
                     !m.map.path_clear(&path, 1)
@@ -576,7 +588,9 @@ impl Drone {
                     println!(
                         "{tag}{time_s:5.1}s revisit {} {}",
                         self.revisits,
-                        if closed {
+                        if closed && peer {
+                            "met another drone"
+                        } else if closed {
                             "closed a loop"
                         } else {
                             "ended without a correction"
@@ -592,6 +606,7 @@ impl Drone {
                         path,
                         since,
                         held_s: if arrived { held_s + CONTROL_S } else { held_s },
+                        peer,
                         corrections,
                     }
                 }
