@@ -1333,6 +1333,18 @@ since. Each run has one or two meetings, and the routes differ from run
 to run, so a single run's means do not yet show the meetings beating
 their absence.
 
+Drones did fly to each other's frames, but turned back before matching.
+A revisit ended on any new correction, and a drone's own loops close
+every few seconds, so drone 3 gave up its two trips to drone 1's frame
+with no match tried. A revisit to another drone's frame now ends only
+on a meeting. In the next run drones 1 and 3 met twice, at 160 s and
+256 s. Each match was 0.06 to 0.11 m off the truth and moved the
+estimate by about 1 m. The means are still 0.59 / 0.15 / 0.68 m, with
+47.0 % of the surface seen. Drone 1 dropped to 0.38 m after its
+meeting. It then flew 90 m away to explore and drifted back to 1.1 m.
+The trips also took time from exploring. A meeting removes the drift
+once, but the drift returns within the next 150 m.
+
 ```bash
 cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
   --city target/plateau/tokyo23_1k --drones 3 --meet --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/meet
