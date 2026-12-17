@@ -80,6 +80,8 @@ async function runCaseIn(browser, c) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
+  const consoleErrors = []; // diagnostics only (a missing favicon logs one)
+  page.on("console", (m) => m.type() === "error" && consoleErrors.push(m.text()));
   await page.goto(c.query ? `${url}?${c.query}` : url);
   await page.waitForFunction(() => typeof window.simSummary === "function");
   await page.evaluate(({ c }) => {
@@ -100,8 +102,29 @@ async function runCaseIn(browser, c) {
   }, { c });
   const t0 = Date.now();
   const timeoutMs = (c.timeoutS ?? c.seconds * 20 + 60) * 1000;
-  const handle = await page.waitForFunction(() => window.simResult, null, { timeout: timeoutMs, polling: 500 });
-  const r = await handle.jsonValue();
+  // Poll for the result; log progress now and then, and say how far a case
+  // got when it times out.
+  const state = () =>
+    page.evaluate(() => {
+      const s = window.simSummary?.();
+      return { done: window.simResult ?? null, t: s?.t ?? null, frames: s?.frames ?? null, status: document.getElementById("status")?.textContent?.trim() ?? null };
+    });
+  let r = null;
+  for (let lastLog = Date.now(); ; ) {
+    const st = await state();
+    if (st.done) {
+      r = st.done;
+      break;
+    }
+    const where = `sim t ${st.t?.toFixed(1) ?? "–"} s, ${st.frames ?? "–"} frames, status ${JSON.stringify(st.status)}`;
+    const errs = [...errors, ...consoleErrors.map((e) => `console: ${e}`)].map((e) => `; ${e}`).join("").slice(0, 600);
+    if (Date.now() - t0 > timeoutMs) throw new Error(`timed out after ${(timeoutMs / 1000).toFixed(0)} s at ${where}${errs}`);
+    if (Date.now() - lastLog > 120000) {
+      console.error(`  ${c.name}: ${((Date.now() - t0) / 1000).toFixed(0)} s, ${where}${errs}`);
+      lastLog = Date.now();
+    }
+    await new Promise((ok) => setTimeout(ok, 1000));
+  }
   if (errors.length) throw new Error(`${c.name}: ${errors.join("; ")}`);
   return {
     name: c.name,
