@@ -7,10 +7,11 @@ import assert from "node:assert/strict";
 import { Builder, SCENES, personAt } from "./scenes.js";
 import { GRAVITY, Motion, mat } from "./world.js";
 import { LENSES, Lens } from "./render.js";
+import { hasMaterial } from "./textures.js";
 
 const IMU_RATE = 240;
 
-// Materials without a DOM: every name gets an index.
+// Materials without a DOM: every known name gets an index.
 class StubMaterials {
   constructor() {
     this.index = new Map();
@@ -19,6 +20,7 @@ class StubMaterials {
     return false;
   }
   get(name) {
+    assert.ok(hasMaterial(name), `no material ${name}`);
     if (!this.index.has(name)) this.index.set(name, this.index.size);
     return this.index.get(name);
   }

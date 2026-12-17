@@ -279,6 +279,34 @@ function warehouse(B) {
   B.box(12, -8.5, 0, 13.2, -7.3, 1.2, "cardboard", 0.6);
   B.box(12.3, -8.2, 1.2, 13.0, -7.5, 1.9, "cardboard", 0.6, { outline: false });
   B.box(-13.5, 7, 0, -12.3, 8.6, 1.0, "cardboard", 0.6);
+  // The end walls the aisle loop turns towards: dock doors, pallets, pipes,
+  // cabinets and signs, so a turn does not see only brick.
+  for (const [sx, f] of [[X, -1], [-X, 1]]) {
+    const at = (y, z, w, h, mat, tile = null) => B.panel([-f, 0], [sx, y, z], w, h, mat, tile, 0.02);
+    for (const [y, k] of [[-5.5, 1], [3.0, 2]]) {
+      at(y, 2.0, 3.2, 4.0, `rollDoor#${k + (sx > 0 ? 0 : 4)}`);
+      B.box(sx + f * 0.25 - 0.15, y - 1.8, 0, sx + f * 0.25 + 0.15, y - 1.62, 1.1, "marking", 0.3, { outline: false });
+      B.box(sx + f * 0.25 - 0.15, y + 1.62, 0, sx + f * 0.25 + 0.15, y + 1.8, 1.1, "marking", 0.3, { outline: false });
+    }
+    at(-1.2, 1.4, 0.9, 1.4, `cabinet#${sx}`);
+    at(0.1, 1.2, 0.35, 0.6, "extinguisher");
+    at(-1.0, 2.9, 0.8, 0.4, "sign");
+    at(7.2, 1.6, 1.4, 1.0, `poster#${sx + 40}`);
+    at(-8.3, 1.5, 1.2, 1.6, `noticeBoard#${sx + 3}`);
+    // Pipes along the wall at two heights, and a downpipe.
+    B.box(sx + f * 0.15 - 0.06, -Y + 0.2, 4.6, sx + f * 0.15 + 0.06, Y - 0.2, 4.72, "metal", 1, { outline: false });
+    B.box(sx + f * 0.12 - 0.04, -Y + 0.2, 3.7, sx + f * 0.12 + 0.04, Y - 0.2, 3.78, "paintBlue", 1, { outline: false });
+    B.box(sx + f * 0.12 - 0.05, 0.9 - 0.05, 0, sx + f * 0.12 + 0.05, 0.9 + 0.05, 4.6, "metal", 1, { outline: false });
+    // Pallets of boxes waiting by the doors.
+    const px = sx + f * 1.1;
+    for (const [y, n] of [[-8.2, 2], [-2.6, 1], [6.6, 3], [8.4, 1]]) {
+      B.box(px - 0.6, y - 0.5, 0, px + 0.6, y + 0.5, 0.15, "wood", 0.5, { outline: false });
+      for (let j = 0; j < n; j++) {
+        const w = 0.5 - 0.06 * j;
+        B.box(px - w, y - 0.45 + 0.04 * j, 0.15 + 0.5 * j, px + w, y + 0.45 - 0.04 * j, 0.65 + 0.5 * j, `cardboard#${j + n}`, 0.6, { outline: j === 0 });
+      }
+    }
+  }
   for (let x = -10; x <= 10; x += 5) for (const y of [-6, 0, 6]) B.lamp(x, y, H, 1.4, 0.4);
 }
 

@@ -259,6 +259,10 @@
   <div class="error" id="error" hidden></div>
 </main>
 
+<script>
+  // A Start pressed before sim.js has loaded is remembered and run once it has.
+  for (const id of ["b-start", "b-go"]) document.getElementById(id).addEventListener("click", () => { window.simEarlyStart = true; }, { once: true });
+</script>
 <script type="module" src="sim.js"></script>
 </body>
 </html>

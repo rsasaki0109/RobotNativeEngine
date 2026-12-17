@@ -720,3 +720,4 @@ function drawChart() {
 
 setStatus("idle", "Press Start", "");
 drawChart();
+if (window.simEarlyStart) start().catch((err) => showError(String(err?.message ?? err)));
