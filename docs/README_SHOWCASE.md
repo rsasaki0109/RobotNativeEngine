@@ -155,3 +155,12 @@ python3 scripts/make_promo_video.py docs/media target/rne-promo.mp4 --skip kitti
 The second command leaves out the KITTI banner, whose data is
 CC BY-NC-SA 3.0 (non-commercial only). Use that cut wherever the video may
 serve a commercial purpose.
+
+`--preset plateau` cuts example 152's GIFs and stills into its own video,
+about 76 s: real Tokyo streets from open data (PLATEAU, OpenStreetMap,
+Tokyo's 2023 point cloud), the hard places (the synthetic suburb and
+tunnel among them), and the check against the UrbanNav Tokyo drive:
+
+```bash
+python3 scripts/make_promo_video.py docs/media target/plateau-promo.mp4 --preset plateau
+```

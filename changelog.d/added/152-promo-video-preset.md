@@ -1,0 +1,1 @@
+- `scripts/make_promo_video.py --preset plateau` cuts example 152's GIFs and stills into a promotional video of its own (about 76 s). It runs from the Shibuya and Nishi-Shinjuku renders to the check against the UrbanNav Tokyo drive. The script now takes stills (PNG) as well as GIFs.

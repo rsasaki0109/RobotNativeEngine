@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Cuts the README showcase GIFs into one promotional MP4 with captions.
+"""Cuts the committed GIFs into a promotional MP4 with captions.
 
-A title card, then each showcase GIF (sped up where it is long) on a dark
+A title card, then each GIF (sped up where it is long) or still on a dark
 1280x720 frame with its caption in a band below the picture (so it never
-covers the GIF's own labels), then a closing card with the repository:
+covers the GIF's own labels), then a closing card. `--preset rne` (the
+default) is the README showcase; `--preset plateau` is example 152, real
+Tokyo streets from open data checked against a real drive:
 
     python3 scripts/make_promo_video.py docs/media target/rne-promo.mp4
+    python3 scripts/make_promo_video.py docs/media target/plateau-promo.mp4 --preset plateau
 
 `--skip kitti-splat-hero` leaves out the KITTI banner, whose data is
 CC BY-NC-SA 3.0 (non-commercial); see docs/README_SHOWCASE.md. Needs ffmpeg
@@ -39,7 +42,8 @@ FONTS = {
     ],
 }
 # (GIF in the media directory, speed-up, caption, subcaption), in the
-# README's order.
+# README's order. A PNG name is a still, shown for STILL_S.
+STILL_S = 4.0
 CLIPS = [
     ("kitti-splat-hero", 2.0, "Real street, rebuilt as a driving simulator",
      "KITTI drive as 3D Gaussian Splatting from LiDAR SLAM poses"),
@@ -68,6 +72,28 @@ CLIPS = [
      "Tire-limited cars racing under one controller"),
     ("uav-race", 2.4, "Drone racing at night", "Quads fly a course of LED gates"),
 ]
+# Example 152, as a story: the city, the signals, the hard places, and the
+# check against a real drive.
+PLATEAU_CLIPS = [
+    ("plateau-gnss-shibuya", 1.5, "Shibuya at rush hour, in the rain",
+     "PLATEAU's city, crowds and traffic; ray-traced GNSS and 3D LiDAR"),
+    ("plateau-gnss-shinjuku", 1.8, "Among the Nishi-Shinjuku towers",
+     "Signals reflect off the facades; RTK comes from libgnss++"),
+    ("plateau-gnss-shibuya-sky.png", 1.0, "What the antenna sees",
+     "Satellites in line of sight along the route, from the 3D city"),
+    ("plateau-shinjuku-aliasing.png", 1.0, "Where a LiDAR map can be fooled",
+     "Places on the route that look like somewhere else"),
+    ("plateau-gnss-suburb-promo", 1.8, "When the city runs out",
+     "Across open fields, only GNSS holds the robot"),
+    ("plateau-gnss-long-tunnel", 1.4, "Out of a long tunnel",
+     "LiDAR in the tunnel, then RTK takes over on the fields"),
+    ("plateau-gnss-shibuya-unknown-start", 1.6, "Started 25 m from where it thinks",
+     "Without GNSS, the localizer never finds itself"),
+    ("plateau-gnss-lidarloc-unknown-start", 1.0, "A global search finds it at once",
+     "lidar_localization_ros2 places the robot in its first scan"),
+    ("urbannav-lidar-sim2real", 1.5, "Checked against a real drive",
+     "UrbanNav Tokyo's LiDAR scans against the simulation, same beams"),
+]
 
 
 def font(kind: str, size: int) -> ImageFont.FreeTypeFont:
@@ -77,7 +103,39 @@ def font(kind: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default(size)
 
 
+def titles() -> dict:
+    """Title and closing card lines of each preset: (text, font, colour, gap)."""
+    grey = (190, 195, 205)
+    return {
+        "rne": (
+            [("Robot Native Engine", font("bold", 84), (255, 255, 255), 28),
+             ("Robots are not plugins.", font("regular", 40), ACCENT, 40),
+             ("A Rust robot-native game engine for deterministic simulation,",
+              font("regular", 26), grey, 12),
+             ("embodied AI, synthetic sensors and policy evaluation", font("regular", 26), grey, 0)],
+            [("Robot Native Engine", font("bold", 72), (255, 255, 255), 30),
+             ("Deterministic · replayable · wgpu-rendered · ROS 2 optional",
+              font("regular", 28), grey, 40),
+             ("github.com/rsasaki0109/RobotNativeEngine", font("bold", 34), ACCENT, 0)],
+        ),
+        "plateau": (
+            [("Real Tokyo, from open data", font("bold", 76), (255, 255, 255), 28),
+             ("GNSS + LiDAR navigation in streets built from PLATEAU,", font("regular", 30), grey, 12),
+             ("OpenStreetMap and Tokyo's laser survey, checked against a real drive",
+              font("regular", 30), grey, 40),
+             ("Shibuya · Nishi-Shinjuku · Shinjuku Central Park", font("regular", 30), ACCENT, 0)],
+            [("Open data in, real streets out", font("bold", 64), (255, 255, 255), 30),
+             ("PLATEAU (MLIT) · OpenStreetMap · Tokyo's 2023 point cloud · UrbanNav Tokyo",
+              font("regular", 24), grey, 40),
+             ("github.com/rsasaki0109/RobotNativeEngine", font("bold", 34), ACCENT, 14),
+             ("examples/152_plateau_gnss_navigation", font("regular", 26), grey, 0)],
+        ),
+    }
+
+
 def run(cmd: list) -> None:
+    if cmd[0] == "ffmpeg":
+        cmd = ["ffmpeg", "-v", "error", *cmd[1:]]
     subprocess.run([str(c) for c in cmd], check=True, stdout=subprocess.DEVNULL)
 
 
@@ -139,38 +197,48 @@ def encode_clip(gif: Path, overlay: Path, out: Path, speed: float) -> float:
     return length
 
 
+def encode_still_clip(png: Path, overlay: Path, out: Path) -> float:
+    picture = HEIGHT - BAND
+    graph = (
+        f"[0:v]fps={FPS},"
+        f"scale={WIDTH}:{picture}:force_original_aspect_ratio=decrease:flags=lanczos,"
+        f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:({picture}-ih)/2:color=0x0e1117,format=yuva420p[v];"
+        f"[v][1:v]overlay=0:0,format=yuv420p,"
+        f"fade=t=in:st=0:d=0.35,fade=t=out:st={STILL_S - 0.35:.3f}:d=0.35[out]"
+    )
+    run(["ffmpeg", "-y", "-loop", "1", "-t", STILL_S, "-i", png, "-loop", "1", "-t", STILL_S,
+         "-i", overlay, "-filter_complex", graph, "-map", "[out]", "-t", STILL_S,
+         "-c:v", "libx264", "-preset", "slow", "-crf", "20", out])
+    return STILL_S
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("media", type=Path, help="directory of the showcase GIFs (docs/media)")
     parser.add_argument("output", type=Path, help="MP4 to write")
+    parser.add_argument("--preset", choices=["rne", "plateau"], default="rne",
+                        help="the README showcase, or example 152's real Tokyo streets")
     parser.add_argument("--skip", action="append", default=[], metavar="GIF",
                         help="leave out a clip by its GIF name (repeatable)")
     args = parser.parse_args()
-    clips = [c for c in CLIPS if c[0] not in args.skip]
+    clips = [c for c in (CLIPS if args.preset == "rne" else PLATEAU_CLIPS)
+             if c[0] not in args.skip]
+    intro, outro = titles()[args.preset]
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         segments = [work / "intro.mp4"]
-        card(work / "intro.png", [
-            ("Robot Native Engine", font("bold", 84), (255, 255, 255), 28),
-            ("Robots are not plugins.", font("regular", 40), ACCENT, 40),
-            ("A Rust robot-native game engine for deterministic simulation,",
-             font("regular", 26), (190, 195, 205), 12),
-            ("embodied AI, synthetic sensors and policy evaluation",
-             font("regular", 26), (190, 195, 205), 0),
-        ])
+        card(work / "intro.png", intro)
         encode_still(work / "intro.png", segments[0], CARD_S)
         for k, (name, speed, title, sub) in enumerate(clips):
             overlay, out = work / f"caption_{k:02d}.png", work / f"clip_{k:02d}.mp4"
             caption(overlay, title, sub)
-            length = encode_clip(args.media / f"{name}.gif", overlay, out, speed)
+            if name.endswith(".png"):
+                length = encode_still_clip(args.media / name, overlay, out)
+            else:
+                length = encode_clip(args.media / f"{name}.gif", overlay, out, speed)
             segments.append(out)
             print(f"{name}: {length:.1f} s", flush=True)
-        card(work / "outro.png", [
-            ("Robot Native Engine", font("bold", 72), (255, 255, 255), 30),
-            ("Deterministic · replayable · wgpu-rendered · ROS 2 optional",
-             font("regular", 28), (190, 195, 205), 40),
-            ("github.com/rsasaki0109/RobotNativeEngine", font("bold", 34), ACCENT, 0),
-        ])
+        card(work / "outro.png", outro)
         segments.append(work / "outro.mp4")
         encode_still(work / "outro.png", segments[-1], OUTRO_S)
         listing = work / "segments.txt"
