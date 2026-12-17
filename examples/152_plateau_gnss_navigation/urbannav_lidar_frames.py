@@ -25,7 +25,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
 # Half-width of the view, meters.
-REACH_M = 40.0
+REACH_M = 30.0
 # The sensor stands this far above the road, meters (fitted from the road).
 SENSOR_HEIGHT_M = 1.93
 BACKGROUND = "#0e1117"
@@ -52,8 +52,8 @@ def panel(ax, points, title, fit):
     # Heading up: forward (x) up the page, left (y) to the left.
     height = points[:, 2] + SENSOR_HEIGHT_M
     order = np.argsort(height)
-    ax.scatter(-points[order, 1], points[order, 0], c=height[order], s=0.35, cmap="turbo",
-               vmin=-0.5, vmax=14.0, linewidths=0)
+    ax.scatter(-points[order, 1], points[order, 0], c=height[order], s=2.2, cmap="turbo",
+               vmin=-3.0, vmax=15.0, linewidths=0)
     ax.plot([0], [0], marker="^", color=ACCENT, markersize=9)
     ax.set_xlim(-REACH_M, REACH_M)
     ax.set_ylim(-REACH_M, REACH_M)
@@ -84,7 +84,7 @@ def main() -> None:
                      color=TEXT, fontsize=15, fontweight="bold")
             fig.text(0.02, 0.915,
                      "UrbanNav Tokyo VLP-32C (2018) against RNE's model along the same beams; "
-                     "top view, heading up, 80 m across, coloured by height",
+                     "top view, heading up, 60 m across, coloured by height",
                      color=DIM, fontsize=9.5)
             fig.text(0.98, 0.955, f"t = {tow - start:5.0f} s", color=TEXT, fontsize=12,
                      ha="right", family="monospace")

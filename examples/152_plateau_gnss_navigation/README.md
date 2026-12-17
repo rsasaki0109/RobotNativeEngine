@@ -1096,6 +1096,23 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
   --urbannav-lidar target/urbannav/shinjuku_scans.bin
 ```
 
+![Top views around the UrbanNav car, heading up, 60 m across, coloured by height: on the left the real VLP-32C scan with street trees, cars and clutter, on the right the simulated scan along the same beams with crisp walls; the real scan lies on the map at about 0.2-0.4, the simulated one at about 0.6](../../docs/media/urbannav-lidar-sim2real.gif)
+
+The animation shows 150 s of the drive, every second scan. On the left
+is the real scan, on the right the simulated one along the same beams
+(the point-cloud world below, with traffic). Each panel gives the share
+of the scan that lies on the localizer's map. It is made with:
+
+```bash
+cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
+  --urbannav-lidar target/urbannav/shinjuku_scans.bin \
+  --mounting 9.34,-0.06,0.56,-0.89,0.543,-14.67,0.06 \
+  --pointcloud-map --leafless-map --trunks --sim-vehicles 13 \
+  --export-scans target/urbannav/export.bin --export-range 1660,150
+python3 examples/152_plateau_gnss_navigation/urbannav_lidar_frames.py \
+  target/urbannav/export.bin docs/media/urbannav-lidar-sim2real.gif --every 2 --fps 4
+```
+
 The mounting and the scans' clock offset are fitted to the scans
 themselves: the yaw, offset and clock under which most beams that look
 2° or more up return where the model has a facade (4° yaw, 1.3 m ahead

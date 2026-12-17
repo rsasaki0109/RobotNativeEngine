@@ -58,6 +58,8 @@ CLIPS = [
      "The same G1 walking policy in RNE and in MuJoCo"),
     ("gnss-lidar-navigation-3d", 2.6, "GNSS + LiDAR navigation in Nishi-Shinjuku",
      "Ray-traced multipath and RTK on PLATEAU buildings"),
+    ("urbannav-lidar-sim2real", 1.5, "Sim2real: real LiDAR against the simulation",
+     "UrbanNav Tokyo scans and RNE's model along the same beams"),
     ("showcase-nav", 1.0, "Office AGV among people and carts",
      "LiDAR tracking and costmap navigation"),
     ("lifelong-slam", 1.8, "Lifelong SLAM",

@@ -1,0 +1,1 @@
+- Example 152's `--urbannav-lidar ... --export-scans OUT` writes the real UrbanNav scans, the simulated ones along the same beams, and each scan's fit to the map. `urbannav_lidar_frames.py` draws them side by side as `docs/media/urbannav-lidar-sim2real.gif`, which is now in the 152 README and in the promotional video.
