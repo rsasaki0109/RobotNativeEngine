@@ -26,6 +26,9 @@ if [[ -z "$src" ]]; then
   fi
 fi
 wasm="$src/bindings/wasm"
+# FETCH_ONLY=1: stop once the checkout is there (CI restores its cargo
+# cache into it before building).
+if [[ "${FETCH_ONLY:-}" == 1 ]]; then exit 0; fi
 
 want="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/"/, "", $3); print $3 }' "$wasm/Cargo.lock")"
 have="$(wasm-bindgen --version 2>/dev/null | awk '{ print $2 }' || true)"

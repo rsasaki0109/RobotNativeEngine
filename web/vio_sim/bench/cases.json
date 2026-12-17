@@ -12,8 +12,8 @@
     { "name": "room-orbit-rolling-shutter", "scene": "room", "path": "orbit", "controls": { "l-rs": 20 } },
     { "name": "room-orbit-people", "scene": "room", "path": "orbit", "controls": { "l-people": 3 } },
     { "name": "warehouse-aisles-blackout", "scene": "warehouse", "path": "aisles", "controls": { "l-light": "blackout" } },
-    { "name": "drjohnson-walk", "scene": "drjohnson", "path": "walk", "query": "splats=150000" },
-    { "name": "drjohnson-orbit", "scene": "drjohnson", "path": "orbit", "query": "splats=150000" },
+    { "name": "drjohnson-walk", "scene": "drjohnson", "path": "walk", "query": "splats=150000", "timeoutS": 1800 },
+    { "name": "drjohnson-orbit", "scene": "drjohnson", "path": "orbit", "query": "splats=150000", "timeoutS": 1800 },
     { "name": "street-drive", "scene": "street", "path": "drive", "gate": false, "note": "known hard: far points, fast" }
   ]
 }

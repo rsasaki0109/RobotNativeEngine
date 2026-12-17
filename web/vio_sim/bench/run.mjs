@@ -7,7 +7,8 @@
 // Needs web/vio_sim/pkg (build.sh), web/vio_sim/scenes (tools/make_scenes.sh)
 // and Playwright's Chromium. A case's `query` is added to the page's URL. Each case sets
 // the page's controls (by element id), runs to `seconds` of simulated time
-// and reads window.simResult. Runs are deterministic for a given browser and
+// and reads window.simResult; `timeoutS` (default 20 x seconds + 60) bounds
+// its wall time. A case that errors or times out fails. Runs are deterministic for a given browser and
 // renderer: simulated time does not depend on wall-clock speed.
 //
 // With --baseline, a gated case fails when it resets more often than its
@@ -87,7 +88,7 @@ async function runCase(c) {
     document.getElementById("b-start").click();
   }, { c });
   const t0 = Date.now();
-  const timeoutMs = c.seconds * 1000 * 20 + 60000;
+  const timeoutMs = (c.timeoutS ?? c.seconds * 20 + 60) * 1000;
   const handle = await page.waitForFunction(() => window.simResult, null, { timeout: timeoutMs, polling: 500 });
   const r = await handle.jsonValue();
   await page.close();
@@ -109,13 +110,22 @@ async function runCase(c) {
 }
 
 const results = [];
-const queue = [...cases];
+// The slowest cases (the longest timeouts) first, so they overlap the rest.
+const queue = [...cases].sort((a, b) => (b.timeoutS ?? 0) - (a.timeoutS ?? 0));
 await Promise.all(
   Array.from({ length: Math.max(1, jobs) }, async () => {
     for (let c; (c = queue.shift()); ) {
-      const r = await runCase(c);
+      let r;
+      try {
+        r = await runCase(c);
+        console.error(`${r.name}: ATE ${fmt(r.ate)} m, resets ${r.resets}, scale ${fmt(r.scale, 3)} (${r.wallS.toFixed(0)} s)`);
+      } catch (e) {
+        // A case that errors or times out fails (gated or not) but the
+        // others still run and report.
+        r = { name: c.name, gate: true, error: String(e.message ?? e).split("\n")[0], ate: null, resets: null, scale: null, finalError: null };
+        console.error(`${c.name}: ${r.error}`);
+      }
       results.push(r);
-      console.error(`${r.name}: ATE ${fmt(r.ate)} m, resets ${r.resets}, scale ${fmt(r.scale, 3)} (${r.wallS.toFixed(0)} s)`);
     }
   }),
 );
@@ -127,6 +137,7 @@ function fmt(v, d = 3) {
   return v == null || !Number.isFinite(v) ? "–" : v.toFixed(d);
 }
 function verdict(r) {
+  if (r.error) return { ok: false, why: r.error };
   const b = baseline?.[r.name];
   if (!b) return { ok: true, why: baseline ? "no baseline" : "" };
   const bad = [];
@@ -145,7 +156,7 @@ const md = [
   "| case | ATE (m) | baseline | resets | scale | final error (m) | verdict |",
   "|---|---:|---:|---:|---:|---:|---|",
   ...rows.map(({ r, v, b }) =>
-    `| ${r.name}${r.gate ? "" : " (not gated)"} | ${fmt(r.ate)} | ${b ? fmt(b.ate) : "–"} | ${r.resets} | ${fmt(r.scale)} | ${fmt(r.finalError)} | ${v.ok ? "✅" : "❌"} ${v.why} |`,
+    `| ${r.name}${r.gate ? "" : " (not gated)"} | ${fmt(r.ate)} | ${b ? fmt(b.ate) : "–"} | ${r.resets ?? "–"} | ${fmt(r.scale)} | ${fmt(r.finalError)} | ${v.ok ? "✅" : "❌"} ${v.why} |`,
   ),
   "",
 ].join("\n");

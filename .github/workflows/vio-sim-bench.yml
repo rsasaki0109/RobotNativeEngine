@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Fetch visloc-rs at VISLOC_REV
+        run: FETCH_ONLY=1 web/vio_sim/build.sh
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: web/vio_sim/.visloc-rs/bindings/wasm
