@@ -1357,6 +1357,26 @@ without meetings. Drone 2 never met anyone; its error is its own
 route's. The late matches to drone 3's newer frames were 0.33 m off
 the truth, because those frames had drifted too.
 
+To see whether that holds beyond one run, the same flight was run in
+pairs, without and with `--meet`. The routes were varied through
+`--nbv-weight` (10, 12, 15 and 18). Each pair shares a weight.
+
+| `--nbv-weight` | without: drones 1 / 2 / 3, mean | with `--meet` | surface seen without / with |
+|---|---|---|---|
+| 10 | 0.39 / 0.19 / 0.38, 0.32 | 0.60 / 0.18 / 0.31, 0.36 | 43.1 / 45.5 % |
+| 12 | 0.66 / 0.17 / 0.66, 0.50 | 0.41 / 0.24 / 0.50, 0.38 | 50.9 / 54.0 % |
+| 15 | 0.52 / 0.22 / 0.51, 0.42 | 0.37 / 0.27 / 0.54, 0.39 | 48.5 / 47.2 % |
+| 18 | 0.57 / 0.15 / 0.79, 0.50 | 0.36 / 0.17 / 0.37, 0.30 | 45.6 / 44.8 % |
+
+Over the four pairs the mean error is 0.43 m without meetings and
+0.36 m with them, 17 % less. For drones 1 and 3, the two that met, it
+is 0.56 m and 0.43 m. Drone 2 met no one in any run; it stays near
+0.2 m either way. Meetings won three of the four pairs. In the fourth,
+at weight 10, drone 1 met only twice and drifted to 0.6 m between
+meetings. The surface seen is 47.0 % without and 47.9 % with, so the
+trips cost no coverage. Four pairs, with the paired differences
+spread by 0.11 m, are still too few to call the gain certain.
+
 ```bash
 cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
   --city target/plateau/tokyo23_1k --drones 3 --meet --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/meet
