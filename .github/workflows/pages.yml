@@ -5,6 +5,7 @@ on:
     paths:
       - "web/rne_web_viewer/**"
       - "web/vio_sim/**"
+      - "assets/environments/voxel51_drjohnson_3dgs/**"
       - "crates/**"
       - "assets/robots/g1_description/**"
       - ".github/workflows/pages.yml"
@@ -12,6 +13,7 @@ on:
     paths:
       - "web/rne_web_viewer/**"
       - "web/vio_sim/**"
+      - "assets/environments/voxel51_drjohnson_3dgs/**"
       - "crates/**"
       - "assets/robots/g1_description/**"
       - ".github/workflows/pages.yml"
@@ -56,6 +58,8 @@ jobs:
       - name: Check the visual-inertial SLAM simulator
         run: |
           for f in web/vio_sim/*.js; do node --check "$f"; done
+          node --check web/vio_sim/bench/run.mjs
+          node --check web/vio_sim/tools/make_splat.mjs
           node web/vio_sim/vio_sim.test.mjs
       - name: Test G1 model and control without a GPU
         working-directory: web/rne_web_viewer
@@ -73,8 +77,10 @@ jobs:
       - name: Build the visual-inertial SLAM simulator
         run: |
           web/vio_sim/build.sh
+          web/vio_sim/tools/make_scenes.sh
           mkdir -p web/rne_web_viewer/dist/vio_sim
-          cp -r web/vio_sim/index.html web/vio_sim/*.js web/vio_sim/vendor web/vio_sim/pkg web/rne_web_viewer/dist/vio_sim/
+          cp -r web/vio_sim/index.html web/vio_sim/*.js web/vio_sim/vendor web/vio_sim/pkg web/vio_sim/scenes web/rne_web_viewer/dist/vio_sim/
+          test -f web/rne_web_viewer/dist/vio_sim/scenes/drjohnson.splat
           test -f web/rne_web_viewer/dist/vio_sim/pkg/visloc_wasm_bg.wasm
           test -f web/rne_web_viewer/dist/vio_sim/vendor/three.js
       - uses: actions/upload-pages-artifact@v3

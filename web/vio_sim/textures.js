@@ -347,7 +347,49 @@ const MATERIALS = {
         g.fillStyle = jitter(r, [150, 70, 50], 0.18);
         g.fillRect(i * w + (j % 2) * w / 2 + 3, j * h + 3, w - 6, h - 6);
       }
+    // Not every brick alike: a few replaced or soot-darkened ones, and
+    // broad stains, so a wall of them is not one pattern repeated.
+    for (let k = 0; k < 14; k++) {
+      const j = Math.floor(r() * rows), i = Math.floor(r() * 4);
+      g.fillStyle = pick(r, ["rgba(40,25,20,0.45)", "rgba(200,180,150,0.35)", "rgba(90,40,30,0.5)"]);
+      g.fillRect(i * w + (j % 2) * w / 2 + 3, j * h + 3, w - 6, h - 6);
+    }
+    for (let k = 0; k < 5; k++) {
+      g.fillStyle = `rgba(${pick(r, ["30,30,30", "235,230,220", "60,70,40"])},${0.08 + r() * 0.12})`;
+      g.beginPath(); g.ellipse(r() * s, r() * s, 30 + r() * 90, 20 + r() * 70, r() * 3, 0, Math.PI * 2); g.fill();
+    }
     mottle(g, s, r, 0.15, 4); speckle(g, s, r, 0.1);
+  } },
+  rollDoor: { size: 512, tile: false, draw(g, s, r) {
+    // A dock's roll-up door: slats, a yellow-black kerb band, a number.
+    g.fillStyle = "#9aa1a8"; g.fillRect(0, 0, s, s);
+    for (let y = 0; y < s; y += 12) {
+      g.fillStyle = `rgba(0,0,0,${0.18 + r() * 0.1})`; g.fillRect(0, y, s, 2);
+      g.fillStyle = "rgba(255,255,255,0.12)"; g.fillRect(0, y + 3, s, 1);
+    }
+    for (let x = -s; x < s; x += 40) {
+      g.fillStyle = "#e3b51e"; g.beginPath();
+      g.moveTo(x, s); g.lineTo(x + 20, s); g.lineTo(x + 60, s - 40); g.lineTo(x + 40, s - 40); g.fill();
+    }
+    g.fillStyle = "#111"; g.fillRect(0, s - 42, s, 2);
+    g.fillStyle = "#1a3f8a"; g.fillRect(s * 0.38, s * 0.12, s * 0.24, s * 0.16);
+    g.fillStyle = "#fff"; g.font = `bold ${Math.round(s * 0.12)}px sans-serif`; g.textAlign = "center";
+    g.fillText(String(1 + Math.floor(r() * 9)), s * 0.5, s * 0.25);
+    g.fillStyle = "rgba(60,50,40,0.25)";
+    for (let k = 0; k < 6; k++) g.fillRect(r() * s, s * (0.55 + r() * 0.3), 20 + r() * 80, 3 + r() * 6);
+    speckle(g, s, r, 0.15);
+  } },
+  cabinet: { size: 256, tile: false, draw(g, s, r) {
+    // An electrical cabinet: grey doors, a warning label, vents, a handle.
+    g.fillStyle = "#c9ccc6"; g.fillRect(0, 0, s, s);
+    g.fillStyle = "#555"; g.fillRect(s * 0.49, 0, 3, s);
+    g.fillStyle = "#f2c200"; g.beginPath(); g.moveTo(s * 0.25, s * 0.12); g.lineTo(s * 0.36, s * 0.3); g.lineTo(s * 0.14, s * 0.3); g.fill();
+    g.fillStyle = "#111"; g.fillRect(s * 0.245, s * 0.17, 4, s * 0.08);
+    for (let y = s * 0.7; y < s * 0.9; y += 8) { g.fillStyle = "#666"; g.fillRect(s * 0.6, y, s * 0.3, 3); }
+    g.fillStyle = "#fff"; g.fillRect(s * 0.58, s * 0.12, s * 0.32, s * 0.2);
+    textLines(g, r, s * 0.6, s * 0.14, s * 0.28, 5, 5);
+    g.fillStyle = "#333"; g.fillRect(s * 0.42, s * 0.45, 6, s * 0.12);
+    speckle(g, s, r, 0.1);
   } },
   asphalt: { size: 1024, tile: true, draw(g, s, r) {
     g.fillStyle = "#4a4b4d"; g.fillRect(0, 0, s, s);
@@ -606,3 +648,6 @@ MATERIALS.frame = { size: 512, tile: false, draw(g, s, r) {
   g.fillStyle = "#f3efe6"; g.fillRect(28, 28, s - 56, s - 56);
   if (r() < 0.5) landscape(g, r, 70, 70, s - 140, s - 140); else abstractArt(g, r, 70, 70, s - 140, s - 140);
 } };
+
+/** Whether `name` (optionally `name#variant`) is a material. */
+export const hasMaterial = (name) => Object.hasOwn(MATERIALS, name.split("#")[0]);

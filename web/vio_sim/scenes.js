@@ -279,6 +279,34 @@ function warehouse(B) {
   B.box(12, -8.5, 0, 13.2, -7.3, 1.2, "cardboard", 0.6);
   B.box(12.3, -8.2, 1.2, 13.0, -7.5, 1.9, "cardboard", 0.6, { outline: false });
   B.box(-13.5, 7, 0, -12.3, 8.6, 1.0, "cardboard", 0.6);
+  // The end walls the aisle loop turns towards: dock doors, pallets, pipes,
+  // cabinets and signs, so a turn does not see only brick.
+  for (const [sx, f] of [[X, -1], [-X, 1]]) {
+    const at = (y, z, w, h, mat, tile = null) => B.panel([-f, 0], [sx, y, z], w, h, mat, tile, 0.02);
+    for (const [y, k] of [[-5.5, 1], [3.0, 2]]) {
+      at(y, 2.0, 3.2, 4.0, `rollDoor#${k + (sx > 0 ? 0 : 4)}`);
+      B.box(sx + f * 0.25 - 0.15, y - 1.8, 0, sx + f * 0.25 + 0.15, y - 1.62, 1.1, "marking", 0.3, { outline: false });
+      B.box(sx + f * 0.25 - 0.15, y + 1.62, 0, sx + f * 0.25 + 0.15, y + 1.8, 1.1, "marking", 0.3, { outline: false });
+    }
+    at(-1.2, 1.4, 0.9, 1.4, `cabinet#${sx}`);
+    at(0.1, 1.2, 0.35, 0.6, "extinguisher");
+    at(-1.0, 2.9, 0.8, 0.4, "sign");
+    at(7.2, 1.6, 1.4, 1.0, `poster#${sx + 40}`);
+    at(-8.3, 1.5, 1.2, 1.6, `noticeBoard#${sx + 3}`);
+    // Pipes along the wall at two heights, and a downpipe.
+    B.box(sx + f * 0.15 - 0.06, -Y + 0.2, 4.6, sx + f * 0.15 + 0.06, Y - 0.2, 4.72, "metal", 1, { outline: false });
+    B.box(sx + f * 0.12 - 0.04, -Y + 0.2, 3.7, sx + f * 0.12 + 0.04, Y - 0.2, 3.78, "paintBlue", 1, { outline: false });
+    B.box(sx + f * 0.12 - 0.05, 0.9 - 0.05, 0, sx + f * 0.12 + 0.05, 0.9 + 0.05, 4.6, "metal", 1, { outline: false });
+    // Pallets of boxes waiting by the doors.
+    const px = sx + f * 1.1;
+    for (const [y, n] of [[-8.2, 2], [-2.6, 1], [6.6, 3], [8.4, 1]]) {
+      B.box(px - 0.6, y - 0.5, 0, px + 0.6, y + 0.5, 0.15, "wood", 0.5, { outline: false });
+      for (let j = 0; j < n; j++) {
+        const w = 0.5 - 0.06 * j;
+        B.box(px - w, y - 0.45 + 0.04 * j, 0.15 + 0.5 * j, px + w, y + 0.45 - 0.04 * j, 0.65 + 0.5 * j, `cardboard#${j + n}`, 0.6, { outline: j === 0 });
+      }
+    }
+  }
   for (let x = -10; x <= 10; x += 5) for (const y of [-6, 0, 6]) B.lamp(x, y, H, 1.4, 0.4);
 }
 
@@ -485,6 +513,58 @@ export const SCENES = {
       { a: [-45, 5.3], b: [45, 5.3], speed: 1.4, phase: 80 },
     ],
     view: { pos: [-40, -40, 30], target: [-15, 0, 2] },
+  },
+  drjohnson: {
+    label: "Dr Johnson's room (real 3DGS capture)",
+    // A real room captured as 3D Gaussian Splatting (Deep Blending's Dr
+    // Johnson, from Voxel51's dataset, Apache-2.0, via RNE's
+    // assets/environments/voxel51_drjohnson_3dgs), turned so its length
+    // runs along x. Its scale is COLMAP's, which looks like metres (a 3.2 m
+    // ceiling) but has no measured anchor.
+    splat: {
+      url: "scenes/drjohnson.splat",
+      credit: "Dr Johnson: Deep Blending capture, 3DGS from Voxel51's gaussian_splatting dataset (Apache-2.0)",
+    },
+    build() {},
+    background: 0.3,
+    ambient: 0,
+    lights: [],
+    sun: null,
+    aoBox: null,
+    bounds: [-7.4, -3.3, 0, 6.3, 3.2, 3.4],
+    paths: {
+      walk: {
+        label: "Walk the length of the room, looking to the side",
+        pose(s) {
+          const q = shuttle(s, -4.8, 4.4, 0.7);
+          const step = 2 * Math.PI * 0.9 * s;
+          return {
+            p: [q.x, 0.15 + 0.35 * Math.sin(0.23 * s), 1.5 + 0.02 * Math.cos(step)],
+            // 50 degrees off the way it walks, for parallax, but not square
+            // on to a wall: close up, a capture is blurred and blank
+            // wherever its photos did not look.
+            yaw: q.heading + 0.9 + 0.25 * Math.sin(0.31 * s),
+            pitch: -0.08 + 0.08 * Math.sin(0.5 * s),
+            roll: 0.02 * Math.sin(step / 2),
+          };
+        },
+      },
+      orbit: {
+        label: "Circle in the far end, looking out",
+        pose(s) {
+          const a = 0.38 * s;
+          return {
+            p: [3.0 + 1.2 * Math.cos(a), 0.3 + 1.2 * Math.sin(a), 1.5 + 0.1 * Math.sin(1.1 * a)],
+            yaw: a + Math.PI / 2 - 0.75,
+            pitch: -0.05 + 0.1 * Math.sin(0.7 * s),
+            roll: 0.04 * Math.sin(0.6 * s),
+          };
+        },
+      },
+    },
+    manual: { p: [3.0, 0.3, 1.5], yaw: Math.PI, min: [-6.6, -1.2, 0.6], max: [5.6, 2.2, 2.8] },
+    people: [],
+    view: { pos: [-3, -12, 11], target: [0, 0, 1] },
   },
   test: {
     label: "Test room (random shapes, the first version)",

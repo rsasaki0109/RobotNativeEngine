@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0e1012">
 <title>RNE · visual-inertial SLAM simulator</title>
-<meta name="description" content="Fly a virtual camera through a living room, a corridor, a warehouse or a street and watch the visloc-rs visual-inertial odometry (Rust, compiled to WebAssembly) track it against ground truth. Change the noise, blur, texture, bias and timing live.">
+<meta name="description" content="Fly a virtual camera through a living room, a corridor, a warehouse, a street or a real room captured as 3D Gaussian Splatting and watch the visloc-rs visual-inertial odometry (Rust, compiled to WebAssembly) track it against ground truth. Change the noise, blur, texture, bias and timing live.">
 <style>
   :root {
     --stage: #0e1012;
@@ -139,8 +139,9 @@
 <aside>
   <h1>Visual-inertial SLAM simulator</h1>
   <p class="lede">
-    A virtual phone camera with an IMU moves through a synthetic scene: a
-    living room, an office corridor, a warehouse or a city street. Its
+    A virtual phone camera with an IMU moves through a synthetic scene (a
+    living room, an office corridor, a warehouse or a city street) or a real
+    room captured as 3D Gaussian Splatting. Its
     images and IMU readings go to the
     <a href="https://github.com/rsasaki0109/visloc-rs">visloc-rs</a>
     monocular-inertial odometry, the same Rust code as its
@@ -233,6 +234,7 @@
   <details>
     <summary>Things to try</summary>
     <ul>
+      <li><b>A real room.</b> Dr Johnson's room is a 3D Gaussian Splatting capture of a real room, not built geometry: real paintings, chairs and radiators, and the blur and haze of a capture wherever its photos did not look.</li>
       <li><b>Corridor, facing forward.</b> Walking straight down a corridor gives a single camera little parallax at the centre of the image; the side-looking walk tracks far better.</li>
       <li><b>Street, driving.</b> 6 m/s straight ahead, buildings 10 m away and a featureless sky.</li>
       <li><b>People.</b> Points on walking people move against the scene: the estimator has to reject them.</li>
@@ -245,6 +247,7 @@
     </ul>
     <p>The world is gravity-aligned, so the estimate is aligned to ground truth by yaw and translation (4 DoF): the drift view at its first tracked frame, the ATE over the whole run. Press <kbd>Space</kbd> to pause.</p>
     <p>Source: <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/vio_sim">web/vio_sim</a> in RobotNativeEngine; the estimator is <a href="https://github.com/rsasaki0109/visloc-rs">visloc-rs</a> at the commit in <code>VISLOC_REV</code>.</p>
+    <p>Dr Johnson's room is a real capture: the Deep Blending <i>Dr Johnson</i> scene as 3D Gaussian Splatting, from <a href="https://huggingface.co/datasets/Voxel51/gaussian_splatting">Voxel51's gaussian_splatting dataset</a> (Apache-2.0; every fourth gaussian, without view-dependent colour). Its scale is the reconstruction's, which looks like metres. It is a 25 MB download and wants a GPU. The lens, rolling shutter, exposure and the lights going off apply to it; nobody walks through it.</p>
   </details>
 </aside>
 
@@ -259,6 +262,10 @@
   <div class="error" id="error" hidden></div>
 </main>
 
+<script>
+  // A Start pressed before sim.js has loaded is remembered and run once it has.
+  for (const id of ["b-start", "b-go"]) document.getElementById(id).addEventListener("click", () => { window.simEarlyStart = true; }, { once: true });
+</script>
 <script type="module" src="sim.js"></script>
 </body>
 </html>
