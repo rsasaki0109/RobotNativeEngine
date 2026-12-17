@@ -1,0 +1,17 @@
+{
+  "defaults": { "seconds": 25, "controls": { "s-res": "320x240", "l-realtime": false } },
+  "cases": [
+    { "name": "room-orbit", "scene": "room", "path": "orbit" },
+    { "name": "room-walk", "scene": "room", "path": "walk" },
+    { "name": "corridor-forward", "scene": "corridor", "path": "forward" },
+    { "name": "corridor-side", "scene": "corridor", "path": "side" },
+    { "name": "warehouse-aisles", "scene": "warehouse", "path": "aisles" },
+    { "name": "warehouse-high", "scene": "warehouse", "path": "high" },
+    { "name": "street-sidewalk", "scene": "street", "path": "sidewalk" },
+    { "name": "room-orbit-wide-lens", "scene": "room", "path": "orbit", "controls": { "s-lens": "wide" } },
+    { "name": "room-orbit-rolling-shutter", "scene": "room", "path": "orbit", "controls": { "l-rs": 20 } },
+    { "name": "room-orbit-people", "scene": "room", "path": "orbit", "controls": { "l-people": 3 } },
+    { "name": "warehouse-aisles-blackout", "scene": "warehouse", "path": "aisles", "controls": { "l-light": "blackout" } },
+    { "name": "street-drive", "scene": "street", "path": "drive", "gate": false, "note": "known hard: far points, fast" }
+  ]
+}

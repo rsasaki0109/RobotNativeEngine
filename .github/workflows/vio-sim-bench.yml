@@ -1,0 +1,53 @@
+name: VIO simulator benchmark
+
+# Runs web/vio_sim's benchmark cases (bench/cases.json) in headless Chromium
+# against visloc-rs at web/vio_sim/VISLOC_REV, and fails when a gated case
+# regresses against bench/baseline.json. The table goes to the job summary
+# and results.json to the artifacts; to accept new numbers, copy the
+# artifact's values into bench/baseline.json.
+
+on:
+  pull_request:
+    paths:
+      - "web/vio_sim/**"
+      - ".github/workflows/vio-sim-bench.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vio-sim-bench-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: web/vio_sim/.visloc-rs/bindings/wasm
+          shared-key: vio-sim
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build visloc-rs's wasm VIO
+        run: web/vio_sim/build.sh
+      - name: Install Playwright's Chromium
+        run: |
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Run the benchmark
+        env:
+          NODE_PATH: ${{ runner.temp }}/pw/node_modules
+        run: |
+          node web/vio_sim/bench/run.mjs --jobs 4 \
+            --baseline web/vio_sim/bench/baseline.json --out results.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vio-sim-bench
+          path: results.json
+          if-no-files-found: ignore

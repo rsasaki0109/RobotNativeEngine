@@ -68,6 +68,31 @@ flickering, lights off for 2 s in every 12, passing clouds), the number of
 people walking, the biases and the watchdog change live; **Shake** and
 **Cover the lens** perturb the run for a moment.
 
+## Benchmark
+
+`bench/run.mjs` runs the cases in `bench/cases.json` (each scene's paths, and
+the room and warehouse with a wide lens, a 20 ms rolling shutter, people
+walking or the lights going off) in headless Chromium, 25 s of simulated time
+each, and reports each run's 4-DoF ATE, resets and scale (estimated over true
+path length). Simulated time does not depend on how fast the machine is, so
+a run gives the same numbers every time on the same browser.
+
+```bash
+web/vio_sim/build.sh
+node web/vio_sim/bench/run.mjs --jobs 4 --baseline web/vio_sim/bench/baseline.json
+```
+
+The `VIO simulator benchmark` workflow runs it on every pull request that
+touches `web/vio_sim/` (a `VISLOC_REV` bump included) and fails when a gated
+case resets more often than in `bench/baseline.json`, or its ATE exceeds
+1.5 × the baseline's + 3 cm. `street-drive` is not gated: the estimate is
+expected to fail there (far points, fast motion). To accept new numbers,
+copy the workflow's `results.json` into `bench/baseline.json`.
+
+The page exposes what the benchmark reads: `window.simStopAt` (seconds of
+simulated time to pause at), `window.simResult` (the summary published
+there) and `window.simSummary()` (the summary now).
+
 ## Build and run
 
 ```bash

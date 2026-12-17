@@ -375,6 +375,7 @@ async function start() {
   };
   sim.noiseTable = Float32Array.from({ length: 1 << 18 }, () => gaussian(sim.rand));
   window.simLog = [];
+  window.simResult = null;
   $("metrics").innerHTML = "";
   gtPath.clear();
   estPath.clear();
@@ -530,6 +531,12 @@ async function run(s) {
     const gt = s.motion.pose(step);
     placePeople(s.sc, s.simT);
     show(s, res, gt, s.view);
+    // Benchmarks (bench/run.mjs) set window.simStopAt: pause there and
+    // publish the run's summary.
+    if (window.simStopAt && s.simT >= window.simStopAt - 1e-9) {
+      window.simResult = summary(s);
+      if (!s.paused) togglePause();
+    }
     // Pace to real time (never sprinting to catch up after a slow stretch).
     const now = performance.now();
     s.rate.push([now, s.simT]);
@@ -633,6 +640,31 @@ function ate4(a) {
   const C = a.zz - n * e[2] * g[2];
   return Math.sqrt(Math.max(0, (ee + gg - 2 * Math.hypot(A, B) - 2 * C) / n));
 }
+
+/** The run so far, as numbers: what the metrics panel shows. */
+function summary(s) {
+  const r = s.last;
+  return {
+    scenario: s.scn,
+    live: { ...live },
+    t: s.simT,
+    frames: s.frame,
+    resets: s.resets,
+    resetsAt: [...s.resetsAt],
+    tracked: s.ate.n,
+    ate: ate4(s.ate),
+    finalError: (() => {
+      const c = s.chart[s.chart.length - 1];
+      return c ? c[1] : null;
+    })(),
+    lengthEst: s.lenEst,
+    lengthTrue: s.lenGt,
+    vioMs: s.msAvg,
+    gyroBias: r ? Array.from(r.gyroBias) : null,
+    gyroBiasTrue: s.gyroBias ?? null,
+  };
+}
+window.simSummary = () => (sim ? summary(sim) : null);
 
 const fmt = (v, d = 3) => (v == null || !isFinite(v) ? "–" : v.toFixed(d));
 function drawMetrics(s, r, err) {

@@ -56,6 +56,7 @@ jobs:
       - name: Check the visual-inertial SLAM simulator
         run: |
           for f in web/vio_sim/*.js; do node --check "$f"; done
+          node --check web/vio_sim/bench/run.mjs
           node web/vio_sim/vio_sim.test.mjs
       - name: Test G1 model and control without a GPU
         working-directory: web/rne_web_viewer
