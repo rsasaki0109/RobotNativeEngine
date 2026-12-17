@@ -915,6 +915,20 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
         count_vehicles(&city, &refs, &on_drive, mount, street.as_ref());
         return Ok(());
     }
+    if let Some(out) = std::env::args()
+        .skip_while(|a| a != "--export-scans")
+        .nth(1)
+    {
+        return export_scans(
+            &city,
+            &refs,
+            &on_drive,
+            mount,
+            street.as_ref(),
+            &map,
+            Path::new(&out),
+        );
+    }
     if std::env::args().any(|a| a == "--robust-match") {
         robust_match(&city, &refs, &on_drive, mount, street.as_ref(), &map);
         return Ok(());
@@ -1361,6 +1375,83 @@ impl Revisits {
             mount.tilt_rad.0.to_degrees()
         );
     }
+}
+
+/// Reach of the exported returns around the sensor, meters.
+const EXPORT_REACH_M: f64 = 45.0;
+
+/// `--export-scans OUT [--export-range FIRST,COUNT]`: for the scans
+/// FIRST..FIRST+COUNT of the drive (by default 300 and 150), writes the
+/// real returns and the simulated ones along the same beams (with
+/// `--sim-vehicles`, its traffic) within [`EXPORT_REACH_M`], as points in
+/// the level sensor frame, and each one's fit to the map from the true
+/// pose, for `urbannav_lidar_frames.py` to draw. Per scan: f64 GPS time
+/// of week, f32 real fit, f32 simulated fit, u32 real and u32 simulated
+/// point counts, then f32 x, y, z of each point, real first.
+fn export_scans(
+    city: &PlateauCity,
+    refs: &[Reference],
+    scans: &[&Scan],
+    mount: Mounting,
+    street: Option<&Street>,
+    map: &rne_slam::PointCloudMap,
+    out: &Path,
+) -> Result<(), String> {
+    let range: Vec<usize> = std::env::args()
+        .skip_while(|a| a != "--export-range")
+        .nth(1)
+        .map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect())
+        .unwrap_or_default();
+    let (first, count) = match range[..] {
+        [first, count] => (first, count),
+        _ => (300, 150),
+    };
+    let config = measuring_config();
+    let mut bytes = Vec::new();
+    let mut written = 0;
+    for scan in scans.iter().skip(first).take(count) {
+        let Some(mut s) = place(city, refs, scan, mount) else {
+            continue;
+        };
+        let tow = scan.unix_s - GPS_WEEK_START_UNIX_S;
+        if let Some(street) = street {
+            s.vehicles = street.around(city, &s, tow);
+        }
+        let fit = |simulated: bool| {
+            map.match_scan(&points(city, &s, simulated), s.sensor, s.z_m, &config)
+                .map_or(0.0, |m| m.fit_fraction)
+        };
+        let near = |r: f64| (MIN_RANGE_M..=EXPORT_REACH_M).contains(&r);
+        let real: Vec<Vec3> = s
+            .beams
+            .iter()
+            .filter_map(|b| b.range.filter(|&r| near(r)).map(|r| b.origin + b.dir * r))
+            .collect();
+        let sim: Vec<Vec3> = s
+            .beams
+            .iter()
+            .filter_map(|b| {
+                simulated_range(city, &s, b)
+                    .map(|(r, _)| r)
+                    .filter(|&r| near(r))
+                    .map(|r| b.origin + b.dir * r)
+            })
+            .collect();
+        bytes.extend(tow.to_le_bytes());
+        bytes.extend((fit(false) as f32).to_le_bytes());
+        bytes.extend((fit(true) as f32).to_le_bytes());
+        bytes.extend((real.len() as u32).to_le_bytes());
+        bytes.extend((sim.len() as u32).to_le_bytes());
+        for p in real.iter().chain(&sim) {
+            for v in [p.x, p.y, p.z] {
+                bytes.extend((v as f32).to_le_bytes());
+            }
+        }
+        written += 1;
+    }
+    std::fs::write(out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("  {written} scans written to {}", out.display());
+    Ok(())
 }
 
 /// Ways of matching a scan from a start off the truth, set side by side
