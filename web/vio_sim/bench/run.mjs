@@ -4,7 +4,8 @@
 //   node web/vio_sim/bench/run.mjs [--cases FILE] [--only NAME,...] [--jobs N]
 //     [--out results.json] [--baseline baseline.json] [--markdown FILE]
 //
-// Needs web/vio_sim/pkg (build.sh) and Playwright's Chromium. Each case sets
+// Needs web/vio_sim/pkg (build.sh), web/vio_sim/scenes (tools/make_scenes.sh)
+// and Playwright's Chromium. A case's `query` is added to the page's URL. Each case sets
 // the page's controls (by element id), runs to `seconds` of simulated time
 // and reads window.simResult. Runs are deterministic for a given browser and
 // renderer: simulated time does not depend on wall-clock speed.
@@ -67,7 +68,7 @@ async function runCase(c) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  await page.goto(url);
+  await page.goto(c.query ? `${url}?${c.query}` : url);
   await page.waitForFunction(() => typeof window.simSummary === "function");
   await page.evaluate(({ c }) => {
     const set = (id, v) => {

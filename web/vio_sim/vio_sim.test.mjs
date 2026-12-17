@@ -30,6 +30,7 @@ const finite = (v) => v.every(Number.isFinite);
 
 test("every scene builds finite, non-empty geometry", () => {
   for (const [key, scene] of Object.entries(SCENES)) {
+    if (scene.splat) continue; // a captured scene: its gaussians come from a file
     const b = new Builder(new StubMaterials());
     scene.build(b);
     let n = 0;

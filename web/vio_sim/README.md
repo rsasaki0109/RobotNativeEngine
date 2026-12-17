@@ -38,6 +38,16 @@ the estimator and its live phone demo.
   image with the IMU samples to `worker.js`, and draws the estimate against
   ground truth: aligned by yaw and translation at the first tracked frame
   (the drift view), and the ATE after the best 4-DoF alignment over the run.
+- `splat.js`: the renderer for captured scenes, 3D Gaussian Splatting in
+  WebGL2 with the same interface and pixel conventions: each gaussian's
+  covariance projected through the pinhole (EWA splatting), drawn as a quad,
+  blended back to front after a 16-bit counting sort by depth on the CPU.
+  Rolling-shutter bands, the lens, exposure and noise apply as to the built
+  scenes; its lighting is baked, so the lamps only dim it.
+- `tools/make_splat.mjs`, `tools/make_scenes.sh`: write `scenes/*.splat` (32
+  bytes a gaussian, most visible first) from RNE's splat environments, with
+  the manifest's transform and a turn that lines the room up with the
+  paths. Generated at build time, not committed.
 - `worker.js`: owns the visloc-rs `Vio` session in a Web Worker.
 - `vendor/three.js`: three.js r186 plus `OrbitControls`, bundled with esbuild
   (only the classes the page uses), for the map view. MIT, see
@@ -47,6 +57,20 @@ The camera pipeline follows the order of `rne_sensor`'s camera model
 (rolling-shutter bands, lens distortion, vignetting, exposure, noise), but is
 a separate JavaScript implementation: nothing here is compiled from the RNE
 crates yet.
+
+## Captured scenes
+
+**Dr Johnson's room** is RNE's `assets/environments/voxel51_drjohnson_3dgs`:
+the Deep Blending *Dr Johnson* capture as 3DGS from Voxel51's
+gaussian_splatting dataset (Apache-2.0), every fourth gaussian, DC colour
+only (see its `PROVENANCE.md`). Its scale is COLMAP's; a 3.2 m ceiling says
+it is close to metres, but nothing measured anchors it. The 769 thousand
+gaussians are a 25 MB download and want a GPU; `?splats=N` keeps the N most
+visible (the benchmark uses 150 000: at 60 000 the walls thin out and the
+estimate's scale goes wrong). Its paths look 50 degrees off the way they
+move and not square on to a close wall: where the capture's photos did not
+look, it is blurred and blank, and looking straight ahead gives a single
+camera too little parallax.
 
 ## Timing, latency and noise
 
@@ -70,7 +94,8 @@ people walking, the biases and the watchdog change live; **Shake** and
 
 ## Benchmark
 
-`bench/run.mjs` runs the cases in `bench/cases.json` (each scene's paths, and
+`bench/run.mjs` runs the cases in `bench/cases.json` (each scene's paths,
+Dr Johnson's with 150 000 gaussians, and
 the room and warehouse with a wide lens, a 20 ms rolling shutter, people
 walking or the lights going off) in headless Chromium, 25 s of simulated time
 each, and reports each run's 4-DoF ATE, resets and scale (estimated over true
@@ -97,6 +122,7 @@ there) and `window.simSummary()` (the summary now).
 
 ```bash
 web/vio_sim/build.sh                       # visloc-rs's wasm into web/vio_sim/pkg
+web/vio_sim/tools/make_scenes.sh           # the captured scenes into web/vio_sim/scenes
 python3 -m http.server -d web/vio_sim 8000 # then open http://127.0.0.1:8000/
 node web/vio_sim/vio_sim.test.mjs          # headless checks
 ```

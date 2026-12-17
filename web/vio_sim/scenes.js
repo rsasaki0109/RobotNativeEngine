@@ -514,6 +514,58 @@ export const SCENES = {
     ],
     view: { pos: [-40, -40, 30], target: [-15, 0, 2] },
   },
+  drjohnson: {
+    label: "Dr Johnson's room (real 3DGS capture)",
+    // A real room captured as 3D Gaussian Splatting (Deep Blending's Dr
+    // Johnson, from Voxel51's dataset, Apache-2.0, via RNE's
+    // assets/environments/voxel51_drjohnson_3dgs), turned so its length
+    // runs along x. Its scale is COLMAP's, which looks like metres (a 3.2 m
+    // ceiling) but has no measured anchor.
+    splat: {
+      url: "scenes/drjohnson.splat",
+      credit: "Dr Johnson: Deep Blending capture, 3DGS from Voxel51's gaussian_splatting dataset (Apache-2.0)",
+    },
+    build() {},
+    background: 0.3,
+    ambient: 0,
+    lights: [],
+    sun: null,
+    aoBox: null,
+    bounds: [-7.4, -3.3, 0, 6.3, 3.2, 3.4],
+    paths: {
+      walk: {
+        label: "Walk the length of the room, looking to the side",
+        pose(s) {
+          const q = shuttle(s, -4.8, 4.4, 0.7);
+          const step = 2 * Math.PI * 0.9 * s;
+          return {
+            p: [q.x, 0.15 + 0.35 * Math.sin(0.23 * s), 1.5 + 0.02 * Math.cos(step)],
+            // 50 degrees off the way it walks, for parallax, but not square
+            // on to a wall: close up, a capture is blurred and blank
+            // wherever its photos did not look.
+            yaw: q.heading + 0.9 + 0.25 * Math.sin(0.31 * s),
+            pitch: -0.08 + 0.08 * Math.sin(0.5 * s),
+            roll: 0.02 * Math.sin(step / 2),
+          };
+        },
+      },
+      orbit: {
+        label: "Circle in the far end, looking out",
+        pose(s) {
+          const a = 0.38 * s;
+          return {
+            p: [3.0 + 1.2 * Math.cos(a), 0.3 + 1.2 * Math.sin(a), 1.5 + 0.1 * Math.sin(1.1 * a)],
+            yaw: a + Math.PI / 2 - 0.75,
+            pitch: -0.05 + 0.1 * Math.sin(0.7 * s),
+            roll: 0.04 * Math.sin(0.6 * s),
+          };
+        },
+      },
+    },
+    manual: { p: [3.0, 0.3, 1.5], yaw: Math.PI, min: [-6.6, -1.2, 0.6], max: [5.6, 2.2, 2.8] },
+    people: [],
+    view: { pos: [-3, -12, 11], target: [0, 0, 1] },
+  },
   test: {
     label: "Test room (random shapes, the first version)",
     build: testRoom,

@@ -8,6 +8,7 @@ import { IMU_FROM_CAM_POSE, Motion, gaussian, mat, rng } from "./world.js";
 import { SCENES, personAt } from "./scenes.js";
 import { Materials } from "./textures.js";
 import { LENSES, Lens, SceneRenderer } from "./render.js";
+import { SplatRenderer, parseSplat } from "./splat.js";
 
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
@@ -184,10 +185,24 @@ const edgeBox = (x0, y0, z0, x1, y1, z1, color) => {
   l.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
   return l;
 };
-function showScene(sc, outlines) {
+function showScene(sc, outlines, splat = null) {
   if (statics) scene.remove(statics);
   statics = new THREE.Group();
   outlines.forEach((o, i) => statics.add(edgeBox(...o, i === 0 ? 0x4a525b : 0x5c656f)));
+  if (splat) {
+    // The most visible gaussians below the ceiling, as dim points, so the
+    // paths stay visible over them.
+    const top = sc.bounds[5] - 0.6, pos = [], col = [];
+    for (let i = 0; i < splat.count && pos.length < 3 * 50000; i++) {
+      if (splat.pos[3 * i + 2] > top) continue;
+      pos.push(splat.pos[3 * i], splat.pos[3 * i + 1], splat.pos[3 * i + 2]);
+      for (let j = 0; j < 3; j++) col.push((0.32 * splat.rgba[4 * i + j]) / 255);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
+    geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(col), 3));
+    statics.add(new THREE.Points(geo, new THREE.PointsMaterial({ size: 1.5, sizeAttenuation: false, vertexColors: true })));
+  }
   const [x0, y0, , x1, y1] = sc.bounds;
   const size = Math.ceil(Math.max(x1 - x0, y1 - y0));
   const grid = new THREE.GridHelper(size, size > 40 ? size / 5 : size, 0x2b3036, 0x2b3036);
@@ -302,6 +317,33 @@ let sim = null; // the current run
 let runId = 0;
 let lastRenderer = null;
 const materialCache = new Map();
+const splatCache = new Map();
+
+/** A captured scene's gaussians, fetched once (with progress) and parsed.
+ * `?splats=N` keeps the N most visible, for slow renderers. */
+async function loadSplat(sc) {
+  if (splatCache.has(sc.splat.url)) return splatCache.get(sc.splat.url);
+  const res = await fetch(sc.splat.url);
+  if (!res.ok) throw new Error(`${sc.splat.url}: HTTP ${res.status}`);
+  const total = +res.headers.get("content-length") || 0;
+  const parts = [];
+  let got = 0;
+  for (const reader = res.body.getReader(); ; ) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    setStatus("init", "Loading the capture", total ? `${(got / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(1)} MB` : `${(got / 1e6).toFixed(1)} MB`);
+  }
+  const bytes = new Uint8Array(got);
+  for (let o = 0, i = 0; i < parts.length; o += parts[i].length, i++) bytes.set(parts[i], o);
+  setStatus("init", "Preparing the gaussians", "");
+  await new Promise((r) => setTimeout(r, 20));
+  const cap = +new URLSearchParams(location.search).get("splats") || Infinity;
+  const splat = parseSplat(bytes.buffer, cap);
+  splatCache.set(sc.splat.url, splat);
+  return splat;
+}
 
 for (const b of ["b-start", "b-go"]) $(b).addEventListener("click", () => start().catch((err) => showError(String(err?.message ?? err))));
 $("b-pause").addEventListener("click", togglePause);
@@ -332,12 +374,16 @@ async function start() {
   setStatus("init", "Building the scene", "");
   await new Promise((r) => setTimeout(r, 20)); // let the status paint
   if (id !== runId) return;
-  if (!materialCache.has(scn.scene)) materialCache.set(scn.scene, new Materials(3));
+  const splat = sc.splat ? await loadSplat(sc) : null;
+  if (id !== runId) return;
+  if (!splat && !materialCache.has(scn.scene)) materialCache.set(scn.scene, new Materials(3));
   lastRenderer?.dispose();
   const lens = new Lens(scn.width, scn.height, scn.k, LENSES[scn.lens]);
-  const renderer = new SceneRenderer(lens.render.width, lens.render.height, lens.render.k, sc, materialCache.get(scn.scene));
+  const renderer = splat
+    ? new SplatRenderer(lens.render.width, lens.render.height, lens.render.k, sc, splat)
+    : new SceneRenderer(lens.render.width, lens.render.height, lens.render.k, sc, materialCache.get(scn.scene));
   lastRenderer = renderer;
-  showScene(sc, renderer.outlines);
+  showScene(sc, renderer.outlines, splat);
   const spf = IMU_RATE / scn.fps;
   const noise = (d) => d * Math.max(scn.imuNoise, 0.05);
   const rig = {

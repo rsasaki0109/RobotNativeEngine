@@ -54,6 +54,16 @@
     "resets": 0,
     "scale": 0.9965
   },
+  "drjohnson-walk": {
+    "ate": 0.118,
+    "resets": 0,
+    "scale": 0.983
+  },
+  "drjohnson-orbit": {
+    "ate": 0.062,
+    "resets": 0,
+    "scale": 0.977
+  },
   "street-drive": {
     "ate": 31.4578,
     "resets": 1,
