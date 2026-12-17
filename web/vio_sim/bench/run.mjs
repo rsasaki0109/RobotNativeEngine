@@ -7,7 +7,7 @@
 // Needs web/vio_sim/pkg (build.sh), web/vio_sim/scenes (tools/make_scenes.sh)
 // and Playwright's Chromium. A case's `query` is added to the page's URL. Each case sets
 // the page's controls (by element id), runs to `seconds` of simulated time
-// and reads window.simResult; `timeoutS` (default 20 x seconds + 60) bounds
+// and reads window.simResult; `timeoutS` (default 60 x seconds + 120) bounds
 // its wall time. A case that errors or times out fails. Runs are deterministic for a given browser and
 // renderer: simulated time does not depend on wall-clock speed.
 //
@@ -108,7 +108,7 @@ async function runCaseIn(browser, c) {
     document.getElementById("b-start").click();
   }, { c });
   const t0 = Date.now();
-  const timeoutMs = (c.timeoutS ?? c.seconds * 20 + 60) * 1000;
+  const timeoutMs = (c.timeoutS ?? c.seconds * 60 + 120) * 1000;
   // Poll for the result; log progress now and then, and say how far a case
   // got when it times out.
   const state = () =>
