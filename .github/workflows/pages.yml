@@ -4,12 +4,14 @@ on:
     branches: [main]
     paths:
       - "web/rne_web_viewer/**"
+      - "web/vio_sim/**"
       - "crates/**"
       - "assets/robots/g1_description/**"
       - ".github/workflows/pages.yml"
   pull_request:
     paths:
       - "web/rne_web_viewer/**"
+      - "web/vio_sim/**"
       - "crates/**"
       - "assets/robots/g1_description/**"
       - ".github/workflows/pages.yml"
@@ -51,6 +53,10 @@ jobs:
           node web/rne_web_viewer/controls.test.cjs
           node web/rne_web_viewer/replay.test.cjs
           node web/rne_web_viewer/scene_editor.test.cjs
+      - name: Check the visual-inertial SLAM simulator
+        run: |
+          for f in web/vio_sim/*.js; do node --check "$f"; done
+          node web/vio_sim/vio_sim.test.mjs
       - name: Test G1 model and control without a GPU
         working-directory: web/rne_web_viewer
         run: cargo test --locked --lib
@@ -62,6 +68,15 @@ jobs:
       - name: Build a relocatable static bundle
         working-directory: web/rne_web_viewer
         run: trunk build --release --public-url "./"
+      # The simulator is static JavaScript; its estimator is visloc-rs's
+      # wasm build at the commit in web/vio_sim/VISLOC_REV.
+      - name: Build the visual-inertial SLAM simulator
+        run: |
+          web/vio_sim/build.sh
+          mkdir -p web/rne_web_viewer/dist/vio_sim
+          cp -r web/vio_sim/index.html web/vio_sim/*.js web/vio_sim/vendor web/vio_sim/pkg web/rne_web_viewer/dist/vio_sim/
+          test -f web/rne_web_viewer/dist/vio_sim/pkg/visloc_wasm_bg.wasm
+          test -f web/rne_web_viewer/dist/vio_sim/vendor/three.js
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/rne_web_viewer/dist
