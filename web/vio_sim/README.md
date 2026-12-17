@@ -111,7 +111,10 @@ The `VIO simulator benchmark` workflow runs it on every pull request that
 touches `web/vio_sim/` (a `VISLOC_REV` bump included) and fails when a gated
 case resets more often than in `bench/baseline.json`, or its ATE exceeds
 1.5 × the baseline's + 3 cm. `street-drive` is not gated: the estimate is
-expected to fail there (far points, fast motion). To accept new numbers,
+expected to fail there (far points, fast motion). The workflow passes `--ci`,
+which skips the Dr Johnson cases (`"ci": false`): SwiftShader on a hosted
+runner draws the splats about 20 × slower than a desktop CPU, over an hour a
+case, so run those locally when the splat renderer or that scene changes. To accept new numbers,
 copy the workflow's `results.json` into `bench/baseline.json`.
 
 The page exposes what the benchmark reads: `window.simStopAt` (seconds of

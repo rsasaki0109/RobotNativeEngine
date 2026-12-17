@@ -2,7 +2,7 @@
 // run's 4-DoF ATE, resets and scale against an optional baseline.
 //
 //   node web/vio_sim/bench/run.mjs [--cases FILE] [--only NAME,...] [--jobs N]
-//     [--out results.json] [--baseline baseline.json] [--markdown FILE]
+//     [--out results.json] [--baseline baseline.json] [--markdown FILE] [--ci]
 //
 // Needs web/vio_sim/pkg (build.sh), web/vio_sim/scenes (tools/make_scenes.sh)
 // and Playwright's Chromium. A case's `query` is added to the page's URL. Each case sets
@@ -10,6 +10,10 @@
 // and reads window.simResult; `timeoutS` (default 20 x seconds + 60) bounds
 // its wall time. A case that errors or times out fails. Runs are deterministic for a given browser and
 // renderer: simulated time does not depend on wall-clock speed.
+//
+// --ci skips the cases marked `"ci": false` (the splat scene: SwiftShader on a
+// hosted runner draws it about 20x slower than on a desktop CPU, over an hour
+// a case) and lists them as skipped.
 //
 // With --baseline, a gated case fails when it resets more often than its
 // baseline, or when its ATE exceeds 1.5 x the baseline's + 3 cm.
@@ -31,14 +35,17 @@ const opt = (name, def) => {
 };
 const casesFile = opt("cases", join(here, "cases.json"));
 const only = opt("only", "") ? opt("only").split(",") : null;
+const ci = args.includes("--ci");
 const jobs = +opt("jobs", 2);
 const outFile = opt("out", null);
 const baselineFile = opt("baseline", null);
 const markdownFile = opt("markdown", process.env.GITHUB_STEP_SUMMARY || null);
 
 const spec = JSON.parse(await readFile(casesFile, "utf8"));
-const cases = spec.cases
-  .filter((c) => !only || only.includes(c.name))
+const selected = spec.cases.filter((c) => !only || only.includes(c.name));
+const skipped = ci ? selected.filter((c) => c.ci === false).map((c) => c.name) : [];
+const cases = selected
+  .filter((c) => !skipped.includes(c.name))
   .map((c) => ({
     gate: true,
     ...spec.defaults,
@@ -191,6 +198,7 @@ const md = [
     `| ${r.name}${r.gate ? "" : " (not gated)"} | ${fmt(r.ate)} | ${b ? fmt(b.ate) : "–"} | ${r.resets ?? "–"} | ${fmt(r.scale)} | ${fmt(r.finalError)} | ${v.ok ? "✅" : "❌"} ${v.why} |`,
   ),
   "",
+  ...(skipped.length ? [`Skipped on CI (too slow on a hosted runner; run them locally): ${skipped.join(", ")}.`, ""] : []),
 ].join("\n");
 console.log(md);
 if (markdownFile) await appendFile(markdownFile, md + "\n");

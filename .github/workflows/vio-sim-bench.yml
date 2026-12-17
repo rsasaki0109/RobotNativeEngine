@@ -10,7 +10,6 @@ on:
   pull_request:
     paths:
       - "web/vio_sim/**"
-      - "assets/environments/voxel51_drjohnson_3dgs/**"
       - ".github/workflows/vio-sim-bench.yml"
   workflow_dispatch:
 
@@ -36,10 +35,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Build visloc-rs's wasm VIO and the captured scenes
-        run: |
-          web/vio_sim/build.sh
-          web/vio_sim/tools/make_scenes.sh
+      # The captured scenes (tools/make_scenes.sh) are not built: --ci skips
+      # the cases that need them.
+      - name: Build visloc-rs's wasm VIO
+        run: web/vio_sim/build.sh
       - name: Install Playwright's Chromium
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
@@ -48,7 +47,7 @@ jobs:
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
         run: |
-          node web/vio_sim/bench/run.mjs --jobs 4 \
+          node web/vio_sim/bench/run.mjs --ci --jobs 4 \
             --baseline web/vio_sim/bench/baseline.json --out results.json
       - uses: actions/upload-artifact@v4
         if: always()
