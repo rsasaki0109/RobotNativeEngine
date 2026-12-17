@@ -63,9 +63,20 @@ const server = createServer(async (req, res) => {
 await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
 const url = `http://127.0.0.1:${server.address().port}/`;
 
-const browser = await chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+const launch = () => chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 
+// Each case gets its own browser: pages of one browser share its GPU process,
+// so one heavy case (a splat scene on SwiftShader) would starve the others.
 async function runCase(c) {
+  const browser = await launch();
+  try {
+    return await runCaseIn(browser, c);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function runCaseIn(browser, c) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -91,7 +102,6 @@ async function runCase(c) {
   const timeoutMs = (c.timeoutS ?? c.seconds * 20 + 60) * 1000;
   const handle = await page.waitForFunction(() => window.simResult, null, { timeout: timeoutMs, polling: 500 });
   const r = await handle.jsonValue();
-  await page.close();
   if (errors.length) throw new Error(`${c.name}: ${errors.join("; ")}`);
   return {
     name: c.name,
@@ -129,7 +139,6 @@ await Promise.all(
     }
   }),
 );
-await browser.close();
 server.close();
 results.sort((a, b) => cases.findIndex((c) => c.name === a.name) - cases.findIndex((c) => c.name === b.name));
 
