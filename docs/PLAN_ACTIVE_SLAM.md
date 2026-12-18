@@ -1377,6 +1377,24 @@ meetings. The surface seen is 47.0 % without and 47.9 % with, so the
 trips cost no coverage. Four pairs, with the paired differences
 spread by 0.11 m, are still too few to call the gain certain.
 
+[![Drones 1 and 3 correcting each other's estimates over Dogenzaka](media/visual-slam-aerial-meet.png)](media/visual-slam-aerial-meet.mp4)
+
+The video is the weight-12 run with meetings, from above. Each drone's
+true path is faint, the pose it steered on is in its colour, and the
+error between the two is red. The grey dots are the drones' visloc-rs
+landmarks. Around the two meetings that moved an estimate by more than
+0.25 m, the view zooms in and slows. At 130.5 s drone 3 matched drone 1's
+frame from 14 s and went from 0.62 m to 0.09 m. At 239.2 s drone 1
+matched drone 3's frame and went from 0.58 m to 0.12 m. On the right
+is each drone's error against time, with each meeting marked. The tool
+reads only the run's trajectories, landmarks and log, so the images can
+be deleted first. The truth places each drone's frame on the city for
+the picture only:
+
+```bash
+python3 tools/aerial_meet_video.py $S/mt12 $S/mt12.log docs/media/visual-slam-aerial-meet.mp4
+```
+
 ```bash
 cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
   --city target/plateau/tokyo23_1k --drones 3 --meet --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/meet
