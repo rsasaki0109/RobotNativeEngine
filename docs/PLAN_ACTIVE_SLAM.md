@@ -1377,6 +1377,29 @@ meetings. The surface seen is 47.0 % without and 47.9 % with, so the
 trips cost no coverage. Four pairs, with the paired differences
 spread by 0.11 m, are still too few to call the gain certain.
 
+A kept frame holds the estimate the drone had when it took it. Later
+loop closures do not move it, so a late match can pass drift on. A
+trial moved each kept frame after every correction to where the
+drone's pose graph now puts it: the correction of the last keyframe
+before the frame, applied to the frame's VIO pose. The same four
+weights were flown again with `--meet` and this re-placement. The
+drones moved their kept frames by 30 m to 160 m each over a run.
+
+| `--nbv-weight` | with `--meet` | with re-placement: drones 1 / 2 / 3, mean | surface seen |
+|---|---|---|---|
+| 10 | 0.36 | 0.77 / 0.21 / 0.32, 0.43 | 49.5 % |
+| 12 | 0.38 | 0.44 / 0.21 / 0.26, 0.30 | 52.2 % |
+| 15 | 0.39 | 0.83 / 0.21 / 0.33, 0.46 | 42.9 % |
+| 18 | 0.30 | 0.38 / 0.23 / 0.44, 0.35 | 50.3 % |
+
+The mean is 0.39 m, against 0.36 m without the re-placement; it won
+one pair of four. Drone 3 did better in three of the four runs. Drone
+1 lost the runs at weights 10 and 15: late in each, its revisits to
+drone 3's frame from 14 s ended without a match, and it drifted to
+about 1.5 m. That frame is from before any correction, so the
+re-placement barely moved it. The difference, 0.03 m, is well inside
+the spread between runs, so the re-placement was left out.
+
 [![Drones 1 and 3 correcting each other's estimates over Dogenzaka](media/visual-slam-aerial-meet.png)](media/visual-slam-aerial-meet.mp4)
 
 The video is the weight-12 run with meetings, from above. Each drone's
