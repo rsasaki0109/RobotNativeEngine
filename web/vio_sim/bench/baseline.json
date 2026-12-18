@@ -1,13 +1,13 @@
 {
   "room-orbit": {
-    "ate": 0.1148,
+    "ate": 0.1506,
     "resets": 0,
-    "scale": 1.0073
+    "scale": 0.9836
   },
   "room-walk": {
-    "ate": 0.0351,
+    "ate": 0.0695,
     "resets": 0,
-    "scale": 1.007
+    "scale": 1.0102
   },
   "corridor-forward": {
     "ate": 0.0599,
@@ -35,19 +35,19 @@
     "scale": 1.1267
   },
   "room-orbit-wide-lens": {
-    "ate": 0.232,
+    "ate": 0.229,
     "resets": 0,
-    "scale": 0.9236
+    "scale": 0.9081
   },
   "room-orbit-rolling-shutter": {
-    "ate": 0.1512,
+    "ate": 0.207,
     "resets": 0,
-    "scale": 1.0099
+    "scale": 0.9101
   },
   "room-orbit-people": {
-    "ate": 0.4143,
+    "ate": 0.211,
     "resets": 0,
-    "scale": 0.8386
+    "scale": 0.9236
   },
   "warehouse-aisles-blackout": {
     "ate": 0.0291,
