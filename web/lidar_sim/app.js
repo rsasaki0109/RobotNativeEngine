@@ -1,0 +1,734 @@
+// The page: controls, the two workers (worker.js: sensors and odometry; backend_worker.js: the
+// graph backend) and the three.js view of the scene, the scan, the map, the trajectories and the
+// loop edges. The world is z-up, in metres.
+import * as THREE from './vendor/three.js';
+import { OrbitControls } from './vendor/three.js';
+
+const { SCENES, PLATFORMS, startOf } = self.LidarSimScenes;
+const { Track, compose } = self.LidarSimPipeline;
+
+// --- text --------------------------------------------------------------------------------------
+const TEXT = {
+  ja: {
+    title: 'LiDAR SLAM シミュレータ',
+    lede: 'Robot Native Engine が模擬する Livox Mid-360 と IMU を持ってシーンを移動し、lidar_slam の RKO-LIO オドメトリと graph_based_slam バックエンド（ROS 2 ノードと同じ C++ を WebAssembly にしたもの）が地図を作ります。真値と比べて誤差を見られます。',
+    h_world: 'ワールド', scene: 'シーン', platform: 'プラットフォーム', drive: '移動',
+    drive_auto: 'ルートを自動走行', drive_manual: '手動（W A S D または矢印キー）', laps: '周回数',
+    h_sensors: 'センサ', imu_noise: 'IMU ノイズとバイアス', range_noise: 'LiDAR 測距ノイズ（1σ）', seed: '乱数シード',
+    h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
+    place_hint: 'オドメトリがずれていても再訪を見つけますが、倉庫の同じ形の通路では誤ったループを作ります。オフではオドメトリの位置の近くだけを探します。',
+    start: '開始', pause: '一時停止', resume: '再開', stop: '停止', speed: '速度', speed_max: '最速',
+    h_view: '表示', camera: 'カメラ', cam_chase: 'プラットフォームの後ろ', cam_orbit: '自由回転（ドラッグ）', cam_top: '真上から',
+    show_world: 'シーンの形状', show_scan: '現在のスキャン', show_map: 'SLAM の地図', show_odom: 'オドメトリの軌跡',
+    about: 'センサ: <a href="https://github.com/rsasaki0109/RobotNativeEngine">Robot Native Engine</a> の Livox Mid-360 モデル（<code>rne_sensor</code>: 実機に合わせた非繰り返しパターン、測距ノイズ、検出しきい値、移動中のスイープでの点ごとの時刻）と 200 Hz の IMU を Rust からコンパイルしたもの。SLAM: <a href="https://github.com/rsasaki0109/lidar_slam">lidar_slam</a> の RKO-LIO と graph_based_slam（<code>LIDARSLAM_REV</code> のコミット）。地図は開始姿勢だけで世界に置いているので、見えるずれは推定そのもののずれです。ATE はヨーと並進の最良の位置合わせ後の値です。',
+    vio_link: 'Visual-inertial SLAM シミュレータ', js_link: 'lidar_slam の 3D 解説版（JavaScript の SLAM）',
+    loading: 'WebAssembly モジュールを読み込み中…',
+    t_time: '時間', t_dist: '移動距離', t_points: '点 / スキャン', t_submaps: 'サブマップ', t_ate: 'ATE', t_now: '現在の誤差',
+    t_odom: 'オドメトリ（RKO-LIO）', t_slam: 'SLAM（ループ閉じ込み後）', t_loops: '閉じたループ',
+    t_ms: 'ms / フレーム: センサ · オドメトリ · バックエンド', t_rt: 'シミュレーション時間 / 実時間',
+    l_truth: '真値', l_odom: 'オドメトリ', l_slam: 'SLAM', l_loop: 'ループ', l_scan: '現在のスキャン',
+    keys: 'W/↑ 前進 · S/↓ 後退 · A D/← → 旋回',
+    s_ready: '開始を押してください。', s_init: '静止して重力方向を推定中（RKO-LIO の初期化）…',
+    s_running: '走行中', s_done: '完了: ルートを走り終えました。', s_stopped: '停止しました。',
+    s_backend: (n) => `バックエンドが ${n} フレーム遅れています（ループ探索中）。`,
+    s_waiting: 'バックエンドを待っています（ループ探索中）…', s_collided: '障害物に当たりました。',
+    s_error: 'エラー: ', lap: (a, b) => `周回 ${a} / ${b}`,
+    p_handheld: '人が手で持って歩く: 1.3 m の高さ、歩行の上下動と揺れ。RKO-LIO は歩行用プリセット。',
+    p_wheeled: '0.6 m の高さの車輪ロボット: 平坦な床の上の小さな振動だけ。RKO-LIO は Mid-360 の標準プリセット。',
+    p_quadruped: '0.45 m の高さの四足ロボット（トロット 3 Hz）: 細かい上下動と揺れ。RKO-LIO は歩行用プリセット。',
+    p_cart: '1.0 m の高さの台車、最大 4 m/s: 速く、振動あり。RKO-LIO は Mid-360 の標準プリセット。',
+  },
+  en: {
+    resume: 'Resume',
+    s_ready: 'Press Start.', s_init: 'Standing still while RKO-LIO estimates gravity…',
+    s_running: 'Running', s_done: 'Done: the route is complete.', s_stopped: 'Stopped.',
+    s_backend: (n) => `The backend is ${n} frames behind (searching for loops).`,
+    s_waiting: 'Waiting for the backend (searching for loops)…', s_collided: 'Ran into an obstacle.',
+    s_error: 'Error: ', lap: (a, b) => `lap ${a} of ${b}`,
+    p_handheld: 'Carried by a person walking: 1.3 m up, with the bob and sway of the gait. RKO-LIO walking preset.',
+    p_wheeled: 'A wheeled robot, 0.6 m up: only a little vibration on a flat floor. RKO-LIO Mid-360 default preset.',
+    p_quadruped: 'A quadruped trotting at 3 Hz, 0.45 m up: quick bob and sway. RKO-LIO walking preset.',
+    p_cart: 'A cart, 1.0 m up, up to 4 m/s: fast, with vibration. RKO-LIO Mid-360 default preset.',
+  },
+};
+const english = {};
+for (const el of document.querySelectorAll('[data-i18n]')) english[el.dataset.i18n] = el.textContent;
+for (const el of document.querySelectorAll('[data-i18n-html]')) english[el.dataset.i18nHtml] = el.innerHTML;
+const langParam = new URLSearchParams(location.search).get('lang');
+let lang = langParam ? (langParam === 'ja' ? 'ja' : 'en') : ((navigator.language || '').startsWith('ja') ? 'ja' : 'en');
+const tr = (key, ...args) => {
+  const v = (TEXT[lang] && TEXT[lang][key]) ?? TEXT.en[key] ?? english[key] ?? key;
+  return typeof v === 'function' ? v(...args) : v;
+};
+function applyLanguage() {
+  document.documentElement.lang = lang;
+  for (const el of document.querySelectorAll('[data-i18n]')) el.textContent = tr(el.dataset.i18n);
+  for (const el of document.querySelectorAll('[data-i18n-html]')) el.innerHTML = tr(el.dataset.i18nHtml);
+  $('lang').textContent = lang === 'ja' ? 'English' : '日本語';
+  fillSelects();
+  updateLabels();
+  setStatus(statusKey, statusArgs, statusClass);
+  $('pause').textContent = tr(paused ? 'resume' : 'pause');
+}
+
+const $ = (id) => document.getElementById(id);
+
+// --- controls ----------------------------------------------------------------------------------
+function fillSelects() {
+  const scene = $('scene').value || 'office';
+  $('scene').innerHTML = '';
+  for (const s of Object.values(SCENES)) $('scene').add(new Option(s.name[lang], s.id, false, s.id === scene));
+  const platform = $('platform').value;
+  $('platform').innerHTML = '';
+  for (const id of SCENES[$('scene').value].platforms) {
+    $('platform').add(new Option(PLATFORMS[id].name[lang], id, false, id === platform));
+  }
+  $('platform-hint').textContent = tr(`p_${$('platform').value}`);
+}
+function updateLabels() {
+  $('laps-out').textContent = $('laps').value;
+  $('imu-out').textContent = `× ${Number($('imu').value).toFixed(1)}`;
+  $('range-out').textContent = `${Number($('range').value).toFixed(1)} cm`;
+}
+$('scene').addEventListener('change', () => {
+  $('platform').value = '';
+  fillSelects();
+  $('laps').value = SCENES[$('scene').value].laps;
+  updateLabels();
+  buildWorld(SCENES[$('scene').value]);
+});
+$('platform').addEventListener('change', () => { $('platform-hint').textContent = tr(`p_${$('platform').value}`); });
+for (const id of ['laps', 'imu', 'range']) $(id).addEventListener('input', updateLabels);
+$('lang').addEventListener('click', () => { lang = lang === 'ja' ? 'en' : 'ja'; applyLanguage(); });
+
+let statusKey = 's_ready';
+let statusArgs = [];
+let statusClass = '';
+function setStatus(key, args = [], cls = '') {
+  statusKey = key;
+  statusArgs = args;
+  statusClass = cls;
+  const el = $('status');
+  el.textContent = key === 'raw' ? args[0] : tr(key, ...args);
+  el.className = `status ${cls}`;
+}
+
+// --- three.js ----------------------------------------------------------------------------------
+const canvas = $('view');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+const scene3 = new THREE.Scene();
+scene3.background = new THREE.Color(0x0e1012);
+const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 2000);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+scene3.add(new THREE.HemisphereLight(0xdde6ee, 0x2a2622, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(30, -20, 60);
+scene3.add(sun);
+
+const COLORS = {
+  floor: 0x2a2e33, ground: 0x263228, wall: 0xb9c0c7, pillar: 0x9aa3ac, cabinet: 0x8c7a62, desk: 0x7d6a52,
+  plant: 0x4f8a55, upright: 0x3d6fb3, beam: 0xd9822b, pallet: 0xb58b57, forklift: 0xe0b23c,
+  building: 0x8e98a3, car: 0x7a8fb0, curb: 0x777777, bench: 0x8c7a62, trunk: 0x6b4f37, crown: 0x4d7f46, pole: 0xaaaaaa,
+};
+const worldGroup = new THREE.Group();
+scene3.add(worldGroup);
+function buildWorld(scene) {
+  for (const c of [...worldGroup.children]) {
+    worldGroup.remove(c);
+    c.geometry?.dispose();
+  }
+  const materials = new Map();
+  const material = (kind) => {
+    if (!materials.has(kind)) {
+      const ground = kind === 'floor' || kind === 'ground';
+      materials.set(kind, new THREE.MeshLambertMaterial({
+        color: COLORS[kind] ?? 0x999999, transparent: !ground, opacity: ground ? 1 : kind === 'wall' || kind === 'building' ? 0.16 : 0.45,
+        depthWrite: ground,
+      }));
+    }
+    return materials.get(kind);
+  };
+  const edges = new THREE.LineBasicMaterial({ color: 0x6d7680, transparent: true, opacity: 0.55 });
+  for (const b of scene.boxes) {
+    if (b.hidden) continue;
+    const geometry = new THREE.BoxGeometry(...b.size);
+    const mesh = new THREE.Mesh(geometry, material(b.kind));
+    mesh.position.set(...b.center);
+    mesh.rotation.z = b.yaw_rad;
+    if (b.kind === 'floor' || b.kind === 'ground') mesh.position.z -= 0.02;
+    worldGroup.add(mesh);
+    if (b.kind === 'wall' || b.kind === 'building') {
+      const lines = new THREE.LineSegments(new THREE.EdgesGeometry(geometry), edges);
+      lines.position.copy(mesh.position);
+      lines.rotation.z = b.yaw_rad;
+      worldGroup.add(lines);
+    }
+  }
+  for (const c of scene.cylinders) {
+    const h = c.z_m[1] - c.z_m[0];
+    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(c.radius_m, c.radius_m, h, 16), material(c.kind));
+    mesh.rotation.x = Math.PI / 2;
+    mesh.position.set(c.center[0], c.center[1], c.z_m[0] + h / 2);
+    worldGroup.add(mesh);
+  }
+  // The route, faintly.
+  const route = scene.route.concat([scene.route[0]]).map(([x, y]) => new THREE.Vector3(x, y, 0.02));
+  worldGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(route),
+    new THREE.LineBasicMaterial({ color: 0x4b545d, transparent: true, opacity: 0.6 })));
+  const [x, y, yaw] = startOf(scene);
+  placePlatform([x, y, 1, 0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]);
+  resetCamera([x, y, 1], yaw);
+}
+
+/** A growing line or point buffer. */
+class Growing {
+  constructor(object, capacity = 4096) {
+    this.object = object;
+    this.count = 0;
+    this.allocate(capacity);
+  }
+  allocate(capacity) {
+    const old = this.object.geometry.getAttribute('position');
+    const positions = new Float32Array(capacity * 3);
+    if (old) positions.set(old.array.subarray(0, this.count * 3));
+    const attribute = new THREE.BufferAttribute(positions, 3);
+    attribute.setUsage(THREE.DynamicDrawUsage);
+    this.object.geometry.setAttribute('position', attribute);
+    if (this.colors) {
+      const colors = new Float32Array(capacity * 3);
+      const oldColors = this.object.geometry.getAttribute('color');
+      if (oldColors) colors.set(oldColors.array.subarray(0, this.count * 3));
+      this.object.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    }
+    this.capacity = capacity;
+  }
+  push(x, y, z, color) {
+    if (this.count >= this.capacity) this.allocate(this.capacity * 2);
+    const p = this.object.geometry.getAttribute('position');
+    p.array[this.count * 3] = x;
+    p.array[this.count * 3 + 1] = y;
+    p.array[this.count * 3 + 2] = z;
+    if (color) this.object.geometry.getAttribute('color').array.set(color, this.count * 3);
+    this.count += 1;
+  }
+  clear() { this.count = 0; this.commit(); }
+  commit() {
+    const geometry = this.object.geometry;
+    geometry.setDrawRange(0, this.count);
+    geometry.getAttribute('position').needsUpdate = true;
+    if (this.colors) geometry.getAttribute('color').needsUpdate = true;
+    geometry.computeBoundingSphere();
+  }
+}
+const line = (color, opacity = 1) => new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }));
+const truthLine = new Growing(line(0xd9dde1));
+const odomLine = new Growing(line(0xf0a04b, 0.9));
+const slamLine = new Growing(line(0x5aa9f0));
+for (const g of [truthLine, odomLine, slamLine]) { g.object.frustumCulled = false; scene3.add(g.object); }
+slamLine.object.position.z = 0.01;
+
+const scanPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xff5d8f, size: 0.035, sizeAttenuation: true }));
+scanPoints.frustumCulled = false;
+scene3.add(scanPoints);
+const loopLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe05ad0 }));
+loopLines.frustumCulled = false;
+scene3.add(loopLines);
+const nodePoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0x5aa9f0, size: 6, sizeAttenuation: false }));
+nodePoints.frustumCulled = false;
+scene3.add(nodePoints);
+
+// The platform: a cone pointing forward at the true pose.
+const platformMesh = new THREE.Group();
+const body = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.8, 16), new THREE.MeshLambertMaterial({ color: 0xe0835c }));
+body.rotation.z = -Math.PI / 2;
+platformMesh.add(body);
+const sensorMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.065, 20), new THREE.MeshLambertMaterial({ color: 0xe8eae6 }));
+sensorMesh.rotation.x = Math.PI / 2;
+sensorMesh.position.z = 0.1;
+platformMesh.add(sensorMesh);
+scene3.add(platformMesh);
+function placePlatform(pose) {
+  platformMesh.position.set(pose[0], pose[1], pose[2]);
+  platformMesh.quaternion.set(pose[3], pose[4], pose[5], pose[6]);
+}
+
+// The map: points of each submap under its pose-graph correction, all under the start transform.
+const mapRoot = new THREE.Group();
+mapRoot.matrixAutoUpdate = false;
+scene3.add(mapRoot);
+const submapClouds = new Map();
+let mapHeight = [0, 3];
+let drawBelow = Infinity;
+function heightColor(z) {
+  const f = Math.max(0, Math.min(1, (z - mapHeight[0]) / (mapHeight[1] - mapHeight[0])));
+  // Blue (low) through cyan and green to yellow (high).
+  const stops = [[0.15, 0.35, 0.85], [0.1, 0.75, 0.85], [0.35, 0.85, 0.35], [0.95, 0.85, 0.3]];
+  const s = f * (stops.length - 1);
+  const i = Math.min(stops.length - 2, Math.floor(s));
+  const u = s - i;
+  return stops[i].map((c, k) => c + (stops[i + 1][k] - c) * u);
+}
+const mapMaterial = new THREE.PointsMaterial({ size: 0.045, vertexColors: true, sizeAttenuation: true });
+function addMapPoints(submap, points, sensorHeight) {
+  let cloud = submapClouds.get(submap);
+  if (!cloud) {
+    const object = new THREE.Points(new THREE.BufferGeometry(), mapMaterial);
+    object.matrixAutoUpdate = false;
+    object.frustumCulled = false;
+    cloud = new Growing(object, 2048);
+    cloud.colors = true;
+    cloud.allocate(2048);
+    submapClouds.set(submap, cloud);
+    mapRoot.add(object);
+    setSubmapMatrix(submap);
+  }
+  for (let i = 0; i < points.length; i += 3) {
+    const z = points[i + 2] + sensorHeight;
+    if (z < drawBelow) cloud.push(points[i], points[i + 1], points[i + 2], heightColor(z));
+  }
+  cloud.commit();
+}
+const matrixOf = (pose) => new THREE.Matrix4().compose(
+  new THREE.Vector3(pose[0], pose[1], pose[2]), new THREE.Quaternion(pose[3], pose[4], pose[5], pose[6]), new THREE.Vector3(1, 1, 1));
+function setSubmapMatrix(submap) {
+  const cloud = submapClouds.get(submap);
+  if (!cloud || !track) return;
+  cloud.object.matrix.copy(matrixOf(track.correction(submap)));
+  cloud.object.matrixWorldNeedsUpdate = true;
+}
+
+// --- camera ------------------------------------------------------------------------------------
+let followed = new THREE.Vector3();
+function resetCamera(p, yaw) {
+  followed.set(p[0], p[1], p[2]);
+  controls.target.copy(followed);
+  const mode = $('camera').value;
+  if (mode === 'top') camera.position.set(p[0], p[1] - 0.01, p[2] + topHeight());
+  else camera.position.set(p[0] - 9 * Math.cos(yaw), p[1] - 9 * Math.sin(yaw), p[2] + 6);
+  controls.update();
+}
+let chaseYaw = 0;
+/** How high the top view looks from: about half the scene's size. */
+function topHeight() {
+  const [x0, y0, x1, y1] = SCENES[$('scene').value].bounds;
+  return Math.max(30, Math.min(110, 0.55 * Math.max(x1 - x0, y1 - y0)));
+}
+function followCamera(pose, dt) {
+  const p = new THREE.Vector3(pose[0], pose[1], pose[2]);
+  const mode = $('camera').value;
+  const q = pose.slice(3);
+  const yaw = Math.atan2(2 * (q[3] * q[2] + q[0] * q[1]), 1 - 2 * (q[1] * q[1] + q[2] * q[2]));
+  if (mode === 'chase') {
+    let d = yaw - chaseYaw;
+    d = Math.atan2(Math.sin(d), Math.cos(d));
+    chaseYaw += d * Math.min(1, dt * 2.5);
+    const target = new THREE.Vector3(p.x - 8 * Math.cos(chaseYaw), p.y - 8 * Math.sin(chaseYaw), p.z + 5);
+    camera.position.lerp(target, Math.min(1, dt * 4));
+    controls.target.lerp(p, Math.min(1, dt * 6));
+  } else {
+    const delta = p.clone().sub(followed);
+    camera.position.add(delta);
+    controls.target.add(delta);
+    if (mode === 'top') {
+      camera.position.set(controls.target.x, controls.target.y - 0.01, Math.max(camera.position.z, controls.target.z + 15));
+    }
+  }
+  followed.copy(p);
+}
+$('camera').addEventListener('change', () => {
+  if (lastTruth) resetCamera(lastTruth, chaseYaw);
+  else resetCamera([followed.x, followed.y, followed.z], chaseYaw);
+});
+
+// --- error chart -------------------------------------------------------------------------------
+const chart = $('chart');
+const chartCtx = chart.getContext('2d');
+let errorSeries = { odom: [], slam: [] };  // [distance, error]
+function drawChart() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const w = chart.clientWidth;
+  const h = chart.clientHeight;
+  if (chart.width !== w * dpr) { chart.width = w * dpr; chart.height = h * dpr; }
+  const c = chartCtx;
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, w, h);
+  const all = errorSeries.odom.concat(errorSeries.slam);
+  const maxD = Math.max(10, ...errorSeries.odom.map((p) => p[0]));
+  const maxE = Math.max(0.1, ...all.map((p) => p[1])) * 1.1;
+  const L = 44;
+  const R = 10;
+  const T = 18;
+  const B = 18;
+  c.font = '11px system-ui, sans-serif';
+  c.fillStyle = '#9aa3ac';
+  c.fillText(lang === 'ja' ? '誤差 (m) / 移動距離 (m)' : 'error (m) over distance (m)', L, 12);
+  c.strokeStyle = '#343a41';
+  c.beginPath();
+  c.moveTo(L, T);
+  c.lineTo(L, h - B);
+  c.lineTo(w - R, h - B);
+  c.stroke();
+  c.fillText(maxE.toFixed(2), 4, T + 8);
+  c.fillText('0', L - 12, h - B);
+  c.fillText(maxD.toFixed(0), w - R - 24, h - 4);
+  const plot = (series, color) => {
+    if (series.length < 2) return;
+    c.strokeStyle = color;
+    c.lineWidth = 1;
+    c.beginPath();
+    series.forEach(([d, e], i) => {
+      const x = L + (d / maxD) * (w - L - R);
+      const y = h - B - (e / maxE) * (h - T - B);
+      if (i) c.lineTo(x, y); else c.moveTo(x, y);
+    });
+    c.stroke();
+  };
+  plot(errorSeries.odom, '#f0a04b');
+  plot(errorSeries.slam, '#5aa9f0');
+}
+
+// --- the run -----------------------------------------------------------------------------------
+const odometryWorker = new Worker('worker.js');
+const backendWorker = new Worker('backend_worker.js');
+let readyCount = 0;
+let runId = 0;
+let running = false;
+let paused = false;
+let track = null;
+let config = null;
+let lastTruth = null;
+let lastMs = { sim: 0, odometry: 0, backend: 0 };
+let backendMsAvg = 0;
+let distance = 0;
+let wallStart = 0;
+let simTime = 0;
+let latestErrors = null;
+let graphDirty = false;
+let behind = 0;
+
+function onReady() {
+  readyCount += 1;
+  if (readyCount === 2) {
+    $('loading').hidden = true;
+    $('start').disabled = false;
+    setStatus('s_ready');
+    window.lidarSim.ready = true;
+  }
+}
+const onError = (message) => {
+  setStatus('raw', [tr('s_error') + message], 'bad');
+  window.lidarSim.error = message;
+  finish();
+};
+
+odometryWorker.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'ready') onReady();
+  else if (m.type === 'error') onError(m.message);
+  else if (m.run !== runId) return;
+  else if (m.type === 'started') onStarted(m);
+  else if (m.type === 'frame') onFrame(m);
+  else if (m.type === 'done') {
+    window.lidarSim.odometryDone = true;
+    if (config.backend && !backendDone) setStatus('s_waiting');
+    maybeDone();
+  }
+};
+backendWorker.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'ready') onReady();
+  else if (m.type === 'error') onError(m.message);
+  else if (m.run !== runId) return;
+  else if (m.type === 'backend') onBackend(m);
+  else if (m.type === 'backend-done') {
+    backendDone = true;
+    maybeDone();
+  }
+};
+
+function clearRun() {
+  for (const g of [truthLine, odomLine, slamLine]) g.clear();
+  for (const cloud of submapClouds.values()) { mapRoot.remove(cloud.object); cloud.object.geometry.dispose(); }
+  submapClouds.clear();
+  scanPoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
+  loopLines.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
+  nodePoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
+  errorSeries = { odom: [], slam: [] };
+  pendingBackend = [];
+  latestErrors = null;
+  distance = 0;
+  behind = 0;
+  backendMsAvg = 0;
+  drawChart();
+}
+
+function startRun() {
+  runId += 1;
+  const sceneId = $('scene').value;
+  const scene = SCENES[sceneId];
+  config = {
+    run: runId, scene: sceneId, platform: $('platform').value, seed: Number($('seed').value) || 0,
+    imuNoise: Number($('imu').value), rangeNoise: Number($('range').value) / 100,
+    backend: $('backend').checked, manual: $('drive').value === 'manual', laps: Number($('laps').value),
+    speed: Number($('speed').value),
+  };
+  buildWorld(scene);
+  clearRun();
+  mapHeight = sceneId === 'campus' ? [0, 10] : sceneId === 'warehouse' ? [0, 8] : [0, 2.6];
+  drawBelow = scene.drawBelow;
+  const channel = new MessageChannel();
+  if (config.backend) {
+    backendWorker.postMessage({ type: 'start', run: runId, port: channel.port2,
+      backendParams: { use_scan_context: $('place').checked } }, [channel.port2]);
+  }
+  odometryWorker.postMessage(Object.assign({ type: 'start', port: channel.port1 }, config), [channel.port1]);
+  running = true;
+  paused = false;
+  window.lidarSim.done = false;
+  window.lidarSim.odometryDone = false;
+  backendDone = false;
+  $('start').disabled = true;
+  $('stop').disabled = false;
+  $('pause').disabled = false;
+  $('pause').textContent = tr('pause');
+  $('keys').hidden = !config.manual;
+  setStatus('s_init');
+}
+
+function onStarted(m) {
+  track = new Track(m.start, m.sensorHeight);
+  config.sensorHeight = m.sensorHeight;
+  mapRoot.matrix.copy(matrixOf(track.startTransform));
+  mapRoot.matrixWorldNeedsUpdate = true;
+  wallStart = performance.now();
+  simTime = 0;
+}
+
+function onFrame(m) {
+  track.addTruth(m.truth);
+  for (const o of m.outputs) track.addOutput(o);
+  // Truth and odometry lines.
+  for (const s of m.truth) truthLine.push(s.pose[0], s.pose[1], s.pose[2]);
+  truthLine.commit();
+  if (lastTruth) distance += Math.hypot(m.truth[m.truth.length - 1].pose[0] - lastTruth[0], m.truth[m.truth.length - 1].pose[1] - lastTruth[1]);
+  lastTruth = m.truth[m.truth.length - 1].pose;
+  for (const o of m.outputs) {
+    const p = track.toWorld(o.pose);
+    odomLine.push(p[0], p[1], p[2]);
+    const tp = track.truthAt(o.t);
+    errorSeries.odom.push([distance, Math.hypot(p[0] - tp[0], p[1] - tp[1], p[2] - tp[2])]);
+    if (!config.backend) errorSeries.slam.push([distance, Math.hypot(p[0] - tp[0], p[1] - tp[1], p[2] - tp[2])]);
+  }
+  odomLine.commit();
+  if (!config.backend) {
+    for (const o of m.outputs) { const p = track.toWorld(o.pose); slamLine.push(p[0], p[1], p[2]); }
+    slamLine.commit();
+  }
+  if (m.map) for (const x of m.map) addMapPoints(x.submap, x.points, config.sensorHeight);
+  flushBackend();
+  // The current scan.
+  let scan = m.scan;
+  if (Number.isFinite(drawBelow)) {
+    const kept = new Float32Array(scan.length);
+    let n = 0;
+    for (let i = 0; i < scan.length; i += 3) {
+      if (scan[i + 2] >= drawBelow) continue;
+      kept[n++] = scan[i];
+      kept[n++] = scan[i + 1];
+      kept[n++] = scan[i + 2];
+    }
+    scan = kept.subarray(0, n);
+  }
+  scanPoints.geometry.setAttribute('position', new THREE.BufferAttribute(scan, 3));
+  scanPoints.geometry.computeBoundingSphere();
+  placePlatform(lastTruth);
+  lastMs.sim = m.ms.sim;
+  lastMs.odometry = m.ms.odometry;
+  behind = m.behind;
+  simTime = m.t + 0.1;
+  $('h-points').textContent = (m.scan.length / 3).toLocaleString();
+  if (m.frame % 5 === 0) refreshHud();
+  if (m.warnings.length) console.warn(m.warnings.join('\n'));
+  const lapOf = config.manual ? '' : ` · ${tr('lap', Math.min(m.lap + 1, config.laps), config.laps)}`;
+  if (m.collided) setStatus('s_collided', [], 'warn');
+  else if (m.t < 1.5) setStatus('s_init');
+  else if (behind > 10) setStatus('s_backend', [behind], 'warn');
+  else setStatus('raw', [tr('s_running') + lapOf]);
+}
+
+// The backend's results can arrive before the odometry worker's frame with those outputs: they
+// wait for it.
+let pendingBackend = [];
+function onBackend(m) {
+  pendingBackend.push(m);
+  if (track) flushBackend();
+}
+function flushBackend() {
+  while (pendingBackend.length && !pendingBackend[0].results.some((r) => !track.outputs[r.index])) {
+    applyBackend(pendingBackend.shift());
+  }
+}
+function applyBackend(m) {
+  for (const r of m.results) track.addBackend(r.index, r);
+  backendMsAvg = backendMsAvg ? 0.9 * backendMsAvg + 0.1 * (m.ms / Math.max(1, m.results.length)) : m.ms;
+  lastMs.backend = m.ms / Math.max(1, m.results.length);
+  for (const x of m.map) addMapPoints(x.submap, x.points, config.sensorHeight);
+  for (const r of m.results) if (r.newSubmap) setSubmapMatrix(r.newSubmap.id);
+  if (m.optimized) {
+    for (const id of submapClouds.keys()) setSubmapMatrix(id);
+    graphDirty = true;
+  }
+  // The SLAM line: appended while the graph holds, redrawn after an optimization.
+  if (graphDirty) rebuildSlam();
+  else {
+    for (const r of m.results) {
+      const o = track.outputs[r.index];
+      const p = track.toWorld(track.slamPose(o));
+      slamLine.push(p[0], p[1], p[2]);
+      const tp = track.truthAt(o.t);
+      errorSeries.slam.push([errorSeries.odom[r.index]?.[0] ?? distance, Math.hypot(p[0] - tp[0], p[1] - tp[1], p[2] - tp[2])]);
+    }
+    slamLine.commit();
+  }
+  drawGraph();
+}
+
+function rebuildSlam() {
+  graphDirty = false;
+  slamLine.clear();
+  errorSeries.slam = [];
+  for (let i = 0; i < track.outputs.length; i++) {
+    const o = track.outputs[i];
+    if (!o || o.submap < 0) break;
+    const p = track.toWorld(track.slamPose(o));
+    slamLine.push(p[0], p[1], p[2]);
+    const tp = track.truthAt(o.t);
+    errorSeries.slam.push([errorSeries.odom[i]?.[0] ?? 0, Math.hypot(p[0] - tp[0], p[1] - tp[1], p[2] - tp[2])]);
+  }
+  slamLine.commit();
+}
+
+function drawGraph() {
+  const world = track.submaps.map((s) => track.toWorld(s.optimized));
+  nodePoints.geometry.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(world.flatMap((p) => p.slice(0, 3))), 3));
+  const segs = [];
+  for (const [a, b] of track.loops) {
+    if (!world[a] || !world[b]) continue;
+    segs.push(...world[a].slice(0, 3), ...world[b].slice(0, 3));
+  }
+  loopLines.geometry.setAttribute('position', new THREE.BufferAttribute(Float32Array.from(segs), 3));
+}
+
+function fmt(v, unit = ' m') {
+  return Number.isFinite(v) ? v.toFixed(v < 1 ? 3 : 2) + unit : '–';
+}
+function refreshHud() {
+  if (!track) return;
+  latestErrors = track.errors();
+  window.lidarSim.errors = latestErrors;
+  const e = latestErrors;
+  $('h-time').textContent = `${simTime.toFixed(1)} s`;
+  $('h-dist').textContent = `${e.distance.toFixed(1)} m`;
+  $('h-submaps').textContent = config.backend ? String(track.submaps.length) : '–';
+  $('h-odom-ate').textContent = fmt(e.odometry.ate);
+  $('h-odom-now').textContent = fmt(e.odometry.final);
+  $('h-slam-ate').textContent = config.backend ? fmt(e.slam.ate) : '–';
+  $('h-slam-now').textContent = config.backend ? fmt(e.slam.final) : '–';
+  $('h-loops').textContent = config.backend ? String(e.loops) : '–';
+  $('h-ms').textContent = `${lastMs.sim.toFixed(0)} · ${lastMs.odometry.toFixed(0)} · ${config.backend ? backendMsAvg.toFixed(0) : '–'}`;
+  const wall = (performance.now() - wallStart) / 1000;
+  $('h-rt').textContent = wall > 0 ? `${(simTime / wall).toFixed(2)}×` : '–';
+  drawChart();
+}
+
+let backendDone = false;
+function maybeDone() {
+  if (!window.lidarSim.odometryDone || (config.backend && !backendDone)) return;
+  flushBackend();
+  onDone();
+}
+function onDone() {
+  refreshHud();
+  setStatus('s_done', [], '');
+  window.lidarSim.done = true;
+  finish();
+}
+function finish() {
+  running = false;
+  $('start').disabled = readyCount < 2;
+  $('stop').disabled = true;
+  $('pause').disabled = true;
+}
+
+$('start').addEventListener('click', startRun);
+$('stop').addEventListener('click', () => {
+  odometryWorker.postMessage({ type: 'stop' });
+  runId += 1;  // ignore what is still on its way
+  refreshHud();
+  setStatus('s_stopped');
+  finish();
+});
+$('pause').addEventListener('click', () => {
+  paused = !paused;
+  odometryWorker.postMessage({ type: 'pause', paused });
+  $('pause').textContent = tr(paused ? 'resume' : 'pause');
+});
+$('speed').addEventListener('change', () => odometryWorker.postMessage({ type: 'speed', factor: Number($('speed').value) }));
+for (const [id, object] of [['show-world', worldGroup], ['show-scan', scanPoints], ['show-map', mapRoot], ['show-odom', odomLine.object]]) {
+  $(id).addEventListener('change', () => { object.visible = $(id).checked; });
+}
+
+// Manual driving.
+const keys = new Set();
+function sendControl() {
+  if (!running || !config.manual) return;
+  const p = PLATFORMS[config.platform];
+  const fwd = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
+  const turn = (keys.has('a') || keys.has('arrowleft') ? 1 : 0) - (keys.has('d') || keys.has('arrowright') ? 1 : 0);
+  odometryWorker.postMessage({ type: 'control', v: fwd * p.cruise, w: turn * p.options.max_yaw_rate_rad_s * 0.8 });
+}
+window.addEventListener('keydown', (e) => {
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  const k = e.key.toLowerCase();
+  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+    if (running && config.manual) e.preventDefault();
+    keys.add(k);
+    sendControl();
+  }
+});
+window.addEventListener('keyup', (e) => { keys.delete(e.key.toLowerCase()); sendControl(); });
+
+// --- render loop -------------------------------------------------------------------------------
+function resize() {
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) {
+    renderer.setSize(w, h, false);
+    camera.aspect = w / Math.max(1, h);
+    camera.updateProjectionMatrix();
+    drawChart();
+  }
+}
+let lastFrame = performance.now();
+function animate() {
+  const t = performance.now();
+  const dt = Math.min(0.1, (t - lastFrame) / 1000);
+  lastFrame = t;
+  resize();
+  if (lastTruth && running) followCamera(lastTruth, dt);
+  controls.update();
+  renderer.render(scene3, camera);
+  requestAnimationFrame(animate);
+}
+
+// For scripted checks (tools in this directory, or a browser console).
+window.lidarSim = { ready: false, done: false, errors: null, error: null, start: startRun };
+
+applyLanguage();
+$('laps').value = SCENES[$('scene').value].laps;
+updateLabels();
+buildWorld(SCENES[$('scene').value]);
+requestAnimationFrame(animate);

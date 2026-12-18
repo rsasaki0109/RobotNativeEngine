@@ -1,0 +1,141 @@
+# LiDAR SLAM simulator
+
+A browser page, on Pages at
+<https://rsasaki0109.github.io/RobotNativeEngine/lidar_sim/>, that carries a
+simulated Livox Mid-360 and its IMU through an office, a warehouse or a campus
+and runs [lidar_slam](https://github.com/rsasaki0109/lidar_slam)'s RKO-LIO
+odometry and graph_based_slam backend on what they record, against exact ground
+truth. It needs no sensor, bag or ROS.
+
+The split is the one of `web/vio_sim`. The sensors, the scenes and the platforms
+are simulation, which is RNE's side. lidar_slam provides the estimators, as
+WebAssembly builds of the same C++ its ROS 2 nodes run.
+
+## Files
+
+- `sensor/`: the standalone crate `rne_lidar_sim`, built to WebAssembly by
+  `build.sh` (wasm-bindgen) and tested natively. It contains:
+  - The scene: boxes (turned about z) and vertical cylinders, z-up. They are cast
+    against through a 2D grid as a `LidarRaycaster`; its first hits match brute
+    force, as a test checks.
+  - The platform: speed and turn-rate limits, the bob, sway and nod of a gait, or
+    a wheeled platform's vibration.
+  - The sensor: `rne_sensor`'s `sample_livox_mid360` (the fitted non-repetitive
+    pattern, range noise, detection threshold, near-range blanking and each
+    return's time over a moving sweep), returned in the `livox_ros_driver2`
+    PointCloud2 layout.
+  - The IMU: at 200 Hz, the central differences of the true poses (so they agree
+    with them), with seeded white noise and biases.
+- `scenes.js`: the three scenes and their routes, and the four platforms.
+  - Scenes: an office floor (a ring corridor around rooms, with doors, pillars
+    and furniture), a warehouse (rack rows with pallets at random heights, and
+    a route through the middle aisles), and a campus outdoors (buildings, trees,
+    lamp posts, parked cars).
+  - Platforms: a person walking with the sensor held up, a wheeled robot, a
+    trotting quadruped and a fast cart. Each has the lidar_slam RKO-LIO preset
+    that fits it.
+- `autopilot.js`: pure pursuit along a scene's route on the true pose. The
+  platform holds still first, while RKO-LIO's initialization levels its map with
+  gravity.
+- `pipeline.js`: the data path, shared by the workers and the test.
+  - `Odometry`: the simulation and RKO-LIO.
+  - `Backend`: graph_based_slam.
+  - `Track`: the truth, the estimates and their errors.
+  - `Pipeline`: all three in one thread, for the test.
+- `worker.js`, `backend_worker.js`: the page runs the odometry and the backend
+  in two workers. A loop search can take seconds, and the simulation goes on
+  meanwhile; the odometry waits only when it is 50 outputs ahead. The backend
+  gets the same outputs in the same order as in `Pipeline`, so the results are
+  the same.
+- `app.js`, `index.html`: the page.
+  - Controls, in English and Japanese.
+  - The three.js view: the scene, the current scan, the map coloured by height
+    under each submap's pose-graph correction, the ground truth, the odometry
+    and SLAM trajectories, and the loop edges.
+  - The errors over distance.
+- `vendor/three.js`: three.js r186 and `OrbitControls`, only the classes in
+  `tools/three_entry.js`, bundled by `tools/make_three.sh`. MIT, see
+  `vendor/three.LICENSE`.
+
+## Timing, latency and noise
+
+- Timestamps: one clock from 1 700 000 000 s.
+  - IMU samples every 5 ms.
+  - LiDAR frames every 0.1 s, stamped at their first firing.
+  - Every point carries its absolute emission time, as the Mid-360 driver
+    publishes it.
+- Latency: none. Each frame is handed over with every IMU sample up to its end.
+  The autopilot's command applies from the next IMU sample (5 ms).
+- Noise: seeded (the **Random seed** control). The same seed gives the same
+  data and the same estimates, which the test checks.
+  - LiDAR range noise: `rne_sensor`'s; the page can override it.
+  - IMU noise: white noise of 0.002 rad/s and 0.02 m/s² per sample, and constant
+    biases of 1σ 0.001 rad/s and 0.02 m/s², scaled by **IMU noise and bias**.
+- The simulated IMU sits at the LiDAR's origin (the real Mid-360's is 5 cm
+  away), so the odometry's extrinsics are the identity. It reports acceleration
+  in g, as the Mid-360's does.
+
+## What it shows
+
+Results from `LIDAR_SIM_FULL=1 node --test web/lidar_sim/lidar_sim.test.mjs` at
+seed 1. Place recognition is off, as is the page's default.
+
+| Scene, platform | Distance | Odometry ATE | SLAM ATE | Loops |
+| --- | --- | --- | --- | --- |
+| office, handheld, 2 laps | 228 m | 0.060 m | 0.099 m | 2 |
+| campus, cart at 3 m/s, 1 lap | 327 m | 0.495 m | 0.393 m | 1 |
+| warehouse, wheeled, 2 laps | 463 m | 0.032 m | 0.078 m | 7 |
+
+ATE is the error after the best yaw-and-translation alignment. The page draws
+the estimates through the start pose only, so the drift on screen is the
+estimate's own.
+
+- **Indoors, RKO-LIO alone is already very accurate.** The geometry is clean
+  and the walls are near. The loop edges then add as much error as they remove:
+  the registration (NDT at a 5 m resolution) carries a few tenths of a degree of
+  roll and pitch, and the 6-DoF graph turns that into a few centimetres of
+  height.
+- **Outdoors, at 3 m/s, the odometry drifts by half a metre** over the lap.
+  Closing the loop at the end brings the final error from 0.47 m to 0.04 m.
+- **Place recognition (ScanContext) fails in the warehouse.** Its aisles look
+  alike, so it closes false loops, and the SLAM's ATE goes from 0.08 m to
+  0.69 m. It is off by default and can be switched on to see this.
+
+## Speed
+
+A frame costs about 50 ms of simulation, 10 to 20 ms of odometry and a few ms of
+backend on a desktop CPU. Indoors that is about real time; the page reports the
+ratio. Almost all of the simulation time is `rne_sensor`'s per-ray model,
+about 1.3 µs a ray natively. The scene's raycasts take 0.15 µs a ray, as
+`cargo test --release -- --ignored --nocapture` shows.
+
+## Build and run
+
+```bash
+web/lidar_sim/build.sh --node             # everything into web/lidar_sim/pkg
+python3 -m http.server -d web/lidar_sim 8000   # then open http://127.0.0.1:8000/
+node --test web/lidar_sim/lidar_sim.test.mjs   # headless checks
+(cd web/lidar_sim/sensor && cargo test --release)
+```
+
+`build.sh` needs the following:
+
+- Rust with RNE's toolchain. It adds the `wasm32-unknown-unknown` target.
+- wasm-bindgen-cli matching `sensor/Cargo.lock`. It installs it if needed.
+- Emscripten with lidar_slam's header-only dependencies. Without
+  `$WASM_INCLUDE_DIR`, lidar_slam's `web/install_wasm_toolchain.sh` installs
+  them with apt-get (Ubuntu 24.04).
+
+To build the SLAM, it fetches the lidar_slam commit in `LIDARSLAM_REV`, or uses
+a checkout in `$LIDARSLAM_DIR`. It runs that commit's `web/build_wasm.sh` and
+`web/build_wasm_backend.sh` and copies its browser-demo parameters. To move to a
+newer lidar_slam, change `LIDARSLAM_REV` and rerun the test. The C API is the one
+in lidar_slam's `web/slam_web.cpp` and `web/slam_backend_web.cpp`.
+
+The Pages workflow (`.github/workflows/pages.yml`) does the following on every
+pull request that touches this directory:
+
+- checks the sensor crate (fmt, clippy for both targets, tests);
+- builds everything;
+- runs the headless test, which gates the office's first lap and the campus;
+- publishes the page under `lidar_sim/`.
