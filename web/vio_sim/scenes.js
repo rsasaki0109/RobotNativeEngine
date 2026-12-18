@@ -183,54 +183,184 @@ const ROOM_PATHS = {
 };
 
 function livingRoom(B) {
-  const X = 5, Y = 4, H = 3;
-  B.room(-X, -Y, X, Y, H, { floor: "woodFloor", ceiling: "ceiling", walls: ["paint", "paintBlue", "wallpaper", "wallpaper"], floorTile: 1.6 });
-  // Wood wainscot to 0.9 m on the painted walls.
-  B.panel([0, -1], [0, -Y, 0.45], 2 * X, 0.9, "wood", 0.8, 0.002);
-  B.panel([1, 0], [X, 0, 0.45], 2 * Y, 0.9, "wood", 0.8, 0.002);
-  // Wall at y = -4 (seen facing -y): bookshelves and pictures.
-  B.box(-2.4, -Y, 0, 0.2, -Y + 0.35, 2.1, { side: "wood", yp: "books" }, 0.8);
-  B.panel([0, -1], [1.6, -Y, 1.6], 0.9, 1.2, "poster#1");
-  B.panel([0, -1], [3.2, -Y, 1.75], 0.7, 0.9, "frame#1");
-  B.panel([0, -1], [2.5, -Y, 1.2], 0.4, 0.5, "frame#4");
-  B.panel([0, -1], [-3.6, -Y, 1.9], 0.6, 0.8, "poster#2");
-  B.panel([0, -1], [-3.6, -Y, 1.1], 0.5, 0.4, "frame#5");
-  // Wall at x = +5: whiteboard, sofa, pictures.
-  B.panel([1, 0], [X, 0.3, 1.6], 2.4, 1.2, "whiteboard");
-  B.panel([1, 0], [X, -2.2, 1.7], 0.6, 0.8, "frame#2");
-  B.panel([1, 0], [X, -2.2, 1.0], 0.5, 0.35, "noticeBoard#3");
-  B.panel([1, 0], [X, 2.4, 1.6], 0.8, 0.6, "poster#6");
-  B.box(X - 0.9, -1.6, 0, X, 1.6, 0.45, "fabric", 0.6);
-  B.box(X - 0.25, -1.6, 0.45, X, 1.6, 0.95, "fabric", 0.6, { outline: false });
-  for (const y of [-1.2, 0.2]) B.box(X - 0.75, y, 0.45, X - 0.3, y + 0.6, 0.6, "carpet", 0.4, { outline: false });
-  // Wall at y = +4: two windows with curtains, a notice board, a cabinet.
-  for (const x of [-1.8, 1.4]) {
-    B.panel([0, 1], [x, Y, 1.6], 1.6, 1.4, `window#${x}`);
-    for (const d of [-1.05, 1.05]) B.panel([0, 1], [x + d, Y, 1.4], 0.45, 2.6, "curtain", 0.6, 0.03);
+  B.room(-5, -4, 5, 4, 3, {
+    floor: "roomFloor", ceiling: "roomCeiling",
+    walls: ["roomPlaster#0", "roomPlasterSide#1", "roomPlaster#2", "roomPlasterSide#3"],
+    // Explicit 0..1 UVs: one complete, independently seeded image per surface.
+    floorTile: null, wallTile: null, ceilingTile: null,
+  });
+  // Local helpers leave the geometry and appearance of other scenes alone.
+  const box = (...args) => B.box(...args);
+  const round = (x, y, z, h, r0, r1, mat, n = 16) => {
+    const ring = (r, zz, i) => [x + r * Math.cos(i * 2 * Math.PI / n), y + r * Math.sin(i * 2 * Math.PI / n), zz];
+    for (let i = 0; i < n; i++) {
+      B.quad(ring(r1, z + h, i), ring(r1, z + h, i + 1), ring(r0, z, i + 1), ring(r0, z, i), mat);
+      B.quad([x, y, z + h], ring(r1, z + h, i + 1), ring(r1, z + h, i), [x, y, z + h], mat);
+      B.quad([x, y, z], ring(r0, z, i), ring(r0, z, i + 1), [x, y, z], mat);
+    }
+  };
+  // Bevelled upholstery: inset top/bottom, chamfered corners and broad seams.
+  const cushion = (x, y, z, w, d, h, mat) => {
+    const ring = (inset, zz) => {
+      const a = w / 2 - inset, b = d / 2 - inset, c = Math.min(w, d) * 0.13;
+      return [[-a+c,-b],[a-c,-b],[a,-b+c],[a,b-c],[a-c,b],[-a+c,b],[-a,b-c],[-a,-b+c]].map(([u,v]) => [x+u,y+v,zz]);
+    };
+    const rings = [ring(0.035,z), ring(0,z+0.04), ring(0,z+h-0.04), ring(0.035,z+h)];
+    for (let j = 0; j < 3; j++) for (let i = 0; i < 8; i++) B.quad(rings[j+1][i], rings[j+1][(i+1)%8], rings[j][(i+1)%8], rings[j][i], mat);
+    for (let i = 0; i < 8; i++) B.quad([x,y,z+h], rings[3][(i+1)%8], rings[3][i], [x,y,z+h], mat);
+  };
+  const plant = (x, y, z, scale = 1) => {
+    round(x,y,z,0.34*scale,0.17*scale,0.23*scale,"roomCeramic");
+    round(x,y,z+0.34*scale,0.015,0.20*scale,0.20*scale,"bark");
+    round(x,y,z+0.35*scale,0.65*scale,0.025*scale,0.012*scale,"wood");
+    // Individual pointed leaves, with air between them instead of a foliage cube.
+    for (let i = 0; i < 11; i++) {
+      const a = i * 2.4, h = z + (0.5 + i * 0.055)*scale;
+      const dx = Math.cos(a)*scale, dy = Math.sin(a)*scale;
+      B.quad([x,y,h], [x+dx*0.23-dy*0.10,y+dy*0.23+dx*0.10,h+0.16*scale],
+        [x+dx*0.48,y+dy*0.48,h+0.10*scale], [x+dx*0.23+dy*0.10,y+dy*0.23-dx*0.10,h+0.03*scale], `roomLeaf#${i%3}`);
+    }
+  };
+  const art = (f, c, w, h, k) => {
+    B.panel(f,c,w+0.07,h+0.07,"roomOak",null,0.025);
+    B.panel(f,c,w,h,`frame#${k}`,null,0.035);
+  };
+  // Architectural trim and small domestic fixtures make every wall identifiable.
+  for (const y of [-3.97,3.97]) {
+    box(-5,y-0.025,0,5,y+0.025,0.15,"roomOak",2);
+    box(-5,y-0.025,2.91,5,y+0.025,3,"roomTrim#5",3);
   }
-  B.panel([0, 1], [-3.6, Y, 1.5], 0.8, 0.8, "noticeBoard");
-  B.box(-0.3, Y - 0.45, 0, 0.5, Y, 0.8, { side: "wood", top: "wood", yn: "books" }, 0.6);
-  // Wall at x = -5: door, pictures.
-  B.panel([-1, 0], [-X, 0.8, 1.05], 0.9, 2.1, "door");
-  B.panel([-1, 0], [-X, -1.4, 1.6], 0.7, 0.9, "poster#3");
-  B.panel([-1, 0], [-X, -2.6, 1.5], 0.5, 0.6, "frame#3");
-  B.panel([-1, 0], [-X, 2.0, 1.6], 0.9, 0.7, "frame#6");
-  // Furniture (the first version's boxes, now things).
-  B.box(3.3, 2.4, 0, 4.5, 3.4, 2.2, { side: "wood", xn: "books", yn: "books" }, 0.8);
-  B.box(-4.4, -3.5, 0, -3.4, -2.3, 1.1, { side: "wood", top: "wood" }, 0.8);
-  B.box(3.7, -3.2, 0, 4.5, -2.4, 0.75, { side: "cardboard", top: "cardboard" }, 0.5);
-  B.box(-4.5, 2.4, 0, -3.9, 3.0, H, "concreteWall", 1.0);
-  // Plants in pots.
-  for (const [x, y] of [[-3.0, 3.4], [2.6, 3.4], [-1.0, -3.4]]) {
-    B.box(x - 0.2, y - 0.2, 0, x + 0.2, y + 0.2, 0.4, "concreteWall", 0.5, { outline: false });
-    B.box(x - 0.35, y - 0.35, 0.4, x + 0.35, y + 0.35, 1.3, "leaves", 0.7);
+  for (const x of [-4.97,4.97]) {
+    box(x-0.025,-3.94,0,x+0.025,3.94,0.15,"roomOak",2);
+    box(x-0.025,-3.94,2.91,x+0.025,3.94,3,"roomTrim#5",3);
   }
-  // Coffee table on a rug.
-  B.flat(-1.6, -1.2, 1.6, 1.2, 0.004, "rug");
-  B.box(-0.45, -0.45, 0.68, 0.45, 0.45, 0.75, { side: "wood", top: "wood" }, 0.9);
-  for (const [x, y] of [[-0.4, -0.4], [0.35, -0.4], [-0.4, 0.35], [0.35, 0.35]]) B.box(x, y, 0, x + 0.05, y + 0.05, 0.68, "metal", 0.5, { outline: false });
-  B.box(-0.2, -0.1, 0.75, 0.1, 0.15, 0.8, "books", 0.3, { outline: false });
-  for (const [x, y] of [[-2.5, -2], [2.5, -2], [-2.5, 2], [2.5, 2]]) B.lamp(x, y, H);
+  for (const [f,c] of [[[1,0],[4.96,-2.2,0.32]], [[0,-1],[2.5,-3.96,0.32]], [[-1,0],[-4.96,2,0.32]], [[0,1],[0,3.96,0.32]]]) B.panel(f,c,0.16,0.11,"roomSocket");
+  B.panel([-1,0],[-4.96,1.5,1.15],0.10,0.15,"roomSwitch");
+
+  // East: three-seat sofa, separated seat/back cushions, loose pillows, throw.
+  for (const x of [4.05,4.70]) for (const y of [-1.5,1.5]) box(x,y,0,x+0.08,y+0.08,0.23,"roomOak");
+  cushion(4.42,0,0.19,1.02,3.5,0.23,"roomLinen");
+  for (const y of [-1.06,0,1.06]) {
+    cushion(4.28,y,0.42,0.78,1.02,0.20,"roomLinen");
+    cushion(4.77,y,0.57,0.23,1.02,0.55,"roomLinen");
+  }
+  for (const y of [-1.67,1.67]) cushion(4.40,y,0.38,1.03,0.22,0.38,"roomLinen");
+  for (const [y,m] of [[-1.15,"roomCushion#1"],[-0.55,"roomCushion#2"],[1.1,"roomCushion#3"]]) cushion(4.55,y,0.61,0.21,0.43,0.43,m);
+  box(3.96,0.45,0.625,4.55,0.91,0.65,"roomThrow",0.6);
+  box(3.94,0.45,0.30,3.97,0.91,0.65,"roomThrow",0.6);
+  art([1,0],[5,-0.65,2.03],1.25,0.92,21);
+  art([1,0],[5,0.9,2.12],0.8,0.72,22);
+  art([1,0],[5,-2.75,2.02],0.85,0.74,41);
+  art([1,0],[5,1.9,1.57],0.48,0.64,42);
+  art([1,0],[5,2.95,2.00],0.76,0.82,43);
+  box(4.55,-3.12,1.19,4.96,-2.30,1.25,"roomOak");
+  plant(4.72,-2.72,1.25,0.35);
+  // Small photos break up the strip between the sofa backs and larger artwork.
+  art([1,0],[5,-0.95,1.34],0.42,0.30,53);
+  art([1,0],[5,0.14,1.42],0.46,0.37,54);
+  round(4.35,-2.37,0,0.58,0.08,0.08,"roomOak");
+  round(4.35,-2.37,0.58,0.06,0.38,0.38,"roomOak");
+  plant(4.35,-2.37,0.64,0.40);
+
+  // West: low media unit on feet, divided fronts, speakers and a textured TV.
+  for (const y of [-2.8,-0.4]) box(-4.75,y,0,-4.25,y+0.07,0.18,"roomOak");
+  box(-4.88,-3.0,0.18,-4.15,-0.18,0.64,"roomOak",1.3);
+  for (const y of [-2.94,-2.02,-1.10]) {
+    box(-4.14,y,0.23,-4.11,y+0.84,0.59,"roomOak",0.8);
+    box(-4.10,y+0.32,0.49,-4.08,y+0.53,0.515,"metal");
+  }
+  box(-4.86,-2.63,0.90,-4.77,-0.55,2.10,"roomDark");
+  B.panel([-1,0],[-4.76,-1.59,1.50],1.99,1.12,"roomTV",null,0.01);
+  for (const y of [-2.98,-0.35]) box(-4.60,y,0.64,-4.30,y+0.16,0.99,"roomSpeaker");
+  for (const y of [-2.25,-1]) box(-4.73,y,0.64,-4.40,y+0.06,0.91,"roomDark");
+  B.panel([-1,0],[-5,0.85,1.08],1.05,2.16,"door#7",null,0.02);
+  art([-1,0],[-5,2.1,1.78],0.55,0.8,23);
+  art([-1,0],[-5,3.15,2.05],0.6,0.55,24);
+
+  art([-1,0],[-5,-3.35,1.72],0.62,0.87,44);
+  art([-1,0],[-5,-0.02,1.70],0.40,0.56,45);
+  art([-1,0],[-5,2.15,1.03],0.53,0.42,46);
+
+  // South: real open shelving with different book heights and breathing room.
+  box(-2.85,-3.97,0.20,0.35,-3.89,2.46,"roomOak",1.5);
+  for (const x of [-2.85,-1.8,-0.75,0.30]) box(x,-3.94,0.16,x+0.05,-3.48,2.5,"roomOak");
+  for (const z of [0.19,0.72,1.27,1.83,2.46]) box(-2.85,-3.95,z,0.35,-3.47,z+0.05,"roomOak",1.5);
+  for (let row = 0; row < 4; row++) for (let bay = 0; bay < 3; bay++) {
+    const x = -2.72+bay*1.05, z = [0.24,0.77,1.32,1.88][row];
+    for (let i = 0; i < 4 + (row+bay)%3; i++) {
+      const w = 0.07 + (i%2)*0.025, h = 0.25 + ((i*7+row*3+bay)%5)*0.035;
+      box(x+i*0.105,-3.85,z,x+i*0.105+w,-3.51,z+h,`roomBook#${row*21+bay*7+i}`);
+    }
+    if ((row+bay)%2 === 0) round(x+0.77,-3.67,z,0.25,0.09,0.06,"roomCeramic");
+  }
+  art([0,-1],[1.60,-4,1.85],0.95,1.12,25);
+  art([0,-1],[2.73,-4,2.14],0.55,0.65,26);
+  art([0,-1],[2.86,-4,1.3],0.70,0.48,27);
+  art([0,-1],[-3.90,-4,1.90],0.65,0.85,28);
+  plant(3.95,-3.38,0,1.0);
+  art([0,-1],[3.95,-4,2.16],0.73,0.60,47);
+
+  // North: smaller windows, distinct garden views and irregular printed folds.
+  for (const [x,k] of [[-1.8,31],[1.4,32]]) {
+    box(x-0.86,3.91,0.90,x+0.86,3.99,2.40,"roomOak");
+    B.panel([0,1],[x,3.90,1.65],1.6,1.4,`roomGardenWindow#${k}`,null,0.01);
+    box(x-0.96,3.66,0.88,x+0.96,3.99,0.95,"roomOak");
+    box(x-1.22,3.64,2.56,x+1.22,3.69,2.61,"roomOak");
+    for (const side of [-1,1]) {
+      let offset = 0;
+      const widths = side < 0 ? [0.055,0.092,0.067,0.105,0.074] : [0.081,0.058,0.098,0.071,0.092];
+      for (const [j,width] of widths.entries()) {
+        const cx = x + side * (0.78 + offset);
+        const depth = [0.04,0.11,0.065,0.02,0.085][(j + k) % 5];
+        box(Math.min(cx,cx+side*width),3.72+depth,0.20+(j%3)*0.017,
+          Math.max(cx,cx+side*width),3.92,2.53,`roomCurtain#${k * 20 + (side + 1) * 3 + j}`);
+        offset += width * 0.91;
+      }
+    }
+    plant(x+0.50,3.77,0.95,0.38);
+    box(x-0.59,3.70,0.95,x-0.31,3.88,1.00,`roomBook#${k+70}`);
+    round(x-0.45,3.78,1.00,0.17,0.065,0.045,"roomCeramic");
+  }
+  art([0,1],[-4.40,4,2.13],0.64,0.64,48);
+  art([0,1],[3.62,4,1.92],0.90,0.85,49);
+  art([0,1],[3.72,4,1.12],0.68,0.42,50);
+  B.panel([0,1],[-0.05,4,2.09],0.46,0.46,"roomClock",null,0.04);
+  // Oak radiator enclosure: a single, irregular perforation pattern, no fin grid.
+  box(0.5,3.70,0.18,2.35,3.95,0.73,{ side: "roomOak", yn: "roomRadiatorCover" });
+  box(0.46,3.64,0.73,2.39,3.97,0.78,"roomOak");
+  box(2.39,3.82,0.06,2.43,3.86,0.6,"metal");
+  round(2.41,3.84,0.57,0.08,0.065,0.065,"roomCeramic");
+
+  // Reading corner stays entirely west of the camera clearance envelope.
+  for (const x of [-4.57,-3.84]) for (const y of [2.48,3.20]) box(x,y,0,x+0.07,y+0.07,0.24,"roomOak");
+  cushion(-4.18,2.88,0.22,1.08,1.02,0.24,"roomCushion#4");
+  cushion(-4.18,2.77,0.46,0.80,0.73,0.19,"roomCushion#4");
+  cushion(-4.18,3.28,0.49,1.0,0.19,0.64,"roomCushion#4");
+  for (const x of [-4.68,-3.68]) cushion(x,2.88,0.46,0.16,1.0,0.30,"roomCushion#4");
+  cushion(-4.18,3.10,0.65,0.45,0.16,0.35,"roomLinen");
+  round(-3.6,3.56,0,0.055,0.23,0.23,"roomDark");
+  round(-3.6,3.56,0.055,1.57,0.025,0.025,"roomOak");
+  round(-3.6,3.56,1.62,0.37,0.28,0.18,"roomLinen");
+  B.lamp(-3.6,3.56,1.63,0.27,0.27);
+
+  // Central objects all end below 0.8 m, including the mug and vase.
+  B.flat(-1.8,-1.32,2.6,1.32,0.008,"roomRug");
+  for (const x of [-0.65,0.65]) for (const y of [-0.38,0.38]) box(x,y,0.015,x+0.07,y+0.07,0.43,"roomOak");
+  cushion(0.1,0,0.42,1.90,1.10,0.10,"roomOak");
+  box(-0.55,-0.22,0.52,-0.12,0.12,0.56,"roomBook#51");
+  box(-0.49,-0.19,0.56,-0.08,0.13,0.59,"roomBook#52");
+  round(0.48,0.13,0.52,0.025,0.24,0.24,"roomDark");
+  round(0.48,0.13,0.545,0.17,0.08,0.055,"roomCeramic");
+  round(0.12,-0.25,0.52,0.12,0.065,0.065,"roomCeramic");
+  round(0.12,-0.25,0.641,0.002,0.05,0.05,"bark");
+  box(0.72,-0.30,0.52,0.79,-0.1,0.545,"roomDark");
+
+  // Shallow pendant: its lowest face is above the 2.7 m safety plane.
+  round(0,0,2.94,0.055,0.14,0.14,"roomOak");
+  round(0,0,2.86,0.08,0.025,0.025,"roomDark");
+  round(0,0,2.74,0.13,0.66,0.57,"roomLinen",24);
+  B.lamp(0,0,2.75,0.85,0.85);
+  for (const x of [-2.5,2.5]) for (const y of [-2,2]) B.lamp(x,y,2.99,0.18,0.18);
 }
 
 function testRoom(B) {
@@ -365,17 +495,21 @@ export const SCENES = {
   room: {
     label: "Living room (10 × 8 m)",
     build: livingRoom,
-    ambient: 0.32,
-    lights: [[-2.5, -2, 2.85], [2.5, -2, 2.85], [-2.5, 2, 2.85], [2.5, 2, 2.85]].map((p) => ({ p, i: 0.55, r: 3.2 })),
+    ambient: 0.38,
+    lights: [
+      ...[[-2.5, -2, 2.85], [2.5, -2, 2.85], [-2.5, 2, 2.85], [2.5, 2, 2.85]].map((p) => ({ p, i: 0.48, r: 3.2 })),
+      { p: [0, 0, 2.73], i: 0.35, r: 3.5 },
+      { p: [-3.6, 3.56, 1.61], i: 0.24, r: 1.8 },
+    ],
     sun: null,
     aoBox: [-5, -4, 0, 5, 4, 3],
     bounds: [-5, -4, 0, 5, 4, 3],
     paths: ROOM_PATHS,
-    manual: { p: [0, -2.4, 1.4], yaw: Math.PI / 2, min: [-4.4, -3.4, 0.9], max: [4.4, 3.4, 2.6] },
+    manual: { p: [0, -2.4, 1.4], yaw: Math.PI / 2, min: [-3.25, -2.65, 0.9], max: [3.25, 2.65, 2.6] },
     people: [
-      { a: [-4, 3.2], b: [3, 3.2], speed: 1.1, phase: 0 },
-      { a: [-3.2, -3.0], b: [3.2, -3.0], speed: 0.9, phase: 4 },
-      { a: [3.6, -2], b: [3.6, 2], speed: 0.8, phase: 1 },
+      { a: [-3, 2.9], b: [3, 2.9], speed: 1.1, phase: 0 },
+      { a: [-3.2, -2.9], b: [3.2, -2.9], speed: 0.9, phase: 4 },
+      { a: [3.3, -2], b: [3.3, 2], speed: 0.8, phase: 1 },
     ],
     view: { pos: [-2, -10.5, 9], target: [0, 0, 0.8] },
   },

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { Builder, SCENES, personAt } from "./scenes.js";
 import { GRAVITY, Motion, mat } from "./world.js";
 import { LENSES, Lens } from "./render.js";
-import { hasMaterial } from "./textures.js";
+import { hasMaterial, Materials } from "./textures.js";
 
 const IMU_RATE = 240;
 
@@ -16,8 +16,8 @@ class StubMaterials {
   constructor() {
     this.index = new Map();
   }
-  isTile() {
-    return false;
+  isTile(name) {
+    return Materials.prototype.isTile(name);
   }
   get(name) {
     assert.ok(hasMaterial(name), `no material ${name}`);
@@ -102,4 +102,89 @@ test("people stay on their routes", () => {
       }
     }
   }
+});
+
+// Inspect every quad, including detail omitted from the map's box outlines.
+function roomSurfaces() {
+  const b = new Builder(new StubMaterials()), surfaces = [];
+  const quad = b.quad.bind(b);
+  b.quad = (tl,tr,br,bl,material,tile) => {
+    const corners = [tl,tr,br,bl];
+    surfaces.push({ material, min: [0,1,2].map(i => Math.min(...corners.map(p => p[i]))), max: [0,1,2].map(i => Math.max(...corners.map(p => p[i]))) });
+    quad(tl,tr,br,bl,material,tile);
+  };
+  SCENES.room.build(b);
+  return surfaces;
+}
+
+test("living room preserves the full camera clearance volume", () => {
+  for (const {material,min,max} of roomSurfaces()) {
+    const intrudes = min[0] < 3.3 && max[0] > -3.3 && min[1] < 2.7 && max[1] > -2.7 && min[2] < 2.7 && max[2] > 0.8;
+    assert.ok(!intrudes, `${material} enters camera volume: ${min} / ${max}`);
+    assert.ok(min[0] >= -5 && max[0] <= 5 && min[1] >= -4 && max[1] <= 4 && min[2] >= 0 && max[2] <= 3, `${material} outside room`);
+  }
+});
+
+test("living room pedestrian routes have body clearance from furniture", () => {
+  const surfaces = roomSurfaces().filter(s => s.max[2] > 0.02 && s.min[2] < 1.85);
+  for (const route of SCENES.room.people) for (let i=0;i<=120;i++) {
+    const p = route.a.map((a,j) => a+(route.b[j]-a)*i/120);
+    for (const {material,min,max} of surfaces) {
+      // 0.30 m encloses the person's shoulders and leg motion in any heading.
+      const overlaps = p[0]+0.30 > min[0] && p[0]-0.30 < max[0] && p[1]+0.30 > min[1] && p[1]-0.30 < max[1];
+      assert.ok(!overlaps, `${material} obstructs pedestrian at ${p}`);
+    }
+  }
+});
+
+
+test("living room large surfaces use single-image UVs and distinct seeds", () => {
+  const materials = new StubMaterials(), b = new Builder(materials);
+  SCENES.room.build(b);
+  const selected = [...materials.index].filter(([name]) => /^(roomPlaster(?:Side)?#|roomCeiling$|roomFloor$|roomRug$|roomCurtain#|roomGardenWindow#|roomRadiatorCover$)/.test(name));
+  assert.equal(selected.filter(([name]) => name.startsWith("roomPlaster")).length, 4);
+  assert.equal(selected.filter(([name]) => name.startsWith("roomCurtain#")).length, 20);
+  assert.equal(selected.length, 30); // walls, ceiling, floor, rug, pleats, two windows and cover
+  const expectedUV = [[0,0], [1,0], [1,1], [0,0], [1,1], [0,1]];
+  for (const [name, index] of selected) {
+    assert.equal(materials.isTile(name), false, `${name}: material must not repeat`);
+    const vertices = b.batches.get(index);
+    for (let q = 0; q < vertices.length; q += 48) {
+      for (let v = 0; v < 6; v++) {
+        assert.deepEqual(vertices.slice(q + v * 8 + 3, q + v * 8 + 5), expectedUV[v], `${name}: full image per quad`);
+      }
+    }
+  }
+});
+
+test("living room distributes distinct eye-height wall details on all four walls", () => {
+  const walls = [new Set(), new Set(), new Set(), new Set()];
+  for (const {material, min, max} of roomSurfaces()) {
+    if (!/^(frame#|window#|roomGardenWindow#|door#|roomClock$|roomTV$)/.test(material)) continue;
+    const z = (min[2] + max[2]) / 2;
+    if (z < 0.9 || z > 2.4) continue;
+    if (max[1] < -3.9) walls[0].add(material);
+    if (min[0] > 4.9) walls[1].add(material);
+    if (min[1] > 3.8) walls[2].add(material);
+    if (max[0] < -4.7) walls[3].add(material);
+  }
+  for (const [i, details] of walls.entries()) assert.ok(details.size >= 5, `wall ${i}: only ${details.size} distinct details`);
+});
+
+
+test("living room initialization wall has compact windows and irregular curtain folds", () => {
+  const surfaces = roomSurfaces();
+  const windows = surfaces.filter(s => s.material.startsWith("roomGardenWindow#"));
+  assert.equal(windows.length, 2);
+  for (const [i, {min, max}] of windows.entries()) {
+    assert.ok(Math.abs(max[0] - min[0] - 1.6) < 1e-9);
+    assert.ok(Math.abs(max[2] - min[2] - 1.4) < 1e-9);
+    assert.ok(Math.abs((min[0] + max[0]) / 2 - [-1.8, 1.4][i]) < 1e-9);
+  }
+  const folds = surfaces.filter(s => s.material.startsWith("roomCurtain#") && s.max[1] === s.min[1]);
+  // Front and back faces have equal widths; at least five widths must remain.
+  const widths = new Set(folds.map(s => (s.max[0] - s.min[0]).toFixed(4)));
+  assert.ok(widths.size >= 5, "curtains must not become identical vertical stripes");
+  assert.equal(surfaces.filter(s => s.material === "roomRadiatorCover").length, 1);
+  assert.ok(!surfaces.some(s => s.material === "roomTrim#6"), "old repeating radiator fins must stay removed");
 });
