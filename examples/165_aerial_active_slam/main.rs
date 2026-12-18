@@ -330,6 +330,8 @@ struct Drone {
     // at the last time it set off (or failed to) to meet.
     met_at_m: f64,
     meet_try_at_m: f64,
+    /// How far the kept frames were moved in all by later corrections (m).
+    snapshot_moves_m: f64,
 }
 
 impl Drone {
@@ -371,6 +373,7 @@ impl Drone {
             match_errors: Vec::new(),
             met_at_m: 0.0,
             meet_try_at_m: 0.0,
+            snapshot_moves_m: 0.0,
         }
     }
 
@@ -419,6 +422,20 @@ impl Drone {
         if far {
             let drift = self.drift_m();
             self.snapshots.push((snapshot, drift));
+        }
+    }
+
+    /// Moves the frames kept for the others to where the pose graph puts
+    /// them now: a loop or meeting since corrects them too, and a frame left
+    /// where the drone had drifted to passes that drift on to whoever meets
+    /// it.
+    fn replace_snapshots(&mut self) {
+        for (snapshot, _) in &mut self.snapshots {
+            if let Some(body) = self.rig.placed(snapshot.t) {
+                self.snapshot_moves_m +=
+                    (body.translation - snapshot.estimate.translation).length();
+                snapshot.estimate = body;
+            }
         }
     }
 
@@ -491,6 +508,9 @@ impl Drone {
             // A loop closed: the drift since is what counts.
             self.corrections_seen = self.rig.corrections;
             self.fixed_at_m = self.flown_est_m;
+            if m.meet {
+                self.replace_snapshots();
+            }
         }
         if m.meet {
             self.keep_snapshot();
@@ -879,9 +899,10 @@ impl Drone {
                     if m.meet {
                         let n = self.match_errors.len().max(1) as f64;
                         format!(
-                            ", {} meetings (match error against the truth mean {:.2} m)",
+                            ", {} meetings (match error against the truth mean {:.2} m), kept frames moved {:.1} m in all",
                             self.meetings,
-                            self.match_errors.iter().sum::<f64>() / n
+                            self.match_errors.iter().sum::<f64>() / n,
+                            self.snapshot_moves_m
                         )
                     } else {
                         String::new()

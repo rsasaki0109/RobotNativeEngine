@@ -539,6 +539,26 @@ impl Rig {
         self.corrections = v[15] as usize;
     }
 
+    /// Where the body at frame `t` is now, by the server's newest pose
+    /// graph (the server's `W`): later loops and priors move earlier frames
+    /// too. `None` without a server or for a time no frame was sent at.
+    pub(crate) fn placed(&mut self, t: i64) -> Option<Transform3> {
+        let line = self.server.as_mut()?.ask(&format!("W {t}\n"));
+        let v: Vec<f64> = line
+            .split_whitespace()
+            .skip(1)
+            .map_while(|f| f.parse().ok())
+            .collect();
+        if v.len() != 7 {
+            return None;
+        }
+        let from = self.start.rotation * vio_to_body();
+        Some(Transform3::from_translation_rotation(
+            self.start.translation + from * Vec3::new(v[0], v[1], v[2]),
+            (from * Quat::from_xyzw(v[3], v[4], v[5], v[6]).normalize()).normalize(),
+        ))
+    }
+
     /// The newest frame with a depth image since the last call.
     pub(crate) fn take_snapshot(&mut self) -> Option<Snapshot> {
         self.snapshot.take()
