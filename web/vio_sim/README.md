@@ -135,3 +135,25 @@ in `$VISLOC_DIR`) and builds its single-threaded wasm with visloc-rs's pinned
 toolchain and wasm-bindgen. To move to a newer visloc-rs, change
 `VISLOC_REV` and check the page still tracks: the `Vio` API is the one in
 visloc-rs's `bindings/wasm/src/web.rs`.
+
+## Living room
+
+The living room (10 × 8 × 3 m) is furnished: sofa and reading chair, media
+unit, stocked shelves, plants, framed art, two 1.6 × 1.4 m windows onto a
+detailed garden. Its finishes are seeded canvas materials prefixed `room`,
+so other scenes keep their look.
+
+What keeps it trackable, and the tests that hold it there:
+
+- The camera paths (`ROOM_PATHS`) fly in `|x| < 3.3`, `|y| < 2.7`,
+  `0.8 < z < 2.7`; nothing stands or hangs in that box, and the people's
+  routes stay clear by 0.3 m.
+- No large surface repeats: each wall, the floor, the ceiling and the rug is
+  one 2048 px image (walls seeded differently), and curtain folds are
+  irregular. A wall texture tiled every metre, with streaky strokes, tripled
+  the orbit's ATE in an earlier draft.
+- Every wall carries at least five distinct items at camera height. The
+  window wall, which the orbit sees while it initialises, has busy views and
+  sills rather than plain sky; plain windows there got the scale 15% wrong.
+
+These are coverage checks: measure the effect on tracking with the benchmark.

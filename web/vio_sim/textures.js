@@ -649,5 +649,241 @@ MATERIALS.frame = { size: 512, tile: false, draw(g, s, r) {
   if (r() < 0.5) landscape(g, r, 70, 70, s - 140, s - 140); else abstractArt(g, r, 70, 70, s - 140, s - 140);
 } };
 
+// Living-room-only finishes: changing these never changes another scene.
+// Draw in metres so round patches stay isotropic on 10x3 and 8x3 walls.
+// Irregular silhouettes and bent scuffs survive downsampling better than grain.
+function roomLimewash(g, s, r, width_m, height_m) {
+  g.fillStyle = "#d8cebb"; g.fillRect(0, 0, s, s);
+  g.save(); g.scale(s / width_m, s / height_m);
+  const area = width_m * height_m;
+  for (const [density, radius, alpha] of [[5, 0.45, 0.10], [24, 0.11, 0.18], [14, 0.035, 0.25]]) {
+    for (let i = 0; i < area * density; i++) {
+      const x = r() * width_m, y = r() * height_m, size = radius * (0.3 + r());
+      g.fillStyle = r() < 0.5 ? `rgba(100,88,68,${alpha})` : `rgba(250,239,217,${alpha})`;
+      g.beginPath();
+      for (let j = 0; j < 9; j++) {
+        const angle = j * Math.PI * 2 / 9, rad = size * (0.55 + 0.45 * r());
+        const px = x + Math.cos(angle) * rad, py = y + Math.sin(angle) * rad;
+        if (j === 0) g.moveTo(px, py); else g.lineTo(px, py);
+      }
+      g.closePath(); g.fill();
+    }
+  }
+  for (let i = 0; i < area * 4; i++) {
+    let x = r() * width_m, y = r() * height_m, angle = r() * Math.PI * 2;
+    g.strokeStyle = "rgba(102,88,70,0.40)"; g.lineWidth = 0.004 + r() * 0.006;
+    g.beginPath(); g.moveTo(x, y);
+    for (let j = 0; j < 3; j++) {
+      angle += (r() - 0.5) * 2.5;
+      const length = 0.015 + r() * 0.045;
+      x += Math.cos(angle) * length; y += Math.sin(angle) * length;
+      g.lineTo(x, y);
+    }
+    g.stroke();
+  }
+  g.restore(); speckle(g, s, r, 0.045);
+}
+MATERIALS.roomPlaster = { size: 2048, tile: false, draw(g, s, r) { roomLimewash(g, s, r, 10, 3); } };
+MATERIALS.roomPlasterSide = { size: 2048, tile: false, draw(g, s, r) { roomLimewash(g, s, r, 8, 3); } };
+MATERIALS.roomCeiling = { size: 1024, tile: false, draw(g, s, r) { roomLimewash(g, s, r, 10, 8); } };
+// Small trim/radiator faces do not need a full wall-resolution texture.
+MATERIALS.roomTrim = { size: 256, tile: false, draw(g, s, r) { roomLimewash(g, s, r, 1, 1); } };
+MATERIALS.roomFloor = { size: 2048, tile: false, draw(g, s, r) {
+  g.fillStyle = "#755337"; g.fillRect(0, 0, s, s);
+  g.save(); g.scale(s / 10, s / 8);
+  // One floor-sized image: individual planks have independent joints and grain.
+  for (let y = 0; y < 8; y += 0.20) {
+    let x = -r() * 1.5;
+    while (x < 10) {
+      const length = 0.8 + r() * 1.4;
+      g.fillStyle = jitter(r, [166, 119, 76], 0.18);
+      g.fillRect(x + 0.004, y + 0.004, length - 0.008, 0.192);
+      for (let i = 0; i < 10; i++) {
+        const yy = y + 0.01 + r() * 0.18;
+        g.strokeStyle = "rgba(82,51,27,0.24)"; g.lineWidth = 0.003;
+        g.beginPath(); g.moveTo(x + 0.015, yy);
+        g.bezierCurveTo(x + length * 0.3, yy + 0.018, x + length * 0.7, yy - 0.018, x + length - 0.015, yy);
+        g.stroke();
+      }
+      if (r() < 0.65) {
+        g.strokeStyle = "rgba(75,48,28,0.48)"; g.lineWidth = 0.006;
+        g.beginPath(); g.ellipse(x + r() * length, y + 0.1, 0.02 + r() * 0.06, 0.012, 0, 0, Math.PI * 2); g.stroke();
+      }
+      x += length;
+    }
+  }
+  g.restore(); speckle(g, s, r, 0.08);
+} };
+MATERIALS.roomCurtain = { size: 512, tile: false, draw(g, s, r) {
+  roomWeave(g, s, r, "#c5b99e");
+  // Botanical print on a narrow full-height fold. Broad in UV x, short in UV y
+  // so the leaves have sensible proportions on the actual ~8 cm x 2.3 m fabric.
+  for (let i = 0; i < 26; i++) {
+    const x = r() * s, y = r() * s, direction = r() < 0.5 ? -1 : 1;
+    g.strokeStyle = "#667461"; g.lineWidth = 3;
+    g.beginPath(); g.moveTo(x, y); g.bezierCurveTo(x+direction*65,y-4,x-direction*45,y-14,x+direction*30,y-24); g.stroke();
+    for (let j = 0; j < 3; j++) {
+      g.fillStyle = pick(r,["#6a795f","#956f52","#9b985d"]);
+      g.beginPath(); g.ellipse(x+(j%2 ? -1 : 1)*32,y-j*8,25+r()*28,3+r()*2,0,0,Math.PI*2); g.fill();
+    }
+  }
+  speckle(g, s, r, 0.08);
+} };
+MATERIALS.roomGardenWindow = { size: 1024, tile: false, draw(g, s, r) {
+  const sky = g.createLinearGradient(0, 0, 0, s);
+  sky.addColorStop(0, "#809da9"); sky.addColorStop(0.5, "#c4cbb4"); sky.addColorStop(1, "#78825b");
+  g.fillStyle = sky; g.fillRect(0, 0, s, s);
+  // Broken cloud banks cover the upper sky, with irregular sunlit/shaded edges.
+  for (let i = 0; i < 85; i++) {
+    g.fillStyle = pick(r,["#d8d8c8","#b7c2bf","#eef0dc","#9caeb2"]);
+    const x = r()*s, y = r()*s*0.45, radius = s*(0.015+r()*0.045);
+    g.beginPath(); g.ellipse(x,y,radius*1.9,radius, r()*0.5,0,Math.PI*2); g.fill();
+  }
+  // A neighbouring house: asymmetric roof, window frames, shutters and masonry.
+  const hx = s*(0.20+r()*0.18), hy = s*0.34, hw = s*0.43, hh = s*0.38;
+  g.fillStyle = "#bca589"; g.fillRect(hx,hy,hw,hh);
+  g.fillStyle = "#685b50"; g.beginPath(); g.moveTo(hx-25,hy); g.lineTo(hx+hw*0.40,hy-s*0.18); g.lineTo(hx+hw+25,hy); g.closePath(); g.fill();
+  g.fillStyle = "#806c59"; g.fillRect(hx+hw*0.72,hy-s*0.17,hw*0.09,s*0.13);
+  for (let i = 0; i < 140; i++) {
+    g.fillStyle = jitter(r,[145,123,101],0.18);
+    g.fillRect(hx+r()*hw,hy+r()*hh,5+r()*18,2+r()*5);
+  }
+  for (const [u,v,w,h] of [[0.13,0.16,0.21,0.28],[0.61,0.19,0.24,0.25],[0.38,0.62,0.18,0.31]]) {
+    const x=hx+u*hw, y=hy+v*hh, ww=w*hw, wh=h*hh;
+    g.fillStyle="#536964"; g.fillRect(x-10,y-4,ww+20,wh+8);
+    g.fillStyle="#d9cfb4"; g.fillRect(x,y,ww,wh);
+    g.fillStyle="#354d54"; g.fillRect(x+5,y+5,ww-10,wh-10);
+    g.fillStyle="#dfd9bf"; g.fillRect(x+ww*0.45,y,5,wh); g.fillRect(x,y+wh*0.58,ww,5);
+  }
+  // Trees frame the view all the way to the top; foliage clumps have mixed sizes
+  // and colours rather than a smooth silhouette or a copied leaf tile.
+  for (const tx of [0.04,0.88]) {
+    const x=(tx+(r()-0.5)*0.08)*s;
+    g.strokeStyle="#5d6044"; g.lineWidth=18; g.beginPath(); g.moveTo(x,s); g.lineTo(x+s*0.04,s*0.12); g.stroke();
+    for (let i=0;i<260;i++) {
+      const px=x+(r()-0.5)*s*0.40, py=r()*s*0.88;
+      g.fillStyle=pick(r,["#4c654c","#738459","#9aa36b","#375447","#b1ab72","#657d65"]);
+      const rad=5+r()*24; g.beginPath(); g.ellipse(px,py,rad,rad*(0.5+r()*0.6),r()*3,0,Math.PI*2); g.fill();
+    }
+  }
+  // Weathered fence: uneven widths/heights, unique knots, and climbing flowers.
+  let x=0;
+  while (x<s) {
+    const w=22+r()*33, y=s*(0.76+r()*0.09);
+    g.fillStyle=jitter(r,[147,129,98],0.24); g.fillRect(x+2,y,w-4,s-y);
+    g.fillStyle="#645b47"; g.fillRect(x+5+r()*(w-10),y+20,3,9+r()*25);
+    x+=w;
+  }
+  for (let i=0;i<160;i++) {
+    g.fillStyle=pick(r,["#48633e","#7e8749","#af9364","#b6ad89","#9b6b61"]);
+    g.beginPath(); g.arc(r()*s,s*(0.83+r()*0.17),3+r()*11,0,Math.PI*2); g.fill();
+  }
+  // A simple sash and latch give the window itself a few stable corners.
+  g.strokeStyle="#d6cdb7"; g.lineWidth=22; g.strokeRect(10,10,s-20,s-20);
+  g.fillStyle="#bcb7a4"; g.fillRect(s*0.57,0,13,s); g.fillRect(0,s*0.66,s,12);
+  g.fillStyle="#615b49"; g.fillRect(s*0.57-8,s*0.52,8,30);
+  speckle(g,s,r,0.05);
+} };
+MATERIALS.roomRadiatorCover = { size: 1024, tile: false, draw(g, s, r) {
+  MATERIALS.roomOak.draw(g,s,r);
+  g.strokeStyle="#76583b"; g.lineWidth=14; g.strokeRect(16,16,s-32,s-32);
+  // Scattered rounded slots, never a grille of identical rows/columns.
+  for (let i=0;i<115;i++) {
+    const x=s*(0.06+r()*0.88), y=s*(0.10+r()*0.80);
+    g.fillStyle=pick(r,["#4b4937","#57513c","#3e4034"]);
+    g.beginPath(); g.ellipse(x,y,3+r()*7,10+r()*21,(r()-0.5)*0.45,0,Math.PI*2); g.fill();
+  }
+  speckle(g,s,r,0.08);
+} };
+MATERIALS.roomClock = { size: 256, tile: false, draw(g, s, r) {
+  roomWeave(g, s, r, "#c5b99e");
+  g.fillStyle = "#e5dcc7"; g.strokeStyle = "#765237"; g.lineWidth = 12;
+  g.beginPath(); g.arc(s / 2, s / 2, s * 0.45, 0, Math.PI * 2); g.fill(); g.stroke();
+  g.fillStyle = "#494239"; g.font = "22px serif"; g.textAlign = "center"; g.textBaseline = "middle";
+  for (let i = 1; i <= 12; i++) {
+    const a = i * Math.PI / 6;
+    g.fillText(String(i), s / 2 + Math.sin(a) * s * 0.34, s / 2 - Math.cos(a) * s * 0.34);
+  }
+  g.strokeStyle = "#494239"; g.lineWidth = 6;
+  g.beginPath(); g.moveTo(s * 0.36, s * 0.39); g.lineTo(s / 2, s / 2); g.lineTo(s * 0.68, s * 0.27); g.stroke();
+  speckle(g, s, r, 0.06);
+} };
+MATERIALS.roomOak = { size: 512, tile: true, draw(g,s,r) {
+  g.fillStyle="#a87749"; g.fillRect(0,0,s,s);
+  for(let i=0;i<240;i++) {
+    const y=r()*s; g.strokeStyle=jitter(r,[128,82,44],0.32); g.lineWidth=0.5+r()*2;
+    g.beginPath(); g.moveTo(0,y); g.bezierCurveTo(s*0.3,y+12,s*0.65,y-16,s,y+3); g.stroke();
+  }
+  for(let i=0;i<6;i++) { g.strokeStyle="#785435"; g.lineWidth=1; g.beginPath(); g.ellipse(r()*s,r()*s,12+r()*25,2+r()*4,0,0,Math.PI*2); g.stroke(); }
+  mottle(g,s,r,0.17,5); speckle(g,s,r,0.07);
+} };
+function roomWeave(g,s,r,color) {
+  g.fillStyle=color; g.fillRect(0,0,s,s);
+  for(let i=0;i<s;i+=3) {
+    g.fillStyle=`rgba(40,30,20,${0.04+r()*0.10})`; g.fillRect(0,i,s,1);
+    g.fillStyle=`rgba(255,245,218,${0.08+r()*0.10})`; g.fillRect(i,0,1,s);
+  }
+  mottle(g,s,r,0.22,7); speckle(g,s,r,0.12);
+}
+MATERIALS.roomLinen = { size: 256, tile: true, draw(g,s,r) { roomWeave(g,s,r,"#c5b99e"); } };
+MATERIALS.roomCushion = { size: 256, tile: false, draw(g,s,r) {
+  roomWeave(g,s,r,pick(r,["#aa6246","#657566","#c39a53","#52655e"]));
+  g.strokeStyle="rgba(240,221,183,0.6)"; g.lineWidth=3; g.strokeRect(10,10,s-20,s-20);
+  for(let i=0;i<12;i++) { g.strokeStyle="rgba(233,214,178,0.32)"; const x=r()*s,y=r()*s; g.beginPath(); g.moveTo(x,y); g.lineTo(x+12,y+18); g.lineTo(x+24,y); g.stroke(); }
+} };
+MATERIALS.roomThrow = { size: 256, tile: true, draw(g,s,r) {
+  roomWeave(g,s,r,"#98634d");
+  for(let y=12;y<s;y+=48) { g.fillStyle="#cdbb96"; g.fillRect(0,y,s,5); g.fillRect(0,y+10,s,2); }
+} };
+MATERIALS.roomCeramic = { size: 256, tile: true, draw(g,s,r) {
+  g.fillStyle="#b88161"; g.fillRect(0,0,s,s); mottle(g,s,r,0.20,5); speckle(g,s,r,0.20);
+  for(let i=0;i<300;i++) { g.fillStyle=jitter(r,[95,66,49],0.3); g.fillRect(r()*s,r()*s,1+r()*2,1+r()*2); }
+} };
+MATERIALS.roomDark = { size: 128, tile: true, draw(g,s,r) {
+  g.fillStyle="#343638"; g.fillRect(0,0,s,s); mottle(g,s,r,0.25,4); speckle(g,s,r,0.2);
+} };
+MATERIALS.roomLeaf = { size: 256, tile: false, draw(g,s,r) {
+  g.fillStyle=pick(r,["#496543","#61794a","#344f38"]); g.fillRect(0,0,s,s);
+  g.strokeStyle="#93a568"; g.lineWidth=3; g.beginPath(); g.moveTo(0,0); g.lineTo(s,s); g.stroke();
+  for(let i=20;i<s;i+=25) { g.lineWidth=1; g.beginPath(); g.moveTo(i,i); g.lineTo(i+60,i-10); g.moveTo(i,i); g.lineTo(i-10,i+60); g.stroke(); }
+  mottle(g,s,r,0.25,5); speckle(g,s,r,0.1);
+} };
+MATERIALS.roomBook = { size: 256, tile: false, draw(g,s,r) {
+  g.fillStyle=pick(r,["#53675e","#a76445","#d0bc91","#4a5966","#9b884e"]); g.fillRect(0,0,s,s);
+  g.fillStyle="#dacbaa"; g.fillRect(12,12,s-24,5); g.fillRect(12,s-22,s-24,5);
+  textLines(g,r,28,45,s-56,12,3,"#eee2c5");
+  g.strokeStyle="#c5b594"; g.lineWidth=4; g.strokeRect(36,140,s-72,65); speckle(g,s,r,0.12);
+} };
+MATERIALS.roomTV = { size: 512, tile: false, draw(g,s,r) {
+  // Static landscape screensaver supplies features instead of a black rectangle.
+  landscape(g,r,0,0,s,s); mottle(g,s,r,0.20,10); speckle(g,s,r,0.06);
+  g.fillStyle="rgba(27,39,40,0.28)"; g.fillRect(0,0,s,s);
+  g.fillStyle="rgba(235,227,201,0.7)"; g.font="18px sans-serif"; g.fillText("QUIET LANDSCAPES",24,s-28);
+} };
+MATERIALS.roomSpeaker = { size: 256, tile: false, draw(g,s,r) {
+  roomWeave(g,s,r,"#494840");
+  for(const [y,rad] of [[65,30],[171,54]]) { g.fillStyle="#242824"; g.beginPath(); g.arc(s/2,y,rad,0,Math.PI*2); g.fill(); g.strokeStyle="#827e69"; g.lineWidth=4; g.stroke(); }
+  speckle(g,s,r,0.12);
+} };
+MATERIALS.roomSocket = { size: 128, tile: false, draw(g,s,r) {
+  g.fillStyle="#d9d1bf"; g.fillRect(0,0,s,s); g.strokeStyle="#9b968a"; g.lineWidth=4; g.strokeRect(3,3,s-6,s-6);
+  for(const x of [34,94]) { g.beginPath(); g.arc(x,64,23,0,Math.PI*2); g.stroke(); g.fillStyle="#373b39"; g.fillRect(x-10,58,5,12); g.fillRect(x+6,58,5,12); }
+  speckle(g,s,r,0.08);
+} };
+MATERIALS.roomSwitch = { size: 128, tile: false, draw(g,s,r) {
+  g.fillStyle="#d9d1bf"; g.fillRect(0,0,s,s); g.strokeStyle="#8b867a"; g.lineWidth=3; g.strokeRect(16,12,96,104); g.strokeRect(25,20,78,84); speckle(g,s,r,0.08);
+} };
+MATERIALS.roomRug = { size: 1024, tile: false, draw(g,s,r) {
+  roomWeave(g,s,r,"#b3a48b");
+  g.strokeStyle="#665e51"; g.lineWidth=12; g.strokeRect(28,28,s-56,s-56);
+  // Unequal worn geometric islands, not a repeated checkerboard.
+  for(let i=0;i<55;i++) {
+    const x=65+r()*(s-130), y=65+r()*(s-130), w=12+r()*65;
+    g.strokeStyle=pick(r,["#706f60","#9b684e","#ded0ac","#4f6360"]); g.lineWidth=3+r()*9;
+    g.beginPath(); g.moveTo(x-w,y); g.lineTo(x,y-w*0.6); g.lineTo(x+w,y); g.lineTo(x,y+w*0.6); g.closePath(); g.stroke();
+  }
+  mottle(g,s,r,0.25,12); speckle(g,s,r,0.17);
+} };
+
 /** Whether `name` (optionally `name#variant`) is a material. */
 export const hasMaterial = (name) => Object.hasOwn(MATERIALS, name.split("#")[0]);
