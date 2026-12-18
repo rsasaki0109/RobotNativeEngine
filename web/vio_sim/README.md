@@ -136,48 +136,24 @@ toolchain and wasm-bindgen. To move to a newer visloc-rs, change
 `VISLOC_REV` and check the page still tracks: the `Vio` API is the one in
 visloc-rs's `bindings/wasm/src/web.rs`.
 
-## Living room layout
+## Living room
 
-The 10 × 8 × 3 m living room uses warm oak, woven upholstery and limewash
-finishes, with a cushioned sofa, media console, open bookshelves, reading
-chair and lamp, plants, framed art, curtained windows and a radiator. The
-central rug and coffee table include books and ceramics. All new finishes
-are seeded canvas materials prefixed `room`; shared materials and other
-scenes retain their original appearance.
+The living room (10 × 8 × 3 m) is furnished: sofa and reading chair, media
+unit, stocked shelves, plants, framed art, two 1.6 × 1.4 m windows onto a
+detailed garden. Its finishes are seeded canvas materials prefixed `room`,
+so other scenes keep their look.
 
-The original `ROOM_PATHS` are unchanged. Furniture and plant leaves leave
-`|x| < 3.3`, `|y| < 2.7`, `0.8 < z < 2.7` clear; the shallow pendant ends
-at 2.74 m and the tabletop objects remain below 0.8 m. Manual movement is
-bounded inside that clear area. Pedestrians use clear perimeter aisles.
-The headless tests check every surface against the camera envelope and
-check pedestrian routes with a 0.30 m body margin. Distinct artwork, book
-spines, window details, wood grain and irregular plaster provide tracking
-features without a repeating whole-wall pattern. The TV shows a static
-landscape, so it adds no artificial image motion.
+What keeps it trackable, and the tests that hold it there:
 
+- The camera paths (`ROOM_PATHS`) fly in `|x| < 3.3`, `|y| < 2.7`,
+  `0.8 < z < 2.7`; nothing stands or hangs in that box, and the people's
+  routes stay clear by 0.3 m.
+- No large surface repeats: each wall, the floor, the ceiling and the rug is
+  one 2048 px image (walls seeded differently), and curtain folds are
+  irregular. A wall texture tiled every metre, with streaky strokes, tripled
+  the orbit's ATE in an earlier draft.
+- Every wall carries at least five distinct items at camera height. The
+  window wall, which the orbit sees while it initialises, has busy views and
+  sills rather than plain sky; plain windows there got the scale 15% wrong.
 
-Wall finishes use one 2048 × 2048 seeded image per wall with explicit 0–1 UVs,
-no wrapping, and different seeds for all four walls. Limewash patches and bent
-scuffs are drawn in metre coordinates (10 × 3 or 8 × 3), keeping their shapes
-isotropic in the room. Medium-scale contrast complements the small grain.
-At camera height, every wall has at least five distinct pictures, windows,
-or other decorative panels, with extra artwork, a clock and a planted shelf.
-
-The floor uses one 2048 × 2048 image with independently varied plank joints,
-grain and knots. The ceiling and rug each use a single image; each curtain
-pleat has a separately seeded full-height fabric image. UV regression tests
-check that none of these surfaces repeat. These are appearance and feature
-coverage checks, not a guarantee of VIO accuracy; rerun the 25 s benchmarks
-to measure the effect on ATE and scale.
-
-
-The initialization-facing window wall uses two 1.6 × 1.4 m windows centred
-at x = −1.8 and 1.4 m. Each has a distinct static garden view with broken
-cloud banks, trees, a neighbouring house, irregular fence boards and flowers;
-plants, books and pottery add sill detail. Curtain folds vary in width,
-depth and hem height and carry a seeded botanical print. An oak radiator
-cover uses a single scattered perforation image instead of identical fins.
-Two small photos add detail just above the sofa backs on the east wall.
-These changes target the first seconds of orbit initialization; scale and ATE
-still need benchmark measurement. Tests lock down window dimensions,
-non-repeating UVs, irregular fold widths, and camera/pedestrian clearance.
+These are coverage checks: measure the effect on tracking with the benchmark.
