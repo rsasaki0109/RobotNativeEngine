@@ -55,6 +55,7 @@
   .row label { color: var(--ink); }
   .row output { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 64px; text-align: right; }
   .row input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
+  #link-out { grid-column: 1 / -1; width: 100%; font-size: 12px; padding: 5px 6px; appearance: none; background: var(--chip); color: inherit; border: 1px solid var(--line); border-radius: 6px; }
   .row select { grid-column: 1 / -1; width: 100%; background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; }
   .row.check { grid-template-columns: auto 1fr; }
   .row.check input { accent-color: var(--accent); margin: 0; }
@@ -162,6 +163,11 @@
     <button id="b-download" disabled title="cam0 PNGs, imu0, exact ground truth and the in-page estimate, for any EuRoC reader">Download EuRoC (.zip)</button>
     <small id="rec-info"></small>
   </div>
+  <div class="buttons">
+    <button id="b-link" title="A link that opens this page with these settings (scenario and live controls). It does not start the run.">Copy settings link</button>
+    <button id="b-results" disabled title="This run's settings, metrics and error over time, with the settings link">Download results (.json)</button>
+  </div>
+  <div class="row" id="link-row" hidden><input id="link-out" readonly aria-label="Settings link"><small id="link-note"></small></div>
 
   <h2>Scenario <small id="restart-hint">applies on Start</small></h2>
   <div class="row"><label for="s-scene">Environment</label><select id="s-scene"></select></div>

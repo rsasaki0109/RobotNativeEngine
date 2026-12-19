@@ -42,6 +42,8 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   - `Backend`: graph_based_slam.
   - `Track`: the truth, the estimates and their errors.
   - `Pipeline`: all three in one thread, for the test.
+- `share.js`: settings links and the results file (below), shared with
+  `web/vio_sim`.
 - `rosbag.js`: a run as a ROS 2 bag (below): an MCAP writer and the CDR
   encoding of the messages it holds, with no DOM. The odometry worker records.
 - `worker.js`, `backend_worker.js`: the page runs the odometry and the backend
@@ -99,6 +101,27 @@ the start. A frame is about 0.5 MB, so a minute is about 300 MB. Recording stops
 at 1.5 GB, and the page says so. `window.lidarSim.bag()` returns the file as a
 Blob for headless use. The test reads a bag back record by record. The Python
 `mcap` and `mcap-ros2-support` packages decode it too.
+
+## Share settings and keep results
+
+**Copy settings link** copies a link that opens this page with the same
+settings (scene, platform, driving, laps, sensor noise, seed, SLAM switches and speed; not the view) and language. The link also stays shown, for copying by hand. The settings
+travel in the URL's hash as versioned base64url JSON (`#sim=...`); nothing is
+uploaded. Opening a link checks every value against the page's own controls
+before it changes any of them: a select's value must be one of its options, and
+a slider's or number box's must be within its range and on its step. A select
+that depends on an earlier one (a scene's platforms) is checked against the options the
+earlier value gives. An unknown control, version or page rejects the whole link;
+the page keeps its defaults and shows why. Opening a link does not start a run.
+The same seed and settings give the same run, but a later build of the page or
+of lidar_slam can give other numbers.
+
+**Download results (.json)** saves the run so far: its settings link, the settings, the odometry's and the SLAM's errors (ATE, final error, loops) and their error over the distance travelled.
+`window.lidarSim.results()` returns the same object.
+
+`share.js` is the same file in `web/vio_sim` and `web/lidar_sim`;
+`vio_sim.test.mjs` tests it, and `lidar_sim.test.mjs` checks that the copies
+match.
 
 ## What it shows
 
