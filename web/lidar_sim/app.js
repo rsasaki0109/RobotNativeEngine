@@ -3,6 +3,7 @@
 // loop edges. The world is z-up, in metres.
 import * as THREE from './vendor/three.js';
 import { OrbitControls } from './vendor/three.js';
+import * as share from './share.js';
 
 const { SCENES, PLATFORMS, startOf } = self.LidarSimScenes;
 const { Track, compose } = self.LidarSimPipeline;
@@ -17,6 +18,8 @@ const TEXT = {
     h_sensors: 'センサ', imu_noise: 'IMU ノイズとバイアス', range_noise: 'LiDAR 測距ノイズ（1σ）', seed: '乱数シード',
     h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
     place_hint: 'オドメトリがずれていても再訪を見つけます。倉庫の通路のような似た場所は、ドリフトゲート（オドメトリの向きのずれで説明できる分しか補正を許さない）で除きます。オフではオドメトリの位置の近くだけを探します。',
+    link: '設定のリンクをコピー', results: '結果をダウンロード（.json）',
+    link_loaded: 'このリンクの設定を読み込みました。開始を押すと実行します。', link_copied: 'コピーしました。', link_manual: '上のリンクをコピーしてください。',
     record: '走行を ROS 2 bag（MCAP）として記録', bag: 'bag をダウンロード（.mcap）',
     rec_info: (n, mb, full) => `${n} フレーム、${mb} MB${full ? '（上限に達したので記録を止めました）' : ''}`,
     rec_done: 'ダウンロードした時点で記録を終えました。',
@@ -45,6 +48,7 @@ const TEXT = {
   en: {
     resume: 'Resume',
     rec_info: (n, mb, full) => `${n} frames, ${mb} MB${full ? ' (full: stopped recording)' : ''}`,
+    link_loaded: 'Settings from this link: press Start to run them.', link_copied: 'Copied.', link_manual: 'Copy the link above.',
     rec_done: 'The recording ended with the download.',
     rec_hint: '/livox/lidar and /livox/imu as livox_ros_driver2 publishes them, the ground truth and RKO-LIO\'s estimate, for ros2 bag play. Records from Start.',
     s_ready: 'Press Start.', s_init: 'Standing still while RKO-LIO estimates gravity…',
@@ -504,6 +508,7 @@ function startRun() {
   window.lidarSim.odometryDone = false;
   backendDone = false;
   $('start').disabled = true;
+  $('results').disabled = false;
   $('stop').disabled = false;
   $('pause').disabled = false;
   $('pause').textContent = tr('pause');
@@ -781,5 +786,54 @@ window.lidarSim = { ready: false, done: false, errors: null, error: null, start:
 applyLanguage();
 $('laps').value = SCENES[$('scene').value].laps;
 updateLabels();
+
+// --- links and results (share.js) -------------------------------------------------------------
+// What a settings link carries: the world, the sensors, the SLAM and the speed, in the order
+// they depend on each other (a scene sets its platforms and laps).
+const SHARED = ['scene', 'platform', 'drive', 'laps', 'imu', 'range', 'seed', 'backend', 'place', 'speed'];
+let linkNote = null;
+const settingsLink = () => share.link(location.href, document, 'lidar_sim', SHARED);
+function showLink(url, note) {
+  linkNote = note;
+  $('link-row').hidden = false;
+  $('link-out').value = url;
+  $('link-note').textContent = tr(note);
+}
+try {
+  const shared = share.decode(location.hash, 'lidar_sim');
+  if (shared) {
+    share.apply(document, shared, SHARED);
+    updateLabels();
+    showLink(location.href, 'link_loaded');
+  }
+} catch (err) {
+  // The page keeps its defaults; the link's problem stays next to it.
+  showLink(location.href, String(err?.message ?? err));
+}
+$('lang').addEventListener('click', () => { if (linkNote) $('link-note').textContent = tr(linkNote); });
+$('link').addEventListener('click', async () => {
+  const url = settingsLink();
+  showLink(url, '');
+  let copied = false;
+  try { await navigator.clipboard.writeText(url); copied = true; } catch { /* shown for copying by hand */ }
+  showLink(url, copied ? 'link_copied' : 'link_manual');
+});
+/** The run so far: its settings link and conditions, errors and error over distance. */
+function results() {
+  if (!config || !track) return null;
+  return {
+    sim: 'lidar_sim', link: settingsLink(), config, simulated_s: simTime, distance_m: distance,
+    errors: track.errors(),
+    error_over_distance: {
+      odometry: errorSeries.odom.map(([d, e]) => ({ distance_m: d, error_m: e })),
+      slam: errorSeries.slam.map(([d, e]) => ({ distance_m: d, error_m: e })),
+    },
+  };
+}
+$('results').addEventListener('click', () => {
+  const r = results();
+  if (r) share.downloadJson(document, `lidar_sim_${config.scene}_${config.platform}_seed${config.seed}_results.json`, r);
+});
+window.lidarSim.results = results;
 buildWorld(SCENES[$('scene').value]);
 requestAnimationFrame(animate);

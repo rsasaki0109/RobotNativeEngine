@@ -33,6 +33,8 @@ the estimator and its live phone demo.
   differences, so they agree with the poses exactly; then the IMU grade's noise,
   bias and bias random walk). Scripted paths start at rest, as Basalt's
   window does.
+- `share.js`: settings links and the results file (below), shared with
+  `web/lidar_sim`.
 - `euroc.js`: a run as a EuRoC dataset (below): the recorder, and the PNG
   and stored-ZIP writers it needs, with no DOM.
 - `codec.js`: JPEG-style compression of the grey frame (8 × 8 DCT with
@@ -156,6 +158,27 @@ is 173 kB raw and about 140 kB as PNG (pixel noise does not compress), so
 12 s at 30 fps is a 50 MB download. Recording stops at 20 000 frames or
 1.5 GB of frames, and the page says so. `window.simDataset()` returns the ZIP
 parts for headless use.
+
+## Share settings and keep results
+
+**Copy settings link** copies a link that opens this page with the same
+settings (the scenario and the live controls; not how the map is drawn). The link also stays shown, for copying by hand. The settings
+travel in the URL's hash as versioned base64url JSON (`#sim=...`); nothing is
+uploaded. Opening a link checks every value against the page's own controls
+before it changes any of them: a select's value must be one of its options, and
+a slider's or number box's must be within its range and on its step. A select
+that depends on an earlier one (a scene's camera paths) is checked against the options the
+earlier value gives. An unknown control, version or page rejects the whole link;
+the page keeps its defaults and shows why. Opening a link does not start a run.
+The same seed and settings give the same run, but a later build of the page or
+of visloc-rs can give other numbers.
+
+**Download results (.json)** saves the run so far: its settings link, the summary the metrics panel shows (ATE, drift, resets, path lengths, biases), and the position error and tracked points at every frame.
+`window.simResults()` returns the same object.
+
+`share.js` is the same file in `web/vio_sim` and `web/lidar_sim`;
+`vio_sim.test.mjs` tests it, and `lidar_sim.test.mjs` checks that the copies
+match.
 
 ## Benchmark
 

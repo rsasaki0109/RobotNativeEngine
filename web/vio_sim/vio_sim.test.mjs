@@ -350,3 +350,87 @@ test("a recording packs as a EuRoC dataset that reads back exactly", async () =>
   const again = await rec.zip();
   assert.deepEqual(Buffer.concat(again), Buffer.concat(parts));
 });
+
+// ------------------------------------------------------------ settings links (share.js)
+
+/** Just enough of a document for share.js: controls by id, with input/change events. */
+function fakeDocument(controls) {
+  class Event { constructor(type) { this.type = type; } }
+  const els = new Map();
+  const doc = { defaultView: { Event }, getElementById: (id) => els.get(id) ?? null };
+  for (const c of controls) {
+    const el = { listeners: [], value: "", checked: false, min: "", max: "", step: "", ...c };
+    el.tagName = c.options ? "SELECT" : "INPUT";
+    el.dispatchEvent = (e) => { for (const [type, f] of el.listeners) if (type === e.type) f(e); };
+    el.addEventListener = (type, f) => el.listeners.push([type, f]);
+    els.set(c.id, el);
+  }
+  return doc;
+}
+const opts = (...v) => v.map((value) => ({ value }));
+
+function pageDoc() {
+  const doc = fakeDocument([
+    { id: "s-scene", options: opts("room", "corridor"), value: "room" },
+    { id: "s-path", options: opts("orbit", "walk"), value: "orbit" },
+    { id: "s-fov", type: "range", min: "50", max: "100", step: "5", value: "70" },
+    { id: "s-seed", type: "number", min: "0", max: "999", value: "1" },
+    { id: "l-ae", type: "checkbox", checked: true },
+  ]);
+  // Like the page: each scene has its own paths.
+  const paths = { room: ["orbit", "walk"], corridor: ["forward", "side"] };
+  doc.getElementById("s-scene").addEventListener("input", () => {
+    const el = doc.getElementById("s-path");
+    el.options = opts(...paths[doc.getElementById("s-scene").value]);
+    el.value = el.options[0].value;
+  });
+  return doc;
+}
+const IDS = ["s-scene", "s-path", "s-fov", "s-seed", "l-ae"];
+
+test("a settings link round-trips, setting dependent selects in order", async () => {
+  const share = await import("./share.js");
+  const a = pageDoc();
+  Object.assign(a.getElementById("s-scene"), { value: "corridor" });
+  a.getElementById("s-scene").dispatchEvent({ type: "input" });
+  a.getElementById("s-path").value = "side";
+  a.getElementById("s-fov").value = "85";
+  a.getElementById("l-ae").checked = false;
+  const url = share.link("https://example.test/vio_sim/?splats=1000#old", a, "vio_sim", IDS);
+  assert.match(url, /^https:\/\/example\.test\/vio_sim\/\?splats=1000#sim=[A-Za-z0-9_-]+$/);
+  const b = pageDoc();
+  share.apply(b, share.decode(new URL(url).hash, "vio_sim"), IDS);
+  assert.deepEqual(share.readSettings(b, IDS), share.readSettings(a, IDS));
+  assert.equal(b.getElementById("s-path").value, "side", "checked against the corridor's paths");
+  assert.equal(share.decode("", "vio_sim"), null);
+  assert.equal(share.decode("#other", "vio_sim"), null);
+});
+
+test("a settings link with anything unexpected changes nothing", async () => {
+  const share = await import("./share.js");
+  const hash = (doc) => "#sim=" + Buffer.from(JSON.stringify(doc)).toString("base64url");
+  const good = { "s-scene": "corridor", "s-path": "side", "s-fov": "85", "s-seed": "7", "l-ae": false };
+  const bad = [
+    [{ ...good, "s-path": "orbit" }, /s-path has no option/], // a room path in the corridor
+    [{ ...good, "s-fov": "105" }, /within/],
+    [{ ...good, "s-fov": "72" }, /step/],
+    [{ ...good, "s-seed": "1.5" }, /step/],
+    [{ ...good, "s-seed": "" }, /number/],
+    [{ ...good, "l-ae": "false" }, /true or false/],
+    [{ ...good, "x-unknown": "1" }, /not a shared setting/],
+  ];
+  for (const [c, why] of bad) {
+    const doc = pageDoc();
+    const before = share.readSettings(doc, IDS);
+    assert.throws(() => share.apply(doc, share.decode(hash({ v: 1, sim: "vio_sim", c }), "vio_sim"), IDS), why);
+    assert.deepEqual(share.readSettings(doc, IDS), before, `rolled back after ${why}`);
+  }
+  for (const [h, why] of [
+    [hash({ v: 2, sim: "vio_sim", c: good }), /version/],
+    [hash({ v: 1, sim: "lidar_sim", c: good }), /lidar_sim/],
+    [hash({ v: 1, sim: "vio_sim", c: good, extra: 1 }), /unexpected/],
+    [hash({ v: 1, sim: "vio_sim", c: [] }), /no settings/],
+    ["#sim=not+base64", /base64url/],
+    ["#sim=" + Buffer.from("{oops").toString("base64url"), /JSON/],
+  ]) assert.throws(() => share.decode(h, "vio_sim"), why);
+});

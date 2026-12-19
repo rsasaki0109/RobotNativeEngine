@@ -1418,6 +1418,25 @@ the picture only:
 python3 tools/aerial_meet_video.py $S/mt12 $S/mt12.log docs/media/visual-slam-aerial-meet.mp4
 ```
 
+[![Drone 3 matching drone 1's frame over Dogenzaka, seen in 3D](media/visual-slam-aerial-meet-3d.png)](media/visual-slam-aerial-meet-3d.mp4)
+
+The same in 3D, from another run at weight 12 with meetings that kept its
+images. Example 165 draws the city itself here: `--render-views POSES
+DIR` renders the stage and the drones from the cameras a file lists,
+colour and depth, instead of flying. The tool moves that camera in a
+slow turn over the block and down to each meeting that moved an estimate
+by 0.25 m or more. It draws the paths over the picture, dimmed where the
+depth puts a building in front. At 159.3 s drone 3 matched drone 1's
+frame from 14 s and went from 0.53 m to 0.12 m. The frame is drawn where
+drone 1 took it, and the two images matched are on the right. Drone 1's
+meeting at 244.0 s took it only from 0.79 m to 0.45 m, so the camera
+stays up there:
+
+```bash
+python3 tools/aerial_meet_3d.py $S/meet $S/meet.log docs/media/visual-slam-aerial-meet-3d.mp4 \
+  --city target/plateau/tokyo23_1k
+```
+
 ```bash
 cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
   --city target/plateau/tokyo23_1k --drones 3 --meet --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/meet

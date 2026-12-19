@@ -55,6 +55,7 @@
   .row select, .row input[type="number"] { grid-column: 1 / -1; width: 100%; background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; }
   .row.check { grid-template-columns: auto 1fr; }
   .row.check input { accent-color: var(--accent); margin: 0; }
+  #link-out { grid-column: 1 / -1; width: 100%; font-size: 12px; padding: 5px 6px; appearance: none; background: var(--chip); color: inherit; border: 1px solid var(--line); border-radius: 6px; }
   .hint { grid-column: 1 / -1; font-size: 12px; color: var(--muted); line-height: 1.45; }
   .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .buttons button {
@@ -131,6 +132,11 @@
   <div class="buttons">
     <button id="bag" type="button" data-i18n="bag" disabled>Download bag (.mcap)</button>
   </div>
+  <div class="buttons">
+    <button id="link" type="button" data-i18n="link">Copy settings link</button>
+    <button id="results" type="button" data-i18n="results" disabled>Download results (.json)</button>
+  </div>
+  <div class="row" id="link-row" hidden><input id="link-out" readonly aria-label="Settings link"><span class="hint" id="link-note"></span></div>
   <div class="row" style="margin-top:10px"><label for="speed" data-i18n="speed">Speed</label>
     <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1× (real time)</option><option value="2">2×</option><option value="4">4×</option><option value="0" data-i18n="speed_max">As fast as it goes</option></select></div>
 

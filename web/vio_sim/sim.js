@@ -11,6 +11,7 @@ import { LENSES, Lens, SceneRenderer } from "./render.js";
 import { SplatRenderer, parseSplat } from "./splat.js";
 import { jpegRoundTrip } from "./codec.js";
 import { EurocRecorder } from "./euroc.js";
+import * as share from "./share.js";
 
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
@@ -556,6 +557,7 @@ async function start() {
   $("b-step").disabled = true;
   $("b-shake").disabled = false;
   $("b-cover").disabled = false;
+  $("b-results").disabled = false;
   markDirty();
   drawChart();
   run(sim).catch((err) => { if (sim?.id === id) showError(String(err?.message ?? err)); });
@@ -991,6 +993,53 @@ function drawChart() {
   }
   g.stroke();
 }
+
+// ---------------------------------------------------------------- links and results
+
+/** The controls a settings link carries: the scenario and the live controls, not the
+ * preset (it follows from them), the recording or how the map is drawn. */
+const SHARED = [...document.querySelectorAll("aside :is(input, select):is([id^='s-'], [id^='l-'])")]
+  .map((el) => el.id).filter((id) => !["s-preset", "l-follow", "l-realtime"].includes(id));
+const settingsLink = () => share.link(location.href, document, "vio_sim", SHARED);
+function showLink(text, note) {
+  $("link-row").hidden = false;
+  $("link-out").value = text;
+  $("link-note").textContent = note;
+}
+try {
+  const shared = share.decode(location.hash, "vio_sim");
+  if (shared) {
+    share.apply(document, shared, SHARED);
+    readControls();
+    matchPreset();
+    markDirty();
+    showLink(location.href, "Settings from this link: press Start to run them.");
+  }
+} catch (err) {
+  // The page keeps its defaults; the link's problem stays next to it.
+  showLink(location.href, String(err?.message ?? err));
+}
+$("b-link").addEventListener("click", async () => {
+  const url = settingsLink();
+  showLink(url, "");
+  let copied = false;
+  try { await navigator.clipboard.writeText(url); copied = true; } catch { /* shown below for copying by hand */ }
+  showLink(url, copied ? "Copied." : "Copy the link above.");
+});
+/** The run so far as a file: its settings link, summary and per-frame error. */
+function results(s) {
+  return {
+    sim: "vio_sim",
+    link: settingsLink(),
+    summary: summary(s),
+    frames: s.chart.map(([t, err, tracks]) => ({ t_s: t, position_error_m: err ?? null, tracked_points: tracks })),
+  };
+}
+$("b-results").addEventListener("click", () => {
+  if (!sim) return;
+  share.downloadJson(document, `vio_sim_${sim.scn.scene}_${sim.scn.path}_seed${sim.scn.seed}_results.json`, results(sim));
+});
+window.simResults = () => (sim ? results(sim) : null);
 
 setStatus("idle", "Press Start", "");
 drawChart();

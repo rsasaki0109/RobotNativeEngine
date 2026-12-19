@@ -190,6 +190,10 @@ const report = (name, r) => {
     `SLAM ATE ${f(e.slam.ate)} final ${f(e.slam.final)}, ${e.loops} loops`);
 };
 
+test('share.js is the same file as web/vio_sim\'s (whose test covers it)', () => {
+  assert.equal(fs.readFileSync(path.join(here, 'share.js'), 'utf8'), fs.readFileSync(path.join(here, '../vio_sim/share.js'), 'utf8'));
+});
+
 // --- the ROS 2 bag (rosbag.js) ------------------------------------------------------------------
 
 /** The records of an MCAP file: [{ op, body }], after checking its magic at both ends. */
