@@ -439,7 +439,7 @@ for n in range(len(times), len(times) + int(2 * args.fps)):
     last.save(os.path.join(frames_dir, f"{n:05d}.png"))
 subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-framerate", str(args.fps),
                 "-i", os.path.join(frames_dir, "%05d.png"), "-c:v", "libx264", "-pix_fmt", "yuv420p",
-                "-crf", "23", "-movflags", "+faststart", args.out], check=True)
+                "-crf", "32", "-preset", "slow", "-movflags", "+faststart", args.out], check=True)
 still = max(focus or meetings or [{"t": end_t}], key=lambda m: m.get("before", 0) - m.get("after", 0))
 k = int(np.argmin(np.abs(np.array(times) - (still["t"] + 1.5))))
 frame(k, times[k]).save(os.path.splitext(args.out)[0] + ".png")
