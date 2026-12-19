@@ -4,16 +4,18 @@
 // which acknowledges it once processed: the odometry stays at most MAX_AHEAD outputs ahead.
 //
 // In:  start { run, scene, platform, seed, imuNoise, rangeNoise, backend (bool), manual, laps,
-//              speed, port (a MessagePort to the backend worker, with backend) }
+//              speed, record (bool: a ROS 2 bag, rosbag.js), port (a MessagePort to the backend
+//              worker, with backend) }
+//      bag                     (the recording as an MCAP Blob; ends the recording)
 //      control { v, w }        (manual driving: m/s, rad/s)
 //      speed { factor }        (simulated seconds per second; 0: as fast as it goes)
 //      pause { paused }, stop
 // Out: ready, started { run, start, sensorHeight, preset }, frame { run, ... see below },
-//      done { run }, error { message }
+//      done { run }, bag { blob, frames, truncated } | bag { none: true }, error { message }
 /* global importScripts, wasm_bindgen, createSlamModule, LidarSimScenes, LidarSimAutopilot,
    LidarSimPipeline */
 'use strict';
-importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'scenes.js', 'autopilot.js', 'pipeline.js');
+importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'rosbag.js');
 
 const MAX_AHEAD = 50;
 const locateFile = (path) => `pkg/${path}`;
@@ -35,6 +37,7 @@ let speed = 1;
 let manual = [0, 0];
 let acked = 0;
 let wake = null;
+let recorder = null;  // the last run's recording, kept until the next start
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const text = (v) => (v instanceof Error ? v.message : String(v)).slice(0, 2000);
@@ -45,6 +48,13 @@ self.onmessage = (e) => {
   else if (m.type === 'control') manual = [m.v, m.w];
   else if (m.type === 'speed') speed = m.factor;
   else if (m.type === 'pause') paused = m.paused;
+  else if (m.type === 'bag') {
+    if (!recorder) self.postMessage({ type: 'bag', none: true });
+    else {
+      const blob = new Blob(recorder.finish(), { type: 'application/octet-stream' });
+      self.postMessage({ type: 'bag', blob, frames: recorder.frames, truncated: recorder.full });
+    }
+  }
   else if (m.type === 'stop') {
     run += 1;
     if (wake) wake();
@@ -70,12 +80,22 @@ async function start(m) {
     range_noise_m: m.rangeNoise,
   });
   const sim = new wasm_bindgen.LidarSim(sceneJson(scene), JSON.stringify(options));
+  const fields = wasm_bindgen.LidarSim.cloudFields();
+  recorder = m.record ? new LidarSimBag.BagRecorder({
+    fields,
+    info: {
+      scene: m.scene, platform: m.platform, seed: String(m.seed), imu_noise_scale: String(m.imuNoise),
+      range_noise_m: String(m.rangeNoise), manual: String(!!m.manual), laps: String(m.laps || scene.laps),
+      rko_lio_preset: platform.preset, sensor_options: options,
+    },
+  }) : null;
   const odometry = new LidarSimPipeline.Odometry({
+    recorder,
     sim,
     odometry: mods.odometry,
     odometryParams: mods.odometryParams,
     preset: platform.preset,
-    fields: wasm_bindgen.LidarSim.cloudFields(),
+    fields,
   });
   const port = m.backend ? m.port : null;
   if (port) {
@@ -132,6 +152,7 @@ async function start(m) {
         type: 'frame', run: m.run, frame, t, truth: r.truth, state: sim.state(), collided: r.collided,
         scan: r.scan, outputs, map, ms: { sim: r.simMs, odometry: r.odometryMs },
         behind: sent - acked, lap: autopilot.lap, warnings: odometry.warnings.splice(0),
+        rec: recorder && { frames: recorder.frames, bytes: recorder.bytes, full: recorder.full, finished: !!recorder.finished },
       }, transfer);
       // Pace to the simulated clock.
       if (speed !== lastSpeed) {
