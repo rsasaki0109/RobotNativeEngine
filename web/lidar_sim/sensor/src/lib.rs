@@ -1,0 +1,1359 @@
+//! Livox Mid-360 and IMU simulation for the browser LiDAR SLAM simulator (`web/lidar_sim`).
+//!
+//! A platform (a person walking with the sensor, a wheeled robot, a cart) drives through a static
+//! world of boxes and vertical cylinders. Every 0.1 s frame produces:
+//!
+//! * the Mid-360's points from `rne_sensor`'s fitted model ([`sample_livox_mid360`]: the
+//!   non-repetitive firing pattern, range noise, detection threshold, near-range blanking and each
+//!   return's own emission time over a moving sweep), in the `livox_ros_driver2` point layout
+//!   (sensor frame, per-point absolute timestamps), exactly what a recorded bag holds;
+//! * the IMU samples at 200 Hz in the same frame, acceleration in g as the Mid-360's built-in IMU
+//!   reports it: central differences of the true poses (so they agree with them), plus seeded
+//!   white noise and constant biases;
+//! * the ground-truth pose at every IMU sample.
+//!
+//! The world is z-up (x forward at yaw 0, y left), in metres. `rne_sensor` works in RNE's y-up
+//! world; this crate maps z-up `(x, y, z)` to y-up `(x, z, -y)` at the raycaster boundary.
+//!
+//! Timestamps: the IMU clock starts at [`START_SEC`]; frame `f` spans samples `20 f ..= 20 f + 20`
+//! and is stamped at its first point. Latency: none; a frame is returned with every IMU sample up
+//! to its end. Noise: seeded by `seed`, the same run gives the same data on every machine.
+
+use std::f64::consts::TAU;
+
+use rne_ecs::{spawn_named, Entity, World};
+use rne_math::{Quat, Vec3};
+use rne_physics::{PhysicsError, PhysicsWorldId, RaycastHit, RaycastQuery};
+use rne_sensor::{
+    livox_mid360_spec, sample_livox_mid360, LidarRaycaster, LidarSpec, LidarSweep,
+    LivoxMid360Pattern, SensorNoiseKey, LIVOX_MID360_FRAME_PERIOD_S,
+};
+use rne_world::Transform3;
+use serde::Deserialize;
+use wasm_bindgen::prelude::*;
+
+/// IMU sample rate, in hertz.
+pub const IMU_RATE_HZ: u32 = 200;
+/// IMU samples per LiDAR frame.
+pub const IMU_PER_FRAME: usize = 20;
+/// Seconds part of the first IMU sample's timestamp.
+pub const START_SEC: i64 = 1_700_000_000;
+/// Standard gravity, in m/s².
+pub const GRAVITY_M_S2: f64 = 9.80665;
+/// Bytes per point of [`LidarSim::cloud`]: `livox_ros_driver2`'s PointCloud2 layout.
+pub const POINT_STEP: usize = 26;
+/// The PointCloud2 fields of [`LidarSim::cloud`], as `[{name, offset, datatype, count}]`.
+pub const CLOUD_FIELDS_JSON: &str = r#"[{"name":"x","offset":0,"datatype":7,"count":1},{"name":"y","offset":4,"datatype":7,"count":1},{"name":"z","offset":8,"datatype":7,"count":1},{"name":"intensity","offset":12,"datatype":7,"count":1},{"name":"tag","offset":16,"datatype":2,"count":1},{"name":"line","offset":17,"datatype":2,"count":1},{"name":"timestamp","offset":18,"datatype":8,"count":1}]"#;
+
+const DT_S: f64 = 1.0 / IMU_RATE_HZ as f64;
+
+/// A box, rotated by `yaw_rad` about the vertical through its centre.
+#[derive(Clone, Debug, Deserialize)]
+pub struct BoxSpec {
+    /// Centre, in metres.
+    pub center: [f64; 3],
+    /// Edge lengths along the box's own x, y and z, in metres.
+    pub size: [f64; 3],
+    /// Rotation about z, in radians.
+    #[serde(default)]
+    pub yaw_rad: f64,
+}
+
+/// A vertical cylinder (a pillar, a tree trunk, a pole).
+#[derive(Clone, Debug, Deserialize)]
+pub struct CylinderSpec {
+    /// Axis position (x, y), in metres.
+    pub center: [f64; 2],
+    /// Radius, in metres.
+    pub radius_m: f64,
+    /// Bottom and top heights, in metres.
+    pub z_m: [f64; 2],
+}
+
+/// The static world.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct SceneSpec {
+    /// Boxes, floor included.
+    #[serde(default)]
+    pub boxes: Vec<BoxSpec>,
+    /// Vertical cylinders.
+    #[serde(default)]
+    pub cylinders: Vec<CylinderSpec>,
+}
+
+/// How the platform carries the sensor, and the sensors' noise.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct Options {
+    /// Start pose (x, y, yaw), in metres and radians.
+    pub start: [f64; 3],
+    /// Root seed of every random draw.
+    pub seed: u64,
+    /// Sensor height above z = 0 at rest, in metres.
+    pub sensor_height_m: f64,
+    /// Speed limit, in m/s.
+    pub max_speed_m_s: f64,
+    /// Forward acceleration limit, in m/s².
+    pub max_accel_m_s2: f64,
+    /// Turn-rate limit, in rad/s.
+    pub max_yaw_rate_rad_s: f64,
+    /// Turn-rate acceleration limit, in rad/s².
+    pub max_yaw_accel_rad_s2: f64,
+    /// Radius of the platform's footprint for collisions, in metres.
+    pub radius_m: f64,
+    /// Gait: vertical bob amplitude at full cadence, in metres (0 for a wheeled platform).
+    pub bob_m: f64,
+    /// Gait: roll sway amplitude, in radians.
+    pub sway_rad: f64,
+    /// Gait: pitch nod amplitude, in radians.
+    pub nod_rad: f64,
+    /// Gait: steps per second at `cadence_speed_m_s` and above.
+    pub step_hz: f64,
+    /// Speed at which the gait reaches its full amplitude and cadence, in m/s.
+    pub cadence_speed_m_s: f64,
+    /// Vibration: white jitter of the sensor's roll and pitch while moving, in radians (1σ at full
+    /// speed, low-pass filtered), for a wheeled platform on a rough floor.
+    pub vibration_rad: f64,
+    /// Scales the IMU noise and biases (1: a MEMS IMU like the Mid-360's; 0: ideal).
+    pub imu_noise_scale: f64,
+    /// Overrides the LiDAR's range noise (1σ), in metres.
+    pub range_noise_m: Option<f64>,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            start: [0.0, 0.0, 0.0],
+            seed: 1,
+            sensor_height_m: 1.2,
+            max_speed_m_s: 1.5,
+            max_accel_m_s2: 1.0,
+            max_yaw_rate_rad_s: 1.0,
+            max_yaw_accel_rad_s2: 3.0,
+            radius_m: 0.3,
+            bob_m: 0.03,
+            sway_rad: 1.5_f64.to_radians(),
+            nod_rad: 1.0_f64.to_radians(),
+            step_hz: 1.8,
+            cadence_speed_m_s: 1.2,
+            vibration_rad: 0.0,
+            imu_noise_scale: 1.0,
+            range_noise_m: None,
+        }
+    }
+}
+
+// IMU noise at scale 1 (white noise per sample at 200 Hz, and constant bias 1σ).
+const GYRO_NOISE_RAD_S: f64 = 0.002;
+const GYRO_BIAS_RAD_S: f64 = 0.001;
+const ACCEL_NOISE_M_S2: f64 = 0.02;
+const ACCEL_BIAS_M_S2: f64 = 0.02;
+
+/// One primitive of the world, in z-up.
+#[derive(Clone, Copy, Debug)]
+enum Shape {
+    Box {
+        center: [f64; 3],
+        half: [f64; 3],
+        cos: f64,
+        sin: f64,
+    },
+    Cylinder {
+        center: [f64; 2],
+        radius: f64,
+        z: [f64; 2],
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Primitive {
+    shape: Shape,
+    entity: Entity,
+    // Bounding sphere, for a cheap reject.
+    bound_center: [f64; 3],
+    bound_radius: f64,
+}
+
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+impl Primitive {
+    /// Distance along the unit ray to the first surface, and the surface normal there (z-up).
+    /// A ray that starts inside the primitive does not hit it.
+    fn hit(&self, o: [f64; 3], d: [f64; 3], max_t: f64) -> Option<(f64, [f64; 3])> {
+        let v = sub(self.bound_center, o);
+        let tc = dot(v, d);
+        let r = self.bound_radius;
+        if tc < -r || tc - r > max_t || dot(v, v) - tc * tc > r * r {
+            return None;
+        }
+        match self.shape {
+            Shape::Box {
+                center,
+                half,
+                cos,
+                sin,
+            } => {
+                let rel = sub(o, center);
+                // Into the box's frame: rotate by -yaw.
+                let lo = [
+                    cos * rel[0] + sin * rel[1],
+                    -sin * rel[0] + cos * rel[1],
+                    rel[2],
+                ];
+                let ld = [cos * d[0] + sin * d[1], -sin * d[0] + cos * d[1], d[2]];
+                let mut t_near = 0.0_f64;
+                let mut t_far = max_t;
+                let mut normal = [0.0; 3];
+                let mut entered = false;
+                for axis in 0..3 {
+                    if ld[axis].abs() < 1e-12 {
+                        if lo[axis].abs() > half[axis] {
+                            return None;
+                        }
+                        continue;
+                    }
+                    let mut t0 = (-half[axis] - lo[axis]) / ld[axis];
+                    let mut t1 = (half[axis] - lo[axis]) / ld[axis];
+                    let mut sign = -1.0;
+                    if t0 > t1 {
+                        std::mem::swap(&mut t0, &mut t1);
+                        sign = 1.0;
+                    }
+                    if t0 > t_near {
+                        t_near = t0;
+                        normal = [0.0; 3];
+                        normal[axis] = sign;
+                        entered = true;
+                    }
+                    t_far = t_far.min(t1);
+                    if t_near > t_far {
+                        return None;
+                    }
+                }
+                if !entered || t_near <= 0.0 {
+                    return None;
+                }
+                // Back to the world: rotate by +yaw.
+                let n = [
+                    cos * normal[0] - sin * normal[1],
+                    sin * normal[0] + cos * normal[1],
+                    normal[2],
+                ];
+                Some((t_near, n))
+            }
+            Shape::Cylinder { center, radius, z } => {
+                let ox = o[0] - center[0];
+                let oy = o[1] - center[1];
+                let inside_disc = ox * ox + oy * oy <= radius * radius;
+                if inside_disc && o[2] >= z[0] && o[2] <= z[1] {
+                    return None;
+                }
+                let mut best: Option<(f64, [f64; 3])> = None;
+                let a = d[0] * d[0] + d[1] * d[1];
+                if a > 1e-12 {
+                    let b = 2.0 * (ox * d[0] + oy * d[1]);
+                    let c = ox * ox + oy * oy - radius * radius;
+                    let disc = b * b - 4.0 * a * c;
+                    if disc >= 0.0 {
+                        let t = (-b - disc.sqrt()) / (2.0 * a);
+                        let hz = o[2] + t * d[2];
+                        if t > 0.0 && t <= max_t && hz >= z[0] && hz <= z[1] {
+                            let nx = (ox + t * d[0]) / radius;
+                            let ny = (oy + t * d[1]) / radius;
+                            best = Some((t, [nx, ny, 0.0]));
+                        }
+                    }
+                }
+                if d[2].abs() > 1e-12 {
+                    for (cap, nz) in [(z[1], 1.0), (z[0], -1.0)] {
+                        let t = (cap - o[2]) / d[2];
+                        if t <= 0.0 || t > max_t || best.is_some_and(|(bt, _)| bt <= t) {
+                            continue;
+                        }
+                        let px = ox + t * d[0];
+                        let py = oy + t * d[1];
+                        if px * px + py * py <= radius * radius {
+                            best = Some((t, [0.0, 0.0, nz]));
+                        }
+                    }
+                }
+                best
+            }
+        }
+    }
+
+    /// Whether a disc of `radius` at (x, y) overlaps the primitive's footprint.
+    fn footprint_overlaps(&self, x: f64, y: f64, radius: f64) -> bool {
+        match self.shape {
+            Shape::Box {
+                center,
+                half,
+                cos,
+                sin,
+            } => {
+                let rx = x - center[0];
+                let ry = y - center[1];
+                let lx = cos * rx + sin * ry;
+                let ly = -sin * rx + cos * ry;
+                let cx = lx.clamp(-half[0], half[0]);
+                let cy = ly.clamp(-half[1], half[1]);
+                (lx - cx).hypot(ly - cy) < radius
+            }
+            Shape::Cylinder {
+                center, radius: r, ..
+            } => (x - center[0]).hypot(y - center[1]) < r + radius,
+        }
+    }
+
+    /// The footprint's bounding rectangle: min x, min y, max x, max y.
+    fn footprint_bounds(&self) -> [f64; 4] {
+        match self.shape {
+            Shape::Box {
+                center,
+                half,
+                cos,
+                sin,
+            } => {
+                let ex = half[0] * cos.abs() + half[1] * sin.abs();
+                let ey = half[0] * sin.abs() + half[1] * cos.abs();
+                [
+                    center[0] - ex,
+                    center[1] - ey,
+                    center[0] + ex,
+                    center[1] + ey,
+                ]
+            }
+            Shape::Cylinder { center, radius, .. } => [
+                center[0] - radius,
+                center[1] - radius,
+                center[0] + radius,
+                center[1] + radius,
+            ],
+        }
+    }
+
+    /// Lowest and highest z.
+    fn z_range(&self) -> (f64, f64) {
+        match self.shape {
+            Shape::Box { center, half, .. } => (center[2] - half[2], center[2] + half[2]),
+            Shape::Cylinder { z, .. } => (z[0], z[1]),
+        }
+    }
+}
+
+/// The world's primitives as a [`LidarRaycaster`] on RNE's y-up queries.
+///
+/// Primitives are binned by footprint in a uniform grid over x and y; a ray walks the grid cells it
+/// crosses in order (2D DDA) and stops at the first cell that ends beyond its nearest hit. Large
+/// primitives (a floor, a ceiling, the ground) are tested on every ray.
+#[derive(Debug)]
+struct SceneCaster {
+    primitives: Vec<Primitive>,
+    always: Vec<u32>,
+    grid: Vec<Vec<u32>>,
+    origin: [f64; 2],
+    cell_m: f64,
+    dims: [usize; 2],
+}
+
+/// Grid cell edge, in metres.
+const CELL_M: f64 = 2.0;
+/// Primitives whose footprint covers more than this many cells are tested on every ray.
+const ALWAYS_CELLS: f64 = 64.0;
+
+impl SceneCaster {
+    fn new(primitives: Vec<Primitive>) -> Self {
+        let mut always = Vec::new();
+        let mut binned = Vec::new();
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for (index, p) in primitives.iter().enumerate() {
+            let b = p.footprint_bounds();
+            if (b[2] - b[0]) * (b[3] - b[1]) > ALWAYS_CELLS * CELL_M * CELL_M {
+                always.push(index as u32);
+            } else {
+                lo = [lo[0].min(b[0]), lo[1].min(b[1])];
+                hi = [hi[0].max(b[2]), hi[1].max(b[3])];
+                binned.push(index);
+            }
+        }
+        if binned.is_empty() {
+            lo = [0.0; 2];
+            hi = [0.0; 2];
+        }
+        let dims = [
+            (((hi[0] - lo[0]) / CELL_M).ceil() as usize).clamp(1, 1024),
+            (((hi[1] - lo[1]) / CELL_M).ceil() as usize).clamp(1, 1024),
+        ];
+        let cell_m = ((hi[0] - lo[0]) / dims[0] as f64)
+            .max((hi[1] - lo[1]) / dims[1] as f64)
+            .max(CELL_M);
+        let mut grid = vec![Vec::new(); dims[0] * dims[1]];
+        for index in binned {
+            let b = primitives[index].footprint_bounds();
+            let cx0 = (((b[0] - lo[0]) / cell_m).floor().max(0.0) as usize).min(dims[0] - 1);
+            let cy0 = (((b[1] - lo[1]) / cell_m).floor().max(0.0) as usize).min(dims[1] - 1);
+            let cx1 = (((b[2] - lo[0]) / cell_m).floor().max(0.0) as usize).min(dims[0] - 1);
+            let cy1 = (((b[3] - lo[1]) / cell_m).floor().max(0.0) as usize).min(dims[1] - 1);
+            for cy in cy0..=cy1 {
+                for cx in cx0..=cx1 {
+                    grid[cy * dims[0] + cx].push(index as u32);
+                }
+            }
+        }
+        Self {
+            primitives,
+            always,
+            grid,
+            origin: lo,
+            cell_m,
+            dims,
+        }
+    }
+
+    /// The nearest surface along the unit ray within `max_t`: distance, normal, primitive index.
+    fn nearest(&self, o: [f64; 3], d: [f64; 3], max_t: f64) -> Option<(f64, [f64; 3], u32)> {
+        let mut best: Option<(f64, [f64; 3], u32)> = None;
+        let mut limit = max_t;
+        let test = |index: u32, best: &mut Option<(f64, [f64; 3], u32)>, limit: &mut f64| {
+            if let Some((t, n)) = self.primitives[index as usize].hit(o, d, *limit) {
+                // Equal distances: the lower index wins, whatever the visiting order.
+                let better = match best {
+                    None => true,
+                    Some((bt, _, bi)) => t < *bt || (t == *bt && index < *bi),
+                };
+                if better {
+                    *best = Some((t, n, index));
+                    *limit = t;
+                }
+            }
+        };
+        for &index in &self.always {
+            test(index, &mut best, &mut limit);
+        }
+        // The ray's span inside the grid's rectangle.
+        let size = [
+            self.dims[0] as f64 * self.cell_m,
+            self.dims[1] as f64 * self.cell_m,
+        ];
+        let mut t0 = 0.0_f64;
+        let mut t1 = limit;
+        for axis in 0..2 {
+            let lo = self.origin[axis];
+            let hi = lo + size[axis];
+            if d[axis].abs() < 1e-12 {
+                if o[axis] < lo || o[axis] > hi {
+                    return best;
+                }
+                continue;
+            }
+            let (mut a, mut b) = ((lo - o[axis]) / d[axis], (hi - o[axis]) / d[axis]);
+            if a > b {
+                std::mem::swap(&mut a, &mut b);
+            }
+            t0 = t0.max(a);
+            t1 = t1.min(b);
+        }
+        if t0 > t1 {
+            return best;
+        }
+        // 2D DDA from the entry point.
+        let px = o[0] + d[0] * t0;
+        let py = o[1] + d[1] * t0;
+        let mut cx =
+            (((px - self.origin[0]) / self.cell_m).floor().max(0.0) as usize).min(self.dims[0] - 1);
+        let mut cy =
+            (((py - self.origin[1]) / self.cell_m).floor().max(0.0) as usize).min(self.dims[1] - 1);
+        let step = |dir: f64| if dir > 0.0 { 1_i64 } else { -1_i64 };
+        let (sx, sy) = (step(d[0]), step(d[1]));
+        let boundary = |c: usize, s: i64, origin: f64| {
+            origin + (c as f64 + if s > 0 { 1.0 } else { 0.0 }) * self.cell_m
+        };
+        let mut t_max_x = if d[0].abs() < 1e-12 {
+            f64::INFINITY
+        } else {
+            (boundary(cx, sx, self.origin[0]) - o[0]) / d[0]
+        };
+        let mut t_max_y = if d[1].abs() < 1e-12 {
+            f64::INFINITY
+        } else {
+            (boundary(cy, sy, self.origin[1]) - o[1]) / d[1]
+        };
+        let t_dx = if d[0].abs() < 1e-12 {
+            f64::INFINITY
+        } else {
+            self.cell_m / d[0].abs()
+        };
+        let t_dy = if d[1].abs() < 1e-12 {
+            f64::INFINITY
+        } else {
+            self.cell_m / d[1].abs()
+        };
+        loop {
+            for &index in &self.grid[cy * self.dims[0] + cx] {
+                test(index, &mut best, &mut limit);
+            }
+            let cell_exit = t_max_x.min(t_max_y);
+            if cell_exit >= limit || cell_exit > t1 {
+                break;
+            }
+            if t_max_x < t_max_y {
+                let next = cx as i64 + sx;
+                if next < 0 || next >= self.dims[0] as i64 {
+                    break;
+                }
+                cx = next as usize;
+                t_max_x += t_dx;
+            } else {
+                let next = cy as i64 + sy;
+                if next < 0 || next >= self.dims[1] as i64 {
+                    break;
+                }
+                cy = next as usize;
+                t_max_y += t_dy;
+            }
+        }
+        best
+    }
+
+    /// Every hit, by brute force (the reference the grid is checked against).
+    #[cfg(test)]
+    fn nearest_brute(&self, o: [f64; 3], d: [f64; 3], max_t: f64) -> Option<(f64, u32)> {
+        let mut best: Option<(f64, u32)> = None;
+        for (index, p) in self.primitives.iter().enumerate() {
+            if let Some((t, _)) = p.hit(o, d, max_t) {
+                if best.is_none_or(|(bt, _)| t < bt) {
+                    best = Some((t, index as u32));
+                }
+            }
+        }
+        best
+    }
+}
+
+/// z-up to RNE's y-up.
+fn to_y_up(p: [f64; 3]) -> Vec3 {
+    Vec3::new(p[0], p[2], -p[1])
+}
+
+/// RNE's y-up to z-up.
+fn from_y_up(p: Vec3) -> [f64; 3] {
+    [p.x, -p.z, p.y]
+}
+
+impl LidarRaycaster for SceneCaster {
+    /// The nearest hit only: `rne_sensor`'s Mid-360 keeps one return per ray, and nothing in a
+    /// scene comes closer to the sensor than the platform's radius, well beyond the 0.1 m blind
+    /// zone where a nearer hit would be skipped.
+    fn lidar_raycast(
+        &self,
+        _: PhysicsWorldId,
+        query: RaycastQuery,
+    ) -> Result<Vec<RaycastHit>, PhysicsError> {
+        let o = from_y_up(query.origin_m);
+        let d = from_y_up(query.direction);
+        Ok(self
+            .nearest(o, d, query.max_distance_m)
+            .map(|(t, n, index)| RaycastHit {
+                entity: self.primitives[index as usize].entity,
+                point_m: query.origin_m + query.direction * t,
+                normal: to_y_up(n),
+                distance_m: t,
+            })
+            .into_iter()
+            .collect())
+    }
+}
+
+/// splitmix64 with Box-Muller: the IMU's deterministic noise.
+#[derive(Debug)]
+struct Noise(u64);
+
+impl Noise {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn gaussian(&mut self) -> f64 {
+        let u1 = ((self.next_u64() >> 11) as f64 + 0.5) / (1u64 << 53) as f64;
+        let u2 = ((self.next_u64() >> 11) as f64) / (1u64 << 53) as f64;
+        (-2.0 * u1.ln()).sqrt() * (TAU * u2).cos()
+    }
+
+    fn vec3(&mut self, sigma: f64) -> [f64; 3] {
+        [
+            sigma * self.gaussian(),
+            sigma * self.gaussian(),
+            sigma * self.gaussian(),
+        ]
+    }
+}
+
+/// The platform's planar state and gait phase at one IMU sample.
+#[derive(Clone, Copy, Debug)]
+struct State {
+    x: f64,
+    y: f64,
+    yaw: f64,
+    v: f64,
+    w: f64,
+    phase: f64,
+    // Low-pass filtered vibration of roll and pitch.
+    vib: [f64; 2],
+}
+
+/// A sensor pose in z-up: position and rotation (Livox frame: x forward, y left, z up).
+#[derive(Clone, Copy, Debug)]
+struct Pose {
+    p: [f64; 3],
+    q: Quat,
+}
+
+/// The simulation, independent of JavaScript.
+#[derive(Debug)]
+pub struct Sim {
+    world: World,
+    caster: SceneCaster,
+    spec: LidarSpec,
+    pattern: LivoxMid360Pattern,
+    options: Options,
+    noise: Noise,
+    gyro_bias: [f64; 3],
+    accel_bias: [f64; 3],
+    state: State,
+    // Poses of samples 20 f - 1, 20 f and 20 f + 1 at the start of frame f.
+    window: [Pose; 3],
+    frame: u64,
+    out: FrameOut,
+}
+
+/// What one frame produced.
+#[derive(Clone, Debug, Default)]
+pub struct FrameOut {
+    /// First point's (the frame's) stamp, in nanoseconds.
+    pub stamp_ns: i64,
+    /// Points in [`POINT_STEP`]-byte records ([`CLOUD_FIELDS_JSON`]), by emission time.
+    pub cloud: Vec<u8>,
+    /// The same points in the world (z-up), x y z, for drawing.
+    pub world_points: Vec<f32>,
+    /// IMU samples: sec, nsec, acceleration x y z (g), angular velocity x y z (rad/s); the order of
+    /// RKO-LIO's `add_imu`.
+    pub imu: Vec<f64>,
+    /// Ground truth at each IMU sample: time (s since the start), x y z, qx qy qz qw.
+    pub truth: Vec<f64>,
+    /// Whether the platform ran into something this frame.
+    pub collided: bool,
+}
+
+impl Sim {
+    /// A simulation of `scene` with `options`.
+    pub fn new(scene: &SceneSpec, options: Options) -> Result<Self, String> {
+        let mut world = World::new();
+        let mut primitives = Vec::new();
+        for (index, b) in scene.boxes.iter().enumerate() {
+            if b.size.iter().any(|s| s.is_nan() || *s <= 0.0) {
+                return Err(format!("box {index}: sizes must be positive"));
+            }
+            let half = [b.size[0] / 2.0, b.size[1] / 2.0, b.size[2] / 2.0];
+            primitives.push(Primitive {
+                shape: Shape::Box {
+                    center: b.center,
+                    half,
+                    cos: b.yaw_rad.cos(),
+                    sin: b.yaw_rad.sin(),
+                },
+                entity: spawn_named(&mut world, format!("box{index}")),
+                bound_center: b.center,
+                bound_radius: dot(half, half).sqrt(),
+            });
+        }
+        for (index, c) in scene.cylinders.iter().enumerate() {
+            if c.radius_m.is_nan() || c.radius_m <= 0.0 || c.z_m[1].is_nan() || c.z_m[1] <= c.z_m[0]
+            {
+                return Err(format!(
+                    "cylinder {index}: needs a radius and z_m[1] > z_m[0]"
+                ));
+            }
+            let half_h = (c.z_m[1] - c.z_m[0]) / 2.0;
+            primitives.push(Primitive {
+                shape: Shape::Cylinder {
+                    center: c.center,
+                    radius: c.radius_m,
+                    z: c.z_m,
+                },
+                entity: spawn_named(&mut world, format!("cylinder{index}")),
+                bound_center: [c.center[0], c.center[1], c.z_m[0] + half_h],
+                bound_radius: c.radius_m.hypot(half_h),
+            });
+        }
+        let mut spec = livox_mid360_spec();
+        if let Some(sigma) = options.range_noise_m {
+            spec.range_noise_stddev_m = sigma.max(0.0);
+        }
+        let mut noise = Noise(options.seed ^ 0xA5A5_5A5A_1234_5678);
+        let scale = options.imu_noise_scale;
+        let gyro_bias = noise.vec3(GYRO_BIAS_RAD_S * scale);
+        let accel_bias = noise.vec3(ACCEL_BIAS_M_S2 * scale);
+        let state = State {
+            x: options.start[0],
+            y: options.start[1],
+            yaw: options.start[2],
+            v: 0.0,
+            w: 0.0,
+            phase: 0.0,
+            vib: [0.0; 2],
+        };
+        let mut sim = Self {
+            world,
+            caster: SceneCaster::new(primitives),
+            spec,
+            pattern: LivoxMid360Pattern::new(),
+            options,
+            noise,
+            gyro_bias,
+            accel_bias,
+            state,
+            window: [Pose {
+                p: [0.0; 3],
+                q: Quat::IDENTITY,
+            }; 3],
+            frame: 0,
+            out: FrameOut::default(),
+        };
+        if sim.collides(state.x, state.y) {
+            return Err("the start pose is inside an obstacle".into());
+        }
+        let rest = sim.pose(&state);
+        // At rest before the start: samples -1, 0 and 1 are the same pose.
+        sim.window = [rest; 3];
+        Ok(sim)
+    }
+
+    /// The platform's state now (x, y, yaw, speed, turn rate) at the end of the last frame.
+    pub fn state(&self) -> [f64; 5] {
+        let s = self.state;
+        [s.x, s.y, s.yaw, s.v, s.w]
+    }
+
+    /// The last frame's output.
+    pub fn output(&self) -> &FrameOut {
+        &self.out
+    }
+
+    /// Distance along a ray from `origin` in `direction` (z-up) to the first surface, if any
+    /// within `max_m`.
+    pub fn raycast(&self, origin: [f64; 3], direction: [f64; 3], max_m: f64) -> Option<f64> {
+        let n = dot(direction, direction).sqrt();
+        if n.is_nan() || n <= 0.0 {
+            return None;
+        }
+        let d = [direction[0] / n, direction[1] / n, direction[2] / n];
+        self.caster.nearest(origin, d, max_m).map(|(t, _, _)| t)
+    }
+
+    fn collides(&self, x: f64, y: f64) -> bool {
+        let top = self.options.sensor_height_m + 0.3;
+        self.caster.primitives.iter().any(|p| {
+            let (z0, z1) = p.z_range();
+            // The floor (below 5 cm) and overhangs above the sensor do not stop the platform.
+            z1 > 0.05 && z0 < top && p.footprint_overlaps(x, y, self.options.radius_m)
+        })
+    }
+
+    fn pose(&self, s: &State) -> Pose {
+        let o = &self.options;
+        let gait = if o.cadence_speed_m_s > 0.0 {
+            (s.v.abs() / o.cadence_speed_m_s).min(1.0)
+        } else {
+            0.0
+        };
+        let z = o.sensor_height_m + o.bob_m * gait * s.phase.sin();
+        let roll = o.sway_rad * gait * (0.5 * s.phase).sin() + s.vib[0];
+        let pitch = o.nod_rad * gait * (s.phase + 0.6).sin() + s.vib[1];
+        let q = Quat::from_rotation_z(s.yaw)
+            * Quat::from_rotation_y(pitch)
+            * Quat::from_rotation_x(roll);
+        Pose {
+            p: [s.x, s.y, z],
+            q,
+        }
+    }
+
+    /// Advances one IMU sample under the command; returns whether it collided.
+    fn advance(&mut self, v_cmd: f64, w_cmd: f64) -> bool {
+        let o = self.options.clone();
+        let s = self.state;
+        let v_cmd = v_cmd.clamp(-o.max_speed_m_s, o.max_speed_m_s);
+        let w_cmd = w_cmd.clamp(-o.max_yaw_rate_rad_s, o.max_yaw_rate_rad_s);
+        let v = s.v + (v_cmd - s.v).clamp(-o.max_accel_m_s2 * DT_S, o.max_accel_m_s2 * DT_S);
+        let w = s.w
+            + (w_cmd - s.w).clamp(
+                -o.max_yaw_accel_rad_s2 * DT_S,
+                o.max_yaw_accel_rad_s2 * DT_S,
+            );
+        let mid_yaw = s.yaw + 0.5 * w * DT_S;
+        let x = s.x + v * DT_S * mid_yaw.cos();
+        let y = s.y + v * DT_S * mid_yaw.sin();
+        let gait = if o.cadence_speed_m_s > 0.0 {
+            (v.abs() / o.cadence_speed_m_s).min(1.0)
+        } else {
+            0.0
+        };
+        let phase = (s.phase + TAU * o.step_hz * gait * DT_S) % (2.0 * TAU);
+        // Vibration: first-order low-pass (about 8 Hz) of white noise, scaled by speed.
+        let alpha: f64 = 0.25;
+        let level = o.vibration_rad * (v.abs() / o.max_speed_m_s.max(1e-6)).min(1.0) / alpha.sqrt();
+        let vib = [
+            (1.0 - alpha) * s.vib[0] + alpha * level * self.noise.gaussian(),
+            (1.0 - alpha) * s.vib[1] + alpha * level * self.noise.gaussian(),
+        ];
+        let collided = self.collides(x, y);
+        self.state = if collided {
+            State {
+                v: 0.0,
+                w,
+                yaw: s.yaw + w * DT_S,
+                phase,
+                vib,
+                ..s
+            }
+        } else {
+            State {
+                x,
+                y,
+                yaw: s.yaw + w * DT_S,
+                v,
+                w,
+                phase,
+                vib,
+            }
+        };
+        collided
+    }
+
+    /// The IMU reading at the middle of three consecutive poses, with noise: acceleration (g), then
+    /// angular velocity (rad/s).
+    fn imu_sample(&mut self, prev: &Pose, cur: &Pose, next: &Pose) -> [f64; 6] {
+        let mut accel_world = [0.0; 3];
+        for (i, a) in accel_world.iter_mut().enumerate() {
+            *a = (next.p[i] - 2.0 * cur.p[i] + prev.p[i]) / (DT_S * DT_S);
+        }
+        accel_world[2] += GRAVITY_M_S2;
+        let f = cur.q.inverse() * Vec3::new(accel_world[0], accel_world[1], accel_world[2]);
+        let (axis, angle) = (prev.q.inverse() * next.q).to_axis_angle();
+        let rate = axis * (angle / (2.0 * DT_S));
+        let scale = self.options.imu_noise_scale;
+        let gyro = [rate.x, rate.y, rate.z];
+        let accel = [f.x, f.y, f.z];
+        let mut out = [0.0; 6];
+        for i in 0..3 {
+            out[3 + i] =
+                gyro[i] + scale * (self.gyro_bias[i] + GYRO_NOISE_RAD_S * self.noise.gaussian());
+            out[i] = (accel[i]
+                + scale * (self.accel_bias[i] + ACCEL_NOISE_M_S2 * self.noise.gaussian()))
+                / GRAVITY_M_S2;
+        }
+        out
+    }
+
+    /// Runs one 0.1 s frame under the command (speed in m/s, turn rate in rad/s).
+    pub fn step(&mut self, v_cmd: f64, w_cmd: f64) -> &FrameOut {
+        let first = self.frame as i64 * IMU_PER_FRAME as i64;
+        // Poses of samples first - 1 ..= first + 21.
+        let mut poses = Vec::with_capacity(IMU_PER_FRAME + 3);
+        poses.extend_from_slice(&self.window);
+        let mut collided = false;
+        for _ in 0..IMU_PER_FRAME {
+            collided |= self.advance(v_cmd, w_cmd);
+            let pose = self.pose(&self.state);
+            poses.push(pose);
+        }
+        let mut imu = Vec::with_capacity((IMU_PER_FRAME + 1) * 8);
+        let mut truth = Vec::with_capacity((IMU_PER_FRAME + 1) * 8);
+        // Samples first + 1 ..= first + 20 (and sample 0 in the first frame); poses[j + 1] is
+        // sample first + j.
+        let from = if self.frame == 0 { 0 } else { 1 };
+        for j in from..=IMU_PER_FRAME {
+            let k = first + j as i64;
+            let reading = self.imu_sample(&poses[j], &poses[j + 1], &poses[j + 2]);
+            let ns = k * 1_000_000_000 / IMU_RATE_HZ as i64;
+            imu.push((START_SEC + ns.div_euclid(1_000_000_000)) as f64);
+            imu.push(ns.rem_euclid(1_000_000_000) as f64);
+            imu.extend_from_slice(&reading);
+            let pose = poses[j + 1];
+            truth.push(ns as f64 * 1e-9);
+            truth.extend_from_slice(&pose.p);
+            truth.extend_from_slice(&[pose.q.x, pose.q.y, pose.q.z, pose.q.w]);
+        }
+
+        let to_rne = |pose: &Pose| {
+            // The Livox frame maps to RNE's sensor frame (x forward, y up, z right) as z-up maps
+            // to y-up, so the rotation is conjugated by that map.
+            let c = Quat::from_rotation_x(-std::f64::consts::FRAC_PI_2);
+            Transform3::from_translation_rotation(to_y_up(pose.p), c * pose.q * c.inverse())
+        };
+        let sweep = LidarSweep::new(to_rne(&poses[1]), to_rne(&poses[IMU_PER_FRAME + 1]));
+        let cloud = sample_livox_mid360(
+            &self.caster,
+            PhysicsWorldId::DEFAULT,
+            &self.world,
+            &sweep,
+            &self.spec,
+            &self.pattern,
+            self.frame,
+            None,
+            SensorNoiseKey::new(self.options.seed, self.spec.seed, 1, self.frame),
+        );
+        let stamp_ns = START_SEC * 1_000_000_000 + first * 1_000_000_000 / IMU_RATE_HZ as i64;
+        let mut order: Vec<usize> = (0..cloud.points_m.len()).collect();
+        let time_of = |i: usize| cloud.timestamps_s.get(i).copied().unwrap_or(0.0);
+        order.sort_by(|&a, &b| time_of(a).total_cmp(&time_of(b)));
+        let mut bytes = Vec::with_capacity(order.len() * POINT_STEP);
+        let mut world_points = Vec::with_capacity(order.len() * 3);
+        for index in order {
+            let world_point = cloud.points_m[index];
+            let time_s = time_of(index);
+            let pose = sweep.pose_at(time_s / LIVOX_MID360_FRAME_PERIOD_S);
+            let local = pose.rotation.inverse() * (world_point - pose.translation);
+            // RNE sensor frame (x forward, y up, z right) to the Livox frame.
+            let livox = [local.x, -local.z, local.y];
+            let intensity = cloud.intensities.get(index).copied().unwrap_or(0.0) as f32 * 100.0;
+            let line = cloud.channel_indices.get(index).copied().unwrap_or(0) as u8;
+            let stamp = stamp_ns as f64 + (time_s * 1e9).round();
+            for value in livox {
+                bytes.extend_from_slice(&(value as f32).to_le_bytes());
+            }
+            bytes.extend_from_slice(&intensity.to_le_bytes());
+            bytes.push(0);
+            bytes.push(line);
+            bytes.extend_from_slice(&stamp.to_le_bytes());
+            let w = from_y_up(world_point);
+            world_points.extend_from_slice(&[w[0] as f32, w[1] as f32, w[2] as f32]);
+        }
+        self.window = [
+            poses[IMU_PER_FRAME],
+            poses[IMU_PER_FRAME + 1],
+            poses[IMU_PER_FRAME + 2],
+        ];
+        self.frame += 1;
+        self.out = FrameOut {
+            stamp_ns,
+            cloud: bytes,
+            world_points,
+            imu,
+            truth,
+            collided,
+        };
+        &self.out
+    }
+}
+
+/// The simulation for JavaScript.
+#[wasm_bindgen]
+#[derive(Debug)]
+pub struct LidarSim {
+    sim: Sim,
+}
+
+#[wasm_bindgen]
+impl LidarSim {
+    /// A simulation of a scene (JSON [`SceneSpec`]) with options (JSON [`Options`]; `{}` for the
+    /// defaults).
+    #[wasm_bindgen(constructor)]
+    pub fn new(scene_json: &str, options_json: &str) -> Result<LidarSim, JsError> {
+        let scene: SceneSpec =
+            serde_json::from_str(scene_json).map_err(|e| JsError::new(&format!("scene: {e}")))?;
+        let options: Options = serde_json::from_str(options_json)
+            .map_err(|e| JsError::new(&format!("options: {e}")))?;
+        let sim = Sim::new(&scene, options).map_err(|e| JsError::new(&e))?;
+        Ok(Self { sim })
+    }
+
+    /// Runs one 0.1 s frame under the command (speed in m/s, turn rate in rad/s).
+    pub fn step(&mut self, v_cmd: f64, w_cmd: f64) {
+        self.sim.step(v_cmd, w_cmd);
+    }
+
+    /// The last frame's stamp: seconds.
+    #[wasm_bindgen(js_name = stampSec)]
+    pub fn stamp_sec(&self) -> i32 {
+        self.sim.out.stamp_ns.div_euclid(1_000_000_000) as i32
+    }
+
+    /// The last frame's stamp: nanoseconds within the second.
+    #[wasm_bindgen(js_name = stampNsec)]
+    pub fn stamp_nsec(&self) -> u32 {
+        self.sim.out.stamp_ns.rem_euclid(1_000_000_000) as u32
+    }
+
+    /// The last frame's points in the `livox_ros_driver2` PointCloud2 layout.
+    pub fn cloud(&self) -> Vec<u8> {
+        self.sim.out.cloud.clone()
+    }
+
+    /// The last frame's points in the world (z-up), x y z.
+    #[wasm_bindgen(js_name = worldPoints)]
+    pub fn world_points(&self) -> Vec<f32> {
+        self.sim.out.world_points.clone()
+    }
+
+    /// The last frame's IMU samples, 8 numbers each: sec, nsec, acceleration (g), angular velocity
+    /// (rad/s).
+    pub fn imu(&self) -> Vec<f64> {
+        self.sim.out.imu.clone()
+    }
+
+    /// Ground truth at the last frame's IMU samples, 8 numbers each: time (s), x y z, qx qy qz qw.
+    pub fn truth(&self) -> Vec<f64> {
+        self.sim.out.truth.clone()
+    }
+
+    /// Whether the platform ran into something in the last frame.
+    pub fn collided(&self) -> bool {
+        self.sim.out.collided
+    }
+
+    /// The platform now: x, y, yaw, speed, turn rate.
+    pub fn state(&self) -> Vec<f64> {
+        self.sim.state().to_vec()
+    }
+
+    /// Distance from `origin` along `direction` (z-up, 3 numbers each) to the first surface within
+    /// `max_m`, or -1.
+    pub fn raycast(&self, origin: &[f64], direction: &[f64], max_m: f64) -> f64 {
+        if origin.len() != 3 || direction.len() != 3 {
+            return -1.0;
+        }
+        self.sim
+            .raycast(
+                [origin[0], origin[1], origin[2]],
+                [direction[0], direction[1], direction[2]],
+                max_m,
+            )
+            .unwrap_or(-1.0)
+    }
+
+    /// The PointCloud2 fields of [`LidarSim::cloud`], JSON.
+    #[wasm_bindgen(js_name = cloudFields)]
+    pub fn cloud_fields() -> String {
+        CLOUD_FIELDS_JSON.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A 6 m wide, 30 m long corridor along x with a floor, walls at y = ±3 and an end wall at
+    /// x = 30, a pillar at (10, 2).
+    fn corridor() -> SceneSpec {
+        serde_json::from_str(
+            r#"{"boxes": [
+                {"center": [15, 0, -0.05], "size": [34, 10, 0.1]},
+                {"center": [15, 3.1, 1.5], "size": [30, 0.2, 3]},
+                {"center": [15, -3.1, 1.5], "size": [30, 0.2, 3]},
+                {"center": [30.1, 0, 1.5], "size": [0.2, 6.4, 3]}],
+              "cylinders": [{"center": [10, 2], "radius_m": 0.3, "z_m": [0, 3]}]}"#,
+        )
+        .unwrap()
+    }
+
+    fn options(start: [f64; 3]) -> Options {
+        Options {
+            start,
+            ..Options::default()
+        }
+    }
+
+    fn livox_points(out: &FrameOut) -> Vec<[f32; 3]> {
+        out.cloud
+            .chunks_exact(POINT_STEP)
+            .map(|r| {
+                let f = |i: usize| f32::from_le_bytes(r[i..i + 4].try_into().unwrap());
+                [f(0), f(4), f(8)]
+            })
+            .collect()
+    }
+
+    #[test]
+    fn raycasts_hit_boxes_rotated_boxes_and_cylinders() {
+        let sim = Sim::new(&corridor(), options([2.0, 0.0, 0.0])).unwrap();
+        // Up the corridor to the end wall, sideways to a wall, down to the floor.
+        let t = sim
+            .raycast([2.0, 0.0, 1.0], [1.0, 0.0, 0.0], 100.0)
+            .unwrap();
+        assert!((t - 28.0).abs() < 1e-9, "{t}");
+        let t = sim
+            .raycast([2.0, 0.0, 1.0], [0.0, 1.0, 0.0], 100.0)
+            .unwrap();
+        assert!((t - 3.0).abs() < 1e-9, "{t}");
+        let t = sim
+            .raycast([2.0, 0.0, 1.0], [0.0, 0.0, -1.0], 100.0)
+            .unwrap();
+        assert!((t - 1.0).abs() < 1e-9, "{t}");
+        // The pillar's side, and its top from above.
+        let t = sim
+            .raycast([5.0, 2.0, 1.0], [1.0, 0.0, 0.0], 100.0)
+            .unwrap();
+        assert!((t - 4.7).abs() < 1e-9, "{t}");
+        let t = sim
+            .raycast([10.0, 2.0, 5.0], [0.0, 0.0, -1.0], 100.0)
+            .unwrap();
+        assert!((t - 2.0).abs() < 1e-9, "{t}");
+        // A box turned 45 degrees: its corner points at the ray.
+        let scene: SceneSpec = serde_json::from_str(
+            r#"{"boxes": [{"center": [5, 0, 0], "size": [2, 2, 2], "yaw_rad": 0.7853981633974483}]}"#,
+        )
+        .unwrap();
+        let sim = Sim::new(&scene, options([0.0, 0.0, 0.0])).unwrap();
+        let t = sim
+            .raycast([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 100.0)
+            .unwrap();
+        assert!((t - (5.0 - 2f64.sqrt())).abs() < 1e-9, "{t}");
+        assert!(sim
+            .raycast([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 100.0)
+            .is_none());
+    }
+
+    #[test]
+    fn the_scan_lands_on_the_walls_in_the_livox_frame() {
+        // Facing +y (yaw 90 deg) at (15, 0), standing still: the +y wall (3 m) is ahead, the end
+        // wall (x = 30, 15 m) to the right (Livox -y).
+        let mut sim = Sim::new(
+            &corridor(),
+            options([15.0, 0.0, std::f64::consts::FRAC_PI_2]),
+        )
+        .unwrap();
+        let mut points = Vec::new();
+        for _ in 0..5 {
+            points.extend(livox_points(sim.step(0.0, 0.0)));
+        }
+        let count = |keep: &dyn Fn(&[f32; 3]) -> bool| points.iter().filter(|p| keep(p)).count();
+        let ahead = count(&|p| p[2] > -0.5 && (p[0] - 3.0).abs() < 0.05);
+        let behind = count(&|p| p[2] > -0.5 && (p[0] + 3.0).abs() < 0.05);
+        let right = count(&|p| p[2] > -0.5 && (p[1] + 15.0).abs() < 0.05);
+        assert!(
+            ahead > 1000 && behind > 1000 && right > 50,
+            "{ahead} {behind} {right}"
+        );
+        // The floor is 1.2 m below the sensor: the lowest beam (-7 deg) reaches it about 10 m
+        // out, along the corridor only. Nothing is beyond the walls or below the floor.
+        let floor = count(&|p| (p[2] + 1.2).abs() < 0.05 && p[1].abs() > 9.0);
+        assert!(floor > 0, "{floor}");
+        assert_eq!(count(&|p| p[0].abs() > 3.1 || p[2] < -1.3), 0);
+    }
+
+    #[test]
+    fn imu_at_rest_reads_gravity_and_moving_points_land_on_surfaces() {
+        let opts = Options {
+            imu_noise_scale: 0.0,
+            ..options([2.0, 0.0, 0.0])
+        };
+        let mut sim = Sim::new(&corridor(), opts).unwrap();
+        let out = sim.step(0.0, 0.0).clone();
+        assert_eq!(out.imu.len(), 21 * 8);
+        for s in out.imu.chunks_exact(8) {
+            assert!(s[2].abs() < 1e-9 && s[3].abs() < 1e-9 && (s[4] - 1.0).abs() < 1e-9);
+            assert!(s[5].abs() < 1e-9 && s[6].abs() < 1e-9 && s[7].abs() < 1e-9);
+        }
+        // Walk forward while turning: every return is on a surface of the world (its true
+        // position, from the simulation, is on a wall, the floor or the pillar).
+        for _ in 0..30 {
+            sim.step(1.5, 0.2);
+        }
+        let out = sim.step(1.5, 0.2).clone();
+        assert_eq!(out.imu.len(), 20 * 8);
+        assert!(!out.collided);
+        let mut off = 0;
+        for p in out.world_points.chunks_exact(3) {
+            let (x, y, z) = (p[0] as f64, p[1] as f64, p[2] as f64);
+            let on_floor = z.abs() < 0.06;
+            let on_wall = (y.abs() - 3.0).abs() < 0.06 || (x - 30.0).abs() < 0.06;
+            let on_pillar =
+                ((x - 10.0).hypot(y - 2.0) - 0.3).abs() < 0.06 || (z - 3.0).abs() < 0.06;
+            if !(on_floor || on_wall || on_pillar) {
+                off += 1;
+            }
+        }
+        assert!(
+            off * 1000 < out.world_points.len() / 3,
+            "{off} off the surfaces"
+        );
+        // Moving at about 1.5 m/s: the truth advanced by 0.15 m over the frame.
+        let first = &out.truth[0..8];
+        let last = &out.truth[out.truth.len() - 8..];
+        let moved = (last[1] - first[1]).hypot(last[2] - first[2]);
+        assert!((moved - 0.15 * 19.0 / 20.0).abs() < 0.02, "{moved}");
+    }
+
+    #[test]
+    fn imu_integrates_to_the_true_motion() {
+        // Dead-reckon the noiseless IMU from the true initial state: after 3 s of walking with
+        // a gait, the position stays within a few centimetres of the truth.
+        let opts = Options {
+            imu_noise_scale: 0.0,
+            ..options([2.0, 0.0, 0.0])
+        };
+        let mut sim = Sim::new(&corridor(), opts).unwrap();
+        let mut imu = Vec::new();
+        let mut truth = Vec::new();
+        for f in 0..30 {
+            let out = sim.step(if f < 2 { 0.0 } else { 1.4 }, 0.3);
+            imu.extend_from_slice(&out.imu);
+            truth.extend_from_slice(&out.truth);
+        }
+        let n = imu.len() / 8;
+        let pose_at = |k: usize| {
+            let t = &truth[k * 8..k * 8 + 8];
+            (
+                Vec3::new(t[1], t[2], t[3]),
+                Quat::from_xyzw(t[4], t[5], t[6], t[7]),
+            )
+        };
+        let (mut p, mut q) = pose_at(0);
+        let mut v = Vec3::ZERO;
+        for k in 0..n - 1 {
+            let s = &imu[k * 8..k * 8 + 8];
+            let acc = Vec3::new(s[2], s[3], s[4]) * GRAVITY_M_S2;
+            let gyro = Vec3::new(s[5], s[6], s[7]);
+            let a = q * acc - Vec3::new(0.0, 0.0, GRAVITY_M_S2);
+            // Central differences make this the exact discrete inverse (Störmer-Verlet).
+            v += a * DT_S;
+            p += v * DT_S;
+            q = (q * Quat::from_scaled_axis(gyro * DT_S)).normalize();
+        }
+        let (p_true, q_true) = pose_at(n - 1);
+        assert!((p - p_true).length() < 0.05, "{p} vs {p_true}");
+        assert!(q.angle_between(q_true) < 0.01);
+    }
+
+    #[test]
+    fn the_grid_finds_the_same_nearest_hit_as_brute_force() {
+        // A field of random boxes and cylinders under a large floor, rays from random origins.
+        let mut noise = Noise(7);
+        let mut u = || (noise.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
+        let mut boxes = vec![BoxSpec {
+            center: [0.0, 0.0, -0.05],
+            size: [200.0, 200.0, 0.1],
+            yaw_rad: 0.0,
+        }];
+        let mut cylinders = Vec::new();
+        for _ in 0..150 {
+            let (x, y) = (u() * 80.0 - 40.0, u() * 80.0 - 40.0);
+            if u() < 0.6 {
+                boxes.push(BoxSpec {
+                    center: [x, y, u() * 3.0],
+                    size: [0.2 + u() * 6.0, 0.2 + u() * 3.0, 0.2 + u() * 4.0],
+                    yaw_rad: u() * 3.0,
+                });
+            } else {
+                let z0 = u() * 2.0;
+                cylinders.push(CylinderSpec {
+                    center: [x, y],
+                    radius_m: 0.1 + u() * 1.5,
+                    z_m: [z0, z0 + 0.5 + u() * 4.0],
+                });
+            }
+        }
+        let scene = SceneSpec { boxes, cylinders };
+        let sim = Sim::new(&scene, options([60.0, 60.0, 0.0])).unwrap();
+        let mut checked = 0;
+        for _ in 0..20_000 {
+            let o = [u() * 120.0 - 60.0, u() * 120.0 - 60.0, u() * 4.0];
+            let el = (u() - 0.3) * 1.4;
+            let az = u() * TAU;
+            let d = [el.cos() * az.cos(), el.cos() * az.sin(), el.sin()];
+            let grid = sim.caster.nearest(o, d, 70.0).map(|(t, _, i)| (t, i));
+            let brute = sim.caster.nearest_brute(o, d, 70.0);
+            match (grid, brute) {
+                (Some((tg, _)), Some((tb, _))) => assert!((tg - tb).abs() < 1e-9, "{tg} {tb}"),
+                (None, None) => {}
+                other => panic!("{other:?} from {o:?} along {d:?}"),
+            }
+            checked += grid.is_some() as usize;
+        }
+        assert!(checked > 5_000, "{checked}");
+    }
+
+    #[test]
+    fn same_seed_same_data() {
+        let run = || {
+            let mut sim = Sim::new(&corridor(), options([2.0, 0.0, 0.0])).unwrap();
+            let mut all = Vec::new();
+            for _ in 0..5 {
+                let out = sim.step(1.0, 0.1);
+                all.extend_from_slice(&out.cloud);
+                for v in &out.imu {
+                    all.extend_from_slice(&v.to_le_bytes());
+                }
+            }
+            all
+        };
+        assert_eq!(run(), run());
+    }
+
+    #[test]
+    fn walls_stop_the_platform() {
+        let mut sim = Sim::new(&corridor(), options([27.0, 0.0, 0.0])).unwrap();
+        let mut hit = false;
+        for _ in 0..40 {
+            hit |= sim.step(1.5, 0.0).collided;
+        }
+        assert!(hit);
+        assert!(sim.state()[0] < 30.0 - 0.29);
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    use super::*;
+
+    #[test]
+    #[ignore = "timing only: cargo test --release -- --ignored --nocapture"]
+    fn time_a_frame() {
+        let scene: SceneSpec = serde_json::from_str(
+            r#"{"boxes": [
+                {"center": [15, 0, -0.05], "size": [34, 10, 0.1]},
+                {"center": [15, 0, 3.05], "size": [34, 10, 0.1]},
+                {"center": [15, 3.1, 1.5], "size": [30, 0.2, 3]},
+                {"center": [15, -3.1, 1.5], "size": [30, 0.2, 3]},
+                {"center": [30.1, 0, 1.5], "size": [0.2, 6.4, 3]}]}"#,
+        )
+        .unwrap();
+        let mut sim = Sim::new(
+            &scene,
+            Options {
+                start: [2.0, 0.0, 0.0],
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        let t0 = std::time::Instant::now();
+        for _ in 0..100 {
+            sim.step(1.0, 0.1);
+        }
+        eprintln!("{:.2} ms/frame", t0.elapsed().as_secs_f64() * 10.0);
+        let t0 = std::time::Instant::now();
+        let mut hits = 0;
+        for k in 0..2_000_000u64 {
+            let az = k as f64 * 0.001;
+            let el = (k % 59) as f64 * 0.01 - 0.12;
+            let d = [el.cos() * az.cos(), el.cos() * az.sin(), el.sin()];
+            hits += sim.caster.nearest([5.0, 0.5, 1.2], d, 70.0).is_some() as usize;
+        }
+        eprintln!(
+            "{:.3} us/ray ({hits} hits)",
+            t0.elapsed().as_secs_f64() / 2.0
+        );
+    }
+}

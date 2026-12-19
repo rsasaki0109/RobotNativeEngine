@@ -5,6 +5,7 @@ on:
     paths:
       - "web/rne_web_viewer/**"
       - "web/vio_sim/**"
+      - "web/lidar_sim/**"
       - "assets/environments/voxel51_drjohnson_3dgs/**"
       - "crates/**"
       - "assets/robots/g1_description/**"
@@ -13,6 +14,7 @@ on:
     paths:
       - "web/rne_web_viewer/**"
       - "web/vio_sim/**"
+      - "web/lidar_sim/**"
       - "assets/environments/voxel51_drjohnson_3dgs/**"
       - "crates/**"
       - "assets/robots/g1_description/**"
@@ -36,7 +38,9 @@ jobs:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: web/rne_web_viewer
+          workspaces: |
+            web/rne_web_viewer
+            web/lidar_sim/sensor
           shared-key: g1-web
       - uses: taiki-e/install-action@v2
         with:
@@ -61,6 +65,13 @@ jobs:
           node --check web/vio_sim/bench/run.mjs
           node --check web/vio_sim/tools/make_splat.mjs
           node web/vio_sim/vio_sim.test.mjs
+      - name: Check the LiDAR SLAM simulator's sensors
+        working-directory: web/lidar_sim/sensor
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --release --all-targets -- -D warnings
+          cargo clippy --locked --release --target wasm32-unknown-unknown -- -D warnings
+          cargo test --locked --release
       - name: Test G1 model and control without a GPU
         working-directory: web/rne_web_viewer
         run: cargo test --locked --lib
@@ -83,6 +94,20 @@ jobs:
           test -f web/rne_web_viewer/dist/vio_sim/scenes/drjohnson.splat
           test -f web/rne_web_viewer/dist/vio_sim/pkg/visloc_wasm_bg.wasm
           test -f web/rne_web_viewer/dist/vio_sim/vendor/three.js
+      # The LiDAR simulator's sensors are ./sensor (rne_sensor's Mid-360 model) built with
+      # wasm-bindgen; its SLAM is lidar_slam's Emscripten build at web/lidar_sim/LIDARSLAM_REV.
+      # The headless test runs that SLAM on the simulated data and gates its errors.
+      - name: Build and test the LiDAR SLAM simulator
+        run: |
+          web/lidar_sim/build.sh --node
+          for f in web/lidar_sim/*.js; do node --check "$f"; done
+          node --test web/lidar_sim/lidar_sim.test.mjs
+          mkdir -p web/rne_web_viewer/dist/lidar_sim/pkg
+          cp -r web/lidar_sim/index.html web/lidar_sim/*.js web/lidar_sim/vendor web/rne_web_viewer/dist/lidar_sim/
+          cp web/lidar_sim/pkg/*.js web/lidar_sim/pkg/*.wasm web/lidar_sim/pkg/*.json web/rne_web_viewer/dist/lidar_sim/pkg/
+          test -f web/rne_web_viewer/dist/lidar_sim/pkg/rne_lidar_sim_bg.wasm
+          test -f web/rne_web_viewer/dist/lidar_sim/pkg/slam_web.wasm
+          test -f web/rne_web_viewer/dist/lidar_sim/pkg/slam_backend.wasm
       - uses: actions/upload-pages-artifact@v3
         with:
           path: web/rne_web_viewer/dist

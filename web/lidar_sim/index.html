@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1012">
+<title>RNE · LiDAR SLAM simulator</title>
+<meta name="description" content="A Livox Mid-360 and its IMU, simulated by Robot Native Engine, carried through an office, a warehouse or a campus while lidar_slam's RKO-LIO odometry and graph_based_slam backend (C++, compiled to WebAssembly) build the map, against exact ground truth.">
+<style>
+  :root {
+    --stage: #0e1012;
+    --panel: rgba(24, 27, 31, 0.86);
+    --panel-solid: #181b1f;
+    --ink: #e8eae6;
+    --muted: #9aa3ac;
+    --line: #343a41;
+    --accent: #e0835c;
+    --accent-ink: #1a1c1f;
+    --chip: #2b3036;
+    --good: #6cc48a;
+    --warn: #e6b450;
+    --bad: #e5655b;
+    --truth: #d9dde1;
+    --odom: #f0a04b;
+    --slam: #5aa9f0;
+    --loop: #e05ad0;
+    --scan: #ff5d8f;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--stage); color: var(--ink);
+    font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: grid; grid-template-columns: 330px 1fr; grid-template-rows: 100%;
+  }
+  button, select, input { font: inherit; color: inherit; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  a { color: var(--accent); }
+
+  aside { overflow-y: auto; background: var(--panel-solid); border-right: 1px solid var(--line); padding: 14px 16px 24px; }
+  .title { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  h1 { font-size: 17px; margin: 0 0 4px; font-weight: 600; }
+  .lang { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+  .lede { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 0 0 12px; }
+  h2 {
+    font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted);
+    margin: 18px 0 8px; font-weight: 600;
+  }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; margin: 0 0 9px; font-size: 13.5px; }
+  .row output { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 64px; text-align: right; }
+  .row input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
+  .row select, .row input[type="number"] { grid-column: 1 / -1; width: 100%; background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; }
+  .row.check { grid-template-columns: auto 1fr; }
+  .row.check input { accent-color: var(--accent); margin: 0; }
+  .hint { grid-column: 1 / -1; font-size: 12px; color: var(--muted); line-height: 1.45; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+  .buttons button {
+    background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 6px 12px; cursor: pointer;
+  }
+  .buttons button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .buttons button:disabled { opacity: 0.45; cursor: default; }
+  .note { font-size: 12px; line-height: 1.5; color: var(--muted); margin-top: 18px; }
+
+  main { position: relative; overflow: hidden; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .hud {
+    position: absolute; top: 12px; left: 12px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px 12px; font-size: 12.5px; min-width: 300px; backdrop-filter: blur(6px);
+  }
+  .hud table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12px; }
+  .hud th { text-align: left; font-weight: 500; color: var(--muted); padding: 1px 8px 1px 0; font-family: "IBM Plex Sans", system-ui, sans-serif; }
+  .hud td { text-align: right; padding: 1px 12px 1px 10px; white-space: nowrap; }
+  .hud td:last-child { padding-right: 0; }
+  .hud .status { margin-top: 6px; color: var(--muted); font-size: 12px; max-width: 340px; line-height: 1.4; }
+  .hud .status.warn { color: var(--warn); }
+  .hud .status.bad { color: var(--bad); }
+  .legend { position: absolute; top: 12px; right: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+  .legend div { display: flex; align-items: center; gap: 7px; margin: 2px 0; }
+  .legend i { width: 18px; height: 3px; border-radius: 2px; display: inline-block; }
+  .chart { position: absolute; left: 12px; right: 12px; bottom: 12px; height: 120px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  .chart canvas { width: 100%; height: 100%; display: block; }
+  .keys { position: absolute; right: 12px; bottom: 144px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; color: var(--muted); }
+  .loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 14px; pointer-events: none; }
+
+  @media (max-width: 820px) {
+    body { grid-template-columns: 1fr; grid-template-rows: 58vh auto; }
+    main { grid-row: 1; }
+    aside { grid-row: 2; border-right: 0; border-top: 1px solid var(--line); }
+    .hud { min-width: 0; font-size: 11.5px; padding: 6px 8px; }
+    .legend, .keys { display: none; }
+    .chart { height: 80px; }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <div class="title">
+    <h1 data-i18n="title">LiDAR SLAM simulator</h1>
+    <button class="lang" id="lang" type="button">日本語</button>
+  </div>
+  <p class="lede" data-i18n="lede">A Livox Mid-360 and its IMU, simulated by Robot Native Engine, are carried through a scene while lidar_slam's RKO-LIO odometry and graph_based_slam backend build the map: the same C++ as the ROS 2 nodes, compiled to WebAssembly, against exact ground truth.</p>
+
+  <h2 data-i18n="h_world">World</h2>
+  <div class="row"><label for="scene" data-i18n="scene">Scene</label><select id="scene"></select></div>
+  <div class="row"><label for="platform" data-i18n="platform">Platform</label><select id="platform"></select>
+    <span class="hint" id="platform-hint"></span></div>
+  <div class="row"><label for="drive" data-i18n="drive">Driving</label>
+    <select id="drive"><option value="auto" data-i18n="drive_auto">Autopilot along the route</option><option value="manual" data-i18n="drive_manual">Manual (W A S D or arrow keys)</option></select></div>
+  <div class="row"><label for="laps" data-i18n="laps">Laps</label><output id="laps-out"></output><input id="laps" type="range" min="1" max="3" step="1" value="2"></div>
+
+  <h2 data-i18n="h_sensors">Sensors</h2>
+  <div class="row"><label for="imu" data-i18n="imu_noise">IMU noise and bias</label><output id="imu-out"></output><input id="imu" type="range" min="0" max="5" step="0.5" value="1"></div>
+  <div class="row"><label for="range" data-i18n="range_noise">LiDAR range noise (1σ)</label><output id="range-out"></output><input id="range" type="range" min="0" max="5" step="0.5" value="1"></div>
+  <div class="row"><label for="seed" data-i18n="seed">Random seed</label><input id="seed" type="number" min="0" max="999999" value="1"></div>
+
+  <h2 data-i18n="h_slam">SLAM</h2>
+  <div class="row check"><input id="backend" type="checkbox" checked><label for="backend" data-i18n="backend">Loop closure (graph_based_slam)</label></div>
+  <div class="row check"><input id="place" type="checkbox"><label for="place" data-i18n="place">Place recognition (ScanContext)</label>
+    <span class="hint" data-i18n="place_hint">Finds revisits the odometry has drifted away from, but the warehouse's identical aisles fool it into false loops. Off: loops are searched near the odometry's own position.</span></div>
+
+  <div class="buttons">
+    <button id="start" class="primary" type="button" data-i18n="start" disabled>Start</button>
+    <button id="pause" type="button" data-i18n="pause" disabled>Pause</button>
+    <button id="stop" type="button" data-i18n="stop" disabled>Stop</button>
+  </div>
+  <div class="row" style="margin-top:10px"><label for="speed" data-i18n="speed">Speed</label>
+    <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1× (real time)</option><option value="2">2×</option><option value="4">4×</option><option value="0" data-i18n="speed_max">As fast as it goes</option></select></div>
+
+  <h2 data-i18n="h_view">View</h2>
+  <div class="row"><label for="camera" data-i18n="camera">Camera</label>
+    <select id="camera"><option value="chase" data-i18n="cam_chase">Behind the platform</option><option value="orbit" data-i18n="cam_orbit">Orbit (drag to turn)</option><option value="top" data-i18n="cam_top">From above</option></select></div>
+  <div class="row check"><input id="show-world" type="checkbox" checked><label for="show-world" data-i18n="show_world">Scene geometry</label></div>
+  <div class="row check"><input id="show-scan" type="checkbox" checked><label for="show-scan" data-i18n="show_scan">Current scan</label></div>
+  <div class="row check"><input id="show-map" type="checkbox" checked><label for="show-map" data-i18n="show_map">SLAM map</label></div>
+  <div class="row check"><input id="show-odom" type="checkbox" checked><label for="show-odom" data-i18n="show_odom">Odometry trajectory</label></div>
+
+  <p class="note" data-i18n-html="about">Sensors: <a href="https://github.com/rsasaki0109/RobotNativeEngine">Robot Native Engine</a>'s Livox Mid-360 model (<code>rne_sensor</code>: the fitted non-repetitive pattern, range noise, detection threshold and per-point times over a moving sweep) and an IMU at 200 Hz, compiled from Rust. SLAM: <a href="https://github.com/rsasaki0109/lidar_slam">lidar_slam</a>'s RKO-LIO and graph_based_slam at the commit in <code>LIDARSLAM_REV</code>. The map is drawn through the start pose only, so the drift you see is the estimate's own; ATE is after the best yaw and translation alignment.</p>
+  <p class="note"><a href="../vio_sim/" data-i18n="vio_link">Visual-inertial SLAM simulator</a> · <a href="https://rsasaki0109.github.io/lidar_slam/sim3d/" data-i18n="js_link">lidar_slam's 3D explainer (JavaScript SLAM)</a></p>
+</aside>
+<main>
+  <canvas id="view"></canvas>
+  <div class="loading" id="loading" data-i18n="loading">Loading the WebAssembly modules…</div>
+  <div class="hud">
+    <table>
+      <tr><th data-i18n="t_time">Time</th><td id="h-time">–</td><th data-i18n="t_dist">Distance</th><td id="h-dist">–</td></tr>
+      <tr><th data-i18n="t_points">Points / scan</th><td id="h-points">–</td><th data-i18n="t_submaps">Submaps</th><td id="h-submaps">–</td></tr>
+    </table>
+    <table style="margin-top:6px">
+      <tr><th></th><td style="color:var(--muted)" data-i18n="t_ate">ATE</td><td style="color:var(--muted)" data-i18n="t_now">Error now</td></tr>
+      <tr><th style="color:var(--odom)" data-i18n="t_odom">Odometry (RKO-LIO)</th><td id="h-odom-ate">–</td><td id="h-odom-now">–</td></tr>
+      <tr><th style="color:var(--slam)" data-i18n="t_slam">SLAM (+ loop closure)</th><td id="h-slam-ate">–</td><td id="h-slam-now">–</td></tr>
+      <tr><th style="color:var(--loop)" data-i18n="t_loops">Loops closed</th><td id="h-loops">–</td><td></td></tr>
+    </table>
+    <table style="margin-top:6px">
+      <tr><th data-i18n="t_ms">ms / frame: sensors · odometry · backend</th><td id="h-ms">–</td></tr>
+      <tr><th data-i18n="t_rt">Simulated / real time</th><td id="h-rt">–</td></tr>
+    </table>
+    <div class="status" id="status"></div>
+  </div>
+  <div class="legend">
+    <div><i style="background:var(--truth)"></i><span data-i18n="l_truth">Ground truth</span></div>
+    <div><i style="background:var(--odom)"></i><span data-i18n="l_odom">Odometry</span></div>
+    <div><i style="background:var(--slam)"></i><span data-i18n="l_slam">SLAM</span></div>
+    <div><i style="background:var(--loop)"></i><span data-i18n="l_loop">Loop edge</span></div>
+    <div><i style="background:var(--scan)"></i><span data-i18n="l_scan">Current scan</span></div>
+  </div>
+  <div class="keys" id="keys" hidden data-i18n="keys">W/↑ forward · S/↓ back · A D/← → turn</div>
+  <div class="chart"><canvas id="chart"></canvas></div>
+</main>
+<script src="scenes.js"></script>
+<script src="pipeline.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
