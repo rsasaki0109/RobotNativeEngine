@@ -126,6 +126,11 @@
     <button id="pause" type="button" data-i18n="pause" disabled>Pause</button>
     <button id="stop" type="button" data-i18n="stop" disabled>Stop</button>
   </div>
+  <div class="row check"><input id="record" type="checkbox"><label for="record" data-i18n="record">Record the run as a ROS 2 bag (MCAP)</label>
+    <span class="hint" id="rec-info"></span></div>
+  <div class="buttons">
+    <button id="bag" type="button" data-i18n="bag" disabled>Download bag (.mcap)</button>
+  </div>
   <div class="row" style="margin-top:10px"><label for="speed" data-i18n="speed">Speed</label>
     <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1× (real time)</option><option value="2">2×</option><option value="4">4×</option><option value="0" data-i18n="speed_max">As fast as it goes</option></select></div>
 

@@ -17,6 +17,10 @@ const TEXT = {
     h_sensors: 'センサ', imu_noise: 'IMU ノイズとバイアス', range_noise: 'LiDAR 測距ノイズ（1σ）', seed: '乱数シード',
     h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
     place_hint: 'オドメトリがずれていても再訪を見つけますが、倉庫の同じ形の通路では誤ったループを作ります。オフではオドメトリの位置の近くだけを探します。',
+    record: '走行を ROS 2 bag（MCAP）として記録', bag: 'bag をダウンロード（.mcap）',
+    rec_info: (n, mb, full) => `${n} フレーム、${mb} MB${full ? '（上限に達したので記録を止めました）' : ''}`,
+    rec_done: 'ダウンロードした時点で記録を終えました。',
+    rec_hint: '/livox/lidar と /livox/imu（livox_ros_driver2 と同じ形式）、真値、RKO-LIO の推定を ros2 bag play で再生できます。開始から記録します。',
     start: '開始', pause: '一時停止', resume: '再開', stop: '停止', speed: '速度', speed_max: '最速',
     h_view: '表示', camera: 'カメラ', cam_chase: 'プラットフォームの後ろ', cam_orbit: '自由回転（ドラッグ）', cam_top: '真上から',
     show_world: 'シーンの形状', show_scan: '現在のスキャン', show_map: 'SLAM の地図', show_odom: 'オドメトリの軌跡',
@@ -40,6 +44,9 @@ const TEXT = {
   },
   en: {
     resume: 'Resume',
+    rec_info: (n, mb, full) => `${n} frames, ${mb} MB${full ? ' (full: stopped recording)' : ''}`,
+    rec_done: 'The recording ended with the download.',
+    rec_hint: '/livox/lidar and /livox/imu as livox_ros_driver2 publishes them, the ground truth and RKO-LIO\'s estimate, for ros2 bag play. Records from Start.',
     s_ready: 'Press Start.', s_init: 'Standing still while RKO-LIO estimates gravity…',
     s_running: 'Running', s_done: 'Done: the route is complete.', s_stopped: 'Stopped.',
     s_backend: (n) => `The backend is ${n} frames behind (searching for loops).`,
@@ -69,9 +76,12 @@ function applyLanguage() {
   updateLabels();
   setStatus(statusKey, statusArgs, statusClass);
   $('pause').textContent = tr(paused ? 'resume' : 'pause');
+  showRecording();
 }
 
 const $ = (id) => document.getElementById(id);
+let recording = null;  // { frames, bytes, full, finished } of the last recorded run (see below)
+let bagWaiters = [];
 
 // --- controls ----------------------------------------------------------------------------------
 function fillSelects() {
@@ -428,6 +438,7 @@ odometryWorker.onmessage = (e) => {
   const m = e.data;
   if (m.type === 'ready') onReady();
   else if (m.type === 'error') onError(m.message);
+  else if (m.type === 'bag') onBag(m);
   else if (m.run !== runId) return;
   else if (m.type === 'started') onStarted(m);
   else if (m.type === 'frame') onFrame(m);
@@ -473,8 +484,10 @@ function startRun() {
     run: runId, scene: sceneId, platform: $('platform').value, seed: Number($('seed').value) || 0,
     imuNoise: Number($('imu').value), rangeNoise: Number($('range').value) / 100,
     backend: $('backend').checked, manual: $('drive').value === 'manual', laps: Number($('laps').value),
-    speed: Number($('speed').value),
+    speed: Number($('speed').value), record: $('record').checked,
   };
+  recording = config.record ? { frames: 0, bytes: 0, full: false, finished: false } : recording;
+  showRecording();
   buildWorld(scene);
   clearRun();
   mapHeight = sceneId === 'campus' ? [0, 10] : sceneId === 'warehouse' ? [0, 8] : [0, 2.6];
@@ -550,6 +563,10 @@ function onFrame(m) {
   behind = m.behind;
   simTime = m.t + 0.1;
   $('h-points').textContent = (m.scan.length / 3).toLocaleString();
+  if (m.rec) {
+    recording = m.rec;
+    if (m.frame % 5 === 0 || m.rec.full) showRecording();
+  }
   if (m.frame % 5 === 0) refreshHud();
   if (m.warnings.length) console.warn(m.warnings.join('\n'));
   const lapOf = config.manual ? '' : ` · ${tr('lap', Math.min(m.lap + 1, config.laps), config.laps)}`;
@@ -664,6 +681,40 @@ function finish() {
 }
 
 $('start').addEventListener('click', startRun);
+
+// --- the recording (rosbag.js, in the odometry worker) --------------------------------------------
+function showRecording() {
+  $('bag').disabled = !recording || recording.frames === 0;
+  $('rec-info').textContent = !recording ? tr('rec_hint')
+    : recording.finished ? `${tr('rec_info', recording.frames, (recording.bytes / 1e6).toFixed(0), recording.full)} ${tr('rec_done')}`
+      : tr('rec_info', recording.frames, (recording.bytes / 1e6).toFixed(0), recording.full);
+}
+/** The last recording as an MCAP Blob (null without one); ends that recording. */
+function requestBag() {
+  return new Promise((resolve) => {
+    bagWaiters.push(resolve);
+    odometryWorker.postMessage({ type: 'bag' });
+  });
+}
+function onBag(m) {
+  if (!m.none && recording) {
+    recording.finished = true;
+    showRecording();
+  }
+  const waiters = bagWaiters;
+  bagWaiters = [];
+  for (const w of waiters) w(m.none ? null : m.blob);
+}
+$('bag').addEventListener('click', async () => {
+  const blob = await requestBag();
+  if (!blob) return;
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `lidar_sim_${config.scene}_${config.platform}_seed${config.seed}.mcap`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+});
 $('stop').addEventListener('click', () => {
   odometryWorker.postMessage({ type: 'stop' });
   runId += 1;  // ignore what is still on its way
@@ -725,7 +776,7 @@ function animate() {
 }
 
 // For scripted checks (tools in this directory, or a browser console).
-window.lidarSim = { ready: false, done: false, errors: null, error: null, start: startRun };
+window.lidarSim = { ready: false, done: false, errors: null, error: null, start: startRun, bag: requestBag };
 
 applyLanguage();
 $('laps').value = SCENES[$('scene').value].laps;

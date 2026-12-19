@@ -139,10 +139,12 @@
   class Odometry {
     /**
      * sim: a LidarSim; odometry: the instantiated slam_web module; odometryParams: lidar_slam's
-     * demo parameters; preset: a key of ODOMETRY_PRESETS; fields: LidarSim.cloudFields().
+     * demo parameters; preset: a key of ODOMETRY_PRESETS; fields: LidarSim.cloudFields();
+     * recorder: null, or a rosbag.js BagRecorder that gets every frame and output.
      */
-    constructor({ sim, odometry, odometryParams, preset, fields }) {
+    constructor({ sim, odometry, odometryParams, preset, fields, recorder = null }) {
       this.sim = sim;
+      this.recorder = recorder;
       this.M = odometry;
       this.fields = fields;
       this.params = Object.assign({}, odometryParams || {}, ODOMETRY_PRESETS[preset || 'mid360'], ODOMETRY_COMMON);
@@ -177,6 +179,10 @@
       const truthRaw = sim.truth();
       const cloud = sim.cloud();
       const scan = sim.worldPoints();
+      if (this.recorder) {
+        const stampNs = BigInt(sim.stampSec()) * 1000000000n + BigInt(sim.stampNsec());
+        this.recorder.addFrame({ stampNs, cloud, imu, truth: truthRaw });
+      }
       const simMs = now() - s0;
       const truth = [];
       for (let i = 0; i < truthRaw.length; i += 8) {
@@ -209,6 +215,7 @@
         const np = M._slam_output_point_count(i);
         const pp = M._slam_output_points(i) / 4;
         outputs.push({ index: this.count++, t, pose, points: heap(M, Float32Array).slice(pp, pp + np * 3) });
+        if (this.recorder) this.recorder.addEstimate(t, pose);
       }
       M._slam_clear_outputs();
       const nw = M._slam_warning_count();
