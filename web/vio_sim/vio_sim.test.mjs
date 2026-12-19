@@ -188,3 +188,16 @@ test("living room initialization wall has compact windows and irregular curtain 
   assert.equal(surfaces.filter(s => s.material === "roomRadiatorCover").length, 1);
   assert.ok(!surfaces.some(s => s.material === "roomTrim#6"), "old repeating radiator fins must stay removed");
 });
+
+test("JPEG round trip: near-lossless at quality 100, lossy at 30, flat stays flat", async () => {
+  const { jpegRoundTrip } = await import("./codec.js");
+  const W = 37, H = 21, img = new Uint8Array(W * H);
+  for (let i = 0; i < img.length; i++) img[i] = (i * 37 + ((i / W) | 0) * 11) % 256;
+  const hi = jpegRoundTrip(Uint8Array.from(img), W, H, 100);
+  const lo = jpegRoundTrip(Uint8Array.from(img), W, H, 30);
+  const err = (a) => a.reduce((s, v, i) => s + Math.abs(v - img[i]), 0) / img.length;
+  assert.ok(err(hi) < 1, `quality 100 error ${err(hi)}`);
+  assert.ok(err(lo) > 5 * err(hi) + 5, `quality 30 error ${err(lo)}`);
+  const flat = jpegRoundTrip(new Uint8Array(64).fill(90), 8, 8, 50);
+  assert.ok(flat.every((v) => v === 90));
+});
