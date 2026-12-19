@@ -16,6 +16,7 @@ const DEG = Math.PI / 180;
 const IMU_RATE = 240; // Hz: every frame rate offered divides it
 const T0 = 1; // s: clock at step 0 (keeps shifted IMU stamps positive)
 const DRIFT_MIN_M = 2; // drift (error over distance) is shown past this distance
+const OFFSET_MAX_S = 0.1; // the largest time offset the VIO's online estimate applies
 /** IMU grades: white-noise densities and bias random walks (what the VIO is
  * told too), and the errors it is not told: per-axis scale factors and axis
  * misalignment. `euroc` is EuRoC's ADIS16448 (Basalt's EuRoC calibration),
@@ -129,6 +130,7 @@ function scenario() {
     imu: $("s-imu").value,
     imuNoise: +$("s-imunoise").value,
     offsetS: +$("s-offset").value / 1000,
+    estimateOffset: $("s-estoffset").checked,
     cal: { f: +$("s-calf").value, c: +$("s-calc").value, d: +$("s-cald").value, r: +$("s-calr").value, t: +$("s-calt").value },
     seed: +$("s-seed").value,
   };
@@ -490,7 +492,7 @@ async function start() {
   const spf = IMU_RATE / scn.fps;
   const rig = believedRig(scn);
   setStatus("init", "Starting", "");
-  await ask({ type: "start", session: id, rig, watchdog: { enabled: $("l-watchdog").checked, stillStart: true, stillHold: true } });
+  await ask({ type: "start", session: id, rig, estimateOffset: scn.estimateOffset, watchdog: { enabled: $("l-watchdog").checked, stillStart: true, stillHold: true } });
   if (id !== runId) return;
 
   ctl.keys.clear();
@@ -500,6 +502,9 @@ async function start() {
     gain: 1,
     rand: rng(scn.seed * 7919),
     camRand: rng(scn.seed * 104729 + 3), // frame stamps and drops (own stream)
+    // IMU noise (own stream: how far ahead the IMU runs of the frames does
+    // not change the images' noise).
+    imuRand: rng(scn.seed * 15485863 + 5),
     imuGrade: IMU_GRADES[scn.imu],
     gyroM: imuResponse(IMU_GRADES[scn.imu].gyroScale, IMU_GRADES[scn.imu].misalign),
     accelM: imuResponse(IMU_GRADES[scn.imu].accelScale, IMU_GRADES[scn.imu].misalign),
@@ -550,7 +555,7 @@ function imuSample(s, step) {
   const gyro = apply3(s.gyroM, t0.gyro), accel = apply3(s.accelM, t0.accel);
   const dt = 1 / IMU_RATE;
   const k = Math.max(0, s.scn.imuNoise);
-  const g = gaussian.bind(null, s.rand), G = s.imuGrade;
+  const g = gaussian.bind(null, s.imuRand), G = s.imuGrade;
   for (let i = 0; i < 3; i++) {
     s.gyroWalk[i] += G.gyroBiasWalk * k * Math.sqrt(dt) * g();
     s.accelWalk[i] += G.accelBiasWalk * k * Math.sqrt(dt) * g();
@@ -662,7 +667,10 @@ function renderFrame(s, step) {
 
 async function run(s) {
   const dt = 1 / IMU_RATE;
-  const lead = Math.max(1, Math.ceil(s.scn.offsetS / dt) + 1);
+  // IMU samples sent ahead of each frame: past the clock offset, and past
+  // the largest offset the online estimate may apply (OFFSET_MAX_S).
+  const ahead = s.scn.offsetS + (s.scn.estimateOffset || window.EXP_LEAD ? OFFSET_MAX_S : 0);
+  const lead = Math.max(1, Math.ceil(ahead / dt) + 1);
   while (sim === s) {
     if (s.paused && !s.stepOnce) {
       await sleep(1000);
@@ -693,6 +701,7 @@ async function run(s) {
     if (sim !== s) return;
     // Per-frame [time, status, landmarks, tracks], for checks from the console.
     (window.simLog ??= []).push([s.simT, res.status, res.connected, res.trackIds?.length]);
+    if (res.offset && s.frame % 15 === 0) (window.offsetLog ??= []).push([s.simT, res.offset]); // EXP
     s.frame++;
     s.motion.forget(step - 64);
     const gt = s.motion.pose(step);
@@ -832,6 +841,10 @@ function summary(s) {
       return c && c[1] != null && s.lenGt >= DRIFT_MIN_M ? (100 * c[1]) / s.lenGt : null;
     })(),
     dropped: s.dropped,
+    // The online time offset estimate (ms added to the frame stamps), and
+    // the offset that puts them on the IMU's clock.
+    offsetMs: r?.offset ? r.offset.offsetMs : null,
+    offsetTrueMs: -s.scn.offsetS * 1000,
     vioMs: s.msAvg,
     gyroBias: r ? Array.from(r.gyroBias) : null,
     gyroBiasTrue: s.gyroBias ?? null,
@@ -857,6 +870,7 @@ function drawMetrics(s, r, err) {
     ["drift", `<b>${err != null && s.lenGt >= DRIFT_MIN_M ? fmt((100 * err) / s.lenGt, 1) : "–"} %</b> of the distance`],
     ["ATE (4-DoF)", `<b>${fmt(ate)} m</b> RMSE`],
     ["path length", `${fmt(s.lenEst, 2)} / ${fmt(s.lenGt, 2)} m (est / true)`],
+    ...(r.offset ? [["time offset", `<b>${fmt(r.offset.offsetMs, 1)} ms</b> est, ${fmt(-s.scn.offsetS * 1000, 1)} true`]] : []),
     ["gyro bias mrad/s", `<b>${mrad(gb)}</b> est`],
     ["", `${mrad(tg)} true`],
     ["accel bias m/s²", `<b>${ms2(ab)}</b> est`],
