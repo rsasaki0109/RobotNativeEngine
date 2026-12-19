@@ -68,5 +68,25 @@
     "ate": 31.4578,
     "resets": 1,
     "scale": 0.0845
+  },
+  "room-orbit-phone": {
+    "ate": 0.1559,
+    "resets": 0,
+    "scale": 0.9668
+  },
+  "room-walk-phone": {
+    "ate": 0.1043,
+    "resets": 0,
+    "scale": 1.0437
+  },
+  "corridor-side-phone": {
+    "ate": 0.0938,
+    "resets": 0,
+    "scale": 1.0266
+  },
+  "warehouse-aisles-phone": {
+    "ate": 0.1268,
+    "resets": 0,
+    "scale": 0.9792
   }
 }

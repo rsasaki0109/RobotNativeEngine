@@ -9,16 +9,46 @@ import { SCENES, personAt } from "./scenes.js";
 import { Materials } from "./textures.js";
 import { LENSES, Lens, SceneRenderer } from "./render.js";
 import { SplatRenderer, parseSplat } from "./splat.js";
+import { jpegRoundTrip } from "./codec.js";
 
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
 const IMU_RATE = 240; // Hz: every frame rate offered divides it
 const T0 = 1; // s: clock at step 0 (keeps shifted IMU stamps positive)
-/** EuRoC's ADIS16448 (Basalt's EuRoC calibration): noise densities and bias
- * random walks. */
-const EUROC = { accelNoise: 2.0e-3, gyroNoise: 1.6968e-4, accelBiasWalk: 3.0e-3, gyroBiasWalk: 1.9393e-5 };
+const DRIFT_MIN_M = 2; // drift (error over distance) is shown past this distance
+/** IMU grades: white-noise densities and bias random walks (what the VIO is
+ * told too), and the errors it is not told: per-axis scale factors and axis
+ * misalignment. `euroc` is EuRoC's ADIS16448 (Basalt's EuRoC calibration),
+ * an industrial unit; `phone` is a typical consumer MEMS part as a phone uses
+ * it, uncalibrated beyond its bias. */
+const IMU_GRADES = {
+  euroc: { accelNoise: 2.0e-3, gyroNoise: 1.6968e-4, accelBiasWalk: 3.0e-3, gyroBiasWalk: 1.9393e-5 },
+  phone: {
+    accelNoise: 4.0e-3, gyroNoise: 3.5e-4, accelBiasWalk: 6.0e-3, gyroBiasWalk: 2.0e-4,
+    gyroScale: [0.008, -0.006, 0.01], accelScale: [0.005, -0.004, 0.003], misalign: 0.005,
+  },
+};
 /** Directions the bias sliders push the true biases (IMU frame). */
 const norm = (v) => v.map((x) => x / Math.hypot(...v));
+/** Off-diagonal pattern of an IMU's axis misalignment (not orthogonal). */
+const MISALIGN = [0, 0.6, -0.8, 0.9, 0, 0.4, -0.5, 0.7, 0];
+/** The sensor's response matrix (true rate in, reading out), or null. */
+function imuResponse(scale, misalign) {
+  if (!scale && !misalign) return null;
+  return [0, 1, 2, 3, 4, 5, 6, 7, 8].map((k) => (k % 4 === 0 ? 1 + (scale?.[k / 4] ?? 0) : (misalign ?? 0) * MISALIGN[k]));
+}
+const apply3 = (M, v) => (M ? [0, 1, 2].map((r) => M[3 * r] * v[0] + M[3 * r + 1] * v[1] + M[3 * r + 2] * v[2]) : v);
+/** Fixed directions of the calibration errors, so a setting always means the
+ * same rig. */
+const CAL_PP_ANGLE = 0.6; // principal point offset direction in the image
+const CAL_ROT_AXIS = norm([0.3, -0.8, 0.5]);
+const CAL_T_DIR = norm([0.7, 0.2, -0.6]);
+const qmul = ([aw, ax, ay, az], [bw, bx, by, bz]) => [
+  aw * bw - ax * bx - ay * by - az * bz,
+  aw * bx + ax * bw + ay * bz - az * by,
+  aw * by - ax * bz + ay * bw + az * bx,
+  aw * bz + ax * by - ay * bx + az * bw,
+];
 const GYRO_BIAS_DIR = norm([0.6, -0.5, 0.62]);
 const ACCEL_BIAS_DIR = norm([-0.4, 0.7, 0.3]);
 
@@ -43,6 +73,11 @@ const formats = {
   "s-fov": (v) => `${v}°`,
   "s-imunoise": (v) => (v == 0 ? "none" : `× ${v}`),
   "s-offset": (v) => `${v > 0 ? "+" : ""}${v} ms`,
+  "s-calf": (v) => (v == 0 ? "exact" : `${v > 0 ? "+" : ""}${v} %`),
+  "s-calc": (v) => (v == 0 ? "exact" : `${v} px`),
+  "s-cald": (v) => (v == 0 ? "exact" : `${v} %`),
+  "s-calr": (v) => (v == 0 ? "exact" : `${(+v).toFixed(2)}°`),
+  "s-calt": (v) => (v == 0 ? "exact" : `${v} cm`),
   "s-seed": (v) => `${v}`,
   "l-speed": (v) => `× ${(+v).toFixed(1)}`,
   "l-noise": (v) => `${v}`,
@@ -52,6 +87,9 @@ const formats = {
   "l-rs": (v) => (v == 0 ? "global shutter" : `${v} ms readout`),
   "l-vig": (v) => (v == 0 ? "none" : `${Math.round(v * 100)} % at the corners`),
   "l-people": (v) => (v == 0 ? "none" : `${v}`),
+  "l-jpeg": (v) => (v >= 100 ? "off" : `quality ${v}`),
+  "l-jitter": (v) => (v == 0 ? "none" : `σ ${(+v).toFixed(1)} ms`),
+  "l-drop": (v) => (v == 0 ? "none" : `${v} %`),
 };
 function readControls() {
   for (const [id, f] of Object.entries(formats)) $(`o-${id.slice(2)}`).textContent = f($(id).value);
@@ -62,6 +100,10 @@ function readControls() {
   live.rollingS = +$("l-rs").value / 1000;
   live.vignette = +$("l-vig").value;
   live.people = +$("l-people").value;
+  live.jpeg = +$("l-jpeg").value;
+  live.jitterS = +$("l-jitter").value / 1000;
+  live.dropPct = +$("l-drop").value;
+  live.exposureFollows = $("l-aeblur").checked;
   live.autoExposure = $("l-ae").checked;
   live.lighting = $("l-light").value;
   live.realtime = $("l-realtime").checked;
@@ -84,8 +126,10 @@ function scenario() {
     width: w, height: h,
     k: { fx: f, fy: f, cx: (w - 1) / 2, cy: (h - 1) / 2 },
     fps: +$("s-fps").value,
+    imu: $("s-imu").value,
     imuNoise: +$("s-imunoise").value,
     offsetS: +$("s-offset").value / 1000,
+    cal: { f: +$("s-calf").value, c: +$("s-calc").value, d: +$("s-cald").value, r: +$("s-calr").value, t: +$("s-calt").value },
     seed: +$("s-seed").value,
   };
 }
@@ -96,6 +140,65 @@ function markDirty() {
   $("restart-hint").classList.toggle("dirty", !!dirty);
 }
 for (const el of document.querySelectorAll("[id^='s-']")) el.addEventListener("input", markDirty);
+
+/** Realism presets: the controls each sets. "Ideal" is the page's defaults:
+ * a lab rig with an exact calibration. "Realistic phone" is a phone as an
+ * app gets it: a consumer IMU, a factory calibration a little off, clocks a
+ * few ms apart, a rolling shutter, exposure that lengthens in the dark,
+ * compressed frames with jittery stamps, now and then a dropped one. */
+const PRESETS = {
+  ideal: {
+    "s-imu": "euroc", "s-imunoise": 1, "s-offset": 0, "s-calf": 0, "s-calc": 0, "s-cald": 0, "s-calr": 0, "s-calt": 0,
+    "l-noise": 2, "l-blur": 0, "l-aeblur": false, "l-rs": 0, "l-jpeg": 100, "l-jitter": 0, "l-drop": 0, "l-gbias": 0.3, "l-abias": 0.06,
+  },
+  phone: {
+    "s-imu": "phone", "s-imunoise": 1, "s-offset": 5, "s-calf": 0.5, "s-calc": 2, "s-cald": 10, "s-calr": 0.5, "s-calt": 1,
+    "l-noise": 4, "l-blur": 2, "l-aeblur": true, "l-rs": 20, "l-jpeg": 80, "l-jitter": 1, "l-drop": 2, "l-gbias": 0.5, "l-abias": 0.1,
+  },
+};
+const PRESET_IDS = Object.keys(PRESETS.ideal);
+const controlValue = (el) => (el.type === "checkbox" ? el.checked : el.value);
+function matchPreset() {
+  const hit = Object.entries(PRESETS).find(([, p]) => PRESET_IDS.every((id) => String(controlValue($(id))) === String(p[id])));
+  $("s-preset").value = hit ? hit[0] : "custom";
+}
+$("s-preset").addEventListener("input", () => {
+  const p = PRESETS[$("s-preset").value];
+  if (!p) return;
+  for (const id of PRESET_IDS) {
+    const el = $(id);
+    if (el.type === "checkbox") el.checked = p[id];
+    else el.value = String(p[id]);
+  }
+  readControls();
+  markDirty();
+});
+for (const id of PRESET_IDS) $(id).addEventListener("input", matchPreset);
+matchPreset();
+
+/** The rig the VIO is told about: the true one with the scenario's
+ * calibration errors. */
+function believedRig(scn) {
+  const { f, c, d, r, t } = scn.cal, g = IMU_GRADES[scn.imu];
+  const noise = (v) => v * Math.max(scn.imuNoise, 0.05);
+  const a = (r * DEG) / 2;
+  return {
+    width: scn.width, height: scn.height,
+    fx: scn.k.fx * (1 + f / 100), fy: scn.k.fy * (1 + f / 100),
+    cx: scn.k.cx + c * Math.cos(CAL_PP_ANGLE), cy: scn.k.cy - c * Math.sin(CAL_PP_ANGLE),
+    distortion: LENSES[scn.lens].map((v, i) => (i < 2 ? v * (1 + d / 100) : v)),
+    imuFromCamera: r === 0 && t === 0 ? IMU_FROM_CAM_POSE : [
+      ...qmul(IMU_FROM_CAM_POSE.slice(0, 4), [Math.cos(a), ...CAL_ROT_AXIS.map((x) => x * Math.sin(a))]),
+      ...IMU_FROM_CAM_POSE.slice(4).map((v, i) => v + (t / 100) * CAL_T_DIR[i]),
+    ],
+    imuRateHz: IMU_RATE,
+    // What the estimator is told: the noise it gets (with a floor, so a
+    // noise-free IMU is not trusted infinitely).
+    accelNoise: noise(g.accelNoise), gyroNoise: noise(g.gyroNoise),
+    accelBiasWalk: noise(g.accelBiasWalk), gyroBiasWalk: noise(g.gyroBiasWalk),
+    frameRateHz: scn.fps,
+  };
+}
 
 $("l-watchdog").addEventListener("change", () => {
   worker.postMessage({ type: "watchdog", watchdog: { enabled: $("l-watchdog").checked } });
@@ -385,17 +488,7 @@ async function start() {
   lastRenderer = renderer;
   showScene(sc, renderer.outlines, splat);
   const spf = IMU_RATE / scn.fps;
-  const noise = (d) => d * Math.max(scn.imuNoise, 0.05);
-  const rig = {
-    width: scn.width, height: scn.height, ...scn.k, distortion: LENSES[scn.lens],
-    imuFromCamera: IMU_FROM_CAM_POSE,
-    imuRateHz: IMU_RATE,
-    // What the estimator is told: the noise it gets (with a floor, so a
-    // noise-free IMU is not trusted infinitely).
-    accelNoise: noise(EUROC.accelNoise), gyroNoise: noise(EUROC.gyroNoise),
-    accelBiasWalk: noise(EUROC.accelBiasWalk), gyroBiasWalk: noise(EUROC.gyroBiasWalk),
-    frameRateHz: scn.fps,
-  };
+  const rig = believedRig(scn);
   setStatus("init", "Starting", "");
   await ask({ type: "start", session: id, rig, watchdog: { enabled: $("l-watchdog").checked, stillStart: true, stillHold: true } });
   if (id !== runId) return;
@@ -406,6 +499,11 @@ async function start() {
     motion: new Motion({ path: scn.path === "manual" ? null : sc.paths[scn.path], manual: sc.manual, imuRate: IMU_RATE, controls: ctl }),
     gain: 1,
     rand: rng(scn.seed * 7919),
+    camRand: rng(scn.seed * 104729 + 3), // frame stamps and drops (own stream)
+    imuGrade: IMU_GRADES[scn.imu],
+    gyroM: imuResponse(IMU_GRADES[scn.imu].gyroScale, IMU_GRADES[scn.imu].misalign),
+    accelM: imuResponse(IMU_GRADES[scn.imu].accelScale, IMU_GRADES[scn.imu].misalign),
+    pendingImu: [], dropped: 0, lastStampNs: 0,
     noiseTable: null,
     gyroWalk: [0, 0, 0], accelWalk: [0, 0, 0],
     nextImu: 1, frame: 0, simT: 0, wallBase: performance.now(),
@@ -448,17 +546,18 @@ async function start() {
 
 /** One IMU sample at `step`, with bias and noise: [t_ns, gx, gy, gz, ax, ay, az]. */
 function imuSample(s, step) {
-  const { gyro, accel } = s.motion.imuTrue(step);
+  const t0 = s.motion.imuTrue(step);
+  const gyro = apply3(s.gyroM, t0.gyro), accel = apply3(s.accelM, t0.accel);
   const dt = 1 / IMU_RATE;
   const k = Math.max(0, s.scn.imuNoise);
-  const g = gaussian.bind(null, s.rand);
+  const g = gaussian.bind(null, s.rand), G = s.imuGrade;
   for (let i = 0; i < 3; i++) {
-    s.gyroWalk[i] += EUROC.gyroBiasWalk * k * Math.sqrt(dt) * g();
-    s.accelWalk[i] += EUROC.accelBiasWalk * k * Math.sqrt(dt) * g();
+    s.gyroWalk[i] += G.gyroBiasWalk * k * Math.sqrt(dt) * g();
+    s.accelWalk[i] += G.accelBiasWalk * k * Math.sqrt(dt) * g();
   }
   s.gyroBias = s.gyroWalk.map((w, i) => w + live.gyroBias * GYRO_BIAS_DIR[i]);
   s.accelBias = s.accelWalk.map((w, i) => w + live.accelBias * ACCEL_BIAS_DIR[i]);
-  const gs = EUROC.gyroNoise * k * Math.sqrt(IMU_RATE), as = EUROC.accelNoise * k * Math.sqrt(IMU_RATE);
+  const gs = G.gyroNoise * k * Math.sqrt(IMU_RATE), as = G.accelNoise * k * Math.sqrt(IMU_RATE);
   const t = T0 + step * dt - s.scn.offsetS;
   return [
     Math.round(t * 1e9),
@@ -501,7 +600,10 @@ function renderFrame(s, step) {
   const acc = s.acc, R = s.lens.render, dt = 1 / IMU_RATE;
   acc.fill(0);
   const covered = s.simT < s.coverUntil;
-  const n = live.blurSteps + 1;
+  // The exposure, in IMU steps; with "exposure follows brightness" it
+  // lengthens as auto exposure raises the gain, up to the frame period.
+  const exposure = live.exposureFollows ? Math.min(s.spf - 1, Math.round(live.blurSteps * Math.max(1, s.gain))) : live.blurSteps;
+  const n = exposure + 1;
   const bandsN = live.rollingS > 0 ? 16 : 1;
   if (!covered) {
     for (let j = 0; j < n; j++) {
@@ -537,6 +639,15 @@ function renderFrame(s, step) {
     else { view[j] = r + nz; view[j + 1] = g + nz; view[j + 2] = b + nz; }
     view[j + 3] = 255;
   }
+  if (live.jpeg < 100 && !covered) {
+    // Compress what the VIO gets; show the same artefacts in the inset.
+    const before = gray.slice();
+    jpegRoundTrip(gray, s.scn.width, s.scn.height, live.jpeg);
+    for (let i = 0; i < N; i++) {
+      const d = gray[i] - before[i], j = 4 * i;
+      view[j] += d; view[j + 1] += d; view[j + 2] += d;
+    }
+  }
   s.view = view;
   // Auto exposure: steer the mean towards mid-grey over about 0.3 s.
   if (live.autoExposure && !covered) {
@@ -562,10 +673,20 @@ async function run(s) {
     s.stepOnce = false;
     const step = (s.frame + 1) * s.spf;
     s.simT = step * dt;
-    const samples = [];
+    const samples = s.pendingImu;
     for (; s.nextImu <= step + lead; s.nextImu++) samples.push(...imuSample(s, s.nextImu));
+    if (live.dropPct > 0 && s.camRand() * 100 < live.dropPct) {
+      // A dropped frame: the VIO gets its IMU readings with the next one.
+      s.frame++;
+      s.dropped++;
+      continue;
+    }
+    s.pendingImu = [];
     const gray = renderFrame(s, step);
-    const t = Math.round((T0 + step * dt) * 1e9);
+    // The frame's stamp, with the phone's timing jitter (kept increasing).
+    const jitter = live.jitterS > 0 ? live.jitterS * gaussian(s.camRand) : 0;
+    const t = Math.max(s.lastStampNs + 1e6, Math.round((T0 + step * dt + jitter) * 1e9));
+    s.lastStampNs = t;
     const res = await ask(
       { type: "step", session: s.id, imu: new Float64Array(samples), t, gray: gray.slice(), landmarks: s.frame % 3 === 0 },
     );
@@ -705,6 +826,12 @@ function summary(s) {
     })(),
     lengthEst: s.lenEst,
     lengthTrue: s.lenGt,
+    // Position error at the end as a share of the distance travelled.
+    driftPct: (() => {
+      const c = s.chart[s.chart.length - 1];
+      return c && c[1] != null && s.lenGt >= DRIFT_MIN_M ? (100 * c[1]) / s.lenGt : null;
+    })(),
+    dropped: s.dropped,
     vioMs: s.msAvg,
     gyroBias: r ? Array.from(r.gyroBias) : null,
     gyroBiasTrue: s.gyroBias ?? null,
@@ -727,6 +854,7 @@ function drawMetrics(s, r, err) {
     ["tracked points", `<b>${r.trackIds.length}</b>, ${r.connected} landmarks`],
     ["resets", `<b>${s.resets}</b>`],
     ["position error", `<b>${fmt(err)} m</b> (from start)`],
+    ["drift", `<b>${err != null && s.lenGt >= DRIFT_MIN_M ? fmt((100 * err) / s.lenGt, 1) : "–"} %</b> of the distance`],
     ["ATE (4-DoF)", `<b>${fmt(ate)} m</b> RMSE`],
     ["path length", `${fmt(s.lenEst, 2)} / ${fmt(s.lenGt, 2)} m (est / true)`],
     ["gyro bias mrad/s", `<b>${mrad(gb)}</b> est`],

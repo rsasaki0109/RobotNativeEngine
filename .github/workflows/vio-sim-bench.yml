@@ -23,7 +23,10 @@ concurrency:
 jobs:
   bench:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # A hosted runner takes about 22 min for each Realistic phone case
+    # (blur x rolling-shutter bands x compression per frame); with 4 jobs the
+    # whole set runs about 75 min.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - name: Fetch visloc-rs at VISLOC_REV
