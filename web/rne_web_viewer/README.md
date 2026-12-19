@@ -215,9 +215,11 @@ the controls and embedded model, checks the WASM target, builds a static
 bundle, and deploys it on changes to `main` (or a manual workflow run).
 Pull requests build and upload an artifact without deploying.
 
-For this repository the expected project URL is
-`https://rsasaki0109.github.io/RobotNativeEngine/`; the deployment job
-reports the actual URL. The build uses `--public-url "./"`, so asset URLs
+For this repository the playground is at
+`https://rsasaki0109.github.io/RobotNativeEngine/g1/`. The site's root is a top
+page (`web/portal`) linking it and the VIO and LiDAR simulators; a link to the
+root with a hash (an older share link, `#rne=...`, or an anchor) forwards to
+`g1/` unchanged. The deployment job reports the actual URL. The build uses `--public-url "./"`, so asset URLs
 also work under a project subdirectory or a different repository name.
 Pages must be enabled before the deployment job can succeed.
 
@@ -547,8 +549,8 @@ python3 scripts/test_g1_mobile_benchmark_browser.py --url http://127.0.0.1:8080/
 Use **Language / 言語** to switch without reloading or resetting the simulation.
 Direct links work under the GitHub Pages project path:
 
-- Japanese: `https://rsasaki0109.github.io/RobotNativeEngine/?lang=ja`
-- English: `https://rsasaki0109.github.io/RobotNativeEngine/?lang=en`
+- Japanese: `https://rsasaki0109.github.io/RobotNativeEngine/g1/?lang=ja`
+- English: `https://rsasaki0109.github.io/RobotNativeEngine/g1/?lang=en`
 
 An explicit supported URL language takes priority over the saved browser choice;
 otherwise Japanese is the initial default. Selection is remembered in local
