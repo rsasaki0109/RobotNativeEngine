@@ -4,12 +4,13 @@
 
 import * as THREE from "three";
 import { OrbitControls } from "three";
-import { IMU_FROM_CAM_POSE, Motion, gaussian, mat, rng } from "./world.js";
+import { IMU_FROM_CAM, IMU_FROM_CAM_POSE, Motion, gaussian, mat, rng } from "./world.js";
 import { SCENES, personAt } from "./scenes.js";
 import { Materials } from "./textures.js";
 import { LENSES, Lens, SceneRenderer } from "./render.js";
 import { SplatRenderer, parseSplat } from "./splat.js";
 import { jpegRoundTrip } from "./codec.js";
+import { EurocRecorder } from "./euroc.js";
 
 const $ = (id) => document.getElementById(id);
 const DEG = Math.PI / 180;
@@ -419,6 +420,7 @@ new ResizeObserver(resizeMap).observe($("map"));
 let sim = null; // the current run
 let runId = 0;
 let lastRenderer = null;
+let lastRec = null; // the last run's recording, kept after a restart without one
 const materialCache = new Map();
 const splatCache = new Map();
 
@@ -517,6 +519,21 @@ async function start() {
     rgb: new Float32Array(scn.width * scn.height * 3),
     view: null, // the last frame for the inset (RGBA)
   };
+  // The run as a EuRoC dataset, when asked for (see euroc.js).
+  sim.rec = $("x-record").checked ? new EurocRecorder({
+    rig,
+    info: {
+      scenario: scn,
+      liveAtStart: { ...live },
+      trueRig: {
+        width: scn.width, height: scn.height, ...scn.k,
+        distortion: LENSES[scn.lens], imuFromCamera: IMU_FROM_CAM_POSE,
+        cameraImuOffsetS: scn.offsetS, imuGrade: { id: scn.imu, ...IMU_GRADES[scn.imu] },
+      },
+    },
+  }) : null;
+  if (sim.rec) lastRec = sim.rec;
+  showRecording(lastRec);
   sim.noiseTable = Float32Array.from({ length: 1 << 18 }, () => gaussian(sim.rand));
   window.simLog = [];
   window.simResult = null;
@@ -565,6 +582,47 @@ function imuSample(s, step) {
     ...accel.map((v, i) => v + s.accelBias[i] + as * g()),
   ];
 }
+
+/** The IMU body's true state at IMU `step` (after `imuSample` set its
+ * biases), on the camera's clock. */
+function recordTruth(s, step, row) {
+  const dt = 1 / IMU_RATE;
+  const a = s.motion.pose(step - 1), b = s.motion.pose(step), c = s.motion.pose(step + 1);
+  const v = [0, 1, 2].map((i) => (c.p[i] - a.p[i]) / (2 * dt));
+  s.rec.addImu(row);
+  s.rec.addTruth(Math.round((T0 + step * dt) * 1e9), b.p, mat.mul(b.R, IMU_FROM_CAM), v, s.gyroBias, s.accelBias);
+}
+
+function showRecording(rec) {
+  const b = $("b-download");
+  b.disabled = !rec || rec.frames.length === 0;
+  $("rec-info").textContent = !rec ? "" :
+    `${rec.frames.length} frames, ${(rec.bytes / 1e6).toFixed(0)} MB${rec.full ? " (full: stopped recording)" : ""}`;
+}
+
+$("b-download").addEventListener("click", async () => {
+  const rec = lastRec, b = $("b-download");
+  if (!rec) return;
+  if (sim && !sim.paused) togglePause();
+  b.disabled = true;
+  try {
+    const parts = await rec.zip((done, n) => { b.textContent = `Packing ${done} / ${n}`; });
+    const url = URL.createObjectURL(new Blob(parts, { type: "application/zip" }));
+    const sc = rec.info.scenario;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `vio_sim_${sc.scene}_${sc.path}_seed${sc.seed}_euroc.zip`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  } catch (err) {
+    showError(`Packing the dataset failed: ${err?.message ?? err}`);
+  } finally {
+    b.textContent = "Download EuRoC (.zip)";
+    showRecording(rec);
+  }
+});
+/** The last recording as ZIP parts, for headless checks. */
+window.simDataset = () => (lastRec ? lastRec.zip() : null);
 
 /** Lamps and daylight (0-1) at time t for the lighting setting. */
 function lighting(t) {
@@ -674,7 +732,11 @@ async function run(s) {
     const step = (s.frame + 1) * s.spf;
     s.simT = step * dt;
     const samples = s.pendingImu;
-    for (; s.nextImu <= step + lead; s.nextImu++) samples.push(...imuSample(s, s.nextImu));
+    for (; s.nextImu <= step + lead; s.nextImu++) {
+      const row = imuSample(s, s.nextImu);
+      samples.push(...row);
+      if (s.rec) recordTruth(s, s.nextImu, row);
+    }
     if (live.dropPct > 0 && s.camRand() * 100 < live.dropPct) {
       // A dropped frame: the VIO gets its IMU readings with the next one.
       s.frame++;
@@ -687,13 +749,19 @@ async function run(s) {
     const jitter = live.jitterS > 0 ? live.jitterS * gaussian(s.camRand) : 0;
     const t = Math.max(s.lastStampNs + 1e6, Math.round((T0 + step * dt + jitter) * 1e9));
     s.lastStampNs = t;
+    if (s.rec?.addFrame(t, gray)) {
+      const g = s.motion.pose(step);
+      s.rec.addTruthCam(t, g.p, g.R);
+    }
     const res = await ask(
       { type: "step", session: s.id, imu: new Float64Array(samples), t, gray: gray.slice(), landmarks: s.frame % 3 === 0 },
     );
     if (sim !== s) return;
+    if (s.rec && res.camera && !res.skipped && res.status !== "wait" && !res.status.startsWith("reset")) s.rec.addEstimate(t, Array.from(res.camera));
     // Per-frame [time, status, landmarks, tracks], for checks from the console.
     (window.simLog ??= []).push([s.simT, res.status, res.connected, res.trackIds?.length]);
     s.frame++;
+    if (s.rec && s.frame % 10 === 0) showRecording(s.rec);
     s.motion.forget(step - 64);
     const gt = s.motion.pose(step);
     placePeople(s.sc, s.simT);

@@ -157,6 +157,11 @@
     <button id="b-pause" aria-pressed="false" disabled>Pause</button>
     <button id="b-step" disabled title="One frame (while paused)">Step</button>
   </div>
+  <div class="row check"><input id="x-record" type="checkbox"><label for="x-record">Record the run as a EuRoC dataset (from Start)</label></div>
+  <div class="buttons">
+    <button id="b-download" disabled title="cam0 PNGs, imu0, exact ground truth and the in-page estimate, for any EuRoC reader">Download EuRoC (.zip)</button>
+    <small id="rec-info"></small>
+  </div>
 
   <h2>Scenario <small id="restart-hint">applies on Start</small></h2>
   <div class="row"><label for="s-scene">Environment</label><select id="s-scene"></select></div>

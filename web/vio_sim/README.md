@@ -33,6 +33,8 @@ the estimator and its live phone demo.
   differences, so they agree with the poses exactly; then the IMU grade's noise,
   bias and bias random walk). Scripted paths start at rest, as Basalt's
   window does.
+- `euroc.js`: a run as a EuRoC dataset (below): the recorder, and the PNG
+  and stored-ZIP writers it needs, with no DOM.
 - `codec.js`: JPEG-style compression of the grey frame (8 × 8 DCT with
   JPEG's luminance table at a quality, then decoded).
 - `sim.js`: renders each frame (averaged over the exposure for motion
@@ -130,6 +132,30 @@ compression, frame stamp jitter, dropped frames, vignetting, auto exposure, the 
 flickering, lights off for 2 s in every 12, passing clouds), the number of
 people walking, the biases and the watchdog change live; **Shake** and
 **Cover the lens** perturb the run for a moment.
+
+## Download a run as a EuRoC dataset
+
+Tick **Record the run as a EuRoC dataset** before Start, then **Download
+EuRoC (.zip)** (it pauses the run). Any VIO or SLAM system that reads EuRoC
+can then run on what the in-page estimator got:
+
+| file | contents |
+|---|---|
+| `mav0/cam0/data.csv`, `data/<t_ns>.png` | every frame the VIO got, 8-bit grey, with its stamp; dropped frames are missing, as for the VIO |
+| `mav0/cam0/sensor.yaml` | the calibration the VIO was **told** (pinhole, radial-tangential, `T_BS` = camera in the IMU frame), errors included |
+| `mav0/imu0/data.csv`, `sensor.yaml` | every IMU reading as the VIO got it (stamps on the IMU's clock, so a camera-IMU offset stays in), and the noise it was told |
+| `mav0/state_groundtruth_estimate0/data.csv` | exact: the IMU body's position, orientation, velocity and biases at every IMU step, on the camera's clock |
+| `groundtruth_cam0_tum.txt`, `visloc_cam0_tum.txt` | the camera's true pose and visloc-rs's estimate at each frame, for `evo_ape tum ... --align` |
+| `rne_vio_sim.json` | the scenario, the live settings at Start and the true rig |
+
+With the Realistic phone preset the told calibration is not the true one, on
+purpose: compare against `trueRig` in `rne_vio_sim.json` to separate the
+estimator's error from the calibration's. The world is z up; the IMU frame is
+a phone's held upright (x right, y up, z out of the screen). A 480 × 360 frame
+is 173 kB raw and about 140 kB as PNG (pixel noise does not compress), so
+12 s at 30 fps is a 50 MB download. Recording stops at 20 000 frames or
+1.5 GB of frames, and the page says so. `window.simDataset()` returns the ZIP
+parts for headless use.
 
 ## Benchmark
 

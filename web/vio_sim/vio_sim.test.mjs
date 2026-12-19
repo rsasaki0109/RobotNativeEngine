@@ -5,7 +5,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Builder, SCENES, personAt } from "./scenes.js";
-import { GRAVITY, Motion, mat } from "./world.js";
+import { GRAVITY, IMU_FROM_CAM, Motion, mat } from "./world.js";
+import { EurocRecorder, crc32, quatFromMat, zlib } from "./euroc.js";
+import { inflateSync } from "node:zlib";
 import { LENSES, Lens } from "./render.js";
 import { hasMaterial, Materials } from "./textures.js";
 
@@ -200,4 +202,151 @@ test("JPEG round trip: near-lossless at quality 100, lossy at 30, flat stays fla
   assert.ok(err(lo) > 5 * err(hi) + 5, `quality 30 error ${err(lo)}`);
   const flat = jpegRoundTrip(new Uint8Array(64).fill(90), 8, 8, 50);
   assert.ok(flat.every((v) => v === 90));
+});
+
+// ------------------------------------------------------------ EuRoC export
+
+/** The entries of a stored ZIP, read back from its central directory. */
+function readZip(bytes) {
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const end = bytes.length - 22;
+  assert.equal(v.getUint32(end, true), 0x06054b50, "end of central directory");
+  const n = v.getUint16(end + 10, true);
+  let o = v.getUint32(end + 16, true);
+  const out = new Map();
+  for (let i = 0; i < n; i++) {
+    assert.equal(v.getUint32(o, true), 0x02014b50, "central directory entry");
+    const crc = v.getUint32(o + 16, true), size = v.getUint32(o + 24, true);
+    const nameLen = v.getUint16(o + 28, true), local = v.getUint32(o + 42, true);
+    const name = new TextDecoder().decode(bytes.subarray(o + 46, o + 46 + nameLen));
+    assert.equal(v.getUint32(local, true), 0x04034b50, `${name}: local header`);
+    const start = local + 30 + v.getUint16(local + 26, true);
+    const data = bytes.subarray(start, start + size);
+    assert.equal(crc32(data), crc, `${name}: CRC`);
+    out.set(name, data);
+    o += 46 + nameLen;
+  }
+  return out;
+}
+
+/** The pixels of an 8-bit greyscale PNG with filter type 0 rows. */
+function readPng(png) {
+  const v = new DataView(png.buffer, png.byteOffset, png.byteLength);
+  const w = v.getUint32(16), h = v.getUint32(20);
+  assert.equal(png[24], 8);
+  assert.equal(png[25], 0);
+  let o = 8, idat = [];
+  while (o < png.length) {
+    const len = v.getUint32(o), type = String.fromCharCode(...png.subarray(o + 4, o + 8));
+    assert.equal(crc32(png.subarray(o + 4, o + 8 + len)), v.getUint32(o + 8 + len), `${type} CRC`);
+    if (type === "IDAT") idat.push(png.subarray(o + 8, o + 8 + len));
+    o += 12 + len;
+  }
+  const raw = inflateSync(Buffer.concat(idat));
+  const px = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    assert.equal(raw[y * (w + 1)], 0, "filter none");
+    px.set(raw.subarray(y * (w + 1) + 1, (y + 1) * (w + 1)), y * w);
+  }
+  return { w, h, px };
+}
+
+test("CRC-32 and the stored zlib fallback match the reference", async () => {
+  assert.equal(crc32(new TextEncoder().encode("123456789")), 0xcbf43926);
+  const data = Uint8Array.from({ length: 70000 }, (_, i) => (i * 31) & 0xff);
+  const saved = globalThis.CompressionStream;
+  try {
+    globalThis.CompressionStream = undefined; // the fallback: stored blocks
+    assert.deepEqual(new Uint8Array(inflateSync(await zlib(data))), data);
+  } finally {
+    globalThis.CompressionStream = saved;
+  }
+  assert.deepEqual(new Uint8Array(inflateSync(await zlib(data))), data);
+});
+
+test("quaternions from rotation matrices round-trip", () => {
+  for (const w of [[0, 0, 0], [0.3, -0.2, 0.1], [3.1, 0, 0], [0, 3.1, 0.05], [0.01, 0.02, -3.13]]) {
+    const R = mat.exp(w), q = quatFromMat(R);
+    assert.ok(Math.abs(Math.hypot(...q) - 1) < 1e-12);
+    assert.ok(q[0] >= 0);
+    const back = mat.fromQuat(q);
+    assert.ok(back.every((v, i) => Math.abs(v - R[i]) < 1e-9), `${w}`);
+  }
+});
+
+test("a recording packs as a EuRoC dataset that reads back exactly", async () => {
+  const W = 16, H = 12, rate = 240;
+  const rig = {
+    width: W, height: H, fx: 10, fy: 10, cx: 7.5, cy: 5.5, distortion: [0.05, -0.02, 0.0005, -0.0008],
+    imuFromCamera: [0, 1, 0, 0, 0, 0, 0], imuRateHz: rate, frameRateHz: 30,
+    accelNoise: 2e-3, gyroNoise: 1.7e-4, accelBiasWalk: 3e-3, gyroBiasWalk: 1.9e-5,
+  };
+  const rec = new EurocRecorder({ rig, info: { scenario: { scene: "test", seed: 1 } }, maxFrames: 5 });
+  const scene = SCENES.room;
+  const m = new Motion({ path: Object.values(scene.paths)[0], manual: scene.manual, imuRate: rate, controls: { speed: 1, shakeAmp: 1 } });
+  const ns = (k) => Math.round((1 + k / rate) * 1e9);
+  const frames = [];
+  for (let k = 1; k <= 8 * 10; k++) {
+    const t = m.imuTrue(k), b = m.pose(k);
+    rec.addImu([ns(k), ...t.gyro, ...t.accel]);
+    rec.addTruth(ns(k), b.p, mat.mul(b.R, IMU_FROM_CAM), [0, 0, 0], [1e-3, 0, 0], [0, 0, 0.01]);
+    if (k % 8 === 0) {
+      const gray = Uint8Array.from({ length: W * H }, (_, i) => (i * 7 + k) & 0xff);
+      if (rec.addFrame(ns(k), gray)) {
+        frames.push([ns(k), gray]);
+        rec.addTruthCam(ns(k), b.p, b.R);
+        rec.addEstimate(ns(k), [1, 0, 0, 0, ...b.p]);
+      }
+    }
+  }
+  assert.equal(frames.length, 5);
+  assert.ok(rec.full, "stops at maxFrames");
+  const parts = await rec.zip();
+  const files = readZip(Buffer.concat(parts.map((p) => Buffer.from(p.buffer, p.byteOffset, p.length))));
+  const txt = (name) => new TextDecoder().decode(files.get(name));
+  const rows = (name) => txt(name).trim().split("\n");
+
+  const cam = rows("mav0/cam0/data.csv");
+  assert.equal(cam[0], "#timestamp [ns],filename");
+  assert.equal(cam.length, 1 + frames.length);
+  for (const [i, [t, gray]] of frames.entries()) {
+    assert.equal(cam[i + 1], `${t},${t}.png`);
+    const png = readPng(files.get(`mav0/cam0/data/${t}.png`));
+    assert.deepEqual([png.w, png.h], [W, H]);
+    assert.deepEqual(png.px, gray, "frame pixels");
+  }
+
+  const imu = rows("mav0/imu0/data.csv");
+  assert.ok(imu[0].startsWith("#timestamp [ns],w_RS_S_x"));
+  // Recording stops with the frames: IMU up to the frame that no longer fit
+  // (step 48, the sixth).
+  assert.equal(imu.length - 1, 48);
+  const first = imu[1].split(",").map(Number);
+  assert.equal(first[0], ns(1));
+  assert.ok(Math.abs(Math.hypot(first[4], first[5], first[6]) - GRAVITY) < 1e-6, "at rest the IMU reads g");
+  assert.ok(Math.hypot(first[1], first[2], first[3]) < 1e-9, "and no rotation");
+
+  const gt = rows("mav0/state_groundtruth_estimate0/data.csv");
+  assert.equal(gt.length, imu.length);
+  for (const line of gt.slice(1)) {
+    const v = line.split(",").map(Number);
+    assert.equal(v.length, 17);
+    assert.ok(Math.abs(Math.hypot(v[4], v[5], v[6], v[7]) - 1) < 1e-9, "unit quaternion");
+  }
+
+  const yaml = txt("mav0/cam0/sensor.yaml");
+  assert.match(yaml, /resolution: \[16, 12\]/);
+  assert.match(yaml, /intrinsics: \[10, 10, 7\.5, 5\.5\]/);
+  assert.match(yaml, /data: \[1, 0, 0, 0, 0, -1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1\]/, "T_BS = R_imu_cam");
+  assert.match(txt("mav0/imu0/sensor.yaml"), /rate_hz: 240/);
+  assert.equal(rows("groundtruth_cam0_tum.txt").length, 1 + frames.length);
+  assert.equal(rows("visloc_cam0_tum.txt").length, 1 + frames.length);
+  const info = JSON.parse(txt("rne_vio_sim.json"));
+  assert.equal(info.frames, frames.length);
+  assert.equal(info.truncated, true);
+  assert.equal(info.scenario.scene, "test");
+
+  // The same recording packs to the same bytes.
+  const again = await rec.zip();
+  assert.deepEqual(Buffer.concat(again), Buffer.concat(parts));
 });
