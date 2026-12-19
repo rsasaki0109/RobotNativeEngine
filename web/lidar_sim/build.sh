@@ -48,6 +48,19 @@ if [[ -n "$WASM_OPT" ]]; then
   mv "$here/pkg/rne_lidar_sim_bg.wasm.opt" "$here/pkg/rne_lidar_sim_bg.wasm"
 fi
 
+# Runs a network command up to four times, waiting 10, 20 and 40 s in between: a fetch from GitHub
+# can time out now and then, and the Pages workflow builds from scratch.
+retry() {
+  local attempt
+  for attempt in 1 2 3 4; do
+    "$@" && return 0
+    [[ $attempt == 4 ]] && break
+    echo "build.sh: attempt $attempt of '$*' failed, retrying" >&2
+    sleep $((10 << (attempt - 1)))
+  done
+  return 1
+}
+
 # The SLAM: lidar_slam at LIDARSLAM_REV, with the two submodules its web build compiles.
 src="${LIDARSLAM_DIR:-}"
 if [[ -z "$src" ]]; then
@@ -56,10 +69,10 @@ if [[ -z "$src" ]]; then
     rm -rf "$src"
     git init -q "$src"
     git -C "$src" remote add origin https://github.com/rsasaki0109/lidar_slam.git
-    git -C "$src" fetch -q --depth 1 origin "$rev"
+    retry git -C "$src" fetch -q --depth 1 origin "$rev"
     git -C "$src" checkout -q FETCH_HEAD
   fi
-  git -C "$src" submodule update -q --init --depth 1 Thirdparty/rko_lio Thirdparty/ndt_omp_ros2
+  retry git -C "$src" submodule update -q --init --depth 1 Thirdparty/rko_lio Thirdparty/ndt_omp_ros2
 fi
 include="${WASM_INCLUDE_DIR:-}"
 if [[ -z "$include" ]]; then
