@@ -1,8 +1,17 @@
 // Runs the simulator's benchmark cases in headless Chromium and reports each
-// run's 4-DoF ATE, resets and scale against an optional baseline.
+// case's 4-DoF ATE, resets and scale against an optional baseline.
 //
 //   node web/vio_sim/bench/run.mjs [--cases FILE] [--only NAME,...] [--jobs N]
-//     [--out results.json] [--baseline baseline.json] [--markdown FILE] [--ci]
+//     [--seeds 1,2,...] [--out results.json] [--baseline baseline.json]
+//     [--markdown FILE] [--ci]
+//   ... --shard K/N --runs shard.json   (the Kth of N parts of the runs, no report)
+//   node web/vio_sim/bench/run.mjs --merge a.json,b.json,... [--cases ...]
+//     [--out ...] [--baseline ...] [--markdown ...]   (report the parts' runs)
+//
+// Each case runs once per seed (the page's Random seed: image and IMU noise,
+// frame stamps and drops), `seeds` in the case or the defaults, or --seeds.
+// One seed's noise can move a run's ATE by 2x, so a case reports the median
+// over its seeds (and the range), and its resets summed over them.
 //
 // Needs web/vio_sim/pkg (build.sh), web/vio_sim/scenes (tools/make_scenes.sh)
 // and Playwright's Chromium. A case's `query` is added to the page's URL. Each case sets
@@ -16,7 +25,8 @@
 // a case) and lists them as skipped.
 //
 // With --baseline, a gated case fails when it resets more often than its
-// baseline, or when its ATE exceeds 1.5 x the baseline's + 3 cm.
+// baseline (over all its seeds), or when its median ATE exceeds 1.5 x the
+// baseline's + 3 cm.
 import { createRequire } from "node:module";
 import { createServer } from "node:http";
 import { readFile, writeFile, appendFile } from "node:fs/promises";
@@ -26,7 +36,6 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 const require = createRequire(import.meta.url);
-const { chromium } = require("playwright");
 
 const args = process.argv.slice(2);
 const opt = (name, def) => {
@@ -40,6 +49,10 @@ const jobs = +opt("jobs", 2);
 const outFile = opt("out", null);
 const baselineFile = opt("baseline", null);
 const markdownFile = opt("markdown", process.env.GITHUB_STEP_SUMMARY || null);
+const seedsArg = opt("seeds", null);
+const shard = opt("shard", null);
+const runsFile = opt("runs", null);
+const mergeFiles = opt("merge", null);
 
 const spec = JSON.parse(await readFile(casesFile, "utf8"));
 const selected = spec.cases.filter((c) => !only || only.includes(c.name));
@@ -53,6 +66,17 @@ const cases = selected
     controls: { ...spec.defaults.controls, ...(c.controls ?? {}) },
   }));
 const baseline = baselineFile ? JSON.parse(await readFile(baselineFile, "utf8")) : null;
+const seedsOf = (c) => (seedsArg ? seedsArg.split(",").map(Number) : c.seeds ?? [1]);
+
+// One run per case and seed; a shard takes every Nth.
+let runs = cases.flatMap((c) =>
+  seedsOf(c).map((seed) => ({ ...c, seed, controls: { ...c.controls, "s-seed": seed } })),
+);
+if (shard) {
+  const [k, n] = shard.split("/").map(Number);
+  if (!(k >= 1 && k <= n)) throw new Error(`--shard ${shard}: want K/N with 1 <= K <= N`);
+  runs = runs.filter((_, i) => i % n === k - 1);
+}
 
 // A static server for the page (module scripts and wasm need http).
 const MIME = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".wasm": "application/wasm", ".json": "application/json" };
@@ -67,10 +91,10 @@ const server = createServer(async (req, res) => {
     res.writeHead(404).end();
   }
 });
-await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-const url = `http://127.0.0.1:${server.address().port}/`;
+let url = null; // set once the server listens (not when merging)
 
-const launch = () => chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
+// Playwright only when running (merging needs no browser).
+const launch = () => require("playwright").chromium.launch({ args: ["--use-gl=angle", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] });
 
 // Each case gets its own browser: pages of one browser share its GPU process,
 // so one heavy case (a splat scene on SwiftShader) would starve the others.
@@ -135,9 +159,7 @@ async function runCaseIn(browser, c) {
   if (errors.length) throw new Error(`${c.name}: ${errors.join("; ")}`);
   return {
     name: c.name,
-    gate: c.gate,
-    note: c.note,
-    seconds: c.seconds,
+    seed: c.seed,
     ate: r.ate,
     finalError: r.finalError,
     driftPct: r.driftPct,
@@ -151,28 +173,68 @@ async function runCaseIn(browser, c) {
   };
 }
 
-const results = [];
-// The slowest cases (the longest timeouts) first, so they overlap the rest.
-const queue = [...cases].sort((a, b) => (b.timeoutS ?? 0) - (a.timeoutS ?? 0));
-await Promise.all(
-  Array.from({ length: Math.max(1, jobs) }, async () => {
-    for (let c; (c = queue.shift()); ) {
-      let r;
-      try {
-        r = await runCase(c);
-        console.error(`${r.name}: ATE ${fmt(r.ate)} m, resets ${r.resets}, scale ${fmt(r.scale, 3)} (${r.wallS.toFixed(0)} s)`);
-      } catch (e) {
-        // A case that errors or times out fails (gated or not) but the
-        // others still run and report.
-        r = { name: c.name, gate: true, error: String(e.message ?? e).split("\n")[0], ate: null, resets: null, scale: null, finalError: null };
-        console.error(`${c.name}: ${r.error}`);
+let runResults = [];
+if (mergeFiles) {
+  for (const f of mergeFiles.split(",")) runResults.push(...JSON.parse(await readFile(f, "utf8")));
+} else {
+  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
+  url = `http://127.0.0.1:${server.address().port}/`;
+  // The slowest cases (the longest timeouts) first, so they overlap the rest.
+  const queue = [...runs].sort((a, b) => (b.timeoutS ?? 0) - (a.timeoutS ?? 0));
+  await Promise.all(
+    Array.from({ length: Math.max(1, jobs) }, async () => {
+      for (let c; (c = queue.shift()); ) {
+        const label = `${c.name} (seed ${c.seed})`;
+        let r;
+        try {
+          r = await runCase(c);
+          console.error(`${label}: ATE ${fmt(r.ate)} m, resets ${r.resets}, scale ${fmt(r.scale, 3)} (${r.wallS.toFixed(0)} s)`);
+        } catch (e) {
+          // A run that errors or times out fails its case (gated or not) but
+          // the others still run and report.
+          r = { name: c.name, seed: c.seed, error: String(e.message ?? e).split("\n")[0] };
+          console.error(`${label}: ${r.error}`);
+        }
+        runResults.push(r);
       }
-      results.push(r);
-    }
-  }),
-);
-server.close();
-results.sort((a, b) => cases.findIndex((c) => c.name === a.name) - cases.findIndex((c) => c.name === b.name));
+    }),
+  );
+  server.close();
+}
+if (shard) {
+  if (runsFile) await writeFile(runsFile, JSON.stringify(runResults, null, 2) + "\n");
+  process.exit(runResults.some((r) => r.error) ? 1 : 0);
+}
+
+const median = (v) => {
+  const s = v.filter((x) => x != null && Number.isFinite(x)).sort((a, b) => a - b);
+  if (!s.length) return null;
+  const m = s.length >> 1;
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+};
+// A case's runs, in seed order, summed up.
+const results = cases.map((c) => {
+  const mine = runResults.filter((r) => r.name === c.name).sort((a, b) => a.seed - b.seed);
+  const failed = mine.find((r) => r.error);
+  const missing = seedsOf(c).filter((seed) => !mine.some((r) => r.seed === seed));
+  const base = { name: c.name, gate: c.gate, note: c.note, seconds: c.seconds, seeds: mine.map((r) => r.seed) };
+  if (failed || missing.length) {
+    return { ...base, gate: true, error: failed ? `seed ${failed.seed}: ${failed.error}` : `no run for seed ${missing.join(", ")}`, ate: null, resets: null, scale: null, finalError: null, runs: mine };
+  }
+  const ates = mine.map((r) => r.ate);
+  return {
+    ...base,
+    ate: median(ates),
+    ateMin: Math.min(...ates),
+    ateMax: Math.max(...ates),
+    finalError: median(mine.map((r) => r.finalError)),
+    driftPct: median(mine.map((r) => r.driftPct)),
+    dropped: mine.reduce((n, r) => n + (r.dropped ?? 0), 0),
+    resets: mine.reduce((n, r) => n + r.resets, 0),
+    scale: median(mine.map((r) => r.scale)),
+    runs: mine,
+  };
+});
 
 function fmt(v, d = 3) {
   return v == null || !Number.isFinite(v) ? "–" : v.toFixed(d);
@@ -189,15 +251,16 @@ function verdict(r) {
 }
 
 const rows = results.map((r) => ({ r, v: verdict(r), b: baseline?.[r.name] }));
+const seedsNote = [...new Set(results.map((r) => r.seeds.join(", ")))].join(" / ");
 const md = [
   "## Simulator benchmark",
   "",
-  `${results.length} runs of ${cases[0]?.seconds ?? "?"} s each (4-DoF ATE over the run; scale = estimated / true path length; drift = final error / distance travelled).`,
+  `${results.length} cases, ${runResults.length} runs of ${cases[0]?.seconds ?? "?"} s each, seeds ${seedsNote || "–"}. Per case, the median over its seeds of the 4-DoF ATE over the run (and the range), scale (estimated / true path length), final error and drift (final error / distance travelled); resets over all its seeds.`,
   "",
-  "| case | ATE (m) | baseline | resets | scale | final error (m) | drift | verdict |",
-  "|---|---:|---:|---:|---:|---:|---:|---|",
+  "| case | ATE (m) | range | baseline | resets | scale | final error (m) | drift | verdict |",
+  "|---|---:|---:|---:|---:|---:|---:|---:|---|",
   ...rows.map(({ r, v, b }) =>
-    `| ${r.name}${r.gate ? "" : " (not gated)"} | ${fmt(r.ate)} | ${b ? fmt(b.ate) : "–"} | ${r.resets ?? "–"} | ${fmt(r.scale)} | ${fmt(r.finalError)} | ${r.driftPct == null ? "–" : `${r.driftPct.toFixed(1)} %`} | ${v.ok ? "✅" : "❌"} ${v.why} |`,
+    `| ${r.name}${r.gate ? "" : " (not gated)"} | ${fmt(r.ate)} | ${r.ateMin == null ? "–" : `${fmt(r.ateMin)}–${fmt(r.ateMax)}`} | ${b ? fmt(b.ate) : "–"} | ${r.resets ?? "–"} | ${fmt(r.scale)} | ${fmt(r.finalError)} | ${r.driftPct == null ? "–" : `${r.driftPct.toFixed(1)} %`} | ${v.ok ? "✅" : "❌"} ${v.why} |`,
   ),
   "",
   ...(skipped.length ? [`Skipped on CI (too slow on a hosted runner; run them locally): ${skipped.join(", ")}.`, ""] : []),

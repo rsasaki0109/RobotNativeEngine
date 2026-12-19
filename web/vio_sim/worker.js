@@ -2,14 +2,12 @@
 // (./pkg, from build.sh), fed one synthetic frame at a time.
 //
 // In:  start { rig, watchdog }, step { imu: Float64Array, t, gray:
-//      Uint8Array, landmarks: bool }, watchdog { ... }. start's
-//      estimateOffset turns on the online time offset estimate.
-// Out: ready, started, result { ...update, ms, landmarks?, offset? }, error { message }.
+//      Uint8Array, landmarks: bool }, watchdog { ... }.
+// Out: ready, started, result { ...update, ms, landmarks? }, error { message }.
 
 let wasm = null;
 let vio = null;
 let session = 0;
-let offset = false;
 
 const text = (v) => (v instanceof Error ? `${v.name}: ${v.message}` : String(v)).slice(0, 2000);
 
@@ -25,8 +23,6 @@ self.onmessage = async (e) => {
       vio = new wasm.Vio(m.rig, undefined);
       session = m.session;
       vio.setWatchdog(m.watchdog);
-      if (m.estimateOffset) vio.setEstimateTimeOffset(true);
-      offset = !!m.estimateOffset;
       postMessage({ type: "started", id: m.id });
     } else if (m.type === "watchdog") {
       vio?.setWatchdog(m.watchdog);
@@ -48,7 +44,6 @@ self.onmessage = async (e) => {
       for (const k of Object.keys(u)) out[k] = u[k];
       out.ms = ms;
       if (m.landmarks) out.landmarks = vio.landmarks();
-      if (offset) out.offset = vio.timeOffset();
       postMessage({ type: "result", ...out, id: m.id });
     }
   } catch (err) {

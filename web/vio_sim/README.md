@@ -81,7 +81,9 @@ camera too little parallax.
   can be added on Start.
 - Latency: none; each frame is handed over with every IMU sample up to and
   past its time, as `Vio.ready` requires.
-- Noise: seeded (the **Random seed** control). IMU white noise and bias
+- Noise: seeded (the **Random seed** control), with separate streams for
+  the images, the IMU and the frame stamps, so sampling the IMU further ahead
+  does not change the images. IMU white noise and bias
   random walk scale the IMU grade's (EuRoC's ADIS16448 or a phone part); gyroscope and accelerometer biases are set
   live. Pixel noise is Gaussian on grey levels after auto exposure.
 
@@ -138,19 +140,25 @@ Dr Johnson's with 150 000 gaussians, and
 the room and warehouse with a wide lens, a 20 ms rolling shutter, people
 walking or the lights going off, and the room, corridor and warehouse with
 the Realistic phone preset) in headless Chromium, 25 s of simulated time
-each, and reports each run's 4-DoF ATE, resets, scale (estimated over true
-path length) and drift (final error over distance). Simulated time does not depend on how fast the machine is, so
-a run gives the same numbers every time on the same browser.
+each, on three seeds (one for Dr Johnson's): the noise of one seed can move a
+run's ATE by 2 ×, so one run says little about a change. A case reports the
+median over its seeds of the 4-DoF ATE (with the range), scale (estimated
+over true path length) and drift (final error over distance), and its resets
+over all seeds. Simulated time does not depend on how fast the machine is,
+so a run gives the same numbers every time on the same browser.
 
 ```bash
 web/vio_sim/build.sh
 node web/vio_sim/bench/run.mjs --jobs 4 --baseline web/vio_sim/bench/baseline.json
+# one case, other seeds:
+node web/vio_sim/bench/run.mjs --only room-walk --seeds 1,2,3,4,5,6
 ```
 
 The `VIO simulator benchmark` workflow runs it on every pull request that
-touches `web/vio_sim/` (a `VISLOC_REV` bump included) and fails when a gated
-case resets more often than in `bench/baseline.json`, or its ATE exceeds
-1.5 × the baseline's + 3 cm. `street-drive` is not gated: the estimate is
+touches `web/vio_sim/` (a `VISLOC_REV` bump included), split over four jobs
+(`--shard K/4`, merged by `--merge`), and fails when a gated case resets more
+often than in `bench/baseline.json` (over its seeds), or its median ATE
+exceeds 1.5 × the baseline's + 3 cm. `street-drive` is not gated: the estimate is
 expected to fail there (far points, fast motion). The workflow passes `--ci`,
 which skips the Dr Johnson cases (`"ci": false`): SwiftShader on a hosted
 runner draws the splats about 20 × slower than a desktop CPU, over an hour a

@@ -1,10 +1,11 @@
 name: VIO simulator benchmark
 
-# Runs web/vio_sim's benchmark cases (bench/cases.json) in headless Chromium
-# against visloc-rs at web/vio_sim/VISLOC_REV, and fails when a gated case
-# regresses against bench/baseline.json. The table goes to the job summary
-# and results.json to the artifacts; to accept new numbers, copy the
-# artifact's values into bench/baseline.json.
+# Runs web/vio_sim's benchmark cases (bench/cases.json), each on several
+# seeds, in headless Chromium against visloc-rs at web/vio_sim/VISLOC_REV,
+# and fails when a gated case regresses against bench/baseline.json. The
+# runs are split over four jobs; the report job merges them, writes the
+# table to the job summary and results.json to the artifacts. To accept new
+# numbers, copy the artifact's values into bench/baseline.json.
 
 on:
   pull_request:
@@ -23,9 +24,13 @@ concurrency:
 jobs:
   bench:
     runs-on: ubuntu-latest
-    # A hosted runner takes about 22 min for each Realistic phone case
-    # (blur x rolling-shutter bands x compression per frame); with 4 jobs the
-    # whole set runs about 75 min.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    # A hosted runner takes about 22 min for each Realistic phone run (blur x
+    # rolling-shutter bands x compression per frame); a shard has three of
+    # the twelve and about as many others.
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -46,11 +51,38 @@ jobs:
         run: |
           npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
-      - name: Run the benchmark
+      - name: Run shard ${{ matrix.shard }} of 4
         env:
           NODE_PATH: ${{ runner.temp }}/pw/node_modules
         run: |
           node web/vio_sim/bench/run.mjs --ci --jobs 4 \
+            --shard ${{ matrix.shard }}/4 --runs runs-${{ matrix.shard }}.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vio-sim-bench-runs-${{ matrix.shard }}
+          path: runs-${{ matrix.shard }}.json
+          if-no-files-found: ignore
+
+  report:
+    needs: bench
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: vio-sim-bench-runs-*
+          merge-multiple: true
+      # A shard that failed to report leaves its cases' seeds missing, and
+      # those cases fail here.
+      - name: Merge the runs and compare with the baseline
+        run: |
+          node web/vio_sim/bench/run.mjs --ci --merge "$(ls runs-*.json | paste -sd, -)" \
             --baseline web/vio_sim/bench/baseline.json --out results.json
       - uses: actions/upload-artifact@v4
         if: always()
