@@ -56,12 +56,16 @@ parser.add_argument("--zoom", type=float, default=14, help="the camera's distanc
 parser.add_argument("--min-jump", type=float, default=0.25,
                     help="fly in only on meetings that moved the estimate this far (m)")
 parser.add_argument("--end", type=float, default=0, help="stop at this flight time (testing)")
+parser.add_argument("--map", action="store_true",
+                    help="show the SLAM: each drone's landmarks and keyframes as they are made, over a "
+                         "faint city, and its camera with the landmarks it tracks")
 parser.add_argument("--still", type=float, nargs="+", default=[],
                     help="only draw these flight times, as OUT-<t>.png (testing)")
 args = parser.parse_args()
 
 OUT_W, OUT_H = 1280, 720
-VIEW_W, VIEW_H = 860, 720
+VIEW_W, VIEW_H = (950 if args.map else 860), 720
+FEED_W, FEED_H = 320, 240
 COLOURS = [(255, 196, 40), (90, 220, 120), (255, 90, 200), (120, 170, 255)]
 FOCAL = VIEW_H / 2 / math.tan(args.fov / 2)
 PITCH_RAD = 0.35  # example 165's camera, down from the body's x
@@ -118,7 +122,76 @@ for run in runs:
     off = (tc[:, 1:4] - truth_v) @ VIO_TO_WORLD.T
     gc = g[np.searchsorted(tg, tc[:, 0]).clip(0, len(tg) - 1), 1:4]
     drones.append({"run": run, "tg": tg, "truth": g[:, 1:4], "q": g[:, 4:8], "tc": tc[:, 0],
-                   "est": gc + off, "err": np.linalg.norm(off, axis=1)})
+                   "est": gc + off, "err": np.linalg.norm(off, axis=1), "pad": g[0, 1:4],
+                   "causal": tc[:, 1:4]})
+
+
+def load_map(d):
+    """The drone's visloc-rs map (`map/sparse`, COLMAP text, and `map/images.csv`):
+    its cam0 keyframes (time, centre, rotation, tracked pixels) and landmarks
+    (position, first seen), put on the city. The map's world is VIO's up to a
+    yaw and a shift (its gauge), fitted on the first 30 s of keyframes to the
+    estimate the drone steered on; the pad then places that on the city."""
+    base = os.path.join(d["run"], "map")
+    stamp = {}
+    with open(os.path.join(base, "images.csv")) as f:
+        next(f)
+        for line in f:
+            v = line.split(",")
+            stamp[int(v[0])] = int(v[3]) * 1e-9
+    rows = [ln for ln in open(os.path.join(base, "sparse", "images.txt")) if not ln.startswith("#")]
+    kfs = []
+    for head, obs in zip(rows[0::2], rows[1::2]):
+        v = head.split()
+        if v[8] != "1":
+            continue
+        qw, qx, qy, qz = map(float, v[1:5])
+        r = qmat((qx, qy, qz, qw))
+        o = np.array(obs.split(), float).reshape(-1, 3)
+        kfs.append((stamp[int(v[0])], -r.T @ np.array(list(map(float, v[5:8]))), r.T,
+                    o[o[:, 2] >= 0][:, :2], v[9]))
+    kfs.sort(key=lambda k: k[0])
+    pts, first = [], []
+    for line in open(os.path.join(base, "sparse", "points3D.txt")):
+        if line.startswith("#"):
+            continue
+        v = line.split()
+        ids = [int(i) for i in v[8::2]]
+        seen = [stamp[i] for i in ids if i in stamp]
+        if len(ids) >= 2 and seen:
+            pts.append([float(x) for x in v[1:4]])
+            first.append(min(seen))
+    kt = np.array([k[0] for k in kfs])
+    kc = np.array([k[1] for k in kfs])
+    sel = kt <= 30.0
+    target = at(d["tc"], d["causal"], kt[sel])
+    a, b = kc[sel, :2], target[:, :2]
+    ma, mb = a.mean(0), b.mean(0)
+    u, _, vt = np.linalg.svd((a - ma).T @ (b - mb))
+    r2 = (u @ vt).T
+    if np.linalg.det(r2) < 0:
+        vt[-1] *= -1
+        r2 = (u @ vt).T
+    rot = np.eye(3)
+    rot[:2, :2] = r2
+    shift = np.append(mb - r2 @ ma, (target[:, 2] - kc[sel, 2]).mean())
+    to_world = VIO_TO_WORLD @ rot
+
+    def place(p):
+        return d["pad"] + (np.atleast_2d(p) @ rot.T + shift) @ VIO_TO_WORLD.T
+    d["kf_t"] = kt
+    d["kf_c"] = place(kc)
+    d["kf_r"] = [to_world @ k[2] for k in kfs]
+    d["kf_px"] = [k[3] for k in kfs]
+    d["kf_name"] = [k[4] for k in kfs]
+    order = np.argsort(first)
+    d["lm"] = place(np.array(pts))[order] if pts else np.zeros((0, 3))
+    d["lm_t"] = np.array(first)[order]
+
+
+if args.map:
+    for d in drones:
+        load_map(d)
 
 
 def err_at(d, t):
@@ -353,6 +426,143 @@ def render_view(n, t):
     return out
 
 
+def kf_frustum(draw, R, eye, centre, rot, fill, far, width=1):
+    """A keyframe's camera (COLMAP's: z forward, y down)."""
+    w, h, f = 640, 480, 350.8
+    corners = [centre + rot @ np.array([(u - w / 2) / f * far, (v - h / 2) / f * far, far])
+               for u, v in ((0, 0), (w, 0), (w, h), (0, h))]
+    q, z = project(R, eye, np.array([centre] + corners))
+    if (z <= 0.2).any():
+        return
+    q = [tuple(p) for p in q]
+    for k in range(4):
+        draw.line([q[0], q[1 + k]], fill=fill, width=width)
+        draw.line([q[1 + k], q[1 + (k + 1) % 4]], fill=fill, width=width)
+
+
+def render_map_view(n, t):
+    """The SLAM: the city faint, each drone's landmarks as they are first
+    seen (the newest bright), its keyframes, its estimate and the truth."""
+    eye, R = view_at(t)
+    city = np.asarray(Image.open(os.path.join(tmp, "views", f"{n}.png")).convert("RGB"), np.float32)
+    img = 0.22 * city + 0.78 * np.array([12, 14, 20], np.float32)
+    close = np.linalg.norm(eye - CENTRE) < 0.5 * FAR
+    splat = 3 if close else 2
+    layers = []
+    for i, d in enumerate(drones):
+        k = int(np.searchsorted(d["lm_t"], t, side="right"))
+        if not k:
+            continue
+        P = d["lm"][:k]
+        age = t - d["lm_t"][:k]
+        c = np.array(COLOURS[i % 4], np.float32)
+        fresh = np.clip(1 - age / 4.0, 0, 1)[:, None]
+        col = (0.55 * c + 0.1 * 255) * (1 - fresh) + (0.5 * c + 0.5 * 255) * fresh
+        layers.append((P, col))
+    if layers:
+        P = np.vstack([p for p, _ in layers])
+        col = np.vstack([c for _, c in layers])
+        q, z = project(R, eye, P)
+        ok = (z > 0.5) & (q[:, 0] >= 0) & (q[:, 0] < VIEW_W - splat) & (q[:, 1] >= 0) & (q[:, 1] < VIEW_H - splat)
+        q, z, col = q[ok], z[ok], col[ok]
+        order = np.argsort(-z)
+        x, y, col = q[order, 0].astype(int), q[order, 1].astype(int), col[order]
+        for dx in range(splat):
+            for dy in range(splat):
+                img[y + dy, x + dx] = col
+    out = Image.fromarray(np.clip(img, 0, 255).astype(np.uint8))
+    draw = ImageDraw.Draw(out)
+    for i, d in enumerate(drones):
+        c = COLOURS[i % 4]
+        kn = int(np.searchsorted(d["kf_t"], t, side="right"))
+        step = 4 if close else 6
+        for j in range(0, kn, step):
+            kf_frustum(draw, R, eye, d["kf_c"][j], d["kf_r"][j], tuple(v // 2 + 20 for v in c),
+                       0.3 if close else 2.0)
+        if kn:
+            kf_frustum(draw, R, eye, d["kf_c"][kn - 1], d["kf_r"][kn - 1], (255, 255, 255),
+                       1.2 if close else 5.0, 2)
+        st = d["tg"] <= t
+        if st.sum() >= 2:
+            q, z = project(R, eye, d["truth"][st][:: max(1, st.sum() // 1500)])
+            pts = [tuple(p) for p, zz in zip(q, z) if zz > 0.2]
+            if len(pts) > 1:
+                draw.line(pts, fill=tuple(v // 3 + 40 for v in c), width=1)
+        if d["tc"][0] <= t <= d["tc"][-1]:
+            e = at(d["tc"], d["est"], t)
+            g = at(d["tg"], d["truth"], t)
+            q, z = project(R, eye, np.array([e, g]))
+            if (z > 0.2).all():
+                (ex, ey), (gx, gy) = q
+                draw.line((ex, ey, gx, gy), fill=(255, 60, 50), width=3)
+                draw.ellipse((gx - 5, gy - 5, gx + 5, gy + 5), outline=(250, 250, 250), width=2)
+                draw.ellipse((ex - 7, ey - 7, ex + 7, ey + 7), fill=c, outline=(0, 0, 0))
+                draw.text((ex + 10, ey - 24), f"{i + 1}", font=FONT, fill=c, stroke_width=2,
+                          stroke_fill=(0, 0, 0))
+    recent = None
+    for m in meetings:
+        age = t - m["t"]
+        if not 0 <= age <= args.after + 1.0:
+            continue
+        recent = m
+        d, o = drones[m["i"]], drones[m["j"]]
+        # The keyframe of the other drone's that was matched, and the link.
+        j = int(np.argmin(np.abs(o["kf_t"] - m["from"])))
+        kf_frustum(draw, R, eye, o["kf_c"][j], o["kf_r"][j], COLOURS[m["j"] % 4], 1.5 if close else 8.0, 3)
+        g = at(d["tc"], d["est"], t)
+        q, z = project(R, eye, np.array([g, o["kf_c"][j]]))
+        if (z > 0.2).all():
+            fade = max(0.0, 1 - age / (args.after + 1.0))
+            draw.line([tuple(q[0]), tuple(q[1])], fill=tuple(int(90 + 165 * fade) for _ in range(3)), width=3)
+    draw.text((14, 12), "landmarks (newest bright) and keyframes each drone's visual SLAM made, in its colour",
+              font=SMALL, fill=(235, 235, 240), stroke_width=2, stroke_fill=(0, 0, 0))
+    draw.text((14, 32), "estimate (dot), truth (ring), error (red); the city is faint, for reference",
+              font=SMALL, fill=(190, 196, 210), stroke_width=2, stroke_fill=(0, 0, 0))
+    if recent is not None:
+        m = recent
+        draw.text((14, VIEW_H - 84), f"{m['t']:.1f} s: drone {m['i'] + 1} matched drone {m['j'] + 1}'s "
+                  f"keyframe from {m['from']} s ({m['inliers']} inliers)", font=FONT, fill=(255, 255, 255),
+                  stroke_width=2, stroke_fill=(0, 0, 0))
+        draw.text((14, VIEW_H - 58), f"its error {m['before']:.2f} m -> {m['after']:.2f} m", font=FONT,
+                  fill=(255, 120, 110), stroke_width=2, stroke_fill=(0, 0, 0))
+    draw.text((14, VIEW_H - 28), f"t = {t:5.1f} s", font=FONT, fill=(230, 230, 235), stroke_width=2,
+              stroke_fill=(0, 0, 0))
+    return out
+
+
+def feeds(img, t):
+    """Each drone's cam0 at its latest keyframe, with the landmarks it tracks."""
+    draw = ImageDraw.Draw(img)
+    x0 = VIEW_W
+    draw.rectangle((x0, 0, OUT_W, OUT_H), fill=(10, 11, 15))
+    for i, d in enumerate(drones):
+        y0 = i * FEED_H
+        c = COLOURS[i % 4]
+        kn = int(np.searchsorted(d["kf_t"], t, side="right"))
+        # The latest keyframe that tracked something, within a second.
+        while kn > 1 and not len(d["kf_px"][kn - 1]) and t - d["kf_t"][kn - 2] < 1.0:
+            kn -= 1
+        if kn:
+            kt = d["kf_t"][kn - 1]
+            path = os.path.join(d["run"], "mav0", "cam0", "data", f"{int(round(kt * 1e9))}.png")
+            if os.path.exists(path):
+                im = Image.open(path).convert("RGB").resize((FEED_W, FEED_H))
+                img.paste(im, (x0 + 5, y0))
+            sx, sy = FEED_W / 640, FEED_H / 480
+            for px, py in d["kf_px"][kn - 1]:
+                x, y = x0 + 5 + px * sx, y0 + py * sy
+                draw.ellipse((x - 2.5, y - 2.5, x + 2.5, y + 2.5), outline=c, width=1)
+        draw.rectangle((x0 + 5, y0, x0 + 5 + FEED_W - 1, y0 + FEED_H - 1), outline=c, width=2)
+        nl = int(np.searchsorted(d["lm_t"], t, side="right"))
+        e = err_at(d, t) if t <= d["tc"][-1] else None
+        lines = [f"drone {i + 1}", f"{kn} keyframes  {nl:,} landmarks",
+                 f"tracking {len(d['kf_px'][kn - 1]) if kn else 0}"
+                 + (f"   error {e:.2f} m" if e is not None else "   landed")]
+        for k, text in enumerate(lines):
+            draw.text((x0 + 12, y0 + 6 + 18 * k), text, font=SMALL if k else FONT, fill=c if not k else
+                      (240, 240, 245), stroke_width=2, stroke_fill=(0, 0, 0))
+
+
 def panel(img, t):
     draw = ImageDraw.Draw(img)
     x0 = VIEW_W + 24
@@ -421,8 +631,12 @@ def panel(img, t):
 
 def frame(n, t):
     img = Image.new("RGB", (OUT_W, OUT_H), (10, 11, 15))
-    img.paste(render_view(n, t), (0, 0))
-    panel(img, t)
+    if args.map:
+        img.paste(render_map_view(n, t), (0, 0))
+        feeds(img, t)
+    else:
+        img.paste(render_view(n, t), (0, 0))
+        panel(img, t)
     return img
 
 
