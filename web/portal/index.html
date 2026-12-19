@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robot Native Engine — simulators in the browser</title>
+<meta name="description" content="Robot Native Engine's simulators in the browser: a Unitree G1 playground, a visual-inertial SLAM simulator and a LiDAR SLAM simulator. Nothing to install.">
+<!-- Forwards old G1 links (a hash) to g1/ and picks the language, before anything is drawn. -->
+<script src="portal.js"></script>
+<style>
+  :root {
+    color-scheme: dark;
+    --stage: #0e1012;
+    --panel: #181b1f;
+    --ink: #e8eae6;
+    --muted: #9aa3ac;
+    --line: #343a41;
+    --chip: #2b3036;
+    --accent: #e0835c;
+    --g1: #c9ced3;
+    --vio: #e0835c;
+    --lidar: #6aa8e8;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--stage); color: var(--ink); }
+  body {
+    font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif;
+    font-size: 15px; line-height: 1.55;
+  }
+  html[lang="ja"] [lang="en"], html:not([lang="ja"]) [lang="ja"] { display: none; }
+  a { color: inherit; }
+  main { max-width: 1080px; margin: 0 auto; padding: 40px 24px 56px; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+  .eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+  h1 { font-size: 30px; line-height: 1.2; margin: 0 0 12px; font-weight: 600; }
+  .lede { color: var(--muted); max-width: 62ch; margin: 0; }
+  .lang { flex: none; background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 5px 12px; font: inherit; font-size: 13px; color: var(--ink); cursor: pointer; }
+  .lang:focus-visible, .card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin: 32px 0 0; padding: 0; list-style: none; }
+  .card {
+    display: flex; flex-direction: column; height: 100%; text-decoration: none;
+    background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--tint); border-radius: 8px; padding: 18px 18px 16px;
+    transition: border-color 0.15s, transform 0.15s;
+  }
+  .card:hover { border-color: var(--tint); transform: translateY(-2px); }
+  .card h2 { font-size: 18px; margin: 0 0 6px; font-weight: 600; }
+  .card .what { color: var(--muted); margin: 0 0 14px; font-size: 14px; }
+  .card dl { margin: 0 0 16px; display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 13px; }
+  .card dt { color: var(--muted); font-family: var(--mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; padding-top: 2px; }
+  .card dd { margin: 0; }
+  .card .open { margin-top: auto; font-weight: 600; color: var(--tint); }
+  .g1 { --tint: var(--g1); }
+  .vio { --tint: var(--vio); }
+  .lidar { --tint: var(--lidar); }
+  footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+  footer p { margin: 4px 0; }
+  @media (prefers-reduced-motion: reduce) { .card { transition: none; } .card:hover { transform: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <p class="eyebrow">Robot Native Engine</p>
+      <h1><span lang="en">Simulators in the browser</span><span lang="ja">ブラウザで動くシミュレータ</span></h1>
+      <p class="lede">
+        <span lang="en">Robots, sensors and estimators from RobotNativeEngine, compiled to WebAssembly and run on this device. Nothing to install. Every run is seeded, so a link reproduces it, and the SLAM simulators hand you their data to run your own estimator on.</span>
+        <span lang="ja">RobotNativeEngine のロボット・センサ・推定器を WebAssembly にして、この端末で動かします。インストールは不要です。乱数はシード固定なのでリンクで同じ走行を再現でき、SLAM シミュレータは自分の推定器で使えるデータを書き出せます。</span>
+      </p>
+    </div>
+    <button class="lang" id="lang" type="button"><span lang="en">日本語</span><span lang="ja">English</span></button>
+  </header>
+
+  <ul class="cards">
+    <li><a class="card g1" href="g1/" data-keep-lang>
+      <h2><span lang="en">G1 playground</span><span lang="ja">G1 プレイグラウンド</span></h2>
+      <p class="what">
+        <span lang="en">A Unitree G1 humanoid in a laboratory: pose it, walk it with a trained policy, and compare navigation and arm planners and controllers.</span>
+        <span lang="ja">実験室の Unitree G1：姿勢をつける、学習済みポリシーで歩かせる、移動と腕のプランナ・コントローラを比べる。</span>
+      </p>
+      <dl>
+        <dt><span lang="en">Runs</span><span lang="ja">中身</span></dt>
+        <dd><span lang="en">rne_urdf_import, rne_nav, rne_render_wgpu</span><span lang="ja">rne_urdf_import・rne_nav・rne_render_wgpu</span></dd>
+        <dt><span lang="en">Take away</span><span lang="ja">持ち出し</span></dt>
+        <dd><span lang="en">settings links, replays, CSV</span><span lang="ja">設定リンク・リプレイ・CSV</span></dd>
+        <dt><span lang="en">Needs</span><span lang="ja">必要</span></dt>
+        <dd><span lang="en">a WebGPU browser</span><span lang="ja">WebGPU 対応ブラウザ</span></dd>
+      </dl>
+      <span class="open"><span lang="en">Open the playground →</span><span lang="ja">プレイグラウンドを開く →</span></span>
+    </a></li>
+
+    <li><a class="card vio" href="vio_sim/">
+      <h2><span lang="en">Visual-inertial SLAM simulator</span><span lang="ja">Visual-inertial SLAM シミュレータ</span></h2>
+      <p class="what">
+        <span lang="en">A phone camera and IMU fly through a living room, a corridor, a warehouse, a street or a captured 3DGS room; visloc-rs tracks them against exact ground truth.</span>
+        <span lang="ja">スマホのカメラと IMU がリビング・廊下・倉庫・街路・3DGS で撮った部屋を飛び、visloc-rs が追跡します。真値と比べた誤差を見られます。</span>
+      </p>
+      <dl>
+        <dt><span lang="en">Runs</span><span lang="ja">中身</span></dt>
+        <dd><span lang="en">WebGL2 renderer, lens and IMU models, visloc-rs (Basalt)</span><span lang="ja">WebGL2 描画・レンズと IMU のモデル・visloc-rs（Basalt）</span></dd>
+        <dt><span lang="en">Take away</span><span lang="ja">持ち出し</span></dt>
+        <dd><span lang="en">EuRoC dataset (.zip), settings link, results (.json)</span><span lang="ja">EuRoC データセット（.zip）・設定リンク・結果（.json）</span></dd>
+        <dt><span lang="en">Needs</span><span lang="ja">必要</span></dt>
+        <dd><span lang="en">WebGL2; a GPU for the captured room</span><span lang="ja">WebGL2（撮影した部屋は GPU 推奨）</span></dd>
+      </dl>
+      <span class="open"><span lang="en">Open the VIO simulator →</span><span lang="ja">VIO シミュレータを開く →</span></span>
+    </a></li>
+
+    <li><a class="card lidar" href="lidar_sim/" data-keep-lang>
+      <h2><span lang="en">LiDAR SLAM simulator</span><span lang="ja">LiDAR SLAM シミュレータ</span></h2>
+      <p class="what">
+        <span lang="en">A Livox Mid-360 and its IMU, carried by a person, a wheeled robot, a quadruped or a cart through an office, a warehouse or a campus; lidar_slam maps it.</span>
+        <span lang="ja">Livox Mid-360 と IMU を人・車輪ロボット・四足・台車でオフィス・倉庫・キャンパスに運び、lidar_slam が地図を作ります。</span>
+      </p>
+      <dl>
+        <dt><span lang="en">Runs</span><span lang="ja">中身</span></dt>
+        <dd><span lang="en">rne_sensor's Mid-360 model, RKO-LIO, graph_based_slam</span><span lang="ja">rne_sensor の Mid-360 モデル・RKO-LIO・graph_based_slam</span></dd>
+        <dt><span lang="en">Take away</span><span lang="ja">持ち出し</span></dt>
+        <dd><span lang="en">ROS 2 bag (.mcap), settings link, results (.json)</span><span lang="ja">ROS 2 bag（.mcap）・設定リンク・結果（.json）</span></dd>
+        <dt><span lang="en">Needs</span><span lang="ja">必要</span></dt>
+        <dd><span lang="en">any current browser</span><span lang="ja">最近のブラウザ</span></dd>
+      </dl>
+      <span class="open"><span lang="en">Open the LiDAR simulator →</span><span lang="ja">LiDAR シミュレータを開く →</span></span>
+    </a></li>
+  </ul>
+
+  <footer>
+    <p>
+      <span lang="en">Source, engine and native examples:</span><span lang="ja">ソース・エンジン・ネイティブの例：</span>
+      <a href="https://github.com/rsasaki0109/RobotNativeEngine">github.com/rsasaki0109/RobotNativeEngine</a>
+    </p>
+    <p>
+      <span lang="en">The pages: </span><span lang="ja">各ページ：</span>
+      <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/rne_web_viewer">web/rne_web_viewer</a> ·
+      <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/vio_sim">web/vio_sim</a> ·
+      <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/lidar_sim">web/lidar_sim</a>
+    </p>
+  </footer>
+</main>
+<script>
+  // The language button, and links that keep the language for pages that have both.
+  (function () {
+    var html = document.documentElement;
+    function show() {
+      var lang = html.lang === 'ja' ? 'ja' : 'en';
+      var links = document.querySelectorAll('a[data-keep-lang]');
+      for (var i = 0; i < links.length; i++) {
+        var base = links[i].getAttribute('href').split('?')[0];
+        links[i].setAttribute('href', base + '?lang=' + lang);
+      }
+      document.title = lang === 'ja' ? 'Robot Native Engine — ブラウザで動くシミュレータ' : 'Robot Native Engine — simulators in the browser';
+    }
+    document.getElementById('lang').addEventListener('click', function () {
+      html.lang = html.lang === 'ja' ? 'en' : 'ja';
+      var url = new URL(location.href);
+      url.searchParams.set('lang', html.lang);
+      history.replaceState(null, '', url);
+      show();
+    });
+    show();
+  })();
+</script>
+</body>
+</html>

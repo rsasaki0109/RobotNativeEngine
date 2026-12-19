@@ -376,6 +376,10 @@ URDF or MJCF model in one browser window:
 `cargo run --release --locked -p robot_workbench`.
 
 Without installing anything, the
+[browser simulators](https://rsasaki0109.github.io/RobotNativeEngine/) run RNE
+in the browser. The [G1 playground](https://rsasaki0109.github.io/RobotNativeEngine/g1/)
+poses and walks a Unitree G1 and compares planners and controllers
+([source](web/rne_web_viewer/README.md)). The
 [visual-inertial SLAM simulator](https://rsasaki0109.github.io/RobotNativeEngine/vio_sim/)
 flies a phone camera and IMU through a living room, a corridor, a warehouse
 or a street in the browser, with lens distortion, rolling shutter, auto

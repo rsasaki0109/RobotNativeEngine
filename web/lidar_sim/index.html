@@ -56,6 +56,9 @@
   .row.check { grid-template-columns: auto 1fr; }
   .row.check input { accent-color: var(--accent); margin: 0; }
   #link-out { grid-column: 1 / -1; width: 100%; font-size: 12px; padding: 5px 6px; appearance: none; background: var(--chip); color: inherit; border: 1px solid var(--line); border-radius: 6px; }
+  .back { margin: 0 0 6px; font-size: 13px; }
+  .back a { color: var(--muted); text-decoration: none; }
+  .back a:hover { color: var(--ink); }
   .hint { grid-column: 1 / -1; font-size: 12px; color: var(--muted); line-height: 1.45; }
   .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
   .buttons button {
@@ -98,6 +101,7 @@
 </head>
 <body>
 <aside>
+  <p class="back"><a href="../" id="back-link" data-i18n="back">← All simulators</a></p>
   <div class="title">
     <h1 data-i18n="title">LiDAR SLAM simulator</h1>
     <button class="lang" id="lang" type="button">日本語</button>
