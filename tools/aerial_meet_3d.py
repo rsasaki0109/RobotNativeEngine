@@ -538,7 +538,7 @@ def feeds(img, t):
     for i, d in enumerate(drones):
         y0 = i * FEED_H
         c = COLOURS[i % 4]
-        kn = int(np.searchsorted(d["kf_t"], t, side="right"))
+        kn = made = int(np.searchsorted(d["kf_t"], t, side="right"))
         # The latest keyframe that tracked something, within a second.
         while kn > 1 and not len(d["kf_px"][kn - 1]) and t - d["kf_t"][kn - 2] < 1.0:
             kn -= 1
@@ -555,7 +555,7 @@ def feeds(img, t):
         draw.rectangle((x0 + 5, y0, x0 + 5 + FEED_W - 1, y0 + FEED_H - 1), outline=c, width=2)
         nl = int(np.searchsorted(d["lm_t"], t, side="right"))
         e = err_at(d, t) if t <= d["tc"][-1] else None
-        lines = [f"drone {i + 1}", f"{kn} keyframes  {nl:,} landmarks",
+        lines = [f"drone {i + 1}", f"{made} keyframes  {nl:,} landmarks",
                  f"tracking {len(d['kf_px'][kn - 1]) if kn else 0}"
                  + (f"   error {e:.2f} m" if e is not None else "   landed")]
         for k, text in enumerate(lines):
