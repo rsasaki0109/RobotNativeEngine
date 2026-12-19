@@ -22,6 +22,7 @@ const require = createRequire(import.meta.url);
 const { SCENES, PLATFORMS, startOf, sceneJson } = require('./scenes.js');
 const { Autopilot } = require('./autopilot.js');
 const { Pipeline, compose, inverse, align4, yawPose } = require('./pipeline.js');
+const { BagRecorder, START_SEC } = require('./rosbag.js');
 
 const pkg = path.join(here, 'pkg');
 const haveModules = ['rne_lidar_sim.js', 'rne_lidar_sim_bg.wasm', 'params.json', 'backend_params.json',
@@ -155,7 +156,7 @@ let modules = null;
 const getModules = () => (modules ||= loadModules());
 
 /** One run as the page does it (place recognition off, the page's default). */
-async function run({ scene: sceneId, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1 }) {
+async function run({ scene: sceneId, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null }) {
   const m = await getModules();
   const scene = SCENES[sceneId];
   const platform = PLATFORMS[platformId];
@@ -164,7 +165,7 @@ async function run({ scene: sceneId, platform: platformId, laps, seconds = Infin
   const pipeline = new Pipeline({
     sim, odometry: m.odometry, backend: backend ? m.backend : null, odometryParams: m.odometryParams,
     preset: platform.preset, backendParams: { ...m.backendParams, use_scan_context: false },
-    start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(),
+    start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder,
   });
   const autopilot = new Autopilot(scene.route, { laps: laps ?? scene.laps, cruise: platform.cruise });
   let collided = false;
@@ -179,7 +180,7 @@ async function run({ scene: sceneId, platform: platformId, laps, seconds = Infin
   pipeline.odometry.free();
   pipeline.backend?.free();
   sim.free();
-  return { errors: pipeline.errors(), collided, poses, warnings: pipeline.odometry.warnings };
+  return { errors: pipeline.errors(), collided, poses, warnings: pipeline.odometry.warnings, truth: pipeline.track };
 }
 
 const report = (name, r) => {
@@ -188,6 +189,169 @@ const report = (name, r) => {
   console.log(`${name}: ${e.distance.toFixed(0)} m, odometry ATE ${f(e.odometry.ate)} final ${f(e.odometry.final)}, ` +
     `SLAM ATE ${f(e.slam.ate)} final ${f(e.slam.final)}, ${e.loops} loops`);
 };
+
+// --- the ROS 2 bag (rosbag.js) ------------------------------------------------------------------
+
+/** The records of an MCAP file: [{ op, body }], after checking its magic at both ends. */
+function readMcap(bytes) {
+  const magic = [0x89, 0x4d, 0x43, 0x41, 0x50, 0x30, 0x0d, 0x0a];
+  assert.deepEqual([...bytes.subarray(0, 8)], magic);
+  assert.deepEqual([...bytes.subarray(bytes.length - 8)], magic);
+  const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const out = [];
+  for (let o = 8; o < bytes.length - 8;) {
+    const op = bytes[o];
+    const len = Number(v.getBigUint64(o + 1, true));
+    out.push({ op, body: bytes.subarray(o + 9, o + 9 + len) });
+    o += 9 + len;
+  }
+  return out;
+}
+
+/** A minimal CDR reader with ROS 2's alignment (from after the 4-byte encapsulation). */
+class CdrReader {
+  constructor(b) {
+    assert.deepEqual([...b.subarray(0, 4)], [0, 1, 0, 0]);
+    this.b = b;
+    this.v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    this.o = 4;
+  }
+  align(k) { this.o += (k - ((this.o - 4) % k)) % k; }
+  u8() { return this.b[this.o++]; }
+  u32() { this.align(4); const x = this.v.getUint32(this.o, true); this.o += 4; return x; }
+  i32() { this.align(4); const x = this.v.getInt32(this.o, true); this.o += 4; return x; }
+  f64() { this.align(8); const x = this.v.getFloat64(this.o, true); this.o += 8; return x; }
+  string() { const n = this.u32(); const s = new TextDecoder().decode(this.b.subarray(this.o, this.o + n - 1)); this.o += n; return s; }
+  header() { return { ns: BigInt(this.i32()) * 1000000000n + BigInt(this.u32()), frame: this.string() }; }
+}
+
+test('a recording is a ROS 2 MCAP bag that reads back exactly', () => {
+  const fields = [{ name: 'x', offset: 0, datatype: 7, count: 1 }, { name: 'y', offset: 4, datatype: 7, count: 1 },
+    { name: 'z', offset: 8, datatype: 7, count: 1 }, { name: 'intensity', offset: 12, datatype: 7, count: 1 },
+    { name: 'tag', offset: 16, datatype: 2, count: 1 }, { name: 'line', offset: 17, datatype: 2, count: 1 },
+    { name: 'timestamp', offset: 18, datatype: 8, count: 1 }];
+  const rec = new BagRecorder({ fields: JSON.stringify(fields), info: { scene: 'test', options: { a: 1 } } });
+  assert.equal(rec.pointStep, 26);
+  const frames = [];
+  for (let f = 0; f < 3; f++) {
+    const cloud = Uint8Array.from({ length: 26 * (5 + f) }, (_, i) => (i * 13 + f) & 0xff);
+    const imu = [];
+    const truth = [];
+    for (let j = f === 0 ? 0 : 1; j <= 20; j++) {
+      const k = f * 20 + j;
+      const ns = k * 5000000;
+      imu.push(START_SEC + Math.floor(ns / 1e9), ns % 1e9, 0.01 * k, 0.02, 1.0, 0.001 * k, -0.002, 0.003);
+      truth.push(ns * 1e-9, k, -k, 1.5, 0, 0, Math.sin(k / 100), Math.cos(k / 100));
+    }
+    const stampNs = BigInt(START_SEC) * 1000000000n + BigInt(f * 100000000);
+    assert.ok(rec.addFrame({ stampNs, cloud, imu: Float64Array.from(imu), truth: Float64Array.from(truth) }));
+    rec.addEstimate(f * 0.1, [f, 0, 0, 0, 0, 0, 1]);
+    frames.push({ stampNs, cloud, imu, truth });
+  }
+  const parts = rec.finish();
+  const bytes = Buffer.concat(parts.map((p) => Buffer.from(p.buffer, p.byteOffset, p.length)));
+  const records = readMcap(bytes);
+  const td = new TextDecoder();
+  const str = (b, o) => { const n = b.readUInt32LE(o); return [td.decode(b.subarray(o + 4, o + 4 + n)), o + 4 + n]; };
+  assert.equal(records[0].op, 0x01);
+  assert.equal(str(Buffer.from(records[0].body), 0)[0], 'ros2');
+  const schemas = new Map();
+  const channels = new Map();
+  const messages = new Map();
+  let lastLog = 0n;
+  let metadata = null;
+  for (const { op, body } of records) {
+    const b = Buffer.from(body);
+    if (op === 0x03) {
+      const [name, o1] = str(b, 2);
+      const [encoding, o2] = str(b, o1);
+      assert.equal(encoding, 'ros2msg');
+      const n = b.readUInt32LE(o2);
+      assert.equal(o2 + 4 + n, b.length);
+      schemas.set(b.readUInt16LE(0), name);
+    } else if (op === 0x04) {
+      const [topic, o1] = str(b, 4);
+      assert.equal(str(b, o1)[0], 'cdr');
+      channels.set(b.readUInt16LE(0), { topic, type: schemas.get(b.readUInt16LE(2)) });
+      messages.set(topic, []);
+    } else if (op === 0x05) {
+      const log = b.readBigUInt64LE(6);
+      assert.ok(log >= lastLog, 'messages in log-time order');
+      lastLog = log;
+      messages.get(channels.get(b.readUInt16LE(0)).topic).push(new CdrReader(body.subarray(22)));
+    } else if (op === 0x0c) {
+      metadata = str(b, 0)[0];
+    }
+  }
+  assert.deepEqual([...channels.values()].map((c) => `${c.topic} ${c.type}`), [
+    '/livox/lidar sensor_msgs/msg/PointCloud2', '/livox/imu sensor_msgs/msg/Imu',
+    '/ground_truth/pose geometry_msgs/msg/PoseStamped', '/rko_lio/pose geometry_msgs/msg/PoseStamped']);
+  assert.equal(metadata, 'rne_lidar_sim');
+  assert.equal(records[records.length - 1].op, 0x02, 'footer');
+
+  const clouds = messages.get('/livox/lidar');
+  assert.equal(clouds.length, 3);
+  for (const [f, r] of clouds.entries()) {
+    const h = r.header();
+    assert.equal(h.ns, frames[f].stampNs);
+    assert.equal(h.frame, 'livox_frame');
+    assert.equal(r.u32(), 1);
+    const width = r.u32();
+    assert.equal(width, 5 + f);
+    const n = r.u32();
+    const got = [];
+    for (let i = 0; i < n; i++) got.push({ name: r.string(), offset: r.u32(), datatype: r.u8(), count: r.u32() });
+    assert.deepEqual(got, fields);
+    assert.equal(r.u8(), 0);
+    assert.equal(r.u32(), 26);
+    assert.equal(r.u32(), 26 * width);
+    const len = r.u32();
+    assert.deepEqual(new Uint8Array(r.b.subarray(r.o, r.o + len)), frames[f].cloud);
+    r.o += len;
+    assert.equal(r.u8(), 1);
+    assert.equal(r.o, r.b.length);
+  }
+  const imus = messages.get('/livox/imu');
+  const allImu = frames.flatMap((f) => { const rows = []; for (let i = 0; i < f.imu.length; i += 8) rows.push(f.imu.slice(i, i + 8)); return rows; });
+  assert.equal(imus.length, allImu.length);
+  for (const [i, r] of imus.entries()) {
+    const row = allImu[i];
+    assert.equal(r.header().ns, BigInt(row[0]) * 1000000000n + BigInt(row[1]));
+    const q = [r.f64(), r.f64(), r.f64(), r.f64()];
+    assert.deepEqual(q, [0, 0, 0, 1]);
+    assert.equal(r.f64(), -1, 'no orientation');
+    for (let k = 0; k < 8; k++) r.f64();
+    assert.deepEqual([r.f64(), r.f64(), r.f64()], row.slice(5, 8), 'angular velocity');
+    for (let k = 0; k < 9; k++) r.f64();
+    assert.deepEqual([r.f64(), r.f64(), r.f64()], row.slice(2, 5), 'linear acceleration (g)');
+  }
+  const truths = messages.get('/ground_truth/pose');
+  assert.equal(truths.length, allImu.length);
+  const r0 = truths[5];
+  const h0 = r0.header();
+  assert.equal(h0.frame, 'world');
+  assert.equal(h0.ns, BigInt(allImu[5][0]) * 1000000000n + BigInt(allImu[5][1]), 'truth on the IMU clock');
+  assert.deepEqual(Array.from({ length: 7 }, () => r0.f64()), frames[0].truth.slice(5 * 8 + 1, 5 * 8 + 8));
+  const est = messages.get('/rko_lio/pose');
+  assert.equal(est.length, 3);
+  assert.equal(est[2].header().ns, BigInt(START_SEC) * 1000000000n + 200000000n);
+  // Finished: later frames are not taken.
+  assert.equal(rec.addFrame(frames[0]), false);
+});
+
+test('a recorded simulator run carries the pipeline\'s exact inputs and truth', { skip: !haveModules && 'run build.sh --node first' }, async () => {
+  const m = await getModules();
+  const recorder = new BagRecorder({ fields: m.LidarSim.cloudFields() });
+  const r = await run({ scene: 'office', platform: 'handheld', seconds: 3, backend: false, recorder });
+  assert.equal(recorder.frames, 30);
+  assert.equal(recorder.counts.lidar, 30);
+  assert.equal(recorder.counts.imu, 30 * 20 + 1);
+  assert.equal(recorder.counts.truth, recorder.counts.imu);
+  assert.equal(recorder.counts.estimate, r.poses.length / 7);
+  const bytes = Buffer.concat(recorder.finish().map((p) => Buffer.from(p.buffer, p.byteOffset, p.length)));
+  assert.ok(bytes.length > 30 * 1000 * 26, `${bytes.length} bytes`);
+  readMcap(bytes);
+});
 
 test('the same seed gives the same estimates', { skip: !haveModules && 'run build.sh --node first' }, async () => {
   const a = await run({ scene: 'office', platform: 'handheld', seconds: 8 });

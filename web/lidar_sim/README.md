@@ -42,6 +42,8 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   - `Backend`: graph_based_slam.
   - `Track`: the truth, the estimates and their errors.
   - `Pipeline`: all three in one thread, for the test.
+- `rosbag.js`: a run as a ROS 2 bag (below): an MCAP writer and the CDR
+  encoding of the messages it holds, with no DOM. The odometry worker records.
 - `worker.js`, `backend_worker.js`: the page runs the odometry and the backend
   in two workers. A loop search can take seconds, and the simulation goes on
   meanwhile; the odometry waits only when it is 50 outputs ahead. The backend
@@ -74,6 +76,29 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
 - The simulated IMU sits at the LiDAR's origin (the real Mid-360's is 5 cm
   away), so the odometry's extrinsics are the identity. It reports acceleration
   in g, as the Mid-360's does.
+
+## Download a run as a ROS 2 bag
+
+Tick **Record the run as a ROS 2 bag (MCAP)** before Start, then **Download bag
+(.mcap)**. The download ends the recording; the run goes on. The file is
+rosbag2's storage format, so `ros2 bag play run.mcap` feeds any ROS 2 LiDAR or
+LiDAR-inertial SLAM exactly what the in-page RKO-LIO got:
+
+| topic | type | contents |
+|---|---|---|
+| `/livox/lidar` | `sensor_msgs/msg/PointCloud2` | every 0.1 s frame in `livox_ros_driver2`'s layout (x y z intensity tag line, and each point's absolute `timestamp` in ns as a float64), `livox_frame`, stamped at the first point and logged when the frame ends |
+| `/livox/imu` | `sensor_msgs/msg/Imu` | 200 Hz, `livox_frame`, acceleration **in g** as the Mid-360's driver publishes it, no orientation |
+| `/ground_truth/pose` | `geometry_msgs/msg/PoseStamped` | exact: the sensor's pose in the z-up `world` at every IMU sample |
+| `/rko_lio/pose` | `geometry_msgs/msg/PoseStamped` | the in-page RKO-LIO estimate, in its gravity-levelled `odom` map |
+
+The IMU and the LiDAR share one frame, so the extrinsics are the identity. An
+MCAP metadata record, `rne_lidar_sim`, holds the scene, platform, seed, noise
+settings and the sensor options. The messages are unchunked, uncompressed and
+in log-time order, with no summary section; MCAP readers scan such a file from
+the start. A frame is about 0.5 MB, so a minute is about 300 MB. Recording stops
+at 1.5 GB, and the page says so. `window.lidarSim.bag()` returns the file as a
+Blob for headless use. The test reads a bag back record by record. The Python
+`mcap` and `mcap-ros2-support` packages decode it too.
 
 ## What it shows
 
