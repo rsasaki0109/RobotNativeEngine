@@ -118,8 +118,8 @@
 
   <h2 data-i18n="h_slam">SLAM</h2>
   <div class="row check"><input id="backend" type="checkbox" checked><label for="backend" data-i18n="backend">Loop closure (graph_based_slam)</label></div>
-  <div class="row check"><input id="place" type="checkbox"><label for="place" data-i18n="place">Place recognition (ScanContext)</label>
-    <span class="hint" data-i18n="place_hint">Finds revisits the odometry has drifted away from, but the warehouse's identical aisles fool it into false loops. Off: loops are searched near the odometry's own position.</span></div>
+  <div class="row check"><input id="place" type="checkbox" checked><label for="place" data-i18n="place">Place recognition (ScanContext)</label>
+    <span class="hint" data-i18n="place_hint">Finds revisits the odometry has drifted away from. A drift gate keeps look-alike places, such as the warehouse's aisles, out: it allows a correction only as large as the odometry's heading drift can explain. Off: loops are searched near the odometry's own position.</span></div>
 
   <div class="buttons">
     <button id="start" class="primary" type="button" data-i18n="start" disabled>Start</button>

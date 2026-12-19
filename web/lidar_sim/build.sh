@@ -18,13 +18,22 @@
 #
 # Needs: git, rustup (RNE's pinned toolchain gets the wasm32-unknown-unknown target),
 # wasm-bindgen-cli matching sensor/Cargo.lock (installed if missing or different), optionally
-# wasm-opt (binaryen) on PATH or in $WASM_OPT, and Emscripten with lidar_slam's header-only
+# wasm-opt (binaryen 110 or newer) on PATH or in $WASM_OPT, and Emscripten with lidar_slam's header-only
 # dependencies: when $WASM_INCLUDE_DIR is unset, lidar_slam's web/install_wasm_toolchain.sh
 # installs them (apt-get, Ubuntu 24.04) into $here/.wasm-include.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rev="$(tr -d '[:space:]' < "$here/LIDARSLAM_REV")"
 WASM_OPT="${WASM_OPT:-$(command -v wasm-opt || true)}"
+# wasm-opt before binaryen 110 (Ubuntu 24.04 has 108) breaks wasm-bindgen's externref table: the
+# module then fails to initialize ("WebAssembly.Table.set(): Argument 1 is invalid"). Skip it.
+if [[ -n "$WASM_OPT" ]]; then
+  wasm_opt_version="$("$WASM_OPT" --version 2>/dev/null | sed -n 's/^wasm-opt version \([0-9]*\).*/\1/p')"
+  if [[ -z "$wasm_opt_version" || "$wasm_opt_version" -lt 110 ]]; then
+    echo "build.sh: skipping $WASM_OPT (binaryen ${wasm_opt_version:-?}, needs 110 or newer)" >&2
+    WASM_OPT=""
+  fi
+fi
 TARGET=wasm32-unknown-unknown
 NODE=0
 [[ "${1:-}" == --node ]] && NODE=1
@@ -43,8 +52,8 @@ mkdir -p "$here/pkg"
 wasm-bindgen --target no-modules --no-typescript --out-dir "$here/pkg" \
   "$sensor/target/$TARGET/release/rne_lidar_sim.wasm"
 if [[ -n "$WASM_OPT" ]]; then
-  "$WASM_OPT" -O3 --enable-simd --enable-bulk-memory --enable-nontrapping-float-to-int --enable-sign-ext \
-    --enable-mutable-globals -o "$here/pkg/rne_lidar_sim_bg.wasm.opt" "$here/pkg/rne_lidar_sim_bg.wasm"
+  "$WASM_OPT" -O3 --enable-simd --enable-reference-types --enable-bulk-memory \
+    --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals -o "$here/pkg/rne_lidar_sim_bg.wasm.opt" "$here/pkg/rne_lidar_sim_bg.wasm"
   mv "$here/pkg/rne_lidar_sim_bg.wasm.opt" "$here/pkg/rne_lidar_sim_bg.wasm"
 fi
 

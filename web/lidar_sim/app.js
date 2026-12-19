@@ -16,7 +16,7 @@ const TEXT = {
     drive_auto: 'ルートを自動走行', drive_manual: '手動（W A S D または矢印キー）', laps: '周回数',
     h_sensors: 'センサ', imu_noise: 'IMU ノイズとバイアス', range_noise: 'LiDAR 測距ノイズ（1σ）', seed: '乱数シード',
     h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
-    place_hint: 'オドメトリがずれていても再訪を見つけますが、倉庫の同じ形の通路では誤ったループを作ります。オフではオドメトリの位置の近くだけを探します。',
+    place_hint: 'オドメトリがずれていても再訪を見つけます。倉庫の通路のような似た場所は、ドリフトゲート（オドメトリの向きのずれで説明できる分しか補正を許さない）で除きます。オフではオドメトリの位置の近くだけを探します。',
     record: '走行を ROS 2 bag（MCAP）として記録', bag: 'bag をダウンロード（.mcap）',
     rec_info: (n, mb, full) => `${n} フレーム、${mb} MB${full ? '（上限に達したので記録を止めました）' : ''}`,
     rec_done: 'ダウンロードした時点で記録を終えました。',
