@@ -41,6 +41,7 @@ mod map3d;
 mod movers;
 mod rig;
 mod scale;
+mod views;
 mod world;
 
 use map3d::{View, VoxelMap};
@@ -1041,8 +1042,9 @@ fn main() {
             (Stage::apartment(), vec![Vec3::new(PAD.0, 0.0, PAD.1)])
         }
     };
-    if count > 1 {
-        stage.drone_look = Some(movers::DroneLook::new(scale().drone_radius_m));
+    stage.drone_look = (count > 1).then(|| movers::DroneLook::new(scale().drone_radius_m));
+    if views::from_args(&mut stage) {
+        return;
     }
     let camera = rig::camera_model();
     let pads: Vec<Vec3> = grounds
