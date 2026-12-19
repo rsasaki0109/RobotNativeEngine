@@ -3,7 +3,7 @@
 //
 // - Links made when the G1 playground was the root (its share links, #rne=..., and its
 //   in-page anchors) carry a hash; this page has none of its own, so any hash forwards
-//   to g1/ with the query and hash unchanged.
+//   to g1/ with the query and hash unchanged, on load or when the hash changes.
 // - The language: ?lang=ja or ?lang=en, else the browser's.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
@@ -27,9 +27,14 @@
   }
 
   if (typeof location !== 'undefined' && typeof document !== 'undefined') {
-    const target = g1Target(location.href);
-    if (target) location.replace(target);
-    else document.documentElement.lang = language(location.href, navigator.languages || [navigator.language]);
+    const forward = () => {
+      const target = g1Target(location.href);
+      if (target) location.replace(target);
+      return !!target;
+    };
+    // A hash added while the page is open (pasted into the address bar) does not reload it.
+    addEventListener('hashchange', forward);
+    if (!forward()) document.documentElement.lang = language(location.href, navigator.languages || [navigator.language]);
   }
 
   return { g1Target, language };
