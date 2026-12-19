@@ -107,16 +107,20 @@ what a phone app gets instead:
 Each is also a control of its own (**Calibration errors** under Scenario,
 the rest under Live), and a preset changes to **Custom** when one is moved.
 The calibration errors point in fixed directions, so a setting is always the
-same rig. What they cost in the room, 25 s at 320 × 240, ATE (each error on
-its own, all else ideal):
+same rig. What they cost in the room, 25 s at 320 × 240, ATE (median of
+seeds 1–3; each error on its own, all else ideal):
 
 | error the VIO is not told | room-orbit | room-walk |
 |---|---:|---:|
-| none | 0.151 m | 0.069 m |
-| focal length +1 % | 0.208 m | 0.116 m |
-| principal point 4 px | 0.268 m | 0.115 m |
-| clock offset 10 ms | 0.287 m | 0.658 m, 1 reset |
-| IMU noise × 5, pixel noise 8, blur, 20 ms rolling shutter together | 0.143 m | 0.087 m |
+| none | 0.311 m | 0.062 m |
+| focal length +1 % | 0.247 m | 0.063 m |
+| principal point 4 px | 0.204 m | 0.101 m |
+| clock offset 10 ms | 0.308 m | 0.121 m |
+| IMU noise × 5, pixel noise 8, blur 2, 20 ms rolling shutter together | 0.217 m | 0.070 m |
+
+On the walk the principal point and the clock offset cost the most. The
+orbit's error is mostly scale (about 0.86 of the true path length on every
+seed, errors or not), so the calibration errors hardly show there.
 
 The metrics show **drift**, the position error at the end over the distance
 travelled, next to the ATE: the ATE is taken after the best yaw and
