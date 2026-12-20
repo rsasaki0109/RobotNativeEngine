@@ -141,9 +141,11 @@ audit each artifact.
 ## Promotional video
 
 `scripts/make_promo_video.py` cuts the showcase GIFs into one captioned
-1280x720 MP4, with a title card first and a card with the repository last.
-Long clips are sped up, and each caption sits in a band below the picture,
-so it never covers the GIF's own labels. The video is not committed. It is
+1280x720 MP4. It opens cold, on five quick full-width cuts, each with a big
+tag. Then the title fades in over darkened footage. The closing lines with
+the repository come over footage too. Long clips are sped up, and each
+caption sits in a band below the picture, so it never covers the GIF's own
+labels. The video is not committed. It is
 about 17 MB, and it rebuilds from the committed GIFs in about a minute with
 ffmpeg and Pillow:
 

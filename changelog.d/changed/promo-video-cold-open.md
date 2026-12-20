@@ -1,0 +1,1 @@
+- `scripts/make_promo_video.py` now opens on a cold open of quick letterboxed cuts with big tags, and puts the title and the closing lines over darkened footage instead of plain cards. Example 152's renders lose their text HUD and legend in those shots.

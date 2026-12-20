@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Cuts the committed GIFs into a promotional MP4 with captions.
 
-A title card, then each GIF (sped up where it is long) or still on a dark
-1280x720 frame with its caption in a band below the picture (so it never
-covers the GIF's own labels), then a closing card. `--preset rne` (the
+A cold open of quick full-screen cuts, each with a big tag, then the title
+fading in over darkened footage, then each GIF (sped up where it is long) or
+still on a dark 1280x720 frame with its caption in a band below the picture
+(so it never covers the GIF's own labels), then the closing lines over
+footage again. `--preset rne` (the
 default) is the README showcase; `--preset plateau` is example 152, real
 Tokyo streets from open data checked against a real drive:
 
@@ -22,15 +24,16 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 WIDTH, HEIGHT, FPS = 1280, 720, 30
 # Height of the caption band under the picture, pixels.
 BAND = 120
 BACKGROUND = (14, 17, 23)
 ACCENT = (255, 140, 40)
-CARD_S = 3.5
-OUTRO_S = 4.0
+TITLE_S = 4.5
+OUTRO_S = 5.0
+CUT_S = 1.4
 FONTS = {
     "bold": [
         "/usr/share/fonts/opentype/inter/Inter-Bold.otf",
@@ -103,6 +106,53 @@ def font(kind: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default(size)
 
 
+# Per preset: the cold open's cuts (GIF, start in it, s; tag), and the
+# footage under the title and under the closing lines (GIF, start, s).
+OPENERS = {
+    "rne": (
+        [("kitti-splat-hero", 4.0, "REAL STREETS"),
+         ("showcase-go2-door", 3.0, "LEGGED ROBOTS"),
+         ("uav-race", 8.0, "DRONES"),
+         ("car-race", 6.0, "VEHICLES"),
+         ("g1-sim2sim", 3.0, "HUMANOIDS")],
+        ("kitti-splat-hero", 10.0),
+        ("car-race", 2.0),
+    ),
+    "plateau": (
+        [("plateau-gnss-shibuya", 5.0, "SHIBUYA"),
+         ("plateau-gnss-shinjuku", 8.0, "NISHI-SHINJUKU"),
+         ("plateau-gnss-suburb-promo", 6.0, "OPEN FIELDS"),
+         ("plateau-gnss-long-tunnel", 6.0, "TUNNELS"),
+         ("urbannav-lidar-sim2real", 8.0, "REAL vs SIM")],
+        ("plateau-gnss-shibuya", 0.0),
+        ("plateau-gnss-shinjuku", 2.0),
+    ),
+}
+
+
+# The rows of a GIF that are picture, as fractions of its height: the
+# example 152 renders carry a text HUD above and a legend below, which the
+# cold open and the title footage leave out.
+BANDS = {
+    "plateau-gnss-": (0.31, 0.905),
+    "urbannav-lidar-sim2real": (0.165, 0.875),
+}
+
+
+def band(name: str) -> tuple:
+    return next((b for prefix, b in BANDS.items() if name.startswith(prefix)), (0.0, 1.0))
+
+
+def size(path: Path) -> tuple:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=width,height", "-of", "json", str(path)],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    stream = json.loads(out)["streams"][0]
+    return stream["width"], stream["height"]
+
+
 def titles() -> dict:
     """Title and closing card lines of each preset: (text, font, colour, gap)."""
     grey = (190, 195, 205)
@@ -148,16 +198,41 @@ def duration_s(path: Path) -> float:
 
 
 def card(path: Path, lines: list) -> None:
-    """A centred title card: lines of (text, font, colour, gap below)."""
-    image = Image.new("RGB", (WIDTH, HEIGHT), BACKGROUND)
-    draw = ImageDraw.Draw(image)
+    """Centred title lines over footage, as a transparent overlay with a
+    soft shadow: lines of (text, font, colour, gap below)."""
+    text_layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    shadow = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    draw, shade = ImageDraw.Draw(text_layer), ImageDraw.Draw(shadow)
     boxes = [draw.textbbox((0, 0), text, font=f) for text, f, _, _ in lines]
     total = sum(b[3] - b[1] + gap for b, (_, _, _, gap) in zip(boxes, lines))
     y = (HEIGHT - total) // 2
     for box, (text, f, colour, gap) in zip(boxes, lines):
-        draw.text(((WIDTH - (box[2] - box[0])) // 2 - box[0], y - box[1]), text, font=f, fill=colour)
+        at = ((WIDTH - (box[2] - box[0])) // 2 - box[0], y - box[1])
+        shade.text((at[0] + 3, at[1] + 4), text, font=f, fill=(0, 0, 0, 230))
+        draw.text(at, text, font=f, fill=colour + (255,))
         y += box[3] - box[1] + gap
-    image.save(path)
+    shadow = shadow.filter(ImageFilter.GaussianBlur(6))
+    Image.alpha_composite(shadow, text_layer).save(path)
+
+
+def tag(path: Path, text: str, bottom_bar: int) -> None:
+    """A cold-open tag: big bold words low on the left, underlined, in the
+    letterbox's bottom bar when it has room."""
+    image = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    shadow = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
+    draw, shade = ImageDraw.Draw(image), ImageDraw.Draw(shadow)
+    big = font("bold", 80 if bottom_bar >= 100 else 88)
+    box = draw.textbbox((0, 0), text, font=big)
+    text_h = box[3] - box[1]
+    x = 56
+    y = (HEIGHT - bottom_bar + (bottom_bar - text_h - 26) // 2 if bottom_bar >= 100
+         else HEIGHT - 90 - text_h)
+    shade.text((x - box[0] + 4, y - box[1] + 5), text, font=big, fill=(0, 0, 0, 240))
+    draw.text((x - box[0], y - box[1]), text, font=big, fill=(255, 255, 255, 255))
+    draw.rectangle((x, y + (box[3] - box[1]) + 18, x + 140, y + (box[3] - box[1]) + 26),
+                   fill=ACCENT + (255,))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(7))
+    Image.alpha_composite(shadow, image).save(path)
 
 
 def caption(path: Path, title: str, sub: str) -> None:
@@ -174,10 +249,37 @@ def caption(path: Path, title: str, sub: str) -> None:
     image.save(path)
 
 
-def encode_still(png: Path, out: Path, seconds: float) -> None:
-    fade = f"fade=t=in:st=0:d=0.5,fade=t=out:st={seconds - 0.5}:d=0.5"
-    run(["ffmpeg", "-y", "-loop", "1", "-t", seconds, "-i", png,
-         "-vf", f"fps={FPS},format=yuv420p,{fade}",
+def letterbox_bar(gif: Path, name: str) -> int:
+    """Height of each black bar when the GIF's picture band spans the width."""
+    w, h = size(gif)
+    lo, hi = band(name)
+    picture = min(HEIGHT, round(WIDTH * h * (hi - lo) / w))
+    return (HEIGHT - picture) // 2
+
+
+def encode_footage(gif: Path, name: str, start_s: float, seconds: float, overlay: Path,
+                   out: Path, backdrop: bool, fade_s: float, text_in_s: float = 0.0) -> None:
+    """`seconds` of `gif` from `start_s`, its picture band only, with
+    `overlay` on top (faded in from `text_in_s`). As a backdrop it fills the
+    frame, darkened and softened; otherwise it spans the width, letterboxed."""
+    lo, hi = band(name)
+    picture = f"crop=iw:ih*{hi - lo:.3f}:0:ih*{lo:.3f},"
+    if backdrop:
+        fit = (f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
+               f"crop={WIDTH}:{HEIGHT},eq=brightness=-0.22:saturation=1.1,gblur=sigma=3,"
+               f"vignette=PI/3,")
+    else:
+        fit = (f"scale={WIDTH}:-2:flags=lanczos,crop={WIDTH}:'min(ih,{HEIGHT})',"
+               f"pad={WIDTH}:{HEIGHT}:0:(oh-ih)/2:color=black,")
+    graph = (
+        f"[0:v]trim=start={start_s}:duration={seconds},setpts=PTS-STARTPTS,fps={FPS},"
+        f"{picture}{fit}format=yuva420p[v];"
+        f"[1:v]format=rgba,fade=t=in:st={text_in_s}:d=0.7:alpha=1[t];"
+        f"[v][t]overlay=0:0,format=yuv420p,"
+        f"fade=t=in:st=0:d={fade_s},fade=t=out:st={seconds - fade_s:.3f}:d={fade_s}[out]"
+    )
+    run(["ffmpeg", "-y", "-i", gif, "-loop", "1", "-t", seconds, "-i", overlay,
+         "-filter_complex", graph, "-map", "[out]", "-t", seconds,
          "-c:v", "libx264", "-preset", "slow", "-crf", "20", out])
 
 
@@ -224,11 +326,21 @@ def main() -> None:
     clips = [c for c in (CLIPS if args.preset == "rne" else PLATEAU_CLIPS)
              if c[0] not in args.skip]
     intro, outro = titles()[args.preset]
+    cuts, title_footage, outro_footage = OPENERS[args.preset]
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        segments = [work / "intro.mp4"]
+        segments = []
+        for k, (name, start_s, words) in enumerate(cuts):
+            overlay, out = work / f"tag_{k:02d}.png", work / f"cut_{k:02d}.mp4"
+            gif = args.media / f"{name}.gif"
+            tag(overlay, words, letterbox_bar(gif, name))
+            encode_footage(gif, name, start_s, CUT_S, overlay, out, backdrop=False, fade_s=0.12)
+            segments.append(out)
         card(work / "intro.png", intro)
-        encode_still(work / "intro.png", segments[0], CARD_S)
+        segments.append(work / "intro.mp4")
+        encode_footage(args.media / f"{title_footage[0]}.gif", title_footage[0],
+                       title_footage[1], TITLE_S, work / "intro.png", segments[-1],
+                       backdrop=True, fade_s=0.4, text_in_s=0.4)
         for k, (name, speed, title, sub) in enumerate(clips):
             overlay, out = work / f"caption_{k:02d}.png", work / f"clip_{k:02d}.mp4"
             caption(overlay, title, sub)
@@ -240,7 +352,9 @@ def main() -> None:
             print(f"{name}: {length:.1f} s", flush=True)
         card(work / "outro.png", outro)
         segments.append(work / "outro.mp4")
-        encode_still(work / "outro.png", segments[-1], OUTRO_S)
+        encode_footage(args.media / f"{outro_footage[0]}.gif", outro_footage[0],
+                       outro_footage[1], OUTRO_S, work / "outro.png", segments[-1],
+                       backdrop=True, fade_s=0.5, text_in_s=0.3)
         listing = work / "segments.txt"
         listing.write_text("".join(f"file '{s}'\n" for s in segments))
         args.output.parent.mkdir(parents=True, exist_ok=True)
