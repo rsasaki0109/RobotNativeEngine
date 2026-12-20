@@ -20,6 +20,7 @@
     --g1: #c9ced3;
     --vio: #e0835c;
     --lidar: #6aa8e8;
+    --robot: #6cc48a;
     --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
   }
   * { box-sizing: border-box; }
@@ -53,6 +54,7 @@
   .g1 { --tint: var(--g1); }
   .vio { --tint: var(--vio); }
   .lidar { --tint: var(--lidar); }
+  .robot { --tint: var(--robot); }
   footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
   footer p { margin: 4px 0; }
   @media (prefers-reduced-motion: reduce) { .card { transition: none; } .card:hover { transform: none; } }
@@ -123,6 +125,23 @@
       </dl>
       <span class="open"><span lang="en">Open the LiDAR simulator →</span><span lang="ja">LiDAR シミュレータを開く →</span></span>
     </a></li>
+
+    <li><a class="card robot" href="robot_sim/" data-keep-lang>
+      <h2><span lang="en">Mobile manipulator simulator</span><span lang="ja">移動マニピュレータ シミュレータ</span></h2>
+      <p class="what">
+        <span lang="en">A wheeled robot with an arm in a furnished apartment, in physics: it maps with its own LiDAR, depth camera and odometry, explores and navigates on its own, and picks things up with a gripper that holds by friction.</span>
+        <span lang="ja">家具のある部屋で、アーム付きの車輪ロボットが物理で動きます。自分の LiDAR・深度カメラ・オドメトリで地図を作り、自分で探索・移動し、摩擦で保持するグリッパで物をつかみます。</span>
+      </p>
+      <dl>
+        <dt><span lang="en">Runs</span><span lang="ja">中身</span></dt>
+        <dd><span lang="en">Rapier, rne_slam, rne_nav, rne_explore</span><span lang="ja">Rapier・rne_slam・rne_nav・rne_explore</span></dd>
+        <dt><span lang="en">Try</span><span lang="ja">試す</span></dt>
+        <dd><span lang="en">explore, click a goal, drive and grasp by hand</span><span lang="ja">自動探索・ゴール指定・手動の運転と把持</span></dd>
+        <dt><span lang="en">Needs</span><span lang="ja">必要</span></dt>
+        <dd><span lang="en">any current browser</span><span lang="ja">最近のブラウザ</span></dd>
+      </dl>
+      <span class="open"><span lang="en">Open the robot simulator →</span><span lang="ja">ロボットシミュレータを開く →</span></span>
+    </a></li>
   </ul>
 
   <footer>
@@ -134,7 +153,8 @@
       <span lang="en">The pages: </span><span lang="ja">各ページ：</span>
       <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/rne_web_viewer">web/rne_web_viewer</a> ·
       <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/vio_sim">web/vio_sim</a> ·
-      <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/lidar_sim">web/lidar_sim</a>
+      <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/lidar_sim">web/lidar_sim</a> ·
+      <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/robot_sim">web/robot_sim</a>
     </p>
   </footer>
 </main>

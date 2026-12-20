@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1012">
+<title>RNE · mobile manipulator simulator</title>
+<meta name="description" content="A mobile manipulator in a furnished apartment, simulated with Rapier physics in the browser. It maps and localizes with its own 2D LiDAR, depth camera and odometry, plans and drives with Robot Native Engine's SLAM and navigation, and picks things up with a force-limited gripper.">
+<style>
+  :root {
+    --stage: #0e1012;
+    --panel: rgba(24, 27, 31, 0.86);
+    --panel-solid: #181b1f;
+    --ink: #e8eae6;
+    --muted: #9aa3ac;
+    --line: #343a41;
+    --accent: #e0835c;
+    --accent-ink: #1a1c1f;
+    --chip: #2b3036;
+    --good: #6cc48a;
+    --warn: #e6b450;
+    --bad: #e5655b;
+    --slam: #5aa9f0;
+    --path: #6cc48a;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--stage); color: var(--ink);
+    font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: grid; grid-template-columns: 340px 1fr; grid-template-rows: 100%;
+  }
+  button, select, input { font: inherit; color: inherit; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  a { color: var(--accent); }
+
+  aside { overflow-y: auto; background: var(--panel-solid); border-right: 1px solid var(--line); padding: 14px 16px 24px; }
+  .back { margin: 0 0 6px; font-size: 13px; }
+  .back a { color: var(--muted); text-decoration: none; }
+  .back a:hover { color: var(--ink); }
+  .title { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  h1 { font-size: 17px; margin: 0 0 4px; font-weight: 600; }
+  .lang { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+  .lede { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 0 0 8px; }
+  h2 {
+    font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted);
+    margin: 18px 0 8px; font-weight: 600;
+  }
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+  .buttons button {
+    background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 6px 11px; cursor: pointer;
+  }
+  .buttons button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .buttons button:disabled { opacity: 0.45; cursor: default; }
+  .hint { font-size: 12px; color: var(--muted); line-height: 1.45; margin: 2px 0 6px; }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; margin: 0 0 7px; font-size: 13px; }
+  .row output { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 60px; text-align: right; }
+  .row input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
+  .row select { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+  #map { width: 100%; aspect-ratio: 11 / 9; display: block; background: #0b0d0f; border: 1px solid var(--line); border-radius: 6px; cursor: crosshair; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); margin: 6px 0 0; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  #depth { width: 100%; aspect-ratio: 64 / 40; image-rendering: pixelated; display: block; background: #000; border: 1px solid var(--line); border-radius: 6px; }
+  .joints { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin: 4px 0 0; }
+  .note { font-size: 12px; line-height: 1.5; color: var(--muted); margin-top: 18px; }
+
+  main { position: relative; overflow: hidden; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .hud {
+    position: absolute; top: 12px; left: 12px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px 12px; font-size: 12.5px; min-width: 270px; backdrop-filter: blur(6px);
+  }
+  .hud table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12px; }
+  .hud th { text-align: left; font-weight: 500; color: var(--muted); padding: 1px 8px 1px 0; font-family: "IBM Plex Sans", system-ui, sans-serif; }
+  .hud td { text-align: right; padding: 1px 0 1px 10px; white-space: nowrap; }
+  .state { font-weight: 600; margin: 0 0 6px; }
+  .state.good { color: var(--good); } .state.warn { color: var(--warn); } .state.bad { color: var(--bad); }
+  .mode-tip {
+    position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; padding: 7px 14px; font-size: 13px; color: var(--muted);
+  }
+  #error { position: absolute; top: 12px; right: 12px; max-width: 420px; background: #3a1d1b; border: 1px solid var(--bad); border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; grid-template-rows: 55vh auto; }
+    main { grid-row: 1; } aside { grid-row: 2; border-right: 0; border-top: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <p class="back"><a id="back-link" href="../" data-i18n="back">← All simulators</a></p>
+  <div class="title">
+    <h1 data-i18n="title">Mobile manipulator</h1>
+    <button id="lang" class="lang" type="button">日本語</button>
+  </div>
+  <p class="lede" data-i18n="lede">A wheeled robot with an arm in a furnished apartment, in Rapier physics. It knows the
+    apartment only through its own LiDAR, depth camera, gyro and wheel encoders: it builds its map with RNE's
+    2D SLAM and plans with RNE's costmaps, A* and dynamic-window planner.</p>
+
+  <h2 data-i18n="h-drive">Base</h2>
+  <div class="buttons" id="modes">
+    <button type="button" data-mode="manual" class="on" data-i18n="manual">Drive by hand</button>
+    <button type="button" data-mode="goal" data-i18n="goal">Click a goal</button>
+    <button type="button" id="explore" data-i18n="explore">Explore</button>
+    <button type="button" id="stop" data-i18n="stop">Stop</button>
+  </div>
+  <p class="hint" data-i18n="drive-hint">W A S D or the arrow keys drive. In goal mode, click the floor or the map.</p>
+
+  <h2 data-i18n="h-arm">Arm and gripper</h2>
+  <div class="buttons">
+    <button type="button" id="stow" data-i18n="stow">Stow</button>
+    <button type="button" id="ready" data-i18n="ready">Ready</button>
+    <button type="button" id="carry" data-i18n="carry">Carry</button>
+    <button type="button" id="grip" data-i18n="close">Close gripper</button>
+  </div>
+  <div class="row"><label for="reach-x" data-i18n="reach-x">Forward from the base</label><output id="reach-x-out"></output>
+    <input id="reach-x" type="range" min="0.25" max="0.85" step="0.01" value="0.5"></div>
+  <div class="row"><label for="reach-y" data-i18n="reach-y">Left of the base</label><output id="reach-y-out"></output>
+    <input id="reach-y" type="range" min="-0.45" max="0.45" step="0.01" value="0"></div>
+  <div class="row"><label for="reach-z" data-i18n="reach-z">Height above the floor</label><output id="reach-z-out"></output>
+    <input id="reach-z" type="range" min="0.02" max="1.0" step="0.005" value="0.6"></div>
+  <div class="buttons">
+    <button type="button" id="reach" data-i18n="reach">Move the hand there</button>
+  </div>
+  <p class="hint" id="reach-note" data-i18n="reach-hint">The hand points down; the sliders place the point between the fingers.</p>
+  <p class="joints" id="joints"></p>
+
+  <h2 data-i18n="h-map">The robot's map</h2>
+  <canvas id="map" width="550" height="450"></canvas>
+  <div class="legend">
+    <span><i style="background:#f2f2ee"></i><span data-i18n="l-wall">LiDAR (SLAM)</span></span>
+    <span><i style="background:#4fb6e0"></i><span data-i18n="l-depth">depth camera only</span></span>
+    <span><i style="background:#4a525c"></i><span data-i18n="l-free">free</span></span>
+    <span><i style="background:#30363e"></i><span data-i18n="l-near">too close for the base</span></span>
+    <span><i style="background:#5aa9f0"></i><span data-i18n="l-est">estimate</span></span>
+    <span><i style="background:#ffffff"></i><span data-i18n="l-truth">true pose</span></span>
+  </div>
+
+  <h2 data-i18n="h-depth">Depth camera</h2>
+  <canvas id="depth" width="64" height="40"></canvas>
+
+  <h2 data-i18n="h-sim">Simulation</h2>
+  <div class="row"><label for="speed" data-i18n="speed">Speed</label>
+    <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
+  <div class="buttons">
+    <button type="button" id="pause" data-i18n="pause">Pause</button>
+    <button type="button" id="restart" data-i18n="restart">Restart</button>
+    <button type="button" id="follow" class="on" data-i18n="follow">Follow the robot</button>
+  </div>
+  <p class="note" data-i18n="note">The physics, the sensors and the robot's software run in a Web Worker as one WebAssembly
+    module built from RNE's Rust crates (rne_slam, rne_nav, rne_explore) and Rapier. The robot never reads the
+    simulator's ground truth; the table compares its estimate with it.</p>
+</aside>
+<main>
+  <canvas id="view"></canvas>
+  <div class="hud">
+    <p class="state" id="state">Loading…</p>
+    <table>
+      <tr><th data-i18n="t-time">Simulated time</th><td id="v-time">–</td></tr>
+      <tr><th data-i18n="t-rtf">Real-time factor</th><td id="v-rtf">–</td></tr>
+      <tr><th data-i18n="t-slam">SLAM position error</th><td id="v-slam">–</td></tr>
+      <tr><th data-i18n="t-odom">Odometry-only error</th><td id="v-odom">–</td></tr>
+      <tr><th data-i18n="t-kf">Keyframes · loop closures</th><td id="v-kf">–</td></tr>
+      <tr><th data-i18n="t-dist">Distance driven</th><td id="v-dist">–</td></tr>
+      <tr><th data-i18n="t-bumps">Bumps into furniture</th><td id="v-bumps">–</td></tr>
+      <tr><th data-i18n="t-hold">Holding</th><td id="v-hold">–</td></tr>
+    </table>
+  </div>
+  <div class="mode-tip" id="tip" hidden data-i18n="tip">Click the floor to send the robot there</div>
+  <div id="error" hidden></div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

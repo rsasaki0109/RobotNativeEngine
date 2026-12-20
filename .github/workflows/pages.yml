@@ -6,9 +6,11 @@ on:
       - "web/rne_web_viewer/**"
       - "web/vio_sim/**"
       - "web/lidar_sim/**"
+      - "web/robot_sim/**"
       - "web/portal/**"
       - "assets/environments/voxel51_drjohnson_3dgs/**"
       - "crates/**"
+      - "third_party/rapier3d/**"
       - "assets/robots/g1_description/**"
       - ".github/workflows/pages.yml"
   pull_request:
@@ -16,9 +18,11 @@ on:
       - "web/rne_web_viewer/**"
       - "web/vio_sim/**"
       - "web/lidar_sim/**"
+      - "web/robot_sim/**"
       - "web/portal/**"
       - "assets/environments/voxel51_drjohnson_3dgs/**"
       - "crates/**"
+      - "third_party/rapier3d/**"
       - "assets/robots/g1_description/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -43,6 +47,7 @@ jobs:
           workspaces: |
             web/rne_web_viewer
             web/lidar_sim/sensor
+            web/robot_sim/sim
           shared-key: g1-web
       - uses: taiki-e/install-action@v2
         with:
@@ -73,6 +78,13 @@ jobs:
           node web/vio_sim/vio_sim.test.mjs
       - name: Check the LiDAR SLAM simulator's sensors
         working-directory: web/lidar_sim/sensor
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --release --all-targets -- -D warnings
+          cargo clippy --locked --release --target wasm32-unknown-unknown -- -D warnings
+          cargo test --locked --release
+      - name: Check the mobile manipulator simulator
+        working-directory: web/robot_sim/sim
         run: |
           cargo fmt --all --check
           cargo clippy --locked --release --all-targets -- -D warnings
@@ -123,6 +135,16 @@ jobs:
           test -f site/lidar_sim/pkg/rne_lidar_sim_bg.wasm
           test -f site/lidar_sim/pkg/slam_web.wasm
           test -f site/lidar_sim/pkg/slam_backend.wasm
+      # The mobile manipulator simulator is ./sim (Rapier physics, the robot's sensors, and
+      # rne_slam, rne_nav and rne_explore) built with wasm-bindgen; the page is plain JavaScript.
+      - name: Build the mobile manipulator simulator
+        run: |
+          web/robot_sim/build.sh
+          for f in web/robot_sim/*.js; do node --check "$f"; done
+          mkdir -p site/robot_sim
+          cp -r web/robot_sim/index.html web/robot_sim/*.js web/robot_sim/vendor web/robot_sim/pkg site/robot_sim/
+          test -f site/robot_sim/pkg/rne_robot_sim_bg.wasm
+          test -f site/robot_sim/vendor/three.js
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

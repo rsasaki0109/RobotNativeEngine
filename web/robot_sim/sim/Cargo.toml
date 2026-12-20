@@ -1,0 +1,39 @@
+# Standalone (non-workspace) crate, as web/lidar_sim/sensor: built for
+# wasm32-unknown-unknown by ../build.sh, tested natively with `cargo test --release`.
+[workspace]
+
+[package]
+name = "rne_robot_sim"
+description = "Physics mobile manipulator with SLAM and navigation for the browser robot simulator"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rapier3d = "0.22"
+rne_explore = { path = "../../../crates/rne_explore" }
+rne_math = { path = "../../../crates/rne_math" }
+rne_nav = { path = "../../../crates/rne_nav" }
+rne_slam = { path = "../../../crates/rne_slam" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.3", features = ["wasm_js"] }
+
+# The repository's patched Rapier, as the root workspace and web/rne_web_viewer use.
+[patch.crates-io]
+rapier3d = { path = "../../../third_party/rapier3d" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+[profile.dev.package."*"]
+opt-level = 3
