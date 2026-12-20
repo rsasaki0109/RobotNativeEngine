@@ -1481,6 +1481,44 @@ python3 tools/visual_active_slam_tsdf.py $S/city docs/media/visual-slam-aerial-c
   --rest-height 0.3 --voxel 0.4 --trunc 1.0 --max-depth 35 --cut 60 --height 50 --below 15 --lens 2 --render-every 4
 ```
 
+###### All drones in 6 DoF after the flight
+
+In flight each drone's visloc-rs pose graph is 4 DoF and holds only its
+own loops and the meetings it made. The mapper's bundle adjustment at
+the end is 6 DoF but knows no meetings and has a free gauge. For a
+better map at no cost in flight time, `tools/aerial_joint_graph.py`
+solves every drone together after the flight. Its nodes are the
+mapper's keyframes and its odometry their relative poses from the
+adjustment. Each meeting the example logs to `droneN/meetings.txt` (the
+query camera in the peer camera's frame, and whether the drone used it)
+joins two drones, with a Cauchy loss. The gauge is the known pads and
+the first 30 s of each drone's own estimate. It writes
+`droneN/slam/trajectory_joint.tum`; `--check` places depth points at the
+estimated and the true poses and compares their distance.
+
+Over three runs (weight 12 and 18 with meetings, 12 without), the mean
+map error over the three drones, in metres:
+
+| run | steered on | mapper alone | joint |
+| --- | --- | --- | --- |
+| weight 12, 4 meetings | 0.35 | 0.37 | 0.27 |
+| weight 18, 2 meetings | 0.36 | 0.31 | 0.26 |
+| weight 12, no meetings | 0.35 | 0.19 | 0.22 |
+
+With meetings the joint solve is best: they pull a drone whose
+adjustment has drifted in yaw back onto the others (drone 3 at weight
+12 goes from 0.56 to 0.31 m). Without them it is about the mapper's, a
+little worse because 30 s of in-flight estimate holds its gauge where
+the mapper alone gets a rigid fit. Adding the 4 DoF pose graph's last
+solution (on the whole flight, with its meetings) as a loose prior
+helped the runs with meetings a little but made the run without them
+worse (one drone's was 0.68 m off), so it is left out. Three runs and a few meetings each are not enough to
+say more. The solve takes about 25 s for 2800 keyframes:
+
+```bash
+python3 tools/aerial_joint_graph.py $S/meet --check
+```
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
