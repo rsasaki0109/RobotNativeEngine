@@ -503,6 +503,9 @@ async function start() {
     gain: 1,
     rand: rng(scn.seed * 7919),
     camRand: rng(scn.seed * 104729 + 3), // frame stamps and drops (own stream)
+    // IMU noise (own stream: how far ahead of the frames the IMU is sampled
+    // does not change the images' noise).
+    imuRand: rng(scn.seed * 15485863 + 5),
     imuGrade: IMU_GRADES[scn.imu],
     gyroM: imuResponse(IMU_GRADES[scn.imu].gyroScale, IMU_GRADES[scn.imu].misalign),
     accelM: imuResponse(IMU_GRADES[scn.imu].accelScale, IMU_GRADES[scn.imu].misalign),
@@ -569,7 +572,7 @@ function imuSample(s, step) {
   const gyro = apply3(s.gyroM, t0.gyro), accel = apply3(s.accelM, t0.accel);
   const dt = 1 / IMU_RATE;
   const k = Math.max(0, s.scn.imuNoise);
-  const g = gaussian.bind(null, s.rand), G = s.imuGrade;
+  const g = gaussian.bind(null, s.imuRand), G = s.imuGrade;
   for (let i = 0; i < 3; i++) {
     s.gyroWalk[i] += G.gyroBiasWalk * k * Math.sqrt(dt) * g();
     s.accelWalk[i] += G.accelBiasWalk * k * Math.sqrt(dt) * g();

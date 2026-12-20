@@ -85,7 +85,9 @@ camera too little parallax.
   can be added on Start.
 - Latency: none; each frame is handed over with every IMU sample up to and
   past its time, as `Vio.ready` requires.
-- Noise: seeded (the **Random seed** control). IMU white noise and bias
+- Noise: seeded (the **Random seed** control), with separate streams for
+  the images, the IMU and the frame stamps, so sampling the IMU further ahead
+  does not change the images. IMU white noise and bias
   random walk scale the IMU grade's (EuRoC's ADIS16448 or a phone part); gyroscope and accelerometer biases are set
   live. Pixel noise is Gaussian on grey levels after auto exposure.
 
@@ -109,16 +111,20 @@ what a phone app gets instead:
 Each is also a control of its own (**Calibration errors** under Scenario,
 the rest under Live), and a preset changes to **Custom** when one is moved.
 The calibration errors point in fixed directions, so a setting is always the
-same rig. What they cost in the room, 25 s at 320 × 240, ATE (each error on
-its own, all else ideal):
+same rig. What they cost in the room, 25 s at 320 × 240, ATE (median of
+seeds 1–3; each error on its own, all else ideal):
 
 | error the VIO is not told | room-orbit | room-walk |
 |---|---:|---:|
-| none | 0.151 m | 0.069 m |
-| focal length +1 % | 0.208 m | 0.116 m |
-| principal point 4 px | 0.268 m | 0.115 m |
-| clock offset 10 ms | 0.287 m | 0.658 m, 1 reset |
-| IMU noise × 5, pixel noise 8, blur, 20 ms rolling shutter together | 0.143 m | 0.087 m |
+| none | 0.311 m | 0.062 m |
+| focal length +1 % | 0.247 m | 0.063 m |
+| principal point 4 px | 0.204 m | 0.101 m |
+| clock offset 10 ms | 0.308 m | 0.121 m |
+| IMU noise × 5, pixel noise 8, blur 2, 20 ms rolling shutter together | 0.217 m | 0.070 m |
+
+On the walk the principal point and the clock offset cost the most. The
+orbit's error is mostly scale (about 0.86 of the true path length on every
+seed, errors or not), so the calibration errors hardly show there.
 
 The metrics show **drift**, the position error at the end over the distance
 travelled, next to the ATE: the ATE is taken after the best yaw and
@@ -187,19 +193,25 @@ Dr Johnson's with 150 000 gaussians, and
 the room and warehouse with a wide lens, a 20 ms rolling shutter, people
 walking or the lights going off, and the room, corridor and warehouse with
 the Realistic phone preset) in headless Chromium, 25 s of simulated time
-each, and reports each run's 4-DoF ATE, resets, scale (estimated over true
-path length) and drift (final error over distance). Simulated time does not depend on how fast the machine is, so
-a run gives the same numbers every time on the same browser.
+each, on three seeds (one for Dr Johnson's): the noise of one seed can move a
+run's ATE by 2 ×, so one run says little about a change. A case reports the
+median over its seeds of the 4-DoF ATE (with the range), scale (estimated
+over true path length) and drift (final error over distance), and its resets
+over all seeds. Simulated time does not depend on how fast the machine is,
+so a run gives the same numbers every time on the same browser.
 
 ```bash
 web/vio_sim/build.sh
 node web/vio_sim/bench/run.mjs --jobs 4 --baseline web/vio_sim/bench/baseline.json
+# one case, other seeds:
+node web/vio_sim/bench/run.mjs --only room-walk --seeds 1,2,3,4,5,6
 ```
 
 The `VIO simulator benchmark` workflow runs it on every pull request that
-touches `web/vio_sim/` (a `VISLOC_REV` bump included) and fails when a gated
-case resets more often than in `bench/baseline.json`, or its ATE exceeds
-1.5 × the baseline's + 3 cm. `street-drive` is not gated: the estimate is
+touches `web/vio_sim/` (a `VISLOC_REV` bump included), split over four jobs
+(`--shard K/4`, merged by `--merge`), and fails when a gated case resets more
+often than in `bench/baseline.json` (over its seeds), or its median ATE
+exceeds 1.5 × the baseline's + 3 cm. `street-drive` is not gated: the estimate is
 expected to fail there (far points, fast motion). The workflow passes `--ci`,
 which skips the Dr Johnson cases (`"ci": false`): SwiftShader on a hosted
 runner draws the splats about 20 × slower than a desktop CPU, over an hour a
