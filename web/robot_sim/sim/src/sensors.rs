@@ -1,0 +1,237 @@
+//! The robot's sensors, measured from the physics: a 360° 2D LiDAR, a forward depth camera,
+//! a gyro, and wheel encoders integrated into odometry.
+//!
+//! Each sensor sees only the building and loose objects, never the robot itself (a real robot
+//! masks its own returns). Noise is Gaussian from a seeded generator, so a run repeats.
+
+use crate::physics::{Physics, ENV, OBJECT};
+use crate::robot::{Robot, CAMERA_AT, CAMERA_TILT, LIDAR_AT, WHEEL_R};
+use rapier3d::prelude::*;
+use rne_nav::{FrameId, LaserScan2d, Pose2d};
+
+/// LiDAR: beams per turn, range limits and range noise.
+pub const LIDAR_BEAMS: usize = 720;
+pub const LIDAR_MIN_M: f32 = 0.12;
+pub const LIDAR_MAX_M: f32 = 8.0;
+const LIDAR_SIGMA_M: f64 = 0.01;
+
+/// Depth camera: pixels, fields of view, range, and noise growing with the square of range.
+pub const DEPTH_W: usize = 64;
+pub const DEPTH_H: usize = 40;
+const DEPTH_HFOV: f32 = 1.4;
+const DEPTH_VFOV: f32 = 1.0;
+pub const DEPTH_MAX_M: f32 = 3.5;
+const DEPTH_SIGMA_PER_M2: f64 = 0.003;
+
+/// Gyro bias and white noise, rad/s.
+const GYRO_BIAS: f64 = 0.003;
+const GYRO_SIGMA: f64 = 0.01;
+/// Each wheel radius as the odometry believes it, relative to the true one: a calibration
+/// error that makes the odometry drift.
+const WHEEL_SCALE: [f64; 2] = [1.012, 0.994];
+
+/// A seeded Gaussian generator (SplitMix64 and Box-Muller).
+#[derive(Clone, Debug)]
+pub struct Noise {
+    state: u64,
+    spare: Option<f64>,
+}
+
+impl Noise {
+    pub fn new(seed: u64) -> Self {
+        Self {
+            state: seed ^ 0x9e37_79b9_7f4a_7c15,
+            spare: None,
+        }
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        z ^ (z >> 31)
+    }
+
+    /// Uniform in (0, 1].
+    pub fn uniform(&mut self) -> f64 {
+        ((self.next_u64() >> 11) as f64 + 1.0) / (1u64 << 53) as f64
+    }
+
+    /// Standard normal.
+    pub fn gauss(&mut self) -> f64 {
+        if let Some(s) = self.spare.take() {
+            return s;
+        }
+        let (u, v) = (self.uniform(), self.uniform());
+        let r = (-2.0 * u.ln()).sqrt();
+        let (s, c) = (std::f64::consts::TAU * v).sin_cos();
+        self.spare = Some(r * s);
+        r * c
+    }
+}
+
+/// One LiDAR scan: the scan in the sensor frame, and its returns in the world for drawing.
+pub struct Scan {
+    pub scan: LaserScan2d,
+    pub world_points: Vec<f32>,
+}
+
+/// The LiDAR's mounting on the base, as SLAM takes it.
+pub fn lidar_from_base() -> Pose2d {
+    Pose2d::new(LIDAR_AT[0] as f64, LIDAR_AT[1] as f64, 0.0)
+}
+
+/// Sweeps the LiDAR once at the robot's current pose.
+pub fn lidar(physics: &Physics, robot: &Robot, noise: &mut Noise, time_s: f64) -> Scan {
+    let base = robot.base_pose(physics);
+    let origin = base * point![LIDAR_AT[0], LIDAR_AT[1], LIDAR_AT[2]];
+    let increment = std::f64::consts::TAU / LIDAR_BEAMS as f64;
+    let no_return = 2.0 * LIDAR_MAX_M as f64;
+    let mut ranges = Vec::with_capacity(LIDAR_BEAMS);
+    let mut world_points = Vec::new();
+    for i in 0..LIDAR_BEAMS {
+        let a = -std::f64::consts::PI + i as f64 * increment;
+        let dir = base.rotation * vector![a.cos() as f32, a.sin() as f32, 0.0];
+        match physics.cast(origin, dir, LIDAR_MAX_M, ENV | OBJECT) {
+            Some((_, toi)) if toi >= LIDAR_MIN_M => {
+                let r = (toi as f64 + LIDAR_SIGMA_M * noise.gauss()).max(LIDAR_MIN_M as f64);
+                ranges.push(r);
+                let p = origin + dir * r as f32;
+                world_points.extend_from_slice(&[p.x, p.y, p.z]);
+            }
+            _ => ranges.push(no_return),
+        }
+    }
+    Scan {
+        scan: LaserScan2d {
+            time_s,
+            frame: FrameId::new("lidar"),
+            angle_min_rad: -std::f64::consts::PI,
+            angle_increment_rad: increment,
+            range_min_m: LIDAR_MIN_M as f64,
+            range_max_m: LIDAR_MAX_M as f64,
+            ranges_m: ranges,
+        },
+        world_points,
+    }
+}
+
+/// One depth image as points in the base frame (x forward, y left, z up from the chassis
+/// centre), with whether each ray hit something, and the same points in the world for drawing.
+pub struct Depth {
+    /// (x, y, z) in the base frame per pixel; a ray with no return holds its farthest point.
+    pub base_points: Vec<[f32; 3]>,
+    pub hit: Vec<bool>,
+    /// Each pixel's colour (0xRRGGBB of what it hit, 0 for nothing), row-major from the top left.
+    pub colors: Vec<u32>,
+    pub world_points: Vec<f32>,
+}
+
+/// The camera's pose on the base: at [`CAMERA_AT`], looking forward and tilted down.
+pub fn camera_from_base() -> Isometry<Real> {
+    Isometry::new(
+        vector![CAMERA_AT[0], CAMERA_AT[1], CAMERA_AT[2]],
+        vector![0.0, CAMERA_TILT, 0.0],
+    )
+}
+
+/// Takes one depth image at the robot's current pose.
+pub fn depth(physics: &Physics, robot: &Robot, noise: &mut Noise) -> Depth {
+    let base = robot.base_pose(physics);
+    let cam = camera_from_base();
+    let world_cam = base * cam;
+    let origin = world_cam * Point::origin();
+    let mut out = Depth {
+        base_points: Vec::with_capacity(DEPTH_W * DEPTH_H),
+        hit: Vec::with_capacity(DEPTH_W * DEPTH_H),
+        colors: Vec::with_capacity(DEPTH_W * DEPTH_H),
+        world_points: Vec::new(),
+    };
+    let fx = (DEPTH_HFOV / 2.0).tan();
+    let fy = (DEPTH_VFOV / 2.0).tan();
+    for row in 0..DEPTH_H {
+        for col in 0..DEPTH_W {
+            // Camera frame: x forward, y left, z up.
+            let u = 1.0 - 2.0 * (col as f32 + 0.5) / DEPTH_W as f32;
+            let v = 1.0 - 2.0 * (row as f32 + 0.5) / DEPTH_H as f32;
+            let ray_cam = vector![1.0, u * fx, v * fy].normalize();
+            let dir = world_cam.rotation * ray_cam;
+            let (range, hit, color) = match physics.cast(origin, dir, DEPTH_MAX_M, ENV | OBJECT) {
+                Some((c, toi)) => {
+                    let sigma = DEPTH_SIGMA_PER_M2 * (toi as f64).powi(2);
+                    let r = (toi as f64 + sigma * noise.gauss()) as f32;
+                    (r, true, physics.colliders[c].user_data as u32)
+                }
+                None => (DEPTH_MAX_M, false, 0),
+            };
+            let p_cam = ray_cam * range;
+            let p_base = cam * Point::from(p_cam);
+            out.base_points.push([p_base.x, p_base.y, p_base.z]);
+            out.hit.push(hit);
+            out.colors.push(color);
+            if hit {
+                let p = origin + dir * range;
+                out.world_points.extend_from_slice(&[p.x, p.y, p.z]);
+            }
+        }
+    }
+    out
+}
+
+/// Wheel odometry with the gyro for heading, as most indoor robots fuse them.
+#[derive(Clone, Debug)]
+pub struct Odometry {
+    pub pose: Pose2d,
+    pub distance_m: f64,
+    bias: f64,
+}
+
+impl Odometry {
+    pub fn new(seed_noise: &mut Noise) -> Self {
+        Self {
+            pose: Pose2d::new(0.0, 0.0, 0.0),
+            distance_m: 0.0,
+            bias: GYRO_BIAS
+                * (if seed_noise.uniform() < 0.5 {
+                    -1.0
+                } else {
+                    1.0
+                }),
+        }
+    }
+
+    /// Integrates one physics step: the encoders' wheel rates and the gyro's yaw rate.
+    pub fn step(&mut self, physics: &Physics, robot: &Robot, noise: &mut Noise, dt: f64) {
+        let rates = robot.wheel_rates(physics);
+        let r = WHEEL_R as f64;
+        let left = rates[0] as f64 * r * WHEEL_SCALE[0];
+        let right = rates[1] as f64 * r * WHEEL_SCALE[1];
+        let v = 0.5 * (left + right);
+        let chassis = &physics.bodies[robot.chassis];
+        let up = chassis.rotation() * Vector::z();
+        let gyro = chassis.angvel().dot(&up) as f64 + self.bias + GYRO_SIGMA * noise.gauss();
+        let yaw = self.pose.yaw_rad + 0.5 * gyro * dt;
+        self.pose = Pose2d::new(
+            self.pose.x_m + v * dt * yaw.cos(),
+            self.pose.y_m + v * dt * yaw.sin(),
+            wrap(self.pose.yaw_rad + gyro * dt),
+        );
+        self.distance_m += (v * dt).abs();
+    }
+}
+
+/// An angle wrapped into [-π, π).
+pub fn wrap(a: f64) -> f64 {
+    (a + std::f64::consts::PI).rem_euclid(std::f64::consts::TAU) - std::f64::consts::PI
+}
+
+/// The planar pose (x, y, yaw) of a 3D pose.
+pub fn planar(p: &Isometry<Real>) -> Pose2d {
+    let x = p.rotation * Vector::x();
+    Pose2d::new(
+        p.translation.x as f64,
+        p.translation.y as f64,
+        (x.y as f64).atan2(x.x as f64),
+    )
+}

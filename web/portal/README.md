@@ -3,8 +3,9 @@
 The root of the GitHub Pages site,
 <https://rsasaki0109.github.io/RobotNativeEngine/>: one card each for the
 [G1 playground](../rne_web_viewer/README.md) (`g1/`), the
-[visual-inertial SLAM simulator](../vio_sim/README.md) (`vio_sim/`) and the
-[LiDAR SLAM simulator](../lidar_sim/README.md) (`lidar_sim/`), with what each
+[visual-inertial SLAM simulator](../vio_sim/README.md) (`vio_sim/`), the
+[LiDAR SLAM simulator](../lidar_sim/README.md) (`lidar_sim/`) and the
+[mobile manipulator simulator](../robot_sim/README.md) (`robot_sim/`), with what each
 runs, what it exports and what it needs. Static HTML in English and Japanese
 (`?lang=ja` / `?lang=en`, else the browser's language); no images, fonts or
 other requests.

@@ -1,0 +1,396 @@
+//! One simulation: the apartment, the robot, its sensors and its autonomy, stepped together.
+//!
+//! Physics runs at 200 Hz; the base controller at 20 Hz; the LiDAR at 10 Hz; the depth camera
+//! at 5 Hz. The robot drives either from the page's manual command or from its autonomy, which
+//! knows only what its sensors told it. Ground truth is kept beside it for scoring.
+
+use crate::arm::top_down;
+use crate::autonomy::{Autonomy, NavState, Task, MAX_SPEED, MAX_TURN};
+use crate::physics::{Physics, ENV, STEP_HZ};
+use crate::robot::Robot;
+use crate::sensors::{self, planar, Noise, Odometry};
+use crate::world::{self, World, DEPTH_M, WIDTH_M};
+use rapier3d::prelude::*;
+use rne_nav::{GridCoord, Pose2d, COST_LETHAL};
+use serde::Serialize;
+
+const CONTROL_EVERY: u64 = 10;
+const LIDAR_EVERY: u64 = 20;
+const DEPTH_EVERY: u64 = 40;
+/// Manual driving ramps at these rates.
+const ACCEL: f64 = 1.0;
+const ANG_ACCEL: f64 = 3.0;
+
+/// Options from the page.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(default)]
+pub struct Options {
+    pub seed: u64,
+    /// The robot's start in the world: x, y, yaw.
+    pub start: [f64; 3],
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            seed: 1,
+            start: [1.4, 1.2, 0.3],
+        }
+    }
+}
+
+pub struct Sim {
+    pub physics: Physics,
+    pub world: World,
+    pub robot: Robot,
+    pub autonomy: Autonomy,
+    odom: Odometry,
+    noise: Noise,
+    /// The map frame's pose in the world: where the robot started.
+    pub start: Pose2d,
+    pub steps: u64,
+    /// Manual command (m/s, rad/s) and the ramped command actually sent.
+    manual: (f64, f64),
+    sent: (f64, f64),
+    pub autonomous: bool,
+    pub lidar_points: Vec<f32>,
+    pub depth: Option<sensors::Depth>,
+    floor: RigidBodyHandle,
+    touching: bool,
+    pub bumps: usize,
+    pub distance_m: f64,
+    last_truth: Pose2d,
+}
+
+impl Sim {
+    pub fn new(options: Options) -> Self {
+        let mut physics = Physics::new();
+        let world = world::build(&mut physics);
+        let floor = physics
+            .bodies
+            .iter()
+            .find(|(_, b)| b.is_fixed())
+            .map(|(h, _)| h)
+            .expect("floor");
+        let [x, y, yaw] = options.start;
+        let robot = Robot::build(&mut physics, x as f32, y as f32, yaw as f32);
+        physics.update_queries();
+        let start = Pose2d::new(x, y, yaw);
+        // The map is a square centred on the start that holds the whole apartment whichever way
+        // the robot faces.
+        let reach = [
+            (0.0, 0.0),
+            (WIDTH_M as f64, 0.0),
+            (0.0, DEPTH_M as f64),
+            (WIDTH_M as f64, DEPTH_M as f64),
+        ]
+        .iter()
+        .map(|(cx, cy)| (cx - x).hypot(cy - y))
+        .fold(0.0, f64::max);
+        let size = ((2.0 * (reach + 1.0)) / 2.0).ceil() * 2.0;
+        let mut noise = Noise::new(options.seed);
+        let odom = Odometry::new(&mut noise);
+        Self {
+            physics,
+            world,
+            robot,
+            autonomy: Autonomy::new(size),
+            odom,
+            noise,
+            start,
+            steps: 0,
+            manual: (0.0, 0.0),
+            sent: (0.0, 0.0),
+            autonomous: false,
+            lidar_points: Vec::new(),
+            depth: None,
+            floor,
+            touching: false,
+            bumps: 0,
+            distance_m: 0.0,
+            last_truth: start,
+        }
+    }
+
+    pub fn time_s(&self) -> f64 {
+        self.steps as f64 / STEP_HZ
+    }
+
+    /// Advances one physics step.
+    pub fn step(&mut self) {
+        let dt = 1.0 / STEP_HZ;
+        if self.steps.is_multiple_of(CONTROL_EVERY) {
+            let period = CONTROL_EVERY as f64 * dt;
+            let target = if self.autonomous {
+                self.autonomy.control(period)
+            } else {
+                self.manual
+            };
+            self.sent = (
+                ramp(self.sent.0, target.0, ACCEL * period),
+                ramp(self.sent.1, target.1, ANG_ACCEL * period),
+            );
+            self.robot
+                .drive(&mut self.physics, self.sent.0 as f32, self.sent.1 as f32);
+        }
+        self.robot.update(&mut self.physics, dt as f32);
+        self.physics.step();
+        self.steps += 1;
+        self.odom
+            .step(&self.physics, &self.robot, &mut self.noise, dt);
+        if self.steps.is_multiple_of(LIDAR_EVERY) {
+            let time_s = self.time_s();
+            let scan = sensors::lidar(&self.physics, &self.robot, &mut self.noise, time_s);
+            self.autonomy.on_scan(&scan.scan, self.odom.pose);
+            self.lidar_points = scan.world_points;
+        } else if self.steps.is_multiple_of(CONTROL_EVERY) {
+            self.autonomy.on_odometry(self.odom.pose);
+        }
+        if self.steps.is_multiple_of(DEPTH_EVERY) {
+            let depth = sensors::depth(&self.physics, &self.robot, &mut self.noise);
+            self.autonomy.on_depth(&depth);
+            self.depth = Some(depth);
+        }
+        if self.steps.is_multiple_of(CONTROL_EVERY) {
+            let truth = self.truth();
+            self.distance_m +=
+                (truth.x_m - self.last_truth.x_m).hypot(truth.y_m - self.last_truth.y_m);
+            self.last_truth = truth;
+            let touching = self.bumping();
+            if touching && !self.touching {
+                self.bumps += 1;
+                if std::env::var("RNE_DEBUG_BUMPS").is_ok() {
+                    for &b in &self.robot.bodies() {
+                        for c in self.physics.contacts_of(b) {
+                            let other = self.physics.colliders[c].parent().unwrap();
+                            if other != self.floor {
+                                eprintln!(
+                                    "bump t={:.1} robot body {:?} touches body {:?} at {:?}",
+                                    self.time_s(),
+                                    b,
+                                    other,
+                                    self.physics.colliders[c].position().translation
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            self.touching = touching;
+        }
+    }
+
+    /// Whether the robot touches the building or furniture (anything fixed but the floor).
+    fn bumping(&self) -> bool {
+        self.robot.bodies().iter().any(|&b| {
+            self.physics.contacts_of(b).iter().any(|&c| {
+                let collider = &self.physics.colliders[c];
+                collider.collision_groups().memberships.intersects(ENV)
+                    && collider.parent() != Some(self.floor)
+            })
+        })
+    }
+
+    pub fn set_manual(&mut self, v: f64, w: f64) {
+        self.manual = (v.clamp(-MAX_SPEED, MAX_SPEED), w.clamp(-MAX_TURN, MAX_TURN));
+    }
+
+    /// Hands the base to the autonomy with `task`, or takes it back with `Task::Idle`.
+    pub fn set_task(&mut self, task: Task) {
+        self.autonomous = task != Task::Idle;
+        self.manual = (0.0, 0.0);
+        self.autonomy.set_task(task);
+    }
+
+    /// Goes to a world pose (yaw kept when `face`).
+    pub fn go_to(&mut self, x: f64, y: f64, yaw: Option<f64>) {
+        let goal = self
+            .start
+            .inverse()
+            .compose(Pose2d::new(x, y, yaw.unwrap_or(0.0)));
+        self.set_task(Task::GoTo {
+            goal,
+            face: yaw.is_some(),
+        });
+    }
+
+    /// The chassis' true planar pose in the world.
+    pub fn truth(&self) -> Pose2d {
+        planar(&self.robot.base_pose(&self.physics))
+    }
+
+    /// The robot's own estimate, in the world (through the known start).
+    pub fn estimate_world(&self) -> Pose2d {
+        self.start.compose(self.autonomy.estimate)
+    }
+
+    pub fn odometry_world(&self) -> Pose2d {
+        self.start.compose(self.odom.pose)
+    }
+
+    /// Moves the grasp point to `target` in the base frame with the hand pointing down, fingers
+    /// across a cube turned `yaw` (base frame); false when out of reach.
+    pub fn reach(&mut self, target: [f32; 3], yaw: f32) -> bool {
+        match top_down(target, yaw) {
+            Some(q) => {
+                self.robot.set_arm_goal(q);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The item held between both fingers, if any.
+    pub fn held_item(&self) -> Option<&str> {
+        self.world.items.iter().find_map(|item| {
+            let contacts = self.physics.contacts_of(item.body);
+            let left = self.physics.bodies[self.robot.fingers[0]].colliders();
+            let right = self.physics.bodies[self.robot.fingers[1]].colliders();
+            let touches = |side: &[ColliderHandle]| contacts.iter().any(|c| side.contains(c));
+            (touches(left) && touches(right)).then_some(item.name.as_str())
+        })
+    }
+
+    /// What the page shows each frame.
+    pub fn status(&self) -> Status {
+        let truth = self.truth();
+        let estimate = self.estimate_world();
+        let odom = self.odometry_world();
+        let path = self
+            .autonomy
+            .path
+            .as_ref()
+            .map(|p| {
+                p.waypoints()
+                    .iter()
+                    .flat_map(|w| {
+                        let q = self.start.compose(*w);
+                        [q.x_m as f32, q.y_m as f32]
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let goal = match &self.autonomy.task {
+            Task::GoTo { goal, .. } => {
+                let g = self.start.compose(*goal);
+                Some([g.x_m, g.y_m, g.yaw_rad])
+            }
+            _ => None,
+        };
+        let loop_closures = self.autonomy.slam().loop_edge_indices().len();
+        Status {
+            time_s: self.time_s(),
+            truth: pose(truth),
+            estimate: pose(estimate),
+            odometry: pose(odom),
+            slam_error_m: (truth.x_m - estimate.x_m).hypot(truth.y_m - estimate.y_m),
+            odometry_error_m: (truth.x_m - odom.x_m).hypot(truth.y_m - odom.y_m),
+            autonomous: self.autonomous,
+            task: match self.autonomy.task {
+                Task::Idle => "idle",
+                Task::GoTo { .. } => "goto",
+                Task::Explore => "explore",
+            },
+            nav: self.autonomy.state.clone(),
+            path,
+            goal,
+            keyframes: self.autonomy.keyframes,
+            loop_closures,
+            map_version: self.autonomy.map_version,
+            distance_m: self.distance_m,
+            bumps: self.bumps,
+            command: [self.sent.0, self.sent.1],
+            arm: self.robot.arm_angles(&self.physics),
+            arm_goal: self.robot.arm_goal(),
+            gripper_closed: self.robot.gripper_closed(),
+            gripper_gap_m: self.robot.gripper_gap(&self.physics),
+            holding: self.held_item().map(str::to_string),
+        }
+    }
+
+    /// The map for drawing: per cell 0 unknown, 1 free, 2 occupied (SLAM), 3 obstacle seen only
+    /// by the depth camera, 4 too close to an obstacle for the base; and its geometry.
+    pub fn map(&mut self) -> (Vec<u8>, MapInfo) {
+        let slam_grid = self.autonomy.slam().grid().clone();
+        let merged = self.autonomy.merged_grid().clone();
+        let costmap = self.autonomy.costmap().cloned();
+        let (w, h) = (merged.width(), merged.height());
+        let mut cells = vec![0u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let c = GridCoord {
+                    x: x as isize,
+                    y: y as isize,
+                };
+                let i = y * w + x;
+                cells[i] = if slam_grid.is_occupied(c) {
+                    2
+                } else if merged.is_occupied(c) {
+                    3
+                } else if costmap.as_ref().and_then(|m| m.cost_at(c)) == Some(COST_LETHAL)
+                    && merged.is_known(c)
+                {
+                    4
+                } else if merged.is_free(c) {
+                    1
+                } else {
+                    0
+                };
+            }
+        }
+        let origin = self.start.compose(merged.origin());
+        (
+            cells,
+            MapInfo {
+                width: w,
+                height: h,
+                resolution_m: merged.resolution_m(),
+                origin: [origin.x_m, origin.y_m, origin.yaw_rad],
+            },
+        )
+    }
+}
+
+fn ramp(from: f64, to: f64, step: f64) -> f64 {
+    from + (to - from).clamp(-step, step)
+}
+
+fn pose(p: Pose2d) -> [f64; 3] {
+    [p.x_m, p.y_m, p.yaw_rad]
+}
+
+#[derive(Debug, Serialize)]
+pub struct Status {
+    pub time_s: f64,
+    pub truth: [f64; 3],
+    pub estimate: [f64; 3],
+    pub odometry: [f64; 3],
+    pub slam_error_m: f64,
+    pub odometry_error_m: f64,
+    pub autonomous: bool,
+    pub task: &'static str,
+    pub nav: NavState,
+    /// World x, y pairs.
+    pub path: Vec<f32>,
+    pub goal: Option<[f64; 3]>,
+    pub keyframes: usize,
+    pub loop_closures: usize,
+    pub map_version: u64,
+    pub distance_m: f64,
+    pub bumps: usize,
+    pub command: [f64; 2],
+    pub arm: [f32; 5],
+    pub arm_goal: [f32; 5],
+    pub gripper_closed: bool,
+    pub gripper_gap_m: f32,
+    pub holding: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MapInfo {
+    pub width: usize,
+    pub height: usize,
+    pub resolution_m: f64,
+    /// The grid's corner cell origin in the world: x, y, yaw.
+    pub origin: [f64; 3],
+}

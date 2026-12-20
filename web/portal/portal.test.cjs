@@ -25,11 +25,11 @@ assert.equal(language(site, ['en-GB']), 'en');
 assert.equal(language(`${site}?lang=fr`, []), 'en');
 
 // Every link on the page goes to a deployed page or off the site, and every deployed page has
-// a card. The workflow puts g1/, vio_sim/ and lidar_sim/ beside this page.
+// a card. The workflow puts g1/, vio_sim/, lidar_sim/ and robot_sim/ beside this page.
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
 const local = hrefs.filter((h) => !/^https?:/.test(h));
-assert.deepEqual(local.sort(), ['g1/', 'lidar_sim/', 'vio_sim/']);
+assert.deepEqual(local.sort(), ['g1/', 'lidar_sim/', 'robot_sim/', 'vio_sim/']);
 const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/pages.yml'), 'utf8');
 for (const dir of local) assert.ok(workflow.includes(`site/${dir}`), `pages.yml deploys site/${dir}`);
 // Each block of text has both languages.
