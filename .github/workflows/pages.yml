@@ -6,6 +6,7 @@ on:
       - "web/rne_web_viewer/**"
       - "web/vio_sim/**"
       - "web/lidar_sim/**"
+      - "web/portal/**"
       - "assets/environments/voxel51_drjohnson_3dgs/**"
       - "crates/**"
       - "assets/robots/g1_description/**"
@@ -15,6 +16,7 @@ on:
       - "web/rne_web_viewer/**"
       - "web/vio_sim/**"
       - "web/lidar_sim/**"
+      - "web/portal/**"
       - "assets/environments/voxel51_drjohnson_3dgs/**"
       - "crates/**"
       - "assets/robots/g1_description/**"
@@ -59,6 +61,10 @@ jobs:
           node web/rne_web_viewer/controls.test.cjs
           node web/rne_web_viewer/replay.test.cjs
           node web/rne_web_viewer/scene_editor.test.cjs
+      - name: Check the top page
+        run: |
+          node --check web/portal/portal.js
+          node web/portal/portal.test.cjs
       - name: Check the visual-inertial SLAM simulator
         run: |
           for f in web/vio_sim/*.js; do node --check "$f"; done
@@ -83,17 +89,26 @@ jobs:
       - name: Build a relocatable static bundle
         working-directory: web/rne_web_viewer
         run: trunk build --release --public-url "./"
+      # The site: the top page (web/portal) at the root, the G1 playground in g1/, the
+      # simulators beside it. The top page forwards old G1 links (they carry a hash) to g1/.
+      - name: Assemble the site
+        run: |
+          rm -rf site
+          mkdir -p site
+          cp -r web/rne_web_viewer/dist site/g1
+          cp web/portal/index.html web/portal/portal.js site/
+          test -f site/g1/index.html
       # The simulator is static JavaScript; its estimator is visloc-rs's
       # wasm build at the commit in web/vio_sim/VISLOC_REV.
       - name: Build the visual-inertial SLAM simulator
         run: |
           web/vio_sim/build.sh
           web/vio_sim/tools/make_scenes.sh
-          mkdir -p web/rne_web_viewer/dist/vio_sim
-          cp -r web/vio_sim/index.html web/vio_sim/*.js web/vio_sim/vendor web/vio_sim/pkg web/vio_sim/scenes web/rne_web_viewer/dist/vio_sim/
-          test -f web/rne_web_viewer/dist/vio_sim/scenes/drjohnson.splat
-          test -f web/rne_web_viewer/dist/vio_sim/pkg/visloc_wasm_bg.wasm
-          test -f web/rne_web_viewer/dist/vio_sim/vendor/three.js
+          mkdir -p site/vio_sim
+          cp -r web/vio_sim/index.html web/vio_sim/*.js web/vio_sim/vendor web/vio_sim/pkg web/vio_sim/scenes site/vio_sim/
+          test -f site/vio_sim/scenes/drjohnson.splat
+          test -f site/vio_sim/pkg/visloc_wasm_bg.wasm
+          test -f site/vio_sim/vendor/three.js
       # The LiDAR simulator's sensors are ./sensor (rne_sensor's Mid-360 model) built with
       # wasm-bindgen; its SLAM is lidar_slam's Emscripten build at web/lidar_sim/LIDARSLAM_REV.
       # The headless test runs that SLAM on the simulated data and gates its errors.
@@ -102,15 +117,15 @@ jobs:
           web/lidar_sim/build.sh --node
           for f in web/lidar_sim/*.js; do node --check "$f"; done
           node --test web/lidar_sim/lidar_sim.test.mjs
-          mkdir -p web/rne_web_viewer/dist/lidar_sim/pkg
-          cp -r web/lidar_sim/index.html web/lidar_sim/*.js web/lidar_sim/vendor web/rne_web_viewer/dist/lidar_sim/
-          cp web/lidar_sim/pkg/*.js web/lidar_sim/pkg/*.wasm web/lidar_sim/pkg/*.json web/rne_web_viewer/dist/lidar_sim/pkg/
-          test -f web/rne_web_viewer/dist/lidar_sim/pkg/rne_lidar_sim_bg.wasm
-          test -f web/rne_web_viewer/dist/lidar_sim/pkg/slam_web.wasm
-          test -f web/rne_web_viewer/dist/lidar_sim/pkg/slam_backend.wasm
+          mkdir -p site/lidar_sim/pkg
+          cp -r web/lidar_sim/index.html web/lidar_sim/*.js web/lidar_sim/vendor site/lidar_sim/
+          cp web/lidar_sim/pkg/*.js web/lidar_sim/pkg/*.wasm web/lidar_sim/pkg/*.json site/lidar_sim/pkg/
+          test -f site/lidar_sim/pkg/rne_lidar_sim_bg.wasm
+          test -f site/lidar_sim/pkg/slam_web.wasm
+          test -f site/lidar_sim/pkg/slam_backend.wasm
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: web/rne_web_viewer/dist
+          path: site
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build

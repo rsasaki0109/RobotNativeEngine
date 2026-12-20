@@ -2,6 +2,7 @@
 (function(root) {
 "use strict";
 const english = {
+  "← シミュレータ一覧": "← All simulators",
   "CHECKPOINT RUN · 金色の輪を順番に4つ通過": "CHECKPOINT RUN · Pass through the four gold rings in order",
   "未開始 · ミッション開始でスタート": "Not started · Select Start mission to begin",
   "ミッション開始／再挑戦": "Start mission / Retry",

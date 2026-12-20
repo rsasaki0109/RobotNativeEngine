@@ -18,6 +18,7 @@ const TEXT = {
     h_sensors: 'センサ', imu_noise: 'IMU ノイズとバイアス', range_noise: 'LiDAR 測距ノイズ（1σ）', seed: '乱数シード',
     h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
     place_hint: 'オドメトリがずれていても再訪を見つけます。倉庫の通路のような似た場所は、ドリフトゲート（オドメトリの向きのずれで説明できる分しか補正を許さない）で除きます。オフではオドメトリの位置の近くだけを探します。',
+    back: '← シミュレータ一覧',
     link: '設定のリンクをコピー', results: '結果をダウンロード（.json）',
     link_loaded: 'このリンクの設定を読み込みました。開始を押すと実行します。', link_copied: 'コピーしました。', link_manual: '上のリンクをコピーしてください。',
     record: '走行を ROS 2 bag（MCAP）として記録', bag: 'bag をダウンロード（.mcap）',
@@ -80,6 +81,7 @@ function applyLanguage() {
   updateLabels();
   setStatus(statusKey, statusArgs, statusClass);
   $('pause').textContent = tr(paused ? 'resume' : 'pause');
+  $('back-link').href = `../?lang=${lang}`;
   showRecording();
 }
 
