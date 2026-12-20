@@ -579,6 +579,36 @@ impl Rig {
         })
     }
 
+    /// Appends a match to `DIR/meetings.txt`, for solving every drone's
+    /// map together after the flight: this frame's time, the other drone
+    /// (from 1), its frame's time, this camera in that camera's frame
+    /// (`OpenCV` axes) as `tx ty tz qx qy qz qw`, the inliers, and whether
+    /// the match passed the gate.
+    pub(crate) fn log_match(&self, peer: usize, peer_t: i64, found: &PeerMatch, kept: bool) {
+        let (p, q) = (found.translation, found.rotation);
+        let line = format!(
+            "{} {} {peer_t} {} {} {} {} {} {} {} {} {}\n",
+            found.t,
+            peer + 1,
+            p.x,
+            p.y,
+            p.z,
+            q.x,
+            q.y,
+            q.z,
+            q.w,
+            found.inliers,
+            u8::from(kept)
+        );
+        let path = self.dir.join("meetings.txt");
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("open meetings.txt");
+        file.write_all(line.as_bytes()).expect("write meetings.txt");
+    }
+
     /// Tells the server where the body was at frame `t` (the server's `A`),
     /// with the position (m) and yaw (degrees) noise; whether it took it.
     pub(crate) fn add_prior(

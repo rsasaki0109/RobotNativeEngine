@@ -969,6 +969,9 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     );
     let off = (placed_i.translation - est.translation).length();
     let tag = drones[i].tag(m);
+    drones[i]
+        .rig
+        .log_match(j, snapshot.t, &found, off <= MEET_GATE_M);
     if off > MEET_GATE_M {
         println!(
             "{tag}{time_s:5.1}s match to drone {}'s frame dropped: {} inliers, {off:.1} m from the estimate",
