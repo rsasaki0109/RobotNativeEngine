@@ -126,13 +126,13 @@ match.
 ## What it shows
 
 Results from `LIDAR_SIM_FULL=1 node --test web/lidar_sim/lidar_sim.test.mjs` at
-seed 1. Place recognition is off, as is the page's default.
+seed 1, with place recognition (ScanContext), as is the page's default.
 
 | Scene, platform | Distance | Odometry ATE | SLAM ATE | Loops |
 | --- | --- | --- | --- | --- |
 | office, handheld, 2 laps | 228 m | 0.060 m | 0.099 m | 2 |
 | campus, cart at 3 m/s, 1 lap | 327 m | 0.495 m | 0.393 m | 1 |
-| warehouse, wheeled, 2 laps | 463 m | 0.032 m | 0.078 m | 7 |
+| warehouse, wheeled, 2 laps | 463 m | 0.032 m | 0.076 m | 6 |
 
 ATE is the error after the best yaw-and-translation alignment. The page draws
 the estimates through the start pose only, so the drift on screen is the
@@ -145,14 +145,21 @@ estimate's own.
   height.
 - **Outdoors, at 3 m/s, the odometry drifts by half a metre** over the lap.
   Closing the loop at the end brings the final error from 0.47 m to 0.04 m.
-- **Place recognition (ScanContext) fails in the warehouse.** Its aisles look
-  alike, so it closes false loops, and the SLAM's ATE goes from 0.08 m to
-  0.69 m. It is off by default and can be switched on to see this.
+- **The warehouse's aisles look alike.** Before lidar_slam 3ddfb2f
+  (rsasaki0109/lidar_slam#797), ScanContext matched an aisle with its mirror
+  image across the warehouse, driven the other way (a 37 m, 167° correction),
+  and the SLAM's ATE went from 0.08 m to 0.71 m. lidar_slam's drift gate now
+  allows a loop only the correction its heading drift can explain (2% of the
+  travel, plus the travel times the correction's rotation, and the rotation
+  at most 5° + 0.1° per metre), so look-alikes are rejected and the six true
+  loops kept.
 
 ## Speed
 
 A frame costs about 50 ms of simulation, 10 to 20 ms of odometry and a few ms of
-backend on a desktop CPU. Indoors that is about real time; the page reports the
+backend on a desktop CPU (in the warehouse about 27 ms of backend, most of it
+registering the place recognition's candidates; the backend runs in its own
+worker, so the simulation does not wait for it). Indoors that is about real time; the page reports the
 ratio. Almost all of the simulation time is `rne_sensor`'s per-ray model,
 about 1.3 µs a ray natively. The scene's raycasts take 0.15 µs a ray, as
 `cargo test --release -- --ignored --nocapture` shows.

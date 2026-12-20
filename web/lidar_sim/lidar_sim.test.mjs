@@ -155,7 +155,7 @@ async function loadModules() {
 let modules = null;
 const getModules = () => (modules ||= loadModules());
 
-/** One run as the page does it (place recognition off, the page's default). */
+/** One run as the page does it (with place recognition, the page's default). */
 async function run({ scene: sceneId, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null }) {
   const m = await getModules();
   const scene = SCENES[sceneId];
@@ -164,7 +164,7 @@ async function run({ scene: sceneId, platform: platformId, laps, seconds = Infin
   const sim = new m.LidarSim(sceneJson(scene), JSON.stringify({ ...platform.options, start, seed }));
   const pipeline = new Pipeline({
     sim, odometry: m.odometry, backend: backend ? m.backend : null, odometryParams: m.odometryParams,
-    preset: platform.preset, backendParams: { ...m.backendParams, use_scan_context: false },
+    preset: platform.preset, backendParams: m.backendParams,
     start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder,
   });
   const autopilot = new Autopilot(scene.route, { laps: laps ?? scene.laps, cruise: platform.cruise });
