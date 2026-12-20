@@ -36,7 +36,7 @@ self.onmessage = (e) => {
 async function start(m) {
   const mods = await loadModules();
   if (current) current.backend.free();
-  const backendParams = Object.assign({}, mods.backendParams, m.backendParams || {});
+  const backendParams = Object.assign({}, mods.backendParams, LidarSimPipeline.SIM_BACKEND_PARAMS, m.backendParams || {});
   const state = {
     run: m.run,
     backend: new LidarSimPipeline.Backend({ backend: mods.backend, backendParams }),

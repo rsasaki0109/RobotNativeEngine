@@ -2,10 +2,11 @@
 // graph backend) and the three.js view of the scene, the scan, the map, the trajectories and the
 // loop edges. The world is z-up, in metres.
 import * as THREE from './vendor/three.js';
-import { OrbitControls } from './vendor/three.js';
+import { OrbitControls, GLTFLoader } from './vendor/three.js';
 import * as share from './share.js';
 
 const { SCENES, PLATFORMS, startOf } = self.LidarSimScenes;
+const { readGlb, writeGlb, triangulateScene } = self.LidarSimGltf;
 const { Track, compose } = self.LidarSimPipeline;
 
 // --- text --------------------------------------------------------------------------------------
@@ -19,6 +20,14 @@ const TEXT = {
     h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
     place_hint: 'オドメトリがずれていても再訪を見つけます。倉庫の通路のような似た場所は、ドリフトゲート（オドメトリの向きのずれで説明できる分しか補正を許さない）で除きます。オフではオドメトリの位置の近くだけを探します。',
     back: '← シミュレータ一覧',
+    model: '3D モデル', model_none: 'なし（箱と円柱）', model_bundled: 'シーンのモデル', model_file: '.glb ファイルから…',
+    model_keep: 'モデルに加えて箱と円柱も残す', blockout: 'シーンのレイアウトをダウンロード（.glb）',
+    m_loading: (name) => `${name} を読み込み中…`,
+    m_info: (name, tris, mats, size) => `${name}: 三角形 ${tris.toLocaleString()}、マテリアル ${mats}、${size} m。LiDAR はこのモデルに当たり、床から 5 cm〜センサの 0.3 m 上の部分が通れません。`,
+    m_blocked: (n) => `ルートの ${(n / 10).toFixed(1)} m 分がモデルでふさがっています（赤い点）。ルート沿いに幅を空けてください。`,
+    m_clear: 'ルートは通れます。',
+    m_error: (msg) => `モデルを読めません: ${msg}`,
+    m_none_bundled: 'このシーンにはまだモデルがありません（models/README.md）。',
     link: '設定のリンクをコピー', results: '結果をダウンロード（.json）',
     link_loaded: 'このリンクの設定を読み込みました。開始を押すと実行します。', link_copied: 'コピーしました。', link_manual: '上のリンクをコピーしてください。',
     record: '走行を ROS 2 bag（MCAP）として記録', bag: 'bag をダウンロード（.mcap）',
@@ -61,6 +70,12 @@ const TEXT = {
     p_wheeled: 'A wheeled robot, 0.6 m up: only a little vibration on a flat floor. RKO-LIO Mid-360 default preset.',
     p_quadruped: 'A quadruped trotting at 3 Hz, 0.45 m up: quick bob and sway. RKO-LIO walking preset.',
     p_cart: 'A cart, 1.0 m up, up to 4 m/s: fast, with vibration. RKO-LIO Mid-360 default preset.',
+    m_loading: (name) => `Loading ${name}…`,
+    m_info: (name, tris, mats, size) => `${name}: ${tris.toLocaleString()} triangles, ${mats} materials, ${size} m. The LiDAR sees the model; the platform cannot pass through it from 5 cm above the floor to 0.3 m above the sensor.`,
+    m_blocked: (n) => `The model blocks ${(n / 10).toFixed(1)} m of the route (red dots): leave the route clear.`,
+    m_clear: 'The route is clear.',
+    m_error: (msg) => `Cannot read the model: ${msg}`,
+    m_none_bundled: 'This scene has no model yet (models/README.md).',
   },
 };
 const english = {};
@@ -82,6 +97,7 @@ function applyLanguage() {
   setStatus(statusKey, statusArgs, statusClass);
   $('pause').textContent = tr(paused ? 'resume' : 'pause');
   $('back-link').href = `../?lang=${lang}`;
+  if (modelNote) $('model-info').textContent = tr(...modelNote);
   showRecording();
 }
 
@@ -111,8 +127,121 @@ $('scene').addEventListener('change', () => {
   fillSelects();
   $('laps').value = SCENES[$('scene').value].laps;
   updateLabels();
-  buildWorld(SCENES[$('scene').value]);
+  $('model').options[1].disabled = !SCENES[$('scene').value].model;
+  if (model?.source === 'bundled') loadModel();
+  else buildWorld(SCENES[$('scene').value]);
 });
+// --- world models (gltf.js; models/README.md) --------------------------------------------------
+// The model in use: { name, buffer (the GLB), mesh (readGlb's triangles), source ('bundled' or
+// 'file') }, or null for the scene's boxes and cylinders.
+let model = null;
+let modelNote = null;  // [key, ...args] of the model's line under the select
+let modelLoad = 0;
+function showModelNote(key, ...args) {
+  modelNote = key ? [key, ...args] : null;
+  $('model-info').textContent = key ? tr(key, ...args) : '';
+}
+function modelSummary() {
+  const b = model.mesh.bounds;
+  const size = [b[3] - b[0], b[4] - b[1], b[5] - b[2]].map((v) => v.toFixed(1)).join(' × ');
+  return [model.name, model.mesh.triangles, model.mesh.materialTable.length, size];
+}
+function showBlocked(points, count) {
+  const flat = new Float32Array(points.length * 3);
+  points.forEach(([x, y], i) => flat.set([x, y, 0.08], 3 * i));
+  blockedPoints.geometry.setAttribute('position', new THREE.BufferAttribute(flat, 3));
+  $('model-info').textContent = `${tr('m_info', ...modelSummary())} ${count ? tr('m_blocked', count) : tr('m_clear')}`;
+  modelNote = null;
+}
+function clearModelView() {
+  modelGroup.traverse((o) => {
+    o.geometry?.dispose();
+    for (const mat of [].concat(o.material || [])) {
+      for (const v of Object.values(mat)) if (v && v.isTexture) v.dispose();
+      mat.dispose();
+    }
+  });
+  modelGroup.clear();
+  blockedPoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
+}
+async function setModel(name, buffer, source) {
+  const id = ++modelLoad;
+  const mesh = readGlb(buffer);  // throws on a file the simulator cannot use
+  if (!mesh.triangles) throw new Error('no triangles');
+  // The view: three.js's loader, for textures and colours as authored.
+  const gltf = await new GLTFLoader().parseAsync(buffer.slice(0), '');
+  if (id !== modelLoad) return;
+  clearModelView();
+  // Ceilings and roofs are scanned but not drawn: they would hide the view (models/README.md).
+  gltf.scene.traverse((o) => {
+    const names = [o.name, ...[].concat(o.material || []).map((mat) => mat.name)];
+    if (names.some((n) => /ceiling|roof/i.test(n || ''))) o.visible = false;
+  });
+  modelGroup.add(gltf.scene);
+  model = { name, buffer, mesh, source };
+  $('model').value = source;
+  showModelNote('m_info', ...modelSummary());
+  buildWorld(SCENES[$('scene').value]);
+}
+function dropModel(note) {
+  modelLoad += 1;
+  model = null;
+  clearModelView();
+  showModelNote(note);
+  buildWorld(SCENES[$('scene').value]);
+}
+async function loadModel(e) {
+  const choice = $('model').value;
+  const scene = SCENES[$('scene').value];
+  try {
+    if (choice === 'file') {
+      // A file picker needs the user's click; a settings link cannot bring a file along.
+      if (e && e.isTrusted === false) { $('model').value = model?.source ?? ''; return; }
+      $('model-file').click();
+    } else if (choice === 'bundled') {
+      if (!scene.model) { $('model').value = ''; dropModel('m_none_bundled'); return; }
+      showModelNote('m_loading', scene.model);
+      const response = await fetch(scene.model);
+      if (!response.ok) throw new Error(`${scene.model}: HTTP ${response.status}`);
+      await setModel(scene.model, await response.arrayBuffer(), 'bundled');
+    } else {
+      dropModel(null);
+    }
+  } catch (err) {
+    $('model').value = '';
+    dropModel(null);
+    showModelNote('m_error', String(err?.message ?? err));
+  }
+}
+$('model').addEventListener('change', loadModel);
+$('model-file').addEventListener('change', async () => {
+  const file = $('model-file').files[0];
+  $('model-file').value = '';
+  if (!file) { $('model').value = model?.source ?? ''; return; }
+  try {
+    showModelNote('m_loading', file.name);
+    await setModel(file.name, await file.arrayBuffer(), 'file');
+  } catch (err) {
+    $('model').value = '';
+    dropModel(null);
+    showModelNote('m_error', String(err?.message ?? err));
+  }
+});
+// A file input's dialog can close without a change event: put the select back on focus.
+window.addEventListener('focus', () => setTimeout(() => {
+  if ($('model').value === 'file' && model?.source !== 'file') $('model').value = model?.source ?? '';
+}, 500));
+$('model-keep').addEventListener('change', () => buildWorld(SCENES[$('scene').value]));
+$('blockout').addEventListener('click', () => {
+  const scene = SCENES[$('scene').value];
+  const glb = writeGlb(triangulateScene(scene, { reflectivity: { floor: 0.3, ground: 0.25, wall: 0.6, building: 0.55 } }));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([glb], { type: 'model/gltf-binary' }));
+  a.download = `${scene.id}_layout.glb`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+
 $('platform').addEventListener('change', () => { $('platform-hint').textContent = tr(`p_${$('platform').value}`); });
 for (const id of ['laps', 'imu', 'range']) $(id).addEventListener('input', updateLabels);
 $('lang').addEventListener('click', () => { lang = lang === 'ja' ? 'en' : 'ja'; applyLanguage(); });
@@ -149,8 +278,19 @@ const COLORS = {
   plant: 0x4f8a55, upright: 0x3d6fb3, beam: 0xd9822b, pallet: 0xb58b57, forklift: 0xe0b23c,
   building: 0x8e98a3, car: 0x7a8fb0, curb: 0x777777, bench: 0x8c7a62, trunk: 0x6b4f37, crown: 0x4d7f46, pole: 0xaaaaaa,
 };
+// The scene's geometry: the primitives (worldGroup, rebuilt per scene) and a model (modelGroup).
+const worldRoot = new THREE.Group();
+scene3.add(worldRoot);
 const worldGroup = new THREE.Group();
-scene3.add(worldGroup);
+const modelGroup = new THREE.Group();
+// glTF is +Y up; the world is z-up.
+modelGroup.rotation.x = Math.PI / 2;
+worldRoot.add(worldGroup, modelGroup);
+const blockedPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xe5655b, size: 7, sizeAttenuation: false, depthTest: false }));
+// Drawn over the model: the dots are inside what blocks the route.
+blockedPoints.renderOrder = 10;
+blockedPoints.frustumCulled = false;
+worldRoot.add(blockedPoints);
 function buildWorld(scene) {
   for (const c of [...worldGroup.children]) {
     worldGroup.remove(c);
@@ -168,7 +308,8 @@ function buildWorld(scene) {
     return materials.get(kind);
   };
   const edges = new THREE.LineBasicMaterial({ color: 0x6d7680, transparent: true, opacity: 0.55 });
-  for (const b of scene.boxes) {
+  const primitives = !model || $('model-keep').checked;
+  for (const b of primitives ? scene.boxes : []) {
     if (b.hidden) continue;
     const geometry = new THREE.BoxGeometry(...b.size);
     const mesh = new THREE.Mesh(geometry, material(b.kind));
@@ -183,7 +324,7 @@ function buildWorld(scene) {
       worldGroup.add(lines);
     }
   }
-  for (const c of scene.cylinders) {
+  for (const c of primitives ? scene.cylinders : []) {
     const h = c.z_m[1] - c.z_m[0];
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(c.radius_m, c.radius_m, h, 16), material(c.kind));
     mesh.rotation.x = Math.PI / 2;
@@ -471,6 +612,7 @@ function clearRun() {
   for (const cloud of submapClouds.values()) { mapRoot.remove(cloud.object); cloud.object.geometry.dispose(); }
   submapClouds.clear();
   scanPoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
+  blockedPoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
   loopLines.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
   nodePoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
   errorSeries = { odom: [], slam: [] };
@@ -491,6 +633,7 @@ function startRun() {
     imuNoise: Number($('imu').value), rangeNoise: Number($('range').value) / 100,
     backend: $('backend').checked, manual: $('drive').value === 'manual', laps: Number($('laps').value),
     speed: Number($('speed').value), record: $('record').checked,
+    model: model ? { name: model.name, keepScene: $('model-keep').checked } : null,
   };
   recording = config.record ? { frames: 0, bytes: 0, full: false, finished: false } : recording;
   showRecording();
@@ -503,7 +646,14 @@ function startRun() {
     backendWorker.postMessage({ type: 'start', run: runId, port: channel.port2,
       backendParams: { use_scan_context: $('place').checked } }, [channel.port2]);
   }
-  odometryWorker.postMessage(Object.assign({ type: 'start', port: channel.port1 }, config), [channel.port1]);
+  const start = Object.assign({ type: 'start', port: channel.port1 }, config);
+  const transfer = [channel.port1];
+  if (model) {
+    // A copy: the page keeps the model for the next run.
+    start.model = Object.assign({ buffer: model.buffer.slice(0) }, config.model);
+    transfer.push(start.model.buffer);
+  }
+  odometryWorker.postMessage(start, transfer);
   running = true;
   paused = false;
   window.lidarSim.done = false;
@@ -519,6 +669,10 @@ function startRun() {
 }
 
 function onStarted(m) {
+  if (m.model) {
+    config.model = Object.assign(config.model, { triangles: m.model.triangles, materials: m.model.materials, blocked_route_m: m.model.blockedCount / 10 });
+    showBlocked(m.model.blocked, m.model.blockedCount);
+  }
   track = new Track(m.start, m.sensorHeight);
   config.sensorHeight = m.sensorHeight;
   mapRoot.matrix.copy(matrixOf(track.startTransform));
@@ -735,7 +889,7 @@ $('pause').addEventListener('click', () => {
   $('pause').textContent = tr(paused ? 'resume' : 'pause');
 });
 $('speed').addEventListener('change', () => odometryWorker.postMessage({ type: 'speed', factor: Number($('speed').value) }));
-for (const [id, object] of [['show-world', worldGroup], ['show-scan', scanPoints], ['show-map', mapRoot], ['show-odom', odomLine.object]]) {
+for (const [id, object] of [['show-world', worldRoot], ['show-scan', scanPoints], ['show-map', mapRoot], ['show-odom', odomLine.object]]) {
   $(id).addEventListener('change', () => { object.visible = $(id).checked; });
 }
 
@@ -792,7 +946,7 @@ updateLabels();
 // --- links and results (share.js) -------------------------------------------------------------
 // What a settings link carries: the world, the sensors, the SLAM and the speed, in the order
 // they depend on each other (a scene sets its platforms and laps).
-const SHARED = ['scene', 'platform', 'drive', 'laps', 'imu', 'range', 'seed', 'backend', 'place', 'speed'];
+const SHARED = ['scene', 'platform', 'drive', 'laps', 'model', 'model-keep', 'imu', 'range', 'seed', 'backend', 'place', 'speed'];
 let linkNote = null;
 const settingsLink = () => share.link(location.href, document, 'lidar_sim', SHARED);
 function showLink(url, note) {
@@ -837,5 +991,6 @@ $('results').addEventListener('click', () => {
   if (r) share.downloadJson(document, `lidar_sim_${config.scene}_${config.platform}_seed${config.seed}_results.json`, r);
 });
 window.lidarSim.results = results;
+$('model').options[1].disabled = !SCENES[$('scene').value].model;
 buildWorld(SCENES[$('scene').value]);
 requestAnimationFrame(animate);

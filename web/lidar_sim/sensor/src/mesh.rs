@@ -1,0 +1,741 @@
+//! Triangle meshes in the scene: a bounding-volume hierarchy for the LiDAR's rays, and a 2D
+//! occupancy grid of what the platform would run into.
+//!
+//! Everything here is z-up and in metres, like the rest of the crate. Vertices are stored as
+//! `f32` (a scene of a million triangles is 36 MB) and intersected in `f64`.
+
+/// A triangle mesh with a material index per triangle.
+#[derive(Clone, Debug, Default)]
+pub struct MeshInput {
+    /// Vertex positions, x y z per vertex, z-up, in metres.
+    pub positions: Vec<f32>,
+    /// Three vertex indices per triangle.
+    pub indices: Vec<u32>,
+    /// One material index per triangle (into the materials given with the mesh), or empty for
+    /// material 0 everywhere.
+    pub materials: Vec<u16>,
+}
+
+impl MeshInput {
+    /// Checks the indices against the positions and the material count.
+    pub fn validate(&self, material_count: usize) -> Result<(), String> {
+        if !self.positions.len().is_multiple_of(3) {
+            return Err("mesh: positions must be x y z triples".into());
+        }
+        if !self.indices.len().is_multiple_of(3) {
+            return Err("mesh: indices must come three per triangle".into());
+        }
+        let vertices = self.positions.len() / 3;
+        if let Some(bad) = self.indices.iter().find(|&&i| i as usize >= vertices) {
+            return Err(format!("mesh: index {bad} is past the {vertices} vertices"));
+        }
+        if let Some(bad) = self.positions.iter().find(|p| !p.is_finite()) {
+            return Err(format!("mesh: a position is not finite ({bad})"));
+        }
+        let triangles = self.indices.len() / 3;
+        if !self.materials.is_empty() {
+            if self.materials.len() != triangles {
+                return Err(format!(
+                    "mesh: {} material indices for {triangles} triangles",
+                    self.materials.len()
+                ));
+            }
+            if let Some(bad) = self
+                .materials
+                .iter()
+                .find(|&&m| m as usize >= material_count.max(1))
+            {
+                return Err(format!(
+                    "mesh: material {bad} is past the {material_count} materials"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Node {
+    min: [f32; 3],
+    max: [f32; 3],
+    // A leaf: `count` triangles of `order` from `first`. An inner node (count 0): children
+    // `first` and `first + 1`.
+    first: u32,
+    count: u32,
+}
+
+/// The triangles and their hierarchy.
+#[derive(Clone, Debug, Default)]
+pub struct TriMesh {
+    // Three vertices per triangle, in the order of `order`'s leaves.
+    tris: Vec<[[f32; 3]; 3]>,
+    // The original triangle index of each entry of `tris` (ties go to the lower one).
+    ids: Vec<u32>,
+    materials: Vec<u16>,
+    nodes: Vec<Node>,
+}
+
+const LEAF_SIZE: usize = 4;
+const BINS: usize = 12;
+
+fn grow(min: &mut [f32; 3], max: &mut [f32; 3], p: [f32; 3]) {
+    for k in 0..3 {
+        min[k] = min[k].min(p[k]);
+        max[k] = max[k].max(p[k]);
+    }
+}
+
+fn area(min: [f32; 3], max: [f32; 3]) -> f32 {
+    let e = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+    if e[0] < 0.0 {
+        return 0.0;
+    }
+    2.0 * (e[0] * e[1] + e[1] * e[2] + e[2] * e[0])
+}
+
+impl TriMesh {
+    /// Builds the hierarchy over `input`'s triangles (degenerate ones are dropped).
+    pub fn new(input: &MeshInput) -> Self {
+        let p = &input.positions;
+        let vertex = |i: u32| {
+            let i = i as usize * 3;
+            [p[i], p[i + 1], p[i + 2]]
+        };
+        let mut tris = Vec::with_capacity(input.indices.len() / 3);
+        let mut ids = Vec::with_capacity(tris.capacity());
+        let mut materials = Vec::with_capacity(tris.capacity());
+        for (t, idx) in input.indices.chunks_exact(3).enumerate() {
+            let v = [vertex(idx[0]), vertex(idx[1]), vertex(idx[2])];
+            let e1 = sub32(v[1], v[0]);
+            let e2 = sub32(v[2], v[0]);
+            let n = cross(
+                [e1[0] as f64, e1[1] as f64, e1[2] as f64],
+                [e2[0] as f64, e2[1] as f64, e2[2] as f64],
+            );
+            if n[0] * n[0] + n[1] * n[1] + n[2] * n[2] <= 1e-18 {
+                continue;
+            }
+            tris.push(v);
+            ids.push(t as u32);
+            materials.push(input.materials.get(t).copied().unwrap_or(0));
+        }
+        let mut mesh = Self {
+            tris,
+            ids,
+            materials,
+            nodes: Vec::new(),
+        };
+        if !mesh.tris.is_empty() {
+            mesh.build();
+        }
+        mesh
+    }
+
+    /// The number of triangles kept.
+    pub fn len(&self) -> usize {
+        self.tris.len()
+    }
+
+    /// Whether there are no triangles.
+    pub fn is_empty(&self) -> bool {
+        self.tris.is_empty()
+    }
+
+    fn build(&mut self) {
+        let n = self.tris.len();
+        let centroids: Vec<[f32; 3]> = self
+            .tris
+            .iter()
+            .map(|t| {
+                [
+                    (t[0][0] + t[1][0] + t[2][0]) / 3.0,
+                    (t[0][1] + t[1][1] + t[2][1]) / 3.0,
+                    (t[0][2] + t[1][2] + t[2][2]) / 3.0,
+                ]
+            })
+            .collect();
+        let mut order: Vec<u32> = (0..n as u32).collect();
+        self.nodes.push(Node {
+            min: [0.0; 3],
+            max: [0.0; 3],
+            first: 0,
+            count: n as u32,
+        });
+        // (node, start, end) still to split.
+        let mut todo = vec![(0usize, 0usize, n)];
+        while let Some((node, start, end)) = todo.pop() {
+            let mut min = [f32::INFINITY; 3];
+            let mut max = [f32::NEG_INFINITY; 3];
+            let mut cmin = [f32::INFINITY; 3];
+            let mut cmax = [f32::NEG_INFINITY; 3];
+            for &t in &order[start..end] {
+                for v in self.tris[t as usize] {
+                    grow(&mut min, &mut max, v);
+                }
+                grow(&mut cmin, &mut cmax, centroids[t as usize]);
+            }
+            self.nodes[node].min = min;
+            self.nodes[node].max = max;
+            let count = end - start;
+            if count <= LEAF_SIZE {
+                self.nodes[node].first = start as u32;
+                self.nodes[node].count = count as u32;
+                continue;
+            }
+            // Binned surface-area heuristic over the widest centroid axis.
+            let axis = (0..3)
+                .max_by(|&a, &b| (cmax[a] - cmin[a]).total_cmp(&(cmax[b] - cmin[b])))
+                .unwrap_or(0);
+            let extent = cmax[axis] - cmin[axis];
+            let mid = if extent <= 0.0 {
+                start + count / 2
+            } else {
+                let bin_of = |t: u32| {
+                    (((centroids[t as usize][axis] - cmin[axis]) / extent * BINS as f32) as usize)
+                        .min(BINS - 1)
+                };
+                let mut bin_count = [0usize; BINS];
+                let mut bin_min = [[f32::INFINITY; 3]; BINS];
+                let mut bin_max = [[f32::NEG_INFINITY; 3]; BINS];
+                for &t in &order[start..end] {
+                    let b = bin_of(t);
+                    bin_count[b] += 1;
+                    for v in self.tris[t as usize] {
+                        grow(&mut bin_min[b], &mut bin_max[b], v);
+                    }
+                }
+                let mut best = (f32::INFINITY, 0usize);
+                for split in 1..BINS {
+                    let (mut lmin, mut lmax) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+                    let (mut rmin, mut rmax) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+                    let (mut lc, mut rc) = (0, 0);
+                    for b in 0..BINS {
+                        if bin_count[b] == 0 {
+                            continue;
+                        }
+                        if b < split {
+                            lc += bin_count[b];
+                            grow(&mut lmin, &mut lmax, bin_min[b]);
+                            grow(&mut lmin, &mut lmax, bin_max[b]);
+                        } else {
+                            rc += bin_count[b];
+                            grow(&mut rmin, &mut rmax, bin_min[b]);
+                            grow(&mut rmin, &mut rmax, bin_max[b]);
+                        }
+                    }
+                    if lc == 0 || rc == 0 {
+                        continue;
+                    }
+                    let cost = area(lmin, lmax) * lc as f32 + area(rmin, rmax) * rc as f32;
+                    if cost < best.0 {
+                        best = (cost, split);
+                    }
+                }
+                if best.0.is_finite() {
+                    // Stable partition, so the build does not depend on anything but the input.
+                    let (left, right): (Vec<u32>, Vec<u32>) =
+                        order[start..end].iter().partition(|&&t| bin_of(t) < best.1);
+                    let m = start + left.len();
+                    order[start..m].copy_from_slice(&left);
+                    order[m..end].copy_from_slice(&right);
+                    m
+                } else {
+                    start + count / 2
+                }
+            };
+            let left = self.nodes.len();
+            for _ in 0..2 {
+                self.nodes.push(Node {
+                    min: [0.0; 3],
+                    max: [0.0; 3],
+                    first: 0,
+                    count: 0,
+                });
+            }
+            self.nodes[node].first = left as u32;
+            self.nodes[node].count = 0;
+            todo.push((left, start, mid));
+            todo.push((left + 1, mid, end));
+        }
+        self.tris = order.iter().map(|&t| self.tris[t as usize]).collect();
+        self.ids = order.iter().map(|&t| self.ids[t as usize]).collect();
+        self.materials = order.iter().map(|&t| self.materials[t as usize]).collect();
+    }
+
+    /// The nearest triangle along the unit ray within `max_t`: distance, unit normal facing the
+    /// ray, material index and original triangle index. Equal distances go to the lower
+    /// triangle index.
+    pub fn nearest(
+        &self,
+        o: [f64; 3],
+        d: [f64; 3],
+        max_t: f64,
+    ) -> Option<(f64, [f64; 3], u16, u32)> {
+        if self.nodes.is_empty() {
+            return None;
+        }
+        let inv = [1.0 / d[0], 1.0 / d[1], 1.0 / d[2]];
+        let mut best: Option<(f64, usize)> = None;
+        let mut limit = max_t;
+        let mut stack = Vec::with_capacity(64);
+        stack.push(0u32);
+        while let Some(index) = stack.pop() {
+            let node = self.nodes[index as usize];
+            let Some(entry) = slab(node.min, node.max, o, inv, limit) else {
+                continue;
+            };
+            if entry > limit {
+                continue;
+            }
+            if node.count > 0 {
+                let first = node.first as usize;
+                for k in first..first + node.count as usize {
+                    if let Some(t) = intersect(&self.tris[k], o, d) {
+                        let better = match best {
+                            None => t <= limit,
+                            Some((bt, bk)) => t < bt || (t == bt && self.ids[k] < self.ids[bk]),
+                        };
+                        if better {
+                            best = Some((t, k));
+                            limit = t;
+                        }
+                    }
+                }
+            } else {
+                // Visit the nearer child first: push it last.
+                let a = node.first;
+                let b = node.first + 1;
+                let ta = slab(
+                    self.nodes[a as usize].min,
+                    self.nodes[a as usize].max,
+                    o,
+                    inv,
+                    limit,
+                );
+                let tb = slab(
+                    self.nodes[b as usize].min,
+                    self.nodes[b as usize].max,
+                    o,
+                    inv,
+                    limit,
+                );
+                match (ta, tb) {
+                    (Some(x), Some(y)) => {
+                        if x <= y {
+                            stack.push(b);
+                            stack.push(a);
+                        } else {
+                            stack.push(a);
+                            stack.push(b);
+                        }
+                    }
+                    (Some(_), None) => stack.push(a),
+                    (None, Some(_)) => stack.push(b),
+                    (None, None) => {}
+                }
+            }
+        }
+        best.map(|(t, k)| {
+            let v = self.tris[k];
+            let e1 = sub64(v[1], v[0]);
+            let e2 = sub64(v[2], v[0]);
+            let mut n = cross(e1, e2);
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            n = [n[0] / len, n[1] / len, n[2] / len];
+            if n[0] * d[0] + n[1] * d[1] + n[2] * d[2] > 0.0 {
+                n = [-n[0], -n[1], -n[2]];
+            }
+            (t, n, self.materials[k], self.ids[k])
+        })
+    }
+
+    /// The same as [`TriMesh::nearest`], by testing every triangle.
+    #[cfg(test)]
+    pub fn nearest_brute(&self, o: [f64; 3], d: [f64; 3], max_t: f64) -> Option<(f64, u32)> {
+        let mut best: Option<(f64, u32)> = None;
+        for (k, tri) in self.tris.iter().enumerate() {
+            if let Some(t) = intersect(tri, o, d) {
+                if t <= max_t && best.is_none_or(|(bt, bi)| t < bt || (t == bt && self.ids[k] < bi))
+                {
+                    best = Some((t, self.ids[k]));
+                }
+            }
+        }
+        best
+    }
+
+    /// Every triangle, for the occupancy grid.
+    pub fn triangles(&self) -> &[[[f32; 3]; 3]] {
+        &self.tris
+    }
+}
+
+fn sub32(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn sub64(a: [f32; 3], b: [f32; 3]) -> [f64; 3] {
+    [
+        a[0] as f64 - b[0] as f64,
+        a[1] as f64 - b[1] as f64,
+        a[2] as f64 - b[2] as f64,
+    ]
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+/// Where the ray enters the box, if it does before `limit` (0 when it starts inside).
+fn slab(min: [f32; 3], max: [f32; 3], o: [f64; 3], inv: [f64; 3], limit: f64) -> Option<f64> {
+    let mut t0 = 0.0f64;
+    let mut t1 = limit;
+    for k in 0..3 {
+        let a = (min[k] as f64 - o[k]) * inv[k];
+        let b = (max[k] as f64 - o[k]) * inv[k];
+        // NaN (a zero direction component on the slab's plane) leaves the bounds as they are.
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        if lo > t0 {
+            t0 = lo;
+        }
+        if hi < t1 {
+            t1 = hi;
+        }
+        if t0 > t1 {
+            return None;
+        }
+    }
+    Some(t0)
+}
+
+/// Möller-Trumbore, two-sided: the distance to the triangle, if ahead of the origin.
+fn intersect(tri: &[[f32; 3]; 3], o: [f64; 3], d: [f64; 3]) -> Option<f64> {
+    let v0 = [tri[0][0] as f64, tri[0][1] as f64, tri[0][2] as f64];
+    let e1 = sub64(tri[1], tri[0]);
+    let e2 = sub64(tri[2], tri[0]);
+    let p = cross(d, e2);
+    let det = e1[0] * p[0] + e1[1] * p[1] + e1[2] * p[2];
+    if det.abs() < 1e-14 {
+        return None;
+    }
+    let inv = 1.0 / det;
+    let s = [o[0] - v0[0], o[1] - v0[1], o[2] - v0[2]];
+    let u = (s[0] * p[0] + s[1] * p[1] + s[2] * p[2]) * inv;
+    if !(0.0..=1.0).contains(&u) {
+        return None;
+    }
+    let q = cross(s, e1);
+    let v = (d[0] * q[0] + d[1] * q[1] + d[2] * q[2]) * inv;
+    if v < 0.0 || u + v > 1.0 {
+        return None;
+    }
+    let t = (e2[0] * q[0] + e2[1] * q[1] + e2[2] * q[2]) * inv;
+    (t > 1e-9).then_some(t)
+}
+
+/// Cells of the ground plan the platform cannot enter: those a triangle crosses between two
+/// heights (above the floor, below the top of the platform).
+#[derive(Clone, Debug, Default)]
+pub struct Occupancy {
+    origin: [f64; 2],
+    cell_m: f64,
+    dims: [usize; 2],
+    occupied: Vec<bool>,
+}
+
+/// Edge of an occupancy cell, in metres.
+pub const OCCUPANCY_CELL_M: f64 = 0.1;
+
+impl Occupancy {
+    /// The cells crossed by the parts of `mesh` between `z0` and `z1`.
+    pub fn new(mesh: &TriMesh, z0: f64, z1: f64) -> Self {
+        let mut polys = Vec::new();
+        let mut lo = [f64::INFINITY; 2];
+        let mut hi = [f64::NEG_INFINITY; 2];
+        for tri in mesh.triangles() {
+            let poly = clip_z(tri, z0, z1);
+            if poly.is_empty() {
+                continue;
+            }
+            for p in &poly {
+                lo = [lo[0].min(p[0]), lo[1].min(p[1])];
+                hi = [hi[0].max(p[0]), hi[1].max(p[1])];
+            }
+            polys.push(poly);
+        }
+        if polys.is_empty() {
+            return Self::default();
+        }
+        let cell_m = OCCUPANCY_CELL_M;
+        let origin = [lo[0] - cell_m, lo[1] - cell_m];
+        let dims = [
+            ((hi[0] - origin[0]) / cell_m).ceil() as usize + 2,
+            ((hi[1] - origin[1]) / cell_m).ceil() as usize + 2,
+        ];
+        let mut occupied = vec![false; dims[0] * dims[1]];
+        for poly in &polys {
+            let (mut bx0, mut by0, mut bx1, mut by1) = (
+                f64::INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::NEG_INFINITY,
+            );
+            for p in poly {
+                bx0 = bx0.min(p[0]);
+                by0 = by0.min(p[1]);
+                bx1 = bx1.max(p[0]);
+                by1 = by1.max(p[1]);
+            }
+            let cx0 = ((bx0 - origin[0]) / cell_m).floor() as usize;
+            let cy0 = ((by0 - origin[1]) / cell_m).floor() as usize;
+            let cx1 = (((bx1 - origin[0]) / cell_m).floor() as usize).min(dims[0] - 1);
+            let cy1 = (((by1 - origin[1]) / cell_m).floor() as usize).min(dims[1] - 1);
+            for cy in cy0..=cy1 {
+                for cx in cx0..=cx1 {
+                    let x0 = origin[0] + cx as f64 * cell_m;
+                    let y0 = origin[1] + cy as f64 * cell_m;
+                    if polygon_overlaps_square(poly, x0, y0, cell_m) {
+                        occupied[cy * dims[0] + cx] = true;
+                    }
+                }
+            }
+        }
+        Self {
+            origin,
+            cell_m,
+            dims,
+            occupied,
+        }
+    }
+
+    /// Whether any occupied cell comes within `radius` of (x, y).
+    pub fn blocks(&self, x: f64, y: f64, radius: f64) -> bool {
+        if self.occupied.is_empty() {
+            return false;
+        }
+        let c = self.cell_m;
+        let cx0 = ((x - radius - self.origin[0]) / c).floor().max(0.0) as usize;
+        let cy0 = ((y - radius - self.origin[1]) / c).floor().max(0.0) as usize;
+        let cx1 = ((x + radius - self.origin[0]) / c).floor();
+        let cy1 = ((y + radius - self.origin[1]) / c).floor();
+        if cx1 < 0.0 || cy1 < 0.0 {
+            return false;
+        }
+        let cx1 = (cx1 as usize).min(self.dims[0] - 1);
+        let cy1 = (cy1 as usize).min(self.dims[1] - 1);
+        for cy in cy0..=cy1 {
+            for cx in cx0..=cx1 {
+                if !self.occupied[cy * self.dims[0] + cx] {
+                    continue;
+                }
+                // The cell's nearest point to the centre.
+                let x0 = self.origin[0] + cx as f64 * c;
+                let y0 = self.origin[1] + cy as f64 * c;
+                let nx = x.clamp(x0, x0 + c);
+                let ny = y.clamp(y0, y0 + c);
+                if (nx - x).hypot(ny - y) < radius {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// How many cells are occupied.
+    #[cfg(test)]
+    pub fn count(&self) -> usize {
+        self.occupied.iter().filter(|&&o| o).count()
+    }
+}
+
+/// The part of a triangle between two heights, as a polygon (x, y): empty if none.
+fn clip_z(tri: &[[f32; 3]; 3], z0: f64, z1: f64) -> Vec<[f64; 2]> {
+    let mut poly: Vec<[f64; 3]> = tri
+        .iter()
+        .map(|v| [v[0] as f64, v[1] as f64, v[2] as f64])
+        .collect();
+    for (bound, keep_above) in [(z0, true), (z1, false)] {
+        let inside = |p: &[f64; 3]| {
+            if keep_above {
+                p[2] >= bound
+            } else {
+                p[2] <= bound
+            }
+        };
+        let mut out = Vec::with_capacity(poly.len() + 1);
+        for i in 0..poly.len() {
+            let a = poly[i];
+            let b = poly[(i + 1) % poly.len()];
+            let (ia, ib) = (inside(&a), inside(&b));
+            if ia {
+                out.push(a);
+            }
+            if ia != ib {
+                let f = (bound - a[2]) / (b[2] - a[2]);
+                out.push([a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), bound]);
+            }
+        }
+        poly = out;
+        if poly.is_empty() {
+            return Vec::new();
+        }
+    }
+    poly.iter().map(|p| [p[0], p[1]]).collect()
+}
+
+/// Separating axes: a convex polygon (possibly flat, a segment or a point) against a square.
+fn polygon_overlaps_square(poly: &[[f64; 2]], x0: f64, y0: f64, size: f64) -> bool {
+    let square = [
+        [x0, y0],
+        [x0 + size, y0],
+        [x0 + size, y0 + size],
+        [x0, y0 + size],
+    ];
+    let separated = |axis: [f64; 2]| {
+        let project = |pts: &[[f64; 2]]| {
+            pts.iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
+                    let v = p[0] * axis[0] + p[1] * axis[1];
+                    (lo.min(v), hi.max(v))
+                })
+        };
+        let (a0, a1) = project(poly);
+        let (b0, b1) = project(&square);
+        a1 < b0 || b1 < a0
+    };
+    if separated([1.0, 0.0]) || separated([0.0, 1.0]) {
+        return false;
+    }
+    for i in 0..poly.len() {
+        let a = poly[i];
+        let b = poly[(i + 1) % poly.len()];
+        let e = [b[0] - a[0], b[1] - a[1]];
+        if e[0].abs() + e[1].abs() < 1e-12 {
+            continue;
+        }
+        if separated([-e[1], e[0]]) {
+            return false;
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lcg(state: &mut u64) -> f64 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (*state >> 11) as f64 / (1u64 << 53) as f64
+    }
+
+    #[test]
+    fn the_hierarchy_finds_the_same_nearest_triangle_as_brute_force() {
+        let mut state = 11;
+        let mut input = MeshInput::default();
+        for t in 0..3000u32 {
+            let c = [
+                lcg(&mut state) * 60.0 - 30.0,
+                lcg(&mut state) * 60.0 - 30.0,
+                lcg(&mut state) * 10.0,
+            ];
+            let size = 0.1 + lcg(&mut state) * 3.0;
+            for _ in 0..3 {
+                for ck in c {
+                    input
+                        .positions
+                        .push((ck + (lcg(&mut state) - 0.5) * size) as f32);
+                }
+            }
+            input
+                .indices
+                .extend_from_slice(&[3 * t, 3 * t + 1, 3 * t + 2]);
+        }
+        // Duplicates of some triangles, for ties.
+        for t in 0..50u32 {
+            input
+                .indices
+                .extend_from_slice(&[3 * t, 3 * t + 1, 3 * t + 2]);
+        }
+        input.validate(1).unwrap();
+        let mesh = TriMesh::new(&input);
+        let mut hits = 0;
+        for _ in 0..20_000 {
+            let o = [
+                lcg(&mut state) * 70.0 - 35.0,
+                lcg(&mut state) * 70.0 - 35.0,
+                lcg(&mut state) * 12.0 - 1.0,
+            ];
+            let (az, el) = (
+                lcg(&mut state) * std::f64::consts::TAU,
+                (lcg(&mut state) - 0.5) * 3.0,
+            );
+            let d = [el.cos() * az.cos(), el.cos() * az.sin(), el.sin()];
+            let fast = mesh.nearest(o, d, 80.0).map(|(t, _, _, id)| (t, id));
+            assert_eq!(fast, mesh.nearest_brute(o, d, 80.0), "{o:?} {d:?}");
+            hits += fast.is_some() as usize;
+        }
+        assert!(hits > 2000, "{hits}");
+        // The same input builds the same hierarchy.
+        let again = TriMesh::new(&input);
+        assert_eq!(again.ids, mesh.ids);
+    }
+
+    #[test]
+    fn normals_face_the_ray_and_axis_aligned_rays_work() {
+        let input = MeshInput {
+            positions: vec![0.0, -1.0, -1.0, 0.0, 1.0, -1.0, 0.0, 0.0, 1.0],
+            indices: vec![0, 1, 2],
+            materials: vec![],
+        };
+        let mesh = TriMesh::new(&input);
+        let (t, n, m, _) = mesh
+            .nearest([-2.0, 0.0, 0.0], [1.0, 0.0, 0.0], 10.0)
+            .unwrap();
+        assert!((t - 2.0).abs() < 1e-12 && n[0] < -0.999 && m == 0);
+        let (_, n, _, _) = mesh
+            .nearest([3.0, 0.0, 0.0], [-1.0, 0.0, 0.0], 10.0)
+            .unwrap();
+        assert!(n[0] > 0.999);
+        assert!(mesh
+            .nearest([-2.0, 0.0, 0.0], [1.0, 0.0, 0.0], 1.5)
+            .is_none());
+        assert!(mesh
+            .nearest([-2.0, 5.0, 0.0], [1.0, 0.0, 0.0], 10.0)
+            .is_none());
+        // Degenerate triangles are dropped.
+        let flat = MeshInput {
+            positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0],
+            indices: vec![0, 1, 2],
+            materials: vec![],
+        };
+        assert!(TriMesh::new(&flat).is_empty());
+    }
+
+    #[test]
+    fn occupancy_keeps_the_band_between_the_heights() {
+        // A vertical wall along y at x = 1 from z 0 to 2, a floor quad, a high ceiling quad.
+        let input = MeshInput {
+            positions: vec![
+                1.0, -1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 2.0, 1.0, -1.0, 2.0, // wall
+                -5.0, -5.0, 0.0, 5.0, -5.0, 0.0, 5.0, 5.0, 0.0, -5.0, 5.0, 0.0, // floor
+                -5.0, -5.0, 3.0, 5.0, -5.0, 3.0, 5.0, 5.0, 3.0, -5.0, 5.0, 3.0, // ceiling
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11],
+            materials: vec![],
+        };
+        let grid = Occupancy::new(&TriMesh::new(&input), 0.05, 1.5);
+        // About 2 m of wall, one or two cells thick.
+        assert!((20..=44).contains(&grid.count()), "{}", grid.count());
+        assert!(grid.blocks(0.8, 0.0, 0.25));
+        assert!(!grid.blocks(0.5, 0.0, 0.25));
+        assert!(!grid.blocks(1.0, 1.5, 0.25));
+        assert!(!grid.blocks(-3.0, -3.0, 0.25));
+    }
+}

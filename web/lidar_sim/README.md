@@ -18,6 +18,13 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   - The scene: boxes (turned about z) and vertical cylinders, z-up. They are cast
     against through a 2D grid as a `LidarRaycaster`; its first hits match brute
     force, as a test checks.
+  - A world model, optionally (`mesh.rs`): triangles with a material each. They are cast
+    against through a bounding-volume hierarchy, binned by surface area, whose
+    nearest hits match brute force. Each material is an entity with
+    `rne_sensor`'s `LidarMaterial`, so its reflectivity sets the intensities.
+    The platform cannot pass through the triangles between 5 cm and 0.3 m above
+    the sensor, checked on a 0.1 m occupancy grid. A triangulated scene casts and
+    blocks like its boxes and cylinders, as tests check.
   - The platform: speed and turn-rate limits, the bob, sway and nod of a gait, or
     a wheeled platform's vibration.
   - The sensor: `rne_sensor`'s `sample_livox_mid360` (the fitted non-repetitive
@@ -26,6 +33,11 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
     PointCloud2 layout.
   - The IMU: at 200 Hz, the central differences of the true poses (so they agree
     with them), with seeded white noise and biases.
+- `gltf.js`: a glTF binary (.glb) reader and writer, with no DOM, for world
+  models (below): the triangles and materials of a model in the simulator's
+  z-up frame, and a scene's boxes and cylinders as a GLB.
+- `models/`: world models, and the contract a model has to meet
+  (`models/README.md`), with a brief per scene for an AI modelling tool.
 - `scenes.js`: the three scenes and their routes, and the four platforms.
   - Scenes: an office floor (a ring corridor around rooms, with doors, pillars
     and furniture), a warehouse (rack rows with pallets at random heights, and
@@ -57,7 +69,7 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
     under each submap's pose-graph correction, the ground truth, the odometry
     and SLAM trajectories, and the loop edges.
   - The errors over distance.
-- `vendor/three.js`: three.js r186 and `OrbitControls`, only the classes in
+- `vendor/three.js`: three.js r186, `OrbitControls` and `GLTFLoader`, only the classes in
   `tools/three_entry.js`, bundled by `tools/make_three.sh`. MIT, see
   `vendor/three.LICENSE`.
 
@@ -102,10 +114,30 @@ at 1.5 GB, and the page says so. `window.lidarSim.bag()` returns the file as a
 Blob for headless use. The test reads a bag back record by record. The Python
 `mcap` and `mcap-ros2-support` packages decode it too.
 
+## World models
+
+**3D model** puts a detailed model (glTF binary, `.glb`) in place of the scene's
+boxes and cylinders, or beside them with **Keep the boxes and cylinders as well as the model**. The LiDAR
+sees the model's triangles with each material's reflectivity, and the platform
+cannot pass through them. The page draws it with three.js's glTF loader. At
+the start of a run the worker walks the scene's route every 0.1 m, and the page
+marks with red dots where the model blocks it. A model comes from a file, or
+from `models/<scene>.glb` when the scene has one. **Download the scene's layout (.glb)**
+exports the boxes and cylinders in the model's frame and units, as a layout for
+modelling. `models/README.md` gives the contract (units, axes, the clear
+corridor along each route, materials, the triangle budget) and a brief per scene.
+
+Loop closure in the simulator rejects registrations that fit worse than a mean
+squared point distance of 2.5 m² (`SIM_BACKEND_PARAMS` in `pipeline.js`;
+lidar_slam's demo allows 15). The office as a 32-sided mesh closed a loop
+between places 7.4 m apart at 3.5 m². The 1.9° correction over 104 m was within
+the drift gate's allowance, and the SLAM's ATE went from 0.08 m to 1.6 m. True
+loops here fit to 0.01–0.02 m² indoors and 1.6 m² on the campus.
+
 ## Share settings and keep results
 
 **Copy settings link** copies a link that opens this page with the same
-settings (scene, platform, driving, laps, sensor noise, seed, SLAM switches and speed; not the view) and language. The link also stays shown, for copying by hand. The settings
+settings (scene, platform, driving, laps, the model choice, sensor noise, seed, SLAM switches and speed; not the view or a model file) and language. The link also stays shown, for copying by hand. The settings
 travel in the URL's hash as versioned base64url JSON (`#sim=...`); nothing is
 uploaded. Opening a link checks every value against the page's own controls
 before it changes any of them: a select's value must be one of its options, and
@@ -162,7 +194,9 @@ registering the place recognition's candidates; the backend runs in its own
 worker, so the simulation does not wait for it). Indoors that is about real time; the page reports the
 ratio. Almost all of the simulation time is `rne_sensor`'s per-ray model,
 about 1.3 µs a ray natively. The scene's raycasts take 0.15 µs a ray, as
-`cargo test --release -- --ignored --nocapture` shows.
+`cargo test --release -- --ignored --nocapture` shows. In a model of 141,000
+triangles, a frame takes 26 ms natively, against 21 ms in the boxes; the
+hierarchy builds in 0.1 s.
 
 ## Build and run
 
