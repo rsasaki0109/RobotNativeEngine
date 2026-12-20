@@ -1437,6 +1437,24 @@ python3 tools/aerial_meet_3d.py $S/meet $S/meet.log docs/media/visual-slam-aeria
   --city target/plateau/tokyo23_1k
 ```
 
+[![Three drones' visual SLAM maps growing over Dogenzaka](media/visual-slam-aerial-map-3d.png)](media/visual-slam-aerial-map-3d.mp4)
+
+With `--map` the same run shows the SLAM itself. Each drone's visloc-rs
+landmarks appear as they are first seen, the newest bright, and its
+keyframes as small cameras, all in its colour, over a faint city. On the
+right is each drone's cam0 at its latest keyframe, with the landmarks it
+tracks there. Each map is placed by its gauge, fitted on the first 30 s
+of keyframes to the estimate the drone steered on, and not on the truth.
+Where a drone has drifted, its points stand off the buildings. By the
+end drones 1 and 3 each have about 1000 keyframes and 8000 to 10000
+landmarks. Drone 2 landed at 146 s with 632 keyframes and 2500. At a
+meeting the matched keyframe is drawn bold and linked to the drone:
+
+```bash
+python3 tools/aerial_meet_3d.py $S/meet $S/meet.log docs/media/visual-slam-aerial-map-3d.mp4 \
+  --city target/plateau/tokyo23_1k --map
+```
+
 ```bash
 cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
   --city target/plateau/tokyo23_1k --drones 3 --meet --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/meet
