@@ -25,7 +25,7 @@ pub const HAND_M: f32 = WRIST_M + GRASP_M;
 /// Joint limits, radians: yaw, shoulder, elbow, wrist pitch, wrist roll.
 pub const LIMITS: [[f32; 2]; 5] = [
     [-2.8, 2.8],
-    [-1.9, 1.7],
+    [-2.3, 1.7],
     [-0.3, 3.0],
     [-2.2, 2.2],
     [-2.9, 2.9],
@@ -37,10 +37,19 @@ pub const STOW: [f32; 5] = [0.0, -1.45, 2.9, PI - 1.45, 0.0];
 /// Reaching forward and down, ready to look at and grasp something in front.
 pub const READY: [f32; 5] = [0.0, -0.6, 1.6, FRAC_PI_2 + 0.6 - 1.6, 0.0];
 
-/// Holding something over the front of the base, hand down, for driving with it.
+/// Upper arm and forearm straight up, hand pitched forward and down: the hand camera high
+/// above the base, looking over table tops, for searching. The hand stays inside the base's
+/// footprint.
+pub const SCAN: [f32; 5] = [0.0, -1.45, -0.12, 2.17, 0.0];
+
+/// Holding something over the front of the base, hand down, for driving with it: inside the
+/// base's footprint and above the tops of tables, so nothing the base clears can catch it.
 pub fn carry() -> [f32; 5] {
-    top_down([0.36, 0.0, 0.45], 0.0).expect("the carry pose is reachable")
+    top_down(CARRY_AT, 0.0).expect("the carry pose is reachable")
 }
+
+/// The grasp point in the carry pose, chassis frame.
+pub const CARRY_AT: [f32; 3] = [0.27, 0.0, 0.8];
 
 /// The shoulder joint in the chassis frame.
 pub fn shoulder() -> [f32; 3] {
@@ -168,5 +177,6 @@ mod tests {
         assert!(within_limits(&STOW));
         assert!(within_limits(&READY));
         assert!(within_limits(&carry()));
+        assert!(within_limits(&SCAN));
     }
 }

@@ -5,8 +5,9 @@ A browser page, on Pages at
 robot and an arm in a furnished apartment, simulated with Rapier physics. The
 robot knows the apartment only through its own sensors. It builds its map and
 localizes with RNE's 2D SLAM, plans and drives with RNE's costmaps and planners,
-explores with RNE's frontier explorer, and picks things up with a gripper that
-holds them by friction alone. Nothing is installed or downloaded at run time.
+explores with RNE's frontier explorer, and finds, picks up, carries and puts
+down objects on its own, with a gripper that holds them by friction alone.
+Nothing is installed or downloaded at run time.
 
 ## What runs
 
@@ -19,7 +20,7 @@ controls.
   stand, a bookshelf, a side table and a plant. The kitchen has a counter, a
   fridge, and a dining table on legs with two chairs. The bedroom has a bed, a
   wardrobe and a desk. There is a 1.5 kg cardboard box the robot can push, and
-  four 5 cm, 200 g cubes: two on the coffee table, one on the dining table and
+  four 5 cm, 100 g cubes: two on the coffee table, one on the dining table and
   one on the floor.
 - **The robot** (`sim/src/robot.rs`, `sim/src/arm.rs`) is one Rapier
   multibody. It is moved only by motors, with no kinematic shortcuts:
@@ -30,8 +31,9 @@ controls.
     wrist roll. Links are 0.40 m and 0.35 m. Each joint has a position motor
     with a torque limit, and its setpoint moves at up to 1.2 rad/s.
   - **Gripper:** two prismatic fingers with force-based motors that squeeze
-    with 8 N. A cube stays in the hand only while friction holds it, so letting
-    go drops it.
+    with 40 N, and rubber pads (friction 2.0). A cube stays in the hand only
+    while friction holds it, so letting go drops it, and a long carry can
+    still let it slip.
   - **IK:** `arm::top_down` is a closed-form solution that puts the point
     between the fingers anywhere in reach, with the hand pointing down and the
     fingers turned square to a cube.
@@ -41,6 +43,8 @@ controls.
   - **2D LiDAR:** 720 beams, 360°, 8 m, 1 cm noise, 10 Hz, at 0.30 m.
   - **Depth camera:** 64 × 40 pixels, 80° × 57°, 3.5 m, 5 Hz, on the front of
     the chassis, tilted 14° down. Its noise grows with the square of range.
+  - **Hand camera:** 48 × 48 pixels, 57°, 1.5 m, 5 Hz, on the hand, tilted
+    13° forward so that it sees past what the fingers hold.
   - **Gyro and wheel encoders:** the gyro has a bias, and the odometry's wheel
     radii are off by +1.2 % and −0.6 %. Odometry alone drifts by tens of
     centimetres a room.
@@ -50,9 +54,10 @@ controls.
   - `rne_slam::Slam2d` matches a LiDAR keyframe every 0.25 m or 0.25 rad and
     closes loops.
   - A depth-camera obstacle layer marks anything between 6 cm and 1.1 m above
-    the floor, and clears where the floor is seen. It exists because the
-    LiDAR's plane passes under table tops and chair seats, which would catch
-    the arm.
+    the floor, and clears where the floor is seen, except under something it
+    has seen higher up. It exists because the LiDAR's plane passes under table
+    tops and chair seats, which would catch the arm. It also keeps the height
+    of the highest thing seen in each cell: the surfaces to put things on.
   - `rne_nav` builds a costmap from both. Cells closer than the base's 0.33 m
     radius plus a 6 cm margin are lethal.
   - A* replans every second, through unknown space when needed. When the goal
@@ -63,6 +68,34 @@ controls.
     off.
   - **Explore** asks `rne_explore`'s information-gain `Explorer` for frontiers
     until none is left.
+- **Pick and place** (`sim/src/perception.rs`, `sim/src/manip.rs`) uses the
+  same sensors and map. Nothing is told where the cubes are.
+  - **Perception:** pixels of a cube's colour in the depth or hand camera give
+    its position in the map frame. Seen from above, that is the centre of its
+    top face; from the side, the centroid of what is visible, pushed half a cube
+    along the ray. It remembers each cube where it last saw it. Up close, the
+    hand camera fits the top face: its centre, and the turn of its sides.
+  - **Search:** turn on the spot, explore, then visit the patches of floor the
+    camera has not looked at yet. While searching, the arm holds the hand
+    camera high (*scan* pose), so it sees over table tops, which the base's
+    camera, 30 cm above the floor, cannot.
+  - **Approach:** the base pose to work from is chosen by driving distance,
+    among poses facing the object from which the arm reaches it with a 4 cm
+    margin, and from which the upper arm and forearm clear every surface the
+    depth camera has seen. It must not reach over a wall. The last stretch is
+    docked straight in, at 3 cm from obstacles rather than the planner's 6.
+  - **Grasp:** the hand moves only in straight lines, in 5 cm pieces, each
+    waiting for the joints to catch up. It goes up or down above the base,
+    then out over the object, looks with the hand camera, then lines up with
+    the top face, goes down, and closes. The grasp counts once the fingers stop
+    with a cube between them; a cube that falls out is searched for again.
+  - **Place:** a spot on the same kind of surface (floor or the same table top)
+    with 10 cm of room, near the spot asked for, within reach. At the place,
+    the hand camera picks the flat spot (90 % of the points within 1.2 cm of
+    each other over a 10 cm radius) nearest to the spot asked for, and the
+    cube is lowered onto it and let go.
+  - **Carry:** the hand above the front of the base, inside its footprint and
+    above table tops, so that nothing the base clears can catch it.
 - **The step** (`sim/src/sim.rs`): physics at 200 Hz, control at 20 Hz, LiDAR
   at 10 Hz, depth at 5 Hz. The worker runs as many steps as the chosen speed
   asks for, at most 0.1 s of simulated time per animation frame, so a slow
@@ -80,9 +113,16 @@ controls.
   sliders and *Move the hand there* place the point between the fingers in the
   base's frame, with the hand pointing down. Close and open the gripper with
   its button.
+- **Pick and place:** choose a cube. *Pick it up* finds it and lifts it.
+  *Bring it to…* and *Put down at…* then take a click on the floor or a table
+  top, in the 3D view or on the map: the first fetches the cube there, the
+  second puts down what the robot holds. The stage shows in the panel and the
+  table, the hand camera's image beside the depth camera's, and where the robot
+  saw each cube on the map and as rings in the view.
 - **To pick up a cube by hand:** drive until the cube is about 0.5 m in front
   of the base. Set the sliders 10 cm above it, then at it, close the gripper,
-  and raise the hand.
+  and raise the hand. Driving by hand, a goal, the arm controls and the gripper
+  end any pick-and-place job.
 
 The table on the view compares the robot's estimate with the simulator's
 ground truth: SLAM's position error, the error of odometry alone, keyframes
@@ -92,9 +132,10 @@ and loop closures, distance driven, and bumps into furniture. The map shows:
 - obstacles only the depth camera saw;
 - free space, and cells too close to an obstacle for the base;
 - the planned path;
-- the true pose and the estimate.
+- the true pose and the estimate;
+- the cubes where the robot saw them, and the place asked for.
 
-The depth image is coloured by what each pixel hit and shaded by range.
+The camera images are coloured by what each pixel hit and shaded by range.
 
 ## Files
 
@@ -124,6 +165,13 @@ The tests (`sim/tests/robot_sim.rs`) check that:
 - the robot reaches the bedroom from the living room on its own map, with
   under 10 cm of SLAM error and no bumps;
 - exploration maps over 55 m² of the apartment, with no bumps;
+- the robot finds the red cube on the coffee table, carries it through the
+  doorway and puts it on the dining table, within 30 cm of the spot asked for
+  and standing on the top, with no bumps;
+- it fetches the red cube to a spot on the floor within 10 cm;
+- putting down with an empty hand fails;
+- the hand camera's top-face fit gives a cube's centre and turn (unit tests in
+  `sim/src/perception.rs`).
 - a run repeats exactly;
 - the depth camera never sees the robot.
 
@@ -135,6 +183,9 @@ externref table.
 - The robot and its sensors are generic, not a model of a product.
 - The gripper and the arm are simple box links. The fingers squeeze with a
   fixed force.
-- Picking things up is manual so far: the page does not yet find the cubes in
-  the depth image or plan a grasp on its own.
+- Objects are recognised by their exact colour, and grasps are top-down only,
+  for cubes.
+- Pick and place succeeds in most runs but not all: a cube can slip out of the
+  hand on a long carry (it is then searched for and picked up again, up to three
+  times), and one too close under a table top cannot be reached.
 - The world is one fixed apartment.

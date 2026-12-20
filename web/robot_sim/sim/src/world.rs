@@ -31,6 +31,8 @@ pub struct Item {
     pub body: RigidBodyHandle,
     /// Edge length of the cube, metres.
     pub size_m: f32,
+    /// Its colour, which is how the robot tells it apart.
+    pub rgb: Rgb,
 }
 
 /// A surface something can be put on: a name, the rectangle of its top and its height.
@@ -334,7 +336,7 @@ fn item(physics: &mut Physics, name: &str, at: [f32; 2], height_m: f32, rgb: Rgb
             .build(),
         vec![(
             ColliderBuilder::cuboid(size / 2.0, size / 2.0, size / 2.0)
-                .mass(0.2)
+                .mass(0.1)
                 .friction(0.9)
                 .collision_groups(groups(OBJECT)),
             rgb,
@@ -344,5 +346,6 @@ fn item(physics: &mut Physics, name: &str, at: [f32; 2], height_m: f32, rgb: Rgb
         name: name.to_string(),
         body,
         size_m: size,
+        rgb,
     }
 }

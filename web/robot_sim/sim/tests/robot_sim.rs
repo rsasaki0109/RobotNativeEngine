@@ -1,9 +1,11 @@
 //! The simulation end to end: the base drives on its wheels, the gripper holds a cube by
-//! friction, the robot navigates and explores on its own SLAM map, and a run repeats exactly.
+//! friction, the robot navigates and explores on its own SLAM map, finds, picks up and puts
+//! down cubes on its own, and a run repeats exactly.
 
 use rapier3d::prelude::*;
 use rne_robot_sim::arm;
 use rne_robot_sim::autonomy::{NavState, Task};
+use rne_robot_sim::manip::{Job, Stage};
 use rne_robot_sim::sim::{Options, Sim};
 
 fn settle(sim: &mut Sim, seconds: f64) {
@@ -80,7 +82,7 @@ fn the_gripper_holds_a_cube_by_friction() {
     sim.robot.set_arm_goal(arm::carry());
     settle(&mut sim, 4.0);
     let held = *sim.physics.bodies[cube].translation();
-    assert!(held.z > 0.55, "lifted off the table: {held:?}");
+    assert!(held.z > 0.85, "lifted above the table tops: {held:?}");
     let grasp = sim.robot.grasp_point(&sim.physics);
     assert!((held - grasp.coords).norm() < 0.03, "between the fingers");
     // Driving with it.
@@ -167,4 +169,70 @@ fn the_sensors_never_see_the_robot() {
             }
         }
     }
+}
+
+/// Runs a fetch of `item` to world point `to` until it ends; returns the last stage and where
+/// the cube is.
+fn fetch(seed: u64, item: &str, to: [f64; 2]) -> (Stage, Vector<Real>, usize) {
+    let mut sim = Sim::new(Options {
+        seed,
+        ..Options::default()
+    });
+    settle(&mut sim, 0.5);
+    let k = sim.perception.index(item).unwrap();
+    let at = sim.to_map(to[0], to[1]);
+    sim.start_job(Job::Fetch { item: k, at });
+    let mut stage = Stage::Searching;
+    while sim.time_s() < 300.0 {
+        settle(&mut sim, 0.5);
+        stage = sim.status().job.unwrap().stage;
+        if matches!(stage, Stage::Done | Stage::Failed { .. }) {
+            break;
+        }
+    }
+    settle(&mut sim, 2.0);
+    let cube = *sim.physics.bodies[sim.world.items[k].body].translation();
+    (stage, cube, sim.status().bumps)
+}
+
+#[test]
+fn it_fetches_a_cube_onto_the_dining_table() {
+    // From the coffee table in the living room, through the doorway, onto the table top.
+    let (stage, cube, bumps) = fetch(3, "red cube", [7.1, 5.4]);
+    assert_eq!(stage, Stage::Done);
+    assert!(
+        (6.45..7.75).contains(&cube.x) && (5.05..5.8).contains(&cube.y),
+        "on the dining table: {cube:?}"
+    );
+    assert!(
+        (cube.z - 0.765).abs() < 0.01,
+        "standing on its top: {cube:?}"
+    );
+    assert!(
+        (cube.x - 7.1).hypot(cube.y - 5.4) < 0.3,
+        "near the spot asked for: {cube:?}"
+    );
+    assert_eq!(bumps, 0);
+}
+
+#[test]
+fn it_fetches_a_cube_from_a_table_to_the_floor() {
+    let (stage, cube, bumps) = fetch(1, "red cube", [6.0, 7.0]);
+    assert_eq!(stage, Stage::Done);
+    assert!((cube.x - 6.0).hypot(cube.y - 7.0) < 0.1, "{cube:?}");
+    assert!(cube.z < 0.03, "on the floor: {cube:?}");
+    assert_eq!(bumps, 0);
+}
+
+#[test]
+fn placing_needs_something_in_the_hand() {
+    let mut sim = Sim::new(Options::default());
+    settle(&mut sim, 0.5);
+    let at = sim.to_map(3.0, 1.5);
+    sim.start_job(Job::Place { at });
+    settle(&mut sim, 0.5);
+    assert!(matches!(
+        sim.status().job.unwrap().stage,
+        Stage::Failed { .. }
+    ));
 }

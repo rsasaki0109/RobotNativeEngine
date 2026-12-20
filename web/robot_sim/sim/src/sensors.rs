@@ -1,5 +1,5 @@
 //! The robot's sensors, measured from the physics: a 360° 2D LiDAR, a forward depth camera,
-//! a gyro, and wheel encoders integrated into odometry.
+//! a colour-and-depth camera in the hand, a gyro, and wheel encoders integrated into odometry.
 //!
 //! Each sensor sees only the building and loose objects, never the robot itself (a real robot
 //! masks its own returns). Noise is Gaussian from a seeded generator, so a run repeats.
@@ -22,6 +22,18 @@ const DEPTH_HFOV: f32 = 1.4;
 const DEPTH_VFOV: f32 = 1.0;
 pub const DEPTH_MAX_M: f32 = 3.5;
 const DEPTH_SIGMA_PER_M2: f64 = 0.003;
+
+/// Hand camera: pixels, square field of view and range. It sits on the side of the hand, off
+/// the fingers' closing line, and looks along the approach axis tilted in towards it, so that it
+/// sees past a cube held between the fingers to the surface below.
+pub const WRIST_W: usize = 48;
+pub const WRIST_H: usize = 48;
+const WRIST_FOV: f32 = 1.0;
+const WRIST_MAX_M: f32 = 1.5;
+/// Its mount on the hand (hand frame: x along the approach axis, y across the fingers) and its
+/// tilt towards the approach axis.
+const WRIST_AT: [f32; 3] = [0.02, 0.0, 0.07];
+const WRIST_TILT: f32 = 0.23;
 
 /// Gyro bias and white noise, rad/s.
 const GYRO_BIAS: f64 = 0.003;
@@ -119,13 +131,18 @@ pub fn lidar(physics: &Physics, robot: &Robot, noise: &mut Noise, time_s: f64) -
 
 /// One depth image as points in the base frame (x forward, y left, z up from the chassis
 /// centre), with whether each ray hit something, and the same points in the world for drawing.
+#[derive(Clone, Debug)]
 pub struct Depth {
     /// (x, y, z) in the base frame per pixel; a ray with no return holds its farthest point.
     pub base_points: Vec<[f32; 3]>,
     pub hit: Vec<bool>,
     /// Each pixel's colour (0xRRGGBB of what it hit, 0 for nothing), row-major from the top left.
     pub colors: Vec<u32>,
+    /// Each pixel's range from the camera, metres (the farthest for no return).
+    pub ranges: Vec<f32>,
     pub world_points: Vec<f32>,
+    /// The camera's position in the base frame.
+    pub origin: [f32; 3],
 }
 
 /// The camera's pose on the base: at [`CAMERA_AT`], looking forward and tilted down.
@@ -139,44 +156,109 @@ pub fn camera_from_base() -> Isometry<Real> {
 /// Takes one depth image at the robot's current pose.
 pub fn depth(physics: &Physics, robot: &Robot, noise: &mut Noise) -> Depth {
     let base = robot.base_pose(physics);
-    let cam = camera_from_base();
-    let world_cam = base * cam;
-    let origin = world_cam * Point::origin();
-    let mut out = Depth {
-        base_points: Vec::with_capacity(DEPTH_W * DEPTH_H),
-        hit: Vec::with_capacity(DEPTH_W * DEPTH_H),
-        colors: Vec::with_capacity(DEPTH_W * DEPTH_H),
-        world_points: Vec::new(),
+    let camera = Camera {
+        in_base: camera_from_base(),
+        width: DEPTH_W,
+        height: DEPTH_H,
+        hfov: DEPTH_HFOV,
+        vfov: DEPTH_VFOV,
+        max_m: DEPTH_MAX_M,
     };
-    let fx = (DEPTH_HFOV / 2.0).tan();
-    let fy = (DEPTH_VFOV / 2.0).tan();
-    for row in 0..DEPTH_H {
-        for col in 0..DEPTH_W {
-            // Camera frame: x forward, y left, z up.
-            let u = 1.0 - 2.0 * (col as f32 + 0.5) / DEPTH_W as f32;
-            let v = 1.0 - 2.0 * (row as f32 + 0.5) / DEPTH_H as f32;
-            let ray_cam = vector![1.0, u * fx, v * fy].normalize();
-            let dir = world_cam.rotation * ray_cam;
-            let (range, hit, color) = match physics.cast(origin, dir, DEPTH_MAX_M, ENV | OBJECT) {
-                Some((c, toi)) => {
-                    let sigma = DEPTH_SIGMA_PER_M2 * (toi as f64).powi(2);
-                    let r = (toi as f64 + sigma * noise.gauss()) as f32;
-                    (r, true, physics.colliders[c].user_data as u32)
+    camera.render(physics, &base, noise)
+}
+
+/// The hand camera's pose on the base, from the arm's joints (here read from the bodies, as the
+/// joint encoders would give them).
+pub fn wrist_from_base(physics: &Physics, robot: &Robot) -> Isometry<Real> {
+    let mount = Isometry::new(
+        vector![WRIST_AT[0], WRIST_AT[1], WRIST_AT[2]],
+        vector![0.0, WRIST_TILT, 0.0],
+    );
+    robot.base_pose(physics).inverse() * physics.bodies[robot.links[4]].position() * mount
+}
+
+/// Takes one hand-camera image.
+pub fn wrist(physics: &Physics, robot: &Robot, noise: &mut Noise) -> Depth {
+    wrist_to(physics, robot, noise, WRIST_MAX_M)
+}
+
+/// A hand-camera image that sees as far as the head camera, for searching from above.
+pub fn wrist_far(physics: &Physics, robot: &Robot, noise: &mut Noise) -> Depth {
+    wrist_to(physics, robot, noise, DEPTH_MAX_M)
+}
+
+fn wrist_to(physics: &Physics, robot: &Robot, noise: &mut Noise, max_m: f32) -> Depth {
+    let base = robot.base_pose(physics);
+    let camera = Camera {
+        in_base: wrist_from_base(physics, robot),
+        width: WRIST_W,
+        height: WRIST_H,
+        hfov: WRIST_FOV,
+        vfov: WRIST_FOV,
+        max_m,
+    };
+    camera.render(physics, &base, noise)
+}
+
+/// A pinhole depth camera looking along its x axis (y left, z up in the image).
+struct Camera {
+    in_base: Isometry<Real>,
+    width: usize,
+    height: usize,
+    hfov: f32,
+    vfov: f32,
+    max_m: f32,
+}
+
+impl Camera {
+    fn render(&self, physics: &Physics, base: &Isometry<Real>, noise: &mut Noise) -> Depth {
+        let cam = self.in_base;
+        let world_cam = base * cam;
+        let origin = world_cam * Point::origin();
+        let n = self.width * self.height;
+        let mut out = Depth {
+            base_points: Vec::with_capacity(n),
+            hit: Vec::with_capacity(n),
+            colors: Vec::with_capacity(n),
+            ranges: Vec::with_capacity(n),
+            world_points: Vec::new(),
+            origin: [
+                cam.translation.vector.x,
+                cam.translation.vector.y,
+                cam.translation.vector.z,
+            ],
+        };
+        let fx = (self.hfov / 2.0).tan();
+        let fy = (self.vfov / 2.0).tan();
+        for row in 0..self.height {
+            for col in 0..self.width {
+                let u = 1.0 - 2.0 * (col as f32 + 0.5) / self.width as f32;
+                let v = 1.0 - 2.0 * (row as f32 + 0.5) / self.height as f32;
+                let ray_cam = vector![1.0, u * fx, v * fy].normalize();
+                let dir = world_cam.rotation * ray_cam;
+                let (range, hit, color) = match physics.cast(origin, dir, self.max_m, ENV | OBJECT)
+                {
+                    Some((c, toi)) => {
+                        let sigma = DEPTH_SIGMA_PER_M2 * (toi as f64).powi(2);
+                        let r = (toi as f64 + sigma * noise.gauss()) as f32;
+                        (r, true, physics.colliders[c].user_data as u32)
+                    }
+                    None => (self.max_m, false, 0),
+                };
+                let p_cam = ray_cam * range;
+                let p_base = cam * Point::from(p_cam);
+                out.base_points.push([p_base.x, p_base.y, p_base.z]);
+                out.hit.push(hit);
+                out.colors.push(color);
+                out.ranges.push(range);
+                if hit {
+                    let p = origin + dir * range;
+                    out.world_points.extend_from_slice(&[p.x, p.y, p.z]);
                 }
-                None => (DEPTH_MAX_M, false, 0),
-            };
-            let p_cam = ray_cam * range;
-            let p_base = cam * Point::from(p_cam);
-            out.base_points.push([p_base.x, p_base.y, p_base.z]);
-            out.hit.push(hit);
-            out.colors.push(color);
-            if hit {
-                let p = origin + dir * range;
-                out.world_points.extend_from_slice(&[p.x, p.y, p.z]);
             }
         }
+        out
     }
-    out
 }
 
 /// Wheel odometry with the gyro for heading, as most indoor robots fuse them.

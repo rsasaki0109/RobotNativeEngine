@@ -2,10 +2,13 @@
 //!
 //! Physics runs at 200 Hz; the base controller at 20 Hz; the LiDAR at 10 Hz; the depth camera
 //! at 5 Hz. The robot drives either from the page's manual command or from its autonomy, which
-//! knows only what its sensors told it. Ground truth is kept beside it for scoring.
+//! knows only what its sensors told it. Ground truth is kept beside it for scoring. A job
+//! (see [`crate::manip`]) drives the base and the arm together to fetch things.
 
 use crate::arm::top_down;
 use crate::autonomy::{Autonomy, NavState, Task, MAX_SPEED, MAX_TURN};
+use crate::manip::{Manip, Stage};
+use crate::perception::{Kind, Perception, Sighting};
 use crate::physics::{Physics, ENV, STEP_HZ};
 use crate::robot::Robot;
 use crate::sensors::{self, planar, Noise, Odometry};
@@ -45,7 +48,7 @@ pub struct Sim {
     pub robot: Robot,
     pub autonomy: Autonomy,
     odom: Odometry,
-    noise: Noise,
+    pub(crate) noise: Noise,
     /// The map frame's pose in the world: where the robot started.
     pub start: Pose2d,
     pub steps: u64,
@@ -55,6 +58,10 @@ pub struct Sim {
     pub autonomous: bool,
     pub lidar_points: Vec<f32>,
     pub depth: Option<sensors::Depth>,
+    /// The last hand-camera image.
+    pub wrist: Option<sensors::Depth>,
+    pub perception: Perception,
+    pub manip: Option<Manip>,
     floor: RigidBodyHandle,
     touching: bool,
     pub bumps: usize,
@@ -90,6 +97,15 @@ impl Sim {
         let size = ((2.0 * (reach + 1.0)) / 2.0).ceil() * 2.0;
         let mut noise = Noise::new(options.seed);
         let odom = Odometry::new(&mut noise);
+        let kinds = world
+            .items
+            .iter()
+            .map(|i| Kind {
+                name: i.name.clone(),
+                rgb: i.rgb,
+                size_m: i.size_m,
+            })
+            .collect();
         Self {
             physics,
             world,
@@ -104,6 +120,9 @@ impl Sim {
             autonomous: false,
             lidar_points: Vec::new(),
             depth: None,
+            wrist: None,
+            perception: Perception::new(kinds),
+            manip: None,
             floor,
             touching: false,
             bumps: 0,
@@ -121,6 +140,7 @@ impl Sim {
         let dt = 1.0 / STEP_HZ;
         if self.steps.is_multiple_of(CONTROL_EVERY) {
             let period = CONTROL_EVERY as f64 * dt;
+            self.job_tick(period);
             let target = if self.autonomous {
                 self.autonomy.control(period)
             } else {
@@ -149,7 +169,20 @@ impl Sim {
         if self.steps.is_multiple_of(DEPTH_EVERY) {
             let depth = sensors::depth(&self.physics, &self.robot, &mut self.noise);
             self.autonomy.on_depth(&depth);
+            let time_s = self.time_s();
+            self.perception
+                .on_depth(&depth, self.autonomy.estimate, time_s);
             self.depth = Some(depth);
+            if self.scanning() {
+                // Searching with the hand camera held high: it sees over table tops, onto the map too.
+                let wrist = sensors::wrist_far(&self.physics, &self.robot, &mut self.noise);
+                self.autonomy.on_depth(&wrist);
+                self.perception
+                    .on_depth(&wrist, self.autonomy.estimate, time_s);
+                self.wrist = Some(wrist);
+            } else {
+                self.wrist = Some(sensors::wrist(&self.physics, &self.robot, &mut self.noise));
+            }
         }
         if self.steps.is_multiple_of(CONTROL_EVERY) {
             let truth = self.truth();
@@ -197,6 +230,7 @@ impl Sim {
 
     /// Hands the base to the autonomy with `task`, or takes it back with `Task::Idle`.
     pub fn set_task(&mut self, task: Task) {
+        self.manip = None;
         self.autonomous = task != Task::Idle;
         self.manual = (0.0, 0.0);
         self.autonomy.set_task(task);
@@ -215,6 +249,12 @@ impl Sim {
     }
 
     /// The chassis' true planar pose in the world.
+    /// A world point in the map frame, through the known start.
+    pub fn to_map(&self, x: f64, y: f64) -> [f64; 2] {
+        let p = self.start.inverse().compose(Pose2d::new(x, y, 0.0));
+        [p.x_m, p.y_m]
+    }
+
     pub fn truth(&self) -> Pose2d {
         planar(&self.robot.base_pose(&self.physics))
     }
@@ -240,7 +280,16 @@ impl Sim {
         }
     }
 
-    /// The item held between both fingers, if any.
+    /// Opens or closes the gripper by hand; an open hand holds nothing.
+    pub fn set_gripper(&mut self, closed: bool) {
+        self.cancel_job();
+        self.robot.set_gripper(closed);
+        if !closed {
+            self.perception.held = None;
+        }
+    }
+
+    /// The item held between both fingers, if any (ground truth, for the page).
     pub fn held_item(&self) -> Option<&str> {
         self.world.items.iter().find_map(|item| {
             let contacts = self.physics.contacts_of(item.body);
@@ -290,6 +339,7 @@ impl Sim {
                 Task::Idle => "idle",
                 Task::GoTo { .. } => "goto",
                 Task::Explore => "explore",
+                Task::Turn { .. } => "turn",
             },
             nav: self.autonomy.state.clone(),
             path,
@@ -305,6 +355,36 @@ impl Sim {
             gripper_closed: self.robot.gripper_closed(),
             gripper_gap_m: self.robot.gripper_gap(&self.physics),
             holding: self.held_item().map(str::to_string),
+            job: self.manip.as_ref().map(|m| JobView {
+                kind: match m.job {
+                    crate::manip::Job::Pick { .. } => "pick",
+                    crate::manip::Job::Place { .. } => "place",
+                    crate::manip::Job::Fetch { .. } => "fetch",
+                },
+                item: m.item().map(|k| self.perception.kinds[k].name.clone()),
+                place: m.place().map(|at| {
+                    let p = self.start.compose(Pose2d::new(at[0], at[1], 0.0));
+                    [p.x_m, p.y_m]
+                }),
+                stage: m.stage.clone(),
+                attempts: m.attempts,
+            }),
+            objects: self
+                .perception
+                .kinds
+                .iter()
+                .zip(&self.perception.memory)
+                .enumerate()
+                .map(|(k, (kind, seen))| ObjectView {
+                    name: kind.name.clone(),
+                    rgb: kind.rgb,
+                    held: self.perception.held == Some(k),
+                    at: seen.map(|s: Sighting| {
+                        let p = self.start.compose(Pose2d::new(s.x_m, s.y_m, 0.0));
+                        [p.x_m, p.y_m, s.z_m]
+                    }),
+                })
+                .collect(),
         }
     }
 
@@ -384,6 +464,28 @@ pub struct Status {
     pub gripper_closed: bool,
     pub gripper_gap_m: f32,
     pub holding: Option<String>,
+    pub job: Option<JobView>,
+    /// What the robot remembers of each object: where it last saw it (world x, y, height of the
+    /// centre), or that it holds it.
+    pub objects: Vec<ObjectView>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct JobView {
+    pub kind: &'static str,
+    pub item: Option<String>,
+    /// World x, y.
+    pub place: Option<[f64; 2]>,
+    pub stage: Stage,
+    pub attempts: u32,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ObjectView {
+    pub name: String,
+    pub rgb: u32,
+    pub held: bool,
+    pub at: Option<[f64; 3]>,
 }
 
 #[derive(Debug, Serialize)]

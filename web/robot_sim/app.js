@@ -14,7 +14,16 @@ const $ = (id) => document.getElementById(id);
 const JA = {
   back: '← シミュレータ一覧',
   title: '移動マニピュレータ',
-  lede: '家具のある部屋で、アーム付きの車輪ロボットが Rapier の物理で動きます。ロボットが知っているのは自分の LiDAR、深度カメラ、ジャイロ、車輪エンコーダから得たことだけです。RNE の 2D SLAM で地図を作り、RNE のコストマップ、A*、Dynamic Window で経路を計画して走ります。',
+  lede: '家具のある部屋で、アーム付きの車輪ロボットが Rapier の物理で動きます。ロボットが知っているのは自分の LiDAR、深度カメラ、ハンドカメラ、ジャイロ、車輪エンコーダから得たことだけです。RNE の 2D SLAM で地図を作り、RNE のコストマップ、A*、Dynamic Window で経路を計画して走り、物を自分で見つけて拾い、置きます。',
+  'h-manip': 'ピック・アンド・プレース', item: '対象', pick: '拾う', fetch: '持ってくる…', place: 'ここに置く…',
+  'manip-hint': 'ロボットはカメラで対象を探し、近づいてつかみ、運びます。「持ってくる」と「ここに置く」は、続けて 3D ビューか地図で床またはテーブルの上の置き場所をクリックします。',
+  'place-tip': '置き場所をクリック: 床かテーブルの上', 't-job': 'ピック・アンド・プレース',
+  'c-depth': '台車の深度カメラ', 'c-wrist': 'ハンドカメラ', 'l-seen': 'ロボットが見た物体',
+  'red cube': '赤いキューブ', 'blue cube': '青いキューブ', 'green cube': '緑のキューブ', 'yellow cube': '黄色いキューブ',
+  j_searching: '{item}を探しています', j_approaching: '{item}に近づいています', j_looking: 'ハンドカメラで{item}を見ています',
+  j_grasping: '{item}をつかんでいます', j_lifting: '{item}を持ち上げています', j_place_approaching: '{item}を置き場所へ運んでいます',
+  j_place_looking: '空いている平らな場所を探しています', j_placing: '{item}を置いています', j_retreating: 'アームを戻しています',
+  j_done: '完了', j_failed: '失敗: ', j_none: 'なし', j_held: '持っている物',
   'h-drive': '台車', manual: '手動で運転', goal: 'ゴールをクリック', explore: '自動で探索', stop: '停止',
   'drive-hint': 'W A S D か矢印キーで運転します。ゴールモードでは床か地図をクリックします。',
   'h-arm': 'アームとグリッパ', stow: '収納', ready: '構え', carry: '運搬', close: 'グリッパを閉じる', open: 'グリッパを開く',
@@ -23,7 +32,7 @@ const JA = {
   'reach-fail': '届きません。台車を近づけるか高さを変えてください。',
   'h-map': 'ロボットの地図', 'l-wall': 'LiDAR (SLAM)', 'l-depth': '深度カメラのみ', 'l-free': '空き',
   'l-near': '台車には近すぎる', 'l-est': '推定位置', 'l-truth': '真の位置',
-  'h-depth': '深度カメラ', 'h-sim': 'シミュレーション', speed: '速度', pause: '一時停止', resume: '再開',
+  'h-depth': 'カメラ', 'h-sim': 'シミュレーション', speed: '速度', pause: '一時停止', resume: '再開',
   restart: '最初から', follow: 'ロボットを追う',
   note: '物理、センサ、ロボットのソフトウェアは、RNE の Rust クレート (rne_slam, rne_nav, rne_explore) と Rapier から作った 1 つの WebAssembly として Web Worker で動きます。ロボットはシミュレータの真値を読みません。表は推定と真値を比べたものです。',
   't-time': 'シミュレーション時間', 't-rtf': '実時間比', 't-slam': 'SLAM の位置誤差', 't-odom': 'オドメトリのみの誤差',
@@ -38,6 +47,10 @@ const EN_STATE = {
   s_recovering: 'Backing off to recover', s_reached: 'Reached the goal', s_explored: 'Exploration finished', s_failed: 'Failed: ',
   s_explore: 'Exploring', s_paused: 'Paused', nothing: 'nothing', open: 'Open gripper', close: 'Close gripper',
   resume: 'Resume', pause: 'Pause', 'reach-fail': 'Out of reach: drive closer or change the height.',
+  j_searching: 'Looking for the {item}', j_approaching: 'Driving up to the {item}', j_looking: 'Looking at the {item} with the hand camera',
+  j_grasping: 'Grasping the {item}', j_lifting: 'Lifting the {item}', j_place_approaching: 'Carrying the {item} to the place',
+  j_place_looking: 'Looking for a clear, flat spot', j_placing: 'Putting the {item} down', j_retreating: 'Pulling the arm back',
+  j_done: 'Done', j_failed: 'Failed: ', j_none: 'none', j_held: 'what it holds',
 };
 const english = new Map();
 document.querySelectorAll('[data-i18n]').forEach((el) => english.set(el, el.textContent));
@@ -54,7 +67,9 @@ function applyLanguage() {
   $('back-link').href = `../?lang=${lang}`;
   $('grip').textContent = gripperClosed ? t('open') : t('close');
   $('pause').textContent = paused ? t('resume') : t('pause');
+  for (const o of $('item').options) o.textContent = itemName(o.value);
 }
+const itemName = (name) => (lang === 'ja' && JA[name]) || name;
 $('lang').onclick = () => {
   lang = lang === 'ja' ? 'en' : 'ja';
   const url = new URL(location.href);
@@ -90,11 +105,15 @@ scene.add(sun, sun.target);
 
 let bodies = [];
 let robotBase = -1;
+// What a click for a place can land on: the floor and the furniture (not the robot or walls).
+let surfaces = [];
 function buildScene(desc) {
   for (const b of bodies) scene.remove(b);
+  surfaces = [];
   bodies = desc.map((body, i) => {
     const group = new Group();
     if (body.name === 'robot base') robotBase = i;
+    if (!body.name.startsWith('robot') && body.name !== 'walls') surfaces.push(group);
     for (const part of body.parts) {
       const [a, b, c] = part.size;
       let geometry;
@@ -141,6 +160,25 @@ scene.add(pathLine);
 const goalRing = new Mesh(new RingGeometry(0.14, 0.2, 32), new MeshBasicMaterial({ color: 0xf2c14e }));
 goalRing.visible = false;
 scene.add(goalRing);
+// Where the robot believes each object is: a ring around it in the object's colour.
+const seenMarkers = new Map();
+function showSeen(objects) {
+  for (const o of objects) {
+    let ring = seenMarkers.get(o.name);
+    if (!ring) {
+      ring = new Mesh(new RingGeometry(0.06, 0.08, 24), new MeshBasicMaterial({ color: o.rgb, depthTest: false, transparent: true, opacity: 0.9 }));
+      ring.renderOrder = 2;
+      scene.add(ring);
+      seenMarkers.set(o.name, ring);
+    }
+    ring.visible = !!o.at && !o.held;
+    if (o.at) ring.position.set(o.at[0], o.at[1], o.at[2] + 0.04);
+  }
+}
+const placeMarker = new Mesh(new RingGeometry(0.08, 0.12, 4), new MeshBasicMaterial({ color: 0xf2c14e, depthTest: false }));
+placeMarker.renderOrder = 2;
+placeMarker.visible = false;
+scene.add(placeMarker);
 const estimateArrow = new ArrowHelper(new Vector3(1, 0, 0), new Vector3(), 0.45, 0x5aa9f0, 0.14, 0.1);
 scene.add(estimateArrow);
 
@@ -224,13 +262,32 @@ function drawMap(status) {
     mapCtx.lineWidth = 2;
     mapCtx.stroke();
   }
+  for (const o of status.objects) {
+    if (!o.at || o.held) continue;
+    const [x, y] = toMapPx(o.at[0], o.at[1]);
+    mapCtx.fillStyle = `#${o.rgb.toString(16).padStart(6, '0')}`;
+    mapCtx.fillRect(x - 4, y - 4, 8, 8);
+    mapCtx.strokeStyle = '#0b0d0f';
+    mapCtx.lineWidth = 1;
+    mapCtx.strokeRect(x - 4, y - 4, 8, 8);
+  }
+  if (status.job && status.job.place) {
+    const [x, y] = toMapPx(status.job.place[0], status.job.place[1]);
+    mapCtx.beginPath();
+    mapCtx.moveTo(x - 6, y - 6); mapCtx.lineTo(x + 6, y + 6);
+    mapCtx.moveTo(x + 6, y - 6); mapCtx.lineTo(x - 6, y + 6);
+    mapCtx.strokeStyle = '#f2c14e';
+    mapCtx.lineWidth = 2;
+    mapCtx.stroke();
+  }
   triangle(mapCtx, status.truth, '#ffffff', 9);
   triangle(mapCtx, status.estimate, '#5aa9f0', 7);
 }
 mapCanvas.addEventListener('click', (e) => {
   const r = mapCanvas.getBoundingClientRect();
   const [x, y] = fromMapPx((e.clientX - r.left) * mapCanvas.width / r.width, (e.clientY - r.top) * mapCanvas.height / r.height);
-  sendGoal(x, y);
+  if (mode === 'fetch' || mode === 'place') sendPlace(x, y);
+  else sendGoal(x, y);
 });
 
 // ---- Depth image ------------------------------------------------------------------------------------
@@ -238,6 +295,11 @@ const depthCtx = $('depth').getContext('2d');
 function drawDepth(rgba) {
   if (rgba.length !== 64 * 40 * 4) return;
   depthCtx.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.length), 64, 40), 0, 0);
+}
+const wristCtx = $('wrist').getContext('2d');
+function drawWrist(rgba) {
+  if (rgba.length !== 48 * 48 * 4) return;
+  wristCtx.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer, rgba.byteOffset, rgba.length), 48, 48), 0, 0);
 }
 
 // ---- Controls -----------------------------------------------------------------------------------------
@@ -251,8 +313,9 @@ const send = (m) => worker.postMessage(m);
 
 function setMode(m) {
   mode = m;
-  document.querySelectorAll('#modes [data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
+  document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
   $('tip').hidden = m !== 'goal';
+  $('place-tip').hidden = m !== 'fetch' && m !== 'place';
 }
 document.querySelectorAll('#modes [data-mode]').forEach((b) => {
   b.onclick = () => {
@@ -261,6 +324,14 @@ document.querySelectorAll('#modes [data-mode]').forEach((b) => {
   };
 });
 $('explore').onclick = () => { setMode('auto'); send({ type: 'explore' }); };
+$('pick').onclick = () => { setMode('auto'); send({ type: 'pick', item: $('item').value }); };
+$('fetch').onclick = () => setMode(mode === 'fetch' ? 'manual' : 'fetch');
+$('place').onclick = () => setMode(mode === 'place' ? 'manual' : 'place');
+function sendPlace(x, y) {
+  if (mode === 'fetch') send({ type: 'fetch', item: $('item').value, x, y });
+  else send({ type: 'place', x, y });
+  setMode('auto');
+}
 $('stop').onclick = () => { send({ type: 'stop' }); setMode('manual'); };
 function sendGoal(x, y) {
   if (mode !== 'goal') setMode('goal');
@@ -295,10 +366,17 @@ const floorPlane = new Plane(new Vector3(0, 0, 1), 0);
 let down = null;
 canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
 canvas.addEventListener('pointerup', (e) => {
-  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || mode !== 'goal') return;
+  const placing = mode === 'fetch' || mode === 'place';
+  if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || (mode !== 'goal' && !placing)) return;
   const r = canvas.getBoundingClientRect();
   const ndc = new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
+  if (placing) {
+    // The first thing under the pointer: a table top or the floor.
+    const hits = raycaster.intersectObjects(surfaces, true);
+    if (hits.length) sendPlace(hits[0].point.x, hits[0].point.y);
+    return;
+  }
   const hit = new Vector3();
   if (raycaster.ray.intersectPlane(floorPlane, hit)) sendGoal(hit.x, hit.y);
 });
@@ -329,8 +407,18 @@ $('follow').onclick = () => { follow = !follow; $('follow').classList.toggle('on
 let latest = null;
 let rate = null;
 const fmt = (v, d = 2) => (v == null || !Number.isFinite(v) ? '–' : v.toFixed(d));
+function jobText(job) {
+  if (!job) return ['', ''];
+  const stage = typeof job.stage === 'string' ? job.stage : Object.keys(job.stage)[0];
+  const item = job.item ? itemName(job.item) : t('j_held');
+  let text = t(`j_${stage}`).replace('{item}', item);
+  if (stage === 'failed') text += job.stage.failed.reason;
+  if (job.attempts > 0 && stage !== 'done' && stage !== 'failed') text += ` (${job.attempts + 1})`;
+  return [text, stage === 'done' ? 'good' : stage === 'failed' ? 'bad' : ''];
+}
 function stateText(s) {
   if (paused) return [t('s_paused'), 'warn'];
+  if (s.job) return jobText(s.job);
   if (!s.autonomous) return [t('s_manual'), ''];
   const nav = typeof s.nav === 'string' ? s.nav : Object.keys(s.nav)[0];
   if (nav === 'failed') return [t('s_failed') + s.nav.failed.reason, 'bad'];
@@ -348,7 +436,14 @@ function showStatus(s) {
   $('v-kf').textContent = `${s.keyframes} · ${s.loop_closures}`;
   $('v-dist').textContent = `${fmt(s.distance_m, 1)} m`;
   $('v-bumps').textContent = String(s.bumps);
-  $('v-hold').textContent = s.holding ?? t('nothing');
+  $('v-hold').textContent = s.holding ? itemName(s.holding) : t('nothing');
+  const [job, jobCls] = jobText(s.job);
+  $('v-job').textContent = s.job ? job : t('j_none');
+  $('job').textContent = job;
+  $('job').className = `job ${jobCls}`;
+  if (s.objects.length && $('item').options.length !== s.objects.length) {
+    $('item').replaceChildren(...s.objects.map((o) => new Option(itemName(o.name), o.name)));
+  }
   const deg = (r) => (r * 180 / Math.PI).toFixed(0).padStart(4);
   $('joints').textContent = `q° ${s.arm.map(deg).join(' ')} · gap ${fmt(s.gripper_gap_m * 100, 1)} cm`;
 }
@@ -368,6 +463,7 @@ worker.onmessage = (event) => {
     if (m.lidar) setPoints(lidarPoints, m.lidar);
     if (m.depth) setPoints(depthPoints, m.depth);
     if (m.depthImage) drawDepth(m.depthImage);
+    if (m.wristImage) drawWrist(m.wristImage);
     if (m.map) setMap(m.map);
     if (m.rate) rate = m.rate;
     latest = m.status;
@@ -394,6 +490,9 @@ function render() {
     const pts = new Float32Array((path.length / 2) * 3);
     for (let i = 0; i < path.length / 2; i++) pts.set([path[2 * i], path[2 * i + 1], 0.012], 3 * i);
     pathLine.geometry.setAttribute('position', new BufferAttribute(pts, 3));
+    showSeen(s.objects);
+    placeMarker.visible = !!(s.job && s.job.place);
+    if (placeMarker.visible) placeMarker.position.set(s.job.place[0], s.job.place[1], 0.02);
     goalRing.visible = !!s.goal;
     if (s.goal) goalRing.position.set(s.goal[0], s.goal[1], 0.01);
     estimateArrow.position.set(s.estimate[0], s.estimate[1], 1.15);

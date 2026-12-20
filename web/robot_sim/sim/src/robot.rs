@@ -38,7 +38,9 @@ const FINGER_OPEN_M: f32 = 0.05;
 const FINGER_MIN_M: f32 = 0.008;
 const FINGER_HALF_T: f32 = 0.006;
 const FINGER_SPEED: f32 = 0.06;
-const FINGER_FORCE: f32 = 8.0;
+const FINGER_FORCE: f32 = 40.0;
+/// Rubber pads: their friction, not the average with what they hold.
+const FINGER_FRICTION: f32 = 2.0;
 /// Newtons per m/s of finger speed error (the motor is force-based: its force is physical).
 const FINGER_GAIN: f32 = 400.0;
 
@@ -240,7 +242,8 @@ impl Robot {
                         [finger_len / 2.0, 0.0, 0.0],
                     )
                     .mass(0.05)
-                    .friction(1.5)
+                    .friction(FINGER_FRICTION)
+                    .friction_combine_rule(CoefficientCombineRule::Max)
                     .collision_groups(g),
                     ACCENT,
                 )],
