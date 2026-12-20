@@ -30,10 +30,18 @@ the rain, localizing with the 3D LiDAR (below), and both track BeiDou as
 well (`--beidou`); without `--lidar3d` the render draws the planar scan's
 beams instead.
 
-The city in the renders is PLATEAU's own: the buildings carry their
-photo textures (`app:ParameterizedTexture`, fetched with
-`fetch_plateau_tokyo.py --textures` and shrunk to 256 px, packed into
-4096 px atlases), the streets are PLATEAU's road surfaces (`tran`) draped
+The city in the renders is PLATEAU's own: the buildings are its LOD2
+shapes, their walls drawn with procedural facades (`facades.rs`): storeys
+counted from each building's foot and windows in one of nine styles chosen
+by its height and material (glass curtain walls on the towers, ribbon or
+punched windows on offices, balconies and tiled walls on flats and smaller
+buildings), each window a little lighter or darker. `--render-photos` uses
+PLATEAU's photo textures instead (`app:ParameterizedTexture`, fetched with
+`fetch_plateau_tokyo.py --textures`; `--texture-size 1024` keeps them
+sharp): they are oblique aerial imagery, blurred and often skewed across
+the walls, and are packed into at most ten 4096 px atlases, 1024 px for a
+building within 40 m of the route, 512 px within 100 m and 256 px beyond.
+The streets are PLATEAU's road surfaces (`tran`) draped
 over the terrain, and the railway viaducts and pedestrian decks around the
 stations are its bridges (`brid`). PLATEAU's LOD1 roads run from building
 line to building line, sidewalks included, so the render places those
@@ -843,7 +851,9 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
 ## Limits
 
 * LOD2 buildings are prisms with roofs: no balconies, signs, glass detail or
-  ground-floor arcades, and the facade material is guessed from the height.
+  ground-floor arcades in the geometry, and the facade material is guessed
+  from the height. The procedural facades are painted on: they follow
+  the building's height and material, not its real appearance.
 * The bridges, decks and road surfaces are drawn but not yet part of the
   GNSS and LiDAR models, and the photo textures do not change the facade
   material.

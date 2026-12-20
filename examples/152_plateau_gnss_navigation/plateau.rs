@@ -38,6 +38,10 @@ pub(crate) struct Facade {
     /// The photo and the vertices' texture coordinates (`CityGML`'s, v up),
     /// or `None` for an untextured surface of a textured building.
     pub(crate) texture: Option<(u32, [[f32; 2]; 3])>,
+    /// The building's index in [`PlateauCity::buildings`] (bridges: past
+    /// the end) and whether the ray tracing has this surface as glass.
+    pub(crate) object: u32,
+    pub(crate) glass: bool,
 }
 
 /// The photo textures of the loaded buildings.
@@ -204,10 +208,14 @@ impl Facades {
                     self.triangles.push(Facade {
                         vertices: [a, b, c],
                         texture,
+                        object,
+                        glass: false,
                     });
                     self.triangles.push(Facade {
                         vertices: [a, c, b],
                         texture: texture.map(|(image, uv)| (image, [uv[0], uv[2], uv[1]])),
+                        object,
+                        glass: false,
                     });
                 }
             }
@@ -374,7 +382,12 @@ impl PlateauCity {
                         let uv = tex.uv.map(|[u, v]| [u as f32, v as f32]);
                         Some((image, if flip { [uv[0], uv[2], uv[1]] } else { uv }))
                     });
-                    facades.triangles.push(Facade { vertices, texture });
+                    facades.triangles.push(Facade {
+                        vertices,
+                        texture,
+                        object,
+                        glass: material == SurfaceMaterial::GLASS,
+                    });
                 }
             }
             buildings.push(Building {

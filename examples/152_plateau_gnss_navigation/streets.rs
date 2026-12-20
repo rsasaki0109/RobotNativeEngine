@@ -671,7 +671,7 @@ fn max_filter(values: &[f32], nx: usize, ny: usize, reach: usize) -> Vec<f32> {
 }
 
 /// A deterministic hash of a lattice point to [0, 1).
-fn hash(x: i64, y: i64, seed: u64) -> f64 {
+pub(crate) fn hash(x: i64, y: i64, seed: u64) -> f64 {
     let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
         ^ seed.wrapping_mul(0x1656_67B1_9E37_79F9);
@@ -682,7 +682,7 @@ fn hash(x: i64, y: i64, seed: u64) -> f64 {
 }
 
 /// Value noise with `period` lattice cells across a tile that repeats.
-fn noise(u: f64, v: f64, period: i64, seed: u64) -> f64 {
+pub(crate) fn noise(u: f64, v: f64, period: i64, seed: u64) -> f64 {
     let (x, y) = (u * period as f64, v * period as f64);
     let (i, j) = (x.floor() as i64, y.floor() as i64);
     let (fx, fy) = (x - i as f64, y - j as f64);
@@ -694,7 +694,7 @@ fn noise(u: f64, v: f64, period: i64, seed: u64) -> f64 {
     top * (1.0 - sy) + bottom * sy
 }
 
-fn to_srgb(rgb: [f64; 3]) -> [u8; 4] {
+pub(crate) fn to_srgb(rgb: [f64; 3]) -> [u8; 4] {
     let c = rgb.map(|v| v.round().clamp(0.0, 255.0) as u8);
     [c[0], c[1], c[2], 255]
 }

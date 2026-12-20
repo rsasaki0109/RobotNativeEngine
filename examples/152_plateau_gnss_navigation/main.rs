@@ -13,6 +13,8 @@
 mod avoid;
 mod crowd;
 mod explain;
+#[cfg(feature = "capture")]
+mod facades;
 #[allow(dead_code)]
 #[path = "../151_gnss_lidar_navigation/gnss.rs"]
 mod gnss;
