@@ -2,7 +2,7 @@
 
 A scene can use a detailed 3D model in place of its boxes and cylinders. The simulated Mid-360
 casts its rays against the model's triangles (a BVH in `sensor/src/mesh.rs`), and the platform
-cannot pass through them. The page draws the model with three.js's glTF loader, so textures and
+follows its floor and cannot pass through its walls. The page draws the model with three.js's glTF loader, so textures and
 colours appear as authored. The SLAM sees only the geometry and the per-material reflectivity.
 
 To try a model, open the page and choose **3D model → From a .glb file…**. The status line under
@@ -25,6 +25,7 @@ to dress, so walls, aisles and the route stay where the scene's route expects th
 | Axes | glTF's own: +Y up. The simulator turns glTF (x, y, z) into its z-up (x, −z, y), so a simulator point (x, y, z) is glTF (x, z, −y) |
 | Origin | the scene's origin, as in the layout GLB. The floor's top is at glTF y = 0 |
 | Route | each scene's route, below, must keep a clear corridor: no triangle within the half-width of the route's centre line, from 0.05 m above the floor up to the height given. Narrower corridors stop the platform (the page reports it) |
+| Floor | the floor may slope up to 30° and have steps. A person climbs steps up to 0.2 m, the quadruped up to 0.15 m, and wheels only up to 0.05 m. Anything higher, steeper or a drop stops the platform. Wheeled and legged platforms tilt with the floor. Keep the route's floor continuous: the platform finds it with a ray down |
 | Size | up to about 300,000 triangles and 20 MB. A frame takes about 26 ms at 141,000 triangles natively |
 | Closed surfaces | walls need a thickness or both faces modelled; rays hit triangles from either side. Leave no gaps in the floor; the LiDAR sees through them |
 | Ceilings | indoor scenes should have one (the odometry uses it). Name its node or material `ceiling` or `roof`: the page hides those from the view, and the LiDAR still sees them |
