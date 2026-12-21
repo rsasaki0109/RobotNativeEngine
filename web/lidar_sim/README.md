@@ -22,11 +22,20 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
     against through a bounding-volume hierarchy, binned by surface area, whose
     nearest hits match brute force. Each material is an entity with
     `rne_sensor`'s `LidarMaterial`, so its reflectivity sets the intensities.
-    The platform cannot pass through the triangles between 5 cm and 0.3 m above
-    the sensor, checked on a 0.1 m occupancy grid. A triangulated scene casts and
-    blocks like its boxes and cylinders, as tests check.
+    The platform cannot pass through its walls (triangles steeper than the slope
+    limit): a 0.1 m grid keeps the height ranges they cover in each cell. A
+    triangulated scene casts and blocks like its boxes and cylinders, as tests
+    check.
   - The platform: speed and turn-rate limits, the bob, sway and nod of a gait, or
     a wheeled platform's vibration.
+  - The floor: a ray down under the platform at every IMU sample finds the floor
+    within a step (`max_step_m`) of the last one, no steeper than 30°. The
+    platform climbs ramps and steps up to that height and stops at anything
+    higher, at a steeper slope or at a drop. Obstacles count from a step above
+    the floor to 0.3 m above the sensor. Wheeled and legged platforms tilt with
+    the floor under their footprint (`tilt_with_floor`); a person holds the
+    sensor level. The floor height and tilt are filtered over about 30 ms, so a
+    step is climbed in a few samples rather than one.
   - The sensor: `rne_sensor`'s `sample_livox_mid360` (the fitted non-repetitive
     pattern, range noise, detection threshold, near-range blanking and each
     return's time over a moving sweep), returned in the `livox_ros_driver2`
@@ -118,14 +127,27 @@ Blob for headless use. The test reads a bag back record by record. The Python
 
 **3D model** puts a detailed model (glTF binary, `.glb`) in place of the scene's
 boxes and cylinders, or beside them with **Keep the boxes and cylinders as well as the model**. The LiDAR
-sees the model's triangles with each material's reflectivity, and the platform
-cannot pass through them. The page draws it with three.js's glTF loader. At
+sees the model's triangles with each material's reflectivity. The platform
+follows its floor up ramps and steps, and cannot pass through its walls. The page draws it with three.js's glTF loader. At
 the start of a run the worker walks the scene's route every 0.1 m, and the page
 marks with red dots where the model blocks it. A model comes from a file, or
 from `models/<scene>.glb` when the scene has one. **Download the scene's layout (.glb)**
 exports the boxes and cylinders in the model's frame and units, as a layout for
 modelling. `models/README.md` gives the contract (units, axes, the clear
 corridor along each route, materials, the triangle budget) and a brief per scene.
+
+On the campus with its ground as rolling hills (a heightfield of ±1.5 m, slopes
+up to about 9°; `hillyCampus` in the test), one lap at seed 1:
+
+| Platform | Sensor height range | Odometry ATE | SLAM ATE | Final error after the loop, horizontal / vertical |
+| --- | --- | --- | --- | --- |
+| cart, 3 m/s, tilting | −0.32 to 2.32 m | 0.516 m | 0.298 m | 0.06 m / −0.81 m (odometry 0.24 / −0.55) |
+| handheld | −0.05 to 2.65 m | 0.290 m | 0.366 m | final 0.25 m (odometry 0.83 m) |
+| quadruped, tilting | −0.88 to 1.78 m | 0.371 m | 0.274 m | final 0.69 m (odometry 0.76 m) |
+
+The loop at the end takes out the horizontal drift. On hills, though, the loop
+registration (NDT at a 5 m resolution) holds the height only loosely. For the
+cart the height error at the end grew from 0.55 m to 0.81 m.
 
 Loop closure in the simulator rejects registrations that fit worse than a mean
 squared point distance of 2.5 m² (`SIM_BACKEND_PARAMS` in `pipeline.js`;

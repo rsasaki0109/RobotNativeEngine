@@ -247,7 +247,9 @@
   // --- platforms -------------------------------------------------------------------------------
   // Sensor options for the sensor crate (sensor/src/lib.rs, Options) and the autopilot's cruise
   // speed. Heights are of the sensor; the gait numbers are of a person walking with the sensor held
-  // up, of a small quadruped trotting, and none for wheels (which shake instead).
+  // up, of a small quadruped trotting, and none for wheels (which shake instead). On a model's
+  // ramps and steps the platform follows the floor: up steps of max_step_m (a stair for a person, a
+  // kerb for a quadruped, a threshold for wheels), tilted with the floor unless held by a person.
   const PLATFORMS = {
     handheld: {
       preset: 'walking',
@@ -256,6 +258,7 @@
         sensor_height_m: 1.3, max_speed_m_s: 1.6, max_accel_m_s2: 1.0, max_yaw_rate_rad_s: 1.2,
         max_yaw_accel_rad_s2: 3.0, radius_m: 0.3, bob_m: 0.03, sway_rad: 0.026, nod_rad: 0.017,
         step_hz: 1.8, cadence_speed_m_s: 1.2, vibration_rad: 0.0,
+        max_step_m: 0.2, tilt_with_floor: false,
       },
       cruise: 1.3,
     },
@@ -266,6 +269,7 @@
         sensor_height_m: 0.6, max_speed_m_s: 1.2, max_accel_m_s2: 0.8, max_yaw_rate_rad_s: 1.0,
         max_yaw_accel_rad_s2: 2.0, radius_m: 0.35, bob_m: 0.0, sway_rad: 0.0, nod_rad: 0.0,
         step_hz: 0.0, cadence_speed_m_s: 1.0, vibration_rad: 0.003,
+        max_step_m: 0.05, tilt_with_floor: true,
       },
       cruise: 1.0,
     },
@@ -276,6 +280,7 @@
         sensor_height_m: 0.45, max_speed_m_s: 1.5, max_accel_m_s2: 1.2, max_yaw_rate_rad_s: 1.2,
         max_yaw_accel_rad_s2: 4.0, radius_m: 0.35, bob_m: 0.015, sway_rad: 0.035, nod_rad: 0.02,
         step_hz: 3.0, cadence_speed_m_s: 0.8, vibration_rad: 0.002,
+        max_step_m: 0.15, tilt_with_floor: true,
       },
       cruise: 1.2,
     },
@@ -286,6 +291,7 @@
         sensor_height_m: 1.0, max_speed_m_s: 4.0, max_accel_m_s2: 1.0, max_yaw_rate_rad_s: 0.8,
         max_yaw_accel_rad_s2: 1.5, radius_m: 0.5, bob_m: 0.0, sway_rad: 0.0, nod_rad: 0.0,
         step_hz: 0.0, cadence_speed_m_s: 1.0, vibration_rad: 0.004,
+        max_step_m: 0.05, tilt_with_floor: true,
       },
       cruise: 3.0,
     },

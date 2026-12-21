@@ -502,3 +502,56 @@ test('a model of the office casts and drives like its boxes, and a blocking mode
   assert.ok(r.errors.odometry.ate < 0.12, `odometry ATE ${r.errors.odometry.ate}`);
   assert.ok(r.errors.slam.ate < 0.15, `SLAM ATE ${r.errors.slam.ate}`);
 });
+
+/**
+ * The campus on rolling ground: a 1 m heightfield of amplitude `amp` (slopes up to about 9°), the
+ * buildings, trees and cars standing on it (sunk 2 m into it, so nothing floats on a slope).
+ */
+function hillyCampus(amp) {
+  const h = (x, y) => amp * Math.sin(x / 15) * Math.cos(y / 12);
+  const scene = SCENES.campus;
+  const standing = (z0) => (z0 <= 0.01 ? 2 : 0);
+  const shifted = {
+    boxes: scene.boxes.filter((b) => b.kind !== 'ground').map((b) => {
+      const sink = standing(b.center[2] - b.size[2] / 2);
+      return { ...b, center: [b.center[0], b.center[1], b.center[2] + h(b.center[0], b.center[1]) - sink / 2], size: [b.size[0], b.size[1], b.size[2] + sink] };
+    }),
+    cylinders: scene.cylinders.map((c) => {
+      const g = h(c.center[0], c.center[1]);
+      return { ...c, z_m: [c.z_m[0] + g - standing(c.z_m[0]), c.z_m[1] + g] };
+    }),
+  };
+  const m = triangulateScene(shifted, { segments: 16 });
+  const positions = Array.from(m.positions);
+  const indices = Array.from(m.indices);
+  const materials = Array.from(m.materials);
+  const ground = m.materialTable.length;
+  const [x0, y0, x1, y1] = [-25, -15, 125, 100];
+  const base = positions.length / 3;
+  for (let j = 0; j <= y1 - y0; j++) for (let i = 0; i <= x1 - x0; i++) positions.push(x0 + i, y0 + j, h(x0 + i, y0 + j));
+  for (let j = 0; j < y1 - y0; j++) {
+    for (let i = 0; i < x1 - x0; i++) {
+      const a = base + j * (x1 - x0 + 1) + i;
+      const c = a + x1 - x0 + 1;
+      indices.push(a, a + 1, c + 1, a, c + 1, c);
+      materials.push(ground, ground);
+    }
+  }
+  return {
+    positions: Float32Array.from(positions), indices: Uint32Array.from(indices), materials: Uint16Array.from(materials),
+    materialTable: [...m.materialTable, { name: 'ground', reflectivity: 0.25 }],
+  };
+}
+
+test('campus on hills, cart: the platform follows the ground and the loop still closes', { skip: (!haveModules && 'run build.sh --node first') || (!full && 'LIDAR_SIM_FULL=1') }, async () => {
+  const model = hillyCampus(1.5);
+  const r = await run({ scene: 'campus', platform: 'cart', model });
+  report('campus/cart on hills', r);
+  const z = r.truth.truth.map((s) => s.pose[2]);
+  const [lo, hi] = z.reduce(([a, b], v) => [Math.min(a, v), Math.max(b, v)], [Infinity, -Infinity]);
+  assert.ok(hi - lo > 2.0, `sensor height ${lo}..${hi}`);
+  assert.ok(!r.collided);
+  assert.ok(r.errors.loops >= 1, 'no loop closed');
+  assert.ok(r.errors.slam.ate < r.errors.odometry.ate && r.errors.slam.ate < 0.5,
+    `SLAM ATE ${r.errors.slam.ate} (odometry ${r.errors.odometry.ate})`);
+});

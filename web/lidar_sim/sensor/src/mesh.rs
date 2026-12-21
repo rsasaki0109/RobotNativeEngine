@@ -136,6 +136,11 @@ impl TriMesh {
         self.tris.len()
     }
 
+    /// The highest vertex's height (0 with no triangles), in metres.
+    pub fn top_m(&self) -> f64 {
+        self.nodes.first().map_or(0.0, |n| n.max[2] as f64)
+    }
+
     /// Whether there are no triangles.
     pub fn is_empty(&self) -> bool {
         self.tris.is_empty()
@@ -395,9 +400,16 @@ fn slab(min: [f32; 3], max: [f32; 3], o: [f64; 3], inv: [f64; 3], limit: f64) ->
     let mut t0 = 0.0f64;
     let mut t1 = limit;
     for k in 0..3 {
+        // Parallel to the slab: inside it or a miss (the products below would be 0 x inf, NaN,
+        // for an origin on the slab's plane).
+        if !inv[k].is_finite() {
+            if o[k] < min[k] as f64 || o[k] > max[k] as f64 {
+                return None;
+            }
+            continue;
+        }
         let a = (min[k] as f64 - o[k]) * inv[k];
         let b = (max[k] as f64 - o[k]) * inv[k];
-        // NaN (a zero direction component on the slab's plane) leaves the bounds as they are.
         let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
         if lo > t0 {
             t0 = lo;
@@ -437,38 +449,55 @@ fn intersect(tri: &[[f32; 3]; 3], o: [f64; 3], d: [f64; 3]) -> Option<f64> {
     (t > 1e-9).then_some(t)
 }
 
-/// Cells of the ground plan the platform cannot enter: those a triangle crosses between two
-/// heights (above the floor, below the top of the platform).
+/// What the platform cannot pass through: for each cell of a 0.1 m grid over the ground plan, the
+/// height ranges the mesh's walls cover there.
+///
+/// Only steep triangles count (those that do not face up or down within `max_slope_deg`): floors,
+/// ramps, table tops and ceilings are surfaces to stand on or pass under, and their sides are what
+/// stops the platform. A thin horizontal plate with no sides therefore stops nothing. Each steep
+/// triangle is clipped to every cell it crosses, and the clipped piece's height range is kept, so
+/// [`Occupancy::blocks`] can ask about any band of heights, such as the one between a ramp's
+/// surface and the top of the platform standing on it.
 #[derive(Clone, Debug, Default)]
 pub struct Occupancy {
     origin: [f64; 2],
     cell_m: f64,
     dims: [usize; 2],
-    occupied: Vec<bool>,
+    // Cell c's height ranges are ranges[starts[c]..starts[c + 1]], sorted and merged.
+    starts: Vec<u32>,
+    ranges: Vec<[f32; 2]>,
 }
 
 /// Edge of an occupancy cell, in metres.
 pub const OCCUPANCY_CELL_M: f64 = 0.1;
 
 impl Occupancy {
-    /// The cells crossed by the parts of `mesh` between `z0` and `z1`.
-    pub fn new(mesh: &TriMesh, z0: f64, z1: f64) -> Self {
-        let mut polys = Vec::new();
+    /// The height ranges of `mesh`'s steep triangles, cell by cell.
+    pub fn new(mesh: &TriMesh, max_slope_deg: f64) -> Self {
+        let cos_slope = max_slope_deg.to_radians().cos();
+        let steep: Vec<[[f64; 3]; 3]> = mesh
+            .triangles()
+            .iter()
+            .map(|t| t.map(|v| [v[0] as f64, v[1] as f64, v[2] as f64]))
+            .filter(|t| {
+                let n = cross(
+                    [t[1][0] - t[0][0], t[1][1] - t[0][1], t[1][2] - t[0][2]],
+                    [t[2][0] - t[0][0], t[2][1] - t[0][1], t[2][2] - t[0][2]],
+                );
+                let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                n[2].abs() < cos_slope * len
+            })
+            .collect();
+        if steep.is_empty() {
+            return Self::default();
+        }
         let mut lo = [f64::INFINITY; 2];
         let mut hi = [f64::NEG_INFINITY; 2];
-        for tri in mesh.triangles() {
-            let poly = clip_z(tri, z0, z1);
-            if poly.is_empty() {
-                continue;
+        for t in &steep {
+            for v in t {
+                lo = [lo[0].min(v[0]), lo[1].min(v[1])];
+                hi = [hi[0].max(v[0]), hi[1].max(v[1])];
             }
-            for p in &poly {
-                lo = [lo[0].min(p[0]), lo[1].min(p[1])];
-                hi = [hi[0].max(p[0]), hi[1].max(p[1])];
-            }
-            polys.push(poly);
-        }
-        if polys.is_empty() {
-            return Self::default();
         }
         let cell_m = OCCUPANCY_CELL_M;
         let origin = [lo[0] - cell_m, lo[1] - cell_m];
@@ -476,45 +505,58 @@ impl Occupancy {
             ((hi[0] - origin[0]) / cell_m).ceil() as usize + 2,
             ((hi[1] - origin[1]) / cell_m).ceil() as usize + 2,
         ];
-        let mut occupied = vec![false; dims[0] * dims[1]];
-        for poly in &polys {
-            let (mut bx0, mut by0, mut bx1, mut by1) = (
-                f64::INFINITY,
-                f64::INFINITY,
-                f64::NEG_INFINITY,
-                f64::NEG_INFINITY,
-            );
-            for p in poly {
-                bx0 = bx0.min(p[0]);
-                by0 = by0.min(p[1]);
-                bx1 = bx1.max(p[0]);
-                by1 = by1.max(p[1]);
+        // (cell, z0, z1) of every clipped piece.
+        let mut pieces: Vec<(u32, f32, f32)> = Vec::new();
+        for t in &steep {
+            let cell_of = |v: f64, k: usize| ((v - origin[k]) / cell_m).floor() as usize;
+            let (mut bx0, mut by0, mut bx1, mut by1) = (usize::MAX, usize::MAX, 0, 0);
+            for v in t {
+                bx0 = bx0.min(cell_of(v[0], 0));
+                by0 = by0.min(cell_of(v[1], 1));
+                bx1 = bx1.max(cell_of(v[0], 0));
+                by1 = by1.max(cell_of(v[1], 1));
             }
-            let cx0 = ((bx0 - origin[0]) / cell_m).floor() as usize;
-            let cy0 = ((by0 - origin[1]) / cell_m).floor() as usize;
-            let cx1 = (((bx1 - origin[0]) / cell_m).floor() as usize).min(dims[0] - 1);
-            let cy1 = (((by1 - origin[1]) / cell_m).floor() as usize).min(dims[1] - 1);
-            for cy in cy0..=cy1 {
-                for cx in cx0..=cx1 {
+            for cy in by0..=by1.min(dims[1] - 1) {
+                for cx in bx0..=bx1.min(dims[0] - 1) {
                     let x0 = origin[0] + cx as f64 * cell_m;
                     let y0 = origin[1] + cy as f64 * cell_m;
-                    if polygon_overlaps_square(poly, x0, y0, cell_m) {
-                        occupied[cy * dims[0] + cx] = true;
+                    if let Some((z0, z1)) = clip_to_cell(t, x0, y0, cell_m) {
+                        pieces.push(((cy * dims[0] + cx) as u32, z0 as f32, z1 as f32));
                     }
                 }
             }
         }
+        pieces.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        let mut starts = vec![0u32; dims[0] * dims[1] + 1];
+        let mut ranges: Vec<[f32; 2]> = Vec::new();
+        let mut i = 0;
+        for (cell, start) in starts.iter_mut().take(dims[0] * dims[1]).enumerate() {
+            *start = ranges.len() as u32;
+            let first = ranges.len();
+            while i < pieces.len() && pieces[i].0 as usize == cell {
+                let (_, z0, z1) = pieces[i];
+                let merge = ranges.len() > first && ranges.last().is_some_and(|l| z0 <= l[1]);
+                if let (true, Some(last)) = (merge, ranges.last_mut()) {
+                    last[1] = last[1].max(z1);
+                } else {
+                    ranges.push([z0, z1]);
+                }
+                i += 1;
+            }
+        }
+        starts[dims[0] * dims[1]] = ranges.len() as u32;
         Self {
             origin,
             cell_m,
             dims,
-            occupied,
+            starts,
+            ranges,
         }
     }
 
-    /// Whether any occupied cell comes within `radius` of (x, y).
-    pub fn blocks(&self, x: f64, y: f64, radius: f64) -> bool {
-        if self.occupied.is_empty() {
+    /// Whether a wall comes within `radius` of (x, y) somewhere between the heights `z0` and `z1`.
+    pub fn blocks(&self, x: f64, y: f64, radius: f64, z0: f64, z1: f64) -> bool {
+        if self.ranges.is_empty() {
             return false;
         }
         let c = self.cell_m;
@@ -529,7 +571,13 @@ impl Occupancy {
         let cy1 = (cy1 as usize).min(self.dims[1] - 1);
         for cy in cy0..=cy1 {
             for cx in cx0..=cx1 {
-                if !self.occupied[cy * self.dims[0] + cx] {
+                let cell = cy * self.dims[0] + cx;
+                let ranges =
+                    &self.ranges[self.starts[cell] as usize..self.starts[cell + 1] as usize];
+                if !ranges
+                    .iter()
+                    .any(|r| (r[1] as f64) > z0 && (r[0] as f64) < z1)
+                {
                     continue;
                 }
                 // The cell's nearest point to the centre.
@@ -545,25 +593,28 @@ impl Occupancy {
         false
     }
 
-    /// How many cells are occupied.
+    /// How many cells hold a wall.
     #[cfg(test)]
     pub fn count(&self) -> usize {
-        self.occupied.iter().filter(|&&o| o).count()
+        self.starts.windows(2).filter(|w| w[1] > w[0]).count()
     }
 }
 
-/// The part of a triangle between two heights, as a polygon (x, y): empty if none.
-fn clip_z(tri: &[[f32; 3]; 3], z0: f64, z1: f64) -> Vec<[f64; 2]> {
-    let mut poly: Vec<[f64; 3]> = tri
-        .iter()
-        .map(|v| [v[0] as f64, v[1] as f64, v[2] as f64])
-        .collect();
-    for (bound, keep_above) in [(z0, true), (z1, false)] {
+/// The height range of the part of a triangle over the square cell from (x0, y0), if any part is.
+fn clip_to_cell(t: &[[f64; 3]; 3], x0: f64, y0: f64, size: f64) -> Option<(f64, f64)> {
+    let mut poly: Vec<[f64; 3]> = t.to_vec();
+    // Keep x >= x0, x <= x0 + size, y >= y0, y <= y0 + size, in turn.
+    for (axis, bound, keep_above) in [
+        (0, x0, true),
+        (0, x0 + size, false),
+        (1, y0, true),
+        (1, y0 + size, false),
+    ] {
         let inside = |p: &[f64; 3]| {
             if keep_above {
-                p[2] >= bound
+                p[axis] >= bound
             } else {
-                p[2] <= bound
+                p[axis] <= bound
             }
         };
         let mut out = Vec::with_capacity(poly.len() + 1);
@@ -575,53 +626,22 @@ fn clip_z(tri: &[[f32; 3]; 3], z0: f64, z1: f64) -> Vec<[f64; 2]> {
                 out.push(a);
             }
             if ia != ib {
-                let f = (bound - a[2]) / (b[2] - a[2]);
-                out.push([a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), bound]);
+                let f = (bound - a[axis]) / (b[axis] - a[axis]);
+                out.push([
+                    a[0] + f * (b[0] - a[0]),
+                    a[1] + f * (b[1] - a[1]),
+                    a[2] + f * (b[2] - a[2]),
+                ]);
             }
         }
         poly = out;
         if poly.is_empty() {
-            return Vec::new();
+            return None;
         }
     }
-    poly.iter().map(|p| [p[0], p[1]]).collect()
-}
-
-/// Separating axes: a convex polygon (possibly flat, a segment or a point) against a square.
-fn polygon_overlaps_square(poly: &[[f64; 2]], x0: f64, y0: f64, size: f64) -> bool {
-    let square = [
-        [x0, y0],
-        [x0 + size, y0],
-        [x0 + size, y0 + size],
-        [x0, y0 + size],
-    ];
-    let separated = |axis: [f64; 2]| {
-        let project = |pts: &[[f64; 2]]| {
-            pts.iter()
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| {
-                    let v = p[0] * axis[0] + p[1] * axis[1];
-                    (lo.min(v), hi.max(v))
-                })
-        };
-        let (a0, a1) = project(poly);
-        let (b0, b1) = project(&square);
-        a1 < b0 || b1 < a0
-    };
-    if separated([1.0, 0.0]) || separated([0.0, 1.0]) {
-        return false;
-    }
-    for i in 0..poly.len() {
-        let a = poly[i];
-        let b = poly[(i + 1) % poly.len()];
-        let e = [b[0] - a[0], b[1] - a[1]];
-        if e[0].abs() + e[1].abs() < 1e-12 {
-            continue;
-        }
-        if separated([-e[1], e[0]]) {
-            return false;
-        }
-    }
-    true
+    let z0 = poly.iter().map(|p| p[2]).fold(f64::INFINITY, f64::min);
+    let z1 = poly.iter().map(|p| p[2]).fold(f64::NEG_INFINITY, f64::max);
+    Some((z0, z1))
 }
 
 #[cfg(test)]
@@ -709,6 +729,32 @@ mod tests {
         assert!(mesh
             .nearest([-2.0, 5.0, 0.0], [1.0, 0.0, 0.0], 10.0)
             .is_none());
+        // Straight down onto a grid of unit squares, from a vertex's x and y: the boxes of the
+        // hierarchy have their faces on the ray.
+        let mut grid = MeshInput::default();
+        for j in 0..=8 {
+            for i in 0..=8 {
+                grid.positions
+                    .extend_from_slice(&[i as f32, j as f32, 0.25 * (i + j) as f32]);
+            }
+        }
+        for j in 0..8u32 {
+            for i in 0..8u32 {
+                let a = j * 9 + i;
+                grid.indices
+                    .extend_from_slice(&[a, a + 1, a + 10, a, a + 10, a + 9]);
+            }
+        }
+        let grid = TriMesh::new(&grid);
+        for (x, y) in [(3.0, 5.0), (0.0, 0.0), (8.0, 4.0), (2.5, 7.0)] {
+            let (t, ..) = grid
+                .nearest([x, y, 10.0], [0.0, 0.0, -1.0], 20.0)
+                .unwrap_or_else(|| panic!("missed at ({x}, {y})"));
+            assert!(
+                (t - (10.0 - 0.25 * (x + y))).abs() < 1e-9,
+                "({x}, {y}): {t}"
+            );
+        }
         // Degenerate triangles are dropped.
         let flat = MeshInput {
             positions: vec![0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0],
@@ -719,23 +765,33 @@ mod tests {
     }
 
     #[test]
-    fn occupancy_keeps_the_band_between_the_heights() {
-        // A vertical wall along y at x = 1 from z 0 to 2, a floor quad, a high ceiling quad.
+    fn occupancy_keeps_the_walls_height_ranges() {
+        // A vertical wall along y at x = 1 from z 0 to 2, a floor quad, a high ceiling quad, and a
+        // ramp rising 1 m over x = -4..-2 (about 27 degrees).
         let input = MeshInput {
             positions: vec![
                 1.0, -1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0, 2.0, 1.0, -1.0, 2.0, // wall
                 -5.0, -5.0, 0.0, 5.0, -5.0, 0.0, 5.0, 5.0, 0.0, -5.0, 5.0, 0.0, // floor
                 -5.0, -5.0, 3.0, 5.0, -5.0, 3.0, 5.0, 5.0, 3.0, -5.0, 5.0, 3.0, // ceiling
+                -4.0, -1.0, 0.0, -2.0, -1.0, 1.0, -2.0, 1.0, 1.0, -4.0, 1.0, 0.0, // ramp
             ],
-            indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11],
+            indices: vec![
+                0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7, 8, 9, 10, 8, 10, 11, 12, 13, 14, 12, 14, 15,
+            ],
             materials: vec![],
         };
-        let grid = Occupancy::new(&TriMesh::new(&input), 0.05, 1.5);
-        // About 2 m of wall, one or two cells thick.
+        let grid = Occupancy::new(&TriMesh::new(&input), 30.0);
+        // About 2 m of wall, one or two cells thick; the floor, ceiling and ramp are not walls.
         assert!((20..=44).contains(&grid.count()), "{}", grid.count());
-        assert!(grid.blocks(0.8, 0.0, 0.25));
-        assert!(!grid.blocks(0.5, 0.0, 0.25));
-        assert!(!grid.blocks(1.0, 1.5, 0.25));
-        assert!(!grid.blocks(-3.0, -3.0, 0.25));
+        assert!(grid.blocks(0.8, 0.0, 0.25, 0.05, 1.5));
+        assert!(!grid.blocks(0.5, 0.0, 0.25, 0.05, 1.5));
+        assert!(!grid.blocks(1.0, 1.5, 0.25, 0.05, 1.5));
+        assert!(!grid.blocks(-3.0, 0.0, 0.25, 0.55, 2.0));
+        // Above the wall's top, nothing; a band reaching into it, blocked.
+        assert!(!grid.blocks(0.8, 0.0, 0.25, 2.05, 3.5));
+        assert!(grid.blocks(0.8, 0.0, 0.25, 1.95, 3.5));
+        // A steeper limit makes the ramp a wall.
+        let strict = Occupancy::new(&TriMesh::new(&input), 20.0);
+        assert!(strict.blocks(-3.0, 0.0, 0.25, 0.55, 2.0));
     }
 }
