@@ -1017,7 +1017,14 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     );
     let off = (placed_i.translation - est.translation).length();
     let tag = drones[i].tag(m);
-    if let Some(apart) = cross_check(drones, i, j, &snapshot, placed_i.translation, m) {
+    let checked = cross_check(drones, i, j, &snapshot, placed_i.translation, m);
+    match checked {
+        Some(apart) => println!(
+            "{tag}{time_s:5.1}s match checked: {apart:.2} m from the match to the frame next to it"
+        ),
+        None => println!("{tag}{time_s:5.1}s match not checked: no frame next to it matched"),
+    }
+    if let Some(apart) = checked {
         if apart > MEET_AGREE_M {
             println!(
                 "{tag}{time_s:5.1}s match to drone {}'s frame dropped: {} inliers, {apart:.2} m from the match to the frame next to it",
