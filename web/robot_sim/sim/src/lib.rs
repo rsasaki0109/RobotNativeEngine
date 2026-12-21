@@ -3,6 +3,8 @@
 
 pub mod arm;
 pub mod autonomy;
+pub mod manip;
+pub mod perception;
 pub mod physics;
 pub mod robot;
 pub mod sensors;
@@ -10,6 +12,7 @@ pub mod sim;
 pub mod world;
 
 use autonomy::Task;
+use manip::Job;
 use sim::{Options, Sim};
 use wasm_bindgen::prelude::*;
 
@@ -83,23 +86,11 @@ impl RobotSim {
     /// colour of what it hit, darker with distance.
     #[wasm_bindgen(js_name = depthImage)]
     pub fn depth_image(&self) -> Vec<u8> {
-        let Some(d) = self.sim.depth.as_ref() else {
-            return Vec::new();
-        };
-        let mut out = Vec::with_capacity(d.colors.len() * 4);
-        for ((&c, p), hit) in d.colors.iter().zip(&d.base_points).zip(&d.hit) {
-            let range = (p[0] * p[0] + p[1] * p[1]).sqrt();
-            let shade = if *hit {
-                (1.0 - range / sensors::DEPTH_MAX_M).clamp(0.15, 1.0)
-            } else {
-                0.0
-            };
-            for shift in [16, 8, 0] {
-                out.push((((c >> shift) & 0xff) as f32 * shade) as u8);
-            }
-            out.push(255);
-        }
-        out
+        self.sim
+            .depth
+            .as_ref()
+            .map(|d| rgba(d, sensors::DEPTH_MAX_M))
+            .unwrap_or_default()
     }
 
     /// The robot's map: one byte per cell (see [`sim::Sim::map`]).
@@ -142,6 +133,7 @@ impl RobotSim {
     #[wasm_bindgen(js_name = armJoints)]
     pub fn arm_joints(&mut self, q: Vec<f32>) {
         if q.len() == 5 {
+            self.sim.cancel_job();
             self.sim.robot.set_arm_goal([q[0], q[1], q[2], q[3], q[4]]);
         }
     }
@@ -154,16 +146,74 @@ impl RobotSim {
             "carry" => arm::carry(),
             _ => arm::STOW,
         };
+        self.sim.cancel_job();
         self.sim.robot.set_arm_goal(q);
     }
 
     /// Puts the grasp point at (x, y, z) in the base frame with the hand down, fingers across
     /// `yaw`; false when out of reach.
     pub fn reach(&mut self, x: f32, y: f32, z: f32, yaw: f32) -> bool {
+        self.sim.cancel_job();
         self.sim.reach([x, y, z], yaw)
     }
 
     pub fn gripper(&mut self, closed: bool) {
-        self.sim.robot.set_gripper(closed);
+        self.sim.set_gripper(closed);
     }
+
+    /// Finds the named item and picks it up; false for an unknown name.
+    pub fn pick(&mut self, item: &str) -> bool {
+        match self.sim.perception.index(item) {
+            Some(item) => {
+                self.sim.start_job(Job::Pick { item });
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Puts what the robot holds down at a world point (floor or furniture).
+    pub fn place(&mut self, x: f64, y: f64) {
+        let at = self.sim.to_map(x, y);
+        self.sim.start_job(Job::Place { at });
+    }
+
+    /// Finds the named item, picks it up and puts it down at a world point.
+    pub fn fetch(&mut self, item: &str, x: f64, y: f64) -> bool {
+        let at = self.sim.to_map(x, y);
+        match self.sim.perception.index(item) {
+            Some(item) => {
+                self.sim.start_job(Job::Fetch { item, at });
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The last hand-camera image as RGBA, [`sensors::WRIST_W`] × [`sensors::WRIST_H`].
+    #[wasm_bindgen(js_name = wristImage)]
+    pub fn wrist_image(&self) -> Vec<u8> {
+        self.sim
+            .wrist
+            .as_ref()
+            .map(|d| rgba(d, 1.5))
+            .unwrap_or_default()
+    }
+}
+
+/// An image as RGBA: each pixel the colour of what it hit, darker with distance up to `far_m`.
+fn rgba(d: &sensors::Depth, far_m: f32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(d.colors.len() * 4);
+    for ((&c, &range), &hit) in d.colors.iter().zip(&d.ranges).zip(&d.hit) {
+        let shade = if hit {
+            (1.0 - range / far_m).clamp(0.15, 1.0)
+        } else {
+            0.0
+        };
+        for shift in [16, 8, 0] {
+            out.push((((c >> shift) & 0xff) as f32 * shade) as u8);
+        }
+        out.push(255);
+    }
+    out
 }

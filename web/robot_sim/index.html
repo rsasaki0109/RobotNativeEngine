@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0e1012">
 <title>RNE · mobile manipulator simulator</title>
-<meta name="description" content="A mobile manipulator in a furnished apartment, simulated with Rapier physics in the browser. It maps and localizes with its own 2D LiDAR, depth camera and odometry, plans and drives with Robot Native Engine's SLAM and navigation, and picks things up with a force-limited gripper.">
+<meta name="description" content="A mobile manipulator in a furnished apartment, simulated with Rapier physics in the browser. It maps and localizes with its own 2D LiDAR, depth camera and odometry, plans and drives with Robot Native Engine's SLAM and navigation, and finds, picks up and puts down objects on its own with a hand camera and a force-limited gripper.">
 <style>
   :root {
     --stage: #0e1012;
@@ -64,6 +64,12 @@
   .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); margin: 6px 0 0; }
   .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
   #depth { width: 100%; aspect-ratio: 64 / 40; image-rendering: pixelated; display: block; background: #000; border: 1px solid var(--line); border-radius: 6px; }
+  .cameras { display: grid; grid-template-columns: 64fr 40fr; gap: 8px; align-items: start; }
+  .cameras figure { margin: 0; }
+  .cameras figcaption { font-size: 11.5px; color: var(--muted); margin: 0 0 4px; }
+  #wrist { width: 100%; aspect-ratio: 1; image-rendering: pixelated; display: block; background: #000; border: 1px solid var(--line); border-radius: 6px; }
+  .job { font-size: 13px; margin: 6px 0 0; min-height: 1.4em; }
+  .job.good { color: var(--good); } .job.bad { color: var(--bad); }
   .joints { font-family: var(--mono); font-size: 11.5px; color: var(--muted); margin: 4px 0 0; }
   .note { font-size: 12px; line-height: 1.5; color: var(--muted); margin-top: 18px; }
 
@@ -97,8 +103,22 @@
     <button id="lang" class="lang" type="button">日本語</button>
   </div>
   <p class="lede" data-i18n="lede">A wheeled robot with an arm in a furnished apartment, in Rapier physics. It knows the
-    apartment only through its own LiDAR, depth camera, gyro and wheel encoders: it builds its map with RNE's
-    2D SLAM and plans with RNE's costmaps, A* and dynamic-window planner.</p>
+    apartment only through its own LiDAR, depth camera, hand camera, gyro and wheel encoders: it builds its map
+    with RNE's 2D SLAM, plans with RNE's costmaps, A* and dynamic-window planner, and finds, picks up and puts
+    down things on its own.</p>
+
+  <h2 data-i18n="h-manip">Pick and place</h2>
+  <div class="row"><label for="item" data-i18n="item">Object</label>
+    <select id="item"></select></div>
+  <div class="buttons">
+    <button type="button" id="pick" data-i18n="pick">Pick it up</button>
+    <button type="button" id="fetch" data-mode="fetch" data-i18n="fetch">Bring it to…</button>
+    <button type="button" id="place" data-mode="place" data-i18n="place">Put down at…</button>
+  </div>
+  <p class="hint" data-i18n="manip-hint">The robot looks for the object with its cameras, drives up to it, grasps it,
+    and carries it. For “Bring it to” and “Put down at”, click a spot on the floor or on a table top in the view or
+    on the map.</p>
+  <p class="job" id="job" aria-live="polite"></p>
 
   <h2 data-i18n="h-drive">Base</h2>
   <div class="buttons" id="modes">
@@ -137,10 +157,14 @@
     <span><i style="background:#30363e"></i><span data-i18n="l-near">too close for the base</span></span>
     <span><i style="background:#5aa9f0"></i><span data-i18n="l-est">estimate</span></span>
     <span><i style="background:#ffffff"></i><span data-i18n="l-truth">true pose</span></span>
+    <span><i style="background:#d23c32"></i><span data-i18n="l-seen">objects as the robot saw them</span></span>
   </div>
 
-  <h2 data-i18n="h-depth">Depth camera</h2>
-  <canvas id="depth" width="64" height="40"></canvas>
+  <h2 data-i18n="h-depth">Cameras</h2>
+  <div class="cameras">
+    <figure><figcaption data-i18n="c-depth">Depth camera on the base</figcaption><canvas id="depth" width="64" height="40"></canvas></figure>
+    <figure><figcaption data-i18n="c-wrist">Hand camera</figcaption><canvas id="wrist" width="48" height="48"></canvas></figure>
+  </div>
 
   <h2 data-i18n="h-sim">Simulation</h2>
   <div class="row"><label for="speed" data-i18n="speed">Speed</label>
@@ -167,9 +191,11 @@
       <tr><th data-i18n="t-dist">Distance driven</th><td id="v-dist">–</td></tr>
       <tr><th data-i18n="t-bumps">Bumps into furniture</th><td id="v-bumps">–</td></tr>
       <tr><th data-i18n="t-hold">Holding</th><td id="v-hold">–</td></tr>
+      <tr><th data-i18n="t-job">Pick and place</th><td id="v-job">–</td></tr>
     </table>
   </div>
   <div class="mode-tip" id="tip" hidden data-i18n="tip">Click the floor to send the robot there</div>
+  <div class="mode-tip" id="place-tip" hidden data-i18n="place-tip">Click where to put it: the floor or a table top</div>
   <div id="error" hidden></div>
 </main>
 <script type="module" src="app.js"></script>

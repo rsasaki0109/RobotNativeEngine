@@ -7,8 +7,10 @@
 //      drive { v, w }                 (manual driving, m/s and rad/s; ends any autonomy)
 //      goTo { x, y }, explore, stop
 //      arm { preset } | arm { q: [5] } | reach { x, y, z, yaw } | gripper { closed }
+//      pick { item }, place { x, y }, fetch { item, x, y }  (on its own; x, y a world point)
 //      speed { factor }, pause { paused }
-// Out: ready, scene { scene, layout }, frame { poses, status, lidar?, depth?, depthImage?, map? },
+// Out: ready, scene { scene, layout },
+//      frame { poses, status, lidar?, depth?, depthImage?, wristImage?, map? },
 //      reach { ok }, error { message }
 /* global importScripts, wasm_bindgen */
 'use strict';
@@ -106,7 +108,8 @@ function post(rate, now) {
     lastDepth = depthTick;
     frame.depth = sim.depthPoints();
     frame.depthImage = sim.depthImage();
-    transfer.push(frame.depth.buffer, frame.depthImage.buffer);
+    frame.wristImage = sim.wristImage();
+    transfer.push(frame.depth.buffer, frame.depthImage.buffer, frame.wristImage.buffer);
   }
   if (status.map_version !== lastMapVersion && now - lastMapPost > MAP_EVERY_MS) {
     lastMapVersion = status.map_version;
@@ -137,6 +140,9 @@ onmessage = (event) => {
         break;
       case 'reach': postMessage({ type: 'reach', ok: sim.reach(m.x, m.y, m.z, m.yaw) }); break;
       case 'gripper': sim.gripper(m.closed); break;
+      case 'pick': sim.pick(m.item); break;
+      case 'place': sim.place(m.x, m.y); break;
+      case 'fetch': sim.fetch(m.item, m.x, m.y); break;
     }
   } catch (e) {
     fail(e);
