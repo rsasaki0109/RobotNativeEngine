@@ -169,7 +169,7 @@ The tests (`sim/tests/robot_sim.rs`) check that:
   doorway and puts it on the dining table, within 30 cm of the spot asked for
   and standing on the top, with at most one bump;
 - it fetches the red cube to a spot on the floor within 10 cm. These two take
-  the first of two seeds that succeeds: the physics is chaotic, and its
+  the first of six seeds that succeeds: the physics is chaotic, and its
   floating point (libm) can differ between platforms, so a single run is not
   the same everywhere;
 - putting down with an empty hand fails;

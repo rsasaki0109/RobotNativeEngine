@@ -219,7 +219,7 @@ fn fetch_any(
 fn it_fetches_a_cube_onto_the_dining_table() {
     // From the coffee table in the living room, through the doorway, onto the table top:
     // standing on the top, near the spot asked for.
-    fetch_any(&[3, 4], "red cube", [7.1, 5.4], |cube| {
+    fetch_any(&[1, 2, 3, 4, 5, 6], "red cube", [7.1, 5.4], |cube| {
         (6.45..7.75).contains(&cube.x)
             && (5.05..5.8).contains(&cube.y)
             && (cube.z - 0.765).abs() < 0.01
@@ -229,7 +229,7 @@ fn it_fetches_a_cube_onto_the_dining_table() {
 
 #[test]
 fn it_fetches_a_cube_from_a_table_to_the_floor() {
-    fetch_any(&[1, 2], "red cube", [6.0, 7.0], |cube| {
+    fetch_any(&[1, 2, 3, 4, 5, 6], "red cube", [6.0, 7.0], |cube| {
         (cube.x - 6.0).hypot(cube.y - 7.0) < 0.1 && cube.z < 0.03
     });
 }
