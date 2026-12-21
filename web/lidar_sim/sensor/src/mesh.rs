@@ -75,6 +75,41 @@ pub struct TriMesh {
     nodes: Vec<Node>,
 }
 
+/// The traversal's pending nodes with the distance at which the ray enters each. The first ones
+/// are kept in place, so that a ray allocates nothing; a tree deeper than that spills to the heap.
+struct Stack {
+    near: [(u32, f64); 64],
+    len: usize,
+    spill: Vec<(u32, f64)>,
+}
+
+impl Stack {
+    fn new() -> Self {
+        Self {
+            near: [(0, 0.0); 64],
+            len: 0,
+            spill: Vec::new(),
+        }
+    }
+
+    fn push(&mut self, node: u32, entry: f64) {
+        if self.len < self.near.len() {
+            self.near[self.len] = (node, entry);
+            self.len += 1;
+        } else {
+            self.spill.push((node, entry));
+        }
+    }
+
+    fn pop(&mut self) -> Option<(u32, f64)> {
+        if let Some(top) = self.spill.pop() {
+            return Some(top);
+        }
+        self.len = self.len.checked_sub(1)?;
+        Some(self.near[self.len])
+    }
+}
+
 const LEAF_SIZE: usize = 4;
 const BINS: usize = 12;
 
@@ -187,29 +222,27 @@ impl TriMesh {
                 self.nodes[node].count = count as u32;
                 continue;
             }
-            // Binned surface-area heuristic over the widest centroid axis.
-            let axis = (0..3)
-                .max_by(|&a, &b| (cmax[a] - cmin[a]).total_cmp(&(cmax[b] - cmin[b])))
-                .unwrap_or(0);
-            let extent = cmax[axis] - cmin[axis];
-            let mid = if extent <= 0.0 {
-                start + count / 2
-            } else {
-                let bin_of = |t: u32| {
-                    (((centroids[t as usize][axis] - cmin[axis]) / extent * BINS as f32) as usize)
-                        .min(BINS - 1)
-                };
+            // Binned surface-area heuristic over the three axes.
+            let bin_of = |t: u32, axis: usize| {
+                let extent = cmax[axis] - cmin[axis];
+                (((centroids[t as usize][axis] - cmin[axis]) / extent * BINS as f32) as usize)
+                    .min(BINS - 1)
+            };
+            let mut best = (f32::INFINITY, 0usize, 0usize);
+            for axis in 0..3 {
+                if cmax[axis] - cmin[axis] <= 0.0 {
+                    continue;
+                }
                 let mut bin_count = [0usize; BINS];
                 let mut bin_min = [[f32::INFINITY; 3]; BINS];
                 let mut bin_max = [[f32::NEG_INFINITY; 3]; BINS];
                 for &t in &order[start..end] {
-                    let b = bin_of(t);
+                    let b = bin_of(t, axis);
                     bin_count[b] += 1;
                     for v in self.tris[t as usize] {
                         grow(&mut bin_min[b], &mut bin_max[b], v);
                     }
                 }
-                let mut best = (f32::INFINITY, 0usize);
                 for split in 1..BINS {
                     let (mut lmin, mut lmax) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
                     let (mut rmin, mut rmax) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
@@ -233,20 +266,21 @@ impl TriMesh {
                     }
                     let cost = area(lmin, lmax) * lc as f32 + area(rmin, rmax) * rc as f32;
                     if cost < best.0 {
-                        best = (cost, split);
+                        best = (cost, split, axis);
                     }
                 }
-                if best.0.is_finite() {
-                    // Stable partition, so the build does not depend on anything but the input.
-                    let (left, right): (Vec<u32>, Vec<u32>) =
-                        order[start..end].iter().partition(|&&t| bin_of(t) < best.1);
-                    let m = start + left.len();
-                    order[start..m].copy_from_slice(&left);
-                    order[m..end].copy_from_slice(&right);
-                    m
-                } else {
-                    start + count / 2
-                }
+            }
+            let mid = if best.0.is_finite() {
+                // Stable partition, so the build does not depend on anything but the input.
+                let (left, right): (Vec<u32>, Vec<u32>) = order[start..end]
+                    .iter()
+                    .partition(|&&t| bin_of(t, best.2) < best.1);
+                let m = start + left.len();
+                order[start..m].copy_from_slice(&left);
+                order[m..end].copy_from_slice(&right);
+                m
+            } else {
+                start + count / 2
             };
             let left = self.nodes.len();
             for _ in 0..2 {
@@ -282,16 +316,17 @@ impl TriMesh {
         let inv = [1.0 / d[0], 1.0 / d[1], 1.0 / d[2]];
         let mut best: Option<(f64, usize)> = None;
         let mut limit = max_t;
-        let mut stack = Vec::with_capacity(64);
-        stack.push(0u32);
-        while let Some(index) = stack.pop() {
-            let node = self.nodes[index as usize];
-            let Some(entry) = slab(node.min, node.max, o, inv, limit) else {
-                continue;
-            };
+        let root = &self.nodes[0];
+        let mut stack = Stack::new();
+        if let Some(entry) = slab(&root.min, &root.max, o, inv, limit) {
+            stack.push(0, entry);
+        }
+        while let Some((index, entry)) = stack.pop() {
+            // A hit found since the node was pushed can be nearer than the node.
             if entry > limit {
                 continue;
             }
+            let node = &self.nodes[index as usize];
             if node.count > 0 {
                 let first = node.first as usize;
                 for k in first..first + node.count as usize {
@@ -310,32 +345,21 @@ impl TriMesh {
                 // Visit the nearer child first: push it last.
                 let a = node.first;
                 let b = node.first + 1;
-                let ta = slab(
-                    self.nodes[a as usize].min,
-                    self.nodes[a as usize].max,
-                    o,
-                    inv,
-                    limit,
-                );
-                let tb = slab(
-                    self.nodes[b as usize].min,
-                    self.nodes[b as usize].max,
-                    o,
-                    inv,
-                    limit,
-                );
+                let (na, nb) = (&self.nodes[a as usize], &self.nodes[b as usize]);
+                let ta = slab(&na.min, &na.max, o, inv, limit);
+                let tb = slab(&nb.min, &nb.max, o, inv, limit);
                 match (ta, tb) {
                     (Some(x), Some(y)) => {
                         if x <= y {
-                            stack.push(b);
-                            stack.push(a);
+                            stack.push(b, y);
+                            stack.push(a, x);
                         } else {
-                            stack.push(a);
-                            stack.push(b);
+                            stack.push(a, x);
+                            stack.push(b, y);
                         }
                     }
-                    (Some(_), None) => stack.push(a),
-                    (None, Some(_)) => stack.push(b),
+                    (Some(x), None) => stack.push(a, x),
+                    (None, Some(y)) => stack.push(b, y),
                     (None, None) => {}
                 }
             }
@@ -396,7 +420,7 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
 }
 
 /// Where the ray enters the box, if it does before `limit` (0 when it starts inside).
-fn slab(min: [f32; 3], max: [f32; 3], o: [f64; 3], inv: [f64; 3], limit: f64) -> Option<f64> {
+fn slab(min: &[f32; 3], max: &[f32; 3], o: [f64; 3], inv: [f64; 3], limit: f64) -> Option<f64> {
     let mut t0 = 0.0f64;
     let mut t1 = limit;
     for k in 0..3 {

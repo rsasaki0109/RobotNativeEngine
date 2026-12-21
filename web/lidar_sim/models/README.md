@@ -15,6 +15,12 @@ Pages workflow copies `models/*.glb` to the site.
 GLB, in the same frame and units a model has to use. Give it to the modelling tool as the layout
 to dress, so walls, aisles and the route stay where the scene's route expects them.
 
+Models here:
+
+| File | Made by |
+| --- | --- |
+| `office.glb` | `src/make_office.py` (numpy; the same run gives the same bytes), written by Codex Astra from the office brief below |
+
 ## The contract
 
 | | |

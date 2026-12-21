@@ -128,6 +128,7 @@
     return {
       id: 'office',
       name: { en: 'Office floor', ja: 'オフィスフロア' },
+      model: 'models/office.glb',  // models/src/make_office.py
       ...b.build(),
       bounds: [-1, -2, W + 1, H + 2],
       // Points above this height are scanned and mapped but not drawn (they would hide the view).
