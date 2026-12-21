@@ -307,5 +307,25 @@
     });
   }
 
-  return { SCENES, PLATFORMS, startOf, sceneJson };
+  /**
+   * Points along a scene's closed route, every `step_m`, where `blocked(x, y)` (a simulation's
+   * footprint test) says the platform cannot be: a model that does not leave the route clear.
+   */
+  function blockedRoute(scene, blocked, stepM = 0.1) {
+    const out = [];
+    const r = scene.route;
+    for (let i = 0; i < r.length; i++) {
+      const [x0, y0] = r[i];
+      const [x1, y1] = r[(i + 1) % r.length];
+      const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / stepM));
+      for (let k = 0; k < n; k++) {
+        const x = x0 + ((x1 - x0) * k) / n;
+        const y = y0 + ((y1 - y0) * k) / n;
+        if (blocked(x, y)) out.push([x, y]);
+      }
+    }
+    return out;
+  }
+
+  return { SCENES, PLATFORMS, startOf, sceneJson, blockedRoute };
 });

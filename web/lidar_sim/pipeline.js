@@ -226,6 +226,13 @@
   }
 
   // --- the backend: graph_based_slam ----------------------------------------------------------
+  // The simulator's changes to lidar_slam's demo parameters, over the file and under the page's
+  // own settings. A loop registration must fit to a mean squared point distance of 2.5 m² (the
+  // demo allows 15): true loops here fit to 0.01-0.02 m² indoors and 1.6 m² on the campus, while
+  // the office as a 32-sided mesh model once closed a loop between places 7.4 m apart at 3.5 m²,
+  // inside the drift gate's allowance for a 1.9 degree correction over 104 m.
+  const SIM_BACKEND_PARAMS = { threshold_loop_closure_score: 2.5 };
+
   class Backend {
     /** backend: the instantiated slam_backend module; backendParams: lidar_slam's demo ones. */
     constructor({ backend, backendParams }) {
@@ -468,6 +475,7 @@
   }
 
   return {
+    SIM_BACKEND_PARAMS,
     Odometry, Backend, Track, MapThinner, Pipeline,
     compose, inverse, apply, yawPose, align4, ODOMETRY_PRESETS, MAP_VOXEL_M, START_SEC,
   };

@@ -5,17 +5,20 @@
 //
 // In:  start { run, scene, platform, seed, imuNoise, rangeNoise, backend (bool), manual, laps,
 //              speed, record (bool: a ROS 2 bag, rosbag.js), port (a MessagePort to the backend
-//              worker, with backend) }
+//              worker, with backend), model (optional: { name, buffer (a GLB's ArrayBuffer),
+//              keepScene (bool: also keep the scene's boxes and cylinders) }) }
 //      bag                     (the recording as an MCAP Blob; ends the recording)
 //      control { v, w }        (manual driving: m/s, rad/s)
 //      speed { factor }        (simulated seconds per second; 0: as fast as it goes)
 //      pause { paused }, stop
-// Out: ready, started { run, start, sensorHeight, preset }, frame { run, ... see below },
+// Out: ready, started { run, start, sensorHeight, preset, model (null, or { name, triangles,
+//      materials, bounds, blocked: route points [x, y] the platform cannot pass, blockedCount }) },
+//      frame { run, ... see below },
 //      done { run }, bag { blob, frames, truncated } | bag { none: true }, error { message }
 /* global importScripts, wasm_bindgen, createSlamModule, LidarSimScenes, LidarSimAutopilot,
-   LidarSimPipeline */
+   LidarSimPipeline, LidarSimGltf, LidarSimBag */
 'use strict';
-importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'rosbag.js');
+importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'rosbag.js', 'gltf.js');
 
 const MAX_AHEAD = 50;
 const locateFile = (path) => `pkg/${path}`;
@@ -79,7 +82,27 @@ async function start(m) {
     imu_noise_scale: m.imuNoise,
     range_noise_m: m.rangeNoise,
   });
-  const sim = new wasm_bindgen.LidarSim(sceneJson(scene), JSON.stringify(options));
+  let sim;
+  let modelInfo = null;
+  if (m.model) {
+    const mesh = LidarSimGltf.readGlb(m.model.buffer);
+    if (!mesh.triangles) throw new Error(`${m.model.name}: no triangles`);
+    const table = mesh.materialTable.map(({ color, ...lidar }) => lidar);
+    sim = wasm_bindgen.LidarSim.withMesh(
+      m.model.keepScene ? sceneJson(scene) : '{}', JSON.stringify(options),
+      mesh.positions, mesh.indices, mesh.materials, JSON.stringify(table));
+    const blocked = LidarSimScenes.blockedRoute(scene, (x, y) => sim.blocked(x, y));
+    modelInfo = {
+      name: m.model.name,
+      triangles: mesh.triangles,
+      materials: mesh.materialTable.length,
+      bounds: mesh.bounds,
+      blocked: blocked.filter((_, i) => i % 5 === 0),
+      blockedCount: blocked.length,
+    };
+  } else {
+    sim = new wasm_bindgen.LidarSim(sceneJson(scene), JSON.stringify(options));
+  }
   const fields = wasm_bindgen.LidarSim.cloudFields();
   recorder = m.record ? new LidarSimBag.BagRecorder({
     fields,
@@ -87,6 +110,7 @@ async function start(m) {
       scene: m.scene, platform: m.platform, seed: String(m.seed), imu_noise_scale: String(m.imuNoise),
       range_noise_m: String(m.rangeNoise), manual: String(!!m.manual), laps: String(m.laps || scene.laps),
       rko_lio_preset: platform.preset, sensor_options: options,
+      model: m.model ? `${m.model.name}${m.model.keepScene ? ' + scene' : ''}` : 'none',
     },
   }) : null;
   const odometry = new LidarSimPipeline.Odometry({
@@ -107,7 +131,7 @@ async function start(m) {
   }
   const thinner = port ? null : new LidarSimPipeline.MapThinner();
   const autopilot = new LidarSimAutopilot.Autopilot(scene.route, { laps: m.laps || scene.laps, cruise: platform.cruise });
-  self.postMessage({ type: 'started', run: m.run, start: startPose, sensorHeight: platform.options.sensor_height_m, preset: platform.preset });
+  self.postMessage({ type: 'started', run: m.run, start: startPose, sensorHeight: platform.options.sensor_height_m, preset: platform.preset, model: modelInfo });
 
   let wallStart = performance.now();
   let simStart = 0;

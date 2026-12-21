@@ -131,6 +131,10 @@ jobs:
           node --test web/lidar_sim/lidar_sim.test.mjs
           mkdir -p site/lidar_sim/pkg
           cp -r web/lidar_sim/index.html web/lidar_sim/*.js web/lidar_sim/vendor site/lidar_sim/
+          # World models (models/README.md), when a scene has one.
+          if compgen -G "web/lidar_sim/models/*.glb" >/dev/null; then
+            mkdir -p site/lidar_sim/models && cp web/lidar_sim/models/*.glb site/lidar_sim/models/
+          fi
           cp web/lidar_sim/pkg/*.js web/lidar_sim/pkg/*.wasm web/lidar_sim/pkg/*.json site/lidar_sim/pkg/
           test -f site/lidar_sim/pkg/rne_lidar_sim_bg.wasm
           test -f site/lidar_sim/pkg/slam_web.wasm

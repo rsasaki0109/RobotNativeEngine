@@ -21,11 +21,15 @@
 
 use std::f64::consts::TAU;
 
+pub mod mesh;
+
+use mesh::{MeshInput, Occupancy, TriMesh};
+
 use rne_ecs::{spawn_named, Entity, World};
 use rne_math::{Quat, Vec3};
 use rne_physics::{PhysicsError, PhysicsWorldId, RaycastHit, RaycastQuery};
 use rne_sensor::{
-    livox_mid360_spec, sample_livox_mid360, LidarRaycaster, LidarSpec, LidarSweep,
+    livox_mid360_spec, sample_livox_mid360, LidarMaterial, LidarRaycaster, LidarSpec, LidarSweep,
     LivoxMid360Pattern, SensorNoiseKey, LIVOX_MID360_FRAME_PERIOD_S,
 };
 use rne_world::Transform3;
@@ -79,6 +83,34 @@ pub struct SceneSpec {
     /// Vertical cylinders.
     #[serde(default)]
     pub cylinders: Vec<CylinderSpec>,
+}
+
+/// A material of a mesh, for the LiDAR's intensities.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(default)]
+pub struct MeshMaterial {
+    /// A name, for the entity (`mesh/<name>`).
+    pub name: String,
+    /// Fraction of the laser's energy reflected, 0 to 1.
+    pub reflectivity: f64,
+    /// Fraction transmitted, 0 to 1 (the simulator keeps the first return only).
+    pub transmissivity: f64,
+    /// Roughness, 0 (mirror-like) to 1 (diffuse).
+    pub roughness: f64,
+    /// Return multiplier of retroreflective sheeting (1 for a diffuse surface).
+    pub retroreflective_gain: f64,
+}
+
+impl Default for MeshMaterial {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            reflectivity: 0.5,
+            transmissivity: 0.0,
+            roughness: 0.8,
+            retroreflective_gain: 1.0,
+        }
+    }
 }
 
 /// How the platform carries the sensor, and the sensors' noise.
@@ -355,6 +387,11 @@ impl Primitive {
 #[derive(Debug)]
 struct SceneCaster {
     primitives: Vec<Primitive>,
+    // Triangles of a model, if any: hit index `primitives.len() + triangle`.
+    mesh: TriMesh,
+    // The material of each triangle (by its index in the model), and each material's entity.
+    triangle_materials: Vec<u16>,
+    material_entities: Vec<Entity>,
     always: Vec<u32>,
     grid: Vec<Vec<u32>>,
     origin: [f64; 2],
@@ -409,6 +446,9 @@ impl SceneCaster {
         }
         Self {
             primitives,
+            mesh: TriMesh::default(),
+            triangle_materials: Vec::new(),
+            material_entities: Vec::new(),
             always,
             grid,
             origin: lo,
@@ -417,8 +457,44 @@ impl SceneCaster {
         }
     }
 
-    /// The nearest surface along the unit ray within `max_t`: distance, normal, primitive index.
+    /// The nearest surface along the unit ray within `max_t`: distance, normal, and index (a
+    /// primitive's, or the primitive count plus a model triangle's). Equal distances go to the
+    /// lower index.
     fn nearest(&self, o: [f64; 3], d: [f64; 3], max_t: f64) -> Option<(f64, [f64; 3], u32)> {
+        let best = self.nearest_primitive(o, d, max_t);
+        let limit = best.map_or(max_t, |(t, _, _)| t);
+        match self.mesh.nearest(o, d, limit) {
+            // A primitive's index is always the lower: the model wins only when nearer.
+            Some((t, n, _, triangle)) if best.is_none_or(|(bt, _, _)| t < bt) => {
+                Some((t, n, self.primitives.len() as u32 + triangle))
+            }
+            _ => best,
+        }
+    }
+
+    /// The entity hit at an index from [`SceneCaster::nearest`].
+    fn entity(&self, index: u32) -> Entity {
+        let index = index as usize;
+        match self.primitives.get(index) {
+            Some(p) => p.entity,
+            None => {
+                let material = self
+                    .triangle_materials
+                    .get(index - self.primitives.len())
+                    .copied()
+                    .unwrap_or(0);
+                self.material_entities[material as usize]
+            }
+        }
+    }
+
+    /// The nearest primitive (not the model) along the ray: distance, normal, primitive index.
+    fn nearest_primitive(
+        &self,
+        o: [f64; 3],
+        d: [f64; 3],
+        max_t: f64,
+    ) -> Option<(f64, [f64; 3], u32)> {
         let mut best: Option<(f64, [f64; 3], u32)> = None;
         let mut limit = max_t;
         let test = |index: u32, best: &mut Option<(f64, [f64; 3], u32)>, limit: &mut f64| {
@@ -561,7 +637,7 @@ impl LidarRaycaster for SceneCaster {
         Ok(self
             .nearest(o, d, query.max_distance_m)
             .map(|(t, n, index)| RaycastHit {
-                entity: self.primitives[index as usize].entity,
+                entity: self.entity(index),
                 point_m: query.origin_m + query.direction * t,
                 normal: to_y_up(n),
                 distance_m: t,
@@ -624,6 +700,7 @@ struct Pose {
 pub struct Sim {
     world: World,
     caster: SceneCaster,
+    occupancy: Occupancy,
     spec: LidarSpec,
     pattern: LivoxMid360Pattern,
     options: Options,
@@ -658,6 +735,17 @@ pub struct FrameOut {
 impl Sim {
     /// A simulation of `scene` with `options`.
     pub fn new(scene: &SceneSpec, options: Options) -> Result<Self, String> {
+        Self::new_with_mesh(scene, None, options)
+    }
+
+    /// A simulation of `scene` plus a triangle mesh (a model of the world, z-up, in metres) with
+    /// its materials: the LiDAR sees both, and the platform cannot pass through the mesh's
+    /// triangles between 5 cm above z = 0 and 0.3 m above the sensor.
+    pub fn new_with_mesh(
+        scene: &SceneSpec,
+        mesh: Option<(&MeshInput, &[MeshMaterial])>,
+        options: Options,
+    ) -> Result<Self, String> {
         let mut world = World::new();
         let mut primitives = Vec::new();
         for (index, b) in scene.boxes.iter().enumerate() {
@@ -713,9 +801,38 @@ impl Sim {
             phase: 0.0,
             vib: [0.0; 2],
         };
+        let mut caster = SceneCaster::new(primitives);
+        let mut occupancy = Occupancy::default();
+        if let Some((input, materials)) = mesh {
+            input.validate(materials.len())?;
+            let tri_mesh = TriMesh::new(input);
+            occupancy = Occupancy::new(&tri_mesh, 0.05, options.sensor_height_m + 0.3);
+            caster.mesh = tri_mesh;
+            caster.triangle_materials = input.materials.clone();
+            let defaults = [MeshMaterial::default()];
+            let materials = if materials.is_empty() {
+                &defaults[..]
+            } else {
+                materials
+            };
+            for (index, m) in materials.iter().enumerate() {
+                let name = if m.name.is_empty() {
+                    format!("material{index}")
+                } else {
+                    m.name.clone()
+                };
+                let entity = spawn_named(&mut world, format!("mesh/{name}"));
+                let mut material =
+                    LidarMaterial::new(m.reflectivity, m.transmissivity, m.roughness);
+                material.retroreflective_gain = m.retroreflective_gain.max(0.0);
+                world.entity_mut(entity).insert(material);
+                caster.material_entities.push(entity);
+            }
+        }
         let mut sim = Self {
             world,
-            caster: SceneCaster::new(primitives),
+            caster,
+            occupancy,
             spec,
             pattern: LivoxMid360Pattern::new(),
             options,
@@ -767,7 +884,12 @@ impl Sim {
             let (z0, z1) = p.z_range();
             // The floor (below 5 cm) and overhangs above the sensor do not stop the platform.
             z1 > 0.05 && z0 < top && p.footprint_overlaps(x, y, self.options.radius_m)
-        })
+        }) || self.occupancy.blocks(x, y, self.options.radius_m)
+    }
+
+    /// Whether the platform's footprint at (x, y) would touch an obstacle.
+    pub fn blocked(&self, x: f64, y: f64) -> bool {
+        self.collides(x, y)
     }
 
     fn pose(&self, s: &State) -> Pose {
@@ -977,6 +1099,39 @@ impl LidarSim {
             .map_err(|e| JsError::new(&format!("options: {e}")))?;
         let sim = Sim::new(&scene, options).map_err(|e| JsError::new(&e))?;
         Ok(Self { sim })
+    }
+
+    /// A simulation of a scene plus a triangle mesh: vertex positions (x y z, z-up, metres),
+    /// three indices per triangle, one material index per triangle (or none), and the materials
+    /// (JSON `[MeshMaterial]`; `[]` for one default material).
+    #[wasm_bindgen(js_name = withMesh)]
+    pub fn with_mesh(
+        scene_json: &str,
+        options_json: &str,
+        positions: Vec<f32>,
+        indices: Vec<u32>,
+        materials: Vec<u16>,
+        materials_json: &str,
+    ) -> Result<LidarSim, JsError> {
+        let scene: SceneSpec =
+            serde_json::from_str(scene_json).map_err(|e| JsError::new(&format!("scene: {e}")))?;
+        let options: Options = serde_json::from_str(options_json)
+            .map_err(|e| JsError::new(&format!("options: {e}")))?;
+        let table: Vec<MeshMaterial> = serde_json::from_str(materials_json)
+            .map_err(|e| JsError::new(&format!("materials: {e}")))?;
+        let input = MeshInput {
+            positions,
+            indices,
+            materials,
+        };
+        let sim = Sim::new_with_mesh(&scene, Some((&input, &table)), options)
+            .map_err(|e| JsError::new(&e))?;
+        Ok(Self { sim })
+    }
+
+    /// Whether the platform's footprint at (x, y) would touch an obstacle (for checking a route).
+    pub fn blocked(&self, x: f64, y: f64) -> bool {
+        self.sim.blocked(x, y)
     }
 
     /// Runs one 0.1 s frame under the command (speed in m/s, turn rate in rad/s).
@@ -1312,6 +1467,254 @@ mod tests {
         assert!(hit);
         assert!(sim.state()[0] < 30.0 - 0.29);
     }
+    /// The scene's boxes and cylinders as triangles (cylinders as `segments`-gons), all of
+    /// material 0 except cylinders (material 1).
+    fn triangulate(scene: &SceneSpec, segments: usize) -> MeshInput {
+        let mut m = MeshInput::default();
+        let quad = |m: &mut MeshInput, v: [[f64; 3]; 4], material: u16| {
+            let base = (m.positions.len() / 3) as u32;
+            for p in v {
+                m.positions.extend(p.iter().map(|&c| c as f32));
+            }
+            m.indices
+                .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+            m.materials.extend_from_slice(&[material, material]);
+        };
+        for b in &scene.boxes {
+            let (c, s) = (b.yaw_rad.cos(), b.yaw_rad.sin());
+            let h = [b.size[0] / 2.0, b.size[1] / 2.0, b.size[2] / 2.0];
+            let corner = |i: usize| {
+                let x = if i & 1 == 0 { -h[0] } else { h[0] };
+                let y = if i & 2 == 0 { -h[1] } else { h[1] };
+                let z = if i & 4 == 0 { -h[2] } else { h[2] };
+                [
+                    b.center[0] + c * x - s * y,
+                    b.center[1] + s * x + c * y,
+                    b.center[2] + z,
+                ]
+            };
+            for face in [
+                [0, 1, 3, 2],
+                [4, 5, 7, 6],
+                [0, 1, 5, 4],
+                [2, 3, 7, 6],
+                [0, 2, 6, 4],
+                [1, 3, 7, 5],
+            ] {
+                quad(&mut m, face.map(corner), 0);
+            }
+        }
+        for cyl in &scene.cylinders {
+            let at = |k: usize, z: f64| {
+                let a = TAU * k as f64 / segments as f64;
+                [
+                    cyl.center[0] + cyl.radius_m * a.cos(),
+                    cyl.center[1] + cyl.radius_m * a.sin(),
+                    z,
+                ]
+            };
+            let (z0, z1) = (cyl.z_m[0], cyl.z_m[1]);
+            for k in 0..segments {
+                quad(
+                    &mut m,
+                    [at(k, z0), at(k + 1, z0), at(k + 1, z1), at(k, z1)],
+                    1,
+                );
+                // The caps as fans of degenerate-free quads (centre, two rim points, centre).
+                let centre0 = [cyl.center[0], cyl.center[1], z0];
+                let centre1 = [cyl.center[0], cyl.center[1], z1];
+                let base = (m.positions.len() / 3) as u32;
+                for p in [
+                    centre0,
+                    at(k, z0),
+                    at(k + 1, z0),
+                    centre1,
+                    at(k, z1),
+                    at(k + 1, z1),
+                ] {
+                    m.positions.extend(p.iter().map(|&c| c as f32));
+                }
+                m.indices.extend_from_slice(&[
+                    base,
+                    base + 1,
+                    base + 2,
+                    base + 3,
+                    base + 4,
+                    base + 5,
+                ]);
+                m.materials.extend_from_slice(&[1, 1]);
+            }
+        }
+        m
+    }
+
+    fn two_materials() -> Vec<MeshMaterial> {
+        vec![
+            MeshMaterial {
+                name: "concrete".into(),
+                reflectivity: 0.3,
+                ..MeshMaterial::default()
+            },
+            MeshMaterial {
+                name: "paint".into(),
+                reflectivity: 0.9,
+                ..MeshMaterial::default()
+            },
+        ]
+    }
+
+    #[test]
+    fn a_triangulated_scene_casts_like_the_analytic_one() {
+        let scene = corridor();
+        let analytic = Sim::new(&scene, options([2.0, 0.0, 0.0])).unwrap();
+        let mesh = triangulate(&scene, 96);
+        let materials = two_materials();
+        let meshed = Sim::new_with_mesh(
+            &SceneSpec::default(),
+            Some((&mesh, &materials)),
+            options([2.0, 0.0, 0.0]),
+        )
+        .unwrap();
+        let mut noise = Noise(3);
+        let mut u = || (noise.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
+        let mut far = 0;
+        let rays = 4000;
+        for _ in 0..rays {
+            let o = [1.0 + u() * 27.0, u() * 5.0 - 2.5, 0.2 + u() * 2.5];
+            // Inside the pillar the analytic cylinder sees nothing and the mesh its inner side.
+            if (o[0] - 10.0).hypot(o[1] - 2.0) < 0.35 {
+                continue;
+            }
+            let (az, el) = (u() * TAU, (u() - 0.5) * 2.0);
+            let d = [el.cos() * az.cos(), el.cos() * az.sin(), el.sin()];
+            let a = analytic.raycast(o, d, 70.0);
+            let b = meshed.raycast(o, d, 70.0);
+            match (a, b) {
+                (Some(a), Some(b)) => {
+                    // Flat faces agree to f32 precision; the 96-gon pillar sits within 0.2 mm of
+                    // the circle, and a grazing ray can slip past one or the other.
+                    if (a - b).abs() > 1e-3 {
+                        far += 1;
+                    }
+                }
+                (None, None) => {}
+                _ => far += 1,
+            }
+        }
+        assert!(far * 1000 < rays * 3, "{far} of {rays} rays disagree");
+    }
+
+    #[test]
+    fn a_mesh_blocks_the_platform_like_the_analytic_scene() {
+        let scene = corridor();
+        let analytic = Sim::new(&scene, options([2.0, 0.0, 0.0])).unwrap();
+        let mesh = triangulate(&scene, 48);
+        let meshed = Sim::new_with_mesh(
+            &SceneSpec::default(),
+            Some((&mesh, &two_materials())),
+            options([2.0, 0.0, 0.0]),
+        )
+        .unwrap();
+        // Agreement away from the obstacles' outlines: whole 0.1 m cells are occupied, so the
+        // grid can grow an obstacle by up to a cell's diagonal.
+        let mut wider = options([2.0, 0.0, 0.0]);
+        wider.radius_m += mesh::OCCUPANCY_CELL_M * 2f64.sqrt();
+        let wider = Sim::new(&scene, wider).unwrap();
+        let mut noise = Noise(5);
+        let mut u = || (noise.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
+        let mut checked = 0;
+        for _ in 0..3000 {
+            let (x, y) = (u() * 34.0 - 2.0, u() * 8.0 - 4.0);
+            if wider.blocked(x, y) != analytic.blocked(x, y) {
+                continue;
+            }
+            checked += 1;
+            assert_eq!(meshed.blocked(x, y), analytic.blocked(x, y), "({x}, {y})");
+        }
+        assert!(checked > 2000, "{checked}");
+        // The floor is not an obstacle, nor is a beam overhead.
+        let beam: SceneSpec = serde_json::from_str(
+            r#"{"boxes": [{"center": [0, 0, -0.05], "size": [20, 20, 0.1]},
+                          {"center": [5, 0, 2.5], "size": [0.3, 20, 0.3]}]}"#,
+        )
+        .unwrap();
+        let sim = Sim::new_with_mesh(
+            &SceneSpec::default(),
+            Some((&triangulate(&beam, 8), &[])),
+            options([0.0, 0.0, 0.0]),
+        )
+        .unwrap();
+        assert!(!sim.blocked(5.0, 0.0));
+        // A mesh wall stops the platform.
+        let mut sim = Sim::new_with_mesh(
+            &SceneSpec::default(),
+            Some((&mesh, &two_materials())),
+            options([27.0, 0.0, 0.0]),
+        )
+        .unwrap();
+        let mut collided = false;
+        for _ in 0..40 {
+            collided |= sim.step(1.5, 0.0).collided;
+        }
+        assert!(collided);
+        let x = sim.state()[0];
+        assert!(x < 30.0 - 0.3 + 1e-9 && x > 29.0, "{x}");
+    }
+
+    #[test]
+    fn mesh_materials_set_the_intensity_and_runs_repeat() {
+        let scene = corridor();
+        let mesh = triangulate(&scene, 48);
+        let run = |materials: &[MeshMaterial]| {
+            let mut sim = Sim::new_with_mesh(
+                &SceneSpec::default(),
+                Some((&mesh, materials)),
+                options([5.0, 0.0, 0.0]),
+            )
+            .unwrap();
+            sim.step(0.5, 0.1);
+            sim.step(0.5, 0.1).clone()
+        };
+        let a = run(&two_materials());
+        let b = run(&two_materials());
+        assert_eq!(a.cloud, b.cloud);
+        assert_eq!(a.imu, b.imu);
+        assert!(!a.cloud.is_empty());
+        let mean_intensity = |out: &FrameOut| {
+            let v: Vec<f32> = out
+                .cloud
+                .chunks_exact(POINT_STEP)
+                .map(|r| f32::from_le_bytes(r[12..16].try_into().unwrap()))
+                .collect();
+            v.iter().sum::<f32>() / v.len() as f32
+        };
+        let mut bright = two_materials();
+        bright[0].reflectivity = 0.95;
+        let c = run(&bright);
+        assert!(
+            mean_intensity(&c) > mean_intensity(&a) * 1.05,
+            "{} vs {}",
+            mean_intensity(&c),
+            mean_intensity(&a)
+        );
+        // Bad meshes are refused.
+        let mut bad = mesh.clone();
+        bad.indices[0] = u32::MAX;
+        assert!(Sim::new_with_mesh(
+            &SceneSpec::default(),
+            Some((&bad, &two_materials())),
+            options([5.0, 0.0, 0.0])
+        )
+        .is_err());
+        let mut bad = mesh.clone();
+        bad.materials[0] = 7;
+        assert!(Sim::new_with_mesh(
+            &SceneSpec::default(),
+            Some((&bad, &two_materials())),
+            options([5.0, 0.0, 0.0])
+        )
+        .is_err());
+    }
 }
 
 #[cfg(test)]
@@ -1355,5 +1758,61 @@ mod bench {
             "{:.3} us/ray ({hits} hits)",
             t0.elapsed().as_secs_f64() / 2.0
         );
+    }
+
+    #[test]
+    #[ignore = "timing only: cargo test --release -- --ignored --nocapture"]
+    fn time_a_frame_in_a_mesh() {
+        // About 200k triangles: a floor and ceiling of small tiles and 400 pillars of 64 sides.
+        let mut m = MeshInput::default();
+        let push = |m: &mut MeshInput, v: [[f64; 3]; 3]| {
+            let base = (m.positions.len() / 3) as u32;
+            for p in v {
+                m.positions.extend(p.iter().map(|&c| c as f32));
+            }
+            m.indices.extend_from_slice(&[base, base + 1, base + 2]);
+        };
+        for z in [0.0, 4.0] {
+            for i in 0..150 {
+                for j in 0..150 {
+                    let (x, y) = (i as f64 * 0.4 - 30.0, j as f64 * 0.4 - 30.0);
+                    push(&mut m, [[x, y, z], [x + 0.4, y, z], [x + 0.4, y + 0.4, z]]);
+                    push(&mut m, [[x, y, z], [x + 0.4, y + 0.4, z], [x, y + 0.4, z]]);
+                }
+            }
+        }
+        for i in 0..20 {
+            for j in 0..20 {
+                let c = [i as f64 * 3.0 - 28.5, j as f64 * 3.0 - 28.5];
+                let at = |k: usize, z: f64| {
+                    let a = TAU * k as f64 / 64.0;
+                    [c[0] + 0.3 * a.cos(), c[1] + 0.3 * a.sin(), z]
+                };
+                for k in 0..64 {
+                    push(&mut m, [at(k, 0.0), at(k + 1, 0.0), at(k + 1, 4.0)]);
+                    push(&mut m, [at(k, 0.0), at(k + 1, 4.0), at(k, 4.0)]);
+                }
+            }
+        }
+        let t0 = std::time::Instant::now();
+        let mut sim = Sim::new_with_mesh(
+            &SceneSpec::default(),
+            Some((&m, &[])),
+            Options {
+                start: [0.0, 0.0, 0.0],
+                ..Options::default()
+            },
+        )
+        .unwrap();
+        eprintln!(
+            "{} triangles, built in {:.0} ms",
+            m.indices.len() / 3,
+            t0.elapsed().as_secs_f64() * 1e3
+        );
+        let t0 = std::time::Instant::now();
+        for _ in 0..50 {
+            sim.step(1.0, 0.2);
+        }
+        eprintln!("{:.2} ms/frame", t0.elapsed().as_secs_f64() * 20.0);
     }
 }

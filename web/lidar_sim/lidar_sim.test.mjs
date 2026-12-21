@@ -19,9 +19,10 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const { SCENES, PLATFORMS, startOf, sceneJson } = require('./scenes.js');
+const { SCENES, PLATFORMS, startOf, sceneJson, blockedRoute } = require('./scenes.js');
+const { readGlb, writeGlb, triangulateScene } = require('./gltf.js');
 const { Autopilot } = require('./autopilot.js');
-const { Pipeline, compose, inverse, align4, yawPose } = require('./pipeline.js');
+const { Pipeline, compose, inverse, align4, yawPose, SIM_BACKEND_PARAMS } = require('./pipeline.js');
 const { BagRecorder, START_SEC } = require('./rosbag.js');
 
 const pkg = path.join(here, 'pkg');
@@ -156,15 +157,20 @@ let modules = null;
 const getModules = () => (modules ||= loadModules());
 
 /** One run as the page does it (with place recognition, the page's default). */
-async function run({ scene: sceneId, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null }) {
+async function run({ scene: sceneId, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null }) {
   const m = await getModules();
   const scene = SCENES[sceneId];
   const platform = PLATFORMS[platformId];
   const start = startOf(scene);
-  const sim = new m.LidarSim(sceneJson(scene), JSON.stringify({ ...platform.options, start, seed }));
+  const options = JSON.stringify({ ...platform.options, start, seed });
+  // A model (readGlb's output) in place of the scene's primitives, as the worker builds it.
+  const sim = model
+    ? m.LidarSim.withMesh('{}', options, model.positions, model.indices, model.materials,
+      JSON.stringify(model.materialTable.map(({ color, ...lidar }) => lidar)))
+    : new m.LidarSim(sceneJson(scene), options);
   const pipeline = new Pipeline({
     sim, odometry: m.odometry, backend: backend ? m.backend : null, odometryParams: m.odometryParams,
-    preset: platform.preset, backendParams: m.backendParams,
+    preset: platform.preset, backendParams: { ...m.backendParams, ...SIM_BACKEND_PARAMS },
     start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder,
   });
   const autopilot = new Autopilot(scene.route, { laps: laps ?? scene.laps, cruise: platform.cruise });
@@ -189,6 +195,78 @@ const report = (name, r) => {
   console.log(`${name}: ${e.distance.toFixed(0)} m, odometry ATE ${f(e.odometry.ate)} final ${f(e.odometry.final)}, ` +
     `SLAM ATE ${f(e.slam.ate)} final ${f(e.slam.final)}, ${e.loops} loops`);
 };
+
+// --- world models (gltf.js) --------------------------------------------------------------------
+
+/** A GLB's JSON and binary chunks, and a GLB made from them again. */
+function glbChunks(buffer) {
+  const view = new DataView(buffer);
+  const jsonLength = view.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, jsonLength)));
+  const binLength = view.getUint32(20 + jsonLength, true);
+  return { json, bin: new Uint8Array(buffer, 28 + jsonLength, binLength) };
+}
+function glbFrom(json, bin) {
+  const j = Buffer.from(JSON.stringify(json));
+  const jp = Buffer.concat([j, Buffer.alloc((4 - (j.length % 4)) % 4, 0x20)]);
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(0x46546c67, 0);
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12 + 8 + jp.length + 8 + bin.length, 8);
+  const chunk = (len, type) => { const b = Buffer.alloc(8); b.writeUInt32LE(len, 0); b.writeUInt32LE(type, 4); return b; };
+  const out = Buffer.concat([header, chunk(jp.length, 0x4e4f534a), jp, chunk(bin.length, 0x004e4942), Buffer.from(bin)]);
+  return out.buffer.slice(out.byteOffset, out.byteOffset + out.length);
+}
+
+test('a scene written as a GLB reads back as the same z-up triangles and materials', () => {
+  for (const scene of Object.values(SCENES)) {
+    const mesh = triangulateScene(scene, { reflectivity: { floor: 0.3 } });
+    const back = readGlb(writeGlb(mesh));
+    assert.equal(back.triangles, mesh.indices.length / 3);
+    assert.equal(back.materialTable.length, mesh.materialTable.length);
+    // Triangles come back grouped by material: compare each triangle's corners.
+    const corners = (m) => {
+      const out = [];
+      for (let t = 0; t < m.indices.length / 3; t++) {
+        const v = [0, 1, 2].map((k) => Array.from(m.positions.subarray(3 * m.indices[3 * t + k], 3 * m.indices[3 * t + k] + 3)));
+        out.push(`${m.materials[t]}:${v.flat().map((x) => Math.fround(x).toFixed(4)).join(',')}`);
+      }
+      return out.sort();
+    };
+    assert.deepEqual(corners(back), corners(mesh));
+    const floor = back.materialTable.find((m) => m.name === 'floor');
+    if (floor) assert.equal(floor.reflectivity, 0.3);
+    // z-up: the floor is at the bottom, walls stand above it.
+    assert.ok(back.bounds[2] < 0 && back.bounds[5] > 2, `${scene.id}: ${back.bounds}`);
+  }
+});
+
+test('the GLB reader follows the node hierarchy and refuses what it cannot use', () => {
+  const tri = { positions: Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: Uint32Array.from([0, 1, 2]), materials: Uint16Array.from([0]),
+    materialTable: [{ name: 'red', color: [1, 0, 0, 1] }] };
+  const { json, bin } = glbChunks(writeGlb(tri));
+  // A parent moved by (1, 2, 3) (glTF, y-up) and turned 90 degrees about y, the mesh scaled by 2.
+  json.nodes = [{ children: [1], translation: [1, 2, 3], rotation: [0, Math.SQRT1_2, 0, Math.SQRT1_2] }, { mesh: 0, scale: [2, 2, 2] }];
+  json.scenes = [{ nodes: [0] }];
+  const m = readGlb(glbFrom(json, bin));
+  const at = (i) => Array.from(m.positions.subarray(3 * i, 3 * i + 3)).map((v) => Math.round(v * 1e5) / 1e5 + 0);
+  // z-up (1, 0, 0) is glTF (1, 0, 0): scaled to (2, 0, 0), turned about y to (0, 0, -2), moved to
+  // (1, 2, 1), which is z-up (1, -1, 2).
+  assert.deepEqual(at(0), [1, -3, 2]);
+  assert.deepEqual(at(1), [1, -1, 2]);
+  // Without extras, the reflectivity comes from the base colour.
+  delete json.materials[0].extras;
+  const plain = readGlb(glbFrom(json, bin)).materialTable[0];
+  assert.ok(Math.abs(plain.reflectivity - (0.05 + 0.9 * 0.2126)) < 1e-9, plain.reflectivity);
+  // Bad files.
+  assert.throws(() => readGlb(new ArrayBuffer(40)), /not a GLB/);
+  const badIndex = structuredClone(json);
+  badIndex.accessors[1].count = 99;
+  assert.throws(() => readGlb(glbFrom(badIndex, bin)), /past/);
+  const external = structuredClone(json);
+  external.bufferViews[0].buffer = 1;
+  assert.throws(() => readGlb(glbFrom(external, bin)), /external/);
+});
 
 test('share.js is the same file as web/vio_sim\'s (whose test covers it)', () => {
   assert.equal(fs.readFileSync(path.join(here, 'share.js'), 'utf8'), fs.readFileSync(path.join(here, '../vio_sim/share.js'), 'utf8'));
@@ -392,4 +470,35 @@ test('warehouse, wheeled: two laps through the aisles', { skip: (!haveModules &&
   assert.ok(r.errors.odometry.ate < 0.1, `odometry ATE ${r.errors.odometry.ate}`);
   assert.ok(r.errors.slam.ate < 0.15, `SLAM ATE ${r.errors.slam.ate}`);
   assert.ok(r.errors.loops >= 3, `${r.errors.loops} loops`);
+});
+
+test('a model of the office casts and drives like its boxes, and a blocking model is reported', { skip: !haveModules && 'run build.sh --node first' }, async () => {
+  const m = await getModules();
+  const scene = SCENES.office;
+  const model = readGlb(writeGlb(triangulateScene(scene, { segments: 32 })));
+  const options = JSON.stringify({ ...PLATFORMS.handheld.options, start: startOf(scene) });
+  const table = JSON.stringify(model.materialTable.map(({ color, ...lidar }) => lidar));
+  const meshed = m.LidarSim.withMesh('{}', options, model.positions, model.indices, model.materials, table);
+  const boxes = new m.LidarSim(sceneJson(scene), options);
+  for (let k = 0; k < 360; k += 7) {
+    const a = (k * Math.PI) / 180;
+    const o = [...startOf(scene).slice(0, 2), 1.3];
+    const d = [Math.cos(a), Math.sin(a), Math.sin(3 * a) * 0.3];
+    assert.ok(Math.abs(meshed.raycast(o, d, 70) - boxes.raycast(o, d, 70)) < 0.02, `ray ${k}`);
+  }
+  assert.deepEqual(blockedRoute(scene, (x, y) => meshed.blocked(x, y)), []);
+  // A crate dropped on the route's first leg.
+  const [a, b] = scene.route;
+  const crate = { boxes: [{ center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, 0.5], size: [1, 1, 1], kind: 'crate' }], cylinders: [] };
+  const withCrate = triangulateScene({ boxes: [...scene.boxes, ...crate.boxes], cylinders: scene.cylinders });
+  const blocking = m.LidarSim.withMesh('{}', options, withCrate.positions, withCrate.indices, withCrate.materials, '[]'.replace('[]', JSON.stringify(withCrate.materialTable.map(({ color, ...l }) => l))));
+  const blocked = blockedRoute(scene, (x, y) => blocking.blocked(x, y));
+  assert.ok(blocked.length > 10 && blocked.length < 25, `${blocked.length} blocked points`);
+  for (const s of [meshed, boxes, blocking]) s.free();
+
+  const r = await run({ scene: 'office', platform: 'handheld', laps: 1, model });
+  report('office/handheld, as a model', r);
+  assert.ok(!r.collided);
+  assert.ok(r.errors.odometry.ate < 0.12, `odometry ATE ${r.errors.odometry.ate}`);
+  assert.ok(r.errors.slam.ate < 0.15, `SLAM ATE ${r.errors.slam.ate}`);
 });
