@@ -7,6 +7,7 @@
 //! camera. PNG frames plus `frames.json` (for `encode.py`'s HUD) go to the
 //! output directory.
 
+use crate::facades::ProceduralFacades;
 use crate::gnss::{SolutionLabel, LEVER_ARMS_M};
 use crate::nav::{FrameRecord, RunReport, LIDAR_HEIGHT_M};
 use crate::plateau::{self, PlateauCity};
@@ -261,6 +262,14 @@ fn environment() -> EnvironmentLighting {
     }
 }
 
+/// `--render-photos`: PLATEAU's facade photos where they were fetched
+/// (`fetch_plateau_tokyo.py --textures`), instead of the procedural facades.
+/// The photos are oblique aerial imagery, blurred and often skewed across
+/// the walls; the procedural storeys and windows read better up close.
+fn photos(city: &PlateauCity) -> bool {
+    !city.facades.images.is_empty() && std::env::args().any(|a| a == "--render-photos")
+}
+
 /// Buildings, furniture, terrain and the planned route.
 fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Streets) {
     let mut scene = RenderScene::new();
@@ -270,16 +279,19 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
         SolidMesh::default(),
         SolidMesh::default(),
     );
+    let mut walls = ProceduralFacades::new();
+    let photos = photos(city);
     for tri in city.mesh.triangles() {
-        if city
-            .buildings
-            .get(tri.object as usize)
-            .is_some_and(|b| b.textured)
+        if photos
+            && city
+                .buildings
+                .get(tri.object as usize)
+                .is_some_and(|b| b.textured)
         {
             continue; // drawn with its photos below
         }
         let bridge = (plateau::BRIDGE_OBJECT_BASE..1_000_000).contains(&tri.object);
-        if bridge && !city.facades.images.is_empty() {
+        if bridge && photos {
             continue; // drawn with the facades, photos where fetched
         }
         let corners = tri.vertices.map(pv);
@@ -291,6 +303,21 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
             &mut furniture
         } else if tri.normal.z > 0.7 {
             &mut roofs
+        } else if city
+            .buildings
+            .get(tri.object as usize)
+            .filter(|_| !bridge)
+            .is_some_and(|building| {
+                walls.add(
+                    building,
+                    tri.object as usize,
+                    tri.material == SurfaceMaterial::GLASS,
+                    tri.vertices,
+                    pv,
+                )
+            })
+        {
+            continue;
         } else if tri.material == SurfaceMaterial::GLASS {
             &mut glass
         } else {
@@ -325,7 +352,10 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
         0.0,
         [0.0; 3],
     );
-    scene.items.extend(facade_items(city));
+    if photos {
+        scene.items.extend(facade_items(city, route, &mut walls));
+    }
+    scene.items.extend(walls.items());
     if let Some(scenery) = &city.scenery {
         scene
             .items
@@ -418,24 +448,126 @@ const ATLAS_PX: u32 = 4096;
 /// Edge pixels repeated around each photo, so filtering does not bleed.
 const ATLAS_PAD_PX: u32 = 2;
 
+/// Atlases at most (each `ATLAS_PX` square, RGBA).
+const MAX_ATLASES: usize = 10;
+
+/// Where a photo sits in the atlases: atlas, corner and cell size, pixels.
+#[derive(Clone, Copy)]
+struct Slot {
+    atlas: usize,
+    x: u32,
+    y: u32,
+    cell: u32,
+}
+
+/// Distance in the plane from `(x, y)` to the polyline `route`, metres.
+fn route_distance(route: &[(f64, f64)], x: f64, y: f64) -> f64 {
+    route
+        .windows(2)
+        .map(|s| {
+            let ((ax, ay), (bx, by)) = (s[0], s[1]);
+            let (dx, dy) = (bx - ax, by - ay);
+            let t =
+                (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy).max(1.0e-9)).clamp(0.0, 1.0);
+            (x - ax - t * dx).hypot(y - ay - t * dy)
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// Packs the photos into atlases, sharper the nearer the route their
+/// building stands (the chase camera is never far from it): 1024 px cells
+/// within 40 m, 512 within 100 m, 256 beyond, never above the photo's own
+/// size. Until the atlases fit [`MAX_ATLASES`] the tiers are pulled in
+/// toward the route, then every cell is capped at half the size.
+fn pack_photos(city: &PlateauCity, route: &[(f64, f64)]) -> (Vec<Slot>, usize) {
+    let facades = &city.facades;
+    let n = facades.images.len();
+    let mut distance = vec![f64::INFINITY; n];
+    for facade in &facades.triangles {
+        if let Some((image, _)) = facade.texture {
+            let v = facade.vertices[0];
+            let d = &mut distance[image as usize];
+            if *d > 0.0 {
+                *d = d.min(route_distance(route, v.x, v.y));
+            }
+        }
+    }
+    let largest: Vec<u32> = facades
+        .images
+        .iter()
+        .map(|path| {
+            image::image_dimensions(path)
+                .map_or(128, |(w, h)| w.max(h).next_power_of_two().clamp(32, 1024))
+        })
+        .collect();
+    let (mut scale, mut cap) = (1.0, 1024);
+    loop {
+        let cells: Vec<u32> = (0..n)
+            .map(|k| {
+                let d = distance[k] / scale;
+                let tier = if d < 40.0 {
+                    1024
+                } else if d < 100.0 {
+                    512
+                } else {
+                    256
+                };
+                tier.min(largest[k]).min(cap)
+            })
+            .collect();
+        let area: u64 = cells.iter().map(|&c| u64::from(c) * u64::from(c)).sum();
+        let capacity = (MAX_ATLASES as u64) * u64::from(ATLAS_PX) * u64::from(ATLAS_PX);
+        if area <= capacity * 9 / 10 || cap <= 32 {
+            // Largest cells first, each size filling rows of the current
+            // atlas (sizes are powers of two, so rows stay aligned).
+            let mut order: Vec<usize> = (0..n).collect();
+            order.sort_by_key(|&k| std::cmp::Reverse(cells[k]));
+            let mut slots = vec![
+                Slot {
+                    atlas: 0,
+                    x: 0,
+                    y: 0,
+                    cell: 32
+                };
+                n
+            ];
+            let (mut atlas, mut x, mut y, mut row) = (0, 0, 0, 0);
+            for k in order {
+                let cell = cells[k];
+                if x + cell > ATLAS_PX {
+                    x = 0;
+                    y += row;
+                    row = 0;
+                }
+                if y + cell > ATLAS_PX {
+                    atlas += 1;
+                    (x, y, row) = (0, 0, 0);
+                }
+                slots[k] = Slot { atlas, x, y, cell };
+                x += cell;
+                row = row.max(cell);
+            }
+            return (slots, atlas + 1);
+        }
+        scale *= 0.8;
+        if scale < 0.05 {
+            (scale, cap) = (1.0, cap / 2);
+        }
+    }
+}
+
 /// The photo-textured buildings: their photos packed into atlases (one
-/// draw item each) and their untextured surfaces in plain concrete.
-fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
+/// draw item each) and their untextured walls procedural.
+fn facade_items(
+    city: &PlateauCity,
+    route: &[(f64, f64)],
+    walls: &mut ProceduralFacades,
+) -> Vec<RenderSceneItem> {
     let facades = &city.facades;
     if facades.images.is_empty() {
         return Vec::new();
     }
-    // Cells as large as the photo count allows: 256 px for up to 2048
-    // photos over eight atlases, smaller beyond.
-    let total = facades.images.len() as u32;
-    let mut cell = 256;
-    while cell > 32 && total.div_ceil((ATLAS_PX / cell).pow(2)) > 8 {
-        cell /= 2;
-    }
-    let per_row = ATLAS_PX / cell;
-    let per_atlas = per_row * per_row;
-    let inner = cell - 2 * ATLAS_PAD_PX;
-    let atlases = total.div_ceil(per_atlas) as usize;
+    let (slots, atlases) = pack_photos(city, route);
     // Opaque grey where no photo lands: a triangle whose texture coordinates
     // reach an empty cell would otherwise draw clear pixels that still hide
     // what stands behind it.
@@ -447,9 +579,13 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
     let mut pixels = vec![grey; atlases];
     let mut missing = 0;
     for (k, path) in facades.images.iter().enumerate() {
-        let k = k as u32;
-        let (atlas, slot) = ((k / per_atlas) as usize, k % per_atlas);
-        let (cx, cy) = ((slot % per_row) * cell, (slot / per_row) * cell);
+        let Slot {
+            atlas,
+            x: cx,
+            y: cy,
+            cell,
+        } = slots[k];
+        let inner = cell - 2 * ATLAS_PAD_PX;
         let Ok(photo) = image::open(path) else {
             missing += 1;
             continue;
@@ -485,8 +621,13 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
             .normalize_or_zero();
         match facade.texture {
             Some((image, uv)) => {
-                let (atlas, slot) = ((image / per_atlas) as usize, image % per_atlas);
-                let (cx, cy) = ((slot % per_row) * cell, (slot / per_row) * cell);
+                let Slot {
+                    atlas,
+                    x: cx,
+                    y: cy,
+                    cell,
+                } = slots[image as usize];
+                let inner = cell - 2 * ATLAS_PAD_PX;
                 // CityGML's v runs up from the image's lower edge.
                 let uv = uv.map(|[u, v]| {
                     [
@@ -507,6 +648,18 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
                     [uv[0], uv[2], uv[1]],
                 );
             }
+            None if city
+                .buildings
+                .get(facade.object as usize)
+                .is_some_and(|building| {
+                    walls.add(
+                        building,
+                        facade.object as usize,
+                        facade.glass,
+                        facade.vertices,
+                        pv,
+                    )
+                }) => {}
             None => {
                 plain.triangle(corners, normal);
                 plain.triangle([corners[0], corners[2], corners[1]], -normal);
@@ -529,8 +682,12 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
         // A mid-grey render, as the photos are: a light one burns out in the sun.
         items.push(plain.item(linear([138, 132, 124]), 0.85, 0.0, [0.0; 3]));
     }
+    let mut sizes = std::collections::BTreeMap::new();
+    for slot in &slots {
+        *sizes.entry(slot.cell).or_insert(0) += 1;
+    }
     println!(
-        "  {} facade photos in {atlases} atlases ({cell} px each), {} textured triangles",
+        "  {} facade photos in {atlases} atlases (px: count {sizes:?}), {} textured triangles",
         facades.images.len(),
         facades.triangles.len()
     );
