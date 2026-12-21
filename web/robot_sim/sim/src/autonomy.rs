@@ -709,7 +709,11 @@ impl Autonomy {
             Task::Idle | Task::Turn { .. } => Ok(()),
             Task::GoTo { goal, .. } => {
                 let costmap = self.costmap().ok_or("no map yet")?.clone();
-                let start = free_near(&costmap, Vec3::new(estimate.x_m, estimate.y_m, 0.0), 0.6)
+                let here = Vec3::new(estimate.x_m, estimate.y_m, 0.0);
+                // Docked close to something, the nearest cell the planner keeps to can be a
+                // little further off.
+                let start = free_near(&costmap, here, 0.6)
+                    .or_else(|| free_near(&costmap, here, 1.2))
                     .ok_or("the robot is boxed in")?;
                 let target =
                     reachable_near(&costmap, start, Vec3::new(goal.x_m, goal.y_m, 0.0), 1.2)

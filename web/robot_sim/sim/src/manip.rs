@@ -487,7 +487,20 @@ impl Sim {
         match self.autonomy.state.clone() {
             NavState::Reached => {}
             NavState::Failed { reason } => {
-                self.fail(&reason);
+                // Wedged or cut off for now: plan the approach again, a few times.
+                let m = self.manip.as_mut().unwrap();
+                if m.stage == Stage::PlaceApproaching {
+                    m.attempts += 1;
+                    if m.attempts >= ATTEMPTS {
+                        self.fail(&reason);
+                    } else {
+                        let at = m.place_at;
+                        self.autonomy.set_task(Task::Idle);
+                        self.begin_place_at(at);
+                    }
+                } else {
+                    self.retry(&reason);
+                }
                 return;
             }
             _ => return,
