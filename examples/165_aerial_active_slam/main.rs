@@ -879,7 +879,7 @@ impl Drone {
                 held_s: 0.0,
             };
         };
-        part.set(id, position, yaw_rad);
+        part.set(id, self.id, position, yaw_rad);
         self.rendezvous = Some(id);
         self.revisits += 1;
         self.fix_at_m = self.flown_est_m;

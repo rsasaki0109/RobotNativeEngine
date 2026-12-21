@@ -26,7 +26,8 @@ pub(crate) struct Partition {
     centres: Vec<f64>,
     /// Each border's rendezvous, once a drone has set it (position, yaw),
     /// by the index of the drone whose lower border it is.
-    meets: Vec<Option<(Vec3, f64)>>,
+    /// And the drone that set it.
+    meets: Vec<Option<(Vec3, f64, usize)>>,
 }
 
 fn wrap(a: f64) -> f64 {
@@ -135,8 +136,9 @@ impl Partition {
         [who, next]
     }
 
-    /// Where drone `who` meets a neighbour: the rendezvous already set on
-    /// one of its borders (the nearer to `at` first), or (none) new ones
+    /// Where drone `who` meets a neighbour: the rendezvous a neighbour
+    /// set on one of its borders (the nearer to `at` first; one it set
+    /// itself waits for the neighbour), or (none) new ones
     /// on both, beside `at` (as far out from the hub, at its height),
     /// each with the yaw facing outward along its border, so the two
     /// neighbours stand in one place looking the same way. Each comes
@@ -146,8 +148,10 @@ impl Partition {
         let mut set = Vec::new();
         let mut fresh = Vec::new();
         for (b, id) in self.borders(who).into_iter().zip(self.border_ids(who)) {
-            if let Some((p, yaw)) = self.meets[id] {
-                set.push((id, p, yaw));
+            if let Some((p, yaw, by)) = self.meets[id] {
+                if by != who {
+                    set.push((id, p, yaw));
+                }
                 continue;
             }
             let (dx, dz) = (b.cos(), b.sin());
@@ -173,9 +177,11 @@ impl Partition {
         set
     }
 
-    /// Sets border `id`'s rendezvous (the first drone there).
-    pub(crate) fn set(&mut self, id: usize, at: Vec3, yaw_rad: f64) {
-        self.meets[id] = Some((at, yaw_rad));
+    /// Sets border `id`'s rendezvous (drone `who`, the first there).
+    pub(crate) fn set(&mut self, id: usize, who: usize, at: Vec3, yaw_rad: f64) {
+        if self.meets[id].is_none() {
+            self.meets[id] = Some((at, yaw_rad, who));
+        }
     }
 
     /// Clears border `id`'s rendezvous (the neighbours met there): the
@@ -238,7 +244,9 @@ mod tests {
         let at = Vec3::new(-30.0, 20.0, -30.0);
         let (id, q, yaw) = p.rendezvous(0, at)[0];
         assert!(p.allows(0, q));
-        p.set(id, q, yaw);
+        p.set(id, 0, q, yaw);
+        // Drone 0 is not sent back to its own.
+        assert!(p.rendezvous(0, at).iter().all(|r| r.0 != id));
         let other = (1..3).find(|&j| p.border_ids(j).contains(&id)).unwrap();
         let far = Vec3::new(60.0, 20.0, 60.0);
         let (id2, q2, yaw2) = p.rendezvous(other, far)[0];
