@@ -13,18 +13,20 @@ use std::f64::consts::TAU;
 
 /// How far past its borders a drone may still choose views (m).
 const MARGIN_M: f64 = 6.0;
-/// Points on a border a drone flies to, from the hub outwards (m).
+/// Where on a border a rendezvous may be, from the hub outwards, and the
+/// step between the points tried (m).
 const BORDER_FROM_M: f64 = 12.0;
 const BORDER_STEP_M: f64 = 8.0;
 const BORDER_TO_M: f64 = 90.0;
-/// A neighbour's frame this close to a shared border is a meeting place.
-const BORDER_BAND_M: f64 = 10.0;
 
 pub(crate) struct Partition {
     /// The centre of the sectors (x, z).
     hub: (f64, f64),
     /// Each drone's sector's middle angle (`atan2(z, x)` round the hub).
     centres: Vec<f64>,
+    /// Each border's rendezvous, once a drone has set it (position, yaw),
+    /// by the index of the drone whose lower border it is.
+    meets: Vec<Option<(Vec3, f64)>>,
 }
 
 fn wrap(a: f64) -> f64 {
@@ -56,6 +58,7 @@ impl Partition {
         Self {
             hub: (hub.x, hub.z),
             centres,
+            meets: vec![None; n],
         }
     }
 
@@ -118,33 +121,67 @@ impl Partition {
         [wrap(c - self.half_width()), wrap(c + self.half_width())]
     }
 
-    /// Whether `p` lies within [`BORDER_BAND_M`] of one of drone `who`'s
-    /// borders (on the outward side of the hub).
-    pub(crate) fn on_border(&self, who: usize, p: Vec3) -> bool {
-        let (a, r) = self.polar(p);
-        self.borders(who).iter().any(|&b| {
-            let off = wrap(a - b);
-            off.abs() < std::f64::consts::FRAC_PI_2 && r * off.sin().abs() <= BORDER_BAND_M
-        })
+    /// Which border (by the index of the drone it is the lower border
+    /// of) drone `who`'s two borders are: its lower one is its own, its
+    /// upper one the next drone round's lower one.
+    fn border_ids(&self, who: usize) -> [usize; 2] {
+        let upper = wrap(self.centres[who] + self.half_width());
+        let next = (0..self.centres.len())
+            .min_by(|&a, &b| {
+                let off = |j: usize| wrap(self.centres[j] - self.half_width() - upper).abs();
+                off(a).total_cmp(&off(b))
+            })
+            .unwrap_or(who);
+        [who, next]
     }
 
-    /// Points along drone `who`'s borders at height `y`, each with the yaw
-    /// facing outward along its border (so the two neighbours face the same
-    /// way there), the nearest to `at` first.
-    pub(crate) fn border_points(&self, who: usize, at: Vec3, y: f64) -> Vec<(Vec3, f64)> {
-        let mut points = Vec::new();
-        for b in self.borders(who) {
+    /// Where drone `who` meets a neighbour: the rendezvous already set on
+    /// one of its borders (the nearer to `at` first), or (none) new ones
+    /// on both, beside `at` (as far out from the hub, at its height),
+    /// each with the yaw facing outward along its border, so the two
+    /// neighbours stand in one place looking the same way. Each comes
+    /// with its border's id, for [`Self::set`] and [`Self::clear`].
+    pub(crate) fn rendezvous(&self, who: usize, at: Vec3) -> Vec<(usize, Vec3, f64)> {
+        let r = self.polar(at).1.clamp(BORDER_FROM_M, BORDER_TO_M);
+        let mut set = Vec::new();
+        let mut fresh = Vec::new();
+        for (b, id) in self.borders(who).into_iter().zip(self.border_ids(who)) {
+            if let Some((p, yaw)) = self.meets[id] {
+                set.push((id, p, yaw));
+                continue;
+            }
             let (dx, dz) = (b.cos(), b.sin());
-            let mut r = BORDER_FROM_M;
-            while r <= BORDER_TO_M {
-                let p = Vec3::new(self.hub.0 + r * dx, y, self.hub.1 + r * dz);
-                // RNE's yaw facing (dx, dz): see `yaw_of`.
-                points.push((p, (-dz).atan2(dx)));
-                r += BORDER_STEP_M;
+            // RNE's yaw facing (dx, dz): see `yaw_of`.
+            let yaw = (-dz).atan2(dx);
+            let mut k = 0.0;
+            while k * BORDER_STEP_M <= BORDER_TO_M {
+                for d in [r + k * BORDER_STEP_M, r - k * BORDER_STEP_M] {
+                    if (BORDER_FROM_M..=BORDER_TO_M).contains(&d) {
+                        let p = Vec3::new(self.hub.0 + d * dx, at.y, self.hub.1 + d * dz);
+                        fresh.push((id, p, yaw));
+                    }
+                }
+                k += 1.0;
             }
         }
-        points.sort_by(|a, b| (a.0 - at).length().total_cmp(&(b.0 - at).length()));
-        points
+        let near = |a: &(usize, Vec3, f64)| (a.1 - at).length();
+        set.sort_by(|a, b| near(a).total_cmp(&near(b)));
+        // Fresh points: by how far round from `at` they are, the nearer
+        // border's first within a step.
+        fresh.sort_by(|a, b| near(a).total_cmp(&near(b)));
+        set.extend(fresh);
+        set
+    }
+
+    /// Sets border `id`'s rendezvous (the first drone there).
+    pub(crate) fn set(&mut self, id: usize, at: Vec3, yaw_rad: f64) {
+        self.meets[id] = Some((at, yaw_rad));
+    }
+
+    /// Clears border `id`'s rendezvous (the neighbours met there): the
+    /// next meeting on it is set afresh, where the drones are by then.
+    pub(crate) fn clear(&mut self, id: usize) {
+        self.meets[id] = None;
     }
 }
 
@@ -187,9 +224,26 @@ mod tests {
             let q = Vec3::new(50.0 * a.cos(), 0.0, 50.0 * a.sin());
             assert!((0..3).any(|i| p.allows(i, q)));
         }
-        // A border point of drone 0 is on a border of exactly one other.
-        let (q, _) = p.border_points(0, Vec3::ZERO, 10.0)[0];
-        assert!(p.on_border(0, q));
-        assert_eq!((1..3).filter(|&j| p.on_border(j, q)).count(), 1);
+    }
+
+    #[test]
+    fn neighbours_share_each_rendezvous() {
+        let mut p = shibuya();
+        // Each border is one drone's lower and another's upper.
+        let mut ids: Vec<usize> = (0..3).flat_map(|i| p.border_ids(i)).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec![0, 0, 1, 1, 2, 2]);
+        // Drone 0 sets one; the neighbour on that border is sent there
+        // first, the same place and yaw.
+        let at = Vec3::new(-30.0, 20.0, -30.0);
+        let (id, q, yaw) = p.rendezvous(0, at)[0];
+        assert!(p.allows(0, q));
+        p.set(id, q, yaw);
+        let other = (1..3).find(|&j| p.border_ids(j).contains(&id)).unwrap();
+        let far = Vec3::new(60.0, 20.0, 60.0);
+        let (id2, q2, yaw2) = p.rendezvous(other, far)[0];
+        assert_eq!((id2, q2, yaw2), (id, q, yaw));
+        p.clear(id);
+        assert_ne!(p.rendezvous(other, far)[0].1, q);
     }
 }

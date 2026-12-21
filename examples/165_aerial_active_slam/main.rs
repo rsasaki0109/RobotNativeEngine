@@ -160,6 +160,10 @@ const DRIFT_PER_M: f64 = 0.004;
 /// frame within half that distance flown, and asks again after a quarter.
 const MEET_DRIFT_M: f64 = 0.45;
 
+/// With `--partition`, a view in a drone's own sector seeing fewer new
+/// voxels than this gives way to one anywhere seeing twice as many.
+const SECTOR_LOW_VOXELS: usize = 150;
+
 /// The earlier view to fly back to from `at`: among anchors at least
 /// [`ANCHOR_AGE_S`] old, the earliest within `reach_m` (the estimate had
 /// drifted least there, and a loop to it takes the drift since away), else
@@ -337,6 +341,10 @@ struct Drone {
     // at the last time it set off (or failed to) to meet.
     met_at_m: f64,
     meet_try_at_m: f64,
+    /// The border whose rendezvous this drone is flying to (`--partition`).
+    rendezvous: Option<usize>,
+    /// Keep the next frame whatever the spacing (at a rendezvous).
+    snap_now: bool,
 }
 
 impl Drone {
@@ -378,6 +386,8 @@ impl Drone {
             match_errors: Vec::new(),
             met_at_m: 0.0,
             meet_try_at_m: 0.0,
+            rendezvous: None,
+            snap_now: false,
         }
     }
 
@@ -422,7 +432,7 @@ impl Drone {
                 .rotation
                 .angle_between(last.estimate.rotation);
             moved >= SNAPSHOT_SPACING_M || turned >= SNAPSHOT_TURN_RAD
-        });
+        }) || std::mem::take(&mut self.snap_now);
         if far {
             let drift = self.drift_m();
             self.snapshots.push((snapshot, drift));
@@ -549,13 +559,16 @@ impl Drone {
                 if m.meet
                     && time_s <= m.max_time_s
                     && self.flown_est_m - self.met_at_m > m.meet_after_m
-                    && self.flown_est_m - self.meet_try_at_m > 0.25 * m.meet_after_m =>
+                    && self.flown_est_m - self.meet_try_at_m
+                        > if m.partition.is_some() { 1.0 } else { 0.25 } * m.meet_after_m =>
             {
                 // Drifted far since the last meeting: another drone's
                 // frame close by, or (none) explore on and ask again.
+                // With `--partition`, at a rendezvous on a border, tried
+                // again only after a full stretch.
                 self.meet_try_at_m = self.flown_est_m;
-                if let Some(part) = &m.partition {
-                    return self.meet_on_border(m, part, at, time_s);
+                if m.partition.is_some() {
+                    return self.meet_on_border(m, at, time_s);
                 }
                 let reach_m = 0.5 * m.meet_after_m;
                 let near: Vec<Anchor> = m
@@ -662,6 +675,11 @@ impl Drone {
                     || held_s >= scale().revisit_hold_s
                     || time_s - since > scale().view_timeout_s
                 {
+                    if let Some(id) = self.rendezvous.take() {
+                        if let (true, Some(part)) = (closed && peer, m.partition.as_mut()) {
+                            part.clear(id);
+                        }
+                    }
                     println!(
                         "{tag}{time_s:5.1}s revisit {} {}",
                         self.revisits,
@@ -678,6 +696,9 @@ impl Drone {
                         held_s: 0.0,
                     }
                 } else {
+                    // On arriving at a rendezvous, a frame for the
+                    // neighbour from right there.
+                    self.snap_now |= arrived && held_s == 0.0 && self.rendezvous.is_some();
                     Phase::Revisit {
                         anchor,
                         path,
@@ -693,18 +714,27 @@ impl Drone {
                     if time_s > m.max_time_s {
                         return None;
                     }
-                    // In its own sector first; when that has nothing left,
-                    // anywhere (helping the others finish).
+                    // In its own sector first; when that has little left,
+                    // anywhere with much more (helping the others finish).
                     let chosen = match &m.partition {
                         Some(part) => {
                             let mine = |p: Vec3| part.allows(self.id, p);
-                            m.map
-                                .best_view(&m.camera, at, 0.0, m.weight, self.id, others, &mine)
-                                .or_else(|| {
-                                    m.map.best_view(
+                            let own = m
+                                .map
+                                .best_view(&m.camera, at, 0.0, m.weight, self.id, others, &mine);
+                            match own {
+                                Some(v) if v.gain_voxels >= SECTOR_LOW_VOXELS => Some(v),
+                                own => {
+                                    let any = m.map.best_view(
                                         &m.camera, at, 0.0, m.weight, self.id, others, &|_| true,
-                                    )
-                                })
+                                    );
+                                    let low = own.as_ref().map_or(0, |v| v.gain_voxels);
+                                    match any {
+                                        Some(v) if v.gain_voxels > 2 * low => Some(v),
+                                        _ => own,
+                                    }
+                                }
+                            }
                         }
                         None => m.map.best_view(
                             &m.camera, at, 0.0, m.weight, self.id, others, &|_| true,
@@ -819,55 +849,55 @@ impl Drone {
         }
     }
 
-    /// With `--partition`, a meeting on a border: a neighbour's frame on
-    /// one of this drone's borders, or (none yet, or none reachable) a
-    /// point on the nearest border, facing out along it, to hold at and
-    /// leave a frame for the neighbour (and meet it, if it is there).
-    fn meet_on_border(&mut self, m: &Mission, part: &Partition, at: Vec3, time_s: f64) -> Phase {
+    /// With `--partition`, a meeting on a border: the rendezvous a
+    /// neighbour set on one of this drone's borders, or (none, or out of
+    /// reach) a new one on the nearer border beside this drone, set for
+    /// the neighbour to come to. Either way the drone holds there facing
+    /// out along the border and leaves a frame; the neighbour's frame, if
+    /// it was there first, makes the meeting.
+    fn meet_on_border(&mut self, m: &mut Mission, at: Vec3, time_s: f64) -> Phase {
         let tag = self.tag(m);
-        let theirs: Vec<Anchor> = m
-            .shared
-            .iter()
-            .filter(|a| part.on_border(self.id, a.position))
-            .copied()
-            .collect();
-        let found = pick_anchor(&m.map, &theirs, at, time_s, m.meet_after_m)
-            .map(|(anchor, path)| (anchor, path, "a frame another drone left"))
-            .or_else(|| {
-                part.border_points(self.id, at, at.y)
-                    .into_iter()
-                    .take(4)
-                    .find_map(|(position, yaw_rad)| {
-                        m.map
-                            .path_to(at, position, 2.0 * scale().voxel_m)
-                            .map(|path| {
-                                let anchor = Anchor {
-                                    position,
-                                    yaw_rad,
-                                    time_s,
-                                };
-                                (anchor, path, "the border, to leave a frame")
-                            })
-                    })
-            });
-        let Some((anchor, path, what)) = found else {
+        let Some(part) = m.partition.as_mut() else {
             return Phase::Explore {
                 view: None,
                 held_s: 0.0,
             };
         };
+        let found = part
+            .rendezvous(self.id, at)
+            .into_iter()
+            .filter(|(_, p, _)| (*p - at).length() <= m.meet_after_m)
+            .take(4)
+            .find_map(|(id, position, yaw_rad)| {
+                m.map
+                    .path_to(at, position, 2.0 * scale().voxel_m)
+                    .map(|path| (id, position, yaw_rad, path))
+            });
+        let Some((id, position, yaw_rad, path)) = found else {
+            return Phase::Explore {
+                view: None,
+                held_s: 0.0,
+            };
+        };
+        part.set(id, position, yaw_rad);
+        self.rendezvous = Some(id);
         self.revisits += 1;
         self.fix_at_m = self.flown_est_m;
         println!(
-            "{tag}{time_s:5.1}s {:.0} m since the last meeting: revisit {}, to {what} at ({:.1}, {:.1}, {:.1})",
+            "{tag}{time_s:5.1}s {:.0} m since the last meeting: revisit {}, to the rendezvous on border {} at ({:.1}, {:.1}, {:.1})",
             self.flown_est_m - self.met_at_m,
             self.revisits,
-            anchor.position.x,
-            anchor.position.y,
-            anchor.position.z,
+            id + 1,
+            position.x,
+            position.y,
+            position.z,
         );
         Phase::Revisit {
-            anchor,
+            anchor: Anchor {
+                position,
+                yaw_rad,
+                time_s,
+            },
             path,
             since: time_s,
             held_s: 0.0,
