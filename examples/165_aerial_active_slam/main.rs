@@ -144,6 +144,16 @@ const SNAPSHOT_TURN_RAD: f64 = 0.35;
 /// A match placing the drone further than this from its estimate is
 /// taken for a false one (m).
 const MEET_GATE_M: f64 = 4.0;
+/// A meeting is checked against the other drone's frame next to the one
+/// matched (kept within `MEET_CHECK_M` and facing within
+/// `MEET_CHECK_RAD` of it): the two matches, each placing this drone by
+/// one of the other's frames, must agree within `MEET_AGREE_M`, or the
+/// meeting is taken for a false match (a repeated facade) and dropped.
+/// The other's two frames are a few metres apart on its odometry, which
+/// over that stretch is good to centimetres.
+const MEET_CHECK_M: f64 = 8.0;
+const MEET_CHECK_RAD: f64 = 0.6;
+const MEET_AGREE_M: f64 = 0.3;
 /// How far off a match is by itself (m, degrees), and how far a drone's
 /// estimate is taken to drift per metre flown since its last fix: the
 /// noise each drone's server is told.
@@ -923,6 +933,44 @@ fn shared_frames(drones: &[Drone], i: usize) -> Vec<Anchor> {
         .collect()
 }
 
+/// How far apart drone `i` is placed by drone `j`'s frame next to
+/// `snapshot` and by `snapshot`'s match (`placed`): None if `j` kept no
+/// such frame or it did not match.
+fn cross_check(
+    drones: &mut [Drone],
+    i: usize,
+    j: usize,
+    snapshot: &Snapshot,
+    placed: Vec3,
+    m: &Mission,
+) -> Option<f64> {
+    let (c0, r0) = m.camera.pose_of(snapshot.estimate);
+    let forward = r0 * Vec3::new(0.0, 0.0, 1.0);
+    let next = drones[j]
+        .snapshots
+        .iter()
+        .filter(|(s, _)| s.t != snapshot.t)
+        .filter_map(|(s, _)| {
+            let (c, r) = m.camera.pose_of(s.estimate);
+            let gap = (c - c0).length();
+            let angle = (r * Vec3::new(0.0, 0.0, 1.0)).angle_between(forward);
+            (gap <= MEET_CHECK_M && angle <= MEET_CHECK_RAD).then_some((s, gap))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(s, _)| s.clone())?;
+    let (centre, rotation) = m.camera.pose_of(drones[i].rig.estimate());
+    let (c, r) = m.camera.pose_of(next.estimate);
+    let guess = (
+        r.inverse() * (centre - c),
+        (r.inverse() * rotation).normalize(),
+    );
+    let found = drones[i].rig.match_peer(&next, guess)?;
+    let again = m
+        .camera
+        .body_of(c + r * found.translation, r * found.rotation);
+    Some((again.translation - placed).length())
+}
+
 fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     let time_s = drones[i].rig.time_s();
     if !drones[i].cruising() || time_s - drones[i].met_at_s < MEET_EVERY_S {
@@ -969,6 +1017,16 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     );
     let off = (placed_i.translation - est.translation).length();
     let tag = drones[i].tag(m);
+    if let Some(apart) = cross_check(drones, i, j, &snapshot, placed_i.translation, m) {
+        if apart > MEET_AGREE_M {
+            println!(
+                "{tag}{time_s:5.1}s match to drone {}'s frame dropped: {} inliers, {apart:.2} m from the match to the frame next to it",
+                j + 1,
+                found.inliers
+            );
+            return;
+        }
+    }
     drones[i]
         .rig
         .log_match(j, snapshot.t, &found, off <= MEET_GATE_M);
