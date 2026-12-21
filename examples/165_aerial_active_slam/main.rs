@@ -15,7 +15,7 @@
 //! ```text
 //! RNE_MESH_SCENE=stage.glb cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
 //!   [--visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server] [--out DIR] \
-//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23 [--movers] [--drones N [--meet [--meet-drift 0.45]]]] [--revisit-after M]
+//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23 [--movers] [--drones N [--meet [--meet-drift 0.45]] [--partition]]] [--revisit-after M]
 //! ```
 //!
 //! The stage is `ReplicaCAD`'s (as for example 164's `--world replicacad`;
@@ -32,19 +32,23 @@
 //! frame, so each estimate becomes a pose-graph prior for the other's
 //! server (`meet`); a drone that has drifted `--meet-drift D` metres
 //! (0.45) since its last meeting also flies to another drone's view
-//! nearby. The run goes to `DIR` (default `target/aerial_active_slam`)
+//! nearby. `--partition` gives each drone a sector of the city
+//! ([`partition`]) to choose its views in, and with `--meet` the drones
+//! meet on the borders between sectors. The run goes to `DIR` (default `target/aerial_active_slam`)
 //! as a `EuRoC` tree that `tools/visual_active_slam_tsdf.py` takes (each
 //! drone's in `DIR/droneN`).
 
 mod city;
 mod map3d;
 mod movers;
+mod partition;
 mod rig;
 mod scale;
 mod views;
 mod world;
 
 use map3d::{View, VoxelMap};
+use partition::Partition;
 use rig::{Rig, Snapshot};
 use rne_math::{Quat, Vec3};
 use scale::scale;
@@ -290,6 +294,8 @@ struct Mission<'a> {
     /// With `meet`, the other drones' unused frames as anchors, for the
     /// drone stepping.
     shared: Vec<Anchor>,
+    /// One sector of the city per drone (`--partition`).
+    partition: Option<Partition>,
 }
 
 /// One drone: its rig (body, cameras, visloc-rs server) and where it is in
@@ -548,6 +554,9 @@ impl Drone {
                 // Drifted far since the last meeting: another drone's
                 // frame close by, or (none) explore on and ask again.
                 self.meet_try_at_m = self.flown_est_m;
+                if let Some(part) = &m.partition {
+                    return self.meet_on_border(m, part, at, time_s);
+                }
                 let reach_m = 0.5 * m.meet_after_m;
                 let near: Vec<Anchor> = m
                     .shared
@@ -684,9 +693,23 @@ impl Drone {
                     if time_s > m.max_time_s {
                         return None;
                     }
-                    let chosen = m
-                        .map
-                        .best_view(&m.camera, at, 0.0, m.weight, self.id, others)?;
+                    // In its own sector first; when that has nothing left,
+                    // anywhere (helping the others finish).
+                    let chosen = match &m.partition {
+                        Some(part) => {
+                            let mine = |p: Vec3| part.allows(self.id, p);
+                            m.map
+                                .best_view(&m.camera, at, 0.0, m.weight, self.id, others, &mine)
+                                .or_else(|| {
+                                    m.map.best_view(
+                                        &m.camera, at, 0.0, m.weight, self.id, others, &|_| true,
+                                    )
+                                })
+                        }
+                        None => m.map.best_view(
+                            &m.camera, at, 0.0, m.weight, self.id, others, &|_| true,
+                        ),
+                    }?;
                     self.views += 1;
                     m.views += 1;
                     println!(
@@ -793,6 +816,63 @@ impl Drone {
                 }
             }
             Phase::Landed => Phase::Landed,
+        }
+    }
+
+    /// With `--partition`, a meeting on a border: a neighbour's frame on
+    /// one of this drone's borders, or (none yet, or none reachable) a
+    /// point on the nearest border, facing out along it, to hold at and
+    /// leave a frame for the neighbour (and meet it, if it is there).
+    fn meet_on_border(&mut self, m: &Mission, part: &Partition, at: Vec3, time_s: f64) -> Phase {
+        let tag = self.tag(m);
+        let theirs: Vec<Anchor> = m
+            .shared
+            .iter()
+            .filter(|a| part.on_border(self.id, a.position))
+            .copied()
+            .collect();
+        let found = pick_anchor(&m.map, &theirs, at, time_s, m.meet_after_m)
+            .map(|(anchor, path)| (anchor, path, "a frame another drone left"))
+            .or_else(|| {
+                part.border_points(self.id, at, at.y)
+                    .into_iter()
+                    .take(4)
+                    .find_map(|(position, yaw_rad)| {
+                        m.map
+                            .path_to(at, position, 2.0 * scale().voxel_m)
+                            .map(|path| {
+                                let anchor = Anchor {
+                                    position,
+                                    yaw_rad,
+                                    time_s,
+                                };
+                                (anchor, path, "the border, to leave a frame")
+                            })
+                    })
+            });
+        let Some((anchor, path, what)) = found else {
+            return Phase::Explore {
+                view: None,
+                held_s: 0.0,
+            };
+        };
+        self.revisits += 1;
+        self.fix_at_m = self.flown_est_m;
+        println!(
+            "{tag}{time_s:5.1}s {:.0} m since the last meeting: revisit {}, to {what} at ({:.1}, {:.1}, {:.1})",
+            self.flown_est_m - self.met_at_m,
+            self.revisits,
+            anchor.position.x,
+            anchor.position.y,
+            anchor.position.z,
+        );
+        Phase::Revisit {
+            anchor,
+            path,
+            since: time_s,
+            held_s: 0.0,
+            peer: true,
+            corrections: self.fixes(true),
         }
     }
 
@@ -1025,6 +1105,25 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     );
 }
 
+/// How much of the shared map is off any surface (a drifted estimate
+/// doubles walls).
+fn report_map(stage: &Stage, map: &VoxelMap) {
+    let occupied = map.occupied().count();
+    let ghosts = stage.off_surface(map.occupied());
+    // Traffic leaves its marks low over the street; a drifted estimate
+    // doubles walls at any height.
+    let low = ghosts
+        .iter()
+        .filter(|&&v| stage.height_over_surface(v).is_some_and(|h| h <= 3.0))
+        .count();
+    println!(
+        "map knows {} voxels and holds {occupied} occupied, {} ({:.1}%) more than a voxel from any surface, {low} of them within 3 m over it",
+        map.known(),
+        ghosts.len(),
+        100.0 * ghosts.len() as f64 / occupied.max(1) as f64
+    );
+}
+
 fn main() {
     let server = string_arg("--visloc");
     let dir =
@@ -1080,6 +1179,7 @@ fn main() {
         fleet: count > 1,
         meet: count > 1 && server.is_some() && std::env::args().any(|a| a == "--meet"),
         shared: Vec::new(),
+        partition: Partition::from_args(count, &stage.lattice, &pads),
     };
     let extra: Vec<String> = if mission.meet {
         vec!["--prior-sigma-scale".into(), MEET_PRIOR_SCALE.to_string()]
@@ -1168,21 +1268,7 @@ fn main() {
     if count > 1 {
         println!("{count} drones came no closer than {closest_m:.1} m to each other");
     }
-    let map = &mission.map;
-    let occupied = map.occupied().count();
-    let ghosts = stage.off_surface(map.occupied());
-    // Traffic leaves its marks low over the street; a drifted estimate
-    // doubles walls at any height.
-    let low = ghosts
-        .iter()
-        .filter(|&&v| stage.height_over_surface(v).is_some_and(|h| h <= 3.0))
-        .count();
-    println!(
-        "map knows {} voxels and holds {occupied} occupied, {} ({:.1}%) more than a voxel from any surface, {low} of them within 3 m over it",
-        map.known(),
-        ghosts.len(),
-        100.0 * ghosts.len() as f64 / occupied.max(1) as f64
-    );
+    report_map(&stage, &mission.map);
     for drone in drones {
         drone.report(&mission, server.is_some());
     }
