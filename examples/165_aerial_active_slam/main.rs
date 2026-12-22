@@ -38,6 +38,7 @@
 //! as a `EuRoC` tree that `tools/visual_active_slam_tsdf.py` takes (each
 //! drone's in `DIR/droneN`).
 
+mod avoid;
 mod city;
 mod map3d;
 mod movers;
@@ -46,6 +47,7 @@ mod scale;
 mod views;
 mod world;
 
+use avoid::Mover;
 use map3d::{CameraModel, Landing, View, VoxelMap};
 use rig::{PeerMatch, Rig, Snapshot};
 use rne_math::{Quat, Vec3};
@@ -369,6 +371,10 @@ struct Drone {
     meet_try_at_m: f64,
     /// How long the image has been blank ([`BLANK_SHARE`]).
     blank_s: f64,
+    /// Whether it is giving way to another drone, and for how long it has
+    /// in all.
+    giving_way: bool,
+    gave_way_s: f64,
 }
 
 impl Drone {
@@ -411,6 +417,8 @@ impl Drone {
             met_at_m: 0.0,
             meet_try_at_m: 0.0,
             blank_s: 0.0,
+            giving_way: false,
+            gave_way_s: 0.0,
         }
     }
 
@@ -488,6 +496,51 @@ impl Drone {
         std::iter::once(self.rig.estimate().translation).chain(self.phase.goal())
     }
 
+    /// Where this drone is and how it moves, as it tells the others.
+    fn mover(&self) -> Mover {
+        Mover {
+            at: self.rig.estimate().translation,
+            velocity: self.rig.velocity(),
+        }
+    }
+
+    /// Steers clear of the `fleet` (the other drones) if the way to the
+    /// target comes too close to one, and once past it plans the way again
+    /// from where that led. A drone taking off or coming down holds its
+    /// line; the others go round it.
+    fn keep_apart(&mut self, m: &Mission, fleet: &[Mover]) {
+        if matches!(
+            self.phase,
+            Phase::TakeOff | Phase::Descend { .. } | Phase::Landed
+        ) {
+            self.giving_way = false;
+            return;
+        }
+        let me = self.mover();
+        let clear = |a: Vec3, b: Vec3| m.map.line_clear(a, b);
+        if let Some(target) = avoid::give_way(me, self.target, fleet, clear) {
+            self.target = target;
+            self.giving_way = true;
+            self.gave_way_s += CONTROL_S;
+            return;
+        }
+        if !std::mem::take(&mut self.giving_way) {
+            return;
+        }
+        let path = match &mut self.phase {
+            Phase::Explore {
+                view: Some((view, _)),
+                ..
+            } => &mut view.path,
+            Phase::Revisit { path, .. } | Phase::Approach { path, .. } => path,
+            _ => return,
+        };
+        if let Some(again) = m.map.path_to(me.at, path[path.len() - 1], scale().voxel_m) {
+            *path = again;
+            self.target = carrot(path, me.at, scale().lookahead_m).0;
+        }
+    }
+
     /// Puts the frames since the last step in the map and the score.
     fn see(&mut self, m: &mut Mission) {
         let mut blank = None;
@@ -506,9 +559,9 @@ impl Drone {
     }
 
     /// One control period: decide on the map, fly, handle a bump. `others`
-    /// are the other drones' [`Drone::keep_off`] points, `seen` their true
-    /// poses (for the cameras).
-    fn step(&mut self, m: &mut Mission, others: &[Vec3], seen: &[(Vec3, Quat)]) {
+    /// are the other drones' [`Drone::keep_off`] points, `fleet` where they
+    /// say they are and move, `seen` their true poses (for the cameras).
+    fn step(&mut self, m: &mut Mission, others: &[Vec3], fleet: &[Mover], seen: &[(Vec3, Quat)]) {
         let time_s = self.rig.time_s();
         if time_s >= m.max_time_s + LANDING_TIME_S {
             // Keep the run (the server's trajectories, the report) rather
@@ -533,6 +586,7 @@ impl Drone {
         self.radius = scale().drone_radius_m;
         let phase = std::mem::replace(&mut self.phase, Phase::Landed);
         self.phase = self.decide(m, phase, at, est_yaw, time_s, others);
+        self.keep_apart(m, fleet);
         self.rig
             .fly(m.stage, self.target, self.yaw, CONTROL_S, self.radius, seen);
         if let Some(direction) = self.rig.take_bump() {
@@ -940,6 +994,9 @@ impl Drone {
             self.views,
             self.rig.collisions,
         );
+        if m.fleet {
+            println!("{tag}gave way to the others for {:.1} s", self.gave_way_s);
+        }
         let (mean, max) = self.rig.error();
         println!(
             "{tag}estimate error mean {mean:.3} m, max {max:.3} m{}",
@@ -1166,6 +1223,15 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     );
 }
 
+/// The least true distance between two of the drones (m).
+fn least_gap(drones: &[Drone]) -> f64 {
+    let at: Vec<Vec3> = drones.iter().map(|d| d.rig.truth().translation).collect();
+    at.iter()
+        .enumerate()
+        .flat_map(|(i, a)| at[i + 1..].iter().map(|b| (*a - *b).length()))
+        .fold(f64::INFINITY, f64::min)
+}
+
 fn main() {
     let server = string_arg("--visloc");
     let dir =
@@ -1259,6 +1325,12 @@ fn main() {
                 .filter(|&(j, _)| j != i)
                 .flat_map(|(_, d)| d.keep_off().collect::<Vec<_>>())
                 .collect();
+            let fleet: Vec<Mover> = drones
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != i)
+                .map(|(_, d)| d.mover())
+                .collect();
             let seen: Vec<(Vec3, Quat)> = drones
                 .iter()
                 .enumerate()
@@ -1273,17 +1345,12 @@ fn main() {
             } else {
                 Vec::new()
             };
-            drones[i].step(&mut mission, &others, &seen);
+            drones[i].step(&mut mission, &others, &fleet, &seen);
             if mission.meet {
                 meet(&mut drones, i, &mission);
             }
         }
-        for (i, a) in drones.iter().enumerate() {
-            for b in &drones[i + 1..] {
-                let gap = (a.rig.truth().translation - b.rig.truth().translation).length();
-                closest_m = closest_m.min(gap);
-            }
-        }
+        closest_m = closest_m.min(least_gap(&drones));
     }
 
     for drone in &mut drones {

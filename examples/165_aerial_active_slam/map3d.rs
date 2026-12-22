@@ -624,6 +624,25 @@ impl VoxelMap {
             .all(|v| !self.is_occupied(v))
     }
 
+    /// Whether the straight way from `a` to `b` runs through free voxels
+    /// with nothing occupied or unknown next to them.
+    pub(crate) fn line_clear(&self, a: Vec3, b: Vec3) -> bool {
+        let l = self.lattice;
+        let steps = ((b - a).length() / (0.5 * scale().voxel_m)).ceil() as usize;
+        (0..=steps).all(|s| {
+            let p = a + (b - a) * (s as f64 / steps.max(1) as f64);
+            (-1..=1).all(|i| {
+                (-1..=1).all(|j| {
+                    (-1..=1).all(|k| {
+                        let next = Vec3::new(f64::from(i), f64::from(j), f64::from(k));
+                        l.index(p + next * scale().voxel_m)
+                            .is_some_and(|v| self.is_free(v))
+                    })
+                })
+            })
+        })
+    }
+
     /// A path from `position` through flying space to `goal` (to the free
     /// voxel nearest it with room for the drone, within `slack_m`).
     pub(crate) fn path_to(&self, position: Vec3, goal: Vec3, slack_m: f64) -> Option<Vec<Vec3>> {

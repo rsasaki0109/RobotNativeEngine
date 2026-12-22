@@ -64,6 +64,9 @@ pub(crate) fn camera_model() -> CameraModel {
     }
 }
 
+/// Velocity the flight controller asks for per metre off its target.
+pub(crate) const POSITION_GAIN_S_INV: f64 = 1.2;
+
 /// An indoor drone: slow, gentle, and quick to stop.
 fn flight() -> MultirotorFlight {
     MultirotorFlight {
@@ -72,7 +75,7 @@ fn flight() -> MultirotorFlight {
         max_acceleration_m_s2: scale().acceleration_m_s2,
         max_yaw_rate_rad_s: 0.8,
         max_tilt_rad: scale().tilt_rad,
-        position_gain_s_inv: 1.2,
+        position_gain_s_inv: POSITION_GAIN_S_INV,
         velocity_gain_s_inv: 3.0,
         attitude_response_s: 0.1,
         ..MultirotorFlight::default()

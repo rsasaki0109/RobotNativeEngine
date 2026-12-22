@@ -52,6 +52,9 @@ pub(crate) struct Scale {
     /// Drones keep their views and landing sites this far (m) from each
     /// other.
     pub(crate) separation_m: f64,
+    /// Drones give way to each other in flight to stay this far (m) apart,
+    /// centre to centre ([`crate::avoid`]).
+    pub(crate) keep_apart_m: f64,
     /// Views this close (m) to one already chosen are not chosen again.
     pub(crate) tried_radius_m: f64,
     /// Paths may leave flying space this close to their start.
@@ -129,6 +132,7 @@ pub(crate) const APARTMENT: Scale = Scale {
     min_gain_voxels: 30,
     view_score: ViewScore::PerMetre(15.0),
     separation_m: 1.0,
+    keep_apart_m: 0.8,
     tried_radius_m: 0.3,
     escape_m: 0.5,
     landing_radius_voxels: 2,
@@ -175,6 +179,7 @@ pub(crate) const CITY: Scale = Scale {
     min_gain_voxels: 30,
     view_score: ViewScore::Rate { overhead_m: 12.0 },
     separation_m: 10.0,
+    keep_apart_m: 6.0,
     tried_radius_m: 4.0,
     escape_m: 3.0,
     landing_radius_voxels: 2,
