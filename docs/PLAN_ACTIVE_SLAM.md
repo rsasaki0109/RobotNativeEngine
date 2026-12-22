@@ -1714,6 +1714,18 @@ pairs they came within 8 m of each other in four flights (2.8, 3.8, 6.1 and
 6.7 m), against none with 15 path. Flights with
 `--meet` came as close with the old score too (under 5 m in 11 of 17).
 
+A full flight with visloc-rs and `--meet` (150 m between revisits), before
+the drones gave way to each other:
+
+| score | surface seen | mean map error, joint | drones closest |
+| --- | --- | --- | --- |
+| 18 path, main before this work | 45.8 % | 0.20 m | 3.3 m |
+| 18 path, texture rules | 44.7 % | 0.27 m | 4.2 m |
+| voxels / (path + 12 m), texture rules | 46.4 % | 0.21 m | 1.6 m |
+
+One flight each: the map is as good as before, and the coverage agrees
+with the small gain above without proving it.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
