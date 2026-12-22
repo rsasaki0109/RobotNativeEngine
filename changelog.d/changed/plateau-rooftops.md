@@ -4,5 +4,5 @@
   and kept out of the camera's line to the robot. The GNSS and LiDAR models
   are unchanged. The synthetic suburb's houses are drawn from their scenery
   alone again, without the sensor mesh over them.
-  The Shibuya, Shinjuku and Shibuya unknown-start GIFs are rendered again
-  with them.
+  The Shibuya and Shinjuku GIFs and the two unknown-start ones are rendered
+  again with them.
