@@ -329,6 +329,10 @@ impl Rig {
             multirotor_flight(&mut self.world, dt_step);
             let mut after = self.truth();
             let mut acceleration = (self.velocity() - velocity_before) / IMU_DT_S;
+            // The flight moves by its new velocity for the whole step; under
+            // the constant acceleration the IMU reports, it moves by the mean.
+            after.translation =
+                before.translation + (velocity_before + self.velocity()) * (0.5 * IMU_DT_S);
             if stage.collides(after.translation, radius)
                 && !stage.collides(before.translation, radius)
             {
@@ -354,16 +358,12 @@ impl Rig {
                     .get::<MultirotorFlight>(self.drone)
                     .expect("flight");
                 flight.velocity_m_s = Vec3::ZERO;
-                self.world.entity_mut(self.drone).insert((flight, after));
+                self.world.entity_mut(self.drone).insert(flight);
             }
-            let omega = {
-                let dq = self.last_rotation.inverse() * after.rotation;
-                let (axis, angle) = dq.to_axis_angle();
-                axis * (angle / IMU_DT_S)
-            };
+            self.world.entity_mut(self.drone).insert(after);
+            let (omega, force) = rate_and_force(self.last_rotation, after.rotation, acceleration);
             self.last_rotation = after.rotation;
             self.tick += 1;
-            let force = after.rotation.inverse() * (acceleration + Vec3::new(0.0, GRAVITY, 0.0));
             self.imu(omega, force);
             if self.tick.is_multiple_of(IMU_PER_FRAME) {
                 self.render(stage, others);
@@ -817,7 +817,9 @@ fn start_server(server: &str, extra: &[String], dir: &Path) -> Server {
 /// 200 Hz IMU in the body frame.
 fn calibration() -> String {
     let model = camera_model();
-    let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
+    // Pixel (0, 0) is the first pixel's centre to visloc-rs, so the image's
+    // centre is half a pixel before the middle of the size.
+    let (cx, cy) = (0.5 * f64::from(WIDTH - 1), 0.5 * f64::from(HEIGHT - 1));
     let f = model.focal_px;
     let q = model.body_from_camera();
     let cam = |pz: f64| {
@@ -854,6 +856,18 @@ fn calibration() -> String {
 "#,
         cam(-0.5 * scale().baseline_m),
         cam(0.5 * scale().baseline_m)
+    )
+}
+
+/// What an IMU reads over one step from attitude `from` to `to` at a
+/// constant `acceleration` (world): the body's rate, and the specific force
+/// in the attitude halfway, where a preintegration applies it.
+fn rate_and_force(from: Quat, to: Quat, acceleration: Vec3) -> (Vec3, Vec3) {
+    let (axis, angle) = (from.inverse() * to).to_axis_angle();
+    let halfway = from * Quat::from_axis_angle(axis, 0.5 * angle);
+    (
+        axis * (angle / IMU_DT_S),
+        halfway.inverse() * (acceleration + Vec3::new(0.0, GRAVITY, 0.0)),
     )
 }
 
@@ -913,4 +927,33 @@ fn write_png(path: &Path, color: png::ColorType, depth: png::BitDepth, data: &[u
         .write_header()
         .and_then(|mut w| w.write_image_data(data))
         .expect("write an image");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn integrating_the_imu_gives_back_a_turning_climb() {
+        let gravity = Vec3::new(0.0, GRAVITY, 0.0);
+        let attitude = |k: usize| {
+            let t = k as f64 * IMU_DT_S;
+            Quat::from_rotation_y(1.5 * t) * Quat::from_rotation_z(0.3 * (2.0 * t).sin())
+        };
+        let (mut rotation, mut velocity, mut expected) = (attitude(0), Vec3::ZERO, Vec3::ZERO);
+        for k in 0..400 {
+            let t = k as f64 * IMU_DT_S;
+            let acceleration = Vec3::new(2.0 * t.cos(), 0.5, -t.sin());
+            let (omega, force) = rate_and_force(attitude(k), attitude(k + 1), acceleration);
+            // As visloc-rs integrates it: the force turned by half the step.
+            let angle = omega.length() * IMU_DT_S;
+            let axis = omega.normalize_or_zero();
+            let halfway = rotation * Quat::from_axis_angle(axis, 0.5 * angle);
+            velocity += (halfway * force - gravity) * IMU_DT_S;
+            rotation = (rotation * Quat::from_axis_angle(axis, angle)).normalize();
+            expected += acceleration * IMU_DT_S;
+        }
+        assert!((velocity - expected).length() < 1e-9);
+        assert!(rotation.angle_between(attitude(400)) < 1e-6);
+    }
 }

@@ -1560,6 +1560,60 @@ figure. Frames from a place more than 15 m away never matched (0 of
 1320). The check is insurance against a rare bad match, not a gain in
 accuracy.
 
+###### Where each drone's drift grows
+
+The recorded flights (57 drone flights over Shibuya) say the VIO drifts
+at a steady rate, about 7 cm per 2 s, nearly the same hovering, moving,
+turning or climbing, and 0.5 degrees of yaw per minute. It is a little
+worse high up or seeing only far things. The exception is a wall or roof
+a few metres away filling the view: one drone lost 13 m in about 10 s
+before landing.
+
+Two inputs from example 165 were wrong, and are fixed:
+
+- **The IMU did not add up to the flight.** Each step moved the drone by
+  its new velocity but reported the mean acceleration, and gave the force
+  in the attitude at the end of the step, where a preintegration applies
+  it halfway. The drone now moves by the mean velocity, and a unit test
+  integrates the IMU back to the motion.
+- **The principal point was half a pixel off.** visloc-rs's pixel (0, 0)
+  is a pixel's centre, so a 640x480 image is centred at (319.5, 239.5).
+  A fit to two flights' images gave the same. Examples 113 and 164 had
+  the same offset.
+
+A third change was tried and left out: a larger VIO window (5 recent
+frames and 12 keyframes, for 3 and 7). Replaying seven recorded drone
+flights through the VIO alone, it helped:
+
+| replay | mean VIO error | drift over 64 s |
+| --- | --- | --- |
+| as recorded | 0.53 m | 46.5 cm |
+| principal point | 0.57 m | 45.8 cm |
+| and larger window | 0.45 m | 38.8 cm |
+| and IMU | 0.39 m | 38.5 cm |
+
+In flight, all three together did not make the map better (three drones,
+mean; one flight per row):
+
+| `--nbv-weight` | changes | surface seen | joint map error | VIO drift over 64 s |
+| --- | --- | --- | --- | --- |
+| 12 | none | 54.5 % | 0.27 m | 54 cm |
+| 12 | none | 53.6 % | 0.27 m | 44 cm |
+| 12 | all three | 52.5 % | 0.27 m | 43 cm |
+| 18 | none | 49.4 % | 0.26 m | 41 cm |
+| 18 | none | 52.7 % | 0.32 m | 50 cm |
+| 18 | all three | 54.6 % | 0.32 m | 62 cm |
+
+The larger window made the VIO about 1.5 times slower for no gain seen in
+flight, so it stays at 3 and 7. The other two stay because the old inputs
+were wrong, not because the map improved; the two without the window have
+not been flown over the city for a full flight. In both flights the
+mapper also corrected drone 2 less often (3 and 9 times, for 25 to 54
+before); why is not known.
+
+One of these flights dropped a meeting, the first time in flight: its two
+matches were 0.36 m apart. Whether that match was wrong was not recorded.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

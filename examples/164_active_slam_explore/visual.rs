@@ -585,7 +585,9 @@ impl VisualSlam {
 /// 200 Hz.
 fn calibration() -> String {
     let f = (f64::from(HEIGHT) / 2.0) / (FOV_Y_RAD / 2.0).tan();
-    let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
+    // Pixel (0, 0) is the first pixel's centre to visloc-rs, so the image's
+    // centre is half a pixel before the middle of the size.
+    let (cx, cy) = (0.5 * f64::from(WIDTH - 1), 0.5 * f64::from(HEIGHT - 1));
     // RNE's camera is OpenGL (x right, y up, -z forward), Basalt's OpenCV.
     let q = Quat::from_rotation_y(-std::f64::consts::FRAC_PI_2)
         * Quat::from_rotation_x(std::f64::consts::PI);
