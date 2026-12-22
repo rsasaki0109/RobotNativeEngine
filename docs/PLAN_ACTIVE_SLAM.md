@@ -1651,6 +1651,28 @@ other):
 | turned by 135 degrees | 2.1 m | 1.7 m | 1.7 m |
 | turned by 180 degrees | 1.2 m | 1.1 m | 1.1 m |
 
+Full flights with three drones over Shibuya, to look for side effects:
+
+| flight | weight | surface seen | mean map error, joint |
+| --- | --- | --- | --- |
+| six earlier flights | 12, 18 | 49.4 to 54.6 % | 0.26 to 0.32 m |
+| rules, also leaving blank views while exploring | 18 | 42.4 % | 0.26 m |
+| the same | 12 | 46.8 % | 0.32 m |
+| rules as above | 18 | 44.7 % | 0.27 m |
+| without the rules | 18 | 45.8 % | 0.20 m |
+
+(Two more at weight 12 stopped before the end, for want of disk and of
+memory.) Leaving blank views while exploring was dropped: near surfaces,
+none of 17 blank spells while exploring had started a drift. The flight
+without the rules saw as little as those with them, so they are not what
+made the coverage low; one flight each does not settle smaller effects.
+
+What the flights that saw little share is the late views: after 140 s, 15
+to 21 of their 28 to 34 views promised fewer than 250 voxels, against 0
+to 3 of 24 to 36 in four of the five best (correlation with the coverage
+over the ten flights: -0.92). After a revisit, drone 1 picks off leftovers
+near the centre instead of flying on to where hundreds of voxels are left.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
