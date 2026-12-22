@@ -876,11 +876,10 @@ under the PLATEAU site policy (compatible with CC BY 4.0). The model is
 fetched at run time and not stored in this repository; the media in
 `docs/media` are derived from it.
 
-To regenerate the GIFs (any GPU, or Mesa's lavapipe; Pillow for the HUD
-and the textures):
+To regenerate the GIFs (any GPU, or Mesa's lavapipe; Pillow for the HUD):
 
 ```bash
-python3 scripts/fetch_plateau_tokyo.py --textures
+python3 scripts/fetch_plateau_tokyo.py
 cargo run --release -p plateau_gnss_navigation --features capture \
     --example 152_plateau_gnss_navigation -- --quick --area shibuya --lidar3d --beidou --render-weather --render target/152_render
 cargo run --release -p plateau_gnss_navigation --features capture \
