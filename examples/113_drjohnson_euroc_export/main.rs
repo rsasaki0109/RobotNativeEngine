@@ -944,7 +944,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let f = focal_length_px();
-    let (cx, cy) = (CAMERA_WIDTH as f64 / 2.0, CAMERA_HEIGHT as f64 / 2.0);
+    // Pixel (0, 0) is the first pixel's centre to visloc-rs, so the image's
+    // centre is half a pixel before the middle of the size.
+    let (cx, cy) = (
+        0.5 * f64::from(CAMERA_WIDTH - 1),
+        0.5 * f64::from(CAMERA_HEIGHT - 1),
+    );
     // RNE's camera frame is OpenGL (x right, y up, -z forward); Basalt's camera
     // frame is OpenCV (x right, y down, +z forward), so compose with a 180 deg
     // flip about the camera x axis.
