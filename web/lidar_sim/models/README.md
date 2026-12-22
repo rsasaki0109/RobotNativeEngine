@@ -20,6 +20,8 @@ Models here:
 | File | Made by |
 | --- | --- |
 | `office.glb` | `src/make_office.py` (numpy; the same run gives the same bytes), written by Codex Astra from the office brief below |
+| `warehouse.glb` | `src/make_warehouse.py`, the same way |
+| `campus.glb` | `src/make_campus.py`, the same way |
 
 ## The contract
 
