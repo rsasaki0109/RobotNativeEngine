@@ -1631,7 +1631,8 @@ view, drawn again:
 
 So with less than 5 % of the image textured (about one image in fifty):
 
-- a drone at the view it flew to leaves after 0.5 s;
+- a drone hovering at a place it came back to, for a loop to close, leaves
+  after 0.5 s;
 - the place is not kept as one to come back to, for itself or another.
 
 And a landing site must show 150 of the 1200 rays of a view on textured

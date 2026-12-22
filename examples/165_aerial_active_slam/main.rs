@@ -68,7 +68,8 @@ const LANDING_TIME_S: f64 = 120.0;
 /// nothing (a dark wall, a plain roof): it then drifts by metres within
 /// seconds. About one image in fifty of a flight over the city is.
 const BLANK_SHARE: f64 = 0.05;
-/// A drone near its goal that has seen nothing for this long leaves.
+/// A drone hovering to close a loop that has seen nothing for this long
+/// leaves. (One exploring moves on by itself before it drifts.)
 const BLANK_S: f64 = 0.5;
 
 impl Phase {
@@ -411,7 +412,7 @@ impl Drone {
         }
     }
 
-    /// Whether the drone, `to_goal` metres from where it meant to look from,
+    /// Whether the drone, `to_goal` metres from the view it came back to,
     /// has nothing there for the VIO to hold on to.
     fn blinded(&self, to_goal: f64) -> bool {
         self.blank_s >= BLANK_S && to_goal <= scale().face_goal_m
@@ -804,10 +805,6 @@ impl Drone {
                         };
                         let timed_out = time_s - since > scale().view_timeout_s;
                         let done = arrived && held_s + CONTROL_S >= HOLD_S;
-                        let blinded = !done && self.blinded(to_goal);
-                        if blinded {
-                            println!("{tag}{time_s:5.1}s left the view: nothing to track there");
-                        }
                         if done && self.blank_s == 0.0 {
                             self.anchors.push(Anchor {
                                 position: at,
@@ -815,7 +812,7 @@ impl Drone {
                                 time_s,
                             });
                         }
-                        if blocked || timed_out || done || blinded {
+                        if blocked || timed_out || done {
                             Phase::Explore {
                                 view: None,
                                 held_s: 0.0,
