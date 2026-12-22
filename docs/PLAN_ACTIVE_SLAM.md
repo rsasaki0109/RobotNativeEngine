@@ -1712,7 +1712,7 @@ One side effect: the drones cross each other's way more. Nothing in the
 example keeps them apart on the way, only their goals (10 m). In the twelve
 pairs they came within 8 m of each other in four flights (2.8, 3.8, 6.1 and
 6.7 m), against none with 15 path. Flights with
-`--meet` came as close with the old score too (under 5 m in 11 of 20).
+`--meet` came as close with the old score too (under 5 m in 11 of 17).
 
 ## Decisions
 
