@@ -234,9 +234,12 @@
   // Loops are registered by NDT and then GICP, and weighted as lidar_slam's walking preset does
   // (lidarslam_mid360_rko_graph_walking.yaml). The demo's 5 m NDT alone left loops 6 cm off on
   // average where the odometry was within 1 cm, and closing them made most runs worse.
+  // The NDT cells are the preset's 2 m: from 5 m cells, on real MID-360 recordings of parking
+  // garages, NDT slid along the aisles and loops 1 to 3 m off were closed with a good fit.
   const SIM_BACKEND_PARAMS = {
     threshold_loop_closure_score: 2.5,
     registration_method: 'NDT_SMALL_GICP',
+    ndt_resolution: 2.0,
     gicp_max_correspondence_distance: 0.5,
     gicp_transformation_epsilon: 1e-4,
     adjacent_edge_info_auto_scale_split_trans_rot: true,

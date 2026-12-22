@@ -152,12 +152,12 @@ Against the boxes, at seed 1 and each scene's own number of laps:
 | office, handheld | 0.060 m / 0.061 m, 2 loops | 0.045 m / 0.045 m, 2 loops |
 | office, wheeled | 0.235 m / 0.232 m, 2 loops | 0.183 m / 0.184 m, 2 loops |
 | office, quadruped | 0.062 m / 0.062 m, 1 loop | 0.030 m / 0.030 m, 2 loops |
-| warehouse, wheeled | 0.032 m / 0.035 m, 5 loops | 0.032 m / 0.033 m, 6 loops |
-| warehouse, handheld | 0.038 m / 0.037 m, 7 loops | 0.019 m / 0.019 m, 5 loops |
-| warehouse, cart | 0.041 m / 0.041 m, 6 loops | 0.036 m / 0.037 m, 5 loops |
+| warehouse, wheeled | 0.032 m / 0.036 m, 5 loops | 0.032 m / 0.033 m, 6 loops |
+| warehouse, handheld | 0.038 m / 0.037 m, 5 loops | 0.019 m / 0.019 m, 5 loops |
+| warehouse, cart | 0.041 m / 0.042 m, 5 loops | 0.036 m / 0.037 m, 5 loops |
 | campus, cart | 0.495 m / 0.378 m, 1 loop | 0.118 m / 0.127 m, 1 loop |
 | campus, handheld | 0.435 m / 0.294 m, 1 loop | 0.053 m / 0.043 m, 1 loop |
-| campus, quadruped | 0.361 m / 0.306 m, 1 loop | 0.065 m / 0.056 m, 1 loop |
+| campus, quadruped | 0.361 m / 0.306 m, 1 loop | 0.065 m / 0.055 m, 1 loop |
 
 On the campus the odometry drifts a quarter as much or less as among plain boxes. Where the
 odometry is already within a few centimetres, the loops leave it about as it is.
@@ -216,7 +216,7 @@ seed 1, with place recognition (ScanContext), as is the page's default.
 | --- | --- | --- | --- | --- |
 | office, handheld, 2 laps | 228 m | 0.060 m | 0.061 m | 2 |
 | campus, cart at 3 m/s, 1 lap | 327 m | 0.495 m | 0.378 m | 1 |
-| warehouse, wheeled, 2 laps | 463 m | 0.032 m | 0.035 m | 5 |
+| warehouse, wheeled, 2 laps | 463 m | 0.032 m | 0.036 m | 5 |
 
 ATE is the error after the best yaw-and-translation alignment. The page draws
 the estimates through the start pose only, so the drift on screen is the
@@ -228,7 +228,10 @@ estimate's own.
   average, with a good fit, and the SLAM's ATE over 18 runs was 1.4 times the
   odometry's (0.16 m against 0.03 m at worst). The simulator now refines each
   loop with GICP (lidar_slam's `NDT_SMALL_GICP`) and weights the graph as its
-  walking preset does: 0.95 times, and at worst 1.09.
+  walking preset does: 0.95 times over those runs, the hills and a second seed,
+  and at worst 1.13. The NDT has the preset's 2 m cells. With 5 m the simulator's
+  errors are the same, but on real MID-360 recordings of three parking garages
+  each run closed a loop 1 to 3 m off (lidar_slam's `bench_report`, chapter 68).
 - **Outdoors, at 3 m/s, the odometry drifts by half a metre** over the lap.
   Closing the loop at the end brings the final error from 0.47 m to 0.07 m.
 - **The warehouse's aisles look alike.** Before lidar_slam 3ddfb2f
@@ -244,7 +247,7 @@ estimate's own.
 
 A frame costs about 30 ms of simulation among boxes and 40 to 55 ms in the models,
 2 to 30 ms of odometry and a few ms of backend. In the warehouse's model the
-backend takes about 74 ms, most of it registering the place recognition's
+backend takes about 78 ms, most of it registering the place recognition's
 candidates. It runs in its own worker, so the simulation does not wait for it,
 but above 1× its corrections can come late there. A frame is
 100 ms, so all of this is faster than real time; the page reports the ratio. The
