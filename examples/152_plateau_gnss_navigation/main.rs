@@ -24,6 +24,8 @@ mod plateau;
 #[cfg(feature = "capture")]
 mod render;
 #[cfg(feature = "capture")]
+mod rooftops;
+#[cfg(feature = "capture")]
 mod streets;
 mod suburb;
 mod traffic;

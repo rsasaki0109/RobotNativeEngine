@@ -175,6 +175,13 @@ fn style_of(building: &Building, index: usize, glass: bool) -> usize {
     }
 }
 
+/// The wall colour (sRGB) of a building's procedural facade.
+pub(crate) fn wall_colour(building: &Building, index: usize, glass: bool) -> [u8; 3] {
+    STYLES[style_of(building, index, glass)]
+        .wall
+        .map(|c| c as u8)
+}
+
 /// A style's repeating texture: [`BAYS`] by [`STOREYS`] windows, each window
 /// a little lighter or darker (curtains, lights, reflections), the wall
 /// weathered by broad noise.
