@@ -6,7 +6,7 @@
 //! Everything here is in the map frame: the odometry frame at the start, which the robot does
 //! not know the world position of. The caller converts goals from the world.
 
-use crate::robot::{BASE_Z, FOOTPRINT_R};
+use crate::robot::{BASE_Z, FOOTPRINT_R, HALF_SIZE};
 use crate::sensors::{lidar_from_base, wrap, Depth, DEPTH_MAX_M, LIDAR_MAX_M};
 use rne_explore::{Decision, Explorer, ExplorerConfig, FrontierConfig, ScorePolicy, SensorModel};
 use rne_math::Vec3;
@@ -18,9 +18,11 @@ use rne_slam::{Slam2d, SlamConfig};
 use serde::Serialize;
 
 pub const RESOLUTION_M: f64 = 0.05;
-/// A keyframe goes to SLAM after this much odometry travel or turn.
+/// A keyframe goes to SLAM after this much odometry travel or turn, or this long: the base may
+/// be nudged while the arm works.
 const KEYFRAME_M: f64 = 0.25;
 const KEYFRAME_RAD: f64 = 0.25;
+const KEYFRAME_S: f64 = 2.0;
 /// Base speed limits.
 pub const MAX_SPEED: f64 = 0.5;
 pub const MAX_TURN: f64 = 1.2;
@@ -34,19 +36,42 @@ const YAW_TOLERANCE: f64 = 0.06;
 const REARRIVE_M: f64 = 0.25;
 /// Goals with a heading (poses for the arm to work from) are reached this closely.
 const FACE_TOLERANCE_M: f64 = 0.04;
+/// A drive that has got no nearer its goal (by [`PROGRESS_M`] of path) for this long has failed.
+/// A path longer by [`DETOUR_M`] is another way there, and starts the count again.
+const STALL_S: f64 = 12.0;
+const PROGRESS_M: f64 = 0.05;
+const DETOUR_M: f64 = 1.0;
+const MAX_DETOURS: u32 = 4;
 /// The last stretch to a goal is driven straight when it is this short and clear.
 const DOCK_M: f64 = 0.6;
 /// Docking, and a pose to dock into, keep this beyond the footprint: less than the planner's
 /// margin, driven slowly and straight.
 const DOCK_CLEARANCE_M: f64 = 0.03;
+/// Up to a table the base comes closer than it could turn: it lines up this far back, and pulls
+/// in and out straight, slowly.
+const PULL_IN_M: f64 = 0.12;
+const PULL_IN_M_S: f64 = 0.1;
+const PULLED_IN_M: f64 = 0.015;
+/// Pulling in or out takes no longer than this, or something is in the way.
+const PULL_LIMIT_S: f64 = 4.0;
 /// Depth points between these heights above the floor are obstacles for the base.
 const OBSTACLE_MIN_Z: f32 = 0.06;
 const OBSTACLE_MAX_Z: f32 = 1.1;
 /// Log-odds for the depth layer: a hit counts more than a sighting of the floor.
 const DEPTH_HIT: f64 = 0.9;
 const DEPTH_FLOOR: f64 = -0.4;
+/// And for an obstacle the camera sees at least [`SEEN_PAST_M`] past, looking these far
+/// ([`BELOW_TOP_M`]) under its top.
+const DEPTH_THROUGH: f64 = -0.9;
+const SEEN_PAST_M: f32 = 0.15;
+const BELOW_TOP_M: [f32; 2] = [0.02, 0.05];
 /// The depth camera counts as having looked at what it hits this close.
 const VIEW_RANGE_M: f32 = 2.5;
+
+/// The height of a table top not seen itself is that of its rim: of at least this many cells
+/// seen within this distance.
+const RIM_CELLS: usize = 6;
+const RIM_M: f64 = 0.8;
 
 /// What the robot is doing on its own.
 #[derive(Clone, Debug, PartialEq)]
@@ -80,6 +105,7 @@ pub enum NavState {
 pub struct Autonomy {
     slam: Slam2d,
     keyframe_odom: Option<Pose2d>,
+    keyframe_s: f64,
     /// Map-frame estimate of the base.
     pub estimate: Pose2d,
     /// The depth camera's obstacle layer, aligned with the SLAM grid.
@@ -102,6 +128,10 @@ pub struct Autonomy {
     command: VelocityCommand2d,
     recovery_s: f64,
     blocked_s: f64,
+    progress: Progress,
+    /// The pose the base has pulled in to, from [`PULL_IN_M`] back, or is pulling in to.
+    pulled_in: Option<Pose2d>,
+    pull_s: f64,
     /// The goal position has been reached; only the heading is left (until pushed well off).
     arrived: bool,
     /// Replans in a row that found nothing left to explore.
@@ -109,6 +139,37 @@ pub struct Autonomy {
     /// Incremented whenever the map changes, so the page refetches it.
     pub map_version: u64,
     pub keyframes: usize,
+}
+
+/// How a drive to a goal is getting on: the least path left so far, and for how long that has
+/// not got any less.
+#[derive(Default)]
+struct Progress {
+    least_m: Option<f64>,
+    since_s: f64,
+    detours: u32,
+}
+
+impl Progress {
+    /// Counts `dt` more seconds; true when the path has not got shorter for [`STALL_S`].
+    fn stalled(&mut self, dt: f64, path: Option<&Path2d>, at: Pose2d) -> bool {
+        self.since_s += dt;
+        if let Some(path) = path {
+            let done = path
+                .closest_point(Vec3::new(at.x_m, at.y_m, 0.0))
+                .map_or(0.0, |c| c.arc_length_m);
+            let left = path.length_m() - done;
+            let least = self.least_m.unwrap_or(f64::INFINITY);
+            // A way that turned out to be shut makes for a longer one, a few times at most.
+            let detour = left > least + DETOUR_M && self.detours < MAX_DETOURS;
+            if left < least - PROGRESS_M || detour {
+                self.detours += detour as u32;
+                self.least_m = Some(left);
+                self.since_s = 0.0;
+            }
+        }
+        self.since_s > STALL_S
+    }
 }
 
 impl Autonomy {
@@ -122,16 +183,21 @@ impl Autonomy {
             Pose2d::new(-size_m / 2.0, -size_m / 2.0, 0.0),
         )
         .expect("grid");
-        let slam = Slam2d::new(
-            grid.clone(),
-            SlamConfig {
-                max_beams: 360,
-                ..SlamConfig::default()
-            },
-        );
+        // The odometry is good from one keyframe to the next, so the matcher searches close
+        // around it, down to a few millimetres, on a sharper field than its default.
+        let mut config = SlamConfig {
+            max_beams: 360,
+            ..SlamConfig::default()
+        };
+        config.matcher.linear_window_m = 0.15;
+        config.matcher.angular_window_rad = 0.08;
+        config.matcher.levels = 7;
+        config.likelihood.sigma_m = 0.1;
+        let slam = Slam2d::new(grid.clone(), config);
         Self {
             slam,
             keyframe_odom: None,
+            keyframe_s: 0.0,
             estimate: Pose2d::new(0.0, 0.0, 0.0),
             obstacles: grid.clone(),
             heights: vec![0.0; cells * cells],
@@ -165,6 +231,9 @@ impl Autonomy {
             command: VelocityCommand2d::ZERO,
             recovery_s: 0.0,
             blocked_s: 0.0,
+            progress: Progress::default(),
+            pulled_in: None,
+            pull_s: 0.0,
             done_count: 0,
             arrived: false,
             map_version: 0,
@@ -177,10 +246,13 @@ impl Autonomy {
     pub fn on_scan(&mut self, scan: &LaserScan2d, odom: Pose2d) {
         let due = self.keyframe_odom.is_none_or(|last| {
             let d = last.inverse().compose(odom);
-            d.x_m.hypot(d.y_m) >= KEYFRAME_M || d.yaw_rad.abs() >= KEYFRAME_RAD
+            d.x_m.hypot(d.y_m) >= KEYFRAME_M
+                || d.yaw_rad.abs() >= KEYFRAME_RAD
+                || scan.time_s - self.keyframe_s >= KEYFRAME_S
         });
         if due && self.slam.process(scan, odom, lidar_from_base()).is_ok() {
             self.keyframe_odom = Some(odom);
+            self.keyframe_s = scan.time_s;
             self.keyframes += 1;
             self.costmap_dirty = true;
             self.map_version += 1;
@@ -196,10 +268,14 @@ impl Autonomy {
     }
 
     /// Takes a depth image: obstacles between the floor and the robot's height mark the layer,
-    /// the floor clears it where it is seen.
-    pub fn on_depth(&mut self, depth: &Depth) {
-        let mut changed = false;
-        for (p, hit) in depth.base_points.iter().zip(&depth.hit) {
+    /// the floor clears it where it is seen. Things of the colours `loose` are not mapped: they
+    /// get picked up, carried past the camera and dropped, and are lower than an obstacle.
+    pub fn on_depth(&mut self, depth: &Depth, loose: &[u32]) {
+        let mut changed = self.clear_seen_past(depth);
+        for ((p, hit), color) in depth.base_points.iter().zip(&depth.hit).zip(&depth.colors) {
+            if *hit && loose.contains(color) {
+                continue;
+            }
             let height = p[2] + BASE_Z;
             let at = self
                 .estimate
@@ -230,16 +306,72 @@ impl Autonomy {
         }
     }
 
+    /// Takes back obstacles the camera now sees right through. They were marked from an estimate
+    /// that was a little off: without this every edge of a table is left on the map as often as
+    /// it was seen, and in the end the base fits nowhere next to it.
+    fn clear_seen_past(&mut self, depth: &Depth) -> bool {
+        let (w, h) = (
+            self.obstacles.width() as isize,
+            self.obstacles.height() as isize,
+        );
+        let Some(here) =
+            self.obstacles
+                .world_to_grid(Vec3::new(self.estimate.x_m, self.estimate.y_m, 0.0))
+        else {
+            return false;
+        };
+        let inverse = self.estimate.inverse();
+        let r = (VIEW_RANGE_M as f64 / RESOLUTION_M) as isize;
+        let mut changed = false;
+        for y in (here.y - r).max(0)..=(here.y + r).min(h - 1) {
+            for x in (here.x - r).max(0)..=(here.x + r).min(w - 1) {
+                let i = (y * w + x) as usize;
+                if self.heights[i] <= 0.0 {
+                    continue;
+                }
+                let cell = GridCoord { x, y };
+                let p = inverse.transform_point(self.obstacles.grid_to_world(cell));
+                // A look that grazes a table passes just over its top or just under it: both
+                // depths below the highest point seen have to be clear.
+                let through = BELOW_TOP_M.iter().all(|below| {
+                    let z = self.heights[i] - below - BASE_Z;
+                    depth.sees_past([p.x as f32, p.y as f32, z], SEEN_PAST_M)
+                });
+                if !through {
+                    continue;
+                }
+                changed |= self.obstacles.apply_free(cell, DEPTH_THROUGH);
+                if self.obstacles.probability(cell).unwrap_or(0.0) < 0.5 {
+                    self.heights[i] = 0.0;
+                }
+            }
+        }
+        changed
+    }
+
     /// The SLAM grid with depth obstacles on top: what the robot plans on.
     pub fn merged_grid(&mut self) -> &OccupancyGrid {
         self.refresh();
         &self.merged
     }
 
-    /// The height of what is around map point `at` (within `radius_m`) as the depth camera has
-    /// seen it: the top of a table, or 0 for the floor.
-    pub fn surface_height(&self, at: Vec3, radius_m: f64) -> f32 {
-        self.height_map().max_near(at.x, at.y, radius_m)
+    /// The height of the furniture at map point `at` as the cameras have seen it: there, or
+    /// else, as they often see no more than the rim of a table, around it. `None` when nothing
+    /// within [`RIM_M`] has been seen.
+    pub fn surface_height(&self, at: Vec3) -> Option<f32> {
+        let map = self.height_map();
+        let there = map.max_near(at.x, at.y, 0.08);
+        if there > 0.0 {
+            return Some(there);
+        }
+        (3..=(RIM_M / RESOLUTION_M) as usize)
+            .map(|n| map.seen_near(at.x, at.y, n as f64 * RESOLUTION_M))
+            .find(|seen| seen.len() >= RIM_CELLS)
+            .map(|mut seen| {
+                seen.sort_by(f32::total_cmp);
+                // The low side: a wall beside a table stands higher than it.
+                seen[seen.len() / 4]
+            })
     }
 
     /// A copy of the heights the depth camera has seen, for checking the arm against.
@@ -299,6 +431,7 @@ impl Autonomy {
                 let Some(cell) = costmap.world_to_grid(at) else {
                     continue;
                 };
+                let pose = Pose2d::new(at.x, at.y, wrap(a + std::f64::consts::PI));
                 let mut d = dist[cell.y as usize * w + cell.x as usize];
                 let cost = costmap
                     .cost_at(cell)
@@ -306,14 +439,16 @@ impl Autonomy {
                 if cost >= rne_nav::COST_INSCRIBED {
                     // Closer than the planner keeps, but the base still fits: driven into
                     // straight from the nearest cell the planner reaches.
-                    if cost == rne_nav::COST_NO_INFORMATION || !self.base_fits(at, DOCK_CLEARANCE_M)
-                    {
+                    if cost == rne_nav::COST_NO_INFORMATION || !self.stands_at(pose) {
                         continue;
                     }
+                    let Some(from) = costmap.world_to_grid(self.lined_up(pose)) else {
+                        continue;
+                    };
                     let n = 2isize;
                     for dy in -n..=n {
                         for dx in -n..=n {
-                            let (x, y) = (cell.x + dx, cell.y + dy);
+                            let (x, y) = (from.x + dx, from.y + dy);
                             if x >= 0 && y >= 0 && x < w as isize && y < h as isize {
                                 d = d.min(dist[y as usize * w + x as usize].saturating_add(2));
                             }
@@ -323,7 +458,6 @@ impl Autonomy {
                 if d == u32::MAX {
                     continue;
                 }
-                let pose = Pose2d::new(at.x, at.y, wrap(a + std::f64::consts::PI));
                 if !self.within_reach(at, target) {
                     continue;
                 }
@@ -374,6 +508,11 @@ impl Autonomy {
             }
         }
         best.map(|(_, c)| grid.grid_to_world(c))
+    }
+
+    /// Forgets what the depth camera has looked at, to search everywhere again.
+    pub fn forget_views(&mut self) {
+        self.viewed.fill(false);
     }
 
     /// Stops searching around map point `at`: marks it looked at within `radius_m`.
@@ -456,12 +595,58 @@ impl Autonomy {
         true
     }
 
-    /// Whether the base fits at map point `at` on the current costmap.
+    /// Whether the base fits at map point `at` with the clearance the planner keeps.
     pub fn fits_at(&mut self, at: Vec3) -> bool {
         self.costmap().is_some_and(|c| {
             c.world_to_grid(at)
                 .and_then(|cell| c.cost_at(cell))
                 .is_some_and(|v| v < rne_nav::COST_INSCRIBED)
+        })
+    }
+
+    /// Whether the base can work from `pose` on the current map.
+    pub fn docks_at(&mut self, pose: Pose2d) -> bool {
+        self.refresh();
+        self.stands_at(pose)
+    }
+
+    /// Whether the base can stand at `pose`: with room to turn there, or else pulled in to it.
+    fn stands_at(&self, pose: Pose2d) -> bool {
+        if self.base_fits(Vec3::new(pose.x_m, pose.y_m, 0.0), DOCK_CLEARANCE_M) {
+            return true;
+        }
+        self.base_fits(pulled_back(pose), DOCK_CLEARANCE_M) && self.base_fits_facing(pose)
+    }
+
+    /// Where the base turns to line up with `pose`: there if there is room, else further back.
+    fn lined_up(&self, pose: Pose2d) -> Vec3 {
+        let at = Vec3::new(pose.x_m, pose.y_m, 0.0);
+        if self.base_fits(at, DOCK_CLEARANCE_M) {
+            at
+        } else {
+            pulled_back(pose)
+        }
+    }
+
+    /// Whether the base's outline at `pose`, which is shorter ahead than its corners reach when
+    /// it turns, is clear of everything on the map.
+    fn base_fits_facing(&self, pose: Pose2d) -> bool {
+        let grid = &self.merged;
+        let Some(centre) = grid.world_to_grid(Vec3::new(pose.x_m, pose.y_m, 0.0)) else {
+            return false;
+        };
+        let half = HALF_SIZE.map(|h| h as f64 + DOCK_CLEARANCE_M);
+        let n = (half[0].hypot(half[1]) / RESOLUTION_M).ceil() as isize;
+        let inverse = pose.inverse();
+        (-n..=n).all(|dy| {
+            (-n..=n).all(|dx| {
+                let c = GridCoord {
+                    x: centre.x + dx,
+                    y: centre.y + dy,
+                };
+                let p = inverse.transform_point(grid.grid_to_world(c));
+                p.x.abs() > half[0] || p.y.abs() > half[1] || !grid.is_occupied(c)
+            })
         })
     }
 
@@ -516,6 +701,7 @@ impl Autonomy {
         self.replan_in = 0.0;
         self.recovery_s = 0.0;
         self.blocked_s = 0.0;
+        self.progress = Progress::default();
         self.done_count = 0;
         self.arrived = false;
         self.explorer = Explorer::new(explorer_config());
@@ -536,6 +722,19 @@ impl Autonomy {
             self.command = VelocityCommand2d::ZERO;
             return (0.0, 0.0);
         }
+        // Pulled in somewhere: straight back out before anything else.
+        if let Some(at) = self.pulled_in {
+            let here = matches!(self.task, Task::GoTo { goal, face: true } if goal == at);
+            if !here {
+                let ahead = at.inverse().compose(self.estimate);
+                if ahead.x_m > -PULL_IN_M && self.pull_s < PULL_LIMIT_S {
+                    self.pull_s += dt;
+                    self.state = NavState::Driving;
+                    return self.pull(-PULL_IN_M_S, at.yaw_rad);
+                }
+                self.pulled_in = None;
+            }
+        }
         if let Task::Turn { yaw } = self.task {
             let err = wrap(yaw - self.estimate.yaw_rad);
             if err.abs() <= YAW_TOLERANCE {
@@ -547,6 +746,23 @@ impl Autonomy {
             let w = if w.abs() < 0.15 { 0.15 * w.signum() } else { w };
             self.command = VelocityCommand2d::new(0.0, w);
             return (0.0, w);
+        }
+        if let (Some(at), true) = (self.pulled_in, self.arrived) {
+            let ahead = at.inverse().compose(self.estimate).x_m;
+            if ahead < -PULLED_IN_M && self.pull_s < PULL_LIMIT_S {
+                self.pull_s += dt;
+                self.state = NavState::Driving;
+                return self.pull(PULL_IN_M_S.min(-ahead + 0.03), at.yaw_rad);
+            }
+            self.pull_s = 0.0;
+            self.state = NavState::Reached;
+            self.command = VelocityCommand2d::ZERO;
+            return (0.0, 0.0);
+        }
+        if let Task::GoTo { .. } = self.task {
+            if !self.arrived && self.progress.stalled(dt, self.path.as_ref(), self.estimate) {
+                return self.give_up("no progress towards the goal");
+            }
         }
         if self.recovery_s > 0.0 {
             self.recovery_s -= dt;
@@ -586,6 +802,10 @@ impl Autonomy {
         // The pose asked for, which the planner may stop short of when it is closer to
         // something than it keeps (the last stretch is docked).
         let goal = match self.task {
+            Task::GoTo { goal, face: true } => {
+                let at = self.lined_up(goal);
+                Pose2d::new(at.x, at.y, goal.yaw_rad)
+            }
             Task::GoTo { goal, .. } => goal,
             _ => path.goal().expect("non-empty path"),
         };
@@ -610,6 +830,13 @@ impl Autonomy {
                     self.command = VelocityCommand2d::new(0.0, w);
                     return (0.0, w);
                 }
+                // Lined up: straight in for the rest.
+                if self.pulled_in.is_none() && !self.has_room_to_turn(goal) {
+                    self.pulled_in = Some(goal);
+                    self.pull_s = 0.0;
+                    self.command = VelocityCommand2d::ZERO;
+                    return (0.0, 0.0);
+                }
             }
             if let Task::Explore = self.task {
                 // On to the next frontier.
@@ -622,7 +849,10 @@ impl Autonomy {
             return (0.0, 0.0);
         }
         self.state = NavState::Driving;
-        if let Some(command) = self.dock(Vec3::new(goal.x_m, goal.y_m, 0.0)) {
+        if let Some(command) = self
+            .dock(Vec3::new(goal.x_m, goal.y_m, 0.0))
+            .or_else(|| self.undock())
+        {
             self.command = command;
             return (command.linear_m_s, command.angular_rad_s);
         }
@@ -638,7 +868,17 @@ impl Autonomy {
                 self.blocked_s = 0.0;
                 c
             }
-            Ok(DwaOutcome::Reached) => VelocityCommand2d::ZERO,
+            Ok(DwaOutcome::Reached) => match self.task {
+                // The end of the path, which is as near the goal as the planner gets.
+                Task::GoTo { face: true, .. } => {
+                    return self.give_up("cannot get close enough to the goal");
+                }
+                Task::GoTo { .. } => {
+                    self.state = NavState::Reached;
+                    VelocityCommand2d::ZERO
+                }
+                _ => VelocityCommand2d::ZERO,
+            },
             Err(_) => {
                 // Nothing admissible: turn towards the path, and back off if it lasts.
                 self.blocked_s += dt;
@@ -658,6 +898,42 @@ impl Autonomy {
         };
         self.command = command;
         (command.linear_m_s, command.angular_rad_s)
+    }
+
+    fn has_room_to_turn(&self, at: Pose2d) -> bool {
+        self.base_fits(Vec3::new(at.x_m, at.y_m, 0.0), DOCK_CLEARANCE_M)
+    }
+
+    /// Straight ahead or back at `speed`, keeping to the heading `yaw`.
+    fn pull(&mut self, speed: f64, yaw: f64) -> (f64, f64) {
+        let w = (1.5 * wrap(yaw - self.estimate.yaw_rad)).clamp(-0.3, 0.3);
+        self.command = VelocityCommand2d::new(speed, w);
+        (speed, w)
+    }
+
+    /// Ends the task as failed.
+    fn give_up(&mut self, reason: &str) -> (f64, f64) {
+        self.state = NavState::Failed {
+            reason: reason.into(),
+        };
+        self.path = None;
+        self.command = VelocityCommand2d::ZERO;
+        (0.0, 0.0)
+    }
+
+    /// The way out of a spot closer to something than the planner keeps, as after docking:
+    /// straight to the nearest place it does plan from. The local planner admits no move there.
+    fn undock(&mut self) -> Option<VelocityCommand2d> {
+        let e = self.estimate;
+        let here = Vec3::new(e.x_m, e.y_m, 0.0);
+        if self.fits_at(here) {
+            return None;
+        }
+        let costmap = self.costmap()?;
+        let out = free_near(costmap, here, 0.6).or_else(|| free_near(costmap, here, 1.2))?;
+        let (dx, dy) = (out.x - e.x_m, out.y - e.y_m);
+        // An unknown cell counts as passable.
+        (dx.hypot(dy) > 1e-3).then(|| straight(e, dx, dy))
     }
 
     /// The last stretch to a goal, straight at it, when it is near and the line there is clear
@@ -685,21 +961,7 @@ impl Autonomy {
         if !clear {
             return None;
         }
-        // Forwards or backwards, whichever needs less turning.
-        let bearing = dy.atan2(dx);
-        let ahead = wrap(bearing - e.yaw_rad);
-        let (dir, err) = if ahead.abs() <= std::f64::consts::FRAC_PI_2 {
-            (1.0, ahead)
-        } else {
-            (-1.0, wrap(ahead + std::f64::consts::PI))
-        };
-        let w = (2.0 * err).clamp(-0.8, 0.8);
-        let v = if err.abs() > 0.35 {
-            0.0
-        } else {
-            dir * (0.8 * d).clamp(0.05, 0.25) * err.cos()
-        };
-        Some(VelocityCommand2d::new(v, w))
+        Some(straight(e, dx, dy))
     }
 
     /// Plans a path for the current task.
@@ -707,7 +969,7 @@ impl Autonomy {
         let estimate = self.estimate;
         match self.task.clone() {
             Task::Idle | Task::Turn { .. } => Ok(()),
-            Task::GoTo { goal, .. } => {
+            Task::GoTo { goal, face } => {
                 let costmap = self.costmap().ok_or("no map yet")?.clone();
                 let here = Vec3::new(estimate.x_m, estimate.y_m, 0.0);
                 // Docked close to something, the nearest cell the planner keeps to can be a
@@ -715,9 +977,13 @@ impl Autonomy {
                 let start = free_near(&costmap, here, 0.6)
                     .or_else(|| free_near(&costmap, here, 1.2))
                     .ok_or("the robot is boxed in")?;
-                let target =
-                    reachable_near(&costmap, start, Vec3::new(goal.x_m, goal.y_m, 0.0), 1.2)
-                        .ok_or("the goal cannot be reached")?;
+                let goal = if face {
+                    self.lined_up(goal)
+                } else {
+                    Vec3::new(goal.x_m, goal.y_m, 0.0)
+                };
+                let target = reachable_near(&costmap, start, goal, 1.2)
+                    .ok_or("the goal cannot be reached")?;
                 let config = GlobalPlannerConfig {
                     allow_unknown: true,
                     cost_weight: 2.0,
@@ -778,21 +1044,59 @@ pub struct HeightMap {
 impl HeightMap {
     /// The highest obstacle seen within `radius_m` of map point (x, y); 0 for none.
     pub fn max_near(&self, x: f64, y: f64, radius_m: f64) -> f32 {
+        let mut best = 0.0f32;
+        self.for_near(x, y, radius_m, |h| best = best.max(h));
+        best
+    }
+
+    /// The heights of the obstacles seen within `radius_m` of map point (x, y).
+    fn seen_near(&self, x: f64, y: f64, radius_m: f64) -> Vec<f32> {
+        let mut seen = Vec::new();
+        self.for_near(x, y, radius_m, |h| {
+            if h > 0.0 {
+                seen.push(h);
+            }
+        });
+        seen
+    }
+
+    fn for_near(&self, x: f64, y: f64, radius_m: f64, mut visit: impl FnMut(f32)) {
         let cx = ((x - self.origin[0]) / RESOLUTION_M).floor() as isize;
         let cy = ((y - self.origin[1]) / RESOLUTION_M).floor() as isize;
         let r = (radius_m / RESOLUTION_M).ceil() as isize;
         let (w, h) = (self.width as isize, self.height as isize);
-        let mut best = 0.0f32;
         for dy in -r..=r {
             for dx in -r..=r {
                 let (gx, gy) = (cx + dx, cy + dy);
                 if dx * dx + dy * dy <= r * r && gx >= 0 && gy >= 0 && gx < w && gy < h {
-                    best = best.max(self.heights[(gy * w + gx) as usize]);
+                    visit(self.heights[(gy * w + gx) as usize]);
                 }
             }
         }
-        best
     }
+}
+
+/// The command to drive straight from `at` by (`dx`, `dy`), forwards or backwards, whichever
+/// needs less turning.
+fn straight(at: Pose2d, dx: f64, dy: f64) -> VelocityCommand2d {
+    let ahead = wrap(dy.atan2(dx) - at.yaw_rad);
+    let (dir, err) = if ahead.abs() <= std::f64::consts::FRAC_PI_2 {
+        (1.0, ahead)
+    } else {
+        (-1.0, wrap(ahead + std::f64::consts::PI))
+    };
+    let w = (2.0 * err).clamp(-0.8, 0.8);
+    let v = if err.abs() > 0.35 {
+        0.0
+    } else {
+        dir * (0.8 * dx.hypot(dy)).clamp(0.05, 0.25) * err.cos()
+    };
+    VelocityCommand2d::new(v, w)
+}
+
+/// The point [`PULL_IN_M`] behind `pose`.
+fn pulled_back(pose: Pose2d) -> Vec3 {
+    pose.transform_point(Vec3::new(-PULL_IN_M, 0.0, 0.0))
 }
 
 fn coord(index: usize, width: usize) -> GridCoord {
