@@ -21,7 +21,6 @@ rne_render = { workspace = true }
 rne_render_wgpu = { workspace = true }
 rne_robot = { workspace = true }
 rne_world = { workspace = true }
-serde_json = { workspace = true }
 
 [[example]]
 name = "165_aerial_active_slam"

@@ -761,33 +761,17 @@ fn texture_mask(rgba: &[u8]) -> Vec<bool> {
     mask
 }
 
-/// visloc-rs's Basalt configuration for this run: `VISLOC_CONFIG` as it is,
-/// or the `EuRoC` one with the scale's window, written to `dir`.
-fn server_config(server: &str, dir: &Path) -> PathBuf {
-    if let Ok(path) = std::env::var("VISLOC_CONFIG") {
-        return path.into();
-    }
-    let path = Path::new(server)
-        .ancestors()
-        .nth(4)
-        .map(|root| root.join("configs/basalt/variants/official_euroc_ds/euroc_config.json"))
-        .expect("set VISLOC_CONFIG to visloc-rs's Basalt config");
-    let Some((states, keyframes)) = scale().vio_window else {
-        return path;
-    };
-    let text = fs::read_to_string(&path).expect("read visloc-rs's Basalt config");
-    let mut config: serde_json::Value =
-        serde_json::from_str(&text).expect("parse visloc-rs's Basalt config");
-    config["value0"]["config.vio_max_states"] = states.into();
-    config["value0"]["config.vio_max_kfs"] = keyframes.into();
-    let ours = dir.join("visloc_config.json");
-    fs::write(&ours, format!("{config:#}\n")).expect("write the Basalt config");
-    ours
-}
-
 /// `extra`: more of the server's options (`--odometry-sigma` with `--meet`).
 fn start_server(server: &str, extra: &[String], dir: &Path) -> Server {
-    let config = server_config(server, dir);
+    let config = std::env::var("VISLOC_CONFIG").unwrap_or_else(|_| {
+        Path::new(server)
+            .ancestors()
+            .nth(4)
+            .map(|root| root.join("configs/basalt/variants/official_euroc_ds/euroc_config.json"))
+            .expect("set VISLOC_CONFIG to visloc-rs's Basalt config")
+            .display()
+            .to_string()
+    });
     let mut child = Command::new(server)
         .arg("--calibration")
         .arg(dir.join("visloc_calib.json"))

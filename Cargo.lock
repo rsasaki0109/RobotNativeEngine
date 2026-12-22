@@ -43,7 +43,6 @@ dependencies = [
  "rne_render_wgpu",
  "rne_robot",
  "rne_world",
- "serde_json",
 ]
 
 [[package]]
