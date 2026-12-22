@@ -231,7 +231,20 @@
   // demo allows 15): true loops here fit to 0.01-0.02 m² indoors and 1.6 m² on the campus, while
   // the office as a 32-sided mesh model once closed a loop between places 7.4 m apart at 3.5 m²,
   // inside the drift gate's allowance for a 1.9 degree correction over 104 m.
-  const SIM_BACKEND_PARAMS = { threshold_loop_closure_score: 2.5 };
+  // Loops are registered by NDT and then GICP, and weighted as lidar_slam's walking preset does
+  // (lidarslam_mid360_rko_graph_walking.yaml). The demo's 5 m NDT alone left loops 6 cm off on
+  // average where the odometry was within 1 cm, and closing them made most runs worse.
+  const SIM_BACKEND_PARAMS = {
+    threshold_loop_closure_score: 2.5,
+    registration_method: 'NDT_SMALL_GICP',
+    gicp_max_correspondence_distance: 0.5,
+    gicp_transformation_epsilon: 1e-4,
+    adjacent_edge_info_auto_scale_split_trans_rot: true,
+    adjacent_edge_info_weight_trans: 1e4,
+    adjacent_edge_info_weight_rot: 1e6,
+    loop_edge_info_constant_trans: 200,
+    loop_edge_info_constant_rot: 1e5,
+  };
 
   class Backend {
     /** backend: the instantiated slam_backend module; backendParams: lidar_slam's demo ones. */

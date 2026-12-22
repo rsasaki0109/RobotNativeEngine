@@ -532,7 +532,8 @@ test('the office model, handheld', { skip: (!haveModules && 'run build.sh --node
   report('office/handheld, bundled model', r);
   assert.ok(!r.collided);
   assert.ok(r.errors.odometry.ate < 0.1, `odometry ATE ${r.errors.odometry.ate}`);
-  assert.ok(r.errors.slam.ate < 0.15, `SLAM ATE ${r.errors.slam.ate}`);
+  // The odometry is good to a few centimetres here: the loops must not spoil it.
+  assert.ok(r.errors.slam.ate < 1.2 * r.errors.odometry.ate, `SLAM ATE ${r.errors.slam.ate} (odometry ${r.errors.odometry.ate})`);
   assert.ok(r.errors.loops >= 1, `${r.errors.loops} loops`);
 });
 

@@ -149,18 +149,18 @@ Against the boxes, at seed 1 and each scene's own number of laps:
 
 | Scene, platform | Boxes: odometry / SLAM ATE | Model: odometry / SLAM ATE |
 | --- | --- | --- |
-| office, handheld | 0.060 m / 0.099 m, 2 loops | 0.045 m / 0.069 m, 2 loops |
-| office, wheeled | 0.235 m / 0.262 m, 3 loops | 0.183 m / 0.213 m, 2 loops |
-| office, quadruped | 0.062 m / 0.107 m, 3 loops | 0.030 m / 0.161 m, 2 loops |
-| warehouse, wheeled | 0.032 m / 0.076 m, 6 loops | 0.032 m / 0.075 m, 6 loops |
-| warehouse, handheld | 0.038 m / 0.031 m, 7 loops | 0.019 m / 0.070 m, 7 loops |
-| warehouse, cart | 0.041 m / 0.044 m, 5 loops | 0.036 m / 0.051 m, 6 loops |
-| campus, cart | 0.495 m / 0.393 m, 1 loop | 0.118 m / 0.140 m, 1 loop |
-| campus, handheld | 0.435 m / 0.343 m, 1 loop | 0.053 m / 0.061 m, 1 loop |
-| campus, quadruped | 0.361 m / 0.299 m, 1 loop | 0.065 m / 0.055 m, 1 loop |
+| office, handheld | 0.060 m / 0.061 m, 2 loops | 0.045 m / 0.045 m, 2 loops |
+| office, wheeled | 0.235 m / 0.232 m, 2 loops | 0.183 m / 0.184 m, 2 loops |
+| office, quadruped | 0.062 m / 0.062 m, 1 loop | 0.030 m / 0.030 m, 2 loops |
+| warehouse, wheeled | 0.032 m / 0.035 m, 5 loops | 0.032 m / 0.033 m, 6 loops |
+| warehouse, handheld | 0.038 m / 0.037 m, 7 loops | 0.019 m / 0.019 m, 5 loops |
+| warehouse, cart | 0.041 m / 0.041 m, 6 loops | 0.036 m / 0.037 m, 5 loops |
+| campus, cart | 0.495 m / 0.378 m, 1 loop | 0.118 m / 0.127 m, 1 loop |
+| campus, handheld | 0.435 m / 0.294 m, 1 loop | 0.053 m / 0.043 m, 1 loop |
+| campus, quadruped | 0.361 m / 0.306 m, 1 loop | 0.065 m / 0.056 m, 1 loop |
 
 On the campus the odometry drifts a quarter as much or less as among plain boxes. Where the
-odometry is already within a few centimetres, the loops often add more error than they remove.
+odometry is already within a few centimetres, the loops leave it about as it is.
 
 A frame's simulation takes longer than with the boxes: 46 ms against 29 ms in the office, 55 ms
 against 33 ms in the warehouse and 41 ms against 26 ms on the campus, on a slow cloud CPU at its
@@ -170,15 +170,14 @@ takes a few seconds.
 On the campus with its ground as rolling hills (a heightfield of ±1.5 m, slopes
 up to about 9°; `hillyCampus` in the test), one lap at seed 1:
 
-| Platform | Sensor height range | Odometry ATE | SLAM ATE | Final error after the loop, horizontal / vertical |
-| --- | --- | --- | --- | --- |
-| cart, 3 m/s, tilting | −0.32 to 2.32 m | 0.516 m | 0.298 m | 0.06 m / −0.81 m (odometry 0.24 / −0.55) |
-| handheld | −0.05 to 2.65 m | 0.290 m | 0.366 m | final 0.25 m (odometry 0.83 m) |
-| quadruped, tilting | −0.88 to 1.78 m | 0.371 m | 0.274 m | final 0.69 m (odometry 0.76 m) |
+| Platform | Sensor height range | Odometry ATE | SLAM ATE | Final error, odometry | Final error, SLAM |
+| --- | --- | --- | --- | --- | --- |
+| cart, 3 m/s, tilting | −0.32 to 2.32 m | 0.516 m | 0.336 m | 0.60 m | 0.79 m |
+| handheld | −0.05 to 2.65 m | 0.290 m | 0.242 m | 0.83 m | 0.71 m |
+| quadruped, tilting | −0.88 to 1.78 m | 0.371 m | 0.328 m | 0.76 m | 0.71 m |
 
-The loop at the end takes out the horizontal drift. On hills, though, the loop
-registration (NDT at a 5 m resolution) holds the height only loosely. For the
-cart the height error at the end grew from 0.55 m to 0.81 m.
+The loop at the end lowers the ATE of all three, but takes out little of the
+final error, and the cart's grows.
 
 Loop closure in the simulator rejects registrations that fit worse than a mean
 squared point distance of 2.5 m² (`SIM_BACKEND_PARAMS` in `pipeline.js`;
@@ -215,37 +214,40 @@ seed 1, with place recognition (ScanContext), as is the page's default.
 
 | Scene, platform | Distance | Odometry ATE | SLAM ATE | Loops |
 | --- | --- | --- | --- | --- |
-| office, handheld, 2 laps | 228 m | 0.060 m | 0.099 m | 2 |
-| campus, cart at 3 m/s, 1 lap | 327 m | 0.495 m | 0.393 m | 1 |
-| warehouse, wheeled, 2 laps | 463 m | 0.032 m | 0.076 m | 6 |
+| office, handheld, 2 laps | 228 m | 0.060 m | 0.061 m | 2 |
+| campus, cart at 3 m/s, 1 lap | 327 m | 0.495 m | 0.378 m | 1 |
+| warehouse, wheeled, 2 laps | 463 m | 0.032 m | 0.035 m | 5 |
 
 ATE is the error after the best yaw-and-translation alignment. The page draws
 the estimates through the start pose only, so the drift on screen is the
 estimate's own.
 
 - **Indoors, RKO-LIO alone is already very accurate.** The geometry is clean
-  and the walls are near. The loop edges then add as much error as they remove:
-  the registration (NDT at a 5 m resolution) carries a few tenths of a degree of
-  roll and pitch, and the 6-DoF graph turns that into a few centimetres of
-  height.
+  and the walls are near, so a loop has to be good to a centimetre not to do
+  harm. Registered by NDT at a 5 m resolution alone, the loops were 6 cm off on
+  average, with a good fit, and the SLAM's ATE over 18 runs was 1.4 times the
+  odometry's (0.16 m against 0.03 m at worst). The simulator now refines each
+  loop with GICP (lidar_slam's `NDT_SMALL_GICP`) and weights the graph as its
+  walking preset does: 0.95 times, and at worst 1.09.
 - **Outdoors, at 3 m/s, the odometry drifts by half a metre** over the lap.
-  Closing the loop at the end brings the final error from 0.47 m to 0.04 m.
+  Closing the loop at the end brings the final error from 0.47 m to 0.07 m.
 - **The warehouse's aisles look alike.** Before lidar_slam 3ddfb2f
   (rsasaki0109/lidar_slam#797), ScanContext matched an aisle with its mirror
   image across the warehouse, driven the other way (a 37 m, 167° correction),
   and the SLAM's ATE went from 0.08 m to 0.71 m. lidar_slam's drift gate now
   allows a loop only the correction its heading drift can explain (2% of the
   travel, plus the travel times the correction's rotation, and the rotation
-  at most 5° + 0.1° per metre), so look-alikes are rejected and the six true
-  loops kept.
+  at most 5° + 0.1° per metre), so look-alikes are rejected and the true loops
+  kept.
 
 ## Speed
 
 A frame costs about 30 ms of simulation among boxes and 40 to 55 ms in the models,
-2 to 30 ms of odometry and a few ms of backend (in the warehouse about 27 ms of
-backend, most of it registering the place recognition's candidates; the backend
-runs in its own worker, so the simulation does not wait for it). A frame is
-100 ms, so that is faster than real time; the page reports the ratio. The
+2 to 30 ms of odometry and a few ms of backend. In the warehouse's model the
+backend takes about 74 ms, most of it registering the place recognition's
+candidates. It runs in its own worker, so the simulation does not wait for it,
+but above 1× its corrections can come late there. A frame is
+100 ms, so all of this is faster than real time; the page reports the ratio. The
 scene's raycasts take 0.2 µs a ray natively, as
 `cargo test --release -- --ignored --nocapture` shows. In a model of 141,000
 triangles, a frame takes 24 ms natively, against 17 ms in the boxes; the
