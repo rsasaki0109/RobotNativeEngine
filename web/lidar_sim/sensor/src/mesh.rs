@@ -54,6 +54,7 @@ impl MeshInput {
     }
 }
 
+// A node of the binary hierarchy the build makes, before it is collapsed into `Wide`s.
 #[derive(Clone, Copy, Debug)]
 struct Node {
     min: [f32; 3],
@@ -64,6 +65,26 @@ struct Node {
     count: u32,
 }
 
+const WIDTH: usize = 4;
+
+/// A node of the hierarchy the rays visit: up to four children, whose boxes are laid out so that
+/// one ray is tested against all of them at once.
+#[derive(Clone, Copy, Debug)]
+struct Wide {
+    // Per axis, the children's bounds, grown by `SLACK` (an unused child's are empty: +inf, -inf).
+    min: [[f32; WIDTH]; 3],
+    max: [[f32; WIDTH]; 3],
+    // A leaf child (count above 0): `count` triangles from `first`. Otherwise a `Wide` at `first`.
+    first: [u32; WIDTH],
+    count: [u32; WIDTH],
+}
+
+/// The boxes are tested in `f32` and the triangles in `f64`. Each box is grown by this many metres,
+/// plus `SLACK_PER_M` for each metre its farthest coordinate is from the origin, so that rounding
+/// never loses a box the exact ray touches.
+const SLACK_M: f32 = 1e-4;
+const SLACK_PER_M: f32 = 1e-6;
+
 /// The triangles and their hierarchy.
 #[derive(Clone, Debug, Default)]
 pub struct TriMesh {
@@ -72,36 +93,38 @@ pub struct TriMesh {
     // The original triangle index of each entry of `tris` (ties go to the lower one).
     ids: Vec<u32>,
     materials: Vec<u16>,
-    nodes: Vec<Node>,
+    nodes: Vec<Wide>,
+    top_m: f64,
 }
 
-/// The traversal's pending nodes with the distance at which the ray enters each. The first ones
+/// The traversal's pending children (first, count, as in [`Wide`]) with the distance at which the
+/// ray enters each. The first ones
 /// are kept in place, so that a ray allocates nothing; a tree deeper than that spills to the heap.
 struct Stack {
-    near: [(u32, f64); 64],
+    near: [(u32, u32, f32); 64],
     len: usize,
-    spill: Vec<(u32, f64)>,
+    spill: Vec<(u32, u32, f32)>,
 }
 
 impl Stack {
     fn new() -> Self {
         Self {
-            near: [(0, 0.0); 64],
+            near: [(0, 0, 0.0); 64],
             len: 0,
             spill: Vec::new(),
         }
     }
 
-    fn push(&mut self, node: u32, entry: f64) {
+    fn push(&mut self, child: (u32, u32, f32)) {
         if self.len < self.near.len() {
-            self.near[self.len] = (node, entry);
+            self.near[self.len] = child;
             self.len += 1;
         } else {
-            self.spill.push((node, entry));
+            self.spill.push(child);
         }
     }
 
-    fn pop(&mut self) -> Option<(u32, f64)> {
+    fn pop(&mut self) -> Option<(u32, u32, f32)> {
         if let Some(top) = self.spill.pop() {
             return Some(top);
         }
@@ -159,6 +182,7 @@ impl TriMesh {
             ids,
             materials,
             nodes: Vec::new(),
+            top_m: 0.0,
         };
         if !mesh.tris.is_empty() {
             mesh.build();
@@ -173,7 +197,7 @@ impl TriMesh {
 
     /// The highest vertex's height (0 with no triangles), in metres.
     pub fn top_m(&self) -> f64 {
-        self.nodes.first().map_or(0.0, |n| n.max[2] as f64)
+        self.top_m
     }
 
     /// Whether there are no triangles.
@@ -195,12 +219,12 @@ impl TriMesh {
             })
             .collect();
         let mut order: Vec<u32> = (0..n as u32).collect();
-        self.nodes.push(Node {
+        let mut nodes = vec![Node {
             min: [0.0; 3],
             max: [0.0; 3],
             first: 0,
             count: n as u32,
-        });
+        }];
         // (node, start, end) still to split.
         let mut todo = vec![(0usize, 0usize, n)];
         while let Some((node, start, end)) = todo.pop() {
@@ -214,12 +238,12 @@ impl TriMesh {
                 }
                 grow(&mut cmin, &mut cmax, centroids[t as usize]);
             }
-            self.nodes[node].min = min;
-            self.nodes[node].max = max;
+            nodes[node].min = min;
+            nodes[node].max = max;
             let count = end - start;
             if count <= LEAF_SIZE {
-                self.nodes[node].first = start as u32;
-                self.nodes[node].count = count as u32;
+                nodes[node].first = start as u32;
+                nodes[node].count = count as u32;
                 continue;
             }
             // Binned surface-area heuristic over the three axes.
@@ -282,23 +306,71 @@ impl TriMesh {
             } else {
                 start + count / 2
             };
-            let left = self.nodes.len();
+            let left = nodes.len();
             for _ in 0..2 {
-                self.nodes.push(Node {
+                nodes.push(Node {
                     min: [0.0; 3],
                     max: [0.0; 3],
                     first: 0,
                     count: 0,
                 });
             }
-            self.nodes[node].first = left as u32;
-            self.nodes[node].count = 0;
+            nodes[node].first = left as u32;
+            nodes[node].count = 0;
             todo.push((left, start, mid));
             todo.push((left + 1, mid, end));
         }
         self.tris = order.iter().map(|&t| self.tris[t as usize]).collect();
         self.ids = order.iter().map(|&t| self.ids[t as usize]).collect();
         self.materials = order.iter().map(|&t| self.materials[t as usize]).collect();
+        self.top_m = nodes[0].max[2] as f64;
+        self.collapse(&nodes);
+    }
+
+    /// Makes the four-wide hierarchy of the binary one: each node takes in its largest inner
+    /// children's children until it has four.
+    fn collapse(&mut self, binary: &[Node]) {
+        let empty = Wide {
+            min: [[f32::INFINITY; WIDTH]; 3],
+            max: [[f32::NEG_INFINITY; WIDTH]; 3],
+            first: [0; WIDTH],
+            count: [0; WIDTH],
+        };
+        self.nodes.push(empty);
+        // (wide node to fill, binary node it stands for).
+        let mut todo = vec![(0usize, 0usize)];
+        while let Some((wide, node)) = todo.pop() {
+            let mut children = vec![node];
+            while children.len() < WIDTH {
+                let inner = (0..children.len())
+                    .filter(|&c| binary[children[c]].count == 0)
+                    .max_by(|&a, &b| {
+                        let area_of =
+                            |c: usize| area(binary[children[c]].min, binary[children[c]].max);
+                        area_of(a).total_cmp(&area_of(b))
+                    });
+                let Some(c) = inner else { break };
+                let first = binary[children[c]].first as usize;
+                children[c] = first;
+                children.push(first + 1);
+            }
+            for (slot, &child) in children.iter().enumerate() {
+                let b = &binary[child];
+                for k in 0..3 {
+                    let slack = SLACK_M + SLACK_PER_M * b.min[k].abs().max(b.max[k].abs());
+                    self.nodes[wide].min[k][slot] = b.min[k] - slack;
+                    self.nodes[wide].max[k][slot] = b.max[k] + slack;
+                }
+                self.nodes[wide].count[slot] = b.count;
+                self.nodes[wide].first[slot] = if b.count > 0 {
+                    b.first
+                } else {
+                    self.nodes.push(empty);
+                    todo.push((self.nodes.len() - 1, child));
+                    self.nodes.len() as u32 - 1
+                };
+            }
+        }
     }
 
     /// The nearest triangle along the unit ray within `max_t`: distance, unit normal facing the
@@ -313,23 +385,20 @@ impl TriMesh {
         if self.nodes.is_empty() {
             return None;
         }
-        let inv = [1.0 / d[0], 1.0 / d[1], 1.0 / d[2]];
+        let ray = BoxRay::new(o, d);
         let mut best: Option<(f64, usize)> = None;
         let mut limit = max_t;
-        let root = &self.nodes[0];
+        // `limit` for the boxes: rounded up.
+        let mut reach = round_up(limit);
         let mut stack = Stack::new();
-        if let Some(entry) = slab(&root.min, &root.max, o, inv, limit) {
-            stack.push(0, entry);
-        }
-        while let Some((index, entry)) = stack.pop() {
-            // A hit found since the node was pushed can be nearer than the node.
-            if entry > limit {
+        stack.push((0, 0, 0.0));
+        while let Some((first, count, entry)) = stack.pop() {
+            // A hit found since the child was pushed can be nearer than the child.
+            if entry > reach {
                 continue;
             }
-            let node = &self.nodes[index as usize];
-            if node.count > 0 {
-                let first = node.first as usize;
-                for k in first..first + node.count as usize {
+            if count > 0 {
+                for k in first as usize..(first + count) as usize {
                     if let Some(t) = intersect(&self.tris[k], o, d) {
                         let better = match best {
                             None => t <= limit,
@@ -338,30 +407,30 @@ impl TriMesh {
                         if better {
                             best = Some((t, k));
                             limit = t;
+                            reach = round_up(limit);
                         }
                     }
                 }
-            } else {
-                // Visit the nearer child first: push it last.
-                let a = node.first;
-                let b = node.first + 1;
-                let (na, nb) = (&self.nodes[a as usize], &self.nodes[b as usize]);
-                let ta = slab(&na.min, &na.max, o, inv, limit);
-                let tb = slab(&nb.min, &nb.max, o, inv, limit);
-                match (ta, tb) {
-                    (Some(x), Some(y)) => {
-                        if x <= y {
-                            stack.push(b, y);
-                            stack.push(a, x);
-                        } else {
-                            stack.push(a, x);
-                            stack.push(b, y);
-                        }
+                continue;
+            }
+            let node = &self.nodes[first as usize];
+            let (enter, leave) = ray.enter_leave(node, reach);
+            // The children hit, farthest first, so that the nearest is popped next.
+            let mut hit = [(0u32, 0u32, 0.0f32); WIDTH];
+            let mut hits = 0;
+            for slot in 0..WIDTH {
+                if enter[slot] <= leave[slot] {
+                    let mut at = hits;
+                    while at > 0 && hit[at - 1].2 < enter[slot] {
+                        hit[at] = hit[at - 1];
+                        at -= 1;
                     }
-                    (Some(x), None) => stack.push(a, x),
-                    (None, Some(y)) => stack.push(b, y),
-                    (None, None) => {}
+                    hit[at] = (node.first[slot], node.count[slot], enter[slot]);
+                    hits += 1;
                 }
+            }
+            for &child in &hit[..hits] {
+                stack.push(child);
             }
         }
         best.map(|(t, k)| {
@@ -419,33 +488,59 @@ fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     ]
 }
 
-/// Where the ray enters the box, if it does before `limit` (0 when it starts inside).
-fn slab(min: &[f32; 3], max: &[f32; 3], o: [f64; 3], inv: [f64; 3], limit: f64) -> Option<f64> {
-    let mut t0 = 0.0f64;
-    let mut t1 = limit;
-    for k in 0..3 {
-        // Parallel to the slab: inside it or a miss (the products below would be 0 x inf, NaN,
-        // for an origin on the slab's plane).
-        if !inv[k].is_finite() {
-            if o[k] < min[k] as f64 || o[k] > max[k] as f64 {
-                return None;
-            }
-            continue;
-        }
-        let a = (min[k] as f64 - o[k]) * inv[k];
-        let b = (max[k] as f64 - o[k]) * inv[k];
-        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-        if lo > t0 {
-            t0 = lo;
-        }
-        if hi < t1 {
-            t1 = hi;
-        }
-        if t0 > t1 {
-            return None;
+/// The next `f32` at or above `v`, or one above that (`v` at least 0).
+fn round_up(v: f64) -> f32 {
+    (v * (1.0 + 2.5e-7)) as f32
+}
+
+/// A ray as the box tests take it.
+struct BoxRay {
+    o: [f32; 3],
+    inv: [f32; 3],
+    // Per axis, whether the ray runs towards lower coordinates and so enters a box at its max.
+    down: [bool; 3],
+}
+
+impl BoxRay {
+    fn new(o: [f64; 3], d: [f64; 3]) -> Self {
+        // A direction parallel to an axis plane is tilted by less than the boxes' slack over any
+        // range here, which keeps the products below finite.
+        let inv = d.map(|c| {
+            let c = if c.abs() < 1e-9 {
+                1e-9f64.copysign(c)
+            } else {
+                c
+            };
+            (1.0 / c) as f32
+        });
+        Self {
+            o: o.map(|c| c as f32),
+            inv,
+            down: d.map(|c| c.is_sign_negative()),
         }
     }
-    Some(t0)
+
+    /// Where the ray enters (at least 0) and leaves (at most `reach`) each child's box; it misses
+    /// those it would leave before entering.
+    #[inline(always)]
+    fn enter_leave(&self, node: &Wide, reach: f32) -> ([f32; WIDTH], [f32; WIDTH]) {
+        let mut enter = [0.0f32; WIDTH];
+        let mut leave = [reach; WIDTH];
+        for k in 0..3 {
+            let (near, far) = if self.down[k] {
+                (&node.max[k], &node.min[k])
+            } else {
+                (&node.min[k], &node.max[k])
+            };
+            for i in 0..WIDTH {
+                let a = (near[i] - self.o[k]) * self.inv[k];
+                enter[i] = if a > enter[i] { a } else { enter[i] };
+                let b = (far[i] - self.o[k]) * self.inv[k];
+                leave[i] = if b < leave[i] { b } else { leave[i] };
+            }
+        }
+        (enter, leave)
+    }
 }
 
 /// Möller-Trumbore, two-sided: the distance to the triangle, if ahead of the origin.
@@ -729,6 +824,62 @@ mod tests {
         // The same input builds the same hierarchy.
         let again = TriMesh::new(&input);
         assert_eq!(again.ids, mesh.ids);
+    }
+
+    #[test]
+    fn boxes_of_a_room_are_hit_as_by_brute_force() {
+        // Axis-aligned boxes standing on a floor, some touching: their triangles lie in the faces
+        // of the hierarchy's boxes, where a rounding error in a box test loses the triangle.
+        let mut state = 5;
+        let mut input = MeshInput::default();
+        let mut add = |lo: [f64; 3], hi: [f64; 3]| {
+            let base = input.positions.len() as u32 / 3;
+            for i in 0..8 {
+                for k in 0..3 {
+                    let v = if i >> k & 1 == 1 { hi[k] } else { lo[k] };
+                    input.positions.push(v as f32);
+                }
+            }
+            for q in [
+                [0, 2, 3, 1],
+                [4, 5, 7, 6],
+                [0, 1, 5, 4],
+                [2, 6, 7, 3],
+                [0, 4, 6, 2],
+                [1, 3, 7, 5],
+            ] {
+                for t in [[0, 1, 2], [0, 2, 3]] {
+                    input.indices.extend(t.map(|v| base + q[v]));
+                }
+            }
+        };
+        add([0.0, 0.0, -0.1], [40.0, 28.0, 0.0]);
+        for i in 0..400 {
+            let x = (i % 40) as f64;
+            let y = (i / 40) as f64 * 2.8;
+            let (w, h) = (0.1 + lcg(&mut state) * 0.9, 0.1 + lcg(&mut state) * 2.0);
+            add([x, y, 0.0], [x + w, y + 0.6, h]);
+        }
+        let mesh = TriMesh::new(&input);
+        for i in 0..60_000 {
+            let o = [
+                lcg(&mut state) * 40.0,
+                lcg(&mut state) * 28.0,
+                0.3 + lcg(&mut state) * 2.0,
+            ];
+            let (az, el) = (
+                lcg(&mut state) * std::f64::consts::TAU,
+                lcg(&mut state) - 0.6,
+            );
+            let mut d = [el.cos() * az.cos(), el.cos() * az.sin(), el.sin()];
+            if i % 8 == 0 {
+                d[i / 8 % 3] = 0.0;
+                let l = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                d = d.map(|c| c / l);
+            }
+            let fast = mesh.nearest(o, d, 70.0).map(|(t, _, _, id)| (t, id));
+            assert_eq!(fast, mesh.nearest_brute(o, d, 70.0), "{o:?} {d:?}");
+        }
     }
 
     #[test]

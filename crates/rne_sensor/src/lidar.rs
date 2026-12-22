@@ -200,6 +200,16 @@ impl LidarSweep {
         self.start == self.end
     }
 
+    /// The translation of [`LidarSweep::pose_at`], without the rotation's cost.
+    pub(crate) fn translation_at(&self, fraction: f64) -> Vec3 {
+        if self.is_stationary() {
+            return self.start.translation;
+        }
+        self.start
+            .translation
+            .lerp(self.end.translation, fraction.clamp(0.0, 1.0))
+    }
+
     /// Returns the interpolated sensor pose at `fraction` through the sweep.
     pub fn pose_at(&self, fraction: f64) -> Transform3 {
         if self.is_stationary() {
@@ -936,11 +946,9 @@ fn ray_direction(
         (azimuth, elevation)
     };
 
-    let local = Vec3::new(
-        elevation.cos() * azimuth.cos(),
-        elevation.sin(),
-        elevation.cos() * azimuth.sin(),
-    );
+    let (sin_el, cos_el) = elevation.sin_cos();
+    let (sin_az, cos_az) = azimuth.sin_cos();
+    let local = Vec3::new(cos_el * cos_az, sin_el, cos_el * sin_az);
     let direction = pose.rotation * local;
     let direction = direction.normalize_or_zero();
     (direction != Vec3::ZERO).then_some(direction)
@@ -1106,12 +1114,17 @@ fn surface_returns(
             }
         }
 
-        intensity += gaussian_pair(random, noise_key, slot + SLOT_RETURN_INTENSITY_NOISE).0
-            * spec.intensity_noise_stddev.max(0.0);
-        intensity += gaussian_pair(random, noise_key, slot + SLOT_RETURN_SOLAR_NOISE)
-            .0
-            .abs()
-            * spec.solar_noise_floor.max(0.0);
+        // Every draw has its own slot, so a term that is off costs no draw and moves no other.
+        if spec.intensity_noise_stddev > 0.0 {
+            intensity += gaussian_pair(random, noise_key, slot + SLOT_RETURN_INTENSITY_NOISE).0
+                * spec.intensity_noise_stddev;
+        }
+        if spec.solar_noise_floor > 0.0 {
+            intensity += gaussian_pair(random, noise_key, slot + SLOT_RETURN_SOLAR_NOISE)
+                .0
+                .abs()
+                * spec.solar_noise_floor;
+        }
 
         if intensity > 0.0
             && detects_pulse(
