@@ -574,7 +574,7 @@ cargo run --release -p plateau_gnss_navigation --features capture --example 152_
 | Case (3D LiDAR, BeiDou) | With GNSS: RMSE (max) | Without GNSS: RMSE (max) |
 |------|-----------------------|--------------------------|
 | **Open ground** (`--area suburb`): a synthetic 1.2 km straight road, houses at both ends and 500 m of rice paddies and fields between them | 0.00 m (0.11 m) | 25 m (74 m) |
-| **Unknown start** (`--area shibuya --unknown-start`): both start 25 m from the truth with a 30 m sigma | 0.60 m (25 m, the first second) | 61 m (109 m) |
+| **Unknown start** (`--area shibuya --unknown-start`): both start 25 m from the truth with a 30 m sigma | 0.57 m (25 m, the first second) | 73 m (125 m) |
 | **Park** (`--area park`): through Shinjuku Central Park and back | 0.21 m (3.0 m) | 29 m (109 m) |
 | **Off the map** (`--area shibuya --map-gap 430:570`): the spur north of the route's turn, 140 m there and back, is not in the LiDAR map | 0.18 m (1.4 m) | 0.22 m (1.4 m) |
 | **Construction** (`--area shibuya --map-shift 430:570:2.5:0`): the spur's buildings stand 2.5 m east of where the map has them | 0.16 m (2.5 m) | 1.11 m (2.5 m) |
@@ -636,7 +636,7 @@ encoded with `--width 640 --colors 192`):
 
 ![The suburb from behind the robot: houses, parked cars and utility poles, then the fields where only GNSS holds it](../../docs/media/plateau-gnss-suburb-promo.gif)
 
-![Shibuya with the localizers switched on 25 m from where they think: the localizer without GNSS never finds itself, up to 109 m off](../../docs/media/plateau-gnss-shibuya-unknown-start.gif)
+![Shibuya with the localizers switched on 25 m from where they think: the localizer without GNSS never finds itself, up to 125 m off](../../docs/media/plateau-gnss-shibuya-unknown-start.gif)
 
 ### A tunnel (`--area tunnel`)
 
@@ -817,8 +817,8 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
 | Shibuya, with GNSS | 0.01 m (0.06 m) | 0.09 m (1.06 m) | 0.03 m (0.45 m) |
 | Shibuya, without GNSS | 0.00 m (0.04 m) | 0.03 m (0.11 m) | 0.03 m (0.12 m) |
 | Shibuya at rush hour (`--weather rush`), with GNSS | 0.01 m (0.07 m) | | 0.03 m (0.13 m) |
-| Shibuya, unknown start, with GNSS | 0.60 m (25 m) | | 0.60 m (25 m) |
-| Shibuya, unknown start, without GNSS | 61 m (109 m) | | 0.64 m (25 m) |
+| Shibuya, unknown start, with GNSS | 0.57 m (25 m) | | 0.57 m (25 m) |
+| Shibuya, unknown start, without GNSS | 73 m (125 m) | | 0.60 m (25 m) |
 | Suburb, with GNSS | 0.00 m (0.11 m) | 0.10 m (1.87 m) | 0.02 m (0.19 m) |
 | Suburb, without GNSS | 25 m (74 m) | 90 m (242 m) | 19 m (34 m) |
 | Tunnel (`--area tunnel`), with GNSS | 0.02 m (0.55 m) | | 0.04 m (0.29 m) |
