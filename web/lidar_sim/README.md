@@ -19,8 +19,8 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
     against through a 2D grid as a `LidarRaycaster`; its first hits match brute
     force, as a test checks.
   - A world model, optionally (`mesh.rs`): triangles with a material each. They are cast
-    against through a bounding-volume hierarchy, binned by surface area, whose
-    nearest hits match brute force. Each material is an entity with
+    against through a four-wide bounding-volume hierarchy, binned by surface area,
+    whose nearest hits match brute force. Each material is an entity with
     `rne_sensor`'s `LidarMaterial`, so its reflectivity sets the intensities.
     The platform cannot pass through its walls (triangles steeper than the slope
     limit): a 0.1 m grid keeps the height ranges they cover in each cell. A
@@ -155,16 +155,17 @@ Against the boxes, at seed 1 and each scene's own number of laps:
 | warehouse, wheeled | 0.032 m / 0.076 m, 6 loops | 0.032 m / 0.075 m, 6 loops |
 | warehouse, handheld | 0.038 m / 0.031 m, 7 loops | 0.019 m / 0.070 m, 7 loops |
 | warehouse, cart | 0.041 m / 0.044 m, 5 loops | 0.036 m / 0.051 m, 6 loops |
-| campus, cart | 0.495 m / 0.393 m, 1 loop | 0.118 m / 0.131 m, 1 loop |
-| campus, handheld | 0.435 m / 0.343 m, 1 loop | 0.053 m / 0.065 m, 1 loop |
-| campus, quadruped | 0.361 m / 0.299 m, 1 loop | 0.067 m / 0.058 m, 1 loop |
+| campus, cart | 0.495 m / 0.393 m, 1 loop | 0.118 m / 0.140 m, 1 loop |
+| campus, handheld | 0.435 m / 0.343 m, 1 loop | 0.053 m / 0.061 m, 1 loop |
+| campus, quadruped | 0.361 m / 0.299 m, 1 loop | 0.065 m / 0.055 m, 1 loop |
 
 On the campus the odometry drifts a quarter as much or less as among plain boxes. Where the
 odometry is already within a few centimetres, the loops often add more error than they remove.
 
-A frame's simulation takes longer than with the boxes: 100 ms against 75 ms in the office, 114 ms
-against 69 ms in the warehouse and 81 ms against 52 ms on the campus, on a slow cloud CPU.
-Building the hierarchy at the start takes 2 to 4 s there.
+A frame's simulation takes longer than with the boxes: 46 ms against 29 ms in the office, 55 ms
+against 33 ms in the warehouse and 41 ms against 26 ms on the campus, on a slow cloud CPU at its
+quietest. The page ran at 1.1 to 1.6 times real time there. Building the hierarchy at the start
+takes a few seconds.
 
 On the campus with its ground as rolling hills (a heightfield of ±1.5 m, slopes
 up to about 9°; `hillyCampus` in the test), one lap at seed 1:
@@ -240,15 +241,15 @@ estimate's own.
 
 ## Speed
 
-A frame costs about 50 ms of simulation, 10 to 20 ms of odometry and a few ms of
-backend on a desktop CPU (in the warehouse about 27 ms of backend, most of it
-registering the place recognition's candidates; the backend runs in its own
-worker, so the simulation does not wait for it). Indoors that is about real time; the page reports the
-ratio. Almost all of the simulation time is `rne_sensor`'s per-ray model,
-about 1.3 µs a ray natively. The scene's raycasts take 0.15 µs a ray, as
+A frame costs about 30 ms of simulation among boxes and 40 to 55 ms in the models,
+2 to 30 ms of odometry and a few ms of backend (in the warehouse about 27 ms of
+backend, most of it registering the place recognition's candidates; the backend
+runs in its own worker, so the simulation does not wait for it). A frame is
+100 ms, so that is faster than real time; the page reports the ratio. The
+scene's raycasts take 0.2 µs a ray natively, as
 `cargo test --release -- --ignored --nocapture` shows. In a model of 141,000
-triangles, a frame takes 26 ms natively, against 21 ms in the boxes; the
-hierarchy builds in 0.1 s.
+triangles, a frame takes 24 ms natively, against 17 ms in the boxes; the
+hierarchy builds in 0.3 s.
 
 ## Build and run
 

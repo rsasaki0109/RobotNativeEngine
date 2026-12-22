@@ -34,7 +34,7 @@ Models here:
 | Origin | the scene's origin, as in the layout GLB. The floor's top is at glTF y = 0 |
 | Route | each scene's route, below, must keep a clear corridor: no triangle within the half-width of the route's centre line, from 0.05 m above the floor up to the height given. Narrower corridors stop the platform (the page reports it) |
 | Floor | the floor may slope up to 30° and have steps. A person climbs steps up to 0.2 m, the quadruped up to 0.15 m, and wheels only up to 0.05 m. Anything higher, steeper or a drop stops the platform. Wheeled and legged platforms tilt with the floor. Keep the route's floor continuous: the platform finds it with a ray down |
-| Size | up to about 300,000 triangles and 20 MB. A frame takes about 26 ms at 141,000 triangles natively |
+| Size | up to about 300,000 triangles and 20 MB. A frame takes about 24 ms at 141,000 triangles natively |
 | Closed surfaces | walls need a thickness or both faces modelled; rays hit triangles from either side. Leave no gaps in the floor; the LiDAR sees through them |
 | Ceilings | indoor scenes should have one (the odometry uses it). Name its node or material `ceiling` or `roof`: the page hides those from the view, and the LiDAR still sees them |
 
