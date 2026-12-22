@@ -503,6 +503,39 @@ test('a model of the office casts and drives like its boxes, and a blocking mode
   assert.ok(r.errors.slam.ate < 0.15, `SLAM ATE ${r.errors.slam.ate}`);
 });
 
+/** A scene's bundled model (models/<scene>.glb), read as the page reads it. */
+function bundledModel(scene) {
+  const b = fs.readFileSync(path.join(here, scene.model));
+  return readGlb(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
+}
+
+test('bundled models are within the contract and leave the route clear', { skip: !haveModules && 'run build.sh --node first' }, async () => {
+  const m = await getModules();
+  const scenes = Object.values(SCENES).filter((s) => s.model);
+  assert.ok(scenes.length);
+  for (const scene of scenes) {
+    const model = bundledModel(scene);
+    assert.ok(model.triangles <= 300000, `${scene.id}: ${model.triangles} triangles`);
+    assert.ok(fs.statSync(path.join(here, scene.model)).size <= 20e6, `${scene.id}: over 20 MB`);
+    const table = JSON.stringify(model.materialTable.map(({ color, ...lidar }) => lidar));
+    for (const id of scene.platforms) {
+      const options = JSON.stringify({ ...PLATFORMS[id].options, start: startOf(scene) });
+      const sim = m.LidarSim.withMesh('{}', options, model.positions, model.indices, model.materials, table);
+      assert.deepEqual(blockedRoute(scene, (x, y) => sim.blocked(x, y)), [], `${scene.id}/${id}`);
+      sim.free();
+    }
+  }
+});
+
+test('the office model, handheld', { skip: (!haveModules && 'run build.sh --node first') || (!full && 'LIDAR_SIM_FULL=1') }, async () => {
+  const r = await run({ scene: 'office', platform: 'handheld', model: bundledModel(SCENES.office) });
+  report('office/handheld, bundled model', r);
+  assert.ok(!r.collided);
+  assert.ok(r.errors.odometry.ate < 0.1, `odometry ATE ${r.errors.odometry.ate}`);
+  assert.ok(r.errors.slam.ate < 0.15, `SLAM ATE ${r.errors.slam.ate}`);
+  assert.ok(r.errors.loops >= 1, `${r.errors.loops} loops`);
+});
+
 /**
  * The campus on rolling ground: a 1 m heightfield of amplitude `amp` (slopes up to about 9°), the
  * buildings, trees and cars standing on it (sunk 2 m into it, so nothing floats on a slope).
