@@ -182,6 +182,7 @@
     return {
       id: 'warehouse',
       name: { en: 'Warehouse', ja: '倉庫' },
+      model: 'models/warehouse.glb',  // models/src/make_warehouse.py
       ...b.build(),
       bounds: [-1, -3, W + 1, H + 3],
       drawBelow: 8.0,
@@ -236,6 +237,7 @@
     return {
       id: 'campus',
       name: { en: 'Campus (outdoors)', ja: 'キャンパス（屋外）' },
+      model: 'models/campus.glb',  // models/src/make_campus.py
       ...b.build(),
       bounds: [-20, -10, 120, 95],
       drawBelow: Infinity,

@@ -536,6 +536,15 @@ test('the office model, handheld', { skip: (!haveModules && 'run build.sh --node
   assert.ok(r.errors.loops >= 1, `${r.errors.loops} loops`);
 });
 
+test('the campus model, cart', { skip: (!haveModules && 'run build.sh --node first') || (!full && 'LIDAR_SIM_FULL=1') }, async () => {
+  const r = await run({ scene: 'campus', platform: 'cart', model: bundledModel(SCENES.campus) });
+  report('campus/cart, bundled model', r);
+  assert.ok(!r.collided);
+  assert.ok(r.errors.odometry.ate < 0.25, `odometry ATE ${r.errors.odometry.ate}`);
+  assert.ok(r.errors.slam.ate < 0.25, `SLAM ATE ${r.errors.slam.ate}`);
+  assert.ok(r.errors.loops >= 1, `${r.errors.loops} loops`);
+});
+
 /**
  * The campus on rolling ground: a 1 m heightfield of amplitude `amp` (slopes up to about 9°), the
  * buildings, trees and cars standing on it (sunk 2 m into it, so nothing floats on a slope).
