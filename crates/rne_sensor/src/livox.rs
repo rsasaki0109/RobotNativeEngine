@@ -146,36 +146,23 @@ impl LivoxMid360Pattern {
     ///
     /// Lines beyond [`LIVOX_MID360_LINE_COUNT`] wrap.
     pub fn direction(&self, firing: u64, line: u16) -> Vec3 {
-        let line = usize::from(line % LIVOX_MID360_LINE_COUNT);
+        self.firing_phases(firing).direction(line)
+    }
+
+    /// Evaluates the scan's harmonics at a global firing index; its lines share them.
+    fn firing_phases(&self, firing: u64) -> FiringPhases {
         let firing = firing as f64;
         let rotor = ROTOR_RAD_PER_FIRING * firing + self.rotor_phase_offset_rad;
         let nod = NOD_RAD_PER_FIRING * firing + self.nod_phase_offset_rad;
-        let coefficients = &COEFFICIENTS[line];
-        let mut rotor_frame = [0.0_f64; 3];
-        let mut column = 0;
-        for &(rotor_harmonic, nod_harmonic) in &HARMONICS {
-            if (rotor_harmonic, nod_harmonic) == (0, 0) {
-                for (component, value) in rotor_frame.iter_mut().enumerate() {
-                    *value += coefficients[component][column];
+        FiringPhases {
+            rotor: rotor.sin_cos(),
+            harmonics: HARMONICS.map(|(rotor_harmonic, nod_harmonic)| {
+                if (rotor_harmonic, nod_harmonic) == (0, 0) {
+                    return (0.0, 1.0);
                 }
-                column += 1;
-                continue;
-            }
-            let phase = f64::from(rotor_harmonic) * rotor + f64::from(nod_harmonic) * nod;
-            let (sin, cos) = phase.sin_cos();
-            for (component, value) in rotor_frame.iter_mut().enumerate() {
-                *value += coefficients[component][column] * cos
-                    + coefficients[component][column + 1] * sin;
-            }
-            column += 2;
+                (f64::from(rotor_harmonic) * rotor + f64::from(nod_harmonic) * nod).sin_cos()
+            }),
         }
-        let (sin, cos) = rotor.sin_cos();
-        Vec3::new(
-            cos * rotor_frame[0] - sin * rotor_frame[1],
-            sin * rotor_frame[0] + cos * rotor_frame[1],
-            rotor_frame[2],
-        )
-        .normalize_or_zero()
     }
 
     /// Returns the global firings that make up frame `frame_index`.
@@ -202,8 +189,9 @@ impl LivoxMid360Pattern {
         );
         for firing in firings {
             let column = (firing - start) as u32;
+            let phases = self.firing_phases(firing);
             for line in 0..LIVOX_MID360_LINE_COUNT {
-                let direction = self.direction(firing, line);
+                let direction = phases.direction(line);
                 let (azimuth_rad, elevation_rad) = livox_to_local_angles(direction);
                 rays.push(LidarRay {
                     azimuth_rad,
@@ -216,6 +204,42 @@ impl LivoxMid360Pattern {
             }
         }
         rays
+    }
+}
+
+/// The sines and cosines of one firing's phases, as `(sin, cos)`.
+struct FiringPhases {
+    rotor: (f64, f64),
+    harmonics: [(f64, f64); HARMONICS.len()],
+}
+
+impl FiringPhases {
+    /// The emission direction of `line`, as [`LivoxMid360Pattern::direction`] returns it.
+    fn direction(&self, line: u16) -> Vec3 {
+        let coefficients = &COEFFICIENTS[usize::from(line % LIVOX_MID360_LINE_COUNT)];
+        let mut rotor_frame = [0.0_f64; 3];
+        let mut column = 0;
+        for (harmonic, &(sin, cos)) in HARMONICS.iter().zip(&self.harmonics) {
+            if *harmonic == (0, 0) {
+                for (component, value) in rotor_frame.iter_mut().enumerate() {
+                    *value += coefficients[component][column];
+                }
+                column += 1;
+                continue;
+            }
+            for (component, value) in rotor_frame.iter_mut().enumerate() {
+                *value += coefficients[component][column] * cos
+                    + coefficients[component][column + 1] * sin;
+            }
+            column += 2;
+        }
+        let (sin, cos) = self.rotor;
+        Vec3::new(
+            cos * rotor_frame[0] - sin * rotor_frame[1],
+            sin * rotor_frame[0] + cos * rotor_frame[1],
+            rotor_frame[2],
+        )
+        .normalize_or_zero()
     }
 }
 
@@ -468,8 +492,7 @@ fn sweep_fraction(spec: &LidarSpec, time_s: f64) -> f64 {
 }
 
 fn ray_origin_m(sweep: &LidarSweep, spec: &LidarSpec, time_s: f64) -> Vec3 {
-    sweep.pose_at(sweep_fraction(spec, time_s)).translation
-        + Vec3::new(0.0, spec.height_offset_m, 0.0)
+    sweep.translation_at(sweep_fraction(spec, time_s)) + Vec3::new(0.0, spec.height_offset_m, 0.0)
 }
 
 /// Drops returns that follow a near return on the same line, in emission order.
