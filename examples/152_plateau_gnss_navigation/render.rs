@@ -11,6 +11,7 @@ use crate::facades::ProceduralFacades;
 use crate::gnss::{SolutionLabel, LEVER_ARMS_M};
 use crate::nav::{FrameRecord, RunReport, LIDAR_HEIGHT_M};
 use crate::plateau::{self, PlateauCity};
+use crate::rooftops::Rooftops;
 use crate::streets::{Streets, ASPHALT_TILE_M, ROAD_LIFT_M};
 use rne_gnss::{trace_satellite, GnssScene, PathKind, SignalPath, SurfaceMaterial};
 use rne_math::{Quat, Vec3};
@@ -50,7 +51,7 @@ pub(crate) struct SolidMesh {
 }
 
 impl SolidMesh {
-    fn triangle(&mut self, corners: [Vec3; 3], normal: Vec3) {
+    pub(crate) fn triangle(&mut self, corners: [Vec3; 3], normal: Vec3) {
         let base = self.positions.len() as u32;
         self.positions
             .extend(corners.map(|c| c.as_vec3().to_array()));
@@ -72,7 +73,7 @@ impl SolidMesh {
     }
 
     /// An oriented box in renderer coordinates.
-    fn box_at(&mut self, center: Vec3, half: Vec3, rotation: Quat) {
+    pub(crate) fn box_at(&mut self, center: Vec3, half: Vec3, rotation: Quat) {
         let corner = |x: f64, y: f64, z: f64| {
             center + rotation * Vec3::new(x * half.x, y * half.y, z * half.z)
         };
@@ -270,6 +271,38 @@ fn photos(city: &PlateauCity) -> bool {
     !city.facades.images.is_empty() && std::env::args().any(|a| a == "--render-photos")
 }
 
+/// The chase camera's lines to the robot along the route (ENU), a metre
+/// or two apart and through the turns, for the rooftops to keep clear.
+fn sights(city: &PlateauCity, route: &[(f64, f64)]) -> Vec<(Vec3, Vec3)> {
+    let mut sights = Vec::new();
+    let mut heading: Option<f64> = None;
+    for pair in route.windows(2) {
+        let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
+        let length = (bx - ax).hypot(by - ay);
+        let next = (by - ay).atan2(bx - ax);
+        let from = heading.unwrap_or(next);
+        let turn = (next - from + PI).rem_euclid(TAU) - PI;
+        let steps = (length / 2.0).ceil().max(6.0) as usize;
+        for k in 0..steps {
+            let s = k as f64 / steps as f64;
+            // The camera eases into a turn over the first metres.
+            let yaw = from + turn * (s * length / 6.0).min(1.0);
+            let (x, y) = (ax + s * (bx - ax), ay + s * (by - ay));
+            let focus = Vec3::new(x, y, city.ground_m(x, y) + CHASE_LIFT_M);
+            let back = CHASE_DISTANCE_M * CHASE_PITCH_RAD.sin();
+            let eye = focus
+                + Vec3::new(
+                    -yaw.cos() * back,
+                    -yaw.sin() * back,
+                    CHASE_DISTANCE_M * CHASE_PITCH_RAD.cos(),
+                );
+            sights.push((focus, eye));
+        }
+        heading = Some(next);
+    }
+    sights
+}
+
 /// Buildings, furniture, terrain and the planned route.
 fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Streets) {
     let mut scene = RenderScene::new();
@@ -280,15 +313,16 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
         SolidMesh::default(),
     );
     let mut walls = ProceduralFacades::new();
+    let mut rooftops = Rooftops::default();
     let photos = photos(city);
     for tri in city.mesh.triangles() {
-        if photos
+        if (photos || city.scenery.is_some())
             && city
                 .buildings
                 .get(tri.object as usize)
                 .is_some_and(|b| b.textured)
         {
-            continue; // drawn with its photos below
+            continue; // drawn with its photos or the scenery below
         }
         let bridge = (plateau::BRIDGE_OBJECT_BASE..1_000_000).contains(&tri.object);
         if bridge && photos {
@@ -302,6 +336,12 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
             }
             &mut furniture
         } else if tri.normal.z > 0.7 {
+            if !bridge
+                && (tri.object as usize) < city.buildings.len()
+                && rooftops.add(tri.object as usize, tri.normal, tri.vertices)
+            {
+                continue;
+            }
             &mut roofs
         } else if city
             .buildings
@@ -356,6 +396,9 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
         scene.items.extend(facade_items(city, route, &mut walls));
     }
     scene.items.extend(walls.items());
+    scene
+        .items
+        .extend(rooftops.items(&city.buildings, &sights(city, route)));
     if let Some(scenery) = &city.scenery {
         scene
             .items
@@ -398,7 +441,17 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
             .extend(crate::streets::cover_items(city, scenery));
     }
 
-    // The planned route as a faint line on the ground.
+    route_line(&mut scene, city, &streets, route);
+    (scene, streets)
+}
+
+/// The planned route as a faint line on the ground.
+fn route_line(
+    scene: &mut RenderScene,
+    city: &PlateauCity,
+    streets: &Streets,
+    route: &[(f64, f64)],
+) {
     let mut line = SolidMesh::default();
     for pair in route.windows(2) {
         let (a, b) = (pair[0], pair[1]);
@@ -417,14 +470,13 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
         );
     }
     push(
-        &mut scene,
+        scene,
         line,
         linear([235, 235, 225]),
         0.7,
         0.0,
         [0.25, 0.25, 0.22],
     );
-    (scene, streets)
 }
 
 /// Draws a flat ENU road triangle on the terrain, split until its edges are
@@ -1093,6 +1145,12 @@ fn push_rain(scene: &mut RenderScene, frame: &FrameRecord) {
     );
 }
 
+/// The chase camera's distance from its focus, its pitch from the vertical
+/// and the focus above the ground.
+const CHASE_DISTANCE_M: f64 = 42.0;
+const CHASE_PITCH_RAD: f64 = 0.95;
+const CHASE_LIFT_M: f64 = 3.0;
+
 /// A chase camera that follows behind the robot, smoothed.
 struct Chase {
     yaw: f64,
@@ -1128,7 +1186,7 @@ impl Chase {
         } else if self.cinematic {
             1.8
         } else {
-            3.0
+            CHASE_LIFT_M
         };
         let focus = p(frame.truth.x_m, frame.truth.y_m, frame.ground_m + lift);
         if self.initialized {
@@ -1159,7 +1217,7 @@ impl Chase {
         } else if self.cinematic {
             (1.22, 18.0)
         } else {
-            (0.95, 42.0)
+            (CHASE_PITCH_RAD, CHASE_DISTANCE_M)
         };
         // At a corner the camera behind the robot can end up inside a
         // building, which then shows its back faces (none) and the sky

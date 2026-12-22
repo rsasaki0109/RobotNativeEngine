@@ -41,6 +41,12 @@ PLATEAU's photo textures instead (`app:ParameterizedTexture`, fetched with
 sharp): they are oblique aerial imagery, blurred and often skewed across
 the walls, and are packed into at most ten 4096 px atlases, 1024 px for a
 building within 40 m of the route, 512 px within 100 m and 256 px beyond.
+Flat roofs get a waterproofed surface, a parapet along their outer edges and
+the equipment of Tokyo's roofs (`rooftops.rs`): stair houses, water tanks,
+rows of air conditioners and ducts, and cooling towers on the high-rises, by
+the building's height and the roof's free area, and clear of the camera's
+line to the robot. Like the facades they are only drawn: the signals and the
+LiDAR pass through them.
 The streets are PLATEAU's road surfaces (`tran`) draped
 over the terrain, and the railway viaducts and pedestrian decks around the
 stations are its bridges (`brid`). PLATEAU's LOD1 roads run from building
