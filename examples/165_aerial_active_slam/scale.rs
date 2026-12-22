@@ -83,6 +83,9 @@ pub(crate) struct Scale {
     /// Ask visloc-rs to leave out tracks that move against the IMU's
     /// prediction (`--moving-tracks`): traffic in view.
     pub(crate) moving_tracks: bool,
+    /// How many recent frames and keyframes visloc-rs's VIO solves over
+    /// (`vio_max_states`, `vio_max_kfs`; `None` keeps the config's 3 and 7).
+    pub(crate) vio_window: Option<(u32, u32)>,
     /// Active loop closure: every this many metres flown (on the
     /// estimate), fly back to an earlier view to let visloc-rs recognise
     /// the place; hold there at most this long.
@@ -131,6 +134,7 @@ pub(crate) const APARTMENT: Scale = Scale {
     loop_depth_m: None,
     loop_pointwise_deg: None,
     moving_tracks: false,
+    vio_window: None,
     revisit_after_m: f64::INFINITY,
     revisit_hold_s: 4.0,
 };
@@ -176,6 +180,7 @@ pub(crate) const CITY: Scale = Scale {
     loop_depth_m: Some(60.0),
     loop_pointwise_deg: Some(0.5),
     moving_tracks: true,
+    vio_window: Some((5, 12)),
     revisit_after_m: 150.0,
     revisit_hold_s: 6.0,
 };
