@@ -44,7 +44,7 @@ mod scale;
 mod views;
 mod world;
 
-use map3d::{CameraModel, View, VoxelMap};
+use map3d::{CameraModel, Landing, View, VoxelMap};
 use rig::{PeerMatch, Rig, Snapshot};
 use rne_math::{Quat, Vec3};
 use rne_world::Transform3;
@@ -64,6 +64,12 @@ const HOLD_S: f64 = 0.5;
 const TOUCHDOWN_COS: f64 = 0.7;
 /// Time after `--time` for the flight to the landing site and the descent.
 const LANDING_TIME_S: f64 = 120.0;
+/// An image with less of it textured than this shows the VIO next to
+/// nothing (a dark wall, a plain roof): it then drifts by metres within
+/// seconds. About one image in fifty of a flight over the city is.
+const BLANK_SHARE: f64 = 0.05;
+/// A drone near its goal that has seen nothing for this long leaves.
+const BLANK_S: f64 = 0.5;
 
 impl Phase {
     fn name(&self) -> &'static str {
@@ -101,9 +107,12 @@ enum Phase {
         peer: bool,
         corrections: usize,
     },
+    /// To the point over the landing site, turning there to `yaw_rad`,
+    /// where the camera has the most to track on the way down.
     Approach {
         site: Vec3,
         path: Vec<Vec3>,
+        yaw_rad: f64,
     },
     Descend {
         site: Vec3,
@@ -282,6 +291,16 @@ impl Phase {
     }
 }
 
+impl From<Landing> for Phase {
+    fn from(landing: Landing) -> Self {
+        Phase::Approach {
+            site: landing.site,
+            path: landing.path,
+            yaw_rad: landing.yaw_rad,
+        }
+    }
+}
+
 /// What every drone shares: the stage, the one map they all build and plan
 /// on, and the score.
 struct Mission<'a> {
@@ -345,6 +364,8 @@ struct Drone {
     // at the last time it set off (or failed to) to meet.
     met_at_m: f64,
     meet_try_at_m: f64,
+    /// How long the image has been blank ([`BLANK_SHARE`]).
+    blank_s: f64,
 }
 
 impl Drone {
@@ -386,7 +407,14 @@ impl Drone {
             match_errors: Vec::new(),
             met_at_m: 0.0,
             meet_try_at_m: 0.0,
+            blank_s: 0.0,
         }
+    }
+
+    /// Whether the drone, `to_goal` metres from where it meant to look from,
+    /// has nothing there for the VIO to hold on to.
+    fn blinded(&self, to_goal: f64) -> bool {
+        self.blank_s >= BLANK_S && to_goal <= scale().face_goal_m
     }
 
     /// How far the estimate is taken to be off: a match's own error and
@@ -420,7 +448,8 @@ impl Drone {
         let Some(snapshot) = self.rig.take_snapshot() else {
             return;
         };
-        if !self.cruising() {
+        // Nothing could be matched to a blank image.
+        if !self.cruising() || self.blank_s > 0.0 {
             return;
         }
         let far = self.snapshots.last().is_none_or(|(last, _)| {
@@ -458,11 +487,18 @@ impl Drone {
 
     /// Puts the frames since the last step in the map and the score.
     fn see(&mut self, m: &mut Mission) {
+        let mut blank = None;
         for frame in self.rig.take_frames() {
             m.map.observe(frame.origin_est, &frame.points_est);
             m.map.observe_free(frame.origin_est, &frame.misses_est);
             m.map.see_texture(&frame.points_est, &frame.textured);
             m.coverage.see(&frame.points_true);
+            blank = Some(frame.textured_share < BLANK_SHARE);
+        }
+        match blank {
+            Some(true) => self.blank_s += CONTROL_S,
+            Some(false) => self.blank_s = 0.0,
+            None => {}
         }
     }
 
@@ -658,12 +694,14 @@ impl Drone {
                 let arrived = to_goal < scale().arrive_m
                     && map3d::wrap(anchor.yaw_rad - est_yaw).abs() < ARRIVE_RAD;
                 let closed = self.fixes(peer) != corrections;
+                let blinded = self.blinded(to_goal);
                 let blocked = self.since_check_s >= 1.0 && {
                     self.since_check_s = 0.0;
                     !m.map.path_clear(&path, 1)
                 };
                 if closed
                     || blocked
+                    || blinded
                     || held_s >= scale().revisit_hold_s
                     || time_s - since > scale().view_timeout_s
                 {
@@ -674,6 +712,8 @@ impl Drone {
                             "met another drone"
                         } else if closed {
                             "closed a loop"
+                        } else if blinded {
+                            "left: nothing to track there"
                         } else {
                             "ended without a correction"
                         }
@@ -726,13 +766,17 @@ impl Drone {
                             100.0 * m.coverage.fraction(),
                             self.views
                         );
-                        match m.map.landing_site(at, others) {
-                            Some((site, path)) => {
+                        match m.map.landing_site(&m.camera, at, others) {
+                            Some(landing) => {
                                 println!(
-                                    "{tag}{time_s:5.1}s landing site at ({:.2}, {:.2}, {:.2})",
-                                    site.x, site.y, site.z
+                                    "{tag}{time_s:5.1}s landing site at ({:.2}, {:.2}, {:.2}) facing {:.0} deg: {} textured rays",
+                                    landing.site.x,
+                                    landing.site.y,
+                                    landing.site.z,
+                                    landing.yaw_rad.to_degrees(),
+                                    landing.textured_rays
                                 );
-                                Phase::Approach { site, path }
+                                landing.into()
                             }
                             None => {
                                 println!("{tag}{time_s:5.1}s no landing site: landing below");
@@ -760,14 +804,18 @@ impl Drone {
                         };
                         let timed_out = time_s - since > scale().view_timeout_s;
                         let done = arrived && held_s + CONTROL_S >= HOLD_S;
-                        if done {
+                        let blinded = !done && self.blinded(to_goal);
+                        if blinded {
+                            println!("{tag}{time_s:5.1}s left the view: nothing to track there");
+                        }
+                        if done && self.blank_s == 0.0 {
                             self.anchors.push(Anchor {
                                 position: at,
                                 yaw_rad: v.yaw_rad,
                                 time_s,
                             });
                         }
-                        if blocked || timed_out || done {
+                        if blocked || timed_out || done || blinded {
                             Phase::Explore {
                                 view: None,
                                 held_s: 0.0,
@@ -781,17 +829,27 @@ impl Drone {
                     }
                 }
             }
-            Phase::Approach { site, path } => {
-                let end = path[path.len() - 1];
+            Phase::Approach {
+                site,
+                path,
+                yaw_rad,
+            } => {
+                let to_goal = (path[path.len() - 1] - at).length();
                 let (carrot_at, heading) = carrot(&path, at, scale().lookahead_m);
                 self.target = carrot_at;
-                if heading.x.hypot(heading.z) > 0.3 && (end - at).length() > scale().face_goal_m {
+                if to_goal <= scale().face_goal_m {
+                    self.yaw = yaw_rad;
+                } else if heading.x.hypot(heading.z) > 0.3 {
                     self.yaw = yaw_of(heading);
                 }
-                if (end - at).length() < scale().arrive_m {
+                if to_goal < scale().arrive_m && map3d::wrap(yaw_rad - est_yaw).abs() < ARRIVE_RAD {
                     Phase::Descend { site }
                 } else {
-                    Phase::Approach { site, path }
+                    Phase::Approach {
+                        site,
+                        path,
+                        yaw_rad,
+                    }
                 }
             }
             Phase::Descend { site } => {
@@ -833,8 +891,8 @@ impl Drone {
                 view: None,
                 held_s: 0.0,
             },
-            Phase::Approach { .. } => match m.map.landing_site(at, others) {
-                Some((site, path)) => Phase::Approach { site, path },
+            Phase::Approach { .. } => match m.map.landing_site(&m.camera, at, others) {
+                Some(landing) => landing.into(),
                 None => Phase::Descend {
                     site: Vec3::new(at.x, 0.0, at.z),
                 },

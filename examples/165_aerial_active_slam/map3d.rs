@@ -43,6 +43,19 @@ const TRACKING_FLOOR: f64 = 0.25;
 const TEXTURE_UP: i8 = 2;
 const TEXTURE_CLAMP: i8 = 8;
 const TRIED_YAW_RAD: f64 = 0.5;
+/// Landing sites closer than this (voxels) to one looked round from see
+/// much the same.
+const LANDING_STEP_VOXELS: f64 = 4.0;
+
+/// Where to land: the surface point to touch down on, the path to the point
+/// above it, the heading that sees the most texture once landed and how
+/// many rays of a view that is.
+pub(crate) struct Landing {
+    pub(crate) site: Vec3,
+    pub(crate) path: Vec<Vec3>,
+    pub(crate) yaw_rad: f64,
+    pub(crate) textured_rays: usize,
+}
 
 /// The voxel lattice: `nx` by `ny` (height) by `nz` cubes from `min`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -650,23 +663,73 @@ impl VoxelMap {
     }
 
     /// The nearest reachable landing site from `position`, at least
-    /// `separation_m` from every point in `keep_off`: the surface point to
-    /// touch down on and the path to the point `landing_headroom_voxels`
-    /// above it.
+    /// `separation_m` from every point in `keep_off`, with [`TRACKING_RAYS`]
+    /// on textured surfaces in some heading once landed; without any, the
+    /// one with the most. On a plain roof the camera sees that roof and the
+    /// sky, and the VIO loses hold on the way down.
     pub(crate) fn landing_site(
-        &self,
+        &mut self,
+        camera: &CameraModel,
         position: Vec3,
         keep_off: &[Vec3],
-    ) -> Option<(Vec3, Vec<Vec3>)> {
+    ) -> Option<Landing> {
         let clearance = self.clearance();
         let reach = self.reach(position, &clearance)?;
         let l = self.lattice;
+        let mut sites = self.flat_tops(&reach, keep_off);
+        sites.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut tried: Vec<Vec3> = Vec::new();
+        let mut best: Option<(usize, f64, usize, usize)> = None;
+        for (_, hover, surface) in sites {
+            let at = l.centre(surface);
+            if tried
+                .iter()
+                .any(|t| (*t - at).length() < LANDING_STEP_VOXELS * scale().voxel_m)
+            {
+                continue;
+            }
+            tried.push(at);
+            let eye = at + Vec3::new(0.0, 1.5 * scale().voxel_m + scale().rest_height_m, 0.0);
+            for h in 0..HEADINGS {
+                let yaw = std::f64::consts::TAU * h as f64 / HEADINGS as f64;
+                let rays = self.gain(camera, eye, yaw, 0, None).1;
+                if best.is_none_or(|b| rays > b.0) {
+                    best = Some((rays, yaw, hover, surface));
+                }
+            }
+            if best.is_some_and(|b| b.0 >= TRACKING_RAYS) {
+                break;
+            }
+        }
+        let (textured_rays, yaw_rad, hover, surface) = best?;
+        let mut path: Vec<Vec3> = reach
+            .path(hover)?
+            .into_iter()
+            .map(|p| l.centre(p))
+            .collect();
+        path[0] = position;
+        Some(Landing {
+            site: l.centre(surface) + Vec3::new(0.0, 0.5 * scale().voxel_m, 0.0),
+            path,
+            yaw_rad,
+            textured_rays,
+        })
+    }
+
+    /// Flat tops within `reach` (occupied, free above, over the footprint),
+    /// off `keep_off`: the path length to the point `landing_headroom_voxels`
+    /// above, that voxel and the surface's.
+    fn flat_tops(&self, reach: &Reach, keep_off: &[Vec3]) -> Vec<(f64, usize, usize)> {
+        let l = self.lattice;
         let r = scale().landing_radius_voxels;
-        let mut best: Option<(f64, usize, usize)> = None;
+        let mut sites = Vec::new();
         for k in 0..l.nz {
             for i in 0..l.nx {
                 for j in 0..l.ny.saturating_sub(scale().landing_headroom_voxels + 1) {
-                    // A flat top: occupied here, free above, over the footprint.
+                    let hover = l.at(i, j + scale().landing_headroom_voxels, k);
+                    let Some(path_m) = reach.distance_m(hover) else {
+                        continue;
+                    };
                     let flat = (-r..=r).all(|a| {
                         (-r..=r).all(|c| {
                             let (x, z) = (i as i64 + a, k as i64 + c);
@@ -679,34 +742,17 @@ impl VoxelMap {
                                     .all(|up| self.is_free(l.at(x, j + up, z)))
                         })
                     });
-                    if !flat {
-                        continue;
-                    }
-                    let hover = l.at(i, j + scale().landing_headroom_voxels, k);
-                    if keep_off
-                        .iter()
-                        .any(|p| (*p - l.centre(hover)).length() < scale().separation_m)
+                    if flat
+                        && !keep_off
+                            .iter()
+                            .any(|p| (*p - l.centre(hover)).length() < scale().separation_m)
                     {
-                        continue;
-                    }
-                    let Some(path_m) = reach.distance_m(hover) else {
-                        continue;
-                    };
-                    if best.is_none_or(|b| path_m < b.0) {
-                        best = Some((path_m, hover, l.at(i, j, k)));
+                        sites.push((path_m, hover, l.at(i, j, k)));
                     }
                 }
             }
         }
-        let (_, hover, surface) = best?;
-        let mut path: Vec<Vec3> = reach
-            .path(hover)?
-            .into_iter()
-            .map(|p| l.centre(p))
-            .collect();
-        path[0] = position;
-        let top = l.centre(surface) + Vec3::new(0.0, 0.5 * scale().voxel_m, 0.0);
-        Some((top, path))
+        sites
     }
 }
 
@@ -830,9 +876,21 @@ mod tests {
         // Everything inside was seen; only slivers can remain.
         let view = map.best_view(&CAMERA, eye, 0.0, 15.0, 0, &[]);
         assert!(view.is_none_or(|v| v.gain_voxels < 200));
-        let (site, path) = map.landing_site(eye, &[]).expect("a landing site");
+        let landing = map.landing_site(&CAMERA, eye, &[]).expect("a landing site");
+        let site = landing.site;
         assert!(site.y.abs() < 0.11, "lands on the floor: {site:?}");
-        assert!(path.len() >= 2);
+        assert!(landing.path.len() >= 2);
+    }
+
+    #[test]
+    fn a_landing_faces_the_wall_with_texture() {
+        let (mut map, eye, points) = room_points();
+        // Only the +x wall (yaw 0) has texture.
+        let textured: Vec<bool> = points.iter().map(|p| p.x > 1.9).collect();
+        map.see_texture(&points, &textured);
+        let landing = map.landing_site(&CAMERA, eye, &[]).expect("a landing site");
+        assert!(landing.textured_rays >= TRACKING_RAYS);
+        assert!(wrap(landing.yaw_rad).abs() < 1.0, "{}", landing.yaw_rad);
     }
 
     #[test]

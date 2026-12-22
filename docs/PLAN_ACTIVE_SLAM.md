@@ -1614,6 +1614,42 @@ before); why is not known.
 One of these flights dropped a meeting, the first time in flight: its two
 matches were 0.36 m apart. Whether that match was wrong was not recorded.
 
+###### Landing and looking where there is something to track
+
+The bursts of drift above come from images with next to nothing on them,
+not from being close. In 39 recorded drone flights three drones lost more
+than 0.2 m in half a second for seconds on end: two hovering in front of a
+near-black wall that filled the view, one landing on a plain roof (13 m).
+All three were in flights of the partitioned variant, which is not in the
+example. The 559 half seconds with a surface within 5 m over half the
+view, drawn again:
+
+| image with texture | half seconds | off by more than 10 cm |
+| --- | --- | --- |
+| under 5 % | 115 | 46 |
+| 5 % and over | 444 | 8 |
+
+So with less than 5 % of the image textured (about one image in fifty):
+
+- a drone at the view it flew to leaves after 0.5 s;
+- the place is not kept as one to come back to, for itself or another.
+
+And a landing site must show 150 of the 1200 rays of a view on textured
+surfaces in some heading, or the site with the most is taken. The drone
+turns to that heading before it goes down. Over streets every heading had
+texture on 17 to 60 % of the image; on roofs 10 m up and more it was 2 to
+25 %, depending on the heading.
+
+The roof landing that failed, flown again by script and rendered (level
+body, the VIO alone, four IMU noise seeds, all within 0.1 m of each
+other):
+
+| heading on the way down | before the descent | at touchdown | 4 s later |
+| --- | --- | --- | --- |
+| as flown | 1.0 m | 9.0 m | 18.4 m |
+| turned by 135 degrees | 2.1 m | 1.7 m | 1.7 m |
+| turned by 180 degrees | 1.2 m | 1.1 m | 1.1 m |
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
