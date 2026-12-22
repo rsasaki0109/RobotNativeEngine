@@ -1519,6 +1519,47 @@ say more. The solve takes about 25 s for 2800 keyframes:
 python3 tools/aerial_joint_graph.py $S/meet --check
 ```
 
+A false match would pull two drones' estimates apart, so a meeting is
+now checked before it is used. The drone also matches its frame to the
+other's kept frames next to the one matched (within 8 m and 0.6 rad,
+the nearest two, until one matches). The two matches must place it
+within 0.3 m of each other, or the meeting is dropped. If neither
+frame matches, the meeting is used unchecked, as before.
+
+No meeting was dropped in the two flights with the check, so its effect
+in flight is not shown. The one at weight 12 tried only the nearest
+frame, the one at weight 18 the nearest two:
+
+| `--nbv-weight` | check | meetings, dropped | surface seen | joint map error |
+| --- | --- | --- | --- | --- |
+| 12 | no | 4, - | 54.5 % | 0.27 m |
+| 12 | one frame | 6, 0 | 53.6 % | 0.27 m |
+| 18 | no | 2, - | 49.4 % | 0.26 m |
+| 18 | two frames | 4, 0 | 52.7 % | 0.32 m |
+
+At weight 18 all four meetings were checked (0.04 to 0.13 m apart), and
+each match was within 0.06 m of the true relative pose. Nothing was
+dropped, so the check did not cost the map the 0.06 m; these are single
+flights. What a check like this cannot see is the drift of the other
+drone's frame: two of those four frames were themselves 0.5 m off.
+
+Bad matches are rare: of the 17 recorded in six earlier flights, one
+was off by more than 0.13 m (0.46 m). To see the rule work, the
+frames of 66 candidate meetings from those flights were rendered again
+and matched by the real server, with the search started up to 4 m off.
+The rule itself was a copy in a script, not the example's code:
+
+| frames tried | good matches (< 0.1 m off) dropped | middling (0.1 to 0.3 m) | bad (over 0.3 m) |
+| --- | --- | --- | --- |
+| 1 | 0 of 245 | 5 of 51 | 1 of 18 |
+| 2 | 0 of 245 | 5 of 51 | 15 of 18 |
+| 4 | 3 of 245 | 15 of 51 | 17 of 18 |
+
+The 18 bad ones come from only four meetings, so 15 of 18 is a rough
+figure. Frames from a place more than 15 m away never matched (0 of
+1320). The check is insurance against a rare bad match, not a gain in
+accuracy.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

@@ -44,9 +44,10 @@ mod scale;
 mod views;
 mod world;
 
-use map3d::{View, VoxelMap};
-use rig::{Rig, Snapshot};
+use map3d::{CameraModel, View, VoxelMap};
+use rig::{PeerMatch, Rig, Snapshot};
 use rne_math::{Quat, Vec3};
+use rne_world::Transform3;
 use scale::scale;
 use std::path::PathBuf;
 use world::{Coverage, Stage};
@@ -285,7 +286,7 @@ impl Phase {
 /// on, and the score.
 struct Mission<'a> {
     stage: &'a Stage,
-    camera: map3d::CameraModel,
+    camera: CameraModel,
     map: VoxelMap,
     coverage: Coverage,
     max_time_s: f64,
@@ -936,42 +937,52 @@ fn shared_frames(drones: &[Drone], i: usize) -> Vec<Anchor> {
         .collect()
 }
 
-/// How far apart drone `i` is placed by a frame of drone `j` next to
-/// `snapshot` (the nearest that matches, of [`MEET_CHECK_FRAMES`]) and by
-/// `snapshot`'s match (`placed`): None if there is none.
-fn cross_check(
-    drones: &mut [Drone],
-    i: usize,
-    j: usize,
+/// The kept frames next to `snapshot` to check its match against: within
+/// [`MEET_CHECK_M`] and [`MEET_CHECK_RAD`] of it, nearest first, at most
+/// [`MEET_CHECK_FRAMES`].
+fn frames_next_to(
+    kept: &[(Snapshot, f64)],
     snapshot: &Snapshot,
-    placed: Vec3,
-    m: &Mission,
-) -> Option<f64> {
-    let (c0, r0) = m.camera.pose_of(snapshot.estimate);
+    camera: &CameraModel,
+) -> Vec<Snapshot> {
+    let (c0, r0) = camera.pose_of(snapshot.estimate);
     let forward = r0 * Vec3::new(0.0, 0.0, 1.0);
-    let mut near: Vec<(Snapshot, f64)> = drones[j]
-        .snapshots
+    let mut near: Vec<(&Snapshot, f64)> = kept
         .iter()
         .filter(|(s, _)| s.t != snapshot.t)
         .filter_map(|(s, _)| {
-            let (c, r) = m.camera.pose_of(s.estimate);
+            let (c, r) = camera.pose_of(s.estimate);
             let gap = (c - c0).length();
             let angle = (r * Vec3::new(0.0, 0.0, 1.0)).angle_between(forward);
-            (gap <= MEET_CHECK_M && angle <= MEET_CHECK_RAD).then(|| (s.clone(), gap))
+            (gap <= MEET_CHECK_M && angle <= MEET_CHECK_RAD).then_some((s, gap))
         })
         .collect();
     near.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let (centre, rotation) = m.camera.pose_of(drones[i].rig.estimate());
-    near.iter().take(MEET_CHECK_FRAMES).find_map(|(next, _)| {
-        let (c, r) = m.camera.pose_of(next.estimate);
+    near.into_iter()
+        .take(MEET_CHECK_FRAMES)
+        .map(|(s, _)| s.clone())
+        .collect()
+}
+
+/// How far from `placed` (by the match being checked) the first of `near`
+/// that `matcher` matches puts the drone estimated at `estimate`: None if
+/// none matches.
+fn placed_apart(
+    near: &[Snapshot],
+    camera: &CameraModel,
+    estimate: Transform3,
+    placed: Vec3,
+    mut matcher: impl FnMut(&Snapshot, (Vec3, Quat)) -> Option<PeerMatch>,
+) -> Option<f64> {
+    let (centre, rotation) = camera.pose_of(estimate);
+    near.iter().find_map(|next| {
+        let (c, r) = camera.pose_of(next.estimate);
         let guess = (
             r.inverse() * (centre - c),
             (r.inverse() * rotation).normalize(),
         );
-        let found = drones[i].rig.match_peer(next, guess)?;
-        let again = m
-            .camera
-            .body_of(c + r * found.translation, r * found.rotation);
+        let found = matcher(next, guess)?;
+        let again = camera.body_of(c + r * found.translation, r * found.rotation);
         Some((again.translation - placed).length())
     })
 }
@@ -1022,7 +1033,10 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     );
     let off = (placed_i.translation - est.translation).length();
     let tag = drones[i].tag(m);
-    let checked = cross_check(drones, i, j, &snapshot, placed_i.translation, m);
+    let near = frames_next_to(&drones[j].snapshots, &snapshot, &m.camera);
+    let checked = placed_apart(&near, &m.camera, est, placed_i.translation, |s, guess| {
+        drones[i].rig.match_peer(s, guess)
+    });
     match checked {
         Some(apart) => println!(
             "{tag}{time_s:5.1}s match checked: {apart:.2} m from the match to the frame next to it"
@@ -1255,5 +1269,73 @@ fn main() {
     );
     for drone in drones {
         drone.report(&mission, server.is_some());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kept(t: i64, x: f64, yaw: f64) -> (Snapshot, f64) {
+        let snapshot = Snapshot {
+            t,
+            cam0: "cam0.png".into(),
+            depth: "depth.png".into(),
+            estimate: Transform3::from_translation_rotation(
+                Vec3::new(x, 20.0, 0.0),
+                Quat::from_rotation_y(yaw),
+            ),
+        };
+        (snapshot, 0.0)
+    }
+
+    #[test]
+    fn a_match_is_checked_against_the_nearest_frames_facing_the_same_way() {
+        let camera = rig::camera_model();
+        let frames = [
+            kept(1, 0.0, 0.0),
+            kept(2, 6.0, 0.0),
+            kept(3, 1.0, 1.5),
+            kept(4, 3.0, 0.2),
+            kept(5, 20.0, 0.0),
+            kept(6, -4.0, 0.0),
+        ];
+        let near = frames_next_to(&frames, &frames[0].0, &camera);
+        // Not itself, not the one turned away or far off, and only two.
+        assert_eq!(near.iter().map(|s| s.t).collect::<Vec<_>>(), [4, 6]);
+    }
+
+    #[test]
+    fn a_bad_match_disagrees_with_the_frame_next_to_it() {
+        let camera = rig::camera_model();
+        let near = [kept(2, 3.0, 0.2).0, kept(3, -4.0, 0.0).0];
+        let truth = Transform3::from_translation_rotation(
+            Vec3::new(1.0, 21.0, 2.0),
+            Quat::from_rotation_y(0.1),
+        );
+        // The estimate is off; the matcher finds the true pose, but only
+        // against the second frame.
+        let estimate =
+            Transform3::from_translation_rotation(Vec3::new(2.0, 21.0, 2.5), truth.rotation);
+        let mut asked = Vec::new();
+        let mut apart = |placed: Vec3, matching: i64| {
+            placed_apart(&near, &camera, estimate, placed, |s, _| {
+                asked.push(s.t);
+                let (c, r) = camera.pose_of(s.estimate);
+                let (centre, rotation) = camera.pose_of(truth);
+                (s.t == matching).then(|| PeerMatch {
+                    t: 9,
+                    translation: r.inverse() * (centre - c),
+                    rotation: r.inverse() * rotation,
+                    inliers: 40,
+                })
+            })
+        };
+        let good = apart(truth.translation, 3).expect("the second frame matches");
+        assert!(good < 1e-6, "{good}");
+        let bad = apart(truth.translation + Vec3::new(0.5, 0.0, 0.0), 3).expect("matches");
+        assert!((bad - 0.5).abs() < 1e-6 && bad > MEET_AGREE_M, "{bad}");
+        assert_eq!(apart(truth.translation, 7), None);
+        assert_eq!(asked, [2, 3, 2, 3, 2, 3]);
     }
 }
