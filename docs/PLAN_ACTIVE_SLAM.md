@@ -1673,6 +1673,47 @@ to 3 of 24 to 36 in four of the five best (correlation with the coverage
 over the ten flights: -0.92). After a revisit, drone 1 picks off leftovers
 near the centre instead of flying on to where hundreds of voxels are left.
 
+###### Leftovers later: views by the voxels per second
+
+`voxels - W * path` prefers a leftover next door to a large area farther
+on. Two other scores, tried on flights at the true pose (no `--visloc`,
+frames at 4 Hz, three drones over Shibuya, about 25 minutes each with three
+at once). A flight is repeated by changing `--revisit-after`, which sends
+it another way from the first revisit on. First, three flights each (140,
+150, 160 m):
+
+| score | surface seen, mean | late views under 250 voxels |
+| --- | --- | --- |
+| voxels - 18 path (`--nbv-weight 18`) | 44.3 % | 56 % |
+| voxels - 12 path | 46.4 % | 44 % |
+| voxels / (path + 6 m) | 43.9 % | 24 % |
+| **voxels / (path + 12 m)** | 50.6 % | 11 % |
+| views of 250 and more first, then 18 path | 49.5 % | 0 % |
+| views of 250 and more first, then 12 path | 46.3 % | 3 % |
+
+So the small late views are not the whole story: with 12 path they went
+and the coverage did not rise. Then the best of these against what was the
+default (15 path) in twelve new pairs, 125 to 178 m:
+
+| | 15 path | voxels / (path + 12 m) | difference |
+| --- | --- | --- | --- |
+| surface seen, mean of 12 | 45.5 % | 47.6 % | +2.0, standard error 0.8 |
+| pairs won | 4 | 8 | |
+
+The gain is small, a third of what the first three flights promised (it
+was picked there as the best of several), and p is about 0.03 by flipping
+signs; six pairs were added after the first six gave +2.3 with p about
+0.1. It is the city's default now (`ViewScore::Rate`); the 12 m are the
+4 s of flight that speeding up, braking and turning cost, roughly.
+`--nbv-weight W` gives the old score, and the apartment keeps it, not
+having been tried.
+
+One side effect: the drones cross each other's way more. Nothing in the
+example keeps them apart on the way, only their goals (10 m). In the twelve
+pairs they came within 8 m of each other in four flights (2.8, 3.8, 6.1 and
+6.7 m), against none with 15 path. Flights with
+`--meet` came as close with the old score too (under 5 m in 11 of 20).
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

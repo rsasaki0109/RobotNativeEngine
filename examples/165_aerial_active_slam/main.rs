@@ -15,15 +15,17 @@
 //! ```text
 //! RNE_MESH_SCENE=stage.glb cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
 //!   [--visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server] [--out DIR] \
-//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23 [--movers] [--drones N [--meet [--meet-drift 0.45]]]] [--revisit-after M]
+//!   [--time 240] [--nbv-weight W] [--city target/plateau/tokyo23 [--movers] [--drones N [--meet [--meet-drift 0.45]]]] [--revisit-after M]
 //! ```
 //!
 //! The stage is `ReplicaCAD`'s (as for example 164's `--world replicacad`;
 //! not committed), or with `--city DIR` a PLATEAU block of Shibuya
 //! ([`city`]; tiles from `scripts/fetch_plateau_tokyo.py --textures
 //! --texture-size 1024`), flown at city scale ([`scale::CITY`]). `--time S` bounds the exploration (default 240 s);
-//! `--nbv-weight W` is the frontier voxels a metre of flight must buy
-//! (default 15). `--revisit-after M` flies back to an earlier view every
+//! `--nbv-weight W` picks views by the frontier voxels they promise less W
+//! for every metre there (the apartment's default, with 15); the city's
+//! default is the voxels over the metres there plus 12
+//! ([`scale::ViewScore`]). `--revisit-after M` flies back to an earlier view every
 //! M metres for visloc-rs to close a loop (150 over the city, off in the
 //! apartment). `--movers` puts cars and people on the city's roads
 //! ([`movers`]). `--drones N` flies N drones over the city on one shared
@@ -48,7 +50,7 @@ use map3d::{CameraModel, Landing, View, VoxelMap};
 use rig::{PeerMatch, Rig, Snapshot};
 use rne_math::{Quat, Vec3};
 use rne_world::Transform3;
-use scale::scale;
+use scale::{scale, ViewScore};
 use std::path::PathBuf;
 use world::{Coverage, Stage};
 
@@ -310,7 +312,7 @@ struct Mission<'a> {
     map: VoxelMap,
     coverage: Coverage,
     max_time_s: f64,
-    weight: f64,
+    view_score: ViewScore,
     revisit_after_m: f64,
     /// With `meet`, metres flown since the last meeting after which a drone
     /// goes to meet another ([`MEET_DRIFT_M`]).
@@ -741,7 +743,7 @@ impl Drone {
                     }
                     let chosen = m
                         .map
-                        .best_view(&m.camera, at, 0.0, m.weight, self.id, others)?;
+                        .best_view(&m.camera, at, 0.0, m.view_score, self.id, others)?;
                     self.views += 1;
                     m.views += 1;
                     println!(
@@ -1169,7 +1171,6 @@ fn main() {
     let dir =
         PathBuf::from(string_arg("--out").unwrap_or_else(|| "target/aerial_active_slam".into()));
     let max_time_s = number_arg("--time").unwrap_or(240.0);
-    let weight = number_arg("--nbv-weight").unwrap_or(15.0);
     let count = number_arg("--drones").map_or(1, |n| n.max(1.0) as usize);
 
     let city = string_arg("--city").map(PathBuf::from);
@@ -1212,7 +1213,7 @@ fn main() {
         map,
         coverage,
         max_time_s,
-        weight,
+        view_score: number_arg("--nbv-weight").map_or(scale().view_score, ViewScore::PerMetre),
         revisit_after_m: number_arg("--revisit-after").unwrap_or(scale().revisit_after_m),
         meet_after_m: meet_after_m(),
         views: 0,

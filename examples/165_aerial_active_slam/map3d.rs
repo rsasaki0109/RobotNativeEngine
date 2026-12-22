@@ -19,7 +19,7 @@
 //! A landing site is the top of an occupied layer, flat over the drone's
 //! footprint and free above it, below flying space the drone can reach.
 
-use crate::scale::scale;
+use crate::scale::{scale, ViewScore};
 use rne_math::{Quat, Vec3};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -528,13 +528,13 @@ impl VoxelMap {
     /// The best view for drone `who` from `position`, if any sees
     /// `min_gain_voxels` (of frontier no other drone was promised), at
     /// least `separation_m` from every point in `keep_off` (the other
-    /// drones and where they are going).
+    /// drones and where they are going). `score` compares them.
     pub(crate) fn best_view(
         &mut self,
         camera: &CameraModel,
         position: Vec3,
         floor_y: f64,
-        distance_weight: f64,
+        score: ViewScore,
         who: usize,
         keep_off: &[Vec3],
     ) -> Option<View> {
@@ -583,7 +583,7 @@ impl VoxelMap {
                         let tracking = TRACKING_FLOOR
                             + (1.0 - TRACKING_FLOOR)
                                 * (textured as f64 / TRACKING_RAYS as f64).min(1.0);
-                        let utility = gain as f64 * tracking - distance_weight * path_m;
+                        let utility = score.of(gain as f64 * tracking, path_m);
                         if best.as_ref().is_none_or(|b| utility > b.0) {
                             best = Some((utility, at, yaw, gain, textured, v));
                         }
@@ -874,7 +874,7 @@ mod tests {
     fn a_seen_room_offers_no_view_and_the_floor_is_a_landing_site() {
         let (mut map, eye) = room();
         // Everything inside was seen; only slivers can remain.
-        let view = map.best_view(&CAMERA, eye, 0.0, 15.0, 0, &[]);
+        let view = map.best_view(&CAMERA, eye, 0.0, scale().view_score, 0, &[]);
         assert!(view.is_none_or(|v| v.gain_voxels < 200));
         let landing = map.landing_site(&CAMERA, eye, &[]).expect("a landing site");
         let site = landing.site;
@@ -899,7 +899,14 @@ mod tests {
         let mut map = VoxelMap::new(lattice);
         map.assume_free(Vec3::new(0.0, 0.0, 0.0), 0.8, 0.0, 2.0);
         let view = map
-            .best_view(&CAMERA, Vec3::new(0.0, 1.1, 0.0), 0.0, 15.0, 0, &[])
+            .best_view(
+                &CAMERA,
+                Vec3::new(0.0, 1.1, 0.0),
+                0.0,
+                scale().view_score,
+                0,
+                &[],
+            )
             .expect("a view of the unknown");
         assert!(view.gain_voxels >= scale().min_gain_voxels);
     }
@@ -911,7 +918,7 @@ mod tests {
         map.assume_free(Vec3::new(0.0, 0.0, 0.0), 0.8, 0.0, 2.0);
         let eye = Vec3::new(0.0, 1.1, 0.0);
         let first = map
-            .best_view(&CAMERA, eye, 0.0, 15.0, 0, &[])
+            .best_view(&CAMERA, eye, 0.0, scale().view_score, 0, &[])
             .expect("a view for the first drone");
         let (for_first, _) = map.gain(&CAMERA, first.position, first.yaw_rad, 0, None);
         let (for_second, _) = map.gain(&CAMERA, first.position, first.yaw_rad, 1, None);
@@ -921,7 +928,7 @@ mod tests {
             "the first drone's view holds nothing for the second"
         );
         // The second drone keeps off the first and its view.
-        let second = map.best_view(&CAMERA, eye, 0.0, 15.0, 1, &[first.position]);
+        let second = map.best_view(&CAMERA, eye, 0.0, scale().view_score, 1, &[first.position]);
         assert!(
             second.is_none_or(|v| (v.position - first.position).length() >= scale().separation_m)
         );

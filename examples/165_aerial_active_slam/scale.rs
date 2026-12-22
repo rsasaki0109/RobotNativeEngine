@@ -4,6 +4,31 @@
 
 use std::sync::OnceLock;
 
+/// What makes one next-best view better than another. Both count the new
+/// voxels a view promises, less where there is little to track.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum ViewScore {
+    /// The voxels, less this many for every metre of the way there.
+    PerMetre(f64),
+    /// The voxels over the length of the way there plus this many metres:
+    /// voxels for the time spent, with the flight a view costs however near
+    /// it is (speeding up, braking and turning to it).
+    Rate {
+        /// Metres added to every way.
+        overhead_m: f64,
+    },
+}
+
+impl ViewScore {
+    /// The score of a view worth `voxels` at the end of `path_m` metres.
+    pub(crate) fn of(self, voxels: f64, path_m: f64) -> f64 {
+        match self {
+            Self::PerMetre(weight) => voxels - weight * path_m,
+            Self::Rate { overhead_m } => voxels / (path_m + overhead_m),
+        }
+    }
+}
+
 /// Lengths, speeds and counts that change with the place flown in.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Scale {
@@ -22,6 +47,8 @@ pub(crate) struct Scale {
     pub(crate) camera_clear_m: f64,
     /// A view must see this many frontier voxels.
     pub(crate) min_gain_voxels: usize,
+    /// How views are compared, unless `--nbv-weight` is given.
+    pub(crate) view_score: ViewScore,
     /// Drones keep their views and landing sites this far (m) from each
     /// other.
     pub(crate) separation_m: f64,
@@ -100,6 +127,7 @@ pub(crate) const APARTMENT: Scale = Scale {
     range_m: 4.0,
     camera_clear_m: 0.3,
     min_gain_voxels: 30,
+    view_score: ViewScore::PerMetre(15.0),
     separation_m: 1.0,
     tried_radius_m: 0.3,
     escape_m: 0.5,
@@ -145,6 +173,7 @@ pub(crate) const CITY: Scale = Scale {
     range_m: 35.0,
     camera_clear_m: 2.0,
     min_gain_voxels: 30,
+    view_score: ViewScore::Rate { overhead_m: 12.0 },
     separation_m: 10.0,
     tried_radius_m: 4.0,
     escape_m: 3.0,
@@ -190,4 +219,27 @@ pub(crate) fn set(scale: Scale) {
 /// The scale in use: [`APARTMENT`] unless [`set`] said otherwise.
 pub(crate) fn scale() -> &'static Scale {
     SCALE.get_or_init(|| APARTMENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rate_puts_leftovers_off_for_a_big_view_farther_on() {
+        // A leftover next door against a large unseen area 40 m away.
+        let (leftover, far) = ((100.0, 3.0), (600.0, 40.0));
+        let prefers_far =
+            |score: ViewScore| score.of(far.0, far.1) > score.of(leftover.0, leftover.1);
+        assert!(!prefers_far(ViewScore::PerMetre(15.0)));
+        assert!(prefers_far(CITY.view_score));
+    }
+
+    #[test]
+    fn of_two_equal_views_the_nearer_is_better() {
+        for score in [APARTMENT.view_score, CITY.view_score] {
+            assert!(score.of(200.0, 5.0) > score.of(200.0, 6.0));
+            assert!(score.of(201.0, 5.0) > score.of(200.0, 5.0));
+        }
+    }
 }
