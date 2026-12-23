@@ -1882,7 +1882,28 @@ Both rules run over the recorded flight, on its fixed path:
 | drone 3, revisit 2 | matched at 145.6 s | at 141.6 s, 0.08 m off |
 | drone 3, revisit 3 | matched at 245.4 s | the same |
 
-A full flight with this has not been flown yet.
+A full flight with both rules (one flight, so differences prove little):
+
+| | before | now |
+| --- | --- | --- |
+| drone 1, revisit 3 | left after 18 s, no match | matched after 14 s, 20 points |
+| revisits left without a correction | 1 of 8 | 0 of 8 |
+| meetings | 2 | 9 |
+| 3D surface seen | 54.5% | 48.1% |
+| all landed | 262 s | 251 s |
+| joint map error, drones 1, 2, 3 | 0.39, 0.33, 0.32 m | 0.47, 0.17, 0.37 m |
+
+- The match with 20 points was 1.18 m from drone 1's estimate and 0.25 m
+  off the truth, the other drone's own error included. Two of the nine had
+  fewer than 30 points; the other was 0.30 m off. Five of the nine came
+  within 8 s, when drone 1 flew where drone 3 had been.
+- Drone 1's larger map error is not from the matches: its odometry was
+  already worse before the first of them (0.7 to 1.2 m at 80 to 130 s,
+  against 0.5 to 0.9 m), its joint map error was 0.2 m from 170 to 200 s,
+  where it met drone 3, and 0.5 to 0.8 m after the last match.
+- Less was seen than in the three flights before (50.2 to 54.5%). Up to
+  180 s it was the same (38.6% against 38.1%). Why it fell behind after that
+  was not found; whether the new rules play a part is open.
 
 ## Decisions
 
