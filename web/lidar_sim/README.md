@@ -66,7 +66,8 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   - `Backend`: graph_based_slam.
   - `Track`: the truth, the estimates and their errors.
   - `Pipeline`: all three in one thread, for the test.
-- `bridge.js`: your own estimator in place of `Odometry` (below).
+- `bridge.js`: your own estimator in place of `Odometry` (below), over
+  `bridge_client.js`, the connection it shares with `web/vio_sim`.
 - `share.js`: settings links and the results file (below), shared with
   `web/vio_sim`.
 - `rosbag.js`: a run as a ROS 2 bag (below): an MCAP writer and the CDR

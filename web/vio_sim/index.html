@@ -58,6 +58,8 @@
   .row label { color: var(--ink); }
   .row output { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 64px; text-align: right; }
   .row input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
+  #bridge-url { grid-column: 1 / -1; width: 100%; font-family: ui-monospace, Menlo, monospace; font-size: 12px; padding: 5px 6px; background: transparent; border: 1px solid #343a41; border-radius: 6px; appearance: none; }
+  #bridge-box small { grid-column: 1 / -1; line-height: 1.45; }
   #link-out { grid-column: 1 / -1; width: 100%; font-size: 12px; padding: 5px 6px; appearance: none; background: var(--chip); color: inherit; border: 1px solid var(--line); border-radius: 6px; }
   .row select { grid-column: 1 / -1; width: 100%; background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 5px 6px; }
   .row.check { grid-template-columns: auto 1fr; }
@@ -212,6 +214,14 @@
   <div class="row"><label for="s-imunoise">IMU noise (× the grade's)</label><output id="o-imunoise"></output>
     <input id="s-imunoise" type="range" min="0" max="5" step="0.5" value="1"></div>
 
+  <div class="row"><label for="s-estimator">Estimator</label>
+    <select id="s-estimator">
+      <option value="visloc" selected>visloc-rs (in this page)</option>
+      <option value="bridge">Your own (WebSocket)</option>
+    </select></div>
+  <div class="row" id="bridge-box" hidden><label for="bridge-url">Its address</label>
+    <input id="bridge-url" type="text" value="ws://localhost:8765" spellcheck="false" autocomplete="off">
+    <small>The page sends every frame and its IMU samples to a program on your machine, waits for the camera's pose, and measures it against the truth, which it never sends. To try it, save <a href="bridge/rne_bridge.py" download>rne_bridge.py</a> and the example <a href="bridge/msckf_vio.py" download>msckf_vio.py</a> in one folder and run <code>python3 msckf_vio.py</code> (it needs numpy). The browser may ask whether this page may reach your local network. <a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md">Protocol</a></small></div>
   <div class="row"><label for="s-seed">Random seed</label><output id="o-seed"></output>
     <input id="s-seed" type="range" min="1" max="20" step="1" value="1"></div>
 

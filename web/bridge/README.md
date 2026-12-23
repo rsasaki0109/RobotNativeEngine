@@ -3,24 +3,31 @@
 Runs your own estimator against RNE's browser simulators. The page connects to
 a program on your machine over a WebSocket, sends it each frame of sensor data,
 waits for the pose, and measures it against the exact truth, which it never
-sends. [`web/lidar_sim`](../lidar_sim/README.md) supports it.
+sends. [`web/lidar_sim`](../lidar_sim/README.md) (a LiDAR and an IMU) and
+[`web/vio_sim`](../vio_sim/README.md) (a camera and an IMU) support it.
 
 - `rne_bridge.py`: the server's side, in Python 3.9 or later with no
   dependencies. Run as a script, it answers every frame with the start pose: a
   check of the connection.
-- `ndt_lio.py`: an example estimator in numpy (gyro and point-to-plane fitting
-  to a voxel map).
+- `ndt_lio.py`: an example for `lidar_sim` in numpy (gyro and point-to-plane
+  fitting to a voxel map).
+- `msckf_vio.py`: an example for `vio_sim` in numpy (Lucas-Kanade tracks and a
+  multi-state constraint Kalman filter).
+- `testing.mjs`: runs these from the simulators' tests.
 
 ## Use it
 
 ```bash
 python3 -m pip install numpy
-python3 web/bridge/ndt_lio.py
+python3 web/bridge/ndt_lio.py      # for lidar_sim
+python3 web/bridge/msckf_vio.py    # for vio_sim (one at a time, or add --port)
 ```
 
 Open the [LiDAR SLAM simulator](https://rsasaki0109.github.io/RobotNativeEngine/lidar_sim/),
-set **Odometry** to **Your own estimator (WebSocket)** and press **Start**. The
-page also offers both files for download.
+set **Odometry** to **Your own estimator (WebSocket)** and press **Start**; in the
+[visual-inertial one](https://rsasaki0109.github.io/RobotNativeEngine/vio_sim/),
+set **Estimator** to **Your own (WebSocket)**. The pages also offer the files
+for download.
 
 Your own estimator is a class with one method:
 
@@ -30,19 +37,21 @@ import rne_bridge
 class MyEstimator:
     def __init__(self, start):          # one per run
         pass
-    def frame(self, frame):             # every 0.1 s of simulated time
-        stamps, accel_g, gyro = frame.imu_array()
-        points = frame.points_array()   # x y z intensity tag line timestamp
+    def frame(self, frame):             # every scan or image, in order
+        stamps, accel, gyro = frame.imu_array()
+        points = frame.points_array()   # lidar_sim: x y z intensity tag line timestamp
+        # image = frame.image_array()   # vio_sim: grey, uint8 [height, width]
         return [0, 0, 0, 0, 0, 0, 1]    # x y z qx qy qz qw, or None: no pose yet
 
 rne_bridge.serve(MyEstimator, name="my estimator")
 ```
 
-A returned pose is that of the sensor at the end of the frame (`frame.end_ns`,
-the last IMU sample). For another time inside the frame, return
-`(stamp_ns, pose)`. An exception ends the run, and the page shows its message.
+In `lidar_sim` a returned pose is the sensor's at the end of the scan
+(`frame.end_ns`, the last IMU sample). For another time inside the scan, return
+`(stamp_ns, pose)`. In `vio_sim` it is the camera's (x right, y down, z forward)
+at the image's stamp (`frame.stamp_ns`). An exception ends the run, and the page shows its message.
 
-What the example does at seed 1, over one lap:
+What `ndt_lio.py` does at seed 1, over one lap:
 
 | Scene, platform | Distance | ATE | Mean answer |
 | --- | --- | --- | --- |
@@ -52,6 +61,23 @@ What the example does at seed 1, over one lap:
 
 It has no accelerometer after the start and no loop closure of its own, so it
 drifts outdoors.
+
+What `msckf_vio.py` does at seed 1, over 25 s at 320 × 240 and 30 fps, next to
+the page's visloc-rs where that was run on the same data:
+
+| Scene, path | ATE | visloc-rs |
+| --- | --- | --- |
+| room, orbit | 0.175 m | 0.272 m |
+| room, walk | 0.049 m | 0.077 m |
+| room, walk, realistic phone | 0.119 m | 0.123 m |
+| corridor, sideways | 0.016 m | |
+| corridor, sideways, realistic phone | 0.022 m | |
+| corridor, forward | 0.028 m | |
+| warehouse, aisles | 0.214 m | |
+| street, sidewalk | 1.14 m | |
+
+It takes about 50 ms a frame on one core. It has no map to come back to, and
+far points outdoors fix its scale poorly.
 
 ## Browsers
 
@@ -73,15 +99,22 @@ One WebSocket is one run. Text messages are JSON objects; numbers in binary
 messages are little-endian.
 
 1. Page: `{"type": "start", "protocol": "rne-estimator", "version": 1,
-   "sim": "lidar_sim", ...}` with the sensors: `frame_period_s`, `lidar`
-   (`model`, `point_step`, `fields` as in PointCloud2), `imu` (`rate_hz`,
-   `acceleration_unit`) and `lidar_to_imu` (a pose; the identity here).
+   "sim": "lidar_sim", ...}` with the sensors:
+   - both: `frame_period_s`, and `imu` with `rate_hz` and `acceleration_unit`
+     (`"g"` in `lidar_sim`, `"m/s^2"` in `vio_sim`);
+   - `lidar_sim`: `lidar` (`model`, `point_step`, `fields` as in PointCloud2)
+     and `lidar_to_imu` (a pose; the identity here);
+   - `vio_sim`: `camera` (`width`, `height`, `fx`, `fy`, `cx`, `cy`,
+     `distortion_model` `"plumb_bob"`, `distortion` as k1 k2 p1 p2; the centre
+     of the first pixel is at 0, 0), `camera_to_imu` (a pose), and in `imu` the
+     noise densities and bias random walks, in SI units.
 2. Estimator: `{"type": "ready", "protocol": "rne-estimator", "version": 1,
    "name": "my estimator"}`. Take as long as you need.
 3. For each frame, the page sends a binary message (below) and waits for one
    answer: `{"type": "result", "seq": 12, "pose": [x, y, z, qx, qy, qz, qw]}`.
-   `pose` is `null` while there is none. `stamp_ns` is optional; it must lie in
-   the frame and after the last one.
+   `pose` is `null` while there is none. `stamp_ns` is optional: in `lidar_sim`
+   it must lie in the scan and after the last one, in `vio_sim` it must be the
+   image's.
 4. Page: `{"type": "end"}`, then it closes. The estimator can stop a run with
    `{"type": "error", "message": "..."}`.
 
@@ -89,23 +122,31 @@ messages are little-endian.
 | --- | --- | --- |
 | 0 | 4 bytes | `RNEF` |
 | 4 | u16 | version, 1 |
-| 6 | u16 | kind: 1, LiDAR and IMU |
+| 6 | u16 | kind: 1, LiDAR and IMU; 2, camera and IMU |
 | 8 | u32 | `seq`: 0, 1, 2… |
-| 12 | u32 | reserved, 0 |
-| 16 | i64 | the frame's stamp in ns: its first firing |
+| 12 | u32 | the image's width; 0 for a scan |
+| 16 | i64 | the frame's stamp in ns: a scan's first firing, the middle of an image's exposure |
 | 24 | u32 | IMU samples, *n* |
-| 28 | u32 | points, *m* |
-| 32 | *n* × 56 bytes | i64 stamp in ns; f64 × 3 acceleration in g; f64 × 3 angular velocity in rad/s |
-| 32 + 56 *n* | *m* × 26 bytes | `livox_ros_driver2`'s points: f32 x y z intensity; u8 tag, line; f64 absolute time in ns |
+| 28 | u32 | points or pixels, *m* |
+| 32 | *n* × 56 bytes | i64 stamp in ns; f64 × 3 acceleration (g or m/s²); f64 × 3 angular velocity in rad/s |
+| 32 + 56 *n* | *m* bytes | kind 2: the image, grey, row by row |
+| 32 + 56 *n* | *m* × 26 bytes | kind 1: `livox_ros_driver2`'s points: f32 x y z intensity; u8 tag, line; f64 absolute time in ns |
 
-- Clock: absolute, from 1 700 000 000 s. IMU at 200 Hz, frames at 10 Hz, each
-  with every IMU sample up to its end. Latency: none.
-- Frames of reference: the points and the IMU share the sensor's frame (x
-  forward, y left, z up). A pose takes the sensor's frame to your map.
-- Your map should start at the first sensor pose, levelled with gravity (z up)
+- Clock, `lidar_sim`: absolute, from 1 700 000 000 s. IMU at 200 Hz, frames at
+  10 Hz, each with every IMU sample up to its end. Latency: none.
+- Clock, `vio_sim`: from 1 s. IMU at 240 Hz, frames at the page's rate, each with
+  every IMU sample up to just past its stamp. A dropped image is not sent; its
+  IMU samples come with the next one. Latency: none.
+- Frames of reference, `lidar_sim`: the points and the IMU share the sensor's
+  frame (x forward, y left, z up). A pose takes the sensor's frame to your map.
+- Frames of reference, `vio_sim`: the camera's is x right, y down, z forward. The
+  IMU's is x right, y up, z backwards. A pose takes the camera's to your map.
+- Your map needs z up. In `vio_sim` nothing else about it matters. In
+  `lidar_sim` it should start at the first sensor pose, levelled with gravity (z up)
   and with zero yaw, as RKO-LIO's does: the page draws it through the start
   pose. The ATE is taken after the best yaw and translation, so only the levelling
   affects it.
-- The platform stands still for the first 1.5 s, for the initialization.
-- Noise and biases: seeded, as in `web/lidar_sim/README.md`. The same settings
+- For the initialization, the platform stands still for the first 1.5 s in
+  `lidar_sim`, and a scripted camera for the first 1 s in `vio_sim`.
+- Noise and biases: seeded, as in each simulator's README. The same settings
   and seed send the same bytes.

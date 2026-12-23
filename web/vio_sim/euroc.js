@@ -205,10 +205,12 @@ const tumLine = (tNs, p, q) => `${(tNs / 1e9).toFixed(9)} ${p.map(num).join(" ")
 export class EurocRecorder {
   /** `rig`: what the VIO is told ({ width, height, fx, fy, cx, cy,
    * distortion, imuFromCamera, imuRateHz, frameRateHz, accelNoise, ... }).
-   * `info`: anything to keep beside it in rne_vio_sim.json. Recording stops
+   * `info`: anything to keep beside it in rne_vio_sim.json. `estimator`: the
+   * name of your own estimator (bridge.js), null for visloc-rs. Recording stops
    * at `maxFrames` or `maxBytes` of raw frames; `full` says so. */
-  constructor({ rig, info = {}, maxFrames = 20000, maxBytes = 1.5e9 }) {
+  constructor({ rig, info = {}, estimator = null, maxFrames = 20000, maxBytes = 1.5e9 }) {
     this.rig = rig;
+    this.estimator = estimator;
     this.info = info;
     this.maxFrames = Math.min(maxFrames, ZIP_MAX_ENTRIES - 16);
     this.maxBytes = maxBytes;
@@ -315,17 +317,19 @@ export class EurocRecorder {
       "",
     ].join("\n")));
     out.push(text("groundtruth_cam0_tum.txt", "# timestamp tx ty tz qx qy qz qw (cam0 in the world, at each frame)\n" + truthCam.join("\n") + "\n"));
-    out.push(text("visloc_cam0_tum.txt", "# timestamp tx ty tz qx qy qz qw (visloc-rs's cam0 estimate in its own world frame)\n" + estimate.join("\n") + "\n"));
+    const own = this.estimator?.replace(/\s+/g, " "); // it goes into a comment line
+    out.push(text(own == null ? "visloc_cam0_tum.txt" : "estimator_cam0_tum.txt", `# timestamp tx ty tz qx qy qz qw (${own ?? "visloc-rs"}'s cam0 estimate in its own world frame)\n` + estimate.join("\n") + "\n"));
     out.push(text("rne_vio_sim.json", JSON.stringify({
       format: "EuRoC MAV (ASL) layout",
       notes: [
-        "cam0 and imu0 hold exactly what the in-page VIO got: same stamps, same pixels, same readings.",
+        "cam0 and imu0 hold exactly what the estimator got: same stamps, same pixels, same readings.",
         "Ground truth is exact and on the camera's clock; the IMU's stamps carry the scenario's camera-IMU offset.",
         "Dropped frames are missing from cam0, as they were for the VIO; their IMU readings are there.",
       ],
       frames: frames.length,
       imu: imu.length,
       truncated: this.full,
+      estimator: this.estimator ?? "visloc-rs",
       toldRig: r,
       ...this.info,
     }, null, 2) + "\n"));

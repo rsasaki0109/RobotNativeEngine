@@ -7,11 +7,20 @@
 # Needs: git, rustup (visloc-rs's pinned toolchain gets the
 # wasm32-unknown-unknown target), wasm-bindgen-cli matching visloc-rs's
 # bindings/wasm/Cargo.lock (installed if missing or different), and
-# optionally wasm-opt (binaryen) on PATH or in $WASM_OPT.
+# optionally wasm-opt (binaryen 110 or newer) on PATH or in $WASM_OPT.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 rev="$(tr -d '[:space:]' < "$here/VISLOC_REV")"
 WASM_OPT="${WASM_OPT:-$(command -v wasm-opt || true)}"
+# wasm-opt before binaryen 110 (Ubuntu 24.04 has 108) breaks wasm-bindgen's externref table: the
+# module then fails to initialize ("WebAssembly.Table.set(): Argument 1 is invalid"). Skip it.
+if [[ -n "$WASM_OPT" ]]; then
+  wasm_opt_version="$("$WASM_OPT" --version 2>/dev/null | sed -n 's/^wasm-opt version \([0-9]*\).*/\1/p')"
+  if [[ -z "$wasm_opt_version" || "$wasm_opt_version" -lt 110 ]]; then
+    echo "build.sh: skipping $WASM_OPT (binaryen ${wasm_opt_version:-?}, needs 110 or newer)" >&2
+    WASM_OPT=""
+  fi
+fi
 TARGET=wasm32-unknown-unknown
 
 src="${VISLOC_DIR:-}"

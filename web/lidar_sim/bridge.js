@@ -3,51 +3,25 @@
 // waits for the pose (lock-step: a slow estimator slows the simulation and loses no data). The
 // ground truth is never sent. No DOM: the odometry worker uses it, and the test under Node.
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory(require('./pipeline.js'));
-  else root.LidarSimBridge = factory(root.LidarSimPipeline);
-})(typeof self !== 'undefined' ? self : this, function (pipeline) {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./pipeline.js'), require('./bridge_client.js'));
+  else root.LidarSimBridge = factory(root.LidarSimPipeline, root.RneBridgeClient);
+})(typeof self !== 'undefined' ? self : this, function (pipeline, client) {
   'use strict';
 
   const { readSensors, compose, inverse, qrot, START_SEC } = pipeline;
 
-  const PROTOCOL = 'rne-estimator';
-  const VERSION = 1;
-  const HEADER_BYTES = 32;
-  const IMU_BYTES = 56;
+  const { BridgeClient, encodeMessage, readPose } = client;
   const POINT_STEP = 26;
   const KIND_LIDAR_IMU = 1;
   const START_NS = BigInt(START_SEC) * 1000000000n;
 
-  /** `url` as a WebSocket URL, or an error saying why not. */
-  function checkUrl(url) {
-    let u = null;
-    try { u = new URL(url); } catch { /* below */ }
-    if (!u || (u.protocol !== 'ws:' && u.protocol !== 'wss:')) {
-      throw new Error(`the estimator's address must be like ws://localhost:8765, not ${JSON.stringify(url)}`);
-    }
-    u.hash = '';
-    return u.href;
-  }
-
-  /** A frame message: the header, the IMU samples (stamp and six values), the point records. */
+  /** A frame message: the scan's stamp, the IMU samples (stamp and six values), the point records. */
   function encodeFrame({ seq, stampNs, imu, cloud }) {
-    const nImu = imu.length / 8;
-    const bytes = new Uint8Array(HEADER_BYTES + nImu * IMU_BYTES + cloud.length);
-    const view = new DataView(bytes.buffer);
-    bytes.set([0x52, 0x4e, 0x45, 0x46]);  // RNEF
-    view.setUint16(4, VERSION, true);
-    view.setUint16(6, KIND_LIDAR_IMU, true);
-    view.setUint32(8, seq, true);
-    view.setBigInt64(16, stampNs, true);
-    view.setUint32(24, nImu, true);
-    view.setUint32(28, cloud.length / POINT_STEP, true);
-    for (let i = 0; i < nImu; i++) {
-      const at = HEADER_BYTES + i * IMU_BYTES;
-      view.setBigInt64(at, BigInt(imu[8 * i]) * 1000000000n + BigInt(imu[8 * i + 1]), true);
-      for (let k = 0; k < 6; k++) view.setFloat64(at + 8 + 8 * k, imu[8 * i + 2 + k], true);
+    const samples = [];
+    for (let i = 0; i < imu.length; i += 8) {
+      samples.push({ ns: BigInt(imu[i]) * 1000000000n + BigInt(imu[i + 1]), v: imu.subarray(i + 2, i + 8) });
     }
-    bytes.set(cloud, HEADER_BYTES + nImu * IMU_BYTES);
-    return bytes.buffer;
+    return encodeMessage({ kind: KIND_LIDAR_IMU, seq, stampNs, imu: samples, count: cloud.length / POINT_STEP, payload: cloud });
   }
 
   /**
@@ -55,13 +29,8 @@
    * stamp is at the frame's end; a stamp must be inside the frame and after the last one.
    */
   function readResult(m, { seq, startNs, endNs, lastT }) {
-    if (m.seq !== seq) throw new Error(`the estimator answered frame ${m.seq}, not ${seq}`);
-    if (m.pose === null || m.pose === undefined) return null;
-    if (!Array.isArray(m.pose) || m.pose.length !== 7 || !m.pose.every(Number.isFinite)) {
-      throw new Error('the estimator\'s pose is not seven finite numbers (x y z qx qy qz qw)');
-    }
-    const n = Math.hypot(...m.pose.slice(3));
-    if (Math.abs(n - 1) > 0.01) throw new Error(`the estimator's quaternion has length ${n.toFixed(3)}, not 1`);
+    const pose = readPose(m, seq);
+    if (!pose) return null;
     let ns = Number(endNs - START_NS);
     if (m.stamp_ns !== undefined && m.stamp_ns !== null) {
       if (!Number.isFinite(m.stamp_ns)) throw new Error('the estimator\'s stamp_ns is not a number');
@@ -73,7 +42,7 @@
     }
     const t = ns * 1e-9;
     if (!(t > lastT)) throw new Error('the estimator\'s stamps do not increase');
-    return { t, pose: [...m.pose.slice(0, 3), ...m.pose.slice(3).map((v) => v / n)] };
+    return { t, pose };
   }
 
   /**
@@ -115,82 +84,6 @@
       out[3 * i + 2] = w[2] + base[2];
     }
     return out;
-  }
-
-  /** One WebSocket to an estimator, for one run. */
-  class BridgeClient {
-    constructor(url, WebSocketImpl) {
-      this.url = checkUrl(url);
-      this.name = '';
-      this.waiting = null;  // { resolve, reject } of the message awaited
-      this.failed = null;
-      this.open = false;
-      this.ws = new WebSocketImpl(this.url);
-      this.ws.binaryType = 'arraybuffer';
-      this.ws.onmessage = (e) => this.onMessage(e.data);
-      const ended = () => this.fail(new Error(this.open
-        ? 'the estimator closed the connection'
-        : `cannot connect to the estimator at ${this.url}. Is it running, and does the browser allow this page to reach it?`));
-      this.ws.onclose = ended;
-      this.ws.onerror = ended;  // Node sends no close after a failed connection
-    }
-
-    fail(err) {
-      if (this.failed) return;  // closing below can report an error again
-      this.failed = err;
-      const w = this.waiting;
-      this.waiting = null;
-      if (w) w.reject(err);
-      this.ws.close();
-    }
-
-    onMessage(data) {
-      if (this.failed) return;
-      let m;
-      try { m = JSON.parse(data); } catch { m = null; }
-      if (!m || typeof m !== 'object') { this.fail(new Error('the estimator sent something that is not a JSON object')); return; }
-      if (m.type === 'error') { this.fail(new Error(`the estimator failed: ${String(m.message).slice(0, 500)}`)); return; }
-      const w = this.waiting;
-      if (!w) { this.fail(new Error('the estimator sent a message nobody asked for')); return; }
-      this.waiting = null;
-      w.resolve(m);
-    }
-
-    /** The next message, which must be of `type`. */
-    async receive(type) {
-      if (this.failed) throw this.failed;
-      const m = await new Promise((resolve, reject) => { this.waiting = { resolve, reject }; });
-      if (m.type !== type) throw new Error(`the estimator sent ${JSON.stringify(String(m.type).slice(0, 40))}, not "${type}"`);
-      return m;
-    }
-
-    /** Opens the connection and starts a run. `sensors` describes the data (readable JSON). */
-    async start(sensors) {
-      await new Promise((resolve, reject) => {
-        this.waiting = { resolve, reject };
-        this.ws.onopen = () => { this.open = true; this.waiting = null; resolve(); };
-      });
-      const ready = this.receive('ready');
-      this.ws.send(JSON.stringify({ type: 'start', protocol: PROTOCOL, version: VERSION, ...sensors }));
-      const m = await ready;
-      if (m.protocol !== PROTOCOL || m.version !== VERSION) {
-        throw new Error(`the estimator speaks ${m.protocol} version ${m.version}, not ${PROTOCOL} version ${VERSION}`);
-      }
-      this.name = String(m.name || 'estimator').slice(0, 60);
-    }
-
-    async frame(buffer) {
-      const reply = this.receive('result');
-      if (!this.failed) this.ws.send(buffer);
-      return reply;
-    }
-
-    /** Ends the run; a step still waiting for an answer fails. */
-    close() {
-      if (this.failed) return;
-      if (this.open) this.ws.send(JSON.stringify({ type: 'end' }));
-      this.fail(new Error('the run ended'));
-    }
   }
 
   /** What an estimator needs to know about the data: no scene, start pose or truth. */
@@ -239,5 +132,5 @@
     }
   }
 
-  return { PROTOCOL, VERSION, checkUrl, encodeFrame, readResult, deskew, sensorsOf, BridgeClient, BridgeOdometry };
+  return { encodeFrame, readResult, deskew, sensorsOf, BridgeOdometry };
 });
