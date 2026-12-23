@@ -5,7 +5,7 @@
 //     -> Backend: lidar_slam's graph_based_slam (pkg/slam_backend: submaps, loop closure,
 //        pose-graph optimization)
 //
-// one 0.1 s LiDAR frame at a time. The page runs Odometry and Backend in two workers (the backend
+// one 0.1 s LiDAR frame at a time. bridge.js replaces the odometry with an estimator of your own. The page runs Odometry and Backend in two workers (the backend
 // can take seconds on a loop search, and the simulation goes on meanwhile); Pipeline runs them one
 // after the other, for the test. Either way the backend gets the same outputs in the same order,
 // so the results are the same.
@@ -135,6 +135,28 @@
 
   const heap = (M, Type) => new Type(M.HEAPU8.buffer);
 
+  /**
+   * Runs the simulator one frame under the command (m/s, rad/s) and reads its sensors. Returns
+   * { truth: [{ t, pose }], collided, scan, imu, cloud, stampNs (BigInt), simMs }: imu, cloud and
+   * stampNs are what an estimator gets.
+   */
+  function readSensors(sim, v, w, recorder) {
+    const s0 = now();
+    sim.step(v, w);
+    const imu = sim.imu();
+    const truthRaw = sim.truth();
+    const cloud = sim.cloud();
+    const scan = sim.worldPoints();
+    const stampNs = BigInt(sim.stampSec()) * 1000000000n + BigInt(sim.stampNsec());
+    if (recorder) recorder.addFrame({ stampNs, cloud, imu, truth: truthRaw });
+    const simMs = now() - s0;
+    const truth = [];
+    for (let i = 0; i < truthRaw.length; i += 8) {
+      truth.push({ t: truthRaw[i], pose: Array.from(truthRaw.subarray(i + 1, i + 8)) });
+    }
+    return { truth, collided: sim.collided(), scan, imu, cloud, stampNs, simMs };
+  }
+
   // --- the odometry: simulation and RKO-LIO -----------------------------------------------------
   class Odometry {
     /**
@@ -172,22 +194,8 @@
      * odometryMs }. t is in seconds since the start.
      */
     step(v, w) {
-      const s0 = now();
       const sim = this.sim;
-      sim.step(v, w);
-      const imu = sim.imu();
-      const truthRaw = sim.truth();
-      const cloud = sim.cloud();
-      const scan = sim.worldPoints();
-      if (this.recorder) {
-        const stampNs = BigInt(sim.stampSec()) * 1000000000n + BigInt(sim.stampNsec());
-        this.recorder.addFrame({ stampNs, cloud, imu, truth: truthRaw });
-      }
-      const simMs = now() - s0;
-      const truth = [];
-      for (let i = 0; i < truthRaw.length; i += 8) {
-        truth.push({ t: truthRaw[i], pose: Array.from(truthRaw.subarray(i + 1, i + 8)) });
-      }
+      const { truth, collided, scan, imu, cloud, simMs } = readSensors(sim, v, w, this.recorder);
 
       const o0 = now();
       const M = this.M;
@@ -221,7 +229,7 @@
       const nw = M._slam_warning_count();
       for (let i = 0; i < nw; i++) this.warnings.push(M.UTF8ToString(M._slam_warning_text(i)));
       if (nw) M._slam_clear_warnings();
-      return { truth, collided: sim.collided(), scan, outputs, simMs, odometryMs: now() - o0 };
+      return { truth, collided, scan, outputs, simMs, odometryMs: now() - o0 };
     }
   }
 
@@ -500,6 +508,6 @@
   return {
     SIM_BACKEND_PARAMS, sceneBackendParams,
     Odometry, Backend, Track, MapThinner, Pipeline,
-    compose, inverse, apply, yawPose, align4, ODOMETRY_PRESETS, MAP_VOXEL_M, START_SEC,
+    readSensors, qrot, compose, inverse, apply, yawPose, align4, ODOMETRY_PRESETS, MAP_VOXEL_M, START_SEC,
   };
 });

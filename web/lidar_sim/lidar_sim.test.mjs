@@ -22,7 +22,7 @@ const require = createRequire(import.meta.url);
 const { SCENES, PLATFORMS, startOf, sceneJson, blockedRoute } = require('./scenes.js');
 const { readGlb, writeGlb, triangulateScene, sceneSim } = require('./gltf.js');
 const { Autopilot } = require('./autopilot.js');
-const { Pipeline, compose, inverse, align4, yawPose, sceneBackendParams } = require('./pipeline.js');
+const { Pipeline, Backend, Track, compose, inverse, align4, yawPose, sceneBackendParams } = require('./pipeline.js');
 const { BagRecorder, START_SEC } = require('./rosbag.js');
 
 const pkg = path.join(here, 'pkg');
@@ -622,4 +622,172 @@ test('campus on hills, cart: the platform follows the ground and the loop still 
   assert.ok(r.errors.loops >= 1, 'no loop closed');
   assert.ok(r.errors.slam.ate < r.errors.odometry.ate && r.errors.slam.ate < 0.5,
     `SLAM ATE ${r.errors.slam.ate} (odometry ${r.errors.odometry.ate})`);
+});
+
+// --- your own estimator (bridge.js, web/bridge) ------------------------------------------------
+
+const { spawn, spawnSync } = require('node:child_process');
+const bridge = require('./bridge.js');
+const { qrot, apply: transform } = require('./pipeline.js');
+const bridgeDir = path.join(here, '../bridge');
+const haveNumpy = spawnSync('python3', ['-c', 'import numpy']).status === 0;
+const FIELDS = [{ name: 'x', offset: 0, datatype: 7, count: 1 }];
+
+/** Runs a Python estimator (a script of web/bridge, or code) on a free port, for the length of `fn(url)`. */
+async function withEstimator(args, fn) {
+  const child = spawn('python3', args, { cwd: bridgeDir, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = '';
+  try {
+    const url = await new Promise((resolve, reject) => {
+      const read = (d) => {
+        log += d;
+        const m = /ws:\/\/[\d.]+:\d+/.exec(log);
+        if (m) resolve(m[0]);
+      };
+      child.stdout.on('data', read);
+      child.stderr.on('data', read);
+      child.on('exit', (code) => reject(new Error(`python3 exited with ${code}: ${log}`)));
+    });
+    return await fn(url);
+  } finally {
+    child.kill();
+  }
+}
+const serveCode = (body) => ['-c', `import rne_bridge\nclass E:\n    def __init__(self, start): pass\n    def frame(self, f):\n        ${body}\nrne_bridge.serve(E, name="test", port=0)`];
+
+/** A frame as readSensors gives it: `n` points a millisecond apart, IMU at both ends. */
+function fakeFrame(k, n = 5000) {
+  const startNs = BigInt(START_SEC) * 1000000000n + BigInt(k) * 100000000n;
+  const cloud = new Uint8Array(n * 26);
+  const view = new DataView(cloud.buffer);
+  for (let i = 0; i < n; i++) {
+    view.setFloat32(i * 26, 1 + i, true);
+    view.setFloat64(i * 26 + 18, Number(startNs) + i * 1e6, true);
+  }
+  const ms = 100 * (k + 1);
+  const imu = Float64Array.from([START_SEC + Math.floor(ms / 1000), (ms % 1000) * 1e6, 0.5, -0.25, 1, 0.125, 2, -3]);
+  return { seq: k, stampNs: startNs, imu, cloud };
+}
+
+test('the bridge: Python reads a frame exactly as it was encoded, and its answer comes back', async () => {
+  const code = `
+import json
+s, i = f.stamp_ns, f.imu[0]
+import struct
+x = struct.unpack_from("<f", f.points, 26 * (f.point_count - 1))[0]
+assert f.end_ns == i[0] == s + 100000000, (s, i)
+assert i[1:] == (0.5, -0.25, 1.0, 0.125, 2.0, -3.0), i
+return None if f.seq == 0 else (s + 50000000, [x, f.point_count, len(f.points), 0, 0, 0, 1])`.trim().split('\n').join('\n        ');
+  await withEstimator(serveCode(code), async (url) => {
+    const client = new bridge.BridgeClient(url, WebSocket);
+    await client.start(bridge.sensorsOf(FIELDS));
+    assert.equal(client.name, 'test');
+    assert.equal((await client.frame(bridge.encodeFrame(fakeFrame(0)))).pose, null);
+    // Payload lengths of one, two and eight bytes.
+    for (const [k, n] of [[1, 1], [2, 100], [3, 20000]]) {
+      const f = fakeFrame(k, n);
+      const r = await client.frame(bridge.encodeFrame(f));
+      const est = bridge.readResult(r, { seq: k, startNs: f.stampNs, endNs: f.stampNs + 100000000n, lastT: 0 });
+      assert.deepEqual(est.pose, [n, n, 26 * n, 0, 0, 0, 1]);
+      assert.ok(Math.abs(est.t - (k * 0.1 + 0.05)) < 1e-6);
+    }
+    client.close();
+  });
+});
+
+test('the bridge: an estimator that fails, or is not there, says so', async () => {
+  await withEstimator(serveCode('raise ValueError("no planes")'), async (url) => {
+    const client = new bridge.BridgeClient(url, WebSocket);
+    await client.start(bridge.sensorsOf(FIELDS));
+    await assert.rejects(client.frame(bridge.encodeFrame(fakeFrame(0))), /failed: ValueError: no planes/);
+    // The server goes on with the next run; a stop ends a wait.
+    const next = new bridge.BridgeClient(url, WebSocket);
+    await next.start(bridge.sensorsOf(FIELDS));
+    const waiting = next.receive('result');
+    next.close();
+    await assert.rejects(waiting, /the run ended/);
+  });
+  const gone = new bridge.BridgeClient('ws://127.0.0.1:9', WebSocket);
+  await assert.rejects(gone.start(bridge.sensorsOf(FIELDS)), /cannot connect/);
+  for (const bad of ['', 'localhost:8765', 'http://localhost:8765']) assert.throws(() => bridge.checkUrl(bad), /must be like/);
+});
+
+test('the bridge: only this project\'s pages and local ones may connect', () => {
+  const r = spawnSync('python3', ['-c', `
+import rne_bridge as b
+allowed = {b.PAGES_ORIGIN}
+for ok in (None, b.PAGES_ORIGIN, "http://localhost:8000", "http://127.0.0.1:8000"): assert b.origin_allowed(ok, allowed), ok
+for no in ("https://example.com", "null", "https://localhost.example.com", "https://rsasaki0109.github.io.example.com"): assert not b.origin_allowed(no, allowed), no
+`], { cwd: bridgeDir, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+  assert.equal(r.status, 0, String(r.stderr));
+});
+
+test('the bridge: answers that cannot be used are refused', () => {
+  const at = { seq: 3, startNs: 1700000000300000000n, endNs: 1700000000400000000n, lastT: 0.3 };
+  const pose = [1, 2, 3, 0, 0, 0, 1];
+  assert.deepEqual(bridge.readResult({ seq: 3, pose }, at), { t: 0.4, pose });
+  assert.equal(bridge.readResult({ seq: 3, pose: null }, at), null);
+  assert.throws(() => bridge.readResult({ seq: 2, pose }, at), /answered frame 2/);
+  assert.throws(() => bridge.readResult({ seq: 3, pose: pose.slice(1) }, at), /seven/);
+  assert.throws(() => bridge.readResult({ seq: 3, pose: [1, 2, 3, 0, 0, 0, 2] }, at), /length 2/);
+  assert.throws(() => bridge.readResult({ seq: 3, pose, stamp_ns: 1700000000.4 }, at), /outside the frame/);
+  assert.throws(() => bridge.readResult({ seq: 3, pose }, { ...at, lastT: 0.4 }), /do not increase/);
+});
+
+test('the bridge: a scan is laid into the map by the pose at each point\'s own time', () => {
+  // A wall point at (6, 0, 0) seen all through a frame in which the sensor moves and turns.
+  const pose = (f) => [2 * f, 1 * f, 0, ...yawPose(0, 0, 0, 0.6 * f).slice(3)];
+  const last = { t: 0.1, pose: pose(0) };
+  const now = { t: 0.2, pose: pose(1) };
+  const { cloud } = fakeFrame(1, 11);
+  const view = new DataView(cloud.buffer);
+  for (let i = 0; i < 11; i++) {
+    transform(inverse(pose(i / 10)), [6, 0, 0]).forEach((v, k) => view.setFloat32(i * 26 + 4 * k, v, true));
+    view.setFloat64(i * 26 + 18, (START_SEC + 0.1 + i * 0.01) * 1e9, true);
+  }
+  const out = bridge.deskew(cloud, now, last);
+  for (let i = 0; i < 11; i++) {
+    assert.ok(Math.hypot(out[3 * i] - 6, out[3 * i + 1], out[3 * i + 2]) < 1e-3, `point ${i}: ${out.slice(3 * i, 3 * i + 3)}`);
+  }
+  // With no last estimate: all by this one.
+  const rigid = bridge.deskew(cloud, now, null);
+  assert.ok(Math.hypot(rigid[30] - 6, rigid[31], rigid[32]) < 1e-3);
+  assert.equal(qrot([0, 0, 0, 1], [1, 2, 3])[1], 2);
+});
+
+test('the example estimator tracks a lap of the office over the bridge, and the backend builds on it', { skip: (!haveModules && 'run build.sh --node first') || (!haveNumpy && 'needs python3 with numpy') }, async () => {
+  const m = await getModules();
+  const scene = SCENES.office;
+  const platform = PLATFORMS.handheld;
+  const start = startOf(scene);
+  await withEstimator(['ndt_lio.py', '--port', '0'], async (url) => {
+    const client = new bridge.BridgeClient(url, WebSocket);
+    await client.start(bridge.sensorsOf(m.LidarSim.cloudFields()));
+    const sim = new m.LidarSim(sceneJson(scene), JSON.stringify({ ...platform.options, start, seed: 1 }));
+    const recorder = new BagRecorder({ fields: m.LidarSim.cloudFields(), estimator: client.name, maxBytes: 2e7 });
+    const odometry = new bridge.BridgeOdometry({ sim, client, recorder });
+    const backend = new Backend({ backend: m.backend, backendParams: { ...m.backendParams, ...sceneBackendParams(scene) } });
+    const track = new Track(start, platform.options.sensor_height_m);
+    const autopilot = new Autopilot(scene.route, { laps: 1, cruise: platform.cruise });
+    for (let f = 0; ; f++) {
+      const [v, w, done] = autopilot.command(sim.state(), f * 0.1);
+      if (done) break;
+      const r = await odometry.step(v, w);
+      track.addTruth(r.truth);
+      for (const o of r.outputs) {
+        track.addOutput(o);
+        track.addBackend(o.index, backend.add(o));
+      }
+    }
+    odometry.free();
+    backend.free();
+    sim.free();
+    const errors = track.errors();
+    report('office/handheld, ndt_lio.py', { errors });
+    assert.ok(errors.distance > 100);
+    assert.ok(errors.odometry.ate < 0.3, `odometry ATE ${errors.odometry.ate}`);
+    assert.ok(errors.slam.ate < 0.3, `SLAM ATE ${errors.slam.ate}`);
+    assert.ok(recorder.counts.estimate > 0);
+    assert.ok(Buffer.concat(recorder.finish().map((p) => Buffer.from(p))).includes('/estimator/pose'));
+  });
 });

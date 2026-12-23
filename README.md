@@ -390,7 +390,8 @@ ground truth ([source](web/vio_sim/README.md)). Its LiDAR counterpart, the
 carries `rne_sensor`'s Livox Mid-360 model and an IMU through an office, a
 warehouse or a campus and runs
 [lidar_slam](https://github.com/rsasaki0109/lidar_slam)'s RKO-LIO odometry and
-graph_based_slam backend on them ([source](web/lidar_sim/README.md)). The
+graph_based_slam backend on them ([source](web/lidar_sim/README.md)), or your
+own estimator over a [local WebSocket](web/bridge/README.md). The
 [mobile manipulator simulator](https://rsasaki0109.github.io/RobotNativeEngine/robot_sim/)
 puts a wheeled robot with an arm in a furnished apartment in Rapier physics: it
 maps with its own LiDAR, depth camera and odometry through `rne_slam`, explores

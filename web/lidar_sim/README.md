@@ -66,6 +66,7 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   - `Backend`: graph_based_slam.
   - `Track`: the truth, the estimates and their errors.
   - `Pipeline`: all three in one thread, for the test.
+- `bridge.js`: your own estimator in place of `Odometry` (below).
 - `share.js`: settings links and the results file (below), shared with
   `web/vio_sim`.
 - `rosbag.js`: a run as a ROS 2 bag (below): an MCAP writer and the CDR
@@ -103,6 +104,33 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   away), so the odometry's extrinsics are the identity. It reports acceleration
   in g, as the Mid-360's does.
 
+## Run your own estimator
+
+Under **SLAM**, set **Odometry** to **Your own estimator (WebSocket)**. The page
+then sends every scan and its IMU samples to a program on your machine and waits
+for the pose, in place of RKO-LIO. Errors, trajectories, the map, loop closure,
+the results file and the ROS 2 bag work as before. To try it with the example:
+
+```bash
+python3 -m pip install numpy
+python3 web/bridge/ndt_lio.py     # listens on ws://127.0.0.1:8765
+```
+
+Then press **Start**. [`web/bridge/README.md`](../bridge/README.md) has the
+protocol, a template for your own estimator, and what browsers ask before a page
+may reach your machine.
+
+- The run is lock-step: the simulation waits for each answer, so a slow
+  estimator slows the run and loses no data. The same seed gives it the same
+  data every time.
+- The truth, the scene and the start pose are never sent.
+- The loop closure and the map need the scan in the map frame. The page moves
+  each point by the pose at its own time, interpolated between the last two
+  answers.
+- The settings link carries the choice of estimator but not its address, so
+  a link cannot decide where the data goes.
+- In the bag, the estimate is on `/estimator/pose` in place of `/rko_lio/pose`.
+
 ## Download a run as a ROS 2 bag
 
 Tick **Record the run as a ROS 2 bag (MCAP)** before Start, then **Download bag
@@ -115,7 +143,7 @@ LiDAR-inertial SLAM exactly what the in-page RKO-LIO got:
 | `/livox/lidar` | `sensor_msgs/msg/PointCloud2` | every 0.1 s frame in `livox_ros_driver2`'s layout (x y z intensity tag line, and each point's absolute `timestamp` in ns as a float64), `livox_frame`, stamped at the first point and logged when the frame ends |
 | `/livox/imu` | `sensor_msgs/msg/Imu` | 200 Hz, `livox_frame`, acceleration **in g** as the Mid-360's driver publishes it, no orientation |
 | `/ground_truth/pose` | `geometry_msgs/msg/PoseStamped` | exact: the sensor's pose in the z-up `world` at every IMU sample |
-| `/rko_lio/pose` | `geometry_msgs/msg/PoseStamped` | the in-page RKO-LIO estimate, in its gravity-levelled `odom` map |
+| `/rko_lio/pose` | `geometry_msgs/msg/PoseStamped` | the in-page RKO-LIO estimate, in its gravity-levelled `odom` map (`/estimator/pose` when your own estimator ran) |
 
 The IMU and the LiDAR share one frame, so the extrinsics are the identity. An
 MCAP metadata record, `rne_lidar_sim`, holds the scene, platform, seed, noise
@@ -200,7 +228,7 @@ loops here fit to 0.01–0.02 m² indoors and 1.6 m² on the campus.
 ## Share settings and keep results
 
 **Copy settings link** copies a link that opens this page with the same
-settings (scene, platform, driving, laps, the model choice, sensor noise, seed, SLAM switches and speed; not the view or a model file) and language. The link also stays shown, for copying by hand. The settings
+settings (scene, platform, driving, laps, the model choice, sensor noise, seed, estimator, SLAM switches and speed; not the view or a model file) and language. The link also stays shown, for copying by hand. The settings
 travel in the URL's hash as versioned base64url JSON (`#sim=...`); nothing is
 uploaded. Opening a link checks every value against the page's own controls
 before it changes any of them: a select's value must be one of its options, and
@@ -281,6 +309,9 @@ python3 -m http.server -d web/lidar_sim 8000   # then open http://127.0.0.1:8000
 node --test web/lidar_sim/lidar_sim.test.mjs   # headless checks
 (cd web/lidar_sim/sensor && cargo test --release)
 ```
+
+The test also runs the estimator bridge against `web/bridge` with `python3`; the
+example's lap needs numpy and is skipped without it.
 
 `build.sh` needs the following:
 
