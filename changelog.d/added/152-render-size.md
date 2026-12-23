@@ -1,0 +1,1 @@
+- Example 152: `--render-size WxH` sets the size of the rendered pictures, `--record-period S` the time between recorded frames (1 s without it), and a recorded run now stops at `--render-to`, since nothing later is drawn.

@@ -575,8 +575,20 @@ fn record_scan3d(
         .collect()
 }
 
-/// Seconds between recorded frames.
-pub(crate) const RECORD_PERIOD_S: f64 = 1.0;
+/// Seconds between recorded frames (`--record-period S`, or 1), and when a
+/// recorded run may stop: at `--render-to S`, since nothing later is drawn.
+fn recording(options: &RunOptions) -> (f64, f64) {
+    let seconds = |flag: &str| -> Option<f64> {
+        std::env::args()
+            .skip_while(|a| a != flag)
+            .nth(1)?
+            .parse()
+            .ok()
+    };
+    let period_s = seconds("--record-period").filter(|s| *s > 0.0);
+    let stop_s = seconds("--render-to").filter(|_| options.record);
+    (period_s.unwrap_or(1.0), stop_s.unwrap_or(f64::INFINITY))
+}
 
 /// Plans a walking route through the given ENU waypoints over open street
 /// cells (nothing overhead below 3 m), preferring to keep clear of facades.
@@ -1375,6 +1387,7 @@ pub(crate) fn run(
     // same as with the planar slice).
     let mut lidar3d_state = Lidar3dState::new(0x3D_11DA ^ reseed, lidarloc(cloud, &options));
     let (mut truth, mut odom) = (start, start);
+    let (record_period_s, stop_s) = recording(&options);
     let mut report = RunReport {
         clearance_m: f64::INFINITY,
         constellation: constellation_name,
@@ -1396,7 +1409,7 @@ pub(crate) fn run(
     let (mut last_scan, mut last_label) = (Vec::new(), None);
     loop {
         let t = tick as f64 * DT_S;
-        if t > timeout_s {
+        if t > timeout_s.min(stop_s) {
             break;
         }
         let command = drive.command(
@@ -1486,7 +1499,7 @@ pub(crate) fn run(
                 .ghost_errors
                 .extend(ghost.as_ref().map(|g| g.error_m(truth)));
         }
-        if options.record && t + 1.0e-9 >= report.frames.len() as f64 * RECORD_PERIOD_S {
+        if options.record && t + 1.0e-9 >= report.frames.len() as f64 * record_period_s {
             report.frames.push(FrameRecord {
                 t,
                 truth,

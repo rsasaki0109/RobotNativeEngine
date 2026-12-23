@@ -10,12 +10,19 @@ default) is the README showcase; `--preset plateau` is example 152, real
 Tokyo streets from open data checked against a real drive:
 
     python3 scripts/make_promo_video.py docs/media target/rne-promo.mp4
-    python3 scripts/make_promo_video.py docs/media target/plateau-promo.mp4 --preset plateau
+    python3 scripts/make_promo_video.py docs/media target/plateau-promo.mp4 \\
+        --preset plateau --footage target/promo
+
+The plateau preset opens on full-size footage, which is not committed:
+`--footage DIR` holds `tokyo-pointcloud-{towers,park}.mp4`
+(scripts/render_tokyo_pointcloud.py) and `plateau-gnss-{shibuya,shinjuku}.mp4`
+(example 152's README, "Full-size footage"). An MP4 there stands in for the
+GIF of the same name.
 
 `--skip kitti-splat-hero` leaves out the KITTI banner, whose data is
 CC BY-NC-SA 3.0 (non-commercial); see docs/README_SHOWCASE.md. Needs ffmpeg
-(with libx264) and Pillow. The video is not committed: it is about 17 MB and
-rebuilds from the committed GIFs in a minute.
+(with libx264) and Pillow. The video is not committed: it rebuilds in a
+minute.
 """
 
 import argparse
@@ -78,9 +85,11 @@ CLIPS = [
 # Example 152, as a story: the city, the signals, the hard places, and the
 # check against a real drive.
 PLATEAU_CLIPS = [
-    ("plateau-gnss-shibuya", 1.5, "Shibuya at rush hour, in the rain",
-     "PLATEAU's city, crowds and traffic; ray-traced GNSS and 3D LiDAR"),
-    ("plateau-gnss-shinjuku", 1.8, "Among the Nishi-Shinjuku towers",
+    ("tokyo-pointcloud-park", 1.0, "Shinjuku Central Park, tree by tree",
+     "Every point and its colour as in Tokyo's 2023 laser survey"),
+    ("plateau-gnss-shibuya", 1.0, "Shibuya at rush hour, in the rain",
+     "Satellite signals reflected (red) and diffracted (purple); LiDAR in cyan"),
+    ("plateau-gnss-shinjuku", 1.0, "Among the Nishi-Shinjuku towers",
      "Signals reflect off the facades; RTK comes from libgnss++"),
     ("plateau-gnss-shibuya-sky.png", 1.0, "What the antenna sees",
      "Satellites in line of sight along the route, from the 3D city"),
@@ -106,26 +115,26 @@ def font(kind: str, size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default(size)
 
 
-# Per preset: the cold open's cuts (GIF, start in it, s; tag), and the
+# Per preset: the cold open's cuts (GIF, start in it, s; tag; length, s), and the
 # footage under the title and under the closing lines (GIF, start, s).
 OPENERS = {
     "rne": (
-        [("kitti-splat-hero", 4.0, "REAL STREETS"),
-         ("showcase-go2-door", 3.0, "LEGGED ROBOTS"),
-         ("uav-race", 8.0, "DRONES"),
-         ("car-race", 6.0, "VEHICLES"),
-         ("g1-sim2sim", 3.0, "HUMANOIDS")],
+        [("kitti-splat-hero", 4.0, "REAL STREETS", CUT_S),
+         ("showcase-go2-door", 3.0, "LEGGED ROBOTS", CUT_S),
+         ("uav-race", 8.0, "DRONES", CUT_S),
+         ("car-race", 6.0, "VEHICLES", CUT_S),
+         ("g1-sim2sim", 3.0, "HUMANOIDS", CUT_S)],
         ("kitti-splat-hero", 10.0),
         ("car-race", 2.0),
     ),
     "plateau": (
-        [("plateau-gnss-shibuya", 5.0, "SHIBUYA"),
-         ("plateau-gnss-shinjuku", 8.0, "NISHI-SHINJUKU"),
-         ("plateau-gnss-suburb-promo", 6.0, "OPEN FIELDS"),
-         ("plateau-gnss-long-tunnel", 6.0, "TUNNELS"),
-         ("urbannav-lidar-sim2real", 8.0, "REAL vs SIM")],
-        ("plateau-gnss-shibuya", 0.0),
-        ("plateau-gnss-shinjuku", 2.0),
+        [("tokyo-pointcloud-towers", 0.0, "REAL TOKYO", 5.5),
+         ("plateau-gnss-shibuya", 1.5, "SHIBUYA", 2.0),
+         ("tokyo-pointcloud-park", 1.5, "SHINJUKU PARK", 2.0),
+         ("plateau-gnss-shinjuku", 4.5, "NISHI-SHINJUKU", 2.0),
+         ("urbannav-lidar-sim2real", 8.0, "REAL vs SIM", CUT_S)],
+        ("tokyo-pointcloud-towers", 5.5),
+        ("tokyo-pointcloud-towers", 7.0),
     ),
 }
 
@@ -139,7 +148,21 @@ BANDS = {
 }
 
 
-def band(name: str) -> tuple:
+def source(media: Path, footage: Path | None, name: str) -> Path:
+    """The full-size footage of that name if there is some, or else the GIF."""
+    if footage and (footage / f"{name}.mp4").exists():
+        return footage / f"{name}.mp4"
+    gif = media / f"{name}.gif"
+    if not gif.exists():
+        raise SystemExit(f"no {name}.mp4 in --footage and no {gif}: see --help")
+    return gif
+
+
+def band(clip: Path) -> tuple:
+    # Full-size footage has no HUD.
+    if clip.suffix != ".gif":
+        return 0.0, 1.0
+    name = clip.stem
     return next((b for prefix, b in BANDS.items() if name.startswith(prefix)), (0.0, 1.0))
 
 
@@ -249,24 +272,26 @@ def caption(path: Path, title: str, sub: str) -> None:
     image.save(path)
 
 
-def letterbox_bar(gif: Path, name: str) -> int:
+def letterbox_bar(gif: Path) -> int:
     """Height of each black bar when the GIF's picture band spans the width."""
     w, h = size(gif)
-    lo, hi = band(name)
+    lo, hi = band(gif)
     picture = min(HEIGHT, round(WIDTH * h * (hi - lo) / w))
     return (HEIGHT - picture) // 2
 
 
-def encode_footage(gif: Path, name: str, start_s: float, seconds: float, overlay: Path,
+def encode_footage(gif: Path, start_s: float, seconds: float, overlay: Path,
                    out: Path, backdrop: bool, fade_s: float, text_in_s: float = 0.0) -> None:
     """`seconds` of `gif` from `start_s`, its picture band only, with
     `overlay` on top (faded in from `text_in_s`). As a backdrop it fills the
     frame, darkened and softened; otherwise it spans the width, letterboxed."""
-    lo, hi = band(name)
+    lo, hi = band(gif)
+    # Small GIFs are softened as a backdrop; full-size footage stays sharp.
+    soften = "gblur=sigma=3," if gif.suffix == ".gif" else ""
     picture = f"crop=iw:ih*{hi - lo:.3f}:0:ih*{lo:.3f},"
     if backdrop:
         fit = (f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
-               f"crop={WIDTH}:{HEIGHT},eq=brightness=-0.22:saturation=1.1,gblur=sigma=3,"
+               f"crop={WIDTH}:{HEIGHT},eq=brightness=-0.2:saturation=1.1,{soften}"
                f"vignette=PI/3,")
     else:
         fit = (f"scale={WIDTH}:-2:flags=lanczos,crop={WIDTH}:'min(ih,{HEIGHT})',"
@@ -284,12 +309,18 @@ def encode_footage(gif: Path, name: str, start_s: float, seconds: float, overlay
 
 
 def encode_clip(gif: Path, overlay: Path, out: Path, speed: float) -> float:
+    """The clip above its caption band; full-size footage fills the frame,
+    with the band shaded over it."""
     length = duration_s(gif) / speed
     picture = HEIGHT - BAND
+    if gif.suffix == ".gif":
+        fit = (f"scale={WIDTH}:{picture}:force_original_aspect_ratio=decrease:flags=lanczos,"
+               f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:({picture}-ih)/2:color=0x0e1117,")
+    else:
+        fit = (f"scale={WIDTH}:{HEIGHT}:flags=lanczos,"
+               f"drawbox=y={picture}:h={BAND}:color=0x0e1117@0.72:t=fill,")
     graph = (
-        f"[0:v]setpts=PTS/{speed},fps={FPS},"
-        f"scale={WIDTH}:{picture}:force_original_aspect_ratio=decrease:flags=lanczos,"
-        f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:({picture}-ih)/2:color=0x0e1117,format=yuva420p[v];"
+        f"[0:v]setpts=PTS/{speed},fps={FPS},{fit}format=yuva420p[v];"
         f"[v][1:v]overlay=0:0,format=yuv420p,"
         f"fade=t=in:st=0:d=0.35,fade=t=out:st={length - 0.35:.3f}:d=0.35[out]"
     )
@@ -315,11 +346,14 @@ def encode_still_clip(png: Path, overlay: Path, out: Path) -> float:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("media", type=Path, help="directory of the showcase GIFs (docs/media)")
     parser.add_argument("output", type=Path, help="MP4 to write")
     parser.add_argument("--preset", choices=["rne", "plateau"], default="rne",
                         help="the README showcase, or example 152's real Tokyo streets")
+    parser.add_argument("--footage", type=Path, metavar="DIR",
+                        help="full-size MP4s to use instead of the GIFs of the same names")
     parser.add_argument("--skip", action="append", default=[], metavar="GIF",
                         help="leave out a clip by its GIF name (repeatable)")
     args = parser.parse_args()
@@ -330,15 +364,15 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         segments = []
-        for k, (name, start_s, words) in enumerate(cuts):
+        for k, (name, start_s, words, cut_s) in enumerate(cuts):
             overlay, out = work / f"tag_{k:02d}.png", work / f"cut_{k:02d}.mp4"
-            gif = args.media / f"{name}.gif"
-            tag(overlay, words, letterbox_bar(gif, name))
-            encode_footage(gif, name, start_s, CUT_S, overlay, out, backdrop=False, fade_s=0.12)
+            gif = source(args.media, args.footage, name)
+            tag(overlay, words, letterbox_bar(gif))
+            encode_footage(gif, start_s, cut_s, overlay, out, backdrop=False, fade_s=0.12)
             segments.append(out)
         card(work / "intro.png", intro)
         segments.append(work / "intro.mp4")
-        encode_footage(args.media / f"{title_footage[0]}.gif", title_footage[0],
+        encode_footage(source(args.media, args.footage, title_footage[0]),
                        title_footage[1], TITLE_S, work / "intro.png", segments[-1],
                        backdrop=True, fade_s=0.4, text_in_s=0.4)
         for k, (name, speed, title, sub) in enumerate(clips):
@@ -347,12 +381,12 @@ def main() -> None:
             if name.endswith(".png"):
                 length = encode_still_clip(args.media / name, overlay, out)
             else:
-                length = encode_clip(args.media / f"{name}.gif", overlay, out, speed)
+                length = encode_clip(source(args.media, args.footage, name), overlay, out, speed)
             segments.append(out)
             print(f"{name}: {length:.1f} s", flush=True)
         card(work / "outro.png", outro)
         segments.append(work / "outro.mp4")
-        encode_footage(args.media / f"{outro_footage[0]}.gif", outro_footage[0],
+        encode_footage(source(args.media, args.footage, outro_footage[0]),
                        outro_footage[1], OUTRO_S, work / "outro.png", segments[-1],
                        backdrop=True, fade_s=0.5, text_in_s=0.3)
         listing = work / "segments.txt"

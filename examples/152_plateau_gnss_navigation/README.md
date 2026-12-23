@@ -2876,3 +2876,24 @@ cargo run --release -p plateau_gnss_navigation --features capture \
 python3 examples/152_plateau_gnss_navigation/encode.py target/152_render/shibuya docs/media/plateau-gnss-shibuya.gif --stride 4
 python3 examples/152_plateau_gnss_navigation/encode.py target/152_render/shinjuku docs/media/plateau-gnss-shinjuku.gif --stride 4
 ```
+
+### Full-size footage
+
+The promotional video (docs/README_SHOWCASE.md) uses 1280x720 footage
+without the HUD, not committed. `--render-size WxH` sets the picture size,
+`--record-period S` the time between frames, and with `--render-to` the run
+stops there, so a short scene needs only a part of the run. On four CPU cores
+with lavapipe (`apt-get install mesa-vulkan-drivers`) a frame takes a few
+seconds:
+
+```bash
+run="cargo run --release -p plateau_gnss_navigation --features capture --example 152_plateau_gnss_navigation --"
+common="--quick --lidar3d --beidou --render-cinematic --render-size 1280x720 --render-stride 1 --render target/152_hd"
+$run $common --area shibuya --render-weather --record-period 0.2 --render-to 75
+$run $common --area shinjuku --record-period 0.25 --render-from 285 --render-to 365
+mkdir -p target/promo
+for a in shibuya shinjuku; do
+    ffmpeg -framerate 30 -i target/152_hd/$a/frame_%04d.png -c:v libx264 -crf 14 \
+        -pix_fmt yuv420p target/promo/plateau-gnss-$a.mp4
+done
+```

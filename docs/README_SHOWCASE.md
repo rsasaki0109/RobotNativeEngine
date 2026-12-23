@@ -158,11 +158,16 @@ The second command leaves out the KITTI banner, whose data is
 CC BY-NC-SA 3.0 (non-commercial only). Use that cut wherever the video may
 serve a commercial purpose.
 
-`--preset plateau` cuts example 152's GIFs and stills into its own video,
-about 76 s: real Tokyo streets from open data (PLATEAU, OpenStreetMap,
-Tokyo's 2023 point cloud), the hard places (the synthetic suburb and
-tunnel among them), and the check against the UrbanNav Tokyo drive:
+`--preset plateau` is example 152's own video: real Tokyo streets from open
+data (PLATEAU, OpenStreetMap, Tokyo's 2023 point cloud), the hard places (the
+synthetic suburb and tunnel among them), and the check against the UrbanNav
+Tokyo drive. It opens on a flight through the coloured laser survey of
+Nishi-Shinjuku. That footage and the full-size robot scenes are not
+committed. Render them into one directory first, which needs no GPU but takes
+a while: `scripts/render_tokyo_pointcloud.py` for the flights, and example
+152's README ("Full-size footage") for the robot. Then:
 
 ```bash
-python3 scripts/make_promo_video.py docs/media target/plateau-promo.mp4 --preset plateau
+python3 scripts/make_promo_video.py docs/media target/plateau-promo.mp4 \
+    --preset plateau --footage target/promo
 ```

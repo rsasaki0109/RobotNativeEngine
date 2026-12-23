@@ -26,8 +26,8 @@ use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const WIDTH: u32 = 960;
-const HEIGHT: u32 = 540;
+/// The pictures' size without `--render-size`.
+const DEFAULT_SIZE: (u32, u32) = (960, 540);
 /// Satellite rays are drawn this far toward the sky, meters.
 const SKY_REACH_M: f64 = 160.0;
 
@@ -884,6 +884,21 @@ fn pitch_rad(pitch: f64) -> f64 {
     pitch.clamp(0.2, FRAC_PI_2 - 0.1)
 }
 
+/// `--render-size WxH`: the pictures' size in pixels, 960x540 without it.
+fn picture_size() -> Result<(u32, u32)> {
+    match std::env::args().skip_while(|a| a != "--render-size").nth(1) {
+        Some(text) => parse_size(&text)
+            .ok_or_else(|| format!("--render-size takes WxH, such as 1280x720, not {text}").into()),
+        None => Ok(DEFAULT_SIZE),
+    }
+}
+
+fn parse_size(text: &str) -> Option<(u32, u32)> {
+    let (w, h) = text.split_once('x')?;
+    let size = (w.parse().ok()?, h.parse().ok()?);
+    (size.0 > 0 && size.1 > 0).then_some(size)
+}
+
 fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
     let file = std::fs::File::create(path)?;
     let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), width, height);
@@ -935,11 +950,12 @@ fn minimap(city: &PlateauCity, route: &[(f64, f64)], run: &RunReport) -> serde_j
 /// the chase camera's distance and from 140 m (`--render-preview`), without
 /// running the robot.
 pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> Result<()> {
+    let (width, height) = picture_size()?;
     std::fs::create_dir_all(dir)?;
     let mut backend = WgpuRenderBackend::new()?;
     backend.set_environment(environment());
     let (scene, _) = static_city(city, route);
-    let mut camera = Camera::new(WIDTH, HEIGHT, 0.9);
+    let mut camera = Camera::new(width, height, 0.9);
     camera.far_m = if city.scenery.is_some() {
         1500.0
     } else {
@@ -963,8 +979,8 @@ pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> R
         )?;
         write_png(
             &dir.join(format!("preview_{k}.png")),
-            WIDTH,
-            HEIGHT,
+            width,
+            height,
             &image.color.rgba8,
         )?;
     }
@@ -984,6 +1000,7 @@ pub(crate) fn render(
         .skip_while(|a| a != "--render-stride")
         .nth(1)
         .map_or(Ok(2), |v| v.parse())?;
+    let (width, height) = picture_size()?;
     std::fs::create_dir_all(dir)?;
     let mut backend = WgpuRenderBackend::new()?;
     backend.set_environment(environment());
@@ -996,7 +1013,7 @@ pub(crate) fn render(
         ..GnssScene::open_sky()
     };
     let (base_scene, streets) = static_city(city, route);
-    let mut camera = Camera::new(WIDTH, HEIGHT, 0.9);
+    let mut camera = Camera::new(width, height, 0.9);
     camera.far_m = if city.scenery.is_some() {
         1500.0
     } else {
@@ -1046,7 +1063,7 @@ pub(crate) fn render(
             [0.58, 0.70, 0.93, 1.0],
         )?;
         let name = format!("frame_{k:04}.png");
-        write_png(&dir.join(&name), WIDTH, HEIGHT, &image.color.rgba8)?;
+        write_png(&dir.join(&name), width, height, &image.color.rgba8)?;
         let error =
             (frame.estimate.x_m - frame.truth.x_m).hypot(frame.estimate.y_m - frame.truth.y_m);
         let (los, nlos) = frame.epoch.as_ref().map_or((0, 0), |e| {
@@ -1102,4 +1119,17 @@ pub(crate) fn render(
     write_index(&index)?;
     println!("  wrote {} frames to {}", index.len(), dir.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_size;
+
+    #[test]
+    fn render_size_is_width_x_height() {
+        assert_eq!(parse_size("1280x720"), Some((1280, 720)));
+        for wrong in ["1280", "0x720", "1280x", "ax7", "-1x5"] {
+            assert_eq!(parse_size(wrong), None, "{wrong}");
+        }
+    }
 }

@@ -1,0 +1,1 @@
+- `scripts/render_tokyo_pointcloud.py` flies a camera through Tokyo's coloured 2023 laser survey of Nishi-Shinjuku and Shinjuku Central Park and writes a 1280x720 MP4, without a GPU. `scripts/make_promo_video.py --footage DIR` uses such full-size MP4s instead of the GIFs, and `--preset plateau` now opens on them.
