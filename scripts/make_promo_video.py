@@ -86,7 +86,7 @@ CLIPS = [
 # check against a real drive.
 PLATEAU_CLIPS = [
     ("tokyo-pointcloud-park", 1.0, "Shinjuku Central Park, tree by tree",
-     "Every point and its colour as in Tokyo's 2023 laser survey"),
+     "Drawn from the points of Tokyo's 2023 laser survey"),
     ("plateau-gnss-shibuya", 1.0, "Shibuya at rush hour, in the rain",
      "Satellite signals reflected (red) and diffracted (purple); LiDAR in cyan"),
     ("plateau-gnss-shinjuku", 1.0, "Among the Nishi-Shinjuku towers",
@@ -305,7 +305,7 @@ def encode_footage(gif: Path, start_s: float, seconds: float, overlay: Path,
     )
     run(["ffmpeg", "-y", "-i", gif, "-loop", "1", "-t", seconds, "-i", overlay,
          "-filter_complex", graph, "-map", "[out]", "-t", seconds,
-         "-c:v", "libx264", "-preset", "slow", "-crf", "20", out])
+         "-c:v", "libx264", "-preset", "slow", "-crf", "25", out])
 
 
 def encode_clip(gif: Path, overlay: Path, out: Path, speed: float) -> float:
@@ -326,7 +326,7 @@ def encode_clip(gif: Path, overlay: Path, out: Path, speed: float) -> float:
     )
     run(["ffmpeg", "-y", "-i", gif, "-loop", "1", "-t", f"{length:.3f}", "-i", overlay,
          "-filter_complex", graph, "-map", "[out]", "-t", f"{length:.3f}",
-         "-c:v", "libx264", "-preset", "slow", "-crf", "20", out])
+         "-c:v", "libx264", "-preset", "slow", "-crf", "25", out])
     return length
 
 
@@ -341,7 +341,7 @@ def encode_still_clip(png: Path, overlay: Path, out: Path) -> float:
     )
     run(["ffmpeg", "-y", "-loop", "1", "-t", STILL_S, "-i", png, "-loop", "1", "-t", STILL_S,
          "-i", overlay, "-filter_complex", graph, "-map", "[out]", "-t", STILL_S,
-         "-c:v", "libx264", "-preset", "slow", "-crf", "20", out])
+         "-c:v", "libx264", "-preset", "slow", "-crf", "25", out])
     return STILL_S
 
 

@@ -5,7 +5,8 @@ The Tokyo Metropolitan Government's 2023 survey (CC BY 4.0, see
 fetch_open_geodata.py) has every point's photographed colour, so Nishi-Shinjuku
 can be shown as surveyed, without a model of it. A software splatter draws it
 (no GPU): each point covers its own spacing, the nearest wins, and eye-dome
-lighting shades the depth steps so that shapes read.
+lighting shades the depth steps so that shapes read. For the picture's sake,
+contrast is raised and small gaps between a surface's points are closed.
 
     python3 scripts/fetch_open_geodata.py tokyopc --sheets 09LD1637 09LD1638 \\
         09LD1639 09LD1647 09LD1648 09LD1649 09LD1657 09LD1658 09LD1659
