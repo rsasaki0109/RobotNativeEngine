@@ -1781,6 +1781,28 @@ third flight that sent drone 3 to another view at 89 s, every later revisit
 met another drone, and the drones gave way less. With one flight each, the
 0.03 m left to the first are not a difference to rely on.
 
+###### Touching down
+
+About one landing in six was reported on a step of 25 cm. The steps were
+cells of the collision grid on ground that slopes by a degree or so; the
+report now looks at the triangles under the legs. Of 238 recorded landings,
+38 had been called uneven; two were, both across the seam between
+neighbouring roofs (an 18 cm step, a 20 cm gap 10 m deep, which had passed
+as flat). The 1 m map shows neither, and nothing avoids them yet.
+
+One landing in the full flights above was wrong in another way: the
+estimated height had sunk by about 1.6 m, the descent aimed 1.5 m under
+where the ground should be on that estimate, and the drone stopped 20 cm
+up and counted as landed. Now it goes on down until the legs touch. Short
+flights with the estimate made to sink after the site was chosen, with the
+body's height over the ground at the end (0.1 to 0.35 m
+when it stands):
+
+| estimate sinks by | before | now |
+| --- | --- | --- |
+| 1.6 m | 0.63 m | 0.13 m |
+| 3 m | 1.35 m | 0.13 m |
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

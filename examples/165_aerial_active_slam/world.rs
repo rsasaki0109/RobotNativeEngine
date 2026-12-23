@@ -23,6 +23,8 @@ pub(crate) struct Stage {
     pub(crate) lattice: Lattice,
     /// Voxels the stage's surface passes through.
     surface: Vec<bool>,
+    /// That surface.
+    triangles: Vec<[Vec3; 3]>,
     /// Collision grid, one bit a cell, from `fine_min`.
     fine: Vec<u64>,
     fine_min: Vec3,
@@ -111,6 +113,7 @@ impl Stage {
             render,
             lattice,
             surface,
+            triangles: triangles.to_vec(),
             fine,
             fine_min,
             fine_n,
@@ -203,30 +206,45 @@ impl Stage {
         false
     }
 
-    /// The height of the stage's top surface under `at` within `radius`
-    /// (highest and lowest), for judging a landing.
+    /// The lowest and highest the stage's surface is under `at` within
+    /// `radius`, for judging a landing. On the triangles themselves: the
+    /// collision grid makes steps of its cells out of a slope.
     pub(crate) fn support(&self, at: Vec3, radius: f64) -> Option<(f64, f64)> {
-        let fine_m = scale().fine_m;
-        let r = (radius / fine_m).ceil() as i64;
-        let c = fine_coords(self.fine_min, self.fine_n, at)?;
         let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
-        for a in -r..=r {
-            for d in -r..=r {
-                let (x, z) = (c.0 + a, c.2 + d);
-                if x < 0 || z < 0 || x as usize >= self.fine_n.0 || z as usize >= self.fine_n.2 {
+        for ring in 0..=2 {
+            for i in 0..if ring == 0 { 1 } else { 8 } {
+                let r = radius * f64::from(ring) / 2.0;
+                let (sin, cos) = (std::f64::consts::TAU * f64::from(i) / 8.0).sin_cos();
+                let (x, z) = (at.x + r * cos, at.z + r * sin);
+                let top = self
+                    .triangles
+                    .iter()
+                    .filter_map(|t| height_on(t, x, z))
+                    .filter(|h| *h <= at.y + radius)
+                    .fold(f64::NEG_INFINITY, f64::max);
+                if top == f64::NEG_INFINITY {
                     return None;
                 }
-                let (x, z) = (x as usize, z as usize);
-                let top = (0..=c.1.max(0) as usize)
-                    .rev()
-                    .find(|&y| self.fine_at(x, y, z))?;
-                let h = self.fine_min.y + (top as f64 + 1.0) * fine_m;
-                lo = lo.min(h);
-                hi = hi.max(h);
+                (lo, hi) = (lo.min(top), hi.max(top));
             }
         }
         Some((lo, hi))
     }
+}
+
+/// The height of triangle `t` over (`x`, `z`), if it lies over it and is not
+/// upright.
+fn height_on(t: &[Vec3; 3], x: f64, z: f64) -> Option<f64> {
+    let [a, b, c] = *t;
+    let area = (b.x - a.x) * (c.z - a.z) - (c.x - a.x) * (b.z - a.z);
+    if area.abs() < 1e-9 {
+        return None;
+    }
+    let v = ((x - a.x) * (c.z - a.z) - (c.x - a.x) * (z - a.z)) / area;
+    let w = ((b.x - a.x) * (z - a.z) - (x - a.x) * (b.z - a.z)) / area;
+    let inside = -1e-9;
+    (v >= inside && w >= inside && v + w <= 1.0 - inside)
+        .then_some(a.y + (b.y - a.y) * v + (c.y - a.y) * w)
 }
 
 fn fine_coords(min: Vec3, n: (usize, usize, usize), p: Vec3) -> Option<(i64, i64, i64)> {
@@ -379,5 +397,48 @@ impl Coverage {
 
     pub(crate) const fn observable_count(&self) -> usize {
         self.observable_count
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two triangles over x and z from -1 to 1, at heights `h(x)`.
+    fn sheet(x: (f64, f64), h: impl Fn(f64) -> f64) -> [[Vec3; 3]; 2] {
+        let at = |x: f64, z: f64| Vec3::new(x, h(x), z);
+        [
+            [at(x.0, -1.0), at(x.0, 1.0), at(x.1, -1.0)],
+            [at(x.1, -1.0), at(x.0, 1.0), at(x.1, 1.0)],
+        ]
+    }
+
+    fn stage(triangles: &[[Vec3; 3]]) -> Stage {
+        let corner = Vec3::new(1.0, 1.0, 1.0);
+        Stage::new(RenderScene::new(), triangles, -corner, corner, -1.0)
+    }
+
+    #[test]
+    fn a_gentle_slope_is_no_step_but_a_kerb_is() {
+        // 2 degrees, through a boundary between the grid's cells.
+        let slope = stage(&sheet((-1.0, 1.0), |x| 0.035 * x));
+        let (lo, hi) = slope.support(Vec3::new(0.0, 0.3, 0.0), 0.25).unwrap();
+        assert!((hi - lo - 0.5 * 0.035).abs() < 1e-6, "{lo} {hi}");
+
+        let mut kerb = sheet((-1.0, 0.1), |_| 0.0).to_vec();
+        kerb.extend(sheet((0.1, 1.0), |_| 0.2));
+        let (lo, hi) = stage(&kerb)
+            .support(Vec3::new(0.0, 0.3, 0.0), 0.25)
+            .unwrap();
+        assert!((lo.abs() < 1e-9) && (hi - 0.2).abs() < 1e-9, "{lo} {hi}");
+    }
+
+    #[test]
+    fn what_is_overhead_is_no_support() {
+        let mut roofed = sheet((-1.0, 1.0), |_| 0.0).to_vec();
+        roofed.extend(sheet((-1.0, 1.0), |_| 0.8));
+        let at = Vec3::new(0.0, 0.3, 0.0);
+        assert_eq!(stage(&roofed).support(at, 0.1), Some((0.0, 0.0)));
+        assert_eq!(stage(&[]).support(at, 0.1), None);
     }
 }

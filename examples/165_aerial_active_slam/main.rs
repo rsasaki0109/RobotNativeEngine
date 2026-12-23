@@ -66,6 +66,8 @@ const HOLD_S: f64 = 0.5;
 /// How straight down (cosine from the vertical) a contact while descending
 /// must be to count as a touchdown.
 const TOUCHDOWN_COS: f64 = 0.7;
+/// A landing is flat if the ground under the legs is within this (m).
+const FLAT_M: f64 = 0.05;
 /// Time after `--time` for the flight to the landing site and the descent.
 const LANDING_TIME_S: f64 = 120.0;
 /// An image with less of it textured than this shows the VIO next to
@@ -225,6 +227,13 @@ fn pick_anchor(
 fn taken(goal: Vec3, others: &[Vec3]) -> bool {
     let room_m = scale().keep_apart_m + scale().arrive_m;
     others.iter().any(|o| (*o - goal).length() < room_m)
+}
+
+/// The height to steer for on the way down to a site at height `site_m`, from
+/// `at_m` on the estimate: a little below where the drone should stand, and
+/// once it is there and has not touched, always that much farther down.
+fn descend_to_m(at_m: f64, site_m: f64) -> f64 {
+    at_m.min(site_m + scale().rest_height_m) - scale().descend_below_m
 }
 
 /// Metres since its last meeting after which a drone goes to meet
@@ -918,11 +927,10 @@ impl Drone {
             }
             Phase::Descend { site } => {
                 self.radius = scale().legs_radius_m;
-                self.target =
-                    site + Vec3::new(0.0, scale().rest_height_m - scale().descend_below_m, 0.0);
-                if at.y - (site.y + scale().rest_height_m) < 0.03
-                    && self.rig.velocity().length() < 0.05
-                {
+                self.target = Vec3::new(site.x, descend_to_m(at.y, site.y), site.z);
+                // Only the ground ends it: the estimated height can be off
+                // by more than the legs are long.
+                if self.rig.in_contact() && self.rig.velocity().length() < 0.05 {
                     Phase::Landed
                 } else {
                     Phase::Descend { site }
@@ -969,11 +977,16 @@ impl Drone {
     fn report(self, m: &Mission, server: bool) {
         let tag = self.tag(m);
         let truth = self.rig.truth().translation;
-        let landing = match m.stage.support(truth, 0.12) {
+        // A body at rest is up to half a cell of the collision grid higher.
+        let standing_m = scale().rest_height_m + 0.5 * scale().fine_m;
+        let landing = match m.stage.support(truth, scale().legs_radius_m) {
             _ if self.rig.time_s() >= m.max_time_s + LANDING_TIME_S => {
                 "NOT landed (out of time)".to_string()
             }
-            Some((lo, hi)) if hi - lo < 0.05 && (truth.y - hi) < 0.25 => {
+            Some((_, hi)) if truth.y - hi > standing_m => {
+                format!("NOT down: {:.2} m over the ground", truth.y - hi)
+            }
+            Some((lo, hi)) if hi - lo < FLAT_M => {
                 if hi < 0.1 {
                     "on the floor, flat".to_string()
                 } else {
@@ -981,7 +994,7 @@ impl Drone {
                 }
             }
             Some((lo, hi)) => format!(
-                "NOT flat: support {lo:.2}-{hi:.2} m, body at {:.2} m",
+                "NOT flat: support from {lo:.2} to {hi:.2} m, body at {:.2} m",
                 truth.y
             ),
             None => "outside the map".to_string(),
@@ -1421,6 +1434,19 @@ mod tests {
             ),
         };
         (snapshot, 0.0)
+    }
+
+    #[test]
+    fn the_descent_goes_on_past_where_the_ground_should_be() {
+        let (site_m, below_m) = (2.0, scale().descend_below_m);
+        let stand_m = site_m + scale().rest_height_m;
+        // Above it, down to just under the site however high.
+        for at_m in [stand_m + 5.0, stand_m] {
+            assert!((descend_to_m(at_m, site_m) - (stand_m - below_m)).abs() < 1e-9);
+        }
+        // The estimate says it is in the ground, and nothing touched.
+        let at_m = stand_m - 1.6;
+        assert!((descend_to_m(at_m, site_m) - (at_m - below_m)).abs() < 1e-9);
     }
 
     #[test]
