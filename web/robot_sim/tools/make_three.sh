@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Rebuilds vendor/three.js: three.js r186 and OrbitControls, only the classes in three_entry.js,
+# Rebuilds vendor/three.js: three.js r186 and OrbitControls and GLTFLoader, only the classes in three_entry.js,
 # bundled and minified with esbuild (needs npm). The bundle is committed; run this when the page
 # needs another class.
 set -euo pipefail

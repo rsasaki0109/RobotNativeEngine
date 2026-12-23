@@ -724,8 +724,12 @@ The URDF importer now resolves robot-level named material colors, including
 forward references, while preserving inline-color precedence. G1's `dark`
 (0.2 RGB) and `white` (0.7 RGB) panels therefore use their authored colors
 instead of a uniform fallback gray. This applies to normal scene rendering
-and native-recording playback; no custom palette or dynamics change is used.
-The native GIF is regenerated from the same recorded poses with these colors.
+and native-recording playback of the STL model.
+
+The committed native GIF draws the same recorded poses with
+`g1_23dof.rne.visual.urdf`, which replaces those colors with
+[RNE's own finishes](../assets/robots/g1_description/PROVENANCE.md); the
+dynamics are unchanged.
 
 ### Full-contact native model preparation
 

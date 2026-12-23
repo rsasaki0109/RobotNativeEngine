@@ -1,10 +1,10 @@
 // The page: the 3D view (three.js), the robot's map and depth image, and the controls. The
 // simulation runs in worker.js; this file only draws what it sends and forwards the controls.
 import {
-  AmbientLight, ArrowHelper, BoxGeometry, BufferAttribute, BufferGeometry, CapsuleGeometry, Color,
-  CylinderGeometry, DirectionalLight, Group, HemisphereLight, Line,
+  AmbientLight, ArrowHelper, BoxGeometry, BufferAttribute, BufferGeometry, CanvasTexture, CapsuleGeometry, Color,
+  CylinderGeometry, DirectionalLight, GLTFLoader, Group, HemisphereLight, Line,
   LineBasicMaterial, Mesh, MeshStandardMaterial, OrbitControls, PCFShadowMap, PerspectiveCamera,
-  Plane, Points, PointsMaterial, Raycaster, RingGeometry, MeshBasicMaterial, Scene, SphereGeometry,
+  PlaneGeometry, Points, PointsMaterial, Raycaster, RingGeometry, MeshBasicMaterial, Scene, SphereGeometry,
   SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from './vendor/three.js';
 
@@ -86,34 +86,110 @@ renderer.outputColorSpace = SRGBColorSpace;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = PCFShadowMap;
 const scene = new Scene();
-scene.background = new Color(0x0e1012);
+scene.background = new Color(0x242e3a);
 const camera = new PerspectiveCamera(50, 1, 0.05, 100);
 camera.up.set(0, 0, 1);
-camera.position.set(-0.6, -2.2, 3.2);
+const portrait = canvas.parentElement.clientWidth < canvas.parentElement.clientHeight;
+camera.position.set(3.68, -0.45, 2.18);
 const controls = new OrbitControls(camera, canvas);
-controls.target.set(1.6, 1.6, 0.3);
+controls.target.set(1.54, 2.35, 0.39);
+if (portrait) {
+  camera.position.set(0.26, -0.55, 2.06);
+  controls.target.set(1.85, 2.37, 0.44);
+}
 controls.enableDamping = true;
-scene.add(new HemisphereLight(0xdfe7ef, 0x2a2622, 1.1));
-scene.add(new AmbientLight(0xffffff, 0.25));
-const sun = new DirectionalLight(0xffffff, 1.6);
-sun.position.set(3, -2, 9);
+const sky = new HemisphereLight(0xfff9f1, 0xbcafab, 1.85);
+sky.position.set(0, 0, 1);
+scene.add(sky);
+scene.add(new AmbientLight(0xd9ebff, 0.52));
+const sun = new DirectionalLight(0xffeddb, 2.0);
+sun.position.set(8, 0, 8);
 sun.target.position.set(5, 4, 0);
 sun.castShadow = true;
+sun.shadow.normalBias = 0.006;
+sun.shadow.bias = -0.00015;
+sun.shadow.radius = 3;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 20 });
 scene.add(sun, sun.target);
 
 let bodies = [];
 let robotBase = -1;
-// What a click for a place can land on: the floor and the furniture (not the robot or walls).
+// Cache promises too, so a restart (or the second chair) can join a pending load.
+// Clones share the cached geometry, materials and textures for the page's lifetime.
+const models = new Map();
+const loader = new GLTFLoader();
+function model(name) {
+  const file = name.replace(/ (left|right|1|2)$/, '').replaceAll(' ', '_');
+  if (!models.has(file)) {
+    const load = loader.loadAsync(`./models/${file}.glb`).then(({ scene: root }) => {
+      root.rotation.x = Math.PI / 2; // glTF Y up to body Z up
+      root.traverse((mesh) => {
+        if (!mesh.isMesh) return;
+        mesh.castShadow = name !== 'floor';
+        mesh.receiveShadow = true;
+        if (name === 'walls') {
+          mesh.material.transparent = true;
+          mesh.material.opacity = 0.68;
+          mesh.material.depthWrite = false;
+        }
+      });
+      return root;
+    }).catch(() => null);
+    models.set(file, load);
+  }
+  return models.get(file);
+}
+
+// Start the foreground assets while the worker initializes.
+for (const name of ['floor', 'sofa', 'coffee table']) model(name);
+
+// Soften the contact shadow under the chassis and tyres.
+// Share a single decal across runs. It never participates in picking.
+function contactShadow() {
+  const texture = document.createElement('canvas');
+  texture.width = texture.height = 128;
+  const ctx = texture.getContext('2d');
+  const fade = ctx.createRadialGradient(64, 64, 20, 64, 64, 64);
+  fade.addColorStop(0, 'rgba(0,0,0,0.54)');
+  fade.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = fade;
+  ctx.fillRect(0, 0, 128, 128);
+  const material = new MeshBasicMaterial({ map: new CanvasTexture(texture), transparent: true, depthWrite: false });
+  return new Mesh(new PlaneGeometry(0.82, 0.76), material);
+}
+const contact = contactShadow();
+contact.visible = false;
+scene.add(contact);
+
 let surfaces = [];
-function buildScene(desc) {
-  for (const b of bodies) scene.remove(b);
+let tableTops = [];
+function markDestination(marker, [x, y]) {
+  // Status has XY only. Drawing the ring at floor height shifts it in perspective.
+  const top = tableTops.find(({ min, max }) =>
+    x >= min[0] && x <= max[0] && y >= min[1] && y <= max[1]);
+  marker.position.set(x, y, (top?.height_m ?? 0) + 0.01);
+}
+
+function buildScene(desc, layout) {
+  tableTops = layout.surfaces;
+  for (const group of bodies) {
+    scene.remove(group);
+    // Only the first child (the collider proxy) owns its resources.
+    group.children[0].traverse((mesh) => {
+      if (mesh.isMesh) {
+        mesh.geometry.dispose();
+        mesh.material.dispose();
+      }
+    });
+  }
   surfaces = [];
   bodies = desc.map((body, i) => {
     const group = new Group();
+    const proxy = new Group();
+    group.add(proxy);
     if (body.name === 'robot base') robotBase = i;
-    if (!body.name.startsWith('robot') && body.name !== 'walls') surfaces.push(group);
+    if (!body.dynamic && body.name !== 'walls') surfaces.push(proxy);
     for (const part of body.parts) {
       const [a, b, c] = part.size;
       let geometry;
@@ -134,9 +210,23 @@ function buildScene(desc) {
       mesh.quaternion.fromArray(part.quat);
       mesh.castShadow = body.name !== 'floor';
       mesh.receiveShadow = true;
-      group.add(mesh);
+      proxy.add(mesh);
     }
     scene.add(group);
+    model(body.name).then((root) => {
+      if (!root || !group.parent) return; // failed or replaced by Restart
+      const visual = root.clone();
+      // The fixed fridge replaces the removable bay at the end of the counter.
+      if (body.name === 'counter' && desc.some((b) => b.name === 'fridge')) {
+        visual.traverse((part) => {
+          if (part.material?.name === 'End bay') part.visible = false;
+        });
+      }
+      // Half a turn around body X puts the tread hub and the pad on the opposite side.
+      if (body.name.endsWith(' right')) visual.rotateX(Math.PI);
+      group.add(visual);
+      proxy.visible = false;
+    });
     return group;
   });
 }
@@ -144,15 +234,25 @@ function buildScene(desc) {
 function points(color, size) {
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(new Float32Array(0), 3));
-  const p = new Points(geometry, new PointsMaterial({ color, size, sizeAttenuation: true, depthWrite: false }));
+  const p = new Points(geometry, new PointsMaterial({ color, size, sizeAttenuation: true, transparent: true, depthWrite: false }));
   p.frustumCulled = false;
+  p.renderOrder = 1; // Keep returns bright through translucent walls.
   scene.add(p);
   return p;
 }
 const lidarPoints = points(0xff5d8f, 0.045);
 const depthPoints = points(0x4fb6e0, 0.03);
+// Reuse the GPU buffers across sensor updates and restarts.
 function setPoints(p, data) {
-  p.geometry.setAttribute('position', new BufferAttribute(data, 3));
+  let position = p.geometry.getAttribute('position');
+  if (!position || position.array.length < data.length) {
+    p.geometry.dispose();
+    position = new BufferAttribute(new Float32Array(data.length), 3);
+    p.geometry.setAttribute('position', position);
+  }
+  position.array.set(data);
+  position.needsUpdate = true;
+  p.geometry.setDrawRange(0, data.length / 3);
 }
 const pathLine = new Line(new BufferGeometry(), new LineBasicMaterial({ color: 0x6cc48a }));
 pathLine.frustumCulled = false;
@@ -360,9 +460,8 @@ addEventListener('keyup', (e) => {
 });
 addEventListener('blur', () => { if (keys.size) { keys.clear(); updateDrive(); } });
 
-// Clicking the floor in goal mode; dragging still orbits.
+// Picking a destination in the 3D view; dragging still orbits.
 const raycaster = new Raycaster();
-const floorPlane = new Plane(new Vector3(0, 0, 1), 0);
 let down = null;
 canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
 canvas.addEventListener('pointerup', (e) => {
@@ -371,14 +470,10 @@ canvas.addEventListener('pointerup', (e) => {
   const r = canvas.getBoundingClientRect();
   const ndc = new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
-  if (placing) {
-    // The first thing under the pointer: a table top or the floor.
-    const hits = raycaster.intersectObjects(surfaces, true);
-    if (hits.length) sendPlace(hits[0].point.x, hits[0].point.y);
-    return;
-  }
-  const hit = new Vector3();
-  if (raycaster.ray.intersectPlane(floorPlane, hit)) sendGoal(hit.x, hit.y);
+  // Raycaster visits invisible children. The fixed collider proxies keep the exact
+  // work surfaces pickable through trim, markers, the arm and loose objects.
+  const [hit] = raycaster.intersectObjects(surfaces, true);
+  if (hit) (placing ? sendPlace : sendGoal)(hit.point.x, hit.point.y);
 });
 
 $('stow').onclick = () => send({ type: 'arm', preset: 'stow' });
@@ -451,7 +546,7 @@ function showStatus(s) {
 worker.onmessage = (event) => {
   const m = event.data;
   if (m.type === 'ready') start();
-  else if (m.type === 'scene') buildScene(m.scene);
+  else if (m.type === 'scene') buildScene(m.scene, m.layout);
   else if (m.type === 'error') { $('error').hidden = false; $('error').textContent = m.message; }
   else if (m.type === 'reach') $('reach-note').textContent = m.ok ? (lang === 'ja' ? JA['reach-hint'] : english.get($('reach-note'))) : t('reach-fail');
   else if (m.type === 'frame') {
@@ -460,6 +555,10 @@ worker.onmessage = (event) => {
       bodies[i].position.set(p[7 * i], p[7 * i + 1], p[7 * i + 2]);
       bodies[i].quaternion.set(p[7 * i + 3], p[7 * i + 4], p[7 * i + 5], p[7 * i + 6]);
     }
+    const base = bodies[robotBase];
+    contact.visible = true;
+    contact.position.set(base.position.x, base.position.y, 0.001);
+    contact.rotation.z = base.rotation.z;
     if (m.lidar) setPoints(lidarPoints, m.lidar);
     if (m.depth) setPoints(depthPoints, m.depth);
     if (m.depthImage) drawDepth(m.depthImage);
@@ -489,12 +588,12 @@ function render() {
     const path = s.path;
     const pts = new Float32Array((path.length / 2) * 3);
     for (let i = 0; i < path.length / 2; i++) pts.set([path[2 * i], path[2 * i + 1], 0.012], 3 * i);
-    pathLine.geometry.setAttribute('position', new BufferAttribute(pts, 3));
+    setPoints(pathLine, pts);
     showSeen(s.objects);
     placeMarker.visible = !!(s.job && s.job.place);
-    if (placeMarker.visible) placeMarker.position.set(s.job.place[0], s.job.place[1], 0.02);
+    if (placeMarker.visible) markDestination(placeMarker, s.job.place);
     goalRing.visible = !!s.goal;
-    if (s.goal) goalRing.position.set(s.goal[0], s.goal[1], 0.01);
+    if (s.goal) markDestination(goalRing, s.goal);
     estimateArrow.position.set(s.estimate[0], s.estimate[1], 1.15);
     estimateArrow.setDirection(new Vector3(Math.cos(s.estimate[2]), Math.sin(s.estimate[2]), 0));
     if (follow && robotBase >= 0) {

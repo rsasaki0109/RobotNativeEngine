@@ -26,19 +26,35 @@ observation state.
 | Showcase | GIF / poster | GIF bytes | poster bytes | poster size |
 | --- | --- | ---: | ---: | ---: |
 | Real indoor 3DGS mobile manipulation | `house-mobile-manipulation.gif` / `.png` | 1,158,109 | 737,087 | 960 x 540 |
-| OpenArm v2 bimanual control | `showcase-openarm.gif` / `.png` | 1,983,788 | 56,163 | 960 x 540 |
-| Factory inspection | `showcase-factory.gif` / `.png` | 2,638,709 | 88,762 | 960 x 540 |
-| Go2 turns a door knob | `showcase-go2-door.gif` / `.png` | 1,247,917 | 124,167 | 960 x 540 |
+| OpenArm v2 bimanual control | `showcase-openarm.gif` / `.png` | 1,973,054 | 231,268 | 960 x 540 |
+| Factory inspection | `showcase-factory.gif` / `.png` | 2,449,169 | 236,361 | 960 x 540 |
+| Go2 turns a door knob | `showcase-go2-door.gif` / `.png` | 1,244,504 | 123,865 | 960 x 540 |
 | PLATEAU UAV RGB-D flight | `showcase-uav.gif` / `.png` | 4,451,885 | 585,765 | 960 x 540 |
 
-The current GIF total is **11,480,408 bytes**. There is no size budget (GitHub
+The current GIF total is **11,276,721 bytes**. There is no size budget (GitHub
 serves repository files up to 100 MB), but `showcase-media-check` verifies each
 GIF's exact size and hash, so regeneration must update the manifest in the same
 change.
 
+## Montage (outside the catalog)
+
+The montage at the top of the README, `rne-montage.webp` / `.mp4` / `.png`, is
+cut from captures already in `docs/media` by
+[`tools/make_readme_montage.py`](../tools/make_readme_montage.py), which lists
+every shot, crop and speed-up. It renders nothing itself. Captures made from
+non-commercial data (KITTI, OverMaps360) are kept out of it. The apartment shot
+uses [ReplicaCAD](https://aihabitat.org/datasets/replica_cad/) (CC BY 4.0).
+Rerun the script after regenerating a capture it uses:
+
+```bash
+python3 tools/make_readme_montage.py
+```
+
+The `web-*.webp` stills are screenshots of the published browser simulators.
+
 ## KITTI street hero (outside the catalog)
 
-The banner above the showcase, `kitti-splat-hero.gif` / `.png`, is a 3DGS
+The banner at the top of the showcase, `kitti-splat-hero.gif` / `.png`, is a 3DGS
 reconstruction of KITTI raw drive 0018 driven by examples 161 and 162. Its
 inputs (the KITTI recording, the trained splats and the car assets) cannot be
 committed: KITTI is CC BY-NC-SA 3.0, non-commercial only. So it has no headless

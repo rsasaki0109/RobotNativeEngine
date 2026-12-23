@@ -162,11 +162,11 @@ Example 130 walks the Go2 on `UnitreeGo2ModelTrot` around a table in a
 
 | Measure | Model, walking | Recordings, walking |
 | --- | --- | --- |
-| Returns per frame | 12,258 | about 11,800 (EIL_Box) |
-| No return, 24° / 32° / 40° / 44° / 48° | 0.336 / 0.486 / 0.698 / 0.789 / 0.987 | 0.338–0.489 / 0.410–0.553 / 0.673–0.709 / 0.772–0.794 / 0.991–0.995 |
+| Returns per frame | 12,725 | about 11,800 (EIL_Box) |
+| No return, 24° / 32° / 40° / 44° / 48° | 0.308 / 0.404 / 0.663 / 0.775 / 0.987 | 0.338–0.489 / 0.410–0.553 / 0.673–0.709 / 0.772–0.794 / 0.991–0.995 |
 
-The walk takes 74.4 s, keeps at least 0.88 m from walls and furniture, and the
-body never drops below 0.263 m.
+The walk takes 58.8 s, keeps at least 0.86 m from walls and furniture, and the
+body never drops below 0.307 m.
 
 ## Navigating on the Mid-360
 
@@ -194,14 +194,14 @@ as traversable, and replans every second.
 
 | Measure | Result |
 | --- | --- |
-| Goals reached | 2 / 2 in 85.2 s, 0.25 m and 0.28 m from them |
-| Localization error | 0.042 m RMS, 0.060 m worst |
-| Leg odometry alone | 7.1 m worst |
+| Goals reached | 2 / 2 in 67.1 s, 0.30 m and 0.23 m from them |
+| Localization error | 0.036 m RMS, 0.057 m worst |
+| Leg odometry alone | 5.7 m worst |
 
 The rooms carry furniture (a sofa, plants, a counter) whose colliders are the
 envelopes the dressed render draws inside; see [GO2_DOOR.md](GO2_DOOR.md#dressed-interior).
-| Clearance | at least 0.41 m |
-| Occupied map cells within 10 cm of a real obstacle | 100 % of 1,065 |
+| Clearance | at least 0.40 m |
+| Occupied map cells within 10 cm of a real obstacle | 100 % of 1,004 |
 
 ## Exploring on the Mid-360
 

@@ -1,8 +1,9 @@
 {
   "rollout_sha256": "b549cfc8448eb559b661bfbbfa4f2dc5fe7f250e1ae3794c772a63eb822948cf",
   "visual_urdf_sha256": "b462e1367ccb50f148db8c82f93421cb3f47497b10b735e891d2c9d000870cfc",
+  "rendered_urdf_sha256": "42d4a59a996ad2749670f5bbb30dcd547620f5c18264075ce7d7a665e2d02799",
   "gif_path": "docs/media/unitree-g1-robosim-native-backflip.gif",
-  "gif_sha256": "0611474faa6cb8632a1b88205c64d96291c1e07dd9c7c24d78ea5df5effefed2",
+  "gif_sha256": "6bb12fb0d60d9b0b388172798acd240a35bf7e34578343fd78e8e5d0dacecfd8",
   "gif_frame_count": 204,
   "gif_duration_ms": 15210,
   "source_physics_frame_count": 1600,

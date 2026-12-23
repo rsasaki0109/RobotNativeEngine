@@ -40,8 +40,8 @@
   },
   "policy_weights_sha256": "77056bd2f7f819cba00d5b6b76eb2ec66d42d8b4a4f5b258aeac8ea655c2875a",
   "artifacts": {
-    "gif_sha256": "60e59c64bfe7f09e1096bc687bbbd475b083aa212183e5854c6769315e034d4d",
-    "poster_sha256": "f4961a0e9bf3cc09efaab6be44f6706ba2600a4e5c48d3f91e90c410e6354a56",
+    "gif_sha256": "265afc05b6665d1c1561b49c820552f8c476378318cba6e14e848fdeae23b55f",
+    "poster_sha256": "682682fdd54d78852654b53dceb9233d4416099b2bca007968dc01de96d35127",
     "frame_count": 125,
     "width": 960,
     "height": 540,
