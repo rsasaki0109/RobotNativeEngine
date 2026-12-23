@@ -1759,25 +1759,27 @@ by 0.2 s, the next views went to the other drones, and the rest of the
 flight differed. Flights without giving way differ as much from one
 revisit distance to the next (45.8 % at 145 m, 53.3 % at 152 m).
 
-A full flight (visloc-rs, `--meet`, 150 m between revisits), one each:
+Full flights (visloc-rs, `--meet`, 150 m between revisits), one each:
 
-| | without | with |
-| --- | --- | --- |
-| drones closest | 1.6 m | 5.8 m |
-| surface seen | 46.4 % | 52.6 % |
-| map error, joint, drones 1 / 2 / 3 | 0.15 / 0.17 / 0.31 m | 0.38 / 0.17 / 0.32 m |
-| the same, mean | 0.21 m | 0.29 m |
-| meetings | 4 | 1 |
-| gave way | | 19 s in all |
+| | not giving way | giving way | and views to go back to kept clear |
+| --- | --- | --- | --- |
+| drones closest | 1.6 m | 5.8 m | 6.4 m |
+| surface seen | 46.4 % | 52.6 % | 50.2 % |
+| map error, joint, drones 1 / 2 / 3 | 0.15 / 0.17 / 0.31 m | 0.38 / 0.17 / 0.32 m | 0.22 / 0.18 / 0.33 m |
+| the same, mean | 0.21 m | 0.29 m | 0.24 m |
+| meetings | 4 | 1 | 3 |
+| gave way, all drones | | 19 s | 5 s |
 
-The gap holds on estimates 0.5 to 0.7 m off on average. The map got worse
-with fewer meetings, and one of them was lost to giving way: at 205 s two
-drones set out within 0.3 s for the same place, one to another drone's view
-and one to its own, and the first had to stay 6 m off the second and never
-arrived. Views and landing sites kept clear of where the others go, the
-views to go back to did not. Now they do (`taken`): a drone passes over one
-where another is or is going. The short flights have no meetings and cannot
-show this; a full flight with it is still to come.
+The gap holds on estimates 0.3 to 0.7 m off on average. In the second
+flight the map got worse with fewer meetings, and one of them was lost to
+giving way: at 205 s two drones set out within 0.3 s for the same place,
+one to another drone's view and one to its own, and the first had to stay
+6 m off the second and never arrived. Views and landing sites kept clear of
+where the others go, the views to go back to did not. Now they do
+(`taken`): a drone passes over one where another is or is going. In the
+third flight that sent drone 3 to another view at 89 s, every later revisit
+met another drone, and the drones gave way less. With one flight each, the
+0.03 m left to the first are not a difference to rely on.
 
 ## Decisions
 
