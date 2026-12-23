@@ -1726,6 +1726,39 @@ the drones gave way to each other:
 One flight each: the map is as good as before, and the coverage agrees
 with the small gain above without proving it.
 
+###### Giving way in flight
+
+Each drone looks 4 s ahead at where it and the others are heading and, if
+that brings two within 6 m, flies the velocity nearest to the one it wanted
+that does not (`avoid.rs`). They share estimated positions and velocities.
+A drone taking off, descending or landed does not give way.
+
+The twelve flights above with voxels / (path + 12 m), again with giving
+way (true poses, no visloc-rs):
+
+| revisit after | closest, without | closest, with | seen, without | seen, with | gave way |
+| --- | --- | --- | --- | --- | --- |
+| 125 m | 12.6 m | 12.6 m | 41.2 % | 41.2 % | 0 s |
+| 130 m | 6.1 m | 6.5 m | 41.2 % | 41.1 % | 1.3 s |
+| 135 m | 11.4 m | 11.4 m | 47.6 % | 47.6 % | 0 s |
+| 138 m | 12.6 m | 12.6 m | 47.9 % | 47.9 % | 0 s |
+| 142 m | 11.1 m | 11.1 m | 44.9 % | 44.9 % | 0 s |
+| 145 m | 8.8 m | 9.1 m | 45.8 % | 45.4 % | 3.1 s |
+| 152 m | 12.5 m | 8.5 m | 53.3 % | 46.3 % | 0.7 s |
+| 155 m | 12.5 m | 6.5 m | 53.6 % | 46.5 % | 2.6 s |
+| 162 m | 2.8 m | 6.1 m | 48.5 % | 47.9 % | 11.7 s |
+| 165 m | 8.1 m | 8.1 m | 47.5 % | 47.5 % | 0 s |
+| 170 m | 6.7 m | 7.3 m | 52.6 % | 52.6 % | 1.7 s |
+| 178 m | 3.8 m | 8.5 m | 46.8 % | 48.8 % | 0.1 s |
+| least / mean | 2.8 m | 6.1 m | 47.6 % | 46.5 % | |
+
+It keeps the 6 m. Whether it costs coverage is open: -1.1 points with a
+standard error of 0.8, nearly all of it from 152 and 155 m. Those two are
+the same flight up to 138 s, where a moment of giving way shifted a drone
+by 0.2 s, the next views went to the other drones, and the rest of the
+flight differed. Flights without giving way differ as much from one
+revisit distance to the next (45.8 % at 145 m, 53.3 % at 152 m).
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
