@@ -36,9 +36,25 @@ serves repository files up to 100 MB), but `showcase-media-check` verifies each
 GIF's exact size and hash, so regeneration must update the manifest in the same
 change.
 
+## Montage (outside the catalog)
+
+The montage at the top of the README, `rne-montage.webp` / `.mp4` / `.png`, is
+cut from captures already in `docs/media` by
+[`tools/make_readme_montage.py`](../tools/make_readme_montage.py), which lists
+every shot, crop and speed-up. It renders nothing itself. Captures made from
+non-commercial data (KITTI, OverMaps360) are kept out of it. The apartment shot
+uses [ReplicaCAD](https://aihabitat.org/datasets/replica_cad/) (CC BY 4.0).
+Rerun the script after regenerating a capture it uses:
+
+```bash
+python3 tools/make_readme_montage.py
+```
+
+The `web-*.webp` stills are screenshots of the published browser simulators.
+
 ## KITTI street hero (outside the catalog)
 
-The banner above the showcase, `kitti-splat-hero.gif` / `.png`, is a 3DGS
+The banner at the top of the showcase, `kitti-splat-hero.gif` / `.png`, is a 3DGS
 reconstruction of KITTI raw drive 0018 driven by examples 161 and 162. Its
 inputs (the KITTI recording, the trained splats and the car assets) cannot be
 committed: KITTI is CC BY-NC-SA 3.0, non-commercial only. So it has no headless

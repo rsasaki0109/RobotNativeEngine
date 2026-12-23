@@ -1,9 +1,181 @@
 # More demos
 
-The README front page keeps the flagship showcase and the vehicle
-dynamics / navigation / G1 locomotion highlights. This page holds the rest of
-the demo write-ups: full captions, GIFs, and commands for the pieces that
-used to live under the README's "Selected demos" section.
+The [README](../README.md) keeps the montage and the flagship showcase. This
+page holds the other demos: full captions, GIFs, measured results, limits, and
+commands.
+
+## Vehicle dynamics at the grip limit
+
+![Two GT coupés, green kinematic and orange tire-limited dynamic, take the same fast left-hand sweeper under the same pure-pursuit controller; the green car holds the line while the orange one runs wide across the blue runoff, its trail turning red where the front axle saturates](media/vehicle-dynamics.gif)
+
+*Same controller, two plants: the dynamic car's trail turns red once the front axle saturates.* No-slip follows the line; the dynamic car runs wide past tire grip. [Vehicle dynamics](VEHICLE_DYNAMICS.md).
+
+![Four open-wheel cars race on a circuit with kerbs, tyre walls and a grandstand, filmed from trackside camera posts; the faster cars pass on the straights](media/car-race.gif)
+
+*Four cars race three laps on the tire-limited dynamic bicycle model, from a
+grid in reverse order of pace. Each follows a minimum-curvature racing line at
+the speed its own grip and power allow; a faster car catches a slower one,
+takes its tow down the straight and passes beside it, and the car behind
+always leaves room. Four passes, the fastest car wins, the closest two cars
+came was 2.47 m centre to centre, and no car left the track. The cars are
+built from their parts (wings, sidepods, halo, steered and spinning wheels);
+the circuit uses CC0 Poly Haven asphalt, grass, tyres and barriers.
+[source](../examples/128_car_race/main.rs)*
+
+![Four racing quads fly a night course of LED gates, trailing light in their team colours; the faster drones, started last, pass the slower ones on the final lap](media/uav-race.gif)
+
+*Four racing drones fly three laps of an eight-gate course on the
+`MultirotorFlight` model (position loop, velocity loop, tilt-limited
+acceleration), each chasing a point on the course at the speed its own
+curvature profile allows, in its own lane of the gate opening. A pursuit
+start sends the slowest off first and the fastest last; all six pairs change
+places on the final lap and the fastest wins. All 99 gate crossings are
+inside the opening, the tightest with 0.56 m between props and frame, and
+the closest two drones came was 0.80 m. The quads are built from their parts
+(carbon X frame, motor bells, spinning three-blade props, tilted FPV camera,
+battery, antennas, LED strips). [source](../examples/129_uav_race/main.rs)*
+
+## Navigation, SLAM, and multi-robot
+
+![Office AGV sharing a corridor with a second AGV, a pedestrian and a hand truck: it swings out to pass the AGV, stops for the pedestrian crossing, and routes around the hand truck to the desk, with its LiDAR returns, tracks and costmap drawn on the floor](media/showcase-nav.gif)
+
+*Nothing but the walls and the desk is on the orange AGV's map. The second AGV,
+the pedestrian and the hand truck are bodies in the physics world, so its LiDAR
+hits them: red dots are the returns the map does not explain, and yellow rings
+are the tracks `ObstacleTracker` makes of them. The route (magenta) is
+`plan_path` over a costmap with each track written in, moving ones swept 2 s
+ahead, and replanned five times a second. Pure pursuit drives the wheels, and
+`avoid_velocities` gives way to the moving tracks. The AGV swings out past the
+second AGV (footprints at least 0.32 m apart), stops for 2.2 s while the
+pedestrian crosses (0.23 m clear), and docks 0.05 m from the goal. The second
+AGV keeps its lane and never needs to brake. It has no simulated sensors: it
+gets the orange AGV's pose over the fleet link and the pedestrian's true
+position.*
+
+![A robot maps the same warehouse on four days while pallets move, its LiDAR rays and returns drawn live around it; the lifelong map on the board above the far wall updates each evening, with vanished pallets in red and new ones in green](media/lifelong-slam.gif)
+
+*Lifelong SLAM: the robot maps this warehouse on four days, starting somewhere
+new each time with 0.6 to 1.6 m of odometry drift over its loop, while pallets
+arrive, leave and move. Each day it recognizes where it is in the lifelong map,
+registers every keyframe against it, and the map on the board updates:
+red where a pallet left, green where one arrived. Every pallet that changed was
+detected on every day (9 of 9), and 798 of the 828 cells flagged as changed
+lie on a pallet that really changed. The map stays within 3 cm of the building
+after rigid alignment, its frame holds where the first day put it, and pruning
+keeps the pose graph at the first day plus the latest. The cyan rays, the red
+outline and the yellow returns are the scan the robot's LiDAR returns at that
+moment. The board and floor marks are drawn from the lifelong map itself.
+[Lifelong mapping](SLAM.md#lifelong-mapping-across-sessions),
+[source](../examples/127_lifelong_slam/main.rs).*
+
+`rne_nav`/`rne_slam`: deterministic, ROS-free costmaps, a transform tree,
+A*/DWA/pure-pursuit, multi-robot avoidance, an EKF, 3D ICP, and online 2D
+SLAM with loop closure and AMCL (a ROS 2 adapter maps to Nav2). Details:
+[Navigation](NAVIGATION.md), [SLAM](SLAM.md).
+`rne_gnss` ray traces GPS and Galileo signals through buildings (multi-bounce
+reflections, diffraction, NLOS) into dual-frequency code and carrier-phase
+observations; libgnss++ solves RTK and moving-baseline heading from them, and
+a localization arbiter uses GNSS outdoors and LiDAR indoors:
+[GNSS](GNSS.md), [example 151](../examples/151_gnss_lidar_navigation/README.md)
+([3D animation](media/gnss-lidar-navigation-3d.gif)); in real Tokyo
+streets from PLATEAU's LOD2 model, with QZSS:
+[example 152](../examples/152_plateau_gnss_navigation/README.md)
+([Shibuya](media/plateau-gnss-shibuya.gif),
+[Shinjuku](media/plateau-gnss-shinjuku.gif)).
+
+### Foresight: planning against the future, learned and classical together
+
+Forecast-aware planning, where the world is a function of time and learned
+and classical algorithms compete behind one certifier, started here and now
+lives in its own repositories ([ADR 037](adr/037-foresight-modules.md)):
+[robot-foresight](https://github.com/rsasaki0109/robot-foresight) (forecasts
+and the hybrid pipeline),
+[robot-navigation](https://github.com/rsasaki0109/robot-navigation) (3D
+space-time navigation and the `rne_nav` 2D stack without its ECS glue),
+[robot-manipulation](https://github.com/rsasaki0109/robot-manipulation)
+(forecast-aware arm motion and grasps) and
+[robot-locomotion](https://github.com/rsasaki0109/robot-locomotion)
+(`rne_legged`'s walking templates), gathered with perception, planning,
+control and localization by
+[robot-stack](https://github.com/rsasaki0109/robot-stack). Overview:
+[Foresight](FORESIGHT.md).
+
+## Go2 locomotion
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="media/showcase-go2-door.png">
+    <img src="media/showcase-go2-door.gif" alt="A Unitree Go2 with an arm on its back grips and turns a door knob, pushes the swing door open, walks through the doorway, walks around the open door and pushes it shut from the other side, with its Livox Mid-360 returns drawn coloured by height and a close-up of the gripper on the knob" width="820">
+  </picture>
+</p>
+
+With an arm on its back, the Go2 opens a latched swing door by its knob,
+walks through, and shuts it behind itself. It closes a two-finger gripper on
+the round knob, holds it only while both fingers are measured on it, and turns
+it with its wrist until the latch lets go; then it pushes the 6 kg door open to
+86° and back shut until the latch catches, and no part of the robot but the
+hand ever touches the door. Every walking command comes from its own Livox
+Mid-360 localization (0.058 m RMS), with the sensor model fitted to real Go2
+recordings. [docs/GO2_DOOR.md](GO2_DOOR.md) ·
+[source](../examples/132_go2_door/main.rs)
+
+The pieces underneath, each with its own GIF in the docs:
+
+- **Model-based trot** on `unitree_go2_jump`, the Go2 with its feet attached:
+  500 Hz joint torques, stance `tau = -J^T f`, Raibert swing; held headings
+  stay within 0.01 rad RMS over 10.8 m.
+  [docs/GO2_LOCOMOTION.md](GO2_LOCOMOTION.md#walking-with-feet-a-model-based-trot)
+- **Livox Mid-360** fitted to real Go2 recordings: non-repetitive pattern to
+  0.13° on a held-out recording, measured rig occlusion and near-range
+  blanking; walking, every floor-facing band's no-return fraction stays
+  between the recordings'. [docs/LIVOX_MID360.md](LIVOX_MID360.md)
+- **Navigation with no map given**: online SLAM on the Mid-360, A* through
+  unexplored space, both rooms reached with 0.042 m RMS localization while
+  leg odometry alone drifts 7.1 m.
+  [docs/LIVOX_MID360.md](LIVOX_MID360.md#navigating-on-the-mid-360)
+
+## G1 locomotion
+
+![The official Unitree G1 completing a backflip in native RoboSim/Rapier dynamics and landing on its feet](media/unitree-g1-robosim-native-backflip.gif)
+
+*A full backflip in native RoboSim/Rapier: 62.5 µs step, 21 convex body colliders with self-collision, bounded joint effort and gravity only — no imposed base trajectory, no root wrench, no RL. It lands on its feet and is still standing 15 s later. Peak joint speed is 1.039x the URDF rating, under the unchanged 1.05 gate.*
+
+The GIF replays a recorded native rollout — the renderer applies the recorded
+poses and takes zero physics ticks, and the model and recording hashes are
+checked before the first frame. The controller comes from a parameter search,
+not a learned policy. This is a simulator result; hardware is unvalidated.
+Details and the full evidence trail:
+[docs/G1_CONTACT_BACKFLIP.md](G1_CONTACT_BACKFLIP.md).
+
+Walking is a separate and much weaker claim. Example 68 holds the [v0.3
+sustained envelope](media/unitree-g1-sustained-walk.gif) upright for 3000
+ticks / 50 s, turning the commanded way the whole time (+1.6 / −2.2 rad)
+without holding its heading target, but **that walk goes backwards**: the knees
+bend toward the way the robot faces while the body travels the other way,
+because the search that found its torque overlay scored distance without a
+direction. Measured along the facing, its 8 s windows are -0.16 m and -0.22 m.
+
+[`UnitreeG1TorqueOverlay::FORWARD_STRIDE`](../examples/124_g1_forward_stride/main.rs)
+walks forwards, straight and without turning: +0.14 to +0.16 m per window,
+travel within a mean 0.20 rad of the facing. It holds only under the exact
+conditions it was trained in. A constant 1e-6 N·m of extra hip-yaw torque
+tips it over, so it cannot yet be steered or stopped. This is a
+stability-and-direction claim, not a navigation one. Details:
+[docs/G1_LOCOMOTION.md](G1_LOCOMOTION.md).
+
+## Logistics across floors
+
+<p align="center">
+  <img src="media/warehouse-logistics.gif" alt="Forklift AGV lifting a case off a goods-in stand, carrying it into a lift, riding to the upper floor and setting it down on an outbound stand" width="720">
+</p>
+
+**Goods-in to delivery.** A forklift AGV takes a case off a stand, calls the
+lift, rides up with the load and sets it down on the floor above. The mast is a
+prismatic joint with a position servo and the case is an ordinary dynamic body
+throughout: it moves 0.038 m on the tines across the whole carry.
+[source](../examples/123_warehouse_logistics/main.rs) · more lift demos in
+[Multi-floor navigation](MULTI_FLOOR_NAVIGATION.md) and
+[More demos](#two-trucks-one-lift)
 
 ## Forty-AMR warehouse fleet
 
@@ -317,6 +489,39 @@ measurements, strict task thresholds, and the retained failed cases.
 
 See [hard-contact time stepping](architecture/016_contact_dynamics.md).
 
+## Kick disturbance comparison
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="media/kick-comparison.png">
+  <img src="media/kick-comparison.gif" alt="An animated human kicks toward a dynamic Go2 and G1 side by side; both recover from the prescribed disturbances labeled above each panel" width="900">
+</picture>
+
+*Both panels: the same 40 N·s lateral impulse over 80 ms, 67% above the earlier capture.* Dynamic Go2
+(16.087 kg) and G1 (34.134 kg) use declared URDF inertials, attached feet and
+bounded joint PD with IMU/COM feedback at 1 kHz. Wider joint stances and
+G1 outward-arm feedback keep the targets within the source limits. The controllers react to
+observed motion; capture requires upright recovery and exact observed replay.
+The CC0 human uses a planted support foot, knee chamber, extension and
+retraction. It is a visual actor; the impact is a prescribed body wrench.
+This measured lateral simulation does not establish hardware kick resistance
+or recovery from every direction.
+[Source and regeneration](../examples/139_kick_comparison/README.md) ·
+[metadata](media/kick-comparison.json).
+
+A second Go2 capture replaces the prescribed wrench with a simulated kicking
+leg derived from the same human: its shoe hits the robot through physics
+contact, so the 28 N·s impulse and 1.4 kN peak (10 ms average) are measured,
+not declared. A trained-strength kick at 10.5 m/s delivers 79 N·s. It knocks
+the Go2 onto its back on a grippy floor (friction 0.9); on the default floor
+(0.5) the robot slides about a metre and recovers. The G1 is kicked the same
+way through convex hulls of its collision meshes. Its hanging arm takes most
+of a nominal kick, and a 10 m/s kick to the hip knocks it over.
+[Go2 kicking-leg GIF](media/kick-physical-go2.gif) ·
+[harder kick](media/kick-physical-go2-strong.gif) ·
+[G1](media/kick-physical-g1.gif) ·
+[G1 harder kick](media/kick-physical-g1-strong.gif) ·
+[method and limits](../examples/139_kick_comparison/README.md#simulated-kicking-leg).
+
 Example 139 records Go2/G1 recovery under a common 40 N·s, 80 ms lateral
 half-sine body wrench at 1 kHz. Dedicated URDF-derived plants use declared
 masses/COM/inertias, joint-origin rotations, welded fixed children and complete
@@ -621,7 +826,7 @@ See the [source-transition and strict validation receipts](evidence/rapier-stric
 
 ## G1 sim2sim: pretrained walking policy
 
-![A Unitree G1 walks a 0.6 m circle in RNE; its pelvis path in blue lies on MuJoCo's in orange](media/g1-sim2sim.png)
+![A Unitree G1 walks a 0.6 m circle in RNE; its pelvis path in blue lies on MuJoCo's in orange](media/g1-sim2sim.gif)
 
 unitree_rl_gym's pretrained G1 walking policy (an LSTM actor trained in Isaac
 Gym) runs on RNE's Rapier backend with Unitree's MuJoCo deployment loop: PD
