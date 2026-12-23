@@ -1614,6 +1614,173 @@ before); why is not known.
 One of these flights dropped a meeting, the first time in flight: its two
 matches were 0.36 m apart. Whether that match was wrong was not recorded.
 
+###### Landing and looking where there is something to track
+
+The bursts of drift above come from images with next to nothing on them,
+not from being close. In 39 recorded drone flights three drones lost more
+than 0.2 m in half a second for seconds on end: two hovering in front of a
+near-black wall that filled the view, one landing on a plain roof (13 m).
+All three were in flights of the partitioned variant, which is not in the
+example. The 559 half seconds with a surface within 5 m over half the
+view, drawn again:
+
+| image with texture | half seconds | off by more than 10 cm |
+| --- | --- | --- |
+| under 5 % | 115 | 46 |
+| 5 % and over | 444 | 8 |
+
+So with less than 5 % of the image textured (about one image in fifty):
+
+- a drone hovering at a place it came back to, for a loop to close, leaves
+  after 0.5 s;
+- the place is not kept as one to come back to, for itself or another.
+
+And a landing site must show 150 of the 1200 rays of a view on textured
+surfaces in some heading, or the site with the most is taken. The drone
+turns to that heading before it goes down. Over streets every heading had
+texture on 17 to 60 % of the image; on roofs 10 m up and more it was 2 to
+25 %, depending on the heading.
+
+The roof landing that failed, flown again by script and rendered (level
+body, the VIO alone, four IMU noise seeds, all within 0.1 m of each
+other):
+
+| heading on the way down | before the descent | at touchdown | 4 s later |
+| --- | --- | --- | --- |
+| as flown | 1.0 m | 9.0 m | 18.4 m |
+| turned by 135 degrees | 2.1 m | 1.7 m | 1.7 m |
+| turned by 180 degrees | 1.2 m | 1.1 m | 1.1 m |
+
+Full flights with three drones over Shibuya, to look for side effects:
+
+| flight | weight | surface seen | mean map error, joint |
+| --- | --- | --- | --- |
+| six earlier flights | 12, 18 | 49.4 to 54.6 % | 0.26 to 0.32 m |
+| rules, also leaving blank views while exploring | 18 | 42.4 % | 0.26 m |
+| the same | 12 | 46.8 % | 0.32 m |
+| rules as above | 18 | 44.7 % | 0.27 m |
+| without the rules | 18 | 45.8 % | 0.20 m |
+
+(Two more at weight 12 stopped before the end, for want of disk and of
+memory.) Leaving blank views while exploring was dropped: near surfaces,
+none of 17 blank spells while exploring had started a drift. The flight
+without the rules saw as little as those with them, so they are not what
+made the coverage low; one flight each does not settle smaller effects.
+
+What the flights that saw little share is the late views: after 140 s, 15
+to 21 of their 28 to 34 views promised fewer than 250 voxels, against 0
+to 3 of 24 to 36 in four of the five best (correlation with the coverage
+over the ten flights: -0.92). After a revisit, drone 1 picks off leftovers
+near the centre instead of flying on to where hundreds of voxels are left.
+
+###### Leftovers later: views by the voxels per second
+
+`voxels - W * path` prefers a leftover next door to a large area farther
+on. Two other scores, tried on flights at the true pose (no `--visloc`,
+frames at 4 Hz, three drones over Shibuya, about 25 minutes each with three
+at once). A flight is repeated by changing `--revisit-after`, which sends
+it another way from the first revisit on. First, three flights each (140,
+150, 160 m):
+
+| score | surface seen, mean | late views under 250 voxels |
+| --- | --- | --- |
+| voxels - 18 path (`--nbv-weight 18`) | 44.3 % | 56 % |
+| voxels - 12 path | 46.4 % | 44 % |
+| voxels / (path + 6 m) | 43.9 % | 24 % |
+| **voxels / (path + 12 m)** | 50.6 % | 11 % |
+| views of 250 and more first, then 18 path | 49.5 % | 0 % |
+| views of 250 and more first, then 12 path | 46.3 % | 3 % |
+
+So the small late views are not the whole story: with 12 path they went
+and the coverage did not rise. Then the best of these against what was the
+default (15 path) in twelve new pairs, 125 to 178 m:
+
+| | 15 path | voxels / (path + 12 m) | difference |
+| --- | --- | --- | --- |
+| surface seen, mean of 12 | 45.5 % | 47.6 % | +2.0, standard error 0.8 |
+| pairs won | 4 | 8 | |
+
+The gain is small, a third of what the first three flights promised (it
+was picked there as the best of several), and p is about 0.03 by flipping
+signs; six pairs were added after the first six gave +2.3 with p about
+0.1. It is the city's default now (`ViewScore::Rate`); the 12 m are the
+4 s of flight that speeding up, braking and turning cost, roughly.
+`--nbv-weight W` gives the old score, and the apartment keeps it, not
+having been tried.
+
+One side effect: the drones cross each other's way more. Nothing in the
+example keeps them apart on the way, only their goals (10 m). In the twelve
+pairs they came within 8 m of each other in four flights (2.8, 3.8, 6.1 and
+6.7 m), against none with 15 path. Flights with
+`--meet` came as close with the old score too (under 5 m in 11 of 17).
+
+A full flight with visloc-rs and `--meet` (150 m between revisits), before
+the drones gave way to each other:
+
+| score | surface seen | mean map error, joint | drones closest |
+| --- | --- | --- | --- |
+| 18 path, main before this work | 45.8 % | 0.20 m | 3.3 m |
+| 18 path, texture rules | 44.7 % | 0.27 m | 4.2 m |
+| voxels / (path + 12 m), texture rules | 46.4 % | 0.21 m | 1.6 m |
+
+One flight each: the map is as good as before, and the coverage agrees
+with the small gain above without proving it.
+
+###### Giving way in flight
+
+Each drone looks 4 s ahead at where it and the others are heading and, if
+that brings two within 6 m, flies the velocity nearest to the one it wanted
+that does not (`avoid.rs`). They share estimated positions and velocities.
+A drone taking off, descending or landed does not give way.
+
+The twelve flights above with voxels / (path + 12 m), again with giving
+way (true poses, no visloc-rs):
+
+| revisit after | closest, without | closest, with | seen, without | seen, with | gave way |
+| --- | --- | --- | --- | --- | --- |
+| 125 m | 12.6 m | 12.6 m | 41.2 % | 41.2 % | 0 s |
+| 130 m | 6.1 m | 6.5 m | 41.2 % | 41.1 % | 1.3 s |
+| 135 m | 11.4 m | 11.4 m | 47.6 % | 47.6 % | 0 s |
+| 138 m | 12.6 m | 12.6 m | 47.9 % | 47.9 % | 0 s |
+| 142 m | 11.1 m | 11.1 m | 44.9 % | 44.9 % | 0 s |
+| 145 m | 8.8 m | 9.1 m | 45.8 % | 45.4 % | 3.1 s |
+| 152 m | 12.5 m | 8.5 m | 53.3 % | 46.3 % | 0.7 s |
+| 155 m | 12.5 m | 6.5 m | 53.6 % | 46.5 % | 2.6 s |
+| 162 m | 2.8 m | 6.1 m | 48.5 % | 47.9 % | 11.7 s |
+| 165 m | 8.1 m | 8.1 m | 47.5 % | 47.5 % | 0 s |
+| 170 m | 6.7 m | 7.3 m | 52.6 % | 52.6 % | 1.7 s |
+| 178 m | 3.8 m | 8.5 m | 46.8 % | 48.8 % | 0.1 s |
+| least / mean | 2.8 m | 6.1 m | 47.6 % | 46.5 % | |
+
+It keeps the 6 m. Whether it costs coverage is open: -1.1 points with a
+standard error of 0.8, nearly all of it from 152 and 155 m. Those two are
+the same flight up to 138 s, where a moment of giving way shifted a drone
+by 0.2 s, the next views went to the other drones, and the rest of the
+flight differed. Flights without giving way differ as much from one
+revisit distance to the next (45.8 % at 145 m, 53.3 % at 152 m).
+
+Full flights (visloc-rs, `--meet`, 150 m between revisits), one each:
+
+| | not giving way | giving way | and views to go back to kept clear |
+| --- | --- | --- | --- |
+| drones closest | 1.6 m | 5.8 m | 6.4 m |
+| surface seen | 46.4 % | 52.6 % | 50.2 % |
+| map error, joint, drones 1 / 2 / 3 | 0.15 / 0.17 / 0.31 m | 0.38 / 0.17 / 0.32 m | 0.22 / 0.18 / 0.33 m |
+| the same, mean | 0.21 m | 0.29 m | 0.24 m |
+| meetings | 4 | 1 | 3 |
+| gave way, all drones | | 19 s | 5 s |
+
+The gap holds on estimates 0.3 to 0.7 m off on average. In the second
+flight the map got worse with fewer meetings, and one of them was lost to
+giving way: at 205 s two drones set out within 0.3 s for the same place,
+one to another drone's view and one to its own, and the first had to stay
+6 m off the second and never arrived. Views and landing sites kept clear of
+where the others go, the views to go back to did not. Now they do
+(`taken`): a drone passes over one where another is or is going. In the
+third flight that sent drone 3 to another view at 89 s, every later revisit
+met another drone, and the drones gave way less. With one flight each, the
+0.03 m left to the first are not a difference to rely on.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
