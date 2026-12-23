@@ -14,8 +14,8 @@ use rne_render::{
 };
 use rne_render_wgpu::{CameraOrbit, WgpuRenderBackend};
 
-const WIDTH: u32 = 640;
-const HEIGHT: u32 = 360;
+const WIDTH: u32 = 960;
+const HEIGHT: u32 = 540;
 const FRAME_COUNT: usize = 36;
 const STEPS_PER_FRAME: u64 = 3;
 const CLEAR_COLOR: [f32; 4] = [0.035, 0.05, 0.08, 1.0];
@@ -63,9 +63,10 @@ fn main() {
             ));
         }
         let mut scene = build_visual_render_scene(sim.world());
+        // Colliders without a visual are drawn as plain shapes; keep the meshes.
         scene
             .items
-            .retain(|item| !matches!(item.shape, VisualShape::Box { .. }));
+            .retain(|item| matches!(item.shape, VisualShape::Mesh { .. }));
         append_checker_floor(&mut scene, start.base_x_m, start.base_z_m, 0.12);
         mesh_cache
             .resolve_scene(&mut scene, &mesh_root_refs)
@@ -83,8 +84,8 @@ fn main() {
         }
         let orbit = CameraOrbit {
             focus: Vec3::new(start.base_x_m, start.base_y_m, start.base_z_m),
-            yaw_rad: -0.82,
-            pitch_rad: 1.05,
+            yaw_rad: 0.9,
+            pitch_rad: 1.35,
             distance_m: 1.10,
         };
         let output = backend

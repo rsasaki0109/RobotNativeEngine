@@ -10,7 +10,7 @@ Paste **Common rules** and then one brief. Do one brief per branch.
 
 | Order | Brief | Where it shows | Why |
 | --- | --- | --- | --- |
-| 1 | [Robot finishes](#1-robot-finishes-go2-g1-h1) | nearly every GIF, the montage | The Go2 and the G1 are drawn in flat white; the Go2's official colours are lost in our STL conversion |
+| 1 | [Robot finishes](#1-robot-finishes-g1-and-h1) | nearly every GIF, the montage | The G1 and the H1 are drawn in flat white |
 | 2 | [OpenArm lab](#2-openarm-lab) | README showcase, montage | A bare table in an empty blue void |
 | 3 | [Factory cell](#3-factory-cell) | README showcase, montage | Boxes and cylinders for the hall and the conveyor |
 | 4 | [Apartment and mobile manipulator](#4-apartment-and-mobile-manipulator) | browser simulator | The furniture and the robot are drawn as their collision boxes |
@@ -40,18 +40,17 @@ Paste **Common rules** and then one brief. Do one brief per branch.
 >   changelog fragment. Run `cargo fmt --all`, clippy and the tests of the crates
 >   you changed. Say plainly what you did not run.
 
-## 1. Robot finishes: Go2, G1, H1
+## 1. Robot finishes: G1 and H1
 
 > Give the Unitree robots the look of the real machines without changing their
 > official geometry.
 >
-> **Go2.** `scripts/convert_unitree_collada.py` flattens the official COLLADA
-> meshes in `assets/robots/go2_description/dae` to STL, which drops their
-> materials. Write GLBs that keep every COLLADA material as its own primitive,
-> apply the COLLADA node transforms and units, and check that each GLB's bounding
-> box matches the current STL's within 0.1 mm.
+> The Go2 is done and shows the pattern: `scripts/convert_unitree_collada.py`
+> writes GLBs with one primitive per material and a second URDF that differs only
+> in its mesh paths, and `crates/rne_assets/tests/unitree_go2_visuals.rs` checks
+> both.
 >
-> **G1 and H1.** Their official meshes are STL and have no materials. Split each
+> The official G1 and H1 meshes are STL and have no materials. Split each
 > link's mesh into connected components and assign materials to components in a
 > small table in the generator: satin light-grey shells, dark-grey joint
 > housings, black rubber soles and grips, a glossy dark visor on the head. Do
