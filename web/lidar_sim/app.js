@@ -19,6 +19,10 @@ const TEXT = {
     h_sensors: 'センサ', imu_noise: 'IMU ノイズとバイアス', range_noise: 'LiDAR 測距ノイズ（1σ）', seed: '乱数シード',
     h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
     place_hint: 'オドメトリがずれていても再訪を見つけます。倉庫の通路のような似た場所は、ドリフトゲート（オドメトリの向きのずれで説明できる分しか補正を許さない）で除きます。オフではオドメトリの位置の近くだけを探します。',
+    estimator: 'オドメトリ', est_bridge: '自作の推定器（WebSocket）', bridge_url: 'アドレス',
+    bridge_hint: 'スキャンと IMU を手元のプログラムへ毎フレーム送り、返ってきた姿勢を真値と比べます（真値は送りません）。試すには <a href="bridge/rne_bridge.py" download>rne_bridge.py</a> とサンプルの <a href="bridge/ndt_lio.py" download>ndt_lio.py</a> を同じフォルダに保存し、<code>python3 ndt_lio.py</code> を実行します（numpy が必要）。ローカルネットワークへの接続許可をブラウザに求められることがあります。<a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md">プロトコル</a>',
+    t_odom_own: (name) => `オドメトリ（${name}）`, own: '自作の推定器',
+    s_connecting: '推定器に接続中…', s_still: '最初の 1.5 秒は静止しています…', s_slow: '推定器の返答を待っています…',
     back: '← シミュレータ一覧',
     model: '3D モデル', model_none: 'なし（箱と円柱）', model_bundled: 'シーンのモデル', model_file: '.glb ファイルから…',
     model_keep: 'モデルに加えて箱と円柱も残す', blockout: 'シーンのレイアウトをダウンロード（.glb）',
@@ -61,6 +65,8 @@ const TEXT = {
     link_loaded: 'Settings from this link: press Start to run them.', link_copied: 'Copied.', link_manual: 'Copy the link above.',
     rec_done: 'The recording ended with the download.',
     rec_hint: '/livox/lidar and /livox/imu as livox_ros_driver2 publishes them, the ground truth and RKO-LIO\'s estimate, for ros2 bag play. Records from Start.',
+    t_odom_own: (name) => `Odometry (${name})`, own: 'your estimator',
+    s_connecting: 'Connecting to the estimator…', s_still: 'Standing still for the first 1.5 s…', s_slow: 'Waiting for the estimator\'s answer…',
     s_ready: 'Press Start.', s_init: 'Standing still while RKO-LIO estimates gravity…',
     s_running: 'Running', s_done: 'Done: the route is complete.', s_stopped: 'Stopped.',
     s_backend: (n) => `The backend is ${n} frames behind (searching for loops).`,
@@ -94,6 +100,7 @@ function applyLanguage() {
   $('lang').textContent = lang === 'ja' ? 'English' : '日本語';
   fillSelects();
   updateLabels();
+  showEstimator();
   setStatus(statusKey, statusArgs, statusClass);
   $('pause').textContent = tr(paused ? 'resume' : 'pause');
   $('back-link').href = `../?lang=${lang}`;
@@ -122,6 +129,13 @@ function updateLabels() {
   $('imu-out').textContent = `× ${Number($('imu').value).toFixed(1)}`;
   $('range-out').textContent = `${Number($('range').value).toFixed(1)} cm`;
 }
+// Whose odometry runs: the switch shows its address; the table names the one of the current run.
+function showEstimator() {
+  $('bridge-row').hidden = $('estimator').value !== 'bridge';
+  const own = config ? config.estimator : null;
+  document.querySelector('[data-i18n="t_odom"]').textContent = own ? tr('t_odom_own', own.name || tr('own')) : tr('t_odom');
+}
+$('estimator').addEventListener('change', showEstimator);
 $('scene').addEventListener('change', () => {
   $('platform').value = '';
   fillSelects();
@@ -588,6 +602,7 @@ odometryWorker.onmessage = (e) => {
   else if (m.type === 'bag') onBag(m);
   else if (m.run !== runId) return;
   else if (m.type === 'started') onStarted(m);
+  else if (m.type === 'waiting') setStatus('s_slow', [], 'warn');
   else if (m.type === 'frame') onFrame(m);
   else if (m.type === 'done') {
     window.lidarSim.odometryDone = true;
@@ -633,10 +648,13 @@ function startRun() {
     imuNoise: Number($('imu').value), rangeNoise: Number($('range').value) / 100,
     backend: $('backend').checked, manual: $('drive').value === 'manual', laps: Number($('laps').value),
     speed: Number($('speed').value), record: $('record').checked,
+    estimator: $('estimator').value === 'bridge' ? { name: '' } : null,  // null: RKO-LIO
     model: model ? { name: model.name, keepScene: $('model-keep').checked } : null,
   };
+  track = null;  // until the worker has started
   recording = config.record ? { frames: 0, bytes: 0, full: false, finished: false } : recording;
   showRecording();
+  showEstimator();
   buildWorld(scene);
   clearRun();
   mapHeight = sceneId === 'campus' ? [0, 10] : sceneId === 'warehouse' ? [0, 8] : [0, 2.6];
@@ -646,7 +664,9 @@ function startRun() {
     backendWorker.postMessage({ type: 'start', run: runId, port: channel.port2,
       backendParams: { use_scan_context: $('place').checked } }, [channel.port2]);
   }
-  const start = Object.assign({ type: 'start', port: channel.port1 }, config);
+  const start = Object.assign({
+    type: 'start', port: channel.port1, estimatorUrl: config.estimator && $('bridge-url').value.trim(),
+  }, config);
   const transfer = [channel.port1];
   if (model) {
     // A copy: the page keeps the model for the next run.
@@ -665,10 +685,14 @@ function startRun() {
   $('pause').disabled = false;
   $('pause').textContent = tr('pause');
   $('keys').hidden = !config.manual;
-  setStatus('s_init');
+  setStatus(config.estimator ? 's_connecting' : 's_init');
 }
 
 function onStarted(m) {
+  if (config.estimator) {
+    config.estimator.name = m.estimator;
+    showEstimator();
+  }
   if (m.model) {
     config.model = Object.assign(config.model, { triangles: m.model.triangles, materials: m.model.materials, blocked_route_m: m.model.blockedCount / 10 });
     showBlocked(m.model.blocked, m.model.blockedCount);
@@ -732,7 +756,7 @@ function onFrame(m) {
   if (m.warnings.length) console.warn(m.warnings.join('\n'));
   const lapOf = config.manual ? '' : ` · ${tr('lap', Math.min(m.lap + 1, config.laps), config.laps)}`;
   if (m.collided) setStatus('s_collided', [], 'warn');
-  else if (m.t < 1.5) setStatus('s_init');
+  else if (m.t < 1.5) setStatus(config.estimator ? 's_still' : 's_init');
   else if (behind > 10) setStatus('s_backend', [behind], 'warn');
   else setStatus('raw', [tr('s_running') + lapOf]);
 }
@@ -945,8 +969,9 @@ updateLabels();
 
 // --- links and results (share.js) -------------------------------------------------------------
 // What a settings link carries: the world, the sensors, the SLAM and the speed, in the order
-// they depend on each other (a scene sets its platforms and laps).
-const SHARED = ['scene', 'platform', 'drive', 'laps', 'model', 'model-keep', 'imu', 'range', 'seed', 'backend', 'place', 'speed'];
+// they depend on each other (a scene sets its platforms and laps). Not an estimator's address: a
+// link must not choose where the data goes.
+const SHARED = ['scene', 'platform', 'drive', 'laps', 'model', 'model-keep', 'imu', 'range', 'seed', 'estimator', 'backend', 'place', 'speed'];
 let linkNote = null;
 const settingsLink = () => share.link(location.href, document, 'lidar_sim', SHARED);
 function showLink(url, note) {

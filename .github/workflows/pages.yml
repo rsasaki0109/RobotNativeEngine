@@ -7,6 +7,7 @@ on:
       - "web/vio_sim/**"
       - "web/lidar_sim/**"
       - "web/robot_sim/**"
+      - "web/bridge/**"
       - "web/portal/**"
       - "assets/environments/voxel51_drjohnson_3dgs/**"
       - "crates/**"
@@ -19,6 +20,7 @@ on:
       - "web/vio_sim/**"
       - "web/lidar_sim/**"
       - "web/robot_sim/**"
+      - "web/bridge/**"
       - "web/portal/**"
       - "assets/environments/voxel51_drjohnson_3dgs/**"
       - "crates/**"
@@ -127,10 +129,13 @@ jobs:
       - name: Build and test the LiDAR SLAM simulator
         run: |
           web/lidar_sim/build.sh --node
+          # The example estimator of web/bridge, which the test runs over a WebSocket.
+          python3 -c 'import numpy' || sudo apt-get install -y python3-numpy
           for f in web/lidar_sim/*.js; do node --check "$f"; done
           node --test web/lidar_sim/lidar_sim.test.mjs
           mkdir -p site/lidar_sim/pkg
           cp -r web/lidar_sim/index.html web/lidar_sim/*.js web/lidar_sim/vendor site/lidar_sim/
+          mkdir -p site/lidar_sim/bridge && cp web/bridge/*.py site/lidar_sim/bridge/
           # World models (models/README.md), when a scene has one.
           if compgen -G "web/lidar_sim/models/*.glb" >/dev/null; then
             mkdir -p site/lidar_sim/models && cp web/lidar_sim/models/*.glb site/lidar_sim/models/
