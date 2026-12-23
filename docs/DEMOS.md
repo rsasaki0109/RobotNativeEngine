@@ -130,8 +130,8 @@ The pieces underneath, each with its own GIF in the docs:
   blanking; walking, every floor-facing band's no-return fraction stays
   between the recordings'. [docs/LIVOX_MID360.md](LIVOX_MID360.md)
 - **Navigation with no map given**: online SLAM on the Mid-360, A* through
-  unexplored space, both rooms reached with 0.042 m RMS localization while
-  leg odometry alone drifts 7.1 m.
+  unexplored space, both rooms reached with 0.036 m RMS localization while
+  leg odometry alone drifts 5.7 m.
   [docs/LIVOX_MID360.md](LIVOX_MID360.md#navigating-on-the-mid-360)
 
 ## G1 locomotion

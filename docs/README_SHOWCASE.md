@@ -28,10 +28,10 @@ observation state.
 | Real indoor 3DGS mobile manipulation | `house-mobile-manipulation.gif` / `.png` | 1,158,109 | 737,087 | 960 x 540 |
 | OpenArm v2 bimanual control | `showcase-openarm.gif` / `.png` | 1,983,788 | 56,163 | 960 x 540 |
 | Factory inspection | `showcase-factory.gif` / `.png` | 2,638,709 | 88,762 | 960 x 540 |
-| Go2 turns a door knob | `showcase-go2-door.gif` / `.png` | 1,247,917 | 124,167 | 960 x 540 |
+| Go2 turns a door knob | `showcase-go2-door.gif` / `.png` | 1,244,504 | 123,865 | 960 x 540 |
 | PLATEAU UAV RGB-D flight | `showcase-uav.gif` / `.png` | 4,451,885 | 585,765 | 960 x 540 |
 
-The current GIF total is **11,480,408 bytes**. There is no size budget (GitHub
+The current GIF total is **11,476,995 bytes**. There is no size budget (GitHub
 serves repository files up to 100 MB), but `showcase-media-check` verifies each
 GIF's exact size and hash, so regeneration must update the manifest in the same
 change.
