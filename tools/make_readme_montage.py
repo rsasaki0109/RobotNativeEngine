@@ -45,32 +45,60 @@ class Shot:
     crop: tuple[int, int, int, int] | None = None
 
 
-SHOTS = (
-    Shot("uav-race.gif", 16.5, 2.2),
-    Shot("unitree-g1-robosim-native-backflip.gif", 0.35, 1.6, "G1 backflip, no assist forces",
-         crop=(0, 180, 720, 405)),
-    Shot("showcase-go2-door.gif", 1.9, 1.5, "Go2 turns a door knob"),
-    Shot("showcase-go2-door.gif", 4.3, 1.6, "... and walks through on its own LiDAR"),
-    Shot("house-mobile-manipulation.gif", 0.0, 2.2, "Pick and place in a captured 3DGS room", 1.3),
-    Shot("car-race.gif", 7.6, 1.6, "Racing at the tire limit"),
-    Shot("visual-slam-replicacad-tsdf.mp4", 3.0, 2.2, "Visual SLAM explores and maps an apartment", 5.0),
-    Shot("go2-mid360-explore-chase.gif", 5.0, 2.0, "Go2 explores with a simulated Livox Mid-360", 1.5),
-    Shot("kick-physical-g1.gif", 1.35, 1.8, "Kicked, and still standing", crop=(170, 90, 590, 332)),
-    Shot("showcase-openarm.gif", 2.0, 1.9, "OpenArm: two-handed handoff", 1.6, crop=(150, 60, 720, 405)),
-    Shot("warehouse-fleet.gif", 5.0, 2.0, "Forty robots, one warehouse", 2.0, crop=(250, 180, 640, 360)),
-    Shot("plateau-gnss-suburb-golden-hour.gif", 0.5, 2.0, "GNSS signals ray-traced against buildings", 1.5,
-         crop=(48, 0, 592, 333)),
-)
+# The opening and closing wall: twelve tiles around the title. Each tile starts
+# on the first shot of its pair and flips to the second, one tile at a time.
+WALL_S = 3.8
+WALL_FIRST_FLIP_S = 1.2
+WALL_FLIP_EVERY_S = 0.15
 WALL = (
-    Shot("showcase-factory.gif", 0.0, 2.8),
-    Shot("lifelong-slam.gif", 4.0, 2.8, speed=2.0),
-    Shot("g1-sim2sim.gif", 3.0, 2.8, crop=(160, 90, 720, 405)),
-    Shot("warehouse-logistics.gif", 0.0, 2.8, speed=2.0),
-    Shot("uav-race.gif", 13.2, 2.8),
-    Shot("showcase-nav.gif", 0.0, 2.8, speed=1.5),
-    Shot("vehicle-dynamics.gif", 4.0, 2.8, speed=1.8),
-    Shot("showcase-uav.gif", 0.0, 2.8, speed=2.0),
-    Shot("go2-mid360-explore-chase.gif", 9.0, 2.8),
+    (Shot("uav-race.gif", 14.9, WALL_S), Shot("showcase-factory.gif", 0.0, WALL_S)),
+    (Shot("unitree-g1-robosim-native-backflip.gif", 0.45, WALL_S, crop=(0, 180, 720, 405)),
+     Shot("motion-planning.gif", 1.0, WALL_S)),
+    (Shot("house-mobile-manipulation.gif", 0.0, WALL_S), Shot("plateau-car.gif", 2.0, WALL_S)),
+    (Shot("car-race.gif", 7.6, WALL_S), Shot("showcase-nav.gif", 0.0, WALL_S)),
+    (Shot("go2-mid360-explore-chase.gif", 4.0, WALL_S), Shot("unitree-g1-cloth.gif", 0.0, WALL_S)),
+    (Shot("visual-slam-replicacad-tsdf.mp4", 3.0, WALL_S, speed=4.0),
+     Shot("warehouse-relay.gif", 1.0, WALL_S, speed=2.0)),
+    (Shot("g1-sim2sim.gif", 2.0, WALL_S, crop=(160, 90, 720, 405)),
+     Shot("lifelong-slam.gif", 2.0, WALL_S, speed=2.0)),
+    (Shot("plateau-gnss-shibuya.gif", 2.0, WALL_S, speed=2.0, crop=(0, 85, 400, 225)),
+     Shot("unitree-g1-dex3.gif", 0.0, WALL_S)),
+    (Shot("warehouse-fleet.gif", 5.0, WALL_S, speed=2.0, crop=(250, 180, 640, 360)),
+     Shot("go2-jump.gif", 0.3, WALL_S, crop=(0, 160, 560, 315))),
+    (Shot("kick-physical-go2.gif", 0.9, WALL_S, crop=(170, 90, 590, 332)),
+     Shot("showcase-uav.gif", 0.0, WALL_S, speed=2.0)),
+    (Shot("showcase-openarm.gif", 0.5, WALL_S, speed=1.5, crop=(150, 60, 720, 405)),
+     Shot("vehicle-dynamics.gif", 4.0, WALL_S, speed=1.5)),
+    (Shot("visual-slam-aerial-map-3d.mp4", 14.0, WALL_S, speed=4.0, crop=(0, 60, 940, 529)),
+     Shot("warehouse-logistics.gif", 0.0, WALL_S, speed=2.0)),
+)
+
+# Between the walls: single shots, and groups of four that fill the screen.
+BODY: tuple[Shot | tuple[Shot, Shot, Shot, Shot], ...] = (
+    Shot("unitree-g1-robosim-native-backflip.gif", 0.55, 1.1, "G1 backflip, no assist forces",
+         crop=(0, 180, 720, 405)),
+    Shot("uav-race.gif", 16.9, 1.0, "Drone racing"),
+    Shot("showcase-go2-door.gif", 2.4, 0.9, "Go2 turns a door knob"),
+    Shot("showcase-go2-door.gif", 4.6, 1.0, "... and walks through on its own LiDAR"),
+    Shot("car-race.gif", 7.9, 1.1, "Racing at the tire limit"),
+    (
+        Shot("house-mobile-manipulation.gif", 0.3, 2.2, "3DGS room", 1.3),
+        Shot("showcase-openarm.gif", 2.2, 2.2, "OpenArm handoff", 1.5, (150, 60, 720, 405)),
+        Shot("unitree-g1-dex3.gif", 0.5, 2.2, "Dex3 grasp", 1.5),
+        Shot("unitree-g1-cloth.gif", 0.5, 2.2, "Cloth", 1.5),
+    ),
+    Shot("go2-mid360-explore-chase.gif", 6.0, 1.2, "Go2 explores with a simulated Livox Mid-360", 1.5),
+    Shot("visual-slam-replicacad-tsdf.mp4", 5.0, 1.3, "Visual SLAM maps an apartment", 6.0),
+    Shot("kick-physical-g1.gif", 1.55, 1.2, "Kicked, and still standing", crop=(170, 90, 590, 332)),
+    (
+        Shot("warehouse-fleet.gif", 5.0, 2.2, "Forty robots", 2.0, (250, 180, 640, 360)),
+        Shot("warehouse-logistics.gif", 0.5, 2.2, "Across floors", 2.0),
+        Shot("showcase-nav.gif", 0.5, 2.2, "Shared aisle", 1.5),
+        Shot("showcase-factory.gif", 0.0, 2.2, "Inspection", 1.5),
+    ),
+    Shot("plateau-gnss-suburb-golden-hour.gif", 1.5, 1.2, "GNSS signals ray-traced against buildings", 1.5,
+         crop=(48, 0, 592, 333)),
+    Shot("visual-slam-aerial-map-3d.mp4", 15.0, 1.2, "Three drones, one map", 5.0, (0, 60, 940, 529)),
 )
 
 
@@ -100,39 +128,61 @@ def frames(shot: Shot, width: int, height: int) -> list[Image.Image]:
     return [Image.frombytes("RGB", (width, height), raw[i * size:(i + 1) * size]) for i in range(count)]
 
 
-def label(image: Image.Image, text: str) -> None:
+def label(image: Image.Image, text: str, x: int, y: int, size: int) -> None:
+    """Draws `text` on a dark tag whose bottom left corner is at (x, y)."""
     draw = ImageDraw.Draw(image, "RGBA")
-    face = font(24)
-    x, y = 24, HEIGHT - 60
-    draw.rounded_rectangle((x, y, x + draw.textlength(text, face) + 28, y + 40), 6, (10, 14, 20, 205))
-    draw.text((x + 14, y + 20), text, font=face, fill="white", anchor="lm")
+    face = font(size)
+    top = y - round(size * 1.7)
+    draw.rounded_rectangle((x, top, x + draw.textlength(text, face) + size * 1.2, y), 6, (10, 14, 20, 205))
+    draw.text((x + size * 0.6, (top + y) / 2), text, font=face, fill="white", anchor="lm")
 
 
-def title(image: Image.Image) -> Image.Image:
-    image = Image.blend(image, Image.new("RGB", image.size, (8, 11, 16)), 0.5)
-    draw = ImageDraw.Draw(image)
-    draw.text((WIDTH / 2, HEIGHT / 2 - 16), TITLE, font=font(68), fill="white", anchor="mm")
-    draw.text((WIDTH / 2, HEIGHT / 2 + 42), TAGLINE, font=font(26), fill=(205, 213, 224), anchor="mm")
-    return image
+def wall() -> list[Image.Image]:
+    width, height = WIDTH // 4, HEIGHT // 4
+    # Clockwise around the title, in the order of WALL.
+    cells = [(0, 0), (1, 0), (2, 0), (3, 0), (3, 1), (3, 2), (3, 3), (2, 3), (1, 3), (0, 3), (0, 2), (0, 1)]
+    tiles = [[frames(shot, width, height) for shot in pair] for pair in WALL]
+    flips = [
+        round((WALL_FIRST_FLIP_S + order * WALL_FLIP_EVERY_S) * FPS)
+        for order in (index * 5 % len(WALL) for index in range(len(WALL)))
+    ]
+    result = []
+    for step in range(round(WALL_S * FPS)):
+        image = Image.new("RGB", (WIDTH, HEIGHT), (8, 11, 16))
+        for (column, row), pair, flip in zip(cells, tiles, flips, strict=True):
+            image.paste(pair[step >= flip][step], (column * width, row * height))
+        draw = ImageDraw.Draw(image)
+        draw.text((WIDTH / 2, HEIGHT / 2 - 14), TITLE, font=font(44), fill="white", anchor="mm")
+        draw.text((WIDTH / 2, HEIGHT / 2 + 28), TAGLINE, font=font(21), fill=(205, 213, 224), anchor="mm")
+        result.append(image)
+    return result
+
+
+def quad(shots: tuple[Shot, ...]) -> list[Image.Image]:
+    width, height = WIDTH // 2, HEIGHT // 2
+    result = []
+    for tiles in zip(*(frames(shot, width, height) for shot in shots), strict=True):
+        image = Image.new("RGB", (WIDTH, HEIGHT))
+        for index, (tile, shot) in enumerate(zip(tiles, shots, strict=True)):
+            x, y = index % 2 * width, index // 2 * height
+            image.paste(tile, (x, y))
+            label(image, shot.label, x + 14, y + height - 14, 20)
+        result.append(image)
+    return result
 
 
 def montage() -> list[Image.Image]:
-    result = []
-    for index, shot in enumerate(SHOTS):
-        for frame in frames(shot, WIDTH, HEIGHT):
-            if index == 0:
-                frame = title(frame)
-            else:
-                label(frame, shot.label)
-            result.append(frame)
-    width, height = WIDTH // 3, HEIGHT // 3
-    tiles = [frames(shot, width, height) for shot in WALL]
-    for step in range(len(tiles[0])):
-        wall = Image.new("RGB", (WIDTH, HEIGHT))
-        for index, tile in enumerate(tiles):
-            wall.paste(tile[step], (index % 3 * width, index // 3 * height))
-        result.append(title(wall) if step >= FPS else wall)
-    return result
+    result = wall()
+    opening = list(result)
+    for entry in BODY:
+        if isinstance(entry, Shot):
+            for frame in frames(entry, WIDTH, HEIGHT):
+                label(frame, entry.label, 24, HEIGHT - 20, 24)
+                result.append(frame)
+        else:
+            result.extend(quad(entry))
+    # Close on the second half of the wall, so the loop returns to its start.
+    return result + opening[len(opening) // 2:]
 
 
 def encode(images: list[Image.Image], output: Path, options: list[str]) -> None:
@@ -161,7 +211,7 @@ def main() -> None:
     encode(images, out / "rne-montage.webp",
            ["-vf", "fps=12.5,scale=800:-2:flags=lanczos", "-c:v", "libwebp_anim", "-quality", "62",
             "-compression_level", "4", "-loop", "0"])
-    images[-1].save(out / "rne-montage.png", optimize=True)
+    images[0].save(out / "rne-montage.png", optimize=True)
 
 
 if __name__ == "__main__":

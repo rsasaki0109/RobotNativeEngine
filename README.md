@@ -10,7 +10,7 @@ deterministic simulation, synthetic sensors, embodied AI and policy evaluation.
   <a href="docs/media/rne-montage.mp4">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/rne-montage.png">
-      <img src="docs/media/rne-montage.webp" alt="Montage of RNE demos: racing drones, a Unitree G1 backflip, a Go2 turning a door knob and walking through, a mobile manipulator in a captured room, race cars, a robot mapping an apartment with visual SLAM, a Go2 exploring with LiDAR, a G1 recovering from a kick, an OpenArm handoff, a forty-robot warehouse and GNSS ray tracing" width="900">
+      <img src="docs/media/rne-montage.webp" alt="Montage of RNE demos: a wall of twelve simulations running at once around the title, then quick cuts of a Unitree G1 backflip, racing drones, a Go2 turning a door knob, race cars, manipulation, LiDAR and visual SLAM, a G1 recovering from a kick, warehouse robots and GNSS ray tracing" width="900">
     </picture>
   </a>
   <br>
