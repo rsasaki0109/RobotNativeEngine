@@ -195,33 +195,31 @@ fn fetch(seed: u64, item: &str, to: [f64; 2]) -> (Stage, Vector<Real>, usize) {
     (stage, cube, sim.status().bumps)
 }
 
-/// The first of `seeds` whose fetch passes `ok`. The physics is chaotic and its floating point
-/// can differ between platforms (libm), so one seed's run is not a reliable test everywhere;
-/// pick and place should still succeed in nearly every run.
-fn fetch_any(
-    seeds: &[u64],
-    item: &str,
-    to: [f64; 2],
-    ok: impl Fn(&Vector<Real>) -> bool,
-) -> Vector<Real> {
-    let mut outcomes = Vec::new();
-    for &seed in seeds {
-        let (stage, cube, bumps) = fetch(seed, item, to);
-        if stage == Stage::Done && ok(&cube) && bumps <= 1 {
-            return cube;
-        }
-        outcomes.push((seed, stage, cube, bumps));
-    }
-    panic!("no run succeeded: {outcomes:?}");
+/// Fetches with four seeds at once, of which three have to pass `ok` with at most one bump (the
+/// fingertips can brush the surface as they put the cube down). The physics is
+/// chaotic and its floating point can differ between platforms (libm), so no one seed's run is the
+/// same everywhere; of many seeds, nearly every run succeeds.
+fn fetch_most(item: &str, to: [f64; 2], ok: impl Fn(&Vector<Real>) -> bool) {
+    let outcomes: Vec<_> = std::thread::scope(|scope| {
+        let runs: Vec<_> = (1..=4)
+            .map(|seed| scope.spawn(move || (seed, fetch(seed, item, to))))
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let passed = outcomes
+        .iter()
+        .filter(|(_, (stage, cube, bumps))| *stage == Stage::Done && ok(cube) && *bumps <= 1)
+        .count();
+    assert!(passed >= 3, "{passed} of 4 runs succeeded: {outcomes:?}");
 }
 
 #[test]
 fn it_fetches_a_cube_onto_the_dining_table() {
     // From the coffee table in the living room, through the doorway, onto the table top:
     // standing on the top, near the spot asked for.
-    fetch_any(&[1, 2, 3, 4, 5, 6], "red cube", [7.1, 5.4], |cube| {
-        (6.45..7.75).contains(&cube.x)
-            && (5.05..5.8).contains(&cube.y)
+    fetch_most("red cube", [7.1, 5.4], |cube| {
+        (6.4..7.8).contains(&cube.x)
+            && (5.0..5.85).contains(&cube.y)
             && (cube.z - 0.765).abs() < 0.01
             && (cube.x - 7.1).hypot(cube.y - 5.4) < 0.3
     });
@@ -229,9 +227,74 @@ fn it_fetches_a_cube_onto_the_dining_table() {
 
 #[test]
 fn it_fetches_a_cube_from_a_table_to_the_floor() {
-    fetch_any(&[1, 2, 3, 4, 5, 6], "red cube", [6.0, 7.0], |cube| {
+    fetch_most("red cube", [6.0, 7.0], |cube| {
         (cube.x - 6.0).hypot(cube.y - 7.0) < 0.1 && cube.z < 0.03
     });
+}
+
+#[test]
+fn it_fetches_a_cube_from_between_the_chairs() {
+    // The green cube on the dining table can be reached from hardly more than one place, between
+    // the chairs, which the base has to pull in to.
+    fetch_most("green cube", [2.0, 3.3], |cube| {
+        (cube.x - 2.0).hypot(cube.y - 3.3) < 0.1 && (cube.z - 0.445).abs() < 0.01
+    });
+}
+
+#[test]
+fn a_held_cube_does_not_creep_through_the_fingers() {
+    let mut sim = Sim::new(Options {
+        seed: 1,
+        start: [1.75, 2.84, std::f64::consts::FRAC_PI_2],
+    });
+    settle(&mut sim, 1.0);
+    let cube = sim.world.items[0].body;
+    let base = sim.robot.base_pose(&sim.physics);
+    let at = base.inverse_transform_point(&(*sim.physics.bodies[cube].translation()).into());
+    let yaw = -std::f32::consts::FRAC_PI_2;
+    assert!(sim.reach([at.x, at.y, at.z + 0.1], yaw));
+    settle(&mut sim, 3.0);
+    assert!(sim.reach([at.x, at.y, at.z + 0.008], yaw));
+    settle(&mut sim, 1.5);
+    sim.robot.set_gripper(true);
+    settle(&mut sim, 1.0);
+    sim.robot.set_arm_goal(arm::carry());
+    settle(&mut sim, 4.0);
+    let in_hand = |sim: &Sim| {
+        let hand = sim.physics.bodies[sim.robot.links[4]].position();
+        hand.inv_mul(sim.physics.bodies[cube].position())
+    };
+    let before = in_hand(&sim);
+    // Jerked left and right for a minute, longer than any carry across the apartment.
+    for k in 0..60 {
+        sim.set_manual(0.0, if k % 2 == 0 { 1.2 } else { -1.2 });
+        settle(&mut sim, 1.0);
+    }
+    let after = in_hand(&sim);
+    let moved = (after.translation.vector - before.translation.vector).norm();
+    assert!(moved < 0.003, "moved {moved} m in the hand");
+    let turned = after.rotation.angle_to(&before.rotation);
+    assert!(turned < 0.05, "turned {turned} rad in the hand");
+}
+
+#[test]
+fn the_heading_estimate_holds_while_standing() {
+    // The gyro's bias alone would turn it by 0.18 rad in a minute.
+    let mut sim = Sim::new(Options::default());
+    settle(&mut sim, 60.0);
+    let error = (sim.truth().yaw_rad - sim.estimate_world().yaw_rad).abs();
+    assert!(error < 0.02, "{error} rad");
+}
+
+#[test]
+fn a_pose_the_base_cannot_take_fails() {
+    // On the coffee table, with a heading to work from: not somewhere near it, and not forever.
+    let mut sim = Sim::new(Options::default());
+    settle(&mut sim, 0.5);
+    sim.go_to(2.0, 3.6, Some(0.0));
+    let state = run_task(&mut sim, 90.0);
+    assert!(matches!(state, NavState::Failed { .. }), "{state:?}");
+    assert_eq!(sim.status().bumps, 0);
 }
 
 #[test]

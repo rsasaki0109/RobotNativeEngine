@@ -38,6 +38,11 @@ const WRIST_TILT: f32 = 0.23;
 /// Gyro bias and white noise, rad/s.
 const GYRO_BIAS: f64 = 0.003;
 const GYRO_SIGMA: f64 = 0.01;
+/// The wheels stand still below this rate, for this long, before the gyro's bias is measured,
+/// as an average over this many of the last readings.
+const STILL_RAD_S: f64 = 0.05;
+const STILL_S: f64 = 0.2;
+const BIAS_READINGS: f64 = 2000.0;
 /// Each wheel radius as the odometry believes it, relative to the true one: a calibration
 /// error that makes the odometry drift.
 const WHEEL_SCALE: [f64; 2] = [1.012, 0.994];
@@ -143,6 +148,37 @@ pub struct Depth {
     pub world_points: Vec<f32>,
     /// The camera's position in the base frame.
     pub origin: [f32; 3],
+    /// The camera's pose in the base frame, its image size and the tangents of half its fields
+    /// of view.
+    pub camera: Isometry<Real>,
+    pub size: [usize; 2],
+    pub tan: [f32; 2],
+}
+
+impl Depth {
+    /// Whether the camera looked right through base-frame point `p`: every pixel around where
+    /// `p` is in the image reaches at least `beyond_m` further. False when `p` is out of view.
+    pub fn sees_past(&self, p: [f32; 3], beyond_m: f32) -> bool {
+        let c = self
+            .camera
+            .inverse_transform_point(&point![p[0], p[1], p[2]]);
+        if c.x < 0.05 {
+            return false;
+        }
+        let pixel = |along: f32, tan: f32, n: usize| {
+            (((1.0 - along / (c.x * tan)) / 2.0 * n as f32) - 0.5).round() as isize
+        };
+        let col = pixel(c.y, self.tan[0], self.size[0]);
+        let row = pixel(c.z, self.tan[1], self.size[1]);
+        let [w, h] = [self.size[0] as isize, self.size[1] as isize];
+        if col < 1 || row < 1 || col >= w - 1 || row >= h - 1 {
+            return false;
+        }
+        let far = c.coords.norm() + beyond_m;
+        (row - 1..=row + 1)
+            .flat_map(|r| (col - 1..=col + 1).map(move |c| (r * w + c) as usize))
+            .all(|i| self.ranges[i] > far)
+    }
 }
 
 /// The camera's pose on the base: at [`CAMERA_AT`], looking forward and tilted down.
@@ -227,6 +263,9 @@ impl Camera {
                 cam.translation.vector.y,
                 cam.translation.vector.z,
             ],
+            camera: cam,
+            size: [self.width, self.height],
+            tan: [(self.hfov / 2.0).tan(), (self.vfov / 2.0).tan()],
         };
         let fx = (self.hfov / 2.0).tan();
         let fy = (self.vfov / 2.0).tan();
@@ -261,12 +300,17 @@ impl Camera {
     }
 }
 
-/// Wheel odometry with the gyro for heading, as most indoor robots fuse them.
+/// Wheel odometry with the gyro for heading, as most indoor robots fuse them. The gyro's bias is
+/// measured whenever the wheels stand still.
 #[derive(Clone, Debug)]
 pub struct Odometry {
     pub pose: Pose2d,
     pub distance_m: f64,
     bias: f64,
+    /// The bias as measured, and from how many readings (at most [`BIAS_READINGS`]).
+    measured_bias: f64,
+    readings: f64,
+    still_s: f64,
 }
 
 impl Odometry {
@@ -280,6 +324,9 @@ impl Odometry {
                 } else {
                     1.0
                 }),
+            measured_bias: 0.0,
+            readings: 0.0,
+            still_s: 0.0,
         }
     }
 
@@ -292,7 +339,18 @@ impl Odometry {
         let v = 0.5 * (left + right);
         let chassis = &physics.bodies[robot.chassis];
         let up = chassis.rotation() * Vector::z();
-        let gyro = chassis.angvel().dot(&up) as f64 + self.bias + GYRO_SIGMA * noise.gauss();
+        let raw = chassis.angvel().dot(&up) as f64 + self.bias + GYRO_SIGMA * noise.gauss();
+        if rates.iter().all(|r| (r.abs() as f64) < STILL_RAD_S) {
+            self.still_s += dt;
+        } else {
+            self.still_s = 0.0;
+        }
+        // Once the base has come to rest.
+        if self.still_s > STILL_S {
+            self.readings = (self.readings + 1.0).min(BIAS_READINGS);
+            self.measured_bias += (raw - self.measured_bias) / self.readings;
+        }
+        let gyro = raw - self.measured_bias;
         let yaw = self.pose.yaw_rad + 0.5 * gyro * dt;
         self.pose = Pose2d::new(
             self.pose.x_m + v * dt * yaw.cos(),
@@ -316,4 +374,33 @@ pub fn planar(p: &Isometry<Real>) -> Pose2d {
         p.translation.y as f64,
         (x.y as f64).atan2(x.x as f64),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_sees_past_only_what_is_in_view_and_nearer_than_everything_around_it() {
+        // Looking along x from the origin at a wall 2 m away, whose lower half is at 1 m.
+        let size = [9, 9];
+        let ranges = (0..81).map(|i| if i / 9 < 5 { 2.0 } else { 1.0 }).collect();
+        let image = Depth {
+            base_points: Vec::new(),
+            hit: vec![true; 81],
+            colors: vec![0; 81],
+            ranges,
+            world_points: Vec::new(),
+            origin: [0.0; 3],
+            camera: Isometry::identity(),
+            size,
+            tan: [0.5, 0.5],
+        };
+        assert!(image.sees_past([1.0, 0.0, 0.25], 0.15));
+        // Nothing seen beyond it by enough, a nearer thing next to it, behind, out of view.
+        assert!(!image.sees_past([1.9, 0.0, 0.5], 0.15));
+        assert!(!image.sees_past([1.0, 0.0, 0.0], 0.15));
+        assert!(!image.sees_past([-1.0, 0.0, 0.25], 0.15));
+        assert!(!image.sees_past([1.0, 2.0, 0.25], 0.15));
+    }
 }

@@ -3,7 +3,8 @@
 //!
 //! Every joint is driven by a motor through the physics: the wheels by velocity motors limited
 //! in torque, the arm joints by position motors whose setpoints move at a limited speed, and
-//! the fingers by force-limited motors, so an object is held only by friction.
+//! the fingers by force-limited motors. What they squeeze is held by the friction of their pads,
+//! which [`crate::pads`] models.
 
 use crate::arm::{FORE_M, LIMITS, SHOULDER_UP_M, STOW, TURRET_AT, UPPER_M, WRIST_M};
 use crate::physics::{cuboid, groups, upright_cylinder, Physics, ROBOT};
@@ -16,6 +17,8 @@ pub const TRACK_M: f32 = 0.44;
 pub const BASE_Z: f32 = 0.13;
 /// The radius of a circle around the base, arm stowed, for planning.
 pub const FOOTPRINT_R: f32 = 0.33;
+/// Half the base's length and its width over the wheels.
+pub const HALF_SIZE: [f32; 2] = [0.245, 0.241];
 /// The 2D LiDAR's position in the chassis frame.
 pub const LIDAR_AT: [f32; 3] = [-0.12, 0.0, 0.17];
 /// The depth camera's position in the chassis frame and its downward tilt.
@@ -39,10 +42,12 @@ const FINGER_MIN_M: f32 = 0.008;
 const FINGER_HALF_T: f32 = 0.006;
 const FINGER_SPEED: f32 = 0.06;
 const FINGER_FORCE: f32 = 40.0;
-/// Rubber pads: their friction, not the average with what they hold.
-const FINGER_FRICTION: f32 = 2.0;
 /// Newtons per m/s of finger speed error (the motor is force-based: its force is physical).
 const FINGER_GAIN: f32 = 400.0;
+/// The fingers are geared together, as in a real parallel gripper: each corrects a difference
+/// between their openings at this rate, 1/s. Left to themselves, two equal forces hold an
+/// object just as well anywhere between them, and it drifts until a finger is at its stop.
+const FINGER_GEARING: f32 = 20.0;
 
 const BODY: u32 = 0xe8eaed;
 const TRIM: u32 = 0x2b2f36;
@@ -242,8 +247,9 @@ impl Robot {
                         [finger_len / 2.0, 0.0, 0.0],
                     )
                     .mass(0.05)
-                    .friction(FINGER_FRICTION)
-                    .friction_combine_rule(CoefficientCombineRule::Max)
+                    // Their pads' friction is modelled in `crate::pads`.
+                    .friction(0.0)
+                    .friction_combine_rule(CoefficientCombineRule::Min)
                     .collision_groups(g),
                     ACCENT,
                 )],
@@ -425,7 +431,13 @@ impl Robot {
         } else {
             FINGER_SPEED
         };
-        for joint in self.finger_joints {
+        let [left, right] = self.finger_openings(physics);
+        let gearing = FINGER_GEARING * (left - right);
+        for (joint, speed) in self
+            .finger_joints
+            .into_iter()
+            .zip([speed - gearing, speed + gearing])
+        {
             if let Some((mb, link)) = physics.multibody_joints.get_mut(joint) {
                 mb.link_mut(link).unwrap().joint.data.set_motor_velocity(
                     JointAxis::LinX,
@@ -461,22 +473,28 @@ impl Robot {
 
     /// The gap between the fingers' inner faces, metres.
     pub fn gripper_gap(&self, physics: &Physics) -> f32 {
+        let [left, right] = self.finger_openings(physics);
+        left + right - 2.0 * FINGER_HALF_T
+    }
+
+    /// How far the left and the right finger are from the hand's centre plane, metres.
+    fn finger_openings(&self, physics: &Physics) -> [f32; 2] {
         let hand = physics.bodies[self.links[4]].position();
-        let l = hand.inverse_transform_point(
-            &physics.bodies[self.fingers[0]]
-                .position()
+        let y = |finger: RigidBodyHandle| {
+            hand.inv_mul(physics.bodies[finger].position())
                 .translation
-                .vector
-                .into(),
-        );
-        let r = hand.inverse_transform_point(
-            &physics.bodies[self.fingers[1]]
-                .position()
-                .translation
-                .vector
-                .into(),
-        );
-        (l.y - r.y) - 2.0 * FINGER_HALF_T
+                .y
+        };
+        [y(self.fingers[0]), -y(self.fingers[1])]
+    }
+
+    /// Whether both fingers touch `item`.
+    pub fn squeezes(&self, physics: &Physics, item: RigidBodyHandle) -> bool {
+        let contacts = physics.contacts_of(item);
+        self.fingers.iter().all(|&finger| {
+            let side = physics.bodies[finger].colliders();
+            contacts.iter().any(|c| side.contains(c))
+        })
     }
 
     /// The grasp point between the fingers, world frame.

@@ -257,6 +257,9 @@ mod tests {
             ranges: vec![0.3; n],
             world_points: Vec::new(),
             origin: [0.6, -0.05, 0.6],
+            camera: rapier3d::prelude::Isometry::identity(),
+            size: [0, 0],
+            tan: [1.0, 1.0],
         };
         let face = top_face(&image, rgb, 0.05).unwrap();
         assert!((face.centre[0] - 0.6).abs() < 1e-4);

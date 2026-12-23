@@ -8,6 +8,7 @@
 use crate::arm::top_down;
 use crate::autonomy::{Autonomy, NavState, Task, MAX_SPEED, MAX_TURN};
 use crate::manip::{Manip, Stage};
+use crate::pads::Pads;
 use crate::perception::{Kind, Perception, Sighting};
 use crate::physics::{Physics, ENV, STEP_HZ};
 use crate::robot::Robot;
@@ -46,6 +47,7 @@ pub struct Sim {
     pub physics: Physics,
     pub world: World,
     pub robot: Robot,
+    pads: Pads,
     pub autonomy: Autonomy,
     odom: Odometry,
     pub(crate) noise: Noise,
@@ -110,6 +112,7 @@ impl Sim {
             physics,
             world,
             robot,
+            pads: Pads::default(),
             autonomy: Autonomy::new(size),
             odom,
             noise,
@@ -154,6 +157,11 @@ impl Sim {
                 .drive(&mut self.physics, self.sent.0 as f32, self.sent.1 as f32);
         }
         self.robot.update(&mut self.physics, dt as f32);
+        self.pads.update(
+            &mut self.physics,
+            &self.robot,
+            self.world.items.iter().map(|i| i.body),
+        );
         self.physics.step();
         self.steps += 1;
         self.odom
@@ -168,7 +176,8 @@ impl Sim {
         }
         if self.steps.is_multiple_of(DEPTH_EVERY) {
             let depth = sensors::depth(&self.physics, &self.robot, &mut self.noise);
-            self.autonomy.on_depth(&depth);
+            let items: Vec<u32> = self.perception.kinds.iter().map(|k| k.rgb).collect();
+            self.autonomy.on_depth(&depth, &items);
             let time_s = self.time_s();
             self.perception
                 .on_depth(&depth, self.autonomy.estimate, time_s);
@@ -176,12 +185,18 @@ impl Sim {
             if self.scanning() {
                 // Searching with the hand camera held high: it sees over table tops, onto the map too.
                 let wrist = sensors::wrist_far(&self.physics, &self.robot, &mut self.noise);
-                self.autonomy.on_depth(&wrist);
+                self.autonomy.on_depth(&wrist, &items);
                 self.perception
                     .on_depth(&wrist, self.autonomy.estimate, time_s);
                 self.wrist = Some(wrist);
             } else {
-                self.wrist = Some(sensors::wrist(&self.physics, &self.robot, &mut self.noise));
+                let wrist = sensors::wrist(&self.physics, &self.robot, &mut self.noise);
+                if self.manip.is_some() {
+                    // Hand down over the front of the base, it sees the edges of tables from above
+                    // as the base comes up to them, which the base camera cannot.
+                    self.autonomy.on_depth(&wrist, &items);
+                }
+                self.wrist = Some(wrist);
             }
         }
         if self.steps.is_multiple_of(CONTROL_EVERY) {
@@ -292,11 +307,9 @@ impl Sim {
     /// The item held between both fingers, if any (ground truth, for the page).
     pub fn held_item(&self) -> Option<&str> {
         self.world.items.iter().find_map(|item| {
-            let contacts = self.physics.contacts_of(item.body);
-            let left = self.physics.bodies[self.robot.fingers[0]].colliders();
-            let right = self.physics.bodies[self.robot.fingers[1]].colliders();
-            let touches = |side: &[ColliderHandle]| contacts.iter().any(|c| side.contains(c));
-            (touches(left) && touches(right)).then_some(item.name.as_str())
+            self.robot
+                .squeezes(&self.physics, item.body)
+                .then_some(item.name.as_str())
         })
     }
 
