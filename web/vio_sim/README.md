@@ -123,8 +123,10 @@ seeds 1–3; each error on its own, all else ideal):
 | IMU noise × 5, pixel noise 8, blur 2, 20 ms rolling shutter together | 0.217 m | 0.070 m |
 
 On the walk the principal point and the clock offset cost the most. The
-orbit's error is mostly scale (about 0.86 of the true path length on every
-seed, errors or not), so the calibration errors hardly show there.
+orbit cannot rank them: its error is mostly scale and is there without any
+of them (0.82-0.88 of the true path length over the three seeds), and an
+added error can happen to offset it (median 1.00 with the principal point
+off, 0.91 with the focal length off).
 
 The metrics show **drift**, the position error at the end over the distance
 travelled, next to the ATE: the ATE is taken after the best yaw and

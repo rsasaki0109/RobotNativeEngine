@@ -6,7 +6,7 @@ robot and an arm in a furnished apartment, simulated with Rapier physics. The
 robot knows the apartment only through its own sensors. It builds its map and
 localizes with RNE's 2D SLAM, plans and drives with RNE's costmaps and planners,
 explores with RNE's frontier explorer, and finds, picks up, carries and puts
-down objects on its own, with a gripper that holds them by friction alone.
+down objects on its own, with a gripper that holds them by its pads' friction.
 Nothing is installed or downloaded at run time.
 
 ## What runs
@@ -31,9 +31,12 @@ controls.
     wrist roll. Links are 0.40 m and 0.35 m. Each joint has a position motor
     with a torque limit, and its setpoint moves at up to 1.2 rad/s.
   - **Gripper:** two prismatic fingers with force-based motors that squeeze
-    with 40 N, and rubber pads (friction 2.0). A cube stays in the hand only
-    while friction holds it, so letting go drops it, and a long carry can
-    still let it slip.
+    with 40 N, geared together so that they close evenly. The pads' static
+    friction is a model of its own (`sim/src/pads.rs`), because the solver's
+    friction lets a held object creep: a spring and damper along the pads
+    between the hand and what both fingers squeeze, which slides beyond about
+    10 N for a 100 g cube. Letting go drops the cube, and a cube that catches
+    on something is pulled out.
   - **IK:** `arm::top_down` is a closed-form solution that puts the point
     between the fingers anywhere in reach, with the hand pointing down and the
     fingers turned square to a cube.
@@ -47,15 +50,18 @@ controls.
     13° forward so that it sees past what the fingers hold.
   - **Gyro and wheel encoders:** the gyro has a bias, and the odometry's wheel
     radii are off by +1.2 % and −0.6 %. Odometry alone drifts by tens of
-    centimetres a room.
+    centimetres a room. Whenever the wheels stand still, the odometry measures
+    the gyro's bias and takes it out.
 - **The autonomy** (`sim/src/autonomy.rs`) uses only those sensors. The map
   frame is where the robot started; the page draws it in the world through that
   start pose.
-  - `rne_slam::Slam2d` matches a LiDAR keyframe every 0.25 m or 0.25 rad and
-    closes loops.
+  - `rne_slam::Slam2d` matches a LiDAR keyframe every 0.25 m or 0.25 rad, and
+    every 2 s in between, and closes loops.
   - A depth-camera obstacle layer marks anything between 6 cm and 1.1 m above
     the floor, and clears where the floor is seen, except under something it
-    has seen higher up. It exists because the LiDAR's plane passes under table
+    has seen higher up. It also clears a cell when the camera sees past where
+    the obstacle's top was, which keeps table edges from smearing outwards.
+    While the arm works, the hand camera adds to the same layer. It exists because the LiDAR's plane passes under table
     tops and chair seats, which would catch the arm. It also keeps the height
     of the highest thing seen in each cell: the surfaces to put things on.
   - `rne_nav` builds a costmap from both. Cells closer than the base's 0.33 m
@@ -65,7 +71,7 @@ controls.
     drive to (a goal on a table or in a gap too narrow for it).
   - `DwaPlanner` (dynamic window) follows the path at up to 0.5 m/s. When it
     finds no admissible command, the robot turns towards the path, then backs
-    off.
+    off. A goal it makes no progress towards for 12 s is given up as failed.
   - **Explore** asks `rne_explore`'s information-gain `Explorer` for frontiers
     until none is left.
 - **Pick and place** (`sim/src/perception.rs`, `sim/src/manip.rs`) uses the
@@ -84,6 +90,10 @@ controls.
     margin, and from which the upper arm and forearm clear every surface the
     depth camera has seen. It must not reach over a wall. The last stretch is
     docked straight in, at 3 cm from obstacles rather than the planner's 6.
+    Where there is no room to turn, such as between two chairs, the robot lines
+    up 12 cm further back and pulls in and out straight. A pose that failed is
+    not tried again, and when no pose fits, the robot looks at the object from
+    other sides first, which sharpens its map there.
   - **Grasp:** the hand moves only in straight lines, in 5 cm pieces, each
     waiting for the joints to catch up. It goes up or down above the base,
     then out over the object, looks with the hand camera, then lines up with
@@ -164,14 +174,18 @@ The tests (`sim/tests/robot_sim.rs`) check that:
   while the base drives, and drops it when opened;
 - the robot reaches the bedroom from the living room on its own map, with
   under 10 cm of SLAM error and no bumps;
+- a goal pose on top of the coffee table fails instead of being tried forever;
+- the heading estimate stays within 0.02 rad over a minute of standing still;
+- a held cube moves less than 3 mm in the hand over a minute of jerky turning;
 - exploration maps over 55 m² of the apartment, with no bumps;
 - the robot finds the red cube on the coffee table, carries it through the
   doorway and puts it on the dining table, within 30 cm of the spot asked for
-  and standing on the top, with at most one bump;
-- it fetches the red cube to a spot on the floor within 10 cm. These two take
-  the first of six seeds that succeeds: the physics is chaotic, and its
-  floating point (libm) can differ between platforms, so a single run is not
-  the same everywhere;
+  and standing on the top;
+- it fetches the red cube to a spot on the floor within 10 cm, and the green
+  cube from the dining table, between the chairs, to the coffee table. These
+  three need three of four seeds to succeed with at most one bump each: the
+  physics is chaotic, and its floating point (libm) can differ between
+  platforms, so a single run is not the same everywhere;
 - putting down with an empty hand fails;
 - the hand camera's top-face fit gives a cube's centre and turn (unit tests in
   `sim/src/perception.rs`).
@@ -188,7 +202,12 @@ externref table.
   fixed force.
 - Objects are recognised by their exact colour, and grasps are top-down only,
   for cubes.
-- Pick and place succeeds in most runs but not all: a cube can slip out of the
-  hand on a long carry (it is then searched for and picked up again, up to three
-  times), and one too close under a table top cannot be reached.
+- Pick and place succeeds in nearly every run but not all. Over 36 seeds of
+  four fetches each (red cube to the dining table and to the floor, green cube
+  to the coffee table, yellow cube to the desk), 142 of 144 runs, natively,
+  ended with the cube within 35 cm of the spot asked for, and none dropped it.
+  The seeds were also used while tuning. Both failures were the green cube
+  between the chairs, which can be reached from hardly more than one place.
+- The fingertips can brush the surface while putting a cube down, which counts
+  as a bump.
 - The world is one fixed apartment.
