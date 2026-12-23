@@ -288,6 +288,13 @@ impl Rig {
         }
     }
 
+    /// Whether the drone is pressing on something: touched it within the
+    /// last tenth of a second.
+    pub(crate) fn in_contact(&self) -> bool {
+        let recent = (0.1 / IMU_DT_S) as u64;
+        self.last_contact.is_some_and(|t| self.tick <= t + recent)
+    }
+
     /// The direction of the last bump since the last call, if any.
     pub(crate) fn take_bump(&mut self) -> Option<Vec3> {
         self.bump.take()
