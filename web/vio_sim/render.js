@@ -104,7 +104,9 @@ export class SceneRenderer {
     const canvas = document.createElement("canvas");
     canvas.width = width;
     canvas.height = height;
-    const gl = canvas.getContext("webgl2", { antialias: false, preserveDrawingBuffer: false });
+    // Without antialiasing, edges move in whole-pixel steps. Slow motion then
+    // lags behind in the VIO's tracks, and the scale of the whole run is off.
+    const gl = canvas.getContext("webgl2", { antialias: true, preserveDrawingBuffer: false });
     if (!gl) throw new Error("this browser has no WebGL2");
     this.gl = gl;
     const prog = gl.createProgram();

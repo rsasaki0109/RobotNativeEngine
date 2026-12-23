@@ -27,7 +27,10 @@ the estimator and its live phone demo.
   walking, and the image drawn in bands of rows, each at its own time
   (rolling shutter). `Lens` maps the camera's pixels into that render
   through radial-tangential distortion and adds vignetting; the rig the
-  VIO gets carries the same coefficients.
+  VIO gets carries the same coefficients. The render is antialiased (the
+  browser's MSAA): without it edges step by whole pixels, which a real
+  camera's do not, and the tracks lagged as the camera set off. That alone
+  put the room orbit's scale at 0.86 instead of 0.97.
 - `world.js`: the camera's poses on a 240 Hz IMU clock (a scene path, or
   driven by the keys) and the IMU readings they produce (central
   differences, so they agree with the poses exactly; then the IMU grade's noise,
@@ -119,17 +122,13 @@ seeds 1–3; each error on its own, all else ideal):
 
 | error the VIO is not told | room-orbit | room-walk |
 |---|---:|---:|
-| none | 0.311 m | 0.062 m |
-| focal length +1 % | 0.247 m | 0.063 m |
-| principal point 4 px | 0.204 m | 0.101 m |
-| clock offset 10 ms | 0.308 m | 0.121 m |
-| IMU noise × 5, pixel noise 8, blur 2, 20 ms rolling shutter together | 0.217 m | 0.070 m |
+| none | 0.084 m | 0.054 m |
+| focal length +1 % | 0.173 m | 0.076 m |
+| principal point 4 px | 0.273 m | 0.091 m |
+| clock offset 10 ms | 0.138 m | 0.103 m |
+| IMU noise × 5, pixel noise 8, blur 2, 20 ms rolling shutter together | 0.221 m | 0.064 m |
 
-On the walk the principal point and the clock offset cost the most. The
-orbit cannot rank them: its error is mostly scale and is there without any
-of them (0.82-0.88 of the true path length over the three seeds), and an
-added error can happen to offset it (median 1.00 with the principal point
-off, 0.91 with the focal length off).
+The principal point costs the orbit the most, the clock offset the walk.
 
 The metrics show **drift**, the position error at the end over the distance
 travelled, next to the ATE: the ATE is taken after the best yaw and
