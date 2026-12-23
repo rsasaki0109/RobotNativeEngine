@@ -11,7 +11,7 @@
     "final_state_digest": 6837136069841105881,
     "replay_final_state_digest": 6837136069841105881,
     "replay_match": true,
-    "outcome": "touched_parts=3/3; stop_error_m=[0.001, 0.001, 0.001]; tip_offset_m=[0.009, 0.009, 0.012]; tip_height_m=[0.0019, 0.0017, 0.0019]; touch_push_m=[0.0008, 0.0007, 0.0009]; hand_contact_steps=[28, 30, 27]; max_drift_m=0.035; max_tilt_deg=0.5; official_g1_meshes=58"
+    "outcome": "touched_parts=3/3; stop_error_m=[0.001, 0.001, 0.001]; tip_offset_m=[0.009, 0.009, 0.012]; tip_height_m=[0.0019, 0.0017, 0.0019]; touch_push_m=[0.0008, 0.0007, 0.0009]; hand_contact_steps=[28, 30, 27]; max_drift_m=0.035; max_tilt_deg=0.5; official_g1_meshes=52"
   },
   "capture": {
     "gpu_rendered": true,
@@ -20,11 +20,11 @@
     "frame_count": 80,
     "frame_pattern": "target/rne-showcase-factory/frame-%03d.png",
     "gif_path": "docs/media/showcase-factory.gif",
-    "gif_bytes": 2949664,
-    "gif_sha256": "5edb18e0612305bd277b9215280ab4b8fb87140abde737b86768de79c8a7fdee",
+    "gif_bytes": 2449169,
+    "gif_sha256": "9400a552f641c70bfcf547e627a7bd59a43b688f7db8d9e438f2b8ac17d18331",
     "poster_path": "docs/media/showcase-factory.png",
-    "poster_bytes": 95608,
-    "poster_sha256": "fd848987c6f12f8c2bb6704e3147d95650ec90705f1edede818fc852febf7113",
+    "poster_bytes": 236361,
+    "poster_sha256": "5233d407c18f84531526ba4af20b2823e01baead3d97e4abcd57b952534a5aeb",
     "poster_frame": 40,
     "sampled_sim_steps": [
       15,
@@ -202,6 +202,7 @@
   },
   "provenance": [
     "assets/scenes/unitree_g1_factory.rne.scene.toml",
+    "assets/environments/factory_cell/PROVENANCE.md",
     "assets/robots/unitree_g1_dynamic.rne.robot.toml",
     "crates/rne_ai/src/env/urdf_scene/unitree_g1_commanded_gait.rs",
     "examples/90_showcase_captures/factory.rs"
