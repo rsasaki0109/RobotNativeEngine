@@ -1844,6 +1844,46 @@ not reproducible, so the differences prove nothing):
 All three landed flat with no collisions. The flight does not log a new way
 being planned, so it does not show whether the change came into play.
 
+###### Arrived, and no match
+
+In each of the last three full flights one revisit reached another drone's
+view, hovered there for about 7 s and left without a correction. Each time
+it was drone 1, at a view of drone 3's with 171 corners that have depth.
+The saved images of the last flight give two reasons:
+
+- A frame was tried once, where it came into range (3 m, 17 deg), and never
+  again. That try was too far off; the hover tried nothing.
+- At the view itself 20 to 25 points agreed, and a match needed 30. A guess
+  at the true pose, or none at all, did not change that: the image is of a
+  plain facade. The poses from those points were 0.01 to 0.18 m off.
+
+How right matches are by the points that agree, from pairs of that flight's
+images taken near each other (374, many from the same hover):
+
+| points | pairs | error, median | worst |
+| --- | --- | --- | --- |
+| 10 to 15 | 58 | 0.15 m | 1.44 m |
+| 15 to 20 | 80 | 0.12 m | 0.53 m |
+| 20 to 30 | 40 | 0.10 m | 0.29 m |
+| 30 and more | 78 | 0.06 m | 0.38 m |
+
+Of 1200 pairs from different places none agreed on 10.
+
+Now a frame is tried up to 5 times, untried ones first, and 20 points are
+enough (visloc-rs's `--match-inliers`). The frame a match is checked against
+still needs 30: with 20, the check dropped 2 of 30 good matches, with 30
+none of 20.
+
+Both rules run over the recorded flight, on its fixed path:
+
+| | before | now |
+| --- | --- | --- |
+| drone 1, revisit 3 | no match in 7 s | matched, 0.05 to 0.26 m off |
+| drone 3, revisit 2 | matched at 145.6 s | at 141.6 s, 0.08 m off |
+| drone 3, revisit 3 | matched at 245.4 s | the same |
+
+A full flight with this has not been flown yet.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

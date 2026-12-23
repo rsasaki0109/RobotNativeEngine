@@ -53,6 +53,7 @@ use rig::{PeerMatch, Rig, Snapshot};
 use rne_math::{Quat, Vec3};
 use rne_world::Transform3;
 use scale::{scale, ViewScore};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use world::{Coverage, Stage};
 
@@ -153,6 +154,9 @@ const MEET_EVERY_S: f64 = 2.0;
 /// at its own 0.2 m a prior corrected half of that, at a quarter of it most.
 const MEET_PRIOR_SCALE: f64 = 0.25;
 const MEET_RANGE_M: f64 = 3.0;
+/// The times a frame is tried: the first is where it comes into range,
+/// often too far off to match, and a revisit then hovers at its view.
+const MEET_TRIES: usize = 5;
 const MEET_ANGLE_RAD: f64 = 0.3;
 /// A drone keeps a frame for the others every this many metres or radians
 /// of turn on its estimate.
@@ -174,6 +178,13 @@ const MEET_AGREE_M: f64 = 0.3;
 /// The nearest frames tried for that check, until one matches: with one,
 /// the check missed most bad matches because that frame did not match.
 const MEET_CHECK_FRAMES: usize = 2;
+/// The points that must agree for a match (visloc-rs's `--match-inliers`),
+/// and for one a match is checked against. Kept images of plain facades
+/// have too few corners for 30 even seen again from the same place; matches
+/// of 20 to 30 were off by 0.3 m at most, and images of other places never
+/// agreed on 10. A check against that few would drop good matches.
+const MEET_INLIERS: usize = 20;
+const MEET_CHECK_INLIERS: usize = 30;
 /// How far off a match is by itself (m, degrees), and how far a drone's
 /// estimate is taken to drift per metre flown since its last fix: the
 /// noise each drone's server is told.
@@ -238,6 +249,16 @@ fn taken(goal: Vec3, others: &[Vec3]) -> bool {
 /// once it is there and has not touched, always that much farther down.
 fn descend_to_m(at_m: f64, site_m: f64) -> f64 {
     at_m.min(site_m + scale().rest_height_m) - scale().descend_below_m
+}
+
+/// The server's options for `--meet`.
+fn meet_options() -> Vec<String> {
+    vec![
+        "--prior-sigma-scale".into(),
+        MEET_PRIOR_SCALE.to_string(),
+        "--match-inliers".into(),
+        MEET_INLIERS.to_string(),
+    ]
 }
 
 /// Metres since its last meeting after which a drone goes to meet
@@ -359,7 +380,7 @@ struct Mission<'a> {
     fleet: bool,
     /// Drones match their cameras to each other's frames (`--meet`).
     meet: bool,
-    /// With `meet`, the other drones' unused frames as anchors, for the
+    /// With `meet`, the other drones' untried frames as anchors, for the
     /// drone stepping.
     shared: Vec<Anchor>,
 }
@@ -391,12 +412,12 @@ struct Drone {
     revisits: usize,
     // Meetings: frames kept for the others (with how far the estimate was
     // taken to be off then), metres flown on the estimate when it was last
-    // fixed (a loop, a meeting), the last try, and the others' frames used.
+    // fixed (a loop, a meeting), the last try, and the tries at the others' frames.
     snapshots: Vec<(Snapshot, f64)>,
     fixed_at_m: f64,
     corrections_seen: usize,
     met_at_s: f64,
-    used: Vec<(usize, i64)>,
+    tried: BTreeMap<(usize, i64), usize>,
     meetings: usize,
     match_errors: Vec<f64>,
     // Metres flown on the estimate at the last meeting that moved it, and
@@ -445,7 +466,7 @@ impl Drone {
             fixed_at_m: 0.0,
             corrections_seen: 0,
             met_at_s: 0.0,
-            used: Vec::new(),
+            tried: BTreeMap::new(),
             meetings: 0,
             match_errors: Vec::new(),
             met_at_m: 0.0,
@@ -1076,14 +1097,7 @@ impl Drone {
     }
 }
 
-/// Drone `i` looks for a frame another drone kept from about where its
-/// estimate is, facing about the same way, and matches its newest camera
-/// image to it. A match places each drone by the other's estimate: drone
-/// `i` now by the other's when it kept the frame, the other then by drone
-/// `i`'s now. Each server takes that as a prior on its pose graph, with
-/// the noise of the match and of the other's estimate, so a drone that has
-/// drifted less moves the other more than it is moved.
-/// The other drones' frames drone `i` has not matched to yet, as anchors
+/// The other drones' frames drone `i` has not tried yet, as anchors
 /// for its revisits (`--meet`).
 fn shared_frames(drones: &[Drone], i: usize) -> Vec<Anchor> {
     drones
@@ -1091,7 +1105,7 @@ fn shared_frames(drones: &[Drone], i: usize) -> Vec<Anchor> {
         .enumerate()
         .filter(|&(j, _)| j != i)
         .flat_map(|(j, d)| d.snapshots.iter().map(move |(s, _)| (j, s)))
-        .filter(|(j, s)| !drones[i].used.contains(&(*j, s.t)))
+        .filter(|(j, s)| !drones[i].tried.contains_key(&(*j, s.t)))
         .map(|(_, s)| {
             let x = s.estimate.rotation * Vec3::X;
             Anchor {
@@ -1153,6 +1167,42 @@ fn placed_apart(
     })
 }
 
+/// The other drones' kept frame for drone `i` (its camera at `centre`,
+/// turned by `rotation`) to try next: which drone's, the frame, how far
+/// that drone had drifted (m), and the tries so far.
+fn frame_to_meet(
+    drones: &[Drone],
+    i: usize,
+    camera: &CameraModel,
+    centre: Vec3,
+    rotation: Quat,
+) -> Option<(usize, Snapshot, f64, usize)> {
+    let forward = rotation * Vec3::new(0.0, 0.0, 1.0);
+    drones
+        .iter()
+        .enumerate()
+        .filter(|&(j, _)| j != i)
+        .flat_map(|(j, d)| d.snapshots.iter().map(move |s| (j, s)))
+        .filter_map(|(j, (s, drift))| {
+            let tries = drones[i].tried.get(&(j, s.t)).copied().unwrap_or(0);
+            let (c, r) = camera.pose_of(s.estimate);
+            let gap = (c - centre).length();
+            let angle = (r * Vec3::new(0.0, 0.0, 1.0)).angle_between(forward);
+            (tries < MEET_TRIES && gap <= MEET_RANGE_M && angle <= MEET_ANGLE_RAD)
+                .then_some((j, s, *drift, tries, gap))
+        })
+        // One not tried yet first, then the nearest.
+        .min_by(|a, b| a.3.cmp(&b.3).then(a.4.total_cmp(&b.4)))
+        .map(|(j, s, drift, tries, _)| (j, s.clone(), drift, tries))
+}
+
+/// Drone `i` looks for a frame another drone kept from about where its
+/// estimate is, facing about the same way, and matches its newest camera
+/// image to it. A match places each drone by the other's estimate: drone
+/// `i` now by the other's when it kept the frame, the other then by drone
+/// `i`'s now. Each server takes that as a prior on its pose graph, with
+/// the noise of the match and of the other's estimate, so a drone that has
+/// drifted less moves the other more than it is moved.
 fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     let time_s = drones[i].rig.time_s();
     if !drones[i].cruising() || time_s - drones[i].met_at_s < MEET_EVERY_S {
@@ -1160,26 +1210,13 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     }
     let est = drones[i].rig.estimate();
     let (centre, rotation) = m.camera.pose_of(est);
-    let forward = rotation * Vec3::new(0.0, 0.0, 1.0);
-    let candidate = drones
-        .iter()
-        .enumerate()
-        .filter(|&(j, _)| j != i)
-        .flat_map(|(j, d)| d.snapshots.iter().map(move |s| (j, s)))
-        .filter(|(j, (s, _))| !drones[i].used.contains(&(*j, s.t)))
-        .filter_map(|(j, (s, drift))| {
-            let (c, r) = m.camera.pose_of(s.estimate);
-            let gap = (c - centre).length();
-            let angle = (r * Vec3::new(0.0, 0.0, 1.0)).angle_between(forward);
-            (gap <= MEET_RANGE_M && angle <= MEET_ANGLE_RAD).then_some((j, s, *drift, gap))
-        })
-        .min_by(|a, b| a.3.total_cmp(&b.3))
-        .map(|(j, s, drift, _)| (j, s.clone(), drift));
-    let Some((j, snapshot, their_drift)) = candidate else {
+    let Some((j, snapshot, their_drift, tries)) =
+        frame_to_meet(drones, i, &m.camera, centre, rotation)
+    else {
         return;
     };
     drones[i].met_at_s = time_s;
-    drones[i].used.push((j, snapshot.t));
+    drones[i].tried.insert((j, snapshot.t), tries + 1);
     // Drone i's camera by the other's estimate, and the other's by i's.
     let (c, r) = m.camera.pose_of(snapshot.estimate);
     let guess = (
@@ -1189,6 +1226,8 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     let Some(found) = drones[i].rig.match_peer(&snapshot, guess) else {
         return;
     };
+    // Matched: not again, whether the match is taken or dropped.
+    drones[i].tried.insert((j, snapshot.t), MEET_TRIES);
     let placed_i = m
         .camera
         .body_of(c + r * found.translation, r * found.rotation);
@@ -1201,7 +1240,10 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     let tag = drones[i].tag(m);
     let near = frames_next_to(&drones[j].snapshots, &snapshot, &m.camera);
     let checked = placed_apart(&near, &m.camera, est, placed_i.translation, |s, guess| {
-        drones[i].rig.match_peer(s, guess)
+        drones[i]
+            .rig
+            .match_peer(s, guess)
+            .filter(|found| found.inliers >= MEET_CHECK_INLIERS)
     });
     match checked {
         Some(apart) => println!(
@@ -1339,8 +1381,8 @@ fn main() {
         meet: count > 1 && server.is_some() && std::env::args().any(|a| a == "--meet"),
         shared: Vec::new(),
     };
-    let extra: Vec<String> = if mission.meet {
-        vec!["--prior-sigma-scale".into(), MEET_PRIOR_SCALE.to_string()]
+    let extra = if mission.meet {
+        meet_options()
     } else {
         Vec::new()
     };
