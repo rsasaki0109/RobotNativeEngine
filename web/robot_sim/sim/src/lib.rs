@@ -4,6 +4,7 @@
 pub mod arm;
 pub mod autonomy;
 pub mod manip;
+pub mod pads;
 pub mod perception;
 pub mod physics;
 pub mod robot;
