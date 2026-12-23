@@ -57,7 +57,10 @@ the estimator and its live phone demo.
   bytes a gaussian, most visible first) from RNE's splat environments, with
   the manifest's transform and a turn that lines the room up with the
   paths. Generated at build time, not committed.
-- `worker.js`: owns the visloc-rs `Vio` session in a Web Worker.
+- `worker.js`: owns the visloc-rs `Vio` session, or the connection to your own
+  estimator, in a Web Worker.
+- `bridge.js`: your own estimator in place of visloc-rs (below), over
+  `bridge_client.js`, the connection it shares with `web/lidar_sim`.
 - `vendor/three.js`: three.js r186 plus `OrbitControls`, bundled with esbuild
   (only the classes the page uses), for the map view. MIT, see
   `vendor/three.LICENSE`.
@@ -141,6 +144,33 @@ compression, frame stamp jitter, dropped frames, vignetting, auto exposure, the 
 flickering, lights off for 2 s in every 12, passing clouds), the number of
 people walking, the biases and the watchdog change live; **Shake** and
 **Cover the lens** perturb the run for a moment.
+
+## Run your own estimator
+
+Set **Estimator** to **Your own (WebSocket)**. The page then sends every grey
+frame and its IMU samples to a program on your machine and waits for the
+camera's pose, in place of visloc-rs. The error, drift, ATE, map view, results
+file and EuRoC recording work as before. To try it with the example:
+
+```bash
+python3 -m pip install numpy
+python3 web/bridge/msckf_vio.py     # listens on ws://127.0.0.1:8765
+```
+
+Then press **Start**. [`web/bridge/README.md`](../bridge/README.md) has the
+protocol, a template for your own estimator, and what browsers ask before a page
+may reach your machine.
+
+- The run is lock-step: the simulation waits for each answer, so a slow
+  estimator slows the run and loses no data.
+- The truth is never sent. The estimator is told the same rig as visloc-rs:
+  with **Calibration errors** or a clock offset it is off, and nothing says so.
+- Tracked points, resets and biases are not part of the protocol, so the page
+  does not show them.
+- A settings link carries the choice of estimator but not its address, so a link
+  cannot decide where the data goes.
+- In the EuRoC recording the estimate is `estimator_cam0_tum.txt`, in place of
+  `visloc_cam0_tum.txt`.
 
 ## Download a run as a EuRoC dataset
 

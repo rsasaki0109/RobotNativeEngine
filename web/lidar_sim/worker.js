@@ -4,23 +4,26 @@
 // which acknowledges it once processed: the odometry stays at most MAX_AHEAD outputs ahead.
 //
 // In:  start { run, scene, platform, seed, imuNoise, rangeNoise, backend (bool), manual, laps,
-//              speed, record (bool: a ROS 2 bag, rosbag.js), port (a MessagePort to the backend
+//              speed, estimatorUrl (null for RKO-LIO; else the WebSocket of your own estimator,
+//              bridge.js), record (bool: a ROS 2 bag, rosbag.js), port (a MessagePort to the backend
 //              worker, with backend), model (optional: { name, buffer (a GLB's ArrayBuffer),
 //              keepScene (bool: also keep the scene's boxes and cylinders) }) }
 //      bag                     (the recording as an MCAP Blob; ends the recording)
 //      control { v, w }        (manual driving: m/s, rad/s)
 //      speed { factor }        (simulated seconds per second; 0: as fast as it goes)
 //      pause { paused }, stop
-// Out: ready, started { run, start, sensorHeight, preset, model (null, or { name, triangles,
+// Out: ready, waiting { run } (the estimator is taking long),
+//      started { run, start, sensorHeight, preset, estimator (its name, null for RKO-LIO), model (null, or { name, triangles,
 //      materials, bounds, blocked: route points [x, y] the platform cannot pass, blockedCount }) },
 //      frame { run, ... see below },
 //      done { run }, bag { blob, frames, truncated } | bag { none: true }, error { message }
 /* global importScripts, wasm_bindgen, createSlamModule, LidarSimScenes, LidarSimAutopilot,
-   LidarSimPipeline, LidarSimGltf, LidarSimBag */
+   LidarSimPipeline, RneBridgeClient, LidarSimBridge, LidarSimGltf, LidarSimBag */
 'use strict';
-importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'rosbag.js', 'gltf.js');
+importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js');
 
 const MAX_AHEAD = 50;
+const SLOW_ANSWER_MS = 2000;
 const locateFile = (path) => `pkg/${path}`;
 let modules = null;
 function loadModules() {
@@ -40,6 +43,7 @@ let speed = 1;
 let manual = [0, 0];
 let acked = 0;
 let wake = null;
+let client = null;  // the current run's connection to an estimator
 let recorder = null;  // the last run's recording, kept until the next start
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -60,18 +64,35 @@ self.onmessage = (e) => {
   }
   else if (m.type === 'stop') {
     run += 1;
+    if (client) client.close();
     if (wake) wake();
   }
 };
 
 async function start(m) {
   const id = ++run;
+  if (client) client.close();
+  client = null;
   paused = false;
   speed = m.speed ?? 1;
   manual = [0, 0];
   acked = 0;
   const mods = await loadModules();
   if (id !== run) return;
+  const fields = wasm_bindgen.LidarSim.cloudFields();
+  let estimator = null;
+  if (m.estimatorUrl) {
+    const mine = new RneBridgeClient.BridgeClient(m.estimatorUrl, WebSocket);
+    client = mine;
+    try {
+      await mine.start(LidarSimBridge.sensorsOf(fields));
+    } catch (err) {
+      mine.close();
+      if (id !== run) return;
+      throw err;
+    }
+    estimator = mine;
+  }
   const { SCENES, PLATFORMS, startOf, sceneJson } = LidarSimScenes;
   const scene = SCENES[m.scene];
   const platform = PLATFORMS[m.platform];
@@ -103,17 +124,17 @@ async function start(m) {
   } else {
     sim = LidarSimGltf.sceneSim(wasm_bindgen.LidarSim, scene, sceneJson(scene), JSON.stringify(options));
   }
-  const fields = wasm_bindgen.LidarSim.cloudFields();
   recorder = m.record ? new LidarSimBag.BagRecorder({
     fields,
+    estimator: estimator && estimator.name,
     info: {
       scene: m.scene, platform: m.platform, seed: String(m.seed), imu_noise_scale: String(m.imuNoise),
       range_noise_m: String(m.rangeNoise), manual: String(!!m.manual), laps: String(m.laps || scene.laps),
-      rko_lio_preset: platform.preset, sensor_options: options,
+      rko_lio_preset: estimator ? 'none' : platform.preset, sensor_options: options,
       model: m.model ? `${m.model.name}${m.model.keepScene ? ' + scene' : ''}` : 'none',
     },
   }) : null;
-  const odometry = new LidarSimPipeline.Odometry({
+  const odometry = estimator ? new LidarSimBridge.BridgeOdometry({ sim, client: estimator, recorder }) : new LidarSimPipeline.Odometry({
     recorder,
     sim,
     odometry: mods.odometry,
@@ -131,7 +152,7 @@ async function start(m) {
   }
   const thinner = port ? null : new LidarSimPipeline.MapThinner();
   const autopilot = new LidarSimAutopilot.Autopilot(scene.route, { laps: m.laps || scene.laps, cruise: platform.cruise });
-  self.postMessage({ type: 'started', run: m.run, start: startPose, sensorHeight: platform.options.sensor_height_m, preset: platform.preset, model: modelInfo });
+  self.postMessage({ type: 'started', run: m.run, start: startPose, sensorHeight: platform.options.sensor_height_m, preset: platform.preset, estimator: estimator && estimator.name, model: modelInfo });
 
   let wallStart = performance.now();
   let simStart = 0;
@@ -161,7 +182,17 @@ async function start(m) {
         if (done) break;
         command = [v, w];
       }
-      const r = odometry.step(command[0], command[1]);
+      const slow = estimator && setTimeout(() => self.postMessage({ type: 'waiting', run: m.run }), SLOW_ANSWER_MS);
+      let r;
+      try {
+        r = await odometry.step(command[0], command[1]);
+      } catch (err) {
+        if (id !== run) break;  // stopped while it waited for the estimator
+        throw err;
+      } finally {
+        clearTimeout(slow);
+      }
+      if (id !== run) break;
       const outputs = r.outputs.map((o) => ({ index: o.index, t: o.t, pose: o.pose }));
       let map = null;
       const transfer = [r.scan.buffer];

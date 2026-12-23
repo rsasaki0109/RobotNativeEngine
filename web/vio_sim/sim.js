@@ -133,7 +133,14 @@ function scenario() {
     offsetS: +$("s-offset").value / 1000,
     cal: { f: +$("s-calf").value, c: +$("s-calc").value, d: +$("s-cald").value, r: +$("s-calr").value, t: +$("s-calt").value },
     seed: +$("s-seed").value,
+    estimator: $("s-estimator").value,
   };
+}
+// The estimator's address is not a setting: it is not in links or results.
+$("s-estimator").addEventListener("input", showBridge);
+$("s-estimator").addEventListener("change", showBridge);
+function showBridge() {
+  $("bridge-box").hidden = $("s-estimator").value !== "bridge";
 }
 const scenarioKey = () => JSON.stringify(scenario());
 function markDirty() {
@@ -492,13 +499,15 @@ async function start() {
   showScene(sc, renderer.outlines, splat);
   const spf = IMU_RATE / scn.fps;
   const rig = believedRig(scn);
-  setStatus("init", "Starting", "");
-  await ask({ type: "start", session: id, rig, watchdog: { enabled: $("l-watchdog").checked, stillStart: true, stillHold: true } });
+  const own = scn.estimator === "bridge";
+  setStatus("init", own ? "Connecting to your estimator" : "Starting", "");
+  const started = await ask({ type: "start", session: id, rig, estimatorUrl: own ? $("bridge-url").value.trim() : null, watchdog: { enabled: $("l-watchdog").checked, stillStart: true, stillHold: true } });
   if (id !== runId) return;
 
   ctl.keys.clear();
   sim = {
     id, scn, sc, renderer, lens, spf, rig, key: scenarioKey(),
+    own: started.estimator, // your own estimator's name, null for visloc-rs
     motion: new Motion({ path: scn.path === "manual" ? null : sc.paths[scn.path], manual: sc.manual, imuRate: IMU_RATE, controls: ctl }),
     gain: 1,
     rand: rng(scn.seed * 7919),
@@ -526,6 +535,7 @@ async function start() {
   // The run as a EuRoC dataset, when asked for (see euroc.js).
   sim.rec = $("x-record").checked ? new EurocRecorder({
     rig,
+    estimator: sim.own,
     info: {
       scenario: scn,
       liveAtStart: { ...live },
@@ -758,9 +768,15 @@ async function run(s) {
       const g = s.motion.pose(step);
       s.rec.addTruthCam(t, g.p, g.R);
     }
-    const res = await ask(
-      { type: "step", session: s.id, imu: new Float64Array(samples), t, gray: gray.slice(), landmarks: s.frame % 3 === 0 },
-    );
+    const slow = s.own != null && setTimeout(() => { if (sim === s) setStatus("coast", "Waiting for your estimator", ""); }, 2000);
+    let res;
+    try {
+      res = await ask(
+        { type: "step", session: s.id, imu: new Float64Array(samples), t, gray: gray.slice(), landmarks: s.frame % 3 === 0 },
+      );
+    } finally {
+      clearTimeout(slow);
+    }
     if (sim !== s) return;
     if (s.rec && res.camera && !res.skipped && res.status !== "wait" && !res.status.startsWith("reset")) s.rec.addEstimate(t, Array.from(res.camera));
     // Per-frame [time, status, landmarks, tracks], for checks from the console.
@@ -795,6 +811,7 @@ const STATUS = {
   init: ["init", "Initializing"],
   track: ["track", "Tracking"],
   coast: ["coast", "Coasting on the IMU"],
+  lost: ["coast", "No pose"], // your own estimator only
 };
 function setStatus(state, text, sub) {
   $("status").dataset.state = state;
@@ -818,7 +835,16 @@ function show(s, r, gt, acc) {
     setStatus("reset", "Reset", status.slice(6).replaceAll("_", " "));
   } else {
     const [state, text] = STATUS[status] ?? ["init", status];
-    setStatus(state, text, `${r.connected} landmarks in view`);
+    setStatus(state, text, s.own ?? `${r.connected} landmarks in view`);
+  }
+  if (!r.camera) { // your own estimator has no pose for this frame
+    s.chart.push([s.simT, null, null]);
+    s.last = r;
+    if (s.frame % 3 === 0) {
+      drawMetrics(s, r, null);
+      drawChart();
+    }
+    return;
   }
   const Re = mat.fromQuat(Array.from(r.camera.slice(0, 4)));
   const pe = Array.from(r.camera.slice(4, 7));
@@ -861,7 +887,7 @@ function show(s, r, gt, acc) {
     }
     landmarkGeo.setAttribute("position", new THREE.BufferAttribute(out, 3));
   }
-  s.chart.push([s.simT, err, r.trackIds.length]);
+  s.chart.push([s.simT, err, r.trackIds?.length ?? null]);
   s.last = r;
   if (s.frame % 3 === 0) {
     drawMetrics(s, r, err);
@@ -906,7 +932,8 @@ function summary(s) {
     })(),
     dropped: s.dropped,
     vioMs: s.msAvg,
-    gyroBias: r ? Array.from(r.gyroBias) : null,
+    estimator: s.own ?? "visloc-rs",
+    gyroBias: r?.gyroBias ? Array.from(r.gyroBias) : null,
     gyroBiasTrue: s.gyroBias ?? null,
   };
 }
@@ -915,7 +942,6 @@ window.simSummary = () => (sim ? summary(sim) : null);
 const fmt = (v, d = 3) => (v == null || !isFinite(v) ? "–" : v.toFixed(d));
 function drawMetrics(s, r, err) {
   const ate = ate4(s.ate);
-  const gb = Array.from(r.gyroBias), ab = Array.from(r.accelBias);
   const tg = s.gyroBias ?? [0, 0, 0], ta = s.accelBias ?? [0, 0, 0];
   const mrad = (v) => v.map((x) => (x * 1000).toFixed(1).padStart(5)).join(" ");
   const ms2 = (v) => v.map((x) => x.toFixed(2).padStart(5)).join(" ");
@@ -923,17 +949,22 @@ function drawMetrics(s, r, err) {
   const real = (t1 - t0) / Math.max(1e-3, (w1 - w0) / 1000);
   const rows = [
     ["time", `<b>${s.simT.toFixed(1)} s</b> (${Math.min(real, 9.9).toFixed(2)}× real time)`],
-    ["VIO per frame", `<b>${s.msAvg.toFixed(1)} ms</b>`],
-    ["tracked points", `<b>${r.trackIds.length}</b>, ${r.connected} landmarks`],
-    ["resets", `<b>${s.resets}</b>`],
+    [s.own != null ? "round trip" : "VIO per frame", `<b>${s.msAvg.toFixed(1)} ms</b>`],
+    // What the protocol of your own estimator does not carry.
+    ...(s.own != null ? [] : [
+      ["tracked points", `<b>${r.trackIds.length}</b>, ${r.connected} landmarks`],
+      ["resets", `<b>${s.resets}</b>`],
+    ]),
     ["position error", `<b>${fmt(err)} m</b> (from start)`],
     ["drift", `<b>${err != null && s.lenGt >= DRIFT_MIN_M ? fmt((100 * err) / s.lenGt, 1) : "–"} %</b> of the distance`],
     ["ATE (4-DoF)", `<b>${fmt(ate)} m</b> RMSE`],
     ["path length", `${fmt(s.lenEst, 2)} / ${fmt(s.lenGt, 2)} m (est / true)`],
-    ["gyro bias mrad/s", `<b>${mrad(gb)}</b> est`],
-    ["", `${mrad(tg)} true`],
-    ["accel bias m/s²", `<b>${ms2(ab)}</b> est`],
-    ["", `${ms2(ta)} true`],
+    ...(s.own != null ? [] : [
+      ["gyro bias mrad/s", `<b>${mrad(Array.from(r.gyroBias))}</b> est`],
+      ["", `${mrad(tg)} true`],
+      ["accel bias m/s²", `<b>${ms2(Array.from(r.accelBias))}</b> est`],
+      ["", `${ms2(ta)} true`],
+    ]),
   ];
   $("metrics").innerHTML = rows.map(([k, v]) => `<div><span class="k">${k}</span>${v}</div>`).join("");
 }

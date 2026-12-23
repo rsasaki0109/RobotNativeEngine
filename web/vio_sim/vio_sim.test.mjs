@@ -5,9 +5,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Builder, SCENES, personAt } from "./scenes.js";
-import { GRAVITY, IMU_FROM_CAM, Motion, mat } from "./world.js";
+import { GRAVITY, IMU_FROM_CAM, IMU_FROM_CAM_POSE, Motion, gaussian, mat, rng } from "./world.js";
 import { EurocRecorder, crc32, quatFromMat, zlib } from "./euroc.js";
 import { inflateSync } from "node:zlib";
+import { BridgeVio, encodeFrame, sensorsOf } from "./bridge.js";
+import { haveNumpy, serveCode, withEstimator } from "../bridge/testing.mjs";
 import { LENSES, Lens } from "./render.js";
 import { hasMaterial, Materials } from "./textures.js";
 
@@ -433,4 +435,115 @@ test("a settings link with anything unexpected changes nothing", async () => {
     ["#sim=not+base64", /base64url/],
     ["#sim=" + Buffer.from("{oops").toString("base64url"), /JSON/],
   ]) assert.throws(() => share.decode(h, "vio_sim"), why);
+});
+
+// ---------------------------------------------------------------- your own estimator (bridge.js)
+
+const RIG = {
+  width: 320, height: 240, fx: 250, fy: 250, cx: 159.5, cy: 119.5, distortion: LENSES.phone,
+  imuFromCamera: IMU_FROM_CAM_POSE, imuRateHz: IMU_RATE, frameRateHz: 20,
+  accelNoise: 2.0e-3, gyroNoise: 1.7e-4, accelBiasWalk: 3.0e-3, gyroBiasWalk: 1.9e-5,
+};
+
+test("the bridge: Python reads an image and its IMU samples exactly, and the pose comes back", async () => {
+  const code = `
+import json
+c = self.start["camera"]
+assert (c["width"], c["height"], c["distortion"]) == (4, 3, [0.05, -0.02, 0.0005, -0.0008]), c
+assert self.start["camera_to_imu"] == [0.1, 0.2, 0.3, 1, 0, 0, 0], self.start
+assert "truth" not in json.dumps(self.start)
+assert (f.width, f.height, f.point_count, bytes(f.image)) == (4, 3, 0, bytes(range(12)))
+assert f.imu == [(1000000000, 4.0, 5.0, 6.0, 1.0, 2.0, 3.0), (1004166667, 40.0, 50.0, 60.0, 10.0, 20.0, 30.0)], f.imu
+return None if f.seq in (0, 2) else [1, 2, 3, 0, 0.6, 0, 0.8]`;
+  await withEstimator(serveCode(code), async (url) => {
+    const rig = { ...RIG, width: 4, height: 3, imuFromCamera: [0, 1, 0, 0, 0.1, 0.2, 0.3] };
+    const vio = new BridgeVio(url, rig);
+    assert.equal(await vio.start(), "test");
+    const step = (t) => vio.step({
+      t, gray: Uint8Array.from({ length: 12 }, (_, i) => i),
+      imu: Float64Array.from([1e9, 1, 2, 3, 4, 5, 6, 1004166667, 10, 20, 30, 40, 50, 60]),
+    });
+    const [a, b, c] = [await step(1e9), await step(1.05e9), await step(1.1e9)];
+    assert.deepEqual([a.status, b.status, c.status], ["init", "track", "lost"]);
+    assert.deepEqual(b.camera, [0.8, 0, 0.6, 0, 1, 2, 3]);
+    assert.equal(c.camera, null);
+    vio.close();
+  });
+});
+
+test("the bridge: a pose for another time than its frame's is refused", async () => {
+  await withEstimator(serveCode("return (f.stamp_ns + 50_000_000 * f.seq, [0, 0, 0, 0, 0, 0, 1])"), async (url) => {
+    const vio = new BridgeVio(url, RIG);
+    await vio.start();
+    const frame = { gray: new Uint8Array(320 * 240), imu: new Float64Array(7) };
+    assert.equal((await vio.step({ ...frame, t: 1e9 })).status, "track");
+    await assert.rejects(vio.step({ ...frame, t: 1.05e9 }), /not the frame's/);
+    vio.close();
+  });
+  assert.equal(sensorsOf(RIG).imu.acceleration_unit, "m/s^2");
+  assert.equal(encodeFrame({ seq: 0, tNs: 1, imu: new Float64Array(14), gray: new Uint8Array(6), width: 3 }).byteLength, 32 + 2 * 56 + 6);
+});
+
+test("the example estimator tracks the camera through dots on a room's walls", { skip: !haveNumpy && "needs python3 with numpy" }, async () => {
+  // The room's walk with the page's motion and IMU; the image is only blurred dots, which need no GPU.
+  const scene = SCENES.room;
+  const m = new Motion({ path: scene.paths.walk, manual: scene.manual, imuRate: IMU_RATE, controls: { speed: 1, shakeAmp: 1 } });
+  const rand = rng(5), lens = new Lens(RIG.width, RIG.height, { fx: RIG.fx, fy: RIG.fy, cx: RIG.cx, cy: RIG.cy }, RIG.distortion);
+  const dots = Array.from({ length: 1500 }, () => {
+    const p = [0, 1, 2].map((i) => [-4, -4, 0][i] + rand() * [8, 8, 2.8][i]);
+    const wall = Math.floor(rand() * 4);
+    p[wall >> 1] = wall & 1 ? 4 : -4;
+    return { p, level: 60 + 120 * rand() };
+  });
+  const image = ({ p, R }) => {
+    const sum = new Float32Array(RIG.width * RIG.height).fill(40);
+    for (const dot of dots) {
+      const c = mat.apply(mat.t(R), dot.p.map((v, i) => v - p[i]));
+      if (c[2] < 0.3 || Math.abs(c[0] / c[2]) > 1 || Math.abs(c[1] / c[2]) > 1) continue;
+      const [x, y] = lens.distort(c[0] / c[2], c[1] / c[2]);
+      const u = x * RIG.fx + RIG.cx, v = y * RIG.fy + RIG.cy;
+      for (let j = Math.max(0, Math.ceil(v - 5)); j <= Math.min(RIG.height - 1, v + 5); j++) {
+        for (let i = Math.max(0, Math.ceil(u - 5)); i <= Math.min(RIG.width - 1, u + 5); i++) {
+          sum[j * RIG.width + i] += dot.level * Math.exp(-((i - u) ** 2 + (j - v) ** 2) / 4.5);
+        }
+      }
+    }
+    return Uint8Array.from(sum, (v) => Math.max(0, Math.min(255, v + gaussian(rand))));
+  };
+  const bias = { gyro: [0.003, -0.002, 0.003], accel: [-0.02, 0.04, 0.02] };
+  const est = [], truth = [];
+  await withEstimator(["msckf_vio.py", "--port", "0"], async (url) => {
+    const vio = new BridgeVio(url, RIG);
+    await vio.start();
+    for (let k = 1, next = 1; k <= 200; k++) {
+      const step = 12 * k, imu = [];
+      for (; next <= step + 1; next++) {
+        const { gyro, accel } = m.imuTrue(next);
+        imu.push(Math.round((next / IMU_RATE) * 1e9),
+          ...gyro.map((v, i) => v + bias.gyro[i] + RIG.gyroNoise * Math.sqrt(IMU_RATE) * gaussian(rand)),
+          ...accel.map((v, i) => v + bias.accel[i] + RIG.accelNoise * Math.sqrt(IMU_RATE) * gaussian(rand)));
+      }
+      const at = m.pose(step);
+      const r = await vio.step({ t: Math.round((step / IMU_RATE) * 1e9), imu: Float64Array.from(imu), gray: image(at) });
+      if (r.camera) {
+        est.push(r.camera);
+        truth.push(at);
+      } else assert.ok(k < 30, `no pose at frame ${k}`);
+    }
+    vio.close();
+  });
+  // Aligned by the first pose's yaw and position alone.
+  const start = mat.mul(truth[0].R, mat.t(mat.fromQuat(est[0].slice(0, 4))));
+  const yaw = mat.rz(Math.atan2(start[3], start[0]));
+  const p0 = mat.apply(yaw, est[0].slice(4));
+  let travelled = 0, sum = 0;
+  truth.forEach((g, i) => {
+    const e = mat.apply(yaw, est[i].slice(4)).map((v, a) => v - p0[a] + truth[0].p[a]);
+    sum += Math.hypot(...e.map((v, a) => v - g.p[a])) ** 2;
+    if (i) travelled += Math.hypot(...g.p.map((v, a) => v - truth[i - 1].p[a]));
+  });
+  const rmse = Math.sqrt(sum / truth.length);
+  console.log(`# msckf_vio.py: ${travelled.toFixed(1)} m, RMSE ${rmse.toFixed(3)} m`);
+  assert.ok(travelled > 4, `${travelled} m travelled`);
+  assert.ok(rmse < 0.25, `RMSE ${rmse}`);
 });

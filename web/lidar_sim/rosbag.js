@@ -10,7 +10,8 @@
 //                                                     Mid-360's driver publishes it
 //   /ground_truth/pose  geometry_msgs/msg/PoseStamped world, the sensor's exact pose at every IMU
 //                                                     sample (z up)
-//   /rko_lio/pose       geometry_msgs/msg/PoseStamped odom, the in-page RKO-LIO estimate
+//   /rko_lio/pose       geometry_msgs/msg/PoseStamped odom, the in-page RKO-LIO estimate, or
+//   /estimator/pose     your own estimator's (bridge.js), when that ran instead
 //
 // plus an MCAP metadata record `rne_lidar_sim` with the scenario. Messages are in log-time order
 // (a cloud is logged when its frame ends), unchunked and uncompressed, with no summary section:
@@ -241,17 +242,20 @@
   /**
    * Records a run frame by frame into an MCAP file as it goes (the messages are encoded once and
    * kept). `info`: anything to keep in the `rne_lidar_sim` metadata record. Recording stops at
-   * `maxBytes`; `full` says so.
+   * `maxBytes`; `full` says so. `estimator`: the name of your own estimator, null for RKO-LIO.
    */
   class BagRecorder {
-    constructor({ info = {}, fields, maxBytes = 1.5e9 }) {
+    constructor({ info = {}, fields, maxBytes = 1.5e9, estimator = null }) {
+      this.estimator = estimator;
       this.fields = typeof fields === 'string' ? JSON.parse(fields) : fields;
       this.pointStep = Math.max(...this.fields.map((f) => f.offset + (f.datatype === 8 ? 8 : f.datatype <= 2 ? 1 : f.datatype <= 4 ? 2 : 4) * f.count));
       this.info = info;
       this.maxBytes = maxBytes;
       this.mcap = new McapWriter('ros2', 'RobotNativeEngine web/lidar_sim');
       this.channels = {};
-      for (const [key, [topic, type]] of Object.entries(TOPICS)) this.channels[key] = this.mcap.channel(topic, type);
+      for (const [key, [topic, type]] of Object.entries(TOPICS)) {
+        this.channels[key] = this.mcap.channel(key === 'estimate' && estimator ? '/estimator/pose' : topic, type);
+      }
       this.frames = 0;
       this.counts = { lidar: 0, imu: 0, truth: 0, estimate: 0 };
       this.full = false;
@@ -310,7 +314,8 @@
     finish() {
       if (!this.finished) {
         const meta = {
-          notes: 'Exactly what the in-page RKO-LIO got. /livox/imu acceleration is in g (as the Mid-360 driver publishes it); IMU and LiDAR share livox_frame (extrinsics identity). /ground_truth/pose is the sensor in the z-up world; /rko_lio/pose is in RKO-LIO\'s gravity-levelled map.',
+          notes: `Exactly what ${this.estimator ? 'the estimator' : 'the in-page RKO-LIO'} got. /livox/imu acceleration is in g (as the Mid-360 driver publishes it); IMU and LiDAR share livox_frame (extrinsics identity). /ground_truth/pose is the sensor in the z-up world; ${this.estimator ? '/estimator/pose is in the estimator\'s own map' : '/rko_lio/pose is in RKO-LIO\'s gravity-levelled map'}.`,
+          estimator: this.estimator || 'RKO-LIO',
           frames: String(this.frames),
           truncated: String(this.full),
         };
