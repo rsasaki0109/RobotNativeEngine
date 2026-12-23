@@ -11,7 +11,7 @@ Paste **Common rules** and then one brief. Do one brief per branch.
 | Order | Brief | Where it shows | Why |
 | --- | --- | --- | --- |
 | Done | [Robot finishes](#1-robot-finishes-g1-and-h1) | Native robot captures | Go2, G1, Dex3 and H1 use material-aware visual meshes |
-| 2 | [OpenArm lab](#2-openarm-lab) | README showcase, montage | A bare table in an empty blue void |
+| Done | [OpenArm lab](#2-openarm-lab) | README showcase, montage | Generated lab with a fitted bench, tools and test instruments |
 | 3 | [Factory cell](#3-factory-cell) | README showcase, montage | Boxes and cylinders for the hall and the conveyor |
 | 4 | [Apartment and mobile manipulator](#4-apartment-and-mobile-manipulator) | browser simulator | The furniture and the robot are drawn as their collision boxes |
 
@@ -57,27 +57,15 @@ triangle coordinates and winding, normals and finishes alongside
 
 ## 2. OpenArm lab
 
-> Replace the empty surroundings of the OpenArm showcase with a believable
-> robotics lab. The scene is `assets/scenes/openarm_v2_showcase.rne.scene.toml`,
-> drawn by `examples/90_showcase_captures/openarm.rs`. Replace
-> `push_lab_dressing` with one GLB, `assets/environments/openarm_lab/lab.glb`,
-> in RNE's world frame (+Y up).
->
-> Keep these where they are, because physics or the camera depends on them: the
-> table top, centred at (0, 0.30, 0.48) with half extents 0.725 × 0.03 × 0.31;
-> the partition behind the robot, centred at (−0.10, 0.75, −0.85) with half
-> extents 0.45 × 0.40 × 0.025; the robot, its pedestal, the block and the pad.
-> Nothing new may come between the camera and the arms, or into the space the
-> arms sweep.
->
-> Build: a room with a floor, two walls and a ceiling edge, so that no background
-> void is left in frame; an aluminium-extrusion bench with a slightly worn mat; a
-> pegboard with tools; shelves with storage bins, a small oscilloscope and a power
-> supply; cable trays and a neatly routed robot cable; a window or light panels
-> that explain the light. Keep the background calm and less saturated than the
-> robot, so that the grippers and the block stay the focus.
->
-> Budget: 150,000 triangles, 25 materials, 10 MB.
+**Done.** The [lab generator](../assets/environments/openarm_lab/make_lab.py)
+builds one render-only GLB in RNE world coordinates. The OpenArm capture loads
+it once per rollout and shares its 21 mesh parts across frames. The scene keeps
+the original tabletop, partition, robot, pedestal, block and pad.
+
+See the [generation and replay notes](../assets/environments/openarm_lab/PROVENANCE.md).
+The headless test in `examples/90_showcase_captures/openarm.rs` checks the
+150,000-triangle, 25-material and 10 MB budgets and keeps the workcell and
+camera sight lines clear.
 
 ## 3. Factory cell
 
