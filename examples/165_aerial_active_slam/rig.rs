@@ -64,6 +64,9 @@ pub(crate) fn camera_model() -> CameraModel {
     }
 }
 
+/// Velocity the flight controller asks for per metre off its target.
+pub(crate) const POSITION_GAIN_S_INV: f64 = 1.2;
+
 /// An indoor drone: slow, gentle, and quick to stop.
 fn flight() -> MultirotorFlight {
     MultirotorFlight {
@@ -72,7 +75,7 @@ fn flight() -> MultirotorFlight {
         max_acceleration_m_s2: scale().acceleration_m_s2,
         max_yaw_rate_rad_s: 0.8,
         max_tilt_rad: scale().tilt_rad,
-        position_gain_s_inv: 1.2,
+        position_gain_s_inv: POSITION_GAIN_S_INV,
         velocity_gain_s_inv: 3.0,
         attitude_response_s: 0.1,
         ..MultirotorFlight::default()
@@ -131,6 +134,8 @@ pub(crate) struct DepthFrame {
     pub(crate) points_est: Vec<Vec3>,
     /// Whether the image around each point has texture a tracker can use.
     pub(crate) textured: Vec<bool>,
+    /// How much of the image (0 to 1) has that texture.
+    pub(crate) textured_share: f64,
     /// Where the camera saw nothing in range: ends of rays through free
     /// space, with the estimate.
     pub(crate) misses_est: Vec<Vec3>,
@@ -486,11 +491,14 @@ impl Rig {
         let (origin_true, rot_true) = cam_pose(truth);
         let (origin_est, rot_est) = cam_pose(self.estimate);
         let (local, textured, misses) = back_project(&depth, &texture, &model);
+        let textured_share =
+            texture.iter().filter(|t| **t).count() as f64 / texture.len().max(1) as f64;
         self.frames.push(DepthFrame {
             points_true: local.iter().map(|p| origin_true + rot_true * *p).collect(),
             origin_est,
             points_est: local.iter().map(|p| origin_est + rot_est * *p).collect(),
             textured,
+            textured_share,
             misses_est: misses.iter().map(|p| origin_est + rot_est * *p).collect(),
         });
     }
