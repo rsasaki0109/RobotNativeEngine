@@ -1,92 +1,92 @@
 {
   "room-orbit": {
-    "ate": 0.0843,
+    "ate": 0.0588,
     "resets": 0,
-    "scale": 0.9666
+    "scale": 0.9788
   },
   "room-walk": {
-    "ate": 0.0535,
+    "ate": 0.0229,
     "resets": 0,
-    "scale": 1.0117
+    "scale": 1.0012
   },
   "corridor-forward": {
-    "ate": 0.1052,
+    "ate": 0.0668,
     "resets": 0,
-    "scale": 1.0282
+    "scale": 1.0101
   },
   "corridor-side": {
-    "ate": 0.0675,
+    "ate": 0.0471,
     "resets": 0,
-    "scale": 0.9986
+    "scale": 0.9899
   },
   "warehouse-aisles": {
-    "ate": 0.0366,
+    "ate": 0.0396,
     "resets": 0,
-    "scale": 1.0001
+    "scale": 0.9961
   },
   "warehouse-high": {
-    "ate": 0.1134,
+    "ate": 0.1374,
     "resets": 0,
-    "scale": 0.9933
+    "scale": 0.9762
   },
   "street-sidewalk": {
-    "ate": 0.4895,
+    "ate": 0.5138,
     "resets": 0,
-    "scale": 1.1235
+    "scale": 1.1192
   },
   "room-orbit-wide-lens": {
-    "ate": 0.0751,
+    "ate": 0.0668,
     "resets": 0,
-    "scale": 0.9707
+    "scale": 0.9705
   },
   "room-orbit-rolling-shutter": {
-    "ate": 0.0704,
+    "ate": 0.0613,
+    "resets": 0,
+    "scale": 0.9868
+  },
+  "room-orbit-people": {
+    "ate": 0.1541,
+    "resets": 0,
+    "scale": 0.9364
+  },
+  "warehouse-aisles-blackout": {
+    "ate": 0.0331,
+    "resets": 0,
+    "scale": 0.9981
+  },
+  "drjohnson-walk": {
+    "ate": 0.0451,
+    "resets": 0,
+    "scale": 1.0129
+  },
+  "drjohnson-orbit": {
+    "ate": 0.0851,
+    "resets": 0,
+    "scale": 0.9404
+  },
+  "street-drive": {
+    "ate": 30.6107,
+    "resets": 4,
+    "scale": 0.1344
+  },
+  "room-orbit-phone": {
+    "ate": 0.1801,
+    "resets": 0,
+    "scale": 0.997
+  },
+  "room-walk-phone": {
+    "ate": 0.1046,
+    "resets": 0,
+    "scale": 1.0309
+  },
+  "corridor-side-phone": {
+    "ate": 0.0626,
     "resets": 0,
     "scale": 0.9844
   },
-  "room-orbit-people": {
-    "ate": 0.206,
-    "resets": 0,
-    "scale": 0.91
-  },
-  "warehouse-aisles-blackout": {
-    "ate": 0.0338,
-    "resets": 0,
-    "scale": 1.0035
-  },
-  "drjohnson-walk": {
-    "ate": 0.0718,
-    "resets": 0,
-    "scale": 1.0318
-  },
-  "drjohnson-orbit": {
-    "ate": 0.0448,
-    "resets": 0,
-    "scale": 1
-  },
-  "street-drive": {
-    "ate": 31.0917,
-    "resets": 5,
-    "scale": 0.1254
-  },
-  "room-orbit-phone": {
-    "ate": 0.1615,
-    "resets": 0,
-    "scale": 0.9924
-  },
-  "room-walk-phone": {
-    "ate": 0.1419,
-    "resets": 0,
-    "scale": 1.0451
-  },
-  "corridor-side-phone": {
-    "ate": 0.1275,
-    "resets": 1,
-    "scale": 1.0392
-  },
   "warehouse-aisles-phone": {
-    "ate": 0.1344,
+    "ate": 0.1471,
     "resets": 0,
-    "scale": 0.9764
+    "scale": 0.972
   }
 }

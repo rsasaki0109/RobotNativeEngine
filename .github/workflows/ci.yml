@@ -7,10 +7,12 @@ on:
   # Manual run from the Actions UI; useful when PR push events are dropped.
   workflow_dispatch:
 
-# Keep only the latest CI run for each branch or pull request.
+# On a pull request, keep only the latest run. On main, let a started run finish:
+# cancelling it on every merge left main untested while merges came faster than runs
+# completed. Of the runs waiting behind it, only the newest is kept.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The former single `workspace` job ran every stage in sequence with no caching and
 # took 26-34 minutes cold. The stages are independent, so they run as parallel jobs

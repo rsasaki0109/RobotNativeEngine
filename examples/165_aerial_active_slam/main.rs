@@ -15,15 +15,17 @@
 //! ```text
 //! RNE_MESH_SCENE=stage.glb cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
 //!   [--visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server] [--out DIR] \
-//!   [--time 240] [--nbv-weight 15] [--city target/plateau/tokyo23 [--movers] [--drones N [--meet [--meet-drift 0.45]]]] [--revisit-after M]
+//!   [--time 240] [--nbv-weight W] [--city target/plateau/tokyo23 [--movers] [--drones N [--meet [--meet-drift 0.45]]]] [--revisit-after M]
 //! ```
 //!
 //! The stage is `ReplicaCAD`'s (as for example 164's `--world replicacad`;
 //! not committed), or with `--city DIR` a PLATEAU block of Shibuya
 //! ([`city`]; tiles from `scripts/fetch_plateau_tokyo.py --textures
 //! --texture-size 1024`), flown at city scale ([`scale::CITY`]). `--time S` bounds the exploration (default 240 s);
-//! `--nbv-weight W` is the frontier voxels a metre of flight must buy
-//! (default 15). `--revisit-after M` flies back to an earlier view every
+//! `--nbv-weight W` picks views by the frontier voxels they promise less W
+//! for every metre there (the apartment's default, with 15); the city's
+//! default is the voxels over the metres there plus 12
+//! ([`scale::ViewScore`]). `--revisit-after M` flies back to an earlier view every
 //! M metres for visloc-rs to close a loop (150 over the city, off in the
 //! apartment). `--movers` puts cars and people on the city's roads
 //! ([`movers`]). `--drones N` flies N drones over the city on one shared
@@ -36,6 +38,7 @@
 //! as a `EuRoC` tree that `tools/visual_active_slam_tsdf.py` takes (each
 //! drone's in `DIR/droneN`).
 
+mod avoid;
 mod city;
 mod map3d;
 mod movers;
@@ -44,11 +47,12 @@ mod scale;
 mod views;
 mod world;
 
-use map3d::{CameraModel, View, VoxelMap};
+use avoid::Mover;
+use map3d::{CameraModel, Landing, View, VoxelMap};
 use rig::{PeerMatch, Rig, Snapshot};
 use rne_math::{Quat, Vec3};
 use rne_world::Transform3;
-use scale::scale;
+use scale::{scale, ViewScore};
 use std::path::PathBuf;
 use world::{Coverage, Stage};
 
@@ -62,8 +66,17 @@ const HOLD_S: f64 = 0.5;
 /// How straight down (cosine from the vertical) a contact while descending
 /// must be to count as a touchdown.
 const TOUCHDOWN_COS: f64 = 0.7;
+/// A landing is flat if the ground under the legs is within this (m).
+const FLAT_M: f64 = 0.05;
 /// Time after `--time` for the flight to the landing site and the descent.
 const LANDING_TIME_S: f64 = 120.0;
+/// An image with less of it textured than this shows the VIO next to
+/// nothing (a dark wall, a plain roof): it then drifts by metres within
+/// seconds. About one image in fifty of a flight over the city is.
+const BLANK_SHARE: f64 = 0.05;
+/// A drone hovering to close a loop that has seen nothing for this long
+/// leaves. (One exploring moves on by itself before it drifts.)
+const BLANK_S: f64 = 0.5;
 
 impl Phase {
     fn name(&self) -> &'static str {
@@ -101,9 +114,12 @@ enum Phase {
         peer: bool,
         corrections: usize,
     },
+    /// To the point over the landing site, turning there to `yaw_rad`,
+    /// where the camera has the most to track on the way down.
     Approach {
         site: Vec3,
         path: Vec<Vec3>,
+        yaw_rad: f64,
     },
     Descend {
         site: Vec3,
@@ -173,17 +189,19 @@ const MEET_DRIFT_M: f64 = 0.45;
 /// The earlier view to fly back to from `at`: among anchors at least
 /// [`ANCHOR_AGE_S`] old, the earliest within `reach_m` (the estimate had
 /// drifted least there, and a loop to it takes the drift since away), else
-/// the nearest; the first of three the map has a path to.
+/// the nearest; the first of three the map has a path to. None where one of
+/// `others` is or is going ([`Drone::keep_off`]): it would have to stay off.
 fn pick_anchor(
     map: &VoxelMap,
     anchors: &[Anchor],
+    others: &[Vec3],
     at: Vec3,
     time_s: f64,
     reach_m: f64,
 ) -> Option<(Anchor, Vec<Vec3>)> {
     let mut old: Vec<Anchor> = anchors
         .iter()
-        .filter(|a| time_s - a.time_s >= ANCHOR_AGE_S)
+        .filter(|a| time_s - a.time_s >= ANCHOR_AGE_S && !taken(a.position, others))
         .copied()
         .collect();
     old.sort_by(|a, b| {
@@ -202,6 +220,20 @@ fn pick_anchor(
         map.path_to(at, a.position, 2.0 * scale().voxel_m)
             .map(|path| (a, path))
     })
+}
+
+/// Whether giving way to one of `others` would keep a drone from arriving at
+/// `goal`.
+fn taken(goal: Vec3, others: &[Vec3]) -> bool {
+    let room_m = scale().keep_apart_m + scale().arrive_m;
+    others.iter().any(|o| (*o - goal).length() < room_m)
+}
+
+/// The height to steer for on the way down to a site at height `site_m`, from
+/// `at_m` on the estimate: a little below where the drone should stand, and
+/// once it is there and has not touched, always that much farther down.
+fn descend_to_m(at_m: f64, site_m: f64) -> f64 {
+    at_m.min(site_m + scale().rest_height_m) - scale().descend_below_m
 }
 
 /// Metres since its last meeting after which a drone goes to meet
@@ -282,6 +314,16 @@ impl Phase {
     }
 }
 
+impl From<Landing> for Phase {
+    fn from(landing: Landing) -> Self {
+        Phase::Approach {
+            site: landing.site,
+            path: landing.path,
+            yaw_rad: landing.yaw_rad,
+        }
+    }
+}
+
 /// What every drone shares: the stage, the one map they all build and plan
 /// on, and the score.
 struct Mission<'a> {
@@ -290,7 +332,7 @@ struct Mission<'a> {
     map: VoxelMap,
     coverage: Coverage,
     max_time_s: f64,
-    weight: f64,
+    view_score: ViewScore,
     revisit_after_m: f64,
     /// With `meet`, metres flown since the last meeting after which a drone
     /// goes to meet another ([`MEET_DRIFT_M`]).
@@ -345,6 +387,12 @@ struct Drone {
     // at the last time it set off (or failed to) to meet.
     met_at_m: f64,
     meet_try_at_m: f64,
+    /// How long the image has been blank ([`BLANK_SHARE`]).
+    blank_s: f64,
+    /// Whether it is giving way to another drone, and for how long it has
+    /// in all.
+    giving_way: bool,
+    gave_way_s: f64,
 }
 
 impl Drone {
@@ -386,7 +434,16 @@ impl Drone {
             match_errors: Vec::new(),
             met_at_m: 0.0,
             meet_try_at_m: 0.0,
+            blank_s: 0.0,
+            giving_way: false,
+            gave_way_s: 0.0,
         }
+    }
+
+    /// Whether the drone, `to_goal` metres from the view it came back to,
+    /// has nothing there for the VIO to hold on to.
+    fn blinded(&self, to_goal: f64) -> bool {
+        self.blank_s >= BLANK_S && to_goal <= scale().face_goal_m
     }
 
     /// How far the estimate is taken to be off: a match's own error and
@@ -420,7 +477,8 @@ impl Drone {
         let Some(snapshot) = self.rig.take_snapshot() else {
             return;
         };
-        if !self.cruising() {
+        // Nothing could be matched to a blank image.
+        if !self.cruising() || self.blank_s > 0.0 {
             return;
         }
         let far = self.snapshots.last().is_none_or(|(last, _)| {
@@ -456,20 +514,72 @@ impl Drone {
         std::iter::once(self.rig.estimate().translation).chain(self.phase.goal())
     }
 
+    /// Where this drone is and how it moves, as it tells the others.
+    fn mover(&self) -> Mover {
+        Mover {
+            at: self.rig.estimate().translation,
+            velocity: self.rig.velocity(),
+        }
+    }
+
+    /// Steers clear of the `fleet` (the other drones) if the way to the
+    /// target comes too close to one, and once past it plans the way again
+    /// from where that led. A drone taking off or coming down holds its
+    /// line; the others go round it.
+    fn keep_apart(&mut self, m: &Mission, fleet: &[Mover]) {
+        if matches!(
+            self.phase,
+            Phase::TakeOff | Phase::Descend { .. } | Phase::Landed
+        ) {
+            self.giving_way = false;
+            return;
+        }
+        let me = self.mover();
+        let clear = |a: Vec3, b: Vec3| m.map.line_clear(a, b);
+        if let Some(target) = avoid::give_way(me, self.target, fleet, clear) {
+            self.target = target;
+            self.giving_way = true;
+            self.gave_way_s += CONTROL_S;
+            return;
+        }
+        if !std::mem::take(&mut self.giving_way) {
+            return;
+        }
+        let path = match &mut self.phase {
+            Phase::Explore {
+                view: Some((view, _)),
+                ..
+            } => &mut view.path,
+            Phase::Revisit { path, .. } | Phase::Approach { path, .. } => path,
+            _ => return,
+        };
+        if let Some(again) = m.map.path_to(me.at, path[path.len() - 1], scale().voxel_m) {
+            *path = again;
+            self.target = carrot(path, me.at, scale().lookahead_m).0;
+        }
+    }
+
     /// Puts the frames since the last step in the map and the score.
     fn see(&mut self, m: &mut Mission) {
+        let mut blank = None;
         for frame in self.rig.take_frames() {
             m.map.observe(frame.origin_est, &frame.points_est);
             m.map.observe_free(frame.origin_est, &frame.misses_est);
             m.map.see_texture(&frame.points_est, &frame.textured);
             m.coverage.see(&frame.points_true);
+            blank = Some(frame.textured_share < BLANK_SHARE);
+        }
+        match blank {
+            Some(true) => self.blank_s += CONTROL_S,
+            Some(false) => self.blank_s = 0.0,
+            None => {}
         }
     }
 
     /// One control period: decide on the map, fly, handle a bump. `others`
-    /// are the other drones' [`Drone::keep_off`] points, `seen` their true
-    /// poses (for the cameras).
-    fn step(&mut self, m: &mut Mission, others: &[Vec3], seen: &[(Vec3, Quat)]) {
+    /// are the other drones' [`Drone::keep_off`] points, `fleet` where they
+    /// say they are and move, `seen` their true poses (for the cameras).
+    fn step(&mut self, m: &mut Mission, others: &[Vec3], fleet: &[Mover], seen: &[(Vec3, Quat)]) {
         let time_s = self.rig.time_s();
         if time_s >= m.max_time_s + LANDING_TIME_S {
             // Keep the run (the server's trajectories, the report) rather
@@ -494,6 +604,7 @@ impl Drone {
         self.radius = scale().drone_radius_m;
         let phase = std::mem::replace(&mut self.phase, Phase::Landed);
         self.phase = self.decide(m, phase, at, est_yaw, time_s, others);
+        self.keep_apart(m, fleet);
         self.rig
             .fly(m.stage, self.target, self.yaw, CONTROL_S, self.radius, seen);
         if let Some(direction) = self.rig.take_bump() {
@@ -569,7 +680,7 @@ impl Drone {
                     .filter(|a| (a.position - at).length() <= reach_m)
                     .copied()
                     .collect();
-                match pick_anchor(&m.map, &near, at, time_s, reach_m) {
+                match pick_anchor(&m.map, &near, others, at, time_s, reach_m) {
                     Some((anchor, path)) => {
                         self.revisits += 1;
                         // The routine revisit waits its full stretch again.
@@ -609,10 +720,12 @@ impl Drone {
                 // ties the two estimates together (`meet`).
                 self.fix_at_m = self.flown_est_m;
                 let reach_m = 0.7 * m.revisit_after_m;
-                let theirs = pick_anchor(&m.map, &m.shared, at, time_s, reach_m);
+                let theirs = pick_anchor(&m.map, &m.shared, others, at, time_s, reach_m);
                 let peer = theirs.is_some();
                 let whose = if peer { "another drone's" } else { "the" };
-                match theirs.or_else(|| pick_anchor(&m.map, &self.anchors, at, time_s, reach_m)) {
+                match theirs
+                    .or_else(|| pick_anchor(&m.map, &self.anchors, others, at, time_s, reach_m))
+                {
                     Some((anchor, path)) => {
                         self.revisits += 1;
                         println!(
@@ -658,12 +771,14 @@ impl Drone {
                 let arrived = to_goal < scale().arrive_m
                     && map3d::wrap(anchor.yaw_rad - est_yaw).abs() < ARRIVE_RAD;
                 let closed = self.fixes(peer) != corrections;
+                let blinded = self.blinded(to_goal);
                 let blocked = self.since_check_s >= 1.0 && {
                     self.since_check_s = 0.0;
                     !m.map.path_clear(&path, 1)
                 };
                 if closed
                     || blocked
+                    || blinded
                     || held_s >= scale().revisit_hold_s
                     || time_s - since > scale().view_timeout_s
                 {
@@ -674,6 +789,8 @@ impl Drone {
                             "met another drone"
                         } else if closed {
                             "closed a loop"
+                        } else if blinded {
+                            "left: nothing to track there"
                         } else {
                             "ended without a correction"
                         }
@@ -700,7 +817,7 @@ impl Drone {
                     }
                     let chosen = m
                         .map
-                        .best_view(&m.camera, at, 0.0, m.weight, self.id, others)?;
+                        .best_view(&m.camera, at, 0.0, m.view_score, self.id, others)?;
                     self.views += 1;
                     m.views += 1;
                     println!(
@@ -726,13 +843,17 @@ impl Drone {
                             100.0 * m.coverage.fraction(),
                             self.views
                         );
-                        match m.map.landing_site(at, others) {
-                            Some((site, path)) => {
+                        match m.map.landing_site(&m.camera, at, others) {
+                            Some(landing) => {
                                 println!(
-                                    "{tag}{time_s:5.1}s landing site at ({:.2}, {:.2}, {:.2})",
-                                    site.x, site.y, site.z
+                                    "{tag}{time_s:5.1}s landing site at ({:.2}, {:.2}, {:.2}) facing {:.0} deg: {} textured rays",
+                                    landing.site.x,
+                                    landing.site.y,
+                                    landing.site.z,
+                                    landing.yaw_rad.to_degrees(),
+                                    landing.textured_rays
                                 );
-                                Phase::Approach { site, path }
+                                landing.into()
                             }
                             None => {
                                 println!("{tag}{time_s:5.1}s no landing site: landing below");
@@ -760,7 +881,7 @@ impl Drone {
                         };
                         let timed_out = time_s - since > scale().view_timeout_s;
                         let done = arrived && held_s + CONTROL_S >= HOLD_S;
-                        if done {
+                        if done && self.blank_s == 0.0 {
                             self.anchors.push(Anchor {
                                 position: at,
                                 yaw_rad: v.yaw_rad,
@@ -781,26 +902,35 @@ impl Drone {
                     }
                 }
             }
-            Phase::Approach { site, path } => {
-                let end = path[path.len() - 1];
+            Phase::Approach {
+                site,
+                path,
+                yaw_rad,
+            } => {
+                let to_goal = (path[path.len() - 1] - at).length();
                 let (carrot_at, heading) = carrot(&path, at, scale().lookahead_m);
                 self.target = carrot_at;
-                if heading.x.hypot(heading.z) > 0.3 && (end - at).length() > scale().face_goal_m {
+                if to_goal <= scale().face_goal_m {
+                    self.yaw = yaw_rad;
+                } else if heading.x.hypot(heading.z) > 0.3 {
                     self.yaw = yaw_of(heading);
                 }
-                if (end - at).length() < scale().arrive_m {
+                if to_goal < scale().arrive_m && map3d::wrap(yaw_rad - est_yaw).abs() < ARRIVE_RAD {
                     Phase::Descend { site }
                 } else {
-                    Phase::Approach { site, path }
+                    Phase::Approach {
+                        site,
+                        path,
+                        yaw_rad,
+                    }
                 }
             }
             Phase::Descend { site } => {
                 self.radius = scale().legs_radius_m;
-                self.target =
-                    site + Vec3::new(0.0, scale().rest_height_m - scale().descend_below_m, 0.0);
-                if at.y - (site.y + scale().rest_height_m) < 0.03
-                    && self.rig.velocity().length() < 0.05
-                {
+                self.target = Vec3::new(site.x, descend_to_m(at.y, site.y), site.z);
+                // Only the ground ends it: the estimated height can be off
+                // by more than the legs are long.
+                if self.rig.in_contact() && self.rig.velocity().length() < 0.05 {
                     Phase::Landed
                 } else {
                     Phase::Descend { site }
@@ -833,8 +963,8 @@ impl Drone {
                 view: None,
                 held_s: 0.0,
             },
-            Phase::Approach { .. } => match m.map.landing_site(at, others) {
-                Some((site, path)) => Phase::Approach { site, path },
+            Phase::Approach { .. } => match m.map.landing_site(&m.camera, at, others) {
+                Some(landing) => landing.into(),
                 None => Phase::Descend {
                     site: Vec3::new(at.x, 0.0, at.z),
                 },
@@ -847,11 +977,16 @@ impl Drone {
     fn report(self, m: &Mission, server: bool) {
         let tag = self.tag(m);
         let truth = self.rig.truth().translation;
-        let landing = match m.stage.support(truth, 0.12) {
+        // A body at rest is up to half a cell of the collision grid higher.
+        let standing_m = scale().rest_height_m + 0.5 * scale().fine_m;
+        let landing = match m.stage.support(truth, scale().legs_radius_m) {
             _ if self.rig.time_s() >= m.max_time_s + LANDING_TIME_S => {
                 "NOT landed (out of time)".to_string()
             }
-            Some((lo, hi)) if hi - lo < 0.05 && (truth.y - hi) < 0.25 => {
+            Some((_, hi)) if truth.y - hi > standing_m => {
+                format!("NOT down: {:.2} m over the ground", truth.y - hi)
+            }
+            Some((lo, hi)) if hi - lo < FLAT_M => {
                 if hi < 0.1 {
                     "on the floor, flat".to_string()
                 } else {
@@ -859,7 +994,7 @@ impl Drone {
                 }
             }
             Some((lo, hi)) => format!(
-                "NOT flat: support {lo:.2}-{hi:.2} m, body at {:.2} m",
+                "NOT flat: support from {lo:.2} to {hi:.2} m, body at {:.2} m",
                 truth.y
             ),
             None => "outside the map".to_string(),
@@ -883,6 +1018,9 @@ impl Drone {
             self.views,
             self.rig.collisions,
         );
+        if m.fleet {
+            println!("{tag}gave way to the others for {:.1} s", self.gave_way_s);
+        }
         let (mean, max) = self.rig.error();
         println!(
             "{tag}estimate error mean {mean:.3} m, max {max:.3} m{}",
@@ -1109,12 +1247,20 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     );
 }
 
+/// The least true distance between two of the drones (m).
+fn least_gap(drones: &[Drone]) -> f64 {
+    let at: Vec<Vec3> = drones.iter().map(|d| d.rig.truth().translation).collect();
+    at.iter()
+        .enumerate()
+        .flat_map(|(i, a)| at[i + 1..].iter().map(|b| (*a - *b).length()))
+        .fold(f64::INFINITY, f64::min)
+}
+
 fn main() {
     let server = string_arg("--visloc");
     let dir =
         PathBuf::from(string_arg("--out").unwrap_or_else(|| "target/aerial_active_slam".into()));
     let max_time_s = number_arg("--time").unwrap_or(240.0);
-    let weight = number_arg("--nbv-weight").unwrap_or(15.0);
     let count = number_arg("--drones").map_or(1, |n| n.max(1.0) as usize);
 
     let city = string_arg("--city").map(PathBuf::from);
@@ -1157,7 +1303,7 @@ fn main() {
         map,
         coverage,
         max_time_s,
-        weight,
+        view_score: number_arg("--nbv-weight").map_or(scale().view_score, ViewScore::PerMetre),
         revisit_after_m: number_arg("--revisit-after").unwrap_or(scale().revisit_after_m),
         meet_after_m: meet_after_m(),
         views: 0,
@@ -1203,6 +1349,12 @@ fn main() {
                 .filter(|&(j, _)| j != i)
                 .flat_map(|(_, d)| d.keep_off().collect::<Vec<_>>())
                 .collect();
+            let fleet: Vec<Mover> = drones
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != i)
+                .map(|(_, d)| d.mover())
+                .collect();
             let seen: Vec<(Vec3, Quat)> = drones
                 .iter()
                 .enumerate()
@@ -1217,17 +1369,12 @@ fn main() {
             } else {
                 Vec::new()
             };
-            drones[i].step(&mut mission, &others, &seen);
+            drones[i].step(&mut mission, &others, &fleet, &seen);
             if mission.meet {
                 meet(&mut drones, i, &mission);
             }
         }
-        for (i, a) in drones.iter().enumerate() {
-            for b in &drones[i + 1..] {
-                let gap = (a.rig.truth().translation - b.rig.truth().translation).length();
-                closest_m = closest_m.min(gap);
-            }
-        }
+        closest_m = closest_m.min(least_gap(&drones));
     }
 
     for drone in &mut drones {
@@ -1287,6 +1434,29 @@ mod tests {
             ),
         };
         (snapshot, 0.0)
+    }
+
+    #[test]
+    fn the_descent_goes_on_past_where_the_ground_should_be() {
+        let (site_m, below_m) = (2.0, scale().descend_below_m);
+        let stand_m = site_m + scale().rest_height_m;
+        // Above it, down to just under the site however high.
+        for at_m in [stand_m + 5.0, stand_m] {
+            assert!((descend_to_m(at_m, site_m) - (stand_m - below_m)).abs() < 1e-9);
+        }
+        // The estimate says it is in the ground, and nothing touched.
+        let at_m = stand_m - 1.6;
+        assert!((descend_to_m(at_m, site_m) - (at_m - below_m)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_goal_another_drone_holds_is_taken() {
+        let goal = Vec3::new(1.0, 2.0, 3.0);
+        let room_m = scale().keep_apart_m + scale().arrive_m;
+        let at = |part: f64| goal + Vec3::new(part * room_m, 0.0, 0.0);
+        assert!(!taken(goal, &[]));
+        assert!(!taken(goal, &[at(1.1), at(-2.0)]));
+        assert!(taken(goal, &[at(-2.0), at(0.9)]));
     }
 
     #[test]

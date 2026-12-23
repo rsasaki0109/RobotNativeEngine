@@ -63,18 +63,19 @@ It has no accelerometer after the start and no loop closure of its own, so it
 drifts outdoors.
 
 What `msckf_vio.py` does at seed 1, over 25 s at 320 × 240 and 30 fps, next to
-the page's visloc-rs where that was run on the same data:
+the page's visloc-rs in the same scenarios. One seed each: neither column is a
+ranking.
 
 | Scene, path | ATE | visloc-rs |
 | --- | --- | --- |
-| room, orbit | 0.175 m | 0.272 m |
-| room, walk | 0.049 m | 0.077 m |
-| room, walk, realistic phone | 0.119 m | 0.123 m |
-| corridor, sideways | 0.016 m | |
-| corridor, sideways, realistic phone | 0.022 m | |
-| corridor, forward | 0.028 m | |
-| warehouse, aisles | 0.214 m | |
-| street, sidewalk | 1.14 m | |
+| room, orbit | 0.222 m | 0.059 m |
+| room, walk | 0.044 m | 0.023 m |
+| room, walk, realistic phone | 0.119 m | 0.105 m |
+| corridor, sideways | 0.024 m | 0.047 m |
+| corridor, sideways, realistic phone | 0.037 m | 0.048 m |
+| corridor, forward | 0.027 m | 0.038 m |
+| warehouse, aisles | 0.228 m | 0.040 m |
+| street, sidewalk | 0.474 m | 0.395 m |
 
 It takes about 50 ms a frame on one core. It has no map to come back to, and
 far points outdoors fix its scale poorly.
