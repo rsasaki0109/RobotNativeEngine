@@ -216,10 +216,14 @@ fn pick_anchor(
         let (ka, kb) = (key(a), key(b));
         ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
     });
-    old.into_iter().take(3).find_map(|a| {
-        map.path_to(at, a.position, 2.0 * scale().voxel_m)
-            .map(|path| (a, path))
-    })
+    old.into_iter()
+        .take(3)
+        .find_map(|a| way_back(map, at, a.position).map(|path| (a, path)))
+}
+
+/// A path from `at` to the earlier view at `goal`.
+fn way_back(map: &VoxelMap, at: Vec3, goal: Vec3) -> Option<Vec<Vec3>> {
+    map.path_to(at, goal, 2.0 * scale().voxel_m)
 }
 
 /// Whether giving way to one of `others` would keep a drone from arriving at
@@ -256,9 +260,9 @@ fn string_arg(name: &str) -> Option<String> {
     std::env::args().skip_while(|a| a != name).nth(1)
 }
 
-/// The point `lookahead` along `path` past the point nearest `at`, and the
-/// direction of the path there.
-fn carrot(path: &[Vec3], at: Vec3, lookahead: f64) -> (Vec3, Vec3) {
+/// The leg of `path` nearest `at` (the one from waypoint `i` on), and how far
+/// along it, 0 to 1.
+fn nearest_leg(path: &[Vec3], at: Vec3) -> (usize, f64) {
     let mut best = (f64::INFINITY, 0, 0.0);
     for i in 0..path.len().saturating_sub(1) {
         let (a, b) = (path[i], path[i + 1]);
@@ -269,7 +273,19 @@ fn carrot(path: &[Vec3], at: Vec3, lookahead: f64) -> (Vec3, Vec3) {
             best = (d, i, t);
         }
     }
-    let (_, mut i, t) = best;
+    (best.1, best.2)
+}
+
+/// Whether what is left of `path` from `at` on is still free. What lies
+/// behind the drone no longer matters.
+fn way_clear(map: &VoxelMap, path: &[Vec3], at: Vec3) -> bool {
+    map.path_clear(path, nearest_leg(path, at).0 + 1)
+}
+
+/// The point `lookahead` along `path` past the point nearest `at`, and the
+/// direction of the path there.
+fn carrot(path: &[Vec3], at: Vec3, lookahead: f64) -> (Vec3, Vec3) {
+    let (mut i, t) = nearest_leg(path, at);
     let mut point = path[i] + (path[(i + 1).min(path.len() - 1)] - path[i]) * t;
     let mut left = lookahead;
     loop {
@@ -774,7 +790,17 @@ impl Drone {
                 let blinded = self.blinded(to_goal);
                 let blocked = self.since_check_s >= 1.0 && {
                     self.since_check_s = 0.0;
-                    !m.map.path_clear(&path, 1)
+                    !way_clear(&m.map, &path, at)
+                };
+                // Something stands in the way (often a wall the drift has
+                // moved): another way to the same view, if there is one.
+                let (path, blocked) = if blocked {
+                    match way_back(&m.map, at, anchor.position) {
+                        Some(around) => (around, false),
+                        None => (path, true),
+                    }
+                } else {
+                    (path, false)
                 };
                 if closed
                     || blocked
@@ -791,6 +817,8 @@ impl Drone {
                             "closed a loop"
                         } else if blinded {
                             "left: nothing to track there"
+                        } else if blocked {
+                            "left: no way there any more"
                         } else {
                             "ended without a correction"
                         }
@@ -877,7 +905,7 @@ impl Drone {
                             && map3d::wrap(v.yaw_rad - est_yaw).abs() < ARRIVE_RAD;
                         let blocked = self.since_check_s >= 1.0 && {
                             self.since_check_s = 0.0;
-                            !m.map.path_clear(&v.path, 1)
+                            !way_clear(&m.map, &v.path, at)
                         };
                         let timed_out = time_s - since > scale().view_timeout_s;
                         let done = arrived && held_s + CONTROL_S >= HOLD_S;
@@ -1422,6 +1450,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map3d::Lattice;
 
     fn kept(t: i64, x: f64, yaw: f64) -> (Snapshot, f64) {
         let snapshot = Snapshot {
@@ -1447,6 +1476,19 @@ mod tests {
         // The estimate says it is in the ground, and nothing touched.
         let at_m = stand_m - 1.6;
         assert!((descend_to_m(at_m, site_m) - (at_m - below_m)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn only_the_way_ahead_has_to_be_clear() {
+        let lattice = Lattice::new(Vec3::ZERO, Vec3::new(12.0, 1.0, 1.0));
+        let y = lattice.centre(0).y;
+        let at = |x: f64| Vec3::new(x, y, y);
+        let path: Vec<Vec3> = (0..12).map(|i| at(f64::from(i) + 0.5)).collect();
+        let mut map = VoxelMap::new(lattice);
+        // A wall across the path at 6 m.
+        map.observe(at(0.5), &[at(6.5)]);
+        assert!(!way_clear(&map, &path, at(2.5)));
+        assert!(way_clear(&map, &path, at(8.5)));
     }
 
     #[test]
