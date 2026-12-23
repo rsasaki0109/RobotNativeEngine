@@ -1902,8 +1902,36 @@ A full flight with both rules (one flight, so differences prove little):
   against 0.5 to 0.9 m), its joint map error was 0.2 m from 170 to 200 s,
   where it met drone 3, and 0.5 to 0.8 m after the last match.
 - Less was seen than in the three flights before (50.2 to 54.5%). Up to
-  180 s it was the same (38.6% against 38.1%). Why it fell behind after that
-  was not found; whether the new rules play a part is open.
+  180 s it was the same (38.6% against 38.1%). The next section has why.
+
+###### Called back from the south-west street
+
+Six full flights fall in two groups by one thing, whether the street in the
+south-west (x < 5, z < -45) was looked at:
+
+| flights | views there | by | 3D surface seen |
+| --- | --- | --- | --- |
+| four | 10 to 12 | drone 3 | 50.2 to 54.5% |
+| two | 1 | drone 1 | 46.4 and 48.1% |
+
+One of the two is older than the retry and the 20 points, and in the other
+drone 1 had turned to the south-west at 132 s, before the first match at
+145 s. So the new rules are not the reason. What happens is this:
+
+- At 145 s drone 3 matches a frame of drone 1's from 14 s. That fixes drone 3
+  only, so drone 1 still counts as long without a meeting.
+- The drone nearer the south-west goes there. If it is drone 3 it stays for
+  about 45 s. If it is drone 1 it is called back to a meeting after one view,
+  10 to 14 s later.
+- After the meeting it does not return. A view is scored by its own new
+  voxels per metre, so the score does not show that a whole street is unseen
+  there. In the last flight's map, rebuilt from its depth images, the best
+  view in the south-west scored 5.1 against 8.3 at 173 s and 4.8 against 6.2
+  at 185 s. At 185 s drone 1 flew 70 m to the north-east instead, where drone
+  3 already was, with 240 views to choose from in the south-west, 43 m away.
+
+Not changed yet. A meeting could wait while the drone is among good views,
+or the score could count what else is unseen around a view.
 
 ## Decisions
 
