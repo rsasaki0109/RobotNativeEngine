@@ -122,13 +122,13 @@ seeds 1–3; each error on its own, all else ideal):
 
 | error the VIO is not told | room-orbit | room-walk |
 |---|---:|---:|
-| none | 0.084 m | 0.054 m |
-| focal length +1 % | 0.173 m | 0.076 m |
-| principal point 4 px | 0.273 m | 0.091 m |
-| clock offset 10 ms | 0.138 m | 0.103 m |
-| IMU noise × 5, pixel noise 8, blur 2, 20 ms rolling shutter together | 0.221 m | 0.064 m |
+| none | 0.059 m | 0.023 m |
+| focal length +1 % | 0.182 m | 0.052 m |
+| principal point 4 px | 0.301 m | 0.094 m |
+| clock offset 10 ms | 0.106 m | 0.073 m |
+| IMU noise × 5, pixel noise 8, blur 2, 20 ms rolling shutter together | 0.157 m | 0.054 m |
 
-The principal point costs the orbit the most, the clock offset the walk.
+The principal point costs both paths the most.
 
 The metrics show **drift**, the position error at the end over the distance
 travelled, next to the ATE: the ATE is taken after the best yaw and
