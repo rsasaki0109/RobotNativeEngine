@@ -257,6 +257,13 @@
     loop_edge_info_constant_rot: 1e5,
   };
 
+  // A scene with storeys (storey_m) also has lidar_slam's multi-floor gate: no loop joins two
+  // floors. In the parking garage, loops between places one above the other passed every other
+  // check, 0.2 m off in height, and made the SLAM worse than the odometry.
+  const sceneBackendParams = (scene) => (scene.storey_m
+    ? { ...SIM_BACKEND_PARAMS, multi_floor_loop_gate: true, floor_height_prior: scene.storey_m }
+    : SIM_BACKEND_PARAMS);
+
   class Backend {
     /** backend: the instantiated slam_backend module; backendParams: lidar_slam's demo ones. */
     constructor({ backend, backendParams }) {
@@ -499,7 +506,7 @@
   }
 
   return {
-    SIM_BACKEND_PARAMS,
+    SIM_BACKEND_PARAMS, sceneBackendParams,
     Odometry, Backend, Track, MapThinner, Pipeline,
     readSensors, qrot, compose, inverse, apply, yawPose, align4, ODOMETRY_PRESETS, MAP_VOXEL_M, START_SEC,
   };

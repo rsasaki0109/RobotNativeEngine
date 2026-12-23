@@ -112,7 +112,7 @@ async function start(m) {
     sim = wasm_bindgen.LidarSim.withMesh(
       m.model.keepScene ? sceneJson(scene) : '{}', JSON.stringify(options),
       mesh.positions, mesh.indices, mesh.materials, JSON.stringify(table));
-    const blocked = LidarSimScenes.blockedRoute(scene, (x, y) => sim.blocked(x, y));
+    const blocked = LidarSimScenes.blockedRoute(scene, (x, y, z) => sim.blocked(x, y, z));
     modelInfo = {
       name: m.model.name,
       triangles: mesh.triangles,
@@ -122,7 +122,7 @@ async function start(m) {
       blockedCount: blocked.length,
     };
   } else {
-    sim = new wasm_bindgen.LidarSim(sceneJson(scene), JSON.stringify(options));
+    sim = LidarSimGltf.sceneSim(wasm_bindgen.LidarSim, scene, sceneJson(scene), JSON.stringify(options));
   }
   recorder = m.record ? new LidarSimBag.BagRecorder({
     fields,

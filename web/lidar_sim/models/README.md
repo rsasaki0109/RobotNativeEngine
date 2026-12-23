@@ -22,6 +22,7 @@ Models here:
 | `office.glb` | `src/make_office.py` (numpy; the same run gives the same bytes), written by Codex Astra from the office brief below |
 | `warehouse.glb` | `src/make_warehouse.py`, the same way |
 | `campus.glb` | `src/make_campus.py`, the same way |
+| `garage.glb` | `src/make_garage.py`, the same way |
 
 ## The contract
 
@@ -36,6 +37,7 @@ Models here:
 | Floor | the floor may slope up to 30° and have steps. A person climbs steps up to 0.2 m, the quadruped up to 0.15 m, and wheels only up to 0.05 m. Anything higher, steeper or a drop stops the platform. Wheeled and legged platforms tilt with the floor. Keep the route's floor continuous: the platform finds it with a ray down |
 | Size | up to about 300,000 triangles and 20 MB. A frame takes about 24 ms at 141,000 triangles natively |
 | Closed surfaces | walls need a thickness or both faces modelled; rays hit triangles from either side. Leave no gaps in the floor; the LiDAR sees through them |
+| Storeys | a scene with several storeys gives its route's points a floor height, and the corridor above is checked on that storey. The page cuts the view above the platform's storey, so name nothing there `ceiling` or `roof`: slabs must be drawn |
 | Ceilings | indoor scenes should have one (the odometry uses it). Name its node or material `ceiling` or `roof`: the page hides those from the view, and the LiDAR still sees them |
 
 ### Materials
@@ -104,3 +106,24 @@ the simulator's (x east, y north, metres). Each brief gives them in glTF as well
 > Add `extras.lidar` per material: asphalt 0.1, concrete 0.3, brick 0.35, glass 0.08 with
 > `transmissivity` 0.9, foliage 0.3, car paint 0.4, tyres 0.05, road signs
 > `retroreflective_gain` 100. Stay under 300,000 triangles, with no external files.
+
+### Parking garage (`garage`)
+
+> Model a three-storey parking garage as a single glTF binary (.glb), metres, +Y up, using the
+> attached layout GLB as the exact plan: keep the slabs, ramps, columns, beams, parapets, stair core,
+> lift tower and neighbouring buildings where they are. The building spans glTF x −3 to 51 and z 3 to
+> −33. The floors are at y = 0, 3.2 and 6.4 (the open roof deck), and the slabs are 0.3 m thick. Two
+> strips of straight ramps, 4 m wide, join them from x = 14 to x = 34: the up ramps at z = −11 to −15
+> (rising with x) and the down ramps at z = −15 to −19 (falling with x), stacked one storey over the
+> other, with a parapet on either side. Dress it as a real garage in use: parked cars of several
+> kinds in marked bays with wheel stops, ducts, sprinkler pipes, cable trays and light fittings under
+> the slabs, drains, column guards, convex mirrors, height bars, direction signs, a pay station, an
+> entrance barrier, bicycle and motorcycle parking, EV chargers, fire hose cabinets, stair and lift
+> doors. The storeys share one structure, but give each its own colour, level signs and set of parked
+> cars. Keep the route clear, 0.8 m either side and 2.1 m high, on the storey it is on, through glTF
+> (x, z): ground floor (5, −5) → (43, −5) → (43, −25) → (5, −25) → (5, −13), up the ramp to
+> (43, −13) → (43, −25) → (5, −25) → (5, −13), up to the deck (43, −13) → (43, −25) → (5, −25) →
+> (5, −17), down to (43, −17) → (43, −5) → (5, −5) → (5, −17), down to (43, −17) → (43, −25) →
+> (5, −25) → (5, −5). Each floor meets its ramps without a step. Add `extras.lidar` per material:
+> concrete 0.3, painted lines 0.6, car paint 0.4, tyres 0.05, glass 0.08 with `transmissivity` 0.9,
+> signs `retroreflective_gain` 100. Stay under 300,000 triangles, with no external files.

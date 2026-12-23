@@ -716,6 +716,14 @@ struct State {
 /// The least free height above a surface for [`Sim`] to take it for a floor, in metres.
 const FLOOR_ROOM_M: f64 = 0.5;
 
+/// How far a floor may be from the height a route gives for it, in metres.
+const ROUTE_FLOOR_M: f64 = 0.15;
+
+/// The slope (rise over run) of a surface with the unit normal `n` (z-up).
+fn slope_of(n: [f64; 3]) -> f64 {
+    n[0].hypot(n[1]) / n[2]
+}
+
 /// Share of the way a filtered floor height or tilt moves to its target per IMU sample (a time
 /// constant of about 30 ms).
 const FLOOR_ALPHA: f64 = 0.15;
@@ -888,10 +896,11 @@ impl Sim {
         };
         // A world with no floor under the start (only obstacles) keeps the platform on z = 0.
         sim.floorless = sim.ground(state.x, state.y).is_none();
-        let floor = sim.ground(state.x, state.y).unwrap_or(0.0);
-        if sim.collides(state.x, state.y, floor) {
+        let on = sim.ground(state.x, state.y).unwrap_or((0.0, 0.0));
+        if sim.collides(state.x, state.y, on) {
             return Err("the start pose is inside an obstacle".into());
         }
+        let floor = on.0;
         sim.state.floor_raw = floor;
         sim.state.floor = floor;
         sim.state.tilt = sim.floor_tilt(state.x, state.y, state.yaw, floor);
@@ -925,40 +934,48 @@ impl Sim {
 
     /// Whether the platform standing on the floor at height `floor` at (x, y) touches something:
     /// anything from a step above the floor to 0.3 m above the sensor. Lower steps are driven
-    /// over and overhangs above passed under.
-    fn collides(&self, x: f64, y: f64, floor: f64) -> bool {
+    /// over and overhangs above passed under. `slope` is the floor's (rise over run): on a ramp the
+    /// footprint's uphill side is that much higher, so the edge of the slab a ramp leads up to is
+    /// not a step.
+    fn collides(&self, x: f64, y: f64, (floor, slope): (f64, f64)) -> bool {
         let o = &self.options;
-        let (z0, z1) = (floor + o.max_step_m, floor + o.sensor_height_m + 0.3);
+        let z0 = floor + o.max_step_m + o.radius_m * slope;
+        let z1 = floor + o.sensor_height_m + 0.3;
         self.caster.primitives.iter().any(|p| {
             let (b0, b1) = p.z_range();
             b1 > z0 && b0 < z1 && p.footprint_overlaps(x, y, o.radius_m)
         }) || self.occupancy.blocks(x, y, o.radius_m, z0, z1)
     }
 
-    /// Whether the platform's footprint at (x, y), on the lowest floor there with room for it,
-    /// would touch an obstacle (or there is no such floor): for checking a route.
-    pub fn blocked(&self, x: f64, y: f64) -> bool {
-        self.ground(x, y)
-            .is_none_or(|floor| self.collides(x, y, floor))
+    /// Whether the platform's footprint at (x, y) would touch an obstacle, for checking a route:
+    /// on the floor within [`ROUTE_FLOOR_M`] of the height `z`, or without one on the lowest floor
+    /// there with room for it. With no such floor it is blocked.
+    pub fn blocked(&self, x: f64, y: f64, z: Option<f64>) -> bool {
+        match z {
+            Some(z) => self.floor_within(x, y, z, ROUTE_FLOOR_M),
+            None => self.ground(x, y),
+        }
+        .is_none_or(|floor| self.collides(x, y, floor))
     }
 
     /// The floor a step's height around `near` at (x, y): the first surface a ray down from a
-    /// step above `near` meets within a step below it, if it is no steeper than the slope limit.
-    fn floor_at(&self, x: f64, y: f64, near: f64) -> Option<f64> {
+    /// step above `near` meets within a step below it, if it is no steeper than the slope limit;
+    /// with its slope (rise over run), as for the two below.
+    fn floor_at(&self, x: f64, y: f64, near: f64) -> Option<(f64, f64)> {
         self.floor_within(x, y, near, self.options.max_step_m)
     }
 
     /// The first surface within `reach` above or below `near` at (x, y), looking down, if it is
     /// no steeper than the slope limit.
-    fn floor_within(&self, x: f64, y: f64, near: f64, reach: f64) -> Option<f64> {
+    fn floor_within(&self, x: f64, y: f64, near: f64, reach: f64) -> Option<(f64, f64)> {
         if self.floorless {
-            return Some(0.0);
+            return Some((0.0, 0.0));
         }
         let from = near + reach + 0.01;
         let (t, n, _) = self
             .caster
             .nearest([x, y, from], [0.0, 0.0, -1.0], 2.0 * reach + 0.02)?;
-        (n[2] >= self.options.max_slope_deg.to_radians().cos()).then_some(from - t)
+        (n[2] >= self.options.max_slope_deg.to_radians().cos()).then(|| (from - t, slope_of(n)))
     }
 
     /// The lowest floor at (x, y): the lowest surface down the vertical line that is no steeper
@@ -966,9 +983,9 @@ impl Sim {
     /// floor slab, which a mesh shows from both sides, has not). Where a run starts, and what a
     /// route is checked on (a deck or a mezzanine is reached by driving up to it, not chosen
     /// here).
-    fn ground(&self, x: f64, y: f64) -> Option<f64> {
+    fn ground(&self, x: f64, y: f64) -> Option<(f64, f64)> {
         if self.floorless {
-            return Some(0.0);
+            return Some((0.0, 0.0));
         }
         let cos_slope = self.options.max_slope_deg.to_radians().cos();
         let mut z = self.caster.top_m + 1.0;
@@ -981,7 +998,7 @@ impl Sim {
             };
             let hit = z - t;
             if n[2] >= cos_slope && above - hit >= FLOOR_ROOM_M {
-                found = Some(hit);
+                found = Some((hit, slope_of(n)));
             }
             above = hit;
             z = hit - 1e-6;
@@ -1002,7 +1019,7 @@ impl Sim {
         let reach = self.options.max_step_m + r * self.options.max_slope_deg.to_radians().tan();
         let at = |fx: f64, fy: f64| {
             self.floor_within(x + c * fx - s * fy, y + s * fx + c * fy, floor, reach)
-                .unwrap_or(floor)
+                .map_or(floor, |(f, _)| f)
         };
         let (front, back, left, right) = (at(r, 0.0), at(-r, 0.0), at(0.0, r), at(0.0, -r));
         // Nose up is a negative rotation about y; left side up a positive one about x.
@@ -1067,7 +1084,7 @@ impl Sim {
         let (x, y, v, floor_raw) = if collided {
             (s.x, s.y, 0.0, s.floor_raw)
         } else {
-            (x, y, v, floor.unwrap_or(s.floor_raw))
+            (x, y, v, floor.map_or(s.floor_raw, |(f, _)| f))
         };
         let tilt = self.floor_tilt(x, y, yaw, floor_raw);
         self.state = State {
@@ -1254,9 +1271,10 @@ impl LidarSim {
         Ok(Self { sim })
     }
 
-    /// Whether the platform's footprint at (x, y) would touch an obstacle (for checking a route).
-    pub fn blocked(&self, x: f64, y: f64) -> bool {
-        self.sim.blocked(x, y)
+    /// Whether the platform's footprint at (x, y) would touch an obstacle (for checking a route),
+    /// on the floor at height z, or on the lowest floor when z is undefined.
+    pub fn blocked(&self, x: f64, y: f64, z: Option<f64>) -> bool {
+        self.sim.blocked(x, y, z)
     }
 
     /// Runs one 0.1 s frame under the command (speed in m/s, turn rate in rad/s).
@@ -1750,11 +1768,15 @@ mod tests {
         let mut checked = 0;
         for _ in 0..3000 {
             let (x, y) = (u() * 34.0 - 2.0, u() * 8.0 - 4.0);
-            if wider.blocked(x, y) != analytic.blocked(x, y) {
+            if wider.blocked(x, y, None) != analytic.blocked(x, y, None) {
                 continue;
             }
             checked += 1;
-            assert_eq!(meshed.blocked(x, y), analytic.blocked(x, y), "({x}, {y})");
+            assert_eq!(
+                meshed.blocked(x, y, None),
+                analytic.blocked(x, y, None),
+                "({x}, {y})"
+            );
         }
         assert!(checked > 2000, "{checked}");
         // The floor is not an obstacle, nor is a beam overhead.
@@ -1769,7 +1791,7 @@ mod tests {
             options([0.0, 0.0, 0.0]),
         )
         .unwrap();
-        assert!(!sim.blocked(5.0, 0.0));
+        assert!(!sim.blocked(5.0, 0.0, None));
         // A mesh wall stops the platform.
         let mut sim = Sim::new_with_mesh(
             &SceneSpec::default(),
@@ -1981,6 +2003,43 @@ mod tests {
     }
 
     #[test]
+    fn a_ramp_leads_onto_the_slab_of_the_next_storey() {
+        // A deck slab (a box) at the ramp's top, over a ground floor that goes on below it.
+        let rise = 5.0 * 30f64.to_radians().tan() * 0.9;
+        let mesh = ramp(rise);
+        let scene = SceneSpec {
+            boxes: vec![
+                BoxSpec {
+                    center: [10.0, 0.0, -0.05],
+                    size: [60.0, 6.0, 0.1],
+                    yaw_rad: 0.0,
+                },
+                BoxSpec {
+                    center: [20.0, 0.0, rise - 0.15],
+                    size: [20.0, 6.0, 0.3],
+                    yaw_rad: 0.0,
+                },
+            ],
+            cylinders: Vec::new(),
+        };
+        let mut robot =
+            Sim::new_with_mesh(&scene, Some((&mesh, &[])), wheeled([0.0, 0.0, 0.0])).unwrap();
+        // A route's height picks the storey; without one it is the lowest.
+        for z in [Some(rise), Some(0.0), None] {
+            assert!(!robot.blocked(20.0, 0.0, z), "{z:?}");
+        }
+        assert!(robot.blocked(20.0, 0.0, Some(1.0)), "no floor halfway up");
+        for x in [5.0, 7.0, 9.7, 9.9, 10.0, 10.1] {
+            let z = ((x - 5.0) / 5.0 * rise).clamp(0.0, rise);
+            assert!(!robot.blocked(x, 0.0, Some(z)), "at x = {x}");
+        }
+        let track = drive_straight(&mut robot, 20.0, 1.0);
+        let end = track.last().unwrap();
+        assert!(end[0] > 15.0, "over the slab's edge: {end:?}");
+        assert!((end[1] - rise - 0.6).abs() < 0.01, "{end:?}");
+    }
+
+    #[test]
     fn the_start_and_the_route_check_use_the_lowest_floor() {
         // On the deck, with nothing below it.
         let mesh = ramp(5.0 * 10f64.to_radians().tan());
@@ -1995,8 +2054,8 @@ mod tests {
             (robot.state.floor - rise).abs() < 1e-6,
             "on the deck: nothing below it"
         );
-        assert!(!robot.blocked(12.0, 0.0));
-        assert!(robot.blocked(12.0, 5.0), "off the edge: no floor");
+        assert!(!robot.blocked(12.0, 0.0, None));
+        assert!(robot.blocked(12.0, 5.0, None), "off the edge: no floor");
         // A low beam across the corridor blocks a person, not a robot passing under it.
         let beam: SceneSpec = serde_json::from_str(
             r#"{"boxes": [{"center": [0, 0, -0.05], "size": [20, 20, 0.1]},
@@ -2005,8 +2064,8 @@ mod tests {
         .unwrap();
         let person = Sim::new(&beam, options([0.0, 0.0, 0.0])).unwrap();
         let robot = Sim::new(&beam, wheeled([0.0, 0.0, 0.0])).unwrap();
-        assert!(person.blocked(5.0, 0.0));
-        assert!(!robot.blocked(5.0, 0.0));
+        assert!(person.blocked(5.0, 0.0, None));
+        assert!(!robot.blocked(5.0, 0.0, None));
     }
 }
 
