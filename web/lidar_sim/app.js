@@ -148,7 +148,7 @@ function modelSummary() {
 }
 function showBlocked(points, count) {
   const flat = new Float32Array(points.length * 3);
-  points.forEach(([x, y], i) => flat.set([x, y, 0.08], 3 * i));
+  points.forEach(([x, y, z = 0], i) => flat.set([x, y, z + 0.08], 3 * i));
   blockedPoints.geometry.setAttribute('position', new THREE.BufferAttribute(flat, 3));
   $('model-info').textContent = `${tr('m_info', ...modelSummary())} ${count ? tr('m_blocked', count) : tr('m_clear')}`;
   modelNote = null;
@@ -275,6 +275,7 @@ scene3.add(sun);
 
 const COLORS = {
   floor: 0x2a2e33, ground: 0x263228, wall: 0xb9c0c7, pillar: 0x9aa3ac, cabinet: 0x8c7a62, desk: 0x7d6a52,
+  slab: 0x3a3f45, ramp: 0x4a5058, parapet: 0x9aa3ac, core: 0x8e98a3, beam_concrete: 0x7f8890,
   plant: 0x4f8a55, upright: 0x3d6fb3, beam: 0xd9822b, pallet: 0xb58b57, forklift: 0xe0b23c,
   building: 0x8e98a3, car: 0x7a8fb0, curb: 0x777777, bench: 0x8c7a62, trunk: 0x6b4f37, crown: 0x4d7f46, pole: 0xaaaaaa,
 };
@@ -299,7 +300,7 @@ function buildWorld(scene) {
   const materials = new Map();
   const material = (kind) => {
     if (!materials.has(kind)) {
-      const ground = kind === 'floor' || kind === 'ground';
+      const ground = ['floor', 'ground', 'slab', 'ramp'].includes(kind);
       materials.set(kind, new THREE.MeshLambertMaterial({
         color: COLORS[kind] ?? 0x999999, transparent: !ground, opacity: ground ? 1 : kind === 'wall' || kind === 'building' ? 0.16 : 0.45,
         depthWrite: ground,
@@ -331,13 +332,47 @@ function buildWorld(scene) {
     mesh.position.set(c.center[0], c.center[1], c.z_m[0] + h / 2);
     worldGroup.add(mesh);
   }
+  if (primitives && scene.ramps?.length) {
+    const m = triangulateScene({ ramps: scene.ramps });
+    const at = new THREE.BufferAttribute(m.positions, 3);
+    m.materialTable.forEach(({ name }, k) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', at);
+      geometry.setIndex(Array.from(m.indices).filter((_, i) => m.materials[Math.floor(i / 3)] === k));
+      geometry.computeVertexNormals();
+      worldGroup.add(new THREE.Mesh(geometry, material(name)));
+    });
+  }
   // The route, faintly.
-  const route = scene.route.concat([scene.route[0]]).map(([x, y]) => new THREE.Vector3(x, y, 0.02));
+  const route = scene.route.concat([scene.route[0]]).map(([x, y, z = 0]) => new THREE.Vector3(x, y, z + 0.02));
   worldGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(route),
     new THREE.LineBasicMaterial({ color: 0x4b545d, transparent: true, opacity: 0.6 })));
   const [x, y, yaw] = startOf(scene);
+  cutAbove(scene, 0);
   placePlatform([x, y, 1, 0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]);
   resetCamera([x, y, 1], yaw);
+}
+
+// A scene of several storeys is drawn up to under the slab over the platform's storey, so that it
+// is not hidden by the ones above. The lines (truth, estimates, loops) stay whole.
+// The bundled three.js exports no Plane; the renderer copies a plane's normal and constant.
+const cutPlane = { normal: new THREE.Vector3(0, 0, -1), constant: 0 };
+renderer.localClippingEnabled = true;
+let cutScene = null;
+function clipWith(root, planes) {
+  root.traverse((o) => { for (const mat of [].concat(o.material || [])) if (mat.clippingPlanes !== planes) { mat.clippingPlanes = planes; mat.needsUpdate = true; } });
+}
+/** Cuts the view above the storey of a floor at the height `floor` (nothing on other scenes). */
+function cutAbove(scene, floor) {
+  if (cutScene !== scene || floor === 0) {
+    cutScene = scene;
+    const planes = scene.storey_m ? [cutPlane] : null;
+    clipWith(worldGroup, planes);
+    clipWith(modelGroup, planes);
+    for (const mat of [mapMaterial, scanPoints.material]) { mat.clippingPlanes = planes; mat.needsUpdate = true; }
+  }
+  // Just under the beams of the slab above, following the platform up a ramp.
+  if (scene.storey_m) cutPlane.constant = floor + 0.75 * scene.storey_m;
 }
 
 /** A growing line or point buffer. */
@@ -639,12 +674,12 @@ function startRun() {
   showRecording();
   buildWorld(scene);
   clearRun();
-  mapHeight = sceneId === 'campus' ? [0, 10] : sceneId === 'warehouse' ? [0, 8] : [0, 2.6];
+  mapHeight = { campus: [0, 10], warehouse: [0, 8], garage: [0, 9] }[sceneId] ?? [0, 2.6];
   drawBelow = scene.drawBelow;
   const channel = new MessageChannel();
   if (config.backend) {
     backendWorker.postMessage({ type: 'start', run: runId, port: channel.port2,
-      backendParams: { use_scan_context: $('place').checked } }, [channel.port2]);
+      backendParams: { ...LidarSimPipeline.sceneBackendParams(scene), use_scan_context: $('place').checked } }, [channel.port2]);
   }
   const start = Object.assign({ type: 'start', port: channel.port1 }, config);
   const transfer = [channel.port1];
@@ -719,6 +754,7 @@ function onFrame(m) {
   scanPoints.geometry.setAttribute('position', new THREE.BufferAttribute(scan, 3));
   scanPoints.geometry.computeBoundingSphere();
   placePlatform(lastTruth);
+  cutAbove(SCENES[config.scene], Math.max(0.001, lastTruth[2] - config.sensorHeight));
   lastMs.sim = m.ms.sim;
   lastMs.odometry = m.ms.odometry;
   behind = m.behind;
