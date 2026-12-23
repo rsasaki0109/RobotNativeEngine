@@ -1759,6 +1759,26 @@ by 0.2 s, the next views went to the other drones, and the rest of the
 flight differed. Flights without giving way differ as much from one
 revisit distance to the next (45.8 % at 145 m, 53.3 % at 152 m).
 
+A full flight (visloc-rs, `--meet`, 150 m between revisits), one each:
+
+| | without | with |
+| --- | --- | --- |
+| drones closest | 1.6 m | 5.8 m |
+| surface seen | 46.4 % | 52.6 % |
+| map error, joint, drones 1 / 2 / 3 | 0.15 / 0.17 / 0.31 m | 0.38 / 0.17 / 0.32 m |
+| the same, mean | 0.21 m | 0.29 m |
+| meetings | 4 | 1 |
+| gave way | | 19 s in all |
+
+The gap holds on estimates 0.5 to 0.7 m off on average. The map got worse
+with fewer meetings, and one of them was lost to giving way: at 205 s two
+drones set out within 0.3 s for the same place, one to another drone's view
+and one to its own, and the first had to stay 6 m off the second and never
+arrived. Views and landing sites kept clear of where the others go, the
+views to go back to did not. Now they do (`taken`): a drone passes over one
+where another is or is going. The short flights have no meetings and cannot
+show this; a full flight with it is still to come.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

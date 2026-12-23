@@ -187,17 +187,19 @@ const MEET_DRIFT_M: f64 = 0.45;
 /// The earlier view to fly back to from `at`: among anchors at least
 /// [`ANCHOR_AGE_S`] old, the earliest within `reach_m` (the estimate had
 /// drifted least there, and a loop to it takes the drift since away), else
-/// the nearest; the first of three the map has a path to.
+/// the nearest; the first of three the map has a path to. None where one of
+/// `others` is or is going ([`Drone::keep_off`]): it would have to stay off.
 fn pick_anchor(
     map: &VoxelMap,
     anchors: &[Anchor],
+    others: &[Vec3],
     at: Vec3,
     time_s: f64,
     reach_m: f64,
 ) -> Option<(Anchor, Vec<Vec3>)> {
     let mut old: Vec<Anchor> = anchors
         .iter()
-        .filter(|a| time_s - a.time_s >= ANCHOR_AGE_S)
+        .filter(|a| time_s - a.time_s >= ANCHOR_AGE_S && !taken(a.position, others))
         .copied()
         .collect();
     old.sort_by(|a, b| {
@@ -216,6 +218,13 @@ fn pick_anchor(
         map.path_to(at, a.position, 2.0 * scale().voxel_m)
             .map(|path| (a, path))
     })
+}
+
+/// Whether giving way to one of `others` would keep a drone from arriving at
+/// `goal`.
+fn taken(goal: Vec3, others: &[Vec3]) -> bool {
+    let room_m = scale().keep_apart_m + scale().arrive_m;
+    others.iter().any(|o| (*o - goal).length() < room_m)
 }
 
 /// Metres since its last meeting after which a drone goes to meet
@@ -662,7 +671,7 @@ impl Drone {
                     .filter(|a| (a.position - at).length() <= reach_m)
                     .copied()
                     .collect();
-                match pick_anchor(&m.map, &near, at, time_s, reach_m) {
+                match pick_anchor(&m.map, &near, others, at, time_s, reach_m) {
                     Some((anchor, path)) => {
                         self.revisits += 1;
                         // The routine revisit waits its full stretch again.
@@ -702,10 +711,12 @@ impl Drone {
                 // ties the two estimates together (`meet`).
                 self.fix_at_m = self.flown_est_m;
                 let reach_m = 0.7 * m.revisit_after_m;
-                let theirs = pick_anchor(&m.map, &m.shared, at, time_s, reach_m);
+                let theirs = pick_anchor(&m.map, &m.shared, others, at, time_s, reach_m);
                 let peer = theirs.is_some();
                 let whose = if peer { "another drone's" } else { "the" };
-                match theirs.or_else(|| pick_anchor(&m.map, &self.anchors, at, time_s, reach_m)) {
+                match theirs
+                    .or_else(|| pick_anchor(&m.map, &self.anchors, others, at, time_s, reach_m))
+                {
                     Some((anchor, path)) => {
                         self.revisits += 1;
                         println!(
@@ -1410,6 +1421,16 @@ mod tests {
             ),
         };
         (snapshot, 0.0)
+    }
+
+    #[test]
+    fn a_goal_another_drone_holds_is_taken() {
+        let goal = Vec3::new(1.0, 2.0, 3.0);
+        let room_m = scale().keep_apart_m + scale().arrive_m;
+        let at = |part: f64| goal + Vec3::new(part * room_m, 0.0, 0.0);
+        assert!(!taken(goal, &[]));
+        assert!(!taken(goal, &[at(1.1), at(-2.0)]));
+        assert!(taken(goal, &[at(-2.0), at(0.9)]));
     }
 
     #[test]
