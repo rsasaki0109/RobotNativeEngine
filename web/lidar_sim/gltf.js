@@ -289,7 +289,18 @@
     return out.buffer;
   }
 
-  /** A scene's boxes and cylinders (scenes.js) as z-up triangles, one material per `kind`. */
+  // A box's faces, outward, by corner: bit 0 is +x, bit 1 +y, bit 2 +z.
+  const BOX_FACES = [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]];
+
+  /** A simulation (sensor crate's LidarSim) of a scene's own primitives, its ramps as a mesh. */
+  function sceneSim(LidarSim, scene, sceneJson, options) {
+    if (!scene.ramps?.length) return new LidarSim(sceneJson, options);
+    const m = triangulateScene({ ramps: scene.ramps });
+    return LidarSim.withMesh(sceneJson, options, m.positions, m.indices, m.materials,
+      JSON.stringify(m.materialTable.map(({ color, ...lidar }) => lidar)));
+  }
+
+  /** A scene's boxes, cylinders and ramps (scenes.js) as z-up triangles, one material per `kind`. */
   function triangulateScene(scene, { segments = 24, reflectivity = {} } = {}) {
     const positions = [];
     const indices = [];
@@ -322,7 +333,7 @@
         const z = i & 4 ? h[2] : -h[2];
         return [b.center[0] + c * x - s * y, b.center[1] + s * x + c * y, b.center[2] + z];
       };
-      for (const f of [[0, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]]) quad(f.map(corner), m);
+      for (const f of BOX_FACES) quad(f.map(corner), m);
     }
     for (const cyl of scene.cylinders || []) {
       const m = materialOf(cyl.kind);
@@ -339,6 +350,11 @@
         materials.push(m);
       }
     }
+    for (const r of scene.ramps || []) {
+      const m = materialOf(r.kind);
+      const corner = (i) => [r.x[i & 1], r.y[(i >> 1) & 1], r.top[i & 1] - (i & 4 ? 0 : r.thickness_m)];
+      for (const f of BOX_FACES) quad(f.map(corner), m);
+    }
     return {
       positions: Float32Array.from(positions),
       indices: Uint32Array.from(indices),
@@ -347,5 +363,5 @@
     };
   }
 
-  return { readGlb, writeGlb, triangulateScene, lidarMaterial };
+  return { readGlb, writeGlb, triangulateScene, sceneSim, lidarMaterial };
 });
