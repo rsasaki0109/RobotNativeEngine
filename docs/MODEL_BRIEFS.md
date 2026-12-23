@@ -13,7 +13,7 @@ Paste **Common rules** and then one brief. Do one brief per branch.
 | Done | [Robot finishes](#1-robot-finishes-g1-and-h1) | Native robot captures | Go2, G1, Dex3 and H1 use material-aware visual meshes |
 | Done | [OpenArm lab](#2-openarm-lab) | README showcase, montage | Generated lab with a fitted bench, tools and test instruments |
 | Done | [Factory cell](#3-factory-cell) | README showcase, montage | Generated inspection cell with moving cleats and contact-driven stack lights |
-| 4 | [Apartment and mobile manipulator](#4-apartment-and-mobile-manipulator) | browser simulator | The furniture and the robot are drawn as their collision boxes |
+| Done | [Apartment and mobile manipulator](#4-apartment-and-mobile-manipulator) | Browser simulator | Generated furniture and articulated robot visuals with collider fallback |
 
 ## Common rules
 
@@ -81,38 +81,15 @@ cleat motion and signal changes.
 
 ## 4. Apartment and mobile manipulator
 
-> Give the browser mobile manipulator simulator (`web/robot_sim`) real furniture
-> and a real-looking robot. `buildScene` in `app.js` draws every body as its
-> collision boxes, cylinders and balls. Load a GLB for each body instead, by body
-> name, and fall back to the current shapes if it is missing.
->
-> The plan is `sim/src/world.rs`: 10 × 8 m, z up, a living room to the west, a
-> kitchen to the north-east and a bedroom to the south-east. The robot is
-> `sim/src/robot.rs` and `sim/src/arm.rs`. The simulated LiDAR and cameras see the
-> colliders, so each model must stay within 2 cm of its colliders, and table tops
-> must match exactly: cubes rest on them. The simulated camera takes its colours from
-> the colliders too, so leave `world.rs` alone and keep the page's colours close to
-> it. Author each GLB in its body's own frame.
-> glTF is +Y up and the page is z up; convert once, in the loader.
->
-> Furniture: sofa with cushions, coffee table, bookshelf with books, side table,
-> television on a stand, plant with leaves, kitchen counter with sink, hob and
-> cupboard fronts, fridge, dining table and chairs, bed with bedding, wardrobe,
-> desk. Walls get skirting boards and door frames, and floors get wood and tile.
->
-> Robot: one GLB per body. A white shell with a dark base and orange accents (the
-> colours in `robot.rs`), wheels with tread, casters, a LiDAR puck, a camera
-> housing, arm links with visible joint housings, and gripper fingers with ribbed
-> pads. The inner faces of the fingers must match the colliders.
->
-> `vendor/three.js` is a trimmed bundle: rebuild it with the glTF loader as
-> `web/lidar_sim/tools/make_three.sh` does, and add the GLBs to the Pages
-> workflow. Clicks on the floor and on furniture must still place goals, and
-> walls must still be see-through.
->
-> Budget: 250,000 triangles and 8 MB in all, because phones load this page. Run
-> the simulator's tests, then pick up the red cube and bring it to the dining
-> table in a browser.
+**Done.** The [apartment generator](../web/robot_sim/models/src/make_apartment.py)
+builds 28 GLBs for 31 bodies. The browser shares the chair, wheel and finger
+models, swaps visuals in as they arrive and keeps the original shapes for
+picking and fallback.
+
+See the [asset and replay notes](../web/robot_sim/models/PROVENANCE.md).
+Pages runs [the geometry check](../web/robot_sim/tools/check_models.py)
+against the WebAssembly scene before publishing the models. It checks the
+2 cm envelope, contact planes and the 250,000-triangle and 8 MB budgets.
 
 ## After a showcase model changes
 

@@ -115,8 +115,8 @@ controls.
 ## Using it
 
 - **Drive by hand:** W A S D or the arrow keys.
-- **Click a goal:** click the floor in the 3D view or a point on the robot's
-  map.
+- **Click a goal:** click the floor or furniture in the 3D view, or a point
+  on the robot's map.
 - **Explore:** map the whole apartment.
 - **Arm:** Stow folds the arm over the base. Ready reaches forward. Carry
   holds the hand above the front of the base, for driving with something. The three
@@ -147,6 +147,23 @@ and loop closures, distance driven, and bumps into furniture. The map shows:
 
 The camera images are coloured by what each pixel hit and shaded by range.
 
+## Apartment visuals
+
+The page shows the worker's shapes immediately. Each body gets a local
+[generated model](models/PROVENANCE.md) as its download finishes. A missing or
+invalid file leaves the original shapes in place. Restart shares downloads,
+geometry, materials and textures. A late result can only replace shapes on a
+body still in the scene.
+
+Both goal and placement clicks use the closest fixed collider in the view,
+excluding the transparent walls. These shapes remain available for picking
+after the artwork loads. Trim, robot parts and loose items cannot intercept
+the ray. A table hit stays on the table plane even when a cube is in the way.
+Destination markers use the heights supplied by the worker.
+
+The sensor images, LiDAR, contact and replay all use the original simulation.
+The artwork only affects the orbit view.
+
 ## Files
 
 - `sim/`: the standalone crate `rne_robot_sim` (Rapier 0.22 from
@@ -155,8 +172,8 @@ The camera images are coloured by what each pixel hit and shaded by range.
   natively. `src/lib.rs` is the worker's API.
 - `worker.js`: runs the simulation in a Web Worker and paces it.
 - `app.js`, `index.html`: the page, in English and Japanese (`?lang=ja`).
-- `vendor/three.js`: three.js r186 and `OrbitControls`, limited to the classes
-  in `tools/three_entry.js` and bundled by `tools/make_three.sh`. MIT, see
+- `vendor/three.js`: three.js r186, `OrbitControls` and `GLTFLoader`, limited to the
+  classes in `tools/three_entry.js` and bundled by `tools/make_three.sh`. MIT, see
   `vendor/three.LICENSE`.
 
 ## Build and test
@@ -164,7 +181,9 @@ The camera images are coloured by what each pixel hit and shaded by range.
 ```bash
 web/robot_sim/build.sh                       # sim/ -> pkg/ (wasm-bindgen)
 python3 -m http.server -d web 8000           # then open http://localhost:8000/robot_sim/
-(cd web/robot_sim/sim && cargo test --release)
+(cd web/robot_sim/sim && cargo test --release --locked)
+python3 web/robot_sim/tools/check_models.py  # after build.sh, with NumPy and Node.js
+node web/robot_sim/tools/scene.cjs --smoke  # headless pose and status digests
 ```
 
 The tests (`sim/tests/robot_sim.rs`) check that:
@@ -198,8 +217,8 @@ externref table.
 ## Limits
 
 - The robot and its sensors are generic, not a model of a product.
-- The gripper and the arm are simple box links. The fingers squeeze with a
-  fixed force.
+- The physical gripper and arm retain their simple box links. The fingers
+  squeeze with a fixed force.
 - Objects are recognised by their exact colour, and grasps are top-down only,
   for cubes.
 - Pick and place succeeds in nearly every run but not all. Over 36 seeds of
