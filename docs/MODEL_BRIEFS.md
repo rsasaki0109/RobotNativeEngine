@@ -12,7 +12,7 @@ Paste **Common rules** and then one brief. Do one brief per branch.
 | --- | --- | --- | --- |
 | Done | [Robot finishes](#1-robot-finishes-g1-and-h1) | Native robot captures | Go2, G1, Dex3 and H1 use material-aware visual meshes |
 | Done | [OpenArm lab](#2-openarm-lab) | README showcase, montage | Generated lab with a fitted bench, tools and test instruments |
-| 3 | [Factory cell](#3-factory-cell) | README showcase, montage | Boxes and cylinders for the hall and the conveyor |
+| Done | [Factory cell](#3-factory-cell) | README showcase, montage | Generated inspection cell with moving cleats and contact-driven stack lights |
 | 4 | [Apartment and mobile manipulator](#4-apartment-and-mobile-manipulator) | browser simulator | The furniture and the robot are drawn as their collision boxes |
 
 ## Common rules
@@ -69,28 +69,15 @@ camera sight lines clear.
 
 ## 3. Factory cell
 
-> Replace the box-built hall and conveyor of the G1 inspection showcase in
-> `examples/90_showcase_captures/factory.rs` (`push_dressing`, `push_conveyor`,
-> `push_part`, `push_inspection_lamps`). Write the GLBs to
-> `assets/environments/factory_cell/`, in RNE's world frame (+Y up).
->
-> Keep the constants at the top of that file as the plan: the belt is centred on
-> x = 0.40, its top is at y = 0.64, its half width is 0.15, and it runs from
-> z = −1.1 to 1.6. Parts are 0.09 × 0.12 × 0.09 m. The belt's cleats must still
-> move with the simulated travel and the lamps must still follow the simulated
-> contact, so make the moving and switching pieces separate GLBs and keep the
-> code that places them.
->
-> Build: a belt conveyor with extruded side frames, rollers, a geared drive motor,
-> a photo sensor and an emergency stop; machined parts with chamfers, bores and
-> bolt holes; a proper stack light; an electrical cabinet with conduit; a safety
-> fence; roof trusses with pendant lights; a floor with walkway markings and light
-> wear. The tall grey box that hides the right of the frame looks like
-> `inspection_station` in `assets/scenes/unitree_g1_factory.rne.scene.toml`. It
-> has a collider: confirm it is that box, keep the collider, and give it a slim
-> pedestal and screen as its visual.
->
-> Budget: 200,000 triangles, 30 materials, 12 MB in all.
+**Done.** [The factory generator](../assets/environments/factory_cell/make_factory.py)
+builds the hall, conveyor and operator station in world coordinates. Separate
+meshes follow belt travel, part poses and measured contact in
+[`factory.rs`](../examples/90_showcase_captures/factory.rs). The showcase keeps
+the shared scene and its colliders intact.
+
+See the [generation and assembly notes](../assets/environments/factory_cell/PROVENANCE.md).
+The example tests check geometry budgets, clearances, part dimensions, normals,
+cleat motion and signal changes.
 
 ## 4. Apartment and mobile manipulator
 
