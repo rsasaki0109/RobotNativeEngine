@@ -10,7 +10,7 @@ Paste **Common rules** and then one brief. Do one brief per branch.
 
 | Order | Brief | Where it shows | Why |
 | --- | --- | --- | --- |
-| 1 | [Robot finishes](#1-robot-finishes-g1-and-h1) | nearly every GIF, the montage | The G1 and the H1 are drawn in flat white |
+| Done | [Robot finishes](#1-robot-finishes-g1-and-h1) | Native robot captures | Go2, G1, Dex3 and H1 use material-aware visual meshes |
 | 2 | [OpenArm lab](#2-openarm-lab) | README showcase, montage | A bare table in an empty blue void |
 | 3 | [Factory cell](#3-factory-cell) | README showcase, montage | Boxes and cylinders for the hall and the conveyor |
 | 4 | [Apartment and mobile manipulator](#4-apartment-and-mobile-manipulator) | browser simulator | The furniture and the robot are drawn as their collision boxes |
@@ -42,32 +42,18 @@ Paste **Common rules** and then one brief. Do one brief per branch.
 
 ## 1. Robot finishes: G1 and H1
 
-> Give the Unitree robots the look of the real machines without changing their
-> official geometry.
->
-> The Go2 is done and shows the pattern: `scripts/convert_unitree_collada.py`
-> writes GLBs with one primitive per material and a second URDF that differs only
-> in its mesh paths, and `crates/rne_assets/tests/unitree_go2_visuals.rs` checks
-> both.
->
-> The official G1 and H1 meshes are STL and have no materials. Split each
-> link's mesh into connected components and assign materials to components in a
-> small table in the generator: satin light-grey shells, dark-grey joint
-> housings, black rubber soles and grips, a glossy dark visor on the head. Do
-> not add, move or reshape any part. Compute normals with a crease angle, so
-> curved shells shade smoothly and edges stay sharp.
->
-> Point only the `<visual>` meshes of the RNE URDFs at the GLBs. Leave every
-> `<collision>` mesh, the vendored upstream files and their licenses unchanged,
-> and record the derived files beside the existing notices. Several URDF variants
-> share these meshes: list them and update them together, or say which you left.
-> Tests and examples that count meshes or triangles, or pin a model hash, must be
-> found before you change a file. Example 114 checks the SHA-256 of
-> `g1_23dof.urdf` against its recordings, so leave that file byte for byte as it
-> is: derive a new URDF with the GLB visuals and point the robot assets at it.
->
-> Budget per robot: the triangle count of the official meshes, and at most 8
-> materials.
+**Done.** The Go2 keeps its COLLADA colours through
+`scripts/convert_unitree_collada.py`. For the G1 and H1,
+`scripts/convert_unitree_stl.py` assigns finishes to connected components
+of the official STLs and smooths normals up to a 38° crease. Both generators
+write one GLB primitive per material and change only the visual mesh paths
+in separate URDFs.
+
+See the [G1 and Dex3](../assets/robots/g1_description/PROVENANCE.md) and
+[H1](../assets/robots/h1_description/PROVENANCE.md) conversion notes.
+`crates/rne_assets/tests/unitree_humanoid_visuals.rs` checks the URDFs,
+triangle coordinates and winding, normals and finishes alongside
+`unitree_go2_visuals.rs`. The browser and example 139 keep their STL paths.
 
 ## 2. OpenArm lab
 
