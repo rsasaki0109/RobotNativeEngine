@@ -67,6 +67,26 @@ Nothing to install; the simulators run as WebAssembly on your machine.
 Both SLAM simulators can also run your own estimator over a
 [local WebSocket](web/bridge/README.md).
 
+## Independent validation wanted
+
+RNE remains below 1.0 until outside projects reproduce tasks and pass the
+shipped conformance kits (native bundles include the tools; no source
+checkout needed).
+
+Only [v0.4.2 official
+assets](https://github.com/rsasaki0109/RobotNativeEngine/releases/tag/v0.4.2) qualify;
+if that page lacks the native archives and `SHA256SUMS` yet, prepare the
+checklist but do not open an evidence issue (v0.1.0 does not qualify).
+
+- [External project reproduction + Failure Capsule](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=external-project-evidence.yml)
+- [Installed flagship reproduction](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=installed-flagship-reproduction.yml)
+- [Third-party plugin conformance](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=third-party-plugin-evidence.yml)
+- [External physics/simulator/hardware/accelerator conformance](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=external-system-evidence.yml)
+
+See the [external evidence intake guide](docs/EXTERNAL_EVIDENCE_INTAKE.md).
+Opening an issue is only the start of review: it does not imply acceptance;
+in-repo reference implementations do not count as independent evidence.
+
 ## Quickstart
 
 ```bash
@@ -226,27 +246,7 @@ cargo run -p xtask -- ci
 `manipulator`, `locomotion`, `assets` and `media` partitions, e.g.
 `cargo run -p xtask -- ci-smoke media`.
 
-## Independent validation wanted
-
-RNE remains below 1.0 until outside projects reproduce tasks and pass the
-shipped conformance kits (native bundles include the tools; no source
-checkout needed).
-
-Only [v0.4.2 official
-assets](https://github.com/rsasaki0109/RobotNativeEngine/releases/tag/v0.4.2) qualify;
-if that page lacks the native archives and `SHA256SUMS` yet, prepare the
-checklist but do not open an evidence issue (v0.1.0 does not qualify).
-
-- [External project reproduction + Failure Capsule](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=external-project-evidence.yml)
-- [Installed flagship reproduction](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=installed-flagship-reproduction.yml)
-- [Third-party plugin conformance](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=third-party-plugin-evidence.yml)
-- [External physics/simulator/hardware/accelerator conformance](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=external-system-evidence.yml)
-
-See the [external evidence intake guide](docs/EXTERNAL_EVIDENCE_INTAKE.md).
-Opening an issue is only the start of review: it does not imply acceptance;
-in-repo reference implementations do not count as independent evidence.
-
-### Installed product proof
+## Installed product proof
 
 The native release archive includes a one-command installed product proof:
 
