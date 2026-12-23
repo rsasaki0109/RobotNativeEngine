@@ -186,21 +186,19 @@ Against the boxes, at seed 1 and each scene's own number of laps:
 | office, handheld | 0.060 m / 0.061 m, 2 loops | 0.045 m / 0.045 m, 2 loops |
 | office, wheeled | 0.235 m / 0.232 m, 2 loops | 0.183 m / 0.184 m, 2 loops |
 | office, quadruped | 0.062 m / 0.062 m, 1 loop | 0.030 m / 0.030 m, 2 loops |
-| warehouse, wheeled | 0.032 m / 0.036 m, 5 loops | 0.032 m / 0.033 m, 6 loops |
-| warehouse, handheld | 0.038 m / 0.037 m, 5 loops | 0.019 m / 0.019 m, 5 loops |
-| warehouse, cart | 0.041 m / 0.042 m, 5 loops | 0.036 m / 0.037 m, 5 loops |
-| campus, cart | 0.495 m / 0.378 m, 1 loop | 0.118 m / 0.127 m, 1 loop |
+| warehouse, wheeled | 0.032 m / 0.034 m, 7 loops | 0.032 m / 0.030 m, 8 loops |
+| warehouse, handheld | 0.038 m / 0.034 m, 9 loops | 0.019 m / 0.019 m, 7 loops |
+| warehouse, cart | 0.041 m / 0.038 m, 7 loops | 0.036 m / 0.035 m, 7 loops |
+| campus, cart | 0.495 m / 0.374 m, 1 loop | 0.118 m / 0.127 m, 1 loop |
 | campus, handheld | 0.435 m / 0.294 m, 1 loop | 0.053 m / 0.043 m, 1 loop |
-| campus, quadruped | 0.361 m / 0.306 m, 1 loop | 0.065 m / 0.055 m, 1 loop |
-| garage, cart | 0.125 m / 0.127 m, 3 loops | 0.121 m / 0.121 m, 3 loops |
-| garage, wheeled | 0.176 m / 0.178 m, 3 loops | 0.155 m / 0.156 m, 6 loops |
-| garage, handheld | 0.061 m / 0.061 m, 5 loops | 0.029 m / 0.032 m, 5 loops |
-| garage, quadruped | 0.140 m / 0.140 m, 4 loops | 0.115 m / 0.128 m, 5 loops |
+| campus, quadruped | 0.361 m / 0.306 m, 1 loop | 0.065 m / 0.056 m, 1 loop |
+| garage, cart | 0.125 m / 0.124 m, 4 loops | 0.121 m / 0.121 m, 4 loops |
+| garage, wheeled | 0.176 m / 0.176 m, 4 loops | 0.155 m / 0.153 m, 6 loops |
+| garage, handheld | 0.061 m / 0.057 m, 7 loops | 0.029 m / 0.028 m, 6 loops |
+| garage, quadruped | 0.140 m / 0.138 m, 6 loops | 0.115 m / 0.117 m, 6 loops |
 
 On the campus the odometry drifts a quarter as much or less as among plain boxes. Where the
-odometry is already within a few centimetres, the loops leave it about as it is. The quadruped in
-the garage's model is an exception: one loop, between two parallel aisles of the ground floor,
-is 0.2 m off, and the final error goes from 0.005 m to 0.376 m.
+odometry is already within a few centimetres, the loops leave it about as it is.
 
 A frame's simulation takes longer than with the boxes: 46 ms against 29 ms in the office, 55 ms
 against 33 ms in the warehouse and 41 ms against 26 ms on the campus, on a slow cloud CPU at its

@@ -614,6 +614,16 @@ test('parking garage, cart: up two storeys and down again, no loop between floor
   assert.ok(r.errors.slam.ate < 0.3, `SLAM ATE ${r.errors.slam.ate}`);
 });
 
+test('parking garage, quadruped: loops between parallel aisles do not spoil the odometry', { skip: (!haveModules && 'run build.sh --node first') || (!full && 'LIDAR_SIM_FULL=1') }, async () => {
+  const r = await run({ scene: 'garage', platform: 'quadruped', model: bundledModel(SCENES.garage) });
+  report('garage/quadruped, bundled model', r);
+  assert.ok(!r.collided);
+  assert.ok(r.errors.loops >= 1, 'no loop closed');
+  // Loops 3 to 4 m off between aisles 8 m apart once took the final error from 0.005 to 0.376 m.
+  assert.ok(r.errors.slam.final < 0.1, `final SLAM error ${r.errors.slam.final}`);
+  assert.ok(r.errors.slam.ate < 1.1 * r.errors.odometry.ate, `SLAM ATE ${r.errors.slam.ate} (odometry ${r.errors.odometry.ate})`);
+});
+
 test('campus on hills, cart: the platform follows the ground and the loop still closes', { skip: (!haveModules && 'run build.sh --node first') || (!full && 'LIDAR_SIM_FULL=1') }, async () => {
   const model = hillyCampus(1.5);
   const r = await run({ scene: 'campus', platform: 'cart', model });
