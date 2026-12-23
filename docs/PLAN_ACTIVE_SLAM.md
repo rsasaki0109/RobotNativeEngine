@@ -1803,6 +1803,33 @@ when it stands):
 | 1.6 m | 0.63 m | 0.13 m |
 | 3 m | 1.35 m | 0.13 m |
 
+###### Another way back
+
+In 35 full flights 13 of 252 revisits ended with 5 m or more still to go:
+the drones gave up as soon as any voxel of the planned path turned
+occupied. In the flight after the landing change one drone lost two
+meetings in a row that way, and its map error came out at 0.42 m
+(0.22 m the time before; one flight each, so not shown to be the cause).
+Replaying that flight's depth images reproduced one of the two: a building
+about 15 m ahead, in voxels the map had wrongly held free.
+
+Now a drone looks only at the part of the path still ahead and plans
+another way to the same view; it gives up when there is none. Short flights
+on the true pose, with a 7 x 7 x 3 m wall put in the map across the path 2 s
+into each revisit (rays through it clear it again, sometimes before the
+drone looks):
+
+| revisit after | before: given up | now: given up |
+| --- | --- | --- |
+| 110 m | 2 of 5 | 0 of 5 |
+| 140 m | 2 of 2 | 0 of 2 |
+
+Every revisit flown out reached its view, with no collisions. Four pairs of
+flights with an estimate up to a metre off never had the way blocked, and
+flew the same before and after. In the replay the way around was itself
+gone 0.75 s later, so some revisits will still end early. A full flight with
+visloc-rs has not been flown with this yet.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
