@@ -1,0 +1,1 @@
+- `scripts/make_promo_video.py --preset plateau-short` cuts example 152's promotional video to a minute: the point cloud flights, Shibuya, Nishi-Shinjuku and the check against the UrbanNav Tokyo drive.

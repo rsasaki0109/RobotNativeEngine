@@ -13,7 +13,7 @@ Tokyo streets from open data checked against a real drive:
     python3 scripts/make_promo_video.py docs/media target/plateau-promo.mp4 \\
         --preset plateau --footage target/promo
 
-The plateau preset opens on full-size footage, which is not committed:
+`--preset plateau-short` is a one-minute cut of it. Both open on full-size footage, which is not committed:
 `--footage DIR` holds `tokyo-pointcloud-{towers,park}.mp4`
 (scripts/render_tokyo_pointcloud.py) and `plateau-gnss-{shibuya,shinjuku}.mp4`
 (example 152's README, "Full-size footage"). An MP4 there stands in for the
@@ -106,6 +106,12 @@ PLATEAU_CLIPS = [
     ("urbannav-lidar-sim2real", 1.5, "Checked against a real drive",
      "UrbanNav Tokyo's LiDAR scans against the simulation, same beams"),
 ]
+# The same in a minute: the full-size footage and the check against the drive.
+PLATEAU_SHORT_CLIPS = [
+    *PLATEAU_CLIPS[:3],
+    (PLATEAU_CLIPS[-1][0], 2.2, *PLATEAU_CLIPS[-1][2:]),
+]
+PRESETS = {"rne": CLIPS, "plateau": PLATEAU_CLIPS, "plateau-short": PLATEAU_SHORT_CLIPS}
 
 
 def font(kind: str, size: int) -> ImageFont.FreeTypeFont:
@@ -137,6 +143,11 @@ OPENERS = {
         ("tokyo-pointcloud-towers", 7.0),
     ),
 }
+# The short cut's opening: the flight in full, then quicker cuts.
+OPENERS["plateau-short"] = (
+    [OPENERS["plateau"][0][0], *((*cut[:3], CUT_S) for cut in OPENERS["plateau"][0][1:])],
+    *OPENERS["plateau"][1:],
+)
 
 
 # The rows of a GIF that are picture, as fractions of its height: the
@@ -350,16 +361,16 @@ def main() -> None:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("media", type=Path, help="directory of the showcase GIFs (docs/media)")
     parser.add_argument("output", type=Path, help="MP4 to write")
-    parser.add_argument("--preset", choices=["rne", "plateau"], default="rne",
-                        help="the README showcase, or example 152's real Tokyo streets")
+    parser.add_argument("--preset", choices=sorted(PRESETS), default="rne",
+                        help="the README showcase, or example 152's real Tokyo streets (in full, or in a minute)")
     parser.add_argument("--footage", type=Path, metavar="DIR",
                         help="full-size MP4s to use instead of the GIFs of the same names")
     parser.add_argument("--skip", action="append", default=[], metavar="GIF",
                         help="leave out a clip by its GIF name (repeatable)")
     args = parser.parse_args()
-    clips = [c for c in (CLIPS if args.preset == "rne" else PLATEAU_CLIPS)
+    clips = [c for c in PRESETS[args.preset]
              if c[0] not in args.skip]
-    intro, outro = titles()[args.preset]
+    intro, outro = titles()[args.preset.removesuffix("-short")]
     cuts, title_footage, outro_footage = OPENERS[args.preset]
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)

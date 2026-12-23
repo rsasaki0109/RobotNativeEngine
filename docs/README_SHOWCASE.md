@@ -171,3 +171,6 @@ a while: `scripts/render_tokyo_pointcloud.py` for the flights, and example
 python3 scripts/make_promo_video.py docs/media target/plateau-promo.mp4 \
     --preset plateau --footage target/promo
 ```
+
+`--preset plateau-short` cuts it to a minute: the flights, Shibuya,
+Nishi-Shinjuku and the check against the drive, without the GIF scenes.
