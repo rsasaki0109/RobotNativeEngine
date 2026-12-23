@@ -5,7 +5,7 @@ model_name = "unitree_go2_fused"
 # links they are fixed to, as MuJoCo's URDF importer does, and the URDF's
 # declared masses and inertias.
 [urdf]
-path = "go2_description/go2_description.rne.urdf"
+path = "go2_description/go2_description.rne.visual.urdf"
 base_body_type = "dynamic"
 initial_translation_m = [0.0, 0.36, 0.0]
 initial_rotation_rpy = [-1.5707963267948966, 0.0, 0.0]

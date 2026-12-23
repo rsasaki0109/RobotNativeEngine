@@ -234,11 +234,6 @@ fn g1_scene(
     cache
         .resolve_scene(&mut scene, mesh_roots)
         .expect("resolve official G1 meshes");
-    for item in &mut scene.items {
-        if matches!(item.shape, VisualShape::Mesh { .. }) {
-            item.material = PbrMaterial::new([1.0; 4], 0.48, 0.05, [0.0; 3]);
-        }
-    }
     append_industrial_prop(&mut scene, prop_center, industrial_prop);
     scene
 }

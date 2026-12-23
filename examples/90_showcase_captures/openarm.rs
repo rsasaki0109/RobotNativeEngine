@@ -36,7 +36,9 @@ use rne_data::{
 };
 use rne_math::{Quat, Vec3};
 use rne_physics::{hash_physics_state, CollisionGroups};
-use rne_render::{MeshRenderCache, PbrMaterial, RenderScene, VisualShape};
+use rne_render::{
+    load_mesh_parts, MeshRenderCache, PbrMaterial, RenderScene, RenderSceneItem, VisualShape,
+};
 use rne_render_wgpu::CameraOrbit;
 use rne_sensor::JointFeedbackFault;
 use serde_json::to_vec_pretty;
@@ -44,6 +46,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const ENVIRONMENT_ID: &str = "openarm";
+const LAB: &str = "assets/environments/openarm_lab/lab.glb";
 const SUBJECT: &str = "Official OpenArm v2 bimanual pick, relay, and place";
 const CAPTURE_STEPS: u64 = 1_400;
 const CAPTURE_FRAME_COUNT: usize = 70;
@@ -521,6 +524,8 @@ pub fn run(repo_root: &Path, capture: bool) -> Result<ShowcaseMetadata> {
             "assets/robots/openarm_v2_left.rne.robot.toml",
             "assets/robots/openarm_v2_right.rne.robot.toml",
             "assets/scenes/openarm_v2_showcase.rne.scene.toml",
+            LAB,
+            "assets/environments/openarm_lab/PROVENANCE.md",
             "examples/90_showcase_captures/openarm.rs",
         ],
         reproduce_smoke: "cargo run --locked -p showcase_captures --example 90_showcase_captures -- --smoke --environment openarm",
@@ -623,6 +628,7 @@ fn rollout(repo_root: &Path, capture: bool) -> Result<Rollout> {
     let mut left_aperture_max_m = 0.0_f64;
     let mut right_aperture_min_m = f64::INFINITY;
     let mut right_aperture_max_m = 0.0_f64;
+    let lab = load_lab(repo_root)?;
     let mut frames = Vec::new();
     let mut cache = MeshRenderCache::new();
     let mut bus = InMemoryDataBus::new();
@@ -727,7 +733,7 @@ fn rollout(repo_root: &Path, capture: bool) -> Result<Rollout> {
         right_aperture_min_m = right_aperture_min_m.min(right_aperture_m);
         right_aperture_max_m = right_aperture_max_m.max(right_aperture_m);
         if capture && step % CAPTURE_STRIDE == 0 {
-            let (scene, current_mesh_items) = render_scene(&sim, &mut cache, telemetry)?;
+            let (scene, current_mesh_items) = render_scene(&sim, &mut cache, &lab, telemetry)?;
             mesh_items = mesh_items.max(current_mesh_items);
             frames.push(CaptureFrame {
                 step,
@@ -738,7 +744,7 @@ fn rollout(repo_root: &Path, capture: bool) -> Result<Rollout> {
     }
     if !capture {
         let (_, current_mesh_items) =
-            render_scene(&sim, &mut cache, ControlFrameTelemetry::default())?;
+            render_scene(&sim, &mut cache, &lab, ControlFrameTelemetry::default())?;
         mesh_items = current_mesh_items;
     }
     let final_targets = targets_for_pose(&BimanualPose {
@@ -1094,6 +1100,7 @@ fn finger_aperture_m(sim: &UrdfSceneSim, first_link: &str, second_link: &str) ->
 fn render_scene(
     sim: &UrdfSceneSim,
     cache: &mut MeshRenderCache,
+    lab: &[RenderSceneItem],
     telemetry: ControlFrameTelemetry,
 ) -> Result<(RenderScene, usize)> {
     let mut scene = build_visual_render_scene(sim.world());
@@ -1102,6 +1109,12 @@ fn render_scene(
     // scene builder would otherwise draw them as a fallback box. Their exact,
     // deliberately distinctive size makes them safe to filter back out here.
     scene.items.retain(|item| {
+        // Hide the collision-only ground's fallback box. The lab supplies the
+        // finished floor and the riser under the pedestal at world zero.
+        if matches!(item.shape, VisualShape::Box { size_m } if size_m == Vec3::new(40.0, 1.0, 40.0))
+        {
+            return false;
+        }
         !matches!(
             item.shape,
             VisualShape::Box { size_m }
@@ -1120,145 +1133,24 @@ fn render_scene(
         .iter()
         .filter(|item| item.mesh.is_some())
         .count();
-    push_lab_dressing(&mut scene);
+    scene.items.extend_from_slice(lab);
     push_control_panel(&mut scene, sim.fixed_delta().ticks(), telemetry);
 
     Ok((scene, mesh_items))
 }
 
-/// Render-only lab dressing: tiled floor, an aluminium-extrusion workbench
-/// frame under the authored tabletop, trim/baseboard detail on the authored
-/// partition wall, and a small parts bin so the cell reads as a real
-/// workspace instead of an empty void. Everything here is placed to stay
-/// inside the showcase camera's frame (see `CAMERA`); none of it
-/// participates in physics, and every transform is a fixed function of
-/// world constants, so it is exactly reproduced on every replay.
-fn push_lab_dressing(scene: &mut RenderScene) {
-    const FLOOR_Y_M: f64 = -0.012;
-    const FLOOR_COLOR: [f32; 4] = [0.74, 0.76, 0.80, 1.0];
-    const GROUT_COLOR: [f32; 4] = [0.60, 0.63, 0.68, 1.0];
-    let floor_material = PbrMaterial::new(FLOOR_COLOR, 0.55, 0.30, [0.0; 3]);
-    push_box_material(
-        scene,
-        Vec3::new(0.05, FLOOR_Y_M, 0.15),
-        Vec3::new(5.4, 0.02, 5.4),
-        Quat::IDENTITY,
-        FLOOR_COLOR,
-        floor_material,
-    );
-    for x_m in [-1.5, -0.5, 0.5, 1.5] {
-        push_box(
-            scene,
-            Vec3::new(x_m, FLOOR_Y_M + 0.006, 0.15),
-            Vec3::new(0.012, 0.006, 5.4),
-            GROUT_COLOR,
-        );
-    }
-    for z_m in [-1.4, -0.2, 1.0, 2.2] {
-        push_box(
-            scene,
-            Vec3::new(0.05, FLOOR_Y_M + 0.006, z_m),
-            Vec3::new(5.4, 0.006, 0.012),
-            GROUT_COLOR,
-        );
-    }
-
-    // Aluminium-extrusion workbench frame under the authored tabletop
-    // (table top center (0.0, 0.30, 0.48), half-extents 0.725 x 0.03 x 0.31).
-    const LEG_COLOR: [f32; 4] = [0.70, 0.72, 0.75, 1.0];
-    let leg_material = || PbrMaterial::new(LEG_COLOR, 0.30, 0.75, [0.0; 3]);
-    for x_m in [-0.64, 0.64] {
-        for z_m in [0.22, 0.74] {
-            push_box_material(
-                scene,
-                Vec3::new(x_m, 0.135, z_m),
-                Vec3::new(0.045, 0.27, 0.045),
-                Quat::IDENTITY,
-                LEG_COLOR,
-                leg_material(),
-            );
-        }
-    }
-    push_box_material(
-        scene,
-        Vec3::new(0.0, 0.008, 0.48),
-        Vec3::new(1.30, 0.016, 0.56),
-        Quat::IDENTITY,
-        LEG_COLOR,
-        leg_material(),
-    );
-
-    // Small parts bin with a few spare stock cubes, low and just past the
-    // pedestal on the camera-right side, comfortably inside the frame.
-    const BIN_COLOR: [f32; 4] = [0.30, 0.34, 0.40, 1.0];
-    push_box(
-        scene,
-        Vec3::new(0.46, 0.24, 0.16),
-        Vec3::new(0.20, 0.10, 0.16),
-        BIN_COLOR,
-    );
-    push_box(
-        scene,
-        Vec3::new(0.46, 0.30, 0.09),
-        Vec3::new(0.20, 0.03, 0.012),
-        BIN_COLOR,
-    );
-    push_box(
-        scene,
-        Vec3::new(0.46, 0.30, 0.23),
-        Vec3::new(0.20, 0.03, 0.012),
-        BIN_COLOR,
-    );
-    push_box(
-        scene,
-        Vec3::new(0.37, 0.30, 0.16),
-        Vec3::new(0.012, 0.03, 0.16),
-        BIN_COLOR,
-    );
-    push_box(
-        scene,
-        Vec3::new(0.55, 0.30, 0.16),
-        Vec3::new(0.012, 0.03, 0.16),
-        BIN_COLOR,
-    );
-    for (offset_x, offset_z, color) in [
-        (-0.04, -0.02, [0.95, 0.55, 0.10, 1.0]),
-        (0.03, 0.01, [0.15, 0.70, 0.90, 1.0]),
-        (-0.01, 0.04, [0.85, 0.20, 0.30, 1.0]),
-    ] {
-        push_box(
-            scene,
-            Vec3::new(0.46 + offset_x, 0.27, 0.16 + offset_z),
-            Vec3::new(0.035, 0.035, 0.035),
-            color,
-        );
-    }
-
-    // Baseboard and trim on the authored partition wall (object
-    // `openarm_back_wall`: center (-0.10, 0.75, -0.85), half-extents
-    // 0.45 x 0.40 x 0.025) so it reads as a low detailed partition rather
-    // than a flat slab.
-    const TRIM_COLOR: [f32; 4] = [0.42, 0.46, 0.52, 1.0];
-    push_box(
-        scene,
-        Vec3::new(-0.10, 0.37, -0.822),
-        Vec3::new(0.92, 0.05, 0.006),
-        TRIM_COLOR,
-    );
-    push_box(
-        scene,
-        Vec3::new(-0.10, 0.62, -0.822),
-        Vec3::new(0.92, 0.02, 0.006),
-        TRIM_COLOR,
-    );
-    for x_m in [-0.42, 0.02, 0.26] {
-        push_box(
-            scene,
-            Vec3::new(x_m, 0.75, -0.822),
-            Vec3::new(0.012, 0.78, 0.004),
-            TRIM_COLOR,
-        );
-    }
+/// Load once per rollout. Frame copies share geometry and textures via Arc.
+fn load_lab(repo_root: &Path) -> Result<Vec<RenderSceneItem>> {
+    let parts = load_mesh_parts(&repo_root.join(LAB)).context("load OpenArm lab")?;
+    Ok(parts
+        .into_iter()
+        .map(|part| {
+            let mut item = RenderScene::item_from_dynamic_mesh(part.mesh, [1.0; 4]);
+            item.material = part.material;
+            item.base_color_texture = part.base_color_texture.map(Into::into);
+            item
+        })
+        .collect())
 }
 
 fn push_control_panel(
@@ -1328,5 +1220,56 @@ fn push_control_panel(
             Vec3::new(0.035, height_m, 0.014),
             color,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lab_fits_capture_budgets_and_keeps_workcell_clear() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let bytes = fs::read(root.join(LAB))?;
+        assert!(bytes.len() <= 10_000_000);
+        let json_len = u32::from_le_bytes(bytes[12..16].try_into()?) as usize;
+        let gltf: serde_json::Value = serde_json::from_slice(&bytes[20..20 + json_len])?;
+        let materials = gltf["materials"].as_array().unwrap().len();
+        let items = load_lab(&root)?;
+        assert!((1..=25).contains(&materials));
+        assert_eq!(items.len(), materials, "one draw per finish");
+
+        // World-space open interiors. Permit contact at the slab, partition
+        // and pedestal faces. Include the raised pad, relay path, shoulders
+        // and sight lines all the way out to the orbit camera.
+        let keep_out = [
+            ("tabletop", [-0.725, 0.34, 0.16], [0.725, 0.4, 0.56]),
+            ("partition", [-0.55, 0.35, -0.875], [0.35, 1.15, -0.825]),
+            ("pedestal foot", [-0.155, 0., -0.095], [0.095, 0.2, 0.095]),
+            ("pedestal column", [-0.03, 0.2, -0.03], [0.03, 0.7, 0.03]),
+            ("pick and place", [-0.38, 0.4, 0.16], [0.38, 0.6, 0.56]),
+            ("shoulders", [-0.33, 0.34, -0.28], [0.33, 1.1, 0.16]),
+            ("arms and camera", [-0.6, 0.403, -0.039], [0.9, 1.3, 1.6]),
+        ];
+        let mut triangles = 0;
+        for item in items {
+            let mesh = item.mesh.unwrap();
+            triangles += mesh.triangle_count();
+            for tri in mesh.indices.chunks_exact(3) {
+                let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| mesh.positions[i as usize]);
+                // Conservative triangle bounds also catch faces that span an
+                // entire keep-out without a single vertex inside it.
+                for (name, min, max) in keep_out {
+                    assert!(
+                        (0..3).any(|i| {
+                            a[i].max(b[i]).max(c[i]) <= min[i] || a[i].min(b[i]).min(c[i]) >= max[i]
+                        }),
+                        "{name} obstructed by {a:?} {b:?} {c:?}"
+                    );
+                }
+            }
+        }
+        assert!((1..=150_000).contains(&triangles));
+        Ok(())
     }
 }

@@ -122,11 +122,11 @@ seeds 1–3; each error on its own, all else ideal):
 
 | error the VIO is not told | room-orbit | room-walk |
 |---|---:|---:|
-| none | 0.059 m | 0.023 m |
-| focal length +1 % | 0.182 m | 0.052 m |
-| principal point 4 px | 0.301 m | 0.094 m |
-| clock offset 10 ms | 0.106 m | 0.073 m |
-| IMU noise × 5, pixel noise 8, blur 2, 20 ms rolling shutter together | 0.157 m | 0.054 m |
+| none | 0.057 m | 0.025 m |
+| focal length +1 % | 0.191 m | 0.050 m |
+| principal point 4 px | 0.296 m | 0.089 m |
+| clock offset 10 ms | 0.101 m | 0.079 m |
+| IMU noise × 5, pixel noise 8, blur 2, 20 ms rolling shutter together | 0.158 m | 0.055 m |
 
 The principal point costs both paths the most.
 

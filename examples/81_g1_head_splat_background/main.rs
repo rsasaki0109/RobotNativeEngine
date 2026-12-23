@@ -11,8 +11,8 @@ use rne_ai::{
 };
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render::{
-    validate_gaussian_splat_manifest, Camera, HybridRenderScene, MeshRenderCache, PbrMaterial,
-    RenderScene, VisualShape,
+    validate_gaussian_splat_manifest, Camera, HybridRenderScene, MeshRenderCache, RenderScene,
+    VisualShape,
 };
 use rne_render_3dgs::{load_gaussian_splat_background, render_hybrid_scene_camera};
 use rne_render_wgpu::WgpuRenderBackend;
@@ -197,11 +197,6 @@ fn g1_foreground(
     cache
         .resolve_scene(&mut scene, mesh_roots)
         .expect("resolve official G1 meshes");
-    for item in &mut scene.items {
-        if matches!(item.shape, VisualShape::Mesh { .. }) {
-            item.material = PbrMaterial::new([1.0; 4], 0.48, 0.05, [0.0; 3]);
-        }
-    }
     scene
 }
 
