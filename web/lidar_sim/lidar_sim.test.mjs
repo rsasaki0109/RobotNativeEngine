@@ -20,9 +20,9 @@ import { fileURLToPath } from 'node:url';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 const { SCENES, PLATFORMS, startOf, sceneJson, blockedRoute } = require('./scenes.js');
-const { readGlb, writeGlb, triangulateScene } = require('./gltf.js');
+const { readGlb, writeGlb, triangulateScene, sceneSim } = require('./gltf.js');
 const { Autopilot } = require('./autopilot.js');
-const { Pipeline, compose, inverse, align4, yawPose, SIM_BACKEND_PARAMS } = require('./pipeline.js');
+const { Pipeline, compose, inverse, align4, yawPose, sceneBackendParams } = require('./pipeline.js');
 const { BagRecorder, START_SEC } = require('./rosbag.js');
 
 const pkg = path.join(here, 'pkg');
@@ -32,14 +32,15 @@ const full = process.env.LIDAR_SIM_FULL === '1';
 
 // --- without the modules -----------------------------------------------------------------------
 
-/** Footprint clearance (m) from (x, y) to the obstacles a platform of sensor height h can hit. */
-function clearance(scene, x, y, h) {
+/** Footprint clearance (m) from (x, y) on a floor at height `floor` to the obstacles a platform of
+ *  sensor height h can hit. */
+function clearance(scene, x, y, h, floor = 0) {
   let best = Infinity;
-  const top = h + 0.3;
+  const top = floor + h + 0.3;
   for (const b of scene.boxes) {
     const z0 = b.center[2] - b.size[2] / 2;
     const z1 = b.center[2] + b.size[2] / 2;
-    if (z1 <= 0.05 || z0 >= top) continue;
+    if (z1 <= floor + 0.05 || z0 >= top) continue;
     const c = Math.cos(b.yaw_rad);
     const s = Math.sin(b.yaw_rad);
     const rx = x - b.center[0];
@@ -51,7 +52,7 @@ function clearance(scene, x, y, h) {
     best = Math.min(best, Math.hypot(dx, dy));
   }
   for (const cy of scene.cylinders) {
-    if (cy.z_m[1] <= 0.05 || cy.z_m[0] >= top) continue;
+    if (cy.z_m[1] <= floor + 0.05 || cy.z_m[0] >= top) continue;
     best = Math.min(best, Math.hypot(x - cy.center[0], y - cy.center[1]) - cy.radius_m);
   }
   return best;
@@ -78,11 +79,14 @@ test('every route keeps each of its platforms clear of obstacles', () => {
       const { sensor_height_m: h, radius_m: r } = PLATFORMS[p].options;
       for (let i = 0; i + 1 < route.length; i++) {
         const [a, b] = [route[i], route[i + 1]];
+        const [za, zb] = [a[2] ?? 0, b[2] ?? 0];
         const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
         for (let s = 0; s <= len; s += 0.25) {
           const x = a[0] + (b[0] - a[0]) * s / len;
           const y = a[1] + (b[1] - a[1]) * s / len;
-          const c = clearance(scene, x, y, h);
+          // On a ramp the slab it leads up to is level with it within the footprint, not an obstacle.
+          const rise = (Math.abs(zb - za) / len) * (r + 0.5);
+          const c = clearance(scene, x, y, h, za + (zb - za) * s / len + rise);
           assert.ok(c > r + 0.4, `${id}/${p}: ${c.toFixed(2)} m from an obstacle at (${x.toFixed(1)}, ${y.toFixed(1)})`);
         }
       }
@@ -114,7 +118,11 @@ test('the autopilot completes each route on an ideal platform without touching a
           x += v * dt * Math.cos(yaw);
           y += v * dt * Math.sin(yaw);
         }
-        closest = Math.min(closest, clearance(scene, x, y, o.sensor_height_m));
+        // The driven line's floor: the current segment's, at the platform's place along it.
+        const { s, len } = ap.project(ap.segment, x, y);
+        const [za, zb] = [ap.point(ap.segment)[2] ?? 0, ap.point(ap.segment + 1)[2] ?? 0];
+        const rise = za === zb ? 0 : 0.16;
+        closest = Math.min(closest, clearance(scene, x, y, o.sensor_height_m, za + (zb - za) * s / len + rise));
       }
       assert.ok(done, `${id}/${p}: the route did not finish in ${t.toFixed(0)} s`);
       const [sx, sy] = startOf(scene);
@@ -167,10 +175,10 @@ async function run({ scene: sceneId, platform: platformId, laps, seconds = Infin
   const sim = model
     ? m.LidarSim.withMesh('{}', options, model.positions, model.indices, model.materials,
       JSON.stringify(model.materialTable.map(({ color, ...lidar }) => lidar)))
-    : new m.LidarSim(sceneJson(scene), options);
+    : sceneSim(m.LidarSim, scene, sceneJson(scene), options);
   const pipeline = new Pipeline({
     sim, odometry: m.odometry, backend: backend ? m.backend : null, odometryParams: m.odometryParams,
-    preset: platform.preset, backendParams: { ...m.backendParams, ...SIM_BACKEND_PARAMS },
+    preset: platform.preset, backendParams: { ...m.backendParams, ...sceneBackendParams(scene) },
     start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder,
   });
   const autopilot = new Autopilot(scene.route, { laps: laps ?? scene.laps, cruise: platform.cruise });
@@ -521,7 +529,7 @@ test('bundled models are within the contract and leave the route clear', { skip:
     for (const id of scene.platforms) {
       const options = JSON.stringify({ ...PLATFORMS[id].options, start: startOf(scene) });
       const sim = m.LidarSim.withMesh('{}', options, model.positions, model.indices, model.materials, table);
-      assert.deepEqual(blockedRoute(scene, (x, y) => sim.blocked(x, y)), [], `${scene.id}/${id}`);
+      assert.deepEqual(blockedRoute(scene, (x, y, z) => sim.blocked(x, y, z)), [], `${scene.id}/${id}`);
       sim.free();
     }
   }
@@ -585,6 +593,23 @@ function hillyCampus(amp) {
     materialTable: [...m.materialTable, { name: 'ground', reflectivity: 0.25 }],
   };
 }
+
+test('parking garage, cart: up two storeys and down again, no loop between floors', { skip: (!haveModules && 'run build.sh --node first') || (!full && 'LIDAR_SIM_FULL=1') }, async () => {
+  const r = await run({ scene: 'garage', platform: 'cart', model: bundledModel(SCENES.garage) });
+  report('garage/cart, bundled model', r);
+  assert.ok(!r.collided);
+  const top = Math.max(...r.truth.truth.map((s) => s.pose[2])) - r.truth.truth[0].pose[2];
+  assert.ok(Math.abs(top - 2 * SCENES.garage.storey_m) < 0.1, `climbed ${top} m`);
+  assert.ok(r.errors.loops >= 1, 'no loop closed');
+  const first = [];
+  for (const o of r.truth.outputs) if (o && o.submap >= 0) first[o.submap] ??= r.truth.truthAt(o.t);
+  for (const [a, b] of r.truth.loops) {
+    const dz = Math.abs(first[a][2] - first[b][2]);
+    assert.ok(dz < 1.5, `loop ${a}-${b} joins places ${dz.toFixed(1)} m apart in height`);
+  }
+  assert.ok(r.errors.odometry.ate < 0.3, `odometry ATE ${r.errors.odometry.ate}`);
+  assert.ok(r.errors.slam.ate < 0.3, `SLAM ATE ${r.errors.slam.ate}`);
+});
 
 test('campus on hills, cart: the platform follows the ground and the loop still closes', { skip: (!haveModules && 'run build.sh --node first') || (!full && 'LIDAR_SIM_FULL=1') }, async () => {
   const model = hillyCampus(1.5);
