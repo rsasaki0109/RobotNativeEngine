@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { haveNumpy, python, serveCode, withEstimator } from '../bridge/testing.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -276,8 +277,10 @@ test('the GLB reader follows the node hierarchy and refuses what it cannot use',
   assert.throws(() => readGlb(glbFrom(external, bin)), /external/);
 });
 
-test('share.js is the same file as web/vio_sim\'s (whose test covers it)', () => {
-  assert.equal(fs.readFileSync(path.join(here, 'share.js'), 'utf8'), fs.readFileSync(path.join(here, '../vio_sim/share.js'), 'utf8'));
+test('share.js and bridge_client.js are the same files as web/vio_sim\'s', () => {
+  for (const f of ['share.js', 'bridge_client.js']) {
+    assert.equal(fs.readFileSync(path.join(here, f), 'utf8'), fs.readFileSync(path.join(here, '../vio_sim', f), 'utf8'), f);
+  }
 });
 
 // --- the ROS 2 bag (rosbag.js) ------------------------------------------------------------------
@@ -626,34 +629,9 @@ test('campus on hills, cart: the platform follows the ground and the loop still 
 
 // --- your own estimator (bridge.js, web/bridge) ------------------------------------------------
 
-const { spawn, spawnSync } = require('node:child_process');
-const bridge = require('./bridge.js');
+const bridge = { ...require('./bridge_client.js'), ...require('./bridge.js') };
 const { qrot, apply: transform } = require('./pipeline.js');
-const bridgeDir = path.join(here, '../bridge');
-const haveNumpy = spawnSync('python3', ['-c', 'import numpy']).status === 0;
 const FIELDS = [{ name: 'x', offset: 0, datatype: 7, count: 1 }];
-
-/** Runs a Python estimator (a script of web/bridge, or code) on a free port, for the length of `fn(url)`. */
-async function withEstimator(args, fn) {
-  const child = spawn('python3', args, { cwd: bridgeDir, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
-  let log = '';
-  try {
-    const url = await new Promise((resolve, reject) => {
-      const read = (d) => {
-        log += d;
-        const m = /ws:\/\/[\d.]+:\d+/.exec(log);
-        if (m) resolve(m[0]);
-      };
-      child.stdout.on('data', read);
-      child.stderr.on('data', read);
-      child.on('exit', (code) => reject(new Error(`python3 exited with ${code}: ${log}`)));
-    });
-    return await fn(url);
-  } finally {
-    child.kill();
-  }
-}
-const serveCode = (body) => ['-c', `import rne_bridge\nclass E:\n    def __init__(self, start): pass\n    def frame(self, f):\n        ${body}\nrne_bridge.serve(E, name="test", port=0)`];
 
 /** A frame as readSensors gives it: `n` points a millisecond apart, IMU at both ends. */
 function fakeFrame(k, n = 5000) {
@@ -677,7 +655,7 @@ import struct
 x = struct.unpack_from("<f", f.points, 26 * (f.point_count - 1))[0]
 assert f.end_ns == i[0] == s + 100000000, (s, i)
 assert i[1:] == (0.5, -0.25, 1.0, 0.125, 2.0, -3.0), i
-return None if f.seq == 0 else (s + 50000000, [x, f.point_count, len(f.points), 0, 0, 0, 1])`.trim().split('\n').join('\n        ');
+return None if f.seq == 0 else (s + 50000000, [x, f.point_count, len(f.points), 0, 0, 0, 1])`;
   await withEstimator(serveCode(code), async (url) => {
     const client = new bridge.BridgeClient(url, WebSocket);
     await client.start(bridge.sensorsOf(FIELDS));
@@ -713,12 +691,12 @@ test('the bridge: an estimator that fails, or is not there, says so', async () =
 });
 
 test('the bridge: only this project\'s pages and local ones may connect', () => {
-  const r = spawnSync('python3', ['-c', `
+  const r = python(`
 import rne_bridge as b
 allowed = {b.PAGES_ORIGIN}
 for ok in (None, b.PAGES_ORIGIN, "http://localhost:8000", "http://127.0.0.1:8000"): assert b.origin_allowed(ok, allowed), ok
 for no in ("https://example.com", "null", "https://localhost.example.com", "https://rsasaki0109.github.io.example.com"): assert not b.origin_allowed(no, allowed), no
-`], { cwd: bridgeDir, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+`);
   assert.equal(r.status, 0, String(r.stderr));
 });
 

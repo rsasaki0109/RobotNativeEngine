@@ -18,9 +18,9 @@
 //      frame { run, ... see below },
 //      done { run }, bag { blob, frames, truncated } | bag { none: true }, error { message }
 /* global importScripts, wasm_bindgen, createSlamModule, LidarSimScenes, LidarSimAutopilot,
-   LidarSimPipeline, LidarSimBridge, LidarSimGltf, LidarSimBag */
+   LidarSimPipeline, RneBridgeClient, LidarSimBridge, LidarSimGltf, LidarSimBag */
 'use strict';
-importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge.js', 'rosbag.js', 'gltf.js');
+importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js');
 
 const MAX_AHEAD = 50;
 const SLOW_ANSWER_MS = 2000;
@@ -82,7 +82,7 @@ async function start(m) {
   const fields = wasm_bindgen.LidarSim.cloudFields();
   let estimator = null;
   if (m.estimatorUrl) {
-    const mine = new LidarSimBridge.BridgeClient(m.estimatorUrl, WebSocket);
+    const mine = new RneBridgeClient.BridgeClient(m.estimatorUrl, WebSocket);
     client = mine;
     try {
       await mine.start(LidarSimBridge.sensorsOf(fields));

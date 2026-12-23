@@ -1,7 +1,7 @@
 """Run your own estimator against RNE's browser simulators.
 
-The page (web/lidar_sim) connects here over a WebSocket, sends each LiDAR frame
-and its IMU samples, and waits for the pose. It never sends the ground truth.
+The page (web/lidar_sim or web/vio_sim) connects here over a WebSocket, sends
+each scan or image with its IMU samples, and waits for the pose. It never sends the ground truth.
 The protocol is in web/bridge/README.md. Python 3.9 or later; no dependencies
 (numpy only for the `*_array()` helpers).
 
@@ -10,7 +10,7 @@ The protocol is in web/bridge/README.md. Python 3.9 or later; no dependencies
     class MyEstimator:
         def __init__(self, start):      # one per run; start: the "start" message
             ...
-        def frame(self, frame):         # a Frame; every 0.1 s of simulated time
+        def frame(self, frame):         # a Frame: every scan or image, in order
             return [x, y, z, qx, qy, qz, qw]   # or None: no pose yet
 
     rne_bridge.serve(MyEstimator, name="my estimator")
@@ -31,10 +31,11 @@ from urllib.parse import urlsplit
 PROTOCOL = "rne-estimator"
 VERSION = 1
 MAGIC = b"RNEF"
-HEADER = struct.Struct("<4sHHIIqII")  # magic, version, kind, seq, reserved, stamp, IMU, points
+HEADER = struct.Struct("<4sHHIIqII")  # magic, version, kind, seq, width, stamp, IMU, points or pixels
 IMU = struct.Struct("<q6d")
 POINT_STEP = 26
 KIND_LIDAR_IMU = 1
+KIND_CAMERA_IMU = 2
 MAX_MESSAGE = 64 * 1024 * 1024
 # Any web page can try to connect to a local port, so only these pages may.
 PAGES_ORIGIN = "https://rsasaki0109.github.io"
@@ -42,39 +43,47 @@ LOCAL_HOSTS = ("localhost", "127.0.0.1", "::1")
 
 
 class Frame:
-    """One LiDAR frame and the IMU samples up to its end."""
+    """One scan (`kind` 1) or grey image (`kind` 2) and the IMU samples since the last."""
 
     def __init__(self, data):
         if len(data) < HEADER.size:
             raise ValueError("short frame")
-        magic, version, kind, self.seq, _, self.stamp_ns, n_imu, n_points = HEADER.unpack_from(data)
-        if magic != MAGIC or version != VERSION or kind != KIND_LIDAR_IMU:
-            raise ValueError(f"unknown frame: {magic!r} version {version} kind {kind}")
+        magic, version, self.kind, self.seq, self.width, self.stamp_ns, n_imu, count = HEADER.unpack_from(data)
+        if magic != MAGIC or version != VERSION or self.kind not in (KIND_LIDAR_IMU, KIND_CAMERA_IMU):
+            raise ValueError(f"unknown frame: {magic!r} version {version} kind {self.kind}")
         points_at = HEADER.size + n_imu * IMU.size
-        if len(data) != points_at + n_points * POINT_STEP:
+        image = self.kind == KIND_CAMERA_IMU
+        if len(data) != points_at + count * (1 if image else POINT_STEP) or (image and count % (self.width or count + 1)):
             raise ValueError(f"frame of {len(data)} bytes does not match its header")
         self._data = data
         self._points_at = points_at
         self.imu_count = n_imu
-        self.point_count = n_points
+        self.point_count = 0 if image else count
+        self.height = count // self.width if image else 0
 
     @property
     def imu(self):
-        """[(stamp_ns, ax, ay, az, gx, gy, gz)], acceleration in g, angular velocity in rad/s."""
+        """[(stamp_ns, ax, ay, az, gx, gy, gz)], acceleration in the start message's unit
+        (g in lidar_sim, m/s^2 in vio_sim), angular velocity in rad/s."""
         return list(IMU.iter_unpack(memoryview(self._data)[HEADER.size:self._points_at]))
 
     @property
     def end_ns(self):
-        """The last IMU sample's stamp, which is the end of the scan."""
+        """The last IMU sample's stamp: the end of a scan; just past an image's stamp."""
         return IMU.unpack_from(self._data, self._points_at - IMU.size)[0]
 
     @property
     def points(self):
         """The raw 26-byte point records (livox_ros_driver2's PointCloud2 layout)."""
-        return memoryview(self._data)[self._points_at:]
+        return memoryview(self._data)[self._points_at:self._points_at + self.point_count * POINT_STEP]
+
+    @property
+    def image(self):
+        """The image's grey bytes, row by row (`width` by `height`)."""
+        return memoryview(self._data)[self._points_at:self._points_at + self.width * self.height]
 
     def imu_array(self):
-        """(stamps in ns as int64 [n], acceleration in g [n, 3], angular velocity [n, 3])."""
+        """(stamps in ns as int64 [n], acceleration [n, 3], angular velocity in rad/s [n, 3])."""
         import numpy as np
 
         a = np.frombuffer(self._data, np.dtype([("t", "<i8"), ("a", "<f8", 3), ("g", "<f8", 3)]),
@@ -88,6 +97,12 @@ class Frame:
         return np.frombuffer(self._data, np.dtype([
             ("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("intensity", "<f4"),
             ("tag", "u1"), ("line", "u1"), ("timestamp", "<f8")]), self.point_count, self._points_at)
+
+    def image_array(self):
+        """The grey image as uint8 [height, width]."""
+        import numpy as np
+
+        return np.frombuffer(self.image, np.uint8).reshape(self.height, self.width)
 
 
 class Closed(Exception):

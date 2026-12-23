@@ -74,6 +74,8 @@ jobs:
           node web/portal/portal.test.cjs
       - name: Check the visual-inertial SLAM simulator
         run: |
+          # The example estimators of web/bridge, which the simulators' tests run over a WebSocket.
+          python3 -c 'import numpy' || sudo apt-get install -y python3-numpy
           for f in web/vio_sim/*.js; do node --check "$f"; done
           node --check web/vio_sim/bench/run.mjs
           node --check web/vio_sim/tools/make_splat.mjs
@@ -120,6 +122,7 @@ jobs:
           web/vio_sim/tools/make_scenes.sh
           mkdir -p site/vio_sim
           cp -r web/vio_sim/index.html web/vio_sim/*.js web/vio_sim/vendor web/vio_sim/pkg web/vio_sim/scenes site/vio_sim/
+          mkdir -p site/vio_sim/bridge && cp web/bridge/*.py site/vio_sim/bridge/
           test -f site/vio_sim/scenes/drjohnson.splat
           test -f site/vio_sim/pkg/visloc_wasm_bg.wasm
           test -f site/vio_sim/vendor/three.js
@@ -129,8 +132,6 @@ jobs:
       - name: Build and test the LiDAR SLAM simulator
         run: |
           web/lidar_sim/build.sh --node
-          # The example estimator of web/bridge, which the test runs over a WebSocket.
-          python3 -c 'import numpy' || sudo apt-get install -y python3-numpy
           for f in web/lidar_sim/*.js; do node --check "$f"; done
           node --test web/lidar_sim/lidar_sim.test.mjs
           mkdir -p site/lidar_sim/pkg
