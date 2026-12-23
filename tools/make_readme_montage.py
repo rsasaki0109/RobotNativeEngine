@@ -78,6 +78,7 @@ BODY: tuple[Shot | tuple[Shot, Shot, Shot, Shot], ...] = (
     Shot("unitree-g1-robosim-native-backflip.gif", 0.55, 1.1, "G1 backflip, no assist forces",
          crop=(0, 180, 720, 405)),
     Shot("uav-race.gif", 16.9, 1.0, "Drone racing"),
+    Shot("unitree-go2.gif", 0.0, 1.2, "Unitree Go2 trot", crop=(112, 63, 576, 324)),
     Shot("showcase-go2-door.gif", 2.4, 0.9, "Go2 turns a door knob"),
     Shot("showcase-go2-door.gif", 4.6, 1.0, "... and walks through on its own LiDAR"),
     Shot("car-race.gif", 7.9, 1.1, "Racing at the tire limit"),
