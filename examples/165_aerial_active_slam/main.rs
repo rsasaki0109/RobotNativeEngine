@@ -792,8 +792,8 @@ impl Drone {
                     self.since_check_s = 0.0;
                     !way_clear(&m.map, &path, at)
                 };
-                // Something stands in the way (often a wall the drift has
-                // moved): another way to the same view, if there is one.
+                // Something the map had taken for free stands in the way:
+                // another way to the same view, if there is one.
                 let (path, blocked) = if blocked {
                     match way_back(&m.map, at, anchor.position) {
                         Some(around) => (around, false),
