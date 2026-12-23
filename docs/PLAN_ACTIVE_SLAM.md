@@ -1827,8 +1827,22 @@ drone looks):
 Every revisit flown out reached its view, with no collisions. Four pairs of
 flights with an estimate up to a metre off never had the way blocked, and
 flew the same before and after. In the replay the way around was itself
-gone 0.75 s later, so some revisits will still end early. A full flight with
-visloc-rs has not been flown with this yet.
+gone 0.75 s later, so some revisits will still end early.
+
+One full flight with visloc-rs, next to the one before the change (one each,
+not reproducible, so the differences prove nothing):
+
+| | before | now |
+| --- | --- | --- |
+| revisits given up on a blocked way | 2 of 8 | 0 of 8 |
+| surface seen at the end of exploring | 53.6 % | 54.5 % |
+| all landed at | 263 s | 262 s |
+| meetings used by the joint graph | 3 | 2 |
+| joint map error, drones 1 / 2 / 3 | 0.42 / 0.18 / 0.34 m | 0.39 / 0.33 / 0.32 m |
+| closest approach | 7.6 m | 5.8 m |
+
+All three landed flat with no collisions. The flight does not log a new way
+being planned, so it does not show whether the change came into play.
 
 ## Decisions
 
