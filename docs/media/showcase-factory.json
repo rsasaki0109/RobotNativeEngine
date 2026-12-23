@@ -11,7 +11,7 @@
     "final_state_digest": 6837136069841105881,
     "replay_final_state_digest": 6837136069841105881,
     "replay_match": true,
-    "outcome": "touched_parts=3/3; stop_error_m=[0.001, 0.001, 0.001]; tip_offset_m=[0.009, 0.009, 0.012]; tip_height_m=[0.0019, 0.0017, 0.0019]; touch_push_m=[0.0008, 0.0007, 0.0009]; hand_contact_steps=[28, 30, 27]; max_drift_m=0.035; max_tilt_deg=0.5; official_g1_meshes=35"
+    "outcome": "touched_parts=3/3; stop_error_m=[0.001, 0.001, 0.001]; tip_offset_m=[0.009, 0.009, 0.012]; tip_height_m=[0.0019, 0.0017, 0.0019]; touch_push_m=[0.0008, 0.0007, 0.0009]; hand_contact_steps=[28, 30, 27]; max_drift_m=0.035; max_tilt_deg=0.5; official_g1_meshes=58"
   },
   "capture": {
     "gpu_rendered": true,
@@ -20,11 +20,11 @@
     "frame_count": 80,
     "frame_pattern": "target/rne-showcase-factory/frame-%03d.png",
     "gif_path": "docs/media/showcase-factory.gif",
-    "gif_bytes": 2638709,
-    "gif_sha256": "7565f616e8a08ee6f6fb66fcac40c9f95ff8c996f66693f2f6ed0802fb7f72af",
+    "gif_bytes": 2949664,
+    "gif_sha256": "5edb18e0612305bd277b9215280ab4b8fb87140abde737b86768de79c8a7fdee",
     "poster_path": "docs/media/showcase-factory.png",
-    "poster_bytes": 88762,
-    "poster_sha256": "a61fc781e2a6fd45a82298ac846a59f8f7ad61803ed5e825b0ec24bbf06aee34",
+    "poster_bytes": 95608,
+    "poster_sha256": "fd848987c6f12f8c2bb6704e3147d95650ec90705f1edede818fc852febf7113",
     "poster_frame": 40,
     "sampled_sim_steps": [
       15,
