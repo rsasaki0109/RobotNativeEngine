@@ -34,7 +34,10 @@ permissions:
 
 concurrency:
   group: g1-pages-${{ github.ref }}
-  cancel-in-progress: true
+  # On main, let a started run finish: cancelling it on every push kept the
+  # site from being deployed while pushes came faster than runs completed. Of
+  # the runs waiting behind it, only the newest is kept.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
