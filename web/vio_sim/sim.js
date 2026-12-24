@@ -501,7 +501,8 @@ async function start() {
   const rig = believedRig(scn);
   const own = scn.estimator === "bridge";
   setStatus("init", own ? "Connecting to your estimator" : "Starting", "");
-  const started = await ask({ type: "start", session: id, rig, estimatorUrl: own ? $("bridge-url").value.trim() : null, watchdog: { enabled: $("l-watchdog").checked, stillStart: true, stillHold: true } });
+  const maxSpeed = sc.paths[scn.path]?.maxSpeed; // undefined: the watchdog's own
+  const started = await ask({ type: "start", session: id, rig, estimatorUrl: own ? $("bridge-url").value.trim() : null, watchdog: { enabled: $("l-watchdog").checked, stillStart: true, stillHold: true, maxSpeed } });
   if (id !== runId) return;
 
   ctl.keys.clear();
