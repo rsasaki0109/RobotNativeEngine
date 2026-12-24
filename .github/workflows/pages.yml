@@ -155,9 +155,11 @@ jobs:
           web/robot_sim/build.sh
           OPENBLAS_NUM_THREADS=1 python3 web/robot_sim/tools/check_models.py
           for f in web/robot_sim/*.js; do node --check "$f"; done
+          node --test web/robot_sim/robot_sim.test.mjs
           mkdir -p site/robot_sim/models
           cp web/robot_sim/models/*.glb site/robot_sim/models/
           cp -r web/robot_sim/index.html web/robot_sim/*.js web/robot_sim/vendor web/robot_sim/pkg site/robot_sim/
+          mkdir -p site/robot_sim/bridge && cp web/bridge/*.py site/robot_sim/bridge/
           test -f site/robot_sim/pkg/rne_robot_sim_bg.wasm
           test -f site/robot_sim/vendor/three.js
       - uses: actions/upload-pages-artifact@v3

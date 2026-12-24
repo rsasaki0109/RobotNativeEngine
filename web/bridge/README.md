@@ -1,10 +1,12 @@
-# Estimator bridge
+# Bridge for your own estimator or navigation
 
-Runs your own estimator against RNE's browser simulators. The page connects to
-a program on your machine over a WebSocket, sends it each frame of sensor data,
-waits for the pose, and measures it against the exact truth, which it never
-sends. [`web/lidar_sim`](../lidar_sim/README.md) (a LiDAR and an IMU) and
-[`web/vio_sim`](../vio_sim/README.md) (a camera and an IMU) support it.
+Runs your own estimator or navigation against RNE's browser simulators. The page
+connects to a program on your machine over a WebSocket, sends it each frame of
+sensor data, waits for the answer, and measures it against the exact truth, which
+it never sends. For estimators, [`web/lidar_sim`](../lidar_sim/README.md) (a LiDAR and an IMU) and
+[`web/vio_sim`](../vio_sim/README.md) (a camera and an IMU) take
+a pose. For navigation, [`web/robot_sim`](../robot_sim/README.md) (a wheeled robot
+in an apartment) takes a speed and a turn rate.
 
 - `rne_bridge.py`: the server's side, in Python 3.9 or later with no
   dependencies. Run as a script, it answers every frame with the start pose: a
@@ -13,6 +15,8 @@ sends. [`web/lidar_sim`](../lidar_sim/README.md) (a LiDAR and an IMU) and
   fitting to a voxel map).
 - `msckf_vio.py`: an example for `vio_sim` in numpy (Lucas-Kanade tracks and a
   multi-state constraint Kalman filter).
+- `dwa_nav.py`: an example for `robot_sim` in numpy (A* on the robot's map, a
+  dynamic window, and frontiers to explore).
 - `testing.mjs`: runs these from the simulators' tests.
 
 ## Use it
@@ -20,13 +24,16 @@ sends. [`web/lidar_sim`](../lidar_sim/README.md) (a LiDAR and an IMU) and
 ```bash
 python3 -m pip install numpy
 python3 web/bridge/ndt_lio.py      # for lidar_sim
-python3 web/bridge/msckf_vio.py    # for vio_sim (one at a time, or add --port)
+python3 web/bridge/msckf_vio.py    # for vio_sim
+python3 web/bridge/dwa_nav.py      # for robot_sim (one at a time, or add --port)
 ```
 
 Open the [LiDAR SLAM simulator](https://rsasaki0109.github.io/RobotNativeEngine/lidar_sim/),
 set **Odometry** to **Your own estimator (WebSocket)** and press **Start**; in the
 [visual-inertial one](https://rsasaki0109.github.io/RobotNativeEngine/vio_sim/),
-set **Estimator** to **Your own (WebSocket)**. The pages also offer the files
+set **Estimator** to **Your own (WebSocket)**; in the
+[mobile manipulator one](https://rsasaki0109.github.io/RobotNativeEngine/robot_sim/),
+press **Connect** under **Your own navigation** and click a goal. The pages also offer the files
 for download.
 
 Your own estimator is a class with one method:
@@ -68,14 +75,14 @@ ranking.
 
 | Scene, path | ATE | visloc-rs |
 | --- | --- | --- |
-| room, orbit | 0.222 m | 0.056 m |
-| room, walk | 0.044 m | 0.025 m |
-| room, walk, realistic phone | 0.119 m | 0.105 m |
+| room, orbit | 0.222 m | 0.071 m |
+| room, walk | 0.044 m | 0.017 m |
+| room, walk, realistic phone | 0.119 m | 0.108 m |
 | corridor, sideways | 0.024 m | 0.047 m |
-| corridor, sideways, realistic phone | 0.037 m | 0.048 m |
-| corridor, forward | 0.027 m | 0.050 m |
-| warehouse, aisles | 0.228 m | 0.048 m |
-| street, sidewalk | 0.474 m | 0.240 m |
+| corridor, sideways, realistic phone | 0.037 m | 0.045 m |
+| corridor, forward | 0.027 m | 0.034 m |
+| warehouse, aisles | 0.228 m | 0.042 m |
+| street, sidewalk | 0.474 m | 0.090 m |
 
 It takes about 50 ms a frame on one core. It has no map to come back to, and
 far points outdoors fix its scale poorly.
@@ -94,6 +101,37 @@ project's Pages site and pages served from this machine. Allow another with
 `--origin https://you.github.io`. It listens on this machine only unless
 `--host` says otherwise.
 
+## Your own navigation
+
+The same class, for `robot_sim`. Its `frame()` is called after every scan:
+
+```python
+import math
+import rne_bridge
+
+class MyNavigation:
+    def __init__(self, start):          # start["base"]: footprint, speed limits
+        pass
+    def frame(self, frame):
+        info = frame.info               # task, goal, odometry, slam_pose, command
+        scan = frame.array("scan")      # 720 ranges in m, inf: no return
+        grid = frame.array("map")       # int8 [rows, columns] or None: unchanged
+        depth = frame.array("depth")    # [40, 64, 3] points or None: no new image
+        if info["task"] != "goto":
+            return None                 # stand still
+        x, y, yaw = info["slam_pose"]
+        dx, dy = info["goal"][0] - x, info["goal"][1] - y
+        if math.hypot(dx, dy) < 0.1:
+            return {"status": "done"}
+        turn = math.remainder(math.atan2(dy, dx) - yaw, 2 * math.pi)
+        return (0.3 if abs(turn) < 0.3 else 0.0), 1.5 * turn   # m/s, rad/s
+
+rne_bridge.serve(MyNavigation, name="my navigation")
+```
+
+This one drives straight at the goal and into what is in between; `dwa_nav.py`
+does not. The answer can also be a dict: see the protocol.
+
 ## Protocol, version 1
 
 One WebSocket is one run. Text messages are JSON objects; numbers in binary
@@ -108,14 +146,26 @@ messages are little-endian.
    - `vio_sim`: `camera` (`width`, `height`, `fx`, `fy`, `cx`, `cy`,
      `distortion_model` `"plumb_bob"`, `distortion` as k1 k2 p1 p2; the centre
      of the first pixel is at 0, 0), `camera_to_imu` (a pose), and in `imu` the
-     noise densities and bias random walks, in SI units.
+     noise densities and bias random walks, in SI units;
+   - `robot_sim`: no `imu`, but `base` (`footprint_radius_m`, `half_size_m`,
+     and the limits of speed and acceleration), `scan` (`beams`,
+     `angle_min_rad`, `angle_increment_rad`, `range_min_m`, `range_max_m`, and
+     `to_base`, the LiDAR's x, y, yaw on the base), `depth` and `map`
+     (`resolution_m`).
 2. Estimator: `{"type": "ready", "protocol": "rne-estimator", "version": 1,
    "name": "my estimator"}`. Take as long as you need.
 3. For each frame, the page sends a binary message (below) and waits for one
    answer: `{"type": "result", "seq": 12, "pose": [x, y, z, qx, qy, qz, qw]}`.
    `pose` is `null` while there is none. `stamp_ns` is optional: in `lidar_sim`
    it must lie in the scan and after the last one, in `vio_sim` it must be the
-   image's.
+   image's. For `robot_sim` the answer has, instead of a six-axis pose, any of:
+   - `command`: `[speed, turn rate]` in m/s and rad/s until the next frame;
+     without it the base stops. It is cut to the base's limits, and the speeds
+     ramp to it.
+   - `status`: `"driving"` (the default), `"done"` or `"failed"`, with a `reason`.
+     After the last two the base stands still until the next task.
+   - `path`: `[[x, y], ...]`, up to 2000 points, to draw.
+   - `pose`: `[x, y, yaw]`, your own estimate, to draw and measure.
 4. Page: `{"type": "end"}`, then it closes. The estimator can stop a run with
    `{"type": "error", "message": "..."}`.
 
@@ -123,16 +173,44 @@ messages are little-endian.
 | --- | --- | --- |
 | 0 | 4 bytes | `RNEF` |
 | 4 | u16 | version, 1 |
-| 6 | u16 | kind: 1, LiDAR and IMU; 2, camera and IMU |
+| 6 | u16 | kind: 1, LiDAR and IMU; 2, camera and IMU; 3, robot |
 | 8 | u32 | `seq`: 0, 1, 2… |
-| 12 | u32 | the image's width; 0 for a scan |
-| 16 | i64 | the frame's stamp in ns: a scan's first firing, the middle of an image's exposure |
-| 24 | u32 | IMU samples, *n* |
-| 28 | u32 | points or pixels, *m* |
+| 12 | u32 | the image's width; the length *j* of the JSON part of kind 3; 0 for a scan |
+| 16 | i64 | the frame's stamp in ns: a scan's first firing, the middle of an image's exposure, the moment of kind 3 |
+| 24 | u32 | IMU samples, *n*; 0 in kind 3 |
+| 28 | u32 | points, pixels, or bytes of kind 3, *m* |
 | 32 | *n* × 56 bytes | i64 stamp in ns; f64 × 3 acceleration (g or m/s²); f64 × 3 angular velocity in rad/s |
 | 32 + 56 *n* | *m* bytes | kind 2: the image, grey, row by row |
 | 32 + 56 *n* | *m* × 26 bytes | kind 1: `livox_ros_driver2`'s points: f32 x y z intensity; u8 tag, line; f64 absolute time in ns |
+| 32 | *j* bytes | kind 3: a JSON object (below) |
+| 32 + *j* | *m* − *j* bytes | kind 3: the arrays it lists, one after the other, without padding |
 
+
+The JSON object of kind 3:
+
+| Key | |
+| --- | --- |
+| `task` | `"goto"`, `"explore"`, or `"idle"`: nothing to do |
+| `task_id` | grows with each task given, so the same goal twice is seen as two |
+| `goal` | `[x, y]`, or `null` |
+| `odometry` | `[x, y, yaw]` from the wheels and the gyro; it drifts |
+| `slam_pose` | `[x, y, yaw]` as the page's SLAM has it |
+| `command` | `[speed, turn rate]` the base is ramped to now |
+| `arrays` | `[{"name", "dtype", "shape"}, ...]`, dtypes as numpy writes them, row by row |
+| `map_origin` | with a `map`: x, y, yaw of the outer corner of its first cell |
+
+- `scan` (`<f4`, `[720]`): in every frame, from straight behind and
+  counter-clockwise; infinite for no return.
+- `depth` (`<f4`, `[40, 64, 3]`): when there is a new image (5 Hz), its points in
+  the base's frame, z above the floor; NaN for no return.
+- `map` (`|i1`, `[rows, columns]`): when it has changed, at most twice a second.
+  0 free, 100 occupied, -1 unknown, as a ROS `OccupancyGrid`; rows go up in y. The
+  page's SLAM with the depth camera's obstacles on top, but without things lower
+  than 6 cm, such as a cube on the floor: take those from `depth`.
+- Frames of reference, `robot_sim`: the base's is x forward, y left, its origin on
+  the floor. Poses, goals and the map are in the map frame, which is the base's
+  at the start.
+- Clock, `robot_sim`: from 0. A frame every 0.1 s, just after a scan. Latency: none.
 - Clock, `lidar_sim`: absolute, from 1 700 000 000 s. IMU at 200 Hz, frames at
   10 Hz, each with every IMU sample up to its end. Latency: none.
 - Clock, `vio_sim`: from 1 s. IMU at 240 Hz, frames at the page's rate, each with

@@ -277,7 +277,8 @@ test('the GLB reader follows the node hierarchy and refuses what it cannot use',
   assert.throws(() => readGlb(glbFrom(external, bin)), /external/);
 });
 
-test('share.js and bridge_client.js are the same files as web/vio_sim\'s', () => {
+test('share.js and bridge_client.js are the same files in every simulator', () => {
+  assert.equal(fs.readFileSync(path.join(here, 'bridge_client.js'), 'utf8'), fs.readFileSync(path.join(here, '../robot_sim/bridge_client.js'), 'utf8'));
   for (const f of ['share.js', 'bridge_client.js']) {
     assert.equal(fs.readFileSync(path.join(here, f), 'utf8'), fs.readFileSync(path.join(here, '../vio_sim', f), 'utf8'), f);
   }
