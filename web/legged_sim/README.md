@@ -18,10 +18,13 @@ about 0.2 s.
   The robot moves only by its 12 joint motors, within their torque limits, and
   holds the ground only by friction. Its body, hips and thighs touch the ground
   too, so it can lie on it after a fall.
-- **Gait:** `rne_locomotion`'s `TrotController`. Diagonal pairs of legs step in
-  turn, and each foot lands where it catches the difference between the speed
-  asked for and the speed measured. It reads the body's true position, speed
-  and lean, with no sensor noise, and does not know the ground ahead.
+- **Gait:** `rne_locomotion`'s `TrotController::update_on_ground`. Diagonal pairs
+  of legs step in turn, and each foot lands where it catches the difference between
+  the speed asked for and the speed measured. The body leans with the slope its feet
+  have found, a foot that meets the ground early stands there, and one that
+  finds none reaches down for it. Pushed while it stands, it steps. It reads the
+  body's true position, speed and lean, its joints and contacts, with no sensor
+  noise, and does not know the ground ahead.
 - **Courses** (`sim/src/course.rs`): 20 × 8 m height fields, sampled every 4 cm,
   so a riser slopes over 4 cm. The robot starts 15 m from the finish. The bumps
   have 20 shapes to choose from.
@@ -34,21 +37,19 @@ and the friction in its address, so a link opens the same course.
 
 ## What the built-in gait can do
 
-Whether it reaches the finish by itself within 60 s, with the usual gait and a friction of
-0.8:
+How many of five starts, a few centimetres apart, reach the finish without a fall in
+1.5 times what the speed would need, with the usual gait and a friction of 0.8:
 
-| Course | Finishes at every speed from 0.3 to 0.9 m/s | Finishes at 0.5 m/s | At 0.5 m/s, does not finish |
-| --- | --- | --- | --- |
-| Bumps (one shape) | up to 10 cm | up to 14 cm (the highest) | – |
-| Slope | up to 12° | up to 12° | 16°: falls |
-| Steps | up to 4 cm | up to 8 cm | 10 cm: gets stuck |
-| Stairs | up to 4 cm | up to 6 cm | 8 cm: gets stuck |
+| Course | 0.3 m/s | 0.5 m/s | 0.7 m/s | 0.9 m/s |
+| --- | --- | --- | --- | --- |
+| Bumps, 14 cm (the highest) | 5 | 5 | 5 | 5 |
+| Slope, 20° (the steepest) | 5 | 5 | 5 | 5 |
+| Steps, 8 cm | 5 | 5 | 4 | 3 |
+| Stairs, 8 cm | 5 | 5 | 3 | 2 |
+| Steps or stairs, 10 cm | 0 | 0 | 0 | 0 |
 
-These are single runs, and a little luck is in them: started a few centimetres
-elsewhere, some end otherwise (see [the evaluation](#evaluate-a-gait)). They are at the levels 4, 6, 8, 10 and 14 cm for the bumps, 6, 8,
-10, 12 and 16° for the slope, and 3, 4, 5, 6, 8 and 10 cm for steps and stairs.
-At 0.5 m/s on level ground it withstood a push of 15 N·s from the side (0.1 s
-long) and fell at 20 N·s.
+It lifts its feet 10 cm. Walking at 0.5 m/s or standing on level ground, it withstood
+pushes of 15 N·s from the side (0.1 s long) from each of the five starts, and fell at 20.
 
 ## Your own gait
 
@@ -69,10 +70,10 @@ The [protocol and an example to start from](../bridge/README.md#your-own-gait)
 are in `web/bridge`. The example, `trot_gait.py`, is about 220 lines of numpy. It
 estimates its speed from its feet and the IMU, and finishes at every speed from
 0.3 to 0.9 m/s on bumps up to 14 cm, slopes up to 16°, and steps and stairs up to
-6 cm (the levels of the table above and 20°; single runs again). At 8 cm of
-steps and stairs it finishes at some speeds, at 10 cm at none. Unlike the
-built-in gait it lifts its feet 9 cm instead of 7, leans with the slope it
-finds, and stops a foot that meets the ground early. Walking at 0.5 m/s on
+6 cm (single runs). At 8 cm of
+steps and stairs it finishes at some speeds, at 10 cm at none. It lifts
+its feet 9 cm, leans with the slope it finds, and stops a foot that meets the
+ground early, as the built-in gait does. Walking at 0.5 m/s on
 level ground it withstood a push of 20 N·s from the side and fell at 25.
 
 With both on one machine an answer took 2 ms in Chromium, enough for four times
@@ -80,8 +81,8 @@ real time.
 
 ## Evaluate a gait
 
-**Run the evaluation** on the page walks sixteen tasks (`bench.js`), each on a
-fresh simulation: one that follows commands, thirteen courses to the finish, and
+**Run the evaluation** on the page walks eighteen tasks (`bench.js`), each on a
+fresh simulation: one that follows commands, fifteen courses to the finish, and
 two that push. With your own gait connected, it and RNE's walk the same ones. The
 same runs from the command line, several at a time:
 
@@ -118,27 +119,29 @@ your own gait only its sensors. `trot_gait.py` and RNE's, `--seeds 1,2,3,4,5`
 
 | Task | trot_gait.py | RNE |
 | --- | --- | --- |
-| commands | 5/5 · 11.6 cm/s · 0.68 | 5/5 · 9.9 cm/s · 0.33 |
-| fast | 5/5 · 10.4 cm/s · 0.41 | 5/5 · 7.5 cm/s · 0.19 |
-| slippery | 5/5 · 7.7 cm/s · 0.43 | 5/5 · 3.6 cm/s · 0.16 |
-| bumps-6 | 5/5 · 5.0 cm/s · 0.46 | 5/5 · 4.1 cm/s · 0.21 |
-| bumps-14 | 5/5 · 5.1 cm/s · 0.49 | 4/5 · 11.4 cm/s · 0.33 |
-| slope-12 | 5/5 · 4.9 cm/s · 0.52 | 4/5 · 6.9 cm/s · 0.27 |
-| slope-16 | 5/5 · 4.9 cm/s · 0.56 | 0/5 · – · – |
-| slope-20 | 5/5 · 5.0 cm/s · 0.59 | 0/5 · – · – |
-| steps-4 | 5/5 · 5.1 cm/s · 0.49 | 5/5 · 5.9 cm/s · 0.24 |
-| steps-6 | 5/5 · 5.2 cm/s · 0.54 | 5/5 · 9.2 cm/s · 0.29 |
-| steps-8 | 3/5 · 5.7 cm/s · 0.59 | 4/5 · 17.9 cm/s · 0.43 |
-| stairs-4 | 5/5 · 5.2 cm/s · 0.48 | 5/5 · 6.0 cm/s · 0.23 |
-| stairs-6 | 5/5 · 5.2 cm/s · 0.52 | 2/5 · 17.1 cm/s · 0.38 |
-| stairs-8 | 4/5 · 5.5 cm/s · 0.56 | 0/5 · – · – |
-| push-standing | 4/5 · 14.0 N·s | 0/5 · 10.0 N·s |
-| push-walking | 4/5 · 14.0 N·s | 4/5 · 14.0 N·s |
-| **All** | 75/80 · 6.2 cm/s · 0.52 · 14.0 N·s | 53/80 · 8.4 cm/s · 0.27 · 12.0 N·s |
+| commands | 5/5 · 11.6 cm/s · 0.68 | 5/5 · 11.1 cm/s · 0.43 |
+| fast | 5/5 · 10.4 cm/s · 0.41 | 5/5 · 8.5 cm/s · 0.23 |
+| slippery | 5/5 · 7.7 cm/s · 0.43 | 5/5 · 4.3 cm/s · 0.22 |
+| bumps-6 | 5/5 · 5.0 cm/s · 0.46 | 5/5 · 4.0 cm/s · 0.25 |
+| bumps-14 | 5/5 · 5.1 cm/s · 0.49 | 5/5 · 4.0 cm/s · 0.33 |
+| slope-12 | 5/5 · 4.9 cm/s · 0.52 | 5/5 · 4.0 cm/s · 0.31 |
+| slope-16 | 5/5 · 4.9 cm/s · 0.56 | 5/5 · 4.2 cm/s · 0.34 |
+| slope-20 | 5/5 · 5.0 cm/s · 0.59 | 5/5 · 4.6 cm/s · 0.38 |
+| steps-4 | 5/5 · 5.1 cm/s · 0.49 | 5/5 · 4.0 cm/s · 0.31 |
+| steps-6 | 5/5 · 5.2 cm/s · 0.54 | 5/5 · 4.1 cm/s · 0.36 |
+| steps-8 | 3/5 · 5.7 cm/s · 0.59 | 5/5 · 4.5 cm/s · 0.40 |
+| steps-10 | 0/5 · – · – | 0/5 · – · – |
+| stairs-4 | 5/5 · 5.2 cm/s · 0.48 | 5/5 · 4.1 cm/s · 0.28 |
+| stairs-6 | 5/5 · 5.2 cm/s · 0.52 | 5/5 · 4.3 cm/s · 0.32 |
+| stairs-8 | 4/5 · 5.5 cm/s · 0.56 | 5/5 · 4.8 cm/s · 0.36 |
+| stairs-10 | 0/5 · – · – | 0/5 · – · – |
+| push-standing | 4/5 · 14.0 N·s | 5/5 · 15.0 N·s |
+| push-walking | 4/5 · 14.0 N·s | 5/5 · 15.0 N·s |
+| **All** | 75/90 · 6.2 cm/s · 0.52 · 14.0 N·s | 80/90 · 5.0 cm/s · 0.32 · 15.0 N·s |
 
-RNE's gait follows commands on easy ground more closely, at half the work. It does not
-lean with a slope nor feel for the ground, and so falls or gets stuck on the
-steeper courses. Five runs of a task are few: a difference of one or two there
+The two walk in much the same way. RNE's steps at 500 Hz with the truth and follows
+the command more closely, at about 60 % of the work. Neither climbs 10 cm: that would take
+higher steps, or seeing the ground ahead. Five runs of a task are few: a difference of one or two there
 says little.
 
 ## Limits

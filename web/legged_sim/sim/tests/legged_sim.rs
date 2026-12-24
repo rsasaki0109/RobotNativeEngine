@@ -39,7 +39,7 @@ fn walks_every_course_at_its_usual_level() {
 
 #[test]
 fn falls_where_the_ground_is_too_hard_and_stands_up_again() {
-    let mut sim = sim(Kind::Slope, 20.0);
+    let mut sim = sim(Kind::Stairs, 12.0);
     let status = walk(&mut sim, 0.5, 60.0);
     assert_eq!((status.phase, status.falls), (Phase::Fallen, 1));
     assert!(!status.on_course && status.finished_s.is_none());
@@ -175,6 +175,32 @@ fn the_tally_adds_up_the_walk_and_what_it_costs() {
     let weight = 9.81 * sim.plant().quadruped().mass_kg();
     let cost = walked.work_j / (weight * walked.distance_m);
     assert!((walked.cost.unwrap() - cost).abs() < 1e-9 && (0.05..1.0).contains(&cost));
+}
+
+#[test]
+fn climbs_what_the_plain_trot_cannot() {
+    let courses = [
+        (Kind::Slope, 20.0),
+        (Kind::Blocks, 8.0),
+        (Kind::Stairs, 8.0),
+    ];
+    for (kind, level) in courses {
+        let status = walk(&mut sim(kind, level), 0.5, 60.0);
+        assert!(status.finished_s.is_some(), "{kind:?} {level}: {status:?}");
+    }
+}
+
+#[test]
+fn a_push_while_standing_makes_it_step_and_stand_again() {
+    let mut sim = sim(Kind::Flat, 0.0);
+    sim.step(1000).unwrap();
+    assert!(!sim.status().unwrap().stepping);
+    sim.push([0.0, 14.0]);
+    sim.step(200).unwrap();
+    assert!(sim.status().unwrap().stepping);
+    sim.step(1500).unwrap();
+    let status = sim.status().unwrap();
+    assert!(status.phase == Phase::Up && !status.stepping, "{status:?}");
 }
 
 /// Stands with your own gait's commands, 100 answers a second, for `seconds`.
