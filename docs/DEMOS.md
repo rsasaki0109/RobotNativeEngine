@@ -22,18 +22,31 @@ built from their parts (wings, sidepods, halo, steered and spinning wheels);
 the circuit uses CC0 Poly Haven asphalt, grass, tyres and barriers.
 [source](../examples/128_car_race/main.rs)*
 
-![Four racing quads fly a night course of LED gates, trailing light in their team colours; the faster drones, started last, pass the slower ones on the final lap](media/uav-race.gif)
+![Six cars race on a lit road in the sky above a city at dusk, through a vertical loop and a corkscrew, around striped blocks that slide across the road; the camera rides the road and turns upside down with them](media/loop-race.gif)
+
+*Six cars race two laps of a 2 km road that loops twice, corkscrews and banks
+above a city. Nothing holds a car to the road but its speed and its wings:
+each is a point mass on the road's surface under gravity, drag, downforce and
+tyre forces inside a friction circle, and the road can push but not pull. The
+lowest load in the race was 0.7 g, so no car came off, upside down included.
+Drivers drive each lane ahead in their heads against eight sliding blocks and
+the other cars, and take the best one: 98 blocks passed, the closest by
+0.61 m, no contact, 22 passes. Tyres have a grip limit but no slip angle here;
+for tyre slip see the race above.
+[source](../examples/166_loop_race/main.rs)*
+
+![Four racing quads fly a gate course between lit towers at nightfall, around striped balls that swing across it on cables and a banded bar that turns in it](media/uav-race.gif)
 
 *Four racing drones fly three laps of an eight-gate course on the
-`MultirotorFlight` model (position loop, velocity loop, tilt-limited
-acceleration), each chasing a point on the course at the speed its own
-curvature profile allows, in its own lane of the gate opening. A pursuit
-start sends the slowest off first and the fastest last; all six pairs change
-places on the final lap and the fastest wins. All 99 gate crossings are
-inside the opening, the tightest with 0.56 m between props and frame, and
-the closest two drones came was 0.80 m. The quads are built from their parts
-(carbon X frame, motor bells, spinning three-blade props, tilted FPV camera,
-battery, antennas, LED strips). [source](../examples/129_uav_race/main.rs)*
+`MultirotorFlight` model, around three balls swinging on crane cables and two
+turning bars. Twenty times a second each pilot flies 297 candidate offsets and
+speeds ahead with its drone's own limits, against the predicted hazards and
+rivals, and takes the clearest one that still goes through the gate. All 99
+gate crossings are inside the opening, no prop came closer than 0.43 m to a
+ball, a bar or what holds them, and the closest two drones came was 0.66 m
+between centres. A pursuit start sends the slowest off first; all six pairs
+change places and the fastest wins.
+[source](../examples/129_uav_race/main.rs)*
 
 ## Navigation, SLAM, and multi-robot
 

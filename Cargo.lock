@@ -2862,6 +2862,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "loop_race"
+version = "0.4.2"
+dependencies = [
+ "png",
+ "rne_math",
+ "rne_render",
+ "rne_render_wgpu",
+]
+
+[[package]]
 name = "malloc_buf"
 version = "0.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
