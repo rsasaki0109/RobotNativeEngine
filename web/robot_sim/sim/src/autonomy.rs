@@ -462,7 +462,7 @@ impl Autonomy {
     }
 
     /// Forgets the depth camera's layer further than [`FORGET_BEYOND_M`] from the robot.
-    fn forget_far(&mut self) {
+    pub fn forget_far(&mut self) {
         let here = self.estimate;
         for i in 0..self.heights.len() {
             let cell = coord(i, self.obstacles.width());

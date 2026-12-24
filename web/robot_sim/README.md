@@ -300,21 +300,23 @@ distance, off the place, bumps into furniture; nobody was touched):
 | pick-near | 3/3 · 18.4 s · 1.4 m · – · 0 | 3/3 · 20.7 s · 1.5 m · – · 0 |
 | pick-floor | 3/3 · 39.6 s · 5.4 m · – · 0 | 3/3 · 29.4 s · 1.9 m · – · 0 |
 | pick-high | 1/3 · 108.9 s · 20.8 m · – · 0 | 3/3 · 146.8 s · 40.2 m · – · 0 |
-| to-floor | 3/3 · 35.6 s · 2.6 m · 2.8 cm · 0 | 3/3 · 41.9 s · 2.7 m · 2.6 cm · 0 |
-| to-low-table | 2/3 · 65.3 s · 10.3 m · 11.5 cm · 0 | 3/3 · 53.8 s · 6.5 m · 6.5 cm · 0 |
-| to-high-table | 3/3 · 117.2 s · 24.0 m · 3.9 cm · 0 | 2/3 · 132.1 s · 36.1 m · 6.3 cm · 0 |
-| from-far | 3/3 · 176.6 s · 43.9 m · 4.8 cm · 0 | 3/3 · 118.8 s · 32.0 m · 3.6 cm · 0 |
-| people-to-floor | 3/3 · 57.6 s · 12.7 m · 2.1 cm · 0 | 1/3 · 146.0 s · 30.4 m · 10.1 cm · 0 |
+| to-floor | 3/3 · 35.6 s · 2.6 m · 2.8 cm · 0 | 3/3 · 42.0 s · 2.8 m · 2.4 cm · 0 |
+| to-low-table | 2/3 · 65.3 s · 10.3 m · 11.5 cm · 0 | 3/3 · 52.9 s · 6.6 m · 6.7 cm · 0 |
+| to-high-table | 3/3 · 117.2 s · 24.0 m · 3.9 cm · 0 | 3/3 · 113.8 s · 30.5 m · 5.3 cm · 0 |
+| from-far | 3/3 · 176.6 s · 43.9 m · 4.8 cm · 0 | 3/3 · 118.2 s · 32.0 m · 3.8 cm · 0 |
+| people-to-floor | 3/3 · 57.6 s · 12.7 m · 2.1 cm · 0 | 2/3 · 80.2 s · 18.6 m · 4.6 cm · 0 |
 | office-pick-floor | 3/3 · 19.9 s · 1.5 m · – · 0 | 3/3 · 26.8 s · 1.5 m · – · 0 |
 | office-pick-low | 3/3 · 15.4 s · 0.7 m · – · 0 | 3/3 · 17.7 s · 0.6 m · – · 0 |
 | office-to-room | 3/3 · 37.3 s · 4.1 m · 2.8 cm · 0 | 3/3 · 42.2 s · 4.4 m · 3.9 cm · 0 |
-| office-to-desk | 3/3 · 67.0 s · 15.1 m · 5.4 cm · 0 | 1/3 · 62.4 s · 13.8 m · 12.5 cm · 0 |
-| **All** | 33/36 · 60.4 s · 11.4 m · 4.4 cm · 0 | 31/36 · 63.4 s · 12.6 m · 5.3 cm · 0 |
+| office-to-desk | 3/3 · 67.0 s · 15.1 m · 5.4 cm · 0 | 3/3 · 68.3 s · 14.3 m · 2.3 cm · 0 |
+| **All** | 33/36 · 60.4 s · 11.4 m · 4.4 cm · 0 | 35/36 · 62.8 s · 12.8 m · 4.1 cm · 0 |
 
-Nearby, both succeed every time. What fails is seeing a cube on a high table from
-below (the example), finding a way to stand next to a place in a room not seen
-yet or with people in it, and putting the cube down too far from where it was
-asked to. Three runs of a task are few: a difference of one says little.
+Nearby, both succeed every time. The example fails to see or reach a cube on a high
+table, and once puts one down too far off; RNE's one failure touched someone.
+With seeds 4 and 5 as well, RNE's succeeds in 59 runs of 60. Its known weak spot is
+a doorway that its map has too narrow: in one try of `office-to-desk` outside
+this table it went looking for another way and gave up. Three runs of a task are
+few: a difference of one says little.
 
 ## People
 
