@@ -2042,6 +2042,38 @@ on, before the joint solve, drone 3 was 0.81 m off on average, and the closest
 approach is the smallest of the seven. It is one flight, and flights do not
 repeat exactly.
 
+#### Why the third drone was 0.8 m off on average
+
+Of the seven full flights, the last (from the new pads) had the largest error
+of one drone's estimate on the way: 0.76 m on average for drone 3. From the
+poses it steered on (`slam/trajectory_causal.tum`):
+
+- Its first match, at 127 s, took the error from 1.45 to 0.12 m. Matches do
+  correct a drone in flight.
+- **Before that match** it had drifted for 127 s without one. The worst
+  stretch was 78 to 81 s, 0.25 m over 8 m, facing a dark, plain facade.
+- **After it**, the error grew back to about 1 m by 200 s, with no further
+  correction until 254 s. The heading had drifted by 0.8 degrees, which
+  accounts for most of the growth.
+- The match at 254 s was 0.96 m off the truth: it was to a frame of drone 2,
+  itself about 0.9 m off. Drone 2 got no correction from another drone in the
+  whole flight.
+
+Two faults in the example keep drones from getting corrections:
+
+1. A match places the other drone too only if this one has drifted less.
+   `meet` counts a meeting for both all the same, so the other one's revisit
+   ends as done, up to 21 m short of its view, with nothing corrected. That
+   was 14 of the 55 revisits of the seven flights, at least one in each (six
+   of them went to the drone's own view and could have closed a loop at the
+   same moment). Drone 1 then went on to errors of about 1 m in the second and
+   third of them.
+2. A view where a revisit failed is offered again. Drone 2 left the same view
+   with nothing to track there at 129 and at 246 s, and flew 40 s to it the
+   second time.
+
+Neither is fixed yet.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
