@@ -2,10 +2,11 @@
 //! commands and pushes, and what became of the walk.
 
 use crate::course::{self, Kind};
-use crate::lidar::Lidar;
+use crate::lidar::{self, Lidar};
 use crate::nav::{self, Nav};
 use crate::own::{Frame, ImuSample, MotorCommand, Reply, Sensors};
 use crate::own_nav::{self, OwnNav};
+use crate::sight::{self, Sight};
 use rne_locomotion::{
     go2_learning::collision_spheres, GroundFeedback, JointCommand, LocomotionError, Quadruped,
     QuadrupedTerrainSim, TerrainSimConfig, TrotController, TrotParams, VelocityCommand,
@@ -187,15 +188,24 @@ pub struct Sim {
     tally: Tally,
     /// Your own gait, if it walks the robot.
     own: Option<Own>,
+    senses: Senses,
+    /// Whether the built-in gait looks at the ground ahead.
+    looks: bool,
     pilot: Option<Pilot>,
     seed: u64,
     resets: u32,
 }
 
-/// Navigation's side of a run.
-struct Pilot {
+/// The built-in gait's and navigation's sensors.
+struct Senses {
     lidar: Lidar,
     sensors: Sensors,
+    /// The body's motion and the ground near the feet, for the gait.
+    sight: Sight,
+}
+
+/// Navigation's side of a run.
+struct Pilot {
     nav: Navigator,
     /// Where the map's origin is in the world.
     map: Pose2d,
@@ -312,9 +322,11 @@ impl Sim {
                 drawn.push(index(format!("{leg}_{part}"))?);
             }
         }
-        let lidar = (options.course == Kind::House)
-            .then(|| Lidar::new(plant.terrain(), options.seed))
-            .flatten();
+        let senses = Senses {
+            lidar: Lidar::new(plant.terrain(), options.seed).expect("a course is a height field"),
+            sensors: Sensors::new(options.seed ^ 0x4e41_5600, &plant.base_state()),
+            sight: Sight::new(&go2, in_leg_order(&go2, plant.joint_positions_rad())),
+        };
         let mut sim = Self {
             go2,
             plant,
@@ -337,21 +349,21 @@ impl Sim {
             torque_share: 0.0,
             tally: Tally::default(),
             own: None,
+            senses,
+            looks: true,
             pilot: None,
             seed: options.seed,
             resets: 0,
         };
-        sim.pilot = lidar.map(|lidar| sim.pilot(lidar, false));
+        sim.pilot = (options.course == Kind::House).then(|| sim.pilot(false));
         Ok(sim)
     }
 
     /// Navigation that starts with an empty map, where the robot is now.
-    fn pilot(&self, lidar: Lidar, own: bool) -> Pilot {
+    fn pilot(&self, own: bool) -> Pilot {
         let state = self.plant.base_state();
         let q = in_leg_order(&self.go2, self.plant.joint_positions_rad());
         Pilot {
-            lidar,
-            sensors: Sensors::new(self.seed ^ 0x4e41_5600, &state),
             nav: if own {
                 Navigator::Own(Box::new(OwnNav::new(&self.go2, q)))
             } else {
@@ -385,10 +397,10 @@ impl Sim {
     pub fn set_own_nav(&mut self, own: bool) -> bool {
         self.walk = None;
         self.wanted = [0.0; 3];
-        let Some(Pilot { lidar, .. }) = self.pilot.take() else {
+        if self.pilot.is_none() {
             return false;
-        };
-        self.pilot = Some(self.pilot(lidar, own));
+        }
+        self.pilot = Some(self.pilot(own));
         true
     }
 
@@ -464,6 +476,11 @@ impl Sim {
         }
     }
 
+    /// Whether the built-in gait looks at the ground ahead, by the LiDAR, or only feels it.
+    pub fn set_looks(&mut self, looks: bool) {
+        self.looks = looks;
+    }
+
     /// Hands the motors to your own gait, or back to the built-in one.
     pub fn set_own(&mut self, own: bool) -> Result<(), LocomotionError> {
         self.own = own.then(|| Own {
@@ -475,6 +492,10 @@ impl Sim {
         });
         if self.phase == Phase::Up {
             self.plant.set_pd_gains(GAINS[0], GAINS[1])?;
+        }
+        if !own {
+            let q = in_leg_order(&self.go2, self.plant.joint_positions_rad());
+            self.senses.sight = Sight::new(&self.go2, q);
         }
         self.trot.reset();
         self.stepping = false;
@@ -538,8 +559,11 @@ impl Sim {
         self.settle_until_s = self.time_s + SETTLE_S;
         self.resets += 1;
         // Lying down it lost its place.
-        if let Some(Pilot { lidar, nav, .. }) = self.pilot.take() {
-            self.pilot = Some(self.pilot(lidar, matches!(nav, Navigator::Own(_))));
+        self.senses.sensors.reset(&self.plant.base_state());
+        let q = in_leg_order(&self.go2, self.plant.joint_positions_rad());
+        self.senses.sight = Sight::new(&self.go2, q);
+        if let Some(Pilot { nav, .. }) = &self.pilot {
+            self.pilot = Some(self.pilot(matches!(nav, Navigator::Own(_))));
         }
         if let Some(own) = &mut self.own {
             own.sensors.reset(&self.plant.base_state());
@@ -572,7 +596,12 @@ impl Sim {
         let joints = if self.phase == Phase::Fallen {
             JointCommand::positions(self.plant.joint_positions_rad().to_vec())
         } else {
-            self.gait(&state)
+            // The built-in gait knows of the body what its sensors tell.
+            let felt = match self.own {
+                Some(_) => state,
+                None => self.senses.sight.state(),
+            };
+            self.gait(&felt)
         };
         let push = match self.push {
             Some((force, until_s)) if self.time_s < until_s => {
@@ -592,7 +621,8 @@ impl Sim {
             own.foot_force =
                 std::array::from_fn(|leg| step.outcomes[leg].impulse_world_n_s.length() / DT_S);
         }
-        if let (Some(pilot), Phase::Up) = (&mut self.pilot, self.phase) {
+        let walks = self.own.is_none();
+        if self.phase == Phase::Up && (walks || self.pilot.is_some()) {
             let state = self.plant.base_state();
             let [q, dq] = [
                 self.plant.joint_positions_rad(),
@@ -601,20 +631,30 @@ impl Sim {
             .map(|values| in_leg_order(&self.go2, values));
             let forces =
                 std::array::from_fn(|leg| step.outcomes[leg].impulse_world_n_s.length() / DT_S);
-            let Pilot {
+            let Senses {
                 lidar,
                 sensors,
-                nav,
-                ..
-            } = pilot;
+                sight,
+            } = &mut self.senses;
             sensors.sample(&state, self.time_s);
             let frame = Frame::new(sensors, self.command, 0, [q, dq, [0.0; 12]], forces);
             let mut returns = Vec::new();
-            lidar.step(&state, &mut returns);
+            if self.pilot.is_some() {
+                lidar.step(&state, lidar::RANGE_M[1], &mut returns);
+            } else if self.looks {
+                lidar.step(&state, sight::REACH_M, &mut returns);
+            }
             for imu in sensors.take_samples() {
-                match nav {
-                    Navigator::BuiltIn(nav) => nav.step(&self.go2, &frame, &imu, &returns, DT_S),
-                    Navigator::Own(nav) => nav.step(&self.go2, &frame, &imu, &returns),
+                if walks {
+                    let seen = if self.looks { &returns[..] } else { &[] };
+                    sight.step(&self.go2, &frame, &imu, seen, DT_S);
+                }
+                match self.pilot.as_mut().map(|pilot| &mut pilot.nav) {
+                    Some(Navigator::BuiltIn(nav)) => {
+                        nav.step(&self.go2, &frame, &imu, &returns, DT_S);
+                    }
+                    Some(Navigator::Own(nav)) => nav.step(&self.go2, &frame, &imu, &returns),
+                    None => {}
                 }
             }
         }
@@ -696,6 +736,12 @@ impl Sim {
             lateral_m_s,
             yaw_rate_rad_s,
         };
+        if self.looks {
+            let seen = |x: f64, y: f64| self.senses.sight.height_m(x, y);
+            return self
+                .trot
+                .update_on_seen_ground(&self.go2, state, &feedback, &seen, &command, DT_S);
+        }
         self.trot
             .update_on_ground(&self.go2, state, &feedback, &command, DT_S)
     }

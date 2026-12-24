@@ -1,7 +1,7 @@
 //! Where the robot has gone since the start, from its legs and its IMU.
 
 use crate::own::{Frame, ImuSample};
-use rne_locomotion::Quadruped;
+use rne_locomotion::{BaseState, Quadruped};
 use rne_math::{Quat, Vec3};
 use rne_nav::Pose2d;
 
@@ -29,6 +29,8 @@ pub struct Odometry {
     pub attitude: Quat,
     /// The gyro's bias, but for the part about the vertical, in rad/s.
     gyro_bias_rad_s: Vec3,
+    /// Of the body, in rad/s, in the level frame.
+    turning_rad_s: Vec3,
     started: bool,
 }
 
@@ -41,6 +43,7 @@ impl Odometry {
             velocity_m_s: Vec3::ZERO,
             attitude: Quat::IDENTITY,
             gyro_bias_rad_s: Vec3::ZERO,
+            turning_rad_s: Vec3::ZERO,
             started: false,
         }
     }
@@ -89,6 +92,17 @@ impl Odometry {
             self.gyro_bias_rad_s -= self.attitude.conjugate() * lean * (BIAS_RATE_PER_S2 * DT_S);
         }
         self.position_m += self.velocity_m_s * DT_S;
+        self.turning_rad_s = self.attitude * gyro_rad_s;
+    }
+
+    /// The body as the robot itself takes it to be, for a gait. The place and the heading are from the start.
+    pub fn state(&self) -> BaseState {
+        BaseState {
+            position_m: self.position_m,
+            rotation: self.attitude,
+            linear_velocity_m_s: self.velocity_m_s,
+            angular_velocity_rad_s: self.turning_rad_s,
+        }
     }
 
     /// Position and heading on the plane.

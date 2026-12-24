@@ -216,9 +216,12 @@ test('the evaluation scores the built-in gait by the truth', { skip: !built }, a
   assert.notEqual(other.time_s, walked.time_s);
   const steep = await evaluate({ task: task('slope-20') });
   assert.ok(steep.success, JSON.stringify(steep));
-  const fell = await evaluate({ task: task('stairs-10') });
+  // Steps of 12 cm take a look at the ground.
+  const seen = await evaluate({ task: task('steps-12') });
+  assert.ok(seen.success, JSON.stringify(seen));
+  const fell = await evaluate({ task: task('steps-12'), blind: true });
   assert.ok(!fell.success && fell.outcome === 'fallen' && fell.along_m < 0, JSON.stringify(fell));
-  const late = await evaluate({ task: { ...task('fast'), speed: 0.9, course: 'blocks', level: 12 } });
+  const late = await evaluate({ task: { ...task('fast'), speed: 0.9, course: 'blocks', level: 12 }, blind: true });
   assert.ok(!late.success && late.time_s <= 25.1, JSON.stringify(late));
   const pushed = await evaluate({ task: task('push-walking') });
   // The push it fell from came after the ones it withstood, 3 s apart.
@@ -233,7 +236,7 @@ test('the evaluation scores the built-in gait by the truth', { skip: !built }, a
   const table = bench.markdown(results);
   assert.match(table, /\| stairs-4 \| 2\/2 · [\d.]+ cm\/s · 0\.\d+ \|/);
   assert.match(table, /\| push-walking \| \d\/1 · [\d.]+ N·s \|/);
-  assert.match(table, /- RNE, stairs-10, seed 1: fallen after/);
+  assert.match(table, /- RNE, steps-12, seed 1: fallen after/);
 });
 
 test('the evaluation gives no success for standing still, and a broken gait loses its run', { skip: !built || !haveNumpy }, async () => {

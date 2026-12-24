@@ -10,6 +10,7 @@ pub mod nav;
 pub mod odometry;
 pub mod own;
 pub mod own_nav;
+pub mod sight;
 pub mod sim;
 
 use course::Kind;
@@ -167,6 +168,12 @@ impl LeggedSim {
     #[wasm_bindgen(js_name = setGait)]
     pub fn set_gait(&mut self, period_s: f64, lift_m: f64) {
         self.sim.set_gait(period_s, lift_m);
+    }
+
+    /// See [`Sim::set_looks`].
+    #[wasm_bindgen(js_name = setLooks)]
+    pub fn set_looks(&mut self, looks: bool) {
+        self.sim.set_looks(looks);
     }
 
     /// See [`Sim::stand_up`].

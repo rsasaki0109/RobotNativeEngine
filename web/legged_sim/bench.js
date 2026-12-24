@@ -39,10 +39,12 @@
     { name: 'steps-6', course: 'blocks', level: 6, speed: 0.5 },
     { name: 'steps-8', course: 'blocks', level: 8, speed: 0.5 },
     { name: 'steps-10', course: 'blocks', level: 10, speed: 0.5 },
+    { name: 'steps-12', course: 'blocks', level: 12, speed: 0.5 },
     { name: 'stairs-4', course: 'stairs', level: 4, speed: 0.5 },
     { name: 'stairs-6', course: 'stairs', level: 6, speed: 0.5 },
     { name: 'stairs-8', course: 'stairs', level: 8, speed: 0.5 },
     { name: 'stairs-10', course: 'stairs', level: 10, speed: 0.5 },
+    { name: 'stairs-12', course: 'stairs', level: 12, speed: 0.5 },
     { name: 'push-standing', push: true, speed: 0 },
     { name: 'push-walking', push: true, speed: 0.5 },
   ];
@@ -182,12 +184,12 @@
   }
 
   /** The runs of an evaluation in order: { task, seed, own } each. */
-  function plan({ seeds, own, rne = true, tasks = TASKS }) {
+  function plan({ seeds, own, rne = true, tasks = TASKS, blind = false }) {
     const out = [];
     for (const seed of seeds) {
       for (const task of tasks) {
-        if (own) out.push({ task, seed, own: true });
-        if (rne) out.push({ task, seed, own: false });
+        if (own) out.push({ task, seed, own: true, blind });
+        if (rne) out.push({ task, seed, own: false, blind });
       }
     }
     return out;
@@ -201,6 +203,7 @@
     const sim = new LeggedSim(JSON.stringify(optionsOf(item)));
     let link = null;
     try {
+      sim.setLooks(!item.blind);
       if (onSim) onSim(sim);
       if (item.own) {
         link = new bridge.BridgeProgram(url, WebSocketImpl);

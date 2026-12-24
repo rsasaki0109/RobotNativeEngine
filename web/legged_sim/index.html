@@ -167,6 +167,8 @@
     <input type="range" id="lift" min="3" max="14" step="1" value="10"></div>
   <div class="row"><label for="period" data-i18n="period">Time for one stride</label><output id="period-out"></output>
     <input type="range" id="period" min="0.26" max="0.6" step="0.02" value="0.36"></div>
+  <div class="row"><label for="looks" data-i18n="looks">Look at the ground ahead with the LiDAR</label><input type="checkbox" id="looks" checked></div>
+  <p class="note" data-i18n="looks-about">Seeing it, the robot sets its feet beside the edges and lifts them over the steps. Otherwise it only notices a step when a foot meets it. Either way it does not know its true position or speed.</p>
 
   <h2 data-i18n="h-own">Your own program</h2>
   <div class="row"><label for="own-url" data-i18n="own-url">Its address</label>
@@ -185,7 +187,7 @@
   <h2 data-i18n="h-bench">Evaluation</h2>
   <div class="row"><label for="bench-about" data-i18n="bench-about">Tasks</label>
     <select id="bench-about">
-      <option value="gait" data-i18n="ba-gait">Gait (18)</option>
+      <option value="gait" data-i18n="ba-gait">Gait (20)</option>
       <option value="navigation" data-i18n="ba-navigation">Navigation (9)</option>
     </select></div>
   <div class="row"><label for="bench-runs" data-i18n="bench-runs">Runs of each task</label>
@@ -197,10 +199,10 @@
   <p class="job" id="bench-state" aria-live="polite"></p>
   <table class="bench" id="bench-table" hidden></table>
   <p class="hint" id="bench-bad"></p>
-  <p class="hint" id="hint-gait" data-i18n="bench-hint">Eighteen tasks: following commands, courses of rising difficulty, and pushes from the side
+  <p class="hint" id="hint-gait" data-i18n="bench-hint">Twenty tasks: following commands, courses of rising difficulty, and pushes from the side
     that grow until it falls. With your own gait connected, it and RNE's walk the same ones. Each run starts a little elsewhere. A
-    course succeeds when it reaches the finish in time without a fall; pushes, when it withstands 15 N·s. RNE's gait has it
-    easier: it knows the body's true speed and lean. An own gait's run takes a few seconds each.</p>
+    course succeeds when it reaches the finish in time without a fall; pushes, when it withstands 15 N·s. RNE's gait looks
+    at the ground with the LiDAR, which an own gait does not get. An own gait's run takes a few seconds each.</p>
   <p class="hint" id="hint-navigation" data-i18n="nav-bench-hint" hidden>Nine tasks in the house: to the hall, upstairs with stairs of 2 to 12 cm, fast, there
     and back, and to a place that cannot be reached. With your own navigation connected, it and RNE's do the same ones, both on
     the built-in gait. One succeeds when it says it has arrived within 50 cm of the goal, in time and without a fall; for the
@@ -225,8 +227,8 @@
     <button type="button" id="points" class="on" data-i18n="points" hidden>Show LiDAR points</button>
   </div>
   <p class="note" data-i18n="note">Physics and gait are RNE's Rust crate rne_locomotion, compiled to WebAssembly. The robot moves only by its
-    12 joint motors, within their torque limits, and its feet hold only by friction. The built-in gait knows the body's true position,
-    speed and lean and what its feet touch, but not the ground ahead. The same settings give the same run.</p>
+    12 joint motors, within their torque limits, and its feet hold only by friction. The built-in gait has only its joints, IMU, feet
+    and LiDAR to go by, with their noise. The same settings give the same run.</p>
 </aside>
 <main>
   <canvas id="view"></canvas>

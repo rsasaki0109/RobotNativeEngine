@@ -53,4 +53,4 @@ pub use quadruped::{
     Quadruped, QuadrupedSpec,
 };
 pub use sim::{BodySphere, JointCommand, QuadrupedTerrainSim, SimStep, TerrainSimConfig};
-pub use trot::{GroundFeedback, TrotController, TrotParams, VelocityCommand};
+pub use trot::{GroundFeedback, SeenGround, TrotController, TrotParams, VelocityCommand};
