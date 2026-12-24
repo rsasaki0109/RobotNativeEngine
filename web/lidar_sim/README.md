@@ -151,7 +151,7 @@ look into the bores from above.
 
 **People and vehicles on the move** puts up to 12 of them in the scene: cars and people on the
 campus and on the garage's lowest storey, forklifts and people in the warehouse, people in the
-office. At 0, the default, the data and the estimates are those of a world that stands still. A settings link
+office, cars that overtake in the tunnel. At 0, the default, the data and the estimates are those of a world that stands still. A settings link
 carries the number; the random seed varies where they start and how fast they are.
 
 - Each follows a closed path of its scene on the scene's floor. Ten times a second it looks 3 s ahead and
@@ -162,7 +162,7 @@ carries the number; the random seed varies where they start and how fast they ar
   so a passing car is smeared over the 0.1 s of a frame, by up to 0.5 m. Walking legs swing.
 - The SLAM is not told: what moves goes into the scan matching, and leaves a trail in the map.
 
-They hardly disturb the SLAM here: enough of the world stands still. The ATE in metres, odometry
+But for the tunnel (above), they hardly disturb the SLAM here: enough of the world stands still. The ATE in metres, odometry
 / SLAM, in the detailed models (seed 1, the default laps):
 
 | Movers | 0 | 4 | 8 | 12 |
