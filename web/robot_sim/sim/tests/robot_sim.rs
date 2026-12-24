@@ -646,3 +646,46 @@ fn an_outside_program_picks_up_a_cube() {
     sim.set_gripper(false);
     assert!(sim.status().job.is_none());
 }
+
+/// Fetches `item` to world point `at` in a new simulation; how far from it the cube ends, and its
+/// height.
+fn fetch_off(options: Options, item: &str, at: [f64; 2], limit_s: f64) -> (f64, f64) {
+    let mut sim = Sim::new(options);
+    settle(&mut sim, 1.0);
+    let k = sim.perception.index(item).unwrap();
+    let place = sim.to_map(at[0], at[1]);
+    sim.start_job(Job::Fetch { item: k, at: place });
+    while !sim.manip.as_ref().unwrap().finished() && sim.time_s() < limit_s {
+        settle(&mut sim, 0.5);
+    }
+    assert_eq!(sim.status().job.unwrap().stage, Stage::Done);
+    assert_eq!(sim.status().bumps, 0);
+    let p = sim.physics.bodies[sim.world.items[k].body].translation();
+    let off = (p.x as f64 - at[0]).hypot(p.y as f64 - at[1]);
+    (off, p.z as f64)
+}
+
+#[test]
+fn a_cube_goes_near_its_place_on_a_desk_seen_only_in_part() {
+    // The chair hides some of the desk's top, and only from beside the chair does the arm reach.
+    let options = Options {
+        seed: 2,
+        place: rne_robot_sim::world::Place::Office,
+        start: Some([4.6, 3.4, -1.57]),
+        ..Options::default()
+    };
+    let (off, z) = fetch_off(options, "yellow cube", [1.6, 0.68], 180.0);
+    assert!(off < 0.12 && (z - 0.765).abs() < 0.02, "{off} {z}");
+}
+
+#[test]
+fn a_place_people_walked_through_is_found_free_again() {
+    let options = Options {
+        seed: 3,
+        people: 3,
+        start: Some([1.4, 1.2, 0.3]),
+        ..Options::default()
+    };
+    let (off, z) = fetch_off(options, "red cube", [8.0, 2.5], 180.0);
+    assert!(off < 0.12 && z < 0.03, "{off} {z}");
+}
