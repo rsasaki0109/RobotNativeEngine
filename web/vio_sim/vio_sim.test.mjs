@@ -68,6 +68,21 @@ test("every path starts at rest and stays inside its scene", () => {
   }
 });
 
+test("no path outruns the speed at which the watchdog takes the VIO for lost", () => {
+  for (const [id, scene] of Object.entries(SCENES)) {
+    for (const [name, path] of Object.entries(scene.paths)) {
+      let top = 0;
+      const dt = 1 / 30;
+      for (let s = 0; s < 60; s += dt) {
+        const [a, b] = [path.pose(s).p, path.pose(s + dt).p];
+        top = Math.max(top, Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) / dt);
+      }
+      const limit = path.maxSpeed ?? 3; // visloc-rs's Watchdog::max_speed_m_s
+      assert.ok(top < limit, `${id}/${name}: ${top.toFixed(1)} m/s of ${limit}`);
+    }
+  }
+});
+
 test("the true IMU reads gravity and no rotation at rest", () => {
   const scene = SCENES.room;
   const path = Object.values(scene.paths)[0];
