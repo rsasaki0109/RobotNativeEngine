@@ -85,6 +85,11 @@ run passing the smoke gate; the earlier 27 kg plant (8.5 m, 0.037 rad RMS)
 held within 0.050 rad RMS on the same sweep. `-- --smoke` gates the run and
 runs in CI.
 
+The hip-height springs leave the trunk about 6 degrees nose-down at 0.5 m/s.
+`UnitreeGo2ModelTrot::with_level_trunk()` (off by default) integrates the pitch
+into a fore-aft lift trim, which brings the mean to −0.4 degrees within eight
+seconds; the README capture (example 38) uses it.
+
 ## Speed
 
 Forward speed follows stride amplitude and cadence
