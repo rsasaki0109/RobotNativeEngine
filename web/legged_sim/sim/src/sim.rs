@@ -31,6 +31,7 @@ const GAINS: [f64; 2] = [100.0, 3.0];
 const LIMP_GAINS: [f64; 2] = [0.0, 2.0];
 /// Time constant of the measured speed shown, in seconds: about one gait cycle.
 const SPEED_TAU_S: f64 = 0.36;
+const GRAVITY_M_S2: f64 = 9.81;
 /// Leg prefixes, in the order everything per leg is given in.
 pub const LEGS: [&str; 4] = ["FL", "FR", "RL", "RR"];
 
@@ -46,6 +47,8 @@ pub struct Options {
     pub seed: u64,
     /// Coulomb friction between the robot and the ground.
     pub friction: f64,
+    /// Where it starts, off the usual place: forward and left in m, and turned left in rad.
+    pub start: [f64; 3],
 }
 
 impl Default for Options {
@@ -55,6 +58,7 @@ impl Default for Options {
             level: None,
             seed: 1,
             friction: 0.8,
+            start: [0.0; 3],
         }
     }
 }
@@ -115,6 +119,23 @@ pub struct Status {
     pub estimate: Option<[f64; 2]>,
 }
 
+/// How well it has walked since [`Sim::begin_tally`], by the truth, while it was on its feet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+pub struct Tally {
+    /// Simulated time, in seconds.
+    pub time_s: f64,
+    /// Way of the body over the ground without its sway, in metres.
+    pub distance_m: f64,
+    /// Work the motors put in, in J: their mechanical power where it is positive.
+    pub work_j: f64,
+    /// That work per weight and distance (the mechanical cost of transport), once it has moved.
+    pub cost: Option<f64>,
+    /// Root mean square of the measured speed's difference from the command, in m/s.
+    pub speed_error_m_s: f64,
+    /// The same for turning, in rad/s.
+    pub turn_error_rad_s: f64,
+}
+
 /// The simulation.
 pub struct Sim {
     go2: Arc<Quadruped>,
@@ -139,6 +160,8 @@ pub struct Sim {
     down: [bool; 4],
     since_frame_s: f64,
     torque_share: f64,
+    /// Sums for [`Tally`]: its errors are squares times seconds here.
+    tally: Tally,
     /// Your own gait, if it walks the robot.
     own: Option<Own>,
     seed: u64,
@@ -170,7 +193,8 @@ impl Sim {
         };
         let mut plant = QuadrupedTerrainSim::new(go2.clone(), terrain, config)?;
         plant.set_body_spheres(collision_spheres(&go2)?)?;
-        plant.reset_standing(course::START_X_M, 0.0, 0.0)?;
+        let [forward, left, turn] = options.start;
+        plant.reset_standing(course::START_X_M + forward, left, turn)?;
         let links = go2.model().kinematic();
         let index = |name: String| {
             links
@@ -204,6 +228,7 @@ impl Sim {
             down: [true; 4],
             since_frame_s: 0.0,
             torque_share: 0.0,
+            tally: Tally::default(),
             own: None,
             seed: options.seed,
             resets: 0,
@@ -377,7 +402,30 @@ impl Sim {
         for (torque, limit) in step.actuator_torques.iter().zip(self.go2.effort_limits()) {
             self.torque_share = self.torque_share.max(torque.abs() / limit);
         }
+        if self.phase == Phase::Up {
+            let rates = self.plant.joint_velocities_rad_s();
+            let power = step.actuator_torques.iter().zip(rates);
+            self.tally.work_j += power.map(|(t, rate)| (t * rate).max(0.0)).sum::<f64>() * DT_S;
+        }
         self.judge()
+    }
+
+    /// Starts [`Self::tally`] anew.
+    pub fn begin_tally(&mut self) {
+        self.tally = Tally::default();
+    }
+
+    /// See [`Tally`].
+    pub fn tally(&self) -> Tally {
+        let sums = self.tally;
+        let mean = |sum: f64| (sum / sums.time_s.max(DT_S)).sqrt();
+        let weight_n = self.go2.mass_kg() * GRAVITY_M_S2;
+        Tally {
+            cost: (sums.distance_m > 0.5).then(|| sums.work_j / (weight_n * sums.distance_m)),
+            speed_error_m_s: mean(sums.speed_error_m_s),
+            turn_error_rad_s: mean(sums.turn_error_rad_s),
+            ..sums
+        }
     }
 
     fn gait(&mut self, state: &rne_locomotion::BaseState) -> JointCommand {
@@ -428,6 +476,14 @@ impl Sim {
         let now = [level.x, level.y, state.angular_velocity_rad_s.z];
         for (mean, now) in self.measured.iter_mut().zip(now) {
             *mean += (now - *mean) * DT_S / SPEED_TAU_S;
+        }
+        if self.phase == Phase::Up {
+            let [forward, left, turn] = std::array::from_fn(|i| self.measured[i] - self.command[i]);
+            let tally = &mut self.tally;
+            tally.time_s += DT_S;
+            tally.distance_m += self.measured[0].hypot(self.measured[1]) * DT_S;
+            tally.speed_error_m_s += (forward * forward + left * left) * DT_S;
+            tally.turn_error_rad_s += turn * turn * DT_S;
         }
         let at = state.position_m;
         let [half_x, half_y] = course::SIZE_M.map(|size| 0.5 * size - EDGE_M);

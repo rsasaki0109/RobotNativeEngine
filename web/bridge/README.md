@@ -208,7 +208,8 @@ rne_bridge.serve(MyGait, name="my gait")
 `trot_gait.py` has what a walking one needs besides: the legs' forward and
 inverse kinematics, a speed estimate and the timing of the steps. Your gait is never
 told how fast it really goes: return its own estimate as `velocity`, and the page
-draws it next to the truth. After each fall you set the robot back on its feet, `resets` has
+draws it next to the truth. To score yours against RNE's, see
+[the evaluation](../legged_sim/README.md#evaluate-a-gait). After each fall you set the robot back on its feet, `resets` has
 grown: start anew.
 
 ## Protocol, version 1

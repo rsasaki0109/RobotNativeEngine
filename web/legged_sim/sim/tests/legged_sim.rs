@@ -144,6 +144,39 @@ fn courses_start_and_finish_on_level_ground() {
     assert!((height(&slope, 0.0) - 4.0 * 10f64.to_radians().tan()).abs() < 1e-9);
 }
 
+#[test]
+fn the_tally_adds_up_the_walk_and_what_it_costs() {
+    let mut sim = Sim::new(&Options {
+        start: [0.2, -0.1, 0.03],
+        ..Options::default()
+    })
+    .unwrap();
+    let from = sim.status().unwrap();
+    assert!((from.position_m[0] - course::START_X_M - 0.2).abs() < 1e-9);
+    assert!((from.position_m[1] + 0.1).abs() < 1e-9 && (from.heading_rad - 0.03).abs() < 1e-9);
+    // Standing costs next to nothing and gets nowhere.
+    sim.step(1000).unwrap();
+    let stood = sim.tally();
+    assert!(stood.cost.is_none() && stood.work_j < 5.0, "{stood:?}");
+    assert!((stood.time_s - 2.0).abs() < 1e-9 && stood.speed_error_m_s < 0.02);
+
+    sim.walk_course(0.5);
+    sim.step(1000).unwrap(); // up to speed
+    sim.begin_tally();
+    let from = sim.status().unwrap().position_m[0];
+    sim.step(5000).unwrap();
+    let walked = sim.tally();
+    let way = sim.status().unwrap().position_m[0] - from;
+    assert!(
+        (walked.distance_m - way).abs() < 0.05 * way,
+        "{walked:?} {way}"
+    );
+    assert!(walked.speed_error_m_s < 0.05, "{walked:?}");
+    let weight = 9.81 * sim.plant().quadruped().mass_kg();
+    let cost = walked.work_j / (weight * walked.distance_m);
+    assert!((walked.cost.unwrap() - cost).abs() < 1e-9 && (0.05..1.0).contains(&cost));
+}
+
 /// Stands with your own gait's commands, 100 answers a second, for `seconds`.
 fn stand_on_own(sim: &mut Sim, seconds: f64) -> Vec<ImuSample> {
     let stand = about(sim.plant().quadruped())["robot"]["stand_q"].clone();
