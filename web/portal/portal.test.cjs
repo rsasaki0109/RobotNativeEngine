@@ -29,7 +29,7 @@ assert.equal(language(`${site}?lang=fr`, []), 'en');
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 const hrefs = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
 const local = hrefs.filter((h) => !/^https?:/.test(h));
-assert.deepEqual(local.sort(), ['g1/', 'lidar_sim/', 'robot_sim/', 'vio_sim/']);
+assert.deepEqual(local.sort(), ['g1/', 'legged_sim/', 'lidar_sim/', 'robot_sim/', 'vio_sim/']);
 const workflow = fs.readFileSync(path.join(__dirname, '../../.github/workflows/pages.yml'), 'utf8');
 for (const dir of local) assert.ok(workflow.includes(`site/${dir}`), `pages.yml deploys site/${dir}`);
 // Each block of text has both languages.
