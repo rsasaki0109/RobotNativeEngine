@@ -68,14 +68,14 @@ ranking.
 
 | Scene, path | ATE | visloc-rs |
 | --- | --- | --- |
-| room, orbit | 0.222 m | 0.056 m |
-| room, walk | 0.044 m | 0.025 m |
-| room, walk, realistic phone | 0.119 m | 0.105 m |
+| room, orbit | 0.222 m | 0.071 m |
+| room, walk | 0.044 m | 0.017 m |
+| room, walk, realistic phone | 0.119 m | 0.108 m |
 | corridor, sideways | 0.024 m | 0.047 m |
-| corridor, sideways, realistic phone | 0.037 m | 0.048 m |
-| corridor, forward | 0.027 m | 0.050 m |
-| warehouse, aisles | 0.228 m | 0.048 m |
-| street, sidewalk | 0.474 m | 0.240 m |
+| corridor, sideways, realistic phone | 0.037 m | 0.045 m |
+| corridor, forward | 0.027 m | 0.034 m |
+| warehouse, aisles | 0.228 m | 0.042 m |
+| street, sidewalk | 0.474 m | 0.090 m |
 
 It takes about 50 ms a frame on one core. It has no map to come back to, and
 far points outdoors fix its scale poorly.
