@@ -8,6 +8,7 @@
 use crate::arm::top_down;
 use crate::autonomy::{Autonomy, NavState, Task, MAX_SPEED, MAX_TURN};
 use crate::manip::{Manip, Stage};
+use crate::own::{Own, OwnTask, Trial};
 use crate::pads::Pads;
 use crate::perception::{Kind, Perception, Sighting};
 use crate::physics::{Physics, ENV, STEP_HZ};
@@ -21,9 +22,9 @@ use serde::Serialize;
 const CONTROL_EVERY: u64 = 10;
 const LIDAR_EVERY: u64 = 20;
 const DEPTH_EVERY: u64 = 40;
-/// Manual driving ramps at these rates.
-const ACCEL: f64 = 1.0;
-const ANG_ACCEL: f64 = 3.0;
+/// The base's speeds ramp at these rates, whoever drives.
+pub(crate) const ACCEL: f64 = 1.0;
+pub(crate) const ANG_ACCEL: f64 = 3.0;
 
 /// Options from the page.
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -49,17 +50,25 @@ pub struct Sim {
     pub robot: Robot,
     pads: Pads,
     pub autonomy: Autonomy,
-    odom: Odometry,
+    /// The outside navigation, while one is connected.
+    pub own: Option<Own>,
+    /// How the last drive went.
+    pub(crate) trial: Option<Trial>,
+    pub(crate) odom: Odometry,
     pub(crate) noise: Noise,
     /// The map frame's pose in the world: where the robot started.
     pub start: Pose2d,
     pub steps: u64,
     /// Manual command (m/s, rad/s) and the ramped command actually sent.
     manual: (f64, f64),
-    sent: (f64, f64),
+    pub(crate) sent: (f64, f64),
     pub autonomous: bool,
     pub lidar_points: Vec<f32>,
+    /// The last scan's ranges in metres; infinite for no return.
+    pub(crate) scan_ranges: Vec<f32>,
     pub depth: Option<sensors::Depth>,
+    /// Depth images taken so far.
+    pub(crate) depth_count: u64,
     /// The last hand-camera image.
     pub wrist: Option<sensors::Depth>,
     pub perception: Perception,
@@ -114,6 +123,8 @@ impl Sim {
             robot,
             pads: Pads::default(),
             autonomy: Autonomy::new(size),
+            own: None,
+            trial: None,
             odom,
             noise,
             start,
@@ -122,7 +133,9 @@ impl Sim {
             sent: (0.0, 0.0),
             autonomous: false,
             lidar_points: Vec::new(),
+            scan_ranges: Vec::new(),
             depth: None,
+            depth_count: 0,
             wrist: None,
             perception: Perception::new(kinds),
             manip: None,
@@ -138,13 +151,21 @@ impl Sim {
         self.steps as f64 / STEP_HZ
     }
 
+    /// Physics steps until just after the next LiDAR scan.
+    pub fn steps_to_scan(&self) -> u32 {
+        (LIDAR_EVERY - self.steps % LIDAR_EVERY) as u32
+    }
+
     /// Advances one physics step.
     pub fn step(&mut self) {
         let dt = 1.0 / STEP_HZ;
         if self.steps.is_multiple_of(CONTROL_EVERY) {
             let period = CONTROL_EVERY as f64 * dt;
             self.job_tick(period);
-            let target = if self.autonomous {
+            let own = self.own.as_ref().filter(|o| o.task != OwnTask::Idle);
+            let target = if let Some(own) = own {
+                own.command
+            } else if self.autonomous {
                 self.autonomy.control(period)
             } else {
                 self.manual
@@ -171,6 +192,15 @@ impl Sim {
             let scan = sensors::lidar(&self.physics, &self.robot, &mut self.noise, time_s);
             self.autonomy.on_scan(&scan.scan, self.odom.pose);
             self.lidar_points = scan.world_points;
+            self.scan_ranges = (scan.scan.ranges_m.iter())
+                .map(|&r| {
+                    if r > scan.scan.range_max_m + 1.0 {
+                        f32::INFINITY
+                    } else {
+                        r as f32
+                    }
+                })
+                .collect();
         } else if self.steps.is_multiple_of(CONTROL_EVERY) {
             self.autonomy.on_odometry(self.odom.pose);
         }
@@ -182,6 +212,7 @@ impl Sim {
             self.perception
                 .on_depth(&depth, self.autonomy.estimate, time_s);
             self.depth = Some(depth);
+            self.depth_count += 1;
             if self.scanning() {
                 // Searching with the hand camera held high: it sees over table tops, onto the map too.
                 let wrist = sensors::wrist_far(&self.physics, &self.robot, &mut self.noise);
@@ -225,6 +256,7 @@ impl Sim {
                 }
             }
             self.touching = touching;
+            self.update_trial();
         }
     }
 
@@ -245,31 +277,41 @@ impl Sim {
 
     /// Hands the base to the autonomy with `task`, or takes it back with `Task::Idle`.
     pub fn set_task(&mut self, task: Task) {
+        self.stop_trial();
         self.manip = None;
+        if let Some(own) = &mut self.own {
+            own.set_task(OwnTask::Idle);
+        }
         self.autonomous = task != Task::Idle;
         self.manual = (0.0, 0.0);
         self.autonomy.set_task(task);
     }
 
-    /// Goes to a world pose (yaw kept when `face`).
+    /// Goes to a world pose with the navigation in use; only the built-in one keeps a yaw.
     pub fn go_to(&mut self, x: f64, y: f64, yaw: Option<f64>) {
         let goal = self
             .start
             .inverse()
             .compose(Pose2d::new(x, y, yaw.unwrap_or(0.0)));
-        self.set_task(Task::GoTo {
-            goal,
-            face: yaw.is_some(),
-        });
+        if self.own.is_some() {
+            self.set_task(Task::Idle);
+            self.start_own(OwnTask::GoTo([goal.x_m, goal.y_m]));
+        } else {
+            self.set_task(Task::GoTo {
+                goal,
+                face: yaw.is_some(),
+            });
+        }
+        self.start_trial(Some([x, y]));
     }
 
-    /// The chassis' true planar pose in the world.
     /// A world point in the map frame, through the known start.
     pub fn to_map(&self, x: f64, y: f64) -> [f64; 2] {
         let p = self.start.inverse().compose(Pose2d::new(x, y, 0.0));
         [p.x_m, p.y_m]
     }
 
+    /// The chassis' true planar pose in the world.
     pub fn truth(&self) -> Pose2d {
         planar(&self.robot.base_pose(&self.physics))
     }
@@ -332,8 +374,27 @@ impl Sim {
                     .collect()
             })
             .unwrap_or_default();
-        let goal = match &self.autonomy.task {
-            Task::GoTo { goal, .. } => {
+        let own = self.own.as_ref().filter(|o| o.task != OwnTask::Idle);
+        let path = match own {
+            Some(own) => (own.path.iter())
+                .flat_map(|p| {
+                    let q = self.start.compose(Pose2d::new(p[0], p[1], 0.0));
+                    [q.x_m as f32, q.y_m as f32]
+                })
+                .collect(),
+            None => path,
+        };
+        let own_pose = self
+            .own
+            .as_ref()
+            .and_then(|o| o.pose)
+            .map(|p| self.start.compose(p));
+        let goal = match (own.map(|o| o.task), &self.autonomy.task) {
+            (Some(OwnTask::GoTo(g)), _) => {
+                let g = self.start.compose(Pose2d::new(g[0], g[1], 0.0));
+                Some([g.x_m, g.y_m, g.yaw_rad])
+            }
+            (_, Task::GoTo { goal, .. }) => {
                 let g = self.start.compose(*goal);
                 Some([g.x_m, g.y_m, g.yaw_rad])
             }
@@ -348,13 +409,16 @@ impl Sim {
             slam_error_m: (truth.x_m - estimate.x_m).hypot(truth.y_m - estimate.y_m),
             odometry_error_m: (truth.x_m - odom.x_m).hypot(truth.y_m - odom.y_m),
             autonomous: self.autonomous,
-            task: match self.autonomy.task {
-                Task::Idle => "idle",
-                Task::GoTo { .. } => "goto",
-                Task::Explore => "explore",
-                Task::Turn { .. } => "turn",
+            task: match (own.map(|o| o.task), &self.autonomy.task) {
+                (Some(OwnTask::GoTo(_)), _) | (_, Task::GoTo { .. }) => "goto",
+                (Some(OwnTask::Explore), _) | (_, Task::Explore) => "explore",
+                (_, Task::Idle) => "idle",
+                (_, Task::Turn { .. }) => "turn",
             },
-            nav: self.autonomy.state.clone(),
+            nav: self.nav_state().clone(),
+            trial: self.trial.clone(),
+            own_pose: own_pose.map(pose),
+            own_error_m: own_pose.map(|p| (truth.x_m - p.x_m).hypot(truth.y_m - p.y_m)),
             path,
             goal,
             keyframes: self.autonomy.keyframes,
@@ -463,6 +527,10 @@ pub struct Status {
     pub autonomous: bool,
     pub task: &'static str,
     pub nav: NavState,
+    pub trial: Option<Trial>,
+    /// The outside navigation's own estimate, in the world, and how far off it is.
+    pub own_pose: Option<[f64; 3]>,
+    pub own_error_m: Option<f64>,
     /// World x, y pairs.
     pub path: Vec<f32>,
     pub goal: Option<[f64; 3]>,

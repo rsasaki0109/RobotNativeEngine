@@ -4,6 +4,7 @@
 pub mod arm;
 pub mod autonomy;
 pub mod manip;
+pub mod own;
 pub mod pads;
 pub mod perception;
 pub mod physics;
@@ -121,7 +122,45 @@ impl RobotSim {
 
     /// Explores until no frontier is left.
     pub fn explore(&mut self) {
-        self.sim.set_task(Task::Explore);
+        self.sim.explore();
+    }
+
+    /// Gives goals and exploration to an outside navigation (see [`own`]), or takes them back.
+    #[wasm_bindgen(js_name = useOwn)]
+    pub fn use_own(&mut self, on: bool) {
+        self.sim.use_own(on);
+    }
+
+    /// The robot and its sensors as the start message describes them (JSON).
+    #[wasm_bindgen(js_name = ownInfo)]
+    pub fn own_info(&self) -> String {
+        self.sim.own_info().to_string()
+    }
+
+    /// Physics steps until the next frame for the outside navigation: the next LiDAR scan.
+    #[wasm_bindgen(js_name = stepsToFrame)]
+    pub fn steps_to_frame(&self) -> u32 {
+        self.sim.steps_to_scan()
+    }
+
+    /// The frame just after a scan: a u32 with the length of its JSON part, that part, and the
+    /// arrays it describes. Empty when no outside navigation is in use.
+    #[wasm_bindgen(js_name = ownFrame)]
+    pub fn own_frame(&mut self) -> Vec<u8> {
+        let Some((info, arrays)) = self.sim.own_frame() else {
+            return Vec::new();
+        };
+        let mut out = (info.len() as u32).to_le_bytes().to_vec();
+        out.extend_from_slice(info.as_bytes());
+        out.extend_from_slice(&arrays);
+        out
+    }
+
+    /// Takes the answer to a frame (JSON [`own::Reply`]).
+    #[wasm_bindgen(js_name = ownReply)]
+    pub fn own_reply(&mut self, reply_json: &str) -> Result<(), JsError> {
+        let reply = serde_json::from_str(reply_json).map_err(|e| JsError::new(&e.to_string()))?;
+        self.sim.own_reply(reply).map_err(|e| JsError::new(&e))
     }
 
     /// Stops the autonomy and the base.
