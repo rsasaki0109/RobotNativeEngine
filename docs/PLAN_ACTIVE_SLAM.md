@@ -1930,8 +1930,31 @@ drone 1 had turned to the south-west at 132 s, before the first match at
   at 185 s. At 185 s drone 1 flew 70 m to the north-east instead, where drone
   3 already was, with 240 views to choose from in the south-west, 43 m away.
 
-Not changed yet. A meeting could wait while the drone is among good views,
-or the score could count what else is unseen around a view.
+Now a meeting that is due waits while the next view scores at least 14, until
+the routine revisit is due 150 m after the last one. The 14 comes from three
+recalls of one flight: the best view scored 13.7 and 15.0 at two harmless ones
+and 17.3 at the one that emptied the south-west. One flight with it, next to
+the two before:
+
+| | retry, before | retry and 20 points | and meetings wait |
+| --- | --- | --- | --- |
+| views in the south-west | 11 | 1 | 19 |
+| 3D surface seen at 200 s | 45.7% | 43.2% | 51.4% |
+| 3D surface seen when explored | 54.5% | 48.1% | 55.7% |
+| all landed | 262 s | 251 s | 271 s |
+| meetings | 2 | 9 | 5 |
+| map error, joint (drones 1, 2, 3) | 0.39, 0.33, 0.32 m | 0.47, 0.17, 0.37 m | 0.54, 0.17, 0.63 m |
+| closest two drones | 5.8 m | 12.0 m | 5.5 m |
+
+- Drone 1 stayed in the south-west from 145 s and put its meeting off from
+  172 to 203 s. More was seen than in any flight before.
+- The map is less accurate. Neither drone was fixed between 149 and 237 s.
+  The steering estimates of drones 1 and 3 were already 1.2 and 1.4 m off when
+  they first waited (172 and 187 s), and 2.1 m off at 200 s. So waiting is not
+  the whole reason, but it may have let the error grow. Whether a meeting at
+  172 s would have matched is not known.
+- One flight each, and flights differ by themselves, so the cost in accuracy
+  is not settled.
 
 ## Decisions
 
