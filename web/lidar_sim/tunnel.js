@@ -436,14 +436,15 @@
       bounds: [-YARD - 2, Y0 - 2, LENGTH + YARD + 2, Y1 + 2],
       drawBelow: Infinity,
       // From the middle of a yard, in the left lane: out through one bore, back through the other,
-      // and over the first metres again the same way.
+      // and round again.
       route: [[-turn, BAY], [-turn, A + LANE], [LENGTH + turn, A + LANE], [LENGTH + turn, B - LANE], [-turn, B - LANE]],
       // Cars overtake in the other lane.
       traffic: {
         order: ['road'],
         lanes: { road: { shape: 'car', path: [[-outer, A - LANE], [LENGTH + outer, A - LANE], [LENGTH + outer, B + LANE], [-outer, B + LANE]] } },
       },
-      laps: 1,
+      // The loops close on the second lap.
+      laps: 2,
       platforms: ['cart', 'wheeled', 'handheld'],
       fittings,
       mesh() {

@@ -116,21 +116,36 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
 
 ## The road tunnel
 
-Two straight bores of 160 m, out through one and back through the other, with a yard to turn in
-at either end. **Tunnel fittings** sets how many of the 110 lamps, jet fans, signs, hydrant
-cabinets and emergency exits are there, from none to all.
+Two straight bores of 160 m, out through one and back through the other, with a yard to turn in at
+either end. **Tunnel fittings** sets how many of the 110 lamps, jet fans, signs, hydrant cabinets
+and emergency exits are there, from none to all.
 
 A tunnel is the textbook hard place for LiDAR SLAM. The lining is the same all along, so a scan
 gives the height, the distance to the walls and the heading, but not how far in the platform is.
-What gives that is what sticks out of the lining, and the portals while they are in range. Take the
-fittings away and the odometry slips along the tunnel, taking itself to be slower than it is.
+What gives that is what sticks out of the lining, and the portals while they are in range. Take
+the fittings away and the odometry slips along the tunnel, taking itself to be slower than it is.
 
-TABLE
+The cart, two laps (842 m), in the detailed model at seed 1. The slip is largest at the far end of
+the first bore; on the way back it slips the other way, so part of it cancels:
 
-`tunnel.js` generates the detailed model on the page, so there is no file to load and it follows the slider.
-The fittings come in a fixed order, spread over the length: a higher setting has
-the same ones and some more. The page draws the lining from inside only, and the hill cut away, to look into the bores
-from above.
+| Fittings | Largest odometry error on the first lap | Odometry ATE / final | SLAM ATE / final |
+|---|---|---|---|
+| 100 % | 0.6 m | 0.37 / 1.11 m | 0.23 / 0.18 m, 8 loops |
+| 100 %, 8 cars | 1.1 m | 0.96 / 2.84 m | 0.80 / 0.44 m, 6 loops |
+| 50 % | 16 m | 8.0 / 2.6 m | 8.0 / 2.9 m, 7 loops |
+| none | 123 m | 39 / 50 m | 39 / 50 m, 4 loops |
+
+Over one lap with other seeds, the largest error was 0.5 to 1.7 m with all fittings (seeds 1 to 3,
+some with cars), 9 to 16 m with half and 86 to 123 m with none. The loops close on the second lap.
+With all or half of the fittings each one joined two places within a few metres of each other. In
+the bare tunnel they joined places up to 87 m apart: there is nothing to tell them by. The cars,
+which the scans see move along the one direction that is hard to tell, cost more here than in the
+other scenes.
+
+`tunnel.js` generates the detailed model on the page, so there is no file to load and it follows
+the slider. The fittings come in a fixed order, spread over the length: a higher setting has the
+same ones and some more. The page draws the lining from inside only, and the hill cut away, to
+look into the bores from above.
 
 ## People and vehicles on the move
 
