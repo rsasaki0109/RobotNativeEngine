@@ -32,6 +32,13 @@ const JA = {
   own_on: '{name} が走らせます。', own_waiting: '{name} の返事を待っています…',
   't-own': '自作の推定誤差', 't-trial': '最後の走行', by_own: '自作', by_rne: 'RNE',
   o_driving: '走行中', o_done: '完了', o_failed: '失敗', o_stopped: '中止', o_bumps: '接触 {n}', o_error: 'ゴールまで {d} cm',
+  'h-bench': 'ナビゲーションの評価', 'bench-runs': '課題ごとの回数', 'bench-start': '評価を始める', 'bench-stop': '評価をやめる',
+  'bench-save': '結果を保存 (JSON)',
+  'bench-hint': '部屋の中を走る 8 つの課題です。毎回、地図が空の状態から始め、このコンピュータで出せる速さで進めます。自作のナビゲーションを接続していると、同じ課題を自作と RNE の計画器の両方が走ります。時間内にゴールから 25 cm 以内で止まれば成功です（探索は床を 55 m² 見れば成功）。時間と距離は成功した走行の平均です。',
+  b_running: '{i}/{n}: {task}（{who}）', b_done: '評価が終わりました', b_stopped: '途中でやめました', b_all: '全体', b_time: '時間', b_dist: '距離', b_bumps: '接触',
+  b_success: '成功', b_bad: '成功しなかった走行: ', o_timeout: '時間切れ', o_error_run: 'エラー',
+  'living-room': 'リビングの奥', behind: '真後ろ', bedroom: '寝室', kitchen: 'キッチン', 'around-table': 'テーブルを回る',
+  'kitchen-to-bedroom': 'キッチン→寝室', 'bedroom-to-shelf': '寝室→本棚', explore_task: '探索',
   'h-arm': 'アームとグリッパ', stow: '収納', ready: '構え', carry: '運搬', close: 'グリッパを閉じる', open: 'グリッパを開く',
   'reach-x': '台車からの前方距離', 'reach-y': '台車からの左方向', 'reach-z': '床からの高さ',
   reach: '手先をそこへ動かす', 'reach-hint': '手先は下向きです。スライダで指の間の点を指定します。',
@@ -56,6 +63,11 @@ const EN_STATE = {
   own_connecting: 'Connecting… the simulation waits.', own_on: '{name} drives.', own_waiting: 'Waiting for {name}…',
   by_own: 'yours', by_rne: 'RNE', o_driving: 'driving', o_done: 'done', o_failed: 'failed', o_stopped: 'stopped',
   o_bumps: '{n} bumps', o_error: '{d} cm from the goal', open: 'Open gripper', close: 'Close gripper',
+  'bench-start': 'Run the evaluation', 'bench-stop': 'Stop the evaluation',
+  b_running: '{i} of {n}: {task} ({who})', b_done: 'The evaluation is done', b_stopped: 'Stopped before the end', b_all: 'All', b_time: 'Time',
+  b_dist: 'Distance', b_bumps: 'Bumps', b_success: 'Success', b_bad: 'Not successful: ', o_timeout: 'out of time', o_error_run: 'error',
+  'living-room': 'Far end of the room', behind: 'Right behind', bedroom: 'Bedroom', kitchen: 'Kitchen', 'around-table': 'Around the table',
+  'kitchen-to-bedroom': 'Kitchen to bedroom', 'bedroom-to-shelf': 'Bedroom to shelf', explore_task: 'Explore',
   resume: 'Resume', pause: 'Pause', 'reach-fail': 'Out of reach: drive closer or change the height.',
   j_searching: 'Looking for the {item}', j_approaching: 'Driving up to the {item}', j_looking: 'Looking at the {item} with the hand camera',
   j_grasping: 'Grasping the {item}', j_lifting: 'Lifting the {item}', j_place_approaching: 'Carrying the {item} to the place',
@@ -78,6 +90,7 @@ function applyLanguage() {
   $('grip').textContent = gripperClosed ? t('open') : t('close');
   $('pause').textContent = paused ? t('resume') : t('pause');
   showOwn();
+  showBench();
   for (const o of $('item').options) o.textContent = itemName(o.value);
 }
 // Your own navigation: what the worker last said about it.
@@ -89,6 +102,103 @@ function showOwn() {
   $('own-state').textContent = own.error || t(`own_${own.state}`).replace('{name}', name);
   $('own-state').className = `job ${own.error ? 'bad' : own.state === 'on' ? 'good' : ''}`;
 }
+
+// The evaluation (bench.js): { results, seeds, running: the worker's last { index, count, item }, end, error }.
+const { summarize, GOAL_M, MAPPED_M2 } = globalThis.RobotSimBench;
+let bench = null;
+const taskName = (name) => t(name === 'explore' ? 'explore_task' : name);
+function showBench() {
+  const running = bench && bench.running;
+  $('bench').textContent = t(running ? 'bench-stop' : 'bench-start');
+  $('bench-runs').disabled = !!running;
+  for (const id of ['pick', 'fetch', 'place', 'explore', 'stop', 'own', 'stow', 'ready', 'carry', 'grip', 'reach', 'speed', 'restart']) $(id).disabled = !!running;
+  document.querySelectorAll('#modes button').forEach((b) => { b.disabled = !!running; });
+  if (!bench) return;
+  let text = bench.error || (bench.end ? t(bench.end) : '');
+  if (running && running.item) {
+    text = t('b_running').replace('{i}', running.index + 1).replace('{n}', running.count)
+      .replace('{task}', taskName(running.item.task)).replace('{who}', t(running.item.own ? 'by_own' : 'by_rne'));
+  }
+  $('bench-state').textContent = text;
+  $('bench-state').className = `job ${bench.error ? 'bad' : bench.end === 'b_done' ? 'good' : ''}`;
+  const { results } = bench;
+  $('bench-save').hidden = !!running || !results.length;
+  $('bench-table').hidden = !results.length;
+  const navs = ['own', 'rne'].filter((n) => results.some((r) => r.navigation === n));
+  const row = (label, cells, tag = 'td') => {
+    const tr = document.createElement('tr');
+    for (const [i, c] of [label, ...cells].entries()) {
+      const el = tr.appendChild(document.createElement(i ? tag : 'th'));
+      el.textContent = c.text ?? c;
+      if (c.bad) el.className = 'bad';
+    }
+    return tr;
+  };
+  const cell = (n, task) => {
+    const s = summarize(results, n, task);
+    if (!s.runs) return '–';
+    return { text: `${s.successes}/${s.runs} · ${fmt(s.time_s, 1)} s`, bad: s.successes < s.runs };
+  };
+  const head = document.createElement('thead');
+  head.append(row('', navs.map((n) => results.find((r) => r.navigation === n).name), 'th'));
+  const tasks = document.createElement('tbody');
+  tasks.append(...[...new Set(results.map((r) => r.task))].map((x) => row(taskName(x), navs.map((n) => cell(n, x)))));
+  const total = document.createElement('tbody');
+  const sums = navs.map((n) => summarize(results, n));
+  total.append(
+    row(`${t('b_all')}: ${t('b_success')}`, sums.map((s) => ({ text: `${s.successes}/${s.runs}`, bad: s.successes < s.runs }))),
+    row(t('b_time'), sums.map((s) => `${fmt(s.time_s, 1)} s`)),
+    row(t('b_dist'), sums.map((s) => `${fmt(s.distance_m, 1)} m`)),
+    row(t('b_bumps'), sums.map((s) => ({ text: String(s.bumps), bad: s.bumps > 0 }))),
+  );
+  total.firstChild.className = 'total';
+  $('bench-table').replaceChildren(head, tasks, total);
+  const bad = results.filter((r) => !r.success).map((r) => {
+    const parts = [r.name, taskName(r.task), t(r.outcome === 'error' ? 'o_error_run' : `o_${r.outcome}`)];
+    if (r.error_m !== null) parts.push(t('o_error').replace('{d}', fmt(r.error_m * 100, 0)));
+    if (r.mapped_m2 !== null) parts.push(`${fmt(r.mapped_m2, 0)} m²`);
+    if (r.reason) parts.push(r.reason);
+    return parts.join(' · ');
+  });
+  $('bench-bad').textContent = bad.length ? t('b_bad') + bad.join(' / ') : '';
+}
+$('bench').onclick = () => {
+  if (bench && bench.running) {
+    bench.running = null;
+    bench.end = 'b_stopped';
+    start();
+    return;
+  }
+  const seeds = Array.from({ length: Number($('bench-runs').value) }, (_, i) => i + 1);
+  bench = { results: [], seeds, running: { index: 0, count: 0, item: null } };
+  latest = null;
+  setMode('manual');
+  if (paused) $('pause').click();
+  showBench();
+  send({ type: 'bench', seeds });
+};
+function onBench(m) {
+  if (!bench || !bench.running) return;  // stopped meanwhile
+  if (m.done) {
+    bench.running = null;
+    bench.end = 'b_done';
+    bench.error = m.error;
+    start();
+  } else if (m.result) {
+    bench.results.push(m.result);
+  } else {
+    bench.running = m;
+  }
+  showBench();
+}
+$('bench-save').onclick = () => {
+  const data = JSON.stringify({ goal_m: GOAL_M, mapped_m2: MAPPED_M2, results: bench.results }, null, 1);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+  a.download = 'navigation.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
 const itemName = (name) => (lang === 'ja' && JA[name]) || name;
 $('lang').onclick = () => {
   lang = lang === 'ja' ? 'en' : 'ja';
@@ -455,6 +565,7 @@ function sendPlace(x, y) {
 }
 $('stop').onclick = () => { send({ type: 'stop' }); setMode('manual'); };
 function sendGoal(x, y) {
+  if (bench && bench.running) return;
   if (mode !== 'goal') setMode('goal');
   send({ type: 'goTo', x, y });
 }
@@ -584,6 +695,7 @@ worker.onmessage = (event) => {
   if (m.type === 'ready') start();
   else if (m.type === 'scene') buildScene(m.scene, m.layout);
   else if (m.type === 'error') { $('error').hidden = false; $('error').textContent = m.message; }
+  else if (m.type === 'bench') onBench(m);
   else if (m.type === 'own') { own = m; showOwn(); }
   else if (m.type === 'reach') $('reach-note').textContent = m.ok ? (lang === 'ja' ? JA['reach-hint'] : english.get($('reach-note'))) : t('reach-fail');
   else if (m.type === 'frame') {

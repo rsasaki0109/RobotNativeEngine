@@ -9,14 +9,16 @@
 //      arm { preset } | arm { q: [5] } | reach { x, y, z, yaw } | gripper { closed }
 //      pick { item }, place { x, y }, fetch { item, x, y }  (on its own; x, y a world point)
 //      speed { factor }, pause { paused }
+//      bench { seeds }                (the evaluation, bench.js, in place of the simulation; start ends it)
 //      own { url }                    (your own navigation, bridge.js; url null: the built-in one)
 // Out: ready, scene { scene, layout },
 //      frame { poses, status, lidar?, depth?, depthImage?, wristImage?, map? },
 //      reach { ok }, error { message },
+//      bench { index, count, item: { task, seed, own } }, bench { result }, bench { done, error? },
 //      own { state: off | connecting | on | waiting, name?, error? }
-/* global importScripts, wasm_bindgen, RobotSimBridge */
+/* global importScripts, wasm_bindgen, RobotSimBridge, RobotSimBench */
 'use strict';
-importScripts('pkg/rne_robot_sim.js', 'bridge_client.js', 'bridge.js');
+importScripts('pkg/rne_robot_sim.js', 'bridge_client.js', 'bridge.js', 'bench.js');
 
 const STEP_HZ = 200;
 // At most this much simulated time per tick: a slow device drops time instead of falling ever
@@ -37,10 +39,11 @@ let lastMapPost = 0;
 let ownUrl = null;  // where your own navigation is, while it is wanted
 let own = null;  // the BridgeNavigation in use, once connected
 let linking = null;  // the one being connected
+let benchLink = null;  // the evaluation's
 
 function closeOwn() {
-  for (const link of [own, linking]) if (link) link.close();
-  own = linking = null;
+  for (const link of [own, linking, benchLink]) if (link) link.close();
+  own = linking = benchLink = null;
 }
 
 /** Hands the base back to the built-in navigation, and says why. */
@@ -147,13 +150,63 @@ function loop(myRun) {
       simulated = 0;
       window0 = now;
     }
-    post(rate, now);
+    post(sim, rate, now);
     setTimeout(tick, Math.max(0, TICK_MS - (performance.now() - now)));
   };
   tick();
 }
 
-function post(rate, now) {
+/** Runs the evaluation as fast as it goes, showing about 30 frames a second of it. */
+async function bench(seeds) {
+  await load();
+  closeOwn();
+  if (sim) sim.free();
+  sim = null;  // the page's commands do nothing meanwhile
+  const myRun = run += 1;
+  const items = RobotSimBench.plan({ seeds, own: ownUrl !== null });
+  let shown = 0;
+  let window0 = performance.now();
+  let from = 0;  // the simulated time at window0
+  const tick = async (s) => {
+    let now = performance.now();
+    if (now - shown < 33 && !paused) return myRun === run;
+    let rate = null;
+    if (now - window0 > 1000) {
+      rate = { rtf: (s.timeS() - from) / ((now - window0) / 1000) };
+      window0 = now;
+      from = s.timeS();
+    }
+    post(s, rate, now);
+    do {
+      await new Promise((resolve) => setTimeout(resolve, paused ? 50 : 0));
+      now = performance.now();
+    } while (paused && myRun === run);
+    shown = now;
+    return myRun === run;
+  };
+  try {
+    for (const [index, item] of items.entries()) {
+      postMessage({ type: 'bench', index, count: items.length, item: { task: item.task.name, seed: item.seed, own: item.own } });
+      const result = await RobotSimBench.run({
+        RobotSim: wasm_bindgen.RobotSim, WebSocketImpl: WebSocket, url: ownUrl, item, tick,
+        onSim(s) {
+          lastLidar = lastDepth = lastMapVersion = -1;
+          window0 = performance.now();
+          from = 0;
+          post(s, null, window0);
+        },
+        onLink(link) { if (myRun === run) benchLink = link; },
+      });
+      if (myRun !== run) return;
+      postMessage({ type: 'bench', result });
+    }
+    postMessage({ type: 'bench', done: true });
+  } catch (e) {
+    if (myRun === run) postMessage({ type: 'bench', done: true, error: String(e.message || e) });
+  }
+}
+
+function post(sim, rate, now) {
   const poses = sim.poses();
   const status = JSON.parse(sim.status());
   const frame = { type: 'frame', poses, status, rate };
@@ -187,6 +240,7 @@ onmessage = (event) => {
   try {
     switch (m.type) {
       case 'start': start(m.options).catch(fail); return;
+      case 'bench': bench(m.seeds).catch(fail); return;
       case 'speed': speed = m.factor; return;
       case 'pause': paused = m.paused; return;
       case 'own':

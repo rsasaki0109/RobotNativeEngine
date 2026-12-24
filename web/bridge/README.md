@@ -130,7 +130,9 @@ rne_bridge.serve(MyNavigation, name="my navigation")
 ```
 
 This one drives straight at the goal and into what is in between; `dwa_nav.py`
-does not. The answer can also be a dict: see the protocol.
+does not. The answer can also be a dict: see the protocol. To score yours against
+RNE's planners over a set of tasks, see
+[the evaluation](../robot_sim/README.md#evaluate-a-navigation).
 
 ## Protocol, version 1
 

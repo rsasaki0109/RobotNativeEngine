@@ -1,8 +1,9 @@
-// The page's side of your own navigation (bridge.js), against real Python programs over a WebSocket.
+// The page's side of your own navigation (bridge.js) and the evaluation (bench.js), against real Python programs over a WebSocket.
 // The simulation itself is tested in sim/ (cargo test).
 //
 //   web/robot_sim/build.sh && node --test web/robot_sim/robot_sim.test.mjs
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -14,6 +15,7 @@ import { haveNumpy, serveCode, withEstimator } from '../bridge/testing.mjs';
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 const { BridgeNavigation, readReply } = require('./bridge.js');
+const bench = require('./bench.js');
 const wasm = path.join(here, 'pkg/rne_robot_sim_bg.wasm');
 const built = fs.existsSync(wasm);
 
@@ -111,4 +113,39 @@ test('the example navigation reaches the bedroom through two doorways, then expl
     assert.ok(mapped > 55 && s.trial.bumps === 0, `${mapped} m2, ${s.trial.bumps} bumps`);
     nav.close();
   });
+});
+
+test('the evaluation scores a drive by the truth, and survives a navigation that fails', { skip: !built && 'run build.sh first' }, async () => {
+  newSim();
+  const task = bench.TASKS.find((x) => x.name === 'behind');
+  const go = (code, limitS = 3) => withEstimator(serveCode(code), (url) => bench.run({
+    RobotSim: api.RobotSim, WebSocketImpl: WebSocket, url, item: { task: { ...task, limitS }, seed: 1, own: true },
+  }));
+  const rne = await bench.run({ RobotSim: api.RobotSim, item: { task, seed: 1, own: false } });
+  assert.ok(rne.success && rne.outcome === 'done' && rne.error_m < 0.25 && rne.time_s < 20, JSON.stringify(rne));
+  // Saying "done" where it stands is no success.
+  const liar = await go('return {"status": "done"} if f.info["task"] == "goto" else None');
+  assert.equal(liar.outcome, 'done');
+  assert.ok(!liar.success && liar.error_m > 2, JSON.stringify(liar));
+  const slow = await go('return None');
+  assert.ok(slow.outcome === 'timeout' && !slow.success && Math.abs(slow.time_s - 3) < 0.11, JSON.stringify(slow));
+  const broken = await go('return None if f.seq < 20 else [][0]');
+  assert.ok(broken.outcome === 'error' && /IndexError/.test(broken.reason) && broken.time_s > 0.5, JSON.stringify(broken));
+
+  const results = [rne, liar, slow, broken];
+  assert.deepEqual(bench.summarize(results, 'rne'), { runs: 1, successes: 1, time_s: rne.time_s, distance_m: rne.distance_m, bumps: 0 });
+  assert.deepEqual(bench.summarize(results, 'own', 'behind'), { runs: 3, successes: 0, time_s: null, distance_m: null, bumps: 0 });
+  assert.match(bench.markdown(results), /\| behind \| 0\/3 · – · – · 0 \| 1\/1 · [\d.]+ s · [\d.]+ m · 0 \|/);
+  await assert.rejects(bench.run({
+    RobotSim: api.RobotSim, WebSocketImpl: WebSocket, url: 'ws://127.0.0.1:9', item: { task, seed: 1, own: true },
+  }), /cannot connect to the navigation/);
+});
+
+test('RNE\'s planners succeed in every task of the evaluation, from the command line', { skip: !built && 'run build.sh first' }, () => {
+  const r = spawnSync('node', [path.join(here, 'bench/run.mjs'), '--seeds', '1'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  console.log(`# ${r.stdout.trim().replaceAll('\n', '\n# ')}`);
+  assert.match(r.stdout, new RegExp(`\\*\\*All\\*\\* \\| ${bench.TASKS.length}/${bench.TASKS.length} · .* · 0 \\|`));
+  const bad = spawnSync('node', [path.join(here, 'bench/run.mjs'), '--only', 'garage'], { encoding: 'utf8' });
+  assert.ok(bad.status === 2 && /no task "garage"/.test(bad.stderr), bad.stderr);
 });
