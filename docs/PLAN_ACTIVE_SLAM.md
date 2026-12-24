@@ -1954,8 +1954,28 @@ the two before:
   they first waited (172 and 187 s), and 2.1 m off at 200 s. So waiting is not
   the whole reason, but it may have let the error grow. Whether a meeting at
   172 s would have matched is not known.
-- One flight each, and flights differ by themselves, so the cost in accuracy
-  is not settled.
+
+The same program flown a second time:
+
+| | first | second |
+| --- | --- | --- |
+| views in the south-west | 19 | 1 |
+| 3D surface seen at 200 s | 51.4% | 43.1% |
+| 3D surface seen when explored | 55.7% | 51.2% |
+| all landed | 271 s | 275 s |
+| meetings | 5 | 5 |
+| map error, joint (drones 1, 2, 3) | 0.54, 0.17, 0.63 m | 0.35, 0.22, 0.41 m |
+| closest two drones | 5.5 m | 5.9 m |
+
+- The loss of accuracy did not come back, although drone 1 put its meeting off
+  for longer (172 to 229 s). Its steering estimate stayed 0.5 to 0.7 m off.
+- Nor did the gain in what is seen. This time no drone went to the south-west
+  before 238 s. The rule keeps a drone there that has gone, but sends none.
+- Two flights do not show a gain over the flights before the rule (46.4 to
+  54.5%), and both landed later than the last two before it (251 and 262 s).
+
+What is left is the score, which does not count what else is unseen around a
+view.
 
 ## Decisions
 
