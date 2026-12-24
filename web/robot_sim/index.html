@@ -161,10 +161,10 @@
   <p class="job" id="bench-state" aria-live="polite"></p>
   <table class="bench" id="bench-table" hidden></table>
   <p class="hint" id="bench-bad"></p>
-  <p class="hint" data-i18n="bench-hint">Eight drives through the apartment, each from a fresh start with an empty map, as
+  <p class="hint" data-i18n="bench-hint">Twelve drives through the apartment, the last four with three people walking around, each from a fresh start with an empty map, as
     fast as this computer runs them. With your own navigation connected, it and RNE's planners drive the same ones.
     A drive succeeds when the robot stops within 25 cm of the goal in time (exploring: when it has seen 55 m² of
-    floor). Time and distance are means of the successful drives.</p>
+    floor) without touching a person. Time and distance are means of the successful drives.</p>
 
   <h2 data-i18n="h-arm">Arm and gripper</h2>
   <div class="buttons">
@@ -194,6 +194,7 @@
     <span><i style="background:#30363e"></i><span data-i18n="l-near">too close for the base</span></span>
     <span><i style="background:#5aa9f0"></i><span data-i18n="l-est">estimate</span></span>
     <span><i style="background:#ffffff"></i><span data-i18n="l-truth">true pose</span></span>
+    <span><i style="background:#e08ad0"></i><span data-i18n="l-people">people (true)</span></span>
     <span><i style="background:#d23c32"></i><span data-i18n="l-seen">objects as the robot saw them</span></span>
   </div>
 
@@ -206,6 +207,8 @@
   <h2 data-i18n="h-sim">Simulation</h2>
   <div class="row"><label for="speed" data-i18n="speed">Speed</label>
     <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
+  <div class="row"><label for="people" data-i18n="people">People walking around</label>
+    <select id="people"><option>0</option><option>1</option><option>2</option><option>3</option></select></div>
   <div class="buttons">
     <button type="button" id="pause" data-i18n="pause">Pause</button>
     <button type="button" id="restart" data-i18n="restart">Restart</button>
@@ -228,6 +231,7 @@
       <tr><th data-i18n="t-kf">Keyframes · loop closures</th><td id="v-kf">–</td></tr>
       <tr><th data-i18n="t-dist">Distance driven</th><td id="v-dist">–</td></tr>
       <tr><th data-i18n="t-bumps">Bumps into furniture</th><td id="v-bumps">–</td></tr>
+      <tr id="r-people" hidden><th data-i18n="t-people">Bumps into people</th><td id="v-people">–</td></tr>
       <tr><th data-i18n="t-trial">Last drive</th><td id="v-trial">–</td></tr>
       <tr><th data-i18n="t-hold">Holding</th><td id="v-hold">–</td></tr>
       <tr><th data-i18n="t-job">Pick and place</th><td id="v-job">–</td></tr>

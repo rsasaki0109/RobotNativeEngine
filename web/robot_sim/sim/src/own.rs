@@ -95,12 +95,13 @@ pub struct Trial {
     pub time_s: f64,
     pub distance_m: f64,
     pub bumps: usize,
+    pub person_bumps: usize,
     /// How far the robot really is from the goal; none when exploring.
     pub error_m: Option<f64>,
     #[serde(skip)]
     goal: Option<[f64; 2]>,
     #[serde(skip)]
-    from: (f64, f64, usize),
+    from: (f64, f64, usize, usize),
 }
 
 impl Sim {
@@ -137,9 +138,15 @@ impl Sim {
             time_s: 0.0,
             distance_m: 0.0,
             bumps: 0,
+            person_bumps: 0,
             error_m: None,
             goal,
-            from: (self.time_s(), self.distance_m, self.bumps),
+            from: (
+                self.time_s(),
+                self.distance_m,
+                self.bumps,
+                self.person_bumps,
+            ),
         });
         self.update_trial();
     }
@@ -156,8 +163,8 @@ impl Sim {
 
     /// Brings the score of the current drive up to date, until it ends.
     pub(crate) fn update_trial(&mut self) {
-        let (time_s, distance_m, bumps, truth) =
-            (self.time_s(), self.distance_m, self.bumps, self.truth());
+        let (time_s, distance_m, truth) = (self.time_s(), self.distance_m, self.truth());
+        let (bumps, person_bumps) = (self.bumps, self.person_bumps);
         let outcome = match self.nav_state() {
             NavState::Reached | NavState::Explored => "done",
             NavState::Failed { .. } => "failed",
@@ -168,6 +175,7 @@ impl Sim {
                 t.time_s = time_s - t.from.0;
                 t.distance_m = distance_m - t.from.1;
                 t.bumps = bumps - t.from.2;
+                t.person_bumps = person_bumps - t.from.3;
                 t.error_m = t.goal.map(|g| (truth.x_m - g[0]).hypot(truth.y_m - g[1]));
                 t.outcome = outcome;
             }

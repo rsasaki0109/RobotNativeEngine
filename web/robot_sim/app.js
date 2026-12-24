@@ -34,11 +34,14 @@ const JA = {
   o_driving: '走行中', o_done: '完了', o_failed: '失敗', o_stopped: '中止', o_bumps: '接触 {n}', o_error: 'ゴールまで {d} cm',
   'h-bench': 'ナビゲーションの評価', 'bench-runs': '課題ごとの回数', 'bench-start': '評価を始める', 'bench-stop': '評価をやめる',
   'bench-save': '結果を保存 (JSON)',
-  'bench-hint': '部屋の中を走る 8 つの課題です。毎回、地図が空の状態から始め、このコンピュータで出せる速さで進めます。自作のナビゲーションを接続していると、同じ課題を自作と RNE の計画器の両方が走ります。時間内にゴールから 25 cm 以内で止まれば成功です（探索は床を 55 m² 見れば成功）。時間と距離は成功した走行の平均です。',
+  'bench-hint': '部屋の中を走る 12 の課題で、最後の 4 つでは 3 人が歩き回ります。毎回、地図が空の状態から始め、このコンピュータで出せる速さで進めます。自作のナビゲーションを接続していると、同じ課題を自作と RNE の計画器の両方が走ります。時間内にゴールから 25 cm 以内で止まれば成功です（探索は床を 55 m² 見れば成功）。人に触れたら失敗です。時間と距離は成功した走行の平均です。',
   b_running: '{i}/{n}: {task}（{who}）', b_done: '評価が終わりました', b_stopped: '途中でやめました', b_all: '全体', b_time: '時間', b_dist: '距離', b_bumps: '接触',
   b_success: '成功', b_bad: '成功しなかった走行: ', o_timeout: '時間切れ', o_error_run: 'エラー',
   'living-room': 'リビングの奥', behind: '真後ろ', bedroom: '寝室', kitchen: 'キッチン', 'around-table': 'テーブルを回る',
   'kitchen-to-bedroom': 'キッチン→寝室', 'bedroom-to-shelf': '寝室→本棚', explore_task: '探索',
+  'people-bedroom': '人あり: 寝室', 'people-kitchen': '人あり: キッチン', 'people-kitchen-to-bedroom': '人あり: キッチン→寝室',
+  'people-bedroom-to-shelf': '人あり: 寝室→本棚', b_people: '人への接触', o_person: '人に接触',
+  people: '歩き回る人の数', 'l-people': '人 (真の位置)', 't-people': '人への接触',
   'h-arm': 'アームとグリッパ', stow: '収納', ready: '構え', carry: '運搬', close: 'グリッパを閉じる', open: 'グリッパを開く',
   'reach-x': '台車からの前方距離', 'reach-y': '台車からの左方向', 'reach-z': '床からの高さ',
   reach: '手先をそこへ動かす', 'reach-hint': '手先は下向きです。スライダで指の間の点を指定します。',
@@ -68,6 +71,8 @@ const EN_STATE = {
   b_dist: 'Distance', b_bumps: 'Bumps', b_success: 'Success', b_bad: 'Not successful: ', o_timeout: 'out of time', o_error_run: 'error',
   'living-room': 'Far end of the room', behind: 'Right behind', bedroom: 'Bedroom', kitchen: 'Kitchen', 'around-table': 'Around the table',
   'kitchen-to-bedroom': 'Kitchen to bedroom', 'bedroom-to-shelf': 'Bedroom to shelf', explore_task: 'Explore',
+  'people-bedroom': 'People: bedroom', 'people-kitchen': 'People: kitchen', 'people-kitchen-to-bedroom': 'People: kitchen to bedroom',
+  'people-bedroom-to-shelf': 'People: bedroom to shelf', b_people: 'Bumps into people', o_person: 'touched a person',
   resume: 'Resume', pause: 'Pause', 'reach-fail': 'Out of reach: drive closer or change the height.',
   j_searching: 'Looking for the {item}', j_approaching: 'Driving up to the {item}', j_looking: 'Looking at the {item} with the hand camera',
   j_grasping: 'Grasping the {item}', j_lifting: 'Lifting the {item}', j_place_approaching: 'Carrying the {item} to the place',
@@ -111,7 +116,7 @@ function showBench() {
   const running = bench && bench.running;
   $('bench').textContent = t(running ? 'bench-stop' : 'bench-start');
   $('bench-runs').disabled = !!running;
-  for (const id of ['pick', 'fetch', 'place', 'explore', 'stop', 'own', 'stow', 'ready', 'carry', 'grip', 'reach', 'speed', 'restart']) $(id).disabled = !!running;
+  for (const id of ['pick', 'fetch', 'place', 'explore', 'stop', 'own', 'stow', 'ready', 'carry', 'grip', 'reach', 'speed', 'people', 'restart']) $(id).disabled = !!running;
   document.querySelectorAll('#modes button').forEach((b) => { b.disabled = !!running; });
   if (!bench) return;
   let text = bench.error || (bench.end ? t(bench.end) : '');
@@ -150,6 +155,7 @@ function showBench() {
     row(t('b_time'), sums.map((s) => `${fmt(s.time_s, 1)} s`)),
     row(t('b_dist'), sums.map((s) => `${fmt(s.distance_m, 1)} m`)),
     row(t('b_bumps'), sums.map((s) => ({ text: String(s.bumps), bad: s.bumps > 0 }))),
+    row(t('b_people'), sums.map((s) => ({ text: String(s.person_bumps), bad: s.person_bumps > 0 }))),
   );
   total.firstChild.className = 'total';
   $('bench-table').replaceChildren(head, tasks, total);
@@ -157,6 +163,7 @@ function showBench() {
     const parts = [r.name, taskName(r.task), t(r.outcome === 'error' ? 'o_error_run' : `o_${r.outcome}`)];
     if (r.error_m !== null) parts.push(t('o_error').replace('{d}', fmt(r.error_m * 100, 0)));
     if (r.mapped_m2 !== null) parts.push(`${fmt(r.mapped_m2, 0)} m²`);
+    if (r.person_bumps) parts.push(t('o_person'));
     if (r.reason) parts.push(r.reason);
     return parts.join(' · ');
   });
@@ -319,6 +326,7 @@ function buildScene(desc, layout) {
     const proxy = new Group();
     group.add(proxy);
     if (body.name === 'robot base') robotBase = i;
+    const person = body.name.startsWith('person ');
     if (!body.dynamic && body.name !== 'walls') surfaces.push(proxy);
     for (const part of body.parts) {
       const [a, b, c] = part.size;
@@ -343,6 +351,7 @@ function buildScene(desc, layout) {
       proxy.add(mesh);
     }
     scene.add(group);
+    if (person) return group; // drawn by its colliders
     model(body.name).then((root) => {
       if (!root || !group.parent) return; // failed or replaced by Restart
       const visual = root.clone();
@@ -512,6 +521,12 @@ function drawMap(status) {
   }
   triangle(mapCtx, status.truth, '#ffffff', 9);
   triangle(mapCtx, status.estimate, '#5aa9f0', 7);
+  for (const [x, y] of status.people) {
+    mapCtx.fillStyle = '#e08ad0';
+    mapCtx.beginPath();
+    mapCtx.arc(...toMapPx(x, y), 5, 0, 2 * Math.PI);
+    mapCtx.fill();
+  }
   if (status.own_pose) triangle(mapCtx, status.own_pose, '#f2c14e', 5);
 }
 mapCanvas.addEventListener('click', (e) => {
@@ -632,6 +647,7 @@ $('own').onclick = () => {
 };
 $('speed').onchange = () => send({ type: 'speed', factor: Number($('speed').value) });
 $('pause').onclick = () => { paused = !paused; send({ type: 'pause', paused }); applyLanguage(); };
+$('people').onchange = () => start();
 $('restart').onclick = () => start();
 $('follow').onclick = () => { follow = !follow; $('follow').classList.toggle('on', follow); };
 
@@ -675,6 +691,8 @@ function showStatus(s) {
   $('v-kf').textContent = `${s.keyframes} · ${s.loop_closures}`;
   $('v-dist').textContent = `${fmt(s.distance_m, 1)} m`;
   $('v-bumps').textContent = String(s.bumps);
+  $('r-people').hidden = !s.people.length;
+  $('v-people').textContent = String(s.person_bumps);
   $('r-own').hidden = s.own_error_m == null;
   $('v-own').textContent = s.own_error_m == null ? '–' : `${fmt(s.own_error_m * 100, 1)} cm`;
   $('v-trial').textContent = trialText(s.trial);
@@ -724,7 +742,7 @@ function start() {
   gripperClosed = false;
   setMode('manual');
   applyLanguage();
-  send({ type: 'start', options: {} });
+  send({ type: 'start', options: { people: Number($('people').value) } });
 }
 
 let followed = null;

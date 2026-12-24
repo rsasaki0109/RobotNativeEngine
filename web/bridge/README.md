@@ -208,7 +208,8 @@ The JSON object of kind 3:
 - `map` (`|i1`, `[rows, columns]`): when it has changed, at most twice a second.
   0 free, 100 occupied, -1 unknown, as a ROS `OccupancyGrid`; rows go up in y. The
   page's SLAM with the depth camera's obstacles on top, but without things lower
-  than 6 cm, such as a cube on the floor: take those from `depth`.
+  than 6 cm, such as a cube on the floor: take those from `depth`. People walking
+  by are on it while the LiDAR sees them, and may stay on it for a while after.
 - Frames of reference, `robot_sim`: the base's is x forward, y left, its origin on
   the floor. Poses, goals and the map are in the map frame, which is the base's
   at the start.

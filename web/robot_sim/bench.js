@@ -15,7 +15,7 @@
   /** The robot stands still for so many scans before it gets the task. */
   const WARM_UP_SCANS = 10;
 
-  // World x, y (and yaw); limitS is simulated time.
+  // World x, y (and yaw); limitS is simulated time; people is how many walk around (0).
   const TASKS = [
     { name: 'living-room', start: [1.4, 1.2, 0.3], goal: [3.4, 5.6], limitS: 60 },
     { name: 'behind', start: [3.6, 2.0, 0.0], goal: [0.8, 1.6], limitS: 60 },
@@ -25,6 +25,10 @@
     { name: 'kitchen-to-bedroom', start: [6.0, 6.4, 3.14], goal: [5.8, 1.3], limitS: 90 },
     { name: 'bedroom-to-shelf', start: [8.0, 2.8, 0.0], goal: [2.4, 7.2], limitS: 90 },
     { name: 'explore', start: [1.4, 1.2, 0.3], goal: null, limitS: 180 },
+    { name: 'people-bedroom', start: [1.4, 1.2, 0.3], goal: [8.0, 2.5], limitS: 90, people: 3 },
+    { name: 'people-kitchen', start: [1.4, 1.2, 0.3], goal: [8.9, 6.5], limitS: 120, people: 3 },
+    { name: 'people-kitchen-to-bedroom', start: [6.0, 6.4, 3.14], goal: [5.8, 1.3], limitS: 120, people: 3 },
+    { name: 'people-bedroom-to-shelf', start: [8.0, 2.8, 0.0], goal: [2.4, 7.2], limitS: 120, people: 3 },
   ];
 
   /**
@@ -55,7 +59,7 @@
     } catch (e) {
       if (!link) throw e;
       sim.stop();
-      trial = { ...(trial || JSON.parse(sim.status()).trial || { time_s: 0, distance_m: 0, bumps: 0, error_m: null }), outcome: 'error' };
+      trial = { ...(trial || JSON.parse(sim.status()).trial || { time_s: 0, distance_m: 0, bumps: 0, person_bumps: 0, error_m: null }), outcome: 'error' };
       reason = String(e.message || e);
     }
     let mapped = null;
@@ -66,8 +70,8 @@
     }
     const there = task.goal ? trial.error_m <= GOAL_M : mapped >= MAPPED_M2;
     return {
-      task: task.name, seed, navigation: link ? 'own' : 'rne', success: trial.outcome === 'done' && there,
-      outcome: trial.outcome, reason, time_s: trial.time_s, distance_m: trial.distance_m, bumps: trial.bumps,
+      task: task.name, seed, navigation: link ? 'own' : 'rne', success: trial.outcome === 'done' && there && trial.person_bumps === 0,
+      outcome: trial.outcome, reason, time_s: trial.time_s, distance_m: trial.distance_m, bumps: trial.bumps, person_bumps: trial.person_bumps,
       error_m: trial.error_m ?? null, mapped_m2: mapped,
     };
   }
@@ -89,7 +93,7 @@
    * drives. `onSim(sim)` gets the simulation before it moves. Rejects when it cannot connect.
    */
   async function run({ RobotSim, WebSocketImpl, url, item, onSim, onLink, tick }) {
-    const sim = new RobotSim(JSON.stringify({ seed: item.seed, start: item.task.start }));
+    const sim = new RobotSim(JSON.stringify({ seed: item.seed, start: item.task.start, people: item.task.people || 0 }));
     let link = null;
     try {
       if (onSim) onSim(sim);
@@ -118,7 +122,7 @@
     const good = runs.filter((r) => r.success);
     return {
       runs: runs.length, successes: good.length, time_s: mean(good, 'time_s'), distance_m: mean(good, 'distance_m'),
-      bumps: runs.reduce((n, r) => n + r.bumps, 0),
+      bumps: runs.reduce((n, r) => n + r.bumps, 0), person_bumps: runs.reduce((n, r) => n + r.person_bumps, 0),
     };
   }
 
@@ -136,7 +140,7 @@
     if (bad.length) lines.push('', 'Not successful:', '');
     for (const r of bad) {
       const where = r.error_m !== null ? `, ${r.error_m.toFixed(2)} m from the goal` : r.mapped_m2 !== null ? `, ${r.mapped_m2.toFixed(0)} m² mapped` : '';
-      lines.push(`- ${r.name}, ${r.task}, seed ${r.seed}: ${r.outcome} after ${r.time_s.toFixed(1)} s${where}${r.reason ? ` (${r.reason.replace(/\s+/g, ' ')})` : ''}`);
+      lines.push(`- ${r.name}, ${r.task}, seed ${r.seed}: ${r.outcome} after ${r.time_s.toFixed(1)} s${where}${r.person_bumps ? ', touched a person' : ''}${r.reason ? ` (${r.reason.replace(/\s+/g, ' ')})` : ''}`);
     }
     return `${lines.join('\n')}\n`;
   }

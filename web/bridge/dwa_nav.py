@@ -27,6 +27,8 @@ GOAL_M = 0.1
 TURN_FIRST_RAD = 0.7  # further off the path's direction than this it turns in place
 STALL_S = 12.0  # without getting nearer
 HORIZON_S = 1.2
+THERE_M = 0.2  # a path that ends this near the goal is one to it
+NEAR_M = 1.2  # and this near is as good as it gets, for a goal inside furniture
 LOW_M = (0.03, 0.08)  # heights of things on the floor that the map leaves out...
 LOW_RANGE_M = 2.0  # ...seen this close, and remembered for...
 LOW_S = 30.0
@@ -176,15 +178,13 @@ class DwaNavigation:
                 self.nothing_left = 0 if path is not None else self.nothing_left + 1
                 if self.nothing_left >= 3:
                     return {"status": "done"}
-            if path is None and goal is not None:
-                return {"status": "failed", "reason": "no way to the goal"}
             self.path = path
         if self.path is None:
-            return None
+            return self.wait(now, math.inf) if goal is not None else None
         left = self.follow_from(pose)
         if left < GOAL_M:
             if goal is not None:
-                return {"status": "done"}
+                return self.wait(now, math.dist(self.path[-1], goal))
             self.been.append(self.path[-1])
             self.planned = -math.inf  # the next one
             self.least, self.since = math.inf, now
@@ -197,6 +197,14 @@ class DwaNavigation:
             self.been.append(self.path[-1])
             self.least, self.since = math.inf, now
         return {"command": self.steer(pose, f.info["command"]), "path": self.path[::4].tolist() + [self.path[-1].tolist()]}
+
+    def wait(self, now, short):
+        """At the end of a path that stops `short` of the goal: someone may be standing in the way."""
+        if short > THERE_M and now - self.since < STALL_S:
+            return None
+        if short < NEAR_M:
+            return {"status": "done"}
+        return {"status": "failed", "reason": "no way to the goal"}
 
     def look_down(self, f):
         """Remembers where the depth camera sees something low on the floor."""
