@@ -4,6 +4,8 @@
 import * as THREE from './vendor/three.js';
 import { OrbitControls, GLTFLoader } from './vendor/three.js';
 import * as share from './share.js';
+import { Look } from './look.js';
+import { Robot } from './robots.js';
 
 const { SCENES, PLATFORMS, startOf } = self.LidarSimScenes;
 const { readGlb, writeGlb, triangulateScene } = self.LidarSimGltf;
@@ -28,8 +30,9 @@ const TEXT = {
     s_connecting: '推定器に接続中…', s_still: '最初の 1.5 秒は静止しています…', s_slow: '推定器の返答を待っています…',
     back: '← シミュレータ一覧',
     model: '3D モデル', model_none: 'なし（箱と円柱）', model_bundled: 'シーンのモデル', model_file: '.glb ファイルから…',
+    rich: '影と反射', rich_off: '描画が遅いため、影と反射を切りました。', s_model: '3D モデルを読み込み中…',
     model_keep: 'モデルに加えて箱と円柱も残す', blockout: 'シーンのレイアウトをダウンロード（.glb）',
-    m_loading: (name) => `${name} を読み込み中…`,
+    m_loading: (name, mb) => `${name} を読み込み中…${mb ? ` ${mb} MB` : ''}`,
     m_info: (name, tris, mats, size) => `${name}: 三角形 ${tris.toLocaleString()}、マテリアル ${mats}、${size} m。LiDAR はこのモデルに当たり、プラットフォームは床の坂（30° まで）や段差（人 0.2 m、四足 0.15 m、車輪 0.05 m まで）に沿って進み、壁は通れません。`,
     m_blocked: (n) => `ルートの ${(n / 10).toFixed(1)} m 分がモデルでふさがっています（赤い点）。ルート沿いに幅を空けてください。`,
     m_clear: 'ルートは通れます。',
@@ -80,7 +83,8 @@ const TEXT = {
     p_wheeled: 'A wheeled robot, 0.6 m up: only a little vibration on a flat floor. RKO-LIO Mid-360 default preset.',
     p_quadruped: 'A quadruped trotting at 3 Hz, 0.45 m up: quick bob and sway. RKO-LIO walking preset.',
     p_cart: 'A cart, 1.0 m up, up to 4 m/s: fast, with vibration. RKO-LIO Mid-360 default preset.',
-    m_loading: (name) => `Loading ${name}…`,
+    m_loading: (name, mb) => `Loading ${name}…${mb ? ` ${mb} MB` : ''}`,
+    rich_off: 'Drawing was slow: shadows and reflections are off.', s_model: 'Loading the 3D model…',
     m_info: (name, tris, mats, size) => `${name}: ${tris.toLocaleString()} triangles, ${mats} materials, ${size} m. The LiDAR sees the model. The platform follows its floor up slopes (to 30°) and steps (a person 0.2 m, the quadruped 0.15 m, wheels 0.05 m), and cannot pass through its walls.`,
     m_blocked: (n) => `The model blocks ${(n / 10).toFixed(1)} m of the route (red dots): leave the route clear.`,
     m_clear: 'The route is clear.',
@@ -148,7 +152,8 @@ $('scene').addEventListener('change', () => {
   $('laps').value = SCENES[$('scene').value].laps;
   updateLabels();
   $('model').options[1].disabled = !SCENES[$('scene').value].model;
-  if (model?.source === 'bundled') loadModel();
+  // The new scene's boxes stand in until its model has loaded.
+  if ($('model').value === 'bundled') { dropModel(null); loadModel(); }
   else buildWorld(SCENES[$('scene').value]);
 });
 // --- world models (gltf.js; models/README.md) --------------------------------------------------
@@ -156,7 +161,9 @@ $('scene').addEventListener('change', () => {
 // 'file') }, or null for the scene's boxes and cylinders.
 let model = null;
 let modelNote = null;  // [key, ...args] of the model's line under the select
-let modelLoad = 0;
+let modelLoad = 0;     // counts loads: only the latest may finish
+let modelBusy = false;  // Start waits for the model
+let modelFetch = null;
 function showModelNote(key, ...args) {
   modelNote = key ? [key, ...args] : null;
   $('model-info').textContent = key ? tr(key, ...args) : '';
@@ -184,14 +191,14 @@ function clearModelView() {
   modelGroup.clear();
   blockedPoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
 }
-async function setModel(name, buffer, source) {
-  const id = ++modelLoad;
+async function setModel(name, buffer, source, id) {
   const mesh = readGlb(buffer);  // throws on a file the simulator cannot use
   if (!mesh.triangles) throw new Error('no triangles');
   // The view: three.js's loader, for textures and colours as authored.
   const gltf = await new GLTFLoader().parseAsync(buffer.slice(0), '');
   if (id !== modelLoad) return;
   clearModelView();
+  look.dress(gltf.scene, source === 'bundled');
   // Ceilings and roofs are scanned but not drawn: they would hide the view (models/README.md).
   gltf.scene.traverse((o) => {
     const names = [o.name, ...[].concat(o.material || []).map((mat) => mat.name)];
@@ -205,32 +212,69 @@ async function setModel(name, buffer, source) {
 }
 function dropModel(note) {
   modelLoad += 1;
+  modelFetch?.abort();
+  setBusy(false);
   model = null;
   clearModelView();
   showModelNote(note);
   buildWorld(SCENES[$('scene').value]);
 }
-async function loadModel(e) {
-  const choice = $('model').value;
-  const scene = SCENES[$('scene').value];
+function setBusy(busy) {
+  modelBusy = busy;
+  showStart();
+  if (!running && readyCount === 2) {
+    if (busy) setStatus('s_model');
+    else if (statusKey === 's_model') setStatus('s_ready');
+  }
+}
+/** The bytes at `url`; `progress` gets the megabytes so far. */
+async function download(url, signal, progress) {
+  const response = await fetch(url, { signal });
+  if (!response.ok) throw new Error(`${url}: HTTP ${response.status}`);
+  const chunks = [];
+  let bytes = 0;
+  for (const reader = response.body.getReader(); ;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    bytes += value.length;
+    progress((bytes / 1e6).toFixed(1));
+  }
+  return new Blob(chunks).arrayBuffer();
+}
+/** Runs `load(id)` as the latest load; a failure leaves the boxes and says why. */
+async function loading(load) {
+  modelFetch?.abort();
+  const id = ++modelLoad;
+  setBusy(true);
   try {
-    if (choice === 'file') {
-      // A file picker needs the user's click; a settings link cannot bring a file along.
-      if (e && e.isTrusted === false) { $('model').value = model?.source ?? ''; return; }
-      $('model-file').click();
-    } else if (choice === 'bundled') {
-      if (!scene.model) { $('model').value = ''; dropModel('m_none_bundled'); return; }
-      showModelNote('m_loading', scene.model);
-      const response = await fetch(scene.model);
-      if (!response.ok) throw new Error(`${scene.model}: HTTP ${response.status}`);
-      await setModel(scene.model, await response.arrayBuffer(), 'bundled');
-    } else {
-      dropModel(null);
-    }
+    await load(id);
+    if (id === modelLoad) setBusy(false);
   } catch (err) {
+    if (id !== modelLoad) return;  // a later load took over
     $('model').value = '';
     dropModel(null);
     showModelNote('m_error', String(err?.message ?? err));
+  }
+}
+function loadModel(e) {
+  const choice = $('model').value;
+  const scene = SCENES[$('scene').value];
+  if (choice === 'file') {
+    // A file picker needs the user's click; a settings link cannot bring a file along.
+    if (e && e.isTrusted === false) { $('model').value = model?.source ?? ''; return; }
+    $('model-file').click();
+  } else if (choice === 'bundled') {
+    if (!scene.model) { $('model').value = ''; dropModel('m_none_bundled'); return; }
+    loading(async (id) => {
+      modelFetch = new AbortController();
+      showModelNote('m_loading', scene.model);
+      const buffer = await download(scene.model, modelFetch.signal,
+        (mb) => { if (id === modelLoad) showModelNote('m_loading', scene.model, mb); });
+      if (id === modelLoad) await setModel(scene.model, buffer, 'bundled', id);
+    });
+  } else {
+    dropModel(null);
   }
 }
 $('model').addEventListener('change', loadModel);
@@ -238,14 +282,10 @@ $('model-file').addEventListener('change', async () => {
   const file = $('model-file').files[0];
   $('model-file').value = '';
   if (!file) { $('model').value = model?.source ?? ''; return; }
-  try {
+  await loading(async (id) => {
     showModelNote('m_loading', file.name);
-    await setModel(file.name, await file.arrayBuffer(), 'file');
-  } catch (err) {
-    $('model').value = '';
-    dropModel(null);
-    showModelNote('m_error', String(err?.message ?? err));
-  }
+    await setModel(file.name, await file.arrayBuffer(), 'file', id);
+  });
 });
 // A file input's dialog can close without a change event: put the select back on focus.
 window.addEventListener('focus', () => setTimeout(() => {
@@ -262,7 +302,10 @@ $('blockout').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 
-$('platform').addEventListener('change', () => { $('platform-hint').textContent = tr(`p_${$('platform').value}`); });
+$('platform').addEventListener('change', () => {
+  $('platform-hint').textContent = tr(`p_${$('platform').value}`);
+  if (!running) showRobot($('platform').value, startPose(SCENES[$('scene').value], $('platform').value));
+});
 for (const id of ['laps', 'imu', 'range', 'drift']) $(id).addEventListener('input', updateLabels);
 $('lang').addEventListener('click', () => { lang = lang === 'ja' ? 'en' : 'ja'; applyLanguage(); });
 
@@ -283,15 +326,11 @@ const canvas = $('view');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
 const scene3 = new THREE.Scene();
-scene3.background = new THREE.Color(0x0e1012);
 const camera = new THREE.PerspectiveCamera(55, 1, 0.1, 2000);
 camera.up.set(0, 0, 1);
 const controls = new OrbitControls(camera, canvas);
 controls.enableDamping = true;
-scene3.add(new THREE.HemisphereLight(0xdde6ee, 0x2a2622, 1.6));
-const sun = new THREE.DirectionalLight(0xffffff, 1.4);
-sun.position.set(30, -20, 60);
-scene3.add(sun);
+const look = new Look(renderer, scene3);
 
 const COLORS = {
   floor: 0x2a2e33, ground: 0x263228, wall: 0xb9c0c7, pillar: 0x9aa3ac, cabinet: 0x8c7a62, desk: 0x7d6a52,
@@ -299,6 +338,8 @@ const COLORS = {
   plant: 0x4f8a55, upright: 0x3d6fb3, beam: 0xd9822b, pallet: 0xb58b57, forklift: 0xe0b23c,
   building: 0x8e98a3, car: 0x7a8fb0, curb: 0x777777, bench: 0x8c7a62, trunk: 0x6b4f37, crown: 0x4d7f46, pole: 0xaaaaaa,
 };
+// Lines and points keep their colours whatever the light and the haze.
+const OVERLAY = { toneMapped: false, fog: false };
 // The scene's geometry: the primitives (worldGroup, rebuilt per scene) and a model (modelGroup).
 const worldRoot = new THREE.Group();
 scene3.add(worldRoot);
@@ -307,7 +348,7 @@ const modelGroup = new THREE.Group();
 // glTF is +Y up; the world is z-up.
 modelGroup.rotation.x = Math.PI / 2;
 worldRoot.add(worldGroup, modelGroup);
-const blockedPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xe5655b, size: 7, sizeAttenuation: false, depthTest: false }));
+const blockedPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xe5655b, size: 7, sizeAttenuation: false, depthTest: false, ...OVERLAY }));
 // Drawn over the model: the dots are inside what blocks the route.
 blockedPoints.renderOrder = 10;
 blockedPoints.frustumCulled = false;
@@ -366,11 +407,13 @@ function buildWorld(scene) {
   // The route, faintly.
   const route = scene.route.concat([scene.route[0]]).map(([x, y, z = 0]) => new THREE.Vector3(x, y, z + 0.02));
   worldGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(route),
-    new THREE.LineBasicMaterial({ color: 0x4b545d, transparent: true, opacity: 0.6 })));
-  const [x, y, yaw] = startOf(scene);
+    new THREE.LineBasicMaterial({ color: 0x4b545d, transparent: true, opacity: 0.6, ...OVERLAY })));
+  look.light(scene, !!model);
   cutAbove(scene, 0);
-  placePlatform([x, y, 1, 0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)]);
-  resetCamera([x, y, 1], yaw);
+  const platform = $('platform').value;
+  const pose = startPose(scene, platform);
+  showRobot(platform, pose);
+  resetCamera(pose, startOf(scene)[2]);
 }
 
 // A scene of several storeys is drawn up to under the slab over the platform's storey, so that it
@@ -379,6 +422,7 @@ function buildWorld(scene) {
 const cutPlane = { normal: new THREE.Vector3(0, 0, -1), constant: 0 };
 renderer.localClippingEnabled = true;
 let cutScene = null;
+let cutDrawn = 0;  // the cut the shadows were drawn with
 function clipWith(root, planes) {
   root.traverse((o) => { for (const mat of [].concat(o.material || [])) if (mat.clippingPlanes !== planes) { mat.clippingPlanes = planes; mat.needsUpdate = true; } });
 }
@@ -392,7 +436,10 @@ function cutAbove(scene, floor) {
     for (const mat of [mapMaterial, scanPoints.material]) { mat.clippingPlanes = planes; mat.needsUpdate = true; }
   }
   // Just under the beams of the slab above, following the platform up a ramp.
-  if (scene.storey_m) cutPlane.constant = floor + 0.75 * scene.storey_m;
+  if (scene.storey_m) {
+    cutPlane.constant = floor + 0.75 * scene.storey_m;
+    if (Math.abs(cutPlane.constant - cutDrawn) > 0.4 || floor === 0) { cutDrawn = cutPlane.constant; look.shadows(); }
+  }
 }
 
 /** A growing line or point buffer. */
@@ -435,36 +482,62 @@ class Growing {
     geometry.computeBoundingSphere();
   }
 }
-const line = (color, opacity = 1) => new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }));
+const line = (color, opacity = 1) => new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity, ...OVERLAY }));
 const truthLine = new Growing(line(0xd9dde1));
 const odomLine = new Growing(line(0xf0a04b, 0.9));
 const slamLine = new Growing(line(0x5aa9f0));
 for (const g of [truthLine, odomLine, slamLine]) { g.object.frustumCulled = false; scene3.add(g.object); }
 slamLine.object.position.z = 0.01;
 
-const scanPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xff5d8f, size: 0.035, sizeAttenuation: true }));
+const scanPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xff5d8f, size: 0.035, sizeAttenuation: true, ...OVERLAY }));
 scanPoints.frustumCulled = false;
 scene3.add(scanPoints);
-const loopLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe05ad0 }));
+const loopLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe05ad0, ...OVERLAY }));
 loopLines.frustumCulled = false;
 scene3.add(loopLines);
-const nodePoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0x5aa9f0, size: 6, sizeAttenuation: false }));
+const nodePoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0x5aa9f0, size: 6, sizeAttenuation: false, ...OVERLAY }));
 nodePoints.frustumCulled = false;
 scene3.add(nodePoints);
 
-// The platform: a cone pointing forward at the true pose.
-const platformMesh = new THREE.Group();
-const body = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.8, 16), new THREE.MeshLambertMaterial({ color: 0xe0835c }));
-body.rotation.z = -Math.PI / 2;
-platformMesh.add(body);
-const sensorMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.065, 20), new THREE.MeshLambertMaterial({ color: 0xe8eae6 }));
-sensorMesh.rotation.x = Math.PI / 2;
-sensorMesh.position.z = 0.1;
-platformMesh.add(sensorMesh);
-scene3.add(platformMesh);
-function placePlatform(pose) {
-  platformMesh.position.set(pose[0], pose[1], pose[2]);
-  platformMesh.quaternion.set(pose[3], pose[4], pose[5], pose[6]);
+// The platform (robots.js) at the true pose.
+let robot = null;
+let robotId = null;
+/** The sensor's pose at a scene's start. */
+function startPose(scene, platform) {
+  const [x, y, yaw] = startOf(scene);
+  return [x, y, PLATFORMS[platform].options.sensor_height_m, 0, 0, Math.sin(yaw / 2), Math.cos(yaw / 2)];
+}
+function showRobot(id, pose) {
+  if (robotId !== id) {
+    if (robot) { scene3.remove(robot.group); robot.dispose(); }
+    robot = new Robot(id, PLATFORMS[id].options.sensor_height_m);
+    robotId = id;
+    scene3.add(robot.group);
+  }
+  motion = null;
+  robot.place(pose);
+}
+// Frames come ten times a second: between two of them the platform glides from the one pose to
+// the next, a frame behind the scan.
+let motion = null;  // { from, to: { pose, t }, start, wall (ms) }
+function moveRobot(pose, t) {
+  const now = performance.now();
+  motion = motion
+    ? { from: motion.shown, to: { pose, t }, start: now, wall: Math.min(400, Math.max(1, 0.7 * motion.wall + 0.3 * (now - motion.start))), shown: motion.shown }
+    : { from: { pose, t }, to: { pose, t }, start: now, wall: 100, shown: { pose, t } };
+}
+/** The pose drawn now, or null before the first frame. */
+function glide() {
+  if (!motion) return null;
+  const { from, to } = motion;
+  const f = Math.min(1, (performance.now() - motion.start) / motion.wall);
+  const near = from.pose[3] * to.pose[3] + from.pose[4] * to.pose[4] + from.pose[5] * to.pose[5] + from.pose[6] * to.pose[6] < 0 ? -1 : 1;
+  const pose = to.pose.map((v, k) => (k < 3 ? from.pose[k] + f * (v - from.pose[k]) : (1 - f) * from.pose[k] * near + f * v));
+  const n = Math.hypot(...pose.slice(3));
+  for (let k = 3; k < 7; k++) pose[k] /= n;
+  motion.shown = { pose, t: from.t + f * (to.t - from.t) };
+  robot.place(pose, motion.shown.t);
+  return pose;
 }
 
 // The map: points of each submap under its pose-graph correction, all under the start transform.
@@ -483,7 +556,7 @@ function heightColor(z) {
   const u = s - i;
   return stops[i].map((c, k) => c + (stops[i + 1][k] - c) * u);
 }
-const mapMaterial = new THREE.PointsMaterial({ size: 0.045, vertexColors: true, sizeAttenuation: true });
+const mapMaterial = new THREE.PointsMaterial({ size: 0.045, vertexColors: true, sizeAttenuation: true, ...OVERLAY });
 function addMapPoints(submap, points, sensorHeight) {
   let cloud = submapClouds.get(submap);
   if (!cloud) {
@@ -514,15 +587,24 @@ function setSubmapMatrix(submap) {
 
 // --- camera ------------------------------------------------------------------------------------
 let followed = new THREE.Vector3();
+let chaseYaw = 0;
 function resetCamera(p, yaw) {
   followed.set(p[0], p[1], p[2]);
   controls.target.copy(followed);
   const mode = $('camera').value;
   if (mode === 'top') camera.position.set(p[0], p[1] - 0.01, p[2] + topHeight());
-  else camera.position.set(p[0] - 9 * Math.cos(yaw), p[1] - 9 * Math.sin(yaw), p[2] + 6);
+  else {
+    const [back, up] = chaseFrom();
+    camera.position.set(p[0] - back * Math.cos(yaw), p[1] - back * Math.sin(yaw), p[2] + up);
+  }
+  chaseYaw = yaw;
   controls.update();
 }
-let chaseYaw = 0;
+/** How far behind and above the platform the camera is: steeper indoors, to look over the walls. */
+function chaseFrom() {
+  const scene = SCENES[$('scene').value];
+  return scene.outdoor && !scene.storey_m ? [7.5, 4.8] : [4.6, 6.2];
+}
 /** How high the top view looks from: about half the scene's size. */
 function topHeight() {
   const [x0, y0, x1, y1] = SCENES[$('scene').value].bounds;
@@ -537,7 +619,8 @@ function followCamera(pose, dt) {
     let d = yaw - chaseYaw;
     d = Math.atan2(Math.sin(d), Math.cos(d));
     chaseYaw += d * Math.min(1, dt * 2.5);
-    const target = new THREE.Vector3(p.x - 8 * Math.cos(chaseYaw), p.y - 8 * Math.sin(chaseYaw), p.z + 5);
+    const [back, up] = chaseFrom();
+    const target = new THREE.Vector3(p.x - back * Math.cos(chaseYaw), p.y - back * Math.sin(chaseYaw), p.z + up);
     camera.position.lerp(target, Math.min(1, dt * 4));
     controls.target.lerp(p, Math.min(1, dt * 6));
   } else {
@@ -621,13 +704,13 @@ let latestErrors = null;
 let graphDirty = false;
 let behind = 0;
 
+function showStart() { $('start').disabled = running || modelBusy || readyCount < 2; }
 function onReady() {
   readyCount += 1;
+  showStart();
   if (readyCount === 2) {
     $('loading').hidden = true;
-    $('start').disabled = false;
-    setStatus('s_ready');
-    window.lidarSim.ready = true;
+    setStatus(modelBusy ? 's_model' : 's_ready');
   }
 }
 const onError = (message) => {
@@ -721,7 +804,7 @@ function startRun() {
   window.lidarSim.done = false;
   window.lidarSim.odometryDone = false;
   backendDone = false;
-  $('start').disabled = true;
+  showStart();
   $('results').disabled = false;
   $('stop').disabled = false;
   $('pause').disabled = false;
@@ -784,7 +867,7 @@ function onFrame(m) {
   }
   scanPoints.geometry.setAttribute('position', new THREE.BufferAttribute(scan, 3));
   scanPoints.geometry.computeBoundingSphere();
-  placePlatform(lastTruth);
+  moveRobot(lastTruth, m.t);
   cutAbove(SCENES[config.scene], Math.max(0.001, lastTruth[2] - config.sensorHeight));
   lastMs.sim = m.ms.sim;
   lastMs.odometry = m.ms.odometry;
@@ -903,7 +986,7 @@ function onDone() {
 }
 function finish() {
   running = false;
-  $('start').disabled = readyCount < 2;
+  showStart();
   $('stop').disabled = true;
   $('pause').disabled = true;
 }
@@ -991,20 +1074,41 @@ function resize() {
     drawChart();
   }
 }
+// Shadows and reflections: on until the user turns them off, or drawing is slow.
+let richChosen = false;
+let slowSince = null;
+let framesSince = 0;
+$('rich').addEventListener('change', () => { richChosen = true; $('rich-note').textContent = ''; look.setRich($('rich').checked); });
+function watchSpeed(t) {
+  if (richChosen || !look.rich || !model || modelBusy || document.hidden) { slowSince = null; return; }
+  if (slowSince === null) { slowSince = t + 1500; framesSince = 0; return; }  // past the first frames' compiling
+  if (t < slowSince) return;
+  framesSince += 1;
+  if (t - slowSince < 4000) return;
+  if (framesSince < 40) {  // under 10 frames a second
+    $('rich').checked = false;
+    look.setRich(false);
+    $('rich-note').textContent = tr('rich_off');
+  }
+  slowSince = t;
+  framesSince = 0;
+}
 let lastFrame = performance.now();
 function animate() {
   const t = performance.now();
   const dt = Math.min(0.1, (t - lastFrame) / 1000);
   lastFrame = t;
   resize();
-  if (lastTruth && running) followCamera(lastTruth, dt);
+  const shown = glide();
+  if (shown && running) followCamera(shown, dt);
+  watchSpeed(t);
   controls.update();
   renderer.render(scene3, camera);
   requestAnimationFrame(animate);
 }
 
 // For scripted checks (tools in this directory, or a browser console).
-window.lidarSim = { ready: false, done: false, errors: null, error: null, start: startRun, bag: requestBag };
+window.lidarSim = { get ready() { return readyCount === 2 && !modelBusy; }, done: false, errors: null, error: null, start: startRun, bag: requestBag };
 
 applyLanguage();
 $('laps').value = SCENES[$('scene').value].laps;
@@ -1061,4 +1165,5 @@ $('results').addEventListener('click', () => {
 window.lidarSim.results = results;
 $('model').options[1].disabled = !SCENES[$('scene').value].model;
 buildWorld(SCENES[$('scene').value]);
+if ($('model').value === 'bundled' && !modelBusy && !model) loadModel();
 requestAnimationFrame(animate);
