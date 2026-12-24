@@ -20,7 +20,8 @@ import { haveNumpy, python, serveCode, withEstimator } from '../bridge/testing.m
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const { SCENES, PLATFORMS, startOf, sceneJson, blockedRoute } = require('./scenes.js');
+const { SCENES, PLATFORMS, withFittings, startOf, sceneJson, blockedRoute } = require('./scenes.js');
+const { FITTINGS } = require('./tunnel.js');
 const { readGlb, writeGlb, triangulateScene, sceneSim } = require('./gltf.js');
 const { Autopilot } = require('./autopilot.js');
 const { SHAPES, MAX_MOVERS, sceneMovers, startStates } = require('./movers.js');
@@ -134,6 +135,31 @@ test('the autopilot completes each route on an ideal platform without touching a
   }
 });
 
+test('the tunnel\'s fittings: more of them are the same ones and some others, all along both bores', () => {
+  const plain = withFittings(SCENES.tunnel, 0);
+  const key = (b) => JSON.stringify(b);
+  let last = new Set(plain.boxes.map(key));
+  const bare = last.size;
+  for (let percent = 10; percent <= 100; percent += 10) {
+    const scene = withFittings(SCENES.tunnel, percent / 100);
+    const now = new Set(scene.boxes.map(key));
+    assert.ok([...last].every((k) => now.has(k)), `${percent} %: one has gone`);
+    const share = (now.size - bare) / FITTINGS.length;
+    assert.ok(Math.abs(share - percent / 100) < 0.07, `${percent} %: ${share}`);
+    // The model is the same tunnel: as many triangles more as there are fittings more.
+    assert.ok(scene.mesh().indices.length > plain.mesh().indices.length);
+    last = now;
+  }
+  assert.equal(last.size - bare, FITTINGS.length);
+  assert.deepEqual(withFittings(SCENES.tunnel, 1).mesh(), SCENES.tunnel.mesh());
+  // Half of them leave no long stretch of a bore bare.
+  for (const bore of [0, 1]) {
+    const xs = FITTINGS.filter((f) => f.bore === bore && f.share <= 0.5).map((f) => f.x).sort((a, b) => a - b);
+    assert.ok(xs.every((x, i) => i === 0 || x - xs[i - 1] < 20), `bore ${bore}: ${xs}`);
+  }
+  assert.equal(withFittings(SCENES.office, 0.3), SCENES.office);
+});
+
 /** Points every 0.25 m along a closed path. */
 function* along(path) {
   for (let i = 0; i < path.length; i++) {
@@ -213,9 +239,9 @@ let modules = null;
 const getModules = () => (modules ||= loadModules());
 
 /** One run as the page does it (with place recognition, the page's default). */
-async function run({ scene: sceneId, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, drift = 0, movers = 0 }) {
+async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, drift = 0, movers = 0 }) {
   const m = await getModules();
-  const scene = SCENES[sceneId];
+  const scene = withFittings(SCENES[sceneId], fittings);
   const platform = PLATFORMS[platformId];
   const start = startOf(scene);
   const options = JSON.stringify({ ...platform.options, start, seed });
@@ -588,20 +614,21 @@ test('a model of the office casts and drives like its boxes, and a blocking mode
   assert.ok(r.errors.slam.ate < 0.15, `SLAM ATE ${r.errors.slam.ate}`);
 });
 
-/** A scene's bundled model (models/<scene>.glb), read as the page reads it. */
+/** A scene's model (models/<scene>.glb, or the one it generates), read as the page reads it. */
 function bundledModel(scene) {
+  if (scene.mesh) return readGlb(writeGlb(scene.mesh()));
   const b = fs.readFileSync(path.join(here, scene.model));
   return readGlb(b.buffer.slice(b.byteOffset, b.byteOffset + b.length));
 }
 
 test('bundled models are within the contract and leave the route clear', { skip: !haveModules && 'run build.sh --node first' }, async () => {
   const m = await getModules();
-  const scenes = Object.values(SCENES).filter((s) => s.model);
+  const scenes = Object.values(SCENES).filter((s) => s.model || s.mesh);
   assert.ok(scenes.length);
   for (const scene of scenes) {
     const model = bundledModel(scene);
     assert.ok(model.triangles <= 300000, `${scene.id}: ${model.triangles} triangles`);
-    assert.ok(fs.statSync(path.join(here, scene.model)).size <= 20e6, `${scene.id}: over 20 MB`);
+    if (scene.model) assert.ok(fs.statSync(path.join(here, scene.model)).size <= 20e6, `${scene.id}: over 20 MB`);
     const table = JSON.stringify(model.materialTable.map(({ color, ...lidar }) => lidar));
     for (const id of scene.platforms) {
       const options = JSON.stringify({ ...PLATFORMS[id].options, start: startOf(scene) });
@@ -670,6 +697,25 @@ function hillyCampus(amp) {
     materialTable: [...m.materialTable, { name: 'ground', reflectivity: 0.25 }],
   };
 }
+
+test('road tunnel, cart: bare, the odometry slips along it; with its fittings, it holds', { skip: (!haveModules && 'run build.sh --node first') || (!full && 'LIDAR_SIM_FULL=1') }, async () => {
+  // Out through the first bore.
+  const drive = async (fittings) => {
+    const r = await run({ scene: 'tunnel', fittings, platform: 'cart', model: bundledModel(withFittings(SCENES.tunnel, fittings)), seconds: 60, backend: false });
+    report(`tunnel/cart, ${100 * fittings} % of the fittings`, r);
+    assert.ok(!r.collided);
+    assert.ok(r.errors.distance > 160, `${r.errors.distance} m`);
+    return r;
+  };
+  const bare = await drive(0);
+  assert.ok(bare.errors.odometry.final > 20, `final error ${bare.errors.odometry.final} in a bare tunnel`);
+  // It slips along the tunnel and nowhere else.
+  const last = bare.truth.outputs.at(-1);
+  const [is, was] = [bare.truth.toWorld(last.pose), bare.truth.truthAt(last.t)];
+  assert.ok(Math.abs(is[1] - was[1]) < 3 && Math.abs(is[2] - was[2]) < 3, `at ${is.slice(0, 3)}, truly ${was.slice(0, 3)}`);
+  const fitted = await drive(1);
+  assert.ok(fitted.errors.odometry.final < 2, `final error ${fitted.errors.odometry.final} with all fittings`);
+});
 
 test('parking garage, cart: up two storeys and down again, no loop between floors', { skip: (!haveModules && 'run build.sh --node first') || (!full && 'LIDAR_SIM_FULL=1') }, async () => {
   const r = await run({ scene: 'garage', platform: 'cart', model: bundledModel(SCENES.garage) });
@@ -859,8 +905,7 @@ test('the example estimator tracks a lap of the office over the bridge, and the 
 test('movers start where the page draws them, and their paths are clear in the models too', { skip: !haveModules && 'run build.sh --node first' }, async () => {
   const { LidarSim } = await getModules();
   for (const [id, scene] of Object.entries(SCENES)) {
-    const file = fs.readFileSync(path.join(here, scene.model));
-    const mesh = readGlb(file.buffer.slice(file.byteOffset, file.byteOffset + file.length));
+    const mesh = bundledModel(scene);
     const table = JSON.stringify(mesh.materialTable.map(({ color, ...lidar }) => lidar));
     for (const kind of new Set(Object.values(scene.traffic.lanes).map((lane) => lane.shape))) {
       // A platform of the mover's size, to ask where it fits.

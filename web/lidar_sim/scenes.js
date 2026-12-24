@@ -8,14 +8,18 @@
 // scene has a closed route the autopilot follows; it starts at route[0] facing route[1] and comes
 // back past the start, so the SLAM can close loops. A route point's third value is the floor's
 // height there, for scenes with more than one storey (`storey_m`). `outdoor` gives daylight and a sky.
+// `fittings` is the share of the tunnel's fittings that is there (tunnel.js, withFittings), and
+// `mesh()` makes a scene's detailed model where it is generated and not a file (`model`).
 // `traffic` holds the closed paths its people and vehicles can take (movers.js).
 //
 // Everything is built from a seeded generator, so a scene is the same on every load.
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.LidarSimScenes = factory();
-})(typeof self !== 'undefined' ? self : this, function () {
+  if (typeof module === 'object' && module.exports) module.exports = factory(require('./tunnel.js'));
+  else root.LidarSimScenes = factory(root.LidarSimTunnel);
+})(typeof self !== 'undefined' ? self : this, function (tunnels) {
   'use strict';
+
+  const { tunnel } = tunnels;
 
   function rng(seed) {
     let s = seed >>> 0;
@@ -474,7 +478,10 @@
     },
   };
 
-  const SCENES = { office: office(), warehouse: warehouse(), campus: campus(), garage: garage() };
+  const SCENES = { office: office(), warehouse: warehouse(), campus: campus(), garage: garage(), tunnel: tunnel(Builder, rng) };
+
+  /** A scene with a share (0 to 1) of its fittings; the scene itself if it has none to take away. */
+  const withFittings = (scene, share) => (scene.fittings === undefined ? scene : tunnel(Builder, rng, share));
 
   /** The start pose [x, y, yaw] of a scene: route[0], facing route[1]. */
   function startOf(scene) {
@@ -512,5 +519,5 @@
     return out;
   }
 
-  return { SCENES, PLATFORMS, startOf, sceneJson, blockedRoute, rng };
+  return { SCENES, PLATFORMS, withFittings, startOf, sceneJson, blockedRoute, rng };
 });

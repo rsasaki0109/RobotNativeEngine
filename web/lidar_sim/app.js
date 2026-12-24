@@ -7,7 +7,7 @@ import * as share from './share.js';
 import { Look } from './look.js';
 import { Robot, Crowd } from './robots.js';
 
-const { SCENES, PLATFORMS, startOf } = self.LidarSimScenes;
+const { SCENES, PLATFORMS, withFittings, startOf } = self.LidarSimScenes;
 const { readGlb, writeGlb, triangulateScene } = self.LidarSimGltf;
 const { Track, compose } = self.LidarSimPipeline;
 const { sceneMovers, startStates } = self.LidarSimMovers;
@@ -21,7 +21,9 @@ const TEXT = {
     drive_auto: 'ルートを自動走行', drive_manual: '手動（W A S D または矢印キー）', laps: '周回数',
     movers: '動く人と車',
     movers_n: (n) => (n ? `${n}` : 'なし'),
-    movers_hint: 'シーンの中を人・車・フォークリフトが動き回ります。LiDAR にも当たるので、地図に通った跡が残ります。SLAM は動かないものを手がかりに位置を合わせるので、誤差は数 cm しか変わりません。ぶつかりそうなときは、向こうが待ちます。',
+    movers_hint: 'シーンの中を人・車・フォークリフトが動き回ります。LiDAR にも当たるので、地図に通った跡が残ります。SLAM は動かないものを手がかりに位置を合わせるので、誤差は数 cm しか変わりません（手がかりの少ないトンネルでは数十 cm 増えます）。ぶつかりそうなときは、向こうが待ちます。',
+    fittings: 'トンネルの設備',
+    fittings_hint: '照明・ジェットファン・標識・消火栓・非常口のうち、どれだけを付けるかです。何もないトンネルはどこも同じ形に見えるので、LiDAR では前後の位置が決まらず、オドメトリはトンネルに沿って滑ります。減らすと、どこで崩れるかを見られます。',
     h_sensors: 'センサ', imu_noise: 'IMU ノイズとバイアス', range_noise: 'LiDAR 測距ノイズ（1σ）', seed: '乱数シード',
     h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
     place_hint: 'オドメトリがずれていても再訪を見つけます。倉庫の通路のような似た場所は、ドリフトゲート（オドメトリの向きのずれで説明できる分しか補正を許さない）で除きます。オフではオドメトリの位置の近くだけを探します。',
@@ -125,21 +127,32 @@ let recording = null;  // { frames, bytes, full, finished } of the last recorded
 let bagWaiters = [];
 
 // --- controls ----------------------------------------------------------------------------------
+let fitted = null;  // the last scene with fittings, as its slider had it
+/** The scene of the controls: the tunnel with its share of fittings. */
+function chosenScene() {
+  const scene = SCENES[$('scene').value];
+  if (scene.fittings === undefined) return scene;
+  const share = Number($('fittings').value) / 100;
+  if (fitted?.fittings !== share) fitted = withFittings(scene, share);
+  return fitted;
+}
 function fillSelects() {
   const scene = $('scene').value || 'office';
   $('scene').innerHTML = '';
   for (const s of Object.values(SCENES)) $('scene').add(new Option(s.name[lang], s.id, false, s.id === scene));
   const platform = $('platform').value;
   $('platform').innerHTML = '';
-  for (const id of SCENES[$('scene').value].platforms) {
+  for (const id of chosenScene().platforms) {
     $('platform').add(new Option(PLATFORMS[id].name[lang], id, false, id === platform));
   }
   $('platform-hint').textContent = tr(`p_${$('platform').value}`);
+  $('fittings-row').hidden = chosenScene().fittings === undefined;
 }
 function updateLabels() {
   $('movers-out').textContent = tr('movers_n', Number($('movers').value));
   $('laps-out').textContent = $('laps').value;
   $('imu-out').textContent = `× ${Number($('imu').value).toFixed(1)}`;
+  $('fittings-out').textContent = `${$('fittings').value} %`;
   $('drift-out').textContent = `${Number($('drift').value).toFixed(1)}° / 100 m`;
   $('range-out').textContent = `${Number($('range').value).toFixed(1)} cm`;
 }
@@ -154,12 +167,19 @@ $('estimator').addEventListener('change', showEstimator);
 $('scene').addEventListener('change', () => {
   $('platform').value = '';
   fillSelects();
-  $('laps').value = SCENES[$('scene').value].laps;
+  $('laps').value = chosenScene().laps;
   updateLabels();
-  $('model').options[1].disabled = !SCENES[$('scene').value].model;
+  $('model').options[1].disabled = !hasModel();
   // The new scene's boxes stand in until its model has loaded.
   if ($('model').value === 'bundled') { dropModel(null); loadModel(); }
-  else buildWorld(SCENES[$('scene').value]);
+  else buildWorld(chosenScene());
+});
+const hasModel = () => !!(chosenScene().model || chosenScene().mesh);
+$('fittings').addEventListener('change', () => {
+  if (chosenScene().fittings === undefined) return;
+  // The model that is shown stays until the next is made.
+  if ($('model').value === 'bundled') loadModel();
+  else buildWorld(chosenScene());
 });
 // --- world models (gltf.js; models/README.md) --------------------------------------------------
 // The model in use: { name, buffer (the GLB), mesh (readGlb's triangles), source ('bundled' or
@@ -213,7 +233,7 @@ async function setModel(name, buffer, source, id) {
   model = { name, buffer, mesh, source };
   $('model').value = source;
   showModelNote('m_info', ...modelSummary());
-  buildWorld(SCENES[$('scene').value]);
+  buildWorld(chosenScene());
 }
 function dropModel(note) {
   modelLoad += 1;
@@ -222,7 +242,7 @@ function dropModel(note) {
   model = null;
   clearModelView();
   showModelNote(note);
-  buildWorld(SCENES[$('scene').value]);
+  buildWorld(chosenScene());
 }
 function setBusy(busy) {
   modelBusy = busy;
@@ -264,14 +284,18 @@ async function loading(load) {
 }
 function loadModel(e) {
   const choice = $('model').value;
-  const scene = SCENES[$('scene').value];
+  const scene = chosenScene();
   if (choice === 'file') {
     // A file picker needs the user's click; a settings link cannot bring a file along.
     if (e && e.isTrusted === false) { $('model').value = model?.source ?? ''; return; }
     $('model-file').click();
   } else if (choice === 'bundled') {
-    if (!scene.model) { $('model').value = ''; dropModel('m_none_bundled'); return; }
+    if (!hasModel()) { $('model').value = ''; dropModel('m_none_bundled'); return; }
     loading(async (id) => {
+      if (scene.mesh) {
+        await setModel(scene.name[lang], writeGlb(scene.mesh()), 'bundled', id);
+        return;
+      }
       modelFetch = new AbortController();
       showModelNote('m_loading', scene.model);
       const buffer = await download(scene.model, modelFetch.signal,
@@ -296,9 +320,9 @@ $('model-file').addEventListener('change', async () => {
 window.addEventListener('focus', () => setTimeout(() => {
   if ($('model').value === 'file' && model?.source !== 'file') $('model').value = model?.source ?? '';
 }, 500));
-$('model-keep').addEventListener('change', () => buildWorld(SCENES[$('scene').value]));
+$('model-keep').addEventListener('change', () => buildWorld(chosenScene()));
 $('blockout').addEventListener('click', () => {
-  const scene = SCENES[$('scene').value];
+  const scene = chosenScene();
   const glb = writeGlb(triangulateScene(scene, { reflectivity: { floor: 0.3, ground: 0.25, wall: 0.6, building: 0.55 } }));
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([glb], { type: 'model/gltf-binary' }));
@@ -309,10 +333,10 @@ $('blockout').addEventListener('click', () => {
 
 $('platform').addEventListener('change', () => {
   $('platform-hint').textContent = tr(`p_${$('platform').value}`);
-  if (!running) showRobot($('platform').value, startPose(SCENES[$('scene').value], $('platform').value));
+  if (!running) showRobot($('platform').value, startPose(chosenScene(), $('platform').value));
 });
-for (const id of ['laps', 'movers', 'imu', 'range', 'drift']) $(id).addEventListener('input', updateLabels);
-for (const id of ['movers', 'seed']) $(id).addEventListener('change', () => { if (!running) showCrowd(SCENES[$('scene').value]); });
+for (const id of ['laps', 'movers', 'fittings', 'imu', 'range', 'drift']) $(id).addEventListener('input', updateLabels);
+for (const id of ['movers', 'seed']) $(id).addEventListener('change', () => { if (!running) showCrowd(chosenScene()); });
 $('lang').addEventListener('click', () => { lang = lang === 'ja' ? 'en' : 'ja'; applyLanguage(); });
 
 let statusKey = 's_ready';
@@ -645,12 +669,12 @@ function resetCamera(p, yaw) {
 }
 /** How far behind and above the platform the camera is: steeper indoors, to look over the walls. */
 function chaseFrom() {
-  const scene = SCENES[$('scene').value];
+  const scene = chosenScene();
   return scene.outdoor && !scene.storey_m ? [7.5, 4.8] : [4.6, 6.2];
 }
 /** How high the top view looks from: about half the scene's size. */
 function topHeight() {
-  const [x0, y0, x1, y1] = SCENES[$('scene').value].bounds;
+  const [x0, y0, x1, y1] = chosenScene().bounds;
   return Math.max(30, Math.min(110, 0.55 * Math.max(x1 - x0, y1 - y0)));
 }
 function followCamera(pose, dt) {
@@ -747,7 +771,10 @@ let latestErrors = null;
 let graphDirty = false;
 let behind = 0;
 
-function showStart() { $('start').disabled = running || modelBusy || readyCount < 2; }
+function showStart() {
+  $('start').disabled = running || modelBusy || readyCount < 2;
+  $('fittings').disabled = running;
+}
 function onReady() {
   readyCount += 1;
   showStart();
@@ -809,11 +836,12 @@ function clearRun() {
 function startRun() {
   runId += 1;
   const sceneId = $('scene').value;
-  const scene = SCENES[sceneId];
+  const scene = chosenScene();
   config = {
     run: runId, scene: sceneId, platform: $('platform').value, seed: Number($('seed').value) || 0,
     imuNoise: Number($('imu').value), rangeNoise: Number($('range').value) / 100,
     drift: Number($('drift').value), movers: Number($('movers').value),
+    ...(scene.fittings !== undefined && { fittings: scene.fittings }),
     backend: $('backend').checked, manual: $('drive').value === 'manual', laps: Number($('laps').value),
     speed: Number($('speed').value), record: $('record').checked,
     estimator: $('estimator').value === 'bridge' ? { name: '' } : null,  // null: RKO-LIO
@@ -825,7 +853,7 @@ function startRun() {
   showEstimator();
   buildWorld(scene);
   clearRun();
-  mapHeight = { campus: [0, 10], warehouse: [0, 8], garage: [0, 9] }[sceneId] ?? [0, 2.6];
+  mapHeight = { campus: [0, 10], warehouse: [0, 8], garage: [0, 9], tunnel: [0, 7] }[sceneId] ?? [0, 2.6];
   drawBelow = scene.drawBelow;
   const channel = new MessageChannel();
   if (config.backend) {
@@ -911,7 +939,7 @@ function onFrame(m) {
   scanPoints.geometry.setAttribute('position', new THREE.BufferAttribute(scan, 3));
   scanPoints.geometry.computeBoundingSphere();
   moveRobot(lastTruth, m.t, m.movers);
-  cutAbove(SCENES[config.scene], Math.max(0.001, lastTruth[2] - config.sensorHeight));
+  cutAbove(chosenScene(), Math.max(0.001, lastTruth[2] - config.sensorHeight));
   lastMs.sim = m.ms.sim;
   lastMs.odometry = m.ms.odometry;
   behind = m.behind;
@@ -1154,14 +1182,14 @@ function animate() {
 window.lidarSim = { get ready() { return readyCount === 2 && !modelBusy; }, done: false, errors: null, error: null, start: startRun, bag: requestBag };
 
 applyLanguage();
-$('laps').value = SCENES[$('scene').value].laps;
+$('laps').value = chosenScene().laps;
 updateLabels();
 
 // --- links and results (share.js) -------------------------------------------------------------
 // What a settings link carries: the world, the sensors, the SLAM and the speed, in the order
 // they depend on each other (a scene sets its platforms and laps). Not an estimator's address: a
 // link must not choose where the data goes.
-const SHARED = ['scene', 'platform', 'drive', 'laps', 'movers', 'model', 'model-keep', 'imu', 'range', 'seed', 'estimator', 'drift', 'backend', 'place', 'speed'];
+const SHARED = ['scene', 'platform', 'drive', 'laps', 'movers', 'fittings', 'model', 'model-keep', 'imu', 'range', 'seed', 'estimator', 'drift', 'backend', 'place', 'speed'];
 let linkNote = null;
 const settingsLink = () => share.link(location.href, document, 'lidar_sim', SHARED);
 function showLink(url, note) {
@@ -1208,7 +1236,7 @@ $('results').addEventListener('click', () => {
   if (r) share.downloadJson(document, `lidar_sim_${config.scene}_${config.platform}_seed${config.seed}_results.json`, r);
 });
 window.lidarSim.results = results;
-$('model').options[1].disabled = !SCENES[$('scene').value].model;
-buildWorld(SCENES[$('scene').value]);
+$('model').options[1].disabled = !hasModel();
+buildWorld(chosenScene());
 if ($('model').value === 'bundled' && !modelBusy && !model) loadModel();
 requestAnimationFrame(animate);

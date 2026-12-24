@@ -2,7 +2,7 @@
 
 A browser page, on Pages at
 <https://rsasaki0109.github.io/RobotNativeEngine/lidar_sim/>, that carries a
-simulated Livox Mid-360 and its IMU through an office, a warehouse, a parking
+simulated Livox Mid-360 and its IMU through an office, a warehouse, a road tunnel, a parking
 garage or a campus and runs [lidar_slam](https://github.com/rsasaki0109/lidar_slam)'s RKO-LIO
 odometry and graph_based_slam backend on what they record, against exact ground
 truth. It needs no sensor, bag or ROS.
@@ -48,11 +48,11 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   z-up frame, and a scene's boxes and cylinders as a GLB.
 - `models/`: world models, and the contract a model has to meet
   (`models/README.md`), with a brief per scene for an AI modelling tool.
-- `scenes.js`: the four scenes and their routes, and the four platforms.
+- `scenes.js`: the five scenes and their routes, and the four platforms.
   - Scenes: an office floor (a ring corridor around rooms, with doors, pillars
     and furniture), a warehouse (rack rows with pallets at random heights, and
     a route through the middle aisles), a campus outdoors (buildings, trees,
-    lamp posts, parked cars), and a parking garage of three storeys, one above the
+    lamp posts, parked cars), a road tunnel (`tunnel.js`, below), and a parking garage of three storeys, one above the
     other on the same plan, with the route up two ramps (16 %) to the open deck and
     back down. A route's points carry a floor height there, and the page cuts the
     view above the storey the platform is on.
@@ -114,11 +114,44 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   away), so the odometry's extrinsics are the identity. It reports acceleration
   in g, as the Mid-360's does.
 
+## The road tunnel
+
+Two straight bores of 160 m, out through one and back through the other, with a yard to turn in at
+either end. **Tunnel fittings** sets how many of the 110 lamps, jet fans, signs, hydrant cabinets
+and emergency exits are there, from none to all.
+
+A tunnel is the textbook hard place for LiDAR SLAM. The lining is the same all along, so a scan
+gives the height, the distance to the walls and the heading, but not how far in the platform is.
+What gives that is what sticks out of the lining, and the portals while they are in range. Take
+the fittings away and the odometry slips along the tunnel, taking itself to be slower than it is.
+
+The cart, two laps (842 m), in the detailed model at seed 1. The slip is largest at the far end of
+the first bore; on the way back it slips the other way, so part of it cancels:
+
+| Fittings | Largest odometry error on the first lap | Odometry ATE / final | SLAM ATE / final |
+|---|---|---|---|
+| 100 % | 0.6 m | 0.37 / 1.11 m | 0.23 / 0.18 m, 8 loops |
+| 100 %, 8 cars | 1.1 m | 0.96 / 2.84 m | 0.80 / 0.44 m, 6 loops |
+| 50 % | 16 m | 8.0 / 2.6 m | 8.0 / 2.9 m, 7 loops |
+| none | 123 m | 39 / 50 m | 39 / 50 m, 4 loops |
+
+Over one lap with other seeds, the largest error was 0.5 to 1.7 m with all fittings (seeds 1 to 3,
+some with cars), 9 to 16 m with half and 86 to 123 m with none. The loops close on the second lap.
+With all or half of the fittings each one joined two places within a few metres of each other. In
+the bare tunnel they joined places up to 87 m apart: there is nothing to tell them by. The cars,
+which the scans see move along the one direction that is hard to tell, cost more here than in the
+other scenes.
+
+`tunnel.js` generates the detailed model on the page, so there is no file to load and it follows
+the slider. The fittings come in a fixed order, spread over the length: a higher setting has the
+same ones and some more. The page draws the lining from inside only, and the hill cut away, to
+look into the bores from above.
+
 ## People and vehicles on the move
 
 **People and vehicles on the move** puts up to 12 of them in the scene: cars and people on the
 campus and on the garage's lowest storey, forklifts and people in the warehouse, people in the
-office. At 0, the default, the data and the estimates are those of a world that stands still. A settings link
+office, cars that overtake in the tunnel. At 0, the default, the data and the estimates are those of a world that stands still. A settings link
 carries the number; the random seed varies where they start and how fast they are.
 
 - Each follows a closed path of its scene on the scene's floor. Ten times a second it looks 3 s ahead and
@@ -129,7 +162,7 @@ carries the number; the random seed varies where they start and how fast they ar
   so a passing car is smeared over the 0.1 s of a frame, by up to 0.5 m. Walking legs swing.
 - The SLAM is not told: what moves goes into the scan matching, and leaves a trail in the map.
 
-They hardly disturb the SLAM here: enough of the world stands still. The ATE in metres, odometry
+But for the tunnel (above), they hardly disturb the SLAM here: enough of the world stands still. The ATE in metres, odometry
 / SLAM, in the detailed models (seed 1, the default laps):
 
 | Movers | 0 | 4 | 8 | 12 |
@@ -237,7 +270,7 @@ themselves where the page draws fewer than 10 frames a second. How the page draw
 the platform in it (`robots.js`), changes nothing the LiDAR sees: it scans the model file as it
 is, and not its own platform.
 
-Each scene has one, on the floor plan of its boxes, modelled by Codex Astra from the brief and
+Each scene but the tunnel, which makes its own (below), has one, on the floor plan of its boxes, modelled by Codex Astra from the brief and
 generated by a script in `models/src/`:
 
 - `models/office.glb`: furnished rooms and a dressed corridor (173,100 triangles).

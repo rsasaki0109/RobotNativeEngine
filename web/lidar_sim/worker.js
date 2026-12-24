@@ -5,7 +5,8 @@
 //
 // In:  start { run, scene, platform, seed, imuNoise, rangeNoise, drift (degrees per 100 m added to
 //              the odometry's heading, pipeline.js Drift), movers (how many people and vehicles
-//              move in the scene, movers.js), backend (bool), manual, laps,
+//              move in the scene, movers.js), fittings (0 to 1, for the tunnel: the share of its
+//              fittings that is there, tunnel.js), backend (bool), manual, laps,
 //              speed, estimatorUrl (null for RKO-LIO; else the WebSocket of your own estimator,
 //              bridge.js), record (bool: a ROS 2 bag, rosbag.js), port (a MessagePort to the backend
 //              worker, with backend), model (optional: { name, buffer (a GLB's ArrayBuffer),
@@ -22,7 +23,7 @@
 /* global importScripts, wasm_bindgen, createSlamModule, LidarSimScenes, LidarSimAutopilot,
    LidarSimPipeline, RneBridgeClient, LidarSimBridge, LidarSimGltf, LidarSimBag, LidarSimMovers */
 'use strict';
-importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js', 'movers.js');
+importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'tunnel.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js', 'movers.js');
 
 const MAX_AHEAD = 50;
 const SLOW_ANSWER_MS = 2000;
@@ -95,8 +96,8 @@ async function start(m) {
     }
     estimator = mine;
   }
-  const { SCENES, PLATFORMS, startOf, sceneJson } = LidarSimScenes;
-  const scene = SCENES[m.scene];
+  const { SCENES, PLATFORMS, withFittings, startOf, sceneJson } = LidarSimScenes;
+  const scene = withFittings(SCENES[m.scene], m.fittings);
   const platform = PLATFORMS[m.platform];
   const startPose = startOf(scene);
   const options = Object.assign({}, platform.options, {
@@ -136,6 +137,7 @@ async function start(m) {
       range_noise_m: String(m.rangeNoise), added_drift_deg_per_100m: `${m.drift || 0} (on the page only: the estimate here is without it)`, manual: String(!!m.manual), laps: String(m.laps || scene.laps),
       rko_lio_preset: estimator ? 'none' : platform.preset, sensor_options: options,
       movers: String(movers ? movers.movers.length : 0),
+      ...(scene.fittings !== undefined && { fittings: String(scene.fittings) }),
       model: m.model ? `${m.model.name}${m.model.keepScene ? ' + scene' : ''}` : 'none',
     },
   }) : null;
