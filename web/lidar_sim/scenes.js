@@ -8,6 +8,7 @@
 // scene has a closed route the autopilot follows; it starts at route[0] facing route[1] and comes
 // back past the start, so the SLAM can close loops. A route point's third value is the floor's
 // height there, for scenes with more than one storey (`storey_m`). `outdoor` gives daylight and a sky.
+// `traffic` holds the closed paths its people and vehicles can take (movers.js).
 //
 // Everything is built from a seeded generator, so a scene is the same on every load.
 (function (root, factory) {
@@ -141,6 +142,18 @@
       // Points above this height are scanned and mapped but not drawn (they would hide the view).
       drawBelow: 2.6,
       route: [[c, c], [W - c, c], [W - c, H - c], [c, H - c]],
+      // Clockwise in the corridor, against the platform; and through the doors of two rooms.
+      traffic: {
+        order: ['corridor', 'rooms', 'corridor', 'corridor'],
+        lanes: {
+          corridor: { shape: 'person', path: [[1.7, 1.7], [1.7, 24.8], [36.6, 24.8], [36.6, 1.7]] },
+          rooms: {
+            shape: 'person',
+            path: [[9.95, 24.8], [17.05, 24.8], [17.05, 20.9], [16.1, 20.2], [16, 17.3], [15, 16.95], [13, 17.2],
+              [10.9, 17.6], [10.8, 20.4], [9.75, 21.2], [9.95, 22.3]],
+          },
+        },
+      },
       laps: 2,
       platforms: ['handheld', 'wheeled', 'quadruped'],
     };
@@ -195,6 +208,15 @@
       drawBelow: 8.0,
       // Around the racks, then through the middle aisles (y = 16.25 and 27.25), crossing itself.
       route: [[9, 4], [51, 4], [51, 16.25], [9, 16.25], [9, 27.25], [51, 27.25], [51, 37.5], [9, 37.5]],
+      // Forklifts around the middle racks, on the inner side of the aisles; people around the others.
+      traffic: {
+        order: ['forklift', 'north', 'south', 'south', 'north', 'forklift', 'north', 'south'],
+        lanes: {
+          forklift: { shape: 'forklift', path: [[10.3, 17.8], [52, 17.8], [52, 25.7], [10.3, 25.7]] },
+          north: { shape: 'person', path: [[9.95, 28.9], [51.9, 28.9], [51.9, 38.5], [9.95, 38.5]] },
+          south: { shape: 'person', path: [[9.95, 2.95], [51.9, 2.95], [51.9, 14.9], [9.95, 14.9]] },
+        },
+      },
       laps: 2,
       platforms: ['wheeled', 'handheld', 'cart'],
     };
@@ -250,6 +272,16 @@
       bounds: [-20, -10, 120, 95],
       drawBelow: Infinity,
       route: road,
+      // Cars the way the platform goes; people on the pavements and over the crossings.
+      traffic: {
+        order: ['road', 'south', 'road', 'east', 'north'],
+        lanes: {
+          road: { shape: 'car', path: road },
+          south: { shape: 'person', path: [[20, 8.8], [61.5, 8.8], [61.5, -1.5], [20, -1.5]] },
+          east: { shape: 'person', path: [[91.3, 35], [101.7, 35], [101.7, 66.7], [91.3, 66.7]] },
+          north: { shape: 'person', path: [[33.5, 81.7], [33.5, 91.7], [65.5, 91.7], [65.5, 81.7]] },
+        },
+      },
       laps: 1,
       platforms: ['cart', 'handheld', 'quadruped'],
     };
@@ -375,6 +407,15 @@
         [RX1, DOWN, S], [E, DOWN, S], [E, SO, S], [W, SO, S], [W, DOWN, S], [RX0, DOWN, S],
         [RX1, DOWN, 0], [E, DOWN, 0], [E, N, 0], [W, N, 0],
       ],
+      // On the lowest storey: cars around the aisles, people across them to their cars.
+      traffic: {
+        order: ['aisle', 'across', 'west', 'across'],
+        lanes: {
+          aisle: { shape: 'car', path: [[W, SO], [E, SO], [E, N], [W, N]] },
+          across: { shape: 'person', path: [[11.5, 23.2], [36.3, 23.2], [36.3, 7], [11.5, 7]] },
+          west: { shape: 'person', path: [[2.8, 8], [6.6, 8], [6.6, 26.4], [2.8, 26.4]] },
+        },
+      },
       laps: 1,
       platforms: ['handheld', 'wheeled', 'quadruped', 'cart'],
     };
@@ -471,5 +512,5 @@
     return out;
   }
 
-  return { SCENES, PLATFORMS, startOf, sceneJson, blockedRoute };
+  return { SCENES, PLATFORMS, startOf, sceneJson, blockedRoute, rng };
 });
