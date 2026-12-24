@@ -17,7 +17,11 @@
   'use strict';
 
   const LENGTH = 160;
-  const BORES = [0, 16];        // the bores' centre lines (y): out along +x, back along -x
+  // The bores' centre lines (y): out along +x, back along -x. They look the same, and 16 m apart
+  // the SLAM now and then closed a loop from one to the other, within what its drift gate allows
+  // after 400 m; 28 m apart (as real twin bores are, for the rock between them) it does not.
+  const BORES = [0, 28];
+  const BAY = (BORES[1] - BORES[0]) / 2;
   const RADIUS = 5.2;           // the lining's arc and the height of its centre
   const AXIS_Z = 1.6;
   const HALF = Math.sqrt(RADIUS * RADIUS - AXIS_Z * AXIS_Z);  // half the width at the road
@@ -67,22 +71,22 @@
     const rand = rng(71);
     const E = LENGTH;
     const boxes = [  // [x0, x1, y0, y1, z0, z1, kind]
-      [-9.5, -2, 5.6, 10.4, 0, 3.2, 'hut'],
-      [-52, -36, -4, 12, 0, 7.5, 'building'],
-      [-46, -38, 18, 30, 0, 4.5, 'building'],
-      [E + 2, E + 9.5, 6.2, 8.6, 0, 2.6, 'truck'],
-      [E + 36, E + 46, 10, 34, 0, 11, 'building'],
-      [E + 3, E + 6.5, 9.4, 10.6, 0, 1.4, 'generator'],
+      [-9.5, -2, 9, 18, 0, 3.2, 'hut'],
+      [-52, -36, -6, 12, 0, 7.5, 'building'],
+      [-46, -38, 20, 34, 0, 4.5, 'building'],
+      [E + 2, E + 9.5, 8.2, 10.6, 0, 2.6, 'truck'],
+      [E + 36, E + 46, 14, 40, 0, 11, 'building'],
+      [E + 3, E + 6.5, 16.4, 17.6, 0, 1.4, 'generator'],
     ];
-    const poles = [[-24, -7.6], [-12, -7.6], [-24, 23.6], [-9, 23.6], [E + 8, -7.6], [E + 24, -7.6], [E + 16, 23.6]];
+    const poles = [[-24, -7.6], [-12, -7.6], [-24, Y1 - 1.4], [-9, Y1 - 1.4], [E + 8, -7.6], [E + 24, -7.6], [E + 16, Y1 - 1.4]];
     const trees = [];
     const wood = (x0, x1, y0, y1, n) => {
       for (let i = 0; i < n; i++) trees.push([x0 + rand() * (x1 - x0), y0 + rand() * (y1 - y0), 0.8 + rand() * 0.7, Math.floor(rand() * 1e6)]);
     };
     wood(-58, -4, -32, -13, 12);
-    wood(-34, -4, 29, 46, 7);
+    wood(-34, -4, 41, 58, 7);
     wood(E + 4, E + 40, -34, -13, 8);
-    wood(E + 4, E + 32, 30, 50, 11);
+    wood(E + 4, E + 32, 43, 60, 11);
     // Concrete barriers round the yards, 3.8 m long with gaps between.
     const barriers = [];
     for (const [from, to] of [[-YARD, -1], [E + 1, E + YARD]]) {
@@ -229,7 +233,7 @@
     });
     const flat = (name, points, at) => m.face(name, ...(out > 0 ? points : points.slice().reverse()).map(([y, z]) => [at, y, z]));
     BORES.forEach((c, bore) => {
-      const [left, right] = [bore ? c + 9 : c + 8, bore ? c - 8 : c - 9];
+      const [left, right] = [bore ? c + 9 : c + BAY, bore ? c - BAY : c - 9];
       const edge = ([y, z]) => {
         const [dy, dz] = [y, z - AXIS_Z];
         const t = Math.min(...[dy > 1e-9 ? (left - c) / dy : dy < -1e-9 ? (right - c) / dy : Infinity,
@@ -315,7 +319,7 @@
   function yardMesh(m, y, rng) {
     const rect = (name, x0, x1, y0, y1, z) => m.face(name, [x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]);
     const E = LENGTH;
-    const [X0, X1, OUT0, OUT1] = [-60, E + 60, -40, 56];
+    const [X0, X1, OUT0, OUT1] = [-60, E + 60, -40, 68];
     // The yards' asphalt and the grass round them; the hill's cut beside and between the bores.
     for (const [a, b] of [[-YARD, 0], [E, E + YARD]]) {
       rect('asphalt', a, b, Y0, Y1, 0);
@@ -338,14 +342,14 @@
       line(0, 23.5, Y1 - 5.05, Y1 - 4.9);
       line(23.5, 23.65, Y0 + 4.9, Y1 - 4.9);
       for (let a = 1; a < 16; a += 4) for (const c of BORES) line(a, a + 2, c - 0.07, c + 0.07);
-      for (let p = 1; p < 15; p += 4) line(17, 17.14, p, p + 2);
+      for (let p = 1; p < BORES[1] - 1; p += 4) line(17, 17.14, p, p + 2);
     }
     for (const [x, p, along] of y.barriers) {
       const profile = [[-0.3, 0], [0.3, 0], [0.3, 0.1], [0.12, 0.35], [0.08, 0.85], [-0.08, 0.85], [-0.12, 0.35], [-0.3, 0.1]];
       m.prism('barrier concrete', profile, along ? (u, v, t) => [x + u, p + 1.9 - 3.8 * t, v] : (u, v, t) => [x - 1.9 + 3.8 * t, p + u, v]);
     }
     for (const [x, p] of y.poles) {
-      const s = p > 8 ? -1 : 1;
+      const s = p > BAY ? -1 : 1;
       m.post('steel grey', x, p, 0.2, 0, 0.5);
       m.post('steel grey', x, p, 0.08, 0.5, 7.5);
       m.box('steel grey', x - 0.05, x + 0.05, Math.min(p, p + s * 1.8), Math.max(p, p + s * 1.8), 7.4, 7.5);
@@ -395,7 +399,7 @@
     const yard = yards(rng);
     const b = new Builder();
     const slab = (x0, x1, y0, y1, z0, z1, kind, extra) => b.box((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2, x1 - x0, y1 - y0, z1 - z0, kind, 0, extra);
-    slab(-60, LENGTH + 60, -40, 56, -0.1, 0, 'ground');
+    slab(-60, LENGTH + 60, -40, 68, -0.1, 0, 'ground');
     for (const c of BORES) {
       for (const s of [-1, 1]) {
         slab(0, LENGTH, Math.min(c + s * HALF, c + s * (HALF + 0.4)), Math.max(c + s * HALF, c + s * (HALF + 0.4)), 0, CROWN, 'wall');
@@ -403,7 +407,7 @@
       }
       slab(0, LENGTH, c - HALF - 0.4, c + HALF + 0.4, CROWN, CROWN + 0.4, 'ceiling', { hidden: true });
       for (const [x0, x1] of [[-0.6, 0], [LENGTH, LENGTH + 0.6]]) {
-        const [l, r] = [c ? c - 8 : c - 9, c ? c + 9 : c + 8];
+        const [l, r] = [c ? c - BAY : c - 9, c ? c + 9 : c + BAY];
         slab(x0, x1, l, c - HALF, 0, PORTAL_Z, 'wall');
         slab(x0, x1, c + HALF, r, 0, PORTAL_Z, 'wall');
         slab(x0, x1, c - HALF, c + HALF, CROWN, PORTAL_Z, 'wall');
@@ -431,8 +435,9 @@
       ...b.build(),
       bounds: [-YARD - 2, Y0 - 2, LENGTH + YARD + 2, Y1 + 2],
       drawBelow: Infinity,
-      // In the left lane, keeping left: out through one bore and back through the other.
-      route: [[-turn, A + LANE], [LENGTH + turn, A + LANE], [LENGTH + turn, B - LANE], [-turn, B - LANE]],
+      // From the middle of a yard, in the left lane: out through one bore, back through the other,
+      // and over the first metres again the same way.
+      route: [[-turn, BAY], [-turn, A + LANE], [LENGTH + turn, A + LANE], [LENGTH + turn, B - LANE], [-turn, B - LANE]],
       // Cars overtake in the other lane.
       traffic: {
         order: ['road'],
