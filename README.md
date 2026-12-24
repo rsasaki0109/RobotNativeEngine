@@ -161,10 +161,10 @@ state. Task gates and regeneration commands are in
     <td width="50%" align="center">
       <picture>
         <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/showcase-openarm.png">
-        <img src="docs/media/showcase-openarm.gif" alt="Official OpenArm v2 bimanual robot picking a block, handing it to the other gripper, and placing it on a target pad under delayed joint-feedback control with live telemetry" width="460">
+        <img src="docs/media/showcase-openarm.gif" alt="Official OpenArm v2 bimanual robot picking up a canister, handing it to the other gripper, and standing it on a target pad under delayed joint-feedback control with live telemetry" width="460">
       </picture>
       <br><b>OpenArm v2 · bimanual control</b><br>
-      <sub>18-axis typed feedback, an IK-solved pick / handoff / place cycle gated on real fingertip contact, and exact Rapier replay over 1,400 steps. <a href="docs/media/showcase-openarm.json">metadata</a> · <a href="examples/90_showcase_captures/openarm.rs">source</a></sub>
+      <sub>18-axis typed feedback, an IK-solved pick / handoff / place cycle gated on real fingertip contact, and exact Rapier replay over 960 steps. <a href="docs/media/showcase-openarm.json">metadata</a> · <a href="examples/90_showcase_captures/openarm.rs">source</a></sub>
     </td>
     <td width="50%" align="center">
       <picture>

@@ -335,7 +335,7 @@ fn encode_gif(frames_dir: &Path, gif_path: &Path, frame_count: usize) -> Result<
     // is intentionally below the threshold visible at poster scale; the
     // poster itself remains the untouched GPU PNG.
     let filter = format!(
-        "fps={FPS},noise=alls=1:allf=t,scale={WIDTH}:{HEIGHT}:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=32:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3"
+        "fps={FPS},noise=alls=1:allf=t,scale={WIDTH}:{HEIGHT}:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=64:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3"
     );
     let status = std::process::Command::new("ffmpeg")
         .args([
@@ -366,7 +366,7 @@ fn encode_gif(frames_dir: &Path, gif_path: &Path, frame_count: usize) -> Result<
 
 fn ffmpeg_command(environment_id: &str, frame_count: usize) -> String {
     format!(
-        "ffmpeg -y -loglevel error -framerate {FPS} -i target/rne-showcase-{environment_id}/frame-%03d.png -frames:v {frame_count} -vf 'fps={FPS},noise=alls=1:allf=t,scale={WIDTH}:{HEIGHT}:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=32:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3' -loop 0 docs/media/showcase-{environment_id}.gif"
+        "ffmpeg -y -loglevel error -framerate {FPS} -i target/rne-showcase-{environment_id}/frame-%03d.png -frames:v {frame_count} -vf 'fps={FPS},noise=alls=1:allf=t,scale={WIDTH}:{HEIGHT}:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=64:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3' -loop 0 docs/media/showcase-{environment_id}.gif"
     )
 }
 

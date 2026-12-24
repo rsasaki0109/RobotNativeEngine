@@ -51,6 +51,9 @@ const YAW_RATE_GAIN_N_S: f64 = 30.0;
 const SWING_STIFFNESS_N_PER_M: f64 = 400.0;
 const SWING_DAMPING_N_S_PER_M: f64 = 12.0;
 const RAIBERT_GAIN_S: f64 = 0.1;
+/// Trunk levelling (see [`UnitreeGo2ModelTrot::with_level_trunk`]).
+const PITCH_TRIM_GAIN_N_PER_RAD_S: f64 = 40.0;
+const MAX_PITCH_TRIM_N: f64 = 40.0;
 /// Standing: horizontal spring holding the base where standing began, and the
 /// heading loop's gain.
 const STAND_POSITION_GAIN_N_PER_M: f64 = 1000.0;
@@ -83,6 +86,9 @@ pub struct UnitreeGo2ModelTrot {
     /// Seconds over which a walk eases its command in from standing; zero
     /// walks at the full command from the first step.
     command_ease_in_s: f64,
+    level_trunk: bool,
+    /// Lift moved from each rear stance foot to each front one, in newtons.
+    pitch_trim_n: f64,
 }
 
 /// One leg's kinematic state, read from the simulated link frames.
@@ -168,6 +174,8 @@ impl UnitreeGo2ModelTrot {
             stand_anchor: None,
             walk_start_step: None,
             command_ease_in_s: 0.0,
+            level_trunk: false,
+            pitch_trim_n: 0.0,
         }
     }
 
@@ -190,6 +198,15 @@ impl UnitreeGo2ModelTrot {
         if seconds.is_finite() && seconds >= 0.0 {
             self.command_ease_in_s = seconds;
         }
+        self
+    }
+
+    /// Keeps the trunk level while trotting. The hip-height springs alone leave the
+    /// Go2 about 6 degrees nose-down; with this set, the trunk's pitch is integrated
+    /// into a lift added to the front feet and taken from the rear ones. It settles
+    /// over about eight seconds; a faster trim makes the trunk rock. Off by default.
+    pub fn with_level_trunk(mut self) -> Self {
+        self.level_trunk = true;
         self
     }
 
@@ -332,8 +349,14 @@ impl UnitreeGo2ModelTrot {
         let stance_count = phases.iter().filter(|p| **p < DUTY).count().max(1) as f64;
         let stance_s = GAIT_PERIOD_S * DUTY;
         let mut torques: Vec<UrdfJointTorqueTarget<'_>> = Vec::with_capacity(12);
-        for (index, names) in LEGS.iter().enumerate() {
-            let leg = Leg::read(sim, *names);
+        let legs = LEGS.map(|names| Leg::read(sim, names));
+        if self.level_trunk {
+            self.pitch_trim_n = (self.pitch_trim_n
+                - facing.y.asin() * PITCH_TRIM_GAIN_N_PER_RAD_S
+                    / UNITREE_GO2_MODEL_TROT_CONTROL_HZ)
+                .clamp(-MAX_PITCH_TRIM_N, MAX_PITCH_TRIM_N);
+        }
+        for (index, leg) in legs.iter().enumerate() {
             let hip = leg.origins[1];
             let force = if phases[index] < DUTY {
                 self.in_stance[index] = true;
@@ -341,6 +364,11 @@ impl UnitreeGo2ModelTrot {
                 let hip_height = hip.y - leg.foot.y;
                 let hip_rise_rate = -leg.foot_velocity_rel().y;
                 let lift = self.mass_kg * GRAVITY_M_S2 / stance_count
+                    + if index < 2 {
+                        self.pitch_trim_n
+                    } else {
+                        -self.pitch_trim_n
+                    }
                     + HEIGHT_STIFFNESS_N_PER_M * (STANCE_HEIGHT_M - hip_height)
                     - HEIGHT_DAMPING_N_S_PER_M * hip_rise_rate;
                 let velocity_error = velocity_cmd - flat_velocity;
@@ -390,6 +418,37 @@ impl UnitreeGo2ModelTrot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn level_trunk_takes_out_the_nose_down_lean() {
+        let path = crate::asset_path::bundled_asset_path(
+            std::path::Path::new("scenes").join("unitree_go2_jump.rne.scene.toml"),
+        );
+        // Mean trunk pitch over the last two of ten seconds, in degrees.
+        let lean_deg = |level: bool| {
+            let mut sim = UrdfSceneSim::from_scene_path(&path).expect("spawn the Go2");
+            let mut trot = UnitreeGo2ModelTrot::stand_up(&mut sim).with_command_ease_in_s(1.0);
+            if level {
+                trot = trot.with_level_trunk();
+            }
+            let command = UnitreeGo2TrotCommand {
+                forward_speed_m_s: 0.5,
+                yaw_rate_rad_s: 0.0,
+            };
+            let mut sum = 0.0;
+            for step in 0..5000 {
+                trot.step(&mut sim, command);
+                if step >= 4000 {
+                    let nose = sim.named_transform("base").expect("base").rotation * Vec3::X;
+                    sum += nose.y.asin().to_degrees();
+                }
+            }
+            sum / 1000.0
+        };
+        // Measured: -5.6 and -0.4 degrees.
+        assert!(lean_deg(false) < -4.0);
+        assert!(lean_deg(true).abs() < 1.5);
+    }
 
     #[test]
     fn trots_backward_for_ten_seconds() {

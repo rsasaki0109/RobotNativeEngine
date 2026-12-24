@@ -15,7 +15,7 @@ const HEIGHT: u32 = 480;
 const INSET_WIDTH: u32 = 300;
 const INSET_HEIGHT: u32 = 225;
 const INSET_BORDER: u32 = 4;
-const FRAME_COUNT: usize = 66;
+const FRAME_COUNT: usize = 84;
 const STEPS_PER_FRAME: usize = 4;
 const CLEAR_COLOR: [f32; 4] = [0.025, 0.04, 0.07, 1.0];
 

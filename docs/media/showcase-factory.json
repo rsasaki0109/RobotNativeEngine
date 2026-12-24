@@ -20,8 +20,8 @@
     "frame_count": 80,
     "frame_pattern": "target/rne-showcase-factory/frame-%03d.png",
     "gif_path": "docs/media/showcase-factory.gif",
-    "gif_bytes": 2449169,
-    "gif_sha256": "9400a552f641c70bfcf547e627a7bd59a43b688f7db8d9e438f2b8ac17d18331",
+    "gif_bytes": 3917130,
+    "gif_sha256": "7d6b1eee8fcec1956c61af1ab376e18c23db5454157432df19968962f2b1c35a",
     "poster_path": "docs/media/showcase-factory.png",
     "poster_bytes": 236361,
     "poster_sha256": "5233d407c18f84531526ba4af20b2823e01baead3d97e4abcd57b952534a5aeb",
@@ -192,7 +192,7 @@
     ],
     "unique_render_hashes": 80,
     "duplicate_adjacent_frames": 0,
-    "ffmpeg_command": "ffmpeg -y -loglevel error -framerate 10 -i target/rne-showcase-factory/frame-%03d.png -frames:v 80 -vf 'fps=10,noise=alls=1:allf=t,scale=960:540:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=32:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3' -loop 0 docs/media/showcase-factory.gif"
+    "ffmpeg_command": "ffmpeg -y -loglevel error -framerate 10 -i target/rne-showcase-factory/frame-%03d.png -frames:v 80 -vf 'fps=10,noise=alls=1:allf=t,scale=960:540:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=64:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3' -loop 0 docs/media/showcase-factory.gif"
   },
   "camera": {
     "fov_y_rad": 0.7853981633974483,

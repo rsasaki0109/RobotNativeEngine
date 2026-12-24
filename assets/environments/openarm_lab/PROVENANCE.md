@@ -33,8 +33,8 @@ visual. All physics geometry stays in the scene.
 
 Run `cargo test --locked -p showcase_captures --example 90_showcase_captures lab_fits`
 to check the loaded geometry against the budgets, workcell and camera clearance.
-The 1,400-step OpenArm smoke run and its replay produced the same final state
-digest before and after the visual change, `0xed8dc5d85f21071e`.
+The lab is visual only. The 960-step OpenArm smoke run and its replay end at the
+same state digest, `0x92b6c6a13dbd9c94`.
 
 ## License
 
