@@ -2,8 +2,8 @@
 
 A browser page, on Pages at
 <https://rsasaki0109.github.io/RobotNativeEngine/robot_sim/>, with a wheeled
-robot and an arm in a furnished apartment, simulated with Rapier physics. The
-robot knows the apartment only through its own sensors. It builds its map and
+robot and an arm in a furnished apartment or an office, simulated with Rapier
+physics. The robot knows the place only through its own sensors. It builds its map and
 localizes with RNE's 2D SLAM, plans and drives with RNE's costmaps and planners,
 explores with RNE's frontier explorer, and finds, picks up, carries and puts
 down objects on its own, with a gripper that holds them by its pads' friction.
@@ -15,13 +15,18 @@ Everything below is one WebAssembly module, `sim/` (Rust), in a Web Worker.
 The page (`app.js`, three.js) only draws what the worker sends and passes on the
 controls.
 
-- **The world** (`sim/src/world.rs`) is a 10 × 8 m apartment with three rooms
+- **The apartment** (`sim/src/world.rs`) is a 10 × 8 m apartment with three rooms
   joined by 1.1 m doorways. The living room has a sofa, a coffee table, a TV
   stand, a bookshelf, a side table and a plant. The kitchen has a counter, a
   fridge, and a dining table on legs with two chairs. The bedroom has a bed, a
   wardrobe and a desk. There is a 1.5 kg cardboard box the robot can push, and
   four 5 cm, 100 g cubes: two on the coffee table, one on the dining table and
   one on the floor.
+- **The office** (`sim/src/office.rs`), chosen under *Place* (`place` in the
+  options), is 14 × 10 m. A 1.6 m wide corridor joins three rooms alike and a
+  meeting room, through 1 m doorways, with cubicles (one a dead end), a break
+  room, and a store that is reached only by a passage 1 m wide and an aisle
+  0.85 m wide. It has the same four cubes and box.
 - **The robot** (`sim/src/robot.rs`, `sim/src/arm.rs`) is one Rapier
   multibody. It is moved only by motors, with no kinematic shortcuts:
   - **Base:** a 0.48 × 0.38 m chassis on two 8 cm wheels with a 0.44 m track,
@@ -74,9 +79,11 @@ controls.
     off. A goal it makes no progress towards for 12 s is given up as failed.
   - What walks around is planned around while the LiDAR sees it on floor that the
     map has as free, and comes off the depth layer once the LiDAR's beams pass
-    where it stood. With no way to the goal, the robot waits up to 20 s for one,
-    and after 3 s forgets the depth layer more than 1 m away, as people may
-    have left while out of sight.
+    where it stood.
+  - With no way to the goal at the usual 6 cm beyond the footprint, one at 1 cm
+    is taken. With none there either, the robot waits up to 20 s. After 3 s it
+    forgets the depth layer more than 1 m away, as people may have left while out
+    of sight, and turns on the spot to look at the rest again.
   - **Explore** asks `rne_explore`'s information-gain `Explorer` for frontiers
     until none is left.
 - **Pick and place** (`sim/src/perception.rs`, `sim/src/manip.rs`) uses the
@@ -122,7 +129,7 @@ controls.
 - **Drive by hand:** W A S D or the arrow keys.
 - **Click a goal:** click the floor or furniture in the 3D view, or a point
   on the robot's map.
-- **Explore:** map the whole apartment.
+- **Explore:** map the whole place.
 - **Arm:** Stow folds the arm over the base. Ready reaches forward. Carry
   holds the hand above the front of the base, for driving with something. The three
   sliders and *Move the hand there* place the point between the fingers in the
@@ -184,9 +191,10 @@ own SLAM pose and map, and waits for a speed and a turn rate.
 
 ## Evaluate a navigation
 
-**Run the evaluation** on the page drives twelve tasks (`bench.js`): seven goals, an
-exploration, and four goals with three people walking around, each from a fresh start with an empty map. With your own
-navigation connected, it and RNE's planners drive the same ones. The same runs
+**Run the evaluation** on the page drives the tasks (`bench.js`) of the chosen place, each from
+a fresh start with an empty map. The apartment has twelve: seven goals, an
+exploration, and four goals with three people walking around. The office has
+eight: four, one and three. With your own navigation connected, it and RNE's planners drive the same ones. The same runs
 from the command line, several at a time:
 
 ```bash
@@ -195,11 +203,13 @@ node web/robot_sim/bench/run.mjs --own ws://localhost:8765 --out results.json
 ```
 
 `--seeds 1,2,3` (the default) sets the runs of each task; the seed sets the
-sensors' noise. `--only bedroom,explore` picks tasks, and `--no-rne` leaves out
+sensors' noise. `--only bedroom,explore` picks tasks, `--place office` those of a place
+(otherwise all), and `--no-rne` leaves out
 RNE's planners. The page's runs are those of seeds 1, 2, ..., with the same numbers.
 
 - **Success:** the navigation says it is done in time, and the robot really is
-  within 25 cm of the goal. An exploration must have seen 55 m² of floor.
+  within 25 cm of the goal. An exploration must have seen 55 m² of floor,
+  or 90 m² in the office.
   Touching a person on the way fails the drive.
 - **Time and distance** are simulated, and means over the successful drives.
   Compare them only where both succeed as often.
@@ -221,20 +231,30 @@ bumps into furniture; nobody was touched):
 | bedroom-to-shelf | 5/5 · 26.0 s · 10.2 m · 0 | 5/5 · 25.6 s · 11.9 m · 0 |
 | explore | 5/5 · 41.9 s · 16.5 m · 0 | 5/5 · 28.8 s · 14.1 m · 0 |
 | people-bedroom | 3/5 · 19.7 s · 8.1 m · 0 | 5/5 · 19.7 s · 8.5 m · 0 |
-| people-kitchen | 4/5 · 31.7 s · 12.9 m · 0 | 2/5 · 35.1 s · 16.0 m · 0 |
-| people-kitchen-to-bedroom | 2/5 · 33.4 s · 13.4 m · 0 | 5/5 · 38.3 s · 13.9 m · 0 |
-| people-bedroom-to-shelf | 5/5 · 26.6 s · 10.5 m · 0 | 4/5 · 38.5 s · 15.5 m · 0 |
-| **All** | 54/60 · 22.6 s · 9.0 m · 0 | 56/60 · 23.9 s · 10.4 m · 0 |
+| people-kitchen | 4/5 · 31.7 s · 12.9 m · 0 | 4/5 · 42.0 s · 19.2 m · 0 |
+| people-kitchen-to-bedroom | 2/5 · 33.4 s · 13.4 m · 0 | 5/5 · 52.2 s · 18.7 m · 0 |
+| people-bedroom-to-shelf | 5/5 · 27.3 s · 10.6 m · 0 | 5/5 · 37.3 s · 16.2 m · 0 |
+| office-room | 5/5 · 27.7 s · 10.3 m · 0 | 5/5 · 29.2 s · 13.4 m · 0 |
+| office-next-room | 3/5 · 20.8 s · 8.1 m · 0 | 5/5 · 29.4 s · 13.7 m · 0 |
+| office-cubicle | 5/5 · 32.4 s · 13.9 m · 0 | 5/5 · 28.9 s · 13.3 m · 0 |
+| office-store | 4/5 · 78.4 s · 32.9 m · 0 | 5/5 · 31.7 s · 13.8 m · 0 |
+| office-explore | 3/5 · 144.4 s · 49.5 m · 0 | 5/5 · 162.6 s · 72.5 m · 0 |
+| office-people-room | 2/5 · 61.9 s · 20.7 m · 0 | 1/5 · 21.9 s · 10.2 m · 0 |
+| office-people-cubicle | 1/5 · 42.3 s · 17.0 m · 0 | 2/5 · 87.3 s · 34.5 m · 1 |
+| office-people-store | 1/5 · 69.7 s · 27.7 m · 0 | 4/5 · 75.7 s · 30.9 m · 0 |
+| **All** | 78/100 · 33.0 s · 12.8 m · 0 | 91/100 · 37.9 s · 16.5 m · 1 |
 
-Without people the tasks tell apart how fast a navigation is; with them, whether
-it arrives at all. Both lose drives in the same ways: someone stands in a doorway
-or by the goal for too long, or was mapped there and has gone since. Five runs of
-a task are few: a difference of one or two there says little.
+In the apartment without people the tasks tell apart how fast a navigation is;
+with people, and in the office, whether it arrives at all. The example keeps 6 cm
+from everything when it plans, and so finds some of the office's narrow ways shut.
+With people, both lose drives in the same ways: someone stands in the way for too
+long, or was mapped there and has gone since, or the way round takes too long. Five
+runs of a task are few: a difference of one or two there says little.
 
 ## People
 
 **People walking around** (0 to 3; `people` in the options) puts people on
-routes through the apartment (`sim/src/people.rs`). The robot is not told about
+routes through the place (`sim/src/people.rs`). The robot is not told about
 them: the LiDAR sees their legs, and the depth camera what is in view. The page
 shows them as they really are.
 
@@ -242,7 +262,8 @@ shows them as they really are.
   come from the seed.
 - A person stops for the robot, or for another person, less than a metre ahead,
   and turns back after 2 to 4 s. Nobody walks into a robot that stands still, so
-  a contact is the robot's doing. They do not step aside.
+  a contact is the robot's doing. They do not step aside. In the office's
+  corridor they keep to the north side, which leaves the robot just room to pass.
 
 ## Apartment visuals
 
@@ -250,7 +271,8 @@ The page shows the worker's shapes immediately. Each body gets a local
 [generated model](models/PROVENANCE.md) as its download finishes. A missing or
 invalid file leaves the original shapes in place. Restart shares downloads,
 geometry, materials and textures. A late result can only replace shapes on a
-body still in the scene.
+body still in the scene. The office and the people have no models, and stay
+shapes.
 
 Both goal and placement clicks use the closest fixed collider in the view,
 excluding the transparent walls. These shapes remain available for picking
@@ -315,6 +337,7 @@ The tests (`sim/tests/robot_sim.rs`) check that:
   base to a goal, is scored by the truth, and moves nothing once it is done;
 - people walk clear of the furniture, never into a standing robot, and the LiDAR
   sees them; driving into one counts; the robot gets past them to another room;
+- in the office, the robot gets down the passage to the store without a bump;
 - a run repeats exactly;
 - the depth camera never sees the robot.
 
@@ -336,4 +359,5 @@ externref table.
   between the chairs, which can be reached from hardly more than one place.
 - The fingertips can brush the surface while putting a cube down, which counts
   as a bump.
-- The world is one fixed apartment.
+- The apartment and the office are fixed plans.
+- Finding a cube in the office can take minutes of searching.

@@ -9,7 +9,7 @@
 //      arm { preset } | arm { q: [5] } | reach { x, y, z, yaw } | gripper { closed }
 //      pick { item }, place { x, y }, fetch { item, x, y }  (on its own; x, y a world point)
 //      speed { factor }, pause { paused }
-//      bench { seeds }                (the evaluation, bench.js, in place of the simulation; start ends it)
+//      bench { seeds, place }         (the evaluation there, bench.js, in place of the simulation; start ends it)
 //      own { url }                    (your own navigation, bridge.js; url null: the built-in one)
 // Out: ready, scene { scene, layout },
 //      frame { poses, status, lidar?, depth?, depthImage?, wristImage?, map? },
@@ -161,13 +161,13 @@ function loop(myRun) {
 }
 
 /** Runs the evaluation as fast as it goes, showing about 30 frames a second of it. */
-async function bench(seeds) {
+async function bench(seeds, place) {
   await load();
   closeOwn();
   if (sim) sim.free();
   sim = null;  // the page's commands do nothing meanwhile
   const myRun = run += 1;
-  const items = RobotSimBench.plan({ seeds, own: ownUrl !== null });
+  const items = RobotSimBench.plan({ seeds, own: ownUrl !== null, tasks: RobotSimBench.tasksIn(place) });
   let shown = 0;
   let people = null;  // in the scene the page has
   let window0 = performance.now();
@@ -249,7 +249,7 @@ onmessage = (event) => {
   try {
     switch (m.type) {
       case 'start': start(m.options).catch(fail); return;
-      case 'bench': bench(m.seeds).catch(fail); return;
+      case 'bench': bench(m.seeds, m.place).catch(fail); return;
       case 'speed': speed = m.factor; return;
       case 'pause': paused = m.paused; return;
       case 'own':

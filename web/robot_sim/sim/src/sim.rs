@@ -1,4 +1,4 @@
-//! One simulation: the apartment, the robot, its sensors and its autonomy, stepped together.
+//! One simulation: the apartment or the office, the robot, its sensors and its autonomy, stepped together.
 //!
 //! Physics runs at 200 Hz; the base controller at 20 Hz; the LiDAR at 10 Hz; the depth camera
 //! at 5 Hz. The robot drives either from the page's manual command or from its autonomy, which
@@ -15,7 +15,7 @@ use crate::perception::{Kind, Perception, Sighting};
 use crate::physics::{Physics, ENV, PERSON, STEP_HZ};
 use crate::robot::Robot;
 use crate::sensors::{self, planar, Noise, Odometry};
-use crate::world::{self, World, DEPTH_M, WIDTH_M};
+use crate::world::{self, Place, World};
 use rapier3d::prelude::*;
 use rne_nav::{GridCoord, Pose2d, COST_LETHAL};
 use serde::Serialize;
@@ -32,8 +32,9 @@ pub(crate) const ANG_ACCEL: f64 = 3.0;
 #[serde(default)]
 pub struct Options {
     pub seed: u64,
-    /// The robot's start in the world: x, y, yaw.
-    pub start: [f64; 3],
+    pub place: Place,
+    /// The robot's start in the world: x, y, yaw; the place's own when not given.
+    pub start: Option<[f64; 3]>,
     /// How many people walk around, up to [`MAX_PEOPLE`].
     pub people: usize,
 }
@@ -42,7 +43,8 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             seed: 1,
-            start: [1.4, 1.2, 0.3],
+            place: Place::default(),
+            start: None,
             people: 0,
         }
     }
@@ -91,30 +93,26 @@ pub struct Sim {
 impl Sim {
     pub fn new(options: Options) -> Self {
         let mut physics = Physics::new();
-        let world = world::build(&mut physics);
+        let world = world::build(&mut physics, options.place);
         let floor = physics
             .bodies
             .iter()
             .find(|(_, b)| b.is_fixed())
             .map(|(h, _)| h)
             .expect("floor");
-        let [x, y, yaw] = options.start;
+        let [x, y, yaw] = options.start.unwrap_or(world.start);
         let robot = Robot::build(&mut physics, x as f32, y as f32, yaw as f32);
         let count = options.people.min(MAX_PEOPLE);
-        let people = People::new(&mut physics, count, options.seed, [x, y]);
+        let people = People::new(&mut physics, world.routes, count, options.seed, [x, y]);
         physics.update_queries();
         let start = Pose2d::new(x, y, yaw);
-        // The map is a square centred on the start that holds the whole apartment whichever way
+        // The map is a square centred on the start that holds the whole place whichever way
         // the robot faces.
-        let reach = [
-            (0.0, 0.0),
-            (WIDTH_M as f64, 0.0),
-            (0.0, DEPTH_M as f64),
-            (WIDTH_M as f64, DEPTH_M as f64),
-        ]
-        .iter()
-        .map(|(cx, cy)| (cx - x).hypot(cy - y))
-        .fold(0.0, f64::max);
+        let [width, depth] = world.size_m.map(f64::from);
+        let reach = [(0.0, 0.0), (width, 0.0), (0.0, depth), (width, depth)]
+            .iter()
+            .map(|(cx, cy)| (cx - x).hypot(cy - y))
+            .fold(0.0, f64::max);
         let size = ((2.0 * (reach + 1.0)) / 2.0).ceil() * 2.0;
         let mut noise = Noise::new(options.seed);
         let odom = Odometry::new(&mut noise);

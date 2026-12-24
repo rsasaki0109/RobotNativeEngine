@@ -6,6 +6,8 @@
 //! Everything here is in the map frame: the odometry frame at the start, which the robot does
 //! not know the world position of. The caller converts goals from the world.
 
+use std::collections::HashSet;
+
 use crate::robot::{BASE_Z, FOOTPRINT_R, HALF_SIZE};
 use crate::sensors::{lidar_from_base, wrap, Depth, DEPTH_MAX_M, LIDAR_MAX_M};
 use rne_explore::{Decision, Explorer, ExplorerConfig, FrontierConfig, ScorePolicy, SensorModel};
@@ -28,6 +30,8 @@ pub const MAX_SPEED: f64 = 0.5;
 pub const MAX_TURN: f64 = 1.2;
 /// Extra clearance kept beyond the footprint, for estimate error.
 const MARGIN_M: f64 = 0.06;
+/// With no way to a goal at that margin, one at this is taken: hardly wider than the robot.
+const TIGHT_MARGIN_M: f64 = 0.01;
 /// The path is planned again this often.
 const REPLAN_S: f64 = 1.0;
 const GOAL_TOLERANCE_M: f64 = 0.12;
@@ -37,13 +41,15 @@ const REARRIVE_M: f64 = 0.25;
 /// Goals with a heading (poses for the arm to work from) are reached this closely.
 const FACE_TOLERANCE_M: f64 = 0.04;
 /// A drive that has got no nearer its goal (by [`PROGRESS_M`] of path) for this long has failed.
-/// A path longer by [`DETOUR_M`] is another way there, and starts the count again.
+/// A path longer by [`DETOUR_M`] is another way there, and starts the count again: up to
+/// [`MAX_DETOURS`] times without coming anywhere new (a cell of [`PLACE_M`]) in between.
 const STALL_S: f64 = 12.0;
-/// Waiting for the way to open again counts as no progress only after this long.
+/// Waiting for the way to open again is counted apart, and has failed after this long.
 const SHUT_STALL_S: f64 = 20.0;
 const PROGRESS_M: f64 = 0.05;
 const DETOUR_M: f64 = 1.0;
 const MAX_DETOURS: u32 = 4;
+const PLACE_M: f64 = 0.5;
 /// The last stretch to a goal is driven straight when it is this short and clear.
 const DOCK_M: f64 = 0.6;
 /// Docking, and a pose to dock into, keep this beyond the footprint: less than the planner's
@@ -76,6 +82,8 @@ const GONE_RANGE_M: f64 = 3.5;
 /// What does stand there is seen again on the way.
 const FORGET_BEYOND_M: f64 = 1.0;
 const FORGET_S: f64 = 3.0;
+/// From then on it also turns on the spot, for the camera to see what is still there nearby.
+const LOOK_ROUND_RAD_S: f64 = 0.6;
 /// A LiDAR return on floor known to be free, and this many cells from anything mapped, is
 /// something that has moved there: planned around for as long as it is seen.
 const MOVED_CELLS: isize = 2;
@@ -151,6 +159,9 @@ pub struct Autonomy {
     /// Why there is no way to the goal at the moment.
     shut: String,
     shut_s: f64,
+    looking: bool,
+    /// The way there is planned and driven at [`TIGHT_MARGIN_M`].
+    tight: bool,
     /// The pose the base has pulled in to, from [`PULL_IN_M`] back, or is pulling in to.
     pulled_in: Option<Pose2d>,
     pull_s: f64,
@@ -169,28 +180,40 @@ pub struct Autonomy {
 struct Progress {
     least_m: Option<f64>,
     since_s: f64,
+    waited_s: f64,
     detours: u32,
+    been: HashSet<(i64, i64)>,
 }
 
 impl Progress {
-    /// Counts `dt` more seconds; true when the path has not got shorter for `limit_s`.
-    fn stalled(&mut self, dt: f64, limit_s: f64, path: Option<&Path2d>, at: Pose2d) -> bool {
-        self.since_s += dt;
+    /// Counts `dt` more seconds, of waiting if the way is `shut`; true when the path has not got
+    /// shorter for too long.
+    fn stalled(&mut self, dt: f64, shut: bool, path: Option<&Path2d>, at: Pose2d) -> bool {
+        if shut {
+            self.waited_s += dt;
+        } else {
+            self.since_s += dt;
+        }
+        let place = |m: f64| (m / PLACE_M).floor() as i64;
+        if self.been.insert((place(at.x_m), place(at.y_m))) {
+            self.detours = 0;
+        }
         if let Some(path) = path {
             let done = path
                 .closest_point(Vec3::new(at.x_m, at.y_m, 0.0))
                 .map_or(0.0, |c| c.arc_length_m);
             let left = path.length_m() - done;
             let least = self.least_m.unwrap_or(f64::INFINITY);
-            // A way that turned out to be shut makes for a longer one, a few times at most.
+            // A way that turned out to be shut makes for a longer one.
             let detour = left > least + DETOUR_M && self.detours < MAX_DETOURS;
             if left < least - PROGRESS_M || detour {
                 self.detours += detour as u32;
                 self.least_m = Some(left);
                 self.since_s = 0.0;
+                self.waited_s = 0.0;
             }
         }
-        self.since_s > limit_s
+        self.since_s > STALL_S || self.waited_s > SHUT_STALL_S
     }
 }
 
@@ -259,6 +282,8 @@ impl Autonomy {
             progress: Progress::default(),
             shut: String::new(),
             shut_s: 0.0,
+            looking: false,
+            tight: false,
             pulled_in: None,
             pull_s: 0.0,
             done_count: 0,
@@ -799,6 +824,19 @@ impl Autonomy {
         self.costmap.as_ref()
     }
 
+    fn margin(&self) -> f64 {
+        if self.tight {
+            TIGHT_MARGIN_M
+        } else {
+            MARGIN_M
+        }
+    }
+
+    fn set_tight(&mut self, tight: bool) {
+        self.costmap_dirty |= self.tight != tight;
+        self.tight = tight;
+    }
+
     fn refresh(&mut self) {
         if !self.costmap_dirty {
             return;
@@ -815,7 +853,7 @@ impl Autonomy {
             merged.apply_occupied(cell, 6.0);
         }
         self.merged = merged;
-        self.costmap = Costmap::from_occupancy(&self.merged, &costmap_config())
+        self.costmap = Costmap::from_occupancy(&self.merged, &costmap_config(self.margin()))
             .ok()
             .map(|mut c| {
                 // The planner and the local planner pass inscribed cells; the robot's centre there
@@ -846,6 +884,8 @@ impl Autonomy {
         self.progress = Progress::default();
         self.shut.clear();
         self.shut_s = 0.0;
+        self.looking = false;
+        self.set_tight(false);
         self.done_count = 0;
         self.arrived = false;
         self.explorer = Explorer::new(explorer_config());
@@ -854,6 +894,26 @@ impl Autonomy {
         } else {
             NavState::Driving
         };
+    }
+
+    /// With no way to the goal: stands still, or looks round where the corners have room.
+    fn wait(&mut self) -> (f64, f64) {
+        let corner = (HALF_SIZE[0] as f64).hypot(HALF_SIZE[1] as f64) + TIGHT_MARGIN_M;
+        let room = self.scan.as_ref().is_some_and(|scan| {
+            let lidar = lidar_from_base();
+            scan.ranges_m.iter().enumerate().all(|(i, &r)| {
+                let a = scan.angle_min_rad + i as f64 * scan.angle_increment_rad;
+                let p = lidar.transform_point(Vec3::new(r * a.cos(), r * a.sin(), 0.0));
+                p.x.hypot(p.y) > corner
+            })
+        });
+        let w = if self.looking && room {
+            LOOK_ROUND_RAD_S
+        } else {
+            0.0
+        };
+        self.command = VelocityCommand2d::new(0.0, w);
+        (0.0, w)
     }
 
     /// The base command for this control step (m/s, rad/s).
@@ -904,15 +964,11 @@ impl Autonomy {
             return (0.0, 0.0);
         }
         if let Task::GoTo { .. } = self.task {
-            let limit_s = if self.shut.is_empty() {
-                STALL_S
-            } else {
-                SHUT_STALL_S
-            };
+            let shut = !self.shut.is_empty();
             if !self.arrived
                 && self
                     .progress
-                    .stalled(dt, limit_s, self.path.as_ref(), self.estimate)
+                    .stalled(dt, shut, self.path.as_ref(), self.estimate)
             {
                 let reason = std::mem::take(&mut self.shut);
                 return self.give_up(if reason.is_empty() {
@@ -934,10 +990,16 @@ impl Autonomy {
         self.replan_in -= dt;
         if self.replan_in <= 0.0 || (self.path.is_none() && self.shut.is_empty()) {
             self.replan_in = REPLAN_S;
-            let planned = self.replan();
+            self.set_tight(false);
+            let mut planned = self.replan();
+            if planned.is_err() && matches!(self.task, Task::GoTo { face: false, .. }) {
+                self.set_tight(true);
+                planned = self.replan();
+            }
             self.shut.clear();
             if planned.is_ok() {
                 self.shut_s = 0.0;
+                self.looking = false;
             }
             if let Err(reason) = planned {
                 if let Task::GoTo { face: false, .. } = self.task {
@@ -945,12 +1007,12 @@ impl Autonomy {
                     self.shut_s += REPLAN_S;
                     if self.shut_s >= FORGET_S {
                         self.shut_s = 0.0;
+                        self.looking = true;
                         self.forget_far();
                     }
                     self.shut = reason;
                     self.path = None;
-                    self.command = VelocityCommand2d::ZERO;
-                    return (0.0, 0.0);
+                    return self.wait();
                 }
                 if let Task::Explore = self.task {
                     if reason == "explored" {
@@ -972,7 +1034,7 @@ impl Autonomy {
             }
         }
         let Some(path) = self.path.clone() else {
-            return (0.0, 0.0);
+            return self.wait();
         };
         // The pose asked for, which the planner may stop short of when it is closer to
         // something than it keeps (the last stretch is docked).
@@ -1358,10 +1420,10 @@ fn reachable_near(costmap: &Costmap, start: Vec3, goal: Vec3, radius_m: f64) -> 
     })
 }
 
-fn costmap_config() -> CostmapConfig {
+fn costmap_config(margin_m: f64) -> CostmapConfig {
     CostmapConfig {
-        inscribed_radius_m: FOOTPRINT_R as f64 + MARGIN_M,
-        inflation_radius_m: FOOTPRINT_R as f64 + MARGIN_M + 0.5,
+        inscribed_radius_m: FOOTPRINT_R as f64 + margin_m,
+        inflation_radius_m: FOOTPRINT_R as f64 + margin_m + 0.5,
         cost_scaling_factor: 4.0,
         ..CostmapConfig::default()
     }
@@ -1377,7 +1439,7 @@ fn explorer_config() -> ExplorerConfig {
             fov_rad: std::f64::consts::TAU,
             rays: 180,
         },
-        costmap: costmap_config(),
+        costmap: costmap_config(MARGIN_M),
         policy: ScorePolicy::InformationGain {
             distance_weight: 4.0,
         },

@@ -626,6 +626,11 @@ export const SCENES = {
       },
       drive: {
         label: "Drive down the street (car, 6 m/s, facing forward)",
+        // The VIO's watchdog takes over 3 m/s for a lost hand-held phone.
+        maxSpeed: 10,
+        // At a steady speed only the window's keyframes hold the scale: 12
+        // rather than the phone's 7 let it decay more slowly.
+        vio: { "config.vio_max_kfs": 12 },
         pose(s) {
           const q = shuttle(s, -45, 45, 6);
           return {

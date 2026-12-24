@@ -65,9 +65,9 @@
     "scale": 0.9296
   },
   "street-drive": {
-    "ate": 31.0269,
-    "resets": 5,
-    "scale": 0.2159
+    "ate": 1.3657,
+    "resets": 0,
+    "scale": 0.9555
   },
   "room-orbit-phone": {
     "ate": 0.1437,
