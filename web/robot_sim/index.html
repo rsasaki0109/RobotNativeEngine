@@ -153,7 +153,9 @@
     <a href="bridge/pick_place.py" download>pick_place.py</a> ·
     <a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md" data-i18n="own-protocol">Protocol</a></p>
 
-  <h2 data-i18n="h-bench">Evaluate the navigation</h2>
+  <h2 data-i18n="h-bench">Evaluation</h2>
+  <div class="row"><label for="bench-kind" data-i18n="bench-kind">Of</label>
+    <select id="bench-kind"><option value="navigation" data-i18n="kind-nav">navigation</option><option value="pick-place" data-i18n="kind-arm">pick and place</option></select></div>
   <div class="row"><label for="bench-runs" data-i18n="bench-runs">Runs of each task</label>
     <select id="bench-runs"><option>1</option><option>3</option><option>5</option></select></div>
   <div class="buttons">
@@ -163,10 +165,14 @@
   <p class="job" id="bench-state" aria-live="polite"></p>
   <table class="bench" id="bench-table" hidden></table>
   <p class="hint" id="bench-bad"></p>
-  <p class="hint" data-i18n="bench-hint">Twelve drives in the apartment or eight in the office, whichever is chosen under Simulation, the last four or three with three people walking around, each from a fresh start with an empty map, as
-    fast as this computer runs them. With your own navigation connected, it and RNE's planners drive the same ones.
-    A drive succeeds when the robot stops within 25 cm of the goal in time (exploring: when it has seen 55 m² of
-    floor, or 90 in the office) without touching a person. Time and distance are means of the successful drives.</p>
+  <p class="hint" data-i18n="bench-hint">In the place chosen under Simulation, each run from a fresh start with an empty map, as fast as
+    this computer goes. With your own program connected that takes these tasks, it and RNE's do the same ones. Touching a
+    person fails a run. Time, distance and how far off a cube was put are means of the successful runs.</p>
+  <p class="hint" data-i18n="bench-hint-nav">Navigation: twelve drives in the apartment or eight in the office, the last four or three with
+    three people walking around. A drive succeeds when the robot stops within 25 cm of the goal in time (exploring:
+    when it has seen 55 m² of floor, or 90 in the office).</p>
+  <p class="hint" data-i18n="bench-hint-arm">Pick and place: eight tasks in the apartment, the last with three people walking around, or four in the
+    office. One succeeds when the cube is lifted in time, or let go within 15 cm of the place asked for, at the right height.</p>
 
   <h2 data-i18n="h-arm">Arm and gripper</h2>
   <div class="buttons">

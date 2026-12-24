@@ -172,8 +172,11 @@ rne_bridge.serve(MyPick, name="my pick")
 ```
 
 A program for the arm need not navigate: while the answer has `drive_to`, the
-page's own navigation drives there. The true positions of the cubes are never
-sent; they have to be found in the images. `pick_place.py` does all of it.
+page's own navigation drives there. Give it open floor to stand on: for a point on
+a table that is not mapped yet it may look for a way round for long. The true positions of the cubes are never
+sent; they have to be found in the images. `pick_place.py` does all of it. To score
+yours against RNE's, see
+[the evaluation](../robot_sim/README.md#evaluate-pick-and-place).
 
 ## Protocol, version 1
 

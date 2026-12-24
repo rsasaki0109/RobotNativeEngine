@@ -33,11 +33,16 @@ const JA = {
   k_goto: 'ゴールへの走行', k_explore: '探索', k_pick: '拾う', k_place: '置く', k_fetch: '持ってくる', j_own: '{name}: ', own_waiting: '{name} の返事を待っています…',
   't-own': '自作の推定誤差', 't-trial': '最後の走行', by_own: '自作', by_rne: 'RNE',
   o_driving: '走行中', o_done: '完了', o_failed: '失敗', o_stopped: '中止', o_bumps: '接触 {n}', o_error: 'ゴールまで {d} cm',
-  'h-bench': 'ナビゲーションの評価', 'bench-runs': '課題ごとの回数', 'bench-start': '評価を始める', 'bench-stop': '評価をやめる',
+  'h-bench': '評価', 'bench-kind': '評価するもの', 'kind-nav': 'ナビゲーション', 'kind-arm': 'ピック・アンド・プレース', 'bench-runs': '課題ごとの回数', 'bench-start': '評価を始める', 'bench-stop': '評価をやめる',
   'bench-save': '結果を保存 (JSON)',
-  'bench-hint': '「シミュレーション」で選んだ場所を走ります。部屋は 12 課題、オフィスは 8 課題で、最後の 4 つ（オフィスは 3 つ）では 3 人が歩き回ります。毎回、地図が空の状態から始め、このコンピュータで出せる速さで進めます。自作のナビゲーションを接続していると、同じ課題を自作と RNE の計画器の両方が走ります。時間内にゴールから 25 cm 以内で止まれば成功です（探索は床を 55 m²、オフィスでは 90 m² 見れば成功）。人に触れたら失敗です。時間と距離は成功した走行の平均です。',
-  b_running: '{i}/{n}: {task}（{who}）', b_done: '評価が終わりました', b_stopped: '途中でやめました', b_all: '全体', b_time: '時間', b_dist: '距離', b_bumps: '接触',
-  b_success: '成功', b_bad: '成功しなかった走行: ', o_timeout: '時間切れ', o_error_run: 'エラー',
+  'bench-hint': '「シミュレーション」で選んだ場所で、毎回、地図が空の状態から始め、このコンピュータで出せる速さで進めます。担当する自作のプログラムを接続していると、同じ課題を自作と RNE の両方が行います。人に触れたら失敗です。時間と距離とずれは成功した回の平均です。',
+  'bench-hint-nav': 'ナビゲーション: 部屋は 12 課題、オフィスは 8 課題で、最後の 4 つ（オフィスは 3 つ）では 3 人が歩き回ります。時間内にゴールから 25 cm 以内で止まれば成功です（探索は床を 55 m²、オフィスでは 90 m² 見れば成功）。',
+  'bench-hint-arm': 'ピック・アンド・プレース: 部屋は 8 課題（最後の 1 つは 3 人が歩き回る）、オフィスは 4 課題です。時間内にキューブを持ち上げるか、頼んだ場所から 15 cm 以内の正しい高さに置いて放せば成功です。',
+  b_running: '{i}/{n}: {task}（{who}）', b_done: '評価が終わりました', b_stopped: '途中でやめました', b_all: '全体', b_time: '時間', b_dist: '距離', b_bumps: '接触', b_off: '置いた位置のずれ', o_off: '頼んだ場所から {d} cm',
+  b_success: '成功', b_bad: '成功しなかった回: ', o_timeout: '時間切れ', o_error_run: 'エラー',
+  'pick-near': '近くの物を拾う', 'pick-floor': '床の物を拾う', 'pick-high': '高いテーブルの物を拾う', 'to-floor': 'テーブル→床',
+  'to-low-table': '床→低いテーブル', 'to-high-table': '別室の高いテーブルへ', 'from-far': '遠い部屋から持ってくる', 'people-to-floor': '人あり: 寝室の床へ',
+  'office-pick-floor': '床の物を拾う', 'office-pick-low': '低いテーブルの物を拾う', 'office-to-room': '会議室の床へ', 'office-to-desk': '別の部屋の机へ',
   'living-room': 'リビングの奥', behind: '真後ろ', bedroom: '寝室', kitchen: 'キッチン', 'around-table': 'テーブルを回る',
   'kitchen-to-bedroom': 'キッチン→寝室', 'bedroom-to-shelf': '寝室→本棚', explore_task: '探索',
   'office-room': '奥の部屋', 'office-next-room': '隣の部屋', 'office-cubicle': '仕切り席', 'office-store': '倉庫', 'office-explore': '探索',
@@ -73,7 +78,10 @@ const EN_STATE = {
   o_bumps: '{n} bumps', o_error: '{d} cm from the goal', open: 'Open gripper', close: 'Close gripper',
   'bench-start': 'Run the evaluation', 'bench-stop': 'Stop the evaluation',
   b_running: '{i} of {n}: {task} ({who})', b_done: 'The evaluation is done', b_stopped: 'Stopped before the end', b_all: 'All', b_time: 'Time',
-  b_dist: 'Distance', b_bumps: 'Bumps', b_success: 'Success', b_bad: 'Not successful: ', o_timeout: 'out of time', o_error_run: 'error',
+  b_dist: 'Distance', b_bumps: 'Bumps', b_off: 'Off the place', o_off: '{d} cm from the place', b_success: 'Success', b_bad: 'Not successful: ', o_timeout: 'out of time', o_error_run: 'error',
+  'pick-near': 'Pick up nearby', 'pick-floor': 'Pick up off the floor', 'pick-high': 'Pick up off a high table', 'to-floor': 'Table to floor',
+  'to-low-table': 'Floor to low table', 'to-high-table': 'To a high table next door', 'from-far': 'Fetch from a far room', 'people-to-floor': 'People: to the bedroom floor',
+  'office-pick-floor': 'Pick up off the floor', 'office-pick-low': 'Pick up off a low table', 'office-to-room': 'To the meeting room floor', 'office-to-desk': 'To a desk in another room',
   'living-room': 'Far end of the room', behind: 'Right behind', bedroom: 'Bedroom', kitchen: 'Kitchen', 'around-table': 'Around the table',
   'kitchen-to-bedroom': 'Kitchen to bedroom', 'bedroom-to-shelf': 'Bedroom to shelf', explore_task: 'Explore',
   'office-room': 'Third room', 'office-next-room': 'Next room', 'office-cubicle': 'Cubicle', 'office-store': 'Store', 'office-explore': 'Explore',
@@ -118,13 +126,13 @@ function showOwn() {
 }
 
 // The evaluation (bench.js): { results, seeds, running: the worker's last { index, count, item }, end, error }.
-const { summarize, GOAL_M } = globalThis.RobotSimBench;
+const { summarize, GOAL_M, PLACE_M, KINDS } = globalThis.RobotSimBench;
 let bench = null;
 const taskName = (name) => t(name === 'explore' ? 'explore_task' : name);
 function showBench() {
   const running = bench && bench.running;
   $('bench').textContent = t(running ? 'bench-stop' : 'bench-start');
-  $('bench-runs').disabled = !!running;
+  $('bench-runs').disabled = $('bench-kind').disabled = !!running;
   for (const id of ['pick', 'fetch', 'place', 'explore', 'stop', 'own', 'stow', 'ready', 'carry', 'grip', 'reach', 'speed', 'place-in', 'people', 'restart']) $(id).disabled = !!running;
   document.querySelectorAll('#modes button').forEach((b) => { b.disabled = !!running; });
   if (!bench) return;
@@ -166,11 +174,14 @@ function showBench() {
     row(t('b_bumps'), sums.map((s) => ({ text: String(s.bumps), bad: s.bumps > 0 }))),
     row(t('b_people'), sums.map((s) => ({ text: String(s.person_bumps), bad: s.person_bumps > 0 }))),
   );
+  if (bench.kind === 'pick-place') {
+    total.append(row(t('b_off'), sums.map((s) => (s.off_m === null ? '–' : `${fmt(s.off_m * 100, 1)} cm`))));
+  }
   total.firstChild.className = 'total';
   $('bench-table').replaceChildren(head, tasks, total);
   const bad = results.filter((r) => !r.success).map((r) => {
     const parts = [r.name, taskName(r.task), t(r.outcome === 'error' ? 'o_error_run' : `o_${r.outcome}`)];
-    if (r.error_m !== null) parts.push(t('o_error').replace('{d}', fmt(r.error_m * 100, 0)));
+    if (r.error_m !== null) parts.push(t(bench.kind === 'pick-place' ? 'o_off' : 'o_error').replace('{d}', fmt(r.error_m * 100, 0)));
     if (r.mapped_m2 !== null) parts.push(`${fmt(r.mapped_m2, 0)} m²`);
     if (r.person_bumps) parts.push(t('o_person'));
     if (r.reason) parts.push(r.reason);
@@ -186,12 +197,13 @@ $('bench').onclick = () => {
     return;
   }
   const seeds = Array.from({ length: Number($('bench-runs').value) }, (_, i) => i + 1);
-  bench = { results: [], seeds, running: { index: 0, count: 0, item: null } };
+  const kind = $('bench-kind').value;
+  bench = { results: [], kind, seeds, running: { index: 0, count: 0, item: null } };
   latest = null;
   setMode('manual');
   if (paused) $('pause').click();
   showBench();
-  send({ type: 'bench', seeds, place: $('place-in').value });
+  send({ type: 'bench', seeds, place: $('place-in').value, kind });
 };
 function onBench(m) {
   if (!bench || !bench.running) return;  // stopped meanwhile
@@ -208,10 +220,10 @@ function onBench(m) {
   showBench();
 }
 $('bench-save').onclick = () => {
-  const data = JSON.stringify({ goal_m: GOAL_M, results: bench.results }, null, 1);
+  const data = JSON.stringify({ goal_m: GOAL_M, place_m: PLACE_M, results: bench.results }, null, 1);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
-  a.download = 'navigation.json';
+  a.download = `${bench.kind}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
@@ -736,7 +748,12 @@ worker.onmessage = (event) => {
   else if (m.type === 'error') { $('error').hidden = false; $('error').textContent = m.message; }
   else if (m.type === 'bench') onBench(m);
   else if (m.type === 'own') {
-    if (own.state === 'connecting' && m.state === 'on' && m.tasks.includes('goto')) setMode('goal');
+    if (own.state === 'connecting' && m.state === 'on') {
+      if (m.tasks.includes('goto')) setMode('goal');
+      // The evaluation it can take part in.
+      const kind = Object.keys(KINDS).find((k) => KINDS[k].every((x) => m.tasks.includes(x)));
+      if (kind) $('bench-kind').value = kind;
+    }
     own = m;
     showOwn();
   }

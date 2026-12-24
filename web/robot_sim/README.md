@@ -208,14 +208,11 @@ navigation a place to drive to. The page shows the program's notes on what it is
 doing. [`web/bridge/README.md`](../bridge/README.md#your-own-pick-and-place) has
 the protocol and a template.
 
-The example fetched the red cube to the floor and to a table, and the yellow one
-to a table, at each of the seeds it was tried with (1 to 4). The green cube, on
-a table two rooms away, it fetched at seven seeds of eight. It puts a cube down
-short of a place it cannot reach, up to about 35 cm in those runs.
+How the example does is [below](#evaluate-pick-and-place).
 
 ## Evaluate a navigation
 
-**Run the evaluation** on the page drives the tasks (`bench.js`) of the chosen place, each from
+With **navigation** chosen under **Evaluation**, **Run the evaluation** on the page drives the tasks (`bench.js`) of the chosen place, each from
 a fresh start with an empty map. The apartment has twelve: seven goals, an
 exploration, and four goals with three people walking around. The office has
 eight: four, one and three. With your own navigation connected, it and RNE's planners drive the same ones. The same runs
@@ -223,7 +220,7 @@ from the command line, several at a time:
 
 ```bash
 web/robot_sim/build.sh
-node web/robot_sim/bench/run.mjs --own ws://localhost:8765 --out results.json
+node web/robot_sim/bench/run.mjs --kind navigation --own ws://localhost:8765 --out results.json
 ```
 
 `--seeds 1,2,3` (the default) sets the runs of each task; the seed sets the
@@ -274,6 +271,50 @@ from everything when it plans, and so finds some of the office's narrow ways shu
 With people, both lose drives in the same ways: someone stands in the way for too
 long, or was mapped there and has gone since, or the way round takes too long. Five
 runs of a task are few: a difference of one or two there says little.
+
+## Evaluate pick and place
+
+The same for **pick and place**: eight tasks in the apartment, the last with
+three people walking around, and four in the office. The robot starts with an
+empty map and does not know where the cubes are. In five tasks it picks a cube
+up, off the floor or a low or high table; in seven it also puts it down at a
+place on the floor or a table. A program that takes `pick` and `fetch` does the
+same ones as RNE's.
+
+```bash
+node web/robot_sim/bench/run.mjs --kind pick-place --own ws://localhost:8765 --out results.json
+```
+
+- **Success:** the program says it is done in time, and a second later the cube
+  really is where it should be: held at least 5 cm above where it lay, or let go
+  within 15 cm of the place asked for, resting on the right surface. Touching a
+  person fails the run.
+- **Off the place** is how far from the place asked for the cube ended, a mean
+  over the successful runs, as are time and distance. Bumps are of all runs.
+
+`pick_place.py` and RNE's pick and place, `--seeds 1,2,3` (successes, time,
+distance, off the place, bumps into furniture; nobody was touched):
+
+| Task | Example | RNE |
+| --- | --- | --- |
+| pick-near | 3/3 · 18.4 s · 1.4 m · – · 0 | 3/3 · 20.7 s · 1.5 m · – · 0 |
+| pick-floor | 3/3 · 39.6 s · 5.4 m · – · 0 | 3/3 · 29.4 s · 1.9 m · – · 0 |
+| pick-high | 1/3 · 108.9 s · 20.8 m · – · 0 | 3/3 · 146.8 s · 40.2 m · – · 0 |
+| to-floor | 3/3 · 35.6 s · 2.6 m · 2.8 cm · 0 | 3/3 · 41.9 s · 2.7 m · 2.6 cm · 0 |
+| to-low-table | 2/3 · 65.3 s · 10.3 m · 11.5 cm · 0 | 3/3 · 53.8 s · 6.5 m · 6.5 cm · 0 |
+| to-high-table | 3/3 · 117.2 s · 24.0 m · 3.9 cm · 0 | 2/3 · 132.1 s · 36.1 m · 6.3 cm · 0 |
+| from-far | 3/3 · 176.6 s · 43.9 m · 4.8 cm · 0 | 3/3 · 118.8 s · 32.0 m · 3.6 cm · 0 |
+| people-to-floor | 3/3 · 57.6 s · 12.7 m · 2.1 cm · 0 | 1/3 · 146.0 s · 30.4 m · 10.1 cm · 0 |
+| office-pick-floor | 3/3 · 19.9 s · 1.5 m · – · 0 | 3/3 · 26.8 s · 1.5 m · – · 0 |
+| office-pick-low | 3/3 · 15.4 s · 0.7 m · – · 0 | 3/3 · 17.7 s · 0.6 m · – · 0 |
+| office-to-room | 3/3 · 37.3 s · 4.1 m · 2.8 cm · 0 | 3/3 · 42.2 s · 4.4 m · 3.9 cm · 0 |
+| office-to-desk | 3/3 · 67.0 s · 15.1 m · 5.4 cm · 0 | 1/3 · 62.4 s · 13.8 m · 12.5 cm · 0 |
+| **All** | 33/36 · 60.4 s · 11.4 m · 4.4 cm · 0 | 31/36 · 63.4 s · 12.6 m · 5.3 cm · 0 |
+
+Nearby, both succeed every time. What fails is seeing a cube on a high table from
+below (the example), finding a way to stand next to a place in a room not seen
+yet or with people in it, and putting the cube down too far from where it was
+asked to. Three runs of a task are few: a difference of one says little.
 
 ## People
 

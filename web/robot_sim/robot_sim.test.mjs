@@ -187,25 +187,56 @@ test('the evaluation scores a drive by the truth, and survives a navigation that
   // One that only moves the arm has no drives to score.
   await assert.rejects(withEstimator(['pick_place.py', '--port', '0'], (url) => bench.run({
     RobotSim: api.RobotSim, WebSocketImpl: WebSocket, url, item: { task, seed: 1, own: true },
-  })), haveNumpy ? /does not take goals and exploration/ : /python3 exited/);
+  })), haveNumpy ? /does not take the tasks this evaluation is made of: goto, explore/ : /python3 exited/);
   const broken = await go('return None if f.seq < 20 else [][0]');
   assert.ok(broken.outcome === 'error' && /IndexError/.test(broken.reason) && broken.time_s > 0.5, JSON.stringify(broken));
 
   const results = [rne, liar, slow, broken];
-  assert.deepEqual(bench.summarize(results, 'rne'), { runs: 1, successes: 1, time_s: rne.time_s, distance_m: rne.distance_m, bumps: 0, person_bumps: 0 });
-  assert.deepEqual(bench.summarize(results, 'own', 'behind'), { runs: 3, successes: 0, time_s: null, distance_m: null, bumps: 0, person_bumps: 0 });
+  assert.deepEqual(bench.summarize(results, 'rne'), { runs: 1, successes: 1, time_s: rne.time_s, distance_m: rne.distance_m, bumps: 0, person_bumps: 0, off_m: null });
+  assert.deepEqual(bench.summarize(results, 'own', 'behind'), { runs: 3, successes: 0, time_s: null, distance_m: null, bumps: 0, person_bumps: 0, off_m: null });
   assert.match(bench.markdown(results), /\| behind \| 0\/3 · – · – · 0 \| 1\/1 · [\d.]+ s · [\d.]+ m · 0 \|/);
   await assert.rejects(bench.run({
     RobotSim: api.RobotSim, WebSocketImpl: WebSocket, url: 'ws://127.0.0.1:9', item: { task, seed: 1, own: true },
   }), /cannot connect to the navigation/);
 });
 
+test('the evaluation scores pick and place by where the cube really is', { skip: !built && 'run build.sh first' }, async () => {
+  newSim();
+  const find = (name) => bench.TASKS.find((x) => x.name === name);
+  const rne = (task) => bench.run({ RobotSim: api.RobotSim, item: { task, seed: 1, own: false } });
+  const put = await rne(find('to-floor'));
+  assert.ok(put.success && !put.held && put.error_m < 0.1 && put.cube[2] < 0.03 && put.time_s < 60, JSON.stringify(put));
+  // The same end is no success if the cube was to lie higher.
+  const high = await rne({ ...find('to-floor'), height: 0.42 });
+  assert.ok(high.outcome === 'done' && !high.success, JSON.stringify(high));
+  const kept = await rne(find('office-pick-low'));
+  assert.ok(kept.success && kept.held && kept.error_m === null, JSON.stringify(kept));
+  const slow = await rne({ ...find('office-pick-low'), limitS: 2 });
+  assert.ok(slow.outcome === 'timeout' && !slow.success && Math.abs(slow.time_s - 2) < 0.11, JSON.stringify(slow));
+  // Saying "done" without the cube is no success, and a program that breaks loses its run.
+  const own = (body) => withEstimator(serveCode(body).map((x) => x.replace('    def __init__', '    tasks = ("pick", "fetch")\n    def __init__')), (url) => bench.run({
+    RobotSim: api.RobotSim, WebSocketImpl: WebSocket, url, item: { task: find('to-floor'), seed: 1, own: true },
+  }));
+  const liar = await own('return {"status": "done"} if f.info["task"] == "fetch" else None');
+  assert.ok(liar.outcome === 'done' && !liar.success && liar.error_m > 1, JSON.stringify(liar));
+  const broken = await own('return None if f.seq < 20 else [][0]');
+  assert.ok(broken.outcome === 'error' && /IndexError/.test(broken.reason) && broken.time_s > 0.5, JSON.stringify(broken));
+  const s = bench.summarize([put, kept, slow], 'rne');
+  assert.ok(s.runs === 3 && s.successes === 2 && s.off_m === put.error_m, JSON.stringify(s));
+  const table = bench.markdown([put, kept, slow, liar]);
+  assert.match(table, /off the place/);
+  assert.match(table, /\| office-pick-low \| – \| 1\/2 · [\d.]+ s · [\d.]+ m · – · 0 \|/);
+  assert.match(table, /m from the place/);
+});
+
 test('RNE\'s planners succeed in every task of the evaluation without people, from the command line', { skip: !built && 'run build.sh first' }, () => {
-  const alone = bench.TASKS.filter((x) => !x.people).map((x) => x.name);
+  const alone = bench.tasksIn(null, 'navigation').filter((x) => !x.people).map((x) => x.name);
   const r = spawnSync('node', [path.join(here, 'bench/run.mjs'), '--seeds', '1', '--only', alone.join(',')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   console.log(`# ${r.stdout.trim().replaceAll('\n', '\n# ')}`);
   assert.match(r.stdout, new RegExp(`\\*\\*All\\*\\* \\| ${alone.length}/${alone.length} · .* · 0 \\|`));
   const bad = spawnSync('node', [path.join(here, 'bench/run.mjs'), '--only', 'garage'], { encoding: 'utf8' });
   assert.ok(bad.status === 2 && /no task "garage"/.test(bad.stderr), bad.stderr);
+  const mixed = spawnSync('node', [path.join(here, 'bench/run.mjs'), '--only', 'bedroom,to-floor'], { encoding: 'utf8' });
+  assert.ok(mixed.status === 2 && /tasks of one kind/.test(mixed.stderr), mixed.stderr);
 });

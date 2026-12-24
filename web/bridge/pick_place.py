@@ -30,7 +30,8 @@ HELD_GAP_M = (0.03, 0.075)  # the fingers' gap with a cube between them
 BASE_CLEAR_M = (0.43, 0.36)
 BEST_RADIUS_M = 0.58  # from the base's centre to what it works on, if there is a choice
 PICK_RADII_M = (0.5, 0.75)
-PLACE_RADII_M = (0.5, 0.95)  # from too far off the cube ends up short of its place
+PLACE_RADII_M = (0.5, 0.62)
+PLACE_FAR_M = (0.62, 0.95)  # if there is no nearer: the cube ends up short of its place
 REACH_MARGIN_M = 0.05  # for the base stopping a little off
 LOOKED_M = 1.8  # floor this near to where it has looked round needs no other look
 ATTEMPTS = 6
@@ -160,7 +161,7 @@ class PickPlace:
 
     def place(self, at):
         yield from self.arm("carry", "going to the place")
-        yield from self.approach(lambda: at, PLACE_RADII_M, "going to the place")
+        yield from self.approach(lambda: at, PLACE_RADII_M, "going to the place", PLACE_FAR_M)
         if not self.holds():
             self.holding = None
             raise GiveUp("it fell on the way")
@@ -301,29 +302,44 @@ class PickPlace:
             yield {"drive_to": to, "note": note}
         return self.info["drive"]["state"] == "done"
 
-    def approach(self, target, radii, note):
-        """Drives to where the arm reaches `target()`, a place on the map."""
+    def approach(self, target, radii, note, far=None):
+        """Drives to where the arm reaches `target()`, a place on the map; `far`: other distances
+        from it that will do if there is no room at `radii`."""
         failed = []
         for _ in range(6):
-            pose = self.stand(target(), radii, failed)
+            pose = self.stand(target(), radii, failed, far)
             if pose is None:
-                # Not mapped well enough yet: have a look from nearby.
-                yield from self.drive(target(), note)
-                pose = self.stand(target(), radii, failed)
+                # Not mapped well enough yet: go there until it is. (Not all the way: what lies on
+                # a table is no place to drive to, and the page would look for a way round to it.)
+                seen = self.map
+                yield {"note": note}
+                yield {"drive_to": target(), "note": note}
+                while pose is None and self.info["drive"]["state"] == "driving":
+                    yield {"drive_to": target(), "note": note}
+                    if self.map is not seen:
+                        seen = self.map
+                        pose = self.stand(target(), radii, failed, far)
                 if pose is None:
                     raise GiveUp("no room for the base next to it")
             if (yield from self.drive(pose, note)):
                 yield from self.wait(0.5)
+                if far and math.dist(pose[:2], target()) > radii[1] + 0.03:
+                    # Seen from here, there may be room nearer to it after all.
+                    nearer = self.stand(target(), radii, failed)
+                    if nearer is not None:
+                        yield from self.drive(nearer, note)
+                        yield from self.wait(0.5)
                 return
             failed.append(pose)
         raise GiveUp("no way to get next to it")
 
-    def stand(self, at, radii, failed):
+    def stand(self, at, radii, failed, far=None):
         """The best pose facing `at` with room for the base and, if there is one, for the arm."""
-        for clear in BASE_CLEAR_M:
-            pose = self.stand_clear(at, radii, failed, clear)
-            if pose is not None:
-                return pose
+        for distances in (radii, far):
+            for clear in BASE_CLEAR_M if distances else ():
+                pose = self.stand_clear(at, distances, failed, clear)
+                if pose is not None:
+                    return pose
         return None
 
     def stand_clear(self, at, radii, failed, clear):
