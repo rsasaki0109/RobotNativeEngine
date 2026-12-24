@@ -3,8 +3,9 @@
 Walks the Unitree Go2 of web/legged_sim in numpy alone, from its joints, IMU and
 foot forces. It estimates its speed from the feet on the ground and the
 accelerometer, trots with each foot landing where it catches the speed error,
-and tilts its steps to the slope that its feet have found. Run it, then press
-Connect in web/legged_sim:
+and tilts its steps to the slope that its feet have found. It looks at the map of the ground
+that the LiDAR has made, to set its feet beside edges and lift them over steps. Run it,
+then press Connect in web/legged_sim:
 
     python3 -m pip install numpy
     python3 trot_gait.py
@@ -28,8 +29,18 @@ HEADING_PER_S = 2.0
 CONTACT_N = 25.0
 SLOPE_S = 0.4  # how fast it takes on a new slope
 MAX_SLOPE = 0.5
-SETTLE_M_S = 0.25  # how fast a standing foot goes to the height of its ground...
-REACH_M = 0.1  # ...and how far down it feels for ground it has not met
+SETTLE_M_S = 0.45  # how fast a standing foot goes to the height of its ground...
+REACH_M_S = 0.3  # ...and down to ground it has not met,
+REACH_M = 0.1  # as far as this
+CLEARANCE_M = 0.075  # above the highest ground seen on a foot's way
+MOST_UNEVEN_M = 0.14  # highest step taken
+OFFSETS_M = np.arange(-5, 6) * 0.02  # where a foot may land instead, ahead of or behind the place wanted
+AROUND_M = 0.055 * np.array([[0, 0], [1, 0], [0, 1], [0.7, 0.7], [0.7, -0.7],  # a foot needs level ground here
+                             [-1, 0], [0, -1], [-0.7, -0.7], [-0.7, 0.7]])
+LEVEL_M = 0.02
+STEEPEST = 0.6
+OFFSET_M_S = 0.25  # how fast it changes its mind, for the map changes a little all the time
+ANCHOR_S = 0.1  # how fast the map's heights are fitted to the standing feet's
 GRAVITY = 9.81
 
 
@@ -84,6 +95,55 @@ class Legs:
         return np.stack([(hip + math.pi) % (2 * math.pi) - math.pi, thigh, knee], 1)
 
 
+class Ground:
+    """The last map of the ground, which stays behind as the body moves on over it."""
+
+    def __init__(self, about):
+        self.cell, self.first = about["cell_m"], np.array(about["first"])
+        self.heights = None
+
+    def take(self, heights):
+        # With a border that is not known, so that every look finds four neighbours.
+        heights = np.pad(heights, 1, constant_values=np.nan)
+        self.known = np.isfinite(heights).astype(float)
+        self.heights = np.nan_to_num(heights)
+        self.moved, self.turned = np.zeros(2), 0.0  # the body, since then
+
+    def move(self, velocity, turn, dt):
+        if self.heights is not None:
+            self.moved += self.rotate(velocity[:2]) * dt
+            self.turned += turn * dt
+
+    def rotate(self, points):
+        c, s = math.cos(self.turned), math.sin(self.turned)
+        return points @ np.array([[c, s], [-s, c]])
+
+    def at(self, points):
+        """Heights at points [..., 2] of the level frame, NaN where nothing was seen."""
+        u = (self.rotate(points) + self.moved - self.first) / self.cell + 1
+        x, y = u[..., 0], u[..., 1]
+        rows, columns = self.heights.shape
+        i = np.minimum(np.maximum(x, 0), rows - 2).astype(int)
+        j = np.minimum(np.maximum(y, 0), columns - 2).astype(int)
+        x, y = np.minimum(np.maximum(x - i, 0), 1), np.minimum(np.maximum(y - j, 0), 1)
+        k = i * columns + j
+        heights, known = self.heights.ravel(), self.known.ravel()
+        sums, weights = 0.0, 0.0
+        for corner, share in ((k, (1 - x) * (1 - y)), (k + 1, (1 - x) * y), (k + columns, x * (1 - y)), (k + columns + 1, x * y)):
+            weight = share * known[corner]
+            sums, weights = sums + weight * heights[corner], weights + weight
+        return np.where(weights > 0.2, sums / np.maximum(weights, 0.2), np.nan)
+
+    def level(self, points):
+        """Whether a foot would stand there: no edge near. What was not seen is taken to be level."""
+        z = self.at(points[..., None, :] + AROUND_M)
+        there = np.nan_to_num(z[..., 1:] - z[..., :1])
+        there = there[..., :4], there[..., 4:]
+        # On a slope the ground rises on one side as it falls on the other, at an edge it does not.
+        flat = (np.abs(there[0] + there[1]) < LEVEL_M) & (np.abs(there[0] - there[1]) < 0.11 * STEEPEST)
+        return flat.all(-1)
+
+
 class Trot:
     rate_hz = 100
 
@@ -94,6 +154,7 @@ class Trot:
         self.weight = robot["mass_kg"] * GRAVITY
         self.dt = 1 / self.rate_hz
         self.resets = 0
+        self.ground = Ground(start["ground"])
         self.reset()
 
     def reset(self):
@@ -109,6 +170,10 @@ class Trot:
         self.landed = np.zeros(4, bool)  # before the end of its swing, on something high
         self.uneven = np.zeros(4)  # height of the ground under each foot above the slope
         self.last_q = None
+        self.ground.heights = None
+        self.anchor = None  # height of a standing foot above the ground seen there
+        self.offset = np.zeros(4)  # how far ahead of the place wanted each foot lands
+        self.highest = np.zeros(4)  # ground on its way
 
     def frame(self, frame):
         info = frame.info
@@ -125,7 +190,8 @@ class Trot:
         accel = accel.mean(0) if len(accel) else tilt.T @ [0, 0, GRAVITY]
         turn = (tilt @ gyro)[2]
         self.estimate(info, q, dq, tilt, accel, gyro, turn)
-        self.steps(np.array(info["command"]), heading, turn)
+        self.look(frame.array("ground"), turn)
+        self.steps(np.array(info["command"]), heading, turn, tilt)
         return self.motors(tilt)
 
     def estimate(self, info, q, dq, tilt, accel, gyro, turn):
@@ -154,7 +220,53 @@ class Trot:
         middle = self.touched - self.touched.mean(0)
         self.uneven = np.clip(middle[:, 2] - middle[:, :2] @ self.slope, -REACH_M, REACH_M)
 
-    def steps(self, command, heading, turn):
+    def look(self, heights, turn):
+        """Fits the ground seen to the standing feet: only differences of height are known well."""
+        self.ground.move(self.velocity, turn, self.dt)
+        if heights is not None:
+            self.ground.take(heights)
+        if self.ground.heights is None:
+            return
+        feet = self.touched[self.down]
+        off = (feet[:, 2] - self.ground.at(feet[:, :2]))[self.ground.level(feet[:, :2])]
+        off = off[np.isfinite(off)]
+        if len(off):
+            self.anchor = off.mean() if self.anchor is None else self.anchor + (off.mean() - self.anchor) * self.dt / ANCHOR_S
+
+    def above(self, points):
+        """Height of the ground seen at points of the level frame above the slope under the feet."""
+        middle = self.touched.mean(0)
+        return self.ground.at(points) + self.anchor - middle[2] - (points - middle[:2]) @ self.slope
+
+    def footholds(self, landing, progress, tilt):
+        """Moves the `landing` of each foot beside edges, and gives how high to lift it."""
+        landing, lift = landing.copy(), np.full(4, LIFT_M)
+        if self.anchor is None:
+            return landing, lift
+        shift = np.array([*self.slope, 0.0]) * self.legs.stand[0, 2]
+        place = lambda feet: ((feet + shift) @ tilt.T)[:, :2]
+        # The ground comes towards the body until the foot lands.
+        wanted = place(landing) + self.velocity[:2] * (1 - progress) * PERIOD_S / 2
+        ways = np.stack([wanted[:, None, 0] + OFFSETS_M, np.repeat(wanted[:, 1:], len(OFFSETS_M), 1)], -1)
+        price = np.abs(OFFSETS_M) + 0.5 * np.abs(OFFSETS_M - self.offset[:, None]) + np.where(self.ground.level(ways), 0, 9)
+        best = price.argmin(1)
+        better = np.where(price.min(1) < 9, OFFSETS_M[best], 0.0)
+        most = OFFSET_M_S * self.dt
+        change = np.clip(better - self.offset, -most, most)
+        self.offset += np.where(progress[:, 0] < 0.7, change, 0)
+        wanted[:, 0] += self.offset
+        height = self.above(wanted)
+        seen = np.isfinite(height)
+        way = place(self.feet)[:, None] + (wanted - place(self.feet))[:, None] * np.linspace(0, 1, 11)[:, None]
+        highest = np.fmax.reduce(self.above(way), 1, initial=-1.0)
+        # What the foot has passed still counts, so that it does not sink.
+        self.highest = np.maximum(self.highest, np.clip(highest, -MOST_UNEVEN_M, MOST_UNEVEN_M))
+        landing[seen, 0] += self.offset[seen]
+        landing[seen, 2] += np.clip(height, -MOST_UNEVEN_M, MOST_UNEVEN_M)[seen]
+        lift[seen] = np.maximum(LIFT_M, self.highest + CLEARANCE_M)[seen]
+        return landing, lift
+
+    def steps(self, command, heading, turn, tilt):
         """Plans the feet in the level frame."""
         stand = self.legs.stand
         if self.heading is None:
@@ -180,7 +292,9 @@ class Trot:
         swing = phase < 0.5
         self.landed = swing & (self.landed | (self.down & (phase > 0.25)))
         self.stance = ~swing | self.landed
-        self.lifted = np.where((swing & ~self.swung)[:, None], self.feet, self.lifted)
+        begins = swing & ~self.swung
+        self.lifted = np.where(begins[:, None], self.feet, self.lifted)
+        self.offset[begins], self.highest[begins] = 0.0, -1.0
         self.swung = swing
         # The ground under each foot as it should pass: at the speed asked for, and pushing.
         push = spin + (spin - turn) * PUSH
@@ -188,14 +302,16 @@ class Trot:
         stance = self.stance
         self.feet[stance] -= ground[stance] * self.dt
         height = stand[:, 2] + np.where(self.down, self.uneven, -REACH_M)
-        most = SETTLE_M_S * self.dt
+        most = np.where(self.down, SETTLE_M_S, REACH_M_S) * self.dt
         self.feet[stance, 2] += np.clip(height - self.feet[:, 2], -most, most)[stance]
         ahead = (ground + error) * half / 2 + error * CATCH_S
         length = np.linalg.norm(ahead, axis=1, keepdims=True)
         landing = stand + ahead * np.minimum(1, MAX_STEP_M / np.maximum(length, 1e-9))
         progress = np.minimum(1, 2 * (phase + self.dt / PERIOD_S))[:, None]
+        landing, lift = self.footholds(landing, progress, tilt)
         path = self.lifted + (landing - self.lifted) * (1 - np.cos(np.pi * progress)) / 2
-        path[:, 2] = stand[:, 2] + LIFT_M * np.sin(np.pi * progress[:, 0])
+        side = np.where(progress[:, 0] < 0.5, self.lifted[:, 2], landing[:, 2])
+        path[:, 2] = side + (stand[:, 2] + lift - side) * np.sin(np.pi * progress[:, 0])
         self.feet[~stance] = path[~stance]
 
     def motors(self, tilt):
