@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 use std::io;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
-use std::sync::{mpsc, Arc, Condvar, Mutex, TryLockError};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -141,16 +141,13 @@ impl Shared {
             return;
         };
         let frame = TransportFrame::new(kind, sequence, self.session_id, payload);
-        let mut queue = match self.queue.try_lock() {
-            Ok(queue) => queue,
-            Err(TryLockError::WouldBlock) => {
-                self.dropped_messages.fetch_add(1, Ordering::AcqRel);
-                return;
-            }
-            Err(TryLockError::Poisoned(_)) => {
-                self.disconnect();
-                return;
-            }
+        // The connection's threads hold this lock only to move a frame, never
+        // while writing to the socket, so the simulation waits a moment at
+        // most. Giving up instead would lose a frame a paused run never sends
+        // again.
+        let Ok(mut queue) = self.queue.lock() else {
+            self.disconnect();
+            return;
         };
         let _ = queue.push_latest(key, frame);
         if let Some(range) = queue.take_last_dropped_range() {
@@ -327,16 +324,9 @@ impl BinaryFrontendPublisher {
             return;
         }
         let key = (stream_id, kind as u16);
-        let mut sequences = match self.shared.last_sensor_sequences.try_lock() {
-            Ok(sequences) => sequences,
-            Err(TryLockError::WouldBlock) => {
-                self.shared.dropped_messages.fetch_add(1, Ordering::AcqRel);
-                return;
-            }
-            Err(TryLockError::Poisoned(_)) => {
-                self.shared.disconnect();
-                return;
-            }
+        let Ok(mut sequences) = self.shared.last_sensor_sequences.lock() else {
+            self.shared.disconnect();
+            return;
         };
         if sequences
             .get(&key)
@@ -829,5 +819,37 @@ mod tests {
             NegotiationRejectCode::UnsupportedVersion
         );
         drop(control);
+    }
+
+    #[test]
+    fn a_frame_waits_for_a_busy_queue_instead_of_being_dropped() {
+        let (control, publisher, _port) = BinaryFrontendControl::start(0).unwrap();
+        let shared = control.shared.clone();
+        shared
+            .configure_connection(
+                TransportCapabilities::ALL_V1,
+                TRANSPORT_MAX_PAYLOAD_BYTES as u32,
+                16,
+                1024 * 1024,
+            )
+            .unwrap();
+        // The connection's threads hold these locks for a moment, too.
+        let queue = shared.queue.lock().unwrap();
+        let sequences = shared.last_sensor_sequences.lock().unwrap();
+        let sending = thread::spawn(move || {
+            publisher.publish_sensor(TransportMessageKind::ImageRgb8, 7, 1, vec![1, 2, 3]);
+        });
+        thread::sleep(Duration::from_millis(50));
+        drop(sequences);
+        thread::sleep(Duration::from_millis(50));
+        drop(queue);
+        sending.join().unwrap();
+
+        let frame = shared.queue.lock().unwrap().pop_front();
+        assert_eq!(
+            frame.map(|frame| frame.kind),
+            Some(TransportMessageKind::ImageRgb8)
+        );
+        assert_eq!(shared.dropped_messages.load(Ordering::Acquire), 0);
     }
 }
