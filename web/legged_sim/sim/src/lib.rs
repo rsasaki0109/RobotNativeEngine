@@ -150,6 +150,17 @@ impl LeggedSim {
         self.sim.own_reply(&reply).map_err(js)
     }
 
+    /// See [`Sim::begin_tally`].
+    #[wasm_bindgen(js_name = beginTally)]
+    pub fn begin_tally(&mut self) {
+        self.sim.begin_tally();
+    }
+
+    /// [`sim::Tally`] as JSON.
+    pub fn tally(&self) -> String {
+        serde_json::to_string(&self.sim.tally()).expect("plain data")
+    }
+
     /// [`sim::Status`] as JSON.
     pub fn status(&mut self) -> Result<String, JsError> {
         serde_json::to_string(&self.sim.status().map_err(js)?).map_err(js)

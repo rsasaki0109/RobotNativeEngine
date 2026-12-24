@@ -23,6 +23,11 @@ const JA = {
   'h-own': '自作の歩行プログラム', 'own-url': 'アドレス', own_connect: '接続', own_disconnect: '切断', 'own-protocol': 'プロトコル', 'l-estimate': '自作の推定',
   'own-hint': '手元のプログラムに、関節・IMU・足裏の力を毎秒最大 500 回送り、内蔵の歩行の代わりに 12 個のモーターを動かしてもらいます。正しい位置や速度は送りません。試すには、次の 2 つを同じフォルダに保存して trot_gait.py を実行します（numpy が必要）:',
   own_off: '内蔵の歩行が動かします。', own_connecting: '接続中… シミュレーションは待っています。', own_on: '{name} が歩かせています（毎秒 {hz} 回、返事は {ms} ms）。',
+  'h-bench': '評価', 'bench-runs': '課題ごとの回数', bench_start: '評価を始める', bench_stop: '評価をやめる', 'bench-save': '結果を保存 (JSON)',
+  'bench-hint': '16 の課題です。指示どおりに動く、だんだん難しくなるコースを歩く、横から押される（転ぶまで強くなる）、の 3 種類です。自作の歩行を接続していると、同じ課題を自作と RNE の両方が行います。出発位置は毎回少し変わります。コースは時間内に転ばずゴールすれば成功、押しは 15 N·s まで耐えれば成功です。RNE の歩行は胴体の正しい速度と傾きを知っているので、その分有利です。自作は 1 回に数秒かかります。',
+  b_running: '{i}/{n}: {task}（{who}）', b_own: '自作', b_rne: 'RNE', b_done: '評価が終わりました', b_stopped: '途中でやめました', b_all: '全体: 成功', b_error: '指示とのずれ', b_cost: '移動の仕事量', b_push: '耐えた押し', b_bad: '成功しなかったもの: ',
+  k_commands: '指示どおりに動く', k_fast: '平地を速く', k_slippery: '滑る床', 'k_push-standing': '立って押される', 'k_push-walking': '歩いて押される',
+  o_fallen: '転倒', o_left: 'コースの外', o_timeout: '時間切れ', o_done: '指示とのずれが大きい', o_error: 'プログラムの失敗',
   'h-sim': 'シミュレーション', rate: '再生速度', follow: 'ロボットを追う', forces: '地面からの力を表示',
   note: '物理と歩行は、RNE の Rust クレート rne_locomotion を WebAssembly にしたものです。ロボットは 12 個の関節モーターだけで、トルクの上限内で動き、足は摩擦だけで踏ん張ります。内蔵の歩行は胴体の正しい位置・速度・傾きを知っていますが、先の地面は知りません。同じ設定なら同じ結果になります。',
   't-time': 'シミュレーション時間', 't-speed': '速さ', 't-lean': '傾き', 't-height': '胴体の高さ', 't-torque': '最も重いモーターの負荷', 't-left': 'ゴールまで', 't-falls': '転倒',
@@ -39,6 +44,10 @@ const EN = {
   r_finished: 'Finished in {t} s', r_fallen: 'Fell {d} m from the finish', r_left: 'It walked off the course. “Start over” puts it back.',
   own_connect: 'Connect', own_disconnect: 'Disconnect', own_off: 'The built-in gait walks it.', own_connecting: 'Connecting… the simulation waits.',
   own_on: '{name} walks it, {hz} times a second. It answers in {ms} ms.',
+  bench_start: 'Run the evaluation', bench_stop: 'Stop the evaluation', b_running: '{i} of {n}: {task} ({who})', b_own: 'yours', b_rne: 'RNE', b_done: 'The evaluation is done', b_stopped: 'Stopped before the end',
+  b_all: 'All: successes', b_error: 'Off the command', b_cost: 'Cost of transport', b_push: 'Push withstood', b_bad: 'Not successful: ',
+  k_commands: 'Follow commands', k_fast: 'Fast', k_slippery: 'Slippery', 'k_push-standing': 'Pushed, standing', 'k_push-walking': 'Pushed, walking',
+  o_fallen: 'fell', o_left: 'left the course', o_timeout: 'out of time', o_done: 'did not follow', o_error: 'the program failed',
   pause: 'Pause', resume: 'Resume', FL: 'FL', FR: 'FR', RL: 'RL', RR: 'RR',
 };
 const english = new Map();
@@ -57,6 +66,7 @@ function applyLanguage() {
   for (const o of $('course').options) o.textContent = t(`c_${o.value}`);
   showValues();
   showOwn();
+  showBench();
 }
 function keepInUrl(values) {
   const url = new URL(location.href);
@@ -367,7 +377,7 @@ function showStatus() {
     own.shown = s.time_s;
     showOwn();
   }
-  $('stand-up').disabled = s.phase === 'left';
+  $('stand-up').disabled = s.phase === 'left' || !!(bench && bench.running);
   $('walk').classList.toggle('on', s.on_course);
 }
 
@@ -383,14 +393,18 @@ function showValues() {
   $('lift-out').textContent = `${number('lift')} cm`;
   $('period-out').textContent = `${fmt(number('period'))} s`;
 }
-function start() {
-  const options = { course: $('course').value, level: number('level'), seed: number('seed'), friction: number('friction') };
-  send('start', { options, gait: [number('period'), number('lift') / 100] });
-  run = status = null;
+function clearView() {
+  status = null;
   result = null;
   history10s = [];
   trailCount = 0;
   pushShown.until = 0;
+}
+function start() {
+  const options = { course: $('course').value, level: number('level'), seed: number('seed'), friction: number('friction') };
+  send('start', { options, gait: [number('period'), number('lift') / 100] });
+  run = null;
+  clearView();
   keepInUrl(options);
   $('level-row').hidden = options.course === 'flat';
   $('seed-row').hidden = options.course !== 'rough';
@@ -444,7 +458,7 @@ $('pause').onclick = () => {
   $('pause').classList.toggle('on', paused);
   sendPause();
 };
-const sendPause = () => send('pause', { paused: paused || document.hidden });
+const sendPause = () => send('pause', { paused, hidden: document.hidden });
 document.addEventListener('visibilitychange', sendPause);
 $('rate').onchange = () => send('rate', { rate: number('rate') });
 for (const id of ['follow', 'forces']) $(id).onclick = () => $(id).classList.toggle('on');
@@ -491,12 +505,106 @@ let own = { state: 'off', shown: 0 };
 function showOwn() {
   const text = t(`own_${own.state}`);
   $('own').textContent = t(own.state === 'off' ? 'own_connect' : 'own_disconnect');
-  $('own-url').disabled = $('lift').disabled = $('period').disabled = own.state !== 'off';
+  $('own-url').disabled = $('lift').disabled = $('period').disabled = own.state !== 'off' || !!(bench && bench.running);
   $('own-state').textContent = own.error || text.replace('{name}', own.name).replace('{hz}', own.hz)
     .replace('{ms}', own.ms == null ? '…' : fmt(own.ms, 1));
   $('own-state').className = `job ${own.error ? 'bad' : own.state === 'on' ? 'good' : ''}`;
 }
 $('own').onclick = () => send('own', { url: own.state === 'off' ? $('own-url').value.trim() : null });
+
+// ---- The evaluation (bench.js): { results, running: the worker's last { index, count, item }, end, error } ----
+const { summarize, TASKS } = globalThis.LeggedSimBench;
+let bench = null;
+function taskName(name) {
+  const { course, level } = TASKS.find((x) => x.name === name);
+  return course ? `${t(`c_${course}`)} ${level}${course === 'slope' ? '°' : ' cm'}` : t(`k_${name}`);
+}
+function showBench() {
+  const running = bench && bench.running;
+  $('bench').textContent = t(running ? 'bench_stop' : 'bench_start');
+  for (const id of ['bench-runs', 'course', 'level', 'seed', 'friction', 'walk', 'stop', 'restart', 'speed', 'push', 'own', 'rate']) $(id).disabled = !!running;
+  document.querySelectorAll('#drive button, #pushes button').forEach((b) => { b.disabled = !!running; });
+  if (!bench) return;
+  let text = bench.error || (bench.end ? t(bench.end) : '');
+  if (running && running.item) {
+    text = t('b_running').replace('{i}', running.index + 1).replace('{n}', running.count)
+      .replace('{task}', taskName(running.item.task)).replace('{who}', t(running.item.own ? 'b_own' : 'b_rne'));
+  }
+  $('bench-state').textContent = text;
+  $('bench-state').className = `job ${bench.error ? 'bad' : bench.end === 'b_done' ? 'good' : ''}`;
+  const { results } = bench;
+  $('bench-save').hidden = !!running || !results.length;
+  $('bench-table').hidden = !results.length;
+  const gaits = ['own', 'rne'].filter((n) => results.some((r) => r.gait === n));
+  const row = (label, cells, tag = 'td') => {
+    const tr = document.createElement('tr');
+    for (const [i, c] of [label, ...cells].entries()) {
+      const el = tr.appendChild(document.createElement(i ? tag : 'th'));
+      el.textContent = c.text ?? c;
+      if (c.bad) el.className = 'bad';
+    }
+    return tr;
+  };
+  const value = (v, digits, unit) => (v === null ? '–' : `${fmt(v, digits)}${unit}`);
+  const count = (s) => ({ text: `${s.successes}/${s.runs}`, bad: s.successes < s.runs });
+  const cell = (n, task) => {
+    const s = summarize(results, n, task);
+    if (!s.runs) return '–';
+    const more = s.withstood_n_s !== null ? value(s.withstood_n_s, 1, ' N·s') : value(s.speed_error_m_s && s.speed_error_m_s * 100, 1, ' cm/s');
+    return { text: `${count(s).text} · ${more}`, bad: count(s).bad };
+  };
+  const head = document.createElement('thead');
+  head.append(row('', gaits.map((n) => results.find((r) => r.gait === n).name), 'th'));
+  const tasks = document.createElement('tbody');
+  tasks.append(...[...new Set(results.map((r) => r.task))].map((x) => row(taskName(x), gaits.map((n) => cell(n, x)))));
+  const total = document.createElement('tbody');
+  const sums = gaits.map((n) => summarize(results, n));
+  total.append(
+    row(t('b_all'), sums.map(count)),
+    row(t('b_error'), sums.map((s) => value(s.speed_error_m_s && s.speed_error_m_s * 100, 1, ' cm/s'))),
+    row(t('b_cost'), sums.map((s) => value(s.cost, 2, ''))),
+    row(t('b_push'), sums.map((s) => value(s.withstood_n_s, 1, ' N·s'))),
+  );
+  total.firstChild.className = 'total';
+  $('bench-table').replaceChildren(head, tasks, total);
+  const bad = results.filter((r) => !r.success && r.withstood_n_s === null)
+    .map((r) => [r.name, taskName(r.task), t(`o_${r.outcome}`), ...(r.reason ? [r.reason] : [])].join(' · '));
+  $('bench-bad').textContent = bad.length ? t('b_bad') + bad.join(' / ') : '';
+}
+$('bench').onclick = () => {
+  if (bench && bench.running) {
+    bench.running = null;
+    bench.end = 'b_stopped';
+    start();
+  } else {
+    bench = { results: [], running: { item: null } };
+    if (paused) $('pause').click();
+    run = null;
+    clearView();
+    send('bench', { seeds: Array.from({ length: number('bench-runs') }, (_, i) => i + 1) });
+  }
+  showOwn();
+  showBench();
+};
+function onBench(m) {
+  if (!bench || !bench.running) return;  // stopped meanwhile
+  if (m.done) {
+    bench.running = null;
+    bench.end = 'b_done';
+    bench.error = m.error;
+    start();
+    showOwn();
+  } else if (m.result) bench.results.push(m.result);
+  else bench.running = m;
+  showBench();
+}
+$('bench-save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify({ results: bench.results }, null, 1)], { type: 'application/json' }));
+  a.download = 'gait.json';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
 
 function frame() {
   requestAnimationFrame(frame);
@@ -515,9 +623,10 @@ function fail(error) {
 const ready = new Promise((resolve) => {
   worker.onmessage = ({ data: m }) => {
     if (m.type === 'ready') resolve(m.about);
-    else if (m.type === 'course') { run = m.run; buildGround(m); }
+    else if (m.type === 'course') { run = m.run; clearView(); buildGround(m); }
     else if (m.type === 'frame') readFrame(m);
     else if (m.type === 'own') { own = { ...m, shown: 0 }; showOwn(); }
+    else if (m.type === 'bench') onBench(m);
     else if (m.type === 'error') fail(m);
   };
   worker.onerror = fail;

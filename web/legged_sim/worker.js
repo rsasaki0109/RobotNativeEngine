@@ -1,6 +1,6 @@
 // The simulation (pkg/, Rust) and the connection to your own gait, away from the drawing: a slow
-// graphics card then slows neither.
-importScripts('pkg/rne_legged_sim.js', 'pkg/bridge_client.js', 'bridge.js');
+// graphics card then slows neither. The evaluation (bench.js) runs here too, on simulations of its own.
+importScripts('pkg/rne_legged_sim.js', 'pkg/bridge_client.js', 'bridge.js', 'bench.js');
 
 const TICK_MS = 8;
 const POST_MS = 15;
@@ -14,40 +14,49 @@ let status = null;
 let samples = [];
 let rate = 1;
 let paused = false;
+let hidden = false;  // the page, behind another tab: an evaluation goes on
 let owed = 0;  // simulated seconds
 let last = performance.now();
 let posted = 0;
 // While `url` is set your program has the motors; `link` is the connection once it is made.
 let own = { url: null };
+/** The evaluation running: { link: the connection of its run }. `sim` is null meanwhile. */
+let bench = null;
 
 const tell = (more) => postMessage({ type: 'own', state: own.link ? 'on' : own.url !== null ? 'connecting' : 'off', ...more });
 
-function look() {
-  status = JSON.parse(sim.status());
+function look(now = JSON.parse(sim.status())) {
+  status = now;
   samples.push({
     time: status.time_s, asked: status.command[0], measured: status.measured[0],
     estimate: status.estimate && status.estimate[0], down: status.feet.map((f) => f.down),
   });
 }
-function post() {
-  const poses = sim.poses();
+function post(of = sim) {
+  const poses = of.poses();
   postMessage({ type: 'frame', run, status, samples, poses, answerMs: own.link ? own.ms : null }, [poses.buffer]);
   samples = [];
   posted = performance.now();
 }
 
+/** Shows the page a new simulation. */
+function show(of) {
+  run += 1;
+  samples = [];
+  const heights = of.heights();
+  postMessage({ type: 'course', run, heights, columns: of.columns() }, [heights.buffer]);
+  look(JSON.parse(of.status()));
+  post(of);
+}
+
 function start(options, gait) {
+  endBench();
   if (sim) sim.free();
   sim = null;
   sim = new wasm_bindgen.LeggedSim(JSON.stringify(options));
   sim.setGait(...gait);
-  run += 1;
-  samples = [];
   owed = 0;
-  const heights = sim.heights();
-  postMessage({ type: 'course', run, heights, columns: sim.columns() }, [heights.buffer]);
-  look();
-  post();
+  show(sim);
   if (own.url !== null) connect(own.url);  // one connection for each run
 }
 
@@ -80,13 +89,13 @@ async function advance() {
   const now = performance.now();
   owed += (Math.min(100, now - last) / 1000) * rate;
   last = now;
-  if (!sim || paused || (own.url !== null && !own.link)) { owed = 0; return; }
+  if (!sim || paused || hidden || (own.url !== null && !own.link)) { owed = 0; return; }
   // What cannot be kept up with is not owed: the simulation slows.
   owed = Math.min(owed, 0.1 * rate);
   const mine = own;
   const mySim = sim;
   try {
-    while (own === mine && sim === mySim && !paused && owed >= dt) {
+    while (own === mine && sim === mySim && !paused && !hidden && owed >= dt) {
       if (mine.link && mine.next === 0) {
         const asked = performance.now();
         if (await mine.link.control(sim, status.time_s)) {
@@ -107,10 +116,50 @@ async function advance() {
     else if (own === mine) throw error;
   }
 }
+function endBench() {
+  if (bench && bench.link) bench.link.close();
+  bench = null;
+}
+/** Runs the evaluation as fast as it goes, showing it meanwhile. The page starts a run after it. */
+async function runBench(seeds) {
+  endBench();
+  const mine = bench = { link: null };
+  const { url } = own;
+  if (own.gait) own.gait.close();
+  own = { url };  // start() connects anew
+  if (sim) sim.free();
+  sim = null;
+  const items = LeggedSimBench.plan({ seeds, own: url !== null });
+  try {
+    for (const [index, item] of items.entries()) {
+      postMessage({ type: 'bench', index, count: items.length, item: { task: item.task.name, own: item.own } });
+      let shown = null;
+      const result = await LeggedSimBench.run({
+        LeggedSim: wasm_bindgen.LeggedSim, WebSocketImpl: WebSocket, url, item,
+        onSim(of) { shown = of; show(of); },
+        onLink(link) { mine.link = link; },
+        async tick(now) {
+          look(now);
+          if (performance.now() - posted < POST_MS && !paused) return bench === mine;
+          post(shown);
+          do await new Promise((resolve) => setTimeout(resolve, paused ? 50 : 0));
+          while (paused && bench === mine);
+          return bench === mine;
+        },
+      });
+      if (bench !== mine) return;
+      postMessage({ type: 'bench', result });
+    }
+    postMessage({ type: 'bench', done: true });
+  } catch (error) {
+    if (bench === mine) postMessage({ type: 'bench', done: true, error: String(error.message || error) });
+  }
+}
+
 async function tick() {
   try {
     await advance();
-    if (samples.length && performance.now() - posted > POST_MS) post();
+    if (sim && samples.length && performance.now() - posted > POST_MS) post();
     setTimeout(tick, TICK_MS);
   } catch (error) {
     fail(error);
@@ -125,7 +174,8 @@ onmessage = ({ data: m }) => {
   try {
     if (m.type === 'start') start(m.options, m.gait);
     else if (m.type === 'rate') rate = m.rate;
-    else if (m.type === 'pause') paused = m.paused;
+    else if (m.type === 'pause') ({ paused, hidden } = m);
+    else if (m.type === 'bench') runBench(m.seeds);
     else if (m.type === 'own' && m.url === null) drop();
     else if (m.type === 'own') connect(m.url);
     else if (m.type === 'call' && CALLS.includes(m.name) && sim) {

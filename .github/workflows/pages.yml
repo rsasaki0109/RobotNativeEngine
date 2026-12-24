@@ -180,6 +180,7 @@ jobs:
         run: |
           web/legged_sim/build.sh
           for f in web/legged_sim/*.js; do node --check "$f"; done
+          node --check web/legged_sim/bench/run.mjs
           node --test web/legged_sim/legged_sim.test.mjs
           mkdir -p site/legged_sim
           cp -r web/legged_sim/index.html web/legged_sim/*.js web/legged_sim/pkg site/legged_sim/

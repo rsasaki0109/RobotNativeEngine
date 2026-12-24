@@ -44,7 +44,8 @@ Whether it reaches the finish by itself within 60 s, with the usual gait and a f
 | Steps | up to 4 cm | up to 8 cm | 10 cm: gets stuck |
 | Stairs | up to 4 cm | up to 6 cm | 8 cm: gets stuck |
 
-These are single runs, at the levels 4, 6, 8, 10 and 14 cm for the bumps, 6, 8,
+These are single runs, and a little luck is in them: started a few centimetres
+elsewhere, some end otherwise (see [the evaluation](#evaluate-a-gait)). They are at the levels 4, 6, 8, 10 and 14 cm for the bumps, 6, 8,
 10, 12 and 16° for the slope, and 3, 4, 5, 6, 8 and 10 cm for steps and stairs.
 At 0.5 m/s on level ground it withstood a push of 15 N·s from the side (0.1 s
 long) and fell at 20 N·s.
@@ -76,6 +77,69 @@ level ground it withstood a push of 20 N·s from the side and fell at 25.
 
 With both on one machine an answer took 2 ms in Chromium, enough for four times
 real time.
+
+## Evaluate a gait
+
+**Run the evaluation** on the page walks sixteen tasks (`bench.js`), each on a
+fresh simulation: one that follows commands, thirteen courses to the finish, and
+two that push. With your own gait connected, it and RNE's walk the same ones. The
+same runs from the command line, several at a time:
+
+```bash
+web/legged_sim/build.sh
+node web/legged_sim/bench/run.mjs --own ws://localhost:8765 --out results.json
+```
+
+`--seeds 1,2,3` (the default) sets the runs of each task. The seed sets where the robot
+starts (up to 30 cm along the course, 20 cm across and 3° of heading from the usual
+place), the bumps, the sensors' noise and when the pushes come. `--only stairs-6,slope-16`
+picks tasks, and `--no-rne` leaves out RNE's gait. The page's runs are those of
+seeds 1, 2, ..., with the same numbers.
+
+- **Success** on a course: it reaches the finish without a fall, in 1.5 times what
+  the speed asked for would need. The speed is 0.5 m/s, and 0.9 in `fast`; the friction is
+  0.8, and 0.25 in `slippery`. In `commands` it must stay up for 34 s of walking in every
+  direction and turning, within 15 cm/s and 0.3 rad/s of the command (root mean
+  square).
+- **Pushes** of 5, 10, 15... up to 40 N·s come from alternate sides every 3 s until it falls. The
+  strongest one withstood is the result, and 15 N·s are a success.
+- **Speed error** is the root mean square difference between the command and the
+  true speed, averaged over about a stride. The command's ramps are in it.
+- **Cost of transport** is the motors' positive mechanical work per weight and
+  distance. The heat in the motors is not in it.
+- Speed error and cost are means over the successful runs without pushes. Compare them only
+  where both succeed as often.
+- A program that fails in one run loses that run, and the next one starts with a
+  new connection. When nothing answers there any more, the evaluation stops.
+
+The two do not get the same: RNE's gait reads the body's true speed and lean,
+your own gait only its sensors. `trot_gait.py` and RNE's, `--seeds 1,2,3,4,5`
+(successes, speed error and cost of transport, or the push withstood):
+
+| Task | trot_gait.py | RNE |
+| --- | --- | --- |
+| commands | 5/5 · 11.6 cm/s · 0.68 | 5/5 · 9.9 cm/s · 0.33 |
+| fast | 5/5 · 10.4 cm/s · 0.41 | 5/5 · 7.5 cm/s · 0.19 |
+| slippery | 5/5 · 7.7 cm/s · 0.43 | 5/5 · 3.6 cm/s · 0.16 |
+| bumps-6 | 5/5 · 5.0 cm/s · 0.46 | 5/5 · 4.1 cm/s · 0.21 |
+| bumps-14 | 5/5 · 5.1 cm/s · 0.49 | 4/5 · 11.4 cm/s · 0.33 |
+| slope-12 | 5/5 · 4.9 cm/s · 0.52 | 4/5 · 6.9 cm/s · 0.27 |
+| slope-16 | 5/5 · 4.9 cm/s · 0.56 | 0/5 · – · – |
+| slope-20 | 5/5 · 5.0 cm/s · 0.59 | 0/5 · – · – |
+| steps-4 | 5/5 · 5.1 cm/s · 0.49 | 5/5 · 5.9 cm/s · 0.24 |
+| steps-6 | 5/5 · 5.2 cm/s · 0.54 | 5/5 · 9.2 cm/s · 0.29 |
+| steps-8 | 3/5 · 5.7 cm/s · 0.59 | 4/5 · 17.9 cm/s · 0.43 |
+| stairs-4 | 5/5 · 5.2 cm/s · 0.48 | 5/5 · 6.0 cm/s · 0.23 |
+| stairs-6 | 5/5 · 5.2 cm/s · 0.52 | 2/5 · 17.1 cm/s · 0.38 |
+| stairs-8 | 4/5 · 5.5 cm/s · 0.56 | 0/5 · – · – |
+| push-standing | 4/5 · 14.0 N·s | 0/5 · 10.0 N·s |
+| push-walking | 4/5 · 14.0 N·s | 4/5 · 14.0 N·s |
+| **All** | 75/80 · 6.2 cm/s · 0.52 · 14.0 N·s | 53/80 · 8.4 cm/s · 0.27 · 12.0 N·s |
+
+RNE's gait follows commands on easy ground more closely, at half the work. It does not
+lean with a slope nor feel for the ground, and so falls or gets stuck on the
+steeper courses. Five runs of a task are few: a difference of one or two there
+says little.
 
 ## Limits
 

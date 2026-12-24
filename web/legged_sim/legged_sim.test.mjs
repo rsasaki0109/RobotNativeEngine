@@ -3,6 +3,7 @@
 //
 //   web/legged_sim/build.sh && node --test web/legged_sim/legged_sim.test.mjs
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
@@ -14,6 +15,7 @@ import { haveNumpy, serveCode, withEstimator } from '../bridge/testing.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file, ...how) => fs.readFileSync(path.join(here, file), ...how);
 const { BridgeGait, readReply } = createRequire(import.meta.url)('./bridge.js');
+const bench = createRequire(import.meta.url)('./bench.js');
 const built = fs.existsSync(path.join(here, 'pkg/rne_legged_sim_bg.wasm'));
 
 let api = null;
@@ -106,6 +108,57 @@ test('a wrong answer or rate is refused with a reason', { skip: !built || !haveN
   assert.throws(() => readReply({ seq: 0, tau: 'x' }, 0), /tau is not a finite number or twelve/);
 });
 
+const task = (name) => bench.TASKS.find((x) => x.name === name);
+const evaluate = (item, more) => bench.run({ LeggedSim: api.LeggedSim, item: { seed: 1, own: false, ...item }, ...more });
+
+test('the evaluation scores the built-in gait by the truth', { skip: !built }, async () => {
+  const walked = await evaluate({ task: task('stairs-4') });
+  assert.ok(walked.success && walked.outcome === 'finished' && walked.time_s > 28 && walked.time_s < 45, JSON.stringify(walked));
+  assert.ok(Math.abs(walked.distance_m - 15) < 1.5 && walked.cost > 0.1 && walked.cost < 0.6, JSON.stringify(walked));
+  assert.deepEqual(await evaluate({ task: task('stairs-4') }), walked);
+  const other = await evaluate({ task: task('stairs-4'), seed: 2 });
+  assert.notEqual(other.time_s, walked.time_s);
+  const fell = await evaluate({ task: task('slope-20') });
+  assert.ok(!fell.success && fell.outcome === 'fallen' && fell.along_m < 0, JSON.stringify(fell));
+  const late = await evaluate({ task: { ...task('fast'), speed: 0.9, course: 'blocks', level: 12 } });
+  assert.ok(!late.success && late.time_s <= 25.1, JSON.stringify(late));
+  const pushed = await evaluate({ task: task('push-walking') });
+  // The push it fell from came after the ones it withstood, 3 s apart.
+  assert.equal(pushed.outcome, 'fallen');
+  assert.ok(pushed.withstood_n_s >= 10 && pushed.time_s > 3 * (pushed.withstood_n_s / 5 + 1), JSON.stringify(pushed));
+  assert.equal(await evaluate({ task: task('fast') }, { tick: (s) => s.time_s < 2 }), null);
+
+  const results = [walked, other, fell, pushed];
+  const sum = bench.summarize(results, 'rne');
+  assert.deepEqual([sum.runs, sum.successes, sum.withstood_n_s], [4, 2 + (pushed.success ? 1 : 0), pushed.withstood_n_s]);
+  assert.equal(sum.cost, (walked.cost + other.cost) / 2);
+  const table = bench.markdown(results);
+  assert.match(table, /\| stairs-4 \| 2\/2 · [\d.]+ cm\/s · 0\.\d+ \|/);
+  assert.match(table, /\| push-walking \| \d\/1 · [\d.]+ N·s \|/);
+  assert.match(table, /- RNE, slope-20, seed 1: fallen after/);
+});
+
+test('the evaluation gives no success for standing still, and a broken gait loses its run', { skip: !built || !haveNumpy }, async () => {
+  const own = (body, name, more) => withEstimator(serveCode(body), (url) => evaluate({ task: { ...task(name), ...more }, own: true }, { url, WebSocketImpl: WebSocket }));
+  const stand = 'return {"q": self.start["robot"]["stand_q"], "kp": 100, "kd": 3}';
+  const still = await own(stand, 'commands');
+  assert.ok(still.outcome === 'done' && !still.success && still.speed_error_m_s > 0.2 && still.cost === null, JSON.stringify(still));
+  const lazy = await own(stand, 'push-walking');
+  assert.ok(!lazy.success, JSON.stringify(lazy));
+  const broken = await own(`${stand} if f.seq < 150 else [][0]`, 'fast');
+  assert.ok(broken.outcome === 'error' && /IndexError/.test(broken.reason) && Math.abs(broken.time_s - 0.5) < 0.02, JSON.stringify(broken));
+  await assert.rejects(evaluate({ task: task('fast'), own: true }, { url: 'ws://127.0.0.1:9', WebSocketImpl: WebSocket }), /cannot connect to the gait/);
+});
+
+test('the evaluation runs from the command line', { skip: !built }, () => {
+  const go = (...args) => spawnSync('node', [path.join(here, 'bench/run.mjs'), ...args], { encoding: 'utf8' });
+  const r = go('--seeds', '1,2', '--only', 'commands,fast,slippery,bumps-6,steps-4');
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /\*\*All\*\* \| 10\/10 · /);
+  const bad = go('--only', 'moon');
+  assert.ok(bad.status === 2 && /no task "moon"/.test(bad.stderr), bad.stderr);
+});
+
 test('every mesh the page draws is there', { skip: !built }, () => {
   const names = new Set([...read('app.js', 'utf8').matchAll(/\['([a-z_]+)'(?:, (?:HALF|0), (?:HALF|0))?\]/g)].map((m) => m[1]));
   assert.deepEqual([...names].sort(), ['base', 'calf', 'calf_mirror', 'foot', 'hip', 'thigh', 'thigh_mirror']);
@@ -118,5 +171,7 @@ test('every text is in Japanese too', () => {
   const [ja, en] = [table('JA'), table('EN')];
   const inPage = [...read('index.html', 'utf8').matchAll(/data-i18n="([^"]+)"/g)].map((m) => m[1]);
   assert.ok(inPage.length > 40);
+  const tasks = bench.TASKS.map((x) => (x.course ? `c_${x.course}` : `k_${x.name}`));
+  for (const key of tasks) assert.ok(en[key], `no English for ${key}`);
   for (const key of [...inPage, ...Object.keys(en)]) assert.ok(ja[key], `no Japanese for ${key}`);
 });
