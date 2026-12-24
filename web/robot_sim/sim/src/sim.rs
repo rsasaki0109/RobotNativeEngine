@@ -10,8 +10,9 @@ use crate::autonomy::{Autonomy, NavState, Task, MAX_SPEED, MAX_TURN};
 use crate::manip::{Manip, Stage};
 use crate::own::{Own, OwnTask, Trial};
 use crate::pads::Pads;
+use crate::people::{People, MAX_PEOPLE};
 use crate::perception::{Kind, Perception, Sighting};
-use crate::physics::{Physics, ENV, STEP_HZ};
+use crate::physics::{Physics, ENV, PERSON, STEP_HZ};
 use crate::robot::Robot;
 use crate::sensors::{self, planar, Noise, Odometry};
 use crate::world::{self, World, DEPTH_M, WIDTH_M};
@@ -33,6 +34,8 @@ pub struct Options {
     pub seed: u64,
     /// The robot's start in the world: x, y, yaw.
     pub start: [f64; 3],
+    /// How many people walk around, up to [`MAX_PEOPLE`].
+    pub people: usize,
 }
 
 impl Default for Options {
@@ -40,6 +43,7 @@ impl Default for Options {
         Self {
             seed: 1,
             start: [1.4, 1.2, 0.3],
+            people: 0,
         }
     }
 }
@@ -48,6 +52,7 @@ pub struct Sim {
     pub physics: Physics,
     pub world: World,
     pub robot: Robot,
+    pub people: People,
     pads: Pads,
     pub autonomy: Autonomy,
     /// The outside navigation, while one is connected.
@@ -76,6 +81,9 @@ pub struct Sim {
     floor: RigidBodyHandle,
     touching: bool,
     pub bumps: usize,
+    touching_person: bool,
+    /// Contacts with people, each counted once until it ends.
+    pub person_bumps: usize,
     pub distance_m: f64,
     last_truth: Pose2d,
 }
@@ -92,6 +100,8 @@ impl Sim {
             .expect("floor");
         let [x, y, yaw] = options.start;
         let robot = Robot::build(&mut physics, x as f32, y as f32, yaw as f32);
+        let count = options.people.min(MAX_PEOPLE);
+        let people = People::new(&mut physics, count, options.seed, [x, y]);
         physics.update_queries();
         let start = Pose2d::new(x, y, yaw);
         // The map is a square centred on the start that holds the whole apartment whichever way
@@ -121,6 +131,7 @@ impl Sim {
             physics,
             world,
             robot,
+            people,
             pads: Pads::default(),
             autonomy: Autonomy::new(size),
             own: None,
@@ -142,6 +153,8 @@ impl Sim {
             floor,
             touching: false,
             bumps: 0,
+            touching_person: false,
+            person_bumps: 0,
             distance_m: 0.0,
             last_truth: start,
         }
@@ -183,6 +196,8 @@ impl Sim {
             &self.robot,
             self.world.items.iter().map(|i| i.body),
         );
+        let at = self.truth();
+        self.people.step(&mut self.physics, [at.x_m, at.y_m]);
         self.physics.step();
         self.steps += 1;
         self.odom
@@ -256,6 +271,9 @@ impl Sim {
                 }
             }
             self.touching = touching;
+            let touching = (self.robot.bodies().iter()).any(|&b| self.physics.touches(b, PERSON));
+            self.person_bumps += (touching && !self.touching_person) as usize;
+            self.touching_person = touching;
             self.update_trial();
         }
     }
@@ -426,6 +444,8 @@ impl Sim {
             map_version: self.autonomy.map_version,
             distance_m: self.distance_m,
             bumps: self.bumps,
+            person_bumps: self.person_bumps,
+            people: self.people.positions(),
             command: [self.sent.0, self.sent.1],
             arm: self.robot.arm_angles(&self.physics),
             arm_goal: self.robot.arm_goal(),
@@ -539,6 +559,9 @@ pub struct Status {
     pub map_version: u64,
     pub distance_m: f64,
     pub bumps: usize,
+    pub person_bumps: usize,
+    /// World x, y of each person's centre.
+    pub people: Vec<[f64; 2]>,
     pub command: [f64; 2],
     pub arm: [f32; 5],
     pub arm_goal: [f32; 5],

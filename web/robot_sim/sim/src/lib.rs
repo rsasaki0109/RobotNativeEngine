@@ -6,6 +6,7 @@ pub mod autonomy;
 pub mod manip;
 pub mod own;
 pub mod pads;
+pub mod people;
 pub mod perception;
 pub mod physics;
 pub mod robot;

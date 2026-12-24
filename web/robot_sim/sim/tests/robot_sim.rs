@@ -60,6 +60,7 @@ fn the_gripper_holds_a_cube_by_friction() {
     let mut sim = Sim::new(Options {
         seed: 1,
         start: [1.75, 2.84, std::f64::consts::FRAC_PI_2],
+        ..Options::default()
     });
     settle(&mut sim, 1.0);
     let cube = sim
@@ -246,6 +247,7 @@ fn a_held_cube_does_not_creep_through_the_fingers() {
     let mut sim = Sim::new(Options {
         seed: 1,
         start: [1.75, 2.84, std::f64::consts::FRAC_PI_2],
+        ..Options::default()
     });
     settle(&mut sim, 1.0);
     let cube = sim.world.items[0].body;
@@ -409,4 +411,104 @@ fn answers_that_cannot_be_used_are_refused() {
         }
     );
     assert_eq!(s.trial.unwrap().outcome, "failed");
+}
+
+#[test]
+fn people_walk_clear_of_the_furniture_and_stop_for_the_robot() {
+    use rne_robot_sim::physics::ENV;
+    for seed in 1..=3 {
+        let mut sim = Sim::new(Options {
+            seed,
+            people: 3,
+            // In the middle of a route, where all of them come by.
+            start: [3.4, 3.4, 0.3],
+        });
+        let mut walked = [0.0; 3];
+        let mut at = sim.people.positions();
+        assert_eq!(at.len(), 3);
+        let mut seen = 0;
+        for step in 0..200 * 90 {
+            sim.step();
+            let now = sim.people.positions();
+            for k in 0..3 {
+                walked[k] += (now[k][0] - at[k][0]).hypot(now[k][1] - at[k][1]);
+            }
+            at = now;
+            if step % 20 != 0 {
+                continue;
+            }
+            for (_, body) in sim.physics.bodies.iter().filter(|(_, b)| b.is_kinematic()) {
+                for &c in body.colliders() {
+                    let c = &sim.physics.colliders[c];
+                    let mut hit = false;
+                    sim.physics.query.intersections_with_shape(
+                        &sim.physics.bodies,
+                        &sim.physics.colliders,
+                        c.position(),
+                        c.shape(),
+                        QueryFilter::new().groups(InteractionGroups::new(Group::ALL, ENV)),
+                        |other| {
+                            // The soles are 2 cm above the floor.
+                            hit |= sim.physics.colliders[other].position().translation.z > 0.0;
+                            true
+                        },
+                    );
+                    assert!(!hit, "seed {seed}: someone walks through {:?}", at);
+                }
+            }
+            for p in sim.lidar_points.chunks(3) {
+                seen += at
+                    .iter()
+                    .any(|q| (q[0] - p[0] as f64).hypot(q[1] - p[1] as f64) < 0.35)
+                    as usize;
+            }
+        }
+        assert!(walked.iter().all(|&m| m > 10.0), "seed {seed}: {walked:?}");
+        assert!(seen > 500, "seed {seed}: the LiDAR saw {seen} points");
+        assert_eq!(sim.status().person_bumps, 0, "seed {seed}");
+        let t = sim.truth();
+        assert!((t.x_m - 3.4).hypot(t.y_m - 3.4) < 0.01, "seed {seed}");
+    }
+}
+
+#[test]
+fn driving_into_someone_counts() {
+    let mut sim = Sim::new(Options {
+        people: 1,
+        ..Options::default()
+    });
+    // Straight at them, wherever they are, until contact.
+    for _ in 0..200 * 120 {
+        let (t, p) = (sim.truth(), sim.people.positions()[0]);
+        let off = (p[1] - t.y_m).atan2(p[0] - t.x_m) - t.yaw_rad;
+        let off = off.sin().atan2(off.cos());
+        let clear = p[0] < 4.5 && p[1] < 3.0;
+        sim.set_manual(if clear && off.abs() < 0.5 { 0.5 } else { 0.0 }, 2.0 * off);
+        sim.step();
+        if sim.person_bumps > 0 {
+            assert_eq!(sim.bumps, 0);
+            return;
+        }
+    }
+    panic!("never met");
+}
+
+#[test]
+fn it_gets_past_people_to_another_room() {
+    let reached = (1..=3)
+        .filter(|&seed| {
+            let mut sim = Sim::new(Options {
+                seed,
+                people: 3,
+                ..Options::default()
+            });
+            settle(&mut sim, 1.0);
+            sim.go_to(8.0, 2.5, None);
+            let state = run_task(&mut sim, 90.0);
+            let s = sim.status();
+            assert_eq!(s.person_bumps + s.bumps, 0, "seed {seed}");
+            state == NavState::Reached && s.trial.unwrap().error_m.unwrap() < 0.25
+        })
+        .count();
+    assert!(reached >= 2, "{reached} of 3");
 }

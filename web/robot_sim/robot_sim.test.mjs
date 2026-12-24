@@ -129,23 +129,38 @@ test('the evaluation scores a drive by the truth, and survives a navigation that
   assert.ok(!liar.success && liar.error_m > 2, JSON.stringify(liar));
   const slow = await go('return None');
   assert.ok(slow.outcome === 'timeout' && !slow.success && Math.abs(slow.time_s - 3) < 0.11, JSON.stringify(slow));
+  // The same drive with someone touched on the way is no success. (Contacts: sim/tests/robot_sim.rs.)
+  class Touching {
+    constructor(options) {
+      const sim = new api.RobotSim(options);
+      return new Proxy(sim, { get: (o, k) => (k !== 'status' ? o[k].bind(o) : () => {
+        const status = JSON.parse(o.status());
+        if (status.trial) status.trial.person_bumps = 1;
+        return JSON.stringify(status);
+      }) });
+    }
+  }
+  const touched = await bench.run({ RobotSim: Touching, item: { task, seed: 1, own: false } });
+  assert.ok(touched.outcome === 'done' && !touched.success && touched.time_s === rne.time_s, JSON.stringify(touched));
+  assert.match(bench.markdown([touched]), /touched a person/);
   const broken = await go('return None if f.seq < 20 else [][0]');
   assert.ok(broken.outcome === 'error' && /IndexError/.test(broken.reason) && broken.time_s > 0.5, JSON.stringify(broken));
 
   const results = [rne, liar, slow, broken];
-  assert.deepEqual(bench.summarize(results, 'rne'), { runs: 1, successes: 1, time_s: rne.time_s, distance_m: rne.distance_m, bumps: 0 });
-  assert.deepEqual(bench.summarize(results, 'own', 'behind'), { runs: 3, successes: 0, time_s: null, distance_m: null, bumps: 0 });
+  assert.deepEqual(bench.summarize(results, 'rne'), { runs: 1, successes: 1, time_s: rne.time_s, distance_m: rne.distance_m, bumps: 0, person_bumps: 0 });
+  assert.deepEqual(bench.summarize(results, 'own', 'behind'), { runs: 3, successes: 0, time_s: null, distance_m: null, bumps: 0, person_bumps: 0 });
   assert.match(bench.markdown(results), /\| behind \| 0\/3 · – · – · 0 \| 1\/1 · [\d.]+ s · [\d.]+ m · 0 \|/);
   await assert.rejects(bench.run({
     RobotSim: api.RobotSim, WebSocketImpl: WebSocket, url: 'ws://127.0.0.1:9', item: { task, seed: 1, own: true },
   }), /cannot connect to the navigation/);
 });
 
-test('RNE\'s planners succeed in every task of the evaluation, from the command line', { skip: !built && 'run build.sh first' }, () => {
-  const r = spawnSync('node', [path.join(here, 'bench/run.mjs'), '--seeds', '1'], { encoding: 'utf8' });
+test('RNE\'s planners succeed in every task of the evaluation without people, from the command line', { skip: !built && 'run build.sh first' }, () => {
+  const alone = bench.TASKS.filter((x) => !x.people).map((x) => x.name);
+  const r = spawnSync('node', [path.join(here, 'bench/run.mjs'), '--seeds', '1', '--only', alone.join(',')], { encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   console.log(`# ${r.stdout.trim().replaceAll('\n', '\n# ')}`);
-  assert.match(r.stdout, new RegExp(`\\*\\*All\\*\\* \\| ${bench.TASKS.length}/${bench.TASKS.length} · .* · 0 \\|`));
+  assert.match(r.stdout, new RegExp(`\\*\\*All\\*\\* \\| ${alone.length}/${alone.length} · .* · 0 \\|`));
   const bad = spawnSync('node', [path.join(here, 'bench/run.mjs'), '--only', 'garage'], { encoding: 'utf8' });
   assert.ok(bad.status === 2 && /no task "garage"/.test(bad.stderr), bad.stderr);
 });

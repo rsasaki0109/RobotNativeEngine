@@ -72,6 +72,11 @@ controls.
   - `DwaPlanner` (dynamic window) follows the path at up to 0.5 m/s. When it
     finds no admissible command, the robot turns towards the path, then backs
     off. A goal it makes no progress towards for 12 s is given up as failed.
+  - What walks around is planned around while the LiDAR sees it on floor that the
+    map has as free, and comes off the depth layer once the LiDAR's beams pass
+    where it stood. With no way to the goal, the robot waits up to 20 s for one,
+    and after 3 s forgets the depth layer more than 1 m away, as people may
+    have left while out of sight.
   - **Explore** asks `rne_explore`'s information-gain `Explorer` for frontiers
     until none is left.
 - **Pick and place** (`sim/src/perception.rs`, `sim/src/manip.rs`) uses the
@@ -179,8 +184,8 @@ own SLAM pose and map, and waits for a speed and a turn rate.
 
 ## Evaluate a navigation
 
-**Run the evaluation** on the page drives eight tasks (`bench.js`): seven goals and
-an exploration, each from a fresh start with an empty map. With your own
+**Run the evaluation** on the page drives twelve tasks (`bench.js`): seven goals, an
+exploration, and four goals with three people walking around, each from a fresh start with an empty map. With your own
 navigation connected, it and RNE's planners drive the same ones. The same runs
 from the command line, several at a time:
 
@@ -195,28 +200,49 @@ RNE's planners. The page's runs are those of seeds 1, 2, ..., with the same numb
 
 - **Success:** the navigation says it is done in time, and the robot really is
   within 25 cm of the goal. An exploration must have seen 55 m² of floor.
+  Touching a person on the way fails the drive.
 - **Time and distance** are simulated, and means over the successful drives.
   Compare them only where both succeed as often.
-- **Bumps** are counted over all drives, and do not make a drive fail.
+- **Bumps** into furniture are counted over all drives, and do not make a drive fail.
 - A program that fails in one drive loses that drive, and the next one starts
   with a new connection. When nothing answers there any more, the evaluation stops.
 
-`dwa_nav.py` and RNE's planners, seeds 1 to 3 (successes, time, distance, bumps):
+`dwa_nav.py` and RNE's planners, `--seeds 1,2,3,4,5` (successes, time, distance,
+bumps into furniture; nobody was touched):
 
 | Task | Example | RNE |
 | --- | --- | --- |
-| living-room | 3/3 · 12.9 s · 5.3 m · 0 | 3/3 · 12.1 s · 5.3 m · 0 |
-| behind | 3/3 · 10.2 s · 2.8 m · 0 | 3/3 · 9.7 s · 4.1 m · 0 |
-| bedroom | 3/3 · 18.6 s · 7.7 m · 0 | 3/3 · 16.6 s · 7.5 m · 0 |
-| kitchen | 3/3 · 24.6 s · 10.5 m · 0 | 3/3 · 22.3 s · 10.4 m · 0 |
-| around-table | 3/3 · 13.5 s · 4.6 m · 0 | 3/3 · 21.7 s · 9.7 m · 0 |
-| kitchen-to-bedroom | 3/3 · 20.5 s · 8.1 m · 0 | 3/3 · 24.7 s · 10.1 m · 0 |
-| bedroom-to-shelf | 3/3 · 25.9 s · 10.2 m · 0 | 3/3 · 25.7 s · 11.9 m · 0 |
-| explore | 3/3 · 43.0 s · 16.9 m · 0 | 3/3 · 27.8 s · 13.7 m · 0 |
-| **All** | 24/24 · 21.1 s · 8.3 m · 0 | 24/24 · 20.1 s · 9.1 m · 0 |
+| living-room | 5/5 · 13.0 s · 5.3 m · 0 | 5/5 · 12.1 s · 5.3 m · 0 |
+| behind | 5/5 · 10.0 s · 2.8 m · 0 | 5/5 · 9.6 s · 4.1 m · 0 |
+| bedroom | 5/5 · 18.6 s · 7.7 m · 0 | 5/5 · 16.6 s · 7.5 m · 0 |
+| kitchen | 5/5 · 24.6 s · 10.5 m · 0 | 5/5 · 22.4 s · 10.4 m · 0 |
+| around-table | 5/5 · 13.5 s · 4.6 m · 0 | 5/5 · 25.5 s · 11.9 m · 0 |
+| kitchen-to-bedroom | 5/5 · 19.7 s · 8.0 m · 0 | 5/5 · 24.7 s · 10.0 m · 0 |
+| bedroom-to-shelf | 5/5 · 26.0 s · 10.2 m · 0 | 5/5 · 25.6 s · 11.9 m · 0 |
+| explore | 5/5 · 41.9 s · 16.5 m · 0 | 5/5 · 28.8 s · 14.1 m · 0 |
+| people-bedroom | 3/5 · 19.7 s · 8.1 m · 0 | 5/5 · 19.7 s · 8.5 m · 0 |
+| people-kitchen | 4/5 · 31.7 s · 12.9 m · 0 | 2/5 · 35.1 s · 16.0 m · 0 |
+| people-kitchen-to-bedroom | 2/5 · 33.4 s · 13.4 m · 0 | 5/5 · 38.3 s · 13.9 m · 0 |
+| people-bedroom-to-shelf | 5/5 · 26.6 s · 10.5 m · 0 | 4/5 · 38.5 s · 15.5 m · 0 |
+| **All** | 54/60 · 22.6 s · 9.0 m · 0 | 56/60 · 23.9 s · 10.4 m · 0 |
 
-Nothing moves in this apartment but the robot, and both succeed everywhere, so
-these tasks tell apart how fast a navigation is rather than how robust.
+Without people the tasks tell apart how fast a navigation is; with them, whether
+it arrives at all. Both lose drives in the same ways: someone stands in a doorway
+or by the goal for too long, or was mapped there and has gone since. Five runs of
+a task are few: a difference of one or two there says little.
+
+## People
+
+**People walking around** (0 to 3; `people` in the options) puts people on
+routes through the apartment (`sim/src/people.rs`). The robot is not told about
+them: the LiDAR sees their legs, and the depth camera what is in view. The page
+shows them as they really are.
+
+- They walk at 0.55 to 0.8 m/s, faster than the base. Speeds and starting places
+  come from the seed.
+- A person stops for the robot, or for another person, less than a metre ahead,
+  and turns back after 2 to 4 s. Nobody walks into a robot that stands still, so
+  a contact is the robot's doing. They do not step aside.
 
 ## Apartment visuals
 
@@ -287,6 +313,8 @@ The tests (`sim/tests/robot_sim.rs`) check that:
   `sim/src/perception.rs`).
 - an outside navigation is told what the robot knows and nothing more, drives the
   base to a goal, is scored by the truth, and moves nothing once it is done;
+- people walk clear of the furniture, never into a standing robot, and the LiDAR
+  sees them; driving into one counts; the robot gets past them to another room;
 - a run repeats exactly;
 - the depth camera never sees the robot.
 

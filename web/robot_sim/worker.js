@@ -105,9 +105,13 @@ async function start(options) {
   sim = new wasm_bindgen.RobotSim(JSON.stringify(options || {}));
   run += 1;
   lastLidar = lastDepth = lastMapVersion = -1;
-  postMessage({ type: 'scene', scene: JSON.parse(sim.scene()), layout: JSON.parse(sim.layout()) });
+  postScene(sim);
   if (ownUrl !== null) connectOwn();
   loop(run);
+}
+
+function postScene(sim) {
+  postMessage({ type: 'scene', scene: JSON.parse(sim.scene()), layout: JSON.parse(sim.layout()) });
 }
 
 function loop(myRun) {
@@ -165,6 +169,7 @@ async function bench(seeds) {
   const myRun = run += 1;
   const items = RobotSimBench.plan({ seeds, own: ownUrl !== null });
   let shown = 0;
+  let people = null;  // in the scene the page has
   let window0 = performance.now();
   let from = 0;  // the simulated time at window0
   const tick = async (s) => {
@@ -193,6 +198,10 @@ async function bench(seeds) {
           lastLidar = lastDepth = lastMapVersion = -1;
           window0 = performance.now();
           from = 0;
+          if (people !== (item.task.people || 0)) {
+            people = item.task.people || 0;
+            postScene(s);
+          }
           post(s, null, window0);
         },
         onLink(link) { if (myRun === run) benchLink = link; },
