@@ -118,6 +118,8 @@
   <div class="row"><label for="laps" data-i18n="laps">Laps</label><output id="laps-out"></output><input id="laps" type="range" min="1" max="3" step="1" value="2"></div>
   <div class="row"><label for="movers" data-i18n="movers">People and vehicles on the move</label><output id="movers-out"></output><input id="movers" type="range" min="0" max="12" step="1" value="0">
     <span class="hint" data-i18n="movers_hint">People, cars and forklifts go about in the scene. The LiDAR hits them too, so they leave trails in the map. The SLAM still has all that stands still to match, so its error changes by a few centimetres at most. They wait for the platform where they would run into it.</span></div>
+  <div class="row" id="fittings-row" hidden><label for="fittings" data-i18n="fittings">Tunnel fittings</label><output id="fittings-out"></output><input id="fittings" type="range" min="0" max="100" step="10" value="100">
+    <span class="hint" data-i18n="fittings_hint">How many of the lamps, jet fans, signs, hydrant cabinets and emergency exits are there. A bare tunnel has the same shape everywhere, so the LiDAR cannot tell how far in it is, and the odometry slips along the tunnel. Take some away to see where it gives in.</span></div>
   <div class="row"><label for="model" data-i18n="model">3D model</label>
     <select id="model"><option value="" data-i18n="model_none">None: boxes and cylinders</option><option value="bundled" data-i18n="model_bundled" selected>The scene's model</option><option value="file" data-i18n="model_file">From a .glb file…</option></select>
     <input id="model-file" type="file" accept=".glb,model/gltf-binary" hidden>
@@ -202,6 +204,7 @@
   <div class="keys" id="keys" hidden data-i18n="keys">W/↑ forward · S/↓ back · A D/← → turn</div>
   <div class="chart"><canvas id="chart"></canvas></div>
 </main>
+<script src="tunnel.js"></script>
 <script src="scenes.js"></script>
 <script src="movers.js"></script>
 <script src="gltf.js"></script>

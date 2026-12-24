@@ -252,7 +252,12 @@
       for (const k of ['reflectivity', 'roughness', 'transmissivity', 'retroreflective_gain']) {
         if (m[k] !== undefined) lidar[k] = m[k];
       }
-      return { name: m.name, pbrMetallicRoughness: { baseColorFactor: c, metallicFactor: 0, roughnessFactor: m.roughness ?? 0.8 }, extras: { lidar } };
+      return {
+        name: m.name,
+        pbrMetallicRoughness: { baseColorFactor: c, metallicFactor: 0, roughnessFactor: m.roughness ?? 0.8 },
+        ...(m.emissive && { emissiveFactor: m.emissive }),
+        extras: { lidar },
+      };
     });
     const json = {
       asset: { version: '2.0', generator: 'RNE lidar_sim gltf.js' },
