@@ -89,6 +89,9 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   - The errors over distance.
 - `look.js`: how the view looks: daylight and a sky outdoors, ceiling light indoors, shadows,
   reflections, and a gloss for each material of the bundled models, by its name.
+- `surface.js`: the grain of the surfaces, by the materials' names: asphalt, stained concrete,
+  grass, leaves, worn paint. Noise in the shaders: no file, no triangle more, and nothing the
+  LiDAR sees.
 - `robots.js`: the platforms as they are drawn: a person with the LiDAR, a wheeled robot, a
   quadruped and a cart, whose wheels and legs follow the distance travelled; and the people and
   vehicles of `movers.js`.
@@ -265,7 +268,7 @@ modelling. `models/README.md` gives the contract (units, axes, the clear
 corridor along each route, materials, the triangle budget) and a brief per scene.
 
 The page starts with the scene's model (1.7 to 3.8 MB to download, compressed). The boxes stand
-in while it loads, and stay if it cannot. **Shadows and reflections** (`look.js`) go off by
+in while it loads, and stay if it cannot. **Shadows, reflections, surface detail** (`look.js`, `surface.js`) go off by
 themselves where the page draws fewer than 10 frames a second. How the page draws a world, and
 the platform in it (`robots.js`), changes nothing the LiDAR sees: it scans the model file as it
 is, and not its own platform.
