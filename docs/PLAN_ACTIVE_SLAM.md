@@ -2137,9 +2137,39 @@ Share of the hover frames (two a second) with 20 points or more, and of all
 
 Of 955 pairs of images of different places, none agreed on more than 7
 points in any row. So 0.3% with 64 m finds both matches without letting wrong
-ones in. The distance is an option of the server already (`--match-depth`);
-the corner limit is not. The images are of one flight, and nothing has been
-changed or flown with this yet.
+ones in. These images are of one flight.
+
+So visloc-rs got an option for the corner limit (`--match-quality`), and
+`--meet` now asks for 0.3% and 64 m. One full flight with it, against the two
+before:
+
+| | before the revisit fixes | with them | and 0.3%, 64 m |
+| --- | --- | --- | --- |
+| meetings | 6 | 7 | 11 |
+| revisits to a view, ended without a match | 0 | 2 | 0 |
+| matches checked against a second frame | 1 of 6 | 0 of 7 | 9 of 11 |
+| worst match, against the truth | 0.96 m | 0.47 m | 0.47 m |
+| error steered on, mean of the three | 0.56 m | 0.47 m | 0.36 m |
+| joint map error, mean of the three | 0.33 m | 0.35 m | 0.26 m |
+| 45% seen at | 138 s | 162 s | 138 s |
+| seen at 200 s | 59.6% | 57.3% | 60.7% |
+| seen when explored | 68.6% | 64.9% | 67.9% |
+| last one landed at | 271 s | 266 s | 267 s |
+
+Revisits that were left because nothing could be tracked there are not
+counted as ended without a match: two, one and one.
+
+The second frame matters: a match is compared with one to the frame next to
+it, and before there was almost never a second match to compare with.
+
+It is one flight, and flights differ, so the errors and the share seen are not
+proof by themselves; the matches and their checks are what the change acts
+on. The drones came no closer than 4.7 m, with no collision.
+
+One thing stood out that this does not touch. At 121 s a correction moved
+drone 1's estimate from 0.6 to 1.5 m off, nearly all of it in height, with no
+meeting at the time. The next meeting put it right 10 s later. Why has not
+been looked into.
 
 ## Decisions
 
