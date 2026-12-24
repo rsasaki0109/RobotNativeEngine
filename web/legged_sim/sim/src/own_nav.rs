@@ -6,7 +6,7 @@
 
 use crate::nav::{self, State};
 use crate::odometry::Odometry;
-use crate::own::{Frame, ImuSample};
+use crate::own::{Array, Frame, ImuSample};
 use crate::sim::DT_S;
 use rne_locomotion::Quadruped;
 use rne_math::Vec3;
@@ -25,17 +25,6 @@ pub enum Task {
     Idle,
     /// To walk to the goal.
     Goto,
-}
-
-/// One of a frame's arrays, as numpy names them.
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct Array {
-    /// Its name.
-    pub name: &'static str,
-    /// Its type.
-    pub dtype: &'static str,
-    /// Its shape, row by row.
-    pub shape: [usize; 2],
 }
 
 /// What the program is told each time, besides the arrays' bytes and the IMU samples.

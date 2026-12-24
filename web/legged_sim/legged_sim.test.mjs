@@ -112,6 +112,11 @@ test('trot_gait.py walks up and down stairs over the bridge', { skip: !built || 
     assert.ok(run.status.finished_s > 28 && run.status.finished_s < 32, `${run.status.finished_s} s, ${run.status.phase}`);
     const rms = Math.sqrt(run.estimates.reduce((a, e) => a + e * e, 0) / run.estimates.length);
     assert.ok(run.estimates.length > 2500 && rms > 1e-4 && rms < 0.1, `speed estimate off by ${rms} m/s`);
+    // Steps of 10 cm it climbs only when it is shown the ground.
+    const steps = (blind) => evaluate({ task: task('steps-10'), own: true, blind }, { url, WebSocketImpl: WebSocket });
+    const [seen, felt] = [await steps(false), await steps(true)];
+    assert.ok(seen.success, JSON.stringify(seen));
+    assert.ok(!felt.success, JSON.stringify(felt));
   });
 });
 
@@ -122,6 +127,14 @@ assert len(r["joints"]) == 12 and r["joints"][4] == "FR_thigh", r["joints"]
 stamps, accel, gyro = f.imu_array()
 assert len(stamps) == (0 if f.seq == 0 else 2) and (stamps[1:] - stamps[:-1] == 2000000).all(), stamps
 assert set(f.info) == {"command", "resets", "q", "dq", "tau", "foot_force", "attitude", "arrays"}, f.info.keys()
+ground, about = f.array("ground"), self.start["ground"]
+assert (ground is not None) == (f.seq % 13 == 0), f.seq  # 0.05 s at 250 Hz
+if ground is not None:
+    import numpy as np
+    assert ground.shape == tuple(about["shape"]), ground.shape
+    # It stands where it started, and the LiDAR does not see what is below it.
+    x = about["first"][0] + about["cell_m"] * np.arange(len(ground))
+    assert np.isnan(ground[abs(x) < 0.3]).all()
 if f.seq > 200:
     assert abs(sum(f.info["foot_force"]) - 9.81 * r["mass_kg"]) < 25, f.info["foot_force"]
     assert abs(accel[0][2] - 9.81) < 0.8, accel

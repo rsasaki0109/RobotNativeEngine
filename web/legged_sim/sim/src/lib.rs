@@ -195,10 +195,11 @@ impl LeggedSim {
     }
 
     /// See [`Sim::own_frame`]: `undefined`, or [`own::Frame`] as JSON; its IMU samples are then in
-    /// [`Self::own_imu`].
+    /// [`Self::own_imu`], and its arrays in [`Self::own_arrays`].
     #[wasm_bindgen(js_name = ownFrame)]
     pub fn own_frame(&mut self) -> Option<String> {
-        let (frame, samples) = self.sim.own_frame()?;
+        let (frame, arrays, samples) = self.sim.own_frame()?;
+        self.arrays = arrays;
         self.keep_imu(&samples);
         Some(serde_json::to_string(&frame).expect("plain data"))
     }
@@ -233,7 +234,7 @@ impl LeggedSim {
         Some(serde_json::to_string(&info).expect("plain data"))
     }
 
-    /// The bytes of the arrays of the last [`Self::own_nav_frame`], one after the other.
+    /// The bytes of the arrays of the last [`Self::own_frame`] or [`Self::own_nav_frame`], one after the other.
     #[wasm_bindgen(js_name = ownArrays)]
     pub fn own_arrays(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.arrays)

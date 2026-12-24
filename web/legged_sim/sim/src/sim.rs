@@ -4,7 +4,7 @@
 use crate::course::{self, Kind};
 use crate::lidar::{self, Lidar};
 use crate::nav::{self, Nav};
-use crate::own::{Frame, ImuSample, MotorCommand, Reply, Sensors};
+use crate::own::{self, Frame, ImuSample, MotorCommand, Reply, Sensors};
 use crate::own_nav::{self, OwnNav};
 use crate::sight::{self, Sight};
 use rne_locomotion::{
@@ -189,7 +189,7 @@ pub struct Sim {
     /// Your own gait, if it walks the robot.
     own: Option<Own>,
     senses: Senses,
-    /// Whether the built-in gait looks at the ground ahead.
+    /// Whether the gait looks at the ground ahead.
     looks: bool,
     pilot: Option<Pilot>,
     seed: u64,
@@ -290,6 +290,8 @@ struct Own {
     /// Joint torques and foot forces of the last step.
     tau: [f64; 12],
     foot_force: [f64; 4],
+    /// When it is next shown the ground.
+    look_s: f64,
 }
 
 impl Sim {
@@ -476,7 +478,8 @@ impl Sim {
         }
     }
 
-    /// Whether the built-in gait looks at the ground ahead, by the LiDAR, or only feels it.
+    /// Whether the gait looks at the ground ahead, by the LiDAR, or only feels it. Your own gait is
+    /// shown it or not.
     pub fn set_looks(&mut self, looks: bool) {
         self.looks = looks;
     }
@@ -489,22 +492,19 @@ impl Sim {
             estimate: None,
             tau: [0.0; 12],
             foot_force: [0.0; 4],
+            look_s: self.time_s,
         });
         if self.phase == Phase::Up {
             self.plant.set_pd_gains(GAINS[0], GAINS[1])?;
-        }
-        if !own {
-            let q = in_leg_order(&self.go2, self.plant.joint_positions_rad());
-            self.senses.sight = Sight::new(&self.go2, q);
         }
         self.trot.reset();
         self.stepping = false;
         Ok(())
     }
 
-    /// What your own gait is told now, with the IMU samples since the last call. `None` while the
-    /// built-in one walks, and while there is nothing to control: after a fall or off the course.
-    pub fn own_frame(&mut self) -> Option<(Frame, Vec<ImuSample>)> {
+    /// What your own gait is told now, the bytes of its arrays, and the IMU samples since the last
+    /// call. `None` while the built-in one walks, and while there is nothing to control: after a fall or off the course.
+    pub fn own_frame(&mut self) -> Option<(Frame, Vec<u8>, Vec<ImuSample>)> {
         if self.phase != Phase::Up {
             return None;
         }
@@ -514,14 +514,21 @@ impl Sim {
             self.plant.joint_velocities_rad_s(),
         ]
         .map(|values| in_leg_order(&self.go2, values));
-        let frame = Frame::new(
+        let mut frame = Frame::new(
             &mut own.sensors,
             self.command,
             self.resets,
             [state[0], state[1], own.tau],
             own.foot_force,
         );
-        Some((frame, own.sensors.take_samples()))
+        let mut bytes = Vec::new();
+        if self.looks && self.time_s > own.look_s - 0.5 * DT_S {
+            own.look_s = self.time_s + own::GROUND.period_s;
+            let (array, heights) = own::GROUND.look(&self.senses.sight);
+            frame.arrays.push(array);
+            bytes = heights;
+        }
+        Some((frame, bytes, own.sensors.take_samples()))
     }
 
     /// Your own gait's answer, which holds until the next.
@@ -569,6 +576,7 @@ impl Sim {
             own.sensors.reset(&self.plant.base_state());
             own.motors = None;
             own.estimate = None;
+            own.look_s = self.time_s;
         }
         Ok(())
     }
@@ -621,8 +629,7 @@ impl Sim {
             own.foot_force =
                 std::array::from_fn(|leg| step.outcomes[leg].impulse_world_n_s.length() / DT_S);
         }
-        let walks = self.own.is_none();
-        if self.phase == Phase::Up && (walks || self.pilot.is_some()) {
+        if self.phase == Phase::Up {
             let state = self.plant.base_state();
             let [q, dq] = [
                 self.plant.joint_positions_rad(),
@@ -645,10 +652,8 @@ impl Sim {
                 lidar.step(&state, sight::REACH_M, &mut returns);
             }
             for imu in sensors.take_samples() {
-                if walks {
-                    let seen = if self.looks { &returns[..] } else { &[] };
-                    sight.step(&self.go2, &frame, &imu, seen, DT_S);
-                }
+                let seen = if self.looks { &returns[..] } else { &[] };
+                sight.step(&self.go2, &frame, &imu, seen, DT_S);
                 match self.pilot.as_mut().map(|pilot| &mut pilot.nav) {
                     Some(Navigator::BuiltIn(nav)) => {
                         nav.step(&self.go2, &frame, &imu, &returns, DT_S);

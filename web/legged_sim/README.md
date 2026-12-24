@@ -11,7 +11,7 @@ Or your own program walks it or finds the way, from its sensors alone. Nothing i
 
 One WebAssembly module, `sim/` (Rust), steps the robot in a worker
 (`worker.js`); the page (`app.js`, three.js) draws it and passes on the controls. In Node, 10 s of walking take
-about 0.2 s.
+about 0.3 s.
 
 - **Physics:** `rne_locomotion`'s `QuadrupedTerrainSim` at 500 Hz: the Go2's
   articulated body (16.087 kg) with hard contacts and an exact friction cone.
@@ -110,23 +110,20 @@ nothing:
 
 - **It gets**, 100 times a second or at a rate of its choice from 50 to 500: the
   joints' angles, rates and torques, the ground's force on each foot, the IMU at
-  500 Hz with its own attitude estimate, and the speed asked for. All but the
+  500 Hz with its own attitude estimate, and the speed asked for. Every 0.05 s comes the ground around the
+  feet, as heights on a grid of 1.2 by 0.64 m: the map that the built-in gait uses, made from the LiDAR. All but the
   torques have noise, and the IMU has biases, drawn from the seed. It is never sent the
-  body's true position, speed or lean, nor the shape of the ground.
+  body's true position, speed or lean, nor the true shape of the ground.
 - **It answers** with an angle, a rate, a stiffness, a damping and an extra torque
   for each motor, as a real Go2's low-level commands do.
 
 The [protocol and an example to start from](../bridge/README.md#your-own-gait)
-are in `web/bridge`. The example, `trot_gait.py`, is about 220 lines of numpy. It
-estimates its speed from its feet and the IMU, and finishes at every speed from
-0.3 to 0.9 m/s on bumps up to 14 cm, slopes up to 16°, and steps and stairs up to
-6 cm (single runs). At 8 cm of
-steps and stairs it finishes at some speeds, at 10 cm at none. It lifts
-its feet 9 cm, leans with the slope it finds, and stops a foot that meets the
-ground early, as the built-in gait does. Walking at 0.5 m/s on
-level ground it withstood a push of 20 N·s from the side and fell at 25.
+are in `web/bridge`. The example, `trot_gait.py`, is about 330 lines of numpy. It
+estimates its speed from its feet and the IMU, leans with the slope it finds, and stops a foot that meets the
+ground early. On the map it sets its feet beside edges and lifts them over steps, as the built-in gait
+does. It climbs steps and stairs of 10 cm, and some of 12 ([below](#evaluate-a-gait)).
 
-With both on one machine an answer took 2 ms in Chromium, enough for four times
+With both on one machine an answer took 2 to 3 ms in Chromium, enough for three times
 real time.
 
 ## Your own navigation
@@ -160,7 +157,7 @@ node web/legged_sim/bench/run.mjs --own ws://localhost:8765 --out results.json
 `--seeds 1,2,3` (the default) sets the runs of each task. The seed sets where the robot
 starts (up to 30 cm along the course, 20 cm across and 3° of heading from the usual
 place), the bumps, the sensors' noise and when the pushes come. `--only stairs-6,slope-16`
-picks tasks, `--no-rne` leaves out RNE's gait, and `--blind` keeps it from looking at the ground. The page's runs are those of
+picks tasks, `--no-rne` leaves out RNE's gait, and `--blind` shows neither the ground. The page's runs are those of
 seeds 1, 2, ..., with the same numbers.
 
 - **Success** on a course: it reaches the finish without a fall, in 1.5 times what
@@ -179,37 +176,37 @@ seeds 1, 2, ..., with the same numbers.
 - A program that fails in one run loses that run, and the next one starts with a
   new connection. When nothing answers there any more, the evaluation stops.
 
-The two do not get the same: RNE's gait also looks at the ground with the LiDAR, which
-your own gait does not get. `trot_gait.py` and RNE's, `--seeds 1,2,3,4,5`
+Both go by the same kind of sensors and the same map of the ground, but RNE's gait plans 500 times a second. `trot_gait.py` and RNE's, `--seeds 1,2,3,4,5`
 (successes, speed error and cost of transport, or the push withstood):
 
 | Task | trot_gait.py | RNE |
 | --- | --- | --- |
-| commands | 5/5 · 11.6 cm/s · 0.68 | 5/5 · 11.1 cm/s · 0.45 |
-| fast | 5/5 · 10.4 cm/s · 0.41 | 5/5 · 8.4 cm/s · 0.24 |
-| slippery | 5/5 · 7.7 cm/s · 0.43 | 5/5 · 4.5 cm/s · 0.25 |
-| bumps-6 | 5/5 · 5.0 cm/s · 0.46 | 5/5 · 4.0 cm/s · 0.24 |
-| bumps-14 | 5/5 · 5.1 cm/s · 0.49 | 5/5 · 4.0 cm/s · 0.26 |
-| slope-12 | 5/5 · 4.9 cm/s · 0.52 | 5/5 · 4.0 cm/s · 0.28 |
-| slope-16 | 5/5 · 4.9 cm/s · 0.56 | 5/5 · 4.1 cm/s · 0.32 |
-| slope-20 | 5/5 · 5.0 cm/s · 0.59 | 5/5 · 4.6 cm/s · 0.37 |
-| steps-4 | 5/5 · 5.1 cm/s · 0.49 | 5/5 · 4.0 cm/s · 0.27 |
-| steps-6 | 5/5 · 5.2 cm/s · 0.54 | 5/5 · 4.2 cm/s · 0.33 |
-| steps-8 | 3/5 · 5.7 cm/s · 0.59 | 5/5 · 4.2 cm/s · 0.36 |
-| steps-10 | 0/5 · – · – | 5/5 · 4.3 cm/s · 0.40 |
-| steps-12 | 0/5 · – · – | 5/5 · 5.1 cm/s · 0.46 |
-| stairs-4 | 5/5 · 5.2 cm/s · 0.48 | 5/5 · 4.1 cm/s · 0.28 |
-| stairs-6 | 5/5 · 5.2 cm/s · 0.52 | 5/5 · 4.5 cm/s · 0.33 |
-| stairs-8 | 4/5 · 5.5 cm/s · 0.56 | 5/5 · 4.5 cm/s · 0.36 |
-| stairs-10 | 0/5 · – · – | 5/5 · 5.1 cm/s · 0.39 |
-| stairs-12 | 0/5 · – · – | 4/5 · 6.1 cm/s · 0.48 |
-| push-standing | 4/5 · 14.0 N·s | 5/5 · 15.0 N·s |
-| push-walking | 4/5 · 14.0 N·s | 5/5 · 17.0 N·s |
-| **All** | 75/100 · 6.2 cm/s · 0.52 · 14.0 N·s | 99/100 · 5.0 cm/s · 0.33 · 16.0 N·s |
+| commands | 5/5 · 11.5 cm/s · 0.73 | 5/5 · 11.1 cm/s · 0.45 |
+| fast | 5/5 · 9.6 cm/s · 0.44 | 5/5 · 8.4 cm/s · 0.24 |
+| slippery | 5/5 · 7.1 cm/s · 0.47 | 5/5 · 4.5 cm/s · 0.25 |
+| bumps-6 | 5/5 · 5.2 cm/s · 0.48 | 5/5 · 4.0 cm/s · 0.24 |
+| bumps-14 | 5/5 · 5.2 cm/s · 0.51 | 5/5 · 4.0 cm/s · 0.26 |
+| slope-12 | 5/5 · 5.1 cm/s · 0.54 | 5/5 · 4.0 cm/s · 0.28 |
+| slope-16 | 5/5 · 5.2 cm/s · 0.59 | 5/5 · 4.1 cm/s · 0.32 |
+| slope-20 | 4/5 · 6.0 cm/s · 0.65 | 5/5 · 4.6 cm/s · 0.37 |
+| steps-4 | 5/5 · 5.2 cm/s · 0.53 | 5/5 · 4.0 cm/s · 0.27 |
+| steps-6 | 5/5 · 5.4 cm/s · 0.57 | 5/5 · 4.2 cm/s · 0.33 |
+| steps-8 | 5/5 · 5.5 cm/s · 0.61 | 5/5 · 4.2 cm/s · 0.36 |
+| steps-10 | 5/5 · 5.9 cm/s · 0.64 | 5/5 · 4.3 cm/s · 0.40 |
+| steps-12 | 4/5 · 6.5 cm/s · 0.70 | 5/5 · 5.1 cm/s · 0.46 |
+| stairs-4 | 5/5 · 5.3 cm/s · 0.51 | 5/5 · 4.1 cm/s · 0.28 |
+| stairs-6 | 5/5 · 5.4 cm/s · 0.56 | 5/5 · 4.5 cm/s · 0.33 |
+| stairs-8 | 5/5 · 5.6 cm/s · 0.60 | 5/5 · 4.5 cm/s · 0.36 |
+| stairs-10 | 5/5 · 6.4 cm/s · 0.65 | 5/5 · 5.1 cm/s · 0.39 |
+| stairs-12 | 2/5 · 6.7 cm/s · 0.71 | 4/5 · 6.1 cm/s · 0.48 |
+| push-standing | 5/5 · 15.0 N·s | 5/5 · 15.0 N·s |
+| push-walking | 5/5 · 15.0 N·s | 5/5 · 17.0 N·s |
+| **All** | 95/100 · 6.3 cm/s · 0.58 · 15.0 N·s | 99/100 · 5.0 cm/s · 0.33 · 16.0 N·s |
 
 The two walk in much the same way. RNE's steps at 500 Hz and follows
-the command more closely, at about 60 % of the work. `trot_gait.py` does not climb 10 cm. With `--blind`, RNE's
-climbs 10 cm in 8 of 10 runs and 12 cm in none. Five runs of a task are few: a difference of one or two there
+the command more closely, at about 60 % of the work. With `--blind`, `trot_gait.py`
+climbs 10 cm in 3 of 10 runs and 12 cm in 1, 84 successes in all, with about a tenth less work; RNE's climbs 10 cm in 8 of 10 and 12 cm in none.
+Five runs of a task are few: a difference of one or two there
 says little.
 
 ## Evaluate a navigation

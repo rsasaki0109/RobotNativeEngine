@@ -1,6 +1,7 @@
 //! Your own gait in place of the built-in one: what it is told (the robot's sensors, never the
 //! truth) and what it answers (a command for each motor, as a real Go2's low-level interface takes).
 
+use crate::sight::Sight;
 use rne_locomotion::{go2_learning::SplitMix64, BaseState, Quadruped};
 use rne_math::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -120,6 +121,61 @@ fn gaussian(noise: &mut SplitMix64) -> Vec3 {
     Vec3::new(noise.normal(), noise.normal(), noise.normal())
 }
 
+/// One of a frame's arrays, as numpy names them.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Array {
+    /// Its name.
+    pub name: &'static str,
+    /// Its type.
+    pub dtype: &'static str,
+    /// Its shape, row by row.
+    pub shape: [usize; 2],
+}
+
+/// The ground around the feet as the LiDAR has seen it, for your gait: heights at the points of a
+/// grid that goes and turns with the body but stays level.
+pub struct GroundGrid {
+    /// Seconds between two of them, at least.
+    pub period_s: f64,
+    /// Between neighbouring points, in metres.
+    pub cell_m: f64,
+    /// How many points ahead and to the left.
+    pub shape: [usize; 2],
+}
+
+/// The one that is sent.
+pub const GROUND: GroundGrid = GroundGrid {
+    period_s: 0.05,
+    cell_m: 0.04,
+    shape: [31, 17],
+};
+
+impl GroundGrid {
+    /// Where its first point is, ahead and to the left of the body, in metres: the body is in the middle.
+    pub fn first_m(&self) -> [f64; 2] {
+        self.shape.map(|n| -0.5 * (n - 1) as f64 * self.cell_m)
+    }
+
+    /// What `sight` has seen there, above the body, as the bytes of an array; NaN where nothing.
+    pub fn look(&self, sight: &Sight) -> (Array, Vec<u8>) {
+        let [x, y] = self.first_m();
+        let at = |i: usize, j: usize| {
+            let (i, j) = (i as f64 * self.cell_m, j as f64 * self.cell_m);
+            sight.height_m(x + i, y + j).map_or(f32::NAN, |z| z as f32)
+        };
+        let [rows, columns] = self.shape;
+        let bytes = (0..rows)
+            .flat_map(|i| (0..columns).flat_map(move |j| at(i, j).to_le_bytes()))
+            .collect();
+        let array = Array {
+            name: "ground",
+            dtype: "<f4",
+            shape: self.shape,
+        };
+        (array, bytes)
+    }
+}
+
 /// What the gait is told each time it is asked, besides the IMU samples. Joints are in the order
 /// of [`about`]'s `joints`, feet in that of [`LEGS`].
 #[derive(Clone, Debug, Serialize)]
@@ -138,8 +194,8 @@ pub struct Frame {
     pub foot_force: [f64; 4],
     /// [`Sensors::attitude`].
     pub attitude: [f64; 4],
-    /// For the frame message, which can carry arrays; none here.
-    pub arrays: [(); 0],
+    /// The arrays that come with it: [`GROUND`]'s `ground`, when it is time for it.
+    pub arrays: Vec<Array>,
 }
 
 impl Frame {
@@ -160,7 +216,7 @@ impl Frame {
             foot_force: foot_force
                 .map(|force| (force + sensors.noise.normal() * FOOT_FORCE_NOISE_N).max(0.0)),
             attitude: sensors.attitude(),
-            arrays: [],
+            arrays: Vec::new(),
         }
     }
 }
@@ -296,6 +352,12 @@ pub fn about(go2: &Quadruped) -> serde_json::Value {
             "accel_bias_m_s2": ACCEL_BIAS_M_S2,
         },
         "lidar": crate::lidar::about(),
+        "ground": {
+            "period_s": GROUND.period_s,
+            "cell_m": GROUND.cell_m,
+            "shape": GROUND.shape,
+            "first": GROUND.first_m(),
+        },
         "navigation": crate::own_nav::about(),
         "joint_noise_rad": JOINT_NOISE_RAD,
         "joint_rate_noise_rad_s": JOINT_RATE_NOISE_RAD_S,

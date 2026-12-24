@@ -101,7 +101,7 @@
       const frame = navigates ? sim.ownNavFrame() : sim.ownFrame();
       if (frame === undefined) return false;
       const seq = this.seq++;
-      const arrays = navigates ? sim.ownArrays() : undefined;
+      const arrays = sim.ownArrays();
       const m = await this.client.frame(encodeFrame({ seq, timeS, frame, imu: sim.ownImu(), arrays }));
       if (this.client.failed) throw this.client.failed;  // closed meanwhile: `sim` may be gone
       const reply = JSON.stringify(readReply(m, seq, this.kind));

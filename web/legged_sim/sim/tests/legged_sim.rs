@@ -1,8 +1,10 @@
 use rne_legged_sim::course::{self, Kind};
 use rne_legged_sim::nav::State;
-use rne_legged_sim::own::{about, ImuSample, Reply};
+use rne_legged_sim::own::{about, ImuSample, Reply, GROUND};
 use rne_legged_sim::own_nav::{self, Progress, Task};
 use rne_legged_sim::sim::{Options, Phase, Sim, Status};
+use rne_locomotion::go2_learning::terrain_height_m;
+use rne_math::Vec3;
 
 fn sim(course: Kind, level: f64) -> Sim {
     let options = Options {
@@ -415,7 +417,7 @@ fn stand_on_own(sim: &mut Sim, seconds: f64) -> Vec<ImuSample> {
     let reply = serde_json::from_value(reply).unwrap();
     let mut samples = Vec::new();
     for _ in 0..(seconds * 100.0) as usize {
-        let (_, new) = sim.own_frame().expect("it is up");
+        let (_, _, new) = sim.own_frame().expect("it is up");
         samples.extend(new);
         sim.own_reply(&reply).unwrap();
         sim.step(5).unwrap();
@@ -438,7 +440,7 @@ fn own_gait_is_told_what_sensors_would_measure() {
     assert!(late
         .windows(2)
         .all(|pair| pair[0].gyro_rad_s != pair[1].gyro_rad_s));
-    let (frame, _) = sim.own_frame().unwrap();
+    let (frame, ..) = sim.own_frame().unwrap();
     let weight = 9.81 * sim.plant().quadruped().mass_kg();
     assert!((frame.foot_force.iter().sum::<f64>() - weight).abs() < 25.0);
     // Joints in the order FL, FR, RL, RR; hip, thigh, calf: a calf is bent back.
@@ -447,6 +449,58 @@ fn own_gait_is_told_what_sensors_would_measure() {
     for truth in ["position", "position_m", "velocity", "measured", "height"] {
         assert!(told.get(truth).is_none(), "{truth} is not a sensor's");
     }
+}
+
+#[test]
+fn own_gait_is_shown_the_ground_as_the_lidar_saw_it() {
+    let mut sim = sim(Kind::Blocks, 10.0);
+    sim.walk_course(0.5);
+    while sim.status().unwrap().position_m[0] < -5.0 {
+        sim.step(50).unwrap();
+        assert_eq!(sim.status().unwrap().phase, Phase::Up);
+    }
+    sim.set_own(true).unwrap();
+    let (frame, bytes, _) = sim.own_frame().unwrap();
+    let [rows, columns] = GROUND.shape;
+    assert_eq!(frame.arrays[0].name, "ground");
+    assert_eq!(frame.arrays[0].shape, [rows, columns]);
+    assert_eq!(bytes.len(), 4 * rows * columns);
+    let state = sim.plant().base_state();
+    let (sin, cos) = state.heading_rad().sin_cos();
+    let (mut off, mut heights) = (Vec::new(), Vec::new());
+    for (k, bytes) in bytes.chunks(4).enumerate() {
+        let z = f64::from(f32::from_le_bytes(bytes.try_into().unwrap()));
+        let [i, j] = [k / columns, k % columns].map(|at| at as f64 * GROUND.cell_m);
+        let [x, y] = [GROUND.first_m()[0] + i, GROUND.first_m()[1] + j];
+        let at = state.position_m + Vec3::new(cos * x - sin * y, sin * x + cos * y, 0.0);
+        let ground = terrain_height_m(sim.plant().terrain(), at.x, at.y);
+        if z.is_finite() {
+            off.push((state.position_m.z + z - ground).abs());
+            heights.push(ground);
+        }
+    }
+    // Nearly all of it was seen, among it a step. Beside the edges it is right, but not exactly.
+    assert!(off.len() * 10 > rows * columns * 9, "{} seen", off.len());
+    let rise = heights
+        .iter()
+        .fold(0.0_f64, |most, z| most.max(z - heights[0]));
+    assert!(rise > 0.09, "{rise}");
+    off.sort_by(f64::total_cmp);
+    let middle = off[off.len() / 2];
+    assert!((1.0e-4..0.02).contains(&middle), "{middle}");
+    // Again after 0.05 s, and not at all when it does not look.
+    let mut shown = || {
+        sim.step(5).unwrap();
+        !sim.own_frame().expect("up").0.arrays.is_empty()
+    };
+    assert_eq!(
+        [(); 6].map(|()| shown()),
+        [false, false, false, false, true, false]
+    );
+    sim.set_looks(false);
+    sim.step(100).unwrap();
+    let (frame, bytes, _) = sim.own_frame().unwrap();
+    assert!(frame.arrays.is_empty() && bytes.is_empty());
 }
 
 #[test]
@@ -473,17 +527,17 @@ fn the_imu_follows_a_lean_and_starts_anew_with_the_robot() {
     let before = sim.status().unwrap();
     assert!(before.tilt_rad > 0.03, "{}", before.tilt_rad);
     sim.set_own(true).unwrap();
-    let (frame, _) = sim.own_frame().unwrap();
+    let (frame, ..) = sim.own_frame().unwrap();
     let [x, y, _, w] = frame.attitude;
     let tilt = 2.0 * x.hypot(y).atan2(w);
     assert!((tilt - before.tilt_rad).abs() < 1e-6, "{tilt}");
     // No jolt from being handed over at speed.
     sim.step(1).unwrap();
-    let (_, samples) = sim.own_frame().unwrap();
+    let (_, _, samples) = sim.own_frame().unwrap();
     assert!(samples[0].accel_m_s2.length() < 60.0, "{samples:?}");
     let resets = frame.resets;
     sim.stand_up().unwrap();
-    let (frame, _) = sim.own_frame().unwrap();
+    let (frame, ..) = sim.own_frame().unwrap();
     assert_eq!(frame.resets, resets + 1);
     assert!((frame.attitude[3] - 1.0).abs() < 1e-9);
 }
