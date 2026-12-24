@@ -361,6 +361,16 @@ impl From<Landing> for Phase {
     }
 }
 
+/// How good the next view must be for a meeting to wait: the scale's limit,
+/// which is for the scale's own score, so none with `--nbv-weight`.
+fn meeting_waits_score() -> f64 {
+    if number_arg("--nbv-weight").is_some() {
+        f64::INFINITY
+    } else {
+        scale().meeting_waits_score
+    }
+}
+
 /// What every drone shares: the stage, the one map they all build and plan
 /// on, and the score.
 struct Mission<'a> {
@@ -487,6 +497,32 @@ impl Drone {
     /// the drift since the last fix.
     fn drift_m(&self) -> f64 {
         MATCH_SIGMA_M + DRIFT_PER_M * (self.flown_est_m - self.fixed_at_m).max(0.0)
+    }
+
+    /// The best view for this drone from `at`, with its score.
+    fn next_view(&self, m: &mut Mission, at: Vec3, others: &[Vec3]) -> Option<(f64, View)> {
+        m.map
+            .best_view(&m.camera, at, 0.0, m.view_score, self.id, others)
+    }
+
+    /// Sets off to `view`.
+    fn go_to(&mut self, m: &mut Mission, view: &View, time_s: f64) {
+        m.map.promise(&m.camera, self.id, view);
+        self.views += 1;
+        m.views += 1;
+        println!(
+            "{}{time_s:5.1}s 3D surface seen {:4.1}%; view {} at ({:.1}, {:.1}, {:.1}) facing {:.0} deg: {} frontier voxels, {} textured rays",
+            self.tag(m),
+            100.0 * m.coverage.fraction(),
+            m.views,
+            view.position.x,
+            view.position.y,
+            view.position.z,
+            view.yaw_rad.to_degrees(),
+            view.gain_voxels,
+            view.textured_rays
+        );
+        self.since_check_s = 0.0;
     }
 
     /// The fixes that end a revisit: meetings, and to its own view also the
@@ -707,8 +743,25 @@ impl Drone {
                     && self.flown_est_m - self.met_at_m > m.meet_after_m
                     && self.flown_est_m - self.meet_try_at_m > 0.25 * m.meet_after_m =>
             {
-                // Drifted far since the last meeting: another drone's
-                // frame close by, or (none) explore on and ask again.
+                // Drifted far since the last meeting. While the views here
+                // are good, the meeting waits, until the routine revisit is
+                // due: a drone called away does not come back to them.
+                let good = if self.flown_est_m - self.fix_at_m <= m.revisit_after_m {
+                    self.next_view(m, at, others)
+                        .filter(|(score, _)| *score >= meeting_waits_score())
+                } else {
+                    None
+                };
+                if let Some((_, view)) = good {
+                    println!("{tag}{time_s:5.1}s a meeting is due, but waits for the views here");
+                    self.go_to(m, &view, time_s);
+                    return Phase::Explore {
+                        view: Some((view, time_s)),
+                        held_s: 0.0,
+                    };
+                }
+                // Another drone's frame close by, or (none) explore on and
+                // ask again.
                 self.meet_try_at_m = self.flown_est_m;
                 let reach_m = 0.5 * m.meet_after_m;
                 let near: Vec<Anchor> = m
@@ -864,23 +917,8 @@ impl Drone {
                     if time_s > m.max_time_s {
                         return None;
                     }
-                    let chosen = m
-                        .map
-                        .best_view(&m.camera, at, 0.0, m.view_score, self.id, others)?;
-                    self.views += 1;
-                    m.views += 1;
-                    println!(
-                        "{tag}{time_s:5.1}s 3D surface seen {:4.1}%; view {} at ({:.1}, {:.1}, {:.1}) facing {:.0} deg: {} frontier voxels, {} textured rays",
-                        100.0 * m.coverage.fraction(),
-                        m.views,
-                        chosen.position.x,
-                        chosen.position.y,
-                        chosen.position.z,
-                        chosen.yaw_rad.to_degrees(),
-                        chosen.gain_voxels,
-                        chosen.textured_rays
-                    );
-                    self.since_check_s = 0.0;
+                    let (_, chosen) = self.next_view(m, at, others)?;
+                    self.go_to(m, &chosen, time_s);
                     Some((chosen, time_s))
                 });
                 match view {
