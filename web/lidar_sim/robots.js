@@ -1,6 +1,7 @@
 // The platforms as they are drawn: a person holding the LiDAR, a wheeled robot, a quadruped and a
 // cart. Each hangs under its sensor, whose true pose the simulation gives; wheels and legs follow
 // the distance travelled. Drawing only: the LiDAR does not see them, as if its own robot were masked.
+// The people and vehicles that move in a scene (Crowd) are the LiDAR's own: the parts of movers.js.
 import * as THREE from './vendor/three.js';
 
 const paint = (color, roughness = 0.5, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
@@ -152,7 +153,7 @@ function handheld(h) {
     person.add(limb([0.08, 0.23 * y, 1.14], [0.38, 0.05 * y, h - 0.13], 0.036, skin), at(ball(0.045, skin), 0.4, 0.045 * y, h - 0.12));
   }
   const legs = [0, 0.5].map((phase, i) => {
-    const l = leg(0.43, 0.43, 0.068, trousers, trousers, -1);
+    const l = leg(0.43, 0.43, 0.068, trousers, trousers, 1);
     l.hip.position.set(0, i ? -0.1 : 0.1, hipZ);
     l.shank.add(at(box(0.25, 0.095, 0.07, shoes), 0.05, 0, -0.445));
     person.add(l.hip);
@@ -161,6 +162,15 @@ function handheld(h) {
   const handle = group(0, 0, 0, limb([0, 0, -0.06], [0, 0, -0.2], 0.018, paint(DARK, 0.6)), at(box(0.09, 0.09, 0.02, paint(DARK)), 0, 0, -0.055));
   const g = group(0, 0, 0, handle);
   return { g, person, move: (s, speed) => step(legs, s, speed, 0.62, 0.11, hipZ - 0.05) };
+}
+
+/** A soft shadow under something that moves: the shadow map holds only the world, which stands still. */
+function blob(radius, power = 1.5) {
+  return new THREE.Mesh(new THREE.CircleGeometry(radius, 32), new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    vertexShader: 'varying vec2 u; void main() { u = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `varying vec2 u; void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 0.55 * pow(max(0.0, 1.0 - dot(u, u)), ${power.toFixed(2)})); }`,
+  }));
 }
 
 const MAKERS = { handheld, wheeled, quadruped, cart };
@@ -177,12 +187,7 @@ export class Robot {
     this.sensor.add(mid360());
     this.group.add(this.sensor);
     if (this.person) this.group.add(this.person);
-    // A soft shadow under it: the shadow map holds only the world, which stands still.
-    this.blob = new THREE.Mesh(new THREE.CircleGeometry(id === 'cart' ? 0.95 : 0.6, 32), new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false,
-      vertexShader: 'varying vec2 u; void main() { u = uv * 2.0 - 1.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'varying vec2 u; void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, 0.55 * pow(max(0.0, 1.0 - dot(u, u)), 1.5)); }',
-    }));
+    this.blob = blob(id === 'cart' ? 0.95 : 0.6);
     this.group.add(this.blob);
     this.travelled = 0;
     this.speed = 0;
@@ -216,6 +221,105 @@ export class Robot {
     const back = this.person ? 0.42 : 0;
     this.blob.position.set(x - back * Math.cos(yaw), y - back * Math.sin(yaw), this.floor + 0.025);
     this.moveParts(this.travelled, this.speed);
+  }
+
+  dispose() {
+    this.group.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+  }
+}
+
+// --- the people and vehicles of a scene (movers.js) ------------------------------------------------
+const COATS = [0x3d6f8f, 0xb5523b, 0x5d7a4a, 0xc9a43a, 0x7a5b86, 0x4a5058, 0xd8d2c4, 0x2f4a6d];
+const TROUSERS = [0x2f3b4c, 0x4a4038, 0x23272c, 0x6d6a60];
+const BODIES = { car: [0xd7dadb, 0x8f2f2a, 0x2c5b8a, 0x33383d, 0x3f6b57, 0xc98a2b], forklift: [0xe0a526, 0xd96c2c] };
+const HAIR = [0x2b211c, 0x4a3324, 0x15130f, 0x7b6a55];
+const PAINTS = {
+  skin: [0xc99272, 0.7, 0], tyre: [0x15171a, 0.9, 0], glass: [0x10161c, 0.08, 0.1], dark: [0x23272c, 0.5, 0.1],
+  mast: [0x8e969c, 0.4, 0.7], wood: [0xb58b57, 0.8, 0], carton: [0xb3906a, 0.85, 0], helmet: [0xf1f1ec, 0.35, 0],
+};
+const LIGHTS = { lamp: [0xffffff, 0xfff2d0, 0.9], tail: [0xb02020, 0xd02020, 0.7] };
+
+/** The block between two rectangles, z[0] (x0, y0) and z[1] (x1, y1). */
+function taperGeometry({ z, x0, y0, x1, y1 }) {
+  const g = new THREE.BoxGeometry(1, 1, 1);
+  const p = g.getAttribute('position');
+  for (let i = 0; i < p.count; i++) {
+    const top = p.getZ(i) > 0 ? 1 : 0;
+    const [x, y] = top ? [x1, y1] : [x0, y0];
+    p.setXYZ(i, x[p.getX(i) > 0 ? 1 : 0], y[p.getY(i) > 0 ? 1 : 0], z[top]);
+  }
+  g.computeVertexNormals();
+  return g;
+}
+
+function moverPart(part, material) {
+  if (part.type === 'taper') return new THREE.Mesh(taperGeometry(part), material);
+  if (part.type === 'capsule') {
+    return part.a.every((v, i) => v === part.b[i]) ? at(ball(part.radius, material), ...part.a) : limb(part.a, part.b, part.radius, material);
+  }
+  const g = group(...part.center);
+  const rim = paint(0xaab0b4, 0.35, 0.7);
+  g.add(new THREE.Mesh(new THREE.CylinderGeometry(part.radius, part.radius, part.width, 24), material));
+  g.add(new THREE.Mesh(new THREE.CylinderGeometry(0.6 * part.radius, 0.6 * part.radius, part.width * 1.03, 5), rim));
+  return g;
+}
+
+/** Numbers per mover in LidarSim.movers(). */
+const STATE = 6;
+
+/** Everyone that moves: `crowd.group` for the scene, `crowd.place(states)` as LidarSim.movers() gives them. */
+export class Crowd {
+  /** `spec`: movers.js sceneMovers, or null. */
+  constructor(spec) {
+    this.group = new THREE.Group();
+    this.members = (spec ? spec.movers : []).map((m, i) => {
+      const shape = spec.shapes[m.shape];
+      const own = {
+        coat: [COATS[(3 * i) % COATS.length], 0.85, 0], trousers: [TROUSERS[i % TROUSERS.length], 0.9, 0], hair: [HAIR[i % HAIR.length], 0.9, 0],
+        body: [(BODIES[m.shape] || COATS)[i % (BODIES[m.shape] || COATS).length], 0.25, 0.1],
+      };
+      const made = {};
+      const material = (name) => {
+        if (!made[name]) {
+          const light = LIGHTS[name];
+          made[name] = light ? new THREE.MeshStandardMaterial({ color: light[0], emissive: light[1], emissiveIntensity: light[2] })
+            : paint(...(own[name] || PAINTS[name]));
+        }
+        return made[name];
+      };
+      const g = new THREE.Group();
+      const wheelsOf = [];
+      for (const part of shape.parts) {
+        const mesh = moverPart(part, material(part.paint));
+        g.add(mesh);
+        if (part.type === 'wheel') wheelsOf.push([mesh, part.radius]);
+      }
+      const gait = shape.gait;
+      const legs = gait ? gait.legs.map(({ hip, phase }) => {
+        const l = leg(gait.upper_m, gait.lower_m, gait.radius_m, material('trousers'), material('trousers'), 1);
+        l.hip.position.set(...hip);
+        l.shank.add(at(box(0.25, 0.095, 0.07, material('dark')), 0.05, 0, -gait.lower_m - 0.015));
+        g.add(l.hip);
+        return { ...l, phase };
+      }) : null;
+      const half = shape.half_length_m || 0;
+      const shadow = blob(1, half ? 0.8 : 1.5);
+      shadow.scale.set(1.35 * (half + shape.radius_m) + 0.15, 1.35 * shape.radius_m + 0.15, 1);
+      shadow.position.z = 0.03;
+      g.add(shadow);
+      this.group.add(g);
+      return { g, wheels: wheelsOf, legs, gait };
+    });
+  }
+
+  place(states) {
+    this.members.forEach(({ g, wheels: turning, legs, gait }, i) => {
+      const [x, y, z, yaw, s, speed] = states.slice(STATE * i, STATE * (i + 1));
+      g.position.set(x, y, z);
+      g.rotation.z = yaw;
+      for (const [w, r] of turning) w.rotation.y = s / r;
+      if (legs) step(legs, s, speed, gait.stride_m, gait.lift_m, gait.drop_m);
+    });
   }
 
   dispose() {

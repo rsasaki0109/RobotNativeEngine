@@ -5,11 +5,12 @@ import * as THREE from './vendor/three.js';
 import { OrbitControls, GLTFLoader } from './vendor/three.js';
 import * as share from './share.js';
 import { Look } from './look.js';
-import { Robot } from './robots.js';
+import { Robot, Crowd } from './robots.js';
 
 const { SCENES, PLATFORMS, startOf } = self.LidarSimScenes;
 const { readGlb, writeGlb, triangulateScene } = self.LidarSimGltf;
 const { Track, compose } = self.LidarSimPipeline;
+const { sceneMovers, startStates } = self.LidarSimMovers;
 
 // --- text --------------------------------------------------------------------------------------
 const TEXT = {
@@ -18,6 +19,9 @@ const TEXT = {
     lede: 'Robot Native Engine が模擬する Livox Mid-360 と IMU を持ってシーンを移動し、lidar_slam の RKO-LIO オドメトリと graph_based_slam バックエンド（ROS 2 ノードと同じ C++ を WebAssembly にしたもの）が地図を作ります。真値と比べて誤差を見られます。',
     h_world: 'ワールド', scene: 'シーン', platform: 'プラットフォーム', drive: '移動',
     drive_auto: 'ルートを自動走行', drive_manual: '手動（W A S D または矢印キー）', laps: '周回数',
+    movers: '動く人と車',
+    movers_n: (n) => (n ? `${n}` : 'なし'),
+    movers_hint: 'シーンの中を人・車・フォークリフトが動き回ります。LiDAR にも当たるので、地図に通った跡が残ります。SLAM は動かないものを手がかりに位置を合わせるので、誤差は数 cm しか変わりません。ぶつかりそうなときは、向こうが待ちます。',
     h_sensors: 'センサ', imu_noise: 'IMU ノイズとバイアス', range_noise: 'LiDAR 測距ノイズ（1σ）', seed: '乱数シード',
     h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
     place_hint: 'オドメトリがずれていても再訪を見つけます。倉庫の通路のような似た場所は、ドリフトゲート（オドメトリの向きのずれで説明できる分しか補正を許さない）で除きます。オフではオドメトリの位置の近くだけを探します。',
@@ -66,7 +70,7 @@ const TEXT = {
     p_cart: '1.0 m の高さの台車、最大 4 m/s: 速く、振動あり。RKO-LIO は Mid-360 の標準プリセット。',
   },
   en: {
-    resume: 'Resume',
+    resume: 'Resume', movers_n: (n) => (n ? `${n}` : 'none'),
     rec_info: (n, mb, full) => `${n} frames, ${mb} MB${full ? ' (full: stopped recording)' : ''}`,
     link_loaded: 'Settings from this link: press Start to run them.', link_copied: 'Copied.', link_manual: 'Copy the link above.',
     rec_done: 'The recording ended with the download.',
@@ -133,6 +137,7 @@ function fillSelects() {
   $('platform-hint').textContent = tr(`p_${$('platform').value}`);
 }
 function updateLabels() {
+  $('movers-out').textContent = tr('movers_n', Number($('movers').value));
   $('laps-out').textContent = $('laps').value;
   $('imu-out').textContent = `× ${Number($('imu').value).toFixed(1)}`;
   $('drift-out').textContent = `${Number($('drift').value).toFixed(1)}° / 100 m`;
@@ -306,7 +311,8 @@ $('platform').addEventListener('change', () => {
   $('platform-hint').textContent = tr(`p_${$('platform').value}`);
   if (!running) showRobot($('platform').value, startPose(SCENES[$('scene').value], $('platform').value));
 });
-for (const id of ['laps', 'imu', 'range', 'drift']) $(id).addEventListener('input', updateLabels);
+for (const id of ['laps', 'movers', 'imu', 'range', 'drift']) $(id).addEventListener('input', updateLabels);
+for (const id of ['movers', 'seed']) $(id).addEventListener('change', () => { if (!running) showCrowd(SCENES[$('scene').value]); });
 $('lang').addEventListener('click', () => { lang = lang === 'ja' ? 'en' : 'ja'; applyLanguage(); });
 
 let statusKey = 's_ready';
@@ -413,6 +419,7 @@ function buildWorld(scene) {
   const platform = $('platform').value;
   const pose = startPose(scene, platform);
   showRobot(platform, pose);
+  showCrowd(scene);
   resetCamera(pose, startOf(scene)[2]);
 }
 
@@ -517,27 +524,63 @@ function showRobot(id, pose) {
   motion = null;
   robot.place(pose);
 }
-// Frames come ten times a second: between two of them the platform glides from the one pose to
-// the next, a frame behind the scan.
-let motion = null;  // { from, to: { pose, t }, start, wall (ms) }
-function moveRobot(pose, t) {
-  const now = performance.now();
-  motion = motion
-    ? { from: motion.shown, to: { pose, t }, start: now, wall: Math.min(400, Math.max(1, 0.7 * motion.wall + 0.3 * (now - motion.start))), shown: motion.shown }
-    : { from: { pose, t }, to: { pose, t }, start: now, wall: 100, shown: { pose, t } };
+// The people and vehicles in the scene, where they start until a run moves them.
+let crowd = null;
+function showCrowd(scene) {
+  if (crowd) { scene3.remove(crowd.group); crowd.dispose(); }
+  const spec = sceneMovers(scene, Number($('movers').value), Number($('seed').value) || 0);
+  crowd = new Crowd(spec);
+  crowd.place(startStates(spec, floorUnder));
+  scene3.add(crowd.group);
 }
-/** The pose drawn now, or null before the first frame. */
-function glide() {
-  if (!motion) return null;
+/** The height of the drawn model's ground at (x, y), a kerb's height at most; 0 without one. */
+function floorUnder(x, y) {
+  const mesh = model?.mesh;
+  let best = 0;
+  if (!mesh) return best;
+  const { positions: p, indices } = mesh;
+  for (let i = 0; i < indices.length; i += 3) {
+    const [a, b, c] = [3 * indices[i], 3 * indices[i + 1], 3 * indices[i + 2]];
+    const d = (p[b] - p[a]) * (p[c + 1] - p[a + 1]) - (p[c] - p[a]) * (p[b + 1] - p[a + 1]);
+    if (!d) continue;
+    const u = ((x - p[a]) * (p[c + 1] - p[a + 1]) - (p[c] - p[a]) * (y - p[a + 1])) / d;
+    const v = ((p[b] - p[a]) * (y - p[a + 1]) - (x - p[a]) * (p[b + 1] - p[a + 1])) / d;
+    if (u < 0 || v < 0 || u + v > 1) continue;
+    const z = p[a + 2] + u * (p[b + 2] - p[a + 2]) + v * (p[c + 2] - p[a + 2]);
+    if (z > best && z < 0.3) best = z;
+  }
+  return best;
+}
+// Frames come ten times a second: between two of them the platform, and all that moves, glides
+// from the one pose to the next, a frame behind the scan.
+let motion = null;  // { from, to: { pose, t, movers }, start, wall (ms) }
+function moveRobot(pose, t, movers) {
+  const now = performance.now();
+  const to = { pose, t, movers };
+  // From where it is by now, whether or not that was drawn: on a slow display several frames
+  // come between two drawings.
+  motion = motion
+    ? { from: between(now), to, start: now, wall: Math.min(400, Math.max(1, 0.7 * motion.wall + 0.3 * (now - motion.start))) }
+    : { from: to, to, start: now, wall: 100 };
+}
+/** The state at the time `now` on the way from the last frame to this one. */
+function between(now) {
   const { from, to } = motion;
-  const f = Math.min(1, (performance.now() - motion.start) / motion.wall);
+  const f = Math.min(1, (now - motion.start) / motion.wall);
+  const mix = (a, b) => a + f * (b - a);
   const near = from.pose[3] * to.pose[3] + from.pose[4] * to.pose[4] + from.pose[5] * to.pose[5] + from.pose[6] * to.pose[6] < 0 ? -1 : 1;
-  const pose = to.pose.map((v, k) => (k < 3 ? from.pose[k] + f * (v - from.pose[k]) : (1 - f) * from.pose[k] * near + f * v));
+  const pose = to.pose.map((v, k) => mix((k < 3 ? 1 : near) * from.pose[k], v));
   const n = Math.hypot(...pose.slice(3));
   for (let k = 3; k < 7; k++) pose[k] /= n;
-  motion.shown = { pose, t: from.t + f * (to.t - from.t) };
-  robot.place(pose, motion.shown.t);
-  return pose;
+  return { pose, t: mix(from.t, to.t), movers: Array.from(to.movers, (v, k) => mix(from.movers[k], v)) };
+}
+/** Draws the platform and the movers where they are now; returns the platform's pose, or null before the first frame. */
+function glide() {
+  if (!motion) return null;
+  const shown = between(performance.now());
+  crowd.place(shown.movers);
+  robot.place(shown.pose, shown.t);
+  return shown.pose;
 }
 
 // The map: points of each submap under its pose-graph correction, all under the start transform.
@@ -770,7 +813,7 @@ function startRun() {
   config = {
     run: runId, scene: sceneId, platform: $('platform').value, seed: Number($('seed').value) || 0,
     imuNoise: Number($('imu').value), rangeNoise: Number($('range').value) / 100,
-    drift: Number($('drift').value),
+    drift: Number($('drift').value), movers: Number($('movers').value),
     backend: $('backend').checked, manual: $('drive').value === 'manual', laps: Number($('laps').value),
     speed: Number($('speed').value), record: $('record').checked,
     estimator: $('estimator').value === 'bridge' ? { name: '' } : null,  // null: RKO-LIO
@@ -867,7 +910,7 @@ function onFrame(m) {
   }
   scanPoints.geometry.setAttribute('position', new THREE.BufferAttribute(scan, 3));
   scanPoints.geometry.computeBoundingSphere();
-  moveRobot(lastTruth, m.t);
+  moveRobot(lastTruth, m.t, m.movers);
   cutAbove(SCENES[config.scene], Math.max(0.001, lastTruth[2] - config.sensorHeight));
   lastMs.sim = m.ms.sim;
   lastMs.odometry = m.ms.odometry;
@@ -1118,7 +1161,7 @@ updateLabels();
 // What a settings link carries: the world, the sensors, the SLAM and the speed, in the order
 // they depend on each other (a scene sets its platforms and laps). Not an estimator's address: a
 // link must not choose where the data goes.
-const SHARED = ['scene', 'platform', 'drive', 'laps', 'model', 'model-keep', 'imu', 'range', 'seed', 'estimator', 'drift', 'backend', 'place', 'speed'];
+const SHARED = ['scene', 'platform', 'drive', 'laps', 'movers', 'model', 'model-keep', 'imu', 'range', 'seed', 'estimator', 'drift', 'backend', 'place', 'speed'];
 let linkNote = null;
 const settingsLink = () => share.link(location.href, document, 'lidar_sim', SHARED);
 function showLink(url, note) {
@@ -1130,6 +1173,8 @@ function showLink(url, note) {
 try {
   const shared = share.decode(location.hash, 'lidar_sim');
   if (shared) {
+    // A link from before there were movers means a run without them.
+    if (!('movers' in shared)) $('movers').value = 0;
     share.apply(document, shared, SHARED);
     updateLabels();
     showLink(location.href, 'link_loaded');
