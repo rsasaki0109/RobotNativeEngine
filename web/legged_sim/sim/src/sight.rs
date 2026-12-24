@@ -31,12 +31,17 @@ const LEAST_POINTS: usize = 40;
 /// of one meter per meter: on a riser a small way makes a large difference.
 const OFF_M: [f64; 2] = [0.04, 0.05];
 
+/// A cell whose points are further than this above each other, in metres, has a wall in it.
+const WALL_M: f64 = 0.2;
+
 #[derive(Clone, Copy, Debug)]
 struct Cell {
     /// Which cell of the endless grid it holds.
     at: [i64; 2],
     height_m: f64,
     variance_m2: f64,
+    /// Its lowest and its highest point.
+    span_m: [f64; 2],
     time_s: f64,
 }
 
@@ -59,6 +64,7 @@ impl Sight {
             at: [i64::MAX; 2],
             height_m: 0.0,
             variance_m2: 0.0,
+            span_m: [0.0; 2],
             time_s: 0.0,
         };
         Self {
@@ -135,6 +141,11 @@ impl Sight {
             let Some(known) = height(at) else {
                 continue;
             };
+            // Seen from another height a wall shows other points, which say nothing of the height.
+            let around = [[i, j], [i + 1, j], [i - 1, j], [i, j + 1], [i, j - 1]];
+            if around.into_iter().any(|at| self.is_wall(at)) {
+                continue;
+            }
             let rise = |ahead: Option<f64>, behind: Option<f64>| match (ahead, behind) {
                 (Some(ahead), Some(behind)) => (ahead - behind) / (2.0 * CELL_M),
                 _ => 0.0,
@@ -163,6 +174,12 @@ impl Sight {
         (n >= LEAST_POINTS).then(|| solve(a, b)).flatten()
     }
 
+    /// Whether the cell at a place of the grid has points too far above each other for a step.
+    fn is_wall(&self, at: [i64; 2]) -> bool {
+        self.cell(at)
+            .is_some_and(|cell| cell.span_m[1] - cell.span_m[0] > WALL_M)
+    }
+
     /// The cell at a place of the grid, if it was seen.
     fn cell(&self, at: [i64; 2]) -> Option<&Cell> {
         let cell = &self.cells[index(at)];
@@ -177,6 +194,7 @@ impl Sight {
             at,
             height_m: point.z,
             variance_m2: sigma_m * sigma_m,
+            span_m: [point.z; 2],
             time_s,
         };
         if cell.at != at || time_s - cell.time_s > MEMORY_S {
@@ -187,6 +205,7 @@ impl Sight {
         let gain = variance / (variance + new.variance_m2);
         cell.height_m += (new.height_m - cell.height_m) * gain;
         cell.variance_m2 = variance * (1.0 - gain);
+        cell.span_m = [cell.span_m[0].min(point.z), cell.span_m[1].max(point.z)];
         cell.time_s = time_s;
     }
 
@@ -317,5 +336,34 @@ mod tests {
         let moved = sight.odometry.position_m + sight.shift_m - from;
         assert!((moved - off).length() < 0.008, "{moved:?}");
         near(sight.height_m(0.8, 0.1), floor_m + 0.1 - 0.01);
+    }
+
+    #[test]
+    fn a_wall_does_not_hide_that_the_body_rises() {
+        let (go2, frame, imu, mut sight) = standing();
+        let floor_m = -sight.odometry.position_m.z;
+        let frames = (FRAME_S / DT_S).ceil() as usize + 1;
+        let from = sight.odometry.position_m.z;
+        // The odometry does not notice. The floor gets lower below the body, but of the wall beside
+        // the way the LiDAR always sees the same.
+        let mut up_m = 0.0;
+        for look in 0..20 {
+            up_m = 0.005 * f64::from(look);
+            let wall = (0..900).map(|i| {
+                let along = 0.2 + 0.03 * f64::from(i % 30);
+                Vec3::new(along, 0.5, floor_m + 0.1 + 0.01 * f64::from(i / 30))
+            });
+            let floor = (0..60).map(|i| {
+                let across = 0.05 * f64::from(i % 6);
+                Vec3::new(0.3 + 0.05 * f64::from(i / 6), across, floor_m - up_m)
+            });
+            let returns: Vec<_> = wall.chain(floor).collect();
+            sight.step(&go2, &frame, &imu, &returns, DT_S);
+            for _ in 1..frames {
+                sight.step(&go2, &frame, &imu, &[], DT_S);
+            }
+        }
+        let risen_m = sight.odometry.position_m.z + sight.shift_m.z - from;
+        assert!((risen_m - up_m).abs() < 0.03, "{risen_m} for {up_m}");
     }
 }
