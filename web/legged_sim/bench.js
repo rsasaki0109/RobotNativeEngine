@@ -1,4 +1,4 @@
-// The evaluation of a gait: fixed tasks, scored by the truth in the same way for your own program
+// The evaluation of a gait or a navigation: fixed tasks, scored by the truth in the same way for your own program
 // (bridge.js) and the built-in one. The page's worker and bench/run.mjs both run it from here. No DOM.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory(require('./bridge.js'));
@@ -47,7 +47,27 @@
     { name: 'push-walking', push: true, speed: 0.5 },
   ];
 
-  /** What a seed changes besides the bumps and the sensors' noise: the start, and when pushes come. */
+  /** A navigation has arrived when it says so this near the goal, by the truth, in metres. */
+  const NEAR_M = 0.5;
+  /** For each goal it has 30 s, and three times what the straight way needs at the speed asked for. */
+  const GOAL_TIME = { fixedS: 30, straight: 3 };
+  const UPSTAIRS = [8.3, 2.4];
+  // In the house, level in cm: goes to each of the goals (x and y on the course) in turn. nowhere:
+  // the goal cannot be reached, and it has to say so.
+  const NAV_TASKS = [
+    { name: 'hall', course: 'house', level: 6, speed: 0.5, goals: [[-2.5, -3.0]] },
+    { name: 'up-2', course: 'house', level: 2, speed: 0.5, goals: [UPSTAIRS] },
+    { name: 'up-6', course: 'house', level: 6, speed: 0.5, goals: [UPSTAIRS] },
+    { name: 'up-8', course: 'house', level: 8, speed: 0.5, goals: [UPSTAIRS] },
+    { name: 'up-10', course: 'house', level: 10, speed: 0.5, goals: [UPSTAIRS] },
+    { name: 'up-12', course: 'house', level: 12, speed: 0.5, goals: [UPSTAIRS] },
+    { name: 'up-fast', course: 'house', level: 6, speed: 1, goals: [UPSTAIRS] },
+    { name: 'round-trip', course: 'house', level: 8, speed: 0.5, goals: [UPSTAIRS, [-8.0, -2.5]] },
+    { name: 'nowhere', course: 'house', level: 6, speed: 0.5, goals: [[1.7, -0.2]], nowhere: true },
+  ];
+  const TASKS_OF = { gait: TASKS, navigation: NAV_TASKS };
+
+  /** What a seed changes besides the bumps, the boxes in the house and the sensors' noise: the start, and when pushes come. */
   function vary(seed) {
     let a = Math.imul(seed + 1, 0x9e3779b1);
     const next = () => {  // mulberry32
@@ -65,21 +85,21 @@
   });
 
   /**
-   * One run on a new simulation of `task`: `link` is a started BridgeGait for `sim`, or null for
-   * the built-in gait. `tick(status)` runs after every few steps and stops the run when it
-   * resolves to false (the result is then null). A gait that fails ends its run only.
+   * One run on a new simulation of `task`: `link` is a started BridgeProgram for `sim`, or null for
+   * the built-in gait and navigation. `tick(status)` runs after every few steps and stops the run when it
+   * resolves to false (the result is then null). A program that fails ends its run only.
    */
   async function walk({ sim, task, seed, link, tick }) {
-    if (link) sim.setOwn(true);
+    if (link) link.take(sim);
     let status = JSON.parse(sim.status());
     let outcome = null;  // of the run, once it is over
     let reason = '';
     let stopped = false;
     const steps = link ? Math.min(link.steps, LOOK_STEPS) : LOOK_STEPS;
     let untilAsked = 0;
-    /** Goes on to time `untilS`, or until the run is over. */
-    const go = async (untilS) => {
-      while (outcome === null && !stopped && status.time_s < untilS - 1e-9) {
+    /** Goes on to time `untilS`, or until the run is over or `there()`. */
+    const go = async (untilS, there = () => false) => {
+      while (outcome === null && !stopped && status.time_s < untilS - 1e-9 && !there()) {
         if (link && untilAsked === 0) {
           await link.control(sim, status.time_s);
           untilAsked = link.steps;
@@ -90,10 +110,13 @@
         status = JSON.parse(sim.status());
         if (status.phase !== 'up') outcome = status.phase;
         else if (status.finished_s !== null) outcome = 'finished';
+        if (status.nav && status.nav.error_m !== null) offs.push(status.nav.error_m);
         if (tick && (await tick(status)) === false) stopped = true;
       }
     };
     let withstood = null;
+    let missed = null;  // furthest from a goal at the end, by the truth
+    const offs = [];  // of the position it believes in
     try {
       await go(WARM_UP_S);
       sim.beginTally();
@@ -105,6 +128,24 @@
           sim.drive(...speeds);
           await go(until += seconds);
         }
+      } else if (task.goals) {
+        for (const goal of task.goals) {
+          if (outcome !== null || stopped) break;
+          const distance = () => Math.hypot(status.position_m[0] - goal[0], status.position_m[1] - goal[1]);
+          const most = GOAL_TIME.fixedS + (GOAL_TIME.straight * distance()) / task.speed;
+          sim.goTo(...goal, task.speed);
+          status = JSON.parse(sim.status());
+          await go(status.time_s + most, () => status.nav.state !== 'walking');
+          missed = Math.max(missed ?? 0, distance());
+          if (outcome !== null) break;
+          const { state } = status.nav;
+          if (state === 'walking') outcome = 'timeout';
+          else if (state !== 'arrived') {
+            outcome = 'gave_up';
+            reason = status.nav.reason || '';
+          } else if (missed > NEAR_M) outcome = 'elsewhere';
+        }
+        if (outcome === null) outcome = 'finished';
       } else {
         if (task.speed) sim.walkCourse(task.speed);
         if (task.push) {
@@ -133,9 +174,10 @@
     if (task.moves) success = outcome === 'done' && tally.speed_error_m_s <= FOLLOW.speed && tally.turn_error_rad_s <= FOLLOW.turn;
     // One that does not walk when asked has not withstood pushes while walking.
     else if (task.push) success = outcome !== 'error' && withstood >= PUSH_ENOUGH && tally.distance_m >= 0.7 * task.speed * tally.time_s;
-    else success = outcome === 'finished';
+    else success = outcome === (task.nowhere ? 'gave_up' : 'finished');
     return {
       task: task.name, seed, gait: link ? 'own' : 'rne', success, outcome, reason, withstood_n_s: withstood, along_m: status.position_m[0], ...tally,
+      ...(task.goals && { goal_error_m: missed, position_error_m: offs.length ? offs.reduce((a, b) => a + b, 0) / offs.length : null }),
     };
   }
 
@@ -152,7 +194,7 @@
   }
 
   /**
-   * One run of plan(): makes its simulation, connects to `url` when it is for your gait, and
+   * One run of plan(): makes its simulation, connects to `url` when it is for your program, and
    * walks. `onSim(sim)` gets the simulation before it moves. Rejects when it cannot connect.
    */
   async function run({ LeggedSim, WebSocketImpl, url, item, onSim, onLink, tick }) {
@@ -161,9 +203,11 @@
     try {
       if (onSim) onSim(sim);
       if (item.own) {
-        link = new bridge.BridgeGait(url, WebSocketImpl);
+        link = new bridge.BridgeProgram(url, WebSocketImpl);
         if (onLink) onLink(link);
         await link.start(JSON.parse(sim.ownInfo()));
+        const wanted = item.task.goals ? 'navigation' : 'gait';
+        if (link.kind !== wanted) throw new Error(`the program is a ${link.kind}, and these tasks are for a ${wanted}`);
       }
       const result = await walk({ sim, task: item.task, seed: item.seed, link, tick });
       return result && { ...result, name: link ? link.client.name : 'RNE' };
@@ -182,15 +226,18 @@
   /**
    * What `results` come to for one side ('own' or 'rne'), over all runs or one task's. The speed
    * error and the cost are means over the successful runs without pushes, the push withstood over
-   * all runs with them.
+   * all runs with them. For a navigation, the time, the distance from the goal and the error of its
+   * own position are means over the successful runs with a goal that can be reached.
    */
   function summarize(results, gait, task = null) {
     const runs = results.filter((r) => r.gait === gait && (task === null || r.task === task));
     const pushed = runs.filter((r) => r.withstood_n_s !== null);
     const good = runs.filter((r) => r.success && r.withstood_n_s === null);
+    const there = good.filter((r) => r.goal_error_m !== undefined && r.outcome === 'finished');
     return {
       runs: runs.length, successes: runs.filter((r) => r.success).length,
       speed_error_m_s: mean(good, 'speed_error_m_s'), cost: mean(good, 'cost'), withstood_n_s: mean(pushed, 'withstood_n_s'),
+      time_s: mean(there, 'time_s'), goal_error_m: mean(there, 'goal_error_m'), position_error_m: mean(there, 'position_error_m'),
     };
   }
 
@@ -198,26 +245,29 @@
   function markdown(results) {
     const gaits = ['own', 'rne'].filter((n) => results.some((r) => r.gait === n));
     const names = gaits.map((n) => results.find((r) => r.gait === n).name);
+    const navigates = results.some((r) => r.goal_error_m !== undefined);
     const f = (v, digits, unit) => (v === null ? '–' : `${v.toFixed(digits)}${unit}`);
     const cell = (s) => {
       if (!s.runs) return '–';
       const parts = [`${s.successes}/${s.runs}`];
+      if (navigates) return [...parts, f(s.time_s, 1, ' s'), f(s.goal_error_m, 2, ' m'), f(s.position_error_m, 2, ' m')].join(' · ');
       if (s.withstood_n_s === null || s.speed_error_m_s !== null) parts.push(f(s.speed_error_m_s && 100 * s.speed_error_m_s, 1, ' cm/s'), f(s.cost, 2, ''));
       if (s.withstood_n_s !== null) parts.push(f(s.withstood_n_s, 1, ' N·s'));
       return parts.join(' · ');
     };
     const row = (label, task) => `| ${label} | ${gaits.map((n) => cell(summarize(results, n, task))).join(' | ')} |`;
     const tasks = [...new Set(results.map((r) => r.task))];
-    const lines = [`| Successes · speed error · cost of transport, or push withstood | ${names.join(' | ')} |`, `| --- |${' --- |'.repeat(gaits.length)}`,
+    const what = navigates ? 'Successes · time · distance from the goal · error of its position' : 'Successes · speed error · cost of transport, or push withstood';
+    const lines = [`| ${what} | ${names.join(' | ')} |`, `| --- |${' --- |'.repeat(gaits.length)}`,
       ...tasks.map((x) => row(x, x)), row('**All**', null)];
     const bad = results.filter((r) => !r.success);
     if (bad.length) lines.push('', 'Not successful:', '');
     for (const r of bad) {
-      const where = r.withstood_n_s !== null ? `, withstood ${r.withstood_n_s} N·s` : `, at ${r.along_m.toFixed(1)} m, off by ${(100 * r.speed_error_m_s).toFixed(0)} cm/s and ${r.turn_error_rad_s.toFixed(2)} rad/s`;
+      const where = navigates ? `, ${r.goal_error_m === null ? '–' : r.goal_error_m.toFixed(2)} m from the goal` : r.withstood_n_s !== null ? `, withstood ${r.withstood_n_s} N·s` : `, at ${r.along_m.toFixed(1)} m, off by ${(100 * r.speed_error_m_s).toFixed(0)} cm/s and ${r.turn_error_rad_s.toFixed(2)} rad/s`;
       lines.push(`- ${r.name}, ${r.task}, seed ${r.seed}: ${r.outcome} after ${r.time_s.toFixed(1)} s${where}${r.reason ? ` (${r.reason.replace(/\s+/g, ' ')})` : ''}`);
     }
     return `${lines.join('\n')}\n`;
   }
 
-  return { TASKS, FOLLOW, PUSH_ENOUGH, plan, optionsOf, run, summarize, markdown };
+  return { TASKS, NAV_TASKS, TASKS_OF, NEAR_M, FOLLOW, PUSH_ENOUGH, plan, optionsOf, run, summarize, markdown };
 });

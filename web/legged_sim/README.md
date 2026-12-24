@@ -5,7 +5,7 @@ A browser page, on Pages at
 Go2 on slopes, steps, stairs and bumps. It walks with RNE's feedback trot in
 RNE's own contact physics. You drive it, push it, change its gait and the
 ground, and see where it falls. In the house it finds its own way with a LiDAR.
-Or your own program walks it, from its sensors alone. Nothing is installed or downloaded at run time.
+Or your own program walks it or finds the way, from its sensors alone. Nothing is installed or downloaded at run time.
 
 ## What runs
 
@@ -70,24 +70,26 @@ far room upstairs. Nobody tells it where it is or what the house looks like.
   most 0.4 m/s. If it finds no way it forgets the map further off and looks
   once more before it gives up.
 
-From the start to the far room upstairs, 8 arrangements of the boxes, at 0.5 and at 1 m/s:
+It keeps to its path unless another one is clearly better, so that it does not swerve before the stairs.
+
+From the start to the far room upstairs, 8 arrangements of the boxes (24 with stairs of 8 cm), at 0.5 and at 1 m/s:
 
 | Stairs | Arrived without a fall | Mean time, 0.5 · 1 m/s | Furthest off its position |
 | --- | --- | --- | --- |
-| 2 cm | 16/16 | 38 · 21 s | 30 cm |
-| 6 cm | 16/16 | 40 · 24 s | 31 cm |
-| 8 cm | 16/16 | 41 · 26 s | 27 cm |
-| 10 cm | 16/16, by the ramp | 52 · 34 s | 19 cm |
-| 12 cm | 16/16, by the ramp | 51 · 32 s | 19 cm |
+| 2 cm | 16/16 | 39 · 22 s | 34 cm |
+| 6 cm | 16/16 | 40 · 25 s | 35 cm |
+| 8 cm | 24/24 · 22/24 | 41 · 26 s | 31 cm |
+| 10 cm | 16/16, by the ramp | 50 · 33 s | 18 cm |
+| 12 cm | 16/16, by the ramp | 50 · 32 s | 25 cm |
 
-It stopped 18 to 31 cm from the goal on average, mostly by the error of its position. The
+Stairs of 8 cm are at the limit of the built-in gait. It stopped 21 to 34 cm from the goal on average, mostly by the error of its position. The
 gait beneath still knows the body's true speed and lean; with your own gait connected,
 navigation steers that one instead. The simulation runs 3 to 5 times as fast as real time
 here in Node, against about 50 times on the other courses.
 
 ## Your own gait
 
-Press **Connect** under **Your own gait** and a program on your machine has the
+Press **Connect** under **Your own program** and a gait on your machine has the
 12 motors. The page sends it what the robot's sensors measure (`sim/src/own.rs`)
 and waits for the answer, so a slow program slows the simulation and misses
 nothing:
@@ -112,6 +114,22 @@ level ground it withstood a push of 20 N·s from the side and fell at 25.
 
 With both on one machine an answer took 2 ms in Chromium, enough for four times
 real time.
+
+## Your own navigation
+
+A program that says it takes the task `"goto"` navigates instead, in the house, and the
+built-in gait walks it (`sim/src/own_nav.rs`):
+
+- **It gets**, every 0.1 s: the LiDAR's points, each with the moment it was measured; the IMU, the
+  joints and the feet's forces at 500 Hz; an odometry made from the legs and the IMU, which drifts; and the goal
+  and the speed asked for. It is never sent the true position, the map of the house, or how high the stairs are.
+- **It answers** with a speed forward, to the left and in turning, and says when it has arrived or
+  gives up. It can send its path and its own position for the page to draw. The page's map then
+  shows the LiDAR's points where the program says it is.
+
+The [protocol and an example](../bridge/README.md#your-own-navigation-on-legs) are in
+`web/bridge`. The example, `lidar_nav.py`, is about 370 lines of numpy: it matches the walls as Hector
+SLAM does, maps the ground's height, and plans with A*.
 
 ## Evaluate a gait
 
@@ -177,6 +195,43 @@ The two walk in much the same way. RNE's steps at 500 Hz with the truth and foll
 the command more closely, at about 60 % of the work. Neither climbs 10 cm: that would take
 higher steps, or seeing the ground ahead. Five runs of a task are few: a difference of one or two there
 says little.
+
+## Evaluate a navigation
+
+Nine tasks in the house, chosen on the page under **Evaluation**, or
+
+```bash
+node web/legged_sim/bench/run.mjs --nav --own ws://localhost:8765 --out results.json
+```
+
+It goes to the hall, upstairs with stairs of 2 to 12 cm, upstairs at 1 m/s (the others are at 0.5), upstairs and
+back to the first room, and to a place inside a solid block that cannot be reached. The seed moves the
+boxes and the start, and changes the sensors' noise.
+
+- **Success:** it says it has arrived within 50 cm of each goal, by the truth, without a fall. For each goal it
+  has 30 s and three times what the straight way would need. For the place out of reach, it has to
+  say that it gives up.
+- **Time**, **distance from the goal** at the end (the furthest of its goals) and the mean **error
+  of its position** are means over the successful runs with a goal that can be reached.
+
+Both navigations walk on the built-in gait and get the same sensors' readings, with different noise.
+`--seeds 1,2,3,4,5`:
+
+| Task | lidar_nav.py | RNE |
+| --- | --- | --- |
+| hall | 5/5 · 24.0 s · 0.13 m · 0.06 m | 5/5 · 24.6 s · 0.15 m · 0.03 m |
+| up-2 | 5/5 · 38.5 s · 0.28 m · 0.11 m | 5/5 · 38.2 s · 0.30 m · 0.08 m |
+| up-6 | 5/5 · 39.5 s · 0.24 m · 0.10 m | 5/5 · 39.9 s · 0.27 m · 0.09 m |
+| up-8 | 5/5 · 40.5 s · 0.26 m · 0.11 m | 5/5 · 40.1 s · 0.27 m · 0.08 m |
+| up-10 | 5/5 · 50.5 s · 0.19 m · 0.09 m | 5/5 · 51.3 s · 0.20 m · 0.06 m |
+| up-12 | 5/5 · 49.7 s · 0.22 m · 0.08 m | 5/5 · 49.7 s · 0.20 m · 0.05 m |
+| up-fast | 5/5 · 24.0 s · 0.20 m · 0.09 m | 5/5 · 24.7 s · 0.27 m · 0.09 m |
+| round-trip | 5/5 · 86.4 s · 0.26 m · 0.09 m | 5/5 · 89.1 s · 0.27 m · 0.08 m |
+| nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
+| **All** | 45/45 · 44.1 s · 0.22 m · 0.09 m | 45/45 · 44.7 s · 0.24 m · 0.07 m |
+
+There is little between the two. The odometry alone was 26 to 79 cm off on average, in `up-fast`, `up-8` and
+`round-trip` (three runs each).
 
 ## Limits
 

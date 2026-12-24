@@ -130,7 +130,7 @@
     <canvas id="map" class="chart"></canvas>
     <div class="legend">
       <span><i style="background:#8fa3ad"></i><span data-i18n="l-floor">Ground, brighter the higher</span></span>
-      <span><i style="background:#e5655b"></i><span data-i18n="l-high">Too high to step on</span></span>
+      <span><i style="background:#e5655b"></i><span id="l-high" data-i18n="l-high">Too high to step on</span></span>
       <span><i style="background:#f0c05a"></i><span data-i18n="l-way">Its way</span></span>
     </div>
     <p class="job" id="nav-state" aria-live="polite"></p>
@@ -168,19 +168,26 @@
   <div class="row"><label for="period" data-i18n="period">Time for one stride</label><output id="period-out"></output>
     <input type="range" id="period" min="0.26" max="0.6" step="0.02" value="0.36"></div>
 
-  <h2 data-i18n="h-own">Your own gait</h2>
+  <h2 data-i18n="h-own">Your own program</h2>
   <div class="row"><label for="own-url" data-i18n="own-url">Its address</label>
     <input id="own-url" type="text" value="ws://localhost:8765" spellcheck="false" autocomplete="off"></div>
   <div class="buttons"><button type="button" id="own">Connect</button></div>
   <p class="job" id="own-state" aria-live="polite"></p>
-  <p class="hint"><span data-i18n="own-hint">A program on your machine gets the joints, the IMU and the feet's forces up to 500 times
-    a second and commands the 12 motors in place of the built-in gait. It is never sent the true position or speed. To try it, save
-    these two in one folder and run trot_gait.py (it needs numpy):</span>
+  <p class="hint"><span data-i18n="own-hint">A program on your machine takes the place of the built-in gait or navigation. A gait gets
+    the joints, the IMU and the feet's forces up to 500 times a second and commands the 12 motors. A navigation, for the house,
+    gets those, the LiDAR's points and the goal every 0.1 s and tells the built-in gait how to walk. Neither is sent the true
+    position or speed. To try it, save the first and one of the others in one folder and run that one (it needs numpy):</span>
     <a href="bridge/rne_bridge.py" download>rne_bridge.py</a>,
-    <a href="bridge/trot_gait.py" download>trot_gait.py</a> ·
+    <a href="bridge/trot_gait.py" download>trot_gait.py</a>,
+    <a href="bridge/lidar_nav.py" download>lidar_nav.py</a> ·
     <a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md#your-own-gait" data-i18n="own-protocol">Protocol</a></p>
 
   <h2 data-i18n="h-bench">Evaluation</h2>
+  <div class="row"><label for="bench-about" data-i18n="bench-about">Tasks</label>
+    <select id="bench-about">
+      <option value="gait" data-i18n="ba-gait">Gait (18)</option>
+      <option value="navigation" data-i18n="ba-navigation">Navigation (9)</option>
+    </select></div>
   <div class="row"><label for="bench-runs" data-i18n="bench-runs">Runs of each task</label>
     <select id="bench-runs"><option>1</option><option>3</option><option>5</option></select></div>
   <div class="buttons">
@@ -190,10 +197,14 @@
   <p class="job" id="bench-state" aria-live="polite"></p>
   <table class="bench" id="bench-table" hidden></table>
   <p class="hint" id="bench-bad"></p>
-  <p class="hint" data-i18n="bench-hint">Eighteen tasks: following commands, courses of rising difficulty, and pushes from the side
+  <p class="hint" id="hint-gait" data-i18n="bench-hint">Eighteen tasks: following commands, courses of rising difficulty, and pushes from the side
     that grow until it falls. With your own gait connected, it and RNE's walk the same ones. Each run starts a little elsewhere. A
     course succeeds when it reaches the finish in time without a fall; pushes, when it withstands 15 N·s. RNE's gait has it
     easier: it knows the body's true speed and lean. An own gait's run takes a few seconds each.</p>
+  <p class="hint" id="hint-navigation" data-i18n="nav-bench-hint" hidden>Nine tasks in the house: to the hall, upstairs with stairs of 2 to 12 cm, fast, there
+    and back, and to a place that cannot be reached. With your own navigation connected, it and RNE's do the same ones, both on
+    the built-in gait. One succeeds when it says it has arrived within 50 cm of the goal, in time and without a fall; for the
+    place out of reach, when it gives up. Navigating takes 5 to 30 s for each run.</p>
 
   <h2 data-i18n="h-speed">Speed</h2>
   <canvas id="speeds" class="chart"></canvas>

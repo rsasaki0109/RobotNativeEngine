@@ -20,9 +20,13 @@ const JA = {
   'h-push': '押す', push: '強さ', 'push-left': '左へ', 'push-right': '右へ', 'push-front': '前へ', 'push-back': '後ろへ', 'stand-up': '立たせる',
   'h-gait': '歩き方', 'l-gait': '帯は足が地面に着いている間（直近 3 秒）', lift: '足を上げる高さ', period: '1 歩の周期',
   'h-speed': '速度', 'l-asked': '指示', 'l-measured': '実際', 'l-span': '前向き、直近 10 秒',
-  'h-own': '自作の歩行プログラム', 'own-url': 'アドレス', own_connect: '接続', own_disconnect: '切断', 'own-protocol': 'プロトコル', 'l-estimate': '自作の推定',
-  'own-hint': '手元のプログラムに、関節・IMU・足裏の力を毎秒最大 500 回送り、内蔵の歩行の代わりに 12 個のモーターを動かしてもらいます。正しい位置や速度は送りません。試すには、次の 2 つを同じフォルダに保存して trot_gait.py を実行します（numpy が必要）:',
-  own_off: '内蔵の歩行が動かします。', own_connecting: '接続中… シミュレーションは待っています。', own_on: '{name} が歩かせています（毎秒 {hz} 回、返事は {ms} ms）。',
+  'h-own': '自作プログラム', 'own-url': 'アドレス', own_connect: '接続', own_disconnect: '切断', 'own-protocol': 'プロトコル', 'l-estimate': '自作の推定',
+  'own-hint': '手元のプログラムに、内蔵の歩行か自律移動の代わりをしてもらいます。歩行には、関節・IMU・足裏の力を毎秒最大 500 回送り、12 個のモーターを動かしてもらいます。自律移動（「家」だけ）には、さらに LiDAR の点と行き先を 0.1 秒ごとに送り、歩く速さと向きを内蔵の歩行に指示してもらいます。どちらにも正しい位置や速度は送りません。試すには、1 つ目と、残りのどちらかを同じフォルダに保存し、後のほうを実行します（numpy が必要）:',
+  own_off: '内蔵の歩行と自律移動が動かします。', own_house: '道を決めるプログラムは、LiDAR を使える「家」のコースだけで動きます。コースを「家」にして、もう一度接続してください。', own_connecting: '接続中… シミュレーションは待っています。', own_gait: '{name} が歩かせています（毎秒 {hz} 回、返事は {ms} ms）。', own_navigation: '{name} が道を決めています（毎秒 {hz} 回、返事は {ms} ms）。',
+  n_failed: 'あきらめました。', 'bench-about': '課題', 'ba-gait': '歩行（18）', 'ba-navigation': '自律移動（9）',
+  'nav-bench-hint': '「家」での 9 の課題です。1 階の広間へ、2〜12 cm の階段の家で 2 階へ、速く、往復、たどり着けない場所へ、があります。自作の自律移動を接続していると、同じ課題を自作と RNE の両方が、どちらも内蔵の歩行で行います。時間内に転ばず、ゴールから 50 cm 以内で「着いた」と言えば成功です。たどり着けない場所では、あきらめれば成功です。1 回に 5〜30 秒かかります。',
+  b_time: '時間', b_goal: 'ゴールとのずれ', b_position: '自己位置のずれ', o_gave_up: 'あきらめた', o_elsewhere: '違う場所で着いたと判断', o_finished: '着けないのに着いたと判断',
+  'n_hall': '広間へ', 'n_up-2': '2 階へ（2 cm）', 'n_up-6': '2 階へ（6 cm）', 'n_up-8': '2 階へ（8 cm）', 'n_up-10': '2 階へ（10 cm）', 'n_up-12': '2 階へ（12 cm）', 'n_up-fast': '2 階へ速く', 'n_round-trip': '往復（8 cm）', n_nowhere: '着けない場所へ',
   'h-bench': '評価', 'bench-runs': '課題ごとの回数', bench_start: '評価を始める', bench_stop: '評価をやめる', 'bench-save': '結果を保存 (JSON)',
   'bench-hint': '18 の課題です。指示どおりに動く、だんだん難しくなるコースを歩く、横から押される（転ぶまで強くなる）、の 3 種類です。自作の歩行を接続していると、同じ課題を自作と RNE の両方が行います。出発位置は毎回少し変わります。コースは時間内に転ばずゴールすれば成功、押しは 15 N·s まで耐えれば成功です。RNE の歩行は胴体の正しい速度と傾きを知っているので、その分有利です。自作は 1 回に数秒かかります。',
   b_running: '{i}/{n}: {task}（{who}）', b_own: '自作', b_rne: 'RNE', b_done: '評価が終わりました', b_stopped: '途中でやめました', b_all: '全体: 成功', b_error: '指示とのずれ', b_cost: '移動の仕事量', b_push: '耐えた押し', b_bad: '成功しなかったもの: ',
@@ -47,8 +51,10 @@ const EN = {
   v_rough: 'Size of the bumps', v_slope: 'Angle', v_blocks: 'Height of a step', v_stairs: 'Height of a stair', v_house: 'Height of a stair',
   s_loading: 'Loading…', s_standing: 'Standing', s_walking: 'Walking', s_course: 'Walking to the finish', s_fallen: 'Fallen', s_left: 'Off the course', s_paused: 'Paused',
   r_finished: 'Finished in {t} s', r_fallen: 'Fell {d} m from the finish', r_left: 'It walked off the course. “Start over” puts it back.',
-  own_connect: 'Connect', own_disconnect: 'Disconnect', own_off: 'The built-in gait walks it.', own_connecting: 'Connecting… the simulation waits.',
-  own_on: '{name} walks it, {hz} times a second. It answers in {ms} ms.',
+  own_connect: 'Connect', own_disconnect: 'Disconnect', own_off: 'The built-in gait and navigation have it.', own_house: 'This program navigates, and only the house has a LiDAR to navigate by. Choose that course and connect again.', own_connecting: 'Connecting… the simulation waits.',
+  own_gait: '{name} walks it, {hz} times a second. It answers in {ms} ms.', own_navigation: '{name} finds the way, {hz} times a second. It answers in {ms} ms.',
+  n_failed: 'It gave up.', b_time: 'Time', b_goal: 'Off the goal', b_position: 'Off its position', o_gave_up: 'gave up', o_elsewhere: 'arrived elsewhere', o_finished: 'arrived where nobody can',
+  'n_hall': 'To the hall', 'n_up-2': 'Upstairs (2 cm)', 'n_up-6': 'Upstairs (6 cm)', 'n_up-8': 'Upstairs (8 cm)', 'n_up-10': 'Upstairs (10 cm)', 'n_up-12': 'Upstairs (12 cm)', 'n_up-fast': 'Upstairs, fast', 'n_round-trip': 'There and back (8 cm)', n_nowhere: 'Out of reach',
   bench_start: 'Run the evaluation', bench_stop: 'Stop the evaluation', b_running: '{i} of {n}: {task} ({who})', b_own: 'yours', b_rne: 'RNE', b_done: 'The evaluation is done', b_stopped: 'Stopped before the end',
   b_all: 'All: successes', b_error: 'Off the command', b_cost: 'Cost of transport', b_push: 'Push withstood', b_bad: 'Not successful: ',
   k_commands: 'Follow commands', k_fast: 'Fast', k_slippery: 'Slippery', 'k_push-standing': 'Pushed, standing', 'k_push-walking': 'Pushed, walking',
@@ -144,7 +150,7 @@ function buildGround({ heights, columns }) {
   walls = null;
   // Walls are drawn apart, to be seen through.
   const wallFrom = about.wall_m / 2;
-  const finish = $('course').value !== 'house' || !!(bench && bench.running);
+  const finish = !heights.some((height) => height >= wallFrom);  // not in the house
   const rows = heights.length / columns;
   const [w, d] = about.size_m;
   const [positions, uvs, colors] = [3, 2, 3].map((n) => new Float32Array(heights.length * n));
@@ -307,10 +313,12 @@ function drawMap() {
     g.fillStyle = '#f0c05a';
     g.beginPath(); g.arc(goal[0], goal[1], 0.2, 0, 7); g.fill();
   }
-  g.translate(robot[0], robot[1]);
-  g.rotate(robot[2]);
-  g.fillStyle = '#ffffff';
-  g.beginPath(); g.moveTo(0.45, 0); g.lineTo(-0.3, 0.27); g.lineTo(-0.3, -0.27); g.fill();
+  if (robot) {
+    g.translate(robot[0], robot[1]);
+    g.rotate(robot[2]);
+    g.fillStyle = '#ffffff';
+    g.beginPath(); g.moveTo(0.45, 0); g.lineTo(-0.3, 0.27); g.lineTo(-0.3, -0.27); g.fill();
+  }
   g.restore();
 }
 const ray = new Raycaster();
@@ -506,17 +514,18 @@ function showStatus() {
   $('t-torque').textContent = `${fmt(s.torque_share * 100, 0)} %`;
   const to = s.nav && (s.nav.goal || about.house_goal_m);
   const left = to ? Math.hypot(to[0] - s.position_m[0], to[1] - s.position_m[1]) : Math.max(0, about.finish_x_m - s.position_m[0]);
+  $('nav').hidden = $('points').hidden = $('off-row').hidden = !s.nav;
   if (s.nav) {
-    $('t-off').textContent = `${fmt(s.nav.error_m * 100, 0)} cm`;
-    $('nav-state').textContent = t(`n_${s.nav.state}`);
-    $('nav-state').className = `job ${{ arrived: 'good', no_way: 'bad', stuck: 'bad' }[s.nav.state] ?? ''}`;
+    $('t-off').textContent = s.nav.error_m === null ? '–' : `${fmt(s.nav.error_m * 100, 0)} cm`;
+    $('nav-state').textContent = [t(`n_${s.nav.state}`), s.nav.reason].filter(Boolean).join(' ');
+    $('nav-state').className = `job ${{ arrived: 'good', no_way: 'bad', stuck: 'bad', failed: 'bad' }[s.nav.state] ?? ''}`;
   }
   $('t-left').textContent = `${fmt(left, 1)} m`;
   $('t-falls').textContent = s.falls;
   $('result').textContent = result
     ? t(`r_${result}`).replace('{t}', fmt(s.finished_s ?? 0, 1)).replace('{d}', fmt(left, 1)) : '';
   $('result').className = `job ${result === 'finished' ? 'good' : 'bad'}`;
-  $('l-estimate').hidden = own.state !== 'on';
+  $('l-estimate').hidden = own.kind !== 'gait';
   if (own.state === 'on' && Math.abs(s.time_s - own.shown) > 0.5) {
     own.shown = s.time_s;
     showOwn();
@@ -557,7 +566,6 @@ function start() {
   keepInUrl(options);
   $('level-row').hidden = options.course === 'flat';
   $('seed-row').hidden = !['rough', 'house'].includes(options.course);
-  $('nav').hidden = $('points').hidden = $('off-row').hidden = options.course !== 'house';
   showValues();
 }
 function setLevels(level) {
@@ -650,29 +658,33 @@ document.querySelectorAll('#drive button').forEach((b) => {
 // A slider or menu that keeps the focus would take the arrow keys and letters.
 document.querySelectorAll('input, select').forEach((el) => el.addEventListener('change', () => el.blur()));
 
-// ---- Your own gait: what the worker last said about it ----------------------------------------
+// ---- Your own program: what the worker last said about it ----------------------------------------
 let own = { state: 'off', shown: 0 };
 function showOwn() {
-  const text = t(`own_${own.state}`);
+  const text = t(`own_${own.kind ?? own.state}`);
   $('own').textContent = t(own.state === 'off' ? 'own_connect' : 'own_disconnect');
-  $('own-url').disabled = $('lift').disabled = $('period').disabled = own.state !== 'off' || !!(bench && bench.running);
-  $('own-state').textContent = own.error || text.replace('{name}', own.name).replace('{hz}', own.hz)
+  $('own-url').disabled = own.state !== 'off' || !!(bench && bench.running);
+  $('lift').disabled = $('period').disabled = own.kind === 'gait' || !!(bench && bench.running);
+  $('l-high').parentElement.hidden = own.kind === 'navigation';  // only the program knows
+  const error = own.error && own.error.startsWith('this program navigates') ? t('own_house') : own.error;
+  $('own-state').textContent = error || text.replace('{name}', own.name).replace('{hz}', own.hz)
     .replace('{ms}', own.ms == null ? '…' : fmt(own.ms, 1));
   $('own-state').className = `job ${own.error ? 'bad' : own.state === 'on' ? 'good' : ''}`;
 }
 $('own').onclick = () => send('own', { url: own.state === 'off' ? $('own-url').value.trim() : null });
 
 // ---- The evaluation (bench.js): { results, running: the worker's last { index, count, item }, end, error } ----
-const { summarize, TASKS } = globalThis.LeggedSimBench;
+const { summarize, TASKS, NAV_TASKS } = globalThis.LeggedSimBench;
 let bench = null;
 function taskName(name) {
+  if (NAV_TASKS.some((x) => x.name === name)) return t(`n_${name}`);
   const { course, level } = TASKS.find((x) => x.name === name);
   return course ? `${t(`c_${course}`)} ${level}${course === 'slope' ? '°' : ' cm'}` : t(`k_${name}`);
 }
 function showBench() {
   const running = bench && bench.running;
   $('bench').textContent = t(running ? 'bench_stop' : 'bench_start');
-  for (const id of ['bench-runs', 'course', 'level', 'seed', 'friction', 'walk', 'stop', 'restart', 'speed', 'push', 'own', 'rate']) $(id).disabled = !!running;
+  for (const id of ['bench-runs', 'bench-about', 'course', 'level', 'seed', 'friction', 'walk', 'stop', 'restart', 'speed', 'push', 'own', 'rate']) $(id).disabled = !!running;
   document.querySelectorAll('#drive button, #pushes button').forEach((b) => { b.disabled = !!running; });
   if (!bench) return;
   let text = bench.error || (bench.end ? t(bench.end) : '');
@@ -695,11 +707,13 @@ function showBench() {
     }
     return tr;
   };
+  const navigates = results.some((r) => r.goal_error_m !== undefined);
   const value = (v, digits, unit) => (v === null ? '–' : `${fmt(v, digits)}${unit}`);
   const count = (s) => ({ text: `${s.successes}/${s.runs}`, bad: s.successes < s.runs });
   const cell = (n, task) => {
     const s = summarize(results, n, task);
     if (!s.runs) return '–';
+    if (navigates) return { text: `${count(s).text} · ${value(s.time_s, 0, ' s')}`, bad: count(s).bad };
     const more = s.withstood_n_s !== null ? value(s.withstood_n_s, 1, ' N·s') : value(s.speed_error_m_s && s.speed_error_m_s * 100, 1, ' cm/s');
     return { text: `${count(s).text} · ${more}`, bad: count(s).bad };
   };
@@ -711,9 +725,15 @@ function showBench() {
   const sums = gaits.map((n) => summarize(results, n));
   total.append(
     row(t('b_all'), sums.map(count)),
-    row(t('b_error'), sums.map((s) => value(s.speed_error_m_s && s.speed_error_m_s * 100, 1, ' cm/s'))),
-    row(t('b_cost'), sums.map((s) => value(s.cost, 2, ''))),
-    row(t('b_push'), sums.map((s) => value(s.withstood_n_s, 1, ' N·s'))),
+    ...(navigates ? [
+      row(t('b_time'), sums.map((s) => value(s.time_s, 1, ' s'))),
+      row(t('b_goal'), sums.map((s) => value(s.goal_error_m, 2, ' m'))),
+      row(t('b_position'), sums.map((s) => value(s.position_error_m, 2, ' m'))),
+    ] : [
+      row(t('b_error'), sums.map((s) => value(s.speed_error_m_s && s.speed_error_m_s * 100, 1, ' cm/s'))),
+      row(t('b_cost'), sums.map((s) => value(s.cost, 2, ''))),
+      row(t('b_push'), sums.map((s) => value(s.withstood_n_s, 1, ' N·s'))),
+    ]),
   );
   total.firstChild.className = 'total';
   $('bench-table').replaceChildren(head, tasks, total);
@@ -731,10 +751,13 @@ $('bench').onclick = () => {
     if (paused) $('pause').click();
     run = null;
     clearView();
-    send('bench', { seeds: Array.from({ length: number('bench-runs') }, (_, i) => i + 1) });
+    send('bench', { seeds: Array.from({ length: number('bench-runs') }, (_, i) => i + 1), about: $('bench-about').value });
   }
   showOwn();
   showBench();
+};
+$('bench-about').onchange = () => {
+  for (const kind of ['gait', 'navigation']) $(`hint-${kind}`).hidden = $('bench-about').value !== kind;
 };
 function onBench(m) {
   if (!bench || !bench.running) return;  // stopped meanwhile
@@ -751,7 +774,7 @@ function onBench(m) {
 $('bench-save').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify({ results: bench.results }, null, 1)], { type: 'application/json' }));
-  a.download = 'gait.json';
+  a.download = `${bench.results.some((r) => r.goal_error_m !== undefined) ? 'navigation' : 'gait'}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
@@ -776,7 +799,12 @@ const ready = new Promise((resolve) => {
     else if (m.type === 'course') { run = m.run; clearView(); buildGround(m); }
     else if (m.type === 'frame') readFrame(m);
     else if (m.type === 'nav') readNav(m);
-    else if (m.type === 'own') { own = { ...m, shown: 0 }; showOwn(); }
+    else if (m.type === 'own') {
+      own = { ...m, shown: 0 };
+      if (own.kind) $('bench-about').value = own.kind;
+      $('bench-about').onchange();
+      showOwn();
+    }
     else if (m.type === 'bench') onBench(m);
     else if (m.type === 'error') fail(m);
   };

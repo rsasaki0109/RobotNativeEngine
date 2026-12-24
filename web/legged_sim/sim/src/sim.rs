@@ -5,6 +5,7 @@ use crate::course::{self, Kind};
 use crate::lidar::Lidar;
 use crate::nav::{self, Nav};
 use crate::own::{Frame, ImuSample, MotorCommand, Reply, Sensors};
+use crate::own_nav::{self, OwnNav};
 use rne_locomotion::{
     go2_learning::collision_spheres, GroundFeedback, JointCommand, LocomotionError, Quadruped,
     QuadrupedTerrainSim, TerrainSimConfig, TrotController, TrotParams, VelocityCommand,
@@ -127,16 +128,18 @@ pub struct Status {
 }
 
 /// What navigation is doing, in the world's frame, which it does not know itself.
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NavStatus {
     /// See [`nav::State`].
     pub state: nav::State,
-    /// Where it takes itself to be: x and y in metres, and the heading in radians.
-    pub pose: [f64; 3],
+    /// Where it takes itself to be: x and y in metres, and the heading in radians. Your own navigation may not say.
+    pub pose: Option<[f64; 3]>,
     /// Distance from there to where it is, in metres.
-    pub error_m: f64,
+    pub error_m: Option<f64>,
     /// Where it is to go.
     pub goal: Option<[f64; 2]>,
+    /// Why your own navigation gave up.
+    pub reason: Option<String>,
 }
 
 /// How well it has walked since [`Sim::begin_tally`], by the truth, while it was on its feet.
@@ -193,11 +196,80 @@ pub struct Sim {
 struct Pilot {
     lidar: Lidar,
     sensors: Sensors,
-    nav: Nav,
+    nav: Navigator,
     /// Where the map's origin is in the world.
     map: Pose2d,
     /// Whether it steers.
     drives: bool,
+}
+
+/// Who navigates.
+pub enum Navigator {
+    /// RNE's.
+    BuiltIn(Box<Nav>),
+    /// Your own program.
+    Own(Box<OwnNav>),
+}
+
+impl Navigator {
+    fn set_goal(&mut self, goal: Option<[f64; 2]>, speed_m_s: f64) {
+        match self {
+            Self::BuiltIn(nav) => nav.set_goal(goal, speed_m_s),
+            Self::Own(nav) => nav.set_goal(goal, speed_m_s),
+        }
+    }
+
+    fn command(&self) -> [f64; 3] {
+        match self {
+            Self::BuiltIn(nav) => nav.command(),
+            Self::Own(nav) => nav.command(),
+        }
+    }
+
+    fn state(&self) -> nav::State {
+        match self {
+            Self::BuiltIn(nav) => nav.state(),
+            Self::Own(nav) => nav.state(),
+        }
+    }
+
+    fn goal(&self) -> Option<[f64; 2]> {
+        match self {
+            Self::BuiltIn(nav) => nav.goal(),
+            Self::Own(nav) => nav.goal(),
+        }
+    }
+
+    fn pose(&self) -> Option<Pose2d> {
+        match self {
+            Self::BuiltIn(nav) => Some(nav.pose()),
+            Self::Own(nav) => nav.pose(),
+        }
+    }
+
+    /// See [`Nav::path`].
+    pub fn path(&self) -> &[Pose2d] {
+        match self {
+            Self::BuiltIn(nav) => nav.path(),
+            Self::Own(nav) => nav.path(),
+        }
+    }
+
+    /// See [`Nav::points`].
+    pub fn points(&self) -> &[Vec3] {
+        match self {
+            Self::BuiltIn(nav) => nav.points(),
+            Self::Own(nav) => nav.points(),
+        }
+    }
+
+    /// See [`Nav::picture`].
+    pub fn picture(&self) -> Vec<u8> {
+        match self {
+            Self::BuiltIn(nav) => nav.picture(),
+            Self::Own(nav) => nav.picture().to_vec(),
+        }
+    }
 }
 
 /// Your own gait's side of a run.
@@ -269,18 +341,22 @@ impl Sim {
             seed: options.seed,
             resets: 0,
         };
-        sim.pilot = lidar.map(|lidar| sim.pilot(lidar));
+        sim.pilot = lidar.map(|lidar| sim.pilot(lidar, false));
         Ok(sim)
     }
 
     /// Navigation that starts with an empty map, where the robot is now.
-    fn pilot(&self, lidar: Lidar) -> Pilot {
+    fn pilot(&self, lidar: Lidar, own: bool) -> Pilot {
         let state = self.plant.base_state();
         let q = in_leg_order(&self.go2, self.plant.joint_positions_rad());
         Pilot {
             lidar,
             sensors: Sensors::new(self.seed ^ 0x4e41_5600, &state),
-            nav: Nav::new(&self.go2, q),
+            nav: if own {
+                Navigator::Own(Box::new(OwnNav::new(&self.go2, q)))
+            } else {
+                Navigator::BuiltIn(Box::new(Nav::new(&self.go2, q)))
+            },
             map: pose(&state),
             drives: false,
         }
@@ -304,6 +380,36 @@ impl Sim {
         true
     }
 
+    /// Hands navigation to your own program, or back to the built-in one, either with an empty map
+    /// that starts here. False on a course without.
+    pub fn set_own_nav(&mut self, own: bool) -> bool {
+        self.walk = None;
+        self.wanted = [0.0; 3];
+        let Some(Pilot { lidar, .. }) = self.pilot.take() else {
+            return false;
+        };
+        self.pilot = Some(self.pilot(lidar, own));
+        true
+    }
+
+    /// What your own navigation is told now, the bytes of its arrays, and the IMU samples since
+    /// the last call. `None` while the built-in one navigates, after a fall, off the course, and
+    /// when no time has passed.
+    pub fn own_nav_frame(&mut self) -> Option<(own_nav::Info, Vec<u8>, Vec<ImuSample>)> {
+        match (self.phase, self.pilot.as_mut().map(|pilot| &mut pilot.nav)) {
+            (Phase::Up, Some(Navigator::Own(nav))) => nav.frame(self.command, self.resets),
+            _ => None,
+        }
+    }
+
+    /// Your own navigation's answer, which holds until the next.
+    pub fn own_nav_reply(&mut self, reply: own_nav::Reply) -> Result<(), String> {
+        match self.pilot.as_mut().map(|pilot| &mut pilot.nav) {
+            Some(Navigator::Own(nav)) => nav.reply(reply),
+            _ => Ok(()),
+        }
+    }
+
     /// Ends what navigation is doing.
     fn end_pilot(&mut self) {
         if let Some(pilot) = &mut self.pilot {
@@ -313,7 +419,7 @@ impl Sim {
     }
 
     /// The navigator, on a course that has one, and where its map's origin is in the world.
-    pub fn nav(&self) -> Option<(&Nav, Pose2d)> {
+    pub fn nav(&self) -> Option<(&Navigator, Pose2d)> {
         self.pilot.as_ref().map(|pilot| (&pilot.nav, pilot.map))
     }
 
@@ -432,8 +538,8 @@ impl Sim {
         self.settle_until_s = self.time_s + SETTLE_S;
         self.resets += 1;
         // Lying down it lost its place.
-        if let Some(Pilot { lidar, .. }) = self.pilot.take() {
-            self.pilot = Some(self.pilot(lidar));
+        if let Some(Pilot { lidar, nav, .. }) = self.pilot.take() {
+            self.pilot = Some(self.pilot(lidar, matches!(nav, Navigator::Own(_))));
         }
         if let Some(own) = &mut self.own {
             own.sensors.reset(&self.plant.base_state());
@@ -506,7 +612,10 @@ impl Sim {
             let mut returns = Vec::new();
             lidar.step(&state, &mut returns);
             for imu in sensors.take_samples() {
-                nav.step(&self.go2, &frame, &imu, &returns, DT_S);
+                match nav {
+                    Navigator::BuiltIn(nav) => nav.step(&self.go2, &frame, &imu, &returns, DT_S),
+                    Navigator::Own(nav) => nav.step(&self.go2, &frame, &imu, &returns),
+                }
             }
         }
         for leg in 0..4 {
@@ -627,7 +736,10 @@ impl Sim {
             self.plant.set_pd_gains(LIMP_GAINS[0], LIMP_GAINS[1])?;
         }
         let state = self.pilot.as_ref().map(|pilot| pilot.nav.state());
-        if matches!(state, Some(nav::State::NoWay | nav::State::Stuck)) {
+        if matches!(
+            state,
+            Some(nav::State::NoWay | nav::State::Stuck | nav::State::Failed)
+        ) {
             self.walk = None;
         }
         if let Some((_, from_s)) = self.walk {
@@ -671,18 +783,22 @@ impl Sim {
             feet,
             estimate: self.own.as_ref().and_then(|own| own.estimate),
             nav: self.pilot.as_ref().map(|pilot| {
-                let believed = pilot.map.compose(pilot.nav.pose());
+                let believed = pilot.nav.pose().map(|pose| pilot.map.compose(pose));
                 let at = state.position_m;
-                let error_m = (believed.x_m - at.x).hypot(believed.y_m - at.y);
+                let error_m = believed.map(|pose| (pose.x_m - at.x).hypot(pose.y_m - at.y));
                 let goal = pilot.nav.goal().map(|[x, y]| {
                     let goal = pilot.map.transform_point(Vec3::new(x, y, 0.0));
                     [goal.x, goal.y]
                 });
                 NavStatus {
                     state: pilot.nav.state(),
-                    pose: [believed.x_m, believed.y_m, believed.yaw_rad],
+                    pose: believed.map(|pose| [pose.x_m, pose.y_m, pose.yaw_rad]),
                     error_m,
                     goal,
+                    reason: match &pilot.nav {
+                        Navigator::Own(nav) => nav.reason().map(str::to_owned),
+                        Navigator::BuiltIn(_) => None,
+                    },
                 }
             }),
         })
