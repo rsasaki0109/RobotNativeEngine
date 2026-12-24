@@ -3,7 +3,9 @@
 // each odometry output also goes to the backend worker (backend_worker.js) over a MessagePort,
 // which acknowledges it once processed: the odometry stays at most MAX_AHEAD outputs ahead.
 //
-// In:  start { run, scene, platform, seed, imuNoise, rangeNoise, backend (bool), manual, laps,
+// In:  start { run, scene, platform, seed, imuNoise, rangeNoise, drift (degrees per 100 m added to
+//              the odometry's heading, pipeline.js Drift), movers (how many people and vehicles
+//              move in the scene, movers.js), backend (bool), manual, laps,
 //              speed, estimatorUrl (null for RKO-LIO; else the WebSocket of your own estimator,
 //              bridge.js), record (bool: a ROS 2 bag, rosbag.js), port (a MessagePort to the backend
 //              worker, with backend), model (optional: { name, buffer (a GLB's ArrayBuffer),
@@ -18,9 +20,9 @@
 //      frame { run, ... see below },
 //      done { run }, bag { blob, frames, truncated } | bag { none: true }, error { message }
 /* global importScripts, wasm_bindgen, createSlamModule, LidarSimScenes, LidarSimAutopilot,
-   LidarSimPipeline, RneBridgeClient, LidarSimBridge, LidarSimGltf, LidarSimBag */
+   LidarSimPipeline, RneBridgeClient, LidarSimBridge, LidarSimGltf, LidarSimBag, LidarSimMovers */
 'use strict';
-importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js');
+importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js', 'movers.js');
 
 const MAX_AHEAD = 50;
 const SLOW_ANSWER_MS = 2000;
@@ -124,13 +126,16 @@ async function start(m) {
   } else {
     sim = LidarSimGltf.sceneSim(wasm_bindgen.LidarSim, scene, sceneJson(scene), JSON.stringify(options));
   }
+  const movers = LidarSimMovers.sceneMovers(scene, m.movers, m.seed);
+  if (movers) sim.setMovers(JSON.stringify(movers));
   recorder = m.record ? new LidarSimBag.BagRecorder({
     fields,
     estimator: estimator && estimator.name,
     info: {
       scene: m.scene, platform: m.platform, seed: String(m.seed), imu_noise_scale: String(m.imuNoise),
-      range_noise_m: String(m.rangeNoise), manual: String(!!m.manual), laps: String(m.laps || scene.laps),
+      range_noise_m: String(m.rangeNoise), added_drift_deg_per_100m: `${m.drift || 0} (on the page only: the estimate here is without it)`, manual: String(!!m.manual), laps: String(m.laps || scene.laps),
       rko_lio_preset: estimator ? 'none' : platform.preset, sensor_options: options,
+      movers: String(movers ? movers.movers.length : 0),
       model: m.model ? `${m.model.name}${m.model.keepScene ? ' + scene' : ''}` : 'none',
     },
   }) : null;
@@ -150,6 +155,7 @@ async function start(m) {
       if (wake) wake();
     };
   }
+  const drift = new LidarSimPipeline.Drift(m.drift);
   const thinner = port ? null : new LidarSimPipeline.MapThinner();
   const autopilot = new LidarSimAutopilot.Autopilot(scene.route, { laps: m.laps || scene.laps, cruise: platform.cruise });
   self.postMessage({ type: 'started', run: m.run, start: startPose, sensorHeight: platform.options.sensor_height_m, preset: platform.preset, estimator: estimator && estimator.name, model: modelInfo });
@@ -193,6 +199,7 @@ async function start(m) {
         clearTimeout(slow);
       }
       if (id !== run) break;
+      r.outputs = r.outputs.map((o) => drift.add(o));
       const outputs = r.outputs.map((o) => ({ index: o.index, t: o.t, pose: o.pose }));
       let map = null;
       const transfer = [r.scan.buffer];
@@ -205,7 +212,7 @@ async function start(m) {
       }
       self.postMessage({
         type: 'frame', run: m.run, frame, t, truth: r.truth, state: sim.state(), collided: r.collided,
-        scan: r.scan, outputs, map, ms: { sim: r.simMs, odometry: r.odometryMs },
+        movers: sim.movers(), scan: r.scan, outputs, map, ms: { sim: r.simMs, odometry: r.odometryMs },
         behind: sent - acked, lap: autopilot.lap, warnings: odometry.warnings.splice(0),
         rec: recorder && { frames: recorder.frames, bytes: recorder.bytes, full: recorder.full, finished: !!recorder.finished },
       }, transfer);

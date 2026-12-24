@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0e1012">
 <title>RNE · mobile manipulator simulator</title>
-<meta name="description" content="A mobile manipulator in a furnished apartment, simulated with Rapier physics in the browser. It maps and localizes with its own 2D LiDAR, depth camera and odometry, plans and drives with Robot Native Engine's SLAM and navigation, and finds, picks up and puts down objects on its own with a hand camera and a force-limited gripper.">
+<meta name="description" content="A mobile manipulator in a furnished apartment or an office, simulated with Rapier physics in the browser. It maps and localizes with its own 2D LiDAR, depth camera and odometry, plans and drives with Robot Native Engine's SLAM and navigation, and finds, picks up and puts down objects on its own with a hand camera and a force-limited gripper.">
 <style>
   :root {
     --stage: #0e1012;
@@ -59,6 +59,13 @@
   .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; margin: 0 0 7px; font-size: 13px; }
   .row output { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 60px; text-align: right; }
   .row input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
+  .bench { border-collapse: collapse; width: 100%; font-size: 12px; margin: 6px 0; }
+  .bench th { text-align: left; font-weight: 500; color: var(--muted); padding: 2px 4px 2px 0; }
+  .bench td, .bench thead th + th { text-align: right; padding: 2px 0 2px 6px; white-space: nowrap; }
+  .bench td { font-family: var(--mono); font-size: 11.5px; }
+  .bench .total th, .bench .total td { border-top: 1px solid var(--line); color: var(--ink); }
+  .bench .bad { color: var(--bad); }
+  #own-url { grid-column: 1 / -1; width: 100%; background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-family: var(--mono); font-size: 12px; }
   .row select { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
   #map { width: 100%; aspect-ratio: 11 / 9; display: block; background: #0b0d0f; border: 1px solid var(--line); border-radius: 6px; cursor: crosshair; }
   .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); margin: 6px 0 0; }
@@ -103,8 +110,8 @@
     <h1 data-i18n="title">Mobile manipulator</h1>
     <button id="lang" class="lang" type="button">日本語</button>
   </div>
-  <p class="lede" data-i18n="lede">A wheeled robot with an arm in a furnished apartment, in Rapier physics. It knows the
-    apartment only through its own LiDAR, depth camera, hand camera, gyro and wheel encoders: it builds its map
+  <p class="lede" data-i18n="lede">A wheeled robot with an arm in a furnished apartment or an office, in Rapier physics. It knows
+    them only through its own LiDAR, depth camera, hand camera, gyro and wheel encoders: it builds its map
     with RNE's 2D SLAM, plans with RNE's costmaps, A* and dynamic-window planner, and finds, picks up and puts
     down things on its own.</p>
 
@@ -129,6 +136,43 @@
     <button type="button" id="stop" data-i18n="stop">Stop</button>
   </div>
   <p class="hint" data-i18n="drive-hint">W A S D or the arrow keys drive. In goal mode, click the floor or the map.</p>
+
+  <h2 data-i18n="h-own">Your own program</h2>
+  <div class="row"><label for="own-url" data-i18n="own-url">Its address</label>
+    <input id="own-url" type="text" value="ws://localhost:8765" spellcheck="false" autocomplete="off"></div>
+  <div class="buttons">
+    <button type="button" id="own" data-i18n="own-connect">Connect</button>
+  </div>
+  <p class="job" id="own-state" aria-live="polite"></p>
+  <p class="hint"><span data-i18n="own-hint">A program on your machine gets the sensors and the robot's map at
+    every step and moves the robot in place of the built-in one. It never gets the truth. To try it, save
+    rne_bridge.py and one of the examples in one folder and run the example (it needs numpy). dwa_nav.py takes
+    “Click a goal” and “Explore”; pick_place.py takes “Pick it up”, “Bring it to…” and “Put down at…”:</span>
+    <a href="bridge/rne_bridge.py" download>rne_bridge.py</a>,
+    <a href="bridge/dwa_nav.py" download>dwa_nav.py</a>,
+    <a href="bridge/pick_place.py" download>pick_place.py</a> ·
+    <a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md" data-i18n="own-protocol">Protocol</a></p>
+
+  <h2 data-i18n="h-bench">Evaluation</h2>
+  <div class="row"><label for="bench-kind" data-i18n="bench-kind">Of</label>
+    <select id="bench-kind"><option value="navigation" data-i18n="kind-nav">navigation</option><option value="pick-place" data-i18n="kind-arm">pick and place</option></select></div>
+  <div class="row"><label for="bench-runs" data-i18n="bench-runs">Runs of each task</label>
+    <select id="bench-runs"><option>1</option><option>3</option><option>5</option></select></div>
+  <div class="buttons">
+    <button type="button" id="bench" data-i18n="bench-start">Run the evaluation</button>
+    <button type="button" id="bench-save" data-i18n="bench-save" hidden>Save the results (JSON)</button>
+  </div>
+  <p class="job" id="bench-state" aria-live="polite"></p>
+  <table class="bench" id="bench-table" hidden></table>
+  <p class="hint" id="bench-bad"></p>
+  <p class="hint" data-i18n="bench-hint">In the place chosen under Simulation, each run from a fresh start with an empty map, as fast as
+    this computer goes. With your own program connected that takes these tasks, it and RNE's do the same ones. Touching a
+    person fails a run. Time, distance and how far off a cube was put are means of the successful runs.</p>
+  <p class="hint" data-i18n="bench-hint-nav">Navigation: twelve drives in the apartment or eight in the office, the last four or three with
+    three people walking around. A drive succeeds when the robot stops within 25 cm of the goal in time (exploring:
+    when it has seen 55 m² of floor, or 90 in the office).</p>
+  <p class="hint" data-i18n="bench-hint-arm">Pick and place: eight tasks in the apartment, the last with three people walking around, or four in the
+    office. One succeeds when the cube is lifted in time, or let go within 15 cm of the place asked for, at the right height.</p>
 
   <h2 data-i18n="h-arm">Arm and gripper</h2>
   <div class="buttons">
@@ -158,6 +202,7 @@
     <span><i style="background:#30363e"></i><span data-i18n="l-near">too close for the base</span></span>
     <span><i style="background:#5aa9f0"></i><span data-i18n="l-est">estimate</span></span>
     <span><i style="background:#ffffff"></i><span data-i18n="l-truth">true pose</span></span>
+    <span><i style="background:#e08ad0"></i><span data-i18n="l-people">people (true)</span></span>
     <span><i style="background:#d23c32"></i><span data-i18n="l-seen">objects as the robot saw them</span></span>
   </div>
 
@@ -170,6 +215,10 @@
   <h2 data-i18n="h-sim">Simulation</h2>
   <div class="row"><label for="speed" data-i18n="speed">Speed</label>
     <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
+  <div class="row"><label for="place-in" data-i18n="place-in">Place</label>
+    <select id="place-in"><option value="apartment" data-i18n="pl-apartment">Apartment</option><option value="office" data-i18n="pl-office">Office</option></select></div>
+  <div class="row"><label for="people" data-i18n="people">People walking around</label>
+    <select id="people"><option>0</option><option>1</option><option>2</option><option>3</option></select></div>
   <div class="buttons">
     <button type="button" id="pause" data-i18n="pause">Pause</button>
     <button type="button" id="restart" data-i18n="restart">Restart</button>
@@ -188,9 +237,12 @@
       <tr><th data-i18n="t-rtf">Real-time factor</th><td id="v-rtf">–</td></tr>
       <tr><th data-i18n="t-slam">SLAM position error</th><td id="v-slam">–</td></tr>
       <tr><th data-i18n="t-odom">Odometry-only error</th><td id="v-odom">–</td></tr>
+      <tr id="r-own" hidden><th data-i18n="t-own">Your estimate's error</th><td id="v-own">–</td></tr>
       <tr><th data-i18n="t-kf">Keyframes · loop closures</th><td id="v-kf">–</td></tr>
       <tr><th data-i18n="t-dist">Distance driven</th><td id="v-dist">–</td></tr>
       <tr><th data-i18n="t-bumps">Bumps into furniture</th><td id="v-bumps">–</td></tr>
+      <tr id="r-people" hidden><th data-i18n="t-people">Bumps into people</th><td id="v-people">–</td></tr>
+      <tr><th data-i18n="t-trial">Last drive</th><td id="v-trial">–</td></tr>
       <tr><th data-i18n="t-hold">Holding</th><td id="v-hold">–</td></tr>
       <tr><th data-i18n="t-job">Pick and place</th><td id="v-job">–</td></tr>
     </table>
@@ -199,6 +251,9 @@
   <div class="mode-tip" id="place-tip" hidden data-i18n="place-tip">Click where to put it: the floor or a table top</div>
   <div id="error" hidden></div>
 </main>
+<script src="bridge_client.js"></script>
+<script src="bridge.js"></script>
+<script src="bench.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

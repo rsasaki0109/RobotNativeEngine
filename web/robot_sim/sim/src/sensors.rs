@@ -1,10 +1,10 @@
 //! The robot's sensors, measured from the physics: a 360° 2D LiDAR, a forward depth camera,
 //! a colour-and-depth camera in the hand, a gyro, and wheel encoders integrated into odometry.
 //!
-//! Each sensor sees only the building and loose objects, never the robot itself (a real robot
+//! Each sensor sees the building, loose objects and people, never the robot itself (a real robot
 //! masks its own returns). Noise is Gaussian from a seeded generator, so a run repeats.
 
-use crate::physics::{Physics, ENV, OBJECT};
+use crate::physics::{Physics, VISIBLE};
 use crate::robot::{Robot, CAMERA_AT, CAMERA_TILT, LIDAR_AT, WHEEL_R};
 use rapier3d::prelude::*;
 use rne_nav::{FrameId, LaserScan2d, Pose2d};
@@ -110,7 +110,7 @@ pub fn lidar(physics: &Physics, robot: &Robot, noise: &mut Noise, time_s: f64) -
     for i in 0..LIDAR_BEAMS {
         let a = -std::f64::consts::PI + i as f64 * increment;
         let dir = base.rotation * vector![a.cos() as f32, a.sin() as f32, 0.0];
-        match physics.cast(origin, dir, LIDAR_MAX_M, ENV | OBJECT) {
+        match physics.cast(origin, dir, LIDAR_MAX_M, VISIBLE) {
             Some((_, toi)) if toi >= LIDAR_MIN_M => {
                 let r = (toi as f64 + LIDAR_SIGMA_M * noise.gauss()).max(LIDAR_MIN_M as f64);
                 ranges.push(r);
@@ -275,8 +275,7 @@ impl Camera {
                 let v = 1.0 - 2.0 * (row as f32 + 0.5) / self.height as f32;
                 let ray_cam = vector![1.0, u * fx, v * fy].normalize();
                 let dir = world_cam.rotation * ray_cam;
-                let (range, hit, color) = match physics.cast(origin, dir, self.max_m, ENV | OBJECT)
-                {
+                let (range, hit, color) = match physics.cast(origin, dir, self.max_m, VISIBLE) {
                     Some((c, toi)) => {
                         let sigma = DEPTH_SIGMA_PER_M2 * (toi as f64).powi(2);
                         let r = (toi as f64 + sigma * noise.gauss()) as f32;

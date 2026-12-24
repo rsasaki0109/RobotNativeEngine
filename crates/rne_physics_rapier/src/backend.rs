@@ -1033,6 +1033,8 @@ impl PhysicsBackend for RapierBackend {
                 let physics_owned = world.get::<PhysicsOwnedPose>(entity).is_some();
                 if let Some(body) = state.bodies.get_mut(body_handle) {
                     if !physics_owned {
+                        // A no-op unless the type changed since the last sync.
+                        body.set_body_type(body_type_to_rapier(rigid_body.body_type), true);
                         if rigid_body.body_type == RigidBodyType::Kinematic
                             && world.get::<CommandedKinematicPose>(entity).is_some()
                         {
@@ -5033,6 +5035,35 @@ mod tests {
             backend.sync_from_ecs(&mut world, physics_world),
             Err(PhysicsError::InvalidInertia { .. })
         ));
+    }
+
+    #[test]
+    fn body_type_changes_reach_an_existing_body() {
+        let (mut backend, physics_world, mut world, _, cube) = setup_world();
+        let height = |world: &World| world.get::<Transform3>(cube).unwrap().translation.y;
+        let mut run = |world: &mut World, body_type: RigidBodyType| {
+            let mut body = world.get_mut::<RigidBody>(cube).unwrap();
+            body.body_type = body_type;
+            body.linear_velocity_m_s = Vec3::ZERO;
+            for _ in 0..10 {
+                backend.sync_from_ecs(world, physics_world).unwrap();
+                backend.step(physics_world, fixed_step()).unwrap();
+                backend.sync_to_ecs(world, physics_world).unwrap();
+            }
+        };
+
+        run(&mut world, RigidBodyType::Dynamic);
+        let falling = height(&world);
+        assert!(falling < 5.0);
+
+        for held in [RigidBodyType::Kinematic, RigidBodyType::Fixed] {
+            let before = height(&world);
+            run(&mut world, held);
+            assert_eq!(height(&world), before, "{held:?} body fell");
+
+            run(&mut world, RigidBodyType::Dynamic);
+            assert!(height(&world) < before, "released {held:?} body hung");
+        }
     }
 
     #[test]

@@ -14,7 +14,7 @@ const $ = (id) => document.getElementById(id);
 const JA = {
   back: '← シミュレータ一覧',
   title: '移動マニピュレータ',
-  lede: '家具のある部屋で、アーム付きの車輪ロボットが Rapier の物理で動きます。ロボットが知っているのは自分の LiDAR、深度カメラ、ハンドカメラ、ジャイロ、車輪エンコーダから得たことだけです。RNE の 2D SLAM で地図を作り、RNE のコストマップ、A*、Dynamic Window で経路を計画して走り、物を自分で見つけて拾い、置きます。',
+  lede: '家具のある部屋やオフィスで、アーム付きの車輪ロボットが Rapier の物理で動きます。ロボットが知っているのは自分の LiDAR、深度カメラ、ハンドカメラ、ジャイロ、車輪エンコーダから得たことだけです。RNE の 2D SLAM で地図を作り、RNE のコストマップ、A*、Dynamic Window で経路を計画して走り、物を自分で見つけて拾い、置きます。',
   'h-manip': 'ピック・アンド・プレース', item: '対象', pick: '拾う', fetch: '持ってくる…', place: 'ここに置く…',
   'manip-hint': 'ロボットはカメラで対象を探し、近づいてつかみ、運びます。「持ってくる」と「ここに置く」は、続けて 3D ビューか地図で床またはテーブルの上の置き場所をクリックします。',
   'place-tip': '置き場所をクリック: 床かテーブルの上', 't-job': 'ピック・アンド・プレース',
@@ -26,6 +26,31 @@ const JA = {
   j_done: '完了', j_failed: '失敗: ', j_none: 'なし', j_held: '持っている物',
   'h-drive': '台車', manual: '手動で運転', goal: 'ゴールをクリック', explore: '自動で探索', stop: '停止',
   'drive-hint': 'W A S D か矢印キーで運転します。ゴールモードでは床か地図をクリックします。',
+  'h-own': '自作のプログラム', 'own-url': 'アドレス', 'own-connect': '接続', 'own-disconnect': '切断',
+  'own-hint': '手元のプログラムに、センサの値とロボットの地図を毎回送り、内蔵の代わりに動かしてもらいます。真値は送りません。試すには、rne_bridge.py と見本のどちらかを同じフォルダに保存して実行します（numpy が必要）。dwa_nav.py は「ゴールをクリック」と「自動で探索」、pick_place.py は「拾う」「持ってくる」「ここに置く」を受け持ちます:',
+  'own-protocol': 'プロトコル', own_off: 'すべて内蔵のプログラムが動かします。', own_connecting: '接続中… シミュレーションは待っています。',
+  own_on: '{name} の担当: {tasks}。ほかは内蔵が動かします。', own_all: '{name} がすべて動かします。',
+  k_goto: 'ゴールへの走行', k_explore: '探索', k_pick: '拾う', k_place: '置く', k_fetch: '持ってくる', j_own: '{name}: ', own_waiting: '{name} の返事を待っています…',
+  't-own': '自作の推定誤差', 't-trial': '最後の走行', by_own: '自作', by_rne: 'RNE',
+  o_driving: '走行中', o_done: '完了', o_failed: '失敗', o_stopped: '中止', o_bumps: '接触 {n}', o_error: 'ゴールまで {d} cm',
+  'h-bench': '評価', 'bench-kind': '評価するもの', 'kind-nav': 'ナビゲーション', 'kind-arm': 'ピック・アンド・プレース', 'bench-runs': '課題ごとの回数', 'bench-start': '評価を始める', 'bench-stop': '評価をやめる',
+  'bench-save': '結果を保存 (JSON)',
+  'bench-hint': '「シミュレーション」で選んだ場所で、毎回、地図が空の状態から始め、このコンピュータで出せる速さで進めます。担当する自作のプログラムを接続していると、同じ課題を自作と RNE の両方が行います。人に触れたら失敗です。時間と距離とずれは成功した回の平均です。',
+  'bench-hint-nav': 'ナビゲーション: 部屋は 12 課題、オフィスは 8 課題で、最後の 4 つ（オフィスは 3 つ）では 3 人が歩き回ります。時間内にゴールから 25 cm 以内で止まれば成功です（探索は床を 55 m²、オフィスでは 90 m² 見れば成功）。',
+  'bench-hint-arm': 'ピック・アンド・プレース: 部屋は 8 課題（最後の 1 つは 3 人が歩き回る）、オフィスは 4 課題です。時間内にキューブを持ち上げるか、頼んだ場所から 15 cm 以内の正しい高さに置いて放せば成功です。',
+  b_running: '{i}/{n}: {task}（{who}）', b_done: '評価が終わりました', b_stopped: '途中でやめました', b_all: '全体', b_time: '時間', b_dist: '距離', b_bumps: '接触', b_off: '置いた位置のずれ', o_off: '頼んだ場所から {d} cm',
+  b_success: '成功', b_bad: '成功しなかった回: ', o_timeout: '時間切れ', o_error_run: 'エラー',
+  'pick-near': '近くの物を拾う', 'pick-floor': '床の物を拾う', 'pick-high': '高いテーブルの物を拾う', 'to-floor': 'テーブル→床',
+  'to-low-table': '床→低いテーブル', 'to-high-table': '別室の高いテーブルへ', 'from-far': '遠い部屋から持ってくる', 'people-to-floor': '人あり: 寝室の床へ',
+  'office-pick-floor': '床の物を拾う', 'office-pick-low': '低いテーブルの物を拾う', 'office-to-room': '会議室の床へ', 'office-to-desk': '別の部屋の机へ',
+  'living-room': 'リビングの奥', behind: '真後ろ', bedroom: '寝室', kitchen: 'キッチン', 'around-table': 'テーブルを回る',
+  'kitchen-to-bedroom': 'キッチン→寝室', 'bedroom-to-shelf': '寝室→本棚', explore_task: '探索',
+  'office-room': '奥の部屋', 'office-next-room': '隣の部屋', 'office-cubicle': '仕切り席', 'office-store': '倉庫', 'office-explore': '探索',
+  'office-people-room': '人あり: 奥の部屋', 'office-people-cubicle': '人あり: 仕切り席', 'office-people-store': '人あり: 倉庫',
+  'place-in': '場所', 'pl-apartment': '部屋', 'pl-office': 'オフィス',
+  'people-bedroom': '人あり: 寝室', 'people-kitchen': '人あり: キッチン', 'people-kitchen-to-bedroom': '人あり: キッチン→寝室',
+  'people-bedroom-to-shelf': '人あり: 寝室→本棚', b_people: '人への接触', o_person: '人に接触',
+  people: '歩き回る人の数', 'l-people': '人 (真の位置)', 't-people': '人への接触',
   'h-arm': 'アームとグリッパ', stow: '収納', ready: '構え', carry: '運搬', close: 'グリッパを閉じる', open: 'グリッパを開く',
   'reach-x': '台車からの前方距離', 'reach-y': '台車からの左方向', 'reach-z': '床からの高さ',
   reach: '手先をそこへ動かす', 'reach-hint': '手先は下向きです。スライダで指の間の点を指定します。',
@@ -45,7 +70,24 @@ const JA = {
 const EN_STATE = {
   s_loading: 'Loading…', s_manual: 'Driving by hand', s_idle: 'Idle', s_driving: 'Driving', s_turning: 'Turning to the goal heading',
   s_recovering: 'Backing off to recover', s_reached: 'Reached the goal', s_explored: 'Exploration finished', s_failed: 'Failed: ',
-  s_explore: 'Exploring', s_paused: 'Paused', nothing: 'nothing', open: 'Open gripper', close: 'Close gripper',
+  s_explore: 'Exploring', s_paused: 'Paused', nothing: 'nothing',
+  'own-connect': 'Connect', 'own-disconnect': 'Disconnect', own_off: 'The built-in programs do everything.', own_all: '{name} does everything.',
+  k_goto: 'driving to goals', k_explore: 'exploring', k_pick: 'picking up', k_place: 'putting down', k_fetch: 'fetching', j_own: '{name}: ',
+  own_connecting: 'Connecting… the simulation waits.', own_on: '{name} takes: {tasks}. The built-in programs do the rest.', own_waiting: 'Waiting for {name}…',
+  by_own: 'yours', by_rne: 'RNE', o_driving: 'driving', o_done: 'done', o_failed: 'failed', o_stopped: 'stopped',
+  o_bumps: '{n} bumps', o_error: '{d} cm from the goal', open: 'Open gripper', close: 'Close gripper',
+  'bench-start': 'Run the evaluation', 'bench-stop': 'Stop the evaluation',
+  b_running: '{i} of {n}: {task} ({who})', b_done: 'The evaluation is done', b_stopped: 'Stopped before the end', b_all: 'All', b_time: 'Time',
+  b_dist: 'Distance', b_bumps: 'Bumps', b_off: 'Off the place', o_off: '{d} cm from the place', b_success: 'Success', b_bad: 'Not successful: ', o_timeout: 'out of time', o_error_run: 'error',
+  'pick-near': 'Pick up nearby', 'pick-floor': 'Pick up off the floor', 'pick-high': 'Pick up off a high table', 'to-floor': 'Table to floor',
+  'to-low-table': 'Floor to low table', 'to-high-table': 'To a high table next door', 'from-far': 'Fetch from a far room', 'people-to-floor': 'People: to the bedroom floor',
+  'office-pick-floor': 'Pick up off the floor', 'office-pick-low': 'Pick up off a low table', 'office-to-room': 'To the meeting room floor', 'office-to-desk': 'To a desk in another room',
+  'living-room': 'Far end of the room', behind: 'Right behind', bedroom: 'Bedroom', kitchen: 'Kitchen', 'around-table': 'Around the table',
+  'kitchen-to-bedroom': 'Kitchen to bedroom', 'bedroom-to-shelf': 'Bedroom to shelf', explore_task: 'Explore',
+  'office-room': 'Third room', 'office-next-room': 'Next room', 'office-cubicle': 'Cubicle', 'office-store': 'Store', 'office-explore': 'Explore',
+  'office-people-room': 'People: third room', 'office-people-cubicle': 'People: cubicle', 'office-people-store': 'People: store',
+  'people-bedroom': 'People: bedroom', 'people-kitchen': 'People: kitchen', 'people-kitchen-to-bedroom': 'People: kitchen to bedroom',
+  'people-bedroom-to-shelf': 'People: bedroom to shelf', b_people: 'Bumps into people', o_person: 'touched a person',
   resume: 'Resume', pause: 'Pause', 'reach-fail': 'Out of reach: drive closer or change the height.',
   j_searching: 'Looking for the {item}', j_approaching: 'Driving up to the {item}', j_looking: 'Looking at the {item} with the hand camera',
   j_grasping: 'Grasping the {item}', j_lifting: 'Lifting the {item}', j_place_approaching: 'Carrying the {item} to the place',
@@ -67,8 +109,124 @@ function applyLanguage() {
   $('back-link').href = `../?lang=${lang}`;
   $('grip').textContent = gripperClosed ? t('open') : t('close');
   $('pause').textContent = paused ? t('resume') : t('pause');
+  showOwn();
+  showBench();
   for (const o of $('item').options) o.textContent = itemName(o.value);
 }
+// Your own navigation: what the worker last said about it.
+let own = { state: 'off' };
+function showOwn() {
+  const name = own.name || '';
+  $('own').textContent = t(own.state === 'off' ? 'own-connect' : 'own-disconnect');
+  $('own-url').disabled = own.state !== 'off';
+  const tasks = own.tasks || [];
+  const text = t(own.state === 'on' && tasks.length === 5 ? 'own_all' : `own_${own.state}`);
+  $('own-state').textContent = own.error || text.replace('{name}', name).replace('{tasks}', tasks.map((x) => t(`k_${x}`)).join(lang === 'ja' ? '、' : ', '));
+  $('own-state').className = `job ${own.error ? 'bad' : own.state === 'on' ? 'good' : ''}`;
+}
+
+// The evaluation (bench.js): { results, seeds, running: the worker's last { index, count, item }, end, error }.
+const { summarize, GOAL_M, PLACE_M, KINDS } = globalThis.RobotSimBench;
+let bench = null;
+const taskName = (name) => t(name === 'explore' ? 'explore_task' : name);
+function showBench() {
+  const running = bench && bench.running;
+  $('bench').textContent = t(running ? 'bench-stop' : 'bench-start');
+  $('bench-runs').disabled = $('bench-kind').disabled = !!running;
+  for (const id of ['pick', 'fetch', 'place', 'explore', 'stop', 'own', 'stow', 'ready', 'carry', 'grip', 'reach', 'speed', 'place-in', 'people', 'restart']) $(id).disabled = !!running;
+  document.querySelectorAll('#modes button').forEach((b) => { b.disabled = !!running; });
+  if (!bench) return;
+  let text = bench.error || (bench.end ? t(bench.end) : '');
+  if (running && running.item) {
+    text = t('b_running').replace('{i}', running.index + 1).replace('{n}', running.count)
+      .replace('{task}', taskName(running.item.task)).replace('{who}', t(running.item.own ? 'by_own' : 'by_rne'));
+  }
+  $('bench-state').textContent = text;
+  $('bench-state').className = `job ${bench.error ? 'bad' : bench.end === 'b_done' ? 'good' : ''}`;
+  const { results } = bench;
+  $('bench-save').hidden = !!running || !results.length;
+  $('bench-table').hidden = !results.length;
+  const navs = ['own', 'rne'].filter((n) => results.some((r) => r.navigation === n));
+  const row = (label, cells, tag = 'td') => {
+    const tr = document.createElement('tr');
+    for (const [i, c] of [label, ...cells].entries()) {
+      const el = tr.appendChild(document.createElement(i ? tag : 'th'));
+      el.textContent = c.text ?? c;
+      if (c.bad) el.className = 'bad';
+    }
+    return tr;
+  };
+  const cell = (n, task) => {
+    const s = summarize(results, n, task);
+    if (!s.runs) return '–';
+    return { text: `${s.successes}/${s.runs} · ${fmt(s.time_s, 1)} s`, bad: s.successes < s.runs };
+  };
+  const head = document.createElement('thead');
+  head.append(row('', navs.map((n) => results.find((r) => r.navigation === n).name), 'th'));
+  const tasks = document.createElement('tbody');
+  tasks.append(...[...new Set(results.map((r) => r.task))].map((x) => row(taskName(x), navs.map((n) => cell(n, x)))));
+  const total = document.createElement('tbody');
+  const sums = navs.map((n) => summarize(results, n));
+  total.append(
+    row(`${t('b_all')}: ${t('b_success')}`, sums.map((s) => ({ text: `${s.successes}/${s.runs}`, bad: s.successes < s.runs }))),
+    row(t('b_time'), sums.map((s) => `${fmt(s.time_s, 1)} s`)),
+    row(t('b_dist'), sums.map((s) => `${fmt(s.distance_m, 1)} m`)),
+    row(t('b_bumps'), sums.map((s) => ({ text: String(s.bumps), bad: s.bumps > 0 }))),
+    row(t('b_people'), sums.map((s) => ({ text: String(s.person_bumps), bad: s.person_bumps > 0 }))),
+  );
+  if (bench.kind === 'pick-place') {
+    total.append(row(t('b_off'), sums.map((s) => (s.off_m === null ? '–' : `${fmt(s.off_m * 100, 1)} cm`))));
+  }
+  total.firstChild.className = 'total';
+  $('bench-table').replaceChildren(head, tasks, total);
+  const bad = results.filter((r) => !r.success).map((r) => {
+    const parts = [r.name, taskName(r.task), t(r.outcome === 'error' ? 'o_error_run' : `o_${r.outcome}`)];
+    if (r.error_m !== null) parts.push(t(bench.kind === 'pick-place' ? 'o_off' : 'o_error').replace('{d}', fmt(r.error_m * 100, 0)));
+    if (r.mapped_m2 !== null) parts.push(`${fmt(r.mapped_m2, 0)} m²`);
+    if (r.person_bumps) parts.push(t('o_person'));
+    if (r.reason) parts.push(r.reason);
+    return parts.join(' · ');
+  });
+  $('bench-bad').textContent = bad.length ? t('b_bad') + bad.join(' / ') : '';
+}
+$('bench').onclick = () => {
+  if (bench && bench.running) {
+    bench.running = null;
+    bench.end = 'b_stopped';
+    start();
+    return;
+  }
+  const seeds = Array.from({ length: Number($('bench-runs').value) }, (_, i) => i + 1);
+  const kind = $('bench-kind').value;
+  bench = { results: [], kind, seeds, running: { index: 0, count: 0, item: null } };
+  latest = null;
+  setMode('manual');
+  if (paused) $('pause').click();
+  showBench();
+  send({ type: 'bench', seeds, place: $('place-in').value, kind });
+};
+function onBench(m) {
+  if (!bench || !bench.running) return;  // stopped meanwhile
+  if (m.done) {
+    bench.running = null;
+    bench.end = 'b_done';
+    bench.error = m.error;
+    start();
+  } else if (m.result) {
+    bench.results.push(m.result);
+  } else {
+    bench.running = m;
+  }
+  showBench();
+}
+$('bench-save').onclick = () => {
+  const data = JSON.stringify({ goal_m: GOAL_M, place_m: PLACE_M, results: bench.results }, null, 1);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+  a.download = `${bench.kind}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
 const itemName = (name) => (lang === 'ja' && JA[name]) || name;
 $('lang').onclick = () => {
   lang = lang === 'ja' ? 'en' : 'ja';
@@ -103,15 +261,24 @@ sky.position.set(0, 0, 1);
 scene.add(sky);
 scene.add(new AmbientLight(0xd9ebff, 0.52));
 const sun = new DirectionalLight(0xffeddb, 2.0);
-sun.position.set(8, 0, 8);
-sun.target.position.set(5, 4, 0);
 sun.castShadow = true;
 sun.shadow.normalBias = 0.006;
 sun.shadow.bias = -0.00015;
 sun.shadow.radius = 3;
 sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 20 });
 scene.add(sun, sun.target);
+
+/** Fits the sun's shadows and the map to a plan of `w` by `d` metres. */
+function fitPlan([w, d]) {
+  sun.target.position.set(w / 2, d / 2, 0);
+  sun.position.set(w / 2 + 3, d / 2 - 4, 8);
+  const r = Math.hypot(w, d) / 2 + 1.6;
+  Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 20 });
+  sun.shadow.camera.updateProjectionMatrix();
+  view = { x0: -0.5, y0: -0.5, x1: w + 0.5, y1: d + 0.5 };
+  mapScale = mapCanvas.width / (view.x1 - view.x0);
+  mapCanvas.height = Math.round(mapScale * (view.y1 - view.y0));
+}
 
 let bodies = [];
 let robotBase = -1;
@@ -173,6 +340,7 @@ function markDestination(marker, [x, y]) {
 
 function buildScene(desc, layout) {
   tableTops = layout.surfaces;
+  fitPlan(layout.size_m);
   for (const group of bodies) {
     scene.remove(group);
     // Only the first child (the collider proxy) owns its resources.
@@ -189,7 +357,9 @@ function buildScene(desc, layout) {
     const proxy = new Group();
     group.add(proxy);
     if (body.name === 'robot base') robotBase = i;
-    if (!body.dynamic && body.name !== 'walls') surfaces.push(proxy);
+    const plain = /^(person|office) /.test(body.name);  // no models: drawn by their colliders
+    const walls = body.name === 'walls' || body.name === 'office walls';
+    if (!body.dynamic && !walls) surfaces.push(proxy);
     for (const part of body.parts) {
       const [a, b, c] = part.size;
       let geometry;
@@ -202,17 +372,19 @@ function buildScene(desc, layout) {
         color: part.color,
         roughness: robot ? 0.45 : 0.8,
         metalness: robot ? 0.15 : 0.0,
-        transparent: body.name === 'walls',
-        opacity: body.name === 'walls' ? 0.92 : 1,
+        transparent: walls,
+        opacity: !walls ? 1 : plain ? 0.6 : 0.92,
+        depthWrite: !(walls && plain),
       });
       const mesh = new Mesh(geometry, material);
       mesh.position.fromArray(part.pos);
       mesh.quaternion.fromArray(part.quat);
-      mesh.castShadow = body.name !== 'floor';
+      mesh.castShadow = !/floor$/.test(body.name);
       mesh.receiveShadow = true;
       proxy.add(mesh);
     }
     scene.add(group);
+    if (plain) return group;
     model(body.name).then((root) => {
       if (!root || !group.parent) return; // failed or replaced by Restart
       const visual = root.clone();
@@ -294,10 +466,10 @@ resize();
 // ---- The robot's map ------------------------------------------------------------------------------
 const mapCanvas = $('map');
 const mapCtx = mapCanvas.getContext('2d');
-const VIEW = { x0: -0.5, y0: -0.5, x1: 10.5, y1: 8.5 };
-const mapScale = mapCanvas.width / (VIEW.x1 - VIEW.x0);
-const toMapPx = (x, y) => [(x - VIEW.x0) * mapScale, (VIEW.y1 - y) * mapScale];
-const fromMapPx = (px, py) => [VIEW.x0 + px / mapScale, VIEW.y1 - py / mapScale];
+let view = { x0: -0.5, y0: -0.5, x1: 10.5, y1: 8.5 };  // the part of the world on it
+let mapScale = mapCanvas.width / (view.x1 - view.x0);
+const toMapPx = (x, y) => [(x - view.x0) * mapScale, (view.y1 - y) * mapScale];
+const fromMapPx = (px, py) => [view.x0 + px / mapScale, view.y1 - py / mapScale];
 const CELL_RGB = [[21, 24, 28], [74, 82, 92], [242, 242, 238], [79, 182, 224], [48, 54, 62]];
 let mapImage = null;
 let mapInfo = null;
@@ -382,6 +554,13 @@ function drawMap(status) {
   }
   triangle(mapCtx, status.truth, '#ffffff', 9);
   triangle(mapCtx, status.estimate, '#5aa9f0', 7);
+  for (const [x, y] of status.people) {
+    mapCtx.fillStyle = '#e08ad0';
+    mapCtx.beginPath();
+    mapCtx.arc(...toMapPx(x, y), 5, 0, 2 * Math.PI);
+    mapCtx.fill();
+  }
+  if (status.own_pose) triangle(mapCtx, status.own_pose, '#f2c14e', 5);
 }
 mapCanvas.addEventListener('click', (e) => {
   const r = mapCanvas.getBoundingClientRect();
@@ -434,6 +613,7 @@ function sendPlace(x, y) {
 }
 $('stop').onclick = () => { send({ type: 'stop' }); setMode('manual'); };
 function sendGoal(x, y) {
+  if (bench && bench.running) return;
   if (mode !== 'goal') setMode('goal');
   send({ type: 'goTo', x, y });
 }
@@ -493,8 +673,13 @@ for (const id of ['reach-x', 'reach-y', 'reach-z']) {
 $('reach').onclick = () => {
   send({ type: 'reach', x: Number($('reach-x').value), y: Number($('reach-y').value), z: Number($('reach-z').value) - BASE_Z, yaw: 0 });
 };
+$('own').onclick = () => {
+  const url = own.state === 'off' ? $('own-url').value.trim() : null;
+  send({ type: 'own', url });
+};
 $('speed').onchange = () => send({ type: 'speed', factor: Number($('speed').value) });
 $('pause').onclick = () => { paused = !paused; send({ type: 'pause', paused }); applyLanguage(); };
+$('people').onchange = $('place-in').onchange = () => start();
 $('restart').onclick = () => start();
 $('follow').onclick = () => { follow = !follow; $('follow').classList.toggle('on', follow); };
 
@@ -506,7 +691,8 @@ function jobText(job) {
   if (!job) return ['', ''];
   const stage = typeof job.stage === 'string' ? job.stage : Object.keys(job.stage)[0];
   const item = job.item ? itemName(job.item) : t('j_held');
-  let text = t(`j_${stage}`).replace('{item}', item);
+  let text = t(`j_${stage}`).replace('{item}', item).replace('{name}', own.name || '');
+  if (stage === 'own') text += job.stage.own.note || '…';
   if (stage === 'failed') text += job.stage.failed.reason;
   if (job.attempts > 0 && stage !== 'done' && stage !== 'failed') text += ` (${job.attempts + 1})`;
   return [text, stage === 'done' ? 'good' : stage === 'failed' ? 'bad' : ''];
@@ -520,6 +706,13 @@ function stateText(s) {
   if (nav === 'driving' && s.task === 'explore') return [t('s_explore'), ''];
   return [t(`s_${nav}`), nav === 'reached' || nav === 'explored' ? 'good' : ''];
 }
+function trialText(r) {
+  if (!r) return t('j_none');
+  const parts = [t(r.own ? 'by_own' : 'by_rne'), t(`o_${r.outcome}`), `${fmt(r.time_s, 1)} s`, `${fmt(r.distance_m, 1)} m`,
+    t('o_bumps').replace('{n}', r.bumps)];
+  if (r.error_m != null) parts.push(t('o_error').replace('{d}', fmt(r.error_m * 100, 0)));
+  return parts.join(' · ');
+}
 function showStatus(s) {
   const [text, cls] = stateText(s);
   $('state').textContent = text;
@@ -531,6 +724,11 @@ function showStatus(s) {
   $('v-kf').textContent = `${s.keyframes} · ${s.loop_closures}`;
   $('v-dist').textContent = `${fmt(s.distance_m, 1)} m`;
   $('v-bumps').textContent = String(s.bumps);
+  $('r-people').hidden = !s.people.length;
+  $('v-people').textContent = String(s.person_bumps);
+  $('r-own').hidden = s.own_error_m == null;
+  $('v-own').textContent = s.own_error_m == null ? '–' : `${fmt(s.own_error_m * 100, 1)} cm`;
+  $('v-trial').textContent = trialText(s.trial);
   $('v-hold').textContent = s.holding ? itemName(s.holding) : t('nothing');
   const [job, jobCls] = jobText(s.job);
   $('v-job').textContent = s.job ? job : t('j_none');
@@ -548,6 +746,17 @@ worker.onmessage = (event) => {
   if (m.type === 'ready') start();
   else if (m.type === 'scene') buildScene(m.scene, m.layout);
   else if (m.type === 'error') { $('error').hidden = false; $('error').textContent = m.message; }
+  else if (m.type === 'bench') onBench(m);
+  else if (m.type === 'own') {
+    if (own.state === 'connecting' && m.state === 'on') {
+      if (m.tasks.includes('goto')) setMode('goal');
+      // The evaluation it can take part in.
+      const kind = Object.keys(KINDS).find((k) => KINDS[k].every((x) => m.tasks.includes(x)));
+      if (kind) $('bench-kind').value = kind;
+    }
+    own = m;
+    showOwn();
+  }
   else if (m.type === 'reach') $('reach-note').textContent = m.ok ? (lang === 'ja' ? JA['reach-hint'] : english.get($('reach-note'))) : t('reach-fail');
   else if (m.type === 'frame') {
     const p = m.poses;
@@ -575,7 +784,7 @@ function start() {
   gripperClosed = false;
   setMode('manual');
   applyLanguage();
-  send({ type: 'start', options: {} });
+  send({ type: 'start', options: { place: $('place-in').value, people: Number($('people').value) } });
 }
 
 let followed = null;

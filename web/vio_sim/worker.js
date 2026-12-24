@@ -2,7 +2,7 @@
 // (./pkg, from build.sh), or your own estimator over a WebSocket (bridge.js),
 // fed one synthetic frame at a time.
 //
-// In:  start { rig, watchdog, estimatorUrl (null: visloc-rs) }, step { imu: Float64Array, t, gray:
+// In:  start { rig, overrides (Basalt "config.*" keys, or undefined), watchdog, estimatorUrl (null: visloc-rs) }, step { imu: Float64Array, t, gray:
 //      Uint8Array, landmarks: bool }, watchdog { ... }.
 // Out: ready, started { estimator: its name, or null }, result { ...update, ms, landmarks? }, error { message }.
 
@@ -40,7 +40,7 @@ self.onmessage = async (e) => {
         await wasm.default();
       }
       vio?.free();
-      vio = new wasm.Vio(m.rig, undefined);
+      vio = new wasm.Vio(m.rig, m.overrides);
       vio.setWatchdog(m.watchdog);
       postMessage({ type: "started", estimator: null, id: m.id });
     } else if (m.type === "watchdog") {

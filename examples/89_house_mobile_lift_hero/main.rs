@@ -53,6 +53,12 @@ const HEIGHT: u32 = 540;
 const FRAME_COUNT: usize = 45;
 const FOV_Y_RAD: f64 = 0.800_689_935_801_928_9;
 const CLEAR_COLOR: [f32; 4] = [0.055, 0.070, 0.085, 1.0];
+/// The captured photographs look at the pick; both cameras stand where they were
+/// taken but turn this far left, so that the place is in the picture as well.
+const HERO_PAN_RAD: f64 = 0.35;
+/// The scan ships only every fourth Gaussian of the reconstruction, so what is
+/// left is drawn wider: at the trained size the room is dark, full of gaps.
+const SPLAT_SIZE: f32 = std::f32::consts::SQRT_2;
 const PAYLOAD_NAME: &str = "mobile_lift_cube";
 const TARGET_X_M: f64 = -2.20;
 const TARGET_Y_M: f64 = 0.035;
@@ -1407,6 +1413,7 @@ fn render_capture(
     let mut backend = WgpuRenderBackend::new().context("initialize wgpu for House hero")?;
     let mut background = load_gaussian_splat_background(backend.device(), house)
         .context("load House Gaussian background")?;
+    background.set_splat_size(backend.queue(), SPLAT_SIZE);
     let camera = Camera::new(WIDTH, HEIGHT, FOV_Y_RAD);
     let wrist_camera = Camera::new(160, 120, std::f64::consts::FRAC_PI_3);
     let mut render_hashes = Vec::with_capacity(FRAME_COUNT);
@@ -2541,22 +2548,28 @@ fn drjohnson_camera_transform(_index: usize, _scene_transform: &MathTransform3) 
     // Exact transformed COLMAP pose for Dr Johnson frame IMG_6293. Keeping the
     // capture on a measured camera ray preserves the real reconstruction's
     // geometry instead of inventing a free-view orbit through sparse splats.
+    // Only the heading is turned, by HERO_PAN_RAD.
     MathTransform3::from_translation_rotation(
         Vec3::new(-3.117_781_018, 1.421_316_325, -1.672_926_404),
-        Quat::from_xyzw(0.0, -0.461_148_822_3, 0.0, 0.887_322_806_9) * Quat::from_rotation_x(-0.16),
+        Quat::from_rotation_y(HERO_PAN_RAD)
+            * Quat::from_xyzw(0.0, -0.461_148_822_3, 0.0, 0.887_322_806_9)
+            * Quat::from_rotation_x(-0.16),
     )
 }
 
 fn drjohnson_follow_camera_transform(_index: usize) -> MathTransform3 {
-    // Exact transformed COLMAP pose for Dr Johnson frame IMG_6292.
+    // Exact transformed COLMAP pose for Dr Johnson frame IMG_6292, turned by
+    // HERO_PAN_RAD.
     MathTransform3::from_translation_rotation(
         Vec3::new(-3.093_182_539, 1.852_322_531, -1.670_394_267),
-        Quat::from_xyzw(
-            -0.004_500_635_1,
-            -0.468_533_511_7,
-            -0.017_629_964_0,
-            0.883_258_329_7,
-        ) * Quat::from_rotation_x(-0.30),
+        Quat::from_rotation_y(HERO_PAN_RAD)
+            * Quat::from_xyzw(
+                -0.004_500_635_1,
+                -0.468_533_511_7,
+                -0.017_629_964_0,
+                0.883_258_329_7,
+            )
+            * Quat::from_rotation_x(-0.30),
     )
 }
 

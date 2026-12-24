@@ -18,6 +18,6 @@
     { "name": "warehouse-aisles-phone", "scene": "warehouse", "path": "aisles", "controls": { "s-preset": "phone" }, "note": "Realistic phone preset" },
     { "name": "drjohnson-walk", "seeds": [1], "scene": "drjohnson", "path": "walk", "query": "splats=150000", "timeoutS": 1800, "ci": false },
     { "name": "drjohnson-orbit", "seeds": [1], "scene": "drjohnson", "path": "orbit", "query": "splats=150000", "timeoutS": 1800, "ci": false },
-    { "name": "street-drive", "scene": "street", "path": "drive", "gate": false, "note": "known hard: far points, fast" }
+    { "name": "street-drive", "scene": "street", "path": "drive", "gate": false, "note": "known hard: far points at a steady speed, the scale decays" }
   ]
 }

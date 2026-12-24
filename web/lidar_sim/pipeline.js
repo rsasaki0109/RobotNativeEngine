@@ -233,6 +233,38 @@
     }
   }
 
+  // --- drift added to an odometry ---------------------------------------------------------------
+  /**
+   * Turns an odometry's estimates further by `degPer100m` for every 100 m they travel (positive:
+   * to the left), as a heading that drifts would, to show what the loops make of it. The deskewed
+   * scans move with their poses. At 0 the outputs pass through untouched.
+   */
+  class Drift {
+    constructor(degPer100m) {
+      this.radPerM = (degPer100m || 0) * Math.PI / 180 / 100;
+      this.last = null;  // the odometry's latest pose
+      this.pose = null;  // the same with the drift
+    }
+
+    add(out) {
+      if (!this.radPerM) return out;
+      if (this.last) {
+        const step = compose(inverse(this.last), out.pose);
+        const turn = this.radPerM * Math.hypot(step[0], step[1], step[2]);
+        this.pose = compose(compose(this.pose, step), yawPose(0, 0, 0, turn));
+      } else {
+        this.pose = out.pose.slice();
+      }
+      this.last = out.pose.slice();
+      const move = compose(this.pose, inverse(out.pose));
+      const points = new Float32Array(out.points.length);
+      for (let i = 0; i < points.length; i += 3) {
+        points.set(apply(move, [out.points[i], out.points[i + 1], out.points[i + 2]]), i);
+      }
+      return { ...out, pose: this.pose.slice(), points };
+    }
+  }
+
   // --- the backend: graph_based_slam ----------------------------------------------------------
   // The simulator's changes to lidar_slam's demo parameters, over the file and under the page's
   // own settings. A loop registration must fit to a mean squared point distance of 2.5 m² (the
@@ -244,6 +276,8 @@
   // average where the odometry was within 1 cm, and closing them made most runs worse.
   // The NDT cells are the preset's 2 m: from 5 m cells, on real MID-360 recordings of parking
   // garages, NDT slid along the aisles and loops 1 to 3 m off were closed with a good fit.
+  // Those weights trust the odometry to about a centimetre a submap. When it has drifted by
+  // metres, its true loops look like outliers and hardly pull; then its weight is lowered.
   const SIM_BACKEND_PARAMS = {
     threshold_loop_closure_score: 2.5,
     registration_method: 'NDT_SMALL_GICP',
@@ -255,6 +289,7 @@
     adjacent_edge_info_weight_rot: 1e6,
     loop_edge_info_constant_trans: 200,
     loop_edge_info_constant_rot: 1e5,
+    soften_odometry_to_loops: true,
   };
 
   // A scene with storeys (storey_m) also has lidar_slam's multi-floor gate: no loop joins two
@@ -475,16 +510,19 @@
 
   // --- all of it in one thread, for the test ----------------------------------------------------
   class Pipeline {
-    /** Odometry's and Backend's arguments (backend null for the odometry alone), start, sensorHeight. */
+    /** Odometry's and Backend's arguments (backend null for the odometry alone), start,
+     * sensorHeight, drift (Drift's degrees per 100 m, 0 by default). */
     constructor(args) {
       this.odometry = new Odometry(args);
       this.backend = args.backend ? new Backend(args) : null;
       this.track = new Track(args.start, args.sensorHeight);
+      this.drift = new Drift(args.drift);
     }
 
     /** One frame: Odometry.step's result with backendMs and graph (the latest, if any). */
     step(v, w) {
       const r = this.odometry.step(v, w);
+      r.outputs = r.outputs.map((o) => this.drift.add(o));
       this.track.addTruth(r.truth);
       let backendMs = 0;
       let graph = null;
@@ -507,7 +545,7 @@
 
   return {
     SIM_BACKEND_PARAMS, sceneBackendParams,
-    Odometry, Backend, Track, MapThinner, Pipeline,
+    Odometry, Drift, Backend, Track, MapThinner, Pipeline,
     readSensors, qrot, compose, inverse, apply, yawPose, align4, ODOMETRY_PRESETS, MAP_VOXEL_M, START_SEC,
   };
 });

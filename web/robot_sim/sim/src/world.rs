@@ -1,28 +1,36 @@
-//! The apartment: three rooms, furniture, and loose objects, as fixed and dynamic Rapier bodies.
+//! The places the robot can be in, and the apartment: three rooms, furniture, and loose objects, as fixed and dynamic Rapier bodies.
 //!
 //! The plan is 10 × 8 m (x right, y up, z up from the floor). A wall at x = 5 splits the living
 //! room (west) from the kitchen (north-east) and the bedroom (south-east), which a wall at y = 4
 //! separates; each doorway is 1.1 m wide. Table tops stand above the LiDAR's plane, so the
 //! robot's 2D scan sees only their legs, as on a real robot.
 
+use crate::people::{Route, APARTMENT_ROUTES};
 use crate::physics::{cuboid, groups, upright_cylinder, Physics, Rgb, ENV, OBJECT};
 use rapier3d::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-/// The plan's extent: x from 0 to [`WIDTH_M`], y from 0 to [`DEPTH_M`].
-pub const WIDTH_M: f32 = 10.0;
-pub const DEPTH_M: f32 = 8.0;
+/// Where the robot is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    #[default]
+    Apartment,
+    /// See [`crate::office`].
+    Office,
+}
+
 const WALL_T: f32 = 0.1;
 const WALL_H: f32 = 1.0;
 
 const FLOOR: Rgb = 0x8a7660;
 const WALL: Rgb = 0xd8d3ca;
-const WOOD: Rgb = 0x9a6b44;
-const DARK_WOOD: Rgb = 0x5e4330;
-const FABRIC: Rgb = 0x50647a;
-const WHITE: Rgb = 0xe8e6e0;
-const METAL: Rgb = 0x8d9399;
-const CARDBOARD: Rgb = 0xb88a55;
+pub(crate) const WOOD: Rgb = 0x9a6b44;
+pub(crate) const DARK_WOOD: Rgb = 0x5e4330;
+pub(crate) const FABRIC: Rgb = 0x50647a;
+pub(crate) const WHITE: Rgb = 0xe8e6e0;
+pub(crate) const METAL: Rgb = 0x8d9399;
+pub(crate) const CARDBOARD: Rgb = 0xb88a55;
 
 /// Something the robot can pick up: its name and body.
 #[derive(Clone, Debug)]
@@ -48,11 +56,40 @@ pub struct Surface {
 pub struct World {
     pub items: Vec<Item>,
     pub surfaces: Vec<Surface>,
+    /// The plan's extent, from 0: x and y.
+    pub size_m: [f32; 2],
+    /// Where the robot starts unless told otherwise: x, y, yaw.
+    pub start: [f64; 3],
+    /// Where people walk.
+    pub routes: &'static [Route],
 }
 
-/// Builds the apartment into `physics`.
-pub fn build(physics: &mut Physics) -> World {
-    floor_and_walls(physics);
+/// Builds `place` into `physics`.
+pub fn build(physics: &mut Physics, place: Place) -> World {
+    let world = match place {
+        Place::Apartment => apartment(physics),
+        Place::Office => crate::office::build(physics),
+    };
+    physics.update_queries();
+    world
+}
+
+fn apartment(physics: &mut Physics) -> World {
+    let size_m = [10.0, 8.0];
+    floor_and_walls(
+        physics,
+        ["floor", "walls"],
+        size_m,
+        &[
+            // x = 5 with doorways at y 1.5–2.6 (bedroom) and 5.4–6.5 (kitchen).
+            [5.0, 0.0, 5.0, 1.5],
+            [5.0, 2.6, 5.0, 5.4],
+            [5.0, 6.5, 5.0, 8.0],
+            // y = 4 from x = 5 with a doorway at x 7.0–8.1.
+            [5.0, 4.0, 7.0, 4.0],
+            [8.1, 4.0, 10.0, 4.0],
+        ],
+    );
     let mut surfaces = Vec::new();
 
     // Living room.
@@ -163,14 +200,25 @@ pub fn build(physics: &mut Physics) -> World {
         item(physics, "green cube", [7.5, 5.2], 0.74, 0x2fa84f),
         item(physics, "yellow cube", [6.2, 2.3], 0.0, 0xe2b31b),
     ];
-    physics.update_queries();
-    World { items, surfaces }
+    World {
+        items,
+        surfaces,
+        size_m,
+        start: [1.4, 1.2, 0.3],
+        routes: APARTMENT_ROUTES,
+    }
 }
 
-fn floor_and_walls(physics: &mut Physics) {
-    let (w, d) = (WIDTH_M, DEPTH_M);
+/// The floor and the walls, under `names`: around the plan, and `inner`, each as
+/// (x0, y0, x1, y1) along its centre line.
+pub(crate) fn floor_and_walls(
+    physics: &mut Physics,
+    names: [&str; 2],
+    [w, d]: [f32; 2],
+    inner: &[[f32; 4]],
+) {
     physics.add(
-        "floor",
+        names[0],
         RigidBodyBuilder::fixed().build(),
         vec![(
             cuboid(
@@ -184,21 +232,13 @@ fn floor_and_walls(physics: &mut Physics) {
     );
     let h = WALL_H / 2.0;
     let t = WALL_T / 2.0;
-    // Each wall as (x0, y0, x1, y1) along its centre line.
-    let mut walls: Vec<[f32; 4]> = vec![
+    let mut walls = vec![
         [0.0, 0.0, w, 0.0],
         [0.0, d, w, d],
         [0.0, 0.0, 0.0, d],
         [w, 0.0, w, d],
     ];
-    // x = 5 with doorways at y 1.5–2.6 (bedroom) and 5.4–6.5 (kitchen).
-    walls.extend([
-        [5.0, 0.0, 5.0, 1.5],
-        [5.0, 2.6, 5.0, 5.4],
-        [5.0, 6.5, 5.0, d],
-    ]);
-    // y = 4 from x = 5 with a doorway at x 7.0–8.1.
-    walls.extend([[5.0, 4.0, 7.0, 4.0], [8.1, 4.0, w, 4.0]]);
+    walls.extend_from_slice(inner);
     let colliders = walls
         .iter()
         .map(|&[x0, y0, x1, y1]| {
@@ -213,10 +253,10 @@ fn floor_and_walls(physics: &mut Physics) {
             )
         })
         .collect();
-    physics.add("walls", RigidBodyBuilder::fixed().build(), colliders);
+    physics.add(names[1], RigidBodyBuilder::fixed().build(), colliders);
 }
 
-fn fixed(physics: &mut Physics, name: &str, parts: &[(ColliderBuilder, Rgb)]) {
+pub(crate) fn fixed(physics: &mut Physics, name: &str, parts: &[(ColliderBuilder, Rgb)]) {
     let parts = parts
         .iter()
         .map(|(c, rgb)| (c.clone().collision_groups(groups(ENV)).friction(0.8), *rgb))
@@ -226,7 +266,7 @@ fn fixed(physics: &mut Physics, name: &str, parts: &[(ColliderBuilder, Rgb)]) {
 
 /// A table: a top 4 cm thick at `height_m` over legs at its corners, or a solid block when
 /// `solid` (a low coffee table or a desk with drawers).
-fn table(
+pub(crate) fn table(
     physics: &mut Physics,
     name: &str,
     min: [f32; 2],
@@ -277,7 +317,7 @@ fn table(
 }
 
 /// A chair facing `yaw` (0: its back to the south): a seat at 0.45 m on four thin legs.
-fn chair(physics: &mut Physics, name: &str, at: [f32; 2], yaw: f32) {
+pub(crate) fn chair(physics: &mut Physics, name: &str, at: [f32; 2], yaw: f32) {
     let mut parts = vec![(cuboid([0.21, 0.21, 0.02], [0.0, 0.0, 0.45]), WOOD)];
     for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
         parts.push((
@@ -301,7 +341,7 @@ fn chair(physics: &mut Physics, name: &str, at: [f32; 2], yaw: f32) {
 }
 
 /// A loose box that the robot can push.
-fn dynamic(
+pub(crate) fn dynamic(
     physics: &mut Physics,
     name: &str,
     at: [f32; 3],
@@ -326,7 +366,13 @@ fn dynamic(
 }
 
 /// A 5 cm cube of 200 g resting on a surface at `height_m`.
-fn item(physics: &mut Physics, name: &str, at: [f32; 2], height_m: f32, rgb: Rgb) -> Item {
+pub(crate) fn item(
+    physics: &mut Physics,
+    name: &str,
+    at: [f32; 2],
+    height_m: f32,
+    rgb: Rgb,
+) -> Item {
     let size = 0.05;
     let body = physics.add(
         name,

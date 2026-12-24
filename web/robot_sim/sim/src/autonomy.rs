@@ -6,6 +6,8 @@
 //! Everything here is in the map frame: the odometry frame at the start, which the robot does
 //! not know the world position of. The caller converts goals from the world.
 
+use std::collections::HashSet;
+
 use crate::robot::{BASE_Z, FOOTPRINT_R, HALF_SIZE};
 use crate::sensors::{lidar_from_base, wrap, Depth, DEPTH_MAX_M, LIDAR_MAX_M};
 use rne_explore::{Decision, Explorer, ExplorerConfig, FrontierConfig, ScorePolicy, SensorModel};
@@ -28,6 +30,8 @@ pub const MAX_SPEED: f64 = 0.5;
 pub const MAX_TURN: f64 = 1.2;
 /// Extra clearance kept beyond the footprint, for estimate error.
 const MARGIN_M: f64 = 0.06;
+/// With no way to a goal at that margin, one at this is taken: hardly wider than the robot.
+const TIGHT_MARGIN_M: f64 = 0.01;
 /// The path is planned again this often.
 const REPLAN_S: f64 = 1.0;
 const GOAL_TOLERANCE_M: f64 = 0.12;
@@ -37,11 +41,15 @@ const REARRIVE_M: f64 = 0.25;
 /// Goals with a heading (poses for the arm to work from) are reached this closely.
 const FACE_TOLERANCE_M: f64 = 0.04;
 /// A drive that has got no nearer its goal (by [`PROGRESS_M`] of path) for this long has failed.
-/// A path longer by [`DETOUR_M`] is another way there, and starts the count again.
+/// A path longer by [`DETOUR_M`] is another way there, and starts the count again: up to
+/// [`MAX_DETOURS`] times without coming anywhere new (a cell of [`PLACE_M`]) in between.
 const STALL_S: f64 = 12.0;
+/// Waiting for the way to open again is counted apart, and has failed after this long.
+const SHUT_STALL_S: f64 = 20.0;
 const PROGRESS_M: f64 = 0.05;
 const DETOUR_M: f64 = 1.0;
 const MAX_DETOURS: u32 = 4;
+const PLACE_M: f64 = 0.5;
 /// The last stretch to a goal is driven straight when it is this short and clear.
 const DOCK_M: f64 = 0.6;
 /// Docking, and a pose to dock into, keep this beyond the footprint: less than the planner's
@@ -65,6 +73,20 @@ const DEPTH_FLOOR: f64 = -0.4;
 const DEPTH_THROUGH: f64 = -0.9;
 const SEEN_PAST_M: f32 = 0.15;
 const BELOW_TOP_M: [f32; 2] = [0.02, 0.05];
+/// Something the depth camera marked where the LiDAR had a return this close stands in the
+/// LiDAR's plane; it is gone once the beams around it, looked at from this near, all pass it.
+const BESIDE_M: f64 = 0.25;
+const GONE_RANGE_M: f64 = 3.5;
+/// With no way to the goal for this long, the depth camera's layer is forgotten but for what is
+/// this near: someone seen there may have gone since, out of sight from where the robot waits.
+/// What does stand there is seen again on the way.
+const FORGET_BEYOND_M: f64 = 1.0;
+const FORGET_S: f64 = 3.0;
+/// From then on it also turns on the spot, for the camera to see what is still there nearby.
+const LOOK_ROUND_RAD_S: f64 = 0.6;
+/// A LiDAR return on floor known to be free, and this many cells from anything mapped, is
+/// something that has moved there: planned around for as long as it is seen.
+const MOVED_CELLS: isize = 2;
 /// The depth camera counts as having looked at what it hits this close.
 const VIEW_RANGE_M: f32 = 2.5;
 
@@ -113,6 +135,11 @@ pub struct Autonomy {
     /// Per cell of the same grid, the highest obstacle point the depth camera has seen there
     /// (metres above the floor; 0 for nothing): table tops to put things on.
     heights: Vec<f32>,
+    /// Cells of the layer where the LiDAR sees the same thing (see [`BESIDE_M`]).
+    in_plane: Vec<bool>,
+    /// The last scan, and where it saw something that is not on the map (see [`MOVED_CELLS`]).
+    scan: Option<LaserScan2d>,
+    moved: Vec<GridCoord>,
     /// Cells the depth camera has looked at (hit within [`VIEW_RANGE_M`]), for searching.
     viewed: Vec<bool>,
     /// The SLAM grid with the obstacle layer on top, and its costmap.
@@ -129,6 +156,12 @@ pub struct Autonomy {
     recovery_s: f64,
     blocked_s: f64,
     progress: Progress,
+    /// Why there is no way to the goal at the moment.
+    shut: String,
+    shut_s: f64,
+    looking: bool,
+    /// The way there is planned and driven at [`TIGHT_MARGIN_M`].
+    tight: bool,
     /// The pose the base has pulled in to, from [`PULL_IN_M`] back, or is pulling in to.
     pulled_in: Option<Pose2d>,
     pull_s: f64,
@@ -147,28 +180,40 @@ pub struct Autonomy {
 struct Progress {
     least_m: Option<f64>,
     since_s: f64,
+    waited_s: f64,
     detours: u32,
+    been: HashSet<(i64, i64)>,
 }
 
 impl Progress {
-    /// Counts `dt` more seconds; true when the path has not got shorter for [`STALL_S`].
-    fn stalled(&mut self, dt: f64, path: Option<&Path2d>, at: Pose2d) -> bool {
-        self.since_s += dt;
+    /// Counts `dt` more seconds, of waiting if the way is `shut`; true when the path has not got
+    /// shorter for too long.
+    fn stalled(&mut self, dt: f64, shut: bool, path: Option<&Path2d>, at: Pose2d) -> bool {
+        if shut {
+            self.waited_s += dt;
+        } else {
+            self.since_s += dt;
+        }
+        let place = |m: f64| (m / PLACE_M).floor() as i64;
+        if self.been.insert((place(at.x_m), place(at.y_m))) {
+            self.detours = 0;
+        }
         if let Some(path) = path {
             let done = path
                 .closest_point(Vec3::new(at.x_m, at.y_m, 0.0))
                 .map_or(0.0, |c| c.arc_length_m);
             let left = path.length_m() - done;
             let least = self.least_m.unwrap_or(f64::INFINITY);
-            // A way that turned out to be shut makes for a longer one, a few times at most.
+            // A way that turned out to be shut makes for a longer one.
             let detour = left > least + DETOUR_M && self.detours < MAX_DETOURS;
             if left < least - PROGRESS_M || detour {
                 self.detours += detour as u32;
                 self.least_m = Some(left);
                 self.since_s = 0.0;
+                self.waited_s = 0.0;
             }
         }
-        self.since_s > STALL_S
+        self.since_s > STALL_S || self.waited_s > SHUT_STALL_S
     }
 }
 
@@ -201,6 +246,9 @@ impl Autonomy {
             estimate: Pose2d::new(0.0, 0.0, 0.0),
             obstacles: grid.clone(),
             heights: vec![0.0; cells * cells],
+            in_plane: vec![false; cells * cells],
+            scan: None,
+            moved: Vec::new(),
             viewed: vec![false; cells * cells],
             merged: grid,
             costmap: None,
@@ -232,6 +280,10 @@ impl Autonomy {
             recovery_s: 0.0,
             blocked_s: 0.0,
             progress: Progress::default(),
+            shut: String::new(),
+            shut_s: 0.0,
+            looking: false,
+            tight: false,
             pulled_in: None,
             pull_s: 0.0,
             done_count: 0,
@@ -258,6 +310,9 @@ impl Autonomy {
             self.map_version += 1;
         }
         self.on_odometry(odom);
+        self.scan = Some(scan.clone());
+        self.clear_gone();
+        self.find_moved();
     }
 
     /// Moves the estimate with odometry since the last keyframe.
@@ -292,6 +347,7 @@ impl Autonomy {
                 changed |= self.obstacles.apply_occupied(cell, DEPTH_HIT);
                 let i = cell.y as usize * self.obstacles.width() + cell.x as usize;
                 self.heights[i] = self.heights[i].max(height);
+                self.in_plane[i] = self.in_plane[i] || self.beside(at, GONE_RANGE_M).0;
             } else if *hit && height <= OBSTACLE_MIN_Z && range < DEPTH_MAX_M {
                 // Floor seen under a table top does not clear the top.
                 let i = cell.y as usize * self.obstacles.width() + cell.x as usize;
@@ -343,13 +399,121 @@ impl Autonomy {
                 changed |= self.obstacles.apply_free(cell, DEPTH_THROUGH);
                 if self.obstacles.probability(cell).unwrap_or(0.0) < 0.5 {
                     self.heights[i] = 0.0;
+                    self.in_plane[i] = false;
                 }
             }
         }
         changed
     }
 
-    /// The SLAM grid with depth obstacles on top: what the robot plans on.
+    /// How the last scan passes map point `at`, up to `range_m` away: whether it has a return within
+    /// [`BESIDE_M`] of it, and whether all beams that close to it go on beyond.
+    fn beside(&self, at: Vec3, range_m: f64) -> (bool, bool) {
+        let Some(scan) = &self.scan else {
+            return (false, false);
+        };
+        let p = (self.estimate.compose(lidar_from_base()).inverse()).transform_point(at);
+        let d = p.x.hypot(p.y);
+        if d <= BESIDE_M || d > range_m {
+            return (false, false);
+        }
+        let n = scan.ranges_m.len() as isize;
+        let middle = (p.y.atan2(p.x) - scan.angle_min_rad) / scan.angle_increment_rad;
+        let half = ((BESIDE_M / d).asin() / scan.angle_increment_rad) as isize;
+        let (mut near, mut past) = (false, true);
+        for k in -half..=half {
+            let r = scan.ranges_m[(middle.round() as isize + k).rem_euclid(n) as usize];
+            near |= (r - d).abs() < BESIDE_M;
+            past &= r > d + BESIDE_M;
+        }
+        (near, past)
+    }
+
+    /// Takes people who have walked on off the depth camera's layer. The camera itself clears only
+    /// what it sees past at the full height it was seen at, which it cannot for someone tall.
+    fn clear_gone(&mut self) {
+        let e = self.estimate;
+        let Some(here) = (self.obstacles).world_to_grid(Vec3::new(e.x_m, e.y_m, 0.0)) else {
+            return;
+        };
+        let (w, h) = (
+            self.obstacles.width() as isize,
+            self.obstacles.height() as isize,
+        );
+        let r = (GONE_RANGE_M / RESOLUTION_M) as isize;
+        for y in (here.y - r).max(0)..=(here.y + r).min(h - 1) {
+            for x in (here.x - r).max(0)..=(here.x + r).min(w - 1) {
+                let i = (y * w + x) as usize;
+                let cell = GridCoord { x, y };
+                if !self.in_plane[i]
+                    || !self
+                        .beside(self.obstacles.grid_to_world(cell), GONE_RANGE_M)
+                        .1
+                {
+                    continue;
+                }
+                self.costmap_dirty |= self.obstacles.apply_free(cell, DEPTH_THROUGH);
+                if self.obstacles.probability(cell).unwrap_or(0.0) < 0.5 {
+                    self.heights[i] = 0.0;
+                    self.in_plane[i] = false;
+                }
+            }
+        }
+    }
+
+    /// Forgets the depth camera's layer further than [`FORGET_BEYOND_M`] from the robot.
+    fn forget_far(&mut self) {
+        let here = self.estimate;
+        for i in 0..self.heights.len() {
+            let cell = coord(i, self.obstacles.width());
+            let at = self.obstacles.grid_to_world(cell);
+            if (at.x - here.x_m).hypot(at.y - here.y_m) > FORGET_BEYOND_M {
+                self.obstacles.reset(cell);
+                self.heights[i] = 0.0;
+                self.in_plane[i] = false;
+            }
+        }
+        self.costmap_dirty = true;
+    }
+
+    /// Finds where the last scan sees something on floor the map has as free.
+    fn find_moved(&mut self) {
+        let Some(scan) = &self.scan else {
+            return;
+        };
+        let sensor = self.estimate.compose(lidar_from_base());
+        let grid = self.slam.grid();
+        let mut moved = Vec::new();
+        for (i, &r) in scan.ranges_m.iter().enumerate() {
+            if r > scan.range_max_m {
+                continue;
+            }
+            let a = scan.angle_min_rad + i as f64 * scan.angle_increment_rad;
+            let at = sensor.transform_point(Vec3::new(r * a.cos(), r * a.sin(), 0.0));
+            let Some(cell) = grid.world_to_grid(at) else {
+                continue;
+            };
+            if !grid.is_free(cell) || moved.last() == Some(&cell) {
+                continue;
+            }
+            let n = MOVED_CELLS;
+            let mapped = (-n..=n)
+                .flat_map(|dy| (-n..=n).map(move |dx| (dx, dy)))
+                .any(|(dx, dy)| {
+                    grid.is_occupied(GridCoord {
+                        x: cell.x + dx,
+                        y: cell.y + dy,
+                    })
+                });
+            if !mapped {
+                moved.push(cell);
+            }
+        }
+        self.costmap_dirty |= moved != self.moved;
+        self.moved = moved;
+    }
+
+    /// The SLAM grid with depth obstacles, and what has just moved, on top: what the robot plans on.
     pub fn merged_grid(&mut self) -> &OccupancyGrid {
         self.refresh();
         &self.merged
@@ -660,6 +824,19 @@ impl Autonomy {
         self.costmap.as_ref()
     }
 
+    fn margin(&self) -> f64 {
+        if self.tight {
+            TIGHT_MARGIN_M
+        } else {
+            MARGIN_M
+        }
+    }
+
+    fn set_tight(&mut self, tight: bool) {
+        self.costmap_dirty |= self.tight != tight;
+        self.tight = tight;
+    }
+
     fn refresh(&mut self) {
         if !self.costmap_dirty {
             return;
@@ -672,8 +849,11 @@ impl Autonomy {
                 merged.apply_occupied(coord(i, width), 4.0);
             }
         }
+        for &cell in &self.moved {
+            merged.apply_occupied(cell, 6.0);
+        }
         self.merged = merged;
-        self.costmap = Costmap::from_occupancy(&self.merged, &costmap_config())
+        self.costmap = Costmap::from_occupancy(&self.merged, &costmap_config(self.margin()))
             .ok()
             .map(|mut c| {
                 // The planner and the local planner pass inscribed cells; the robot's centre there
@@ -702,6 +882,10 @@ impl Autonomy {
         self.recovery_s = 0.0;
         self.blocked_s = 0.0;
         self.progress = Progress::default();
+        self.shut.clear();
+        self.shut_s = 0.0;
+        self.looking = false;
+        self.set_tight(false);
         self.done_count = 0;
         self.arrived = false;
         self.explorer = Explorer::new(explorer_config());
@@ -710,6 +894,26 @@ impl Autonomy {
         } else {
             NavState::Driving
         };
+    }
+
+    /// With no way to the goal: stands still, or looks round where the corners have room.
+    fn wait(&mut self) -> (f64, f64) {
+        let corner = (HALF_SIZE[0] as f64).hypot(HALF_SIZE[1] as f64) + TIGHT_MARGIN_M;
+        let room = self.scan.as_ref().is_some_and(|scan| {
+            let lidar = lidar_from_base();
+            scan.ranges_m.iter().enumerate().all(|(i, &r)| {
+                let a = scan.angle_min_rad + i as f64 * scan.angle_increment_rad;
+                let p = lidar.transform_point(Vec3::new(r * a.cos(), r * a.sin(), 0.0));
+                p.x.hypot(p.y) > corner
+            })
+        });
+        let w = if self.looking && room {
+            LOOK_ROUND_RAD_S
+        } else {
+            0.0
+        };
+        self.command = VelocityCommand2d::new(0.0, w);
+        (0.0, w)
     }
 
     /// The base command for this control step (m/s, rad/s).
@@ -760,8 +964,18 @@ impl Autonomy {
             return (0.0, 0.0);
         }
         if let Task::GoTo { .. } = self.task {
-            if !self.arrived && self.progress.stalled(dt, self.path.as_ref(), self.estimate) {
-                return self.give_up("no progress towards the goal");
+            let shut = !self.shut.is_empty();
+            if !self.arrived
+                && self
+                    .progress
+                    .stalled(dt, shut, self.path.as_ref(), self.estimate)
+            {
+                let reason = std::mem::take(&mut self.shut);
+                return self.give_up(if reason.is_empty() {
+                    "no progress towards the goal"
+                } else {
+                    &reason
+                });
             }
         }
         if self.recovery_s > 0.0 {
@@ -774,9 +988,32 @@ impl Autonomy {
             return (-0.12, 0.0);
         }
         self.replan_in -= dt;
-        if self.replan_in <= 0.0 || self.path.is_none() {
+        if self.replan_in <= 0.0 || (self.path.is_none() && self.shut.is_empty()) {
             self.replan_in = REPLAN_S;
-            if let Err(reason) = self.replan() {
+            self.set_tight(false);
+            let mut planned = self.replan();
+            if planned.is_err() && matches!(self.task, Task::GoTo { face: false, .. }) {
+                self.set_tight(true);
+                planned = self.replan();
+            }
+            self.shut.clear();
+            if planned.is_ok() {
+                self.shut_s = 0.0;
+                self.looking = false;
+            }
+            if let Err(reason) = planned {
+                if let Task::GoTo { face: false, .. } = self.task {
+                    // Someone may be standing in the way: wait, until it counts as no progress.
+                    self.shut_s += REPLAN_S;
+                    if self.shut_s >= FORGET_S {
+                        self.shut_s = 0.0;
+                        self.looking = true;
+                        self.forget_far();
+                    }
+                    self.shut = reason;
+                    self.path = None;
+                    return self.wait();
+                }
                 if let Task::Explore = self.task {
                     if reason == "explored" {
                         // Done only when no frontier is left for a few replans in a row: a
@@ -797,7 +1034,7 @@ impl Autonomy {
             }
         }
         let Some(path) = self.path.clone() else {
-            return (0.0, 0.0);
+            return self.wait();
         };
         // The pose asked for, which the planner may stop short of when it is closer to
         // something than it keeps (the last stretch is docked).
@@ -1183,10 +1420,10 @@ fn reachable_near(costmap: &Costmap, start: Vec3, goal: Vec3, radius_m: f64) -> 
     })
 }
 
-fn costmap_config() -> CostmapConfig {
+fn costmap_config(margin_m: f64) -> CostmapConfig {
     CostmapConfig {
-        inscribed_radius_m: FOOTPRINT_R as f64 + MARGIN_M,
-        inflation_radius_m: FOOTPRINT_R as f64 + MARGIN_M + 0.5,
+        inscribed_radius_m: FOOTPRINT_R as f64 + margin_m,
+        inflation_radius_m: FOOTPRINT_R as f64 + margin_m + 0.5,
         cost_scaling_factor: 4.0,
         ..CostmapConfig::default()
     }
@@ -1202,7 +1439,7 @@ fn explorer_config() -> ExplorerConfig {
             fov_rad: std::f64::consts::TAU,
             rays: 180,
         },
-        costmap: costmap_config(),
+        costmap: costmap_config(MARGIN_M),
         policy: ScorePolicy::InformationGain {
             distance_weight: 4.0,
         },

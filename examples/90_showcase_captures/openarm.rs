@@ -1,30 +1,27 @@
 //! OpenArm v2 bimanual-control showcase source and capture.
 //!
-//! The two official arms run a purposeful pick / relay / place cycle: the
-//! right arm reaches down to a block resting on the workbench, closes its
-//! gripper, lifts it, carries it to a mid-table relay point and sets it back
-//! down, then withdraws; only once it is clear does the left arm reach down,
-//! close on the same block, lift it, carry it to a marked target pad, and
-//! set it down. Every keypose below is an inverse-kinematics solution
-//! (solved offline against the real URDF chain, see
-//! `docs/media/showcase-openarm.json` provenance) placing the gripper on the
-//! block, the relay point or the pad. Between keyposes the gripper moves in a
-//! straight line, solved by IK every control step with the arm's spare degree
-//! of freedom pulled toward a hanging posture (see `openarm_path`); blending
-//! the keyposes in joint space had the hands sweep along arcs with the elbows
-//! thrown up at shoulder height. The block is a real
-//! dynamic Rapier body throughout: each contact-gated grasp (two distinct
-//! fingertip contacts on the block, see
-//! [`rne_ai::UrdfSceneSim::named_child_has_distinct_dual_contact`]) switches
-//! it to a kinematic pose-follower parented to whichever gripper is holding
-//! it, and each release hands it back to ordinary dynamics so it actually
-//! drops and settles under gravity, both at the relay point and on the pad.
+//! The right arm takes an upright canister off the workbench, lifts it and holds
+//! it out over the middle of the bench. The left arm comes in from the other side
+//! and grips it lower down; only then does the right hand let go and back away.
+//! The left arm sets the canister down on the target pad and withdraws.
+//!
+//! The waypoints are world positions of the point between the fingertips. The
+//! gripper moves between them in straight lines, solved by IK every control step
+//! (see `openarm_path`). The joints are driven by force-limited PD efforts on
+//! delayed joint feedback, with the arm's weight fed forward so that it does not
+//! sag below its path.
+//!
+//! The canister is a real dynamic Rapier body. While a gripper holds it, it is a
+//! kinematic follower of that gripper's palm: a grasp starts only once two
+//! distinct fingertip sensors touch it (see
+//! [`rne_ai::UrdfSceneSim::named_child_has_distinct_dual_contact`]), and letting
+//! go hands it back to ordinary dynamics on the pad.
 
 use super::media::{
     capture_frames, push_box, push_box_material, CameraEvidence, CaptureFrame, ShowcaseMetadata,
     SimulationEvidence,
 };
-use super::openarm_path::{plan_arm, ArmSolver, ARM_JOINTS};
+use super::openarm_path::{plan_arm, ArmSolver, Waypoint, ARM_JOINTS};
 use anyhow::{Context, Result};
 use rne_ai::{
     build_visual_render_scene, UrdfJointFeedbackSensorConfig, UrdfJointPdEffortTarget,
@@ -47,9 +44,9 @@ use std::path::{Path, PathBuf};
 
 const ENVIRONMENT_ID: &str = "openarm";
 const LAB: &str = "assets/environments/openarm_lab/lab.glb";
-const SUBJECT: &str = "Official OpenArm v2 bimanual pick, relay, and place";
-const CAPTURE_STEPS: u64 = 1_400;
-const CAPTURE_FRAME_COUNT: usize = 70;
+const SUBJECT: &str = "Official OpenArm v2 bimanual pick, handover, and place";
+const CAPTURE_STEPS: u64 = 960;
+const CAPTURE_FRAME_COUNT: usize = 80;
 const CAPTURE_STRIDE: u64 = CAPTURE_STEPS / CAPTURE_FRAME_COUNT as u64;
 const PHYSICS_SUBSTEPS_PER_CONTROL_STEP: usize = 19;
 const JOINT_FEEDBACK_STREAM: StreamId = StreamId::new(9_090);
@@ -73,10 +70,10 @@ const CAMERA: CameraEvidence = CameraEvidence {
     pitch_rad: 1.14,
     // 1.05 m framed the torso out of the top and pushed the robot against the
     // right edge, leaving most of the image empty table.
-    distance_m: 1.62,
+    distance_m: 1.28,
 };
 
-/// Name of the dynamic block the right arm picks up and the left arm places.
+/// The canister the right arm picks up and the left arm places.
 const BLOCK_NAME: &str = "openarm_part_right";
 /// Palm-equivalent link each gripper's grasp follower frame is parented to.
 const RIGHT_PALM: &str = "openarm_right_ee_base_link";
@@ -102,20 +99,14 @@ const FINGER_TIP_OFFSET_M: [f64; 3] = [0.0, 0.0, -0.065];
 const FINGER_SENSOR_SIZE_M: [f64; 3] = [0.032, 0.030, 0.034];
 const RIGHT_GRASP_FRAME: &str = "openarm_right_grasp_frame";
 const LEFT_GRASP_FRAME: &str = "openarm_left_grasp_frame";
-/// Steps during which the closing right gripper is checked for the
-/// contact-gated pick grasp off the workbench.
-const RIGHT_GRASP_WINDOW: (u64, u64) = (255, 320);
-/// Step at which the right gripper releases the block back to ordinary
-/// dynamics at the mid-table relay point. Lands exactly where `RIGHT_MID_OPEN`
-/// finishes opening the fingers, so the block drops the instant it is clear
-/// of them instead of being dragged a few more steps by an already-open hand.
-const RIGHT_RELEASE_STEP: u64 = 620;
-/// Steps during which the closing left gripper is checked for the
-/// contact-gated re-grasp at the relay point.
-const LEFT_REGRASP_WINDOW: (u64, u64) = (835, 890);
-/// Step at which the left gripper releases the block back to ordinary
-/// dynamics on the target pad, matching `PLACE_L_OPEN`'s finger timing.
-const LEFT_RELEASE_STEP: u64 = 1_210;
+/// When the right gripper has closed on the canister, when the left one has at
+/// the handover, and when each lets go. A grasp may be made from
+/// [`GRASP_WINDOW_STEPS`] before the fingers have closed until as long after.
+const RIGHT_CLOSED_STEP: u64 = 175;
+const LEFT_CLOSED_STEP: u64 = 445;
+const RIGHT_LET_GO_STEP: u64 = 485;
+const LEFT_LET_GO_STEP: u64 = 760;
+const GRASP_WINDOW_STEPS: u64 = 8;
 
 const LEFT_LINKS: [&str; 9] = [
     "openarm_left_link1",
@@ -162,228 +153,101 @@ struct BimanualPose {
     right: [f64; 9],
 }
 
-/// A single arm's 9 commanded joint positions: 7 arm joints followed by the
-/// two mimicked finger joints.
-type ArmPose = [f64; 9];
+/// Finger opening that just closes on the canister, and wide open.
+const FINGER_HOLD_RAD: f64 = 0.17;
+const FINGER_OPEN_RAD: f64 = 0.55;
 
-// Joint 3's travel stops at +-pi/2 and joint 6's at +-pi/4, and several poses
-// sit exactly on those stops, which is why the constants appear among
-// otherwise unremarkable decimals.
-//
-// Every named pose below is an inverse-kinematics solution against the real
-// OpenArm v2 URDF chain (solved offline; see the module doc comment), so the
-// commanded fingertip midpoint actually lands on the block or the pad instead
-// of an arbitrary joint-space guess. `READY` is the exception and is authored:
-// it is where the arms rest, and a solved reach held there loads the shoulder
-// hard enough that the servos track it 0.66 rad out.
-const READY_R: ArmPose = [
-    0.0,
-    0.0,
-    0.0,
-    std::f64::consts::FRAC_PI_2,
-    0.0,
-    0.0,
-    0.0,
-    -0.55,
-    -0.55,
-];
-const HOVER_PICK_R: ArmPose = [
-    1.4826,
-    0.9187,
-    -std::f64::consts::FRAC_PI_2,
-    1.2899,
-    0.0000,
-    0.3712,
-    1.4826,
-    -0.55,
-    -0.55,
-];
-const PICK_R_OPEN: ArmPose = [
-    1.1619,
-    0.7848,
-    -std::f64::consts::FRAC_PI_2,
-    1.0612,
-    0.0000,
-    0.2765,
-    1.1619,
-    -0.55,
-    -0.55,
-];
-const PICK_R_CLOSED: ArmPose = [
-    1.1619,
-    0.7848,
-    -std::f64::consts::FRAC_PI_2,
-    1.0612,
-    0.0000,
-    0.2765,
-    1.1619,
-    -0.08,
-    -0.08,
-];
-const LIFT_R_CLOSED: ArmPose = [
-    1.4601, 0.9184, -1.5345, 1.2899, -0.0236, 0.3711, 1.4975, -0.08, -0.08,
-];
-// A true mid-air hand-to-hand meet left the two wrists visually fused into
-// one silhouette from the showcase camera, no matter how the elbows were
-// posed: the two arm bases sit only 6.2 cm apart, so any point both
-// grippers can reach at once puts their hands almost exactly on top of each
-// other on screen. Instead the right arm carries the block to a mid-table
-// relay point and sets it down there (a real gravity drop, released back to
-// ordinary dynamics), withdraws, and only then does the left arm reach down
-// and pick it up on its own -- two clearly separated, individually legible
-// pick/place actions instead of one crowded simultaneous one.
-const RIGHT_HOVER_MID_CLOSED: ArmPose = [
-    1.4162,
-    0.1250,
-    -1.4569,
-    1.1286,
-    -0.2023,
-    std::f64::consts::FRAC_PI_4,
-    std::f64::consts::FRAC_PI_2,
-    -0.08,
-    -0.08,
-];
-const RIGHT_MID_CLOSED: ArmPose = [
-    0.9765,
-    -0.0034,
-    -1.1562,
-    0.8793,
-    -0.6062,
-    std::f64::consts::FRAC_PI_4,
-    1.4308,
-    -0.08,
-    -0.08,
-];
-const RIGHT_MID_OPEN: ArmPose = [
-    0.9765,
-    -0.0034,
-    -1.1562,
-    0.8793,
-    -0.6062,
-    std::f64::consts::FRAC_PI_4,
-    1.4308,
-    -0.55,
-    -0.55,
-];
-const RIGHT_HOVER_MID_OPEN: ArmPose = [
-    1.4162,
-    0.1250,
-    -1.4569,
-    1.1286,
-    -0.2023,
-    std::f64::consts::FRAC_PI_4,
-    std::f64::consts::FRAC_PI_2,
-    -0.55,
-    -0.55,
-];
+/// The elbow-down postures the spare degree of freedom is pulled toward; the left
+/// arm mirrors the right.
+const REST_R: [f64; ARM_JOINTS] = [-0.06, 0.79, -0.11, 1.86, 0.83, 0.26, -0.29];
+const REST_L: [f64; ARM_JOINTS] = [0.06, -0.79, 0.11, 1.86, -0.83, -0.26, 0.29];
 
-const READY_L: ArmPose = [
-    0.0,
-    0.0,
-    0.0,
-    std::f64::consts::FRAC_PI_2,
-    0.0,
-    0.0,
-    0.0,
-    0.55,
-    0.55,
-];
-const LEFT_HOVER_MID_OPEN: ArmPose = [
-    -1.4826,
-    -0.1288,
-    std::f64::consts::FRAC_PI_2,
-    1.1286,
-    -0.0000,
-    -std::f64::consts::FRAC_PI_4,
-    -1.4826,
-    0.55,
-    0.55,
-];
-const LEFT_MID_OPEN: ArmPose = [
-    -0.9765,
-    0.0034,
-    1.1562,
-    0.8793,
-    0.6062,
-    -std::f64::consts::FRAC_PI_4,
-    -1.4308,
-    0.55,
-    0.55,
-];
-const LEFT_MID_CLOSED: ArmPose = [
-    -0.9765,
-    0.0034,
-    1.1562,
-    0.8793,
-    0.6062,
-    -std::f64::consts::FRAC_PI_4,
-    -1.4308,
-    0.08,
-    0.08,
-];
-const LEFT_HOVER_MID_CLOSED: ArmPose = [
-    -1.4162,
-    -0.1250,
-    1.4569,
-    1.1286,
-    0.2023,
-    -std::f64::consts::FRAC_PI_4,
-    -std::f64::consts::FRAC_PI_2,
-    0.08,
-    0.08,
-];
-const HOVER_PLACE_L_CLOSED: ArmPose = [
-    -1.3504,
-    -0.9100,
-    1.3566,
-    1.2899,
-    0.1402,
-    -0.3654,
-    -std::f64::consts::FRAC_PI_2,
-    0.08,
-    0.08,
-];
-const PLACE_L_CLOSED: ArmPose = [
-    -1.0677, -0.7787, 1.3885, 1.0613, 0.1344, -0.2719, -1.2328, 0.08, 0.08,
-];
-const PLACE_L_OPEN: ArmPose = [
-    -1.0677, -0.7787, 1.3885, 1.0613, 0.1344, -0.2719, -1.2328, 0.55, 0.55,
-];
-const HOVER_PLACE_L_OPEN: ArmPose = [
-    -1.3565, -0.9108, 1.3666, 1.2899, 0.1335, -0.3660, -1.5667, 0.55, 0.55,
-];
+/// The hands hold the canister this far above and below its middle, so that both
+/// fit on it at once during the handover.
+const RIGHT_ABOVE_MID_M: f64 = 0.055;
+const LEFT_BELOW_MID_M: f64 = 0.045;
+/// The canister's middle where it starts, at the handover and on the pad (which
+/// it is released a millimetre above).
+const PICK_MID_M: [f64; 3] = [-0.25, 0.500, 0.34];
+const HANDOVER_MID_M: [f64; 3] = [0.0, 0.600, 0.36];
+const PLACE_MID_M: [f64; 3] = [0.25, 0.513, 0.30];
+/// At the handover each gripper comes in from its own side.
+const HANDOVER_YAW_RAD: f64 = 0.75;
+/// How far a gripper backs straight out before it turns or lifts.
+const CLEARANCE_M: f64 = 0.10;
 
-/// Right-arm keyframes: reach out and down to the block, close, lift, carry
-/// to the mid-table relay point, set it down, withdraw, and return home.
-const RIGHT_KEYFRAMES: &[(u64, ArmPose)] = &[
-    (0, READY_R),
-    (150, HOVER_PICK_R),
-    (260, PICK_R_OPEN),
-    (320, PICK_R_CLOSED),
-    (420, LIFT_R_CLOSED),
-    (520, RIGHT_HOVER_MID_CLOSED),
-    (580, RIGHT_MID_CLOSED),
-    (620, RIGHT_MID_OPEN),
-    (680, RIGHT_HOVER_MID_OPEN),
-    (760, READY_R),
-    (CAPTURE_STEPS, READY_R),
-];
-/// Left-arm keyframes: wait for the right arm to set the block down and
-/// withdraw, reach down to the relay point, close on it, lift, carry to the
-/// target pad, place it, release, withdraw, and return home.
-const LEFT_KEYFRAMES: &[(u64, ArmPose)] = &[
-    (0, READY_L),
-    (760, READY_L),
-    (800, LEFT_HOVER_MID_OPEN),
-    (840, LEFT_MID_OPEN),
-    (890, LEFT_MID_CLOSED),
-    (970, LEFT_HOVER_MID_CLOSED),
-    (1_080, HOVER_PLACE_L_CLOSED),
-    (1_150, PLACE_L_CLOSED),
-    (1_210, PLACE_L_OPEN),
-    (1_270, HOVER_PLACE_L_OPEN),
-    (CAPTURE_STEPS, READY_L),
-];
+const fn waypoint(step: u64, grip_m: [f64; 3], yaw_rad: f64, finger_rad: f64) -> Waypoint {
+    Waypoint {
+        step,
+        grip_m,
+        yaw_rad,
+        finger_rad,
+    }
+}
+
+/// Right arm: reach round the canister, close, lift, hold it out, let go once the
+/// left hand has it, back away and return.
+fn right_waypoints() -> Vec<Waypoint> {
+    let [x, mid, z] = PICK_MID_M;
+    let y = mid + RIGHT_ABOVE_MID_M;
+    let [hx, hmid, hz] = HANDOVER_MID_M;
+    let hy = hmid + RIGHT_ABOVE_MID_M;
+    let away = [
+        hx - CLEARANCE_M * HANDOVER_YAW_RAD.sin(),
+        hy,
+        hz - CLEARANCE_M * HANDOVER_YAW_RAD.cos(),
+    ];
+    let ready = [-0.30, 0.62, 0.25];
+    vec![
+        waypoint(0, ready, 0.0, 0.35),
+        waypoint(80, [x, y, z - CLEARANCE_M], 0.0, FINGER_OPEN_RAD),
+        waypoint(140, [x, y, z], 0.0, FINGER_OPEN_RAD),
+        waypoint(RIGHT_CLOSED_STEP, [x, y, z], 0.0, FINGER_HOLD_RAD),
+        waypoint(230, [x, y + 0.10, z], 0.0, FINGER_HOLD_RAD),
+        waypoint(330, [hx, hy, hz], HANDOVER_YAW_RAD, FINGER_HOLD_RAD),
+        waypoint(
+            RIGHT_LET_GO_STEP,
+            [hx, hy, hz],
+            HANDOVER_YAW_RAD,
+            FINGER_HOLD_RAD,
+        ),
+        waypoint(520, [hx, hy, hz], HANDOVER_YAW_RAD, FINGER_OPEN_RAD),
+        waypoint(580, away, HANDOVER_YAW_RAD, FINGER_OPEN_RAD),
+        waypoint(690, ready, 0.0, 0.35),
+        waypoint(CAPTURE_STEPS, ready, 0.0, 0.35),
+    ]
+}
+
+/// Left arm: come in from the other side, close, carry the canister to the pad,
+/// set it down, let go, back away and return.
+fn left_waypoints() -> Vec<Waypoint> {
+    let [hx, hmid, hz] = HANDOVER_MID_M;
+    let hy = hmid - LEFT_BELOW_MID_M;
+    let yaw = -HANDOVER_YAW_RAD;
+    let before = [
+        hx - CLEARANCE_M * yaw.sin(),
+        hy,
+        hz - CLEARANCE_M * yaw.cos(),
+    ];
+    let [px, pmid, pz] = PLACE_MID_M;
+    let py = pmid - LEFT_BELOW_MID_M;
+    let ready = [0.30, 0.62, 0.25];
+    vec![
+        waypoint(0, ready, 0.0, 0.35),
+        waypoint(230, ready, 0.0, 0.35),
+        waypoint(340, before, yaw, FINGER_OPEN_RAD),
+        waypoint(410, [hx, hy, hz], yaw, FINGER_OPEN_RAD),
+        waypoint(LEFT_CLOSED_STEP, [hx, hy, hz], yaw, FINGER_HOLD_RAD),
+        waypoint(580, [hx, hy, hz], yaw, FINGER_HOLD_RAD),
+        waypoint(680, [px, py + 0.09, pz], 0.0, FINGER_HOLD_RAD),
+        waypoint(750, [px, py, pz], 0.0, FINGER_HOLD_RAD),
+        waypoint(LEFT_LET_GO_STEP, [px, py, pz], 0.0, FINGER_HOLD_RAD),
+        waypoint(790, [px, py, pz], 0.0, FINGER_OPEN_RAD),
+        waypoint(850, [px, py, pz - CLEARANCE_M], 0.0, FINGER_OPEN_RAD),
+        waypoint(930, ready, 0.0, 0.35),
+        waypoint(CAPTURE_STEPS, ready, 0.0, 0.35),
+    ]
+}
 
 /// Runs a force-limited OpenArm bimanual joint-space cycle and optionally
 /// renders evenly sampled post-step states using the same Rapier rollout.
@@ -447,7 +311,7 @@ pub fn run(repo_root: &Path, capture: bool) -> Result<ShowcaseMetadata> {
     );
     anyhow::ensure!(
         first.regrasp_step.is_some(),
-        "OpenArm left gripper never achieved a contact-gated re-grasp at the relay point"
+        "OpenArm left gripper never achieved a contact-gated re-grasp at the handover"
     );
     anyhow::ensure!(
         first.released,
@@ -469,7 +333,7 @@ pub fn run(repo_root: &Path, capture: bool) -> Result<ShowcaseMetadata> {
                 // The arms sit at y = 0.698; focusing 0.20 m below them and
                 // 0.25 m along +z put the robot off to one side of its own
                 // showcase. Focus between the shoulders and the work area.
-                focus: Vec3::new(0.0, 0.56, 0.26),
+                focus: Vec3::new(0.02, 0.57, 0.24),
                 yaw_rad: CAMERA.yaw_rad,
                 pitch_rad: CAMERA.pitch_rad,
                 distance_m: CAMERA.distance_m,
@@ -488,16 +352,16 @@ pub fn run(repo_root: &Path, capture: bool) -> Result<ShowcaseMetadata> {
         schema_version: 1,
         environment_id: ENVIRONMENT_ID,
         subject: SUBJECT,
-        visual_state_sync: "Official OpenArm link visuals, the workbench dressing, and the latency/error/effort HUD are rebuilt from the same post-Rapier fixed-step state; the carried block is a real dynamic Rapier body that switches to a kinematic pose-follower only after a contact-gated grasp and is handed back to ordinary dynamics on release.",
+        visual_state_sync: "Official OpenArm link visuals, the workbench dressing, and the latency/error/effort HUD are rebuilt from the same post-Rapier fixed-step state; the carried canister is a real dynamic Rapier body that switches to a kinematic pose-follower only after a contact-gated grasp and is handed back to ordinary dynamics on release.",
         simulation: SimulationEvidence {
-            scenario: "OpenArm v2 bimanual pick / relay / place under delayed joint-feedback and portable PD-effort control",
+            scenario: "OpenArm v2 bimanual pick / handover / place under delayed joint-feedback and portable PD-effort control",
             steps: CAPTURE_STEPS,
             initial_state_digest: first.initial_digest,
             final_state_digest: first.final_digest,
             replay_final_state_digest: replay.final_digest,
             replay_match: true,
             outcome: format!(
-                "actuators={}; typed_feedback_decisions={}; sensor_samples={}; feedback_latency_ticks={}; max_tracking_error_rad={:.5}; saturated_channel_samples={}; left_ee_travel_m={:.4}; right_ee_travel_m={:.4}; left_gripper_aperture_change_m={:.4}; right_gripper_aperture_change_m={:.4}; max_final_proximal_joint_error_rad={:.5}; visual_mesh_parts={}; contact_gated_pick_grasp_step={}; contact_gated_relay_regrasp_step={}; block_released_to_dynamics={}",
+                "actuators={}; typed_feedback_decisions={}; sensor_samples={}; feedback_latency_ticks={}; max_tracking_error_rad={:.5}; saturated_channel_samples={}; left_ee_travel_m={:.4}; right_ee_travel_m={:.4}; left_gripper_aperture_change_m={:.4}; right_gripper_aperture_change_m={:.4}; max_final_proximal_joint_error_rad={:.5}; visual_mesh_parts={}; contact_gated_pick_grasp_step={}; contact_gated_handover_step={}; block_released_to_dynamics={}",
                 first.actuated_joint_count,
                 first.feedback_decisions,
                 first.sensor_samples,
@@ -561,17 +425,10 @@ struct Rollout {
     frames: Vec<CaptureFrame>,
 }
 
-/// Which gripper (if any) currently holds the block as a kinematic
-/// pose-follower. Transitions are gated on real fingertip contact.
-///
-/// The block passes through this state machine twice: the right gripper
-/// picks it off the workbench, carries it, and sets it back down (real
-/// gravity drop) at a mid-table relay point (`Carrier::None` again); only
-/// then does the left gripper reach down, re-grasp it under its own
-/// contact gate, carry it to the pad, and release it a final time.
+/// Which gripper, if any, the canister follows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Carrier {
-    /// Resting freely under ordinary dynamics (workbench, relay point, or pad).
+    /// Free, under ordinary dynamics.
     None,
     /// Kinematically following the right gripper's grasp frame.
     Right,
@@ -605,21 +462,35 @@ fn rollout(repo_root: &Path, capture: bool) -> Result<Rollout> {
     .context("install OpenArm bimanual joint-feedback sensor")?;
     let observation = sim.observe();
     let initial_digest = hash_physics_state(sim.world());
-    // Each arm's gripper glides in straight lines between the keyposes'
-    // gripper poses, solved by IK every step (see `openarm_path`).
-    let rest = |ready: ArmPose| -> [f64; ARM_JOINTS] { std::array::from_fn(|k| ready[k]) };
+    let right_solver = ArmSolver::new(&sim, "openarm_v2_right", RIGHT_PALM, REST_R)?;
+    let left_solver = ArmSolver::new(&sim, "openarm_v2_left", LEFT_PALM, REST_L)?;
     let right_plan = plan_arm(
-        &ArmSolver::new(&sim, "openarm_v2_right", RIGHT_PALM, rest(READY_R))?,
-        RIGHT_KEYFRAMES,
+        &right_solver,
+        &right_waypoints(),
         CAPTURE_STEPS,
+        -1.0,
         smooth,
     )?;
-    let left_plan = plan_arm(
-        &ArmSolver::new(&sim, "openarm_v2_left", LEFT_PALM, rest(READY_L))?,
-        LEFT_KEYFRAMES,
-        CAPTURE_STEPS,
-        smooth,
-    )?;
+    let left_plan = plan_arm(&left_solver, &left_waypoints(), CAPTURE_STEPS, 1.0, smooth)?;
+    let gravity = |pose: &BimanualPose| -> Result<Vec<f64>> {
+        Ok(left_solver
+            .gravity_effort_nm(&pose.left)?
+            .into_iter()
+            .chain(right_solver.gravity_effort_nm(&pose.right)?)
+            .collect())
+    };
+    // Start at the first waypoint, not at the model's zero pose, whose hands hang
+    // through the bench.
+    let start = left_plan[0]
+        .iter()
+        .chain(&right_plan[0])
+        .zip(&link_order)
+        .map(|(position, link)| (link.as_str(), *position))
+        .collect::<Vec<_>>();
+    anyhow::ensure!(
+        sim.set_joint_positions(&start),
+        "OpenArm rejected its starting pose"
+    );
     let left_start = link_position(&sim, "openarm_left_ee_base_link")?;
     let right_start = link_position(&sim, "openarm_right_ee_base_link")?;
     let mut left_travel_m: f64 = 0.0;
@@ -660,22 +531,7 @@ fn rollout(repo_root: &Path, capture: bool) -> Result<Rollout> {
             feedback_decisions += 1;
             max_observation_age_ticks = max_observation_age_ticks.max(observation_age_ticks);
         }
-        let effort_targets = controller_targets
-            .iter()
-            .enumerate()
-            .map(|(index, target)| {
-                let profile = actuator_profile(index);
-                UrdfJointPdEffortTarget {
-                    link_name: target.link_name,
-                    target_position_rad: target.position,
-                    stiffness_nm_per_rad: profile.stiffness_nm_per_rad,
-                    damping_nm_s_per_rad: profile.damping_nm_s_per_rad,
-                    max_effort_nm: profile.max_effort_nm,
-                    max_velocity_rad_s: profile.max_velocity_rad_s,
-                    transmission_efficiency: 1.0,
-                }
-            })
-            .collect::<Vec<_>>();
+        let effort_targets = effort_targets(&controller_targets, &gravity(&pose)?);
         let applied = sim
             .step_joint_pd_effort_targets_substeps(
                 &effort_targets,
@@ -748,8 +604,8 @@ fn rollout(repo_root: &Path, capture: bool) -> Result<Rollout> {
         mesh_items = current_mesh_items;
     }
     let final_targets = targets_for_pose(&BimanualPose {
-        left: READY_L,
-        right: READY_R,
+        left: left_plan[CAPTURE_STEPS as usize],
+        right: right_plan[CAPTURE_STEPS as usize],
     });
     let max_final_proximal_joint_error_rad = final_targets
         .iter()
@@ -784,91 +640,57 @@ fn rollout(repo_root: &Path, capture: bool) -> Result<Rollout> {
     })
 }
 
-/// Advances the contact-gated pick / relay-drop / re-grasp / place state
-/// machine by one control step and returns the (possibly updated) carrier.
+/// Advances the grasp by one control step and returns who holds the canister.
 ///
-/// The block is a real dynamic Rapier body throughout. A grasp only occurs
-/// once two distinct fingertip sensors of the closing gripper are actually
-/// touching it ([`UrdfSceneSim::named_child_has_distinct_dual_contact`]);
-/// once gated, the block switches to a kinematic pose-follower parented to
-/// that gripper's palm frame so it rides along exactly. Each release hands
-/// it back to ordinary dynamics so it actually drops and settles under
-/// gravity, both at the mid-table relay point and on the final pad.
+/// Each grasp needs two distinct fingertip sensors of the closing gripper on the
+/// canister. At the handover the left gripper takes over while the right one is
+/// still closed on it, as a person would.
+///
+/// The held canister stays a dynamic body whose pose is set every step: the
+/// fingertip sensors are fixed bodies, which feel only dynamic ones.
 fn advance_grasp_state(sim: &mut UrdfSceneSim, carrier: Carrier, step: u64) -> Result<Carrier> {
     let mut carrier = carrier;
+    let closing = |closed_step: u64| step.abs_diff(closed_step) <= GRASP_WINDOW_STEPS;
     if carrier == Carrier::None
-        && (RIGHT_GRASP_WINDOW.0..=RIGHT_GRASP_WINDOW.1).contains(&step)
+        && closing(RIGHT_CLOSED_STEP)
         && sim.named_child_has_distinct_dual_contact(RIGHT_FINGER1, RIGHT_FINGER2, BLOCK_NAME)
     {
         anyhow::ensure!(
-            sim.add_named_child_frame_from_body(RIGHT_PALM, RIGHT_GRASP_FRAME, BLOCK_NAME),
-            "OpenArm right grasp follower frame failed"
-        );
-        anyhow::ensure!(
-            sim.set_named_body_kinematic(BLOCK_NAME, true),
-            "OpenArm block did not accept kinematic pick grasp"
-        );
-        anyhow::ensure!(
-            sim.set_named_collider_sensor(BLOCK_NAME, true),
-            "OpenArm block collider missing for pick grasp"
+            sim.add_named_child_frame_from_body(RIGHT_PALM, RIGHT_GRASP_FRAME, BLOCK_NAME)
+                && sim.set_named_collider_sensor(BLOCK_NAME, true),
+            "OpenArm right grasp could not take the canister"
         );
         carrier = Carrier::Right;
     }
-    if carrier == Carrier::Right && step >= RIGHT_RELEASE_STEP {
-        anyhow::ensure!(
-            sim.set_named_body_kinematic(BLOCK_NAME, false),
-            "OpenArm block did not release kinematic hold at the relay point"
-        );
-        anyhow::ensure!(
-            sim.set_named_collider_sensor(BLOCK_NAME, false),
-            "OpenArm block collider missing for the relay-point release"
-        );
-        carrier = Carrier::None;
-    }
-    if carrier == Carrier::None
-        && (LEFT_REGRASP_WINDOW.0..=LEFT_REGRASP_WINDOW.1).contains(&step)
+    if carrier == Carrier::Right
+        && closing(LEFT_CLOSED_STEP)
         && sim.named_child_has_distinct_dual_contact(LEFT_FINGER1, LEFT_FINGER2, BLOCK_NAME)
     {
         anyhow::ensure!(
             sim.add_named_child_frame_from_body(LEFT_PALM, LEFT_GRASP_FRAME, BLOCK_NAME),
-            "OpenArm left re-grasp follower frame failed"
-        );
-        anyhow::ensure!(
-            sim.set_named_body_kinematic(BLOCK_NAME, true),
-            "OpenArm block did not accept kinematic re-grasp"
-        );
-        anyhow::ensure!(
-            sim.set_named_collider_sensor(BLOCK_NAME, true),
-            "OpenArm block collider missing for the re-grasp"
+            "OpenArm left grasp could not take the canister"
         );
         carrier = Carrier::Left;
     }
-    if carrier == Carrier::Left && step >= LEFT_RELEASE_STEP {
+    let let_go = (carrier == Carrier::Right && step >= RIGHT_LET_GO_STEP)
+        || (carrier == Carrier::Left && step >= LEFT_LET_GO_STEP);
+    if let_go {
         anyhow::ensure!(
-            sim.set_named_body_kinematic(BLOCK_NAME, false),
-            "OpenArm block did not release kinematic hold on the pad"
-        );
-        anyhow::ensure!(
-            sim.set_named_collider_sensor(BLOCK_NAME, false),
-            "OpenArm block collider missing for the final release"
+            sim.set_named_body_kinematic(BLOCK_NAME, false)
+                && sim.set_named_collider_sensor(BLOCK_NAME, false),
+            "OpenArm could not release the canister"
         );
         carrier = Carrier::None;
     }
-    match carrier {
-        Carrier::Right => {
-            anyhow::ensure!(
-                sim.follow_named_body_to_frame(BLOCK_NAME, RIGHT_GRASP_FRAME),
-                "OpenArm block lost its right grasp follower frame"
-            );
-        }
-        Carrier::Left => {
-            anyhow::ensure!(
-                sim.follow_named_body_to_frame(BLOCK_NAME, LEFT_GRASP_FRAME),
-                "OpenArm block lost its left grasp follower frame"
-            );
-        }
-        Carrier::None => {}
-    }
+    let frame = match carrier {
+        Carrier::None => return Ok(carrier),
+        Carrier::Right => RIGHT_GRASP_FRAME,
+        Carrier::Left => LEFT_GRASP_FRAME,
+    };
+    anyhow::ensure!(
+        sim.follow_named_body_to_frame(BLOCK_NAME, frame),
+        "OpenArm lost the canister's grasp frame"
+    );
     Ok(carrier)
 }
 
@@ -948,29 +770,55 @@ fn disable_cross_arm_collisions(sim: &mut UrdfSceneSim) -> Result<()> {
     Ok(())
 }
 
+/// The PD targets for one control step. The PD law has no feed-forward term, so
+/// the effort that carries the arm's weight is added as the position offset that
+/// makes the spring produce it.
+fn effort_targets(
+    targets: &[UrdfJointPositionTarget<'static>],
+    gravity_effort_nm: &[f64],
+) -> Vec<UrdfJointPdEffortTarget<'static>> {
+    targets
+        .iter()
+        .zip(gravity_effort_nm)
+        .enumerate()
+        .map(|(index, (target, gravity_nm))| {
+            let profile = actuator_profile(index);
+            UrdfJointPdEffortTarget {
+                link_name: target.link_name,
+                target_position_rad: target.position + gravity_nm / profile.stiffness_nm_per_rad,
+                stiffness_nm_per_rad: profile.stiffness_nm_per_rad,
+                damping_nm_s_per_rad: profile.damping_nm_s_per_rad,
+                max_effort_nm: profile.max_effort_nm,
+                max_velocity_rad_s: profile.max_velocity_rad_s,
+                transmission_efficiency: 1.0,
+            }
+        })
+        .collect()
+}
+
 fn actuator_profile(index: usize) -> ActuatorProfile {
     match index % LEFT_LINKS.len() {
         0 | 1 => ActuatorProfile {
             stiffness_nm_per_rad: 69.0,
-            damping_nm_s_per_rad: 0.027,
+            damping_nm_s_per_rad: 2.0,
             max_effort_nm: 40.0,
             max_velocity_rad_s: 16.755,
         },
         2 | 3 => ActuatorProfile {
             stiffness_nm_per_rad: 36.0,
-            damping_nm_s_per_rad: 0.2,
+            damping_nm_s_per_rad: 1.0,
             max_effort_nm: 27.0,
             max_velocity_rad_s: 5.4454,
         },
         4 => ActuatorProfile {
             stiffness_nm_per_rad: 36.0,
-            damping_nm_s_per_rad: 0.2,
+            damping_nm_s_per_rad: 1.0,
             max_effort_nm: 7.0,
             max_velocity_rad_s: 20.944,
         },
         5 | 6 => ActuatorProfile {
             stiffness_nm_per_rad: 12.0,
-            damping_nm_s_per_rad: 0.06,
+            damping_nm_s_per_rad: 0.25,
             max_effort_nm: 7.0,
             max_velocity_rad_s: 20.944,
         },
@@ -1059,23 +907,18 @@ fn targets_for_pose(pose: &BimanualPose) -> Vec<UrdfJointPositionTarget<'static>
 
 fn phase_label(step: u64) -> &'static str {
     match step {
-        0..=150 => "reach-to-pick",
-        151..=260 => "descend-to-block",
-        261..=320 => "close-gripper",
-        321..=420 => "lift-block",
-        421..=520 => "carry-to-relay",
-        521..=580 => "descend-to-relay",
-        581..=620 => "release-at-relay",
-        621..=760 => "right-withdraw",
-        761..=800 => "left-approach-relay",
-        801..=840 => "left-descend-to-relay",
-        841..=890 => "left-close-gripper",
-        891..=970 => "lift-from-relay",
-        971..=1_080 => "carry-to-pad",
-        1_081..=1_150 => "descend-to-pad",
-        1_151..=1_210 => "release-on-pad",
-        1_211..=1_270 => "left-withdraw",
-        _ => "return-home",
+        0..=140 => "reach-to-pick",
+        141..=175 => "right-close",
+        176..=230 => "lift",
+        231..=340 => "carry-to-handover",
+        341..=410 => "left-reach",
+        411..=445 => "left-close",
+        446..=520 => "right-let-go",
+        521..=580 => "right-back-away",
+        581..=750 => "carry-to-pad",
+        751..=790 => "left-let-go",
+        791..=850 => "left-back-away",
+        _ => "return",
     }
 }
 

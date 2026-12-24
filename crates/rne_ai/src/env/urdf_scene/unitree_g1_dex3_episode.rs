@@ -15,6 +15,20 @@ const PINCH_SETTLE_STEPS: u64 = 44;
 const LIFT_STEPS: u64 = 72;
 const OPEN_STEPS: u64 = 8;
 const PLACE_SETTLE_STEPS: u64 = 60;
+/// After the carry the arm lowers the part to just above the tray and comes to
+/// rest there before the fingers open.
+const LOWER_STEPS: u64 = 72;
+const LOWER_MOTION_STEPS: u64 = 60;
+/// Once the fingers are open, the hand rises clear again.
+const RETREAT_STEPS: u64 = 36;
+/// What lowering adds to the carry pose. The part ends upright, 4 cm above the
+/// tray: any lower and the thumb rests on the pick stand.
+const LOWERED_OFFSETS_RAD: [(&str, f64); 4] = [
+    ("right_shoulder_pitch_link", 0.05),
+    ("right_elbow_link", 1.05),
+    ("right_wrist_roll_link", -0.12),
+    ("right_wrist_pitch_link", -0.20),
+];
 const THUMB_SENSOR_NAME: &str = "right_dex3_thumb_contact_sensor";
 const INDEX_SENSOR_NAME: &str = "right_dex3_index_contact_sensor";
 const GRASP_FOLLOW_FRAME_NAME: &str = "right_dex3_grasp_follow_frame";
@@ -74,7 +88,7 @@ pub enum UnitreeG1Dex3Phase {
     Lift,
     /// Sweep the raised grasp toward the place tray (hold / carry window).
     Hold,
-    /// Open the hand and let the part settle in the tray.
+    /// Lower the part to the tray, open the hand and let the part settle.
     Place,
     /// The released part is settled inside the place zone.
     Complete,
@@ -134,7 +148,12 @@ impl Default for UnitreeG1Dex3EpisodeConfig {
             index_name: "right_hand_index_1_link".into(),
             part_name: "dex3_inspection_part".into(),
             place_marker_name: "dex3_place_zone".into(),
-            max_steps: LIFT_START_STEP + LIFT_STEPS + DEFAULT_CARRY_STEPS + PLACE_SETTLE_STEPS + 8,
+            max_steps: LIFT_START_STEP
+                + LIFT_STEPS
+                + DEFAULT_CARRY_STEPS
+                + LOWER_STEPS
+                + PLACE_SETTLE_STEPS
+                + 8,
             required_stable_contact_steps: 3,
             max_grasp_pinch_gap_m: 0.075,
             max_grasp_speed_m_s: 0.20,
@@ -300,7 +319,7 @@ impl UnitreeG1Dex3Episode {
     }
 
     fn release_step(&self) -> u64 {
-        LIFT_START_STEP + LIFT_STEPS + self.carry_steps()
+        release_step(self.carry_steps())
     }
 
     fn success_step(&self) -> u64 {
@@ -323,7 +342,6 @@ impl UnitreeG1Dex3Episode {
     }
 
     fn phase(&self) -> UnitreeG1Dex3Phase {
-        let release = self.release_step();
         if self.success() {
             UnitreeG1Dex3Phase::Complete
         } else if self.script_step < APPROACH_STEPS {
@@ -332,7 +350,7 @@ impl UnitreeG1Dex3Episode {
             UnitreeG1Dex3Phase::Close
         } else if self.script_step < LIFT_START_STEP + LIFT_STEPS {
             UnitreeG1Dex3Phase::Lift
-        } else if self.script_step < release {
+        } else if self.script_step < LIFT_START_STEP + LIFT_STEPS + self.carry_steps() {
             UnitreeG1Dex3Phase::Hold
         } else {
             UnitreeG1Dex3Phase::Place
@@ -533,14 +551,21 @@ impl Episode for UnitreeG1Dex3Episode {
                 self.grasped = false;
                 self.stable_contact_steps = 0;
             }
+            if self.was_grasped && step == release {
+                // The part stays where it was let go until the fingers have opened
+                // around it: it is not solid yet, so it would fall through the tray.
+                assert!(
+                    self.sim
+                        .set_named_body_kinematic(&self.config.part_name, true),
+                    "validated payload body"
+                );
+            }
             if step == release + OPEN_STEPS {
-                if self.config.use_pose_follow_grasp {
-                    assert!(
-                        self.sim
-                            .set_named_body_kinematic(&self.config.part_name, false),
-                        "validated payload body"
-                    );
-                }
+                assert!(
+                    self.sim
+                        .set_named_body_kinematic(&self.config.part_name, false),
+                    "validated payload body"
+                );
                 assert!(
                     self.sim
                         .set_named_collider_sensor(&self.config.part_name, false),
@@ -571,6 +596,14 @@ impl Episode for UnitreeG1Dex3Episode {
                 self.arm_correction_rad
                     .map(|value| value * correction_blend),
             );
+            let lowered = lowered_blend(step, self.carry_steps());
+            for (link_name, offset_rad) in LOWERED_OFFSETS_RAD {
+                for target in targets.iter_mut() {
+                    if target.link_name == link_name {
+                        target.position += lowered * offset_rad;
+                    }
+                }
+            }
             self.sim.step_joint_position_targets(&targets);
             if !self.was_grasped && (APPROACH_STEPS..release).contains(&step) {
                 let contact_geometry = contact_geometry(&self.sim, &self.config);
@@ -699,41 +732,52 @@ impl Episode for UnitreeG1Dex3Episode {
     }
 }
 
-fn command_at_step(step: u64, carry_steps: u64) -> (f64, f64, f64, f64) {
-    let release = LIFT_START_STEP + LIFT_STEPS + carry_steps;
-    if step < APPROACH_STEPS {
-        ((step + 1) as f64 / APPROACH_STEPS as f64, 0.0, 0.0, 0.0)
-    } else if step < APPROACH_STEPS + CLOSE_STEPS {
-        (
-            1.0,
-            0.0,
-            0.0,
-            (step - APPROACH_STEPS + 1) as f64 / CLOSE_STEPS as f64,
-        )
-    } else if step < LIFT_START_STEP {
-        (1.0, 0.0, 0.0, 1.0)
-    } else if step < LIFT_START_STEP + LIFT_STEPS {
-        (
-            1.0,
-            (step - LIFT_START_STEP + 1) as f64 / LIFT_STEPS as f64,
-            0.0,
-            1.0,
-        )
-    } else if step < release {
-        let carry = if carry_steps == 0 {
-            0.0
-        } else {
-            (step - (LIFT_START_STEP + LIFT_STEPS) + 1) as f64 / carry_steps as f64
-        };
-        (1.0, 1.0, carry.clamp(0.0, 1.0), 1.0)
-    } else {
-        (
-            1.0,
-            1.0,
-            1.0,
-            1.0 - ((step - release + 1) as f64 / OPEN_STEPS as f64).clamp(0.0, 1.0),
-        )
+/// The step at which the fingers start to open. A skipped carry leaves the hand
+/// away from the tray, so nothing is lowered.
+fn release_step(carry_steps: u64) -> u64 {
+    let lower_steps = if carry_steps == 0 { 0 } else { LOWER_STEPS };
+    LIFT_START_STEP + LIFT_STEPS + carry_steps + lower_steps
+}
+
+/// How far the arm is from the carry pose (0) to the lowered one (1) at `step`.
+fn lowered_blend(step: u64, carry_steps: u64) -> f64 {
+    if carry_steps == 0 {
+        return 0.0;
     }
+    let release = release_step(carry_steps);
+    let ease = |start: u64, steps: u64| {
+        let value = ramp(step, start, steps);
+        value * value * (3.0 - 2.0 * value)
+    };
+    ease(release - LOWER_STEPS, LOWER_MOTION_STEPS) - ease(release + OPEN_STEPS, RETREAT_STEPS)
+}
+
+/// 0 before `start`, then rises to 1 over `steps` steps.
+fn ramp(step: u64, start: u64, steps: u64) -> f64 {
+    if step < start {
+        0.0
+    } else {
+        ((step - start + 1) as f64 / steps as f64).min(1.0)
+    }
+}
+
+/// The approach, lift, carry and finger-closure blends at `step`.
+fn command_at_step(step: u64, carry_steps: u64) -> (f64, f64, f64, f64) {
+    let carry_start = LIFT_START_STEP + LIFT_STEPS;
+    let release = release_step(carry_steps);
+    let carry = if carry_steps > 0 {
+        ramp(step, carry_start, carry_steps)
+    } else if step >= release {
+        1.0
+    } else {
+        0.0
+    };
+    (
+        ramp(step, 0, APPROACH_STEPS),
+        ramp(step, LIFT_START_STEP, LIFT_STEPS),
+        carry,
+        ramp(step, APPROACH_STEPS, CLOSE_STEPS) - ramp(step, release, OPEN_STEPS),
+    )
 }
 
 fn next_contact_streak(current: u32, qualifies: bool, required: u32) -> u32 {
@@ -1298,11 +1342,20 @@ mod tests {
             ),
             (1.0, 1.0, 1.0, 1.0)
         );
-        let release = LIFT_START_STEP + LIFT_STEPS + DEFAULT_CARRY_STEPS;
-        assert_eq!(
-            command_at_step(release + OPEN_STEPS, DEFAULT_CARRY_STEPS),
-            (1.0, 1.0, 1.0, 0.0)
-        );
+        let release = release_step(DEFAULT_CARRY_STEPS);
+        for (step, closure, lowered) in [
+            (release - LOWER_STEPS - 1, 1.0, 0.0),
+            (release - 1, 1.0, 1.0),
+            (release + OPEN_STEPS - 1, 0.0, 1.0),
+            (release + OPEN_STEPS + RETREAT_STEPS - 1, 0.0, 0.0),
+        ] {
+            assert_eq!(
+                command_at_step(step, DEFAULT_CARRY_STEPS),
+                (1.0, 1.0, 1.0, closure)
+            );
+            assert_eq!(lowered_blend(step, DEFAULT_CARRY_STEPS), lowered);
+        }
+        assert_eq!(lowered_blend(release, 0), 0.0);
     }
 
     #[test]
@@ -1332,6 +1385,14 @@ mod tests {
             if !observation.was_grasped && observation.thumb_contact ^ observation.index_contact {
                 saw_single_contact_before_grasp = true;
                 assert!(!observation.grasped, "one-sided contact must not grasp");
+            }
+            if before.grasped && !observation.grasped {
+                // Set down, not dropped: the part rests at 0.76 m.
+                assert!(
+                    observation.part_position_m[1] < 0.82,
+                    "the part was let go {:.3} m up",
+                    observation.part_position_m[1]
+                );
             }
             if observation.grasped && !saw_grasp_transition {
                 saw_grasp_transition = true;
@@ -1369,7 +1430,7 @@ mod tests {
                 );
                 assert_eq!(
                     first.step_in_episode(),
-                    LIFT_START_STEP + LIFT_STEPS + DEFAULT_CARRY_STEPS + PLACE_SETTLE_STEPS
+                    release_step(DEFAULT_CARRY_STEPS) + PLACE_SETTLE_STEPS
                 );
                 assert!(observation.was_grasped);
                 assert!(observation.lifted);

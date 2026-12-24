@@ -36,6 +36,7 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
     the floor under their footprint (`tilt_with_floor`); a person holds the
     sensor level. The floor height and tilt are filtered over about 30 ms, so a
     step is climbed in a few samples rather than one.
+  - People and vehicles on the move (`movers.rs`, below), none by default.
   - The sensor: `rne_sensor`'s `sample_livox_mid360` (the fitted non-repetitive
     pattern, range noise, detection threshold, near-range blanking and each
     return's time over a moving sweep), returned in the `livox_ros_driver2`
@@ -58,11 +59,14 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   - Platforms: a person walking with the sensor held up, a wheeled robot, a
     trotting quadruped and a fast cart. Each has the lidar_slam RKO-LIO preset
     that fits it.
+- `movers.js`: the shapes of the people, cars and forklifts that move (below), and which of a
+  scene's paths (`traffic` in `scenes.js`) they take. The LiDAR and the page use the same parts.
 - `autopilot.js`: pure pursuit along a scene's route on the true pose. The
   platform holds still first, while RKO-LIO's initialization levels its map with
   gravity.
 - `pipeline.js`: the data path, shared by the workers and the test.
   - `Odometry`: the simulation and RKO-LIO.
+  - `Drift`: drift added to its estimates, 0 by default (below).
   - `Backend`: graph_based_slam.
   - `Track`: the truth, the estimates and their errors.
   - `Pipeline`: all three in one thread, for the test.
@@ -83,6 +87,11 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
     under each submap's pose-graph correction, the ground truth, the odometry
     and SLAM trajectories, and the loop edges.
   - The errors over distance.
+- `look.js`: how the view looks: daylight and a sky outdoors, ceiling light indoors, shadows,
+  reflections, and a gloss for each material of the bundled models, by its name.
+- `robots.js`: the platforms as they are drawn: a person with the LiDAR, a wheeled robot, a
+  quadruped and a cart, whose wheels and legs follow the distance travelled; and the people and
+  vehicles of `movers.js`.
 - `vendor/three.js`: three.js r186, `OrbitControls` and `GLTFLoader`, only the classes in
   `tools/three_entry.js`, bundled by `tools/make_three.sh`. MIT, see
   `vendor/three.LICENSE`.
@@ -104,6 +113,60 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
 - The simulated IMU sits at the LiDAR's origin (the real Mid-360's is 5 cm
   away), so the odometry's extrinsics are the identity. It reports acceleration
   in g, as the Mid-360's does.
+
+## People and vehicles on the move
+
+**People and vehicles on the move** puts up to 12 of them in the scene: cars and people on the
+campus and on the garage's lowest storey, forklifts and people in the warehouse, people in the
+office. At 0, the default, the data and the estimates are those of a world that stands still. A settings link
+carries the number; the random seed varies where they start and how fast they are.
+
+- Each follows a closed path of its scene on the scene's floor. Ten times a second it looks 3 s ahead and
+  slows or stops for the platform, for whoever is ahead on its path, and, a person, for a car or
+  a forklift. So a car waits behind the platform, and a person at a crossing until it has gone.
+- In manual driving, running into one stops the platform. It can back away.
+- The LiDAR sees each where it is when the ray leaves the sensor (`LidarRaycaster::lidar_raycast_at`),
+  so a passing car is smeared over the 0.1 s of a frame, by up to 0.5 m. Walking legs swing.
+- The SLAM is not told: what moves goes into the scan matching, and leaves a trail in the map.
+
+They hardly disturb the SLAM here: enough of the world stands still. The ATE in metres, odometry
+/ SLAM, in the detailed models (seed 1, the default laps):
+
+| Movers | 0 | 4 | 8 | 12 |
+|---|---|---|---|---|
+| Office, handheld | 0.045 / 0.045 | 0.039 / 0.038 | 0.034 / 0.034 | 0.029 / 0.029 |
+| Warehouse, wheeled | 0.032 / 0.030 | 0.034 / 0.029 | 0.033 / 0.033 | 0.034 / 0.031 |
+| Warehouse, cart | 0.036 / 0.035 | 0.031 / 0.032 | 0.033 / 0.032 | 0.045 / 0.043 |
+| Campus, cart | 0.118 / 0.127 | 0.169 / 0.131 | 0.063 / 0.063 | 0.098 / 0.068 |
+| Campus, handheld | 0.053 / 0.043 | 0.080 / 0.059 | 0.073 / 0.054 | 0.083 / 0.061 |
+| Parking garage, wheeled | 0.155 / 0.153 | 0.152 / 0.151 | 0.153 / 0.153 | 0.153 / 0.152 |
+
+One seed each, so differences of a few centimetres either way are not a trend. The platform ran
+into nobody in any of these runs. The trails are what remains to be seen: a map for navigation
+would have to drop them.
+
+## Add drift to the odometry
+
+RKO-LIO drifts by centimetres here, so its loops have little to correct. **Drift added to
+the odometry** (`Drift` in `pipeline.js`) turns the estimates further to the left with every
+metre, by 0 to 8° per 100 m, and moves each deskewed scan with its pose. The backend and the
+page get only those. The odometry's errors then include the added drift, its name in the table
+says how much, and a settings link carries it. A recorded bag keeps the estimate without it.
+
+The final error in metres, odometry → SLAM, in the detailed models (seed 1, the default laps):
+
+| Added drift per 100 m | 1° | 2° | 4° | 6° | 8° |
+|---|---|---|---|---|---|
+| Office, handheld | 0.82 → 0.34 | 1.65 → 0.69 | 3.28 → 1.39 | 4.89 → 1.84 | 6.48 → 2.45 |
+| Parking garage, cart | 1.86 → 0.12 | 3.70 → 0.05 | 7.35 → 0.65 | 10.9 → 0.62 | 14.4 → 1.14 |
+| Warehouse, wheeled | 2.05 → 0.33 | 4.07 → 0.14 | 8.02 → 0.41 | 11.8 → 0.64 | 15.5 → 2.59 |
+| Campus, cart | 3.20 → 0.04 | 6.38 → 0.05 | no loop | no loop | no loop |
+
+A loop ties the path to the place it revisits, not to the start: the office's last loop, just
+before the end, joins the end of the second lap to the end of the first within 5 cm, and
+keeps the error the first lap had there. The campus has one place to close a loop, the end of
+its lap. It closed there up to 3° and no longer at 3.5°; among the plain boxes up to 2.5° and
+no longer at 3°.
 
 ## Run your own estimator
 
@@ -167,6 +230,12 @@ from `models/<scene>.glb` when the scene has one. **Download the scene's layout 
 exports the boxes and cylinders in the model's frame and units, as a layout for
 modelling. `models/README.md` gives the contract (units, axes, the clear
 corridor along each route, materials, the triangle budget) and a brief per scene.
+
+The page starts with the scene's model (1.7 to 3.8 MB to download, compressed). The boxes stand
+in while it loads, and stay if it cannot. **Shadows and reflections** (`look.js`) go off by
+themselves where the page draws fewer than 10 frames a second. How the page draws a world, and
+the platform in it (`robots.js`), changes nothing the LiDAR sees: it scans the model file as it
+is, and not its own platform.
 
 Each scene has one, on the floor plan of its boxes, modelled by Codex Astra from the brief and
 generated by a script in `models/src/`:
@@ -272,6 +341,14 @@ estimate's own.
   each run closed a loop 1 to 3 m off (lidar_slam's `bench_report`, chapter 68).
 - **Outdoors, at 3 m/s, the odometry drifts by half a metre** over the lap.
   Closing the loop at the end brings the final error from 0.47 m to 0.07 m.
+- **Loops also correct odometry that has drifted far.** The graph's weights trust the
+  odometry to about a centimetre a submap, so once it was metres off, its true loops
+  looked like outliers and hardly pulled. When more than half of the loops are held
+  back that way, lidar_slam's `soften_odometry_to_loops` lowers the odometry's weight.
+  With 2° of heading drift per 100 m added to 17 runs in the detailed models, the final
+  error went from 2.0 m to 0.10 m (geometric mean; 3.6 m for the odometry), at 8° per
+  100 m from 11.7 m to 1.1 m in the 14 runs with loops. The runs in the tables here,
+  without added drift, are unchanged. A lone wrong loop within that range is followed.
 - **The warehouse's aisles look alike.** Before lidar_slam 3ddfb2f
   (rsasaki0109/lidar_slam#797), ScanContext matched an aisle with its mirror
   image across the warehouse, driven the other way (a 37 m, 167° correction),

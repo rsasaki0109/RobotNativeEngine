@@ -8,6 +8,7 @@
 
 use crate::arm::{carry, top_down, CARRY_AT, SCAN, TURRET_AT};
 use crate::autonomy::{HeightMap, NavState, Task};
+use crate::own::OwnTask;
 use crate::perception::{surface_z, top_face, Sighting};
 use crate::robot::BASE_Z;
 use crate::sensors::{self, Depth};
@@ -83,6 +84,30 @@ pub enum Job {
     },
 }
 
+impl Job {
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::Pick { .. } => "pick",
+            Self::Place { .. } => "place",
+            Self::Fetch { .. } => "fetch",
+        }
+    }
+
+    pub fn item(self) -> Option<usize> {
+        match self {
+            Self::Pick { item } | Self::Fetch { item, .. } => Some(item),
+            Self::Place { .. } => None,
+        }
+    }
+
+    pub fn place(self) -> Option<[f64; 2]> {
+        match self {
+            Self::Place { at } | Self::Fetch { at, .. } => Some(at),
+            Self::Pick { .. } => None,
+        }
+    }
+}
+
 /// Where a job is, for the page.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,8 +121,14 @@ pub enum Stage {
     PlaceLooking,
     Placing,
     Retreating,
+    /// An outside program is at it (see [`crate::own`]).
+    Own {
+        note: String,
+    },
     Done,
-    Failed { reason: String },
+    Failed {
+        reason: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -182,17 +213,11 @@ impl Manip {
     }
 
     pub fn item(&self) -> Option<usize> {
-        match self.job {
-            Job::Pick { item } | Job::Fetch { item, .. } => Some(item),
-            Job::Place { .. } => None,
-        }
+        self.job.item()
     }
 
     pub fn place(&self) -> Option<[f64; 2]> {
-        match self.job {
-            Job::Place { at } | Job::Fetch { at, .. } => Some(at),
-            Job::Pick { .. } => None,
-        }
+        self.job.place()
     }
 }
 
@@ -201,6 +226,10 @@ impl Sim {
     pub fn start_job(&mut self, job: Job) {
         self.manip = None;
         self.set_task(Task::Idle);
+        if self.own_takes(job.kind()) {
+            self.start_own(OwnTask::Job(job));
+            return;
+        }
         let mut m = Manip::new(job);
         if let Job::Place { .. } = job {
             m.stage = Stage::PlaceApproaching;
@@ -215,6 +244,10 @@ impl Sim {
     }
 
     pub fn cancel_job(&mut self) {
+        let own = (self.own.as_ref()).is_some_and(|own| matches!(own.task, OwnTask::Job(_)));
+        if own {
+            self.set_task(Task::Idle);
+        }
         if self.manip.take().is_some() {
             self.autonomy.set_task(Task::Idle);
             self.autonomous = false;
@@ -251,7 +284,7 @@ impl Sim {
             Stage::PlaceLooking => self.look_at_place(),
             Stage::Placing => self.released(),
             Stage::Retreating => self.finish_place(),
-            Stage::Done | Stage::Failed { .. } => {}
+            Stage::Own { .. } | Stage::Done | Stage::Failed { .. } => {}
         }
     }
 
@@ -640,7 +673,7 @@ impl Sim {
 
     /// A cube yaw for [`top_down`] that keeps the wrist roll as it is now, so a held cube does
     /// not turn in the hand.
-    fn keep_roll(&self, at: [f32; 2]) -> f32 {
+    pub(crate) fn keep_roll(&self, at: [f32; 2]) -> f32 {
         let roll = self.robot.arm_goal()[4];
         let turret = (at[1] - TURRET_AT[1]).atan2(at[0] - TURRET_AT[0]);
         turret + std::f32::consts::FRAC_PI_2 - roll

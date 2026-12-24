@@ -47,7 +47,7 @@ Nothing to install; the simulators run as WebAssembly on your machine.
     <td width="50%" align="center">
       <a href="https://rsasaki0109.github.io/RobotNativeEngine/robot_sim/"><img src="docs/media/web-robot-sim.webp" alt="The mobile manipulator simulator: a wheeled robot with an arm at a table in a furnished apartment" width="440"></a>
       <br><b><a href="https://rsasaki0109.github.io/RobotNativeEngine/robot_sim/">Mobile manipulator</a></b><br>
-      <sub>A robot maps an apartment with its own sensors, explores, navigates, and picks things up by friction alone. <a href="web/robot_sim/README.md">source</a></sub>
+      <sub>A robot maps an apartment with its own sensors, explores, navigates, and picks things up by friction alone; or drives and grasps with your own program in Python. <a href="web/robot_sim/README.md">source</a></sub>
     </td>
   </tr>
   <tr>
@@ -161,10 +161,10 @@ state. Task gates and regeneration commands are in
     <td width="50%" align="center">
       <picture>
         <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/showcase-openarm.png">
-        <img src="docs/media/showcase-openarm.gif" alt="Official OpenArm v2 bimanual robot picking a block, handing it to the other gripper, and placing it on a target pad under delayed joint-feedback control with live telemetry" width="460">
+        <img src="docs/media/showcase-openarm.gif" alt="Official OpenArm v2 bimanual robot picking up a canister, handing it to the other gripper, and standing it on a target pad under delayed joint-feedback control with live telemetry" width="460">
       </picture>
       <br><b>OpenArm v2 · bimanual control</b><br>
-      <sub>18-axis typed feedback, an IK-solved pick / handoff / place cycle gated on real fingertip contact, and exact Rapier replay over 1,400 steps. <a href="docs/media/showcase-openarm.json">metadata</a> · <a href="examples/90_showcase_captures/openarm.rs">source</a></sub>
+      <sub>18-axis typed feedback, an IK-solved pick / handoff / place cycle gated on real fingertip contact, and exact Rapier replay over 960 steps. <a href="docs/media/showcase-openarm.json">metadata</a> · <a href="examples/90_showcase_captures/openarm.rs">source</a></sub>
     </td>
     <td width="50%" align="center">
       <picture>

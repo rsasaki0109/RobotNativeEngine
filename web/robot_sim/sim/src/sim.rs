@@ -1,4 +1,4 @@
-//! One simulation: the apartment, the robot, its sensors and its autonomy, stepped together.
+//! One simulation: the apartment or the office, the robot, its sensors and its autonomy, stepped together.
 //!
 //! Physics runs at 200 Hz; the base controller at 20 Hz; the LiDAR at 10 Hz; the depth camera
 //! at 5 Hz. The robot drives either from the page's manual command or from its autonomy, which
@@ -8,12 +8,14 @@
 use crate::arm::top_down;
 use crate::autonomy::{Autonomy, NavState, Task, MAX_SPEED, MAX_TURN};
 use crate::manip::{Manip, Stage};
+use crate::own::{Own, OwnTask, Trial};
 use crate::pads::Pads;
+use crate::people::{People, MAX_PEOPLE};
 use crate::perception::{Kind, Perception, Sighting};
-use crate::physics::{Physics, ENV, STEP_HZ};
+use crate::physics::{Physics, ENV, PERSON, STEP_HZ};
 use crate::robot::Robot;
 use crate::sensors::{self, planar, Noise, Odometry};
-use crate::world::{self, World, DEPTH_M, WIDTH_M};
+use crate::world::{self, Place, World};
 use rapier3d::prelude::*;
 use rne_nav::{GridCoord, Pose2d, COST_LETHAL};
 use serde::Serialize;
@@ -21,24 +23,29 @@ use serde::Serialize;
 const CONTROL_EVERY: u64 = 10;
 const LIDAR_EVERY: u64 = 20;
 const DEPTH_EVERY: u64 = 40;
-/// Manual driving ramps at these rates.
-const ACCEL: f64 = 1.0;
-const ANG_ACCEL: f64 = 3.0;
+/// The base's speeds ramp at these rates, whoever drives.
+pub(crate) const ACCEL: f64 = 1.0;
+pub(crate) const ANG_ACCEL: f64 = 3.0;
 
 /// Options from the page.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(default)]
 pub struct Options {
     pub seed: u64,
-    /// The robot's start in the world: x, y, yaw.
-    pub start: [f64; 3],
+    pub place: Place,
+    /// The robot's start in the world: x, y, yaw; the place's own when not given.
+    pub start: Option<[f64; 3]>,
+    /// How many people walk around, up to [`MAX_PEOPLE`].
+    pub people: usize,
 }
 
 impl Default for Options {
     fn default() -> Self {
         Self {
             seed: 1,
-            start: [1.4, 1.2, 0.3],
+            place: Place::default(),
+            start: None,
+            people: 0,
         }
     }
 }
@@ -47,19 +54,28 @@ pub struct Sim {
     pub physics: Physics,
     pub world: World,
     pub robot: Robot,
+    pub people: People,
     pads: Pads,
     pub autonomy: Autonomy,
-    odom: Odometry,
+    /// The outside program, while one is connected.
+    pub own: Option<Own>,
+    /// How the last drive went.
+    pub(crate) trial: Option<Trial>,
+    pub(crate) odom: Odometry,
     pub(crate) noise: Noise,
     /// The map frame's pose in the world: where the robot started.
     pub start: Pose2d,
     pub steps: u64,
     /// Manual command (m/s, rad/s) and the ramped command actually sent.
     manual: (f64, f64),
-    sent: (f64, f64),
+    pub(crate) sent: (f64, f64),
     pub autonomous: bool,
     pub lidar_points: Vec<f32>,
+    /// The last scan's ranges in metres; infinite for no return.
+    pub(crate) scan_ranges: Vec<f32>,
     pub depth: Option<sensors::Depth>,
+    /// Depth images taken so far.
+    pub(crate) depth_count: u64,
     /// The last hand-camera image.
     pub wrist: Option<sensors::Depth>,
     pub perception: Perception,
@@ -67,6 +83,9 @@ pub struct Sim {
     floor: RigidBodyHandle,
     touching: bool,
     pub bumps: usize,
+    touching_person: bool,
+    /// Contacts with people, each counted once until it ends.
+    pub person_bumps: usize,
     pub distance_m: f64,
     last_truth: Pose2d,
 }
@@ -74,28 +93,26 @@ pub struct Sim {
 impl Sim {
     pub fn new(options: Options) -> Self {
         let mut physics = Physics::new();
-        let world = world::build(&mut physics);
+        let world = world::build(&mut physics, options.place);
         let floor = physics
             .bodies
             .iter()
             .find(|(_, b)| b.is_fixed())
             .map(|(h, _)| h)
             .expect("floor");
-        let [x, y, yaw] = options.start;
+        let [x, y, yaw] = options.start.unwrap_or(world.start);
         let robot = Robot::build(&mut physics, x as f32, y as f32, yaw as f32);
+        let count = options.people.min(MAX_PEOPLE);
+        let people = People::new(&mut physics, world.routes, count, options.seed, [x, y]);
         physics.update_queries();
         let start = Pose2d::new(x, y, yaw);
-        // The map is a square centred on the start that holds the whole apartment whichever way
+        // The map is a square centred on the start that holds the whole place whichever way
         // the robot faces.
-        let reach = [
-            (0.0, 0.0),
-            (WIDTH_M as f64, 0.0),
-            (0.0, DEPTH_M as f64),
-            (WIDTH_M as f64, DEPTH_M as f64),
-        ]
-        .iter()
-        .map(|(cx, cy)| (cx - x).hypot(cy - y))
-        .fold(0.0, f64::max);
+        let [width, depth] = world.size_m.map(f64::from);
+        let reach = [(0.0, 0.0), (width, 0.0), (0.0, depth), (width, depth)]
+            .iter()
+            .map(|(cx, cy)| (cx - x).hypot(cy - y))
+            .fold(0.0, f64::max);
         let size = ((2.0 * (reach + 1.0)) / 2.0).ceil() * 2.0;
         let mut noise = Noise::new(options.seed);
         let odom = Odometry::new(&mut noise);
@@ -112,8 +129,11 @@ impl Sim {
             physics,
             world,
             robot,
+            people,
             pads: Pads::default(),
             autonomy: Autonomy::new(size),
+            own: None,
+            trial: None,
             odom,
             noise,
             start,
@@ -122,13 +142,17 @@ impl Sim {
             sent: (0.0, 0.0),
             autonomous: false,
             lidar_points: Vec::new(),
+            scan_ranges: Vec::new(),
             depth: None,
+            depth_count: 0,
             wrist: None,
             perception: Perception::new(kinds),
             manip: None,
             floor,
             touching: false,
             bumps: 0,
+            touching_person: false,
+            person_bumps: 0,
             distance_m: 0.0,
             last_truth: start,
         }
@@ -138,13 +162,21 @@ impl Sim {
         self.steps as f64 / STEP_HZ
     }
 
+    /// Physics steps until just after the next LiDAR scan.
+    pub fn steps_to_scan(&self) -> u32 {
+        (LIDAR_EVERY - self.steps % LIDAR_EVERY) as u32
+    }
+
     /// Advances one physics step.
     pub fn step(&mut self) {
         let dt = 1.0 / STEP_HZ;
         if self.steps.is_multiple_of(CONTROL_EVERY) {
             let period = CONTROL_EVERY as f64 * dt;
             self.job_tick(period);
-            let target = if self.autonomous {
+            let own = self.own.as_ref().filter(|o| o.task != OwnTask::Idle);
+            let target = if let Some(own) = own.filter(|o| !o.has_driver()) {
+                own.command
+            } else if self.autonomous {
                 self.autonomy.control(period)
             } else {
                 self.manual
@@ -162,6 +194,8 @@ impl Sim {
             &self.robot,
             self.world.items.iter().map(|i| i.body),
         );
+        let at = self.truth();
+        self.people.step(&mut self.physics, [at.x_m, at.y_m]);
         self.physics.step();
         self.steps += 1;
         self.odom
@@ -171,6 +205,15 @@ impl Sim {
             let scan = sensors::lidar(&self.physics, &self.robot, &mut self.noise, time_s);
             self.autonomy.on_scan(&scan.scan, self.odom.pose);
             self.lidar_points = scan.world_points;
+            self.scan_ranges = (scan.scan.ranges_m.iter())
+                .map(|&r| {
+                    if r > scan.scan.range_max_m + 1.0 {
+                        f32::INFINITY
+                    } else {
+                        r as f32
+                    }
+                })
+                .collect();
         } else if self.steps.is_multiple_of(CONTROL_EVERY) {
             self.autonomy.on_odometry(self.odom.pose);
         }
@@ -182,7 +225,14 @@ impl Sim {
             self.perception
                 .on_depth(&depth, self.autonomy.estimate, time_s);
             self.depth = Some(depth);
-            if self.scanning() {
+            self.depth_count += 1;
+            let own_arm = (self.own.as_ref()).is_some_and(|o| matches!(o.task, OwnTask::Job(_)));
+            if own_arm {
+                // Its hand camera sees as far as the base's, and onto the map.
+                let wrist = sensors::wrist_far(&self.physics, &self.robot, &mut self.noise);
+                self.autonomy.on_depth(&wrist, &items);
+                self.wrist = Some(wrist);
+            } else if self.scanning() {
                 // Searching with the hand camera held high: it sees over table tops, onto the map too.
                 let wrist = sensors::wrist_far(&self.physics, &self.robot, &mut self.noise);
                 self.autonomy.on_depth(&wrist, &items);
@@ -225,6 +275,10 @@ impl Sim {
                 }
             }
             self.touching = touching;
+            let touching = (self.robot.bodies().iter()).any(|&b| self.physics.touches(b, PERSON));
+            self.person_bumps += (touching && !self.touching_person) as usize;
+            self.touching_person = touching;
+            self.update_trial();
         }
     }
 
@@ -245,31 +299,41 @@ impl Sim {
 
     /// Hands the base to the autonomy with `task`, or takes it back with `Task::Idle`.
     pub fn set_task(&mut self, task: Task) {
+        self.stop_trial();
         self.manip = None;
+        if let Some(own) = &mut self.own {
+            own.set_task(OwnTask::Idle);
+        }
         self.autonomous = task != Task::Idle;
         self.manual = (0.0, 0.0);
         self.autonomy.set_task(task);
     }
 
-    /// Goes to a world pose (yaw kept when `face`).
+    /// Goes to a world pose with the navigation in use; only the built-in one keeps a yaw.
     pub fn go_to(&mut self, x: f64, y: f64, yaw: Option<f64>) {
         let goal = self
             .start
             .inverse()
             .compose(Pose2d::new(x, y, yaw.unwrap_or(0.0)));
-        self.set_task(Task::GoTo {
-            goal,
-            face: yaw.is_some(),
-        });
+        if self.own_takes("goto") {
+            self.set_task(Task::Idle);
+            self.start_own(OwnTask::GoTo([goal.x_m, goal.y_m]));
+        } else {
+            self.set_task(Task::GoTo {
+                goal,
+                face: yaw.is_some(),
+            });
+        }
+        self.start_trial(Some([x, y]));
     }
 
-    /// The chassis' true planar pose in the world.
     /// A world point in the map frame, through the known start.
     pub fn to_map(&self, x: f64, y: f64) -> [f64; 2] {
         let p = self.start.inverse().compose(Pose2d::new(x, y, 0.0));
         [p.x_m, p.y_m]
     }
 
+    /// The chassis' true planar pose in the world.
     pub fn truth(&self) -> Pose2d {
         planar(&self.robot.base_pose(&self.physics))
     }
@@ -332,8 +396,27 @@ impl Sim {
                     .collect()
             })
             .unwrap_or_default();
-        let goal = match &self.autonomy.task {
-            Task::GoTo { goal, .. } => {
+        let own = self.own.as_ref().filter(|o| o.task != OwnTask::Idle);
+        let path = match own.filter(|o| !o.path.is_empty() || !o.has_driver()) {
+            Some(own) => (own.path.iter())
+                .flat_map(|p| {
+                    let q = self.start.compose(Pose2d::new(p[0], p[1], 0.0));
+                    [q.x_m as f32, q.y_m as f32]
+                })
+                .collect(),
+            None => path,
+        };
+        let own_pose = self
+            .own
+            .as_ref()
+            .and_then(|o| o.pose)
+            .map(|p| self.start.compose(p));
+        let goal = match (own.map(|o| o.task), &self.autonomy.task) {
+            (Some(OwnTask::GoTo(g)), _) => {
+                let g = self.start.compose(Pose2d::new(g[0], g[1], 0.0));
+                Some([g.x_m, g.y_m, g.yaw_rad])
+            }
+            (_, Task::GoTo { goal, .. }) => {
                 let g = self.start.compose(*goal);
                 Some([g.x_m, g.y_m, g.yaw_rad])
             }
@@ -348,13 +431,16 @@ impl Sim {
             slam_error_m: (truth.x_m - estimate.x_m).hypot(truth.y_m - estimate.y_m),
             odometry_error_m: (truth.x_m - odom.x_m).hypot(truth.y_m - odom.y_m),
             autonomous: self.autonomous,
-            task: match self.autonomy.task {
-                Task::Idle => "idle",
-                Task::GoTo { .. } => "goto",
-                Task::Explore => "explore",
-                Task::Turn { .. } => "turn",
+            task: match (own.map(|o| o.task), &self.autonomy.task) {
+                (Some(OwnTask::GoTo(_)), _) | (_, Task::GoTo { .. }) => "goto",
+                (Some(OwnTask::Explore), _) | (_, Task::Explore) => "explore",
+                (_, Task::Idle) => "idle",
+                (_, Task::Turn { .. }) => "turn",
             },
-            nav: self.autonomy.state.clone(),
+            nav: self.nav_state().clone(),
+            trial: self.trial.clone(),
+            own_pose: own_pose.map(pose),
+            own_error_m: own_pose.map(|p| (truth.x_m - p.x_m).hypot(truth.y_m - p.y_m)),
             path,
             goal,
             keyframes: self.autonomy.keyframes,
@@ -362,26 +448,30 @@ impl Sim {
             map_version: self.autonomy.map_version,
             distance_m: self.distance_m,
             bumps: self.bumps,
+            person_bumps: self.person_bumps,
+            people: self.people.positions(),
             command: [self.sent.0, self.sent.1],
             arm: self.robot.arm_angles(&self.physics),
             arm_goal: self.robot.arm_goal(),
             gripper_closed: self.robot.gripper_closed(),
             gripper_gap_m: self.robot.gripper_gap(&self.physics),
             holding: self.held_item().map(str::to_string),
-            job: self.manip.as_ref().map(|m| JobView {
-                kind: match m.job {
-                    crate::manip::Job::Pick { .. } => "pick",
-                    crate::manip::Job::Place { .. } => "place",
-                    crate::manip::Job::Fetch { .. } => "fetch",
-                },
-                item: m.item().map(|k| self.perception.kinds[k].name.clone()),
-                place: m.place().map(|at| {
-                    let p = self.start.compose(Pose2d::new(at[0], at[1], 0.0));
-                    [p.x_m, p.y_m]
+            job: (self.manip.as_ref())
+                .map(|m| (m.job, m.stage.clone(), m.attempts))
+                .or_else(|| {
+                    let (job, stage) = self.own.as_ref()?.job()?;
+                    Some((job, stage, 0))
+                })
+                .map(|(job, stage, attempts)| JobView {
+                    kind: job.kind(),
+                    item: job.item().map(|k| self.perception.kinds[k].name.clone()),
+                    place: job.place().map(|at| {
+                        let p = self.start.compose(Pose2d::new(at[0], at[1], 0.0));
+                        [p.x_m, p.y_m]
+                    }),
+                    stage,
+                    attempts,
                 }),
-                stage: m.stage.clone(),
-                attempts: m.attempts,
-            }),
             objects: self
                 .perception
                 .kinds
@@ -463,6 +553,10 @@ pub struct Status {
     pub autonomous: bool,
     pub task: &'static str,
     pub nav: NavState,
+    pub trial: Option<Trial>,
+    /// The outside navigation's own estimate, in the world, and how far off it is.
+    pub own_pose: Option<[f64; 3]>,
+    pub own_error_m: Option<f64>,
     /// World x, y pairs.
     pub path: Vec<f32>,
     pub goal: Option<[f64; 3]>,
@@ -471,6 +565,9 @@ pub struct Status {
     pub map_version: u64,
     pub distance_m: f64,
     pub bumps: usize,
+    pub person_bumps: usize,
+    /// World x, y of each person's centre.
+    pub people: Vec<[f64; 2]>,
     pub command: [f64; 2],
     pub arm: [f32; 5],
     pub arm_goal: [f32; 5],

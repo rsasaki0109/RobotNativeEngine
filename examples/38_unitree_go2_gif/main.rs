@@ -20,8 +20,9 @@ const HEIGHT: u32 = 540;
 const FRAME_COUNT: usize = 60;
 const FRAME_RATE_HZ: f64 = 20.0;
 const FORWARD_SPEED_M_S: f64 = 0.5;
-/// Walked before the first frame, so the capture opens in a steady trot.
-const LEAD_IN_S: f64 = 2.0;
+/// Walked before the first frame, so the capture opens in a steady trot with the
+/// trunk already level.
+const LEAD_IN_S: f64 = 8.0;
 const CLEAR_COLOR: [f32; 4] = [0.035, 0.05, 0.08, 1.0];
 
 fn main() {
@@ -36,7 +37,9 @@ fn main() {
 
     let scene_path = repo_root.join("assets/scenes/unitree_go2_jump.rne.scene.toml");
     let mut sim = UrdfSceneSim::from_scene_path(&scene_path).expect("load the torque-driven Go2");
-    let mut trot = UnitreeGo2ModelTrot::stand_up(&mut sim).with_command_ease_in_s(1.0);
+    let mut trot = UnitreeGo2ModelTrot::stand_up(&mut sim)
+        .with_command_ease_in_s(1.0)
+        .with_level_trunk();
     let command = UnitreeGo2TrotCommand {
         forward_speed_m_s: FORWARD_SPEED_M_S,
         yaw_rate_rad_s: 0.0,
@@ -81,9 +84,9 @@ fn main() {
         let orbit = CameraOrbit {
             // A fixed height, so the body's own bob stays visible.
             focus: Vec3::new(now.base_x_m, 0.2, now.base_z_m),
-            yaw_rad: 0.9,
+            yaw_rad: 0.5,
             pitch_rad: 1.35,
-            distance_m: 1.2,
+            distance_m: 1.35,
         };
         let output = backend
             .render_scene_camera(&camera, &orbit.camera_transform(), &scene, CLEAR_COLOR)

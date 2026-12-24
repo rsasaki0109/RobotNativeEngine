@@ -23,7 +23,8 @@ const require = createRequire(import.meta.url);
 const { SCENES, PLATFORMS, startOf, sceneJson, blockedRoute } = require('./scenes.js');
 const { readGlb, writeGlb, triangulateScene, sceneSim } = require('./gltf.js');
 const { Autopilot } = require('./autopilot.js');
-const { Pipeline, Backend, Track, compose, inverse, align4, yawPose, sceneBackendParams } = require('./pipeline.js');
+const { SHAPES, MAX_MOVERS, sceneMovers, startStates } = require('./movers.js');
+const { Pipeline, Backend, Drift, Track, compose, inverse, align4, yawPose, sceneBackendParams } = require('./pipeline.js');
 const { BagRecorder, START_SEC } = require('./rosbag.js');
 
 const pkg = path.join(here, 'pkg');
@@ -133,6 +134,52 @@ test('the autopilot completes each route on an ideal platform without touching a
   }
 });
 
+/** Points every 0.25 m along a closed path. */
+function* along(path) {
+  for (let i = 0; i < path.length; i++) {
+    const [a, b] = [path[i], path[(i + 1) % path.length]];
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    for (let s = 0; s < len; s += 0.25) yield [a[0] + (b[0] - a[0]) * s / len, a[1] + (b[1] - a[1]) * s / len];
+  }
+}
+
+test('people and vehicles have clear paths, and the seed settles who moves where', () => {
+  for (const [id, scene] of Object.entries(SCENES)) {
+    const { order, lanes } = scene.traffic;
+    assert.deepEqual([...new Set(order)].sort(), Object.keys(lanes).sort(), `${id}: every lane is used`);
+    for (const [name, { shape, path: loop }] of Object.entries(lanes)) {
+      const r = SHAPES[shape].radius_m;
+      for (const [x, y] of along(loop)) {
+        const c = clearance(scene, x, y, 1.6);
+        assert.ok(c > r + 0.03, `${id}/${name}: ${c.toFixed(2)} m from an obstacle at (${x.toFixed(1)}, ${y.toFixed(1)})`);
+      }
+    }
+    assert.equal(sceneMovers(scene, 0, 1), null);
+    const all = sceneMovers(scene, 99, 1);
+    assert.equal(all.movers.length, MAX_MOVERS);
+    assert.deepEqual(all, sceneMovers(scene, MAX_MOVERS, 1));
+    assert.notDeepEqual(all, sceneMovers(scene, MAX_MOVERS, 2));
+    // Nobody starts in the platform's way, or in someone else on the same path.
+    const [sx, sy] = startOf(scene);
+    for (let seed = 0; seed < 20; seed++) {
+      for (let n = 1; n <= MAX_MOVERS; n++) {
+        const spec = sceneMovers(scene, n, seed);
+        const states = startStates(spec, () => 0);
+        const reach = (i) => SHAPES[spec.movers[i].shape].radius_m + (SHAPES[spec.movers[i].shape].half_length_m || 0);
+        for (let i = 0; i < n; i++) {
+          const [x, y] = states.slice(6 * i, 6 * i + 2);
+          assert.ok(Math.hypot(x - sx, y - sy) > reach(i) + 0.6, `${id}: mover ${i} of ${n} (seed ${seed}) starts on the platform`);
+          for (let k = 0; k < i; k++) {
+            if (spec.movers[i].path !== spec.movers[k].path) continue;
+            const gap = Math.hypot(x - states[6 * k], y - states[6 * k + 1]) - reach(i) - reach(k);
+            assert.ok(gap > 0, `${id}: movers ${k} and ${i} of ${n} (seed ${seed}) start ${gap.toFixed(2)} m apart`);
+          }
+        }
+      }
+    }
+  }
+});
+
 test('pose arithmetic: composition, inverse and the 4-DoF alignment', () => {
   const a = [1, 2, 3, ...[0.1, -0.2, 0.3, 0.927].map((v, _, q) => v / Math.hypot(...q))];
   const id = compose(a, inverse(a));
@@ -166,7 +213,7 @@ let modules = null;
 const getModules = () => (modules ||= loadModules());
 
 /** One run as the page does it (with place recognition, the page's default). */
-async function run({ scene: sceneId, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null }) {
+async function run({ scene: sceneId, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, drift = 0, movers = 0 }) {
   const m = await getModules();
   const scene = SCENES[sceneId];
   const platform = PLATFORMS[platformId];
@@ -177,10 +224,12 @@ async function run({ scene: sceneId, platform: platformId, laps, seconds = Infin
     ? m.LidarSim.withMesh('{}', options, model.positions, model.indices, model.materials,
       JSON.stringify(model.materialTable.map(({ color, ...lidar }) => lidar)))
     : sceneSim(m.LidarSim, scene, sceneJson(scene), options);
+  const traffic = sceneMovers(scene, movers, seed);
+  if (traffic) sim.setMovers(JSON.stringify(traffic));
   const pipeline = new Pipeline({
     sim, odometry: m.odometry, backend: backend ? m.backend : null, odometryParams: m.odometryParams,
     preset: platform.preset, backendParams: { ...m.backendParams, ...sceneBackendParams(scene) },
-    start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder,
+    start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder, drift,
   });
   const autopilot = new Autopilot(scene.route, { laps: laps ?? scene.laps, cruise: platform.cruise });
   let collided = false;
@@ -277,7 +326,8 @@ test('the GLB reader follows the node hierarchy and refuses what it cannot use',
   assert.throws(() => readGlb(glbFrom(external, bin)), /external/);
 });
 
-test('share.js and bridge_client.js are the same files as web/vio_sim\'s', () => {
+test('share.js and bridge_client.js are the same files in every simulator', () => {
+  assert.equal(fs.readFileSync(path.join(here, 'bridge_client.js'), 'utf8'), fs.readFileSync(path.join(here, '../robot_sim/bridge_client.js'), 'utf8'));
   for (const f of ['share.js', 'bridge_client.js']) {
     assert.equal(fs.readFileSync(path.join(here, f), 'utf8'), fs.readFileSync(path.join(here, '../vio_sim', f), 'utf8'), f);
   }
@@ -472,6 +522,30 @@ test('campus, cart: the loop closure takes out the drift at the end of the lap',
   assert.ok(r.errors.slam.ate < r.errors.odometry.ate, 'the SLAM is not better than the odometry');
   assert.ok(r.errors.slam.final < 0.15 && r.errors.slam.final < r.errors.odometry.final / 3,
     `final error ${r.errors.slam.final} (odometry ${r.errors.odometry.final})`);
+});
+
+test('drift added to an odometry turns its path and moves the scans with it', () => {
+  const pose = (x) => [x, 0, 1, ...yawPose(0, 0, 0, 0).slice(3)];
+  const out = (x) => ({ index: x, t: x, pose: pose(x), points: Float32Array.from([x + 5, 0, 1]) });
+  const same = out(3);
+  assert.equal(new Drift(0).add(same), same);
+  const drift = new Drift(9);
+  let last;
+  for (let x = 0; x <= 100; x++) last = drift.add(out(x));
+  // 9 degrees over 100 m on a straight line is an arc: about 7.8 m to the left at its end.
+  const yaw = 2 * Math.atan2(last.pose[5], last.pose[6]);
+  assert.ok(Math.abs(yaw - 9 * Math.PI / 180) < 1e-9, `yaw ${yaw}`);
+  assert.ok(Math.abs(last.pose[1] - 7.8) < 0.1, `y ${last.pose[1]}`);
+  // The point stays 5 m ahead of the sensor.
+  transform(inverse(last.pose), Array.from(last.points)).forEach((v, k) => assert.ok(Math.abs(v - [5, 0, 0][k]) < 1e-4));
+});
+
+test('campus, cart: the loop also closes when the odometry has drifted by metres', { skip: !haveModules && 'run build.sh --node first' }, async () => {
+  const r = await run({ scene: 'campus', platform: 'cart', laps: 1, drift: 2 });
+  report('campus/cart, 2 deg/100 m of drift added', r);
+  assert.ok(r.errors.loops >= 1);
+  assert.ok(r.errors.odometry.final > 4, `odometry final ${r.errors.odometry.final}`);
+  assert.ok(r.errors.slam.final < 0.1 * r.errors.odometry.final, `SLAM final ${r.errors.slam.final}`);
 });
 
 test('warehouse, wheeled: two laps through the aisles', { skip: (!haveModules && 'run build.sh --node first') || (!full && 'LIDAR_SIM_FULL=1') }, async () => {
@@ -778,4 +852,45 @@ test('the example estimator tracks a lap of the office over the bridge, and the 
     assert.ok(recorder.counts.estimate > 0);
     assert.ok(Buffer.concat(recorder.finish().map((p) => Buffer.from(p))).includes('/estimator/pose'));
   });
+});
+
+// --- people and vehicles (movers.js, sensor/src/movers.rs) ----------------------------------------
+
+test('movers start where the page draws them, and their paths are clear in the models too', { skip: !haveModules && 'run build.sh --node first' }, async () => {
+  const { LidarSim } = await getModules();
+  for (const [id, scene] of Object.entries(SCENES)) {
+    const file = fs.readFileSync(path.join(here, scene.model));
+    const mesh = readGlb(file.buffer.slice(file.byteOffset, file.byteOffset + file.length));
+    const table = JSON.stringify(mesh.materialTable.map(({ color, ...lidar }) => lidar));
+    for (const kind of new Set(Object.values(scene.traffic.lanes).map((lane) => lane.shape))) {
+      // A platform of the mover's size, to ask where it fits.
+      const options = JSON.stringify({ start: startOf(scene), radius_m: SHAPES[kind].radius_m, sensor_height_m: 1.6, max_step_m: 0.3 });
+      const sim = LidarSim.withMesh('{}', options, mesh.positions, mesh.indices, mesh.materials, table);
+      for (const [name, lane] of Object.entries(scene.traffic.lanes)) {
+        if (lane.shape !== kind) continue;
+        for (const [x, y] of along(lane.path)) {
+          // On the bevelled edge of a kerb there is no floor to ask about: just beside it there is.
+          const free = [0, 0.1, -0.1].some((d) => !sim.blocked(x + d, y + d, scene.storey_m ? 0 : undefined));
+          assert.ok(free, `${id}/${name}: blocked at (${x.toFixed(1)}, ${y.toFixed(1)})`);
+        }
+      }
+      const spec = sceneMovers(scene, MAX_MOVERS, 3);
+      sim.setMovers(JSON.stringify(spec));
+      const [mine, theirs] = [startStates(spec, () => 0), sim.movers()];
+      for (let i = 0; i < mine.length; i++) {
+        if (i % 6 === 2) assert.ok(theirs[i] > -1e-6 && theirs[i] < 0.3, `${id}: on the ground, ${theirs[i]}`);
+        else assert.ok(Math.abs(mine[i] - theirs[i]) < 1e-6, `${id}: number ${i}, ${mine[i]} or ${theirs[i]}`);
+      }
+      sim.free();
+    }
+  }
+});
+
+test('office, handheld: people in the corridor are scanned and do not stop the run', { skip: !haveModules && 'run build.sh --node first' }, async () => {
+  const [alone, among] = [0, MAX_MOVERS].map((movers) => run({ scene: 'office', platform: 'handheld', laps: 1, seconds: 30, movers }));
+  const [a, b] = [await alone, await among];
+  report('office/handheld among 12 people', b);
+  assert.ok(!b.collided, 'ran into someone');
+  assert.notDeepEqual(a.poses, b.poses);
+  assert.ok(b.errors.odometry.ate < 0.1, `odometry ATE ${b.errors.odometry.ate}`);
 });

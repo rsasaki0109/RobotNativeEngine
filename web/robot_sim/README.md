@@ -2,8 +2,8 @@
 
 A browser page, on Pages at
 <https://rsasaki0109.github.io/RobotNativeEngine/robot_sim/>, with a wheeled
-robot and an arm in a furnished apartment, simulated with Rapier physics. The
-robot knows the apartment only through its own sensors. It builds its map and
+robot and an arm in a furnished apartment or an office, simulated with Rapier
+physics. The robot knows the place only through its own sensors. It builds its map and
 localizes with RNE's 2D SLAM, plans and drives with RNE's costmaps and planners,
 explores with RNE's frontier explorer, and finds, picks up, carries and puts
 down objects on its own, with a gripper that holds them by its pads' friction.
@@ -15,13 +15,18 @@ Everything below is one WebAssembly module, `sim/` (Rust), in a Web Worker.
 The page (`app.js`, three.js) only draws what the worker sends and passes on the
 controls.
 
-- **The world** (`sim/src/world.rs`) is a 10 × 8 m apartment with three rooms
+- **The apartment** (`sim/src/world.rs`) is a 10 × 8 m apartment with three rooms
   joined by 1.1 m doorways. The living room has a sofa, a coffee table, a TV
   stand, a bookshelf, a side table and a plant. The kitchen has a counter, a
   fridge, and a dining table on legs with two chairs. The bedroom has a bed, a
   wardrobe and a desk. There is a 1.5 kg cardboard box the robot can push, and
   four 5 cm, 100 g cubes: two on the coffee table, one on the dining table and
   one on the floor.
+- **The office** (`sim/src/office.rs`), chosen under *Place* (`place` in the
+  options), is 14 × 10 m. A 1.6 m wide corridor joins three rooms alike and a
+  meeting room, through 1 m doorways, with cubicles (one a dead end), a break
+  room, and a store that is reached only by a passage 1 m wide and an aisle
+  0.85 m wide. It has the same four cubes and box.
 - **The robot** (`sim/src/robot.rs`, `sim/src/arm.rs`) is one Rapier
   multibody. It is moved only by motors, with no kinematic shortcuts:
   - **Base:** a 0.48 × 0.38 m chassis on two 8 cm wheels with a 0.44 m track,
@@ -72,6 +77,13 @@ controls.
   - `DwaPlanner` (dynamic window) follows the path at up to 0.5 m/s. When it
     finds no admissible command, the robot turns towards the path, then backs
     off. A goal it makes no progress towards for 12 s is given up as failed.
+  - What walks around is planned around while the LiDAR sees it on floor that the
+    map has as free, and comes off the depth layer once the LiDAR's beams pass
+    where it stood.
+  - With no way to the goal at the usual 6 cm beyond the footprint, one at 1 cm
+    is taken. With none there either, the robot waits up to 20 s. After 3 s it
+    forgets the depth layer more than 1 m away, as people may have left while out
+    of sight, and turns on the spot to look at the rest again.
   - **Explore** asks `rne_explore`'s information-gain `Explorer` for frontiers
     until none is left.
 - **Pick and place** (`sim/src/perception.rs`, `sim/src/manip.rs`) uses the
@@ -117,7 +129,7 @@ controls.
 - **Drive by hand:** W A S D or the arrow keys.
 - **Click a goal:** click the floor or furniture in the 3D view, or a point
   on the robot's map.
-- **Explore:** map the whole apartment.
+- **Explore:** map the whole place.
 - **Arm:** Stow folds the arm over the base. Ready reaches forward. Carry
   holds the hand above the front of the base, for driving with something. The three
   sliders and *Move the hand there* place the point between the fingers in the
@@ -147,13 +159,185 @@ and loop closures, distance driven, and bumps into furniture. The map shows:
 
 The camera images are coloured by what each pixel hit and shaded by range.
 
+## Run your own navigation
+
+A program on your machine can drive the base in place of RNE's planners:
+
+```bash
+python3 -m pip install numpy
+python3 web/bridge/dwa_nav.py     # the example, on ws://127.0.0.1:8765
+```
+
+Press **Connect** under **Your own program**, then click a goal or press
+**Explore**. After every LiDAR scan (10 Hz) the page sends the scan, the depth
+camera's points when there are new ones, the odometry, the goal, and the page's
+own SLAM pose and map, and waits for a speed and a turn rate.
+[`web/bridge/README.md`](../bridge/README.md) has the protocol and a template.
+
+- The run is lock-step: the simulation waits for each answer, so a slow program
+  slows the run and misses nothing.
+- The truth is never sent. The robot starts at the origin of the map frame, and
+  goals are given in that frame.
+- You can plan on the page's map and pose, or make your own from the sensors. If
+  the answer has a `pose`, the page draws it on the map in yellow and shows its
+  error.
+- **Last drive** in the table scores the last goal or exploration by the truth,
+  the same way for your navigation and RNE's: time, distance, bumps, and how far
+  from the goal the robot ended. To compare them, press Restart, drive, and do
+  the same after Connect or Disconnect. Restart connects again by itself.
+- A goal inside furniture cannot be reached. RNE's planner and the example stop
+  at the nearest place they can, and call that done; the distance says so.
+- Picking, placing and fetching stay with RNE's programs while a navigation is
+  connected.
+
+## Run your own pick and place
+
+A program can take the pick, place and fetch jobs instead, and leave the rest to
+RNE's:
+
+```bash
+python3 web/bridge/pick_place.py  # the example, on ws://127.0.0.1:8765
+```
+
+Press **Connect**, choose a cube, and press **Pick it up** or **Bring it to…**.
+The program gets what a navigation gets, and the hand camera's points and
+colours, the joint angles and the gap between the fingers. It never gets where
+the cubes are. It answers with where the hand goes, or the joint angles, and
+opens and closes the gripper. It can drive the base itself or give the page's
+navigation a place to drive to. The page shows the program's notes on what it is
+doing. [`web/bridge/README.md`](../bridge/README.md#your-own-pick-and-place) has
+the protocol and a template.
+
+How the example does is [below](#evaluate-pick-and-place).
+
+## Evaluate a navigation
+
+With **navigation** chosen under **Evaluation**, **Run the evaluation** on the page drives the tasks (`bench.js`) of the chosen place, each from
+a fresh start with an empty map. The apartment has twelve: seven goals, an
+exploration, and four goals with three people walking around. The office has
+eight: four, one and three. With your own navigation connected, it and RNE's planners drive the same ones. The same runs
+from the command line, several at a time:
+
+```bash
+web/robot_sim/build.sh
+node web/robot_sim/bench/run.mjs --kind navigation --own ws://localhost:8765 --out results.json
+```
+
+`--seeds 1,2,3` (the default) sets the runs of each task; the seed sets the
+sensors' noise. `--only bedroom,explore` picks tasks, `--place office` those of a place
+(otherwise all), and `--no-rne` leaves out
+RNE's planners. The page's runs are those of seeds 1, 2, ..., with the same numbers.
+
+- **Success:** the navigation says it is done in time, and the robot really is
+  within 25 cm of the goal. An exploration must have seen 55 m² of floor,
+  or 90 m² in the office.
+  Touching a person on the way fails the drive.
+- **Time and distance** are simulated, and means over the successful drives.
+  Compare them only where both succeed as often.
+- **Bumps** into furniture are counted over all drives, and do not make a drive fail.
+- A program that fails in one drive loses that drive, and the next one starts
+  with a new connection. When nothing answers there any more, the evaluation stops.
+
+`dwa_nav.py` and RNE's planners, `--seeds 1,2,3,4,5` (successes, time, distance,
+bumps into furniture; nobody was touched):
+
+| Task | Example | RNE |
+| --- | --- | --- |
+| living-room | 5/5 · 13.0 s · 5.3 m · 0 | 5/5 · 12.1 s · 5.3 m · 0 |
+| behind | 5/5 · 10.0 s · 2.8 m · 0 | 5/5 · 9.6 s · 4.1 m · 0 |
+| bedroom | 5/5 · 18.6 s · 7.7 m · 0 | 5/5 · 16.6 s · 7.5 m · 0 |
+| kitchen | 5/5 · 24.6 s · 10.5 m · 0 | 5/5 · 22.4 s · 10.4 m · 0 |
+| around-table | 5/5 · 13.5 s · 4.6 m · 0 | 5/5 · 25.5 s · 11.9 m · 0 |
+| kitchen-to-bedroom | 5/5 · 19.7 s · 8.0 m · 0 | 5/5 · 24.7 s · 10.0 m · 0 |
+| bedroom-to-shelf | 5/5 · 26.0 s · 10.2 m · 0 | 5/5 · 25.6 s · 11.9 m · 0 |
+| explore | 5/5 · 41.9 s · 16.5 m · 0 | 5/5 · 28.8 s · 14.1 m · 0 |
+| people-bedroom | 3/5 · 19.7 s · 8.1 m · 0 | 5/5 · 19.7 s · 8.5 m · 0 |
+| people-kitchen | 4/5 · 31.7 s · 12.9 m · 0 | 4/5 · 42.0 s · 19.2 m · 0 |
+| people-kitchen-to-bedroom | 2/5 · 33.4 s · 13.4 m · 0 | 5/5 · 52.2 s · 18.7 m · 0 |
+| people-bedroom-to-shelf | 5/5 · 27.3 s · 10.6 m · 0 | 5/5 · 37.3 s · 16.2 m · 0 |
+| office-room | 5/5 · 27.7 s · 10.3 m · 0 | 5/5 · 29.2 s · 13.4 m · 0 |
+| office-next-room | 3/5 · 20.8 s · 8.1 m · 0 | 5/5 · 29.4 s · 13.7 m · 0 |
+| office-cubicle | 5/5 · 32.4 s · 13.9 m · 0 | 5/5 · 28.9 s · 13.3 m · 0 |
+| office-store | 4/5 · 78.4 s · 32.9 m · 0 | 5/5 · 31.7 s · 13.8 m · 0 |
+| office-explore | 3/5 · 144.4 s · 49.5 m · 0 | 5/5 · 162.6 s · 72.5 m · 0 |
+| office-people-room | 2/5 · 61.9 s · 20.7 m · 0 | 1/5 · 21.9 s · 10.2 m · 0 |
+| office-people-cubicle | 1/5 · 42.3 s · 17.0 m · 0 | 2/5 · 87.3 s · 34.5 m · 1 |
+| office-people-store | 1/5 · 69.7 s · 27.7 m · 0 | 4/5 · 75.7 s · 30.9 m · 0 |
+| **All** | 78/100 · 33.0 s · 12.8 m · 0 | 91/100 · 37.9 s · 16.5 m · 1 |
+
+In the apartment without people the tasks tell apart how fast a navigation is;
+with people, and in the office, whether it arrives at all. The example keeps 6 cm
+from everything when it plans, and so finds some of the office's narrow ways shut.
+With people, both lose drives in the same ways: someone stands in the way for too
+long, or was mapped there and has gone since, or the way round takes too long. Five
+runs of a task are few: a difference of one or two there says little.
+
+## Evaluate pick and place
+
+The same for **pick and place**: eight tasks in the apartment, the last with
+three people walking around, and four in the office. The robot starts with an
+empty map and does not know where the cubes are. In five tasks it picks a cube
+up, off the floor or a low or high table; in seven it also puts it down at a
+place on the floor or a table. A program that takes `pick` and `fetch` does the
+same ones as RNE's.
+
+```bash
+node web/robot_sim/bench/run.mjs --kind pick-place --own ws://localhost:8765 --out results.json
+```
+
+- **Success:** the program says it is done in time, and a second later the cube
+  really is where it should be: held at least 5 cm above where it lay, or let go
+  within 15 cm of the place asked for, resting on the right surface. Touching a
+  person fails the run.
+- **Off the place** is how far from the place asked for the cube ended, a mean
+  over the successful runs, as are time and distance. Bumps are of all runs.
+
+`pick_place.py` and RNE's pick and place, `--seeds 1,2,3` (successes, time,
+distance, off the place, bumps into furniture; nobody was touched):
+
+| Task | Example | RNE |
+| --- | --- | --- |
+| pick-near | 3/3 · 18.4 s · 1.4 m · – · 0 | 3/3 · 20.7 s · 1.5 m · – · 0 |
+| pick-floor | 3/3 · 39.6 s · 5.4 m · – · 0 | 3/3 · 29.4 s · 1.9 m · – · 0 |
+| pick-high | 1/3 · 108.9 s · 20.8 m · – · 0 | 3/3 · 146.8 s · 40.2 m · – · 0 |
+| to-floor | 3/3 · 35.6 s · 2.6 m · 2.8 cm · 0 | 3/3 · 41.9 s · 2.7 m · 2.6 cm · 0 |
+| to-low-table | 2/3 · 65.3 s · 10.3 m · 11.5 cm · 0 | 3/3 · 53.8 s · 6.5 m · 6.5 cm · 0 |
+| to-high-table | 3/3 · 117.2 s · 24.0 m · 3.9 cm · 0 | 2/3 · 132.1 s · 36.1 m · 6.3 cm · 0 |
+| from-far | 3/3 · 176.6 s · 43.9 m · 4.8 cm · 0 | 3/3 · 118.8 s · 32.0 m · 3.6 cm · 0 |
+| people-to-floor | 3/3 · 57.6 s · 12.7 m · 2.1 cm · 0 | 1/3 · 146.0 s · 30.4 m · 10.1 cm · 0 |
+| office-pick-floor | 3/3 · 19.9 s · 1.5 m · – · 0 | 3/3 · 26.8 s · 1.5 m · – · 0 |
+| office-pick-low | 3/3 · 15.4 s · 0.7 m · – · 0 | 3/3 · 17.7 s · 0.6 m · – · 0 |
+| office-to-room | 3/3 · 37.3 s · 4.1 m · 2.8 cm · 0 | 3/3 · 42.2 s · 4.4 m · 3.9 cm · 0 |
+| office-to-desk | 3/3 · 67.0 s · 15.1 m · 5.4 cm · 0 | 1/3 · 62.4 s · 13.8 m · 12.5 cm · 0 |
+| **All** | 33/36 · 60.4 s · 11.4 m · 4.4 cm · 0 | 31/36 · 63.4 s · 12.6 m · 5.3 cm · 0 |
+
+Nearby, both succeed every time. What fails is seeing a cube on a high table from
+below (the example), finding a way to stand next to a place in a room not seen
+yet or with people in it, and putting the cube down too far from where it was
+asked to. Three runs of a task are few: a difference of one says little.
+
+## People
+
+**People walking around** (0 to 3; `people` in the options) puts people on
+routes through the place (`sim/src/people.rs`). The robot is not told about
+them: the LiDAR sees their legs, and the depth camera what is in view. The page
+shows them as they really are.
+
+- They walk at 0.55 to 0.8 m/s, faster than the base. Speeds and starting places
+  come from the seed.
+- A person stops for the robot, or for another person, less than a metre ahead,
+  and turns back after 2 to 4 s. Nobody walks into a robot that stands still, so
+  a contact is the robot's doing. They do not step aside. In the office's
+  corridor they keep to the north side, which leaves the robot just room to pass.
+
 ## Apartment visuals
 
 The page shows the worker's shapes immediately. Each body gets a local
 [generated model](models/PROVENANCE.md) as its download finishes. A missing or
 invalid file leaves the original shapes in place. Restart shares downloads,
 geometry, materials and textures. A late result can only replace shapes on a
-body still in the scene.
+body still in the scene. The office and the people have no models, and stay
+shapes.
 
 Both goal and placement clicks use the closest fixed collider in the view,
 excluding the transparent walls. These shapes remain available for picking
@@ -170,6 +354,11 @@ The artwork only affects the orbit view.
   `third_party/rapier3d`, `rne_slam`, `rne_nav`, `rne_explore`). It is built to
   WebAssembly by `build.sh` (wasm-bindgen, `--target no-modules`) and tested
   natively. `src/lib.rs` is the worker's API.
+- `bridge.js`: your own program in place of the built-in ones (above), over
+  `bridge_client.js`, the connection it shares with `web/lidar_sim` and
+  `web/vio_sim`. `sim/src/own.rs` makes the frames and takes the answers.
+- `bench.js`: the evaluation's tasks and scoring (above), for the page and for
+  `bench/run.mjs`, the command line.
 - `worker.js`: runs the simulation in a Web Worker and paces it.
 - `app.js`, `index.html`: the page, in English and Japanese (`?lang=ja`).
 - `vendor/three.js`: three.js r186, `OrbitControls` and `GLTFLoader`, limited to the
@@ -182,6 +371,7 @@ The artwork only affects the orbit view.
 web/robot_sim/build.sh                       # sim/ -> pkg/ (wasm-bindgen)
 python3 -m http.server -d web 8000           # then open http://localhost:8000/robot_sim/
 (cd web/robot_sim/sim && cargo test --release --locked)
+node --test web/robot_sim/robot_sim.test.mjs  # after build.sh: your own programs, and the evaluation
 python3 web/robot_sim/tools/check_models.py  # after build.sh, with NumPy and Node.js
 node web/robot_sim/tools/scene.cjs --smoke  # headless pose and status digests
 ```
@@ -208,6 +398,11 @@ The tests (`sim/tests/robot_sim.rs`) check that:
 - putting down with an empty hand fails;
 - the hand camera's top-face fit gives a cube's centre and turn (unit tests in
   `sim/src/perception.rs`).
+- an outside navigation is told what the robot knows and nothing more, drives the
+  base to a goal, is scored by the truth, and moves nothing once it is done;
+- people walk clear of the furniture, never into a standing robot, and the LiDAR
+  sees them; driving into one counts; the robot gets past them to another room;
+- in the office, the robot gets down the passage to the store without a bump;
 - a run repeats exactly;
 - the depth camera never sees the robot.
 
@@ -229,4 +424,5 @@ externref table.
   between the chairs, which can be reached from hardly more than one place.
 - The fingertips can brush the surface while putting a cube down, which counts
   as a bump.
-- The world is one fixed apartment.
+- The apartment and the office are fixed plans.
+- Finding a cube in the office can take minutes of searching.

@@ -122,11 +122,11 @@ seeds 1–3; each error on its own, all else ideal):
 
 | error the VIO is not told | room-orbit | room-walk |
 |---|---:|---:|
-| none | 0.057 m | 0.025 m |
-| focal length +1 % | 0.191 m | 0.050 m |
-| principal point 4 px | 0.296 m | 0.089 m |
-| clock offset 10 ms | 0.101 m | 0.079 m |
-| IMU noise × 5, pixel noise 8, blur 2, 20 ms rolling shutter together | 0.158 m | 0.055 m |
+| none | 0.071 m | 0.019 m |
+| focal length +1 % | 0.154 m | 0.047 m |
+| principal point 4 px | 0.254 m | 0.081 m |
+| clock offset 10 ms | 0.105 m | 0.073 m |
+| IMU noise × 5, pixel noise 8, blur 2, 20 ms rolling shutter together | 0.145 m | 0.047 m |
 
 The principal point costs both paths the most.
 
@@ -242,8 +242,11 @@ The `VIO simulator benchmark` workflow runs it on every pull request that
 touches `web/vio_sim/` (a `VISLOC_REV` bump included), split over four jobs
 (`--shard K/4`, merged by `--merge`), and fails when a gated case resets more
 often than in `bench/baseline.json` (over its seeds), or its median ATE
-exceeds 1.5 × the baseline's + 3 cm. `street-drive` is not gated: the estimate is
-expected to fail there (far points, fast motion). The workflow passes `--ci`,
+exceeds 1.5 × the baseline's + 3 cm. `street-drive` is not gated: at a
+steady speed past far points the estimate's speed decays, and
+the path comes out 4–10 % short. The page changes two of the phone's settings
+there (`maxSpeed` and `vio` in `scenes.js`): the watchdog's speed limit, as it
+takes over 3 m/s for a lost phone, and 12 keyframes in the window instead of 7. The workflow passes `--ci`,
 which skips the Dr Johnson cases (`"ci": false`): SwiftShader on a hosted
 runner draws the splats about 20 × slower than a desktop CPU, over an hour a
 case, so run those locally when the splat renderer or that scene changes. To accept new numbers,

@@ -2,10 +2,10 @@
 //! the page needs to draw them (each collider's shape and colour).
 //!
 //! The world is Z-up and in metres; the floor is the plane z = 0. Colliders
-//! belong to one of three collision groups: the building and furniture
-//! ([`ENV`]), loose objects that can be pushed or picked up ([`OBJECT`]), and
-//! the robot ([`ROBOT`]). The robot does not collide with itself, and its
-//! sensors see only [`ENV`] and [`OBJECT`].
+//! belong to one of four collision groups: the building and furniture
+//! ([`ENV`]), loose objects that can be pushed or picked up ([`OBJECT`]),
+//! people ([`PERSON`]), and the robot ([`ROBOT`]). The robot does not collide
+//! with itself, and its sensors do not see it.
 
 use rapier3d::prelude::*;
 use serde::Serialize;
@@ -16,6 +16,10 @@ pub const ENV: Group = Group::GROUP_1;
 pub const OBJECT: Group = Group::GROUP_2;
 /// The robot's links.
 pub const ROBOT: Group = Group::GROUP_3;
+/// People walking around.
+pub const PERSON: Group = Group::GROUP_4;
+/// All that the robot's sensors see.
+pub const VISIBLE: Group = ENV.union(OBJECT).union(PERSON);
 
 /// Physics steps per second.
 pub const STEP_HZ: f64 = 200.0;
@@ -286,7 +290,7 @@ pub fn upright_cylinder(radius: f32, half_height: f32, at: [f32; 3]) -> Collider
 /// the robot, else with everything.
 pub fn groups(member: Group) -> InteractionGroups {
     if member == ROBOT {
-        InteractionGroups::new(ROBOT, ENV | OBJECT)
+        InteractionGroups::new(ROBOT, VISIBLE)
     } else {
         InteractionGroups::new(member, Group::ALL)
     }
