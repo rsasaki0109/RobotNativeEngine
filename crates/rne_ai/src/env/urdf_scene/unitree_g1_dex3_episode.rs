@@ -259,8 +259,6 @@ pub struct UnitreeG1Dex3Episode {
     rng: DeterministicRng,
     arm_correction_rad: [f64; 4],
     grasp_script_step: Option<u64>,
-    /// Where the part was let go.
-    release_position_m: Option<[f64; 3]>,
     place_distance_at_lift_m: Option<f64>,
     max_carry_progress_m: f64,
     carried: bool,
@@ -295,7 +293,6 @@ impl UnitreeG1Dex3Episode {
             rng,
             arm_correction_rad: [0.0; 4],
             grasp_script_step: None,
-            release_position_m: None,
             place_distance_at_lift_m: None,
             max_carry_progress_m: 0.0,
             carried: false,
@@ -517,7 +514,6 @@ impl Episode for UnitreeG1Dex3Episode {
         self.grasp_attempt = 1;
         self.arm_correction_rad = [0.0; 4];
         self.grasp_script_step = None;
-        self.release_position_m = None;
         self.place_distance_at_lift_m = None;
         self.max_carry_progress_m = 0.0;
         self.carried = false;
@@ -555,30 +551,21 @@ impl Episode for UnitreeG1Dex3Episode {
                 self.grasped = false;
                 self.stable_contact_steps = 0;
             }
-            if self.was_grasped && (release..release + OPEN_STEPS).contains(&step) {
+            if self.was_grasped && step == release {
                 // The part stays where it was let go until the fingers have opened
                 // around it: it is not solid yet, so it would fall through the tray.
-                let part = self
-                    .sim
-                    .named_translation_m(&self.config.part_name)
-                    .expect("validated part");
-                let held = *self
-                    .release_position_m
-                    .get_or_insert([part.0, part.1, part.2]);
                 assert!(
                     self.sim
-                        .set_named_body_translation_m(&self.config.part_name, held),
+                        .set_named_body_kinematic(&self.config.part_name, true),
                     "validated payload body"
                 );
             }
             if step == release + OPEN_STEPS {
-                if self.config.use_pose_follow_grasp {
-                    assert!(
-                        self.sim
-                            .set_named_body_kinematic(&self.config.part_name, false),
-                        "validated payload body"
-                    );
-                }
+                assert!(
+                    self.sim
+                        .set_named_body_kinematic(&self.config.part_name, false),
+                    "validated payload body"
+                );
                 assert!(
                     self.sim
                         .set_named_collider_sensor(&self.config.part_name, false),

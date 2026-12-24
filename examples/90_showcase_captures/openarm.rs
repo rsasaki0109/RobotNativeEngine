@@ -645,6 +645,9 @@ fn rollout(repo_root: &Path, capture: bool) -> Result<Rollout> {
 /// Each grasp needs two distinct fingertip sensors of the closing gripper on the
 /// canister. At the handover the left gripper takes over while the right one is
 /// still closed on it, as a person would.
+///
+/// The held canister stays a dynamic body whose pose is set every step: the
+/// fingertip sensors are fixed bodies, which feel only dynamic ones.
 fn advance_grasp_state(sim: &mut UrdfSceneSim, carrier: Carrier, step: u64) -> Result<Carrier> {
     let mut carrier = carrier;
     let closing = |closed_step: u64| step.abs_diff(closed_step) <= GRASP_WINDOW_STEPS;
@@ -654,7 +657,6 @@ fn advance_grasp_state(sim: &mut UrdfSceneSim, carrier: Carrier, step: u64) -> R
     {
         anyhow::ensure!(
             sim.add_named_child_frame_from_body(RIGHT_PALM, RIGHT_GRASP_FRAME, BLOCK_NAME)
-                && sim.set_named_body_kinematic(BLOCK_NAME, true)
                 && sim.set_named_collider_sensor(BLOCK_NAME, true),
             "OpenArm right grasp could not take the canister"
         );
