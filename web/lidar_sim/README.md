@@ -63,6 +63,7 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   gravity.
 - `pipeline.js`: the data path, shared by the workers and the test.
   - `Odometry`: the simulation and RKO-LIO.
+  - `Drift`: drift added to its estimates, 0 by default (below).
   - `Backend`: graph_based_slam.
   - `Track`: the truth, the estimates and their errors.
   - `Pipeline`: all three in one thread, for the test.
@@ -104,6 +105,29 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
 - The simulated IMU sits at the LiDAR's origin (the real Mid-360's is 5 cm
   away), so the odometry's extrinsics are the identity. It reports acceleration
   in g, as the Mid-360's does.
+
+## Add drift to the odometry
+
+RKO-LIO drifts by centimetres here, so its loops have little to correct. **Drift added to
+the odometry** (`Drift` in `pipeline.js`) turns the estimates further to the left with every
+metre, by 0 to 8° per 100 m, and moves each deskewed scan with its pose. The backend and the
+page get only those. The odometry's errors then include the added drift, its name in the table
+says how much, and a settings link carries it. A recorded bag keeps the estimate without it.
+
+The final error in metres, odometry → SLAM, in the detailed models (seed 1, the default laps):
+
+| Added drift per 100 m | 1° | 2° | 4° | 6° | 8° |
+|---|---|---|---|---|---|
+| Office, handheld | 0.82 → 0.34 | 1.65 → 0.69 | 3.28 → 1.39 | 4.89 → 1.84 | 6.48 → 2.45 |
+| Parking garage, cart | 1.86 → 0.12 | 3.70 → 0.05 | 7.35 → 0.65 | 10.9 → 0.62 | 14.4 → 1.14 |
+| Warehouse, wheeled | 2.05 → 0.33 | 4.07 → 0.14 | 8.02 → 0.41 | 11.8 → 0.64 | 15.5 → 2.59 |
+| Campus, cart | 3.20 → 0.04 | 6.38 → 0.05 | no loop | no loop | no loop |
+
+A loop ties the path to the place it revisits, not to the start: the office's last loop, just
+before the end, joins the end of the second lap to the end of the first within 5 cm, and
+keeps the error the first lap had there. The campus has one place to close a loop, the end of
+its lap. It closed there up to 3° and no longer at 3.5°; among the plain boxes up to 2.5° and
+no longer at 3°.
 
 ## Run your own estimator
 

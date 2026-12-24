@@ -177,18 +177,46 @@ own SLAM pose and map, and waits for a speed and a turn rate.
   at the nearest place they can, and call that done; the distance says so.
 - Picking, placing and fetching always use RNE's navigation.
 
-`dwa_nav.py` and RNE's planners on five goals in a row, from a fresh start (an
-unknown map), seed 3:
+## Evaluate a navigation
 
-| Goal (world x, y) | Example | RNE |
+**Run the evaluation** on the page drives eight tasks (`bench.js`): seven goals and
+an exploration, each from a fresh start with an empty map. With your own
+navigation connected, it and RNE's planners drive the same ones. The same runs
+from the command line, several at a time:
+
+```bash
+web/robot_sim/build.sh
+node web/robot_sim/bench/run.mjs --own ws://localhost:8765 --out results.json
+```
+
+`--seeds 1,2,3` (the default) sets the runs of each task; the seed sets the
+sensors' noise. `--only bedroom,explore` picks tasks, and `--no-rne` leaves out
+RNE's planners. The page's runs are those of seeds 1, 2, ..., with the same numbers.
+
+- **Success:** the navigation says it is done in time, and the robot really is
+  within 25 cm of the goal. An exploration must have seen 55 m² of floor.
+- **Time and distance** are simulated, and means over the successful drives.
+  Compare them only where both succeed as often.
+- **Bumps** are counted over all drives, and do not make a drive fail.
+- A program that fails in one drive loses that drive, and the next one starts
+  with a new connection. When nothing answers there any more, the evaluation stops.
+
+`dwa_nav.py` and RNE's planners, seeds 1 to 3 (successes, time, distance, bumps):
+
+| Task | Example | RNE |
 | --- | --- | --- |
-| 3.4, 3.2 | 7.6 s, 2.9 m | 7.3 s, 2.9 m |
-| 6.0, 6.0 | 12.0 s, 4.5 m | 10.6 s, 4.5 m |
-| 8.8, 1.0 (in the bed) | 39.6 s, 15.0 m | 19.4 s, 8.8 m |
-| 0.9, 7.3 | 30.3 s, 12.0 m | 26.3 s, 11.9 m |
-| 5.0, 3.9 (in a wall) | 23.4 s, 9.0 m | 21.4 s, 9.4 m |
+| living-room | 3/3 · 12.9 s · 5.3 m · 0 | 3/3 · 12.1 s · 5.3 m · 0 |
+| behind | 3/3 · 10.2 s · 2.8 m · 0 | 3/3 · 9.7 s · 4.1 m · 0 |
+| bedroom | 3/3 · 18.6 s · 7.7 m · 0 | 3/3 · 16.6 s · 7.5 m · 0 |
+| kitchen | 3/3 · 24.6 s · 10.5 m · 0 | 3/3 · 22.3 s · 10.4 m · 0 |
+| around-table | 3/3 · 13.5 s · 4.6 m · 0 | 3/3 · 21.7 s · 9.7 m · 0 |
+| kitchen-to-bedroom | 3/3 · 20.5 s · 8.1 m · 0 | 3/3 · 24.7 s · 10.1 m · 0 |
+| bedroom-to-shelf | 3/3 · 25.9 s · 10.2 m · 0 | 3/3 · 25.7 s · 11.9 m · 0 |
+| explore | 3/3 · 43.0 s · 16.9 m · 0 | 3/3 · 27.8 s · 13.7 m · 0 |
+| **All** | 24/24 · 21.1 s · 8.3 m · 0 | 24/24 · 20.1 s · 9.1 m · 0 |
 
-Neither touched anything. This is one seed, not a ranking.
+Nothing moves in this apartment but the robot, and both succeed everywhere, so
+these tasks tell apart how fast a navigation is rather than how robust.
 
 ## Apartment visuals
 
@@ -216,6 +244,8 @@ The artwork only affects the orbit view.
 - `bridge.js`: your own navigation in place of the built-in one (above), over
   `bridge_client.js`, the connection it shares with `web/lidar_sim` and
   `web/vio_sim`. `sim/src/own.rs` makes the frames and takes the answers.
+- `bench.js`: the evaluation's tasks and scoring (above), for the page and for
+  `bench/run.mjs`, the command line.
 - `worker.js`: runs the simulation in a Web Worker and paces it.
 - `app.js`, `index.html`: the page, in English and Japanese (`?lang=ja`).
 - `vendor/three.js`: three.js r186, `OrbitControls` and `GLTFLoader`, limited to the
@@ -228,7 +258,7 @@ The artwork only affects the orbit view.
 web/robot_sim/build.sh                       # sim/ -> pkg/ (wasm-bindgen)
 python3 -m http.server -d web 8000           # then open http://localhost:8000/robot_sim/
 (cd web/robot_sim/sim && cargo test --release --locked)
-node --test web/robot_sim/robot_sim.test.mjs  # after build.sh: your own navigation, over a WebSocket
+node --test web/robot_sim/robot_sim.test.mjs  # after build.sh: your own navigation, and the evaluation
 python3 web/robot_sim/tools/check_models.py  # after build.sh, with NumPy and Node.js
 node web/robot_sim/tools/scene.cjs --smoke  # headless pose and status digests
 ```

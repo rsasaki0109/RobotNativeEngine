@@ -23,7 +23,7 @@ const require = createRequire(import.meta.url);
 const { SCENES, PLATFORMS, startOf, sceneJson, blockedRoute } = require('./scenes.js');
 const { readGlb, writeGlb, triangulateScene, sceneSim } = require('./gltf.js');
 const { Autopilot } = require('./autopilot.js');
-const { Pipeline, Backend, Track, compose, inverse, align4, yawPose, sceneBackendParams } = require('./pipeline.js');
+const { Pipeline, Backend, Drift, Track, compose, inverse, align4, yawPose, sceneBackendParams } = require('./pipeline.js');
 const { BagRecorder, START_SEC } = require('./rosbag.js');
 
 const pkg = path.join(here, 'pkg');
@@ -166,7 +166,7 @@ let modules = null;
 const getModules = () => (modules ||= loadModules());
 
 /** One run as the page does it (with place recognition, the page's default). */
-async function run({ scene: sceneId, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, onOutput = null }) {
+async function run({ scene: sceneId, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, drift = 0 }) {
   const m = await getModules();
   const scene = SCENES[sceneId];
   const platform = PLATFORMS[platformId];
@@ -180,7 +180,7 @@ async function run({ scene: sceneId, platform: platformId, laps, seconds = Infin
   const pipeline = new Pipeline({
     sim, odometry: m.odometry, backend: backend ? m.backend : null, odometryParams: m.odometryParams,
     preset: platform.preset, backendParams: { ...m.backendParams, ...sceneBackendParams(scene) },
-    start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder,
+    start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder, drift,
   });
   const autopilot = new Autopilot(scene.route, { laps: laps ?? scene.laps, cruise: platform.cruise });
   let collided = false;
@@ -190,10 +190,7 @@ async function run({ scene: sceneId, platform: platformId, laps, seconds = Infin
     if (done) break;
     const r = pipeline.step(v, w);
     collided ||= r.collided;
-    for (const o of r.outputs) {
-      poses.push(...o.pose);
-      onOutput?.(o);
-    }
+    for (const o of r.outputs) poses.push(...o.pose);
   }
   pipeline.odometry.free();
   pipeline.backend?.free();
@@ -478,35 +475,28 @@ test('campus, cart: the loop closure takes out the drift at the end of the lap',
     `final error ${r.errors.slam.final} (odometry ${r.errors.odometry.final})`);
 });
 
+test('drift added to an odometry turns its path and moves the scans with it', () => {
+  const pose = (x) => [x, 0, 1, ...yawPose(0, 0, 0, 0).slice(3)];
+  const out = (x) => ({ index: x, t: x, pose: pose(x), points: Float32Array.from([x + 5, 0, 1]) });
+  const same = out(3);
+  assert.equal(new Drift(0).add(same), same);
+  const drift = new Drift(9);
+  let last;
+  for (let x = 0; x <= 100; x++) last = drift.add(out(x));
+  // 9 degrees over 100 m on a straight line is an arc: about 7.8 m to the left at its end.
+  const yaw = 2 * Math.atan2(last.pose[5], last.pose[6]);
+  assert.ok(Math.abs(yaw - 9 * Math.PI / 180) < 1e-9, `yaw ${yaw}`);
+  assert.ok(Math.abs(last.pose[1] - 7.8) < 0.1, `y ${last.pose[1]}`);
+  // The point stays 5 m ahead of the sensor.
+  transform(inverse(last.pose), Array.from(last.points)).forEach((v, k) => assert.ok(Math.abs(v - [5, 0, 0][k]) < 1e-4));
+});
+
 test('campus, cart: the loop also closes when the odometry has drifted by metres', { skip: !haveModules && 'run build.sh --node first' }, async () => {
-  const m = await getModules();
-  const backend = new Backend({ backend: m.backend, backendParams: { ...m.backendParams, ...sceneBackendParams(SCENES.campus) } });
-  const track = new Track(startOf(SCENES.campus), PLATFORMS.cart.options.sensor_height_m);
-  // The run's odometry, turning by 2 degrees more every 100 m.
-  let last = null;
-  let drifted = null;
-  const r = await run({
-    scene: 'campus', platform: 'cart', laps: 1, backend: false,
-    onOutput(o) {
-      const step = last && compose(inverse(last), o.pose);
-      const turn = step && (2 * Math.PI / 180) * Math.hypot(...step.slice(0, 3)) / 100;
-      drifted = step ? compose(compose(drifted, step), yawPose(0, 0, 0, turn)) : o.pose.slice();
-      last = o.pose.slice();
-      const move = compose(drifted, inverse(o.pose));
-      const points = new Float32Array(o.points.length);
-      for (let i = 0; i < points.length; i += 3) points.set(transform(move, o.points.subarray(i, i + 3)), i);
-      const moved = { ...o, pose: drifted, points };
-      track.addOutput(moved);
-      track.addBackend(o.index, backend.add(moved));
-    },
-  });
-  track.truth = r.truth.truth;
-  const errors = track.errors();
-  backend.free();
-  report('campus/cart, 2 deg/100 m of drift added', { errors });
-  assert.ok(errors.loops >= 1);
-  assert.ok(errors.odometry.final > 4, `odometry final ${errors.odometry.final}`);
-  assert.ok(errors.slam.final < 0.1 * errors.odometry.final, `SLAM final ${errors.slam.final}`);
+  const r = await run({ scene: 'campus', platform: 'cart', laps: 1, drift: 2 });
+  report('campus/cart, 2 deg/100 m of drift added', r);
+  assert.ok(r.errors.loops >= 1);
+  assert.ok(r.errors.odometry.final > 4, `odometry final ${r.errors.odometry.final}`);
+  assert.ok(r.errors.slam.final < 0.1 * r.errors.odometry.final, `SLAM final ${r.errors.slam.final}`);
 });
 
 test('warehouse, wheeled: two laps through the aisles', { skip: (!haveModules && 'run build.sh --node first') || (!full && 'LIDAR_SIM_FULL=1') }, async () => {

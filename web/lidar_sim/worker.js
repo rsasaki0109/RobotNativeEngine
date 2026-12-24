@@ -3,7 +3,8 @@
 // each odometry output also goes to the backend worker (backend_worker.js) over a MessagePort,
 // which acknowledges it once processed: the odometry stays at most MAX_AHEAD outputs ahead.
 //
-// In:  start { run, scene, platform, seed, imuNoise, rangeNoise, backend (bool), manual, laps,
+// In:  start { run, scene, platform, seed, imuNoise, rangeNoise, drift (degrees per 100 m added to
+//              the odometry's heading, pipeline.js Drift), backend (bool), manual, laps,
 //              speed, estimatorUrl (null for RKO-LIO; else the WebSocket of your own estimator,
 //              bridge.js), record (bool: a ROS 2 bag, rosbag.js), port (a MessagePort to the backend
 //              worker, with backend), model (optional: { name, buffer (a GLB's ArrayBuffer),
@@ -129,7 +130,7 @@ async function start(m) {
     estimator: estimator && estimator.name,
     info: {
       scene: m.scene, platform: m.platform, seed: String(m.seed), imu_noise_scale: String(m.imuNoise),
-      range_noise_m: String(m.rangeNoise), manual: String(!!m.manual), laps: String(m.laps || scene.laps),
+      range_noise_m: String(m.rangeNoise), added_drift_deg_per_100m: `${m.drift || 0} (on the page only: the estimate here is without it)`, manual: String(!!m.manual), laps: String(m.laps || scene.laps),
       rko_lio_preset: estimator ? 'none' : platform.preset, sensor_options: options,
       model: m.model ? `${m.model.name}${m.model.keepScene ? ' + scene' : ''}` : 'none',
     },
@@ -150,6 +151,7 @@ async function start(m) {
       if (wake) wake();
     };
   }
+  const drift = new LidarSimPipeline.Drift(m.drift);
   const thinner = port ? null : new LidarSimPipeline.MapThinner();
   const autopilot = new LidarSimAutopilot.Autopilot(scene.route, { laps: m.laps || scene.laps, cruise: platform.cruise });
   self.postMessage({ type: 'started', run: m.run, start: startPose, sensorHeight: platform.options.sensor_height_m, preset: platform.preset, estimator: estimator && estimator.name, model: modelInfo });
@@ -193,6 +195,7 @@ async function start(m) {
         clearTimeout(slow);
       }
       if (id !== run) break;
+      r.outputs = r.outputs.map((o) => drift.add(o));
       const outputs = r.outputs.map((o) => ({ index: o.index, t: o.t, pose: o.pose }));
       let map = null;
       const transfer = [r.scan.buffer];
