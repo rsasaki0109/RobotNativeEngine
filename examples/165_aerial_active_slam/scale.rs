@@ -49,6 +49,9 @@ pub(crate) struct Scale {
     pub(crate) min_gain_voxels: usize,
     /// How views are compared, unless `--nbv-weight` is given.
     pub(crate) view_score: ViewScore,
+    /// A meeting that is due waits while the next view scores at least this
+    /// (by `view_score`); infinite: it never waits.
+    pub(crate) meeting_waits_score: f64,
     /// Drones keep their views and landing sites this far (m) from each
     /// other.
     pub(crate) separation_m: f64,
@@ -131,6 +134,7 @@ pub(crate) const APARTMENT: Scale = Scale {
     camera_clear_m: 0.3,
     min_gain_voxels: 30,
     view_score: ViewScore::PerMetre(15.0),
+    meeting_waits_score: f64::INFINITY,
     separation_m: 1.0,
     keep_apart_m: 0.8,
     tried_radius_m: 0.3,
@@ -178,6 +182,7 @@ pub(crate) const CITY: Scale = Scale {
     camera_clear_m: 2.0,
     min_gain_voxels: 30,
     view_score: ViewScore::Rate { overhead_m: 12.0 },
+    meeting_waits_score: 14.0,
     separation_m: 10.0,
     keep_apart_m: 6.0,
     tried_radius_m: 4.0,
