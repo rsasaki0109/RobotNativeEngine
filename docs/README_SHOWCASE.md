@@ -21,7 +21,9 @@ observation state.
 ## Catalog and tracked bytes
 
 [`docs/media/showcase.toml`](media/showcase.toml) is the schema-v2 source of
-  truth for the real-indoor hero and the 2 x 2 environment grid.
+  truth for the first five demos of the README's 2 x 3 grid. The sixth, the
+  forty-robot fleet, is documented in [DEMOS.md](DEMOS.md#forty-amr-warehouse-fleet)
+  and is outside the catalog.
 
 | Showcase | GIF / poster | GIF bytes | poster bytes | poster size |
 | --- | --- | ---: | ---: | ---: |

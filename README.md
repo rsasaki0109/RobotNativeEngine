@@ -1,11 +1,3 @@
-# Robot Native Engine
-
-**Robots are not plugins.** RNE is a Rust game engine built around robots:
-deterministic simulation, synthetic sensors, embodied AI and policy evaluation.
-
-[![Release](https://img.shields.io/github/v/release/rsasaki0109/RobotNativeEngine?include_prereleases)](https://github.com/rsasaki0109/RobotNativeEngine/releases)
-[![CI](https://github.com/rsasaki0109/RobotNativeEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/rsasaki0109/RobotNativeEngine/actions/workflows/ci.yml)
-
 <p align="center">
   <a href="docs/media/rne-montage.mp4">
     <picture>
@@ -17,10 +9,18 @@ deterministic simulation, synthetic sensors, embodied AI and policy evaluation.
   <sub><a href="docs/media/rne-montage.mp4">Watch as MP4</a> · cut from the captures below and in <a href="docs/DEMOS.md">More demos</a>, some sped up · apartment: <a href="https://aihabitat.org/datasets/replica_cad/">ReplicaCAD</a>, CC BY 4.0</sub>
 </p>
 
+# Robot Native Engine
+
+**Robots are not plugins.** RNE is a Rust game engine built around robots:
+deterministic simulation, synthetic sensors, embodied AI and policy evaluation.
+
+[![Release](https://img.shields.io/github/v/release/rsasaki0109/RobotNativeEngine?include_prereleases)](https://github.com/rsasaki0109/RobotNativeEngine/releases)
+[![CI](https://github.com/rsasaki0109/RobotNativeEngine/actions/workflows/ci.yml/badge.svg)](https://github.com/rsasaki0109/RobotNativeEngine/actions/workflows/ci.yml)
+
 <p align="center">
   <a href="https://rsasaki0109.github.io/RobotNativeEngine/"><b>Try it in your browser</b></a> ·
-  <a href="#quickstart">Quickstart</a> ·
   <a href="#showcase">Showcase</a> ·
+  <a href="#quickstart">Quickstart</a> ·
   <a href="docs/DEMOS.md">More demos</a> ·
   <a href="#documentation">Documentation</a>
 </p>
@@ -32,6 +32,96 @@ deterministic simulation, synthetic sensors, embodied AI and policy evaluation.
 - **Swappable backends.** Rapier or native articulated physics; wgpu or CPU
   ray-traced rendering, behind engine-neutral traits.
 - **ROS 2 is an optional adapter,** never a core dependency.
+
+## Showcase
+
+One demo per idea, rendered by wgpu from deterministic simulation or pinned
+camera state. The gates and regeneration commands are in
+[README showcase acceptance](docs/README_SHOWCASE.md).
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/kitti-splat-hero.png">
+    <img src="docs/media/kitti-splat-hero.gif" alt="A real KITTI street rebuilt as 3D Gaussian Splatting from LiDAR SLAM poses and used as a driving simulator: added cars next to the real photo, a free look-around at a paused photo, a parked car cutting in front of the ego car under Intelligent Driver Model control, and a fast-forward over the whole 2.2 km drive with a LiDAR map minimap" width="900">
+  </picture>
+  <br><b>A real street as a driving simulator</b><br>
+  <sub>A 2.2 km KITTI drive rebuilt as 3D Gaussian Splatting. The cars are movable splats: one cuts in, and the ego car brakes under the Intelligent Driver Model. KITTI is CC BY-NC-SA 3.0 (non-commercial); the data is not in the repository. <a href="docs/KITTI_SPLAT_DRIVE.md">how it is made</a> · <a href="examples/160_kitti_splat_drive/traffic.rs">source</a></sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/house-mobile-manipulation.png">
+        <img src="docs/media/house-mobile-manipulation.gif" alt="PBR mobile manipulator grasping, lifting, carrying, and placing an object in a real captured indoor 3DGS environment with live wrist RGB-D and a 2D task trace" width="460">
+      </picture>
+      <br><b>Grasping in a real captured room</b><br>
+      <sub>A mobile manipulator picks, carries and places a block inside a photo-derived 3DGS interior, guided by its own wrist RGB-D. <a href="docs/media/house-mobile-manipulation.json">metadata</a> · <a href="examples/89_house_mobile_lift_hero/main.rs">source</a></sub>
+    </td>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/showcase-openarm.png">
+        <img src="docs/media/showcase-openarm.gif" alt="Official OpenArm v2 bimanual robot picking up a canister, handing it to the other gripper, and standing it on a target pad under delayed joint-feedback control with live telemetry" width="460">
+      </picture>
+      <br><b>Two arms, one handover</b><br>
+      <sub>OpenArm v2 passes a canister from hand to hand. Each grasp waits for real fingertip contact, and the 960 steps replay exactly. <a href="docs/media/showcase-openarm.json">metadata</a> · <a href="examples/90_showcase_captures/openarm.rs">source</a></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/showcase-factory.png">
+        <img src="docs/media/showcase-factory.gif" alt="Unitree G1 humanoid at a belt conveyor, lowering its right hand onto each part the belt stops in front of it, with a lamp stack turning green as each part is touched" width="460">
+      </picture>
+      <br><b>A humanoid on a moving line</b><br>
+      <sub>Friction carries loose parts down a belt. The G1 rests its hand on each one, and the lamp turns green only on contact. <a href="docs/media/showcase-factory.json">metadata</a> · <a href="examples/90_showcase_captures/factory.rs">source</a></sub>
+    </td>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/showcase-go2-door.png">
+        <img src="docs/media/showcase-go2-door.gif" alt="A Unitree Go2 with an arm on its back grips and turns a door knob, pushes the swing door open, walks through the doorway, walks around the open door and pushes it shut from the other side, with its Livox Mid-360 returns drawn coloured by height and a close-up of the gripper on the knob" width="460">
+      </picture>
+      <br><b>A quadruped that opens doors</b><br>
+      <sub>The Go2 turns the knob, pushes through and shuts the door behind it, steering only on its own Mid-360 LiDAR. <a href="docs/media/showcase-go2-door.json">metadata</a> · <a href="docs/GO2_DOOR.md">details</a></sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/showcase-uav.png">
+        <img src="docs/media/showcase-uav.gif" alt="Controlled quadrotor flying over a PLATEAU city model with onboard RGB and depth camera views" width="460">
+      </picture>
+      <br><b>A drone through a city</b><br>
+      <sub>A multirotor flies 56 m between imported PLATEAU buildings with synchronized onboard RGB-D and no collisions. <a href="docs/media/showcase-uav.json">metadata</a> · <a href="examples/46_plateau_drone_gif/main.rs">source</a></sub>
+    </td>
+    <td width="50%" align="center">
+      <picture>
+        <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/warehouse-fleet.png">
+        <img src="docs/media/warehouse-fleet.gif" alt="Forty warehouse robots sharing the aisles of one warehouse, with a panel of fleet status, completed tasks and rerouting around a closed aisle" width="460">
+      </picture>
+      <br><b>Forty robots, shared aisles</b><br>
+      <sub>Forty AMRs take jobs, yield to each other and recharge, and replan when an aisle closes mid-run. <a href="docs/DEMOS.md#forty-amr-warehouse-fleet">details</a></sub>
+    </td>
+  </tr>
+</table>
+
+## What is inside
+
+| Area | Highlights | More |
+| --- | --- | --- |
+| Humanoids | [G1 backflip](docs/media/unitree-g1-robosim-native-backflip.gif) with no assist forces, [a pretrained G1 policy](docs/media/g1-sim2sim.gif) walking within 0.02 m/s of its MuJoCo speed, [recovery from a kick](docs/media/kick-comparison.gif) | [demos](docs/DEMOS.md#g1-locomotion), [sim2sim](examples/144_g1_sim2sim/README.md), [kick](examples/139_kick_comparison/README.md) |
+| Quadrupeds | Official Go2: model-based trot, torque control, [mapping and navigation on its own Mid-360](docs/media/go2-mid360-explore-chase.gif), rough terrain | [demos](docs/DEMOS.md#go2-locomotion), [docs](docs/GO2_LOCOMOTION.md) |
+| Manipulation | Friction and contact-gated grasps, Dex3 hands, joint-space motion planning, cable and cloth | [demos](docs/DEMOS.md#g1-manipulation-and-deformables), [planning](docs/DEMOS.md#native-motion-planning) |
+| Navigation and SLAM | Costmaps, A*, DWA, AMCL, loop closure, [lifelong mapping](docs/media/lifelong-slam.gif), [active visual SLAM](docs/media/visual-slam-replicacad-tsdf.mp4) | [demos](docs/DEMOS.md#navigation-slam-and-multi-robot), [navigation](docs/NAVIGATION.md), [SLAM](docs/SLAM.md) |
+| Fleets and logistics | [Forty AMRs](docs/media/warehouse-fleet.gif) sharing aisles, [forklifts riding lifts](docs/media/warehouse-logistics.gif) between floors | [demos](docs/DEMOS.md#forty-amr-warehouse-fleet), [multi-floor](docs/MULTI_FLOOR_NAVIGATION.md) |
+| Vehicles and drones | Tire-limited dynamics, [a four-car race](docs/media/car-race.gif), [a four-drone race](docs/media/uav-race.gif) | [demos](docs/DEMOS.md#vehicle-dynamics-at-the-grip-limit), [docs](docs/VEHICLE_DYNAMICS.md) |
+| Cities and GNSS | PLATEAU import, traffic, OpenSCENARIO and SUMO import, [ray-traced GNSS in Shibuya](docs/media/plateau-gnss-shibuya.gif) with RTK | [PLATEAU](docs/PLATEAU_IMPORT.md), [GNSS](docs/GNSS.md) |
+| Sensors | LiDAR, RGB-D, IMU and GNSS with noise, latency and timestamps | [LiDAR](docs/LIDAR_SIMULATION.md), [camera](docs/CAMERA_SIMULATION.md), [IMU](docs/IMU_SIMULATION.md) |
+
+These are simulation results; the linked pages give the measurements and the
+limits. Forecast-aware planning now lives in
+[its own repositories](docs/FORESIGHT.md), gathered by
+[robot-stack](https://github.com/rsasaki0109/robot-stack).
 
 ## Try it in your browser
 
@@ -138,88 +228,6 @@ python3 -m venv .venv
 
 The adapter lives apart from the core in [adapters/ros2](adapters/ros2); see the
 [bridge README](adapters/ros2/rne_ros2_bridge/README.md) for setup.
-
-## Showcase
-
-Every frame is rendered by wgpu from deterministic simulation or pinned camera
-state. Task gates and regeneration commands are in
-[README showcase acceptance](docs/README_SHOWCASE.md).
-
-<p align="center">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/kitti-splat-hero.png">
-    <img src="docs/media/kitti-splat-hero.gif" alt="A real KITTI street rebuilt as 3D Gaussian Splatting from LiDAR SLAM poses and used as a driving simulator: added cars next to the real photo, a free look-around at a paused photo, a parked car cutting in front of the ego car under Intelligent Driver Model control, and a fast-forward over the whole 2.2 km drive with a LiDAR map minimap" width="900">
-  </picture>
-  <br><b>Real street 3DGS · driving simulator</b><br>
-  <sub>KITTI raw drive 0018 rebuilt as seven 3D Gaussian Splatting segments from LiDAR SLAM poses. Cars are movable splat actors sorted with the scene; a parked car cuts in and the ego brakes under the Intelligent Driver Model. Over the whole 2.2 km the car also steers itself by visual localization on its rendered camera (0.25 m mean error). KITTI is CC BY-NC-SA 3.0 (non-commercial); the data is not in the repository. <a href="docs/KITTI_SPLAT_DRIVE.md">how it is made</a> · <a href="examples/160_kitti_splat_drive/traffic.rs">source</a></sub>
-</p>
-
-<table>
-  <tr>
-    <td colspan="2" align="center">
-      <picture>
-        <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/house-mobile-manipulation.png">
-        <img src="docs/media/house-mobile-manipulation.gif" alt="PBR mobile manipulator grasping, lifting, carrying, and placing an object in a real captured indoor 3DGS environment with live wrist RGB-D and a 2D task trace" width="900">
-      </picture>
-      <br><b>Real indoor 3DGS · mobile manipulation</b><br>
-      <sub>A real photo-derived interior (Voxel51 Dr Johnson 3DGS) bound to real cameras and landmarks by a fail-closed validation fixture. A SCARA arm on a lift mast closes its pads on the block, which is held where they caught it (the pads stay level with it, within 8 mm of its faces, measured every step), lifted 0.501 m, carried 1.596 m and placed within 0.061 m; live wrist RGB-D self-masks the robot and drives the final approach without payload truth. <a href="docs/media/house-mobile-manipulation.json">metadata</a> · <a href="examples/89_house_mobile_lift_hero/main.rs">source</a></sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <picture>
-        <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/showcase-openarm.png">
-        <img src="docs/media/showcase-openarm.gif" alt="Official OpenArm v2 bimanual robot picking up a canister, handing it to the other gripper, and standing it on a target pad under delayed joint-feedback control with live telemetry" width="460">
-      </picture>
-      <br><b>OpenArm v2 · bimanual control</b><br>
-      <sub>18-axis typed feedback, an IK-solved pick / handoff / place cycle gated on real fingertip contact, and exact Rapier replay over 960 steps. <a href="docs/media/showcase-openarm.json">metadata</a> · <a href="examples/90_showcase_captures/openarm.rs">source</a></sub>
-    </td>
-    <td width="50%" align="center">
-      <picture>
-        <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/showcase-factory.png">
-        <img src="docs/media/showcase-factory.gif" alt="Unitree G1 humanoid at a belt conveyor, lowering its right hand onto each part the belt stops in front of it, with a lamp stack turning green as each part is touched" width="460">
-      </picture>
-      <br><b>Factory inspection</b><br>
-      <sub>Parts ride a belt conveyor, a kinematic belt carrying free dynamic parts by friction, and stop in front of the G1. It lowers its right hand onto each part until the simulation reports contact, rests it there and lifts away; a lamp turns green only on that contact. The fingertips meet each part within about 1 cm of its top-face centre without moving it. <a href="docs/media/showcase-factory.json">metadata</a></sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <picture>
-        <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/showcase-go2-door.png">
-        <img src="docs/media/showcase-go2-door.gif" alt="A Unitree Go2 with an arm on its back grips and turns a door knob, pushes the swing door open, walks through the doorway, walks around the open door and pushes it shut from the other side, with its Livox Mid-360 returns drawn coloured by height and a close-up of the gripper on the knob" width="460">
-      </picture>
-      <br><b>Go2 · turns a door knob</b><br>
-      <sub>The Go2 grips the door's round knob with both fingers, turns it until the latch lets go, pushes the 6 kg door open, walks through, and pushes it shut until the latch catches; the hand is the only part of the robot that touches the door. It steers only on its own Livox Mid-360 localization (0.06 m RMS), with the sensor model fitted to real Go2 recordings. <a href="docs/media/showcase-go2-door.json">metadata</a> · <a href="docs/GO2_DOOR.md">details</a></sub>
-    </td>
-    <td width="50%" align="center">
-      <picture>
-        <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/showcase-uav.png">
-        <img src="docs/media/showcase-uav.gif" alt="Controlled quadrotor flying over a PLATEAU city model with onboard RGB and depth camera views" width="460">
-      </picture>
-      <br><b>PLATEAU UAV · RGB-D flight</b><br>
-      <sub>A detailed multirotor flies 56.0 m over imported PLATEAU LOD1 buildings with textured facades, 2.55 m minimum building clearance, zero collisions, and synchronized onboard RGB-D. <a href="docs/media/showcase-uav.json">metadata</a> · <a href="examples/46_plateau_drone_gif/main.rs">source</a></sub>
-    </td>
-  </tr>
-</table>
-
-## What is inside
-
-| Area | Highlights | More |
-| --- | --- | --- |
-| Humanoids | [G1 backflip](docs/media/unitree-g1-robosim-native-backflip.gif) with no assist forces, [a pretrained G1 policy](docs/media/g1-sim2sim.gif) walking within 0.02 m/s of its MuJoCo speed, [recovery from a kick](docs/media/kick-comparison.gif) | [demos](docs/DEMOS.md#g1-locomotion), [sim2sim](examples/144_g1_sim2sim/README.md), [kick](examples/139_kick_comparison/README.md) |
-| Quadrupeds | Official Go2: model-based trot, torque control, [mapping and navigation on its own Mid-360](docs/media/go2-mid360-explore-chase.gif), rough terrain | [demos](docs/DEMOS.md#go2-locomotion), [docs](docs/GO2_LOCOMOTION.md) |
-| Manipulation | Friction and contact-gated grasps, Dex3 hands, joint-space motion planning, cable and cloth | [demos](docs/DEMOS.md#g1-manipulation-and-deformables), [planning](docs/DEMOS.md#native-motion-planning) |
-| Navigation and SLAM | Costmaps, A*, DWA, AMCL, loop closure, [lifelong mapping](docs/media/lifelong-slam.gif), [active visual SLAM](docs/media/visual-slam-replicacad-tsdf.mp4) | [demos](docs/DEMOS.md#navigation-slam-and-multi-robot), [navigation](docs/NAVIGATION.md), [SLAM](docs/SLAM.md) |
-| Fleets and logistics | [Forty AMRs](docs/media/warehouse-fleet.gif) sharing aisles, [forklifts riding lifts](docs/media/warehouse-logistics.gif) between floors | [demos](docs/DEMOS.md#forty-amr-warehouse-fleet), [multi-floor](docs/MULTI_FLOOR_NAVIGATION.md) |
-| Vehicles and drones | Tire-limited dynamics, [a four-car race](docs/media/car-race.gif), [a four-drone race](docs/media/uav-race.gif) | [demos](docs/DEMOS.md#vehicle-dynamics-at-the-grip-limit), [docs](docs/VEHICLE_DYNAMICS.md) |
-| Cities and GNSS | PLATEAU import, traffic, OpenSCENARIO and SUMO import, [ray-traced GNSS in Shibuya](docs/media/plateau-gnss-shibuya.gif) with RTK | [PLATEAU](docs/PLATEAU_IMPORT.md), [GNSS](docs/GNSS.md) |
-| Sensors | LiDAR, RGB-D, IMU and GNSS with noise, latency and timestamps | [LiDAR](docs/LIDAR_SIMULATION.md), [camera](docs/CAMERA_SIMULATION.md), [IMU](docs/IMU_SIMULATION.md) |
-
-These are simulation results; the linked pages give the measurements and the
-limits. Forecast-aware planning now lives in
-[its own repositories](docs/FORESIGHT.md), gathered by
-[robot-stack](https://github.com/rsasaki0109/robot-stack).
 
 ## Architecture
 
