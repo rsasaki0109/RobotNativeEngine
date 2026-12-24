@@ -462,7 +462,9 @@ for (const b of ["b-start", "b-go"]) $(b).addEventListener("click", () => start(
 $("b-pause").addEventListener("click", togglePause);
 $("b-step").addEventListener("click", () => { if (sim?.paused) sim.stepOnce = true; wake(); });
 $("b-shake").addEventListener("click", () => sim?.motion.shake(sim.simT + 0.05, 2));
-$("b-cover").addEventListener("click", () => { if (sim) sim.coverUntil = sim.simT + 1.5; });
+for (const [b, seconds] of [["b-cover", 1.5], ["b-cover-long", 3]]) {
+  $(b).addEventListener("click", () => { if (sim) sim.coverUntil = sim.simT + seconds; });
+}
 
 let waker = null;
 const wake = () => { waker?.(); waker = null; };
@@ -524,7 +526,7 @@ async function start() {
     noiseTable: null,
     gyroWalk: [0, 0, 0], accelWalk: [0, 0, 0],
     nextImu: 1, frame: 0, simT: 0, wallBase: performance.now(),
-    paused: false, stepOnce: false, coverUntil: -1,
+    paused: false, stepOnce: false, coverUntil: -1, startNote: null,
     align: null, resets: 0, lastStatus: "",
     // 4-DoF ATE sums over the frames with an estimate (raw estimate e, truth g).
     ate: { n: 0, e: [0, 0, 0], g: [0, 0, 0], ee: 0, gg: 0, xx: 0, xy: 0, zz: 0 },
@@ -571,7 +573,7 @@ async function start() {
   $("b-pause").textContent = "Pause";
   $("b-step").disabled = true;
   $("b-shake").disabled = false;
-  $("b-cover").disabled = false;
+  $("b-cover").disabled = $("b-cover-long").disabled = false;
   $("b-results").disabled = false;
   markDirty();
   drawChart();
@@ -674,7 +676,9 @@ function lighting(t) {
 function renderFrame(s, step) {
   const acc = s.acc, R = s.lens.render, dt = 1 / IMU_RATE;
   acc.fill(0);
-  const covered = s.simT < s.coverUntil;
+  // Benchmarks cover it at a set time: window.simCover = [from, seconds].
+  const [from, seconds] = window.simCover ?? [Infinity, 0];
+  const covered = s.simT < s.coverUntil || (s.simT >= from && s.simT < from + seconds);
   // The exposure, in IMU steps; with "exposure follows brightness" it
   // lengthens as auto exposure raises the gain, up to the frame period.
   const exposure = live.exposureFollows ? Math.min(s.spf - 1, Math.round(live.blurSteps * Math.max(1, s.gain))) : live.blurSteps;
@@ -837,7 +841,10 @@ function show(s, r, gt, acc) {
     setStatus("reset", "Reset", status.slice(6).replaceAll("_", " "));
   } else {
     const [state, text] = STATUS[status] ?? ["init", status];
-    setStatus(state, text, s.own ?? `${r.connected} landmarks in view`);
+    // Said for 3 s, as the next frame's status replaces it.
+    if (r.start === "carried") s.startNote = { until: s.simT + 3, text: `restarted at ${r.startSpeed.toFixed(1)} m/s` };
+    const note = s.simT < (s.startNote?.until ?? 0) ? s.startNote.text : null;
+    setStatus(state, text, s.own ?? note ?? `${r.connected} landmarks in view`);
   }
   if (!r.camera) { // your own estimator has no pose for this frame
     s.chart.push([s.simT, null, null]);

@@ -14,7 +14,8 @@
 // over its seeds (and the range), and its resets summed over them.
 //
 // Needs web/vio_sim/pkg (build.sh), web/vio_sim/scenes (tools/make_scenes.sh)
-// and Playwright's Chromium. A case's `query` is added to the page's URL. Each case sets
+// and Playwright's Chromium. A case's `query` is added to the page's URL, and
+// its `cover` ([from, seconds] of simulated time) covers the lens. Each case sets
 // the page's controls (by element id), runs to `seconds` of simulated time
 // and reads window.simResult; `timeoutS` (default 60 x seconds + 120) bounds
 // its wall time. A case that errors or times out fails. Runs are deterministic for a given browser and
@@ -129,6 +130,7 @@ async function runCaseIn(browser, c) {
     set("s-path", c.path);
     for (const [id, v] of Object.entries(c.controls)) set(id, v);
     window.simStopAt = c.seconds;
+    window.simCover = c.cover;
     document.getElementById("b-start").click();
   }, { c });
   const t0 = Date.now();
