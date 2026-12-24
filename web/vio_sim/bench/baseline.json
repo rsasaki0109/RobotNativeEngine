@@ -88,5 +88,15 @@
     "ate": 0.1022,
     "resets": 0,
     "scale": 0.9822
+  },
+  "room-walk-covered": {
+    "ate": 0.0287,
+    "resets": 3,
+    "scale": 1.0043
+  },
+  "street-drive-covered": {
+    "ate": 1.2031,
+    "resets": 3,
+    "scale": 0.964
   }
 }

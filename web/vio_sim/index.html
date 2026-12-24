@@ -277,6 +277,7 @@
   <div class="buttons">
     <button id="b-shake" disabled title="Two seconds of hand tremor">Shake</button>
     <button id="b-cover" disabled title="Cover the lens for 1.5 s: the IMU alone carries the pose">Cover the lens</button>
+    <button id="b-cover-long" disabled title="Cover the lens for 3 s: the watchdog gives the estimate up, and a new one goes on at the speed from before">Cover for 3 s</button>
   </div>
 
   <div id="pad-box" hidden>
@@ -299,7 +300,7 @@
       <li><b>Lights off, auto exposure.</b> The image darkens, the exposure climbs and the noise with it; the tracks have to survive the jump in brightness.</li>
       <li><b>Rolling shutter.</b> 30 ms readout while panning: each row is seen at its own time, which the estimator does not model.</li>
       <li><b>Pan in place.</b> A single camera needs translation to triangulate. Watch the scale wander.</li>
-      <li><b>Cover the lens.</b> The pose coasts on the IMU alone: its error grows with time squared until the camera sees again.</li>
+      <li><b>Cover the lens.</b> The pose coasts on the IMU alone: its error grows with time squared until the camera sees again. After 3 s the watchdog starts a new estimate, which goes on at the speed from before.</li>
       <li><b>Realistic phone.</b> Pick it under Realism: a consumer IMU, a calibration slightly off, clocks 5 ms apart, a rolling shutter, compressed frames. Compare the drift with Ideal's.</li>
       <li><b>Calibration.</b> Half a percent of focal length or a few ms of clock offset that the VIO does not know about cost more than five times the IMU noise.</li>
       <li><b>Time offset.</b> 30 ms between camera and IMU clocks makes every turn disagree with the gyroscope.</li>

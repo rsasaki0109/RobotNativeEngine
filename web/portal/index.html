@@ -21,6 +21,7 @@
     --vio: #e0835c;
     --lidar: #6aa8e8;
     --robot: #6cc48a;
+    --legged: #c79be8;
     --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
   }
   * { box-sizing: border-box; }
@@ -55,6 +56,7 @@
   .vio { --tint: var(--vio); }
   .lidar { --tint: var(--lidar); }
   .robot { --tint: var(--robot); }
+  .legged { --tint: var(--legged); }
   footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
   footer p { margin: 4px 0; }
   @media (prefers-reduced-motion: reduce) { .card { transition: none; } .card:hover { transform: none; } }
@@ -142,6 +144,23 @@
       </dl>
       <span class="open"><span lang="en">Open the robot simulator →</span><span lang="ja">ロボットシミュレータを開く →</span></span>
     </a></li>
+
+    <li><a class="card legged" href="legged_sim/" data-keep-lang>
+      <h2><span lang="en">Legged robot simulator</span><span lang="ja">脚ロボット シミュレータ</span></h2>
+      <p class="what">
+        <span lang="en">A Unitree Go2 walks over slopes, steps, stairs and bumps, in physics. Drive it, push it, change its gait and the ground, and see where it falls.</span>
+        <span lang="ja">四足ロボット Unitree Go2 が、坂・段差・階段・でこぼこの上を物理で歩きます。操縦し、押し、歩き方や地面を変えて、どこで転ぶかを試せます。</span>
+      </p>
+      <dl>
+        <dt><span lang="en">Runs</span><span lang="ja">中身</span></dt>
+        <dd><span lang="en">rne_locomotion: contact physics and a feedback trot</span><span lang="ja">rne_locomotion（接触物理・フィードバック歩行）</span></dd>
+        <dt><span lang="en">Try</span><span lang="ja">試す</span></dt>
+        <dd><span lang="en">climb the stairs, push it over, walk it with your own program (Python)</span><span lang="ja">階段を上る・押して倒す・自作の歩行プログラム（Python）で歩かせる</span></dd>
+        <dt><span lang="en">Needs</span><span lang="ja">必要</span></dt>
+        <dd><span lang="en">any current browser</span><span lang="ja">最近のブラウザ</span></dd>
+      </dl>
+      <span class="open"><span lang="en">Open the legged robot simulator →</span><span lang="ja">脚ロボットシミュレータを開く →</span></span>
+    </a></li>
   </ul>
 
   <footer>
@@ -154,7 +173,8 @@
       <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/rne_web_viewer">web/rne_web_viewer</a> ·
       <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/vio_sim">web/vio_sim</a> ·
       <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/lidar_sim">web/lidar_sim</a> ·
-      <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/robot_sim">web/robot_sim</a>
+      <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/robot_sim">web/robot_sim</a> ·
+      <a href="https://github.com/rsasaki0109/RobotNativeEngine/tree/main/web/legged_sim">web/legged_sim</a>
     </p>
   </footer>
 </main>

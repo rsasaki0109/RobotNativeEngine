@@ -62,6 +62,14 @@ Nothing to install; the simulators run as WebAssembly on your machine.
       <sub>A phone camera and IMU with lens distortion, rolling shutter and failing lights, running <a href="https://github.com/rsasaki0109/visloc-rs">visloc-rs</a>. <a href="web/vio_sim/README.md">source</a></sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="https://rsasaki0109.github.io/RobotNativeEngine/legged_sim/"><img src="docs/media/web-legged-sim.webp" alt="The legged robot simulator: a Unitree Go2 climbing stairs, with the ground forces on its feet" width="440"></a>
+      <br><b><a href="https://rsasaki0109.github.io/RobotNativeEngine/legged_sim/">Legged robot</a></b><br>
+      <sub>A Unitree Go2 walks over slopes, steps, stairs and bumps. Drive it, push it, change its gait and the ground, see where it falls, or walk it with your own program. <a href="web/legged_sim/README.md">source</a></sub>
+    </td>
+    <td width="50%"></td>
+  </tr>
 </table>
 
 Both SLAM simulators can also run your own estimator over a

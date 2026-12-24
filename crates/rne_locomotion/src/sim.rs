@@ -121,6 +121,9 @@ pub struct QuadrupedTerrainSim {
     body_sphere_links: Vec<usize>,
     /// Bounds of the terrain: see [`TerrainBounds`].
     terrain_bounds: TerrainBounds,
+    /// Each actuated joint's own stiffness and damping, in place of the
+    /// configuration's: see [`Self::set_joint_pd_gains`].
+    joint_gains: Option<[Vec<f64>; 2]>,
 }
 
 /// The highest point of a height field, in the locomotion frame's z, and the
@@ -240,6 +243,7 @@ impl QuadrupedTerrainSim {
             body_spheres: Vec::new(),
             body_sphere_links: Vec::new(),
             terrain_bounds: TerrainBounds::NONE,
+            joint_gains: None,
         };
         sim.terrain_bounds = TerrainBounds::of(&sim.terrain);
         sim.reset_standing(0.0, 0.0, 0.0)?;
@@ -280,7 +284,8 @@ impl QuadrupedTerrainSim {
     }
 
     /// Sets the joint PD gains the step integrates implicitly: stiffness
-    /// in N·m per radian, damping in N·m·s per radian.
+    /// in N·m per radian, damping in N·m·s per radian. The same for every
+    /// joint, and in place of any [`Self::set_joint_pd_gains`].
     pub fn set_pd_gains(
         &mut self,
         position_gain_nm_rad: f64,
@@ -295,6 +300,28 @@ impl QuadrupedTerrainSim {
         }
         self.config.position_gain_nm_rad = position_gain_nm_rad;
         self.config.velocity_gain_nm_s_rad = velocity_gain_nm_s_rad;
+        self.joint_gains = None;
+        Ok(())
+    }
+
+    /// [`Self::set_pd_gains`] with a stiffness and a damping of its own for
+    /// each actuated joint, until the next [`Self::set_pd_gains`].
+    pub fn set_joint_pd_gains(
+        &mut self,
+        position_gains_nm_rad: &[f64],
+        velocity_gains_nm_s_rad: &[f64],
+    ) -> Result<(), LocomotionError> {
+        let actuated = self.quadruped.actuated_count();
+        let valid = |gains: &[f64]| {
+            gains.len() == actuated && gains.iter().all(|gain| gain.is_finite() && *gain >= 0.0)
+        };
+        if !valid(position_gains_nm_rad) || !valid(velocity_gains_nm_s_rad) {
+            return Err(LocomotionError::InvalidInput("joint PD gains"));
+        }
+        self.joint_gains = Some([
+            position_gains_nm_rad.to_vec(),
+            velocity_gains_nm_s_rad.to_vec(),
+        ]);
         Ok(())
     }
 
@@ -431,9 +458,15 @@ impl QuadrupedTerrainSim {
         for (slot, torque) in tau[base..].iter_mut().zip(&command.feedforward_nm) {
             *slot = *torque;
         }
+        let [position_gains, velocity_gains] = self.joint_gains.clone().unwrap_or_else(|| {
+            [
+                vec![self.config.position_gain_nm_rad; actuated],
+                vec![self.config.velocity_gain_nm_s_rad; actuated],
+            ]
+        });
         let pd = JointPdControl {
-            position_gains: vec![self.config.position_gain_nm_rad; actuated],
-            velocity_gains: vec![self.config.velocity_gain_nm_s_rad; actuated],
+            position_gains,
+            velocity_gains,
             target_positions: command.positions_rad.clone(),
             target_velocities: if command.velocities_rad_s.is_empty() {
                 vec![0.0; actuated]
@@ -590,6 +623,43 @@ mod tests {
         }
         .height_field(1)
         .expect("terrain")
+    }
+
+    #[test]
+    fn joint_gains_are_each_joints_own_until_reset() {
+        let go2 = Arc::new(Quadruped::go2().expect("go2"));
+        let mut sim =
+            QuadrupedTerrainSim::new(go2.clone(), flat_terrain(), TerrainSimConfig::default())
+                .expect("sim");
+        let command = JointCommand::positions(go2.stand_pose_rad().to_vec());
+        let limp_joints = go2.legs()[1].joints;
+        let mut kp = vec![100.0; 12];
+        let mut kd = vec![3.0; 12];
+        for joint in limp_joints {
+            kp[joint] = 0.0;
+            kd[joint] = 0.0;
+        }
+        sim.set_joint_pd_gains(&kp, &kd).expect("gains");
+        let torques = sim
+            .step(&command, Vec3::ZERO)
+            .expect("step")
+            .actuator_torques;
+        for (joint, torque) in torques.iter().enumerate() {
+            assert_eq!(*torque == 0.0, limp_joints.contains(&joint), "{torques:?}");
+        }
+        sim.set_pd_gains(100.0, 3.0).expect("gains");
+        let torques = sim
+            .step(&command, Vec3::ZERO)
+            .expect("step")
+            .actuator_torques;
+        assert!(torques.iter().all(|torque| *torque != 0.0), "{torques:?}");
+
+        for (kp, kd) in [
+            (vec![1.0; 11], vec![1.0; 12]),
+            (vec![1.0; 12], vec![-1.0; 12]),
+        ] {
+            assert!(sim.set_joint_pd_gains(&kp, &kd).is_err());
+        }
     }
 
     #[test]

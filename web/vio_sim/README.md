@@ -143,7 +143,9 @@ exposure (and whether it lengthens in the dark), rolling shutter,
 compression, frame stamp jitter, dropped frames, vignetting, auto exposure, the lighting (steady,
 flickering, lights off for 2 s in every 12, passing clouds), the number of
 people walking, the biases and the watchdog change live; **Shake** and
-**Cover the lens** perturb the run for a moment.
+**Cover the lens** (1.5 s) perturb the run for a moment. **Cover for 3 s**
+outlasts the watchdog, which gives up an estimate that has seen no landmark
+for 2 s: the new one goes on at the speed from before the lens was covered.
 
 ## Run your own estimator
 
@@ -253,7 +255,8 @@ case, so run those locally when the splat renderer or that scene changes. To acc
 copy the workflow's `results.json` into `bench/baseline.json`.
 
 The page exposes what the benchmark reads: `window.simStopAt` (seconds of
-simulated time to pause at), `window.simResult` (the summary published
+simulated time to pause at), `window.simCover` (`[from, seconds]` to cover
+the lens for; `cover` in a case), `window.simResult` (the summary published
 there) and `window.simSummary()` (the summary now).
 
 ## Build and run

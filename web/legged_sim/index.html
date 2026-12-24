@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0e1012">
+<title>RNE · legged robot simulator</title>
+<meta name="description" content="A Unitree Go2 walking over slopes, steps, stairs and bumps in the browser, in Robot Native Engine\'s own contact physics. Drive it, push it, change its gait and the ground, and see where it falls.">
+<style>
+  :root {
+    --stage: #0e1012;
+    --panel: rgba(24, 27, 31, 0.86);
+    --panel-solid: #181b1f;
+    --ink: #e8eae6;
+    --muted: #9aa3ac;
+    --line: #343a41;
+    --accent: #e0835c;
+    --accent-ink: #1a1c1f;
+    --chip: #2b3036;
+    --good: #6cc48a;
+    --warn: #e6b450;
+    --bad: #e5655b;
+    --slam: #5aa9f0;
+    --path: #6cc48a;
+    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--stage); color: var(--ink);
+    font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: grid; grid-template-columns: 340px 1fr; grid-template-rows: 100%;
+  }
+  button, select, input { font: inherit; color: inherit; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  a { color: var(--accent); }
+
+  aside { overflow-y: auto; background: var(--panel-solid); border-right: 1px solid var(--line); padding: 14px 16px 24px; }
+  .back { margin: 0 0 6px; font-size: 13px; }
+  .back a { color: var(--muted); text-decoration: none; }
+  .back a:hover { color: var(--ink); }
+  .title { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+  h1 { font-size: 17px; margin: 0 0 4px; font-weight: 600; }
+  .lang { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+  .lede { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 0 0 8px; }
+  h2 {
+    font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted);
+    margin: 18px 0 8px; font-weight: 600;
+  }
+  .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+  .buttons button {
+    background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 6px 11px; cursor: pointer;
+  }
+  .buttons button.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .buttons button:disabled { opacity: 0.45; cursor: default; }
+  .hint { font-size: 12px; color: var(--muted); line-height: 1.45; margin: 2px 0 6px; }
+  .row { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; margin: 0 0 7px; font-size: 13px; }
+  .row output { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 60px; text-align: right; }
+  .row input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--accent); margin: 0; }
+  .row select { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--muted); margin: 6px 0 0; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  .job { font-size: 13px; margin: 6px 0 0; min-height: 1.4em; }
+  .job.good { color: var(--good); } .job.bad { color: var(--bad); }
+  .note { font-size: 12px; line-height: 1.5; color: var(--muted); margin-top: 18px; }
+
+  main { position: relative; overflow: hidden; }
+  #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .hud {
+    position: absolute; top: 12px; left: 12px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px 12px; font-size: 12.5px; min-width: 270px; backdrop-filter: blur(6px);
+  }
+  .hud table { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12px; }
+  .hud th { text-align: left; font-weight: 500; color: var(--muted); padding: 1px 8px 1px 0; font-family: "IBM Plex Sans", system-ui, sans-serif; }
+  .hud td { text-align: right; padding: 1px 0 1px 10px; white-space: nowrap; }
+  .state { font-weight: 600; margin: 0 0 6px; }
+  .state.good { color: var(--good); } .state.warn { color: var(--warn); } .state.bad { color: var(--bad); }
+  #error { position: absolute; top: 12px; right: 12px; max-width: 420px; background: #3a1d1b; border: 1px solid var(--bad); border-radius: 8px; padding: 10px 12px; font-size: 13px; }
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; grid-template-rows: 55vh auto; }
+    .hud { transform: scale(.79); transform-origin: top left; top: 6px; left: 6px; min-width: 200px; }
+    .hud .more { display: none; }
+    main { grid-row: 1; } aside { grid-row: 2; border-right: 0; border-top: 1px solid var(--line); }
+  }
+  #own-url { grid-column: 1 / -1; width: 100%; background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-family: var(--mono); font-size: 12px; }
+  .bench { border-collapse: collapse; width: 100%; font-size: 12px; margin: 6px 0; }
+  .bench th { text-align: left; font-weight: 500; color: var(--muted); padding: 2px 4px 2px 0; }
+  .bench td, .bench thead th + th { text-align: right; padding: 2px 0 2px 6px; white-space: nowrap; }
+  .bench td { font-family: var(--mono); font-size: 11.5px; }
+  .bench .total th, .bench .total td { border-top: 1px solid var(--line); color: var(--ink); }
+  .bench .bad { color: var(--bad); }
+  canvas.chart { width: 100%; height: 84px; display: block; background: #0b0d0f; border: 1px solid var(--line); border-radius: 6px; }
+  .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 6px; }
+  .pad button { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 8px 4px; cursor: pointer; font-size: 13px; touch-action: none; user-select: none; -webkit-user-select: none; }
+  .pad button.on { background: var(--accent); color: var(--accent-ink); }
+</style>
+</head>
+<body>
+<aside>
+  <p class="back"><a id="back-link" href="../" data-i18n="back">← All simulators</a></p>
+  <div class="title">
+    <h1 data-i18n="title">Legged robot</h1>
+    <button id="lang" class="lang" type="button">日本語</button>
+  </div>
+  <p class="lede" data-i18n="lede">A Unitree Go2 on slopes, steps and bumps, in RNE's own contact physics. Its built-in trot
+    walks it with motor torques alone, and falls when the ground gets too hard.</p>
+
+  <h2 data-i18n="h-course">Course</h2>
+  <div class="row"><label for="course" data-i18n="course">Ground</label><select id="course"></select></div>
+  <div class="row" id="level-row"><label for="level" id="level-name"></label><output id="level-out"></output>
+    <input type="range" id="level"></div>
+  <div class="row" id="seed-row"><label for="seed" data-i18n="seed">Shape of the bumps</label><output id="seed-out"></output>
+    <input type="range" id="seed" min="1" max="20" step="1" value="1"></div>
+  <div class="row"><label for="friction" data-i18n="friction">Grip (friction)</label><output id="friction-out"></output>
+    <input type="range" id="friction" min="0.05" max="1.2" step="0.05" value="0.8"></div>
+  <div class="buttons">
+    <button type="button" id="walk" data-i18n="walk">Walk to the finish</button>
+    <button type="button" id="stop" data-i18n="stop">Stop</button>
+    <button type="button" id="restart" data-i18n="restart">Start over</button>
+  </div>
+  <p class="job" id="result" aria-live="polite"></p>
+
+  <h2 data-i18n="h-drive">Drive</h2>
+  <div class="row"><label for="speed" data-i18n="speed">Walking speed</label><output id="speed-out"></output>
+    <input type="range" id="speed" min="0.1" max="1" step="0.05" value="0.5"></div>
+  <div class="pad" id="drive">
+    <button type="button" data-key="KeyQ" data-i18n="turn-left">Turn left</button>
+    <button type="button" data-key="KeyW" data-i18n="forward">Forward</button>
+    <button type="button" data-key="KeyE" data-i18n="turn-right">Turn right</button>
+    <button type="button" data-key="KeyA" data-i18n="left">Left</button>
+    <button type="button" data-key="KeyS" data-i18n="back-up">Back</button>
+    <button type="button" data-key="KeyD" data-i18n="right">Right</button>
+  </div>
+  <p class="hint" data-i18n="drive-hint">Hold a button, or W A S D to walk and Q E to turn. The arrow keys walk and turn too.</p>
+
+  <h2 data-i18n="h-push">Push</h2>
+  <div class="row"><label for="push" data-i18n="push">Strength</label><output id="push-out"></output>
+    <input type="range" id="push" min="5" max="50" step="1" value="12"></div>
+  <div class="buttons" id="pushes">
+    <button type="button" data-push="0,1" data-i18n="push-left">To its left</button>
+    <button type="button" data-push="0,-1" data-i18n="push-right">To its right</button>
+    <button type="button" data-push="1,0" data-i18n="push-front">Forward</button>
+    <button type="button" data-push="-1,0" data-i18n="push-back">Backward</button>
+  </div>
+  <div class="buttons"><button type="button" id="stand-up" data-i18n="stand-up">Set it back on its feet</button></div>
+
+  <h2 data-i18n="h-gait">Gait</h2>
+  <canvas id="gait" class="chart"></canvas>
+  <div class="legend"><span data-i18n="l-gait">Bars: when each foot is on the ground, last 3 s</span></div>
+  <div class="row" style="margin-top:10px"><label for="lift" data-i18n="lift">How high the feet lift</label><output id="lift-out"></output>
+    <input type="range" id="lift" min="3" max="14" step="1" value="10"></div>
+  <div class="row"><label for="period" data-i18n="period">Time for one stride</label><output id="period-out"></output>
+    <input type="range" id="period" min="0.26" max="0.6" step="0.02" value="0.36"></div>
+
+  <h2 data-i18n="h-own">Your own gait</h2>
+  <div class="row"><label for="own-url" data-i18n="own-url">Its address</label>
+    <input id="own-url" type="text" value="ws://localhost:8765" spellcheck="false" autocomplete="off"></div>
+  <div class="buttons"><button type="button" id="own">Connect</button></div>
+  <p class="job" id="own-state" aria-live="polite"></p>
+  <p class="hint"><span data-i18n="own-hint">A program on your machine gets the joints, the IMU and the feet's forces up to 500 times
+    a second and commands the 12 motors in place of the built-in gait. It is never sent the true position or speed. To try it, save
+    these two in one folder and run trot_gait.py (it needs numpy):</span>
+    <a href="bridge/rne_bridge.py" download>rne_bridge.py</a>,
+    <a href="bridge/trot_gait.py" download>trot_gait.py</a> ·
+    <a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md#your-own-gait" data-i18n="own-protocol">Protocol</a></p>
+
+  <h2 data-i18n="h-bench">Evaluation</h2>
+  <div class="row"><label for="bench-runs" data-i18n="bench-runs">Runs of each task</label>
+    <select id="bench-runs"><option>1</option><option>3</option><option>5</option></select></div>
+  <div class="buttons">
+    <button type="button" id="bench">Run the evaluation</button>
+    <button type="button" id="bench-save" data-i18n="bench-save" hidden>Save the results (JSON)</button>
+  </div>
+  <p class="job" id="bench-state" aria-live="polite"></p>
+  <table class="bench" id="bench-table" hidden></table>
+  <p class="hint" id="bench-bad"></p>
+  <p class="hint" data-i18n="bench-hint">Eighteen tasks: following commands, courses of rising difficulty, and pushes from the side
+    that grow until it falls. With your own gait connected, it and RNE's walk the same ones. Each run starts a little elsewhere. A
+    course succeeds when it reaches the finish in time without a fall; pushes, when it withstands 15 N·s. RNE's gait has it
+    easier: it knows the body's true speed and lean. An own gait's run takes a few seconds each.</p>
+
+  <h2 data-i18n="h-speed">Speed</h2>
+  <canvas id="speeds" class="chart"></canvas>
+  <div class="legend">
+    <span><i style="background:#9aa3ac"></i><span data-i18n="l-asked">Asked for</span></span>
+    <span><i style="background:#6cc48a"></i><span data-i18n="l-measured">Measured</span></span>
+    <span id="l-estimate" hidden><i style="background:#5aa9f0"></i><span data-i18n="l-estimate">Your gait's estimate</span></span>
+    <span data-i18n="l-span">Forward, last 10 s</span>
+  </div>
+
+  <h2 data-i18n="h-sim">Simulation</h2>
+  <div class="row"><label for="rate" data-i18n="rate">Playback</label>
+    <select id="rate"><option value="0.1">0.1×</option><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
+  <div class="buttons">
+    <button type="button" id="pause">Pause</button>
+    <button type="button" id="follow" class="on" data-i18n="follow">Follow the robot</button>
+    <button type="button" id="forces" class="on" data-i18n="forces">Show ground forces</button>
+  </div>
+  <p class="note" data-i18n="note">Physics and gait are RNE's Rust crate rne_locomotion, compiled to WebAssembly. The robot moves only by its
+    12 joint motors, within their torque limits, and its feet hold only by friction. The built-in gait knows the body's true position,
+    speed and lean and what its feet touch, but not the ground ahead. The same settings give the same run.</p>
+</aside>
+<main>
+  <canvas id="view"></canvas>
+  <div class="hud">
+    <p class="state" id="state"></p>
+    <table>
+      <tr><th data-i18n="t-time">Simulated time</th><td id="t-time"></td></tr>
+      <tr><th data-i18n="t-speed">Speed</th><td id="t-speed"></td></tr>
+      <tr class="more"><th data-i18n="t-lean">Lean</th><td id="t-lean"></td></tr>
+      <tr class="more"><th data-i18n="t-height">Body height</th><td id="t-height"></td></tr>
+      <tr class="more"><th data-i18n="t-torque">Hardest-working motor</th><td id="t-torque"></td></tr>
+      <tr><th data-i18n="t-left">To the finish</th><td id="t-left"></td></tr>
+      <tr><th data-i18n="t-falls">Falls</th><td id="t-falls"></td></tr>
+    </table>
+  </div>
+  <div id="error" hidden></div>
+</main>
+<script src="pkg/bridge_client.js"></script>
+<script src="bridge.js"></script>
+<script src="bench.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
