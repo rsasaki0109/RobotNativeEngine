@@ -1,7 +1,8 @@
 // How the view looks: daylight and sky outdoors, ceiling light indoors, shadows, reflections, and
-// a finish (gloss, metal) for the bundled models' materials. Only drawing: the LiDAR sees the
+// a finish (gloss, metal; surface.js for their grain) for the bundled models' materials. Only drawing: the LiDAR sees the
 // model file as it is (gltf.js), so nothing here changes a run.
 import * as THREE from './vendor/three.js';
+import { addSurface, showSurfaces } from './surface.js';
 
 // Finishes by material name, for the models in models/ (their files have one gloss for all).
 // [pattern, roughness, metalness]; the first match counts.
@@ -145,6 +146,7 @@ export class Look {
 
   setRich(on) {
     this.rich = on;
+    showSurfaces(on);
     if (this.world) this.light(this.world, this.detailed);
   }
 
@@ -161,6 +163,7 @@ export class Look {
         if (m.map) m.map.anisotropy = 8;
         const f = finish && FINISHES.find(([name]) => name.test(m.name));
         if (f) [, m.roughness, m.metalness] = f;
+        if (finish) addSurface(m);
       }
     });
   }

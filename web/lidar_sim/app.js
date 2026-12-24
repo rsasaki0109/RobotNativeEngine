@@ -36,7 +36,7 @@ const TEXT = {
     s_connecting: '推定器に接続中…', s_still: '最初の 1.5 秒は静止しています…', s_slow: '推定器の返答を待っています…',
     back: '← シミュレータ一覧',
     model: '3D モデル', model_none: 'なし（箱と円柱）', model_bundled: 'シーンのモデル', model_file: '.glb ファイルから…',
-    rich: '影と反射', rich_off: '描画が遅いため、影と反射を切りました。', s_model: '3D モデルを読み込み中…',
+    rich: '影・反射・表面の質感', rich_off: '描画が遅いため、影・反射・質感を切りました。', s_model: '3D モデルを読み込み中…',
     model_keep: 'モデルに加えて箱と円柱も残す', blockout: 'シーンのレイアウトをダウンロード（.glb）',
     m_loading: (name, mb) => `${name} を読み込み中…${mb ? ` ${mb} MB` : ''}`,
     m_info: (name, tris, mats, size) => `${name}: 三角形 ${tris.toLocaleString()}、マテリアル ${mats}、${size} m。LiDAR はこのモデルに当たり、プラットフォームは床の坂（30° まで）や段差（人 0.2 m、四足 0.15 m、車輪 0.05 m まで）に沿って進み、壁は通れません。`,
@@ -90,7 +90,7 @@ const TEXT = {
     p_quadruped: 'A quadruped trotting at 3 Hz, 0.45 m up: quick bob and sway. RKO-LIO walking preset.',
     p_cart: 'A cart, 1.0 m up, up to 4 m/s: fast, with vibration. RKO-LIO Mid-360 default preset.',
     m_loading: (name, mb) => `Loading ${name}…${mb ? ` ${mb} MB` : ''}`,
-    rich_off: 'Drawing was slow: shadows and reflections are off.', s_model: 'Loading the 3D model…',
+    rich_off: 'Drawing was slow: shadows, reflections and surface detail are off.', s_model: 'Loading the 3D model…',
     m_info: (name, tris, mats, size) => `${name}: ${tris.toLocaleString()} triangles, ${mats} materials, ${size} m. The LiDAR sees the model. The platform follows its floor up slopes (to 30°) and steps (a person 0.2 m, the quadruped 0.15 m, wheels 0.05 m), and cannot pass through its walls.`,
     m_blocked: (n) => `The model blocks ${(n / 10).toFixed(1)} m of the route (red dots): leave the route clear.`,
     m_clear: 'The route is clear.',
@@ -1145,7 +1145,7 @@ function resize() {
     drawChart();
   }
 }
-// Shadows and reflections: on until the user turns them off, or drawing is slow.
+// Shadows, reflections and surface detail: on until the user turns them off, or drawing is slow.
 let richChosen = false;
 let slowSince = null;
 let framesSince = 0;
