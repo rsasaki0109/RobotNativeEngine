@@ -10,6 +10,7 @@
 //! the ground at the block's centre.
 
 use crate::movers::Movers;
+use crate::scale::scale;
 use crate::world::Stage;
 use rne_math::Vec3;
 use rne_plateau::BuildingSurface;
@@ -27,7 +28,7 @@ const CENTRE_FROM_CROSSING_M: (f64, f64) = (-130.0, -20.0);
 /// Half the side of the square flown over (m).
 pub(crate) const HALF_M: f64 = 110.0;
 /// The take-off pad is the clear spot nearest the centre: nothing within
-/// this radius up to this height.
+/// this radius up to this height, and a way out over the city.
 const PAD_CLEAR_M: (f64, f64) = (5.0, 15.0);
 /// Take-off pads are this far apart at least (m).
 const PAD_SPACING_M: f64 = 20.0;
@@ -303,11 +304,19 @@ pub(crate) fn load(dir: &Path, traffic: bool, drones: usize) -> (Stage, Vec<Vec3
 }
 
 /// The ground at the `n` clear spots nearest the centre (see
-/// [`PAD_CLEAR_M`]), [`PAD_SPACING_M`] apart at least.
+/// [`PAD_CLEAR_M`]), [`PAD_SPACING_M`] apart at least. A drone hovering over
+/// one can fly out over the city: a yard whose gaps are too narrow for the
+/// planner would hold it for the whole flight.
 fn pads(stage: &Stage, terrain: &Terrain, n: usize) -> Vec<Vec3> {
     let (radius, height) = PAD_CLEAR_M;
+    let open_air = stage.open_air();
+    let hover_m = scale().rest_height_m + scale().takeoff_m;
     let clear = |x: f64, z: f64| {
         let ground = terrain.at(x, z);
+        let hover = stage.lattice.index(Vec3::new(x, ground + hover_m, z))?;
+        if !open_air[hover] {
+            return None;
+        }
         let mut h = radius + 0.5;
         while h <= height {
             if stage.collides(Vec3::new(x, ground + h, z), radius) {

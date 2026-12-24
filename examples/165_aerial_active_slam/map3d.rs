@@ -185,6 +185,33 @@ pub(crate) fn distance_field(lattice: &Lattice, blocked: impl Fn(usize) -> bool)
     dist
 }
 
+/// The largest connected part of the voxels `open` holds for.
+pub(crate) fn largest_region(lattice: &Lattice, open: impl Fn(usize) -> bool) -> Vec<bool> {
+    // 0: closed or not reached yet, else the part's number.
+    let mut part = vec![0_u32; lattice.len()];
+    let (mut count, mut largest) = (0, (0, 0));
+    for start in 0..lattice.len() {
+        if part[start] != 0 || !open(start) {
+            continue;
+        }
+        count += 1;
+        part[start] = count;
+        let mut size = 0;
+        let mut stack = vec![start];
+        while let Some(v) = stack.pop() {
+            size += 1;
+            for (n, _) in lattice.neighbours(v) {
+                if part[n] == 0 && open(n) {
+                    part[n] = count;
+                    stack.push(n);
+                }
+            }
+        }
+        largest = largest.max((size, count));
+    }
+    part.into_iter().map(|p| p != 0 && p == largest.1).collect()
+}
+
 /// The camera on the drone: where it sits on the body, how far it is pitched
 /// down, and its pinhole (focal length in pixels, image size).
 #[derive(Clone, Copy, Debug)]
@@ -528,7 +555,8 @@ impl VoxelMap {
     /// The best view for drone `who` from `position`, if any sees
     /// `min_gain_voxels` (of frontier no other drone was promised), at
     /// least `separation_m` from every point in `keep_off` (the other
-    /// drones and where they are going). `score` compares them.
+    /// drones and where they are going), with its score. `score` compares
+    /// them. The drone that goes there says so with [`Self::promise`].
     pub(crate) fn best_view(
         &mut self,
         camera: &CameraModel,
@@ -537,7 +565,7 @@ impl VoxelMap {
         score: ViewScore,
         who: usize,
         keep_off: &[Vec3],
-    ) -> Option<View> {
+    ) -> Option<(f64, View)> {
         self.release(who);
         self.update_frontier();
         let clearance = self.clearance();
@@ -591,7 +619,23 @@ impl VoxelMap {
                 }
             }
         }
-        let (_, at, yaw, gain_voxels, textured_rays, v) = best?;
+        let (utility, at, yaw, gain_voxels, textured_rays, v) = best?;
+        let mut path: Vec<Vec3> = reach.path(v)?.into_iter().map(|p| l.centre(p)).collect();
+        path[0] = position;
+        let view = View {
+            position: at,
+            yaw_rad: yaw,
+            gain_voxels,
+            textured_rays,
+            path,
+        };
+        Some((utility, view))
+    }
+
+    /// Drone `who` goes to `view`: what it will see there no longer counts
+    /// for the others, and the view is not offered again.
+    pub(crate) fn promise(&mut self, camera: &CameraModel, who: usize, view: &View) {
+        let (at, yaw) = (view.position, view.yaw_rad);
         let mut promised = Vec::new();
         self.gain(camera, at, yaw, who, Some(&mut promised));
         let mine = u8::try_from(who + 1).expect("fewer than 255 drones");
@@ -605,15 +649,6 @@ impl VoxelMap {
         }
         self.promised[who] = promised;
         self.tried.push((at, yaw));
-        let mut path: Vec<Vec3> = reach.path(v)?.into_iter().map(|p| l.centre(p)).collect();
-        path[0] = position;
-        Some(View {
-            position: at,
-            yaw_rad: yaw,
-            gain_voxels,
-            textured_rays,
-            path,
-        })
     }
 
     /// Whether every voxel along `path` (from `from` on) is still free.
@@ -894,7 +929,7 @@ mod tests {
         let (mut map, eye) = room();
         // Everything inside was seen; only slivers can remain.
         let view = map.best_view(&CAMERA, eye, 0.0, scale().view_score, 0, &[]);
-        assert!(view.is_none_or(|v| v.gain_voxels < 200));
+        assert!(view.is_none_or(|(_, v)| v.gain_voxels < 200));
         let landing = map.landing_site(&CAMERA, eye, &[]).expect("a landing site");
         let site = landing.site;
         assert!(site.y.abs() < 0.11, "lands on the floor: {site:?}");
@@ -917,7 +952,7 @@ mod tests {
         let lattice = Lattice::new(Vec3::new(-2.0, -0.05, -2.0), Vec3::new(2.0, 2.45, 2.0));
         let mut map = VoxelMap::new(lattice);
         map.assume_free(Vec3::new(0.0, 0.0, 0.0), 0.8, 0.0, 2.0);
-        let view = map
+        let (_, view) = map
             .best_view(
                 &CAMERA,
                 Vec3::new(0.0, 1.1, 0.0),
@@ -931,14 +966,33 @@ mod tests {
     }
 
     #[test]
+    fn the_largest_region_leaves_out_a_walled_yard() {
+        let l = Lattice::new(Vec3::ZERO, Vec3::new(2.0, 0.3, 1.0));
+        // A wall across x = 0.55 closes the smaller end off.
+        let open = |v: usize| l.coords(v).0 != 5;
+        let region = largest_region(&l, open);
+        let at = |x: f64| region[l.index(Vec3::new(x, 0.15, 0.5)).unwrap()];
+        assert!(at(1.5) && !at(0.55) && !at(0.25));
+        // With a gap in the wall it is one region.
+        let gap = |v: usize| l.coords(v).0 != 5 || l.coords(v).2 == 9;
+        assert!(largest_region(&l, gap)[l.index(Vec3::new(0.25, 0.15, 0.5)).unwrap()]);
+    }
+
+    #[test]
     fn a_second_drone_does_not_count_what_the_first_was_promised() {
         let lattice = Lattice::new(Vec3::new(-2.0, -0.05, -2.0), Vec3::new(2.0, 2.45, 2.0));
         let mut map = VoxelMap::new(lattice);
         map.assume_free(Vec3::new(0.0, 0.0, 0.0), 0.8, 0.0, 2.0);
         let eye = Vec3::new(0.0, 1.1, 0.0);
-        let first = map
-            .best_view(&CAMERA, eye, 0.0, scale().view_score, 0, &[])
-            .expect("a view for the first drone");
+        let mut best = || {
+            map.best_view(&CAMERA, eye, 0.0, scale().view_score, 0, &[])
+                .expect("a view for the first drone")
+                .1
+        };
+        let first = best();
+        // Only looked up, not promised: it is still on offer.
+        assert_eq!(best().position, first.position);
+        map.promise(&CAMERA, 0, &first);
         let (for_first, _) = map.gain(&CAMERA, first.position, first.yaw_rad, 0, None);
         let (for_second, _) = map.gain(&CAMERA, first.position, first.yaw_rad, 1, None);
         assert_eq!(for_first, first.gain_voxels);
@@ -948,9 +1002,8 @@ mod tests {
         );
         // The second drone keeps off the first and its view.
         let second = map.best_view(&CAMERA, eye, 0.0, scale().view_score, 1, &[first.position]);
-        assert!(
-            second.is_none_or(|v| (v.position - first.position).length() >= scale().separation_m)
-        );
+        assert!(second
+            .is_none_or(|(_, v)| (v.position - first.position).length() >= scale().separation_m));
         // Released, the first drone's promise counts for the second again.
         map.release(0);
         let (after, _) = map.gain(&CAMERA, first.position, first.yaw_rad, 1, None);

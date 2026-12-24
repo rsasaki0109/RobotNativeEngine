@@ -1902,8 +1902,145 @@ A full flight with both rules (one flight, so differences prove little):
   against 0.5 to 0.9 m), its joint map error was 0.2 m from 170 to 200 s,
   where it met drone 3, and 0.5 to 0.8 m after the last match.
 - Less was seen than in the three flights before (50.2 to 54.5%). Up to
-  180 s it was the same (38.6% against 38.1%). Why it fell behind after that
-  was not found; whether the new rules play a part is open.
+  180 s it was the same (38.6% against 38.1%). The next section has why.
+
+###### Called back from the south-west street
+
+Six full flights fall in two groups by one thing, whether the street in the
+south-west (x < 5, z < -45) was looked at:
+
+| flights | views there | by | 3D surface seen |
+| --- | --- | --- | --- |
+| four | 10 to 12 | drone 3 | 50.2 to 54.5% |
+| two | 1 | drone 1 | 46.4 and 48.1% |
+
+One of the two is older than the retry and the 20 points, and in the other
+drone 1 had turned to the south-west at 132 s, before the first match at
+145 s. So the new rules are not the reason. What happens is this:
+
+- At 145 s drone 3 matches a frame of drone 1's from 14 s. That fixes drone 3
+  only, so drone 1 still counts as long without a meeting.
+- The drone nearer the south-west goes there. If it is drone 3 it stays for
+  about 45 s. If it is drone 1 it is called back to a meeting after one view,
+  10 to 14 s later.
+- After the meeting it does not return. A view is scored by its own new
+  voxels per metre, so the score does not show that a whole street is unseen
+  there. In the last flight's map, rebuilt from its depth images, the best
+  view in the south-west scored 5.1 against 8.3 at 173 s and 4.8 against 6.2
+  at 185 s. At 185 s drone 1 flew 70 m to the north-east instead, where drone
+  3 already was, with 240 views to choose from in the south-west, 43 m away.
+
+Now a meeting that is due waits while the next view scores at least 14, until
+the routine revisit is due 150 m after the last one. The 14 comes from three
+recalls of one flight: the best view scored 13.7 at a harmless one, 15.0 at
+one that is not put off (150 m already flown) and 17.3 at the one that emptied
+the south-west. One flight with it, next to
+the two before:
+
+| | retry, before | retry and 20 points | and meetings wait |
+| --- | --- | --- | --- |
+| views in the south-west | 11 | 1 | 19 |
+| 3D surface seen at 200 s | 45.7% | 43.2% | 51.4% |
+| 3D surface seen when explored | 54.5% | 48.1% | 55.7% |
+| all landed | 262 s | 251 s | 271 s |
+| meetings | 2 | 9 | 5 |
+| map error, joint (drones 1, 2, 3) | 0.39, 0.33, 0.32 m | 0.47, 0.17, 0.37 m | 0.54, 0.17, 0.63 m |
+| closest two drones | 5.8 m | 12.0 m | 5.5 m |
+
+- Drone 1 stayed in the south-west from 145 s and put its meeting off from
+  172 to 203 s. More was seen than in any flight before.
+- The map is less accurate. The drones had no meeting between 149 and 237 s.
+  The steering estimates of drones 1 and 3 were already 1.2 and 1.4 m off when
+  they first waited (172 and 187 s), and 2.1 m off at 200 s. So waiting is not
+  the whole reason, but it may have let the error grow. Whether a meeting at
+  172 s would have matched is not known.
+
+The same program flown a second time:
+
+| | first | second |
+| --- | --- | --- |
+| views in the south-west | 19 | 1 |
+| 3D surface seen at 200 s | 51.4% | 43.1% |
+| 3D surface seen when explored | 55.7% | 51.2% |
+| all landed | 271 s | 275 s |
+| meetings | 5 | 5 |
+| map error, joint (drones 1, 2, 3) | 0.54, 0.17, 0.63 m | 0.35, 0.22, 0.41 m |
+| closest two drones | 5.5 m | 5.9 m |
+
+- The loss of accuracy did not come back, although drone 1 put its meeting off
+  for longer (172 to 229 s). Its steering estimate stayed 0.5 to 0.7 m off.
+- Nor did the gain in what is seen. This time no drone went to the south-west
+  before 238 s. The rule keeps a drone there that has gone, but sends none.
+- Two flights do not show a gain over the flights before the rule (46.4 to
+  54.5%), and both landed later than the last two before it (251 and 262 s).
+
+What is left is the score, which does not count what else is unseen around a
+view.
+
+###### What is unseen around a view, and a drone in a yard
+
+Tried on flights at the true pose. They are faster now: depth is cast
+through the 25 cm collision grid instead of rendered (95% of the rays end
+within 0.6 m of the rendered depth) and texture is taken per voxel from the
+images of three full flights. Four at once take 5 minutes, where three took
+25. There are no meetings and no drift in them. This is not in the example.
+
+First, how to measure what is unseen around a place, against the truth:
+
+| measure, in squares of 40 to 60 m | correlation with the unseen surface |
+| --- | --- |
+| frontier voxels | -0.5 to -0.6 |
+| columns with nothing occupied yet | 0.76 to 0.82 |
+
+An unseen column holds about three surface voxels, all through the flight.
+Then a score with the columns within 15, 25 or 35 m added, over the time
+to look at them too. None of eight settings saw more than the score as it
+is, over four sets of pads (0.0 to -3.6 points at the end), so it is not in
+the example.
+
+The reason for much of what is not seen was elsewhere. In the last six full
+flights drone 2 stopped exploring after 94 to 134 s, the others after 241 s
+or more. Its pad was in a yard with walls on all sides up to the top of the
+map: no way out keeps the planner's 3 m from them. The pads were the clear
+spots nearest the centre, and nothing asked for a way out. Now a drone over
+its pad must be in the largest connected part of the flying space.
+
+Eight flights at the true pose from different pads, before and after (the
+first and the fifth have the same pads):
+
+| | before | after |
+| --- | --- | --- |
+| 3D surface seen at 200 s, mean | 33.3% | 48.5% |
+| 3D surface seen when explored, mean | 40.7% | 58.7% |
+| the same, from the default pads (two flights) | 51.7, 53.4% | 57.2, 57.2% |
+| 45% seen, from the default pads | 213 s | 166 s |
+| drones that stopped before 150 s | 12 of 24 | 0 of 24 |
+| collisions | 0 | 0 |
+
+The mean gain is larger than from the default pads because other starts had
+two drones in yards. The score with the columns, flown again from the new
+pads in two settings, gave 58.7 and 56.5%: still no gain.
+
+One full flight with visloc-rs from the new pads, against the six before it
+from the old ones (the last two of the six also had the meetings that wait):
+
+| | six flights before | new pads |
+| --- | --- | --- |
+| 3D surface seen at 200 s | 43.1 to 51.4% | 59.6% |
+| 3D surface seen when explored | 48.1 to 55.7% | 68.6% |
+| 45% seen | 182 to 214 s | 138 s |
+| drone 2 landed or stopped | 107 to 147 s | 254 s |
+| last drone landed | 251 to 275 s | 271 s |
+| joint map error, mean of the drones | 0.24 to 0.45 m | 0.33 m |
+| closest two drones came | 5.5 to 12.0 m | 5.3 m |
+| collisions | 0 | 0 |
+
+All three drones explored to the end and landed flat, with six meetings. The
+coverage is outside the range of the earlier flights; the map error is inside
+it, so the flight shows more seen in the same time, not a better map. Steered
+on, before the joint solve, drone 3 was 0.81 m off on average, and the closest
+approach is the smallest of the seven. It is one flight, and flights do not
+repeat exactly.
 
 ## Decisions
 
