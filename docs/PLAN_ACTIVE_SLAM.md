@@ -2072,7 +2072,9 @@ Two faults in the example keep drones from getting corrections:
    with nothing to track there at 129 and at 246 s, and flew 40 s to it the
    second time.
 
-Neither is fixed yet.
+Both are fixed: only a meeting that corrects a drone ends its revisit, and the
+views within 3 m and 0.6 rad of one where its revisit found nothing are not
+offered to it again. A full flight with the fixes has not been flown yet.
 
 ## Decisions
 

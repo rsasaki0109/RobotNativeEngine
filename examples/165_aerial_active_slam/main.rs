@@ -104,9 +104,9 @@ enum Phase {
     },
     /// Back to an earlier view (`anchor`) to close a loop: `since` the
     /// start, `held_s` there, and the fixes counted on setting off. To
-    /// another drone's view (`peer`) only a meeting counts: the drone's own
-    /// loops close every few seconds and would turn it back before it got
-    /// there.
+    /// another drone's view (`peer`) only a meeting that corrects this drone
+    /// counts: its own loops close every few seconds and would turn it back
+    /// before it got there.
     Revisit {
         anchor: Anchor,
         path: Vec<Vec3>,
@@ -178,6 +178,11 @@ const MEET_AGREE_M: f64 = 0.3;
 /// The nearest frames tried for that check, until one matches: with one,
 /// the check missed most bad matches because that frame did not match.
 const MEET_CHECK_FRAMES: usize = 2;
+/// A revisit that found nothing at its view rules out, for that drone, the
+/// views this close to it (m) and facing within this of it (rad): the frames
+/// kept next to it show the same wall.
+const FAILED_NEAR_M: f64 = 3.0;
+const FAILED_ANGLE_RAD: f64 = 0.6;
 /// The points that must agree for a match (visloc-rs's `--match-inliers`),
 /// and for one a match is checked against. Kept images of plain facades
 /// have too few corners for 30 even seen again from the same place; matches
@@ -230,6 +235,18 @@ fn pick_anchor(
     old.into_iter()
         .take(3)
         .find_map(|a| way_back(map, at, a.position).map(|path| (a, path)))
+}
+
+/// `anchors` without those next to one in `failed` ([`FAILED_NEAR_M`],
+/// [`FAILED_ANGLE_RAD`]).
+fn worth_going_back_to(anchors: &[Anchor], failed: &[Anchor]) -> Vec<Anchor> {
+    let ruled_out = |a: &Anchor| {
+        failed.iter().any(|f| {
+            (a.position - f.position).length() <= FAILED_NEAR_M
+                && map3d::wrap(a.yaw_rad - f.yaw_rad).abs() <= FAILED_ANGLE_RAD
+        })
+    };
+    anchors.iter().filter(|a| !ruled_out(a)).copied().collect()
 }
 
 /// A path from `at` to the earlier view at `goal`.
@@ -391,7 +408,7 @@ struct Mission<'a> {
     /// Drones match their cameras to each other's frames (`--meet`).
     meet: bool,
     /// With `meet`, the other drones' untried frames as anchors, for the
-    /// drone stepping.
+    /// drone stepping (without those where its revisits failed).
     shared: Vec<Anchor>,
 }
 
@@ -416,6 +433,8 @@ struct Drone {
     // is not a sign the drift is bounded (most close loops over a few
     // seconds), so the drone goes back every `revisit_after_m` regardless.
     anchors: Vec<Anchor>,
+    /// Views it came back to and found nothing at.
+    failed: Vec<Anchor>,
     flown_est_m: f64,
     last_est: Vec3,
     fix_at_m: f64,
@@ -429,6 +448,9 @@ struct Drone {
     met_at_s: f64,
     tried: BTreeMap<(usize, i64), usize>,
     meetings: usize,
+    /// The meetings that corrected this drone (the others corrected only the
+    /// drone it met).
+    placed: usize,
     match_errors: Vec<f64>,
     // Metres flown on the estimate at the last meeting that moved it, and
     // at the last time it set off (or failed to) to meet.
@@ -468,6 +490,7 @@ impl Drone {
             last,
             since_check_s: 0.0,
             anchors: Vec::new(),
+            failed: Vec::new(),
             flown_est_m: 0.0,
             last_est,
             fix_at_m: 0.0,
@@ -478,6 +501,7 @@ impl Drone {
             met_at_s: 0.0,
             tried: BTreeMap::new(),
             meetings: 0,
+            placed: 0,
             match_errors: Vec::new(),
             met_at_m: 0.0,
             meet_try_at_m: 0.0,
@@ -525,13 +549,13 @@ impl Drone {
         self.since_check_s = 0.0;
     }
 
-    /// The fixes that end a revisit: meetings, and to its own view also the
-    /// loops its server closed.
+    /// The fixes that end a revisit: meetings that corrected this drone, and
+    /// to its own view also the loops its server closed.
     fn fixes(&self, peer: bool) -> usize {
         if peer {
-            self.meetings
+            self.placed
         } else {
-            self.rig.corrections + self.meetings
+            self.rig.corrections + self.placed
         }
     }
 
@@ -813,9 +837,10 @@ impl Drone {
                 let theirs = pick_anchor(&m.map, &m.shared, others, at, time_s, reach_m);
                 let peer = theirs.is_some();
                 let whose = if peer { "another drone's" } else { "the" };
-                match theirs
-                    .or_else(|| pick_anchor(&m.map, &self.anchors, others, at, time_s, reach_m))
-                {
+                match theirs.or_else(|| {
+                    let own = worth_going_back_to(&self.anchors, &self.failed);
+                    pick_anchor(&m.map, &own, others, at, time_s, reach_m)
+                }) {
                     Some((anchor, path)) => {
                         self.revisits += 1;
                         println!(
@@ -876,12 +901,11 @@ impl Drone {
                 } else {
                     (path, false)
                 };
-                if closed
-                    || blocked
-                    || blinded
-                    || held_s >= scale().revisit_hold_s
-                    || time_s - since > scale().view_timeout_s
-                {
+                let held = held_s >= scale().revisit_hold_s;
+                if !closed && (blinded || held) {
+                    self.failed.push(anchor);
+                }
+                if closed || blocked || blinded || held || time_s - since > scale().view_timeout_s {
                     println!(
                         "{tag}{time_s:5.1}s revisit {} {}",
                         self.revisits,
@@ -1136,9 +1160,9 @@ impl Drone {
 }
 
 /// The other drones' frames drone `i` has not tried yet, as anchors
-/// for its revisits (`--meet`).
+/// for its revisits (`--meet`), without those where one failed.
 fn shared_frames(drones: &[Drone], i: usize) -> Vec<Anchor> {
-    drones
+    let untried: Vec<Anchor> = drones
         .iter()
         .enumerate()
         .filter(|&(j, _)| j != i)
@@ -1152,7 +1176,8 @@ fn shared_frames(drones: &[Drone], i: usize) -> Vec<Anchor> {
                 time_s: s.t as f64 * 1e-9,
             }
         })
-        .collect()
+        .collect();
+    worth_going_back_to(&untried, &drones[i].failed)
 }
 
 /// The kept frames next to `snapshot` to check its match against: within
@@ -1330,9 +1355,11 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
     drones[i].meetings += 1;
     drones[j].meetings += 1;
     if took_i {
+        drones[i].placed += 1;
         drones[i].met_at_m = drones[i].flown_est_m;
     }
     if send_j && took_j {
+        drones[j].placed += 1;
         drones[j].met_at_m = drones[j].flown_est_m;
     }
     if sigma_i < my_drift {
@@ -1579,6 +1606,27 @@ mod tests {
         assert!(!taken(goal, &[]));
         assert!(!taken(goal, &[at(1.1), at(-2.0)]));
         assert!(taken(goal, &[at(-2.0), at(0.9)]));
+    }
+
+    #[test]
+    fn a_view_where_a_revisit_failed_is_not_offered_again() {
+        let anchor = |x: f64, yaw_rad: f64| Anchor {
+            position: Vec3::new(x, 8.0, 0.0),
+            yaw_rad,
+            time_s: 14.0,
+        };
+        let anchors = [
+            anchor(0.0, 3.1),
+            anchor(1.0, -3.0),
+            anchor(0.0, 1.5),
+            anchor(5.0, 3.1),
+        ];
+        assert_eq!(worth_going_back_to(&anchors, &[]).len(), 4);
+        // Itself and the one next to it facing the same way (across the
+        // half turn) are out; one facing elsewhere and one farther off stay.
+        let left = worth_going_back_to(&anchors, &anchors[..1]);
+        let left: Vec<(f64, f64)> = left.iter().map(|a| (a.position.x, a.yaw_rad)).collect();
+        assert_eq!(left, [(0.0, 1.5), (5.0, 3.1)]);
     }
 
     #[test]
