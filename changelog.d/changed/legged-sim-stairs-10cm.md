@@ -1,0 +1,1 @@
+- Legged robot simulator: navigation climbs stairs of 10 cm instead of taking the ramp, and is upstairs about 10 s sooner at 0.5 m/s.

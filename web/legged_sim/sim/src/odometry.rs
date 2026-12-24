@@ -10,6 +10,8 @@ use crate::sim::DT_S;
 const GRAVITY_M_S2: f64 = 9.81;
 /// Load from which a foot counts as standing, in N.
 const CONTACT_N: f64 = 25.0;
+/// Before it has stood for so long, in seconds, a foot may still slide from its swing, and does not tell the speed.
+const LANDING_S: f64 = 0.02;
 /// How fast the speed follows the standing feet, against the accelerometer's, per second.
 const LEG_RATE_PER_S: f64 = 28.0;
 
@@ -32,6 +34,8 @@ pub struct Odometry {
     /// Of the body, in rad/s, in the level frame.
     turning_rad_s: Vec3,
     started: bool,
+    /// How long each foot has stood, in seconds, up to [`LANDING_S`].
+    stood_s: [f64; 4],
 }
 
 impl Odometry {
@@ -45,6 +49,7 @@ impl Odometry {
             gyro_bias_rad_s: Vec3::ZERO,
             turning_rad_s: Vec3::ZERO,
             started: false,
+            stood_s: [LANDING_S; 4],
         }
     }
 
@@ -63,7 +68,13 @@ impl Odometry {
         let up = self.attitude.conjugate() * Vec3::Z;
         let (mut seen, mut standing) = (Vec3::ZERO, 0.0);
         for leg in 0..4 {
+            let stood_s = &mut self.stood_s[leg];
             if frame.foot_force[leg] < CONTACT_N {
+                *stood_s = 0.0;
+                continue;
+            }
+            *stood_s = (*stood_s + DT_S).min(LANDING_S);
+            if *stood_s < LANDING_S {
                 continue;
             }
             const NUDGE_S: f64 = 1.0e-4;

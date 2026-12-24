@@ -279,23 +279,26 @@ fn finds_its_way_upstairs_and_back() {
 }
 
 #[test]
-fn takes_the_ramp_when_the_stairs_are_too_high() {
-    let mut sim = sim(Kind::House, 10.0);
-    assert!(sim.go_to(course::HOUSE_GOAL_M, 0.6));
-    loop {
-        sim.step(100).unwrap();
-        let status = sim.status().unwrap();
-        let [x, y, _] = status.position_m;
-        assert!(
-            status.phase == Phase::Up && status.time_s < 90.0,
-            "{status:?}"
-        );
-        if (1.6..3.0).contains(&x) {
-            assert!(y < -1.4, "on the stairs, at {x} {y}");
-        }
-        if status.nav.unwrap().state != State::Walking {
-            assert!((x - 8.3).hypot(y - 2.4) < 0.6, "{x} {y}");
-            return;
+fn takes_the_stairs_or_the_ramp_when_they_are_too_high() {
+    for (riser_cm, by_stairs) in [(10.0, true), (12.0, false)] {
+        let mut sim = sim(Kind::House, riser_cm);
+        assert!(sim.go_to(course::HOUSE_GOAL_M, 0.6));
+        loop {
+            sim.step(100).unwrap();
+            let status = sim.status().unwrap();
+            let [x, y, _] = status.position_m;
+            assert!(
+                status.phase == Phase::Up && status.time_s < 90.0,
+                "{status:?}"
+            );
+            if (1.6..3.0).contains(&x) {
+                let there = if by_stairs { y > 0.9 } else { y < -1.4 };
+                assert!(there, "with stairs of {riser_cm} cm at {x} {y}");
+            }
+            if status.nav.unwrap().state != State::Walking {
+                assert!((x - 8.3).hypot(y - 2.4) < 0.6, "{x} {y}");
+                break;
+            }
         }
     }
 }
