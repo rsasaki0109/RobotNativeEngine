@@ -14,7 +14,7 @@ const $ = (id) => document.getElementById(id);
 const JA = {
   back: '← シミュレータ一覧',
   title: '移動マニピュレータ',
-  lede: '家具のある部屋で、アーム付きの車輪ロボットが Rapier の物理で動きます。ロボットが知っているのは自分の LiDAR、深度カメラ、ハンドカメラ、ジャイロ、車輪エンコーダから得たことだけです。RNE の 2D SLAM で地図を作り、RNE のコストマップ、A*、Dynamic Window で経路を計画して走り、物を自分で見つけて拾い、置きます。',
+  lede: '家具のある部屋やオフィスで、アーム付きの車輪ロボットが Rapier の物理で動きます。ロボットが知っているのは自分の LiDAR、深度カメラ、ハンドカメラ、ジャイロ、車輪エンコーダから得たことだけです。RNE の 2D SLAM で地図を作り、RNE のコストマップ、A*、Dynamic Window で経路を計画して走り、物を自分で見つけて拾い、置きます。',
   'h-manip': 'ピック・アンド・プレース', item: '対象', pick: '拾う', fetch: '持ってくる…', place: 'ここに置く…',
   'manip-hint': 'ロボットはカメラで対象を探し、近づいてつかみ、運びます。「持ってくる」と「ここに置く」は、続けて 3D ビューか地図で床またはテーブルの上の置き場所をクリックします。',
   'place-tip': '置き場所をクリック: 床かテーブルの上', 't-job': 'ピック・アンド・プレース',
@@ -34,11 +34,14 @@ const JA = {
   o_driving: '走行中', o_done: '完了', o_failed: '失敗', o_stopped: '中止', o_bumps: '接触 {n}', o_error: 'ゴールまで {d} cm',
   'h-bench': 'ナビゲーションの評価', 'bench-runs': '課題ごとの回数', 'bench-start': '評価を始める', 'bench-stop': '評価をやめる',
   'bench-save': '結果を保存 (JSON)',
-  'bench-hint': '部屋の中を走る 12 の課題で、最後の 4 つでは 3 人が歩き回ります。毎回、地図が空の状態から始め、このコンピュータで出せる速さで進めます。自作のナビゲーションを接続していると、同じ課題を自作と RNE の計画器の両方が走ります。時間内にゴールから 25 cm 以内で止まれば成功です（探索は床を 55 m² 見れば成功）。人に触れたら失敗です。時間と距離は成功した走行の平均です。',
+  'bench-hint': '「シミュレーション」で選んだ場所を走ります。部屋は 12 課題、オフィスは 8 課題で、最後の 4 つ（オフィスは 3 つ）では 3 人が歩き回ります。毎回、地図が空の状態から始め、このコンピュータで出せる速さで進めます。自作のナビゲーションを接続していると、同じ課題を自作と RNE の計画器の両方が走ります。時間内にゴールから 25 cm 以内で止まれば成功です（探索は床を 55 m²、オフィスでは 90 m² 見れば成功）。人に触れたら失敗です。時間と距離は成功した走行の平均です。',
   b_running: '{i}/{n}: {task}（{who}）', b_done: '評価が終わりました', b_stopped: '途中でやめました', b_all: '全体', b_time: '時間', b_dist: '距離', b_bumps: '接触',
   b_success: '成功', b_bad: '成功しなかった走行: ', o_timeout: '時間切れ', o_error_run: 'エラー',
   'living-room': 'リビングの奥', behind: '真後ろ', bedroom: '寝室', kitchen: 'キッチン', 'around-table': 'テーブルを回る',
   'kitchen-to-bedroom': 'キッチン→寝室', 'bedroom-to-shelf': '寝室→本棚', explore_task: '探索',
+  'office-room': '奥の部屋', 'office-next-room': '隣の部屋', 'office-cubicle': '仕切り席', 'office-store': '倉庫', 'office-explore': '探索',
+  'office-people-room': '人あり: 奥の部屋', 'office-people-cubicle': '人あり: 仕切り席', 'office-people-store': '人あり: 倉庫',
+  'place-in': '場所', 'pl-apartment': '部屋', 'pl-office': 'オフィス',
   'people-bedroom': '人あり: 寝室', 'people-kitchen': '人あり: キッチン', 'people-kitchen-to-bedroom': '人あり: キッチン→寝室',
   'people-bedroom-to-shelf': '人あり: 寝室→本棚', b_people: '人への接触', o_person: '人に接触',
   people: '歩き回る人の数', 'l-people': '人 (真の位置)', 't-people': '人への接触',
@@ -71,6 +74,8 @@ const EN_STATE = {
   b_dist: 'Distance', b_bumps: 'Bumps', b_success: 'Success', b_bad: 'Not successful: ', o_timeout: 'out of time', o_error_run: 'error',
   'living-room': 'Far end of the room', behind: 'Right behind', bedroom: 'Bedroom', kitchen: 'Kitchen', 'around-table': 'Around the table',
   'kitchen-to-bedroom': 'Kitchen to bedroom', 'bedroom-to-shelf': 'Bedroom to shelf', explore_task: 'Explore',
+  'office-room': 'Third room', 'office-next-room': 'Next room', 'office-cubicle': 'Cubicle', 'office-store': 'Store', 'office-explore': 'Explore',
+  'office-people-room': 'People: third room', 'office-people-cubicle': 'People: cubicle', 'office-people-store': 'People: store',
   'people-bedroom': 'People: bedroom', 'people-kitchen': 'People: kitchen', 'people-kitchen-to-bedroom': 'People: kitchen to bedroom',
   'people-bedroom-to-shelf': 'People: bedroom to shelf', b_people: 'Bumps into people', o_person: 'touched a person',
   resume: 'Resume', pause: 'Pause', 'reach-fail': 'Out of reach: drive closer or change the height.',
@@ -109,14 +114,14 @@ function showOwn() {
 }
 
 // The evaluation (bench.js): { results, seeds, running: the worker's last { index, count, item }, end, error }.
-const { summarize, GOAL_M, MAPPED_M2 } = globalThis.RobotSimBench;
+const { summarize, GOAL_M } = globalThis.RobotSimBench;
 let bench = null;
 const taskName = (name) => t(name === 'explore' ? 'explore_task' : name);
 function showBench() {
   const running = bench && bench.running;
   $('bench').textContent = t(running ? 'bench-stop' : 'bench-start');
   $('bench-runs').disabled = !!running;
-  for (const id of ['pick', 'fetch', 'place', 'explore', 'stop', 'own', 'stow', 'ready', 'carry', 'grip', 'reach', 'speed', 'people', 'restart']) $(id).disabled = !!running;
+  for (const id of ['pick', 'fetch', 'place', 'explore', 'stop', 'own', 'stow', 'ready', 'carry', 'grip', 'reach', 'speed', 'place-in', 'people', 'restart']) $(id).disabled = !!running;
   document.querySelectorAll('#modes button').forEach((b) => { b.disabled = !!running; });
   if (!bench) return;
   let text = bench.error || (bench.end ? t(bench.end) : '');
@@ -182,7 +187,7 @@ $('bench').onclick = () => {
   setMode('manual');
   if (paused) $('pause').click();
   showBench();
-  send({ type: 'bench', seeds });
+  send({ type: 'bench', seeds, place: $('place-in').value });
 };
 function onBench(m) {
   if (!bench || !bench.running) return;  // stopped meanwhile
@@ -199,7 +204,7 @@ function onBench(m) {
   showBench();
 }
 $('bench-save').onclick = () => {
-  const data = JSON.stringify({ goal_m: GOAL_M, mapped_m2: MAPPED_M2, results: bench.results }, null, 1);
+  const data = JSON.stringify({ goal_m: GOAL_M, results: bench.results }, null, 1);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
   a.download = 'navigation.json';
@@ -240,15 +245,24 @@ sky.position.set(0, 0, 1);
 scene.add(sky);
 scene.add(new AmbientLight(0xd9ebff, 0.52));
 const sun = new DirectionalLight(0xffeddb, 2.0);
-sun.position.set(8, 0, 8);
-sun.target.position.set(5, 4, 0);
 sun.castShadow = true;
 sun.shadow.normalBias = 0.006;
 sun.shadow.bias = -0.00015;
 sun.shadow.radius = 3;
 sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 1, far: 20 });
 scene.add(sun, sun.target);
+
+/** Fits the sun's shadows and the map to a plan of `w` by `d` metres. */
+function fitPlan([w, d]) {
+  sun.target.position.set(w / 2, d / 2, 0);
+  sun.position.set(w / 2 + 3, d / 2 - 4, 8);
+  const r = Math.hypot(w, d) / 2 + 1.6;
+  Object.assign(sun.shadow.camera, { left: -r, right: r, top: r, bottom: -r, near: 1, far: 20 });
+  sun.shadow.camera.updateProjectionMatrix();
+  view = { x0: -0.5, y0: -0.5, x1: w + 0.5, y1: d + 0.5 };
+  mapScale = mapCanvas.width / (view.x1 - view.x0);
+  mapCanvas.height = Math.round(mapScale * (view.y1 - view.y0));
+}
 
 let bodies = [];
 let robotBase = -1;
@@ -310,6 +324,7 @@ function markDestination(marker, [x, y]) {
 
 function buildScene(desc, layout) {
   tableTops = layout.surfaces;
+  fitPlan(layout.size_m);
   for (const group of bodies) {
     scene.remove(group);
     // Only the first child (the collider proxy) owns its resources.
@@ -326,8 +341,9 @@ function buildScene(desc, layout) {
     const proxy = new Group();
     group.add(proxy);
     if (body.name === 'robot base') robotBase = i;
-    const person = body.name.startsWith('person ');
-    if (!body.dynamic && body.name !== 'walls') surfaces.push(proxy);
+    const plain = /^(person|office) /.test(body.name);  // no models: drawn by their colliders
+    const walls = body.name === 'walls' || body.name === 'office walls';
+    if (!body.dynamic && !walls) surfaces.push(proxy);
     for (const part of body.parts) {
       const [a, b, c] = part.size;
       let geometry;
@@ -340,18 +356,19 @@ function buildScene(desc, layout) {
         color: part.color,
         roughness: robot ? 0.45 : 0.8,
         metalness: robot ? 0.15 : 0.0,
-        transparent: body.name === 'walls',
-        opacity: body.name === 'walls' ? 0.92 : 1,
+        transparent: walls,
+        opacity: !walls ? 1 : plain ? 0.6 : 0.92,
+        depthWrite: !(walls && plain),
       });
       const mesh = new Mesh(geometry, material);
       mesh.position.fromArray(part.pos);
       mesh.quaternion.fromArray(part.quat);
-      mesh.castShadow = body.name !== 'floor';
+      mesh.castShadow = !/floor$/.test(body.name);
       mesh.receiveShadow = true;
       proxy.add(mesh);
     }
     scene.add(group);
-    if (person) return group; // drawn by its colliders
+    if (plain) return group;
     model(body.name).then((root) => {
       if (!root || !group.parent) return; // failed or replaced by Restart
       const visual = root.clone();
@@ -433,10 +450,10 @@ resize();
 // ---- The robot's map ------------------------------------------------------------------------------
 const mapCanvas = $('map');
 const mapCtx = mapCanvas.getContext('2d');
-const VIEW = { x0: -0.5, y0: -0.5, x1: 10.5, y1: 8.5 };
-const mapScale = mapCanvas.width / (VIEW.x1 - VIEW.x0);
-const toMapPx = (x, y) => [(x - VIEW.x0) * mapScale, (VIEW.y1 - y) * mapScale];
-const fromMapPx = (px, py) => [VIEW.x0 + px / mapScale, VIEW.y1 - py / mapScale];
+let view = { x0: -0.5, y0: -0.5, x1: 10.5, y1: 8.5 };  // the part of the world on it
+let mapScale = mapCanvas.width / (view.x1 - view.x0);
+const toMapPx = (x, y) => [(x - view.x0) * mapScale, (view.y1 - y) * mapScale];
+const fromMapPx = (px, py) => [view.x0 + px / mapScale, view.y1 - py / mapScale];
 const CELL_RGB = [[21, 24, 28], [74, 82, 92], [242, 242, 238], [79, 182, 224], [48, 54, 62]];
 let mapImage = null;
 let mapInfo = null;
@@ -647,7 +664,7 @@ $('own').onclick = () => {
 };
 $('speed').onchange = () => send({ type: 'speed', factor: Number($('speed').value) });
 $('pause').onclick = () => { paused = !paused; send({ type: 'pause', paused }); applyLanguage(); };
-$('people').onchange = () => start();
+$('people').onchange = $('place-in').onchange = () => start();
 $('restart').onclick = () => start();
 $('follow').onclick = () => { follow = !follow; $('follow').classList.toggle('on', follow); };
 
@@ -742,7 +759,7 @@ function start() {
   gripperClosed = false;
   setMode('manual');
   applyLanguage();
-  send({ type: 'start', options: { people: Number($('people').value) } });
+  send({ type: 'start', options: { place: $('place-in').value, people: Number($('people').value) } });
 }
 
 let followed = null;

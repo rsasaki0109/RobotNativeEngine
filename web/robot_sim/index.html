@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0e1012">
 <title>RNE · mobile manipulator simulator</title>
-<meta name="description" content="A mobile manipulator in a furnished apartment, simulated with Rapier physics in the browser. It maps and localizes with its own 2D LiDAR, depth camera and odometry, plans and drives with Robot Native Engine's SLAM and navigation, and finds, picks up and puts down objects on its own with a hand camera and a force-limited gripper.">
+<meta name="description" content="A mobile manipulator in a furnished apartment or an office, simulated with Rapier physics in the browser. It maps and localizes with its own 2D LiDAR, depth camera and odometry, plans and drives with Robot Native Engine's SLAM and navigation, and finds, picks up and puts down objects on its own with a hand camera and a force-limited gripper.">
 <style>
   :root {
     --stage: #0e1012;
@@ -110,8 +110,8 @@
     <h1 data-i18n="title">Mobile manipulator</h1>
     <button id="lang" class="lang" type="button">日本語</button>
   </div>
-  <p class="lede" data-i18n="lede">A wheeled robot with an arm in a furnished apartment, in Rapier physics. It knows the
-    apartment only through its own LiDAR, depth camera, hand camera, gyro and wheel encoders: it builds its map
+  <p class="lede" data-i18n="lede">A wheeled robot with an arm in a furnished apartment or an office, in Rapier physics. It knows
+    them only through its own LiDAR, depth camera, hand camera, gyro and wheel encoders: it builds its map
     with RNE's 2D SLAM, plans with RNE's costmaps, A* and dynamic-window planner, and finds, picks up and puts
     down things on its own.</p>
 
@@ -161,10 +161,10 @@
   <p class="job" id="bench-state" aria-live="polite"></p>
   <table class="bench" id="bench-table" hidden></table>
   <p class="hint" id="bench-bad"></p>
-  <p class="hint" data-i18n="bench-hint">Twelve drives through the apartment, the last four with three people walking around, each from a fresh start with an empty map, as
+  <p class="hint" data-i18n="bench-hint">Twelve drives in the apartment or eight in the office, whichever is chosen under Simulation, the last four or three with three people walking around, each from a fresh start with an empty map, as
     fast as this computer runs them. With your own navigation connected, it and RNE's planners drive the same ones.
     A drive succeeds when the robot stops within 25 cm of the goal in time (exploring: when it has seen 55 m² of
-    floor) without touching a person. Time and distance are means of the successful drives.</p>
+    floor, or 90 in the office) without touching a person. Time and distance are means of the successful drives.</p>
 
   <h2 data-i18n="h-arm">Arm and gripper</h2>
   <div class="buttons">
@@ -207,6 +207,8 @@
   <h2 data-i18n="h-sim">Simulation</h2>
   <div class="row"><label for="speed" data-i18n="speed">Speed</label>
     <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
+  <div class="row"><label for="place-in" data-i18n="place-in">Place</label>
+    <select id="place-in"><option value="apartment" data-i18n="pl-apartment">Apartment</option><option value="office" data-i18n="pl-office">Office</option></select></div>
   <div class="row"><label for="people" data-i18n="people">People walking around</label>
     <select id="people"><option>0</option><option>1</option><option>2</option><option>3</option></select></div>
   <div class="buttons">

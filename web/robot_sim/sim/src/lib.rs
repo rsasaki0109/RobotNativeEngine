@@ -4,6 +4,7 @@
 pub mod arm;
 pub mod autonomy;
 pub mod manip;
+pub mod office;
 pub mod own;
 pub mod pads;
 pub mod people;
@@ -42,10 +43,18 @@ impl RobotSim {
         serde_json::to_string(&self.sim.physics.scene()).expect("scene")
     }
 
-    /// The pickable items and the surfaces things can be put on (JSON).
+    /// The pickable items, the surfaces things can be put on, the plan's extent and the robot's
+    /// usual start in it (JSON).
     pub fn layout(&self) -> String {
         let items: Vec<_> = self.sim.world.items.iter().map(|i| &i.name).collect();
-        serde_json::json!({ "items": items, "surfaces": self.sim.world.surfaces }).to_string()
+        let world = &self.sim.world;
+        serde_json::json!({
+            "items": items,
+            "surfaces": world.surfaces,
+            "size_m": world.size_m,
+            "start": world.start,
+        })
+        .to_string()
     }
 
     /// Advances `steps` physics steps (1/200 s each).

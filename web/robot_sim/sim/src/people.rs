@@ -1,4 +1,4 @@
-//! People walking around the apartment, each along a route of its own: kinematic bodies that the
+//! People walking around, each along a route of its own: kinematic bodies that the
 //! robot's sensors see (the LiDAR only their legs) and that push aside what they walk into.
 //!
 //! A person stops for the robot, or for another person, right ahead, and turns back when the way
@@ -21,6 +21,8 @@ const STRIDE_M: f64 = 0.7;
 const SWING_M: f64 = 0.2;
 const SPEED_M_S: [f64; 2] = [0.55, 0.8];
 const ACCEL: f64 = 1.5;
+/// Walking on again after a stop, once this fast.
+const WALKING_M_S: f64 = 0.2;
 const TURN_RAD_S: f64 = 3.0;
 /// The next point of the route is headed for from this close to the last.
 const CORNER_M: f64 = 0.25;
@@ -62,8 +64,8 @@ const UP_AND_DOWN: &[[f64; 2]] = &[
     [3.0, 1.0],
 ];
 /// Each person's route, a loop, and whether it is walked the other way round.
-const ROUTES: [(&[[f64; 2]], bool); MAX_PEOPLE] =
-    [(ROUND, false), (UP_AND_DOWN, false), (ROUND, true)];
+pub type Route = (&'static [[f64; 2]], bool);
+pub const APARTMENT_ROUTES: &[Route] = &[(ROUND, false), (UP_AND_DOWN, false), (ROUND, true)];
 
 struct Person {
     torso: RigidBodyHandle,
@@ -87,12 +89,18 @@ pub struct People {
 }
 
 impl People {
-    /// Puts `count` people somewhere on their routes, away from the robot at `robot`.
-    pub fn new(physics: &mut Physics, count: usize, seed: u64, robot: [f64; 2]) -> Self {
+    /// Puts `count` people, each somewhere on one of `routes`, away from the robot at `robot`.
+    pub fn new(
+        physics: &mut Physics,
+        routes: &'static [Route],
+        count: usize,
+        seed: u64,
+        robot: [f64; 2],
+    ) -> Self {
         // Their own random numbers: the sensors' noise is the same with and without them.
         let mut noise = Noise::new(seed ^ 0x7065_6f70_6c65);
         let mut people: Vec<Person> = Vec::new();
-        for (k, &(route, backwards)) in ROUTES.iter().enumerate().take(count) {
+        for (k, &(route, backwards)) in routes.iter().enumerate().take(count) {
             // The clearest of a few tries.
             let mut best = (f64::MIN, 0, [0.0, 0.0]);
             for _ in 0..40 {
@@ -187,7 +195,9 @@ impl People {
                     p.backwards = !p.backwards;
                     p.advance();
                 }
-            } else {
+            } else if p.speed > WALKING_M_S {
+                // Not before: with the robot right at the edge of too near, the way is clear for
+                // a moment again and again.
                 p.blocked_s = 0.0;
             }
             let to = p.route[p.next];

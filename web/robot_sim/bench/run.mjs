@@ -1,7 +1,7 @@
 // Runs the navigation evaluation (../bench.js) without a browser and prints its table.
 //
 //   node web/robot_sim/bench/run.mjs [--own ws://localhost:8765] [--no-rne] [--seeds 1,2,3]
-//     [--only bedroom,explore] [--jobs N] [--out results.json]
+//     [--only bedroom,explore] [--place apartment|office] [--jobs N] [--out results.json]
 //
 // Needs web/robot_sim/pkg (build.sh) and Node.js 22 or newer. --own also evaluates the navigation
 // listening there. A run depends on its seed only, not on --jobs or the computer's speed, as long
@@ -42,7 +42,7 @@ async function main() {
     args = parseArgs({
       options: {
         own: { type: 'string' }, 'no-rne': { type: 'boolean' }, seeds: { type: 'string', default: '1,2,3' },
-        only: { type: 'string' }, jobs: { type: 'string' }, out: { type: 'string' },
+        only: { type: 'string' }, place: { type: 'string' }, jobs: { type: 'string' }, out: { type: 'string' },
       },
     }).values;
   } catch (e) {
@@ -50,7 +50,9 @@ async function main() {
   }
   const seeds = args.seeds.split(',').map(Number);
   if (!seeds.every((s) => Number.isSafeInteger(s) && s >= 0)) usage('--seeds takes whole numbers, as 1,2,3');
-  const names = args.only ? args.only.split(',') : bench.TASKS.map((x) => x.name);
+  if (args.place && !['apartment', 'office'].includes(args.place)) usage('--place is apartment or office');
+  const names = args.only ? args.only.split(',')
+    : (args.place ? bench.tasksIn(args.place) : bench.TASKS).map((x) => x.name);
   const unknown = names.find((n) => !bench.TASKS.some((x) => x.name === n));
   if (unknown !== undefined) usage(`no task "${unknown}"; there are ${bench.TASKS.map((x) => x.name).join(', ')}`);
   const jobs = args.jobs ? Number(args.jobs) : Math.min(4, Math.max(1, os.availableParallelism() - 1));
@@ -83,7 +85,7 @@ async function main() {
     }
   });
   console.log(bench.markdown(results));
-  if (args.out) fs.writeFileSync(args.out, `${JSON.stringify({ goal_m: bench.GOAL_M, mapped_m2: bench.MAPPED_M2, results }, null, 1)}\n`);
+  if (args.out) fs.writeFileSync(args.out, `${JSON.stringify({ goal_m: bench.GOAL_M, results }, null, 1)}\n`);
 }
 
 if (isMainThread) main().then(() => process.exit(0), (e) => { console.error(`run.mjs: ${e.message}`); process.exit(1); });

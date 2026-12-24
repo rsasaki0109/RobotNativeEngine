@@ -6,7 +6,7 @@ sensor data, waits for the answer, and measures it against the exact truth, whic
 it never sends. For estimators, [`web/lidar_sim`](../lidar_sim/README.md) (a LiDAR and an IMU) and
 [`web/vio_sim`](../vio_sim/README.md) (a camera and an IMU) take
 a pose. For navigation, [`web/robot_sim`](../robot_sim/README.md) (a wheeled robot
-in an apartment) takes a speed and a turn rate.
+in an apartment or an office) takes a speed and a turn rate.
 
 - `rne_bridge.py`: the server's side, in Python 3.9 or later with no
   dependencies. Run as a script, it answers every frame with the start pose: a

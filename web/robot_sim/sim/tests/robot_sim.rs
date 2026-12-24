@@ -7,6 +7,7 @@ use rne_robot_sim::arm;
 use rne_robot_sim::autonomy::{NavState, Task};
 use rne_robot_sim::manip::{Job, Stage};
 use rne_robot_sim::sim::{Options, Sim};
+use rne_robot_sim::world::Place;
 
 fn settle(sim: &mut Sim, seconds: f64) {
     for _ in 0..(seconds * 200.0) as usize {
@@ -59,7 +60,7 @@ fn the_gripper_holds_a_cube_by_friction() {
     // In front of the coffee table, facing the red cube.
     let mut sim = Sim::new(Options {
         seed: 1,
-        start: [1.75, 2.84, std::f64::consts::FRAC_PI_2],
+        start: Some([1.75, 2.84, std::f64::consts::FRAC_PI_2]),
         ..Options::default()
     });
     settle(&mut sim, 1.0);
@@ -246,7 +247,7 @@ fn it_fetches_a_cube_from_between_the_chairs() {
 fn a_held_cube_does_not_creep_through_the_fingers() {
     let mut sim = Sim::new(Options {
         seed: 1,
-        start: [1.75, 2.84, std::f64::consts::FRAC_PI_2],
+        start: Some([1.75, 2.84, std::f64::consts::FRAC_PI_2]),
         ..Options::default()
     });
     settle(&mut sim, 1.0);
@@ -416,12 +417,17 @@ fn answers_that_cannot_be_used_are_refused() {
 #[test]
 fn people_walk_clear_of_the_furniture_and_stop_for_the_robot() {
     use rne_robot_sim::physics::ENV;
-    for seed in 1..=3 {
+    // In the middle of a route, where most of them come by.
+    let places = [
+        (Place::Apartment, [3.4, 3.4, 0.3]),
+        (Place::Office, [7.0, 5.0, 0.3]),
+    ];
+    for (seed, (place, start)) in (1..=2).flat_map(|seed| places.map(|p| (seed, p))) {
         let mut sim = Sim::new(Options {
             seed,
+            place,
             people: 3,
-            // In the middle of a route, where all of them come by.
-            start: [3.4, 3.4, 0.3],
+            start: Some(start),
         });
         let mut walked = [0.0; 3];
         let mut at = sim.people.positions();
@@ -453,7 +459,7 @@ fn people_walk_clear_of_the_furniture_and_stop_for_the_robot() {
                             true
                         },
                     );
-                    assert!(!hit, "seed {seed}: someone walks through {:?}", at);
+                    assert!(!hit, "{place:?}, seed {seed}: someone walks through {at:?}");
                 }
             }
             for p in sim.lidar_points.chunks(3) {
@@ -463,11 +469,17 @@ fn people_walk_clear_of_the_furniture_and_stop_for_the_robot() {
                     as usize;
             }
         }
-        assert!(walked.iter().all(|&m| m > 10.0), "seed {seed}: {walked:?}");
+        assert!(
+            walked.iter().all(|&m| m > 10.0),
+            "{place:?}, seed {seed}: {walked:?}"
+        );
         assert!(seen > 500, "seed {seed}: the LiDAR saw {seen} points");
         assert_eq!(sim.status().person_bumps, 0, "seed {seed}");
         let t = sim.truth();
-        assert!((t.x_m - 3.4).hypot(t.y_m - 3.4) < 0.01, "seed {seed}");
+        assert!(
+            (t.x_m - start[0]).hypot(t.y_m - start[1]) < 0.01,
+            "seed {seed}"
+        );
     }
 }
 
@@ -511,4 +523,22 @@ fn it_gets_past_people_to_another_room() {
         })
         .count();
     assert!(reached >= 2, "{reached} of 3");
+}
+
+#[test]
+fn in_the_office_it_gets_through_the_passage_to_the_store() {
+    // The way there goes by the break room, which is a dead end, or straight up the passage.
+    let mut sim = Sim::new(Options {
+        place: Place::Office,
+        ..Options::default()
+    });
+    settle(&mut sim, 1.0);
+    let t = sim.truth();
+    assert!((t.x_m - 1.0).hypot(t.y_m - 5.0) < 0.01, "{t:?}");
+    sim.go_to(9.1, 6.4, None);
+    assert_eq!(run_task(&mut sim, 120.0), NavState::Reached);
+    let s = sim.status();
+    assert!(s.trial.unwrap().error_m.unwrap() < 0.25);
+    assert!(s.slam_error_m < 0.2, "{}", s.slam_error_m);
+    assert_eq!(s.bumps, 0);
 }
