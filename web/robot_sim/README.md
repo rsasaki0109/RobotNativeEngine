@@ -168,7 +168,7 @@ python3 -m pip install numpy
 python3 web/bridge/dwa_nav.py     # the example, on ws://127.0.0.1:8765
 ```
 
-Press **Connect** under **Your own navigation**, then click a goal or press
+Press **Connect** under **Your own program**, then click a goal or press
 **Explore**. After every LiDAR scan (10 Hz) the page sends the scan, the depth
 camera's points when there are new ones, the odometry, the goal, and the page's
 own SLAM pose and map, and waits for a speed and a turn rate.
@@ -187,7 +187,31 @@ own SLAM pose and map, and waits for a speed and a turn rate.
   the same after Connect or Disconnect. Restart connects again by itself.
 - A goal inside furniture cannot be reached. RNE's planner and the example stop
   at the nearest place they can, and call that done; the distance says so.
-- Picking, placing and fetching always use RNE's navigation.
+- Picking, placing and fetching stay with RNE's programs while a navigation is
+  connected.
+
+## Run your own pick and place
+
+A program can take the pick, place and fetch jobs instead, and leave the rest to
+RNE's:
+
+```bash
+python3 web/bridge/pick_place.py  # the example, on ws://127.0.0.1:8765
+```
+
+Press **Connect**, choose a cube, and press **Pick it up** or **Bring it to…**.
+The program gets what a navigation gets, and the hand camera's points and
+colours, the joint angles and the gap between the fingers. It never gets where
+the cubes are. It answers with where the hand goes, or the joint angles, and
+opens and closes the gripper. It can drive the base itself or give the page's
+navigation a place to drive to. The page shows the program's notes on what it is
+doing. [`web/bridge/README.md`](../bridge/README.md#your-own-pick-and-place) has
+the protocol and a template.
+
+The example fetched the red cube to the floor and to a table, and the yellow one
+to a table, at each of the seeds it was tried with (1 to 4). The green cube, on
+a table two rooms away, it fetched at seven seeds of eight. It puts a cube down
+short of a place it cannot reach, up to about 35 cm in those runs.
 
 ## Evaluate a navigation
 
@@ -289,7 +313,7 @@ The artwork only affects the orbit view.
   `third_party/rapier3d`, `rne_slam`, `rne_nav`, `rne_explore`). It is built to
   WebAssembly by `build.sh` (wasm-bindgen, `--target no-modules`) and tested
   natively. `src/lib.rs` is the worker's API.
-- `bridge.js`: your own navigation in place of the built-in one (above), over
+- `bridge.js`: your own program in place of the built-in ones (above), over
   `bridge_client.js`, the connection it shares with `web/lidar_sim` and
   `web/vio_sim`. `sim/src/own.rs` makes the frames and takes the answers.
 - `bench.js`: the evaluation's tasks and scoring (above), for the page and for
@@ -306,7 +330,7 @@ The artwork only affects the orbit view.
 web/robot_sim/build.sh                       # sim/ -> pkg/ (wasm-bindgen)
 python3 -m http.server -d web 8000           # then open http://localhost:8000/robot_sim/
 (cd web/robot_sim/sim && cargo test --release --locked)
-node --test web/robot_sim/robot_sim.test.mjs  # after build.sh: your own navigation, and the evaluation
+node --test web/robot_sim/robot_sim.test.mjs  # after build.sh: your own programs, and the evaluation
 python3 web/robot_sim/tools/check_models.py  # after build.sh, with NumPy and Node.js
 node web/robot_sim/tools/scene.cjs --smoke  # headless pose and status digests
 ```

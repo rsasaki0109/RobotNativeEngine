@@ -16,7 +16,9 @@ The protocol is in web/bridge/README.md. Python 3.9 or later; no dependencies
     rne_bridge.serve(MyEstimator, name="my estimator")
 
 In web/robot_sim the same class drives the robot: its frame() gets the scan, the
-odometry, the map and the goal, and returns (speed, turn rate).
+odometry, the map and the goal, and returns (speed, turn rate). With
+`tasks = ("pick", "place", "fetch")` it gets those jobs instead, with the hand
+camera and the joints, and moves the arm.
 
 Run as a script it answers every frame with the identity: a check of the connection.
 """
@@ -40,6 +42,7 @@ POINT_STEP = 26
 KIND_LIDAR_IMU = 1
 KIND_CAMERA_IMU = 2
 KIND_ROBOT = 3
+ROBOT_KEYS = {"command", "drive_to", "arm", "hand", "gripper", "status", "reason", "note", "path", "pose"}
 MAX_MESSAGE = 64 * 1024 * 1024
 # Any web page can try to connect to a local port, so only these pages may.
 PAGES_ORIGIN = "https://rsasaki0109.github.io"
@@ -214,18 +217,18 @@ def origin_allowed(origin, allowed):
 
 def answer(result, frame):
     """The reply to `frame`: `result` is None, a pose, or (stamp_ns, pose). To a robot's frame it is
-    None (stand still), (speed, turn rate), or a dict with any of command, status, reason, path, pose."""
+    None (stand still), (speed, turn rate), or a dict with any of ROBOT_KEYS."""
     if frame.kind == KIND_ROBOT:
         if not isinstance(result, dict):
             result = {"command": result}
-        unknown = set(result) - {"command", "status", "reason", "path", "pose"}
+        unknown = set(result) - ROBOT_KEYS
         if unknown:
             raise ValueError(f"unknown keys in the answer: {sorted(unknown)}")
         reply = {"type": "result", "seq": frame.seq}
         for key, value in result.items():
             if key == "path" and value is not None:
                 value = [[float(v) for v in p] for p in value]
-            elif key in ("command", "pose") and value is not None:
+            elif value is not None and not isinstance(value, str):
                 value = [float(v) for v in value]
             reply[key] = value
         return reply
@@ -245,7 +248,10 @@ def _session(ws, factory, name):
     if start.get("type") != "start" or start.get("protocol") != PROTOCOL or start.get("version") != VERSION:
         raise ValueError(f"expected a {PROTOCOL} version {VERSION} start message")
     estimator = factory(start)
-    ws.send_json({"type": "ready", "protocol": PROTOCOL, "version": VERSION, "name": name})
+    ready = {"type": "ready", "protocol": PROTOCOL, "version": VERSION, "name": name}
+    if getattr(estimator, "tasks", None):
+        ready["tasks"] = list(estimator.tasks)
+    ws.send_json(ready)
     frames = 0
     try:
         while True:

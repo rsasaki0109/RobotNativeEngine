@@ -26,10 +26,11 @@ const JA = {
   j_done: '完了', j_failed: '失敗: ', j_none: 'なし', j_held: '持っている物',
   'h-drive': '台車', manual: '手動で運転', goal: 'ゴールをクリック', explore: '自動で探索', stop: '停止',
   'drive-hint': 'W A S D か矢印キーで運転します。ゴールモードでは床か地図をクリックします。',
-  'h-own': '自作のナビゲーション', 'own-url': 'アドレス', 'own-connect': '接続', 'own-disconnect': '切断',
-  'own-hint': '手元のプログラムに、スキャン、深度カメラ、オドメトリ、ロボットの地図を毎回送り、「ゴールをクリック」と「自動で探索」の走行を RNE の計画器の代わりに任せます。真値は送りません。試すには、次の 2 つを同じフォルダに保存して実行します（numpy が必要）:',
-  'own-protocol': 'プロトコル', own_off: 'RNE の計画器が走らせます。', own_connecting: '接続中… シミュレーションは待っています。',
-  own_on: '{name} が走らせます。', own_waiting: '{name} の返事を待っています…',
+  'h-own': '自作のプログラム', 'own-url': 'アドレス', 'own-connect': '接続', 'own-disconnect': '切断',
+  'own-hint': '手元のプログラムに、センサの値とロボットの地図を毎回送り、内蔵の代わりに動かしてもらいます。真値は送りません。試すには、rne_bridge.py と見本のどちらかを同じフォルダに保存して実行します（numpy が必要）。dwa_nav.py は「ゴールをクリック」と「自動で探索」、pick_place.py は「拾う」「持ってくる」「ここに置く」を受け持ちます:',
+  'own-protocol': 'プロトコル', own_off: 'すべて内蔵のプログラムが動かします。', own_connecting: '接続中… シミュレーションは待っています。',
+  own_on: '{name} の担当: {tasks}。ほかは内蔵が動かします。', own_all: '{name} がすべて動かします。',
+  k_goto: 'ゴールへの走行', k_explore: '探索', k_pick: '拾う', k_place: '置く', k_fetch: '持ってくる', j_own: '{name}: ', own_waiting: '{name} の返事を待っています…',
   't-own': '自作の推定誤差', 't-trial': '最後の走行', by_own: '自作', by_rne: 'RNE',
   o_driving: '走行中', o_done: '完了', o_failed: '失敗', o_stopped: '中止', o_bumps: '接触 {n}', o_error: 'ゴールまで {d} cm',
   'h-bench': 'ナビゲーションの評価', 'bench-runs': '課題ごとの回数', 'bench-start': '評価を始める', 'bench-stop': '評価をやめる',
@@ -65,8 +66,9 @@ const EN_STATE = {
   s_loading: 'Loading…', s_manual: 'Driving by hand', s_idle: 'Idle', s_driving: 'Driving', s_turning: 'Turning to the goal heading',
   s_recovering: 'Backing off to recover', s_reached: 'Reached the goal', s_explored: 'Exploration finished', s_failed: 'Failed: ',
   s_explore: 'Exploring', s_paused: 'Paused', nothing: 'nothing',
-  'own-connect': 'Connect', 'own-disconnect': 'Disconnect', own_off: 'RNE\'s planners drive.',
-  own_connecting: 'Connecting… the simulation waits.', own_on: '{name} drives.', own_waiting: 'Waiting for {name}…',
+  'own-connect': 'Connect', 'own-disconnect': 'Disconnect', own_off: 'The built-in programs do everything.', own_all: '{name} does everything.',
+  k_goto: 'driving to goals', k_explore: 'exploring', k_pick: 'picking up', k_place: 'putting down', k_fetch: 'fetching', j_own: '{name}: ',
+  own_connecting: 'Connecting… the simulation waits.', own_on: '{name} takes: {tasks}. The built-in programs do the rest.', own_waiting: 'Waiting for {name}…',
   by_own: 'yours', by_rne: 'RNE', o_driving: 'driving', o_done: 'done', o_failed: 'failed', o_stopped: 'stopped',
   o_bumps: '{n} bumps', o_error: '{d} cm from the goal', open: 'Open gripper', close: 'Close gripper',
   'bench-start': 'Run the evaluation', 'bench-stop': 'Stop the evaluation',
@@ -109,7 +111,9 @@ function showOwn() {
   const name = own.name || '';
   $('own').textContent = t(own.state === 'off' ? 'own-connect' : 'own-disconnect');
   $('own-url').disabled = own.state !== 'off';
-  $('own-state').textContent = own.error || t(`own_${own.state}`).replace('{name}', name);
+  const tasks = own.tasks || [];
+  const text = t(own.state === 'on' && tasks.length === 5 ? 'own_all' : `own_${own.state}`);
+  $('own-state').textContent = own.error || text.replace('{name}', name).replace('{tasks}', tasks.map((x) => t(`k_${x}`)).join(lang === 'ja' ? '、' : ', '));
   $('own-state').className = `job ${own.error ? 'bad' : own.state === 'on' ? 'good' : ''}`;
 }
 
@@ -659,7 +663,6 @@ $('reach').onclick = () => {
 };
 $('own').onclick = () => {
   const url = own.state === 'off' ? $('own-url').value.trim() : null;
-  if (url !== null) setMode('goal');
   send({ type: 'own', url });
 };
 $('speed').onchange = () => send({ type: 'speed', factor: Number($('speed').value) });
@@ -676,7 +679,8 @@ function jobText(job) {
   if (!job) return ['', ''];
   const stage = typeof job.stage === 'string' ? job.stage : Object.keys(job.stage)[0];
   const item = job.item ? itemName(job.item) : t('j_held');
-  let text = t(`j_${stage}`).replace('{item}', item);
+  let text = t(`j_${stage}`).replace('{item}', item).replace('{name}', own.name || '');
+  if (stage === 'own') text += job.stage.own.note || '…';
   if (stage === 'failed') text += job.stage.failed.reason;
   if (job.attempts > 0 && stage !== 'done' && stage !== 'failed') text += ` (${job.attempts + 1})`;
   return [text, stage === 'done' ? 'good' : stage === 'failed' ? 'bad' : ''];
@@ -731,7 +735,11 @@ worker.onmessage = (event) => {
   else if (m.type === 'scene') buildScene(m.scene, m.layout);
   else if (m.type === 'error') { $('error').hidden = false; $('error').textContent = m.message; }
   else if (m.type === 'bench') onBench(m);
-  else if (m.type === 'own') { own = m; showOwn(); }
+  else if (m.type === 'own') {
+    if (own.state === 'connecting' && m.state === 'on' && m.tasks.includes('goto')) setMode('goal');
+    own = m;
+    showOwn();
+  }
   else if (m.type === 'reach') $('reach-note').textContent = m.ok ? (lang === 'ja' ? JA['reach-hint'] : english.get($('reach-note'))) : t('reach-fail');
   else if (m.type === 'frame') {
     const p = m.poses;

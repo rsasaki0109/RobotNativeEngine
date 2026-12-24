@@ -73,6 +73,38 @@ return {"command": (0.4, 0), "status": "done" if done else "driving", "path": [[
   });
 });
 
+test('the example pick and place fetches a cube from a table, with the rest left to RNE', {
+  skip: (!built && 'run build.sh first') || (!haveNumpy && 'needs python3 with numpy'),
+}, async () => {
+  await withEstimator(['pick_place.py', '--port', '0'], async (url) => {
+    const sim = newSim();
+    const nav = new BridgeNavigation(url, WebSocket);
+    await nav.start(JSON.parse(sim.ownInfo()));
+    assert.deepEqual(nav.tasks, ['pick', 'place', 'fetch']);
+    sim.useOwn(true, nav.tasks);
+    assert.ok(sim.fetch('red cube', 3.0, 1.5));
+    const notes = new Set();
+    let s = null;
+    for (let i = 0; i < 1500; i++) {
+      sim.step(sim.stepsToFrame());
+      sim.ownReply(JSON.stringify(await nav.step(sim.ownFrame(), sim.timeS())));
+      s = JSON.parse(sim.status());
+      if (!s.job.stage.own) break;
+      notes.add(s.job.stage.own.note);
+    }
+    const i = JSON.parse(sim.scene()).findIndex((b) => b.name === 'red cube');
+    const [x, y, z] = sim.poses().slice(7 * i, 7 * i + 3);
+    console.log(`# pick_place.py: ${JSON.stringify(s.job.stage)} after ${s.time_s.toFixed(1)} s, at ${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)}`);
+    assert.equal(s.job.stage, 'done');
+    assert.ok(Math.hypot(x - 3.0, y - 1.5) < 0.15 && z < 0.05, `${x} ${y} ${z}`);
+    assert.ok(notes.has('grasping the red cube') && notes.has('putting it down'), [...notes].join());
+    // Goals are not its business.
+    sim.goTo(1.4, 1.2);
+    assert.equal(JSON.parse(sim.status()).trial.own, false);
+    nav.close();
+  });
+});
+
 test('a navigation that fails, or is not there, says so', async () => {
   await withEstimator(serveCode('raise RuntimeError("lost my way")'), async (url) => {
     const nav = new BridgeNavigation(url, WebSocket);
@@ -80,6 +112,9 @@ test('a navigation that fails, or is not there, says so', async () => {
     const info = Buffer.from('{"arrays": []}');
     const frame = new Uint8Array([info.length, 0, 0, 0, ...info]);
     await assert.rejects(nav.step(frame, 0.1), /the navigation failed: RuntimeError: lost my way/);
+  });
+  await withEstimator(['-c', 'import rne_bridge\nclass E:\n    tasks = ("juggle",)\n    def __init__(self, start): pass\nrne_bridge.serve(E, port=0)'], async (url) => {
+    await assert.rejects(new BridgeNavigation(url, WebSocket).start({ sim: 'robot_sim' }), /tasks are not some of goto, explore, pick, place, fetch/);
   });
   await assert.rejects(new BridgeNavigation('ws://127.0.0.1:9', WebSocket).start({}), /cannot connect to the navigation/);
 });
@@ -89,6 +124,12 @@ test('answers that cannot be used are refused', () => {
   assert.throws(() => readReply({ seq: 2 }, 3), /answered frame 2, not 3/);
   assert.throws(() => readReply({ seq: 3, command: [1] }, 3), /command is not two finite numbers/);
   assert.throws(() => readReply({ seq: 3, path: [[1, 2, 3]] }, 3), /path is not a list of points/);
+  const arm = { drive_to: [1, 2, 0.5], hand: [0.5, 0, 0.3], gripper: 'close', note: 'x' };
+  assert.deepEqual(readReply({ seq: 3, ...arm }, 3), arm);
+  assert.equal(readReply({ seq: 3, drive_to: 'explore' }, 3).drive_to, 'explore');
+  assert.throws(() => readReply({ seq: 3, drive_to: 'home' }, 3), /drive_to is not two or three finite numbers/);
+  assert.throws(() => readReply({ seq: 3, arm: [1, 2] }, 3), /arm is not five finite numbers/);
+  assert.throws(() => readReply({ seq: 3, gripper: true }, 3), /gripper is not "open" or "close"/);
   assert.throws(() => readReply({ seq: 3, status: 1 }, 3), /status is not a string/);
 });
 
@@ -143,6 +184,10 @@ test('the evaluation scores a drive by the truth, and survives a navigation that
   const touched = await bench.run({ RobotSim: Touching, item: { task, seed: 1, own: false } });
   assert.ok(touched.outcome === 'done' && !touched.success && touched.time_s === rne.time_s, JSON.stringify(touched));
   assert.match(bench.markdown([touched]), /touched a person/);
+  // One that only moves the arm has no drives to score.
+  await assert.rejects(withEstimator(['pick_place.py', '--port', '0'], (url) => bench.run({
+    RobotSim: api.RobotSim, WebSocketImpl: WebSocket, url, item: { task, seed: 1, own: true },
+  })), haveNumpy ? /does not take goals and exploration/ : /python3 exited/);
   const broken = await go('return None if f.seq < 20 else [][0]');
   assert.ok(broken.outcome === 'error' && /IndexError/.test(broken.reason) && broken.time_s > 0.5, JSON.stringify(broken));
 

@@ -10,12 +10,12 @@
 //      pick { item }, place { x, y }, fetch { item, x, y }  (on its own; x, y a world point)
 //      speed { factor }, pause { paused }
 //      bench { seeds, place }         (the evaluation there, bench.js, in place of the simulation; start ends it)
-//      own { url }                    (your own navigation, bridge.js; url null: the built-in one)
+//      own { url }                    (your own program, bridge.js; url null: the built-in ones)
 // Out: ready, scene { scene, layout },
 //      frame { poses, status, lidar?, depth?, depthImage?, wristImage?, map? },
 //      reach { ok }, error { message },
 //      bench { index, count, item: { task, seed, own } }, bench { result }, bench { done, error? },
-//      own { state: off | connecting | on | waiting, name?, error? }
+//      own { state: off | connecting | on | waiting, name?, tasks?, error? }
 /* global importScripts, wasm_bindgen, RobotSimBridge, RobotSimBench */
 'use strict';
 importScripts('pkg/rne_robot_sim.js', 'bridge_client.js', 'bridge.js', 'bench.js');
@@ -66,8 +66,8 @@ async function connectOwn() {
     if (linking !== link) return;  // replaced or given up meanwhile
     linking = null;
     own = link;
-    sim.useOwn(true);
-    postMessage({ type: 'own', state: 'on', name });
+    sim.useOwn(true, link.tasks);
+    postMessage({ type: 'own', state: 'on', name, tasks: link.tasks });
   } catch (e) {
     if (link === linking) dropOwn(e);
   }
@@ -76,12 +76,12 @@ async function connectOwn() {
 /** Sends the frame of this moment and applies the answer. */
 async function askOwn(myRun) {
   const link = own;
-  const slow = setTimeout(() => postMessage({ type: 'own', state: 'waiting', name: link.client.name }), 2000);
+  const slow = setTimeout(() => postMessage({ type: 'own', state: 'waiting', name: link.client.name, tasks: link.tasks }), 2000);
   const t0 = performance.now();
   try {
     const reply = await link.step(sim.ownFrame(), sim.timeS());
     if (myRun === run && own === link) sim.ownReply(JSON.stringify(reply));
-    if (performance.now() - t0 > 2000 && own === link) postMessage({ type: 'own', state: 'on', name: link.client.name });
+    if (performance.now() - t0 > 2000 && own === link) postMessage({ type: 'own', state: 'on', name: link.client.name, tasks: link.tasks });
   } catch (e) {
     if (own === link) dropOwn(e);
   } finally {

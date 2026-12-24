@@ -6,7 +6,8 @@ sensor data, waits for the answer, and measures it against the exact truth, whic
 it never sends. For estimators, [`web/lidar_sim`](../lidar_sim/README.md) (a LiDAR and an IMU) and
 [`web/vio_sim`](../vio_sim/README.md) (a camera and an IMU) take
 a pose. For navigation, [`web/robot_sim`](../robot_sim/README.md) (a wheeled robot
-in an apartment or an office) takes a speed and a turn rate.
+in an apartment or an office) takes a speed and a turn rate; for picking and
+placing it also takes where the hand goes.
 
 - `rne_bridge.py`: the server's side, in Python 3.9 or later with no
   dependencies. Run as a script, it answers every frame with the start pose: a
@@ -17,6 +18,8 @@ in an apartment or an office) takes a speed and a turn rate.
   multi-state constraint Kalman filter).
 - `dwa_nav.py`: an example for `robot_sim` in numpy (A* on the robot's map, a
   dynamic window, and frontiers to explore).
+- `pick_place.py`: an example for `robot_sim` in numpy (finds a cube by its
+  colour, grasps it with the arm and puts it down elsewhere).
 - `testing.mjs`: runs these from the simulators' tests.
 
 ## Use it
@@ -25,7 +28,8 @@ in an apartment or an office) takes a speed and a turn rate.
 python3 -m pip install numpy
 python3 web/bridge/ndt_lio.py      # for lidar_sim
 python3 web/bridge/msckf_vio.py    # for vio_sim
-python3 web/bridge/dwa_nav.py      # for robot_sim (one at a time, or add --port)
+python3 web/bridge/dwa_nav.py      # for robot_sim: navigation
+python3 web/bridge/pick_place.py   # for robot_sim: pick and place
 ```
 
 Open the [LiDAR SLAM simulator](https://rsasaki0109.github.io/RobotNativeEngine/lidar_sim/),
@@ -33,8 +37,9 @@ set **Odometry** to **Your own estimator (WebSocket)** and press **Start**; in t
 [visual-inertial one](https://rsasaki0109.github.io/RobotNativeEngine/vio_sim/),
 set **Estimator** to **Your own (WebSocket)**; in the
 [mobile manipulator one](https://rsasaki0109.github.io/RobotNativeEngine/robot_sim/),
-press **Connect** under **Your own navigation** and click a goal. The pages also offer the files
-for download.
+press **Connect** under **Your own program** and click a goal, or choose a cube
+to fetch for `pick_place.py`. The pages also offer the files for download. Run
+one program at a time, or give each its own `--port`.
 
 Your own estimator is a class with one method:
 
@@ -134,6 +139,42 @@ does not. The answer can also be a dict: see the protocol. To score yours agains
 RNE's planners over a set of tasks, see
 [the evaluation](../robot_sim/README.md#evaluate-a-navigation).
 
+## Your own pick and place
+
+The same class again, with the kinds of task it takes in `tasks`. The page then
+gives it those, and does the others itself; without `tasks` it is a navigation
+and gets `"goto"` and `"explore"`. This one lifts whatever is 55 cm in front of
+the robot on a table 42 cm high:
+
+```python
+import rne_bridge
+
+class MyPick:
+    tasks = ("pick",)                   # of goto, explore, pick, place, fetch
+    def __init__(self, start):          # start["arm"], start["items"], ...
+        self.steps = self.run()
+    def frame(self, frame):
+        self.info = frame.info          # item, arm, gripper, and what a navigation gets
+        self.hand = frame.array("hand") # [48, 48, 3] points or None; "hand_rgb": colours
+        if self.info["task"] == "idle":
+            return None
+        return next(self.steps, {"status": "done"})
+    def run(self):                      # each yield is one answer, 0.1 s apart
+        for z in (0.6, 0.55, 0.5, 0.45):
+            for _ in range(10):
+                yield {"hand": [0.55, 0, z], "gripper": "open"}
+        for _ in range(10):
+            yield {"gripper": "close"}
+        for _ in range(10):
+            yield {"hand": [0.55, 0, 0.6], "note": "lifting"}
+
+rne_bridge.serve(MyPick, name="my pick")
+```
+
+A program for the arm need not navigate: while the answer has `drive_to`, the
+page's own navigation drives there. The true positions of the cubes are never
+sent; they have to be found in the images. `pick_place.py` does all of it.
+
 ## Protocol, version 1
 
 One WebSocket is one run. Text messages are JSON objects; numbers in binary
@@ -154,8 +195,14 @@ messages are little-endian.
      `angle_min_rad`, `angle_increment_rad`, `range_min_m`, `range_max_m`, and
      `to_base`, the LiDAR's x, y, yaw on the base), `depth` and `map`
      (`resolution_m`).
+     For the arm: `arm` (`joints`, `limits_rad`, `max_joint_rad_s`, the lengths
+     `upper_arm_m`, `forearm_m` and `hand_m`, `shoulder_in_base`, some `poses` as
+     joint angles, and `carry_hand`, where the hand is in the pose `carry`),
+     `gripper` (`max_gap_m`), `hand_camera` (`width`, `height`, `range_max_m`),
+     and `items`: each cube's `name`, colour as `rgb`, and edge `size_m`.
 2. Estimator: `{"type": "ready", "protocol": "rne-estimator", "version": 1,
-   "name": "my estimator"}`. Take as long as you need.
+   "name": "my estimator"}`. Take as long as you need. For `robot_sim`, `tasks`
+   lists the kinds of task it takes, `["goto", "explore"]` if left out.
 3. For each frame, the page sends a binary message (below) and waits for one
    answer: `{"type": "result", "seq": 12, "pose": [x, y, z, qx, qy, qz, qw]}`.
    `pose` is `null` while there is none. `stamp_ns` is optional: in `lidar_sim`
@@ -168,6 +215,22 @@ messages are little-endian.
      After the last two the base stands still until the next task.
    - `path`: `[[x, y], ...]`, up to 2000 points, to draw.
    - `pose`: `[x, y, yaw]`, your own estimate, to draw and measure.
+   - `drive_to`: `[x, y, yaw]` or `[x, y]` in the map frame, or `"explore"`: the
+     page's navigation drives there in place of `command`, for as long as every
+     answer has it. How it goes is in the next frame's `drive`. To try the same
+     place again, leave it out of one answer.
+   - `note`: a text the page shows during a pick, place or fetch.
+
+   And from a program that takes a task for the arm (from others it is an error):
+   - `hand`: `[x, y, z, yaw]`, where the point between the fingertips goes, in the
+     base's frame with z above the floor. The hand points straight down; without
+     `yaw` it does not turn. Out of reach, the arm stays, and `reachable` is false.
+   - `arm`: the five joint angles in rad, in place of `hand`.
+   - `gripper`: `"open"` or `"close"`.
+
+   All three last until changed. The joints go to their goals at up to
+   `max_joint_rad_s`, not in a straight line: for one, move `hand` a few
+   centimetres a frame.
 4. Page: `{"type": "end"}`, then it closes. The estimator can stop a run with
    `{"type": "error", "message": "..."}`.
 
@@ -192,12 +255,17 @@ The JSON object of kind 3:
 
 | Key | |
 | --- | --- |
-| `task` | `"goto"`, `"explore"`, or `"idle"`: nothing to do |
+| `task` | `"goto"`, `"explore"`, `"pick"`, `"place"`, `"fetch"` (pick and place), or `"idle"`: nothing to do, or not one of your `tasks` |
 | `task_id` | grows with each task given, so the same goal twice is seen as two |
 | `goal` | `[x, y]`, or `null` |
 | `odometry` | `[x, y, yaw]` from the wheels and the gyro; it drifts |
 | `slam_pose` | `[x, y, yaw]` as the page's SLAM has it |
 | `command` | `[speed, turn rate]` the base is ramped to now |
+| `drive` | `null` without a `drive_to`, else `{"state"}`: `"driving"`, `"done"`, or `"failed"` with a `reason` |
+| `item` | for the arm: the name of the cube to pick, or `null` |
+| `place` | for the arm: `[x, y]` to put it down at, or `null` |
+| `arm` | for the arm: `joints` and their `goal` in rad, `hand` (`[x, y, z]`, as in the answer), `reachable` |
+| `gripper` | for the arm: `closing`, and `gap_m` between the fingers |
 | `arrays` | `[{"name", "dtype", "shape"}, ...]`, dtypes as numpy writes them, row by row |
 | `map_origin` | with a `map`: x, y, yaw of the outer corner of its first cell |
 
@@ -205,6 +273,10 @@ The JSON object of kind 3:
   counter-clockwise; infinite for no return.
 - `depth` (`<f4`, `[40, 64, 3]`): when there is a new image (5 Hz), its points in
   the base's frame, z above the floor; NaN for no return.
+- `depth_rgb` (`|u1`, `[40, 64, 3]`), `hand` (`<f4`, `[48, 48, 3]`) and `hand_rgb`
+  (`|u1`, `[48, 48, 3]`): for the arm, with every `depth`. The colours of its
+  pixels, and the hand camera's points and colours, also in the base's frame. The
+  colours are those of the surfaces, without light and shade.
 - `map` (`|i1`, `[rows, columns]`): when it has changed, at most twice a second.
   0 free, 100 occupied, -1 unknown, as a ROS `OccupancyGrid`; rows go up in y. The
   page's SLAM with the depth camera's obstacles on top, but without things lower
