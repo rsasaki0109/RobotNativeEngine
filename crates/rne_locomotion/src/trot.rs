@@ -62,6 +62,86 @@ pub struct VelocityCommand {
     pub yaw_rate_rad_s: f64,
 }
 
+/// How fast the ground's slope is taken on, in seconds.
+const SLOPE_TAU_S: f64 = 0.4;
+/// Steepest slope leaned with, as rise per meter.
+const MAX_SLOPE: f64 = 0.5;
+/// How fast a stance foot goes to the height of its ground, in m/s.
+const SETTLE_M_S: f64 = 0.25;
+/// How far a foot reaches below or above its plan for ground, in meters.
+const REACH_M: f64 = 0.1;
+/// Share of the swing after which a contact is a landing, not the lift-off.
+const LANDING_PROGRESS: f64 = 0.5;
+
+/// What the legs feel of the ground: see [`TrotController::update_on_ground`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundFeedback<'a> {
+    /// Measured actuated joint angles in the model's order, in radians.
+    pub joint_positions_rad: &'a [f64],
+    /// Whether each foot presses on the ground.
+    pub loaded: [bool; 4],
+}
+
+/// The ground under the robot as its feet have found it, in the level frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Ground {
+    /// Where each foot last pressed on the ground, moving with it.
+    touched: Option<[Vec3; 4]>,
+    /// Rise per meter forward and to the left.
+    slope: [f64; 2],
+    /// Height of the ground under each foot above the plane of that slope.
+    uneven_m: [f64; 4],
+    /// Feet that met the ground before the end of their swing.
+    landed: [bool; 4],
+}
+
+impl Ground {
+    /// Takes in the feet's places and contacts, measured in the level frame.
+    fn feel(&mut self, feet: [Vec3; 4], loaded: [bool; 4], state: &BaseState, dt_s: f64) {
+        let velocity = state.level_linear_velocity_m_s();
+        let turn = Vec3::new(0.0, 0.0, state.angular_velocity_rad_s.z);
+        let touched = self.touched.get_or_insert(feet);
+        for leg in 0..4 {
+            let at = touched[leg];
+            touched[leg] = if loaded[leg] {
+                feet[leg]
+            } else {
+                at - (velocity + turn.cross(at)) * dt_s
+            };
+        }
+        // Least squares for the plane through the four places.
+        let middle = touched.iter().fold(Vec3::ZERO, |sum, at| sum + *at) * 0.25;
+        let (mut xx, mut xy, mut yy, mut xz, mut yz) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for at in touched.iter() {
+            let d = *at - middle;
+            xx += d.x * d.x;
+            xy += d.x * d.y;
+            yy += d.y * d.y;
+            xz += d.x * d.z;
+            yz += d.y * d.z;
+        }
+        let determinant = xx * yy - xy * xy;
+        if determinant > 1.0e-6 {
+            let found = [
+                (yy * xz - xy * yz) / determinant,
+                (xx * yz - xy * xz) / determinant,
+            ];
+            for (slope, found) in self.slope.iter_mut().zip(found) {
+                *slope += (found.clamp(-MAX_SLOPE, MAX_SLOPE) - *slope) * dt_s / SLOPE_TAU_S;
+            }
+        }
+        for (uneven, at) in self.uneven_m.iter_mut().zip(touched) {
+            let d = *at - middle;
+            *uneven = (d.z - self.slope[0] * d.x - self.slope[1] * d.y).clamp(-REACH_M, REACH_M);
+        }
+    }
+
+    /// Rotation from upright to standing square on the slope.
+    fn lean(&self) -> Quat {
+        Quat::from_scaled_axis(Vec3::new(self.slope[1].atan(), -self.slope[0].atan(), 0.0))
+    }
+}
+
 /// A trot that uses the measured base state.
 ///
 /// Feet are planned in the *level frame* — the base frame with roll and
@@ -73,6 +153,10 @@ pub struct VelocityCommand {
 /// the error between the measured and commanded velocity, which also
 /// recovers from pushes. The commanded heading is integrated from the yaw
 /// rate and tracked with a proportional correction.
+///
+/// [`Self::update`] knows nothing of the ground and suits gentle terrain.
+/// [`Self::update_on_ground`] also takes what the legs feel, for slopes, steps
+/// and stairs.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrotController {
     params: TrotParams,
@@ -85,6 +169,7 @@ pub struct TrotController {
     was_swing: [Option<bool>; 4],
     /// Joint targets of the previous update, for the velocity targets.
     last_positions_rad: Option<Vec<f64>>,
+    ground: Ground,
 }
 
 impl TrotController {
@@ -98,6 +183,7 @@ impl TrotController {
             last_foot: [Vec3::ZERO; 4],
             was_swing: [None; 4],
             last_positions_rad: None,
+            ground: Ground::default(),
         }
     }
 
@@ -120,7 +206,42 @@ impl TrotController {
     /// frame, leveling the body without stepping.
     pub fn stand_targets(&self, quadruped: &Quadruped, state: &BaseState) -> JointCommand {
         let feet = quadruped.legs().map(|leg| leg.stand_foot_m);
-        self.to_joint_command(quadruped, state, &feet, [true; 4])
+        self.to_joint_command(quadruped, state, &feet, [true; 4], None)
+    }
+
+    /// [`Self::stand_targets`] on ground that the feet have felt: the body
+    /// leans with the slope and each foot stands at the height of its ground.
+    pub fn stand_on_ground(
+        &mut self,
+        quadruped: &Quadruped,
+        state: &BaseState,
+        feedback: &GroundFeedback,
+        dt_s: f64,
+    ) -> JointCommand {
+        self.feel(quadruped, state, feedback, dt_s);
+        let mut feet = quadruped.legs().map(|leg| leg.stand_foot_m);
+        for (foot, uneven) in feet.iter_mut().zip(self.ground.uneven_m) {
+            foot.z += uneven;
+        }
+        self.to_joint_command(quadruped, state, &feet, [true; 4], Some(self.ground))
+    }
+
+    fn feel(
+        &mut self,
+        quadruped: &Quadruped,
+        state: &BaseState,
+        feedback: &GroundFeedback,
+        dt_s: f64,
+    ) {
+        let tilt = state.tilt();
+        let legs = quadruped.legs();
+        let feet = std::array::from_fn(|leg| {
+            let angles = legs[leg]
+                .joints
+                .map(|joint| feedback.joint_positions_rad[joint]);
+            tilt * quadruped.leg_forward_kinematics(leg, angles)
+        });
+        self.ground.feel(feet, feedback.loaded, state, dt_s);
     }
 
     /// Advances the gait by `dt_s` and returns the actuator command that
@@ -131,6 +252,42 @@ impl TrotController {
         state: &BaseState,
         command: &VelocityCommand,
         dt_s: f64,
+    ) -> JointCommand {
+        self.advance(quadruped, state, command, dt_s, None)
+    }
+
+    /// [`Self::update`] with the legs' own feeling for the ground, for slopes,
+    /// steps and stairs.
+    ///
+    /// The slope is the plane through the places where the four feet last
+    /// pressed; the body leans with it and stays above the feet. A swing foot
+    /// that meets the ground early stands there, a stance foot without ground
+    /// reaches down for it, and each foot stands at the height it found, so
+    /// that a riser under one foot does not tip the body.
+    ///
+    /// # Panics
+    ///
+    /// If `feedback` has fewer joint angles than the quadruped has actuators.
+    pub fn update_on_ground(
+        &mut self,
+        quadruped: &Quadruped,
+        state: &BaseState,
+        feedback: &GroundFeedback,
+        command: &VelocityCommand,
+        dt_s: f64,
+    ) -> JointCommand {
+        self.feel(quadruped, state, feedback, dt_s);
+        self.advance(quadruped, state, command, dt_s, Some(feedback.loaded))
+    }
+
+    /// The gait with `loaded` feet over [`Self::ground`], or without either.
+    fn advance(
+        &mut self,
+        quadruped: &Quadruped,
+        state: &BaseState,
+        command: &VelocityCommand,
+        dt_s: f64,
+        loaded: Option<[bool; 4]>,
     ) -> JointCommand {
         let params = self.params;
         let heading = state.heading_rad();
@@ -153,7 +310,13 @@ impl TrotController {
             let stand = geometry.stand_foot_m;
             let phase = (self.time_s / params.period_s + LEG_PHASE[leg]).rem_euclid(1.0);
             let swing = phase < 0.5;
-            stance[leg] = !swing;
+            let landed = &mut self.ground.landed[leg];
+            *landed = swing
+                && loaded.is_some_and(|loaded| {
+                    *landed || (loaded[leg] && 2.0 * phase > LANDING_PROGRESS)
+                });
+            let landed = *landed;
+            stance[leg] = !swing || landed;
             let progress = if swing {
                 2.0 * phase
             } else {
@@ -163,6 +326,7 @@ impl TrotController {
                 self.phase_start[leg] = if self.was_swing[leg].is_some() {
                     self.last_foot[leg]
                 } else {
+                    self.last_foot[leg] = stand;
                     stand
                 };
                 self.was_swing[leg] = Some(swing);
@@ -175,7 +339,18 @@ impl TrotController {
                 + (yaw_rate - state.angular_velocity_rad_s.z) * params.stance_feedback_gain;
             let sweep = stance_velocity
                 + Vec3::new(-stance_yaw_rate * stand.y, stance_yaw_rate * stand.x, 0.0);
-            let foot = if swing {
+            let foot = if let (true, Some(loaded)) = (stance[leg], loaded) {
+                // Goes with the ground, wherever its stance began.
+                let mut foot = self.last_foot[leg] - sweep * dt_s;
+                let height = if loaded[leg] {
+                    self.ground.uneven_m[leg]
+                } else {
+                    -REACH_M
+                };
+                let settle = SETTLE_M_S * dt_s;
+                foot.z += (stand.z + height - foot.z).clamp(-settle, settle);
+                foot
+            } else if swing {
                 // Raibert: the neutral point for the measured velocity, plus a
                 // correction toward the commanded one.
                 let neutral = (sweep + velocity_error) * (0.5 * half_period);
@@ -200,7 +375,8 @@ impl TrotController {
             feet[leg] = foot;
         }
         self.time_s += dt_s;
-        let mut command = self.to_joint_command(quadruped, state, &feet, stance);
+        let mut command =
+            self.to_joint_command(quadruped, state, &feet, stance, loaded.map(|_| self.ground));
         // Track the plan's joint rates so the PD damping does not resist it.
         command.velocities_rad_s = match &self.last_positions_rad {
             Some(last) if dt_s > 0.0 => command
@@ -223,9 +399,12 @@ impl TrotController {
         state: &BaseState,
         feet_level: &[Vec3; 4],
         stance: [bool; 4],
+        ground: Option<Ground>,
     ) -> JointCommand {
         let tilt = state.tilt();
-        let correction = Quat::from_scaled_axis(tilt.to_scaled_axis() * self.params.attitude_gain);
+        // On a slope the body is level when it leans with it.
+        let lean = ground.map_or(tilt, |ground| ground.lean().conjugate() * tilt);
+        let correction = Quat::from_scaled_axis(lean.to_scaled_axis() * self.params.attitude_gain);
         let stance_count = stance.iter().filter(|leg| **leg).count().max(1);
         // Ground force on each stance foot, from the level frame into the base.
         let support = tilt.conjugate()
@@ -240,7 +419,11 @@ impl TrotController {
             feedforward_nm: vec![0.0; quadruped.actuated_count()],
         };
         for (leg, (geometry, foot)) in quadruped.legs().iter().zip(feet_level).enumerate() {
-            let angles = quadruped.leg_inverse_kinematics(leg, correction * *foot);
+            // Seen square to a slope, the feet below the body are ahead downhill.
+            let shift = ground.map_or(Vec3::ZERO, |ground| {
+                Vec3::new(ground.slope[0], ground.slope[1], 0.0) * geometry.stand_foot_m.z
+            });
+            let angles = quadruped.leg_inverse_kinematics(leg, correction * (*foot + shift));
             let torques = if stance[leg] {
                 quadruped.leg_force_torques(leg, angles, support)
             } else {
@@ -367,5 +550,110 @@ mod tests {
         assert!(max_tilt < 0.5, "tilt {max_tilt}");
         assert!(state.tilt_rad() < 0.15);
         assert!(state.level_linear_velocity_m_s().y.abs() < 0.2);
+    }
+
+    /// 12 m of ground whose height is `height(x)` in the locomotion frame.
+    fn ground(height: impl Fn(f64) -> f64) -> rne_physics::ColliderShape {
+        let cells = 301;
+        let row: Vec<f64> = (0..cells)
+            .map(|column| height(f64::from(column) * 0.04 - 6.0))
+            .collect();
+        rne_physics::ColliderShape::HeightField {
+            nrows: cells,
+            ncols: cells,
+            heights_m: row.repeat(cells as usize).into(),
+            scale: Vec3::new(12.0, 1.0, 12.0),
+        }
+    }
+
+    /// Trots along x at 0.5 m/s for `seconds`; with `feel`, on what the feet feel.
+    /// Returns the simulation, the controller and the largest tilt.
+    fn climb(
+        terrain: rne_physics::ColliderShape,
+        seconds: f64,
+        feel: bool,
+    ) -> (QuadrupedTerrainSim, TrotController, f64) {
+        let go2 = Arc::new(Quadruped::go2().expect("go2"));
+        let mut sim = QuadrupedTerrainSim::new(go2.clone(), terrain, TerrainSimConfig::default())
+            .expect("sim");
+        let mut controller = TrotController::new(TrotParams {
+            swing_height_m: 0.1,
+            ..TrotParams::default()
+        });
+        let dt = sim.config().step_time_s;
+        let mut loaded = [true; 4];
+        let mut max_tilt: f64 = 0.0;
+        for index in 0..(seconds / dt).round() as usize {
+            let state = sim.base_state();
+            let command = VelocityCommand {
+                forward_m_s: 0.5 * (index as f64 * dt).min(1.0),
+                yaw_rate_rad_s: -state.position_m.y,
+                ..VelocityCommand::default()
+            };
+            let targets = if feel {
+                let feedback = GroundFeedback {
+                    joint_positions_rad: sim.joint_positions_rad(),
+                    loaded,
+                };
+                controller.update_on_ground(&go2, &state, &feedback, &command, dt)
+            } else {
+                controller.update(&go2, &state, &command, dt)
+            };
+            let step = sim.step(&targets, Vec3::ZERO).expect("step");
+            loaded = std::array::from_fn(|leg| step.foot_loaded(leg));
+            max_tilt = max_tilt.max(sim.base_state().tilt_rad());
+        }
+        (sim, controller, max_tilt)
+    }
+
+    #[test]
+    fn trot_on_ground_leans_with_a_slope_the_plain_trot_fails_on() {
+        // 20 degrees up from 1 m ahead.
+        let steep = 20.0_f64.to_radians();
+        let hill = || ground(|x| (x - 1.0).clamp(0.0, 4.0) * steep.tan());
+        let (sim, controller, max_tilt) = climb(hill(), 7.0, true);
+        let state = sim.base_state();
+        assert!(state.position_m.x > 2.8, "{state:?}");
+        // It stands square on the slope, nose up.
+        assert!((state.tilt_rad() - steep).abs() < 0.08, "{state:?}");
+        assert!(max_tilt < steep + 0.12, "tilt {max_tilt}");
+        let [forward, left] = controller.ground.slope;
+        assert!((forward - steep.tan()).abs() < 0.06, "slope {forward}");
+        assert!(left.abs() < 0.05, "slope {left}");
+
+        let (sim, _, _) = climb(hill(), 7.0, false);
+        assert!(sim.base_state().position_m.x < 2.5);
+    }
+
+    #[test]
+    fn trot_on_ground_steps_up_without_tipping() {
+        // Two 8 cm steps, 0.8 m apart.
+        let steps = || ground(|x| 0.08 * (f64::from(x > 1.0) + f64::from(x > 1.8)));
+        let (sim, _, max_tilt) = climb(steps(), 8.0, true);
+        let state = sim.base_state();
+        assert!(state.position_m.x > 3.3, "{state:?}");
+        assert!(state.position_m.z > 0.16 + 0.25, "{state:?}");
+        assert!(state.tilt_rad() < 0.1 && max_tilt < 0.6, "tilt {max_tilt}");
+    }
+
+    #[test]
+    fn ground_keeps_the_place_of_a_lifted_foot() {
+        let go2 = Quadruped::go2().expect("go2");
+        let mut feet = go2.legs().map(|leg| leg.stand_foot_m);
+        let state = BaseState {
+            position_m: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            linear_velocity_m_s: Vec3::new(0.5, 0.0, 0.0),
+            angular_velocity_rad_s: Vec3::ZERO,
+        };
+        let mut ground = Ground::default();
+        ground.feel(feet, [true; 4], &state, 0.01);
+        // Lifted and swung ahead, the front left foot tells nothing new of the ground.
+        let stood = feet[0];
+        feet[0] += Vec3::new(0.1, 0.0, 0.08);
+        ground.feel(feet, [false, true, true, true], &state, 0.01);
+        let touched = ground.touched.expect("felt")[0];
+        assert!((touched - stood + Vec3::new(0.005, 0.0, 0.0)).length() < 1.0e-12);
+        assert!(ground.uneven_m.iter().all(|height| height.abs() < 1.0e-9));
     }
 }

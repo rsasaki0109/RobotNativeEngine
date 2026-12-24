@@ -38,9 +38,11 @@
     { name: 'steps-4', course: 'blocks', level: 4, speed: 0.5 },
     { name: 'steps-6', course: 'blocks', level: 6, speed: 0.5 },
     { name: 'steps-8', course: 'blocks', level: 8, speed: 0.5 },
+    { name: 'steps-10', course: 'blocks', level: 10, speed: 0.5 },
     { name: 'stairs-4', course: 'stairs', level: 4, speed: 0.5 },
     { name: 'stairs-6', course: 'stairs', level: 6, speed: 0.5 },
     { name: 'stairs-8', course: 'stairs', level: 8, speed: 0.5 },
+    { name: 'stairs-10', course: 'stairs', level: 10, speed: 0.5 },
     { name: 'push-standing', push: true, speed: 0 },
     { name: 'push-walking', push: true, speed: 0.5 },
   ];

@@ -118,7 +118,9 @@ test('the evaluation scores the built-in gait by the truth', { skip: !built }, a
   assert.deepEqual(await evaluate({ task: task('stairs-4') }), walked);
   const other = await evaluate({ task: task('stairs-4'), seed: 2 });
   assert.notEqual(other.time_s, walked.time_s);
-  const fell = await evaluate({ task: task('slope-20') });
+  const steep = await evaluate({ task: task('slope-20') });
+  assert.ok(steep.success, JSON.stringify(steep));
+  const fell = await evaluate({ task: task('stairs-10') });
   assert.ok(!fell.success && fell.outcome === 'fallen' && fell.along_m < 0, JSON.stringify(fell));
   const late = await evaluate({ task: { ...task('fast'), speed: 0.9, course: 'blocks', level: 12 } });
   assert.ok(!late.success && late.time_s <= 25.1, JSON.stringify(late));
@@ -135,7 +137,7 @@ test('the evaluation scores the built-in gait by the truth', { skip: !built }, a
   const table = bench.markdown(results);
   assert.match(table, /\| stairs-4 \| 2\/2 · [\d.]+ cm\/s · 0\.\d+ \|/);
   assert.match(table, /\| push-walking \| \d\/1 · [\d.]+ N·s \|/);
-  assert.match(table, /- RNE, slope-20, seed 1: fallen after/);
+  assert.match(table, /- RNE, stairs-10, seed 1: fallen after/);
 });
 
 test('the evaluation gives no success for standing still, and a broken gait loses its run', { skip: !built || !haveNumpy }, async () => {

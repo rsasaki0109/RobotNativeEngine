@@ -4,8 +4,8 @@
 use crate::course::{self, Kind};
 use crate::own::{Frame, ImuSample, MotorCommand, Reply, Sensors};
 use rne_locomotion::{
-    go2_learning::collision_spheres, JointCommand, LocomotionError, Quadruped, QuadrupedTerrainSim,
-    TerrainSimConfig, TrotController, TrotParams, VelocityCommand,
+    go2_learning::collision_spheres, GroundFeedback, JointCommand, LocomotionError, Quadruped,
+    QuadrupedTerrainSim, TerrainSimConfig, TrotController, TrotParams, VelocityCommand,
 };
 use rne_math::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -31,6 +31,8 @@ const GAINS: [f64; 2] = [100.0, 3.0];
 const LIMP_GAINS: [f64; 2] = [0.0, 2.0];
 /// Time constant of the measured speed shown, in seconds: about one gait cycle.
 const SPEED_TAU_S: f64 = 0.36;
+/// The built-in gait starts to step when its body is moved faster than this while it stands.
+const CATCH_SPEED_M_S: f64 = 0.1;
 const GRAVITY_M_S2: f64 = 9.81;
 /// Leg prefixes, in the order everything per leg is given in.
 pub const LEGS: [&str; 4] = ["FL", "FR", "RL", "RR"];
@@ -211,7 +213,7 @@ impl Sim {
         Ok(Self {
             go2,
             plant,
-            trot: TrotController::new(TrotParams::default()),
+            trot: TrotController::new(gait_params()),
             drawn,
             time_s: 0.0,
             settle_until_s: SETTLE_S,
@@ -268,7 +270,7 @@ impl Sim {
             self.trot = TrotController::new(TrotParams {
                 period_s: period_s.clamp(0.24, 0.6),
                 swing_height_m: lift_m.clamp(0.02, 0.15),
-                ..TrotParams::default()
+                ..gait_params()
             });
         }
     }
@@ -434,18 +436,21 @@ impl Sim {
             *command += (wanted - *command).clamp(-rate * DT_S, rate * DT_S);
         }
         let asked = self.wanted != [0.0; 3] || self.command != [0.0; 3];
+        // Standing, a push moves the body: it catches itself by stepping.
+        let pushed = state.level_linear_velocity_m_s().length() > CATCH_SPEED_M_S;
         if self.time_s < self.settle_until_s {
             self.command = [0.0; 3];
         } else if self.own.is_some() {
             self.stepping = asked;
-        } else if !self.stepping && asked {
+        } else if !self.stepping && (asked || pushed) {
             self.stepping = true;
             self.trot.reset();
         } else if self.stepping && !asked {
             // Stops when a pair of feet has just come down and it no longer moves.
             let half = (self.trot.phase() * 2.0).fract();
             let speed = self.measured[0].hypot(self.measured[1]);
-            self.stepping = half > 2.0 * DT_S / self.trot.params().period_s || speed > 0.1;
+            self.stepping =
+                half > 2.0 * DT_S / self.trot.params().period_s || speed > 0.1 || pushed;
         }
         if let Some(own) = &self.own {
             return match own.motors {
@@ -457,8 +462,12 @@ impl Sim {
                 None => self.trot.stand_targets(&self.go2, state),
             };
         }
+        let feedback = GroundFeedback {
+            joint_positions_rad: self.plant.joint_positions_rad(),
+            loaded: self.down,
+        };
         if !self.stepping {
-            return self.trot.stand_targets(&self.go2, state);
+            return self.trot.stand_on_ground(&self.go2, state, &feedback, DT_S);
         }
         let [forward_m_s, lateral_m_s, yaw_rate_rad_s] = self.command;
         let command = VelocityCommand {
@@ -466,7 +475,8 @@ impl Sim {
             lateral_m_s,
             yaw_rate_rad_s,
         };
-        self.trot.update(&self.go2, state, &command, DT_S)
+        self.trot
+            .update_on_ground(&self.go2, state, &feedback, &command, DT_S)
     }
 
     /// After a step: the speed shown, and whether it fell, left or finished.
@@ -564,6 +574,16 @@ impl Sim {
     /// The robot in the simulation.
     pub fn plant(&self) -> &QuadrupedTerrainSim {
         &self.plant
+    }
+}
+
+/// The built-in gait's tuning.
+fn gait_params() -> TrotParams {
+    TrotParams {
+        swing_height_m: 0.10,
+        raibert_gain_s: 0.08,
+        attitude_gain: 0.0,
+        ..TrotParams::default()
     }
 }
 
