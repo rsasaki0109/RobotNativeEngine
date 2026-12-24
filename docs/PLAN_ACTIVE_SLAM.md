@@ -2019,8 +2019,28 @@ first and the fifth have the same pads):
 
 The mean gain is larger than from the default pads because other starts had
 two drones in yards. The score with the columns, flown again from the new
-pads in two settings, gave 58.7 and 56.5%: still no gain. A full flight with
-visloc-rs has not been flown from the new pads.
+pads in two settings, gave 58.7 and 56.5%: still no gain.
+
+One full flight with visloc-rs from the new pads, against the six before it
+from the old ones (the last two of the six also had the meetings that wait):
+
+| | six flights before | new pads |
+| --- | --- | --- |
+| 3D surface seen at 200 s | 43.1 to 51.4% | 59.6% |
+| 3D surface seen when explored | 48.1 to 55.7% | 68.6% |
+| 45% seen | 182 to 214 s | 138 s |
+| drone 2 landed or stopped | 107 to 147 s | 254 s |
+| last drone landed | 251 to 275 s | 271 s |
+| joint map error, mean of the drones | 0.24 to 0.45 m | 0.33 m |
+| closest two drones came | 5.5 to 12.0 m | 5.3 m |
+| collisions | 0 | 0 |
+
+All three drones explored to the end and landed flat, with six meetings. The
+coverage is outside the range of the earlier flights; the map error is inside
+it, so the flight shows more seen in the same time, not a better map. Steered
+on, before the joint solve, drone 3 was 0.81 m off on average, and the closest
+approach is the smallest of the seven. It is one flight, and flights do not
+repeat exactly.
 
 ## Decisions
 
