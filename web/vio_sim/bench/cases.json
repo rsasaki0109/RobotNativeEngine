@@ -12,6 +12,8 @@
     { "name": "room-orbit-rolling-shutter", "scene": "room", "path": "orbit", "controls": { "l-rs": 20 } },
     { "name": "room-orbit-people", "scene": "room", "path": "orbit", "controls": { "l-people": 3 } },
     { "name": "warehouse-aisles-blackout", "scene": "warehouse", "path": "aisles", "controls": { "l-light": "blackout" } },
+    { "name": "room-walk-covered", "scene": "room", "path": "walk", "cover": [12, 3], "note": "Lens covered from 12 s for 3 s: one reset a run" },
+    { "name": "street-drive-covered", "scene": "street", "path": "drive", "cover": [12, 3], "gate": false, "note": "Lens covered from 12 s for 3 s: one reset a run" },
     { "name": "room-orbit-phone", "scene": "room", "path": "orbit", "controls": { "s-preset": "phone" }, "note": "Realistic phone preset" },
     { "name": "room-walk-phone", "scene": "room", "path": "walk", "controls": { "s-preset": "phone" }, "note": "Realistic phone preset" },
     { "name": "corridor-side-phone", "scene": "corridor", "path": "side", "controls": { "s-preset": "phone" }, "note": "Realistic phone preset" },
