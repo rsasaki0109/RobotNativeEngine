@@ -47,7 +47,7 @@ Nothing to install; the simulators run as WebAssembly on your machine.
     <td width="50%" align="center">
       <a href="https://rsasaki0109.github.io/RobotNativeEngine/robot_sim/"><img src="docs/media/web-robot-sim.webp" alt="The mobile manipulator simulator: a wheeled robot with an arm at a table in a furnished apartment" width="440"></a>
       <br><b><a href="https://rsasaki0109.github.io/RobotNativeEngine/robot_sim/">Mobile manipulator</a></b><br>
-      <sub>A robot maps an apartment with its own sensors, explores, navigates, and picks things up by friction alone. <a href="web/robot_sim/README.md">source</a></sub>
+      <sub>A robot maps an apartment with its own sensors, explores, navigates, and picks things up by friction alone; or drives with your own navigation in Python. <a href="web/robot_sim/README.md">source</a></sub>
     </td>
   </tr>
   <tr>
