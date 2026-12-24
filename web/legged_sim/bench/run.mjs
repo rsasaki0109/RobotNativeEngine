@@ -1,6 +1,7 @@
-// Runs the evaluation of a gait (../bench.js) without a browser and prints its table.
+// Runs the evaluation of a gait or, with --nav, of a navigation (../bench.js) without a browser and
+// prints its table.
 //
-//   node web/legged_sim/bench/run.mjs [--own ws://localhost:8765] [--no-rne] [--seeds 1,2,3]
+//   node web/legged_sim/bench/run.mjs [--nav] [--own ws://localhost:8765] [--no-rne] [--seeds 1,2,3]
 //     [--only stairs-6,slope-16] [--jobs N] [--out results.json]
 //
 // Needs web/legged_sim/pkg (build.sh) and Node.js 22 or newer. --own also evaluates the program
@@ -41,7 +42,7 @@ async function main() {
   try {
     args = parseArgs({
       options: {
-        own: { type: 'string' }, 'no-rne': { type: 'boolean' }, seeds: { type: 'string', default: '1,2,3' },
+        own: { type: 'string' }, nav: { type: 'boolean' }, 'no-rne': { type: 'boolean' }, seeds: { type: 'string', default: '1,2,3' },
         only: { type: 'string' }, jobs: { type: 'string' }, out: { type: 'string' },
       },
     }).values;
@@ -50,13 +51,14 @@ async function main() {
   }
   const seeds = args.seeds.split(',').map(Number);
   if (!seeds.every((s) => Number.isSafeInteger(s) && s >= 0)) usage('--seeds takes whole numbers, as 1,2,3');
-  const names = args.only ? args.only.split(',') : bench.TASKS.map((x) => x.name);
-  const unknown = names.find((n) => !bench.TASKS.some((x) => x.name === n));
-  if (unknown !== undefined) usage(`no task "${unknown}"; there are ${bench.TASKS.map((x) => x.name).join(', ')}`);
+  const all = bench.TASKS_OF[args.nav ? 'navigation' : 'gait'];
+  const names = args.only ? args.only.split(',') : all.map((x) => x.name);
+  const unknown = names.find((n) => !all.some((x) => x.name === n));
+  if (unknown !== undefined) usage(`no task "${unknown}"; there are ${all.map((x) => x.name).join(', ')}`);
   const jobs = args.jobs ? Number(args.jobs) : Math.min(4, Math.max(1, os.availableParallelism() - 1));
   if (!Number.isInteger(jobs) || jobs < 1) usage('--jobs takes a whole number from 1');
   if (args['no-rne'] && !args.own) usage('--no-rne leaves nothing to run without --own');
-  const tasks = bench.TASKS.filter((x) => names.includes(x.name));
+  const tasks = all.filter((x) => names.includes(x.name));
   if (!fs.existsSync(path.join(here, '../pkg/rne_legged_sim_bg.wasm'))) usage('run web/legged_sim/build.sh first');
 
   const items = bench.plan({ seeds, own: !!args.own, rne: !args['no-rne'], tasks });

@@ -20,9 +20,10 @@ odometry, the map and the goal, and returns (speed, turn rate). With
 `tasks = ("pick", "place", "fetch")` it gets those jobs instead, with the hand
 camera and the joints, and moves the arm.
 
-In web/legged_sim it walks the robot: its frame() gets the joints, the IMU and the feet's
+In web/legged_sim it is a gait or a navigation. A gait walks the robot: its frame() gets the joints, the IMU and the feet's
 forces, and returns a dict with the motors' commands. `rate_hz = 250` asks for that
-many frames a second.
+many frames a second. With `tasks = ("goto",)` it navigates: its frame() gets the LiDAR's points, the
+odometry and the goal every 0.1 s, and returns (forward, left, turn rate) for the built-in gait.
 
 Run as a script it answers every frame with the identity: a check of the connection.
 """
@@ -222,7 +223,7 @@ def origin_allowed(origin, allowed):
 
 def answer(result, frame):
     """The reply to `frame`: `result` is None, a pose, or (stamp_ns, pose). To a robot's frame it is
-    None (stand still), (speed, turn rate), or a dict with any of ROBOT_KEYS."""
+    None (stand still), (speed, turn rate) or (forward, left, turn rate), or a dict with any of ROBOT_KEYS."""
     if frame.kind == KIND_ROBOT:
         if not isinstance(result, dict):
             result = {"command": result}

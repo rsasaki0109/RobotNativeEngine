@@ -295,6 +295,8 @@ pub fn about(go2: &Quadruped) -> serde_json::Value {
             "accel_noise_m_s2": ACCEL_NOISE_M_S2,
             "accel_bias_m_s2": ACCEL_BIAS_M_S2,
         },
+        "lidar": crate::lidar::about(),
+        "navigation": crate::own_nav::about(),
         "joint_noise_rad": JOINT_NOISE_RAD,
         "joint_rate_noise_rad_s": JOINT_RATE_NOISE_RAD_S,
         "foot_force_noise_n": FOOT_FORCE_NOISE_N,

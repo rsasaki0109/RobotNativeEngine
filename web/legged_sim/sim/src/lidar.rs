@@ -187,6 +187,18 @@ impl Lidar {
     }
 }
 
+/// What your own navigation is told of it once.
+pub fn about() -> serde_json::Value {
+    serde_json::json!({
+        "model": "Livox Mid-360",
+        "shots_per_s": LINES as f64 / (FIRING_STRIDE as f64 * LIVOX_MID360_FIRING_PERIOD_S),
+        "position": MOUNT_M.to_array(),
+        "tilt_rad": TILT_RAD,
+        "range_m": RANGE_M,
+        "range_noise_m": RANGE_NOISE_M,
+    })
+}
+
 fn scan() -> Vec<[Vec3; LINES]> {
     let pattern = LivoxMid360Pattern::new();
     let firings = (PATTERN_S / LIVOX_MID360_FIRING_PERIOD_S) as u64;

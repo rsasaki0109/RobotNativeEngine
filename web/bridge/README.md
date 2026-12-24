@@ -9,7 +9,7 @@ a pose. For navigation, [`web/robot_sim`](../robot_sim/README.md) (a wheeled rob
 in an apartment or an office) takes a speed and a turn rate; for picking and
 placing it also takes where the hand goes. For walking,
 [`web/legged_sim`](../legged_sim/README.md) (a Unitree Go2) takes a command for
-each motor.
+each motor, or, from a navigation, how fast to walk where.
 
 - `rne_bridge.py`: the server's side, in Python 3.9 or later with no
   dependencies. Run as a script, it answers every frame with the start pose: a
@@ -24,6 +24,8 @@ each motor.
   colour, grasps it with the arm and puts it down elsewhere).
 - `trot_gait.py`: an example for `legged_sim` in numpy (estimates its speed from
   legs and IMU, and trots).
+- `lidar_nav.py`: an example for `legged_sim` in numpy (matches the walls, maps the
+  ground's height, and plans over what the robot can step on).
 - `testing.mjs`: runs these from the simulators' tests.
 
 ## Use it
@@ -34,7 +36,8 @@ python3 web/bridge/ndt_lio.py      # for lidar_sim
 python3 web/bridge/msckf_vio.py    # for vio_sim
 python3 web/bridge/dwa_nav.py      # for robot_sim: navigation
 python3 web/bridge/pick_place.py   # for robot_sim: pick and place
-python3 web/bridge/trot_gait.py    # for legged_sim
+python3 web/bridge/trot_gait.py    # for legged_sim: a gait
+python3 web/bridge/lidar_nav.py    # for legged_sim: navigation
 ```
 
 Open the [LiDAR SLAM simulator](https://rsasaki0109.github.io/RobotNativeEngine/lidar_sim/),
@@ -45,7 +48,8 @@ set **Estimator** to **Your own (WebSocket)**; in the
 press **Connect** under **Your own program** and click a goal, or choose a cube
 to fetch for `pick_place.py`; in the
 [legged robot one](https://rsasaki0109.github.io/RobotNativeEngine/legged_sim/),
-press **Connect** under **Your own gait** and walk. The pages also offer the files for download. Run
+press **Connect** under **Your own program** and walk; for `lidar_nav.py` choose the
+house first, and click where to go. The pages also offer the files for download. Run
 one program at a time, or give each its own `--port`.
 
 Your own estimator is a class with one method:
@@ -185,6 +189,43 @@ sent; they have to be found in the images. `pick_place.py` does all of it. To sc
 yours against RNE's, see
 [the evaluation](../robot_sim/README.md#evaluate-pick-and-place).
 
+## Your own navigation on legs
+
+The same class, for `legged_sim`, with `tasks = ("goto",)`. The robot has to find its way
+through a house on two floors by its LiDAR. The page's gait walks it, and your program says how fast
+and where:
+
+```python
+import math
+import rne_bridge
+
+class MyNavigation:
+    tasks = ("goto",)                   # without it, the program is a gait
+    def __init__(self, start):          # start["lidar"], start["navigation"], start["robot"]
+        pass
+    def frame(self, frame):             # every 0.1 s
+        info = frame.info               # task, goal, speed, command, resets
+        odometry = frame.array("odometry")   # [50, 7] x y z qx qy qz qw at every step
+        points = frame.array("points")       # [m, 4] x y z in the body's frame, and which step
+        if info["task"] != "goto":
+            return None                 # you drive it, or it stands
+        x, y, _, qx, qy, qz, qw = odometry[-1]
+        yaw = math.atan2(2 * (qx * qy + qw * qz), 1 - 2 * (qy * qy + qz * qz))
+        dx, dy = info["goal"][0] - x, info["goal"][1] - y
+        if math.hypot(dx, dy) < 0.2:
+            return {"status": "done"}
+        turn = math.remainder(math.atan2(dy, dx) - yaw, 2 * math.pi)
+        return (info["speed"] if abs(turn) < 0.3 else 0), 0, 1.5 * turn   # m/s, m/s, rad/s
+
+rne_bridge.serve(MyNavigation, name="my navigation")
+```
+
+This one walks straight into the first wall; `lidar_nav.py` does not. The odometry is made from
+the legs and the IMU and drifts, by half a metre or more on a longer walk: match the walls to
+correct it, or make your own from the IMU samples and the joints. The true position is never
+sent. To score yours against RNE's, see
+[the evaluation](../legged_sim/README.md#evaluate-a-navigation).
+
 ## Your own gait
 
 The same class, for `legged_sim`. This one stands, pressing back when it is
@@ -245,10 +286,15 @@ messages are little-endian.
      `legs`. Each has a `name`, `hip` (the hip axis' place in the body's frame),
      `thigh_offset_y` (from there to the leg's plane), the lengths `thigh` and `calf`,
      and `stand_foot`, the middle of the foot when standing. Lengths are in metres.
+     For a navigation: `lidar` (`model`, `shots_per_s`, its `position` on the body and
+     `tilt_rad`, forward, `range_m`, `range_noise_m`) and `navigation` (`frame_period_s`, `steps`
+     of the physics in one frame, `max_command`, and `max_step_m`, the highest step RNE's
+     navigation lets the built-in gait take).
 2. Estimator: `{"type": "ready", "protocol": "rne-estimator", "version": 1,
    "name": "my estimator"}`. Take as long as you need. For `robot_sim`, `tasks`
    lists the kinds of task it takes, `["goto", "explore"]` if left out. For
-   `legged_sim`, `rate_hz` is one of `rates_hz`.
+   `legged_sim`, `tasks` with `"goto"` makes it a navigation; without `tasks` it is a gait, whose
+   `rate_hz` is one of `rates_hz`.
 3. For each frame, the page sends a binary message (below) and waits for one
    answer: `{"type": "result", "seq": 12, "pose": [x, y, z, qx, qy, qz, qw]}`.
    `pose` is `null` while there is none. `stamp_ns` is optional: in `lidar_sim`
@@ -278,7 +324,7 @@ messages are little-endian.
    `max_joint_rad_s`, not in a straight line: for one, move `hand` a few
    centimetres a frame.
 
-   For `legged_sim` the answer has the motors' commands. Each motor gives
+   For `legged_sim` a gait's answer has the motors' commands. Each motor gives
    `kp (q - angle) + kd (dq - rate) + tau` within its limit until the next answer,
    evaluated at every physics step (500 Hz):
    - `q`: twelve joint angles in rad. Without it the page's own program stands.
@@ -287,6 +333,10 @@ messages are little-endian.
    - `velocity`: `[forward, left]` in m/s, your own estimate, to draw.
 
    All but `q` and `velocity` are one number for all joints, or twelve.
+
+   A navigation in `legged_sim` answers with any of `command`, `[forward, left, turn rate]`, and
+   `status`, `reason`, `path` and `pose` as in `robot_sim`. The command is cut to
+   `max_command`, and the gait ramps to it.
 4. Page: `{"type": "end"}`, then it closes. The estimator can stop a run with
    `{"type": "error", "message": "..."}`.
 
@@ -351,12 +401,33 @@ and in each leg hip, thigh, calf:
 | `resets` | how often the robot was set back on its feet |
 | `arrays` | empty |
 
+A navigation in `legged_sim` gets these instead:
+
+| Key | |
+| --- | --- |
+| `task` | `"goto"`, or `"idle"`: nothing to do |
+| `task_id` | grows with each task given |
+| `goal` | `[x, y]`, or `null` |
+| `speed` | how fast to go, in m/s |
+| `command` | `[forward, left, turn rate]` the gait follows now |
+| `resets` | how often the robot was set back on its feet; the map then starts anew, there |
+| `arrays` | `[{"name", "dtype", "shape"}, ...]`, as in `robot_sim` |
+
+- `odometry` (`<f8`, `[n, 7]`): the body's x y z qx qy qz qw at each of the frame's *n* IMU
+  samples, from the legs and the IMU. It drifts.
+- `q`, `dq` (`<f4`, `[n, 12]`) and `foot_force` (`<f4`, `[n, 4]`): as above, at each of them.
+- `points` (`<f4`, `[m, 4]`): the LiDAR's returns, x y z in the body's frame at the moment of
+  the shot, and the row of the arrays above that this moment has.
+
 While the robot lies on the ground or is off the course, no frames are sent.
 
 - Frames of reference, `legged_sim`: the body's is x forward, y left, z up; the IMU is
   at its origin. At rest and level it measures +9.81 m/s² along z.
-- Clock, `legged_sim`: from 0. Each frame has every IMU sample since the last.
-  Latency: none.
+  A navigation's goal, odometry, path and pose are in a map frame with z up, which starts on the
+  ground below the body where the program took over, or where the robot was set back on its feet,
+  with x along its heading.
+- Clock, `legged_sim`: from 0. Each frame has every IMU sample since the last. A navigation's
+  come every 0.1 s. Latency: none.
 - Frames of reference, `robot_sim`: the base's is x forward, y left, its origin on
   the floor. Poses, goals and the map are in the map frame, which is the base's
   at the start.

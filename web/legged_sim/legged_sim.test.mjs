@@ -15,7 +15,7 @@ import { haveNumpy, serveCode, withEstimator } from '../bridge/testing.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const read = (file, ...how) => fs.readFileSync(path.join(here, file), ...how);
-const { BridgeGait, readReply } = createRequire(import.meta.url)('./bridge.js');
+const { BridgeProgram, readReply } = createRequire(import.meta.url)('./bridge.js');
 const bench = createRequire(import.meta.url)('./bench.js');
 const built = fs.existsSync(path.join(here, 'pkg/rne_legged_sim_bg.wasm'));
 
@@ -89,9 +89,9 @@ test('the module shows the page what navigation sees and plans', { skip: !built 
 /** Runs a program of web/bridge on a course, until `done(status)`: the last status, all frames sent, its name. */
 async function walkOwn(url, options, speed, done) {
   const sim = new api.LeggedSim(JSON.stringify(options));
-  const gait = new BridgeGait(url, WebSocket);
+  const gait = new BridgeProgram(url, WebSocket);
   const name = await gait.start(JSON.parse(sim.ownInfo()));
-  sim.setOwn(true);
+  gait.take(sim);
   sim.walkCourse(speed);
   let status = JSON.parse(sim.status());
   const estimates = [];
@@ -148,6 +148,62 @@ test('a wrong answer or rate is refused with a reason', { skip: !built || !haveN
   assert.throws(() => readReply({ seq: 0, tau: 'x' }, 0), /tau is not a finite number or twelve/);
 });
 
+test('lidar_nav.py finds its way upstairs over the bridge', { skip: !built || !haveNumpy }, async () => {
+  await withEstimator(['lidar_nav.py', '--port', '0'], async (url) => {
+    const run = await evaluate({ task: navTask('up-6'), own: true }, { url, WebSocketImpl: WebSocket });
+    assert.ok(run.success && run.outcome === 'finished' && run.name === 'lidar_nav', JSON.stringify(run));
+    assert.ok(run.time_s < 50 && run.goal_error_m < 0.5 && run.position_error_m > 0.001 && run.position_error_m < 0.25, JSON.stringify(run));
+    await assert.rejects(evaluate({ task: task('fast'), own: true }, { url, WebSocketImpl: WebSocket }), /is a navigation, and these tasks are for a gait/);
+    await assert.rejects(walkOwn(url, { course: 'flat' }, 0.5, () => true), /only the house has a LiDAR/);
+  });
+});
+
+test('a navigation gets the sensors, the odometry and the goal, and never the truth', { skip: !built || !haveNumpy }, async () => {
+  const body = `
+import numpy as np
+odometry, points = f.array("odometry"), f.array("points")
+stamps, accel, gyro = f.imu_array()
+assert set(f.info) == {"task", "task_id", "goal", "speed", "command", "resets", "arrays"}, f.info.keys()
+assert len(stamps) == len(odometry) == 50 and stamps[-1] == f.stamp_ns, (len(stamps), f.stamp_ns)
+assert f.array("q").shape == f.array("dq").shape == (50, 12) and f.array("foot_force").shape == (50, 4)
+assert abs(f.array("q")[0] - self.start["robot"]["stand_q"]).max() < 0.3, f.array("q")[0]
+lidar = self.start["lidar"]
+assert 0.4 < len(points) / (0.1 * lidar["shots_per_s"]) < 1.01, len(points)
+nearest = np.linalg.norm(points[:, :3] - lidar["position"], axis=1).min()
+assert 0.45 < nearest < 1.2, nearest  # the floor, from 0.47 m above it
+assert f.seq or abs(odometry[0, :2]).max() < 0.05 and abs(odometry[0, 2] - 0.3) < 0.06, odometry[0]
+if f.info["task"] != "goto": return None
+assert abs(np.array(f.info["goal"]) - [15.8, 2.4]).max() < 1.2, f.info["goal"]
+return {"status": "failed", "reason": "too far", "path": [[0, 0], [1, 1]], "pose": odometry[-1, :3] * [1, 1, 0]}`;
+  const code = serveCode(body);
+  code[1] = code[1].replace('class E:', 'class E:\n    tasks = ("goto",)');
+  await withEstimator(code, async (url) => {
+    const run = await evaluate({ task: { ...navTask('up-6'), goals: [[8.3, 2.4]] }, own: true }, { url, WebSocketImpl: WebSocket });
+    assert.deepEqual([run.outcome, run.reason, run.success], ['gave_up', 'too far', false], JSON.stringify(run));
+  });
+  code[1] = code[1].replace('("goto",)', '("pick",)');
+  await withEstimator(code, (url) => assert.rejects(evaluate({ task: navTask('up-6'), own: true }, { url, WebSocketImpl: WebSocket }), /none of the tasks here/));
+  assert.throws(() => readReply({ seq: 0, command: [1, 2] }, 0, 'navigation'), /command is not three finite numbers/);
+  assert.throws(() => readReply({ seq: 0, status: 'x' }, 0, 'navigation'), /status is not one of driving, done, failed/);
+});
+
+test('the evaluation of a navigation goes by the truth', { skip: !built || !haveNumpy }, async () => {
+  const there = await evaluate({ task: navTask('hall') });
+  assert.ok(there.success && there.goal_error_m < 0.5 && there.position_error_m < 0.2, JSON.stringify(there));
+  const code = serveCode('return {"status": "done"}');
+  code[1] = code[1].replace('class E:', 'class E:\n    tasks = ("goto",)');
+  await withEstimator(code, async (url) => {
+    const own = (name) => evaluate({ task: navTask(name), own: true }, { url, WebSocketImpl: WebSocket });
+    const [elsewhere, wrong] = [await own('hall'), await own('nowhere')];
+    assert.deepEqual([elsewhere.success, elsewhere.outcome, elsewhere.position_error_m], [false, 'elsewhere', null]);
+    assert.ok(!wrong.success, JSON.stringify(wrong));
+    const table = bench.markdown([there, elsewhere]);
+    assert.match(table, /\| hall \| 0\/1 · – · – · – \| 1\/1 · [\d.]+ s · 0\.\d+ m · 0\.\d+ m \|/);
+    assert.match(table, /- test, hall, seed 1: elsewhere after/);
+  });
+});
+
+const navTask = (name) => bench.NAV_TASKS.find((x) => x.name === name);
 const task = (name) => bench.TASKS.find((x) => x.name === name);
 const evaluate = (item, more) => bench.run({ LeggedSim: api.LeggedSim, item: { seed: 1, own: false, ...item }, ...more });
 
@@ -189,7 +245,7 @@ test('the evaluation gives no success for standing still, and a broken gait lose
   assert.ok(!lazy.success, JSON.stringify(lazy));
   const broken = await own(`${stand} if f.seq < 150 else [][0]`, 'fast');
   assert.ok(broken.outcome === 'error' && /IndexError/.test(broken.reason) && Math.abs(broken.time_s - 0.5) < 0.02, JSON.stringify(broken));
-  await assert.rejects(evaluate({ task: task('fast'), own: true }, { url: 'ws://127.0.0.1:9', WebSocketImpl: WebSocket }), /cannot connect to the gait/);
+  await assert.rejects(evaluate({ task: task('fast'), own: true }, { url: 'ws://127.0.0.1:9', WebSocketImpl: WebSocket }), /cannot connect to the program/);
 });
 
 test('the evaluation runs from the command line', { skip: !built }, () => {
@@ -197,6 +253,8 @@ test('the evaluation runs from the command line', { skip: !built }, () => {
   const r = go('--seeds', '1,2', '--only', 'commands,fast,slippery,bumps-6,steps-4');
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /\*\*All\*\* \| 10\/10 · /);
+  const nav = go('--nav', '--seeds', '1', '--only', 'hall');
+  assert.match(nav.stdout, /\| hall \| 1\/1 · /, nav.stderr);
   const bad = go('--only', 'moon');
   assert.ok(bad.status === 2 && /no task "moon"/.test(bad.stderr), bad.stderr);
 });
@@ -214,6 +272,7 @@ test('every text is in Japanese too', () => {
   const inPage = [...read('index.html', 'utf8').matchAll(/data-i18n="([^"]+)"/g)].map((m) => m[1]);
   assert.ok(inPage.length > 40);
   const tasks = bench.TASKS.map((x) => (x.course ? `c_${x.course}` : `k_${x.name}`));
+  tasks.push(...bench.NAV_TASKS.map((x) => `n_${x.name}`));
   for (const key of tasks) assert.ok(en[key], `no English for ${key}`);
   for (const key of [...inPage, ...Object.keys(en)]) assert.ok(ja[key], `no Japanese for ${key}`);
 });

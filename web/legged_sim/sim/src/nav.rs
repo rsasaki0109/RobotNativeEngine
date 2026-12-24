@@ -56,6 +56,8 @@ const ROOM_M: f64 = 0.6;
 const CAREFUL_STEP_M: f32 = 0.06;
 const CAREFUL_M_S: f64 = 0.4;
 const PLAN_S: f64 = 1.0;
+/// It keeps to its path unless another one is better by so many metres of open ground.
+const KEEP_M: f64 = 0.5;
 /// How far a goal or a start that is too near to something is moved, at most.
 const NUDGE_M: f64 = 0.35;
 const LOOKAHEAD_M: f64 = 0.45;
@@ -86,6 +88,8 @@ pub enum State {
     NoWay,
     /// It got no nearer for too long.
     Stuck,
+    /// Your own navigation gave up.
+    Failed,
 }
 
 /// The ground's height in one cell.
@@ -249,7 +253,7 @@ impl Nav {
             .map(|(cell, blocked)| match (cell.count, blocked) {
                 (0, _) => 0,
                 (_, true) => 255,
-                _ => (100.0 + cell.height_m * 100.0).round().clamp(1.0, 254.0) as u8,
+                _ => height_byte(f64::from(cell.height_m)),
             })
             .collect()
     }
@@ -504,7 +508,18 @@ impl Nav {
             ..GlobalPlannerConfig::default()
         };
         self.steps = steps;
-        plan_path(&costmap, start, goal, &config)
+        let found = plan_path(&costmap, start, goal, &config)?;
+        // Another way that is hardly better, a step to the side, only makes it swerve.
+        let price = |path: &Path2d| price(path, &costmap, start, config.cost_weight);
+        let kept = self.path.take().filter(|path| {
+            let ends_there = path
+                .goal()
+                .is_some_and(|end| (end.x_m - goal.x).hypot(end.y_m - goal.y) < CELL_M);
+            ends_there
+                && price(path)
+                    .is_some_and(|old| price(&found).is_some_and(|new| old < new + KEEP_M))
+        });
+        Ok(kept.unwrap_or(found))
     }
 
     /// Plans anew if it is time, and follows the path.
@@ -561,17 +576,17 @@ impl Nav {
             self.path = None;
             return;
         }
-        let aim = path
-            .point_at_distance(closest.arc_length_m + LOOKAHEAD_M)
-            .unwrap_or(end);
-        let ahead = here.inverse_transform_point(aim);
-        let off = ahead.y.atan2(ahead.x);
         // Under the hind feet, the body and what comes next.
         let high = (-4..=8).any(|k| {
             let along = path.point_at_distance(closest.arc_length_m + f64::from(k) * 0.08);
             let step = along.and_then(index).map(|index| self.steps[index]);
             step.is_some_and(|step| step > CAREFUL_STEP_M)
         });
+        let aim = path
+            .point_at_distance(closest.arc_length_m + LOOKAHEAD_M)
+            .unwrap_or(end);
+        let ahead = here.inverse_transform_point(aim);
+        let off = ahead.y.atan2(ahead.x);
         let most = if high { CAREFUL_M_S } else { f64::INFINITY };
         let speed = self
             .speed_m_s
@@ -597,7 +612,13 @@ fn empty_grid() -> OccupancyGrid {
     OccupancyGrid::new(CELLS[0], CELLS[1], CELL_M, origin()).expect("the grid is valid")
 }
 
-fn index(at: Vec3) -> Option<usize> {
+/// A height in [`Nav::picture`].
+pub(crate) fn height_byte(height_m: f64) -> u8 {
+    (100.0 + height_m * 100.0).round().clamp(1.0, 254.0) as u8
+}
+
+/// The cell of a point of the map.
+pub(crate) fn index(at: Vec3) -> Option<usize> {
     let origin = origin();
     let column = (at.x - origin.x_m) / CELL_M;
     let row = (at.y - origin.y_m) / CELL_M;
@@ -611,6 +632,22 @@ fn coord(index: usize) -> GridCoord {
         x: (index % CELLS[0]) as isize,
         y: (index / CELLS[0]) as isize,
     }
+}
+
+/// What the way along `path` from near `at` costs, in metres of open ground; `None` if it is blocked.
+fn price(path: &Path2d, costmap: &Costmap, at: Vec3, weight: f64) -> Option<f64> {
+    let mut along_m = path.closest_point(at)?.arc_length_m;
+    let mut sum = 0.0;
+    while along_m < path.length_m() {
+        let cell = costmap.world_to_grid(path.point_at_distance(along_m)?)?;
+        if costmap.is_lethal(cell) {
+            return None;
+        }
+        let cost = f64::from(costmap.cost_at(cell)?) / f64::from(COST_LETHAL);
+        sum += CELL_M * (1.0 + weight * cost);
+        along_m += CELL_M;
+    }
+    Some(sum)
 }
 
 /// `at`, or the middle of the nearest cell that is not lethal within [`NUDGE_M`].
