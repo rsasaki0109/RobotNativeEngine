@@ -4,6 +4,7 @@
 #   pkg/rne_legged_sim.js, pkg/rne_legged_sim_bg.wasm   ./sim (Rust), wasm-bindgen --target no-modules
 #   pkg/models/*.glb                                    the Go2's meshes, from assets/robots/go2_description
 #   pkg/three.js                                        the three.js bundle of ../robot_sim/vendor
+#   pkg/bridge_client.js                                the connection to your own program, from ../robot_sim
 #
 #   web/legged_sim/build.sh
 #
@@ -26,5 +27,5 @@ wasm-bindgen --target no-modules --no-typescript --out-dir "$here/pkg" \
   "$sim/target/$TARGET/release/rne_legged_sim.wasm"
 go2="$here/../../assets/robots/go2_description"
 cp "$go2"/glb/*.glb "$go2/LICENSE.unitree_ros" "$here/pkg/models/"
-cp "$here/../robot_sim/vendor/three.js" "$here/../robot_sim/vendor/three.LICENSE" "$here/pkg/"
+cp "$here/../robot_sim/vendor/three.js" "$here/../robot_sim/vendor/three.LICENSE" "$here/../robot_sim/bridge_client.js" "$here/pkg/"
 ls -la "$here/pkg"

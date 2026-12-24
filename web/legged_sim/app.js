@@ -1,4 +1,4 @@
-// The page: runs the simulation (pkg/, Rust), draws it with three.js, and passes on the controls.
+// The page: draws the simulation (worker.js) with three.js and passes on the controls.
 import {
   AmbientLight, ArrowHelper, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight,
   DynamicDrawUsage, GLTFLoader, Group, HemisphereLight, Line, LineBasicMaterial, Mesh,
@@ -20,8 +20,11 @@ const JA = {
   'h-push': '押す', push: '強さ', 'push-left': '左へ', 'push-right': '右へ', 'push-front': '前へ', 'push-back': '後ろへ', 'stand-up': '立たせる',
   'h-gait': '歩き方', 'l-gait': '帯は足が地面に着いている間（直近 3 秒）', lift: '足を上げる高さ', period: '1 歩の周期',
   'h-speed': '速度', 'l-asked': '指示', 'l-measured': '実際', 'l-span': '前向き、直近 10 秒',
+  'h-own': '自作の歩行プログラム', 'own-url': 'アドレス', own_connect: '接続', own_disconnect: '切断', 'own-protocol': 'プロトコル', 'l-estimate': '自作の推定',
+  'own-hint': '手元のプログラムに、関節・IMU・足裏の力を毎秒最大 500 回送り、内蔵の歩行の代わりに 12 個のモーターを動かしてもらいます。正しい位置や速度は送りません。試すには、次の 2 つを同じフォルダに保存して trot_gait.py を実行します（numpy が必要）:',
+  own_off: '内蔵の歩行が動かします。', own_connecting: '接続中… シミュレーションは待っています。', own_on: '{name} が歩かせています（毎秒 {hz} 回、返事は {ms} ms）。',
   'h-sim': 'シミュレーション', rate: '再生速度', follow: 'ロボットを追う', forces: '地面からの力を表示',
-  note: '物理と歩行は、RNE の Rust クレート rne_locomotion を WebAssembly にしたものです。ロボットは 12 個の関節モーターだけで、トルクの上限内で動き、足は摩擦だけで踏ん張ります。歩行は胴体の正しい位置・速度・傾きを知っていますが、先の地面は知りません。同じ設定なら同じ結果になります。',
+  note: '物理と歩行は、RNE の Rust クレート rne_locomotion を WebAssembly にしたものです。ロボットは 12 個の関節モーターだけで、トルクの上限内で動き、足は摩擦だけで踏ん張ります。内蔵の歩行は胴体の正しい位置・速度・傾きを知っていますが、先の地面は知りません。同じ設定なら同じ結果になります。',
   't-time': 'シミュレーション時間', 't-speed': '速さ', 't-lean': '傾き', 't-height': '胴体の高さ', 't-torque': '最も重いモーターの負荷', 't-left': 'ゴールまで', 't-falls': '転倒',
   c_flat: '平地', c_rough: 'でこぼこ', c_slope: '坂', c_blocks: '段差', c_stairs: '階段',
   v_rough: 'でこぼこの大きさ', v_slope: '坂の角度', v_blocks: '段の高さ', v_stairs: '1 段の高さ',
@@ -34,6 +37,8 @@ const EN = {
   v_rough: 'Size of the bumps', v_slope: 'Angle', v_blocks: 'Height of a step', v_stairs: 'Height of a stair',
   s_loading: 'Loading…', s_standing: 'Standing', s_walking: 'Walking', s_course: 'Walking to the finish', s_fallen: 'Fallen', s_left: 'Off the course', s_paused: 'Paused',
   r_finished: 'Finished in {t} s', r_fallen: 'Fell {d} m from the finish', r_left: 'It walked off the course. “Start over” puts it back.',
+  own_connect: 'Connect', own_disconnect: 'Disconnect', own_off: 'The built-in gait walks it.', own_connecting: 'Connecting… the simulation waits.',
+  own_on: '{name} walks it, {hz} times a second. It answers in {ms} ms.',
   pause: 'Pause', resume: 'Resume', FL: 'FL', FR: 'FR', RL: 'RL', RR: 'RR',
 };
 const english = new Map();
@@ -51,6 +56,7 @@ function applyLanguage() {
   $('pause').textContent = t(paused ? 'resume' : 'pause');
   for (const o of $('course').options) o.textContent = t(`c_${o.value}`);
   showValues();
+  showOwn();
 }
 function keepInUrl(values) {
   const url = new URL(location.href);
@@ -112,14 +118,12 @@ function gridTexture() {
 const grid = gridTexture();
 let ground = null;
 /** The course as a mesh, coloured by height, with the start and finish painted on. */
-function buildGround() {
+function buildGround({ heights, columns }) {
   if (ground) {
     scene.remove(ground);
     ground.geometry.dispose();
     ground.material.dispose();
   }
-  const heights = sim.heights();
-  const columns = sim.columns();
   const rows = heights.length / columns;
   const [w, d] = about.size_m;
   const [positions, uvs, colors] = [3, 2, 3].map((n) => new Float32Array(heights.length * n));
@@ -204,7 +208,6 @@ let trailCount = 0;
 let followed = null;
 /** Draws the robot at the simulation's poses, and moves the camera and the sun's shadow along. */
 function drawRobot() {
-  const poses = sim.poses();
   links.forEach((link, i) => {
     const p = i * 7;
     link.position.fromArray(poses, p);
@@ -298,7 +301,7 @@ function drawCharts() {
     });
   }
   const [g, w, h] = chart('speeds');
-  const all = history10s.flatMap((s) => [s.asked, s.measured]);
+  const all = history10s.flatMap((s) => [s.asked, s.measured, s.estimate ?? 0]);
   const hi = Math.max(0.5, ...all) * 1.12;
   const lo = Math.min(0, ...all) * 1.12;
   const y = (v) => 4 + ((hi - v) / (hi - lo)) * (h - 8);
@@ -310,33 +313,38 @@ function drawCharts() {
     g.beginPath(); g.moveTo(34, y(v)); g.lineTo(w, y(v)); g.stroke();
     g.fillText(fmt(v), 5, Math.min(h - 3, y(v) + 4));
   }
-  for (const [key, color] of [['asked', '#9aa3ac'], ['measured', '#6cc48a']]) {
+  for (const [key, color] of [['asked', '#9aa3ac'], ['measured', '#6cc48a'], ['estimate', '#5aa9f0']]) {
     g.strokeStyle = color;
     g.lineWidth = 1.6;
     g.beginPath();
-    for (const s of history10s) g.lineTo(34 + (1 - (now - s.time) / 10) * (w - 38), y(s[key]));
+    for (const s of history10s) if (s[key] !== null) g.lineTo(34 + (1 - (now - s.time) / 10) * (w - 38), y(s[key]));
     g.stroke();
   }
 }
 
 // ---- The run ----------------------------------------------------------------------------------
-let api = null;
+const worker = new Worker('worker.js');
+const send = (type, more) => worker.postMessage({ type, ...more });
+/** Calls a method of the simulation, sim/src/lib.rs. */
+const call = (name, ...args) => send('call', { name, args });
 let about = null;
-let sim = null;
-let status = null;
+let status = null;  // null until a new run's first frame
+let poses = null;
+let run = null;  // what is shown; null: the worker is starting it
 let paused = false;
 /** Outcome shown under the course: finished, fallen or left. */
 let result = null;
 
-function readStatus() {
+function readFrame(m) {
+  if (m.run !== run) return;  // of the run before
   const before = status;
-  status = JSON.parse(sim.status());
+  ({ status, poses } = m);
+  own.ms = m.answerMs;
+  if (!before) lookAtRobot();
   if (status.finished_s !== null && !(before && before.finished_s !== null)) result = 'finished';
   if (status.phase !== 'up' && !(before && before.phase === status.phase)) result = status.phase;
-  history10s.push({
-    time: status.time_s, asked: status.command[0], measured: status.measured[0], down: status.feet.map((f) => f.down),
-  });
-  while (history10s[0].time < status.time_s - 10) history10s.shift();
+  history10s.push(...m.samples);
+  while (history10s.length && history10s[0].time < status.time_s - 10) history10s.shift();
 }
 function showStatus() {
   const s = status;
@@ -354,6 +362,11 @@ function showStatus() {
   $('result').textContent = result
     ? t(`r_${result}`).replace('{t}', fmt(s.finished_s ?? 0, 1)).replace('{d}', fmt(left, 1)) : '';
   $('result').className = `job ${result === 'finished' ? 'good' : 'bad'}`;
+  $('l-estimate').hidden = own.state !== 'on';
+  if (own.state === 'on' && Math.abs(s.time_s - own.shown) > 0.5) {
+    own.shown = s.time_s;
+    showOwn();
+  }
   $('stand-up').disabled = s.phase === 'left';
   $('walk').classList.toggle('on', s.on_course);
 }
@@ -372,18 +385,12 @@ function showValues() {
 }
 function start() {
   const options = { course: $('course').value, level: number('level'), seed: number('seed'), friction: number('friction') };
-  if (sim) sim.free();
-  sim = new api.LeggedSim(JSON.stringify(options));
-  sim.setGait(number('period'), number('lift') / 100);
-  status = null;
+  send('start', { options, gait: [number('period'), number('lift') / 100] });
+  run = status = null;
   result = null;
   history10s = [];
   trailCount = 0;
   pushShown.until = 0;
-  owed = 0;
-  readStatus();
-  buildGround();
-  lookAtRobot();
   keepInUrl(options);
   $('level-row').hidden = options.course === 'flat';
   $('seed-row').hidden = options.course !== 'rough';
@@ -398,43 +405,48 @@ $('course').onchange = () => { setLevels(); start(); };
 $('level').oninput = $('seed').oninput = showValues;
 $('level').onchange = $('seed').onchange = start;
 $('friction').oninput = () => {
-  sim.setFriction(number('friction'));
+  call('setFriction', number('friction'));
   keepInUrl({ friction: number('friction') });
   showValues();
 };
 $('restart').onclick = start;
 $('walk').onclick = () => {
+  if (!status) return;
   if (status.phase === 'left' || status.position_m[0] > about.finish_x_m) start();
-  else if (status.phase === 'fallen') sim.standUp();
+  else if (status.phase === 'fallen') call('standUp');
   result = null;
-  sim.walkCourse(number('speed'));
+  call('walkCourse', number('speed'));
 };
-$('stop').onclick = () => sim.drive(0, 0, 0);
+$('stop').onclick = () => call('drive', 0, 0, 0);
 $('speed').oninput = () => {
   showValues();
   if (held.size) drive();
 };
 $('push').oninput = showValues;
 $('lift').oninput = $('period').oninput = () => {
-  sim.setGait(number('period'), number('lift') / 100);
+  call('setGait', number('period'), number('lift') / 100);
   showValues();
 };
 $('pushes').onclick = ({ target }) => {
-  if (!target.dataset.push) return;
+  if (!target.dataset.push || !status) return;
   const [forward, left] = target.dataset.push.split(',').map(Number);
-  sim.push(forward * number('push'), left * number('push'));
+  call('push', forward * number('push'), left * number('push'));
   const a = status.heading_rad;
   pushShown = {
     until: status.time_s + 0.4,
     direction: new Vector3(Math.cos(a) * forward - Math.sin(a) * left, Math.sin(a) * forward + Math.cos(a) * left, 0),
   };
 };
-$('stand-up').onclick = () => { sim.standUp(); result = null; };
+$('stand-up').onclick = () => { call('standUp'); result = null; };
 $('pause').onclick = () => {
   paused = !paused;
   $('pause').textContent = t(paused ? 'resume' : 'pause');
   $('pause').classList.toggle('on', paused);
+  sendPause();
 };
+const sendPause = () => send('pause', { paused: paused || document.hidden });
+document.addEventListener('visibilitychange', sendPause);
+$('rate').onchange = () => send('rate', { rate: number('rate') });
 for (const id of ['follow', 'forces']) $(id).onclick = () => $(id).classList.toggle('on');
 
 // Driving: while a key or a button of the pad is held.
@@ -447,11 +459,11 @@ function drive() {
   const sum = [0, 0, 0];
   for (const code of held) MOVES[code].forEach((v, i) => { sum[i] += v; });
   const v = number('speed');
-  sim.drive(sum[0] * v, sum[1] * Math.min(v, about.max_command[1]), sum[2] * 0.8);
+  call('drive', sum[0] * v, sum[1] * Math.min(v, about.max_command[1]), sum[2] * 0.8);
   document.querySelectorAll('#drive button').forEach((b) => b.classList.toggle('on', held.has(b.dataset.key)));
 }
 function hold(code, down) {
-  if (!sim || down === held.has(code)) return;
+  if (!about || down === held.has(code)) return;
   if (down) held.add(code);
   else held.delete(code);
   drive();
@@ -474,22 +486,21 @@ document.querySelectorAll('#drive button').forEach((b) => {
 // A slider or menu that keeps the focus would take the arrow keys and letters.
 document.querySelectorAll('input, select').forEach((el) => el.addEventListener('change', () => el.blur()));
 
-let owed = 0;
-let last = null;
-function frame(now) {
+// ---- Your own gait: what the worker last said about it ----------------------------------------
+let own = { state: 'off', shown: 0 };
+function showOwn() {
+  const text = t(`own_${own.state}`);
+  $('own').textContent = t(own.state === 'off' ? 'own_connect' : 'own_disconnect');
+  $('own-url').disabled = $('lift').disabled = $('period').disabled = own.state !== 'off';
+  $('own-state').textContent = own.error || text.replace('{name}', own.name).replace('{hz}', own.hz)
+    .replace('{ms}', own.ms == null ? '…' : fmt(own.ms, 1));
+  $('own-state').className = `job ${own.error ? 'bad' : own.state === 'on' ? 'good' : ''}`;
+}
+$('own').onclick = () => send('own', { url: own.state === 'off' ? $('own-url').value.trim() : null });
+
+function frame() {
   requestAnimationFrame(frame);
-  const elapsed = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
-  last = now;
-  if (!paused) {
-    owed += elapsed * number('rate');
-    // In pieces of at most 10 ms, so that the charts see every step of the feet.
-    while (owed >= about.dt_s) {
-      const steps = Math.min(5, Math.floor(owed / about.dt_s));
-      sim.step(steps);
-      owed -= steps * about.dt_s;
-      readStatus();
-    }
-  }
+  if (!status) return;
   drawRobot();
   drawCharts();
   showStatus();
@@ -501,17 +512,26 @@ function fail(error) {
   $('error').textContent = String(error.message || error);
 }
 
+const ready = new Promise((resolve) => {
+  worker.onmessage = ({ data: m }) => {
+    if (m.type === 'ready') resolve(m.about);
+    else if (m.type === 'course') { run = m.run; buildGround(m); }
+    else if (m.type === 'frame') readFrame(m);
+    else if (m.type === 'own') { own = { ...m, shown: 0 }; showOwn(); }
+    else if (m.type === 'error') fail(m);
+  };
+  worker.onerror = fail;
+});
 try {
   applyLanguage();
   $('state').textContent = t('s_loading');
-  api = wasm_bindgen;
-  await Promise.all([api({ module_or_path: './pkg/rne_legged_sim_bg.wasm' }), loadRobot()]);
-  about = JSON.parse(api.about());
+  [about] = await Promise.all([ready, loadRobot()]);
   $('course').append(...about.courses.map(({ name }) => Object.assign(document.createElement('option'), { value: name })));
   if (about.courses.some((c) => c.name === params.get('course'))) $('course').value = params.get('course');
   setLevels(params.get('level') ?? undefined);
   for (const id of ['seed', 'friction']) if (params.has(id)) $(id).value = params.get(id);
   applyLanguage();
+  $('rate').onchange();
   start();
   requestAnimationFrame(frame);
 } catch (error) {

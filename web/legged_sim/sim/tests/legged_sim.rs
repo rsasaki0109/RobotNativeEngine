@@ -1,4 +1,5 @@
 use rne_legged_sim::course::{self, Kind};
+use rne_legged_sim::own::{about, ImuSample, Reply};
 use rne_legged_sim::sim::{Options, Phase, Sim, Status};
 
 fn sim(course: Kind, level: f64) -> Sim {
@@ -141,4 +142,115 @@ fn courses_start_and_finish_on_level_ground() {
     assert!((height(&stairs, -2.5) - 0.1).abs() < 1e-9);
     let slope = course::terrain(Kind::Slope, 10.0, 1);
     assert!((height(&slope, 0.0) - 4.0 * 10f64.to_radians().tan()).abs() < 1e-9);
+}
+
+/// Stands with your own gait's commands, 100 answers a second, for `seconds`.
+fn stand_on_own(sim: &mut Sim, seconds: f64) -> Vec<ImuSample> {
+    let stand = about(sim.plant().quadruped())["robot"]["stand_q"].clone();
+    let reply = serde_json::json!({ "q": stand, "kp": 100, "kd": 3 });
+    let reply = serde_json::from_value(reply).unwrap();
+    let mut samples = Vec::new();
+    for _ in 0..(seconds * 100.0) as usize {
+        let (_, new) = sim.own_frame().expect("it is up");
+        samples.extend(new);
+        sim.own_reply(&reply).unwrap();
+        sim.step(5).unwrap();
+    }
+    samples
+}
+
+#[test]
+fn own_gait_is_told_what_sensors_would_measure() {
+    let mut sim = sim(Kind::Flat, 0.0);
+    assert!(sim.own_frame().is_none(), "the built-in gait walks");
+    sim.set_own(true).unwrap();
+    let samples = stand_on_own(&mut sim, 4.0);
+    assert_eq!(samples.len(), 4 * 500 - 5);
+    let late = &samples[1000..];
+    let mean = |part: fn(&ImuSample) -> f64| late.iter().map(part).sum::<f64>() / late.len() as f64;
+    // At rest: gravity along z and no turning, but for biases; and noise on every sample.
+    assert!((mean(|s| s.accel_m_s2.z) - 9.81).abs() < 0.2);
+    assert!(mean(|s| s.gyro_rad_s.x).abs() < 0.02);
+    assert!(late
+        .windows(2)
+        .all(|pair| pair[0].gyro_rad_s != pair[1].gyro_rad_s));
+    let (frame, _) = sim.own_frame().unwrap();
+    let weight = 9.81 * sim.plant().quadruped().mass_kg();
+    assert!((frame.foot_force.iter().sum::<f64>() - weight).abs() < 25.0);
+    // Joints in the order FL, FR, RL, RR; hip, thigh, calf: a calf is bent back.
+    assert!((0..4).all(|leg| frame.q[leg * 3 + 2] < -1.0 && frame.q[leg * 3 + 1] > 0.3));
+    let told = serde_json::to_value(&frame).unwrap();
+    for truth in ["position", "position_m", "velocity", "measured", "height"] {
+        assert!(told.get(truth).is_none(), "{truth} is not a sensor's");
+    }
+}
+
+#[test]
+fn the_same_seed_gives_your_gait_the_same_noise() {
+    let run = |seed| {
+        let options = Options {
+            seed,
+            ..Options::default()
+        };
+        let mut sim = Sim::new(&options).unwrap();
+        sim.set_own(true).unwrap();
+        stand_on_own(&mut sim, 0.2)
+    };
+    assert_eq!(run(3), run(3));
+    assert_ne!(run(3), run(4));
+}
+
+#[test]
+fn the_imu_follows_a_lean_and_starts_anew_with_the_robot() {
+    let mut sim = sim(Kind::Slope, 12.0);
+    sim.walk_course(0.5);
+    // On the slope with the built-in gait, handed over while it walks.
+    sim.step(6000).unwrap();
+    let before = sim.status().unwrap();
+    assert!(before.tilt_rad > 0.03, "{}", before.tilt_rad);
+    sim.set_own(true).unwrap();
+    let (frame, _) = sim.own_frame().unwrap();
+    let [x, y, _, w] = frame.attitude;
+    let tilt = 2.0 * x.hypot(y).atan2(w);
+    assert!((tilt - before.tilt_rad).abs() < 1e-6, "{tilt}");
+    // No jolt from being handed over at speed.
+    sim.step(1).unwrap();
+    let (_, samples) = sim.own_frame().unwrap();
+    assert!(samples[0].accel_m_s2.length() < 60.0, "{samples:?}");
+    let resets = frame.resets;
+    sim.stand_up().unwrap();
+    let (frame, _) = sim.own_frame().unwrap();
+    assert_eq!(frame.resets, resets + 1);
+    assert!((frame.attitude[3] - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn own_commands_reach_the_motors_and_wrong_ones_are_refused() {
+    let mut sim = sim(Kind::Flat, 0.0);
+    sim.set_own(true).unwrap();
+    let reply = |json: serde_json::Value| serde_json::from_value::<Reply>(json).unwrap();
+    // Limp motors: it sinks to the ground and there is nothing more to ask.
+    sim.own_reply(&reply(
+        serde_json::json!({ "q": vec![0; 12], "kp": 0, "kd": 0 }),
+    ))
+    .unwrap();
+    sim.step(1500).unwrap();
+    assert_eq!(sim.status().unwrap().phase, Phase::Fallen);
+    assert!(sim.own_frame().is_none());
+    sim.stand_up().unwrap();
+    // The built-in one takes over again, standing until told to walk.
+    sim.set_own(false).unwrap();
+    assert!(sim.own_frame().is_none());
+    assert_eq!(walk(&mut sim, 0.7, 40.0).phase, Phase::Up);
+
+    for (json, why) in [
+        (serde_json::json!({ "q": vec![0; 12], "kd": 1 }), "needs kp"),
+        (
+            serde_json::json!({ "q": vec![0; 12], "kp": 1, "kd": -1 }),
+            "kd is not between",
+        ),
+    ] {
+        let error = sim.own_reply(&reply(json)).unwrap_err();
+        assert!(error.contains(why), "{error}");
+    }
 }

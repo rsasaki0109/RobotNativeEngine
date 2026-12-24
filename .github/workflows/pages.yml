@@ -179,10 +179,11 @@ jobs:
       - name: Build the legged robot simulator
         run: |
           web/legged_sim/build.sh
-          node --check web/legged_sim/app.js
+          for f in web/legged_sim/*.js; do node --check "$f"; done
           node --test web/legged_sim/legged_sim.test.mjs
           mkdir -p site/legged_sim
-          cp -r web/legged_sim/index.html web/legged_sim/app.js web/legged_sim/pkg site/legged_sim/
+          cp -r web/legged_sim/index.html web/legged_sim/*.js web/legged_sim/pkg site/legged_sim/
+          mkdir -p site/legged_sim/bridge && cp web/bridge/*.py site/legged_sim/bridge/
           test -f site/legged_sim/pkg/rne_legged_sim_bg.wasm
           test -f site/legged_sim/pkg/models/base.glb
       - uses: actions/upload-pages-artifact@v3
