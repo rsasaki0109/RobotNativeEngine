@@ -241,6 +241,20 @@ pub trait LidarRaycaster: Sync {
         physics_world: PhysicsWorldId,
         query: RaycastQuery,
     ) -> Result<Vec<RaycastHit>, PhysicsError>;
+
+    /// Executes the raycast of a ray emitted `time_s` seconds after the start of the scan.
+    ///
+    /// Scans cast every ray through this method. The default ignores the time, for a scene that
+    /// stands still during a scan; override it for one with objects that move while it is taken.
+    fn lidar_raycast_at(
+        &self,
+        physics_world: PhysicsWorldId,
+        query: RaycastQuery,
+        time_s: f64,
+    ) -> Result<Vec<RaycastHit>, PhysicsError> {
+        let _ = time_s;
+        self.lidar_raycast(physics_world, query)
+    }
 }
 
 impl<B: PhysicsBackend> LidarRaycaster for B {
@@ -853,13 +867,14 @@ fn evaluate_ray<R: LidarRaycaster + ?Sized>(
     random: &KeyedRandom,
     noise_key: SensorNoiseKey,
 ) -> Result<Vec<PendingReturn>, RayFailure> {
-    let mut hits = match backend.lidar_raycast(physics_world, raycast_query(ray, spec)) {
-        Ok(hits) => hits,
-        Err(_) if spec.failure_behavior == LidarFailureBehavior::DropRay => {
-            return Err(RayFailure::Skip)
-        }
-        Err(_) => return Err(RayFailure::Scan),
-    };
+    let mut hits =
+        match backend.lidar_raycast_at(physics_world, raycast_query(ray, spec), ray.timestamp_s) {
+            Ok(hits) => hits,
+            Err(_) if spec.failure_behavior == LidarFailureBehavior::DropRay => {
+                return Err(RayFailure::Skip)
+            }
+            Err(_) => return Err(RayFailure::Scan),
+        };
     sort_hits(&mut hits);
 
     let footprint = sample_beam_footprint(backend, physics_world, ray, spec, random, noise_key)?;
@@ -993,13 +1008,14 @@ fn sample_beam_footprint<R: LidarRaycaster + ?Sized>(
             continue;
         }
 
-        let hits = backend.lidar_raycast(
+        let hits = backend.lidar_raycast_at(
             physics_world,
             RaycastQuery {
                 origin_m: ray.origin_m,
                 direction,
                 max_distance_m: spec.max_range_m,
             },
+            ray.timestamp_s,
         );
         let hits = match hits {
             Ok(hits) => hits,
@@ -1574,6 +1590,72 @@ mod tests {
         let entity = spawn_named(&mut world, "surface");
         world.entity_mut(entity).insert(material);
         (world, entity)
+    }
+
+    /// A wall that comes closer along +X at 10 m/s from 5 m away.
+    struct ApproachingWall(Entity);
+
+    impl LidarRaycaster for ApproachingWall {
+        fn lidar_raycast(
+            &self,
+            physics_world: PhysicsWorldId,
+            query: RaycastQuery,
+        ) -> Result<Vec<RaycastHit>, PhysicsError> {
+            self.lidar_raycast_at(physics_world, query, 0.0)
+        }
+
+        fn lidar_raycast_at(
+            &self,
+            _: PhysicsWorldId,
+            query: RaycastQuery,
+            time_s: f64,
+        ) -> Result<Vec<RaycastHit>, PhysicsError> {
+            let distance_m = 5.0 - 10.0 * time_s;
+            Ok(vec![RaycastHit {
+                entity: self.0,
+                point_m: query.origin_m + query.direction * distance_m,
+                normal: -Vec3::X,
+                distance_m,
+            }])
+        }
+    }
+
+    #[test]
+    fn a_raycaster_learns_when_each_ray_of_a_sweep_leaves() {
+        let mut world = World::new();
+        let wall = ApproachingWall(spawn_named(&mut world, "wall"));
+        let rays = [0.0, 0.05, 0.1].map(|time_s| LidarRay {
+            azimuth_rad: 0.0,
+            elevation_rad: 0.0,
+            column: 0,
+            channel: 0,
+            time_s,
+        });
+        let still = Transform3::from_translation_rotation(Vec3::ZERO, Quat::IDENTITY);
+        // One beam sample and several: the footprint's rays leave at the same time.
+        for beam_sample_count in [1, 4] {
+            let spec = LidarSpec {
+                max_range_m: 20.0,
+                rotation_period_s: 0.1,
+                beam_sample_count,
+                beam_divergence_rad: 0.001,
+                ..LidarSpec::default()
+            };
+            let cloud = sample_lidar_pattern_swept(
+                &wall,
+                PhysicsWorldId::DEFAULT,
+                &world,
+                &LidarSweep::new(still, still),
+                &spec,
+                &rays,
+                SensorNoiseKey::new(1, 1, 1, 0),
+            );
+            assert_eq!(cloud.points_m.len(), 3);
+            for (point, x) in cloud.points_m.iter().zip([5.0, 4.5, 4.0]) {
+                // Slanted by the beam's divergence, by micrometres.
+                assert_relative_eq!(point.x, x, epsilon = 1e-5);
+            }
+        }
     }
 
     #[test]

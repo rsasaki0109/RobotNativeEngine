@@ -1,7 +1,8 @@
 //! Livox Mid-360 and IMU simulation for the browser LiDAR SLAM simulator (`web/lidar_sim`).
 //!
 //! A platform (a person walking with the sensor, a wheeled robot, a cart) drives through a static
-//! world of boxes and vertical cylinders. Every 0.1 s frame produces:
+//! world of boxes and vertical cylinders, or a triangle mesh, among people and vehicles that move
+//! ([`movers`]; none by default). Every 0.1 s frame produces:
 //!
 //! * the Mid-360's points from `rne_sensor`'s fitted model ([`sample_livox_mid360`]: the
 //!   non-repetitive firing pattern, range noise, detection threshold, near-range blanking and each
@@ -22,8 +23,10 @@
 use std::f64::consts::TAU;
 
 pub mod mesh;
+pub mod movers;
 
 use mesh::{MeshInput, Occupancy, TriMesh};
+use movers::{Movers, MoversSpec, Platform};
 
 use rne_ecs::{spawn_named, Entity, World};
 use rne_math::{Quat, Vec3};
@@ -403,6 +406,9 @@ struct SceneCaster {
     // The material of each triangle (by its index in the model), and each material's entity.
     triangle_materials: Vec<u16>,
     material_entities: Vec<Entity>,
+    // People and vehicles, and the entity of each of their materials.
+    movers: Movers,
+    mover_entities: Vec<Entity>,
     // The highest point of the world, in metres.
     top_m: f64,
     always: Vec<u32>,
@@ -466,6 +472,8 @@ impl SceneCaster {
             mesh: TriMesh::default(),
             triangle_materials: Vec::new(),
             material_entities: Vec::new(),
+            movers: Movers::default(),
+            mover_entities: Vec::new(),
             top_m: primitives_top,
             always,
             grid,
@@ -647,15 +655,36 @@ impl LidarRaycaster for SceneCaster {
     /// zone where a nearer hit would be skipped.
     fn lidar_raycast(
         &self,
+        world: PhysicsWorldId,
+        query: RaycastQuery,
+    ) -> Result<Vec<RaycastHit>, PhysicsError> {
+        self.lidar_raycast_at(world, query, 0.0)
+    }
+
+    fn lidar_raycast_at(
+        &self,
         _: PhysicsWorldId,
         query: RaycastQuery,
+        time_s: f64,
     ) -> Result<Vec<RaycastHit>, PhysicsError> {
         let o = from_y_up(query.origin_m);
         let d = from_y_up(query.direction);
-        Ok(self
+        let fixed = self
             .nearest(o, d, query.max_distance_m)
-            .map(|(t, n, index)| RaycastHit {
-                entity: self.entity(index),
+            .map(|(t, n, index)| (t, n, self.entity(index)));
+        let moving = if self.movers.is_empty() {
+            None
+        } else {
+            let limit = fixed.map_or(query.max_distance_m, |(t, _, _)| t);
+            let fraction = (time_s / LIVOX_MID360_FRAME_PERIOD_S).clamp(0.0, 1.0);
+            self.movers
+                .nearest(o, d, limit, fraction)
+                .map(|(t, n, material)| (t, n, self.mover_entities[material]))
+        };
+        Ok(moving
+            .or(fixed)
+            .map(|(t, n, entity)| RaycastHit {
+                entity,
                 point_m: query.origin_m + query.direction * t,
                 normal: to_y_up(n),
                 distance_m: t,
@@ -772,6 +801,9 @@ pub struct FrameOut {
     pub truth: Vec<f64>,
     /// Whether the platform ran into something this frame.
     pub collided: bool,
+    /// The movers at the frame's end, 6 numbers each: x y z (the floor under its middle), heading
+    /// (rad), distance travelled along its path (m), speed (m/s).
+    pub movers: Vec<f64>,
 }
 
 impl Sim {
@@ -910,6 +942,50 @@ impl Sim {
         Ok(sim)
     }
 
+    /// Puts people and vehicles into the world (none by default), in place of any before. Call it
+    /// before the first [`Sim::step`]: they start where their specs say.
+    pub fn set_movers(&mut self, spec: &MoversSpec) -> Result<(), String> {
+        let movers = Movers::new(spec, &|x, y, near| self.mover_floor(x, y, near))?;
+        self.caster.mover_entities = movers
+            .reflectivities
+            .iter()
+            .enumerate()
+            .map(|(index, r)| {
+                let entity = spawn_named(&mut self.world, format!("mover/material{index}"));
+                let material = LidarMaterial::new(*r, 0.0, 0.8);
+                self.world.entity_mut(entity).insert(material);
+                entity
+            })
+            .collect();
+        self.caster.movers = movers;
+        self.out.movers = self.mover_states();
+        Ok(())
+    }
+
+    /// The floor a mover stands on: within a step of `near`, or the lowest one.
+    fn mover_floor(&self, x: f64, y: f64, near: Option<f64>) -> Option<f64> {
+        match near {
+            Some(z) => self.floor_within(x, y, z, 0.3),
+            None => self.ground(x, y),
+        }
+        .map(|(z, _)| z)
+    }
+
+    fn mover_states(&self) -> Vec<f64> {
+        let states = self.caster.movers.scanned();
+        states
+            .flat_map(|m| [m.p[0], m.p[1], m.p[2], m.yaw, m.travelled, m.speed])
+            .collect()
+    }
+
+    /// Moves the people and vehicles on by one IMU sample.
+    fn advance_movers(&mut self) {
+        // Out of the caster while they look at the floor in it.
+        let mut movers = std::mem::take(&mut self.caster.movers);
+        movers.advance(DT_S, &|x, y, near| self.mover_floor(x, y, near));
+        self.caster.movers = movers;
+    }
+
     /// The platform's state now (x, y, yaw, speed, turn rate) at the end of the last frame.
     pub fn state(&self) -> [f64; 5] {
         let s = self.state;
@@ -921,8 +997,8 @@ impl Sim {
         &self.out
     }
 
-    /// Distance along a ray from `origin` in `direction` (z-up) to the first surface, if any
-    /// within `max_m`.
+    /// Distance along a ray from `origin` in `direction` (z-up) to the first surface of the world
+    /// that stands still, if any within `max_m`.
     pub fn raycast(&self, origin: [f64; 3], direction: [f64; 3], max_m: f64) -> Option<f64> {
         let n = dot(direction, direction).sqrt();
         if n.is_nan() || n <= 0.0 {
@@ -1079,7 +1155,11 @@ impl Sim {
         // The floor where it would be: no floor within a step (a wall, a drop, a slope too steep)
         // stops it as an obstacle does.
         let floor = self.floor_at(x, y, s.floor_raw);
-        let collided = floor.is_none_or(|f| self.collides(x, y, f));
+        let collided = floor.is_none_or(|f| self.collides(x, y, f))
+            || self
+                .caster
+                .movers
+                .block([s.x, s.y], [x, y], s.floor, o.radius_m);
         let yaw = s.yaw + w * DT_S;
         let (x, y, v, floor_raw) = if collided {
             (s.x, s.y, 0.0, s.floor_raw)
@@ -1137,8 +1217,27 @@ impl Sim {
         let mut poses = Vec::with_capacity(IMU_PER_FRAME + 3);
         poses.extend_from_slice(&self.window);
         let mut collided = false;
-        for _ in 0..IMU_PER_FRAME {
+        let moving = !self.caster.movers.is_empty();
+        if moving {
+            let s = self.state;
+            self.caster.movers.begin_scan();
+            self.caster.movers.decide(&Platform {
+                p: [s.x, s.y, s.floor],
+                yaw: s.yaw,
+                v: s.v,
+                w: s.w,
+                radius: self.options.radius_m,
+            });
+        }
+        for sample in 0..IMU_PER_FRAME {
             collided |= self.advance(v_cmd, w_cmd);
+            if moving {
+                self.advance_movers();
+                // The platform's state is a sample ahead of the scan (see `window`).
+                if sample + 2 == IMU_PER_FRAME {
+                    self.caster.movers.end_scan();
+                }
+            }
             let pose = self.pose(&self.state);
             poses.push(pose);
         }
@@ -1217,6 +1316,7 @@ impl Sim {
             imu,
             truth,
             collided,
+            movers: self.mover_states(),
         };
         &self.out
     }
@@ -1269,6 +1369,20 @@ impl LidarSim {
         let sim = Sim::new_with_mesh(&scene, Some((&input, &table)), options)
             .map_err(|e| JsError::new(&e))?;
         Ok(Self { sim })
+    }
+
+    /// Puts people and vehicles into the world (JSON [`MoversSpec`]), before the first step.
+    #[wasm_bindgen(js_name = setMovers)]
+    pub fn set_movers(&mut self, movers_json: &str) -> Result<(), JsError> {
+        let spec: MoversSpec =
+            serde_json::from_str(movers_json).map_err(|e| JsError::new(&format!("movers: {e}")))?;
+        self.sim.set_movers(&spec).map_err(|e| JsError::new(&e))
+    }
+
+    /// The movers at the end of the last frame, 6 numbers each: x y z (the floor under its
+    /// middle), heading (rad), distance travelled along its path (m), speed (m/s).
+    pub fn movers(&self) -> Vec<f64> {
+        self.sim.out.movers.clone()
     }
 
     /// Whether the platform's footprint at (x, y) would touch an obstacle (for checking a route),
@@ -1326,8 +1440,8 @@ impl LidarSim {
         self.sim.state().to_vec()
     }
 
-    /// Distance from `origin` along `direction` (z-up, 3 numbers each) to the first surface within
-    /// `max_m`, or -1.
+    /// Distance from `origin` along `direction` (z-up, 3 numbers each) to the first surface of
+    /// the world that stands still within `max_m`, or -1.
     pub fn raycast(&self, origin: &[f64], direction: &[f64], max_m: f64) -> f64 {
         if origin.len() != 3 || direction.len() != 3 {
             return -1.0;
@@ -1598,6 +1712,109 @@ mod tests {
             all
         };
         assert_eq!(run(), run());
+    }
+
+    /// A yard with a box that drives past the start at 5 m/s, 4 m to its left.
+    fn passing_van() -> (SceneSpec, MoversSpec) {
+        let yard: SceneSpec =
+            serde_json::from_str(r#"{"boxes":[{"center":[0,0,-0.05],"size":[80,80,0.1]}]}"#)
+                .unwrap();
+        let movers = serde_json::from_str(
+            r#"{"shapes":{"van":{"half_length_m":1.0,"radius_m":1.0,"parts":[
+                 {"type":"taper","z":[0.2,2.2],"x0":[-2,2],"y0":[-1,1],"x1":[-2,2],"y1":[-1,1]}]}},
+               "movers":[{"shape":"van","path":[[-30,4],[30,4],[30,30],[-30,30]],
+                          "start_m":24,"speed_m_s":5}]}"#,
+        )
+        .unwrap();
+        (yard, movers)
+    }
+
+    #[test]
+    fn a_mover_is_scanned_where_it_is_when_each_ray_leaves() {
+        let (yard, spec) = passing_van();
+        let mut sim = Sim::new(
+            &yard,
+            Options {
+                range_noise_m: Some(0.0),
+                ..options([0.0; 3])
+            },
+        )
+        .unwrap();
+        sim.set_movers(&spec).unwrap();
+        assert_eq!(sim.output().movers.len(), 6);
+        let mut from = sim.output().movers[0];
+        let mut on_van = 0;
+        let mut worst_still = 0.0_f64;
+        for _ in 0..10 {
+            let out = sim.step(0.0, 0.0).clone();
+            let to = out.movers[0];
+            assert!((to - from - 0.5).abs() < 0.03, "5 m/s: {}", to - from);
+            for (k, p) in out.world_points.chunks_exact(3).enumerate() {
+                let p = [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])];
+                if p[2] < 0.1 {
+                    continue;
+                }
+                let at = k * POINT_STEP + 18;
+                let ns = f64::from_le_bytes(out.cloud[at..at + 8].try_into().unwrap());
+                let f = (ns - out.stamp_ns as f64) * 1e-8;
+                // How far outside the van it is, with the van at the ray's time and at the end.
+                let off = |x: f64| {
+                    let q = [(p[0] - x).abs() - 2.0, (p[1] - 4.0).abs() - 1.0];
+                    q[0].max(q[1]).max(p[2] - 2.2).abs()
+                };
+                assert!(off(from + f * (to - from)) < 0.02, "{p:?} at {f}");
+                worst_still = worst_still.max(off(to));
+                on_van += 1;
+            }
+            from = to;
+        }
+        assert!(on_van > 3000, "{on_van} points on the van");
+        assert!(worst_still > 0.3, "smeared over the frame: {worst_still}");
+    }
+
+    #[test]
+    fn without_movers_nothing_changes_and_with_them_runs_repeat() {
+        let run = |spec: Option<&MoversSpec>| {
+            let mut sim = Sim::new(&corridor(), options([0.0; 3])).unwrap();
+            if let Some(spec) = spec {
+                sim.set_movers(spec).unwrap();
+            }
+            let mut all = Vec::new();
+            for _ in 0..8 {
+                let out = sim.step(1.0, 0.1);
+                all.push((out.cloud.clone(), out.imu.clone(), out.movers.clone()));
+            }
+            all
+        };
+        let (_, mut spec) = passing_van();
+        assert_eq!(run(None), run(Some(&MoversSpec::default())));
+        spec.movers[0].path = vec![[8.0, 0.8], [14.0, 0.8]];
+        spec.movers[0].start_m = 0.0;
+        let with = run(Some(&spec));
+        assert_eq!(with, run(Some(&spec)));
+        assert_ne!(with[7].0, run(None)[7].0);
+    }
+
+    #[test]
+    fn a_mover_stops_the_platform_which_can_back_away() {
+        let (yard, mut spec) = passing_van();
+        // It stands across the way.
+        spec.movers[0].path = vec![[4.0, -10.0], [4.0, 10.0]];
+        spec.movers[0].start_m = 10.0;
+        spec.movers[0].speed_m_s = 0.0;
+        let mut sim = Sim::new(&yard, options([0.0; 3])).unwrap();
+        sim.set_movers(&spec).unwrap();
+        for _ in 0..80 {
+            sim.step(1.0, 0.0);
+        }
+        assert!(sim.output().collided);
+        let x = sim.state()[0];
+        // The van's near side is at x = 3.
+        assert!((2.5..2.75).contains(&x), "{x}");
+        for _ in 0..30 {
+            sim.step(-1.0, 0.0);
+        }
+        assert!(!sim.output().collided && sim.state()[0] < x - 1.0);
     }
 
     #[test]
