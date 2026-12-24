@@ -1,0 +1,134 @@
+//! The browser legged robot simulator: a Unitree Go2 on RNE's hard-contact quadruped simulation
+//! (`rne_locomotion`), walked by its feedback trot over courses of slopes, steps and bumps.
+
+#![deny(missing_docs)]
+
+pub mod course;
+pub mod sim;
+
+use course::Kind;
+use rne_physics::ColliderShape;
+use serde::Serialize;
+use sim::{Options, Sim};
+use wasm_bindgen::prelude::*;
+
+fn js(error: impl std::fmt::Display) -> JsError {
+    JsError::new(&error.to_string())
+}
+
+/// What the page needs to know once, as JSON: the courses with their levels, the course's size,
+/// start and finish, the step and the limits of the command.
+#[wasm_bindgen]
+pub fn about() -> String {
+    #[derive(Serialize)]
+    struct Course {
+        name: Kind,
+        levels: [f64; 3],
+    }
+    #[derive(Serialize)]
+    struct About {
+        courses: Vec<Course>,
+        size_m: [f64; 2],
+        start_x_m: f64,
+        finish_x_m: f64,
+        dt_s: f64,
+        max_command: [f64; 3],
+    }
+    serde_json::to_string(&About {
+        courses: Kind::ALL
+            .map(|name| Course {
+                name,
+                levels: name.levels(),
+            })
+            .into(),
+        size_m: course::SIZE_M,
+        start_x_m: course::START_X_M,
+        finish_x_m: course::FINISH_X_M,
+        dt_s: sim::DT_S,
+        max_command: sim::MAX_COMMAND,
+    })
+    .expect("plain data")
+}
+
+/// [`Sim`] for JavaScript.
+#[wasm_bindgen]
+pub struct LeggedSim {
+    sim: Sim,
+}
+
+#[wasm_bindgen]
+impl LeggedSim {
+    /// Starts a run from [`Options`] as JSON.
+    #[wasm_bindgen(constructor)]
+    pub fn new(options: &str) -> Result<LeggedSim, JsError> {
+        let options: Options = serde_json::from_str(options).map_err(js)?;
+        Ok(Self {
+            sim: Sim::new(&options).map_err(js)?,
+        })
+    }
+
+    /// See [`Sim::step`].
+    pub fn step(&mut self, steps: usize) -> Result<(), JsError> {
+        self.sim.step(steps).map_err(js)
+    }
+
+    /// See [`Sim::drive`].
+    pub fn drive(&mut self, forward_m_s: f64, left_m_s: f64, turn_rad_s: f64) {
+        self.sim.drive([forward_m_s, left_m_s, turn_rad_s]);
+    }
+
+    /// See [`Sim::walk_course`].
+    #[wasm_bindgen(js_name = walkCourse)]
+    pub fn walk_course(&mut self, speed_m_s: f64) {
+        self.sim.walk_course(speed_m_s);
+    }
+
+    /// See [`Sim::push`].
+    pub fn push(&mut self, forward_n_s: f64, left_n_s: f64) {
+        self.sim.push([forward_n_s, left_n_s]);
+    }
+
+    /// See [`Sim::set_friction`].
+    #[wasm_bindgen(js_name = setFriction)]
+    pub fn set_friction(&mut self, friction: f64) -> Result<(), JsError> {
+        self.sim.set_friction(friction).map_err(js)
+    }
+
+    /// See [`Sim::set_gait`].
+    #[wasm_bindgen(js_name = setGait)]
+    pub fn set_gait(&mut self, period_s: f64, lift_m: f64) {
+        self.sim.set_gait(period_s, lift_m);
+    }
+
+    /// See [`Sim::stand_up`].
+    #[wasm_bindgen(js_name = standUp)]
+    pub fn stand_up(&mut self) -> Result<(), JsError> {
+        self.sim.stand_up().map_err(js)
+    }
+
+    /// [`sim::Status`] as JSON.
+    pub fn status(&mut self) -> Result<String, JsError> {
+        serde_json::to_string(&self.sim.status().map_err(js)?).map_err(js)
+    }
+
+    /// See [`Sim::poses`].
+    pub fn poses(&self) -> Result<Vec<f32>, JsError> {
+        self.sim.poses().map_err(js)
+    }
+
+    /// The course's height samples in metres: rows of samples along +x, the first row at the
+    /// largest y.
+    pub fn heights(&self) -> Vec<f32> {
+        match self.sim.plant().terrain() {
+            ColliderShape::HeightField { heights_m, .. } => {
+                heights_m.iter().map(|height| *height as f32).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Samples in one row of [`Self::heights`].
+    pub fn columns(&self) -> usize {
+        (course::SIZE_M[0] / course::CELL_M).round() as usize + 1
+    }
+}

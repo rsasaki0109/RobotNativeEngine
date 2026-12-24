@@ -7,12 +7,14 @@ on:
       - "web/vio_sim/**"
       - "web/lidar_sim/**"
       - "web/robot_sim/**"
+      - "web/legged_sim/**"
       - "web/bridge/**"
       - "web/portal/**"
       - "assets/environments/voxel51_drjohnson_3dgs/**"
       - "crates/**"
       - "third_party/rapier3d/**"
       - "assets/robots/g1_description/**"
+      - "assets/robots/go2_description/**"
       - ".github/workflows/pages.yml"
   pull_request:
     paths:
@@ -20,12 +22,14 @@ on:
       - "web/vio_sim/**"
       - "web/lidar_sim/**"
       - "web/robot_sim/**"
+      - "web/legged_sim/**"
       - "web/bridge/**"
       - "web/portal/**"
       - "assets/environments/voxel51_drjohnson_3dgs/**"
       - "crates/**"
       - "third_party/rapier3d/**"
       - "assets/robots/g1_description/**"
+      - "assets/robots/go2_description/**"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -53,6 +57,7 @@ jobs:
             web/rne_web_viewer
             web/lidar_sim/sensor
             web/robot_sim/sim
+            web/legged_sim/sim
           shared-key: g1-web
       - uses: taiki-e/install-action@v2
         with:
@@ -92,6 +97,13 @@ jobs:
           cargo test --locked --release
       - name: Check the mobile manipulator simulator
         working-directory: web/robot_sim/sim
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --release --all-targets -- -D warnings
+          cargo clippy --locked --release --target wasm32-unknown-unknown -- -D warnings
+          cargo test --locked --release
+      - name: Check the legged robot simulator
+        working-directory: web/legged_sim/sim
         run: |
           cargo fmt --all --check
           cargo clippy --locked --release --all-targets -- -D warnings
@@ -162,6 +174,17 @@ jobs:
           mkdir -p site/robot_sim/bridge && cp web/bridge/*.py site/robot_sim/bridge/
           test -f site/robot_sim/pkg/rne_robot_sim_bg.wasm
           test -f site/robot_sim/vendor/three.js
+      # A Unitree Go2 on courses of terrain: rne_locomotion's physics and gait built with
+      # wasm-bindgen; the page is plain JavaScript.
+      - name: Build the legged robot simulator
+        run: |
+          web/legged_sim/build.sh
+          node --check web/legged_sim/app.js
+          node --test web/legged_sim/legged_sim.test.mjs
+          mkdir -p site/legged_sim
+          cp -r web/legged_sim/index.html web/legged_sim/app.js web/legged_sim/pkg site/legged_sim/
+          test -f site/legged_sim/pkg/rne_legged_sim_bg.wasm
+          test -f site/legged_sim/pkg/models/base.glb
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site
