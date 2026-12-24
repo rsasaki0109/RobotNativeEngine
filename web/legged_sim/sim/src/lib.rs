@@ -9,6 +9,7 @@ pub mod lidar;
 pub mod nav;
 pub mod odometry;
 pub mod own;
+pub mod own_nav;
 pub mod sim;
 
 use course::Kind;
@@ -75,6 +76,7 @@ pub fn about() -> String {
 pub struct LeggedSim {
     sim: Sim,
     imu: Vec<f64>,
+    arrays: Vec<u8>,
 }
 
 #[wasm_bindgen]
@@ -86,6 +88,7 @@ impl LeggedSim {
         Ok(Self {
             sim: Sim::new(&options).map_err(js)?,
             imu: Vec::new(),
+            arrays: Vec::new(),
         })
     }
 
@@ -189,13 +192,7 @@ impl LeggedSim {
     #[wasm_bindgen(js_name = ownFrame)]
     pub fn own_frame(&mut self) -> Option<String> {
         let (frame, samples) = self.sim.own_frame()?;
-        self.imu = samples
-            .iter()
-            .flat_map(|sample| {
-                let (a, g) = (sample.accel_m_s2, sample.gyro_rad_s);
-                [sample.time_s, a.x, a.y, a.z, g.x, g.y, g.z]
-            })
-            .collect();
+        self.keep_imu(&samples);
         Some(serde_json::to_string(&frame).expect("plain data"))
     }
 
@@ -211,6 +208,45 @@ impl LeggedSim {
     pub fn own_reply(&mut self, reply: &str) -> Result<(), JsError> {
         let reply = serde_json::from_str(reply).map_err(js)?;
         self.sim.own_reply(&reply).map_err(js)
+    }
+
+    /// See [`Sim::set_own_nav`].
+    #[wasm_bindgen(js_name = setOwnNav)]
+    pub fn set_own_nav(&mut self, own: bool) -> bool {
+        self.sim.set_own_nav(own)
+    }
+
+    /// See [`Sim::own_nav_frame`]: `undefined`, or [`own_nav::Info`] as JSON; its IMU samples are
+    /// then in [`Self::own_imu`], and its arrays in [`Self::own_arrays`].
+    #[wasm_bindgen(js_name = ownNavFrame)]
+    pub fn own_nav_frame(&mut self) -> Option<String> {
+        let (info, arrays, samples) = self.sim.own_nav_frame()?;
+        self.keep_imu(&samples);
+        self.arrays = arrays;
+        Some(serde_json::to_string(&info).expect("plain data"))
+    }
+
+    /// The bytes of the arrays of the last [`Self::own_nav_frame`], one after the other.
+    #[wasm_bindgen(js_name = ownArrays)]
+    pub fn own_arrays(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.arrays)
+    }
+
+    /// See [`Sim::own_nav_reply`]; `reply` is [`own_nav::Reply`] as JSON.
+    #[wasm_bindgen(js_name = ownNavReply)]
+    pub fn own_nav_reply(&mut self, reply: &str) -> Result<(), JsError> {
+        let reply = serde_json::from_str(reply).map_err(js)?;
+        self.sim.own_nav_reply(reply).map_err(js)
+    }
+
+    fn keep_imu(&mut self, samples: &[own::ImuSample]) {
+        self.imu = samples
+            .iter()
+            .flat_map(|sample| {
+                let (a, g) = (sample.accel_m_s2, sample.gyro_rad_s);
+                [sample.time_s, a.x, a.y, a.z, g.x, g.y, g.z]
+            })
+            .collect();
     }
 
     /// See [`Sim::begin_tally`].

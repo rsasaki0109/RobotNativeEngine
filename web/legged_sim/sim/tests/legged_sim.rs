@@ -1,6 +1,7 @@
 use rne_legged_sim::course::{self, Kind};
 use rne_legged_sim::nav::State;
 use rne_legged_sim::own::{about, ImuSample, Reply};
+use rne_legged_sim::own_nav::{self, Progress, Task};
 use rne_legged_sim::sim::{Options, Phase, Sim, Status};
 
 fn sim(course: Kind, level: f64) -> Sim {
@@ -237,7 +238,8 @@ fn finds_its_way_upstairs_and_back() {
         let status = sim.status().unwrap();
         assert_eq!(status.phase, Phase::Up, "{status:?}");
         let nav = status.nav.unwrap();
-        assert!(nav.error_m < 0.45, "off by {} m", nav.error_m);
+        let error_m = nav.error_m.unwrap();
+        assert!(error_m < 0.45, "off by {error_m} m");
         // The stairs are the short way.
         if (1.6..3.0).contains(&status.position_m[0]) {
             assert!(status.position_m[1] > 0.5, "{:?}", status.position_m);
@@ -292,6 +294,100 @@ fn gives_up_on_a_place_without_a_way() {
     house.drive([0.0, 0.0, 0.5]);
     assert_eq!(house.status().unwrap().nav.unwrap().state, State::Idle);
     assert!(!sim(Kind::Flat, 0.0).go_to([0.0, 0.0], 0.5));
+}
+
+#[test]
+fn your_own_navigation_gets_every_reading_and_steers() {
+    let mut sim = sim(Kind::House, 6.0);
+    assert!(sim.own_nav_frame().is_none(), "the built-in one navigates");
+    assert!(sim.set_own_nav(true));
+    assert!(sim.own_nav_frame().is_none(), "nothing was measured yet");
+    sim.step(50).unwrap();
+    let (info, bytes, imu) = sim.own_nav_frame().unwrap();
+    assert_eq!((info.task, info.goal, imu.len()), (Task::Idle, None, 50));
+    let shapes = info.arrays.clone().map(|array| array.shape);
+    assert_eq!(shapes[..4], [[50, 7], [50, 12], [50, 12], [50, 4]]);
+    let points = shapes[4][0];
+    assert!((3000..6700).contains(&points), "{points} points");
+    assert_eq!(
+        bytes.len(),
+        8 * 50 * 7 + 4 * (50 * (12 + 12 + 4) + 4 * points)
+    );
+    // The last point was measured in the last step.
+    let row = f32::from_le_bytes(bytes[bytes.len() - 4..].try_into().unwrap());
+    assert_eq!(row, 49.0);
+
+    // The map starts where the robot stands, not where the course does.
+    assert!(sim.go_to([course::START_X_M + 2.0, 1.0], 0.6));
+    sim.step(50).unwrap();
+    let (info, ..) = sim.own_nav_frame().unwrap();
+    let goal = info.goal.unwrap();
+    assert!((goal[0] - 2.0).abs() < 0.05 && (goal[1] - 1.0).abs() < 0.05);
+    assert_eq!((info.task, info.speed), (Task::Goto, 0.6));
+    let ahead = own_nav::Reply {
+        command: Some([0.4, 0.0, 0.0]),
+        pose: Some([0.1, 0.0, 0.0]),
+        path: Some(vec![[0.0, 0.0], goal]),
+        ..own_nav::Reply::default()
+    };
+    sim.own_nav_reply(ahead.clone()).unwrap();
+    sim.step(1500).unwrap();
+    let status = sim.status().unwrap();
+    assert!((status.measured[0] - 0.4).abs() < 0.08, "{status:?}");
+    let nav = status.nav.unwrap();
+    assert_eq!(nav.state, State::Walking);
+    // It believed to be 10 cm further than it was, and the odometry carries that on.
+    let error_m = nav.error_m.unwrap();
+    assert!((0.05..0.2).contains(&error_m), "{error_m}");
+
+    // An answer to the goal before does not end the new one.
+    sim.own_nav_frame().unwrap();
+    sim.go_to([-6.0, 1.0], 0.5);
+    let done = own_nav::Reply {
+        status: Some(Progress::Done),
+        ..own_nav::Reply::default()
+    };
+    sim.own_nav_reply(done.clone()).unwrap();
+    assert_eq!(sim.status().unwrap().nav.unwrap().state, State::Walking);
+    sim.step(50).unwrap();
+    sim.own_nav_frame().unwrap();
+    let failed = own_nav::Reply {
+        status: Some(Progress::Failed),
+        reason: Some("lost".to_owned()),
+        ..own_nav::Reply::default()
+    };
+    sim.own_nav_reply(failed).unwrap();
+    let nav = sim.status().unwrap().nav.unwrap();
+    assert_eq!(
+        (nav.state, nav.reason.as_deref()),
+        (State::Failed, Some("lost"))
+    );
+    sim.step(1500).unwrap();
+    assert!(!sim.status().unwrap().stepping, "it stands");
+
+    let wrong = own_nav::Reply {
+        command: Some([f64::NAN, 0.0, 0.0]),
+        ..own_nav::Reply::default()
+    };
+    assert!(sim.own_nav_reply(wrong).is_err());
+    // The built-in one takes over again, and other courses have none.
+    assert!(sim.set_own_nav(false));
+    assert!(sim.own_nav_frame().is_none());
+    assert!(!self::sim(Kind::Flat, 0.0).set_own_nav(true));
+}
+
+#[test]
+fn your_own_navigation_stays_in_charge_after_a_fall() {
+    let mut sim = sim(Kind::House, 6.0);
+    sim.set_own_nav(true);
+    sim.push([0.0, 80.0]);
+    sim.step(1500).unwrap();
+    assert_eq!(sim.status().unwrap().phase, Phase::Fallen);
+    assert!(sim.own_nav_frame().is_none());
+    sim.stand_up().unwrap();
+    sim.step(50).unwrap();
+    let (info, _, imu) = sim.own_nav_frame().unwrap();
+    assert_eq!((info.resets, imu.len()), (1, 50));
 }
 
 /// Stands with your own gait's commands, 100 answers a second, for `seconds`.

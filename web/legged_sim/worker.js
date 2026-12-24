@@ -1,4 +1,4 @@
-// The simulation (pkg/, Rust) and the connection to your own gait, away from the drawing: a slow
+// The simulation (pkg/, Rust) and the connection to your own program, away from the drawing: a slow
 // graphics card then slows neither. The evaluation (bench.js) runs here too, on simulations of its own.
 importScripts('pkg/rne_legged_sim.js', 'pkg/bridge_client.js', 'bridge.js', 'bench.js');
 
@@ -23,7 +23,7 @@ let last = performance.now();
 let posted = 0;
 let navPosted = 0;
 let mapPosted = 0;
-// While `url` is set your program has the motors; `link` is the connection once it is made.
+// While `url` is set your program walks the robot or navigates; `link` is the connection once it is made.
 let own = { url: null };
 /** The evaluation running: { link: the connection of its run }. `sim` is null meanwhile. */
 let bench = null;
@@ -74,25 +74,28 @@ function start(options, gait) {
   if (own.url !== null) connect(own.url);  // one connection for each run
 }
 
-/** The built-in gait takes over; `error`: why, if you did not ask for it. */
+/** The built-in gait and navigation take over; `error`: why, if you did not ask for it. */
 function drop(error = '') {
-  const { gait } = own;
+  const { program, link } = own;
   own = { url: null };
-  if (gait) gait.close();
-  if (sim) sim.setOwn(false);
+  if (program) program.close();
+  if (sim && link) {
+    if (link.kind === 'gait') sim.setOwn(false);
+    else sim.setOwnNav(false);
+  }
   tell({ error });
 }
 async function connect(url) {
-  if (own.gait) own.gait.close();
+  if (own.program) own.program.close();
   const mine = own = { url };
   tell();
   try {
-    mine.gait = new LeggedSimBridge.BridgeGait(url, WebSocket);
-    const name = await mine.gait.start(JSON.parse(sim.ownInfo()));
+    mine.program = new LeggedSimBridge.BridgeProgram(url, WebSocket);
+    const name = await mine.program.start(JSON.parse(sim.ownInfo()));
     if (own !== mine) return;
-    sim.setOwn(true);
-    Object.assign(mine, { link: mine.gait, next: 0, ms: null });
-    tell({ name, hz: Math.round(1 / (mine.link.steps * dt)) });
+    mine.program.take(sim);
+    Object.assign(mine, { link: mine.program, next: 0, ms: null });
+    tell({ name, kind: mine.link.kind, hz: Math.round(1 / (mine.link.steps * dt)) });
   } catch (error) {
     if (own === mine) drop(error.message);
   }
@@ -135,15 +138,16 @@ function endBench() {
   bench = null;
 }
 /** Runs the evaluation as fast as it goes, showing it meanwhile. The page starts a run after it. */
-async function runBench(seeds) {
+async function runBench(seeds, about) {
   endBench();
   const mine = bench = { link: null };
   const { url } = own;
-  if (own.gait) own.gait.close();
+  const kind = own.link && own.link.kind;
+  if (own.program) own.program.close();
   own = { url };  // start() connects anew
   if (sim) sim.free();
   sim = null;
-  const items = LeggedSimBench.plan({ seeds, own: url !== null });
+  const items = LeggedSimBench.plan({ seeds, own: kind === about, tasks: LeggedSimBench.TASKS_OF[about] });
   try {
     for (const [index, item] of items.entries()) {
       postMessage({ type: 'bench', index, count: items.length, item: { task: item.task.name, own: item.own } });
@@ -189,7 +193,7 @@ onmessage = ({ data: m }) => {
     if (m.type === 'start') start(m.options, m.gait);
     else if (m.type === 'rate') rate = m.rate;
     else if (m.type === 'pause') ({ paused, hidden } = m);
-    else if (m.type === 'bench') runBench(m.seeds);
+    else if (m.type === 'bench') runBench(m.seeds, m.about);
     else if (m.type === 'own' && m.url === null) drop();
     else if (m.type === 'own') connect(m.url);
     else if (m.type === 'call' && CALLS.includes(m.name) && sim) {
