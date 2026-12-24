@@ -2099,10 +2099,47 @@ prove little):
   view where a revisit failed was flown to again.
 - The mean over the three drones went from 0.56 to 0.47 m, but drone 1 got
   worse. Its last two revisits, from 214 to 255 s, reached their views and
-  matched nothing, and it was about 1.1 m off when it went to land. Why they
-  did not match has not been looked into.
+  matched nothing, and it was about 1.1 m off when it went to land. The
+  next section has why.
 - The map after the joint solve is no better, and less was seen. Drone 1
   looked at 7 views after 130 s, against 20 in the flight before.
+
+#### At the right place, and too few points
+
+Drone 1's last two revisits of that flight hovered at their views for 7 s and
+matched nothing in ten tries. To see why, the camera images were rendered
+again at the recorded true poses and matched with visloc-rs offline.
+
+- **It was in the right place.** At the first view it was 0.2 to 0.4 m from
+  where drone 3 had taken the picture, at the second 1.2 m, facing within 2
+  and 7 degrees.
+- **The drift was not the cause.** A guess at the true pose matched no better
+  than the one from the estimates.
+- **The pictures show mostly dark paving.** Typically 8 to 19 points agreed,
+  where a match needs 20. Those poses were mostly 0.05 to 0.25 m off, so the
+  matches were right but too thin.
+
+Two limits throw most points away. The corner detector keeps only corners
+above 1% of the strongest in the image, and a roof edge against the sky is
+much stronger than the paving. And points of the other drone's picture more
+than 40 m away are not used, though its depth reaches 65 m.
+
+Share of the hover frames (two a second) with 20 points or more, and of all
+151 pairs near each other in the images rendered:
+
+| corners kept above | points up to | first view | second view | all near pairs | worst error at 20 to 30 points |
+| --- | --- | --- | --- | --- | --- |
+| 1% (now) | 40 m (now) | 1 of 16 | 0 of 14 | 18% | 0.48 m |
+| 1% | 64 m | 9 of 16 | 0 of 14 | 32% | 0.30 m |
+| 0.3% | 40 m | 16 of 16 | 6 of 14 | 46% | 1.06 m |
+| 0.3% | 64 m | 16 of 16 | 12 of 14 | 62% | 0.44 m |
+| 0.1% | 64 m | 16 of 16 | 13 of 14 | 72% | 0.46 m |
+
+Of 955 pairs of images of different places, none agreed on more than 7
+points in any row. So 0.3% with 64 m finds both matches without letting wrong
+ones in. The distance is an option of the server already (`--match-depth`);
+the corner limit is not. The images are of one flight, and nothing has been
+changed or flown with this yet.
 
 ## Decisions
 
