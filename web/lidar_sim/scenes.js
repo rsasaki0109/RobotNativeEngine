@@ -7,7 +7,7 @@
 // rises from top[0] at x[0] to top[1] at x[1] (a mesh to the sensor crate, gltf.js sceneSim). Each
 // scene has a closed route the autopilot follows; it starts at route[0] facing route[1] and comes
 // back past the start, so the SLAM can close loops. A route point's third value is the floor's
-// height there, for scenes with more than one storey (`storey_m`).
+// height there, for scenes with more than one storey (`storey_m`). `outdoor` gives daylight and a sky.
 //
 // Everything is built from a seeded generator, so a scene is the same on every load.
 (function (root, factory) {
@@ -245,6 +245,7 @@
       id: 'campus',
       name: { en: 'Campus (outdoors)', ja: 'キャンパス（屋外）' },
       model: 'models/campus.glb',  // models/src/make_campus.py
+      outdoor: true,
       ...b.build(),
       bounds: [-20, -10, 120, 95],
       drawBelow: Infinity,
@@ -361,6 +362,7 @@
       id: 'garage',
       name: { en: 'Parking garage (3 storeys)', ja: '立体駐車場（3 層）' },
       model: 'models/garage.glb',  // models/src/make_garage.py
+      outdoor: true,
       ...b.build(),
       bounds: [X0 - 1, Y0 - 1, X1 + 1, Y1 + 1],
       drawBelow: Infinity,

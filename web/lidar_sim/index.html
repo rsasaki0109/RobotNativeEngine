@@ -117,7 +117,7 @@
     <select id="drive"><option value="auto" data-i18n="drive_auto">Autopilot along the route</option><option value="manual" data-i18n="drive_manual">Manual (W A S D or arrow keys)</option></select></div>
   <div class="row"><label for="laps" data-i18n="laps">Laps</label><output id="laps-out"></output><input id="laps" type="range" min="1" max="3" step="1" value="2"></div>
   <div class="row"><label for="model" data-i18n="model">3D model</label>
-    <select id="model"><option value="" data-i18n="model_none">None: boxes and cylinders</option><option value="bundled" data-i18n="model_bundled">The scene's model</option><option value="file" data-i18n="model_file">From a .glb file…</option></select>
+    <select id="model"><option value="" data-i18n="model_none">None: boxes and cylinders</option><option value="bundled" data-i18n="model_bundled" selected>The scene's model</option><option value="file" data-i18n="model_file">From a .glb file…</option></select>
     <input id="model-file" type="file" accept=".glb,model/gltf-binary" hidden>
     <span class="hint" id="model-info"></span></div>
   <div class="row check"><input id="model-keep" type="checkbox"><label for="model-keep" data-i18n="model_keep">Keep the boxes and cylinders as well as the model</label></div>
@@ -161,6 +161,7 @@
   <h2 data-i18n="h_view">View</h2>
   <div class="row"><label for="camera" data-i18n="camera">Camera</label>
     <select id="camera"><option value="chase" data-i18n="cam_chase">Behind the platform</option><option value="orbit" data-i18n="cam_orbit">Orbit (drag to turn)</option><option value="top" data-i18n="cam_top">From above</option></select></div>
+  <div class="row check"><input id="rich" type="checkbox" checked><label for="rich" data-i18n="rich">Shadows and reflections</label><span class="hint" id="rich-note"></span></div>
   <div class="row check"><input id="show-world" type="checkbox" checked><label for="show-world" data-i18n="show_world">Scene geometry</label></div>
   <div class="row check"><input id="show-scan" type="checkbox" checked><label for="show-scan" data-i18n="show_scan">Current scan</label></div>
   <div class="row check"><input id="show-map" type="checkbox" checked><label for="show-map" data-i18n="show_map">SLAM map</label></div>
