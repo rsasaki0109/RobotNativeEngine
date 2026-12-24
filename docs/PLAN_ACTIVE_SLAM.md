@@ -1977,6 +1977,51 @@ The same program flown a second time:
 What is left is the score, which does not count what else is unseen around a
 view.
 
+###### What is unseen around a view, and a drone in a yard
+
+Tried on flights at the true pose. They are faster now: depth is cast
+through the 25 cm collision grid instead of rendered (95% of the rays end
+within 0.6 m of the rendered depth) and texture is taken per voxel from the
+images of three full flights. Four at once take 5 minutes, where three took
+25. There are no meetings and no drift in them. This is not in the example.
+
+First, how to measure what is unseen around a place, against the truth:
+
+| measure, in squares of 40 to 60 m | correlation with the unseen surface |
+| --- | --- |
+| frontier voxels | -0.5 to -0.6 |
+| columns with nothing occupied yet | 0.76 to 0.82 |
+
+An unseen column holds about three surface voxels, all through the flight.
+Then a score with the columns within 15, 25 or 35 m added, over the time
+to look at them too. None of eight settings saw more than the score as it
+is, over four sets of pads (0.0 to -3.6 points at the end), so it is not in
+the example.
+
+The reason for much of what is not seen was elsewhere. In the last six full
+flights drone 2 stopped exploring after 94 to 134 s, the others after 241 s
+or more. Its pad was in a yard with walls on all sides up to the top of the
+map: no way out keeps the planner's 3 m from them. The pads were the clear
+spots nearest the centre, and nothing asked for a way out. Now a drone over
+its pad must be in the largest connected part of the flying space.
+
+Eight flights at the true pose from different pads, before and after (the
+first and the fifth have the same pads):
+
+| | before | after |
+| --- | --- | --- |
+| 3D surface seen at 200 s, mean | 33.3% | 48.5% |
+| 3D surface seen when explored, mean | 40.7% | 58.7% |
+| the same, from the default pads (two flights) | 51.7, 53.4% | 57.2, 57.2% |
+| 45% seen, from the default pads | 213 s | 166 s |
+| drones that stopped before 150 s | 12 of 24 | 0 of 24 |
+| collisions | 0 | 0 |
+
+The mean gain is larger than from the default pads because other starts had
+two drones in yards. The score with the columns, flown again from the new
+pads in two settings, gave 58.7 and 56.5%: still no gain. A full flight with
+visloc-rs has not been flown from the new pads.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
