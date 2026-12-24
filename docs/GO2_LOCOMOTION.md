@@ -73,7 +73,7 @@ rate; example 130 steers it to waypoints):
   lifted arc tracked by Cartesian PD, `τ = Jᵀ(Kp·e − Kd·v)`;
 * a heading loop turns heading error into the yaw-rate command.
 
-Measured: held headings 0.010 rad RMS, worst 0.047 rad; every segment ends
+Measured: held headings 0.010 rad RMS, worst 0.048 rad; every segment ends
 within 0.01 rad of its command; 10.8 m walked along the facing; the body never
 below 0.306 m. A walk eases its command in over its first second
 (`UnitreeGo2ModelTrot::with_command_ease_in_s(1.0)`, off by default): on the
@@ -88,7 +88,10 @@ runs in CI.
 The hip-height springs leave the trunk about 6 degrees nose-down at 0.5 m/s.
 `UnitreeGo2ModelTrot::with_level_trunk()` (off by default) integrates the pitch
 into a fore-aft lift trim, which brings the mean to −0.4 degrees within eight
-seconds; the README capture (example 38) uses it.
+seconds; examples 38 and 126 use it. The Mid-360 examples (130, 131) keep the
+lean, with which the sensor matches the real recordings slightly better, and so
+does the door example (132), whose push on the leaf is tuned to that stance: with
+the trim it stalls at `PushOpen`.
 
 ## Speed
 
