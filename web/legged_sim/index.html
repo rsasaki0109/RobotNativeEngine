@@ -84,6 +84,7 @@
     .hud .more { display: none; }
     main { grid-row: 1; } aside { grid-row: 2; border-right: 0; border-top: 1px solid var(--line); }
   }
+  #own-url { grid-column: 1 / -1; width: 100%; background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-family: var(--mono); font-size: 12px; }
   canvas.chart { width: 100%; height: 84px; display: block; background: #0b0d0f; border: 1px solid var(--line); border-radius: 6px; }
   .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 6px; }
   .pad button { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 8px 4px; cursor: pointer; font-size: 13px; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -147,11 +148,24 @@
   <div class="row"><label for="period" data-i18n="period">Time for one stride</label><output id="period-out"></output>
     <input type="range" id="period" min="0.26" max="0.6" step="0.02" value="0.36"></div>
 
+  <h2 data-i18n="h-own">Your own gait</h2>
+  <div class="row"><label for="own-url" data-i18n="own-url">Its address</label>
+    <input id="own-url" type="text" value="ws://localhost:8765" spellcheck="false" autocomplete="off"></div>
+  <div class="buttons"><button type="button" id="own">Connect</button></div>
+  <p class="job" id="own-state" aria-live="polite"></p>
+  <p class="hint"><span data-i18n="own-hint">A program on your machine gets the joints, the IMU and the feet's forces up to 500 times
+    a second and commands the 12 motors in place of the built-in gait. It is never sent the true position or speed. To try it, save
+    these two in one folder and run trot_gait.py (it needs numpy):</span>
+    <a href="bridge/rne_bridge.py" download>rne_bridge.py</a>,
+    <a href="bridge/trot_gait.py" download>trot_gait.py</a> ·
+    <a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md#your-own-gait" data-i18n="own-protocol">Protocol</a></p>
+
   <h2 data-i18n="h-speed">Speed</h2>
   <canvas id="speeds" class="chart"></canvas>
   <div class="legend">
     <span><i style="background:#9aa3ac"></i><span data-i18n="l-asked">Asked for</span></span>
     <span><i style="background:#6cc48a"></i><span data-i18n="l-measured">Measured</span></span>
+    <span id="l-estimate" hidden><i style="background:#5aa9f0"></i><span data-i18n="l-estimate">Your gait's estimate</span></span>
     <span data-i18n="l-span">Forward, last 10 s</span>
   </div>
 
@@ -164,7 +178,7 @@
     <button type="button" id="forces" class="on" data-i18n="forces">Show ground forces</button>
   </div>
   <p class="note" data-i18n="note">Physics and gait are RNE's Rust crate rne_locomotion, compiled to WebAssembly. The robot moves only by its
-    12 joint motors, within their torque limits, and its feet hold only by friction. The gait knows the body's true position,
+    12 joint motors, within their torque limits, and its feet hold only by friction. The built-in gait knows the body's true position,
     speed and lean, but not the ground ahead. The same settings give the same run.</p>
 </aside>
 <main>
@@ -183,7 +197,6 @@
   </div>
   <div id="error" hidden></div>
 </main>
-<script src="pkg/rne_legged_sim.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>

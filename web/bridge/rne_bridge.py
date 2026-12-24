@@ -20,6 +20,10 @@ odometry, the map and the goal, and returns (speed, turn rate). With
 `tasks = ("pick", "place", "fetch")` it gets those jobs instead, with the hand
 camera and the joints, and moves the arm.
 
+In web/legged_sim it walks the robot: its frame() gets the joints, the IMU and the feet's
+forces, and returns a dict with the motors' commands. `rate_hz = 250` asks for that
+many frames a second.
+
 Run as a script it answers every frame with the identity: a check of the connection.
 """
 
@@ -42,7 +46,8 @@ POINT_STEP = 26
 KIND_LIDAR_IMU = 1
 KIND_CAMERA_IMU = 2
 KIND_ROBOT = 3
-ROBOT_KEYS = {"command", "drive_to", "arm", "hand", "gripper", "status", "reason", "note", "path", "pose"}
+ROBOT_KEYS = {"command", "drive_to", "arm", "hand", "gripper", "status", "reason", "note", "path", "pose",
+              "q", "dq", "kp", "kd", "tau", "velocity"}
 MAX_MESSAGE = 64 * 1024 * 1024
 # Any web page can try to connect to a local port, so only these pages may.
 PAGES_ORIGIN = "https://rsasaki0109.github.io"
@@ -73,7 +78,7 @@ class Frame:
         if self.kind == KIND_ROBOT:
             self.info = json.loads(data[points_at:points_at + self.width])
             at = points_at + self.width
-            for a in self.info["arrays"]:
+            for a in self.info.get("arrays", ()):
                 self._arrays[a["name"]] = (a["dtype"], a["shape"], at)
                 n = int(a["dtype"][2:])
                 for size in a["shape"]:
@@ -229,7 +234,7 @@ def answer(result, frame):
             if key == "path" and value is not None:
                 value = [[float(v) for v in p] for p in value]
             elif value is not None and not isinstance(value, str):
-                value = [float(v) for v in value]
+                value = [float(v) for v in value] if hasattr(value, "__len__") else float(value)
             reply[key] = value
         return reply
     reply = {"type": "result", "seq": frame.seq, "pose": None}
@@ -251,6 +256,8 @@ def _session(ws, factory, name):
     ready = {"type": "ready", "protocol": PROTOCOL, "version": VERSION, "name": name}
     if getattr(estimator, "tasks", None):
         ready["tasks"] = list(estimator.tasks)
+    if getattr(estimator, "rate_hz", None):
+        ready["rate_hz"] = estimator.rate_hz
     ws.send_json(ready)
     frames = 0
     try:

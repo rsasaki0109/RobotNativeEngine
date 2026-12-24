@@ -1,13 +1,15 @@
-# Bridge for your own estimator or navigation
+# Bridge for your own estimator, navigation or gait
 
-Runs your own estimator or navigation against RNE's browser simulators. The page
+Runs your own estimator, navigation or gait against RNE's browser simulators. The page
 connects to a program on your machine over a WebSocket, sends it each frame of
 sensor data, waits for the answer, and measures it against the exact truth, which
 it never sends. For estimators, [`web/lidar_sim`](../lidar_sim/README.md) (a LiDAR and an IMU) and
 [`web/vio_sim`](../vio_sim/README.md) (a camera and an IMU) take
 a pose. For navigation, [`web/robot_sim`](../robot_sim/README.md) (a wheeled robot
 in an apartment or an office) takes a speed and a turn rate; for picking and
-placing it also takes where the hand goes.
+placing it also takes where the hand goes. For walking,
+[`web/legged_sim`](../legged_sim/README.md) (a Unitree Go2) takes a command for
+each motor.
 
 - `rne_bridge.py`: the server's side, in Python 3.9 or later with no
   dependencies. Run as a script, it answers every frame with the start pose: a
@@ -20,6 +22,8 @@ placing it also takes where the hand goes.
   dynamic window, and frontiers to explore).
 - `pick_place.py`: an example for `robot_sim` in numpy (finds a cube by its
   colour, grasps it with the arm and puts it down elsewhere).
+- `trot_gait.py`: an example for `legged_sim` in numpy (estimates its speed from
+  legs and IMU, and trots).
 - `testing.mjs`: runs these from the simulators' tests.
 
 ## Use it
@@ -30,6 +34,7 @@ python3 web/bridge/ndt_lio.py      # for lidar_sim
 python3 web/bridge/msckf_vio.py    # for vio_sim
 python3 web/bridge/dwa_nav.py      # for robot_sim: navigation
 python3 web/bridge/pick_place.py   # for robot_sim: pick and place
+python3 web/bridge/trot_gait.py    # for legged_sim
 ```
 
 Open the [LiDAR SLAM simulator](https://rsasaki0109.github.io/RobotNativeEngine/lidar_sim/),
@@ -38,7 +43,9 @@ set **Odometry** to **Your own estimator (WebSocket)** and press **Start**; in t
 set **Estimator** to **Your own (WebSocket)**; in the
 [mobile manipulator one](https://rsasaki0109.github.io/RobotNativeEngine/robot_sim/),
 press **Connect** under **Your own program** and click a goal, or choose a cube
-to fetch for `pick_place.py`. The pages also offer the files for download. Run
+to fetch for `pick_place.py`; in the
+[legged robot one](https://rsasaki0109.github.io/RobotNativeEngine/legged_sim/),
+press **Connect** under **Your own gait** and walk. The pages also offer the files for download. Run
 one program at a time, or give each its own `--port`.
 
 Your own estimator is a class with one method:
@@ -178,6 +185,32 @@ sent; they have to be found in the images. `pick_place.py` does all of it. To sc
 yours against RNE's, see
 [the evaluation](../robot_sim/README.md#evaluate-pick-and-place).
 
+## Your own gait
+
+The same class, for `legged_sim`. This one stands, pressing back when it is
+pushed down:
+
+```python
+import rne_bridge
+
+class MyGait:
+    rate_hz = 100                       # 50, 100, 125, 250 or 500 frames a second
+    def __init__(self, start):          # start["robot"]: joints, legs, mass, limits
+        self.stand = start["robot"]["stand_q"]
+    def frame(self, frame):
+        info = frame.info               # command, q, dq, tau, foot_force, attitude, resets
+        stamps, accel, gyro = frame.imu_array()   # since the last frame, at 500 Hz
+        return {"q": self.stand, "kp": 100, "kd": 3}
+
+rne_bridge.serve(MyGait, name="my gait")
+```
+
+`trot_gait.py` has what a walking one needs besides: the legs' forward and
+inverse kinematics, a speed estimate and the timing of the steps. Your gait is never
+told how fast it really goes: return its own estimate as `velocity`, and the page
+draws it next to the truth. After each fall you set the robot back on its feet, `resets` has
+grown: start anew.
+
 ## Protocol, version 1
 
 One WebSocket is one run. Text messages are JSON objects; numbers in binary
@@ -203,9 +236,18 @@ messages are little-endian.
      joint angles, and `carry_hand`, where the hand is in the pose `carry`),
      `gripper` (`max_gap_m`), `hand_camera` (`width`, `height`, `range_max_m`),
      and `items`: each cube's `name`, colour as `rgb`, and edge `size_m`.
+   - `legged_sim`: `imu` (with the noise of one sample and the standard deviation
+     of the biases), `rates_hz` and `default_rate_hz`, the noise of the
+     joints and feet, and `robot`: `mass_kg` and `center_of_mass` (standing),
+     `joints` (the names, in the order of every list of twelve), `stand_q`,
+     `torque_limit_nm`, `max_gains` (the largest `kp` and `kd`), `foot_radius_m`, and
+     `legs`. Each has a `name`, `hip` (the hip axis' place in the body's frame),
+     `thigh_offset_y` (from there to the leg's plane), the lengths `thigh` and `calf`,
+     and `stand_foot`, the middle of the foot when standing. Lengths are in metres.
 2. Estimator: `{"type": "ready", "protocol": "rne-estimator", "version": 1,
    "name": "my estimator"}`. Take as long as you need. For `robot_sim`, `tasks`
-   lists the kinds of task it takes, `["goto", "explore"]` if left out.
+   lists the kinds of task it takes, `["goto", "explore"]` if left out. For
+   `legged_sim`, `rate_hz` is one of `rates_hz`.
 3. For each frame, the page sends a binary message (below) and waits for one
    answer: `{"type": "result", "seq": 12, "pose": [x, y, z, qx, qy, qz, qw]}`.
    `pose` is `null` while there is none. `stamp_ns` is optional: in `lidar_sim`
@@ -234,6 +276,16 @@ messages are little-endian.
    All three last until changed. The joints go to their goals at up to
    `max_joint_rad_s`, not in a straight line: for one, move `hand` a few
    centimetres a frame.
+
+   For `legged_sim` the answer has the motors' commands. Each motor gives
+   `kp (q - angle) + kd (dq - rate) + tau` within its limit until the next answer,
+   evaluated at every physics step (500 Hz):
+   - `q`: twelve joint angles in rad. Without it the page's own program stands.
+   - `kp` and `kd`: needed with `q`, in N·m/rad and N·m·s/rad, up to 500 and 20.
+   - `dq` in rad/s and `tau` in N·m: zero if left out.
+   - `velocity`: `[forward, left]` in m/s, your own estimate, to draw.
+
+   All but `q` and `velocity` are one number for all joints, or twelve.
 4. Page: `{"type": "end"}`, then it closes. The estimator can stop a run with
    `{"type": "error", "message": "..."}`.
 
@@ -245,16 +297,16 @@ messages are little-endian.
 | 8 | u32 | `seq`: 0, 1, 2… |
 | 12 | u32 | the image's width; the length *j* of the JSON part of kind 3; 0 for a scan |
 | 16 | i64 | the frame's stamp in ns: a scan's first firing, the middle of an image's exposure, the moment of kind 3 |
-| 24 | u32 | IMU samples, *n*; 0 in kind 3 |
+| 24 | u32 | IMU samples, *n*; 0 in `robot_sim` |
 | 28 | u32 | points, pixels, or bytes of kind 3, *m* |
 | 32 | *n* × 56 bytes | i64 stamp in ns; f64 × 3 acceleration (g or m/s²); f64 × 3 angular velocity in rad/s |
 | 32 + 56 *n* | *m* bytes | kind 2: the image, grey, row by row |
 | 32 + 56 *n* | *m* × 26 bytes | kind 1: `livox_ros_driver2`'s points: f32 x y z intensity; u8 tag, line; f64 absolute time in ns |
-| 32 | *j* bytes | kind 3: a JSON object (below) |
-| 32 + *j* | *m* − *j* bytes | kind 3: the arrays it lists, one after the other, without padding |
+| 32 + 56 *n* | *j* bytes | kind 3: a JSON object (below) |
+| 32 + 56 *n* + *j* | *m* − *j* bytes | kind 3: the arrays it lists, one after the other, without padding |
 
 
-The JSON object of kind 3:
+The JSON object of kind 3 in `robot_sim`:
 
 | Key | |
 | --- | --- |
@@ -285,6 +337,25 @@ The JSON object of kind 3:
   page's SLAM with the depth camera's obstacles on top, but without things lower
   than 6 cm, such as a cube on the floor: take those from `depth`. People walking
   by are on it while the LiDAR sees them, and may stay on it for a while after.
+
+And in `legged_sim`, whose joints go front left, front right, rear left, rear right,
+and in each leg hip, thigh, calf:
+
+| Key | |
+| --- | --- |
+| `command` | the speed asked for: `[forward, left, turn]` in m/s and rad/s, turning left positive |
+| `q`, `dq`, `tau` | the joints' angles in rad, rates in rad/s, and torques in N·m |
+| `foot_force` | how hard the ground presses on each foot, in N |
+| `attitude` | the IMU's own estimate as x, y, z, w: takes the body's frame to one with z up. It drifts, its heading most |
+| `resets` | how often the robot was set back on its feet |
+| `arrays` | empty |
+
+While the robot lies on the ground or is off the course, no frames are sent.
+
+- Frames of reference, `legged_sim`: the body's is x forward, y left, z up; the IMU is
+  at its origin. At rest and level it measures +9.81 m/s² along z.
+- Clock, `legged_sim`: from 0. Each frame has every IMU sample since the last.
+  Latency: none.
 - Frames of reference, `robot_sim`: the base's is x forward, y left, its origin on
   the floor. Poses, goals and the map are in the map frame, which is the base's
   at the start.

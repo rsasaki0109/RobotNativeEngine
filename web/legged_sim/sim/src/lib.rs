@@ -4,6 +4,7 @@
 #![deny(missing_docs)]
 
 pub mod course;
+pub mod own;
 pub mod sim;
 
 use course::Kind;
@@ -54,6 +55,7 @@ pub fn about() -> String {
 #[wasm_bindgen]
 pub struct LeggedSim {
     sim: Sim,
+    imu: Vec<f64>,
 }
 
 #[wasm_bindgen]
@@ -64,6 +66,7 @@ impl LeggedSim {
         let options: Options = serde_json::from_str(options).map_err(js)?;
         Ok(Self {
             sim: Sim::new(&options).map_err(js)?,
+            imu: Vec::new(),
         })
     }
 
@@ -104,6 +107,47 @@ impl LeggedSim {
     #[wasm_bindgen(js_name = standUp)]
     pub fn stand_up(&mut self) -> Result<(), JsError> {
         self.sim.stand_up().map_err(js)
+    }
+
+    /// What your own gait is told once ([`own::about`]), as JSON.
+    #[wasm_bindgen(js_name = ownInfo)]
+    pub fn own_info(&self) -> String {
+        own::about(self.sim.plant().quadruped()).to_string()
+    }
+
+    /// See [`Sim::set_own`].
+    #[wasm_bindgen(js_name = setOwn)]
+    pub fn set_own(&mut self, own: bool) -> Result<(), JsError> {
+        self.sim.set_own(own).map_err(js)
+    }
+
+    /// See [`Sim::own_frame`]: `undefined`, or [`own::Frame`] as JSON; its IMU samples are then in
+    /// [`Self::own_imu`].
+    #[wasm_bindgen(js_name = ownFrame)]
+    pub fn own_frame(&mut self) -> Option<String> {
+        let (frame, samples) = self.sim.own_frame()?;
+        self.imu = samples
+            .iter()
+            .flat_map(|sample| {
+                let (a, g) = (sample.accel_m_s2, sample.gyro_rad_s);
+                [sample.time_s, a.x, a.y, a.z, g.x, g.y, g.z]
+            })
+            .collect();
+        Some(serde_json::to_string(&frame).expect("plain data"))
+    }
+
+    /// Seven numbers per IMU sample of the last [`Self::own_frame`]: time in seconds, acceleration
+    /// in m/s² and angular velocity in rad/s.
+    #[wasm_bindgen(js_name = ownImu)]
+    pub fn own_imu(&self) -> Vec<f64> {
+        self.imu.clone()
+    }
+
+    /// See [`Sim::own_reply`]; `reply` is [`own::Reply`] as JSON.
+    #[wasm_bindgen(js_name = ownReply)]
+    pub fn own_reply(&mut self, reply: &str) -> Result<(), JsError> {
+        let reply = serde_json::from_str(reply).map_err(js)?;
+        self.sim.own_reply(&reply).map_err(js)
     }
 
     /// [`sim::Status`] as JSON.

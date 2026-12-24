@@ -2,6 +2,7 @@
 //! commands and pushes, and what became of the walk.
 
 use crate::course::{self, Kind};
+use crate::own::{Frame, ImuSample, MotorCommand, Reply, Sensors};
 use rne_locomotion::{
     go2_learning::collision_spheres, JointCommand, LocomotionError, Quadruped, QuadrupedTerrainSim,
     TerrainSimConfig, TrotController, TrotParams, VelocityCommand,
@@ -41,7 +42,7 @@ pub struct Options {
     pub course: Kind,
     /// How hard it is, in the course's own unit ([`Kind::levels`]); the usual level if absent.
     pub level: Option<f64>,
-    /// Shapes the bumps of [`Kind::Rough`].
+    /// Shapes the bumps of [`Kind::Rough`], and the noise of the sensors your own gait gets.
     pub seed: u64,
     /// Coulomb friction between the robot and the ground.
     pub friction: f64,
@@ -110,6 +111,8 @@ pub struct Status {
     pub torque_share: f64,
     /// Front left, front right, rear left, rear right.
     pub feet: [Foot; 4],
+    /// Your own gait's estimate of its forward and left speed, if it gives one.
+    pub estimate: Option<[f64; 2]>,
 }
 
 /// The simulation.
@@ -136,6 +139,20 @@ pub struct Sim {
     down: [bool; 4],
     since_frame_s: f64,
     torque_share: f64,
+    /// Your own gait, if it walks the robot.
+    own: Option<Own>,
+    seed: u64,
+    resets: u32,
+}
+
+/// Your own gait's side of a run.
+struct Own {
+    sensors: Sensors,
+    motors: Option<MotorCommand>,
+    estimate: Option<[f64; 2]>,
+    /// Joint torques and foot forces of the last step.
+    tau: [f64; 12],
+    foot_force: [f64; 4],
 }
 
 impl Sim {
@@ -187,6 +204,9 @@ impl Sim {
             down: [true; 4],
             since_frame_s: 0.0,
             torque_share: 0.0,
+            own: None,
+            seed: options.seed,
+            resets: 0,
         })
     }
 
@@ -228,6 +248,63 @@ impl Sim {
         }
     }
 
+    /// Hands the motors to your own gait, or back to the built-in one.
+    pub fn set_own(&mut self, own: bool) -> Result<(), LocomotionError> {
+        self.own = own.then(|| Own {
+            sensors: Sensors::new(self.seed, &self.plant.base_state()),
+            motors: None,
+            estimate: None,
+            tau: [0.0; 12],
+            foot_force: [0.0; 4],
+        });
+        if self.phase == Phase::Up {
+            self.plant.set_pd_gains(GAINS[0], GAINS[1])?;
+        }
+        self.trot.reset();
+        self.stepping = false;
+        Ok(())
+    }
+
+    /// What your own gait is told now, with the IMU samples since the last call. `None` while the
+    /// built-in one walks, and while there is nothing to control: after a fall or off the course.
+    pub fn own_frame(&mut self) -> Option<(Frame, Vec<ImuSample>)> {
+        if self.phase != Phase::Up {
+            return None;
+        }
+        let own = self.own.as_mut()?;
+        let state = [
+            self.plant.joint_positions_rad(),
+            self.plant.joint_velocities_rad_s(),
+        ]
+        .map(|values| in_leg_order(&self.go2, values));
+        let frame = Frame::new(
+            &mut own.sensors,
+            self.command,
+            self.resets,
+            [state[0], state[1], own.tau],
+            own.foot_force,
+        );
+        Some((frame, own.sensors.take_samples()))
+    }
+
+    /// Your own gait's answer, which holds until the next.
+    pub fn own_reply(&mut self, reply: &Reply) -> Result<(), String> {
+        let motors = reply.motors()?;
+        if let (Some(own), Phase::Up) = (self.own.as_mut(), self.phase) {
+            own.motors = motors;
+            own.estimate = reply.velocity;
+            let set = match motors {
+                Some(MotorCommand { kp, kd, .. }) => self.plant.set_joint_pd_gains(
+                    &from_leg_order(&self.go2, kp),
+                    &from_leg_order(&self.go2, kd),
+                ),
+                None => self.plant.set_pd_gains(GAINS[0], GAINS[1]),
+            };
+            set.map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
     /// Sets it on its feet where it is, facing the same way.
     pub fn stand_up(&mut self) -> Result<(), LocomotionError> {
         if self.phase == Phase::Left {
@@ -243,6 +320,12 @@ impl Sim {
         self.walk = None;
         (self.wanted, self.command, self.measured) = ([0.0; 3], [0.0; 3], [0.0; 3]);
         self.settle_until_s = self.time_s + SETTLE_S;
+        self.resets += 1;
+        if let Some(own) = &mut self.own {
+            own.sensors.reset(&self.plant.base_state());
+            own.motors = None;
+            own.estimate = None;
+        }
         Ok(())
     }
 
@@ -281,6 +364,12 @@ impl Sim {
         let step = self.plant.step(&joints, push)?;
         self.time_s += DT_S;
         self.since_frame_s += DT_S;
+        if let Some(own) = &mut self.own {
+            own.sensors.sample(&self.plant.base_state(), self.time_s);
+            own.tau = in_leg_order(&self.go2, &step.actuator_torques);
+            own.foot_force =
+                std::array::from_fn(|leg| step.outcomes[leg].impulse_world_n_s.length() / DT_S);
+        }
         for leg in 0..4 {
             self.impulses[leg] += step.outcomes[leg].impulse_world_n_s;
             self.down[leg] = step.foot_loaded(leg);
@@ -299,6 +388,8 @@ impl Sim {
         let asked = self.wanted != [0.0; 3] || self.command != [0.0; 3];
         if self.time_s < self.settle_until_s {
             self.command = [0.0; 3];
+        } else if self.own.is_some() {
+            self.stepping = asked;
         } else if !self.stepping && asked {
             self.stepping = true;
             self.trot.reset();
@@ -307,6 +398,16 @@ impl Sim {
             let half = (self.trot.phase() * 2.0).fract();
             let speed = self.measured[0].hypot(self.measured[1]);
             self.stepping = half > 2.0 * DT_S / self.trot.params().period_s || speed > 0.1;
+        }
+        if let Some(own) = &self.own {
+            return match own.motors {
+                Some(motors) => JointCommand {
+                    positions_rad: from_leg_order(&self.go2, motors.q),
+                    velocities_rad_s: from_leg_order(&self.go2, motors.dq),
+                    feedforward_nm: from_leg_order(&self.go2, motors.tau),
+                },
+                None => self.trot.stand_targets(&self.go2, state),
+            };
         }
         if !self.stepping {
             return self.trot.stand_targets(&self.go2, state);
@@ -383,6 +484,7 @@ impl Sim {
             measured: self.measured,
             torque_share: std::mem::take(&mut self.torque_share),
             feet,
+            estimate: self.own.as_ref().and_then(|own| own.estimate),
         })
     }
 
@@ -407,6 +509,20 @@ impl Sim {
     pub fn plant(&self) -> &QuadrupedTerrainSim {
         &self.plant
     }
+}
+
+/// Joint values in the order of [`LEGS`], hip, thigh and calf, from the model's order.
+fn in_leg_order(go2: &Quadruped, values: &[f64]) -> [f64; 12] {
+    std::array::from_fn(|i| values[go2.legs()[i / 3].joints[i % 3]])
+}
+
+/// The reverse of [`in_leg_order`].
+fn from_leg_order(go2: &Quadruped, values: [f64; 12]) -> Vec<f64> {
+    let mut ordered = vec![0.0; 12];
+    for (i, value) in values.into_iter().enumerate() {
+        ordered[go2.legs()[i / 3].joints[i % 3]] = value;
+    }
+    ordered
 }
 
 fn clamp_command(command: [f64; 3]) -> [f64; 3] {
