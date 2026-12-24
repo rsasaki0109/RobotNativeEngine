@@ -21,7 +21,7 @@ const TEXT = {
     drive_auto: 'ルートを自動走行', drive_manual: '手動（W A S D または矢印キー）', laps: '周回数',
     movers: '動く人と車',
     movers_n: (n) => (n ? `${n}` : 'なし'),
-    movers_hint: 'シーンの中を人・車・フォークリフトが動き回ります。LiDAR にも当たるので、地図に通った跡が残り、SLAM の精度にも響くことがあります。ぶつかりそうなときは、向こうが待ちます。',
+    movers_hint: 'シーンの中を人・車・フォークリフトが動き回ります。LiDAR にも当たるので、地図に通った跡が残ります。SLAM は動かないものを手がかりに位置を合わせるので、誤差は数 cm しか変わりません。ぶつかりそうなときは、向こうが待ちます。',
     h_sensors: 'センサ', imu_noise: 'IMU ノイズとバイアス', range_noise: 'LiDAR 測距ノイズ（1σ）', seed: '乱数シード',
     h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
     place_hint: 'オドメトリがずれていても再訪を見つけます。倉庫の通路のような似た場所は、ドリフトゲート（オドメトリの向きのずれで説明できる分しか補正を許さない）で除きます。オフではオドメトリの位置の近くだけを探します。',
@@ -556,24 +556,31 @@ function floorUnder(x, y) {
 let motion = null;  // { from, to: { pose, t, movers }, start, wall (ms) }
 function moveRobot(pose, t, movers) {
   const now = performance.now();
+  const to = { pose, t, movers };
+  // From where it is by now, whether or not that was drawn: on a slow display several frames
+  // come between two drawings.
   motion = motion
-    ? { from: motion.shown, to: { pose, t, movers }, start: now, wall: Math.min(400, Math.max(1, 0.7 * motion.wall + 0.3 * (now - motion.start))), shown: motion.shown }
-    : { from: { pose, t, movers }, to: { pose, t, movers }, start: now, wall: 100, shown: { pose, t, movers } };
+    ? { from: between(now), to, start: now, wall: Math.min(400, Math.max(1, 0.7 * motion.wall + 0.3 * (now - motion.start))) }
+    : { from: to, to, start: now, wall: 100 };
 }
-/** The pose drawn now, or null before the first frame. */
-function glide() {
-  if (!motion) return null;
+/** The state at the time `now` on the way from the last frame to this one. */
+function between(now) {
   const { from, to } = motion;
-  const f = Math.min(1, (performance.now() - motion.start) / motion.wall);
+  const f = Math.min(1, (now - motion.start) / motion.wall);
+  const mix = (a, b) => a + f * (b - a);
   const near = from.pose[3] * to.pose[3] + from.pose[4] * to.pose[4] + from.pose[5] * to.pose[5] + from.pose[6] * to.pose[6] < 0 ? -1 : 1;
-  const pose = to.pose.map((v, k) => (k < 3 ? from.pose[k] + f * (v - from.pose[k]) : (1 - f) * from.pose[k] * near + f * v));
+  const pose = to.pose.map((v, k) => mix((k < 3 ? 1 : near) * from.pose[k], v));
   const n = Math.hypot(...pose.slice(3));
   for (let k = 3; k < 7; k++) pose[k] /= n;
-  const movers = Array.from(to.movers, (v, k) => from.movers[k] + f * (v - from.movers[k]));
-  motion.shown = { pose, t: from.t + f * (to.t - from.t), movers };
-  crowd.place(movers);
-  robot.place(pose, motion.shown.t);
-  return pose;
+  return { pose, t: mix(from.t, to.t), movers: Array.from(to.movers, (v, k) => mix(from.movers[k], v)) };
+}
+/** Draws the platform and the movers where they are now; returns the platform's pose, or null before the first frame. */
+function glide() {
+  if (!motion) return null;
+  const shown = between(performance.now());
+  crowd.place(shown.movers);
+  robot.place(shown.pose, shown.t);
+  return shown.pose;
 }
 
 // The map: points of each submap under its pose-graph correction, all under the start transform.

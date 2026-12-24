@@ -146,7 +146,7 @@
       traffic: {
         order: ['corridor', 'rooms', 'corridor', 'corridor'],
         lanes: {
-          corridor: { shape: 'person', path: [[1.7, 1.7], [1.7, 24.8], [36.6, 24.8], [36.6, 1.7]] },
+          corridor: { shape: 'person', path: [[1.65, 1.7], [1.65, 14.3], [1.35, 15.5], [1.35, 24.8], [36.6, 24.8], [36.6, 1.7]] },
           rooms: {
             shape: 'person',
             path: [[9.95, 24.8], [17.05, 24.8], [17.05, 20.9], [16.1, 20.2], [16, 17.3], [15, 16.95], [13, 17.2],
