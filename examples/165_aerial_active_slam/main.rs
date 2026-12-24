@@ -190,6 +190,12 @@ const FAILED_ANGLE_RAD: f64 = 0.6;
 /// agreed on 10. A check against that few would drop good matches.
 const MEET_INLIERS: usize = 20;
 const MEET_CHECK_INLIERS: usize = 30;
+/// The weakest corners a match uses, as a share of the strongest one's
+/// response, and how far off its points may be (m; the depth images end at
+/// 65). By the server's own 0.01 and 40 m, a view of dark paving under a
+/// skyline keeps too few points to match, seen again from the same place.
+const MEET_QUALITY: f64 = 0.003;
+const MEET_DEPTH_M: f64 = 64.0;
 /// How far off a match is by itself (m, degrees), and how far a drone's
 /// estimate is taken to drift per metre flown since its last fix: the
 /// noise each drone's server is told.
@@ -275,6 +281,10 @@ fn meet_options() -> Vec<String> {
         MEET_PRIOR_SCALE.to_string(),
         "--match-inliers".into(),
         MEET_INLIERS.to_string(),
+        "--match-quality".into(),
+        MEET_QUALITY.to_string(),
+        "--match-depth".into(),
+        MEET_DEPTH_M.to_string(),
     ]
 }
 
