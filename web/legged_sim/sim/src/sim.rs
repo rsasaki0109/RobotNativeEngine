@@ -2,12 +2,15 @@
 //! commands and pushes, and what became of the walk.
 
 use crate::course::{self, Kind};
+use crate::lidar::Lidar;
+use crate::nav::{self, Nav};
 use crate::own::{Frame, ImuSample, MotorCommand, Reply, Sensors};
 use rne_locomotion::{
     go2_learning::collision_spheres, GroundFeedback, JointCommand, LocomotionError, Quadruped,
     QuadrupedTerrainSim, TerrainSimConfig, TrotController, TrotParams, VelocityCommand,
 };
 use rne_math::{Quat, Vec3};
+use rne_nav::Pose2d;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -119,6 +122,21 @@ pub struct Status {
     pub feet: [Foot; 4],
     /// Your own gait's estimate of its forward and left speed, if it gives one.
     pub estimate: Option<[f64; 2]>,
+    /// Navigation, on a course that has it.
+    pub nav: Option<NavStatus>,
+}
+
+/// What navigation is doing, in the world's frame, which it does not know itself.
+#[derive(Clone, Debug, Serialize)]
+pub struct NavStatus {
+    /// See [`nav::State`].
+    pub state: nav::State,
+    /// Where it takes itself to be: x and y in metres, and the heading in radians.
+    pub pose: [f64; 3],
+    /// Distance from there to where it is, in metres.
+    pub error_m: f64,
+    /// Where it is to go.
+    pub goal: Option<[f64; 2]>,
 }
 
 /// How well it has walked since [`Sim::begin_tally`], by the truth, while it was on its feet.
@@ -166,8 +184,20 @@ pub struct Sim {
     tally: Tally,
     /// Your own gait, if it walks the robot.
     own: Option<Own>,
+    pilot: Option<Pilot>,
     seed: u64,
     resets: u32,
+}
+
+/// Navigation's side of a run.
+struct Pilot {
+    lidar: Lidar,
+    sensors: Sensors,
+    nav: Nav,
+    /// Where the map's origin is in the world.
+    map: Pose2d,
+    /// Whether it steers.
+    drives: bool,
 }
 
 /// Your own gait's side of a run.
@@ -210,7 +240,10 @@ impl Sim {
                 drawn.push(index(format!("{leg}_{part}"))?);
             }
         }
-        Ok(Self {
+        let lidar = (options.course == Kind::House)
+            .then(|| Lidar::new(plant.terrain(), options.seed))
+            .flatten();
+        let mut sim = Self {
             go2,
             plant,
             trot: TrotController::new(gait_params()),
@@ -232,23 +265,73 @@ impl Sim {
             torque_share: 0.0,
             tally: Tally::default(),
             own: None,
+            pilot: None,
             seed: options.seed,
             resets: 0,
-        })
+        };
+        sim.pilot = lidar.map(|lidar| sim.pilot(lidar));
+        Ok(sim)
+    }
+
+    /// Navigation that starts with an empty map, where the robot is now.
+    fn pilot(&self, lidar: Lidar) -> Pilot {
+        let state = self.plant.base_state();
+        let q = in_leg_order(&self.go2, self.plant.joint_positions_rad());
+        Pilot {
+            lidar,
+            sensors: Sensors::new(self.seed ^ 0x4e41_5600, &state),
+            nav: Nav::new(&self.go2, q),
+            map: pose(&state),
+            drives: false,
+        }
+    }
+
+    /// Sends it to (`x`, `y`) of the course at `speed` m/s, by its own navigation. False on a
+    /// course without.
+    pub fn go_to(&mut self, goal_m: [f64; 2], speed: f64) -> bool {
+        let Some(pilot) = &mut self.pilot else {
+            return false;
+        };
+        let [speed, ..] = clamp_command([speed, 0.0, 0.0]);
+        let goal = Vec3::new(goal_m[0], goal_m[1], 0.0);
+        if self.phase != Phase::Up || !goal.is_finite() {
+            return false;
+        }
+        let goal = pilot.map.inverse_transform_point(goal);
+        pilot.nav.set_goal(Some([goal.x, goal.y]), speed);
+        pilot.drives = true;
+        self.walk = None;
+        true
+    }
+
+    /// Ends what navigation is doing.
+    fn end_pilot(&mut self) {
+        if let Some(pilot) = &mut self.pilot {
+            pilot.nav.set_goal(None, 0.0);
+            pilot.drives = false;
+        }
+    }
+
+    /// The navigator, on a course that has one, and where its map's origin is in the world.
+    pub fn nav(&self) -> Option<(&Nav, Pose2d)> {
+        self.pilot.as_ref().map(|pilot| (&pilot.nav, pilot.map))
     }
 
     /// Asks the gait for forward and sideways (left) speed in m/s and turning (left) in rad/s, and
     /// ends a walk over the course. All zero makes it stand.
     pub fn drive(&mut self, command: [f64; 3]) {
         self.walk = None;
+        self.end_pilot();
         self.wanted = clamp_command(command);
     }
 
-    /// Walks from here to the finish line at `speed` m/s, steering back to the course's middle.
+    /// Walks from here to the finish line at `speed` m/s, steering back to the course's middle;
+    /// in the house, to the far room upstairs, by its own navigation.
     pub fn walk_course(&mut self, speed: f64) {
         let [speed, ..] = clamp_command([speed, 0.0, 0.0]);
-        self.walk = Some((speed, self.time_s));
         self.finished_s = None;
+        self.go_to(course::HOUSE_GOAL_M, speed);
+        self.walk = Some((speed, self.time_s));
     }
 
     /// Pushes the body for 0.1 s with `impulse_n_s` along its own forward and left directions.
@@ -348,6 +431,10 @@ impl Sim {
         (self.wanted, self.command, self.measured) = ([0.0; 3], [0.0; 3], [0.0; 3]);
         self.settle_until_s = self.time_s + SETTLE_S;
         self.resets += 1;
+        // Lying down it lost its place.
+        if let Some(Pilot { lidar, .. }) = self.pilot.take() {
+            self.pilot = Some(self.pilot(lidar));
+        }
         if let Some(own) = &mut self.own {
             own.sensors.reset(&self.plant.base_state());
             own.motors = None;
@@ -369,7 +456,9 @@ impl Sim {
 
     fn step_once(&mut self) -> Result<(), LocomotionError> {
         let state = self.plant.base_state();
-        if let Some((speed, _)) = self.walk {
+        if let Some(pilot) = self.pilot.as_ref().filter(|pilot| pilot.drives) {
+            self.wanted = clamp_command(pilot.nav.command());
+        } else if let Some((speed, _)) = self.walk {
             // Aims at a point on the middle line 1.5 m ahead.
             let aim = (-state.position_m.y).atan2(1.5);
             self.wanted = clamp_command([speed, 0.0, 2.0 * wrap(aim - state.heading_rad())]);
@@ -396,6 +485,29 @@ impl Sim {
             own.tau = in_leg_order(&self.go2, &step.actuator_torques);
             own.foot_force =
                 std::array::from_fn(|leg| step.outcomes[leg].impulse_world_n_s.length() / DT_S);
+        }
+        if let (Some(pilot), Phase::Up) = (&mut self.pilot, self.phase) {
+            let state = self.plant.base_state();
+            let [q, dq] = [
+                self.plant.joint_positions_rad(),
+                self.plant.joint_velocities_rad_s(),
+            ]
+            .map(|values| in_leg_order(&self.go2, values));
+            let forces =
+                std::array::from_fn(|leg| step.outcomes[leg].impulse_world_n_s.length() / DT_S);
+            let Pilot {
+                lidar,
+                sensors,
+                nav,
+                ..
+            } = pilot;
+            sensors.sample(&state, self.time_s);
+            let frame = Frame::new(sensors, self.command, 0, [q, dq, [0.0; 12]], forces);
+            let mut returns = Vec::new();
+            lidar.step(&state, &mut returns);
+            for imu in sensors.take_samples() {
+                nav.step(&self.go2, &frame, &imu, &returns, DT_S);
+            }
         }
         for leg in 0..4 {
             self.impulses[leg] += step.outcomes[leg].impulse_world_n_s;
@@ -509,14 +621,21 @@ impl Sim {
             self.phase = Phase::Fallen;
             self.falls += 1;
             self.walk = None;
+            self.end_pilot();
             self.stepping = false;
             (self.wanted, self.command) = ([0.0; 3], [0.0; 3]);
             self.plant.set_pd_gains(LIMP_GAINS[0], LIMP_GAINS[1])?;
         }
+        let state = self.pilot.as_ref().map(|pilot| pilot.nav.state());
+        if matches!(state, Some(nav::State::NoWay | nav::State::Stuck)) {
+            self.walk = None;
+        }
         if let Some((_, from_s)) = self.walk {
-            if at.x > course::FINISH_X_M {
+            let arrived = state.map_or(at.x > course::FINISH_X_M, |s| s == nav::State::Arrived);
+            if arrived {
                 self.finished_s = Some(self.time_s - from_s);
-                self.drive([0.0; 3]);
+                self.walk = None;
+                self.wanted = [0.0; 3];
             }
         }
         Ok(())
@@ -551,6 +670,21 @@ impl Sim {
             torque_share: std::mem::take(&mut self.torque_share),
             feet,
             estimate: self.own.as_ref().and_then(|own| own.estimate),
+            nav: self.pilot.as_ref().map(|pilot| {
+                let believed = pilot.map.compose(pilot.nav.pose());
+                let at = state.position_m;
+                let error_m = (believed.x_m - at.x).hypot(believed.y_m - at.y);
+                let goal = pilot.nav.goal().map(|[x, y]| {
+                    let goal = pilot.map.transform_point(Vec3::new(x, y, 0.0));
+                    [goal.x, goal.y]
+                });
+                NavStatus {
+                    state: pilot.nav.state(),
+                    pose: [believed.x_m, believed.y_m, believed.yaw_rad],
+                    error_m,
+                    goal,
+                }
+            }),
         })
     }
 
@@ -575,6 +709,11 @@ impl Sim {
     pub fn plant(&self) -> &QuadrupedTerrainSim {
         &self.plant
     }
+}
+
+/// Position and heading of a body in `state`.
+fn pose(state: &rne_locomotion::BaseState) -> Pose2d {
+    Pose2d::new(state.position_m.x, state.position_m.y, state.heading_rad())
 }
 
 /// The built-in gait's tuning.

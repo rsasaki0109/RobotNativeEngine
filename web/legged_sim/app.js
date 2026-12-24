@@ -2,8 +2,8 @@
 import {
   AmbientLight, ArrowHelper, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight,
   DynamicDrawUsage, GLTFLoader, Group, HemisphereLight, Line, LineBasicMaterial, Mesh,
-  MeshStandardMaterial, OrbitControls, PCFShadowMap, PerspectiveCamera, Scene, SRGBColorSpace,
-  Vector3, WebGLRenderer,
+  MeshStandardMaterial, OrbitControls, PCFShadowMap, PerspectiveCamera, PlaneGeometry, Points, PointsMaterial, Raycaster, Scene, SRGBColorSpace,
+  Vector2, Vector3, WebGLRenderer,
 } from './pkg/three.js';
 
 const $ = (id) => document.getElementById(id);
@@ -12,8 +12,8 @@ const params = new URLSearchParams(location.search);
 // ---- Language ---------------------------------------------------------------------------------
 const JA = {
   back: '← シミュレータ一覧', title: '脚ロボット',
-  lede: '坂、段差、でこぼこの上を、四足ロボット Unitree Go2 が歩きます。RNE の接触物理で動き、内蔵の歩行（トロット）がモーターのトルクだけで歩かせます。地面が難しすぎると転びます。',
-  'h-course': 'コース', course: '地面', seed: 'でこぼこの形', friction: '滑りにくさ（摩擦）',
+  lede: '坂、段差、でこぼこの上を、四足ロボット Unitree Go2 が歩きます。RNE の接触物理で動き、内蔵の歩行（トロット）がモーターのトルクだけで歩かせます。地面が難しすぎると転びます。「家」では自分で道を見つけて歩きます。',
+  'h-course': 'コース', course: '地面', x_rough: 'でこぼこの形', x_house: '箱の置き方', friction: '滑りにくさ（摩擦）',
   walk: 'ゴールまで歩く', stop: '止まる', restart: '最初から',
   'h-drive': '操縦', speed: '歩く速さ', 'turn-left': '左を向く', 'turn-right': '右を向く', forward: '前', 'back-up': '後ろ', left: '左', right: '右',
   'drive-hint': 'ボタンを押し続けるか、W A S D で歩き、Q E で向きを変えます。矢印キーでも歩いて曲がれます。',
@@ -31,15 +31,20 @@ const JA = {
   'h-sim': 'シミュレーション', rate: '再生速度', follow: 'ロボットを追う', forces: '地面からの力を表示',
   note: '物理と歩行は、RNE の Rust クレート rne_locomotion を WebAssembly にしたものです。ロボットは 12 個の関節モーターだけで、トルクの上限内で動き、足は摩擦だけで踏ん張ります。内蔵の歩行は胴体の正しい位置・速度・傾きと、足が触れた地面を知っていますが、先の地面は知りません。同じ設定なら同じ結果になります。',
   't-time': 'シミュレーション時間', 't-speed': '速さ', 't-lean': '傾き', 't-height': '胴体の高さ', 't-torque': '最も重いモーターの負荷', 't-left': 'ゴールまで', 't-falls': '転倒',
-  c_flat: '平地', c_rough: 'でこぼこ', c_slope: '坂', c_blocks: '段差', c_stairs: '階段',
-  v_rough: 'でこぼこの大きさ', v_slope: '坂の角度', v_blocks: '段の高さ', v_stairs: '1 段の高さ',
+  'h-nav': '自律移動', 'nav-hint': '床か地図をクリックすると、そこへ歩きます。LiDAR と脚と IMU だけで地図を作りながら道を見つけ、9 cm までの段は越え、それより高いものは避けます。階段が 10 cm 以上なら、スロープを探します。',
+  'l-floor': '地面（明るいほど高い）', 'l-high': '高すぎて登れない', 'l-way': '進む道', points: 'LiDAR の点を表示', 't-off': '自己位置のずれ',
+  n_idle: '行き先を待っています。', n_walking: '行き先へ歩いています。', n_arrived: '着きました。', n_no_way: 'そこへ行ける道が見つかりません。', n_stuck: '近づけないので、あきらめました。',
+  walk_house: '2 階の奥の部屋へ', c_flat: '平地', c_rough: 'でこぼこ', c_slope: '坂', c_blocks: '段差', c_stairs: '階段', c_house: '家（自律移動）',
+  v_rough: 'でこぼこの大きさ', v_slope: '坂の角度', v_blocks: '段の高さ', v_stairs: '1 段の高さ', v_house: '階段 1 段の高さ',
   s_loading: '読み込み中…', s_standing: '立っています', s_walking: '歩いています', s_course: 'ゴールへ歩いています', s_fallen: '転びました', s_left: 'コースの外に出ました', s_paused: '一時停止中',
   r_finished: 'ゴールしました: {t} 秒', r_fallen: '転びました（ゴールまで {d} m）', r_left: 'コースの外に出ました。「最初から」で戻ります。',
   pause: '一時停止', resume: '再開', FL: '左前', FR: '右前', RL: '左後', RR: '右後',
 };
 const EN = {
-  c_flat: 'Flat', c_rough: 'Bumps', c_slope: 'Slope', c_blocks: 'Steps', c_stairs: 'Stairs',
-  v_rough: 'Size of the bumps', v_slope: 'Angle', v_blocks: 'Height of a step', v_stairs: 'Height of a stair',
+  x_rough: 'Shape of the bumps', x_house: 'Arrangement of the boxes', walk_house: 'To the far room upstairs',
+  n_idle: 'It waits for a place to go.', n_walking: 'On its way.', n_arrived: 'It is there.', n_no_way: 'It finds no way there.', n_stuck: 'It got no nearer and gave up.',
+  c_flat: 'Flat', c_rough: 'Bumps', c_slope: 'Slope', c_blocks: 'Steps', c_stairs: 'Stairs', c_house: 'House (finds its way)',
+  v_rough: 'Size of the bumps', v_slope: 'Angle', v_blocks: 'Height of a step', v_stairs: 'Height of a stair', v_house: 'Height of a stair',
   s_loading: 'Loading…', s_standing: 'Standing', s_walking: 'Walking', s_course: 'Walking to the finish', s_fallen: 'Fallen', s_left: 'Off the course', s_paused: 'Paused',
   r_finished: 'Finished in {t} s', r_fallen: 'Fell {d} m from the finish', r_left: 'It walked off the course. “Start over” puts it back.',
   own_connect: 'Connect', own_disconnect: 'Disconnect', own_off: 'The built-in gait walks it.', own_connecting: 'Connecting… the simulation waits.',
@@ -127,19 +132,25 @@ function gridTexture() {
 }
 const grid = gridTexture();
 let ground = null;
+let walls = null;
 /** The course as a mesh, coloured by height, with the start and finish painted on. */
 function buildGround({ heights, columns }) {
-  if (ground) {
-    scene.remove(ground);
-    ground.geometry.dispose();
-    ground.material.dispose();
+  for (const mesh of [ground, walls]) {
+    if (!mesh) continue;
+    scene.remove(mesh);
+    mesh.geometry.dispose();
+    mesh.material.dispose();
   }
+  walls = null;
+  // Walls are drawn apart, to be seen through.
+  const wallFrom = about.wall_m / 2;
+  const finish = $('course').value !== 'house' || !!(bench && bench.running);
   const rows = heights.length / columns;
   const [w, d] = about.size_m;
   const [positions, uvs, colors] = [3, 2, 3].map((n) => new Float32Array(heights.length * n));
   const low = new Color(0x9aa7ad);
   const high = new Color(0xd9b9a0);
-  const top = Math.max(0.06, heights.reduce((a, b) => Math.max(a, b), 0));
+  const top = Math.max(0.06, heights.reduce((a, b) => (b < wallFrom ? Math.max(a, b) : a), 0));
   const color = new Color();
   for (let i = 0; i < heights.length; i += 1) {
     const x = ((i % columns) / (columns - 1) - 0.5) * w;
@@ -151,25 +162,38 @@ function buildGround({ heights, columns }) {
     const steep = Math.abs((heights[i + 1] ?? 0) - heights[i]) > 0.018 && (i + 1) % columns ? 0.45 : 1;
     color.multiplyScalar(steep);
     if (Math.abs(x - about.start_x_m + 0.6) < 0.05) color.set(0x5aa9f0);
-    if (Math.abs(x - about.finish_x_m) < 0.09) color.set((Math.floor(y / 0.2) + (x > about.finish_x_m ? 1 : 0)) % 2 ? 0x14181c : 0xffffff);
+    if (heights[i] >= wallFrom) color.set(0x9fb4c4);
+    else if (finish && Math.abs(x - about.finish_x_m) < 0.09) color.set((Math.floor(y / 0.2) + (x > about.finish_x_m ? 1 : 0)) % 2 ? 0x14181c : 0xffffff);
     color.toArray(colors, i * 3);
   }
   const index = new Uint32Array((rows - 1) * (columns - 1) * 6);
+  const tallCells = [];
   let k = 0;
   for (let r = 0; r + 1 < rows; r += 1) {
     for (let c = 0; c + 1 < columns; c += 1) {
       const a = r * columns + c;
       const e = a + columns;
       // The diagonal of the physics' triangles.
-      index.set([a, e + 1, a + 1, a, e, e + 1], k);
-      k += 6;
+      const cell = [a, e + 1, a + 1, a, e, e + 1];
+      if (Math.max(heights[a], heights[a + 1], heights[e], heights[e + 1]) >= wallFrom) tallCells.push(...cell);
+      else { index.set(cell, k); k += 6; }
     }
   }
   const geometry = new BufferGeometry();
   geometry.setAttribute('position', new BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new BufferAttribute(uvs, 2));
   geometry.setAttribute('color', new BufferAttribute(colors, 3));
-  geometry.setIndex(new BufferAttribute(index, 1));
+  if (tallCells.length) {
+    const tall = geometry.clone();
+    tall.setIndex(tallCells);
+    walls = new Mesh(tall, new MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true, transparent: true, opacity: 0.3, depthWrite: false }));
+    scene.add(walls);
+    // What they stand on.
+    const base = new Mesh(new PlaneGeometry(w, d), new MeshStandardMaterial({ color: 0x4a555f, roughness: 1 }));
+    base.position.z = -0.01;
+    walls.add(base);
+  }
+  geometry.setIndex(new BufferAttribute(index.slice(0, k), 1));
   ground = new Mesh(geometry, new MeshStandardMaterial({ vertexColors: true, map: grid, roughness: 0.95, flatShading: true }));
   ground.receiveShadow = true;
   scene.add(ground);
@@ -215,6 +239,109 @@ trail.frustumCulled = false;
 scene.add(trail);
 let trailCount = 0;
 
+// What navigation sees and plans, in its map, which lies in the world as `origin` says.
+const mapped = scene.add(new Group()) && scene.children.at(-1);
+const cloud = new Points(new BufferGeometry(), new PointsMaterial({ color: 0x6cd0f0, size: 2.5, sizeAttenuation: false }));
+const way = new Line(new BufferGeometry(), new LineBasicMaterial({ color: 0xf0c05a }));
+const flag = new ArrowHelper(new Vector3(0, 0, -1), new Vector3(), 0.5, 0xf0c05a, 0.18, 0.12);
+flag.visible = false;
+for (const part of [cloud, way]) part.frustumCulled = false;
+mapped.add(cloud, way);
+scene.add(flag);
+let nav = null;
+/** Bytes of the navigator's map as a picture, one pixel a cell. */
+const mapPicture = document.createElement('canvas');
+function readNav(m) {
+  if (m.run !== run) return;
+  const map = m.map || (nav && nav.map);
+  nav = { ...m, map };
+  mapped.position.set(m.origin[0], m.origin[1], 0);
+  mapped.rotation.z = m.origin[2];
+  const geometry = (points) => new BufferGeometry().setAttribute('position', new BufferAttribute(points, 3));
+  cloud.geometry.dispose();
+  cloud.geometry = geometry(m.points);
+  const [columns, rows] = about.map.cells;
+  const path = new Float32Array((m.path.length / 2) * 3);
+  let z = 0;
+  for (let i = 0; i < m.path.length / 2; i += 1) {
+    const [x, y] = [m.path[2 * i], m.path[2 * i + 1]];
+    const byte = map ? map[Math.floor(y / about.map.cell_m + rows / 2) * columns + Math.floor(x / about.map.cell_m + columns / 2)] : 0;
+    if (byte > 0 && byte < 255) z = (byte - 100) / 100;
+    path.set([x, y, z + 0.05], i * 3);
+  }
+  way.geometry.dispose();
+  way.geometry = geometry(path);
+  if (!m.map) return;
+  [mapPicture.width, mapPicture.height] = [columns, rows];
+  const image = new ImageData(columns, rows);
+  m.map.forEach((byte, i) => {
+    const light = 90 + Math.min(1, Math.max(0, (byte - 100) / 60)) * 130;
+    if (byte) image.data.set(byte === 255 ? [229, 101, 91, 255] : [light * 0.88, light, light * 1.05, 255], i * 4);
+  });
+  mapPicture.getContext('2d').putImageData(image, 0, 0);
+}
+/** Pixels of the map's canvas per metre, and the middle of the course in it. */
+const mapScale = (w, h) => Math.min(w / about.size_m[0], h / about.size_m[1]);
+function drawMap() {
+  const [g, w, h] = chart('map');
+  if (!nav) return;
+  const { cells, cell_m: cell } = about.map;
+  const robot = status.nav.pose;
+  const s = mapScale(w, h);
+  g.save();
+  g.translate(w / 2, h / 2);
+  g.scale(s, -s);
+  g.save();
+  g.translate(nav.origin[0], nav.origin[1]);
+  g.rotate(nav.origin[2]);
+  g.imageSmoothingEnabled = false;
+  g.drawImage(mapPicture, -cells[0] * cell / 2, -cells[1] * cell / 2, cells[0] * cell, cells[1] * cell);
+  g.strokeStyle = '#f0c05a';
+  g.lineWidth = 0.1;
+  g.beginPath();
+  for (let i = 0; i < nav.path.length; i += 2) g.lineTo(nav.path[i], nav.path[i + 1]);
+  g.stroke();
+  g.restore();
+  const { goal } = status.nav;
+  if (goal) {
+    g.fillStyle = '#f0c05a';
+    g.beginPath(); g.arc(goal[0], goal[1], 0.2, 0, 7); g.fill();
+  }
+  g.translate(robot[0], robot[1]);
+  g.rotate(robot[2]);
+  g.fillStyle = '#ffffff';
+  g.beginPath(); g.moveTo(0.45, 0); g.lineTo(-0.3, 0.27); g.lineTo(-0.3, -0.27); g.fill();
+  g.restore();
+}
+const ray = new Raycaster();
+/** Height of the floor drawn at (x, y). */
+function floorAt(x, y) {
+  ray.set(new Vector3(x, y, 1.5), new Vector3(0, 0, -1));
+  const hit = ground && ray.intersectObject(ground)[0];
+  return hit ? hit.point.z : 0;
+}
+function goTo(x, y) {
+  if (!status || !status.nav || (bench && bench.running)) return;
+  if (status.phase === 'fallen') call('standUp');
+  result = null;
+  call('goTo', x, y, number('speed'));
+}
+let pressed = null;
+canvas.addEventListener('pointerdown', (e) => { pressed = [e.clientX, e.clientY]; });
+canvas.addEventListener('pointerup', (e) => {
+  // A click, not a turn of the view.
+  if (!pressed || Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 4 || e.button !== 0 || !ground) return;
+  const box = canvas.getBoundingClientRect();
+  ray.setFromCamera(new Vector2(((e.clientX - box.left) / box.width) * 2 - 1, 1 - ((e.clientY - box.top) / box.height) * 2), camera);
+  const [hit] = ray.intersectObject(ground);
+  if (hit) goTo(hit.point.x, hit.point.y);
+});
+$('map').onclick = (e) => {
+  const { width: w, height: h, left, top } = $('map').getBoundingClientRect();
+  const s = mapScale(w, h);
+  goTo((e.clientX - left - w / 2) / s, (h / 2 - (e.clientY - top)) / s);
+};
+
 let followed = null;
 /** Draws the robot at the simulation's poses, and moves the camera and the sun's shadow along. */
 function drawRobot() {
@@ -247,6 +374,14 @@ function drawRobot() {
     pushArrow.setDirection(pushShown.direction);
     pushArrow.position.copy(base).addScaledVector(pushShown.direction, -0.75);
   }
+  mapped.visible = !!nav;
+  cloud.visible = $('points').classList.contains('on');
+  const goal = status.nav && status.nav.goal;
+  flag.visible = !!goal && status.nav.state !== 'arrived';
+  if (flag.visible && String(goal) !== flag.name) {
+    flag.name = String(goal);
+    flag.position.set(goal[0], goal[1], floorAt(...goal) + 0.55);
+  }
   const last = (trailCount - 1) * 3;
   const far = trailCount ? Math.hypot(base.x - trailPoints.array[last], base.y - trailPoints.array[last + 1]) : 1;
   if (far > 0.02 && trailCount < TRAIL) {
@@ -261,7 +396,8 @@ function lookAtRobot() {
   const [x, y, z] = status.position_m;
   controls.target.set(x + 0.25, y, z + (narrow ? 0.2 : -0.05));
   // From behind its right side, so that the risers ahead show.
-  camera.position.set(x - (narrow ? 1.6 : 1.3), y - (narrow ? 2.7 : 2.2), z + (narrow ? 1.2 : 0.95));
+  const far = status.nav ? 1.6 : 1;
+  camera.position.set(x - (narrow ? 1.6 : 1.3) * far, y - (narrow ? 2.7 : 2.2) * far, z + (narrow ? 1.2 : 0.95) * far * far);
   followed = null;
 }
 function resize() {
@@ -289,6 +425,7 @@ function chart(id) {
   return [g, w, h];
 }
 function drawCharts() {
+  if (status.nav) drawMap();
   const now = status.time_s;
   {
     const [g, w, h] = chart('gait');
@@ -353,6 +490,7 @@ function readFrame(m) {
   if (!before) lookAtRobot();
   if (status.finished_s !== null && !(before && before.finished_s !== null)) result = 'finished';
   if (status.phase !== 'up' && !(before && before.phase === status.phase)) result = status.phase;
+  if (status.nav && !status.nav.goal) way.geometry.setDrawRange(0, 0);
   history10s.push(...m.samples);
   while (history10s.length && history10s[0].time < status.time_s - 10) history10s.shift();
 }
@@ -366,7 +504,13 @@ function showStatus() {
   $('t-lean').textContent = `${fmt((s.tilt_rad * 180) / Math.PI, 1)}°`;
   $('t-height').textContent = `${fmt(s.height_m * 100, 1)} cm`;
   $('t-torque').textContent = `${fmt(s.torque_share * 100, 0)} %`;
-  const left = Math.max(0, about.finish_x_m - s.position_m[0]);
+  const to = s.nav && (s.nav.goal || about.house_goal_m);
+  const left = to ? Math.hypot(to[0] - s.position_m[0], to[1] - s.position_m[1]) : Math.max(0, about.finish_x_m - s.position_m[0]);
+  if (s.nav) {
+    $('t-off').textContent = `${fmt(s.nav.error_m * 100, 0)} cm`;
+    $('nav-state').textContent = t(`n_${s.nav.state}`);
+    $('nav-state').className = `job ${{ arrived: 'good', no_way: 'bad', stuck: 'bad' }[s.nav.state] ?? ''}`;
+  }
   $('t-left').textContent = `${fmt(left, 1)} m`;
   $('t-falls').textContent = s.falls;
   $('result').textContent = result
@@ -384,6 +528,8 @@ function showStatus() {
 const number = (id) => Number($(id).value);
 function showValues() {
   const course = $('course').value;
+  $('seed-name').textContent = t(`x_${course}`);
+  $('walk').textContent = course === 'house' ? t('walk_house') : (lang === 'ja' && JA.walk) || english.get($('walk'));
   $('level-name').textContent = t(`v_${course}`);
   $('level-out').textContent = `${number('level')} ${course === 'slope' ? '°' : 'cm'}`;
   $('seed-out').textContent = number('seed');
@@ -396,6 +542,9 @@ function showValues() {
 function clearView() {
   status = null;
   result = null;
+  nav = null;
+  flag.visible = false;
+  flag.name = '';
   history10s = [];
   trailCount = 0;
   pushShown.until = 0;
@@ -407,7 +556,8 @@ function start() {
   clearView();
   keepInUrl(options);
   $('level-row').hidden = options.course === 'flat';
-  $('seed-row').hidden = options.course !== 'rough';
+  $('seed-row').hidden = !['rough', 'house'].includes(options.course);
+  $('nav').hidden = $('points').hidden = $('off-row').hidden = options.course !== 'house';
   showValues();
 }
 function setLevels(level) {
@@ -426,7 +576,7 @@ $('friction').oninput = () => {
 $('restart').onclick = start;
 $('walk').onclick = () => {
   if (!status) return;
-  if (status.phase === 'left' || status.position_m[0] > about.finish_x_m) start();
+  if (status.phase === 'left' || (!status.nav && status.position_m[0] > about.finish_x_m)) start();
   else if (status.phase === 'fallen') call('standUp');
   result = null;
   call('walkCourse', number('speed'));
@@ -461,7 +611,7 @@ $('pause').onclick = () => {
 const sendPause = () => send('pause', { paused, hidden: document.hidden });
 document.addEventListener('visibilitychange', sendPause);
 $('rate').onchange = () => send('rate', { rate: number('rate') });
-for (const id of ['follow', 'forces']) $(id).onclick = () => $(id).classList.toggle('on');
+for (const id of ['follow', 'forces', 'points']) $(id).onclick = () => $(id).classList.toggle('on');
 
 // Driving: while a key or a button of the pad is held.
 const MOVES = {
@@ -625,6 +775,7 @@ const ready = new Promise((resolve) => {
     if (m.type === 'ready') resolve(m.about);
     else if (m.type === 'course') { run = m.run; clearView(); buildGround(m); }
     else if (m.type === 'frame') readFrame(m);
+    else if (m.type === 'nav') readNav(m);
     else if (m.type === 'own') { own = { ...m, shown: 0 }; showOwn(); }
     else if (m.type === 'bench') onBench(m);
     else if (m.type === 'error') fail(m);

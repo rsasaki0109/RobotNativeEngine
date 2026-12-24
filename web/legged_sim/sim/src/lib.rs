@@ -1,9 +1,13 @@
 //! The browser legged robot simulator: a Unitree Go2 on RNE's hard-contact quadruped simulation
-//! (`rne_locomotion`), walked by its feedback trot over courses of slopes, steps and bumps.
+//! (`rne_locomotion`), walked by its feedback trot over courses of slopes, steps and bumps, and
+//! through a house by its own LiDAR navigation.
 
 #![deny(missing_docs)]
 
 pub mod course;
+pub mod lidar;
+pub mod nav;
+pub mod odometry;
 pub mod own;
 pub mod sim;
 
@@ -34,6 +38,15 @@ pub fn about() -> String {
         finish_x_m: f64,
         dt_s: f64,
         max_command: [f64; 3],
+        wall_m: f64,
+        house_goal_m: [f64; 2],
+        map: Map,
+    }
+    /// The navigator's map: its cells, and their size.
+    #[derive(Serialize)]
+    struct Map {
+        cells: [usize; 2],
+        cell_m: f64,
     }
     serde_json::to_string(&About {
         courses: Kind::ALL
@@ -47,6 +60,12 @@ pub fn about() -> String {
         finish_x_m: course::FINISH_X_M,
         dt_s: sim::DT_S,
         max_command: sim::MAX_COMMAND,
+        wall_m: course::WALL_M,
+        house_goal_m: course::HOUSE_GOAL_M,
+        map: Map {
+            cells: nav::CELLS,
+            cell_m: nav::CELL_M,
+        },
     })
     .expect("plain data")
 }
@@ -84,6 +103,50 @@ impl LeggedSim {
     #[wasm_bindgen(js_name = walkCourse)]
     pub fn walk_course(&mut self, speed_m_s: f64) {
         self.sim.walk_course(speed_m_s);
+    }
+
+    /// See [`Sim::go_to`].
+    #[wasm_bindgen(js_name = goTo)]
+    pub fn go_to(&mut self, x_m: f64, y_m: f64, speed_m_s: f64) -> bool {
+        self.sim.go_to([x_m, y_m], speed_m_s)
+    }
+
+    /// The navigator's map, a byte for each cell, rows along x from the smallest y: 0 where it has
+    /// not seen the ground, 255 for too high to step on, else 100 and its height in cm. Empty on a
+    /// course without navigation.
+    #[wasm_bindgen(js_name = navMap)]
+    pub fn nav_map(&self) -> Vec<u8> {
+        self.sim.nav().map_or(Vec::new(), |(nav, _)| nav.picture())
+    }
+
+    /// Where the map's middle is in the world: x, y and heading.
+    #[wasm_bindgen(js_name = navOrigin)]
+    pub fn nav_origin(&self) -> Vec<f64> {
+        self.sim
+            .nav()
+            .map_or(Vec::new(), |(_, map)| vec![map.x_m, map.y_m, map.yaw_rad])
+    }
+
+    /// The navigator's path in its map: x and y of each point.
+    #[wasm_bindgen(js_name = navPath)]
+    pub fn nav_path(&self) -> Vec<f32> {
+        self.sim.nav().map_or(Vec::new(), |(nav, _)| {
+            let points = nav.path().iter();
+            points
+                .flat_map(|at| [at.x_m as f32, at.y_m as f32])
+                .collect()
+        })
+    }
+
+    /// The LiDAR's last 0.1 s in the navigator's map: x, y and z of each point.
+    #[wasm_bindgen(js_name = navPoints)]
+    pub fn nav_points(&self) -> Vec<f32> {
+        self.sim.nav().map_or(Vec::new(), |(nav, _)| {
+            let points = nav.points().iter();
+            points
+                .flat_map(|at| at.to_array().map(|value| value as f32))
+                .collect()
+        })
     }
 
     /// See [`Sim::push`].

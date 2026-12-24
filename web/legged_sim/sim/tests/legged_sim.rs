@@ -1,4 +1,5 @@
 use rne_legged_sim::course::{self, Kind};
+use rne_legged_sim::nav::State;
 use rne_legged_sim::own::{about, ImuSample, Reply};
 use rne_legged_sim::sim::{Options, Phase, Sim, Status};
 
@@ -25,9 +26,14 @@ fn walk(sim: &mut Sim, speed: f64, limit_s: f64) -> Status {
 
 #[test]
 fn walks_every_course_at_its_usual_level() {
-    let runs = Kind::ALL
-        .map(|kind| std::thread::spawn(move || walk(&mut sim(kind, kind.levels()[1]), 0.5, 60.0)));
-    for (kind, run) in Kind::ALL.into_iter().zip(runs) {
+    let kinds = Kind::ALL.into_iter().filter(|kind| *kind != Kind::House);
+    let runs: Vec<_> = kinds
+        .map(|kind| {
+            let run = std::thread::spawn(move || walk(&mut sim(kind, kind.levels()[1]), 0.5, 60.0));
+            (kind, run)
+        })
+        .collect();
+    for (kind, run) in runs {
         let status = run.join().unwrap();
         // 15 m at 0.5 m/s, and what the ground costs.
         let time = status.finished_s.expect("it reaches the finish");
@@ -131,12 +137,16 @@ fn courses_start_and_finish_on_level_ground() {
             .expect("on the course")
             .height_m
     };
-    for kind in Kind::ALL {
+    for kind in Kind::ALL.into_iter().filter(|kind| *kind != Kind::House) {
         let terrain = course::terrain(kind, f64::INFINITY, 3);
         for x in [course::START_X_M, -7.2, course::FINISH_X_M, 9.0] {
             assert_eq!(height(&terrain, x), 0.0, "{kind:?} at {x}");
         }
     }
+    // The house ends upstairs instead.
+    let house = course::terrain(Kind::House, 10.0, 3);
+    assert_eq!(height(&house, course::START_X_M), 0.0);
+    assert!((height(&house, 9.0) - 0.5).abs() < 1e-9);
     let stairs = course::terrain(Kind::Stairs, 10.0, 1);
     assert!((height(&stairs, 0.0) - 0.5).abs() < 1e-9);
     assert!((height(&stairs, -2.5) - 0.1).abs() < 1e-9);
@@ -201,6 +211,87 @@ fn a_push_while_standing_makes_it_step_and_stand_again() {
     sim.step(1500).unwrap();
     let status = sim.status().unwrap();
     assert!(status.phase == Phase::Up && !status.stepping, "{status:?}");
+}
+
+/// Sends it through the house to `goal`: how navigation ended, and the last status.
+fn navigate(sim: &mut Sim, goal: [f64; 2], speed: f64) -> (State, Status) {
+    assert!(sim.go_to(goal, speed));
+    let from = sim.status().unwrap().time_s;
+    loop {
+        sim.step(100).unwrap();
+        let status = sim.status().unwrap();
+        let state = status.nav.as_ref().unwrap().state;
+        if state != State::Walking || status.phase != Phase::Up || status.time_s > from + 120.0 {
+            return (state, status);
+        }
+    }
+}
+
+#[test]
+fn finds_its_way_upstairs_and_back() {
+    let mut sim = sim(Kind::House, 6.0);
+    sim.walk_course(0.6);
+    let mut highest: f64 = 0.0;
+    let finished_s = loop {
+        sim.step(100).unwrap();
+        let status = sim.status().unwrap();
+        assert_eq!(status.phase, Phase::Up, "{status:?}");
+        let nav = status.nav.unwrap();
+        assert!(nav.error_m < 0.45, "off by {} m", nav.error_m);
+        // The stairs are the short way.
+        if (1.6..3.0).contains(&status.position_m[0]) {
+            assert!(status.position_m[1] > 0.5, "{:?}", status.position_m);
+        }
+        highest = highest.max(status.position_m[2] - status.height_m);
+        if let Some(time) = status.finished_s {
+            break time;
+        }
+        assert!(status.time_s < 60.0);
+    };
+    assert!((28.0..45.0).contains(&finished_s), "{finished_s} s");
+    assert!((highest - 0.3).abs() < 0.02, "{highest}");
+    let (state, status) = navigate(&mut sim, [-8.0, -2.5], 0.6);
+    assert_eq!(state, State::Arrived, "{status:?}");
+    let [x, y, _] = status.position_m;
+    assert!((x + 8.0).hypot(y + 2.5) < 0.6, "{x} {y}");
+}
+
+#[test]
+fn takes_the_ramp_when_the_stairs_are_too_high() {
+    let mut sim = sim(Kind::House, 10.0);
+    assert!(sim.go_to(course::HOUSE_GOAL_M, 0.6));
+    loop {
+        sim.step(100).unwrap();
+        let status = sim.status().unwrap();
+        let [x, y, _] = status.position_m;
+        assert!(
+            status.phase == Phase::Up && status.time_s < 90.0,
+            "{status:?}"
+        );
+        if (1.6..3.0).contains(&x) {
+            assert!(y < -1.4, "on the stairs, at {x} {y}");
+        }
+        if status.nav.unwrap().state != State::Walking {
+            assert!((x - 8.3).hypot(y - 2.4) < 0.6, "{x} {y}");
+            return;
+        }
+    }
+}
+
+#[test]
+fn gives_up_on_a_place_without_a_way() {
+    // Inside the block between the stairs and the ramp.
+    let mut house = sim(Kind::House, 6.0);
+    let (state, status) = navigate(&mut house, [1.7, -0.2], 0.6);
+    assert_eq!(state, State::NoWay, "{status:?}");
+    assert_eq!(status.phase, Phase::Up);
+    house.step(1000).unwrap();
+    assert!(!house.status().unwrap().stepping);
+    // Driving by hand takes over, and other courses have no navigation.
+    house.go_to([-8.0, 0.0], 0.5);
+    house.drive([0.0, 0.0, 0.5]);
+    assert_eq!(house.status().unwrap().nav.unwrap().state, State::Idle);
+    assert!(!sim(Kind::Flat, 0.0).go_to([0.0, 0.0], 0.5));
 }
 
 /// Stands with your own gait's commands, 100 answers a second, for `seconds`.

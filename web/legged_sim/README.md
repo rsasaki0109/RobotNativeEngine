@@ -4,8 +4,8 @@ A browser page, on Pages at
 <https://rsasaki0109.github.io/RobotNativeEngine/legged_sim/>, with a Unitree
 Go2 on slopes, steps, stairs and bumps. It walks with RNE's feedback trot in
 RNE's own contact physics. You drive it, push it, change its gait and the
-ground, and see where it falls. Or your own program walks it, from its sensors
-alone. Nothing is installed or downloaded at run time.
+ground, and see where it falls. In the house it finds its own way with a LiDAR.
+Or your own program walks it, from its sensors alone. Nothing is installed or downloaded at run time.
 
 ## What runs
 
@@ -27,7 +27,8 @@ about 0.2 s.
   noise, and does not know the ground ahead.
 - **Courses** (`sim/src/course.rs`): 20 × 8 m height fields, sampled every 4 cm,
   so a riser slopes over 4 cm. The robot starts 15 m from the finish. The bumps
-  have 20 shapes to choose from.
+  have 20 shapes to choose from. The house has rooms on two floors, joined by five
+  stairs and by a ramp, and boxes that stand elsewhere for each of 20 seeds.
 - **Falls:** it has fallen when it leans more than 57° or its body is less than
   12 cm above the ground. Its joints then go limp until you set it back on its
   feet.
@@ -50,6 +51,39 @@ How many of five starts, a few centimetres apart, reach the finish without a fal
 
 It lifts its feet 10 cm. Walking at 0.5 m/s or standing on level ground, it withstood
 pushes of 15 N·s from the side (0.1 s long) from each of the five starts, and fell at 20.
+
+## Finding its own way
+
+In the house, click the floor or the map and the robot walks there, or let it go to the
+far room upstairs. Nobody tells it where it is or what the house looks like.
+
+- **Sensors** (`sim/src/lidar.rs`): a Livox Mid-360's scan pattern from `rne_sensor`, on the back
+  and tilted 25° forward to see the ground ahead of the feet. A third of the sensor's points
+  are cast, one by one while the body sways, with 1 cm of noise. The IMU, joints and foot forces
+  are those your own gait gets.
+- **Where it is** (`odometry.rs`, `nav.rs`): the legs' and the IMU's speed, added up. The lean
+  comes from the gyro, corrected where gravity and the legs' speed disagree. `rne_slam`'s
+  `Slam2d` then matches the walls, 1 to 1.7 m above the floor.
+- **The ground:** a map of heights in 5 cm cells. Each frame is laid on what was mapped before.
+- **The way:** `rne_nav`'s costmap and planner, once a second. A rise of more than 9 cm
+  within 20 cm is an obstacle, and what it has not seen yet is worth a try. Over steps it goes at
+  most 0.4 m/s. If it finds no way it forgets the map further off and looks
+  once more before it gives up.
+
+From the start to the far room upstairs, 8 arrangements of the boxes, at 0.5 and at 1 m/s:
+
+| Stairs | Arrived without a fall | Mean time, 0.5 · 1 m/s | Furthest off its position |
+| --- | --- | --- | --- |
+| 2 cm | 16/16 | 38 · 21 s | 30 cm |
+| 6 cm | 16/16 | 40 · 24 s | 31 cm |
+| 8 cm | 16/16 | 41 · 26 s | 27 cm |
+| 10 cm | 16/16, by the ramp | 52 · 34 s | 19 cm |
+| 12 cm | 16/16, by the ramp | 51 · 32 s | 19 cm |
+
+It stopped 18 to 31 cm from the goal on average, mostly by the error of its position. The
+gait beneath still knows the body's true speed and lean; with your own gait connected,
+navigation steers that one instead. The simulation runs 3 to 5 times as fast as real time
+here in Node, against about 50 times on the other courses.
 
 ## Your own gait
 
@@ -153,7 +187,9 @@ says little.
   `rne_locomotion`'s sphere contacts.
 - The body touches the ground at points and spheres on its collision shapes.
 - The robot does not touch itself.
-- It gets back on its feet by being placed there, not by standing up.
+- It gets back on its feet by being placed there, not by standing up. In the house its map
+  then starts anew.
+- Navigation expects walls above everything it walks on, and nothing that moves.
 
 ## Build and run
 
