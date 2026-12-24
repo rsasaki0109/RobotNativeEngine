@@ -9,13 +9,12 @@
 
   /** Closer to the goal than this, by the truth, is there. */
   const GOAL_M = 0.25;
-  /** An exploration must have seen this much free floor; the built-in one sees about 60 m². */
-  const MAPPED_M2 = 55;
   const CELL_M2 = 0.05 * 0.05;
   /** The robot stands still for so many scans before it gets the task. */
   const WARM_UP_SCANS = 10;
 
   // World x, y (and yaw); limitS is simulated time; people is how many walk around (0).
+  // mapped is an exploration's free floor to have seen, in m²: the built-in one sees about 60 and 100.
   const TASKS = [
     { name: 'living-room', start: [1.4, 1.2, 0.3], goal: [3.4, 5.6], limitS: 60 },
     { name: 'behind', start: [3.6, 2.0, 0.0], goal: [0.8, 1.6], limitS: 60 },
@@ -24,11 +23,19 @@
     { name: 'around-table', start: [6.0, 6.4, -1.57], goal: [8.9, 4.7], limitS: 60 },
     { name: 'kitchen-to-bedroom', start: [6.0, 6.4, 3.14], goal: [5.8, 1.3], limitS: 90 },
     { name: 'bedroom-to-shelf', start: [8.0, 2.8, 0.0], goal: [2.4, 7.2], limitS: 90 },
-    { name: 'explore', start: [1.4, 1.2, 0.3], goal: null, limitS: 180 },
+    { name: 'explore', start: [1.4, 1.2, 0.3], goal: null, limitS: 180, mapped: 55 },
     { name: 'people-bedroom', start: [1.4, 1.2, 0.3], goal: [8.0, 2.5], limitS: 90, people: 3 },
     { name: 'people-kitchen', start: [1.4, 1.2, 0.3], goal: [8.9, 6.5], limitS: 120, people: 3 },
     { name: 'people-kitchen-to-bedroom', start: [6.0, 6.4, 3.14], goal: [5.8, 1.3], limitS: 120, people: 3 },
     { name: 'people-bedroom-to-shelf', start: [8.0, 2.8, 0.0], goal: [2.4, 7.2], limitS: 120, people: 3 },
+    { name: 'office-room', place: 'office', start: [1.0, 5.0, 0.0], goal: [8.0, 2.4], limitS: 90 },
+    { name: 'office-next-room', place: 'office', start: [1.7, 2.4, 0.0], goal: [5.2, 2.4], limitS: 60 },
+    { name: 'office-cubicle', place: 'office', start: [12.25, 3.4, 1.57], goal: [1.3, 7.2], limitS: 120 },
+    { name: 'office-store', place: 'office', start: [1.0, 5.0, 0.0], goal: [9.1, 6.4], limitS: 120 },
+    { name: 'office-explore', place: 'office', start: [1.0, 5.0, 0.0], goal: null, limitS: 300, mapped: 90 },
+    { name: 'office-people-room', place: 'office', start: [1.0, 5.0, 0.0], goal: [8.0, 2.4], limitS: 120, people: 3 },
+    { name: 'office-people-cubicle', place: 'office', start: [12.25, 3.4, 1.57], goal: [1.3, 7.2], limitS: 150, people: 3 },
+    { name: 'office-people-store', place: 'office', start: [1.0, 5.0, 0.0], goal: [9.1, 6.4], limitS: 150, people: 3 },
   ];
 
   /**
@@ -68,7 +75,7 @@
       for (const c of sim.map()) if (c === 1 || c === 4) cells++;
       mapped = cells * CELL_M2;
     }
-    const there = task.goal ? trial.error_m <= GOAL_M : mapped >= MAPPED_M2;
+    const there = task.goal ? trial.error_m <= GOAL_M : mapped >= task.mapped;
     return {
       task: task.name, seed, navigation: link ? 'own' : 'rne', success: trial.outcome === 'done' && there && trial.person_bumps === 0,
       outcome: trial.outcome, reason, time_s: trial.time_s, distance_m: trial.distance_m, bumps: trial.bumps, person_bumps: trial.person_bumps,
@@ -88,12 +95,15 @@
     return out;
   }
 
+  /** The tasks in 'apartment' or 'office'. */
+  const tasksIn = (place) => TASKS.filter((x) => (x.place || 'apartment') === place);
+
   /**
    * One run of plan(): makes its simulation, connects to `url` when it is for your navigation, and
    * drives. `onSim(sim)` gets the simulation before it moves. Rejects when it cannot connect.
    */
   async function run({ RobotSim, WebSocketImpl, url, item, onSim, onLink, tick }) {
-    const sim = new RobotSim(JSON.stringify({ seed: item.seed, start: item.task.start, people: item.task.people || 0 }));
+    const sim = new RobotSim(JSON.stringify({ seed: item.seed, start: item.task.start, people: item.task.people || 0, place: item.task.place || 'apartment' }));
     let link = null;
     try {
       if (onSim) onSim(sim);
@@ -145,5 +155,5 @@
     return `${lines.join('\n')}\n`;
   }
 
-  return { GOAL_M, MAPPED_M2, TASKS, plan, run, summarize, markdown };
+  return { GOAL_M, TASKS, tasksIn, plan, run, summarize, markdown };
 });
