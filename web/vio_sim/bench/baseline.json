@@ -1,92 +1,92 @@
 {
   "room-orbit": {
-    "ate": 0.0574,
+    "ate": 0.0708,
     "resets": 0,
-    "scale": 0.9762
+    "scale": 0.9671
   },
   "room-walk": {
-    "ate": 0.0248,
+    "ate": 0.0189,
     "resets": 0,
-    "scale": 1.0014
+    "scale": 1.0019
   },
   "corridor-forward": {
-    "ate": 0.0632,
+    "ate": 0.0336,
     "resets": 0,
-    "scale": 1.0105
+    "scale": 1.0068
   },
   "corridor-side": {
-    "ate": 0.0471,
+    "ate": 0.047,
     "resets": 0,
-    "scale": 0.9898
+    "scale": 0.9905
   },
   "warehouse-aisles": {
-    "ate": 0.0482,
+    "ate": 0.0424,
     "resets": 0,
     "scale": 0.9971
   },
   "warehouse-high": {
-    "ate": 0.0932,
+    "ate": 0.1123,
     "resets": 0,
-    "scale": 0.9747
+    "scale": 0.9924
   },
   "street-sidewalk": {
-    "ate": 0.31,
+    "ate": 0.1828,
     "resets": 0,
-    "scale": 1.0678
+    "scale": 1.0374
   },
   "room-orbit-wide-lens": {
-    "ate": 0.0623,
+    "ate": 0.0598,
     "resets": 0,
-    "scale": 0.9732
+    "scale": 0.9771
   },
   "room-orbit-rolling-shutter": {
-    "ate": 0.0608,
+    "ate": 0.053,
     "resets": 0,
-    "scale": 0.9884
+    "scale": 0.9803
   },
   "room-orbit-people": {
-    "ate": 0.0803,
+    "ate": 0.0595,
     "resets": 0,
-    "scale": 0.9636
+    "scale": 0.9726
   },
   "warehouse-aisles-blackout": {
-    "ate": 0.0345,
+    "ate": 0.0347,
     "resets": 0,
-    "scale": 0.9969
+    "scale": 0.9994
   },
   "drjohnson-walk": {
-    "ate": 0.0309,
+    "ate": 0.0248,
     "resets": 0,
-    "scale": 1.0091
+    "scale": 1.0051
   },
   "drjohnson-orbit": {
-    "ate": 0.0901,
+    "ate": 0.0982,
     "resets": 0,
-    "scale": 0.937
+    "scale": 0.9296
   },
   "street-drive": {
-    "ate": 30.4281,
+    "ate": 31.0269,
     "resets": 5,
-    "scale": 0.1324
+    "scale": 0.2159
   },
   "room-orbit-phone": {
-    "ate": 0.168,
+    "ate": 0.1437,
     "resets": 0,
-    "scale": 0.9935
+    "scale": 0.9919
   },
   "room-walk-phone": {
-    "ate": 0.1051,
+    "ate": 0.1077,
     "resets": 0,
-    "scale": 1.0331
+    "scale": 1.0363
   },
   "corridor-side-phone": {
-    "ate": 0.064,
+    "ate": 0.0588,
     "resets": 0,
-    "scale": 0.9841
+    "scale": 0.9881
   },
   "warehouse-aisles-phone": {
-    "ate": 0.1274,
+    "ate": 0.1022,
     "resets": 0,
-    "scale": 0.9755
+    "scale": 0.9822
   }
 }
