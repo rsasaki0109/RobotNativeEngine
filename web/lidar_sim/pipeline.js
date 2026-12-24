@@ -244,6 +244,8 @@
   // average where the odometry was within 1 cm, and closing them made most runs worse.
   // The NDT cells are the preset's 2 m: from 5 m cells, on real MID-360 recordings of parking
   // garages, NDT slid along the aisles and loops 1 to 3 m off were closed with a good fit.
+  // Those weights trust the odometry to about a centimetre a submap. When it has drifted by
+  // metres, its true loops look like outliers and hardly pull; then its weight is lowered.
   const SIM_BACKEND_PARAMS = {
     threshold_loop_closure_score: 2.5,
     registration_method: 'NDT_SMALL_GICP',
@@ -255,6 +257,7 @@
     adjacent_edge_info_weight_rot: 1e6,
     loop_edge_info_constant_trans: 200,
     loop_edge_info_constant_rot: 1e5,
+    soften_odometry_to_loops: true,
   };
 
   // A scene with storeys (storey_m) also has lidar_slam's multi-floor gate: no loop joins two

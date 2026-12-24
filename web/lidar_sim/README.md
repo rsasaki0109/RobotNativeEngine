@@ -272,6 +272,14 @@ estimate's own.
   each run closed a loop 1 to 3 m off (lidar_slam's `bench_report`, chapter 68).
 - **Outdoors, at 3 m/s, the odometry drifts by half a metre** over the lap.
   Closing the loop at the end brings the final error from 0.47 m to 0.07 m.
+- **Loops also correct odometry that has drifted far.** The graph's weights trust the
+  odometry to about a centimetre a submap, so once it was metres off, its true loops
+  looked like outliers and hardly pulled. When more than half of the loops are held
+  back that way, lidar_slam's `soften_odometry_to_loops` lowers the odometry's weight.
+  With 2° of heading drift per 100 m added to 17 runs in the detailed models, the final
+  error went from 2.0 m to 0.10 m (geometric mean; 3.6 m for the odometry), at 8° per
+  100 m from 11.7 m to 1.1 m in the 14 runs with loops. The runs in the tables here,
+  without added drift, are unchanged. A lone wrong loop within that range is followed.
 - **The warehouse's aisles look alike.** Before lidar_slam 3ddfb2f
   (rsasaki0109/lidar_slam#797), ScanContext matched an aisle with its mirror
   image across the warehouse, driven the other way (a 37 m, 167° correction),
