@@ -1198,7 +1198,10 @@ dependencies = [
  "getrandom 0.3.4",
  "rne_locomotion",
  "rne_math",
+ "rne_nav",
  "rne_physics",
+ "rne_sensor",
+ "rne_slam",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -1239,6 +1242,17 @@ version = "0.4.2"
 dependencies = [
  "glam",
  "serde",
+]
+
+[[package]]
+name = "rne_nav"
+version = "0.4.2"
+dependencies = [
+ "bevy_ecs",
+ "rne_math",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1313,6 +1327,19 @@ dependencies = [
  "rne_robot",
  "rne_world",
  "serde",
+ "thiserror 2.0.24",
+]
+
+[[package]]
+name = "rne_slam"
+version = "0.4.2"
+dependencies = [
+ "bevy_ecs",
+ "rne_core",
+ "rne_math",
+ "rne_nav",
+ "serde",
+ "serde_json",
  "thiserror 2.0.24",
 ]
 

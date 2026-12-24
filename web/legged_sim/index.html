@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0e1012">
 <title>RNE · legged robot simulator</title>
-<meta name="description" content="A Unitree Go2 walking over slopes, steps, stairs and bumps in the browser, in Robot Native Engine\'s own contact physics. Drive it, push it, change its gait and the ground, and see where it falls.">
+<meta name="description" content="A Unitree Go2 walking over slopes, steps, stairs and bumps, and finding its way through a house by LiDAR, in the browser, in Robot Native Engine\'s own contact physics. Drive it, push it, change its gait and the ground, and see where it falls.">
 <style>
   :root {
     --stage: #0e1012;
@@ -91,6 +91,7 @@
   .bench td { font-family: var(--mono); font-size: 11.5px; }
   .bench .total th, .bench .total td { border-top: 1px solid var(--line); color: var(--ink); }
   .bench .bad { color: var(--bad); }
+  #map { height: 124px; cursor: crosshair; }
   canvas.chart { width: 100%; height: 84px; display: block; background: #0b0d0f; border: 1px solid var(--line); border-radius: 6px; }
   .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 6px; }
   .pad button { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 8px 4px; cursor: pointer; font-size: 13px; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -105,13 +106,13 @@
     <button id="lang" class="lang" type="button">日本語</button>
   </div>
   <p class="lede" data-i18n="lede">A Unitree Go2 on slopes, steps and bumps, in RNE's own contact physics. Its built-in trot
-    walks it with motor torques alone, and falls when the ground gets too hard.</p>
+    walks it with motor torques alone, and falls when the ground gets too hard. In the house it finds its own way.</p>
 
   <h2 data-i18n="h-course">Course</h2>
   <div class="row"><label for="course" data-i18n="course">Ground</label><select id="course"></select></div>
   <div class="row" id="level-row"><label for="level" id="level-name"></label><output id="level-out"></output>
     <input type="range" id="level"></div>
-  <div class="row" id="seed-row"><label for="seed" data-i18n="seed">Shape of the bumps</label><output id="seed-out"></output>
+  <div class="row" id="seed-row"><label for="seed" id="seed-name"></label><output id="seed-out"></output>
     <input type="range" id="seed" min="1" max="20" step="1" value="1"></div>
   <div class="row"><label for="friction" data-i18n="friction">Grip (friction)</label><output id="friction-out"></output>
     <input type="range" id="friction" min="0.05" max="1.2" step="0.05" value="0.8"></div>
@@ -121,6 +122,19 @@
     <button type="button" id="restart" data-i18n="restart">Start over</button>
   </div>
   <p class="job" id="result" aria-live="polite"></p>
+
+  <div id="nav" hidden>
+    <h2 data-i18n="h-nav">Its own way</h2>
+    <p class="hint" data-i18n="nav-hint">Click the floor or the map to send it there. It finds the way from its LiDAR, legs and IMU alone,
+      mapping as it goes: over steps up to 9 cm, around anything higher. With stairs of 10 cm and more it looks for the ramp.</p>
+    <canvas id="map" class="chart"></canvas>
+    <div class="legend">
+      <span><i style="background:#8fa3ad"></i><span data-i18n="l-floor">Ground, brighter the higher</span></span>
+      <span><i style="background:#e5655b"></i><span data-i18n="l-high">Too high to step on</span></span>
+      <span><i style="background:#f0c05a"></i><span data-i18n="l-way">Its way</span></span>
+    </div>
+    <p class="job" id="nav-state" aria-live="polite"></p>
+  </div>
 
   <h2 data-i18n="h-drive">Drive</h2>
   <div class="row"><label for="speed" data-i18n="speed">Walking speed</label><output id="speed-out"></output>
@@ -197,6 +211,7 @@
     <button type="button" id="pause">Pause</button>
     <button type="button" id="follow" class="on" data-i18n="follow">Follow the robot</button>
     <button type="button" id="forces" class="on" data-i18n="forces">Show ground forces</button>
+    <button type="button" id="points" class="on" data-i18n="points" hidden>Show LiDAR points</button>
   </div>
   <p class="note" data-i18n="note">Physics and gait are RNE's Rust crate rne_locomotion, compiled to WebAssembly. The robot moves only by its
     12 joint motors, within their torque limits, and its feet hold only by friction. The built-in gait knows the body's true position,
@@ -212,6 +227,7 @@
       <tr class="more"><th data-i18n="t-lean">Lean</th><td id="t-lean"></td></tr>
       <tr class="more"><th data-i18n="t-height">Body height</th><td id="t-height"></td></tr>
       <tr class="more"><th data-i18n="t-torque">Hardest-working motor</th><td id="t-torque"></td></tr>
+      <tr class="more" id="off-row" hidden><th data-i18n="t-off">Its position is off by</th><td id="t-off"></td></tr>
       <tr><th data-i18n="t-left">To the finish</th><td id="t-left"></td></tr>
       <tr><th data-i18n="t-falls">Falls</th><td id="t-falls"></td></tr>
     </table>

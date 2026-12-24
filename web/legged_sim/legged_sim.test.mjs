@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -26,7 +27,7 @@ if (built) {
 
 test('the module walks a course as the page runs it', { skip: !built }, () => {
   const about = JSON.parse(api.about());
-  assert.deepEqual(about.courses.map((c) => c.name), ['flat', 'rough', 'slope', 'blocks', 'stairs']);
+  assert.deepEqual(about.courses.map((c) => c.name), ['flat', 'rough', 'slope', 'blocks', 'stairs', 'house']);
   const sim = new api.LeggedSim(JSON.stringify({ course: 'stairs', level: 4 }));
   const heights = sim.heights();
   assert.equal(heights.length % sim.columns(), 0);
@@ -44,6 +45,45 @@ test('the module walks a course as the page runs it', { skip: !built }, () => {
   assert.equal(poses.length, 17 * 7);
   assert.ok(Math.abs(poses[0] - status.position_m[0]) < 1e-5);
   assert.throws(() => new api.LeggedSim('{"course":"moon"}'), /moon/);
+});
+
+test('the page is a module without mistakes that show when it is loaded', () => {
+  // As .mjs: `node --check` lets a name declared twice in app.js pass.
+  const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'legged_sim-')), 'app.mjs');
+  fs.writeFileSync(copy, read('app.js'));
+  const { status, stderr } = spawnSync(process.execPath, ['--check', copy], { encoding: 'utf8' });
+  fs.rmSync(path.dirname(copy), { recursive: true });
+  assert.equal(status, 0, stderr);
+});
+
+test('the module shows the page what navigation sees and plans', { skip: !built }, () => {
+  const about = JSON.parse(api.about());
+  const sim = new api.LeggedSim(JSON.stringify({ course: 'house', level: 6 }));
+  assert.ok(Math.abs(Math.max(...sim.heights()) - about.wall_m) < 1e-6);
+  assert.ok(sim.goTo(...about.house_goal_m, 0.5));
+  sim.step(2500);
+  const { nav } = JSON.parse(sim.status());
+  assert.equal(nav.state, 'walking');
+  assert.ok(Math.hypot(nav.goal[0] - about.house_goal_m[0], nav.goal[1] - about.house_goal_m[1]) < 1e-9);
+  assert.ok(nav.error_m < 0.3);
+  const origin = sim.navOrigin();
+  assert.ok(Math.abs(origin[0] - about.start_x_m) < 0.05 && Math.abs(origin[1]) < 0.05);
+  const map = sim.navMap();
+  const [columns, rows] = about.map.cells;
+  assert.equal(map.length, columns * rows);
+  // The floor below the robot, and a wall of the first room.
+  const at = (x, y) => {
+    const span = [-2, -1, 0, 1, 2];
+    const [c, r] = [Math.floor((x - origin[0]) / about.map.cell_m) + columns / 2, Math.floor((y - origin[1]) / about.map.cell_m) + rows / 2];
+    return span.flatMap((i) => span.map((k) => map[(r + i) * columns + c + k]));
+  };
+  assert.ok(at(-7.5, 2).every((byte) => Math.abs(byte - 100) < 4), `${at(-7.5, 2)}`);
+  assert.ok(at(-7.5, 3.7).includes(255));
+  assert.ok(sim.navPath().length >= 4);
+  assert.ok(sim.navPoints().length > 3000);
+  const flat = new api.LeggedSim('{}');
+  assert.equal(flat.navMap().length + flat.navPath().length + flat.navPoints().length + flat.navOrigin().length, 0);
+  assert.equal(JSON.parse(flat.status()).nav, null);
 });
 
 /** Runs a program of web/bridge on a course, until `done(status)`: the last status, all frames sent, its name. */

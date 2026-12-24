@@ -4,6 +4,9 @@ importScripts('pkg/rne_legged_sim.js', 'pkg/bridge_client.js', 'bridge.js', 'ben
 
 const TICK_MS = 8;
 const POST_MS = 15;
+/** What navigation sees and plans is shown this often, and its map. */
+const NAV_MS = 120;
+const MAP_MS = 600;
 /** Physics steps between two looks at the robot, so that the charts see every step of the feet. */
 const LOOK_STEPS = 5;
 
@@ -18,6 +21,8 @@ let hidden = false;  // the page, behind another tab: an evaluation goes on
 let owed = 0;  // simulated seconds
 let last = performance.now();
 let posted = 0;
+let navPosted = 0;
+let mapPosted = 0;
 // While `url` is set your program has the motors; `link` is the connection once it is made.
 let own = { url: null };
 /** The evaluation running: { link: the connection of its run }. `sim` is null meanwhile. */
@@ -37,12 +42,21 @@ function post(of = sim) {
   postMessage({ type: 'frame', run, status, samples, poses, answerMs: own.link ? own.ms : null }, [poses.buffer]);
   samples = [];
   posted = performance.now();
+  if (status.nav && posted - navPosted > NAV_MS) postNav(of);
+}
+function postNav(of) {
+  navPosted = posted;
+  const [origin, path, points] = [of.navOrigin(), of.navPath(), of.navPoints()];
+  const map = posted - mapPosted > MAP_MS ? of.navMap() : null;
+  if (map) mapPosted = posted;
+  postMessage({ type: 'nav', run, origin, path, points, map }, [path.buffer, points.buffer, ...(map ? [map.buffer] : [])]);
 }
 
 /** Shows the page a new simulation. */
 function show(of) {
   run += 1;
   samples = [];
+  navPosted = mapPosted = -Infinity;
   const heights = of.heights();
   postMessage({ type: 'course', run, heights, columns: of.columns() }, [heights.buffer]);
   look(JSON.parse(of.status()));
@@ -169,7 +183,7 @@ function fail(error) {
   postMessage({ type: 'error', message: String(error.message || error) });
 }
 
-const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'standUp'];
+const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'standUp', 'goTo'];
 onmessage = ({ data: m }) => {
   try {
     if (m.type === 'start') start(m.options, m.gait);
