@@ -111,6 +111,9 @@
         link = new bridge.BridgeNavigation(url, WebSocketImpl);
         if (onLink) onLink(link);
         await link.start(JSON.parse(sim.ownInfo()));
+        if (!['goto', 'explore'].every((x) => link.tasks.includes(x))) {
+          throw new Error(`${link.client.name} does not take goals and exploration, which the evaluation is made of`);
+        }
       }
       const result = await drive({ sim, task: item.task, seed: item.seed, link, tick });
       return result && { ...result, name: link ? link.client.name : 'RNE' };

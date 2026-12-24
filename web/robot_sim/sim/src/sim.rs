@@ -57,7 +57,7 @@ pub struct Sim {
     pub people: People,
     pads: Pads,
     pub autonomy: Autonomy,
-    /// The outside navigation, while one is connected.
+    /// The outside program, while one is connected.
     pub own: Option<Own>,
     /// How the last drive went.
     pub(crate) trial: Option<Trial>,
@@ -174,7 +174,7 @@ impl Sim {
             let period = CONTROL_EVERY as f64 * dt;
             self.job_tick(period);
             let own = self.own.as_ref().filter(|o| o.task != OwnTask::Idle);
-            let target = if let Some(own) = own {
+            let target = if let Some(own) = own.filter(|o| !o.has_driver()) {
                 own.command
             } else if self.autonomous {
                 self.autonomy.control(period)
@@ -226,7 +226,13 @@ impl Sim {
                 .on_depth(&depth, self.autonomy.estimate, time_s);
             self.depth = Some(depth);
             self.depth_count += 1;
-            if self.scanning() {
+            let own_arm = (self.own.as_ref()).is_some_and(|o| matches!(o.task, OwnTask::Job(_)));
+            if own_arm {
+                // Its hand camera sees as far as the base's, and onto the map.
+                let wrist = sensors::wrist_far(&self.physics, &self.robot, &mut self.noise);
+                self.autonomy.on_depth(&wrist, &items);
+                self.wrist = Some(wrist);
+            } else if self.scanning() {
                 // Searching with the hand camera held high: it sees over table tops, onto the map too.
                 let wrist = sensors::wrist_far(&self.physics, &self.robot, &mut self.noise);
                 self.autonomy.on_depth(&wrist, &items);
@@ -309,7 +315,7 @@ impl Sim {
             .start
             .inverse()
             .compose(Pose2d::new(x, y, yaw.unwrap_or(0.0)));
-        if self.own.is_some() {
+        if self.own_takes("goto") {
             self.set_task(Task::Idle);
             self.start_own(OwnTask::GoTo([goal.x_m, goal.y_m]));
         } else {
@@ -391,7 +397,7 @@ impl Sim {
             })
             .unwrap_or_default();
         let own = self.own.as_ref().filter(|o| o.task != OwnTask::Idle);
-        let path = match own {
+        let path = match own.filter(|o| !o.path.is_empty() || !o.has_driver()) {
             Some(own) => (own.path.iter())
                 .flat_map(|p| {
                     let q = self.start.compose(Pose2d::new(p[0], p[1], 0.0));
@@ -450,20 +456,22 @@ impl Sim {
             gripper_closed: self.robot.gripper_closed(),
             gripper_gap_m: self.robot.gripper_gap(&self.physics),
             holding: self.held_item().map(str::to_string),
-            job: self.manip.as_ref().map(|m| JobView {
-                kind: match m.job {
-                    crate::manip::Job::Pick { .. } => "pick",
-                    crate::manip::Job::Place { .. } => "place",
-                    crate::manip::Job::Fetch { .. } => "fetch",
-                },
-                item: m.item().map(|k| self.perception.kinds[k].name.clone()),
-                place: m.place().map(|at| {
-                    let p = self.start.compose(Pose2d::new(at[0], at[1], 0.0));
-                    [p.x_m, p.y_m]
+            job: (self.manip.as_ref())
+                .map(|m| (m.job, m.stage.clone(), m.attempts))
+                .or_else(|| {
+                    let (job, stage) = self.own.as_ref()?.job()?;
+                    Some((job, stage, 0))
+                })
+                .map(|(job, stage, attempts)| JobView {
+                    kind: job.kind(),
+                    item: job.item().map(|k| self.perception.kinds[k].name.clone()),
+                    place: job.place().map(|at| {
+                        let p = self.start.compose(Pose2d::new(at[0], at[1], 0.0));
+                        [p.x_m, p.y_m]
+                    }),
+                    stage,
+                    attempts,
                 }),
-                stage: m.stage.clone(),
-                attempts: m.attempts,
-            }),
             objects: self
                 .perception
                 .kinds

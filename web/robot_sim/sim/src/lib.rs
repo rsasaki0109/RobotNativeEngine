@@ -135,10 +135,15 @@ impl RobotSim {
         self.sim.explore();
     }
 
-    /// Gives goals and exploration to an outside navigation (see [`own`]), or takes them back.
+    /// Gives tasks to an outside program (see [`own`]): those of the kinds in `takes`, by default
+    /// goals and exploration. Or takes them all back.
     #[wasm_bindgen(js_name = useOwn)]
-    pub fn use_own(&mut self, on: bool) {
-        self.sim.use_own(on);
+    pub fn use_own(&mut self, on: bool, takes: Option<Vec<String>>) -> Result<(), JsError> {
+        let takes = match &takes {
+            Some(names) => names.iter().map(String::as_str).collect(),
+            None => own::TASKS[..2].to_vec(),
+        };
+        (self.sim.use_own(on.then_some(&takes[..]))).map_err(|e| JsError::new(&e))
     }
 
     /// The robot and its sensors as the start message describes them (JSON).

@@ -137,18 +137,20 @@
   </div>
   <p class="hint" data-i18n="drive-hint">W A S D or the arrow keys drive. In goal mode, click the floor or the map.</p>
 
-  <h2 data-i18n="h-own">Your own navigation</h2>
+  <h2 data-i18n="h-own">Your own program</h2>
   <div class="row"><label for="own-url" data-i18n="own-url">Its address</label>
     <input id="own-url" type="text" value="ws://localhost:8765" spellcheck="false" autocomplete="off"></div>
   <div class="buttons">
     <button type="button" id="own" data-i18n="own-connect">Connect</button>
   </div>
   <p class="job" id="own-state" aria-live="polite"></p>
-  <p class="hint"><span data-i18n="own-hint">A program on your machine gets every scan, the depth camera, the odometry
-    and the robot's map, and drives the base for “Click a goal” and “Explore” instead of RNE's planners. It never
-    gets the truth. To try it, save these two files in one folder and run</span> <code>python3 dwa_nav.py</code>
-    (numpy): <a href="bridge/rne_bridge.py" download>rne_bridge.py</a>,
-    <a href="bridge/dwa_nav.py" download>dwa_nav.py</a> ·
+  <p class="hint"><span data-i18n="own-hint">A program on your machine gets the sensors and the robot's map at
+    every step and moves the robot in place of the built-in one. It never gets the truth. To try it, save
+    rne_bridge.py and one of the examples in one folder and run the example (it needs numpy). dwa_nav.py takes
+    “Click a goal” and “Explore”; pick_place.py takes “Pick it up”, “Bring it to…” and “Put down at…”:</span>
+    <a href="bridge/rne_bridge.py" download>rne_bridge.py</a>,
+    <a href="bridge/dwa_nav.py" download>dwa_nav.py</a>,
+    <a href="bridge/pick_place.py" download>pick_place.py</a> ·
     <a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md" data-i18n="own-protocol">Protocol</a></p>
 
   <h2 data-i18n="h-bench">Evaluate the navigation</h2>

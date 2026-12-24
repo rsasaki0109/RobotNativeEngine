@@ -1,11 +1,15 @@
-//! Your own navigation in place of the built-in one: what a program outside the simulator is told
-//! after each LiDAR scan, and what it answers (protocol: web/bridge/README.md). It gets what the
-//! robot itself knows (sensors, odometry, and the built-in SLAM's map and pose for those who only
-//! want to plan), never the truth. Everything is in the map frame, where the robot started.
+//! Your own program in place of the built-in navigation, the built-in pick and place, or both:
+//! what it is told after each LiDAR scan, and what it answers (protocol: web/bridge/README.md). It
+//! gets what the robot itself knows (sensors, joints, odometry, and the built-in SLAM's map and
+//! pose for those who only want to plan), never the truth. It names the kinds of task it takes; the
+//! rest stay with the built-in ones. Poses of the robot and places are in the map frame, where the
+//! robot started; the hand's are in the base's, with z above the floor.
 
-use crate::autonomy::{NavState, MAX_SPEED, MAX_TURN, RESOLUTION_M};
-use crate::robot::{BASE_Z, FOOTPRINT_R, HALF_SIZE, LIDAR_AT};
-use crate::sensors::{self, DEPTH_H, DEPTH_MAX_M, DEPTH_W};
+use crate::arm::{self, forward, top_down, within_limits};
+use crate::autonomy::{NavState, Task, MAX_SPEED, MAX_TURN, RESOLUTION_M};
+use crate::manip::{Job, Stage};
+use crate::robot::{ARM_RATE, BASE_Z, FOOTPRINT_R, HALF_SIZE, LIDAR_AT, MAX_GAP_M};
+use crate::sensors::{self, Depth, DEPTH_H, DEPTH_MAX_M, DEPTH_W, WRIST_H, WRIST_W};
 use crate::sim::{Sim, ACCEL, ANG_ACCEL};
 use rne_nav::{GridCoord, Pose2d};
 use serde::{Deserialize, Serialize};
@@ -15,18 +19,71 @@ use serde_json::{json, Value};
 const MAP_EVERY_S: f64 = 0.5;
 /// Longest path taken for drawing.
 const MAX_PATH: usize = 2000;
+/// Longest reason or note taken, characters.
+const MAX_TEXT: usize = 200;
+/// The kinds of task there are; a program that names none takes the first two.
+pub const TASKS: [&str; 5] = ["goto", "explore", "pick", "place", "fetch"];
 
-/// What the outside navigation is asked to do.
+/// What the outside program is asked to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum OwnTask {
     Idle,
     /// Go to a map-frame point.
     GoTo([f64; 2]),
     Explore,
+    /// Pick something up, put down what is held, or both; places are map-frame points.
+    Job(Job),
 }
 
-/// The outside navigation, while it is connected.
+impl OwnTask {
+    fn kind(self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::GoTo(_) => "goto",
+            Self::Explore => "explore",
+            Self::Job(job) => job.kind(),
+        }
+    }
+}
+
+/// Where it asks the built-in navigation to take the base.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum DriveTo {
+    /// Map-frame x, y and the yaw to end up at.
+    Pose([f64; 3]),
+    Point([f64; 2]),
+    Named(Named),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Named {
+    Explore,
+}
+
+/// Where it wants the hand, pointing down: the point between the fingers in the base's frame, z
+/// above the floor.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum Hand {
+    /// With the fingers across a cube turned by the fourth number.
+    Turned([f32; 4]),
+    /// With the wrist's roll as it is.
+    At([f32; 3]),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Grip {
+    Open,
+    Close,
+}
+
+/// The outside program, while it is connected.
 pub struct Own {
+    /// The kinds of task it takes, of [`TASKS`].
+    takes: Vec<&'static str>,
     pub task: OwnTask,
     /// Counts the tasks given, so that the same goal twice is seen as two.
     task_id: u32,
@@ -38,11 +95,20 @@ pub struct Own {
     pub pose: Option<Pose2d>,
     sent_map: Option<(u64, f64)>,
     sent_depth: u64,
+    /// Where it has the built-in navigation going, and what it says it is doing.
+    drive_to: Option<DriveTo>,
+    note: String,
+    /// Whether the last `hand` or `arm` it asked for could be reached.
+    reachable: bool,
 }
 
 impl Own {
-    fn new() -> Self {
+    fn new(takes: Vec<&'static str>) -> Self {
         Self {
+            takes,
+            drive_to: None,
+            note: String::new(),
+            reachable: true,
             task: OwnTask::Idle,
             task_id: 0,
             state: NavState::Idle,
@@ -58,6 +124,9 @@ impl Own {
         self.task = task;
         self.command = (0.0, 0.0);
         self.path.clear();
+        self.drive_to = None;
+        self.note.clear();
+        self.reachable = true;
         self.state = if task == OwnTask::Idle {
             NavState::Idle
         } else {
@@ -68,6 +137,37 @@ impl Own {
 
     fn driving(&self) -> bool {
         self.state == NavState::Driving
+    }
+
+    pub(crate) fn takes(&self, kind: &str) -> bool {
+        self.takes.contains(&kind)
+    }
+
+    /// Whether it takes any task for the arm, and so gets the hand camera and the colours.
+    fn handles(&self) -> bool {
+        TASKS[2..].iter().any(|kind| self.takes(kind))
+    }
+
+    /// Whether the base is on its way with the built-in navigation.
+    pub(crate) fn has_driver(&self) -> bool {
+        self.driving() && self.drive_to.is_some()
+    }
+
+    /// The job it is on or has just done, and how that goes.
+    pub(crate) fn job(&self) -> Option<(Job, Stage)> {
+        let OwnTask::Job(job) = self.task else {
+            return None;
+        };
+        let stage = match &self.state {
+            NavState::Reached => Stage::Done,
+            NavState::Failed { reason } => Stage::Failed {
+                reason: reason.clone(),
+            },
+            _ => Stage::Own {
+                note: self.note.clone(),
+            },
+        };
+        Some((job, stage))
     }
 }
 
@@ -83,6 +183,14 @@ pub struct Reply {
     pub path: Option<Vec<[f64; 2]>>,
     /// Its own estimate: map-frame x, y, yaw.
     pub pose: Option<[f64; 3]>,
+    /// Drives with the built-in navigation instead of `command`, as long as it is given.
+    pub drive_to: Option<DriveTo>,
+    /// Where to move the arm: its joints (radians), or the hand. It goes on there by itself.
+    pub arm: Option<[f32; 5]>,
+    pub hand: Option<Hand>,
+    pub gripper: Option<Grip>,
+    /// What it is doing, for the page to show.
+    pub note: Option<String>,
 }
 
 /// How the last drive to a goal, or exploration, went: by the truth, whoever drove.
@@ -105,21 +213,40 @@ pub struct Trial {
 }
 
 impl Sim {
-    /// Hands goals and exploration to an outside navigation, or back to the built-in one.
-    pub fn use_own(&mut self, on: bool) {
-        if self.own.is_some() || on {
-            self.set_task(crate::autonomy::Task::Idle);
+    /// Hands the kinds of task in `takes` to an outside program, or with `None` all back to the
+    /// built-in ones.
+    pub fn use_own(&mut self, takes: Option<&[&str]>) -> Result<(), String> {
+        let takes = match takes {
+            Some(names) => Some(
+                (names.iter())
+                    .map(|name| {
+                        (TASKS.into_iter().find(|kind| kind == name)).ok_or_else(|| {
+                            format!("there is no task {name:?}, only {}", TASKS.join(", "))
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?,
+            ),
+            None => None,
+        };
+        if self.own.is_some() || takes.is_some() {
+            self.set_task(Task::Idle);
         }
-        self.own = on.then(Own::new);
+        self.own = takes.map(Own::new);
+        Ok(())
+    }
+
+    /// Whether an outside program takes tasks of this kind.
+    pub(crate) fn own_takes(&self, kind: &str) -> bool {
+        self.own.as_ref().is_some_and(|own| own.takes(kind))
     }
 
     /// Explores until no frontier is left, with whichever navigation is in use.
     pub fn explore(&mut self) {
-        if self.own.is_some() {
-            self.set_task(crate::autonomy::Task::Idle);
+        if self.own_takes("explore") {
+            self.set_task(Task::Idle);
             self.start_own(OwnTask::Explore);
         } else {
-            self.set_task(crate::autonomy::Task::Explore);
+            self.set_task(Task::Explore);
         }
         self.start_trial(None);
     }
@@ -133,7 +260,7 @@ impl Sim {
 
     pub(crate) fn start_trial(&mut self, goal: Option<[f64; 2]>) {
         self.trial = Some(Trial {
-            own: self.own.is_some(),
+            own: (self.own.as_ref()).is_some_and(|own| own.task != OwnTask::Idle),
             outcome: "driving",
             time_s: 0.0,
             distance_m: 0.0,
@@ -220,6 +347,33 @@ impl Sim {
                 "camera_in_base": [camera.x, camera.y, camera.z + BASE_Z],
             },
             "map": { "resolution_m": RESOLUTION_M },
+            "arm": {
+                "joints": ["turret", "shoulder", "elbow", "wrist", "roll"],
+                "limits_rad": arm::LIMITS,
+                "max_joint_rad_s": ARM_RATE,
+                "shoulder_in_base": above_floor(arm::shoulder()),
+                "upper_arm_m": arm::UPPER_M,
+                "forearm_m": arm::FORE_M,
+                "hand_m": arm::HAND_M,
+                "carry_hand": above_floor(arm::CARRY_AT),
+                "poses": {
+                    "stow": arm::STOW,
+                    "ready": arm::READY,
+                    "carry": arm::carry(),
+                    "scan": arm::SCAN,
+                },
+            },
+            "gripper": { "max_gap_m": MAX_GAP_M },
+            "hand_camera": {
+                "width": WRIST_W,
+                "height": WRIST_H,
+                "range_max_m": DEPTH_MAX_M,
+            },
+            "items": (self.perception.kinds.iter()).map(|kind| json!({
+                "name": kind.name,
+                "rgb": rgb(kind.rgb),
+                "size_m": kind.size_m,
+            })).collect::<Vec<_>>(),
         })
     }
 
@@ -232,20 +386,44 @@ impl Sim {
             .sent_map
             .is_none_or(|(_, at)| time_s - at >= MAP_EVERY_S);
         let (sent_version, sent_depth) = (own.sent_map.map(|m| m.0), own.sent_depth);
-        let (task, goal) = match own.task {
-            _ if !own.driving() => ("idle", None),
-            OwnTask::Idle => ("idle", None),
-            OwnTask::GoTo(goal) => ("goto", Some(goal)),
-            OwnTask::Explore => ("explore", None),
+        let task = if own.driving() {
+            own.task
+        } else {
+            OwnTask::Idle
         };
+        let goal = match task {
+            OwnTask::GoTo(goal) => Some(goal),
+            _ => None,
+        };
+        let (item, place) = match task {
+            OwnTask::Job(job) => (job.item(), job.place()),
+            _ => (None, None),
+        };
+        let handles = own.handles();
         let mut info = json!({
-            "task": task,
+            "task": task.kind(),
             "task_id": own.task_id,
             "goal": goal,
             "odometry": pose(self.odom.pose),
             "slam_pose": pose(self.autonomy.estimate),
             "command": [self.sent.0, self.sent.1],
+            "drive": self.own_drive(own),
         });
+        if handles {
+            let joints = self.robot.arm_angles(&self.physics);
+            info["item"] = json!(item.map(|k| &self.perception.kinds[k].name));
+            info["place"] = json!(place);
+            info["arm"] = json!({
+                "joints": joints,
+                "goal": self.robot.arm_goal(),
+                "hand": above_floor(forward(&joints).grasp),
+                "reachable": own.reachable,
+            });
+            info["gripper"] = json!({
+                "closing": self.robot.gripper_closed(),
+                "gap_m": self.robot.gripper_gap(&self.physics),
+            });
+        }
         let mut arrays = Vec::new();
         let mut bytes = Vec::new();
         for r in &self.scan_ranges {
@@ -257,12 +435,24 @@ impl Sim {
             .as_ref()
             .filter(|_| self.depth_count != sent_depth)
         {
-            for (p, &hit) in depth.base_points.iter().zip(&depth.hit) {
-                for v in [p[0], p[1], p[2] + BASE_Z] {
-                    bytes.extend_from_slice(&if hit { v } else { f32::NAN }.to_le_bytes());
+            push_points(&mut bytes, depth);
+            arrays.push(json!({"name": "depth", "dtype": "<f4", "shape": [DEPTH_H, DEPTH_W, 3]}));
+            if handles {
+                push_colors(&mut bytes, depth);
+                arrays.push(
+                    json!({"name": "depth_rgb", "dtype": "|u1", "shape": [DEPTH_H, DEPTH_W, 3]}),
+                );
+                if let Some(hand) = &self.wrist {
+                    push_points(&mut bytes, hand);
+                    push_colors(&mut bytes, hand);
+                    arrays.push(
+                        json!({"name": "hand", "dtype": "<f4", "shape": [WRIST_H, WRIST_W, 3]}),
+                    );
+                    arrays.push(
+                        json!({"name": "hand_rgb", "dtype": "|u1", "shape": [WRIST_H, WRIST_W, 3]}),
+                    );
                 }
             }
-            arrays.push(json!({"name": "depth", "dtype": "<f4", "shape": [DEPTH_H, DEPTH_W, 3]}));
         }
         let mut sent_map = None;
         if map_due {
@@ -325,6 +515,9 @@ impl Sim {
             command[0].clamp(-MAX_SPEED, MAX_SPEED),
             command[1].clamp(-MAX_TURN, MAX_TURN),
         );
+        if let Some(note) = reply.note {
+            own.note = note.chars().take(MAX_TEXT).collect();
+        }
         if let Some(path) = reply.path {
             if path.len() > MAX_PATH || !path.iter().all(|p| finite(p)) {
                 return Err(format!("path is not at most {MAX_PATH} finite points"));
@@ -336,7 +529,12 @@ impl Sim {
             Some("done") if own.task == OwnTask::Explore => NavState::Explored,
             Some("done") => NavState::Reached,
             Some("failed") => NavState::Failed {
-                reason: reply.reason.unwrap_or_default().chars().take(200).collect(),
+                reason: reply
+                    .reason
+                    .unwrap_or_default()
+                    .chars()
+                    .take(MAX_TEXT)
+                    .collect(),
             },
             Some(other) => {
                 return Err(format!("status is {other:?}, not driving, done or failed"));
@@ -345,11 +543,126 @@ impl Sim {
         if !own.driving() {
             own.command = (0.0, 0.0);
         }
+        let handles = own.handles();
+        self.own_drive_to(reply.drive_to)?;
+        if reply.arm.is_some() || reply.hand.is_some() || reply.gripper.is_some() {
+            if !handles {
+                return Err(
+                    "it moves the arm, but takes no task for it (pick, place, fetch)".into(),
+                );
+            }
+            self.own_arm(reply.arm, reply.hand, reply.gripper)?;
+        }
         self.update_trial();
+        Ok(())
+    }
+
+    /// How the drive it left to the built-in navigation goes.
+    fn own_drive(&self, own: &Own) -> Value {
+        if own.drive_to.is_none() {
+            return Value::Null;
+        }
+        match &self.autonomy.state {
+            NavState::Reached | NavState::Explored => json!({"state": "done"}),
+            NavState::Failed { reason } => json!({"state": "failed", "reason": reason}),
+            _ => json!({"state": "driving"}),
+        }
+    }
+
+    /// Has the built-in navigation drive to `to`, or no longer. The same place again changes
+    /// nothing: a drive there that failed starts over only after an answer without it.
+    fn own_drive_to(&mut self, to: Option<DriveTo>) -> Result<(), String> {
+        let Some(own) = &mut self.own else {
+            return Ok(());
+        };
+        let to = to.filter(|_| own.driving());
+        if to == own.drive_to {
+            return Ok(());
+        }
+        let task = match to {
+            None => Task::Idle,
+            Some(DriveTo::Named(Named::Explore)) => Task::Explore,
+            Some(DriveTo::Pose([x, y, yaw])) => Task::GoTo {
+                goal: Pose2d::new(x, y, yaw),
+                face: true,
+            },
+            Some(DriveTo::Point([x, y])) => Task::GoTo {
+                goal: Pose2d::new(x, y, 0.0),
+                face: false,
+            },
+        };
+        if let Task::GoTo { goal, .. } = &task {
+            if !pose(*goal).iter().all(|v| v.is_finite()) {
+                return Err("drive_to is not finite numbers (x y, or x y yaw)".into());
+            }
+        }
+        own.drive_to = to;
+        self.autonomy.set_task(task);
+        Ok(())
+    }
+
+    fn own_arm(
+        &mut self,
+        joints: Option<[f32; 5]>,
+        hand: Option<Hand>,
+        gripper: Option<Grip>,
+    ) -> Result<(), String> {
+        if joints.is_some() && hand.is_some() {
+            return Err("arm and hand are both given: one of them moves the arm".into());
+        }
+        let goal = match (joints, hand) {
+            (Some(q), _) => Some(Some(q).filter(within_limits)),
+            (_, Some(hand)) => {
+                let (at, yaw) = match hand {
+                    Hand::Turned([x, y, z, yaw]) => ([x, y, z - BASE_Z], yaw),
+                    Hand::At([x, y, z]) => ([x, y, z - BASE_Z], self.keep_roll([x, y])),
+                };
+                Some(top_down(at, yaw))
+            }
+            _ => None,
+        };
+        if let Some(q) = goal {
+            if let Some(own) = &mut self.own {
+                own.reachable = q.is_some();
+            }
+            if let Some(q) = q {
+                self.robot.set_arm_goal(q);
+            }
+        }
+        if let Some(grip) = gripper {
+            self.robot.set_gripper(grip == Grip::Close);
+            // Whatever the built-in pick and place had in the hand is this program's business now.
+            self.perception.held = None;
+        }
         Ok(())
     }
 }
 
 fn pose(p: Pose2d) -> [f64; 3] {
     [p.x_m, p.y_m, p.yaw_rad]
+}
+
+/// A base-frame point with its height above the floor instead of the chassis.
+fn above_floor(p: [f32; 3]) -> [f32; 3] {
+    [p[0], p[1], p[2] + BASE_Z]
+}
+
+fn rgb(color: u32) -> [u8; 3] {
+    let [_, r, g, b] = color.to_be_bytes();
+    [r, g, b]
+}
+
+/// An image's points, z above the floor; NaN for no return.
+fn push_points(bytes: &mut Vec<u8>, image: &Depth) {
+    for (p, &hit) in image.base_points.iter().zip(&image.hit) {
+        for v in above_floor(*p) {
+            bytes.extend_from_slice(&if hit { v } else { f32::NAN }.to_le_bytes());
+        }
+    }
+}
+
+fn push_colors(bytes: &mut Vec<u8>, image: &Depth) {
+    for &c in &image.colors {
+        bytes.extend_from_slice(&rgb(c));
+    }
 }

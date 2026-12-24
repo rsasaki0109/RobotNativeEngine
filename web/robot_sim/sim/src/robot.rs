@@ -29,7 +29,7 @@ pub const CAMERA_TILT: f32 = 0.25;
 const WHEEL_TORQUE: f32 = 12.0;
 const WHEEL_MAX_RAD_S: f32 = 14.0;
 /// Fastest an arm setpoint moves, rad/s.
-const ARM_RATE: f32 = 1.2;
+pub const ARM_RATE: f32 = 1.2;
 /// Arm position motors (turret, shoulder, elbow, wrist pitch, wrist roll): stiffness (the
 /// motors are acceleration-based, so per unit of the joint's inertia; critically damped) and
 /// torque limits, N m.
@@ -40,6 +40,8 @@ const ARM_TORQUE: [f32; 5] = [40.0, 80.0, 50.0, 20.0, 8.0];
 const FINGER_OPEN_M: f32 = 0.05;
 const FINGER_MIN_M: f32 = 0.008;
 const FINGER_HALF_T: f32 = 0.006;
+/// The gap between the open fingers.
+pub const MAX_GAP_M: f32 = 2.0 * (FINGER_OPEN_M - FINGER_HALF_T);
 const FINGER_SPEED: f32 = 0.06;
 const FINGER_FORCE: f32 = 40.0;
 /// Newtons per m/s of finger speed error (the motor is force-based: its force is physical).

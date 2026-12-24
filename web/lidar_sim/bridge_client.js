@@ -66,6 +66,7 @@
       this.what = what;
       this.url = checkUrl(url, what);
       this.name = '';
+      this.ready = null;  // its "ready" message
       this.waiting = null;  // { resolve, reject } of the message awaited
       this.failed = null;
       this.open = false;
@@ -120,6 +121,7 @@
       if (m.protocol !== PROTOCOL || m.version !== VERSION) {
         throw new Error(`the ${this.what} speaks ${m.protocol} version ${m.version}, not ${PROTOCOL} version ${VERSION}`);
       }
+      this.ready = m;
       this.name = String(m.name || this.what).slice(0, 60);
     }
 
