@@ -185,6 +185,33 @@ pub(crate) fn distance_field(lattice: &Lattice, blocked: impl Fn(usize) -> bool)
     dist
 }
 
+/// The largest connected part of the voxels `open` holds for.
+pub(crate) fn largest_region(lattice: &Lattice, open: impl Fn(usize) -> bool) -> Vec<bool> {
+    // 0: closed or not reached yet, else the part's number.
+    let mut part = vec![0_u32; lattice.len()];
+    let (mut count, mut largest) = (0, (0, 0));
+    for start in 0..lattice.len() {
+        if part[start] != 0 || !open(start) {
+            continue;
+        }
+        count += 1;
+        part[start] = count;
+        let mut size = 0;
+        let mut stack = vec![start];
+        while let Some(v) = stack.pop() {
+            size += 1;
+            for (n, _) in lattice.neighbours(v) {
+                if part[n] == 0 && open(n) {
+                    part[n] = count;
+                    stack.push(n);
+                }
+            }
+        }
+        largest = largest.max((size, count));
+    }
+    part.into_iter().map(|p| p != 0 && p == largest.1).collect()
+}
+
 /// The camera on the drone: where it sits on the body, how far it is pitched
 /// down, and its pinhole (focal length in pixels, image size).
 #[derive(Clone, Copy, Debug)]
@@ -936,6 +963,19 @@ mod tests {
             )
             .expect("a view of the unknown");
         assert!(view.gain_voxels >= scale().min_gain_voxels);
+    }
+
+    #[test]
+    fn the_largest_region_leaves_out_a_walled_yard() {
+        let l = Lattice::new(Vec3::ZERO, Vec3::new(2.0, 0.3, 1.0));
+        // A wall across x = 0.55 closes the smaller end off.
+        let open = |v: usize| l.coords(v).0 != 5;
+        let region = largest_region(&l, open);
+        let at = |x: f64| region[l.index(Vec3::new(x, 0.15, 0.5)).unwrap()];
+        assert!(at(1.5) && !at(0.55) && !at(0.25));
+        // With a gap in the wall it is one region.
+        let gap = |v: usize| l.coords(v).0 != 5 || l.coords(v).2 == 9;
+        assert!(largest_region(&l, gap)[l.index(Vec3::new(0.25, 0.15, 0.5)).unwrap()]);
     }
 
     #[test]

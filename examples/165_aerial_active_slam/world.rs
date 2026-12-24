@@ -4,7 +4,7 @@
 //! fly. The `ReplicaCAD` apartment (`RNE_MESH_SCENE`, as in example 164), or
 //! a PLATEAU city block ([`crate::city`]).
 
-use crate::map3d::{distance_field, CameraModel, Lattice};
+use crate::map3d::{distance_field, largest_region, CameraModel, Lattice};
 use crate::scale::scale;
 use rne_math::{Quat, Transform3, Vec3};
 use rne_render::{load_mesh_parts, RenderScene, RenderSceneItem, VisualShape};
@@ -175,6 +175,13 @@ impl Stage {
             .rev()
             .find(|&b| self.surface[l.at(i, b, k)])
             .map(|b| (j - b) as f64 * scale().voxel_m)
+    }
+
+    /// The largest connected part of the space the drones can fly in
+    /// (`clearance_voxels` from the surface), as lattice voxels.
+    pub(crate) fn open_air(&self) -> Vec<bool> {
+        let clearance = distance_field(&self.lattice, |v| self.surface[v]);
+        largest_region(&self.lattice, |v| clearance[v] >= scale().clearance_voxels)
     }
 
     /// Whether a sphere of `radius` at `centre` touches the stage.
