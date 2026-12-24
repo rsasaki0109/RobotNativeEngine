@@ -2074,7 +2074,35 @@ Two faults in the example keep drones from getting corrections:
 
 Both are fixed: only a meeting that corrects a drone ends its revisit, and the
 views within 3 m and 0.6 rad of one where its revisit found nothing are not
-offered to it again. A full flight with the fixes has not been flown yet.
+offered to it again.
+
+One full flight with the fixes, from the same pads (one each, so differences
+prove little):
+
+| | before the fixes | with the fixes |
+| --- | --- | --- |
+| error steered on, mean of drones 1, 2, 3 | 0.38, 0.55, 0.76 m | 0.49, 0.38, 0.55 m |
+| joint map error, mean of the drones | 0.33 m | 0.35 m |
+| 45% seen | 138 s | 162 s |
+| 3D surface seen at 200 s | 59.6% | 57.3% |
+| 3D surface seen when explored | 68.6% | 64.9% |
+| last drone landed | 271 s | 266 s |
+| closest two drones came | 5.3 m | 5.1 m |
+| collisions | 0 | 0 |
+
+- All seven revisits that ended as met had corrected the drone itself. At 134 s
+  drones 1 and 3 matched frames of drone 2, which was on a revisit and got
+  nothing from it. The old rule would have ended that revisit; it went on, and
+  1.2 s later drone 2's error went from 0.43 to 0.06 m.
+- Drone 2 found nothing to track at one view at 131 s and was sent to one
+  1.3 m away that faced some 40 degrees elsewhere, which matched after 4 s. No
+  view where a revisit failed was flown to again.
+- The mean over the three drones went from 0.56 to 0.47 m, but drone 1 got
+  worse. Its last two revisits, from 214 to 255 s, reached their views and
+  matched nothing, and it was about 1.1 m off when it went to land. Why they
+  did not match has not been looked into.
+- The map after the joint solve is no better, and less was seen. Drone 1
+  looked at 7 views after 130 s, against 20 in the flight before.
 
 ## Decisions
 
