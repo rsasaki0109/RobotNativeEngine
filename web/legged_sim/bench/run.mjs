@@ -2,11 +2,12 @@
 // prints its table.
 //
 //   node web/legged_sim/bench/run.mjs [--nav] [--own ws://localhost:8765] [--no-rne] [--seeds 1,2,3]
-//     [--only stairs-6,slope-16] [--jobs N] [--out results.json]
+//     [--only stairs-6,slope-16] [--jobs N] [--blind] [--out results.json]
 //
 // Needs web/legged_sim/pkg (build.sh) and Node.js 22 or newer. --own also evaluates the program
 // listening there. A run depends on its seed only, not on --jobs or the computer's speed, as long
-// as your program does not use the wall clock.
+// as your program does not use the wall clock. With --blind the built-in gait does not look at the ground
+// ahead.
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -42,7 +43,7 @@ async function main() {
   try {
     args = parseArgs({
       options: {
-        own: { type: 'string' }, nav: { type: 'boolean' }, 'no-rne': { type: 'boolean' }, seeds: { type: 'string', default: '1,2,3' },
+        own: { type: 'string' }, nav: { type: 'boolean' }, 'no-rne': { type: 'boolean' }, blind: { type: 'boolean' }, seeds: { type: 'string', default: '1,2,3' },
         only: { type: 'string' }, jobs: { type: 'string' }, out: { type: 'string' },
       },
     }).values;
@@ -61,7 +62,7 @@ async function main() {
   const tasks = all.filter((x) => names.includes(x.name));
   if (!fs.existsSync(path.join(here, '../pkg/rne_legged_sim_bg.wasm'))) usage('run web/legged_sim/build.sh first');
 
-  const items = bench.plan({ seeds, own: !!args.own, rne: !args['no-rne'], tasks });
+  const items = bench.plan({ seeds, own: !!args.own, rne: !args['no-rne'], tasks, blind: args.blind });
   const results = new Array(items.length);
   let next = 0;
   let done = 0;

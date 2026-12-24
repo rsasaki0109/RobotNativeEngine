@@ -37,7 +37,8 @@ const GROUND_RANGE_M: f64 = 4.0;
 const HEIGHT_SIGMA_M: [f64; 2] = [0.01, 0.015];
 /// Variance below which a cell's own does not sink, so that it keeps following, in m².
 const LEAST_VARIANCE_M2: f32 = 6.0e-6;
-/// Highest step it takes, in metres. The gait climbs 8 cm and falls at 10.
+/// Highest step it takes, in metres. The gait falls now and then on stairs of 10 cm, and
+/// a ramp is worth the detour.
 pub const MAX_STEP_M: f64 = 0.09;
 /// The rise within so many cells counts as a step.
 const STEP_WAY: usize = 4;

@@ -18,22 +18,22 @@ const JA = {
   'h-drive': '操縦', speed: '歩く速さ', 'turn-left': '左を向く', 'turn-right': '右を向く', forward: '前', 'back-up': '後ろ', left: '左', right: '右',
   'drive-hint': 'ボタンを押し続けるか、W A S D で歩き、Q E で向きを変えます。矢印キーでも歩いて曲がれます。',
   'h-push': '押す', push: '強さ', 'push-left': '左へ', 'push-right': '右へ', 'push-front': '前へ', 'push-back': '後ろへ', 'stand-up': '立たせる',
-  'h-gait': '歩き方', 'l-gait': '帯は足が地面に着いている間（直近 3 秒）', lift: '足を上げる高さ', period: '1 歩の周期',
+  'h-gait': '歩き方', 'l-gait': '帯は足が地面に着いている間（直近 3 秒）', lift: '足を上げる高さ', looks: '先の地面を LiDAR で見る', 'looks-about': '見ると、段の角を避けて足を置き、段より高く足を上げます。外すと、足が当たって初めて段に気づきます。どちらも、本当の位置や速さは使いません。', period: '1 歩の周期',
   'h-speed': '速度', 'l-asked': '指示', 'l-measured': '実際', 'l-span': '前向き、直近 10 秒',
   'h-own': '自作プログラム', 'own-url': 'アドレス', own_connect: '接続', own_disconnect: '切断', 'own-protocol': 'プロトコル', 'l-estimate': '自作の推定',
   'own-hint': '手元のプログラムに、内蔵の歩行か自律移動の代わりをしてもらいます。歩行には、関節・IMU・足裏の力を毎秒最大 500 回送り、12 個のモーターを動かしてもらいます。自律移動（「家」だけ）には、さらに LiDAR の点と行き先を 0.1 秒ごとに送り、歩く速さと向きを内蔵の歩行に指示してもらいます。どちらにも正しい位置や速度は送りません。試すには、1 つ目と、残りのどちらかを同じフォルダに保存し、後のほうを実行します（numpy が必要）:',
   own_off: '内蔵の歩行と自律移動が動かします。', own_house: '道を決めるプログラムは、LiDAR を使える「家」のコースだけで動きます。コースを「家」にして、もう一度接続してください。', own_connecting: '接続中… シミュレーションは待っています。', own_gait: '{name} が歩かせています（毎秒 {hz} 回、返事は {ms} ms）。', own_navigation: '{name} が道を決めています（毎秒 {hz} 回、返事は {ms} ms）。',
-  n_failed: 'あきらめました。', 'bench-about': '課題', 'ba-gait': '歩行（18）', 'ba-navigation': '自律移動（9）',
+  n_failed: 'あきらめました。', 'bench-about': '課題', 'ba-gait': '歩行（20）', 'ba-navigation': '自律移動（9）',
   'nav-bench-hint': '「家」での 9 の課題です。1 階の広間へ、2〜12 cm の階段の家で 2 階へ、速く、往復、たどり着けない場所へ、があります。自作の自律移動を接続していると、同じ課題を自作と RNE の両方が、どちらも内蔵の歩行で行います。時間内に転ばず、ゴールから 50 cm 以内で「着いた」と言えば成功です。たどり着けない場所では、あきらめれば成功です。1 回に 5〜30 秒かかります。',
   b_time: '時間', b_goal: 'ゴールとのずれ', b_position: '自己位置のずれ', o_gave_up: 'あきらめた', o_elsewhere: '違う場所で着いたと判断', o_finished: '着けないのに着いたと判断',
   'n_hall': '広間へ', 'n_up-2': '2 階へ（2 cm）', 'n_up-6': '2 階へ（6 cm）', 'n_up-8': '2 階へ（8 cm）', 'n_up-10': '2 階へ（10 cm）', 'n_up-12': '2 階へ（12 cm）', 'n_up-fast': '2 階へ速く', 'n_round-trip': '往復（8 cm）', n_nowhere: '着けない場所へ',
   'h-bench': '評価', 'bench-runs': '課題ごとの回数', bench_start: '評価を始める', bench_stop: '評価をやめる', 'bench-save': '結果を保存 (JSON)',
-  'bench-hint': '18 の課題です。指示どおりに動く、だんだん難しくなるコースを歩く、横から押される（転ぶまで強くなる）、の 3 種類です。自作の歩行を接続していると、同じ課題を自作と RNE の両方が行います。出発位置は毎回少し変わります。コースは時間内に転ばずゴールすれば成功、押しは 15 N·s まで耐えれば成功です。RNE の歩行は胴体の正しい速度と傾きを知っているので、その分有利です。自作は 1 回に数秒かかります。',
+  'bench-hint': '20 の課題です。指示どおりに動く、だんだん難しくなるコースを歩く、横から押される（転ぶまで強くなる）、の 3 種類です。自作の歩行を接続していると、同じ課題を自作と RNE の両方が行います。出発位置は毎回少し変わります。コースは時間内に転ばずゴールすれば成功、押しは 15 N·s まで耐えれば成功です。RNE の歩行は、自作の歩行には届かない LiDAR で地面を見ています。自作は 1 回に数秒かかります。',
   b_running: '{i}/{n}: {task}（{who}）', b_own: '自作', b_rne: 'RNE', b_done: '評価が終わりました', b_stopped: '途中でやめました', b_all: '全体: 成功', b_error: '指示とのずれ', b_cost: '移動の仕事量', b_push: '耐えた押し', b_bad: '成功しなかったもの: ',
   k_commands: '指示どおりに動く', k_fast: '平地を速く', k_slippery: '滑る床', 'k_push-standing': '立って押される', 'k_push-walking': '歩いて押される',
   o_fallen: '転倒', o_left: 'コースの外', o_timeout: '時間切れ', o_done: '指示とのずれが大きい', o_error: 'プログラムの失敗',
   'h-sim': 'シミュレーション', rate: '再生速度', follow: 'ロボットを追う', forces: '地面からの力を表示',
-  note: '物理と歩行は、RNE の Rust クレート rne_locomotion を WebAssembly にしたものです。ロボットは 12 個の関節モーターだけで、トルクの上限内で動き、足は摩擦だけで踏ん張ります。内蔵の歩行は胴体の正しい位置・速度・傾きと、足が触れた地面を知っていますが、先の地面は知りません。同じ設定なら同じ結果になります。',
+  note: '物理と歩行は、RNE の Rust クレート rne_locomotion を WebAssembly にしたものです。ロボットは 12 個の関節モーターだけで、トルクの上限内で動き、足は摩擦だけで踏ん張ります。内蔵の歩行が頼るのは、ノイズのある関節・IMU・足裏・LiDAR の値だけです。同じ設定なら同じ結果になります。',
   't-time': 'シミュレーション時間', 't-speed': '速さ', 't-lean': '傾き', 't-height': '胴体の高さ', 't-torque': '最も重いモーターの負荷', 't-left': 'ゴールまで', 't-falls': '転倒',
   'h-nav': '自律移動', 'nav-hint': '床か地図をクリックすると、そこへ歩きます。LiDAR と脚と IMU だけで地図を作りながら道を見つけ、9 cm までの段は越え、それより高いものは避けます。階段が 10 cm 以上なら、スロープを探します。',
   'l-floor': '地面（明るいほど高い）', 'l-high': '高すぎて登れない', 'l-way': '進む道', points: 'LiDAR の点を表示', 't-off': '自己位置のずれ',
@@ -560,7 +560,7 @@ function clearView() {
 }
 function start() {
   const options = { course: $('course').value, level: number('level'), seed: number('seed'), friction: number('friction') };
-  send('start', { options, gait: [number('period'), number('lift') / 100] });
+  send('start', { options, gait: [number('period'), number('lift') / 100, $('looks').checked] });
   run = null;
   clearView();
   keepInUrl(options);
@@ -599,6 +599,7 @@ $('lift').oninput = $('period').oninput = () => {
   call('setGait', number('period'), number('lift') / 100);
   showValues();
 };
+$('looks').onchange = () => call('setLooks', $('looks').checked);
 $('pushes').onclick = ({ target }) => {
   if (!target.dataset.push || !status) return;
   const [forward, left] = target.dataset.push.split(',').map(Number);

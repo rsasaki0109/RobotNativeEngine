@@ -66,12 +66,39 @@ pub struct VelocityCommand {
 const SLOPE_TAU_S: f64 = 0.4;
 /// Steepest slope leaned with, as rise per meter.
 const MAX_SLOPE: f64 = 0.5;
-/// How fast a stance foot goes to the height of its ground, in m/s.
-const SETTLE_M_S: f64 = 0.25;
+/// How fast a stance foot goes to the height of its ground, and reaches for ground that is not
+/// there yet, in m/s. Reaching faster, it bounces.
+const SETTLE_M_S: f64 = 0.45;
+const REACH_M_S: f64 = 0.3;
 /// How far a foot reaches below or above its plan for ground, in meters.
 const REACH_M: f64 = 0.1;
 /// Share of the swing after which a contact is a landing, not the lift-off.
 const LANDING_PROGRESS: f64 = 0.5;
+
+/// Highest and lowest ground a foot is sent to, above the plane of the slope, in meters.
+const MOST_UNEVEN_M: f64 = 0.14;
+/// Swing feet pass this far above the highest ground seen on their way.
+const CLEARANCE_M: f64 = 0.09;
+/// How many steps of [`FOOTHOLD_STEP_M`] a foot may land ahead of where the gait wants it or behind,
+/// for better ground. To the side it is not moved: that upsets the balance more than an edge does.
+const FOOTHOLD_REACH: i32 = 5;
+const FOOTHOLD_STEP_M: f64 = 0.02;
+/// A foot needs ground this level (m) this far (m) around it.
+const FOOTHOLD_LEVEL_M: f64 = 0.02;
+const FOOTHOLD_RADIUS_M: f64 = 0.055;
+/// Steepest ground a foot is sent to, as rise per meter: a map smears a riser to such a slope.
+const FOOTHOLD_STEEPEST: f64 = 0.6;
+/// How fast a foothold moves on the map, in m/s: the map changes a little all the time, and the foot
+/// must not jerk after it.
+const FOOTHOLD_M_S: f64 = 0.25;
+/// Share of the swing after which the foothold stays.
+const FOOTHOLD_FIXED: f64 = 0.7;
+/// How fast the heights seen are fitted to those the feet stand at, in seconds.
+const ANCHOR_TAU_S: f64 = 0.1;
+
+/// The ground as a sensor or a map has it: the height at a place (x and y in metres), both in the
+/// level frame, or `None` where it is not known. See [`TrotController::update_on_seen_ground`].
+pub type SeenGround<'a> = &'a dyn Fn(f64, f64) -> Option<f64>;
 
 /// What the legs feel of the ground: see [`TrotController::update_on_ground`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,9 +120,39 @@ struct Ground {
     uneven_m: [f64; 4],
     /// Feet that met the ground before the end of their swing.
     landed: [bool; 4],
+    /// Height of a standing foot's middle above the ground seen below it.
+    anchor_m: Option<f64>,
 }
 
 impl Ground {
+    /// Fits the heights seen to the places of the standing feet.
+    fn see(&mut self, seen: SeenGround, loaded: [bool; 4], dt_s: f64) {
+        let Some(touched) = &self.touched else {
+            return;
+        };
+        let (mut sum, mut count) = (0.0, 0.0);
+        for (at, _) in touched.iter().zip(loaded).filter(|(_, loaded)| *loaded) {
+            // The ground at an edge is not known well enough.
+            if let Some(height) = seen(at.x, at.y).filter(|_| level_around(seen, at.x, at.y)) {
+                sum += at.z - height;
+                count += 1.0;
+            }
+        }
+        if count > 0.0 {
+            let found = sum / count;
+            let anchor = self.anchor_m.get_or_insert(found);
+            *anchor += (found - *anchor) * (dt_s / ANCHOR_TAU_S).min(1.0);
+        }
+    }
+
+    /// Height of the ground seen at a place above the plane of the slope, for a foot's middle.
+    fn uneven_at(&self, seen: SeenGround, x: f64, y: f64) -> Option<f64> {
+        let middle = self.touched?.iter().fold(Vec3::ZERO, |sum, at| sum + *at) * 0.25;
+        let height = seen(x, y)? + self.anchor_m?;
+        let rise = self.slope[0] * (x - middle.x) + self.slope[1] * (y - middle.y);
+        Some(height - middle.z - rise)
+    }
+
     /// Takes in the feet's places and contacts, measured in the level frame.
     fn feel(&mut self, feet: [Vec3; 4], loaded: [bool; 4], state: &BaseState, dt_s: f64) {
         let velocity = state.level_linear_velocity_m_s();
@@ -142,6 +199,35 @@ impl Ground {
     }
 }
 
+/// Whether the ground seen around a place would hold a foot: no edge near it. What is not known
+/// is taken to be level.
+fn level_around(seen: SeenGround, x: f64, y: f64) -> bool {
+    let Some(here) = seen(x, y) else {
+        return true;
+    };
+    let r = FOOTHOLD_RADIUS_M;
+    let d = r * std::f64::consts::FRAC_1_SQRT_2;
+    let rises = [(r, 0.0), (0.0, r), (d, d), (d, -d)].map(|(dx, dy)| {
+        let ahead = seen(x + dx, y + dy).map(|height| height - here);
+        let behind = seen(x - dx, y - dy).map(|height| here - height);
+        let (ahead, behind) = (ahead.unwrap_or(0.0), behind.unwrap_or(0.0));
+        // On a slope the two are the same, at an edge they differ.
+        (ahead - behind).abs() < FOOTHOLD_LEVEL_M
+            && (ahead + behind).abs() < 2.0 * r * FOOTHOLD_STEEPEST
+    });
+    rises.into_iter().all(|holds| holds)
+}
+
+/// Where a swing goes over ground that is seen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Foothold {
+    /// How far ahead of where the gait wants to land.
+    offset_m: f64,
+    /// Height of the ground there, and the highest on the way, above the slope's plane.
+    height_m: f64,
+    highest_m: f64,
+}
+
 /// A trot that uses the measured base state.
 ///
 /// Feet are planned in the *level frame* — the base frame with roll and
@@ -156,7 +242,7 @@ impl Ground {
 ///
 /// [`Self::update`] knows nothing of the ground and suits gentle terrain.
 /// [`Self::update_on_ground`] also takes what the legs feel, for slopes, steps
-/// and stairs.
+/// and stairs, and [`Self::update_on_seen_ground`] what is seen of the ground ahead.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrotController {
     params: TrotParams,
@@ -170,6 +256,7 @@ pub struct TrotController {
     /// Joint targets of the previous update, for the velocity targets.
     last_positions_rad: Option<Vec<f64>>,
     ground: Ground,
+    footholds: [Option<Foothold>; 4],
 }
 
 impl TrotController {
@@ -184,6 +271,7 @@ impl TrotController {
             was_swing: [None; 4],
             last_positions_rad: None,
             ground: Ground::default(),
+            footholds: [None; 4],
         }
     }
 
@@ -253,7 +341,7 @@ impl TrotController {
         command: &VelocityCommand,
         dt_s: f64,
     ) -> JointCommand {
-        self.advance(quadruped, state, command, dt_s, None)
+        self.advance(quadruped, state, command, dt_s, None, None)
     }
 
     /// [`Self::update`] with the legs' own feeling for the ground, for slopes,
@@ -277,7 +365,94 @@ impl TrotController {
         dt_s: f64,
     ) -> JointCommand {
         self.feel(quadruped, state, feedback, dt_s);
-        self.advance(quadruped, state, command, dt_s, Some(feedback.loaded))
+        self.advance(quadruped, state, command, dt_s, Some(feedback.loaded), None)
+    }
+
+    /// [`Self::update_on_ground`] with the ground that is `seen`, for steps higher than the feet
+    /// lift by themselves.
+    ///
+    /// A swing foot lands beside an edge instead of on it, a few centimeters from where the gait
+    /// wants it, and lifts over the highest ground on its way. The heights are fitted to the places where
+    /// the feet stand, so only their differences matter. Where nothing is seen the foot
+    /// moves as in [`Self::update_on_ground`].
+    ///
+    /// # Panics
+    ///
+    /// If `feedback` has fewer joint angles than the quadruped has actuators.
+    pub fn update_on_seen_ground(
+        &mut self,
+        quadruped: &Quadruped,
+        state: &BaseState,
+        feedback: &GroundFeedback,
+        seen: SeenGround,
+        command: &VelocityCommand,
+        dt_s: f64,
+    ) -> JointCommand {
+        self.feel(quadruped, state, feedback, dt_s);
+        self.ground.see(seen, feedback.loaded, dt_s);
+        let loaded = Some(feedback.loaded);
+        self.advance(quadruped, state, command, dt_s, loaded, Some(seen))
+    }
+
+    /// Chooses where a foot at `foot` that wants to land at `touchdown` lands, both in the plan.
+    fn choose_foothold(
+        &self,
+        leg: usize,
+        seen: SeenGround,
+        state: &BaseState,
+        [foot, touchdown]: [Vec3; 2],
+        progress: f64,
+        dt_s: f64,
+    ) -> Option<Foothold> {
+        let until_s = (1.0 - progress) * 0.5 * self.params.period_s;
+        let last = self.footholds[leg];
+        let [slope_x, slope_y] = self.ground.slope;
+        let shift = Vec3::new(slope_x, slope_y, 0.0) * touchdown.z;
+        let place = |plan: Vec3| state.tilt() * (plan + shift);
+        // The ground comes towards the body until the foot lands.
+        let landing = place(touchdown) + state.level_linear_velocity_m_s() * until_s;
+        let offset_m = match last {
+            Some(last) if progress > FOOTHOLD_FIXED => last.offset_m,
+            _ => {
+                let was = last.map_or(0.0, |last| last.offset_m);
+                let mut best = (f64::INFINITY, 0.0);
+                let mut look = |offset: f64| {
+                    let price = offset.abs() + 0.5 * (offset - was).abs();
+                    if price < best.0 && level_around(seen, landing.x + offset, landing.y) {
+                        best = (price, offset);
+                    }
+                };
+                // Mostly the first will do, and the others need no look.
+                look(0.0);
+                for steps in -FOOTHOLD_REACH..=FOOTHOLD_REACH {
+                    look(f64::from(steps) * FOOTHOLD_STEP_M);
+                }
+                best.1
+            }
+        };
+        let landing = landing + Vec3::X * offset_m;
+        let height_m = self.ground.uneven_at(seen, landing.x, landing.y)?;
+        let from = place(foot);
+        let highest_m = (0..=10)
+            .filter_map(|k| {
+                let at = from + (landing - from) * (f64::from(k) * 0.1);
+                self.ground.uneven_at(seen, at.x, at.y)
+            })
+            .fold(height_m, f64::max);
+        let mut found = Foothold {
+            offset_m,
+            height_m,
+            highest_m,
+        };
+        if let Some(last) = last {
+            let most = FOOTHOLD_M_S * dt_s;
+            let toward = |from: f64, to: f64| from + (to - from).clamp(-most, most);
+            found.offset_m = toward(last.offset_m, offset_m);
+            found.height_m = toward(last.height_m, height_m);
+            // What the foot has passed still counts, so that it does not sink.
+            found.highest_m = last.highest_m.max(highest_m);
+        }
+        Some(found)
     }
 
     /// The gait with `loaded` feet over [`Self::ground`], or without either.
@@ -288,6 +463,7 @@ impl TrotController {
         command: &VelocityCommand,
         dt_s: f64,
         loaded: Option<[bool; 4]>,
+        seen: Option<SeenGround>,
     ) -> JointCommand {
         let params = self.params;
         let heading = state.heading_rad();
@@ -330,6 +506,7 @@ impl TrotController {
                     stand
                 };
                 self.was_swing[leg] = Some(swing);
+                self.footholds[leg] = None;
             }
             // Velocity of the ground under this foot relative to the body.
             // The stance feet sweep at the commanded velocity plus a share of
@@ -347,7 +524,8 @@ impl TrotController {
                 } else {
                     -REACH_M
                 };
-                let settle = SETTLE_M_S * dt_s;
+                let speed = if loaded[leg] { SETTLE_M_S } else { REACH_M_S };
+                let settle = speed * dt_s;
                 foot.z += (stand.z + height - foot.z).clamp(-settle, settle);
                 foot
             } else if swing {
@@ -363,9 +541,26 @@ impl TrotController {
                 let touchdown = Vec3::new(stand.x + offset.x, stand.y + offset.y, stand.z);
                 let blend = 0.5 * (1.0 - (PI * progress).cos());
                 let start = self.phase_start[leg];
-                let mut foot = start + (touchdown - start) * blend;
-                foot.z = stand.z + params.swing_height_m * (PI * progress).sin();
-                foot
+                let foothold = seen.and_then(|seen| {
+                    let ends = [self.last_foot[leg], touchdown];
+                    self.choose_foothold(leg, seen, state, ends, progress, dt_s)
+                });
+                self.footholds[leg] = foothold;
+                let lift = (PI * progress).sin();
+                if let Some(foothold) = foothold {
+                    let mut end = touchdown + Vec3::X * foothold.offset_m;
+                    end.z += foothold.height_m.clamp(-MOST_UNEVEN_M, MOST_UNEVEN_M);
+                    let highest = foothold.highest_m.min(MOST_UNEVEN_M) + CLEARANCE_M;
+                    let top = stand.z + highest.max(params.swing_height_m);
+                    let mut foot = start + (end - start) * blend;
+                    let side = if progress < 0.5 { start.z } else { end.z };
+                    foot.z = side + (top - side) * lift;
+                    foot
+                } else {
+                    let mut foot = start + (touchdown - start) * blend;
+                    foot.z = stand.z + params.swing_height_m * lift;
+                    foot
+                }
             } else {
                 let mut foot = self.phase_start[leg] - sweep * (half_period * progress);
                 foot.z = stand.z;
@@ -634,6 +829,65 @@ mod tests {
         assert!(state.position_m.x > 3.3, "{state:?}");
         assert!(state.position_m.z > 0.16 + 0.25, "{state:?}");
         assert!(state.tilt_rad() < 0.1 && max_tilt < 0.6, "tilt {max_tilt}");
+    }
+
+    #[test]
+    fn a_step_too_high_to_feel_is_climbed_when_seen() {
+        let go2 = Arc::new(Quadruped::go2().expect("go2"));
+        // A 14 cm step.
+        let height = |x: f64| 0.14 * f64::from(x > 1.0);
+        let reach = |sees: bool| {
+            let config = TerrainSimConfig::default();
+            let mut sim =
+                QuadrupedTerrainSim::new(go2.clone(), ground(height), config).expect("sim");
+            let mut controller = TrotController::new(TrotParams {
+                swing_height_m: 0.1,
+                ..TrotParams::default()
+            });
+            let dt = sim.config().step_time_s;
+            let mut loaded = [true; 4];
+            for _ in 0..(6.0 / dt) as usize {
+                let state = sim.base_state();
+                let command = VelocityCommand {
+                    forward_m_s: 0.5,
+                    yaw_rate_rad_s: -state.position_m.y,
+                    ..VelocityCommand::default()
+                };
+                let feedback = GroundFeedback {
+                    joint_positions_rad: sim.joint_positions_rad(),
+                    loaded,
+                };
+                let at = state.position_m;
+                // Any height will do, as long as the differences are right.
+                let seen = |x: f64, _: f64| Some(height(at.x + x) - at.z + 0.3);
+                let targets = if sees {
+                    controller.update_on_seen_ground(&go2, &state, &feedback, &seen, &command, dt)
+                } else {
+                    controller.update_on_ground(&go2, &state, &feedback, &command, dt)
+                };
+                let step = sim.step(&targets, Vec3::ZERO).expect("step");
+                loaded = std::array::from_fn(|leg| step.foot_loaded(leg));
+            }
+            sim.base_state()
+        };
+        let state = reach(true);
+        assert!(
+            state.position_m.x > 1.8 && state.tilt_rad() < 0.1,
+            "{state:?}"
+        );
+        assert!(reach(false).position_m.x < 1.4);
+    }
+
+    #[test]
+    fn a_foothold_keeps_off_edges_and_takes_slopes() {
+        let step = |x: f64, _: f64| Some(0.1 * f64::from(x > 0.0));
+        assert!(!level_around(&step, 0.02, 0.0) && !level_around(&step, -0.02, 0.0));
+        assert!(level_around(&step, 0.06, 0.0) && level_around(&step, -0.06, 0.0));
+        // The same step as a map has it, a ramp 8 cm long.
+        let smeared = |x: f64, _: f64| Some(0.1 * (x / 0.08 + 0.5).clamp(0.0, 1.0));
+        assert!(!level_around(&smeared, 0.0, 0.0));
+        assert!(level_around(&|x, y| Some(0.35 * x + 0.1 * y), 0.0, 0.0));
+        assert!(level_around(&|_, _| None, 0.0, 0.0));
     }
 
     #[test]

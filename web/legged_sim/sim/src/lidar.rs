@@ -20,7 +20,7 @@ const PATTERN_S: f64 = 0.5;
 /// Noise of a range (one standard deviation), in metres.
 const RANGE_NOISE_M: f64 = 0.01;
 /// Nearest and furthest returns, in metres.
-const RANGE_M: [f64; 2] = [0.1, 30.0];
+pub const RANGE_M: [f64; 2] = [0.1, 30.0];
 /// Spacing of the samples along a ray near the ground, in metres.
 const MARCH_M: f64 = 0.02;
 /// Cells along each side of the blocks whose highest point lets a ray pass over them at once.
@@ -81,20 +81,20 @@ impl Relief {
         ]
     }
 
-    /// Distance along the unit `direction` to the ground; `None` beyond the course or too far.
-    fn cast(&self, from: Vec3, direction: Vec3) -> Option<f64> {
+    /// Distance along the unit `direction` to the ground; `None` beyond the course or `reach_m`.
+    fn cast(&self, from: Vec3, direction: Vec3, reach_m: f64) -> Option<f64> {
         let start = self.cells(from);
         let along = [direction.x / self.cell_m, -direction.y / self.cell_m];
         let size = [self.columns - 1, self.rows - 1].map(|n| n as f64);
         let mut t = 0.0;
-        while t < RANGE_M[1] {
+        while t < reach_m {
             let at = [start[0] + along[0] * t, start[1] + along[1] * t];
             if !(0..2).all(|i| (0.0..size[i]).contains(&at[i])) {
                 return None;
             }
             let block = at.map(|cells| cells as usize / BLOCK);
             // To where the ray leaves this block.
-            let mut out = RANGE_M[1];
+            let mut out = reach_m;
             for i in 0..2 {
                 if along[i].abs() > 1.0e-9 {
                     let edge = (block[i] + usize::from(along[i] > 0.0)) * BLOCK;
@@ -166,8 +166,10 @@ impl Lidar {
     }
 
     /// Casts what it fires during one physics step from a body in `state`, and gives the returns
-    /// in the body's frame.
-    pub fn step(&mut self, state: &BaseState, returns: &mut Vec<Vec3>) {
+    /// in the body's frame. Returns from beyond `reach_m` are left out, which saves the work for
+    /// who only looks at the ground near the feet.
+    pub fn step(&mut self, state: &BaseState, reach_m: f64, returns: &mut Vec<Vec3>) {
+        let reach_m = reach_m.min(RANGE_M[1]);
         self.time_s += DT_S;
         let mount = Quat::from_rotation_y(TILT_RAD);
         let from = state.position_m + state.rotation * MOUNT_M;
@@ -175,7 +177,7 @@ impl Lidar {
         let period_s = FIRING_STRIDE as f64 * LIVOX_MID360_FIRING_PERIOD_S;
         while self.cast as f64 * period_s < self.time_s {
             for direction in self.pattern[self.cast % self.pattern.len()] {
-                if let Some(range) = self.relief.cast(from, turned * direction) {
+                if let Some(range) = self.relief.cast(from, turned * direction, reach_m) {
                     let range = range + self.noise.normal() * RANGE_NOISE_M;
                     if range >= RANGE_M[0] {
                         returns.push(MOUNT_M + mount * direction * range);
@@ -217,17 +219,17 @@ mod tests {
     fn rays_end_on_the_floor_the_walls_and_the_stairs() {
         let relief = Relief::new(&terrain(Kind::House, 6.0, 1)).unwrap();
         let from = Vec3::new(-8.0, 0.0, 0.5);
-        let down = relief.cast(from, Vec3::new(0.0, 0.0, -1.0)).unwrap();
+        let down = relief.cast(from, Vec3::new(0.0, 0.0, -1.0), 30.0).unwrap();
         assert!((down - 0.5).abs() < 1.0e-3, "{down}");
-        let slanted = relief.cast(from, Vec3::new(0.0, 0.6, -0.8)).unwrap();
+        let slanted = relief.cast(from, Vec3::new(0.0, 0.6, -0.8), 30.0).unwrap();
         assert!((slanted - 0.625).abs() < 1.0e-3, "{slanted}");
         // The wall behind it, whose face rises over one cell.
-        let back = relief.cast(from, Vec3::new(-1.0, 0.0, 0.0)).unwrap();
+        let back = relief.cast(from, Vec3::new(-1.0, 0.0, 0.0), 30.0).unwrap();
         assert!((back - 1.7).abs() < 0.04, "{back}");
-        assert!(relief.cast(from, Vec3::new(-0.6, 0.0, 0.8)).is_none());
+        assert!(relief.cast(from, Vec3::new(-0.6, 0.0, 0.8), 30.0).is_none());
         // Up the stairs: the second riser at x = 1.9.
         let stairs = Vec3::new(1.0, 2.5, 0.09);
-        let riser = relief.cast(stairs, Vec3::new(1.0, 0.0, 0.0)).unwrap();
+        let riser = relief.cast(stairs, Vec3::new(1.0, 0.0, 0.0), 30.0).unwrap();
         assert!((riser - 0.9).abs() < 0.04, "{riser}");
         // Skipping blocks misses nothing that plain marching finds.
         let mut noise = SplitMix64(7);
@@ -249,7 +251,7 @@ mod tests {
                     at.x.abs() < 9.99 && at.y.abs() < 3.99
                 })
                 .find(|t| relief.above(from, toward, start, along, *t) <= 0.0);
-            if let (Some(plain), Some(cast)) = (plain, relief.cast(from, toward)) {
+            if let (Some(plain), Some(cast)) = (plain, relief.cast(from, toward, 30.0)) {
                 // A corner thinner than the march may be missed by it, not by the finer one.
                 assert!(cast - plain > -0.01, "{cast} for {plain}");
             } else if plain.is_some() {

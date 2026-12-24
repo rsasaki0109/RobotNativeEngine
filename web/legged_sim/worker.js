@@ -68,7 +68,8 @@ function start(options, gait) {
   if (sim) sim.free();
   sim = null;
   sim = new wasm_bindgen.LeggedSim(JSON.stringify(options));
-  sim.setGait(...gait);
+  sim.setGait(gait[0], gait[1]);
+  sim.setLooks(gait[2]);
   owed = 0;
   show(sim);
   if (own.url !== null) connect(own.url);  // one connection for each run
@@ -187,7 +188,7 @@ function fail(error) {
   postMessage({ type: 'error', message: String(error.message || error) });
 }
 
-const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'standUp', 'goTo'];
+const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'setLooks', 'standUp', 'goTo'];
 onmessage = ({ data: m }) => {
   try {
     if (m.type === 'start') start(m.options, m.gait);

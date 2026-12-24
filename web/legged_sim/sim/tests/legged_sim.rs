@@ -47,6 +47,7 @@ fn walks_every_course_at_its_usual_level() {
 #[test]
 fn falls_where_the_ground_is_too_hard_and_stands_up_again() {
     let mut sim = sim(Kind::Stairs, 12.0);
+    sim.set_looks(false);
     let status = walk(&mut sim, 0.5, 60.0);
     assert_eq!((status.phase, status.falls), (Phase::Fallen, 1));
     assert!(!status.on_course && status.finished_s.is_none());
@@ -198,6 +199,23 @@ fn climbs_what_the_plain_trot_cannot() {
     for (kind, level) in courses {
         let status = walk(&mut sim(kind, level), 0.5, 60.0);
         assert!(status.finished_s.is_some(), "{kind:?} {level}: {status:?}");
+    }
+}
+
+#[test]
+fn climbs_what_it_only_can_by_looking() {
+    for (kind, level) in [(Kind::Blocks, 12.0), (Kind::Stairs, 10.0)] {
+        let walk = |looks: bool| {
+            let mut sim = sim(kind, level);
+            sim.set_looks(looks);
+            walk(&mut sim, 0.5, 45.0)
+        };
+        let status = walk(true);
+        assert!(status.finished_s.is_some(), "{kind:?}: {status:?}");
+        assert_eq!(status.falls, 0);
+        if kind == Kind::Blocks {
+            assert!(walk(false).finished_s.is_none());
+        }
     }
 }
 
