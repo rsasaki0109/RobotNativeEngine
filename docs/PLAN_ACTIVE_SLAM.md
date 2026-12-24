@@ -2197,8 +2197,8 @@ meeting.
   fully it is 0.31 m.
 
 The jump of the flight before is probably the first of these: that flight's
-log is gone, but this time too the loops back to the take-off at 116 to 121 s
-were 1.2 to 2.0 m off in height, and the graph happened to drop them.
+log is gone, but this time too seven of the ten loops back to the take-off at
+116 to 121 s were 1.2 to 2.0 m off in height. The graph dropped those seven.
 
 The logged loops and meetings solved again in other ways, with the error of
 the pose steered on (the flight itself does not change, so what the drones
