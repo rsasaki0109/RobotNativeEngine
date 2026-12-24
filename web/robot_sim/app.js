@@ -26,6 +26,12 @@ const JA = {
   j_done: '完了', j_failed: '失敗: ', j_none: 'なし', j_held: '持っている物',
   'h-drive': '台車', manual: '手動で運転', goal: 'ゴールをクリック', explore: '自動で探索', stop: '停止',
   'drive-hint': 'W A S D か矢印キーで運転します。ゴールモードでは床か地図をクリックします。',
+  'h-own': '自作のナビゲーション', 'own-url': 'アドレス', 'own-connect': '接続', 'own-disconnect': '切断',
+  'own-hint': '手元のプログラムに、スキャン、深度カメラ、オドメトリ、ロボットの地図を毎回送り、「ゴールをクリック」と「自動で探索」の走行を RNE の計画器の代わりに任せます。真値は送りません。試すには、次の 2 つを同じフォルダに保存して実行します（numpy が必要）:',
+  'own-protocol': 'プロトコル', own_off: 'RNE の計画器が走らせます。', own_connecting: '接続中… シミュレーションは待っています。',
+  own_on: '{name} が走らせます。', own_waiting: '{name} の返事を待っています…',
+  't-own': '自作の推定誤差', 't-trial': '最後の走行', by_own: '自作', by_rne: 'RNE',
+  o_driving: '走行中', o_done: '完了', o_failed: '失敗', o_stopped: '中止', o_bumps: '接触 {n}', o_error: 'ゴールまで {d} cm',
   'h-arm': 'アームとグリッパ', stow: '収納', ready: '構え', carry: '運搬', close: 'グリッパを閉じる', open: 'グリッパを開く',
   'reach-x': '台車からの前方距離', 'reach-y': '台車からの左方向', 'reach-z': '床からの高さ',
   reach: '手先をそこへ動かす', 'reach-hint': '手先は下向きです。スライダで指の間の点を指定します。',
@@ -45,7 +51,11 @@ const JA = {
 const EN_STATE = {
   s_loading: 'Loading…', s_manual: 'Driving by hand', s_idle: 'Idle', s_driving: 'Driving', s_turning: 'Turning to the goal heading',
   s_recovering: 'Backing off to recover', s_reached: 'Reached the goal', s_explored: 'Exploration finished', s_failed: 'Failed: ',
-  s_explore: 'Exploring', s_paused: 'Paused', nothing: 'nothing', open: 'Open gripper', close: 'Close gripper',
+  s_explore: 'Exploring', s_paused: 'Paused', nothing: 'nothing',
+  'own-connect': 'Connect', 'own-disconnect': 'Disconnect', own_off: 'RNE\'s planners drive.',
+  own_connecting: 'Connecting… the simulation waits.', own_on: '{name} drives.', own_waiting: 'Waiting for {name}…',
+  by_own: 'yours', by_rne: 'RNE', o_driving: 'driving', o_done: 'done', o_failed: 'failed', o_stopped: 'stopped',
+  o_bumps: '{n} bumps', o_error: '{d} cm from the goal', open: 'Open gripper', close: 'Close gripper',
   resume: 'Resume', pause: 'Pause', 'reach-fail': 'Out of reach: drive closer or change the height.',
   j_searching: 'Looking for the {item}', j_approaching: 'Driving up to the {item}', j_looking: 'Looking at the {item} with the hand camera',
   j_grasping: 'Grasping the {item}', j_lifting: 'Lifting the {item}', j_place_approaching: 'Carrying the {item} to the place',
@@ -67,7 +77,17 @@ function applyLanguage() {
   $('back-link').href = `../?lang=${lang}`;
   $('grip').textContent = gripperClosed ? t('open') : t('close');
   $('pause').textContent = paused ? t('resume') : t('pause');
+  showOwn();
   for (const o of $('item').options) o.textContent = itemName(o.value);
+}
+// Your own navigation: what the worker last said about it.
+let own = { state: 'off' };
+function showOwn() {
+  const name = own.name || '';
+  $('own').textContent = t(own.state === 'off' ? 'own-connect' : 'own-disconnect');
+  $('own-url').disabled = own.state !== 'off';
+  $('own-state').textContent = own.error || t(`own_${own.state}`).replace('{name}', name);
+  $('own-state').className = `job ${own.error ? 'bad' : own.state === 'on' ? 'good' : ''}`;
 }
 const itemName = (name) => (lang === 'ja' && JA[name]) || name;
 $('lang').onclick = () => {
@@ -382,6 +402,7 @@ function drawMap(status) {
   }
   triangle(mapCtx, status.truth, '#ffffff', 9);
   triangle(mapCtx, status.estimate, '#5aa9f0', 7);
+  if (status.own_pose) triangle(mapCtx, status.own_pose, '#f2c14e', 5);
 }
 mapCanvas.addEventListener('click', (e) => {
   const r = mapCanvas.getBoundingClientRect();
@@ -493,6 +514,11 @@ for (const id of ['reach-x', 'reach-y', 'reach-z']) {
 $('reach').onclick = () => {
   send({ type: 'reach', x: Number($('reach-x').value), y: Number($('reach-y').value), z: Number($('reach-z').value) - BASE_Z, yaw: 0 });
 };
+$('own').onclick = () => {
+  const url = own.state === 'off' ? $('own-url').value.trim() : null;
+  if (url !== null) setMode('goal');
+  send({ type: 'own', url });
+};
 $('speed').onchange = () => send({ type: 'speed', factor: Number($('speed').value) });
 $('pause').onclick = () => { paused = !paused; send({ type: 'pause', paused }); applyLanguage(); };
 $('restart').onclick = () => start();
@@ -520,6 +546,13 @@ function stateText(s) {
   if (nav === 'driving' && s.task === 'explore') return [t('s_explore'), ''];
   return [t(`s_${nav}`), nav === 'reached' || nav === 'explored' ? 'good' : ''];
 }
+function trialText(r) {
+  if (!r) return t('j_none');
+  const parts = [t(r.own ? 'by_own' : 'by_rne'), t(`o_${r.outcome}`), `${fmt(r.time_s, 1)} s`, `${fmt(r.distance_m, 1)} m`,
+    t('o_bumps').replace('{n}', r.bumps)];
+  if (r.error_m != null) parts.push(t('o_error').replace('{d}', fmt(r.error_m * 100, 0)));
+  return parts.join(' · ');
+}
 function showStatus(s) {
   const [text, cls] = stateText(s);
   $('state').textContent = text;
@@ -531,6 +564,9 @@ function showStatus(s) {
   $('v-kf').textContent = `${s.keyframes} · ${s.loop_closures}`;
   $('v-dist').textContent = `${fmt(s.distance_m, 1)} m`;
   $('v-bumps').textContent = String(s.bumps);
+  $('r-own').hidden = s.own_error_m == null;
+  $('v-own').textContent = s.own_error_m == null ? '–' : `${fmt(s.own_error_m * 100, 1)} cm`;
+  $('v-trial').textContent = trialText(s.trial);
   $('v-hold').textContent = s.holding ? itemName(s.holding) : t('nothing');
   const [job, jobCls] = jobText(s.job);
   $('v-job').textContent = s.job ? job : t('j_none');
@@ -548,6 +584,7 @@ worker.onmessage = (event) => {
   if (m.type === 'ready') start();
   else if (m.type === 'scene') buildScene(m.scene, m.layout);
   else if (m.type === 'error') { $('error').hidden = false; $('error').textContent = m.message; }
+  else if (m.type === 'own') { own = m; showOwn(); }
   else if (m.type === 'reach') $('reach-note').textContent = m.ok ? (lang === 'ja' ? JA['reach-hint'] : english.get($('reach-note'))) : t('reach-fail');
   else if (m.type === 'frame') {
     const p = m.poses;

@@ -147,6 +147,49 @@ and loop closures, distance driven, and bumps into furniture. The map shows:
 
 The camera images are coloured by what each pixel hit and shaded by range.
 
+## Run your own navigation
+
+A program on your machine can drive the base in place of RNE's planners:
+
+```bash
+python3 -m pip install numpy
+python3 web/bridge/dwa_nav.py     # the example, on ws://127.0.0.1:8765
+```
+
+Press **Connect** under **Your own navigation**, then click a goal or press
+**Explore**. After every LiDAR scan (10 Hz) the page sends the scan, the depth
+camera's points when there are new ones, the odometry, the goal, and the page's
+own SLAM pose and map, and waits for a speed and a turn rate.
+[`web/bridge/README.md`](../bridge/README.md) has the protocol and a template.
+
+- The run is lock-step: the simulation waits for each answer, so a slow program
+  slows the run and misses nothing.
+- The truth is never sent. The robot starts at the origin of the map frame, and
+  goals are given in that frame.
+- You can plan on the page's map and pose, or make your own from the sensors. If
+  the answer has a `pose`, the page draws it on the map in yellow and shows its
+  error.
+- **Last drive** in the table scores the last goal or exploration by the truth,
+  the same way for your navigation and RNE's: time, distance, bumps, and how far
+  from the goal the robot ended. To compare them, press Restart, drive, and do
+  the same after Connect or Disconnect. Restart connects again by itself.
+- A goal inside furniture cannot be reached. RNE's planner and the example stop
+  at the nearest place they can, and call that done; the distance says so.
+- Picking, placing and fetching always use RNE's navigation.
+
+`dwa_nav.py` and RNE's planners on five goals in a row, from a fresh start (an
+unknown map), seed 3:
+
+| Goal (world x, y) | Example | RNE |
+| --- | --- | --- |
+| 3.4, 3.2 | 7.6 s, 2.9 m | 7.3 s, 2.9 m |
+| 6.0, 6.0 | 12.0 s, 4.5 m | 10.6 s, 4.5 m |
+| 8.8, 1.0 (in the bed) | 39.6 s, 15.0 m | 19.4 s, 8.8 m |
+| 0.9, 7.3 | 30.3 s, 12.0 m | 26.3 s, 11.9 m |
+| 5.0, 3.9 (in a wall) | 23.4 s, 9.0 m | 21.4 s, 9.4 m |
+
+Neither touched anything. This is one seed, not a ranking.
+
 ## Apartment visuals
 
 The page shows the worker's shapes immediately. Each body gets a local
@@ -170,6 +213,9 @@ The artwork only affects the orbit view.
   `third_party/rapier3d`, `rne_slam`, `rne_nav`, `rne_explore`). It is built to
   WebAssembly by `build.sh` (wasm-bindgen, `--target no-modules`) and tested
   natively. `src/lib.rs` is the worker's API.
+- `bridge.js`: your own navigation in place of the built-in one (above), over
+  `bridge_client.js`, the connection it shares with `web/lidar_sim` and
+  `web/vio_sim`. `sim/src/own.rs` makes the frames and takes the answers.
 - `worker.js`: runs the simulation in a Web Worker and paces it.
 - `app.js`, `index.html`: the page, in English and Japanese (`?lang=ja`).
 - `vendor/three.js`: three.js r186, `OrbitControls` and `GLTFLoader`, limited to the
@@ -182,6 +228,7 @@ The artwork only affects the orbit view.
 web/robot_sim/build.sh                       # sim/ -> pkg/ (wasm-bindgen)
 python3 -m http.server -d web 8000           # then open http://localhost:8000/robot_sim/
 (cd web/robot_sim/sim && cargo test --release --locked)
+node --test web/robot_sim/robot_sim.test.mjs  # after build.sh: your own navigation, over a WebSocket
 python3 web/robot_sim/tools/check_models.py  # after build.sh, with NumPy and Node.js
 node web/robot_sim/tools/scene.cjs --smoke  # headless pose and status digests
 ```
@@ -208,6 +255,8 @@ The tests (`sim/tests/robot_sim.rs`) check that:
 - putting down with an empty hand fails;
 - the hand camera's top-face fit gives a cube's centre and turn (unit tests in
   `sim/src/perception.rs`).
+- an outside navigation is told what the robot knows and nothing more, drives the
+  base to a goal, is scored by the truth, and moves nothing once it is done;
 - a run repeats exactly;
 - the depth camera never sees the robot.
 

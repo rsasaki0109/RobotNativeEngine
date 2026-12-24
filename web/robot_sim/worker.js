@@ -9,12 +9,14 @@
 //      arm { preset } | arm { q: [5] } | reach { x, y, z, yaw } | gripper { closed }
 //      pick { item }, place { x, y }, fetch { item, x, y }  (on its own; x, y a world point)
 //      speed { factor }, pause { paused }
+//      own { url }                    (your own navigation, bridge.js; url null: the built-in one)
 // Out: ready, scene { scene, layout },
 //      frame { poses, status, lidar?, depth?, depthImage?, wristImage?, map? },
-//      reach { ok }, error { message }
-/* global importScripts, wasm_bindgen */
+//      reach { ok }, error { message },
+//      own { state: off | connecting | on | waiting, name?, error? }
+/* global importScripts, wasm_bindgen, RobotSimBridge */
 'use strict';
-importScripts('pkg/rne_robot_sim.js');
+importScripts('pkg/rne_robot_sim.js', 'bridge_client.js', 'bridge.js');
 
 const STEP_HZ = 200;
 // At most this much simulated time per tick: a slow device drops time instead of falling ever
@@ -32,6 +34,57 @@ let lastLidar = -1;
 let lastDepth = -1;
 let lastMapVersion = -1;
 let lastMapPost = 0;
+let ownUrl = null;  // where your own navigation is, while it is wanted
+let own = null;  // the BridgeNavigation in use, once connected
+let linking = null;  // the one being connected
+
+function closeOwn() {
+  for (const link of [own, linking]) if (link) link.close();
+  own = linking = null;
+}
+
+/** Hands the base back to the built-in navigation, and says why. */
+function dropOwn(error) {
+  closeOwn();
+  ownUrl = null;
+  if (sim) sim.useOwn(false);
+  postMessage({ type: 'own', state: 'off', error: error ? String(error.message || error) : null });
+}
+
+/** Connects your own navigation at `ownUrl` to the current simulation; the simulation waits. */
+async function connectOwn() {
+  closeOwn();
+  sim.useOwn(false);
+  postMessage({ type: 'own', state: 'connecting' });
+  let link = null;
+  try {
+    link = linking = new RobotSimBridge.BridgeNavigation(ownUrl, WebSocket);
+    const name = await link.start(JSON.parse(sim.ownInfo()));
+    if (linking !== link) return;  // replaced or given up meanwhile
+    linking = null;
+    own = link;
+    sim.useOwn(true);
+    postMessage({ type: 'own', state: 'on', name });
+  } catch (e) {
+    if (link === linking) dropOwn(e);
+  }
+}
+
+/** Sends the frame of this moment and applies the answer. */
+async function askOwn(myRun) {
+  const link = own;
+  const slow = setTimeout(() => postMessage({ type: 'own', state: 'waiting', name: link.client.name }), 2000);
+  const t0 = performance.now();
+  try {
+    const reply = await link.step(sim.ownFrame(), sim.timeS());
+    if (myRun === run && own === link) sim.ownReply(JSON.stringify(reply));
+    if (performance.now() - t0 > 2000 && own === link) postMessage({ type: 'own', state: 'on', name: link.client.name });
+  } catch (e) {
+    if (own === link) dropOwn(e);
+  } finally {
+    clearTimeout(slow);
+  }
+}
 
 function load() {
   if (!loaded) loaded = wasm_bindgen({ module_or_path: 'pkg/rne_robot_sim_bg.wasm' });
@@ -44,11 +97,13 @@ function fail(error) {
 
 async function start(options) {
   await load();
+  closeOwn();
   if (sim) sim.free();
   sim = new wasm_bindgen.RobotSim(JSON.stringify(options || {}));
   run += 1;
   lastLidar = lastDepth = lastMapVersion = -1;
   postMessage({ type: 'scene', scene: JSON.parse(sim.scene()), layout: JSON.parse(sim.layout()) });
+  if (ownUrl !== null) connectOwn();
   loop(run);
 }
 
@@ -58,14 +113,17 @@ function loop(myRun) {
   let compute = 0;
   let simulated = 0;
   let window0 = last;
-  const tick = () => {
+  const tick = async () => {
     if (myRun !== run) return;
     const now = performance.now();
     const wall = Math.min((now - last) / 1000, 0.25);
     last = now;
-    if (!paused) owed = Math.min(owed + wall * speed, MAX_TICK_S);
-    const steps = Math.floor(owed * STEP_HZ);
-    if (steps > 0) {
+    if (!paused && !linking) owed = Math.min(owed + wall * speed, MAX_TICK_S);
+    // With your own navigation, up to the next scan at a time, which it then answers.
+    let steps;
+    while ((steps = Math.floor(owed * STEP_HZ)) > 0) {
+      const due = own ? sim.stepsToFrame() : Infinity;
+      steps = Math.min(steps, due);
       owed -= steps / STEP_HZ;
       const t0 = performance.now();
       try {
@@ -76,6 +134,10 @@ function loop(myRun) {
       }
       compute += performance.now() - t0;
       simulated += steps / STEP_HZ;
+      if (steps === due) {
+        await askOwn(myRun);
+        if (myRun !== run) return;
+      }
     }
     // Real-time factor and compute load over the last second.
     let rate = null;
@@ -127,6 +189,12 @@ onmessage = (event) => {
       case 'start': start(m.options).catch(fail); return;
       case 'speed': speed = m.factor; return;
       case 'pause': paused = m.paused; return;
+      case 'own':
+        ownUrl = m.url;
+        if (!sim) return;  // connected on start
+        if (ownUrl === null) dropOwn(null);
+        else connectOwn();
+        return;
     }
     if (!sim) return;
     switch (m.type) {

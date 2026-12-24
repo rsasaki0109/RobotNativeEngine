@@ -309,3 +309,104 @@ fn placing_needs_something_in_the_hand() {
         Stage::Failed { .. }
     ));
 }
+
+fn reply(json: serde_json::Value) -> rne_robot_sim::own::Reply {
+    serde_json::from_value(json).unwrap()
+}
+
+#[test]
+fn an_outside_navigation_drives_on_what_the_robot_knows() {
+    let mut sim = Sim::new(Options::default());
+    sim.use_own(true);
+    sim.go_to(2.9, 1.2, None);
+    let goal = sim.to_map(2.9, 1.2);
+    let mut maps = 0;
+    let mut done = false;
+    for frame in 0..100 {
+        for _ in 0..sim.steps_to_scan() {
+            sim.step();
+        }
+        let (info, bytes) = sim.own_frame().unwrap();
+        let info: serde_json::Value = serde_json::from_str(&info).unwrap();
+        // The arrays are what the JSON says, to the byte.
+        let mut size = 0;
+        for a in info["arrays"].as_array().unwrap() {
+            let n: u64 = a["shape"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|n| n.as_u64().unwrap())
+                .product();
+            size += n * if a["dtype"] == "<f4" { 4 } else { 1 };
+            maps += (a["name"] == "map") as u32;
+        }
+        assert_eq!(size, bytes.len() as u64, "frame {frame}: {info}");
+        assert!(!info.to_string().contains("truth"));
+        if done {
+            // Over: nothing it still answers moves the robot.
+            assert_eq!(info["task"], "idle");
+            sim.own_reply(reply(
+                serde_json::json!({"command": [0.5, 0.0], "pose": info["slam_pose"]}),
+            ))
+            .unwrap();
+            continue;
+        }
+        assert_eq!(info["task"], "goto");
+        // Turn to the goal, then drive to it.
+        let at: [f64; 3] = serde_json::from_value(info["slam_pose"].clone()).unwrap();
+        let (dx, dy) = (goal[0] - at[0], goal[1] - at[1]);
+        let turn = (dy.atan2(dx) - at[2]).sin();
+        done = dx.hypot(dy) < 0.1;
+        let v = if turn.abs() < 0.2 { 0.4 } else { 0.0 };
+        sim.own_reply(reply(serde_json::json!({
+            "command": [v, 2.0 * turn], "status": if done { "done" } else { "driving" },
+            "path": [[at[0], at[1]], goal], "pose": at,
+        })))
+        .unwrap();
+    }
+    let s = sim.status();
+    let trial = s.trial.unwrap();
+    assert!(done && trial.own && trial.outcome == "done", "{trial:?}");
+    assert_eq!(s.nav, NavState::Reached);
+    assert!(trial.error_m.unwrap() < 0.2, "{trial:?}");
+    assert!(
+        (1.2..1.8).contains(&trial.distance_m) && trial.bumps == 0,
+        "{trial:?}"
+    );
+    assert!(s.own_error_m.unwrap() < 0.1);
+    // Two a second at most, and the first at once.
+    assert!((2..=20).contains(&maps), "{maps} maps");
+    // Given back, the built-in navigation takes the next goal.
+    sim.use_own(false);
+    sim.go_to(1.6, 1.4, None);
+    assert_eq!(run_task(&mut sim, 60.0), NavState::Reached);
+    let trial = sim.status().trial.unwrap();
+    assert!(!trial.own && trial.outcome == "done", "{trial:?}");
+}
+
+#[test]
+fn answers_that_cannot_be_used_are_refused() {
+    let mut sim = Sim::new(Options::default());
+    sim.use_own(true);
+    sim.explore();
+    let mut say = |json| sim.own_reply(reply(json));
+    assert!(say(serde_json::json!({"status": "lost"})).is_err());
+    let long = vec![[0.0, 0.0]; 3000];
+    assert!(say(serde_json::json!({ "path": long })).is_err());
+    // Faster than the base goes is as fast as it goes.
+    say(serde_json::json!({"command": [9.0, -9.0]})).unwrap();
+    assert_eq!(sim.own.as_ref().unwrap().command, (0.5, -1.2));
+    sim.own_reply(reply(
+        serde_json::json!({"status": "failed", "reason": "no way"}),
+    ))
+    .unwrap();
+    let s = sim.status();
+    assert_eq!(s.task, "explore");
+    assert_eq!(
+        s.nav,
+        NavState::Failed {
+            reason: "no way".into()
+        }
+    );
+    assert_eq!(s.trial.unwrap().outcome, "failed");
+}
