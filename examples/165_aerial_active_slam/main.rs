@@ -380,8 +380,6 @@ struct Mission<'a> {
     coverage: Coverage,
     max_time_s: f64,
     view_score: ViewScore,
-    /// [`scale::Scale::meeting_waits_score`], in `view_score`'s units.
-    meeting_waits_score: f64,
     revisit_after_m: f64,
     /// With `meet`, metres flown since the last meeting after which a drone
     /// goes to meet another ([`MEET_DRIFT_M`]).
@@ -750,7 +748,7 @@ impl Drone {
                 // due: a drone called away does not come back to them.
                 let good = if self.flown_est_m - self.fix_at_m <= m.revisit_after_m {
                     self.next_view(m, at, others)
-                        .filter(|(score, _)| *score >= m.meeting_waits_score)
+                        .filter(|(score, _)| *score >= meeting_waits_score())
                 } else {
                     None
                 };
@@ -1414,7 +1412,6 @@ fn main() {
         coverage,
         max_time_s,
         view_score: number_arg("--nbv-weight").map_or(scale().view_score, ViewScore::PerMetre),
-        meeting_waits_score: meeting_waits_score(),
         revisit_after_m: number_arg("--revisit-after").unwrap_or(scale().revisit_after_m),
         meet_after_m: meet_after_m(),
         views: 0,
