@@ -2223,6 +2223,28 @@ no collision (5.6 m at the closest). The joint map error was 0.23, 0.25 and
 explored, against 60.7% and 67.9%, in the same scene with the same pads. Why
 is not known.
 
+**Flown with the fix** (solved fully, loops at twice the noise):
+
+- The server's 49 solves match a direct solve of the same graph to
+  2 micrometres.
+- None of the 35 corrections without a meeting made the pose steered on worse
+  by more than 0.02 m. One of the 14 with a meeting did, by 0.19 m: drone 3 at
+  145.5 s, when it met drone 1.
+- The mean error steered on was 0.33, 0.43 and 0.38 m, the worst 1.06 m
+  (before: 0.36, 0.35 and 0.65 m, worst 2.05 m). Two flights differ by more
+  than the fix, so this is not its gain. Replayed on this flight's log the old
+  solver gives 0.398 m, solving fully 0.418 m, and the fix 0.380 m, so the
+  mean hardly moves here either. The old solver makes one solve 0.15 m worse,
+  at 174 s; solving fully is enough to avoid it, so this flight does not show
+  that the doubled noise is needed.
+- Joint map error 0.21, 0.47 and 0.23 m (before: 0.23, 0.25 and 0.37 m), so
+  drone 2's map was worse. Why is not known.
+- 56.5% seen at 200 s and 63.3% when explored at 250 s. 11 meetings, one match
+  0.95 m off its neighbour frame dropped by the check, no collision, 6.8 m at
+  the closest.
+- The first meetings came at 117.5 to 135.1 s, with the drones 0.6 to 1.0 m
+  off by then.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
