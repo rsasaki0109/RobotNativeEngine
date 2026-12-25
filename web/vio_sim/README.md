@@ -130,6 +130,12 @@ seeds 1–3; each error on its own, all else ideal):
 
 The principal point costs both paths the most.
 
+**IMU noise the VIO is told** is by default the simulated sensor's own. **As
+the phone app** tells it what visloc-rs's phone page does (0.0072 rad/s/√Hz
+for the gyroscope, about 20 times this phone sensor's): loose enough to cover
+what a real phone's timing does to its readings, and so easier for bad
+points to pull. It is not part of a preset.
+
 The metrics show **drift**, the position error at the end over the distance
 travelled, next to the ATE: the ATE is taken after the best yaw and
 translation alignment over the whole run, which hides drift.
@@ -137,7 +143,7 @@ translation alignment over the whole run, which hides drift.
 ## Controls
 
 The environment, path, realism preset, lens, image size, frame rate, field
-of view, IMU grade and noise, and the calibration errors (camera-IMU time
+of view, IMU grade and noise, the noise the VIO is told, and the calibration errors (camera-IMU time
 offset included) apply on Start. Speed, image noise,
 exposure (and whether it lengthens in the dark), rolling shutter,
 compression, frame stamp jitter, dropped frames, vignetting, auto exposure, the lighting (steady,
@@ -222,6 +228,7 @@ match.
 ## Benchmark
 
 `bench/run.mjs` runs the cases in `bench/cases.json` (each scene's paths,
+the room's quick turns also as a phone app with people walking,
 Dr Johnson's with 150 000 gaussians, and
 the room and warehouse with a wide lens, a 20 ms rolling shutter, people
 walking or the lights going off, and the room, corridor and warehouse with
@@ -286,6 +293,9 @@ What keeps it trackable, and the tests that hold it there:
 - The camera paths (`ROOM_PATHS`) fly in `|x| < 3.3`, `|y| < 2.7`,
   `0.8 < z < 2.7`; nothing stands or hangs in that box, and the people's
   routes stay clear by 0.3 m.
+- `turns` walks at about 0.3 m/s and turns through 125° at 65°/s every
+  5.5 s. Older visloc-rs lost it: the slow walk passed for standing still, and
+  in the turns, few landmarks outweighed a loosely trusted gyroscope.
 - No large surface repeats: each wall, the floor, the ceiling and the rug is
   one 2048 px image (walls seeded differently), and curtain folds are
   irregular. A wall texture tiled every metre, with streaky strokes, tripled
