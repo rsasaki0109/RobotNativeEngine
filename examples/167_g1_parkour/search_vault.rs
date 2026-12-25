@@ -206,6 +206,7 @@ pub(crate) fn run(course: &Course, rounds: usize) {
                                     hands,
                                     to,
                                     clear_x_m,
+                                    carry: None,
                                     style,
                                 };
                                 trials.push(judge(course, from, goal));

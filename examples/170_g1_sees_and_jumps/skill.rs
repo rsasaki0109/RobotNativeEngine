@@ -2,10 +2,11 @@
 //! and how high the jump goes.
 
 use g1_parkour::jump::Style;
+use g1_parkour::vault::VaultStyle;
 
 /// Jumps the robot can make: how far, from feet to feet, and how high.
-pub(crate) const FAR_M: [f64; 2] = [0.45, 0.92];
-pub(crate) const UP_M: [f64; 2] = [-0.30, 0.20];
+pub const FAR_M: [f64; 2] = [0.45, 0.92];
+pub const UP_M: [f64; 2] = [-0.30, 0.20];
 
 /// For each number of a [`Style`], its value for a level jump of 65 cm, and
 /// its change for 20 cm further and for 20 cm higher. These are the planes
@@ -31,7 +32,53 @@ const PLANES: [[f64; 3]; Style::COUNT] = [
 ];
 
 /// How to jump `far_m` on and `up_m` up.
-pub(crate) fn style(far_m: f64, up_m: f64) -> Style {
+pub fn style(far_m: f64, up_m: f64) -> Style {
     let (far, up) = ((far_m - 0.65) / 0.20, up_m / 0.20);
     Style::from_array(PLANES.map(|[middle, further, higher]| middle + further * far + higher * up))
+}
+
+/// How to vault walls of these heights, found one after the other with
+/// `--search` of example 172.
+const VAULTS: [(f64, [f64; VaultStyle::COUNT]); 3] = [
+    (
+        0.375,
+        [
+            0.0818, 0.5377, 0.4556, 1.2489, 0.6215, 1.6425, 1.9452, 1.0025, 3.7818, 2.1109, 0.8498,
+            -0.3941, 0.1542, -1.6295, 0.0951, -2.4032, 2.7629, 0.0824, 0.0926, 0.1391, 0.2593,
+            -0.5242,
+        ],
+    ),
+    (
+        0.42,
+        [
+            0.0774, 0.5199, 0.4537, 1.1257, 0.6187, 1.6475, 1.8868, 0.9320, 3.5368, 2.0912, 0.7648,
+            -0.5753, 0.1367, -1.5741, 0.1016, -2.4940, 2.7803, 0.0906, 0.0711, 0.1466, 0.2756,
+            -0.3939,
+        ],
+    ),
+    (
+        0.45,
+        [
+            0.0821, 0.5245, 0.4626, 1.1368, 0.6249, 1.7930, 2.1547, 0.9649, 3.5578, 2.0743, 0.9467,
+            -0.7279, 0.1508, -1.6122, 0.1039, -2.4844, 2.5984, 0.0414, 0.0618, 0.1366, 0.2382,
+            -0.6147,
+        ],
+    ),
+];
+
+/// How to vault a wall `high_m` over the floor: between the two next to it.
+pub fn vault_style(high_m: f64) -> VaultStyle {
+    let above = VAULTS.partition_point(|(height, _)| *height < high_m);
+    let (low, high) = (
+        &VAULTS[above.saturating_sub(1)],
+        &VAULTS[above.min(VAULTS.len() - 1)],
+    );
+    let share = if high.0 > low.0 {
+        (high_m - low.0) / (high.0 - low.0)
+    } else {
+        0.0
+    };
+    VaultStyle::from_array(std::array::from_fn(|k| {
+        low.1[k] + (high.1[k] - low.1[k]) * share
+    }))
 }

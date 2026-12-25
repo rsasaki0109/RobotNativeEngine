@@ -268,6 +268,11 @@ impl Walker {
                 swinging = Some((index, (into - step.double_s) / step.swing_s));
             }
         }
+        if swinging.is_none() {
+            // The next swing begins elsewhere, though it may be of the same
+            // number in another plan.
+            self.liftoff = None;
+        }
         if let Some((index, u)) = swinging {
             let step = &plan.steps[index];
             let motion = &state.motions[self.feet[step.foot]];

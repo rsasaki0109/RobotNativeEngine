@@ -185,9 +185,21 @@ too high, it finds on its map where to take off and where to land, and works
 out the jump from how far and how high that is: 45 to 92 cm from feet to feet,
 30 cm down to 20 cm up. No jump is made for one gap; all come from one set of
 planes through the three jumps above. On 60 random courses that played no part
-in tuning it crossed 57, fell twice while walking and stopped once; all 199
+in tuning it crossed 56, fell twice while walking and stopped twice; all 198
 jumps landed. It is told the same as on the stones.
 [source](../examples/170_g1_sees_and_jumps/main.rs)*
+
+![A Unitree G1 maps a course with its head LiDAR, vaults over two red walls with both hands on top and jumps the gaps between platforms](media/g1-sees-and-vaults.gif)
+
+*And here it vaults. It finds each wall on its map, measures how high and how
+thick it is, stops 58 cm before its middle, puts both hands on top and swings
+its legs through, off the ground on its hands alone. The vault is worked out
+from the height, between ways found by search for three heights: 36 to 44 cm,
+12 to 20 cm thick. If it lands off balance it catches itself with quick steps.
+Vaults are still the hard part: on 40 random courses of two walls and two jumps
+that played no part in tuning it crossed 26 and fell in 14, every time at a
+wall; 60 vaults landed. Its pose and the goal come from the simulator.
+[source](../examples/172_g1_sees_and_vaults/main.rs)*
 
 ![The official Unitree G1 completing a backflip in native RoboSim/Rapier dynamics and landing on its feet](media/unitree-g1-robosim-native-backflip.gif)
 

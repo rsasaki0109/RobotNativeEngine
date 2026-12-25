@@ -9,14 +9,15 @@ use g1_parkour::walk::{self, soles, standing_on, Foothold, Walker, FEET};
 use g1_stepping_stones::field::{scene_toml, Stone};
 use rne_math::Vec3;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::Mutex;
 
-pub(crate) const HALF_STANCE_M: f64 = 0.1185;
+pub const HALF_STANCE_M: f64 = 0.1185;
 /// Height of the block it jumps from.
 const FROM_M: f64 = 0.8;
 
 /// Both feet side by side.
-pub(crate) fn pair(x: f64, y: f64) -> [Foothold; 2] {
+pub fn pair(x: f64, y: f64) -> [Foothold; 2] {
     [-HALF_STANCE_M, HALF_STANCE_M].map(|z| Foothold {
         sole: Vec3::new(x, y, z),
         yaw: 0.0,
@@ -25,16 +26,16 @@ pub(crate) fn pair(x: f64, y: f64) -> [Foothold; 2] {
 
 /// How a jump went.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Outcome {
-    pub(crate) stood: bool,
+pub struct Outcome {
+    pub stood: bool,
     /// Worse foot's distance from its place.
-    pub(crate) miss_m: f64,
+    pub miss_m: f64,
     /// Furthest that the trunk leant from upright.
-    pub(crate) lean_rad: f64,
+    pub lean_rad: f64,
 }
 
 /// The robot standing on `feet` among `blocks`.
-pub(crate) fn plant_on(blocks: &[Stone], feet: [Foothold; 2]) -> Plant {
+pub fn plant_on(blocks: &[Stone], feet: [Foothold; 2]) -> Plant {
     static SCENES: AtomicU32 = AtomicU32::new(0);
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let robot = root.join("assets/robots/unitree_g1_fused.rne.robot.toml");
@@ -51,12 +52,16 @@ pub(crate) fn plant_on(blocks: &[Stone], feet: [Foothold; 2]) -> Plant {
         assert!(plant.sim.set_named_collider_friction(name, 1.0));
     }
     walk::set_down(&mut plant, 0, feet);
+    // These shapes exist only once the physics has stepped.
+    for hand in vault::HANDS {
+        assert!(plant.sim.set_named_collider_friction(hand, 1.0));
+    }
     plant
 }
 
 /// Jumps `far_m` on and `up_m` up, from feet `off_m` behind their place, with
 /// `push` times the push it takes.
-pub(crate) fn judge([far_m, up_m, push, off_m]: [f64; 4]) -> Outcome {
+pub fn judge([far_m, up_m, push, off_m]: [f64; 4]) -> Outcome {
     let top = FROM_M + up_m;
     let block = |name: &str, x: [f64; 2], top: f64| Stone {
         name: name.into(),
@@ -104,4 +109,27 @@ pub(crate) fn judge([far_m, up_m, push, off_m]: [f64; 4]) -> Outcome {
         plant.step(&[torque]);
     }
     unreachable!("a jump ends")
+}
+
+/// Does `work` for every number below `count`, a few at a time, and gives the
+/// results in order.
+pub fn every<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let done = Mutex::new(Vec::new());
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    std::thread::scope(|scope| {
+        for _ in 0..threads.min(count) {
+            scope.spawn(|| loop {
+                let index = next.fetch_add(1, Ordering::Relaxed);
+                if index >= count {
+                    break;
+                }
+                let result = work(index);
+                done.lock().expect("results").push((index, result));
+            });
+        }
+    });
+    let mut done = done.into_inner().expect("results");
+    done.sort_by_key(|(index, _)| *index);
+    done.into_iter().map(|(_, result)| result).collect()
 }

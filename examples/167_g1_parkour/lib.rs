@@ -4,6 +4,7 @@
 //! Everything a robot does here comes out of joint torques, solved at 500 Hz
 //! by [`rne_wbc::WholeBodyController`] and held to the motors' limits.
 
+mod catch;
 pub mod jump;
 pub mod plant;
 pub mod stage;

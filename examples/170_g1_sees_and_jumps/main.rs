@@ -19,18 +19,15 @@
 //! demo GIF.
 
 mod course;
-mod leap;
-mod runner;
-mod skill;
-mod trial;
 
+use course::{Course, DECK_M, START_X_M};
+use g1_sees_and_jumps::runner::{End, Report, Runner};
+use g1_sees_and_jumps::skill;
+use g1_sees_and_jumps::trial::{self, every, Outcome};
 use g1_stepping_stones::film;
 use rne_core::DeterministicRng;
-use runner::{End, Report, Runner};
+use rne_math::Vec3;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
-use trial::Outcome;
 
 /// The course shown if none is asked for.
 const SHOWN: u64 = 4;
@@ -46,29 +43,6 @@ fn number(name: &str) -> Option<u64> {
         .and_then(|value| value.parse().ok())
 }
 
-/// Does `work` for every number below `count`, a few at a time, and gives the
-/// results in order.
-fn every<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    let next = AtomicUsize::new(0);
-    let done = Mutex::new(Vec::new());
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    std::thread::scope(|scope| {
-        for _ in 0..threads.min(count) {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                if index >= count {
-                    break;
-                }
-                let result = work(index);
-                done.lock().expect("results").push((index, result));
-            });
-        }
-    });
-    let mut done = done.into_inner().expect("results");
-    done.sort_by_key(|(index, _)| *index);
-    done.into_iter().map(|(_, result)| result).collect()
-}
-
 /// Jumps of random size, with a push a little off and feet a little off their
 /// place.
 fn random_jumps(seed: u64, count: usize) -> Vec<([f64; 4], Outcome)> {
@@ -79,6 +53,12 @@ fn random_jumps(seed: u64, count: usize) -> Vec<([f64; 4], Outcome)> {
         .collect();
     let outcomes = every(count, |index| trial::judge(jumps[index]));
     jumps.into_iter().zip(outcomes).collect()
+}
+
+/// The robot at the start of a course.
+fn at_start(seed: u64, course: &Course, filmed: bool) -> Runner {
+    let start = Vec3::new(START_X_M, DECK_M, 0.0);
+    Runner::new(seed, course.blocks.clone(), start, course.goal_x_m, filmed)
 }
 
 fn tell(seed: u64, wide: usize, report: &Report) {
@@ -121,10 +101,11 @@ fn main() -> std::process::ExitCode {
     }
     if let Some(count) = number("--seeds") {
         let reports = every(count as usize, |k| {
-            Runner::new(seed + k as u64, false).run()
+            let seed = seed + k as u64;
+            at_start(seed, &Course::new(seed), false).run()
         });
         for (seed, report) in (seed..).zip(&reports) {
-            tell(seed, course::Course::new(seed).jumps, report);
+            tell(seed, Course::new(seed).jumps, report);
         }
         let ended = |end: End| reports.iter().filter(|report| report.end == end).count();
         println!(
@@ -138,11 +119,12 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     let (gif, film) = (flag("--gif"), flag("--film"));
-    let mut runner = Runner::new(seed, gif || film);
+    let course = Course::new(seed);
+    let mut runner = at_start(seed, &course, gif || film);
     let report = runner.run();
-    tell(seed, runner.course.jumps, &report);
+    tell(seed, course.jumps, &report);
     if gif || film {
-        let blocks = film::field_items(&runner.course.blocks);
+        let blocks = film::field_items(&course.blocks);
         let mut moments = std::mem::take(&mut runner.film.moments);
         for moment in &mut moments {
             moment.items.extend(blocks.iter().cloned());
@@ -163,13 +145,14 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::course::Course;
     use g1_parkour::stage::Look;
 
     #[test]
     fn crosses_courses_it_has_only_seen_and_repeats_itself() {
         let seeds = [SHOWN, SHOWN, 2];
-        let reports = every(3, |k| Runner::new(seeds[k], false).run());
+        let reports = every(3, |k| {
+            at_start(seeds[k], &Course::new(seeds[k]), false).run()
+        });
         assert_eq!(reports[0], reports[1]);
         for (seed, report) in seeds.into_iter().zip(&reports) {
             assert_eq!(report.end, End::Arrived, "{seed}: {report:?}");

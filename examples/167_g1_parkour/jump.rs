@@ -1,6 +1,8 @@
 //! A two-footed jump: crouch, thrust, flight, landing.
 
+use crate::catch::{self, Catch};
 use crate::plant::{upright, Body, State};
+use crate::vault::Carry;
 use crate::walk::{
     hold_rotation, smooth, Foothold, Trace, Walker, FEET, FRICTION, GRAVITY_M_S2, SOLE, SOLE_MIDDLE,
 };
@@ -8,15 +10,24 @@ use rne_math::{Quat, Vec3};
 use rne_wbc::{ComTask, ContactPoint, FrameReference, FrameTask, PostureTask, WholeBodyProblem};
 
 /// Heights of the center of mass over the soles, in landing and at rest.
-const LANDING_M: f64 = 0.62;
+pub(crate) const LANDING_M: f64 = 0.62;
+/// Angle of the ankles while the legs are drawn up.
+pub(crate) const ANKLE_RAD: f64 = -0.3;
 const STAND_M: f64 = 0.672;
 /// Weight of the thighs' roll and yaw while the legs are drawn up in a vault,
 /// against the other joints'.
 const APART: f64 = 4.0;
 /// The feet are aimed until this long before they land.
 const AIMED_S: f64 = 0.08;
+/// Pitch the trunk is to have after a landing, and how long it takes to come
+/// there after a vault: hurried, it would push the body back.
+const LANDED_RAD: f64 = 0.6;
+const LEANING_S: f64 = 0.35;
 /// How long the robot takes to stand up after landing.
 const SETTLE_S: f64 = 0.9;
+
+/// How long it takes at most to come to rest after a vault.
+const LONGEST_S: f64 = 3.0;
 
 /// How a jump is made; found by search in simulation.
 #[derive(Clone, Copy, Debug)]
@@ -141,6 +152,7 @@ enum Phase {
     Thrust,
     Flight(Flight),
     Landing { since: f64, height: f64 },
+    Catch(Catch),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -155,6 +167,16 @@ pub struct Jump {
     lever: Vec3,
     takeoff_velocity: Vec3,
     phase: Phase,
+    /// Height of the center of mass over the ground that a flight ends at, and
+    /// angle of the ankles in it.
+    landing_m: f64,
+    ankle_rad: f64,
+    /// How many steps it took to catch itself; none if it is not to.
+    steps: Option<usize>,
+    /// Pitch of the trunk as the feet touched down after a vault.
+    touched_rad: f64,
+    /// Whether it has come to rest; only asked after a vault.
+    at_rest: bool,
 }
 
 fn middle(feet: &[Foothold; 2]) -> Vec3 {
@@ -225,16 +247,16 @@ pub(crate) fn tip_from(
     (x, v, x * pull(t))
 }
 
-/// Joint targets that draw both legs up to these hip and knee angles.
+/// Joint targets that draw both legs up to these hip, knee and ankle angles.
 pub(crate) fn pull_legs_in(
     body: &Body,
     state: &State,
-    [hip, knee]: [f64; 2],
+    [hip, knee, ankle]: [f64; 3],
     angles: &mut [f64],
     accelerations: &mut [f64],
 ) {
     for side in ["left", "right"] {
-        for (joint, angle) in [("hip_pitch", hip), ("knee", knee), ("ankle_pitch", -0.3)] {
+        for (joint, angle) in [("hip_pitch", hip), ("knee", knee), ("ankle_pitch", ankle)] {
             let dof = body.joint(&format!("{side}_{joint}_link"));
             angles[dof] = angle;
             // Pull the legs in much harder than the rest is held.
@@ -296,6 +318,11 @@ impl Jump {
             crouch_s,
             thrust_s,
             settle_s: SETTLE_S,
+            landing_m: LANDING_M,
+            ankle_rad: ANKLE_RAD,
+            steps: None,
+            touched_rad: LANDED_RAD,
+            at_rest: true,
             lever,
             takeoff_velocity,
             phase: Phase::Crouch,
@@ -321,16 +348,21 @@ impl Jump {
         }
     }
 
-    /// Whether the robot has landed and stood up.
+    /// Whether the robot has landed and stood up; after a vault also whether
+    /// it has come to rest, if that does not take too long.
     pub fn done(&self, t: f64) -> bool {
-        matches!(self.phase, Phase::Landing { since, .. } if t - since > self.settle_s)
+        let Phase::Landing { since, .. } = self.phase else {
+            return false;
+        };
+        let into = t - since;
+        into > self.settle_s && (self.at_rest || into > LONGEST_S)
     }
 
     /// The flight that begins at `t`.
     fn fly(&self, state: &State, t: f64) -> Phase {
         // From here the center of mass only falls: aim the feet by it.
         let ground = middle(&self.goal.to).y;
-        let drop = state.com.y - (ground + LANDING_M);
+        let drop = state.com.y - (ground + self.landing_m);
         let vy = state.com_velocity.y;
         let flight = (vy + (vy * vy + 2.0 * GRAVITY_M_S2 * drop).max(0.0).sqrt()) / GRAVITY_M_S2;
         let tip_s = (LANDING_M / GRAVITY_M_S2).sqrt();
@@ -353,7 +385,8 @@ impl Jump {
     }
 
     /// A jump already in the air at `t`: only its flight and landing are left.
-    pub(crate) fn falling(state: &State, goal: JumpGoal, t: f64) -> Self {
+    /// With `carry` it ends, and holds its ankles, as that says.
+    pub(crate) fn falling(state: &State, goal: JumpGoal, carry: Option<Carry>, t: f64) -> Self {
         let mut jump = Self {
             goal,
             stand: middle(&goal.to),
@@ -362,10 +395,20 @@ impl Jump {
             crouch_s: 0.0,
             thrust_s: 0.0,
             settle_s: SETTLE_S,
+            landing_m: LANDING_M,
+            ankle_rad: ANKLE_RAD,
+            steps: None,
+            touched_rad: LANDED_RAD,
+            at_rest: true,
             lever: Vec3::ZERO,
             takeoff_velocity: state.com_velocity,
             phase: Phase::Crouch,
         };
+        if let Some(carry) = carry {
+            jump.steps = Some(0);
+            jump.at_rest = false;
+            (jump.landing_m, jump.ankle_rad) = (carry.landing_m, carry.ankle_rad);
+        }
         jump.phase = jump.fly(state, t);
         jump
     }
@@ -394,6 +437,22 @@ impl Jump {
             }
         }
         match self.phase {
+            Phase::Landing { since, .. } => {
+                let Some(steps) = self.steps else { return };
+                self.at_rest = catch::at_rest(state, self.stand);
+                let into = t - since;
+                if let Some(step) = Catch::needed(walker, state, self.stand, steps, into, t) {
+                    self.steps = Some(steps + 1);
+                    self.phase = Phase::Catch(step);
+                } else if steps > 0 {
+                    let feet = catch::soles(walker, state);
+                    self.stand = catch::rest(feet, catch::tip_of(state), self.stand.y);
+                }
+            }
+            Phase::Catch(step) if step.done(t) => {
+                let height = state.com.y - self.stand.y;
+                self.phase = Phase::Landing { since: t, height };
+            }
             Phase::Crouch if t >= self.crouch_s => self.phase = Phase::Thrust,
             Phase::Thrust if t >= self.crouch_s + self.thrust_s => {
                 self.phase = self.fly(state, t);
@@ -419,10 +478,11 @@ impl Jump {
             Phase::Flight(Flight { since, lands, .. })
                 if t - since > 0.6 * (lands - since) && (touching || t > lands + 0.05) =>
             {
-                let feet = walker.feet.map(|foot| {
-                    let pose = state.motions[foot].world_transform;
-                    pose.translation + pose.rotation * SOLE_MIDDLE
-                });
+                if self.steps.is_some() {
+                    let up = state.motions[walker.torso].world_transform.rotation * Vec3::Z;
+                    self.touched_rad = up.x.atan2(up.y);
+                }
+                let feet = catch::soles(walker, state);
                 self.stand = (feet[0] + feet[1]) * 0.5;
                 self.stand.y = middle(&self.goal.to).y;
                 self.yaw = 0.5 * (self.goal.to[0].yaw + self.goal.to[1].yaw);
@@ -495,11 +555,19 @@ impl Jump {
                 command.lean = style.takeoff_lean_rad;
                 command.tuck = flight.reach.is_none();
             }
+            Phase::Catch(step) => {
+                command.push = Some(step.push(state, self.stand.y, t));
+                command.lean = 0.3;
+            }
             Phase::Landing { since, height } => {
                 let into = t - since;
                 command.arm =
                     style.landing_arm_rad + (0.2 - style.landing_arm_rad) * smooth(into / 0.7);
-                command.lean = 0.6 * (1.0 - smooth((into - 0.2) / 0.7));
+                command.lean = LANDED_RAD * (1.0 - smooth((into - 0.2) / 0.7));
+                if self.steps == Some(0) {
+                    let from = self.touched_rad;
+                    command.lean = from + (command.lean - from) * smooth(into / LEANING_S);
+                }
                 let omega = (GRAVITY_M_S2 / LANDING_M).sqrt();
                 let tip = state.com + state.com_velocity / omega;
                 let pressure = self.stand + (tip - self.stand) * (1.0 + 4.0 / omega);
@@ -572,7 +640,7 @@ impl Jump {
             angles[body.joint(&format!("{side}_elbow_link"))] = command.elbow;
         }
         if command.tuck {
-            let legs = [style.hip_rad, style.knee_rad];
+            let legs = [style.hip_rad, style.knee_rad, self.ankle_rad];
             pull_legs_in(body, state, legs, &mut angles, &mut accelerations);
             if self.goal.clear_x_m.is_some() {
                 keep_legs_apart(body, state, &angles, &mut accelerations);
@@ -617,9 +685,17 @@ impl Jump {
         self.advance(walker, touching, state, t);
         let command = self.command(state, t);
         let mut frames = self.reach_tasks(walker, body, state, t);
+        if let Phase::Catch(step) = self.phase {
+            frames.extend(step.task(walker, body, state, &self.goal.to, t));
+        }
         let contacts: Vec<ContactPoint> = if command.push.is_some() {
             FEET.iter()
-                .flat_map(|foot| {
+                .enumerate()
+                .filter(|(foot, _)| match self.phase {
+                    Phase::Catch(step) => step.bears(*foot, t),
+                    _ => true,
+                })
+                .flat_map(|(_, foot)| {
                     let link = body.link(foot);
                     SOLE.map(|point| ContactPoint::new(link, point, FRICTION))
                 })
