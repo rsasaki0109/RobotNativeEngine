@@ -1,7 +1,8 @@
 # Getting started
 
 This tutorial takes you from a clone to your own robot moving in your own
-room, with your own controller. Nothing here needs a GPU, ROS or Python.
+room, with your own controller. Nothing here needs a GPU or ROS, and only the
+step on training needs Python.
 
 | Step | You get |
 | --- | --- |
@@ -11,7 +12,8 @@ room, with your own controller. Nothing here needs a GPU, ROS or Python.
 | [4. Bring your robot](#4-bring-your-robot) | Your URDF, standing and moving |
 | [5. Bring your environment](#5-bring-your-environment) | Walls and floors your robot bumps into |
 | [6. Write a controller](#6-write-a-controller) | Your own code in the loop |
-| [Where next](#where-next) | By goal: Python, ROS 2, sensors, GUI |
+| [7. Train in Python](#7-train-in-python) | A policy learned on your own scene |
+| [Where next](#where-next) | By goal: ROS 2, sensors, GUI |
 
 ## 1. Install
 
@@ -160,13 +162,50 @@ is in `rne_controller_step_v3` in `my_controller/src/lib.rs`. `preview` and
 `check` do not load plugins; use `run`. The full interface is in the
 [Plugin SDK](PLUGIN_SDK.md).
 
+## 7. Train in Python
+
+`rne_py` loads the same scene files. Install it from the clone:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install ./crates/rne_py
+```
+
+```python
+import rne_py
+
+sim = rne_py.SceneSim("my_sim/main.rne.scene.toml")  # 240 physics steps per second
+print(sim.joint_names)  # ['left_wheel_joint', 'right_wheel_joint']
+
+wheels = {"left_wheel_joint": 8.0, "right_wheel_joint": 6.0}
+sim.step(velocities=wheels, steps=240)  # drive for one second
+print(sim.joint_positions, sim.joint_velocities)
+position, rotation = sim.body_pose("starter")  # a robot, link or object
+print(position, min(sim.lidar_ranges_m()), sim.in_contact("box", "starter"))
+sim.reset()
+```
+
+`step` also takes `positions=` and `efforts=`, each a dict from joint name to
+value. A joint keeps its last command, so name only those you want to change. The
+same commands give the same motion as `rne-asset run`, on every run.
+
+[Example 169](../examples/169_own_scene_rl/train.py) trains the starter robot to
+drive to random goals, in about a minute and without installing anything else:
+
+```bash
+.venv/bin/python examples/169_own_scene_rl/train.py my_sim/main.rne.scene.toml
+```
+
+It goes from 0% to at least 90% of goals reached. For your robot and task, change
+its `ReachGoal` class: what it commands, what it observes and what it rewards.
+Its `reset` and `step` return what Gymnasium's do.
+
 ## Where next
 
 | I want to | Go to |
 | --- | --- |
 | Move joints by hand and see RGB, depth and LiDAR | [Robot workbench](ROBOT_WORKBENCH.md) (needs a GPU) |
 | Look around my scene in 3D | `cargo run -p interactive_viewer --example 14_interactive_viewer -- --urdf my_robot/main.rne.scene.toml` (needs a GPU) |
-| Train a policy in Python | [`rne_py`](../README.md#python), which has fixed environments; it cannot load your own scene yet |
 | Connect ROS 2 | [ROS 2 bridge](../adapters/ros2/rne_ros2_bridge/README.md) |
 | Simulate sensors | [LiDAR](LIDAR_SIMULATION.md), [camera](CAMERA_SIMULATION.md), [IMU](IMU_SIMULATION.md) |
 | Embed the engine in a Rust program | [Scene assets example](../examples/06_scene_load), then the [architecture](architecture/000_overview.md) |

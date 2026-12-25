@@ -219,8 +219,9 @@ rne-asset new my_robot --urdf robot.urdf --environment room.glb
 
 ### Python
 
-`rne_py` exposes native environments for policy experiments. Building it needs
-a Rust toolchain:
+`rne_py` loads your own scenes (`rne_py.SceneSim`, see
+[Train in Python](docs/GETTING_STARTED.md#7-train-in-python)) and exposes native
+environments for policy experiments. Building it needs a Rust toolchain:
 
 ```bash
 pip install ./crates/rne_py

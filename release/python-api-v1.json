@@ -369,6 +369,54 @@
       ]
     },
     {
+      "name": "SceneSim",
+      "kind": "class",
+      "text_signature": "(scene_path, hz=240.0, seed=None)",
+      "value": null,
+      "methods": [
+        {
+          "name": "body_pose",
+          "text_signature": "($self, name)"
+        },
+        {
+          "name": "body_velocity",
+          "text_signature": "($self, name)"
+        },
+        {
+          "name": "in_contact",
+          "text_signature": "($self, first, second)"
+        },
+        {
+          "name": "lidar_points_m",
+          "text_signature": "($self, robot=None)"
+        },
+        {
+          "name": "lidar_ranges_m",
+          "text_signature": "($self, robot=None)"
+        },
+        {
+          "name": "reset",
+          "text_signature": "($self, seed=None)"
+        },
+        {
+          "name": "step",
+          "text_signature": "($self, positions=None, velocities=None, efforts=None, steps=1)"
+        }
+      ],
+      "properties": [
+        "body_names",
+        "fixed_delta_s",
+        "joint_effort_limits",
+        "joint_names",
+        "joint_position_limits",
+        "joint_positions",
+        "joint_velocities",
+        "joint_velocity_limits",
+        "robot_names",
+        "time_s"
+      ]
+    },
+    {
       "name": "StepResult",
       "kind": "class",
       "text_signature": null,

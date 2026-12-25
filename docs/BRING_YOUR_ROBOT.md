@@ -166,4 +166,3 @@ STL files are taken as +Z up and the others as +Y up; `--up` overrides that.
 - `check` and `preview` run the built-in controllers, not plugins.
 - Joint positions in a replay are the commanded ones for joints under position
   control. `check` measures the real angles from the links.
-- Python environments in `rne_py` are fixed; they cannot load your scene.
