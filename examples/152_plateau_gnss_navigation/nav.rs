@@ -1768,6 +1768,11 @@ fn build_localizer(
     if start_sigma_m > 1.0 {
         config.ekf.initial_position_variance_m2 = start_sigma_m * start_sigma_m;
         config.ekf.initial_yaw_variance_rad2 = 0.04;
+    } else if map_error.sigma_m > 0.0 {
+        // The start is known to a decimetre. The default metre lets a first
+        // float solution metres off pull the estimate; matches taken as exact
+        // put it right within a scan, these would not.
+        config.ekf.initial_position_variance_m2 = start_sigma_m * start_sigma_m;
     }
     if factor_graph {
         Localizer::Graph(Box::new(

@@ -174,6 +174,8 @@ struct Outcome {
     /// Sum of the claimed position sigma, m.
     claimed_m: f64,
     fused_fixes: usize,
+    /// The fused fix farthest from the truth: how far, m, and when, s.
+    worst_fix: (f64, f64),
     dead_reckoning: usize,
     /// The odometry scale calibrated by the end.
     odometry_scale: f64,
@@ -294,7 +296,13 @@ fn replay(
             }
             Event::Gnss(fix, heading) => {
                 let d = localizer.update_gnss(fix.as_ref(), heading.as_ref(), t);
-                outcome.fused_fixes += usize::from(d == Some(GnssDecision::Fused));
+                if let (Some(GnssDecision::Fused), Some(f)) = (d, fix) {
+                    outcome.fused_fixes += 1;
+                    let off = (f.x_m - truth.x_m).hypot(f.y_m - truth.y_m);
+                    if off > outcome.worst_fix.0 {
+                        outcome.worst_fix = (off, t);
+                    }
+                }
             }
             Event::Scan(_) => {
                 let m = matches.next().and_then(|(_, m)| m.as_ref());
@@ -361,17 +369,25 @@ pub(crate) fn run(
                     );
                     let mut o = replay(&trace, &matches, localizer);
                     let n = o.errors.len().max(1) as f64;
+                    let worst = o
+                        .errors
+                        .iter()
+                        .enumerate()
+                        .max_by(|a, b| a.1.total_cmp(b.1))
+                        .map_or(0.0, |(tick, _)| tick as f64 * DT_S);
                     let rmse = (o.errors.iter().map(|e| e * e).sum::<f64>() / n).sqrt();
                     o.errors.sort_by(f64::total_cmp);
                     let line = format!(
-                        "    {:.2} m {:.4} rad {:4.0} m {:.4} m2/s: RMSE {rmse:.3} m, p95 {:.2}, max {:.2}; \
-                         claims {:.2} m, truth outside 99.7 % {:.0} % of the time; {} fixes fused, {:.0} s dead reckoning; odometry scale {:.4}",
+                        "    {:.2} m {:.4} rad {:4.0} m {:.4} m2/s: RMSE {rmse:.3} m, p95 {:.2}, max {:.2} (at {worst:.0} s); \
+                         claims {:.2} m, truth outside 99.7 % {:.0} % of the time; {} fixes fused, the worst {:.2} m off (at {:.0} s), {:.0} s dead reckoning; odometry scale {:.4}",
                         v.sigma_m, v.yaw_sigma_rad, v.correlation_m, v.process_m2_s,
                         o.errors.get((0.95 * n) as usize).copied().unwrap_or(0.0),
                         o.errors.last().copied().unwrap_or(0.0),
                         o.claimed_m / n,
                         100.0 * o.outside as f64 / n,
                         o.fused_fixes,
+                        o.worst_fix.0,
+                        o.worst_fix.1,
                         o.dead_reckoning as f64 * DT_S,
                         o.odometry_scale,
                     );

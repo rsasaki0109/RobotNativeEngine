@@ -1479,25 +1479,36 @@ wheels then carry the estimate in between, with their noise set nearer
 what it is, and are calibrated against the matches themselves; the
 estimate, no longer claiming under 0.15 m, had stopped qualifying for it.
 
-`--wall-seed K` draws the walls anew. The settings were chosen on draws 0
-and 1; draws 2 and 3 were not used for that. Nishi-Shinjuku, one seed of the noise,
-"outside" being the share of the time the truth lay outside the 99.7 %
-ellipse the localizer claims:
+`--wall-seed K` draws the walls anew. The settings were chosen in
+Nishi-Shinjuku on draws 0 and 1, and used as they are on its other draws,
+in Shibuya and in the park. One seed of the noise; "outside" is the share of
+the time the truth lay outside the 99.7 % ellipse the localizer claims:
 
-| Walls | Without: RMSE / max | claims, outside | `--map-error 0.2`: RMSE / max | claims, outside |
-|------|------|------|------|------|
-| draw 0 (tuned on) | 0.41 / 1.48 m | 0.08 m, 65 %* | 0.34 / 0.67 m | 0.24 m, 6 % |
-| draw 2 | 0.25 / 0.71 m | 0.08 m, 44 %* | 0.21 / 0.57 m | 0.23 m, 1 % |
-| draw 3 | 0.28 / 0.81 m | 0.08 m, 48 % | 0.23 / 0.58 m | 0.23 m, 1 % |
-| as mapped | 0.03 / 0.28 m | 0.08 m, 1 %* | 0.12 / 0.44 m | 0.23 m, 1 % |
+| Area | Walls | Without: RMSE / max | outside | `--map-error 0.2`: RMSE / max | outside |
+|------|------|------|------|------|------|
+| Nishi-Shinjuku | draw 0 (tuned on) | 0.41 / 1.48 m | 65 %* | 0.36 / 0.75 m | 9 % |
+| | draw 2 | 0.25 / 0.71 m | 44 %* | 0.20 / 0.56 m | 0 % |
+| | draw 3 | 0.28 / 0.81 m | 48 % | 0.21 / 0.57 m | 0 % |
+| | as mapped | 0.03 / 0.28 m | 1 %* | 0.09 / 0.40 m | 1 % |
+| Shibuya | draw 0 | 0.33 / 1.00 m | 60 % | 0.24 / 0.53 m | 5 % |
+| | draw 1 | 0.33 / 1.13 m | 60 % | 0.25 / 0.50 m | 1 % |
+| | as mapped | 0.12 / 1.41 m | 3 % | 0.12 / 0.38 m | 0 % |
+| Central Park | draw 0 | 0.08 / 0.53 m | 5 % | 0.10 / 0.56 m | 3 % |
+| | draw 1 | 0.10 / 0.69 m | 10 % | 0.11 / 0.61 m | 3 % |
+| | as mapped | 0.02 / 0.37 m | 0 % | 0.13 / 0.73 m | 4 % |
 
-(* from a replay of the run.) The gain in accuracy is modest: no other sensor
-here says where the walls really are for most of the way (RTK fixes 3 % of
-the time). What changes is that the robot knows. The price is paid where the
-map is exact, 0.12 m instead of 0.03 m, so it stays an option. RTK is not what
-costs that: leaving the fixes out made a replay worse (tried before the wheels'
-calibration was changed). The factor graph does not
-have this yet.
+(* from a replay of the run.) Between buildings it carries over: in
+Shibuya the largest error halves and the claim becomes honest. In the park it
+gains nothing. Few walls are in reach there, so the matches are only 0.07 m
+off per axis, and allowing for 0.2 m hands the estimate to RTK, whose fixes
+among the trees are at times 0.3-0.6 m off while claiming 0.14 m. The map's
+error should follow what the scan sees rather than be one number for a city;
+until then this stays an option. The factor graph does not have it yet.
+
+The park also showed a fault of the first version: the filter was told the
+start to a metre when it is known to a decimetre, and a first float solution
+5 m off pulled the estimate 1 m away (max 0.96-0.98 m in all three park runs). With
+`--map-error` it is now told the decimetre.
 
 Such settings are compared on recorded runs. `--record-trace FILE` writes
 what the localizer was fed, and `--replay FILE[,FILE...] --variants
