@@ -474,12 +474,16 @@ class PickPlace:
                     raise GiveUp("no room for the base next to it")
             if (yield from self.drive(pose, note)):
                 yield from self.wait(0.5)
-                if far and math.dist(pose[:2], target()) > radii[1] + 0.03:
+                for _ in range(2):
+                    off = math.dist(pose[:2], target())
+                    if not far or off < radii[1] + 0.05:
+                        break
                     # Seen from here, there may be room nearer to it after all.
-                    nearer = self.stand(target(), radii, failed)
-                    if nearer is not None:
-                        yield from self.drive(nearer, note)
-                        yield from self.wait(0.5)
+                    nearer = self.stand(target(), radii, failed, (radii[1], off - 0.05))
+                    if nearer is None or not (yield from self.drive(nearer, note)):
+                        break
+                    yield from self.wait(0.5)
+                    pose = nearer
                 return
             failed.append(pose)
         raise GiveUp("no way to get next to it")

@@ -62,6 +62,10 @@ const ATTEMPTS: u32 = 5;
 const AVOID_M: f64 = 0.15;
 /// Unseen floor cells (of a 7 × 7 window) worth driving over to look at.
 const UNVIEWED_PATCH: usize = 30;
+/// Tops nearer than this are looked at before anything else.
+const TOP_FIRST_M: f64 = 3.0;
+/// Something lower than this is small: a cube, a sponge or a banana.
+const SMALL_M: f32 = 0.08;
 /// A place out of reach is moved towards the base by up to this, each metre of it costing as
 /// much as this many metres of driving.
 const MAX_PLACE_SHIFT_M: f32 = 0.35;
@@ -744,11 +748,18 @@ impl Sim {
             return;
         }
         m.next_try_s = now + 0.5;
-        if !m.explored {
-            self.autonomy.set_task(Task::Explore);
-            return;
-        }
-        if let Some(at) = self.autonomy.unviewed(UNVIEWED_PATCH) {
+        let small = (self.perception.kinds[item].model.poses.first())
+            .is_some_and(|pose| pose.high[1] < SMALL_M);
+        self.autonomy.seeks_small = small;
+        // For something small a table close by first, then all over the place, then what it has not looked at yet.
+        let explored = self.manip.as_ref().unwrap().explored;
+        let unviewed = if explored {
+            self.autonomy.unviewed(UNVIEWED_PATCH)
+        } else {
+            let within = if small { TOP_FIRST_M } else { 0.0 };
+            self.autonomy.unviewed_within(usize::MAX, within)
+        };
+        if let Some(at) = unviewed {
             match self.autonomy.approach(at, &[1.0, 1.4, 1.8], |_| Some(0.0)) {
                 Some(pose) => {
                     self.manip.as_mut().unwrap().viewing = Some(at);
@@ -762,6 +773,10 @@ impl Sim {
                     self.autonomy.set_task(Task::Idle);
                 }
             }
+            return;
+        }
+        if !self.manip.as_ref().unwrap().explored {
+            self.autonomy.set_task(Task::Explore);
             return;
         }
         let name = self.perception.kinds[item].name.clone();
