@@ -615,7 +615,8 @@ fn bus(paint: [u8; 3], stripe: [u8; 3]) -> Vec<Part> {
             .iter()
             .map(|&x: &f64| {
                 let w = knots(x.abs(), &[(5.2, 1.22), (5.42, 1.16), (5.5, 1.06)]) + grow;
-                section(x, (low, high), (w, w - 0.02), 0.16)
+                // Grown at the ends too, or the stripe's would flicker.
+                section(x + grow * x.signum(), (low, high), (w, w - 0.02), 0.16)
             })
             .collect();
         b.loft(&rings, true);
