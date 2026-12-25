@@ -81,8 +81,6 @@ pub(crate) struct Walk {
 pub(crate) struct Signal {
     /// The stretch of the route on the carriageway, meters along it.
     pub(crate) route_m: (f64, f64),
-    /// Where it is on the vehicles' way, meters along that.
-    pub(crate) drive_m: f64,
 }
 
 impl Signal {
@@ -95,6 +93,12 @@ impl Signal {
         into_s >= 4.0 && into_s <= (WALK_PHASE_S - needs_s).max(8.0)
     }
 }
+
+/// How near a crossing's line a lane's middle has to come for its vehicles
+/// to be in the way there: half a bus, the robot and some room.
+const CROSSING_REACH_M: f64 = 3.0;
+/// The room a vehicle needs to wait between two crossings: a bus and a gap.
+const WAITING_ROOM_M: f64 = 15.0;
 
 /// Everyone's way through a city.
 #[derive(Debug)]
@@ -111,6 +115,8 @@ pub(crate) struct Ways {
     /// How far right of `drive` the oncoming lane is, every metre along it.
     oncoming_m: Vec<f64>,
     pub(crate) signals: Vec<Signal>,
+    /// The route without the stretches at the signals.
+    unsignalled: Vec<Vec<Point>>,
 }
 
 impl Ways {
@@ -192,6 +198,7 @@ impl Ways {
             walks,
             drive,
             oncoming_m,
+            unsignalled: unsignalled(&line, &signals),
             signals,
         })
     }
@@ -238,6 +245,56 @@ impl Ways {
     /// cut a corner of the sidewalk by a metre when turning).
     pub(crate) fn drivable(&self, q: Point) -> bool {
         self.streets.depth_m(q.0, q.1) > 2.0
+    }
+
+    /// The stretches of a vehicles' lane that the robot's crossings take, in
+    /// meters travelled along the lane, with those too close together for a
+    /// vehicle to wait between them joined.
+    pub(crate) fn crossings(&self, lane: usize) -> Vec<(f64, f64)> {
+        let route = &self.walks[0].line;
+        let taken: Vec<Point> = self
+            .signals
+            .iter()
+            .flat_map(|signal| {
+                let (from, to) = signal.route_m;
+                (0..=((to - from) / 0.5) as usize).map(move |k| from + 0.5 * k as f64)
+            })
+            .map(|s| {
+                let (x, y, _) = route.beside(s, 0.0);
+                (x, y)
+            })
+            .collect();
+        let total = self.drive.length_m();
+        let mut out: Vec<(f64, f64)> = Vec::new();
+        for k in 0..=(total / 0.5) as usize {
+            let travelled = 0.5 * k as f64;
+            let s = if lane == 0 {
+                travelled
+            } else {
+                total - travelled
+            };
+            let (x, y, _) = self.lane(lane, s);
+            if !taken
+                .iter()
+                .any(|q| (q.0 - x).hypot(q.1 - y) < CROSSING_REACH_M)
+            {
+                continue;
+            }
+            match out.last_mut() {
+                Some(last) if travelled - last.1 < WAITING_ROOM_M => last.1 = travelled,
+                _ => out.push((travelled, travelled)),
+            }
+        }
+        out
+    }
+
+    /// Distance from a point to the robot's route where no signal keeps the
+    /// vehicles off it.
+    pub(crate) fn unsignalled_m(&self, q: Point) -> f64 {
+        self.unsignalled
+            .iter()
+            .map(|piece| distance_to_route(piece, q.0, q.1))
+            .fold(f64::INFINITY, f64::min)
     }
 
     /// Where a vehicle `s_m` along the way is, driving along it (lane 0) or
@@ -366,12 +423,11 @@ fn signals(streets: &Streets, route: &Line, drive: &Line) -> Vec<Signal> {
     };
     let mut out: Vec<Signal> = Vec::new();
     for (i, r) in route.points.windows(2).enumerate() {
-        for (j, d) in drive.points.windows(2).enumerate() {
-            let Some((f, g)) = meet((r[0], r[1]), (d[0], d[1])) else {
+        for d in drive.points.windows(2) {
+            let Some(f) = meet((r[0], r[1]), (d[0], d[1])) else {
                 continue;
             };
             let s = route.at_m[i] + f * (route.at_m[i + 1] - route.at_m[i]);
-            let drive_m = drive.at_m[j] + g * (drive.at_m[j + 1] - drive.at_m[j]);
             if !on_road(s) {
                 continue;
             }
@@ -384,7 +440,6 @@ fn signals(streets: &Streets, route: &Line, drive: &Line) -> Vec<Signal> {
             }
             out.push(Signal {
                 route_m: (from.max(0.0), to.min(route.length_m())),
-                drive_m,
             });
         }
     }
@@ -392,8 +447,39 @@ fn signals(streets: &Streets, route: &Line, drive: &Line) -> Vec<Signal> {
     out
 }
 
-/// Where two segments meet, as fractions along each.
-fn meet((a, b): (Point, Point), (c, d): (Point, Point)) -> Option<(f64, f64)> {
+/// The pieces of a route between its signalled crossings.
+fn unsignalled(route: &Line, signals: &[Signal]) -> Vec<Vec<Point>> {
+    let mut pieces = Vec::new();
+    let mut from = 0.0;
+    let ends = signals
+        .iter()
+        .map(|signal| signal.route_m)
+        .chain([(route.length_m(), f64::INFINITY)]);
+    for (to, next) in ends {
+        if to - from > 0.5 {
+            let point = |s: f64| {
+                let (x, y, _) = route.beside(s, 0.0);
+                (x, y)
+            };
+            let mut piece = vec![point(from)];
+            piece.extend(
+                route
+                    .points
+                    .iter()
+                    .zip(&route.at_m)
+                    .filter(|(_, at)| (from..to).contains(*at))
+                    .map(|(q, _)| *q),
+            );
+            piece.push(point(to));
+            pieces.push(piece);
+        }
+        from = next.max(from);
+    }
+    pieces
+}
+
+/// Where two segments meet, as a fraction along the first.
+fn meet((a, b): (Point, Point), (c, d): (Point, Point)) -> Option<f64> {
     let (r, s) = ((b.0 - a.0, b.1 - a.1), (d.0 - c.0, d.1 - c.1));
     let cross = r.0 * s.1 - r.1 * s.0;
     if cross.abs() < 1.0e-9 {
@@ -402,7 +488,7 @@ fn meet((a, b): (Point, Point), (c, d): (Point, Point)) -> Option<(f64, f64)> {
     let q = (c.0 - a.0, c.1 - a.1);
     let f = (q.0 * s.1 - q.1 * s.0) / cross;
     let g = (q.0 * r.1 - q.1 * r.0) / cross;
-    ((0.0..=1.0).contains(&f) && (0.0..=1.0).contains(&g)).then_some((f, g))
+    ((0.0..=1.0).contains(&f) && (0.0..=1.0).contains(&g)).then_some(f)
 }
 
 /// How much room people have on either side of a line.
@@ -458,8 +544,8 @@ mod tests {
     #[test]
     fn segments_meet_where_they_cross() {
         let r = ((0.0, 0.0), (10.0, 0.0));
-        let (f, g) = meet(r, ((4.0, -1.0), (4.0, 3.0))).expect("crossing");
-        assert!((f - 0.4).abs() < 1e-12 && (g - 0.25).abs() < 1e-12);
+        let f = meet(r, ((4.0, -1.0), (4.0, 3.0))).expect("crossing");
+        assert!((f - 0.4).abs() < 1e-12);
         assert!(meet(r, ((4.0, 1.0), (4.0, 3.0))).is_none());
         assert!(meet(r, ((0.0, 1.0), (10.0, 1.0))).is_none());
     }
@@ -468,7 +554,6 @@ mod tests {
     fn the_robot_steps_out_only_when_the_walk_phase_lasts() {
         let short = Signal {
             route_m: (100.0, 112.0),
-            drive_m: 0.0,
         };
         assert!(!short.walk(1.0));
         assert!(short.walk(10.0));
@@ -478,7 +563,6 @@ mod tests {
         // A crossing longer than the phase: at its start only.
         let long = Signal {
             route_m: (0.0, 80.0),
-            drive_m: 0.0,
         };
         assert!(long.walk(5.0) && !long.walk(12.0));
     }
@@ -497,6 +581,29 @@ mod tests {
         assert!((lanes[100] - LANE_M).abs() < 1e-9);
         assert!((lanes[300] - OUTER_LANE_M).abs() < 1e-9);
         assert!((lanes[500] - OUTER_LANE_M).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_route_between_the_signals_leaves_the_crossings_out() {
+        let route = Line::new(vec![(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)]);
+        let pieces = unsignalled(
+            &route,
+            &[
+                Signal {
+                    route_m: (0.0, 10.0),
+                },
+                Signal {
+                    route_m: (40.0, 60.0),
+                },
+            ],
+        );
+        assert_eq!(
+            pieces,
+            vec![
+                vec![(10.0, 0.0), (40.0, 0.0)],
+                vec![(60.0, 0.0), (100.0, 0.0)]
+            ]
+        );
     }
 
     #[test]

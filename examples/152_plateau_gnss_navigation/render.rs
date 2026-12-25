@@ -324,6 +324,7 @@ fn photos(city: &PlateauCity) -> bool {
 fn sights(city: &PlateauCity, route: &[(f64, f64)]) -> Vec<(Vec3, Vec3)> {
     let mut sights = Vec::new();
     let mut heading: Option<f64> = None;
+    let mut swung = 0.0;
     for pair in route.windows(2) {
         let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
         let length = (bx - ax).hypot(by - ay);
@@ -337,6 +338,9 @@ fn sights(city: &PlateauCity, route: &[(f64, f64)]) -> Vec<(Vec3, Vec3)> {
             let yaw = from + turn * (s * length / 6.0).min(1.0);
             let (x, y) = (ax + s * (bx - ax), ay + s * (by - ay));
             let focus = Vec3::new(x, y, city.ground_m(x, y) + CHASE_LIFT_M);
+            let reach = (CHASE_DISTANCE_M, CHASE_PITCH_RAD);
+            swung += 0.4 * (swing(city, focus, yaw, reach, swung) - swung);
+            let yaw = yaw + swung;
             let back = CHASE_DISTANCE_M * CHASE_PITCH_RAD.sin();
             let eye = focus
                 + Vec3::new(
@@ -1173,9 +1177,61 @@ struct Chase {
     initialized: bool,
     /// `--render-cinematic`: low and close behind the robot.
     cinematic: bool,
+    /// How far it is swung around the robot from behind it ([`swing`]).
+    swing: f64,
     /// The camera's distance from the focus, shortened where a building
     /// stands between them.
     distance: f64,
+}
+
+/// How far to swing the camera around the robot, from behind it along `yaw`
+/// (the ENU heading), so that no building hides the street: on a sidewalk the
+/// facade beside it would fill half the picture. `reach` is the camera's
+/// distance and pitch from the vertical, `was` the present swing.
+fn swing(city: &PlateauCity, focus: Vec3, yaw: f64, reach: (f64, f64), was: f64) -> f64 {
+    if city.ways.is_none() {
+        return 0.0;
+    }
+    let sees = |from: Vec3, to: Vec3| {
+        let d = to - from;
+        city.mesh.raycast(from, d.normalize(), d.length()).is_none()
+    };
+    let score = |offset: f64| {
+        let (sin, cos) = (yaw + offset).sin_cos();
+        let (distance, pitch) = reach;
+        let eye = focus
+            + Vec3::new(
+                -cos * distance * pitch.sin(),
+                -sin * distance * pitch.sin(),
+                distance * pitch.cos(),
+            );
+        // The robot counts most, then the street around it in the picture.
+        let mut score = if sees(focus, eye) { 6.0 } else { 0.0 };
+        for (ahead, aside) in [
+            (-12.0, -8.0),
+            (-12.0, 8.0),
+            (0.0, -14.0),
+            (0.0, 14.0),
+            (15.0, -14.0),
+            (15.0, 14.0),
+            (15.0, 0.0),
+        ] {
+            let q = focus + Vec3::new(ahead * cos - aside * sin, ahead * sin + aside * cos, 0.0);
+            score += f64::from(u8::from(!city.mesh.contains(q) && sees(q, eye)));
+        }
+        score - 1.2 * offset.abs() - 1.5 * (offset - was).abs()
+    };
+    (-7..=7)
+        .map(|k| 0.2 * f64::from(k))
+        .map(|offset| (score(offset), offset))
+        .fold((f64::NEG_INFINITY, 0.0), |best, x| {
+            if x.0 > best.0 {
+                x
+            } else {
+                best
+            }
+        })
+        .1
 }
 
 /// `--render-cinematic`: a low camera close behind the robot, and only the
@@ -1220,6 +1276,7 @@ impl Chase {
                 focus,
                 initialized: true,
                 cinematic: self.cinematic,
+                swing: 0.0,
                 distance: 0.0,
             };
         }
@@ -1234,19 +1291,29 @@ impl Chase {
         } else {
             (CHASE_PITCH_RAD, CHASE_DISTANCE_M)
         };
+        // Back from the renderer's frame (x east, y up, z south) to ENU.
+        let enu = |v: Vec3| Vec3::new(v.x, -v.z, v.y);
+        // The renderer's yaw is a quarter turn behind the ENU heading.
+        let heading = self.yaw + FRAC_PI_2;
+        let to = swing(
+            city,
+            enu(self.focus),
+            heading,
+            (distance, pitch),
+            self.swing,
+        );
+        self.swing += if self.distance <= 0.0 { 1.0 } else { 0.25 } * (to - self.swing);
         // At a corner the camera behind the robot can end up inside a
         // building, which then shows its back faces (none) and the sky
         // through them: pull in to just in front of the first facade
         // between the focus and the camera, at once, and ease back out.
         let mut orbit = CameraOrbit {
-            yaw_rad: self.yaw,
+            yaw_rad: self.yaw + self.swing,
             pitch_rad: pitch_rad(pitch),
             distance_m: distance,
             focus: self.focus,
         };
         let eye = orbit.camera_transform().translation;
-        // Back from the renderer's frame (x east, y up, z south) to ENU.
-        let enu = |v: Vec3| Vec3::new(v.x, -v.z, v.y);
         let (from, to) = (enu(self.focus), enu(eye));
         let clear = city
             .mesh
@@ -1454,6 +1521,7 @@ pub(crate) fn render(
         focus: Vec3::ZERO,
         initialized: false,
         cinematic: cinematic(),
+        swing: 0.0,
         distance: 0.0,
     };
     // `--render-from S` / `--render-to S`: only the frames of that stretch of

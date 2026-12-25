@@ -43,9 +43,8 @@ const ACCEL_M_S2: f64 = 1.5;
 const DECEL_M_S2: f64 = 2.0;
 const STANDSTILL_GAP_M: f64 = 2.0;
 const HEADWAY_S: f64 = 1.5;
-/// Vehicles stop this far before the middle of a crossing the robot takes,
-/// meters.
-const STOP_LINE_M: f64 = 6.0;
+/// Vehicles stop this far before the way of the robot on a crossing.
+const STOP_LINE_M: f64 = 1.5;
 /// Vehicles get the red light while the crossing's pedestrians walk, and for
 /// this long after (clearing the crossing), seconds.
 const ALL_RED_S: f64 = 4.0;
@@ -156,12 +155,18 @@ impl Traffic {
         } else {
             CROSSING_CLEAR_M
         };
-        let mut stops = [vec![clear_m.min(total)], vec![(total - clear_m).max(0.0)]];
-        for signal in ways.iter().flat_map(|w| &w.signals) {
-            let s = signal.drive_m;
-            if s > clear_m + STOP_LINE_M && s < total - clear_m - STOP_LINE_M {
-                stops[0].push(s - STOP_LINE_M);
-                stops[1].push(total - s - STOP_LINE_M);
+        let mut stops = [clear_m.min(total), (total - clear_m).max(0.0)].map(|line_m| {
+            vec![Stop {
+                line_m,
+                leave_m: None,
+            }]
+        });
+        for (lane, stops) in stops.iter_mut().enumerate() {
+            for (from, to) in ways.iter().flat_map(|w| w.crossings(lane)) {
+                stops.push(Stop {
+                    line_m: from - STOP_LINE_M,
+                    leave_m: Some(to),
+                });
             }
         }
         let travelled_m = drive(&vehicles, total, &stops);
@@ -229,7 +234,7 @@ impl Traffic {
                 let clear = points.iter().all(|(a, b)| {
                     let (px, py) = (x + a * cos - b * sin, y + a * sin + b * cos);
                     !city.mesh.contains(Vec3::new(px, py, ground + 1.0))
-                        && self.clear_of_robot((px, py), s)
+                        && self.clear_of_robot((px, py))
                 });
                 clear.then_some(VehicleBox {
                     id: k,
@@ -254,21 +259,25 @@ impl Traffic {
         boxes
     }
 
-    /// Whether a point of a vehicle at `s_m` along the street leaves the
+    /// Whether a point of a vehicle leaves the
     /// robot's way free: `ROUTE_CLEAR_M` from the route, except at a
     /// crossing, where the signal keeps them apart, and on the carriageway
     /// where the city's ways say where that is.
-    fn clear_of_robot(&self, q: (f64, f64), s_m: f64) -> bool {
+    fn clear_of_robot(&self, q: (f64, f64)) -> bool {
         let Some(ways) = &self.ways else {
             return crate::nav::distance_to_route(&self.line.points, q.0, q.1) >= ROUTE_CLEAR_M;
         };
-        ways.drivable(q)
-            && (ways
-                .signals
-                .iter()
-                .any(|signal| (signal.drive_m - s_m).abs() < 15.0)
-                || crate::nav::distance_to_route(&ways.route, q.0, q.1) >= ROUTE_CLEAR_M)
+        ways.drivable(q) && ways.unsignalled_m(q) >= ROUTE_CLEAR_M
     }
+}
+
+/// A stop line on a lane, in meters travelled along it.
+#[derive(Clone, Copy, Debug)]
+struct Stop {
+    line_m: f64,
+    /// Where the crossing behind it ends: nobody drives onto it without
+    /// room to leave it again.
+    leave_m: Option<f64>,
 }
 
 /// Whether vehicles have the red light at `time_s` (the crossing's walk
@@ -290,7 +299,7 @@ fn idm_accel(speed: f64, desired: f64, gap: f64, leader_speed: f64) -> f64 {
 /// Simulates both lanes (rings `total` meters long) over the horizon: each
 /// vehicle follows the one ahead in its lane and stops at the crossing on
 /// red. Returns each vehicle's travelled distance at every step.
-fn drive(vehicles: &[Vehicle], total: f64, stops: &[Vec<f64>; 2]) -> Vec<Vec<f64>> {
+fn drive(vehicles: &[Vehicle], total: f64, stops: &[Vec<Stop>; 2]) -> Vec<Vec<f64>> {
     let steps = (HORIZON_S / STEP_S) as usize + 1;
     let mut out: Vec<Vec<f64>> = vehicles.iter().map(|_| Vec::with_capacity(steps)).collect();
     if total <= 0.0 || vehicles.is_empty() {
@@ -338,10 +347,20 @@ fn drive(vehicles: &[Vehicle], total: f64, stops: &[Vec<f64>; 2]) -> Vec<Vec<f64
                         }
                     });
                 let mut a = idm_accel(speed[k], v.speed_m_s, gap, leader_speed);
-                // On red, a stop line is a standing leader for a vehicle
-                // that can still stop before it.
-                for line in stops[v.lane].iter().filter(|_| red) {
-                    let ahead = (line - here).rem_euclid(total);
+                // On red, or without room behind the crossing, a stop line is
+                // a standing leader for a vehicle that can still stop before
+                // it. The vehicle ahead makes room as far as it would still
+                // roll if it braked now.
+                let room = gap + leader_speed * leader_speed / (2.0 * DECEL_M_S2);
+                for stop in &stops[v.lane] {
+                    let ahead = (stop.line_m - here).rem_euclid(total);
+                    let blocked = stop.leave_m.is_some_and(|leave| {
+                        let needs = ahead + (leave - stop.line_m) + STANDSTILL_GAP_M;
+                        room < needs + 0.5 * v.size.0
+                    });
+                    if !red && !blocked {
+                        continue;
+                    }
                     let to_line = ahead - 0.5 * v.size.0;
                     let braking = speed[k] * speed[k] / (2.0 * DECEL_M_S2);
                     if ahead < 150.0 && to_line + 1.0 >= braking {
@@ -599,6 +618,48 @@ mod tests {
             .filter(|&k| (traffic.travelled(k, later + 1.0) - traffic.travelled(k, later)) > 1.0)
             .count();
         assert!(moving >= stopped.len(), "{moving}");
+    }
+
+    #[test]
+    fn nobody_waits_on_a_crossing() {
+        // A crossing 40 m before the stop line at 300 m, where a queue
+        // backs up beyond it on red.
+        let vehicles: Vec<Vehicle> = (0..12)
+            .map(|k| Vehicle {
+                lane: 0,
+                start_m: 20.0 * f64::from(k),
+                speed_m_s: 10.0,
+                size: if k % 3 == 0 { BUS } else { CAR },
+            })
+            .collect();
+        let stops = [
+            vec![
+                Stop {
+                    line_m: 300.0,
+                    leave_m: None,
+                },
+                Stop {
+                    line_m: 250.0,
+                    leave_m: Some(260.0),
+                },
+            ],
+            Vec::new(),
+        ];
+        let out = drive(&vehicles, 600.0, &stops);
+        let mut waited = 0;
+        for step in 0..4_000 {
+            for (k, v) in vehicles.iter().enumerate() {
+                let here = out[k][step].rem_euclid(600.0);
+                let still = out[k][step + 1] - out[k][step] < 1.0e-3;
+                let (rear, front) = (here - 0.5 * v.size.0, here + 0.5 * v.size.0);
+                assert!(
+                    !(still && front > 251.0 && rear < 260.0),
+                    "vehicle {k} stands on the crossing at step {step}: {rear}..{front}"
+                );
+                waited += usize::from(still && front <= 251.0 && front > 240.0);
+            }
+        }
+        assert!(waited > 0);
     }
 
     #[test]
