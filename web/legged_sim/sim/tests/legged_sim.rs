@@ -575,3 +575,71 @@ fn own_commands_reach_the_motors_and_wrong_ones_are_refused() {
         assert!(error.contains(why), "{error}");
     }
 }
+
+#[test]
+fn finds_its_way_among_people_without_touching_them() {
+    let options = Options {
+        course: Kind::House,
+        people: 3,
+        seed: 6,
+        ..Options::default()
+    };
+    let mut sim = Sim::new(&options).unwrap();
+    assert!(sim.go_to(course::HOUSE_GOAL_M, 0.5));
+    let mut met = 0.0_f64;
+    let status = loop {
+        sim.step(50).unwrap();
+        let status = sim.status().unwrap();
+        assert!(status.phase == Phase::Up && status.time_s < 120.0);
+        assert_eq!(status.people.len(), 3);
+        for person in &status.people {
+            let [x, y, _] = person.position_m;
+            let away = (x - status.position_m[0]).hypot(y - status.position_m[1]);
+            met = met.max(1.0 / away);
+        }
+        if status.nav.as_ref().unwrap().state != State::Walking {
+            break status;
+        }
+    };
+    let [x, y, _] = status.position_m;
+    assert!((x - 8.3).hypot(y - 2.4) < 0.6, "{x} {y}");
+    assert_eq!(status.person_bumps, 0);
+    // It did meet someone.
+    assert!(met > 1.0 / 2.5, "{met}");
+}
+
+#[test]
+fn walking_into_someone_counts_and_people_are_in_the_house_only() {
+    let options = |course| Options {
+        course,
+        people: 9,
+        ..Options::default()
+    };
+    let flat = Sim::new(&options(Kind::Flat)).unwrap().status().unwrap();
+    assert!(flat.people.is_empty());
+    let mut sim = Sim::new(&options(Kind::House)).unwrap();
+    // Driven after the one in the hall, past all care.
+    let mut bumps = 0;
+    while bumps == 0 {
+        let status = sim.status().unwrap();
+        assert!(status.time_s < 90.0, "nobody was met");
+        if status.phase != Phase::Up {
+            sim.stand_up().unwrap();
+        }
+        let at = status.position_m;
+        let target = if at[0] < -4.6 {
+            // Through the doorway first.
+            [if at[1] > 1.1 { -4.4 } else { -5.8 }, 1.55]
+        } else {
+            let [x, y, _] = status.people[0].position_m;
+            [x, y]
+        };
+        let toward = (target[1] - at[1]).atan2(target[0] - at[0]);
+        let off = (toward - status.heading_rad)
+            .sin()
+            .atan2((toward - status.heading_rad).cos());
+        sim.drive([0.9 * off.cos().max(0.0), 0.0, 2.0 * off]);
+        sim.step(50).unwrap();
+        bumps = sim.status().unwrap().person_bumps;
+    }
+}

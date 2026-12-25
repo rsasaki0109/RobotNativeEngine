@@ -1,6 +1,7 @@
 //! The LiDAR on the robot's back: a Livox Mid-360's scan pattern (`rne_sensor`) cast against the
-//! course's height field, ray by ray while the body moves.
+//! course's height field and the people on it, ray by ray while the body moves.
 
+use crate::people::People;
 use crate::sim::DT_S;
 use rne_locomotion::{go2_learning::SplitMix64, BaseState};
 use rne_math::{Quat, Vec3};
@@ -168,7 +169,13 @@ impl Lidar {
     /// Casts what it fires during one physics step from a body in `state`, and gives the returns
     /// in the body's frame. Returns from beyond `reach_m` are left out, which saves the work for
     /// who only looks at the ground near the feet.
-    pub fn step(&mut self, state: &BaseState, reach_m: f64, returns: &mut Vec<Vec3>) {
+    pub fn step(
+        &mut self,
+        state: &BaseState,
+        people: &People,
+        reach_m: f64,
+        returns: &mut Vec<Vec3>,
+    ) {
         let reach_m = reach_m.min(RANGE_M[1]);
         self.time_s += DT_S;
         let mount = Quat::from_rotation_y(TILT_RAD);
@@ -177,7 +184,10 @@ impl Lidar {
         let period_s = FIRING_STRIDE as f64 * LIVOX_MID360_FIRING_PERIOD_S;
         while self.cast as f64 * period_s < self.time_s {
             for direction in self.pattern[self.cast % self.pattern.len()] {
-                if let Some(range) = self.relief.cast(from, turned * direction, reach_m) {
+                let along = turned * direction;
+                let person = people.cast(from, along).filter(|range| *range < reach_m);
+                let ground = self.relief.cast(from, along, person.unwrap_or(reach_m));
+                if let Some(range) = ground.or(person) {
                     let range = range + self.noise.normal() * RANGE_NOISE_M;
                     if range >= RANGE_M[0] {
                         returns.push(MOUNT_M + mount * direction * range);
