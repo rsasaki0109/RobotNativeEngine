@@ -1,5 +1,9 @@
 # Examples
 
+New here, or bringing your own robot? Start with
+[Getting started](../docs/GETTING_STARTED.md); the examples assume you know the
+scene, robot and run files it introduces.
+
 | Example | Command | Description |
 |---------|---------|-------------|
 | Hello world | `cargo run -p hello_world --example 00_hello_world` | ECS world + transform propagation |

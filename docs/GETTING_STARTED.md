@@ -1,0 +1,161 @@
+# Getting started
+
+This tutorial takes you from a clone to your own robot moving in your own
+room, with your own controller. Nothing here needs a GPU, ROS or Python.
+
+| Step | You get |
+| --- | --- |
+| [1. Install](#1-install) | The `rne-asset` command |
+| [2. Run the starter](#2-run-the-starter-project) | A robot that pushes a box into a wall |
+| [3. Change something](#3-change-something) | A feel for the files |
+| [4. Bring your robot](#4-bring-your-robot) | Your URDF, standing and moving |
+| [5. Bring your environment](#5-bring-your-environment) | Walls and floors your robot bumps into |
+| [6. Write a controller](#6-write-a-controller) | Your own code in the loop |
+| [Where next](#where-next) | By goal: Python, ROS 2, sensors, GUI |
+
+## 1. Install
+
+You need [Rust](https://rustup.rs) and a C compiler (`build-essential` on
+Ubuntu, the Xcode command line tools on macOS, the Visual Studio C++ build
+tools on Windows).
+
+```bash
+git clone https://github.com/rsasaki0109/RobotNativeEngine.git
+cd RobotNativeEngine
+cargo install --locked --path tools/rne_asset_cli
+```
+
+The first build takes a few minutes. If you would rather not install anything,
+write `cargo run --release -p rne_asset_cli --` wherever this page says
+`rne-asset`.
+
+## 2. Run the starter project
+
+```bash
+rne-asset new my_sim
+rne-asset preview my_sim/demo.rne.run.toml -o starter.png
+```
+
+`new` writes the project and checks that it simulates. `preview` draws the run
+as an animated PNG; open it in a browser.
+
+<img src="media/getting-started-starter.webp" alt="A blue two-wheeled robot drives forward, pushes an orange box and stops when the box meets a wall" width="420">
+
+Now simulate it without drawing, which takes a fraction of a second:
+
+```bash
+rne-asset run my_sim/demo.rne.run.toml
+```
+
+It runs twice and reports `determinism: identical final report`. It also
+records `my_sim/out/demo.rne-replay`, which `rne-asset replay` re-runs and
+compares step by step.
+
+## 3. Change something
+
+| File | What it holds |
+| --- | --- |
+| `main.rne.scene.toml` | The world: floor, objects, environment, which robots |
+| `robot.rne.robot.toml` | How the robot is placed and simulated |
+| `robot/robot.urdf` | The robot itself |
+| `demo.rne.run.toml` | One run: length, controller, what to record |
+
+The world is in metres, kilograms, seconds and radians, with **+Y up**. URDF
+files are +Z up; `robot.rne.robot.toml` holds the rotation between the two.
+
+Try these, drawing the run again after each:
+
+- **Steer.** In `demo.rne.run.toml`, give one wheel `position_rad = 30.0`
+  instead of `40.0`.
+- **Make the box heavy.** In `main.rne.scene.toml`, set its `mass_kg` to `20.0`.
+- **Bigger wheels.** In `robot/robot.urdf`, change the wheel `radius` in both
+  `<visual>` and `<collision>`. Raise `initial_translation_m` to match, or the
+  robot starts inside the floor.
+
+When an edit goes wrong, ask what broke:
+
+```bash
+rne-asset check my_sim/main.rne.scene.toml   # one second without commands
+rne-asset check my_sim/demo.rne.run.toml     # the whole run, and how well joints follow
+```
+
+## 4. Bring your robot
+
+```bash
+rne-asset new my_robot --urdf path/to/robot.urdf
+rne-asset preview my_robot/main.rne.scene.toml
+```
+
+This copies the URDF and its meshes into the project, puts the robot on the
+floor, and writes a demo that swings each joint inside its limits. No robot at
+hand? `assets/robots/so101/so101.urdf` in this repository is an arm:
+
+<img src="media/getting-started-so101.webp" alt="A yellow SO-101 robot arm bending down and reaching up again inside a walled room" width="420">
+
+`new` guesses whether the base is bolted down or free to move and says which.
+Correct it with `--base fixed` or `--base mobile`.
+
+If your model is a xacro, expand it first: `xacro robot.urdf.xacro > robot.urdf`.
+If meshes are in a ROS package somewhere else, add `--package-root <dir>`.
+
+Read the warnings and the `check` report. They name what is missing from the
+model, such as masses or joint limits. [Bring your robot](BRING_YOUR_ROBOT.md)
+explains each one, and what to do when the check fails.
+
+## 5. Bring your environment
+
+A room, building or terrain can be an STL, OBJ, glTF or GLB file:
+
+```bash
+rne-asset add-environment my_robot/main.rne.scene.toml room.glb
+```
+
+Robots and LiDAR rays hit the mesh's own triangles. Say so if the file is not
+in metres (`--scale 0.001` for millimetres) or not the usual way up (`--up z`),
+and place it with `--at X Y Z`. The command prints the size it came to, which
+is the quickest way to spot a wrong unit.
+
+To do both at once: `rne-asset new my_robot --urdf robot.urdf --environment room.glb`.
+
+## 6. Write a controller
+
+A joint trajectory in the run file is enough for a scripted motion. For
+feedback control, start from a generated plugin, a small Rust library that gets
+joint states each step and returns joint velocities:
+
+```bash
+rne-asset plugin new my_controller --dir my_sim
+cargo build --offline --manifest-path my_sim/my_controller/Cargo.toml
+```
+
+Then replace everything from `[controller]` up to `[output]` in
+`demo.rne.run.toml`:
+
+```toml
+[controller]
+kind = "plugin"
+plugin = "my_controller"
+# .dylib on macOS; my_controller.dll on Windows
+library = "my_controller/target/debug/libmy_controller.so"
+joint = "left_wheel_joint"
+target_rad = 6.28
+gain = 2.0
+max_velocity_rad_s = 4.0
+```
+
+`rne-asset run my_sim/demo.rne.run.toml` now calls your code. The control law
+is in `rne_controller_step_v3` in `my_controller/src/lib.rs`. `preview` and
+`check` do not load plugins; use `run`. The full interface is in the
+[Plugin SDK](PLUGIN_SDK.md).
+
+## Where next
+
+| I want to | Go to |
+| --- | --- |
+| Move joints by hand and see RGB, depth and LiDAR | [Robot workbench](ROBOT_WORKBENCH.md) (needs a GPU) |
+| Look around my scene in 3D | `cargo run -p interactive_viewer --example 14_interactive_viewer -- --urdf my_robot/main.rne.scene.toml` (needs a GPU) |
+| Train a policy in Python | [`rne_py`](../README.md#python), which has fixed environments; it cannot load your own scene yet |
+| Connect ROS 2 | [ROS 2 bridge](../adapters/ros2/rne_ros2_bridge/README.md) |
+| Simulate sensors | [LiDAR](LIDAR_SIMULATION.md), [camera](CAMERA_SIMULATION.md), [IMU](IMU_SIMULATION.md) |
+| Embed the engine in a Rust program | [Scene assets example](../examples/06_scene_load), then the [architecture](architecture/000_overview.md) |
+| See what it can do | [Demos](DEMOS.md), [examples](../examples/README.md) |

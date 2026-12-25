@@ -32,9 +32,9 @@ pub use run::{
     RUN_MANIFEST_VERSION,
 };
 pub use scene::{
-    load_scene_asset, parse_scene_asset, parse_scene_robots, SceneAsset, SceneCollisionAsset,
-    SceneDeformableAsset, SceneDeformableMaterialAsset, SceneObjectAsset, SceneObstacleAsset,
-    SceneTaskMarkerAsset, SceneVisualAsset,
+    load_scene_asset, parse_scene_asset, parse_scene_mesh_collision_names, parse_scene_robots,
+    SceneAsset, SceneCollisionAsset, SceneDeformableAsset, SceneDeformableMaterialAsset,
+    SceneObjectAsset, SceneObstacleAsset, SceneTaskMarkerAsset, SceneVisualAsset,
 };
 pub use spawn::{
     load_and_spawn_scene, spawn_robot_asset, spawn_robot_asset_with_sources, spawn_scene,

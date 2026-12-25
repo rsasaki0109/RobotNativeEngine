@@ -1,6 +1,7 @@
 //! Command-line tools for RNE scene and robot assets.
 
 mod frontend_transport;
+mod project;
 
 use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
@@ -30,7 +31,7 @@ use rne_openscenario::{
 };
 use rne_physics::{
     hash_physics_state, require_capabilities, ContactEvent, PhysicsBackend, PhysicsCapability,
-    PhysicsError, PhysicsWorldDesc, PhysicsWorldId,
+    PhysicsError, PhysicsWorldDesc, PhysicsWorldId, RaycastHit, RaycastQuery,
 };
 use rne_physics_analytic::AnalyticBackend;
 use rne_physics_rapier::{step_physics, RapierBackend};
@@ -128,7 +129,7 @@ fn parse_run_sensor_kind(text: &str) -> Result<RunSensorKind, String> {
 #[command(
     name = "rne-asset",
     version,
-    about = "Validate, simulate, and watch RNE asset files"
+    about = "Start RNE projects; validate, simulate, and watch their asset files"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -137,6 +138,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Start a project, from your own URDF and environment or a starter robot.
+    New(project::NewArgs),
+    /// Simulate a scene for a second and report models that break.
+    Check {
+        /// Scene asset path.
+        path: PathBuf,
+    },
+    /// Draw a scene or a run to a PNG on the CPU.
+    Preview(project::PreviewArgs),
+    /// Copy an environment mesh into a scene as a solid object.
+    AddEnvironment(project::AddEnvironmentArgs),
     /// Parse and validate a `.rne.scene.toml` or `.rne.robot.toml` file.
     Validate {
         /// Scene or robot asset path.
@@ -377,6 +389,10 @@ enum FailureCapsuleCommand {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Commands::New(args) => project::new_command(&args),
+        Commands::Check { path } => project::check_command(&path),
+        Commands::Preview(args) => project::preview_command(&args),
+        Commands::AddEnvironment(args) => project::add_environment_command(&args),
         Commands::Validate { path, spawn } => validate_command(&path, spawn),
         Commands::Inspect { path } => inspect_command(&path),
         Commands::Simulate {
@@ -714,38 +730,7 @@ fn run_manifest_command(
         return run_scenario_manifest(path, &manifest, scenario, None, replay_out_override);
     }
     let scene_path = manifest.resolve_scene_path(path);
-    let (action, replay_controller) = match manifest.controller.kind {
-        RunControllerKind::None => (
-            ReplayAction::differential_drive(0.0),
-            ArtifactControllerKind::None,
-        ),
-        RunControllerKind::DifferentialDrive => (
-            ReplayAction::differential_drive(manifest.controller.wheel_velocity_rad_s),
-            ArtifactControllerKind::DifferentialDrive,
-        ),
-        RunControllerKind::JointVelocity => (
-            ReplayAction::joint_velocity(
-                manifest.controller.joint.clone(),
-                manifest.controller.velocity_rad_s,
-            ),
-            ArtifactControllerKind::JointVelocity,
-        ),
-        RunControllerKind::JointEffort => (
-            ReplayAction::joint_effort(
-                manifest.controller.joint.clone(),
-                manifest.controller.effort_nm,
-            ),
-            ArtifactControllerKind::JointEffort,
-        ),
-        RunControllerKind::JointTrajectory => (
-            ReplayAction::differential_drive(0.0),
-            ArtifactControllerKind::JointTrajectory,
-        ),
-        RunControllerKind::Plugin => (
-            ReplayAction::differential_drive(0.0),
-            ArtifactControllerKind::Plugin,
-        ),
-    };
+    let (action, replay_controller) = manifest_action(&manifest);
     let trajectories = if manifest.controller.kind == RunControllerKind::JointTrajectory {
         manifest.controller.joint_trajectories.clone()
     } else {
@@ -849,6 +834,44 @@ fn run_manifest_command(
     }
 }
 
+/// The constant action a manifest's controller commands, and its replay label.
+///
+/// Trajectory and plugin controllers compute their action every step instead.
+fn manifest_action(manifest: &rne_assets::RunManifest) -> (ReplayAction, ArtifactControllerKind) {
+    match manifest.controller.kind {
+        RunControllerKind::None => (
+            ReplayAction::differential_drive(0.0),
+            ArtifactControllerKind::None,
+        ),
+        RunControllerKind::DifferentialDrive => (
+            ReplayAction::differential_drive(manifest.controller.wheel_velocity_rad_s),
+            ArtifactControllerKind::DifferentialDrive,
+        ),
+        RunControllerKind::JointVelocity => (
+            ReplayAction::joint_velocity(
+                manifest.controller.joint.clone(),
+                manifest.controller.velocity_rad_s,
+            ),
+            ArtifactControllerKind::JointVelocity,
+        ),
+        RunControllerKind::JointEffort => (
+            ReplayAction::joint_effort(
+                manifest.controller.joint.clone(),
+                manifest.controller.effort_nm,
+            ),
+            ArtifactControllerKind::JointEffort,
+        ),
+        RunControllerKind::JointTrajectory => (
+            ReplayAction::differential_drive(0.0),
+            ArtifactControllerKind::JointTrajectory,
+        ),
+        RunControllerKind::Plugin => (
+            ReplayAction::differential_drive(0.0),
+            ArtifactControllerKind::Plugin,
+        ),
+    }
+}
+
 fn verify_physics_requirements(
     backend_kind: RunPhysicsBackend,
     required: &[RunPhysicsCapability],
@@ -926,6 +949,17 @@ impl RunnerBackend {
         match self {
             Self::Rapier(backend) => backend.contacts(physics_world),
             Self::Analytic(backend) => backend.contacts(physics_world),
+        }
+    }
+
+    fn raycast(
+        &self,
+        physics_world: PhysicsWorldId,
+        query: RaycastQuery,
+    ) -> Result<Vec<RaycastHit>, PhysicsError> {
+        match self {
+            Self::Rapier(backend) => backend.raycast(physics_world, query),
+            Self::Analytic(backend) => backend.raycast(physics_world, query),
         }
     }
 

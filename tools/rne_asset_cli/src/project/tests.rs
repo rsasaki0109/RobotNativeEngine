@@ -1,0 +1,340 @@
+use super::*;
+use clap::Parser;
+use rne_physics::{Collider, RaycastQuery};
+use std::fs;
+use tempfile::TempDir;
+
+#[derive(Parser)]
+struct NewCli {
+    #[command(flatten)]
+    args: NewArgs,
+}
+
+#[derive(Parser)]
+struct PreviewCli {
+    #[command(flatten)]
+    args: PreviewArgs,
+}
+
+fn new_project(args: &[&str]) -> Result<()> {
+    new_command(&NewCli::parse_from([&["new"], args].concat()).args)
+}
+
+fn text(path: impl AsRef<Path>) -> &'static str {
+    Box::leak(path.as_ref().to_str().unwrap().to_owned().into_boxed_str())
+}
+
+fn setup(project: &Path) -> EpisodeSetup {
+    build_episode_setup(&project.join(SCENE_FILE), None, RunPhysicsBackend::Rapier).unwrap()
+}
+
+fn link_position(setup: &EpisodeSetup, name: &str) -> Vec3 {
+    let links = link_entities(setup);
+    let index = links.iter().position(|(_, link)| link == name).unwrap();
+    link_positions(setup, &links)[index]
+}
+
+/// Drives the project's demo to its end and returns the base link's position.
+fn drive(project: &Path) -> Vec3 {
+    let mut run = RunStepper::new(&project.join(RUN_FILE)).unwrap();
+    for _ in 0..run.manifest.clock.steps {
+        run.step().unwrap();
+    }
+    link_position(&run.setup, "base_link")
+}
+
+/// An axis-aligned box as OBJ text, in the axes and units given.
+fn obj_box(min: [f64; 3], max: [f64; 3]) -> String {
+    let mut out = String::new();
+    for corner in 0..8 {
+        let pick = |axis: usize| {
+            if corner >> axis & 1 == 0 {
+                min[axis]
+            } else {
+                max[axis]
+            }
+        };
+        let _ = writeln!(out, "v {} {} {}", pick(0), pick(1), pick(2));
+    }
+    for [a, b, c, d] in [
+        [1, 3, 4, 2],
+        [5, 6, 8, 7],
+        [1, 2, 6, 5],
+        [3, 7, 8, 4],
+        [1, 5, 7, 3],
+        [2, 4, 8, 6],
+    ] {
+        let _ = writeln!(out, "f {a} {b} {c}\nf {a} {c} {d}");
+    }
+    out
+}
+
+/// A ROS package holding an arm whose meshes are named by `package://`.
+fn write_arm_package(root: &Path, visual: &str) -> PathBuf {
+    let package = root.join("arm_description");
+    fs::create_dir_all(package.join("urdf")).unwrap();
+    fs::create_dir_all(package.join("meshes")).unwrap();
+    fs::write(
+        package.join("meshes/link.obj"),
+        obj_box([-0.05, -0.05, 0.0], [0.05, 0.05, 0.3]),
+    )
+    .unwrap();
+    fs::write(package.join("meshes/link.dae"), "<COLLADA/>").unwrap();
+    let urdf = package.join("urdf/arm.urdf");
+    fs::write(
+        &urdf,
+        format!(
+            r#"<robot name="my arm">
+  <link name="base"/>
+  <link name="upper">
+    <inertial><origin xyz="0 0 0.15"/><mass value="1"/>
+      <inertia ixx="0.01" iyy="0.01" izz="0.002" ixy="0" ixz="0" iyz="0"/></inertial>
+    <visual><geometry><mesh filename="{visual}"/></geometry></visual>
+    <collision><geometry><mesh filename="package://arm_description/meshes/link.obj"/></geometry></collision>
+  </link>
+  <joint name="shoulder" type="revolute">
+    <parent link="base"/><child link="upper"/><origin xyz="0 0 0.2"/><axis xyz="0 1 0"/>
+    <limit lower="-1" upper="1" effort="50" velocity="3"/>
+  </joint>
+</robot>"#
+        ),
+    )
+    .unwrap();
+    urdf
+}
+
+#[test]
+fn starter_drives_level_pushes_the_box_and_stops_at_the_wall() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("demo");
+    new_project(&[text(&project)]).unwrap();
+    let start = link_position(&setup(&project), "base_link");
+    let end = drive(&project);
+    // Wall face 2.45 m, box 0.2 m, half the robot 0.2 m.
+    assert!((end.x - 2.05).abs() < 0.03, "stopped at {end}");
+    assert!((end.y - start.y).abs() < 0.01, "tipped: {start} to {end}");
+}
+
+#[test]
+fn new_keeps_what_is_already_there() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("mine.txt"), "keep").unwrap();
+    assert!(new_project(&[text(dir.path())]).is_err());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn imported_environment_mesh_stops_the_robot_and_lidar_rays() {
+    let dir = TempDir::new().unwrap();
+    // Millimetres and Z-up, as CAD exports are.
+    let wall = dir.path().join("my wall.obj");
+    fs::write(
+        &wall,
+        obj_box([1000.0, -2000.0, 0.0], [1100.0, 2000.0, 500.0]),
+    )
+    .unwrap();
+    let project = dir.path().join("room");
+    new_project(&[
+        text(&project),
+        "--environment",
+        text(&wall),
+        "--environment-up",
+        "z",
+        "--environment-scale",
+        "0.001",
+    ])
+    .unwrap();
+    let end = drive(&project);
+    assert!((end.x - 0.8).abs() < 0.03, "stopped at {end}");
+
+    let setup = setup(&project);
+    let hits = setup
+        .backend
+        .raycast(
+            setup.physics_world,
+            RaycastQuery {
+                origin_m: Vec3::new(0.5, 0.3, 1.5),
+                direction: Vec3::X,
+                max_distance_m: 5.0,
+            },
+        )
+        .unwrap();
+    assert!((hits[0].distance_m - 0.5).abs() < 1e-3, "{hits:?}");
+}
+
+#[test]
+fn add_environment_refuses_a_taken_name_without_touching_the_scene() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("demo");
+    new_project(&[text(&project)]).unwrap();
+    let mesh = dir.path().join("shelf.obj");
+    fs::write(&mesh, obj_box([0.0; 3], [0.3; 3])).unwrap();
+    let args = AddEnvironmentArgs {
+        scene: project.join(SCENE_FILE),
+        mesh,
+        name: None,
+        up: None,
+        scale: 1.0,
+        at: vec![0.0, 0.0, 2.0],
+    };
+    add_environment_command(&args).unwrap();
+    let scene = fs::read_to_string(&args.scene).unwrap();
+    assert!(scene.contains("path = \"environment/shelf/shelf.obj\""));
+    assert!(add_environment_command(&args).is_err());
+    assert_eq!(fs::read_to_string(&args.scene).unwrap(), scene);
+}
+
+#[test]
+fn ros_package_becomes_a_self_contained_project() {
+    let dir = TempDir::new().unwrap();
+    let urdf = write_arm_package(dir.path(), "package://arm_description/meshes/link.obj");
+    let project = dir.path().join("arm");
+    new_project(&[text(&project), "--urdf", text(&urdf)]).unwrap();
+    // The project must not depend on where the package was.
+    fs::remove_dir_all(dir.path().join("arm_description")).unwrap();
+    check_command(&project.join(SCENE_FILE)).unwrap();
+
+    let setup = setup(&project);
+    // The URDF's +Z is up, and the importer read the converted OBJ collision.
+    let upper = link_position(&setup, "upper");
+    assert!(upper.distance(Vec3::new(0.0, 0.2, 0.0)) < 1e-6, "{upper}");
+    let hull = setup.world.iter_entities().any(|entity| {
+        setup
+            .world
+            .get::<Link>(entity.id())
+            .is_some_and(|link| link.name == "upper")
+            && setup.world.get::<Collider>(entity.id()).is_some()
+    });
+    assert!(hull);
+}
+
+#[test]
+fn unreadable_visual_mesh_is_replaced_by_the_collision_shape() {
+    let dir = TempDir::new().unwrap();
+    let urdf = write_arm_package(dir.path(), "package://arm_description/meshes/link.dae");
+    let project = dir.path().join("arm");
+    new_project(&[text(&project), "--urdf", text(&urdf)]).unwrap();
+    let robot = fs::read_to_string(project.join("robot/robot.urdf")).unwrap();
+    assert!(!robot.contains(".dae"));
+    assert_eq!(robot.matches("<visual>").count(), 1);
+    assert_eq!(robot.matches("link.stl").count(), 2);
+}
+
+#[test]
+fn missing_meshes_are_all_named_and_nothing_is_left_behind() {
+    let dir = TempDir::new().unwrap();
+    let urdf = write_arm_package(dir.path(), "package://other/a.stl");
+    fs::remove_file(dir.path().join("arm_description/meshes/link.obj")).unwrap();
+    let project = dir.path().join("arm");
+    let error = new_project(&[text(&project), "--urdf", text(&urdf)]).unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains("package://other/a.stl"), "{message}");
+    assert!(message.contains("meshes/link.obj"), "{message}");
+    assert!(message.contains("--package-root"), "{message}");
+    assert!(!project.exists());
+}
+
+#[test]
+fn files_mistaken_for_urdf_say_what_to_do() {
+    let dir = TempDir::new().unwrap();
+    for (name, content, hint) in [
+        ("r.urdf.xacro", "<robot/>", "xacro "),
+        ("r.xml", "<mujoco/>", "MJCF"),
+        ("r.urdf", "<sdf/>", "<robot>"),
+    ] {
+        let source = dir.path().join(name);
+        fs::write(&source, content).unwrap();
+        let project = dir.path().join("p");
+        let error = new_project(&[text(&project), "--urdf", text(&source)]).unwrap_err();
+        assert!(format!("{error:#}").contains(hint), "{error:#}");
+        assert!(!project.exists());
+    }
+}
+
+#[test]
+fn bolted_arm_is_kept_clear_of_the_floor_because_touching_it_diverges() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("arm");
+    let urdf = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/robots/so101/so101.urdf");
+    // `new` runs the check, so this passes only at the height it chose.
+    new_project(&[text(&project), "--urdf", text(&urdf)]).unwrap();
+
+    let robot = project.join(ROBOT_FILE);
+    let toml = fs::read_to_string(&robot).unwrap();
+    let height = toml
+        .lines()
+        .find(|line| line.starts_with("initial_translation_m"))
+        .unwrap();
+    let lowered = toml.replace(height, "initial_translation_m = [0.0, -0.02, 0.0]");
+    fs::write(&robot, lowered).unwrap();
+    let error = check_command(&project.join(SCENE_FILE)).unwrap_err();
+    assert!(format!("{error}").contains("check FAILED"), "{error:#}");
+}
+
+#[test]
+fn lowest_point_covers_tilted_boxes_and_joint_order() {
+    let robot = rne_urdf_import::parse_urdf(
+        r#"<robot name="r"><link name="a"/><link name="b"/><link name="c">
+          <collision><origin xyz="0 0 -0.1"/><geometry><sphere radius="0.05"/></geometry></collision>
+        </link>
+        <joint name="j2" type="revolute"><parent link="b"/><child link="c"/><origin xyz="0 0 -1"/>
+          <limit lower="0" upper="1" effort="1" velocity="1"/></joint>
+        <joint name="j1" type="fixed"><parent link="a"/><child link="b"/><origin xyz="0 0 0.5"/></joint>
+        </robot>"#,
+    )
+    .unwrap();
+    let up = rpy_to_quat(Vec3::from(UpAxis::Z.rotation_rpy_rad()));
+    let lowest = lowest_points_m(&robot, Path::new("."), up, false);
+    assert!((lowest.moving + 0.65).abs() < 1e-9, "{}", lowest.moving);
+    assert!(lowest.base.is_infinite());
+}
+
+#[test]
+fn preview_draws_stills_and_animations() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("demo");
+    new_project(&[text(&project)]).unwrap();
+    for (input, frames) in [(SCENE_FILE, 1), (RUN_FILE, 50)] {
+        let out = dir.path().join("out/picture.png");
+        let cli = PreviewCli::parse_from([
+            "preview",
+            text(project.join(input)),
+            "-o",
+            text(&out),
+            "--width",
+            "64",
+            "--height",
+            "48",
+        ]);
+        preview_command(&cli.args).unwrap();
+        let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(&out).unwrap()));
+        let mut reader = decoder.read_info().unwrap();
+        let animated = reader
+            .info()
+            .animation_control()
+            .map_or(1, |a| a.num_frames);
+        assert_eq!(animated, frames);
+        let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut pixels).unwrap();
+        // The robot's blue body is in view.
+        assert!(pixels
+            .chunks_exact(4)
+            .any(|p| i32::from(p[2]) - i32::from(p[0]) > 60));
+    }
+}
+
+#[test]
+fn wave_demo_moves_mimic_joints_with_their_leader() {
+    let robot = rne_urdf_import::parse_urdf(
+        r#"<robot name="g"><link name="a"/><link name="b"/><link name="c"/>
+        <joint name="lead" type="prismatic"><parent link="a"/><child link="b"/>
+          <limit lower="0" upper="0.04" effort="1" velocity="1"/></joint>
+        <joint name="follow" type="prismatic"><parent link="a"/><child link="c"/>
+          <limit lower="-0.04" upper="0" effort="1" velocity="1"/>
+          <mimic joint="lead" multiplier="-1"/></joint></robot>"#,
+    )
+    .unwrap();
+    let demo = demo_controller(&robot);
+    assert!(demo.contains("position_rad = 0.0100"), "{demo}");
+    assert!(demo.contains("position_rad = -0.0100"), "{demo}");
+}

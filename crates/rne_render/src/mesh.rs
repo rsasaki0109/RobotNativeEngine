@@ -878,6 +878,20 @@ fn is_binary_stl(bytes: &[u8]) -> bool {
     bytes.len() == 84 + triangle_count * 50
 }
 
+/// Many exporters write a zero normal and leave it to the reader to compute one.
+fn facet_normal(stored: [f32; 3], [a, b, c]: [[f32; 3]; 3]) -> [f32; 3] {
+    if stored != [0.0; 3] {
+        return stored;
+    }
+    let normal = cross(subtract(b, a), subtract(c, a));
+    let length = length_squared(normal).sqrt();
+    if length > 0.0 {
+        normal.map(|value| value / length)
+    } else {
+        stored
+    }
+}
+
 fn parse_binary_stl(_path: &str, bytes: &[u8]) -> Result<TriangleMesh, MeshLoadError> {
     let triangle_count = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
     let mut positions = Vec::with_capacity(triangle_count * 3);
@@ -886,8 +900,12 @@ fn parse_binary_stl(_path: &str, bytes: &[u8]) -> Result<TriangleMesh, MeshLoadE
 
     let mut offset = 84;
     for triangle_index in 0..triangle_count {
-        let normal = read_f32_triplet(bytes, offset);
+        let stored_normal = read_f32_triplet(bytes, offset);
         offset += 12;
+        let normal = facet_normal(
+            stored_normal,
+            [0, 12, 24].map(|vertex| read_f32_triplet(bytes, offset + vertex)),
+        );
         let base = (triangle_index * 3) as u32;
         for vertex_index in 0..3 {
             positions.push(read_f32_triplet(bytes, offset));
@@ -943,9 +961,10 @@ fn parse_ascii_stl(path: &str, bytes: &[u8]) -> Result<TriangleMesh, MeshLoadErr
                 vertex_in_facet += 1;
                 if vertex_in_facet == 3 {
                     let base = positions.len() as u32;
+                    let normal = facet_normal(current_normal, triangle);
                     for vertex in triangle {
                         positions.push(vertex);
-                        normals.push(current_normal);
+                        normals.push(normal);
                     }
                     indices.extend_from_slice(&[base, base + 1, base + 2]);
                 }
@@ -1081,6 +1100,25 @@ endsolid box
                 }));
             }
         }
+    }
+
+    #[test]
+    fn stl_facets_without_a_normal_get_one_from_their_vertices() {
+        let ascii = b"solid s\nfacet normal 0 0 0\nouter loop\nvertex 0 0 0\n\
+            vertex 2 0 0\nvertex 0 2 0\nendloop\nendfacet\nendsolid s\n";
+        let mesh = parse_ascii_stl("s.stl", ascii).unwrap();
+        assert_eq!(mesh.normals, [[0.0, 0.0, 1.0]; 3]);
+
+        let mut binary = vec![0; 80];
+        binary.extend(1_u32.to_le_bytes());
+        for value in [
+            0.0_f32, 0.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0,
+        ] {
+            binary.extend(value.to_le_bytes());
+        }
+        binary.extend([0; 2]);
+        let mesh = parse_binary_stl("s.stl", &binary).unwrap();
+        assert_eq!(mesh.normals, [[0.0, 0.0, 1.0]; 3]);
     }
 
     #[test]

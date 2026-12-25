@@ -415,7 +415,7 @@ fn parse_joint(
     let limit = node
         .children()
         .find(|node| node.is_element() && node.tag_name().name() == "limit")
-        .map(parse_joint_limit)
+        .map(|limit| parse_joint_limit(limit, joint_type))
         .transpose()?;
     let mimic = node
         .children()
@@ -466,15 +466,17 @@ fn parse_joint_dynamics(
     Ok(UrdfJointDynamics { damping, friction })
 }
 
-fn parse_joint_limit(node: roxmltree::Node<'_, '_>) -> Result<UrdfJointLimit, UrdfParseError> {
-    let lower = node
-        .attribute("lower")
-        .ok_or_else(|| UrdfParseError::Missing("limit@lower".into()))
-        .and_then(parse_f64)?;
-    let upper = node
-        .attribute("upper")
-        .ok_or_else(|| UrdfParseError::Missing("limit@upper".into()))
-        .and_then(parse_f64)?;
+fn parse_joint_limit(
+    node: roxmltree::Node<'_, '_>,
+    joint_type: UrdfJointType,
+) -> Result<UrdfJointLimit, UrdfParseError> {
+    // The URDF specification makes both bounds optional with a default of zero.
+    let bound = |name| node.attribute(name).map_or(Ok(0.0), parse_f64);
+    let (mut lower, mut upper) = (bound("lower")?, bound("upper")?);
+    // A continuous joint has no bounds; files either omit them or write zeros.
+    if joint_type == UrdfJointType::Continuous && lower >= upper {
+        (lower, upper) = (f64::NEG_INFINITY, f64::INFINITY);
+    }
     let max_velocity_rad_s = node
         .attribute("velocity")
         .ok_or_else(|| UrdfParseError::Missing("limit@velocity".into()))
@@ -765,6 +767,24 @@ mod tests {
             base.visuals[0].geometry,
             UrdfGeometry::Mesh { .. }
         ));
+    }
+
+    #[test]
+    fn continuous_joint_limits_do_not_bound_the_position() {
+        for bounds in ["", r#"lower="0" upper="0""#] {
+            let robot = parse_urdf(&format!(
+                r#"<robot name="cart"><link name="base"/><link name="wheel"/>
+                  <joint name="spin" type="continuous">
+                    <parent link="base"/><child link="wheel"/>
+                    <limit effort="5" velocity="20" {bounds}/>
+                  </joint></robot>"#
+            ))
+            .unwrap();
+            let limit = robot.joints[0].limit.unwrap();
+            assert_eq!(limit.lower, f64::NEG_INFINITY);
+            assert_eq!(limit.upper, f64::INFINITY);
+            assert_eq!(limit.max_effort_nm, 5.0);
+        }
     }
 
     #[test]

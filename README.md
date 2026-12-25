@@ -187,23 +187,35 @@ in-repo reference implementations do not count as independent evidence.
 
 ## Quickstart
 
+You need [Rust](https://rustup.rs) and a C compiler. No GPU is needed for
+these commands:
+
 ```bash
 git clone https://github.com/rsasaki0109/RobotNativeEngine.git
 cd RobotNativeEngine
-cargo run -p hello_world --example 00_hello_world
-cargo run -p falling_cube --example 01_falling_cube
+cargo install --locked --path tools/rne_asset_cli
+
+rne-asset new my_sim                              # a robot, a box and a wall
+rne-asset preview my_sim/demo.rne.run.toml        # draw the run to preview.png
+rne-asset run my_sim/demo.rne.run.toml            # simulate it and record a replay
 ```
 
-To poke at a robot by hand, the [Robot workbench](docs/ROBOT_WORKBENCH.md) puts
-joint sliders, a floor and obstacle editor, and RGB, depth and LiDAR views of a
-URDF or MJCF model in one browser window:
+**Bring your own robot and environment** with one command. It copies the
+meshes, puts the robot on the floor, checks that it simulates and says what is
+missing from the model:
 
 ```bash
-cargo run --release --locked -p robot_workbench
+rne-asset new my_robot --urdf robot.urdf --environment room.glb
 ```
 
-The full index, with the headless asset CLI, replay and determinism-check
-commands, is in [examples/README.md](examples/README.md).
+| I want to | Start here |
+| --- | --- |
+| Learn step by step, up to my own controller | [Getting started](docs/GETTING_STARTED.md) |
+| Import my URDF, room or terrain, or fix one that breaks | [Bring your robot](docs/BRING_YOUR_ROBOT.md) |
+| Move a robot by hand, with RGB, depth and LiDAR views (GPU) | [Robot workbench](docs/ROBOT_WORKBENCH.md): `cargo run --release --locked -p robot_workbench` |
+| Train a policy | [Python](#python) |
+| Connect ROS 2 | [ROS 2](#ros-2) |
+| Read working code | [Examples](examples/README.md) |
 
 ### Python
 
@@ -283,6 +295,7 @@ never implies acceptance.
 
 ## Documentation
 
+- Start here: [getting started](docs/GETTING_STARTED.md) · [bring your robot and environment](docs/BRING_YOUR_ROBOT.md) · [robot workbench](docs/ROBOT_WORKBENCH.md)
 - [Architecture](docs/architecture/000_overview.md) · [Roadmap](docs/ROADMAP.md) · [OSS parity](docs/OSS_PARITY.md) · [Plugin SDK](docs/PLUGIN_SDK.md) · [Browser viewer](web/rne_web_viewer/README.md)
 - Conformance/readiness: [physics](docs/EXTERNAL_PHYSICS_BACKEND_CONFORMANCE.md) · [hardware](docs/HARDWARE_ADAPTER_CONFORMANCE.md) · [simulator](docs/EXTERNAL_SIMULATOR_ADAPTER_CONFORMANCE.md) · [OpenArm cross-sim](docs/OPENARM_CROSS_SIM_PROOF.md) · [compat corpus](docs/COMPATIBILITY_CORPUS.md) · [support](docs/SUPPORT.md) · [1.0 readiness](docs/ONE_ZERO_READINESS.md) · [flagship validation](docs/FLAGSHIP_VALIDATION_WORKFLOW.md)
 - Indoor autonomy: [multi-floor navigation](docs/MULTI_FLOOR_NAVIGATION.md) · [foresight: space-time navigation and manipulation](docs/FORESIGHT.md)

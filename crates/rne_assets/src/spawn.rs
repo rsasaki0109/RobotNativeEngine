@@ -7,9 +7,9 @@ use crate::robot::{
     parse_robot_asset_passive_dynamics, LidarRobotAsset, RobotAsset, RobotKind,
 };
 use crate::scene::{
-    ObstacleBodyType, SceneAsset, SceneCollisionAsset, SceneDeformableAsset,
-    SceneDeformableMaterialAsset, SceneObjectAsset, SceneObstacleAsset, SceneTaskMarkerAsset,
-    SceneVisualAsset,
+    load_scene_mesh_collisions, ObstacleBodyType, SceneAsset, SceneCollisionAsset,
+    SceneDeformableAsset, SceneDeformableMaterialAsset, SceneObjectAsset, SceneObstacleAsset,
+    SceneTaskMarkerAsset, SceneVisualAsset,
 };
 use rne_data::StreamId;
 use rne_ecs::{spawn_named, Entity, World};
@@ -29,7 +29,7 @@ use rne_urdf_import::{
 use rne_world::{
     spawn_world, world_transform_of, Gravity, TaskMarker, Transform3, WorldEntity, WorldRandom,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// Optional embedded sources keyed by resolved path.
@@ -413,6 +413,24 @@ pub fn spawn_scene_with_sources(
     urdf_sources: Option<&UrdfSourceMap<'_>>,
     options: SpawnSceneOptions,
 ) -> Result<SpawnedScene, AssetError> {
+    spawn_scene_with_mesh_collisions(
+        world,
+        scene,
+        robots,
+        urdf_sources,
+        options,
+        &BTreeMap::new(),
+    )
+}
+
+fn spawn_scene_with_mesh_collisions(
+    world: &mut World,
+    scene: &SceneAsset,
+    robots: &[(PathBuf, RobotAsset)],
+    urdf_sources: Option<&UrdfSourceMap<'_>>,
+    options: SpawnSceneOptions,
+    mesh_collisions: &BTreeMap<String, ColliderShape>,
+) -> Result<SpawnedScene, AssetError> {
     if robots.len() != scene.robots.len() {
         return Err(AssetError::invalid(
             "scene",
@@ -445,7 +463,7 @@ pub fn spawn_scene_with_sources(
         spawn_scene_obstacle(world, obstacle);
     }
     for object in &scene.objects {
-        spawn_scene_object(world, object);
+        spawn_scene_object(world, object, mesh_collisions.get(&object.name));
     }
     let deformables = scene
         .deformables
@@ -587,7 +605,15 @@ pub fn load_and_spawn_scene(
 ) -> Result<SpawnedScene, AssetError> {
     let scene = crate::scene::load_scene_asset(scene_path)?;
     let robots = crate::scene::load_scene_robots(scene_path, &scene)?;
-    spawn_scene(world, &scene, &robots)
+    let mesh_collisions = load_scene_mesh_collisions(scene_path, &scene)?;
+    spawn_scene_with_mesh_collisions(
+        world,
+        &scene,
+        &robots,
+        None,
+        SpawnSceneOptions::default(),
+        &mesh_collisions,
+    )
 }
 
 /// Spawns a parsed scene bundle with optional embedded URDF sources.
@@ -597,7 +623,15 @@ pub fn spawn_scene_bundle(
     urdf_sources: Option<&UrdfSourceMap<'_>>,
     options: SpawnSceneOptions,
 ) -> Result<SpawnedScene, AssetError> {
-    spawn_scene_with_sources(world, &bundle.scene, &bundle.robots, urdf_sources, options)
+    let mesh_collisions = load_scene_mesh_collisions(&bundle.scene_path, &bundle.scene)?;
+    spawn_scene_with_mesh_collisions(
+        world,
+        &bundle.scene,
+        &bundle.robots,
+        urdf_sources,
+        options,
+        &mesh_collisions,
+    )
 }
 
 fn load_urdf_document(
@@ -663,7 +697,11 @@ fn spawn_scene_obstacle(world: &mut World, obstacle: &SceneObstacleAsset) -> Ent
     entity
 }
 
-fn spawn_scene_object(world: &mut World, object: &SceneObjectAsset) -> Entity {
+fn spawn_scene_object(
+    world: &mut World,
+    object: &SceneObjectAsset,
+    mesh_collision: Option<&ColliderShape>,
+) -> Entity {
     let entity = spawn_named(world, &object.name);
     let body_type = match object.body_type {
         ObstacleBodyType::Fixed => RigidBodyType::Fixed,
@@ -679,20 +717,10 @@ fn spawn_scene_object(world: &mut World, object: &SceneObjectAsset) -> Entity {
         Transform3::from_translation_rotation(vec3_from_array(object.translation_m), rotation),
     ));
 
-    if let Some(collision) = object.collision {
-        let shape = match collision {
-            SceneCollisionAsset::Box { size_m } => ColliderShape::Cuboid {
-                half_extents_m: vec3_from_array(size_m) * 0.5,
-            },
-            SceneCollisionAsset::Sphere { radius_m } => ColliderShape::Sphere { radius_m },
-            SceneCollisionAsset::Capsule {
-                half_height_m,
-                radius_m,
-            } => ColliderShape::Capsule {
-                half_height_m,
-                radius_m,
-            },
-        };
+    let collision_shape = mesh_collision
+        .cloned()
+        .or_else(|| object.collision.map(collision_shape_from_asset));
+    if let Some(shape) = collision_shape {
         let defaults = PhysicsMaterial::default();
         world.entity_mut(entity).insert(Collider {
             shape,
@@ -749,6 +777,22 @@ fn spawn_scene_object(world: &mut World, object: &SceneObjectAsset) -> Entity {
             .insert(Visual::new(shape, color_rgba));
     }
     entity
+}
+
+fn collision_shape_from_asset(collision: SceneCollisionAsset) -> ColliderShape {
+    match collision {
+        SceneCollisionAsset::Box { size_m } => ColliderShape::Cuboid {
+            half_extents_m: vec3_from_array(size_m) * 0.5,
+        },
+        SceneCollisionAsset::Sphere { radius_m } => ColliderShape::Sphere { radius_m },
+        SceneCollisionAsset::Capsule {
+            half_height_m,
+            radius_m,
+        } => ColliderShape::Capsule {
+            half_height_m,
+            radius_m,
+        },
+    }
 }
 
 fn sync_sensor_mount(world: &mut World, parent_link: Entity, sensor: Entity, offset_m: Vec3) {
@@ -1222,7 +1266,7 @@ collision = { shape = "box", size_m = [1.0, 1.0, 0.5] }
         )
         .unwrap();
         let mut world = World::new();
-        let entity = super::spawn_scene_object(&mut world, &scene.objects[0]);
+        let entity = super::spawn_scene_object(&mut world, &scene.objects[0], None);
         let visual = world.get::<Visual>(entity).expect("visual");
         assert!(matches!(visual.shape, VisualShape::Box { .. }));
         let collider = world.get::<Collider>(entity).expect("collider");
@@ -1250,7 +1294,7 @@ collision = { shape = "capsule", half_height_m = 0.37, radius_m = 0.08 }
         )
         .unwrap();
         let mut world = World::new();
-        let entity = super::spawn_scene_object(&mut world, &scene.objects[0]);
+        let entity = super::spawn_scene_object(&mut world, &scene.objects[0], None);
         assert!(matches!(
             world.get::<Visual>(entity).expect("visual").shape,
             VisualShape::Cylinder { .. }
