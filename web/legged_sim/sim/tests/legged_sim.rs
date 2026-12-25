@@ -192,6 +192,23 @@ fn the_tally_adds_up_the_walk_and_what_it_costs() {
 }
 
 #[test]
+fn climbs_the_highest_stairs_nearly_always() {
+    let runs = 12;
+    let climbs = |seed: u64| {
+        let mut sim = Sim::new(&Options {
+            course: Kind::Stairs,
+            level: Some(12.0),
+            seed,
+            ..Options::default()
+        })
+        .unwrap();
+        walk(&mut sim, 0.5, 60.0).finished_s.is_some()
+    };
+    let climbed = (1..=runs).filter(|seed| climbs(*seed)).count();
+    assert!(climbed + 2 >= runs as usize, "{climbed} of {runs}");
+}
+
+#[test]
 fn climbs_what_the_plain_trot_cannot() {
     let courses = [
         (Kind::Slope, 20.0),

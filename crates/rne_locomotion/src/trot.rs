@@ -90,9 +90,14 @@ const FOOTHOLD_RADIUS_M: f64 = 0.055;
 const FOOTHOLD_STEEPEST: f64 = 0.6;
 /// How fast a foothold moves on the map, in m/s: the map changes a little all the time, and the foot
 /// must not jerk after it.
-const FOOTHOLD_M_S: f64 = 0.25;
+const FOOTHOLD_M_S: f64 = 0.6;
+/// What a different foothold than the last one costs, as a share of the way between them.
+const FOOTHOLD_CHANGE: f64 = 0.2;
 /// Share of the swing after which the foothold stays.
-const FOOTHOLD_FIXED: f64 = 0.7;
+const FOOTHOLD_FIXED: f64 = 0.85;
+/// Share of the swing after which the foot is above its foothold and only comes down: it lags a
+/// little, and would come down on the edge before it.
+const FOOTHOLD_ABOVE: f64 = 0.9;
 /// How fast the heights seen are fitted to those the feet stand at, in seconds.
 const ANCHOR_TAU_S: f64 = 0.1;
 
@@ -226,6 +231,8 @@ struct Foothold {
     /// Height of the ground there, and the highest on the way, above the slope's plane.
     height_m: f64,
     highest_m: f64,
+    /// How far ahead of the body it will be on the next update, if the foot landed then.
+    ahead_m: f64,
 }
 
 /// A trot that uses the measured base state.
@@ -411,25 +418,33 @@ impl TrotController {
         let place = |plan: Vec3| state.tilt() * (plan + shift);
         // The ground comes towards the body until the foot lands.
         let landing = place(touchdown) + state.level_linear_velocity_m_s() * until_s;
-        let offset_m = match last {
-            Some(last) if progress > FOOTHOLD_FIXED => last.offset_m,
-            _ => {
-                let was = last.map_or(0.0, |last| last.offset_m);
-                let mut best = (f64::INFINITY, 0.0);
-                let mut look = |offset: f64| {
-                    let price = offset.abs() + 0.5 * (offset - was).abs();
-                    if price < best.0 && level_around(seen, landing.x + offset, landing.y) {
-                        best = (price, offset);
-                    }
-                };
-                // Mostly the first will do, and the others need no look.
-                look(0.0);
-                for steps in -FOOTHOLD_REACH..=FOOTHOLD_REACH {
-                    look(f64::from(steps) * FOOTHOLD_STEP_M);
-                }
-                best.1
+        // A foothold beside an edge stays where it is on the ground, whatever the body's speed does.
+        let was = last.map_or(0.0, |last| {
+            if last.offset_m == 0.0 {
+                0.0
+            } else {
+                last.ahead_m - landing.x
             }
+        });
+        let offset_m = if last.is_some() && progress > FOOTHOLD_FIXED {
+            was
+        } else {
+            let mut best = (f64::INFINITY, 0.0);
+            let mut look = |offset: f64| {
+                let price = offset.abs() + FOOTHOLD_CHANGE * (offset - was).abs();
+                if price < best.0 && level_around(seen, landing.x + offset, landing.y) {
+                    best = (price, offset);
+                }
+            };
+            // Mostly the first will do, and the others need no look.
+            look(0.0);
+            look(was);
+            for steps in -FOOTHOLD_REACH..=FOOTHOLD_REACH {
+                look(f64::from(steps) * FOOTHOLD_STEP_M);
+            }
+            best.1
         };
+        let wanted_m = landing.x;
         let landing = landing + Vec3::X * offset_m;
         let height_m = self.ground.uneven_at(seen, landing.x, landing.y)?;
         let from = place(foot);
@@ -443,15 +458,18 @@ impl TrotController {
             offset_m,
             height_m,
             highest_m,
+            ahead_m: 0.0,
         };
         if let Some(last) = last {
             let most = FOOTHOLD_M_S * dt_s;
             let toward = |from: f64, to: f64| from + (to - from).clamp(-most, most);
-            found.offset_m = toward(last.offset_m, offset_m);
+            found.offset_m = toward(was, offset_m);
             found.height_m = toward(last.height_m, height_m);
             // What the foot has passed still counts, so that it does not sink.
             found.highest_m = last.highest_m.max(highest_m);
         }
+        let passed_m = state.level_linear_velocity_m_s().x * dt_s;
+        found.ahead_m = wanted_m + found.offset_m - passed_m;
         Some(found)
     }
 
@@ -539,7 +557,6 @@ impl TrotController {
                     offset *= params.max_step_m / length;
                 }
                 let touchdown = Vec3::new(stand.x + offset.x, stand.y + offset.y, stand.z);
-                let blend = 0.5 * (1.0 - (PI * progress).cos());
                 let start = self.phase_start[leg];
                 let foothold = seen.and_then(|seen| {
                     let ends = [self.last_foot[leg], touchdown];
@@ -547,17 +564,18 @@ impl TrotController {
                 });
                 self.footholds[leg] = foothold;
                 let lift = (PI * progress).sin();
+                let blend = |progress: f64| 0.5 * (1.0 - (PI * progress.min(1.0)).cos());
                 if let Some(foothold) = foothold {
                     let mut end = touchdown + Vec3::X * foothold.offset_m;
                     end.z += foothold.height_m.clamp(-MOST_UNEVEN_M, MOST_UNEVEN_M);
                     let highest = foothold.highest_m.min(MOST_UNEVEN_M) + CLEARANCE_M;
                     let top = stand.z + highest.max(params.swing_height_m);
-                    let mut foot = start + (end - start) * blend;
+                    let mut foot = start + (end - start) * blend(progress / FOOTHOLD_ABOVE);
                     let side = if progress < 0.5 { start.z } else { end.z };
                     foot.z = side + (top - side) * lift;
                     foot
                 } else {
-                    let mut foot = start + (touchdown - start) * blend;
+                    let mut foot = start + (touchdown - start) * blend(progress);
                     foot.z = stand.z + params.swing_height_m * lift;
                     foot
                 }
@@ -888,6 +906,38 @@ mod tests {
         assert!(!level_around(&smeared, 0.0, 0.0));
         assert!(level_around(&|x, y| Some(0.35 * x + 0.1 * y), 0.0, 0.0));
         assert!(level_around(&|_, _| None, 0.0, 0.0));
+    }
+
+    #[test]
+    fn a_foothold_beside_an_edge_stays_there_when_the_speed_changes() {
+        let go2 = Quadruped::go2().expect("go2");
+        let mut controller = TrotController::new(TrotParams::default());
+        let stand = go2.legs()[0].stand_foot_m;
+        controller.ground.touched = Some(go2.legs().map(|leg| leg.stand_foot_m));
+        controller.ground.anchor_m = Some(0.0);
+        let dt = 0.002;
+        // The gait wants to land 4 cm before it.
+        let mut edge = stand.x + 0.13;
+        let mut past = 0.0;
+        for tick in 0..90 {
+            let progress = f64::from(tick) / 90.0;
+            let speed = if progress < 0.72 { 0.5 } else { 0.9 };
+            let state = BaseState {
+                position_m: Vec3::ZERO,
+                rotation: Quat::IDENTITY,
+                linear_velocity_m_s: Vec3::X * speed,
+                angular_velocity_rad_s: Vec3::ZERO,
+            };
+            let seen = |x: f64, _: f64| Some(stand.z + 0.12 * f64::from(x > edge));
+            let found = controller
+                .choose_foothold(0, &seen, &state, [stand; 2], progress, dt)
+                .expect("seen");
+            controller.footholds[0] = Some(found);
+            edge -= speed * dt;
+            // Where the foot comes down, from the edge.
+            past = found.ahead_m - edge;
+        }
+        assert!((0.05..0.09).contains(&past.abs()), "{past}");
     }
 
     #[test]

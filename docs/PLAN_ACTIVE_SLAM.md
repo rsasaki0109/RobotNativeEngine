@@ -2168,8 +2168,82 @@ on. The drones came no closer than 4.7 m, with no collision.
 
 One thing stood out that this does not touch. At 121 s a correction moved
 drone 1's estimate from 0.6 to 1.5 m off, nearly all of it in height, with no
-meeting at the time. The next meeting put it right 10 s later. Why has not
-been looked into.
+meeting at the time. The next meeting put it right 10 s later. The next
+section looks into why.
+
+#### A drone's own loops can make it worse
+
+The same flight was flown again with every loop, meeting and solved pose of
+the pose graph logged, and each of the 70 loops compared with the truth. The
+jump at 121 s did not come back, but one like it did: at 238 s drone 1 went
+from 0.3 to 0.75 m off, back to 0.3 and to 0.6 m within half a second, with no
+meeting.
+
+- **The places were right, the measured poses were not.** No loop joined two
+  different places. The median loop was 0.28 m off, the worst tenth more than
+  2 m. The loops at 238 s were 0.9 to 1.7 m off.
+- **A small turn becomes a large shift.** Over all loops the position error
+  follows the rotation error (correlation 0.97 on log scales), at 0.9 m per
+  degree: what is matched is about 50 m away, so a pose fitted to it can turn
+  by a degree and shift by a metre and still fit. The graph gives every loop
+  the same 0.2 m and 1 degree.
+- **Agreement does not show it.** Four of the five loops of one frame at
+  238 s were 1.3 to 1.7 m off in the same direction.
+- **The solver stops early.** Its conjugate gradients end before they have
+  converged on graphs of 500 keyframes and more, up to 0.8 m from the
+  solution for some keyframes. Redone offline with the same stopping rule the
+  logged poses come out to 2 micrometres; with a tighter one they match a
+  direct solve. The first step at 238 s, 0.30 to 0.74 m, is this alone: solved
+  fully it is 0.31 m.
+
+The jump of the flight before is probably the first of these: that flight's
+log is gone, but this time too seven of the ten loops back to the take-off at
+116 to 121 s were 1.2 to 2.0 m off in height. The graph dropped those seven.
+
+The logged loops and meetings solved again in other ways, with the error of
+the pose steered on (the flight itself does not change, so what the drones
+would have done differently is not in it):
+
+| | mean of the three | worst, drone 1 | solves that made it over 0.1 m worse |
+| --- | --- | --- | --- |
+| as flown | 0.454 m | 1.31 m | 2 |
+| solved fully | 0.453 m | 1.31 m | 1 |
+| solved fully, loops at twice the noise, same gate | 0.438 m | 1.27 m | 0 |
+| solved fully, loops at four times the noise, same gate | 0.425 m | 1.26 m | 0 |
+| solved fully, no loops of its own | 0.422 m | 1.48 m | 0 |
+
+So the jumps can go, but the mean hardly moves: most of the error is drift
+before the first meeting, which came at 114 to 130 s. Drone 3 was 2.0 m off
+by then.
+
+The flight had 17 meetings, the worst match 0.45 m off, no revisit that
+ended without a match except one left because nothing could be tracked, and
+no collision (5.6 m at the closest). The joint map error was 0.23, 0.25 and
+0.37 m. It saw less than the flight before: 51.9% at 200 s and 54.2% when
+explored, against 60.7% and 67.9%, in the same scene with the same pads. Why
+is not known.
+
+**Flown with the fix** (solved fully, loops at twice the noise):
+
+- The server's 49 solves match a direct solve of the same graph to
+  2 micrometres.
+- None of the 35 corrections without a meeting made the pose steered on worse
+  by more than 0.02 m. One of the 14 with a meeting did, by 0.19 m: drone 3 at
+  145.5 s, when it met drone 1.
+- The mean error steered on was 0.33, 0.43 and 0.38 m, the worst 1.06 m
+  (before: 0.36, 0.35 and 0.65 m, worst 2.05 m). Two flights differ by more
+  than the fix, so this is not its gain. Replayed on this flight's log the old
+  solver gives 0.398 m, solving fully 0.418 m, and the fix 0.380 m, so the
+  mean hardly moves here either. The old solver makes one solve 0.15 m worse,
+  at 174 s; solving fully is enough to avoid it, so this flight does not show
+  that the doubled noise is needed.
+- Joint map error 0.21, 0.47 and 0.23 m (before: 0.23, 0.25 and 0.37 m), so
+  drone 2's map was worse. Why is not known.
+- 56.5% seen at 200 s and 63.3% when explored at 250 s. 11 meetings, one match
+  0.95 m off its neighbour frame dropped by the check, no collision, 6.8 m at
+  the closest.
+- The first meetings came at 117.5 to 135.1 s, with the drones 0.6 to 1.0 m
+  off by then.
 
 ## Decisions
 
