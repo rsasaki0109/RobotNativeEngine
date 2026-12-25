@@ -114,6 +114,8 @@
     <input type="range" id="level"></div>
   <div class="row" id="seed-row"><label for="seed" id="seed-name"></label><output id="seed-out"></output>
     <input type="range" id="seed" min="1" max="20" step="1" value="1"></div>
+  <div class="row" id="people-row"><label for="people" data-i18n="people">People walking around</label><select id="people">
+    <option>0</option><option>1</option><option>2</option><option>3</option></select></div>
   <div class="row"><label for="friction" data-i18n="friction">Grip (friction)</label><output id="friction-out"></output>
     <input type="range" id="friction" min="0.05" max="1.2" step="0.05" value="0.8"></div>
   <div class="buttons">
@@ -126,7 +128,8 @@
   <div id="nav" hidden>
     <h2 data-i18n="h-nav">Its own way</h2>
     <p class="hint" data-i18n="nav-hint">Click the floor or the map to send it there. It finds the way from its LiDAR, legs and IMU alone,
-      mapping as it goes: over steps up to 11 cm, around anything higher. With stairs of 12 cm it looks for the ramp.</p>
+      mapping as it goes: over steps up to 11 cm, around anything higher. With stairs of 12 cm it looks for the ramp.
+    It tells people walking around by how the LiDAR's points move, and goes around them or waits.</p>
     <canvas id="map" class="chart"></canvas>
     <div class="legend">
       <span><i style="background:#8fa3ad"></i><span data-i18n="l-floor">Ground, brighter the higher</span></span>
@@ -188,7 +191,7 @@
   <div class="row"><label for="bench-about" data-i18n="bench-about">Tasks</label>
     <select id="bench-about">
       <option value="gait" data-i18n="ba-gait">Gait (20)</option>
-      <option value="navigation" data-i18n="ba-navigation">Navigation (9)</option>
+      <option value="navigation" data-i18n="ba-navigation">Navigation (13)</option>
     </select></div>
   <div class="row"><label for="bench-runs" data-i18n="bench-runs">Runs of each task</label>
     <select id="bench-runs"><option>1</option><option>3</option><option>5</option></select></div>
@@ -203,10 +206,10 @@
     that grow until it falls. With your own gait connected, it and RNE's walk the same ones. Each run starts a little elsewhere. A
     course succeeds when it reaches the finish in time without a fall; pushes, when it withstands 15 N·s.
     An own gait's run takes a few seconds each.</p>
-  <p class="hint" id="hint-navigation" data-i18n="nav-bench-hint" hidden>Nine tasks in the house: to the hall, upstairs with stairs of 2 to 12 cm, fast, there
-    and back, and to a place that cannot be reached. With your own navigation connected, it and RNE's do the same ones, both on
-    the built-in gait. One succeeds when it says it has arrived within 50 cm of the goal, in time and without a fall; for the
-    place out of reach, when it gives up. Navigating takes 5 to 30 s for each run.</p>
+  <p class="hint" id="hint-navigation" data-i18n="nav-bench-hint" hidden>Thirteen tasks in the house: to the hall, upstairs with stairs of 2 to 12 cm, fast, there
+    and back, with three people walking around, and to a place that cannot be reached. With your own navigation connected, it and RNE's do the same ones, both on
+    the built-in gait. One succeeds when it says it has arrived within 50 cm of the goal, in time, without a fall and
+    without touching anyone; for the place out of reach, when it gives up. Navigating takes 5 to 30 s for each run.</p>
 
   <h2 data-i18n="h-speed">Speed</h2>
   <canvas id="speeds" class="chart"></canvas>
@@ -242,6 +245,7 @@
       <tr class="more"><th data-i18n="t-torque">Hardest-working motor</th><td id="t-torque"></td></tr>
       <tr class="more" id="off-row" hidden><th data-i18n="t-off">Its position is off by</th><td id="t-off"></td></tr>
       <tr><th data-i18n="t-left">To the finish</th><td id="t-left"></td></tr>
+      <tr id="bumps-row" hidden><th data-i18n="t-bumps">Walked into people</th><td id="t-bumps"></td></tr>
       <tr><th data-i18n="t-falls">Falls</th><td id="t-falls"></td></tr>
     </table>
   </div>
