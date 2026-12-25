@@ -116,7 +116,8 @@ controls.
   - **Search:** turn on the spot, explore, then visit the patches of floor the
     camera has not looked at yet. While searching, the arm holds the hand
     camera high (*scan* pose), so it sees over table tops, which the base's
-    camera, 30 cm above the floor, cannot.
+    camera, 30 cm above the floor, cannot. Table tops not yet looked at count too;
+    for something small, those within 3 m come first.
   - **Approach:** the base pose to work from is chosen by driving distance,
     among poses facing the object from which the arm reaches it with a 4 cm
     margin, and from which the upper arm and forearm clear every surface the
