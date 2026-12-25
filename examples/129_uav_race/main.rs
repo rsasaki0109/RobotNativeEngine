@@ -17,7 +17,8 @@
 //!
 //! ```text
 //! cargo run --release -p uav_race --example 129_uav_race -- --smoke
-//! cargo run --release -p uav_race --example 129_uav_race
+//! cargo run --release -p uav_race --example 129_uav_race             # docs/media GIF
+//! cargo run --release -p uav_race --example 129_uav_race -- --film   # 1280x720 frames
 //! ```
 
 mod course;
@@ -35,8 +36,9 @@ use rne_world::Transform3;
 use std::path::PathBuf;
 
 const SIM_HZ: f64 = 200.0;
-/// Rendering samples per second.
-pub(crate) const RECORD_HZ: f64 = 12.0;
+/// Rate at which the race is recorded for the GIF, and for a film.
+const GIF_HZ: f64 = 12.0;
+const FILM_HZ: f64 = 25.0;
 const LAPS: usize = 3;
 /// Radius of a drone, props included.
 pub(crate) const DRONE_RADIUS_M: f64 = 0.22;
@@ -138,10 +140,12 @@ struct Report {
 }
 
 fn main() {
-    let smoke = std::env::args().any(|argument| argument == "--smoke");
+    let flag = |name: &str| std::env::args().any(|argument| argument == name);
+    let (smoke, film) = (flag("--smoke"), flag("--film"));
+    let record_hz = if film { FILM_HZ } else { GIF_HZ };
     let course = Course::build();
     let hazards = hazards::place(&course);
-    let report = race(&course, &hazards, !smoke);
+    let report = race(&course, &hazards, (!smoke).then_some(record_hz));
     print_report(&report, &course);
     check(&report);
     if smoke {
@@ -149,17 +153,17 @@ fn main() {
         return;
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let gif = root.join("docs/media/uav-race.gif");
+    let gif = (!film).then(|| root.join("docs/media/uav-race.gif"));
     render::render_race(
         &course,
         &hazards,
         &report.moments,
         &report.passes,
         &root.join("target/rne-uav-race-frames"),
-        &gif,
+        gif.as_deref(),
+        record_hz,
     )
     .expect("render the race");
-    println!("wrote {}", gif.display());
 }
 
 fn flight(pilot: &Pilot) -> MultirotorFlight {
@@ -245,7 +249,7 @@ fn handicap(drones: &mut [Drone], course: &Course) {
     let _ = course;
 }
 
-fn race(course: &Course, hazards: &[Hazard], record: bool) -> Report {
+fn race(course: &Course, hazards: &[Hazard], record_hz: Option<f64>) -> Report {
     let mut world = World::new();
     let mut drones = spawn(&mut world, course);
     handicap(&mut drones, course);
@@ -259,7 +263,7 @@ fn race(course: &Course, hazards: &[Hazard], record: bool) -> Report {
     let mut passes = Vec::new();
     // Which of each pair is ahead on the course, once both have left.
     let mut ahead: Vec<Vec<Option<bool>>> = vec![vec![None; drones.len()]; drones.len()];
-    let record_every = (SIM_HZ / RECORD_HZ).round() as usize;
+    let record_every = record_hz.map(|hz| (SIM_HZ / hz).round() as usize);
     let mut step = 0_usize;
     while drones.iter().any(|drone| !drone.finished) {
         assert!(step < (300.0 * SIM_HZ) as usize, "the race never finished");
@@ -383,7 +387,7 @@ fn race(course: &Course, hazards: &[Hazard], record: bool) -> Report {
                 }
             }
         }
-        if record && step.is_multiple_of(record_every) {
+        if record_every.is_some_and(|every| step.is_multiple_of(every)) {
             moments.push(Moment {
                 time_s,
                 drones: drones

@@ -8,7 +8,7 @@
 
 use crate::course::{Course, GATES, GATE_OPENING_M};
 use crate::hazards::{Hazard, CABLE_RADIUS_M, MAST_RADIUS_M};
-use crate::{Moment, PILOTS, RECORD_HZ};
+use crate::{Moment, PILOTS};
 use rne_math::{Quat, Transform3 as MathTransform, Vec3};
 use rne_render::{
     Camera, EnvironmentLighting, EnvironmentMap, ImageFrame, PbrMaterial, RenderBackend,
@@ -20,8 +20,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const WIDTH: u32 = 560;
-const HEIGHT: u32 = 315;
+/// Frame size of the GIF, and of a film.
+const GIF_SIZE: (u32, u32) = (560, 315);
+const FILM_SIZE: (u32, u32) = (1280, 720);
 /// Seconds of flight trailed behind each drone.
 const TRAIL_S: f64 = 0.8;
 /// LED colour of each gate, in course order.
@@ -52,19 +53,27 @@ impl Shot {
     }
 }
 
+/// Renders the edit as PNG files, recorded at `record_hz`; with a `gif_path`,
+/// small, and makes the GIF.
 pub(crate) fn render_race(
     course: &Course,
     hazards: &[Hazard],
     moments: &[Moment],
     passes: &[(f64, usize, usize)],
     frames_dir: &Path,
-    gif_path: &Path,
+    gif_path: Option<&Path>,
+    record_hz: f64,
 ) -> std::io::Result<()> {
     let _ = fs::remove_dir_all(frames_dir);
     fs::create_dir_all(frames_dir)?;
     let mut backend = WgpuRenderBackend::new().map_err(std::io::Error::other)?;
     backend.set_environment(night());
-    let mut camera = Camera::new(WIDTH, HEIGHT, 0.85);
+    let (width, height) = if gif_path.is_some() {
+        GIF_SIZE
+    } else {
+        FILM_SIZE
+    };
+    let mut camera = Camera::new(width, height, 0.85);
     camera.far_m = 400.0;
     let still: Option<usize> = std::env::args()
         .skip_while(|argument| argument != "--still")
@@ -75,7 +84,7 @@ pub(crate) fn render_race(
     for hazard in hazards {
         push_mount(&mut arena, hazard);
     }
-    for (frame, (index, shot)) in cut(course, hazards, moments, passes)
+    for (frame, (index, shot)) in cut(course, hazards, moments, passes, record_hz)
         .into_iter()
         .enumerate()
     {
@@ -88,7 +97,7 @@ pub(crate) fn render_race(
         for hazard in hazards {
             push_hazard(&mut scene.items, hazard, moment.time_s);
         }
-        let trail_from = index.saturating_sub((TRAIL_S * RECORD_HZ) as usize);
+        let trail_from = index.saturating_sub((TRAIL_S * record_hz) as usize);
         for (drone, pilot) in PILOTS.iter().enumerate() {
             let trail: Vec<Vec3> = moments[trail_from..=index]
                 .iter()
@@ -114,11 +123,12 @@ pub(crate) fn render_race(
         write_png(
             &frames_dir.join(format!("frame-{frame:03}.png")),
             &output.color.rgba8,
+            (width, height),
         )?;
     }
-    if still.is_some() {
+    let (Some(gif_path), None) = (gif_path, still) else {
         return Ok(());
-    }
+    };
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/encode_gif.py");
     let status = std::process::Command::new("python3")
         .arg(script)
@@ -152,6 +162,7 @@ fn cut(
     hazards: &[Hazard],
     moments: &[Moment],
     passes: &[(f64, usize, usize)],
+    record_hz: f64,
 ) -> Vec<(usize, Shot)> {
     let first_pass = passes.first().map_or(f64::INFINITY, |pass| pass.0);
     let last_pass = passes.last().map_or(0.0, |pass| pass.0);
@@ -194,6 +205,8 @@ fn cut(
             }
         }
     }
+    // Half of the way to the target in a twelfth of a second.
+    let ease = 1.0 - 0.5_f64.powf(12.0 / record_hz);
     let mut eased: Option<Vec3> = None;
     for (index, moment) in moments.iter().enumerate() {
         let t = moment.time_s;
@@ -201,7 +214,7 @@ fn cut(
             || (last_pass - 3.0..last_pass + 1.0).contains(&t);
         if shown {
             let pair = closest_pair(moment);
-            frames.push((index, chase(&mut eased, pair, direction_at(pair))));
+            frames.push((index, chase(&mut eased, ease, pair, direction_at(pair))));
         } else {
             eased = None;
         }
@@ -210,9 +223,9 @@ fn cut(
 }
 
 /// A chase camera 4 m behind `target`, eased so it follows smoothly.
-fn chase(eased: &mut Option<Vec3>, target: Vec3, direction: Vec3) -> Shot {
+fn chase(eased: &mut Option<Vec3>, ease: f64, target: Vec3, direction: Vec3) -> Shot {
     let focus = match eased {
-        Some(previous) => *previous + (target - *previous) * 0.5,
+        Some(previous) => *previous + (target - *previous) * ease,
         None => target,
     };
     *eased = Some(focus);
@@ -234,9 +247,9 @@ fn closest_pair(moment: &Moment) -> Vec3 {
     best.1
 }
 
-fn write_png(path: &Path, rgba: &[u8]) -> std::io::Result<()> {
+fn write_png(path: &Path, rgba: &[u8], size: (u32, u32)) -> std::io::Result<()> {
     let file = fs::File::create(path)?;
-    let mut encoder = png::Encoder::new(file, WIDTH, HEIGHT);
+    let mut encoder = png::Encoder::new(file, size.0, size.1);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder
