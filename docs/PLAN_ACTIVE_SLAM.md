@@ -2327,8 +2327,37 @@ heading more in the graph instead (0.02 degrees per keyframe) helped less and
 weakened the meetings. What is left of the loops' gain is small: the meetings
 do the correcting.
 
-Neither the fixed start nor this limit has been flown yet. The gains rest on
-the simulated IMU, which has no bias and only white noise.
+A full flight with the fixed start and this limit (one flight each, so
+differences prove little):
+
+| drones 1, 2, 3 | two flights before | the flight before | this flight |
+| --- | --- | --- | --- |
+| error steered on | 0.33, 0.43, 0.38 m | 0.21, 0.20, 0.50 m | 0.23, 0.31, 0.14 m |
+| its mean | 0.38 m | 0.30 m | 0.23 m |
+| joint map error | 0.21, 0.47, 0.23 m | 0.21, 0.13, 0.32 m | 0.24, 0.36, 0.11 m |
+| its mean | 0.30 m | 0.22 m | 0.24 m |
+| seen when explored | 63.3% at 250 s | 62.0% at 246 s | 65.2% at 253 s |
+
+No collision, 8.9 m at the closest, 9 meetings. In the first second the VIO is
+now at most 0.016 m off (0.51 m before). Replayed without meetings, this
+flight's mean error is 0.39 m with the tilt limit, 0.42 m without it and 0.41 m
+with the VIO alone; drone 1 gains (0.47 to 0.37 m), drone 3 loses a little
+(0.42 to 0.44 m).
+
+Two things are left:
+
+- Drone 2 never matched another drone's frame itself. All its corrections came
+  from drones 1 and 3 matching frames it had kept long before. Such a match
+  places the old frame, not where the drone is now, and loosely: the one at
+  155.7 s put drone 2's frame from 94 s at 0.50 m, where drone 2 had been 0.12 m
+  off. It still ended drone 2's revisit, 0.3 s after it began, and reset its
+  distance since a meeting. Drone 2 then drifted to 0.6 m. The rule that only
+  a meeting that corrects a drone ends its revisit is not strict enough.
+- The VIO alone still turns by up to 1 degree in 240 s (drone 3), and is 0.9 to
+  1.4 m off by 200 s on two of the drones. The simulated gyro is far better
+  than that, so it comes from the images. The cause is not known.
+
+The gains rest on the simulated IMU, which has no bias and only white noise.
 
 ## Decisions
 
