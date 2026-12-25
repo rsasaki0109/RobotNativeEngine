@@ -10,7 +10,7 @@ use g1_sees_and_jumps::wall::CARRY;
 use rne_core::DeterministicRng;
 
 /// The numbers of a style, and of a [`Carry`].
-const N: usize = VaultStyle::COUNT + 2;
+const N: usize = VaultStyle::COUNT + 4;
 /// Spread of each number, and its range.
 const START: [(f64, f64, f64); VaultStyle::COUNT] = [
     (0.02, 0.0, 0.14),
@@ -36,7 +36,12 @@ const START: [(f64, f64, f64); VaultStyle::COUNT] = [
     (0.2, -0.2, 1.2),
     (0.4, -2.0, 1.2),
 ];
-const CARRYING: [(f64, f64, f64); 2] = [(0.1, 0.8, 2.0), (0.04, 0.1, 0.5)];
+const CARRYING: [(f64, f64, f64); 4] = [
+    (0.1, 0.8, 2.0),
+    (0.04, 0.1, 0.5),
+    (0.1, -0.87, -0.1),
+    (0.03, 0.45, 0.65),
+];
 const CROWD: usize = 28;
 const ELITE: usize = 6;
 /// Walls that every candidate tries, and that the better half goes on to.
@@ -52,6 +57,8 @@ fn changed(by: &[f64; N], high_m: f64) -> (VaultStyle, Carry) {
     let carry = Carry {
         speed_m_s: last(0, CARRY.speed_m_s),
         raise_s: last(1, CARRY.raise_s),
+        ankle_rad: last(2, CARRY.ankle_rad),
+        landing_m: last(3, CARRY.landing_m),
     };
     (VaultStyle::from_array(style), carry)
 }

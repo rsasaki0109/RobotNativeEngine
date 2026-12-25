@@ -19,6 +19,8 @@ pub const BEHIND_M: f64 = 0.62;
 pub const CARRY: Carry = Carry {
     speed_m_s: 1.4,
     raise_s: 0.24,
+    ankle_rad: -0.8,
+    landing_m: 0.55,
 };
 /// The hands to the left and right of the middle.
 pub const HANDS_M: f64 = 0.27;

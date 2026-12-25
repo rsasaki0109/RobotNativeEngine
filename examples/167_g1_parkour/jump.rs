@@ -1,6 +1,7 @@
 //! A two-footed jump: crouch, thrust, flight, landing.
 
 use crate::plant::{upright, Body, State};
+use crate::vault::Carry;
 use crate::walk::{
     hold_rotation, smooth, Foothold, Trace, Walker, FEET, FRICTION, GRAVITY_M_S2, SOLE, SOLE_MIDDLE,
 };
@@ -9,6 +10,8 @@ use rne_wbc::{ComTask, ContactPoint, FrameReference, FrameTask, PostureTask, Who
 
 /// Heights of the center of mass over the soles, in landing and at rest.
 const LANDING_M: f64 = 0.62;
+/// Angle of the ankles while the legs are drawn up.
+pub(crate) const ANKLE_RAD: f64 = -0.3;
 const STAND_M: f64 = 0.672;
 /// Weight of the thighs' roll and yaw while the legs are drawn up in a vault,
 /// against the other joints'.
@@ -155,6 +158,10 @@ pub struct Jump {
     lever: Vec3,
     takeoff_velocity: Vec3,
     phase: Phase,
+    /// Height of the center of mass over the ground that a flight ends at, and
+    /// angle of the ankles in it.
+    landing_m: f64,
+    ankle_rad: f64,
 }
 
 fn middle(feet: &[Foothold; 2]) -> Vec3 {
@@ -225,16 +232,16 @@ pub(crate) fn tip_from(
     (x, v, x * pull(t))
 }
 
-/// Joint targets that draw both legs up to these hip and knee angles.
+/// Joint targets that draw both legs up to these hip, knee and ankle angles.
 pub(crate) fn pull_legs_in(
     body: &Body,
     state: &State,
-    [hip, knee]: [f64; 2],
+    [hip, knee, ankle]: [f64; 3],
     angles: &mut [f64],
     accelerations: &mut [f64],
 ) {
     for side in ["left", "right"] {
-        for (joint, angle) in [("hip_pitch", hip), ("knee", knee), ("ankle_pitch", -0.3)] {
+        for (joint, angle) in [("hip_pitch", hip), ("knee", knee), ("ankle_pitch", ankle)] {
             let dof = body.joint(&format!("{side}_{joint}_link"));
             angles[dof] = angle;
             // Pull the legs in much harder than the rest is held.
@@ -296,6 +303,8 @@ impl Jump {
             crouch_s,
             thrust_s,
             settle_s: SETTLE_S,
+            landing_m: LANDING_M,
+            ankle_rad: ANKLE_RAD,
             lever,
             takeoff_velocity,
             phase: Phase::Crouch,
@@ -330,7 +339,7 @@ impl Jump {
     fn fly(&self, state: &State, t: f64) -> Phase {
         // From here the center of mass only falls: aim the feet by it.
         let ground = middle(&self.goal.to).y;
-        let drop = state.com.y - (ground + LANDING_M);
+        let drop = state.com.y - (ground + self.landing_m);
         let vy = state.com_velocity.y;
         let flight = (vy + (vy * vy + 2.0 * GRAVITY_M_S2 * drop).max(0.0).sqrt()) / GRAVITY_M_S2;
         let tip_s = (LANDING_M / GRAVITY_M_S2).sqrt();
@@ -353,7 +362,8 @@ impl Jump {
     }
 
     /// A jump already in the air at `t`: only its flight and landing are left.
-    pub(crate) fn falling(state: &State, goal: JumpGoal, t: f64) -> Self {
+    /// With `carry` it ends, and holds its ankles, as that says.
+    pub(crate) fn falling(state: &State, goal: JumpGoal, carry: Option<Carry>, t: f64) -> Self {
         let mut jump = Self {
             goal,
             stand: middle(&goal.to),
@@ -362,10 +372,15 @@ impl Jump {
             crouch_s: 0.0,
             thrust_s: 0.0,
             settle_s: SETTLE_S,
+            landing_m: LANDING_M,
+            ankle_rad: ANKLE_RAD,
             lever: Vec3::ZERO,
             takeoff_velocity: state.com_velocity,
             phase: Phase::Crouch,
         };
+        if let Some(carry) = carry {
+            (jump.landing_m, jump.ankle_rad) = (carry.landing_m, carry.ankle_rad);
+        }
         jump.phase = jump.fly(state, t);
         jump
     }
@@ -572,7 +587,7 @@ impl Jump {
             angles[body.joint(&format!("{side}_elbow_link"))] = command.elbow;
         }
         if command.tuck {
-            let legs = [style.hip_rad, style.knee_rad];
+            let legs = [style.hip_rad, style.knee_rad, self.ankle_rad];
             pull_legs_in(body, state, legs, &mut angles, &mut accelerations);
             if self.goal.clear_x_m.is_some() {
                 keep_legs_apart(body, state, &angles, &mut accelerations);
