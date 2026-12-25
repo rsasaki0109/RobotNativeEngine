@@ -764,7 +764,9 @@ function showStatus(s) {
   $('r-crushed').hidden = !s.crushed.length;
   $('v-crushed').textContent = s.crushed.map(itemName).join(', ');
   const [job, jobCls] = jobText(s.job);
-  $('v-job').textContent = s.job ? job : t('j_none');
+  // While it tidies up, what it is doing now is in the title above.
+  const tidied = s.job && s.job.tidy && t('o_tidied').replace('{n}', s.job.tidy.tidied).replace('{of}', s.job.tidy.of);
+  $('v-job').textContent = tidied || (s.job ? job : t('j_none'));
   $('job').textContent = job;
   $('job').className = `job ${jobCls}`;
   if (s.objects.map((o) => o.name).join() !== [...$('item').options].map((o) => o.value).join()) {
