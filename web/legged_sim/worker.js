@@ -188,7 +188,7 @@ function fail(error) {
   postMessage({ type: 'error', message: String(error.message || error) });
 }
 
-const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'setLooks', 'standUp', 'goTo'];
+const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'setLooks', 'standUp', 'goRound', 'addPlace'];
 onmessage = ({ data: m }) => {
   try {
     if (m.type === 'start') start(m.options, m.gait);

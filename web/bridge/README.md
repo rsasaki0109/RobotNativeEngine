@@ -204,7 +204,7 @@ class MyNavigation:
     def __init__(self, start):          # start["lidar"], start["navigation"], start["robot"]
         pass
     def frame(self, frame):             # every 0.1 s
-        info = frame.info               # task, goal, speed, command, resets
+        info = frame.info               # task, goal, later, speed, command, resets
         odometry = frame.array("odometry")   # [50, 7] x y z qx qy qz qw at every step
         points = frame.array("points")       # [m, 4] x y z in the body's frame, and which step
         if info["task"] != "goto":
@@ -235,6 +235,7 @@ Every 0.1 s, `LidarNavigation.frame` goes through these. Replace one and keep th
 | `Movers` | Groups the points that stand up from the ground. A group that stands apart, is no larger than a person and moves is followed, with its speed. Its points go no further. |
 | `Walls` | Matches the walls, 1 to 1.7 m up, to correct the odometry. |
 | `Ground` | The height of the ground in 5 cm cells. What only ground is seen through now is taken off it. |
+| `find_itself` | After a fall: looks around for half a second and searches the pose around the place of the fall at which the walls fit the map. |
 | `plan` | A* over what is low enough to step on, around people and where they will be in a second. |
 | `go` | Follows the path, slows on steps, and slows or stops for someone who would come too near. |
 
@@ -441,9 +442,10 @@ A navigation in `legged_sim` gets these instead:
 | `task` | `"goto"`, or `"idle"`: nothing to do |
 | `task_id` | grows with each task given |
 | `goal` | `[x, y]`, or `null` |
+| `later` | `[[x, y], ...]`: where it goes after that on a round, to plan ahead. Each becomes the `goal` of a task of its own once you say `done` or `failed` |
 | `speed` | how fast to go, in m/s |
 | `command` | `[forward, left, turn rate]` the gait follows now |
-| `resets` | how often the robot was set back on its feet; the map then starts anew, there |
+| `resets` | how often the robot got up or was set back on its feet. The map frame stays, and so do the goals. The odometry goes on from where it fell, but the robot slid up to a metre or two from there, so find it on your map |
 | `arrays` | `[{"name", "dtype", "shape"}, ...]`, as in `robot_sim` |
 
 - `odometry` (`<f8`, `[n, 7]`): the body's x y z qx qy qz qw at each of the frame's *n* IMU
@@ -457,8 +459,7 @@ While the robot lies on the ground or is off the course, no frames are sent.
 - Frames of reference, `legged_sim`: the body's is x forward, y left, z up; the IMU is
   at its origin. At rest and level it measures +9.81 m/s² along z.
   A navigation's goal, odometry, path and pose are in a map frame with z up, which starts on the
-  ground below the body where the program took over, or where the robot was set back on its feet,
-  with x along its heading.
+  ground below the body where the program took over, with x along its heading.
 - Clock, `legged_sim`: from 0. Each frame has every IMU sample since the last. A navigation's
   come every 0.1 s. Latency: none.
 - Frames of reference, `robot_sim`: the base's is x forward, y left, its origin on

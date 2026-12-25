@@ -7,14 +7,18 @@ use crate::nav::{self, Nav};
 use crate::own::{self, Frame, ImuSample, MotorCommand, Reply, Sensors};
 use crate::own_nav::{self, OwnNav};
 use crate::people::{People, Place, MAX_PEOPLE};
+use crate::round::{self, Round};
 use crate::sight::{self, Sight};
 use rne_locomotion::{
-    go2_learning::collision_spheres, GroundFeedback, JointCommand, LocomotionError, Quadruped,
-    QuadrupedTerrainSim, TerrainSimConfig, TrotController, TrotParams, VelocityCommand,
+    go2_learning::{collision_spheres, terrain_height_m},
+    GroundFeedback, JointCommand, LocomotionError, Quadruped, QuadrupedTerrainSim,
+    TerrainSimConfig, TrotController, TrotParams, VelocityCommand,
 };
 use rne_math::{Quat, Vec3};
 use rne_nav::Pose2d;
+use rne_physics::ColliderShape;
 use serde::{Deserialize, Serialize};
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 /// Physics and control step, in seconds.
@@ -30,6 +34,8 @@ const FALLEN_TILT_RAD: f64 = 1.0;
 const FALLEN_HEIGHT_M: f64 = 0.12;
 /// How close to the edge of the course its middle may come, in metres.
 const EDGE_M: f64 = 0.6;
+/// The same in the house, in the walls around it.
+const IN_WALL_M: f64 = 0.2;
 /// It stands still at the start of a run for this long, in seconds.
 const SETTLE_S: f64 = 0.5;
 /// Joint gains while it walks (N·m/rad, N·m·s/rad), and damping alone once it has fallen.
@@ -40,6 +46,8 @@ const SPEED_TAU_S: f64 = 0.36;
 /// The built-in gait starts to step when its body is moved faster than this while it stands.
 const CATCH_SPEED_M_S: f64 = 0.1;
 const GRAVITY_M_S2: f64 = 9.81;
+/// It is set on its feet across no higher step than this, in metres.
+const STAND_STEP_M: f64 = 0.17;
 /// Leg prefixes, in the order everything per leg is given in.
 pub const LEGS: [&str; 4] = ["FL", "FR", "RL", "RR"];
 
@@ -134,6 +142,8 @@ pub struct Status {
     pub estimate: Option<[f64; 2]>,
     /// Navigation, on a course that has it.
     pub nav: Option<NavStatus>,
+    /// The round it is on or was on last.
+    pub round: Option<Round>,
 }
 
 /// What navigation is doing, in the world's frame, which it does not know itself.
@@ -200,6 +210,8 @@ pub struct Sim {
     /// Whether the gait looks at the ground ahead.
     looks: bool,
     pilot: Option<Pilot>,
+    round: Option<Round>,
+    fallen_at_s: f64,
     people: People,
     seed: u64,
     resets: u32,
@@ -222,6 +234,22 @@ struct Pilot {
     drives: bool,
 }
 
+impl Pilot {
+    /// A place of the course on the map.
+    fn on_map(&self, [x, y]: [f64; 2]) -> [f64; 2] {
+        let at = self.map.inverse_transform_point(Vec3::new(x, y, 0.0));
+        [at.x, at.y]
+    }
+
+    /// Tells your own navigation where on the course it goes after the goal.
+    fn set_later(&mut self, places_m: Vec<[f64; 2]>) {
+        let later = places_m.into_iter().map(|at| self.on_map(at)).collect();
+        if let Navigator::Own(nav) = &mut self.nav {
+            nav.set_later(later);
+        }
+    }
+}
+
 /// Who navigates.
 pub enum Navigator {
     /// RNE's.
@@ -235,6 +263,27 @@ impl Navigator {
         match self {
             Self::BuiltIn(nav) => nav.set_goal(goal, speed_m_s),
             Self::Own(nav) => nav.set_goal(goal, speed_m_s),
+        }
+    }
+
+    fn tumble(&mut self, imu: &ImuSample) {
+        match self {
+            Self::BuiltIn(nav) => nav.tumble(imu),
+            Self::Own(nav) => nav.tumble(imu),
+        }
+    }
+
+    fn stand_again(&mut self) {
+        match self {
+            Self::BuiltIn(nav) => nav.stand_again(),
+            Self::Own(nav) => nav.stand_again(),
+        }
+    }
+
+    fn reason(&self) -> Option<&str> {
+        match self {
+            Self::BuiltIn(_) => None,
+            Self::Own(nav) => nav.reason(),
         }
     }
 
@@ -370,6 +419,8 @@ impl Sim {
             senses,
             looks: true,
             pilot: None,
+            round: None,
+            fallen_at_s: 0.0,
             people,
             seed: options.seed,
             resets: 0,
@@ -396,25 +447,72 @@ impl Sim {
     /// Sends it to (`x`, `y`) of the course at `speed` m/s, by its own navigation. False on a
     /// course without.
     pub fn go_to(&mut self, goal_m: [f64; 2], speed: f64) -> bool {
+        if self.phase != Phase::Up || !self.steer_to(goal_m, &[], speed) {
+            return false;
+        }
+        self.round = None;
+        true
+    }
+
+    /// Gives navigation a goal, and the places after it.
+    fn steer_to(&mut self, goal_m: [f64; 2], later: &[[f64; 2]], speed: f64) -> bool {
         let Some(pilot) = &mut self.pilot else {
             return false;
         };
         let [speed, ..] = clamp_command([speed, 0.0, 0.0]);
-        let goal = Vec3::new(goal_m[0], goal_m[1], 0.0);
-        if self.phase != Phase::Up || !goal.is_finite() {
+        if !goal_m.iter().all(|v| v.is_finite()) {
             return false;
         }
-        let goal = pilot.map.inverse_transform_point(goal);
-        pilot.nav.set_goal(Some([goal.x, goal.y]), speed);
+        pilot.nav.set_goal(Some(pilot.on_map(goal_m)), speed);
+        pilot.set_later(later.to_vec());
         pilot.drives = true;
         self.walk = None;
         true
+    }
+
+    /// Sends it to `places_m`, x and y on the course, one after the other at `speed` m/s; see
+    /// [`Round`]. False on a course without navigation, and for places that are none.
+    pub fn go_round(&mut self, places_m: &[[f64; 2]], speed: f64) -> bool {
+        if self.pilot.is_none() || self.phase != Phase::Up {
+            return false;
+        }
+        self.round = Round::new(places_m, speed);
+        self.go_on()
+    }
+
+    /// Adds a place to the end of the round it is on, even while it lies on the ground, or starts one.
+    pub fn add_place(&mut self, place_m: [f64; 2], speed: f64) -> bool {
+        let Some(round) = self.round.as_mut().filter(|round| !round.is_over()) else {
+            return self.go_round(&[place_m], speed);
+        };
+        if !round.add(place_m) {
+            return false;
+        }
+        let later = round.left().skip(1).collect();
+        if let Some(pilot) = &mut self.pilot {
+            pilot.set_later(later);
+        }
+        true
+    }
+
+    /// Sends it to the next place of its round, if there is one.
+    fn go_on(&mut self) -> bool {
+        let Some(round) = &self.round else {
+            return false;
+        };
+        let speed = round.speed;
+        let left: Vec<_> = round.left().collect();
+        match left.split_first() {
+            Some((next, later)) => self.steer_to(*next, later, speed),
+            None => false,
+        }
     }
 
     /// Hands navigation to your own program, or back to the built-in one, either with an empty map
     /// that starts here. False on a course without.
     pub fn set_own_nav(&mut self, own: bool) -> bool {
         self.walk = None;
+        self.round = None;
         self.wanted = [0.0; 3];
         if self.pilot.is_none() {
             return false;
@@ -458,6 +556,7 @@ impl Sim {
     /// ends a walk over the course. All zero makes it stand.
     pub fn drive(&mut self, command: [f64; 3]) {
         self.walk = None;
+        self.round = None;
         self.end_pilot();
         self.wanted = clamp_command(command);
     }
@@ -566,14 +665,16 @@ impl Sim {
         Ok(())
     }
 
-    /// Sets it on its feet where it is, facing the same way.
+    /// Sets it on its feet where it is, or as near as there is room, facing the same way. On a
+    /// round it goes on.
     pub fn stand_up(&mut self) -> Result<(), LocomotionError> {
         if self.phase == Phase::Left {
             return Ok(());
         }
         let state = self.plant.base_state();
         let at = state.position_m;
-        self.plant.reset_standing(at.x, at.y, state.heading_rad())?;
+        let [x, y] = room_to_stand(self.plant.terrain(), [at.x, at.y], state.heading_rad());
+        self.plant.reset_standing(x, y, state.heading_rad())?;
         self.plant.set_pd_gains(GAINS[0], GAINS[1])?;
         self.trot.reset();
         self.phase = Phase::Up;
@@ -586,8 +687,8 @@ impl Sim {
         self.senses.sensors.reset(&self.plant.base_state());
         let q = in_leg_order(&self.go2, self.plant.joint_positions_rad());
         self.senses.sight = Sight::new(&self.go2, q);
-        if let Some(Pilot { nav, .. }) = &self.pilot {
-            self.pilot = Some(self.pilot(matches!(nav, Navigator::Own(_))));
+        if let Some(pilot) = &mut self.pilot {
+            pilot.nav.stand_again();
         }
         if let Some(own) = &mut self.own {
             own.sensors.reset(&self.plant.base_state());
@@ -595,6 +696,7 @@ impl Sim {
             own.estimate = None;
             own.look_s = self.time_s;
         }
+        self.go_on();
         Ok(())
     }
 
@@ -681,6 +783,13 @@ impl Sim {
                     Some(Navigator::Own(nav)) => nav.step(&self.go2, &frame, &imu, &returns),
                     None => {}
                 }
+            }
+        }
+        if let Some(pilot) = self.pilot.as_mut().filter(|_| self.phase == Phase::Fallen) {
+            let sensors = &mut self.senses.sensors;
+            sensors.sample(&self.plant.base_state(), self.time_s);
+            for imu in sensors.take_samples() {
+                pilot.nav.tumble(&imu);
             }
         }
         for leg in 0..4 {
@@ -788,7 +897,13 @@ impl Sim {
             tally.turn_error_rad_s += turn * turn * DT_S;
         }
         let at = state.position_m;
-        let [half_x, half_y] = course::SIZE_M.map(|size| 0.5 * size - EDGE_M);
+        // The house has walls around it: beside one it is still inside.
+        let edge_m = if self.pilot.is_some() {
+            IN_WALL_M
+        } else {
+            EDGE_M
+        };
+        let [half_x, half_y] = course::SIZE_M.map(|size| 0.5 * size - edge_m);
         if at.x.abs() > half_x || at.y.abs() > half_y {
             self.phase = Phase::Left;
             self.walk = None;
@@ -800,11 +915,28 @@ impl Sim {
         {
             self.phase = Phase::Fallen;
             self.falls += 1;
+            self.fallen_at_s = self.time_s;
+            if let Some(round) = &mut self.round {
+                round.fell([at.x, at.y]);
+            }
             self.walk = None;
             self.end_pilot();
             self.stepping = false;
             (self.wanted, self.command) = ([0.0; 3], [0.0; 3]);
             self.plant.set_pd_gains(LIMP_GAINS[0], LIMP_GAINS[1])?;
+        }
+        if self.phase == Phase::Fallen {
+            let lain_s = self.time_s - self.fallen_at_s;
+            if self.round.is_some() && lain_s >= round::GET_UP_AFTER_S {
+                self.stand_up()?;
+            }
+            return Ok(());
+        }
+        if let (Some(round), Some(pilot)) = (&mut self.round, &self.pilot) {
+            let nav = &pilot.nav;
+            if !round.is_over() && round.take(nav.state(), nav.reason(), [at.x, at.y]) {
+                self.go_on();
+            }
         }
         let state = self.pilot.as_ref().map(|pilot| pilot.nav.state());
         if matches!(
@@ -868,12 +1000,10 @@ impl Sim {
                     pose: believed.map(|pose| [pose.x_m, pose.y_m, pose.yaw_rad]),
                     error_m,
                     goal,
-                    reason: match &pilot.nav {
-                        Navigator::Own(nav) => nav.reason().map(str::to_owned),
-                        Navigator::BuiltIn(_) => None,
-                    },
+                    reason: pilot.nav.reason().map(str::to_owned),
                 }
             }),
+            round: self.round.clone(),
         })
     }
 
@@ -903,6 +1033,35 @@ impl Sim {
 /// Position and heading of a body in `state`.
 fn pose(state: &rne_locomotion::BaseState) -> Pose2d {
     Pose2d::new(state.position_m.x, state.position_m.y, state.heading_rad())
+}
+
+/// `at`, or the nearest place around it where a robot with that heading has its feet on no wall
+/// or box, nor beside a drop: on stairs at most.
+fn room_to_stand(terrain: &ColliderShape, at: [f64; 2], heading_rad: f64) -> [f64; 2] {
+    let (sin, cos) = heading_rad.sin_cos();
+    let is_free = |[x, y]: [f64; 2]| {
+        let height_m = |i: i32, j: i32| {
+            let (u, v) = (f64::from(i) * 0.12, f64::from(j) * 0.12);
+            terrain_height_m(terrain, x + cos * u - sin * v, y + sin * u + cos * v)
+        };
+        (-3..=3).all(|i| {
+            (-2..=2).all(|j| {
+                let here_m = height_m(i, j);
+                (i == 3 || (height_m(i + 1, j) - here_m).abs() < STAND_STEP_M)
+                    && (j == 2 || (height_m(i, j + 1) - here_m).abs() < STAND_STEP_M)
+            })
+        })
+    };
+    (0..=12)
+        .flat_map(|ring| {
+            (0..16).map(move |k| {
+                let (sin, cos) = (f64::from(k) * TAU / 16.0).sin_cos();
+                let r = f64::from(ring) * 0.05;
+                [at[0] + r * cos, at[1] + r * sin]
+            })
+        })
+        .find(|&place| is_free(place))
+        .unwrap_or(at)
 }
 
 /// The built-in gait's tuning.
