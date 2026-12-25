@@ -9,8 +9,11 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+path = "lib.rs"
+
 [dependencies]
-g1_parkour = { workspace = true }
+g1_parkour = { path = "../167_g1_parkour", version = "0.4.2" }
 rne_core = { workspace = true }
 rne_math = { workspace = true }
 rne_nav = { workspace = true }

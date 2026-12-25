@@ -141,6 +141,7 @@ members = [
   "examples/167_g1_parkour",
   "examples/168_dog_and_humanoid",
   "examples/169_g1_stepping_stones",
+  "examples/170_g1_sees_and_jumps",
   "examples/79_tsukuba_full_run",
   "examples/80_ssl_adapter_smoke",
   "examples/81_g1_head_splat_background",
@@ -257,7 +258,6 @@ dbg_macro = "deny"
 too_many_lines = "warn"
 
 [workspace.dependencies]
-g1_parkour = { version = "=0.4.2", path = "examples/167_g1_parkour" }
 go2_indoor = { version = "=0.4.2", path = "examples/go2_indoor" }
 # Internal crates use exact release requirements so packaged manifests resolve the
 # same release set from a registry after Cargo removes local paths.

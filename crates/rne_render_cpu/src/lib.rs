@@ -510,10 +510,10 @@ impl Texture {
         })
     }
 
-    /// Bilinear sample with repeat wrapping.
+    /// Bilinear sample with repeat wrapping; `uv` counts rows from the bottom.
     fn sample(&self, uv: [f32; 2]) -> Vec3 {
         let x = uv[0].rem_euclid(1.0) * self.width as f32 - 0.5;
-        let y = uv[1].rem_euclid(1.0) * self.height as f32 - 0.5;
+        let y = (1.0 - uv[1]).rem_euclid(1.0) * self.height as f32 - 0.5;
         let (x0, y0) = (x.floor(), y.floor());
         let (fx, fy) = (x - x0, y - y0);
         let wrap = |v: f32, n: usize| (v as isize).rem_euclid(n as isize) as usize;
