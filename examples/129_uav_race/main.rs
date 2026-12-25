@@ -1,4 +1,5 @@
-//! Four racing drones fly three laps of a gate course at night.
+//! Four racing drones fly three laps of a gate course at night in a city,
+//! around balls that swing across it and bars that turn in it.
 //!
 //! Each drone is a `MultirotorFlight` body: a position loop that commands a
 //! bounded velocity, a velocity loop that commands a bounded acceleration,
@@ -7,10 +8,12 @@
 //! distance ahead, so the position loop asks for the speed its own profile
 //! allows at that point of the lap. The four fly the same course in four
 //! lanes, one per corner of the gate opening, so a faster drone can pass a
-//! slower one without either leaving its lane.
+//! slower one in clear air. A pilot leaves its lane to go around a hazard,
+//! predicted from how it moves (see `hazards`), and comes back for the gate.
 //!
 //! Every gate crossing is checked against the opening: where the drone
-//! crossed the gate's plane, and how much room it had to the frame.
+//! crossed the gate's plane, and how much room it had to the frame. The
+//! distance to every hazard is measured every step.
 //!
 //! ```text
 //! cargo run --release -p uav_race --example 129_uav_race -- --smoke
@@ -18,9 +21,11 @@
 //! ```
 
 mod course;
+mod hazards;
 mod render;
 
 use course::{Course, GATES, GATE_OPENING_M};
+use hazards::{Hazard, Outlook};
 use rne_core::SimDuration;
 use rne_ecs::{spawn_named, Entity, World};
 use rne_math::{Quat, Seconds, Vec3};
@@ -89,6 +94,10 @@ struct Drone {
     entity: Entity,
     pilot: Pilot,
     lane: (f64, f64),
+    /// The offset being flown: the lane, or a way around something.
+    flown: (f64, f64),
+    /// Share of the profile's speed being flown.
+    pace: f64,
     profile: Vec<f64>,
     index: usize,
     progress_m: f64,
@@ -120,6 +129,10 @@ struct Report {
     gates_missed: usize,
     min_gate_clearance_m: f64,
     min_separation_m: f64,
+    /// Closest any prop came to a ball or a bar.
+    min_hazard_room_m: f64,
+    /// How many times a drone flew past a hazard.
+    hazards_passed: usize,
     top_speed_m_s: f64,
     moments: Vec<Moment>,
 }
@@ -127,7 +140,8 @@ struct Report {
 fn main() {
     let smoke = std::env::args().any(|argument| argument == "--smoke");
     let course = Course::build();
-    let report = race(&course, !smoke);
+    let hazards = hazards::place(&course);
+    let report = race(&course, &hazards, !smoke);
     print_report(&report, &course);
     check(&report);
     if smoke {
@@ -138,6 +152,7 @@ fn main() {
     let gif = root.join("docs/media/uav-race.gif");
     render::render_race(
         &course,
+        &hazards,
         &report.moments,
         &report.passes,
         &root.join("target/rne-uav-race-frames"),
@@ -198,6 +213,8 @@ fn spawn(world: &mut World, course: &Course) -> Vec<Drone> {
                 entity,
                 pilot: *pilot,
                 lane,
+                flown: lane,
+                pace: 1.0,
                 profile: course.speed_profile(lateral, 0.6 * pilot.accel_m_s2, pilot.top_m_s),
                 index: start,
                 progress_m: -(course.gate_index[0] as f64 - start as f64).rem_euclid(n as f64)
@@ -228,7 +245,7 @@ fn handicap(drones: &mut [Drone], course: &Course) {
     let _ = course;
 }
 
-fn race(course: &Course, record: bool) -> Report {
+fn race(course: &Course, hazards: &[Hazard], record: bool) -> Report {
     let mut world = World::new();
     let mut drones = spawn(&mut world, course);
     handicap(&mut drones, course);
@@ -237,6 +254,7 @@ fn race(course: &Course, record: bool) -> Report {
     let n = course.len();
     let lap_m = course.length_m();
     let (mut min_separation_m, mut top_speed_m_s) = (f64::INFINITY, 0.0_f64);
+    let (mut min_hazard_room_m, mut hazards_passed) = (f64::INFINITY, 0);
     let mut moments = Vec::new();
     let mut passes = Vec::new();
     // Which of each pair is ahead on the course, once both have left.
@@ -246,7 +264,15 @@ fn race(course: &Course, record: bool) -> Report {
     while drones.iter().any(|drone| !drone.finished) {
         assert!(step < (300.0 * SIM_HZ) as usize, "the race never finished");
         let time_s = step as f64 * dt_s;
-        for drone in &mut drones {
+        let seen: Vec<(Vec3, Vec3)> = drones
+            .iter()
+            .map(|drone| {
+                let pose = world.get::<Transform3>(drone.entity).expect("pose");
+                let flight = world.get::<MultirotorFlight>(drone.entity).expect("flight");
+                (pose.translation, flight.velocity_m_s)
+            })
+            .collect();
+        for (me, drone) in drones.iter_mut().enumerate() {
             let position = world
                 .get::<Transform3>(drone.entity)
                 .expect("pose")
@@ -267,6 +293,28 @@ fn race(course: &Course, record: bool) -> Report {
                 drone.lap_times_s.push(time_s - previous);
                 drone.finished = drone.lap_times_s.len() >= LAPS;
             }
+            if step.is_multiple_of(10) && time_s >= drone.start_s {
+                let rivals: Vec<(Vec3, Vec3)> = seen
+                    .iter()
+                    .enumerate()
+                    .filter(|(other, _)| *other != me)
+                    .map(|(_, state)| *state)
+                    .collect();
+                let flight = world.get::<MultirotorFlight>(drone.entity).expect("flight");
+                (drone.flown, drone.pace) = Outlook {
+                    course,
+                    hazards,
+                    profile: &drone.profile,
+                    index,
+                    position,
+                    flight: *flight,
+                    time_s,
+                    lane: drone.lane,
+                    flown: drone.flown,
+                    rivals: &rivals,
+                }
+                .choose();
+            }
             // Chase a point ahead: the position loop's gain turns the
             // distance into the commanded speed, so the lookahead is the
             // profile speed divided by that gain.
@@ -274,15 +322,13 @@ fn race(course: &Course, record: bool) -> Report {
             let speed = if drone.finished {
                 4.0
             } else {
-                drone.profile[index]
+                drone.pace * drone.profile[index]
             };
-            let lookahead = ((speed / flight.position_gain_s_inv) / 0.1)
-                .round()
-                .max(10.0) as usize;
+            let lookahead = hazards::lookahead(flight, speed);
             let target = if time_s < drone.start_s {
                 drone.pad
             } else {
-                course.at(index + lookahead, drone.lane)
+                course.at(index + lookahead, drone.flown)
             };
             let yaw = heading_yaw(course.tangent[(index + lookahead / 2) % n]);
             command_multirotor(&mut world, drone.entity, target, yaw);
@@ -316,6 +362,16 @@ fn race(course: &Course, record: bool) -> Report {
                 .translation;
             let flight = world.get::<MultirotorFlight>(drone.entity).expect("flight");
             top_speed_m_s = top_speed_m_s.max(flight.velocity_m_s.length());
+            for hazard in hazards {
+                let room = hazard.distance_m(a, time_s + dt_s) - DRONE_RADIUS_M;
+                min_hazard_room_m = min_hazard_room_m.min(room);
+                let (from, to, _) = hazard.capsule(time_s);
+                let before = (seen[i].0 - (from + to) * 0.5).dot(course.tangent[drone.index]);
+                let after = (a - (from + to) * 0.5).dot(course.tangent[drone.index]);
+                if room < 4.0 && before < 0.0 && after >= 0.0 {
+                    hazards_passed += 1;
+                }
+            }
             for other in drones.iter().skip(i + 1) {
                 let b = world
                     .get::<Transform3>(other.entity)
@@ -340,6 +396,8 @@ fn race(course: &Course, record: bool) -> Report {
     }
     let mut report = finish(drones, min_separation_m, top_speed_m_s, moments);
     report.passes = passes;
+    report.min_hazard_room_m = min_hazard_room_m;
+    report.hazards_passed = hazards_passed;
     report
 }
 
@@ -402,6 +460,8 @@ fn finish(
             .map(|drone| drone.min_clearance_m)
             .fold(f64::INFINITY, f64::min),
         min_separation_m,
+        min_hazard_room_m: f64::INFINITY,
+        hazards_passed: 0,
         top_speed_m_s,
         moments,
     }
@@ -434,6 +494,10 @@ fn print_report(report: &Report, course: &Course) {
         report.gates_passed, report.gates_missed, report.min_gate_clearance_m
     );
     println!(
+        "balls and bars passed {} times, closest {:.2} m from the props",
+        report.hazards_passed, report.min_hazard_room_m
+    );
+    println!(
         "net passes {}, closest two drones {:.2} m apart, top speed {:.1} m/s",
         report.overtakes, report.min_separation_m, report.top_speed_m_s
     );
@@ -445,11 +509,16 @@ fn check(report: &Report) {
         report.gates_passed >= PILOTS.len() * GATES.len() * LAPS,
         "a gate was skipped"
     );
-    // Lanes are 0.8 m apart; the closest two drones came was 0.80 m.
+    // The closest two drones came was 0.66 m between centres.
     assert!(
-        report.min_separation_m > 2.0 * DRONE_RADIUS_M + 0.2,
+        report.min_separation_m > 2.0 * DRONE_RADIUS_M + 0.1,
         "two drones came within {:.2} m",
         report.min_separation_m
+    );
+    assert!(
+        report.min_hazard_room_m > 0.05,
+        "a drone hit a ball or a bar: {:.2} m",
+        report.min_hazard_room_m
     );
     // The tightest crossing left 0.56 m between props and frame.
     assert!(report.min_gate_clearance_m > 0.3, "a drone grazed a gate");

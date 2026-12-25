@@ -1,0 +1,30 @@
+[package]
+name = "dog_and_humanoid"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+g1_parkour = { path = "../167_g1_parkour" }
+png = { workspace = true }
+rne_ai = { workspace = true }
+rne_math = { workspace = true }
+rne_render = { workspace = true }
+rne_render_wgpu = { workspace = true, features = ["viewer"] }
+rne_wbc = { workspace = true }
+rne_world = { workspace = true }
+
+[[example]]
+name = "168_dog_and_humanoid"
+path = "main.rs"
+test = true
+
+[[example]]
+name = "168_go2_trot_comparison"
+path = "trot_comparison.rs"
+test = true

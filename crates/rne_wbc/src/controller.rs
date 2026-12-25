@@ -3,10 +3,10 @@
 use crate::contact::{ContactPoint, FrictionCone};
 use rne_dynamics::{
     center_of_mass, com_jacobian, link_motions, mass_matrix, non_linear_effects, ArticulatedModel,
-    DenseMatrix, DynamicsError,
+    DenseMatrix, DynamicsError, LinkMotion,
 };
 use rne_ecs::Entity;
-use rne_math::Vec3;
+use rne_math::{Quat, Vec3};
 use thiserror::Error;
 
 /// Error returned while building or solving a whole-body control problem.
@@ -166,6 +166,123 @@ pub struct BaseAttitudeTask {
     pub desired_angular_acceleration_rad_s2: Vec3,
 }
 
+/// Task on the motion of a point of one link, such as a swinging foot, a hand
+/// or the trunk.
+///
+/// The solve drives the point's linear and the link's angular acceleration
+/// toward these values, in world coordinates. The `Jdot * qd` term is accounted
+/// for, so the values are the accelerations wanted, feedback included;
+/// [`FrameTask::track`] builds them from a reference motion.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameTask {
+    /// Link the task acts on.
+    pub link: Entity,
+    /// Point in the link frame, in meters.
+    pub point_local_m: Vec3,
+    /// Desired linear acceleration of the point, in m/s²; `None` leaves it free.
+    pub linear_acceleration_m_s2: Option<Vec3>,
+    /// Desired angular acceleration of the link, in rad/s²; `None` leaves it free.
+    pub angular_acceleration_rad_s2: Option<Vec3>,
+    /// Weight on the linear rows.
+    pub linear_weight: f64,
+    /// Weight on the angular rows.
+    pub angular_weight: f64,
+}
+
+/// Reference motion of a link frame, in world coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameReference {
+    /// Position of the tracked point, in meters.
+    pub position_m: Vec3,
+    /// Velocity of the tracked point, in m/s.
+    pub velocity_m_s: Vec3,
+    /// Acceleration of the tracked point, in m/s².
+    pub acceleration_m_s2: Vec3,
+    /// Orientation of the link.
+    pub rotation: Quat,
+    /// Angular velocity of the link, in rad/s.
+    pub angular_velocity_rad_s: Vec3,
+}
+
+impl FrameTask {
+    /// Tracks `reference` with a proportional-derivative law on the measured
+    /// `motion` of the link. Both parts use the same gains and weight.
+    pub fn track(
+        link: Entity,
+        point_local_m: Vec3,
+        motion: &LinkMotion,
+        reference: &FrameReference,
+        position_gain_s_inv2: f64,
+        velocity_gain_s_inv: f64,
+        weight: f64,
+    ) -> Self {
+        let pose = motion.world_transform;
+        let lever = pose.rotation * point_local_m;
+        let omega = motion.angular_velocity_world_rad_s;
+        let position = pose.translation + lever;
+        let velocity = motion.linear_velocity_world_m_s + omega.cross(lever);
+        let turn = reference.rotation * pose.rotation.inverse();
+        let turn = if turn.w < 0.0 { -turn } else { turn };
+        Self {
+            link,
+            point_local_m,
+            linear_acceleration_m_s2: Some(
+                reference.acceleration_m_s2
+                    + (reference.position_m - position) * position_gain_s_inv2
+                    + (reference.velocity_m_s - velocity) * velocity_gain_s_inv,
+            ),
+            angular_acceleration_rad_s2: Some(
+                turn.to_scaled_axis() * position_gain_s_inv2
+                    + (reference.angular_velocity_rad_s - omega) * velocity_gain_s_inv,
+            ),
+            linear_weight: weight,
+            angular_weight: weight,
+        }
+    }
+
+    /// Leaves the link's orientation free.
+    #[must_use]
+    pub fn position_only(mut self) -> Self {
+        self.angular_acceleration_rad_s2 = None;
+        self
+    }
+
+    /// Leaves the point's position free.
+    #[must_use]
+    pub fn orientation_only(mut self) -> Self {
+        self.linear_acceleration_m_s2 = None;
+        self
+    }
+}
+
+/// Everything one solve is asked to do. An empty `contacts` is a flight phase:
+/// the base then follows gravity and only the joints and the momentum they
+/// exchange with it can be shaped.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WholeBodyProblem<'a> {
+    /// Active point contacts.
+    pub contacts: &'a [ContactPoint],
+    /// Center-of-mass task.
+    pub com: Option<&'a ComTask>,
+    /// Base angular-acceleration task.
+    pub base_attitude: Option<&'a BaseAttitudeTask>,
+    /// Joint posture task.
+    pub posture: Option<&'a PostureTask>,
+    /// Tasks on link frames.
+    pub frames: &'a [FrameTask],
+    /// Per-joint feed-forward torque reference.
+    pub torque_reference_nm: Option<&'a [f64]>,
+    /// Factor on the posture weight of each actuated joint; all 1 when absent.
+    pub posture_joint_factors: Option<&'a [f64]>,
+    /// Lowest and highest acceleration of each actuated joint, held inside the
+    /// solve; see [`joint_limit_accelerations`].
+    pub joint_acceleration_bounds_rad_s2: Option<&'a [(f64, f64)]>,
+    /// Rate at which a moving contact point is brought to rest, in 1/s. With
+    /// the default of zero a contact is only kept from accelerating, and one
+    /// that slides keeps sliding.
+    pub contact_velocity_gain_s_inv: f64,
+}
+
 /// Result of one whole-body control solve.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WholeBodySolution {
@@ -237,7 +354,6 @@ impl WholeBodyController {
     #[allow(clippy::too_many_arguments)]
     // Index feeds multiple parallel arrays/matrix slots keyed by the same position; an iterator adapter would obscure the indexing.
     #[allow(clippy::needless_range_loop)]
-    #[allow(clippy::too_many_lines)] // TODO(cleanup): split (289/150 lines); see PR body
     pub fn solve_with_torque_reference(
         &self,
         model: &ArticulatedModel,
@@ -249,11 +365,52 @@ impl WholeBodyController {
         posture_task: Option<&PostureTask>,
         torque_reference_nm: Option<&[f64]>,
     ) -> Result<WholeBodySolution, WbcError> {
+        if model.base_dof() == 6 && contacts.is_empty() {
+            return Err(WbcError::NoContacts);
+        }
+        self.solve_problem(
+            model,
+            q,
+            qd,
+            &WholeBodyProblem {
+                contacts,
+                com: com_task,
+                base_attitude: base_attitude_task,
+                posture: posture_task,
+                frames: &[],
+                torque_reference_nm,
+                posture_joint_factors: None,
+                joint_acceleration_bounds_rad_s2: None,
+                contact_velocity_gain_s_inv: 0.0,
+            },
+        )
+    }
+
+    /// Solves a [`WholeBodyProblem`]: every task [`Self::solve`] takes plus
+    /// tasks on link frames, with or without contacts.
+    // Index feeds multiple parallel arrays/matrix slots keyed by the same position; an iterator adapter would obscure the indexing.
+    #[allow(clippy::needless_range_loop)]
+    #[allow(clippy::too_many_lines)] // TODO(cleanup): split; the rows share one set of kinematics
+    pub fn solve_problem(
+        &self,
+        model: &ArticulatedModel,
+        q: &[f64],
+        qd: &[f64],
+        problem: &WholeBodyProblem<'_>,
+    ) -> Result<WholeBodySolution, WbcError> {
+        let WholeBodyProblem {
+            contacts,
+            com: com_task,
+            base_attitude: base_attitude_task,
+            posture: posture_task,
+            frames,
+            torque_reference_nm,
+            posture_joint_factors,
+            joint_acceleration_bounds_rad_s2,
+            contact_velocity_gain_s_inv,
+        } = *problem;
         if model.base_dof() != 6 {
             return Err(WbcError::RequiresFloatingBase);
-        }
-        if contacts.is_empty() {
-            return Err(WbcError::NoContacts);
         }
         if q.iter().chain(qd).any(|value| !value.is_finite()) {
             return Err(WbcError::InvalidInput("configuration is not finite"));
@@ -275,6 +432,27 @@ impl WholeBodyController {
                     expected: nj,
                     provided: posture.desired_joint_positions.len(),
                 });
+            }
+        }
+        if let Some(factors) = posture_joint_factors {
+            if factors.len() != nj || factors.iter().any(|f| !f.is_finite() || *f < 0.0) {
+                return Err(WbcError::InvalidInput(
+                    "posture factors must be one non-negative number per joint",
+                ));
+            }
+        }
+        if let Some(bounds) = joint_acceleration_bounds_rad_s2 {
+            if bounds.len() != nj
+                || bounds.iter().any(|(low, high)| {
+                    !matches!(
+                        low.partial_cmp(high),
+                        Some(std::cmp::Ordering::Less | std::cmp::Ordering::Equal)
+                    )
+                })
+            {
+                return Err(WbcError::InvalidInput(
+                    "joint acceleration bounds must be one ordered pair per joint",
+                ));
             }
         }
         if contacts.iter().any(|contact| !contact.is_valid()) {
@@ -335,13 +513,15 @@ impl WholeBodyController {
             );
         }
 
-        // Contact no-slip: J_c qdd = -bias_c.
+        // Contact no-slip: J_c qdd = -bias_c - gain * J_c qd.
         let contact_scale = self.config.contact_weight.sqrt();
         for (contact, jacobian) in contact_jacobians.iter().enumerate() {
             for component in 0..3 {
                 let mut coefficients = vec![0.0; cols];
                 coefficients[..nv].copy_from_slice(&jacobian[component]);
-                let target = -contact_bias[contact].to_array()[component];
+                let sliding: f64 = jacobian[component].iter().zip(qd).map(|(j, v)| j * v).sum();
+                let target = -contact_bias[contact].to_array()[component]
+                    - contact_velocity_gain_s_inv * sliding;
                 push_row(&mut rows, &mut rhs, coefficients, target, contact_scale);
             }
         }
@@ -363,6 +543,51 @@ impl WholeBodyController {
                 }
                 let target = desired[component] - com_bias[component];
                 push_row(&mut rows, &mut rhs, coefficients, target, scale);
+            }
+        }
+
+        // Link-frame tasks: J qdd = desired - Jdot qd.
+        for task in frames {
+            let link_index =
+                model
+                    .kinematic()
+                    .link_index(task.link)
+                    .ok_or(WbcError::InvalidInput(
+                        "a frame task link is not in the model",
+                    ))?;
+            let jacobian = rne_dynamics::frame_jacobian(model, q, task.link, task.point_local_m)?;
+            let motion = &motions[link_index];
+            let parts = [
+                (
+                    task.linear_acceleration_m_s2,
+                    motion.point_bias_acceleration_m_s2(task.point_local_m),
+                    task.linear_weight,
+                ),
+                (
+                    task.angular_acceleration_rad_s2,
+                    motion.angular_acceleration_world_rad_s2,
+                    task.angular_weight,
+                ),
+            ];
+            for (part, (desired, drift, weight)) in parts.into_iter().enumerate() {
+                let Some(desired) = desired else { continue };
+                if !desired.is_finite() || !weight.is_finite() || weight < 0.0 {
+                    return Err(WbcError::InvalidInput("a frame task is invalid"));
+                }
+                let target = (desired - drift).to_array();
+                for component in 0..3 {
+                    let mut coefficients = vec![0.0; cols];
+                    for column in 0..nv {
+                        coefficients[column] = jacobian.get(3 * part + component, column);
+                    }
+                    push_row(
+                        &mut rows,
+                        &mut rhs,
+                        coefficients,
+                        target[component],
+                        weight.sqrt(),
+                    );
+                }
             }
         }
 
@@ -397,7 +622,14 @@ impl WholeBodyController {
                     + task.velocity_gain_s_inv * (velocity_target - qd[dof]);
                 let mut coefficients = vec![0.0; cols];
                 coefficients[dof] = 1.0;
-                push_row(&mut rows, &mut rhs, coefficients, target, scale);
+                let factor = posture_joint_factors.map_or(1.0, |factors| factors[joint]);
+                push_row(
+                    &mut rows,
+                    &mut rhs,
+                    coefficients,
+                    target,
+                    scale * factor.sqrt(),
+                );
             }
         }
 
@@ -517,8 +749,17 @@ impl WholeBodyController {
                 }
             }
         }
+        if let Some(bounds) = joint_acceleration_bounds_rad_s2 {
+            for (joint, (low, high)) in bounds.iter().enumerate() {
+                lower[model.base_dof() + joint] = *low;
+                upper[model.base_dof() + joint] = *high;
+            }
+        }
         let torque_from_solve = enforce_torques;
-        let solution = if enforce_torques || pyramids.is_some() {
+        let solution = if enforce_torques
+            || pyramids.is_some()
+            || joint_acceleration_bounds_rad_s2.is_some()
+        {
             solve_bounded_least_squares(
                 &rows,
                 &rhs,
@@ -617,7 +858,46 @@ impl WholeBodyController {
     }
 }
 
-fn com_bias_acceleration(model: &ArticulatedModel, motions: &[rne_dynamics::LinkMotion]) -> Vec3 {
+/// Range of a joint, in radians (or meters) and per second.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct JointRange {
+    /// Lowest position.
+    pub lower: f64,
+    /// Highest position.
+    pub upper: f64,
+    /// Highest speed either way.
+    pub speed: f64,
+}
+
+/// Acceleration bounds that keep each joint in its range.
+///
+/// A joint may move toward an end no faster than `approach_s_inv` times the
+/// distance left (nor than its top speed), and is brought back to that speed
+/// at the rate `correct_s_inv`. A joint already past an end is driven back.
+pub fn joint_limit_accelerations(
+    ranges: &[JointRange],
+    positions: &[f64],
+    velocities: &[f64],
+    approach_s_inv: f64,
+    correct_s_inv: f64,
+) -> Vec<(f64, f64)> {
+    ranges
+        .iter()
+        .zip(positions)
+        .zip(velocities)
+        .map(|((range, position), velocity)| {
+            let speed = range.speed.abs();
+            let down = (approach_s_inv * (range.lower - position)).clamp(-speed, speed);
+            let up = (approach_s_inv * (range.upper - position)).clamp(-speed, speed);
+            (
+                correct_s_inv * (down - velocity),
+                correct_s_inv * (up.max(down) - velocity),
+            )
+        })
+        .collect()
+}
+
+fn com_bias_acceleration(model: &ArticulatedModel, motions: &[LinkMotion]) -> Vec3 {
     let mut total_mass = 0.0;
     let mut weighted = Vec3::ZERO;
     for (index, motion) in motions.iter().enumerate() {
@@ -816,6 +1096,15 @@ fn solve_bounded_least_squares(
     let lo: Vec<f64> = (0..cols).map(|i| lower[i] * column_scale[i]).collect();
     let hi: Vec<f64> = (0..cols).map(|i| upper[i] * column_scale[i]).collect();
 
+    if let Some(x) = pivot_bounds(&h, &g, &lo, &hi) {
+        return Some(
+            x.iter()
+                .zip(&column_scale)
+                .map(|(value, scale)| value / scale)
+                .collect(),
+        );
+    }
+
     // Feasible start and its active set.
     let mut x: Vec<f64> = match solve_spd(&h, &g) {
         Some(free) => free
@@ -901,42 +1190,118 @@ fn solve_bounded_least_squares(
     )
 }
 
-/// Solves a small symmetric positive-definite system by Cholesky factorization.
+/// Minimizes `0.5 x'Hx - g'x` in the box by block principal pivoting: every
+/// coordinate on the wrong side of its condition changes sides at once, which
+/// settles in a few solves where moving one at a time takes dozens. The
+/// minimum is unique, so which path finds it does not matter. Returns `None`
+/// when the number of wrong coordinates stops falling; the caller then goes
+/// one coordinate at a time, which always ends.
 #[allow(clippy::needless_range_loop)]
+fn pivot_bounds(h: &[Vec<f64>], g: &[f64], lo: &[f64], hi: &[f64]) -> Option<Vec<f64>> {
+    const PATIENCE: usize = 6;
+    const TOLERANCE: f64 = 1.0e-12;
+    #[derive(Clone, Copy, PartialEq)]
+    enum Side {
+        Free,
+        Low,
+        High,
+    }
+    let cols = g.len();
+    let mut side = vec![Side::Free; cols];
+    let mut x = vec![0.0; cols];
+    let mut fewest = usize::MAX;
+    let mut stalled = 0;
+    while stalled < PATIENCE {
+        let free: Vec<usize> = (0..cols).filter(|&i| side[i] == Side::Free).collect();
+        let held: Vec<usize> = (0..cols).filter(|&i| side[i] != Side::Free).collect();
+        for &i in &held {
+            x[i] = if side[i] == Side::Low { lo[i] } else { hi[i] };
+        }
+        let reduced: Vec<Vec<f64>> = free
+            .iter()
+            .map(|&i| free.iter().map(|&j| h[i][j]).collect())
+            .collect();
+        let rhs: Vec<f64> = free
+            .iter()
+            .map(|&i| g[i] - held.iter().map(|&j| h[i][j] * x[j]).sum::<f64>())
+            .collect();
+        for (&i, value) in free.iter().zip(solve_spd(&reduced, &rhs)?) {
+            x[i] = value;
+        }
+        let mut wrong = 0;
+        for i in 0..cols {
+            let next = match side[i] {
+                Side::Free if x[i] < lo[i] - TOLERANCE * lo[i].abs() => Side::Low,
+                Side::Free if x[i] > hi[i] + TOLERANCE * hi[i].abs() => Side::High,
+                Side::Free => Side::Free,
+                at => {
+                    let gradient = (0..cols).map(|j| h[i][j] * x[j]).sum::<f64>() - g[i];
+                    let outward = if at == Side::Low { -gradient } else { gradient };
+                    if outward > TOLERANCE {
+                        Side::Free
+                    } else {
+                        at
+                    }
+                }
+            };
+            if next != side[i] {
+                side[i] = next;
+                wrong += 1;
+            }
+        }
+        if wrong == 0 {
+            for i in 0..cols {
+                x[i] = x[i].clamp(lo[i], hi[i]);
+            }
+            return Some(x);
+        }
+        if wrong < fewest {
+            fewest = wrong;
+            stalled = 0;
+        } else {
+            stalled += 1;
+        }
+    }
+    None
+}
+
+/// Solves a small symmetric positive-definite system by Cholesky factorization.
 fn solve_spd(matrix: &[Vec<f64>], rhs: &[f64]) -> Option<Vec<f64>> {
     let n = rhs.len();
-    let mut l = vec![vec![0.0; n]; n];
-    for i in 0..n {
-        for j in 0..=i {
-            let mut sum = matrix[i][j];
-            for k in 0..j {
-                sum -= l[i][k] * l[j][k];
+    // Upper factor by rows, each update running along contiguous memory.
+    let mut u: Vec<f64> = matrix.iter().flatten().copied().collect();
+    let mut x = rhs.to_vec();
+    for k in 0..n {
+        let (done, below) = u.split_at_mut((k + 1) * n);
+        let row = &mut done[k * n..];
+        if row[k].is_nan() || row[k] <= 0.0 {
+            return None;
+        }
+        let scale = 1.0 / row[k].sqrt();
+        for value in &mut row[k..] {
+            *value *= scale;
+        }
+        x[k] *= scale;
+        for (offset, target) in below.chunks_exact_mut(n).enumerate() {
+            let i = k + 1 + offset;
+            let factor = row[i];
+            if factor == 0.0 {
+                continue;
             }
-            if i == j {
-                if sum <= 0.0 {
-                    return None;
-                }
-                l[i][i] = sum.sqrt();
-            } else {
-                l[i][j] = sum / l[j][j];
+            for (value, along) in target[i..].iter_mut().zip(&row[i..]) {
+                *value -= factor * along;
             }
+            x[i] -= factor * x[k];
         }
     }
-    let mut y = vec![0.0; n];
-    for i in 0..n {
-        let mut sum = rhs[i];
-        for k in 0..i {
-            sum -= l[i][k] * y[k];
-        }
-        y[i] = sum / l[i][i];
-    }
-    let mut x = vec![0.0; n];
     for i in (0..n).rev() {
-        let mut sum = y[i];
-        for k in i + 1..n {
-            sum -= l[k][i] * x[k];
-        }
-        x[i] = sum / l[i][i];
+        let row = &u[i * n..(i + 1) * n];
+        let known: f64 = row[i + 1..]
+            .iter()
+            .zip(&x[i + 1..])
+            .map(|(a, b)| a * b)
+            .sum();
+        x[i] = (x[i] - known) / row[i];
     }
     Some(x)
 }
@@ -973,6 +1338,51 @@ mod tests {
             "residual {}",
             residual(&solution)
         );
+    }
+
+    #[test]
+    fn block_pivoting_meets_the_optimality_conditions() {
+        let mut seed = 5_u64;
+        let mut random = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) as f64 / f64::from(1_u32 << 30) - 1.0
+        };
+        let mut settled = 0;
+        for _ in 0..50 {
+            let n = 12;
+            let a: Vec<Vec<f64>> = (0..n + 4)
+                .map(|_| (0..n).map(|_| random()).collect())
+                .collect();
+            let h: Vec<Vec<f64>> = (0..n)
+                .map(|i| {
+                    (0..n)
+                        .map(|j| {
+                            a.iter().map(|row| row[i] * row[j]).sum::<f64>()
+                                + if i == j { 0.1 } else { 0.0 }
+                        })
+                        .collect()
+                })
+                .collect();
+            let g: Vec<f64> = (0..n).map(|_| 5.0 * random()).collect();
+            let (lo, hi) = (vec![-0.3; n], vec![0.5; n]);
+            let Some(x) = pivot_bounds(&h, &g, &lo, &hi) else {
+                continue;
+            };
+            settled += 1;
+            for i in 0..n {
+                let gradient = (0..n).map(|j| h[i][j] * x[j]).sum::<f64>() - g[i];
+                if x[i] <= lo[i] {
+                    assert!(gradient >= -1.0e-9);
+                } else if x[i] >= hi[i] {
+                    assert!(gradient <= 1.0e-9);
+                } else {
+                    assert!(gradient.abs() < 1.0e-9, "{gradient}");
+                }
+            }
+        }
+        assert!(settled > 40, "{settled} of 50");
     }
 
     #[test]
@@ -1244,5 +1654,167 @@ mod tests {
             // only weakly regularized, so compare the supporting components.
             assert!((a.y - b.y).abs() < 1.0e-3, "{a:?} vs {b:?}");
         }
+    }
+
+    /// A body carrying one arm on a hinge about its x axis.
+    fn floating_arm() -> (World, ArticulatedModel, Entity) {
+        let (mut world, _, base) = floating_body();
+        let robot = world.get::<Link>(base).expect("link").robot;
+        let arm = spawn_named(&mut world, "arm");
+        let hinge = spawn_named(&mut world, "hinge");
+        world.entity_mut(arm).insert((
+            Link {
+                robot,
+                name: "arm".into(),
+            },
+            Transform3::from_translation_rotation(
+                Vec3::new(0.0, 0.1, 0.0),
+                Transform3::IDENTITY.rotation,
+            ),
+            RigidBody {
+                mass_kg: 0.5,
+                ..RigidBody::default()
+            },
+            RigidBodyInertia {
+                center_of_mass_local_m: Vec3::new(0.0, 0.15, 0.0),
+                ixx_kg_m2: 0.01,
+                ixy_kg_m2: 0.0,
+                ixz_kg_m2: 0.0,
+                iyy_kg_m2: 0.01,
+                iyz_kg_m2: 0.0,
+                izz_kg_m2: 0.01,
+            },
+        ));
+        world.entity_mut(hinge).insert(rne_robot::Joint {
+            robot,
+            kind: rne_robot::JointKind::Revolute,
+            parent_link: base,
+            child_link: arm,
+            limits: rne_robot::JointLimits {
+                lower: -3.0,
+                upper: 3.0,
+                max_velocity: 10.0,
+                max_effort: 50.0,
+            },
+            axis: Vec3::X,
+            position: 0.0,
+            velocity: 0.0,
+        });
+        let model = ArticulatedModel::from_robot(&world, robot).expect("model");
+        assert_eq!(model.nv(), 7);
+        (world, model, arm)
+    }
+
+    #[test]
+    fn a_robot_in_the_air_falls_while_a_frame_task_turns_its_arm() {
+        let (_world, model, arm) = floating_arm();
+        let q = [0.0, 1.0, 0.0, 0.2, 0.1, 0.0, 0.4];
+        let qd = [0.3, -0.2, 0.1, 0.5, -0.4, 0.6, 1.5];
+        let wanted = Vec3::new(3.0, 0.0, 0.0);
+        let task = FrameTask {
+            link: arm,
+            point_local_m: Vec3::ZERO,
+            linear_acceleration_m_s2: None,
+            angular_acceleration_rad_s2: Some(wanted),
+            linear_weight: 0.0,
+            angular_weight: 1.0e2,
+        };
+        let solution = WholeBodyController::new(WholeBodyConfig::default())
+            .solve_problem(
+                &model,
+                &q,
+                &qd,
+                &WholeBodyProblem {
+                    frames: &[task],
+                    ..WholeBodyProblem::default()
+                },
+            )
+            .expect("solve");
+        let fall = solution.com_acceleration_m_s2 - Vec3::new(0.0, -9.81, 0.0);
+        assert!(fall.length() < 1.0e-4, "{fall:?}");
+        // The task is met by moving the joint, not by a wrench from nowhere.
+        let jacobian = rne_dynamics::frame_jacobian(&model, &q, arm, Vec3::ZERO).expect("jacobian");
+        let drift = link_motions(&model, &q, &qd).expect("motions")[1]
+            .angular_acceleration_world_rad_s2
+            .x;
+        let turned: f64 = (0..7)
+            .map(|dof| jacobian.get(3, dof) * solution.joint_acceleration[dof])
+            .sum();
+        assert!(
+            (turned + drift - wanted.x).abs() < 0.05,
+            "{}",
+            turned + drift
+        );
+    }
+
+    #[test]
+    fn a_sliding_contact_is_brought_to_rest_at_the_gain_asked_for() {
+        let (_world, model, arm) = floating_arm();
+        let q = [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.4];
+        let mut qd = [0.0; 7];
+        qd[0] = 0.2;
+        let contacts = [ContactPoint::new(arm, Vec3::ZERO, 1.0)];
+        for gain in [0.0, 30.0] {
+            let solution = WholeBodyController::new(WholeBodyConfig::default())
+                .solve_problem(
+                    &model,
+                    &q,
+                    &qd,
+                    &WholeBodyProblem {
+                        contacts: &contacts,
+                        contact_velocity_gain_s_inv: gain,
+                        ..WholeBodyProblem::default()
+                    },
+                )
+                .expect("solve");
+            let jacobian =
+                rne_dynamics::frame_jacobian(&model, &q, arm, Vec3::ZERO).expect("jacobian");
+            let row = |values: &[f64]| -> f64 {
+                (0..7).map(|dof| jacobian.get(0, dof) * values[dof]).sum()
+            };
+            let (slid, braked) = (row(&qd), row(&solution.joint_acceleration));
+            assert!(slid > 0.1);
+            assert!(
+                (braked + gain * slid).abs() < 0.05,
+                "{braked} against {slid}"
+            );
+        }
+    }
+
+    #[test]
+    fn joint_acceleration_bounds_hold_inside_the_solve() {
+        let (_world, model, _) = floating_arm();
+        let posture = PostureTask {
+            desired_joint_positions: vec![2.0],
+            desired_joint_velocities: None,
+            desired_joint_accelerations: None,
+            position_gain_s_inv2: 400.0,
+            velocity_gain_s_inv: 0.0,
+        };
+        let range = JointRange {
+            lower: -1.0,
+            upper: 0.5,
+            speed: 10.0,
+        };
+        let q = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.45];
+        let qd = [0.0; 7];
+        let bounds = joint_limit_accelerations(&[range], &q[6..], &qd[6..], 20.0, 50.0);
+        assert_relative_eq!(bounds[0].1, 50.0, epsilon = 1.0e-9);
+        let solution = WholeBodyController::new(WholeBodyConfig::default())
+            .solve_problem(
+                &model,
+                &q,
+                &qd,
+                &WholeBodyProblem {
+                    posture: Some(&posture),
+                    joint_acceleration_bounds_rad_s2: Some(&bounds),
+                    ..WholeBodyProblem::default()
+                },
+            )
+            .expect("solve");
+        assert_relative_eq!(solution.joint_acceleration[6], 50.0, epsilon = 1.0e-6);
+        // Past an end the joint is driven back.
+        let past = joint_limit_accelerations(&[range], &[0.6], &[0.0], 20.0, 50.0);
+        assert!(past[0].1 < 0.0);
     }
 }
