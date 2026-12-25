@@ -225,30 +225,31 @@ impl Perception {
         }
     }
 
-    /// Labels what the hand at `h` holds: what is between its fingers, and what is connected with
-    /// that. How far down it reaches is known if the robot took it itself.
+    /// Labels what the hand at `h` holds: what is between its fingers and, if the robot took it
+    /// itself and so knows how far down it reaches, what is connected with that. An outside
+    /// program does not say what it took: what is further from the fingers may be the table.
     fn label_held(&self, image: &mut Depth, h: [f32; 3]) {
-        let (seed_low, low) = match self.held {
-            Some(_) => {
-                let below = self.held_below_m.max(HELD_BELOW_M) + 0.015;
-                (below, below)
+        if self.held.is_none() {
+            for (p, label) in image.base_points.iter().zip(&mut image.labels) {
+                if (p[0] - h[0]).hypot(p[1] - h[1]).hypot(p[2] - h[2]) < IN_HAND_M {
+                    *label = HELD;
+                }
             }
-            None => (IN_HAND_M, HELD_LONG_M),
-        };
-        let within = |i: usize, wide: f32, low: f32| {
+            return;
+        }
+        let below = self.held_below_m.max(HELD_BELOW_M) + 0.015;
+        let within = |i: usize, wide: f32| {
             let p = image.base_points[i];
-            let up = p[2] - h[2];
             image.hit[i]
                 && (p[0] - h[0]).hypot(p[1] - h[1]) < wide
-                && (-low..HELD_LONG_M).contains(&up)
+                && (-below..HELD_LONG_M).contains(&(p[2] - h[2]))
         };
         let mut taken = vec![false; image.hit.len()];
         for start in 0..image.hit.len() {
-            if taken[start] || !within(start, IN_HAND_M, seed_low) {
+            if taken[start] || !within(start, IN_HAND_M) {
                 continue;
             }
-            let all = detect::grow(image, start, &mut taken, |_, b| within(b, HELD_WIDE_M, low));
-            for i in all {
+            for i in detect::grow(image, start, &mut taken, |_, b| within(b, HELD_WIDE_M)) {
                 image.labels[i] = HELD;
             }
         }
@@ -632,6 +633,21 @@ mod tests {
         p.look(&mut image, Pose2d::new(0.0, 0.0, 0.0), 0.0, Some(hand));
         assert!(image.labels.contains(&HELD) && !image.labels.contains(&label(0)));
         assert!(p.memory[0].is_none());
+    }
+
+    #[test]
+    fn what_is_below_the_hand_is_not_in_it() {
+        // For an outside program, which does not say what it took: the floor is no part of it.
+        let mut p = knows(&[RED]);
+        let mut image = from_above(&[([0.6, 0.0], 0.025, RED)]);
+        let hand = [0.6, 0.0, 0.03 - BASE_Z];
+        p.look(&mut image, Pose2d::new(0.0, 0.0, 0.0), 0.0, Some(hand));
+        for (at, label) in image.base_points.iter().zip(&image.labels) {
+            let floor = at[2] + BASE_Z < 0.01 && at[0].hypot(at[1]) > 0.0;
+            let near = (at[0] - 0.6).hypot(at[1]) < IN_HAND_M;
+            assert!(!floor || near || *label != HELD, "{at:?}");
+        }
+        assert!(image.labels.contains(&HELD));
     }
 
     #[test]
