@@ -1219,7 +1219,17 @@ fn swing(city: &PlateauCity, focus: Vec3, yaw: f64, reach: (f64, f64), was: f64)
             let q = focus + Vec3::new(ahead * cos - aside * sin, ahead * sin + aside * cos, 0.0);
             score += f64::from(u8::from(!city.mesh.contains(q) && sees(q, eye)));
         }
-        score - 1.2 * offset.abs() - 1.5 * (offset - was).abs()
+        // Walls close to the camera fill the picture without hiding the robot.
+        let ahead = (focus - eye).normalize();
+        let right = Vec3::new(sin, -cos, 0.0);
+        for across in [-0.7, -0.45, -0.2, 0.2, 0.45, 0.7] {
+            for up in [-0.1, 0.25] {
+                let ray = ahead + right * across + Vec3::new(0.0, 0.0, up);
+                let near = city.mesh.raycast(eye, ray.normalize(), 0.7 * distance);
+                score -= 0.6 * f64::from(u8::from(near.is_some()));
+            }
+        }
+        score - 0.8 * offset.abs() - 1.2 * (offset - was).abs()
     };
     (-7..=7)
         .map(|k| 0.2 * f64::from(k))
