@@ -812,6 +812,12 @@ fn start_server(server: &str, extra: &[String], dir: &Path) -> Server {
                 .map(|d| vec!["--loop-pointwise".to_string(), d.to_string()])
                 .unwrap_or_default(),
         )
+        .args(
+            scale()
+                .loop_sigma_scale
+                .map(|s| vec!["--loop-sigma-scale".to_string(), s.to_string()])
+                .unwrap_or_default(),
+        )
         .args(scale().moving_tracks.then_some("--moving-tracks"))
         .args(extra)
         .stdin(Stdio::piped())
