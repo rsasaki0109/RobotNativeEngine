@@ -4,7 +4,7 @@ Walks the Unitree Go2 of web/legged_sim in numpy alone, from its joints, IMU and
 foot forces. It estimates its speed from the feet on the ground and the
 accelerometer, trots with each foot landing where it catches the speed error,
 and tilts its steps to the slope that its feet have found. It looks at the map of the ground
-that the LiDAR has made, to set its feet beside edges and lift them over steps. Run it,
+that the LiDAR has made, to set its feet beside edges and lift them over steps. After a fall it gets the robot up. Run it,
 then press Connect in web/legged_sim:
 
     python3 -m pip install numpy
@@ -144,8 +144,70 @@ class Ground:
         return flat.all(-1)
 
 
+class GetUp:
+    """Gets the robot up from any lie: folds the legs, rolls over a side onto the belly, and pushes up."""
+
+    FOLDED, STANDING = np.array([0, 1.36, -2.72]), np.array([0, 0.8, -1.5])
+    # Over the right side: seconds, and the hip, thigh and calf of the left and of the right legs.
+    ROLL = [(0.47, [0.44, 2.98, -2.72], [0.48, 1.36, -2.72]),
+            (0.61, [0.44, 3.48, -0.98], [0.48, 2.34, -2.72]),
+            (0.60, [0.51, 3.48, -0.98], [-1.04, 2.34, -1.42]),
+            (0.60, FOLDED, FOLDED)]
+
+    def __init__(self, q, dt):
+        self.dt, self.q, self.tries = dt, q, 0
+        self.over_left = False
+        self.plan = []
+        self.fold()
+
+    def go(self, seconds, *legs):
+        """Adds a pose to go to: of all legs, or of the left and the right ones."""
+        left, right = (np.array(leg, float) for leg in (legs[0], legs[-1]))
+        if self.over_left:
+            left, right = right * [-1, 1, 1], left * [-1, 1, 1]
+        self.plan.append((seconds, np.stack([left, right, left, right])))
+
+    def fold(self):
+        self.plan.clear()
+        self.go(0.7, self.FOLDED)
+        self.go(0.4, self.FOLDED)
+        self.begin()
+
+    def begin(self):
+        self.start, self.time = self.q, 0.0
+
+    def frame(self, up):
+        """The motors' commands; `up` is the direction up in the body's frame."""
+        seconds, pose = self.plan[0]
+        self.time += self.dt
+        self.q = self.start + (pose - self.start) * min(1, self.time / seconds)
+        if self.time >= seconds:
+            self.plan.pop(0)
+            self.begin()
+            if not self.plan:
+                self.think(up)
+        return {"q": self.q.ravel(), "kp": KP, "kd": KD}
+
+    def think(self, up):
+        if up[2] > 0.8 and np.allclose(self.q, self.STANDING):
+            self.go(0.2, self.STANDING)  # up: the simulator sees it, too
+        elif up[2] > 0.8:
+            self.go(1.0, self.STANDING)
+            self.go(1.0, self.STANDING)
+        elif np.allclose(self.q, self.STANDING):
+            self.fold()
+        else:
+            # To the side it leans to, and if that did not do, to the other.
+            self.over_left = not self.over_left if self.tries else up[1] < -0.1
+            self.tries += 1
+            for pose in self.ROLL:
+                self.go(*pose)
+            self.go(0.7, self.FOLDED)
+
+
 class Trot:
     rate_hz = 100
+    gets_up = True  # is asked after a fall, too
 
     def __init__(self, start):
         robot = start["robot"]
@@ -155,6 +217,7 @@ class Trot:
         self.dt = 1 / self.rate_hz
         self.resets = 0
         self.ground = Ground(start["ground"])
+        self.rise = None  # while it gets up
         self.reset()
 
     def reset(self):
@@ -182,6 +245,10 @@ class Trot:
             self.reset()
         q, dq = (np.reshape(info[key], (4, 3)) for key in ("q", "dq"))
         body = rotation(info["attitude"])
+        if info["getting_up"]:
+            self.rise = self.rise or GetUp(q, self.dt)
+            return self.rise.frame(body[2])
+        self.rise = None
         heading = math.atan2(body[1, 0], body[0, 0])
         c, s = math.cos(heading), math.sin(heading)
         tilt = np.array([[c, s, 0], [-s, c, 0], [0, 0, 1]]) @ body  # body to level frame

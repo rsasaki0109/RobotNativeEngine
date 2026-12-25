@@ -17,22 +17,23 @@ const JA = {
   walk: 'ゴールまで歩く', stop: '止まる', restart: '最初から',
   'h-drive': '操縦', speed: '歩く速さ', 'turn-left': '左を向く', 'turn-right': '右を向く', forward: '前', 'back-up': '後ろ', left: '左', right: '右',
   'drive-hint': 'ボタンを押し続けるか、W A S D で歩き、Q E で向きを変えます。矢印キーでも歩いて曲がれます。',
-  'h-push': '押す', push: '強さ', 'push-left': '左へ', 'push-right': '右へ', 'push-front': '前へ', 'push-back': '後ろへ', 'stand-up': '立たせる',
+  'h-push': '押す', push: '強さ', 'push-left': '左へ', 'push-right': '右へ', 'push-front': '前へ', 'push-back': '後ろへ', 'throw-down': '投げ倒す', 'get-up': '起き上がる', 'stand-up': '立った姿勢で置き直す',
+  'fall-hint': '投げ倒すと、力の抜けた体がいろいろな向きで落ちます。起き上がるときに使うのは自分のモーターとセンサーだけです。5 回試してだめなら、立った姿勢で置き直します。',
   'h-gait': '歩き方', 'l-gait': '帯は足が地面に着いている間（直近 3 秒）', lift: '足を上げる高さ', looks: '先の地面を LiDAR で見る', 'looks-about': '見ると、段の角を避けて足を置き、段より高く足を上げます。外すと、足が当たって初めて段に気づきます。自作の歩行にも、外すと地図を送りません。どちらも、本当の位置や速さは使いません。', period: '1 歩の周期',
   'h-speed': '速度', 'l-asked': '指示', 'l-measured': '実際', 'l-span': '前向き、直近 10 秒',
   'h-own': '自作プログラム', 'own-url': 'アドレス', own_connect: '接続', own_disconnect: '切断', 'own-protocol': 'プロトコル', 'l-estimate': '自作の推定',
   'own-hint': '手元のプログラムに、内蔵の歩行か自律移動の代わりをしてもらいます。歩行には、関節・IMU・足裏の力を毎秒最大 500 回と、LiDAR から作った足元の高さの地図を毎秒最大 20 回送り、12 個のモーターを動かしてもらいます。自律移動（「家」だけ）には、関節などに加えて LiDAR の点と行き先を 0.1 秒ごとに送り、歩く速さと向きを内蔵の歩行に指示してもらいます。どちらにも正しい位置や速度は送りません。試すには、1 つ目と、残りのどちらかを同じフォルダに保存し、後のほうを実行します（numpy が必要）:',
   own_off: '内蔵の歩行と自律移動が動かします。', own_house: '道を決めるプログラムは、LiDAR を使える「家」のコースだけで動きます。コースを「家」にして、もう一度接続してください。', own_connecting: '接続中… シミュレーションは待っています。', own_gait: '{name} が歩かせています（毎秒 {hz} 回、返事は {ms} ms）。', own_navigation: '{name} が道を決めています（毎秒 {hz} 回、返事は {ms} ms）。',
-  n_failed: 'あきらめました。', 'bench-about': '課題', 'ba-gait': '歩行（20）', 'ba-navigation': '自律移動（16）',
+  n_failed: 'あきらめました。', 'bench-about': '課題', 'ba-gait': '歩行（24）', 'ba-navigation': '自律移動（16）',
   'nav-bench-hint': '「家」での 16 の課題です。1 階の広間へ、2〜12 cm の階段の家で 2 階へ、速く、往復、3 人が歩き回る中を、たどり着けない場所へ、3 か所の巡回（1 台だけ、3 人が歩き回る中、途中で 2 回押し倒される）があります。人に触れたら失敗です。自作の自律移動を接続していると、同じ課題を自作と RNE の両方が、どちらも内蔵の歩行で行います。時間内に転ばず（押し倒される巡回を除く）、ゴールから 50 cm 以内で「着いた」と言えば成功です。たどり着けない場所では、あきらめれば成功です。1 回に 5〜30 秒かかります。',
   b_time: '時間', b_goal: 'ゴールとのずれ', b_position: '自己位置のずれ', o_gave_up: 'あきらめた', o_elsewhere: '違う場所で着いたと判断', o_finished: '着けないのに着いたと判断',
   'n_hall': '広間へ', 'n_up-2': '2 階へ（2 cm）', 'n_up-6': '2 階へ（6 cm）', 'n_up-8': '2 階へ（8 cm）', 'n_up-10': '2 階へ（10 cm）', 'n_up-12': '2 階へ（12 cm）', 'n_up-fast': '2 階へ速く', 'n_round-trip': '往復（8 cm）', 'n_people-hall': '人あり: 広間へ', 'n_people-up-6': '人あり: 2 階へ（6 cm）', 'n_people-up-10': '人あり: 2 階へ（10 cm）', 'n_people-round-trip': '人あり: 往復（8 cm）', n_nowhere: '着けない場所へ', n_round: '3 か所の巡回', 'n_people-round': '人あり: 3 か所の巡回', 'n_pushed-round': '押し倒される巡回',
   'in-turn': 'クリックした順に回る', n_down: '転びました。起き上がって続けます。', n_round_over: '巡回が終わりました: {n} か所のうち {k} か所に着きました。',
   s_next: '向かっています', s_later: 'これから', s_arrived: '着きました（ずれ {d} cm）', s_no_way: '道が見つからず、飛ばしました', s_stuck: '近づけず、飛ばしました', s_failed: 'あきらめて、飛ばしました', s_fell: '何度も転んだので、飛ばしました', s_falls: '転倒 {n}',
   'h-bench': '評価', 'bench-runs': '課題ごとの回数', bench_start: '評価を始める', bench_stop: '評価をやめる', 'bench-save': '結果を保存 (JSON)',
-  'bench-hint': '20 の課題です。指示どおりに動く、だんだん難しくなるコースを歩く、横から押される（転ぶまで強くなる）、の 3 種類です。自作の歩行を接続していると、同じ課題を自作と RNE の両方が行います。出発位置は毎回少し変わります。コースは時間内に転ばずゴールすれば成功、押しは 15 N·s まで耐えれば成功です。自作は 1 回に数秒かかります。',
+  'bench-hint': '24 の課題です。指示どおりに動く、だんだん難しくなるコースを歩く、横から押される（転ぶまで強くなる）、投げ倒されて起き上がる、の 4 種類です。自作の歩行を接続していると、同じ課題を自作と RNE の両方が行います。出発位置は毎回少し変わります。コースは時間内に転ばずゴールすれば成功、押しは 15 N·s まで耐えれば成功、起き上がりは 3 回とも自力で立てば成功です。自作は 1 回に数秒かかります。',
   b_running: '{i}/{n}: {task}（{who}）', b_own: '自作', b_rne: 'RNE', b_done: '評価が終わりました', b_stopped: '途中でやめました', b_all: '全体: 成功', b_error: '指示とのずれ', b_cost: '移動の仕事量', b_push: '耐えた押し', b_bad: '成功しなかったもの: ',
-  k_commands: '指示どおりに動く', k_fast: '平地を速く', k_slippery: '滑る床', 'k_push-standing': '立って押される', 'k_push-walking': '歩いて押される',
+  k_commands: '指示どおりに動く', k_fast: '平地を速く', k_slippery: '滑る床', 'k_push-standing': '立って押される', 'k_push-walking': '歩いて押される', k_get_up: '起き上がる', b_get_up: '起き上がる時間',
   o_fallen: '転倒', o_left: 'コースの外', o_timeout: '時間切れ', o_done: '指示とのずれが大きい', o_error: 'プログラムの失敗',
   'h-sim': 'シミュレーション', rate: '再生速度', follow: 'ロボットを追う', forces: '地面からの力を表示',
   note: '物理と歩行は、RNE の Rust クレート rne_locomotion を WebAssembly にしたものです。ロボットは 12 個の関節モーターだけで、トルクの上限内で動き、足は摩擦だけで踏ん張ります。内蔵の歩行が頼るのは、ノイズのある関節・IMU・足裏・LiDAR の値だけです。同じ設定なら同じ結果になります。',
@@ -42,7 +43,8 @@ const JA = {
   n_idle: '行き先を待っています。', n_walking: '行き先へ歩いています。', n_arrived: '着きました。', n_no_way: 'そこへ行ける道が見つかりません。', n_stuck: '近づけないので、あきらめました。',
   walk_house: '2 階の奥の部屋へ', c_flat: '平地', c_rough: 'でこぼこ', c_slope: '坂', c_blocks: '段差', c_stairs: '階段', c_house: '家（自律移動）',
   v_rough: 'でこぼこの大きさ', v_slope: '坂の角度', v_blocks: '段の高さ', v_stairs: '1 段の高さ', v_house: '階段 1 段の高さ',
-  s_loading: '読み込み中…', s_standing: '立っています', s_walking: '歩いています', s_course: 'ゴールへ歩いています', s_fallen: '転びました', s_left: 'コースの外に出ました', s_paused: '一時停止中',
+  s_loading: '読み込み中…', s_standing: '立っています', s_walking: '歩いています', s_course: 'ゴールへ歩いています', s_fallen: '転びました', s_getting_up: '起き上がっています', s_left: 'コースの外に出ました', s_paused: '一時停止中',
+  r_placed: '自力で起き上がれなかったので、立った姿勢で置き直しました。',
   r_finished: 'ゴールしました: {t} 秒', r_fallen: '転びました（ゴールまで {d} m）', r_left: 'コースの外に出ました。「最初から」で戻ります。',
   pause: '一時停止', resume: '再開', FL: '左前', FR: '右前', RL: '左後', RR: '右後',
 };
@@ -51,7 +53,9 @@ const EN = {
   n_idle: 'It waits for a place to go.', n_walking: 'On its way.', n_arrived: 'It is there.', n_no_way: 'It finds no way there.', n_stuck: 'It got no nearer and gave up.',
   c_flat: 'Flat', c_rough: 'Bumps', c_slope: 'Slope', c_blocks: 'Steps', c_stairs: 'Stairs', c_house: 'House (finds its way)',
   v_rough: 'Size of the bumps', v_slope: 'Angle', v_blocks: 'Height of a step', v_stairs: 'Height of a stair', v_house: 'Height of a stair',
-  s_loading: 'Loading…', s_standing: 'Standing', s_walking: 'Walking', s_course: 'Walking to the finish', s_fallen: 'Fallen', s_left: 'Off the course', s_paused: 'Paused',
+  s_loading: 'Loading…', s_standing: 'Standing', s_walking: 'Walking', s_course: 'Walking to the finish', s_fallen: 'Fallen', s_getting_up: 'Getting up', s_left: 'Off the course', s_paused: 'Paused',
+  'stand-up': 'Set it on its feet',
+  r_placed: 'It could not get up by itself and was set on its feet.',
   r_finished: 'Finished in {t} s', r_fallen: 'Fell {d} m from the finish', r_left: 'It walked off the course. “Start over” puts it back.',
   own_connect: 'Connect', own_disconnect: 'Disconnect', own_off: 'The built-in gait and navigation have it.', own_house: 'This program navigates, and only the house has a LiDAR to navigate by. Choose that course and connect again.', own_connecting: 'Connecting… the simulation waits.',
   own_gait: '{name} walks it, {hz} times a second. It answers in {ms} ms.', own_navigation: '{name} finds the way, {hz} times a second. It answers in {ms} ms.',
@@ -61,7 +65,7 @@ const EN = {
   s_next: 'on its way', s_later: 'later', s_arrived: 'was there ({d} cm off)', s_no_way: 'left out: no way there', s_stuck: 'left out: it got no nearer', s_failed: 'left out: it gave up', s_fell: 'left out: it fell too often', s_falls: 'falls: {n}',
   bench_start: 'Run the evaluation', bench_stop: 'Stop the evaluation', b_running: '{i} of {n}: {task} ({who})', b_own: 'yours', b_rne: 'RNE', b_done: 'The evaluation is done', b_stopped: 'Stopped before the end',
   b_all: 'All: successes', b_error: 'Off the command', b_cost: 'Cost of transport', b_push: 'Push withstood', b_bad: 'Not successful: ',
-  k_commands: 'Follow commands', k_fast: 'Fast', k_slippery: 'Slippery', 'k_push-standing': 'Pushed, standing', 'k_push-walking': 'Pushed, walking',
+  k_commands: 'Follow commands', k_fast: 'Fast', k_slippery: 'Slippery', 'k_push-standing': 'Pushed, standing', 'k_push-walking': 'Pushed, walking', k_get_up: 'Get up', b_get_up: 'Time to get up',
   o_fallen: 'fell', o_left: 'left the course', o_timeout: 'out of time', o_done: 'did not follow', o_error: 'the program failed',
   pause: 'Pause', resume: 'Resume', FL: 'FL', FR: 'FR', RL: 'RL', RR: 'RR',
 };
@@ -379,7 +383,7 @@ function goTo(x, y) {
   const adds = inTurn();
   // On a round it gets up by itself.
   const onRound = status.round && nextStop(status.round.stops) >= 0;
-  if (status.phase === 'fallen' && !(adds && onRound)) call('standUp');
+  if (status.phase === 'fallen' && !(adds && onRound)) call('getUp');
   result = null;
   if (adds) call('addPlace', x, y, number('speed'));
   else call('goRound', [x, y], number('speed'));
@@ -562,7 +566,10 @@ function readFrame(m) {
   own.ms = m.answerMs;
   if (!before) lookAtRobot();
   if (status.finished_s !== null && !(before && before.finished_s !== null)) result = 'finished';
-  if (status.phase !== 'up' && !(status.phase === 'fallen' && status.round) && !(before && before.phase === status.phase)) result = status.phase;
+  if (status.phase === 'left' || (status.phase === 'fallen' && !status.round)) {
+    if (!(before && before.phase === status.phase)) result = status.phase;
+  } else if (status.phase === 'up' && result === 'fallen') result = null;
+  if (before && status.placed > before.placed) result = 'placed';
   if (status.nav && !status.nav.goal) way.geometry.setDrawRange(0, 0);
   history10s.push(...m.samples);
   while (history10s.length && history10s[0].time < status.time_s - 10) history10s.shift();
@@ -596,7 +603,8 @@ function showStatus() {
     own.shown = s.time_s;
     showOwn();
   }
-  $('stand-up').disabled = s.phase === 'left' || !!(bench && bench.running);
+  $('stand-up').textContent = t(s.phase === 'fallen' ? 'get-up' : 'stand-up');
+  $('stand-up').disabled = $('throw-down').disabled = s.phase === 'left' || !!(bench && bench.running);
   $('walk').classList.toggle('on', s.on_course);
 }
 
@@ -606,7 +614,7 @@ function showRound(s) {
   const next = nextStop(stops);
   let line = [t(`n_${s.nav.state}`), s.nav.reason].filter(Boolean).join(' ');
   let look = { arrived: 'good', no_way: 'bad', stuck: 'bad', failed: 'bad' }[s.nav.state] ?? '';
-  if (next >= 0 && s.phase === 'fallen') [line, look] = [t('n_down'), 'bad'];
+  if (next >= 0 && (s.phase === 'fallen' || s.phase === 'getting_up')) [line, look] = [t('n_down'), 'bad'];
   else if (stops.length > 1 && next < 0) {
     const there = stops.filter((stop) => stop.outcome === 'arrived').length;
     line = t('n_round_over').replace('{n}', stops.length).replace('{k}', there);
@@ -677,7 +685,7 @@ $('restart').onclick = start;
 $('walk').onclick = () => {
   if (!status) return;
   if (status.phase === 'left' || (!status.nav && status.position_m[0] > about.finish_x_m)) start();
-  else if (status.phase === 'fallen') call('standUp');
+  else if (status.phase === 'fallen') call('getUp');
   result = null;
   call('walkCourse', number('speed'));
 };
@@ -702,7 +710,12 @@ $('pushes').onclick = ({ target }) => {
     direction: new Vector3(Math.cos(a) * forward - Math.sin(a) * left, Math.sin(a) * forward + Math.cos(a) * left, 0),
   };
 };
-$('stand-up').onclick = () => { call('standUp'); result = null; };
+$('stand-up').onclick = () => {
+  if (!status) return;
+  call(status.phase === 'fallen' ? 'getUp' : 'standUp');
+  result = null;
+};
+$('throw-down').onclick = () => { if (status) call('throwDown', 100 * number('seed') + status.falls); };
 $('in-turn').onclick = () => {
   const on = $('in-turn').classList.toggle('on');
   $('in-turn').setAttribute('aria-pressed', on);
@@ -811,7 +824,7 @@ function showBench() {
     const s = summarize(results, n, task);
     if (!s.runs) return '–';
     if (navigates) return { text: `${count(s).text} · ${value(s.time_s, 0, ' s')}`, bad: count(s).bad };
-    const more = s.withstood_n_s !== null ? value(s.withstood_n_s, 1, ' N·s') : value(s.speed_error_m_s && s.speed_error_m_s * 100, 1, ' cm/s');
+    const more = s.get_up_s !== null ? value(s.get_up_s, 1, ' s') : s.withstood_n_s !== null ? value(s.withstood_n_s, 1, ' N·s') : value(s.speed_error_m_s && s.speed_error_m_s * 100, 1, ' cm/s');
     return { text: `${count(s).text} · ${more}`, bad: count(s).bad };
   };
   const head = document.createElement('thead');
@@ -830,6 +843,7 @@ function showBench() {
       row(t('b_error'), sums.map((s) => value(s.speed_error_m_s && s.speed_error_m_s * 100, 1, ' cm/s'))),
       row(t('b_cost'), sums.map((s) => value(s.cost, 2, ''))),
       row(t('b_push'), sums.map((s) => value(s.withstood_n_s, 1, ' N·s'))),
+      row(t('b_get_up'), sums.map((s) => value(s.get_up_s, 1, ' s'))),
     ]),
   );
   total.firstChild.className = 'total';

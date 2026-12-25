@@ -259,6 +259,8 @@ def _session(ws, factory, name):
         ready["tasks"] = list(estimator.tasks)
     if getattr(estimator, "rate_hz", None):
         ready["rate_hz"] = estimator.rate_hz
+    if getattr(estimator, "gets_up", False):
+        ready["gets_up"] = True
     ws.send_json(ready)
     frames = 0
     try:

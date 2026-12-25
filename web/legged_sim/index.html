@@ -165,7 +165,9 @@
     <button type="button" data-push="1,0" data-i18n="push-front">Forward</button>
     <button type="button" data-push="-1,0" data-i18n="push-back">Backward</button>
   </div>
-  <div class="buttons"><button type="button" id="stand-up" data-i18n="stand-up">Set it back on its feet</button></div>
+  <div class="buttons"><button type="button" id="throw-down" data-i18n="throw-down">Throw it down</button><button type="button" id="stand-up" data-i18n="get-up">Get up</button></div>
+  <p class="hint" data-i18n="fall-hint">Thrown down, it drops limp and turned any way. It gets up by its own motors and sensors alone. After five
+    tries that fail it is set on its feet.</p>
 
   <h2 data-i18n="h-gait">Gait</h2>
   <canvas id="gait" class="chart"></canvas>
@@ -194,7 +196,7 @@
   <h2 data-i18n="h-bench">Evaluation</h2>
   <div class="row"><label for="bench-about" data-i18n="bench-about">Tasks</label>
     <select id="bench-about">
-      <option value="gait" data-i18n="ba-gait">Gait (20)</option>
+      <option value="gait" data-i18n="ba-gait">Gait (24)</option>
       <option value="navigation" data-i18n="ba-navigation">Navigation (16)</option>
     </select></div>
   <div class="row"><label for="bench-runs" data-i18n="bench-runs">Runs of each task</label>
@@ -206,9 +208,10 @@
   <p class="job" id="bench-state" aria-live="polite"></p>
   <table class="bench" id="bench-table" hidden></table>
   <p class="hint" id="bench-bad"></p>
-  <p class="hint" id="hint-gait" data-i18n="bench-hint">Twenty tasks: following commands, courses of rising difficulty, and pushes from the side
-    that grow until it falls. With your own gait connected, it and RNE's walk the same ones. Each run starts a little elsewhere. A
-    course succeeds when it reaches the finish in time without a fall; pushes, when it withstands 15 N·s.
+  <p class="hint" id="hint-gait" data-i18n="bench-hint">Twenty-four tasks: following commands, courses of rising difficulty, pushes from the side
+    that grow until it falls, and getting up after being thrown down. With your own gait connected, it and RNE's walk the same ones. Each run starts a little elsewhere. A
+    course succeeds when it reaches the finish in time without a fall; pushes, when it withstands 15 N·s;
+    getting up, when it does so by itself all three times.
     An own gait's run takes a few seconds each.</p>
   <p class="hint" id="hint-navigation" data-i18n="nav-bench-hint" hidden>Sixteen tasks in the house: to the hall, upstairs with stairs of 2 to 12 cm, fast, there
     and back, with three people walking around, to a place that cannot be reached, and on a round through three places: alone, among people, and pushed over twice. With your own navigation connected, it and RNE's do the same ones, both on
