@@ -30,6 +30,10 @@ const IMU_GRADES = {
     gyroScale: [0.008, -0.006, 0.01], accelScale: [0.005, -0.004, 0.003], misalign: 0.005,
   },
 };
+/** The noise visloc-rs's phone page tells the VIO (bindings/wasm/web/profiles.js
+ * there): far above the sensor's own, to cover what a real phone's timing does
+ * to its readings. */
+const PHONE_APP_NOISE = { accelNoise: 0.0144, gyroNoise: 0.0072, accelBiasWalk: 2.1e-5, gyroBiasWalk: 5.1e-6 };
 /** Directions the bias sliders push the true biases (IMU frame). */
 const norm = (v) => v.map((x) => x / Math.hypot(...v));
 /** Off-diagonal pattern of an IMU's axis misalignment (not orthogonal). */
@@ -130,6 +134,7 @@ function scenario() {
     fps: +$("s-fps").value,
     imu: $("s-imu").value,
     imuNoise: +$("s-imunoise").value,
+    toldNoise: $("s-toldnoise").value,
     offsetS: +$("s-offset").value / 1000,
     cal: { f: +$("s-calf").value, c: +$("s-calc").value, d: +$("s-cald").value, r: +$("s-calr").value, t: +$("s-calt").value },
     seed: +$("s-seed").value,
@@ -202,9 +207,11 @@ function believedRig(scn) {
     ],
     imuRateHz: IMU_RATE,
     // What the estimator is told: the noise it gets (with a floor, so a
-    // noise-free IMU is not trusted infinitely).
-    accelNoise: noise(g.accelNoise), gyroNoise: noise(g.gyroNoise),
-    accelBiasWalk: noise(g.accelBiasWalk), gyroBiasWalk: noise(g.gyroBiasWalk),
+    // noise-free IMU is not trusted infinitely), or the phone page's.
+    ...(scn.toldNoise === "app" ? PHONE_APP_NOISE : {
+      accelNoise: noise(g.accelNoise), gyroNoise: noise(g.gyroNoise),
+      accelBiasWalk: noise(g.accelBiasWalk), gyroBiasWalk: noise(g.gyroBiasWalk),
+    }),
     frameRateHz: scn.fps,
   };
 }

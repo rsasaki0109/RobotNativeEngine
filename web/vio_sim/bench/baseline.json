@@ -15,9 +15,9 @@
     "scale": 1.0068
   },
   "corridor-side": {
-    "ate": 0.047,
+    "ate": 0.035,
     "resets": 0,
-    "scale": 0.9905
+    "scale": 1.008
   },
   "warehouse-aisles": {
     "ate": 0.0424,
@@ -25,9 +25,9 @@
     "scale": 0.9971
   },
   "warehouse-high": {
-    "ate": 0.1123,
+    "ate": 0.09,
     "resets": 0,
-    "scale": 0.9924
+    "scale": 0.987
   },
   "street-sidewalk": {
     "ate": 0.1828,
@@ -80,9 +80,9 @@
     "scale": 1.0363
   },
   "corridor-side-phone": {
-    "ate": 0.0588,
+    "ate": 0.024,
     "resets": 0,
-    "scale": 0.9881
+    "scale": 1.001
   },
   "warehouse-aisles-phone": {
     "ate": 0.1022,
@@ -98,5 +98,15 @@
     "ate": 1.2031,
     "resets": 3,
     "scale": 0.964
+  },
+  "room-turns": {
+    "ate": 0.028,
+    "resets": 0,
+    "scale": 1.001
+  },
+  "room-turns-phone-app": {
+    "ate": 0.168,
+    "resets": 0,
+    "scale": 1.133
   }
 }

@@ -20,8 +20,9 @@ each motor, or, from a navigation, how fast to walk where.
   multi-state constraint Kalman filter).
 - `dwa_nav.py`: an example for `robot_sim` in numpy (A* on the robot's map, a
   dynamic window, and frontiers to explore).
-- `pick_place.py`: an example for `robot_sim` in numpy (finds a cube by its
-  colour, grasps it with the arm and puts it down elsewhere).
+- `pick_place.py`: an example for `robot_sim` in numpy (finds a cube or a
+  household thing by its colour, grasps it with the arm, puts it down elsewhere,
+  and tidies up; what it does not know the size of it measures, and squeezes by feel).
 - `trot_gait.py`: an example for `legged_sim` in numpy (estimates its speed from
   legs and IMU, and trots with its feet beside the edges it sees).
 - `lidar_nav.py`: an example for `legged_sim` in numpy (matches the walls, maps the
@@ -45,7 +46,7 @@ set **Odometry** to **Your own estimator (WebSocket)** and press **Start**; in t
 [visual-inertial one](https://rsasaki0109.github.io/RobotNativeEngine/vio_sim/),
 set **Estimator** to **Your own (WebSocket)**; in the
 [mobile manipulator one](https://rsasaki0109.github.io/RobotNativeEngine/robot_sim/),
-press **Connect** under **Your own program** and click a goal, or choose a cube
+press **Connect** under **Your own program** and click a goal, or choose a thing
 to fetch for `pick_place.py`; in the
 [legged robot one](https://rsasaki0109.github.io/RobotNativeEngine/legged_sim/),
 press **Connect** under **Your own program** and walk; for `lidar_nav.py` choose the
@@ -161,7 +162,7 @@ the robot on a table 42 cm high:
 import rne_bridge
 
 class MyPick:
-    tasks = ("pick",)                   # of goto, explore, pick, place, fetch
+    tasks = ("pick",)                   # of goto, explore, pick, place, fetch, tidy
     def __init__(self, start):          # start["arm"], start["items"], ...
         self.steps = self.run()
     def frame(self, frame):
@@ -185,7 +186,15 @@ rne_bridge.serve(MyPick, name="my pick")
 A program for the arm need not navigate: while the answer has `drive_to`, the
 page's own navigation drives there. Give it open floor to stand on: for a point on
 a table that is not mapped yet it may look for a way round for long. The true positions of the cubes are never
-sent; they have to be found in the images. `pick_place.py` does all of it. To score
+sent; they have to be found in the images. `pick_place.py` does all of it.
+
+With household things in place of the cubes, `size_m` is null: how large they are and
+how they lie has to be measured in the hand camera's points. Things that are longer
+than wide fit between the fingers one way only (`closing`), some are too tall or
+stand too high to be taken from above (`pitch`), and some are crushed when squeezed
+hard: say how hard with `grip_force_n`, by how what is held pulls at the fingers
+(`pull_n`) and slides (`slid_m`). For the task `tidy`, all of `items` go within 40 cm
+of `place`, on the floor. To score
 yours against RNE's, see
 [the evaluation](../robot_sim/README.md#evaluate-pick-and-place).
 
@@ -306,8 +315,10 @@ messages are little-endian.
      For the arm: `arm` (`joints`, `limits_rad`, `max_joint_rad_s`, the lengths
      `upper_arm_m`, `forearm_m` and `hand_m`, `shoulder_in_base`, some `poses` as
      joint angles, and `carry_hand`, where the hand is in the pose `carry`),
-     `gripper` (`max_gap_m`), `hand_camera` (`width`, `height`, `range_max_m`),
-     and `items`: each cube's `name`, colour as `rgb`, and edge `size_m`.
+     `gripper` (`max_gap_m`, and `force_n`, the least and the most a finger
+     squeezes with), `hand_camera` (`width`, `height`, `range_max_m`), and
+     `items`: each thing's `name`, colour as `rgb`, and a cube's edge `size_m`;
+     `null` for other shapes.
    - `legged_sim`: `imu` (with the noise of one sample and the standard deviation
      of the biases), `rates_hz` and `default_rate_hz`, the noise of the
      joints and feet, and `robot`: `mass_kg` and `center_of_mass` (standing),
@@ -342,16 +353,25 @@ messages are little-endian.
      page's navigation drives there in place of `command`, for as long as every
      answer has it. How it goes is in the next frame's `drive`. To try the same
      place again, leave it out of one answer.
-   - `note`: a text the page shows during a pick, place or fetch.
+   - `note`: a text the page shows during a pick, place, fetch or tidying up.
 
    And from a program that takes a task for the arm (from others it is an error):
    - `hand`: `[x, y, z, yaw]`, where the point between the fingertips goes, in the
-     base's frame with z above the floor. The hand points straight down; without
-     `yaw` it does not turn. Out of reach, the arm stays, and `reachable` is false.
+     base's frame with z above the floor. The hand points straight down, turned to
+     take a cube turned by `yaw`; without `yaw` it does not turn. Out of reach, the
+     arm stays, and `reachable` is false.
+   - `closing`: with `hand`, in place of its `yaw`: the direction in rad, about z in
+     the base's frame, along which the fingers close. (A cube's `yaw` may put them
+     on either pair of its sides.)
+   - `pitch`: with `hand`, in place of both: the hand points outwards from the
+     turret, so many rad below the horizontal, and its fingers close level. 0 is
+     level, for taking something from the side.
    - `arm`: the five joint angles in rad, in place of `hand`.
    - `gripper`: `"open"` or `"close"`.
+   - `grip_force_n`: how hard each finger squeezes, in N, within the gripper's
+     `force_n`. A new pick starts with the most.
 
-   All three last until changed. The joints go to their goals at up to
+   All of these last until changed. The joints go to their goals at up to
    `max_joint_rad_s`, not in a straight line: for one, move `hand` a few
    centimetres a frame.
 
@@ -392,17 +412,18 @@ The JSON object of kind 3 in `robot_sim`:
 
 | Key | |
 | --- | --- |
-| `task` | `"goto"`, `"explore"`, `"pick"`, `"place"`, `"fetch"` (pick and place), or `"idle"`: nothing to do, or not one of your `tasks` |
+| `task` | `"goto"`, `"explore"`, `"pick"`, `"place"`, `"fetch"` (pick and place), `"tidy"`, or `"idle"`: nothing to do, or not one of your `tasks` |
 | `task_id` | grows with each task given, so the same goal twice is seen as two |
 | `goal` | `[x, y]`, or `null` |
 | `odometry` | `[x, y, yaw]` from the wheels and the gyro; it drifts |
 | `slam_pose` | `[x, y, yaw]` as the page's SLAM has it |
 | `command` | `[speed, turn rate]` the base is ramped to now |
 | `drive` | `null` without a `drive_to`, else `{"state"}`: `"driving"`, `"done"`, or `"failed"` with a `reason` |
-| `item` | for the arm: the name of the cube to pick, or `null` |
+| `item` | for the arm: the name of the thing to pick, or `null` |
+| `items` | for `tidy`: the names of all the things to bring to `place` |
 | `place` | for the arm: `[x, y]` to put it down at, or `null` |
 | `arm` | for the arm: `joints` and their `goal` in rad, `hand` (`[x, y, z]`, as in the answer), `reachable` |
-| `gripper` | for the arm: `closing`, and `gap_m` between the fingers |
+| `gripper` | for the arm: `closing`, `gap_m` between the fingers, `force_n` each may squeeze with, and what their pads feel of the thing between them: `pull_n`, how hard it pulls along them, and `slid_m`, how far it has slid in all |
 | `arrays` | `[{"name", "dtype", "shape"}, ...]`, dtypes as numpy writes them, row by row |
 | `map_origin` | with a `map`: x, y, yaw of the outer corner of its first cell |
 

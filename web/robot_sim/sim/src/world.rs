@@ -7,6 +7,7 @@
 
 use crate::people::{Route, APARTMENT_ROUTES};
 use crate::physics::{cuboid, groups, upright_cylinder, Physics, Rgb, ENV, OBJECT};
+use crate::things::Things;
 use rapier3d::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -37,10 +38,17 @@ pub(crate) const CARDBOARD: Rgb = 0xb88a55;
 pub struct Item {
     pub name: String,
     pub body: RigidBodyHandle,
-    /// Edge length of the cube, metres.
-    pub size_m: f32,
+    /// Edge length of a cube, metres; none for a thing the robot has to measure.
+    pub size_m: Option<f32>,
+    /// Its height as it was put there, metres.
+    pub height_m: f32,
     /// Its colour, which is how the robot tells it apart.
     pub rgb: Rgb,
+    /// Static friction between it and the finger pads.
+    pub grip: f32,
+    /// Squeezed harder than this, in N, it is crushed; and whether it has been.
+    pub crush_n: Option<f32>,
+    pub crushed: bool,
 }
 
 /// A surface something can be put on: a name, the rectangle of its top and its height.
@@ -64,11 +72,27 @@ pub struct World {
     pub routes: &'static [Route],
 }
 
-/// Builds `place` into `physics`.
-pub fn build(physics: &mut Physics, place: Place) -> World {
-    let world = match place {
+/// Builds `place` into `physics`, with `things` to pick up; `seed` moves and sizes those that are
+/// not cubes.
+pub fn build(physics: &mut Physics, place: Place, things: Things, seed: u64) -> World {
+    let mut world = match place {
         Place::Apartment => apartment(physics),
         Place::Office => crate::office::build(physics),
+    };
+    world.items = match (things, place) {
+        (Things::Household, _) => crate::things::build(physics, place, seed),
+        (Things::Cubes, Place::Apartment) => vec![
+            item(physics, "red cube", [1.75, 3.35], 0.42, 0xd23c32),
+            item(physics, "blue cube", [2.2, 3.8], 0.42, 0x2f6bd6),
+            item(physics, "green cube", [7.5, 5.2], 0.74, 0x2fa84f),
+            item(physics, "yellow cube", [6.2, 2.3], 0.0, 0xe2b31b),
+        ],
+        (Things::Cubes, Place::Office) => vec![
+            item(physics, "red cube", [11.7, 7.6], 0.42, 0xd23c32),
+            item(physics, "blue cube", [12.25, 7.85], 0.42, 0x2f6bd6),
+            item(physics, "green cube", [1.25, 0.5], 0.74, 0x2fa84f),
+            item(physics, "yellow cube", [6.1, 1.9], 0.0, 0xe2b31b),
+        ],
     };
     physics.update_queries();
     world
@@ -193,15 +217,8 @@ fn apartment(physics: &mut Physics) -> World {
         CARDBOARD,
     );
 
-    // Things to pick up.
-    let items = vec![
-        item(physics, "red cube", [1.75, 3.35], 0.42, 0xd23c32),
-        item(physics, "blue cube", [2.2, 3.8], 0.42, 0x2f6bd6),
-        item(physics, "green cube", [7.5, 5.2], 0.74, 0x2fa84f),
-        item(physics, "yellow cube", [6.2, 2.3], 0.0, 0xe2b31b),
-    ];
     World {
-        items,
+        items: Vec::new(),
         surfaces,
         size_m,
         start: [1.4, 1.2, 0.3],
@@ -366,13 +383,7 @@ pub(crate) fn dynamic(
 }
 
 /// A 5 cm cube of 200 g resting on a surface at `height_m`.
-pub(crate) fn item(
-    physics: &mut Physics,
-    name: &str,
-    at: [f32; 2],
-    height_m: f32,
-    rgb: Rgb,
-) -> Item {
+fn item(physics: &mut Physics, name: &str, at: [f32; 2], height_m: f32, rgb: Rgb) -> Item {
     let size = 0.05;
     let body = physics.add(
         name,
@@ -391,7 +402,11 @@ pub(crate) fn item(
     Item {
         name: name.to_string(),
         body,
-        size_m: size,
+        size_m: Some(size),
+        height_m: size,
         rgb,
+        grip: 0.9,
+        crush_n: None,
+        crushed: false,
     }
 }
