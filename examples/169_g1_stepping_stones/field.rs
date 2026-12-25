@@ -6,27 +6,27 @@ use rne_math::{Quat, Vec3};
 use std::fmt::Write as _;
 
 /// Height of the decks over the water.
-pub(crate) const DECK_M: f64 = 0.8;
+pub const DECK_M: f64 = 0.8;
 /// Where the robot starts, and where it is to go.
-pub(crate) const START_X_M: f64 = -1.5;
-pub(crate) const GOAL_X_M: f64 = 3.9;
+pub const START_X_M: f64 = -1.5;
+pub const GOAL_X_M: f64 = 3.9;
 /// Ends of the field.
 const FIELD_M: [f64; 2] = [0.0, 3.3];
 
 /// A box, by the middle of its top.
 #[derive(Clone, Debug)]
-pub(crate) struct Stone {
-    pub(crate) name: String,
-    pub(crate) top: Vec3,
-    pub(crate) size: Vec3,
-    pub(crate) yaw_rad: f64,
+pub struct Stone {
+    pub name: String,
+    pub top: Vec3,
+    pub size: Vec3,
+    pub yaw_rad: f64,
     /// Lean about its own x and z axes, after the turn.
-    pub(crate) lean_rad: [f64; 2],
-    pub(crate) look: Look,
+    pub lean_rad: [f64; 2],
+    pub look: Look,
 }
 
 impl Stone {
-    pub(crate) fn rotation(&self) -> Quat {
+    pub fn rotation(&self) -> Quat {
         Quat::from_rotation_y(self.yaw_rad)
             * Quat::from_rotation_x(self.lean_rad[0])
             * Quat::from_rotation_z(self.lean_rad[1])
@@ -34,7 +34,7 @@ impl Stone {
 
     /// Height of its top under `(x, z)`, and how far that is from the nearest
     /// edge (negative outside).
-    pub(crate) fn under(&self, x: f64, z: f64) -> (f64, f64) {
+    pub fn under(&self, x: f64, z: f64) -> (f64, f64) {
         let turn = self.rotation();
         let up = turn * Vec3::Y;
         let off = Vec3::new(x - self.top.x, 0.0, z - self.top.z);
@@ -77,17 +77,44 @@ impl Stone {
     }
 }
 
+/// The scene file, with the robot from this repository.
+pub fn scene_toml(seed: u64, stones: &[Stone], robot: &str) -> String {
+    let mut text = format!(
+        "[world]\ngravity_m_s2 = [0.0, -9.81, 0.0]\nseed = {}\n\n[ground]\nenabled = true\n\n\
+         [[robots]]\npath = \"{robot}\"\n",
+        seed
+    );
+    for stone in stones {
+        let middle = stone.top - stone.rotation() * (Vec3::Y * (0.5 * stone.size.y));
+        let (roll, pitch, yaw) = roll_pitch_yaw(stone.rotation());
+        let size = stone.size;
+        let shape = format!(
+            "{{ shape = \"box\", size_m = [{:.4}, {:.4}, {:.4}]",
+            size.x, size.y, size.z
+        );
+        write!(
+            text,
+            "\n[[objects]]\nname = \"{}\"\ntranslation_m = [{:.4}, {:.4}, {:.4}]\n\
+             rotation_rpy_rad = [{roll:.5}, {pitch:.5}, {yaw:.5}]\n\
+             visual = {shape}, color_rgba = [0.8, 0.8, 0.8, 1.0] }}\ncollision = {shape} }}\nfriction = 1.0\n",
+            stone.name, middle.x, middle.y, middle.z
+        )
+        .expect("write to a string");
+    }
+    text
+}
+
 /// The stones and decks of one seed.
 #[derive(Clone, Debug)]
-pub(crate) struct Field {
-    pub(crate) seed: u64,
-    pub(crate) stones: Vec<Stone>,
+pub struct Field {
+    pub seed: u64,
+    pub stones: Vec<Stone>,
 }
 
 impl Field {
     /// Lays stones that a walk can use from one deck to the other, and among
     /// them stones to be avoided: leaning ones, and ones too small for a foot.
-    pub(crate) fn new(seed: u64) -> Self {
+    pub fn new(seed: u64) -> Self {
         // A walk may drift into its own stones; then lay another.
         let mut dice = DeterministicRng::new(seed);
         let mut stones = loop {
@@ -120,59 +147,30 @@ impl Field {
         stones.push(deck("goal_deck", [far, GOAL_X_M + 0.6]));
         Self { seed, stones }
     }
-
-    /// The scene file, with the robot from this repository.
-    pub(crate) fn scene_toml(&self, robot: &str) -> String {
-        let mut text = format!(
-            "[world]\ngravity_m_s2 = [0.0, -9.81, 0.0]\nseed = {}\n\n[ground]\nenabled = true\n\n\
-             [[robots]]\npath = \"{robot}\"\n",
-            self.seed
-        );
-        for stone in &self.stones {
-            let middle = stone.top - stone.rotation() * (Vec3::Y * (0.5 * stone.size.y));
-            let (roll, pitch, yaw) = roll_pitch_yaw(stone.rotation());
-            let size = stone.size;
-            let shape = format!(
-                "{{ shape = \"box\", size_m = [{:.4}, {:.4}, {:.4}]",
-                size.x, size.y, size.z
-            );
-            write!(
-                text,
-                "\n[[objects]]\nname = \"{}\"\ntranslation_m = [{:.4}, {:.4}, {:.4}]\n\
-                 rotation_rpy_rad = [{roll:.5}, {pitch:.5}, {yaw:.5}]\n\
-                 visual = {shape}, color_rgba = [0.8, 0.8, 0.8, 1.0] }}\ncollision = {shape} }}\nfriction = 1.0\n",
-                stone.name, middle.x, middle.y, middle.z
-            )
-            .expect("write to a string");
-        }
-        text
-    }
-
-    /// Height of the ground a foot at `(x, z)` rests on and its distance from
-    /// the edge of the stone.
-    pub(crate) fn under(&self, x: f64, z: f64) -> Option<(f64, f64, &Stone)> {
-        self.stones
-            .iter()
-            .map(|stone| {
-                let (y, room) = stone.under(x, z);
-                (y, room, stone)
-            })
-            .filter(|(_, room, _)| *room > 0.0)
-            .max_by(|a, b| a.0.total_cmp(&b.0))
-    }
 }
 
-impl Field {
-    /// Room to the edge at `(x, z)` on the best of the stones that are about
-    /// this high there.
-    pub(crate) fn room(&self, x: f64, z: f64, height_m: f64) -> f64 {
-        self.stones
-            .iter()
-            .map(|stone| stone.under(x, z))
-            .filter(|(y, _)| (y - height_m).abs() < 0.03)
-            .map(|(_, room)| room)
-            .fold(f64::NEG_INFINITY, f64::max)
-    }
+/// Height of the ground a foot at `(x, z)` rests on and its distance from
+/// the edge of the stone.
+pub fn under(stones: &[Stone], x: f64, z: f64) -> Option<(f64, f64, &Stone)> {
+    stones
+        .iter()
+        .map(|stone| {
+            let (y, room) = stone.under(x, z);
+            (y, room, stone)
+        })
+        .filter(|(_, room, _)| *room > 0.0)
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// Room to the edge at `(x, z)` on the best of the stones that are about
+/// this high there.
+pub fn room(stones: &[Stone], x: f64, z: f64, height_m: f64) -> f64 {
+    stones
+        .iter()
+        .map(|stone| stone.under(x, z))
+        .filter(|(y, _)| (y - height_m).abs() < 0.03)
+        .map(|(_, room)| room)
+        .fold(f64::NEG_INFINITY, f64::max)
 }
 
 /// Stones for the left and right foot in turn, with uneven steps between.

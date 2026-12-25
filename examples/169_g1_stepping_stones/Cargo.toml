@@ -9,6 +9,9 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+path = "lib.rs"
+
 [dependencies]
 g1_parkour = { path = "../167_g1_parkour" }
 rne_core = { workspace = true }

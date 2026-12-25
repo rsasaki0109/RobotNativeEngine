@@ -1,7 +1,6 @@
 //! What the robot sees: the Mid-360 in its head, and a height map of all it
 //! has seen.
 
-use crate::field::{DECK_M, GOAL_X_M, START_X_M};
 use g1_parkour::plant::{Plant, CONTROL_HZ};
 use rne_math::{Quat, Vec3};
 use rne_nav::{ElevationCell, ElevationConfig, ElevationMap, GridCoord, Pose2d};
@@ -12,7 +11,7 @@ use rne_sensor::{
 use rne_world::Transform3;
 
 /// Side of a cell of the map.
-pub(crate) const CELL_M: f64 = 0.02;
+pub const CELL_M: f64 = 0.02;
 /// Control steps in one frame of the LiDAR.
 const FRAME_STEPS: u64 = (LIVOX_MID360_FRAME_PERIOD_S * CONTROL_HZ) as u64;
 /// The LiDAR cannot see the ground closer than 0.9 m. The robot is told that the
@@ -21,7 +20,7 @@ const TOLD_M: f64 = 1.2;
 /// Points further off than this are too sparse to help.
 const RANGE_M: f64 = 4.0;
 /// Reach of the sole from its middle, forward and aside.
-pub(crate) const SOLE_HALF_M: [f64; 2] = [0.085, 0.03];
+pub const SOLE_HALF_M: [f64; 2] = [0.085, 0.03];
 /// Ground around the sole that has to be there too.
 const MARGIN_M: f64 = 0.02;
 /// Heights within one cell differ by no more than this on a flat top.
@@ -50,29 +49,30 @@ fn mount() -> Transform3 {
 
 /// Ground that a sole could stand on.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Ground {
-    pub(crate) height_m: f64,
+pub struct Ground {
+    pub height_m: f64,
     /// Whether there is room to spare around the sole.
-    pub(crate) roomy: bool,
+    pub roomy: bool,
 }
 
 /// The LiDAR and the map.
 #[allow(missing_debug_implementations)]
-pub(crate) struct Eyes {
+pub struct Eyes {
     spec: LidarSpec,
     pattern: LivoxMid360Pattern,
     seed: u64,
     steps: u64,
     frame: u64,
     from: Transform3,
-    pub(crate) map: ElevationMap,
+    pub map: ElevationMap,
     /// Points of the last frame that went into the map.
-    pub(crate) last: Vec<Vec3>,
+    pub last: Vec<Vec3>,
 }
 
 impl Eyes {
-    pub(crate) fn new(plant: &Plant, seed: u64) -> Self {
-        let (from, to) = (START_X_M - 0.6, GOAL_X_M + 0.6);
+    /// Eyes for the ground from `start`, the middle of the feet, to `goal_x_m`.
+    pub fn new(plant: &Plant, seed: u64, start: Vec3, goal_x_m: f64) -> Self {
+        let (from, to) = (start.x - 0.6, goal_x_m + 0.6);
         let cells = |length: f64| (length / CELL_M).round() as usize;
         let mut map = ElevationMap::new(
             cells(to - from),
@@ -88,7 +88,7 @@ impl Eyes {
             .flat_map(|i| (0..cells(1.0)).map(move |j| (i, j)))
             .map(|(i, j)| {
                 let at = |k: usize| CELL_M * (k as f64 + 0.5);
-                Vec3::new(START_X_M - 0.2 + at(i), DECK_M, at(j) - 0.5)
+                Vec3::new(start.x - 0.2 + at(i), start.y, at(j) - 0.5)
             })
             .collect();
         map.integrate(&told);
@@ -106,7 +106,7 @@ impl Eyes {
 
     /// Call after every control step; at the end of a frame its points go
     /// into the map. Says whether they did.
-    pub(crate) fn look(&mut self, plant: &Plant) -> bool {
+    pub fn look(&mut self, plant: &Plant) -> bool {
         self.steps += 1;
         if !self.steps.is_multiple_of(FRAME_STEPS) {
             return false;
@@ -141,7 +141,7 @@ impl Eyes {
 
     /// The ground for a sole with its middle at `(x, z)`, if it is all seen,
     /// flat and level.
-    pub(crate) fn ground(&self, x: f64, z: f64) -> Option<Ground> {
+    pub fn ground(&self, x: f64, z: f64) -> Option<Ground> {
         let height_m = self.flat(x, z, MARGIN_M)?;
         Some(Ground {
             height_m,
@@ -217,7 +217,7 @@ impl Eyes {
     }
 
     /// Highest thing seen where a sole at `(x, z)` would be.
-    pub(crate) fn highest(&self, x: f64, z: f64) -> f64 {
+    pub fn highest(&self, x: f64, z: f64) -> f64 {
         let half = SOLE_HALF_M.map(|half| half + 0.01);
         let (low, high) = (
             self.coord(x - half[0], z - half[1]),

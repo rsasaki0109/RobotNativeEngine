@@ -1,0 +1,21 @@
+[package]
+name = "g1_sees_and_jumps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+g1_parkour = { path = "../167_g1_parkour" }
+g1_stepping_stones = { path = "../169_g1_stepping_stones" }
+rne_core = { workspace = true }
+rne_math = { workspace = true }
+
+[[example]]
+name = "170_g1_sees_and_jumps"
+path = "main.rs"
+test = true

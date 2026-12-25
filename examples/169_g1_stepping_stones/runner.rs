@@ -1,25 +1,20 @@
 //! Looking, choosing the next steps, and taking the first of them, over and
 //! over.
 
-use crate::eyes::{Eyes, SOLE_HALF_M};
-use crate::field::{Field, DECK_M, GOAL_X_M, START_X_M};
-use crate::film;
-use crate::route;
 use g1_parkour::plant::{Plant, State, CONTROL_HZ};
 use g1_parkour::stage::Recorder;
 use g1_parkour::vault;
-use g1_parkour::walk::{self, soles, Foothold, Step, WalkPlan, Walker, FEET};
+use g1_parkour::walk::{self, soles, Foothold, Step, Walker, FEET};
+use g1_stepping_stones::eyes::{Eyes, SOLE_HALF_M};
+use g1_stepping_stones::field::{self, Field, DECK_M, GOAL_X_M, START_X_M};
+use g1_stepping_stones::stride::Walk;
+use g1_stepping_stones::{film, route};
 use rne_math::Vec3;
 use std::path::PathBuf;
 
 const HALF_STANCE_M: f64 = 0.1185;
-/// How long it looks before the first step, and when it chooses that.
+/// How long it looks before the first step.
 const LOOK_S: f64 = 1.6;
-const CHOOSE_S: f64 = 1.3;
-/// How long both feet are down between steps, and a foot is in the air at the
-/// least lift.
-const DOUBLE_S: f64 = 0.14;
-const SWING_S: f64 = 0.46;
 /// Looks from one place before giving up, and the time after which it does
 /// not try again.
 const LOOKS: u32 = 4;
@@ -70,106 +65,6 @@ pub(crate) struct Runner {
     report: Report,
 }
 
-/// A walk from one stand to the next.
-struct Walk {
-    /// Where the feet stood at first, and where they are or are going.
-    feet: [Foothold; 2],
-    stance: [Foothold; 2],
-    /// Steps with their foot in the air or down again, and when each lands.
-    begun: Vec<Step>,
-    lands: Vec<f64>,
-    /// Steps to follow.
-    meant: Vec<(usize, Foothold)>,
-    plan: WalkPlan,
-    /// When to choose again.
-    due: f64,
-}
-
-impl Walk {
-    fn new(feet: [Foothold; 2]) -> Self {
-        Self {
-            feet,
-            stance: feet,
-            begun: Vec::new(),
-            lands: Vec::new(),
-            meant: Vec::new(),
-            plan: WalkPlan::new(feet, walk::HEIGHT_M, Vec::new(), LOOK_S),
-            due: CHOOSE_S,
-        }
-    }
-
-    /// The foot to stand on: the last put down, or at first the one ahead.
-    fn stand(&self) -> usize {
-        self.begun.last().map_or_else(
-            || usize::from(self.stance[1].sole.x >= self.stance[0].sole.x),
-            |step| step.foot,
-        )
-    }
-
-    /// When the last step landed, or will.
-    fn landed(&self) -> f64 {
-        self.lands.last().copied().unwrap_or(LOOK_S)
-    }
-
-    /// The steps begun and those `ahead`, each high enough for what is seen
-    /// on its way.
-    fn steps(&self, eyes: &Eyes, ahead: &[(usize, Foothold)]) -> Vec<Step> {
-        let mut steps = self.begun.clone();
-        let mut then = self.stance;
-        for (foot, to) in ahead {
-            let (lift_m, wait) = route::clearing(eyes, then[*foot].sole, to.sole);
-            steps.push(swinging(*foot, *to, lift_m, wait));
-            then[*foot] = *to;
-        }
-        steps
-    }
-
-    /// Chooses the steps ahead at `t`; when a foot is due to leave the
-    /// ground, the first of them is begun.
-    fn choose(&mut self, eyes: &Eyes, t: f64) {
-        let soles = self.stance.map(|foot| foot.sole);
-        let mut ahead = route::plan(eyes, self.stand(), soles, &self.meant, GOAL_X_M);
-        if ahead.is_empty() {
-            ahead.clone_from(&self.meant);
-        }
-        let steps = self.steps(eyes, &ahead);
-        let lift_off = self.landed() + DOUBLE_S;
-        if ahead.is_empty() || t < lift_off {
-            self.plan = WalkPlan::new(self.feet, walk::HEIGHT_M, steps, LOOK_S);
-            self.due = if ahead.is_empty() {
-                f64::INFINITY
-            } else {
-                lift_off
-            };
-            self.meant = ahead;
-            return;
-        }
-        let step = steps[self.begun.len()];
-        self.plan = WalkPlan::new(self.feet, walk::HEIGHT_M, steps, LOOK_S);
-        self.begun.push(step);
-        self.stance[step.foot] = step.to;
-        self.lands.push(lift_off + step.swing_s);
-        self.meant = ahead[1..].to_vec();
-        self.due = if self.meant.is_empty() {
-            f64::INFINITY
-        } else {
-            self.landed() + DOUBLE_S
-        };
-    }
-}
-
-/// A step with the time that its lift takes.
-fn swinging(foot: usize, to: Foothold, lift_m: f64, wait: f64) -> Step {
-    Step {
-        foot,
-        to,
-        double_s: DOUBLE_S,
-        swing_s: SWING_S + 1.6 * (lift_m - route::LIFT_M[0]) + 0.6 * wait,
-        lift_m,
-        wait,
-    }
-}
-
 impl Runner {
     pub(crate) fn new(seed: u64, wanted: bool) -> Self {
         let field = Field::new(seed);
@@ -181,7 +76,11 @@ impl Runner {
         static SCENES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let number = SCENES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let scene = scenes.join(format!("{}-{number}.rne.scene.toml", std::process::id()));
-        std::fs::write(&scene, field.scene_toml(&robot.display().to_string())).expect("scene");
+        std::fs::write(
+            &scene,
+            field::scene_toml(seed, &field.stones, &robot.display().to_string()),
+        )
+        .expect("scene");
         let mut plant = Plant::load(&scene);
         std::fs::remove_file(&scene).expect("remove the scene");
         vault::add_contact_shapes(&mut plant);
@@ -193,7 +92,7 @@ impl Runner {
         walker.over_edges = true;
         Self {
             walker,
-            eyes: Eyes::new(&plant, seed),
+            eyes: Eyes::new(&plant, seed, Vec3::new(START_X_M, DECK_M, 0.0), GOAL_X_M),
             field,
             plant,
             film: Recorder::new(wanted),
@@ -236,7 +135,11 @@ impl Runner {
     /// Looks, and then walks as far as it sees a way.
     fn walk(&mut self, stance: &mut [Foothold; 2]) -> End {
         let state = self.plant.state(0);
-        let mut walk = Walk::new(walk::standing_on(&self.plant.bodies[0], &state, *stance));
+        let mut walk = Walk::new(
+            walk::standing_on(&self.plant.bodies[0], &state, *stance),
+            GOAL_X_M,
+            LOOK_S,
+        );
         let mut checked = 0;
         for k in 0_u64.. {
             let t = k as f64 / CONTROL_HZ;
@@ -294,7 +197,7 @@ impl Runner {
         let report = &mut self.report;
         report.steps += 1;
         report.landing_error_m = report.landing_error_m.max((landed - to).length());
-        let Some((height, _, stone)) = self.field.under(to.x, to.z) else {
+        let Some((height, _, stone)) = field::under(&self.field.stones, to.x, to.z) else {
             report.height_error_m = f64::INFINITY;
             return;
         };
@@ -303,7 +206,7 @@ impl Runner {
         report.worst_lean_rad = report.worst_lean_rad.max(lean);
         for (x, z) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
             let corner = landed + Vec3::new(x * SOLE_HALF_M[0], 0.0, z * SOLE_HALF_M[1]);
-            let room = self.field.room(corner.x, corner.z, to.y);
+            let room = field::room(&self.field.stones, corner.x, corner.z, to.y);
             report.overhang_m = report.overhang_m.max(-room);
         }
     }
