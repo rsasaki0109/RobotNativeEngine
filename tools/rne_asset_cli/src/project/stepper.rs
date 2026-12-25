@@ -77,6 +77,7 @@ impl RunStepper {
             .backend
             .step(&mut setup.world, setup.physics_world, self.dt)
             .map_err(|error| anyhow::anyhow!("physics step: {error}"))?;
+        setup.sync_sensor_mounts();
         self.sim_time = self.sim_time + self.dt;
         Ok(action)
     }

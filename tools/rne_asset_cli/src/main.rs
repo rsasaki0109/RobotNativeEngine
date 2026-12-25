@@ -1955,6 +1955,14 @@ struct EpisodeSetup {
     controller_robots: Vec<(String, rne_ecs::Entity)>,
     seed: u64,
     robot_count: usize,
+    lidar_mounts: Vec<rne_ai::LidarMount>,
+}
+
+impl EpisodeSetup {
+    /// Moves sensors to where their robots are now. Call after each physics step.
+    fn sync_sensor_mounts(&mut self) {
+        rne_ai::sync_lidar_mounts(&mut self.world, &self.lidar_mounts);
+    }
 }
 
 /// Loads, spawns, and synchronizes the episode's initial world state.
@@ -2005,6 +2013,7 @@ fn build_episode_setup(
         controller_robots,
         seed,
         robot_count: spawned.robots.len(),
+        lidar_mounts: rne_ai::lidar_mounts_from_spawned(&spawned.lidar_mounts),
     })
 }
 
@@ -2198,6 +2207,7 @@ fn simulate_scene_with_snapshot_options(
                     .step(&mut setup.world, setup.physics_world, dt)
                     .map_err(|error| anyhow::anyhow!("physics step: {error}"))?;
                 sim_time = sim_time + dt;
+                setup.sync_sensor_mounts();
                 sample_sensors_for(
                     &setup.backend,
                     &mut setup.world,
@@ -3958,6 +3968,23 @@ mod tests {
             "subscribed lidar payloads must be recorded"
         );
         assert_eq!(payloads[0].kind, "lidar");
+        // The wall is parallel to the robot's path, so the point one ray meets on it
+        // moves along with the robot.
+        let mut hits_x_m = artifact.frames.iter().flat_map(|frame| {
+            frame.observation.sensor_payloads.iter().map(|payload| {
+                let rne_log::ReplaySensorPayloadData::Lidar(cloud) = &payload.data else {
+                    panic!("lidar payload");
+                };
+                let ray = cloud.ray_indices.iter().position(|ray| *ray == 90);
+                cloud.points_m[ray.expect("the ray toward the wall")].x
+            })
+        });
+        let first = hits_x_m.next().expect("first scan");
+        let last = hits_x_m.last().expect("last scan");
+        assert!(
+            last - first > 0.5,
+            "the scan stayed behind: {first} to {last}"
+        );
         replay_command(&replay_path).expect("replay lidar payload artifact");
     }
 

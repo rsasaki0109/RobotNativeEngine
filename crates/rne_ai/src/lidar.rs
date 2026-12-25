@@ -34,7 +34,13 @@ pub fn lidar_stream_for_index(index: usize) -> StreamId {
 }
 
 /// Copies the robot base pose onto a free-floating `LiDAR` mount entity.
+///
+/// A `LiDAR` with a [`rne_ecs::Parent`], as URDF robots have, already follows its
+/// link and is left alone.
 pub fn sync_lidar_mount(world: &mut World, base_link: Entity, lidar: Entity, offset_m: Vec3) {
+    if world.get::<rne_ecs::Parent>(lidar).is_some() {
+        return;
+    }
     let Some(base) = world.get::<rne_world::Transform3>(base_link).copied() else {
         return;
     };

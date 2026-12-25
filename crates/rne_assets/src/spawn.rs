@@ -4,7 +4,8 @@ use crate::error::AssetError;
 use crate::robot::{
     parse_robot_asset_collision_parts, parse_robot_asset_convex_collisions,
     parse_robot_asset_fuse_fixed_children, parse_robot_asset_parent_child_collisions,
-    parse_robot_asset_passive_dynamics, LidarRobotAsset, RobotAsset, RobotKind,
+    parse_robot_asset_passive_dynamics, parse_urdf_lidar_extensions, LidarRobotAsset, RobotAsset,
+    RobotKind, UrdfLidarExtensions,
 };
 use crate::scene::{
     load_scene_mesh_collisions, ObstacleBodyType, SceneAsset, SceneCollisionAsset,
@@ -12,7 +13,7 @@ use crate::scene::{
     SceneTaskMarkerAsset, SceneVisualAsset,
 };
 use rne_data::StreamId;
-use rne_ecs::{spawn_named, Entity, World};
+use rne_ecs::{spawn_named, Entity, Parent, World};
 use rne_math::{Quat, Vec3};
 use rne_physics::{
     Collider, ColliderShape, JointPassiveDynamics, ParentCollisionExclusion, PhysicsMaterial,
@@ -20,7 +21,7 @@ use rne_physics::{
 };
 use rne_render::{Visual, VisualShape};
 use rne_robot::{spawn_diff_drive_robot, DiffDriveSpawned, Link};
-use rne_sensor::{Sensor, SensorKind, SensorState};
+use rne_sensor::{LidarSelfFilter, Sensor, SensorKind, SensorState};
 use rne_urdf_import::{
     attach_urdf_collision_parts, attach_urdf_convex_colliders, attach_urdf_document_articulation,
     attach_urdf_visuals, fuse_urdf_fixed_children, parse_urdf_document, parse_urdf_document_file,
@@ -37,7 +38,7 @@ use std::path::{Path, PathBuf};
 /// Entries under a URDF path hold that URDF's XML. An entry under a robot
 /// asset (`.rne.robot.toml`) path holds that asset's TOML text; spawning reads
 /// its extension sections (compound collision parts, convex mesh collisions,
-/// parent-child collisions, joint passive-dynamics overrides) from it when no file exists at the path,
+/// parent-child collisions, joint passive-dynamics overrides, `LiDAR` mounts) from it when no file exists at the path,
 /// so a scene built entirely from memory keeps them.
 pub type UrdfSourceMap<'a> = HashMap<PathBuf, &'a str>;
 
@@ -83,7 +84,7 @@ const WRIST_CAMERA_STREAM_BASE: u32 = 400;
 /// `LiDAR` mount spawned with a robot or scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LidarMountSpawned {
-    /// Robot base link the `LiDAR` follows.
+    /// Link the `LiDAR` follows: the base link, or a URDF robot's `mount_link`.
     pub base_link: Entity,
     /// `LiDAR` sensor entity.
     pub lidar: Entity,
@@ -246,11 +247,7 @@ pub fn spawn_robot_asset_with_sources(
                 None => true,
             };
             if !parent_child_collisions {
-                for joint in &document.robot.joints {
-                    if let Some(&child) = spawned.links.get(&joint.child) {
-                        world.entity_mut(child).insert(ParentCollisionExclusion);
-                    }
-                }
+                exclude_parent_collisions(world, &document, &spawned);
             }
             if wire_articulation && section.articulation {
                 attach_urdf_document_articulation(
@@ -282,6 +279,15 @@ pub fn spawn_robot_asset_with_sources(
                     quat_from_rpy(section.initial_rotation_rpy),
                 ));
 
+            let lidar = spawn_urdf_lidar(
+                world,
+                asset_path,
+                &spawned,
+                asset.lidar.as_ref(),
+                extension_text.as_deref(),
+                lidar_stream_index.unwrap_or(0),
+            )?;
+
             let wrist_camera = asset.wrist_camera.as_ref().and_then(|config| {
                 config.enabled.then(|| {
                     spawn_wrist_camera(
@@ -299,10 +305,23 @@ pub fn spawn_robot_asset_with_sources(
                     base_link: spawned.base_link,
                 },
                 RobotSensorMounts {
-                    lidar: None,
+                    lidar,
                     wrist_camera,
                 },
             ))
+        }
+    }
+}
+
+/// Keeps every joint's child link from colliding with its parent.
+fn exclude_parent_collisions(
+    world: &mut World,
+    document: &UrdfDocument,
+    spawned: &SpawnedUrdfRobot,
+) {
+    for joint in &document.robot.joints {
+        if let Some(&child) = spawned.links.get(&joint.child) {
+            world.entity_mut(child).insert(ParentCollisionExclusion);
         }
     }
 }
@@ -864,6 +883,58 @@ fn spawn_robot_lidar(
         lidar,
         mount_offset_m: offset_m,
     }
+}
+
+/// Mounts a `LiDAR` on a URDF link as its child, scanning around the link's +Z.
+fn spawn_urdf_lidar(
+    world: &mut World,
+    asset_path: &Path,
+    robot: &SpawnedUrdfRobot,
+    config: Option<&LidarRobotAsset>,
+    extension_text: Option<&str>,
+    stream_index: usize,
+) -> Result<Option<LidarMountSpawned>, AssetError> {
+    let Some(config) = config.filter(|config| config.enabled) else {
+        return Ok(None);
+    };
+    let extensions = match extension_text {
+        Some(text) => parse_urdf_lidar_extensions(text, asset_path)?,
+        None => UrdfLidarExtensions {
+            mount_offset_m: Some(config.mount_offset_m),
+            ..UrdfLidarExtensions::default()
+        },
+    };
+    let mount_link = match &extensions.mount_link {
+        None => robot.base_link,
+        Some(name) => *robot.links.get(name).ok_or_else(|| {
+            let mut links: Vec<&str> = robot.links.keys().map(String::as_str).collect();
+            links.sort_unstable();
+            AssetError::invalid(
+                asset_path.display().to_string(),
+                format!(
+                    "[lidar] mount_link `{name}` is not in the URDF; its links are {}",
+                    links.join(", ")
+                ),
+            )
+        })?,
+    };
+    let offset_m = vec3_from_array(extensions.mount_offset_m.unwrap_or_default());
+    let mount = spawn_robot_lidar(world, mount_link, config, stream_index);
+    if let Some(mut sensor) = world.get_mut::<Sensor>(mount.lidar) {
+        sensor.kind = SensorKind::Lidar(extensions.to_spec(config));
+    }
+    // URDF links are +Z up; the scanner turns about its own +Y.
+    let upright = Quat::from_rotation_x(std::f64::consts::FRAC_PI_2);
+    let rotation = quat_from_rpy(extensions.mount_rotation_rpy.unwrap_or_default()) * upright;
+    world.entity_mut(mount.lidar).insert((
+        Parent(mount_link),
+        Transform3::from_translation_rotation(offset_m, rotation),
+        LidarSelfFilter { robot: robot.robot },
+    ));
+    Ok(Some(LidarMountSpawned {
+        mount_offset_m: offset_m,
+        ..mount
+    }))
 }
 
 fn vec3_from_array(values: [f64; 3]) -> Vec3 {

@@ -338,3 +338,69 @@ fn wave_demo_moves_mimic_joints_with_their_leader() {
     assert!(demo.contains("position_rad = 0.0100"), "{demo}");
     assert!(demo.contains("position_rad = -0.0100"), "{demo}");
 }
+
+#[test]
+fn starter_lidar_follows_the_robot_and_sees_through_it() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("demo");
+    new_project(&[text(&project)]).unwrap();
+    // Level, 0.16 m up, and 0.08 m ahead of the base: the box's face is at 0.9 m.
+    let report = lidar::report(&setup(&project));
+    assert_eq!(report.len(), 1, "{report:?}");
+    assert!(report[0].contains("0.16 m height"), "{report:?}");
+    assert!(report[0].contains("nearest 0.82 m"), "{report:?}");
+
+    let mut run = RunStepper::new(&project.join(RUN_FILE)).unwrap();
+    for _ in 0..run.manifest.clock.steps {
+        run.step().unwrap();
+    }
+    // The box is now against the robot's nose, 0.12 m ahead of the scanner,
+    // and closer than that there is only the robot itself.
+    let report = lidar::report(&run.setup);
+    assert!(report[0].contains("nearest 0.1"), "{report:?}");
+}
+
+#[test]
+fn lidar_is_mounted_level_on_a_y_up_model_and_a_wrong_link_is_named() {
+    let dir = TempDir::new().unwrap();
+    let urdf = dir.path().join("post.urdf");
+    fs::write(
+        &urdf,
+        r#"<robot name="post"><link name="base"/><link name="laser_mount"/><link name="laser_link"/>
+        <joint name="a" type="fixed"><parent link="base"/><child link="laser_mount"/>
+          <origin xyz="0 0.5 0"/></joint>
+        <joint name="b" type="fixed"><parent link="laser_mount"/><child link="laser_link"/>
+          <origin xyz="0 0.1 0"/></joint></robot>"#,
+    )
+    .unwrap();
+    let project = dir.path().join("post");
+    new_project(&[text(&project), "--urdf", text(&urdf), "--up", "y"]).unwrap();
+    let report = lidar::report(&setup(&project));
+    assert_eq!(report.len(), 1, "{report:?}");
+    assert!(report[0].contains("0.60 m height"), "{report:?}");
+
+    let robot = project.join(ROBOT_FILE);
+    let toml = fs::read_to_string(&robot).unwrap();
+    assert!(toml.contains("mount_link = \"laser_link\""));
+    fs::write(&robot, toml.replace("\"laser_link\"", "\"lazer\"")).unwrap();
+    let error = check_command(&project.join(SCENE_FILE)).unwrap_err();
+    let message = format!("{error:#}");
+    assert!(message.contains("`lazer`"), "{message}");
+    assert!(message.contains("laser_link"), "{message}");
+}
+
+#[test]
+fn commented_lidar_section_works_once_uncommented() {
+    let dir = TempDir::new().unwrap();
+    let urdf = write_arm_package(dir.path(), "package://arm_description/meshes/link.obj");
+    let project = dir.path().join("arm");
+    new_project(&[text(&project), "--urdf", text(&urdf)]).unwrap();
+    assert!(lidar::report(&setup(&project)).is_empty());
+    let robot = project.join(ROBOT_FILE);
+    let toml = fs::read_to_string(&robot).unwrap();
+    let (before, section) = toml.split_once("# [lidar]").unwrap();
+    let section = section.replace("\n# ", "\n");
+    fs::write(&robot, format!("{before}[lidar]{section}")).unwrap();
+    let report = lidar::report(&setup(&project));
+    assert!(report[0].contains("0.20 m height"), "{report:?}");
+}

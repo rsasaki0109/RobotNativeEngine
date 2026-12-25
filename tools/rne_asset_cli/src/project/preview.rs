@@ -1,5 +1,6 @@
 //! Draws a scene, or a run as an animation, to a PNG on the CPU.
 
+use super::lidar::scans;
 use super::stepper::RunStepper;
 use crate::{build_episode_setup, EpisodeSetup};
 use anyhow::{bail, ensure, Context as _, Result};
@@ -25,6 +26,9 @@ const GRID_RGBA: [f32; 4] = [0.22, 0.22, 0.22, 1.0];
 const GRID_HALF_LINES: i32 = 10;
 const FOV_Y_RAD: f64 = 0.7;
 const MAX_SIDE_PX: u32 = 4096;
+const SCAN_RGBA: [f32; 4] = [0.95, 0.12, 0.2, 1.0];
+/// Radius of a LiDAR return's marker, as a part of the camera's distance.
+const SCAN_MARKER_SCALE: f64 = 0.004;
 /// Frame rate of a run's animation, in hertz.
 const ANIMATION_HZ: u16 = 10;
 /// Longest animation, in frames; a longer run is cut there.
@@ -257,6 +261,7 @@ impl SceneRenderer {
         let mut scene = self.scene_items(setup)?;
         let moved = self.moved(setup);
         draw_ground(&mut scene, setup, self.center + moved);
+        draw_scans(&mut scene, setup, self.distance_m * SCAN_MARKER_SCALE);
         Ok(CapturedScene { scene, moved })
     }
 
@@ -310,6 +315,59 @@ impl SceneRenderer {
     }
 }
 
+/// Marks what each LiDAR sees now with a red dot per return.
+fn draw_scans(scene: &mut RenderScene, setup: &EpisodeSetup, radius_m: f64) {
+    let mut dots = empty_mesh();
+    for scan in scans(setup) {
+        for point in scan.cloud.points_m {
+            let base = u32::try_from(dots.positions.len()).unwrap_or(u32::MAX);
+            for direction in [
+                Vec3::X,
+                Vec3::NEG_X,
+                Vec3::Y,
+                Vec3::NEG_Y,
+                Vec3::Z,
+                Vec3::NEG_Z,
+            ] {
+                let corner = point + direction * radius_m;
+                dots.positions
+                    .push(corner.to_array().map(|value| value as f32));
+                dots.normals
+                    .push(direction.to_array().map(|value| value as f32));
+                dots.texcoords.push([0.0; 2]);
+            }
+            for x in [0, 1] {
+                for y in [2, 3] {
+                    for z in [4, 5] {
+                        // Mirroring an odd number of axes flips the winding.
+                        let corners = if (x + y + z) % 2 == 0 {
+                            [x, y, z]
+                        } else {
+                            [x, z, y]
+                        };
+                        dots.indices.extend(corners.map(|corner| base + corner));
+                    }
+                }
+            }
+        }
+    }
+    if !dots.indices.is_empty() {
+        scene
+            .items
+            .push(RenderScene::item_from_dynamic_mesh(dots, SCAN_RGBA));
+    }
+}
+
+fn empty_mesh() -> TriangleMesh {
+    TriangleMesh {
+        positions: Vec::new(),
+        normals: Vec::new(),
+        texcoords: Vec::new(),
+        indices: Vec::new(),
+        skinning: None,
+    }
+}
+
 /// Colours the scene's flat ground and rules it with lines one metre apart,
 /// which shows at a glance whether a model came in at the right size.
 fn draw_ground(scene: &mut RenderScene, setup: &EpisodeSetup, center: Vec3) {
@@ -325,13 +383,7 @@ fn draw_ground(scene: &mut RenderScene, setup: &EpisodeSetup, center: Vec3) {
     }
     // One mesh cut into cells, which the tracer searches much faster than long
     // separate boxes.
-    let mut grid = TriangleMesh {
-        positions: Vec::new(),
-        normals: Vec::new(),
-        texcoords: Vec::new(),
-        indices: Vec::new(),
-        skinning: None,
-    };
+    let mut grid = empty_mesh();
     let mut quad = |x: f64, z: f64, half_x: f64, half_z: f64| {
         let base = u32::try_from(grid.positions.len()).unwrap_or(u32::MAX);
         for (sign_x, sign_z) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)] {

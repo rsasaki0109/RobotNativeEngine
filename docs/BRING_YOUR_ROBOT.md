@@ -39,6 +39,50 @@ which are kept for older assets; copy them when you write a file by hand.
 | `convex_mesh_collisions` | When possible | Each collision mesh becomes its convex hull. Needs one collision element per mesh link |
 | `preserve_collision_parts` | Otherwise | Keep a link's collision elements apart. Meshes become bounding boxes; [bake them](COLLISION_BAKE.md) for a closer fit |
 
+## LiDAR
+
+`new` looks for a link named like a LiDAR (`lidar`, `laser`, `scan`, `livox`,
+`velodyne`, `hokuyo`, `ouster`) and puts a scanner on it. For other robots it
+writes the same section commented out.
+
+```toml
+[lidar]
+mount_link = "laser_link"
+mount_offset_m = [0.0, 0.0, 0.0]
+ray_count = 360
+max_range_m = 20.0
+update_rate_hz = 10.0
+```
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `mount_link` | Root link | URDF link that carries the scanner |
+| `mount_offset_m` | Link origin | Position in the link's own axes, so usually +Z is up |
+| `mount_rotation_rpy` | None | Turns the scanner in the link's own axes. Without it, it scans around the link's +Z, with ray angles counted from +X |
+| `ray_count` | 360 | Rays per turn |
+| `max_range_m`, `min_range_m` | 20, 0.05 | Measurable range |
+| `update_rate_hz` | 10 | Scans per simulated second |
+| `channel_count` | 1 | Rows of a 3D scanner, spread from `min_elevation_rad` to `max_elevation_rad` (both 0 by default) |
+
+For a 16-row scanner covering 30 degrees:
+
+```toml
+channel_count = 16
+min_elevation_rad = -0.26
+max_elevation_rad = 0.26
+```
+
+- `check` prints the scanner's height and what it hits, and says when it is not
+  level. `preview` marks every return with a red dot.
+- The scanner sees through the robot that carries it, because collision shapes
+  are often larger than the robot. It sees other robots.
+- A run records the scans in its replay when its file has `[[sensors]]` with
+  `kind = "lidar"`. `new` adds that along with the scanner. Points are in world
+  coordinates.
+- `mount_link`, `mount_rotation_rpy`, `min_range_m` and the 3D keys need
+  `kind = "urdf"`.
+- `<gazebo>` and `<sensor>` elements in the URDF are ignored.
+
 ## Warnings about the model
 
 | Warning | Why it matters |
@@ -117,8 +161,8 @@ STL files are taken as +Z up and the others as +Y up; `--up` overrides that.
 
 ## Known gaps
 
-- `[lidar]` in a robot file works for `kind = "diff_drive"` robots only. For a
-  URDF robot it is ignored; add the sensor from Rust, or use the workbench.
+- A robot file holds one `[lidar]`. Noise, weather and beam width are set from
+  Rust; see [LiDAR simulation](LIDAR_SIMULATION.md).
 - `check` and `preview` run the built-in controllers, not plugins.
 - Joint positions in a replay are the commanded ones for joints under position
   control. `check` measures the real angles from the links.

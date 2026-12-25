@@ -32,7 +32,8 @@ pub struct RobotAsset {
     pub urdf: Option<UrdfRobotAsset>,
     /// Optional URDF visuals for diff-drive robots.
     pub visuals: Option<VisualsRobotAsset>,
-    /// Optional horizontal `LiDAR` sensor mounted on the base link.
+    /// Optional `LiDAR` sensor, on the base link unless a URDF robot's file says
+    /// `mount_link`. See `docs/BRING_YOUR_ROBOT.md` for the keys URDF robots add.
     pub lidar: Option<LidarRobotAsset>,
     /// Optional RGB camera mounted on an arm link.
     pub wrist_camera: Option<WristCameraRobotAsset>,
@@ -51,6 +52,9 @@ pub struct LidarRobotAsset {
     #[serde(default = "default_lidar_max_range_m")]
     pub max_range_m: f64,
     /// Sensor mount offset from the base link origin in meters.
+    ///
+    /// For a URDF robot this is in the axes of the mount link, usually +Z up, and an
+    /// omitted offset means the link's origin.
     #[serde(default = "default_lidar_mount_offset_m")]
     pub mount_offset_m: [f64; 3],
     /// Sensor publish rate in hertz.
@@ -256,6 +260,112 @@ struct UrdfRobotAssetExtensions {
 struct RobotAssetExtensions {
     #[serde(default)]
     urdf: Option<UrdfRobotAssetExtensions>,
+    #[serde(default)]
+    lidar: Option<UrdfLidarExtensions>,
+}
+
+/// `[lidar]` keys of a URDF robot beyond the public [`LidarRobotAsset`].
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub(crate) struct UrdfLidarExtensions {
+    /// Link that carries the sensor; the robot's root link when omitted.
+    pub(crate) mount_link: Option<String>,
+    /// Sensor position in the link's own axes; its origin when omitted.
+    pub(crate) mount_offset_m: Option<[f64; 3]>,
+    /// Turns the sensor in the link's own axes; level about the link's +Z when omitted.
+    pub(crate) mount_rotation_rpy: Option<[f64; 3]>,
+    /// Elevation channels; one plane when omitted.
+    pub(crate) channel_count: Option<u16>,
+    /// Lowest channel's elevation.
+    pub(crate) min_elevation_rad: Option<f64>,
+    /// Highest channel's elevation.
+    pub(crate) max_elevation_rad: Option<f64>,
+    /// Closest measurable range.
+    pub(crate) min_range_m: Option<f64>,
+}
+
+impl UrdfLidarExtensions {
+    /// Names the first key that only URDF robots understand.
+    fn urdf_only_key(&self) -> Option<&'static str> {
+        [
+            (self.mount_link.is_some(), "mount_link"),
+            (self.mount_rotation_rpy.is_some(), "mount_rotation_rpy"),
+            (self.channel_count.is_some(), "channel_count"),
+            (self.min_elevation_rad.is_some(), "min_elevation_rad"),
+            (self.max_elevation_rad.is_some(), "max_elevation_rad"),
+            (self.min_range_m.is_some(), "min_range_m"),
+        ]
+        .into_iter()
+        .find_map(|(set, key)| set.then_some(key))
+    }
+
+    /// The scan these keys and the public section describe.
+    pub(crate) fn to_spec(&self, asset: &LidarRobotAsset) -> rne_sensor::LidarSpec {
+        let defaults = rne_sensor::LidarSpec::default();
+        rne_sensor::LidarSpec {
+            // The mount pose already holds the height.
+            height_offset_m: 0.0,
+            channel_count: self.channel_count.unwrap_or(defaults.channel_count),
+            min_elevation_rad: self.min_elevation_rad.unwrap_or(defaults.min_elevation_rad),
+            max_elevation_rad: self.max_elevation_rad.unwrap_or(defaults.max_elevation_rad),
+            min_range_m: self.min_range_m.unwrap_or(defaults.min_range_m),
+            ..asset.to_spec()
+        }
+    }
+}
+
+/// Parses the `[lidar]` keys of a URDF robot without changing public asset structs.
+pub(crate) fn parse_urdf_lidar_extensions(
+    text: &str,
+    path: &Path,
+) -> Result<UrdfLidarExtensions, AssetError> {
+    let extensions: RobotAssetExtensions = toml::from_str(text)
+        .map_err(|error| AssetError::invalid(path.display().to_string(), error.to_string()))?;
+    Ok(extensions.lidar.unwrap_or_default())
+}
+
+fn validate_lidar(asset: &RobotAsset, text: &str, path: &Path) -> Result<(), AssetError> {
+    let Some(lidar) = &asset.lidar else {
+        return Ok(());
+    };
+    let extensions = parse_urdf_lidar_extensions(text, path)?;
+    let invalid = |message: String| {
+        Err(AssetError::invalid(
+            path.display().to_string(),
+            format!("[lidar] {message}"),
+        ))
+    };
+    if asset.kind != RobotKind::Urdf {
+        return match extensions.urdf_only_key() {
+            Some(key) => invalid(format!("{key} needs kind = \"urdf\"")),
+            None => Ok(()),
+        };
+    }
+    let spec = extensions.to_spec(lidar);
+    let finite = |values: Option<[f64; 3]>| values.is_none_or(|v| v.iter().all(|x| x.is_finite()));
+    if spec.ray_count == 0 || spec.channel_count == 0 {
+        return invalid("ray_count and channel_count must be at least 1".into());
+    }
+    if !(spec.min_range_m >= 0.0
+        && spec.max_range_m > spec.min_range_m
+        && spec.max_range_m.is_finite())
+    {
+        return invalid("needs 0 <= min_range_m < max_range_m".into());
+    }
+    if !(lidar.update_rate_hz.is_finite() && lidar.update_rate_hz > 0.0) {
+        return invalid("update_rate_hz must be above zero".into());
+    }
+    if !(spec.min_elevation_rad <= spec.max_elevation_rad
+        && spec.min_elevation_rad.abs() <= std::f64::consts::FRAC_PI_2
+        && spec.max_elevation_rad.abs() <= std::f64::consts::FRAC_PI_2)
+    {
+        return invalid(
+            "elevations must lie between -pi/2 and pi/2 rad, the minimum below the maximum".into(),
+        );
+    }
+    if !finite(extensions.mount_offset_m) || !finite(extensions.mount_rotation_rpy) {
+        return invalid("mount_offset_m and mount_rotation_rpy must be finite".into());
+    }
+    Ok(())
 }
 
 /// Base rigid-body type for URDF robot assets.
@@ -456,6 +566,7 @@ pub fn parse_robot_asset(text: &str, path: &Path) -> Result<RobotAsset, AssetErr
         .map_err(|error| AssetError::invalid(path.display().to_string(), error.to_string()))?;
     let asset = validate_robot_asset(&asset, path)?;
     parse_robot_asset_passive_dynamics(text, path)?;
+    validate_lidar(&asset, text, path)?;
     Ok(asset)
 }
 
@@ -596,6 +707,29 @@ mod tests {
 
     const DIFF_DRIVE: &str = include_str!("../tests/fixtures/diff_drive.rne.robot.toml");
     const URDF: &str = include_str!("../tests/fixtures/diff_drive_urdf.rne.robot.toml");
+
+    #[test]
+    fn lidar_keys_are_checked_for_the_robot_kind() {
+        let path = Path::new("robot.toml");
+        let urdf = "kind = \"urdf\"\nmodel_name = \"r\"\n[urdf]\npath = \"r.urdf\"\n[lidar]\n";
+        let drive = "kind = \"diff_drive\"\nmodel_name = \"r\"\n[diff_drive]\n[lidar]\n";
+        parse_robot_asset(&format!("{urdf}mount_link = \"laser\""), path).unwrap();
+        parse_robot_asset(&format!("{drive}ray_count = 10"), path).unwrap();
+        for (text, key) in [
+            (format!("{drive}mount_link = \"laser\""), "mount_link"),
+            (format!("{urdf}channel_count = 0"), "channel_count"),
+            (format!("{urdf}min_range_m = 30.0"), "min_range_m"),
+            (format!("{urdf}update_rate_hz = 0.0"), "update_rate_hz"),
+            (format!("{urdf}min_elevation_rad = 0.5"), "elevations"),
+            (
+                format!("{urdf}mount_offset_m = [nan, 0.0, 0.0]"),
+                "mount_offset_m",
+            ),
+        ] {
+            let error = parse_robot_asset(&text, path).unwrap_err().to_string();
+            assert!(error.contains(key), "{error}");
+        }
+    }
 
     #[test]
     fn parse_diff_drive_robot_asset() {

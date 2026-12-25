@@ -1,6 +1,7 @@
 //! Onboarding commands: start a project, bring in a robot or an environment,
 //! check that it simulates sensibly, and look at it without a GPU.
 
+mod lidar;
 mod package;
 mod preview;
 mod stepper;
@@ -177,7 +178,10 @@ fn write_project(args: &NewArgs, urdf_text: Option<&str>) -> Result<()> {
         (Some(source), Some(text)) => write_urdf_robot(args, source, text)?,
         _ => {
             let (robot_toml, _) = write_urdf_robot(args, Path::new("starter.urdf"), STARTER_URDF)?;
-            (robot_toml, STARTER_CONTROLLER.to_owned())
+            (
+                robot_toml,
+                format!("{STARTER_CONTROLLER}{}", lidar::RUN_SECTION),
+            )
         }
     };
     fs::write(directory.join(ROBOT_FILE), robot_toml)?;
@@ -290,9 +294,12 @@ fn write_urdf_robot(args: &NewArgs, source: &Path, text: &str) -> Result<(String
          multibody = true\nweld_fixed_children = true\n\
          # Take joint frames and masses from the URDF, as other simulators do.\n\
          use_joint_origin_rpy = true\nuse_declared_inertial_masses = true\n\
-         self_collisions = false\n{collision_mode}"
+         self_collisions = false\n{collision_mode}\n{}",
+        lidar::robot_section(robot, args.up)
     );
-    Ok((robot_toml, demo_controller(robot)))
+    let mut run_sections = demo_controller(robot);
+    run_sections.push_str(lidar::run_section(robot));
+    Ok((robot_toml, run_sections))
 }
 
 const CONVEX_COLLISIONS: &str =
@@ -699,6 +706,7 @@ pub(crate) fn check_command(path: &Path) -> Result<()> {
 
 fn check_scene(scene: &Path) -> Result<()> {
     let mut setup = build_episode_setup(scene, None, RunPhysicsBackend::Rapier)?;
+    let lidar_report = lidar::report(&setup);
     let mut watch = MotionWatch::new(&setup, PROJECT_HZ);
     let dt = SimDuration::from_hertz(Hertz::new(PROJECT_HZ));
     for _ in 0..(CHECK_S * PROJECT_HZ).round() as usize {
@@ -718,6 +726,9 @@ fn check_scene(scene: &Path) -> Result<()> {
         "check ok: {} robot(s), {bodies} bodies, stable for {CHECK_S:.0} s without commands",
         setup.robot_count
     );
+    for line in lidar_report {
+        println!("  {line}");
+    }
     if let Some((drop_m, name)) = watch.largest_drop().filter(|(drop_m, _)| *drop_m > 0.05) {
         println!(
             "  note: link `{name}` sank {drop_m:.2} m. Joints only resist motion until a \
@@ -962,11 +973,6 @@ const STARTER_URDF: &str = r#"<?xml version="1.0"?>
       <material name="body"/>
     </visual>
     <visual>
-      <origin xyz="0.08 0 0.075"/>
-      <geometry><cylinder radius="0.05" length="0.05"/></geometry>
-      <material name="light"/>
-    </visual>
-    <visual>
       <origin xyz="0.16 0 -0.048"/>
       <geometry><sphere radius="0.03"/></geometry>
       <material name="light"/>
@@ -989,6 +995,23 @@ const STARTER_URDF: &str = r#"<?xml version="1.0"?>
       <geometry><sphere radius="0.03"/></geometry>
     </collision>
   </link>
+
+  <!-- `rne-asset new` finds this link by its name and puts a LiDAR on it. -->
+  <link name="lidar">
+    <inertial>
+      <mass value="0.2"/>
+      <inertia ixx="0.0002" iyy="0.0002" izz="0.0003" ixy="0" ixz="0" iyz="0"/>
+    </inertial>
+    <visual>
+      <geometry><cylinder radius="0.05" length="0.05"/></geometry>
+      <material name="light"/>
+    </visual>
+  </link>
+  <joint name="lidar_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="lidar"/>
+    <origin xyz="0.08 0 0.075"/>
+  </joint>
 
   <link name="left_wheel">
     <inertial>

@@ -68,6 +68,11 @@ Try these, drawing the run again after each:
 - **Steer.** In `demo.rne.run.toml`, give one wheel `position_rad = 30.0`
   instead of `40.0`.
 - **Make the box heavy.** In `main.rne.scene.toml`, set its `mass_kg` to `20.0`.
+- **See what the LiDAR sees.** The white puck is a LiDAR, and `preview` marks
+  its returns with red dots. Look from behind the robot with
+  `--azimuth-deg 150 --elevation-deg 50 --zoom-out 2`. Then make it 3D in
+  `robot.rne.robot.toml`: add `channel_count = 16`, `min_elevation_rad = -0.4`
+  and `max_elevation_rad = 0.2` under `[lidar]`.
 - **Bigger wheels.** In `robot/robot.urdf`, change the wheel `radius` in both
   `<visual>` and `<collision>`. Raise `initial_translation_m` to match, or the
   robot starts inside the floor.
@@ -97,6 +102,13 @@ Correct it with `--base fixed` or `--base mobile`.
 
 If your model is a xacro, expand it first: `xacro robot.urdf.xacro > robot.urdf`.
 If meshes are in a ROS package somewhere else, add `--package-root <dir>`.
+
+If a link is named like a LiDAR, such as `laser_link`, the robot gets one there.
+Otherwise remove the `#` from `[lidar]` and the lines below it in
+`robot.rne.robot.toml`; [the keys](BRING_YOUR_ROBOT.md#lidar) set where it sits
+and what it scans.
+
+<img src="media/getting-started-lidar.webp" alt="The starter robot drives through a walled room while red dots mark where its 3D LiDAR hits the floor, the walls and a box" width="420">
 
 Read the warnings and the `check` report. They name what is missing from the
 model, such as masses or joint limits. [Bring your robot](BRING_YOUR_ROBOT.md)
