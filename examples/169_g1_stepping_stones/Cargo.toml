@@ -13,7 +13,7 @@ workspace = true
 path = "lib.rs"
 
 [dependencies]
-g1_parkour = { path = "../167_g1_parkour" }
+g1_parkour = { path = "../167_g1_parkour", version = "0.4.2" }
 rne_core = { workspace = true }
 rne_math = { workspace = true }
 rne_nav = { workspace = true }

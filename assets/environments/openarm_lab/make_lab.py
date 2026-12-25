@@ -44,7 +44,7 @@ def floor_texture():
     shade(-0.36, -0.05, 0.17, 0.16, 0.05)
     for u, v in product((-0.66, 0.66), (0.21, 0.51)):
         shade(u, v, 0.06, 0.06, 0.052)
-    return level[::-1, :, None] * [244, 246, 248]
+    return level[:, :, None] * [244, 246, 248]
 
 
 def scope_texture():

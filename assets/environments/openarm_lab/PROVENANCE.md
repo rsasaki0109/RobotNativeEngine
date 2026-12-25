@@ -16,9 +16,9 @@ batches the geometry into one triangle primitive per finish.
 | --- | ---: |
 | Triangles | 29,836 |
 | Materials and render items | 21 |
-| Bytes | 2,092,384 |
+| Bytes | 2,092,068 |
 
-SHA-256 is `7da85ac90037e85396f4ed2543057e614e925d632c2f9e568dba0a4a87f475a5`.
+SHA-256 is `8336381411fbb95dae7062b7480e3e054af4916915e4edff439333f3c6530c6a`.
 
 ## Placement and verification
 
