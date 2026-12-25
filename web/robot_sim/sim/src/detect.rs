@@ -178,7 +178,7 @@ fn around(image: &Depth, i: usize) -> impl Iterator<Item = usize> {
 
 /// The pixels reached from `start` over neighbours that `joined` says belong together; marks them
 /// as taken.
-fn grow(
+pub(crate) fn grow(
     image: &Depth,
     start: usize,
     taken: &mut [bool],

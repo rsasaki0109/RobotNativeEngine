@@ -107,6 +107,9 @@ const SAME_PLACE_M: f64 = 0.04;
 const IN_HAND_M: f32 = 0.06;
 /// What it holds reaches so far up or down at most.
 const HELD_LONG_M: f32 = 0.16;
+/// And so far to the side; and at least so far down from the fingers' middle.
+const HELD_WIDE_M: f32 = 0.13;
+const HELD_BELOW_M: f32 = 0.035;
 /// A place seen so far beyond has nothing there.
 const PAST_M: f32 = 0.08;
 const PAST_RANGE_M: f64 = 1.5;
@@ -185,11 +188,7 @@ impl Perception {
         let known = self.tracks.len();
         let mut of = Vec::with_capacity(found.len());
         if let Some(h) = hand {
-            for (p, label) in image.base_points.iter().zip(&mut image.labels) {
-                if (p[0] - h[0]).hypot(p[1] - h[1]).hypot(p[2] - h[2]) < IN_HAND_M {
-                    *label = HELD;
-                }
-            }
+            self.label_held(image, h);
         }
         for one in &found {
             // Or another part of the same, above or below the fingers.
@@ -223,6 +222,35 @@ impl Perception {
             let key = |t: &Track| (t.chance(other) > 1.0 - MAYBE, -t.time_s);
             (self.tracks).sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap());
             self.tracks.truncate(MOST_TRACKS);
+        }
+    }
+
+    /// Labels what the hand at `h` holds: what is between its fingers, and what is connected with
+    /// that. How far down it reaches is known if the robot took it itself.
+    fn label_held(&self, image: &mut Depth, h: [f32; 3]) {
+        let (seed_low, low) = match self.held {
+            Some(_) => {
+                let below = self.held_below_m.max(HELD_BELOW_M) + 0.015;
+                (below, below)
+            }
+            None => (IN_HAND_M, HELD_LONG_M),
+        };
+        let within = |i: usize, wide: f32, low: f32| {
+            let p = image.base_points[i];
+            let up = p[2] - h[2];
+            image.hit[i]
+                && (p[0] - h[0]).hypot(p[1] - h[1]) < wide
+                && (-low..HELD_LONG_M).contains(&up)
+        };
+        let mut taken = vec![false; image.hit.len()];
+        for start in 0..image.hit.len() {
+            if taken[start] || !within(start, IN_HAND_M, seed_low) {
+                continue;
+            }
+            let all = detect::grow(image, start, &mut taken, |_, b| within(b, HELD_WIDE_M, low));
+            for i in all {
+                image.labels[i] = HELD;
+            }
         }
     }
 
