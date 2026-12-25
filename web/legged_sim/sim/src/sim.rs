@@ -58,6 +58,8 @@ const UP_SPEEDS: [f64; 2] = [0.15, 0.6];
 const UP_FOR_S: f64 = 0.4;
 /// It is thrown down where nothing around it is higher than this, in metres.
 const FALL_STEP_M: f64 = 0.28;
+/// What is inside the ground or a wall comes out of it no faster than this, in m/s.
+const RECOVERY_M_S: f64 = 1.0;
 /// An edge of the robot longer than this touches the ground at points so far apart, in metres.
 const LONG_EDGE_M: f64 = 0.15;
 const POINT_EVERY_M: f64 = 0.1;
@@ -398,6 +400,7 @@ impl Sim {
         };
         let mut plant = QuadrupedTerrainSim::new(go2.clone(), terrain, config)?;
         plant.set_body_spheres(contact_points(&go2)?)?;
+        plant.set_recovery_speed_m_s(RECOVERY_M_S)?;
         let [forward, left, turn] = options.start;
         plant.reset_standing(course::START_X_M + forward, left, turn)?;
         let links = go2.model().kinematic();
@@ -765,7 +768,7 @@ impl Sim {
         if !by_own {
             self.plant.set_pd_gains(GAINS[0], GAINS[1])?;
         }
-        self.trot.reset();
+        self.trot.reset_on_feet();
         self.phase = Phase::Up;
         self.stepping = false;
         (self.command, self.measured) = ([0.0; 3], [0.0; 3]);
@@ -773,10 +776,12 @@ impl Sim {
         self.resets += 1;
         // Lying down it lost its place.
         let q = in_leg_order(&self.go2, self.plant.joint_positions_rad());
+        let [x, y, z, w] = self.senses.sensors.attitude();
+        let attitude = Quat::from_xyzw(x, y, z, w);
         self.senses.sight = Sight::new(&self.go2, q);
+        self.senses.sight.lean(attitude);
         if let Some(pilot) = &mut self.pilot {
-            let [x, y, z, w] = self.senses.sensors.attitude();
-            pilot.nav.stand_again(Quat::from_xyzw(x, y, z, w));
+            pilot.nav.stand_again(attitude);
         }
         if let Some(own) = &mut self.own {
             own.sensors.take_samples();
@@ -1014,7 +1019,7 @@ impl Sim {
                 std::array::from_fn(|leg| step.outcomes[leg].impulse_world_n_s.length() / DT_S);
             let frame = Frame::new(sensors, [0.0; 3], 0, [q, dq, [0.0; 12]], forces);
             let turning = samples.last().map_or(Vec3::ZERO, |imu| imu.gyro_rad_s);
-            let progress = motion.step(&frame, turning, DT_S);
+            let progress = motion.step(&self.go2, &frame, turning, DT_S);
             (progress == Progress::Up, progress == Progress::GaveUp)
         } else {
             let stands = state.tilt_rad() < UP_TILT_RAD

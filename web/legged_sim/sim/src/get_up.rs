@@ -5,15 +5,17 @@
 //! them apart, so that a real robot could go through them too.
 
 use crate::own::Frame;
+use rne_locomotion::Quadruped;
 use rne_math::{Quat, Vec3};
 use std::array::from_fn;
 
 /// Hip, thigh and calf, in radians.
 type Leg = [f64; 3];
 
-/// The legs folded beside the body, and stretched to stand.
+/// The legs folded beside the body.
 const FOLDED: Leg = [0.0, 1.36, -2.72];
-const STANDING: Leg = [0.0, 0.8, -1.5];
+/// Furthest it stands with its feet out of the middle, on a slope, in metres.
+const MOST_ASIDE_M: f64 = 0.13;
 /// Rolling over the right side: how long to take to each pose, in seconds, and the left and the
 /// right legs' angles in it. Found by search, for the least that turns it over with the legs apart:
 /// the legs swing over the body, press on the ground behind its back, and it falls on its belly.
@@ -73,6 +75,8 @@ pub struct GetUp {
     /// Rolls over its left side instead of its right.
     left: bool,
     tries: u32,
+    /// The legs stretched to stand.
+    standing: [Leg; 4],
 }
 
 impl GetUp {
@@ -84,6 +88,7 @@ impl GetUp {
             from: q,
             left: false,
             tries: 0,
+            standing: [FOLDED; 4],
         }
     }
 
@@ -96,8 +101,8 @@ impl GetUp {
                 let (takes_s, left, right) = ROLL[pose];
                 (self.sides(left, right), takes_s)
             }
-            Part::Rise => ([STANDING; 4], RISE_S),
-            Part::Stand => ([STANDING; 4], 0.0),
+            Part::Rise => (self.standing, RISE_S),
+            Part::Stand => (self.standing, 0.0),
         };
         let share = if takes_s > 0.0 {
             (self.since_s / takes_s).min(1.0)
@@ -121,7 +126,13 @@ impl GetUp {
     }
 
     /// Takes in the sensors' readings after `dt_s` seconds; `turning_rad_s` is the gyro's.
-    pub fn step(&mut self, frame: &Frame, turning_rad_s: Vec3, dt_s: f64) -> Progress {
+    pub fn step(
+        &mut self,
+        go2: &Quadruped,
+        frame: &Frame,
+        turning_rad_s: Vec3,
+        dt_s: f64,
+    ) -> Progress {
         self.since_s += dt_s;
         let [x, y, z, w] = frame.attitude;
         let up = Quat::from_xyzw(x, y, z, w).conjugate() * Vec3::Z;
@@ -136,6 +147,7 @@ impl GetUp {
                 }
                 self.tries += 1;
                 if up.z >= ON_BELLY_COS {
+                    self.standing = standing(go2, up);
                     self.go(Part::Rise);
                 } else {
                     // What stopped it on one side may not be on the other.
@@ -168,6 +180,7 @@ impl GetUp {
         Progress::Going
     }
 
+    /// Goes on to `part` from where the joints are held now.
     fn go(&mut self, part: Part) {
         self.since_s = f64::INFINITY;
         self.from = self.targets();
@@ -180,4 +193,14 @@ impl GetUp {
         self.since_s = 0.0;
         self.from = frame.q;
     }
+}
+
+/// The legs' angles to stand on ground square to the body, where `up` is up in the body's frame: on
+/// a slope the feet are out of the middle, downhill, so that the weight is above them.
+fn standing(go2: &Quadruped, up: Vec3) -> [Leg; 4] {
+    from_fn(|leg| {
+        let foot = go2.legs()[leg].stand_foot_m;
+        let aside = Vec3::new(up.x, up.y, 0.0) * (foot.z / up.z);
+        go2.leg_inverse_kinematics(leg, foot + aside.clamp_length_max(MOST_ASIDE_M))
+    })
 }

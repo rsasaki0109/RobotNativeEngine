@@ -74,7 +74,7 @@ alone (`sim/src/get_up.rs`):
 1. It folds its legs and waits until it lies still.
 2. If it does not lie on its belly, it rolls over the side it leans to: the legs swing over the body, press on the
    ground behind its back and turn it over in under two seconds. The poses were found by a search in the simulation.
-3. It pushes itself up, and counts as standing when it is upright and its feet carry its weight.
+3. It pushes itself up, on a slope with its feet downhill of the middle to keep the weight above them, and counts as standing when it is upright and its feet carry its weight.
 
 If that fails it tries again, over the other side. After five tries the simulator sets it on its
 feet, and the page says so.
