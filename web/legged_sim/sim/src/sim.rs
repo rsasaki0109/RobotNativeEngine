@@ -2,6 +2,7 @@
 //! commands and pushes, and what became of the walk.
 
 use crate::course::{self, Kind};
+use crate::get_up::{GetUp, Progress};
 use crate::lidar::{self, Lidar};
 use crate::nav::{self, Nav};
 use crate::own::{self, Frame, ImuSample, MotorCommand, Reply, Sensors};
@@ -10,15 +11,15 @@ use crate::people::{People, Place, MAX_PEOPLE};
 use crate::round::{self, Round};
 use crate::sight::{self, Sight};
 use rne_locomotion::{
-    go2_learning::{collision_spheres, terrain_height_m},
-    GroundFeedback, JointCommand, LocomotionError, Quadruped, QuadrupedTerrainSim,
-    TerrainSimConfig, TrotController, TrotParams, VelocityCommand,
+    go2_learning::{collision_spheres, terrain_height_m, SplitMix64},
+    BodySphere, GroundFeedback, JointCommand, LocomotionError, Quadruped, QuadrupedTerrainSim,
+    SimStep, TerrainSimConfig, TrotController, TrotParams, VelocityCommand,
 };
 use rne_math::{Quat, Vec3};
 use rne_nav::Pose2d;
 use rne_physics::ColliderShape;
 use serde::{Deserialize, Serialize};
-use std::f64::consts::TAU;
+use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 /// Physics and control step, in seconds.
@@ -48,6 +49,18 @@ const CATCH_SPEED_M_S: f64 = 0.1;
 const GRAVITY_M_S2: f64 = 9.81;
 /// It is set on its feet across no higher step than this, in metres.
 const STAND_STEP_M: f64 = 0.17;
+/// Your own gait has so long to get up, in seconds. It is up once the body leans less than this, is
+/// so high and hardly moves for so long.
+const OWN_GET_UP_S: f64 = 20.0;
+const UP_TILT_RAD: f64 = 0.45;
+const UP_HEIGHT_M: f64 = 0.2;
+const UP_SPEEDS: [f64; 2] = [0.15, 0.6];
+const UP_FOR_S: f64 = 0.4;
+/// It is thrown down where nothing around it is higher than this, in metres.
+const FALL_STEP_M: f64 = 0.28;
+/// An edge of the robot longer than this touches the ground at points so far apart, in metres.
+const LONG_EDGE_M: f64 = 0.15;
+const POINT_EVERY_M: f64 = 0.1;
 /// Leg prefixes, in the order everything per leg is given in.
 pub const LEGS: [&str; 4] = ["FL", "FR", "RL", "RR"];
 
@@ -88,8 +101,10 @@ impl Default for Options {
 pub enum Phase {
     /// On its feet.
     Up,
-    /// Fallen; its joints only damp until [`Sim::stand_up`].
+    /// Fallen; its joints only damp until [`Sim::get_up`] or [`Sim::stand_up`].
     Fallen,
+    /// On its way from the ground to its feet, by its own motors.
+    GettingUp,
     /// It walked off the side or the end of the course, and the simulation stands still.
     Left,
 }
@@ -118,6 +133,8 @@ pub struct Status {
     pub finished_s: Option<f64>,
     /// Falls so far.
     pub falls: u32,
+    /// How often it could not get up by itself and was set on its feet.
+    pub placed: u32,
     /// Where the people are.
     pub people: Vec<Place>,
     /// How often it has walked into one.
@@ -196,6 +213,9 @@ pub struct Sim {
     walk: Option<(f64, f64)>,
     finished_s: Option<f64>,
     falls: u32,
+    placed: u32,
+    /// While it gets up.
+    getting_up: Option<Rising>,
     /// Body-frame push in N, and when it ends.
     push: Option<(Vec3, f64)>,
     impulses: [Vec3; 4],
@@ -273,10 +293,10 @@ impl Navigator {
         }
     }
 
-    fn stand_again(&mut self) {
+    fn stand_again(&mut self, attitude: Quat) {
         match self {
-            Self::BuiltIn(nav) => nav.stand_again(),
-            Self::Own(nav) => nav.stand_again(),
+            Self::BuiltIn(nav) => nav.stand_again(attitude),
+            Self::Own(nav) => nav.stand_again(attitude),
         }
     }
 
@@ -343,6 +363,8 @@ impl Navigator {
 /// Your own gait's side of a run.
 struct Own {
     sensors: Sensors,
+    /// Whether it also gets the robot up after a fall.
+    gets_up: bool,
     motors: Option<MotorCommand>,
     estimate: Option<[f64; 2]>,
     /// Joint torques and foot forces of the last step.
@@ -350,6 +372,15 @@ struct Own {
     foot_force: [f64; 4],
     /// When it is next shown the ground.
     look_s: f64,
+}
+
+/// How it gets up.
+struct Rising {
+    /// The built-in way, or `None` if your own gait does it.
+    built_in: Option<GetUp>,
+    from_s: f64,
+    /// Since when it has stood, for your own gait.
+    stands_from_s: Option<f64>,
 }
 
 impl Sim {
@@ -366,7 +397,7 @@ impl Sim {
             ..TerrainSimConfig::default()
         };
         let mut plant = QuadrupedTerrainSim::new(go2.clone(), terrain, config)?;
-        plant.set_body_spheres(collision_spheres(&go2)?)?;
+        plant.set_body_spheres(contact_points(&go2)?)?;
         let [forward, left, turn] = options.start;
         plant.reset_standing(course::START_X_M + forward, left, turn)?;
         let links = go2.model().kinematic();
@@ -409,6 +440,8 @@ impl Sim {
             walk: None,
             finished_s: None,
             falls: 0,
+            placed: 0,
+            getting_up: None,
             push: None,
             impulses: [Vec3::ZERO; 4],
             down: [true; 4],
@@ -600,10 +633,12 @@ impl Sim {
         self.looks = looks;
     }
 
-    /// Hands the motors to your own gait, or back to the built-in one.
-    pub fn set_own(&mut self, own: bool) -> Result<(), LocomotionError> {
+    /// Hands the motors to your own gait, or back to the built-in one. `gets_up` is whether your own
+    /// also gets the robot up after a fall; otherwise the built-in motion does.
+    pub fn set_own(&mut self, own: bool, gets_up: bool) -> Result<(), LocomotionError> {
         self.own = own.then(|| Own {
             sensors: Sensors::new(self.seed, &self.plant.base_state()),
+            gets_up,
             motors: None,
             estimate: None,
             tau: [0.0; 12],
@@ -612,6 +647,9 @@ impl Sim {
         });
         if self.phase == Phase::Up {
             self.plant.set_pd_gains(GAINS[0], GAINS[1])?;
+        } else if self.phase == Phase::GettingUp {
+            self.lie()?;
+            self.get_up()?;
         }
         self.trot.reset();
         self.stepping = false;
@@ -619,12 +657,14 @@ impl Sim {
     }
 
     /// What your own gait is told now, the bytes of its arrays, and the IMU samples since the last
-    /// call. `None` while the built-in one walks, and while there is nothing to control: after a fall or off the course.
+    /// call. `None` while the built-in one walks, and while there is nothing to control: after a fall, unless
+    /// it also gets up, or off the course.
     pub fn own_frame(&mut self) -> Option<(Frame, Vec<u8>, Vec<ImuSample>)> {
-        if self.phase != Phase::Up {
+        let own = self.own.as_mut()?;
+        let gets_up = self.phase == Phase::GettingUp && own.gets_up;
+        if self.phase != Phase::Up && !gets_up {
             return None;
         }
-        let own = self.own.as_mut()?;
         let state = [
             self.plant.joint_positions_rad(),
             self.plant.joint_velocities_rad_s(),
@@ -637,6 +677,7 @@ impl Sim {
             [state[0], state[1], own.tau],
             own.foot_force,
         );
+        frame.getting_up = gets_up;
         let mut bytes = Vec::new();
         if self.looks && self.time_s > own.look_s - 0.5 * DT_S {
             own.look_s = self.time_s + own::GROUND.period_s;
@@ -650,7 +691,10 @@ impl Sim {
     /// Your own gait's answer, which holds until the next.
     pub fn own_reply(&mut self, reply: &Reply) -> Result<(), String> {
         let motors = reply.motors()?;
-        if let (Some(own), Phase::Up) = (self.own.as_mut(), self.phase) {
+        let phase = self.phase;
+        let controls =
+            |own: &&mut Own| phase == Phase::Up || phase == Phase::GettingUp && own.gets_up;
+        if let Some(own) = self.own.as_mut().filter(controls) {
             own.motors = motors;
             own.estimate = reply.velocity;
             let set = match motors {
@@ -658,7 +702,8 @@ impl Sim {
                     &from_leg_order(&self.go2, kp),
                     &from_leg_order(&self.go2, kd),
                 ),
-                None => self.plant.set_pd_gains(GAINS[0], GAINS[1]),
+                None if phase == Phase::Up => self.plant.set_pd_gains(GAINS[0], GAINS[1]),
+                None => self.plant.set_pd_gains(LIMP_GAINS[0], LIMP_GAINS[1]),
             };
             set.map_err(|error| error.to_string())?;
         }
@@ -675,29 +720,128 @@ impl Sim {
         let at = state.position_m;
         let [x, y] = room_to_stand(self.plant.terrain(), [at.x, at.y], state.heading_rad());
         self.plant.reset_standing(x, y, state.heading_rad())?;
-        self.plant.set_pd_gains(GAINS[0], GAINS[1])?;
+        let state = self.plant.base_state();
+        self.senses.sensors.reset(&state);
+        if let Some(own) = &mut self.own {
+            own.sensors.reset(&state);
+            own.motors = None;
+        }
+        if self.phase != Phase::GettingUp {
+            self.walk = None;
+            self.wanted = [0.0; 3];
+        }
+        self.is_up()
+    }
+
+    /// Starts to get up from a fall by its own motors, facing where it then faces. What it is asked
+    /// meanwhile it does afterwards, and on a round it goes on. If it cannot, it is set on its feet.
+    pub fn get_up(&mut self) -> Result<(), LocomotionError> {
+        if self.phase != Phase::Fallen {
+            return Ok(());
+        }
+        self.phase = Phase::GettingUp;
+        let own = self.own.as_ref().is_some_and(|own| own.gets_up);
+        let q = in_leg_order(&self.go2, self.plant.joint_positions_rad());
+        self.getting_up = Some(Rising {
+            built_in: (!own).then(|| GetUp::new(q)),
+            from_s: self.time_s,
+            stands_from_s: None,
+        });
+        if let Some(own) = self.own.as_mut().filter(|own| own.gets_up) {
+            own.motors = None;
+            own.sensors.take_samples();
+            return Ok(());
+        }
+        self.plant.set_pd_gains(GAINS[0], GAINS[1])
+    }
+
+    /// It stands on its feet again.
+    fn is_up(&mut self) -> Result<(), LocomotionError> {
+        let by_own = self
+            .getting_up
+            .take()
+            .is_some_and(|rising| rising.built_in.is_none())
+            && self.own.as_ref().is_some_and(|own| own.motors.is_some());
+        if !by_own {
+            self.plant.set_pd_gains(GAINS[0], GAINS[1])?;
+        }
         self.trot.reset();
         self.phase = Phase::Up;
         self.stepping = false;
-        self.walk = None;
-        (self.wanted, self.command, self.measured) = ([0.0; 3], [0.0; 3], [0.0; 3]);
+        (self.command, self.measured) = ([0.0; 3], [0.0; 3]);
         self.settle_until_s = self.time_s + SETTLE_S;
         self.resets += 1;
         // Lying down it lost its place.
-        self.senses.sensors.reset(&self.plant.base_state());
         let q = in_leg_order(&self.go2, self.plant.joint_positions_rad());
         self.senses.sight = Sight::new(&self.go2, q);
         if let Some(pilot) = &mut self.pilot {
-            pilot.nav.stand_again();
+            let [x, y, z, w] = self.senses.sensors.attitude();
+            pilot.nav.stand_again(Quat::from_xyzw(x, y, z, w));
         }
         if let Some(own) = &mut self.own {
-            own.sensors.reset(&self.plant.base_state());
-            own.motors = None;
+            own.sensors.take_samples();
+            if !by_own {
+                own.motors = None;
+            }
             own.estimate = None;
             own.look_s = self.time_s;
         }
-        self.go_on();
+        if self.round.is_some() {
+            self.go_on();
+        }
         Ok(())
+    }
+
+    /// It lies on the ground, its joints limp.
+    fn lie(&mut self) -> Result<(), LocomotionError> {
+        self.phase = Phase::Fallen;
+        self.getting_up = None;
+        self.fallen_at_s = self.time_s;
+        self.stepping = false;
+        self.plant.set_pd_gains(LIMP_GAINS[0], LIMP_GAINS[1])
+    }
+
+    /// Throws it down where it is: it drops, limp and turned any way that `seed` tells.
+    pub fn throw_down(&mut self, seed: u64) -> Result<(), LocomotionError> {
+        if self.phase == Phase::Left {
+            return Ok(());
+        }
+        let mut chance = SplitMix64(seed ^ 0x4641_4c4c_0001);
+        let mut within = |most: f64| (2.0 * chance.uniform() - 1.0) * most;
+        let mut q = self.plant.q().to_vec();
+        // Where it has room, so that no part of it starts in a wall.
+        let [x, y] = room_to_fall(self.plant.terrain(), [q[0], q[1]]);
+        (q[0], q[1]) = (x, y);
+        q[2] = terrain_height_m(self.plant.terrain(), x, y) + 0.45;
+        q[3] = within(PI);
+        q[4] = within(0.6);
+        for leg in self.go2.legs() {
+            let [hip, thigh, calf] = leg.joints;
+            q[6 + hip] = within(0.5);
+            q[6 + thigh] = 0.8 + within(0.8);
+            q[6 + calf] = -1.8 + within(0.8);
+        }
+        let mut rates = vec![0.0; q.len()];
+        rates[3] = within(3.0);
+        rates[4] = within(1.5);
+        self.plant.set_state(&q, &rates)?;
+        self.senses.sensors.reset(&self.plant.base_state());
+        if let Some(own) = &mut self.own {
+            own.sensors.reset(&self.plant.base_state());
+        }
+        self.falls_down([q[0], q[1]])
+    }
+
+    /// It has fallen at `at`.
+    fn falls_down(&mut self, at: [f64; 2]) -> Result<(), LocomotionError> {
+        self.falls += 1;
+        if let Some(round) = &mut self.round {
+            round.fell(at);
+        }
+        self.walk = None;
+        self.end_pilot();
+        (self.wanted, self.command) = ([0.0; 3], [0.0; 3]);
+        self.lie()
     }
 
     /// Runs for `steps` steps of [`DT_S`].
@@ -720,8 +864,8 @@ impl Sim {
             let aim = (-state.position_m.y).atan2(1.5);
             self.wanted = clamp_command([speed, 0.0, 2.0 * wrap(aim - state.heading_rad())]);
         }
-        let joints = if self.phase == Phase::Fallen {
-            JointCommand::positions(self.plant.joint_positions_rad().to_vec())
+        let joints = if self.phase != Phase::Up {
+            self.lying_joints()
         } else {
             // The built-in gait knows of the body what its sensors tell.
             let felt = match self.own {
@@ -785,12 +929,8 @@ impl Sim {
                 }
             }
         }
-        if let Some(pilot) = self.pilot.as_mut().filter(|_| self.phase == Phase::Fallen) {
-            let sensors = &mut self.senses.sensors;
-            sensors.sample(&self.plant.base_state(), self.time_s);
-            for imu in sensors.take_samples() {
-                pilot.nav.tumble(&imu);
-            }
+        if self.phase != Phase::Up {
+            self.feel_lying(&step)?;
         }
         for leg in 0..4 {
             self.impulses[leg] += step.outcomes[leg].impulse_world_n_s;
@@ -825,6 +965,81 @@ impl Sim {
         }
     }
 
+    /// What the motors do while it lies or gets up.
+    fn lying_joints(&self) -> JointCommand {
+        let own = self.own.as_ref().and_then(|own| own.motors);
+        match (&self.getting_up, own) {
+            (
+                Some(Rising {
+                    built_in: Some(motion),
+                    ..
+                }),
+                _,
+            ) => JointCommand::positions(from_leg_order(&self.go2, motion.targets())),
+            (Some(_), Some(motors)) => self.commanded(motors),
+            _ => JointCommand::positions(self.plant.joint_positions_rad().to_vec()),
+        }
+    }
+
+    /// Your own gait's command for the motors.
+    fn commanded(&self, motors: MotorCommand) -> JointCommand {
+        JointCommand {
+            positions_rad: from_leg_order(&self.go2, motors.q),
+            velocities_rad_s: from_leg_order(&self.go2, motors.dq),
+            feedforward_nm: from_leg_order(&self.go2, motors.tau),
+        }
+    }
+
+    /// Takes in the sensors after a step that ended while it lay or got up.
+    fn feel_lying(&mut self, step: &SimStep) -> Result<(), LocomotionError> {
+        let state = self.plant.base_state();
+        let sensors = &mut self.senses.sensors;
+        sensors.sample(&state, self.time_s);
+        let samples = sensors.take_samples();
+        if let Some(pilot) = &mut self.pilot {
+            for imu in &samples {
+                pilot.nav.tumble(imu);
+            }
+        }
+        let Some(rising) = &mut self.getting_up else {
+            return Ok(());
+        };
+        let (up, gave_up) = if let Some(motion) = &mut rising.built_in {
+            let [q, dq] = [
+                self.plant.joint_positions_rad(),
+                self.plant.joint_velocities_rad_s(),
+            ]
+            .map(|values| in_leg_order(&self.go2, values));
+            let forces =
+                std::array::from_fn(|leg| step.outcomes[leg].impulse_world_n_s.length() / DT_S);
+            let frame = Frame::new(sensors, [0.0; 3], 0, [q, dq, [0.0; 12]], forces);
+            let turning = samples.last().map_or(Vec3::ZERO, |imu| imu.gyro_rad_s);
+            let progress = motion.step(&frame, turning, DT_S);
+            (progress == Progress::Up, progress == Progress::GaveUp)
+        } else {
+            let stands = state.tilt_rad() < UP_TILT_RAD
+                && self.plant.base_clearance_m()? > UP_HEIGHT_M
+                && state.linear_velocity_m_s.length() < UP_SPEEDS[0]
+                && state.angular_velocity_rad_s.length() < UP_SPEEDS[1];
+            let from_s = *rising.stands_from_s.get_or_insert(self.time_s);
+            if !stands {
+                rising.stands_from_s = None;
+            }
+            (
+                stands && self.time_s - from_s >= UP_FOR_S,
+                self.time_s - rising.from_s >= OWN_GET_UP_S,
+            )
+        };
+        if up {
+            self.is_up()
+        } else if gave_up {
+            self.placed += 1;
+            self.stand_up()
+        } else {
+            Ok(())
+        }
+    }
+
     fn gait(&mut self, state: &rne_locomotion::BaseState) -> JointCommand {
         for ((command, wanted), rate) in self.command.iter_mut().zip(self.wanted).zip(COMMAND_RATE)
         {
@@ -849,11 +1064,7 @@ impl Sim {
         }
         if let Some(own) = &self.own {
             return match own.motors {
-                Some(motors) => JointCommand {
-                    positions_rad: from_leg_order(&self.go2, motors.q),
-                    velocities_rad_s: from_leg_order(&self.go2, motors.dq),
-                    feedforward_nm: from_leg_order(&self.go2, motors.tau),
-                },
+                Some(motors) => self.commanded(motors),
                 None => self.trot.stand_targets(&self.go2, state),
             };
         }
@@ -913,23 +1124,15 @@ impl Sim {
             && (state.tilt_rad() > FALLEN_TILT_RAD
                 || self.plant.base_clearance_m()? < FALLEN_HEIGHT_M)
         {
-            self.phase = Phase::Fallen;
-            self.falls += 1;
-            self.fallen_at_s = self.time_s;
-            if let Some(round) = &mut self.round {
-                round.fell([at.x, at.y]);
-            }
-            self.walk = None;
-            self.end_pilot();
-            self.stepping = false;
-            (self.wanted, self.command) = ([0.0; 3], [0.0; 3]);
-            self.plant.set_pd_gains(LIMP_GAINS[0], LIMP_GAINS[1])?;
+            self.falls_down([at.x, at.y])?;
         }
         if self.phase == Phase::Fallen {
             let lain_s = self.time_s - self.fallen_at_s;
             if self.round.is_some() && lain_s >= round::GET_UP_AFTER_S {
-                self.stand_up()?;
+                self.get_up()?;
             }
+        }
+        if self.phase != Phase::Up {
             return Ok(());
         }
         if let (Some(round), Some(pilot)) = (&mut self.round, &self.pilot) {
@@ -976,6 +1179,7 @@ impl Sim {
             on_course: self.walk.is_some(),
             finished_s: self.finished_s,
             falls: self.falls,
+            placed: self.placed,
             people: self.people.places(),
             person_bumps: self.people.touches(),
             position_m: state.position_m.to_array(),
@@ -1052,16 +1256,60 @@ fn room_to_stand(terrain: &ColliderShape, at: [f64; 2], heading_rad: f64) -> [f6
             })
         })
     };
-    (0..=12)
-        .flat_map(|ring| {
-            (0..16).map(move |k| {
-                let (sin, cos) = (f64::from(k) * TAU / 16.0).sin_cos();
-                let r = f64::from(ring) * 0.05;
-                [at[0] + r * cos, at[1] + r * sin]
+    around(at).find(|&place| is_free(place)).unwrap_or(at)
+}
+
+/// `at`, or the nearest place around it with no wall or box within the reach of the legs.
+fn room_to_fall(terrain: &ColliderShape, at: [f64; 2]) -> [f64; 2] {
+    let is_free = |[x, y]: [f64; 2]| {
+        let here_m = terrain_height_m(terrain, x, y);
+        [0.25, 0.4, 0.55].iter().all(|r| {
+            (0..24).all(|k| {
+                let (sin, cos) = (f64::from(k) * TAU / 24.0).sin_cos();
+                terrain_height_m(terrain, x + r * cos, y + r * sin) - here_m < FALL_STEP_M
             })
         })
-        .find(|&place| is_free(place))
-        .unwrap_or(at)
+    };
+    around(at).find(|&place| is_free(place)).unwrap_or(at)
+}
+
+/// `at` and places around it, up to 60 cm away, the nearest first.
+fn around(at: [f64; 2]) -> impl Iterator<Item = [f64; 2]> {
+    (0..=12).flat_map(move |ring| {
+        (0..16).map(move |k| {
+            let (sin, cos) = (f64::from(k) * TAU / 16.0).sin_cos();
+            let r = f64::from(ring) * 0.05;
+            [at[0] + r * cos, at[1] + r * sin]
+        })
+    })
+}
+
+/// Where the robot touches the ground besides its feet: [`collision_spheres`], whose boxes are only
+/// their corners, and points along the boxes' long edges, or the corner of a wall would come in
+/// between them.
+fn contact_points(go2: &Quadruped) -> Result<Vec<BodySphere>, LocomotionError> {
+    let mut points = collision_spheres(go2)?;
+    let corners: Vec<_> = points
+        .iter()
+        .filter(|p| p.radius_m == 0.0)
+        .copied()
+        .collect();
+    for box_corners in corners.chunks(8) {
+        for (i, a) in box_corners.iter().enumerate() {
+            for b in &box_corners[i + 1..] {
+                let along = b.center_local_m - a.center_local_m;
+                let is_edge = along.to_array().iter().filter(|d| d.abs() > 1.0e-9).count() == 1;
+                if is_edge && along.length() > LONG_EDGE_M {
+                    let parts = (along.length() / POINT_EVERY_M).ceil();
+                    points.extend((1..parts as usize).map(|k| BodySphere {
+                        center_local_m: a.center_local_m + along * (k as f64 / parts),
+                        ..*a
+                    }));
+                }
+            }
+        }
+    }
+    Ok(points)
 }
 
 /// The built-in gait's tuning.

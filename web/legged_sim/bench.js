@@ -24,8 +24,12 @@
   /** Withstanding pushes up to this counts as a success. */
   const PUSH_ENOUGH = 15;
 
+  /** Getting up: it lies this long after a throw, has so long to stand, and then stands this long, in seconds. */
+  const GET_UP = { liesS: 1.5, mostS: 45, standsS: 2 };
+
   // course, level (cm, or degrees), speed in m/s: walks from the start to the finish. moves: follows
   // [seconds, forward, left, turn] in turn. push: is pushed ever harder until it falls.
+  // throws: is thrown down so often, `at` metres along the course, and gets up by itself.
   const TASKS = [
     { name: 'commands', moves: [
       [4, 0.3, 0, 0], [4, 0.9, 0, 0], [4, 0, 0.3, 0], [4, 0, -0.3, 0], [4, 0, 0, 0.8], [4, -0.3, 0, 0], [4, 0, 0, -0.8], [4, 0.5, 0, 0.8], [2, 0, 0, 0]] },
@@ -48,6 +52,10 @@
     { name: 'stairs-12', course: 'stairs', level: 12, speed: 0.5 },
     { name: 'push-standing', push: true, speed: 0 },
     { name: 'push-walking', push: true, speed: 0.5 },
+    { name: 'get-up', throws: 3, at: -4 },
+    { name: 'get-up-bumps-14', course: 'rough', level: 14, throws: 3, at: 0 },
+    { name: 'get-up-slope-12', course: 'slope', level: 12, throws: 3, at: -2.5 },
+    { name: 'get-up-stairs-8', course: 'stairs', level: 8, throws: 3, at: -2 },
   ];
 
   /** A navigation has arrived when it says so this near the goal, by the truth, in metres. */
@@ -82,7 +90,7 @@
   ];
   const TASKS_OF = { gait: TASKS, navigation: NAV_TASKS };
 
-  /** What a seed changes besides the bumps, the boxes in the house and the sensors' noise: the start, and when pushes come. */
+  /** What a seed changes besides the bumps, the boxes in the house, the falls and the sensors' noise: the start, and when pushes come. */
   function vary(seed) {
     let a = Math.imul(seed + 1, 0x9e3779b1);
     const next = () => {  // mulberry32
@@ -95,8 +103,14 @@
     return { start: [within(0.3), within(0.2), within(0.05)], pushDelayS: PUSH_LATER_S * next() };
   }
 
+  /** Where a course starts, along it. */
+  const START_M = -8;
+  const startOf = (task, seed) => {
+    const [along, ...rest] = vary(seed).start;
+    return [along + (task.at === undefined ? 0 : task.at - START_M), ...rest];
+  };
   const optionsOf = ({ task, seed }) => ({
-    course: task.course || 'flat', level: task.level || 0, friction: task.friction || FULL_FRICTION, seed, start: vary(seed).start, people: task.people || 0,
+    course: task.course || 'flat', level: task.level || 0, friction: task.friction || FULL_FRICTION, seed, start: startOf(task, seed), people: task.people || 0,
   });
 
   /**
@@ -123,13 +137,15 @@
         sim.step(n);
         untilAsked -= n;
         status = JSON.parse(sim.status());
-        if (status.phase === 'left' || (status.phase !== 'up' && !task.round)) outcome = status.phase;
+        if (status.phase === 'left' || (status.phase !== 'up' && !task.round && !task.throws)) outcome = status.phase;
         else if (status.finished_s !== null) outcome = 'finished';
         if (status.nav && status.nav.error_m !== null) offs.push(status.nav.error_m);
         if (tick && (await tick(status)) === false) stopped = true;
       }
     };
     let withstood = null;
+    let gotUp = null;  // by itself, so often
+    const took = [];  // seconds, each time
     let missed = null;  // furthest from a goal at the end, by the truth
     const offs = [];  // of the position it believes in
     try {
@@ -142,6 +158,30 @@
           if (outcome !== null || stopped) break;
           sim.drive(...speeds);
           await go(until += seconds);
+        }
+      } else if (task.throws) {
+        gotUp = 0;
+        if (link && !link.getsUp) [outcome, reason] = ['gave_up', 'it does not get up: gets_up is not set'];
+        for (let i = 0; i < task.throws && outcome === null && !stopped; i++) {
+          sim.throwDown(100 * seed + i);
+          await go(status.time_s + GET_UP.liesS);
+          const { placed } = status;
+          const lies = status.time_s;
+          sim.getUp();
+          status = JSON.parse(sim.status());
+          await go(lies + GET_UP.mostS, () => status.phase === 'up');
+          const s = status.time_s - lies;
+          if (outcome !== null || stopped) break;
+          if (status.placed > placed) outcome = 'gave_up';
+          else if (status.phase !== 'up') outcome = 'timeout';
+          else {
+            await go(status.time_s + GET_UP.standsS, () => status.phase !== 'up');
+            if (outcome === null && status.phase !== 'up') outcome = 'fallen';
+            else if (outcome === null) {
+              gotUp++;
+              took.push(s);
+            }
+          }
         }
       } else if (task.round) {
         const pushes = task.pushes || [];
@@ -213,12 +253,13 @@
     const tally = JSON.parse(sim.tally());
     let success;
     if (task.moves) success = outcome === 'done' && tally.speed_error_m_s <= FOLLOW.speed && tally.turn_error_rad_s <= FOLLOW.turn;
+    else if (task.throws) success = gotUp === task.throws;
     // One that does not walk when asked has not withstood pushes while walking.
     else if (task.push) success = outcome !== 'error' && withstood >= PUSH_ENOUGH && tally.distance_m >= 0.7 * task.speed * tally.time_s;
     else success = outcome === (task.nowhere ? 'gave_up' : 'finished') && bumps === 0;
     return {
-      task: task.name, seed, gait: link ? 'own' : 'rne', success, outcome, reason, withstood_n_s: withstood, along_m: status.position_m[0], ...tally,
-      ...(task.goals && { person_bumps: bumps, falls: status.falls, goal_error_m: missed, position_error_m: offs.length ? offs.reduce((a, b) => a + b, 0) / offs.length : null }),
+      task: task.name, seed, gait: link ? 'own' : 'rne', success, outcome, reason, withstood_n_s: withstood, got_up: gotUp, get_up_s: took.length ? took.reduce((a, b) => a + b, 0) / took.length : null, along_m: status.position_m[0], ...tally,
+      ...(task.goals && { person_bumps: bumps, falls: status.falls, placed: status.placed, goal_error_m: missed, position_error_m: offs.length ? offs.reduce((a, b) => a + b, 0) / offs.length : null }),
     };
   }
 
@@ -274,11 +315,11 @@
   function summarize(results, gait, task = null) {
     const runs = results.filter((r) => r.gait === gait && (task === null || r.task === task));
     const pushed = runs.filter((r) => r.withstood_n_s !== null);
-    const good = runs.filter((r) => r.success && r.withstood_n_s === null);
+    const good = runs.filter((r) => r.success && r.withstood_n_s === null && r.got_up === null);
     const there = good.filter((r) => r.goal_error_m !== undefined && r.outcome === 'finished');
     return {
       runs: runs.length, successes: runs.filter((r) => r.success).length,
-      speed_error_m_s: mean(good, 'speed_error_m_s'), cost: mean(good, 'cost'), withstood_n_s: mean(pushed, 'withstood_n_s'),
+      speed_error_m_s: mean(good, 'speed_error_m_s'), cost: mean(good, 'cost'), withstood_n_s: mean(pushed, 'withstood_n_s'), get_up_s: mean(runs, 'get_up_s'),
       time_s: mean(there, 'time_s'), goal_error_m: mean(there, 'goal_error_m'), position_error_m: mean(there, 'position_error_m'),
     };
   }
@@ -293,19 +334,20 @@
       if (!s.runs) return '–';
       const parts = [`${s.successes}/${s.runs}`];
       if (navigates) return [...parts, f(s.time_s, 1, ' s'), f(s.goal_error_m, 2, ' m'), f(s.position_error_m, 2, ' m')].join(' · ');
-      if (s.withstood_n_s === null || s.speed_error_m_s !== null) parts.push(f(s.speed_error_m_s && 100 * s.speed_error_m_s, 1, ' cm/s'), f(s.cost, 2, ''));
+      if ((s.withstood_n_s === null && s.get_up_s === null) || s.speed_error_m_s !== null) parts.push(f(s.speed_error_m_s && 100 * s.speed_error_m_s, 1, ' cm/s'), f(s.cost, 2, ''));
       if (s.withstood_n_s !== null) parts.push(f(s.withstood_n_s, 1, ' N·s'));
+      if (s.get_up_s !== null) parts.push(f(s.get_up_s, 1, ' s'));
       return parts.join(' · ');
     };
     const row = (label, task) => `| ${label} | ${gaits.map((n) => cell(summarize(results, n, task))).join(' | ')} |`;
     const tasks = [...new Set(results.map((r) => r.task))];
-    const what = navigates ? 'Successes · time · distance from the goal · error of its position' : 'Successes · speed error · cost of transport, or push withstood';
+    const what = navigates ? 'Successes · time · distance from the goal · error of its position' : 'Successes · speed error · cost of transport, push withstood, or time to get up';
     const lines = [`| ${what} | ${names.join(' | ')} |`, `| --- |${' --- |'.repeat(gaits.length)}`,
       ...tasks.map((x) => row(x, x)), row('**All**', null)];
     const bad = results.filter((r) => !r.success);
     if (bad.length) lines.push('', 'Not successful:', '');
     for (const r of bad) {
-      const where = navigates ? `, ${r.goal_error_m === null ? '–' : r.goal_error_m.toFixed(2)} m from the goal` : r.withstood_n_s !== null ? `, withstood ${r.withstood_n_s} N·s` : `, at ${r.along_m.toFixed(1)} m, off by ${(100 * r.speed_error_m_s).toFixed(0)} cm/s and ${r.turn_error_rad_s.toFixed(2)} rad/s`;
+      const where = navigates ? `, ${r.goal_error_m === null ? '–' : r.goal_error_m.toFixed(2)} m from the goal` : r.got_up !== null ? `, got up ${r.got_up} times` : r.withstood_n_s !== null ? `, withstood ${r.withstood_n_s} N·s` : `, at ${r.along_m.toFixed(1)} m, off by ${(100 * r.speed_error_m_s).toFixed(0)} cm/s and ${r.turn_error_rad_s.toFixed(2)} rad/s`;
       lines.push(`- ${r.name}, ${r.task}, seed ${r.seed}: ${r.outcome} after ${r.time_s.toFixed(1)} s${where}${r.person_bumps ? ', walked into someone' : ''}${r.reason ? ` (${r.reason.replace(/\s+/g, ' ')})` : ''}`);
     }
     return `${lines.join('\n')}\n`;

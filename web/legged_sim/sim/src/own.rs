@@ -182,8 +182,10 @@ impl GroundGrid {
 pub struct Frame {
     /// Speed asked for: forward and left in m/s, turning left in rad/s.
     pub command: [f64; 3],
-    /// How often the robot was set back on its feet; when it grows, start the gait anew.
+    /// How often the robot got up or was set back on its feet; when it grows, start the gait anew.
     pub resets: u32,
+    /// It lies on the ground, and is to get up: only for a gait that does so.
+    pub getting_up: bool,
     /// Joint angles, in radians.
     pub q: [f64; 12],
     /// Joint rates, in rad/s.
@@ -210,6 +212,7 @@ impl Frame {
         Self {
             command,
             resets,
+            getting_up: false,
             q: sensors.noisy(q, JOINT_NOISE_RAD),
             dq: sensors.noisy(dq, JOINT_RATE_NOISE_RAD_S),
             tau,
