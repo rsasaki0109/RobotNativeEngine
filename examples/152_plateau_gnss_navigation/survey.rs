@@ -20,7 +20,7 @@ use rne_gnss::Geodetic;
 use rne_gnss::TriangleMesh;
 use rne_math::Vec3;
 use rne_opendata::{geodetic_to_plane, sheet_500, LasPoints, CLASS_GROUND};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -444,6 +444,84 @@ impl CloudWorld {
 /// vehicles that stood or drove on the roads as the survey plane passed.
 pub(crate) fn clear_vehicles_flag() -> bool {
     std::env::args().any(|a| a == "--clear-vehicles")
+}
+
+/// `--wall-offsets SIGMA_M`: the walls the 3D LiDAR sees stand off the
+/// map's, each by its own normal draw ([`move_walls`]). 0 without the flag.
+pub(crate) fn wall_offsets_flag() -> f64 {
+    std::env::args()
+        .skip_while(|a| a != "--wall-offsets")
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .filter(|v: &f64| *v > 0.0)
+        .unwrap_or(0.0)
+}
+
+/// Farthest a building's corner moves in [`move_walls`], in sigmas.
+const MOVE_MAX_SIGMAS: f64 = 3.0;
+
+/// Moves the walls of buildings along their normals by a fixed draw of
+/// standard deviation `sigma_m` per side of a building (the eighth of the
+/// compass it faces). A corner goes where its moved walls meet, so the
+/// walls stay joined and the roof follows.
+fn move_walls(triangles: &mut [rne_gnss::MeshTriangle], sigma_m: f64) {
+    let corner = |object: u32, v: Vec3| {
+        let mm = |x: f64| (x * 1000.0).round() as i64;
+        (object, mm(v.x), mm(v.y))
+    };
+    // Per corner, the walls that meet there: side to normal.
+    let mut corners: HashMap<(u32, i64, i64), BTreeMap<u8, Vec3>> = HashMap::new();
+    for t in triangles.iter().filter(|t| t.normal.z.abs() < 0.3) {
+        let n = Vec3::new(t.normal.x, t.normal.y, 0.0).normalize();
+        let side = (n.y.atan2(n.x) / std::f64::consts::FRAC_PI_4)
+            .round()
+            .rem_euclid(8.0) as u8;
+        for v in t.vertices {
+            corners
+                .entry(corner(t.object, v))
+                .or_default()
+                .entry(side)
+                .or_insert(n);
+        }
+    }
+    let moved: HashMap<_, Vec3> = corners
+        .into_iter()
+        .map(|(key, walls)| {
+            // Least squares for the move that has each wall's offset along
+            // its normal.
+            let (mut xx, mut xy, mut yy, mut x, mut y) = (1.0e-3, 0.0, 1.0e-3, 0.0, 0.0);
+            for (side, n) in walls {
+                let offset = sigma_m * wall_draw(key.0, side);
+                xx += n.x * n.x;
+                xy += n.x * n.y;
+                yy += n.y * n.y;
+                x += n.x * offset;
+                y += n.y * offset;
+            }
+            let det = xx * yy - xy * xy;
+            let by = Vec3::new((yy * x - xy * y) / det, (xx * y - xy * x) / det, 0.0);
+            let most = MOVE_MAX_SIGMAS * sigma_m;
+            (key, by * (most / by.length().max(most)))
+        })
+        .collect();
+    for t in triangles {
+        let vertices = t.vertices.map(|v| {
+            v + moved
+                .get(&corner(t.object, v))
+                .copied()
+                .unwrap_or(Vec3::ZERO)
+        });
+        if let Some(new) = rne_gnss::MeshTriangle::new(vertices, t.material, t.object) {
+            *t = new;
+        }
+    }
+}
+
+/// A fixed standard normal draw for a side of a building.
+fn wall_draw(object: u32, side: u8) -> f64 {
+    let key = u64::from(object) << 3 | u64::from(side);
+    let u = |salt| crate::lidar3d::unit_hash(key, salt);
+    (-2.0 * (1.0 - u(71)).ln()).sqrt() * (std::f64::consts::TAU * u(72)).cos()
 }
 
 /// The road areas near a route, in cells of [`ROAD_CELL_M`].
@@ -1145,6 +1223,10 @@ pub(crate) fn cloud_world(
         Vec::new()
     };
     let mut mesh = city.buildings_only().mesh.triangles().to_vec();
+    let offsets_m = wall_offsets_flag();
+    if offsets_m > 0.0 {
+        move_walls(&mut mesh, offsets_m);
+    }
     for (n, t) in trunks.iter().enumerate() {
         mesh.extend(crate::plateau::oriented_box(
             (t.at.0, t.at.1, t.ground_m),
@@ -1830,6 +1912,37 @@ mod tests {
         assert!(old
             .raycast(Vec3::new(-5.0, 60.15, 0.6), Vec3::X, 20.0)
             .is_some());
+    }
+
+    #[test]
+    fn moved_walls_keep_their_direction_and_stay_joined() {
+        let house = crate::plateau::oriented_box((0.0, 0.0, 0.0), 0.4, (12.0, 8.0, 10.0), 5);
+        let mut moved = house.clone();
+        move_walls(&mut moved, 0.5);
+        for (a, b) in house.iter().zip(&moved) {
+            assert!(a.normal.dot(b.normal) > 0.999);
+            if a.normal.z.abs() < 0.3 {
+                let side = (a.normal.y.atan2(a.normal.x) / std::f64::consts::FRAC_PI_4)
+                    .round()
+                    .rem_euclid(8.0) as u8;
+                let by = (b.vertices[0] - a.vertices[0]).dot(a.normal);
+                assert!((by - 0.5 * wall_draw(5, side)).abs() < 0.01, "{by}");
+            }
+        }
+        // Corners that were one point still are.
+        let points = |m: &[rne_gnss::MeshTriangle]| {
+            m.iter()
+                .flat_map(|t| t.vertices)
+                .map(|v| [v.x, v.y, v.z].map(|c| (c * 1.0e4).round() as i64))
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+        };
+        assert_eq!(points(&house), points(&moved));
+        // The draws have the spread they are asked for.
+        let draws: Vec<f64> = (0..4000).map(|n| wall_draw(n / 8, (n % 8) as u8)).collect();
+        let mean = draws.iter().sum::<f64>() / 4000.0;
+        let sd = (draws.iter().map(|d| (d - mean).powi(2)).sum::<f64>() / 4000.0).sqrt();
+        assert!(mean.abs() < 0.05 && (sd - 1.0).abs() < 0.05, "{mean} {sd}");
     }
 
     #[test]

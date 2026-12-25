@@ -1425,6 +1425,40 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
 python3 examples/152_plateau_gnss_navigation/urbannav_walls.py target/urbannav/walls.bin
 ```
 
+**Walls that stand off the map (`--wall-offsets SIGMA_M`).** The walls the
+3D LiDAR sees then move along their normals, each side of a building by its
+own fixed normal draw, and the map keeps PLATEAU's. The pairs of
+buildings give 0.42 m on the first half of the drive (0.49 m on the
+second). Judged with 0.42 m on the second half (`--drive-half 2`, 65 scans,
+`--survey-ground`):
+
+| Second half of the drive | Walls as mapped | `--wall-offsets 0.42` | Real |
+|------|------|------|------|
+| fit from 1 m and 2° off, median | 0.52 | 0.45 | 0.20 |
+| error after matching, median / p90 | 0.01 / 0.04 m | 0.16 / 0.30 m | 0.63 / 1.21 m |
+| yaw error, p90 | 0.04° | 0.36° | 2.47° |
+| usable by the example's checks | 100 % | 98.5 % | 6.2 % |
+
+The centimetre was a product of casting at the map's own walls. With them
+off as measured, the match lands decimetres away, as it does on the drive
+(0.36 m there even from the true pose). The fit moves only a quarter of the
+way. The run now also says, by what the simulated beam ends on, how much
+of the returns lies on the map from the true pose:
+
+| Simulated beam ends on | Real | Simulated | with `--wall-offsets 0.42` |
+|------|------|------|------|
+| terrain | 0.61 | 0.95 | 0.95 |
+| PLATEAU building | 0.13 | 0.97 | 0.34 |
+| tree trunk | 0.14 | 1.00 | 1.00 |
+| leaves | 0.12 | 0.15 | 0.15 |
+| cloud, under 2 m | 0.38 | 0.41 | 0.41 |
+| cloud, 2-4.5 m | 0.15 | 0.60 | 0.60 |
+| cloud, above 4.5 m | 0.15 | 0.73 | 0.73 |
+
+The trunks are the next: they are inferred from the crowns, and the world's
+stand exactly where the map has them.
+
+
 ### Shadow matching on the drive (`--shadow-matching`)
 
 Which satellites a street hides depends on where across it the antenna

@@ -409,10 +409,16 @@ const SOURCES: [&str; 8] = [
 /// Per thing the simulated beams end on: how many do, and of those how
 /// many real returns lie on it, nearer, beyond, or are missing.
 #[derive(Default)]
-struct Sources([[usize; 4]; SOURCES.len()]);
+struct Sources {
+    returns: [[usize; 4]; SOURCES.len()],
+    /// Points on the map (within 0.2 m) from the true pose, and all of
+    /// them: of the real returns along the beams, then the simulated.
+    fits: [[[f64; 2]; 2]; SOURCES.len()],
+}
 
 impl Sources {
-    fn add(&mut self, city: &PlateauCity, s: &Placed, beam: &Beam, sim: (f64, bool)) {
+    /// Counts the beam; returns what its simulated range ends on.
+    fn add(&mut self, city: &PlateauCity, s: &Placed, beam: &Beam, sim: (f64, bool)) -> usize {
         let (range, terrain) = sim;
         let origin =
             Vec3::new(s.sensor.x_m, s.sensor.y_m, s.z_m) + rotate_z(beam.origin, s.sensor.yaw_rad);
@@ -443,19 +449,55 @@ impl Sources {
             Some(_) => 2,
             None => 3,
         };
-        self.0[source][k] += 1;
+        self.returns[source][k] += 1;
+        source
+    }
+
+    /// Counts how many of a source's real and simulated returns (level
+    /// sensor frame) lie on the map from the true pose.
+    fn add_fits(
+        &mut self,
+        source: usize,
+        points: [&[Vec3]; 2],
+        s: &Placed,
+        map: &rne_slam::PointCloudMap,
+    ) {
+        let config = rne_slam::PointCloudMatchConfig {
+            max_iterations: 1,
+            min_inliers: 0,
+            ..measuring_config()
+        };
+        for (fit, points) in self.fits[source].iter_mut().zip(points) {
+            let m = map.match_scan(points, s.sensor, s.z_m, &config);
+            fit[0] += m.map_or(0.0, |m| m.fit_fraction) * points.len() as f64;
+            fit[1] += points.len() as f64;
+        }
     }
 
     fn merge(&mut self, other: &Self) {
-        for (a, b) in self.0.iter_mut().flatten().zip(other.0.iter().flatten()) {
+        for (a, b) in self
+            .returns
+            .iter_mut()
+            .flatten()
+            .zip(other.returns.iter().flatten())
+        {
+            *a += b;
+        }
+        for (a, b) in self
+            .fits
+            .iter_mut()
+            .flatten()
+            .flatten()
+            .zip(other.fits.iter().flatten().flatten())
+        {
             *a += b;
         }
     }
 
     fn print(&self) {
-        let all: usize = self.0.iter().flatten().sum();
+        let all: usize = self.returns.iter().flatten().sum();
         println!("  what the simulated beams end on, and the real return along them:");
-        for (name, v) in SOURCES.iter().zip(&self.0) {
+        for (name, v) in SOURCES.iter().zip(&self.returns) {
             let n: usize = v.iter().sum();
             let pct = |a: usize, b: usize| 100.0 * a as f64 / b.max(1) as f64;
             println!(
@@ -466,6 +508,18 @@ impl Sources {
                 pct(v[1], n),
                 pct(v[2], n),
                 pct(v[3], n)
+            );
+        }
+        println!(
+            "  on the map (within 0.2 m) from the true pose, by what the simulated beam ends on:"
+        );
+        for (name, [real, sim]) in SOURCES.iter().zip(&self.fits) {
+            println!(
+                "    {name:20} real {:.2} of {:.0} returns, simulated {:.2} of {:.0}",
+                real[0] / real[1].max(1.0),
+                real[1],
+                sim[0] / sim[1].max(1.0),
+                sim[1]
             );
         }
     }
@@ -959,6 +1013,16 @@ fn mounting_flag(tilt_rad: (f64, f64)) -> Option<Mounting> {
     }
 }
 
+/// `--drive-half 1|2`: judges the first or the second half of the drive
+/// only, to fit on one and test on the other.
+fn drive_half() -> Option<usize> {
+    std::env::args()
+        .skip_while(|a| a != "--drive-half")
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .filter(|h| (1..=2).contains(h))
+}
+
 /// `--scan-step N`: judges every `N`th scan of the drive only.
 fn scan_step() -> usize {
     std::env::args()
@@ -966,6 +1030,62 @@ fn scan_step() -> usize {
         .nth(1)
         .and_then(|v| v.parse().ok())
         .map_or(1, |n: usize| n.max(1))
+}
+
+/// One scan judged: the beams that look up and the rest, what they end on,
+/// the matches (real and simulated from off the truth, real from the truth)
+/// and the true pose.
+type Judged = (Beams, Beams, Sources, [Option<PointCloudMatch>; 3], Pose2d);
+
+/// Judges one scan against the model and the map; `None` off the reference.
+fn judge(
+    city: &PlateauCity,
+    refs: &[Reference],
+    scan: &Scan,
+    mount: Mounting,
+    street: Option<&Street>,
+    map: &rne_slam::PointCloudMap,
+) -> Option<Judged> {
+    let mut s = place(city, refs, scan, mount)?;
+    if let Some(street) = street {
+        s.vehicles = street.around(city, &s, scan.unix_s - GPS_WEEK_START_UNIX_S);
+    }
+    let (mut up, mut down) = (Beams::default(), Beams::default());
+    let mut sources = Sources::default();
+    let mut ends = vec![(Vec::new(), Vec::new()); SOURCES.len()];
+    for beam in &s.beams {
+        let beams = if beam.dir.z >= FACADE_MIN_ELEVATION_RAD.sin() {
+            &mut up
+        } else {
+            &mut down
+        };
+        let sim = simulated_range(city, &s, beam);
+        if let Some(sim) = sim {
+            let (seen, cast) = &mut ends[sources.add(city, &s, beam, sim)];
+            cast.push(beam.origin + beam.dir * sim.0);
+            seen.extend(
+                beam.range
+                    .filter(|r| (MIN_RANGE_M..=COMPARE_RANGE_M).contains(r))
+                    .map(|r| beam.origin + beam.dir * r),
+            );
+        }
+        beams.add(beam.range, sim);
+    }
+    for (source, (seen, cast)) in ends.iter().enumerate() {
+        let reduced = [seen, cast].map(|p| lidar3d::downsample(p));
+        sources.add_fits(source, [&reduced[0], &reduced[1]], &s, map);
+    }
+    // From a start 1 m off (rotating with the drive) and 2° off.
+    let a = s.sensor.x_m + s.sensor.y_m;
+    let start = Pose2d::new(
+        s.sensor.x_m + a.cos(),
+        s.sensor.y_m + a.sin(),
+        s.sensor.yaw_rad + 2.0_f64.to_radians(),
+    );
+    let (seen, cast) = (points(city, &s, false), points(city, &s, true));
+    let matches = [(&seen, start), (&cast, start), (&seen, s.sensor)]
+        .map(|(p, from)| map.match_scan(p, from, s.z_m, &measuring_config()));
+    Some((up, down, sources, matches, s.sensor))
 }
 
 /// `--urbannav-lidar SCANS`: compares the decoded real scans in `scans`
@@ -1056,43 +1176,18 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
         self_map(&city, &refs, &on_drive, mount);
         return Ok(());
     }
-    let config = measuring_config();
     let (mut up, mut down) = (Beams::default(), Beams::default());
     let (mut real, mut sim, mut held) =
         (Matches::default(), Matches::default(), Matches::default());
     let step = scan_step();
-    let judged: Vec<&Scan> = on_drive.iter().step_by(step).copied().collect();
-    let judge = |scan: &&Scan| {
-        let mut s = place(&city, &refs, scan, mount)?;
-        if let Some(street) = &street {
-            s.vehicles = street.around(&city, &s, scan.unix_s - GPS_WEEK_START_UNIX_S);
-        }
-        let (mut up, mut down) = (Beams::default(), Beams::default());
-        let mut sources = Sources::default();
-        for beam in &s.beams {
-            let beams = if beam.dir.z >= FACADE_MIN_ELEVATION_RAD.sin() {
-                &mut up
-            } else {
-                &mut down
-            };
-            let sim = simulated_range(&city, &s, beam);
-            if let Some(sim) = sim {
-                sources.add(&city, &s, beam, sim);
-            }
-            beams.add(beam.range, sim);
-        }
-        // From a start 1 m off (rotating with the drive) and 2° off.
-        let a = s.sensor.x_m + s.sensor.y_m;
-        let start = Pose2d::new(
-            s.sensor.x_m + a.cos(),
-            s.sensor.y_m + a.sin(),
-            s.sensor.yaw_rad + 2.0_f64.to_radians(),
-        );
-        let (seen, cast) = (points(&city, &s, false), points(&city, &s, true));
-        let matches = [(&seen, start), (&cast, start), (&seen, s.sensor)]
-            .map(|(p, from)| map.match_scan(p, from, s.z_m, &config));
-        Some((up, down, sources, matches, s.sensor))
+    let half = on_drive.len() / 2;
+    let part = match drive_half() {
+        Some(1) => &on_drive[..half],
+        Some(_) => &on_drive[half..],
+        None => &on_drive[..],
     };
+    let judged: Vec<&Scan> = part.iter().step_by(step).copied().collect();
+    let judge = |scan: &&Scan| judge(&city, &refs, scan, mount, street.as_ref(), &map);
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
     let results: Vec<_> = std::thread::scope(|scope| {
         let handles: Vec<_> = judged
