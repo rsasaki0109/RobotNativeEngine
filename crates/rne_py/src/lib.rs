@@ -2,6 +2,7 @@
 
 #![deny(missing_docs)]
 
+mod scene;
 mod sim;
 
 use pyo3::prelude::*;
@@ -2237,6 +2238,7 @@ fn rne_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyVectorizedMobileManipulatorEnv>()?;
     m.add_class::<PyMmObservation>()?;
     m.add_class::<PyMmStepResult>()?;
+    m.add_class::<scene::PySceneSim>()?;
     Ok(())
 }
 

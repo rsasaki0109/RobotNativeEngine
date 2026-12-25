@@ -5,6 +5,8 @@ pub mod mobile_manipulator;
 pub mod office_agv_delivery;
 pub mod office_agv_desk_place;
 pub mod office_agv_shared_aisle;
+pub mod scene_recording;
+pub mod scene_sim;
 pub mod ssl_small_pitch;
 pub mod tsukuba_confirmation;
 pub mod tsukuba_full_run;
@@ -55,6 +57,10 @@ pub use office_agv_shared_aisle::{
     OfficeAgvSharedAisleObservation, OfficeAgvSharedAisleScenario, OFFICE_AGV_SHARED_AISLE_TASK_ID,
     OFFICE_ONCOMING_AGV_NAME,
 };
+pub use scene_recording::{
+    RecordedJointCommand, SceneRecording, SCENE_RECORDING_EXTENSION, SCENE_RECORDING_VERSION,
+};
+pub use scene_sim::{SceneJointCommand, SceneJointLimits, SceneSim, SceneSimError};
 pub use ssl_small_pitch::{
     evaluate_ssl_ball_region, ssl_small_pitch_scene_path, ssl_small_pitch_task_spec, SslBallRegion,
     SslSmallPitch, SslSmallPitchFault, SslSmallPitchObservation, SslSmallPitchScenario,

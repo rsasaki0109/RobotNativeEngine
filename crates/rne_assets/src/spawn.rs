@@ -4,15 +4,16 @@ use crate::error::AssetError;
 use crate::robot::{
     parse_robot_asset_collision_parts, parse_robot_asset_convex_collisions,
     parse_robot_asset_fuse_fixed_children, parse_robot_asset_parent_child_collisions,
-    parse_robot_asset_passive_dynamics, LidarRobotAsset, RobotAsset, RobotKind,
+    parse_robot_asset_passive_dynamics, parse_urdf_lidar_extensions, LidarRobotAsset, RobotAsset,
+    RobotKind, UrdfLidarExtensions,
 };
 use crate::scene::{
-    ObstacleBodyType, SceneAsset, SceneCollisionAsset, SceneDeformableAsset,
-    SceneDeformableMaterialAsset, SceneObjectAsset, SceneObstacleAsset, SceneTaskMarkerAsset,
-    SceneVisualAsset,
+    load_scene_mesh_collisions, ObstacleBodyType, SceneAsset, SceneCollisionAsset,
+    SceneDeformableAsset, SceneDeformableMaterialAsset, SceneObjectAsset, SceneObstacleAsset,
+    SceneTaskMarkerAsset, SceneVisualAsset,
 };
 use rne_data::StreamId;
-use rne_ecs::{spawn_named, Entity, World};
+use rne_ecs::{spawn_named, Entity, Parent, World};
 use rne_math::{Quat, Vec3};
 use rne_physics::{
     Collider, ColliderShape, JointPassiveDynamics, ParentCollisionExclusion, PhysicsMaterial,
@@ -20,7 +21,7 @@ use rne_physics::{
 };
 use rne_render::{Visual, VisualShape};
 use rne_robot::{spawn_diff_drive_robot, DiffDriveSpawned, Link};
-use rne_sensor::{Sensor, SensorKind, SensorState};
+use rne_sensor::{LidarSelfFilter, Sensor, SensorKind, SensorState};
 use rne_urdf_import::{
     attach_urdf_collision_parts, attach_urdf_convex_colliders, attach_urdf_document_articulation,
     attach_urdf_visuals, fuse_urdf_fixed_children, parse_urdf_document, parse_urdf_document_file,
@@ -29,7 +30,7 @@ use rne_urdf_import::{
 use rne_world::{
     spawn_world, world_transform_of, Gravity, TaskMarker, Transform3, WorldEntity, WorldRandom,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// Optional embedded sources keyed by resolved path.
@@ -37,7 +38,7 @@ use std::path::{Path, PathBuf};
 /// Entries under a URDF path hold that URDF's XML. An entry under a robot
 /// asset (`.rne.robot.toml`) path holds that asset's TOML text; spawning reads
 /// its extension sections (compound collision parts, convex mesh collisions,
-/// parent-child collisions, joint passive-dynamics overrides) from it when no file exists at the path,
+/// parent-child collisions, joint passive-dynamics overrides, `LiDAR` mounts) from it when no file exists at the path,
 /// so a scene built entirely from memory keeps them.
 pub type UrdfSourceMap<'a> = HashMap<PathBuf, &'a str>;
 
@@ -83,7 +84,7 @@ const WRIST_CAMERA_STREAM_BASE: u32 = 400;
 /// `LiDAR` mount spawned with a robot or scene.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LidarMountSpawned {
-    /// Robot base link the `LiDAR` follows.
+    /// Link the `LiDAR` follows: the base link, or a URDF robot's `mount_link`.
     pub base_link: Entity,
     /// `LiDAR` sensor entity.
     pub lidar: Entity,
@@ -246,11 +247,7 @@ pub fn spawn_robot_asset_with_sources(
                 None => true,
             };
             if !parent_child_collisions {
-                for joint in &document.robot.joints {
-                    if let Some(&child) = spawned.links.get(&joint.child) {
-                        world.entity_mut(child).insert(ParentCollisionExclusion);
-                    }
-                }
+                exclude_parent_collisions(world, &document, &spawned);
             }
             if wire_articulation && section.articulation {
                 attach_urdf_document_articulation(
@@ -282,6 +279,15 @@ pub fn spawn_robot_asset_with_sources(
                     quat_from_rpy(section.initial_rotation_rpy),
                 ));
 
+            let lidar = spawn_urdf_lidar(
+                world,
+                asset_path,
+                &spawned,
+                asset.lidar.as_ref(),
+                extension_text.as_deref(),
+                lidar_stream_index.unwrap_or(0),
+            )?;
+
             let wrist_camera = asset.wrist_camera.as_ref().and_then(|config| {
                 config.enabled.then(|| {
                     spawn_wrist_camera(
@@ -299,10 +305,23 @@ pub fn spawn_robot_asset_with_sources(
                     base_link: spawned.base_link,
                 },
                 RobotSensorMounts {
-                    lidar: None,
+                    lidar,
                     wrist_camera,
                 },
             ))
+        }
+    }
+}
+
+/// Keeps every joint's child link from colliding with its parent.
+fn exclude_parent_collisions(
+    world: &mut World,
+    document: &UrdfDocument,
+    spawned: &SpawnedUrdfRobot,
+) {
+    for joint in &document.robot.joints {
+        if let Some(&child) = spawned.links.get(&joint.child) {
+            world.entity_mut(child).insert(ParentCollisionExclusion);
         }
     }
 }
@@ -413,6 +432,24 @@ pub fn spawn_scene_with_sources(
     urdf_sources: Option<&UrdfSourceMap<'_>>,
     options: SpawnSceneOptions,
 ) -> Result<SpawnedScene, AssetError> {
+    spawn_scene_with_mesh_collisions(
+        world,
+        scene,
+        robots,
+        urdf_sources,
+        options,
+        &BTreeMap::new(),
+    )
+}
+
+fn spawn_scene_with_mesh_collisions(
+    world: &mut World,
+    scene: &SceneAsset,
+    robots: &[(PathBuf, RobotAsset)],
+    urdf_sources: Option<&UrdfSourceMap<'_>>,
+    options: SpawnSceneOptions,
+    mesh_collisions: &BTreeMap<String, ColliderShape>,
+) -> Result<SpawnedScene, AssetError> {
     if robots.len() != scene.robots.len() {
         return Err(AssetError::invalid(
             "scene",
@@ -445,7 +482,7 @@ pub fn spawn_scene_with_sources(
         spawn_scene_obstacle(world, obstacle);
     }
     for object in &scene.objects {
-        spawn_scene_object(world, object);
+        spawn_scene_object(world, object, mesh_collisions.get(&object.name));
     }
     let deformables = scene
         .deformables
@@ -587,7 +624,15 @@ pub fn load_and_spawn_scene(
 ) -> Result<SpawnedScene, AssetError> {
     let scene = crate::scene::load_scene_asset(scene_path)?;
     let robots = crate::scene::load_scene_robots(scene_path, &scene)?;
-    spawn_scene(world, &scene, &robots)
+    let mesh_collisions = load_scene_mesh_collisions(scene_path, &scene)?;
+    spawn_scene_with_mesh_collisions(
+        world,
+        &scene,
+        &robots,
+        None,
+        SpawnSceneOptions::default(),
+        &mesh_collisions,
+    )
 }
 
 /// Spawns a parsed scene bundle with optional embedded URDF sources.
@@ -597,7 +642,15 @@ pub fn spawn_scene_bundle(
     urdf_sources: Option<&UrdfSourceMap<'_>>,
     options: SpawnSceneOptions,
 ) -> Result<SpawnedScene, AssetError> {
-    spawn_scene_with_sources(world, &bundle.scene, &bundle.robots, urdf_sources, options)
+    let mesh_collisions = load_scene_mesh_collisions(&bundle.scene_path, &bundle.scene)?;
+    spawn_scene_with_mesh_collisions(
+        world,
+        &bundle.scene,
+        &bundle.robots,
+        urdf_sources,
+        options,
+        &mesh_collisions,
+    )
 }
 
 fn load_urdf_document(
@@ -663,7 +716,11 @@ fn spawn_scene_obstacle(world: &mut World, obstacle: &SceneObstacleAsset) -> Ent
     entity
 }
 
-fn spawn_scene_object(world: &mut World, object: &SceneObjectAsset) -> Entity {
+fn spawn_scene_object(
+    world: &mut World,
+    object: &SceneObjectAsset,
+    mesh_collision: Option<&ColliderShape>,
+) -> Entity {
     let entity = spawn_named(world, &object.name);
     let body_type = match object.body_type {
         ObstacleBodyType::Fixed => RigidBodyType::Fixed,
@@ -679,20 +736,10 @@ fn spawn_scene_object(world: &mut World, object: &SceneObjectAsset) -> Entity {
         Transform3::from_translation_rotation(vec3_from_array(object.translation_m), rotation),
     ));
 
-    if let Some(collision) = object.collision {
-        let shape = match collision {
-            SceneCollisionAsset::Box { size_m } => ColliderShape::Cuboid {
-                half_extents_m: vec3_from_array(size_m) * 0.5,
-            },
-            SceneCollisionAsset::Sphere { radius_m } => ColliderShape::Sphere { radius_m },
-            SceneCollisionAsset::Capsule {
-                half_height_m,
-                radius_m,
-            } => ColliderShape::Capsule {
-                half_height_m,
-                radius_m,
-            },
-        };
+    let collision_shape = mesh_collision
+        .cloned()
+        .or_else(|| object.collision.map(collision_shape_from_asset));
+    if let Some(shape) = collision_shape {
         let defaults = PhysicsMaterial::default();
         world.entity_mut(entity).insert(Collider {
             shape,
@@ -749,6 +796,22 @@ fn spawn_scene_object(world: &mut World, object: &SceneObjectAsset) -> Entity {
             .insert(Visual::new(shape, color_rgba));
     }
     entity
+}
+
+fn collision_shape_from_asset(collision: SceneCollisionAsset) -> ColliderShape {
+    match collision {
+        SceneCollisionAsset::Box { size_m } => ColliderShape::Cuboid {
+            half_extents_m: vec3_from_array(size_m) * 0.5,
+        },
+        SceneCollisionAsset::Sphere { radius_m } => ColliderShape::Sphere { radius_m },
+        SceneCollisionAsset::Capsule {
+            half_height_m,
+            radius_m,
+        } => ColliderShape::Capsule {
+            half_height_m,
+            radius_m,
+        },
+    }
 }
 
 fn sync_sensor_mount(world: &mut World, parent_link: Entity, sensor: Entity, offset_m: Vec3) {
@@ -820,6 +883,58 @@ fn spawn_robot_lidar(
         lidar,
         mount_offset_m: offset_m,
     }
+}
+
+/// Mounts a `LiDAR` on a URDF link as its child, scanning around the link's +Z.
+fn spawn_urdf_lidar(
+    world: &mut World,
+    asset_path: &Path,
+    robot: &SpawnedUrdfRobot,
+    config: Option<&LidarRobotAsset>,
+    extension_text: Option<&str>,
+    stream_index: usize,
+) -> Result<Option<LidarMountSpawned>, AssetError> {
+    let Some(config) = config.filter(|config| config.enabled) else {
+        return Ok(None);
+    };
+    let extensions = match extension_text {
+        Some(text) => parse_urdf_lidar_extensions(text, asset_path)?,
+        None => UrdfLidarExtensions {
+            mount_offset_m: Some(config.mount_offset_m),
+            ..UrdfLidarExtensions::default()
+        },
+    };
+    let mount_link = match &extensions.mount_link {
+        None => robot.base_link,
+        Some(name) => *robot.links.get(name).ok_or_else(|| {
+            let mut links: Vec<&str> = robot.links.keys().map(String::as_str).collect();
+            links.sort_unstable();
+            AssetError::invalid(
+                asset_path.display().to_string(),
+                format!(
+                    "[lidar] mount_link `{name}` is not in the URDF; its links are {}",
+                    links.join(", ")
+                ),
+            )
+        })?,
+    };
+    let offset_m = vec3_from_array(extensions.mount_offset_m.unwrap_or_default());
+    let mount = spawn_robot_lidar(world, mount_link, config, stream_index);
+    if let Some(mut sensor) = world.get_mut::<Sensor>(mount.lidar) {
+        sensor.kind = SensorKind::Lidar(extensions.to_spec(config));
+    }
+    // URDF links are +Z up; the scanner turns about its own +Y.
+    let upright = Quat::from_rotation_x(std::f64::consts::FRAC_PI_2);
+    let rotation = quat_from_rpy(extensions.mount_rotation_rpy.unwrap_or_default()) * upright;
+    world.entity_mut(mount.lidar).insert((
+        Parent(mount_link),
+        Transform3::from_translation_rotation(offset_m, rotation),
+        LidarSelfFilter { robot: robot.robot },
+    ));
+    Ok(Some(LidarMountSpawned {
+        mount_offset_m: offset_m,
+        ..mount
+    }))
 }
 
 fn vec3_from_array(values: [f64; 3]) -> Vec3 {
@@ -1222,7 +1337,7 @@ collision = { shape = "box", size_m = [1.0, 1.0, 0.5] }
         )
         .unwrap();
         let mut world = World::new();
-        let entity = super::spawn_scene_object(&mut world, &scene.objects[0]);
+        let entity = super::spawn_scene_object(&mut world, &scene.objects[0], None);
         let visual = world.get::<Visual>(entity).expect("visual");
         assert!(matches!(visual.shape, VisualShape::Box { .. }));
         let collider = world.get::<Collider>(entity).expect("collider");
@@ -1250,7 +1365,7 @@ collision = { shape = "capsule", half_height_m = 0.37, radius_m = 0.08 }
         )
         .unwrap();
         let mut world = World::new();
-        let entity = super::spawn_scene_object(&mut world, &scene.objects[0]);
+        let entity = super::spawn_scene_object(&mut world, &scene.objects[0], None);
         assert!(matches!(
             world.get::<Visual>(entity).expect("visual").shape,
             VisualShape::Cylinder { .. }
