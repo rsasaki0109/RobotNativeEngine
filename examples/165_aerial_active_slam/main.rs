@@ -533,10 +533,17 @@ impl Drone {
         MATCH_SIGMA_M + DRIFT_PER_M * (self.flown_est_m - self.fixed_at_m).max(0.0)
     }
 
-    /// The best view for this drone from `at`, with its score.
-    fn next_view(&self, m: &mut Mission, at: Vec3, others: &[Vec3]) -> Option<(f64, View)> {
+    /// The best view for this drone from `at`, with its score; with
+    /// `on_the_way_to`, by the detour it adds to the way there.
+    fn next_view(
+        &self,
+        m: &mut Mission,
+        at: Vec3,
+        others: &[Vec3],
+        on_the_way_to: Option<Vec3>,
+    ) -> Option<(f64, View)> {
         m.map
-            .best_view(&m.camera, at, 0.0, m.view_score, self.id, others)
+            .best_view(&m.camera, at, m.view_score, self.id, others, on_the_way_to)
     }
 
     /// Sets off to `view`.
@@ -777,35 +784,30 @@ impl Drone {
                     && self.flown_est_m - self.met_at_m > m.meet_after_m
                     && self.flown_est_m - self.meet_try_at_m > 0.25 * m.meet_after_m =>
             {
-                // Drifted far since the last meeting. While the views here
-                // are good, the meeting waits, until the routine revisit is
-                // due: a drone called away does not come back to them.
-                let good = if self.flown_est_m - self.fix_at_m <= m.revisit_after_m {
-                    self.next_view(m, at, others)
-                        .filter(|(score, _)| *score >= meeting_waits_score())
-                } else {
-                    None
-                };
-                if let Some((_, view)) = good {
-                    println!("{tag}{time_s:5.1}s a meeting is due, but waits for the views here");
-                    self.go_to(m, &view, time_s);
-                    return Phase::Explore {
-                        view: Some((view, time_s)),
-                        held_s: 0.0,
-                    };
-                }
-                // Another drone's frame close by, or (none) explore on and
-                // ask again.
-                self.meet_try_at_m = self.flown_est_m;
-                let reach_m = 0.5 * m.meet_after_m;
-                let near: Vec<Anchor> = m
-                    .shared
-                    .iter()
-                    .filter(|a| (a.position - at).length() <= reach_m)
-                    .copied()
-                    .collect();
-                match pick_anchor(&m.map, &near, others, at, time_s, reach_m) {
+                // Drifted far since the last meeting: back to another
+                // drone's frame, or (none) explore on and ask again.
+                let reach_m = 0.7 * m.revisit_after_m;
+                match pick_anchor(&m.map, &m.shared, others, at, time_s, reach_m) {
                     Some((anchor, path)) => {
+                        // Good views on the way there come first, but not
+                        // for ever: each may offer the next.
+                        let good = if self.flown_est_m - self.fix_at_m <= 2.0 * m.revisit_after_m {
+                            self.next_view(m, at, others, Some(anchor.position))
+                                .filter(|(score, _)| *score >= meeting_waits_score())
+                        } else {
+                            None
+                        };
+                        if let Some((_, view)) = good {
+                            println!(
+                                "{tag}{time_s:5.1}s a meeting is due: a view on the way to it"
+                            );
+                            self.go_to(m, &view, time_s);
+                            return Phase::Explore {
+                                view: Some((view, time_s)),
+                                held_s: 0.0,
+                            };
+                        }
+                        self.meet_try_at_m = self.flown_est_m;
                         self.revisits += 1;
                         // The routine revisit waits its full stretch again.
                         self.fix_at_m = self.flown_est_m;
@@ -827,10 +829,13 @@ impl Drone {
                             corrections: self.fixes(true),
                         }
                     }
-                    None => Phase::Explore {
-                        view: None,
-                        held_s: 0.0,
-                    },
+                    None => {
+                        self.meet_try_at_m = self.flown_est_m;
+                        Phase::Explore {
+                            view: None,
+                            held_s: 0.0,
+                        }
+                    }
                 }
             }
             Phase::Explore { view: None, .. }
@@ -951,7 +956,7 @@ impl Drone {
                     if time_s > m.max_time_s {
                         return None;
                     }
-                    let (_, chosen) = self.next_view(m, at, others)?;
+                    let (_, chosen) = self.next_view(m, at, others, None)?;
                     self.go_to(m, &chosen, time_s);
                     Some((chosen, time_s))
                 });
