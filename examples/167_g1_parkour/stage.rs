@@ -440,6 +440,22 @@ pub fn button(top: Vec3, width_m: f64, pressed: bool) -> RenderSceneItem {
     )
 }
 
+/// Glowing tiles this wide lying around their middles, in one color.
+pub fn tiles(
+    middles: impl IntoIterator<Item = Vec3>,
+    [along, aside]: [f64; 2],
+    colour: [f32; 3],
+    strength: f32,
+) -> RenderSceneItem {
+    let mut mesh = Mesh::default();
+    let (x, z) = (Vec3::X * (0.5 * along), Vec3::Z * (0.5 * aside));
+    for middle in middles {
+        let corners = [-x - z, x - z, x + z, z - x].map(|corner| middle + corner);
+        mesh.quad(corners, Vec3::Y, [[0.0; 2]; 4]);
+    }
+    mesh.item(Finish::light(colour, strength))
+}
+
 /// A small deterministic random stream.
 struct Dice(u32);
 

@@ -860,7 +860,7 @@ Reproduce (`S` a scratch directory, the stage at `$S/stage.glb`):
 ```bash
 RNE_MESH_SCENE=$S/stage.glb cargo run --release -p active_slam_explore --example 164_active_slam_explore -- \
   --world replicacad --camera-map --dump $S/dump --route-out $S/route
-RNE_MESH_SCENE=$S/stage.glb RNE_MESH_FLIP_V=1 RNE_MESH_OFFSET=-5.04,-5.20 RNE_WAYPOINTS="$(cat $S/route.information_gain)" \
+RNE_MESH_SCENE=$S/stage.glb RNE_MESH_OFFSET=-5.04,-5.20 RNE_WAYPOINTS="$(cat $S/route.information_gain)" \
   RNE_ROUTE_ONCE=1 RNE_MAX_STEPS=15000 cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- $S/export
 # in visloc-rs:
 basalt_euroc_online_slam_demo --euroc-dir $S/export --calibration $S/export/visloc_calib.json \

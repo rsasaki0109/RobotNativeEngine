@@ -929,4 +929,57 @@ mod tests {
             "orbit camera should render focused mesh in center"
         );
     }
+
+    #[test]
+    fn wgpu_textures_and_normal_maps_are_upright_in_every_mesh_format() {
+        if std::env::var("RNE_SKIP_GPU").is_ok() {
+            return;
+        }
+        let mut backend = match WgpuRenderBackend::new() {
+            Ok(backend) => backend,
+            Err(RenderError::NoAdapter) => return,
+            Err(error) => panic!("{error}"),
+        };
+        let directory = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../rne_render/tests/fixtures/textured_panel");
+        let camera = Camera::new(40, 40, std::f64::consts::FRAC_PI_4);
+        let view = Transform3::from_translation_rotation(Vec3::new(0.0, 0.0, 3.0), Quat::IDENTITY);
+        let mut draw = |scene: &RenderScene| {
+            let output = backend
+                .render_scene_camera(&camera, &view, scene, [0.0, 0.0, 0.0, 1.0])
+                .expect("panel render");
+            [14, 26].map(|y| {
+                let start = (y * 40 + 20) * 4;
+                <[u8; 3]>::try_from(&output.color.rgba8[start..start + 3]).unwrap()
+            })
+        };
+        for name in ["panel.obj", "panel.gltf", "panel.dae"] {
+            let part = rne_render::load_mesh_parts(&directory.join(name))
+                .unwrap()
+                .remove(0);
+            let mut item = RenderScene::item_from_dynamic_mesh(part.mesh, [1.0; 4]);
+            item.base_color_texture = part.base_color_texture.map(Arc::new);
+            item.material = part.material;
+            let mut scene = RenderScene { items: vec![item] };
+            let [above, below] = draw(&scene);
+            assert!(
+                above[0] > above[1].saturating_add(60),
+                "{name}: above {above:?}"
+            );
+            assert!(
+                below[1] > below[0].saturating_add(60),
+                "{name}: below {below:?}"
+            );
+            // The map leans the surface up, toward the light.
+            if scene.items[0].material.normal_texture.take().is_some() {
+                let [flat, _] = draw(&scene);
+                assert!(
+                    above[0] > flat[0],
+                    "{name}: {above:?} against flat {flat:?}"
+                );
+            } else {
+                assert_eq!(name, "panel.dae");
+            }
+        }
+    }
 }

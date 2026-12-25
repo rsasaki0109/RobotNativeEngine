@@ -100,11 +100,7 @@ fn mesh_scene() -> RenderScene {
     let path = std::env::var("RNE_MESH_SCENE").expect("--visloc needs RNE_MESH_SCENE");
     let offset = Vec3::new(APARTMENT_OFFSET.0, 0.0, APARTMENT_OFFSET.1);
     let mut scene = RenderScene::new();
-    for mut part in load_mesh_parts(Path::new(&path)).expect("load RNE_MESH_SCENE") {
-        // ReplicaCAD's textures run v the other way (113's RNE_MESH_FLIP_V).
-        for uv in &mut part.mesh.texcoords {
-            uv[1] = 1.0 - uv[1];
-        }
+    for part in load_mesh_parts(Path::new(&path)).expect("load RNE_MESH_SCENE") {
         scene.items.push(RenderSceneItem {
             transform: Transform3::from_translation_rotation(offset, Quat::IDENTITY),
             shape: VisualShape::DynamicMesh,

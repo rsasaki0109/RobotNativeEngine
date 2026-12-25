@@ -238,6 +238,7 @@ impl Runner {
                 double_s: 0.14,
                 swing_s: 0.46,
                 lift_m: 0.07,
+                wait: 0.0,
             })
             .collect();
         let plan = WalkPlan::new(feet, walk::HEIGHT_M, steps, 0.4);

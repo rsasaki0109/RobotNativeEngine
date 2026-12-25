@@ -73,3 +73,38 @@ fn base_keeps_its_five_upstream_colours() {
         .collect();
     assert_eq!(colours.len(), 5);
 }
+
+/// Position and normal of every corner, so that vertex sharing does not matter.
+fn triangles(part: &LoadedMeshPart) -> Vec<[[f32; 6]; 3]> {
+    let mesh = &part.mesh;
+    let corner = |index: u32| {
+        let ([x, y, z], [u, v, w]) = (mesh.positions[index as usize], mesh.normals[index as usize]);
+        [x, y, z, u, v, w]
+    };
+    mesh.indices
+        .chunks_exact(3)
+        .map(|triangle| [0, 1, 2].map(|k| corner(triangle[k])))
+        .collect()
+}
+
+#[test]
+fn upstream_collada_loads_the_same_as_the_converted_mesh() {
+    for name in MESHES {
+        let upstream = load_mesh_parts(&package().join(format!("dae/{name}.dae"))).unwrap();
+        let converted = parts(name);
+        assert_eq!(upstream.len(), converted.len(), "{name}");
+        for (a, b) in upstream.iter().zip(&converted) {
+            assert_eq!(a.base_color_rgba, b.base_color_rgba, "{name}");
+            let (a, b) = (triangles(a), triangles(b));
+            assert_eq!(a.len(), b.len(), "{name}");
+            let worst = a
+                .iter()
+                .flatten()
+                .flatten()
+                .zip(b.iter().flatten().flatten())
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f32::max);
+            assert!(worst < 1.0e-5, "{name}: {worst}");
+        }
+    }
+}

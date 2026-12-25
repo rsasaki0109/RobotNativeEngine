@@ -236,3 +236,29 @@ fn render_backend_matches_render() {
     assert_eq!(pass.color, direct.color);
     assert_eq!(pass.depth, direct.depth);
 }
+
+#[test]
+fn textures_are_upright_in_every_mesh_format() {
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../rne_render/tests/fixtures/textured_panel");
+    for name in ["panel.obj", "panel.gltf", "panel.dae"] {
+        let part = rne_render::load_mesh_parts(&directory.join(name))
+            .unwrap()
+            .remove(0);
+        let mut item = RenderScene::item_from_dynamic_mesh(part.mesh, [1.0; 4]);
+        item.transform.translation = DVec3::new(0.0, 0.0, -3.0);
+        item.base_color_texture = part.base_color_texture.map(Arc::new);
+        item.material = part.material;
+        let mut scene = RenderScene::new();
+        scene.items.push(item);
+        let output = CpuRayTracer::new(CpuRayTracerConfig {
+            threads: 1,
+            ..CpuRayTracerConfig::default()
+        })
+        .render(&camera(40, 40), &Transform3::IDENTITY, &scene, [0.0; 4]);
+        let pixel = |y: usize| &output.color.rgba8[(y * 40 + 20) * 4..(y * 40 + 20) * 4 + 3];
+        let (above, below) = (pixel(14), pixel(26));
+        assert!(above[0] > 60 && above[1] < 20, "{name}: above {above:?}");
+        assert!(below[1] > 60 && below[0] < 20, "{name}: below {below:?}");
+    }
+}
