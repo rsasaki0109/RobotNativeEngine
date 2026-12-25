@@ -64,11 +64,14 @@ pub struct LidarRobotAsset {
 
 impl LidarRobotAsset {
     /// Converts this asset section into a [`rne_sensor::LidarSpec`].
+    ///
+    /// The spec has no height offset: [`Self::mount_offset`] belongs to the sensor's pose.
     pub fn to_spec(&self) -> rne_sensor::LidarSpec {
         rne_sensor::LidarSpec {
             ray_count: self.ray_count,
             max_range_m: self.max_range_m,
-            height_offset_m: self.mount_offset_m[1],
+            // The mount pose already holds the height.
+            height_offset_m: 0.0,
             ..rne_sensor::LidarSpec::default()
         }
     }
@@ -302,8 +305,6 @@ impl UrdfLidarExtensions {
     pub(crate) fn to_spec(&self, asset: &LidarRobotAsset) -> rne_sensor::LidarSpec {
         let defaults = rne_sensor::LidarSpec::default();
         rne_sensor::LidarSpec {
-            // The mount pose already holds the height.
-            height_offset_m: 0.0,
             channel_count: self.channel_count.unwrap_or(defaults.channel_count),
             min_elevation_rad: self.min_elevation_rad.unwrap_or(defaults.min_elevation_rad),
             max_elevation_rad: self.max_elevation_rad.unwrap_or(defaults.max_elevation_rad),

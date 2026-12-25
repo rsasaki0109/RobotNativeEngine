@@ -139,4 +139,21 @@ model_name = "diff_drive"
             .y;
         assert!((lidar_y - 0.45).abs() < 1e-6);
     }
+
+    #[test]
+    fn diff_drive_scan_starts_at_the_mount_offset() {
+        let scene = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenes/mesh_diff_drive.rne.scene.toml");
+        let mut world = World::new();
+        let spawned = load_and_spawn_scene(&mut world, &scene).expect("spawn scene");
+        let mount = spawned.lidar_mounts[0];
+        let height_m = |entity| rne_world::world_transform_of(&world, entity).translation.y;
+        let rne_sensor::SensorKind::Lidar(spec) =
+            &world.get::<Sensor>(mount.lidar).expect("sensor").kind
+        else {
+            panic!("lidar");
+        };
+        let origin_m = height_m(mount.lidar) + spec.height_offset_m;
+        assert!((origin_m - height_m(mount.base_link) - 0.2).abs() < 1e-9);
+    }
 }
