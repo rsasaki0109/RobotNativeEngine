@@ -1455,6 +1455,18 @@ of the returns lies on the map from the true pose:
 | cloud, 2-4.5 m | 0.15 | 0.60 | 0.60 |
 | cloud, above 4.5 m | 0.15 | 0.73 | 0.73 |
 
+The robot's own run pays for it too. Through Nishi-Shinjuku in the same
+kind of world (`--quick --area shinjuku --lidar3d --beidou --ghost
+--pointcloud-map --leafless-map --trunks`, one seed):
+
+| | Error RMSE | Max | Time to the goal |
+|------|------|------|------|
+| walls as mapped | 0.03 m | 0.28 m | 954 s |
+| `--wall-offsets 0.42` | 0.41 m | 1.48 m | 972 s |
+
+It still arrives, but it trusts LiDAR all the way, with no dead reckoning
+and no safety stop: the matches' checks do not notice a map that is off.
+
 The trunks are the next: they are inferred from the crowns, and the world's
 stand exactly where the map has them.
 
