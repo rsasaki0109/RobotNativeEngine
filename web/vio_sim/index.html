@@ -213,6 +213,11 @@
     </select></div>
   <div class="row"><label for="s-imunoise">IMU noise (× the grade's)</label><output id="o-imunoise"></output>
     <input id="s-imunoise" type="range" min="0" max="5" step="0.5" value="1"></div>
+  <div class="row"><label for="s-toldnoise">IMU noise the VIO is told</label>
+    <select id="s-toldnoise">
+      <option value="sensor" selected>The sensor's own</option>
+      <option value="app">As the phone app (much looser)</option>
+    </select></div>
 
   <div class="row"><label for="s-estimator">Estimator</label>
     <select id="s-estimator">
