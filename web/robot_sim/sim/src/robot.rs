@@ -405,6 +405,9 @@ impl Robot {
     /// brakes do, unless pushed harder than they grip. Without them, contacts solved step by step
     /// let it creep by millimetres a second.
     pub fn brake(&mut self, physics: &mut Physics, still: bool) {
+        // A force stays on a body until it is taken off again.
+        physics.bodies[self.chassis].reset_forces(false);
+        physics.bodies[self.chassis].reset_torques(false);
         let body = &physics.bodies[self.chassis];
         let (v, spin) = (*body.linvel(), body.angvel().z);
         let at = body.position();

@@ -78,6 +78,8 @@ const SIDE_LOOK_M: f32 = 0.16;
 const SIDE_LOOK_UP_M: f32 = 0.04;
 const SIDE_LOW_M: f32 = 0.038;
 const SIDE_HIGH_M: f32 = 0.09;
+/// Something remembered closer than this to a place is in the way there.
+const TAKEN_M: f64 = 0.12;
 /// Around a thing held over its place, the surface shows within this.
 const PLACE_AROUND_M: f32 = 0.13;
 /// It goes along a long side within this angle.
@@ -338,14 +340,20 @@ impl Manip {
 impl Sim {
     /// Starts a job, replacing any other task.
     pub fn start_job(&mut self, job: Job) {
+        self.tidy = None;
         self.manip = None;
         self.set_task(Task::Idle);
         if self.own_takes(job.kind()) {
             self.start_own(OwnTask::Job(job));
             return;
         }
+        self.go_on_with(job);
+    }
+
+    /// Starts `job` with the built-in pick and place, with what is in the hand if it is that.
+    pub(crate) fn go_on_with(&mut self, job: Job) {
         let mut m = Manip::new(job);
-        if let Job::Place { .. } = job {
+        if job.item().is_none() || (self.holding() && job.item() == self.perception.held) {
             m.stage = Stage::PlaceApproaching;
         }
         self.manip = Some(m);
@@ -358,6 +366,7 @@ impl Sim {
     }
 
     pub fn cancel_job(&mut self) {
+        self.tidy = None;
         let own = (self.own.as_ref()).is_some_and(|own| matches!(own.task, OwnTask::Job(_)));
         if own {
             self.set_task(Task::Idle);
@@ -370,6 +379,7 @@ impl Sim {
 
     /// One control step of the job.
     pub(crate) fn job_tick(&mut self, dt: f64) {
+        self.tidy_tick();
         let Some(m) = &self.manip else {
             return;
         };
@@ -643,6 +653,14 @@ impl Sim {
         // from closer up, which sharpens the map there.
         if let Some(seen) = self.perception.memory[item] {
             if self.scout_around([seen.x_m, seen.y_m]) {
+                return;
+            }
+            // Seen from all around, what did not work before may do now.
+            let m = self.manip.as_mut().unwrap();
+            if !m.avoid.is_empty() {
+                m.avoid.clear();
+                m.scouts = 0;
+                m.next_approach_s = 0.0;
                 return;
             }
         }
@@ -1349,7 +1367,6 @@ impl Sim {
         } else {
             self.autonomy.surface_height(Vec3::new(at[0], at[1], 0.0))? as f64
         };
-        if std::env::var("DBG").is_ok() { let c = grid.world_to_grid(Vec3::new(at[0], at[1], 0.0)).unwrap(); let cc = std::cell::Cell::new([0usize;2]); let _ = self.autonomy.approach(Vec3::new(at[0], at[1], 0.0), &PLACE_RADII, |p| { let mut v = cc.get(); v[0]+=1; let r = place_shift(p, at, (height, on_floor), held, REACH_MARGIN_M, &grid, &map); if r.is_some() { v[1]+=1; } cc.set(v); r.map(|s| s as f64) }); eprintln!("{:.0} plan at {at:?} on_floor {on_floor} height {height} free {} occ {} p {:?} near {} low {} asked/ok {:?} avoid {}", self.time_s(), grid.is_free(c), grid.is_occupied(c), grid.probability(c), map.max_near(at[0], at[1], 0.08), held.lowest, cc.get(), self.manip.as_ref().unwrap().avoid.len()); }
         let avoid = self.manip.as_ref().unwrap().avoid.clone();
         let shift = |pose: Pose2d| {
             let surface = (height, on_floor);
@@ -1510,10 +1527,12 @@ impl Sim {
             ];
             let mut level = flat_surface(&image, p, PLACE_ROOM_M as f32);
             if level.is_none() && kind.size_m.is_none() {
-                // It hides what is right below it: then what shows around it counts.
-                level = flat_surface(&image, p, PLACE_AROUND_M);
+                // It hides what is right below it: then what shows around it counts, or else what
+                // the base's camera saw on the way here.
+                level = flat_surface(&image, p, PLACE_AROUND_M)
+                    .or_else(|| self.known_surface(p, on_floor, held.level, &map));
             }
-            let Some(level) = level else {
+            let Some(level) = level.filter(|_| !self.taken(p)) else {
                 continue;
             };
             let right_kind = if on_floor {
@@ -1566,6 +1585,24 @@ impl Sim {
         m.target = Some([q.x, q.y, target[2]]);
         steps.push(Step::Grip(false));
         self.set_stage(Stage::Placing, &steps);
+    }
+
+    /// Whether something the robot remembers lies at base point `p`.
+    fn taken(&self, p: [f32; 2]) -> bool {
+        let q = (self.autonomy.estimate).transform_point(Vec3::new(p[0] as f64, p[1] as f64, 0.0));
+        (self.perception.memory.iter().flatten())
+            .any(|s| (s.x_m - q.x).hypot(s.y_m - q.y) < TAKEN_M)
+    }
+
+    /// The height of the surface at base point `p` by the map, base frame, where that will do: the
+    /// floor, with nothing standing on it, or furniture for what is put down by feel.
+    fn known_surface(&self, p: [f32; 2], floor: bool, by_feel: bool, map: &HeightMap) -> Option<f32> {
+        let q = (self.autonomy.estimate).transform_point(Vec3::new(p[0] as f64, p[1] as f64, 0.0));
+        if floor {
+            return (map.max_near(q.x, q.y, PLACE_ROOM_M) == 0.0).then_some(-BASE_Z);
+        }
+        let z = by_feel.then(|| self.autonomy.surface_height(q)).flatten()?;
+        Some(z - BASE_Z)
     }
 
     fn released(&mut self) {

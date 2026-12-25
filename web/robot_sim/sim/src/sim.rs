@@ -8,6 +8,7 @@
 use crate::arm::top_down;
 use crate::autonomy::{Autonomy, NavState, Task, MAX_SPEED, MAX_TURN};
 use crate::manip::{Manip, Stage};
+use crate::tidy::{Tidy, TidyView};
 use crate::own::{Own, OwnTask, Trial};
 use crate::pads::{Feel, Pads};
 use crate::people::{People, MAX_PEOPLE};
@@ -73,14 +74,16 @@ pub struct Sim {
     pub own: Option<Own>,
     /// How the last drive went.
     pub(crate) trial: Option<Trial>,
-    pub(crate) odom: Odometry,
+    #[doc(hidden)]
+    pub odom: Odometry,
     pub(crate) noise: Noise,
     /// The map frame's pose in the world: where the robot started.
     pub start: Pose2d,
     pub steps: u64,
     /// Manual command (m/s, rad/s) and the ramped command actually sent.
     manual: (f64, f64),
-    pub(crate) sent: (f64, f64),
+    #[doc(hidden)]
+    pub sent: (f64, f64),
     pub autonomous: bool,
     pub lidar_points: Vec<f32>,
     /// The last scan's ranges in metres; infinite for no return.
@@ -92,6 +95,8 @@ pub struct Sim {
     pub wrist: Option<sensors::Depth>,
     pub perception: Perception,
     pub manip: Option<Manip>,
+    /// Tidying up, of which `manip` is the fetch in hand.
+    pub tidy: Option<Tidy>,
     floor: RigidBodyHandle,
     touching: bool,
     pub bumps: usize,
@@ -163,6 +168,7 @@ impl Sim {
             wrist: None,
             perception: Perception::new(kinds),
             manip: None,
+            tidy: None,
             floor,
             touching: false,
             bumps: 0,
@@ -340,6 +346,7 @@ impl Sim {
     /// Hands the base to the autonomy with `task`, or takes it back with `Task::Idle`.
     pub fn set_task(&mut self, task: Task) {
         self.stop_trial();
+        self.tidy = None;
         self.manip = None;
         if let Some(own) = &mut self.own {
             own.set_task(OwnTask::Idle);
@@ -514,15 +521,20 @@ impl Sim {
                     let (job, stage) = self.own.as_ref()?.job()?;
                     Some((job, stage, 0))
                 })
-                .map(|(job, stage, attempts)| JobView {
-                    kind: job.kind(),
-                    item: job.item().map(|k| self.perception.kinds[k].name.clone()),
-                    place: job.place().map(|at| {
-                        let p = self.start.compose(Pose2d::new(at[0], at[1], 0.0));
-                        [p.x_m, p.y_m]
-                    }),
-                    stage,
-                    attempts,
+                .map(|(job, stage, attempts)| {
+                    let tidy = self.tidy.as_ref();
+                    let place = tidy.map(|t| t.at).or(job.place());
+                    JobView {
+                        kind: if tidy.is_some() { "tidy" } else { job.kind() },
+                        item: job.item().map(|k| self.perception.kinds[k].name.clone()),
+                        place: place.map(|at| {
+                            let p = self.start.compose(Pose2d::new(at[0], at[1], 0.0));
+                            [p.x_m, p.y_m]
+                        }),
+                        stage: tidy.and_then(|t| t.end.clone()).unwrap_or(stage),
+                        attempts,
+                        tidy: tidy.map(|t| t.view(&self.perception)),
+                    }
                 }),
             objects: self
                 .perception
@@ -638,8 +650,11 @@ pub struct JobView {
     pub item: Option<String>,
     /// World x, y.
     pub place: Option<[f64; 2]>,
+    /// Of the thing in work, when tidying up, until all is done.
     pub stage: Stage,
     pub attempts: u32,
+    /// How much of the tidying up is done.
+    pub tidy: Option<TidyView>,
 }
 
 #[derive(Debug, Serialize)]
