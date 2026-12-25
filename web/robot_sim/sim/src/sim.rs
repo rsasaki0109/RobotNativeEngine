@@ -9,12 +9,13 @@ use crate::arm::top_down;
 use crate::autonomy::{Autonomy, NavState, Task, MAX_SPEED, MAX_TURN};
 use crate::manip::{Manip, Stage};
 use crate::own::{Own, OwnTask, Trial};
-use crate::pads::Pads;
+use crate::pads::{Feel, Pads};
 use crate::people::{People, MAX_PEOPLE};
 use crate::perception::{Kind, Perception, Sighting};
 use crate::physics::{Physics, ENV, PERSON, STEP_HZ};
 use crate::robot::Robot;
 use crate::sensors::{self, planar, Noise, Odometry};
+use crate::things::Things;
 use crate::world::{self, Place, World};
 use rapier3d::prelude::*;
 use rne_nav::{GridCoord, Pose2d, COST_LETHAL};
@@ -23,6 +24,8 @@ use serde::Serialize;
 const CONTROL_EVERY: u64 = 10;
 const LIDAR_EVERY: u64 = 20;
 const DEPTH_EVERY: u64 = 40;
+/// Squeezed too hard for this long, a thing is crushed.
+const CRUSH_S: f64 = 0.1;
 /// The base's speeds ramp at these rates, whoever drives.
 pub(crate) const ACCEL: f64 = 1.0;
 pub(crate) const ANG_ACCEL: f64 = 3.0;
@@ -33,6 +36,8 @@ pub(crate) const ANG_ACCEL: f64 = 3.0;
 pub struct Options {
     pub seed: u64,
     pub place: Place,
+    /// What there is to pick up.
+    pub things: Things,
     /// The robot's start in the world: x, y, yaw; the place's own when not given.
     pub start: Option<[f64; 3]>,
     /// How many people walk around, up to [`MAX_PEOPLE`].
@@ -44,6 +49,7 @@ impl Default for Options {
         Self {
             seed: 1,
             place: Place::default(),
+            things: Things::default(),
             start: None,
             people: 0,
         }
@@ -55,7 +61,13 @@ pub struct Sim {
     pub world: World,
     pub robot: Robot,
     pub people: People,
-    pads: Pads,
+    pub(crate) pads: Pads,
+    /// Squeezes by what the pads feel, while something not known is grasped.
+    pub(crate) feel: Option<Feel>,
+    /// How hard what is held pulled on the pads before it was put down, N.
+    pub(crate) weight_n: f32,
+    /// How long what is held has been squeezed harder than it bears, seconds.
+    crushing_s: f64,
     pub autonomy: Autonomy,
     /// The outside program, while one is connected.
     pub own: Option<Own>,
@@ -93,7 +105,7 @@ pub struct Sim {
 impl Sim {
     pub fn new(options: Options) -> Self {
         let mut physics = Physics::new();
-        let world = world::build(&mut physics, options.place);
+        let world = world::build(&mut physics, options.place, options.things, options.seed);
         let floor = physics
             .bodies
             .iter()
@@ -131,6 +143,9 @@ impl Sim {
             robot,
             people,
             pads: Pads::default(),
+            feel: None,
+            weight_n: 0.0,
+            crushing_s: 0.0,
             autonomy: Autonomy::new(size),
             own: None,
             trial: None,
@@ -189,11 +204,18 @@ impl Sim {
                 .drive(&mut self.physics, self.sent.0 as f32, self.sent.1 as f32);
         }
         self.robot.update(&mut self.physics, dt as f32);
+        self.robot.brake(&mut self.physics, self.sent == (0.0, 0.0));
         self.pads.update(
             &mut self.physics,
             &self.robot,
-            self.world.items.iter().map(|i| i.body),
+            self.world.items.iter().map(|i| (i.body, i.grip)),
         );
+        if let Some(feel) = &mut self.feel {
+            let lifted = (self.manip.as_ref()).is_none_or(|m| m.stage != Stage::Grasping);
+            let force = feel.update(&self.pads, lifted, dt as f32);
+            self.robot.set_grip_force(Some(force));
+        }
+        self.crush(dt);
         let at = self.truth();
         self.people.step(&mut self.physics, [at.x_m, at.y_m]);
         self.physics.step();
@@ -282,6 +304,23 @@ impl Sim {
         }
     }
 
+    /// What is squeezed harder than it bears for a moment is crushed.
+    fn crush(&mut self, dt: f64) {
+        let force = self.robot.grip_force();
+        let mut fragile = (self.world.items.iter_mut())
+            .filter(|item| !item.crushed && item.crush_n.is_some_and(|most| force > most));
+        let crushing = fragile.find(|item| {
+            self.robot.gripper_closed() && self.robot.squeezes(&self.physics, item.body)
+        });
+        match crushing {
+            None => self.crushing_s = 0.0,
+            Some(item) => {
+                self.crushing_s += dt;
+                item.crushed = self.crushing_s >= CRUSH_S;
+            }
+        }
+    }
+
     /// Whether the robot touches the building or furniture (anything fixed but the floor).
     fn bumping(&self) -> bool {
         self.robot.bodies().iter().any(|&b| {
@@ -363,9 +402,21 @@ impl Sim {
     pub fn set_gripper(&mut self, closed: bool) {
         self.cancel_job();
         self.robot.set_gripper(closed);
+        self.squeeze_fully();
         if !closed {
             self.perception.held = None;
         }
+    }
+
+    #[doc(hidden)]
+    pub fn pads(&self) -> (f32, f32) {
+        (self.pads.pull_n, self.pads.slid_m)
+    }
+
+    /// From now on the fingers squeeze with all they have, whatever the pads feel.
+    pub(crate) fn squeeze_fully(&mut self) {
+        self.feel = None;
+        self.robot.set_grip_force(None);
     }
 
     /// The item held between both fingers, if any (ground truth, for the page).

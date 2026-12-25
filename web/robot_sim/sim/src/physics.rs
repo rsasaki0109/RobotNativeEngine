@@ -188,6 +188,11 @@ impl Physics {
         out
     }
 
+    #[doc(hidden)]
+    pub fn names(&self) -> impl Iterator<Item = (RigidBodyHandle, &str)> {
+        self.drawn.iter().map(|d| (d.body, d.name.as_str()))
+    }
+
     /// What the page draws: every body's colliders, in body order.
     pub fn scene(&self) -> Vec<BodyView> {
         self.drawn

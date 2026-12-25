@@ -3,6 +3,7 @@
 
 pub mod arm;
 pub mod autonomy;
+pub mod grasp;
 pub mod manip;
 pub mod office;
 pub mod own;
@@ -13,6 +14,7 @@ pub mod physics;
 pub mod robot;
 pub mod sensors;
 pub mod sim;
+pub mod things;
 pub mod world;
 
 use autonomy::Task;

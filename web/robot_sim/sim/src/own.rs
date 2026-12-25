@@ -631,6 +631,7 @@ impl Sim {
         }
         if let Some(grip) = gripper {
             self.robot.set_gripper(grip == Grip::Close);
+            self.squeeze_fully();
             // Whatever the built-in pick and place had in the hand is this program's business now.
             self.perception.held = None;
         }

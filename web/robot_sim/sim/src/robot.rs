@@ -46,6 +46,20 @@ const FINGER_SPEED: f32 = 0.06;
 const FINGER_FORCE: f32 = 40.0;
 /// Newtons per m/s of finger speed error (the motor is force-based: its force is physical).
 const FINGER_GAIN: f32 = 400.0;
+/// The brakes hold the base like a critically damped spring this fast (rad/s), up to so far off
+/// (m, rad), for a base of about this mass and inertia; they grip once it moves no faster than
+/// this (m/s, rad/s).
+const BRAKE_HZ: f32 = 12.0;
+const BRAKE_SLIP: [f32; 2] = [0.012, 0.06];
+/// Tilted more than this (rad), its wheels are off the floor.
+const BRAKE_TILT: f32 = 0.02;
+const BASE_KG: f32 = 24.0;
+const BASE_KG_M2: f32 = 0.8;
+const ROLLS_M_S: f32 = 0.05;
+/// What a finger that has stopped on something squeezes with.
+pub const STALL_N: f32 = FINGER_SPEED * FINGER_GAIN;
+/// And the least it can be told to.
+pub const MIN_GRIP_N: f32 = 2.0;
 /// The fingers are geared together, as in a real parallel gripper: each corrects a difference
 /// between their openings at this rate, 1/s. Left to themselves, two equal forces hold an
 /// object just as well anywhere between them, and it drifts until a finger is at its stop.
@@ -72,6 +86,10 @@ pub struct Robot {
     setpoint: [f32; 5],
     goal: [f32; 5],
     gripper_closed: bool,
+    /// The most each finger squeezes with, N.
+    grip_force: f32,
+    /// Where the base stands with its brakes on: x, y, yaw.
+    parked: Option<Vector<Real>>,
 }
 
 impl Robot {
@@ -334,6 +352,8 @@ impl Robot {
             setpoint: [0.0; 5],
             goal: STOW,
             gripper_closed: false,
+            grip_force: FINGER_FORCE,
+            parked: None,
         };
         robot.snap_arm(physics, STOW);
         robot
@@ -381,11 +401,50 @@ impl Robot {
         physics.bodies[self.chassis].wake_up(true);
     }
 
+    /// The brakes, for one step: told to stand (`still`), the base keeps its place as wheels with
+    /// brakes do, unless pushed harder than they grip. Without them, contacts solved step by step
+    /// let it creep by millimetres a second.
+    pub fn brake(&mut self, physics: &mut Physics, still: bool) {
+        let body = &physics.bodies[self.chassis];
+        let (v, spin) = (*body.linvel(), body.angvel().z);
+        let at = body.position();
+        let (roll, pitch, yaw) = at.rotation.euler_angles();
+        let lifted = roll.hypot(pitch) > BRAKE_TILT;
+        let here = vector![at.translation.x, at.translation.y, yaw];
+        if !still
+            || lifted
+            || (self.parked.is_none() && (v.x.hypot(v.y) > ROLLS_M_S || spin.abs() > ROLLS_M_S))
+        {
+            self.parked = None;
+            return;
+        }
+        let mut place = self.parked.unwrap_or(here);
+        let mut off = here - place;
+        off.z = crate::sensors::wrap(off.z as f64) as f32;
+        let turned = off.z.clamp(-BRAKE_SLIP[1], BRAKE_SLIP[1]);
+        let moved = off.xy().cap_magnitude(BRAKE_SLIP[0]);
+        place = here - vector![moved.x, moved.y, turned];
+        self.parked = Some(place);
+        let k = BRAKE_HZ * BRAKE_HZ;
+        let most = [BRAKE_SLIP[0] * k * BASE_KG, BRAKE_SLIP[1] * k * BASE_KG_M2];
+        let force = ((moved * k + v.xy() * 2.0 * BRAKE_HZ) * -BASE_KG).cap_magnitude(most[0]);
+        let torque = -(turned * k + spin * 2.0 * BRAKE_HZ) * BASE_KG_M2;
+        let torque = torque.clamp(-most[1], most[1]);
+        let body = &mut physics.bodies[self.chassis];
+        body.add_force(vector![force.x, force.y, 0.0], true);
+        body.add_torque(vector![0.0, 0.0, torque], true);
+    }
+
     /// Where the arm is going.
     pub fn set_arm_goal(&mut self, q: [f32; 5]) {
         for i in 0..5 {
             self.goal[i] = q[i].clamp(LIMITS[i][0], LIMITS[i][1]);
         }
+    }
+
+    /// Stops the arm where its setpoints are.
+    pub fn hold_arm(&mut self) {
+        self.goal = self.setpoint;
     }
 
     pub fn arm_goal(&self) -> [f32; 5] {
@@ -404,15 +463,28 @@ impl Robot {
         self.gripper_closed = closed;
     }
 
+    /// Squeezes with at most `newtons` from now on; `None` for all the fingers have.
+    pub fn set_grip_force(&mut self, newtons: Option<f32>) {
+        self.grip_force = newtons.map_or(FINGER_FORCE, |n| n.clamp(MIN_GRIP_N, STALL_N));
+    }
+
+    /// What each finger squeezes a held thing with, N.
+    pub fn grip_force(&self) -> f32 {
+        self.grip_force.min(STALL_N)
+    }
+
     pub fn gripper_closed(&self) -> bool {
         self.gripper_closed
     }
 
     /// Moves the arm setpoints towards the goal by one step and updates every motor.
     pub fn update(&mut self, physics: &mut Physics, dt: f32) {
-        for i in 0..5 {
-            let delta = (self.goal[i] - self.setpoint[i]).clamp(-ARM_RATE * dt, ARM_RATE * dt);
-            self.setpoint[i] += delta;
+        // All joints get there together, which keeps the hand near the line there.
+        let left = [0, 1, 2, 3, 4].map(|i| self.goal[i] - self.setpoint[i]);
+        let farthest = left.iter().fold(0.0f32, |most, d| most.max(d.abs()));
+        let share = (ARM_RATE * dt / farthest.max(1e-6)).min(1.0);
+        for (setpoint, left) in self.setpoint.iter_mut().zip(left) {
+            *setpoint += share * left;
         }
         self.apply_arm(physics);
     }
@@ -441,11 +513,9 @@ impl Robot {
             .zip([speed - gearing, speed + gearing])
         {
             if let Some((mb, link)) = physics.multibody_joints.get_mut(joint) {
-                mb.link_mut(link).unwrap().joint.data.set_motor_velocity(
-                    JointAxis::LinX,
-                    speed,
-                    FINGER_GAIN,
-                );
+                let data = &mut mb.link_mut(link).unwrap().joint.data;
+                data.set_motor_velocity(JointAxis::LinX, speed, FINGER_GAIN);
+                data.set_motor_max_force(JointAxis::LinX, self.grip_force);
             }
         }
         physics.bodies[self.chassis].wake_up(true);
