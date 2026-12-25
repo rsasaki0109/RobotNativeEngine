@@ -12,8 +12,9 @@ use crate::nav::{FrameRecord, RunReport, LIDAR_HEIGHT_M};
 use crate::plateau::{self, PlateauCity};
 use crate::props::{self, Kit, Person};
 use crate::relief::Walls;
+use crate::roads::Streets;
 use crate::rooftops::Rooftops;
-use crate::streets::{hash, noise, Streets, ASPHALT_TILE_M, ROAD_LIFT_M};
+use crate::streets::{hash, noise, ASPHALT_TILE_M, ROAD_LIFT_M};
 use crate::traffic::{Movers, Street};
 use rne_gnss::{trace_satellite, GnssScene, PathKind, SignalPath, SurfaceMaterial};
 use rne_math::{Quat, Vec3};
@@ -1342,7 +1343,7 @@ pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> R
     let clear = lighting(&mut backend, false);
     let (mut scene, streets) = static_city(city, route);
     // The rush hour's people and vehicles, standing still.
-    let street = Street::new(route, crate::rush_hour(), 7);
+    let street = Street::new(city, route, crate::rush_hour(), 7);
     let (before, now, after) = (
         street.at(59.0, route[0], city),
         street.at(60.0, route[0], city),
