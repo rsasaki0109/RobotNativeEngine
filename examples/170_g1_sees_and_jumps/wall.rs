@@ -17,10 +17,10 @@ pub const BEFORE_M: f64 = 0.58;
 pub const BEHIND_M: f64 = 0.62;
 /// How fast the hands carry the body over.
 pub const CARRY: Carry = Carry {
-    speed_m_s: 1.4,
-    raise_s: 0.24,
-    ankle_rad: -0.8,
-    landing_m: 0.55,
+    speed_m_s: 1.396,
+    raise_s: 0.237,
+    ankle_rad: -0.789,
+    landing_m: 0.551,
 };
 /// The hands to the left and right of the middle.
 pub const HANDS_M: f64 = 0.27;

@@ -42,10 +42,10 @@ const CARRYING: [(f64, f64, f64); 4] = [
     (0.1, -0.87, -0.1),
     (0.03, 0.45, 0.65),
 ];
-const CROWD: usize = 28;
+const CROWD: usize = 24;
 const ELITE: usize = 6;
 /// Walls that every candidate tries, and that the better half goes on to.
-const WALLS: [usize; 2] = [5, 10];
+const WALLS: [usize; 2] = [8, 16];
 
 /// The style for a wall, and how to carry, both changed by `by`.
 fn changed(by: &[f64; N], high_m: f64) -> (VaultStyle, Carry) {
