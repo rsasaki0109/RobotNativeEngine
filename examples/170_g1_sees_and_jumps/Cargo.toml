@@ -10,8 +10,8 @@ publish = false
 workspace = true
 
 [dependencies]
-g1_parkour = { path = "../167_g1_parkour" }
-g1_stepping_stones = { path = "../169_g1_stepping_stones" }
+g1_parkour = { path = "../167_g1_parkour", version = "0.4.2" }
+g1_stepping_stones = { path = "../169_g1_stepping_stones", version = "0.4.2" }
 rne_core = { workspace = true }
 rne_math = { workspace = true }
 
