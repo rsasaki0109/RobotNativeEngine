@@ -201,7 +201,7 @@ stability-and-direction claim, not a navigation one. Details:
 *A Go2 and a G1 cross a course that neither can cross alone. The G1's button
 lowers the dog's gate; the G1's posts stay above water only while the dog
 stands on its plate; the second button lets the dog go on. Each robot only
-waits for the course to change. The fingertip came down 9 mm from the middle
+waits for the course to change. The fingertip came down 10 mm from the middle
 of both buttons, and the dog's trunk never tilted more than 1.4 degrees, over
 its 5 cm steps included. The robots read their state and the course from the
 simulator.
