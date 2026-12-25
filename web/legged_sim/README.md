@@ -23,7 +23,8 @@ about 0.3 s.
   the speed asked for and the speed measured. The body leans with the slope its feet
   have found, a foot that meets the ground early stands there, and one that
   finds none reaches down for it. Pushed while it stands, it steps. It lands beside an edge instead of on
-  it, up to 10 cm ahead or behind, and lifts its feet over the highest ground on their way.
+  it, up to 10 cm ahead or behind, keeps to that place when its speed changes, and lifts its feet over the highest
+  ground on their way.
 - **What the gait knows** (`sim/src/sight.rs`): only what the robot's sensors tell, with their noise. Its speed and
   lean come from the legs and the IMU (`odometry.rs`). The LiDAR's points near the feet make a map of
   heights in 4 cm cells that moves along with the body, and each twentieth of a second of points is laid on it,
@@ -53,11 +54,14 @@ looking at the ground:
 | Slope, 20° (the steepest) | 12 / 12 | 12 / 12 | 12 / 12 | 12 / 12 |
 | Steps, 8 cm | 12 / 12 | 12 / 12 | 12 / 12 | 12 / 12 |
 | Stairs, 8 cm | 12 / 12 | 12 / 12 | 12 / 12 | 12 / 11 |
-| Steps, 10 cm | 12 / 0 | 12 / 5 | 12 / 1 | 12 / 2 |
-| Stairs, 10 cm | 12 / 1 | 12 / 10 | 12 / 3 | 12 / 2 |
+| Steps, 10 cm | 12 / 0 | 12 / 5 | 12 / 1 | 11 / 2 |
+| Stairs, 10 cm | 12 / 1 | 12 / 10 | 12 / 3 | 11 / 2 |
 | Steps, 12 cm (the highest) | 12 / 0 | 12 / 0 | 12 / 0 | 12 / 0 |
-| Stairs, 12 cm (the highest) | 8 / 0 | 12 / 0 | 6 / 0 | 7 / 0 |
+| Stairs, 12 cm (the highest) | 11 / 0 | 11 / 0 | 12 / 0 | 10 / 0 |
 
+Of 96 other starts on the stairs of 12 cm it walks 88, 92 and 90 to the finish at 0.3, 0.5 and 0.7 m/s, and of 96 it
+walks 76 at 0.9. There it also falls now and then on 10 cm, in 3 of 192 runs on the steps and the stairs. It falls mostly on the
+way up, when a foot stands on an edge and slips off.
 At 1 m/s it went up the slope of 20° in 47 of 48 runs.
 
 It lifts its feet 10 cm, and higher over steps it sees. At 0.5 m/s it withstood
@@ -99,10 +103,11 @@ From the start to the far room upstairs, with other arrangements of the boxes an
 | 6 cm | 16/16 · 16/16 | 40 · 25 s |
 | 8 cm | 24/24 · 48/48 | 41 · 26 s |
 | 10 cm | 48/48 · 48/48 | 41 · 26 s |
-| 12 cm | 47/48 · 23/24, by the ramp | 55 · 34 s |
+| 12 cm | 120/120 · 118/120, by the ramp | 53 · 36 s |
 
-In the two runs that failed it took a way for closed and gave up.
-It climbs stairs up to 10 cm, and takes the ramp instead of those of 12 cm, on which the gait falls now and then.
+In one of the runs that failed it fell, in the other it took a way for closed and gave up.
+It climbs stairs up to 10 cm, and takes the ramp instead of those of 12 cm. By the stairs it would be there in 41 and 27 s,
+but it fell in 6 of 240 such runs, against 1 of 240 by the ramp.
 It stopped 11 to 28 cm from the goal on average, mostly by the error of its position. With your own gait connected,
 navigation steers that one instead. The simulation runs 3 to 5 times as fast as real time
 here in Node, against about 25 to 30 times on the other courses.
@@ -208,27 +213,27 @@ Both go by the same kind of sensors and the same map of the ground, but RNE's ga
 
 | Task | trot_gait.py | RNE |
 | --- | --- | --- |
-| commands | 5/5 · 11.5 cm/s · 0.73 | 5/5 · 11.1 cm/s · 0.45 |
-| fast | 5/5 · 9.6 cm/s · 0.43 | 5/5 · 8.4 cm/s · 0.24 |
+| commands | 5/5 · 11.5 cm/s · 0.73 | 5/5 · 11.1 cm/s · 0.46 |
+| fast | 5/5 · 9.6 cm/s · 0.43 | 5/5 · 8.5 cm/s · 0.24 |
 | slippery | 5/5 · 7.2 cm/s · 0.46 | 5/5 · 4.2 cm/s · 0.24 |
 | bumps-6 | 5/5 · 5.1 cm/s · 0.49 | 5/5 · 4.0 cm/s · 0.24 |
 | bumps-14 | 5/5 · 5.2 cm/s · 0.51 | 5/5 · 4.0 cm/s · 0.26 |
-| slope-12 | 5/5 · 5.1 cm/s · 0.54 | 5/5 · 4.0 cm/s · 0.28 |
-| slope-16 | 5/5 · 5.2 cm/s · 0.59 | 5/5 · 4.1 cm/s · 0.32 |
-| slope-20 | 5/5 · 5.7 cm/s · 0.66 | 5/5 · 4.5 cm/s · 0.37 |
+| slope-12 | 5/5 · 5.1 cm/s · 0.54 | 5/5 · 4.0 cm/s · 0.29 |
+| slope-16 | 5/5 · 5.2 cm/s · 0.59 | 5/5 · 4.2 cm/s · 0.32 |
+| slope-20 | 5/5 · 5.7 cm/s · 0.66 | 5/5 · 4.6 cm/s · 0.39 |
 | steps-4 | 5/5 · 5.2 cm/s · 0.53 | 5/5 · 4.0 cm/s · 0.27 |
 | steps-6 | 5/5 · 5.3 cm/s · 0.56 | 5/5 · 4.3 cm/s · 0.33 |
-| steps-8 | 5/5 · 5.5 cm/s · 0.60 | 5/5 · 4.2 cm/s · 0.37 |
+| steps-8 | 5/5 · 5.5 cm/s · 0.60 | 5/5 · 4.2 cm/s · 0.35 |
 | steps-10 | 5/5 · 6.0 cm/s · 0.66 | 5/5 · 4.3 cm/s · 0.40 |
-| steps-12 | 5/5 · 6.4 cm/s · 0.68 | 5/5 · 4.5 cm/s · 0.44 |
+| steps-12 | 5/5 · 6.4 cm/s · 0.68 | 5/5 · 4.5 cm/s · 0.43 |
 | stairs-4 | 5/5 · 5.3 cm/s · 0.51 | 5/5 · 4.1 cm/s · 0.28 |
-| stairs-6 | 5/5 · 5.4 cm/s · 0.55 | 5/5 · 4.3 cm/s · 0.32 |
-| stairs-8 | 5/5 · 5.7 cm/s · 0.60 | 5/5 · 4.4 cm/s · 0.35 |
-| stairs-10 | 5/5 · 6.0 cm/s · 0.63 | 5/5 · 4.7 cm/s · 0.38 |
-| stairs-12 | 3/5 · 6.6 cm/s · 0.70 | 4/5 · 6.1 cm/s · 0.44 |
+| stairs-6 | 5/5 · 5.4 cm/s · 0.55 | 5/5 · 4.4 cm/s · 0.34 |
+| stairs-8 | 5/5 · 5.7 cm/s · 0.60 | 5/5 · 4.5 cm/s · 0.36 |
+| stairs-10 | 5/5 · 6.0 cm/s · 0.63 | 5/5 · 4.8 cm/s · 0.40 |
+| stairs-12 | 3/5 · 6.6 cm/s · 0.70 | 5/5 · 5.1 cm/s · 0.44 |
 | push-standing | 5/5 · 15.0 N·s | 5/5 · 15.0 N·s |
-| push-walking | 5/5 · 15.0 N·s | 5/5 · 17.0 N·s |
-| **All** | 98/100 · 6.2 cm/s · 0.58 · 15.0 N·s | 99/100 · 5.0 cm/s · 0.33 · 16.0 N·s |
+| push-walking | 5/5 · 15.0 N·s | 5/5 · 18.0 N·s |
+| **All** | 98/100 · 6.2 cm/s · 0.58 · 15.0 N·s | 100/100 · 4.9 cm/s · 0.34 · 16.5 N·s |
 
 The two walk in much the same way. RNE's steps at 500 Hz and follows
 the command more closely, at about 60 % of the work. With `--blind`, `trot_gait.py`
@@ -261,20 +266,20 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 
 | Task | lidar_nav.py | RNE |
 | --- | --- | --- |
-| hall | 5/5 · 23.4 s · 0.18 m · 0.05 m | 5/5 · 23.6 s · 0.13 m · 0.04 m |
-| up-2 | 5/5 · 38.9 s · 0.27 m · 0.10 m | 5/5 · 38.1 s · 0.28 m · 0.08 m |
-| up-6 | 5/5 · 40.3 s · 0.21 m · 0.09 m | 5/5 · 39.8 s · 0.30 m · 0.08 m |
-| up-8 | 5/5 · 40.5 s · 0.17 m · 0.09 m | 5/5 · 40.2 s · 0.25 m · 0.08 m |
-| up-10 | 5/5 · 40.9 s · 0.19 m · 0.09 m | 5/5 · 40.1 s · 0.26 m · 0.06 m |
-| up-12 | 5/5 · 51.1 s · 0.21 m · 0.08 m | 5/5 · 53.3 s · 0.16 m · 0.07 m |
-| up-fast | 5/5 · 23.7 s · 0.20 m · 0.10 m | 5/5 · 25.0 s · 0.29 m · 0.09 m |
-| round-trip | 5/5 · 86.7 s · 0.18 m · 0.07 m | 5/5 · 89.2 s · 0.25 m · 0.09 m |
-| people-hall | 5/5 · 23.4 s · 0.13 m · 0.05 m | 5/5 · 24.2 s · 0.12 m · 0.03 m |
-| people-up-6 | 5/5 · 49.1 s · 0.30 m · 0.10 m | 5/5 · 46.6 s · 0.27 m · 0.08 m |
-| people-up-10 | 5/5 · 52.6 s · 0.23 m · 0.09 m | 5/5 · 49.0 s · 0.27 m · 0.09 m |
-| people-round-trip | 5/5 · 117.6 s · 0.25 m · 0.08 m | 5/5 · 109.7 s · 0.25 m · 0.09 m |
+| hall | 5/5 · 23.3 s · 0.13 m · 0.05 m | 5/5 · 23.9 s · 0.11 m · 0.03 m |
+| up-2 | 5/5 · 38.8 s · 0.22 m · 0.09 m | 5/5 · 38.1 s · 0.28 m · 0.08 m |
+| up-6 | 5/5 · 39.8 s · 0.20 m · 0.09 m | 5/5 · 39.9 s · 0.27 m · 0.07 m |
+| up-8 | 5/5 · 40.5 s · 0.20 m · 0.10 m | 5/5 · 39.9 s · 0.25 m · 0.07 m |
+| up-10 | 5/5 · 42.6 s · 0.18 m · 0.08 m | 5/5 · 39.9 s · 0.25 m · 0.06 m |
+| up-12 | 5/5 · 52.1 s · 0.19 m · 0.09 m | 5/5 · 53.0 s · 0.16 m · 0.04 m |
+| up-fast | 5/5 · 23.3 s · 0.21 m · 0.09 m | 5/5 · 24.4 s · 0.30 m · 0.09 m |
+| round-trip | 5/5 · 86.3 s · 0.20 m · 0.08 m | 5/5 · 88.6 s · 0.25 m · 0.08 m |
+| people-hall | 5/5 · 24.8 s · 0.13 m · 0.05 m | 5/5 · 24.2 s · 0.16 m · 0.02 m |
+| people-up-6 | 5/5 · 45.8 s · 0.23 m · 0.09 m | 5/5 · 50.7 s · 0.29 m · 0.09 m |
+| people-up-10 | 5/5 · 50.9 s · 0.31 m · 0.10 m | 5/5 · 50.4 s · 0.26 m · 0.08 m |
+| people-round-trip | 5/5 · 115.4 s · 0.25 m · 0.09 m | 5/5 · 112.0 s · 0.27 m · 0.10 m |
 | nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
-| **All** | 65/65 · 49.0 s · 0.21 m · 0.08 m | 65/65 · 48.2 s · 0.23 m · 0.07 m |
+| **All** | 65/65 · 48.6 s · 0.20 m · 0.08 m | 65/65 · 48.8 s · 0.24 m · 0.07 m |
 
 There is little between the two. With seeds 6 to 13 as well, the example succeeds in 52 of 52 runs with people.
 
