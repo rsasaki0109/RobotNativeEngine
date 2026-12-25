@@ -234,6 +234,29 @@ without a stop, even without the NLOS exclusion, though then with one 36 m
 excursion before RTK re-anchors it. Its "GNSS / LiDAR time" is not
 comparable (it does not switch), so the table leaves it out.
 
+The same runs **on the sidewalk** (the default route; no traffic, so no
+waiting for signals):
+
+| Area | Configuration | Goal | Position RMSE / max | RTK fixed | GNSS / LiDAR time | Longest dead reckoning |
+|------|---------------|------|---------------------|-----------|-------------------|------------------------|
+| Shibuya | map-aided GNSS + QZSS | reached, 919 s | 0.26 / 2.28 m | 28 % | 132 / 786 s | 0.1 s |
+| Shibuya | no map aid | reached, 946 s | 0.53 / 4.05 m | 13 % | 106 / 839 s | 0.1 s |
+| Shibuya | no QZSS | reached, 921 s | 0.31 / 1.98 m | 10 % | 58 / 863 s | 0.1 s |
+| Shibuya | **factor graph** | reached, 927 s | 0.46 / 2.81 m | 29 % | — | 0.1 s |
+| Shibuya | factor graph, no map aid | reached, 927 s | 0.54 / 2.96 m | 18 % | — | 0.1 s |
+| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 1448 s | 0.66 / 6.76 m | 44 % | 504 / 943 s | 0.1 s |
+| Nishi-Shinjuku | no map aid | **not reached** (lost) | 146.91 / 269.64 m | 2 % | 8 / 2146 s | 756 s |
+| Nishi-Shinjuku | no QZSS | reached, 1476 s | 0.75 / 6.78 m | 28 % | 259 / 1215 s | 0.1 s |
+| Nishi-Shinjuku | **factor graph** | reached, 1429 s | 0.51 / 3.39 m | 45 % | — | 0.1 s |
+| Nishi-Shinjuku | factor graph, no map aid | reached, 1463 s | 0.61 / 4.04 m | 32 % | — | 0.1 s |
+
+In Shibuya the sidewalk is the harder place: RTK is fixed about half as
+often as on the road, or less, and the errors grow in every configuration
+but the one without QZSS. The Nishi-Shinjuku route is half as long again,
+and RTK is fixed more often along it; the hybrid still needs the NLOS
+exclusion. These are single runs with one noise
+seed.
+
 ### Crowds, rain and glass canyons (`--conditions --seeds 3`)
 
 Does the robot keep driving when the street is less tidy? `--conditions`
@@ -667,7 +690,12 @@ encoded with `--width 640 --colors 192`):
 
 ![The suburb from behind the robot: houses, parked cars and utility poles, then the fields where only GNSS holds it](../../docs/media/plateau-gnss-suburb-promo.gif)
 
-![Shibuya with the localizers switched on 25 m from where they think: the localizer without GNSS never finds itself, up to 125 m off](../../docs/media/plateau-gnss-shibuya-unknown-start.gif)
+Shibuya's unknown start is shown on the sidewalk route. There the localizer
+without GNSS stays 10–25 m off for the first 184 s and then finds itself
+(7.8 m RMSE over the run, against 0.05 m with GNSS); on the old route of the
+table it never did.
+
+![Shibuya with the localizers switched on 25 m from where they think: the localizer without GNSS stays 10–25 m off for three minutes, until the LiDAR match finds the right street](../../docs/media/plateau-gnss-shibuya-unknown-start.gif)
 
 ### A tunnel (`--area tunnel`)
 
@@ -858,7 +886,7 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
 * **Unknown start.** lidar_localization_ros2's global search finds the robot
   in the first scan (14 s of computing), without GNSS. `rne_slam` searches
   only a few metres around a start 25 m off, and without GNSS never finds
-  itself.
+  itself on this route.
 
 ![Shibuya with both localizers started 25 m off: lidar_localization_ros2's global search places the one without GNSS (red) in the first scan](../../docs/media/plateau-gnss-lidarloc-unknown-start.gif)
 * **Everywhere else** the two hold the robot alike. NDT's 1 m cells are
