@@ -97,7 +97,8 @@ pub struct FactorGraphConfig {
     /// The least share of a run's offset the wheels must explain for the
     /// run to re-anchor the window: the fixes must lie within `1 - ratio`
     /// of the offset from where the odometry alone (since the last RTK
-    /// fixed fix that agreed with the estimate) puts the robot. An estimate
+    /// fixed fix that agreed with the estimate, or since the start, give or
+    /// take three sigma of the initial position) puts the robot. An estimate
     /// that went astray left the wheels, and the fixes, behind; a run of
     /// wrongly fixed solutions (the ambiguities fixed wrongly in a canyon)
     /// jumps away from both, and is not taken over even after the wheels
@@ -234,9 +235,12 @@ pub struct FactorGraphLocalizer {
     time_s: f64,
     /// Offsets (fix − estimate) of consecutive rejected RTK fixed fixes.
     rejected_offsets: Vec<(f64, f64)>,
-    /// The estimate at the last RTK fixed fix that agreed with it, carried
-    /// along by the odometry since.
-    agreed_dead_reckoned: Option<Vec3a>,
+    /// The estimate at the last RTK fixed fix that agreed with it (the
+    /// initial pose before one does), carried along by the odometry since.
+    agreed_dead_reckoned: Vec3a,
+    /// How far off `agreed_dead_reckoned` may be, meters: three sigma of
+    /// the initial position until an RTK fixed fix agrees, then zero.
+    agreed_slack_m: f64,
 }
 
 impl FactorGraphLocalizer {
@@ -278,7 +282,8 @@ impl FactorGraphLocalizer {
             last_lidar_s: f64::NEG_INFINITY,
             time_s: 0.0,
             rejected_offsets: Vec::new(),
-            agreed_dead_reckoned: None,
+            agreed_dead_reckoned: pose,
+            agreed_slack_m: 3.0 * config.initial_std_m,
         })
     }
 
@@ -308,12 +313,11 @@ impl FactorGraphLocalizer {
         a.delta[0] += linear_m_s * dt_s * mid.cos();
         a.delta[1] += linear_m_s * dt_s * mid.sin();
         a.delta[2] = wrap_angle(a.delta[2] + angular_rad_s * dt_s);
-        if let Some(agreed) = &mut self.agreed_dead_reckoned {
-            let mid = agreed[2] + 0.5 * angular_rad_s * dt_s;
-            agreed[0] += linear_m_s * dt_s * mid.cos();
-            agreed[1] += linear_m_s * dt_s * mid.sin();
-            agreed[2] = wrap_angle(agreed[2] + angular_rad_s * dt_s);
-        }
+        let agreed = &mut self.agreed_dead_reckoned;
+        let mid = agreed[2] + 0.5 * angular_rad_s * dt_s;
+        agreed[0] += linear_m_s * dt_s * mid.cos();
+        agreed[1] += linear_m_s * dt_s * mid.sin();
+        agreed[2] = wrap_angle(agreed[2] + angular_rad_s * dt_s);
         a.distance_m += (linear_m_s * dt_s).abs();
         a.turn_rad += (angular_rad_s * dt_s).abs();
         a.time_s += dt_s;
@@ -375,7 +379,8 @@ impl FactorGraphLocalizer {
         }
         if fix.kind == FixKind::Fixed && weight >= 0.5 {
             let now = self.pose();
-            self.agreed_dead_reckoned = Some([now.x_m, now.y_m, now.yaw_rad]);
+            self.agreed_dead_reckoned = [now.x_m, now.y_m, now.yaw_rad];
+            self.agreed_slack_m = 0.0;
         }
         if fix.kind != FixKind::Fixed || weight >= 0.1 {
             self.rejected_offsets.clear();
@@ -410,9 +415,10 @@ impl FactorGraphLocalizer {
         // fixes jumped while the estimate followed the wheels.
         let now = self.pose();
         let offset = mx.hypot(my);
-        let from_wheels = self
-            .agreed_dead_reckoned
-            .map_or(0.0, |a| (now.x_m + mx - a[0]).hypot(now.y_m + my - a[1]));
+        let agreed = self.agreed_dead_reckoned;
+        let from_wheels = ((now.x_m + mx - agreed[0]).hypot(now.y_m + my - agreed[1])
+            - self.agreed_slack_m)
+            .max(0.0);
         let ratio = self.config.gnss_reanchor_min_departure_ratio;
         if ratio > 0.0 && offset - from_wheels < ratio * offset {
             // The estimate followed the wheels and the fixes jumped: RTK
@@ -1105,6 +1111,53 @@ mod tests {
                 assert!((r[k] - grad[i][k]).abs() < 1e-9, "{r:?} vs {:?}", grad[i]);
             }
         }
+    }
+
+    /// Drives 8 m east with scan matches that agree, before RTK ever fixed;
+    /// then RTK reports a place 13.8 m north for 40 fixes. Returns the final
+    /// error to the truth (y = 0).
+    fn north_after_a_wrong_first_rtk_run(initial_std_m: f64) -> f64 {
+        let mut graph = FactorGraphLocalizer::new(
+            &open_map(),
+            Pose2d::new(0.0, 0.0, 0.0),
+            FactorGraphConfig {
+                gnss_reanchor_min_departure_ratio: 0.5,
+                initial_std_m,
+                ..FactorGraphConfig::default()
+            },
+        )
+        .unwrap();
+        for step in 1..=80 {
+            let t = 0.2 * f64::from(step);
+            let x = 0.1 * f64::from(step);
+            graph.predict(0.2, 0.5, 0.0);
+            if step > 40 {
+                graph.update_gnss(Some(&fix(x, 13.8, FixKind::Fixed, 0.01)), t);
+            }
+            let matched = PointCloudMatch {
+                pose: Pose2d::new(x, 0.0, 0.0),
+                z_m: 0.6,
+                position_covariance_m2: [[0.01, 0.0], [0.0, 0.01]],
+                yaw_variance_rad2: 1.0e-4,
+                rmse_m: 0.02,
+                inlier_fraction: 0.9,
+                fit_fraction: 0.9,
+                converged: true,
+            };
+            if step <= 40 {
+                graph.update_lidar_match(&matched, t);
+            }
+        }
+        graph.pose().y_m
+    }
+
+    #[test]
+    fn a_wrong_first_rtk_run_does_not_move_a_known_start() {
+        let y = north_after_a_wrong_first_rtk_run(0.5);
+        assert!(y.abs() < 0.5, "{y}");
+        // From a start only known to 30 m, the fixes are the better witness.
+        let y = north_after_a_wrong_first_rtk_run(30.0);
+        assert!((y - 13.8).abs() < 0.5, "{y}");
     }
 
     #[test]
