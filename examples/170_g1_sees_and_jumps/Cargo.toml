@@ -9,6 +9,9 @@ publish = false
 [lints]
 workspace = true
 
+[lib]
+path = "lib.rs"
+
 [dependencies]
 g1_parkour = { path = "../167_g1_parkour", version = "0.4.2" }
 g1_stepping_stones = { path = "../169_g1_stepping_stones", version = "0.4.2" }

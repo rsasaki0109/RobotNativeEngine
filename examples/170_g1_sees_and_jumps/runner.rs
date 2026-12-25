@@ -1,15 +1,16 @@
-//! Looking, walking as far as steps go, and jumping where they end.
+//! Looking, walking as far as steps go, and jumping or vaulting where they
+//! end.
 
-use crate::course::{Course, DECK_M, START_X_M};
 use crate::leap::{self, Leap};
+use crate::wall::{self, Wall};
 use crate::{skill, trial};
 use g1_parkour::jump::{Jump, JumpGoal};
 use g1_parkour::plant::{Plant, State, CONTROL_HZ};
 use g1_parkour::stage::Recorder;
-use g1_parkour::vault;
+use g1_parkour::vault::{self, Vault};
 use g1_parkour::walk::{self, soles, standing_on, Foothold, Step, WalkPlan, Walker, FEET};
 use g1_stepping_stones::eyes::Eyes;
-use g1_stepping_stones::field;
+use g1_stepping_stones::field::{self, Stone};
 use g1_stepping_stones::film::{self, Overlay};
 use g1_stepping_stones::route;
 use g1_stepping_stones::stride::{swinging, Walk};
@@ -17,46 +18,53 @@ use rne_math::Vec3;
 
 /// How long it looks at first, and wherever it stops.
 const LOOK_S: [f64; 2] = [1.6, 0.5];
-/// Looks from one place before giving up, and the longest run.
 /// The step it likes best. Longer ones, one after the other, tip it over.
 const STRIDE_M: f64 = 0.22;
+/// Looks from one place before giving up, and the longest run.
 const LOOKS: u32 = 6;
-const LIMIT_S: f64 = 60.0;
+const LIMIT_S: f64 = 80.0;
 
 /// How a run ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum End {
+pub enum End {
     Arrived,
     /// Saw no way on, and stands.
     Stopped,
     FellWalking,
     FellJumping,
+    FellVaulting,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Report {
-    pub(crate) end: End,
-    pub(crate) steps: usize,
+pub struct Report {
+    pub end: End,
+    pub steps: usize,
     /// How far and how high each jump went, and how far off the worse foot
     /// came to stand.
-    pub(crate) jumps: Vec<[f64; 3]>,
-    pub(crate) seconds: f64,
-    pub(crate) reached_x_m: f64,
+    pub jumps: Vec<[f64; 3]>,
+    /// How high and how thick each wall was on the map, and how far off the
+    /// worse foot came to stand behind it.
+    pub vaults: Vec<[f64; 3]>,
+    /// How long only the hands touched anything.
+    pub on_hands_s: f64,
+    pub seconds: f64,
+    pub reached_x_m: f64,
     /// Worst error of the height that a foothold was believed to have.
-    pub(crate) height_error_m: f64,
+    pub height_error_m: f64,
     /// Most that a platform it stepped on leans.
-    pub(crate) worst_lean_rad: f64,
-    pub(crate) torque_share: f64,
-    pub(crate) bumped: Option<&'static str>,
+    pub worst_lean_rad: f64,
+    pub torque_share: f64,
+    pub bumped: Option<&'static str>,
 }
 
 #[allow(missing_debug_implementations)] // It holds a whole simulation.
-pub(crate) struct Runner {
-    pub(crate) course: Course,
+pub struct Runner {
+    blocks: Vec<Stone>,
+    goal_x_m: f64,
     plant: Plant,
     walker: Walker,
     eyes: Eyes,
-    pub(crate) film: Recorder,
+    pub film: Recorder,
     overlay: Overlay,
     stance: [Foothold; 2],
     report: Report,
@@ -64,17 +72,41 @@ pub(crate) struct Runner {
 
 struct Fallen;
 
+/// Something to cross that steps do not.
+#[derive(Clone, Copy, Debug)]
+enum Over {
+    Gap(Leap),
+    Wall(Wall),
+}
+
+impl Over {
+    fn from(&self) -> [Foothold; 2] {
+        match self {
+            Self::Gap(leap) => leap.from,
+            Self::Wall(wall) => wall.from,
+        }
+    }
+
+    fn to(&self) -> [Foothold; 2] {
+        match self {
+            Self::Gap(leap) => leap.to,
+            Self::Wall(wall) => wall.goal().to,
+        }
+    }
+}
+
 impl Runner {
-    pub(crate) fn new(seed: u64, wanted: bool) -> Self {
-        let course = Course::new(seed);
-        let stance = trial::pair(START_X_M, DECK_M);
-        let plant = trial::plant_on(&course.blocks, stance);
+    /// The robot with its feet around `start`, on ground that goes on level
+    /// for a meter, among `blocks`.
+    pub fn new(seed: u64, blocks: Vec<Stone>, start: Vec3, goal_x_m: f64, wanted: bool) -> Self {
+        let stance = trial::pair(start.x, start.y);
+        let plant = trial::plant_on(&blocks, stance);
         let mut walker = Walker::new(&plant.bodies[0]);
         walker.over_edges = true;
-        let start = Vec3::new(START_X_M, DECK_M, 0.0);
         Self {
-            eyes: Eyes::new(&plant, seed, start, course.goal_x_m),
-            course,
+            eyes: Eyes::new(&plant, seed, start, goal_x_m),
+            blocks,
+            goal_x_m,
             walker,
             plant,
             film: Recorder::new(wanted),
@@ -84,8 +116,10 @@ impl Runner {
                 end: End::Stopped,
                 steps: 0,
                 jumps: Vec::new(),
+                vaults: Vec::new(),
+                on_hands_s: 0.0,
                 seconds: 0.0,
-                reached_x_m: START_X_M,
+                reached_x_m: start.x,
                 height_error_m: 0.0,
                 worst_lean_rad: 0.0,
                 torque_share: 0.0,
@@ -94,7 +128,7 @@ impl Runner {
         }
     }
 
-    pub(crate) fn run(&mut self) -> Report {
+    pub fn run(&mut self) -> Report {
         self.report.end = self.cross();
         self.report.clone()
     }
@@ -108,7 +142,7 @@ impl Runner {
                 return End::FellWalking;
             }
             look_s = LOOK_S[1];
-            let goal = self.course.goal_x_m;
+            let goal = self.goal_x_m;
             if self
                 .stance
                 .iter()
@@ -117,14 +151,16 @@ impl Runner {
                 return End::Arrived;
             }
             let at = leap::middle(&self.stance);
-            let leap = leap::choose(&self.eyes, at);
-            let way = leap.and_then(|leap| Some((leap, leap::way(&self.eyes, at, leap.from)?)));
-            if let Some((leap, way)) = way {
-                if self.pairs(&way, &leap).is_err() {
+            let over = self.over(at);
+            let way = over.and_then(|over| Some((over, leap::way(&self.eyes, at, over.from())?)));
+            if let Some((over, way)) = way {
+                if self.pairs(&way, over.to()).is_err() {
                     return End::FellWalking;
                 }
-                if self.jump(&leap).is_err() {
-                    return End::FellJumping;
+                match over {
+                    Over::Gap(leap) if self.jump(&leap).is_err() => return End::FellJumping,
+                    Over::Wall(wall) if self.vault(&wall).is_err() => return End::FellVaulting,
+                    _ => {}
                 }
                 looks = 0;
             } else if at.x > before + 0.1 {
@@ -140,7 +176,7 @@ impl Runner {
     fn walk(&mut self, look_s: f64) -> Result<(), Fallen> {
         let state = self.plant.state(0);
         let feet = standing_on(&self.plant.bodies[0], &state, self.stance);
-        let mut walk = Walk::new(feet, self.course.goal_x_m, look_s);
+        let mut walk = Walk::new(feet, self.goal_x_m, look_s);
         walk.stride_m = STRIDE_M;
         let mut checked = 0;
         for k in 0_u64.. {
@@ -168,9 +204,22 @@ impl Runner {
         Ok(())
     }
 
+    /// What to cross next where steps end: the nearer of a gap and a wall.
+    fn over(&self, at: Vec3) -> Option<Over> {
+        let gap = leap::choose(&self.eyes, at).map(Over::Gap);
+        let wall = wall::choose(&self.eyes, at).map(Over::Wall);
+        let near = |over: &Over| leap::middle(&over.from()).x;
+        gap.into_iter()
+            .chain(wall)
+            .min_by(|a, b| near(a).total_cmp(&near(b)))
+    }
+
     /// How far to walk: to where a jump begins, if steps do not lead past it.
     fn aim(&self, walk: &Walk) -> f64 {
-        let goal = self.course.goal_x_m;
+        // No step leads past a wall.
+        let at = leap::middle(&walk.stance);
+        let wall = wall::choose(&self.eyes, at).map(|wall| leap::middle(&wall.from).x);
+        let goal = wall.map_or(self.goal_x_m, |x| x.min(self.goal_x_m));
         let soles = walk.stance.map(|foot| foot.sole);
         let steps = route::plan(
             &self.eyes,
@@ -186,13 +235,13 @@ impl Runner {
         if steps.len() == route::AHEAD || route::at_goal(furthest, goal) {
             return goal;
         }
-        leap::choose(&self.eyes, leap::middle(&walk.stance))
-            .filter(|leap| leap::middle(&leap.to).x > furthest + 0.15)
-            .map_or(goal, |leap| leap::middle(&leap.from).x)
+        self.over(at)
+            .filter(|over| leap::middle(&over.to()).x > furthest + 0.15)
+            .map_or(goal, |over| leap::middle(&over.from()).x)
     }
 
     /// Steps over pairs of footholds to where a jump begins.
-    fn pairs(&mut self, way: &[[Foothold; 2]], leap: &Leap) -> Result<(), Fallen> {
+    fn pairs(&mut self, way: &[[Foothold; 2]], after: [Foothold; 2]) -> Result<(), Fallen> {
         let state = self.plant.state(0);
         let feet = standing_on(&self.plant.bodies[0], &state, self.stance);
         let mut stance = self.stance;
@@ -217,7 +266,7 @@ impl Runner {
         let meant: Vec<(usize, Foothold)> = steps
             .iter()
             .map(|step| (step.foot, step.to))
-            .chain([(0, leap.to[0]), (1, leap.to[1])])
+            .chain([(0, after[0]), (1, after[1])])
             .collect();
         let count = steps.len();
         let plan = WalkPlan::new(feet, walk::HEIGHT_M, steps.clone(), 0.3);
@@ -257,17 +306,47 @@ impl Runner {
             self.act(&state, torque, &meant)?;
             t += 1.0 / CONTROL_HZ;
         }
+        let off_m = self.landed(leap.to);
+        self.report.jumps.push([far, up, off_m]);
+        Ok(())
+    }
+
+    fn vault(&mut self, wall: &Wall) -> Result<(), Fallen> {
+        let goal = wall.goal();
+        let state = self.plant.state(0);
+        let mut vault = Vault::new(&self.plant.bodies[0], &state, self.stance, goal);
+        let meant = [(0, goal.to[0]), (1, goal.to[1])];
+        let mut t = 0.0;
+        while !vault.done(t) {
+            let state = self.plant.state(0);
+            let touching = self.plant.touching(&FEET);
+            if vault.airborne() && !touching && self.plant.touching(&vault::HANDS) {
+                self.report.on_hands_s += 1.0 / CONTROL_HZ;
+            }
+            let body = &self.plant.bodies[0];
+            let (torque, _) = vault.control(&self.walker, body, touching, &state, t);
+            self.act(&state, torque, &meant)?;
+            t += 1.0 / CONTROL_HZ;
+        }
+        let (high, thick) = wall.size();
+        let off_m = self.landed(goal.to);
+        self.report.vaults.push([high, thick, off_m]);
+        Ok(())
+    }
+
+    /// Takes the feet to stand where they came down, and says how far from
+    /// their places `to` that is.
+    fn landed(&mut self, to: [Foothold; 2]) -> f64 {
         let landed = soles(&self.plant.bodies[0], &self.plant.state(0));
-        let off = [0, 1].map(|foot| (landed[foot] - leap.to[foot].sole).length());
-        self.report.jumps.push([far, up, off[0].max(off[1])]);
-        for foot in leap.to {
+        for foot in to {
             self.check(foot);
         }
         self.stance = [0, 1].map(|foot| Foothold {
-            sole: Vec3::new(landed[foot].x, leap.to[foot].sole.y, landed[foot].z),
+            sole: Vec3::new(landed[foot].x, to[foot].sole.y, landed[foot].z),
             yaw: 0.0,
         });
-        Ok(())
+        let off = [0, 1].map(|foot| (landed[foot] - to[foot].sole).length());
+        off[0].max(off[1])
     }
 
     fn act(
@@ -297,7 +376,7 @@ impl Runner {
             .iter()
             .map(|(_, foot)| foot.sole.y)
             .fold(lowest, f64::min);
-        if state.com.y < lowest + 0.30 || up.y < 0.0 {
+        if state.com.y < lowest + 0.30 || up.y < -0.2 {
             return Err(Fallen);
         }
         Ok(())
@@ -306,8 +385,7 @@ impl Runner {
     /// Checks a foothold just used against the true course.
     fn check(&mut self, to: Foothold) {
         let report = &mut self.report;
-        let Some((height, _, stone)) = field::under(&self.course.blocks, to.sole.x, to.sole.z)
-        else {
+        let Some((height, _, stone)) = field::under(&self.blocks, to.sole.x, to.sole.z) else {
             report.height_error_m = f64::INFINITY;
             return;
         };

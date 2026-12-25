@@ -238,6 +238,18 @@ impl Eyes {
             .fold(f64::NEG_INFINITY, f64::max)
     }
 
+    /// Height of the top of whatever is at `(x, z)`, if it has been seen.
+    pub fn top(&self, x: f64, z: f64) -> Option<f64> {
+        let cell = self.map.cell(self.coord(x, z))?;
+        let flat = cell.max_y_m - cell.min_y_m < FLAT_CELL_M;
+        // At an edge the side counts to the cell too.
+        cell.is_known().then_some(if flat {
+            cell.mean_y_m
+        } else {
+            cell.max_y_m - 0.01
+        })
+    }
+
     fn cells(&self, low: GridCoord, high: GridCoord) -> impl Iterator<Item = &ElevationCell> {
         (low.y..=high.y)
             .flat_map(move |y| (low.x..=high.x).map(move |x| GridCoord { x, y }))
