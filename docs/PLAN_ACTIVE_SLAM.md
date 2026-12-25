@@ -2266,6 +2266,48 @@ the best of several by chance, and the present rule stays. The rule at 10 was
 not flown again: it meets later. These flights leave out what a real one adds
 (the joint map error above all), and none of these rules was flown for real.
 
+**Where the drift before the first meeting came from** (2026-12-25). The
+recorded images and IMU agree with the true poses, and the gyroscope alone,
+integrated, is only 0.03 degrees off after 240 s. The VIO threw that away:
+
+- Example 165 gave the noise of one IMU sample where visloc-rs reads a density,
+  so the IMU passed for 14 times worse than it is.
+- Told the truth, the solver stopped far from the solution (6.25 m). It needs
+  a lighter damping and double precision.
+- The first pose was levelled with one accelerometer sample, 0.3 degrees off.
+
+With these three fixed, replaying the first 130 s of the last flight gave
+0.21 m instead of 0.31 m. A new flight with them was a mixed result:
+
+| | before | with the three fixes |
+| --- | --- | --- |
+| error steered on, drones 1, 2, 3 | 0.33, 0.43, 0.38 m | 0.21, 0.20, 0.50 m |
+| joint map error | 0.21, 0.47, 0.23 m | 0.21, 0.13, 0.32 m |
+| off just before the first meeting | 0.6 to 1.0 m | 0.4 to 0.6 m |
+| seen at 200 s | 56.5% | 56.2% |
+| seen when explored | 63.3% at 250 s | 62.0% at 246 s |
+
+No collision, 6.1 m at the closest, 10 meetings. Drone 3 got worse although
+its VIO alone was only 0.21 m off. In its first half second the VIO was up to
+0.5 m and 13 degrees off: the first window's velocity is free, and the plain
+ground close to the camera misled it. It came back, but at 14.6 s a loop to a
+keyframe from that moment turned the whole trajectory by 0.66 degrees.
+
+So the server now holds the VIO still until the IMU moves, the biases start at
+their mean at rest and are held to its precision, and the bias walks told are
+smaller. Replaying this flight, 250 s with each drone's own loops and without
+meetings, mean error:
+
+| drone | as flown | with the start fixed |
+| --- | --- | --- |
+| 1 | 0.49 m | 0.40 m |
+| 2 | 0.30 m | 0.23 m |
+| 3 | 0.54 m | 0.22 m |
+
+This has not been flown yet. Drone 1 still has a loop at about 150 s that
+turns it by 0.4 degrees; its VIO alone is 0.23 m off. The gains rest on the
+simulated IMU, which has no bias and only white noise.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

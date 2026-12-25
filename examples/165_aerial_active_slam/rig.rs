@@ -54,8 +54,8 @@ const ACCEL_NOISE: f64 = 0.016;
 const GYRO_NOISE: f64 = 0.000_282;
 /// How fast visloc-rs is told its biases may wander (per root second):
 /// hardly, for they do not.
-const ACCEL_BIAS_WALK: f64 = 1e-4;
-const GYRO_BIAS_WALK: f64 = 1e-5;
+const ACCEL_BIAS_WALK: f64 = 1e-5;
+const GYRO_BIAS_WALK: f64 = 1e-6;
 /// The drone rests on its pad with the IMU on this long before the first
 /// image (0.6 s): visloc-rs levels its first pose with the mean of 0.5 s.
 /// One sample is 0.1 to 0.3 degrees off, and so is the map from then on.
@@ -831,6 +831,9 @@ fn start_server(server: &str, extra: &[String], dir: &Path) -> Server {
                 .map(|s| vec!["--loop-sigma-scale".to_string(), s.to_string()])
                 .unwrap_or_default(),
         )
+        // It starts from rest; without this the first window's velocity is
+        // free, and over plain ground the images throw it half a metre off.
+        .arg("--static-hold")
         .args(scale().moving_tracks.then_some("--moving-tracks"))
         .args(extra)
         .stdin(Stdio::piped())
