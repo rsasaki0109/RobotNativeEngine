@@ -27,6 +27,13 @@ controls.
   meeting room, through 1 m doorways, with cubicles (one a dead end), a break
   room, and a store that is reached only by a passage 1 m wide and an aisle
   0.85 m wide. It has the same four cubes and box.
+- **The things** (`sim/src/things.rs`), chosen under *Things to pick up* (`things` in the
+  options), are the cubes or household things: a can, a bottle, a cup, a paper
+  cup, a snack box, a sponge, a ball and a banana in the apartment, four of
+  them in the office. They weigh from 20 g to 500 g, and their friction differs.
+  From seed to seed their sizes change by up to 12 %, their places by up to 6 cm,
+  and they are turned any way. Squeezed too hard, a paper cup (8 N), a banana (18 N) or
+  a snack box (20 N) is crushed. Round things roll.
 - **The robot** (`sim/src/robot.rs`, `sim/src/arm.rs`) is one Rapier
   multibody. It is moved only by motors, with no kinematic shortcuts:
   - **Base:** a 0.48 × 0.38 m chassis on two 8 cm wheels with a 0.44 m track,
@@ -36,7 +43,8 @@ controls.
     wrist roll. Links are 0.40 m and 0.35 m. Each joint has a position motor
     with a torque limit, and its setpoint moves at up to 1.2 rad/s.
   - **Gripper:** two prismatic fingers with force-based motors that squeeze
-    with 40 N, geared together so that they close evenly. The pads' static
+    with as much as they are told, 24 N at most, geared together so that
+    they close evenly. They open 8.8 cm wide. The pads' static
     friction is a model of its own (`sim/src/pads.rs`), because the solver's
     friction lets a held object creep: a spring and damper along the pads
     between the hand and what both fingers squeeze, which slides beyond about
@@ -44,7 +52,10 @@ controls.
     on something is pulled out.
   - **IK:** `arm::top_down` is a closed-form solution that puts the point
     between the fingers anywhere in reach, with the hand pointing down and the
-    fingers turned square to a cube.
+    fingers turned square to a cube. `arm::hand_out` does the same with the
+    hand level, or at any slant.
+  - **Brakes:** told to stand, the base keeps its place unless it is pushed
+    harder than its brakes hold.
 - **The sensors** (`sim/src/sensors.rs`) are ray-cast against the physics
   colliders. They never see the robot's own links, as a real robot masks its
   own returns.
@@ -80,14 +91,15 @@ controls.
   - What walks around is planned around while the LiDAR sees it on floor that the
     map has as free, and comes off the depth layer once the LiDAR's beams pass
     where it stood.
-  - With no way to the goal at the usual 6 cm beyond the footprint, one at 1 cm
-    is taken. With none there either, the robot waits up to 20 s. After 3 s it
+  - With no way to the goal at the usual 6 cm beyond the footprint, or only a much
+    longer one, a way at 1 cm is taken: the map can have a doorway a few
+    centimetres too narrow. With none there either, the robot waits up to 20 s. After 3 s it
     forgets the depth layer more than 1 m away, as people may have left while out
     of sight, and turns on the spot to look at the rest again.
   - **Explore** asks `rne_explore`'s information-gain `Explorer` for frontiers
     until none is left.
 - **Pick and place** (`sim/src/perception.rs`, `sim/src/manip.rs`) uses the
-  same sensors and map. Nothing is told where the cubes are.
+  same sensors and map. Nothing is told where the things are.
   - **Perception:** pixels of a cube's colour in the depth or hand camera give
     its position in the map frame. Seen from above, that is the centre of its
     top face; from the side, the centroid of what is visible, pushed half a cube
@@ -104,8 +116,8 @@ controls.
     docked straight in, at 3 cm from obstacles rather than the planner's 6.
     Where there is no room to turn, such as between two chairs, the robot lines
     up 12 cm further back and pulls in and out straight. A pose that failed is
-    not tried again, and when no pose fits, the robot looks at the object from
-    other sides first, which sharpens its map there.
+    not tried again until the robot has looked at the object from other sides,
+    which sharpens its map there.
   - **Grasp:** the hand moves only in straight lines, in 5 cm pieces, each
     waiting for the joints to catch up. It goes up or down above the base,
     then out over the object, looks with the hand camera, then lines up with
@@ -118,6 +130,30 @@ controls.
     cube is lowered onto it and let go.
   - **Carry:** the hand above the front of the base, inside its footprint and
     above table tops, so that nothing the base clears can catch it.
+- **Household things** (`sim/src/grasp.rs`, and the same `manip.rs`) have no known
+  size or shape. The robot tells which is which by its colour, which stands in for
+  a detector; everything else about them it measures:
+  - **Measuring:** in the hand camera's points it finds the surface, and what
+    stands up from it near the place looked at. The smallest box around the part
+    that the fingers would reach gives its middle, its narrow and long side and
+    its turn. Something seen only at a distance or at the edge of an image is
+    looked at from closer up first.
+  - **Ways to take it:** from above, across the narrow side, then across the long
+    one, then further along; each only if it fits between the fingers and nothing
+    stands where they go down. Or from the side, with the hand level: what is
+    too tall, or stands too high, to be reached from above. A bottle is rather
+    taken from the side than by its neck. If one way fails, or the thing slips
+    away, the robot tries another, from another place.
+  - **By feel:** the fingers close with 5 N. As the thing is lifted, they squeeze
+    as hard as its pull at the pads needs at the friction they assume, half as
+    much more to be safe, and assume less whenever it slides.
+  - **Putting down:** lowered until the pads feel that it stands, then let go. If
+    it hides the place from the hand camera, the robot goes by its map there.
+- **Tidying up** (`sim/src/tidy.rs`) brings everything to one place on the floor, up to nine
+  things 20 cm apart: what it has seen first, the nearest first, then it searches
+  for the rest. If another thing comes into view meanwhile, it takes that. What fails is
+  tried again later, three times in all. On the way it drives around what lies
+  on the floor, which the LiDAR does not see.
 - **The step** (`sim/src/sim.rs`): physics at 200 Hz, control at 20 Hz, LiDAR
   at 10 Hz, depth at 5 Hz. The worker runs as many steps as the chosen speed
   asks for, at most 0.1 s of simulated time per animation frame, so a slow
@@ -135,12 +171,16 @@ controls.
   sliders and *Move the hand there* place the point between the fingers in the
   base's frame, with the hand pointing down. Close and open the gripper with
   its button.
-- **Pick and place:** choose a cube. *Pick it up* finds it and lifts it.
+- **Pick and place:** choose a cube, or a household thing after choosing those
+  under *Things to pick up*. *Pick it up* finds it and lifts it.
   *Bring it to…* and *Put down at…* then take a click on the floor or a table
   top, in the 3D view or on the map: the first fetches the cube there, the
   second puts down what the robot holds. The stage shows in the panel and the
   table, the hand camera's image beside the depth camera's, and where the robot
   saw each cube on the map and as rings in the view.
+- **Tidy up:** *Tidy it all up…*, then a click on open floor: the robot brings all the
+  things there. The ring is 40 cm around the place. The table shows how many it has brought, how hard the
+  fingers squeeze, and what has been crushed.
 - **To pick up a cube by hand:** drive until the cube is about 0.5 m in front
   of the base. Set the sliders 10 cm above it, then at it, close the gripper,
   and raise the hand. Driving by hand, a goal, the arm controls and the gripper
@@ -192,23 +232,25 @@ own SLAM pose and map, and waits for a speed and a turn rate.
 
 ## Run your own pick and place
 
-A program can take the pick, place and fetch jobs instead, and leave the rest to
-RNE's:
+A program can take the pick, place, fetch and tidying-up jobs instead, and leave the
+rest to RNE's:
 
 ```bash
 python3 web/bridge/pick_place.py  # the example, on ws://127.0.0.1:8765
 ```
 
-Press **Connect**, choose a cube, and press **Pick it up** or **Bring it to…**.
-The program gets what a navigation gets, and the hand camera's points and
-colours, the joint angles and the gap between the fingers. It never gets where
-the cubes are. It answers with where the hand goes, or the joint angles, and
-opens and closes the gripper. It can drive the base itself or give the page's
+Press **Connect**, choose a thing, and press **Pick it up**, **Bring it to…** or
+**Tidy it all up…**. The program gets what a navigation gets, and the hand camera's
+points and colours, the joint angles, the gap between the fingers and what their
+pads feel. It never gets where the things are, nor how large the household things
+are. It answers with where the hand goes, or the joint angles, opens and closes the
+gripper, and says how hard it squeezes. It can drive the base itself or give the page's
 navigation a place to drive to. The page shows the program's notes on what it is
 doing. [`web/bridge/README.md`](../bridge/README.md#your-own-pick-and-place) has
 the protocol and a template.
 
-How the example does is [below](#evaluate-pick-and-place).
+How the example does is [below](#evaluate-pick-and-place), also with
+[household things](#evaluate-household-things).
 
 ## Evaluate a navigation
 
@@ -359,6 +401,8 @@ The artwork only affects the orbit view.
 - `bridge.js`: your own program in place of the built-in ones (above), over
   `bridge_client.js`, the connection it shares with `web/lidar_sim` and
   `web/vio_sim`. `sim/src/own.rs` makes the frames and takes the answers.
+- `sim/src/things.rs`, `grasp.rs`, `tidy.rs`: the household things, measuring and taking
+  them, and tidying up.
 - `bench.js`: the evaluation's tasks and scoring (above), for the page and for
   `bench/run.mjs`, the command line.
 - `worker.js`: runs the simulation in a Web Worker and paces it.
@@ -400,6 +444,15 @@ The tests (`sim/tests/robot_sim.rs`) check that:
 - putting down with an empty hand fails;
 - the hand camera's top-face fit gives a cube's centre and turn (unit tests in
   `sim/src/perception.rs`).
+- of two seeds each of the can, the paper cup, the sponge, the ball and the banana,
+  at least nine of ten are lifted and none of those crushed; the bottle is taken from the side in
+  two of three; all the strength of the fingers crushes a paper cup;
+- it tidies up three things, in two of three seeds at least;
+- an outside program can take tidying up, hold the hand level or close the fingers
+  along a direction, and set how hard they squeeze;
+- the brakes hold against a shove, and leave no force once the robot drives off;
+- the shape of a box, and which ways to take it are free, come out of points
+  (unit tests in `sim/src/grasp.rs`);
 - an outside navigation is told what the robot knows and nothing more, drives the
   base to a goal, is scored by the truth, and moves nothing once it is done;
 - people walk clear of the furniture, never into a standing robot, and the LiDAR
@@ -414,10 +467,14 @@ externref table.
 ## Limits
 
 - The robot and its sensors are generic, not a model of a product.
-- The physical gripper and arm retain their simple box links. The fingers
-  squeeze with a fixed force.
-- Objects are recognised by their exact colour, and grasps are top-down only,
-  for cubes.
+- The physical gripper and arm retain their simple box links.
+- Objects are recognised by their exact colour. A real robot needs a detector
+  for that, which makes mistakes this one does not.
+- Cubes are taken from above only, by their known size. A household thing has
+  to have a side of under 8 cm, and nothing but tables, boxes and floor around it:
+  the robot does not take things out of a heap, a drawer or a shelf.
+- A crushed thing stays as large in the simulation, and is only drawn narrower.
+- The household things have no models, and are drawn as simple shapes.
 - Pick and place succeeds in nearly every run but not all. Over 36 seeds of
   four fetches each (red cube to the dining table and to the floor, green cube
   to the coffee table, yellow cube to the desk), 142 of 144 runs, natively,
