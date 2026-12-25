@@ -16,7 +16,17 @@ pub const LEGS: [&str; 4] = ["FL", "FR", "RL", "RR"];
 pub const FOOT: Vec3 = Vec3::new(-0.002, 0.0, -0.213);
 /// Radius of that ball.
 pub const FOOT_RADIUS_M: f64 = 0.022;
-const FRICTION: f64 = 0.6;
+/// Less than the 0.5 of the simulated ground, to keep something in hand.
+const FRICTION: f64 = 0.4;
+/// Share of the swing after which a touch counts as the landing, and the place
+/// to land at no longer moves.
+const LANDING_FROM: f64 = 0.7;
+/// Share of the swing by which a foot is over its landing place.
+const ACROSS_BY: f64 = 0.85;
+/// How far from the edge of a step a foot is set down.
+const EDGE_MARGIN_M: f64 = 0.045;
+/// How fast a foot that is late goes on down.
+const LOWERING_M_S: f64 = 0.5;
 
 /// How the dog should move.
 #[derive(Clone, Copy, Debug, Default)]
@@ -70,6 +80,10 @@ pub struct Trotter {
     stepping: bool,
     /// Where each swinging foot left the ground.
     liftoff: [Option<Vec3>; 4],
+    /// Which feet have come down and not left since.
+    planted: [bool; 4],
+    /// Where each swinging foot is to land.
+    landing: [Vec3; 4],
     command: TrotCommand,
 }
 
@@ -106,6 +120,8 @@ impl Trotter {
             phase: 0.0,
             stepping: false,
             liftoff: [None; 4],
+            planted: [true; 4],
+            landing: [Vec3::ZERO; 4],
             command: TrotCommand::default(),
         }
     }
@@ -138,9 +154,28 @@ impl Trotter {
         })
     }
 
-    /// Which feet are meant to stand now.
+    /// Which feet stand now.
     pub fn standing(&self) -> [bool; 4] {
-        [0, 1, 2, 3].map(|leg| !self.stepping || self.cycle(leg) < self.gait.duty)
+        self.planted
+    }
+
+    /// Whether each foot touches something.
+    pub fn touching(plant: &Plant) -> [bool; 4] {
+        LEGS.map(|leg| plant.touching(&[&format!("{leg}_calf")]))
+    }
+
+    /// Feet stand from when they touch the ground, not from when they were to:
+    /// one that is late goes on down, one that is early stays where it is.
+    fn plant_feet(&mut self, touching: [bool; 4]) {
+        for (leg, touching) in touching.into_iter().enumerate() {
+            let cycle = self.cycle(leg);
+            let swung = (cycle - self.gait.duty) / (1.0 - self.gait.duty);
+            if !self.stepping || (touching && !(0.0..=LANDING_FROM).contains(&swung)) {
+                self.planted[leg] = true;
+            } else if (0.0..=LANDING_FROM).contains(&swung) {
+                self.planted[leg] = false;
+            }
+        }
     }
 
     /// Where a leg is in its cycle: it lands at 0.
@@ -154,6 +189,7 @@ impl Trotter {
         &mut self,
         body: &Body,
         state: &State,
+        touching: [bool; 4],
         command: TrotCommand,
         ground: &dyn Fn(f64, f64) -> f64,
         extra: &[FrameTask],
@@ -178,14 +214,22 @@ impl Trotter {
             self.stepping = true;
             self.phase = 0.0;
         } else if self.stepping {
-            self.phase = (self.phase + dt / self.gait.period_s).fract();
+            let before = self.phase;
+            self.phase = (before + dt / self.gait.period_s).fract();
+            // No pair leaves the ground before the other is down.
+            let leaves = |leg: usize| self.planted[leg] && self.cycle(leg) >= self.gait.duty;
+            let late = |leg: usize| !self.planted[leg] && self.cycle(leg) < self.gait.duty;
+            if (0..4).any(leaves) && (0..4).any(late) {
+                self.phase = before;
+            }
             let rest = state.com_velocity.length() < 0.08;
             let closed = (0..4).all(|leg| self.cycle(leg) < self.gait.duty);
             if speed < 0.02 && rest && closed {
                 self.stepping = false;
             }
         }
-        let standing = self.standing();
+        self.plant_feet(touching);
+        let standing = self.planted;
 
         let stand_s = self.gait.duty * self.gait.period_s;
         let swing_s = self.gait.period_s - stand_s;
@@ -205,23 +249,33 @@ impl Trotter {
                 continue;
             }
             let from = *self.liftoff[leg].get_or_insert(feet[leg]);
-            let u = (self.cycle(leg) - self.gait.duty) / (1.0 - self.gait.duty);
+            let cycle = self.cycle(leg);
+            if cycle < self.gait.duty {
+                // Late: straight on down.
+                frames.push(self.lower(link, leg, state, feet[leg]));
+                continue;
+            }
+            let u = (cycle - self.gait.duty) / (1.0 - self.gait.duty);
             let left = swing_s * (1.0 - u);
             // Land where the coming stance is centered under the hip, further
             // out by how much too fast the body goes.
-            let hip = Vec3::new(self.hips[leg].x, 0.0, -self.hips[leg].y);
-            let turn = command.turn_rad_s * (left + 0.5 * stand_s);
-            let hip = Quat::from_rotation_y(turn) * heading * hip;
-            let moving = Vec3::new(state.com_velocity.x, 0.0, state.com_velocity.z);
-            let gain = 0.5 * (self.gait.height_m / GRAVITY_M_S2).sqrt();
-            let base = state.motions[0].world_transform.translation;
-            let mut to = base
-                + hip
-                + moving * left
-                + velocity * (0.5 * stand_s)
-                + (moving - velocity) * (0.5 * stand_s + gain);
-            to.y = ground(to.x, to.z) - 0.004;
-            frames.push(self.swing(link, leg, state, from, to, u));
+            if u <= LANDING_FROM {
+                let hip = Vec3::new(self.hips[leg].x, 0.0, -self.hips[leg].y);
+                let turn = command.turn_rad_s * (left + 0.5 * stand_s);
+                let hip = Quat::from_rotation_y(turn) * heading * hip;
+                let moving = Vec3::new(state.com_velocity.x, 0.0, state.com_velocity.z);
+                let gain = 0.5 * (self.gait.height_m / GRAVITY_M_S2).sqrt();
+                let base = state.motions[0].world_transform.translation;
+                let mut to = base
+                    + hip
+                    + moving * left
+                    + velocity * (0.5 * stand_s)
+                    + (moving - velocity) * (0.5 * stand_s + gain);
+                to = off_the_edge(to, heading * Vec3::X, ground);
+                to.y = ground(to.x, to.z) - 0.004;
+                self.landing[leg] = to;
+            }
+            frames.push(self.swing(link, leg, state, from, self.landing[leg], u));
         }
 
         // The body: hold its height and speed, level, on its heading.
@@ -285,6 +339,20 @@ impl Trotter {
         (solution.joint_torque_nm, solution.torque_saturated)
     }
 
+    /// Brings a foot that has not landed in time down where it is.
+    fn lower(&self, link: rne_ecs::Entity, leg: usize, state: &State, foot: Vec3) -> FrameTask {
+        let place = self.landing[leg];
+        let reference = FrameReference {
+            position_m: Vec3::new(place.x, foot.y + FOOT_RADIUS_M, place.z),
+            velocity_m_s: Vec3::Y * -LOWERING_M_S,
+            acceleration_m_s2: Vec3::ZERO,
+            rotation: Quat::IDENTITY,
+            angular_velocity_rad_s: Vec3::ZERO,
+        };
+        let motion = &state.motions[self.calves[leg]];
+        FrameTask::track(link, FOOT, motion, &reference, 1600.0, 80.0, 1.0e3).position_only()
+    }
+
     /// Carries a foot from `from` to `to`, `u` of the way through its swing.
     fn swing(
         &self,
@@ -297,7 +365,10 @@ impl Trotter {
     ) -> FrameTask {
         let swing_s = (1.0 - self.gait.duty) * self.gait.period_s;
         let rest = Vec3::ZERO;
-        let (p, v, a) = quintic(from, rest, to, rest, rest, swing_s, u * swing_s);
+        // Over its place before it is down, so that it lands without sliding.
+        let across_s = ACROSS_BY * swing_s;
+        let into_s = (u * swing_s).min(across_s);
+        let (p, v, a) = quintic(from, rest, to, rest, rest, across_s, into_s);
         let rate = 1.0 / swing_s;
         let (s, slope) = (u * (1.0 - u), 1.0 - 2.0 * u);
         let lift = self.gait.lift_m;
@@ -322,4 +393,19 @@ impl Trotter {
         )
         .position_only()
     }
+}
+
+/// The nearest place, ahead or behind, with level ground around it: a foot set
+/// down on the edge of a step slips off, and catches under it on its way up.
+fn off_the_edge(place: Vec3, ahead: Vec3, ground: &dyn Fn(f64, f64) -> f64) -> Vec3 {
+    let height = |at: Vec3| ground(at.x, at.z);
+    let level = |at: Vec3| {
+        [-EDGE_MARGIN_M, EDGE_MARGIN_M]
+            .iter()
+            .all(|by| (height(at + ahead * *by) - height(at)).abs() < 0.005)
+    };
+    (0..=10)
+        .flat_map(|k| [1.0, -1.0].map(|side| place + ahead * (side * 0.01 * f64::from(k))))
+        .find(|at| level(*at))
+        .unwrap_or(place)
 }

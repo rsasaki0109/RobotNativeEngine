@@ -10,6 +10,13 @@ use rne_wbc::{ComTask, ContactPoint, FrameReference, FrameTask, PostureTask, Who
 /// Heights of the center of mass over the soles, in landing and at rest.
 const LANDING_M: f64 = 0.62;
 const STAND_M: f64 = 0.672;
+/// Weight of the thighs' roll and yaw while the legs are drawn up in a vault,
+/// against the other joints'.
+const APART: f64 = 4.0;
+/// The feet are aimed until this long before they land.
+const AIMED_S: f64 = 0.08;
+/// How long the robot takes to stand up after landing.
+const SETTLE_S: f64 = 0.9;
 
 /// How a jump is made; found by search in simulation.
 #[derive(Clone, Copy, Debug)]
@@ -90,6 +97,9 @@ impl Style {
 #[derive(Clone, Copy, Debug)]
 pub struct JumpGoal {
     pub to: [Foothold; 2],
+    /// The legs stay tucked until both soles are past this x, if there is
+    /// something to clear.
+    pub clear_x_m: Option<f64>,
     pub style: Style,
 }
 
@@ -175,7 +185,7 @@ pub fn quintic(
 }
 
 /// Height, vertical speed and acceleration of the center of mass in the thrust.
-fn rise(style: &Style, up: f64, thrust_s: f64, t: f64) -> (f64, f64, f64) {
+pub(crate) fn rise(style: &Style, up: f64, thrust_s: f64, t: f64) -> (f64, f64, f64) {
     let (p, v, a) = quintic(
         Vec3::Y * style.crouch_m,
         Vec3::ZERO,
@@ -190,9 +200,19 @@ fn rise(style: &Style, up: f64, thrust_s: f64, t: f64) -> (f64, f64, f64) {
 
 /// Distance ahead of the center of pressure, its rate and its rate's rate, `t`
 /// into the thrust and per unit of distance at its start.
-fn tip(style: &Style, up: f64, thrust_s: f64, t: f64) -> (f64, f64, f64) {
+pub(crate) fn tip(style: &Style, up: f64, thrust_s: f64, t: f64) -> (f64, f64, f64) {
+    tip_from((1.0, 0.0), style, up, thrust_s, t)
+}
+
+/// The same from any distance and rate.
+pub(crate) fn tip_from(
+    (mut x, mut v): (f64, f64),
+    style: &Style,
+    up: f64,
+    thrust_s: f64,
+    t: f64,
+) -> (f64, f64, f64) {
     const STEP_S: f64 = 1.0e-4;
-    let (mut x, mut v) = (1.0, 0.0);
     let pull = |at: f64| {
         let (height, _, push) = rise(style, up, thrust_s, at);
         (GRAVITY_M_S2 + push) / height
@@ -203,6 +223,50 @@ fn tip(style: &Style, up: f64, thrust_s: f64, t: f64) -> (f64, f64, f64) {
         x += v * STEP_S;
     }
     (x, v, x * pull(t))
+}
+
+/// Joint targets that draw both legs up to these hip and knee angles.
+pub(crate) fn pull_legs_in(
+    body: &Body,
+    state: &State,
+    [hip, knee]: [f64; 2],
+    angles: &mut [f64],
+    accelerations: &mut [f64],
+) {
+    for side in ["left", "right"] {
+        for (joint, angle) in [("hip_pitch", hip), ("knee", knee), ("ankle_pitch", -0.3)] {
+            let dof = body.joint(&format!("{side}_{joint}_link"));
+            angles[dof] = angle;
+            // Pull the legs in much harder than the rest is held.
+            accelerations[dof] = 300.0 * (angle - state.q[6 + dof]) - 20.0 * state.qd[6 + dof];
+        }
+    }
+}
+
+/// Keeps the thighs from swinging in or out, where the feet would cross.
+pub(crate) fn keep_legs_apart(
+    body: &Body,
+    state: &State,
+    angles: &[f64],
+    accelerations: &mut [f64],
+) {
+    for side in ["left", "right"] {
+        for joint in ["hip_roll", "hip_yaw"] {
+            let dof = body.joint(&format!("{side}_{joint}_link"));
+            accelerations[dof] =
+                200.0 * (angles[dof] - state.q[6 + dof]) - 28.0 * state.qd[6 + dof];
+        }
+    }
+}
+
+/// How much each joint's target matters while the legs are drawn up: the
+/// thighs' roll and yaw much more than the rest.
+pub(crate) fn apart_factor(joint: &str) -> f64 {
+    if joint.contains("hip_roll") || joint.contains("hip_yaw") {
+        APART
+    } else {
+        1.0
+    }
 }
 
 impl Jump {
@@ -231,7 +295,7 @@ impl Jump {
             yaw: 0.5 * (feet[0].yaw + feet[1].yaw),
             crouch_s,
             thrust_s,
-            settle_s: 0.9,
+            settle_s: SETTLE_S,
             lever,
             takeoff_velocity,
             phase: Phase::Crouch,
@@ -262,38 +326,82 @@ impl Jump {
         matches!(self.phase, Phase::Landing { since, .. } if t - since > self.settle_s)
     }
 
+    /// The flight that begins at `t`.
+    fn fly(&self, state: &State, t: f64) -> Phase {
+        // From here the center of mass only falls: aim the feet by it.
+        let ground = middle(&self.goal.to).y;
+        let drop = state.com.y - (ground + LANDING_M);
+        let vy = state.com_velocity.y;
+        let flight = (vy + (vy * vy + 2.0 * GRAVITY_M_S2 * drop).max(0.0).sqrt()) / GRAVITY_M_S2;
+        let tip_s = (LANDING_M / GRAVITY_M_S2).sqrt();
+        // About half of the speed is lost to the ground on touching.
+        let rest = state.com + state.com_velocity * (flight + 0.6 * tip_s);
+        let mut off = rest - middle(&self.goal.to);
+        off.y = 0.0;
+        let off = off.clamp_length_max(0.20);
+        let ahead = Quat::from_rotation_y(self.yaw) * Vec3::X;
+        let to = self.goal.to.map(|foot| Foothold {
+            sole: foot.sole + off + ahead * self.goal.style.reach_m,
+            ..foot
+        });
+        Phase::Flight(Flight {
+            since: t,
+            lands: t + flight,
+            to,
+            reach: None,
+        })
+    }
+
+    /// A jump already in the air at `t`: only its flight and landing are left.
+    pub(crate) fn falling(state: &State, goal: JumpGoal, t: f64) -> Self {
+        let mut jump = Self {
+            goal,
+            stand: middle(&goal.to),
+            com: state.com,
+            yaw: 0.5 * (goal.to[0].yaw + goal.to[1].yaw),
+            crouch_s: 0.0,
+            thrust_s: 0.0,
+            settle_s: SETTLE_S,
+            lever: Vec3::ZERO,
+            takeoff_velocity: state.com_velocity,
+            phase: Phase::Crouch,
+        };
+        jump.phase = jump.fly(state, t);
+        jump
+    }
+
+    fn clear(&self, walker: &Walker, state: &State) -> bool {
+        self.goal.clear_x_m.is_none_or(|clear| {
+            walker.feet.iter().all(|foot| {
+                let pose = state.motions[*foot].world_transform;
+                (pose.translation + pose.rotation * SOLE_MIDDLE).x > clear
+            })
+        })
+    }
+
     fn advance(&mut self, walker: &Walker, touching: bool, state: &State, t: f64) {
+        // Hands that brush on the way change the fall: aim again until the
+        // feet are nearly down.
+        if let Phase::Flight(flight) = self.phase {
+            if self.goal.clear_x_m.is_some() && flight.lands - t > AIMED_S {
+                if let Phase::Flight(aimed) = self.fly(state, t) {
+                    self.phase = Phase::Flight(Flight {
+                        lands: aimed.lands,
+                        to: aimed.to,
+                        ..flight
+                    });
+                }
+            }
+        }
         match self.phase {
             Phase::Crouch if t >= self.crouch_s => self.phase = Phase::Thrust,
             Phase::Thrust if t >= self.crouch_s + self.thrust_s => {
-                // From here the center of mass only falls: aim the feet by it.
-                let style = self.goal.style;
-                let ground = middle(&self.goal.to).y;
-                let drop = state.com.y - (ground + LANDING_M);
-                let vy = state.com_velocity.y;
-                let flight =
-                    (vy + (vy * vy + 2.0 * GRAVITY_M_S2 * drop).max(0.0).sqrt()) / GRAVITY_M_S2;
-                let tip_s = (LANDING_M / GRAVITY_M_S2).sqrt();
-                // About half of the speed is lost to the ground on touching.
-                let rest = state.com + state.com_velocity * (flight + 0.6 * tip_s);
-                let mut off = rest - middle(&self.goal.to);
-                off.y = 0.0;
-                let off = off.clamp_length_max(0.20);
-                let ahead = Quat::from_rotation_y(self.yaw) * Vec3::X;
-                let to = self.goal.to.map(|foot| Foothold {
-                    sole: foot.sole + off + ahead * style.reach_m,
-                    ..foot
-                });
-                self.phase = Phase::Flight(Flight {
-                    since: t,
-                    lands: t + flight,
-                    to,
-                    reach: None,
-                });
+                self.phase = self.fly(state, t);
             }
             Phase::Flight(flight)
                 if flight.reach.is_none()
-                    && t - flight.since > self.goal.style.tuck * (flight.lands - flight.since) =>
+                    && t - flight.since > self.goal.style.tuck * (flight.lands - flight.since)
+                    && self.clear(walker, state) =>
             {
                 let soles = walker.feet.map(|foot| {
                     let motion = &state.motions[foot];
@@ -462,20 +570,15 @@ impl Jump {
         for side in ["left", "right"] {
             angles[body.joint(&format!("{side}_shoulder_pitch_link"))] = command.arm;
             angles[body.joint(&format!("{side}_elbow_link"))] = command.elbow;
-            if !command.tuck {
-                continue;
-            }
-            for (joint, angle) in [
-                ("hip_pitch", style.hip_rad),
-                ("knee", style.knee_rad),
-                ("ankle_pitch", -0.3),
-            ] {
-                let dof = body.joint(&format!("{side}_{joint}_link"));
-                angles[dof] = angle;
-                // Pull the legs in much harder than the rest is held.
-                accelerations[dof] = 300.0 * (angle - state.q[6 + dof]) - 20.0 * state.qd[6 + dof];
+        }
+        if command.tuck {
+            let legs = [style.hip_rad, style.knee_rad];
+            pull_legs_in(body, state, legs, &mut angles, &mut accelerations);
+            if self.goal.clear_x_m.is_some() {
+                keep_legs_apart(body, state, &angles, &mut accelerations);
             }
         }
+        let apart = command.tuck && self.goal.clear_x_m.is_some();
         // In the air the arms must not be flung about to hold the trunk.
         let factors = body
             .joints
@@ -484,6 +587,8 @@ impl Jump {
                 let arm = ["shoulder", "elbow", "wrist"];
                 if command.push.is_none() && arm.iter().any(|part| name.contains(part)) {
                     30.0
+                } else if apart {
+                    apart_factor(name)
                 } else {
                     1.0
                 }

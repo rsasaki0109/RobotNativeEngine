@@ -96,14 +96,21 @@ friction = 1.0
 
 [[objects]]
 name = "last_deck"
-translation_m = [7.810, 0.600, 0.000]
-visual = { shape = "box", size_m = [1.300, 0.160, 1.600], color_rgba = [0.8, 0.8, 0.8, 1.0] }
-collision = { shape = "box", size_m = [1.300, 0.160, 1.600] }
+translation_m = [8.610, 0.600, 0.000]
+visual = { shape = "box", size_m = [2.900, 0.160, 1.600], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [2.900, 0.160, 1.600] }
+friction = 1.0
+
+[[objects]]
+name = "vault_block"
+translation_m = [8.380, 0.890, 0.000]
+visual = { shape = "box", size_m = [0.160, 0.420, 0.900], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.160, 0.420, 0.900] }
 friction = 1.0
 
 [[objects]]
 name = "pedestal"
-translation_m = [8.180, 1.110, 0.130]
+translation_m = [9.780, 1.110, 0.130]
 visual = { shape = "box", size_m = [0.240, 0.860, 0.240], color_rgba = [0.8, 0.8, 0.8, 1.0] }
 collision = { shape = "box", size_m = [0.240, 0.860, 0.240] }
 friction = 1.0

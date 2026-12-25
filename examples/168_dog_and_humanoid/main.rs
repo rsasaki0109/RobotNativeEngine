@@ -262,7 +262,14 @@ fn run(course: &Course, film: bool, trace: bool) -> (Report, Vec<Moment>) {
         };
         let command = trot_to(&go2, dog.heading_rad, goal);
         let ground = |x: f64, z: f64| course.dog_ground(x, z);
-        let (dog_torque, _) = dog.control(&plant.bodies[DOG], &go2, command, &ground, &[]);
+        let (dog_torque, _) = dog.control(
+            &plant.bodies[DOG],
+            &go2,
+            Trotter::touching(&plant),
+            command,
+            &ground,
+            &[],
+        );
         let g1_torque = humanoid.control(course, &plant, &g1, up, t);
 
         let up_axis = go2.motions[0].world_transform.rotation * Vec3::Z;
