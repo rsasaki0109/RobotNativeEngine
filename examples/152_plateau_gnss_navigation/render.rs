@@ -21,7 +21,7 @@ use rne_render::{
 };
 use rne_render_wgpu::{CameraOrbit, TaaSettings, WgpuRenderBackend};
 use rne_slam::LocalizationSource;
-use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::f64::consts::{PI, TAU};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -194,8 +194,7 @@ fn environment() -> EnvironmentLighting {
 /// Buildings, furniture, terrain and the planned route.
 fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Streets) {
     let mut scene = RenderScene::new();
-    let (mut glass, mut concrete, mut roofs, mut furniture) = (
-        SolidMesh::default(),
+    let (mut glass, mut concrete, mut roofs) = (
         SolidMesh::default(),
         SolidMesh::default(),
         SolidMesh::default(),
@@ -209,10 +208,7 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
             continue; // drawn with its photos below
         }
         let mesh = if tri.material == SurfaceMaterial::ABSORBER {
-            if tri.object < 1_000_000 {
-                continue; // ground and closure surfaces
-            }
-            &mut furniture
+            continue; // ground, closure surfaces, and furniture (`props.rs`)
         } else if tri.normal.z > 0.7 {
             &mut roofs
         } else if tri.material == SurfaceMaterial::GLASS {
@@ -247,14 +243,7 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
             .items
             .extend(crate::streets::scenery_items(&scenery.solids));
     }
-    push(
-        &mut scene,
-        furniture,
-        linear([90, 92, 96]),
-        0.6,
-        0.3,
-        [0.0; 3],
-    );
+    scene.items.extend(crate::props::prop_items(city, route));
 
     // The streets and the ground around the route.
     let (mut x0, mut y0, mut x1, mut y1) = (
@@ -331,6 +320,8 @@ fn drape(city: &PlateauCity, corners: [Vec3; 3], mesh: &mut SolidMesh) {
 
 /// Atlas size, pixels (within every GPU's texture limit).
 const ATLAS_PX: u32 = 4096;
+/// Between the pictures of a previewed walk, meters.
+const PREVIEW_STEP_M: f64 = 20.0;
 /// A photo whose grey levels spread less than this (RMS, of 255) is blank.
 const BLANK_TONE_SPREAD: f64 = 7.0;
 /// Most atlases to use: 64 MB each.
@@ -827,7 +818,7 @@ impl Chase {
     fn update(&mut self, frame: &FrameRecord) -> CameraOrbit {
         let heading = frame.truth.yaw_rad;
         let yaw = (-heading.cos()).atan2(heading.sin());
-        let lift = if self.cinematic { 1.2 } else { 3.0 };
+        let (lift, pitch, distance) = chase_view(self.cinematic, look_up());
         let focus = p(frame.truth.x_m, frame.truth.y_m, frame.ground_m + lift);
         if self.initialized {
             let mut delta = yaw - self.yaw;
@@ -847,24 +838,30 @@ impl Chase {
                 cinematic: self.cinematic,
             };
         }
-        // Pitch from the vertical: 1.3 rad puts the camera about 4 m up and
-        // 10 m behind, the horizon in view.
-        let (pitch, distance) = if self.cinematic {
-            (1.3, 10.5)
-        } else {
-            (0.95, 42.0)
-        };
         CameraOrbit {
             yaw_rad: self.yaw,
-            pitch_rad: pitch_rad(pitch),
+            pitch_rad: pitch,
             distance_m: distance,
             focus: self.focus,
         }
     }
 }
 
-fn pitch_rad(pitch: f64) -> f64 {
-    pitch.clamp(0.2, FRAC_PI_2 - 0.1)
+/// `--render-look-up`: the cinematic camera aims nearly level, for towers.
+fn look_up() -> bool {
+    std::env::args().any(|a| a == "--render-look-up")
+}
+
+/// How far above the robot the chase camera aims (m), its pitch from the
+/// vertical (rad) and its distance (m).
+fn chase_view(cinematic: bool, look_up: bool) -> (f64, f64, f64) {
+    match (cinematic, look_up) {
+        // About 4 m up and 10 m behind, the horizon in view.
+        (true, false) => (1.2, 1.3, 10.5),
+        // The same height, the robot in the lower third.
+        (true, true) => (3.2, 1.5, 10.5),
+        (false, _) => (3.0, 0.95, 42.0),
+    }
 }
 
 /// `--render-size WxH`: the pictures' size in pixels, 960x540 without it.
@@ -944,6 +941,9 @@ pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> R
     } else {
         900.0
     };
+    if cinematic() {
+        return preview_walk(dir, city, route, &mut backend, &camera, &scene);
+    }
     for k in 0..8 {
         let i = (k * (route.len() - 2)) / 7;
         let (a, b) = (route[i], route[i + 1]);
@@ -994,6 +994,41 @@ pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> R
         "  wrote 8 previews and 3 of the figures to {}",
         dir.display()
     );
+    Ok(())
+}
+
+/// `--render-preview` with `--render-cinematic`: the city from the robot's
+/// low camera every [`PREVIEW_STEP_M`] along the route, to choose a scene.
+fn preview_walk(
+    dir: &Path,
+    city: &PlateauCity,
+    route: &[(f64, f64)],
+    backend: &mut WgpuRenderBackend,
+    camera: &Camera,
+    scene: &RenderScene,
+) -> Result<()> {
+    let (lift, pitch_rad, distance_m) = chase_view(true, look_up());
+    let (mut walked, mut next) = (0.0, 0.0);
+    for pair in route.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        if walked >= next {
+            next += PREVIEW_STEP_M;
+            let heading = (b.1 - a.1).atan2(b.0 - a.0);
+            let view = CameraOrbit {
+                yaw_rad: (-heading.cos()).atan2(heading.sin()),
+                pitch_rad,
+                distance_m,
+                focus: p(a.0, a.1, city.ground_m(a.0, a.1) + lift),
+            }
+            .camera_transform();
+            let image =
+                backend.render_scene_camera(camera, &view, scene, [0.58, 0.70, 0.93, 1.0])?;
+            let path = dir.join(format!("walk_{walked:04.0}m.png"));
+            write_png(&path, camera.width, camera.height, &image.color.rgba8)?;
+        }
+        walked += (b.0 - a.0).hypot(b.1 - a.1);
+    }
+    println!("  wrote the walk's previews to {}", dir.display());
     Ok(())
 }
 

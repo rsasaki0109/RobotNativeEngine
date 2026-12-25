@@ -1,0 +1,1 @@
+- Example 152: the 3D render draws leafy hedges, trees, lamp posts and vending machines in place of boxes. `--render-look-up` aims the cinematic camera nearly level, `--render-preview` with `--render-cinematic` previews the route from it, and `--weather street` is rush hour without the scramble crossing.

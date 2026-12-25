@@ -671,7 +671,7 @@ fn max_filter(values: &[f32], nx: usize, ny: usize, reach: usize) -> Vec<f32> {
 }
 
 /// A deterministic hash of a lattice point to [0, 1).
-fn hash(x: i64, y: i64, seed: u64) -> f64 {
+pub(crate) fn hash(x: i64, y: i64, seed: u64) -> f64 {
     let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
         ^ seed.wrapping_mul(0x1656_67B1_9E37_79F9);
@@ -762,6 +762,32 @@ fn cover_texture(cover: Cover) -> ImageFrame {
                     [150.0 * t, 130.0 * t, 100.0 * t]
                 }
                 Cover::Concrete => unreachable!(),
+            };
+            rgba.extend(to_srgb(rgb));
+        }
+    }
+    ImageFrame::from_rgba8(size, size, rgba)
+}
+
+/// Leaf colours to pick from: greens on the left half, gold on the right,
+/// and one dark texel's worth for the shade inside a hedge.
+pub(crate) fn foliage() -> ImageFrame {
+    let size = 128_u32;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (light, hue) = (
+                hash(i64::from(x / 2), i64::from(y / 2), 31),
+                hash(i64::from(x / 2), i64::from(y / 2), 32),
+            );
+            let t = 0.7 + 0.55 * light;
+            // The shader's v runs up: the shade's corner is the last rows.
+            let rgb = if x < 4 && y >= size - 4 {
+                [46.0, 66.0, 34.0]
+            } else if x < size / 2 {
+                [(62.0 + 38.0 * hue) * t, 98.0 * t, 44.0 * t]
+            } else {
+                [212.0 * t, (150.0 + 36.0 * hue) * t, 44.0 * t]
             };
             rgba.extend(to_srgb(rgb));
         }

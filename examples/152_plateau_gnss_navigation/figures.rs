@@ -41,14 +41,14 @@ const DARK: [u8; 3] = [38, 40, 44];
 
 /// How a part's surface looks.
 #[derive(Clone, Copy)]
-struct Finish {
+pub(crate) struct Finish {
     colour: [u8; 3],
     roughness: f32,
     metallic: f32,
     glow: f32,
 }
 
-const fn matt(colour: [u8; 3]) -> Finish {
+pub(crate) const fn matt(colour: [u8; 3]) -> Finish {
     Finish {
         colour,
         roughness: 0.75,
@@ -57,7 +57,7 @@ const fn matt(colour: [u8; 3]) -> Finish {
     }
 }
 
-const fn gloss(colour: [u8; 3]) -> Finish {
+pub(crate) const fn gloss(colour: [u8; 3]) -> Finish {
     Finish {
         colour,
         roughness: 0.22,
@@ -66,7 +66,7 @@ const fn gloss(colour: [u8; 3]) -> Finish {
     }
 }
 
-const fn lamp(colour: [u8; 3]) -> Finish {
+pub(crate) const fn lamp(colour: [u8; 3]) -> Finish {
     Finish {
         colour,
         roughness: 0.4,
@@ -77,7 +77,7 @@ const fn lamp(colour: [u8; 3]) -> Finish {
 
 /// A part shared by every copy of a figure.
 #[derive(Clone)]
-struct Part {
+pub(crate) struct Part {
     mesh: Arc<TriangleMesh>,
     texture: Option<Arc<ImageFrame>>,
     material: PbrMaterial,
@@ -152,6 +152,10 @@ impl Batch {
             .extend(part.mesh.indices.iter().map(|i| base + i));
     }
 
+    pub(crate) fn place(&mut self, part: &Part, transform: Transform3) {
+        self.add(part, transform, None);
+    }
+
     /// Puts the figures in the scene, in an order that does not vary.
     pub(crate) fn finish(self, scene: &mut RenderScene) {
         let mut merged: Vec<_> = self.merged.into_iter().collect();
@@ -167,14 +171,14 @@ impl Batch {
 
 /// Builds one part: closed shapes whose triangles are flat or smooth.
 #[derive(Default)]
-struct Builder {
+pub(crate) struct Builder {
     positions: Vec<Vec3>,
     normals: Vec<Vec3>,
     indices: Vec<u32>,
 }
 
 impl Builder {
-    fn flat(&mut self, corners: &[Vec3], normal: Vec3) {
+    pub(crate) fn flat(&mut self, corners: &[Vec3], normal: Vec3) {
         let base = self.positions.len() as u32;
         self.positions.extend(corners);
         self.normals.extend(corners.iter().map(|_| normal));
@@ -184,7 +188,7 @@ impl Builder {
     }
 
     /// A box from its centre and full size.
-    fn block(&mut self, centre: Vec3, size: Vec3) {
+    pub(crate) fn block(&mut self, centre: Vec3, size: Vec3) {
         let h = size * 0.5;
         for axis in 0..3 {
             for sign in [-1.0, 1.0] {
@@ -245,7 +249,7 @@ impl Builder {
     }
 
     /// A cylinder (a cone frustum if the radii differ) between two points.
-    fn rod(&mut self, from: Vec3, to: Vec3, radii: (f64, f64), sides: usize) {
+    pub(crate) fn rod(&mut self, from: Vec3, to: Vec3, radii: (f64, f64), sides: usize) {
         let axis = (to - from).normalize_or(Vec3::Y);
         let helper = if axis.y.abs() < 0.9 { Vec3::Y } else { Vec3::X };
         let u = axis.cross(helper).normalize();
@@ -261,7 +265,7 @@ impl Builder {
         self.loft(&[ring(from, radii.0), ring(to, radii.1)], true);
     }
 
-    fn part(mut self, finish: Finish) -> Part {
+    pub(crate) fn part(mut self, finish: Finish) -> Part {
         // Wind every triangle the way its normals point: the renderer drops
         // back faces.
         for t in self.indices.chunks_exact_mut(3) {

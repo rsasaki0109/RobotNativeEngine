@@ -22,6 +22,8 @@ mod gnss;
 mod lidar3d;
 mod nav;
 mod plateau;
+#[cfg(feature = "capture")]
+mod props;
 mod remap;
 #[cfg(feature = "capture")]
 mod render;
@@ -502,9 +504,10 @@ fn seed_range() -> Result<std::ops::Range<u64>, String> {
     Ok(first..first + number("--seeds", 1)?)
 }
 
-/// `--weather crowd|rain|rush|fog|snow`: the runs' conditions, as in
+/// `--weather crowd|rain|rush|street|fog|snow`: the runs' conditions, as in
 /// `--conditions` (a crowd along the route; the crowd in rain; rush hour,
-/// with a scramble crossing and traffic), or the crowd in dense fog or
+/// with a scramble crossing and traffic), `street` (rush hour without the
+/// scramble crossing, which only Shibuya has), or the crowd in dense fog or
 /// falling snow ([`Air`]).
 fn weather_flag() -> Result<Option<Weather>, String> {
     let Some(name) = std::env::args().skip_while(|a| a != "--weather").nth(1) else {
@@ -528,6 +531,11 @@ fn weather_flag() -> Result<Option<Weather>, String> {
             vehicles: RUSH_HOUR_VEHICLES,
             air: Air::Clear,
         },
+        "street" => Weather {
+            pedestrians: RUSH_HOUR_PEDESTRIANS,
+            vehicles: RUSH_HOUR_VEHICLES,
+            ..Weather::default()
+        },
         "fog" => Weather {
             air: Air::Fog,
             ..crowd
@@ -538,7 +546,7 @@ fn weather_flag() -> Result<Option<Weather>, String> {
         },
         other => {
             return Err(format!(
-                "--weather {other}: clear, crowd, rain, rush, fog or snow"
+                "--weather {other}: clear, crowd, rain, rush, street, fog or snow"
             ))
         }
     }))

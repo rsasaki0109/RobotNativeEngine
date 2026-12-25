@@ -1556,7 +1556,8 @@ the robot (`--render-cinematic --render-from 1250 --render-to 1560`):
 
 ### Crowds and traffic for the 3D LiDAR (`--weather`)
 
-`--weather crowd|rain|rush` runs the main configuration in the conditions
+`--weather crowd|rain|rush|street` (`street`: rush hour without the
+scramble crossing, which only Shibuya has) runs the main configuration in the conditions
 of `--conditions` (60 pedestrians; them in rain; rush hour with 150
 pedestrians, a scramble crossing and 40 vehicles), so that they can be
 combined with `--lidar3d` and `--lidarloc` (results above); `fog` and
@@ -2883,10 +2884,15 @@ The buildings' shapes and photos are PLATEAU's. The rest of the picture is
 for looks (`figures.rs`, `streets.rs`): pedestrians are the repository's CC0
 human mesh in a walk cycle, under umbrellas in the rain, and the cars, taxis,
 trucks, buses and the rover are original procedural models. Walls without a
-photo get made-up rows of windows. None of it reaches the simulation: the
+photo get made-up rows of windows. Hedges, trees, lamp posts and
+vending machines (`props.rs`) stand where the simulation has boxes; it has
+only the trees' trunks, so their crowns are made up. None of it reaches the simulation: the
 LiDAR and GNSS models still see plain boxes for people and vehicles, so
 points can lie slightly off the drawn figures. `--render-preview DIR` also
-draws the models in a row (`figures_0.png` to `figures_2.png`).
+draws the models in a row (`figures_0.png` to `figures_2.png`); with
+`--render-cinematic` it draws the city from the robot's camera every 20 m
+instead, to choose a scene. `--render-look-up` aims that camera nearly level,
+for towers.
 
 Until 2026-12-25 the render read its photo atlas upside down and put other
 buildings' photos on the walls. The committed GIFs of Shibuya and
