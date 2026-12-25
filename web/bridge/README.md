@@ -25,7 +25,7 @@ each motor, or, from a navigation, how fast to walk where.
 - `trot_gait.py`: an example for `legged_sim` in numpy (estimates its speed from
   legs and IMU, and trots with its feet beside the edges it sees).
 - `lidar_nav.py`: an example for `legged_sim` in numpy (matches the walls, maps the
-  ground's height, and plans over what the robot can step on).
+  ground's height, plans over what the robot can step on, and goes around people).
 - `testing.mjs`: runs these from the simulators' tests.
 
 ## Use it
@@ -223,8 +223,31 @@ rne_bridge.serve(MyNavigation, name="my navigation")
 This one walks straight into the first wall; `lidar_nav.py` does not. The odometry is made from
 the legs and the IMU and drifts, by half a metre or more on a longer walk: match the walls to
 correct it, or make your own from the IMU samples and the joints. The true position is never
-sent. To score yours against RNE's, see
+sent, nor where people are. To score yours against RNE's, see
 [the evaluation](../legged_sim/README.md#evaluate-a-navigation).
+
+### `lidar_nav.py`, part by part
+
+Every 0.1 s, `LidarNavigation.frame` goes through these. Replace one and keep the rest.
+
+| Part | What it does |
+| --- | --- |
+| `Movers` | Groups the points that stand up from the ground. A group that stands apart, is no larger than a person and moves is followed, with its speed. Its points go no further. |
+| `Walls` | Matches the walls, 1 to 1.7 m up, to correct the odometry. |
+| `Ground` | The height of the ground in 5 cm cells. What only ground is seen through now is taken off it. |
+| `plan` | A* over what is low enough to step on, around people and where they will be in a second. |
+| `go` | Follows the path, slows on steps, and slows or stops for someone who would come too near. |
+
+Constants at the top to try, with people in the house:
+
+- `STOP_M`, `STOP_S`: how near someone may come, and how far ahead it looks. Smaller is bolder and
+  faster, until it touches someone.
+- `KEEP_CLEAR_M`, `KEEP_ROOM_M`: how far around people the way goes. Too large, and doorways close.
+- `WORTH_M`: how long a detour it takes rather than wait.
+- `PROVE_S`, `REST_S`: how long something may stand before it counts as a part of the house.
+
+An answer takes about 12 ms on average here with three people, and up to about 100 ms when it plans. The simulation
+waits for it.
 
 ## Your own gait
 

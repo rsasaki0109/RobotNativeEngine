@@ -166,8 +166,8 @@ built-in gait walks it (`sim/src/own_nav.rs`):
   shows the LiDAR's points where the program says it is.
 
 The [protocol and an example](../bridge/README.md#your-own-navigation-on-legs) are in
-`web/bridge`. The example, `lidar_nav.py`, is about 370 lines of numpy: it matches the walls as Hector
-SLAM does, maps the ground's height, and plans with A*.
+`web/bridge`. The example, `lidar_nav.py`, is about 560 lines of numpy: it matches the walls as Hector
+SLAM does, maps the ground's height, tells people by how their points move, and plans with A*.
 
 ## Evaluate a gait
 
@@ -261,23 +261,22 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 
 | Task | lidar_nav.py | RNE |
 | --- | --- | --- |
-| hall | 5/5 · 23.5 s · 0.14 m · 0.05 m | 5/5 · 23.6 s · 0.13 m · 0.04 m |
-| up-2 | 5/5 · 38.5 s · 0.23 m · 0.09 m | 5/5 · 38.1 s · 0.28 m · 0.08 m |
-| up-6 | 5/5 · 39.5 s · 0.25 m · 0.11 m | 5/5 · 39.8 s · 0.30 m · 0.08 m |
-| up-8 | 5/5 · 40.4 s · 0.23 m · 0.10 m | 5/5 · 40.2 s · 0.25 m · 0.08 m |
-| up-10 | 5/5 · 40.6 s · 0.20 m · 0.10 m | 5/5 · 40.1 s · 0.26 m · 0.06 m |
-| up-12 | 5/5 · 51.4 s · 0.17 m · 0.09 m | 5/5 · 53.3 s · 0.16 m · 0.07 m |
-| up-fast | 5/5 · 22.9 s · 0.22 m · 0.09 m | 5/5 · 25.0 s · 0.29 m · 0.09 m |
-| round-trip | 5/5 · 86.5 s · 0.23 m · 0.08 m | 5/5 · 89.2 s · 0.25 m · 0.09 m |
-| people-hall | 2/5 · 27.6 s · 0.24 m · 0.07 m | 5/5 · 24.2 s · 0.12 m · 0.03 m |
-| people-up-6 | 3/5 · 89.1 s · 0.29 m · 0.19 m | 5/5 · 46.6 s · 0.27 m · 0.08 m |
-| people-up-10 | 0/5 · – · – · – | 5/5 · 49.0 s · 0.27 m · 0.09 m |
-| people-round-trip | 0/5 · – · – · – | 5/5 · 109.7 s · 0.25 m · 0.09 m |
+| hall | 5/5 · 23.4 s · 0.18 m · 0.05 m | 5/5 · 23.6 s · 0.13 m · 0.04 m |
+| up-2 | 5/5 · 38.9 s · 0.27 m · 0.10 m | 5/5 · 38.1 s · 0.28 m · 0.08 m |
+| up-6 | 5/5 · 40.3 s · 0.21 m · 0.09 m | 5/5 · 39.8 s · 0.30 m · 0.08 m |
+| up-8 | 5/5 · 40.5 s · 0.17 m · 0.09 m | 5/5 · 40.2 s · 0.25 m · 0.08 m |
+| up-10 | 5/5 · 40.9 s · 0.19 m · 0.09 m | 5/5 · 40.1 s · 0.26 m · 0.06 m |
+| up-12 | 5/5 · 51.1 s · 0.21 m · 0.08 m | 5/5 · 53.3 s · 0.16 m · 0.07 m |
+| up-fast | 5/5 · 23.7 s · 0.20 m · 0.10 m | 5/5 · 25.0 s · 0.29 m · 0.09 m |
+| round-trip | 5/5 · 86.7 s · 0.18 m · 0.07 m | 5/5 · 89.2 s · 0.25 m · 0.09 m |
+| people-hall | 5/5 · 23.4 s · 0.13 m · 0.05 m | 5/5 · 24.2 s · 0.12 m · 0.03 m |
+| people-up-6 | 5/5 · 49.1 s · 0.30 m · 0.10 m | 5/5 · 46.6 s · 0.27 m · 0.08 m |
+| people-up-10 | 5/5 · 52.6 s · 0.23 m · 0.09 m | 5/5 · 49.0 s · 0.27 m · 0.09 m |
+| people-round-trip | 5/5 · 117.6 s · 0.25 m · 0.08 m | 5/5 · 109.7 s · 0.25 m · 0.09 m |
 | nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
-| **All** | 50/65 · 45.3 s · 0.21 m · 0.09 m | 65/65 · 48.2 s · 0.23 m · 0.07 m |
+| **All** | 65/65 · 49.0 s · 0.21 m · 0.08 m | 65/65 · 48.2 s · 0.23 m · 0.07 m |
 
-Without people there is little between the two. The example knows nothing of what moves: people stay on its
-map as walls, and it finds no way. That is left to you.
+There is little between the two. With seeds 6 to 13 as well, the example succeeds in 52 of 52 runs with people.
 
 ## Limits
 
