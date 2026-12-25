@@ -84,6 +84,11 @@ far room upstairs. Nobody tells it where it is or what the house looks like.
   most 0.4 m/s. If it finds no way it forgets the map further off and looks
   once more before it gives up.
 
+- **What moves** (`movers.rs`): a group of points that stands apart, is no larger than a person and
+  is seen to move. It is kept off the map, which also forgets what is no longer there. The way goes around it
+  and where it will be in a second. The robot slows or stops for what would come within 70 cm in
+  the next two seconds, and waits rather than walk more than 3 m further. On stairs of more than 8 cm it always waits.
+
 It keeps to its path unless another one is clearly better, so that it does not swerve before the stairs.
 
 From the start to the far room upstairs, with other arrangements of the boxes and other starts, at 0.5 and at 1 m/s:
@@ -94,13 +99,34 @@ From the start to the far room upstairs, with other arrangements of the boxes an
 | 6 cm | 16/16 · 16/16 | 40 · 25 s |
 | 8 cm | 24/24 · 48/48 | 41 · 26 s |
 | 10 cm | 48/48 · 48/48 | 41 · 26 s |
-| 12 cm | 24/24 · 23/24, by the ramp | 53 · 34 s |
+| 12 cm | 47/48 · 23/24, by the ramp | 55 · 34 s |
 
-In the one run that failed it took a way for closed and gave up.
+In the two runs that failed it took a way for closed and gave up.
 It climbs stairs up to 10 cm, and takes the ramp instead of those of 12 cm, on which the gait falls now and then.
 It stopped 11 to 28 cm from the goal on average, mostly by the error of its position. With your own gait connected,
 navigation steers that one instead. The simulation runs 3 to 5 times as fast as real time
 here in Node, against about 25 to 30 times on the other courses.
+
+### People
+
+**People walking around** (0 to 3; `people` in the options) puts people on routes through the
+house (`sim/src/people.rs`): around the hall, through the rooms upstairs, and up the stairs and down the
+ramp. The robot is not told about them, only its LiDAR sees them; the page shows them as they are.
+
+- They walk at 0.55 to 0.8 m/s. Speeds and starting places come from the seed.
+- A person stops for the robot, or for another person, about a metre ahead, and turns back after 2 to
+  4 s. Nobody walks into a robot that stands still, so a contact is the robot's doing. It is counted, and
+  pushes the robot back.
+
+From the start to the far room upstairs with three people, as above:
+
+| Stairs | Arrived without a fall or a contact | Mean time, 0.5 · 1 m/s |
+| --- | --- | --- |
+| 6 cm | 47/48 · 48/48 | 49 · 33 s |
+| 10 cm | 48/48 · 47/48 | 49 · 34 s |
+
+It touched nobody in any of these runs. In one that failed it fell at the top of the stairs. In the other it found
+no way on upstairs, went back to look for one, and gave up. People add little to the time it takes to compute.
 
 ## Your own gait
 
@@ -140,8 +166,8 @@ built-in gait walks it (`sim/src/own_nav.rs`):
   shows the LiDAR's points where the program says it is.
 
 The [protocol and an example](../bridge/README.md#your-own-navigation-on-legs) are in
-`web/bridge`. The example, `lidar_nav.py`, is about 370 lines of numpy: it matches the walls as Hector
-SLAM does, maps the ground's height, and plans with A*.
+`web/bridge`. The example, `lidar_nav.py`, is about 560 lines of numpy: it matches the walls as Hector
+SLAM does, maps the ground's height, tells people by how their points move, and plans with A*.
 
 ## Evaluate a gait
 
@@ -182,7 +208,6 @@ Both go by the same kind of sensors and the same map of the ground, but RNE's ga
 
 | Task | trot_gait.py | RNE |
 | --- | --- | --- |
-| --- | --- | --- |
 | commands | 5/5 · 11.5 cm/s · 0.73 | 5/5 · 11.1 cm/s · 0.45 |
 | fast | 5/5 · 9.6 cm/s · 0.43 | 5/5 · 8.4 cm/s · 0.24 |
 | slippery | 5/5 · 7.2 cm/s · 0.46 | 5/5 · 4.2 cm/s · 0.24 |
@@ -213,17 +238,19 @@ says little.
 
 ## Evaluate a navigation
 
-Nine tasks in the house, chosen on the page under **Evaluation**, or
+Thirteen tasks in the house, chosen on the page under **Evaluation**, or
 
 ```bash
 node web/legged_sim/bench/run.mjs --nav --own ws://localhost:8765 --out results.json
 ```
 
 It goes to the hall, upstairs with stairs of 2 to 12 cm, upstairs at 1 m/s (the others are at 0.5), upstairs and
-back to the first room, and to a place inside a solid block that cannot be reached. The seed moves the
+back to the first room, to the hall, upstairs and back with three
+people walking around, and to a place inside a solid block that cannot be reached. The seed moves the
 boxes and the start, and changes the sensors' noise.
 
-- **Success:** it says it has arrived within 50 cm of each goal, by the truth, without a fall. For each goal it
+- **Success:** it says it has arrived within 50 cm of each goal, by the truth, without a fall and
+  without touching anyone. For each goal it
   has 30 s and three times what the straight way would need. For the place out of reach, it has to
   say that it gives up.
 - **Time**, **distance from the goal** at the end (the furthest of its goals) and the mean **error
@@ -234,19 +261,22 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 
 | Task | lidar_nav.py | RNE |
 | --- | --- | --- |
-| --- | --- | --- |
-| hall | 5/5 · 23.5 s · 0.14 m · 0.05 m | 5/5 · 23.6 s · 0.11 m · 0.04 m |
-| up-2 | 5/5 · 38.5 s · 0.23 m · 0.09 m | 5/5 · 38.2 s · 0.28 m · 0.08 m |
-| up-6 | 5/5 · 39.5 s · 0.25 m · 0.11 m | 5/5 · 39.8 s · 0.26 m · 0.07 m |
-| up-8 | 5/5 · 40.4 s · 0.23 m · 0.10 m | 5/5 · 40.2 s · 0.27 m · 0.07 m |
-| up-10 | 5/5 · 40.6 s · 0.20 m · 0.10 m | 5/5 · 40.2 s · 0.26 m · 0.07 m |
-| up-12 | 5/5 · 51.4 s · 0.17 m · 0.09 m | 5/5 · 52.4 s · 0.19 m · 0.06 m |
-| up-fast | 5/5 · 22.9 s · 0.22 m · 0.09 m | 5/5 · 24.5 s · 0.27 m · 0.07 m |
-| round-trip | 5/5 · 86.5 s · 0.23 m · 0.08 m | 5/5 · 89.0 s · 0.27 m · 0.08 m |
+| hall | 5/5 · 23.4 s · 0.18 m · 0.05 m | 5/5 · 23.6 s · 0.13 m · 0.04 m |
+| up-2 | 5/5 · 38.9 s · 0.27 m · 0.10 m | 5/5 · 38.1 s · 0.28 m · 0.08 m |
+| up-6 | 5/5 · 40.3 s · 0.21 m · 0.09 m | 5/5 · 39.8 s · 0.30 m · 0.08 m |
+| up-8 | 5/5 · 40.5 s · 0.17 m · 0.09 m | 5/5 · 40.2 s · 0.25 m · 0.08 m |
+| up-10 | 5/5 · 40.9 s · 0.19 m · 0.09 m | 5/5 · 40.1 s · 0.26 m · 0.06 m |
+| up-12 | 5/5 · 51.1 s · 0.21 m · 0.08 m | 5/5 · 53.3 s · 0.16 m · 0.07 m |
+| up-fast | 5/5 · 23.7 s · 0.20 m · 0.10 m | 5/5 · 25.0 s · 0.29 m · 0.09 m |
+| round-trip | 5/5 · 86.7 s · 0.18 m · 0.07 m | 5/5 · 89.2 s · 0.25 m · 0.09 m |
+| people-hall | 5/5 · 23.4 s · 0.13 m · 0.05 m | 5/5 · 24.2 s · 0.12 m · 0.03 m |
+| people-up-6 | 5/5 · 49.1 s · 0.30 m · 0.10 m | 5/5 · 46.6 s · 0.27 m · 0.08 m |
+| people-up-10 | 5/5 · 52.6 s · 0.23 m · 0.09 m | 5/5 · 49.0 s · 0.27 m · 0.09 m |
+| people-round-trip | 5/5 · 117.6 s · 0.25 m · 0.08 m | 5/5 · 109.7 s · 0.25 m · 0.09 m |
 | nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
-| **All** | 45/45 · 42.9 s · 0.21 m · 0.09 m | 45/45 · 43.5 s · 0.24 m · 0.07 m |
+| **All** | 65/65 · 49.0 s · 0.21 m · 0.08 m | 65/65 · 48.2 s · 0.23 m · 0.07 m |
 
-There is little between the two.
+There is little between the two. With seeds 6 to 13 as well, the example succeeds in 52 of 52 runs with people.
 
 ## Limits
 
@@ -259,7 +289,9 @@ There is little between the two.
 - The robot does not touch itself.
 - It gets back on its feet by being placed there, not by standing up. In the house its map
   then starts anew.
-- Navigation expects walls above everything it walks on, and nothing that moves.
+- Navigation expects walls above everything it walks on. It takes someone who has not moved since it
+  first saw them for a part of the house until they walk on, and people beyond 6 m are not told apart.
+- People keep to their routes and do not step aside.
 
 ## Build and run
 

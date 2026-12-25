@@ -28,7 +28,7 @@ const TEXT = {
     h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
     place_hint: 'オドメトリがずれていても再訪を見つけます。倉庫の通路のような似た場所は、ドリフトゲート（オドメトリの向きのずれで説明できる分しか補正を許さない）で除きます。オフではオドメトリの位置の近くだけを探します。',
     drift: 'オドメトリに加えるずれ',
-    drift_hint: '進むほどオドメトリの向きを少しずつ回し、精度の低い推定器のようにずらします。ループが閉じた瞬間に地図がまっすぐに直る様子を見られます。ループとループの間では、またずれがたまります。キャンパスのループは周回の最後に 1 本だけで、閉じるのは 2.5° あたりまでです。0 ならオドメトリに手を加えません。',
+    drift_hint: '進むほどオドメトリの向きを少しずつ回し、精度の低い推定器のようにずらします。ループが閉じた瞬間に地図がまっすぐに直る様子を見られます。ループとループの間では、またずれがたまります。キャンパスのループは周回の最後に 1 本だけで、2° を超えると閉じないことがあります。0 ならオドメトリに手を加えません。',
     t_drift: (name, d) => `${name} ＋ ${d}°/100 m`,
     estimator: 'オドメトリ', est_bridge: '自作の推定器（WebSocket）', bridge_url: 'アドレス',
     bridge_hint: 'スキャンと IMU を手元のプログラムへ毎フレーム送り、返ってきた姿勢を真値と比べます（真値は送りません）。試すには <a href="bridge/rne_bridge.py" download>rne_bridge.py</a> とサンプルの <a href="bridge/ndt_lio.py" download>ndt_lio.py</a> を同じフォルダに保存し、<code>python3 ndt_lio.py</code> を実行します（numpy が必要）。ローカルネットワークへの接続許可をブラウザに求められることがあります。<a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md">プロトコル</a>',

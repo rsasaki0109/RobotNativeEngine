@@ -3,7 +3,8 @@
 Takes the Unitree Go2 of web/legged_sim through the house, in numpy alone. It lays
 the LiDAR's points out by the robot's odometry, matches the walls to correct that,
 maps the height of the ground, and plans with A* over what the robot can step on and
-around what it cannot. Run it, then choose the house in web/legged_sim, press Connect and
+around what it cannot. It tells people by how their points move, and goes around them or
+waits. Run it, then choose the house in web/legged_sim, press Connect and
 click where to go:
 
     python3 -m pip install numpy
@@ -36,6 +37,23 @@ GOAL_M = 0.15
 NUDGE_M = 0.35  # how far a goal too near to something is moved
 MAX_LEFT_M_S, MAX_TURN_RAD_S = 0.2, 0.8
 NO_WAY_S, STALL_S = 4.0, 15.0  # it gives up after so long without a way, or getting no nearer
+
+# People, and whatever else moves: groups of points that stand apart and are seen to move.
+FRAME_S = 0.1
+UPRIGHT_M = 0.25  # what is so much higher than the ground is not ground
+SEEN_M = 6.0  # it looks for them this near
+GROUP_CELL_M, GROUP_GAP = 0.1, 3  # points so many cells apart belong together
+WIDE_M, HIGH_M = 0.8, 0.4  # one is no wider than this, and at least so high
+LEAST_POINTS = 8
+MOVED_M, PROVE_S, REST_S = 0.3, 1.0, 8.0  # it has to move so far within PROVE_S, and again within REST_S
+MEMORY_S = 1.5  # out of sight, it is remembered for so long
+GONE_FRAMES = 5  # what only ground was seen through so often is gone from the map
+KEEP_CLEAR_M, KEEP_ROOM_M, KEEP_COST = 0.55, 1.0, 1.5  # the way keeps this far, and rather this far, from them
+STOP_M, STOP_S = 0.7, 2.0  # it slows or stops for whoever would come this near within this time
+AMONG_PLAN_S = 0.5  # with someone around it plans this often...
+WORTH_M = 3.0  # ...and waits rather than walk so much further
+STEEP_STEP_M = 0.08  # on higher steps it always waits
+PATIENCE_S = 45.0  # with someone around, it takes this much longer before it gives up
 
 
 def rotations(q):
@@ -117,6 +135,7 @@ class Ground:
         self.height = np.zeros(CELLS)
         self.certain = np.zeros(CELLS)
         self.count = np.zeros(CELLS, int)
+        self.lower = np.zeros(CELLS, int)  # frames in which only something lower was seen
         self.lift = 0.0  # of the map above the odometry, whose height drifts
 
     def add(self, points, here):
@@ -149,6 +168,27 @@ class Ground:
         height[cell] += (mean - height[cell]) * weight / total
         certain[cell] = np.minimum(total, MOST_CERTAIN)
         count[cell] += np.bincount(back)
+        # Where only the ground is seen now, whatever stood there is gone.
+        top = np.full(len(cell), -np.inf)
+        np.maximum.at(top, back, z)
+        lower = self.lower.reshape(-1)
+        lower[cell] = np.where(top < height[cell] - 0.15, lower[cell] + 1, 0)
+        gone = lower[cell] >= GONE_FRAMES
+        height[cell[gone]], certain[cell[gone]], count[cell[gone]], lower[cell[gone]] = top[gone], 1e4, 2, 0
+
+    def upright(self, points, here, feet):
+        """Which points [n, 3] of the map stand up from the ground, and whether the map has them there."""
+        r, c = (np.clip(np.floor(v).astype(int), 1, n - 2) for v, n in zip(cells_of(points[:, :2]), CELLS))
+        z = points[:, 2] + self.lift
+        known = self.count[r, c] >= 3
+        ground = np.where(known, np.minimum(self.height[r, c], feet + UPRIGHT_M), feet)
+        up = (z - ground > UPRIGHT_M) & (np.hypot(*(points[:, :2] - here).T) < SEEN_M)
+        mapped = np.zeros(len(points), bool)
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                i, j = r + dr, c + dc
+                mapped |= (self.count[i, j] > 0) & (z - self.height[i, j] <= UPRIGHT_M)
+        return up, mapped & known
 
     def forget(self, here, beyond):
         """Errors on the way may have closed a passage: look at it again."""
@@ -158,9 +198,101 @@ class Ground:
         self.certain[far], self.count[far] = 0, 0
 
 
+class Mover:
+    def __init__(self, at, now, mapped):
+        self.at, self.velocity, self.seen = at, np.zeros(2), now
+        self.stood_at, self.since = at, -math.inf if mapped else now  # where it stood last, since when
+        self.moved = False
+
+    def found(self, at, now):
+        off = at - self.at
+        self.at = self.at + 0.4 * off
+        velocity = self.velocity + 0.08 / FRAME_S * off
+        self.velocity = velocity * min(1, 1.2 / max(1e-9, np.linalg.norm(velocity)))
+        self.seen = now
+        if math.dist(self.at, self.stood_at) > MOVED_M:
+            self.moved, self.stood_at, self.since = True, self.at, now
+
+    def fixed(self, now):
+        """Whether it has stood for so long that it is a part of the house."""
+        return now - self.since > (REST_S if self.moved else PROVE_S)
+
+
+class Movers:
+    """What moves around the robot, followed from frame to frame."""
+
+    def __init__(self):
+        self.all = []
+        self.around = []  # those that are not a part of the house
+
+    def see(self, points, mapped, now):
+        """Takes in upright points [n, 3]; which of them are of something that moves, or may."""
+        moves = np.zeros(len(points), bool)
+        for m in self.all:
+            m.at = m.at + m.velocity * FRAME_S
+            if m.moved and not m.fixed(now):  # known to move, so it may be close to a wall
+                own = ~mapped & ~moves & (np.hypot(*(points[:, :2] - m.at).T) < 0.45)
+                moves |= own
+                if own.sum() >= LEAST_POINTS:
+                    m.found(points[own, :2].mean(0), now)
+        left = np.nonzero(~moves)[0]
+        for group in groups_of(points[left, :2]):
+            group = left[group]
+            if len(group) < LEAST_POINTS:
+                moves[group] = True  # too little to tell yet
+                continue
+            size = np.ptp(points[group], axis=0)
+            if size[:2].max() < WIDE_M and size[2] > HIGH_M:
+                moves[group] = self.follow(points[group, :2].mean(0), mapped[group].mean() > 0.5, now)
+        self.all = [m for m in self.all if now - m.seen < MEMORY_S]
+        self.around = [m for m in self.all if not m.fixed(now)]
+        return moves
+
+    def follow(self, at, mapped, now):
+        near = [m for m in self.all if m.seen < now and math.dist(m.at, at) < 0.5]
+        if not near:
+            self.all.append(Mover(at, now, mapped))
+            return not mapped
+        m = min(near, key=lambda m: math.dist(m.at, at))
+        if mapped and not m.moved:
+            m.stood_at = at  # a part of the house of which more comes into view
+        m.found(at, now)
+        return not m.fixed(now)
+
+    def meets(self, here, ahead):
+        """Whether someone would come too near on the way `ahead`: (time, place) in turn."""
+        for m in self.around:
+            least = min(STOP_M, math.dist(m.at, here) - 0.02)  # one already near must not get nearer
+            if any(math.dist(m.at + m.velocity * t, at) < least for t, at in ahead):
+                return True
+        return False
+
+
+def groups_of(xy):
+    """Indices of the points [n, 2] in groups that stand apart from each other."""
+    cells = {}
+    for i, cell in enumerate(map(tuple, np.floor(xy / GROUP_CELL_M).astype(int).tolist())):
+        cells.setdefault(cell, []).append(i)
+    reach = [(r, c) for r in range(-GROUP_GAP, GROUP_GAP + 1) for c in range(-GROUP_GAP, GROUP_GAP + 1)]
+    groups = []
+    while cells:
+        cell, group = cells.popitem()
+        queue = [cell]
+        while queue:
+            r, c = queue.pop()
+            for dr, dc in reach:
+                more = cells.pop((r + dr, c + dc), None)
+                if more:
+                    group += more
+                    queue.append((r + dr, c + dc))
+        groups.append(np.array(group))
+    return groups
+
+
 def steps_of(height, seen):
     """The highest step at each cell: the rise within STEP_WAY cells, or over a gap in the map."""
-    steps = np.zeros(height.shape)
+    height = height.astype(np.float32)
+    steps = np.zeros(height.shape, np.float32)
     rows, columns = height.shape
     for dr, dc, way, most in ((0, 1, STEP_WAY, SHADOW_WAY), (1, 0, STEP_WAY, SHADOW_WAY), (1, 1, 3, 5), (1, -1, 3, 5)):
         shadow = np.ones(height.shape, bool)
@@ -194,8 +326,16 @@ def distances(mask, reach):
     return np.sqrt(best)
 
 
+def length_of(way):
+    """Length of a way through cells [n, 2], in metres."""
+    return np.linalg.norm(np.diff(way, axis=0), axis=1).sum() * CELL_M
+
+
 def nearest_open(shut, at, reach):
     """The open cell nearest to `at` within `reach` cells, or None."""
+    row, column = int(at[0]), int(at[1])
+    if not shut[row, column]:
+        return row, column
     rows, columns = np.nonzero(~shut)
     d = (rows - at[0]) ** 2 + (columns - at[1]) ** 2
     return (int(rows[d.argmin()]), int(columns[d.argmin()])) if len(d) and d.min() <= reach ** 2 else None
@@ -246,7 +386,7 @@ class LidarNavigation:
         self.reset()
 
     def reset(self):
-        self.walls, self.ground = Walls(), Ground()
+        self.walls, self.ground, self.movers = Walls(), Ground(), Movers()
         self.fix = np.zeros(3)  # the odometry's origin in the map
         self.keyframe = None
 
@@ -260,10 +400,22 @@ class LidarNavigation:
         fired = points[:, 3].astype(int)  # with which row of the odometry each point goes
         points = np.einsum("nij,nj->ni", turned[fired], points[:, :3]) + odometry[fired, :3]
         body = np.array([*odometry[-1, :2], math.atan2(turned[-1, 1, 0], turned[-1, 0, 0])])
+        points = points[~self.moving(points, body, odometry[-1, 2], now)]
         self.locate(points, body, now)
         pose = compose(self.fix, body)
         self.ground.add(np.column_stack([move(self.fix, points[:, :2]), points[:, 2]]), pose[:2])
         return {"pose": pose, **self.go(info, pose, now)}
+
+    def moving(self, points, body, height, now):
+        """Which of the points are of people, or whatever else moves."""
+        pose = compose(self.fix, body)
+        at = np.column_stack([move(self.fix, points[:, :2]), points[:, 2]])
+        up, mapped = self.ground.upright(at, pose[:2], height + self.ground.lift - 0.3)
+        moving = up.copy()
+        moving[up] = self.movers.see(at[up], mapped[up], now)
+        for m in self.movers.around:  # their feet are not the ground either
+            moving |= np.hypot(*(at[:, :2] - m.at).T) < 0.4
+        return moving
 
     def locate(self, points, body, now):
         """Corrects the odometry by the walls."""
@@ -292,10 +444,12 @@ class LidarNavigation:
             self.task = info["task_id"]
             self.path, self.planned = None, -math.inf
             self.no_way_since, self.looked_again = None, False
-            self.least, self.since, self.detours = math.inf, now, 0
-        if now - self.planned >= PLAN_S:
+            self.least, self.since, self.detours, self.waited = math.inf, now, 0, 0.0
+        among = bool(self.movers.around)
+        if now - self.planned >= (AMONG_PLAN_S if among else PLAN_S) - 1e-6:
             self.planned = now
-            self.path = self.plan(pose, np.array(info["goal"]))
+            steep = self.path is not None and self.step_near(self.path, *self.along(pose)) > STEEP_STEP_M
+            self.path = self.plan(pose, np.array(info["goal"]), steep)
             if self.path is not None:
                 self.no_way_since = None
             elif self.no_way_since is None:
@@ -311,28 +465,46 @@ class LidarNavigation:
         if math.dist(path[-1], pose[:2]) < GOAL_M:
             return {"status": "done"}
         # What is left of the path from the point nearest to the body.
-        nearest = int(np.linalg.norm(path - pose[:2], axis=1).argmin())
-        along = np.concatenate([[0], np.linalg.norm(np.diff(path, axis=0), axis=1).cumsum()])
-        along -= along[nearest]
+        nearest, along = self.along(pose)
+        if among and self.waited < PATIENCE_S:
+            self.waited += FRAME_S
+            self.since += FRAME_S
         if along[-1] < self.least - 0.05 or (along[-1] > self.least + 1 and self.detours < 6):
             self.detours += along[-1] > self.least
-            self.least, self.since = along[-1], now
+            self.least, self.since, self.waited = along[-1], now, 0.0
         elif now - self.since > STALL_S:
             return {"status": "failed", "reason": "no progress"}
         aim = path[min(np.searchsorted(along, LOOKAHEAD_M), len(path) - 1)]
         off = math.remainder(math.atan2(*(aim - pose[:2])[::-1]) - pose[2], 2 * math.pi)
         speed = min(info["speed"], 0.15 + 0.8 * math.dist(path[-1], pose[:2]))
-        # Under the hind feet, the body and what comes next.
-        if self.path_steps[(along > -0.35) & (along < 0.65)].max(initial=0) > CAREFUL[0]:
+        if self.step_near(path, nearest, along) > CAREFUL[0]:
             speed = min(speed, CAREFUL[1])
+        for share in (1, 0.5, 0):
+            times = np.linspace(STOP_S / 8, STOP_S, 8)
+            places = path[np.minimum(np.searchsorted(along, share * speed * times), len(path) - 1)]
+            if share == 0:
+                return {"command": [0, 0, 0], "path": path[nearest:]}
+            if not self.movers.meets(pose[:2], list(zip(times, places))):
+                break
+        speed *= share
         # It turns on the spot first if the way leads elsewhere.
         forward = speed * max(0, 2 * math.cos(off) - 1)
         left = np.clip(speed * math.sin(off), -MAX_LEFT_M_S, MAX_LEFT_M_S) * max(0, math.cos(off))
         turn = np.clip(2 * off, -MAX_TURN_RAD_S, MAX_TURN_RAD_S)
         return {"command": [forward, left, turn], "path": path[nearest:]}
 
-    def plan(self, pose, goal):
-        """A path (points of the map) to the goal, or None."""
+    def along(self, pose):
+        """The point of the path nearest to the body, and how far along from there each one is."""
+        nearest = int(np.linalg.norm(self.path - pose[:2], axis=1).argmin())
+        along = np.concatenate([[0], np.linalg.norm(np.diff(self.path, axis=0), axis=1).cumsum()])
+        return nearest, along - along[nearest]
+
+    def step_near(self, path, nearest, along):
+        """The highest step under the hind feet, the body and what comes next."""
+        return self.path_steps[(along > -0.35) & (along < 0.65)].max(initial=0)
+
+    def plan(self, pose, goal, steep):
+        """A path (points of the map) to the goal, around whoever moves unless it is `steep`, or None."""
         seen = self.ground.count >= 2
         # Only the part of the map that matters: what was seen, the robot and the goal.
         rows, columns = np.nonzero(seen)
@@ -357,14 +529,33 @@ class LidarNavigation:
         # A* over cells of twice the size.
         fours = lambda v: v.reshape(v.shape[0] // 2, 2, -1, 2)
         cost, shut = fours(cost).max((1, 3)), fours(away).mean((1, 3)) < CLEAR_M
+        at = self.way(cost, shut, ends)
+        if self.movers.around and not steep:
+            # Around where they are, and will be in a second, if they are on the way.
+            rows, columns = np.ogrid[:cost.shape[0], :cost.shape[1]]
+            near = np.full(cost.shape, np.inf)
+            for m in self.movers.around:
+                for ahead in (0, 0.5, 1):
+                    r, c = (np.array(cells_of((m.at + m.velocity * ahead)[None]))[:, 0] - low) / 2
+                    near = np.minimum(near, np.hypot(rows + 0.5 - r, columns + 0.5 - c) * 2 * CELL_M)
+            if at is None or near[tuple((at // 2).astype(int).T)].min() < KEEP_ROOM_M:
+                around = self.way(cost + KEEP_COST * (near < KEEP_ROOM_M), shut | (near < KEEP_CLEAR_M), ends)
+                # Rather than far around someone, it goes straight there and waits.
+                if around is not None and (at is None or length_of(around) < length_of(at) + WORTH_M):
+                    at = around
+        if at is None:
+            return None
+        self.path_steps = steps[tuple(at.astype(int).T)]
+        return (at + low - np.array(CELLS) / 2)[:, ::-1] * CELL_M
+
+    def way(self, cost, shut, ends):
+        """The cheapest way between the `ends`, or from and to the nearest open places, or None."""
         reach = NUDGE_M / CELL_M / 2
         start, end = (nearest_open(shut, at // 2, reach) for at in ends)
         way = search(cost, shut, start, end) if start and end else None
         if way is None:
             return None
-        at = np.concatenate([way * 2 + 1.0, ends[1:]] if end == tuple(ends[1] // 2) else [way * 2 + 1.0])
-        self.path_steps = steps[tuple(at.astype(int).T)]
-        return (at + low - np.array(CELLS) / 2)[:, ::-1] * CELL_M
+        return np.concatenate([way * 2 + 1.0, ends[1:]] if end == tuple(ends[1] // 2) else [way * 2 + 1.0])
 
 
 if __name__ == "__main__":

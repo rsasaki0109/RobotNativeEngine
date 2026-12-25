@@ -165,6 +165,9 @@ test('lidar_nav.py finds its way upstairs over the bridge', { skip: !built || !h
   await withEstimator(['lidar_nav.py', '--port', '0'], async (url) => {
     const run = await evaluate({ task: navTask('up-6'), own: true }, { url, WebSocketImpl: WebSocket });
     assert.ok(run.success && run.outcome === 'finished' && run.name === 'lidar_nav', JSON.stringify(run));
+    // With this seed someone is in its way, and without telling people apart it finds none.
+    const among = await evaluate({ task: navTask('people-hall'), seed: 3, own: true }, { url, WebSocketImpl: WebSocket });
+    assert.ok(among.success && among.person_bumps === 0, JSON.stringify(among));
     assert.ok(run.time_s < 50 && run.goal_error_m < 0.5 && run.position_error_m > 0.001 && run.position_error_m < 0.25, JSON.stringify(run));
     await assert.rejects(evaluate({ task: task('fast'), own: true }, { url, WebSocketImpl: WebSocket }), /is a navigation, and these tasks are for a gait/);
     await assert.rejects(walkOwn(url, { course: 'flat' }, 0.5, () => true), /only the house has a LiDAR/);
@@ -214,6 +217,19 @@ test('the evaluation of a navigation goes by the truth', { skip: !built || !have
     assert.match(table, /\| hall \| 0\/1 · – · – · – \| 1\/1 · [\d.]+ s · 0\.\d+ m · 0\.\d+ m \|/);
     assert.match(table, /- test, hall, seed 1: elsewhere after/);
   });
+});
+
+test('people walk around in the house, and touching one fails a run', { skip: !built }, async () => {
+  const run = await evaluate({ task: navTask('people-hall') });
+  assert.ok(run.success && run.person_bumps === 0, JSON.stringify(run));
+  const seen = [];
+  await evaluate({ task: navTask('people-hall') }, { tick: (s) => { seen.push(s.people); return s.time_s < 3; } });
+  assert.ok(seen.every((people) => people.length === 3 && people.every((p) => p.soles_m.length === 2)));
+  assert.notDeepEqual(seen[0], seen.at(-1));
+  const table = bench.markdown([{ ...run, success: false, person_bumps: 1 }]);
+  assert.match(table, /- RNE, people-hall, seed 1: finished after .* from the goal, walked into someone/);
+  const alone = await evaluate({ task: navTask('hall') }, { tick: (s) => { seen.push(s.people); return s.time_s < 1; } });
+  assert.ok(alone === null && seen.at(-1).length === 0);
 });
 
 const navTask = (name) => bench.NAV_TASKS.find((x) => x.name === name);
