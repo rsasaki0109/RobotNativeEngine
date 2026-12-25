@@ -17,9 +17,9 @@ export const SURFACES = [
   [/bark/i, 'bark', 1],
   [/mulch|soil/i, 'soil', 1],
   [/power floated|trowelled/i, 'concrete', 0.55],
-  [/concrete|limestone|kerb|dock sill|^stone|warm stone/i, 'concrete', 1],
+  [/drywall|cladding|insulated wall|acoustic tile|warm stone/i, 'paint', 1],
+  [/concrete|limestone|kerb|dock sill|^stone/i, 'concrete', 1],
   [/brick|pavers|roof membrane|plaster/i, 'concrete', 0.6],
-  [/drywall|cladding|insulated wall|acoustic tile/i, 'concrete', 0.3],
   [/wool|weave|felt|carpet/i, 'cloth', 1],
   [/tyre|rubber/i, 'concrete', 0.5],
 ];
@@ -40,9 +40,12 @@ export const CODE = {
     float pores = smoothstep(0.45, 0.75, noise(p * 60.0)) * seen(60.0, w);
     float wall = 1.0 - smoothstep(0.3, 0.7, abs(n.z));
     float runs = wall * max(0.0, noise(vec3(p.xy * 4.5, p.z * 0.35)));
-    tone += 0.12 * stain - 0.16 * pores - 0.12 * runs + 0.05 * noise(p * 120.0) * seen(120.0, w);
-    bump = -0.0012 * pores + 0.0008 * noise(p * 25.0) * seen(25.0, w);
+    tone += 0.12 * stain - 0.11 * pores - 0.12 * runs + 0.05 * noise(p * 120.0) * seen(120.0, w);
+    bump = -0.0007 * pores + 0.0008 * noise(p * 25.0) * seen(25.0, w);
     rough = 0.12 * stain;`,
+  paint: `
+    tone += 0.035 * noise(p * 0.6) + 0.03 * noise(p * 110.0) * seen(110.0, w);
+    bump = 0.0002 * noise(p * 110.0) * seen(110.0, w);`,
   lining: `
     float x = abs(fract(p.x / 8.0 + 0.5) - 0.5) * 8.0;
     float joint = 1.0 - smoothstep(0.012, 0.02 + w, x);

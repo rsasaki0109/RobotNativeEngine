@@ -967,8 +967,133 @@ def write():
                                    struct.pack('<I4s',len(data),b'BIN\0')+data)
     print(count,'triangles;',total,'bytes')
 
+# Loose things on the floor, with their front to local -Y.
+def bin_(m,r=.15,h=.32):
+    C(m,0,0,h/2,r*.85,h,12,r)
+    C(black,0,0,h+.004,r*.92,.01,12)
+def extinguisher():
+    B(frame,0,0,.03,.3,.26,.06)
+    C(clay,0,0,.33,.085,.52,12)
+    C(clay,0,0,.62,.085,.07,12,.035)
+    C(black,0,0,.69,.03,.07,8)
+    B(black,.05,-.03,.735,.18,.03,.03)
+    rod(black,(-.03,-.04,.69),(-.11,-.07,.36),.025)
+    B(cream,0,-.087,.36,.1,.012,.18)
+def wet_floor():
+    for t in signs:
+        F_(sun,*[(x*t,-t*y,z) for x,y,z in ((-.15,.17,0),(.15,.17,0),(.1,.02,.62),(-.1,.02,.62))])
+    for t in signs:
+        rod(black,(0,-.135*1,.16),(0,-.075,.42),.03)
+def F_(m,*points):
+    points=[xyz(*p) for p in points]
+    face(m,*points);face(m,*points[::-1])
+def cooler():
+    rounded(chalk,0,0,.5,.33,.34,1.0,.04)
+    B(frame,0,-.165,.74,.24,.03,.22)
+    for x,m in ((-.05,clay),(.05,blue)):B(m,x,-.19,.8,.03,.04,.04)
+    C(glass,0,0,1.06,.07,.12,12)
+    C(glass,0,0,1.28,.135,.34,16)
+    B(cream,.2,0,.82,.07,.07,.3)
+def coats():
+    C(walnut,0,0,.03,.22,.06,14)
+    C(walnut,0,0,.92,.025,1.74,8)
+    for i in range(6):
+        with at(a=60*i):rod(walnut,(0,0,1.6+.1*(i%2)),(.17,0,1.74+.1*(i%2)),.025)
+    for a,m,w in ((20,navy,.2),(200,clay,.17)):
+        with at(a=a):
+            rounded(m,.17,0,1.22,w,.36,.8,.07)
+            for s in signs:rod(m,(.17,s*.2,1.55),(.19,s*.23,.95),.1)
+def umbrellas():
+    C(metal,0,0,.25,.12,.5,14)
+    for i,m in enumerate((navy,clay,teal)):
+        with at(a=120*i):
+            C(m,.05,0,.5,.028,.5,8,.018)
+            rod(walnut,(.05,0,.74),(.05,0,.84),.022);rod(walnut,(.05,0,.84),(.1,0,.84),.022)
+def easel():
+    for s in signs:rod(metal,(.36*s,-.12,0),(.3*s,.02,1.86),.03)
+    rod(metal,(0,.42,0),(0,.05,1.8),.03)
+    B(frame,0,-.02,1.32,.72,.03,1.02)
+    B(cream,0,-.045,1.3,.66,.02,.94)
+    for i,(x,z,w,m) in enumerate(((-.1,1.6,.4,navy),(-.05,1.48,.46,blue),(0,1.36,.52,blue),(-.12,1.24,.3,clay))):B(m,x,-.058,z,w,.008,.025)
+    B(frame,0,-.08,.8,.68,.09,.03)
+    for x,m in ((-.2,clay),(-.1,navy),(0,teal)):B(m,x,-.08,.825,.08,.02,.02)
+def cleaner():
+    B(frame,0,0,.16,.95,.5,.06)
+    for x in (-.4,.4):
+        for y in (-.2,.2):C(rubber,x,y,.065,.06,.13,10)
+    B(sun,-.27,0,.55,.36,.44,.7)
+    B(sun,-.27,0,.91,.4,.48,.04)
+    for z in (.42,.72):B(metal,.2,0,z,.5,.46,.03)
+    for x in (-.02,.44):
+        for y in signs:B(metal,x,.22*y,.55,.03,.03,.76)
+    for i,m in enumerate((blue,cream,teal,rose)):C(m,.05+.12*i,-.08,.83,.035,.2,8,.02)
+    for i in range(3):C(cream,.06+.15*i,.1,.79,.06,.12,10)
+    C(blue,.24,-.02,.54,.15,.22,12)
+    rod(walnut,(.52,.1,.25),(.52,.16,1.5),.028)
+    C(wool,.52,.1,.22,.08,.24,8,.03)
+def floor_lamp():
+    C(frame,0,0,.02,.16,.04,16)
+    C(frame,0,0,.8,.014,1.56,8)
+    C(cream,0,0,1.6,.2,.3,18,.14)
+def plotter():
+    for s in signs:
+        B(frame,.55*s,0,.4,.06,.1,.72);B(frame,.55*s,0,.03,.08,.6,.06)
+    rounded(chalk,0,0,.88,1.32,.42,.28,.06)
+    B(black,0,-.2,.86,1.02,.05,.07)
+    B(screen,.48,-.16,1.03,.2,.14,.02)
+    F_(cream,(-.45,-.21,.84),(.45,-.21,.84),(.45,-.3,.34),(-.45,-.3,.34))
+def parcels():
+    for x,y,z,w,d,h in ((0,0,0,.6,.44,.38),(.04,.02,.38,.48,.38,.3),(-.05,0,.68,.34,.28,.2),(.55,.05,0,.38,.4,.3)):
+        B(kraf,x,y,z+h/2,w,d,h)
+        B(oak,x,y,z+h+.002,.05,d+.004,.006);B(oak,x,y-d/2,z+h-.06,.05,.006,.12)
+        B(cream,x+.12,y-d/2,z+h*.5,.11,.008,.08)
+def desk_things(seed):
+    # On and under a desk of station(), where it has nothing.
+    r=random.Random(seed)
+    B(frame,-.62,.08,.24,.19,.42,.42)
+    B(led,-.62,-.135,.4,.02,.01,.02)
+    k=r.randrange(3)
+    if k==0:
+        C(frame,-.72,.26,.765,.075,.03,12)
+        rod(metal,(-.72,.26,.77),(-.66,.32,1.08),.018);rod(metal,(-.66,.32,1.08),(-.56,.14,1.2),.018)
+        C(clay,-.55,.12,1.17,.07,.07,10,.03)
+    elif k==1:
+        C(blue,-.73,.25,.86,.034,.22,10);C(frame,-.73,.25,.985,.022,.035,8)
+        B(sun,-.62,.3,.765,.09,.09,.03)
+    else:
+        for i,m in enumerate((teal,cream,clay)[:r.randint(2,3)]):B(m,-.71+.01*i,.24,.768+.036*i,.17,.24,.034)
+    if r.random()<.6:
+        B(black,.72,-.24,.775,.16,.2,.05)
+        rod(black,(.67,-.33,.815),(.67,-.15,.815),.04)
+        B(blue,.74,-.2,.803,.07,.05,.008)
+    else:
+        C(teal,.74,-.3,.8,.036,.1,8)
+        for i,m in enumerate((navy,clay,sun)):rod(m,(.74,-.3,.8),(.74+.02*(i-1),-.3+.015*(i%2),.93),.01)
+    for i in range(r.randint(1,3)):B((sun,rose,mint)[i],-.42+.09*i,.36,.79,.07,.01,.07)
+
+FURNITURE=[ # what, arguments, places (x, y, turned by)
+    (bin_,(frame,),[(20.86,16.85,0),(20.86,18.4,0),(20.86,9.8,0),(20.86,11.35,0),(8.3,20.2,0),(5.6,11.6,0),(33.9,11.9,0),(30.1,17.0,0),(38.9,8.4,0)]),
+    (extinguisher,(),[(18.7,.34,180),(6,27.66,0),(21.05,27.66,0),(39.66,18.6,-90),(.34,13.85,90)]),
+    (wet_floor,(),[(23.9,26.75,20),(28.3,17.9,-40)]),
+    (cleaner,(),[(22.6,27.3,0)]),
+    (cooler,(),[(17.4,.5,180),(39.55,12.1,-90),(15.35,8.0,90)]),
+    (coats,(),[(12.2,4.35,0),(6.3,22.2,0),(25.5,16.3,0)]),
+    (umbrellas,(),[(12.75,4.55,0),(39.6,9.1,0)]),
+    (easel,(),[(7.6,6.0,150),(13.1,11.7,-60),(18.2,14.4,60)]),
+    (floor_lamp,(),[(10.75,27.2,0),(.75,9.3,0),(39.4,20.95,0),(11.9,23.6,0)]),
+    (plotter,(),[(28.6,22.4,0)]),
+    (parcels,(),[(27.7,18.9,90),(33.4,.6,180)]),
+]
+desks=[(x+t*.854,y+s*.429,180 if s>0 else 0) for y in (10.492,17.576) for x in (18.763,22.998) for s in signs for t in signs]
+def furniture():
+    for build,args,places in FURNITURE:
+        for x,y,a in places:
+            with at(x,y,a=a):build(*args)
+    for i,(x,y,a) in enumerate(desks):
+        with at(x,y,a=a):desk_things(i)
+
 if __name__=='__main__':
     for section,build in [('Shell',building),('Forum',conference),('Suite',office),('Studio',studio),
-                          ('Pantry and print',kitchenette),('Promenade',hall),('ceiling',overhead)]:
+                          ('Pantry and print',kitchenette),('Promenade',hall),('Furniture',furniture),('ceiling',overhead)]:
         build()
     write()
