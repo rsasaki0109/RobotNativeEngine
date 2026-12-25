@@ -11,9 +11,11 @@
 
 use crate::crowd::{pedestrian_boxes, Crowd, Weather, SIGNAL_CYCLE_S, WALK_PHASE_S};
 use crate::plateau::PlateauCity;
+use crate::ways::{Line, Ways};
 use rne_core::DeterministicRng;
 use rne_gnss::{SceneBox, SurfaceMaterial};
 use rne_math::Vec3;
+use std::sync::Arc;
 
 /// Kinds of vehicles: (length, width, height) in meters.
 const BUS: (f64, f64, f64) = (11.0, 2.5, 3.2);
@@ -24,6 +26,9 @@ const LANES_M: [f64; 2] = [5.0, -5.0];
 /// Vehicles keep out of this radius around the route's start (the
 /// pedestrian crossing there), meters.
 const CROSSING_CLEAR_M: f64 = 18.0;
+/// The same with the city's ways, where the scramble crossing reaches the
+/// sidewalks.
+const WAYS_CLEAR_M: f64 = 27.0;
 /// Vehicles keep their footprint at least this far from the route the
 /// robot walks (a lane beside one leg of the route can cross the next leg
 /// at a corner), meters.
@@ -38,6 +43,9 @@ const ACCEL_M_S2: f64 = 1.5;
 const DECEL_M_S2: f64 = 2.0;
 const STANDSTILL_GAP_M: f64 = 2.0;
 const HEADWAY_S: f64 = 1.5;
+/// Vehicles stop this far before the middle of a crossing the robot takes,
+/// meters.
+const STOP_LINE_M: f64 = 6.0;
 /// Vehicles get the red light while the crossing's pedestrians walk, and for
 /// this long after (clearing the crossing), seconds.
 const ALL_RED_S: f64 = 4.0;
@@ -51,6 +59,28 @@ pub(crate) struct VehicleBox {
     pub ground_m: f64,
     pub yaw_rad: f64,
     pub half: (f64, f64, f64),
+}
+
+impl VehicleBox {
+    /// Whether two footprints overlap (separating axes).
+    fn overlaps(&self, other: &Self) -> bool {
+        let axes = |v: &Self| {
+            let (sin, cos) = v.yaw_rad.sin_cos();
+            [(cos, sin), (-sin, cos)]
+        };
+        let reach = |v: &Self, n: (f64, f64)| {
+            let [a, b] = axes(v);
+            v.half.0 * (a.0 * n.0 + a.1 * n.1).abs() + v.half.1 * (b.0 * n.0 + b.1 * n.1).abs()
+        };
+        let d = (
+            other.center.0 - self.center.0,
+            other.center.1 - self.center.1,
+        );
+        axes(self)
+            .into_iter()
+            .chain(axes(other))
+            .all(|n| (d.0 * n.0 + d.1 * n.1).abs() < reach(self, n) + reach(other, n))
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -69,8 +99,14 @@ struct Vehicle {
 /// the robot) and near the crossing at the start.
 #[derive(Clone, Debug)]
 pub(crate) struct Traffic {
-    route: Vec<(f64, f64)>,
-    cumulative_m: Vec<f64>,
+    /// The middle of the street: the robot's route, or the carriageway's
+    /// middle where the city's ways are planned.
+    line: Line,
+    /// The route's start, with the pedestrian crossing.
+    start: (f64, f64),
+    /// Vehicles are not shown this close to it, meters.
+    clear_m: f64,
+    ways: Option<Arc<Ways>>,
     vehicles: Vec<Vehicle>,
     /// Each vehicle's distance travelled along its lane (from the lane's
     /// entry, unwrapped) at every step of the simulation.
@@ -79,12 +115,19 @@ pub(crate) struct Traffic {
 
 impl Traffic {
     pub(crate) fn new(route: &[(f64, f64)], count: usize, seed: u64) -> Self {
-        let mut cumulative_m = vec![0.0];
-        for pair in route.windows(2) {
-            let length = (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
-            cumulative_m.push(cumulative_m.last().expect("start") + length);
-        }
-        let total = *cumulative_m.last().expect("length");
+        Self::along(Line::new(route.to_vec()), None, (count, seed))
+    }
+
+    /// Vehicles keeping left on the carriageways of a city's ways, stopping
+    /// at the crossings the robot takes while people walk.
+    pub(crate) fn on_carriageways(ways: &Arc<Ways>, count: usize, seed: u64) -> Self {
+        let mut traffic = Self::along(ways.drive.clone(), Some(ways.clone()), (count, seed));
+        traffic.start = ways.route[0];
+        traffic
+    }
+
+    fn along(line: Line, ways: Option<Arc<Ways>>, (count, seed): (usize, u64)) -> Self {
+        let total = line.length_m();
         let mut rng = DeterministicRng::new(seed);
         let vehicles: Vec<Vehicle> = (0..count)
             .map(|k| {
@@ -103,10 +146,30 @@ impl Traffic {
                 }
             })
             .collect();
-        let travelled_m = drive(&vehicles, total);
+        // The stop lines in travel coordinates. Lane 1 drives toward the
+        // start, so it reaches the crossing there at the end of its ring.
+        // Lane 0 drives away from it: it waits at the far side of the
+        // crossing, where it is out of sight (vehicles are not shown within
+        // `CROSSING_CLEAR_M` of the start), and its queue backs up from there.
+        let clear_m = if ways.is_some() {
+            WAYS_CLEAR_M
+        } else {
+            CROSSING_CLEAR_M
+        };
+        let mut stops = [vec![clear_m.min(total)], vec![(total - clear_m).max(0.0)]];
+        for signal in ways.iter().flat_map(|w| &w.signals) {
+            let s = signal.drive_m;
+            if s > clear_m + STOP_LINE_M && s < total - clear_m - STOP_LINE_M {
+                stops[0].push(s - STOP_LINE_M);
+                stops[1].push(total - s - STOP_LINE_M);
+            }
+        }
+        let travelled_m = drive(&vehicles, total, &stops);
         Self {
-            route: route.to_vec(),
-            cumulative_m,
+            start: line.points[0],
+            line,
+            clear_m,
+            ways,
             vehicles,
             travelled_m,
         }
@@ -123,12 +186,13 @@ impl Traffic {
 
     /// The vehicles on the street at `time_s`.
     pub(crate) fn boxes(&self, time_s: f64, city: &PlateauCity) -> Vec<VehicleBox> {
-        let total = *self.cumulative_m.last().expect("length");
+        let total = self.line.length_m();
         if total <= 0.0 {
             return Vec::new();
         }
-        let start = self.route[0];
-        self.vehicles
+        let start = self.start;
+        let mut boxes: Vec<VehicleBox> = self
+            .vehicles
             .iter()
             .enumerate()
             .filter_map(|(k, v)| {
@@ -139,13 +203,16 @@ impl Traffic {
                 } else {
                     total - travelled
                 };
-                let (x, y, heading) = self.along(s, LANES_M[v.lane]);
+                let (x, y, heading) = match &self.ways {
+                    Some(ways) => ways.lane(v.lane, s),
+                    None => self.line.beside(s, LANES_M[v.lane]),
+                };
                 let yaw = if v.lane == 0 {
                     heading
                 } else {
                     heading + std::f64::consts::PI
                 };
-                if (x - start.0).hypot(y - start.1) < CROSSING_CLEAR_M {
+                if (x - start.0).hypot(y - start.1) < self.clear_m {
                     return None;
                 }
                 let ground = city.ground_m(x, y);
@@ -162,7 +229,7 @@ impl Traffic {
                 let clear = points.iter().all(|(a, b)| {
                     let (px, py) = (x + a * cos - b * sin, y + a * sin + b * cos);
                     !city.mesh.contains(Vec3::new(px, py, ground + 1.0))
-                        && crate::nav::distance_to_route(&self.route, px, py) >= ROUTE_CLEAR_M
+                        && self.clear_of_robot((px, py), s)
                 });
                 clear.then_some(VehicleBox {
                     id: k,
@@ -172,25 +239,35 @@ impl Traffic {
                     half: (hl, hw, 0.5 * v.size.2),
                 })
             })
-            .collect()
+            .collect();
+        if self.ways.is_some() {
+            // Where the lanes cross at an intersection, one goes first.
+            let mut k = 1;
+            while k < boxes.len() {
+                if boxes[..k].iter().any(|b| b.overlaps(&boxes[k])) {
+                    boxes.remove(k);
+                } else {
+                    k += 1;
+                }
+            }
+        }
+        boxes
     }
 
-    /// Point `lateral_m` to the left of the route at arc length `s_m`, and the
-    /// route's heading there.
-    fn along(&self, s_m: f64, lateral_m: f64) -> (f64, f64, f64) {
-        let leg = self
-            .cumulative_m
-            .partition_point(|&c| c <= s_m)
-            .clamp(1, self.route.len() - 1);
-        let (a, b) = (self.route[leg - 1], self.route[leg]);
-        let length = (b.0 - a.0).hypot(b.1 - a.1).max(1.0e-9);
-        let f = ((s_m - self.cumulative_m[leg - 1]) / length).clamp(0.0, 1.0);
-        let (dx, dy) = ((b.0 - a.0) / length, (b.1 - a.1) / length);
-        (
-            a.0 + f * (b.0 - a.0) - dy * lateral_m,
-            a.1 + f * (b.1 - a.1) + dx * lateral_m,
-            dy.atan2(dx),
-        )
+    /// Whether a point of a vehicle at `s_m` along the street leaves the
+    /// robot's way free: `ROUTE_CLEAR_M` from the route, except at a
+    /// crossing, where the signal keeps them apart, and on the carriageway
+    /// where the city's ways say where that is.
+    fn clear_of_robot(&self, q: (f64, f64), s_m: f64) -> bool {
+        let Some(ways) = &self.ways else {
+            return crate::nav::distance_to_route(&self.line.points, q.0, q.1) >= ROUTE_CLEAR_M;
+        };
+        ways.drivable(q)
+            && (ways
+                .signals
+                .iter()
+                .any(|signal| (signal.drive_m - s_m).abs() < 15.0)
+                || crate::nav::distance_to_route(&ways.route, q.0, q.1) >= ROUTE_CLEAR_M)
     }
 }
 
@@ -213,7 +290,7 @@ fn idm_accel(speed: f64, desired: f64, gap: f64, leader_speed: f64) -> f64 {
 /// Simulates both lanes (rings `total` meters long) over the horizon: each
 /// vehicle follows the one ahead in its lane and stops at the crossing on
 /// red. Returns each vehicle's travelled distance at every step.
-fn drive(vehicles: &[Vehicle], total: f64) -> Vec<Vec<f64>> {
+fn drive(vehicles: &[Vehicle], total: f64, stops: &[Vec<f64>; 2]) -> Vec<Vec<f64>> {
     let steps = (HORIZON_S / STEP_S) as usize + 1;
     let mut out: Vec<Vec<f64>> = vehicles.iter().map(|_| Vec::with_capacity(steps)).collect();
     if total <= 0.0 || vehicles.is_empty() {
@@ -236,15 +313,6 @@ fn drive(vehicles: &[Vehicle], total: f64) -> Vec<Vec<f64>> {
         }
     }
     let mut speed: Vec<f64> = vehicles.iter().map(|v| v.speed_m_s).collect();
-    // The stop line in travel coordinates. Lane 1 drives toward the start,
-    // so it reaches the crossing at the end of its ring. Lane 0 drives away
-    // from it: it waits at the far side of the crossing, where it is out of
-    // sight (vehicles are not shown within `CROSSING_CLEAR_M` of the start),
-    // and its queue backs up from there.
-    let stop_line = [
-        CROSSING_CLEAR_M.min(total),
-        (total - CROSSING_CLEAR_M).max(0.0),
-    ];
     for step in 0..steps {
         for (k, p) in position.iter().enumerate() {
             out[k].push(*p);
@@ -270,10 +338,10 @@ fn drive(vehicles: &[Vehicle], total: f64) -> Vec<Vec<f64>> {
                         }
                     });
                 let mut a = idm_accel(speed[k], v.speed_m_s, gap, leader_speed);
-                // On red, the stop line is a standing leader for a vehicle
+                // On red, a stop line is a standing leader for a vehicle
                 // that can still stop before it.
-                if red {
-                    let ahead = (stop_line[v.lane] - here).rem_euclid(total);
+                for line in stops[v.lane].iter().filter(|_| red) {
+                    let ahead = (line - here).rem_euclid(total);
                     let to_line = ahead - 0.5 * v.size.0;
                     let braking = speed[k] * speed[k] / (2.0 * DECEL_M_S2);
                     if ahead < 150.0 && to_line + 1.0 >= braking {
@@ -306,11 +374,31 @@ pub(crate) struct Movers {
 }
 
 impl Street {
-    pub(crate) fn new(route: &[(f64, f64)], weather: Weather, seed: u64) -> Self {
+    pub(crate) fn new(
+        city: &PlateauCity,
+        route: &[(f64, f64)],
+        weather: Weather,
+        seed: u64,
+    ) -> Self {
+        let (people, vehicles) = (0xC0_0D ^ seed, 0x7A_F1C ^ seed);
+        let (crowd, traffic) = match &city.ways {
+            Some(ways) => (
+                Crowd::on_sidewalks(ways, weather.pedestrians, people),
+                Traffic::on_carriageways(ways, weather.vehicles, vehicles),
+            ),
+            None => (
+                Crowd::new(route, weather.pedestrians, people),
+                Traffic::new(route, weather.vehicles, vehicles),
+            ),
+        };
+        let corners = city.ways.as_ref().and_then(|w| w.scramble_corners());
+        let (count, scramble) = (weather.scramble, 0x5C_4A ^ seed);
         Self {
-            crowd: Crowd::new(route, weather.pedestrians, 0xC0_0D ^ seed)
-                .with_scramble(weather.scramble, 0x5C_4A ^ seed),
-            traffic: Traffic::new(route, weather.vehicles, 0x7A_F1C ^ seed),
+            crowd: match corners {
+                Some(corners) => crowd.with_scramble_at(corners, count, scramble),
+                None => crowd.with_scramble(count, scramble),
+            },
+            traffic,
         }
     }
 
@@ -511,6 +599,22 @@ mod tests {
             .filter(|&k| (traffic.travelled(k, later + 1.0) - traffic.travelled(k, later)) > 1.0)
             .count();
         assert!(moving >= stopped.len(), "{moving}");
+    }
+
+    #[test]
+    fn footprints_overlap_only_when_they_touch() {
+        let car = |center, yaw_rad| VehicleBox {
+            id: 0,
+            center,
+            ground_m: 0.0,
+            yaw_rad,
+            half: (2.25, 0.9, 0.75),
+        };
+        let a = car((0.0, 0.0), 0.0);
+        assert!(!a.overlaps(&car((0.0, 2.0), 0.0)));
+        assert!(a.overlaps(&car((0.0, 1.5), 0.0)));
+        assert!(a.overlaps(&car((3.0, 0.0), std::f64::consts::FRAC_PI_2)));
+        assert!(!a.overlaps(&car((3.3, 0.0), std::f64::consts::FRAC_PI_2)));
     }
 
     #[test]
