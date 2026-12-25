@@ -2,7 +2,7 @@
 """Train a policy on your own scene: drive a two-wheeled robot to a goal.
 
     rne-asset new my_sim
-    python examples/169_own_scene_rl/train.py my_sim/main.rne.scene.toml
+    python examples/170_own_scene_rl/train.py my_sim/main.rne.scene.toml
 
 `ReachGoal` is the part to change for your robot and task. Its `reset` and `step`
 return what Gymnasium's do. The trainer is the cross-entropy method in plain

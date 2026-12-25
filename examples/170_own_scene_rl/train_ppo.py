@@ -3,7 +3,7 @@
 
     pip install gymnasium stable-baselines3
     rne-asset new my_sim
-    python examples/169_own_scene_rl/train_ppo.py my_sim/main.rne.scene.toml
+    python examples/170_own_scene_rl/train_ppo.py my_sim/main.rne.scene.toml
 
 `ReachGoalEnv` is an ordinary Gymnasium environment, so any library that takes
 one can use it. `ThreadVecEnv` steps many of them at once in one process.

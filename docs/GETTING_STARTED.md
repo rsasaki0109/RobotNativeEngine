@@ -190,11 +190,11 @@ sim.reset()
 value. A joint keeps its last command, so name only those you want to change. The
 same commands give the same motion as `rne-asset run`, on every run.
 
-[Example 169](../examples/169_own_scene_rl/train.py) trains the starter robot to
+[Example 170](../examples/170_own_scene_rl/train.py) trains the starter robot to
 drive to random goals, in about a minute and without installing anything else:
 
 ```bash
-.venv/bin/python examples/169_own_scene_rl/train.py my_sim/main.rne.scene.toml
+.venv/bin/python examples/170_own_scene_rl/train.py my_sim/main.rne.scene.toml
 ```
 
 It goes from 0% to at least 90% of goals reached. For your robot and task, change
@@ -220,7 +220,7 @@ Gymnasium environment and trains it with Stable-Baselines3:
 
 ```bash
 .venv/bin/pip install gymnasium stable-baselines3
-.venv/bin/python examples/169_own_scene_rl/train_ppo.py my_sim/main.rne.scene.toml
+.venv/bin/python examples/170_own_scene_rl/train_ppo.py my_sim/main.rne.scene.toml
 ```
 
 It runs 16 scenes at once on threads, which works because `SceneSim` lets other

@@ -1675,6 +1675,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "g1_stepping_stones"
+version = "0.4.2"
+dependencies = [
+ "g1_parkour",
+ "rne_core",
+ "rne_math",
+ "rne_nav",
+ "rne_render",
+ "rne_sensor",
+ "rne_world",
+]
+
+[[package]]
 name = "g1_stride_gif"
 version = "0.4.2"
 dependencies = [

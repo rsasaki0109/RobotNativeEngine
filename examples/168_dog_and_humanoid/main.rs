@@ -90,6 +90,7 @@ impl Humanoid {
                 double_s: 0.14,
                 swing_s: 0.46,
                 lift_m: 0.07,
+                wait: 0.0,
             })
             .collect();
         for (foot, to) in paces {
