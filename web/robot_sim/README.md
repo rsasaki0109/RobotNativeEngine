@@ -535,5 +535,7 @@ externref table.
   between the chairs, which can be reached from hardly more than one place.
 - The fingertips can brush the surface while putting a cube down, which counts
   as a bump.
+- A table's edge that the base camera has not had in view is not on the map. Exploring, the
+  robot turns in under one in about one run of fifty, and touches it.
 - The apartment and the office are fixed plans.
 - Finding a cube in the office can take minutes of searching.
