@@ -1,12 +1,12 @@
 //! Copies a URDF and the meshes it names into a self-contained project.
 //!
 //! The engine resolves mesh paths against the URDF's own directory, reads STL,
-//! OBJ and glTF, and builds colliders from STL only. ROS packages rarely fit
-//! that as they are (`package://` paths next to `urdf/`, COLLADA visuals, OBJ
-//! collisions), so the import settles all of it once and says what it changed.
+//! OBJ, glTF and COLLADA, and builds colliders from STL only. ROS packages rarely
+//! fit that as they are (`package://` paths next to `urdf/`, COLLADA collisions,
+//! textures elsewhere), so the import settles it once and says what it changed.
 
 use anyhow::{bail, ensure, Context as _, Result};
-use rne_render::{load_mesh, resolve_package_uri, TriangleMesh};
+use rne_render::{load_mesh, read_collada_info, resolve_package_uri, TriangleMesh};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
@@ -14,7 +14,7 @@ use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 
 /// Mesh formats the renderer reads.
-pub(super) const MESH_EXTENSIONS: [&str; 4] = ["stl", "obj", "gltf", "glb"];
+pub(super) const MESH_EXTENSIONS: [&str; 5] = ["stl", "obj", "gltf", "glb", "dae"];
 /// An extent no single robot link reaches; past it the mesh is in millimetres.
 const SUSPICIOUS_LINK_EXTENT_M: f64 = 20.0;
 
@@ -224,9 +224,8 @@ fn find_mesh(uri: &str, urdf_dir: &Path, package_roots: &[PathBuf]) -> Option<Pa
 
 /// Copies one mesh and the material and texture files it names into `directory`.
 ///
-/// Returns the path of the copy. Used for environments, where the format the
-/// file came in is kept.
-pub(super) fn copy_mesh_file(source: &Path, directory: &Path) -> Result<(PathBuf, TriangleMesh)> {
+/// Used where the format the file came in is kept.
+pub(super) fn copy_mesh_file(source: &Path, directory: &Path) -> Result<CopiedMesh> {
     ensure_supported(source)?;
     fs::create_dir_all(directory)?;
     let target = directory.join(safe_file_name(source));
@@ -249,8 +248,57 @@ pub(super) fn copy_mesh_file(source: &Path, directory: &Path) -> Result<(PathBuf
         }
         fs::copy(&from, &to).with_context(|| format!("copy {}", from.display()))?;
     }
+    let warnings = if has_extension(source, "dae") {
+        copy_collada_textures(source, directory)?
+    } else {
+        Vec::new()
+    };
     let mesh = load_mesh(&target)?;
-    Ok((target, mesh))
+    Ok(CopiedMesh {
+        path: target,
+        mesh,
+        warnings,
+    })
+}
+
+/// A mesh file copied into a project.
+pub(super) struct CopiedMesh {
+    /// Where the copy is.
+    pub(super) path: PathBuf,
+    /// Its geometry.
+    pub(super) mesh: TriangleMesh,
+    /// What the copy lacks.
+    pub(super) warnings: Vec<String>,
+}
+
+/// Puts the textures of a COLLADA file next to its copy, where loading looks
+/// after the place the file names, and returns what went wrong.
+fn copy_collada_textures(source: &Path, directory: &Path) -> Result<Vec<String>> {
+    let mut warnings = Vec::new();
+    let mut taken = BTreeSet::new();
+    let mesh_name = safe_file_name(source);
+    for texture in read_collada_info(source)?.textures {
+        let reference = texture.reference;
+        let Some((path, name)) = texture
+            .path
+            .and_then(|path| path.file_name().map(ToOwned::to_owned).map(|n| (path, n)))
+        else {
+            warnings.push(format!(
+                "{mesh_name}: texture {reference} was not found; its surfaces are plain"
+            ));
+            continue;
+        };
+        if !taken.insert(name.clone()) {
+            warnings.push(format!(
+                "{mesh_name}: texture {reference} has the same file name as another one, which \
+                 is used in its place; give them different names"
+            ));
+            continue;
+        }
+        fs::copy(&path, directory.join(name))
+            .with_context(|| format!("copy {}", path.display()))?;
+    }
+    Ok(warnings)
 }
 
 struct MeshCopier<'a> {
@@ -282,8 +330,10 @@ impl<'a> MeshCopier<'a> {
         let result = if collision && !has_extension(source, "stl") {
             self.convert_to_stl(source, &target_dir, &stem)
         } else {
-            copy_mesh_file(source, &target_dir)
-                .map(|(target, mesh)| (safe_file_name(&target), mesh))
+            copy_mesh_file(source, &target_dir).map(|copied| {
+                self.warnings.extend(copied.warnings);
+                (safe_file_name(&copied.path), copied.mesh)
+            })
         };
         match result {
             Ok((name, mesh)) => {

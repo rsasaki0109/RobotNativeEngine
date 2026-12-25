@@ -9,8 +9,8 @@ Reference for `rne-asset new --urdf`, `rne-asset add-environment` and
 | | Accepted | Not accepted |
 | --- | --- | --- |
 | Robot | URDF | xacro (expand it first), SDF. MJCF opens in the [workbench](ROBOT_WORKBENCH.md) but not here |
-| Meshes | STL, OBJ, glTF, GLB | COLLADA `.dae`: left out with a warning, and the link is drawn as its collision shape. Convert it, for example in Blender |
-| Environment | STL, OBJ, glTF, GLB; also [PLATEAU cities](PLATEAU_IMPORT.md) | |
+| Meshes | STL, OBJ, glTF, GLB, COLLADA `.dae` | Skinned COLLADA and polygons with holes: left out with a warning, and the link is drawn as its collision shape |
+| Environment | STL, OBJ, glTF, GLB, COLLADA `.dae`; also [PLATEAU cities](PLATEAU_IMPORT.md) | |
 
 `package://name/path` is looked up in every directory above the URDF and in
 each `--package-root`. A mesh that cannot be found stops the import, and the
@@ -18,6 +18,12 @@ error lists all of them.
 
 Everything is copied, so the project keeps working when the original moves.
 Collision meshes that are not STL are converted to it.
+
+From a COLLADA file the engine takes the shapes, their colours and diffuse
+textures, and the unit. As in RViz, the meshes of a URDF ignore the file's up
+axis. Transparency is not read. A texture that is not where the file says is
+looked for next to the file; if it is not there either, the import warns and
+the surface stays plain.
 
 ## Keys in `robot.rne.robot.toml`
 
@@ -157,7 +163,8 @@ collision = { shape = "box", size_m = [0.4, 0.4, 0.4] }
 The scene also has a flat 40 x 40 m floor at `y = 0`. If your environment has
 its own floor, or goes below zero, set `enabled = false` under `[ground]`.
 
-STL files are taken as +Z up and the others as +Y up; `--up` overrides that.
+STL files are taken as +Z up, COLLADA files as they say themselves, and the
+others as +Y up; `--up` overrides that.
 
 ## Known gaps
 

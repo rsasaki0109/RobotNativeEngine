@@ -1,0 +1,1 @@
+- `rne-asset preview` draws the textures of OBJ meshes the right way up.

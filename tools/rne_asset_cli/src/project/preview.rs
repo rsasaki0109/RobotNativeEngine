@@ -1,6 +1,7 @@
 //! Draws a scene, or a run as an animation, to a PNG on the CPU.
 
 use super::lidar::scans;
+use super::package::has_extension;
 use super::stepper::{Motion, RecordingStepper, RunStepper};
 use crate::{build_episode_setup, EpisodeSetup};
 use anyhow::{bail, ensure, Context as _, Result};
@@ -13,11 +14,13 @@ use rne_render::{Camera, MeshRenderCache, RenderScene, TriangleMesh, VisualShape
 use rne_render_cpu::{CpuRayTracer, CpuRayTracerConfig};
 use rne_robot::{Link, Robot};
 use rne_world::world_transform_of;
+use std::collections::HashMap;
 use std::fs::File;
 use std::io::BufWriter;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 const SKY_RGBA: [f32; 4] = [0.62, 0.72, 0.85, 1.0];
 const GROUND_RGBA: [f32; 4] = [0.42, 0.42, 0.40, 1.0];
@@ -167,6 +170,8 @@ struct CapturedScene {
 struct SceneRenderer {
     camera: Camera,
     meshes: MeshRenderCache,
+    /// Addresses of loaded meshes to their copies for `upright_textures`.
+    upright: HashMap<usize, Arc<TriangleMesh>>,
     mesh_roots: Vec<PathBuf>,
     /// First robot's base link and where it stood when the camera was placed.
     followed: Option<(rne_ecs::Entity, Vec3)>,
@@ -204,6 +209,7 @@ impl SceneRenderer {
                 far_m: 1000.0,
             },
             meshes: MeshRenderCache::new(),
+            upright: HashMap::new(),
             mesh_roots: mesh_package_roots(&bundle),
             followed: setup.controller_robots.first().and_then(|(_, robot)| {
                 let base = setup.world.get::<Robot>(*robot)?.base_link;
@@ -303,7 +309,39 @@ impl SceneRenderer {
         let mut scene = build_visual_render_scene(&setup.world);
         let roots: Vec<&Path> = self.mesh_roots.iter().map(PathBuf::as_path).collect();
         self.meshes.resolve_scene(&mut scene, &roots)?;
+        self.upright_textures(&mut scene);
         Ok(scene)
+    }
+
+    /// OBJ and COLLADA count texture rows from the bottom. The ray tracer counts
+    /// them from the top, as glTF does, and would draw the others upside down.
+    fn upright_textures(&mut self, scene: &mut RenderScene) {
+        for item in &mut scene.items {
+            let VisualShape::Mesh { path, .. } = &item.shape else {
+                continue;
+            };
+            let from_bottom = ["obj", "dae"]
+                .iter()
+                .any(|extension| has_extension(Path::new(path), extension));
+            let Some(mesh) = item.mesh.as_mut() else {
+                continue;
+            };
+            if !from_bottom || item.base_color_texture.is_none() {
+                continue;
+            }
+            // `meshes` keeps every loaded mesh, so an address is not used again.
+            let upright = self
+                .upright
+                .entry(Arc::as_ptr(mesh) as usize)
+                .or_insert_with(|| {
+                    let mut copy = TriangleMesh::clone(mesh);
+                    for texcoord in &mut copy.texcoords {
+                        texcoord[1] = 1.0 - texcoord[1];
+                    }
+                    Arc::new(copy)
+                });
+            *mesh = Arc::clone(upright);
+        }
     }
 
     /// Records what the scene looks like now, to be drawn later.

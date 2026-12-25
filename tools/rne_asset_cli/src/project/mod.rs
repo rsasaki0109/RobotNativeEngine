@@ -11,14 +11,14 @@ mod tests;
 pub(crate) use preview::{preview_command, PreviewArgs};
 
 use crate::{build_episode_setup, EpisodeSetup};
-use anyhow::{ensure, Context as _, Result};
+use anyhow::{bail, ensure, Context as _, Result};
 use clap::ValueEnum;
 use package::{copy_mesh_file, import_urdf, read_urdf_source, safe_name};
 use rne_assets::RunPhysicsBackend;
 use rne_core::SimDuration;
 use rne_math::{Hertz, Quat, Vec3};
 use rne_physics::{PrismaticJointDesc, RevoluteJointDesc, RigidBody};
-use rne_render::{load_mesh, resolve_package_uri};
+use rne_render::{load_mesh, read_collada_info, resolve_package_uri, ColladaUpAxis};
 use rne_robot::{sync_all_joint_motors_from_actuators, Link};
 use rne_urdf_import::{
     parse_urdf_document, rpy_to_quat, UrdfDocument, UrdfGeometry, UrdfJointType, UrdfRobot,
@@ -99,10 +99,10 @@ pub(crate) struct NewArgs {
     /// Up axis of the URDF.
     #[arg(long, value_enum, default_value = "z", requires = "urdf")]
     up: UpAxis,
-    /// Your environment: a room, building or terrain mesh (STL, OBJ, glTF).
+    /// Your environment: a room, building or terrain mesh (STL, OBJ, glTF, COLLADA).
     #[arg(long, value_name = "FILE")]
     environment: Option<PathBuf>,
-    /// Up axis of the environment mesh (default: z for STL, y otherwise).
+    /// Up axis of the environment mesh (default: what a COLLADA file says, z for STL, y otherwise).
     #[arg(long, value_enum, requires = "environment")]
     environment_up: Option<UpAxis>,
     /// Scale from the environment's units to metres (0.001 for millimetres).
@@ -115,12 +115,12 @@ pub(crate) struct NewArgs {
 pub(crate) struct AddEnvironmentArgs {
     /// Scene to add the environment to.
     scene: PathBuf,
-    /// Room, building or terrain mesh (STL, OBJ, glTF).
+    /// Room, building or terrain mesh (STL, OBJ, glTF, COLLADA).
     mesh: PathBuf,
     /// Object name in the scene (default: the file name).
     #[arg(long)]
     name: Option<String>,
-    /// Up axis of the mesh (default: z for STL, y otherwise).
+    /// Up axis of the mesh (default: what a COLLADA file says, z for STL, y otherwise).
     #[arg(long, value_enum)]
     up: Option<UpAxis>,
     /// Scale from the mesh's units to metres (0.001 for millimetres).
@@ -598,6 +598,26 @@ pub(crate) fn add_environment_command(args: &AddEnvironmentArgs) -> Result<()> {
     check_command(&args.scene)
 }
 
+/// The up axis a mesh file states, or else the usual one of its format.
+fn default_up_axis(mesh: &Path) -> Result<UpAxis> {
+    if package::has_extension(mesh, "dae") {
+        return match read_collada_info(mesh)?.up_axis {
+            ColladaUpAxis::Y => Ok(UpAxis::Y),
+            ColladaUpAxis::Z => Ok(UpAxis::Z),
+            ColladaUpAxis::X => bail!(
+                "{} says +X is up, which is not supported. Export it with +Z up, or pass the up \
+                 axis if the file is wrong about it.",
+                mesh.display()
+            ),
+        };
+    }
+    Ok(if package::has_extension(mesh, "stl") {
+        UpAxis::Z
+    } else {
+        UpAxis::Y
+    })
+}
+
 fn add_environment(args: &AddEnvironmentArgs) -> Result<()> {
     ensure!(
         args.scale.is_finite() && args.scale > 0.0,
@@ -625,15 +645,16 @@ fn add_environment(args: &AddEnvironmentArgs) -> Result<()> {
         !taken,
         "the scene already has `{name}`; choose another with --name"
     );
-    let (copied, mesh) = copy_mesh_file(&args.mesh, &scene_dir.join(&relative_dir))
+    let up = match args.up {
+        Some(up) => up,
+        None => default_up_axis(&args.mesh)?,
+    };
+    let copied = copy_mesh_file(&args.mesh, &scene_dir.join(&relative_dir))
         .with_context(|| format!("import environment {}", args.mesh.display()))?;
-    let up = args
-        .up
-        .unwrap_or(if package::has_extension(&args.mesh, "stl") {
-            UpAxis::Z
-        } else {
-            UpAxis::Y
-        });
+    let mesh = copied.mesh;
+    for warning in &copied.warnings {
+        println!("  warning: {warning}");
+    }
     let rpy = up.rotation_rpy_rad();
     let rotation = rpy_to_quat(Vec3::from(rpy));
     let offset = Vec3::new(args.at[0], args.at[1], args.at[2]);
@@ -663,7 +684,11 @@ fn add_environment(args: &AddEnvironmentArgs) -> Result<()> {
              `enabled = false` under [ground] if it has its own floor."
         );
     }
-    let file_name = copied.file_name().unwrap_or_default().to_string_lossy();
+    let file_name = copied
+        .path
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy();
     let block = format!(
         "\n# mesh_collision makes robots and LiDAR rays hit the mesh's own triangles.\n\
          [[objects]]\nname = \"{name}\"\ntranslation_m = [{:?}, {:?}, {:?}]\n\

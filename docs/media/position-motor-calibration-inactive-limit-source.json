@@ -57,7 +57,7 @@
     "truth_boundary": "motor-only numerical calibration; no G1 contact, controller, kick, hardware or reliability inference"
   },
   "selected_source_sha256": {
-    "Cargo.lock": "df526b3db1bffaf5ada49aa6660b1677084a33e3375bffc910837c6cc37d7e94",
+    "Cargo.lock": "880c116cc878656791d5d246af54e645379b30478a008706a4c85c8fa6df9853",
     "Cargo.toml": "56c22d340602abbdab5ea45a118116eece49d1ff2a29c60093e71be18e16b42d",
     "examples/141_position_motor_calibration/Cargo.toml": "da10d51813c520fbbfd65bacc33a4054f79b67cf56aab39964355091a046c6c3",
     "examples/141_position_motor_calibration/lib.rs": "15993f5ee96380c06cf20f97eee90efd325ec8267e699cef110766fc69d70a9c",

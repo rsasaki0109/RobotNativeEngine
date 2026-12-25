@@ -4,6 +4,7 @@ use crate::animation::{
     AnimationChannel, AnimationClip, AnimationInterpolation, AnimationProperty, GltfNode,
     GltfSceneAsset, GltfScenePart, GltfSkin, GltfSkinJoint, SkinWeights, SkinningData,
 };
+use crate::collada::load_collada_parts;
 use crate::{ImageFrame, PbrMaterial};
 use rne_math::Mat4;
 use std::collections::HashMap;
@@ -49,7 +50,7 @@ pub struct LoadedMeshPart {
 
 /// Loads a supported triangle mesh based on its file extension.
 ///
-/// STL, Wavefront OBJ, and glTF 2.0 files are supported. Extension matching
+/// STL, Wavefront OBJ, glTF 2.0 and COLLADA files are supported. Extension matching
 /// is case-insensitive.
 pub fn load_mesh(path: &Path) -> Result<TriangleMesh, MeshLoadError> {
     let parts = load_mesh_parts(path)?;
@@ -58,8 +59,8 @@ pub fn load_mesh(path: &Path) -> Result<TriangleMesh, MeshLoadError> {
 
 /// Loads material-homogeneous mesh parts and their optional PBR textures.
 ///
-/// STL produces one untextured part. OBJ and glTF object/material boundaries
-/// are preserved in source order so callers can draw each material
+/// STL produces one untextured part. OBJ, glTF and COLLADA object/material
+/// boundaries are preserved in source order so callers can draw each material
 /// independently.
 pub fn load_mesh_parts(path: &Path) -> Result<Vec<LoadedMeshPart>, MeshLoadError> {
     match path
@@ -76,9 +77,10 @@ pub fn load_mesh_parts(path: &Path) -> Result<Vec<LoadedMeshPart>, MeshLoadError
         }]),
         Some("obj") => load_obj_parts(path),
         Some("gltf") | Some("glb") => load_gltf_parts(path),
+        Some("dae") => load_collada_parts(path),
         _ => Err(invalid_mesh(
             &path.display().to_string(),
-            "unsupported mesh extension; expected .stl, .obj, .gltf, or .glb",
+            "unsupported mesh extension; expected .stl, .obj, .gltf, .glb, or .dae",
         )),
     }
 }
@@ -738,7 +740,10 @@ fn merge_mesh_parts(parts: Vec<LoadedMeshPart>) -> Result<TriangleMesh, MeshLoad
     Ok(merged)
 }
 
-fn validate_triangle_mesh(path: &Path, mesh: &TriangleMesh) -> Result<(), MeshLoadError> {
+pub(crate) fn validate_triangle_mesh(
+    path: &Path,
+    mesh: &TriangleMesh,
+) -> Result<(), MeshLoadError> {
     if mesh.positions.is_empty() || mesh.indices.is_empty() || !mesh.indices.len().is_multiple_of(3)
     {
         return Err(invalid_mesh(
@@ -797,7 +802,7 @@ fn invert_shininess_texture(mut texture: ImageFrame) -> ImageFrame {
     texture
 }
 
-fn mesh_with_flat_normals(
+pub(crate) fn mesh_with_flat_normals(
     positions: &[[f32; 3]],
     texcoords: &[[f32; 2]],
     indices: &[u32],
@@ -838,11 +843,11 @@ fn mesh_with_flat_normals(
     }
 }
 
-fn subtract(left: [f32; 3], right: [f32; 3]) -> [f32; 3] {
+pub(crate) fn subtract(left: [f32; 3], right: [f32; 3]) -> [f32; 3] {
     [left[0] - right[0], left[1] - right[1], left[2] - right[2]]
 }
 
-fn cross(left: [f32; 3], right: [f32; 3]) -> [f32; 3] {
+pub(crate) fn cross(left: [f32; 3], right: [f32; 3]) -> [f32; 3] {
     [
         left[1] * right[2] - left[2] * right[1],
         left[2] * right[0] - left[0] * right[2],
@@ -850,7 +855,7 @@ fn cross(left: [f32; 3], right: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-fn length_squared(value: [f32; 3]) -> f32 {
+pub(crate) fn length_squared(value: [f32; 3]) -> f32 {
     value[0] * value[0] + value[1] * value[1] + value[2] * value[2]
 }
 
@@ -1023,7 +1028,7 @@ fn read_f32_triplet(bytes: &[u8], offset: usize) -> [f32; 3] {
     ]
 }
 
-fn invalid_mesh(path: &str, message: impl Into<String>) -> MeshLoadError {
+pub(crate) fn invalid_mesh(path: &str, message: impl Into<String>) -> MeshLoadError {
     MeshLoadError::Invalid {
         path: path.into(),
         message: message.into(),
@@ -1453,6 +1458,6 @@ endsolid box
         let error = load_mesh(Path::new("factory.ply")).expect_err("unsupported mesh");
         assert!(error
             .to_string()
-            .contains("expected .stl, .obj, .gltf, or .glb"));
+            .contains("expected .stl, .obj, .gltf, .glb, or .dae"));
     }
 }

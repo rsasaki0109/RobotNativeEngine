@@ -208,6 +208,170 @@ fn ros_package_becomes_a_self_contained_project() {
     assert!(hull);
 }
 
+/// A 10 cm square in centimetres, `+Z` up, with a texture in a sibling directory.
+fn write_collada_square(path: &Path) {
+    let textures = path.parent().unwrap().with_file_name("textures");
+    fs::create_dir_all(&textures).unwrap();
+    // Two pixels: red above green, which nothing else in a starter project is.
+    let png = fs::File::create(textures.join("grid.png")).unwrap();
+    let mut encoder = png::Encoder::new(png, 1, 2);
+    encoder.set_color(png::ColorType::Rgb);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&[255, 0, 0, 0, 255, 0]).unwrap();
+    writer.finish().unwrap();
+    fs::write(
+        path,
+        r##"<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+<asset><unit name="centimeter" meter="0.01"/><up_axis>Z_UP</up_axis></asset>
+<library_images><image id="grid"><init_from>../textures/grid.png</init_from></image>
+  <image id="gone"><init_from>C:\work\gone.png</init_from></image></library_images>
+<library_effects>
+  <effect id="grid-fx"><profile_COMMON><technique sid="t"><phong><diffuse>
+    <texture texture="grid" texcoord="UV"/></diffuse></phong></technique></profile_COMMON></effect>
+  <effect id="gone-fx"><profile_COMMON><technique sid="t"><phong><diffuse>
+    <texture texture="gone" texcoord="UV"/></diffuse></phong></technique></profile_COMMON></effect>
+</library_effects>
+<library_materials><material id="m"><instance_effect url="#grid-fx"/></material></library_materials>
+<library_geometries><geometry id="g"><mesh>
+  <source id="p"><float_array id="pa" count="12">0 0 0 10 0 0 10 0 10 0 0 10</float_array>
+    <technique_common><accessor source="#pa" count="4" stride="3"/></technique_common></source>
+  <source id="u"><float_array id="ua" count="8">0 0 1 0 1 1 0 1</float_array>
+    <technique_common><accessor source="#ua" count="4" stride="2"/></technique_common></source>
+  <vertices id="v"><input semantic="POSITION" source="#p"/></vertices>
+  <triangles count="2" material="m"><input semantic="VERTEX" source="#v" offset="0"/>
+    <input semantic="TEXCOORD" source="#u" offset="0"/><p>0 1 2 0 2 3</p></triangles>
+</mesh></geometry></library_geometries>
+<library_visual_scenes><visual_scene id="s"><node><instance_geometry url="#g"/></node></visual_scene></library_visual_scenes>
+<scene><instance_visual_scene url="#s"/></scene></COLLADA>"##,
+    )
+    .unwrap();
+}
+
+#[test]
+fn collada_meshes_bring_their_textures_and_become_colliders() {
+    let dir = TempDir::new().unwrap();
+    let uri = "package://arm_description/meshes/link.dae";
+    let urdf = write_arm_package(dir.path(), uri);
+    write_collada_square(&dir.path().join("arm_description/meshes/link.dae"));
+    let both = fs::read_to_string(&urdf)
+        .unwrap()
+        .replace("link.obj", "link.dae");
+    let imported_dir = dir.path().join("imported");
+    let imported = package::import_urdf(&both, &urdf, &[], &imported_dir).unwrap();
+    assert_eq!(imported.warnings.len(), 1, "{:?}", imported.warnings);
+    assert!(imported.warnings[0].contains("gone.png"));
+    fs::remove_dir_all(dir.path().join("arm_description")).unwrap();
+
+    let named: Vec<_> = roxmltree::Document::parse(&imported.xml)
+        .unwrap()
+        .descendants()
+        .filter_map(|node| {
+            node.attribute("filename")
+                .map(|name| imported_dir.join(name))
+        })
+        .collect();
+    let [visual, collision] = named.as_slice() else {
+        panic!("{named:?}");
+    };
+    let parts = rne_render::load_mesh_parts(visual).unwrap();
+    assert!(parts[0].base_color_texture.is_some());
+    assert!(package::has_extension(collision, "stl"));
+    let height = load_mesh(collision)
+        .unwrap()
+        .positions
+        .iter()
+        .map(|p| p[2])
+        .fold(0.0, f32::max);
+    assert!((height - 0.1).abs() < 1e-6, "{height}");
+}
+
+#[test]
+fn collada_environment_stands_up_the_way_the_file_says() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("demo");
+    new_project(&[text(&project)]).unwrap();
+    let mesh = dir.path().join("models/panel.dae");
+    fs::create_dir_all(mesh.parent().unwrap()).unwrap();
+    write_collada_square(&mesh);
+    let mut args = AddEnvironmentArgs {
+        scene: project.join(SCENE_FILE),
+        mesh,
+        name: None,
+        up: None,
+        scale: 1.0,
+        at: vec![0.0, 0.0, 2.0],
+    };
+    add_environment_command(&args).unwrap();
+    let bundle = rne_assets::load_scene_bundle(&args.scene).unwrap();
+    let panel = bundle
+        .scene
+        .objects
+        .iter()
+        .find(|o| o.name == "panel")
+        .unwrap();
+    assert!((panel.rotation_rpy_rad[0] + FRAC_PI_2).abs() < 1e-9);
+
+    let text = fs::read_to_string(&args.mesh).unwrap();
+    fs::write(&args.mesh, text.replace("Z_UP", "X_UP")).unwrap();
+    args.name = Some("other".into());
+    let error = format!("{:#}", add_environment_command(&args).unwrap_err());
+    assert!(error.contains("+X is up"), "{error}");
+}
+
+#[test]
+fn preview_draws_a_collada_texture_the_right_way_up() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("demo");
+    new_project(&[text(&project)]).unwrap();
+    let mesh = dir.path().join("models/panel.dae");
+    fs::create_dir_all(mesh.parent().unwrap()).unwrap();
+    write_collada_square(&mesh);
+    let scene = project.join(SCENE_FILE);
+    add_environment_command(&AddEnvironmentArgs {
+        scene: scene.clone(),
+        mesh,
+        name: None,
+        up: None,
+        scale: 10.0,
+        at: vec![-0.5, 0.0, -0.6],
+    })
+    .unwrap();
+    let out = dir.path().join("picture.png");
+    let cli = PreviewCli::parse_from([
+        "preview",
+        text(&scene),
+        "-o",
+        text(&out),
+        "--width",
+        "80",
+        "--height",
+        "60",
+        "--azimuth-deg",
+        "90",
+        "--elevation-deg",
+        "15",
+        "--zoom-out",
+        "3",
+    ]);
+    preview_command(&cli.args).unwrap();
+    let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(&out).unwrap()));
+    let mut reader = decoder.read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut pixels).unwrap();
+    // Mean image row of the pixels in which `channel` stands out.
+    let mean_row = |channel: usize| {
+        let rows: Vec<_> = pixels
+            .chunks_exact(4)
+            .enumerate()
+            .filter(|(_, p)| (0..3).all(|c| c == channel || p[channel] > p[c].saturating_add(60)))
+            .map(|(index, _)| index / 80)
+            .collect();
+        assert!(rows.len() > 50, "channel {channel}: {} pixels", rows.len());
+        rows.iter().sum::<usize>() as f64 / rows.len() as f64
+    };
+    assert!(mean_row(0) + 5.0 < mean_row(1));
+}
+
 #[test]
 fn unreadable_visual_mesh_is_replaced_by_the_collision_shape() {
     let dir = TempDir::new().unwrap();

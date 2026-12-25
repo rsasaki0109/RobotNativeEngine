@@ -118,7 +118,8 @@ explains each one, and what to do when the check fails.
 
 ## 5. Bring your environment
 
-A room, building or terrain can be an STL, OBJ, glTF or GLB file:
+A room, building or terrain can be an STL, OBJ, glTF, GLB or COLLADA
+`.dae` file:
 
 ```bash
 rne-asset add-environment my_robot/main.rne.scene.toml room.glb
