@@ -16,12 +16,9 @@
 //! end. `--film` writes frames to `target/g1-stepping-stones/film` and
 //! `--gif` the demo GIF, with the robot's map drawn over the stones.
 
-mod eyes;
-mod field;
-mod film;
-mod route;
 mod runner;
 
+use g1_stepping_stones::film;
 use runner::{End, Report, Runner};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -102,7 +99,7 @@ fn main() -> std::process::ExitCode {
     let report = runner.run();
     tell(seed, &report);
     if gif || film {
-        let stones = film::field_items(&runner.field);
+        let stones = film::field_items(&runner.field.stones);
         let mut moments = std::mem::take(&mut runner.film.moments);
         for moment in &mut moments {
             moment.items.extend(stones.iter().cloned());
@@ -123,8 +120,9 @@ fn main() -> std::process::ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::field::Field;
+
     use g1_parkour::stage::Look;
+    use g1_stepping_stones::field::Field;
 
     #[test]
     fn crosses_fields_it_has_only_seen_and_repeats_itself() {

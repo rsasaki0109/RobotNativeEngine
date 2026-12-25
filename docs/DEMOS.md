@@ -178,6 +178,17 @@ on. The robot gets its own pose from the simulator, is told where to go, and
 that the deck is flat for the first meter; every field has a way across.
 [source](../examples/169_g1_stepping_stones/main.rs)*
 
+![A Unitree G1 walks over platforms it maps with its head LiDAR, steps over a narrow gap and jumps the wide ones, up and down](media/g1-sees-and-jumps.gif)
+
+*Here it also jumps. It walks as far as steps lead; where a gap is too wide or
+too high, it finds on its map where to take off and where to land, and works
+out the jump from how far and how high that is: 45 to 92 cm from feet to feet,
+30 cm down to 20 cm up. No jump is made for one gap; all come from one set of
+planes through the three jumps above. On 60 random courses that played no part
+in tuning it crossed 57, fell twice while walking and stopped once; all 199
+jumps landed. It is told the same as on the stones.
+[source](../examples/170_g1_sees_and_jumps/main.rs)*
+
 ![The official Unitree G1 completing a backflip in native RoboSim/Rapier dynamics and landing on its feet](media/unitree-g1-robosim-native-backflip.gif)
 
 *A full backflip in native RoboSim/Rapier: 62.5 µs step, 21 convex body colliders with self-collision, bounded joint effort and gravity only — no imposed base trajectory, no root wrench, no RL. It lands on its feet and is still standing 15 s later. Peak joint speed is 1.039x the URDF rating, under the unchanged 1.05 gate.*
@@ -968,10 +979,10 @@ See [the method, results and limits](../examples/144_g1_sim2sim/README.md) and
 `tools/onnx_eval` fetches pretrained ONNX models pinned by revision and
 SHA-256, runs them on the CPU with tract, and scores them against what RNE
 knows exactly. Depth Anything V2 Small, on eight renders of a warehouse corner
-at 518 px, reaches AbsRel 0.018 and δ1 0.997 after the usual scale-and-shift
+at 518 px, reaches AbsRel 0.017 and δ1 0.997 after the usual scale-and-shift
 alignment. The publisher's int8 quantizations are 3.6× smaller (27 MB against
 99 MB) and stay within about 1% of float32, but on x86 tract runs them slower:
-5.4 s against 4.8 s on one thread, and 4.3 s against 2.3 s on four. RNE's
+3.3 s against 3.0 s on one thread, and 2.4 s against 1.3 s on four. RNE's
 ground truth also shows where the model is wrong: every variant pulls a flat
 roller shutter out of its wall. The same runtime runs the G1 walking policy
 rebuilt as a standard ONNX graph: its actions match MuJoCo's recording within

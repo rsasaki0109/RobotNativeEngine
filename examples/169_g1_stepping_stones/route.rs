@@ -8,16 +8,18 @@ use rne_math::Vec3;
 /// Spacing of the places looked at.
 const GRID_M: f64 = 0.02;
 /// Steps planned ahead.
-const AHEAD: usize = 6;
-/// How far a step goes ahead of the standing foot and beside it, the best and
-/// the limits, and how high it may go up or down.
-const LONG_M: [f64; 3] = [0.02, 0.28, 0.38];
+pub const AHEAD: usize = 6;
+/// The best step ahead of the standing foot, for one in a hurry.
+pub const STRIDE_M: f64 = 0.28;
+/// How far a step goes ahead of the standing foot, at least and at most;
+/// beside it, least, best and most; and how high it may go up or down.
+const LONG_M: [f64; 2] = [0.02, 0.38];
 const WIDE_M: [f64; 3] = [0.18, 0.24, 0.36];
 const HIGH_M: f64 = 0.11;
 /// Worth of a meter gained, in the cost of steps.
 const GAIN: f64 = 12.0;
 /// Lift of a swinging foot, least and most.
-pub(crate) const LIFT_M: [f64; 2] = [0.07, 0.20];
+pub const LIFT_M: [f64; 2] = [0.07, 0.20];
 /// Room between the sole and what it passes over.
 const CLEAR_M: f64 = 0.025;
 /// In the first and last of this share of its way, a foot is over its own
@@ -65,19 +67,20 @@ impl Places {
 }
 
 /// Whether a foot here has arrived.
-pub(crate) fn at_goal(x_m: f64, goal_x_m: f64) -> bool {
+pub fn at_goal(x_m: f64, goal_x_m: f64) -> bool {
     x_m > goal_x_m - SHORT_M
 }
 
 /// The next steps from standing on `stance`, the last put down being `foot`,
 /// with the other foot first. They stay near the steps `meant` so far if
-/// those are still good. Empty if there is nowhere to go.
-pub(crate) fn plan(
+/// those are still good, and go about `stride_m` each. Empty if there is nowhere to go.
+pub fn plan(
     eyes: &Eyes,
     foot: usize,
     stance: [Vec3; 2],
     meant: &[(usize, Foothold)],
     goal_x_m: f64,
+    stride_m: f64,
 ) -> Vec<(usize, Foothold)> {
     let from = stance[foot];
     let size = [(2.7 / GRID_M) as usize, (1.7 / GRID_M) as usize];
@@ -130,7 +133,7 @@ pub(crate) fn plan(
         };
         let meant = meant.get(depth).map(|(_, to)| to.sole);
         for (cost, index, stand, behind) in starts {
-            reach(&places, stand, side, goal_x_m, |to, price| {
+            reach(&places, stand, side, [goal_x_m, stride_m], |to, price| {
                 if cost + price >= layer[to].0 {
                     return;
                 }
@@ -205,11 +208,15 @@ fn reach(
     places: &Places,
     stand: Vec3,
     side: f64,
-    goal_x_m: f64,
+    [goal_x_m, stride_m]: [f64; 2],
     mut found: impl FnMut(usize, f64),
 ) {
     let closing = at_goal(stand.x, goal_x_m);
-    let long = if closing { [-0.06, 0.0, 0.10] } else { LONG_M };
+    let long = if closing {
+        [-0.06, 0.0, 0.10]
+    } else {
+        [LONG_M[0], stride_m, LONG_M[1]]
+    };
     let column = |x: f64| ((x - places.origin[0]) / GRID_M).round() as isize;
     let row = |z: f64| ((z - places.origin[1]) / GRID_M).round() as isize;
     let (near, far) = (stand.z + side * WIDE_M[0], stand.z + side * WIDE_M[2]);
@@ -238,7 +245,7 @@ fn reach(
 
 /// How the swinging foot clears what has been seen on its way, toes and all:
 /// how high it rises, and the share of the swing it waits before going ahead.
-pub(crate) fn clearing(eyes: &Eyes, from: Vec3, to: Vec3) -> (f64, f64) {
+pub fn clearing(eyes: &Eyes, from: Vec3, to: Vec3) -> (f64, f64) {
     let highest = |x: f64, z: f64| eyes.highest(x, z);
     clear_swing(highest, from, to).unwrap_or((LIFT_M[1], WAITS[2]))
 }
