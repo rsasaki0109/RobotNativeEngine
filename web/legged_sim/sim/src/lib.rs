@@ -6,10 +6,12 @@
 
 pub mod course;
 pub mod lidar;
+pub mod movers;
 pub mod nav;
 pub mod odometry;
 pub mod own;
 pub mod own_nav;
+pub mod people;
 pub mod sight;
 pub mod sim;
 

@@ -54,8 +54,8 @@
   /** For each goal it has 30 s, and three times what the straight way needs at the speed asked for. */
   const GOAL_TIME = { fixedS: 30, straight: 3 };
   const UPSTAIRS = [8.3, 2.4];
-  // In the house, level in cm: goes to each of the goals (x and y on the course) in turn. nowhere:
-  // the goal cannot be reached, and it has to say so.
+  // In the house, level in cm: goes to each of the goals (x and y on the course) in turn. people:
+  // so many walk around, and it must not touch them. nowhere: the goal cannot be reached, and it has to say so.
   const NAV_TASKS = [
     { name: 'hall', course: 'house', level: 6, speed: 0.5, goals: [[-2.5, -3.0]] },
     { name: 'up-2', course: 'house', level: 2, speed: 0.5, goals: [UPSTAIRS] },
@@ -65,6 +65,10 @@
     { name: 'up-12', course: 'house', level: 12, speed: 0.5, goals: [UPSTAIRS] },
     { name: 'up-fast', course: 'house', level: 6, speed: 1, goals: [UPSTAIRS] },
     { name: 'round-trip', course: 'house', level: 8, speed: 0.5, goals: [UPSTAIRS, [-8.0, -2.5]] },
+    { name: 'people-hall', course: 'house', level: 6, speed: 0.5, people: 3, goals: [[-2.5, -3.0]] },
+    { name: 'people-up-6', course: 'house', level: 6, speed: 0.5, people: 3, goals: [UPSTAIRS] },
+    { name: 'people-up-10', course: 'house', level: 10, speed: 0.5, people: 3, goals: [UPSTAIRS] },
+    { name: 'people-round-trip', course: 'house', level: 8, speed: 0.5, people: 3, goals: [UPSTAIRS, [-8.0, -2.5]] },
     { name: 'nowhere', course: 'house', level: 6, speed: 0.5, goals: [[1.7, -0.2]], nowhere: true },
   ];
   const TASKS_OF = { gait: TASKS, navigation: NAV_TASKS };
@@ -83,7 +87,7 @@
   }
 
   const optionsOf = ({ task, seed }) => ({
-    course: task.course || 'flat', level: task.level || 0, friction: task.friction || FULL_FRICTION, seed, start: vary(seed).start,
+    course: task.course || 'flat', level: task.level || 0, friction: task.friction || FULL_FRICTION, seed, start: vary(seed).start, people: task.people || 0,
   });
 
   /**
@@ -171,15 +175,16 @@
       reason = String(e.message || e);
     }
     if (stopped) return null;
+    const bumps = status.person_bumps;
     const tally = JSON.parse(sim.tally());
     let success;
     if (task.moves) success = outcome === 'done' && tally.speed_error_m_s <= FOLLOW.speed && tally.turn_error_rad_s <= FOLLOW.turn;
     // One that does not walk when asked has not withstood pushes while walking.
     else if (task.push) success = outcome !== 'error' && withstood >= PUSH_ENOUGH && tally.distance_m >= 0.7 * task.speed * tally.time_s;
-    else success = outcome === (task.nowhere ? 'gave_up' : 'finished');
+    else success = outcome === (task.nowhere ? 'gave_up' : 'finished') && bumps === 0;
     return {
       task: task.name, seed, gait: link ? 'own' : 'rne', success, outcome, reason, withstood_n_s: withstood, along_m: status.position_m[0], ...tally,
-      ...(task.goals && { goal_error_m: missed, position_error_m: offs.length ? offs.reduce((a, b) => a + b, 0) / offs.length : null }),
+      ...(task.goals && { person_bumps: bumps, goal_error_m: missed, position_error_m: offs.length ? offs.reduce((a, b) => a + b, 0) / offs.length : null }),
     };
   }
 
@@ -267,7 +272,7 @@
     if (bad.length) lines.push('', 'Not successful:', '');
     for (const r of bad) {
       const where = navigates ? `, ${r.goal_error_m === null ? '–' : r.goal_error_m.toFixed(2)} m from the goal` : r.withstood_n_s !== null ? `, withstood ${r.withstood_n_s} N·s` : `, at ${r.along_m.toFixed(1)} m, off by ${(100 * r.speed_error_m_s).toFixed(0)} cm/s and ${r.turn_error_rad_s.toFixed(2)} rad/s`;
-      lines.push(`- ${r.name}, ${r.task}, seed ${r.seed}: ${r.outcome} after ${r.time_s.toFixed(1)} s${where}${r.reason ? ` (${r.reason.replace(/\s+/g, ' ')})` : ''}`);
+      lines.push(`- ${r.name}, ${r.task}, seed ${r.seed}: ${r.outcome} after ${r.time_s.toFixed(1)} s${where}${r.person_bumps ? ', walked into someone' : ''}${r.reason ? ` (${r.reason.replace(/\s+/g, ' ')})` : ''}`);
     }
     return `${lines.join('\n')}\n`;
   }

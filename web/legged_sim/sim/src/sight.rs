@@ -224,7 +224,8 @@ impl Sight {
         let (mut sum, mut weights) = (0.0, 0.0);
         for (di, dj) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
             let at = [(i + di) as i64, (j + dj) as i64];
-            if let Some(cell) = self.cell(at) {
+            // No foot goes on a wall or on someone's.
+            if let Some(cell) = self.cell(at).filter(|_| !self.is_wall(at)) {
                 let weight = (1.0 - (u - i - di).abs()) * (1.0 - (v - j - dj).abs()) + 1.0e-6;
                 sum += weight * cell.height_m;
                 weights += weight;
