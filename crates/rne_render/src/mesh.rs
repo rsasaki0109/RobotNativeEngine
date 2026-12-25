@@ -21,6 +21,9 @@ pub struct TriangleMesh {
     /// Unit normals aligned with `positions`.
     pub normals: Vec<[f32; 3]>,
     /// UV coordinates aligned with `positions`; absent mappings contain `[0, 0]`.
+    ///
+    /// `[0, 0]` is the bottom left of a texture and `v` grows upward, as in OBJ
+    /// and COLLADA. glTF counts from the top; loading turns its `v` around.
     pub texcoords: Vec<[f32; 2]>,
     /// Triangle indices.
     pub indices: Vec<u32>,
@@ -387,7 +390,7 @@ fn append_gltf_node(
                 .collect();
             let texcoords: Vec<[f32; 2]> = reader
                 .read_tex_coords(0)
-                .map(|coords| coords.into_f32().collect())
+                .map(|coords| coords.into_f32().map(|[u, v]| [u, 1.0 - v]).collect())
                 .unwrap_or_else(|| vec![[0.0, 0.0]; positions.len()]);
             let indices: Vec<u32> = reader
                 .read_indices()
@@ -1222,7 +1225,7 @@ endsolid box
         assert_eq!(parts[0].mesh.positions[1], [2.0, 2.0, 3.0]);
         assert_eq!(
             parts[0].mesh.texcoords,
-            vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]]
+            vec![[0.0, 1.0], [1.0, 1.0], [0.0, 0.0]]
         );
         assert_eq!(
             parts[0]
