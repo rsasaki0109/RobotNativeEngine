@@ -948,6 +948,23 @@ fn hair(bind: &TriangleMesh, posed: &TriangleMesh, long: bool, thick: f32) -> Tr
         .flatten()
         .copied()
         .collect();
+    compact(&out)
+}
+
+/// The mesh without the vertices no triangle uses.
+fn compact(mesh: &TriangleMesh) -> TriangleMesh {
+    let mut ids = vec![u32::MAX; mesh.positions.len()];
+    let mut out = empty_mesh();
+    for &i in &mesh.indices {
+        let i = i as usize;
+        if ids[i] == u32::MAX {
+            ids[i] = out.positions.len() as u32;
+            out.positions.push(mesh.positions[i]);
+            out.normals.push(mesh.normals[i]);
+            out.texcoords.push(mesh.texcoords[i]);
+        }
+        out.indices.push(ids[i]);
+    }
     out
 }
 

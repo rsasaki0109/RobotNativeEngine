@@ -1,0 +1,1 @@
+- `rne_render_wgpu`: a mesh with more than 65,536 vertices but at most 65,535 indices was uploaded with 16-bit indices, which wrapped and drew stray triangles. The index width now follows the largest index.

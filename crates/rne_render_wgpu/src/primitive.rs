@@ -2460,6 +2460,12 @@ fn upload_primitive(
     }
 }
 
+/// Whether an index of the mesh does not fit 16 bits: that is up to how many
+/// vertices it has, not how many triangles.
+fn needs_u32_indices(mesh: &TriangleMesh) -> bool {
+    mesh.indices.iter().any(|&i| i > u32::from(u16::MAX))
+}
+
 fn upload_mesh(
     device: &wgpu::Device,
     mesh: &TriangleMesh,
@@ -2488,7 +2494,7 @@ fn upload_mesh(
         })
         .collect();
 
-    let use_u32 = mesh.indices.len() > u16::MAX as usize;
+    let use_u32 = needs_u32_indices(mesh);
     let (index_bytes, index_format, index_count) = if use_u32 {
         (
             bytemuck::cast_slice(&mesh.indices).to_vec(),
@@ -3432,5 +3438,25 @@ mod mesh_tests {
             assert!((-1.0..=1.0).contains(&clip.y));
             assert!((0.0..=1.0).contains(&clip.z));
         }
+    }
+}
+
+#[cfg(test)]
+mod index_width_tests {
+    use super::{needs_u32_indices, TriangleMesh};
+
+    #[test]
+    fn few_triangles_among_many_vertices_keep_their_wide_indices() {
+        let count = 70_000;
+        let mut mesh = TriangleMesh {
+            positions: vec![[0.0; 3]; count],
+            normals: vec![[0.0, 1.0, 0.0]; count],
+            texcoords: vec![[0.0; 2]; count],
+            indices: vec![0, 1, 69_999],
+            skinning: None,
+        };
+        assert!(needs_u32_indices(&mesh));
+        mesh.indices = vec![0, 1, 65_535];
+        assert!(!needs_u32_indices(&mesh));
     }
 }
