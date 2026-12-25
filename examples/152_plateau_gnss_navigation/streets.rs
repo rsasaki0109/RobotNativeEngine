@@ -871,6 +871,68 @@ fn finish_texture(finish: Finish) -> (f64, ImageFrame) {
     (tile, ImageFrame::from_rgba8(size, size, rgba))
 }
 
+/// Metres the window texture spans: four bays by four storeys.
+const WINDOWS_M: (f64, f64) = (13.6, 14.4);
+
+/// Adds an ENU triangle of a building without photos: walls take the
+/// window texture, anything lying flat its frame colour.
+pub(crate) fn wall(mesh: &mut SolidMesh, corners: [Vec3; 3], normal: Vec3) {
+    let h = normal.x.hypot(normal.y);
+    let uv = corners.map(|v| {
+        if h < 0.7 {
+            return [0.0, 0.0];
+        }
+        let along = (-normal.y * v.x + normal.x * v.y) / h;
+        [(along / WINDOWS_M.0) as f32, (v.z / WINDOWS_M.1) as f32]
+    });
+    mesh.textured(
+        corners.map(|v| p(v.x, v.y, v.z)),
+        p(normal.x, normal.y, normal.z),
+        uv,
+    );
+}
+
+/// Rows of windows, made up: PLATEAU has no photo of these walls. The
+/// texture's corner is wall.
+pub(crate) fn windows() -> Arc<ImageFrame> {
+    let size = 512_u32;
+    let bay = f64::from(size) / 4.0;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (i, j) = ((f64::from(x) / bay).floor(), (f64::from(y) / bay).floor());
+            let (u, v) = (f64::from(x) / bay - i, f64::from(y) / bay - j);
+            let grain = noise(f64::from(x) / 512.0, f64::from(y) / 512.0, 64, 5) * 10.0;
+            let rgb = if !(0.1..0.9).contains(&u) || !(0.24..0.8).contains(&v) {
+                // Wall, a joint at each storey, a sill under each window.
+                let joint = if v < 0.03 { 26.0 } else { 0.0 };
+                let sill = if (0.8..0.84).contains(&v) && (0.08..0.92).contains(&u) {
+                    24.0
+                } else {
+                    0.0
+                };
+                [228.0, 226.0, 222.0].map(|c| c + grain - joint - sill)
+            } else if (u - 0.5).abs() < 0.012
+                || !(0.115..=0.885).contains(&u)
+                || !(0.255..=0.785).contains(&v)
+            {
+                [120.0, 122.0, 126.0]
+            } else {
+                // Glass: the sky toward the top, some blinds drawn.
+                let pane = hash(i as i64 * 2 + i64::from(u > 0.5), j as i64, 21);
+                let sky = 1.0 - (v - 0.24) / 0.56;
+                if pane < 0.25 && sky > 0.35 + pane {
+                    [176.0, 174.0, 166.0]
+                } else {
+                    [38.0, 48.0, 60.0].map(|c| c + 46.0 * sky + 22.0 * pane)
+                }
+            };
+            rgba.extend(to_srgb(rgb));
+        }
+    }
+    Arc::new(ImageFrame::from_rgba8(size, size, rgba))
+}
+
 /// Texture coordinates of an ENU point on a surface with normal `n`, in
 /// tiles of `tile` metres: walls run along their length and up, slopes
 /// along the contour and down, flat surfaces east and north.

@@ -26,6 +26,8 @@ const ROUTE_CLEAR_M: f64 = 1.5;
 /// A vehicle at one instant: footprint centre, heading and half sizes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct VehicleBox {
+    /// Which vehicle this is, the same from one instant to the next.
+    pub id: usize,
     pub center: (f64, f64),
     pub ground_m: f64,
     pub yaw_rad: f64,
@@ -94,7 +96,8 @@ impl Traffic {
         let start = self.route[0];
         self.vehicles
             .iter()
-            .filter_map(|v| {
+            .enumerate()
+            .filter_map(|(id, v)| {
                 // Lane 0 drives along the route, lane 1 against it.
                 let travelled = (v.start_m + v.speed_m_s * time_s).rem_euclid(total);
                 let s = if v.lane == 0 {
@@ -128,6 +131,7 @@ impl Traffic {
                         && crate::nav::distance_to_route(&self.route, px, py) >= ROUTE_CLEAR_M
                 });
                 clear.then_some(VehicleBox {
+                    id,
                     center: (x, y),
                     ground_m: ground,
                     yaw_rad: yaw,
@@ -304,6 +308,7 @@ mod tests {
     #[test]
     fn a_ray_hits_a_turned_vehicle_on_its_side() {
         let bus = VehicleBox {
+            id: 0,
             center: (10.0, 0.0),
             ground_m: 0.0,
             yaw_rad: std::f64::consts::FRAC_PI_2,

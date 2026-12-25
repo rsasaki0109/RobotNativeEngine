@@ -1234,6 +1234,7 @@ impl Street {
             }
             placed.push((
                 VehicleBox {
+                    id: placed.len(),
                     center: (x, y),
                     ground_m: ground,
                     yaw_rad: yaw,

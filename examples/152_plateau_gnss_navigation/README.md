@@ -2877,6 +2877,21 @@ python3 examples/152_plateau_gnss_navigation/encode.py target/152_render/shibuya
 python3 examples/152_plateau_gnss_navigation/encode.py target/152_render/shinjuku docs/media/plateau-gnss-shinjuku.gif --stride 4
 ```
 
+### What the render makes up
+
+The buildings' shapes and photos are PLATEAU's. The rest of the picture is
+for looks (`figures.rs`, `streets.rs`): pedestrians are the repository's CC0
+human mesh in a walk cycle, under umbrellas in the rain, and the cars, taxis,
+trucks, buses and the rover are original procedural models. Walls without a
+photo get made-up rows of windows. None of it reaches the simulation: the
+LiDAR and GNSS models still see plain boxes for people and vehicles, so
+points can lie slightly off the drawn figures. `--render-preview DIR` also
+draws the models in a row (`figures_0.png` to `figures_2.png`).
+
+Until 2026-12-25 the render read its photo atlas upside down and put other
+buildings' photos on the walls. The committed GIFs of Shibuya and
+Nishi-Shinjuku predate the fix. No measurement used the photos.
+
 ### Full-size footage
 
 The promotional video (docs/README_SHOWCASE.md) uses 1280x720 footage

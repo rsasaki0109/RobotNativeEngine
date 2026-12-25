@@ -1,0 +1,1 @@
+- Example 152: the 3D render draws walking people (with umbrellas in the rain), detailed cars, taxis, trucks and buses, and a wheeled rover in place of boxes, sharper building photos, and windows on walls without a photo. The simulation is unchanged.

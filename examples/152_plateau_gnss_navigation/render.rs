@@ -7,7 +7,8 @@
 //! camera. PNG frames plus `frames.json` (for `encode.py`'s HUD) go to the
 //! output directory.
 
-use crate::gnss::{SolutionLabel, LEVER_ARMS_M};
+use crate::figures::{Batch, Figures};
+use crate::gnss::SolutionLabel;
 use crate::nav::{FrameRecord, RunReport, LIDAR_HEIGHT_M};
 use crate::plateau::PlateauCity;
 use crate::streets::{Streets, ASPHALT_TILE_M, ROAD_LIFT_M};
@@ -207,8 +208,6 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
         {
             continue; // drawn with its photos below
         }
-        let corners = tri.vertices.map(pv);
-        let normal = pv(tri.normal);
         let mesh = if tri.material == SurfaceMaterial::ABSORBER {
             if tri.object < 1_000_000 {
                 continue; // ground and closure surfaces
@@ -221,24 +220,19 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
         } else {
             &mut concrete
         };
-        mesh.triangle(corners, normal);
+        crate::streets::wall(mesh, tri.vertices, tri.normal);
     }
-    push(
-        &mut scene,
-        glass,
-        linear([120, 150, 175]),
-        0.18,
-        0.55,
-        [0.0; 3],
-    );
-    push(
-        &mut scene,
-        concrete,
-        linear([205, 198, 186]),
-        0.85,
-        0.0,
-        [0.0; 3],
-    );
+    let windows = crate::streets::windows();
+    for (mesh, colour, roughness, metallic) in [
+        (glass, linear([120, 150, 175]), 0.18, 0.55),
+        (concrete, linear([225, 218, 206]), 0.85, 0.0),
+    ] {
+        if !mesh.positions.is_empty() {
+            let mut item = mesh.item(colour, roughness, metallic, [0.0; 3]);
+            item.base_color_texture = Some(windows.clone());
+            scene.items.push(item);
+        }
+    }
     push(
         &mut scene,
         roofs,
@@ -305,7 +299,7 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
                 b.1,
                 city.ground_m(b.0, b.1) + streets.surface_m(b.0, b.1) + 0.03,
             ),
-            0.25,
+            if cinematic() { 0.1 } else { 0.25 },
         );
     }
     push(
@@ -337,8 +331,36 @@ fn drape(city: &PlateauCity, corners: [Vec3; 3], mesh: &mut SolidMesh) {
 
 /// Atlas size, pixels (within every GPU's texture limit).
 const ATLAS_PX: u32 = 4096;
+/// A photo whose grey levels spread less than this (RMS, of 255) is blank.
+const BLANK_TONE_SPREAD: f64 = 7.0;
+/// Most atlases to use: 64 MB each.
+const MAX_ATLASES: u32 = 20;
 /// Edge pixels repeated around each photo, so filtering does not bleed.
 const ATLAS_PAD_PX: u32 = 2;
+
+/// Where a photo's `[u, v]` lies in its atlas, the photo in cell `slot` of
+/// cells `cell` pixels wide. CityGML's v runs up from the image's lower
+/// edge, and so does the renderer's over the whole atlas.
+fn atlas_uv(slot: u32, cell: u32, [u, v]: [f32; 2]) -> [f32; 2] {
+    let per_row = ATLAS_PX / cell;
+    let (cx, cy) = ((slot % per_row) * cell, (slot / per_row) * cell);
+    let (size, inner) = (ATLAS_PX as f32, (cell - 2 * ATLAS_PAD_PX) as f32);
+    let x = (cx + ATLAS_PAD_PX) as f32 + u.clamp(0.0, 1.0) * inner;
+    let row = (cy + ATLAS_PAD_PX) as f32 + (1.0 - v.clamp(0.0, 1.0)) * inner;
+    [x / size, 1.0 - row / size]
+}
+
+/// Whether a photo is one even tone.
+fn is_blank(photo: &image::GrayImage) -> bool {
+    let n = photo.as_raw().len().max(1) as f64;
+    let mean = photo.as_raw().iter().map(|v| f64::from(*v)).sum::<f64>() / n;
+    let square = photo
+        .as_raw()
+        .iter()
+        .map(|v| (f64::from(*v) - mean).powi(2))
+        .sum::<f64>();
+    (square / n).sqrt() < BLANK_TONE_SPREAD
+}
 
 /// The photo-textured buildings: their photos packed into atlases (one
 /// draw item each) and their untextured surfaces in plain concrete.
@@ -347,11 +369,10 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
     if facades.images.is_empty() {
         return Vec::new();
     }
-    // Cells as large as the photo count allows: 256 px for up to 2048
-    // photos over eight atlases, smaller beyond.
+    // Cells as large as the photo count allows.
     let total = facades.images.len() as u32;
-    let mut cell = 256;
-    while cell > 32 && total.div_ceil((ATLAS_PX / cell).pow(2)) > 8 {
+    let mut cell = 512;
+    while cell > 32 && total.div_ceil((ATLAS_PX / cell).pow(2)) > MAX_ATLASES {
         cell /= 2;
     }
     let per_row = ATLAS_PX / cell;
@@ -360,7 +381,10 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
     let atlases = total.div_ceil(per_atlas) as usize;
     let mut pixels = vec![vec![0_u8; (ATLAS_PX * ATLAS_PX * 4) as usize]; atlases];
     let mut missing = 0;
+    // Photos with nothing on them: walls the survey flight did not see.
+    let mut blank = vec![false; facades.images.len()];
     for (k, path) in facades.images.iter().enumerate() {
+        let index = k;
         let k = k as u32;
         let (atlas, slot) = ((k / per_atlas) as usize, k % per_atlas);
         let (cx, cy) = ((slot % per_row) * cell, (slot / per_row) * cell);
@@ -368,6 +392,7 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
             missing += 1;
             continue;
         };
+        blank[index] = is_blank(&photo.to_luma8());
         let photo = image::imageops::resize(
             &photo.to_rgba8(),
             inner,
@@ -388,29 +413,22 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
     }
     let mut meshes: Vec<SolidMesh> = (0..atlases).map(|_| SolidMesh::default()).collect();
     let mut plain = SolidMesh::default();
-    let size = ATLAS_PX as f32;
     for facade in &facades.triangles {
         let corners = facade.vertices.map(pv);
         let normal = (corners[1] - corners[0])
             .cross(corners[2] - corners[0])
             .normalize_or_zero();
         match facade.texture {
-            Some((image, uv)) => {
+            Some((image, uv)) if !blank[image as usize] => {
                 let (atlas, slot) = ((image / per_atlas) as usize, image % per_atlas);
-                let (cx, cy) = ((slot % per_row) * cell, (slot / per_row) * cell);
-                // CityGML's v runs up from the image's lower edge.
-                let uv = uv.map(|[u, v]| {
-                    [
-                        (cx as f32 + ATLAS_PAD_PX as f32 + u.clamp(0.0, 1.0) * inner as f32) / size,
-                        (cy as f32
-                            + ATLAS_PAD_PX as f32
-                            + (1.0 - v.clamp(0.0, 1.0)) * inner as f32)
-                            / size,
-                    ]
-                });
+                let uv = uv.map(|uv| atlas_uv(slot, cell, uv));
                 meshes[atlas].textured(corners, normal, uv);
             }
-            None => plain.triangle(corners, normal),
+            _ => crate::streets::wall(
+                &mut plain,
+                facade.vertices,
+                Vec3::new(normal.x, -normal.z, normal.y),
+            ),
         }
     }
     let mut items = Vec::new();
@@ -426,7 +444,9 @@ fn facade_items(city: &PlateauCity) -> Vec<RenderSceneItem> {
         items.push(item);
     }
     if !plain.positions.is_empty() {
-        items.push(plain.item(linear([190, 186, 178]), 0.85, 0.0, [0.0; 3]));
+        let mut item = plain.item(linear([205, 201, 193]), 0.85, 0.0, [0.0; 3]);
+        item.base_color_texture = Some(crate::streets::windows());
+        items.push(item);
     }
     println!(
         "  {} facade photos in {atlases} atlases ({cell} px each), {} textured triangles",
@@ -444,38 +464,13 @@ fn frame_items(
     streets: &Streets,
     run: &RunReport,
     frame: &FrameRecord,
+    (figures, eye): (&mut Figures, Vec3),
 ) {
     let (x, y, yaw) = (frame.truth.x_m, frame.truth.y_m, frame.truth.yaw_rad);
     let z = frame.ground_m + streets.surface_m(x, y);
-    let mut body = SolidMesh::default();
-    let rotation = Quat::from_rotation_y(yaw);
-    body.box_at(p(x, y, z + 0.3), Vec3::new(0.45, 0.25, 0.3), rotation);
-    let mut antennas = SolidMesh::default();
-    for lever in LEVER_ARMS_M {
-        let (s, c) = yaw.sin_cos();
-        let (ax, ay) = (x + lever.x * c - lever.y * s, y + lever.x * s + lever.y * c);
-        antennas.box_at(
-            p(ax, ay, z + 0.85),
-            Vec3::new(0.09, 0.05, 0.09),
-            Quat::IDENTITY,
-        );
-    }
-    push(
-        scene,
-        body,
-        linear([250, 200, 40]),
-        0.5,
-        0.1,
-        [0.25, 0.18, 0.02],
-    );
-    push(
-        scene,
-        antennas,
-        linear([240, 240, 240]),
-        0.4,
-        0.2,
-        [0.3, 0.3, 0.3],
-    );
+    let mut batch = Batch::default();
+    figures.push_rover(&mut batch, p(x, y, z), yaw);
+    let thin = if cinematic() { 0.4 } else { 1.0 };
 
     // Trail coloured by localization source.
     let mut trails = [
@@ -503,7 +498,7 @@ fn frame_items(
                 b.y_m,
                 city.ground_m(b.x_m, b.y_m) + streets.surface_m(b.x_m, b.y_m) + 0.07,
             ),
-            0.35,
+            0.35 * thin,
         );
     }
     let [gnss_trail, lidar_trail, dr_trail] = trails;
@@ -539,8 +534,21 @@ fn frame_items(
     } else {
         push_lidar3d(scene, frame);
     }
-    push_people(scene, city, streets, frame);
-    push_vehicles(scene, frame);
+    figures.walk(&frame.movers.people);
+    let mut shade = SolidMesh::default();
+    for (i, &(px, py)) in frame.movers.people.iter().enumerate() {
+        let feet = p(px, py, city.ground_m(px, py) + streets.surface_m(px, py));
+        figures.push_person(&mut batch, i, feet, eye, frame.rain);
+        spot(&mut shade, feet, 0.0, (0.3, 0.24));
+    }
+    for v in &frame.movers.vehicles {
+        figures.push_vehicle(&mut batch, v);
+        let under = p(v.center.0, v.center.1, v.ground_m);
+        spot(&mut shade, under, v.yaw_rad, (v.half.0, v.half.1));
+    }
+    batch.finish(scene);
+    spot(&mut shade, p(x, y, z), yaw, (0.5, 0.32));
+    push(scene, shade, linear([34, 35, 38]), 0.95, 0.0, [0.0; 3]);
     push_rain(scene, frame);
 }
 
@@ -597,7 +605,11 @@ fn push_signals(scene: &mut RenderScene, gnss_scene: &GnssScene, frame: &FrameRe
             let last = *points.last().expect("antenna");
             points.push(last + u * SKY_REACH_M);
             for pair in points.windows(2) {
-                mesh.beam(pv(pair[0]), pv(pair[1]), 0.18);
+                mesh.beam(
+                    pv(pair[0]),
+                    pv(pair[1]),
+                    if only_bent { 0.06 } else { 0.18 },
+                );
             }
         }
     }
@@ -662,6 +674,7 @@ fn push_lidar(scene: &mut RenderScene, city: &PlateauCity, frame: &FrameRecord) 
 /// near the ground to white up the facades.
 fn push_lidar3d(scene: &mut RenderScene, frame: &FrameRecord) {
     let mut bands: [SolidMesh; 3] = Default::default();
+    let half = if cinematic() { 0.032 } else { 0.07 };
     for (i, point) in frame.scan3d.iter().enumerate() {
         if i % 2 != 0 {
             continue;
@@ -674,7 +687,7 @@ fn push_lidar3d(scene: &mut RenderScene, frame: &FrameRecord) {
         } else {
             2
         };
-        bands[band].box_at(pv(*point), Vec3::splat(0.07), Quat::IDENTITY);
+        bands[band].box_at(pv(*point), Vec3::splat(half), Quat::IDENTITY);
     }
     for (mesh, (colour, glow)) in bands.into_iter().zip([
         ([40, 230, 255], [0.15, 0.8, 1.0]),
@@ -749,50 +762,20 @@ fn push_ghost(
     );
 }
 
-/// Pedestrians: a body and a head each, in a few clothing colours.
-fn push_people(
-    scene: &mut RenderScene,
-    city: &PlateauCity,
-    streets: &Streets,
-    frame: &FrameRecord,
-) {
-    const CLOTHES: [[u8; 3]; 4] = [[40, 45, 60], [150, 40, 40], [220, 215, 200], [60, 90, 70]];
-    let mut bodies: [SolidMesh; 4] = Default::default();
-    let mut heads = SolidMesh::default();
-    for (i, &(px, py)) in frame.movers.people.iter().enumerate() {
-        let z = city.ground_m(px, py) + streets.surface_m(px, py);
-        bodies[i % CLOTHES.len()].box_at(
-            p(px, py, z + 0.75),
-            Vec3::new(0.22, 0.75, 0.15),
-            Quat::IDENTITY,
-        );
-        heads.box_at(p(px, py, z + 1.6), Vec3::splat(0.11), Quat::IDENTITY);
+/// A dark ellipse on the ground under something: the city's shadow map is
+/// too coarse to ground people and cars.
+fn spot(mesh: &mut SolidMesh, at: Vec3, yaw_rad: f64, (a, b): (f64, f64)) {
+    let turn = Quat::from_rotation_y(yaw_rad);
+    let rim = |k: i32| {
+        let (s, c) = (TAU * f64::from(k) / 20.0).sin_cos();
+        // A squarer outline than an ellipse's.
+        let round = |v: f64| v.signum() * v.abs().powf(0.6);
+        at + turn * Vec3::new(a * round(c), 0.012, b * round(s))
+    };
+    let centre = at + Vec3::Y * 0.012;
+    for k in 0..20 {
+        mesh.triangle([centre, rim(k + 1), rim(k)], Vec3::Y);
     }
-    for (mesh, colour) in bodies.into_iter().zip(CLOTHES) {
-        push(scene, mesh, linear(colour), 0.8, 0.0, [0.0; 3]);
-    }
-    push(scene, heads, linear([225, 185, 150]), 0.7, 0.0, [0.0; 3]);
-}
-
-/// Vehicles: a body and a darker glasshouse.
-fn push_vehicles(scene: &mut RenderScene, frame: &FrameRecord) {
-    let (mut bodies, mut windows) = (SolidMesh::default(), SolidMesh::default());
-    for v in &frame.movers.vehicles {
-        let rotation = Quat::from_rotation_y(v.yaw_rad);
-        let (hl, hw, hh) = v.half;
-        bodies.box_at(
-            p(v.center.0, v.center.1, v.ground_m + 0.2 + 0.6 * hh),
-            Vec3::new(hl, 0.6 * hh, hw),
-            rotation,
-        );
-        windows.box_at(
-            p(v.center.0, v.center.1, v.ground_m + 0.2 + 1.5 * hh),
-            Vec3::new(0.9 * hl, 0.35 * hh, 0.95 * hw),
-            rotation,
-        );
-    }
-    push(scene, bodies, linear([200, 200, 205]), 0.3, 0.6, [0.0; 3]);
-    push(scene, windows, linear([40, 50, 60]), 0.1, 0.2, [0.0; 3]);
 }
 
 /// Rain streaks around the robot, different every frame (deterministic).
@@ -808,11 +791,11 @@ fn push_rain(scene: &mut RenderScene, frame: &FrameRecord) {
             .wrapping_add(1_442_695_040_888_963_407);
         (state >> 11) as f64 / (1_u64 << 53) as f64
     };
-    for _ in 0..400 {
+    for _ in 0..900 {
         let (dx, dy) = (next() * 50.0 - 25.0, next() * 50.0 - 25.0);
         let z = frame.ground_m + next() * 14.0;
         let (ex, ey) = (frame.truth.x_m + dx, frame.truth.y_m + dy);
-        streaks.beam(p(ex, ey, z), p(ex + 0.05, ey, z + 0.7), 0.025);
+        streaks.beam(p(ex, ey, z), p(ex + 0.04, ey, z + 0.55), 0.012);
     }
     push(
         scene,
@@ -844,7 +827,7 @@ impl Chase {
     fn update(&mut self, frame: &FrameRecord) -> CameraOrbit {
         let heading = frame.truth.yaw_rad;
         let yaw = (-heading.cos()).atan2(heading.sin());
-        let lift = if self.cinematic { 1.8 } else { 3.0 };
+        let lift = if self.cinematic { 1.2 } else { 3.0 };
         let focus = p(frame.truth.x_m, frame.truth.y_m, frame.ground_m + lift);
         if self.initialized {
             let mut delta = yaw - self.yaw;
@@ -864,10 +847,10 @@ impl Chase {
                 cinematic: self.cinematic,
             };
         }
-        // Pitch from the vertical: 1.22 rad puts the camera about 6 m up and
-        // 17 m behind, the horizon in view.
+        // Pitch from the vertical: 1.3 rad puts the camera about 4 m up and
+        // 10 m behind, the horizon in view.
         let (pitch, distance) = if self.cinematic {
-            (1.22, 18.0)
+            (1.3, 10.5)
         } else {
             (0.95, 42.0)
         };
@@ -984,8 +967,85 @@ pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> R
             &image.color.rgba8,
         )?;
     }
-    println!("  wrote 8 previews to {}", dir.display());
+    let mut camera = Camera::new(width, height, 0.7);
+    camera.far_m = 200.0;
+    for (k, (yaw_rad, pitch_rad, distance_m, focus)) in [
+        (0.7, 1.35, 10.0, Vec3::new(1.0, 1.0, -2.0)),
+        (0.5, 1.4, 5.0, Vec3::new(0.6, 0.8, 0.0)),
+        (-0.7, 1.2, 14.0, Vec3::new(0.0, 0.8, -3.0)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let view = CameraOrbit {
+            yaw_rad,
+            pitch_rad,
+            distance_m,
+            focus,
+        }
+        .camera_transform();
+        let eye = view.translation;
+        let scene = lineup(eye)?;
+        let image = backend.render_scene_camera(&camera, &view, &scene, [0.58, 0.70, 0.93, 1.0])?;
+        let path = dir.join(format!("figures_{k}.png"));
+        write_png(&path, width, height, &image.color.rgba8)?;
+    }
+    println!(
+        "  wrote 8 previews and 3 of the figures to {}",
+        dir.display()
+    );
     Ok(())
+}
+
+/// The robot, a row of people and the vehicles on a bare floor.
+fn lineup(eye: Vec3) -> Result<RenderScene> {
+    let mut scene = RenderScene::new();
+    let mut floor = SolidMesh::default();
+    floor.box_at(
+        Vec3::new(0.0, -0.05, 0.0),
+        Vec3::new(40.0, 0.05, 40.0),
+        Quat::IDENTITY,
+    );
+    push(
+        &mut scene,
+        floor,
+        linear([110, 112, 116]),
+        0.9,
+        0.0,
+        [0.0; 3],
+    );
+    let mut figures = Figures::new()?;
+    let mut batch = Batch::default();
+    figures.push_rover(&mut batch, Vec3::new(1.2, 0.0, 1.6), 0.0);
+    let people = |t: f64| -> Vec<(f64, f64)> {
+        (0..10)
+            .map(|k| (f64::from(k) * 0.75 - 3.0 + t, 0.4))
+            .collect()
+    };
+    (0..8).for_each(|k| figures.walk(&people(f64::from(k) * 0.07)));
+    for (i, (x, y)) in people(0.49).into_iter().enumerate() {
+        figures.push_person(&mut batch, i, p(x, y, 0.0), eye, i > 4);
+    }
+    for (id, half, x, y) in [
+        (0, (2.25, 0.9, 0.75), 4.5, 3.4),
+        (5, (2.25, 0.9, 0.75), -0.8, 3.4),
+        (7, (2.25, 0.9, 0.75), -6.0, 3.4),
+        (1, (3.75, 1.15, 1.5), 6.0, 7.5),
+        (0, (5.5, 1.25, 1.6), -4.5, 8.0),
+    ] {
+        figures.push_vehicle(
+            &mut batch,
+            &crate::traffic::VehicleBox {
+                id,
+                center: (x, y),
+                ground_m: 0.0,
+                yaw_rad: 0.0,
+                half,
+            },
+        );
+    }
+    batch.finish(&mut scene);
+    Ok(scene)
 }
 
 /// Renders every `--render-stride`-th recorded frame of the run.
@@ -1025,6 +1085,7 @@ pub(crate) fn render(
         initialized: false,
         cinematic: cinematic(),
     };
+    let mut figures = Figures::new()?;
     // `--render-from S` / `--render-to S`: only the frames of that stretch of
     // the run.
     let seconds = |flag: &str| -> Result<Option<f64>> {
@@ -1055,7 +1116,9 @@ pub(crate) fn render(
     for (k, frame) in frames.step_by(stride.max(1)).enumerate() {
         let orbit = chase.update(frame);
         let mut scene = base_scene.clone();
-        frame_items(&mut scene, &gnss_scene, city, &streets, run, frame);
+        let eye = orbit.camera_transform().translation;
+        let models = (&mut figures, eye);
+        frame_items(&mut scene, &gnss_scene, city, &streets, run, frame, models);
         let image = backend.render_scene_camera(
             &camera,
             &orbit.camera_transform(),
@@ -1123,13 +1186,26 @@ pub(crate) fn render(
 
 #[cfg(test)]
 mod tests {
-    use super::parse_size;
+    use super::{atlas_uv, parse_size, ATLAS_PAD_PX, ATLAS_PX};
 
     #[test]
     fn render_size_is_width_x_height() {
         assert_eq!(parse_size("1280x720"), Some((1280, 720)));
         for wrong in ["1280", "0x720", "1280x", "ax7", "-1x5"] {
             assert_eq!(parse_size(wrong), None, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_photo_is_read_from_its_own_atlas_cell_the_right_way_up() {
+        let cell = 512;
+        let per_row = ATLAS_PX / cell;
+        let slot = per_row + 2; // the second row's third cell
+        for (v, row) in [(1.0, ATLAS_PAD_PX), (0.0, cell - ATLAS_PAD_PX)] {
+            let [x, y] = atlas_uv(slot, cell, [0.0, v]);
+            // The renderer's shader samples at one minus the coordinate.
+            let texel = [x, 1.0 - y].map(|c| (c * ATLAS_PX as f32).round() as u32);
+            assert_eq!(texel, [2 * cell + ATLAS_PAD_PX, cell + row]);
         }
     }
 }
