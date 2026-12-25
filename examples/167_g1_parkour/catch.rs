@@ -20,6 +20,8 @@ const FIRST_S: std::ops::Range<f64> = 0.2..0.45;
 const PAST_M: f64 = 0.1;
 const ASIDE_M: f64 = 0.09;
 const SINKING_M_S: f64 = 0.8;
+/// Later one is taken when it falls slowly, past this.
+const SLOWLY_M: f64 = 0.07;
 /// Another follows when it leaves one foot this far ahead of the other: feet
 /// askew bear only on the strip between them.
 const NEXT_S: std::ops::Range<f64> = 0.04..0.6;
@@ -41,6 +43,12 @@ pub(crate) struct Catch {
 /// Where over the ground the body would come to rest if pressed from there.
 pub(crate) fn tip_of(state: &State) -> Vec3 {
     state.com + state.com_velocity * (LANDING_M / GRAVITY_M_S2).sqrt()
+}
+
+/// Whether the body rests over `stand`.
+pub(crate) fn at_rest(state: &State, stand: Vec3) -> bool {
+    let off = tip_of(state) - stand;
+    off.x.hypot(off.z) < 0.03 && state.com_velocity.length() < 0.08
 }
 
 /// The middles of the soles.
@@ -82,12 +90,14 @@ impl Catch {
         let feet = soles(walker, state);
         let tip = tip_of(state);
         let off = tip - stand;
+        let slowly = into > NEXT_S.end && off.x.hypot(off.z) > SLOWLY_M;
         let needed = if steps == 0 {
             FIRST_S.contains(&into)
                 && state.com_velocity.y > -SINKING_M_S
                 && (off.x.abs() > PAST_M || off.z.abs() > ASIDE_M)
+                || slowly
         } else {
-            NEXT_S.contains(&into) && (feet[1].x - feet[0].x).abs() > ASKEW_M
+            NEXT_S.contains(&into) && (feet[1].x - feet[0].x).abs() > ASKEW_M || slowly
         };
         if !needed || steps >= MOST {
             return None;

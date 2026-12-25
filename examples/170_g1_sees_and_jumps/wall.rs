@@ -10,7 +10,7 @@ use rne_math::Vec3;
 /// Walls the robot can vault: how high over the floor, and how thick. On the
 /// map one looks up to a cell thicker at either face.
 pub const HIGH_M: [f64; 2] = [0.345, 0.465];
-pub const THICK_M: [f64; 2] = [0.11, 0.25];
+pub const THICK_M: [f64; 2] = [0.09, 0.23];
 /// The feet before the hands, which come down on the middle of the top, and
 /// the feet behind them.
 pub const BEFORE_M: f64 = 0.58;
@@ -123,7 +123,8 @@ fn across(eyes: &Eyes, at: Vec3, z: f64) -> Option<Wall> {
         .take_while(|((column, _), expected)| column == expected)
         .map(|((_, top), _)| *top)
         .collect();
-    let (near_x_m, far_x_m) = (x(near), x(near + run.len() as i32));
+    // The near face lies in the first cell, and noise smears it toward the eyes.
+    let (near_x_m, far_x_m) = (x(near + 1), x(near + run.len() as i32));
     let mut tops = run;
     tops.sort_by(f64::total_cmp);
     let top_m = tops[tops.len() / 2];
