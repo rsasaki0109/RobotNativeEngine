@@ -529,10 +529,16 @@ fn frame_items(
     let mut shade = SolidMesh::default();
     for (i, &(px, py)) in frame.movers.people.iter().enumerate() {
         let feet = p(px, py, city.ground_m(px, py) + streets.surface_m(px, py));
+        if (feet.x - eye.x).hypot(feet.z - eye.z) < 1.5 {
+            continue; // walking through the camera
+        }
         figures.push_person(&mut batch, i, feet, eye, frame.rain);
         spot(&mut shade, feet, 0.0, (0.3, 0.24));
     }
     for v in &frame.movers.vehicles {
+        if cinematic() && blocks_view(v, (eye.x, -eye.z), (x, y)) {
+            continue;
+        }
         figures.push_vehicle(&mut batch, v);
         let under = p(v.center.0, v.center.1, v.ground_m);
         spot(&mut shade, under, v.yaw_rad, (v.half.0, v.half.1));
@@ -751,6 +757,21 @@ fn push_ghost(
         0.0,
         [0.7, 0.1, 0.05],
     );
+}
+
+/// Whether a vehicle comes within a meter of the line on the ground from the
+/// camera to the robot: the low camera rides in the traffic, and would show
+/// nothing but its side, or its inside.
+fn blocks_view(v: &crate::traffic::VehicleBox, eye: (f64, f64), robot: (f64, f64)) -> bool {
+    const MARGIN_M: f64 = 1.0;
+    let (sin, cos) = v.yaw_rad.sin_cos();
+    (0..=24).any(|k| {
+        let t = f64::from(k) / 24.0;
+        let dx = eye.0 + (robot.0 - eye.0) * t - v.center.0;
+        let dy = eye.1 + (robot.1 - eye.1) * t - v.center.1;
+        (dx * cos + dy * sin).abs() < v.half.0 + MARGIN_M
+            && (dy * cos - dx * sin).abs() < v.half.1 + MARGIN_M
+    })
 }
 
 /// A dark ellipse on the ground under something: the city's shadow map is
@@ -1221,7 +1242,8 @@ pub(crate) fn render(
 
 #[cfg(test)]
 mod tests {
-    use super::{atlas_uv, parse_size, ATLAS_PAD_PX, ATLAS_PX};
+    use super::{atlas_uv, blocks_view, parse_size, ATLAS_PAD_PX, ATLAS_PX};
+    use crate::traffic::VehicleBox;
 
     #[test]
     fn render_size_is_width_x_height() {
@@ -1242,5 +1264,21 @@ mod tests {
             let texel = [x, 1.0 - y].map(|c| (c * ATLAS_PX as f32).round() as u32);
             assert_eq!(texel, [2 * cell + ATLAS_PAD_PX, cell + row]);
         }
+    }
+
+    #[test]
+    fn a_vehicle_between_the_camera_and_the_robot_blocks_the_view() {
+        let truck = |x: f64, y: f64| VehicleBox {
+            id: 0,
+            center: (x, y),
+            ground_m: 0.0,
+            yaw_rad: 0.0,
+            half: (3.75, 1.15, 1.5),
+        };
+        let (eye, robot) = ((-10.0, 0.0), (0.0, 0.0));
+        assert!(blocks_view(&truck(-12.0, 0.5), eye, robot)); // around the camera
+        assert!(blocks_view(&truck(-5.0, 1.5), eye, robot));
+        assert!(!blocks_view(&truck(-5.0, 3.0), eye, robot)); // in the next lane
+        assert!(!blocks_view(&truck(8.0, 0.0), eye, robot)); // ahead
     }
 }
