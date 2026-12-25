@@ -2,7 +2,7 @@
 """Cut the README montage from the committed demo captures in docs/media.
 
 The montage renders nothing new: every shot is a stretch of a capture that is
-already in the repository, cropped, sometimes sped up, and labelled. The
+already in the repository, cropped, sometimes sped up or slowed, and labelled. The
 `takes/` are 960x540 stretches of `--film` runs of examples 129, 166, 167 and
 168, sharper than those demos' GIFs. Captures
 derived from non-commercial data (KITTI, OverMaps360) are left out on purpose,
@@ -81,6 +81,7 @@ BODY: tuple[Shot | tuple[Shot, Shot, Shot, Shot], ...] = (
     Shot("takes/g1-parkour.mp4", 1.0, 1.2, "G1 parkour, by its motors alone"),
     Shot("takes/g1-parkour.mp4", 4.1, 1.2, "... over the gap"),
     Shot("takes/g1-parkour.mp4", 6.6, 1.1, "... and down again"),
+    Shot("takes/g1-vault.mp4", 0.28, 1.9, "... and over a wall on its hands (slowed)", 0.6),
     Shot("takes/uav-race.mp4", 1.5, 1.6, "Drones race around swinging balls"),
     Shot("takes/loop-race.mp4", 8.3, 1.2, "Past a sliding block, into the loop"),
     Shot("unitree-g1-robosim-native-backflip.gif", 0.55, 1.1, "G1 backflip, no assist forces",

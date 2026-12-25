@@ -20,6 +20,7 @@
   const PUSH_STEP = 5;
   const PUSH_MOST = 40;
   const PUSH_EVERY_S = 3;
+  const PUSH_LATER_S = 0.36;
   /** Withstanding pushes up to this counts as a success. */
   const PUSH_ENOUGH = 15;
 
@@ -54,8 +55,13 @@
   /** For each goal it has 30 s, and three times what the straight way needs at the speed asked for. */
   const GOAL_TIME = { fixedS: 30, straight: 3 };
   const UPSTAIRS = [8.3, 2.4];
+  /** Of a round: to the hall, upstairs and back to the first room. */
+  const ROUND = [[-2.5, -3.0], UPSTAIRS, [-8.0, -2.5]];
+  /** A push of a round that topples it, in N·s, the time it has more for each, and how much later at most a seed makes it. */
+  const TOPPLE = { push: 45, moreS: 20, laterS: 5 };
   // In the house, level in cm: goes to each of the goals (x and y on the course) in turn. people:
   // so many walk around, and it must not touch them. nowhere: the goal cannot be reached, and it has to say so.
+  // round: it knows all the goals from the start, and gets up after a fall. pushes: so many seconds after the start.
   const NAV_TASKS = [
     { name: 'hall', course: 'house', level: 6, speed: 0.5, goals: [[-2.5, -3.0]] },
     { name: 'up-2', course: 'house', level: 2, speed: 0.5, goals: [UPSTAIRS] },
@@ -70,6 +76,9 @@
     { name: 'people-up-10', course: 'house', level: 10, speed: 0.5, people: 3, goals: [UPSTAIRS] },
     { name: 'people-round-trip', course: 'house', level: 8, speed: 0.5, people: 3, goals: [UPSTAIRS, [-8.0, -2.5]] },
     { name: 'nowhere', course: 'house', level: 6, speed: 0.5, goals: [[1.7, -0.2]], nowhere: true },
+    { name: 'round', course: 'house', level: 6, speed: 0.5, goals: ROUND, round: true },
+    { name: 'people-round', course: 'house', level: 6, speed: 0.5, people: 3, goals: ROUND, round: true },
+    { name: 'pushed-round', course: 'house', level: 6, speed: 0.5, goals: ROUND, round: true, pushes: [8, 45] },
   ];
   const TASKS_OF = { gait: TASKS, navigation: NAV_TASKS };
 
@@ -83,7 +92,7 @@
       return ((x ^ (x >>> 14)) >>> 0) / 2 ** 32;
     };
     const within = (most) => (2 * next() - 1) * most;
-    return { start: [within(0.3), within(0.2), within(0.05)], pushDelayS: 0.36 * next() };
+    return { start: [within(0.3), within(0.2), within(0.05)], pushDelayS: PUSH_LATER_S * next() };
   }
 
   const optionsOf = ({ task, seed }) => ({
@@ -114,7 +123,7 @@
         sim.step(n);
         untilAsked -= n;
         status = JSON.parse(sim.status());
-        if (status.phase !== 'up') outcome = status.phase;
+        if (status.phase === 'left' || (status.phase !== 'up' && !task.round)) outcome = status.phase;
         else if (status.finished_s !== null) outcome = 'finished';
         if (status.nav && status.nav.error_m !== null) offs.push(status.nav.error_m);
         if (tick && (await tick(status)) === false) stopped = true;
@@ -134,6 +143,31 @@
           sim.drive(...speeds);
           await go(until += seconds);
         }
+      } else if (task.round) {
+        const pushes = task.pushes || [];
+        let [most, at] = [pushes.length * TOPPLE.moreS, status.position_m];
+        for (const goal of task.goals) {
+          most += GOAL_TIME.fixedS + (GOAL_TIME.straight * Math.hypot(at[0] - goal[0], at[1] - goal[1])) / task.speed;
+          at = goal;
+        }
+        sim.goRound(Float64Array.from(task.goals.flat()), task.speed);
+        status = JSON.parse(sim.status());
+        const over = () => status.round.stops.every((stop) => stop.outcome);
+        const later = (vary(seed).pushDelayS / PUSH_LATER_S) * TOPPLE.laterS;
+        for (const [i, atS] of pushes.entries()) {
+          await go(from + atS + later, over);
+          if (outcome === null && !stopped) sim.push(0, i % 2 ? -TOPPLE.push : TOPPLE.push);
+        }
+        await go(from + most, over);
+        const { stops } = status.round;
+        missed = Math.max(...stops.map((stop) => stop.off_m ?? 0));
+        const bad = stops.findIndex((stop) => stop.outcome !== 'arrived');
+        if (outcome === null) {
+          if (!over()) outcome = 'timeout';
+          else if (bad >= 0) outcome = stops[bad].outcome === 'fell' ? 'fallen' : 'gave_up';
+          else outcome = missed > NEAR_M ? 'elsewhere' : 'finished';
+        }
+        if (bad >= 0) reason = `${bad + 1}: ${stops[bad].reason || stops[bad].outcome || '-'}`;
       } else if (task.goals) {
         for (const goal of task.goals) {
           if (outcome !== null || stopped) break;
@@ -184,7 +218,7 @@
     else success = outcome === (task.nowhere ? 'gave_up' : 'finished') && bumps === 0;
     return {
       task: task.name, seed, gait: link ? 'own' : 'rne', success, outcome, reason, withstood_n_s: withstood, along_m: status.position_m[0], ...tally,
-      ...(task.goals && { person_bumps: bumps, goal_error_m: missed, position_error_m: offs.length ? offs.reduce((a, b) => a + b, 0) / offs.length : null }),
+      ...(task.goals && { person_bumps: bumps, falls: status.falls, goal_error_m: missed, position_error_m: offs.length ? offs.reduce((a, b) => a + b, 0) / offs.length : null }),
     };
   }
 

@@ -124,7 +124,14 @@ fn whole_body(schedule: Schedule, settling_s: f64, duration_s: f64) -> [f64; 4] 
             turn_rad_s,
         };
         let state = plant.state(0);
-        let (torque, _) = trotter.control(&plant.bodies[0], &state, command, &|_, _| 0.0, &[]);
+        let (torque, _) = trotter.control(
+            &plant.bodies[0],
+            &state,
+            Trotter::touching(&plant),
+            command,
+            &|_, _| 0.0,
+            &[],
+        );
         plant.step(&[torque]);
         quality.sample(&plant.sim, t);
     }
@@ -197,6 +204,6 @@ mod tests {
         assert!(tilt < 1.0, "{tilt} deg");
         assert!(ripple < 6.0, "{ripple} mm");
         assert!(speed < 0.1, "{speed} m/s");
-        assert!(slip < 0.1, "{slip} m/s");
+        assert!(slip < 0.02, "{slip} m/s");
     }
 }

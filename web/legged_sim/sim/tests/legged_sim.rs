@@ -2,6 +2,7 @@ use rne_legged_sim::course::{self, Kind};
 use rne_legged_sim::nav::State;
 use rne_legged_sim::own::{about, ImuSample, Reply, GROUND};
 use rne_legged_sim::own_nav::{self, Progress, Task};
+use rne_legged_sim::round::{Outcome, Round};
 use rne_legged_sim::sim::{Options, Phase, Sim, Status};
 use rne_locomotion::go2_learning::terrain_height_m;
 use rne_math::Vec3;
@@ -659,4 +660,90 @@ fn walking_into_someone_counts_and_people_are_in_the_house_only() {
         sim.step(50).unwrap();
         bumps = sim.status().unwrap().person_bumps;
     }
+}
+
+/// Goes on until the round is over, or `limit_s` have passed; pushes at `pushes_s`.
+fn round_off(sim: &mut Sim, pushes_s: &[f64], limit_s: f64) -> Status {
+    let mut pushes = pushes_s.iter().peekable();
+    loop {
+        sim.step(50).unwrap();
+        let status = sim.status().unwrap();
+        if pushes.next_if(|&&at_s| status.time_s >= at_s).is_some() {
+            sim.push([0.0, 45.0]);
+        }
+        let is_over = status.round.as_ref().is_some_and(Round::is_over);
+        if is_over || status.time_s > limit_s || status.phase == Phase::Left {
+            return status;
+        }
+    }
+}
+
+#[test]
+fn a_round_goes_on_after_a_fall_and_past_a_place_without_a_way() {
+    let mut sim = sim(Kind::House, 6.0);
+    assert!(!sim.go_round(&[], 0.5));
+    // The second one is inside a block.
+    assert!(sim.go_round(&[[-2.5, -3.0], [1.7, -0.2]], 0.5));
+    assert!(sim.add_place([-8.0, -2.5], 0.5));
+    let status = round_off(&mut sim, &[8.0], 150.0);
+    let stops = status.round.unwrap().stops;
+    let outcomes: Vec<_> = stops.iter().map(|stop| stop.outcome.unwrap()).collect();
+    let expected = [Outcome::Arrived, Outcome::NoWay, Outcome::Arrived];
+    assert_eq!(outcomes, expected, "{stops:?}");
+    assert_eq!([status.falls, stops[0].falls], [1, 1], "{stops:?}");
+    assert!(stops[0].off_m.unwrap() < 0.4 && stops[2].off_m.unwrap() < 0.4);
+    // It found itself on the map it had, rather than start a new one.
+    assert!(status.nav.unwrap().error_m.unwrap() < 0.3);
+
+    // One more starts a new round, and the arrows end it.
+    assert!(sim.add_place([-7.0, 2.0], 0.5));
+    assert_eq!(sim.status().unwrap().round.unwrap().stops.len(), 1);
+    sim.drive([0.0; 3]);
+    assert!(sim.status().unwrap().round.is_none());
+}
+
+#[test]
+fn it_is_never_set_on_its_feet_in_a_wall() {
+    let mut sim = sim(Kind::House, 6.0);
+    assert!(sim.go_round(&[[-8.0, 2.6]], 0.5));
+    round_off(&mut sim, &[], 30.0);
+    // Along the wall behind it, and then against it.
+    assert!(sim.go_round(&[[-6.0, 2.9]], 0.5));
+    let from_s = sim.status().unwrap().time_s;
+    let status = round_off(&mut sim, &[from_s + 3.0], from_s + 60.0);
+    assert_eq!(status.falls, 1);
+    assert_eq!(
+        status.round.unwrap().stops[0].outcome,
+        Some(Outcome::Arrived)
+    );
+}
+
+#[test]
+fn your_own_navigation_knows_the_whole_round() {
+    let mut sim = sim(Kind::House, 6.0);
+    sim.set_own_nav(true);
+    sim.step(50).unwrap();
+    let start = sim.status().unwrap().nav.unwrap();
+    assert!(sim.go_round(&[[-6.0, 0.0], [-2.5, -3.0]], 0.5));
+    let (info, ..) = sim.own_nav_frame().unwrap();
+    assert_eq!((info.later.len(), info.resets), (1, 0));
+    let first = info.goal.unwrap();
+    assert!(start.goal.is_none() && (info.later[0][1] - first[1] + 3.0).abs() < 0.1);
+    let failed = own_nav::Reply {
+        status: Some(Progress::Failed),
+        reason: Some("too far".into()),
+        ..own_nav::Reply::default()
+    };
+    sim.own_nav_reply(failed).unwrap();
+    sim.step(50).unwrap();
+    let (info, ..) = sim.own_nav_frame().unwrap();
+    assert!(info.later.is_empty() && info.goal != Some(first));
+    let stops = sim.status().unwrap().round.unwrap().stops;
+    assert_eq!(stops[0].reason.as_deref(), Some("too far"));
+    // After a fall it is given the place again.
+    let task = info.task_id;
+    sim.push([0.0, 45.0]);
+    sim.step(1500).unwrap();
+    let (info, ..) = sim.own_nav_frame().unwrap();
+    assert!(info.resets == 1 && info.task_id > task && info.goal.is_some());
 }

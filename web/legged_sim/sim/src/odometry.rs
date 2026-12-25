@@ -106,6 +106,20 @@ impl Odometry {
         self.turning_rad_s = self.attitude * gyro_rad_s;
     }
 
+    /// Takes in the IMU while the robot falls and lies: it turns, and where to is not known.
+    pub fn tumble(&mut self, imu: &ImuSample) {
+        let gyro_rad_s = imu.gyro_rad_s - self.gyro_bias_rad_s;
+        self.attitude = (self.attitude * Quat::from_scaled_axis(gyro_rad_s * DT_S)).normalize();
+    }
+
+    /// It stands on level feet again, and goes on from the place where it fell.
+    pub fn stand(&mut self) {
+        self.attitude = Quat::from_rotation_z(self.pose().yaw_rad);
+        self.velocity_m_s = Vec3::ZERO;
+        self.turning_rad_s = Vec3::ZERO;
+        self.stood_s = [LANDING_S; 4];
+    }
+
     /// The body as the robot itself takes it to be, for a gait. The place and the heading are from the start.
     pub fn state(&self) -> BaseState {
         BaseState {

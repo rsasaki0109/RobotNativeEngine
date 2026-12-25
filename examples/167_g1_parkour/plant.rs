@@ -14,7 +14,7 @@ use std::path::Path;
 
 /// Control rate, and physics steps per control step.
 pub const CONTROL_HZ: f64 = 500.0;
-const PHYSICS_STEPS: usize = 4;
+pub const PHYSICS_STEPS: usize = 4;
 const SOLVER_ITERATIONS: usize = 4;
 
 /// The robot's links stand z-up; the world is y-up.

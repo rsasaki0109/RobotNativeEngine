@@ -2,6 +2,7 @@
 
 use g1_parkour::jump::Style;
 use g1_parkour::stage::{objects_toml, Block, Look};
+use g1_parkour::vault::VaultStyle;
 use g1_parkour::walk::Foothold;
 use rne_math::Vec3;
 
@@ -26,6 +27,12 @@ const STYLES: [[f64; Style::COUNT]; 3] = [
     ],
 ];
 
+/// How the vault is made, found with `--search 4`.
+const VAULT: [f64; VaultStyle::COUNT] = [
+    0.080, 0.526, 0.457, 1.112, 0.616, 1.651, 1.864, 0.945, 3.835, 2.139, 0.775, -0.304, 0.165,
+    -1.601, 0.105, -2.445, 2.779, 0.083, 0.07, 0.143, 0.2, -0.477,
+];
+
 /// One foot put somewhere.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Pace {
@@ -44,6 +51,14 @@ pub(crate) enum Move {
         name: &'static str,
         to: [Foothold; 2],
         style: Style,
+    },
+    /// Over a block, by the hands.
+    Vault {
+        name: &'static str,
+        hands: [Vec3; 2],
+        to: [Foothold; 2],
+        clear_x_m: f64,
+        style: VaultStyle,
     },
     /// Put the right hand on the button.
     Press { button: Vec3 },
@@ -181,7 +196,7 @@ impl Course {
         blocks.push(Block::new(
             "last_deck",
             Look::Deck,
-            [7.16, 8.46],
+            [7.16, 10.06],
             0.0,
             lower,
             [0.16, 1.6],
@@ -216,16 +231,41 @@ impl Course {
             name: "beam",
             paces,
         });
+        // A block to go over with the hands.
+        let wall = lower + 0.42;
+        blocks.push(Block::new(
+            "vault_block",
+            Look::Island,
+            [8.30, 8.46],
+            0.0,
+            wall,
+            [0.42, 0.9],
+        ));
+        moves.push(Move::Vault {
+            name: "vault",
+            hands: [-0.27, 0.27].map(|z| Vec3::new(8.38, wall, z)),
+            to: pair(8.82, lower),
+            clear_x_m: 8.46 + 0.03,
+            style: VaultStyle::from_array(VAULT),
+        });
+        let onward = [(0, 9.04), (1, 9.24), (0, 9.40), (1, 9.40)].map(|(foot, x)| Pace {
+            foot,
+            to: pair(x, lower)[foot],
+        });
         blocks.push(Block::new(
             "pedestal",
             Look::Pedestal,
-            [8.06, 8.30],
+            [9.66, 9.90],
             0.13,
             lower + 0.86,
             [0.86, 0.24],
         ));
+        moves.push(Move::Walk {
+            name: "to the button",
+            paces: onward.to_vec(),
+        });
         moves.push(Move::Press {
-            button: Vec3::new(8.15, lower + 0.90, 0.13),
+            button: Vec3::new(9.75, lower + 0.90, 0.13),
         });
 
         Self {

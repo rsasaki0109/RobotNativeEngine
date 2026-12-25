@@ -92,6 +92,8 @@
   .bench .total th, .bench .total td { border-top: 1px solid var(--line); color: var(--ink); }
   .bench .bad { color: var(--bad); }
   #map { height: 124px; cursor: crosshair; }
+  #stops { font-size: 12px; line-height: 1.5; margin: 4px 0 0; padding-left: 20px; }
+  #stops .good { color: var(--good); } #stops .bad { color: var(--bad); }
   canvas.chart { width: 100%; height: 84px; display: block; background: #0b0d0f; border: 1px solid var(--line); border-radius: 6px; }
   .pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin: 4px 0 6px; }
   .pad button { background: var(--chip); border: 1px solid var(--line); border-radius: 6px; padding: 8px 4px; cursor: pointer; font-size: 13px; touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -127,7 +129,7 @@
 
   <div id="nav" hidden>
     <h2 data-i18n="h-nav">Its own way</h2>
-    <p class="hint" data-i18n="nav-hint">Click the floor or the map to send it there. It finds the way from its LiDAR, legs and IMU alone,
+    <p class="hint" data-i18n="nav-hint">Click the floor or the map to send it there, and other places in turn for a round. It leaves out a place it finds no way to, and after a fall it gets up, finds itself on its map and goes on. It finds the way from its LiDAR, legs and IMU alone,
       mapping as it goes: over steps up to 11 cm, around anything higher. With stairs of 12 cm it looks for the ramp.
     It tells people walking around by how the LiDAR's points move, and goes around them or waits.</p>
     <canvas id="map" class="chart"></canvas>
@@ -136,7 +138,9 @@
       <span><i style="background:#e5655b"></i><span id="l-high" data-i18n="l-high">Too high to step on</span></span>
       <span><i style="background:#f0c05a"></i><span data-i18n="l-way">Its way</span></span>
     </div>
+    <div class="buttons"><button type="button" id="in-turn" class="on" aria-pressed="true" data-i18n="in-turn">Clicks add to the round</button></div>
     <p class="job" id="nav-state" aria-live="polite"></p>
+    <ol id="stops"></ol>
   </div>
 
   <h2 data-i18n="h-drive">Drive</h2>
@@ -191,7 +195,7 @@
   <div class="row"><label for="bench-about" data-i18n="bench-about">Tasks</label>
     <select id="bench-about">
       <option value="gait" data-i18n="ba-gait">Gait (20)</option>
-      <option value="navigation" data-i18n="ba-navigation">Navigation (13)</option>
+      <option value="navigation" data-i18n="ba-navigation">Navigation (16)</option>
     </select></div>
   <div class="row"><label for="bench-runs" data-i18n="bench-runs">Runs of each task</label>
     <select id="bench-runs"><option>1</option><option>3</option><option>5</option></select></div>
@@ -206,9 +210,9 @@
     that grow until it falls. With your own gait connected, it and RNE's walk the same ones. Each run starts a little elsewhere. A
     course succeeds when it reaches the finish in time without a fall; pushes, when it withstands 15 N·s.
     An own gait's run takes a few seconds each.</p>
-  <p class="hint" id="hint-navigation" data-i18n="nav-bench-hint" hidden>Thirteen tasks in the house: to the hall, upstairs with stairs of 2 to 12 cm, fast, there
-    and back, with three people walking around, and to a place that cannot be reached. With your own navigation connected, it and RNE's do the same ones, both on
-    the built-in gait. One succeeds when it says it has arrived within 50 cm of the goal, in time, without a fall and
+  <p class="hint" id="hint-navigation" data-i18n="nav-bench-hint" hidden>Sixteen tasks in the house: to the hall, upstairs with stairs of 2 to 12 cm, fast, there
+    and back, with three people walking around, to a place that cannot be reached, and on a round through three places: alone, among people, and pushed over twice. With your own navigation connected, it and RNE's do the same ones, both on
+    the built-in gait. One succeeds when it says it has arrived within 50 cm of the goal, in time, without a fall (but for the one pushed over) and
     without touching anyone; for the place out of reach, when it gives up. Navigating takes 5 to 30 s for each run.</p>
 
   <h2 data-i18n="h-speed">Speed</h2>
