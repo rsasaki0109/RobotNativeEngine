@@ -2,7 +2,7 @@
 //! the robot's own map and the places it means to step on.
 
 use crate::eyes::{Eyes, CELL_M, SOLE_HALF_M};
-use crate::field::{Field, DECK_M};
+use crate::field::{Stone, DECK_M};
 use g1_parkour::stage::{block_items, tiles, Block};
 use g1_parkour::walk::Foothold;
 use rne_math::{Transform3, Vec3};
@@ -10,7 +10,7 @@ use rne_nav::GridCoord;
 use rne_render::RenderSceneItem;
 
 /// Eye and focus from the robot.
-pub(crate) const SHOT: (Vec3, Vec3) = (Vec3::new(-0.9, 1.05, 2.15), Vec3::new(0.75, -0.45, 0.0));
+pub const SHOT: (Vec3, Vec3) = (Vec3::new(-0.9, 1.05, 2.15), Vec3::new(0.75, -0.45, 0.0));
 
 /// Colors of the map from low to high.
 const COLOURS: [[f32; 3]; 5] = [
@@ -24,10 +24,10 @@ const COLOURS: [[f32; 3]; 5] = [
 /// drawn.
 const HEIGHTS_M: [f64; 3] = [-0.12, 0.12, -0.25];
 
-/// The stones and decks.
-pub(crate) fn field_items(field: &Field) -> Vec<RenderSceneItem> {
+/// Stones as they are drawn.
+pub fn field_items(stones: &[Stone]) -> Vec<RenderSceneItem> {
     let mut items = Vec::new();
-    for stone in &field.stones {
+    for stone in stones {
         let turn = stone.rotation();
         let block = Block {
             name: stone.name.clone(),
@@ -47,16 +47,16 @@ pub(crate) fn field_items(field: &Field) -> Vec<RenderSceneItem> {
 
 /// The map as drawn last.
 #[derive(Debug, Default)]
-pub(crate) struct Overlay {
+pub struct Overlay {
     map: Vec<RenderSceneItem>,
     /// Whether the robot has seen more since.
-    pub(crate) stale: bool,
+    pub stale: bool,
 }
 
 impl Overlay {
     /// The map, and the places of the feet: where they are or are going, and
     /// the steps `meant` to follow.
-    pub(crate) fn items(
+    pub fn items(
         &mut self,
         eyes: &Eyes,
         stance: &[Foothold; 2],

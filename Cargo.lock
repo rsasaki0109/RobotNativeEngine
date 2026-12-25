@@ -1657,6 +1657,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "g1_sees_and_jumps"
+version = "0.4.2"
+dependencies = [
+ "g1_parkour",
+ "g1_stepping_stones",
+ "rne_core",
+ "rne_math",
+]
+
+[[package]]
 name = "g1_sim2sim"
 version = "0.4.2"
 dependencies = [
