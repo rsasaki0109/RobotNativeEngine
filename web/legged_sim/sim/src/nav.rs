@@ -6,6 +6,7 @@
 //! Everything is in the map's frame: level, with its origin on the ground below the body at the
 //! start and x along its heading then. The robot does not know where in the world that is.
 
+use crate::movers::{Mover, Movers};
 use crate::odometry::Odometry;
 use crate::own::{Frame, ImuSample};
 use rne_locomotion::Quadruped;
@@ -74,6 +75,33 @@ const STALL_S: f64 = 15.0;
 /// A way longer by this is another one, and gets time of its own, up to so many times.
 const DETOUR_M: f64 = 1.0;
 const MOST_DETOURS: u32 = 6;
+/// What stands so much higher than the ground seen there before is not ground, in metres.
+const NEW_M: f64 = 0.25;
+/// Height of the body over the ground, about, and how far off it looks for what moves, in metres.
+const STANDING_M: f64 = 0.3;
+const MOVER_RANGE_M: f64 = 6.0;
+/// The points this near to its middle are its own, in metres.
+const MOVER_FEET_M: f64 = 0.4;
+/// Ground seen in so many frames, and nothing above it, where something was: that is gone.
+const GONE_FRAMES: u8 = 5;
+const GONE_M: f32 = 0.15;
+/// The way keeps this far from the middle of what moves, and rather this far.
+const MOVER_CLEAR_M: f64 = 0.55;
+const MOVER_ROOM_M: f64 = 1.0;
+const MOVER_COST: u8 = 120;
+/// It plans around where what moves will be up to this much later, in seconds.
+const MOVER_AHEAD_S: f64 = 1.0;
+/// It stops for what would come this near within so many seconds.
+const KEEP_OFF_M: f64 = 0.7;
+const LOOK_AHEAD_S: f64 = 2.0;
+/// Rather than so much further around something that moves, it waits for it to go, in metres.
+const WORTH_M: f64 = 3.0;
+/// On steps higher than this it does not turn round for it either, in metres.
+const STEEP_STEP_M: f32 = 0.08;
+/// With something moving around, it plans this often.
+const PLAN_AMONG_S: f64 = 0.5;
+/// With something moving around, it takes so much longer without getting nearer before it is stuck.
+const WAIT_S: f64 = 45.0;
 
 /// What navigation is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -101,6 +129,8 @@ struct Cell {
     variance_m2: f32,
     /// Points in it.
     count: u32,
+    /// Frames in which only something lower was seen here, since the last other one.
+    lower: u8,
 }
 
 /// The navigator.
@@ -128,6 +158,9 @@ pub struct Nav {
     /// Least way left so far, and when that was.
     least: (f64, f64),
     detours: u32,
+    /// How long it has waited for something to go, without getting nearer.
+    waited_s: f64,
+    movers: Movers,
     command: [f64; 3],
     /// Points of the last whole frame, in the map's frame.
     shown: Vec<Vec3>,
@@ -165,6 +198,8 @@ impl Nav {
             looked_again: false,
             least: (f64::INFINITY, 0.0),
             detours: 0,
+            waited_s: 0.0,
+            movers: Movers::default(),
             command: [0.0; 3],
             shown: Vec::new(),
         }
@@ -185,6 +220,7 @@ impl Nav {
         self.looked_again = false;
         self.least = (f64::INFINITY, self.time_s);
         self.detours = 0;
+        self.waited_s = 0.0;
         self.command = [0.0; 3];
     }
 
@@ -235,6 +271,11 @@ impl Nav {
         self.path.as_ref().map_or(&[], Path2d::waypoints)
     }
 
+    /// What moves around it.
+    pub fn movers(&self) -> &[Mover] {
+        self.movers.around()
+    }
+
     /// The LiDAR's last frame.
     pub fn points(&self) -> &[Vec3] {
         &self.shown
@@ -268,8 +309,9 @@ impl Nav {
 
     /// Matches the walls and maps the ground with the points of the last [`FRAME_S`].
     fn take_frame(&mut self) {
-        let points = std::mem::take(&mut self.gathered);
+        let mut points = std::mem::take(&mut self.gathered);
         let odometry = self.odometry.pose();
+        let moving = self.take_movers(&mut points);
         let due = self.keyframe.is_none_or(|(last, at_s)| {
             let moved = last.inverse().compose(odometry);
             moved.x_m.hypot(moved.y_m) > KEYFRAME_M
@@ -318,7 +360,107 @@ impl Nav {
                 cell.count = cell.count.saturating_add(1);
             }
         }
+        self.clear_gone(&points);
+        points.extend(moving);
         self.shown = points;
+    }
+
+    /// Takes the points of what moves out, and gives them in the map's frame.
+    fn take_movers(&mut self, points: &mut Vec<Vec3>) -> Vec<Vec3> {
+        let to_map = self.map_from_odometry();
+        let here = to_map.compose(self.odometry.pose());
+        let feet_m = self.odometry.position_m.z + self.lift_m - STANDING_M;
+        // What is above the ground, with its place in `points`.
+        let (mut upright, mut of) = (Vec::new(), Vec::new());
+        for (i, point) in points.iter().enumerate() {
+            let flat = to_map.transform_point(Vec3::new(point.x, point.y, 0.0));
+            let at = Vec3::new(flat.x, flat.y, point.z + self.lift_m);
+            if (at.x - here.x_m).hypot(at.y - here.y_m) > MOVER_RANGE_M {
+                continue;
+            }
+            let Some(index) = index(at) else {
+                continue;
+            };
+            let known = self.cells[index].count >= 3;
+            let ground_m = if known {
+                f64::from(self.cells[index].height_m).min(feet_m + NEW_M)
+            } else {
+                feet_m
+            };
+            if at.z - ground_m > NEW_M {
+                upright.push((at, known && !self.is_low(index, at.z)));
+                of.push(i);
+            }
+        }
+        let moves = self.movers.see(&upright, self.time_s, FRAME_S);
+        let mut moving = Vec::new();
+        let mut keep = vec![true; points.len()];
+        for (((at, _), i), moves) in upright.into_iter().zip(of).zip(moves) {
+            if moves {
+                keep[i] = false;
+                moving.push(at);
+            }
+        }
+        // What is low by its feet is not the ground either.
+        let of_mover = |point: &Vec3| {
+            let at = to_map.transform_point(Vec3::new(point.x, point.y, 0.0));
+            let near = |mover: &Mover| (mover.at - at).length() < MOVER_FEET_M;
+            self.movers.around().iter().any(near)
+        };
+        let mut keep = keep.into_iter();
+        points.retain(|point| keep.next().unwrap_or(true) && !of_mover(point));
+        moving
+    }
+
+    /// Whether the map has only what is well below `height_m` at a cell and next to it, where an
+    /// error of the position may put it.
+    fn is_low(&self, index: usize, height_m: f64) -> bool {
+        let columns = CELLS[0];
+        let (row, column) = (index / columns, index % columns);
+        let low = |index: usize| {
+            let cell = self.cells[index];
+            cell.count == 0 || height_m - f64::from(cell.height_m) > NEW_M
+        };
+        (1..CELLS[1] - 1).contains(&row)
+            && (1..columns - 1).contains(&column)
+            && (row - 1..=row + 1)
+                .flat_map(|row| (column - 1..=column + 1).map(move |column| row * columns + column))
+                .all(low)
+    }
+
+    /// Takes what is no longer there off the map: where it was, only the ground is seen now.
+    fn clear_gone(&mut self, points: &[Vec3]) {
+        let here = self.pose();
+        // The highest point of the frame in each cell that has one below the map there.
+        let mut below: Vec<(usize, f32)> = Vec::new();
+        for point in points {
+            if (point.x - here.x_m).hypot(point.y - here.y_m) > GROUND_RANGE_M {
+                continue;
+            }
+            let Some(index) = index(*point) else {
+                continue;
+            };
+            let cell = &mut self.cells[index];
+            if point.z as f32 > cell.height_m - GONE_M {
+                cell.lower = 0;
+            } else {
+                below.push((index, point.z as f32));
+            }
+        }
+        below.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+        below.dedup_by_key(|(index, _)| *index);
+        for (index, height_m) in below {
+            let cell = &mut self.cells[index];
+            cell.lower += 1;
+            if cell.lower >= GONE_FRAMES {
+                *cell = Cell {
+                    height_m,
+                    variance_m2: (HEIGHT_SIGMA_M[0] as f32).powi(2),
+                    count: 2,
+                    lower: 0,
+                };
+            }
+        }
     }
 
     /// The walls as a flat scan around the body.
@@ -469,7 +611,8 @@ impl Nav {
         }
     }
 
-    fn plan(&mut self, goal: Vec3) -> Result<Path2d, PlanError> {
+    /// Plans a way to the goal, around what moves too if `around`.
+    fn plan(&mut self, goal: Vec3, around: bool) -> Result<Path2d, PlanError> {
         let steps = self.steps();
         let blocked = Self::blocked(&steps);
         let mut grid = empty_grid();
@@ -500,6 +643,9 @@ impl Nav {
                 costmap.apply_cost(cell, ROUGH_COST);
             }
         }
+        if around {
+            self.keep_off(&mut costmap);
+        }
         let here = self.pose();
         let start = nearest_free(&costmap, Vec3::new(here.x_m, here.y_m, 0.0))
             .ok_or(PlanError::StartBlocked)?;
@@ -523,6 +669,75 @@ impl Nav {
         Ok(kept.unwrap_or(found))
     }
 
+    /// Closes the ground around what moves, and where it is about to be.
+    fn keep_off(&self, costmap: &mut Costmap) {
+        let reach = (MOVER_ROOM_M / CELL_M) as isize;
+        for mover in self.movers.around() {
+            for part in 0..=2 {
+                let at = mover.after(MOVER_AHEAD_S * f64::from(part) / 2.0);
+                let Some(middle) = costmap.world_to_grid(at) else {
+                    continue;
+                };
+                for y in -reach..=reach {
+                    for x in -reach..=reach {
+                        let away = CELL_M * (x as f64).hypot(y as f64);
+                        let cost = if away < MOVER_CLEAR_M {
+                            COST_LETHAL
+                        } else if away < MOVER_ROOM_M {
+                            MOVER_COST
+                        } else {
+                            continue;
+                        };
+                        let cell = GridCoord {
+                            x: middle.x + x,
+                            y: middle.y + y,
+                        };
+                        if costmap.contains(cell) {
+                            costmap.apply_cost(cell, cost);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The highest step of the path under the hind feet, the body and what comes next.
+    fn highest_step(&self, path: &Path2d, along_m: f64) -> f32 {
+        (-4..=8)
+            .filter_map(|k| path.point_at_distance(along_m + f64::from(k) * 0.08))
+            .filter_map(index)
+            .map(|index| self.steps[index])
+            .fold(0.0, f32::max)
+    }
+
+    /// Whether it stands on steps on which it had better not turn round.
+    fn on_steep_steps(&self) -> bool {
+        let here = self.pose();
+        self.path.as_ref().is_some_and(|path| {
+            path.closest_point(Vec3::new(here.x_m, here.y_m, 0.0))
+                .is_some_and(|at| self.highest_step(path, at.arc_length_m) > STEEP_STEP_M)
+        })
+    }
+
+    /// Whether going along the path from `along_m` at `speed_m_s` would bring it too near to
+    /// something that moves.
+    fn meets(&self, path: &Path2d, along_m: f64, speed_m_s: f64) -> bool {
+        let here = self.pose();
+        let here = Vec3::new(here.x_m, here.y_m, 0.0);
+        self.movers.around().iter().any(|mover| {
+            // One that is too near already must not get nearer.
+            let least = KEEP_OFF_M.min((mover.at - here).length() - 0.02);
+            (1..=8).any(|part| {
+                let ahead_s = LOOK_AHEAD_S * f64::from(part) / 8.0;
+                let at = path
+                    .point_at_distance(along_m + speed_m_s * ahead_s)
+                    .unwrap_or(here);
+                let at = Vec3::new(at.x, at.y, 0.0);
+                (mover.after(ahead_s) - at).length() < least
+            })
+        })
+    }
+
     /// Plans anew if it is time, and follows the path.
     fn steer(&mut self) {
         self.command = [0.0; 3];
@@ -531,14 +746,31 @@ impl Nav {
         };
         self.plan_in_s -= FRAME_S;
         if self.plan_in_s <= 0.0 {
-            self.plan_in_s = PLAN_S;
-            match self.plan(goal) {
+            let among = !self.movers.around().is_empty();
+            self.plan_in_s = if among { PLAN_AMONG_S } else { PLAN_S };
+            // Where something stands in the only way, or the way around it is long, it goes there and waits.
+            let steep = self.on_steep_steps();
+            let kept = self.path.clone();
+            let mut found = self.plan(goal, true);
+            if among {
+                self.path = kept;
+                let straight = self.plan(goal, false);
+                let far = |path: &Path2d| {
+                    straight
+                        .as_ref()
+                        .is_ok_and(|other| path.length_m() > other.length_m() + WORTH_M)
+                };
+                if steep || found.as_ref().map_or(true, far) {
+                    found = straight;
+                }
+            }
+            match found {
                 Ok(path) => {
                     self.no_way_s = 0.0;
                     self.path = Some(path);
                 }
                 Err(_) => {
-                    self.no_way_s += PLAN_S;
+                    self.no_way_s += self.plan_in_s;
                     self.path = None;
                 }
             }
@@ -568,31 +800,42 @@ impl Nav {
             self.path = None;
             return;
         }
+        // What moves makes it wait, and go other ways.
+        if !self.movers.around().is_empty() && self.waited_s < WAIT_S {
+            self.waited_s += FRAME_S;
+            self.least.1 += FRAME_S;
+        }
         let detour = left > self.least.0 + DETOUR_M && self.detours < MOST_DETOURS;
         self.detours += u32::from(detour);
         if left < self.least.0 - 0.05 || detour {
             self.least = (left, self.time_s);
+            self.waited_s = 0.0;
         } else if self.time_s - self.least.1 > STALL_S {
             self.state = State::Stuck;
             self.path = None;
             return;
         }
-        // Under the hind feet, the body and what comes next.
-        let high = (-4..=8).any(|k| {
-            let along = path.point_at_distance(closest.arc_length_m + f64::from(k) * 0.08);
-            let step = along.and_then(index).map(|index| self.steps[index]);
-            step.is_some_and(|step| step > CAREFUL_STEP_M)
-        });
+        let most = if self.highest_step(path, closest.arc_length_m) > CAREFUL_STEP_M {
+            CAREFUL_M_S
+        } else {
+            f64::INFINITY
+        };
         let aim = path
             .point_at_distance(closest.arc_length_m + LOOKAHEAD_M)
             .unwrap_or(end);
         let ahead = here.inverse_transform_point(aim);
         let off = ahead.y.atan2(ahead.x);
-        let most = if high { CAREFUL_M_S } else { f64::INFINITY };
         let speed = self
             .speed_m_s
             .min(most)
             .min(0.15 + 0.8 * (end - at).length());
+        let speed = [1.0, 0.5]
+            .map(|share| share * speed)
+            .into_iter()
+            .find(|speed| !self.meets(path, closest.arc_length_m, *speed));
+        let Some(speed) = speed else {
+            return;
+        };
         // Turns on the spot first if the way leads elsewhere.
         let forward = speed * ((off.cos() - 0.5) * 2.0).max(0.0);
         self.command = [

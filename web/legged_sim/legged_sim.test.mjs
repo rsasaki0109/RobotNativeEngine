@@ -216,6 +216,19 @@ test('the evaluation of a navigation goes by the truth', { skip: !built || !have
   });
 });
 
+test('people walk around in the house, and touching one fails a run', { skip: !built }, async () => {
+  const run = await evaluate({ task: navTask('people-hall') });
+  assert.ok(run.success && run.person_bumps === 0, JSON.stringify(run));
+  const seen = [];
+  await evaluate({ task: navTask('people-hall') }, { tick: (s) => { seen.push(s.people); return s.time_s < 3; } });
+  assert.ok(seen.every((people) => people.length === 3 && people.every((p) => p.soles_m.length === 2)));
+  assert.notDeepEqual(seen[0], seen.at(-1));
+  const table = bench.markdown([{ ...run, success: false, person_bumps: 1 }]);
+  assert.match(table, /- RNE, people-hall, seed 1: finished after .* from the goal, walked into someone/);
+  const alone = await evaluate({ task: navTask('hall') }, { tick: (s) => { seen.push(s.people); return s.time_s < 1; } });
+  assert.ok(alone === null && seen.at(-1).length === 0);
+});
+
 const navTask = (name) => bench.NAV_TASKS.find((x) => x.name === name);
 const task = (name) => bench.TASKS.find((x) => x.name === name);
 const evaluate = (item, more) => bench.run({ LeggedSim: api.LeggedSim, item: { seed: 1, own: false, ...item }, ...more });
