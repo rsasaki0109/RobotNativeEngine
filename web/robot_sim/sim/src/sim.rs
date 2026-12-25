@@ -64,7 +64,7 @@ pub struct Sim {
     pub(crate) pads: Pads,
     /// Squeezes by what the pads feel, while something not known is grasped.
     pub(crate) feel: Option<Feel>,
-    /// How hard what is held pulled on the pads before it was put down, N.
+    /// How much of what is held the pads carried before it was put down, N.
     pub(crate) weight_n: f32,
     /// How long what is held has been squeezed harder than it bears, seconds.
     crushing_s: f64,
@@ -246,6 +246,7 @@ impl Sim {
             let time_s = self.time_s();
             self.perception
                 .on_depth(&depth, self.autonomy.estimate, time_s);
+            self.autonomy.drive_around(self.perception.on_floor());
             self.depth = Some(depth);
             self.depth_count += 1;
             let own_arm = (self.own.as_ref()).is_some_and(|o| matches!(o.task, OwnTask::Job(_)));

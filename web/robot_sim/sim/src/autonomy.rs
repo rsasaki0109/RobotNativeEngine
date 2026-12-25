@@ -64,6 +64,8 @@ const PULLED_IN_M: f64 = 0.015;
 const PULL_LIMIT_S: f64 = 4.0;
 /// Depth points between these heights above the floor are obstacles for the base.
 const OBSTACLE_MIN_Z: f32 = 0.06;
+/// About how far a thing on the floor reaches from its middle.
+const LYING_R_M: f64 = 0.05;
 const OBSTACLE_MAX_Z: f32 = 1.1;
 /// Log-odds for the depth layer: a hit counts more than a sighting of the floor.
 const DEPTH_HIT: f64 = 0.9;
@@ -144,6 +146,8 @@ pub struct Autonomy {
     viewed: Vec<bool>,
     /// The SLAM grid with the obstacle layer on top, and its costmap.
     merged: OccupancyGrid,
+    /// Things lying on the floor, map frame: too low for the LiDAR, but not to be driven over.
+    lying: Vec<[f64; 2]>,
     costmap: Option<Costmap>,
     costmap_dirty: bool,
     pub task: Task,
@@ -251,6 +255,7 @@ impl Autonomy {
             moved: Vec::new(),
             viewed: vec![false; cells * cells],
             merged: grid,
+            lying: Vec::new(),
             costmap: None,
             costmap_dirty: true,
             task: Task::Idle,
@@ -837,6 +842,17 @@ impl Autonomy {
         self.tight = tight;
     }
 
+    /// Drives around these places from now on: where things lie on the floor.
+    pub fn drive_around(&mut self, lying: Vec<[f64; 2]>) {
+        let same = lying.len() == self.lying.len()
+            && (lying.iter().zip(&self.lying))
+                .all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < RESOLUTION_M / 2.0);
+        if !same {
+            self.lying = lying;
+            self.costmap_dirty = true;
+        }
+    }
+
     fn refresh(&mut self) {
         if !self.costmap_dirty {
             return;
@@ -851,6 +867,21 @@ impl Autonomy {
         }
         for &cell in &self.moved {
             merged.apply_occupied(cell, 6.0);
+        }
+        for at in &self.lying {
+            let n = (LYING_R_M / RESOLUTION_M).ceil() as isize;
+            let Some(c) = merged.world_to_grid(Vec3::new(at[0], at[1], 0.0)) else {
+                continue;
+            };
+            for (dx, dy) in (-n..=n).flat_map(|dy| (-n..=n).map(move |dx| (dx, dy))) {
+                if dx * dx + dy * dy <= n * n {
+                    let cell = GridCoord {
+                        x: c.x + dx,
+                        y: c.y + dy,
+                    };
+                    merged.apply_occupied(cell, 6.0);
+                }
+            }
         }
         self.merged = merged;
         self.costmap = Costmap::from_occupancy(&self.merged, &costmap_config(self.margin()))

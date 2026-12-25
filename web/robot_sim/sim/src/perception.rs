@@ -54,6 +54,8 @@ const MOVED_M: f64 = 0.25;
 /// Top-face points are within this of the highest point.
 const TOP_BAND_M: f32 = 0.012;
 const MIN_TOP_PIXELS: usize = 6;
+/// The top of anything seen lower than this is on the floor: tables are higher.
+const FLOOR_TOP_M: f64 = 0.3;
 /// Half the depth of a thing of unknown shape, about.
 const HALF_THING_M: f32 = 0.025;
 
@@ -121,6 +123,16 @@ impl Perception {
                 _ => fresh,
             });
         }
+    }
+
+    /// Where things lie on the floor, map frame.
+    pub fn on_floor(&self) -> Vec<[f64; 2]> {
+        (self.memory.iter().enumerate())
+            .filter(|(k, _)| self.held != Some(*k))
+            .filter_map(|(_, seen)| *seen)
+            .filter(|seen| seen.z_m < FLOOR_TOP_M)
+            .map(|seen| [seen.x_m, seen.y_m])
+            .collect()
     }
 
     /// Puts an object in memory where the robot left it.

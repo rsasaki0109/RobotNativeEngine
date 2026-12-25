@@ -152,12 +152,12 @@ fn points_near(image: &Depth, near: [f32; 2]) -> Vec<[f32; 3]> {
         .collect()
 }
 
-/// Of `points`, those of what stands on the surface at `support` around `near`: the most that hang
-/// together, seen from above, and come close to there.
+/// Of `points`, those of what stands on the surface at `support` around `near`: of all that hang
+/// together, seen from above, the most and the closest to there.
 fn standing(points: Vec<[f32; 3]>, near: [f32; 2], support: f32) -> Option<Vec<[f32; 3]>> {
     let mut left = points;
     left.retain(|p| p[2] > support + OFF_SURFACE_M);
-    let mut best: Vec<[f32; 3]> = Vec::new();
+    let mut best: (f32, Vec<[f32; 3]>) = (0.0, Vec::new());
     while let Some(first) = left.pop() {
         let mut thing = vec![first];
         let mut next = 0;
@@ -173,12 +173,15 @@ fn standing(points: Vec<[f32; 3]>, near: [f32; 2], support: f32) -> Option<Vec<[
                 }
             }
         }
-        let there = (thing.iter()).any(|p| (p[0] - near[0]).hypot(p[1] - near[1]) < NEAR_M);
-        if there && thing.len() > best.len() {
-            best = thing;
+        let off = (thing.iter())
+            .map(|p| (p[0] - near[0]).hypot(p[1] - near[1]))
+            .fold(f32::MAX, f32::min);
+        let score = thing.len() as f32 / (1.0 + (off / NEAR_M).powi(2));
+        if off < 2.0 * NEAR_M && score > best.0 {
+            best = (score, thing);
         }
     }
-    (best.len() >= LEAST_POINTS).then_some(best)
+    (best.1.len() >= LEAST_POINTS).then_some(best.1)
 }
 
 /// Measures the thing that stands near base point `near`, if one does.

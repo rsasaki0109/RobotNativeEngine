@@ -84,6 +84,8 @@ pub struct Pads {
     /// the last step.
     pub pull_n: f32,
     pub slid_m: f32,
+    /// How much of its weight they carry, N; less than none when they press it down on something.
+    pub lift_n: f32,
 }
 
 impl Pads {
@@ -106,7 +108,7 @@ impl Pads {
             .gripper_closed()
             .then(|| items.into_iter().find(|&(i, _)| robot.squeezes(physics, i)))
             .flatten();
-        (self.pull_n, self.slid_m) = (0.0, 0.0);
+        (self.pull_n, self.slid_m, self.lift_n) = (0.0, 0.0, 0.0);
         let Some((item, friction)) = held else {
             self.grip = None;
             return;
@@ -159,6 +161,7 @@ impl Pads {
         self.pull_n = shear.norm() * FREQUENCY * FREQUENCY * mass;
         let force =
             at.rotation * (-(shear * FREQUENCY * FREQUENCY + speed * (2.0 * FREQUENCY)) * mass);
+        self.lift_n = force.z;
         let torque = at.rotation
             * (Vector::y() * (-(twist * FREQUENCY * FREQUENCY + spin * 2.0 * FREQUENCY) * inertia));
         let body = &mut physics.bodies[item];
