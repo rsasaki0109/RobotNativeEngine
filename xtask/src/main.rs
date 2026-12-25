@@ -3994,7 +3994,7 @@ fn venv_python(root: &Path) -> PathBuf {
 fn own_scene_rl_smoke(root: &Path, venv_py: &Path) -> anyhow::Result<()> {
     let project = artifacts_dir(root)?.join("own-scene-rl");
     if project.exists() {
-        std::fs::remove_dir_all(&project)?;
+        fs::remove_dir_all(&project)?;
     }
     let project = project.to_string_lossy().into_owned();
     run_program(

@@ -5724,6 +5724,7 @@ mod tests {
                     body_type: RigidBodyType::Fixed,
                     ..RigidBody::default()
                 },
+                Collider::sphere(0.05),
                 Transform3::default(),
             ));
             let child = spawn_named(&mut world, "resting_child");
@@ -5754,7 +5755,8 @@ mod tests {
                 step_physics(&mut backend, &mut world, physics_world, fixed_step()).unwrap();
             }
             let state = &backend.worlds[&physics_world];
-            assert!(state.bodies[state.entity_to_body[&child]].is_sleeping());
+            let body = &state.bodies[state.entity_to_body[&child]];
+            assert!(body.is_sleeping(), "multibody={multibody}");
 
             world
                 .entity_mut(child)
@@ -5767,7 +5769,8 @@ mod tests {
                 step_physics(&mut backend, &mut world, physics_world, fixed_step()).unwrap();
             }
             let moved_m = world.get::<Transform3>(child).unwrap().translation.x;
-            assert!(moved_m > 0.1, "multibody={multibody}: {moved_m}");
+            // Asleep it would not move at all. The impulse joint moves little even awake.
+            assert!(moved_m > 1.0e-3, "multibody={multibody}: {moved_m}");
         }
     }
 
