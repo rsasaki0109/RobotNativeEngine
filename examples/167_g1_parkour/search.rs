@@ -28,7 +28,7 @@ const START: [(f64, f64, f64); Style::COUNT] = [
 ];
 
 /// Splitmix64, so that a search repeats exactly.
-struct Random(u64);
+pub(crate) struct Random(pub(crate) u64);
 
 impl Random {
     fn unit(&mut self) -> f64 {
@@ -39,7 +39,7 @@ impl Random {
         ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
     }
 
-    fn normal(&mut self) -> f64 {
+    pub(crate) fn normal(&mut self) -> f64 {
         (-2.0 * (1.0 - self.unit()).ln()).sqrt() * (std::f64::consts::TAU * self.unit()).cos()
     }
 }
@@ -51,7 +51,15 @@ fn judge(course: &Course, style: Style, from: [Foothold; 2], to: [Foothold; 2]) 
     let feet = standing_on(&plant.bodies[0], &state, from);
     let ground = from[0].sole.y.min(to[0].sole.y);
     let walker = Walker::new(&plant.bodies[0]);
-    let mut jump = Jump::new(&state, feet, JumpGoal { to, style });
+    let mut jump = Jump::new(
+        &state,
+        feet,
+        JumpGoal {
+            to,
+            clear_x_m: None,
+            style,
+        },
+    );
     let mut most_lean: f64 = 0.0;
     let mut lowest: f64 = 1.0;
     let mut tipping: f64 = 0.0;
@@ -115,7 +123,7 @@ pub(crate) fn run(course: &Course, number: usize, rounds: usize) {
                 }
                 from = *to;
             }
-            Move::Press { .. } => {}
+            Move::Vault { .. } | Move::Press { .. } => {}
         }
     }
     let (to, now) = found.expect("the course has that jump");

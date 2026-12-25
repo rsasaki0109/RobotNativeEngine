@@ -8,4 +8,5 @@ pub mod jump;
 pub mod plant;
 pub mod stage;
 pub mod trot;
+pub mod vault;
 pub mod walk;

@@ -1,7 +1,7 @@
 //! Unitree G1 on a parkour course over water, under whole-body control.
 //!
 //! Six uneven stepping posts, a leap over a gap, a jump up onto a block, a
-//! jump down, a 22 cm beam and a button. The robot is simulated with the
+//! jump down, a 22 cm beam, a vault over a 42 cm wall and a button. The robot is simulated with the
 //! masses, torque, speed and joint limits of its URDF, and only its motors
 //! move it.
 //!
@@ -11,6 +11,9 @@
 //!   tucks the legs in the air, reaches for where the body will come down and
 //!   gives on landing. [`jump::Style`] holds fifteen numbers for how; they
 //!   come from a search that simulates every candidate (`--search 1`).
+//! - Vaulting jumps at the wall, brings both hands down on it, carries the
+//!   body on them while the legs go over between the arms, and lands as
+//!   a jump does. [`vault::VaultStyle`] comes from `--search 4`.
 //! - Every 2 ms one least-squares problem turns these tasks into joint
 //!   torques (`rne_wbc`).
 //!
@@ -23,11 +26,13 @@
 
 mod course;
 mod search;
+mod search_vault;
 
 use course::{Course, Move, Pace};
 use g1_parkour::jump::{Jump, JumpGoal, Style};
-use g1_parkour::plant::{Plant, State, CONTROL_HZ};
+use g1_parkour::plant::{Plant, State, CONTROL_HZ, PHYSICS_STEPS};
 use g1_parkour::stage::{button, render_film, Look, Moment, Recorder};
+use g1_parkour::vault::{self, Vault, VaultGoal};
 use g1_parkour::walk::{self, soles, standing_on, Foothold, Press, Step, WalkPlan, Walker, FEET};
 use rne_math::Vec3;
 use std::path::PathBuf;
@@ -54,6 +59,7 @@ fn scene_path() -> PathBuf {
 /// The robot in its standing posture with its soles on `feet`.
 fn standing_plant(course: &Course, feet: [Foothold; 2]) -> Plant {
     let mut plant = Plant::load(&scene_path());
+    vault::add_contact_shapes(&mut plant);
     for name in FEET {
         assert!(plant.sim.set_named_collider_friction(name, 1.0));
     }
@@ -61,6 +67,10 @@ fn standing_plant(course: &Course, feet: [Foothold; 2]) -> Plant {
         assert!(plant.sim.set_named_collider_friction(&block.name, 1.0));
     }
     walk::set_down(&mut plant, 0, feet);
+    // These shapes exist only once the physics has stepped.
+    for hand in vault::HANDS {
+        assert!(plant.sim.set_named_collider_friction(hand, 1.0));
+    }
     plant
 }
 
@@ -79,10 +89,18 @@ struct Report {
     /// any joint went past its range.
     torque_share: f64,
     speed_share: f64,
-    /// Share of the speed limit in the 30 ms after a landing, when the ground
-    /// turns the ankles and not their motors.
-    landing_speed_share: f64,
+    /// Share of the speed limit where the ground turns the ankles, in the
+    /// 30 ms after a landing, or a block the wrists, as long after a touch, and not their motors.
+    contact_speed_share: f64,
     past_range_rad: f64,
+    /// How long the hands and nothing else touched the course in a vault, and
+    /// their impulse then.
+    on_hands_s: f64,
+    hand_impulse_ns: f64,
+    /// How long a foot touched the block it was to go over.
+    feet_on_wall_s: f64,
+    /// A link other than hands and feet that touched something.
+    bumped: Option<(&'static str, &'static str)>,
 }
 
 struct Fallen;
@@ -99,8 +117,9 @@ struct Runner {
     report: Report,
     /// Lowest ground of the move under way.
     ground_m: f64,
-    /// When the robot last landed.
+    /// When the robot last landed, and when a hand last touched a block.
     landed_s: f64,
+    leant_s: f64,
 }
 
 impl Runner {
@@ -120,6 +139,7 @@ impl Runner {
             report: Report::default(),
             ground_m: course.start[0].sole.y,
             landed_s: f64::NEG_INFINITY,
+            leant_s: f64::NEG_INFINITY,
         }
     }
 
@@ -128,6 +148,24 @@ impl Runner {
             let done = match step {
                 Move::Walk { name, paces } => self.walk(name, paces),
                 Move::Jump { name, to, style } => self.jump(name, *to, *style),
+                Move::Vault {
+                    name,
+                    hands,
+                    to,
+                    clear_x_m,
+                    style,
+                } => {
+                    let (hands, to, clear_x_m, style) = (*hands, *to, *clear_x_m, *style);
+                    self.vault(
+                        name,
+                        VaultGoal {
+                            hands,
+                            to,
+                            clear_x_m,
+                            style,
+                        },
+                    )
+                }
                 Move::Press { button } => self.press(*button),
             };
             if done.is_err() {
@@ -144,6 +182,9 @@ impl Runner {
         self.film.record(&self.plant, state.com, shot(name), || {
             vec![button(top, 0.17, pressed)]
         });
+        if self.plant.touching(&vault::HANDS) {
+            self.leant_s = self.report.seconds;
+        }
         let body = &self.plant.bodies[0];
         let report = &mut self.report;
         for (joint, range) in body.ranges.iter().enumerate() {
@@ -151,8 +192,10 @@ impl Runner {
             let past = (range.lower - q).max(q - range.upper);
             report.past_range_rad = report.past_range_rad.max(past);
             let speed = qd.abs() / range.speed;
-            if report.seconds < self.landed_s + 0.03 {
-                report.landing_speed_share = report.landing_speed_share.max(speed);
+            let wrist = vault::HANDS.contains(&body.joints[joint].as_str());
+            let twisted = wrist && report.seconds < self.leant_s + 0.03;
+            if twisted || report.seconds < self.landed_s + 0.03 {
+                report.contact_speed_share = report.contact_speed_share.max(speed);
             } else {
                 report.speed_share = report.speed_share.max(speed);
             }
@@ -165,6 +208,9 @@ impl Runner {
             return Err(Fallen);
         }
         self.plant.step(&[torque]);
+        if let Some(link) = vault::bumping(&self.plant) {
+            self.report.bumped.get_or_insert((name, link));
+        }
         Ok(())
     }
 
@@ -213,7 +259,15 @@ impl Runner {
         let state = self.plant.state(0);
         let feet = standing_on(&self.plant.bodies[0], &state, self.meant);
         self.ground_m = feet[0].sole.y.min(to[0].sole.y);
-        let mut jump = Jump::new(&state, feet, JumpGoal { to, style });
+        let mut jump = Jump::new(
+            &state,
+            feet,
+            JumpGoal {
+                to,
+                clear_x_m: None,
+                style,
+            },
+        );
         let mut t = 0.0;
         while !jump.done(t) {
             let state = self.plant.state(0);
@@ -229,6 +283,43 @@ impl Runner {
         }
         self.meant = to;
         self.ground_m = to[0].sole.y;
+        self.placed(name);
+        Ok(())
+    }
+
+    fn vault(&mut self, name: &'static str, goal: VaultGoal) -> Result<(), Fallen> {
+        let state = self.plant.state(0);
+        self.ground_m = self.meant[0].sole.y.min(goal.to[0].sole.y);
+        let mut vault = Vault::new(&self.plant.bodies[0], &state, self.meant, goal);
+        let mut t = 0.0;
+        while !vault.done(t) {
+            let state = self.plant.state(0);
+            let touching = self.plant.touching(&FEET);
+            let airborne = vault.airborne();
+            let body = &self.plant.bodies[0];
+            let (torque, _) = vault.control(&self.walker, body, touching, &state, t);
+            if airborne && !vault.airborne() {
+                self.landed_s = self.report.seconds;
+            }
+            let high = soles(body, &state)
+                .iter()
+                .any(|sole| sole.y > self.ground_m + 0.25);
+            if vault.airborne() && touching && high {
+                self.report.feet_on_wall_s += 1.0 / CONTROL_HZ;
+            }
+            if vault.airborne() && !touching && self.plant.touching(&vault::HANDS) {
+                self.report.on_hands_s += 1.0 / CONTROL_HZ;
+                let impulse: f64 = vault::HANDS
+                    .iter()
+                    .map(|hand| self.plant.sim.link_contact_impulse_ns(hand))
+                    .sum();
+                // Of the last of the physics steps.
+                self.report.hand_impulse_ns += impulse * PHYSICS_STEPS as f64;
+            }
+            self.act(name, &state, torque)?;
+            t += 1.0 / CONTROL_HZ;
+        }
+        self.meant = goal.to;
         self.placed(name);
         Ok(())
     }
@@ -263,7 +354,12 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
     if let Some(jump) = number("--search") {
-        search::run(&course, jump, number("--rounds").unwrap_or(5));
+        let rounds = number("--rounds").unwrap_or(5);
+        if jump == 4 {
+            search_vault::run(&course, rounds);
+        } else {
+            search::run(&course, jump, rounds);
+        }
         return std::process::ExitCode::SUCCESS;
     }
     let (gif, film) = (flag("--gif"), flag("--film"));
@@ -272,12 +368,23 @@ fn main() -> std::process::ExitCode {
         println!("{name}: feet within {:.1} cm of their places", 100.0 * off);
     }
     println!(
-        "{:.1} s; at most {:.0}% of a motor's torque and {:.0}% of its speed ({:.0}% as the feet land); {:.3} rad past a joint's range",
+        "{:.1} s; at most {:.0}% of a motor's torque and {:.0}% of its speed ({:.0}% where the ground or a block turns a joint); {:.3} rad past a joint's range",
         report.seconds,
         100.0 * report.torque_share,
         100.0 * report.speed_share,
-        100.0 * report.landing_speed_share,
+        100.0 * report.contact_speed_share,
         report.past_range_rad.max(0.0),
+    );
+    println!(
+        "{:.2} s on the hands alone, which push {:.0} N s; {:.3} s with a foot on the wall; {}",
+        report.on_hands_s,
+        report.hand_impulse_ns,
+        report.feet_on_wall_s,
+        report
+            .bumped
+            .map_or("nothing bumped".into(), |(name, link)| format!(
+                "{link} bumped: {name}"
+            )),
     );
     match (report.fell, report.pressed_m) {
         (Some(name), _) => println!("fell: {name}"),
@@ -301,6 +408,7 @@ fn shot(name: &str) -> (Vec3, Vec3) {
     match name {
         "stepping posts" => (Vec3::new(1.7, 0.45, 2.35), Vec3::new(0.2, -0.2, 0.0)),
         "beam" => (Vec3::new(2.1, 0.45, 1.6), Vec3::new(0.15, -0.2, 0.0)),
+        "vault" | "to the button" => (Vec3::new(0.9, 0.35, 2.7), Vec3::new(0.3, -0.25, 0.0)),
         "button" => (Vec3::new(0.9, 0.55, 2.5), Vec3::new(0.2, -0.05, 0.0)),
         _ => (Vec3::new(0.5, 0.25, 2.9), Vec3::new(0.25, -0.2, 0.0)),
     }
@@ -336,7 +444,9 @@ mod tests {
                         assert!(lies(&pace.to), "{pace:?}");
                     }
                 }
-                Move::Jump { to, .. } => assert!(to.iter().all(lies), "{to:?}"),
+                Move::Jump { to, .. } | Move::Vault { to, .. } => {
+                    assert!(to.iter().all(lies), "{to:?}")
+                }
                 Move::Press { .. } => {}
             }
         }
@@ -347,7 +457,7 @@ mod tests {
         let course = Course::build();
         let (report, _) = Runner::new(&course, false).run(&course);
         assert_eq!(report.fell, None, "{report:?}");
-        assert_eq!(report.placed.len(), 5);
+        assert_eq!(report.placed.len(), 7);
         assert!(
             report.placed.iter().all(|(_, off)| *off < 0.08),
             "{report:?}"
@@ -356,5 +466,9 @@ mod tests {
         assert!(report.torque_share <= 1.0 + 1.0e-9);
         assert!(report.speed_share < 1.05, "{report:?}");
         assert!(report.past_range_rad < 0.02, "{report:?}");
+        assert_eq!(report.bumped, None);
+        assert!(report.on_hands_s > 0.3, "{report:?}");
+        assert!(report.hand_impulse_ns > 50.0, "{report:?}");
+        assert!(report.feet_on_wall_s < 0.03, "{report:?}");
     }
 }
