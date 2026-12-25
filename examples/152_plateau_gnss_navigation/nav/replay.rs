@@ -1,0 +1,428 @@
+//! `--record-trace FILE` writes what a run's localizer was fed (wheels,
+//! GNSS solutions, reduced 3D scans) and the true pose; `--replay
+//! FILE[,FILE...] --variants LIST` feeds it again to localizers with other
+//! settings. The robot walks as it did when recorded, and each scan is matched
+//! once, from the true pose, for all of them, so a replay compares settings in
+//! seconds; a run confirms one.
+
+use super::{build_localizer, Localizer, MapError, RunOptions, ScanWorld, DT_S};
+use crate::lidar3d;
+use crate::plateau::PlateauCity;
+use rne_math::Vec3;
+use rne_nav::Pose2d;
+use rne_slam::{AbsoluteHeadingFix, AbsolutePositionFix, FixKind, GnssDecision, PointCloudMatch};
+use std::io::Write;
+use std::path::PathBuf;
+
+const TICK: u8 = 0;
+const GNSS: u8 = 1;
+const SCAN: u8 = 2;
+
+/// Writes a trace as the run goes.
+pub(super) struct Recorder<W: Write = std::io::BufWriter<std::fs::File>>(W);
+
+impl Recorder {
+    /// The recorder of `--record-trace FILE`, its header written.
+    pub(super) fn from_flag(uses_libgnss: bool, start: Pose2d) -> Option<Self> {
+        let path = std::env::args()
+            .skip_while(|a| a != "--record-trace")
+            .nth(1)?;
+        let file = std::fs::File::create(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        Some(Self::new(
+            std::io::BufWriter::new(file),
+            uses_libgnss,
+            start,
+        ))
+    }
+}
+
+impl<W: Write> Recorder<W> {
+    fn new(to: W, uses_libgnss: bool, start: Pose2d) -> Self {
+        let mut recorder = Self(to);
+        recorder.write(&[
+            f64::from(u8::from(uses_libgnss)),
+            start.x_m,
+            start.y_m,
+            start.yaw_rad,
+        ]);
+        recorder
+    }
+
+    fn write(&mut self, values: &[f64]) {
+        for v in values {
+            self.0.write_all(&v.to_le_bytes()).expect("trace");
+        }
+    }
+
+    pub(super) fn tick(&mut self, v: f64, w: f64, truth: Pose2d) {
+        self.0.write_all(&[TICK]).expect("trace");
+        self.write(&[v, w, truth.x_m, truth.y_m, truth.yaw_rad]);
+    }
+
+    pub(super) fn gnss(
+        &mut self,
+        fix: Option<&AbsolutePositionFix>,
+        heading: Option<&AbsoluteHeadingFix>,
+    ) {
+        self.0.write_all(&[GNSS]).expect("trace");
+        // A missing fix or heading is a NaN time.
+        let f = fix.map_or([f64::NAN; 9], |f| {
+            [
+                f.time_s,
+                f.x_m,
+                f.y_m,
+                f.horizontal_std_m,
+                f.satellites_used as f64,
+                f.hdop,
+                f64::from(u8::from(f.consistent)),
+                f.satellites_excluded as f64,
+                match f.kind {
+                    FixKind::Single => 0.0,
+                    FixKind::Float => 1.0,
+                    FixKind::Fixed => 2.0,
+                },
+            ]
+        });
+        self.write(&f);
+        self.write(&heading.map_or([f64::NAN; 3], |h| [h.time_s, h.yaw_rad, h.yaw_std_rad]));
+    }
+
+    pub(super) fn scan(&mut self, points: &[Vec3]) {
+        self.0.write_all(&[SCAN]).expect("trace");
+        self.write(&[points.len() as f64]);
+        for p in points {
+            self.write(&[p.x, p.y, p.z]);
+        }
+    }
+}
+
+enum Event {
+    Tick(f64, f64, Pose2d),
+    Gnss(Option<AbsolutePositionFix>, Option<AbsoluteHeadingFix>),
+    Scan(Vec<Vec3>),
+}
+
+struct Trace {
+    uses_libgnss: bool,
+    start: Pose2d,
+    events: Vec<Event>,
+}
+
+fn parse(bytes: &[u8]) -> Option<Trace> {
+    let mut at = 0;
+    let mut next = |tag: bool| -> Option<f64> {
+        if tag {
+            at += 1;
+            return bytes.get(at - 1).map(|b| f64::from(*b));
+        }
+        at += 8;
+        Some(f64::from_le_bytes(bytes.get(at - 8..at)?.try_into().ok()?))
+    };
+    let uses_libgnss = next(false)? > 0.5;
+    let start = Pose2d::new(next(false)?, next(false)?, next(false)?);
+    let mut events = Vec::new();
+    while let Some(tag) = next(true) {
+        let mut v = || next(false);
+        events.push(match tag as u8 {
+            TICK => Event::Tick(v()?, v()?, Pose2d::new(v()?, v()?, v()?)),
+            GNSS => {
+                let fix = AbsolutePositionFix {
+                    time_s: v()?,
+                    x_m: v()?,
+                    y_m: v()?,
+                    horizontal_std_m: v()?,
+                    satellites_used: v()? as usize,
+                    hdop: v()?,
+                    consistent: v()? > 0.5,
+                    satellites_excluded: v()? as usize,
+                    kind: match v()? as u8 {
+                        0 => FixKind::Single,
+                        1 => FixKind::Float,
+                        _ => FixKind::Fixed,
+                    },
+                };
+                let heading = AbsoluteHeadingFix {
+                    time_s: v()?,
+                    yaw_rad: v()?,
+                    yaw_std_rad: v()?,
+                };
+                Event::Gnss(
+                    (!fix.time_s.is_nan()).then_some(fix),
+                    (!heading.time_s.is_nan()).then_some(heading),
+                )
+            }
+            _ => {
+                let n = v()? as usize;
+                let points = (0..n).map(|_| Some(Vec3::new(v()?, v()?, v()?)));
+                Event::Scan(points.collect::<Option<_>>()?)
+            }
+        });
+    }
+    Some(Trace {
+        uses_libgnss,
+        start,
+        events,
+    })
+}
+
+/// How a localizer did on a trace.
+#[derive(Default)]
+struct Outcome {
+    errors: Vec<f64>,
+    /// Ticks where the truth lay outside the estimate's 99.7 % ellipse.
+    outside: usize,
+    /// Sum of the claimed position sigma, m.
+    claimed_m: f64,
+    fused_fixes: usize,
+    dead_reckoning: usize,
+    /// The odometry scale calibrated by the end.
+    odometry_scale: f64,
+}
+
+/// Each scan's match, started at the true pose, with that pose.
+fn matches(
+    trace: &Trace,
+    city: &PlateauCity,
+    map: &lidar3d::Map3d,
+) -> Vec<(Pose2d, Option<PointCloudMatch>)> {
+    let mut truth = trace.start;
+    let mut scans = Vec::new();
+    for event in &trace.events {
+        match event {
+            Event::Tick(_, _, at) => truth = *at,
+            Event::Scan(points) => scans.push((truth, points)),
+            Event::Gnss(..) => {}
+        }
+    }
+    let config = lidar3d::match_config();
+    let threads = std::thread::available_parallelism().map_or(1, usize::from);
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = scans
+            .chunks(scans.len().div_ceil(threads).max(1))
+            .map(|part| {
+                scope.spawn(|| {
+                    part.iter()
+                        .map(|&(at, points)| {
+                            let z = city.ground_m(at.x_m, at.y_m) + lidar3d::SENSOR_HEIGHT_M;
+                            (at, map.cloud.match_scan(points, at, z, &config))
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("a matching thread"))
+            .collect()
+    })
+}
+
+/// Prints how far the matches are off, and over what distance they stay
+/// off the same way.
+fn print_matches(matches: &[(Pose2d, Option<PointCloudMatch>)]) {
+    let mut travelled = 0.0;
+    let mut last = matches[0].0;
+    let mut off = Vec::new();
+    for (at, m) in matches {
+        travelled += (at.x_m - last.x_m).hypot(at.y_m - last.y_m);
+        last = *at;
+        if let Some(m) = m.as_ref().filter(|m| lidar3d::acceptable_from(m, *at)) {
+            let yaw = rne_nav::wrap_angle(m.pose.yaw_rad - at.yaw_rad);
+            off.push([travelled, m.pose.x_m - at.x_m, m.pose.y_m - at.y_m, yaw]);
+        }
+    }
+    let n = off.len().max(1) as f64;
+    let mean = |f: fn(&[f64; 4]) -> f64| off.iter().map(f).sum::<f64>() / n;
+    let square = mean(|o| 0.5 * (o[1] * o[1] + o[2] * o[2]));
+    println!(
+        "  {} of {} scans matched, off by {:.2} m per axis and {:.4} rad (RMS)",
+        off.len(),
+        matches.len(),
+        square.sqrt(),
+        mean(|o| o[3] * o[3]).sqrt()
+    );
+    let correlations: Vec<String> = [1.0, 2.0, 5.0, 10.0, 20.0, 40.0]
+        .iter()
+        .map(|&lag| {
+            let (mut sum, mut count, mut b) = (0.0, 0.0_f64, 0);
+            for a in &off {
+                while b < off.len() && off[b][0] < a[0] + lag {
+                    b += 1;
+                }
+                if let Some(o) = off.get(b) {
+                    sum += 0.5 * (a[1] * o[1] + a[2] * o[2]);
+                    count += 1.0;
+                }
+            }
+            format!("{lag:.0} m {:.2}", sum / count.max(1.0) / square)
+        })
+        .collect();
+    println!(
+        "  correlation of that error over the way: {}",
+        correlations.join(", ")
+    );
+}
+
+fn replay(
+    trace: &Trace,
+    matches: &[(Pose2d, Option<PointCloudMatch>)],
+    mut localizer: Localizer,
+) -> Outcome {
+    let mut matches = matches.iter();
+    let mut outcome = Outcome::default();
+    let mut tick = 0_usize;
+    let mut truth = trace.start;
+    let judge = |l: &Localizer, truth: Pose2d, o: &mut Outcome| {
+        let Localizer::Hybrid(h) = l else { return };
+        let p = h.pose();
+        o.errors.push((p.x_m - truth.x_m).hypot(p.y_m - truth.y_m));
+        let (claimed_m, outside) = l.claim(truth).expect("a hybrid");
+        o.outside += usize::from(outside);
+        o.claimed_m += claimed_m;
+        o.dead_reckoning += usize::from(h.source() == rne_slam::LocalizationSource::DeadReckoning);
+    };
+    for event in &trace.events {
+        let t = tick.saturating_sub(1) as f64 * DT_S;
+        match event {
+            Event::Tick(v, w, at) => {
+                if tick > 0 {
+                    judge(&localizer, truth, &mut outcome);
+                }
+                truth = *at;
+                localizer.predict(DT_S, *v, *w);
+                tick += 1;
+            }
+            Event::Gnss(fix, heading) => {
+                let d = localizer.update_gnss(fix.as_ref(), heading.as_ref(), t);
+                outcome.fused_fixes += usize::from(d == Some(GnssDecision::Fused));
+            }
+            Event::Scan(_) => {
+                let m = matches.next().and_then(|(_, m)| m.as_ref());
+                let pose = localizer.pose();
+                if let Localizer::Hybrid(h) = &mut localizer {
+                    let m = m.filter(|m| lidar3d::acceptable_from(m, pose));
+                    h.update_lidar_match(m, t).expect("lidar");
+                }
+            }
+        }
+    }
+    outcome.odometry_scale = localizer.odometry_scale();
+    outcome
+}
+
+/// `--variants` as `SIGMA_M:YAW_RAD:CORRELATION_M:PROCESS` separated by commas.
+fn variants() -> Vec<MapError> {
+    std::env::args()
+        .skip_while(|a| a != "--variants")
+        .nth(1)
+        .unwrap_or_else(|| "0:0:10:0.05".into())
+        .split(',')
+        .map(|v| {
+            let v: Vec<f64> = v.split(':').map(|x| x.parse().expect("number")).collect();
+            MapError {
+                sigma_m: v[0],
+                yaw_sigma_rad: v[1],
+                correlation_m: v[2],
+                process_m2_s: v[3],
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn run(
+    city: &PlateauCity,
+    route: &[(f64, f64)],
+    options: RunOptions,
+    cloud: Option<&lidar3d::Map3d>,
+    traces: &[PathBuf],
+) -> Result<(), String> {
+    let map = cloud.ok_or("--replay needs --lidar3d")?;
+    let world = ScanWorld::new(city, route, &options);
+    let variants = variants();
+    for path in traces {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let trace = parse(&bytes).ok_or_else(|| format!("{}: cut short", path.display()))?;
+        println!("  {}: {} events", path.display(), trace.events.len());
+        let matches = matches(&trace, city, map);
+        print_matches(&matches);
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let lines = std::sync::Mutex::new(Vec::new());
+        std::thread::scope(|scope| {
+            for _ in 0..std::thread::available_parallelism().map_or(1, usize::from) {
+                scope.spawn(|| loop {
+                    let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(&v) = variants.get(k) else { break };
+                    let localizer = build_localizer(
+                        world.map(),
+                        (trace.start, 0.1),
+                        (trace.uses_libgnss, false, true),
+                        options.osm_map_sigma_m,
+                        v,
+                    );
+                    let mut o = replay(&trace, &matches, localizer);
+                    let n = o.errors.len().max(1) as f64;
+                    let rmse = (o.errors.iter().map(|e| e * e).sum::<f64>() / n).sqrt();
+                    o.errors.sort_by(f64::total_cmp);
+                    let line = format!(
+                        "    {:.2} m {:.4} rad {:4.0} m {:.4} m2/s: RMSE {rmse:.3} m, p95 {:.2}, max {:.2}; \
+                         claims {:.2} m, truth outside 99.7 % {:.0} % of the time; {} fixes fused, {:.0} s dead reckoning; odometry scale {:.4}",
+                        v.sigma_m, v.yaw_sigma_rad, v.correlation_m, v.process_m2_s,
+                        o.errors.get((0.95 * n) as usize).copied().unwrap_or(0.0),
+                        o.errors.last().copied().unwrap_or(0.0),
+                        o.claimed_m / n,
+                        100.0 * o.outside as f64 / n,
+                        o.fused_fixes,
+                        o.dead_reckoning as f64 * DT_S,
+                        o.odometry_scale,
+                    );
+                    lines.lock().expect("lines").push((k, line));
+                });
+            }
+        });
+        let mut lines = lines.into_inner().expect("lines");
+        lines.sort();
+        for (_, line) in lines {
+            println!("{line}");
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_trace_reads_back_as_written() {
+        let mut bytes = Vec::new();
+        let at = |x: f64| Pose2d::new(x, 2.0, 0.3);
+        let fix = AbsolutePositionFix {
+            time_s: 5.0,
+            x_m: 1.5,
+            y_m: -2.5,
+            horizontal_std_m: 0.02,
+            satellites_used: 9,
+            hdop: 1.1,
+            consistent: true,
+            satellites_excluded: 1,
+            kind: FixKind::Float,
+        };
+        let mut recorder = Recorder::new(&mut bytes, true, at(1.0));
+        recorder.tick(0.5, -0.1, at(1.1));
+        recorder.gnss(Some(&fix), None);
+        recorder.gnss(None, None);
+        recorder.scan(&[Vec3::new(1.0, 2.0, 3.0), Vec3::new(4.0, 5.0, 6.0)]);
+        let trace = parse(&bytes).expect("whole");
+        assert!(trace.uses_libgnss && trace.start == at(1.0));
+        let [Event::Tick(v, w, truth), Event::Gnss(f, None), Event::Gnss(None, None), Event::Scan(points)] =
+            &trace.events[..]
+        else {
+            panic!("{} events", trace.events.len());
+        };
+        assert_eq!((*v, *w, *truth), (0.5, -0.1, at(1.1)));
+        assert_eq!(*f, Some(fix));
+        assert_eq!(points[1], Vec3::new(4.0, 5.0, 6.0));
+        // One cut short in a record is refused.
+        assert!(parse(&bytes[..bytes.len() - 4]).is_none());
+    }
+}

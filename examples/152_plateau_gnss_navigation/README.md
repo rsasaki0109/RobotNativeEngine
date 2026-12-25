@@ -1467,6 +1467,51 @@ kind of world (`--quick --area shinjuku --lidar3d --beidou --ghost
 It still arrives, but it trusts LiDAR all the way, with no dead reckoning
 and no safety stop: the matches' checks do not notice a map that is off.
 
+**A localizer that allows for it (`--map-error SIGMA_M`).** The hybrid took
+each match for a fresh measurement good to centimetres, five times a
+second. But a wall that is off puts every scan that sees it off the same
+way: in these runs the matches are 0.14-0.26 m off per axis, and more than
+half of that is still there 20 m on. So the estimate grew certain of the
+map's error. With `HybridLocalizerConfig::lidar_map_sigma_m` a match
+carries the map's error once per `lidar_map_correlation_m` travelled
+(20 m here), however many scans that takes, and none while standing. The
+wheels then carry the estimate in between, with their noise set nearer
+what it is, and are calibrated against the matches themselves; the
+estimate, no longer claiming under 0.15 m, had stopped qualifying for it.
+
+`--wall-seed K` draws the walls anew. The settings were chosen on draws 0
+and 1; draws 2 and 3 were not used for that. Nishi-Shinjuku, one seed of the noise,
+"outside" being the share of the time the truth lay outside the 99.7 %
+ellipse the localizer claims:
+
+| Walls | Without: RMSE / max | claims, outside | `--map-error 0.2`: RMSE / max | claims, outside |
+|------|------|------|------|------|
+| draw 0 (tuned on) | 0.41 / 1.48 m | 0.08 m, 65 %* | 0.34 / 0.67 m | 0.24 m, 6 % |
+| draw 2 | 0.25 / 0.71 m | 0.08 m, 44 %* | 0.21 / 0.57 m | 0.23 m, 1 % |
+| draw 3 | 0.28 / 0.81 m | 0.08 m, 48 % | 0.23 / 0.58 m | 0.23 m, 1 % |
+| as mapped | 0.03 / 0.28 m | 0.08 m, 1 %* | 0.12 / 0.44 m | 0.23 m, 1 % |
+
+(* from a replay of the run.) The gain in accuracy is modest: no other sensor
+here says where the walls really are for most of the way (RTK fixes 3 % of
+the time). What changes is that the robot knows. The price is paid where the
+map is exact, 0.12 m instead of 0.03 m, so it stays an option. RTK is not what
+costs that: leaving the fixes out made a replay worse (tried before the wheels'
+calibration was changed). The factor graph does not
+have this yet.
+
+Such settings are compared on recorded runs. `--record-trace FILE` writes
+what the localizer was fed, and `--replay FILE[,FILE...] --variants
+SIGMA_M:YAW_RAD:CORRELATION_M:PROCESS_M2_S,...` (with the run's other flags)
+feeds it to each variant, matching every scan once, and prints how far the
+matches are off and for how long:
+
+```sh
+run="cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
+  --quick --area shinjuku --lidar3d --beidou --pointcloud-map --leafless-map --trunks"
+$run --wall-offsets 0.42 --wall-seed 2 --record-trace target/walls2.trace
+$run --replay target/walls2.trace --variants 0:0:10:0.05,0.2:0.004:20:0.001
+```
+
 The trunks are the next: they are inferred from the crowns, and the world's
 stand exactly where the map has them.
 

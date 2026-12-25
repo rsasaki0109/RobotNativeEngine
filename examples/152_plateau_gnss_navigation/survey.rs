@@ -517,9 +517,18 @@ fn move_walls(triangles: &mut [rne_gnss::MeshTriangle], sigma_m: f64) {
     }
 }
 
-/// A fixed standard normal draw for a side of a building.
+/// A fixed standard normal draw for a side of a building (another set of
+/// draws with `--wall-seed K`).
 fn wall_draw(object: u32, side: u8) -> f64 {
-    let key = u64::from(object) << 3 | u64::from(side);
+    static SEED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    let seed = SEED.get_or_init(|| {
+        std::env::args()
+            .skip_while(|a| a != "--wall-seed")
+            .nth(1)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    });
+    let key = seed << 40 | u64::from(object) << 3 | u64::from(side);
     let u = |salt| crate::lidar3d::unit_hash(key, salt);
     (-2.0 * (1.0 - u(71)).ln()).sqrt() * (std::f64::consts::TAU * u(72)).cos()
 }

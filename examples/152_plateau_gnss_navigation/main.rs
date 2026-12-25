@@ -332,13 +332,24 @@ fn urbannav_mode(data: &Path, beidou: bool) -> Option<Result<(), String>> {
     value("--urbannav").map(|csv| urbannav::run(data, Path::new(&csv)))
 }
 
-fn main() -> Result<(), String> {
-    let data = PathBuf::from(
+/// Where the city model is: `--data DIR`.
+fn data_dir() -> PathBuf {
+    PathBuf::from(
         std::env::args()
             .skip_while(|a| a != "--data")
             .nth(1)
             .unwrap_or_else(|| "target/plateau/tokyo23".to_string()),
-    );
+    )
+}
+
+/// `--replay TRACE[,TRACE...]`: traces written with `--record-trace`.
+fn replay_flag() -> Option<Vec<PathBuf>> {
+    let list = std::env::args().skip_while(|a| a != "--replay").nth(1)?;
+    Some(list.split(',').map(PathBuf::from).collect())
+}
+
+fn main() -> Result<(), String> {
+    let data = data_dir();
     let survey_only = std::env::args().any(|a| a == "--survey");
     let quick = std::env::args().any(|a| a == "--quick");
     let use_lidar3d = std::env::args().any(|a| a == "--lidar3d");
@@ -454,6 +465,10 @@ fn main() -> Result<(), String> {
                 .then(|| city.restyled(glass_from_m, options.weather.rain));
             let mut summary = Vec::new();
             for seed in seeds.clone() {
+                if let Some(traces) = replay_flag() {
+                    nav::replay::run(&city, &route, options, cloud.as_ref(), &traces)?;
+                    return Ok(());
+                }
                 let started = std::time::Instant::now();
                 let options = with_flags(RunOptions {
                     seed,
@@ -911,6 +926,15 @@ fn print_report(label: &str, report: &RunReport, wall_s: f64) {
         report.odometry_scale.0,
         report.odometry_scale.1,
     );
+    if !report.claims.is_empty() {
+        let n = report.claims.len() as f64;
+        println!(
+            "  {:<24} the localizer claims {:.2} m (mean sigma); the truth lay outside its 99.7 % ellipse {:.0} % of the time",
+            "",
+            report.claims.iter().map(|c| c.0).sum::<f64>() / n,
+            100.0 * report.claims.iter().filter(|c| c.1).count() as f64 / n,
+        );
+    }
     if let Some(share) = report.foggy_share {
         println!(
             "  {:<24} fog detector (auto): {:.0} % of the 3D scans taken as in dense fog",

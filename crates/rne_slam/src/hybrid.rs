@@ -67,6 +67,11 @@ const LIDAR_REANCHOR_M: f64 = 2.0;
 /// Consecutive scans of such disagreement before the EKF is re-anchored.
 const LIDAR_REANCHOR_SCANS: usize = 10;
 
+/// Least travel, meters, a point-cloud match counts for against
+/// `lidar_map_correlation_m`: standing, matches still hold the heading
+/// loosely.
+const LIDAR_MAP_MIN_TRAVEL_M: f64 = 0.01;
+
 /// Least travel over the motion-check window for the check to judge, meters.
 const LIDAR_LOCK_MIN_TRAVEL_M: f64 = 0.5;
 
@@ -345,6 +350,22 @@ pub struct HybridLocalizerConfig {
     /// street). Off by default (GNSS takes over whenever `enter_gnss_epochs`
     /// healthy solutions arrive in a row).
     pub lidar_keeps_charge: bool,
+    /// Position error of a point-cloud match that comes from the map, not the
+    /// scan, meters (0 = off): walls stand off a city model's by decimetres.
+    /// The next scan sees the same walls and errs the same way, so a match
+    /// is not a fresh measurement of it: matches carry this error once per
+    /// `lidar_map_correlation_m` travelled, however many scans that takes,
+    /// and none while the robot stands. The gate judges each match by it in
+    /// full. Without it the estimate grows certain of the map's error and
+    /// turns away the RTK fixes that would show it.
+    #[serde(default)]
+    pub lidar_map_sigma_m: f64,
+    /// The same for a match's heading, radians.
+    #[serde(default)]
+    pub lidar_map_yaw_sigma_rad: f64,
+    /// Travel over which the map's error stays the same, meters.
+    #[serde(default = "map_correlation_m")]
+    pub lidar_map_correlation_m: f64,
     /// Variance of a fused AMCL yaw, in rad².
     pub lidar_yaw_variance_rad2: f64,
     /// Odometry forward-velocity variance.
@@ -397,6 +418,10 @@ pub struct HybridLocalizerConfig {
     pub lidar_lost_search_gnss_check_s: f64,
 }
 
+fn map_correlation_m() -> f64 {
+    10.0
+}
+
 fn infinite() -> f64 {
     f64::INFINITY
 }
@@ -447,6 +472,9 @@ impl Default for HybridLocalizerConfig {
             lidar_drop_unmapped_returns: false,
             lidar_unmapped_distance_m: 1.0,
             lidar_motion_check_scans: 0,
+            lidar_map_sigma_m: 0.0,
+            lidar_map_yaw_sigma_rad: 0.0,
+            lidar_map_correlation_m: map_correlation_m(),
             lidar_yaw_variance_rad2: 0.0025,
             odometry_linear_variance: 0.0025,
             odometry_angular_variance: 1.0e-4,
@@ -503,6 +531,9 @@ pub struct HybridLocalizer {
     /// Consecutive scans whose preferred particle-filter match lay metres
     /// from the EKF.
     reanchor_streak: usize,
+    /// Distance the wheels covered since the last fused point-cloud match,
+    /// meters (`lidar_map_sigma_m`).
+    travelled_since_match_m: f64,
     /// Signed distance the wheels covered since the last scan, meters.
     travelled_since_scan_m: f64,
     /// Per recent scan: the wheels' distance so far, and the matched
@@ -549,6 +580,15 @@ pub struct HybridLocalizer {
     gyro_bias_rad_s: f64,
 }
 
+/// Where something other than the wheels puts the robot, and how surely.
+#[derive(Clone, Copy)]
+struct Held {
+    pose: Pose2d,
+    /// The larger per-axis position sigma, meters.
+    sigma_m: f64,
+    yaw_sigma_rad: f64,
+}
+
 impl HybridLocalizer {
     /// Creates an arbiter at a known initial pose, starting in GNSS mode.
     pub fn new(
@@ -573,6 +613,7 @@ impl HybridLocalizer {
             gate_streak: 0,
             lidar_low_streak: 0,
             reanchor_streak: 0,
+            travelled_since_match_m: 0.0,
             travelled_since_scan_m: 0.0,
             motion_history: std::collections::VecDeque::new(),
             travelled_m: 0.0,
@@ -666,6 +707,7 @@ impl HybridLocalizer {
         self.ekf.predict(dt_s)?;
         if linear_m_s.is_finite() && dt_s.is_finite() {
             self.travelled_since_scan_m += linear_m_s * dt_s;
+            self.travelled_since_match_m += (linear_m_s * dt_s).abs();
         }
         if linear_m_s.is_finite() && angular_rad_s.is_finite() && dt_s.is_finite() {
             let step = Pose2d::new(linear_m_s * dt_s, 0.0, angular_rad_s * dt_s);
@@ -766,7 +808,7 @@ impl HybridLocalizer {
         if fix.kind == FixKind::Fixed {
             self.agreed_dead_reckoned = Some(self.ekf.pose());
         }
-        self.sample_odometry_calibration();
+        self.sample_estimate_calibration();
         Ok(GnssDecision::Fused)
     }
 
@@ -1203,7 +1245,7 @@ impl HybridLocalizer {
             self.ekf.position_mahalanobis_squared_covariance(
                 m.pose.x_m,
                 m.pose.y_m,
-                m.position_covariance_m2,
+                self.with_map_error(m, 1.0).0,
             ) <= self.config.lidar_gate_chi_square
         });
         if self.matches_hold_the_robot_back(gated.map(|m| m.pose)) {
@@ -1234,40 +1276,76 @@ impl HybridLocalizer {
         (3.0 * covariance[0][0].max(covariance[1][1]).sqrt()).clamp(min_m, max_m)
     }
 
+    /// A match's position covariance and yaw variance with the map's error
+    /// (`lidar_map_sigma_m`), its variance times `repeats`.
+    fn with_map_error(&self, m: &PointCloudMatch, repeats: f64) -> ([[f64; 2]; 2], f64) {
+        let variance = |sigma: f64| repeats * sigma * sigma;
+        let mut position = m.position_covariance_m2;
+        position[0][0] += variance(self.config.lidar_map_sigma_m);
+        position[1][1] += variance(self.config.lidar_map_sigma_m);
+        let yaw = m.yaw_variance_rad2 + variance(self.config.lidar_map_yaw_sigma_rad);
+        (position, yaw)
+    }
+
     fn fuse_point_cloud_match(&mut self, m: &PointCloudMatch) -> Result<(), FusionError> {
+        // Scans per independent sample of the map's error.
+        let repeats = (self.config.lidar_map_correlation_m
+            / self.travelled_since_match_m.max(LIDAR_MAP_MIN_TRAVEL_M))
+        .max(1.0);
+        let (position, yaw) = self.with_map_error(m, repeats);
+        self.travelled_since_match_m = 0.0;
         self.ekf
-            .update_position_covariance(m.pose.x_m, m.pose.y_m, m.position_covariance_m2)?;
-        self.ekf.update_yaw(m.pose.yaw_rad, m.yaw_variance_rad2)?;
-        self.sample_odometry_calibration();
+            .update_position_covariance(m.pose.x_m, m.pose.y_m, position)?;
+        self.ekf.update_yaw(m.pose.yaw_rad, yaw)?;
+        if self.config.lidar_map_sigma_m > 0.0 {
+            let [[a, _], [_, d]] = m.position_covariance_m2;
+            self.sample_odometry_calibration(Held {
+                pose: m.pose,
+                sigma_m: a.max(d).sqrt(),
+                yaw_sigma_rad: m.yaw_variance_rad2.sqrt(),
+            });
+        } else {
+            self.sample_estimate_calibration();
+        }
         Ok(())
     }
 
-    /// After an absolute update: closes an odometry-scale sample once the
-    /// wheels have covered `ODOMETRY_SCALE_SEGMENT_M` since it started, and
-    /// starts the next one, if the estimate is held tightly now. A loose
-    /// estimate drops the open sample: along a tunnel the estimate follows
-    /// the wheels, and comparing them with themselves would teach nothing.
-    fn sample_odometry_calibration(&mut self) {
-        self.sample_odometry_scale();
-        self.sample_gyro_bias();
+    /// Calibrates the wheels against the estimate after an absolute update
+    /// (not with `lidar_map_sigma_m`: such an estimate follows the wheels
+    /// between the map's errors, so the matches themselves are used).
+    fn sample_estimate_calibration(&mut self) {
+        if self.config.lidar_map_sigma_m > 0.0 {
+            return;
+        }
+        let covariance = self.ekf.covariance();
+        self.sample_odometry_calibration(Held {
+            pose: self.ekf.pose(),
+            sigma_m: covariance[0][0].max(covariance[1][1]).sqrt(),
+            yaw_sigma_rad: covariance[2][2].sqrt(),
+        });
+    }
+
+    /// Closes an odometry-scale sample once the wheels have covered
+    /// `ODOMETRY_SCALE_SEGMENT_M` since it started, and starts the next one,
+    /// if the robot is held tightly now. A loose hold drops the open sample:
+    /// along a tunnel the estimate follows the wheels, and comparing them
+    /// with themselves would teach nothing.
+    fn sample_odometry_calibration(&mut self, held: Held) {
+        self.sample_odometry_scale(held);
+        self.sample_gyro_bias(held);
     }
 
     /// After an absolute update: closes a gyro-bias sample once
     /// `GYRO_BIAS_SEGMENT_S` have passed since it started, and starts the
     /// next one, if the estimate's heading and position are held tightly now;
     /// a loose estimate drops the open sample.
-    fn sample_gyro_bias(&mut self) {
+    fn sample_gyro_bias(&mut self, at: Held) {
         if !self.config.gyro_bias_calibration {
             return;
         }
-        let covariance = self.ekf.covariance();
-        let held = covariance[0][0].max(covariance[1][1]).sqrt() <= ODOMETRY_SCALE_MAX_SIGMA_M
-            && covariance[2][2].sqrt() <= GYRO_BIAS_MAX_SIGMA_RAD;
-        let now = (
-            self.elapsed_s,
-            self.ekf.pose().yaw_rad,
-            self.raw_odometry.yaw_rad,
-        );
+        let held =
+            at.sigma_m <= ODOMETRY_SCALE_MAX_SIGMA_M && at.yaw_sigma_rad <= GYRO_BIAS_MAX_SIGMA_RAD;
+        let now = (self.elapsed_s, at.pose.yaw_rad, self.raw_odometry.yaw_rad);
         if !held {
             self.gyro_anchor = None;
             return;
@@ -1297,13 +1375,12 @@ impl HybridLocalizer {
         }
     }
 
-    fn sample_odometry_scale(&mut self) {
+    fn sample_odometry_scale(&mut self, at: Held) {
         if !self.config.odometry_scale_calibration {
             return;
         }
-        let covariance = self.ekf.covariance();
-        let held = covariance[0][0].max(covariance[1][1]).sqrt() <= ODOMETRY_SCALE_MAX_SIGMA_M;
-        let (pose, raw) = (self.ekf.pose(), self.raw_odometry);
+        let held = at.sigma_m <= ODOMETRY_SCALE_MAX_SIGMA_M;
+        let (pose, raw) = (at.pose, self.raw_odometry);
         if !held {
             self.scale_anchor = None;
             return;
@@ -1948,6 +2025,117 @@ mod tests {
                 .unwrap();
         }
         assert_eq!(localizer.source(), LocalizationSource::DeadReckoning);
+    }
+
+    /// A map 0.4 m off to the side over the first 10 m: the matches agree
+    /// with one another, and a fixed fix every second does not.
+    fn walk_along_a_map_that_is_off(sigma_m: f64) -> HybridLocalizer {
+        let config = HybridLocalizerConfig {
+            lidar_keeps_charge: true,
+            enter_gnss_min_kind: FixKind::Fixed,
+            gate_chi_square: 9.21,
+            lidar_gate_chi_square: 16.0,
+            lidar_map_sigma_m: sigma_m,
+            ekf: EkfConfig {
+                process_noise_position: 1.0e-3,
+                ..HybridLocalizerConfig::default().ekf
+            },
+            ..HybridLocalizerConfig::default()
+        };
+        let mut localizer =
+            HybridLocalizer::new(room_map(), Pose2d::new(11.0, 0.0, 0.0), config).unwrap();
+        localizer
+            .update_lidar_match(Some(&cloud_match(11.0, 0.0, [1e-4, 1e-4])), 0.0)
+            .unwrap();
+        for k in 1..=40 {
+            let t = 0.2 * f64::from(k);
+            let x = 11.0 + 0.1 * f64::from(k);
+            localizer.predict(0.2, 0.5, 0.0).unwrap();
+            let side = 0.4 * (f64::from(k) / 20.0).min(1.0);
+            localizer
+                .update_lidar_match(Some(&cloud_match(x, side, [1e-4, 1e-4])), t)
+                .unwrap();
+            if k % 5 == 0 {
+                let fix = AbsolutePositionFix {
+                    horizontal_std_m: 0.05,
+                    kind: FixKind::Fixed,
+                    ..good_fix(x, 0.0)
+                };
+                localizer.update_gnss(Some(&fix), t).unwrap();
+            }
+        }
+        localizer
+    }
+
+    #[test]
+    fn allowing_for_the_maps_error_lets_rtk_correct_a_map_that_is_off() {
+        let exact = walk_along_a_map_that_is_off(0.0);
+        let allowed = walk_along_a_map_that_is_off(0.4);
+        assert_eq!(allowed.source(), LocalizationSource::Lidar);
+        let (exact_y, allowed_y) = (exact.pose().y_m, allowed.pose().y_m);
+        assert!(exact_y > 0.3, "{exact_y}");
+        assert!(allowed_y.abs() < 0.1, "{allowed_y}");
+    }
+
+    #[test]
+    fn a_map_that_is_off_still_calibrates_the_wheels() {
+        let config = HybridLocalizerConfig {
+            lidar_keeps_charge: true,
+            lidar_map_sigma_m: 0.2,
+            lidar_map_correlation_m: 20.0,
+            odometry_scale_calibration: true,
+            ekf: EkfConfig {
+                process_noise_position: 1.0e-3,
+                ..HybridLocalizerConfig::default().ekf
+            },
+            ..HybridLocalizerConfig::default()
+        };
+        let mut street = OccupancyGrid::new(800, 40, 0.5, Pose2d::new(0.0, -10.0, 0.0)).unwrap();
+        street.mark_occupied(GridCoord { x: 5, y: 2 });
+        let start = Pose2d::new(13.0, 0.0, 0.0);
+        let mut localizer = HybridLocalizer::new(street, start, config).unwrap();
+        // 300 m, the wheels reading 2 % long, the map off by up to 0.2 m.
+        for k in 1..=1500 {
+            localizer.predict(0.2, 1.02, 0.0).unwrap();
+            let x = 13.0 + 0.2 * f64::from(k);
+            let off = 0.2 * (x / 15.0).sin();
+            localizer
+                .update_lidar_match(
+                    Some(&cloud_match(x + off, off, [1e-4, 1e-4])),
+                    0.2 * f64::from(k),
+                )
+                .unwrap();
+        }
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
+        let scale = localizer.odometry_scale();
+        assert!((scale - 1.0 / 1.02).abs() < 0.004, "{scale}");
+    }
+
+    #[test]
+    fn standing_still_does_not_make_the_map_more_certain() {
+        let sigma = |map_sigma: f64| {
+            let config = HybridLocalizerConfig {
+                lidar_keeps_charge: true,
+                lidar_map_sigma_m: map_sigma,
+                ekf: EkfConfig {
+                    process_noise_position: 1.0e-6,
+                    initial_position_variance_m2: 0.25,
+                    ..HybridLocalizerConfig::default().ekf
+                },
+                ..HybridLocalizerConfig::default()
+            };
+            let mut localizer =
+                HybridLocalizer::new(room_map(), Pose2d::new(13.0, 0.0, 0.0), config).unwrap();
+            for k in 0..100 {
+                let t = 0.2 * f64::from(k);
+                localizer
+                    .update_lidar_match(Some(&cloud_match(13.0, 0.0, [1e-4, 1e-4])), t)
+                    .unwrap();
+            }
+            localizer.ekf().covariance()[0][0].sqrt()
+        };
+        assert!(sigma(0.0) < 0.01);
+        assert!(sigma(0.4) > 0.3, "{}", sigma(0.4));
     }
 
     #[test]

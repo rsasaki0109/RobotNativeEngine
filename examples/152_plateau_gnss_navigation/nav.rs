@@ -28,7 +28,11 @@ use rne_slam::{
 use std::collections::BinaryHeap;
 use std::f64::consts::TAU;
 
+pub(crate) mod replay;
+
 const DT_S: f64 = 0.05;
+/// Squared Mahalanobis distance (2 DOF) that holds 99.7 %.
+const CLAIM_CHI_SQUARE: f64 = 11.6;
 const LIDAR_EVERY_TICKS: usize = 2;
 pub(crate) const LIDAR_HEIGHT_M: f64 = 0.3;
 const LIDAR_BEAMS: usize = 360;
@@ -124,6 +128,16 @@ impl Localizer {
             }
             Self::Graph(_) => f64::INFINITY,
         }
+    }
+
+    /// The hybrid's position sigma, m, and whether `truth` lies outside its
+    /// 99.7 % ellipse.
+    fn claim(&self, truth: Pose2d) -> Option<(f64, bool)> {
+        let Self::Hybrid(h) = self else { return None };
+        let off =
+            h.ekf()
+                .position_mahalanobis_squared_covariance(truth.x_m, truth.y_m, [[0.0; 2]; 2]);
+        Some((self.position_sigma_m(), off > CLAIM_CHI_SQUARE))
     }
 
     /// The odometry scale the hybrid calibrated (1 for the factor graph).
@@ -1145,6 +1159,9 @@ pub(crate) struct RunReport {
     pub duration_s: f64,
     pub distance_m: f64,
     pub errors: Vec<f64>,
+    /// Per tick with the hybrid, the position sigma it claims, m, and
+    /// whether the truth lies outside its 99.7 % ellipse.
+    pub claims: Vec<(f64, bool)>,
     pub fixed: usize,
     pub float: usize,
     pub single: usize,
@@ -1202,6 +1219,19 @@ impl RunReport {
         let n = self.errors.len().max(1) as f64;
         let rmse = (self.errors.iter().map(|e| e * e).sum::<f64>() / n).sqrt();
         (rmse, self.errors.iter().copied().fold(0.0, f64::max))
+    }
+
+    /// Judges the localizers against the true pose at a tick.
+    fn judge(&mut self, localizer: &Localizer, ghost: Option<&Ghost>, truth: Pose2d, tick: usize) {
+        let estimate = localizer.pose();
+        self.errors
+            .push((estimate.x_m - truth.x_m).hypot(estimate.y_m - truth.y_m));
+        self.claims.extend(localizer.claim(truth));
+        self.time_in[source_index(localizer.source())] += DT_S;
+        if tick.is_multiple_of(10) {
+            self.track.push((truth, estimate, localizer.source()));
+            self.ghost_errors.extend(ghost.map(|g| g.error_m(truth)));
+        }
     }
 
     /// Counts the sky of the receiver's latest epoch, if it is the one at
@@ -1393,6 +1423,7 @@ pub(crate) fn run(
         constellation: constellation_name,
         ..RunReport::default()
     };
+    let mut trace = replay::Recorder::from_flag(gnss.uses_libgnss(), start);
     let mut leg = 0;
     let mut drive = Driver::new(options.avoid);
     let mut explain = Explainer::new();
@@ -1429,6 +1460,9 @@ pub(crate) fn run(
         let odom_w = command.angular_rad_s + 0.001 + 0.005 * gaussian(&mut rng);
         odom = integrate(odom, odom_v, odom_w, DT_S);
         hybrid.predict(DT_S, odom_v, odom_w);
+        if let Some(trace) = &mut trace {
+            trace.tick(odom_v, odom_w, truth);
+        }
         ghost
             .iter_mut()
             .for_each(|g| g.localizer.predict(DT_S, odom_v, odom_w));
@@ -1453,6 +1487,9 @@ pub(crate) fn run(
         );
         report.record_sky(gnss.rear_epoch(), now);
         for output in &outputs {
+            if let Some(trace) = &mut trace {
+                trace.gnss(output.fix.as_ref(), output.heading.as_ref());
+            }
             last_label = Some(output.label);
             let decision = hybrid.update_gnss(output.fix.as_ref(), output.heading.as_ref(), t);
             lidar3d_state.matching.note_fix(output.fix.as_ref(), t);
@@ -1473,6 +1510,9 @@ pub(crate) fn run(
                 Some(map) => {
                     let sensed = (&movers, options.weather, truth);
                     let points = hybrid.update_lidar3d(map, city, sensed, t, &mut lidar3d_state);
+                    if let (Some(trace), Some(points)) = (&mut trace, &points) {
+                        trace.scan(points);
+                    }
                     if let (Some(g), Some(points)) = (ghost.as_mut(), points) {
                         g.matching.foggy = lidar3d_state.matching.foggy;
                         g.localizer
@@ -1489,16 +1529,7 @@ pub(crate) fn run(
         ));
         explain.source(t, hybrid.source());
         let estimate = hybrid.pose();
-        report
-            .errors
-            .push((estimate.x_m - truth.x_m).hypot(estimate.y_m - truth.y_m));
-        report.time_in[source_index(hybrid.source())] += DT_S;
-        if tick.is_multiple_of(10) {
-            report.track.push((truth, estimate, hybrid.source()));
-            report
-                .ghost_errors
-                .extend(ghost.as_ref().map(|g| g.error_m(truth)));
-        }
+        report.judge(&hybrid, ghost.as_ref(), truth, tick);
         if options.record && t + 1.0e-9 >= report.frames.len() as f64 * record_period_s {
             report.frames.push(FrameRecord {
                 t,
@@ -1572,6 +1603,7 @@ fn localizers(
             initial,
             (uses_libgnss, factor_graph, options.lidar3d),
             options.osm_map_sigma_m,
+            MapError::from_flag(),
         )
     };
     let ghost = (options.ghost && options.lidar3d).then(|| Ghost {
@@ -1617,11 +1649,52 @@ fn initial_estimate(start: Pose2d, options: &RunOptions) -> (Pose2d, f64) {
     )
 }
 
+/// What the hybrid allows for the 3D map's own error.
+#[derive(Clone, Copy, Debug)]
+struct MapError {
+    sigma_m: f64,
+    yaw_sigma_rad: f64,
+    correlation_m: f64,
+    /// Position noise of the wheels, m² per second.
+    process_m2_s: f64,
+}
+
+impl MapError {
+    /// The map taken as exact.
+    const NONE: Self = Self {
+        sigma_m: 0.0,
+        yaw_sigma_rad: 0.0,
+        correlation_m: 10.0,
+        process_m2_s: 0.05,
+    };
+
+    /// `--map-error SIGMA_M`: the 3D map's walls are off, and put a match
+    /// off by this much per axis. How long that lasts and how far it turns a
+    /// match are as measured with `--wall-offsets 0.42` in Nishi-Shinjuku
+    /// (0.14-0.26 m per axis, half of it still there after 20 m). The wheels
+    /// must then carry the estimate over such a stretch, so their noise is
+    /// set nearer what it is (1 % and a gyro).
+    fn from_flag() -> Self {
+        let sigma_m = std::env::args()
+            .skip_while(|a| a != "--map-error")
+            .nth(1)
+            .and_then(|v| v.parse().ok())
+            .filter(|v: &f64| *v > 0.0);
+        sigma_m.map_or(Self::NONE, |sigma_m| Self {
+            sigma_m,
+            yaw_sigma_rad: 0.004,
+            correlation_m: 20.0,
+            process_m2_s: 0.001,
+        })
+    }
+}
+
 fn build_localizer(
     slice: &OccupancyGrid,
     (start, start_sigma_m): (Pose2d, f64),
     (uses_libgnss, factor_graph, lidar3d): (bool, bool, bool),
     osm_map_sigma_m: f64,
+    map_error: MapError,
 ) -> Localizer {
     // The slice cuts through solid buildings, so the map is filled in;
     // score scans against the facades only, as a SLAM-built map (walls, the
@@ -1688,6 +1761,10 @@ fn build_localizer(
     // After long dead reckoning a relocalizing match must agree with the
     // gyro's heading: in the park a wrong place fits only turned.
     config.lidar_relocalize_yaw_gate_sigma = 3.0;
+    config.lidar_map_sigma_m = map_error.sigma_m;
+    config.lidar_map_yaw_sigma_rad = map_error.yaw_sigma_rad;
+    config.lidar_map_correlation_m = map_error.correlation_m;
+    config.ekf.process_noise_position = map_error.process_m2_s;
     if start_sigma_m > 1.0 {
         config.ekf.initial_position_variance_m2 = start_sigma_m * start_sigma_m;
         config.ekf.initial_yaw_variance_rad2 = 0.04;
