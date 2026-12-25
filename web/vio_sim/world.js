@@ -98,15 +98,34 @@ export function gaussian(rand) {
 
 const smoothstep = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 
+/** A hand's slow sway at time `t`, all the time and before the first step too:
+ * about 1.5 cm and half a degree below 1 Hz, with a little tremor. */
+function handSway(t, a) {
+  const wave = (amp, hz, phase) => a * amp * Math.sin(2 * Math.PI * hz * t + phase);
+  return {
+    p: [
+      wave(0.012, 0.31, 0) + wave(0.006, 0.9, 1) + wave(0.0005, 3.1, 2),
+      wave(0.012, 0.23, 2) + wave(0.005, 0.8, 0) + wave(0.0005, 3.7, 1),
+      wave(0.004, 0.27, 1) + wave(0.0005, 2.9, 0),
+    ],
+    w: [
+      wave(0.008, 0.4, 0) + wave(0.0015, 4.3, 1),
+      wave(0.01, 0.33, 1) + wave(0.0015, 5.1, 0),
+      wave(0.006, 0.5, 2) + wave(0.001, 4.7, 2),
+    ],
+  };
+}
+
 export class Motion {
   /** `path`: a scene path ({ pose(s) }), or null to drive by the keys from
    * `manual` ({ p, yaw, min, max }). */
-  constructor({ path, manual, imuRate, startStill = 1.0, rampSeconds = 2.0, controls }) {
+  constructor({ path, manual, imuRate, startStill = 1.0, rampSeconds = 2.0, sway = 0, controls }) {
     this.path = path;
     this.limits = manual;
     this.dt = 1 / imuRate;
     this.startStill = startStill;
     this.ramp = rampSeconds;
+    this.sway = sway; // of a hand, x the usual
     this.controls = controls; // live object: { speed, keys, shake... }
     this.poses = new Map(); // step -> { p, R }
     this.next = 0; // next step to generate
@@ -156,6 +175,11 @@ export class Motion {
       const q = this.path.pose(this.s);
       p = q.p;
       R = cameraRotation(q.yaw, q.pitch, q.roll);
+    }
+    if (this.sway > 0) {
+      const h = handSway(t, this.sway);
+      p = p.map((v, i) => v + h.p[i]);
+      R = mat.mul(R, mat.exp(h.w));
     }
     // Hand shake: a few seconds of 4-11 Hz tremor, eased in and out.
     let shake = 0;

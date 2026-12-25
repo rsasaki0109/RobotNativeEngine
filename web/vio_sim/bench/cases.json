@@ -20,6 +20,7 @@
     { "name": "corridor-side-phone", "scene": "corridor", "path": "side", "controls": { "s-preset": "phone" }, "note": "Realistic phone preset" },
     { "name": "warehouse-aisles-phone", "scene": "warehouse", "path": "aisles", "controls": { "s-preset": "phone" }, "note": "Realistic phone preset" },
     { "name": "room-turns-phone-app", "scene": "room", "path": "turns", "controls": { "s-preset": "phone", "s-toldnoise": "app", "l-people": 3 }, "note": "Realistic phone preset, told the phone app's IMU noise" },
+    { "name": "street-crowd-phone-app", "scene": "street", "path": "crowd", "controls": { "s-preset": "phone", "s-toldnoise": "app", "s-sway": 1, "l-people": 6 }, "note": "Realistic phone preset in a swaying hand, told the phone app's IMU noise" },
     { "name": "drjohnson-walk", "seeds": [1], "scene": "drjohnson", "path": "walk", "query": "splats=150000", "timeoutS": 1800, "ci": false },
     { "name": "drjohnson-orbit", "seeds": [1], "scene": "drjohnson", "path": "orbit", "query": "splats=150000", "timeoutS": 1800, "ci": false },
     { "name": "street-drive", "scene": "street", "path": "drive", "gate": false, "note": "known hard: far points at a steady speed, the scale decays" }

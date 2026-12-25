@@ -463,6 +463,18 @@ function warehouse(B) {
   for (let x = -10; x <= 10; x += 5) for (const y of [-6, 0, 6]) B.lamp(x, y, H, 1.4, 0.4);
 }
 
+/** Along the sidewalk, looking across the street and ahead. */
+function sidewalkPose(s) {
+  const q = shuttle(s, -40, 40, 1.4);
+  const step = 2 * Math.PI * 0.95 * s;
+  return {
+    p: [q.x, -5.9 + 0.2 * Math.sin(0.2 * s) + 0.03 * Math.sin(step / 2), 1.6 + 0.03 * Math.cos(step)],
+    yaw: q.heading + Math.sign(q.v || 1) * (0.7 + 0.3 * Math.sin(0.3 * s)) * Math.tanh(3 * Math.abs(q.v)),
+    pitch: 0.02 + 0.05 * Math.sin(0.4 * s),
+    roll: 0.02 * Math.sin(step / 2),
+  };
+}
+
 function street(B) {
   const X = 60;
   B.flat(-X, -4, X, 4, 0, "asphalt", 4);
@@ -636,16 +648,21 @@ export const SCENES = {
     paths: {
       sidewalk: {
         label: "Walk along the sidewalk",
-        pose(s) {
-          const q = shuttle(s, -40, 40, 1.4);
-          const step = 2 * Math.PI * 0.95 * s;
-          return {
-            p: [q.x, -5.9 + 0.2 * Math.sin(0.2 * s) + 0.03 * Math.sin(step / 2), 1.6 + 0.03 * Math.cos(step)],
-            yaw: q.heading + Math.sign(q.v || 1) * (0.7 + 0.3 * Math.sin(0.3 * s)) * Math.tanh(3 * Math.abs(q.v)),
-            pitch: 0.02 + 0.05 * Math.sin(0.4 * s),
-            roll: 0.02 * Math.sin(step / 2),
-          };
-        },
+        pose: sidewalkPose,
+      },
+      crowd: {
+        label: "Walk along the sidewalk, people crossing in front",
+        pose: sidewalkPose,
+        // In place of the scene's: to and fro in the road, 2-5 m from the
+        // camera, the first three where it sets off.
+        people: [
+          { a: [-43, -3.7], b: [-37.6, -3.7], speed: 1.0, phase: 0 },
+          { a: [-42.5, -3.1], b: [-37.6, -3.1], speed: 1.15, phase: 3.4 },
+          { a: [-42, -2.6], b: [-37.6, -2.6], speed: 1.3, phase: 6.8 },
+          { a: [-41, -1.8], b: [-31, -1.8], speed: 1.1, phase: 2 },
+          { a: [-32.4, -3.4], b: [-25, -3.4], speed: 1.0, phase: 5 },
+          { a: [-38, -1.2], b: [-25, -1.2], speed: 1.2, phase: 9 },
+        ],
       },
       drive: {
         label: "Drive down the street (car, 6 m/s, facing forward)",
