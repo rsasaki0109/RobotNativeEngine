@@ -38,7 +38,7 @@ pub fn style(far_m: f64, up_m: f64) -> Style {
 }
 
 /// How to vault walls of these heights, found one after the other with
-/// `--search` of example 171.
+/// `--search` of example 172.
 const VAULTS: [(f64, [f64; VaultStyle::COUNT]); 3] = [
     (
         0.375,

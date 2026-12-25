@@ -2,7 +2,7 @@
 //! on top, on a course that also has gaps to step over and to jump.
 //!
 //! ```text
-//! cargo run --release -p g1_sees_and_vaults --example 171_g1_sees_and_vaults
+//! cargo run --release -p g1_sees_and_vaults --example 172_g1_sees_and_vaults
 //! ```
 //!
 //! Every `--seed` lays another course: the order of walls, jumps and steps,
