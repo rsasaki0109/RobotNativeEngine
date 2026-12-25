@@ -119,6 +119,10 @@ pub(crate) struct Scale {
     /// a degree and shift by a metre and still fit, and the loops of one
     /// frame shift the same way (`None` keeps the server's weight).
     pub(crate) loop_sigma_scale: Option<f64>,
+    /// Leave out a loop off the VIO by more than this in roll and pitch
+    /// (`--loop-tilt`, degrees): the VIO is within 0.05 there, so the loop
+    /// is wrong, in yaw and position too (`None` keeps every loop).
+    pub(crate) loop_tilt_deg: Option<f64>,
     /// Ask visloc-rs to leave out tracks that move against the IMU's
     /// prediction (`--moving-tracks`): traffic in view.
     pub(crate) moving_tracks: bool,
@@ -173,6 +177,7 @@ pub(crate) const APARTMENT: Scale = Scale {
     loop_depth_m: None,
     loop_pointwise_deg: None,
     loop_sigma_scale: None,
+    loop_tilt_deg: None,
     moving_tracks: false,
     revisit_after_m: f64::INFINITY,
     revisit_hold_s: 4.0,
@@ -222,6 +227,7 @@ pub(crate) const CITY: Scale = Scale {
     loop_depth_m: Some(60.0),
     loop_pointwise_deg: Some(0.5),
     loop_sigma_scale: Some(2.0),
+    loop_tilt_deg: Some(0.2),
     moving_tracks: true,
     revisit_after_m: 150.0,
     revisit_hold_s: 6.0,

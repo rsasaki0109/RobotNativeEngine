@@ -831,6 +831,12 @@ fn start_server(server: &str, extra: &[String], dir: &Path) -> Server {
                 .map(|s| vec!["--loop-sigma-scale".to_string(), s.to_string()])
                 .unwrap_or_default(),
         )
+        .args(
+            scale()
+                .loop_tilt_deg
+                .map(|d| vec!["--loop-tilt".to_string(), d.to_string()])
+                .unwrap_or_default(),
+        )
         // It starts from rest; without this the first window's velocity is
         // free, and over plain ground the images throw it half a metre off.
         .arg("--static-hold")

@@ -2304,9 +2304,31 @@ meetings, mean error:
 | 2 | 0.30 m | 0.23 m |
 | 3 | 0.54 m | 0.22 m |
 
-This has not been flown yet. Drone 1 still has a loop at about 150 s that
-turns it by 0.4 degrees; its VIO alone is 0.23 m off. The gains rest on the
-simulated IMU, which has no bias and only white noise.
+Drone 1 alone is 0.23 m off, so its own loops made it worse. Of its 27 loops
+one did it, at 122 s: 0.37 degrees off in heading and 0.42 m in position, and
+kept, for the pose graph takes the VIO's heading to drift by 0.2 degrees per
+keyframe. After 115 s the VIO was off by 0.12 degrees. Most of the drones'
+own loops are off by more than the VIO they correct.
+
+A loop's roll and pitch show it. Gravity holds the VIO's within 0.05 degrees,
+so the difference is the loop's error. The server now leaves out loops more
+than 0.2 degrees off (`--loop-tilt`). Mean error replayed on three recorded
+flights:
+
+| flight | all loops | tilt within 0.2 degrees | no own loops |
+| --- | --- | --- | --- |
+| this one, start fixed, no meetings | 0.28 m | 0.23 m | 0.25 m |
+| the one before | 0.38 m | 0.33 m | 0.33 m |
+| the one before that | 0.44 m | 0.42 m | 0.42 m |
+
+The limit was chosen on the first two; the third was replayed after. 0.1
+degrees does the same, 0.3 lets drone 1's bad loop back in. Trusting the VIO's
+heading more in the graph instead (0.02 degrees per keyframe) helped less and
+weakened the meetings. What is left of the loops' gain is small: the meetings
+do the correcting.
+
+Neither the fixed start nor this limit has been flown yet. The gains rest on
+the simulated IMU, which has no bias and only white noise.
 
 ## Decisions
 
