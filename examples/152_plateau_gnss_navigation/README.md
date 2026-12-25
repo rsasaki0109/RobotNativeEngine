@@ -2924,3 +2924,27 @@ ffmpeg -framerate 30 -i target/152_hd_avenue/shinjuku/frame_%04d.png \
     -framerate 30 -i target/152_hd_plaza/shinjuku/frame_%04d.png \
     -filter_complex "[0][1]concat" $x264 target/promo/plateau-gnss-shinjuku.mp4
 ```
+
+The check against the UrbanNav drive is a flight behind the car, real scans
+on the left and simulated ones on the right, piling up over 44 s of the drive
+(every revolution, all 32 lasers, out to 60 m). Both sides stand on the car's
+reference pose, so nothing is fitted between them. Points where something
+stood for less than a second are drawn only briefly, on both sides, so moving
+vehicles leave no trails. The simulated traffic is random, not the real cars,
+and vehicles that the 2023 survey caught on the road stand still there. The
+height of the sensor is fitted again to the road of this short stretch. It
+needs the drive's `lidar.bag`:
+
+```bash
+python3 examples/152_plateau_gnss_navigation/urbannav_lidar.py Tokyo_Data/Shinjuku/lidar.bag \
+    target/urbannav/flight_scans.bin --start 1770 --every 0.1 --stride 1 --limit 440
+$run --urbannav-lidar target/urbannav/flight_scans.bin \
+    --mounting 9.34,-0.06,0.56,-0.89,0.543,-14.67,0.06 \
+    --pointcloud-map --leafless-map --trunks --sim-vehicles 13 \
+    --export-scans target/urbannav/flight.bin --export-range 0,440 --export-reach 60
+flight="python3 examples/152_plateau_gnss_navigation/urbannav_lidar_flight.py target/urbannav/flight.bin"
+$flight target/promo/urbannav-lidar-sim2real.mp4 --speed 4
+# For `make_promo_video.py --lang ja`:
+$flight target/promo/urbannav-lidar-sim2real.ja.mp4 --speed 4 --labels 実測,シミュレーション \
+    --font /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc
+```

@@ -13,11 +13,14 @@ Tokyo streets from open data checked against a real drive:
     python3 scripts/make_promo_video.py docs/media target/plateau-promo.mp4 \\
         --preset plateau --footage target/promo
 
-`--preset plateau-short` is a one-minute cut of it. Both open on full-size footage, which is not committed:
-`--footage DIR` holds `tokyo-pointcloud-{towers,park}.mp4`
-(scripts/render_tokyo_pointcloud.py) and `plateau-gnss-{shibuya,shinjuku}.mp4`
+`--preset plateau-short` is a one-minute cut of it. Both open on full-size
+footage, which is not committed: `--footage DIR` holds
+`tokyo-pointcloud-{towers,park}.mp4` (scripts/render_tokyo_pointcloud.py),
+`plateau-gnss-{shibuya,shinjuku}.mp4` and `urbannav-lidar-sim2real.mp4`
 (example 152's README, "Full-size footage"). An MP4 there stands in for the
-GIF of the same name.
+GIF of the same name, at its own speed. `--lang ja` writes these two in
+Japanese (needs Noto Sans CJK, `fonts-noto-cjk`), and takes `NAME.ja.mp4`
+before `NAME.mp4` for footage with words in it.
 
 `--skip kitti-splat-hero` leaves out the KITTI banner, whose data is
 CC BY-NC-SA 3.0 (non-commercial); see docs/README_SHOWCASE.md. Needs ffmpeg
@@ -114,7 +117,20 @@ PLATEAU_SHORT_CLIPS = [
 PRESETS = {"rne": CLIPS, "plateau": PLATEAU_CLIPS, "plateau-short": PLATEAU_SHORT_CLIPS}
 
 
+# The language of the words, set by `--lang`.
+LANG = "en"
+
+
+def say(text: str) -> str:
+    """The words in the video's language; a name or an address stays."""
+    return JAPANESE.get(text, text) if LANG == "ja" else text
+
+
 def font(kind: str, size: int) -> ImageFont.FreeTypeFont:
+    if LANG == "ja":
+        # The first face of the collection is the Japanese one.
+        return ImageFont.truetype(
+            f"/usr/share/fonts/opentype/noto/NotoSansCJK-{kind.capitalize()}.ttc", size)
     for path in FONTS[kind]:
         if Path(path).exists():
             return ImageFont.truetype(path, size)
@@ -159,10 +175,56 @@ BANDS = {
 }
 
 
+# `--lang ja`: what the two `plateau` presets say, in Japanese.
+JAPANESE = {
+    "REAL TOKYO": "本物の東京",
+    "SHIBUYA": "渋谷",
+    "SHINJUKU PARK": "新宿中央公園",
+    "NISHI-SHINJUKU": "西新宿",
+    "REAL vs SIM": "実測 vs シミュレーション",
+    "Real Tokyo, from open data": "オープンデータで、本物の東京",
+    "GNSS + LiDAR navigation in streets built from PLATEAU,":
+        "PLATEAU・OpenStreetMap・東京都の点群から街を再現し、",
+    "OpenStreetMap and Tokyo's laser survey, checked against a real drive":
+        "GNSSとLiDARでロボットが走る。実走データとも比較",
+    "Shibuya · Nishi-Shinjuku · Shinjuku Central Park": "渋谷・西新宿・新宿中央公園",
+    "Open data in, real streets out": "オープンデータから、本物の街へ",
+    "PLATEAU (MLIT) · OpenStreetMap · Tokyo's 2023 point cloud · UrbanNav Tokyo":
+        "PLATEAU(国土交通省)・OpenStreetMap・東京都 2023年点群・UrbanNav Tokyo",
+    "Shinjuku Central Park, tree by tree": "新宿中央公園を、木の1本まで",
+    "Drawn from the points of Tokyo's 2023 laser survey":
+        "東京都が2023年に公開した航空レーザー測量の点群",
+    "Shibuya at rush hour, in the rain": "雨の渋谷、ラッシュアワー",
+    "Satellite signals reflected (red) and diffracted (purple); LiDAR in cyan":
+        "衛星の電波：赤は反射、紫は回折。水色はLiDARの点",
+    "Among the Nishi-Shinjuku towers": "西新宿の高層ビル街",
+    "Signals reflect off the facades; RTK comes from libgnss++":
+        "電波はビルの壁で反射する。RTK測位はlibgnss++",
+    "What the antenna sees": "アンテナから見える空",
+    "Satellites in line of sight along the route, from the 3D city":
+        "直接見える衛星の数を、3D都市モデルから計算",
+    "Where a LiDAR map can be fooled": "LiDARの地図が間違えやすい場所",
+    "Places on the route that look like somewhere else": "ルート上で、ほかの場所とよく似て見えるところ",
+    "When the city runs out": "街が途切れると",
+    "Across open fields, only GNSS holds the robot": "広い畑の中では、GNSSだけが頼り",
+    "Out of a long tunnel": "長いトンネルを抜けて",
+    "LiDAR in the tunnel, then RTK takes over on the fields": "トンネル内はLiDAR、畑に出たらRTKへ切り替え",
+    "Started 25 m from where it thinks": "25 mずれた位置からスタート",
+    "Without GNSS, the localizer never finds itself": "GNSSがないと、最後まで自分の位置がわからない",
+    "A global search finds it at once": "全体探索なら、すぐ見つかる",
+    "lidar_localization_ros2 places the robot in its first scan":
+        "lidar_localization_ros2が最初のスキャンで位置を特定",
+    "Checked against a real drive": "本物の走行データと見比べる",
+    "UrbanNav Tokyo's LiDAR scans against the simulation, same beams":
+        "左はUrbanNav Tokyoの実測LiDAR、右は同じビームのシミュレーション",
+}
+
+
 def source(media: Path, footage: Path | None, name: str) -> Path:
     """The full-size footage of that name if there is some, or else the GIF."""
-    if footage and (footage / f"{name}.mp4").exists():
-        return footage / f"{name}.mp4"
+    for file in ([f"{name}.ja.mp4"] if LANG == "ja" else []) + [f"{name}.mp4"]:
+        if footage and (footage / file).exists():
+            return footage / file
     gif = media / f"{name}.gif"
     if not gif.exists():
         raise SystemExit(f"no {name}.mp4 in --footage and no {gif}: see --help")
@@ -237,6 +299,7 @@ def card(path: Path, lines: list) -> None:
     text_layer = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
     shadow = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
     draw, shade = ImageDraw.Draw(text_layer), ImageDraw.Draw(shadow)
+    lines = [(say(text), *rest) for text, *rest in lines]
     boxes = [draw.textbbox((0, 0), text, font=f) for text, f, _, _ in lines]
     total = sum(b[3] - b[1] + gap for b, (_, _, _, gap) in zip(boxes, lines))
     y = (HEIGHT - total) // 2
@@ -365,9 +428,14 @@ def main() -> None:
                         help="the README showcase, or example 152's real Tokyo streets (in full, or in a minute)")
     parser.add_argument("--footage", type=Path, metavar="DIR",
                         help="full-size MP4s to use instead of the GIFs of the same names")
+    parser.add_argument("--lang", choices=("en", "ja"), default="en", help="language of the words")
     parser.add_argument("--skip", action="append", default=[], metavar="GIF",
                         help="leave out a clip by its GIF name (repeatable)")
     args = parser.parse_args()
+    global LANG
+    LANG = args.lang
+    if LANG == "ja" and args.preset == "rne":
+        parser.error("--lang ja is for the plateau presets")
     clips = [c for c in PRESETS[args.preset]
              if c[0] not in args.skip]
     intro, outro = titles()[args.preset.removesuffix("-short")]
@@ -378,7 +446,7 @@ def main() -> None:
         for k, (name, start_s, words, cut_s) in enumerate(cuts):
             overlay, out = work / f"tag_{k:02d}.png", work / f"cut_{k:02d}.mp4"
             gif = source(args.media, args.footage, name)
-            tag(overlay, words, letterbox_bar(gif))
+            tag(overlay, say(words), letterbox_bar(gif))
             encode_footage(gif, start_s, cut_s, overlay, out, backdrop=False, fade_s=0.12)
             segments.append(out)
         card(work / "intro.png", intro)
@@ -388,11 +456,12 @@ def main() -> None:
                        backdrop=True, fade_s=0.4, text_in_s=0.4)
         for k, (name, speed, title, sub) in enumerate(clips):
             overlay, out = work / f"caption_{k:02d}.png", work / f"clip_{k:02d}.mp4"
-            caption(overlay, title, sub)
+            caption(overlay, say(title), say(sub))
             if name.endswith(".png"):
                 length = encode_still_clip(args.media / name, overlay, out)
             else:
-                length = encode_clip(source(args.media, args.footage, name), overlay, out, speed)
+                clip = source(args.media, args.footage, name)
+                length = encode_clip(clip, overlay, out, speed if clip.suffix == ".gif" else 1.0)
             segments.append(out)
             print(f"{name}: {length:.1f} s", flush=True)
         card(work / "outro.png", outro)

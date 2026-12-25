@@ -174,3 +174,5 @@ python3 scripts/make_promo_video.py docs/media target/plateau-promo.mp4 \
 
 `--preset plateau-short` cuts it to a minute: the flights, Shibuya,
 Nishi-Shinjuku and the check against the drive, without the GIF scenes.
+Add `--lang ja` to either for Japanese captions (needs `fonts-noto-cjk`);
+the text inside the GIF scenes stays English.

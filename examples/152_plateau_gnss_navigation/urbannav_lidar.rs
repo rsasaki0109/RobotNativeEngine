@@ -1378,17 +1378,19 @@ impl Revisits {
     }
 }
 
-/// Reach of the exported returns around the sensor, meters.
+/// Reach of the exported returns around the sensor, meters, without
+/// `--export-reach`.
 const EXPORT_REACH_M: f64 = 45.0;
 
-/// `--export-scans OUT [--export-range FIRST,COUNT]`: for the scans
+/// `--export-scans OUT [--export-range FIRST,COUNT] [--export-reach M]`: for the scans
 /// FIRST..FIRST+COUNT of the drive (by default 300 and 150), writes the
 /// real returns and the simulated ones along the same beams (with
-/// `--sim-vehicles`, its traffic) within [`EXPORT_REACH_M`], as points in
+/// `--sim-vehicles`, its traffic) within M ([`EXPORT_REACH_M`]), as points in
 /// the level sensor frame, and each one's fit to the map from the true
-/// pose, for `urbannav_lidar_frames.py` to draw. Per scan: f64 GPS time
-/// of week, f32 real fit, f32 simulated fit, u32 real and u32 simulated
-/// point counts, then f32 x, y, z of each point, real first.
+/// pose, for `urbannav_lidar_frames.py` and `urbannav_lidar_flight.py` to
+/// draw. Per scan: f64 GPS time of week, f32 real fit, f32 simulated fit,
+/// u32 real and u32 simulated point counts, f64 east, north, up and yaw of
+/// the sensor frame in the city, then f32 x, y, z of each point, real first.
 fn export_scans(
     city: &PlateauCity,
     refs: &[Reference],
@@ -1407,6 +1409,11 @@ fn export_scans(
         [first, count] => (first, count),
         _ => (300, 150),
     };
+    let reach = std::env::args()
+        .skip_while(|a| a != "--export-reach")
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .map_or(EXPORT_REACH_M, |m: f64| m.min(COMPARE_RANGE_M));
     let config = measuring_config();
     let mut bytes = Vec::new();
     let mut written = 0;
@@ -1422,7 +1429,7 @@ fn export_scans(
             map.match_scan(&points(city, &s, simulated), s.sensor, s.z_m, &config)
                 .map_or(0.0, |m| m.fit_fraction)
         };
-        let near = |r: f64| (MIN_RANGE_M..=EXPORT_REACH_M).contains(&r);
+        let near = |r: f64| (MIN_RANGE_M..=reach).contains(&r);
         let real: Vec<Vec3> = s
             .beams
             .iter()
@@ -1443,6 +1450,9 @@ fn export_scans(
         bytes.extend((fit(true) as f32).to_le_bytes());
         bytes.extend((real.len() as u32).to_le_bytes());
         bytes.extend((sim.len() as u32).to_le_bytes());
+        for v in [s.sensor.x_m, s.sensor.y_m, s.z_m, s.sensor.yaw_rad] {
+            bytes.extend(v.to_le_bytes());
+        }
         for p in real.iter().chain(&sim) {
             for v in [p.x, p.y, p.z] {
                 bytes.extend((v as f32).to_le_bytes());

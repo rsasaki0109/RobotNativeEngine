@@ -34,16 +34,19 @@ DIM = "#9aa0ab"
 ACCENT = "#ff8c28"
 
 
-def read(path: Path):
+def read_posed(path: Path) -> list[dict]:
+    """Per scan: tow, the two fits, the sensor's pose in the city (east,
+    north, up, yaw) and the real and simulated points in its level frame."""
     data = path.read_bytes()
     at, scans = 0, []
     while at < len(data):
-        tow, real_fit, sim_fit, n_real, n_sim = struct.unpack_from("<dffII", data, at)
-        at += 24
+        tow, real_fit, sim_fit, n_real, n_sim, *pose = struct.unpack_from("<dffII4d", data, at)
+        at += 56
         points = np.frombuffer(data, dtype="<f4", count=3 * (n_real + n_sim), offset=at)
         at += 12 * (n_real + n_sim)
         points = points.reshape(-1, 3)
-        scans.append((tow, real_fit, sim_fit, points[:n_real], points[n_real:]))
+        scans.append(dict(tow=tow, real_fit=real_fit, sim_fit=sim_fit, pose=pose,
+                          real=points[:n_real], sim=points[n_real:]))
     return scans
 
 
@@ -75,7 +78,8 @@ def main() -> None:
     parser.add_argument("--fps", type=float, default=6.0, help="frames (scans, 1 s apart) per second")
     parser.add_argument("--every", type=int, default=1, help="draw every nth scan")
     args = parser.parse_args()
-    scans = read(args.scans)[:: args.every]
+    scans = [(s["tow"], s["real_fit"], s["sim_fit"], s["real"], s["sim"])
+             for s in read_posed(args.scans)[:: args.every]]
     start = scans[0][0]
     with tempfile.TemporaryDirectory() as tmp:
         for k, (tow, real_fit, sim_fit, real, sim) in enumerate(scans):

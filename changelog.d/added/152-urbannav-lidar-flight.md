@@ -1,0 +1,1 @@
+- Example 152's `urbannav_lidar_flight.py` flies behind the UrbanNav car through its real and its simulated LiDAR scans side by side, as a 1280x720 MP4. For it `urbannav_lidar.py` takes `--start`, and `--export-scans` takes `--export-reach` and writes each scan's pose (files exported before must be written again).

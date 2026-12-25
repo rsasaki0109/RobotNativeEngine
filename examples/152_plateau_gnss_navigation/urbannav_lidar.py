@@ -15,6 +15,9 @@ Velodyne's VLP-32C defaults (the dataset publishes no calibration):
     python3 examples/152_plateau_gnss_navigation/urbannav_lidar.py \\
         Tokyo_Data/Shinjuku/lidar.bag target/urbannav/shinjuku_scans.bin
 
+`--start S --every 0.1 --stride 1 --limit N` takes N consecutive revolutions
+in full instead, for `urbannav_lidar_flight.py`.
+
 Example 152's `--urbannav-lidar` then places each scan on the drive and
 casts its beams through the PLATEAU model of the same streets.
 """
@@ -59,6 +62,7 @@ def main():
     p.add_argument('--every', type=float, default=1.0)
     p.add_argument('--stride', type=int, default=4)
     p.add_argument('--limit', type=int, default=0)
+    p.add_argument('--start', type=float, default=0.0, help='seconds of the log to skip')
     a = p.parse_args()
     store = get_typestore(Stores.ROS1_NOETIC)
     with Reader(a.bag) as reader:
@@ -71,7 +75,8 @@ def main():
         last = -1e18
         n = 0
         with open(a.out, 'wb') as f:
-            for conn, t, raw in reader.messages(connections=conns):
+            begin = reader.start_time + int(a.start * 1e9) if a.start else None
+            for conn, t, raw in reader.messages(connections=conns, start=begin):
                 msg = store.deserialize_ros1(raw, conn.msgtype)
                 stamp = msg.header.stamp.sec + 1e-9 * msg.header.stamp.nanosec
                 if stamp - last < a.every - 1e-3:

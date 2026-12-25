@@ -1,0 +1,1 @@
+- `scripts/make_promo_video.py --lang ja` writes example 152's promotional videos with Japanese captions. Full-size footage now plays at its own speed.
