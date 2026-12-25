@@ -149,17 +149,22 @@ The pieces underneath, each with its own GIF in the docs:
 
 ## G1 locomotion
 
-![A Unitree G1 crosses stepping posts over dark water in an arena, leaps a gap, jumps up and down between blocks, walks a narrow beam and presses a button](media/g1-parkour.gif)
+![A Unitree G1 crosses stepping posts over dark water in an arena, leaps a gap, jumps up and down between blocks, walks a narrow beam, vaults over a wall on both hands and presses a button](media/g1-parkour.gif)
 
 *A G1 on a parkour course, moved by its motors alone: 34 kg, with the torque,
 speed and joint limits of its URDF. Every 2 ms one least-squares problem turns
 balance, foot, trunk and arm tasks into joint torques. It crosses six uneven
 posts with its feet within 3 mm of their marks, leaps 0.82 m, jumps up 0.18 m
-and down 0.30 m with its feet within 6.4 cm, and walks a 22 cm beam. How to
-make each jump (fifteen numbers) was searched for in simulation. The motors
-reach their full torque, and at most 84% of their speed; for a few
-milliseconds after a landing the ground turns an ankle faster than its motor
-could. The course is known in advance, not seen.
+and down 0.30 m with its feet within 6.8 cm, and walks a 22 cm beam. Then it
+vaults a 42 cm wall: it jumps, puts both hands on top, draws its legs up and
+over between its arms, and lands on its feet. For 0.34 s only its hands touch
+anything; its soles graze the wall for 6 ms, its shins, thighs, elbows and
+trunk never. How to make each jump (fifteen numbers) and the vault
+(twenty-two) was searched for in simulation. The motors reach their full
+torque, and at most 99% of their speed; for a few milliseconds after a
+landing the ground turns an ankle faster than its motor could, and the wall
+may do so to a wrist. The robot's own links do not collide with each other.
+The course is known in advance, not seen.
 [source](../examples/167_g1_parkour/main.rs)*
 
 ![The official Unitree G1 completing a backflip in native RoboSim/Rapier dynamics and landing on its feet](media/unitree-g1-robosim-native-backflip.gif)

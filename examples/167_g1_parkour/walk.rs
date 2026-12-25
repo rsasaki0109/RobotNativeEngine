@@ -440,6 +440,28 @@ impl Press {
         }
     }
 
+    /// Up beside the body first and then forward, so that the hand comes over
+    /// what the button stands on and not through it.
+    fn reach_over(&self, over: Vec3, t: f64) -> (Vec3, Vec3, Vec3) {
+        let up = Self::OVER_S * 0.6;
+        let ahead = Self::OVER_S * 0.35;
+        let rest = Vec3::ZERO;
+        let part = |last: f64, t: f64| {
+            let (p, v, a) =
+                crate::jump::quintic(rest, rest, Vec3::ONE, rest, rest, last, t.clamp(0.0, last));
+            (p.x, v.x, a.x)
+        };
+        let rising = part(up, t);
+        let going = part(Self::OVER_S - ahead, t - ahead);
+        let way = over - self.from;
+        let by = |rising: f64, going: f64| Vec3::new(way.x * going, way.y * rising, way.z * going);
+        (
+            self.from + by(rising.0, going.0),
+            by(rising.1, going.1),
+            by(rising.2, going.2),
+        )
+    }
+
     /// The hand's task at `t`.
     pub fn task(&self, body: &Body, state: &State, t: f64) -> FrameTask {
         let over = self.button + Vec3::Y * 0.10;
@@ -448,13 +470,16 @@ impl Press {
         let move_by = |from, to, last, t| crate::jump::quintic(from, rest, to, rest, rest, last, t);
         let up_from = Self::PRESSED_S + Self::UP_S;
         let (position_m, velocity_m_s, acceleration_m_s2) = if t < Self::OVER_S {
-            move_by(self.from, over, Self::OVER_S, t)
+            self.reach_over(over, t)
         } else if t < Self::PRESSED_S {
             move_by(over, down, Self::DOWN_S, t - Self::OVER_S)
         } else if t < up_from {
             move_by(down, over, Self::UP_S, t - Self::PRESSED_S)
         } else {
-            move_by(over, self.from, Self::BACK_S, t - up_from)
+            let (p, v, a) =
+                self.reach_over(over, Self::OVER_S * (1.0 - (t - up_from) / Self::BACK_S));
+            let pace = -Self::OVER_S / Self::BACK_S;
+            (p, v * pace, a * pace * pace)
         };
         let reference = FrameReference {
             position_m,

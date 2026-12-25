@@ -170,7 +170,7 @@ impl Trotter {
         for (leg, touching) in touching.into_iter().enumerate() {
             let cycle = self.cycle(leg);
             let swung = (cycle - self.gait.duty) / (1.0 - self.gait.duty);
-            if !self.stepping || (touching && (swung < 0.0 || swung > LANDING_FROM)) {
+            if !self.stepping || (touching && !(0.0..=LANDING_FROM).contains(&swung)) {
                 self.planted[leg] = true;
             } else if (0.0..=LANDING_FROM).contains(&swung) {
                 self.planted[leg] = false;
