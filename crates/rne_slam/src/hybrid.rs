@@ -216,7 +216,9 @@ pub struct HybridLocalizerConfig {
     /// Consecutive gate-only rejections after which a fix is accepted anyway,
     /// if it is an RTK fixed solution or the EKF's horizontal sigma exceeds
     /// `gate_reset_min_std_m` (a single sustained NLOS or float bias must not
-    /// drag a well-localized estimate).
+    /// drag a well-localized estimate). While the LiDAR keeps charge
+    /// (`lidar_keeps_charge`) and `gnss_reanchor_fixes` is set, an RTK fixed
+    /// solution alone does not: the run of fixes decides.
     pub gate_reset_epochs: usize,
     /// EKF horizontal sigma above which any gated-out fix may reset, meters.
     pub gate_reset_min_std_m: f64,
@@ -1409,8 +1411,14 @@ impl HybridLocalizer {
             let covariance = self.ekf.covariance();
             let lost =
                 (covariance[0][0] + covariance[1][1]).sqrt() >= self.config.gate_reset_min_std_m;
+            // While the LiDAR keeps charge, one fix proves nothing: whether
+            // RTK or the map is wrong is judged over a run of fixes, by
+            // `reanchor_on_rejected_fixes`.
+            let judged_by_runs = self.config.lidar_keeps_charge
+                && self.source == LocalizationSource::Lidar
+                && self.config.gnss_reanchor_fixes > 0;
             if self.gate_streak < self.config.gate_reset_epochs
-                || !(fix.kind == FixKind::Fixed || lost)
+                || !((fix.kind == FixKind::Fixed && !judged_by_runs) || lost)
             {
                 return (GnssDecision::RejectedGate, false);
             }
@@ -1986,6 +1994,25 @@ mod tests {
             .unwrap();
         assert_eq!(localizer.source(), LocalizationSource::Lidar);
         localizer
+    }
+
+    #[test]
+    fn a_wrong_rtk_fix_does_not_reset_the_gate_while_the_lidar_keeps_charge() {
+        // RTK keeps fixing its ambiguities wrongly, 3.5 m off, for longer
+        // than `gate_reset_epochs`, while the matches and the wheels agree.
+        let mut localizer = keeping_charge_at_13();
+        for step in 0..400 {
+            let t = 6.0 + 0.2 * f64::from(step);
+            localizer
+                .update_lidar_match(Some(&cloud_match(13.0, 0.0, [1e-4, 1e-4])), t)
+                .unwrap();
+            assert_eq!(
+                localizer.update_gnss(Some(&rtk_fixed(16.5)), t).unwrap(),
+                GnssDecision::RejectedGate
+            );
+        }
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
+        assert!((localizer.pose().x_m - 13.0).abs() < 0.05);
     }
 
     fn rtk_fixed(x: f64) -> AbsolutePositionFix {
