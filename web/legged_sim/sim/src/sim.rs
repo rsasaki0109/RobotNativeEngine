@@ -218,6 +218,8 @@ pub struct Sim {
     placed: u32,
     /// While it gets up.
     getting_up: Option<Rising>,
+    /// The joints' angles as it got up, until the gait has taken over from them.
+    risen: Option<Vec<f64>>,
     /// Body-frame push in N, and when it ends.
     push: Option<(Vec3, f64)>,
     impulses: [Vec3; 4],
@@ -445,6 +447,7 @@ impl Sim {
             falls: 0,
             placed: 0,
             getting_up: None,
+            risen: None,
             push: None,
             impulses: [Vec3::ZERO; 4],
             down: [true; 4],
@@ -733,7 +736,7 @@ impl Sim {
             self.walk = None;
             self.wanted = [0.0; 3];
         }
-        self.is_up()
+        self.is_up(false)
     }
 
     /// Starts to get up from a fall by its own motors, facing where it then faces. What it is asked
@@ -758,12 +761,14 @@ impl Sim {
         self.plant.set_pd_gains(GAINS[0], GAINS[1])
     }
 
-    /// It stands on its feet again.
-    fn is_up(&mut self) -> Result<(), LocomotionError> {
-        let by_own = self
-            .getting_up
-            .take()
-            .is_some_and(|rising| rising.built_in.is_none())
+    /// It stands on its feet again, by its `own_power` or put there.
+    fn is_up(&mut self, own_power: bool) -> Result<(), LocomotionError> {
+        let rising = self.getting_up.take();
+        let motion = rising.as_ref().and_then(|rising| rising.built_in.as_ref());
+        self.risen = motion
+            .filter(|_| own_power)
+            .map(|motion| from_leg_order(&self.go2, motion.targets()));
+        let by_own = rising.is_some_and(|rising| rising.built_in.is_none())
             && self.own.as_ref().is_some_and(|own| own.motors.is_some());
         if !by_own {
             self.plant.set_pd_gains(GAINS[0], GAINS[1])?;
@@ -1036,7 +1041,7 @@ impl Sim {
             )
         };
         if up {
-            self.is_up()
+            self.is_up(true)
         } else if gave_up {
             self.placed += 1;
             self.stand_up()
@@ -1078,7 +1083,18 @@ impl Sim {
             loaded: self.down,
         };
         if !self.stepping {
-            return self.trot.stand_on_ground(&self.go2, state, &feedback, DT_S);
+            let mut stand = self.trot.stand_on_ground(&self.go2, state, &feedback, DT_S);
+            // From the pose it got up in, not at a jump: that would tip it on uneven ground.
+            let left = (self.settle_until_s - self.time_s) / SETTLE_S;
+            if let Some(risen) = self.risen.as_ref().filter(|_| left > 0.0) {
+                for (angle, from) in stand.positions_rad.iter_mut().zip(risen) {
+                    *angle += (from - *angle) * left;
+                }
+                for torque in &mut stand.feedforward_nm {
+                    *torque *= 1.0 - left;
+                }
+            }
+            return stand;
         }
         let [forward_m_s, lateral_m_s, yaw_rate_rad_s] = self.command;
         let command = VelocityCommand {

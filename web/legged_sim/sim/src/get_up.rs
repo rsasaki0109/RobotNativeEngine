@@ -16,6 +16,8 @@ type Leg = [f64; 3];
 const FOLDED: Leg = [0.0, 1.36, -2.72];
 /// Furthest it stands with its feet out of the middle, on a slope, in metres.
 const MOST_ASIDE_M: f64 = 0.13;
+/// It may lie as steep as this, 11 degrees, on the edge of a step: only what is more is a slope.
+const LEVEL_TAN: f64 = 0.2;
 /// Rolling over the right side: how long to take to each pose, in seconds, and the left and the
 /// right legs' angles in it. Found by search, for the least that turns it over with the legs apart:
 /// the legs swing over the body, press on the ground behind its back, and it falls on its belly.
@@ -200,7 +202,9 @@ impl GetUp {
 fn standing(go2: &Quadruped, up: Vec3) -> [Leg; 4] {
     from_fn(|leg| {
         let foot = go2.legs()[leg].stand_foot_m;
-        let aside = Vec3::new(up.x, up.y, 0.0) * (foot.z / up.z);
+        let lean = Vec3::new(up.x, up.y, 0.0) / up.z;
+        let slope = lean - lean.clamp_length_max(LEVEL_TAN);
+        let aside = slope * foot.z;
         go2.leg_inverse_kinematics(leg, foot + aside.clamp_length_max(MOST_ASIDE_M))
     })
 }

@@ -74,7 +74,7 @@ alone (`sim/src/get_up.rs`):
 1. It folds its legs and waits until it lies still.
 2. If it does not lie on its belly, it rolls over the side it leans to: the legs swing over the body, press on the
    ground behind its back and turn it over in under two seconds. The poses were found by a search in the simulation.
-3. It pushes itself up, on a slope with its feet downhill of the middle to keep the weight above them, and counts as standing when it is upright and its feet carry its weight.
+3. It pushes itself up, on a slope of more than 11 degrees with its feet downhill of the middle to keep the weight above them, and counts as standing when it is upright and its feet carry its weight.
 
 If that fails it tries again, over the other side. After five tries the simulator sets it on its
 feet, and the page says so.
@@ -85,7 +85,19 @@ holds it to that). Only as it folds its legs out of the pose it fell in may they
 
 **Throw it down** on the page drops it limp from 45 cm, turned any way. How often it then got up by itself:
 
-@TABLE@
+| Where, 100 throws each | Up by itself | Still up 2 s later | Time |
+| --- | --- | --- | --- |
+| level ground | 100 | 100 | 4.5 s |
+| level ground, slippery (friction 0.25) | 100 | 100 | 4.5 s |
+| bumps of 14 cm | 100 | 100 | 4.6 s |
+| slope of 12° | 100 | 100 | 5.6 s |
+| slope of 20° | 100 | 100 | 5.4 s |
+| stairs of 8 cm | 100 | 100 | 5.0 s |
+| stairs of 12 cm | 92 | 97 | 6.8 s |
+| beside a wall in the house | 99 | 100 | 5.1 s |
+| beside a box in the house | 99 | 99 | 4.8 s |
+
+The second count includes the throws after which it was set on its feet. The longest took 15 s.
 
 It has no map of the ground when it stands up, and looks around while it stands. Sent straight off in any direction from
 the middle of the stairs, it can fall again.
@@ -263,26 +275,30 @@ Both go by the same kind of sensors and the same map of the ground, but RNE's ga
 | bumps-14 | 5/5 · 5.2 cm/s · 0.51 | 5/5 · 4.0 cm/s · 0.26 |
 | slope-12 | 5/5 · 5.1 cm/s · 0.54 | 5/5 · 4.0 cm/s · 0.29 |
 | slope-16 | 5/5 · 5.2 cm/s · 0.59 | 5/5 · 4.2 cm/s · 0.32 |
-| slope-20 | 5/5 · 5.7 cm/s · 0.66 | 5/5 · 4.6 cm/s · 0.39 |
+| slope-20 | 5/5 · 5.7 cm/s · 0.66 | 5/5 · 4.6 cm/s · 0.38 |
 | steps-4 | 5/5 · 5.2 cm/s · 0.53 | 5/5 · 4.0 cm/s · 0.27 |
 | steps-6 | 5/5 · 5.3 cm/s · 0.56 | 5/5 · 4.3 cm/s · 0.33 |
-| steps-8 | 5/5 · 5.5 cm/s · 0.60 | 5/5 · 4.2 cm/s · 0.35 |
-| steps-10 | 5/5 · 6.0 cm/s · 0.66 | 5/5 · 4.3 cm/s · 0.40 |
-| steps-12 | 5/5 · 6.4 cm/s · 0.68 | 5/5 · 4.5 cm/s · 0.43 |
+| steps-8 | 5/5 · 5.6 cm/s · 0.60 | 5/5 · 4.2 cm/s · 0.35 |
+| steps-10 | 5/5 · 5.9 cm/s · 0.64 | 5/5 · 4.3 cm/s · 0.40 |
+| steps-12 | 5/5 · 6.4 cm/s · 0.69 | 5/5 · 4.5 cm/s · 0.43 |
 | stairs-4 | 5/5 · 5.3 cm/s · 0.51 | 5/5 · 4.1 cm/s · 0.28 |
-| stairs-6 | 5/5 · 5.4 cm/s · 0.55 | 5/5 · 4.4 cm/s · 0.34 |
-| stairs-8 | 5/5 · 5.7 cm/s · 0.60 | 5/5 · 4.5 cm/s · 0.36 |
-| stairs-10 | 5/5 · 6.0 cm/s · 0.63 | 5/5 · 4.8 cm/s · 0.40 |
-| stairs-12 | 3/5 · 6.6 cm/s · 0.70 | 5/5 · 5.1 cm/s · 0.44 |
+| stairs-6 | 5/5 · 5.4 cm/s · 0.55 | 5/5 · 4.4 cm/s · 0.32 |
+| stairs-8 | 4/5 · 5.8 cm/s · 0.60 | 5/5 · 4.5 cm/s · 0.36 |
+| stairs-10 | 4/5 · 5.8 cm/s · 0.63 | 5/5 · 4.7 cm/s · 0.39 |
+| stairs-12 | 3/5 · 7.0 cm/s · 0.73 | 5/5 · 5.4 cm/s · 0.44 |
 | push-standing | 5/5 · 15.0 N·s | 5/5 · 15.0 N·s |
 | push-walking | 5/5 · 15.0 N·s | 5/5 · 18.0 N·s |
-| **All** | 98/100 · 6.2 cm/s · 0.58 · 15.0 N·s | 100/100 · 4.9 cm/s · 0.34 · 16.5 N·s |
+| get-up | 5/5 · 5.3 s | 5/5 · 4.6 s |
+| get-up-bumps-14 | 5/5 · 5.5 s | 5/5 · 4.7 s |
+| get-up-slope-12 | 5/5 · 5.3 s | 5/5 · 4.6 s |
+| get-up-stairs-8 | 4/5 · 5.9 s | 5/5 · 5.3 s |
+| **All** | 115/120 · 6.2 cm/s · 0.58 · 15.0 N·s · 5.5 s | 120/120 · 4.9 cm/s · 0.33 · 16.5 N·s · 4.8 s |
 
 The two walk in much the same way. RNE's steps at 500 Hz and follows
 the command more closely, at about 60 % of the work. With `--blind`, `trot_gait.py`
-climbs 10 cm in 3 of 10 runs and 12 cm in 1, 84 successes in all, with about a tenth less work; RNE's climbs 10 cm in 8 of 10 and 12 cm in none.
+climbs the stairs of 10 cm in 6 of 10 runs and those of 12 cm in none, 83 successes in the 100 runs that do not throw it down, with about a tenth less work; RNE's climbs 10 cm in 9 of 10 and 12 cm in none.
 Five runs of a task are few: a difference of one or two there
-says little.
+says little. With seeds 6 to 17 as well, `trot_gait.py` climbs the stairs of 8 cm in 16 of 17 runs and those of 10 cm in 15.
 
 ## Evaluate a navigation
 
@@ -310,23 +326,23 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 
 | Task | lidar_nav.py | RNE |
 | --- | --- | --- |
-| hall | 5/5 · 23.3 s · 0.13 m · 0.05 m | 5/5 · 23.9 s · 0.11 m · 0.03 m |
-| up-2 | 5/5 · 38.8 s · 0.22 m · 0.09 m | 5/5 · 38.1 s · 0.28 m · 0.08 m |
-| up-6 | 5/5 · 39.8 s · 0.20 m · 0.09 m | 5/5 · 39.9 s · 0.27 m · 0.07 m |
-| up-8 | 5/5 · 40.5 s · 0.20 m · 0.10 m | 5/5 · 39.9 s · 0.25 m · 0.07 m |
-| up-10 | 5/5 · 42.6 s · 0.18 m · 0.08 m | 5/5 · 39.9 s · 0.25 m · 0.06 m |
-| up-12 | 5/5 · 52.1 s · 0.19 m · 0.09 m | 5/5 · 53.0 s · 0.16 m · 0.04 m |
-| up-fast | 5/5 · 23.3 s · 0.21 m · 0.09 m | 5/5 · 24.4 s · 0.30 m · 0.09 m |
-| round-trip | 5/5 · 86.3 s · 0.20 m · 0.08 m | 5/5 · 88.6 s · 0.25 m · 0.08 m |
-| people-hall | 5/5 · 24.8 s · 0.13 m · 0.05 m | 5/5 · 24.2 s · 0.16 m · 0.02 m |
-| people-up-6 | 5/5 · 45.8 s · 0.23 m · 0.09 m | 5/5 · 50.7 s · 0.29 m · 0.09 m |
-| people-up-10 | 5/5 · 50.9 s · 0.31 m · 0.10 m | 5/5 · 50.4 s · 0.26 m · 0.08 m |
-| people-round-trip | 5/5 · 125.0 s · 0.23 m · 0.09 m | 5/5 · 112.0 s · 0.27 m · 0.10 m |
+| hall | 5/5 · 23.1 s · 0.14 m · 0.05 m | 5/5 · 23.9 s · 0.11 m · 0.03 m |
+| up-2 | 5/5 · 38.8 s · 0.16 m · 0.09 m | 5/5 · 38.2 s · 0.27 m · 0.08 m |
+| up-6 | 5/5 · 39.9 s · 0.20 m · 0.08 m | 5/5 · 39.9 s · 0.28 m · 0.07 m |
+| up-8 | 5/5 · 40.7 s · 0.18 m · 0.09 m | 5/5 · 40.1 s · 0.25 m · 0.07 m |
+| up-10 | 5/5 · 40.7 s · 0.22 m · 0.09 m | 5/5 · 40.1 s · 0.25 m · 0.07 m |
+| up-12 | 5/5 · 51.3 s · 0.17 m · 0.09 m | 5/5 · 51.4 s · 0.18 m · 0.04 m |
+| up-fast | 5/5 · 23.6 s · 0.21 m · 0.09 m | 5/5 · 24.1 s · 0.29 m · 0.08 m |
+| round-trip | 5/5 · 87.1 s · 0.18 m · 0.08 m | 5/5 · 89.3 s · 0.25 m · 0.08 m |
+| people-hall | 5/5 · 23.7 s · 0.13 m · 0.05 m | 5/5 · 24.3 s · 0.16 m · 0.02 m |
+| people-up-6 | 5/5 · 45.6 s · 0.22 m · 0.09 m | 5/5 · 49.2 s · 0.29 m · 0.09 m |
+| people-up-10 | 5/5 · 48.1 s · 0.18 m · 0.09 m | 5/5 · 50.5 s · 0.28 m · 0.08 m |
+| people-round-trip | 5/5 · 112.7 s · 0.26 m · 0.09 m | 5/5 · 123.1 s · 0.27 m · 0.09 m |
 | nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
-| round | 5/5 · 97.6 s · 0.25 m · 0.07 m | 5/5 · 97.8 s · 0.18 m · 0.05 m |
-| people-round | 5/5 · 121.5 s · 0.22 m · 0.08 m | 5/5 · 131.0 s · 0.20 m · 0.05 m |
-| pushed-round | 5/5 · 102.0 s · 0.24 m · 0.08 m | 5/5 · 103.2 s · 0.18 m · 0.09 m |
-| **All** | 80/80 · 61.0 s · 0.21 m · 0.08 m | 80/80 · 61.1 s · 0.23 m · 0.07 m |
+| round | 5/5 · 97.6 s · 0.25 m · 0.08 m | 5/5 · 97.8 s · 0.18 m · 0.05 m |
+| people-round | 5/5 · 121.9 s · 0.22 m · 0.07 m | 5/5 · 126.9 s · 0.21 m · 0.05 m |
+| pushed-round | 5/5 · 104.4 s · 0.23 m · 0.10 m | 5/5 · 104.1 s · 0.18 m · 0.11 m |
+| **All** | 80/80 · 59.9 s · 0.20 m · 0.08 m | 80/80 · 61.5 s · 0.23 m · 0.07 m |
 
 There is little between the two. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 52 of 52 other runs with people.
 
