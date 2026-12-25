@@ -101,17 +101,33 @@ still, without running the robot.
 * **Street furniture** — LOD2 facades are flat, so at LiDAR height a street
   is a featureless corridor; real Tokyo sidewalks are lined with utility
   poles, signposts and vending machines. The example places them along the
-  route (every 6–14 m, irregularly, near the facades); they are part of the
-  world, the prior map and the GNSS scene.
+  route (every 6–14 m, irregularly, at the curb of a sidewalk or near the
+  facades); they are part of the world, the prior map and the GNSS scene.
 * **Localization** — `rne_slam::HybridLocalizer` as in example 151 (or the
   sliding-window `FactorGraphLocalizer`, below), with `lidar_anisotropic` on: each scan match is fused with a covariance from
   the curvature of its score, so a match along a corridor constrains only
   the cross-track position, and the particle filter's own match (over a
   wider window) can re-anchor the EKF when it explains the scans better.
-* **Route** — waypoints on the streets, joined by A* over the open street
-  cells keeping clear of facades: Shibuya from the scramble crossing west
-  toward Dogenzaka, north up Koen-dori and back (750 m); Shinjuku from near
-  the station's west side among the towers and back (960 m).
+* **Route** — waypoints on the streets, joined by A* over sidewalks,
+  crossings and plazas (`ways.rs`): Shibuya from the scramble crossing west
+  toward Dogenzaka, north up Koen-dori and back (950 m); Shinjuku from near
+  the station's west side among the towers and back (1500 m). A metre of
+  carriageway costs as much as 20 m of sidewalk, so the robot walks around
+  to a zebra crossing. Where the sidewalks and carriageways are comes from
+  PLATEAU's road areas as described above (`roads.rs`): the sidewalks'
+  width and the crossings are assumptions, not data.
+
+| Share of the route | Sidewalk | Crossings | Carriageway | Roads without sidewalks | Plazas, passages |
+|--------------------|----------|-----------|-------------|-------------------------|------------------|
+| Shibuya | 73 % | 13 % | 2 % | 0 % | 12 % |
+| Nishi-Shinjuku | 66 % | 13 % | 2 % | 2 % | 17 % |
+
+  Until this was added the planner only kept clear of facades, and the robot
+  spent 4–5 % of its time on sidewalks. `--road-route` still plans that way,
+  with the crowd and the traffic beside the robot; **the results below were
+  measured with it unless they say "on the sidewalk"**, and it reproduces
+  them. The synthetic suburb and tunnels have no sidewalks: there the robot
+  keeps to the road.
 
 ### How the hybrid switches
 
@@ -875,10 +891,11 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
   material.
 * The street furniture, the pedestrians and the traffic are synthetic:
   pedestrians walk fixed stretches or straight across the crossing and do
-  not obstruct one another; vehicles keep to two lanes beside the route,
-  follow one another and stop for the crossing at the start, but do not
-  turn, change lanes or stop at other intersections (they are left out
-  where a lane would run into a building or within 1.5 m of the route).
+  not obstruct one another; vehicles drive a loop along the route's streets,
+  follow one another and stop where the robot crosses, but not at other
+  intersections (they are left out where a lane would leave the carriageway,
+  near the scramble crossing, and where two would overlap while turning).
+  Every signal changes at the same time.
 * The 3D LiDAR's map is the mesh the world is made of, so map error and
   change are absent and its accuracy is optimistic.
 * Rain does not attenuate GNSS (well under 0.1 dB at L-band) and does not
