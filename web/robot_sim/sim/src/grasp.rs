@@ -115,13 +115,12 @@ pub fn measure_front(
     }
     let seen: Vec<[f32; 2]> = thing.iter().map(|p| [p[0], p[1]]).collect();
     let (_, [u, v], turn) = smallest_box(&seen);
-    let long = ((u - v).abs() > LONGER_M).then(|| {
-        if u > v {
-            turn
-        } else {
-            turn + std::f32::consts::FRAC_PI_2
-        }
-    });
+    let along = if u > v {
+        turn
+    } else {
+        turn + std::f32::consts::FRAC_PI_2
+    };
+    let long = ((u - v).abs() > LONGER_M).then_some(along);
     Some(Front {
         near,
         left: (lo + hi) / 2.0,
@@ -324,4 +323,81 @@ fn smallest_box(points: &[[f32; 2]]) -> ([f32; 2], [f32; 2], f32) {
         }
     }
     (best.1, best.2, best.3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rapier3d::prelude::Isometry;
+
+    /// An image, from above, of a box `size` long, wide and high, turned by `turn` at `at` on a
+    /// surface 0.3 m up, with a second one of 4 cm beside it.
+    fn image(at: [f32; 2], size: [f32; 3], turn: f32, beside: Option<[f32; 2]>) -> Depth {
+        let inside = |p: [f32; 2], at: [f32; 2], half: [f32; 2], turn: f32| {
+            let (s, c) = turn.sin_cos();
+            let (x, y) = (p[0] - at[0], p[1] - at[1]);
+            (c * x + s * y).abs() <= half[0] && (c * y - s * x).abs() <= half[1]
+        };
+        let mut base_points = vec![];
+        for i in -24..24 {
+            for j in -24..24 {
+                let p = [at[0] + 0.005 * i as f32, at[1] + 0.005 * j as f32];
+                let z = if inside(p, at, [size[0] / 2.0, size[1] / 2.0], turn) {
+                    size[2]
+                } else if beside.is_some_and(|b| inside(p, b, [0.02, 0.02], 0.0)) {
+                    0.1
+                } else {
+                    0.0
+                };
+                base_points.push([p[0], p[1], 0.3 + z]);
+            }
+        }
+        let n = base_points.len();
+        Depth {
+            base_points,
+            hit: vec![true; n],
+            colors: vec![0; n],
+            ranges: vec![0.3; n],
+            world_points: vec![],
+            origin: [at[0], at[1], 0.7],
+            camera: Isometry::identity(),
+            size: [48, 48],
+            tan: [0.5, 0.5],
+        }
+    }
+
+    #[test]
+    fn measures_a_box_and_takes_it_across_its_narrow_side() {
+        let image = image([0.5, 0.1], [0.12, 0.05, 0.06], 0.4, None);
+        let shape = measure(&image, [0.51, 0.09]).unwrap();
+        assert!((shape.centre[0] - 0.5).abs() < 0.006 && (shape.centre[1] - 0.1).abs() < 0.006);
+        assert!((shape.width - 0.05).abs() < 0.012, "{}", shape.width);
+        assert!((shape.length - 0.12).abs() < 0.012, "{}", shape.length);
+        assert!((shape.top - 0.36).abs() < 1e-3 && (shape.support - 0.3).abs() < 1e-3);
+        let ways = shape.grasps(&image);
+        // Not along it: that is wider than the hand.
+        let across = 0.4 + std::f32::consts::FRAC_PI_2;
+        assert!(!ways.is_empty());
+        for way in &ways {
+            assert!((way.closing - across).sin().abs() < 0.1, "{way:?}");
+            assert!(way.at[2] > 0.32 && way.at[2] < 0.36);
+        }
+    }
+
+    #[test]
+    fn does_not_put_the_fingers_on_what_stands_beside_it() {
+        let size = [0.05, 0.05, 0.08];
+        let free = image([0.5, 0.0], size, 0.0, None);
+        assert_eq!(measure(&free, [0.5, 0.0]).unwrap().grasps(&free).len(), 2);
+        let beside = image([0.5, 0.0], size, 0.0, Some([0.5, 0.06]));
+        let ways = measure(&beside, [0.5, 0.0]).unwrap().grasps(&beside);
+        assert_eq!(ways.len(), 1, "{ways:?}");
+        assert!(ways[0].closing.sin().abs() < 0.1, "{ways:?}");
+    }
+
+    #[test]
+    fn sees_nothing_to_take_on_an_empty_table() {
+        let empty = image([0.5, 0.0], [0.0, 0.0, 0.0], 0.0, Some([9.0, 9.0]));
+        assert!(measure(&empty, [0.5, 0.0]).is_none());
+    }
 }

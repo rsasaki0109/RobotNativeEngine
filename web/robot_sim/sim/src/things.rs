@@ -253,3 +253,35 @@ impl Thing {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn heights(place: Place, seed: u64) -> Vec<f32> {
+        let mut physics = Physics::new();
+        let items = build(&mut physics, place, seed);
+        items.iter().map(|item| item.height_m).collect()
+    }
+
+    #[test]
+    fn sizes_differ_from_seed_to_seed_and_all_fit_the_hand() {
+        for place in [Place::Apartment, Place::Office] {
+            assert_eq!(heights(place, 1), heights(place, 1));
+            let (one, other) = (heights(place, 1), heights(place, 2));
+            assert!(one.iter().zip(&other).all(|(a, b)| a != b));
+        }
+        let mut random = Noise::new(1);
+        for (thing, ..) in APARTMENT.iter().cycle().take(200) {
+            let mut within = |most: f32| (2.0 * random.uniform() as f32 - 1.0) * most;
+            let size = [1.0 + within(SIZE_SHARE), 1.0 + within(SIZE_SHARE)];
+            let narrow = match thing.form.scaled(size) {
+                Form::Cylinder(r, _) | Form::Bottle(r, ..) | Form::Ball(r) | Form::Bent(r, _) => {
+                    2.0 * r
+                }
+                Form::Block(a, b, _) => a.min(b),
+            };
+            assert!(narrow <= WIDEST_M + 1e-6, "{}: {narrow}", thing.name);
+        }
+    }
+}

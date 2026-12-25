@@ -32,6 +32,10 @@ pub const MAX_TURN: f64 = 1.2;
 const MARGIN_M: f64 = 0.06;
 /// With no way to a goal at that margin, one at this is taken: hardly wider than the robot.
 const TIGHT_MARGIN_M: f64 = 0.01;
+/// A way longer than so many times the straight one, and so many metres, goes far round; one through
+/// narrower places is taken instead if it is no longer than this share of it.
+const FAR_ROUND: [f64; 2] = [1.3, 2.0];
+const SHORT_CUT: f64 = 0.6;
 /// The path is planned again this often.
 const REPLAN_S: f64 = 1.0;
 const GOAL_TOLERANCE_M: f64 = 0.12;
@@ -861,6 +865,18 @@ impl Autonomy {
         }
     }
 
+    /// Whether the planned way is much longer than the straight one.
+    fn goes_far_round(&self) -> bool {
+        self.path.as_ref().is_some_and(|path| {
+            let (Some(a), Some(b)) = (path.start(), path.goal()) else {
+                return false;
+            };
+            let straight = (a.x_m - b.x_m).hypot(a.y_m - b.y_m);
+            path.length_m() > FAR_ROUND[0] * straight + FAR_ROUND[1]
+        })
+    }
+
+    /// Plans with the least margin from now on, or with the usual one.
     fn set_tight(&mut self, tight: bool) {
         self.costmap_dirty |= self.tight != tight;
         self.tight = tight;
@@ -1049,12 +1065,22 @@ impl Autonomy {
             let mut planned = self.replan();
             let narrow = match self.task {
                 Task::GoTo { face, .. } => !face || self.narrow_way,
-                Task::Explore => true,
                 _ => false,
             };
             if planned.is_err() && narrow {
                 self.set_tight(true);
                 planned = self.replan();
+            } else if narrow && self.goes_far_round() {
+                // Maybe only because the map has a doorway a few centimetres too narrow.
+                let round = self.path.take();
+                self.set_tight(true);
+                let through = self.replan().ok().and(self.path.as_ref());
+                let length = |path: &Path2d| path.length_m();
+                if through.map_or(f64::MAX, length) > SHORT_CUT * round.as_ref().map_or(0.0, length)
+                {
+                    self.set_tight(false);
+                    self.path = round;
+                }
             }
             self.shut.clear();
             if planned.is_ok() {

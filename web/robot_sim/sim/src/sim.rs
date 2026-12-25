@@ -418,11 +418,6 @@ impl Sim {
         }
     }
 
-    #[doc(hidden)]
-    pub fn pads(&self) -> (f32, f32) {
-        (self.pads.pull_n, self.pads.slid_m)
-    }
-
     /// From now on the fingers squeeze with all they have, whatever the pads feel.
     pub(crate) fn squeeze_fully(&mut self) {
         self.feel = None;

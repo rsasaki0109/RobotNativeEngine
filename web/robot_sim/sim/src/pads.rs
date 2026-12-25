@@ -173,3 +173,31 @@ impl Pads {
         self.grip = Some((item, grip));
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn squeezes_harder_for_what_is_heavy_or_slides_and_eases_off() {
+        let pads = |pull_n, slid_m| Pads {
+            pull_n,
+            slid_m,
+            ..Pads::default()
+        };
+        let after = |pads: Pads, lifted, steps| {
+            let mut feel = Feel::default();
+            (0..steps).fold(0.0, |_, _| feel.update(&pads, lifted, 0.005))
+        };
+        // Standing on something, it only touches.
+        assert_eq!(after(pads(8.0, 0.0), false, 200), TOUCH_N);
+        let light = after(pads(0.2, 0.0), true, 200);
+        assert_eq!(light, TOUCH_N);
+        let heavy = after(pads(5.0, 0.0), true, 200);
+        assert!((heavy - GRIP_SPARE * 5.0 / (2.0 * GRIP_GUESS)).abs() < 0.01);
+        let sliding = after(pads(5.0, 1.0e-3), true, 30);
+        assert!(sliding > heavy && sliding < STALL_N, "{sliding}");
+        // Not all at once, for a jerk.
+        assert!(after(pads(40.0, 0.0), true, 1) < TOUCH_N + 0.3);
+    }
+}
