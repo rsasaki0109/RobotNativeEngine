@@ -1,7 +1,7 @@
 """A small pick and place for the bridge: an example to replace with your own.
 
-Takes the pick, place, fetch and tidy jobs of web/robot_sim: finds a thing by its
-colour in the camera images, drives up to it, fits its top with the hand camera,
+Takes the pick, place, fetch and tidy jobs of web/robot_sim: finds a thing by the
+labels RNE's detector gives the camera images, drives up to it, fits its top with the hand camera,
 grasps it, and puts it down elsewhere. Of the household things it does not know the
 sizes: it measures them, squeezes no harder than they need, and takes them from
 above only (RNE's own also takes them from the side). The driving is left to the page's navigation
@@ -35,6 +35,7 @@ HELD_THING_M = (0.012, 0.082)  # the fingers' gap,
 WIDEST_M = 0.078  # what fits between the open fingers,
 TIP_M = 0.025  # how far the fingertips are below the grasp point, and a little,
 DEEP_M = 0.032  # and how far that is below the top.
+HELD = 255  # the label of what the hand holds in the images
 SURFACE_M = 0.009  # points this far above a surface are not of it
 TOUCH_N, GRIP_GUESS, GRIP_SPARE = 5, 0.5, 1.6  # how hard to squeeze at first, and by what is felt
 # Tidying up: where in the area the things go, how near to its middle is there, and how often to try.
@@ -106,6 +107,7 @@ class PickPlace:
         self.poses = start["arm"]["poses"]
         self.carry_at = start["arm"]["carry_hand"]
         self.items = {i["name"]: i for i in start["items"]}
+        self.labels = {name: k + 1 for k, name in enumerate(self.items)}  # in the images
         self.resolution = start["map"]["resolution_m"]
         self.map = self.origin = None
         self.seen = {}  # each cube's last sighting: map x, y and height of its centre
@@ -118,12 +120,12 @@ class PickPlace:
 
     def frame(self, frame):
         self.info = frame.info
-        self.hand_image = frame.array("hand"), frame.array("hand_rgb")
+        self.hand_image = frame.array("hand"), frame.array("hand_label")
         if frame.array("map") is not None:
             self.map, self.origin = frame.array("map"), frame.info["map_origin"]
-        for points, rgb in ((frame.array("depth"), frame.array("depth_rgb")), self.hand_image):
+        for points, labels in ((frame.array("depth"), frame.array("depth_label")), self.hand_image):
             if points is not None:
-                self.look_for_items(points, rgb)
+                self.look_for_items(points, labels)
         if self.info["task"] == "idle":
             self.task_id = None
             return None
@@ -142,9 +144,9 @@ class PickPlace:
         except GiveUp as why:
             return {"status": "failed", "reason": str(why)}
 
-    def look_for_items(self, points, rgb):
-        for name, item in self.items.items():
-            mine = points[(rgb == item["rgb"]).all(axis=-1) & np.isfinite(points[..., 0])]
+    def look_for_items(self, points, labels):
+        for name, label in self.labels.items():
+            mine = points[(labels == label) & np.isfinite(points[..., 0])]
             if len(mine) >= 3 and name != self.holding:
                 (x, y, z), _ = top_of(mine, self.size(name))
                 self.seen[name] = (*self.to_map(x, y), z)
@@ -237,8 +239,8 @@ class PickPlace:
         x, y = self.to_base(*self.seen[name][:2])
         above = self.seen[name][2] + size / 2 + LOOK_M
         yield from self.reach(x, y, above, note=f"looking at the {name}")
-        points, rgb = yield from self.look()
-        mine = points[(rgb == self.items[name]["rgb"]).all(axis=-1) & np.isfinite(points[..., 0])]
+        points, labels = yield from self.look()
+        mine = points[(labels == self.labels[name]) & np.isfinite(points[..., 0])]
         if len(mine) < 6:
             del self.seen[name]
             raise GiveUp(f"the {name} is not where it was")
@@ -266,8 +268,8 @@ class PickPlace:
         x, y = self.to_base(*self.seen[name][:2])
         top = self.seen[name][2] + GUESS_M / 2
         above = yield from self.reach_first(x, y, [top + up for up in TALL_LOOK_M], f"looking at the {name}")
-        points, rgb = yield from self.look()
-        mine = points[(rgb == self.items[name]["rgb"]).all(axis=-1) & np.isfinite(points[..., 0])]
+        points, labels = yield from self.look()
+        mine = points[(labels == self.labels[name]) & np.isfinite(points[..., 0])]
         if len(mine) < 6:
             del self.seen[name]
             raise GiveUp(f"the {name} is not where it was")
@@ -299,9 +301,9 @@ class PickPlace:
         short = min(1, self.arm_reach(LOOK_DOWN_Z[1]) / math.hypot(x, y))
         x, y = short * x, short * y
         over = yield from self.reach_over(x, y, "looking at the place")
-        points, rgb = yield from self.look()
+        points, labels = yield from self.look()
         if self.holding:
-            points = points[(rgb != self.items[self.holding]["rgb"]).any(axis=-1)]
+            points = points[labels != HELD]
         points = points.reshape(-1, 3)
         near = points[np.hypot(points[:, 0] - x, points[:, 1] - y) < 0.05]  # NaN is not near
         if len(near) >= 5 and np.ptp(np.percentile(near[:, 2], (5, 95))) <= 0.03:
@@ -472,12 +474,16 @@ class PickPlace:
                     raise GiveUp("no room for the base next to it")
             if (yield from self.drive(pose, note)):
                 yield from self.wait(0.5)
-                if far and math.dist(pose[:2], target()) > radii[1] + 0.03:
+                for _ in range(2):
+                    off = math.dist(pose[:2], target())
+                    if not far or off < radii[1] + 0.05:
+                        break
                     # Seen from here, there may be room nearer to it after all.
-                    nearer = self.stand(target(), radii, failed)
-                    if nearer is not None:
-                        yield from self.drive(nearer, note)
-                        yield from self.wait(0.5)
+                    nearer = self.stand(target(), radii, failed, (radii[1], off - 0.05))
+                    if nearer is None or not (yield from self.drive(nearer, note)):
+                        break
+                    yield from self.wait(0.5)
+                    pose = nearer
                 return
             failed.append(pose)
         raise GiveUp("no way to get next to it")

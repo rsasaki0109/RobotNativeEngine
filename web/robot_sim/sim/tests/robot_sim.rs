@@ -563,8 +563,7 @@ fn an_outside_program_picks_up_a_cube() {
     let item = sim.perception.index("red cube").unwrap();
     sim.start_job(Job::Pick { item });
     let info = sim.own_info();
-    let rgb = info["items"][item]["rgb"].clone();
-    let rgb: [u8; 3] = serde_json::from_value(rgb).unwrap();
+    assert_eq!(info["items"][item]["name"], "red cube");
     let ask = |sim: &mut Sim, answer: serde_json::Value, frames: usize| {
         let mut last = None;
         for _ in 0..frames {
@@ -623,9 +622,10 @@ fn an_outside_program_picks_up_a_cube() {
     }
     assert_eq!(at, bytes.len());
     let mut top = Vec::new();
-    for (p, c) in arrays["hand"].chunks(12).zip(arrays["hand_rgb"].chunks(3)) {
+    assert_eq!(arrays["hand_rgb"].len(), 3 * arrays["hand_label"].len());
+    for (p, &label) in arrays["hand"].chunks(12).zip(arrays["hand_label"]) {
         let v = |i: usize| f32::from_le_bytes(p[4 * i..4 * i + 4].try_into().unwrap()) as f64;
-        if c == rgb && v(2) > 0.46 {
+        if label as usize == item + 1 && v(2) > 0.46 {
             top.push([v(0), v(1)]);
         }
     }
@@ -707,6 +707,35 @@ fn household(seed: u64, start: [f64; 3]) -> Sim {
 fn thing_at(sim: &Sim, name: &str) -> Vector<Real> {
     let k = sim.perception.index(name).unwrap();
     *sim.physics.bodies[sim.world.items[k].body].translation()
+}
+
+#[test]
+fn it_takes_nothing_for_what_it_is_not() {
+    for (things, least) in [(Things::Household, 3), (Things::Cubes, 1)] {
+        let mut sim = Sim::new(Options {
+            things,
+            ..Options::default()
+        });
+        sim.set_task(Task::Explore);
+        let kinds = sim.perception.kinds.len();
+        let mut found = vec![false; kinds];
+        while sim.time_s() < 80.0 {
+            settle(&mut sim, 0.2);
+            for (k, found) in found.iter_mut().enumerate() {
+                let Some(seen) = sim.perception.memory[k] else {
+                    continue;
+                };
+                let name = sim.perception.kinds[k].name.clone();
+                let p = thing_at(&sim, &name);
+                let at = sim.to_map(p.x as f64, p.y as f64);
+                let off = (seen.x_m - at[0]).hypot(seen.y_m - at[1]);
+                assert!(off < 0.25, "{name} {off} m off at {} s", sim.time_s());
+                *found = true;
+            }
+        }
+        let n = found.iter().filter(|f| **f).count();
+        assert!(n >= least, "{things:?}: {n} found");
+    }
 }
 
 /// Picks up `name`; whether it is held well above where it stood, and nothing is crushed.

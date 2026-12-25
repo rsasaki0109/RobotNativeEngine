@@ -4,6 +4,7 @@
 //! Each sensor sees the building, loose objects and people, never the robot itself (a real robot
 //! masks its own returns). Noise is Gaussian from a seeded generator, so a run repeats.
 
+use crate::look::Lamps;
 use crate::physics::{Physics, VISIBLE};
 use crate::robot::{Robot, CAMERA_AT, CAMERA_TILT, LIDAR_AT, WHEEL_R};
 use rapier3d::prelude::*;
@@ -21,7 +22,12 @@ pub const DEPTH_H: usize = 40;
 const DEPTH_HFOV: f32 = 1.4;
 const DEPTH_VFOV: f32 = 1.0;
 pub const DEPTH_MAX_M: f32 = 3.5;
-const DEPTH_SIGMA_PER_M2: f64 = 0.003;
+const DEPTH_SIGMA_PER_M2: f32 = 0.003;
+
+/// The noise of a depth camera at a range.
+pub(crate) fn depth_sigma(range_m: f32) -> f32 {
+    DEPTH_SIGMA_PER_M2 * range_m * range_m
+}
 
 /// Hand camera: pixels, square field of view and range. It sits on the side of the hand, off
 /// the fingers' closing line, and looks along the approach axis tilted in towards it, so that it
@@ -141,8 +147,11 @@ pub struct Depth {
     /// (x, y, z) in the base frame per pixel; a ray with no return holds its farthest point.
     pub base_points: Vec<[f32; 3]>,
     pub hit: Vec<bool>,
-    /// Each pixel's colour (0xRRGGBB of what it hit, 0 for nothing), row-major from the top left.
+    /// Each pixel's colour as the camera sees it (0xRRGGBB, 0 for nothing), row-major from the top
+    /// left.
     pub colors: Vec<u32>,
+    /// What the robot takes each pixel for: see [`crate::perception`]. Nothing until it has looked.
+    pub labels: Vec<u8>,
     /// Each pixel's range from the camera, metres (the farthest for no return).
     pub ranges: Vec<f32>,
     pub world_points: Vec<f32>,
@@ -190,7 +199,7 @@ pub fn camera_from_base() -> Isometry<Real> {
 }
 
 /// Takes one depth image at the robot's current pose.
-pub fn depth(physics: &Physics, robot: &Robot, noise: &mut Noise) -> Depth {
+pub fn depth(physics: &Physics, robot: &Robot, lamps: &Lamps, noise: &mut Noise) -> Depth {
     let base = robot.base_pose(physics);
     let camera = Camera {
         in_base: camera_from_base(),
@@ -200,7 +209,7 @@ pub fn depth(physics: &Physics, robot: &Robot, noise: &mut Noise) -> Depth {
         vfov: DEPTH_VFOV,
         max_m: DEPTH_MAX_M,
     };
-    camera.render(physics, &base, noise)
+    camera.render(physics, &base, lamps, noise)
 }
 
 /// The hand camera's pose on the base, from the arm's joints (here read from the bodies, as the
@@ -214,16 +223,22 @@ pub fn wrist_from_base(physics: &Physics, robot: &Robot) -> Isometry<Real> {
 }
 
 /// Takes one hand-camera image.
-pub fn wrist(physics: &Physics, robot: &Robot, noise: &mut Noise) -> Depth {
-    wrist_to(physics, robot, noise, WRIST_MAX_M)
+pub fn wrist(physics: &Physics, robot: &Robot, lamps: &Lamps, noise: &mut Noise) -> Depth {
+    wrist_to(physics, robot, lamps, noise, WRIST_MAX_M)
 }
 
 /// A hand-camera image that sees as far as the head camera, for searching from above.
-pub fn wrist_far(physics: &Physics, robot: &Robot, noise: &mut Noise) -> Depth {
-    wrist_to(physics, robot, noise, DEPTH_MAX_M)
+pub fn wrist_far(physics: &Physics, robot: &Robot, lamps: &Lamps, noise: &mut Noise) -> Depth {
+    wrist_to(physics, robot, lamps, noise, DEPTH_MAX_M)
 }
 
-fn wrist_to(physics: &Physics, robot: &Robot, noise: &mut Noise, max_m: f32) -> Depth {
+fn wrist_to(
+    physics: &Physics,
+    robot: &Robot,
+    lamps: &Lamps,
+    noise: &mut Noise,
+    max_m: f32,
+) -> Depth {
     let base = robot.base_pose(physics);
     let camera = Camera {
         in_base: wrist_from_base(physics, robot),
@@ -233,7 +248,7 @@ fn wrist_to(physics: &Physics, robot: &Robot, noise: &mut Noise, max_m: f32) -> 
         vfov: WRIST_FOV,
         max_m,
     };
-    camera.render(physics, &base, noise)
+    camera.render(physics, &base, lamps, noise)
 }
 
 /// A pinhole depth camera looking along its x axis (y left, z up in the image).
@@ -247,7 +262,13 @@ struct Camera {
 }
 
 impl Camera {
-    fn render(&self, physics: &Physics, base: &Isometry<Real>, noise: &mut Noise) -> Depth {
+    fn render(
+        &self,
+        physics: &Physics,
+        base: &Isometry<Real>,
+        lamps: &Lamps,
+        noise: &mut Noise,
+    ) -> Depth {
         let cam = self.in_base;
         let world_cam = base * cam;
         let origin = world_cam * Point::origin();
@@ -256,6 +277,7 @@ impl Camera {
             base_points: Vec::with_capacity(n),
             hit: Vec::with_capacity(n),
             colors: Vec::with_capacity(n),
+            labels: vec![0; n],
             ranges: Vec::with_capacity(n),
             world_points: Vec::new(),
             origin: [
@@ -275,11 +297,11 @@ impl Camera {
                 let v = 1.0 - 2.0 * (row as f32 + 0.5) / self.height as f32;
                 let ray_cam = vector![1.0, u * fx, v * fy].normalize();
                 let dir = world_cam.rotation * ray_cam;
-                let (range, hit, color) = match physics.cast(origin, dir, self.max_m, VISIBLE) {
-                    Some((c, toi)) => {
-                        let sigma = DEPTH_SIGMA_PER_M2 * (toi as f64).powi(2);
-                        let r = (toi as f64 + sigma * noise.gauss()) as f32;
-                        (r, true, physics.colliders[c].user_data as u32)
+                let seen = physics.cast_color(origin, dir, self.max_m, VISIBLE);
+                let (range, hit, color) = match seen {
+                    Some((toi, rgb, normal)) => {
+                        let r = toi + depth_sigma(toi) * noise.gauss() as f32;
+                        (r, true, lamps.seen(rgb, normal, noise))
                     }
                     None => (self.max_m, false, 0),
                 };
@@ -388,6 +410,7 @@ mod tests {
             base_points: Vec::new(),
             hit: vec![true; 81],
             colors: vec![0; 81],
+            labels: vec![0; 81],
             ranges,
             world_points: Vec::new(),
             origin: [0.0; 3],

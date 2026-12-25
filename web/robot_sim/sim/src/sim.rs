@@ -5,9 +5,10 @@
 //! knows only what its sensors told it. Ground truth is kept beside it for scoring. A job
 //! (see [`crate::manip`]) drives the base and the arm together to fetch things.
 
-use crate::arm::top_down;
+use crate::arm::{forward, top_down};
 use crate::autonomy::{Autonomy, NavState, Task, MAX_SPEED, MAX_TURN};
-use crate::manip::{Manip, Stage};
+use crate::look::Lamps;
+use crate::manip::{Manip, Stage, EMPTY_GAP_M};
 use crate::own::{Own, OwnTask, Trial};
 use crate::pads::{Feel, Pads};
 use crate::people::{People, MAX_PEOPLE};
@@ -77,6 +78,8 @@ pub struct Sim {
     /// How the last drive went.
     pub(crate) trial: Option<Trial>,
     pub(crate) odom: Odometry,
+    /// The light the cameras see by.
+    pub(crate) lamps: Lamps,
     pub(crate) noise: Noise,
     /// The map frame's pose in the world: where the robot started.
     pub start: Pose2d,
@@ -139,6 +142,7 @@ impl Sim {
             .map(|i| Kind {
                 name: i.name.clone(),
                 rgb: i.rgb,
+                model: i.model.clone(),
                 size_m: i.size_m,
             })
             .collect();
@@ -156,6 +160,7 @@ impl Sim {
             own_slid_m: 0.0,
             trial: None,
             odom,
+            lamps: Lamps::new(options.seed),
             noise,
             start,
             steps: 0,
@@ -248,37 +253,33 @@ impl Sim {
             self.autonomy.on_odometry(self.odom.pose);
         }
         if self.steps.is_multiple_of(DEPTH_EVERY) {
-            let depth = sensors::depth(&self.physics, &self.robot, &mut self.noise);
-            let items: Vec<u32> = self.perception.kinds.iter().map(|k| k.rgb).collect();
-            self.autonomy.on_depth(&depth, &items);
-            let time_s = self.time_s();
-            self.perception
-                .on_depth(&depth, self.autonomy.estimate, time_s);
+            let mut depth =
+                sensors::depth(&self.physics, &self.robot, &self.lamps, &mut self.noise);
+            self.look(&mut depth);
+            self.autonomy.on_depth(&depth);
+            for (at, top_m) in self.perception.tops() {
+                self.autonomy.take_off(at, top_m);
+            }
             self.autonomy.drive_around(self.perception.on_floor());
             self.depth = Some(depth);
             self.depth_count += 1;
             let own_arm = (self.own.as_ref()).is_some_and(|o| o.task.handles());
-            if own_arm {
-                // Its hand camera sees as far as the base's, and onto the map.
-                let wrist = sensors::wrist_far(&self.physics, &self.robot, &mut self.noise);
-                self.autonomy.on_depth(&wrist, &items);
-                self.wrist = Some(wrist);
-            } else if self.scanning() {
-                // Searching with the hand camera held high: it sees over table tops, onto the map too.
-                let wrist = sensors::wrist_far(&self.physics, &self.robot, &mut self.noise);
-                self.autonomy.on_depth(&wrist, &items);
-                self.perception
-                    .on_depth(&wrist, self.autonomy.estimate, time_s);
-                self.wrist = Some(wrist);
+            // An outside program's hand camera sees as far as the base's, and onto the map; so does
+            // the built-in one's held high to search, over table tops.
+            let far = own_arm || self.scanning();
+            let take = if far {
+                sensors::wrist_far
             } else {
-                let wrist = sensors::wrist(&self.physics, &self.robot, &mut self.noise);
-                if self.manip.is_some() {
-                    // Hand down over the front of the base, it sees the edges of tables from above
-                    // as the base comes up to them, which the base camera cannot.
-                    self.autonomy.on_depth(&wrist, &items);
-                }
-                self.wrist = Some(wrist);
+                sensors::wrist
+            };
+            let mut wrist = take(&self.physics, &self.robot, &self.lamps, &mut self.noise);
+            self.look(&mut wrist);
+            if far || self.manip.is_some() {
+                // Hand down over the front of the base, it sees the edges of tables from above
+                // as the base comes up to them, which the base camera cannot.
+                self.autonomy.on_depth(&wrist);
             }
+            self.wrist = Some(wrist);
         }
         if self.steps.is_multiple_of(CONTROL_EVERY) {
             let truth = self.truth();
@@ -311,6 +312,15 @@ impl Sim {
             self.touching_person = touching;
             self.update_trial();
         }
+    }
+
+    /// Has the robot tell what an image shows.
+    pub(crate) fn look(&mut self, image: &mut sensors::Depth) {
+        let gap = self.robot.gripper_gap(&self.physics);
+        let holding = self.robot.gripper_closed() && gap > EMPTY_GAP_M;
+        let hand = holding.then(|| forward(&self.robot.arm_angles(&self.physics)).grasp);
+        let time_s = self.time_s();
+        (self.perception).look(image, self.autonomy.estimate, time_s, hand);
     }
 
     /// What is squeezed harder than it bears for a moment is crushed.
@@ -548,6 +558,7 @@ impl Sim {
                     name: kind.name.clone(),
                     rgb: kind.rgb,
                     held: self.perception.held == Some(k),
+                    sure: self.perception.sure(k),
                     at: seen.map(|s: Sighting| {
                         let p = self.start.compose(Pose2d::new(s.x_m, s.y_m, 0.0));
                         [p.x_m, p.y_m, s.z_m]
@@ -667,6 +678,8 @@ pub struct ObjectView {
     pub name: String,
     pub rgb: u32,
     pub held: bool,
+    /// How sure the robot is that it is this one, 0 to 1.
+    pub sure: f32,
     pub at: Option<[f64; 3]>,
 }
 

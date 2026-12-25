@@ -486,6 +486,10 @@ impl Sim {
                 arrays.push(
                     json!({"name": "depth_rgb", "dtype": "|u1", "shape": [DEPTH_H, DEPTH_W, 3]}),
                 );
+                bytes.extend_from_slice(&depth.labels);
+                arrays.push(
+                    json!({"name": "depth_label", "dtype": "|u1", "shape": [DEPTH_H, DEPTH_W]}),
+                );
                 if let Some(hand) = &self.wrist {
                     push_points(&mut bytes, hand);
                     push_colors(&mut bytes, hand);
@@ -494,6 +498,10 @@ impl Sim {
                     );
                     arrays.push(
                         json!({"name": "hand_rgb", "dtype": "|u1", "shape": [WRIST_H, WRIST_W, 3]}),
+                    );
+                    bytes.extend_from_slice(&hand.labels);
+                    arrays.push(
+                        json!({"name": "hand_label", "dtype": "|u1", "shape": [WRIST_H, WRIST_W]}),
                     );
                 }
             }

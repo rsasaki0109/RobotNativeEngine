@@ -71,6 +71,11 @@ const OBSTACLE_MIN_Z: f32 = 0.06;
 /// About how far a thing on the floor reaches from its middle.
 const LYING_R_M: f64 = 0.05;
 const OBSTACLE_MAX_Z: f32 = 1.1;
+/// A thing to pick up is so far across at most, half of it; what it stands on is seen within this;
+/// and it stands out by so much.
+const THING_M: f64 = 0.15;
+const THING_RIM_M: f64 = 0.30;
+const BUMP_M: f64 = 0.025;
 /// Log-odds for the depth layer: a hit counts more than a sighting of the floor.
 const DEPTH_HIT: f64 = 0.9;
 const DEPTH_FLOOR: f64 = -0.4;
@@ -95,6 +100,18 @@ const LOOK_ROUND_RAD_S: f64 = 0.6;
 const MOVED_CELLS: isize = 2;
 /// The depth camera counts as having looked at what it hits this close.
 const VIEW_RANGE_M: f32 = 2.5;
+/// From further away than this, a look does not tell what small things there are; and the second time
+/// around it looks from nearer.
+const LOOK_M: f32 = 2.2;
+const LOOK_AGAIN_M: f32 = 1.6;
+/// Tops of furniture between these heights are looked at too, from at least so much higher.
+const TOP_LOW_M: f32 = 0.3;
+const TOP_HIGH_M: f32 = 1.0;
+const TOP_FROM_M: f32 = 0.15;
+/// From nearer than this to find something small there.
+const TOP_VIEW_M: f32 = 1.7;
+/// So many cells of a top not looked at in a 7 × 7 window, its edge for one, are worth a look.
+const UNVIEWED_TOP: usize = 5;
 
 /// The height of a table top not seen itself is that of its rim: of at least this many cells
 /// seen within this distance.
@@ -146,8 +163,14 @@ pub struct Autonomy {
     /// The last scan, and where it saw something that is not on the map (see [`MOVED_CELLS`]).
     scan: Option<LaserScan2d>,
     moved: Vec<GridCoord>,
-    /// Cells the depth camera has looked at (hit within [`VIEW_RANGE_M`]), for searching.
+    /// Cells the depth camera has looked at (hit within `view_m`), for searching.
     viewed: Vec<bool>,
+    /// Those where it has seen the top of something from above.
+    topped: Vec<bool>,
+    /// Whether what it searches for is only a few pixels large across a room.
+    pub seeks_small: bool,
+    /// From how near a look counts.
+    view_m: f32,
     /// The SLAM grid with the obstacle layer on top, and its costmap.
     merged: OccupancyGrid,
     /// Things lying on the floor, map frame: too low for the LiDAR, but not to be driven over.
@@ -260,6 +283,9 @@ impl Autonomy {
             scan: None,
             moved: Vec::new(),
             viewed: vec![false; cells * cells],
+            topped: vec![false; cells * cells],
+            seeks_small: false,
+            view_m: LOOK_M,
             merged: grid,
             lying: Vec::new(),
             costmap: None,
@@ -335,12 +361,12 @@ impl Autonomy {
     }
 
     /// Takes a depth image: obstacles between the floor and the robot's height mark the layer,
-    /// the floor clears it where it is seen. Things of the colours `loose` are not mapped: they
+    /// the floor clears it where it is seen. What is labelled as a thing is not mapped: things
     /// get picked up, carried past the camera and dropped, and are lower than an obstacle.
-    pub fn on_depth(&mut self, depth: &Depth, loose: &[u32]) {
+    pub fn on_depth(&mut self, depth: &Depth) {
         let mut changed = self.clear_seen_past(depth);
-        for ((p, hit), color) in depth.base_points.iter().zip(&depth.hit).zip(&depth.colors) {
-            if *hit && loose.contains(color) {
+        for ((p, hit), label) in depth.base_points.iter().zip(&depth.hit).zip(&depth.labels) {
+            if *hit && *label != 0 {
                 continue;
             }
             let height = p[2] + BASE_Z;
@@ -351,9 +377,12 @@ impl Autonomy {
                 continue;
             };
             let range = (p[0] * p[0] + p[1] * p[1]).sqrt();
-            if *hit && range < VIEW_RANGE_M {
+            if *hit && range < self.view_m {
                 let i = cell.y as usize * self.obstacles.width() + cell.x as usize;
                 self.viewed[i] = true;
+                self.topped[i] |= (range < TOP_VIEW_M || !self.seeks_small)
+                    && height > TOP_LOW_M
+                    && depth.origin[2] > p[2] + TOP_FROM_M;
             }
             if *hit && height > OBSTACLE_MIN_Z && height < OBSTACLE_MAX_Z {
                 changed |= self.obstacles.apply_occupied(cell, DEPTH_HIT);
@@ -371,6 +400,49 @@ impl Autonomy {
         }
         if changed {
             self.costmap_dirty = true;
+        }
+    }
+
+    /// Takes a thing at map point `at`, with its top at `top_m`, off the map again: seen from too
+    /// far to be told from furniture, it is a bump on what it stands on.
+    pub fn take_off(&mut self, at: [f64; 2], top_m: f64) {
+        let map = self.height_map();
+        let on = |z: f32| z > OBSTACLE_MIN_Z && f64::from(z) < top_m - BUMP_M;
+        let mut around: Vec<f32> = (map.seen_near(at[0], at[1], THING_RIM_M).into_iter())
+            .filter(|&z| on(z))
+            .collect();
+        around.sort_by(f32::total_cmp);
+        let support = if around.len() < RIM_CELLS {
+            0.0
+        } else {
+            around[around.len() / 4]
+        };
+        let (w, h) = (self.obstacles.width(), self.obstacles.height());
+        let Some(middle) = (self.obstacles).world_to_grid(Vec3::new(at[0], at[1], 0.0)) else {
+            return;
+        };
+        let r = (THING_M / RESOLUTION_M).ceil() as isize;
+        for y in (middle.y - r).max(0)..=(middle.y + r).min(h as isize - 1) {
+            for x in (middle.x - r).max(0)..=(middle.x + r).min(w as isize - 1) {
+                let cell = GridCoord { x, y };
+                let p = self.obstacles.grid_to_world(cell);
+                let i = y as usize * w + x as usize;
+                let z = f64::from(self.heights[i]);
+                let bump = z > f64::from(support) + BUMP_M && z < top_m + BUMP_M;
+                if !bump || (p.x - at[0]).hypot(p.y - at[1]) > THING_M {
+                    continue;
+                }
+                self.heights[i] = support;
+                self.in_plane[i] = false;
+                if support == 0.0 {
+                    while self.obstacles.probability(cell).unwrap_or(0.0) >= 0.5 {
+                        if !self.obstacles.apply_free(cell, DEPTH_THROUGH) {
+                            break;
+                        }
+                    }
+                }
+                self.costmap_dirty = true;
+            }
         }
     }
 
@@ -670,36 +742,54 @@ impl Autonomy {
         Some(best.map(|(_, p)| p))
     }
 
-    /// The nearest patch of known floor the depth camera has not looked at yet, as a map
-    /// point: somewhere left to search. Patches smaller than `min_cells` unseen cells in a
+    /// The nearest patch of known floor the depth camera has not looked at yet, or top of a table that
+    /// it has only seen the edge of, as a map point: somewhere left to search. Patches smaller than `min_cells` unseen cells in a
     /// 7 × 7 window are ignored.
     pub fn unviewed(&mut self, min_cells: usize) -> Option<Vec3> {
+        self.unviewed_within(min_cells, f64::INFINITY)
+    }
+
+    /// The same, no further away than `most_m`.
+    pub fn unviewed_within(&mut self, min_cells: usize, most_m: f64) -> Option<Vec3> {
         self.refresh();
         let grid = &self.merged;
         let (w, h) = (grid.width(), grid.height());
         let open: Vec<bool> = (0..w * h)
             .map(|i| !self.viewed[i] && grid.is_free(coord(i, w)))
             .collect();
+        let tops: Vec<bool> = (self.heights.iter().zip(&self.topped))
+            .map(|(h, seen)| (TOP_LOW_M..TOP_HIGH_M).contains(h) && !seen)
+            .collect();
         let here = grid.world_to_grid(Vec3::new(self.estimate.x_m, self.estimate.y_m, 0.0))?;
         let mut best: Option<(isize, GridCoord)> = None;
         for y in 3..h.saturating_sub(3) {
             for x in 3..w.saturating_sub(3) {
-                if !open[y * w + x] {
+                let top = tops[y * w + x];
+                if !open[y * w + x] && !top {
                     continue;
                 }
                 let c = coord(y * w + x, w);
                 let d2 = (c.x - here.x).pow(2) + (c.y - here.y).pow(2);
-                if best.is_some_and(|(b, _)| d2 >= b) {
+                if d2 as f64 > (most_m / RESOLUTION_M).powi(2) || best.is_some_and(|(b, _)| d2 >= b)
+                {
                     continue;
                 }
-                let mut n = 0;
+                let (mut n, mut high, mut seen) = (0, false, 0);
                 for dy in -3..=3isize {
                     for dx in -3..=3isize {
                         let j = (y as isize + dy) as usize * w + (x as isize + dx) as usize;
-                        n += open[j] as usize;
+                        n += if top { tops[j] } else { open[j] } as usize;
+                        high |= self.heights[j] >= TOP_HIGH_M;
+                        seen += self.topped[j] as usize;
                     }
                 }
-                if n >= min_cells {
+                // A wall, or a cupboard, has no top to look at; and beside what it has seen from
+                // above it is only the front.
+                if if top {
+                    n >= UNVIEWED_TOP && !high && seen < UNVIEWED_TOP
+                } else {
+                    n >= min_cells
+                } {
                     best = Some((d2, c));
                 }
             }
@@ -710,6 +800,8 @@ impl Autonomy {
     /// Forgets what the depth camera has looked at, to search everywhere again.
     pub fn forget_views(&mut self) {
         self.viewed.fill(false);
+        self.topped.fill(false);
+        self.view_m = LOOK_AGAIN_M;
     }
 
     /// Stops searching around map point `at`: marks it looked at within `radius_m`.
@@ -727,6 +819,7 @@ impl Autonomy {
                 let (x, y) = (centre.x + dx, centre.y + dy);
                 if dx * dx + dy * dy <= r * r && x >= 0 && y >= 0 && x < w && y < h {
                     self.viewed[(y * w + x) as usize] = true;
+                    self.topped[(y * w + x) as usize] = true;
                 }
             }
         }

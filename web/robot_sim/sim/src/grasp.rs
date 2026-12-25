@@ -357,6 +357,7 @@ mod tests {
             base_points,
             hit: vec![true; n],
             colors: vec![0; n],
+            labels: vec![0; n],
             ranges: vec![0.3; n],
             world_points: vec![],
             origin: [at[0], at[1], 0.7],

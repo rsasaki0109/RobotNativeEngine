@@ -100,15 +100,24 @@ controls.
     until none is left.
 - **Pick and place** (`sim/src/perception.rs`, `sim/src/manip.rs`) uses the
   same sensors and map. Nothing is told where the things are.
-  - **Perception:** pixels of a cube's colour in the depth or hand camera give
-    its position in the map frame. Seen from above, that is the centre of its
-    top face; from the side, the centroid of what is visible, pushed half a cube
-    along the ray. It remembers each cube where it last saw it. Up close, the
-    hand camera fits the top face: its centre, and the turn of its sides.
+  - **Telling things apart** (`sim/src/detect.rs`): in every image of the depth and the
+    hand camera, the floor and other wide level surfaces are taken out, and the rest is
+    split where it is not connected in space, or by colour where a thing cannot be
+    told from the wall behind it. What is small enough to pick up is compared with what
+    the robot knows of each kind: its colours, in whatever light, and about how high
+    and wide it is (within 18 % for household things), whichever way it lies. The
+    result is how likely each kind is, and something else.
+  - **Remembering** (`sim/src/perception.rs`): one image can mislead, above all from afar,
+    where a thing is a few pixels. What the images say of one place on the map
+    adds up, and the robot takes something for a cube only when that is likelier than
+    60 %. A mistake is put right by looking on, and what is no longer where it was is
+    forgotten. The page shows how sure the robot is. Up close, the hand camera
+    fits a cube's top face: its centre, and the turn of its sides.
   - **Search:** turn on the spot, explore, then visit the patches of floor the
     camera has not looked at yet. While searching, the arm holds the hand
     camera high (*scan* pose), so it sees over table tops, which the base's
-    camera, 30 cm above the floor, cannot.
+    camera, 30 cm above the floor, cannot. Table tops not yet looked at count too;
+    for something small, those within 3 m come first.
   - **Approach:** the base pose to work from is chosen by driving distance,
     among poses facing the object from which the arm reaches it with a 4 cm
     margin, and from which the upper arm and forearm clear every surface the
@@ -131,8 +140,8 @@ controls.
   - **Carry:** the hand above the front of the base, inside its footprint and
     above table tops, so that nothing the base clears can catch it.
 - **Household things** (`sim/src/grasp.rs`, and the same `manip.rs`) have no known
-  size or shape. The robot tells which is which by its colour, which stands in for
-  a detector; everything else about them it measures:
+  size or shape. The robot knows how each kind usually looks, which tells it which is
+  which; everything it needs to grasp one it measures:
   - **Measuring:** in the hand camera's points it finds the surface, and what
     stands up from it near the place looked at. The smallest box around the part
     that the fingers would reach gives its middle, its narrow and long side and
@@ -197,7 +206,7 @@ and loop closures, distance driven, and bumps into furniture. The map shows:
 - the true pose and the estimate;
 - the cubes where the robot saw them, and the place asked for.
 
-The camera images are coloured by what each pixel hit and shaded by range.
+The camera images show the colours the robot gets, darker the further away.
 
 ## Run your own navigation
 
@@ -286,26 +295,26 @@ bumps into furniture; nobody was touched):
 | Task | Example | RNE |
 | --- | --- | --- |
 | living-room | 5/5 · 13.0 s · 5.3 m · 0 | 5/5 · 12.1 s · 5.3 m · 0 |
-| behind | 5/5 · 10.3 s · 2.8 m · 0 | 5/5 · 9.7 s · 4.1 m · 0 |
-| bedroom | 5/5 · 18.6 s · 7.8 m · 0 | 5/5 · 16.6 s · 7.5 m · 0 |
-| kitchen | 5/5 · 24.6 s · 10.5 m · 0 | 5/5 · 22.9 s · 10.7 m · 0 |
-| around-table | 5/5 · 13.6 s · 4.6 m · 0 | 5/5 · 24.6 s · 11.5 m · 0 |
-| kitchen-to-bedroom | 5/5 · 19.8 s · 8.0 m · 0 | 5/5 · 24.7 s · 10.0 m · 0 |
-| bedroom-to-shelf | 5/5 · 26.0 s · 10.2 m · 0 | 5/5 · 25.6 s · 11.9 m · 0 |
-| explore | 5/5 · 42.1 s · 16.6 m · 0 | 5/5 · 33.5 s · 16.1 m · 0 |
-| people-bedroom | 4/5 · 29.3 s · 9.9 m · 0 | 4/5 · 16.8 s · 7.6 m · 0 |
-| people-kitchen | 5/5 · 35.4 s · 14.1 m · 0 | 4/5 · 43.6 s · 19.6 m · 0 |
-| people-kitchen-to-bedroom | 2/5 · 24.6 s · 9.5 m · 0 | 5/5 · 35.0 s · 13.9 m · 0 |
-| people-bedroom-to-shelf | 5/5 · 26.6 s · 10.4 m · 0 | 5/5 · 53.8 s · 20.6 m · 0 |
-| office-room | 3/5 · 25.0 s · 10.3 m · 0 | 5/5 · 21.9 s · 10.1 m · 0 |
+| behind | 5/5 · 10.0 s · 2.8 m · 0 | 5/5 · 9.7 s · 4.1 m · 0 |
+| bedroom | 5/5 · 18.7 s · 7.7 m · 0 | 5/5 · 16.6 s · 7.5 m · 0 |
+| kitchen | 5/5 · 24.5 s · 10.5 m · 0 | 5/5 · 23.8 s · 11.1 m · 0 |
+| around-table | 5/5 · 13.6 s · 4.6 m · 0 | 5/5 · 24.7 s · 11.5 m · 0 |
+| kitchen-to-bedroom | 5/5 · 19.7 s · 8.0 m · 0 | 5/5 · 24.6 s · 10.0 m · 0 |
+| bedroom-to-shelf | 5/5 · 25.9 s · 10.2 m · 0 | 5/5 · 25.8 s · 12.0 m · 0 |
+| explore | 5/5 · 42.3 s · 16.7 m · 0 | 5/5 · 38.8 s · 17.6 m · 3 |
+| people-bedroom | 3/5 · 20.4 s · 8.1 m · 0 | 5/5 · 22.6 s · 10.0 m · 0 |
+| people-kitchen | 4/5 · 32.5 s · 13.3 m · 0 | 4/5 · 31.8 s · 13.8 m · 0 |
+| people-kitchen-to-bedroom | 3/5 · 25.9 s · 9.9 m · 0 | 5/5 · 43.2 s · 17.3 m · 0 |
+| people-bedroom-to-shelf | 5/5 · 28.7 s · 10.5 m · 2 | 5/5 · 57.1 s · 23.7 m · 0 |
+| office-room | 4/5 · 25.0 s · 10.3 m · 0 | 5/5 · 21.7 s · 10.1 m · 0 |
 | office-next-room | 5/5 · 20.5 s · 8.2 m · 0 | 5/5 · 18.0 s · 8.2 m · 0 |
-| office-cubicle | 5/5 · 32.5 s · 13.9 m · 0 | 5/5 · 28.7 s · 13.3 m · 0 |
-| office-store | 3/5 · 72.6 s · 29.9 m · 0 | 5/5 · 50.2 s · 23.1 m · 0 |
-| office-explore | 4/5 · 142.4 s · 46.3 m · 0 | 5/5 · 169.3 s · 75.1 m · 0 |
-| office-people-room | 1/5 · 27.2 s · 10.6 m · 0 | 3/5 · 71.2 s · 28.7 m · 0 |
-| office-people-cubicle | 0/5 · – · – · 0 | 3/5 · 47.5 s · 16.5 m · 1 |
-| office-people-store | 1/5 · 56.4 s · 22.4 m · 0 | 5/5 · 68.3 s · 27.9 m · 0 |
-| **All** | 78/100 · 32.4 s · 12.3 m · 0 | 94/100 · 39.1 s · 16.9 m · 1 |
+| office-cubicle | 5/5 · 32.5 s · 14.0 m · 0 | 5/5 · 28.6 s · 13.3 m · 0 |
+| office-store | 5/5 · 78.5 s · 33.1 m · 0 | 5/5 · 41.9 s · 18.9 m · 0 |
+| office-explore | 4/5 · 180.2 s · 56.3 m · 0 | 5/5 · 161.3 s · 68.5 m · 0 |
+| office-people-room | 1/5 · 27.3 s · 10.5 m · 0 | 3/5 · 46.3 s · 19.3 m · 0 |
+| office-people-cubicle | 0/5 · – · – · 0 | 3/5 · 80.3 s · 28.3 m · 1 |
+| office-people-store | 1/5 · 41.0 s · 14.2 m · 0 | 4/5 · 48.9 s · 21.2 m · 0 |
+| **All** | 80/100 · 35.0 s · 13.2 m · 2 | 94/100 · 37.8 s · 16.3 m · 4 |
 
 In the apartment without people the tasks tell apart how fast a navigation is;
 with people, and in the office, whether it arrives at all. The example keeps 6 cm
@@ -339,23 +348,23 @@ distance, off the place, bumps into furniture; nobody was touched):
 
 | Task | Example | RNE |
 | --- | --- | --- |
-| pick-near | 3/3 · 19.4 s · 1.5 m · – · 0 | 3/3 · 21.1 s · 1.5 m · – · 0 |
-| pick-floor | 3/3 · 25.0 s · 1.8 m · – · 0 | 3/3 · 28.9 s · 1.8 m · – · 0 |
-| pick-high | 1/3 · 79.1 s · 16.4 m · – · 0 | 3/3 · 122.3 s · 34.0 m · – · 0 |
-| to-floor | 3/3 · 37.4 s · 2.7 m · 3.1 cm · 0 | 3/3 · 42.1 s · 2.7 m · 3.7 cm · 0 |
-| to-low-table | 3/3 · 54.2 s · 6.3 m · 8.5 cm · 0 | 3/3 · 53.1 s · 6.5 m · 7.4 cm · 0 |
-| to-high-table | 3/3 · 152.5 s · 31.9 m · 4.0 cm · 0 | 3/3 · 115.6 s · 28.9 m · 5.4 cm · 0 |
-| from-far | 3/3 · 130.9 s · 39.2 m · 4.0 cm · 0 | 3/3 · 197.8 s · 46.9 m · 4.1 cm · 0 |
-| people-to-floor | 3/3 · 60.5 s · 12.9 m · 3.2 cm · 0 | 3/3 · 98.8 s · 20.9 m · 5.3 cm · 0 |
-| office-pick-floor | 3/3 · 19.5 s · 1.5 m · – · 0 | 3/3 · 26.4 s · 1.5 m · – · 0 |
-| office-pick-low | 3/3 · 15.3 s · 0.7 m · – · 0 | 3/3 · 17.8 s · 0.6 m · – · 0 |
-| office-to-room | 3/3 · 37.5 s · 4.1 m · 3.8 cm · 0 | 3/3 · 42.1 s · 4.5 m · 2.9 cm · 0 |
-| office-to-desk | 3/3 · 57.3 s · 12.4 m · 6.9 cm · 0 | 3/3 · 60.5 s · 13.1 m · 2.3 cm · 0 |
-| **All** | 34/36 · 56.1 s · 10.6 m · 4.8 cm · 0 | 36/36 · 68.9 s · 13.6 m · 4.4 cm · 0 |
+| pick-near | 3/3 · 19.0 s · 1.5 m · – · 0 | 3/3 · 22.1 s · 1.4 m · – · 0 |
+| pick-floor | 3/3 · 25.1 s · 1.9 m · – · 0 | 3/3 · 32.3 s · 2.0 m · – · 0 |
+| pick-high | 3/3 · 155.0 s · 35.0 m · – · 0 | 3/3 · 49.4 s · 6.1 m · – · 0 |
+| to-floor | 3/3 · 36.7 s · 2.6 m · 3.2 cm · 0 | 3/3 · 43.1 s · 2.7 m · 2.8 cm · 0 |
+| to-low-table | 3/3 · 51.4 s · 6.2 m · 7.5 cm · 0 | 3/3 · 55.7 s · 6.5 m · 7.5 cm · 0 |
+| to-high-table | 3/3 · 142.7 s · 29.8 m · 5.8 cm · 0 | 3/3 · 58.5 s · 9.4 m · 3.2 cm · 0 |
+| from-far | 3/3 · 120.2 s · 36.3 m · 3.5 cm · 0 | 2/3 · 174.0 s · 36.3 m · 5.4 cm · 0 |
+| people-to-floor | 2/3 · 92.6 s · 24.5 m · 2.8 cm · 0 | 3/3 · 70.9 s · 14.7 m · 4.4 cm · 0 |
+| office-pick-floor | 3/3 · 20.4 s · 1.5 m · – · 0 | 3/3 · 31.8 s · 1.4 m · – · 0 |
+| office-pick-low | 3/3 · 14.8 s · 0.7 m · – · 0 | 3/3 · 17.1 s · 0.6 m · – · 0 |
+| office-to-room | 3/3 · 79.9 s · 5.2 m · 3.3 cm · 0 | 3/3 · 41.4 s · 4.5 m · 3.3 cm · 0 |
+| office-to-desk | 3/3 · 64.1 s · 12.7 m · 4.5 cm · 0 | 3/3 · 81.2 s · 15.7 m · 4.5 cm · 0 |
+| **All** | 35/36 · 67.8 s · 12.8 m · 4.5 cm · 0 | 35/36 · 53.1 s · 7.6 m · 4.4 cm · 0 |
 
-Both succeed nearly every time. The example twice drives around for too long looking
-for a way to a cube on the high table. Three runs of a task are few: a difference of one
-says little.
+Both succeed nearly every time: RNE's once runs out of time, and the example once finds
+no way to get next to the cube. Three runs of a task are few: a difference of one says
+little.
 
 ## Evaluate household things
 
@@ -378,24 +387,24 @@ tidied, crushed, bumps into furniture):
 
 | Task | Example | RNE |
 | --- | --- | --- |
-| take-can | 5/5 · 18.9 s · 1.4 m · – · 0 · 0 | 5/5 · 18.6 s · 1.4 m · – · 0 · 0 |
-| take-paper-cup | 5/5 · 101.6 s · 22.3 m · – · 0 · 0 | 5/5 · 29.4 s · 4.0 m · – · 0 · 0 |
-| take-sponge | 5/5 · 19.7 s · 1.6 m · – · 0 · 0 | 5/5 · 21.5 s · 1.6 m · – · 0 · 0 |
-| take-ball | 5/5 · 25.4 s · 1.4 m · – · 0 · 0 | 5/5 · 21.3 s · 1.2 m · – · 0 · 0 |
-| take-banana | 5/5 · 28.0 s · 1.8 m · – · 0 · 0 | 5/5 · 31.3 s · 1.9 m · – · 0 · 0 |
-| take-snack-box | 3/5 · 30.5 s · 0.8 m · – · 0 · 0 | 4/5 · 152.7 s · 33.0 m · – · 0 · 0 |
-| take-bottle | 0/5 · – · – · – · 0 · 0 | 5/5 · 89.4 s · 21.1 m · – · 0 · 0 |
-| take-cup | 5/5 · 71.3 s · 15.9 m · – · 0 · 0 | 5/5 · 103.2 s · 25.7 m · – · 0 · 0 |
-| tidy-five | 5/5 · 223.2 s · 29.1 m · 25/25 · 0 · 0 | 5/5 · 269.4 s · 39.0 m · 25/25 · 0 · 0 |
-| tidy-all | 0/5 · – · – · 29/40 · 0 · 6 | 3/5 · 544.5 s · 88.3 m · 37/40 · 0 · 6 |
-| office-tidy | 0/5 · – · – · 12/20 · 0 · 1 | 5/5 · 416.9 s · 98.1 m · 20/20 · 0 · 0 |
-| **All** | 38/55 · 66.6 s · 9.7 m · 66/85 · 0 · 7 | 52/55 · 139.4 s · 26.3 m · 82/85 · 0 · 6 |
+| take-can | 5/5 · 18.8 s · 1.4 m · – · 0 · 0 | 5/5 · 20.9 s · 1.3 m · – · 0 · 0 |
+| take-paper-cup | 4/5 · 130.2 s · 24.1 m · – · 0 · 0 | 5/5 · 145.2 s · 25.6 m · – · 0 · 0 |
+| take-sponge | 5/5 · 19.9 s · 1.6 m · – · 0 · 0 | 5/5 · 30.4 s · 1.7 m · – · 0 · 0 |
+| take-ball | 5/5 · 25.5 s · 1.4 m · – · 0 · 0 | 5/5 · 25.7 s · 1.2 m · – · 0 · 0 |
+| take-banana | 5/5 · 28.1 s · 1.9 m · – · 0 · 0 | 5/5 · 34.1 s · 1.8 m · – · 0 · 0 |
+| take-snack-box | 1/5 · 38.4 s · 0.8 m · – · 0 · 0 | 5/5 · 33.1 s · 2.1 m · – · 0 · 0 |
+| take-bottle | 1/5 · 134.8 s · 44.5 m · – · 0 · 0 | 4/5 · 79.5 s · 20.2 m · – · 0 · 0 |
+| take-cup | 4/5 · 80.4 s · 19.4 m · – · 0 · 0 | 5/5 · 80.1 s · 19.8 m · – · 0 · 2 |
+| tidy-five | 4/5 · 305.5 s · 45.5 m · 24/25 · 0 · 1 | 5/5 · 274.2 s · 33.1 m · 25/25 · 0 · 0 |
+| tidy-all | 0/5 · – · – · 25/40 · 0 · 7 | 2/5 · 555.3 s · 81.2 m · 35/40 · 0 · 0 |
+| office-tidy | 0/5 · – · – · 14/20 · 0 · 1 | 4/5 · 592.3 s · 135.3 m · 19/20 · 0 · 0 |
+| **All** | 34/55 · 79.4 s · 12.7 m · 63/85 · 0 · 9 | 50/55 · 140.3 s · 24.4 m · 79/85 · 0 · 2 |
 
-Taking one thing, RNE's succeeds in 39 runs of 40, and it brings 82 things of 85 to
-their place; none is crushed. What goes wrong is on the high tables: the snack box, on
-a desk in a corner, can be taken from few places and only across its narrow side, and
-the search for one took too long; twice not everything was tidied up. The
-example takes things from above only, so never the bottle, and it does not get
+Taking one thing, RNE's succeeds in 39 runs of 40, and it brings 79 things of 85 to
+their place; none is crushed. Tidying up all eight is where it falls short: twice it ran
+out of its 20 minutes, once with everything in place, and once it left two things. A white
+paper cup looks much like the walls from afar, so finding it takes minutes. The
+example takes things from above only, so the bottle hardly ever, and it does not get
 everywhere on the high tables and in the office. The seeds were also used while tuning.
 
 ## People
@@ -441,6 +450,8 @@ The artwork only affects the orbit view.
   `web/vio_sim`. `sim/src/own.rs` makes the frames and takes the answers.
 - `sim/src/things.rs`, `grasp.rs`, `tidy.rs`: the household things, measuring and taking
   them, and tidying up.
+- `sim/src/look.rs`, `detect.rs`, `perception.rs`: what things look like to a camera, telling
+  them apart, and remembering them. `things.js` draws the household things, without files.
 - `bench.js`: the evaluation's tasks and scoring (above), for the page and for
   `bench/run.mjs`, the command line.
 - `worker.js`: runs the simulation in a Web Worker and paces it.
@@ -497,7 +508,8 @@ The tests (`sim/tests/robot_sim.rs`) check that:
   sees them; driving into one counts; the robot gets past them to another room;
 - in the office, the robot gets down the passage to the store without a bump;
 - a run repeats exactly;
-- the depth camera never sees the robot.
+- the depth camera never sees the robot;
+- exploring, the robot takes nothing for a thing that it is not.
 
 `build.sh` does not run wasm-opt, because binaryen 108 breaks wasm-bindgen's
 externref table.
@@ -506,20 +518,26 @@ externref table.
 
 - The robot and its sensors are generic, not a model of a product.
 - The physical gripper and arm retain their simple box links.
-- Objects are recognised by their exact colour. A real robot needs a detector
-  for that, which makes mistakes this one does not.
+- The robot knows the colours and usual sizes of the things beforehand, and there is one
+  of each kind. Its cameras see plain colours and simple markings in changing light, with
+  noise, but no shadows, reflections or fine texture, and nothing else of the same
+  colours and size is lying about: a real detector has a harder time.
 - Cubes are taken from above only, by their known size. A household thing has
   to have a side of under 8 cm, and nothing but tables, boxes and floor around it:
   the robot does not take things out of a heap, a drawer or a shelf.
 - A crushed thing stays as large in the simulation, and is only drawn narrower.
-- The household things have no models, and are drawn as simple shapes.
+- What the page draws of the household things is finer than what the robot's cameras see and
+  its fingers touch: a cup is solid there, and lettering is left out.
 - Pick and place succeeds in nearly every run but not all. Over 36 seeds of
   four fetches each (red cube to the dining table and to the floor, green cube
-  to the coffee table, yellow cube to the desk), 142 of 144 runs, natively,
+  to the coffee table, yellow cube to the desk), 142 of 144 runs, natively and
+  before the robot told things apart by looks,
   ended with the cube within 35 cm of the spot asked for, and none dropped it.
   The seeds were also used while tuning. Both failures were the green cube
   between the chairs, which can be reached from hardly more than one place.
 - The fingertips can brush the surface while putting a cube down, which counts
   as a bump.
+- A table's edge that the base camera has not had in view is not on the map. Exploring, the
+  robot turns in under one in about one run of fifty, and touches it.
 - The apartment and the office are fixed plans.
 - Finding a cube in the office can take minutes of searching.

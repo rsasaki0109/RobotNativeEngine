@@ -11,7 +11,7 @@ use crate::autonomy::{HeightMap, NavState, Task};
 use crate::grasp::{self, Grasp};
 use crate::own::OwnTask;
 use crate::pads::Feel;
-use crate::perception::{surface_z, top_face, Sighting};
+use crate::perception::{label, surface_z, top_face, Sighting, HELD};
 use crate::robot::{BASE_Z, MAX_GAP_M};
 use crate::sensors::{self, Depth};
 use crate::sim::Sim;
@@ -35,7 +35,7 @@ const PRE_GRASP_ABOVE_TOP_M: f32 = 0.03;
 /// Lifted this far, what is held is felt for before it goes further.
 const TRY_LIFT_M: f32 = 0.05;
 /// Fingers closer together than this have closed on nothing.
-const EMPTY_GAP_M: f32 = 0.012;
+pub(crate) const EMPTY_GAP_M: f32 = 0.012;
 /// Bases from which the arm works on something, metres from it.
 const RADII: [f64; 11] = [
     0.5, 0.525, 0.55, 0.575, 0.6, 0.625, 0.65, 0.675, 0.7, 0.725, 0.75,
@@ -62,6 +62,10 @@ const ATTEMPTS: u32 = 5;
 const AVOID_M: f64 = 0.15;
 /// Unseen floor cells (of a 7 × 7 window) worth driving over to look at.
 const UNVIEWED_PATCH: usize = 30;
+/// Tops nearer than this are looked at before anything else.
+const TOP_FIRST_M: f64 = 3.0;
+/// Something lower than this is small: a cube, a sponge or a banana.
+const SMALL_M: f32 = 0.08;
 /// A place out of reach is moved towards the base by up to this, each metre of it costing as
 /// much as this many metres of driving.
 const MAX_PLACE_SHIFT_M: f32 = 0.35;
@@ -76,8 +80,9 @@ const SIDE_RADII: [f64; 13] = [
 const SIDE_LOOK_M: f32 = 0.16;
 /// It looks from this much higher: the map has the surface only to within a few centimetres.
 const SIDE_LOOK_UP_M: f32 = 0.04;
+const SIDE_SHARE: f32 = 0.62;
 const SIDE_LOW_M: f32 = 0.038;
-const SIDE_HIGH_M: f32 = 0.09;
+const SIDE_HIGH_M: f32 = 0.105;
 /// Something remembered closer than this to a place is in the way there.
 const TAKEN_M: f64 = 0.12;
 /// Something seen in fewer pixels than this in all is looked at from so near first, if it gets there
@@ -90,7 +95,7 @@ const TALL_M: f64 = 0.165;
 /// Around a thing held over its place, the surface shows within this.
 const PLACE_AROUND_M: f32 = 0.13;
 /// It goes along a long side within this angle.
-const ALONG_RAD: f64 = 0.2;
+const ALONG_RAD: f64 = 0.27;
 /// With the hand level the upper arm comes low over a table's edge: at best this clear of it; closer
 /// is as bad as so much more driving. The base stops a little off, so once there this much less than
 /// none will do: the links are that much thinner than they are counted.
@@ -724,6 +729,11 @@ impl Sim {
                 return;
             }
         }
+        // The hand camera sees the most: not before it is up.
+        if self.manip.as_ref().unwrap().turns == 0 && !self.scanning() {
+            self.autonomy.set_task(Task::Idle);
+            return;
+        }
         let m = self.manip.as_mut().unwrap();
         if m.turns < 3 {
             m.turns += 1;
@@ -738,11 +748,18 @@ impl Sim {
             return;
         }
         m.next_try_s = now + 0.5;
-        if !m.explored {
-            self.autonomy.set_task(Task::Explore);
-            return;
-        }
-        if let Some(at) = self.autonomy.unviewed(UNVIEWED_PATCH) {
+        let small = (self.perception.kinds[item].model.poses.first())
+            .is_some_and(|pose| pose.high[1] < SMALL_M);
+        self.autonomy.seeks_small = small;
+        // For something small a table close by first, then all over the place, then what it has not looked at yet.
+        let explored = self.manip.as_ref().unwrap().explored;
+        let unviewed = if explored {
+            self.autonomy.unviewed(UNVIEWED_PATCH)
+        } else {
+            let within = if small { TOP_FIRST_M } else { 0.0 };
+            self.autonomy.unviewed_within(usize::MAX, within)
+        };
+        if let Some(at) = unviewed {
             match self.autonomy.approach(at, &[1.0, 1.4, 1.8], |_| Some(0.0)) {
                 Some(pose) => {
                     self.manip.as_mut().unwrap().viewing = Some(at);
@@ -756,6 +773,10 @@ impl Sim {
                     self.autonomy.set_task(Task::Idle);
                 }
             }
+            return;
+        }
+        if !self.manip.as_ref().unwrap().explored {
+            self.autonomy.set_task(Task::Explore);
             return;
         }
         let name = self.perception.kinds[item].name.clone();
@@ -988,7 +1009,8 @@ impl Sim {
     }
 
     fn wrist_image(&mut self) -> Depth {
-        let image = sensors::wrist(&self.physics, &self.robot, &mut self.noise);
+        let mut image = sensors::wrist(&self.physics, &self.robot, &self.lamps, &mut self.noise);
+        self.look(&mut image);
         self.wrist = Some(image.clone());
         image
     }
@@ -1006,9 +1028,9 @@ impl Sim {
             return;
         };
         self.squeeze_fully();
-        let Some(face) = top_face(&image, kind.rgb, size) else {
+        let Some(face) = top_face(&image, label(item), size) else {
             // Not where the map said: forget it and look for it again.
-            self.perception.memory[item] = None;
+            self.perception.forget(item);
             self.retry("lost sight of it");
             return;
         };
@@ -1044,7 +1066,7 @@ impl Sim {
     fn lose(&mut self, item: usize) {
         let m = self.manip.as_mut().unwrap();
         if std::mem::replace(&mut m.lost, true) {
-            self.perception.memory[item] = None;
+            self.perception.forget(item);
         }
         self.avoid_here();
         self.retry("lost sight of it");
@@ -1339,7 +1361,7 @@ impl Sim {
         self.perception.held = Some(item);
         self.perception.held_below_m = m.below;
         self.perception.held_level = matches!(m.way, Some(Way::Side(_)));
-        self.perception.memory[item] = None;
+        self.perception.forget(item);
         match m.job {
             Job::Fetch { at, .. } => {
                 let m = self.manip.as_mut().unwrap();
@@ -1357,7 +1379,7 @@ impl Sim {
     /// fetch it.
     fn dropped(&mut self) {
         let k = self.perception.held.take().unwrap();
-        self.perception.memory[k] = None;
+        self.perception.forget(k);
         let m = self.manip.as_mut().unwrap();
         m.attempts += 1;
         if !matches!(m.job, Job::Fetch { .. }) || m.attempts >= ATTEMPTS {
@@ -1566,8 +1588,8 @@ impl Sim {
         let held = self.held_size();
         let mut image = self.wrist_image();
         // What the hand holds is not the surface.
-        for (hit, c) in image.hit.iter_mut().zip(&image.colors) {
-            if *c == kind.rgb {
+        for (hit, c) in image.hit.iter_mut().zip(&image.labels) {
+            if *c == HELD {
                 *hit = false;
             }
         }
@@ -1772,10 +1794,10 @@ fn polar(yaw: f32, r: f32, z: f32) -> [f32; 3] {
     [TURRET_AT[0] + r * c, TURRET_AT[1] + r * s, z]
 }
 
-/// How far above the surface a thing `height` high is taken from the side: at half its height, but
+/// How far above the surface a thing `height` high is taken from the side: a little above its middle, but
 /// clear of the surface and not far above it.
 fn side_height(height: f32) -> f32 {
-    (height / 2.0).clamp(SIDE_LOW_M, SIDE_HIGH_M)
+    (SIDE_SHARE * height).clamp(SIDE_LOW_M, SIDE_HIGH_M)
 }
 
 /// From carry, the hand turned up until it is level, the grasp point `r` from the turret in
