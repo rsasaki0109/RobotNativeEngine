@@ -112,9 +112,12 @@ impl Odometry {
         self.attitude = (self.attitude * Quat::from_scaled_axis(gyro_rad_s * DT_S)).normalize();
     }
 
-    /// It stands on level feet again, and goes on from the place where it fell.
-    pub fn stand(&mut self) {
-        self.attitude = Quat::from_rotation_z(self.pose().yaw_rad);
+    /// It stands again, and goes on from the place where it fell. The IMU knows how it leans:
+    /// `attitude`, of any heading.
+    pub fn stand(&mut self, attitude: Quat) {
+        let ahead = attitude * Vec3::X;
+        let turn = self.pose().yaw_rad - ahead.y.atan2(ahead.x);
+        self.attitude = Quat::from_rotation_z(turn) * attitude;
         self.velocity_m_s = Vec3::ZERO;
         self.turning_rad_s = Vec3::ZERO;
         self.stood_s = [LANDING_S; 4];

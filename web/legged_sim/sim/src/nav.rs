@@ -10,7 +10,7 @@ use crate::movers::{Mover, Movers};
 use crate::odometry::Odometry;
 use crate::own::{Frame, ImuSample};
 use rne_locomotion::Quadruped;
-use rne_math::Vec3;
+use rne_math::{Quat, Vec3};
 use rne_nav::{
     plan_path, Costmap, CostmapConfig, FrameId, GlobalPlannerConfig, GridCoord, LaserScan2d,
     OccupancyGrid, Path2d, PlanError, Pose2d, COST_LETHAL,
@@ -300,8 +300,8 @@ impl Nav {
     }
 
     /// It stands again after a fall, somewhere near, with the map it had.
-    pub fn stand_again(&mut self) {
-        self.odometry.stand();
+    pub fn stand_again(&mut self, attitude: Quat) {
+        self.odometry.stand(attitude);
         self.lost_s = Some(0.0);
         self.frame_s = 0.0;
         self.gathered.clear();

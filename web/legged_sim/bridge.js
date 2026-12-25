@@ -67,13 +67,14 @@
       this.seq = 0;
       this.steps = 0;  // physics steps between two frames
       this.kind = null;  // 'gait' or 'navigation', once it has said so
+      this.getsUp = false;  // a gait that also gets the robot up after a fall
     }
 
     /** Connects; `info` is LeggedSim.ownInfo(), parsed. Resolves to the program's name. A program that
      *  takes the task "goto" navigates, one without tasks is a gait. */
     async start(info) {
       await this.client.start(info);
-      const { tasks, rate_hz: asked } = this.client.ready;
+      const { tasks, rate_hz: asked, gets_up: getsUp } = this.client.ready;
       const refuse = (why) => { this.close(); throw new Error(why); };
       if (tasks) {
         if (!Array.isArray(tasks) || !tasks.includes('goto')) refuse('the program takes none of the tasks here: "goto"');
@@ -83,6 +84,7 @@
         const rate = asked ?? info.default_rate_hz;
         if (!info.rates_hz.includes(rate)) refuse(`the gait's rate_hz is not one of ${info.rates_hz.join(', ')}`);
         this.kind = 'gait';
+        this.getsUp = getsUp === true;
         this.steps = info.imu.rate_hz / rate;
       }
       return this.client.name;
@@ -90,12 +92,12 @@
 
     /** Gives `sim`, a LeggedSim, into the program's hands. */
     take(sim) {
-      if (this.kind === 'gait') sim.setOwn(true);
+      if (this.kind === 'gait') sim.setOwn(true, this.getsUp);
       else if (!sim.setOwnNav(true)) throw new Error('this program navigates, and only the house has a LiDAR to navigate by: choose that course');
     }
 
     /** Asks the program once about `sim` and passes on its answer. Resolves to whether it was asked:
-     *  not while the robot lies on the ground or is off the course, nor a navigation before time has passed. */
+     *  not while the robot lies on the ground, unless it gets it up, or is off the course, nor a navigation before time has passed. */
     async control(sim, timeS) {
       const navigates = this.kind === 'navigation';
       const frame = navigates ? sim.ownNavFrame() : sim.ownFrame();
