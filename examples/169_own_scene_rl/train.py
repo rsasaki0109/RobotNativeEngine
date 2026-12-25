@@ -5,9 +5,9 @@
     python examples/169_own_scene_rl/train.py my_sim/main.rne.scene.toml
 
 `ReachGoal` is the part to change for your robot and task. Its `reset` and `step`
-return what Gymnasium's do, so it becomes a Gymnasium environment by inheriting
-from `gymnasium.Env` and declaring its two spaces. The trainer is the
-cross-entropy method in plain Python, so nothing else has to be installed.
+return what Gymnasium's do. The trainer is the cross-entropy method in plain
+Python, so nothing else has to be installed. `train_ppo.py` trains the same class
+with Gymnasium and Stable-Baselines3.
 """
 
 import argparse

@@ -4010,14 +4010,12 @@ fn own_scene_rl_smoke(root: &Path, venv_py: &Path) -> anyhow::Result<()> {
             &project,
         ],
     )?;
-    run_program(
-        venv_py,
-        &[
-            "examples/169_own_scene_rl/train.py",
-            &format!("{project}/main.rne.scene.toml"),
-            "--smoke",
-        ],
-    )
+    let scene = format!("{project}/main.rne.scene.toml");
+    for script in ["train.py", "train_ppo.py"] {
+        let script_path = format!("examples/169_own_scene_rl/{script}");
+        run_program(venv_py, &[&script_path, &scene, "--smoke"])?;
+    }
+    Ok(())
 }
 
 fn mobile_manipulator_rl_smokes() -> anyhow::Result<()> {

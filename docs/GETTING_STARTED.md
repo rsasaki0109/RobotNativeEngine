@@ -198,7 +198,18 @@ drive to random goals, in about a minute and without installing anything else:
 
 It goes from 0% to at least 90% of goals reached. For your robot and task, change
 its `ReachGoal` class: what it commands, what it observes and what it rewards.
-Its `reset` and `step` return what Gymnasium's do.
+
+For larger policies, `train_ppo.py` next to it turns the same class into a
+Gymnasium environment and trains it with Stable-Baselines3:
+
+```bash
+.venv/bin/pip install gymnasium stable-baselines3
+.venv/bin/python examples/169_own_scene_rl/train_ppo.py my_sim/main.rne.scene.toml
+```
+
+It runs 16 scenes at once on threads, which works because `SceneSim` lets other
+Python threads run while it simulates or scans. On 4 cores that is about 2.5
+times as fast as one after another, with exactly the same results.
 
 ## Where next
 

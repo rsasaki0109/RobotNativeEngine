@@ -24,6 +24,8 @@ fn to_py(error: SceneSimError) -> PyErr {
 /// Joints are commanded and read by name. Units are metres, radians and seconds,
 /// or metres and newtons for a sliding joint, and +Y is up. The same commands
 /// always give the same motion. `hz` is the number of physics steps per second.
+/// Other Python threads run while a scene steps, resets or scans, so threads can
+/// simulate several scenes at once, each its own.
 #[pyclass(name = "SceneSim")]
 pub(crate) struct PySceneSim {
     inner: SceneSim,
@@ -41,8 +43,8 @@ impl PySceneSim {
 
     /// Puts everything back where it started. `seed` replaces the current one.
     #[pyo3(signature = (seed=None))]
-    fn reset(&mut self, seed: Option<u64>) -> PyResult<()> {
-        self.inner.reset(seed).map_err(to_py)
+    fn reset(&mut self, py: Python<'_>, seed: Option<u64>) -> PyResult<()> {
+        py.detach(|| self.inner.reset(seed)).map_err(to_py)
     }
 
     /// Commands joints by name, then advances `steps` physics steps.
@@ -52,6 +54,7 @@ impl PySceneSim {
     #[pyo3(signature = (positions=None, velocities=None, efforts=None, steps=1))]
     fn step(
         &mut self,
+        py: Python<'_>,
         positions: Option<BTreeMap<String, f64>>,
         velocities: Option<BTreeMap<String, f64>>,
         efforts: Option<BTreeMap<String, f64>>,
@@ -78,10 +81,8 @@ impl PySceneSim {
         }
         let commands = commands.iter().map(|(name, command)| (&**name, *command));
         self.inner.command_joints(commands).map_err(to_py)?;
-        for _ in 0..steps {
-            self.inner.step().map_err(to_py)?;
-        }
-        Ok(())
+        py.detach(|| (0..steps).try_for_each(|_| self.inner.step()))
+            .map_err(to_py)
     }
 
     /// Simulated seconds since the scene was loaded or reset.
@@ -176,19 +177,19 @@ impl PySceneSim {
     /// nothing. The list always has the same length. The default is the scene's
     /// first robot.
     #[pyo3(signature = (robot=None))]
-    fn lidar_ranges_m(&self, robot: Option<&str>) -> PyResult<Vec<f64>> {
-        self.inner
-            .lidar_ranges_m(self.robot_or_first(robot))
+    fn lidar_ranges_m(&self, py: Python<'_>, robot: Option<&str>) -> PyResult<Vec<f64>> {
+        let robot = self.robot_or_first(robot);
+        py.detach(|| self.inner.lidar_ranges_m(robot))
             .map_err(to_py)
     }
 
     /// Scans with a robot's LiDAR now and returns the hit points in the world.
     /// The default is the scene's first robot.
     #[pyo3(signature = (robot=None))]
-    fn lidar_points_m(&self, robot: Option<&str>) -> PyResult<Vec<Vector>> {
-        let points = self
-            .inner
-            .lidar_points_m(self.robot_or_first(robot))
+    fn lidar_points_m(&self, py: Python<'_>, robot: Option<&str>) -> PyResult<Vec<Vector>> {
+        let robot = self.robot_or_first(robot);
+        let points = py
+            .detach(|| self.inner.lidar_points_m(robot))
             .map_err(to_py)?;
         Ok(points.iter().map(|p| (p.x, p.y, p.z)).collect())
     }
