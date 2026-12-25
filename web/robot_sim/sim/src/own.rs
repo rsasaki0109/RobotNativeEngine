@@ -108,13 +108,7 @@ pub enum Grip {
 }
 
 /// A job's kind, item and place, how it goes, and how often it had to try again.
-pub(crate) type JobState = (
-    &'static str,
-    Option<usize>,
-    Option<[f64; 2]>,
-    Stage,
-    u32,
-);
+pub(crate) type JobState = (&'static str, Option<usize>, Option<[f64; 2]>, Stage, u32);
 
 /// The outside program, while it is connected.
 pub struct Own {
@@ -224,6 +218,9 @@ pub struct Reply {
     pub hand: Option<Hand>,
     /// The hand's pitch below the horizontal when `hand` places it, radians: down if not given.
     pub pitch: Option<f32>,
+    /// In place of the yaw: the direction about z the fingers close along, for what they can take
+    /// one way only, radians.
+    pub closing: Option<f32>,
     pub gripper: Option<Grip>,
     /// How hard each finger squeezes from now on, N.
     pub grip_force_n: Option<f32>,
@@ -593,10 +590,7 @@ impl Sim {
         let handles = own.handles();
         self.own_drive_to(reply.drive_to)?;
         let force = reply.grip_force_n;
-        if reply.arm.is_some()
-            || reply.hand.is_some()
-            || reply.gripper.is_some()
-            || force.is_some()
+        if reply.arm.is_some() || reply.hand.is_some() || reply.gripper.is_some() || force.is_some()
         {
             if !handles {
                 return Err(format!(
@@ -604,7 +598,13 @@ impl Sim {
                     TASKS[2..].join(", ")
                 ));
             }
-            self.own_arm(reply.arm, reply.hand.map(|h| (h, reply.pitch)), reply.gripper)?;
+            let hand = match (reply.hand, reply.pitch, reply.closing) {
+                (_, Some(_), Some(_)) => {
+                    return Err("pitch and closing are both given: give one of them".into())
+                }
+                (hand, pitch, closing) => hand.map(|h| h.joints(self, pitch, closing)),
+            };
+            self.own_arm(reply.arm, hand, reply.gripper)?;
             if let Some(n) = force {
                 self.robot.set_grip_force(Some(n));
             }
@@ -660,7 +660,7 @@ impl Sim {
     fn own_arm(
         &mut self,
         joints: Option<[f32; 5]>,
-        hand: Option<(Hand, Option<f32>)>,
+        hand: Option<Option<[f32; 5]>>,
         gripper: Option<Grip>,
     ) -> Result<(), String> {
         if joints.is_some() && hand.is_some() {
@@ -668,17 +668,7 @@ impl Sim {
         }
         let goal = match (joints, hand) {
             (Some(q), _) => Some(Some(q).filter(within_limits)),
-            (_, Some((Hand::Turned([x, y, z, _]) | Hand::At([x, y, z]), Some(pitch)))) => {
-                Some(arm::hand_out([x, y, z - BASE_Z], pitch))
-            }
-            (_, Some((hand, None))) => {
-                let (at, yaw) = match hand {
-                    Hand::Turned([x, y, z, yaw]) => ([x, y, z - BASE_Z], yaw),
-                    Hand::At([x, y, z]) => ([x, y, z - BASE_Z], self.keep_roll([x, y])),
-                };
-                Some(top_down(at, yaw))
-            }
-            _ => None,
+            (_, hand) => hand,
         };
         if let Some(q) = goal {
             if let Some(own) = &mut self.own {
@@ -695,6 +685,20 @@ impl Sim {
             self.perception.held = None;
         }
         Ok(())
+    }
+}
+
+impl Hand {
+    /// The joint angles that put the hand there, if the arm reaches.
+    fn joints(self, sim: &Sim, pitch: Option<f32>, closing: Option<f32>) -> Option<[f32; 5]> {
+        let (Self::Turned([x, y, z, _]) | Self::At([x, y, z])) = self;
+        let at = [x, y, z - BASE_Z];
+        match (self, pitch, closing) {
+            (_, Some(pitch), _) => arm::hand_out(at, pitch),
+            (_, _, Some(closing)) => arm::closing_along(at, closing),
+            (Self::Turned([.., yaw]), ..) => top_down(at, yaw),
+            (Self::At(_), ..) => top_down(at, sim.keep_roll([x, y])),
+        }
     }
 }
 

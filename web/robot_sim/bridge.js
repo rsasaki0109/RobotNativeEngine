@@ -32,6 +32,7 @@
       ['arm', (v) => numbers(v, 5), 'five finite numbers (rad)'],
       ['hand', (v) => numbers(v, 3, 4), 'three or four finite numbers (x y z yaw)'],
       ['pitch', (v) => Number.isFinite(v), 'a finite number (rad)'],
+      ['closing', (v) => Number.isFinite(v), 'a finite number (rad)'],
       ['grip_force_n', (v) => Number.isFinite(v), 'a finite number (N)'],
       ['gripper', (v) => v === 'open' || v === 'close', '"open" or "close"'],
       ['note', (v) => typeof v === 'string', 'a string'],

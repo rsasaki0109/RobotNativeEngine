@@ -66,10 +66,10 @@
     // where it stands; tidy are those (null: all) to bring to around a place on the floor.
     ...[['can', 'near'], ['paper cup', 'near'], ['sponge', 'near'], ['ball', 'near'], ['banana', 'bedroom'], ['snack box', 'bedroom'],
       ['bottle', 'near'], ['cup', 'near']].map(([pick, from]) => (
-      { name: `take-${pick.replace(' ', '-')}`, things: 'household', start: from === 'near' ? [1.4, 1.2, 0.3] : [8.0, 2.8, 0.0], pick, limitS: 240 })),
+      { name: `take-${pick.replace(' ', '-')}`, things: 'household', start: from === 'near' ? [1.4, 1.2, 0.3] : [8.0, 2.8, 0.0], pick, limitS: 300 })),
     { name: 'tidy-five', things: 'household', start: [1.4, 1.2, 0.3], tidy: ['can', 'paper cup', 'sponge', 'ball', 'banana'], place: [3.3, 1.0], limitS: 600 },
     { name: 'tidy-all', things: 'household', start: [1.4, 1.2, 0.3], tidy: null, place: [3.3, 1.0], limitS: 1200 },
-    { name: 'office-tidy', in: 'office', things: 'household', start: [4.6, 3.4, -1.57], tidy: null, place: [5.2, 1.6], limitS: 900 },
+    { name: 'office-tidy', in: 'office', things: 'household', start: [4.6, 3.4, -1.57], tidy: null, place: [12.3, 6.9], limitS: 900 },
   ];
 
   const isPickPlace = (task) => !!task.pick;

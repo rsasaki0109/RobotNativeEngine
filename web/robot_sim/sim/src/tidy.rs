@@ -108,7 +108,8 @@ impl Sim {
         self.set_task(Task::Idle);
         let tidy = Tidy::new(at, wanted);
         if self.own_takes("tidy") {
-            let wanted = (tidy.wanted.iter().enumerate()).fold(0, |all, (k, &w)| all | u32::from(w) << k);
+            let wanted =
+                (tidy.wanted.iter().enumerate()).fold(0, |all, (k, &w)| all | u32::from(w) << k);
             self.start_own(OwnTask::Tidy { at, wanted });
         }
         self.tidy = Some(tidy);

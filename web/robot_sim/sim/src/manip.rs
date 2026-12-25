@@ -80,10 +80,23 @@ const SIDE_LOW_M: f32 = 0.038;
 const SIDE_HIGH_M: f32 = 0.09;
 /// Something remembered closer than this to a place is in the way there.
 const TAKEN_M: f64 = 0.12;
+/// Something seen in fewer pixels than this in all is looked at from so near first, if it gets there
+/// in time.
+const GLIMPSE_PIXELS: f64 = 25.0;
+const GLIMPSE_RADII: [f64; 3] = [1.0, 1.15, 1.3];
+const GLIMPSE_S: f64 = 15.0;
+/// Taller things than this are rather taken from the side.
+const TALL_M: f64 = 0.165;
 /// Around a thing held over its place, the surface shows within this.
 const PLACE_AROUND_M: f32 = 0.13;
 /// It goes along a long side within this angle.
 const ALONG_RAD: f64 = 0.2;
+/// With the hand level the upper arm comes low over a table's edge: at best this clear of it; closer
+/// is as bad as so much more driving. The base stops a little off, so once there this much less than
+/// none will do: the links are that much thinner than they are counted.
+const SIDE_CLEAR_M: f32 = 0.02;
+const SIDE_TIGHT_COST_M: f64 = 1.5;
+const SIDE_ALLOW_M: f32 = 0.012;
 /// The hand turns level this far from the turret, and no lower than this (base frame).
 const FOLD_R: f32 = 0.35;
 const FOLD_Z: f32 = 0.2;
@@ -260,6 +273,8 @@ pub struct Manip {
     /// When to look for an approach again; the search costs a pass over the whole map.
     next_try_s: f64,
     next_approach_s: f64,
+    /// Until when it looks at what it has only glimpsed.
+    glimpsed_s: Option<f64>,
     /// Approach poses that could not be driven to.
     avoid: Vec<[f64; 2]>,
 }
@@ -298,6 +313,7 @@ impl Manip {
             looked_m: None,
             next_try_s: 0.0,
             next_approach_s: 0.0,
+            glimpsed_s: None,
             avoid: Vec::new(),
         }
     }
@@ -511,6 +527,9 @@ impl Sim {
         let item = self.manip.as_ref().unwrap().item().unwrap();
         let now = self.time_s();
         if let Some(seen) = self.perception.memory[item] {
+            if self.look_closer(item, seen, now) {
+                return;
+            }
             let m = self.manip.as_mut().unwrap();
             if now >= m.next_approach_s {
                 m.next_approach_s = now + 1.0;
@@ -535,6 +554,32 @@ impl Sim {
         self.look_around(item, now);
     }
 
+    /// Goes to look at something of unknown shape that has only been glimpsed, from afar or at the
+    /// edge of an image: how high it is decides how it is taken. Whether it is on the way.
+    fn look_closer(&mut self, item: usize, seen: Sighting, now: f64) -> bool {
+        if self.perception.kinds[item].size_m.is_some() || seen.weight >= GLIMPSE_PIXELS {
+            return false;
+        }
+        match self.manip.as_ref().unwrap().glimpsed_s {
+            Some(until) => {
+                let there = matches!(
+                    self.autonomy.state,
+                    NavState::Idle | NavState::Reached | NavState::Failed { .. }
+                );
+                now < until && !there
+            }
+            None => {
+                self.manip.as_mut().unwrap().glimpsed_s = Some(now + GLIMPSE_S);
+                let at = Vec3::new(seen.x_m, seen.y_m, 0.0);
+                let Some(goal) = self.autonomy.approach(at, &GLIMPSE_RADII, |_| Some(0.0)) else {
+                    return false;
+                };
+                self.autonomy.set_task(Task::GoTo { goal, face: true });
+                true
+            }
+        }
+    }
+
     /// Whether the hand camera is held up to search with.
     pub(crate) fn scanning(&self) -> bool {
         self.manip
@@ -548,9 +593,10 @@ impl Sim {
         if self.perception.kinds[item].size_m.is_some() {
             return self.pick_approach(item, seen);
         }
-        // From above if it can, but not again and again.
+        // From above if it can, but not again and again, nor by the neck of something tall.
+        let tall = seen.z_m - self.support_m([seen.x_m, seen.y_m], seen.z_m) > TALL_M;
         let m = self.manip.as_ref().unwrap();
-        let first = m.misses % 3 == 2 || m.long.is_some();
+        let first = (tall != (m.misses % 3 == 2)) || m.long.is_some();
         [first, !first].into_iter().find_map(|level| {
             let pose = if level {
                 self.side_approach(seen)
@@ -590,7 +636,16 @@ impl Sim {
                 }
             }
             let p = pose.inverse_transform_point(Vec3::new(at[0], at[1], 0.0));
-            takes_level([p.x as f32, p.y as f32], z, REACH_MARGIN_M, &map, pose).then_some(0.0)
+            let takes = |clear_m| {
+                let to = [p.x as f32, p.y as f32];
+                takes_level(to, z, REACH_MARGIN_M, clear_m, &map, pose)
+            };
+            // Rather a little further away than with the arm close to a table's edge.
+            if takes(SIDE_CLEAR_M) {
+                Some(0.0)
+            } else {
+                takes(0.0).then_some(SIDE_TIGHT_COST_M)
+            }
         };
         self.autonomy
             .approach(Vec3::new(at[0], at[1], 0.0), &SIDE_RADII, fits)
@@ -896,7 +951,7 @@ impl Sim {
         let support = self.support_m([target[0], target[1]], target[2]);
         let z = (support - BASE_Z as f64) as f32 + side_height((target[2] - support) as f32);
         let map = self.autonomy.height_map();
-        takes_level([p.x as f32, p.y as f32], z, 0.0, &map, goal)
+        takes_level([p.x as f32, p.y as f32], z, 0.0, -SIDE_ALLOW_M, &map, goal)
     }
 
     /// Plans the approach again from here.
@@ -1048,7 +1103,14 @@ impl Sim {
         let (r, yaw) = from_turret([at[0], at[1]]);
         // The map may have filled in since this place was chosen.
         let map = self.autonomy.height_map();
-        let clear = takes_level([at[0], at[1]], z, 0.0, &map, self.autonomy.estimate);
+        let clear = takes_level(
+            [at[0], at[1]],
+            z,
+            0.0,
+            -SIDE_ALLOW_M,
+            &map,
+            self.autonomy.estimate,
+        );
         match swing_out(yaw, r - SIDE_LOOK_M, z + SIDE_LOOK_UP_M).filter(|_| clear) {
             Some(steps) => self.set_stage(Stage::Looking, &steps),
             None => {
@@ -1133,10 +1195,10 @@ impl Sim {
         let (r, yaw) = from_turret(at);
         let above = surface + self.held_size().lowest + PUT_FROM_M;
         let lower = ((PUT_FROM_M + PUT_PAST_M) / PUT_STEP_M) as usize;
-        let place = self
-            .autonomy
-            .estimate
-            .transform_point(Vec3::new(at[0] as f64, at[1] as f64, 0.0));
+        let place =
+            self.autonomy
+                .estimate
+                .transform_point(Vec3::new(at[0] as f64, at[1] as f64, 0.0));
         let steps = swing_out(yaw, r, above).and_then(|mut steps| {
             for i in 1..=lower {
                 let z = above - i as f32 * PUT_STEP_M;
@@ -1602,7 +1664,13 @@ impl Sim {
 
     /// The height of the surface at base point `p` by the map, base frame, where that will do: the
     /// floor, with nothing standing on it, or furniture for what is put down by feel.
-    fn known_surface(&self, p: [f32; 2], floor: bool, by_feel: bool, map: &HeightMap) -> Option<f32> {
+    fn known_surface(
+        &self,
+        p: [f32; 2],
+        floor: bool,
+        by_feel: bool,
+        map: &HeightMap,
+    ) -> Option<f32> {
         let q = (self.autonomy.estimate).transform_point(Vec3::new(p[0] as f64, p[1] as f64, 0.0));
         if floor {
             return (map.max_near(q.x, q.y, PLACE_ROOM_M) == 0.0).then_some(-BASE_Z);
@@ -1670,8 +1738,15 @@ fn puts_level(p: [f32; 2], z: f32, margin: f32, map: &HeightMap, pose: Pose2d) -
 }
 
 /// Whether the arm, with the hand level, looks at something at base point `p` and takes it at height
-/// `z`, clear of what the map has, even if it is `margin` further away.
-fn takes_level(p: [f32; 2], z: f32, margin: f32, map: &HeightMap, pose: Pose2d) -> bool {
+/// `z`, `clear_m` clear of what the map has, even if it is `margin` further away.
+fn takes_level(
+    p: [f32; 2],
+    z: f32,
+    margin: f32,
+    clear_m: f32,
+    map: &HeightMap,
+    pose: Pose2d,
+) -> bool {
     let (r, yaw) = from_turret(p);
     let near = r - SIDE_LOOK_M;
     let (Some(swing), Some(out)) = (
@@ -1681,8 +1756,8 @@ fn takes_level(p: [f32; 2], z: f32, margin: f32, map: &HeightMap, pose: Pose2d) 
         return false;
     };
     hand_out(polar(yaw, r + margin, z), 0.0).is_some()
-        && steps_clear(map, pose, &swing, 0.0)
-        && steps_clear(map, pose, &out, 0.0)
+        && steps_clear(map, pose, &swing, clear_m)
+        && steps_clear(map, pose, &out, clear_m)
 }
 
 /// How far base point `at` is from the turret's axis, and in which direction.

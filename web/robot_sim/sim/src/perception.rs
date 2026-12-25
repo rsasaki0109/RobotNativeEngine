@@ -49,6 +49,10 @@ pub struct TopFace {
 
 /// Sightings older than this weigh only as much as a fresh one.
 const WEIGHT_CAP: f64 = 30.0;
+/// How much of the way a new sighting takes the height of a thing's top up and down: a top cut off by
+/// the image's edge, or by something in front, only ever looks too low.
+const TOP_RISES: f64 = 0.6;
+const TOP_SINKS: f64 = 0.05;
 /// A sighting further than this from the memory replaces it (the object was moved).
 const MOVED_M: f64 = 0.25;
 /// Top-face points are within this of the highest point.
@@ -115,7 +119,12 @@ impl Perception {
                     Sighting {
                         x_m: (old.x_m * w + at.x * n as f64) / t,
                         y_m: (old.y_m * w + at.y * n as f64) / t,
-                        z_m: (old.z_m * w + z * n as f64) / t,
+                        z_m: if kind.size_m.is_some() {
+                            (old.z_m * w + z * n as f64) / t
+                        } else {
+                            old.z_m
+                                + (z - old.z_m) * if z > old.z_m { TOP_RISES } else { TOP_SINKS }
+                        },
                         weight: t,
                         time_s,
                     }

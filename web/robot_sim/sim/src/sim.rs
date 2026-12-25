@@ -8,7 +8,6 @@
 use crate::arm::top_down;
 use crate::autonomy::{Autonomy, NavState, Task, MAX_SPEED, MAX_TURN};
 use crate::manip::{Manip, Stage};
-use crate::tidy::{Tidy, TidyView};
 use crate::own::{Own, OwnTask, Trial};
 use crate::pads::{Feel, Pads};
 use crate::people::{People, MAX_PEOPLE};
@@ -17,6 +16,7 @@ use crate::physics::{Physics, ENV, PERSON, STEP_HZ};
 use crate::robot::Robot;
 use crate::sensors::{self, planar, Noise, Odometry};
 use crate::things::Things;
+use crate::tidy::{Tidy, TidyView};
 use crate::world::{self, Place, World};
 use rapier3d::prelude::*;
 use rne_nav::{GridCoord, Pose2d, COST_LETHAL};
