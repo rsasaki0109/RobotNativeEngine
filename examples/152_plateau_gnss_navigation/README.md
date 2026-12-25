@@ -2895,8 +2895,8 @@ instead, to choose a scene. `--render-look-up` aims that camera nearly level,
 for towers.
 
 Until 2026-12-25 the render read its photo atlas upside down and put other
-buildings' photos on the walls. The committed GIFs of Shibuya and
-Nishi-Shinjuku predate the fix. No measurement used the photos.
+buildings' photos on the walls. The two unknown-start GIFs of
+Shibuya predate the fix. No measurement used the photos.
 
 ### Full-size footage
 
