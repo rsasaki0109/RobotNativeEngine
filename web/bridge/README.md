@@ -260,6 +260,7 @@ import rne_bridge
 
 class MyGait:
     rate_hz = 100                       # 50, 100, 125, 250 or 500 frames a second
+    gets_up = False                     # True: it is asked after a fall, too
     def __init__(self, start):          # start["robot"]: joints, legs, mass, limits
         self.stand = start["robot"]["stand_q"]
     def frame(self, frame):
@@ -275,8 +276,12 @@ rne_bridge.serve(MyGait, name="my gait")
 inverse kinematics, a speed estimate, the timing of the steps, and footholds chosen on the map. Your gait is never
 told how fast it really goes: return its own estimate as `velocity`, and the page
 draws it next to the truth. To score yours against RNE's, see
-[the evaluation](../legged_sim/README.md#evaluate-a-gait). After each fall you set the robot back on its feet, `resets` has
+[the evaluation](../legged_sim/README.md#evaluate-a-gait). When the robot stands again after a fall, `resets` has
 grown: start anew.
+
+With `gets_up = True` your gait also gets the robot up. While `getting_up` is true it lies on the ground: roll it over and push it up.
+It stands once it leans less than 26°, its body is more than 20 cm above the ground and it has kept still for 0.4 s. After 20 s
+it is set on its feet. Without `gets_up` you get no frames until RNE's motion has got it up. `GetUp` in `trot_gait.py` is an example.
 
 ## Protocol, version 1
 
@@ -320,7 +325,7 @@ messages are little-endian.
    "name": "my estimator"}`. Take as long as you need. For `robot_sim`, `tasks`
    lists the kinds of task it takes, `["goto", "explore"]` if left out. For
    `legged_sim`, `tasks` with `"goto"` makes it a navigation; without `tasks` it is a gait, whose
-   `rate_hz` is one of `rates_hz`.
+   `rate_hz` is one of `rates_hz`, and which gets the robot up after a fall if `gets_up` is `true`.
 3. For each frame, the page sends a binary message (below) and waits for one
    answer: `{"type": "result", "seq": 12, "pose": [x, y, z, qx, qy, qz, qw]}`.
    `pose` is `null` while there is none. `stamp_ns` is optional: in `lidar_sim`
@@ -353,7 +358,7 @@ messages are little-endian.
    For `legged_sim` a gait's answer has the motors' commands. Each motor gives
    `kp (q - angle) + kd (dq - rate) + tau` within its limit until the next answer,
    evaluated at every physics step (500 Hz):
-   - `q`: twelve joint angles in rad. Without it the page's own program stands.
+   - `q`: twelve joint angles in rad. Without it the page's own program stands; while it is to get up, the joints are limp.
    - `kp` and `kd`: needed with `q`, in N·m/rad and N·m·s/rad, up to 500 and 20.
    - `dq` in rad/s and `tau` in N·m: zero if left out.
    - `velocity`: `[forward, left]` in m/s, your own estimate, to draw.
@@ -424,7 +429,8 @@ and in each leg hip, thigh, calf:
 | `q`, `dq`, `tau` | the joints' angles in rad, rates in rad/s, and torques in N·m |
 | `foot_force` | how hard the ground presses on each foot, in N |
 | `attitude` | the IMU's own estimate as x, y, z, w: takes the body's frame to one with z up. It drifts, its heading most |
-| `resets` | how often the robot was set back on its feet |
+| `getting_up` | whether it lies after a fall and is to get up; only ever true with `gets_up` |
+| `resets` | how often the robot got up or was set back on its feet |
 | `arrays` | `[{"name", "dtype", "shape"}]` for `ground` in the first frame and then when `ground`'s `period_s` have passed since the last; otherwise empty |
 
 - `ground` (`<f4`, `shape` as in the start message): the ground around the feet as the LiDAR has

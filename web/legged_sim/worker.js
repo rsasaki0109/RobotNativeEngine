@@ -81,7 +81,7 @@ function drop(error = '') {
   own = { url: null };
   if (program) program.close();
   if (sim && link) {
-    if (link.kind === 'gait') sim.setOwn(false);
+    if (link.kind === 'gait') sim.setOwn(false, false);
     else sim.setOwnNav(false);
   }
   tell({ error });
@@ -188,7 +188,7 @@ function fail(error) {
   postMessage({ type: 'error', message: String(error.message || error) });
 }
 
-const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'setLooks', 'standUp', 'goRound', 'addPlace'];
+const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'setLooks', 'standUp', 'getUp', 'throwDown', 'goRound', 'addPlace'];
 onmessage = ({ data: m }) => {
   try {
     if (m.type === 'start') start(m.options, m.gait);
