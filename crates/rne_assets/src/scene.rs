@@ -2,9 +2,10 @@
 
 use crate::error::AssetError;
 use crate::robot::RobotAsset;
+use rne_physics::ColliderShape;
 use serde::de::{self, Visitor};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -624,6 +625,112 @@ fn validate_object_shapes(object: &SceneObjectAsset) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Clone, Debug, Default, Deserialize)]
+struct SceneExtensions {
+    #[serde(default)]
+    objects: Vec<SceneObjectExtensions>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct SceneObjectExtensions {
+    name: String,
+    #[serde(default)]
+    mesh_collision: bool,
+}
+
+/// Parses the names of objects that set `mesh_collision = true`, without
+/// changing the public scene asset structs.
+///
+/// Such an object collides with the triangles of its own `mesh` visual, so an
+/// imported room, building or terrain stops robots and `LiDAR` rays where it
+/// looks like it does. Only `fixed` objects qualify: a triangle mesh has no
+/// volume, so the solver cannot give it a mass distribution.
+pub fn parse_scene_mesh_collision_names(
+    text: &str,
+    path: &Path,
+) -> Result<Vec<String>, AssetError> {
+    let invalid = |message: String| AssetError::invalid(path.display().to_string(), message);
+    let scene = parse_scene_asset(text, path)?;
+    let extensions: SceneExtensions =
+        toml::from_str(text).map_err(|error| invalid(error.to_string()))?;
+    let mut names = Vec::new();
+    for extension in extensions.objects {
+        if !extension.mesh_collision {
+            continue;
+        }
+        let name = extension.name;
+        let Some(object) = scene.objects.iter().find(|object| object.name == name) else {
+            continue;
+        };
+        if !matches!(object.visual, Some(SceneVisualAsset::Mesh { .. })) {
+            return Err(invalid(format!(
+                "object `{name}` sets mesh_collision but has no `mesh` visual to collide with"
+            )));
+        }
+        if object.collision.is_some() {
+            return Err(invalid(format!(
+                "object `{name}` sets both mesh_collision and [objects.collision]; keep one"
+            )));
+        }
+        if object.body_type != ObstacleBodyType::Fixed {
+            return Err(invalid(format!(
+                "object `{name}` sets mesh_collision but is dynamic; \
+                 give moving objects a box, sphere or capsule collision instead"
+            )));
+        }
+        names.push(name);
+    }
+    Ok(names)
+}
+
+/// Loads the triangle colliders of a scene file's `mesh_collision` objects.
+///
+/// A scene built from memory has no file at `scene_path` and gets none.
+pub(crate) fn load_scene_mesh_collisions(
+    scene_path: &Path,
+    scene: &SceneAsset,
+) -> Result<BTreeMap<String, ColliderShape>, AssetError> {
+    let mut shapes = BTreeMap::new();
+    if scene.objects.is_empty() || !scene_path.is_file() {
+        return Ok(shapes);
+    }
+    let text = std::fs::read_to_string(scene_path).map_err(|error| AssetError::Io {
+        path: scene_path.display().to_string(),
+        message: error.to_string(),
+    })?;
+    let names = parse_scene_mesh_collision_names(&text, scene_path)?;
+    let base_dir = scene_path.parent().unwrap_or_else(|| Path::new("."));
+    for object in &scene.objects {
+        let Some(SceneVisualAsset::Mesh { path, scale, .. }) = &object.visual else {
+            continue;
+        };
+        if !names.contains(&object.name) {
+            continue;
+        }
+        let mesh_path = rne_render::resolve_package_uri(path, base_dir);
+        let mesh = rne_render::load_mesh(&mesh_path).map_err(|error| {
+            AssetError::invalid(
+                scene_path.display().to_string(),
+                format!("object `{}` collision mesh: {error}", object.name),
+            )
+        })?;
+        let scale = vec3_from_array(*scale);
+        shapes.insert(
+            object.name.clone(),
+            ColliderShape::TriMesh {
+                vertices: mesh
+                    .positions
+                    .iter()
+                    .map(|p| rne_math::Vec3::new(p[0].into(), p[1].into(), p[2].into()) * scale)
+                    .collect::<Vec<_>>()
+                    .into(),
+                indices: mesh.indices.clone().into(),
+            },
+        );
+    }
+    Ok(shapes)
+}
+
 /// Loads all robot assets referenced by a scene file.
 pub fn load_scene_robots(
     scene_path: &Path,
@@ -758,6 +865,59 @@ mod tests {
     use crate::robot::RobotKind;
 
     const SCENE: &str = include_str!("../tests/fixtures/episode_diff_drive.rne.scene.toml");
+
+    fn mesh_scene(object_extra: &str, visual: &str) -> String {
+        format!(
+            "[world]\ngravity_m_s2 = [0.0, -9.81, 0.0]\nseed = 1\n\
+             [[objects]]\nname = \"room\"\nmesh_collision = true\n{object_extra}\n{visual}\n"
+        )
+    }
+
+    #[test]
+    fn mesh_collision_needs_a_fixed_object_with_only_a_mesh_visual() {
+        let mesh = "[objects.visual]\nshape = \"mesh\"\npath = \"room.stl\"";
+        let ball = "[objects.visual]\nshape = \"sphere\"\nradius_m = 0.1";
+        let path = Path::new("scene.toml");
+        let parse = |extra: &str, visual: &str| {
+            parse_scene_mesh_collision_names(&mesh_scene(extra, visual), path)
+        };
+
+        assert_eq!(parse("", mesh).unwrap(), ["room"]);
+        assert!(parse("", ball).is_err());
+        assert!(parse("body_type = \"dynamic\"", mesh).is_err());
+        assert!(parse("collision = { shape = \"sphere\", radius_m = 0.1 }", mesh).is_err());
+        let off = mesh_scene("", mesh).replace("= true", "= false");
+        assert!(parse_scene_mesh_collision_names(&off, path)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
+    fn mesh_collision_scales_the_visual_mesh() {
+        let dir = std::env::temp_dir().join(format!("rne_mesh_collision_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("room.obj"),
+            "v 0 0 0\nv 1000 0 0\nv 0 0 1000\nf 1 3 2\n",
+        )
+        .unwrap();
+        let text = mesh_scene(
+            "",
+            "[objects.visual]\nshape = \"mesh\"\npath = \"room.obj\"\nscale = [0.001, 0.001, 0.001]",
+        );
+        let path = dir.join("scene.rne.scene.toml");
+        std::fs::write(&path, &text).unwrap();
+        let scene = parse_scene_asset(&text, &path).unwrap();
+        let shapes = load_scene_mesh_collisions(&path, &scene);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let shapes = shapes.unwrap();
+        let ColliderShape::TriMesh { vertices, indices } = &shapes["room"] else {
+            panic!("expected a triangle mesh, got {:?}", shapes["room"]);
+        };
+        assert_eq!(indices.len(), 3);
+        let widest = vertices.iter().map(|v| v.max_element()).fold(0.0, f64::max);
+        assert!((widest - 1.0).abs() < 1e-6);
+    }
 
     #[test]
     fn parses_scene_fixture() {

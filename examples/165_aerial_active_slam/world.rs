@@ -44,17 +44,13 @@ impl Stage {
         let offset = Vec3::new(APARTMENT_OFFSET.0, 0.0, APARTMENT_OFFSET.1);
         let mut render = RenderScene::new();
         let mut triangles = Vec::new();
-        for mut part in parts {
+        for part in parts {
             let p = &part.mesh.positions;
             for tri in part.mesh.indices.chunks_exact(3) {
                 triangles.push([0, 1, 2].map(|k| {
                     let v = p[tri[k] as usize];
                     Vec3::new(f64::from(v[0]), f64::from(v[1]), f64::from(v[2])) + offset
                 }));
-            }
-            // ReplicaCAD's textures run v the other way (113's RNE_MESH_FLIP_V).
-            for uv in &mut part.mesh.texcoords {
-                uv[1] = 1.0 - uv[1];
             }
             render.items.push(RenderSceneItem {
                 transform: Transform3::from_translation_rotation(offset, Quat::IDENTITY),

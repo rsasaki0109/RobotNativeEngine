@@ -1239,6 +1239,8 @@ fn ensure_lidar_mounts(
                 kind: SensorKind::Lidar(LidarSpec {
                     ray_count: 64,
                     max_range_m: 10.0,
+                    // The mount offset below holds the height.
+                    height_offset_m: 0.0,
                     ..LidarSpec::default()
                 }),
                 update_rate_hz: 10.0,

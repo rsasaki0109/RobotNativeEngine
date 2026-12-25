@@ -276,6 +276,7 @@ fn fallback_tangent_frame(normal: vec3<f32>) -> mat3x3<f32> {
     return mat3x3<f32>(tangent, bitangent, normal);
 }
 
+// `uv` counts from the bottom, so that green in a normal map points up the image.
 fn tangent_frame(normal: vec3<f32>, world_position: vec3<f32>, uv: vec2<f32>) -> mat3x3<f32> {
     let position_dx = dpdx(world_position);
     let position_dy = dpdy(world_position);
@@ -300,6 +301,7 @@ fn shade_fragment(input: VertexOutput) -> vec4<f32> {
     let geometric_ndotl = max(dot(geometric_normal, light_dir), 0.0);
     let visibility = shadow_visibility(input, geometric_ndotl);
     let shadowed = mix(1.0 - camera.diffuse_shadow.y, 1.0, visibility);
+    // Texture coordinates count rows from the bottom, the sampler from the top.
     let uv = vec2<f32>(input.texcoord.x, 1.0 - input.texcoord.y);
     let texture_color = textureSample(
         base_color_texture,
@@ -312,7 +314,7 @@ fn shade_fragment(input: VertexOutput) -> vec4<f32> {
         tangent_normal_sample.z,
     ));
     let normal = normalize(
-        tangent_frame(geometric_normal, input.world_position, uv) * tangent_normal,
+        tangent_frame(geometric_normal, input.world_position, input.texcoord) * tangent_normal,
     );
     let mapped_ndotl = max(dot(normal, light_dir), 0.0);
     let albedo = input.color.rgb * draw.base_color.rgb * texture_color.rgb;
