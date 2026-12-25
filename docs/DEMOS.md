@@ -197,7 +197,7 @@ stability-and-direction claim, not a navigation one. Details:
 lowers the dog's gate; the G1's posts stay above water only while the dog
 stands on its plate; the second button lets the dog go on. Each robot only
 waits for the course to change. The fingertip came down 9 mm from the middle
-of both buttons, and the dog's trunk never tilted more than 0.8 degrees, over
+of both buttons, and the dog's trunk never tilted more than 1.4 degrees, over
 its 5 cm steps included. The robots read their state and the course from the
 simulator.
 [source](../examples/168_dog_and_humanoid/main.rs)*
@@ -208,13 +208,14 @@ spring trot of example 126, at the speed that one is used for
 
 | | Spring trot, 0.25 m/s | Whole body, 0.25 m/s | Whole body, 0.5 to 1.0 m/s |
 | --- | ---: | ---: | ---: |
-| Trunk tilt, deg rms | 3.74 | 0.19 | 0.21 |
-| Height ripple, mm rms | 1.37 | 1.63 | 2.13 |
-| Speed error, m/s rms | 0.013 | 0.019 | 0.060 |
-| Standing foot slip, m/s rms | 0.005 | 0.038 | 0.041 |
+| Trunk tilt, deg rms | 3.74 | 0.23 | 0.22 |
+| Height ripple, mm rms | 1.37 | 1.49 | 1.86 |
+| Speed error, m/s rms | 0.013 | 0.017 | 0.075 |
+| Standing foot slip, m/s rms | 0.005 | 0.002 | 0.009 |
 
-The trunk is far steadier and the speed range wider; the feet slip more, mostly
-as they land and leave.
+The trunk is far steadier, the speed range wider, and the feet slip less. A foot
+bears weight from when it touches the ground, not from when it was due to; it
+stops over its place before it comes down, and keeps off the edges of steps.
 
 ## Logistics across floors
 
