@@ -45,6 +45,8 @@ pub struct Step {
     pub double_s: f64,
     pub swing_s: f64,
     pub lift_m: f64,
+    /// Share of the swing that passes before the foot, going up, goes ahead.
+    pub wait: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -147,6 +149,21 @@ impl WalkPlan {
         self.knots.len() as f64 * KNOT_S
     }
 
+    /// Height of the center of mass at `t` and its rate, for ground with
+    /// steps: it begins to rise or sink before the foot gets there.
+    fn smooth_height(&self, t: f64) -> (f64, f64) {
+        /// Time looked behind and ahead.
+        const REACH_S: f64 = 0.25;
+        let reach = (REACH_S / KNOT_S) as usize;
+        let last = self.knots.len() - 1;
+        let now = ((t / KNOT_S) as usize).min(last);
+        let (from, to) = (now.saturating_sub(reach), now + reach);
+        let ground = |k: usize| self.knots[k.min(last)].zmp.y;
+        let mean = (from..=to).map(ground).sum::<f64>() / (to - from + 1) as f64;
+        let rate = (ground(to) - ground(from)) / ((to - from) as f64 * KNOT_S);
+        (mean + self.height_m, rate)
+    }
+
     /// The step under way at `t`, if any, and how far into it.
     fn step_at(&self, t: f64) -> Option<(usize, f64)> {
         let index = self.starts.iter().rposition(|start| *start <= t)?;
@@ -178,6 +195,11 @@ pub struct Walker {
     pub torso: usize,
     /// Tasks beside walking, such as reaching with a hand.
     pub extra: Vec<FrameTask>,
+    /// Walks for ground with edges and steps: the heel of a swinging foot
+    /// rises, since an ankle cannot hold the sole level high up behind the
+    /// body, the center of mass goes up and down smoothly, and the trunk may
+    /// give way a little to the swinging legs.
+    pub over_edges: bool,
     /// Swing-foot pose when it left the ground.
     liftoff: Option<(usize, Vec3, Quat)>,
 }
@@ -199,6 +221,7 @@ impl Walker {
             feet: FEET.map(|name| body.link_index(name)),
             torso: body.link_index("torso_link"),
             extra: Vec::new(),
+            over_edges: false,
             liftoff: None,
         }
     }
@@ -220,8 +243,12 @@ impl Walker {
         let error = dcm - flat(knot.dcm);
         let zmp = flat(knot.zmp) + error * (1.0 + 4.0 / omega);
         let mut push = (flat(state.com) - zmp) * (omega * omega);
-        let height = knot.zmp.y + plan.height_m;
-        push.y = 100.0 * (height - state.com.y) - 20.0 * state.com_velocity.y;
+        let (height, rise) = if self.over_edges {
+            plan.smooth_height(t)
+        } else {
+            (knot.zmp.y + plan.height_m, 0.0)
+        };
+        push.y = 100.0 * (height - state.com.y) + 20.0 * (rise - state.com_velocity.y);
         let com = ComTask {
             desired_position_m: state.com,
             desired_velocity_m_s: state.com_velocity,
@@ -253,7 +280,11 @@ impl Walker {
                     (index, sole, pose.rotation)
                 }
             };
-            let reference = swing(step, from, from_rotation, u);
+            let reference = if self.over_edges {
+                swing_over_edges(step, from, from_rotation, u)
+            } else {
+                swing(step, from, from_rotation, u)
+            };
             frames.push(FrameTask::track(
                 body.link(FEET[step.foot]),
                 SOLE_MIDDLE,
@@ -288,7 +319,7 @@ impl Walker {
                 facing,
                 Vec3::ZERO,
                 200.0,
-                3.0e2,
+                if self.over_edges { 30.0 } else { 3.0e2 },
             ));
         }
         // Each arm swings with the opposite leg.
@@ -365,8 +396,11 @@ pub fn hold_rotation(
 pub fn swing(step: &Step, from: Vec3, from_rotation: Quat, u: f64) -> FrameReference {
     let rate = 1.0 / step.swing_s;
     let (across, height) = (step.to.sole - from, step.lift_m);
-    let s = smooth(u);
-    let (ds, dds) = smooth_rates(u);
+    // The way across may wait for the foot to rise.
+    let ahead = 1.0 / (1.0 - step.wait);
+    let s = smooth((u - step.wait) * ahead);
+    let (ds, dds) = smooth_rates((u - step.wait) * ahead);
+    let (ds, dds) = (ds * ahead, dds * ahead * ahead);
     // 64 u^3 (1-u)^3 rises to 1 halfway and starts and ends at rest.
     let v = u * (1.0 - u);
     let hump = 64.0 * v.powi(3);
@@ -383,6 +417,52 @@ pub fn swing(step: &Step, from: Vec3, from_rotation: Quat, u: f64) -> FrameRefer
         rotation: Quat::from_scaled_axis(turn * s) * from_rotation,
         angular_velocity_rad_s: turn * (ds * rate),
     }
+}
+
+/// How far the toes of a foot rising by `lift_m` point down on the way.
+pub fn heel_rise(lift_m: f64) -> f64 {
+    (6.0 * (lift_m - 0.04)).clamp(0.0, 0.6)
+}
+
+/// Share of the swing over which the heel is up.
+const HEEL_UP: f64 = 0.8;
+
+/// How far toward [`heel_rise`] the heel is at `u` of the swing, and the rate
+/// of that.
+pub fn heel_share(u: f64) -> (f64, f64) {
+    let v = (u / HEEL_UP).clamp(0.0, 1.0);
+    let w = v * (1.0 - v);
+    (64.0 * w.powi(3), 192.0 * w * w * (1.0 - 2.0 * v) / HEEL_UP)
+}
+
+/// Share of the swing over which a foot goes up or down a step.
+const CLIMB: f64 = 0.7;
+
+/// How far into going `up_m` up a step, or down, a foot is at `u` of its
+/// swing: up at once, down only late.
+pub fn step_clock(u: f64, up_m: f64) -> f64 {
+    let since = if up_m > 0.0 { 0.0 } else { 1.0 - CLIMB };
+    ((u - since) / CLIMB).clamp(0.0, 1.0)
+}
+
+/// The swinging sole between places of different height, with a hump of
+/// `lift_m` on top, and with its heel up on the way.
+fn swing_over_edges(step: &Step, from: Vec3, from_rotation: Quat, u: f64) -> FrameReference {
+    let up_m = step.to.sole.y - from.y;
+    let mut level = *step;
+    level.to.sole.y = from.y;
+    let mut reference = swing(&level, from, from_rotation, u);
+    let clock = step_clock(u, up_m);
+    let (ds, dds) = smooth_rates(clock);
+    let rate = 1.0 / (CLIMB * step.swing_s);
+    reference.position_m.y += up_m * smooth(clock);
+    reference.velocity_m_s.y += up_m * ds * rate;
+    reference.acceleration_m_s2.y += up_m * dds * rate * rate;
+    let (share, rate) = heel_share(u);
+    let toes_down = reference.rotation * Vec3::Y * heel_rise(step.lift_m);
+    reference.rotation = Quat::from_scaled_axis(toes_down * share) * reference.rotation;
+    reference.angular_velocity_rad_s += toes_down * (rate / step.swing_s);
+    reference
 }
 
 /// Standing posture: knees a little bent, elbows bent, arms clear of the body.
