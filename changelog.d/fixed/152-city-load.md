@@ -1,0 +1,1 @@
+- Example 152 looks up only the buildings near each terrain cell when it estimates the ground, with the same result: loading the city along the UrbanNav drive takes 8 s instead of 330 s.

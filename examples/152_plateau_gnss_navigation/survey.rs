@@ -73,6 +73,9 @@ struct Cloud {
     points: Vec<([f32; 3], bool)>,
     /// How many ground cells had a ground return.
     ground_cells: usize,
+    /// The mean height of the ground returns per [`GROUND_CELL_M`] cell, m
+    /// above Tokyo Peil.
+    ground: HashMap<(i64, i64), f64>,
     sheets: Vec<String>,
 }
 
@@ -437,6 +440,200 @@ impl CloudWorld {
     }
 }
 
+/// `--clear-vehicles`: leaves out of the point cloud's world and map the
+/// vehicles that stood or drove on the roads as the survey plane passed.
+pub(crate) fn clear_vehicles_flag() -> bool {
+    std::env::args().any(|a| a == "--clear-vehicles")
+}
+
+/// The road areas near a route, in cells of [`ROAD_CELL_M`].
+pub(crate) struct RoadCells(std::collections::HashSet<(i64, i64)>);
+
+/// The cell of [`RoadCells`], m.
+const ROAD_CELL_M: f64 = 0.5;
+
+impl RoadCells {
+    /// The cells whose centres the road triangles cover.
+    fn new(roads: &[[Vec3; 3]], route: &[(f64, f64)]) -> Self {
+        let mut cells = std::collections::HashSet::new();
+        for t in roads {
+            let c = (t[0] + t[1] + t[2]) / 3.0;
+            let reach = t.iter().fold(0.0_f64, |r, v| r.max((*v - c).length()));
+            if distance_to_route(route, c.x, c.y) > REACH_M + reach {
+                continue;
+            }
+            let cell = |v: f64| (v / ROAD_CELL_M).floor() as i64;
+            let lo = t[0].min(t[1]).min(t[2]);
+            let hi = t[0].max(t[1]).max(t[2]);
+            for i in cell(lo.x)..=cell(hi.x) {
+                for j in cell(lo.y)..=cell(hi.y) {
+                    let (x, y) = (
+                        (i as f64 + 0.5) * ROAD_CELL_M,
+                        (j as f64 + 0.5) * ROAD_CELL_M,
+                    );
+                    let side = |a: Vec3, b: Vec3| (b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x);
+                    let s = [side(t[0], t[1]), side(t[1], t[2]), side(t[2], t[0])];
+                    if s.iter().all(|&v| v >= 0.0) || s.iter().all(|&v| v <= 0.0) {
+                        cells.insert((i, j));
+                    }
+                }
+            }
+        }
+        Self(cells)
+    }
+
+    fn contains(&self, x: f64, y: f64) -> bool {
+        self.0.contains(&(
+            (x / ROAD_CELL_M).floor() as i64,
+            (y / ROAD_CELL_M).floor() as i64,
+        ))
+    }
+}
+
+/// What [`Voxels::build`] changes of the survey.
+#[derive(Clone, Copy, Default)]
+struct Edits<'a> {
+    /// A survey from some time ago (`--aged-map`).
+    aged: bool,
+    /// Without the voxels that are mostly leaves (`--leafless-map`).
+    leafless: bool,
+    /// Without the vehicles on these roads (`--clear-vehicles`).
+    clear_vehicles: Option<&'a RoadCells>,
+}
+
+/// Nothing on wheels is higher than this, m; what reaches it is a pole, a
+/// wall or a deck.
+const VEHICLE_TOP_M: f64 = 4.0;
+/// The lowest roof of a vehicle, m.
+const VEHICLE_ROOF_M: f64 = 1.0;
+/// Length and width of the vehicles taken out, as their voxels show them, m.
+const VEHICLE_LENGTH_M: (f64, f64) = (2.4, 13.5);
+const VEHICLE_WIDTH_M: (f64, f64) = (1.0, 3.4);
+/// How much of its box a vehicle seen from above fills, at least.
+const VEHICLE_FILL: f64 = 0.55;
+
+/// Leaves out the vehicles on the road: groups of 8-connected columns
+/// standing below [`VEHICLE_TOP_M`] on it that have a vehicle's length,
+/// width and height, fill their box and are not mostly leaves. `kept` says
+/// which voxels are leaves. Returns how many were left out.
+fn clear_vehicles_from(
+    columns: &mut HashMap<(i64, i64), u64>,
+    kept: &HashMap<(i64, i64, i64), bool>,
+    on_road: impl Fn(i64, i64) -> bool,
+) -> usize {
+    let top_levels = ((VEHICLE_TOP_M - VOXEL_BASE_M) / VOXEL_M).round() as u32;
+    let below = (1_u64 << top_levels) - 1;
+    // Something below the top, and nothing at it. (Of a bus the survey has
+    // the roof only, hanging 3 m up.)
+    let low = |bits: u64| bits & below != 0 && bits >> (top_levels - 1) & 1 == 0;
+    let mut starts: Vec<(i64, i64)> = columns
+        .iter()
+        .filter(|&(&(i, j), &b)| low(b) && on_road(i, j))
+        .map(|(&k, _)| k)
+        .collect();
+    starts.sort_unstable();
+    let candidates: std::collections::HashSet<(i64, i64)> = starts.iter().copied().collect();
+    let mut seen: BTreeSet<(i64, i64)> = BTreeSet::new();
+    let mut vehicles = 0;
+    for start in starts {
+        if !seen.insert(start) {
+            continue;
+        }
+        let (mut object, mut stack) = (vec![start], vec![start]);
+        while let Some((i, j)) = stack.pop() {
+            for (di, dj) in (-1..=1).flat_map(|di| (-1..=1).map(move |dj| (di, dj))) {
+                let next = (i + di, j + dj);
+                if candidates.contains(&next) && seen.insert(next) {
+                    object.push(next);
+                    stack.push(next);
+                }
+            }
+        }
+        let height = |k: &(i64, i64)| 64 - (columns[k] & below).leading_zeros();
+        let roof = object.iter().map(height).max().unwrap_or(0);
+        if VOXEL_BASE_M + f64::from(roof) * VOXEL_M < VEHICLE_ROOF_M {
+            continue;
+        }
+        let (mut leaves, mut all) = (0_usize, 0_usize);
+        for &(i, j) in &object {
+            for k in 0..i64::from(top_levels) {
+                if let Some(&l) = kept.get(&(i, j, k)) {
+                    leaves += usize::from(l);
+                    all += 1;
+                }
+            }
+        }
+        let (length, width) = extent(&object);
+        let fill = object.len() as f64 * VOXEL_M * VOXEL_M / (length * width);
+        if 2 * leaves > all
+            || !(VEHICLE_LENGTH_M.0..=VEHICLE_LENGTH_M.1).contains(&length)
+            || !(VEHICLE_WIDTH_M.0..=VEHICLE_WIDTH_M.1).contains(&width)
+            || fill < VEHICLE_FILL
+        {
+            continue;
+        }
+        vehicles += 1;
+        for k in &object {
+            let bits = columns.get_mut(k).expect("an object's column");
+            // What hangs over it (a canopy, a deck) stays.
+            *bits &= !below;
+        }
+    }
+    vehicles
+}
+
+/// Length and width, m, of the smallest box around the columns, over
+/// headings 5 degrees apart.
+fn extent(object: &[(i64, i64)]) -> (f64, f64) {
+    (0..18)
+        .map(|k| {
+            let (s, c) = (f64::from(k) * 5.0_f64).to_radians().sin_cos();
+            let mut b = [
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+                f64::INFINITY,
+                f64::NEG_INFINITY,
+            ];
+            for &(i, j) in object {
+                let (x, y) = (i as f64 * VOXEL_M, j as f64 * VOXEL_M);
+                let (u, v) = (c * x + s * y, c * y - s * x);
+                b = [b[0].min(u), b[1].max(u), b[2].min(v), b[3].max(v)];
+            }
+            let (u, v) = (b[1] - b[0] + VOXEL_M, b[3] - b[2] + VOXEL_M);
+            (u.max(v), u.min(v))
+        })
+        .min_by(|a, b| (a.0 * a.1).total_cmp(&(b.0 * b.1)))
+        .expect("headings")
+}
+
+/// `--survey-ground`: whether the terrain is the point cloud's ground along
+/// the route, not the estimate from the buildings' bases.
+pub(crate) fn survey_ground_flag() -> bool {
+    std::env::args().any(|a| a == "--survey-ground")
+}
+
+/// Puts the city's terrain on the point cloud's ground returns within reach
+/// of the route ([`PlateauCity::set_ground`]) and prints how far off the
+/// estimate from the buildings was.
+pub(crate) fn survey_ground(city: &mut PlateauCity, route: &[(f64, f64)]) -> Result<(), String> {
+    let cloud = load(city, route)?;
+    let mut off = city.set_ground(&cloud.ground);
+    off.sort_by(f64::total_cmp);
+    let q = |f: f64| {
+        off.get(((off.len().max(1) - 1) as f64 * f) as usize)
+            .copied()
+            .unwrap_or(f64::NAN)
+    };
+    println!(
+        "  terrain from the point cloud's ground at {} nodes: above the estimate from the buildings' bases by {:+.2} m (median; p10 {:+.2}, p90 {:+.2})",
+        off.len(),
+        q(0.5),
+        q(0.1),
+        q(0.9)
+    );
+    Ok(())
+}
+
 /// The point cloud's returns near the route in [`VOXEL_M`] voxels, by
 /// columns: a bit per level above the column's ground. A voxel counts when
 /// its 3 x 3 x 3 neighbourhood holds at least [`CLUTTER_MIN_RETURNS`]
@@ -453,6 +650,8 @@ pub(crate) struct Voxels {
     nx: usize,
     ny: usize,
     bits: Vec<u64>,
+    /// Which of `bits` are mostly leaves.
+    leaves: Vec<u64>,
     ground: Vec<f32>,
     /// Voxels in the world.
     pub(crate) occupied: usize,
@@ -462,10 +661,38 @@ pub(crate) struct Voxels {
     pub(crate) eroded: usize,
     /// Aged: low objects left out as moved since, of those small enough.
     pub(crate) moved: (usize, usize),
+    /// Vehicles left out ([`Edits::clear_vehicles`]).
+    pub(crate) vehicles: usize,
     /// The crowns: where each tree's trunk would stand (the centre of its
     /// crown), and how high the crown's lowest voxel is above the ground,
     /// m. Found before aging.
     pub(crate) crowns: Vec<((f64, f64), f64)>,
+}
+
+/// Takes off the outer voxels of what is mostly leaves; returns how many.
+fn erode_leaves(kept: &mut HashMap<(i64, i64, i64), bool>) -> usize {
+    const FACES: [(i64, i64, i64); 6] = [
+        (1, 0, 0),
+        (-1, 0, 0),
+        (0, 1, 0),
+        (0, -1, 0),
+        (0, 0, 1),
+        (0, 0, -1),
+    ];
+    let outer: Vec<_> = kept
+        .iter()
+        .filter(|&(&(i, j, k), &leaves)| {
+            leaves
+                && FACES
+                    .iter()
+                    .any(|&(di, dj, dk)| !kept.contains_key(&(i + di, j + dj, k + dk)))
+        })
+        .map(|(&key, _)| key)
+        .collect();
+    for key in &outer {
+        kept.remove(key);
+    }
+    outer.len()
 }
 
 impl Voxels {
@@ -483,8 +710,13 @@ impl Voxels {
         route: &[(f64, f64)],
         ground_m: impl Fn(f64, f64) -> f64,
         (stride, phase): (usize, f64),
-        (aged, leafless): (bool, bool),
+        edits: Edits,
     ) -> Self {
+        let Edits {
+            aged,
+            leafless,
+            clear_vehicles,
+        } = edits;
         let shift = phase * VOXEL_M;
         let key = |x: f32| ((f64::from(x) - shift) / VOXEL_M).floor() as i64;
         // Returns per voxel: all, and those of pulses with several.
@@ -514,28 +746,7 @@ impl Voxels {
         let crowns = crowns(&kept, shift);
         let mut eroded = 0;
         if aged {
-            const FACES: [(i64, i64, i64); 6] = [
-                (1, 0, 0),
-                (-1, 0, 0),
-                (0, 1, 0),
-                (0, -1, 0),
-                (0, 0, 1),
-                (0, 0, -1),
-            ];
-            let outer: Vec<_> = kept
-                .iter()
-                .filter(|&(&(i, j, k), &leaves)| {
-                    leaves
-                        && FACES
-                            .iter()
-                            .any(|&(di, dj, dk)| !kept.contains_key(&(i + di, j + dj, k + dk)))
-                })
-                .map(|(&key, _)| key)
-                .collect();
-            eroded = outer.len();
-            for key in outer {
-                kept.remove(&key);
-            }
+            eroded = erode_leaves(&mut kept);
         }
         if leafless {
             kept.retain(|_, leaves| !*leaves);
@@ -564,6 +775,14 @@ impl Voxels {
                 cleared += 1;
             }
         }
+        let vehicles = clear_vehicles.map_or(0, |road| {
+            clear_vehicles_from(&mut columns, &kept, |i, j| {
+                road.contains(
+                    shift + (i as f64 + 0.5) * VOXEL_M,
+                    shift + (j as f64 + 0.5) * VOXEL_M,
+                )
+            })
+        });
         columns.retain(|_, bits| *bits != 0);
         let moved = if aged {
             move_low_objects(&mut columns, clear_levels)
@@ -583,11 +802,13 @@ impl Voxels {
                 nx: 0,
                 ny: 0,
                 bits: Vec::new(),
+                leaves: Vec::new(),
                 ground: Vec::new(),
                 occupied: 0,
                 cleared,
                 eroded,
                 moved,
+                vehicles,
                 crowns,
             };
         }
@@ -595,6 +816,12 @@ impl Voxels {
         let (x0, y0) = (shift + i0 as f64 * VOXEL_M, shift + j0 as f64 * VOXEL_M);
         let mut bits = vec![0_u64; nx * ny];
         let mut ground = vec![0.0_f32; nx * ny];
+        let mut leaves = vec![0_u64; nx * ny];
+        for (&(i, j, level), _) in kept.iter().filter(|(_, &l)| l) {
+            if columns.contains_key(&(i, j)) {
+                leaves[(j - j0) as usize * nx + (i - i0) as usize] |= 1 << level;
+            }
+        }
         let mut occupied = 0;
         for (&(i, j), &b) in &columns {
             let k = (j - j0) as usize * nx + (i - i0) as usize;
@@ -613,11 +840,13 @@ impl Voxels {
             nx,
             ny,
             bits,
+            leaves,
             ground,
             occupied,
             cleared,
             eroded,
             moved,
+            vehicles,
             crowns,
         }
     }
@@ -688,6 +917,23 @@ impl Voxels {
             }
         }
         out
+    }
+
+    /// How high above the ground the voxel at a point is (its middle), m,
+    /// and whether it is mostly leaves.
+    pub(crate) fn at(&self, p: Vec3) -> Option<(f64, bool)> {
+        let (i, j) = ((p.x - self.x0) / VOXEL_M, (p.y - self.y0) / VOXEL_M);
+        if i < 0.0 || j < 0.0 || i >= self.nx as f64 || j >= self.ny as f64 {
+            return None;
+        }
+        let n = j as usize * self.nx + i as usize;
+        let k = ((p.z - f64::from(self.ground[n]) - self.base_m) / VOXEL_M).floor();
+        ((0.0..VOXEL_LEVELS as f64).contains(&k) && self.bits[n] >> k as u32 & 1 == 1).then(|| {
+            (
+                self.base_m + (k + 0.5) * VOXEL_M,
+                self.leaves[n] >> k as u32 & 1 == 1,
+            )
+        })
     }
 
     /// The range along the unit ray from `origin` to the first voxel it
@@ -882,7 +1128,12 @@ pub(crate) fn cloud_world(
 ) -> Result<CloudWorld, String> {
     let cloud = load(city, route)?;
     let ground = |x: f64, y: f64| city.ground_m(x, y);
-    let voxels = Voxels::build(&cloud, route, ground, (1, 0.0), (false, false));
+    let road = clear_vehicles_flag().then(|| RoadCells::new(&city.roads, route));
+    let edits = Edits {
+        clear_vehicles: road.as_ref(),
+        ..Edits::default()
+    };
+    let voxels = Voxels::build(&cloud, route, ground, (1, 0.0), edits);
     let trunks: Vec<Trunk> = if trunks() {
         let listed = if street_trees() {
             listed_trees(city, route)?
@@ -905,13 +1156,23 @@ pub(crate) fn cloud_world(
     Ok(CloudWorld {
         mesh: Arc::new(TriangleMesh::new(mesh)),
         voxels,
-        map: Voxels::build(&cloud, route, ground, (2, 0.5), (aged, leafless)),
+        map: Voxels::build(
+            &cloud,
+            route,
+            ground,
+            (2, 0.5),
+            Edits {
+                aged,
+                leafless,
+                ..edits
+            },
+        ),
         trunks,
     })
 }
 
 /// The first trunk's object id in the point-cloud world's mesh.
-const TRUNK_OBJECT: u32 = 3_500_000;
+pub(crate) const TRUNK_OBJECT: u32 = 3_500_000;
 
 /// The crowns among `kept` voxels (each `true` when mostly leaves), as
 /// [`Voxels::crowns`]: columns mostly of leaves, with nothing below
@@ -1048,6 +1309,7 @@ fn load(city: &PlateauCity, route: &[(f64, f64)]) -> Result<Cloud, String> {
             .then(|| j as usize * width + i as usize)
     };
     let mut ground: HashMap<(i64, i64), f64> = HashMap::new();
+    let mut means: HashMap<(i64, i64), (f64, f64)> = HashMap::new();
     let mut others: Vec<(f64, f64, f64, bool)> = Vec::new();
     for sheet in &sheets {
         let path = PathBuf::from(format!("target/opendata/tokyopc/{sheet}.las"));
@@ -1074,6 +1336,9 @@ fn load(city: &PlateauCity, route: &[(f64, f64)]) -> Result<Cloud, String> {
                 );
                 let z = ground.entry(key).or_insert(f64::INFINITY);
                 *z = z.min(p.z);
+                let m = means.entry(key).or_insert((0.0, 0.0));
+                m.0 += p.z;
+                m.1 += 1.0;
             } else {
                 others.push((e, n, p.z, p.number_of_returns > 1));
             }
@@ -1096,6 +1361,7 @@ fn load(city: &PlateauCity, route: &[(f64, f64)]) -> Result<Cloud, String> {
     Ok(Cloud {
         points,
         ground_cells,
+        ground: means.into_iter().map(|(k, (z, n))| (k, z / n)).collect(),
         sheets: sheets.into_iter().collect(),
     })
 }
@@ -1384,6 +1650,7 @@ mod tests {
         let cloud = Cloud {
             points,
             ground_cells: 0,
+            ground: HashMap::new(),
             sheets: Vec::new(),
         };
         let clutter = clutter_cells(&cloud, &[(-20.0, 0.0), (20.0, 0.0)], false);
@@ -1410,6 +1677,7 @@ mod tests {
         let cloud = Cloud {
             points,
             ground_cells: 0,
+            ground: HashMap::new(),
             sheets: Vec::new(),
         };
         let voxels = Voxels::build(
@@ -1417,7 +1685,7 @@ mod tests {
             &[(-50.0, -20.0), (50.0, -20.0)],
             |_, _| 0.0,
             (1, 0.0),
-            (false, false),
+            Edits::default(),
         );
         assert!(voxels.occupied > 0);
         let origin = Vec3::new(0.0, 0.15, 0.6);
@@ -1502,6 +1770,7 @@ mod tests {
         let cloud = Cloud {
             points,
             ground_cells: 0,
+            ground: HashMap::new(),
             sheets: Vec::new(),
         };
         let build = |aged| {
@@ -1510,7 +1779,10 @@ mod tests {
                 &[(-50.0, -20.0), (150.0, -20.0)],
                 |_, _| 0.0,
                 (1, 0.0),
-                (aged, false),
+                Edits {
+                    aged,
+                    ..Edits::default()
+                },
             )
         };
         let (new, old) = (build(false), build(true));
@@ -1520,7 +1792,10 @@ mod tests {
             &[(-50.0, -20.0), (150.0, -20.0)],
             |_, _| 0.0,
             (1, 0.0),
-            (false, true),
+            Edits {
+                leafless: true,
+                ..Edits::default()
+            },
         );
         assert!(bare
             .raycast(Vec3::new(-5.0, 30.45, 5.1), Vec3::X, 20.0)
@@ -1558,6 +1833,51 @@ mod tests {
     }
 
     #[test]
+    fn vehicles_on_the_road_are_left_out_and_the_rest_stays() {
+        let mut points = Vec::new();
+        let mut roof = |x0: f32, y0: f32, (l, w): (f32, f32), h: f32, leaves: bool| {
+            for i in 0..(l / 0.1) as usize {
+                for j in 0..(w / 0.1) as usize {
+                    points.push(([x0 + 0.1 * i as f32, y0 + 0.1 * j as f32, h], leaves));
+                }
+            }
+        };
+        roof(0.0, 0.0, (4.5, 1.8), 1.5, false); // a car on the road
+        roof(10.0, 0.0, (10.5, 2.5), 3.1, false); // a bus: its roof only
+        roof(30.0, 0.0, (4.5, 1.8), 1.5, false); // a car off the road
+        roof(0.0, 6.0, (25.0, 0.9), 1.0, false); // a long low wall
+        roof(10.0, 10.0, (4.5, 1.8), 1.5, true); // a bush
+        let cloud = Cloud {
+            points,
+            ground_cells: 0,
+            ground: HashMap::new(),
+            sheets: Vec::new(),
+        };
+        let v = |x: f64, y: f64| Vec3::new(x, y, 0.0);
+        let route = [(-50.0, -20.0), (50.0, -20.0)];
+        let road = RoadCells::new(
+            &[
+                [v(-5.0, -5.0), v(25.0, -5.0), v(25.0, 15.0)],
+                [v(-5.0, -5.0), v(25.0, 15.0), v(-5.0, 15.0)],
+            ],
+            &route,
+        );
+        let edits = Edits {
+            clear_vehicles: Some(&road),
+            ..Edits::default()
+        };
+        let voxels = Voxels::build(&cloud, &route, |_, _| 0.0, (1, 0.0), edits);
+        assert_eq!(voxels.vehicles, 2);
+        let stands = |x: f64, y: f64, z: f64| voxels.at(Vec3::new(x, y, z)).is_some();
+        assert!(!stands(2.0, 1.0, 1.4) && !stands(15.0, 1.0, 3.0));
+        assert!(stands(32.0, 1.0, 1.4) && stands(12.0, 6.4, 0.9));
+        assert_eq!(
+            voxels.at(Vec3::new(12.0, 11.0, 1.4)).map(|v| v.1),
+            Some(true)
+        );
+    }
+
+    #[test]
     fn the_map_keeps_what_returned_the_beam_once() {
         let route = [(-20.0, 0.0), (20.0, 0.0)];
         let mut points = Vec::new();
@@ -1570,6 +1890,7 @@ mod tests {
         let cloud = Cloud {
             points,
             ground_cells: 0,
+            ground: HashMap::new(),
             sheets: Vec::new(),
         };
         let world = clutter_cells(&cloud, &route, false);

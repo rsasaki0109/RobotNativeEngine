@@ -1184,8 +1184,8 @@ The point cloud has most of what the bare buildings lacked: the
 overpasses, the decks and the trees take the returns from nowhere down
 by more than half. What it adds is often not where the 2018 street
 was. A third of the real beams now go past something the model has in
-their way: the 2023 survey's parked cars and grown trees, and the 0.3 m
-voxels. The simulated scans got harder too (fit 0.60 against 0.97). But
+their way (why is looked into under "The road's height and the walls" below).
+The simulated scans got harder too (fit 0.60 against 0.97). But
 the real ones barely moved (0.13), and still not one passes the
 example's checks, with or without the leafless judging. The matched
 pose is a median 0.8 m from the reference. That mixes the mounting's
@@ -1276,8 +1276,10 @@ Two things here are worse, not better. From the true pose the real
 scans now settle with a bias, 0.25 m left and 0.7°. And half of the
 real returns now lie beyond the model's surface. The bias says the
 refitted yaw and lateral offset are still a few tenths off, since the
-facade fit stays shallow at 7.7 %. The returns beyond the surface point
-to the voxels and the 2023 survey's parked cars. Even on the terrain,
+facade fit stays shallow at 7.7 %. The returns beyond the surface were
+first put down to the voxels and the 2023 survey's parked cars; that was
+wrong about the cars, and the terrain itself was off by metres ("The
+road's height and the walls" below). Even on the terrain,
 only 5 % of the real returns land within 0.3 m of the model's, with as
 many nearer as beyond. At 15° down, the beams meet the road at 1-16°,
 where a tenth of a metre in height is metres in range. So the 0.3 m
@@ -1354,6 +1356,74 @@ The example's matcher is left as it is. The robot tracks from an
 odometry seed centimetres off, where yaw starts would not help and
 would cost five matches a scan. Its `--match-spread` check already
 starts matches around the seed to judge one.
+
+#### The road's height and the walls (`--survey-ground`, `--clear-vehicles`)
+
+The terrain is an estimate from the bases of PLATEAU's buildings, and the
+point cloud's voxels stand on it. Against the heights the UrbanNav car
+drove at, it is off by −2.5 m (p10) to +1.5 m (p90) along the drive.
+Tokyo's point cloud has the ground itself as a class, so
+`--survey-ground` puts the terrain on that, and the spread drops to
+−0.06 to +0.08 m. (A constant of about 0.6 m is left between the two,
+probably the reference's height datum; `match_height` takes it out.)
+`--clear-vehicles` also leaves out of the voxels what has the size and
+shape of a vehicle on PLATEAU's road surfaces: 223 along the drive. Every
+16th scan (`--scan-step 16`, 129 scans), mounting as above, 13 vehicles
+per 100 m in the simulation:
+
+| | Terrain estimated | `--survey-ground` | and `--clear-vehicles` |
+|------|------|------|------|
+| beams the model ends on the terrain: real return within 0.3 m | 4.3 % | 37.9 % | 37.5 % |
+| real returns within 0.3 m of the model's, lower beams | 4.8 % | 24.4 % | 24.4 % |
+| real returns beyond the model's surface, up / lower | 54.2 / 47.4 % | 53.4 / 41.9 % | 53.3 / 41.3 % |
+| real returns where the model has nothing, up / lower | 10.9 / 5.1 % | 9.2 / 1.0 % | 9.3 / 1.0 % |
+| real scans from the true pose: fit median, error median | 0.18, 0.41 m | 0.25, 0.34 m | 0.25, 0.34 m |
+| real scans from 1 m and 2° off: fit median, usable | 0.18, 0.8 % | 0.24, 7.0 % | 0.24, 7.0 % |
+| simulated scans: fit median | 0.56 | 0.57 | 0.57 |
+
+The road's height was a real error of the model, and the largest found so
+far. The survey's vehicles were not: leaving them out changes nothing
+that can be told from noise. About half of the real returns still go past the
+model's surface, so the run now breaks the beams down by what the model
+ends them on. No single kind is to blame: leaves, trunks, low voxels and
+the vehicles put in at random are each passed by about half of the beams or
+more, and PLATEAU's buildings by a third.
+
+* **Leaves.** Real beams stop in only 7 % of the leaf voxels they meet.
+  Letting the simulated ones through as often (fitted on the first half
+  of the drive, tried on the second) did not help (every 8th scan before, every 16th after). Beams looking up went
+  past the model's surface less often (50.5 % to 37.5 %) but came from where
+  it has nothing twice as often (10.8 % to 22.5 %), and the simulated
+  scans' fit moved away from the real ones' (0.53 to 0.68). It was
+  taken out again.
+* **A shift of the whole drive.** Moving all poses east and north by up
+  to 1.2 m finds the best fit at no shift, so it is not a difference
+  between the datums.
+* **The walls.** `--export-walls OUT` writes the beams that meet a
+  building, and `urbannav_walls.py` finds the plane the real returns lie
+  on. Over 319 walls the real one stands from 1.0 m before to 0.6 m
+  behind PLATEAU's (p10, p90), with a spread of 0.55 m. An error of the
+  car's pose would move walls too. But two buildings on the same side of
+  one scan, which it moves alike, still differ by 0.42 m per wall, and
+  the 36 walls seen on two visits have the same offset both times
+  (correlation 0.91, 0.25 m apart). The visits run the same way, so an
+  error of the mounting would repeat as well; the pairs do not have that
+  weakness, but there are only 36 of them too.
+
+So PLATEAU's facades (or what the LiDAR sees of them: balconies, signs,
+set-back ground floors) are some 0.4 m off, each by its own amount, and
+the localizer's fit asks for 0.2 m. That is a good part of why a real
+scan cannot fit this map well however good the pose is, while the simulated
+one, cast at the same walls the map is made of, does.
+
+```sh
+cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
+  --urbannav-lidar target/urbannav/shinjuku_scans.bin \
+  --mounting 9.34,-0.06,0.56,-0.89,0.543,-14.67,0.06 \
+  --pointcloud-map --leafless-map --trunks --survey-ground \
+  --scan-step 2 --export-walls target/urbannav/walls.bin
+python3 examples/152_plateau_gnss_navigation/urbannav_walls.py target/urbannav/walls.bin
+```
 
 ### Shadow matching on the drive (`--shadow-matching`)
 
@@ -2856,7 +2926,9 @@ still from runs without it.
   moves the OSM objects in the planar map only).
 * Rain does not attenuate GNSS (well under 0.1 dB at L-band) and does not
   change the LiDAR's maximum range.
-* The terrain is interpolated from building bases, not a road surface model.
+* The terrain is interpolated from building bases, not a road surface
+  model, and is metres off in places. `--survey-ground` puts it on the
+  point cloud's surveyed ground, but only `--urbannav-lidar` takes it so far.
 * The constellation is nominal (24 GPS, 24 Galileo, 4 QZSS); a real receiver
   in Tokyo also tracks GLONASS and BeiDou and sees more satellites.
 

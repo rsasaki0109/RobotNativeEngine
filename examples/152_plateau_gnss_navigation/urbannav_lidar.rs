@@ -326,6 +326,20 @@ struct Beams {
 }
 
 impl Beams {
+    fn merge(&mut self, other: &Self) {
+        for (mine, theirs) in [
+            (&mut self.agree, &other.agree),
+            (&mut self.nearer, &other.nearer),
+            (&mut self.beyond, &other.beyond),
+            (&mut self.lost, &other.lost),
+        ] {
+            mine[0] += theirs[0];
+            mine[1] += theirs[1];
+        }
+        self.unmodelled += other.unmodelled;
+        self.open += other.open;
+    }
+
     fn add(&mut self, real: Option<f64>, sim: Option<(f64, bool)>) {
         let real = real.filter(|r| (MIN_RANGE_M..=COMPARE_RANGE_M).contains(r));
         match (real, sim) {
@@ -377,6 +391,83 @@ impl Beams {
             pct(self.unmodelled, real),
             self.open
         );
+    }
+}
+
+/// What a simulated beam ends on, for [`Sources`].
+const SOURCES: [&str; 8] = [
+    "terrain",
+    "PLATEAU building",
+    "tree trunk",
+    "leaves",
+    "cloud, under 2 m",
+    "cloud, 2-4.5 m",
+    "cloud, above 4.5 m",
+    "simulated vehicle",
+];
+
+/// Per thing the simulated beams end on: how many do, and of those how
+/// many real returns lie on it, nearer, beyond, or are missing.
+#[derive(Default)]
+struct Sources([[usize; 4]; SOURCES.len()]);
+
+impl Sources {
+    fn add(&mut self, city: &PlateauCity, s: &Placed, beam: &Beam, sim: (f64, bool)) {
+        let (range, terrain) = sim;
+        let origin =
+            Vec3::new(s.sensor.x_m, s.sensor.y_m, s.z_m) + rotate_z(beam.origin, s.sensor.yaw_rad);
+        let world = rotate_z(beam.dir, s.sensor.yaw_rad);
+        let cloud = city.cloud_world.as_deref();
+        let mesh = cloud.map_or(&city.mesh, |w| &w.mesh);
+        let source = if terrain {
+            0
+        } else if vehicle_range(&s.vehicles, origin, world).is_some_and(|v| v <= range) {
+            7
+        } else if let Some((_, n)) = mesh.raycast(origin, world, range + 1.0e-6) {
+            let object = mesh.triangles()[n].object;
+            1 + usize::from(object >= crate::survey::TRUNK_OBJECT)
+        } else {
+            match cloud.and_then(|w| w.voxels.at(origin + world * (range + 1.0e-3))) {
+                Some((_, true)) => 3,
+                Some((h, false)) if h < 2.0 => 4,
+                Some((h, false)) if h < 4.5 => 5,
+                _ => 6,
+            }
+        };
+        let real = beam
+            .range
+            .filter(|r| (MIN_RANGE_M..=COMPARE_RANGE_M).contains(r));
+        let k = match real {
+            Some(r) if (r - range).abs() <= AGREE_M => 0,
+            Some(r) if r < range => 1,
+            Some(_) => 2,
+            None => 3,
+        };
+        self.0[source][k] += 1;
+    }
+
+    fn merge(&mut self, other: &Self) {
+        for (a, b) in self.0.iter_mut().flatten().zip(other.0.iter().flatten()) {
+            *a += b;
+        }
+    }
+
+    fn print(&self) {
+        let all: usize = self.0.iter().flatten().sum();
+        println!("  what the simulated beams end on, and the real return along them:");
+        for (name, v) in SOURCES.iter().zip(&self.0) {
+            let n: usize = v.iter().sum();
+            let pct = |a: usize, b: usize| 100.0 * a as f64 / b.max(1) as f64;
+            println!(
+                "    {name:20} {:5.1} % of beams; within {AGREE_M} m {:4.1} %, nearer {:4.1} %, \
+                 beyond {:4.1} %, none {:4.1} %",
+                pct(n, all),
+                pct(v[0], n),
+                pct(v[1], n),
+                pct(v[2], n),
+                pct(v[3], n)
+            );
+        }
     }
 }
 
@@ -572,6 +663,15 @@ fn match_height(
     };
     let mut m = mount;
     m.offset_m.z += road_m - model;
+    let q = |f: f64| heights[((heights.len() - 1) as f64 * f) as usize] - model;
+    println!(
+        "  the terrain against the drive's own heights: p10 {:+.2}, p25 {:+.2}, p75 {:+.2}, \
+         p90 {:+.2} m about the median",
+        -q(0.9),
+        -q(0.75),
+        -q(0.25),
+        -q(0.1)
+    );
     println!(
         "  sensor height above the model's terrain {model:.2} m, above the real road \
          {road_m:.2} m: offset up {:.2} m -> {:.2} m",
@@ -859,6 +959,15 @@ fn mounting_flag(tilt_rad: (f64, f64)) -> Option<Mounting> {
     }
 }
 
+/// `--scan-step N`: judges every `N`th scan of the drive only.
+fn scan_step() -> usize {
+    std::env::args()
+        .skip_while(|a| a != "--scan-step")
+        .nth(1)
+        .and_then(|v| v.parse().ok())
+        .map_or(1, |n: usize| n.max(1))
+}
+
 /// `--urbannav-lidar SCANS`: compares the decoded real scans in `scans`
 /// with the model along the drive (`--reference CSV`, the dataset's
 /// `reference.csv`; by default under `target/urbannav/Shinjuku`).
@@ -878,7 +987,7 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
         scans.len(),
         on_drive.len()
     );
-    let city = crate::urbannav::load_city(data)?;
+    let mut city = crate::urbannav::load_city(data)?;
     let route: Vec<(f64, f64)> = refs
         .iter()
         .step_by(10)
@@ -889,20 +998,24 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
             (p.x, p.y)
         })
         .collect();
+    let sparse: Vec<(f64, f64)> = route.iter().step_by(5).copied().collect();
+    if crate::survey::survey_ground_flag() {
+        crate::survey::survey_ground(&mut city, &sparse)?;
+    }
     let (tilt, road_m) = ground_tilt(&on_drive);
     let mount = match mounting_flag(tilt) {
         Some(m) => m,
         None => calibrate(&city, &refs, &on_drive, tilt),
     };
     let mount = match_height(&city, &refs, &on_drive, mount, road_m);
-    let mut city = city;
     let map = if crate::nav::pointcloud_world_flag() {
-        let sparse: Vec<(f64, f64)> = route.iter().step_by(5).copied().collect();
         let world = crate::survey::cloud_world(&city, &sparse, false, lidar3d::leafless())?;
         println!(
-            "  the LiDAR sees PLATEAU's buildings and {} voxels of the point cloud, {} trunks",
+            "  the LiDAR sees PLATEAU's buildings and {} voxels of the point cloud, {} trunks; \
+             {} vehicles of the survey left out",
             world.voxels.occupied,
-            world.trunks.len()
+            world.trunks.len(),
+            world.voxels.vehicles
         );
         let extra = [world.map.surface(), world.trunk_surface()].concat();
         city.cloud_world = Some(std::sync::Arc::new(world));
@@ -929,6 +1042,12 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
             Path::new(&out),
         );
     }
+    if let Some(out) = std::env::args()
+        .skip_while(|a| a != "--export-walls")
+        .nth(1)
+    {
+        return export_walls(&city, &refs, &on_drive, mount, Path::new(&out));
+    }
     if std::env::args().any(|a| a == "--robust-match") {
         robust_match(&city, &refs, &on_drive, mount, street.as_ref(), &map);
         return Ok(());
@@ -941,20 +1060,26 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
     let (mut up, mut down) = (Beams::default(), Beams::default());
     let (mut real, mut sim, mut held) =
         (Matches::default(), Matches::default(), Matches::default());
-    for scan in &on_drive {
-        let Some(mut s) = place(&city, &refs, scan, mount) else {
-            continue;
-        };
+    let step = scan_step();
+    let judged: Vec<&Scan> = on_drive.iter().step_by(step).copied().collect();
+    let judge = |scan: &&Scan| {
+        let mut s = place(&city, &refs, scan, mount)?;
         if let Some(street) = &street {
             s.vehicles = street.around(&city, &s, scan.unix_s - GPS_WEEK_START_UNIX_S);
         }
+        let (mut up, mut down) = (Beams::default(), Beams::default());
+        let mut sources = Sources::default();
         for beam in &s.beams {
             let beams = if beam.dir.z >= FACADE_MIN_ELEVATION_RAD.sin() {
                 &mut up
             } else {
                 &mut down
             };
-            beams.add(beam.range, simulated_range(&city, &s, beam));
+            let sim = simulated_range(&city, &s, beam);
+            if let Some(sim) = sim {
+                sources.add(&city, &s, beam, sim);
+            }
+            beams.add(beam.range, sim);
         }
         // From a start 1 m off (rotating with the drive) and 2° off.
         let a = s.sensor.x_m + s.sensor.y_m;
@@ -963,21 +1088,34 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
             s.sensor.y_m + a.sin(),
             s.sensor.yaw_rad + 2.0_f64.to_radians(),
         );
-        real.add(
-            map.match_scan(&points(&city, &s, false), start, s.z_m, &config),
-            s.sensor,
-        );
-        sim.add(
-            map.match_scan(&points(&city, &s, true), start, s.z_m, &config),
-            s.sensor,
-        );
-        held.add(
-            map.match_scan(&points(&city, &s, false), s.sensor, s.z_m, &config),
-            s.sensor,
-        );
+        let (seen, cast) = (points(&city, &s, false), points(&city, &s, true));
+        let matches = [(&seen, start), (&cast, start), (&seen, s.sensor)]
+            .map(|(p, from)| map.match_scan(p, from, s.z_m, &config));
+        Some((up, down, sources, matches, s.sensor))
+    };
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    let results: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = judged
+            .chunks(judged.len().div_ceil(workers).max(1))
+            .map(|part| scope.spawn(|| part.iter().filter_map(judge).collect::<Vec<_>>()))
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("a judging thread"))
+            .collect()
+    });
+    let mut sources = Sources::default();
+    for (u, d, by, [r, m, h], truth) in results {
+        sources.merge(&by);
+        up.merge(&u);
+        down.merge(&d);
+        real.add(r, truth);
+        sim.add(m, truth);
+        held.add(h, truth);
     }
     up.print("beams 2° or more above level");
     down.print("beams below that");
+    sources.print();
     real.print("real scans, from a start 1 m and 2° off");
     sim.print("simulated scans, same beams, from that start");
     held.print("real scans, from the true pose");
@@ -1462,6 +1600,67 @@ fn export_scans(
     }
     std::fs::write(out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("  {written} scans written to {}", out.display());
+    Ok(())
+}
+
+/// `--export-walls OUT [--scan-step N]`: where the real beams along the
+/// drive that meet a PLATEAU building return, for `urbannav_walls.py`. Per
+/// beam, f32: the scan's GPS time of week, the building, the real range, the
+/// range to the model's surface, that point's east, north and height above
+/// the ground, the cosine between beam and surface normal, the normal's up
+/// component, and the beam's east and north direction.
+fn export_walls(
+    city: &PlateauCity,
+    refs: &[Reference],
+    scans: &[&Scan],
+    mount: Mounting,
+    out: &Path,
+) -> Result<(), String> {
+    let buildings = city.buildings_only();
+    let mesh = &buildings.mesh;
+    let (mut bytes, mut beams) = (Vec::new(), 0);
+    for scan in scans.iter().step_by(scan_step()) {
+        let Some(s) = place(city, refs, scan, mount) else {
+            continue;
+        };
+        let tow = scan.unix_s - GPS_WEEK_START_UNIX_S;
+        for beam in &s.beams {
+            let Some(range) = beam
+                .range
+                .filter(|r| (MIN_RANGE_M..=COMPARE_RANGE_M).contains(r))
+            else {
+                continue;
+            };
+            let origin = Vec3::new(s.sensor.x_m, s.sensor.y_m, s.z_m)
+                + rotate_z(beam.origin, s.sensor.yaw_rad);
+            let world = rotate_z(beam.dir, s.sensor.yaw_rad);
+            let Some((t, n)) = mesh.raycast(origin, world, range + 3.0) else {
+                continue;
+            };
+            let (triangle, at) = (&mesh.triangles()[n], origin + world * t);
+            for v in [
+                tow,
+                f64::from(triangle.object),
+                range,
+                t,
+                at.x,
+                at.y,
+                at.z - city.ground_m(at.x, at.y),
+                triangle.normal.dot(world),
+                triangle.normal.z,
+                world.x,
+                world.y,
+            ] {
+                bytes.extend((v as f32).to_le_bytes());
+            }
+            beams += 1;
+        }
+    }
+    std::fs::write(out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!(
+        "  {beams} beams that meet a building written to {}",
+        out.display()
+    );
     Ok(())
 }
 

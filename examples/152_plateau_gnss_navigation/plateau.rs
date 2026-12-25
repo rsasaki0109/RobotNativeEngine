@@ -144,6 +144,8 @@ pub(crate) struct Scenery {
 
 /// Terrain grid spacing, meters.
 const TERRAIN_CELL_M: f64 = 2.0;
+/// The buildings this near a point say how high its ground is, meters.
+const GROUND_REACH_M: f64 = 60.0;
 
 impl Facades {
     /// Indexes the fetched ones of `uris` (relative to `folder`).
@@ -400,11 +402,12 @@ impl PlateauCity {
         };
         let n = 2 * city.terrain_half_cells + 1;
         let half = city.terrain_half_cells as f64;
+        let near = city.buildings_by_cell();
         city.terrain = (0..n * n)
             .map(|k| {
                 let x = ((k % n) as f64 - half) * TERRAIN_CELL_M;
                 let y = ((k / n) as f64 - half) * TERRAIN_CELL_M;
-                city.ground_idw(x, y)
+                city.ground_idw(x, y, &near)
             })
             .collect();
         Ok(city)
@@ -457,14 +460,20 @@ impl PlateauCity {
     }
 
     /// Ground height at a point from the bases of nearby buildings (PLATEAU
-    /// buildings stand on the terrain), inverse-distance weighted.
-    fn ground_idw(&self, x: f64, y: f64) -> f64 {
+    /// buildings stand on the terrain), inverse-distance weighted. `near` is
+    /// [`Self::buildings_by_cell`].
+    fn ground_idw(&self, x: f64, y: f64, near: &HashMap<(i64, i64), Vec<usize>>) -> f64 {
         let (mut sum, mut weight) = (0.0, 0.0);
-        for b in &self.buildings {
+        let cell = (
+            (x / GROUND_REACH_M).floor() as i64,
+            (y / GROUND_REACH_M).floor() as i64,
+        );
+        for &n in near.get(&cell).into_iter().flatten() {
+            let b = &self.buildings[n];
             let dx = (b.bounds[0] - x).max(x - b.bounds[2]).max(0.0);
             let dy = (b.bounds[1] - y).max(y - b.bounds[3]).max(0.0);
             let d = dx.hypot(dy);
-            if d < 60.0 {
+            if d < GROUND_REACH_M {
                 let w = 1.0 / (d + 5.0).powi(2);
                 sum += w * b.z_range.0;
                 weight += w;
@@ -475,6 +484,79 @@ impl PlateauCity {
         } else {
             0.0
         }
+    }
+
+    /// Per square cell of [`GROUND_REACH_M`], the buildings that can be
+    /// within that of a point in it, in order.
+    fn buildings_by_cell(&self) -> HashMap<(i64, i64), Vec<usize>> {
+        let cell = |v: f64| (v / GROUND_REACH_M).floor() as i64;
+        let mut cells: HashMap<(i64, i64), Vec<usize>> = HashMap::new();
+        for (n, b) in self.buildings.iter().enumerate() {
+            for i in cell(b.bounds[0]) - 1..=cell(b.bounds[2]) + 1 {
+                for j in cell(b.bounds[1]) - 1..=cell(b.bounds[3]) + 1 {
+                    cells.entry((i, j)).or_default().push(n);
+                }
+            }
+        }
+        cells
+    }
+
+    /// Puts the terrain on surveyed ground: `ground` holds heights above
+    /// Tokyo Peil per square metre (by the floor of east and north). A grid
+    /// node takes the mean of the cells within 1.5 m of it; around the
+    /// survey, the last correction carries on over the estimate from the
+    /// buildings, so that no step is left at its edge. Returns the
+    /// corrections (survey minus estimate, m) at the surveyed nodes.
+    pub(crate) fn set_ground(&mut self, ground: &HashMap<(i64, i64), f64>) -> Vec<f64> {
+        let n = 2 * self.terrain_half_cells + 1;
+        let half = self.terrain_half_cells as f64;
+        let mut shift: Vec<Option<f64>> = (0..n * n)
+            .map(|k| {
+                let x = ((k % n) as f64 - half) * TERRAIN_CELL_M;
+                let y = ((k / n) as f64 - half) * TERRAIN_CELL_M;
+                let (i, j) = (x.floor() as i64, y.floor() as i64);
+                let (mut sum, mut count) = (0.0, 0.0);
+                for key in (-1..=0).flat_map(|a| (-1..=0).map(move |b| (i + a, j + b))) {
+                    if let Some(z) = ground.get(&key) {
+                        sum += z;
+                        count += 1.0;
+                    }
+                }
+                (count > 0.0).then(|| {
+                    let g = Geodetic::from_ecef(self.frame.enu_to_ecef(Vec3::new(x, y, 0.0)));
+                    sum / count + GEOID_TOKYO_M - g.height_m - self.terrain[k]
+                })
+            })
+            .collect();
+        let known: Vec<f64> = shift.iter().copied().flatten().collect();
+        let mut edge: Vec<usize> = (0..n * n).filter(|&k| shift[k].is_some()).collect();
+        while !edge.is_empty() {
+            // The ring of nodes next to the known ones: their mean.
+            let mut ring: std::collections::BTreeMap<usize, (f64, f64)> =
+                std::collections::BTreeMap::new();
+            for &k in &edge {
+                let (i, j) = (k % n, k / n);
+                let around = [
+                    (i > 0).then(|| k - 1),
+                    (i + 1 < n).then_some(k + 1),
+                    (j > 0).then(|| k - n),
+                    (j + 1 < n).then_some(k + n),
+                ];
+                for m in around.into_iter().flatten().filter(|&m| shift[m].is_none()) {
+                    let r = ring.entry(m).or_default();
+                    r.0 += shift[k].expect("known");
+                    r.1 += 1.0;
+                }
+            }
+            edge = ring.keys().copied().collect();
+            for (m, (sum, count)) in ring {
+                shift[m] = Some(sum / count);
+            }
+        }
+        for (z, d) in self.terrain.iter_mut().zip(&shift) {
+            *z += d.unwrap_or(0.0);
+        }
+        known
     }
 
     /// Adds the street furniture LOD2 models leave out along a route: utility
@@ -1017,6 +1099,37 @@ mod tests {
             ..hedge
         };
         assert!(!across.clear_of(&route, (0.0, 0.0)));
+    }
+
+    #[test]
+    fn the_terrain_moves_onto_surveyed_ground_and_carries_the_correction_out() {
+        let mut city = PlateauCity::synthetic(
+            "test",
+            (35.6905, 139.6955),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            200.0,
+            Scenery::default(),
+        );
+        // The road surveyed 3 m above the origin's level in a 20 m square.
+        let level = Geodetic::from_ecef(city.frame.enu_to_ecef(Vec3::ZERO)).height_m;
+        let ground: HashMap<(i64, i64), f64> = (-10..10)
+            .flat_map(|i| (-10..10).map(move |j| ((i, j), level - GEOID_TOKYO_M + 3.0)))
+            .collect();
+        let before = city.ground_m(0.0, 0.0);
+        let corrections = city.set_ground(&ground);
+        assert!(!corrections.is_empty());
+        for d in corrections {
+            assert!((d - (3.0 - before)).abs() < 0.01, "{d}");
+        }
+        for (x, y) in [(0.0, 0.0), (7.3, -6.1), (60.0, 40.0)] {
+            assert!((city.ground_m(x, y) - 3.0).abs() < 0.01, "{x}, {y}");
+        }
+        // Nothing surveyed: nothing moves.
+        let same = city.ground_m(5.0, 5.0);
+        assert!(city.set_ground(&HashMap::new()).is_empty());
+        assert_eq!(city.ground_m(5.0, 5.0), same);
     }
 
     #[test]
