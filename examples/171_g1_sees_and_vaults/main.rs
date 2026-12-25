@@ -26,6 +26,7 @@ use course::{Course, Row, DECK_M, START_X_M};
 use g1_sees_and_jumps::runner::{End, Report, Runner};
 use g1_sees_and_jumps::skill::vault_style;
 use g1_sees_and_jumps::trial::every;
+use g1_sees_and_jumps::wall::CARRY;
 use g1_stepping_stones::film;
 use rne_core::DeterministicRng;
 use rne_math::Vec3;
@@ -54,7 +55,9 @@ fn random_vaults(seed: u64, count: usize) -> Vec<(Task, Outcome)> {
     let walls: Vec<Task> = (0..count)
         .map(|_| [course::HIGH_M, course::THICK_M, [-0.01, 0.01]].map(&mut between))
         .collect();
-    let outcomes = every(count, |k| trial::judge(vault_style(walls[k][0]), walls[k]));
+    let outcomes = every(count, |k| {
+        trial::judge(vault_style(walls[k][0]), CARRY, walls[k])
+    });
     walls.into_iter().zip(outcomes).collect()
 }
 
@@ -137,7 +140,7 @@ fn tell_courses(seed: u64, count: usize) {
 fn main() -> ExitCode {
     let seed = number("--seed").unwrap_or(SHOWN);
     if flag("--search") {
-        search::chain(vault_style(0.42).to_array(), 7);
+        search::run(number("--search").unwrap_or(10) as usize);
         return ExitCode::SUCCESS;
     }
     if let Some(count) = number("--vaults") {

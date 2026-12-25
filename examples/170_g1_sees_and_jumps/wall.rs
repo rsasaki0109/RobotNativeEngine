@@ -2,18 +2,24 @@
 
 use crate::leap::{middle, pair};
 use crate::trial::HALF_STANCE_M;
-use g1_parkour::vault::VaultGoal;
+use g1_parkour::vault::{Carry, VaultGoal};
 use g1_parkour::walk::Foothold;
 use g1_stepping_stones::eyes::{Eyes, CELL_M};
 use rne_math::Vec3;
 
-/// Walls the robot can vault: how high over the floor, and how thick.
-pub const HIGH_M: [f64; 2] = [0.33, 0.48];
-pub const THICK_M: [f64; 2] = [0.11, 0.21];
+/// Walls the robot can vault: how high over the floor, and how thick. On the
+/// map one looks up to a cell thicker at either face.
+pub const HIGH_M: [f64; 2] = [0.345, 0.465];
+pub const THICK_M: [f64; 2] = [0.11, 0.25];
 /// The feet before the hands, which come down on the middle of the top, and
-/// the feet behind the wall.
+/// the feet behind them.
 pub const BEFORE_M: f64 = 0.58;
-pub const BEHIND_M: f64 = 0.36;
+pub const BEHIND_M: f64 = 0.62;
+/// How fast the hands carry the body over.
+pub const CARRY: Carry = Carry {
+    speed_m_s: 1.4,
+    raise_s: 0.24,
+};
 /// The hands to the left and right of the middle.
 pub const HANDS_M: f64 = 0.27;
 /// How far ahead and aside it looks for a wall.
@@ -49,13 +55,26 @@ impl Wall {
         VaultGoal {
             hands: [-HANDS_M, HANDS_M].map(|z| Vec3::new(hand_x, self.top_m, from.z + z)),
             to: self.from.map(|foot| Foothold {
-                sole: Vec3::new(self.far_x_m + BEHIND_M, foot.sole.y, foot.sole.z),
+                sole: Vec3::new(hand_x + BEHIND_M, foot.sole.y, foot.sole.z),
                 ..foot
             }),
             clear_x_m: self.far_x_m + 0.03,
+            carry: Some(CARRY),
             style: crate::skill::vault_style(high),
         }
     }
+}
+
+/// How far on from `at` the way is free of anything that stands up.
+pub fn free_to(eyes: &Eyes, at: Vec3) -> f64 {
+    let count = (AHEAD_M / CELL_M) as i32;
+    let ahead = (0..count).map(|k| at.x + CELL_M * f64::from(k));
+    let mut ahead = ahead.filter(|x| {
+        [-HALF_STANCE_M, 0.0, HALF_STANCE_M]
+            .iter()
+            .all(|z| eyes.top(*x, at.z + z).is_some_and(|top| top > at.y + 0.25))
+    });
+    ahead.next().unwrap_or(f64::INFINITY)
 }
 
 /// The nearest wall on from about `at`, the middle of the feet, that can be

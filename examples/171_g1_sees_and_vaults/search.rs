@@ -1,11 +1,16 @@
-//! Finds how to vault walls of other heights, going from one to the next.
+//! Finds what to change in all the ways to vault, so that walls of any size
+//! are vaulted.
 
-use crate::trial::{judge, Outcome, Task};
-use g1_parkour::vault::VaultStyle;
+use crate::course::{HIGH_M, THICK_M};
+use crate::trial::{judge, Task};
+use g1_parkour::vault::{Carry, VaultStyle};
+use g1_sees_and_jumps::skill::vault_style;
 use g1_sees_and_jumps::trial::every;
+use g1_sees_and_jumps::wall::CARRY;
 use rne_core::DeterministicRng;
 
-const N: usize = VaultStyle::COUNT;
+/// The numbers of a style, and of a [`Carry`].
+const N: usize = VaultStyle::COUNT + 2;
 /// Spread of each number, and its range.
 const START: [(f64, f64, f64); VaultStyle::COUNT] = [
     (0.02, 0.0, 0.14),
@@ -31,96 +36,108 @@ const START: [(f64, f64, f64); VaultStyle::COUNT] = [
     (0.2, -0.2, 1.2),
     (0.4, -2.0, 1.2),
 ];
+const CARRYING: [(f64, f64, f64); 2] = [(0.1, 0.8, 2.0), (0.04, 0.1, 0.5)];
+const CROWD: usize = 28;
+const ELITE: usize = 6;
+/// Walls that every candidate tries, and that the better half goes on to.
+const WALLS: [usize; 2] = [5, 10];
 
-/// Searches near `from` for a wall `high_m` high; `wide` scales the spread.
-pub(crate) fn node(high_m: f64, from: [f64; N], wide: f64, rounds: usize) -> [f64; N] {
-    const CROWD: usize = 36;
-    const HALF: usize = 14;
-    const ELITE: usize = 7;
-    let mut dice = DeterministicRng::new((high_m * 1000.0) as u64);
-    let mut mean = from;
-    let first = START.map(|s| wide * s.0);
-    let mut spread = first;
-    let mut best = (f64::INFINITY, from);
-    // The middle one first; then thin and near, thick and far.
-    let tasks: [Task; 3] = [
-        [high_m, 0.16, 0.0],
-        [high_m - 0.008, 0.12, 0.012],
-        [high_m + 0.008, 0.20, -0.012],
-    ];
+/// The style for a wall, and how to carry, both changed by `by`.
+fn changed(by: &[f64; N], high_m: f64) -> (VaultStyle, Carry) {
+    let style = vault_style(high_m).to_array();
+    let style = std::array::from_fn(|i| (style[i] + by[i]).clamp(START[i].1, START[i].2));
+    let last = |i: usize, value: f64| {
+        (value + by[VaultStyle::COUNT + i]).clamp(CARRYING[i].1, CARRYING[i].2)
+    };
+    let carry = Carry {
+        speed_m_s: last(0, CARRY.speed_m_s),
+        raise_s: last(1, CARRY.raise_s),
+    };
+    (VaultStyle::from_array(style), carry)
+}
+
+/// Cross-entropy search from what is in use now.
+pub(crate) fn run(rounds: usize) {
+    let mut dice = DeterministicRng::new(171);
+    let first: [f64; N] = std::array::from_fn(|i| {
+        let spread = START.iter().chain(&CARRYING).nth(i).expect("a number").0;
+        0.3 * spread
+    });
+    let (mut mean, mut spread) = ([0.0; N], first);
     for round in 0..rounds {
+        // The middle and the change of nothing are always among them.
         let crowd: Vec<[f64; N]> = (0..CROWD)
             .map(|k| {
                 std::array::from_fn(|i| {
-                    if k == 0 {
-                        return mean[i];
-                    }
-                    if k == 1 && best.0.is_finite() {
-                        return best.1[i];
-                    }
                     let bell: f64 = (0..3).map(|_| dice.uniform_f64(-1.0, 1.0)).sum();
-                    (mean[i] + spread[i] * bell).clamp(START[i].1, START[i].2)
+                    match k {
+                        0 => mean[i],
+                        1 => 0.0,
+                        _ => mean[i] + spread[i] * bell,
+                    }
                 })
             })
             .collect();
-        let one = every(CROWD, |k| judge(VaultStyle::from_array(crowd[k]), tasks[0]));
-        let mut order: Vec<usize> = (0..CROWD).collect();
-        order.sort_by(|a, b| one[*a].cost.total_cmp(&one[*b].cost));
-        order.truncate(HALF);
-        let more = every(2 * HALF, |k| {
-            judge(
-                VaultStyle::from_array(crowd[order[k / 2]]),
-                tasks[1 + k % 2],
-            )
-        });
-        let mut judged: Vec<(f64, usize, [Outcome; 3])> = order
-            .iter()
-            .enumerate()
-            .map(|(at, k)| {
-                let all = [one[*k], more[2 * at], more[2 * at + 1]];
-                (all.iter().map(|o| o.cost).sum::<f64>() / 3.0, *k, all)
+        // Heights and thicknesses spread evenly over their ranges.
+        let mut thick: Vec<usize> = (0..WALLS[1]).collect();
+        for k in (1..thick.len()).rev() {
+            thick.swap(k, dice.uniform_usize(k + 1));
+        }
+        let mut even = |range: [f64; 2], k: usize| {
+            let share = (k as f64 + dice.uniform_f64(0.0, 1.0)) / WALLS[1] as f64;
+            range[0] + (range[1] - range[0]) * share
+        };
+        let walls: Vec<Task> = (0..WALLS[1])
+            .map(|k| {
+                let high = even(HIGH_M, (3 * k) % WALLS[1]);
+                [
+                    high,
+                    even(THICK_M, thick[k]),
+                    even([-0.01, 0.01], thick[WALLS[1] - 1 - k]),
+                ]
             })
             .collect();
-        judged.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let top = &judged[0];
-        if top.0 < best.0 {
-            best = (top.0, crowd[top.1]);
+        let costs = |who: &[usize], walls: &[Task]| -> Vec<(f64, usize)> {
+            let all = every(who.len() * walls.len(), |k| {
+                let wall = walls[k % walls.len()];
+                let (style, carry) = changed(&crowd[who[k / walls.len()]], wall[0]);
+                let out = judge(style, carry, wall);
+                (out.cost, usize::from(out.stood))
+            });
+            all.chunks(walls.len())
+                .map(|one| {
+                    one.iter()
+                        .fold((0.0, 0), |sum, o| (sum.0 + o.0, sum.1 + o.1))
+                })
+                .collect()
+        };
+        let everyone: Vec<usize> = (0..CROWD).collect();
+        let mut ranked: Vec<_> = costs(&everyone, &walls[..WALLS[0]])
+            .into_iter()
+            .zip(everyone)
+            .collect();
+        ranked.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0));
+        ranked.truncate(CROWD / 2);
+        let who: Vec<usize> = ranked.iter().map(|one| one.1).collect();
+        let more = costs(&who, &walls[WALLS[0]..]);
+        for (one, more) in ranked.iter_mut().zip(more) {
+            one.0 = (one.0 .0 + more.0, one.0 .1 + more.1);
         }
+        ranked.sort_by(|a, b| a.0 .0.total_cmp(&b.0 .0));
         for i in 0..N {
-            let elite = judged[..ELITE].iter().map(|c| crowd[c.1][i]);
+            let elite = ranked[..ELITE].iter().map(|one| crowd[one.1][i]);
             let middle = elite.clone().sum::<f64>() / ELITE as f64;
             let width = (elite.map(|v| (v - middle).powi(2)).sum::<f64>() / ELITE as f64).sqrt();
-            mean[i] = middle;
+            mean[i] = 0.3 * mean[i] + 0.7 * middle;
             spread[i] = 0.4 * spread[i] + 0.6 * width.max(0.1 * first[i]);
         }
-        let stood = one.iter().filter(|o| o.stood).count();
-        println!("{high_m:.2} round {round}: {stood}/{CROWD} stood, best {:.1} = {:.1?} hands {:.2} dragged {:.2} bumped {:.2}", top.0, top.2.map(|o| o.cost), top.2[0].hands_s, top.2[0].dragged_s, top.2[0].bumped_s);
-        if best.0 < 4.5 {
-            break;
-        }
-    }
-    println!("NODE {high_m:.2} {:.2} {:.4?}", best.0, best.1);
-    best.1
-}
-
-/// Goes from `base`, for a wall of 42 cm, to walls lower and higher.
-pub(crate) fn chain(base: [f64; N], rounds: usize) {
-    let middle = node(0.42, base, 0.25, rounds);
-    let faster = |from: [f64; N], step_m: f64| {
-        let mut guess = from;
-        // A higher wall takes a faster start.
-        guess[6] = (from[6].powi(2) + 1.4 * 9.81 * step_m).sqrt();
-        guess
-    };
-    for step_m in [-0.03, 0.03] {
-        let mut last = middle;
-        for k in 1..=if step_m < 0.0 { 3 } else { 2 } {
-            last = node(
-                0.42 + step_m * f64::from(k),
-                faster(last, step_m),
-                0.35,
-                rounds,
-            );
-        }
+        let stood: Vec<usize> = ranked[..ELITE].iter().map(|one| one.0 .1).collect();
+        let now = ranked.iter().find(|one| one.1 == 0).map(|one| one.0 .1);
+        println!(
+            "round {round}: the best stood {stood:?} of {} times, the middle one {now:?}; best cost {:.1}",
+            WALLS[1],
+            ranked[0].0 .0 / WALLS[1] as f64,
+        );
+        println!("MEAN {mean:.4?}");
     }
 }

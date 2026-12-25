@@ -20,6 +20,8 @@ use rne_math::Vec3;
 const LOOK_S: [f64; 2] = [1.6, 0.5];
 /// The step it likes best. Longer ones, one after the other, tip it over.
 const STRIDE_M: f64 = 0.22;
+/// Room it leaves before a wall it cannot vault yet.
+const ROOM_M: f64 = 0.45;
 /// Looks from one place before giving up, and the longest run.
 const LOOKS: u32 = 6;
 const LIMIT_S: f64 = 80.0;
@@ -218,8 +220,10 @@ impl Runner {
     fn aim(&self, walk: &Walk) -> f64 {
         // No step leads past a wall.
         let at = leap::middle(&walk.stance);
-        let wall = wall::choose(&self.eyes, at).map(|wall| leap::middle(&wall.from).x);
-        let goal = wall.map_or(self.goal_x_m, |x| x.min(self.goal_x_m));
+        let goal = wall::choose(&self.eyes, at).map_or(self.goal_x_m, |wall| {
+            leap::middle(&wall.from).x.min(self.goal_x_m)
+        });
+        let goal = goal.min(wall::free_to(&self.eyes, at) - ROOM_M);
         let soles = walk.stance.map(|foot| foot.sole);
         let steps = route::plan(
             &self.eyes,

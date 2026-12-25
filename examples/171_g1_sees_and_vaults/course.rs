@@ -14,7 +14,7 @@ const JUMP_UP_M: [f64; 2] = [-0.22, 0.16];
 const STEP_M: [f64; 2] = [0.05, 0.10];
 const STEP_UP_M: [f64; 2] = [-0.06, 0.06];
 /// How high and how thick the walls are.
-pub(crate) const HIGH_M: [f64; 2] = [0.35, 0.46];
+pub(crate) const HIGH_M: [f64; 2] = [0.36, 0.45];
 pub(crate) const THICK_M: [f64; 2] = [0.12, 0.20];
 /// Heights of the platforms over the water.
 const HEIGHTS_M: [f64; 2] = [0.6, 1.0];

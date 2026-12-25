@@ -162,6 +162,7 @@ impl Runner {
                             hands,
                             to,
                             clear_x_m,
+                            carry: None,
                             style,
                         },
                     )

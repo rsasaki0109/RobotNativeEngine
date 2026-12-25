@@ -1,8 +1,8 @@
 //! One vault on its own, over a wall so high and so thick.
 
-use g1_parkour::plant::CONTROL_HZ;
+use g1_parkour::plant::{Plant, CONTROL_HZ};
 use g1_parkour::stage::Look;
-use g1_parkour::vault::{bumping, Vault, VaultGoal, VaultStyle, HANDS};
+use g1_parkour::vault::{bumping, Carry, Vault, VaultGoal, VaultStyle, HANDS};
 use g1_parkour::walk::{soles, standing_on, Foothold, Step, WalkPlan, Walker, FEET, HEIGHT_M};
 use g1_sees_and_jumps::trial::{pair, plant_on};
 use g1_sees_and_jumps::wall::{BEFORE_M, BEHIND_M, HANDS_M};
@@ -58,10 +58,10 @@ fn blocks(high_m: f64, thick_m: f64) -> [Stone; 2] {
 }
 
 /// Vaults a wall after two steps that bring the robot to it.
-pub(crate) fn judge(style: VaultStyle, [high_m, thick_m, short_m]: Task) -> Outcome {
+pub(crate) fn judge(style: VaultStyle, carry: Carry, [high_m, thick_m, short_m]: Task) -> Outcome {
     let start = 0.5 * thick_m - BEFORE_M - short_m;
     let (before, from) = (pair(start - 0.24, FLOOR_M), pair(start, FLOOR_M));
-    let to = pair(thick_m + BEHIND_M, FLOOR_M);
+    let to = pair(0.5 * thick_m + BEHIND_M, FLOOR_M);
     let mut plant = plant_on(&blocks(high_m, thick_m), before);
     let mut walker = Walker::new(&plant.bodies[0]);
     walker.over_edges = true;
@@ -70,6 +70,7 @@ pub(crate) fn judge(style: VaultStyle, [high_m, thick_m, short_m]: Task) -> Outc
         hands: [-HANDS_M, HANDS_M].map(|z| Vec3::new(0.5 * thick_m, FLOOR_M + high_m, z)),
         to,
         clear_x_m: thick_m + 0.03,
+        carry: Some(carry),
         style,
     };
     let mut vault = Vault::new(&plant.bodies[0], &plant.state(0), from, goal);
@@ -104,10 +105,12 @@ pub(crate) fn judge(style: VaultStyle, [high_m, thick_m, short_m]: Task) -> Outc
         }
         if done {
             let off = [0, 1].map(|foot| (at[foot] - to[foot].sole).length());
-            out.stood = true;
+            out.stood = stands(&mut plant, &mut walker, at);
             out.miss_m = off[0].max(off[1]);
-            out.cost =
-                15.0 * (off[0] + off[1]) + 5.0 * state.com_velocity.length() + price(&out, &worst);
+            out.cost = 15.0 * (off[0] + off[1])
+                + 5.0 * state.com_velocity.length()
+                + price(&out, &worst)
+                + if out.stood { 0.0 } else { 20.0 };
             return out;
         }
         let touching = plant.touching(&FEET);
@@ -126,6 +129,23 @@ pub(crate) fn judge(style: VaultStyle, [high_m, thick_m, short_m]: Task) -> Outc
     unreachable!("a vault ends")
 }
 
+/// Whether the robot then goes on standing on its feet at `at`.
+fn stands(plant: &mut Plant, walker: &mut Walker, at: [Vec3; 2]) -> bool {
+    let meant = at.map(|sole| Foothold {
+        sole: Vec3::new(sole.x, FLOOR_M, sole.z),
+        yaw: 0.0,
+    });
+    let feet = standing_on(&plant.bodies[0], &plant.state(0), meant);
+    let plan = WalkPlan::new(feet, HEIGHT_M, Vec::new(), 0.3);
+    for k in 0..(1.5 * CONTROL_HZ) as usize {
+        let state = plant.state(0);
+        let (torque, _) = walker.control(&plant.bodies[0], &state, &plan, k as f64 / CONTROL_HZ);
+        plant.step(&[torque]);
+    }
+    let state = plant.state(0);
+    state.com.y - FLOOR_M > 0.55 && state.com_velocity.length() < 0.1
+}
+
 /// What counts against a vault that ended on its feet.
 fn price(out: &Outcome, worst: &Worst) -> f64 {
     4.0 * (worst.lean_rad - 1.2).max(0.0)
@@ -136,12 +156,7 @@ fn price(out: &Outcome, worst: &Worst) -> f64 {
         + 20.0 * (0.20 - out.hands_s).max(0.0)
 }
 
-fn walk_up(
-    plant: &mut g1_parkour::plant::Plant,
-    walker: &mut Walker,
-    before: [Foothold; 2],
-    from: [Foothold; 2],
-) {
+fn walk_up(plant: &mut Plant, walker: &mut Walker, before: [Foothold; 2], from: [Foothold; 2]) {
     let feet = standing_on(&plant.bodies[0], &plant.state(0), before);
     let steps = [0, 1].map(|foot| Step {
         foot,

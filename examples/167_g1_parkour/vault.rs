@@ -52,6 +52,10 @@ const ARM_M: f64 = 0.56;
 /// Bend of the elbows that keeps the hands above the block until they are to
 /// come down.
 const READY_ELBOW_RAD: f64 = 0.8;
+/// How fast the hands bring the body to the speed asked for and stop it from
+/// sinking, and how hard at most.
+const CARRY_S_INV: f64 = 12.0;
+const CARRY_M_S2: f64 = 5.0;
 /// How long the trunk takes to come up while the hands carry.
 const RAISING_S: f64 = 0.33;
 
@@ -224,6 +228,15 @@ impl VaultStyle {
     }
 }
 
+/// How the hands bring the body over, by how it moves.
+#[derive(Clone, Copy, Debug)]
+pub struct Carry {
+    /// Forward speed to come to. Nor does the body sink on the way.
+    pub speed_m_s: f64,
+    /// How long the trunk takes to come up.
+    pub raise_s: f64,
+}
+
 /// Where a vault goes: the hands' places on the block, left and right, and the
 /// feet's behind it.
 #[derive(Clone, Copy, Debug)]
@@ -232,6 +245,9 @@ pub struct VaultGoal {
     pub to: [Foothold; 2],
     /// Where the soles are past the block.
     pub clear_x_m: f64,
+    /// Without it the hands pull and lift as the style says, whatever the
+    /// speed.
+    pub carry: Option<Carry>,
     pub style: VaultStyle,
 }
 
@@ -521,9 +537,23 @@ impl Vault {
             }
             Phase::Support { since, hands } => {
                 // The trunk comes up from flat as the body goes over.
-                let u = smooth((t - since) / RAISING_S);
+                let raise_s = self.goal.carry.map_or(RAISING_S, |carry| carry.raise_s);
+                let u = smooth((t - since) / raise_s);
                 let lean = style.off_lean_rad + (style.air_lean_rad - style.off_lean_rad) * u;
-                let push = Vec3::new(style.pull_m_s2, (style.support - 1.0) * GRAVITY_M_S2, 0.0);
+                let sink = (style.support - 1.0) * GRAVITY_M_S2;
+                let push = self
+                    .goal
+                    .carry
+                    .map_or(Vec3::new(style.pull_m_s2, sink, 0.0), |carry| {
+                        let hurry = (carry.speed_m_s - state.com_velocity.x) * CARRY_S_INV;
+                        // Nor does the body sink before it is over.
+                        let hold = -state.com_velocity.y * CARRY_S_INV;
+                        Vec3::new(
+                            hurry.clamp(-CARRY_M_S2, CARRY_M_S2),
+                            hold.clamp(sink, sink.max(CARRY_M_S2)),
+                            0.0,
+                        )
+                    });
                 let mut contacts = Vec::new();
                 self.bear(body, state, &hands, t - since, &mut contacts, &mut frames);
                 (push, contacts, lean, 0.0, true)
