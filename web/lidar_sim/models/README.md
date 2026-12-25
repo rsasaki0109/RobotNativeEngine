@@ -24,6 +24,9 @@ Models here:
 | `campus.glb` | `src/make_campus.py`, the same way |
 | `garage.glb` | `src/make_garage.py`, the same way |
 
+The smaller things in the office, the warehouse and on the campus (`FURNITURE` in each script) were
+added later, after the brief.
+
 The tunnel's model is not a file: `../tunnel.js` generates it on the page (`mesh()` of its scene).
 
 ## The contract

@@ -1168,6 +1168,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "dog_and_humanoid"
+version = "0.4.2"
+dependencies = [
+ "g1_parkour",
+ "png",
+ "rne_ai",
+ "rne_math",
+ "rne_render",
+ "rne_render_wgpu",
+ "rne_wbc",
+ "rne_world",
+]
+
+[[package]]
 name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1589,6 +1603,24 @@ version = "0.4.2"
 dependencies = [
  "rne_ai",
  "rne_math",
+]
+
+[[package]]
+name = "g1_parkour"
+version = "0.4.2"
+dependencies = [
+ "png",
+ "rne_ai",
+ "rne_core",
+ "rne_dynamics",
+ "rne_ecs",
+ "rne_math",
+ "rne_physics",
+ "rne_render",
+ "rne_render_wgpu",
+ "rne_robot",
+ "rne_wbc",
+ "rne_world",
 ]
 
 [[package]]
@@ -2859,6 +2891,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fae87c125b03c1d2c0150c90365d7d6bcc53fb73a9acaef207d2d065860f062"
 dependencies = [
  "imgref",
+]
+
+[[package]]
+name = "loop_race"
+version = "0.4.2"
+dependencies = [
+ "png",
+ "rne_math",
+ "rne_render",
+ "rne_render_wgpu",
 ]
 
 [[package]]

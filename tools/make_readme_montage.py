@@ -2,7 +2,9 @@
 """Cut the README montage from the committed demo captures in docs/media.
 
 The montage renders nothing new: every shot is a stretch of a capture that is
-already in the repository, cropped, sometimes sped up, and labelled. Captures
+already in the repository, cropped, sometimes sped up, and labelled. The
+`takes/` are 960x540 stretches of `--film` runs of examples 129, 166, 167 and
+168, sharper than those demos' GIFs. Captures
 derived from non-commercial data (KITTI, OverMaps360) are left out on purpose,
 so the montage carries no non-commercial restriction.
 
@@ -51,15 +53,15 @@ WALL_S = 3.8
 WALL_FIRST_FLIP_S = 1.2
 WALL_FLIP_EVERY_S = 0.15
 WALL = (
-    (Shot("uav-race.gif", 14.9, WALL_S), Shot("showcase-factory.gif", 0.0, WALL_S)),
+    (Shot("takes/loop-race.mp4", 1.0, WALL_S), Shot("showcase-factory.gif", 0.0, WALL_S)),
     (Shot("unitree-g1-robosim-native-backflip.gif", 0.45, WALL_S, crop=(0, 180, 720, 405)),
      Shot("motion-planning.gif", 1.0, WALL_S)),
-    (Shot("house-mobile-manipulation.gif", 0.0, WALL_S), Shot("plateau-car.gif", 2.0, WALL_S)),
-    (Shot("car-race.gif", 7.6, WALL_S), Shot("showcase-nav.gif", 0.0, WALL_S)),
+    (Shot("takes/g1-parkour.mp4", 0.0, WALL_S), Shot("house-mobile-manipulation.gif", 0.0, WALL_S)),
+    (Shot("takes/uav-race.mp4", 0.0, WALL_S), Shot("plateau-car.gif", 2.0, WALL_S)),
     (Shot("go2-mid360-explore-chase.gif", 4.0, WALL_S), Shot("unitree-g1-cloth.gif", 0.0, WALL_S)),
     (Shot("visual-slam-replicacad-tsdf.mp4", 3.0, WALL_S, speed=4.0),
      Shot("warehouse-relay.gif", 1.0, WALL_S, speed=2.0)),
-    (Shot("g1-sim2sim.gif", 2.0, WALL_S, crop=(160, 90, 720, 405)),
+    (Shot("takes/dog-and-humanoid.mp4", 0.0, WALL_S),
      Shot("lifelong-slam.gif", 2.0, WALL_S, speed=2.0)),
     (Shot("plateau-gnss-shibuya.gif", 2.0, WALL_S, speed=2.0, crop=(0, 85, 400, 225)),
      Shot("unitree-g1-dex3.gif", 0.0, WALL_S)),
@@ -68,27 +70,32 @@ WALL = (
     (Shot("kick-physical-go2.gif", 0.9, WALL_S, crop=(170, 90, 590, 332)),
      Shot("showcase-uav.gif", 0.0, WALL_S, speed=2.0)),
     (Shot("showcase-openarm.gif", 0.5, WALL_S, speed=1.5, crop=(230, 90, 560, 315)),
-     Shot("vehicle-dynamics.gif", 4.0, WALL_S, speed=1.5)),
+     Shot("car-race.gif", 7.6, WALL_S)),
     (Shot("visual-slam-aerial-map-3d.mp4", 14.0, WALL_S, speed=4.0, crop=(0, 60, 940, 529)),
      Shot("warehouse-logistics.gif", 0.0, WALL_S, speed=2.0)),
 )
 
 # Between the walls: single shots, and groups of four that fill the screen.
 BODY: tuple[Shot | tuple[Shot, Shot, Shot, Shot], ...] = (
+    Shot("takes/loop-race.mp4", 1.2, 2.4, "Upside down, held on by speed", 1.2),
+    Shot("takes/g1-parkour.mp4", 1.0, 1.2, "G1 parkour, by its motors alone"),
+    Shot("takes/g1-parkour.mp4", 4.1, 1.2, "... over the gap"),
+    Shot("takes/g1-parkour.mp4", 6.6, 1.1, "... and down again"),
+    Shot("takes/uav-race.mp4", 1.5, 1.6, "Drones race around swinging balls"),
+    Shot("takes/loop-race.mp4", 8.3, 1.2, "Past a sliding block, into the loop"),
     Shot("unitree-g1-robosim-native-backflip.gif", 0.55, 1.1, "G1 backflip, no assist forces",
          crop=(0, 180, 720, 405)),
-    Shot("uav-race.gif", 16.9, 1.0, "Drone racing"),
-    Shot("unitree-go2.gif", 0.0, 1.2, "Unitree Go2 trot", crop=(112, 63, 576, 324)),
+    Shot("takes/dog-and-humanoid.mp4", 0.2, 1.5, "The G1 opens the gate for the dog", 1.8),
+    Shot("takes/dog-and-humanoid.mp4", 5.7, 1.5, "The dog's plate raises posts for the G1", 1.5),
+    Shot("takes/dog-and-humanoid.mp4", 9.2, 1.2, "... and holds them while it crosses", 1.5),
     Shot("showcase-go2-door.gif", 2.4, 0.9, "Go2 turns a door knob"),
     Shot("showcase-go2-door.gif", 4.6, 1.0, "... and walks through on its own LiDAR"),
-    Shot("car-race.gif", 7.9, 1.1, "Racing at the tire limit"),
     (
         Shot("house-mobile-manipulation.gif", 0.3, 2.2, "3DGS room", 1.3),
         Shot("showcase-openarm.gif", 1.9, 2.2, "OpenArm handoff", 1.5, (230, 90, 560, 315)),
         Shot("unitree-g1-dex3.gif", 1.5, 2.2, "Dex3 pick and place", 2.5),
         Shot("unitree-g1-cloth.gif", 0.5, 2.2, "Cloth", 1.5),
     ),
-    Shot("go2-mid360-explore-chase.gif", 6.0, 1.2, "Go2 explores with a simulated Livox Mid-360", 1.5),
     Shot("visual-slam-replicacad-tsdf.mp4", 5.0, 1.3, "Visual SLAM maps an apartment", 6.0),
     Shot("kick-physical-g1.gif", 1.55, 1.2, "Kicked, and still standing", crop=(170, 90, 590, 332)),
     (
@@ -210,7 +217,7 @@ def main() -> None:
     encode(images, out / "rne-montage.mp4",
            ["-c:v", "libx264", "-crf", "21", "-preset", "slow", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
     encode(images, out / "rne-montage.webp",
-           ["-vf", "fps=12.5,scale=800:-2:flags=lanczos", "-c:v", "libwebp_anim", "-quality", "62",
+           ["-vf", "fps=12.5,scale=800:-2:flags=lanczos", "-c:v", "libwebp_anim", "-quality", "54",
             "-compression_level", "4", "-loop", "0"])
     images[0].save(out / "rne-montage.png", optimize=True)
 
