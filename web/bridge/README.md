@@ -23,9 +23,9 @@ each motor, or, from a navigation, how fast to walk where.
 - `pick_place.py`: an example for `robot_sim` in numpy (finds a cube by its
   colour, grasps it with the arm and puts it down elsewhere).
 - `trot_gait.py`: an example for `legged_sim` in numpy (estimates its speed from
-  legs and IMU, and trots).
+  legs and IMU, and trots with its feet beside the edges it sees).
 - `lidar_nav.py`: an example for `legged_sim` in numpy (matches the walls, maps the
-  ground's height, and plans over what the robot can step on).
+  ground's height, plans over what the robot can step on, and goes around people).
 - `testing.mjs`: runs these from the simulators' tests.
 
 ## Use it
@@ -223,8 +223,31 @@ rne_bridge.serve(MyNavigation, name="my navigation")
 This one walks straight into the first wall; `lidar_nav.py` does not. The odometry is made from
 the legs and the IMU and drifts, by half a metre or more on a longer walk: match the walls to
 correct it, or make your own from the IMU samples and the joints. The true position is never
-sent. To score yours against RNE's, see
+sent, nor where people are. To score yours against RNE's, see
 [the evaluation](../legged_sim/README.md#evaluate-a-navigation).
+
+### `lidar_nav.py`, part by part
+
+Every 0.1 s, `LidarNavigation.frame` goes through these. Replace one and keep the rest.
+
+| Part | What it does |
+| --- | --- |
+| `Movers` | Groups the points that stand up from the ground. A group that stands apart, is no larger than a person and moves is followed, with its speed. Its points go no further. |
+| `Walls` | Matches the walls, 1 to 1.7 m up, to correct the odometry. |
+| `Ground` | The height of the ground in 5 cm cells. What only ground is seen through now is taken off it. |
+| `plan` | A* over what is low enough to step on, around people and where they will be in a second. |
+| `go` | Follows the path, slows on steps, and slows or stops for someone who would come too near. |
+
+Constants at the top to try, with people in the house:
+
+- `STOP_M`, `STOP_S`: how near someone may come, and how far ahead it looks. Smaller is bolder and
+  faster, until it touches someone.
+- `KEEP_CLEAR_M`, `KEEP_ROOM_M`: how far around people the way goes. Too large, and doorways close.
+- `WORTH_M`: how long a detour it takes rather than wait.
+- `PROVE_S`, `REST_S`: how long something may stand before it counts as a part of the house.
+
+An answer takes about 12 ms on average here with three people, and up to about 100 ms when it plans. The simulation
+waits for it.
 
 ## Your own gait
 
@@ -241,13 +264,14 @@ class MyGait:
     def frame(self, frame):
         info = frame.info               # command, q, dq, tau, foot_force, attitude, resets
         stamps, accel, gyro = frame.imu_array()   # since the last frame, at 500 Hz
+        heights = frame.array("ground")  # around the feet, 20 times a second; else None
         return {"q": self.stand, "kp": 100, "kd": 3}
 
 rne_bridge.serve(MyGait, name="my gait")
 ```
 
 `trot_gait.py` has what a walking one needs besides: the legs' forward and
-inverse kinematics, a speed estimate and the timing of the steps. Your gait is never
+inverse kinematics, a speed estimate, the timing of the steps, and footholds chosen on the map. Your gait is never
 told how fast it really goes: return its own estimate as `velocity`, and the page
 draws it next to the truth. To score yours against RNE's, see
 [the evaluation](../legged_sim/README.md#evaluate-a-gait). After each fall you set the robot back on its feet, `resets` has
@@ -283,7 +307,8 @@ messages are little-endian.
      joints and feet, and `robot`: `mass_kg` and `center_of_mass` (standing),
      `joints` (the names, in the order of every list of twelve), `stand_q`,
      `torque_limit_nm`, `max_gains` (the largest `kp` and `kd`), `foot_radius_m`, and
-     `legs`. Each has a `name`, `hip` (the hip axis' place in the body's frame),
+     `legs`; and `ground`, the grid of heights: `period_s`, `cell_m`, `shape` and `first`
+     (the place of its first point, ahead and to the left). Each leg has a `name`, `hip` (the hip axis' place in the body's frame),
      `thigh_offset_y` (from there to the leg's plane), the lengths `thigh` and `calf`,
      and `stand_foot`, the middle of the foot when standing. Lengths are in metres.
      For a navigation: `lidar` (`model`, `shots_per_s`, its `position` on the body and
@@ -399,7 +424,15 @@ and in each leg hip, thigh, calf:
 | `foot_force` | how hard the ground presses on each foot, in N |
 | `attitude` | the IMU's own estimate as x, y, z, w: takes the body's frame to one with z up. It drifts, its heading most |
 | `resets` | how often the robot was set back on its feet |
-| `arrays` | empty |
+| `arrays` | `[{"name", "dtype", "shape"}]` for `ground` in the first frame and then when `ground`'s `period_s` have passed since the last; otherwise empty |
+
+- `ground` (`<f4`, `shape` as in the start message): the ground around the feet as the LiDAR has
+  seen it, up to now. Point *i*, *j* is `first` + `cell_m` · [*i*, *j*] ahead of and to the left of the
+  body's origin; the grid turns with the body's heading and is level. The value is the ground's height
+  above the body's origin in metres (below it, so negative), NaN where nothing was seen: the LiDAR does not see below the
+  robot, so before the first steps that is all of it. An edge is smeared over a
+  cell or two, and the whole can be off by a few centimetres: fit it to the feet that stand. It does not
+  come while the page's *Look at the ground ahead* is off.
 
 A navigation in `legged_sim` gets these instead:
 

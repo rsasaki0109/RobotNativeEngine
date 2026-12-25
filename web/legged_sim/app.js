@@ -1,8 +1,8 @@
 // The page: draws the simulation (worker.js) with three.js and passes on the controls.
 import {
-  AmbientLight, ArrowHelper, BufferAttribute, BufferGeometry, CanvasTexture, Color, DirectionalLight,
+  AmbientLight, ArrowHelper, BufferAttribute, BufferGeometry, CanvasTexture, CapsuleGeometry, Color, DirectionalLight,
   DynamicDrawUsage, GLTFLoader, Group, HemisphereLight, Line, LineBasicMaterial, Mesh,
-  MeshStandardMaterial, OrbitControls, PCFShadowMap, PerspectiveCamera, PlaneGeometry, Points, PointsMaterial, Raycaster, Scene, SRGBColorSpace,
+  MeshStandardMaterial, OrbitControls, PCFShadowMap, PerspectiveCamera, PlaneGeometry, Points, PointsMaterial, Raycaster, Scene, SphereGeometry, SRGBColorSpace,
   Vector2, Vector3, WebGLRenderer,
 } from './pkg/three.js';
 
@@ -13,29 +13,29 @@ const params = new URLSearchParams(location.search);
 const JA = {
   back: '← シミュレータ一覧', title: '脚ロボット',
   lede: '坂、段差、でこぼこの上を、四足ロボット Unitree Go2 が歩きます。RNE の接触物理で動き、内蔵の歩行（トロット）がモーターのトルクだけで歩かせます。地面が難しすぎると転びます。「家」では自分で道を見つけて歩きます。',
-  'h-course': 'コース', course: '地面', x_rough: 'でこぼこの形', x_house: '箱の置き方', friction: '滑りにくさ（摩擦）',
+  'h-course': 'コース', course: '地面', x_rough: 'でこぼこの形', x_house: '箱の置き方', friction: '滑りにくさ（摩擦）', people: '歩き回る人の数', 't-bumps': '人への接触', o_bumped: '人に接触',
   walk: 'ゴールまで歩く', stop: '止まる', restart: '最初から',
   'h-drive': '操縦', speed: '歩く速さ', 'turn-left': '左を向く', 'turn-right': '右を向く', forward: '前', 'back-up': '後ろ', left: '左', right: '右',
   'drive-hint': 'ボタンを押し続けるか、W A S D で歩き、Q E で向きを変えます。矢印キーでも歩いて曲がれます。',
   'h-push': '押す', push: '強さ', 'push-left': '左へ', 'push-right': '右へ', 'push-front': '前へ', 'push-back': '後ろへ', 'stand-up': '立たせる',
-  'h-gait': '歩き方', 'l-gait': '帯は足が地面に着いている間（直近 3 秒）', lift: '足を上げる高さ', looks: '先の地面を LiDAR で見る', 'looks-about': '見ると、段の角を避けて足を置き、段より高く足を上げます。外すと、足が当たって初めて段に気づきます。どちらも、本当の位置や速さは使いません。', period: '1 歩の周期',
+  'h-gait': '歩き方', 'l-gait': '帯は足が地面に着いている間（直近 3 秒）', lift: '足を上げる高さ', looks: '先の地面を LiDAR で見る', 'looks-about': '見ると、段の角を避けて足を置き、段より高く足を上げます。外すと、足が当たって初めて段に気づきます。自作の歩行にも、外すと地図を送りません。どちらも、本当の位置や速さは使いません。', period: '1 歩の周期',
   'h-speed': '速度', 'l-asked': '指示', 'l-measured': '実際', 'l-span': '前向き、直近 10 秒',
   'h-own': '自作プログラム', 'own-url': 'アドレス', own_connect: '接続', own_disconnect: '切断', 'own-protocol': 'プロトコル', 'l-estimate': '自作の推定',
-  'own-hint': '手元のプログラムに、内蔵の歩行か自律移動の代わりをしてもらいます。歩行には、関節・IMU・足裏の力を毎秒最大 500 回送り、12 個のモーターを動かしてもらいます。自律移動（「家」だけ）には、さらに LiDAR の点と行き先を 0.1 秒ごとに送り、歩く速さと向きを内蔵の歩行に指示してもらいます。どちらにも正しい位置や速度は送りません。試すには、1 つ目と、残りのどちらかを同じフォルダに保存し、後のほうを実行します（numpy が必要）:',
+  'own-hint': '手元のプログラムに、内蔵の歩行か自律移動の代わりをしてもらいます。歩行には、関節・IMU・足裏の力を毎秒最大 500 回と、LiDAR から作った足元の高さの地図を毎秒最大 20 回送り、12 個のモーターを動かしてもらいます。自律移動（「家」だけ）には、関節などに加えて LiDAR の点と行き先を 0.1 秒ごとに送り、歩く速さと向きを内蔵の歩行に指示してもらいます。どちらにも正しい位置や速度は送りません。試すには、1 つ目と、残りのどちらかを同じフォルダに保存し、後のほうを実行します（numpy が必要）:',
   own_off: '内蔵の歩行と自律移動が動かします。', own_house: '道を決めるプログラムは、LiDAR を使える「家」のコースだけで動きます。コースを「家」にして、もう一度接続してください。', own_connecting: '接続中… シミュレーションは待っています。', own_gait: '{name} が歩かせています（毎秒 {hz} 回、返事は {ms} ms）。', own_navigation: '{name} が道を決めています（毎秒 {hz} 回、返事は {ms} ms）。',
-  n_failed: 'あきらめました。', 'bench-about': '課題', 'ba-gait': '歩行（20）', 'ba-navigation': '自律移動（9）',
-  'nav-bench-hint': '「家」での 9 の課題です。1 階の広間へ、2〜12 cm の階段の家で 2 階へ、速く、往復、たどり着けない場所へ、があります。自作の自律移動を接続していると、同じ課題を自作と RNE の両方が、どちらも内蔵の歩行で行います。時間内に転ばず、ゴールから 50 cm 以内で「着いた」と言えば成功です。たどり着けない場所では、あきらめれば成功です。1 回に 5〜30 秒かかります。',
+  n_failed: 'あきらめました。', 'bench-about': '課題', 'ba-gait': '歩行（20）', 'ba-navigation': '自律移動（13）',
+  'nav-bench-hint': '「家」での 13 の課題です。1 階の広間へ、2〜12 cm の階段の家で 2 階へ、速く、往復、3 人が歩き回る中を、たどり着けない場所へ、があります。人に触れたら失敗です。自作の自律移動を接続していると、同じ課題を自作と RNE の両方が、どちらも内蔵の歩行で行います。時間内に転ばず、ゴールから 50 cm 以内で「着いた」と言えば成功です。たどり着けない場所では、あきらめれば成功です。1 回に 5〜30 秒かかります。',
   b_time: '時間', b_goal: 'ゴールとのずれ', b_position: '自己位置のずれ', o_gave_up: 'あきらめた', o_elsewhere: '違う場所で着いたと判断', o_finished: '着けないのに着いたと判断',
-  'n_hall': '広間へ', 'n_up-2': '2 階へ（2 cm）', 'n_up-6': '2 階へ（6 cm）', 'n_up-8': '2 階へ（8 cm）', 'n_up-10': '2 階へ（10 cm）', 'n_up-12': '2 階へ（12 cm）', 'n_up-fast': '2 階へ速く', 'n_round-trip': '往復（8 cm）', n_nowhere: '着けない場所へ',
+  'n_hall': '広間へ', 'n_up-2': '2 階へ（2 cm）', 'n_up-6': '2 階へ（6 cm）', 'n_up-8': '2 階へ（8 cm）', 'n_up-10': '2 階へ（10 cm）', 'n_up-12': '2 階へ（12 cm）', 'n_up-fast': '2 階へ速く', 'n_round-trip': '往復（8 cm）', 'n_people-hall': '人あり: 広間へ', 'n_people-up-6': '人あり: 2 階へ（6 cm）', 'n_people-up-10': '人あり: 2 階へ（10 cm）', 'n_people-round-trip': '人あり: 往復（8 cm）', n_nowhere: '着けない場所へ',
   'h-bench': '評価', 'bench-runs': '課題ごとの回数', bench_start: '評価を始める', bench_stop: '評価をやめる', 'bench-save': '結果を保存 (JSON)',
-  'bench-hint': '20 の課題です。指示どおりに動く、だんだん難しくなるコースを歩く、横から押される（転ぶまで強くなる）、の 3 種類です。自作の歩行を接続していると、同じ課題を自作と RNE の両方が行います。出発位置は毎回少し変わります。コースは時間内に転ばずゴールすれば成功、押しは 15 N·s まで耐えれば成功です。RNE の歩行は、自作の歩行には届かない LiDAR で地面を見ています。自作は 1 回に数秒かかります。',
+  'bench-hint': '20 の課題です。指示どおりに動く、だんだん難しくなるコースを歩く、横から押される（転ぶまで強くなる）、の 3 種類です。自作の歩行を接続していると、同じ課題を自作と RNE の両方が行います。出発位置は毎回少し変わります。コースは時間内に転ばずゴールすれば成功、押しは 15 N·s まで耐えれば成功です。自作は 1 回に数秒かかります。',
   b_running: '{i}/{n}: {task}（{who}）', b_own: '自作', b_rne: 'RNE', b_done: '評価が終わりました', b_stopped: '途中でやめました', b_all: '全体: 成功', b_error: '指示とのずれ', b_cost: '移動の仕事量', b_push: '耐えた押し', b_bad: '成功しなかったもの: ',
   k_commands: '指示どおりに動く', k_fast: '平地を速く', k_slippery: '滑る床', 'k_push-standing': '立って押される', 'k_push-walking': '歩いて押される',
   o_fallen: '転倒', o_left: 'コースの外', o_timeout: '時間切れ', o_done: '指示とのずれが大きい', o_error: 'プログラムの失敗',
   'h-sim': 'シミュレーション', rate: '再生速度', follow: 'ロボットを追う', forces: '地面からの力を表示',
   note: '物理と歩行は、RNE の Rust クレート rne_locomotion を WebAssembly にしたものです。ロボットは 12 個の関節モーターだけで、トルクの上限内で動き、足は摩擦だけで踏ん張ります。内蔵の歩行が頼るのは、ノイズのある関節・IMU・足裏・LiDAR の値だけです。同じ設定なら同じ結果になります。',
   't-time': 'シミュレーション時間', 't-speed': '速さ', 't-lean': '傾き', 't-height': '胴体の高さ', 't-torque': '最も重いモーターの負荷', 't-left': 'ゴールまで', 't-falls': '転倒',
-  'h-nav': '自律移動', 'nav-hint': '床か地図をクリックすると、そこへ歩きます。LiDAR と脚と IMU だけで地図を作りながら道を見つけ、9 cm までの段は越え、それより高いものは避けます。階段が 10 cm 以上なら、スロープを探します。',
+  'h-nav': '自律移動', 'nav-hint': '床か地図をクリックすると、そこへ歩きます。LiDAR と脚と IMU だけで地図を作りながら道を見つけ、11 cm までの段は越え、それより高いものは避けます。階段が 12 cm なら、スロープを探します。歩いている人は LiDAR の点の動きで見分け、よけるか、通り過ぎるのを待ちます。',
   'l-floor': '地面（明るいほど高い）', 'l-high': '高すぎて登れない', 'l-way': '進む道', points: 'LiDAR の点を表示', 't-off': '自己位置のずれ',
   n_idle: '行き先を待っています。', n_walking: '行き先へ歩いています。', n_arrived: '着きました。', n_no_way: 'そこへ行ける道が見つかりません。', n_stuck: '近づけないので、あきらめました。',
   walk_house: '2 階の奥の部屋へ', c_flat: '平地', c_rough: 'でこぼこ', c_slope: '坂', c_blocks: '段差', c_stairs: '階段', c_house: '家（自律移動）',
@@ -54,7 +54,7 @@ const EN = {
   own_connect: 'Connect', own_disconnect: 'Disconnect', own_off: 'The built-in gait and navigation have it.', own_house: 'This program navigates, and only the house has a LiDAR to navigate by. Choose that course and connect again.', own_connecting: 'Connecting… the simulation waits.',
   own_gait: '{name} walks it, {hz} times a second. It answers in {ms} ms.', own_navigation: '{name} finds the way, {hz} times a second. It answers in {ms} ms.',
   n_failed: 'It gave up.', b_time: 'Time', b_goal: 'Off the goal', b_position: 'Off its position', o_gave_up: 'gave up', o_elsewhere: 'arrived elsewhere', o_finished: 'arrived where nobody can',
-  'n_hall': 'To the hall', 'n_up-2': 'Upstairs (2 cm)', 'n_up-6': 'Upstairs (6 cm)', 'n_up-8': 'Upstairs (8 cm)', 'n_up-10': 'Upstairs (10 cm)', 'n_up-12': 'Upstairs (12 cm)', 'n_up-fast': 'Upstairs, fast', 'n_round-trip': 'There and back (8 cm)', n_nowhere: 'Out of reach',
+  'n_hall': 'To the hall', 'n_up-2': 'Upstairs (2 cm)', 'n_up-6': 'Upstairs (6 cm)', 'n_up-8': 'Upstairs (8 cm)', 'n_up-10': 'Upstairs (10 cm)', 'n_up-12': 'Upstairs (12 cm)', 'n_up-fast': 'Upstairs, fast', 'n_round-trip': 'There and back (8 cm)', 'n_people-hall': 'People: to the hall', 'n_people-up-6': 'People: upstairs (6 cm)', 'n_people-up-10': 'People: upstairs (10 cm)', 'n_people-round-trip': 'People: there and back (8 cm)', o_bumped: 'walked into someone', n_nowhere: 'Out of reach',
   bench_start: 'Run the evaluation', bench_stop: 'Stop the evaluation', b_running: '{i} of {n}: {task} ({who})', b_own: 'yours', b_rne: 'RNE', b_done: 'The evaluation is done', b_stopped: 'Stopped before the end',
   b_all: 'All: successes', b_error: 'Off the command', b_cost: 'Cost of transport', b_push: 'Push withstood', b_bad: 'Not successful: ',
   k_commands: 'Follow commands', k_fast: 'Fast', k_slippery: 'Slippery', 'k_push-standing': 'Pushed, standing', 'k_push-walking': 'Pushed, walking',
@@ -238,6 +238,33 @@ pushArrow.visible = false;
 scene.add(pushArrow);
 let pushShown = { until: 0, direction: new Vector3() };
 
+// The people, as the simulation has them, not as the robot sees them.
+const SHIRTS = [0x7a3f6b, 0x4f7f7a, 0xa8703a];
+const people = SHIRTS.map((shirt) => {
+  const solid = (geometry, color, z) => {
+    const mesh = new Mesh(geometry, new MeshStandardMaterial({ color, roughness: 0.9 }));
+    mesh.rotation.x = Math.PI / 2;
+    mesh.position.z = z;
+    mesh.castShadow = mesh.receiveShadow = true;
+    return mesh;
+  };
+  const legs = [0, 1].map(() => solid(new CapsuleGeometry(0.07, 0.72, 6, 14), 0x37415a, 0));
+  const body = new Group();
+  body.add(solid(new CapsuleGeometry(0.17, 0.32, 8, 20), shirt, 1.16), solid(new SphereGeometry(0.11, 20, 14), 0xc99a76, 1.6));
+  scene.add(body, ...legs);
+  return { body, legs };
+});
+function drawPeople() {
+  people.forEach(({ body, legs }, i) => {
+    const person = status.people[i];
+    for (const part of [body, ...legs]) part.visible = !!person;
+    if (!person) return;
+    body.position.fromArray(person.position_m);
+    body.rotation.z = person.heading_rad;
+    legs.forEach((leg, k) => leg.position.fromArray(person.soles_m[k]).setZ(person.soles_m[k][2] + 0.43));
+  });
+}
+
 const TRAIL = 3000;
 const trailPoints = new BufferAttribute(new Float32Array(TRAIL * 3), 3).setUsage(DynamicDrawUsage);
 const trail = new Line(new BufferGeometry().setAttribute('position', trailPoints), new LineBasicMaterial({ color: 0x5aa9f0 }));
@@ -368,6 +395,7 @@ function drawRobot() {
     controls.target.add(step);
   }
   followed = base.clone();
+  drawPeople();
   status.feet.forEach((foot, leg) => {
     const force = new Vector3().fromArray(foot.force_n);
     const arrow = arrows[leg];
@@ -521,6 +549,8 @@ function showStatus() {
     $('nav-state').className = `job ${{ arrived: 'good', no_way: 'bad', stuck: 'bad', failed: 'bad' }[s.nav.state] ?? ''}`;
   }
   $('t-left').textContent = `${fmt(left, 1)} m`;
+  $('bumps-row').hidden = !s.people.length;
+  $('t-bumps').textContent = s.person_bumps;
   $('t-falls').textContent = s.falls;
   $('result').textContent = result
     ? t(`r_${result}`).replace('{t}', fmt(s.finished_s ?? 0, 1)).replace('{d}', fmt(left, 1)) : '';
@@ -559,12 +589,13 @@ function clearView() {
   pushShown.until = 0;
 }
 function start() {
-  const options = { course: $('course').value, level: number('level'), seed: number('seed'), friction: number('friction') };
+  const options = { course: $('course').value, level: number('level'), seed: number('seed'), friction: number('friction'), people: $('course').value === 'house' ? number('people') : 0 };
   send('start', { options, gait: [number('period'), number('lift') / 100, $('looks').checked] });
   run = null;
   clearView();
   keepInUrl(options);
   $('level-row').hidden = options.course === 'flat';
+  $('people-row').hidden = options.course !== 'house';
   $('seed-row').hidden = !['rough', 'house'].includes(options.course);
   showValues();
 }
@@ -575,7 +606,7 @@ function setLevels(level) {
 
 $('course').onchange = () => { setLevels(); start(); };
 $('level').oninput = $('seed').oninput = showValues;
-$('level').onchange = $('seed').onchange = start;
+$('level').onchange = $('seed').onchange = $('people').onchange = start;
 $('friction').oninput = () => {
   call('setFriction', number('friction'));
   keepInUrl({ friction: number('friction') });
@@ -685,7 +716,7 @@ function taskName(name) {
 function showBench() {
   const running = bench && bench.running;
   $('bench').textContent = t(running ? 'bench_stop' : 'bench_start');
-  for (const id of ['bench-runs', 'bench-about', 'course', 'level', 'seed', 'friction', 'walk', 'stop', 'restart', 'speed', 'push', 'own', 'rate']) $(id).disabled = !!running;
+  for (const id of ['bench-runs', 'bench-about', 'course', 'level', 'seed', 'people', 'friction', 'walk', 'stop', 'restart', 'speed', 'push', 'own', 'rate']) $(id).disabled = !!running;
   document.querySelectorAll('#drive button, #pushes button').forEach((b) => { b.disabled = !!running; });
   if (!bench) return;
   let text = bench.error || (bench.end ? t(bench.end) : '');
@@ -739,7 +770,7 @@ function showBench() {
   total.firstChild.className = 'total';
   $('bench-table').replaceChildren(head, tasks, total);
   const bad = results.filter((r) => !r.success && r.withstood_n_s === null)
-    .map((r) => [r.name, taskName(r.task), t(`o_${r.outcome}`), ...(r.reason ? [r.reason] : [])].join(' · '));
+    .map((r) => [r.name, taskName(r.task), t(r.person_bumps ? 'o_bumped' : `o_${r.outcome}`), ...(r.reason ? [r.reason] : [])].join(' · '));
   $('bench-bad').textContent = bad.length ? t('b_bad') + bad.join(' / ') : '';
 }
 $('bench').onclick = () => {
@@ -818,7 +849,7 @@ try {
   $('course').append(...about.courses.map(({ name }) => Object.assign(document.createElement('option'), { value: name })));
   if (about.courses.some((c) => c.name === params.get('course'))) $('course').value = params.get('course');
   setLevels(params.get('level') ?? undefined);
-  for (const id of ['seed', 'friction']) if (params.has(id)) $(id).value = params.get(id);
+  for (const id of ['seed', 'friction', 'people']) if (params.has(id)) $(id).value = params.get(id);
   applyLanguage();
   $('rate').onchange();
   start();

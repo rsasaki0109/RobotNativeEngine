@@ -112,6 +112,11 @@ test('trot_gait.py walks up and down stairs over the bridge', { skip: !built || 
     assert.ok(run.status.finished_s > 28 && run.status.finished_s < 32, `${run.status.finished_s} s, ${run.status.phase}`);
     const rms = Math.sqrt(run.estimates.reduce((a, e) => a + e * e, 0) / run.estimates.length);
     assert.ok(run.estimates.length > 2500 && rms > 1e-4 && rms < 0.1, `speed estimate off by ${rms} m/s`);
+    // Steps of 10 cm it climbs only when it is shown the ground.
+    const steps = (blind) => evaluate({ task: task('steps-10'), own: true, blind }, { url, WebSocketImpl: WebSocket });
+    const [seen, felt] = [await steps(false), await steps(true)];
+    assert.ok(seen.success, JSON.stringify(seen));
+    assert.ok(!felt.success, JSON.stringify(felt));
   });
 });
 
@@ -122,6 +127,14 @@ assert len(r["joints"]) == 12 and r["joints"][4] == "FR_thigh", r["joints"]
 stamps, accel, gyro = f.imu_array()
 assert len(stamps) == (0 if f.seq == 0 else 2) and (stamps[1:] - stamps[:-1] == 2000000).all(), stamps
 assert set(f.info) == {"command", "resets", "q", "dq", "tau", "foot_force", "attitude", "arrays"}, f.info.keys()
+ground, about = f.array("ground"), self.start["ground"]
+assert (ground is not None) == (f.seq % 13 == 0), f.seq  # 0.05 s at 250 Hz
+if ground is not None:
+    import numpy as np
+    assert ground.shape == tuple(about["shape"]), ground.shape
+    # It stands where it started, and the LiDAR does not see what is below it.
+    x = about["first"][0] + about["cell_m"] * np.arange(len(ground))
+    assert np.isnan(ground[abs(x) < 0.3]).all()
 if f.seq > 200:
     assert abs(sum(f.info["foot_force"]) - 9.81 * r["mass_kg"]) < 25, f.info["foot_force"]
     assert abs(accel[0][2] - 9.81) < 0.8, accel
@@ -152,6 +165,9 @@ test('lidar_nav.py finds its way upstairs over the bridge', { skip: !built || !h
   await withEstimator(['lidar_nav.py', '--port', '0'], async (url) => {
     const run = await evaluate({ task: navTask('up-6'), own: true }, { url, WebSocketImpl: WebSocket });
     assert.ok(run.success && run.outcome === 'finished' && run.name === 'lidar_nav', JSON.stringify(run));
+    // With this seed someone is in its way, and without telling people apart it finds none.
+    const among = await evaluate({ task: navTask('people-hall'), seed: 3, own: true }, { url, WebSocketImpl: WebSocket });
+    assert.ok(among.success && among.person_bumps === 0, JSON.stringify(among));
     assert.ok(run.time_s < 50 && run.goal_error_m < 0.5 && run.position_error_m > 0.001 && run.position_error_m < 0.25, JSON.stringify(run));
     await assert.rejects(evaluate({ task: task('fast'), own: true }, { url, WebSocketImpl: WebSocket }), /is a navigation, and these tasks are for a gait/);
     await assert.rejects(walkOwn(url, { course: 'flat' }, 0.5, () => true), /only the house has a LiDAR/);
@@ -201,6 +217,19 @@ test('the evaluation of a navigation goes by the truth', { skip: !built || !have
     assert.match(table, /\| hall \| 0\/1 · – · – · – \| 1\/1 · [\d.]+ s · 0\.\d+ m · 0\.\d+ m \|/);
     assert.match(table, /- test, hall, seed 1: elsewhere after/);
   });
+});
+
+test('people walk around in the house, and touching one fails a run', { skip: !built }, async () => {
+  const run = await evaluate({ task: navTask('people-hall') });
+  assert.ok(run.success && run.person_bumps === 0, JSON.stringify(run));
+  const seen = [];
+  await evaluate({ task: navTask('people-hall') }, { tick: (s) => { seen.push(s.people); return s.time_s < 3; } });
+  assert.ok(seen.every((people) => people.length === 3 && people.every((p) => p.soles_m.length === 2)));
+  assert.notDeepEqual(seen[0], seen.at(-1));
+  const table = bench.markdown([{ ...run, success: false, person_bumps: 1 }]);
+  assert.match(table, /- RNE, people-hall, seed 1: finished after .* from the goal, walked into someone/);
+  const alone = await evaluate({ task: navTask('hall') }, { tick: (s) => { seen.push(s.people); return s.time_s < 1; } });
+  assert.ok(alone === null && seen.at(-1).length === 0);
 });
 
 const navTask = (name) => bench.NAV_TASKS.find((x) => x.name === name);

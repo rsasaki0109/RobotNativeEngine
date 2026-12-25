@@ -139,7 +139,7 @@
     <input id="bridge-url" type="text" value="ws://localhost:8765" spellcheck="false" autocomplete="off">
     <span class="hint" data-i18n-html="bridge_hint">The page sends every scan and its IMU samples to a program on your machine, waits for the pose, and measures it against the truth, which it never sends. To try it, save <a href="bridge/rne_bridge.py" download>rne_bridge.py</a> and the example <a href="bridge/ndt_lio.py" download>ndt_lio.py</a> in one folder and run <code>python3 ndt_lio.py</code> (it needs numpy). The browser may ask whether this page may reach your local network. <a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md">Protocol</a></span></div>
   <div class="row"><label for="drift" data-i18n="drift">Drift added to the odometry</label><output id="drift-out"></output><input id="drift" type="range" min="0" max="8" step="0.5" value="0">
-    <span class="hint" data-i18n="drift_hint">Turns the odometry's heading a little more with every metre, as a poorer estimator would drift. Watch the map pull straight when a loop closes; between loops it drifts again. The campus closes its only loop at the very end of a lap, and only up to about 2.5°. At 0 the odometry is left as it is.</span></div>
+    <span class="hint" data-i18n="drift_hint">Turns the odometry's heading a little more with every metre, as a poorer estimator would drift. Watch the map pull straight when a loop closes; between loops it drifts again. The campus closes its only loop at the very end of a lap, and beyond about 2° it may miss it. At 0 the odometry is left as it is.</span></div>
   <div class="row check"><input id="backend" type="checkbox" checked><label for="backend" data-i18n="backend">Loop closure (graph_based_slam)</label></div>
   <div class="row check"><input id="place" type="checkbox" checked><label for="place" data-i18n="place">Place recognition (ScanContext)</label>
     <span class="hint" data-i18n="place_hint">Finds revisits the odometry has drifted away from. A drift gate keeps look-alike places, such as the warehouse's aisles, out: it allows a correction only as large as the odometry's heading drift can explain. Off: loops are searched near the odometry's own position.</span></div>
@@ -165,7 +165,7 @@
   <h2 data-i18n="h_view">View</h2>
   <div class="row"><label for="camera" data-i18n="camera">Camera</label>
     <select id="camera"><option value="chase" data-i18n="cam_chase">Behind the platform</option><option value="orbit" data-i18n="cam_orbit">Orbit (drag to turn)</option><option value="top" data-i18n="cam_top">From above</option></select></div>
-  <div class="row check"><input id="rich" type="checkbox" checked><label for="rich" data-i18n="rich">Shadows and reflections</label><span class="hint" id="rich-note"></span></div>
+  <div class="row check"><input id="rich" type="checkbox" checked><label for="rich" data-i18n="rich">Shadows, reflections, surface detail</label><span class="hint" id="rich-note"></span></div>
   <div class="row check"><input id="show-world" type="checkbox" checked><label for="show-world" data-i18n="show_world">Scene geometry</label></div>
   <div class="row check"><input id="show-scan" type="checkbox" checked><label for="show-scan" data-i18n="show_scan">Current scan</label></div>
   <div class="row check"><input id="show-map" type="checkbox" checked><label for="show-map" data-i18n="show_map">SLAM map</label></div>

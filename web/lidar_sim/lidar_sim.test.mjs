@@ -169,6 +169,20 @@ function* along(path) {
   }
 }
 
+test('the surfaces drawn on the models: every rule has its shader and finds a material', async () => {
+  const { SURFACES, CODE, surfaceOf } = await import('./surface.js');
+  const names = new Set();
+  for (const scene of Object.values(SCENES)) {
+    if (scene.model || scene.mesh) for (const m of bundledModel(scene).materialTable) names.add(m.name);
+  }
+  const used = new Set([...names].map(surfaceOf));
+  for (const rule of SURFACES) {
+    assert.ok(rule[1] === null || CODE[rule[1]], `${rule[0]}: no shader ${rule[1]}`);
+    assert.ok(used.has(rule), `${rule[0]} finds no material`);
+  }
+  for (const name of names) if (/glass|lens/i.test(name)) assert.equal(surfaceOf(name)[1], null, name);
+});
+
 test('people and vehicles have clear paths, and the seed settles who moves where', () => {
   for (const [id, scene] of Object.entries(SCENES)) {
     const { order, lanes } = scene.traffic;
