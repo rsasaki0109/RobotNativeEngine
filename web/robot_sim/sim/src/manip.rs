@@ -6,11 +6,13 @@
 //! and its joint and finger positions. A grasp that misses is seen by the fingers closing on
 //! nothing, and is tried again from a fresh look.
 
-use crate::arm::{carry, top_down, CARRY_AT, SCAN, TURRET_AT};
+use crate::arm::{carry, closing_along, hand_out, top_down, CARRY_AT, SCAN, TURRET_AT};
 use crate::autonomy::{HeightMap, NavState, Task};
+use crate::grasp::{self, Grasp};
 use crate::own::OwnTask;
+use crate::pads::Feel;
 use crate::perception::{surface_z, top_face, Sighting};
-use crate::robot::BASE_Z;
+use crate::robot::{BASE_Z, MAX_GAP_M};
 use crate::sensors::{self, Depth};
 use crate::sim::Sim;
 use rne_math::Vec3;
@@ -26,6 +28,14 @@ const MIN_LOOK_CLEAR_M: f32 = 0.05;
 const GRASP_ABOVE_CENTRE_M: f32 = 0.008;
 /// Above a cube before going down to it, and when lifting it.
 const PRE_GRASP_M: f32 = 0.07;
+/// The same for a thing of unknown shape, from its top: about how far below that it is grasped, and
+/// how far above it the hand gets ready.
+const GRASP_BELOW_TOP_M: f32 = 0.032;
+const PRE_GRASP_ABOVE_TOP_M: f32 = 0.03;
+/// Lifted this far, what is held is felt for before it goes further.
+const TRY_LIFT_M: f32 = 0.05;
+/// Fingers closer together than this have closed on nothing.
+const EMPTY_GAP_M: f32 = 0.012;
 /// Bases from which the arm works on something, metres from it.
 const RADII: [f64; 11] = [
     0.5, 0.525, 0.55, 0.575, 0.6, 0.625, 0.65, 0.675, 0.7, 0.725, 0.75,
@@ -56,6 +66,48 @@ const UNVIEWED_PATCH: usize = 30;
 /// much as this many metres of driving.
 const MAX_PLACE_SHIFT_M: f32 = 0.35;
 const PLACE_SHIFT_COST: f64 = 20.0;
+/// A thing that is not a cube is let go this far above where it stood in the hand.
+const PUT_CLEAR_M: f32 = 0.006;
+/// From the side: bases to take something from, metres from it; how far off its middle the grasp
+/// point stops to look; the lowest and the highest grasp above the surface it stands on.
+const SIDE_RADII: [f64; 13] = [
+    0.5, 0.525, 0.55, 0.575, 0.6, 0.65, 0.7, 0.74, 0.78, 0.82, 0.86, 0.9, 0.94,
+];
+const SIDE_LOOK_M: f32 = 0.16;
+/// It looks from this much higher: the map has the surface only to within a few centimetres.
+const SIDE_LOOK_UP_M: f32 = 0.04;
+const SIDE_LOW_M: f32 = 0.038;
+const SIDE_HIGH_M: f32 = 0.09;
+/// Something remembered closer than this to a place is in the way there.
+const TAKEN_M: f64 = 0.12;
+/// Something seen in fewer pixels than this in all is looked at from so near first, if it gets there
+/// in time.
+const GLIMPSE_PIXELS: f64 = 25.0;
+const GLIMPSE_RADII: [f64; 3] = [1.0, 1.15, 1.3];
+const GLIMPSE_S: f64 = 15.0;
+/// Taller things than this are rather taken from the side.
+const TALL_M: f64 = 0.165;
+/// Around a thing held over its place, the surface shows within this.
+const PLACE_AROUND_M: f32 = 0.13;
+/// It goes along a long side within this angle.
+const ALONG_RAD: f64 = 0.2;
+/// With the hand level the upper arm comes low over a table's edge: at best this clear of it; closer
+/// is as bad as so much more driving. The base stops a little off, so once there this much less than
+/// none will do: the links are that much thinner than they are counted.
+const SIDE_CLEAR_M: f32 = 0.02;
+const SIDE_TIGHT_COST_M: f64 = 1.5;
+const SIDE_ALLOW_M: f32 = 0.012;
+/// The hand turns level this far from the turret, and no lower than this (base frame).
+const FOLD_R: f32 = 0.35;
+const FOLD_Z: f32 = 0.2;
+/// A thing held from the side is let down from this far above the surface, to this far below where
+/// the map has that, a step at a time.
+const PUT_FROM_M: f32 = 0.05;
+const PUT_PAST_M: f32 = 0.03;
+const PUT_STEP_M: f32 = 0.003;
+const LOWER_S: f64 = 0.1;
+/// It stands when the pads carry less than this share of its weight.
+const STANDS_SHARE: f32 = 0.5;
 /// Another approach is worth the way when it gets the cube this much nearer to its place.
 const NEARER_M: f32 = 0.06;
 /// Put down closer than this to its place, a cube needs no better approach.
@@ -75,6 +127,9 @@ const PLACE_ROOM_M: f64 = 0.10;
 const ARM_CLEARANCE_M: f32 = 0.03;
 /// The arm must reach from an approach pose even if the base stops this far off it.
 const REACH_MARGIN_M: f32 = 0.04;
+/// The same two for a thing that has been seen from close by already.
+const NEAR_REACH_MARGIN_M: f32 = 0.02;
+const NEAR_LOOK_CLEAR_M: f32 = 0.035;
 /// Looking at a place, the grasp point is best this high above the floor, and at least at the
 /// lower height when the arm does not reach out so far that high: both are above the tallest
 /// table with room for the cube in the hand.
@@ -150,12 +205,25 @@ enum Step {
     /// A point the arm passes through: done as soon as its setpoints arrive.
     Via([f32; 5]),
     Grip(bool),
+    /// A little further down, until the pads feel that what is held stands on something: then the
+    /// others that follow are left out.
+    Lower([f32; 5]),
+}
+
+/// How a thing that is not a cube is taken.
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    Above(Grasp),
+    /// With the hand level, the grasp point here.
+    Side([f32; 3]),
 }
 
 pub struct Manip {
     pub job: Job,
     pub stage: Stage,
     pub attempts: u32,
+    /// Why it last had to try again.
+    pub why: String,
     queue: VecDeque<Step>,
     /// The head of the queue has been started, and for how long its end condition has held.
     started: bool,
@@ -164,6 +232,18 @@ pub struct Manip {
     target: Option<[f64; 3]>,
     /// The cube's top face as the hand camera saw it, base frame.
     face: Option<crate::perception::TopFace>,
+    /// How the thing in work is being grasped, for one that is not a cube, and how far below the
+    /// grasp point it stands.
+    way: Option<Way>,
+    below: f32,
+    /// It is approached to be taken from the side, not from above, and if it has a long side, along
+    /// that (map frame).
+    level: bool,
+    long: Option<f64>,
+    /// How often grasping it went wrong: the next try takes the next way.
+    misses: usize,
+    /// It was not where it should be once already.
+    lost: bool,
     /// The surface to put something on, base frame z.
     surface: f32,
     /// Turns on the spot done while searching, the floor patch being looked at, and whether
@@ -193,6 +273,8 @@ pub struct Manip {
     /// When to look for an approach again; the search costs a pass over the whole map.
     next_try_s: f64,
     next_approach_s: f64,
+    /// Until when it looks at what it has only glimpsed.
+    glimpsed_s: Option<f64>,
     /// Approach poses that could not be driven to.
     avoid: Vec<[f64; 2]>,
 }
@@ -203,11 +285,18 @@ impl Manip {
             job,
             stage: Stage::Searching,
             attempts: 0,
+            why: String::new(),
             queue: VecDeque::new(),
             started: false,
             held_s: 0.0,
             target: None,
             face: None,
+            way: None,
+            below: 0.0,
+            level: false,
+            long: None,
+            misses: 0,
+            lost: false,
             surface: 0.0,
             turns: 0,
             viewing: None,
@@ -224,8 +313,24 @@ impl Manip {
             looked_m: None,
             next_try_s: 0.0,
             next_approach_s: 0.0,
+            glimpsed_s: None,
             avoid: Vec::new(),
         }
+    }
+
+    /// How far above the thing the hand has to stay to look at it: less once it has been seen from
+    /// close by, and its top is known.
+    fn look_clear_m(&self) -> f32 {
+        if self.long.is_some() {
+            NEAR_LOOK_CLEAR_M
+        } else {
+            MIN_LOOK_CLEAR_M
+        }
+    }
+
+    /// Whether it means to take the thing from the side.
+    pub fn is_level(&self) -> bool {
+        self.level
     }
 
     pub fn finished(&self) -> bool {
@@ -251,14 +356,20 @@ impl Manip {
 impl Sim {
     /// Starts a job, replacing any other task.
     pub fn start_job(&mut self, job: Job) {
+        self.tidy = None;
         self.manip = None;
         self.set_task(Task::Idle);
         if self.own_takes(job.kind()) {
             self.start_own(OwnTask::Job(job));
             return;
         }
+        self.go_on_with(job);
+    }
+
+    /// Starts `job` with the built-in pick and place, with what is in the hand if it is that.
+    pub(crate) fn go_on_with(&mut self, job: Job) {
         let mut m = Manip::new(job);
-        if let Job::Place { .. } = job {
+        if job.item().is_none() || (self.holding() && job.item() == self.perception.held) {
             m.stage = Stage::PlaceApproaching;
         }
         self.manip = Some(m);
@@ -271,7 +382,8 @@ impl Sim {
     }
 
     pub fn cancel_job(&mut self) {
-        let own = (self.own.as_ref()).is_some_and(|own| matches!(own.task, OwnTask::Job(_)));
+        self.tidy = None;
+        let own = (self.own.as_ref()).is_some_and(|own| own.task.handles());
         if own {
             self.set_task(Task::Idle);
         }
@@ -283,6 +395,12 @@ impl Sim {
 
     /// One control step of the job.
     pub(crate) fn job_tick(&mut self, dt: f64) {
+        self.work(dt);
+        // The end of one fetch is not that of all.
+        self.tidy_tick();
+    }
+
+    fn work(&mut self, dt: f64) {
         let Some(m) = &self.manip else {
             return;
         };
@@ -325,7 +443,7 @@ impl Sim {
             m.started = true;
             m.held_s = 0.0;
             match step {
-                Step::Arm(q) | Step::Via(q) => self.robot.set_arm_goal(q),
+                Step::Arm(q) | Step::Via(q) | Step::Lower(q) => self.robot.set_arm_goal(q),
                 Step::Grip(closed) => self.robot.set_gripper(closed),
             }
             return false;
@@ -338,6 +456,15 @@ impl Sim {
             &self.robot.arm_goal(),
         );
         let settled = self.robot.arm_settled();
+        if matches!(step, Step::Lower(_)) && self.pads.lift_n < STANDS_SHARE * self.weight_n {
+            self.robot.hold_arm();
+            let m = self.manip.as_mut().unwrap();
+            m.started = false;
+            while matches!(m.queue.front(), Some(Step::Lower(_))) {
+                m.queue.pop_front();
+            }
+            return false;
+        }
         let m = self.manip.as_mut().unwrap();
         if settled || matches!(step, Step::Grip(_)) {
             m.held_s += dt;
@@ -346,6 +473,7 @@ impl Sim {
             Step::Via(_) => settled && off < VIA_TOLERANCE,
             Step::Arm(_) => (off < ARRIVED_TOLERANCE && m.held_s >= 0.2) || m.held_s >= SETTLE_S,
             Step::Grip(_) => m.held_s >= GRIP_S,
+            Step::Lower(_) => m.held_s >= LOWER_S,
         };
         if done {
             m.queue.pop_front();
@@ -399,10 +527,13 @@ impl Sim {
         let item = self.manip.as_ref().unwrap().item().unwrap();
         let now = self.time_s();
         if let Some(seen) = self.perception.memory[item] {
+            if self.look_closer(item, seen, now) {
+                return;
+            }
             let m = self.manip.as_mut().unwrap();
             if now >= m.next_approach_s {
                 m.next_approach_s = now + 1.0;
-                if let Some(pose) = self.pick_approach(item, seen) {
+                if let Some(pose) = self.pick_pose(item, seen) {
                     let m = self.manip.as_mut().unwrap();
                     m.target = Some([seen.x_m, seen.y_m, seen.z_m]);
                     self.autonomy.set_task(Task::GoTo {
@@ -423,6 +554,32 @@ impl Sim {
         self.look_around(item, now);
     }
 
+    /// Goes to look at something of unknown shape that has only been glimpsed, from afar or at the
+    /// edge of an image: how high it is decides how it is taken. Whether it is on the way.
+    fn look_closer(&mut self, item: usize, seen: Sighting, now: f64) -> bool {
+        if self.perception.kinds[item].size_m.is_some() || seen.weight >= GLIMPSE_PIXELS {
+            return false;
+        }
+        match self.manip.as_ref().unwrap().glimpsed_s {
+            Some(until) => {
+                let there = matches!(
+                    self.autonomy.state,
+                    NavState::Idle | NavState::Reached | NavState::Failed { .. }
+                );
+                now < until && !there
+            }
+            None => {
+                self.manip.as_mut().unwrap().glimpsed_s = Some(now + GLIMPSE_S);
+                let at = Vec3::new(seen.x_m, seen.y_m, 0.0);
+                let Some(goal) = self.autonomy.approach(at, &GLIMPSE_RADII, |_| Some(0.0)) else {
+                    return false;
+                };
+                self.autonomy.set_task(Task::GoTo { goal, face: true });
+                true
+            }
+        }
+    }
+
     /// Whether the hand camera is held up to search with.
     pub(crate) fn scanning(&self) -> bool {
         self.manip
@@ -431,31 +588,101 @@ impl Sim {
             && arm_error(&self.robot.arm_angles(&self.physics), &SCAN) < 0.05
     }
 
+    /// A base pose to pick up `item` from, and with that whether from above or from the side.
+    fn pick_pose(&mut self, item: usize, seen: Sighting) -> Option<Pose2d> {
+        if self.perception.kinds[item].size_m.is_some() {
+            return self.pick_approach(item, seen);
+        }
+        // From above if it can, but not again and again, nor by the neck of something tall.
+        let tall = seen.z_m - self.support_m([seen.x_m, seen.y_m], seen.z_m) > TALL_M;
+        let m = self.manip.as_ref().unwrap();
+        let first = (tall != (m.misses % 3 == 2)) || m.long.is_some();
+        [first, !first].into_iter().find_map(|level| {
+            let pose = if level {
+                self.side_approach(seen)
+            } else {
+                self.pick_approach(item, seen)
+            }?;
+            self.manip.as_mut().unwrap().level = level;
+            Some(pose)
+        })
+    }
+
+    /// The height above the floor of what something at map point `at` with its top at `top_m`
+    /// stands on, as far as the map has it.
+    fn support_m(&self, at: [f64; 2], top_m: f64) -> f64 {
+        (self.autonomy.surface_height(Vec3::new(at[0], at[1], 0.0)))
+            .map(f64::from)
+            .filter(|&z| z < top_m && z > 0.1)
+            .unwrap_or(0.0)
+    }
+
+    /// A base pose to take something of unknown shape from the side.
+    fn side_approach(&mut self, seen: Sighting) -> Option<Pose2d> {
+        let at = [seen.x_m, seen.y_m];
+        let support = self.support_m(at, seen.z_m);
+        let z = (support - BASE_Z as f64) as f32 + side_height((seen.z_m - support) as f32);
+        let map = self.autonomy.height_map();
+        let m = self.manip.as_ref().unwrap();
+        let (avoid, long) = (m.avoid.clone(), m.long);
+        let fits = move |pose: Pose2d| {
+            if Manip::avoids(&avoid, pose) {
+                return None;
+            }
+            if let Some(long) = long {
+                let turn = sensors::wrap(2.0 * (pose.yaw_rad - long)) / 2.0;
+                if turn.abs() > ALONG_RAD {
+                    return None;
+                }
+            }
+            let p = pose.inverse_transform_point(Vec3::new(at[0], at[1], 0.0));
+            let takes = |clear_m| {
+                let to = [p.x as f32, p.y as f32];
+                takes_level(to, z, REACH_MARGIN_M, clear_m, &map, pose)
+            };
+            // Rather a little further away than with the arm close to a table's edge.
+            if takes(SIDE_CLEAR_M) {
+                Some(0.0)
+            } else {
+                takes(0.0).then_some(SIDE_TIGHT_COST_M)
+            }
+        };
+        self.autonomy
+            .approach(Vec3::new(at[0], at[1], 0.0), &SIDE_RADII, fits)
+    }
+
+    /// The heights of the grasp point to grasp `item`, and to get ready for that above it, and the
+    /// height of its top, when `z` is that of its sighting.
+    fn heights(&self, item: usize, z: f32) -> [f32; 3] {
+        match self.perception.kinds[item].size_m {
+            Some(size) => [z + GRASP_ABOVE_CENTRE_M, z + PRE_GRASP_M, z + size / 2.0],
+            None => [z - GRASP_BELOW_TOP_M, z + PRE_GRASP_ABOVE_TOP_M, z],
+        }
+    }
+
     /// A base pose to pick up `item`, last seen at `seen`, from.
     fn pick_approach(&mut self, item: usize, seen: Sighting) -> Option<Pose2d> {
-        let size = self.perception.kinds[item].size_m;
         let target = [seen.x_m, seen.y_m];
-        let centre = (seen.z_m - BASE_Z as f64) as f32;
+        let [grasp, ready, top] = self.heights(item, (seen.z_m - BASE_Z as f64) as f32);
         let map = self.autonomy.height_map();
-        let avoid = self.manip.as_ref().unwrap().avoid.clone();
+        let m = self.manip.as_ref().unwrap();
+        let avoid = m.avoid.clone();
+        let look = top + m.look_clear_m();
+        let margin = if m.long.is_some() {
+            NEAR_REACH_MARGIN_M
+        } else {
+            REACH_MARGIN_M
+        };
         let fits = move |pose: Pose2d| {
             if Manip::avoids(&avoid, pose) {
                 return None;
             }
             let p = pose.inverse_transform_point(Vec3::new(target[0], target[1], 0.0));
             let (x, y) = (p.x as f32, p.y as f32);
-            (reaches(
-                [x, y],
-                &[centre + PRE_GRASP_M, centre + GRASP_ABOVE_CENTRE_M],
-                REACH_MARGIN_M,
-                Some((&map, pose)),
-            ) && reaches(
-                [x, y],
-                &[centre + size / 2.0 + MIN_LOOK_CLEAR_M],
-                REACH_MARGIN_M,
-                Some((&map, pose)),
-            ) && over([x, y, centre + size / 2.0 + MIN_LOOK_CLEAR_M], 0.0)
-                .is_some_and(|steps| steps_clear(&map, pose, &steps, ARM_CLEARANCE_M)))
+            (reaches([x, y], &[ready, grasp], margin, Some((&map, pose)))
+                && reaches([x, y], &[look], margin, Some((&map, pose)))
+                && over([x, y, look], 0.0)
+                    .is_some_and(|steps| steps_clear(&map, pose, &steps, ARM_CLEARANCE_M)))
             .then_some(0.0)
         };
         self.autonomy
@@ -486,6 +713,14 @@ impl Sim {
         // from closer up, which sharpens the map there.
         if let Some(seen) = self.perception.memory[item] {
             if self.scout_around([seen.x_m, seen.y_m]) {
+                return;
+            }
+            // Seen from all around, what did not work before may do now.
+            let m = self.manip.as_mut().unwrap();
+            if !m.avoid.is_empty() {
+                m.avoid.clear();
+                m.scouts = 0;
+                m.next_approach_s = 0.0;
                 return;
             }
         }
@@ -544,7 +779,7 @@ impl Sim {
             if now >= m.next_approach_s {
                 self.manip.as_mut().unwrap().next_approach_s = now + 1.0;
                 if let Task::GoTo { goal, .. } = self.autonomy.task {
-                    if !self.autonomy.docks_at(goal) {
+                    if !self.autonomy.docks_at(goal) || !self.still_clear(goal) {
                         self.reapproach();
                         return;
                     }
@@ -666,11 +901,15 @@ impl Sim {
         let m = self.manip.as_ref().unwrap();
         let target = m.target.unwrap();
         let at = self.to_base(target);
+        if !placing && m.level {
+            self.look_from_the_side(target);
+            return;
+        }
         let [look_z, lowest] = if placing {
             place_look_z(at[2], self.held_size())
         } else {
-            let top = at[2] + self.perception.kinds[m.item().unwrap()].size_m / 2.0;
-            [top + LOOK_CLEAR_M, top + MIN_LOOK_CLEAR_M]
+            let [_, _, top] = self.heights(m.item().unwrap(), at[2]);
+            [top + LOOK_CLEAR_M, top + m.look_clear_m()]
         };
         let yaw = self.keep_roll([at[0], at[1]]);
         // As high as the arm reaches over there and keeps clear of what is under it all the way.
@@ -701,6 +940,20 @@ impl Sim {
         }
     }
 
+    /// Whether the arm still has room to take a thing from the side at `goal`, now that the map has
+    /// more in it.
+    fn still_clear(&self, goal: Pose2d) -> bool {
+        let m = self.manip.as_ref().unwrap();
+        let (Some(target), true) = (m.target, m.level && m.stage == Stage::Approaching) else {
+            return true;
+        };
+        let p = goal.inverse_transform_point(Vec3::new(target[0], target[1], 0.0));
+        let support = self.support_m([target[0], target[1]], target[2]);
+        let z = (support - BASE_Z as f64) as f32 + side_height((target[2] - support) as f32);
+        let map = self.autonomy.height_map();
+        takes_level([p.x as f32, p.y as f32], z, 0.0, -SIDE_ALLOW_M, &map, goal)
+    }
+
     /// Plans the approach again from here.
     fn reapproach(&mut self) {
         let m = self.manip.as_ref().unwrap();
@@ -714,7 +967,7 @@ impl Sim {
             self.retry("lost track of it");
             return;
         };
-        match self.pick_approach(item, seen) {
+        match self.pick_pose(item, seen) {
             Some(pose) => {
                 self.manip.as_mut().unwrap().target = Some([seen.x_m, seen.y_m, seen.z_m]);
                 self.autonomy.set_task(Task::GoTo {
@@ -744,7 +997,16 @@ impl Sim {
         let item = self.manip.as_ref().unwrap().item().unwrap();
         let kind = self.perception.kinds[item].clone();
         let image = self.wrist_image();
-        let Some(face) = top_face(&image, kind.rgb, kind.size_m) else {
+        let Some(size) = kind.size_m else {
+            if self.manip.as_ref().unwrap().level {
+                self.take_from_the_side(item, &image);
+            } else {
+                self.look_at_thing(item, &image);
+            }
+            return;
+        };
+        self.squeeze_fully();
+        let Some(face) = top_face(&image, kind.rgb, size) else {
             // Not where the map said: forget it and look for it again.
             self.perception.memory[item] = None;
             self.retry("lost sight of it");
@@ -777,6 +1039,186 @@ impl Sim {
         self.set_stage(Stage::Grasping, &steps);
     }
 
+    /// The hand camera does not see a thing where it should be: the first time it looks from
+    /// elsewhere, then it searches anew.
+    fn lose(&mut self, item: usize) {
+        let m = self.manip.as_mut().unwrap();
+        if std::mem::replace(&mut m.lost, true) {
+            self.perception.memory[item] = None;
+        }
+        self.avoid_here();
+        self.retry("lost sight of it");
+    }
+
+    /// Measures a thing it has no model of, and grasps it the best way that did not fail yet.
+    fn look_at_thing(&mut self, item: usize, image: &Depth) {
+        let m = self.manip.as_ref().unwrap();
+        let misses = m.misses;
+        let near = self.to_base(m.target.unwrap());
+        let Some(shape) = grasp::measure(image, [near[0], near[1]]) else {
+            self.lose(item);
+            return;
+        };
+        let [x, y] = shape.centre.map(f64::from);
+        let at = (self.autonomy.estimate).transform_point(Vec3::new(x, y, 0.0));
+        let now = self.time_s();
+        self.perception
+            .put(item, at.x, at.y, (shape.top + BASE_Z) as f64, now);
+        let ways = shape.grasps(image);
+        if ways.is_empty() {
+            self.avoid_here();
+            self.retry("no way for the fingers to take it");
+            return;
+        }
+        let from = crate::arm::forward(&self.robot.arm_goal()).grasp;
+        let ready = shape.top + PRE_GRASP_ABOVE_TOP_M;
+        // After a miss it begins with the next way.
+        let chosen = (0..ways.len())
+            .map(|i| ways[(misses + i) % ways.len()])
+            .find_map(|way| {
+                let above = [way.at[0], way.at[1], ready];
+                let mut steps = line_closing(from, above, way.closing)?;
+                steps.extend(line_closing(above, way.at, way.closing)?);
+                Some((way, steps))
+            });
+        let Some((way, down)) = chosen else {
+            self.retry("out of the arm's reach");
+            return;
+        };
+        let m = self.manip.as_mut().unwrap();
+        m.way = Some(Way::Above(way));
+        m.below = way.at[2] - shape.support;
+        let mut steps = vec![Step::Grip(false)];
+        steps.extend(down);
+        steps.push(Step::Grip(true));
+        self.feel = Some(Feel::default());
+        self.set_stage(Stage::Grasping, &steps);
+    }
+
+    /// Holds the hand level before a thing at map point `target`, to look at it.
+    fn look_from_the_side(&mut self, target: [f64; 3]) {
+        let at = self.to_base(target);
+        let support = self.support_m([target[0], target[1]], target[2]);
+        let z = (support - BASE_Z as f64) as f32 + side_height((target[2] - support) as f32);
+        let (r, yaw) = from_turret([at[0], at[1]]);
+        // The map may have filled in since this place was chosen.
+        let map = self.autonomy.height_map();
+        let clear = takes_level(
+            [at[0], at[1]],
+            z,
+            0.0,
+            -SIDE_ALLOW_M,
+            &map,
+            self.autonomy.estimate,
+        );
+        match swing_out(yaw, r - SIDE_LOOK_M, z + SIDE_LOOK_UP_M).filter(|_| clear) {
+            Some(steps) => self.set_stage(Stage::Looking, &steps),
+            None => {
+                self.avoid_here();
+                self.retry("the arm cannot reach it from here");
+            }
+        }
+    }
+
+    /// Measures what stands before the level hand, and takes it between the fingers.
+    fn take_from_the_side(&mut self, item: usize, image: &Depth) {
+        let target = self.manip.as_ref().unwrap().target.unwrap();
+        let near = self.to_base(target);
+        let support = self.support_m([target[0], target[1]], target[2]);
+        let from = crate::arm::forward(&self.robot.arm_goal()).grasp;
+        let (_, toward) = from_turret([from[0], from[1]]);
+        let floor = support as f32 - BASE_Z;
+        let eye = [TURRET_AT[0], TURRET_AT[1]];
+        let up = from[2] - SIDE_LOOK_UP_M - floor;
+        let Some(front) = grasp::measure_front(image, [near[0], near[1]], floor, eye, toward, up)
+        else {
+            self.lose(item);
+            return;
+        };
+        if !front.fits() {
+            // Along its long side it is narrower.
+            let yaw = self.autonomy.estimate.yaw_rad;
+            let m = self.manip.as_mut().unwrap();
+            m.long = front.long.map(|a| yaw + a as f64);
+            self.avoid_here();
+            self.retry("too wide for the fingers from here");
+            return;
+        }
+        let r = front.reach().hypot(front.left);
+        let yaw = toward + front.left.atan2(front.reach());
+        let z = front.support + side_height(front.top - front.support);
+        let at = polar(yaw, r, z);
+        let ready = polar(yaw, r - SIDE_LOOK_M, z);
+        let seen =
+            (self.autonomy.estimate).transform_point(Vec3::new(at[0] as f64, at[1] as f64, 0.0));
+        let now = self.time_s();
+        // Its top may be out of view this near.
+        let top = target[2].max((front.top + BASE_Z) as f64);
+        self.perception.put(item, seen.x, seen.y, top, now);
+        let (Some(aim), Some(out)) = (line_out(from, ready), line_out(ready, at)) else {
+            self.avoid_here();
+            self.retry("out of the arm's reach");
+            return;
+        };
+        let m = self.manip.as_mut().unwrap();
+        m.way = Some(Way::Side(at));
+        m.below = z - front.support;
+        let mut steps = vec![Step::Grip(false)];
+        steps.extend(aim);
+        steps.extend(out);
+        steps.push(Step::Grip(true));
+        self.feel = Some(Feel::default());
+        self.set_stage(Stage::Grasping, &steps);
+    }
+
+    /// Takes a thing held from the side up and back, and turns the hand down with it to carry.
+    fn lift_level(&mut self, at: [f32; 3]) {
+        let (r, yaw) = from_turret([at[0], at[1]]);
+        let up = at[2] + TRY_LIFT_M;
+        let mut steps = line_out(at, polar(yaw, r, up)).unwrap_or_default();
+        steps.extend(self.fold(yaw, r, up));
+        self.set_stage(Stage::Lifting, &steps);
+    }
+
+    /// From the hand level at (`yaw`, `r`, `z`) straight back, and down to carry.
+    fn fold(&self, yaw: f32, r: f32, z: f32) -> Vec<Step> {
+        let (near, high) = (r.min(FOLD_R), z.max(FOLD_Z));
+        let mut steps = line_out(polar(yaw, r, z), polar(yaw, near, high)).unwrap_or_default();
+        steps.extend(swing_in(yaw, near, high).unwrap_or_default());
+        steps.push(Step::Arm(carry()));
+        steps
+    }
+
+    /// Puts what is held from the side down at base point `at` on the surface at height `surface`,
+    /// by feel: with the hand level, its camera sees nothing past it.
+    fn put_level(&mut self, at: [f32; 2], surface: f32) {
+        let (r, yaw) = from_turret(at);
+        let above = surface + self.held_size().lowest + PUT_FROM_M;
+        let lower = ((PUT_FROM_M + PUT_PAST_M) / PUT_STEP_M) as usize;
+        let place =
+            self.autonomy
+                .estimate
+                .transform_point(Vec3::new(at[0] as f64, at[1] as f64, 0.0));
+        let steps = swing_out(yaw, r, above).and_then(|mut steps| {
+            for i in 1..=lower {
+                let z = above - i as f32 * PUT_STEP_M;
+                steps.push(Step::Lower(hand_out(polar(yaw, r, z), 0.0)?));
+            }
+            steps.push(Step::Grip(false));
+            Some(steps)
+        });
+        let Some(steps) = steps else {
+            self.retry_place("the arm cannot reach it from here");
+            return;
+        };
+        self.weight_n = self.pads.lift_n;
+        let m = self.manip.as_mut().unwrap();
+        m.target = Some([place.x, place.y, (surface + BASE_Z) as f64]);
+        let mut all = self.back(crate::arm::forward(&self.robot.arm_goal()).grasp[2]);
+        all.extend(steps);
+        self.set_stage(Stage::Placing, &all);
+    }
+
     /// Does not come back to where the base stands now for this job.
     fn avoid_here(&mut self) {
         let e = self.autonomy.estimate;
@@ -788,6 +1230,7 @@ impl Sim {
         self.avoid_here();
         let m = self.manip.as_mut().unwrap();
         m.attempts += 1;
+        m.why = reason.to_string();
         if m.attempts >= ATTEMPTS {
             self.fail(reason);
             return;
@@ -801,15 +1244,27 @@ impl Sim {
     fn retry(&mut self, reason: &str) {
         let m = self.manip.as_mut().unwrap();
         m.attempts += 1;
+        m.why = reason.to_string();
         if m.attempts >= ATTEMPTS {
             self.fail(reason);
             return;
         }
         let z = self.robot_grasp_z();
         let mut steps = vec![Step::Grip(false)];
-        steps.extend(self.back(z));
+        steps.extend(self.back_home(z));
         self.autonomy.set_task(Task::Idle);
         self.set_stage(Stage::Searching, &steps);
+    }
+
+    /// Back to carry from wherever the hand is, held level or down.
+    fn back_home(&self, z: f32) -> Vec<Step> {
+        let q = self.robot.arm_goal();
+        if q[1] + q[2] + q[3] > std::f32::consts::FRAC_PI_4 {
+            return self.back(z);
+        }
+        let at = crate::arm::forward(&q).grasp;
+        let (r, yaw) = from_turret([at[0], at[1]]);
+        self.fold(yaw, r, at[2])
     }
 
     /// The grasp point's height in the base frame, from the arm's joints.
@@ -819,10 +1274,47 @@ impl Sim {
 
     fn holding(&self) -> bool {
         let gap = self.robot.gripper_gap(&self.physics);
-        self.robot.gripper_closed() && gap > HELD_GAP[0] && gap < HELD_GAP[1]
+        let held = if self.feel.is_some() {
+            gap > EMPTY_GAP_M
+        } else {
+            gap > HELD_GAP[0] && gap < HELD_GAP[1]
+        };
+        self.robot.gripper_closed() && held
+    }
+
+    /// Takes a thing a little way up, by which the pads feel its weight, and then to carry.
+    fn lift_thing(&mut self, way: Grasp) {
+        let [x, y, z] = way.at;
+        let ready = z + GRASP_BELOW_TOP_M + PRE_GRASP_ABOVE_TOP_M;
+        let try_at = [x, y, z + TRY_LIFT_M];
+        let mut steps = line_closing(way.at, try_at, way.closing).unwrap_or_default();
+        steps.extend(line_closing(try_at, [x, y, ready], way.closing).unwrap_or_default());
+        // On up to carry in one line, the hand unturned: a long thing turned or drawn in down
+        // there would hit the base.
+        let roll = closing_along(way.at, way.closing).map_or(0.0, |q| q[4]);
+        let unturned = |p| {
+            let mut q = top_down(p, 0.0)?;
+            q[4] = roll;
+            Some(q)
+        };
+        steps.extend(line_by([x, y, ready], CARRY_AT, unturned).unwrap_or_default());
+        steps.push(Step::Arm(carry()));
+        self.set_stage(Stage::Lifting, &steps);
     }
 
     fn check_grasp(&mut self) {
+        if let Some(way) = self.manip.as_ref().unwrap().way {
+            if self.holding() {
+                match way {
+                    Way::Above(grasp) => self.lift_thing(grasp),
+                    Way::Side(at) => self.lift_level(at),
+                }
+            } else {
+                self.manip.as_mut().unwrap().misses += 1;
+                self.retry("the grasp missed");
+            }
+            return;
+        }
         let face = self.manip.as_ref().unwrap().face.unwrap();
         if !self.holding() {
             self.retry("the grasp missed");
@@ -838,12 +1330,15 @@ impl Sim {
 
     fn check_lift(&mut self) {
         if !self.holding() {
+            self.manip.as_mut().unwrap().misses += 1;
             self.retry("it slipped out of the hand");
             return;
         }
         let m = self.manip.as_ref().unwrap();
         let item = m.item().unwrap();
         self.perception.held = Some(item);
+        self.perception.held_below_m = m.below;
+        self.perception.held_level = matches!(m.way, Some(Way::Side(_)));
         self.perception.memory[item] = None;
         match m.job {
             Job::Fetch { at, .. } => {
@@ -1006,10 +1501,29 @@ impl Sim {
         found
     }
 
-    fn held_size(&self) -> f32 {
-        self.perception
-            .held
-            .map_or(0.05, |k| self.perception.kinds[k].size_m)
+    /// What is held, for putting it down.
+    fn held_size(&self) -> Held {
+        let size = (self.perception.held).and_then(|k| self.perception.kinds[k].size_m);
+        match (self.perception.held, size) {
+            (Some(_), None) => Held {
+                lowest: self.perception.held_below_m + PUT_CLEAR_M,
+                room: if self.perception.held_level {
+                    // It lies across below the hand until that is turned up.
+                    MAX_GAP_M / 2.0
+                } else {
+                    self.perception.held_below_m + PUT_CLEAR_M
+                },
+                level: self.perception.held_level,
+            },
+            (_, size) => {
+                let size = size.unwrap_or(0.05);
+                Held {
+                    lowest: size / 2.0 + 0.012,
+                    room: size,
+                    level: false,
+                }
+            }
+        }
     }
 
     /// Goes to look at the place from the next viewpoint around it that the base fits at,
@@ -1049,6 +1563,7 @@ impl Sim {
         let at = self.to_base(target);
         let k = self.perception.held.unwrap();
         let kind = self.perception.kinds[k].clone();
+        let held = self.held_size();
         let mut image = self.wrist_image();
         // What the hand holds is not the surface.
         for (hit, c) in image.hit.iter_mut().zip(&image.colors) {
@@ -1078,7 +1593,14 @@ impl Sim {
                 at[0] + 0.02 * i as f32 * dir[0],
                 at[1] + 0.02 * i as f32 * dir[1],
             ];
-            let Some(level) = flat_surface(&image, p, PLACE_ROOM_M as f32) else {
+            let mut level = flat_surface(&image, p, PLACE_ROOM_M as f32);
+            if level.is_none() && kind.size_m.is_none() {
+                // It hides what is right below it: then what shows around it counts, or else what
+                // the base's camera saw on the way here.
+                level = flat_surface(&image, p, PLACE_AROUND_M)
+                    .or_else(|| self.known_surface(p, on_floor, held.level, &map));
+            }
+            let Some(level) = level.filter(|_| !self.taken(p)) else {
                 continue;
             };
             let right_kind = if on_floor {
@@ -1093,8 +1615,13 @@ impl Sim {
             if best.as_ref().is_some_and(|b| b.0 <= score) {
                 continue;
             }
-            let down = [p[0], p[1], level + kind.size_m / 2.0 + 0.012];
-            if let Some(steps) = line(from, down, yaw).filter(|s| steps_clear(&map, base, s, 0.0)) {
+            let down = [p[0], p[1], level + held.lowest];
+            let way = if held.level {
+                puts_level(p, down[2], 0.0, &map, base).then(Vec::new)
+            } else {
+                line(from, down, yaw).filter(|s| steps_clear(&map, base, s, 0.0))
+            };
+            if let Some(steps) = way {
                 best = Some((score, level, steps, p));
             }
         }
@@ -1117,11 +1644,39 @@ impl Sim {
             .autonomy
             .estimate
             .transform_point(Vec3::new(p[0] as f64, p[1] as f64, 0.0));
-        steps.push(Step::Grip(false));
         let m = self.manip.as_mut().unwrap();
         m.surface = surface;
+        if held.level {
+            self.put_level(p, surface);
+            return;
+        }
         m.target = Some([q.x, q.y, target[2]]);
+        steps.push(Step::Grip(false));
         self.set_stage(Stage::Placing, &steps);
+    }
+
+    /// Whether something the robot remembers lies at base point `p`.
+    fn taken(&self, p: [f32; 2]) -> bool {
+        let q = (self.autonomy.estimate).transform_point(Vec3::new(p[0] as f64, p[1] as f64, 0.0));
+        (self.perception.memory.iter().flatten())
+            .any(|s| (s.x_m - q.x).hypot(s.y_m - q.y) < TAKEN_M)
+    }
+
+    /// The height of the surface at base point `p` by the map, base frame, where that will do: the
+    /// floor, with nothing standing on it, or furniture for what is put down by feel.
+    fn known_surface(
+        &self,
+        p: [f32; 2],
+        floor: bool,
+        by_feel: bool,
+        map: &HeightMap,
+    ) -> Option<f32> {
+        let q = (self.autonomy.estimate).transform_point(Vec3::new(p[0] as f64, p[1] as f64, 0.0));
+        if floor {
+            return (map.max_near(q.x, q.y, PLACE_ROOM_M) == 0.0).then_some(-BASE_Z);
+        }
+        let z = by_feel.then(|| self.autonomy.surface_height(q)).flatten()?;
+        Some(z - BASE_Z)
     }
 
     fn released(&mut self) {
@@ -1130,16 +1685,30 @@ impl Sim {
         let surface = m.surface;
         let at = self.to_base(target);
         let k = self.perception.held.take().unwrap();
-        let size = self.perception.kinds[k].size_m;
+        // Where its sighting would be (see [`Sighting`]), and its top, above the surface.
+        let (seen, top) = match self.perception.kinds[k].size_m {
+            Some(size) => (size / 2.0, size),
+            None => {
+                let top = self.perception.held_below_m + GRASP_BELOW_TOP_M;
+                (top, top)
+            }
+        };
         let time_s = self.time_s();
         self.perception.put(
             k,
             target[0],
             target[1],
-            (surface + BASE_Z + size / 2.0) as f64,
+            (surface + BASE_Z + seen) as f64,
             time_s,
         );
-        let up_z = surface + size + LOOK_CLEAR_M;
+        if self.perception.held_level {
+            let at = crate::arm::forward(&self.robot.arm_goal()).grasp;
+            let (r, yaw) = from_turret([at[0], at[1]]);
+            let steps = self.fold(yaw, r, at[2]);
+            self.set_stage(Stage::Retreating, &steps);
+            return;
+        }
+        let up_z = surface + top + LOOK_CLEAR_M;
         let yaw = self.keep_roll([at[0], at[1]]);
         let from = crate::arm::forward(&self.robot.arm_goal()).grasp;
         let mut steps = line(from, [at[0], at[1], up_z], yaw).unwrap_or_default();
@@ -1150,6 +1719,112 @@ impl Sim {
     fn finish_place(&mut self) {
         self.set_stage(Stage::Done, &[]);
     }
+}
+
+/// Whether the arm puts something held from the side down at base point `p`, the grasp point at
+/// height `z` then, clear of what the map has.
+fn puts_level(p: [f32; 2], z: f32, margin: f32, map: &HeightMap, pose: Pose2d) -> bool {
+    let (r, yaw) = from_turret(p);
+    let above = z + PUT_FROM_M;
+    let Some(out) = swing_out(yaw, r, above) else {
+        return false;
+    };
+    let ends = [
+        polar(yaw, r + margin, above),
+        polar(yaw, r + margin, z - PUT_PAST_M),
+        polar(yaw, r, z - PUT_PAST_M),
+    ];
+    ends.iter().all(|&at| hand_out(at, 0.0).is_some()) && steps_clear(map, pose, &out, 0.0)
+}
+
+/// Whether the arm, with the hand level, looks at something at base point `p` and takes it at height
+/// `z`, `clear_m` clear of what the map has, even if it is `margin` further away.
+fn takes_level(
+    p: [f32; 2],
+    z: f32,
+    margin: f32,
+    clear_m: f32,
+    map: &HeightMap,
+    pose: Pose2d,
+) -> bool {
+    let (r, yaw) = from_turret(p);
+    let near = r - SIDE_LOOK_M;
+    let (Some(swing), Some(out)) = (
+        swing_out(yaw, near, z + SIDE_LOOK_UP_M),
+        line_out(polar(yaw, near, z), polar(yaw, r, z)),
+    ) else {
+        return false;
+    };
+    hand_out(polar(yaw, r + margin, z), 0.0).is_some()
+        && steps_clear(map, pose, &swing, clear_m)
+        && steps_clear(map, pose, &out, clear_m)
+}
+
+/// How far base point `at` is from the turret's axis, and in which direction.
+fn from_turret(at: [f32; 2]) -> (f32, f32) {
+    let (x, y) = (at[0] - TURRET_AT[0], at[1] - TURRET_AT[1]);
+    (x.hypot(y), y.atan2(x))
+}
+
+/// The base point `r` from the turret's axis in direction `yaw`, at height `z`.
+fn polar(yaw: f32, r: f32, z: f32) -> [f32; 3] {
+    let (s, c) = yaw.sin_cos();
+    [TURRET_AT[0] + r * c, TURRET_AT[1] + r * s, z]
+}
+
+/// How far above the surface a thing `height` high is taken from the side: at half its height, but
+/// clear of the surface and not far above it.
+fn side_height(height: f32) -> f32 {
+    (height / 2.0).clamp(SIDE_LOW_M, SIDE_HIGH_M)
+}
+
+/// From carry, the hand turned up until it is level, the grasp point `r` from the turret in
+/// direction `yaw` at height `z`.
+fn swing_out(yaw: f32, r: f32, z: f32) -> Option<Vec<Step>> {
+    let (near, high) = (r.min(FOLD_R), z.max(FOLD_Z));
+    let mut steps: Vec<Step> = (swings(yaw, near, high)?.into_iter())
+        .map(Step::Via)
+        .collect();
+    steps.extend(line_out(polar(yaw, near, high), polar(yaw, r, z))?);
+    Some(steps)
+}
+
+/// The way of [`swing_out`] back.
+fn swing_in(yaw: f32, r: f32, z: f32) -> Option<Vec<Step>> {
+    Some(
+        swings(yaw, r, z)?
+            .into_iter()
+            .rev()
+            .map(Step::Via)
+            .collect(),
+    )
+}
+
+fn swings(yaw: f32, r: f32, z: f32) -> Option<Vec<[f32; 5]>> {
+    let (end, n) = (polar(yaw, r, z), 6);
+    (1..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            let p = [0, 1, 2].map(|k| CARRY_AT[k] + t * (end[k] - CARRY_AT[k]));
+            hand_out(p, (1.0 - t) * std::f32::consts::FRAC_PI_2)
+        })
+        .collect()
+}
+
+/// [`line`] with the hand level.
+fn line_out(from: [f32; 3], to: [f32; 3]) -> Option<Vec<Step>> {
+    line_by(from, to, |p| hand_out(p, 0.0))
+}
+
+/// How a held thing hangs in the hand, metres.
+#[derive(Clone, Copy)]
+struct Held {
+    /// The grasp point this far above a surface puts it down there.
+    lowest: f32,
+    /// And with at least so much more than the look's clearance, the hand camera sees past it.
+    room: f32,
+    /// It is held from the side.
+    level: bool,
 }
 
 /// Where to stand to put something down, and what comes of it.
@@ -1173,12 +1848,12 @@ impl PlacePlan {
 
 /// How far (metres, in 2 cm steps up to [`MAX_PLACE_SHIFT_M`]) a place at map point `at` on
 /// a surface `height` above the floor has to move towards a base at `pose` for the arm to
-/// reach it with a held cube of edge `held`; `None` when even that is out of reach.
+/// reach it with `held` in the hand; `None` when even that is out of reach.
 fn place_shift(
     pose: Pose2d,
     at: [f64; 2],
     (height, on_floor): (f64, bool),
-    held: f32,
+    held: Held,
     margin: f32,
     floor: &OccupancyGrid,
     map: &HeightMap,
@@ -1244,8 +1919,13 @@ fn place_shift(
             // surface.
             // The place asked for is taken at its word: of a high table the base camera sees no
             // more than the rim, and the hand camera looks before anything is put down.
-            (*shift == 0.0 || kind(q, PLACE_ROOM_M) == Some(on_floor) || inside_rim(k, q))
-                && reaches(p, &[s + held / 2.0 + 0.012], margin, None)
+            let room = *shift == 0.0 || kind(q, PLACE_ROOM_M) == Some(on_floor) || inside_rim(k, q);
+            if held.level {
+                return room
+                    && puts_level(p, s + held.lowest, margin, map, pose)
+                    && reaches(p, &[place_look_z(s, held)[1]], margin, Some((map, pose)));
+            }
+            room && reaches(p, &[s + held.lowest], margin, None)
                 && reaches(p, &[place_look_z(s, held)[1]], margin, Some((map, pose)))
                 && over([p[0], p[1], place_look_z(s, held)[1]], 0.0)
                     .is_some_and(|steps| steps_clear(map, pose, &steps, ARM_CLEARANCE_M))
@@ -1253,13 +1933,13 @@ fn place_shift(
 }
 
 /// The grasp point's best and lowest heights (base frame) for looking at a place on a surface at `surface`
-/// (base frame) with a cube of edge `held` in the hand: clear of it, and never lower than
+/// (base frame) with `held` in the hand: clear of it, and never lower than
 /// [`PLACE_LOOK_M`] and [`PLACE_LOOK_MIN_M`] above the floor, since the map's height of a surface is only a guess
 /// (the base camera cannot see the top of a table it is close to).
-fn place_look_z(surface: f32, held: f32) -> [f32; 2] {
+fn place_look_z(surface: f32, held: Held) -> [f32; 2] {
     [
-        (surface + held + LOOK_CLEAR_M).max(PLACE_LOOK_M - BASE_Z),
-        (surface + held + MIN_LOOK_CLEAR_M).max(PLACE_LOOK_MIN_M - BASE_Z),
+        (surface + held.room + LOOK_CLEAR_M).max(PLACE_LOOK_M - BASE_Z),
+        (surface + held.room + MIN_LOOK_CLEAR_M).max(PLACE_LOOK_MIN_M - BASE_Z),
     ]
 }
 
@@ -1328,7 +2008,7 @@ fn over(at: [f32; 3], yaw: f32) -> Option<Vec<Step>> {
 /// Whether the arm keeps clear ([`arm_clear`]) at every one of `steps`.
 fn steps_clear(map: &HeightMap, pose: Pose2d, steps: &[Step], clearance_m: f32) -> bool {
     steps.iter().all(|step| match step {
-        Step::Arm(q) | Step::Via(q) => arm_clear(map, pose, q, clearance_m),
+        Step::Arm(q) | Step::Via(q) | Step::Lower(q) => arm_clear(map, pose, q, clearance_m),
         Step::Grip(_) => true,
     })
 }
@@ -1337,6 +2017,19 @@ fn steps_clear(map: &HeightMap, pose: Pose2d, steps: &[Step], clearance_m: f32) 
 /// enough that the joints' interpolation between them stays near the line; the last one
 /// settles. `None` when a point on the way is out of reach.
 fn line(from: [f32; 3], to: [f32; 3], yaw: f32) -> Option<Vec<Step>> {
+    line_by(from, to, |p| top_down(p, yaw))
+}
+
+/// [`line`] with the fingers closing along `closing`.
+fn line_closing(from: [f32; 3], to: [f32; 3], closing: f32) -> Option<Vec<Step>> {
+    line_by(from, to, |p| closing_along(p, closing))
+}
+
+fn line_by(
+    from: [f32; 3],
+    to: [f32; 3],
+    joints: impl Fn([f32; 3]) -> Option<[f32; 5]>,
+) -> Option<Vec<Step>> {
     let d =
         ((to[0] - from[0]).powi(2) + (to[1] - from[1]).powi(2) + (to[2] - from[2]).powi(2)).sqrt();
     let n = ((d / 0.05).ceil() as usize).max(1);
@@ -1348,7 +2041,7 @@ fn line(from: [f32; 3], to: [f32; 3], yaw: f32) -> Option<Vec<Step>> {
             from[1] + t * (to[1] - from[1]),
             from[2] + t * (to[2] - from[2]),
         ];
-        let q = top_down(p, yaw)?;
+        let q = joints(p)?;
         steps.push(if i == n { Step::Arm(q) } else { Step::Via(q) });
     }
     Some(steps)

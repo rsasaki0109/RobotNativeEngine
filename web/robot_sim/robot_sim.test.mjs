@@ -80,7 +80,7 @@ test('the example pick and place fetches a cube from a table, with the rest left
     const sim = newSim();
     const nav = new BridgeNavigation(url, WebSocket);
     await nav.start(JSON.parse(sim.ownInfo()));
-    assert.deepEqual(nav.tasks, ['pick', 'place', 'fetch']);
+    assert.deepEqual(nav.tasks, ['pick', 'place', 'fetch', 'tidy']);
     sim.useOwn(true, nav.tasks);
     assert.ok(sim.fetch('red cube', 3.0, 1.5));
     const notes = new Set();
@@ -114,7 +114,7 @@ test('a navigation that fails, or is not there, says so', async () => {
     await assert.rejects(nav.step(frame, 0.1), /the navigation failed: RuntimeError: lost my way/);
   });
   await withEstimator(['-c', 'import rne_bridge\nclass E:\n    tasks = ("juggle",)\n    def __init__(self, start): pass\nrne_bridge.serve(E, port=0)'], async (url) => {
-    await assert.rejects(new BridgeNavigation(url, WebSocket).start({ sim: 'robot_sim' }), /tasks are not some of goto, explore, pick, place, fetch/);
+    await assert.rejects(new BridgeNavigation(url, WebSocket).start({ sim: 'robot_sim' }), /tasks are not some of goto, explore, pick, place, fetch, tidy/);
   });
   await assert.rejects(new BridgeNavigation('ws://127.0.0.1:9', WebSocket).start({}), /cannot connect to the navigation/);
 });
@@ -129,6 +129,9 @@ test('answers that cannot be used are refused', () => {
   assert.equal(readReply({ seq: 3, drive_to: 'explore' }, 3).drive_to, 'explore');
   assert.throws(() => readReply({ seq: 3, drive_to: 'home' }, 3), /drive_to is not two or three finite numbers/);
   assert.throws(() => readReply({ seq: 3, arm: [1, 2] }, 3), /arm is not five finite numbers/);
+  const feel = { hand: [0.5, 0, 0.3], closing: 0.4, grip_force_n: 6 };
+  assert.deepEqual(readReply({ seq: 3, ...feel }, 3), feel);
+  assert.throws(() => readReply({ seq: 3, pitch: '0' }, 3), /pitch is not a finite number \(rad\)/);
   assert.throws(() => readReply({ seq: 3, gripper: true }, 3), /gripper is not "open" or "close"/);
   assert.throws(() => readReply({ seq: 3, status: 1 }, 3), /status is not a string/);
 });
@@ -192,8 +195,8 @@ test('the evaluation scores a drive by the truth, and survives a navigation that
   assert.ok(broken.outcome === 'error' && /IndexError/.test(broken.reason) && broken.time_s > 0.5, JSON.stringify(broken));
 
   const results = [rne, liar, slow, broken];
-  assert.deepEqual(bench.summarize(results, 'rne'), { runs: 1, successes: 1, time_s: rne.time_s, distance_m: rne.distance_m, bumps: 0, person_bumps: 0, off_m: null });
-  assert.deepEqual(bench.summarize(results, 'own', 'behind'), { runs: 3, successes: 0, time_s: null, distance_m: null, bumps: 0, person_bumps: 0, off_m: null });
+  assert.deepEqual(bench.summarize(results, 'rne'), { runs: 1, successes: 1, time_s: rne.time_s, distance_m: rne.distance_m, bumps: 0, person_bumps: 0, off_m: null, tidied: 0, of: 0, crushed: 0 });
+  assert.deepEqual(bench.summarize(results, 'own', 'behind'), { runs: 3, successes: 0, time_s: null, distance_m: null, bumps: 0, person_bumps: 0, off_m: null, tidied: 0, of: 0, crushed: 0 });
   assert.match(bench.markdown(results), /\| behind \| 0\/3 · – · – · 0 \| 1\/1 · [\d.]+ s · [\d.]+ m · 0 \|/);
   await assert.rejects(bench.run({
     RobotSim: api.RobotSim, WebSocketImpl: WebSocket, url: 'ws://127.0.0.1:9', item: { task, seed: 1, own: true },
@@ -227,6 +230,30 @@ test('the evaluation scores pick and place by where the cube really is', { skip:
   assert.match(table, /off the place/);
   assert.match(table, /\| office-pick-low \| – \| 1\/2 · [\d.]+ s · [\d.]+ m · – · 0 \|/);
   assert.match(table, /m from the place/);
+});
+
+test('the evaluation counts what really is tidied up, by RNE and by the example program', {
+  skip: (!built && 'run build.sh first') || (!haveNumpy && 'needs python3 with numpy'),
+}, async () => {
+  newSim();
+  assert.deepEqual(new Set(bench.tasksIn(null, 'household').map((x) => x.things)), new Set(['household']));
+  const five = bench.TASKS.find((x) => x.name === 'tidy-five');
+  const task = { ...five, tidy: ['can', 'ball'] };
+  const run = (item, url) => bench.run({ RobotSim: api.RobotSim, WebSocketImpl: WebSocket, url, item: { seed: 1, ...item } });
+  const rne = await run({ task, own: false });
+  assert.ok(rne.success && rne.tidied === 2 && rne.of === 2 && !rne.left.length && !rne.crushed.length, JSON.stringify(rne));
+  const slow = await run({ task: { ...task, limitS: 5 }, own: false });
+  assert.ok(slow.outcome === 'timeout' && !slow.success && slow.tidied === 0 && slow.left.join() === 'can,ball', JSON.stringify(slow));
+  await withEstimator(['pick_place.py', '--port', '0'], async (url) => {
+    const own = await run({ task, own: true }, url);
+    console.log(`# pick_place.py tidies up: ${JSON.stringify(own)}`);
+    assert.ok(own.success && own.tidied === 2, JSON.stringify(own));
+    const cup = await run({ task: bench.TASKS.find((x) => x.name === 'take-paper-cup'), own: true }, url);
+    assert.ok(cup.success && cup.held && !cup.crushed.length, JSON.stringify(cup));
+  });
+  const s = bench.summarize([rne, slow], 'rne');
+  assert.ok(s.tidied === 2 && s.of === 4 && s.crushed === 0, JSON.stringify(s));
+  assert.match(bench.markdown([rne, slow]), /2\/4/);
 });
 
 test('RNE\'s planners succeed in every task of the evaluation without people, from the command line', { skip: !built && 'run build.sh first' }, () => {

@@ -32,6 +32,10 @@ pub const MAX_TURN: f64 = 1.2;
 const MARGIN_M: f64 = 0.06;
 /// With no way to a goal at that margin, one at this is taken: hardly wider than the robot.
 const TIGHT_MARGIN_M: f64 = 0.01;
+/// A way longer than so many times the straight one, and so many metres, goes far round; one through
+/// narrower places is taken instead if it is no longer than this share of it.
+const FAR_ROUND: [f64; 2] = [1.3, 2.0];
+const SHORT_CUT: f64 = 0.6;
 /// The path is planned again this often.
 const REPLAN_S: f64 = 1.0;
 const GOAL_TOLERANCE_M: f64 = 0.12;
@@ -64,6 +68,8 @@ const PULLED_IN_M: f64 = 0.015;
 const PULL_LIMIT_S: f64 = 4.0;
 /// Depth points between these heights above the floor are obstacles for the base.
 const OBSTACLE_MIN_Z: f32 = 0.06;
+/// About how far a thing on the floor reaches from its middle.
+const LYING_R_M: f64 = 0.05;
 const OBSTACLE_MAX_Z: f32 = 1.1;
 /// Log-odds for the depth layer: a hit counts more than a sighting of the floor.
 const DEPTH_HIT: f64 = 0.9;
@@ -144,6 +150,8 @@ pub struct Autonomy {
     viewed: Vec<bool>,
     /// The SLAM grid with the obstacle layer on top, and its costmap.
     merged: OccupancyGrid,
+    /// Things lying on the floor, map frame: too low for the LiDAR, but not to be driven over.
+    lying: Vec<[f64; 2]>,
     costmap: Option<Costmap>,
     costmap_dirty: bool,
     pub task: Task,
@@ -162,6 +170,8 @@ pub struct Autonomy {
     looking: bool,
     /// The way there is planned and driven at [`TIGHT_MARGIN_M`].
     tight: bool,
+    /// The last [`Autonomy::approach`] led out by a way that needs that.
+    narrow_way: bool,
     /// The pose the base has pulled in to, from [`PULL_IN_M`] back, or is pulling in to.
     pulled_in: Option<Pose2d>,
     pull_s: f64,
@@ -251,6 +261,7 @@ impl Autonomy {
             moved: Vec::new(),
             viewed: vec![false; cells * cells],
             merged: grid,
+            lying: Vec::new(),
             costmap: None,
             costmap_dirty: true,
             task: Task::Idle,
@@ -284,6 +295,7 @@ impl Autonomy {
             shut_s: 0.0,
             looking: false,
             tight: false,
+            narrow_way: false,
             pulled_in: None,
             pull_s: 0.0,
             done_count: 0,
@@ -558,6 +570,27 @@ impl Autonomy {
         radii: &[f64],
         fits: impl Fn(Pose2d) -> Option<f64>,
     ) -> Option<Pose2d> {
+        self.narrow_way = false;
+        let pose = self.approach_as_it_is(target, radii, &fits)?;
+        if pose.is_some() || self.tight {
+            return pose;
+        }
+        // Maybe only a narrow way leads there.
+        self.set_tight(true);
+        let found = self.approach_as_it_is(target, radii, &fits);
+        self.set_tight(false);
+        let pose = found?;
+        self.narrow_way = pose.is_some();
+        pose
+    }
+
+    /// [`Autonomy::approach`] at the margin in use.
+    fn approach_as_it_is(
+        &mut self,
+        target: Vec3,
+        radii: &[f64],
+        fits: &impl Fn(Pose2d) -> Option<f64>,
+    ) -> Option<Option<Pose2d>> {
         let estimate = self.estimate;
         let costmap = self.costmap()?.clone();
         let (w, h) = (costmap.width(), costmap.height());
@@ -634,7 +667,7 @@ impl Autonomy {
                 }
             }
         }
-        best.map(|(_, p)| p)
+        Some(best.map(|(_, p)| p))
     }
 
     /// The nearest patch of known floor the depth camera has not looked at yet, as a map
@@ -832,9 +865,32 @@ impl Autonomy {
         }
     }
 
+    /// Whether the planned way is much longer than the straight one.
+    fn goes_far_round(&self) -> bool {
+        self.path.as_ref().is_some_and(|path| {
+            let (Some(a), Some(b)) = (path.start(), path.goal()) else {
+                return false;
+            };
+            let straight = (a.x_m - b.x_m).hypot(a.y_m - b.y_m);
+            path.length_m() > FAR_ROUND[0] * straight + FAR_ROUND[1]
+        })
+    }
+
+    /// Plans with the least margin from now on, or with the usual one.
     fn set_tight(&mut self, tight: bool) {
         self.costmap_dirty |= self.tight != tight;
         self.tight = tight;
+    }
+
+    /// Drives around these places from now on: where things lie on the floor.
+    pub fn drive_around(&mut self, lying: Vec<[f64; 2]>) {
+        let same = lying.len() == self.lying.len()
+            && (lying.iter().zip(&self.lying))
+                .all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < RESOLUTION_M / 2.0);
+        if !same {
+            self.lying = lying;
+            self.costmap_dirty = true;
+        }
     }
 
     fn refresh(&mut self) {
@@ -851,6 +907,21 @@ impl Autonomy {
         }
         for &cell in &self.moved {
             merged.apply_occupied(cell, 6.0);
+        }
+        for at in &self.lying {
+            let n = (LYING_R_M / RESOLUTION_M).ceil() as isize;
+            let Some(c) = merged.world_to_grid(Vec3::new(at[0], at[1], 0.0)) else {
+                continue;
+            };
+            for (dx, dy) in (-n..=n).flat_map(|dy| (-n..=n).map(move |dx| (dx, dy))) {
+                if dx * dx + dy * dy <= n * n {
+                    let cell = GridCoord {
+                        x: c.x + dx,
+                        y: c.y + dy,
+                    };
+                    merged.apply_occupied(cell, 6.0);
+                }
+            }
         }
         self.merged = merged;
         self.costmap = Costmap::from_occupancy(&self.merged, &costmap_config(self.margin()))
@@ -992,9 +1063,24 @@ impl Autonomy {
             self.replan_in = REPLAN_S;
             self.set_tight(false);
             let mut planned = self.replan();
-            if planned.is_err() && matches!(self.task, Task::GoTo { face: false, .. }) {
+            let narrow = match self.task {
+                Task::GoTo { face, .. } => !face || self.narrow_way,
+                _ => false,
+            };
+            if planned.is_err() && narrow {
                 self.set_tight(true);
                 planned = self.replan();
+            } else if narrow && self.goes_far_round() {
+                // Maybe only because the map has a doorway a few centimetres too narrow.
+                let round = self.path.take();
+                self.set_tight(true);
+                let through = self.replan().ok().and(self.path.as_ref());
+                let length = |path: &Path2d| path.length_m();
+                if through.map_or(f64::MAX, length) > SHORT_CUT * round.as_ref().map_or(0.0, length)
+                {
+                    self.set_tight(false);
+                    self.path = round;
+                }
             }
             self.shut.clear();
             if planned.is_ok() {

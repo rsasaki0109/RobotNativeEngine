@@ -116,6 +116,37 @@ pub fn top_down(target: [f32; 3], cube_yaw: f32) -> Option<[f32; 5]> {
     within_limits(&q).then_some(q)
 }
 
+/// Like [`top_down`], for something that fits between the fingers one way only: they close along the
+/// direction `closing` about z (chassis frame).
+pub fn closing_along(target: [f32; 3], closing: f32) -> Option<[f32; 5]> {
+    let mut q = top_down(target, closing)?;
+    q[4] = (q[0] + PI - closing).rem_euclid(PI) - FRAC_PI_2;
+    within_limits(&q).then_some(q)
+}
+
+/// Joint angles that put the grasp point at `target` (chassis frame) with the hand pitched `pitch`
+/// below the horizontal, away from the turret, and the fingers closing level.
+pub fn hand_out(target: [f32; 3], pitch: f32) -> Option<[f32; 5]> {
+    let (sp, cp) = pitch.sin_cos();
+    let (dx, dy) = (target[0] - TURRET_AT[0], target[1] - TURRET_AT[1]);
+    let r = dx.hypot(dy) - HAND_M * cp;
+    if r < 0.05 {
+        return None;
+    }
+    // The hand of `top_down` hangs from the wrist: the same wrist, with the hand turned.
+    let yaw = dy.atan2(dx);
+    let (sy, cy) = yaw.sin_cos();
+    let hanging = [
+        TURRET_AT[0] + r * cy,
+        TURRET_AT[1] + r * sy,
+        target[2] + HAND_M * sp - HAND_M,
+    ];
+    let mut q = top_down(hanging, yaw + FRAC_PI_2)?;
+    q[3] += pitch - FRAC_PI_2;
+    q[4] = 0.0;
+    within_limits(&q).then_some(q)
+}
+
 /// Whether every joint of `q` is within [`LIMITS`].
 pub fn within_limits(q: &[f32; 5]) -> bool {
     q.iter()
@@ -170,6 +201,30 @@ mod tests {
         assert!(q[4].abs() < 1e-5);
         let q = top_down([0.5, 0.0, 0.2], 0.4).unwrap();
         assert!((q[4] + 0.4).abs() < 1e-5);
+    }
+
+    #[test]
+    fn the_fingers_close_along_the_direction_asked_for() {
+        for closing in [-1.4, -0.3, 0.0, 0.8, 1.5, 3.0] {
+            let q = closing_along([0.5, 0.2, 0.2], closing).unwrap();
+            // At zero roll they close across the turret's direction; the roll turns them back.
+            let off = q[0] + FRAC_PI_2 - q[4] - closing;
+            assert!((off / PI - (off / PI).round()).abs() < 1e-5, "{closing}");
+            assert!(q[4].abs() <= FRAC_PI_2 + 1e-5);
+        }
+    }
+
+    #[test]
+    fn hand_out_reaches_its_target() {
+        for pitch in [0.0, 0.7, FRAC_PI_2] {
+            let target = [0.7, -0.2, 0.5];
+            let q = hand_out(target, pitch).unwrap();
+            let grasp = forward(&q).grasp;
+            for i in 0..3 {
+                assert!((grasp[i] - target[i]).abs() < 1e-4, "{pitch}: {grasp:?}");
+            }
+            assert!((q[1] + q[2] + q[3] - pitch).abs() < 1e-5);
+        }
     }
 
     #[test]

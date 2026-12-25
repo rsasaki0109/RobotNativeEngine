@@ -48,7 +48,7 @@ KIND_LIDAR_IMU = 1
 KIND_CAMERA_IMU = 2
 KIND_ROBOT = 3
 ROBOT_KEYS = {"command", "drive_to", "arm", "hand", "gripper", "status", "reason", "note", "path", "pose",
-              "q", "dq", "kp", "kd", "tau", "velocity"}
+              "pitch", "closing", "grip_force_n", "q", "dq", "kp", "kd", "tau", "velocity"}
 MAX_MESSAGE = 64 * 1024 * 1024
 # Any web page can try to connect to a local port, so only these pages may.
 PAGES_ORIGIN = "https://rsasaki0109.github.io"
