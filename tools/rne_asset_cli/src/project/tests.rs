@@ -257,7 +257,7 @@ fn collada_meshes_bring_their_textures_and_become_colliders() {
         .unwrap()
         .replace("link.obj", "link.dae");
     let imported_dir = dir.path().join("imported");
-    let imported = package::import_urdf(&both, &urdf, &[], &imported_dir).unwrap();
+    let imported = import_urdf(&both, &urdf, &[], &imported_dir).unwrap();
     assert_eq!(imported.warnings.len(), 1, "{:?}", imported.warnings);
     assert!(imported.warnings[0].contains("gone.png"));
     fs::remove_dir_all(dir.path().join("arm_description")).unwrap();
