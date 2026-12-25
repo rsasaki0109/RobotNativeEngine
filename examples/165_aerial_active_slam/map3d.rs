@@ -557,36 +557,24 @@ impl VoxelMap {
     /// least `separation_m` from every point in `keep_off` (the other
     /// drones and where they are going), with its score. `score` compares
     /// them. The drone that goes there says so with [`Self::promise`].
-    ///
-    /// With `on_the_way_to`, a view costs only the detour it adds to the way
-    /// there; none if there is no such way.
     pub(crate) fn best_view(
         &mut self,
         camera: &CameraModel,
         position: Vec3,
+        floor_y: f64,
         score: ViewScore,
         who: usize,
         keep_off: &[Vec3],
-        on_the_way_to: Option<Vec3>,
     ) -> Option<(f64, View)> {
         self.release(who);
         self.update_frontier();
         let clearance = self.clearance();
         let reach = self.reach(position, &clearance)?;
         let l = self.lattice;
-        // The distances from the end of the way, and the way's own length.
-        let onward = match on_the_way_to {
-            Some(end) => {
-                let from_end = self.reach(end, &clearance)?;
-                let direct_m = from_end.distance_m(l.index(position)?)?;
-                Some((from_end, direct_m))
-            }
-            None => None,
-        };
         let mut best: Option<(f64, Vec3, f64, usize, usize, usize)> = None;
         for height in scale().candidate_heights_m {
             let Some(j) = l
-                .index(Vec3::new(l.min.x, *height, l.min.z))
+                .index(Vec3::new(l.min.x, floor_y + height, l.min.z))
                 .map(|v| l.coords(v).1)
             else {
                 continue;
@@ -599,13 +587,6 @@ impl VoxelMap {
                     }
                     let Some(path_m) = reach.distance_m(v) else {
                         continue;
-                    };
-                    let cost_m = match &onward {
-                        Some((from_end, direct_m)) => match from_end.distance_m(v) {
-                            Some(rest_m) => (path_m + rest_m - direct_m).max(0.0),
-                            None => continue,
-                        },
-                        None => path_m,
                     };
                     let at = l.centre(v);
                     if (at - position).length() > scale().candidate_radius_m
@@ -630,7 +611,7 @@ impl VoxelMap {
                         let tracking = TRACKING_FLOOR
                             + (1.0 - TRACKING_FLOOR)
                                 * (textured as f64 / TRACKING_RAYS as f64).min(1.0);
-                        let utility = score.of(gain as f64 * tracking, cost_m);
+                        let utility = score.of(gain as f64 * tracking, path_m);
                         if best.as_ref().is_none_or(|b| utility > b.0) {
                             best = Some((utility, at, yaw, gain, textured, v));
                         }
@@ -947,7 +928,7 @@ mod tests {
     fn a_seen_room_offers_no_view_and_the_floor_is_a_landing_site() {
         let (mut map, eye) = room();
         // Everything inside was seen; only slivers can remain.
-        let view = map.best_view(&CAMERA, eye, scale().view_score, 0, &[], None);
+        let view = map.best_view(&CAMERA, eye, 0.0, scale().view_score, 0, &[]);
         assert!(view.is_none_or(|(_, v)| v.gain_voxels < 200));
         let landing = map.landing_site(&CAMERA, eye, &[]).expect("a landing site");
         let site = landing.site;
@@ -975,10 +956,10 @@ mod tests {
             .best_view(
                 &CAMERA,
                 Vec3::new(0.0, 1.1, 0.0),
+                0.0,
                 scale().view_score,
                 0,
                 &[],
-                None,
             )
             .expect("a view of the unknown");
         assert!(view.gain_voxels >= scale().min_gain_voxels);
@@ -1004,7 +985,7 @@ mod tests {
         map.assume_free(Vec3::new(0.0, 0.0, 0.0), 0.8, 0.0, 2.0);
         let eye = Vec3::new(0.0, 1.1, 0.0);
         let mut best = || {
-            map.best_view(&CAMERA, eye, scale().view_score, 0, &[], None)
+            map.best_view(&CAMERA, eye, 0.0, scale().view_score, 0, &[])
                 .expect("a view for the first drone")
                 .1
         };
@@ -1020,35 +1001,12 @@ mod tests {
             "the first drone's view holds nothing for the second"
         );
         // The second drone keeps off the first and its view.
-        let second = map.best_view(&CAMERA, eye, scale().view_score, 1, &[first.position], None);
+        let second = map.best_view(&CAMERA, eye, 0.0, scale().view_score, 1, &[first.position]);
         assert!(second
             .is_none_or(|(_, v)| (v.position - first.position).length() >= scale().separation_m));
         // Released, the first drone's promise counts for the second again.
         map.release(0);
         let (after, _) = map.gain(&CAMERA, first.position, first.yaw_rad, 1, None);
         assert_eq!(after, first.gain_voxels);
-    }
-
-    #[test]
-    fn a_view_on_the_way_costs_only_its_detour() {
-        // Seen but for a strip at each end: from the middle, on the way to
-        // one end, that end's views win and the way there costs nothing.
-        let lattice = Lattice::new(Vec3::new(-6.0, -0.05, -2.0), Vec3::new(6.0, 2.45, 2.0));
-        let mut map = VoxelMap::new(lattice);
-        for x in -4..=4 {
-            map.assume_free(Vec3::new(f64::from(x), 0.0, 0.0), 1.0, 0.0, 2.0);
-        }
-        let eye = Vec3::new(0.0, 1.1, 0.0);
-        let mut best =
-            |to: Option<Vec3>| map.best_view(&CAMERA, eye, scale().view_score, 0, &[], to);
-        let (free, _) = best(None).expect("a view");
-        for side in [-1.0, 1.0] {
-            let (score, view) = best(Some(Vec3::new(4.0 * side, 1.1, 0.0))).expect("a view");
-            assert!(view.position.x * side > -0.5, "{:?}", view.position);
-            assert!(score >= free, "{score} on the way, {free} from here");
-            assert!((view.path[0] - eye).length() < 1e-9);
-        }
-        // No way to a place outside the map: no view on it.
-        assert!(best(Some(Vec3::new(20.0, 1.1, 0.0))).is_none());
     }
 }
