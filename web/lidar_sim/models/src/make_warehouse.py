@@ -1023,6 +1023,121 @@ def write():
                                    struct.pack('<I4s',len(data),b'BIN\0')+data)
     print(count,'triangles;',total,'bytes')
 
+# Loose things on the floor, with their front to local -Y.
+def bin_(m,r=.15,h=.32):
+    C(m,0,0,h/2,r*.85,h,12,r)
+    C(black,0,0,h+.004,r*.92,.01,12)
+def extinguisher():
+    B(frame,0,0,.03,.3,.26,.06)
+    C(red,0,0,.33,.085,.52,12)
+    C(red,0,0,.62,.085,.07,12,.035)
+    C(black,0,0,.69,.03,.07,8)
+    B(black,.05,-.03,.735,.18,.03,.03)
+    rod(black,(-.03,-.04,.69),(-.11,-.07,.36),.025)
+    B(chalk,0,-.087,.36,.1,.012,.18)
+def wet_floor():
+    for t in signs:
+        F_(sun,*[(x*t,-t*y,z) for x,y,z in ((-.15,.17,0),(.15,.17,0),(.1,.02,.62),(-.1,.02,.62))])
+    for t in signs:
+        rod(black,(0,-.135*1,.16),(0,-.075,.42),.03)
+def F_(m,*points):
+    points=[xyz(*p) for p in points]
+    face(m,*points);face(m,*points[::-1])
+def cone():
+    B(black,0,0,.02,.36,.36,.04)
+    C(rose,0,0,.36,.135,.66,10,.03)
+    C(high,0,0,.42,.105,.12,10,.085)
+def ladder():
+    # A rolling platform ladder: 7 treads, handrails and castors.
+    for s in signs:
+        rod(sun,(.36*s,-1.0,.12),(.36*s,.55,1.85),.05)
+        rod(sun,(.36*s,.55,1.85),(.36*s,.95,1.85),.05)
+        rod(sun,(.36*s,.95,.12),(.36*s,.95,2.85),.05)
+        rod(sun,(.36*s,-1.0,1.05),(.36*s,.5,2.85),.04);rod(sun,(.36*s,.5,2.85),(.36*s,.95,2.85),.04)
+        rod(sun,(.36*s,-1.0,.12),(.36*s,-1.0,1.05),.04);rod(sun,(.36*s,-1.0,.14),(.36*s,.95,.14),.04)
+        for y in (-.95,.9):wheel(.36*s,y,.07,.07,.05)
+    for i in range(7):B(metal,0,-.84+.21*i,.32+.235*i,.7,.22,.035)
+    B(metal,0,.75,1.86,.7,.44,.04)
+    B(sun,0,.95,2.4,.7,.035,.035);B(sun,0,.95,.9,.7,.035,.035)
+def trolley(col,n):
+    # A picking trolley with three shelves of totes and parcels.
+    for x in (-.55,.55):
+        for y in (-.27,.27):
+            wheel(x*.9,y*.9,.08,.08,.05);B(frame,x,y,.78,.04,.04,1.25)
+    for z in (.2,.72,1.24):B(metal,0,0,z,1.16,.6,.035)
+    rod(black,(-.68,-.25,1.05),(-.68,.25,1.05),.04)
+    for s in signs:rod(frame,(-.55,.25*s,1.05),(-.68,.25*s,1.05),.03)
+    for i in range(n):
+        x,z=-.36+.36*(i%3),.22+.52*(i//3)
+        if i%4==1:box(x,0,z,.3,.42,.26,i%6)
+        else:
+            B(col,x,0,z+.13,.32,.48,.26);B(frame,x,0,z+.265,.34,.5,.02)
+            B(black,x,-.245,z+.17,.12,.01,.04)
+def wheelie(col):
+    C(col,0,0,.5,.24,.86,4,.33)
+    B(col,0,0,.96,.56,.6,.07);B(col,0,.3,.93,.44,.08,.05)
+    wheel(-.2,.24,.1,.1,.05);wheel(.2,.24,.1,.1,.05)
+def hand_truck():
+    for s in signs:
+        rod(rose,(.17*s,0,.1),(.17*s,.3,1.3),.035)
+        wheel(.24*s,.07,.13,.13,.06)
+    for i in range(4):rod(rose,(-.17,.03+.07*i,.25+.28*i),(.17,.03+.07*i,.25+.28*i),.03)
+    B(frame,0,-.14,.03,.42,.28,.025)
+    box(0,-.13,.045,.36,.24,.32,2);box(0,-.1,.37,.33,.24,.24,4)
+def scales():
+    B(metal,0,0,.05,1.3,1.3,.1);B(sun,0,-.66,.05,1.3,.03,.1)
+    B(frame,.0,.78,.6,.07,.07,1.2)
+    B(frame,0,.75,1.24,.32,.1,.2);B(led,0,.695,1.26,.24,.01,.09)
+    use('Skid 0')
+    for i in range(3):box(-.25+.25*i,.05,.25,.24,.5,.3+.08*i,i)
+def wrapper():
+    # Turntable stretch wrapper with a loaded pallet.
+    C(frame,0,0,.04,.85,.08,24);C(sun,0,0,.09,.82,.02,24)
+    B(teal,1.15,0,1.25,.3,.42,2.5);B(frame,.7,0,.03,.9,.4,.06)
+    B(frame,.93,0,1.2,.16,.34,.5);C(chalk,.84,0,1.2,.07,.5,12)
+    B(black,1.15,-.22,1.5,.2,.02,.26);B(led,1.12,-.235,1.56,.06,.01,.06);B(red,1.2,-.235,1.42,.05,.02,.05)
+    with at(z=.1):
+        use('Skid 1')
+        with at(z=.15):film_load(1.2,'film0')
+def tools():
+    B(rose,0,0,.5,.72,.48,.78);B(frame,0,0,.07,.7,.46,.08);B(black,0,0,.91,.76,.52,.04)
+    for i in range(5):B(metal,0,-.25,.2+.15*i,.5,.02,.025)
+    B(blue,0,.23,1.5,1.1,.03,.9)
+    for i in range(6):
+        x=-.42+.17*i;h=.2+.07*(i*5%4)
+        B([metal,rose,sun][i%3],x,.205,1.75-h/2,.035,.02,h);B(metal,x,.2,1.75,.09,.03,.05)
+def brooms():
+    B(metal,0,.02,1.2,.7,.03,.05)
+    for i,m in enumerate((rose,teal,sun)):
+        x=-.22+.22*i
+        rod(metal,(x,-.02,.12),(x,-.02,1.5),.028);B(m,x,-.03,.07,.2 if i else .3,.06,.12)
+def spill():
+    # A roll of strapping, its cart and offcuts.
+    for s in signs:wheel(.18*s,.1,.1,.1,.05)
+    B(blue,0,0,.35,.4,.3,.05);rod(blue,(0,.12,.35),(0,.3,1.05),.035);rod(black,(-.14,.3,1.05),(.14,.3,1.05),.035)
+    C(teal,0,-.02,.47,.19,.18,20);C(panel,0,-.02,.47,.1,.19,14)
+
+FURNITURE=[ # what, arguments, places (x, y, turned by)
+    (cone,(),[(54.1,19.9,0),(57.9,20.6,0),(53.9,23.9,0),(57.2,24.4,0),(7.4,2.2,0),(7.5,9.6,0),(52.9,9.3,0)]),
+    (ladder,(),[(24.4,10.75,90),(34.5,21.75,-90),(20.3,32.75,90)]),
+    (trolley,(blue,9),[(17,10.8,4),(41.5,21.8,-3),(30.6,32.7,2)]),
+    (trolley,(rose,7),[(37.8,10.7,-5),(15.6,21.7,3),(43.8,32.8,0)]),
+    (wheelie,(navy,),[(.62,22,90),(59.4,27.2,-90),(20.4,.8,180)]),
+    (wheelie,(teal,),[(.62,21.2,90),(59.4,29.9,-90),(21.15,.8,180)]),
+    (hand_truck,(),[(4.3,13.0,150),(28.2,39.25,15),(53.9,17.9,40)]),
+    (scales,(),[(26.9,1.8,180),(3.0,17.9,90)]),
+    (wrapper,(),[(56.5,27.2,-90)]),
+    (tools,(),[(59.45,19.35,-90),(35.8,39.45,0),(.55,16.6,90)]),
+    (brooms,(),[(20.2,39.7,0),(59.7,10.2,-90),(.3,7.2,90)]),
+    (extinguisher,(),[(5,15.75,0),(5,26.75,0),(55,16.75,180),(29.4,39.6,0)]),
+    (wet_floor,(),[(35.6,1.6,10),(22.8,10.3,70)]),
+    (spill,(),[(57.4,11.4,30),(21,2,0)]),
+]
+def furniture():
+    for build,args,places in FURNITURE:
+        for x,y,a in places:
+            with at(x,y,a=a):build(*args)
+
 if __name__=='__main__':
     designs()
     section='Hall'
@@ -1035,6 +1150,8 @@ if __name__=='__main__':
     for i in range(6):
         section='Racking '+str(i)
         rack(i)
+    section='Furniture'
+    furniture()
     section='roof'
     overhead()
     for i in range(3):

@@ -1,5 +1,5 @@
-//! Draws the heat at night: LED gates on stands, lit start pads, floodlight
-//! masts around a dark field, and four racing quads built from their parts,
+//! Draws the heat at night on a plaza among lit towers: LED gates on stands,
+//! balls swinging from gantries, bars turning on masts, and four racing quads built from their parts,
 //! each trailing its last second of flight in its own colour.
 //!
 //! The cut: a close camera on the pads for the staggered start, a wide shot
@@ -7,11 +7,12 @@
 //! final-lap passes happened. Every frame is a recorded moment.
 
 use crate::course::{Course, GATES, GATE_OPENING_M};
-use crate::{Moment, PILOTS, RECORD_HZ};
+use crate::hazards::{Hazard, CABLE_RADIUS_M, MAST_RADIUS_M};
+use crate::{Moment, PILOTS};
 use rne_math::{Quat, Transform3 as MathTransform, Vec3};
 use rne_render::{
-    Camera, EnvironmentLighting, EnvironmentMap, PbrMaterial, RenderBackend, RenderScene,
-    RenderSceneItem, TriangleMesh, VisualShape,
+    Camera, EnvironmentLighting, EnvironmentMap, ImageFrame, PbrMaterial, RenderBackend,
+    RenderScene, RenderSceneItem, TriangleMesh, VisualShape,
 };
 use rne_render_wgpu::{CameraOrbit, WgpuRenderBackend};
 use rne_world::Transform3;
@@ -19,8 +20,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-const WIDTH: u32 = 720;
-const HEIGHT: u32 = 405;
+/// Frame size of the GIF, and of a film.
+const GIF_SIZE: (u32, u32) = (560, 315);
+const FILM_SIZE: (u32, u32) = (1280, 720);
 /// Seconds of flight trailed behind each drone.
 const TRAIL_S: f64 = 0.8;
 /// LED colour of each gate, in course order.
@@ -51,31 +53,51 @@ impl Shot {
     }
 }
 
+/// Renders the edit as PNG files, recorded at `record_hz`; with a `gif_path`,
+/// small, and makes the GIF.
 pub(crate) fn render_race(
     course: &Course,
+    hazards: &[Hazard],
     moments: &[Moment],
     passes: &[(f64, usize, usize)],
     frames_dir: &Path,
-    gif_path: &Path,
+    gif_path: Option<&Path>,
+    record_hz: f64,
 ) -> std::io::Result<()> {
     let _ = fs::remove_dir_all(frames_dir);
     fs::create_dir_all(frames_dir)?;
     let mut backend = WgpuRenderBackend::new().map_err(std::io::Error::other)?;
     backend.set_environment(night());
-    let camera = Camera::new(WIDTH, HEIGHT, 0.85);
+    let (width, height) = if gif_path.is_some() {
+        GIF_SIZE
+    } else {
+        FILM_SIZE
+    };
+    let mut camera = Camera::new(width, height, 0.85);
+    camera.far_m = 400.0;
     let still: Option<usize> = std::env::args()
         .skip_while(|argument| argument != "--still")
         .nth(1)
         .and_then(|value| value.parse().ok());
-    let arena = arena(course);
-    for (frame, (index, shot)) in cut(course, moments, passes).into_iter().enumerate() {
+    let mut arena = arena(course);
+    arena.extend(city());
+    for hazard in hazards {
+        push_mount(&mut arena, hazard);
+    }
+    for (frame, (index, shot)) in cut(course, hazards, moments, passes, record_hz)
+        .into_iter()
+        .enumerate()
+    {
         if still.is_some_and(|wanted| wanted != frame) {
             continue;
         }
         let moment = &moments[index];
         let mut scene = RenderScene::default();
         scene.items.extend(arena.iter().cloned());
-        let trail_from = index.saturating_sub((TRAIL_S * RECORD_HZ) as usize);
+        for hazard in hazards {
+            push_hazard(&mut scene.items, hazard, moment.time_s);
+        }
+        let trail_from = index.saturating_sub((TRAIL_S * record_hz) as usize);
         for (drone, pilot) in PILOTS.iter().enumerate() {
             let trail: Vec<Vec3> = moments[trail_from..=index]
                 .iter()
@@ -95,23 +117,24 @@ pub(crate) fn render_race(
                 &camera,
                 &shot.orbit().camera_transform(),
                 &scene,
-                [0.015, 0.02, 0.04, 1.0],
+                [0.05, 0.03, 0.10, 1.0],
             )
             .map_err(std::io::Error::other)?;
         write_png(
             &frames_dir.join(format!("frame-{frame:03}.png")),
             &output.color.rgba8,
+            (width, height),
         )?;
     }
-    if still.is_some() {
+    let (Some(gif_path), None) = (gif_path, still) else {
         return Ok(());
-    }
+    };
     let script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tools/encode_gif.py");
     let status = std::process::Command::new("python3")
         .arg(script)
         .arg(frames_dir)
         .arg(gif_path)
-        .args(["--fps", "12", "--colors", "128"])
+        .args(["--fps", "12", "--colors", "80"])
         .status()?;
     if !status.success() {
         return Err(std::io::Error::other("encode_gif.py failed"));
@@ -131,65 +154,78 @@ fn behind(focus: Vec3, direction: Vec3, distance_m: f64, pitch_rad: f64) -> Shot
     }
 }
 
-/// The edit: the launch from behind the pads, a chase camera on the leader
-/// through the first lap, a wide shot of the course at triple speed, and a
-/// chase camera on the closest pair through the final-lap passes.
-fn cut(course: &Course, moments: &[Moment], passes: &[(f64, usize, usize)]) -> Vec<(usize, Shot)> {
+/// The edit: the launch from behind the pads, a post at a swinging ball and
+/// one at a turning bar while the field comes through them, and a chase
+/// camera on the closest pair through the first and the last passes.
+fn cut(
+    course: &Course,
+    hazards: &[Hazard],
+    moments: &[Moment],
+    passes: &[(f64, usize, usize)],
+    record_hz: f64,
+) -> Vec<(usize, Shot)> {
     let first_pass = passes.first().map_or(f64::INFINITY, |pass| pass.0);
     let last_pass = passes.last().map_or(0.0, |pass| pass.0);
     let direction_at = |position: Vec3| {
         let index = course.project(position, 0, course.len() / 2);
         course.tangent[(index + 15) % course.len()]
     };
-    let pads = {
-        let start = moments[0]
-            .drones
-            .iter()
-            .fold(Vec3::ZERO, |sum, d| sum + d.translation)
-            * 0.25;
-        behind(
-            start + Vec3::new(0.0, 0.6, 0.0),
-            direction_at(start),
-            6.0,
-            1.3,
-        )
-    };
-    let wide = Shot {
-        focus: Vec3::new(7.0, 3.0, 16.0),
-        yaw_rad: -0.55,
-        pitch_rad: 0.95,
-        distance_m: 44.0,
+    let start = moments[0]
+        .drones
+        .iter()
+        .fold(Vec3::ZERO, |sum, d| sum + d.translation)
+        * 0.25;
+    let pads = behind(start + Vec3::Y * 1.1, direction_at(start), 6.5, 1.36);
+    // Posts look back at the drones from past the hazard.
+    let post = |hazard: &Hazard| {
+        let (a, b, _) = hazard.capsule(0.0);
+        let middle = match *hazard {
+            Hazard::Ball { pivot, cable_m, .. } => pivot - Vec3::Y * cable_m,
+            Hazard::Bar { .. } => (a + b) * 0.5,
+        };
+        (middle, behind(middle, -direction_at(middle), 7.5, 1.38))
     };
     let mut frames = Vec::new();
+    for (index, moment) in moments.iter().enumerate() {
+        if (0.8..3.4).contains(&moment.time_s) {
+            frames.push((index, pads));
+        }
+    }
+    // Each post films from just before a drone arrives to just after it left.
+    for (hazard, window) in [(0, 9.0..18.0), (1, 9.0..20.0)] {
+        let (middle, shot) = post(&hazards[hazard]);
+        for (index, moment) in moments.iter().enumerate() {
+            let near = moment.drones.iter().any(|drone| {
+                let offset = drone.translation - middle;
+                let along = offset.dot(direction_at(middle));
+                offset.length() < 12.0 && (-11.0..5.0).contains(&along)
+            });
+            if window.contains(&moment.time_s) && near {
+                frames.push((index, shot));
+            }
+        }
+    }
+    // Half of the way to the target in a twelfth of a second.
+    let ease = 1.0 - 0.5_f64.powf(12.0 / record_hz);
     let mut eased: Option<Vec3> = None;
     for (index, moment) in moments.iter().enumerate() {
         let t = moment.time_s;
-        let shot = if t <= 5.5 {
-            Some(pads)
-        } else if t <= 10.0 {
-            // The leader: the first drone away.
-            let leader = moment.drones[0].translation;
-            Some(chase(&mut eased, leader, direction_at(leader)))
-        } else if t < first_pass - 3.0 {
-            eased = None;
-            (index % 3 == 0).then_some(wide)
-        } else if t <= last_pass + 1.0 {
+        let shown = (first_pass - 2.0..first_pass + 2.5).contains(&t)
+            || (last_pass - 3.0..last_pass + 1.0).contains(&t);
+        if shown {
             let pair = closest_pair(moment);
-            Some(chase(&mut eased, pair, direction_at(pair)))
+            frames.push((index, chase(&mut eased, ease, pair, direction_at(pair))));
         } else {
-            None
-        };
-        if let Some(shot) = shot {
-            frames.push((index, shot));
+            eased = None;
         }
     }
     frames
 }
 
 /// A chase camera 4 m behind `target`, eased so it follows smoothly.
-fn chase(eased: &mut Option<Vec3>, target: Vec3, direction: Vec3) -> Shot {
+fn chase(eased: &mut Option<Vec3>, ease: f64, target: Vec3, direction: Vec3) -> Shot {
     let focus = match eased {
-        Some(previous) => *previous + (target - *previous) * 0.5,
+        Some(previous) => *previous + (target - *previous) * ease,
         None => target,
     };
     *eased = Some(focus);
@@ -211,9 +247,9 @@ fn closest_pair(moment: &Moment) -> Vec3 {
     best.1
 }
 
-fn write_png(path: &Path, rgba: &[u8]) -> std::io::Result<()> {
+fn write_png(path: &Path, rgba: &[u8], size: (u32, u32)) -> std::io::Result<()> {
     let file = fs::File::create(path)?;
-    let mut encoder = png::Encoder::new(file, WIDTH, HEIGHT);
+    let mut encoder = png::Encoder::new(file, size.0, size.1);
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     encoder
@@ -222,31 +258,52 @@ fn write_png(path: &Path, rgba: &[u8]) -> std::io::Result<()> {
         .map_err(std::io::Error::other)
 }
 
-/// A night sky: near black overhead, a faint glow along the horizon from the
-/// city, and dark ground.
+/// Nightfall over the city: a warm band low down, violet above it, near black
+/// overhead, with stars.
 fn night() -> EnvironmentLighting {
-    const W: u32 = 64;
-    const H: u32 = 32;
+    const W: u32 = 1024;
+    const H: u32 = 512;
+    let stops: [(f32, [f32; 3]); 4] = [
+        (0.0, [0.75, 0.30, 0.22]),
+        (0.16, [0.42, 0.13, 0.34]),
+        (0.45, [0.10, 0.06, 0.24]),
+        (1.0, [0.012, 0.015, 0.06]),
+    ];
     let mut rgba32f = Vec::with_capacity((W * H * 4) as usize);
     for row in 0..H {
-        let down = (row as f32 + 0.5) / H as f32;
+        let up = (std::f32::consts::PI * (row as f32 + 0.5) / H as f32).cos();
+        let [r, g, b] = if up < 0.0 {
+            // Street light thrown up from below.
+            [0.20, 0.13, 0.16]
+        } else {
+            let next = stops
+                .iter()
+                .position(|stop| up <= stop.0)
+                .unwrap_or(3)
+                .max(1);
+            let ((low, from), (high, to)) = (stops[next - 1], stops[next]);
+            let t = (up - low) / (high - low);
+            std::array::from_fn(|i| from[i] + (to[i] - from[i]) * t)
+        };
         for _ in 0..W {
-            let glow = (1.0 - (down - 0.5).abs() * 6.0).max(0.0);
-            let (r, g, b) = if down < 0.5 {
-                (0.03 + 0.25 * glow, 0.04 + 0.18 * glow, 0.08 + 0.12 * glow)
-            } else {
-                (0.03, 0.035, 0.04)
-            };
             rgba32f.extend_from_slice(&[r, g, b, 1.0]);
         }
+    }
+    let mut seed = 0x2545_f491_u32;
+    for _ in 0..500 {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let (x, y) = ((seed >> 8) % W, (seed >> 20) % (H * 2 / 5));
+        let shine = 0.4 + (seed % 97) as f32 / 97.0;
+        let at = ((y * W + x) * 4) as usize;
+        rgba32f[at..at + 3].copy_from_slice(&[shine; 3]);
     }
     EnvironmentLighting {
         map: Some(Arc::new(
             EnvironmentMap::from_rgba32f(W, H, rgba32f).expect("night"),
         )),
         intensity: 1.0,
-        diffuse_strength: 0.9,
-        specular_strength: 0.6,
+        diffuse_strength: 1.0,
+        specular_strength: 0.7,
         rotation_rad: 0.0,
     }
 }
@@ -322,8 +379,8 @@ fn cylinder(
 
 // --------------------------------------------------------------------- arena
 
-/// Everything that does not move: the field, the gates on their stands, the
-/// start pads, the course markers and the floodlight masts.
+/// Everything that does not move: the field, the gates on their stands, and
+/// the course markers.
 fn arena(course: &Course) -> Vec<RenderSceneItem> {
     let mut items = Vec::new();
     items.push(field());
@@ -348,28 +405,6 @@ fn arena(course: &Course) -> Vec<RenderSceneItem> {
             glow([0.25, 0.25, 0.3]),
         ));
     }
-    // Floodlight masts around the field.
-    for (x, z) in [
-        (-30.0, -14.0),
-        (44.0, -14.0),
-        (44.0, 46.0),
-        (-30.0, 46.0),
-        (7.0, 50.0),
-    ] {
-        items.push(cuboid(
-            Vec3::new(x, 7.0, z),
-            Quat::IDENTITY,
-            Vec3::new(0.2, 7.0, 0.2),
-            matte([0.3, 0.3, 0.32, 1.0]),
-        ));
-        items.push(cuboid(
-            Vec3::new(x, 14.2, z),
-            Quat::IDENTITY,
-            Vec3::new(1.2, 0.4, 0.3),
-            glow([1.0, 0.95, 0.85]),
-        ));
-    }
-    // Start pads: one per drone, lit at the edge.
     items
 }
 
@@ -400,9 +435,234 @@ fn field_grid() -> Vec<RenderSceneItem> {
     items
 }
 
-/// A dark synthetic turf field.
+const WARNING: [f32; 3] = [1.0, 0.28, 0.05];
+
+/// What a hazard hangs from or turns on: a gantry over the path for a ball,
+/// a mast beside the path's middle for a bar.
+fn push_mount(items: &mut Vec<RenderSceneItem>, hazard: &Hazard) {
+    let steel = matte([0.32, 0.30, 0.12, 1.0]);
+    match *hazard {
+        Hazard::Ball { pivot, across, .. } => {
+            let across = Vec3::new(across.x, 0.0, across.z).normalize();
+            let rotation = Quat::from_rotation_arc(Vec3::X, across);
+            let reach = 4.6;
+            items.push(cuboid(
+                pivot + Vec3::Y * 0.15,
+                rotation,
+                Vec3::new(reach + 0.15, 0.15, 0.15),
+                steel,
+            ));
+            for side in [-1.0, 1.0] {
+                let foot = pivot + across * (side * reach);
+                items.push(cuboid(
+                    Vec3::new(foot.x, 0.5 * pivot.y, foot.z),
+                    rotation,
+                    Vec3::new(0.13, 0.5 * pivot.y, 0.13),
+                    steel,
+                ));
+            }
+        }
+        Hazard::Bar { hub, .. } => {
+            items.push(cuboid(
+                Vec3::new(hub.x, 0.5 * hub.y, hub.z),
+                Quat::IDENTITY,
+                Vec3::new(MAST_RADIUS_M, 0.5 * hub.y, MAST_RADIUS_M),
+                steel,
+            ));
+        }
+    }
+}
+
+/// The moving part: a striped ball on its cable, or a banded bar.
+fn push_hazard(items: &mut Vec<RenderSceneItem>, hazard: &Hazard, time_s: f64) {
+    let (a, b, radius) = hazard.capsule(time_s);
+    match *hazard {
+        Hazard::Ball { pivot, .. } => {
+            let cable = pivot - a;
+            let hang = Quat::from_rotation_arc(Vec3::Y, cable.normalize());
+            items.push(item(
+                Transform3::from_translation_rotation(a, hang),
+                VisualShape::Sphere { radius_m: radius },
+                matte([0.10, 0.10, 0.12, 1.0]),
+            ));
+            let flat = hang * Quat::from_rotation_arc(Vec3::Z, Vec3::Y);
+            for (up, ring) in [(0.0, 1.03), (0.5, 0.9), (-0.5, 0.9)] {
+                items.push(cylinder(
+                    a + hang * Vec3::Y * (up * radius),
+                    flat,
+                    radius * ring,
+                    0.07,
+                    glow(WARNING),
+                ));
+            }
+            items.push(cylinder(
+                (a + pivot) * 0.5,
+                flat,
+                CABLE_RADIUS_M,
+                cable.length(),
+                matte([0.5, 0.5, 0.55, 1.0]),
+            ));
+        }
+        Hazard::Bar { .. } => {
+            let rotation = Quat::from_rotation_arc(Vec3::X, (b - a).normalize());
+            let length = (b - a).length() + 2.0 * radius;
+            for piece in 0..9 {
+                let along = (f64::from(piece) + 0.5) / 9.0 - 0.5;
+                items.push(cuboid(
+                    (a + b) * 0.5 + rotation * Vec3::X * (along * length),
+                    rotation,
+                    Vec3::new(length / 18.0, 0.8 * radius, 0.8 * radius),
+                    if piece % 2 == 0 {
+                        glow(WARNING)
+                    } else {
+                        matte([0.10, 0.10, 0.12, 1.0])
+                    },
+                ));
+            }
+        }
+    }
+}
+
+/// Towers with lit windows on every side of the plaza, in three window
+/// colours, each colour one mesh.
+fn city() -> Vec<RenderSceneItem> {
+    let mut seed = 0x51ed_270b_u32;
+    let mut unit = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        f64::from(seed) / f64::from(u32::MAX)
+    };
+    let mut meshes = [Facades::default(), Facades::default(), Facades::default()];
+    let (block, lane) = (17.0, 5.0);
+    for ix in -8_i32..=9 {
+        for iz in -7_i32..=8 {
+            let (x, z) = (f64::from(ix) * block + 8.0, f64::from(iz) * block + 18.0);
+            // The plaza stays open.
+            if (-30.0..46.0).contains(&x) && (-14.0..48.0).contains(&z) {
+                continue;
+            }
+            let half = (block - lane) * (0.36 + 0.14 * unit());
+            let ring = (f64::from(ix).abs().max(f64::from(iz).abs()) - 2.0).max(0.0);
+            let tall = 11.0 + 16.0 * unit() + (6.0 + 9.0 * unit()) * ring;
+            meshes[(unit() * 3.0) as usize % 3].tower(x, z, half, tall);
+        }
+    }
+    let tints = [[1.0, 0.74, 0.40], [0.55, 0.78, 1.0], [1.0, 0.62, 0.72]];
+    meshes
+        .into_iter()
+        .zip(tints)
+        .enumerate()
+        .map(|(index, (mesh, tint))| mesh.item(windows(tint, 41 + index as u32)))
+        .collect()
+}
+
+/// Tower walls collected into one mesh. One texture repeat covers 16 windows
+/// by 16 floors, 24 m by 28 m.
+#[derive(Default)]
+struct Facades {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    texcoords: Vec<[f32; 2]>,
+    indices: Vec<u32>,
+}
+
+impl Facades {
+    fn tower(&mut self, x: f64, z: f64, half: f64, tall: f64) {
+        let ring = [(-half, -half), (half, -half), (half, half), (-half, half)];
+        let at = |(dx, dz): (f64, f64), y: f64| Vec3::new(x + dx, y, z + dz);
+        for side in 0..4 {
+            let (a, b) = (ring[side], ring[(side + 1) % 4]);
+            let normal = Vec3::new(a.0 + b.0, 0.0, a.1 + b.1).normalize();
+            let shift = (x * 0.37 + z * 0.11).fract().abs();
+            let wide = shift + 2.0 * half / 24.0;
+            let high = -tall / 28.0;
+            self.quad(
+                [at(a, 0.0), at(b, 0.0), at(b, tall), at(a, tall)],
+                normal,
+                [[shift, 0.0], [wide, 0.0], [wide, high], [shift, high]],
+            );
+        }
+        // The roof samples a wall between windows.
+        self.quad(ring.map(|c| at(c, tall)), Vec3::Y, [[0.002, 0.002]; 4]);
+    }
+
+    fn quad(&mut self, corners: [Vec3; 4], normal: Vec3, uv: [[f64; 2]; 4]) {
+        let base = self.positions.len() as u32;
+        for (corner, uv) in corners.into_iter().zip(uv) {
+            self.positions.push(corner.to_array().map(|v| v as f32));
+            self.normals.push(normal.to_array().map(|v| v as f32));
+            self.texcoords.push(uv.map(|v| v as f32));
+        }
+        let wound = (corners[1] - corners[0]).cross(corners[2] - corners[0]);
+        let order = if wound.dot(normal) > 0.0 {
+            [0, 1, 2, 0, 2, 3]
+        } else {
+            [0, 2, 1, 0, 3, 2]
+        };
+        self.indices.extend(order.map(|i| base + i));
+    }
+
+    fn item(self, windows: Arc<ImageFrame>) -> RenderSceneItem {
+        let colour = [0.07, 0.07, 0.10, 1.0];
+        let mut material = PbrMaterial::new(colour, 0.8, 0.0, [0.8; 3]);
+        material.emissive_texture = Some(windows);
+        RenderSceneItem {
+            transform: MathTransform {
+                translation: Vec3::ZERO,
+                rotation: Quat::IDENTITY,
+                scale: Vec3::ONE,
+            },
+            shape: VisualShape::DynamicMesh,
+            color_rgba: colour,
+            mesh: Some(Arc::new(TriangleMesh {
+                positions: self.positions,
+                normals: self.normals,
+                texcoords: self.texcoords,
+                indices: self.indices,
+                skinning: None,
+            })),
+            base_color_texture: None,
+            material,
+        }
+    }
+}
+
+/// A repeating facade of dark and lit windows.
+fn windows(tint: [f32; 3], mut seed: u32) -> Arc<ImageFrame> {
+    const CELLS: u32 = 16;
+    const CELL: u32 = 8;
+    let lit: Vec<f32> = (0..CELLS * CELLS)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let draw = (seed >> 16) as f32 / 65_535.0;
+            if draw < 0.35 {
+                0.2 + 1.8 * draw
+            } else {
+                0.02
+            }
+        })
+        .collect();
+    let size = CELLS * CELL;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let glass = (1..7).contains(&(x % CELL)) && (2..7).contains(&(y % CELL));
+            let shine = if glass {
+                lit[(y / CELL * CELLS + x / CELL) as usize]
+            } else {
+                0.0
+            };
+            rgba.extend(tint.map(|c| ((c * shine).powf(1.0 / 2.2) * 255.0) as u8));
+            rgba.push(255);
+        }
+    }
+    Arc::new(ImageFrame::from_rgba8(size, size, rgba))
+}
+
+/// The dark paving of the plaza.
 fn field() -> RenderSceneItem {
-    let (x0, x1, z0, z1) = (-40.0_f32, 56.0_f32, -20.0_f32, 56.0_f32);
+    let (x0, x1, z0, z1) = (-140.0_f32, 160.0_f32, -110.0_f32, 160.0_f32);
     let mesh = TriangleMesh {
         positions: vec![[x0, 0.0, z0], [x1, 0.0, z0], [x1, 0.0, z1], [x0, 0.0, z1]],
         normals: vec![[0.0, 1.0, 0.0]; 4],
@@ -411,7 +671,7 @@ fn field() -> RenderSceneItem {
         indices: vec![0, 2, 1, 0, 3, 2],
         skinning: None,
     };
-    let colour = [0.05, 0.09, 0.06, 1.0];
+    let colour = [0.055, 0.06, 0.075, 1.0];
     RenderSceneItem {
         transform: MathTransform {
             translation: Vec3::ZERO,
@@ -422,7 +682,7 @@ fn field() -> RenderSceneItem {
         color_rgba: colour,
         mesh: Some(Arc::new(mesh)),
         base_color_texture: None,
-        material: PbrMaterial::new(colour, 0.9, 0.0, [0.0; 3]),
+        material: PbrMaterial::new(colour, 0.5, 0.0, [0.0; 3]),
     }
 }
 

@@ -208,6 +208,43 @@ mod tests {
     }
 
     #[test]
+    fn a_tumbling_tree_in_free_fall_has_its_center_of_mass_fall_at_gravity() {
+        use crate::{com_jacobian, link_motions};
+        use rne_math::Vec3;
+        let model = branching_tree(true, 7);
+        let nv = model.nv();
+        let mut rng = Lcg(53);
+        for _ in 0..20 {
+            let mut q: Vec<f64> = (0..nv).map(|_| rng.next()).collect();
+            q[4] *= 0.5;
+            let qd: Vec<f64> = (0..nv).map(|_| 4.0 * rng.next()).collect();
+            // Joint torques are internal: they cannot move the center of mass.
+            let mut tau: Vec<f64> = (0..nv).map(|_| 5.0 * rng.next()).collect();
+            tau[..6].fill(0.0);
+            let qdd = aba(&model, &q, &qd, &tau).expect("aba");
+            let jacobian = com_jacobian(&model, &q).expect("jacobian");
+            let motions = link_motions(&model, &q, &qd).expect("motions");
+            let (mut mass, mut acceleration) = (0.0, Vec3::ZERO);
+            for (index, motion) in motions.iter().enumerate() {
+                if let Some(inertia) = model.link_inertia(index) {
+                    acceleration += motion.point_bias_acceleration_m_s2(inertia.center_of_mass_m)
+                        * inertia.mass_kg;
+                    mass += inertia.mass_kg;
+                }
+            }
+            acceleration /= mass;
+            for (axis, gravity) in model.gravity_m_s2.to_array().into_iter().enumerate() {
+                let driven: f64 = (0..nv).map(|dof| jacobian.get(axis, dof) * qdd[dof]).sum();
+                let total = acceleration.to_array()[axis] + driven;
+                assert!(
+                    (total - gravity).abs() < 1.0e-8,
+                    "{total} against {gravity}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn a_moving_fixed_base_drives_the_tree_like_a_floating_base_in_that_motion() {
         use crate::{rnea, BaseMotion};
         use rne_math::Vec3;

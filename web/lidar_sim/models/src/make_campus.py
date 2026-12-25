@@ -825,6 +825,19 @@ def auto(m,kind):
         B(milk,2.238,.593*s,waist-.202,.073,.413,.097)
         B(tail,-2.201,.574*s,waist-.228,.112,.463,.191)
         B(sun,-2.254,.659*s,waist-.203,.038,.185,.048)
+    # Door seams, wheel arches, wipers, a filler flap, the exhaust and an aerial.
+    for s in signs:
+        for x in ((-1.13,-.33,.63) if wagon else (-.9,-.26,.63)):
+            rod(black,(x,.887*s,.34),(x,.908*s,waist-.21),.017,.012)
+            rod(black,(x,.908*s,waist-.21),(x,.872*s,waist-.06),.017,.012)
+        rod(black,(-1.02,.89*s,.335),(1.02,.89*s,.335),.05,.03)
+        for x in (-1.435,1.431):
+            arc=[(x+.405*cos(j*pi/8),.9*s,.345+.405*sin(j*pi/8)) for j in range(9)]
+            for a,b in zip(arc,arc[1:]):rod(black,a,b,.05,.035)
+        rod(black,(1.3,.42*s-.2,waist+.02),(1.0,.42*s+.13,waist+(h-waist)*.42),.02)
+    B(iron,-1.62,-.9,waist-.3,.17,.02,.15)
+    branch(steel,(-2.31,-.52,.23),(-2.1,-.52,.24),.036,.036,8)
+    rod(black,(-1.55 if wagon else -.8,0,h-.02),(-1.72 if wagon else -.97,0,h+.2),.018)
     shared("Running gear",running_gear)
     B(black,2.224,0,.48,.058,.812,.269)
     for t in range(3):B(base,2.257,0,.414+.068*t,.023,.747,.022)
@@ -1097,6 +1110,173 @@ def cypress():
                 face(greens[2][j%2+1],a[j-1],b[j],b[j-1])
                 face(greens[2][2],b[j-1],b[j],xyz(.017,.03,h+2.39))
 
+# Street furniture that stands on the pavement (0.13 m up) or the lawns, with its front to local -Y.
+def vending(col):
+    B(iron,0,0,.05,1.0,.7,.1)
+    rounded(col,0,0,.97,1.06,.76,1.74,.05)
+    B(cream,0,-.385,1.33,.94,.03,.86)
+    B(black,0,-.39,.42,.72,.03,.2)
+    B(iron,.36,-.395,.74,.16,.03,.2)
+    B(milk,.36,-.415,.79,.1,.02,.05)
+    for j in range(3):
+        z=1.04+.27*j
+        B(iron,0,-.41,z-.03,.9,.05,.02)
+        for i in range(8):
+            m=[red,aqua,sun,navy,cream,teal,gold][(i*3+j*2)%7]
+            C(m,-.385+.11*i,-.425,z+.08,.032,.19,7,.026)
+        for i in range(4):B(sun,-.33+.22*i,-.4,z-.06,.09,.02,.03)
+def shelter():
+    # Glazed on three sides; the front faces the road.
+    for s in signs:
+        for y in (-.55,.55):B(iron,1.95*s,y,1.25,.08,.08,2.5)
+        B(clear,1.95*s,0,1.3,.03,.98,1.75)
+    for i in range(3):B(clear,-1.28+1.28*i,.55,1.3,1.2,.03,1.75)
+    for i in (1,2):B(iron,-1.95+1.3*i,.55,1.25,.06,.06,2.5)
+    B(iron,0,.55,.4,3.86,.06,.05)
+    rounded(iron,0,-.05,2.56,4.25,1.65,.12,.1)
+    B(milk,0,-.05,2.49,3.3,.16,.03)
+    B(oak,-.35,.28,.47,2.5,.36,.06)
+    for x in (-1.4,.7):B(iron,x,.28,.22,.07,.3,.44)
+    B(teal,1.5,.44,1.35,.72,.1,1.35)
+    panel(cream,1.5,.38,1.35,.62,1.2)
+    for j in range(5):panel(navy,1.5,.375,1.75-.18*j,.48,.04)
+    C(steel,-2.45,-.6,1.35,.035,2.7,8)
+    branch(blue,(-2.45,-.65,2.5),(-2.45,-.6,2.5),.26,.26,16)
+    label('BUS',-2.45,-.67,2.5,.17,sign)
+def postbox():
+    B(iron,0,0,.3,.14,.14,.6)
+    rounded(red,0,0,.98,.5,.42,.76,.07)
+    rounded(red,0,0,1.38,.54,.46,.05,.08)
+    B(black,0,-.215,1.2,.34,.02,.045)
+    B(cream,0,-.215,.9,.24,.02,.2)
+def hydrant():
+    C(red,0,0,.05,.17,.1,10)
+    C(red,0,0,.38,.11,.58,10)
+    C(red,0,0,.72,.14,.1,10,.05)
+    for s in signs:branch(red,(0,0,.5),(.2*s,0,.5),.06,.06,8)
+    branch(steel,(0,0,.42),(0,-.2,.42),.08,.08,8)
+def meter():
+    C(iron,0,0,.55,.035,1.1,8)
+    rounded(steel,0,0,1.26,.2,.15,.34,.05)
+    B(black,0,-.08,1.33,.13,.02,.1)
+    B(sun,0,-.08,1.18,.1,.02,.05)
+def cabinet():
+    B(crete,0,0,.06,1.34,.54,.12)
+    B(teal,0,0,.72,1.24,.46,1.2)
+    B(teal,0,0,1.35,1.32,.54,.06)
+    for s in signs:
+        B(iron,.03*s,-.235,.72,.012,.02,1.1)
+        for j in range(5):B(iron,.31*s,-.237,.96+.05*j,.36,.02,.018)
+        B(steel,.09*s,-.245,.7,.03,.03,.14)
+def notices(txt):
+    for s in signs:B(iron,.8*s,0,1.0,.08,.08,2.0)
+    B(iron,0,0,1.38,1.6,.09,1.02)
+    B(teal,0,0,2.0,1.76,.3,.07)
+    for a in (0,180):
+        with at(a=a):
+            panel(cream,0,-.05,1.38,1.5,.92)
+            for i in range(4):
+                panel([red,sun,aqua,navy][(i+a//90)%4],-.55+.36*i,-.056,1.32-.05*(i%2),.29,.42)
+            label(txt,0,-.06,1.73,.12,navy)
+def picnic():
+    for i in range(5):B(oak,0,-.3+.15*i,.74,1.8,.13,.05)
+    for s in signs:
+        for i in range(2):B(oak,0,s*(.66+.15*i),.45,1.8,.13,.05)
+        x=.62*s
+        B(oak,x,0,.68,.08,.7,.08);B(oak,x,0,.39,.08,1.7,.08)
+        for t in signs:rod(oak,(x,.25*t,.7),(x,.68*t,0),.08)
+def easel(txt):
+    for t in signs:
+        rod(iron,(-.29,t*.24,.02),(-.29,t*.02,1.06),.035);rod(iron,(.29,t*.24,.02),(.29,t*.02,1.06),.035)
+        F(black,*[(x*t,-t*y,z) for x,y,z in ((-.27,.225,.14),(.27,.225,.14),(.27,.04,1.02),(-.27,.04,1.02))])
+    with at(0,-.145,.72):label(txt,0,0,0,.15,cream)
+def recycling():
+    for i,m in enumerate((aqua,sun,navy)):
+        x=-.6+.6*i
+        rounded(iron,x,0,.5,.54,.52,1.0,.06)
+        rounded(m,x,0,1.04,.56,.54,.1,.07)
+        B(m,x,-.265,.62,.4,.02,.34)
+        B(black,x,-.28,.9,.26,.02,.08)
+def cone():
+    B(black,0,0,.02,.38,.38,.04)
+    C(stop,0,0,.38,.145,.7,10,.03)
+    C(sign,0,0,.44,.115,.13,10,.093)
+def barricade():
+    for s in signs:
+        for t in signs:rod(iron,(.66*s,.25*t,0),(.66*s,0,1.0),.045)
+    for z in (.62,.9):
+        for i in range(7):B(stop if i%2 else sign,-.66+.22*i,-.045*(1.2-z)/.3,z,.22,.03,.18)
+def roadworks():
+    # An open trench by the kerb, its spoil, and what keeps the traffic off it.
+    B(black,0,0,.012,2.6,.9,.02)
+    for i in range(7):
+        t=i*2.4
+        cluster([soil]*4,-.2+.5*cos(t),.95+.2*sin(t),.14,.42,.3,.2,5)
+    for s in signs:
+        with at(1.75*s,0,a=90*s):barricade()
+        for y in (-.72,.6):
+            with at(1.35*s,y):cone()
+    with at(0,-.72):cone()
+def scooter(m):
+    for x in (-.58,.6):
+        branch(rubber,(x,-.05,.22),(x,.05,.22),.22,.22,14)
+        branch(steel,(x,-.06,.22),(x,.06,.22),.12,.12,8)
+    B(m,0,0,.27,.62,.3,.08)
+    rounded(m,-.45,0,.5,.66,.3,.36,.1)
+    rounded(black,-.38,0,.73,.66,.27,.1,.09)
+    F(m,(.3,-.19,.3),(.3,.19,.3),(.44,.15,.86),(.44,-.15,.86))
+    F(m,(.33,.19,.3),(.33,-.19,.3),(.47,-.15,.86),(.47,.15,.86))
+    rod(iron,(.6,0,.25),(.42,0,.98),.06)
+    rod(black,(.42,-.3,1.0),(.42,.3,1.0),.035)
+    B(milk,.5,0,.86,.08,.16,.12);B(tail,-.8,0,.56,.04,.16,.07)
+    rounded(iron,-.72,0,.86,.28,.32,.26,.05)
+def bicycle(m):
+    cycle(m)
+    rod(iron,(-.11,.05,.44),(-.2,.24,.14),.025)
+
+FURNITURE=[ # what, its contact shadow, arguments, places (x, y, turned by)
+    (vending,(1.25,1.0,.5),(red,),[(13.12,35.35,0),(53.1,72.75,180),(-3.7,46.5,90)]),
+    (vending,(1.25,1.0,.5),(navy,),[(14.27,35.35,0),(54.25,72.75,180),(-3.7,47.65,90)]),
+    (shelter,(4.4,1.8,.45),(),[(70,0,180),(100.35,53,-90)]),
+    (postbox,(.8,.7,.5),(),[(63,10.7,0),(89.4,57,90)]),
+    (hydrant,(.6,.6,.45,True),(),[(40.4,9.6,0),(90.6,69.5,90),(11,74.6,180),(11.3,27,-90),(74,9.6,0)]),
+    (meter,(.4,.4,.4,True),(),[(26,.55,180),(52,.55,180),(80.3,.55,180),(99.4,24.2,-90),(99.4,45.1,-90),(47,89.4,0),(74.6,89.4,0)]),
+    (cabinet,(1.5,.8,.5),(),[(66.7,14.6,0),(87.8,66.5,90),(30.2,16,90),(35.8,77.7,180)]),
+    (notices,(1.9,.5,.4),('NEWS',),[(31,33.7,0),(63.2,31.5,20),(26.6,54.9,0)]),
+    (picnic,(2.1,1.9,.4),(),[(29,46.4,15),(25.4,40.2,80),(64.6,42.4,-20),(68.4,46,60),(29.7,64.7,40),(33.4,73,0),(36,26,70),(60.2,23.6,10)]),
+    (easel,(.8,.7,.4),('CAFE',),[(17,52.6,0),(8.95,35.3,-90),(32,41.6,90)]),
+    (easel,(.8,.7,.4),('OPEN',),[(23,12.4,0),(55.2,10.6,0)]),
+    (recycling,(2.0,.8,.5),(),[(33,9.75,0),(89.6,69,90),(44.4,80.2,180),(59.7,40.4,90)]),
+    (roadworks,(3.6,2,.3),(),[(97.5,29.7,90)]),
+    (scooter,(1.7,.6,.45),(red,),[(64,2.2,80)]),
+    (scooter,(1.7,.6,.45),(cream,),[(65.1,2.2,84)]),
+    (scooter,(1.7,.6,.45),(aqua,),[(66.2,2.2,78)]),
+    (bicycle,(1.7,.4,.35),(navy,),[(30.6,12.6,4),(62.9,57.4,95),(20.6,37.5,88)]),
+    (bicycle,(1.7,.4,.35),(sun,),[(30.8,13.3,-3),(63.5,57.6,88),(21.3,37.4,93)]),
+    (bicycle,(1.7,.4,.35),(red,),[(64.1,57.4,91),(22,37.5,87),(73.6,34.2,8)]),
+]
+def furniture():
+    global section
+    for i,(build,shadow,args,places) in enumerate(FURNITURE):
+        section='Furniture'
+        for x,y,a in places:
+            road=build in (roadworks,scooter)
+            with at(x,y,0 if road else .13,a):
+                shade(0,0,*shadow)
+                shared('%s %d'%(build.__name__,i),build,*args)
+def sprays():
+    # Loose twigs all over the avenue crowns, so that they are not smooth lumps.
+    global section
+    section='Avenue trees'
+    for i,(x,y,r,lo,w,h) in enumerate(trees):
+        if i in (3,5,7,11,13):continue
+        pal=greens[[2,1,0,3,0,1,4,3,2,0,1,0,3,0][i]]
+        for j in range(70):
+            u,t=uniform(-.55,1),uniform(0,2*pi)
+            d=w*uniform(.82,.98)*(1-u*u)**.5*(.78 if i==6 else 1)
+            size=uniform(.13,.24)
+            cluster(pal,x+d*cos(t),y+d*sin(t),lo+h*(.5+.42*u),size,size,size*.8,3)
+
 if __name__=='__main__':
     section='Loop and landscape'
     terrain()
@@ -1105,4 +1285,7 @@ if __name__=='__main__':
     parking()
     site()
     landmarks()
+    # Last, so that the random numbers of what is above stay the same.
+    furniture()
+    sprays()
     write()

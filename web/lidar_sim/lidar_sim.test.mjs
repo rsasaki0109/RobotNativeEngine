@@ -169,6 +169,57 @@ function* along(path) {
   }
 }
 
+test('meshes put together for drawing: the same triangles in the same places, in fewer meshes', async () => {
+  const THREE = await import('./vendor/three.js');
+  const { batch } = await import('./batch.js');
+  const material = (name, transparent = false) => new THREE.MeshStandardMaterial({ name, transparent });
+  const [steel, oak, glass, tile] = [material('steel'), material('oak'), material('glass', true), material('ceiling')];
+  const root = new THREE.Group();
+  root.position.set(3, 1, 2);  // the batch is in the root's own frame
+  const add = (geometry, mat, place, parent = root) => {
+    const mesh = new THREE.Mesh(geometry, mat);
+    mesh.position.set(...place);
+    parent.add(mesh);
+    return mesh;
+  };
+  const box = new THREE.BoxGeometry(1, 2, 3);  // shared, as the models' cars and trees are
+  add(box, steel, [1, 1, 1]);
+  add(box, steel, [5, 1, 1]).rotation.y = 0.7;
+  const turned = new THREE.Group();
+  turned.rotation.x = 0.4;
+  root.add(turned);
+  add(box, steel, [9, 1, 1], turned).scale.set(-1, 1, 2);  // mirrored
+  add(box, steel, [500, 1, 1]);  // too far away to go with them
+  add(box, oak, [1, 1, 5]);
+  add(box, glass, [2, 1, 1]);
+  add(box, glass, [3, 1, 1]);
+  add(box, tile, [2, 9, 1]).visible = false;
+  // Every drawn triangle: its material, corners and which way it faces.
+  const triangles = () => {
+    const out = [];
+    root.updateMatrixWorld(true);
+    root.traverseVisible((o) => {
+      if (!o.isMesh) return;
+      const { position, normal } = o.geometry.attributes;
+      const index = o.geometry.index.array;
+      const mirrored = o.matrixWorld.determinant() < 0;
+      for (let i = 0; i < index.length; i += 3) {
+        const p = [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(position, index[i + k]).applyMatrix4(o.matrixWorld));
+        const face = p[1].clone().sub(p[0]).cross(p[2].clone().sub(p[0])).normalize().multiplyScalar(mirrored ? -1 : 1);
+        const n = new THREE.Vector3().fromBufferAttribute(normal, index[i]).transformDirection(o.matrixWorld.clone().invert().transpose());
+        assert.ok(face.dot(n) > 0.99, `${o.material.name}: a triangle faces away from its normal`);
+        const corners = p.map((v) => v.toArray().map((x) => (Math.round(x * 1000) + 0) / 1000).join(',')).sort();
+        out.push(`${o.material.name} ${corners.join(' ')}`);
+      }
+    });
+    return out.sort();
+  };
+  const before = triangles();
+  assert.deepEqual(batch(root), { before: 7, after: 5 });
+  assert.deepEqual(triangles(), before);
+  assert.ok(root.children.some((o) => o.material === tile && !o.visible), 'what was hidden stays hidden');
+});
+
 test('the surfaces drawn on the models: every rule has its shader and finds a material', async () => {
   const { SURFACES, CODE, surfaceOf } = await import('./surface.js');
   const names = new Set();
