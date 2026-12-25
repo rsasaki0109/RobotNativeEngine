@@ -41,7 +41,8 @@ change.
 ## Montage (outside the catalog)
 
 The montage at the top of the README, `rne-montage.webp` / `.mp4` / `.png`, is
-cut from captures already in `docs/media` by
+cut from captures already in `docs/media` (those in `takes/` are stretches of
+`--film` runs of examples 129, 166, 167 and 168) by
 [`tools/make_readme_montage.py`](../tools/make_readme_montage.py), which lists
 every shot, crop and speed-up. It renders nothing itself. Captures made from
 non-commercial data (KITTI, OverMaps360) are kept out of it. The apartment shot
