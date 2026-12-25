@@ -149,6 +149,19 @@ The pieces underneath, each with its own GIF in the docs:
 
 ## G1 locomotion
 
+![A Unitree G1 crosses stepping posts over dark water in an arena, leaps a gap, jumps up and down between blocks, walks a narrow beam and presses a button](media/g1-parkour.gif)
+
+*A G1 on a parkour course, moved by its motors alone: 34 kg, with the torque,
+speed and joint limits of its URDF. Every 2 ms one least-squares problem turns
+balance, foot, trunk and arm tasks into joint torques. It crosses six uneven
+posts with its feet within 3 mm of their marks, leaps 0.82 m, jumps up 0.18 m
+and down 0.30 m with its feet within 6.4 cm, and walks a 22 cm beam. How to
+make each jump (fifteen numbers) was searched for in simulation. The motors
+reach their full torque, and at most 84% of their speed; for a few
+milliseconds after a landing the ground turns an ankle faster than its motor
+could. The course is known in advance, not seen.
+[source](../examples/167_g1_parkour/main.rs)*
+
 ![The official Unitree G1 completing a backflip in native RoboSim/Rapier dynamics and landing on its feet](media/unitree-g1-robosim-native-backflip.gif)
 
 *A full backflip in native RoboSim/Rapier: 62.5 µs step, 21 convex body colliders with self-collision, bounded joint effort and gravity only — no imposed base trajectory, no root wrench, no RL. It lands on its feet and is still standing 15 s later. Peak joint speed is 1.039x the URDF rating, under the unchanged 1.05 gate.*
@@ -175,6 +188,33 @@ conditions it was trained in. A constant 1e-6 N·m of extra hip-yaw torque
 tips it over, so it cannot yet be steered or stopped. This is a
 stability-and-direction claim, not a navigation one. Details:
 [docs/G1_LOCOMOTION.md](G1_LOCOMOTION.md).
+
+## Dog and humanoid
+
+![A Unitree G1 presses a button that lowers a gate for a Go2, which trots to a floor plate; posts rise from the water for the G1, which crosses them and opens the last gate for the dog](media/dog-and-humanoid.gif)
+
+*A Go2 and a G1 cross a course that neither can cross alone. The G1's button
+lowers the dog's gate; the G1's posts stay above water only while the dog
+stands on its plate; the second button lets the dog go on. Each robot only
+waits for the course to change. The fingertip came down 9 mm from the middle
+of both buttons, and the dog's trunk never tilted more than 0.8 degrees, over
+its 5 cm steps included. The robots read their state and the course from the
+simulator.
+[source](../examples/168_dog_and_humanoid/main.rs)*
+
+The dog's trot is under the same whole-body control as the G1. Beside the
+spring trot of example 126, at the speed that one is used for
+(`168_go2_trot_comparison`):
+
+| | Spring trot, 0.25 m/s | Whole body, 0.25 m/s | Whole body, 0.5 to 1.0 m/s |
+| --- | ---: | ---: | ---: |
+| Trunk tilt, deg rms | 3.74 | 0.19 | 0.21 |
+| Height ripple, mm rms | 1.37 | 1.63 | 2.13 |
+| Speed error, m/s rms | 0.013 | 0.019 | 0.060 |
+| Standing foot slip, m/s rms | 0.005 | 0.038 | 0.041 |
+
+The trunk is far steadier and the speed range wider; the feet slip more, mostly
+as they land and leave.
 
 ## Logistics across floors
 

@@ -1,0 +1,32 @@
+[package]
+name = "g1_parkour"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+png = { workspace = true }
+rne_ai = { workspace = true }
+rne_core = { workspace = true }
+rne_dynamics = { workspace = true }
+rne_ecs = { workspace = true }
+rne_math = { workspace = true }
+rne_physics = { workspace = true }
+rne_render = { workspace = true }
+rne_render_wgpu = { workspace = true, features = ["viewer"] }
+rne_robot = { workspace = true }
+rne_wbc = { workspace = true }
+rne_world = { workspace = true }
+
+[[example]]
+name = "167_g1_parkour"
+path = "main.rs"
+test = true

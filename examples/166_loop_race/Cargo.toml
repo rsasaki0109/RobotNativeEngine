@@ -18,3 +18,4 @@ rne_render_wgpu = { workspace = true, features = ["viewer"] }
 [[example]]
 name = "166_loop_race"
 path = "main.rs"
+test = true

@@ -1,0 +1,109 @@
+# Written by `cargo run -p g1_parkour --example 167_g1_parkour -- --write-scene`.
+[world]
+gravity_m_s2 = [0.0, -9.81, 0.0]
+seed = 167
+
+# The ground is the bottom of the pool.
+[ground]
+enabled = true
+
+[[robots]]
+path = "../robots/unitree_g1_fused.rne.robot.toml"
+
+[[objects]]
+name = "start_deck"
+translation_m = [-0.330, 0.720, 0.000]
+visual = { shape = "box", size_m = [1.140, 0.160, 1.600], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [1.140, 0.160, 1.600] }
+friction = 1.0
+
+[[objects]]
+name = "post_0"
+translation_m = [0.420, 0.400, -0.130]
+visual = { shape = "box", size_m = [0.280, 0.800, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.280, 0.800, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "post_1"
+translation_m = [0.720, 0.420, 0.130]
+visual = { shape = "box", size_m = [0.280, 0.840, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.280, 0.840, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "post_2"
+translation_m = [1.020, 0.440, -0.130]
+visual = { shape = "box", size_m = [0.280, 0.880, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.280, 0.880, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "post_3"
+translation_m = [1.320, 0.460, 0.130]
+visual = { shape = "box", size_m = [0.280, 0.920, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.280, 0.920, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "post_4"
+translation_m = [1.620, 0.440, -0.130]
+visual = { shape = "box", size_m = [0.280, 0.880, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.280, 0.880, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "post_5"
+translation_m = [1.920, 0.415, 0.130]
+visual = { shape = "box", size_m = [0.280, 0.830, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.280, 0.830, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "second_deck"
+translation_m = [2.450, 0.720, 0.000]
+visual = { shape = "box", size_m = [0.780, 0.160, 1.300], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.780, 0.160, 1.300] }
+friction = 1.0
+
+[[objects]]
+name = "island"
+translation_m = [3.515, 0.400, 0.000]
+visual = { shape = "box", size_m = [0.430, 0.800, 0.900], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.430, 0.800, 0.900] }
+friction = 1.0
+
+[[objects]]
+name = "upper_island"
+translation_m = [4.205, 0.490, 0.000]
+visual = { shape = "box", size_m = [0.370, 0.980, 0.900], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.370, 0.980, 0.900] }
+friction = 1.0
+
+[[objects]]
+name = "lower_deck"
+translation_m = [5.190, 0.600, 0.000]
+visual = { shape = "box", size_m = [0.780, 0.160, 1.300], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.780, 0.160, 1.300] }
+friction = 1.0
+
+[[objects]]
+name = "beam"
+translation_m = [6.370, 0.620, 0.000]
+visual = { shape = "box", size_m = [1.500, 0.120, 0.220], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [1.500, 0.120, 0.220] }
+friction = 1.0
+
+[[objects]]
+name = "last_deck"
+translation_m = [7.810, 0.600, 0.000]
+visual = { shape = "box", size_m = [1.300, 0.160, 1.600], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [1.300, 0.160, 1.600] }
+friction = 1.0
+
+[[objects]]
+name = "pedestal"
+translation_m = [8.180, 1.110, 0.130]
+visual = { shape = "box", size_m = [0.240, 0.860, 0.240], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.240, 0.860, 0.240] }
+friction = 1.0
