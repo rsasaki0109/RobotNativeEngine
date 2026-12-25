@@ -5,6 +5,7 @@ import * as THREE from './vendor/three.js';
 import { OrbitControls, GLTFLoader } from './vendor/three.js';
 import * as share from './share.js';
 import { Look } from './look.js';
+import { batch } from './batch.js';
 import { Robot, Crowd } from './robots.js';
 
 const { SCENES, PLATFORMS, withFittings, startOf } = self.LidarSimScenes;
@@ -229,6 +230,7 @@ async function setModel(name, buffer, source, id) {
     const names = [o.name, ...[].concat(o.material || []).map((mat) => mat.name)];
     if (names.some((n) => /ceiling|roof/i.test(n || ''))) o.visible = false;
   });
+  if (source === 'bundled') batch(gltf.scene);
   modelGroup.add(gltf.scene);
   model = { name, buffer, mesh, source };
   $('model').value = source;
@@ -1145,18 +1147,29 @@ function resize() {
     drawChart();
   }
 }
-// Shadows, reflections and surface detail: on until the user turns them off, or drawing is slow.
+// When drawing is slow the view first gets coarser on dense screens, where a finer picture shows
+// least, down to one pixel per CSS pixel. Then the shadows, reflections and surface detail go,
+// unless the user has set them.
+const SMOOTH_FPS = 25;
+const SLOW_FPS = 10;
+const WATCH_MS = 4000;
 let richChosen = false;
 let slowSince = null;
 let framesSince = 0;
 $('rich').addEventListener('change', () => { richChosen = true; $('rich-note').textContent = ''; look.setRich($('rich').checked); });
 function watchSpeed(t) {
-  if (richChosen || !look.rich || !model || modelBusy || document.hidden) { slowSince = null; return; }
+  const coarser = renderer.getPixelRatio() > 1;
+  const plainer = !richChosen && look.rich && model;
+  if (!(coarser || plainer) || modelBusy || document.hidden) { slowSince = null; return; }
   if (slowSince === null) { slowSince = t + 1500; framesSince = 0; return; }  // past the first frames' compiling
   if (t < slowSince) return;
   framesSince += 1;
-  if (t - slowSince < 4000) return;
-  if (framesSince < 40) {  // under 10 frames a second
+  if (t - slowSince < WATCH_MS) return;
+  const fps = framesSince * 1000 / (t - slowSince);
+  if (fps < SMOOTH_FPS && coarser) {
+    // Half the pixels, or all that can be spared.
+    renderer.setPixelRatio(fps < SLOW_FPS ? 1 : Math.max(1, renderer.getPixelRatio() / 1.4));
+  } else if (fps < SLOW_FPS && plainer) {
     $('rich').checked = false;
     look.setRich(false);
     $('rich-note').textContent = tr('rich_off');
