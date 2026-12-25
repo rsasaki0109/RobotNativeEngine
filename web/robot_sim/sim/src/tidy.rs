@@ -183,6 +183,7 @@ mod tests {
         let kind = |k: usize| Kind {
             name: format!("thing {k}"),
             rgb: k as u32,
+            model: Default::default(),
             size_m: None,
         };
         let mut seen = Perception::new((0..at.len()).map(kind).collect());

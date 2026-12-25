@@ -21,7 +21,7 @@ each motor, or, from a navigation, how fast to walk where.
 - `dwa_nav.py`: an example for `robot_sim` in numpy (A* on the robot's map, a
   dynamic window, and frontiers to explore).
 - `pick_place.py`: an example for `robot_sim` in numpy (finds a cube or a
-  household thing by its colour, grasps it with the arm, puts it down elsewhere,
+  household thing in the camera images, grasps it with the arm, puts it down elsewhere,
   and tidies up; what it does not know the size of it measures, and squeezes by feel).
 - `trot_gait.py`: an example for `legged_sim` in numpy (estimates its speed from
   legs and IMU, and trots with its feet beside the edges it sees).
@@ -167,7 +167,7 @@ class MyPick:
         self.steps = self.run()
     def frame(self, frame):
         self.info = frame.info          # item, arm, gripper, and what a navigation gets
-        self.hand = frame.array("hand") # [48, 48, 3] points or None; "hand_rgb": colours
+        self.hand = frame.array("hand") # [48, 48, 3] points or None; "hand_label": what each is
         if self.info["task"] == "idle":
             return None
         return next(self.steps, {"status": "done"})
@@ -317,7 +317,7 @@ messages are little-endian.
      joint angles, and `carry_hand`, where the hand is in the pose `carry`),
      `gripper` (`max_gap_m`, and `force_n`, the least and the most a finger
      squeezes with), `hand_camera` (`width`, `height`, `range_max_m`), and
-     `items`: each thing's `name`, colour as `rgb`, and a cube's edge `size_m`;
+     `items`: each thing's `name`, main colour as `rgb`, and a cube's edge `size_m`;
      `null` for other shapes.
    - `legged_sim`: `imu` (with the noise of one sample and the standard deviation
      of the biases), `rates_hz` and `default_rate_hz`, the noise of the
@@ -434,7 +434,13 @@ The JSON object of kind 3 in `robot_sim`:
 - `depth_rgb` (`|u1`, `[40, 64, 3]`), `hand` (`<f4`, `[48, 48, 3]`) and `hand_rgb`
   (`|u1`, `[48, 48, 3]`): for the arm, with every `depth`. The colours of its
   pixels, and the hand camera's points and colours, also in the base's frame. The
-  colours are those of the surfaces, without light and shade.
+  colours are what a camera sees: in the light, tinted by the lamps, with noise, and with
+  the things' markings. Compare them with some tolerance, or use the labels.
+- `depth_label` (`|u1`, `[40, 64]`) and `hand_label` (`|u1`, `[48, 48]`): for the arm, with
+  the images. What RNE's detector takes each pixel for: 0 for nothing to pick
+  up, 1 and up for the `items` of the start message in their order, 254 for something
+  small it is not sure of, and 255 for what the hand holds. It can be wrong. A program that
+  has its own detector leaves them alone.
 - `map` (`|i1`, `[rows, columns]`): when it has changed, at most twice a second.
   0 free, 100 occupied, -1 unknown, as a ROS `OccupancyGrid`; rows go up in y. The
   page's SLAM with the depth camera's obstacles on top, but without things lower

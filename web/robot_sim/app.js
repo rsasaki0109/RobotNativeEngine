@@ -7,6 +7,7 @@ import {
   PlaneGeometry, Points, PointsMaterial, Raycaster, RingGeometry, MeshBasicMaterial, Scene, SphereGeometry,
   SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from './vendor/three.js';
+import { THINGS, drawThing } from './things.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -25,7 +26,7 @@ const JA = {
   j_grasping: '{item}をつかんでいます', j_lifting: '{item}を持ち上げています', j_place_approaching: '{item}を置き場所へ運んでいます',
   j_place_looking: '空いている平らな場所を探しています', j_placing: '{item}を置いています', j_retreating: 'アームを戻しています',
   j_done: '完了', j_failed: '失敗: ', j_none: 'なし', j_held: '持っている物', j_tidy: '片付け {n}/{of}: ',
-  things: '拾う物', 'th-cubes': '色つきのキューブ', 'th-household': '日用品', 't-force': '握る力', 't-crushed': 'つぶれた物',
+  things: '拾う物', 'th-cubes': '色つきのキューブ', 'th-household': '日用品', 't-force': '握る力', 't-crushed': 'つぶれた物', 't-seen': '見分けた物と確かさ',
   'kind-things': '日用品', b_tidied: '片付けた数', b_crushed: 'つぶした数', o_tidied: '{of} 個のうち {n} 個', o_crushed: 'つぶした: {what}',
   'take-can': '缶を拾う', 'take-paper-cup': '紙コップを拾う', 'take-sponge': 'スポンジを拾う', 'take-ball': 'ボールを拾う', 'take-banana': 'バナナを拾う', 'take-snack-box': 'お菓子の箱を拾う',
   'take-bottle': 'ペットボトルを拾う', 'take-cup': 'コップを拾う', 'tidy-five': '5 個を片付ける', 'tidy-all': '8 個全部を片付ける', 'office-tidy': '4 個全部を片付ける',
@@ -244,7 +245,6 @@ $('bench-save').onclick = () => {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
-const THINGS = ['can', 'bottle', 'cup', 'snack box', 'ball', 'sponge', 'banana', 'paper cup'];
 const itemName = (name) => (lang === 'ja' && JA[name]) || name;
 $('lang').onclick = () => {
   lang = lang === 'ja' ? 'en' : 'ja';
@@ -365,7 +365,7 @@ function buildScene(desc, layout) {
     group.children[0].traverse((mesh) => {
       if (mesh.isMesh) {
         mesh.geometry.dispose();
-        mesh.material.dispose();
+        for (const material of [mesh.material].flat()) material.dispose();
       }
     });
   }
@@ -373,13 +373,14 @@ function buildScene(desc, layout) {
   bodies = desc.map((body, i) => {
     const group = new Group();
     group.userData.name = body.name;
-    const proxy = new Group();
+    const thing = THINGS.includes(body.name);
+    const proxy = thing ? drawThing(body) : new Group();
     group.add(proxy);
     if (body.name === 'robot base') robotBase = i;
-    const plain = /^(person|office) /.test(body.name) || THINGS.includes(body.name);  // no models: drawn by their colliders
+    const plain = /^(person|office) /.test(body.name);  // no models: drawn by their colliders
     const walls = body.name === 'walls' || body.name === 'office walls';
     if (!body.dynamic && !walls) surfaces.push(proxy);
-    for (const part of body.parts) {
+    for (const part of thing ? [] : body.parts) {
       const [a, b, c] = part.size;
       let geometry;
       if (part.kind === 'box') geometry = new BoxGeometry(2 * a, 2 * b, 2 * c);
@@ -403,7 +404,7 @@ function buildScene(desc, layout) {
       proxy.add(mesh);
     }
     scene.add(group);
-    if (plain) return group;
+    if (plain || thing) return group;
     model(body.name).then((root) => {
       if (!root || !group.parent) return; // failed or replaced by Restart
       const visual = root.clone();
@@ -465,6 +466,7 @@ function showSeen(objects) {
       seenMarkers.set(o.name, ring);
     }
     ring.visible = !!o.at && !o.held;
+    ring.material.opacity = 0.25 + 0.65 * o.sure;  // faint while it is not sure
     if (o.at) ring.position.set(o.at[0], o.at[1], o.at[2] + 0.04);
   }
 }
@@ -763,6 +765,8 @@ function showStatus(s) {
   $('v-force').textContent = s.gripper_closed ? `${fmt(s.grip_force_n, 0)} N` : '–';
   $('r-crushed').hidden = !s.crushed.length;
   $('v-crushed').textContent = s.crushed.map(itemName).join(', ');
+  const seen = s.objects.filter((o) => o.at && !o.held);
+  $('v-seen').textContent = seen.map((o) => `${itemName(o.name)} ${fmt(o.sure * 100, 0)} %`).join(', ') || '–';
   const [job, jobCls] = jobText(s.job);
   // While it tidies up, what it is doing now is in the title above.
   const tidied = s.job && s.job.tidy && t('o_tidied').replace('{n}', s.job.tidy.tidied).replace('{of}', s.job.tidy.of);

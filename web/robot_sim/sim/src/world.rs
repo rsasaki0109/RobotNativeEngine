@@ -5,6 +5,7 @@
 //! separates; each doorway is 1.1 m wide. Table tops stand above the LiDAR's plane, so the
 //! robot's 2D scan sees only their legs, as on a real robot.
 
+use crate::detect::{Model, Pose};
 use crate::people::{Route, APARTMENT_ROUTES};
 use crate::physics::{cuboid, groups, upright_cylinder, Physics, Rgb, ENV, OBJECT};
 use crate::things::Things;
@@ -42,8 +43,10 @@ pub struct Item {
     pub size_m: Option<f32>,
     /// Its height as it was put there, metres.
     pub height_m: f32,
-    /// Its colour, which is how the robot tells it apart.
+    /// Its main colour.
     pub rgb: Rgb,
+    /// What the robot knows of its kind, to tell it apart.
+    pub model: Model,
     /// Static friction between it and the finger pads.
     pub grip: f32,
     /// Squeezed harder than this, in N, it is crushed; and whether it has been.
@@ -405,6 +408,14 @@ fn item(physics: &mut Physics, name: &str, at: [f32; 2], height_m: f32, rgb: Rgb
         size_m: Some(size),
         height_m: size,
         rgb,
+        model: Model {
+            above: Vec::new(),
+            colors: vec![(rgb, 1.0)],
+            poses: vec![Pose {
+                high: [0.9 * size, 1.1 * size],
+                across: [0.9 * size, 1.5 * size],
+            }],
+        },
         grip: 0.9,
         crush_n: None,
         crushed: false,

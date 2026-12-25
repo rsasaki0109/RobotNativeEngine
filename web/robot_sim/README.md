@@ -100,11 +100,19 @@ controls.
     until none is left.
 - **Pick and place** (`sim/src/perception.rs`, `sim/src/manip.rs`) uses the
   same sensors and map. Nothing is told where the things are.
-  - **Perception:** pixels of a cube's colour in the depth or hand camera give
-    its position in the map frame. Seen from above, that is the centre of its
-    top face; from the side, the centroid of what is visible, pushed half a cube
-    along the ray. It remembers each cube where it last saw it. Up close, the
-    hand camera fits the top face: its centre, and the turn of its sides.
+  - **Telling things apart** (`sim/src/detect.rs`): in every image of the depth and the
+    hand camera, the floor and other wide level surfaces are taken out, and the rest is
+    split where it is not connected in space, or by colour where a thing cannot be
+    told from the wall behind it. What is small enough to pick up is compared with what
+    the robot knows of each kind: its colours, in whatever light, and about how high
+    and wide it is (within 18 % for household things), whichever way it lies. The
+    result is how likely each kind is, and something else.
+  - **Remembering** (`sim/src/perception.rs`): one image can mislead, above all from afar,
+    where a thing is a few pixels. What the images say of one place on the map
+    adds up, and the robot takes something for a cube only when that is likelier than
+    60 %. A mistake is put right by looking on, and what is no longer where it was is
+    forgotten. The page shows how sure the robot is. Up close, the hand camera
+    fits a cube's top face: its centre, and the turn of its sides.
   - **Search:** turn on the spot, explore, then visit the patches of floor the
     camera has not looked at yet. While searching, the arm holds the hand
     camera high (*scan* pose), so it sees over table tops, which the base's
@@ -131,8 +139,8 @@ controls.
   - **Carry:** the hand above the front of the base, inside its footprint and
     above table tops, so that nothing the base clears can catch it.
 - **Household things** (`sim/src/grasp.rs`, and the same `manip.rs`) have no known
-  size or shape. The robot tells which is which by its colour, which stands in for
-  a detector; everything else about them it measures:
+  size or shape. The robot knows how each kind usually looks, which tells it which is
+  which; everything it needs to grasp one it measures:
   - **Measuring:** in the hand camera's points it finds the surface, and what
     stands up from it near the place looked at. The smallest box around the part
     that the fingers would reach gives its middle, its narrow and long side and
@@ -197,7 +205,7 @@ and loop closures, distance driven, and bumps into furniture. The map shows:
 - the true pose and the estimate;
 - the cubes where the robot saw them, and the place asked for.
 
-The camera images are coloured by what each pixel hit and shaded by range.
+The camera images show the colours the robot gets, darker the further away.
 
 ## Run your own navigation
 
@@ -441,6 +449,8 @@ The artwork only affects the orbit view.
   `web/vio_sim`. `sim/src/own.rs` makes the frames and takes the answers.
 - `sim/src/things.rs`, `grasp.rs`, `tidy.rs`: the household things, measuring and taking
   them, and tidying up.
+- `sim/src/look.rs`, `detect.rs`, `perception.rs`: what things look like to a camera, telling
+  them apart, and remembering them. `things.js` draws the household things, without files.
 - `bench.js`: the evaluation's tasks and scoring (above), for the page and for
   `bench/run.mjs`, the command line.
 - `worker.js`: runs the simulation in a Web Worker and paces it.
@@ -497,7 +507,8 @@ The tests (`sim/tests/robot_sim.rs`) check that:
   sees them; driving into one counts; the robot gets past them to another room;
 - in the office, the robot gets down the passage to the store without a bump;
 - a run repeats exactly;
-- the depth camera never sees the robot.
+- the depth camera never sees the robot;
+- exploring, the robot takes nothing for a thing that it is not.
 
 `build.sh` does not run wasm-opt, because binaryen 108 breaks wasm-bindgen's
 externref table.
@@ -506,13 +517,16 @@ externref table.
 
 - The robot and its sensors are generic, not a model of a product.
 - The physical gripper and arm retain their simple box links.
-- Objects are recognised by their exact colour. A real robot needs a detector
-  for that, which makes mistakes this one does not.
+- The robot knows the colours and usual sizes of the things beforehand, and there is one
+  of each kind. Its cameras see plain colours and simple markings in changing light, with
+  noise, but no shadows, reflections or fine texture, and nothing else of the same
+  colours and size is lying about: a real detector has a harder time.
 - Cubes are taken from above only, by their known size. A household thing has
   to have a side of under 8 cm, and nothing but tables, boxes and floor around it:
   the robot does not take things out of a heap, a drawer or a shelf.
 - A crushed thing stays as large in the simulation, and is only drawn narrower.
-- The household things have no models, and are drawn as simple shapes.
+- What the page draws of the household things is finer than what the robot's cameras see and
+  its fingers touch: a cup is solid there, and lettering is left out.
 - Pick and place succeeds in nearly every run but not all. Over 36 seeds of
   four fetches each (red cube to the dining table and to the floor, green cube
   to the coffee table, yellow cube to the desk), 142 of 144 runs, natively,

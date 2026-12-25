@@ -3,7 +3,9 @@
 
 pub mod arm;
 pub mod autonomy;
+pub mod detect;
 pub mod grasp;
+pub mod look;
 pub mod manip;
 pub mod office;
 pub mod own;
@@ -271,7 +273,7 @@ fn rgba(d: &sensors::Depth, far_m: f32) -> Vec<u8> {
     let mut out = Vec::with_capacity(d.colors.len() * 4);
     for ((&c, &range), &hit) in d.colors.iter().zip(&d.ranges).zip(&d.hit) {
         let shade = if hit {
-            (1.0 - range / far_m).clamp(0.15, 1.0)
+            (1.0 - range / far_m).clamp(0.35, 1.0)
         } else {
             0.0
         };
