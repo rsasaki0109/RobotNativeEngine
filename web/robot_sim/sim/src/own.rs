@@ -9,6 +9,7 @@ use crate::arm::{self, forward, top_down, within_limits};
 use crate::autonomy::{NavState, Task, MAX_SPEED, MAX_TURN, RESOLUTION_M};
 use crate::manip::{Job, Stage};
 use crate::robot::{ARM_RATE, BASE_Z, FOOTPRINT_R, HALF_SIZE, LIDAR_AT, MAX_GAP_M};
+use crate::robot::{MIN_GRIP_N, STALL_N};
 use crate::sensors::{self, Depth, DEPTH_H, DEPTH_MAX_M, DEPTH_W, WRIST_H, WRIST_W};
 use crate::sim::{Sim, ACCEL, ANG_ACCEL};
 use rne_nav::{GridCoord, Pose2d};
@@ -22,7 +23,7 @@ const MAX_PATH: usize = 2000;
 /// Longest reason or note taken, characters.
 const MAX_TEXT: usize = 200;
 /// The kinds of task there are; a program that names none takes the first two.
-pub const TASKS: [&str; 5] = ["goto", "explore", "pick", "place", "fetch"];
+pub const TASKS: [&str; 6] = ["goto", "explore", "pick", "place", "fetch", "tidy"];
 
 /// What the outside program is asked to do.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,6 +34,11 @@ pub enum OwnTask {
     Explore,
     /// Pick something up, put down what is held, or both; places are map-frame points.
     Job(Job),
+    /// Bring all of some kinds of thing, a bit each, to around a map-frame point.
+    Tidy {
+        at: [f64; 2],
+        wanted: u32,
+    },
 }
 
 impl OwnTask {
@@ -42,6 +48,27 @@ impl OwnTask {
             Self::GoTo(_) => "goto",
             Self::Explore => "explore",
             Self::Job(job) => job.kind(),
+            Self::Tidy { .. } => "tidy",
+        }
+    }
+
+    /// Whether it is one for the arm.
+    pub(crate) fn handles(self) -> bool {
+        matches!(self, Self::Job(_) | Self::Tidy { .. })
+    }
+
+    fn item(self) -> Option<usize> {
+        match self {
+            Self::Job(job) => job.item(),
+            _ => None,
+        }
+    }
+
+    fn place(self) -> Option<[f64; 2]> {
+        match self {
+            Self::Job(job) => job.place(),
+            Self::Tidy { at, .. } => Some(at),
+            _ => None,
         }
     }
 }
@@ -79,6 +106,15 @@ pub enum Grip {
     Open,
     Close,
 }
+
+/// A job's kind, item and place, how it goes, and how often it had to try again.
+pub(crate) type JobState = (
+    &'static str,
+    Option<usize>,
+    Option<[f64; 2]>,
+    Stage,
+    u32,
+);
 
 /// The outside program, while it is connected.
 pub struct Own {
@@ -153,11 +189,9 @@ impl Own {
         self.driving() && self.drive_to.is_some()
     }
 
-    /// The job it is on or has just done, and how that goes.
-    pub(crate) fn job(&self) -> Option<(Job, Stage)> {
-        let OwnTask::Job(job) = self.task else {
-            return None;
-        };
+    /// The job it is on or has just done, and how that goes: its kind, item and place.
+    pub(crate) fn job(&self) -> Option<JobState> {
+        let task = Some(self.task).filter(|task| task.handles())?;
         let stage = match &self.state {
             NavState::Reached => Stage::Done,
             NavState::Failed { reason } => Stage::Failed {
@@ -167,7 +201,7 @@ impl Own {
                 note: self.note.clone(),
             },
         };
-        Some((job, stage))
+        Some((task.kind(), task.item(), task.place(), stage, 0))
     }
 }
 
@@ -188,7 +222,11 @@ pub struct Reply {
     /// Where to move the arm: its joints (radians), or the hand. It goes on there by itself.
     pub arm: Option<[f32; 5]>,
     pub hand: Option<Hand>,
+    /// The hand's pitch below the horizontal when `hand` places it, radians: down if not given.
+    pub pitch: Option<f32>,
     pub gripper: Option<Grip>,
+    /// How hard each finger squeezes from now on, N.
+    pub grip_force_n: Option<f32>,
     /// What it is doing, for the page to show.
     pub note: Option<String>,
 }
@@ -255,6 +293,9 @@ impl Sim {
         if let Some(own) = &mut self.own {
             own.set_task(task);
             self.autonomous = true;
+            if task.handles() && !self.robot.gripper_closed() {
+                self.squeeze_fully();
+            }
         }
     }
 
@@ -363,7 +404,7 @@ impl Sim {
                     "scan": arm::SCAN,
                 },
             },
-            "gripper": { "max_gap_m": MAX_GAP_M },
+            "gripper": { "max_gap_m": MAX_GAP_M, "force_n": [MIN_GRIP_N, STALL_N] },
             "hand_camera": {
                 "width": WRIST_W,
                 "height": WRIST_H,
@@ -395,10 +436,7 @@ impl Sim {
             OwnTask::GoTo(goal) => Some(goal),
             _ => None,
         };
-        let (item, place) = match task {
-            OwnTask::Job(job) => (job.item(), job.place()),
-            _ => (None, None),
-        };
+        let (item, place) = (task.item(), task.place());
         let handles = own.handles();
         let mut info = json!({
             "task": task.kind(),
@@ -413,6 +451,12 @@ impl Sim {
             let joints = self.robot.arm_angles(&self.physics);
             info["item"] = json!(item.map(|k| &self.perception.kinds[k].name));
             info["place"] = json!(place);
+            if let OwnTask::Tidy { wanted, .. } = task {
+                let names = self.perception.kinds.iter().enumerate();
+                info["items"] = (names.filter(|(k, _)| wanted >> k & 1 == 1))
+                    .map(|(_, kind)| kind.name.as_str())
+                    .collect();
+            }
             info["arm"] = json!({
                 "joints": joints,
                 "goal": self.robot.arm_goal(),
@@ -422,6 +466,9 @@ impl Sim {
             info["gripper"] = json!({
                 "closing": self.robot.gripper_closed(),
                 "gap_m": self.robot.gripper_gap(&self.physics),
+                "force_n": self.robot.grip_force(),
+                "pull_n": self.pads.pull_n,
+                "slid_m": self.own_slid_m,
             });
         }
         let mut arrays = Vec::new();
@@ -545,13 +592,22 @@ impl Sim {
         }
         let handles = own.handles();
         self.own_drive_to(reply.drive_to)?;
-        if reply.arm.is_some() || reply.hand.is_some() || reply.gripper.is_some() {
+        let force = reply.grip_force_n;
+        if reply.arm.is_some()
+            || reply.hand.is_some()
+            || reply.gripper.is_some()
+            || force.is_some()
+        {
             if !handles {
-                return Err(
-                    "it moves the arm, but takes no task for it (pick, place, fetch)".into(),
-                );
+                return Err(format!(
+                    "it moves the arm, but takes no task for it ({})",
+                    TASKS[2..].join(", ")
+                ));
             }
-            self.own_arm(reply.arm, reply.hand, reply.gripper)?;
+            self.own_arm(reply.arm, reply.hand.map(|h| (h, reply.pitch)), reply.gripper)?;
+            if let Some(n) = force {
+                self.robot.set_grip_force(Some(n));
+            }
         }
         self.update_trial();
         Ok(())
@@ -604,7 +660,7 @@ impl Sim {
     fn own_arm(
         &mut self,
         joints: Option<[f32; 5]>,
-        hand: Option<Hand>,
+        hand: Option<(Hand, Option<f32>)>,
         gripper: Option<Grip>,
     ) -> Result<(), String> {
         if joints.is_some() && hand.is_some() {
@@ -612,7 +668,10 @@ impl Sim {
         }
         let goal = match (joints, hand) {
             (Some(q), _) => Some(Some(q).filter(within_limits)),
-            (_, Some(hand)) => {
+            (_, Some((Hand::Turned([x, y, z, _]) | Hand::At([x, y, z]), Some(pitch)))) => {
+                Some(arm::hand_out([x, y, z - BASE_Z], pitch))
+            }
+            (_, Some((hand, None))) => {
                 let (at, yaw) = match hand {
                     Hand::Turned([x, y, z, yaw]) => ([x, y, z - BASE_Z], yaw),
                     Hand::At([x, y, z]) => ([x, y, z - BASE_Z], self.keep_roll([x, y])),
@@ -631,7 +690,7 @@ impl Sim {
         }
         if let Some(grip) = gripper {
             self.robot.set_gripper(grip == Grip::Close);
-            self.squeeze_fully();
+            self.feel = None;
             // Whatever the built-in pick and place had in the hand is this program's business now.
             self.perception.held = None;
         }

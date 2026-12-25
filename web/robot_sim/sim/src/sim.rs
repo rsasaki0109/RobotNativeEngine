@@ -72,18 +72,18 @@ pub struct Sim {
     pub autonomy: Autonomy,
     /// The outside program, while one is connected.
     pub own: Option<Own>,
+    /// How far what it holds has slid along the pads, for the outside program.
+    pub(crate) own_slid_m: f32,
     /// How the last drive went.
     pub(crate) trial: Option<Trial>,
-    #[doc(hidden)]
-    pub odom: Odometry,
+    pub(crate) odom: Odometry,
     pub(crate) noise: Noise,
     /// The map frame's pose in the world: where the robot started.
     pub start: Pose2d,
     pub steps: u64,
     /// Manual command (m/s, rad/s) and the ramped command actually sent.
     manual: (f64, f64),
-    #[doc(hidden)]
-    pub sent: (f64, f64),
+    pub(crate) sent: (f64, f64),
     pub autonomous: bool,
     pub lidar_points: Vec<f32>,
     /// The last scan's ranges in metres; infinite for no return.
@@ -153,6 +153,7 @@ impl Sim {
             crushing_s: 0.0,
             autonomy: Autonomy::new(size),
             own: None,
+            own_slid_m: 0.0,
             trial: None,
             odom,
             noise,
@@ -221,6 +222,7 @@ impl Sim {
             let force = feel.update(&self.pads, lifted, dt as f32);
             self.robot.set_grip_force(Some(force));
         }
+        self.own_slid_m += self.pads.slid_m;
         self.crush(dt);
         let at = self.truth();
         self.people.step(&mut self.physics, [at.x_m, at.y_m]);
@@ -255,7 +257,7 @@ impl Sim {
             self.autonomy.drive_around(self.perception.on_floor());
             self.depth = Some(depth);
             self.depth_count += 1;
-            let own_arm = (self.own.as_ref()).is_some_and(|o| matches!(o.task, OwnTask::Job(_)));
+            let own_arm = (self.own.as_ref()).is_some_and(|o| o.task.handles());
             if own_arm {
                 // Its hand camera sees as far as the base's, and onto the map.
                 let wrist = sensors::wrist_far(&self.physics, &self.robot, &mut self.noise);
@@ -514,19 +516,24 @@ impl Sim {
             arm_goal: self.robot.arm_goal(),
             gripper_closed: self.robot.gripper_closed(),
             gripper_gap_m: self.robot.gripper_gap(&self.physics),
+            grip_force_n: self.robot.grip_force(),
             holding: self.held_item().map(str::to_string),
+            crushed: (self.world.items.iter())
+                .filter(|item| item.crushed)
+                .map(|item| item.name.clone())
+                .collect(),
             job: (self.manip.as_ref())
-                .map(|m| (m.job, m.stage.clone(), m.attempts))
-                .or_else(|| {
-                    let (job, stage) = self.own.as_ref()?.job()?;
-                    Some((job, stage, 0))
+                .map(|m| {
+                    let (kind, stage) = (m.job.kind(), m.stage.clone());
+                    (kind, m.item(), m.place(), stage, m.attempts)
                 })
-                .map(|(job, stage, attempts)| {
+                .or_else(|| self.own.as_ref()?.job())
+                .map(|(kind, item, place, stage, attempts)| {
                     let tidy = self.tidy.as_ref();
-                    let place = tidy.map(|t| t.at).or(job.place());
+                    let place = tidy.map(|t| t.at).or(place);
                     JobView {
-                        kind: if tidy.is_some() { "tidy" } else { job.kind() },
-                        item: job.item().map(|k| self.perception.kinds[k].name.clone()),
+                        kind: if tidy.is_some() { "tidy" } else { kind },
+                        item: item.map(|k| self.perception.kinds[k].name.clone()),
                         place: place.map(|at| {
                             let p = self.start.compose(Pose2d::new(at[0], at[1], 0.0));
                             [p.x_m, p.y_m]
@@ -637,7 +644,10 @@ pub struct Status {
     pub arm_goal: [f32; 5],
     pub gripper_closed: bool,
     pub gripper_gap_m: f32,
+    pub grip_force_n: f32,
     pub holding: Option<String>,
+    /// What has been squeezed too hard.
+    pub crushed: Vec<String>,
     pub job: Option<JobView>,
     /// What the robot remembers of each object: where it last saw it (world x, y, height of the
     /// centre), or that it holds it.

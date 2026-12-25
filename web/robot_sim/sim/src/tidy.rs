@@ -3,7 +3,9 @@
 //! knows of first, the nearest first, searches for the rest, and goes back for what did not work
 //! out or has rolled off again.
 
+use crate::autonomy::Task;
 use crate::manip::{Job, Stage};
+use crate::own::OwnTask;
 use crate::perception::Perception;
 use crate::sim::Sim;
 use serde::Serialize;
@@ -103,9 +105,17 @@ impl Sim {
         let wanted = (kinds.iter())
             .map(|kind| names.is_none_or(|names| names.contains(&kind.name)))
             .collect();
-        self.cancel_job();
-        self.tidy = Some(Tidy::new(at, wanted));
-        self.next_thing();
+        self.set_task(Task::Idle);
+        let tidy = Tidy::new(at, wanted);
+        if self.own_takes("tidy") {
+            let wanted = (tidy.wanted.iter().enumerate()).fold(0, |all, (k, &w)| all | u32::from(w) << k);
+            self.start_own(OwnTask::Tidy { at, wanted });
+        }
+        self.tidy = Some(tidy);
+        if !self.own_takes("tidy") {
+            self.autonomous = true;
+            self.next_thing();
+        }
         true
     }
 

@@ -10,7 +10,7 @@
 
   const { BridgeClient, encodeMessage } = client;
   const KIND_ROBOT = 3;
-  const TASKS = ['goto', 'explore', 'pick', 'place', 'fetch'];
+  const TASKS = ['goto', 'explore', 'pick', 'place', 'fetch', 'tidy'];
 
   /** A frame message from RobotSim.ownFrame(): the length of its JSON part, that part, the arrays. */
   function encodeFrame({ seq, timeS, frame }) {
@@ -31,6 +31,8 @@
       ['drive_to', (v) => v === 'explore' || numbers(v, 2, 3), 'two or three finite numbers (x y yaw), or "explore"'],
       ['arm', (v) => numbers(v, 5), 'five finite numbers (rad)'],
       ['hand', (v) => numbers(v, 3, 4), 'three or four finite numbers (x y z yaw)'],
+      ['pitch', (v) => Number.isFinite(v), 'a finite number (rad)'],
+      ['grip_force_n', (v) => Number.isFinite(v), 'a finite number (N)'],
       ['gripper', (v) => v === 'open' || v === 'close', '"open" or "close"'],
       ['note', (v) => typeof v === 'string', 'a string'],
       ['status', (v) => typeof v === 'string', 'a string'],

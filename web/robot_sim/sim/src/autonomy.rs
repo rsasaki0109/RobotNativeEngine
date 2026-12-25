@@ -32,6 +32,8 @@ pub const MAX_TURN: f64 = 1.2;
 const MARGIN_M: f64 = 0.06;
 /// With no way to a goal at that margin, one at this is taken: hardly wider than the robot.
 const TIGHT_MARGIN_M: f64 = 0.01;
+/// With no more room than this to get to at the usual margin, it is shut in by a narrow way.
+const ENCLOSED_M2: f64 = 5.0;
 /// The path is planned again this often.
 const REPLAN_S: f64 = 1.0;
 const GOAL_TOLERANCE_M: f64 = 0.12;
@@ -166,6 +168,8 @@ pub struct Autonomy {
     looking: bool,
     /// The way there is planned and driven at [`TIGHT_MARGIN_M`].
     tight: bool,
+    /// The last [`Autonomy::approach`] led out by a way that needs that.
+    enclosed: bool,
     /// The pose the base has pulled in to, from [`PULL_IN_M`] back, or is pulling in to.
     pulled_in: Option<Pose2d>,
     pull_s: f64,
@@ -289,6 +293,7 @@ impl Autonomy {
             shut_s: 0.0,
             looking: false,
             tight: false,
+            enclosed: false,
             pulled_in: None,
             pull_s: 0.0,
             done_count: 0,
@@ -563,6 +568,27 @@ impl Autonomy {
         radii: &[f64],
         fits: impl Fn(Pose2d) -> Option<f64>,
     ) -> Option<Pose2d> {
+        self.enclosed = false;
+        let (pose, cells) = self.approach_as_it_is(target, radii, &fits)?;
+        if pose.is_some() || self.tight || cells as f64 * RESOLUTION_M.powi(2) > ENCLOSED_M2 {
+            return pose;
+        }
+        // It stands where only a narrow way leads out.
+        self.set_tight(true);
+        let found = self.approach_as_it_is(target, radii, &fits);
+        self.set_tight(false);
+        let pose = found?.0;
+        self.enclosed = pose.is_some();
+        pose
+    }
+
+    /// [`Autonomy::approach`] at the margin in use, and how many cells the base gets to.
+    fn approach_as_it_is(
+        &mut self,
+        target: Vec3,
+        radii: &[f64],
+        fits: &impl Fn(Pose2d) -> Option<f64>,
+    ) -> Option<(Option<Pose2d>, usize)> {
         let estimate = self.estimate;
         let costmap = self.costmap()?.clone();
         let (w, h) = (costmap.width(), costmap.height());
@@ -572,7 +598,9 @@ impl Autonomy {
         let mut dist = vec![u32::MAX; w * h];
         dist[start.y as usize * w + start.x as usize] = 0;
         let mut queue = std::collections::VecDeque::from([start]);
+        let mut cells = 0;
         while let Some(c) = queue.pop_front() {
+            cells += 1;
             let d = dist[c.y as usize * w + c.x as usize];
             for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
                 let n = GridCoord {
@@ -639,7 +667,7 @@ impl Autonomy {
                 }
             }
         }
-        best.map(|(_, p)| p)
+        Some((best.map(|(_, p)| p), cells))
     }
 
     /// The nearest patch of known floor the depth camera has not looked at yet, as a map
@@ -1023,7 +1051,11 @@ impl Autonomy {
             self.replan_in = REPLAN_S;
             self.set_tight(false);
             let mut planned = self.replan();
-            if planned.is_err() && matches!(self.task, Task::GoTo { face: false, .. }) {
+            let narrow = match self.task {
+                Task::GoTo { face, .. } => !face || self.enclosed,
+                _ => false,
+            };
+            if planned.is_err() && narrow {
                 self.set_tight(true);
                 planned = self.replan();
             }

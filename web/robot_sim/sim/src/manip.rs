@@ -367,7 +367,7 @@ impl Sim {
 
     pub fn cancel_job(&mut self) {
         self.tidy = None;
-        let own = (self.own.as_ref()).is_some_and(|own| matches!(own.task, OwnTask::Job(_)));
+        let own = (self.own.as_ref()).is_some_and(|own| own.task.handles());
         if own {
             self.set_task(Task::Idle);
         }
@@ -379,7 +379,12 @@ impl Sim {
 
     /// One control step of the job.
     pub(crate) fn job_tick(&mut self, dt: f64) {
+        self.work(dt);
+        // The end of one fetch is not that of all.
         self.tidy_tick();
+    }
+
+    fn work(&mut self, dt: f64) {
         let Some(m) = &self.manip else {
             return;
         };
@@ -945,6 +950,7 @@ impl Sim {
             }
             return;
         };
+        self.squeeze_fully();
         let Some(face) = top_face(&image, kind.rgb, size) else {
             // Not where the map said: forget it and look for it again.
             self.perception.memory[item] = None;
