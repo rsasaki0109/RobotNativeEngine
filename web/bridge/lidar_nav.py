@@ -4,7 +4,7 @@ Takes the Unitree Go2 of web/legged_sim through the house, in numpy alone. It la
 the LiDAR's points out by the robot's odometry, matches the walls to correct that,
 maps the height of the ground, and plans with A* over what the robot can step on and
 around what it cannot. It tells people by how their points move, and goes around them or
-waits. Run it, then choose the house in web/legged_sim, press Connect and
+waits. After a fall it finds its place on the map again. Run it, then choose the house in web/legged_sim, press Connect and
 click where to go:
 
     python3 -m pip install numpy
@@ -54,6 +54,16 @@ AMONG_PLAN_S = 0.5  # with someone around it plans this often...
 WORTH_M = 3.0  # ...and waits rather than walk so much further
 STEEP_STEP_M = 0.08  # on higher steps it always waits
 PATIENCE_S = 45.0  # with someone around, it takes this much longer before it gives up
+
+
+# After a fall.
+TIPS_COS = 0.92  # leaning further than this it slides, and nothing is mapped
+LOOK_FRAMES = 5  # it looks around for so many frames before it searches its place
+SEARCHES_M = (1.0, 2.0)  # around where it fell; the second time if the walls fit less well than FITS
+SEARCH_RAD, FITS = 0.8, 0.7
+ANEW_M = 1.5  # it maps the ground anew this near
+BODY_M = 0.3  # height of a standing body above the ground
+GET_OUT_M = 0.6  # how far it goes back to where there is room
 
 
 def rotations(q):
@@ -120,6 +130,28 @@ class Walls:
             if np.abs(step).max() < 1e-4:
                 break
         return pose
+
+    def fit(self, xy, pose):
+        """How well the points `xy` lie on the walls at `pose`, from 0 to 1."""
+        r, c = (np.floor(v).astype(int) for v in cells_of(move(pose, xy)))
+        inside = (r >= 0) & (c >= 0) & (r < CELLS[0]) & (c < CELLS[1])
+        return self.field[r[inside], c[inside]].sum() / len(xy)
+
+    def search(self, xy, pose, within):
+        """The pose up to `within` metres around `pose` where the points `xy` fit best, and how well."""
+        some = xy[::len(xy) // 200 + 1]
+        steps = np.arange(-within, within + 0.05, 0.1) + 1e-9
+        dr, dc = (v.ravel()[:, None] for v in np.meshgrid(steps / CELL_M, steps / CELL_M, indexing="ij"))
+        best = -1, None
+        for turn in np.linspace(-SEARCH_RAD, SEARCH_RAD, 33):
+            r, c = cells_of(move([*pose[:2], pose[2] + turn], some))
+            r, c = np.floor(r + dr).astype(int), np.floor(c + dc).astype(int)
+            fits = self.field[np.clip(r, 0, CELLS[0] - 1), np.clip(c, 0, CELLS[1] - 1)].sum(1)
+            i = fits.argmax()
+            if fits[i] > best[0]:
+                best = fits[i], [pose[0] + dc[i, 0] * CELL_M, pose[1] + dr[i, 0] * CELL_M, pose[2] + turn]
+        at = self.match(xy, best[1])
+        return at, self.fit(xy, at)
 
     def add(self, xy):
         r, c = (np.floor(v).astype(int) for v in cells_of(xy))
@@ -190,12 +222,22 @@ class Ground:
                 mapped |= (self.count[i, j] > 0) & (z - self.height[i, j] <= UPRIGHT_M)
         return up, mapped & known
 
-    def forget(self, here, beyond):
-        """Errors on the way may have closed a passage: look at it again."""
+    def settle(self, points, here, feet):
+        """Takes the lift anew from points [n, 3] of the map around the robot, whose feet are at `feet`."""
+        r, c = (np.clip(np.floor(v).astype(int), 0, n - 1) for v, n in zip(cells_of(points[:, :2]), CELLS))
+        # Only where it is flat: a little off, they would be laid on the walls.
+        flat = steps_of(self.height, self.count >= 2) < ROUGH_STEP_M
+        use = (np.hypot(*(points[:, :2] - here).T) < 2) & (np.abs(points[:, 2] - feet) < UPRIGHT_M) & (self.count[r, c] >= 5) & flat[r, c]
+        if use.sum() >= 50:
+            self.lift = np.median(self.height[r, c][use] - points[use, 2])
+
+    def forget(self, here, least, most=math.inf):
+        """Makes the ground from `least` to `most` metres away unknown, to look at it again."""
         rows, columns = np.ogrid[:CELLS[0], :CELLS[1]]
         x, y = (columns + 0.5 - CELLS[1] / 2) * CELL_M, (rows + 0.5 - CELLS[0] / 2) * CELL_M
-        far = np.hypot(x - here[0], y - here[1]) > beyond
-        self.certain[far], self.count[far] = 0, 0
+        away = np.hypot(x - here[0], y - here[1])
+        gone = (away >= least) & (away < most)
+        self.certain[gone], self.count[gone], self.lower[gone] = 0, 0, 0
 
 
 class Mover:
@@ -383,28 +425,55 @@ class LidarNavigation:
         self.max_step = start["navigation"]["max_step_m"]
         self.resets = 0
         self.task = None
-        self.reset()
-
-    def reset(self):
         self.walls, self.ground, self.movers = Walls(), Ground(), Movers()
         self.fix = np.zeros(3)  # the odometry's origin in the map
         self.keyframe = None
+        self.looks = None  # what it has seen since it stands again, until it knows where that is
 
     def frame(self, f):
         info, now = f.info, f.stamp_ns * 1e-9
         if info["resets"] != self.resets:
             self.resets = info["resets"]
-            self.reset()
+            self.task = None
+            if self.keyframe is not None:
+                self.looks, self.movers = [], Movers()
         odometry, points = f.array("odometry"), f.array("points")
         turned = rotations(odometry[:, 3:])
         fired = points[:, 3].astype(int)  # with which row of the odometry each point goes
         points = np.einsum("nij,nj->ni", turned[fired], points[:, :3]) + odometry[fired, :3]
         body = np.array([*odometry[-1, :2], math.atan2(turned[-1, 1, 0], turned[-1, 0, 0])])
+        if self.looks is not None:
+            self.looks.append(points)
+            if len(self.looks) < LOOK_FRAMES:
+                return {}
+            self.find_itself(np.concatenate(self.looks), body, odometry[-1, 2])
+            self.looks = None
+        elif (turned[:, 2, 2] < TIPS_COS).any():
+            return {}
         points = points[~self.moving(points, body, odometry[-1, 2], now)]
         self.locate(points, body, now)
         pose = compose(self.fix, body)
         self.ground.add(np.column_stack([move(self.fix, points[:, :2]), points[:, 2]]), pose[:2])
         return {"pose": pose, **self.go(info, pose, now)}
+
+    def find_itself(self, points, body, height):
+        """Finds its place on the map after a fall, near where that was: the odometry does not know how it slid."""
+        z = points[:, 2] + self.ground.lift
+        walls = points[(z > WALLS_M[0]) & (z < WALLS_M[1]), :2]
+        if len(walls) >= 50:
+            scan = self.walls.thin(move(inverse(body), walls))
+            best = 0
+            for within in SEARCHES_M:
+                pose, fits = self.walls.search(scan, compose(self.fix, body), within)
+                if fits > best:
+                    best, found = fits, pose
+                if fits > FITS:
+                    break
+            if best:
+                self.fix = compose(found, inverse(body))
+        here = compose(self.fix, body)[:2]
+        self.ground.settle(np.column_stack([move(self.fix, points[:, :2]), points[:, 2]]), here, height - BODY_M)
+        self.ground.forget(here, 0, ANEW_M)
 
     def moving(self, points, body, height, now):
         """Which of the points are of people, or whatever else moves."""
@@ -550,8 +619,7 @@ class LidarNavigation:
 
     def way(self, cost, shut, ends):
         """The cheapest way between the `ends`, or from and to the nearest open places, or None."""
-        reach = NUDGE_M / CELL_M / 2
-        start, end = (nearest_open(shut, at // 2, reach) for at in ends)
+        start, end = (nearest_open(shut, at // 2, reach / CELL_M / 2) for at, reach in zip(ends, (GET_OUT_M, NUDGE_M)))
         way = search(cost, shut, start, end) if start and end else None
         if way is None:
             return None

@@ -15,7 +15,10 @@ use rne_nav::{
     plan_path, Costmap, CostmapConfig, FrameId, GlobalPlannerConfig, GridCoord, LaserScan2d,
     OccupancyGrid, Path2d, PlanError, Pose2d, COST_LETHAL,
 };
-use rne_slam::{Slam2d, SlamConfig};
+use rne_slam::{
+    scan_points_2d, LikelihoodConfig, LikelihoodField, ScanMatchConfig, ScanMatchResult,
+    ScanMatcher, Slam2d, SlamConfig,
+};
 use serde::Serialize;
 use std::f64::consts::{PI, TAU};
 
@@ -60,8 +63,10 @@ const CAREFUL_M_S: f64 = 0.4;
 const PLAN_S: f64 = 1.0;
 /// It keeps to its path unless another one is better by so many metres of open ground.
 const KEEP_M: f64 = 0.5;
-/// How far a goal or a start that is too near to something is moved, at most.
+/// How far a goal that is too near to something is moved, at most.
 const NUDGE_M: f64 = 0.35;
+/// How far it goes back to where there is room, after a fall beside a wall.
+const GET_OUT_M: f64 = 0.6;
 const LOOKAHEAD_M: f64 = 0.45;
 const GOAL_TOLERANCE_M: f64 = 0.15;
 const MAX_TURN_RAD_S: f64 = 0.8;
@@ -102,6 +107,31 @@ const STEEP_STEP_M: f32 = 0.08;
 const PLAN_AMONG_S: f64 = 0.5;
 /// With something moving around, it takes so much longer without getting nearer before it is stuck.
 const WAIT_S: f64 = 45.0;
+
+/// After a fall it looks around for so long, in seconds, before it searches its place on the map.
+const LOOK_AROUND_S: f64 = 0.5;
+/// How far around the place of the fall and the gyro's heading it searches, and in what steps; the
+/// second time, if the walls fit the map less well than this there, further.
+const SEARCH: [ScanMatchConfig; 2] = [search(1.0, 11, 0.8, 33), search(2.0, 21, 0.8, 33)];
+const FITS: f64 = 0.7;
+/// Leaning further than this (its cosine), it is about to fall, slides, and maps nothing.
+const TIPS_COS: f64 = 0.92;
+/// Once it stands again it maps the ground anew this near, in metres.
+const ANEW_M: f64 = 1.5;
+/// Points of the ground that tell how high it stands then.
+const LEAST_GROUND: usize = 50;
+
+const fn search(way_m: f64, ways: usize, turn_rad: f64, turns: usize) -> ScanMatchConfig {
+    ScanMatchConfig {
+        linear_window_m: way_m,
+        angular_window_rad: turn_rad,
+        levels: 1,
+        linear_samples: ways,
+        angular_samples: turns,
+        min_valid_beams: 10,
+        coarse_downsample_factor: 1,
+    }
+}
 
 /// What navigation is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -162,6 +192,10 @@ pub struct Nav {
     waited_s: f64,
     movers: Movers,
     command: [f64; 3],
+    /// Since when it stands after a fall and does not know where, in seconds.
+    lost_s: Option<f64>,
+    /// Whether it leaned too far to map anything during this frame.
+    tips: bool,
     /// Points of the last whole frame, in the map's frame.
     shown: Vec<Vec3>,
 }
@@ -201,6 +235,8 @@ impl Nav {
             waited_s: 0.0,
             movers: Movers::default(),
             command: [0.0; 3],
+            lost_s: None,
+            tips: false,
             shown: Vec::new(),
         }
     }
@@ -237,13 +273,110 @@ impl Nav {
         let (attitude, at) = (self.odometry.attitude, self.odometry.position_m);
         self.gathered
             .extend(returns.iter().map(|point| at + attitude * *point));
+        self.tips |= (attitude * Vec3::Z).z < TIPS_COS;
         self.time_s += dt_s;
         self.frame_s += dt_s;
         if self.frame_s >= FRAME_S - 1.0e-9 {
             self.frame_s = 0.0;
+            if let Some(lost_s) = &mut self.lost_s {
+                *lost_s += FRAME_S;
+                if *lost_s < LOOK_AROUND_S - 1.0e-9 {
+                    return;
+                }
+                self.find_itself();
+            }
+            if self.tips {
+                self.gathered.clear();
+                self.tips = false;
+            }
             self.take_frame();
             self.steer();
         }
+    }
+
+    /// See [`Odometry::tumble`].
+    pub fn tumble(&mut self, imu: &ImuSample) {
+        self.odometry.tumble(imu);
+    }
+
+    /// It stands again after a fall, somewhere near, with the map it had.
+    pub fn stand_again(&mut self) {
+        self.odometry.stand();
+        self.lost_s = Some(0.0);
+        self.frame_s = 0.0;
+        self.gathered.clear();
+        self.tips = false;
+        self.movers = Movers::default();
+        self.path = None;
+    }
+
+    /// Finds its place on the map from the walls it has seen since it stands again.
+    fn find_itself(&mut self) {
+        self.lost_s = None;
+        let Some((last, _)) = self.keyframe else {
+            return;
+        };
+        let odometry = self.odometry.pose();
+        let near = self.pose();
+        let scan = scan_points_2d(&self.walls(&self.gathered, odometry), 180);
+        let field = |sigma_m| {
+            let config = LikelihoodConfig {
+                sigma_m,
+                ..LikelihoodConfig::default()
+            };
+            LikelihoodField::from_occupancy(self.slam.grid(), &config).ok()
+        };
+        let (Some(wide), Some(fine)) = (field(0.2), field(0.1)) else {
+            return;
+        };
+        let sensor = Pose2d::new(0.0, 0.0, 0.0);
+        let mut best: Option<ScanMatchResult> = None;
+        for config in SEARCH {
+            if best.is_some_and(|best| best.score > FITS) {
+                break;
+            }
+            let refine = ScanMatchConfig {
+                levels: 6,
+                ..search(0.2, 5, 0.06, 5)
+            };
+            let found = ScanMatcher::new(config)
+                .match_scan(&wide, &scan, sensor, near)
+                .and_then(|at| ScanMatcher::new(refine).match_scan(&fine, &scan, sensor, at.pose));
+            if found.is_some_and(|found| best.is_none_or(|best| found.score > best.score)) {
+                best = found;
+            }
+        }
+        let Some(best) = best else {
+            return;
+        };
+        // The matcher goes on from its last frame by the odometry.
+        self.slam
+            .set_pose(best.pose.compose(odometry.inverse()).compose(last));
+        let to_map = self.map_from_odometry();
+        let feet_m = self.odometry.position_m.z - STANDING_M;
+        // Only where it is flat: a little off, they would be laid on the walls.
+        let steps = self.steps();
+        let mut off_m: Vec<f64> = self
+            .gathered
+            .iter()
+            .filter_map(|point| {
+                let at = to_map.transform_point(Vec3::new(point.x, point.y, 0.0));
+                let near = (at.x - best.pose.x_m).hypot(at.y - best.pose.y_m) < 2.0;
+                let index = index(at).filter(|_| near)?;
+                let cell = self.cells[index];
+                let is_ground = (point.z - feet_m).abs() < NEW_M
+                    && cell.count >= 5
+                    && f64::from(steps[index]) < ROUGH_STEP_M;
+                is_ground.then(|| f64::from(cell.height_m) - point.z)
+            })
+            .collect();
+        if off_m.len() >= LEAST_GROUND {
+            off_m.sort_unstable_by(f64::total_cmp);
+            self.lift_m = off_m[off_m.len() / 2];
+        }
+        self.gathered.clear();
+        // What it mapped here while it slid is not where it seemed.
+        self.forget(|away_m| away_m < ANEW_M);
     }
 
     /// The command that follows the path: forward, left (m/s) and turning left (rad/s).
@@ -599,13 +732,13 @@ impl Nav {
             .collect()
     }
 
-    /// Forgets the ground away from the robot: errors on the way may have closed a passage.
-    fn forget_far(&mut self) {
+    /// Forgets the ground at the distances from the robot for which `is_gone` holds, to look at it again.
+    fn forget(&mut self, is_gone: impl Fn(f64) -> bool) {
         let here = self.pose();
         let grid = empty_grid();
         for (index, cell) in self.cells.iter_mut().enumerate() {
             let at = grid.grid_to_world(coord(index));
-            if (at.x - here.x_m).hypot(at.y - here.y_m) > FORGET_BEYOND_M {
+            if is_gone((at.x - here.x_m).hypot(at.y - here.y_m)) {
                 *cell = Cell::default();
             }
         }
@@ -647,9 +780,9 @@ impl Nav {
             self.keep_off(&mut costmap);
         }
         let here = self.pose();
-        let start = nearest_free(&costmap, Vec3::new(here.x_m, here.y_m, 0.0))
+        let start = nearest_free(&costmap, Vec3::new(here.x_m, here.y_m, 0.0), GET_OUT_M)
             .ok_or(PlanError::StartBlocked)?;
-        let goal = nearest_free(&costmap, goal).ok_or(PlanError::GoalBlocked)?;
+        let goal = nearest_free(&costmap, goal, NUDGE_M).ok_or(PlanError::GoalBlocked)?;
         let config = GlobalPlannerConfig {
             cost_weight: 3.0,
             ..GlobalPlannerConfig::default()
@@ -778,7 +911,7 @@ impl Nav {
         if self.no_way_s >= FORGET_AFTER_S && !self.looked_again {
             self.looked_again = true;
             self.no_way_s = 0.0;
-            self.forget_far();
+            self.forget(|away_m| away_m > FORGET_BEYOND_M);
         }
         if self.no_way_s >= NO_WAY_S {
             self.state = State::NoWay;
@@ -894,13 +1027,13 @@ fn price(path: &Path2d, costmap: &Costmap, at: Vec3, weight: f64) -> Option<f64>
     Some(sum)
 }
 
-/// `at`, or the middle of the nearest cell that is not lethal within [`NUDGE_M`].
-fn nearest_free(costmap: &Costmap, at: Vec3) -> Option<Vec3> {
+/// `at`, or the middle of the nearest cell that is not lethal within so many metres.
+fn nearest_free(costmap: &Costmap, at: Vec3, within_m: f64) -> Option<Vec3> {
     let here = costmap.world_to_grid(at)?;
     if !costmap.is_lethal(here) {
         return Some(at);
     }
-    let reach = (NUDGE_M / CELL_M) as isize;
+    let reach = (within_m / CELL_M) as isize;
     let around = (-reach..=reach).flat_map(|y| (-reach..=reach).map(move |x| (x, y)));
     around
         .filter(|(x, y)| x * x + y * y <= reach * reach)

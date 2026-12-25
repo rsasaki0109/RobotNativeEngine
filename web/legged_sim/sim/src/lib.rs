@@ -12,6 +12,7 @@ pub mod odometry;
 pub mod own;
 pub mod own_nav;
 pub mod people;
+pub mod round;
 pub mod sight;
 pub mod sim;
 
@@ -115,6 +116,19 @@ impl LeggedSim {
     #[wasm_bindgen(js_name = goTo)]
     pub fn go_to(&mut self, x_m: f64, y_m: f64, speed_m_s: f64) -> bool {
         self.sim.go_to([x_m, y_m], speed_m_s)
+    }
+
+    /// See [`Sim::go_round`]: x and y of each place in turn.
+    #[wasm_bindgen(js_name = goRound)]
+    pub fn go_round(&mut self, places_m: &[f64], speed_m_s: f64) -> bool {
+        let places: Vec<_> = places_m.chunks_exact(2).map(|at| [at[0], at[1]]).collect();
+        self.sim.go_round(&places, speed_m_s)
+    }
+
+    /// See [`Sim::add_place`].
+    #[wasm_bindgen(js_name = addPlace)]
+    pub fn add_place(&mut self, x_m: f64, y_m: f64, speed_m_s: f64) -> bool {
+        self.sim.add_place([x_m, y_m], speed_m_s)
     }
 
     /// The navigator's map, a byte for each cell, rows along x from the smallest y: 0 where it has

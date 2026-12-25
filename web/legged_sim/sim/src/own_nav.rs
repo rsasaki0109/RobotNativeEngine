@@ -36,11 +36,14 @@ pub struct Info {
     pub task_id: u32,
     /// Where to go, in the map's frame.
     pub goal: Option<[f64; 2]>,
+    /// The places to go to after that one, if it is on a round.
+    pub later: Vec<[f64; 2]>,
     /// How fast to go, in m/s.
     pub speed: f64,
     /// The command the gait follows now: forward, left (m/s) and turning left (rad/s).
     pub command: [f64; 3],
-    /// How often the robot was set back on its feet; when it grows, start with an empty map.
+    /// How often the robot got up or was set on its feet. When it grows, the odometry goes on from where it
+    /// fell, but the robot lay somewhere up to a metre from there, and its heading is a little off.
     pub resets: u32,
     /// The arrays, in the order of their bytes.
     pub arrays: [Array; 5],
@@ -79,6 +82,7 @@ pub struct OwnNav {
     odometry: Odometry,
     task_id: u32,
     goal: Option<[f64; 2]>,
+    later: Vec<[f64; 2]>,
     speed_m_s: f64,
     state: State,
     reason: Option<String>,
@@ -112,6 +116,7 @@ impl OwnNav {
             odometry,
             task_id: 0,
             goal: None,
+            later: Vec::new(),
             speed_m_s: 0.0,
             state: State::Idle,
             reason: None,
@@ -135,6 +140,7 @@ impl OwnNav {
     pub fn set_goal(&mut self, goal: Option<[f64; 2]>, speed_m_s: f64) {
         self.task_id += 1;
         self.goal = goal;
+        self.later.clear();
         self.speed_m_s = speed_m_s;
         self.state = if goal.is_some() {
             State::Walking
@@ -144,6 +150,32 @@ impl OwnNav {
         self.reason = None;
         self.command = [0.0; 3];
         self.path.clear();
+    }
+
+    /// Says where it goes after the goal.
+    pub fn set_later(&mut self, places: Vec<[f64; 2]>) {
+        self.later = places;
+    }
+
+    /// See [`Odometry::tumble`].
+    pub fn tumble(&mut self, imu: &ImuSample) {
+        self.odometry.tumble(imu);
+    }
+
+    /// It stands again after a fall.
+    pub fn stand_again(&mut self) {
+        self.odometry.stand();
+        self.imu.clear();
+        self.odometry_rows.clear();
+        self.gathered.clear();
+        for values in [
+            &mut self.q,
+            &mut self.dq,
+            &mut self.foot_force,
+            &mut self.returns,
+        ] {
+            values.clear();
+        }
     }
 
     /// Takes in one physics step's sensor readings, the LiDAR's returns in the body's frame.
@@ -185,6 +217,7 @@ impl OwnNav {
             },
             task_id: self.task_id,
             goal: self.goal,
+            later: self.later.clone(),
             speed: self.speed_m_s,
             command,
             resets,

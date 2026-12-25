@@ -179,7 +179,7 @@ test('a navigation gets the sensors, the odometry and the goal, and never the tr
 import numpy as np
 odometry, points = f.array("odometry"), f.array("points")
 stamps, accel, gyro = f.imu_array()
-assert set(f.info) == {"task", "task_id", "goal", "speed", "command", "resets", "arrays"}, f.info.keys()
+assert set(f.info) == {"task", "task_id", "goal", "later", "speed", "command", "resets", "arrays"}, f.info.keys()
 assert len(stamps) == len(odometry) == 50 and stamps[-1] == f.stamp_ns, (len(stamps), f.stamp_ns)
 assert f.array("q").shape == f.array("dq").shape == (50, 12) and f.array("foot_force").shape == (50, 4)
 assert abs(f.array("q")[0] - self.start["robot"]["stand_q"]).max() < 0.3, f.array("q")[0]
@@ -216,6 +216,24 @@ test('the evaluation of a navigation goes by the truth', { skip: !built || !have
     const table = bench.markdown([there, elsewhere]);
     assert.match(table, /\| hall \| 0\/1 · – · – · – \| 1\/1 · [\d.]+ s · 0\.\d+ m · 0\.\d+ m \|/);
     assert.match(table, /- test, hall, seed 1: elsewhere after/);
+  });
+});
+
+test('a round goes on after falls, and past a place without a way', { skip: !built }, async () => {
+  const pushed = await evaluate({ task: navTask('pushed-round') });
+  assert.ok(pushed.success && pushed.outcome === 'finished' && pushed.falls >= 1, JSON.stringify(pushed));
+  assert.ok(pushed.goal_error_m < 0.5 && pushed.position_error_m < 0.3);
+  const task = { ...navTask('round'), goals: [[1.7, -0.2], [-6.5, 2.5]] };
+  const stops = [];
+  const run = await evaluate({ task }, { tick: (s) => { if (s.round) stops.push(s.round.stops); return true; } });
+  assert.deepEqual([run.success, run.outcome, run.reason], [false, 'gave_up', '1: no_way']);
+  assert.deepEqual(stops.at(-1).map((stop) => stop.outcome), ['no_way', 'arrived']);
+});
+
+test('lidar_nav.py finds itself again after it was pushed over', { skip: !built || !haveNumpy }, async () => {
+  await withEstimator(['lidar_nav.py', '--port', '0'], async (url) => {
+    const run = await evaluate({ task: navTask('pushed-round'), own: true }, { url, WebSocketImpl: WebSocket });
+    assert.ok(run.success && run.falls >= 1 && run.position_error_m < 0.3, JSON.stringify(run));
   });
 });
 
