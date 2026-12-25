@@ -242,7 +242,8 @@ pub struct HybridLocalizerConfig {
     /// With `lidar_keeps_charge`, the least share of a run's offset the
     /// wheels must explain for the run to show the map wrong: the fixes
     /// must lie within `1 - ratio` of the offset from where the odometry
-    /// alone (since the last RTK fixed fix that agreed with the estimate)
+    /// alone (since the last RTK fixed fix that agreed with the estimate,
+    /// or since the start, give or take three sigma of the initial position)
     /// puts the robot. A rebuilt street pulls the matches, and the
     /// estimate with them, off the odometry while the fixes stay with it; a
     /// wrong RTK fix (the ambiguities fixed wrongly in a canyon) jumps away
@@ -487,9 +488,13 @@ pub struct HybridLocalizer {
     /// Offsets of the current run of gate-rejected RTK fixed fixes from
     /// `dead_reckoned`, with their variances and where `dead_reckoned` was.
     rejected_offsets: Vec<(f64, f64, f64, (f64, f64))>,
-    /// The estimate at the last RTK fixed fix that agreed with it, carried
-    /// along by odometry since (`gnss_reanchor_min_departure_ratio`).
-    agreed_dead_reckoned: Option<Pose2d>,
+    /// The estimate at the last RTK fixed fix that agreed with it (the
+    /// initial pose before one does), carried along by odometry since
+    /// (`gnss_reanchor_min_departure_ratio`).
+    agreed_dead_reckoned: Pose2d,
+    /// How far off `agreed_dead_reckoned` may be, meters: three sigma of
+    /// the initial position until an RTK fixed fix agrees, then zero.
+    agreed_slack_m: f64,
     /// RTK showed the map wrong where LiDAR was in charge
     /// (`lidar_keeps_charge`): until a match agrees with the estimate again,
     /// a relocalizing match must agree too.
@@ -546,7 +551,8 @@ impl HybridLocalizer {
             motion_lock_scans: 0,
             dead_reckoned: initial_pose,
             rejected_offsets: Vec::new(),
-            agreed_dead_reckoned: None,
+            agreed_dead_reckoned: initial_pose,
+            agreed_slack_m: 3.0 * config.ekf.initial_position_variance_m2.sqrt(),
             lidar_distrusted: false,
             last_amcl: None,
             transitions: Vec::new(),
@@ -637,9 +643,7 @@ impl HybridLocalizer {
         if linear_m_s.is_finite() && angular_rad_s.is_finite() && dt_s.is_finite() {
             let step = Pose2d::new(linear_m_s * dt_s, 0.0, angular_rad_s * dt_s);
             self.dead_reckoned = self.dead_reckoned.compose(step);
-            if let Some(agreed) = &mut self.agreed_dead_reckoned {
-                *agreed = agreed.compose(step);
-            }
+            self.agreed_dead_reckoned = self.agreed_dead_reckoned.compose(step);
         }
         self.ekf.update_odometry(
             linear_m_s,
@@ -714,7 +718,8 @@ impl HybridLocalizer {
         self.ekf
             .update_position(fix.x_m, fix.y_m, self.gnss_variance_m2(fix))?;
         if fix.kind == FixKind::Fixed {
-            self.agreed_dead_reckoned = Some(self.ekf.pose());
+            self.agreed_dead_reckoned = self.ekf.pose();
+            self.agreed_slack_m = 0.0;
         }
         self.sample_odometry_calibration();
         Ok(GnssDecision::Fused)
@@ -1009,9 +1014,10 @@ impl HybridLocalizer {
         // How far the fixes sit from where the wheels put the robot: near
         // zero where the map moved the estimate, the whole offset where the
         // fixes jumped while the estimate followed the wheels.
-        let from_wheels = self.agreed_dead_reckoned.map_or(0.0, |a| {
-            (origin.x_m + mx - a.x_m).hypot(origin.y_m + my - a.y_m)
-        });
+        let agreed = self.agreed_dead_reckoned;
+        let from_wheels = ((origin.x_m + mx - agreed.x_m).hypot(origin.y_m + my - agreed.y_m)
+            - self.agreed_slack_m)
+            .max(0.0);
         let ratio = self.config.gnss_reanchor_min_departure_ratio;
         if map_is_wrong
             && ((ratio > 0.0 && offset - from_wheels < ratio * offset)
@@ -2013,6 +2019,49 @@ mod tests {
         }
         assert_eq!(localizer.source(), LocalizationSource::Lidar);
         assert!((localizer.pose().x_m - 13.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_wrong_first_rtk_run_does_not_take_charge_from_the_lidar() {
+        // Only float solutions so far, so no RTK fixed fix ever agreed; the
+        // LiDAR holds the robot where the wheels put it. A known start is
+        // then held against a run of fixes 13.8 m off, a start known to 30 m
+        // is not.
+        let source_after = |initial_sigma_m: f64| {
+            let mut config = HybridLocalizerConfig {
+                lidar_keeps_charge: true,
+                gnss_reanchor_fixes: 5,
+                gnss_reanchor_min_departure_ratio: 0.5,
+                lidar_gate_chi_square: 16.0,
+                ..HybridLocalizerConfig::default()
+            };
+            config.ekf.initial_position_variance_m2 = initial_sigma_m * initial_sigma_m;
+            let start = Pose2d::new(13.0, 0.0, 0.0);
+            let mut localizer = HybridLocalizer::new(room_map(), start, config).unwrap();
+            for step in 0..20 {
+                let float = AbsolutePositionFix {
+                    horizontal_std_m: 0.1,
+                    kind: FixKind::Float,
+                    ..good_fix(13.0, 0.0)
+                };
+                localizer
+                    .update_gnss(Some(&float), 0.2 * f64::from(step))
+                    .unwrap();
+            }
+            for step in 0..20 {
+                let t = 4.0 + 0.2 * f64::from(step);
+                localizer
+                    .update_lidar_match(Some(&cloud_match(13.0, 0.0, [1e-4, 1e-4])), t)
+                    .unwrap();
+                if step == 0 {
+                    assert_eq!(localizer.source(), LocalizationSource::Lidar);
+                }
+                localizer.update_gnss(Some(&rtk_fixed(26.8)), t).unwrap();
+            }
+            localizer.source()
+        };
+        assert_eq!(source_after(0.5), LocalizationSource::Lidar);
+        assert_eq!(source_after(30.0), LocalizationSource::Gnss);
     }
 
     fn rtk_fixed(x: f64) -> AbsolutePositionFix {
