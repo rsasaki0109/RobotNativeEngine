@@ -396,7 +396,11 @@
         },
         {
           "name": "reset",
-          "text_signature": "($self, seed=None)"
+          "text_signature": "($self, seed=None, record=False)"
+        },
+        {
+          "name": "save_recording",
+          "text_signature": "($self, path, markers=None)"
         },
         {
           "name": "step",

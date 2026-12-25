@@ -324,6 +324,53 @@ fn preview_draws_stills_and_animations() {
 }
 
 #[test]
+fn a_recording_from_scene_sim_is_drawn_as_it_happened() {
+    let dir = TempDir::new().unwrap();
+    let project = dir.path().join("demo");
+    new_project(&[text(&project)]).unwrap();
+    let mut sim =
+        rne_ai::SceneSim::from_scene_path(&project.join(SCENE_FILE), None, 240.0).unwrap();
+    sim.reset_and_record(None).unwrap();
+    for (left, right, steps) in [(8.0, 8.0, 100), (2.0, 9.0, 260)] {
+        sim.command_joints([
+            (
+                "left_wheel_joint",
+                rne_ai::SceneJointCommand::Velocity(left),
+            ),
+            (
+                "right_wheel_joint",
+                rne_ai::SceneJointCommand::Velocity(right),
+            ),
+        ])
+        .unwrap();
+        for _ in 0..steps {
+            sim.step().unwrap();
+        }
+    }
+    let path = dir.path().join("episode.rne-recording");
+    sim.recording().unwrap().write_json(&path).unwrap();
+    let mut motion = stepper::RecordingStepper::new(&path).unwrap();
+    while motion.advance().unwrap() {}
+    assert_eq!(motion.end_error_m(), 0.0);
+
+    let out = dir.path().join("episode.png");
+    let cli = PreviewCli::parse_from([
+        "preview",
+        text(&path),
+        "-o",
+        text(&out),
+        "--width",
+        "64",
+        "--height",
+        "48",
+    ]);
+    preview_command(&cli.args).unwrap();
+    let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(&out).unwrap()));
+    let reader = decoder.read_info().unwrap();
+    assert_eq!(reader.info().animation_control().unwrap().num_frames, 15);
+}
+
+#[test]
 fn wave_demo_moves_mimic_joints_with_their_leader() {
     let robot = rne_urdf_import::parse_urdf(
         r#"<robot name="g"><link name="a"/><link name="b"/><link name="c"/>

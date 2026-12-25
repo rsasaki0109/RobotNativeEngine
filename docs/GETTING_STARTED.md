@@ -199,6 +199,21 @@ drive to random goals, in about a minute and without installing anything else:
 It goes from 0% to at least 90% of goals reached. For your robot and task, change
 its `ReachGoal` class: what it commands, what it observes and what it rewards.
 
+To see what the policy does, add `--record reach.rne-recording` to the training
+command, then draw that episode:
+
+```bash
+rne-asset preview reach.rne-recording -o reach.png
+```
+
+<img src="media/getting-started-policy.webp" alt="The starter robot turns, drives past the orange box and reaches a green ball that marks its goal" width="420">
+
+In your own script, start the episode with `sim.reset(record=True)` and end it with
+`sim.save_recording("reach.rne-recording", markers=[(x, y, z)])`. The markers are
+drawn as green balls. The file holds the commands, not the pictures: `preview`
+simulates them again, so draw it before you change the scene, and it warns you
+when the result differs.
+
 For larger policies, `train_ppo.py` next to it turns the same class into a
 Gymnasium environment and trains it with Stable-Baselines3:
 

@@ -1,5 +1,6 @@
 //! Steps any scene file by joint name, as `rne-asset run` does.
 
+use super::{RecordedJointCommand, SceneRecording, SCENE_RECORDING_VERSION};
 use crate::lidar::{lidar_mounts_from_spawned, sync_lidar_mounts, LidarMount};
 use rne_assets::{
     load_scene_bundle, spawn_scene_bundle, AssetError, SceneAssetBundle, SpawnSceneOptions,
@@ -12,10 +13,11 @@ use rne_physics_rapier::{step_physics, RapierBackend};
 use rne_robot::{
     apply_actuator_commands, differential_drive_kinematics, sync_all_joint_motors_from_actuators,
     Actuator, ActuatorCommand, ActuatorCommandBuffer, DiffDriveComponent, DifferentialDrive, Joint,
-    JointKind, Link,
+    JointKind, Link, Robot,
 };
 use rne_sensor::{sample_lidar_at_entity, LidarSpec, Sensor, SensorKind};
 use rne_world::world_transform_of;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
@@ -23,7 +25,8 @@ use thiserror::Error;
 
 /// What a joint's motor does from now on. Units are metres and newtons for a
 /// sliding joint.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SceneJointCommand {
     /// Move to a position and hold it, in radians.
     Position(f64),
@@ -31,6 +34,23 @@ pub enum SceneJointCommand {
     Velocity(f64),
     /// Push with an effort, in newton-metres.
     Effort(f64),
+}
+
+impl SceneJointCommand {
+    /// The command for the actuator of a joint entity.
+    pub const fn for_joint(self, joint: Entity) -> ActuatorCommand {
+        match self {
+            Self::Position(position_rad) => ActuatorCommand::JointPosition {
+                joint,
+                position_rad,
+            },
+            Self::Velocity(velocity_rad_s) => ActuatorCommand::JointVelocity {
+                joint,
+                velocity_rad_s,
+            },
+            Self::Effort(effort_nm) => ActuatorCommand::JointEffort { joint, effort_nm },
+        }
+    }
 }
 
 /// Allowed motion of a scene joint.
@@ -68,6 +88,9 @@ pub enum SceneSimError {
     /// A number was not usable, such as a command that is not finite.
     #[error("{0}")]
     InvalidValue(String),
+    /// A recording could not be made, written or read.
+    #[error("recording: {0}")]
+    Recording(String),
 }
 
 /// A `.rne.scene.toml` scene with any number of robots, stepped by joint name.
@@ -93,6 +116,10 @@ pub struct SceneSim {
     joint_names: Vec<String>,
     /// Links and scene objects by name, and robots by their base link.
     bodies: BTreeMap<String, Entity>,
+    step_hz: f64,
+    steps: u64,
+    /// Commands since [`Self::reset_and_record`].
+    recorded: Option<Vec<RecordedJointCommand>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -140,6 +167,9 @@ impl SceneSim {
             joints: Vec::new(),
             joint_names: Vec::new(),
             bodies: BTreeMap::new(),
+            step_hz: step_hz.round(),
+            steps: 0,
+            recorded: None,
         };
         sim.spawn()?;
         Ok(sim)
@@ -153,8 +183,41 @@ impl SceneSim {
         if let Some(seed) = seed {
             self.bundle.scene.world.seed = seed;
         }
+        self.recorded = None;
         self.backend.reset_world(self.physics_world)?;
         self.spawn()
+    }
+
+    /// Like [`Self::reset`], and keeps every command for [`Self::recording`] until
+    /// the next reset.
+    pub fn reset_and_record(&mut self, seed: Option<u64>) -> Result<(), SceneSimError> {
+        self.reset(seed)?;
+        self.recorded = Some(Vec::new());
+        Ok(())
+    }
+
+    /// What happened since [`Self::reset_and_record`], without markers.
+    pub fn recording(&self) -> Result<SceneRecording, SceneSimError> {
+        let commands = self.recorded.clone().ok_or_else(|| {
+            SceneSimError::Recording("nothing is being recorded; reset with recording first".into())
+        })?;
+        let scene = std::path::absolute(&self.scene_path)
+            .map_err(|error| SceneSimError::Recording(error.to_string()))?;
+        let end_positions_m = self
+            .robot_names
+            .iter()
+            .map(|name| Ok((name.clone(), self.body_pose(name)?.translation.to_array())))
+            .collect::<Result<_, SceneSimError>>()?;
+        Ok(SceneRecording {
+            version: SCENE_RECORDING_VERSION,
+            scene,
+            seed: self.bundle.scene.world.seed,
+            step_hz: self.step_hz,
+            steps: self.steps,
+            commands,
+            markers_m: Vec::new(),
+            end_positions_m,
+        })
     }
 
     fn spawn(&mut self) -> Result<(), SceneSimError> {
@@ -174,6 +237,12 @@ impl SceneSim {
             }
             .into());
         }
+        // The scene's names, not the URDFs', which two robots can share.
+        for (name, robot) in &robots {
+            if let Some(mut robot) = world.get_mut::<Robot>(*robot) {
+                robot.model_name.clone_from(name);
+            }
+        }
         self.drives = robots
             .iter()
             .filter_map(|(_, robot)| Some(world.get::<DiffDriveComponent>(*robot)?.0))
@@ -186,6 +255,7 @@ impl SceneSim {
         }
         self.robot_names = robots.into_iter().map(|(name, _)| name).collect();
         self.sim_time = SimTime::ZERO;
+        self.steps = 0;
         self.commands = ActuatorCommandBuffer::new();
         self.world = world;
         self.backend
@@ -204,19 +274,33 @@ impl SceneSim {
     ) -> Result<(), SceneSimError> {
         let commands = commands
             .into_iter()
-            .map(|(name, command)| self.actuator_command(name, command))
+            .map(|(name, command)| self.checked_command(name, command))
             .collect::<Result<Vec<_>, _>>()?;
-        for command in commands {
-            self.commands.push(command, self.sim_time);
+        for (joint, command) in commands {
+            self.commands.push(command.for_joint(joint), self.sim_time);
+            if let (Some(recorded), Some(robot), Some(name)) = (
+                &mut self.recorded,
+                self.world
+                    .get::<Joint>(joint)
+                    .and_then(|joint| self.world.get::<Robot>(joint.robot)),
+                self.world.get::<Name>(joint),
+            ) {
+                recorded.push(RecordedJointCommand {
+                    step: self.steps,
+                    robot: robot.model_name.clone(),
+                    joint: name.0.clone(),
+                    command,
+                });
+            }
         }
         Ok(())
     }
 
-    fn actuator_command(
+    fn checked_command(
         &self,
         name: &str,
         command: SceneJointCommand,
-    ) -> Result<ActuatorCommand, SceneSimError> {
+    ) -> Result<(Entity, SceneJointCommand), SceneSimError> {
         let SceneJoint { entity, limits, .. } = self.joints[self.joint_index(name)?];
         let (SceneJointCommand::Position(value)
         | SceneJointCommand::Velocity(value)
@@ -226,20 +310,18 @@ impl SceneSim {
                 "the command for joint `{name}` is {value}"
             )));
         }
-        Ok(match command {
-            SceneJointCommand::Position(value) => ActuatorCommand::JointPosition {
-                joint: entity,
-                position_rad: value.clamp(limits.lower, limits.upper),
-            },
-            SceneJointCommand::Velocity(value) => ActuatorCommand::JointVelocity {
-                joint: entity,
-                velocity_rad_s: value.clamp(-limits.max_velocity, limits.max_velocity),
-            },
-            SceneJointCommand::Effort(value) => ActuatorCommand::JointEffort {
-                joint: entity,
-                effort_nm: value,
-            },
-        })
+        let command = match command {
+            SceneJointCommand::Position(value) => {
+                SceneJointCommand::Position(value.clamp(limits.lower, limits.upper))
+            }
+            SceneJointCommand::Velocity(value) => {
+                SceneJointCommand::Velocity(value.clamp(-limits.max_velocity, limits.max_velocity))
+            }
+            SceneJointCommand::Effort(value) => {
+                SceneJointCommand::Effort(value.clamp(-limits.max_effort, limits.max_effort))
+            }
+        };
+        Ok((entity, command))
     }
 
     /// Advances the simulation by one time step.
@@ -255,6 +337,7 @@ impl SceneSim {
         )?;
         sync_lidar_mounts(&mut self.world, &self.lidar_mounts);
         self.sim_time = self.sim_time + self.dt;
+        self.steps += 1;
         self.measure_joints();
         Ok(())
     }
@@ -521,7 +604,7 @@ fn scene_joints(world: &World, robots: &[(String, Entity)]) -> BTreeMap<String, 
                     f64::INFINITY
                 },
                 max_velocity: joint.limits.max_velocity.max(0.0),
-                max_effort: joint.limits.max_effort,
+                max_effort: joint.limits.max_effort.max(0.0),
             };
             Some((
                 robot.clone(),
@@ -656,6 +739,38 @@ mod tests {
         assert_eq!(sim.joint_positions().next(), Some(0.0));
         assert_eq!(episode(&mut sim), first);
         assert_eq!(episode(&mut load(dir.path())), first);
+    }
+
+    #[test]
+    fn recording_repeats_the_episode_after_a_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut sim = load(dir.path());
+        assert!(sim.recording().is_err());
+        sim.reset_and_record(Some(3)).unwrap();
+        for step in 0..50 {
+            sim.command_joints([
+                (
+                    "a/swing",
+                    SceneJointCommand::Position(f64::from(step) * 0.1),
+                ),
+                ("b/swing", SceneJointCommand::Effort(0.1 / 3.0)),
+            ])
+            .unwrap();
+            run(&mut sim, 2);
+        }
+        let path = dir.path().join("out/episode.rne-recording");
+        sim.recording().unwrap().write_json(&path).unwrap();
+        let recording = SceneRecording::read_json(&path).unwrap();
+        assert_eq!(recording, sim.recording().unwrap());
+        assert_eq!((recording.steps, recording.seed), (100, 3));
+        // The position limit of 2 rad is already applied.
+        let last = &recording.commands[98];
+        assert_eq!(
+            (last.step, &*last.robot, &*last.joint, last.command),
+            (98, "a", "swing", SceneJointCommand::Position(2.0))
+        );
+        sim.reset(None).unwrap();
+        assert!(sim.recording().is_err());
     }
 
     #[test]

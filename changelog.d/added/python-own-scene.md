@@ -4,3 +4,5 @@
   LiDAR. `rne_ai::SceneSim` is the Rust side. Scenes can run in parallel on
   Python threads. Example 169 trains a policy on a project made by
   `rne-asset new`, in plain Python or with Gymnasium and Stable-Baselines3.
+- `rne-asset preview` draws an episode that `SceneSim.save_recording` saved, with
+  points such as its goal marked, so you can watch what a trained policy does.

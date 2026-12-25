@@ -2,7 +2,7 @@
 
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use rne_ai::{SceneJointCommand, SceneSim, SceneSimError};
+use rne_ai::{SceneJointCommand, SceneSim, SceneSimError, SCENE_RECORDING_EXTENSION};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
@@ -42,9 +42,40 @@ impl PySceneSim {
     }
 
     /// Puts everything back where it started. `seed` replaces the current one.
-    #[pyo3(signature = (seed=None))]
-    fn reset(&mut self, py: Python<'_>, seed: Option<u64>) -> PyResult<()> {
-        py.detach(|| self.inner.reset(seed)).map_err(to_py)
+    /// `record` keeps every command until the next reset, for `save_recording`.
+    #[pyo3(signature = (seed=None, record=false))]
+    fn reset(&mut self, py: Python<'_>, seed: Option<u64>, record: bool) -> PyResult<()> {
+        py.detach(|| {
+            if record {
+                self.inner.reset_and_record(seed)
+            } else {
+                self.inner.reset(seed)
+            }
+        })
+        .map_err(to_py)
+    }
+
+    /// Saves what happened since `reset(record=True)`, which
+    /// `rne-asset preview` simulates again and draws. The file name must end in
+    /// `.rne-recording`. `markers` are (x, y, z) points to mark, such as a goal.
+    #[pyo3(signature = (path, markers=None))]
+    fn save_recording(&self, path: PathBuf, markers: Option<Vec<[f64; 3]>>) -> PyResult<()> {
+        if path
+            .extension()
+            .is_none_or(|end| end != SCENE_RECORDING_EXTENSION)
+        {
+            return Err(PyValueError::new_err(format!(
+                "the file name must end in .{SCENE_RECORDING_EXTENSION}: {}",
+                path.display()
+            )));
+        }
+        let markers = markers.unwrap_or_default();
+        if markers.iter().flatten().any(|value| !value.is_finite()) {
+            return Err(PyValueError::new_err("markers must be finite"));
+        }
+        let mut recording = self.inner.recording().map_err(to_py)?;
+        recording.markers_m = markers;
+        recording.write_json(&path).map_err(to_py)
     }
 
     /// Commands joints by name, then advances `steps` physics steps.

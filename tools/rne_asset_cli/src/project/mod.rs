@@ -29,7 +29,7 @@ use std::f64::consts::FRAC_PI_2;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
-use stepper::RunStepper;
+use stepper::{Motion as _, RunStepper};
 
 const SCENE_FILE: &str = "main.rne.scene.toml";
 const ROBOT_FILE: &str = "robot.rne.robot.toml";

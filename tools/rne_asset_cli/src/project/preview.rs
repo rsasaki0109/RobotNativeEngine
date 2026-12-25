@@ -1,10 +1,10 @@
 //! Draws a scene, or a run as an animation, to a PNG on the CPU.
 
 use super::lidar::scans;
-use super::stepper::RunStepper;
+use super::stepper::{Motion, RecordingStepper, RunStepper};
 use crate::{build_episode_setup, EpisodeSetup};
 use anyhow::{bail, ensure, Context as _, Result};
-use rne_ai::build_visual_render_scene;
+use rne_ai::{build_visual_render_scene, SCENE_RECORDING_EXTENSION};
 use rne_assets::{is_scene_asset_path, load_scene_bundle, mesh_package_roots, RunPhysicsBackend};
 use rne_ecs::Name;
 use rne_math::{Quat, Transform3, Vec3};
@@ -26,6 +26,9 @@ const GRID_RGBA: [f32; 4] = [0.22, 0.22, 0.22, 1.0];
 const GRID_HALF_LINES: i32 = 10;
 const FOV_Y_RAD: f64 = 0.7;
 const MAX_SIDE_PX: u32 = 4096;
+const MARKER_RGBA: [f32; 4] = [0.1, 0.75, 0.3, 1.0];
+/// Radius of a marked point, as a part of the camera's distance.
+const MARKER_SCALE: f64 = 0.015;
 const SCAN_RGBA: [f32; 4] = [0.95, 0.12, 0.2, 1.0];
 /// Radius of a LiDAR return's marker, as a part of the camera's distance.
 const SCAN_MARKER_SCALE: f64 = 0.004;
@@ -37,9 +40,10 @@ const MAX_FRAMES: usize = 300;
 /// Arguments of `rne-asset preview`.
 #[derive(clap::Args, Debug)]
 pub(crate) struct PreviewArgs {
-    /// `.rne.scene.toml` for a still, or `.rne.run.toml` for an animated PNG.
+    /// `.rne.scene.toml` for a still; `.rne.run.toml`, or an `.rne-recording`
+    /// from `SceneSim` in Python, for an animated PNG.
     path: PathBuf,
-    /// Output PNG. A run's animation plays in any browser.
+    /// Output PNG. An animation plays in any browser.
     #[arg(short, long, default_value = "preview.png")]
     out: PathBuf,
     /// Image width in pixels (default: 800, or 560 for an animation).
@@ -62,7 +66,13 @@ pub(crate) struct PreviewArgs {
 
 impl PreviewArgs {
     fn is_animation(&self) -> bool {
-        super::is_run_manifest_path(&self.path)
+        super::is_run_manifest_path(&self.path) || self.is_recording()
+    }
+
+    fn is_recording(&self) -> bool {
+        self.path
+            .extension()
+            .is_some_and(|extension| extension == SCENE_RECORDING_EXTENSION)
     }
 
     fn size(&self) -> (u32, u32) {
@@ -75,7 +85,7 @@ impl PreviewArgs {
     }
 }
 
-/// Renders the scene or run named by `args` to a PNG file.
+/// Renders the scene, run or recording named by `args` to a PNG file.
 pub(crate) fn preview_command(args: &PreviewArgs) -> Result<()> {
     ensure!(
         args.azimuth_deg.is_finite()
@@ -86,32 +96,62 @@ pub(crate) fn preview_command(args: &PreviewArgs) -> Result<()> {
     );
     if is_scene_asset_path(&args.path) {
         let setup = build_episode_setup(&args.path, None, RunPhysicsBackend::Rapier)?;
-        let mut renderer = SceneRenderer::new(&args.path, args, &setup)?;
+        let mut renderer = SceneRenderer::new(&args.path, args, &setup, &[])?;
         let scene = renderer.capture(&setup)?;
         write_png(args, &renderer.draw(&[scene]))?;
+    } else if args.is_recording() {
+        write_png(args, &render_recording(args)?)?;
     } else if args.is_animation() {
-        write_png(args, &render_run(args)?)?;
+        let mut run = RunStepper::new(&args.path)?;
+        let scene = run.scene.clone();
+        write_png(args, &render_motion(args, &scene, &[], &mut run)?)?;
     } else {
-        bail!("expected a .rne.scene.toml or .rne.run.toml file");
+        bail!("expected a .rne.scene.toml, .rne.run.toml or .{SCENE_RECORDING_EXTENSION} file");
     }
     println!("wrote {}", args.out.display());
     Ok(())
 }
 
-/// Draws a run at [`ANIMATION_HZ`].
-fn render_run(args: &PreviewArgs) -> Result<Vec<Vec<u8>>> {
-    let mut run = RunStepper::new(&args.path)?;
-    let mut renderer = SceneRenderer::new(&run.scene, args, &run.setup)?;
-    let mut scenes = vec![renderer.capture(&run.setup)?];
-    for _ in 0..run.manifest.clock.steps {
-        run.step()?;
-        let time_s = run.time_s();
+fn render_recording(args: &PreviewArgs) -> Result<Vec<Vec<u8>>> {
+    let mut motion = RecordingStepper::new(&args.path)?;
+    let scene = motion.recording.scene.clone();
+    let markers: Vec<Vec3> = motion
+        .recording
+        .markers_m
+        .iter()
+        .copied()
+        .map(Vec3::from)
+        .collect();
+    let frames = render_motion(args, &scene, &markers, &mut motion)?;
+    // Not before the end, which a long recording's drawing does not reach.
+    let finished = !motion.advance()?;
+    let error_m = motion.end_error_m();
+    if finished && error_m > 1.0e-3 {
+        eprintln!(
+            "warning: this is not what was recorded: a robot ends {error_m:.3} m away from where \
+             it did. Did the scene, the robot or the engine change since?"
+        );
+    }
+    Ok(frames)
+}
+
+/// Draws a motion at [`ANIMATION_HZ`].
+fn render_motion(
+    args: &PreviewArgs,
+    scene: &Path,
+    markers: &[Vec3],
+    motion: &mut impl Motion,
+) -> Result<Vec<Vec<u8>>> {
+    let mut renderer = SceneRenderer::new(scene, args, motion.setup(), markers)?;
+    let mut scenes = vec![renderer.capture(motion.setup())?];
+    while motion.advance()? {
+        let time_s = motion.time_s();
         if time_s * f64::from(ANIMATION_HZ) >= scenes.len() as f64 {
             if scenes.len() == MAX_FRAMES {
                 eprintln!("the animation stops at {time_s:.0} s of simulated time");
                 break;
             }
-            scenes.push(renderer.capture(&run.setup)?);
+            scenes.push(renderer.capture(motion.setup())?);
         }
     }
     eprintln!("drawing {} frames", scenes.len());
@@ -135,6 +175,8 @@ struct SceneRenderer {
     radius_m: f64,
     distance_m: f64,
     candidates: Vec<ViewCandidate>,
+    /// Points to mark, in the world.
+    markers: Vec<Vec3>,
 }
 
 /// A direction to look from and the free distance along it in every frame so far.
@@ -144,8 +186,13 @@ struct ViewCandidate {
 }
 
 impl SceneRenderer {
-    /// Places the camera so that every robot fits in the first frame.
-    fn new(scene: &Path, args: &PreviewArgs, setup: &EpisodeSetup) -> Result<Self> {
+    /// Places the camera so that every robot and marker fits in the first frame.
+    fn new(
+        scene: &Path,
+        args: &PreviewArgs,
+        setup: &EpisodeSetup,
+        markers: &[Vec3],
+    ) -> Result<Self> {
         let bundle = load_scene_bundle(scene)?;
         let (width, height) = args.size();
         let mut renderer = Self {
@@ -166,13 +213,17 @@ impl SceneRenderer {
             radius_m: 0.0,
             distance_m: 0.0,
             candidates: Vec::new(),
+            markers: markers.to_vec(),
         };
         let items = renderer.scene_items(setup)?;
         (renderer.center, renderer.radius_m) = robot_bounds(setup, &items);
-        renderer.distance_m = renderer.radius_m / (FOV_Y_RAD * 0.5).sin()
-            * args.zoom_out
-            // Leave room to see what a moving robot meets.
-            * if args.is_animation() { 1.5 } else { 1.0 };
+        // Leave room to see what a moving robot meets.
+        let room = if args.is_animation() { 1.5 } else { 1.0 };
+        let shown_m = markers
+            .iter()
+            .map(|marker| marker.distance(renderer.center))
+            .fold(renderer.radius_m * room, f64::max);
+        renderer.distance_m = shown_m / (FOV_Y_RAD * 0.5).sin() * args.zoom_out;
         // Yaw about +Y takes the camera's own +Z (backward) to the direction
         // it stands in, so 90 degrees of yaw stands it in front, on +X.
         let yaw = std::f64::consts::FRAC_PI_2 - args.azimuth_deg.to_radians();
@@ -262,6 +313,16 @@ impl SceneRenderer {
         let moved = self.moved(setup);
         draw_ground(&mut scene, setup, self.center + moved);
         draw_scans(&mut scene, setup, self.distance_m * SCAN_MARKER_SCALE);
+        for marker in &self.markers {
+            scene.items.push(RenderScene::item_from_visual(
+                rne_world::Transform3::from_translation_rotation(*marker, Quat::IDENTITY),
+                VisualShape::Sphere {
+                    radius_m: self.distance_m * MARKER_SCALE,
+                },
+                MARKER_RGBA,
+                rne_world::Transform3::IDENTITY,
+            ));
+        }
         Ok(CapturedScene { scene, moved })
     }
 

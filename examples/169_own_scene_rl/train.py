@@ -30,6 +30,8 @@ class ReachGoal:
     def __init__(self, scene_path, robot="starter"):
         self.sim = rne_py.SceneSim(scene_path, hz=240)
         self.robot = robot
+        # Record the episodes that follow, for `save_episode`.
+        self.record = False
         missing = set(WHEELS) - set(self.sim.joint_names)
         if missing:
             raise SystemExit(
@@ -39,7 +41,7 @@ class ReachGoal:
 
     def reset(self, seed=None):
         rng = random.Random(seed)
-        self.sim.reset()
+        self.sim.reset(record=self.record)
         distance_m = rng.uniform(0.8, 1.6)
         # To the left or right; the starter scene's box is straight ahead.
         angle_rad = rng.choice((-1, 1)) * rng.uniform(0.5, 2.0)
@@ -116,10 +118,24 @@ def train(env, generations, population, rng):
     return mean
 
 
+def save_episode(env, policy, path):
+    """Record one episode of `policy`, which maps an observation to an action."""
+    env.record = True
+    observation, _ = env.reset(seed=0)
+    done = False
+    while not done:
+        observation, _, reached, out_of_time, _ = env.step(policy(observation))
+        done = reached or out_of_time
+    env.sim.save_recording(path, markers=[(env.goal[0], 0.1, env.goal[1])])
+    env.record = False
+    print(f"to see it move: rne-asset preview {path} -o episode.png")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("scene", help="a .rne.scene.toml, such as my_sim/main.rne.scene.toml")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--record", help="save an episode of the result as this .rne-recording")
     parser.add_argument("--smoke", action="store_true", help="only check that training runs")
     args = parser.parse_args()
 
@@ -133,6 +149,8 @@ def main():
     print(f"after training: {result[1]:.0%} of goals reached")
     if evaluate(env, weights, held_out) != result:
         raise SystemExit("the same policy and seeds gave a different result")
+    if args.record:
+        save_episode(env, lambda observation: act(weights, observation), args.record)
     if not args.smoke and result[1] < 0.9:
         raise SystemExit("training did not reach 90%")
 

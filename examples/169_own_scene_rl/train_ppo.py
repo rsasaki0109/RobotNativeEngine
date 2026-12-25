@@ -20,7 +20,7 @@ from stable_baselines3 import PPO
 from stable_baselines3.common.env_checker import check_env
 from stable_baselines3.common.vec_env import DummyVecEnv, VecMonitor
 
-from train import ReachGoal
+from train import ReachGoal, save_episode
 
 
 class ReachGoalEnv(gymnasium.Env):
@@ -123,6 +123,7 @@ def main():
     parser.add_argument("--timesteps", type=int, default=100_000)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--output", help="save the policy here, as a Stable-Baselines3 .zip")
+    parser.add_argument("--record", help="save an episode of the result as this .rne-recording")
     parser.add_argument("--smoke", action="store_true", help="only check that training runs")
     args = parser.parse_args()
     timesteps, rollout, episodes = (512, 32, 2) if args.smoke else (args.timesteps, 128, 20)
@@ -145,6 +146,12 @@ def main():
     envs.close()
     if args.output:
         model.save(args.output)
+    if args.record:
+
+        def policy(observation):
+            return model.predict(np.array(observation, np.float32), deterministic=True)[0].tolist()
+
+        save_episode(single.task, policy, args.record)
     if not args.smoke and rate < 0.9:
         raise SystemExit("training did not reach 90%")
 
