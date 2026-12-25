@@ -1568,6 +1568,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "g1_drawers"
+version = "0.4.2"
+dependencies = [
+ "png",
+ "rne_ai",
+ "rne_core",
+ "rne_dynamics",
+ "rne_ecs",
+ "rne_math",
+ "rne_physics",
+ "rne_render",
+ "rne_render_wgpu",
+ "rne_robot",
+ "rne_world",
+]
+
+[[package]]
 name = "g1_forward_stride"
 version = "0.4.2"
 dependencies = [
