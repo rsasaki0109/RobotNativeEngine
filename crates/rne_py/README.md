@@ -33,4 +33,4 @@ print(sim.joint_positions, sim.body_pose("starter"), sim.lidar_ranges_m()[:5])
 ```
 
 [Getting started](https://github.com/rsasaki0109/RobotNativeEngine/blob/main/docs/GETTING_STARTED.md#7-train-in-python)
-explains it, and `examples/170_own_scene_rl` trains a policy with it.
+explains it, and `examples/171_own_scene_rl` trains a policy with it.
