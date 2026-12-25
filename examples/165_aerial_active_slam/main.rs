@@ -482,7 +482,7 @@ impl Drone {
         dir: &std::path::Path,
         server: Option<(&str, &[String])>,
     ) -> Self {
-        let rig = Rig::new(stage, pad, PAD_YAW_RAD, dir, server);
+        let rig = Rig::new(id, stage, pad, PAD_YAW_RAD, dir, server);
         let hover = pad + Vec3::new(0.0, scale().takeoff_m, 0.0);
         let last = rig.truth().translation;
         let last_est = rig.estimate().translation;
