@@ -2245,6 +2245,27 @@ is not known.
 - The first meetings came at 117.5 to 135.1 s, with the drones 0.6 to 1.0 m
   off by then.
 
+**Meeting sooner did not pay** (2026-12-25). Other rules for when to meet
+were tried in simulated flights: the same planner, map and city, with VIO
+drift recorded in real flights and simulated matches in place of visloc-rs.
+The means of three drones over the same eight start conditions, as the
+difference from the present rule (with its standard error):
+
+| rule | seen when explored | seen at 200 s | first meeting | error steered on |
+| --- | --- | --- | --- | --- |
+| present rule | 55.9% | 50.8% | 150 s | 0.57 m |
+| first revisit after 110 m, not 150 m | -1.5 (0.5) | -2.3 (0.9) | -6 s (4) | -0.06 m (0.07) |
+| home by the views on the way that score at least 20 | -6.7 (0.8) | -7.4 (0.9) | -40 s (12) | -0.07 m (0.05) |
+| the same, at least 14 | +3.5 (1.7) | -1.3 (1.2) | -13 s (12) | -0.06 m (0.04) |
+| the same, at least 10 | +5.3 (1.3) | +1.9 (1.3) | +25 s (10) | +0.03 m (0.06) |
+
+The rule at 14 looked best, being the only one with more seen and an earlier
+meeting, so it was flown again under eight new conditions. The gain was gone:
+-1.7 points (2.3) seen, -1 s (8) to the first meeting, +0.01 m (0.08). It was
+the best of several by chance, and the present rule stays. The rule at 10 was
+not flown again: it meets later. These flights leave out what a real one adds
+(the joint map error above all), and none of these rules was flown for real.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
