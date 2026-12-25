@@ -20,10 +20,13 @@ use serde::Serialize;
 pub struct Kind {
     pub name: String,
     pub rgb: u32,
-    pub size_m: f32,
+    /// The edge of a cube; none for a thing whose shape has to be measured (see
+    /// [`crate::grasp`]).
+    pub size_m: Option<f32>,
 }
 
-/// Where the base camera last saw something, map frame; `z_m` above the floor.
+/// Where the base camera last saw something, map frame; `z_m` above the floor: of a cube's centre,
+/// of any other thing's top.
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct Sighting {
     pub x_m: f64,
@@ -46,17 +49,29 @@ pub struct TopFace {
 
 /// Sightings older than this weigh only as much as a fresh one.
 const WEIGHT_CAP: f64 = 30.0;
+/// How much of the way a new sighting takes the height of a thing's top up and down: a top cut off by
+/// the image's edge, or by something in front, only ever looks too low.
+const TOP_RISES: f64 = 0.6;
+const TOP_SINKS: f64 = 0.05;
 /// A sighting further than this from the memory replaces it (the object was moved).
 const MOVED_M: f64 = 0.25;
 /// Top-face points are within this of the highest point.
 const TOP_BAND_M: f32 = 0.012;
 const MIN_TOP_PIXELS: usize = 6;
+/// The top of anything seen lower than this is on the floor: tables are higher.
+const FLOOR_TOP_M: f64 = 0.3;
+/// Half the depth of a thing of unknown shape, about.
+const HALF_THING_M: f32 = 0.025;
 
 pub struct Perception {
     pub kinds: Vec<Kind>,
     pub memory: Vec<Option<Sighting>>,
     /// The object in the hand, which the cameras see but which is not lying anywhere.
     pub held: Option<usize>,
+    /// How far down from the grasp point a held thing other than a cube reaches, metres.
+    pub held_below_m: f32,
+    /// Whether it is held from the side, not from above.
+    pub held_level: bool,
 }
 
 impl Perception {
@@ -66,6 +81,8 @@ impl Perception {
             kinds,
             memory,
             held: None,
+            held_below_m: 0.0,
+            held_level: false,
         }
     }
 
@@ -79,37 +96,12 @@ impl Perception {
             if self.held == Some(k) {
                 continue;
             }
-            let mut sum = [0.0f64; 3];
-            let mut n = 0usize;
-            // Seen from above, the top face's centre is right above the object's.
-            let face = top_face(depth, kind.rgb, kind.size_m)
-                .filter(|f| depth.origin[2] > f.centre[2] + kind.size_m);
-            for ((p, &hit), &color) in depth.base_points.iter().zip(&depth.hit).zip(&depth.colors) {
-                if face.is_some() {
-                    break;
-                }
-                if hit && color == kind.rgb {
-                    // A pixel is on the near surface; the centre is half a cube further along
-                    // the ray, seen from above the floor.
-                    let range = p[0].hypot(p[1]).max(1e-3);
-                    let push = 0.5 * kind.size_m / range;
-                    sum[0] += (p[0] * (1.0 + push)) as f64;
-                    sum[1] += (p[1] * (1.0 + push)) as f64;
-                    sum[2] += p[2] as f64;
-                    n += 1;
-                }
-            }
-            if let Some(f) = face {
-                sum = [f.centre[0] as f64, f.centre[1] as f64, f.centre[2] as f64];
-                n = f.pixels;
-            }
-            if n == 0 {
+            let seen = match kind.size_m {
+                Some(size_m) => sight_cube(depth, kind.rgb, size_m),
+                None => sight_thing(depth, kind.rgb),
+            };
+            let Some((base, n)) = seen else {
                 continue;
-            }
-            let base = if face.is_some() {
-                sum
-            } else {
-                [sum[0] / n as f64, sum[1] / n as f64, sum[2] / n as f64]
             };
             let at = estimate.transform_point(Vec3::new(base[0], base[1], 0.0));
             let z = base[2] + BASE_Z as f64;
@@ -127,7 +119,12 @@ impl Perception {
                     Sighting {
                         x_m: (old.x_m * w + at.x * n as f64) / t,
                         y_m: (old.y_m * w + at.y * n as f64) / t,
-                        z_m: (old.z_m * w + z * n as f64) / t,
+                        z_m: if kind.size_m.is_some() {
+                            (old.z_m * w + z * n as f64) / t
+                        } else {
+                            old.z_m
+                                + (z - old.z_m) * if z > old.z_m { TOP_RISES } else { TOP_SINKS }
+                        },
                         weight: t,
                         time_s,
                     }
@@ -135,6 +132,16 @@ impl Perception {
                 _ => fresh,
             });
         }
+    }
+
+    /// Where things lie on the floor, map frame.
+    pub fn on_floor(&self) -> Vec<[f64; 2]> {
+        (self.memory.iter().enumerate())
+            .filter(|(k, _)| self.held != Some(*k))
+            .filter_map(|(_, seen)| *seen)
+            .filter(|seen| seen.z_m < FLOOR_TOP_M)
+            .map(|seen| [seen.x_m, seen.y_m])
+            .collect()
     }
 
     /// Puts an object in memory where the robot left it.
@@ -147,6 +154,59 @@ impl Perception {
             time_s,
         });
     }
+}
+
+/// Where a cube of colour `rgb` and edge `size_m` is in an image: its centre, base frame, and in how
+/// many pixels it was seen.
+fn sight_cube(depth: &Depth, rgb: u32, size_m: f32) -> Option<([f64; 3], usize)> {
+    // Seen from above, the top face's centre is right above the object's.
+    let face = top_face(depth, rgb, size_m).filter(|f| depth.origin[2] > f.centre[2] + size_m);
+    if let Some(f) = face {
+        return Some((f.centre.map(f64::from), f.pixels));
+    }
+    let mut sum = [0.0f64; 3];
+    let mut n = 0usize;
+    for ((p, &hit), &color) in depth.base_points.iter().zip(&depth.hit).zip(&depth.colors) {
+        if hit && color == rgb {
+            // A pixel is on the near surface; the centre is half a cube further along
+            // the ray, seen from above the floor.
+            let range = p[0].hypot(p[1]).max(1e-3);
+            let push = 0.5 * size_m / range;
+            sum[0] += (p[0] * (1.0 + push)) as f64;
+            sum[1] += (p[1] * (1.0 + push)) as f64;
+            sum[2] += p[2] as f64;
+            n += 1;
+        }
+    }
+    (n > 0).then(|| (sum.map(|v| v / n as f64), n))
+}
+
+/// Where a thing of colour `rgb` and unknown shape is: the middle of its top, as far as it is in
+/// view.
+fn sight_thing(depth: &Depth, rgb: u32) -> Option<([f64; 3], usize)> {
+    let points: Vec<[f32; 3]> = (depth.base_points.iter())
+        .zip(depth.hit.iter().zip(&depth.colors))
+        .filter(|(_, (&hit, &color))| hit && color == rgb)
+        .map(|(p, _)| *p)
+        .collect();
+    let top = points.iter().map(|p| p[2]).fold(f32::MIN, f32::max);
+    let from_above = depth.origin[2] > top + 0.1;
+    let mut sum = [0.0f64; 2];
+    let mut n = 0usize;
+    for p in points.iter().filter(|p| !from_above || p[2] > top - 0.02) {
+        // From the side only its near half is seen.
+        let range = p[0].hypot(p[1]).max(1e-3);
+        let push = if from_above {
+            0.0
+        } else {
+            HALF_THING_M / range
+        };
+        sum[0] += (p[0] * (1.0 + push)) as f64;
+        sum[1] += (p[1] * (1.0 + push)) as f64;
+        n += 1;
+    }
+    let mean = sum.map(|v| v / n.max(1) as f64);
+    (n > 0).then_some(([mean[0], mean[1], top as f64], points.len()))
 }
 
 /// Fits the top face of the object of colour `rgb` and edge `size_m` in a hand-camera image.
