@@ -2351,8 +2351,10 @@ Two things are left:
   places the old frame, not where the drone is now, and loosely: the one at
   155.7 s put drone 2's frame from 94 s at 0.50 m, where drone 2 had been 0.12 m
   off. It still ended drone 2's revisit, 0.3 s after it began, and reset its
-  distance since a meeting. Drone 2 then drifted to 0.6 m. The rule that only
-  a meeting that corrects a drone ends its revisit is not strict enough.
+  distance since a meeting. Drone 2 then drifted to 0.6 m. Now such a match
+  ends the revisit only if the drone has flown less than 37.5 m since the
+  frame (what it is taken to drift in that is a match's own 0.15 m), and the
+  distance since a meeting counts from the frame. Not flown yet.
 - The VIO alone still turns by up to 1 degree in 240 s (drone 3), and is 0.9 to
   1.4 m off by 200 s on two of the drones. The simulated gyro is far better
   than that, so it comes from the images. The cause is not known.
