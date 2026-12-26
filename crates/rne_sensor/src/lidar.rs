@@ -41,7 +41,8 @@ use rne_data::PointCloud;
 use rne_ecs::{Entity, World};
 use rne_math::Vec3;
 use rne_physics::{PhysicsBackend, PhysicsError, PhysicsWorldId, RaycastHit, RaycastQuery};
-use rne_world::Transform3;
+use rne_robot::Link;
+use rne_world::{world_transform_of, Transform3};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::f64::consts::{PI, TAU};
@@ -491,6 +492,9 @@ pub fn sample_lidar_at_entity<B: PhysicsBackend>(
 }
 
 /// Convenience mount lookup with deterministic scan coordinates.
+///
+/// The scan starts from the entity's world pose, so a sensor that has a
+/// [`rne_ecs::Parent`] follows it. See also [`LidarSelfFilter`].
 pub fn sample_lidar_at_entity_keyed<B: PhysicsBackend>(
     backend: &B,
     physics_world: PhysicsWorldId,
@@ -499,8 +503,57 @@ pub fn sample_lidar_at_entity_keyed<B: PhysicsBackend>(
     spec: &LidarSpec,
     noise_key: SensorNoiseKey,
 ) -> PointCloud {
-    let transform = world.get::<Transform3>(entity).copied().unwrap_or_default();
-    sample_lidar_keyed(backend, physics_world, world, &transform, spec, noise_key)
+    let transform = world_transform_of(world, entity);
+    let Some(filter) = world.get::<LidarSelfFilter>(entity) else {
+        return sample_lidar_keyed(backend, physics_world, world, &transform, spec, noise_key);
+    };
+    let others = OtherBodies {
+        backend,
+        world,
+        robot: filter.robot,
+    };
+    sample_lidar_impl(
+        &others,
+        physics_world,
+        Some(world),
+        &LidarSweep::stationary(transform),
+        spec,
+        noise_key,
+    )
+}
+
+/// Makes a `LiDAR` entity see through the links of the robot that carries it.
+///
+/// Collision shapes are coarser than the robot, so a scanner is often inside one
+/// and would otherwise return nothing but its own housing. Scans sampled by entity,
+/// as [`crate::sample_sensors`] does, honour this component.
+#[derive(bevy_ecs::prelude::Component, Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LidarSelfFilter {
+    /// Robot entity whose links the scan ignores.
+    pub robot: Entity,
+}
+
+/// Raycasts that skip the links of one robot.
+struct OtherBodies<'a, B> {
+    backend: &'a B,
+    world: &'a World,
+    robot: Entity,
+}
+
+impl<B: PhysicsBackend> LidarRaycaster for OtherBodies<'_, B> {
+    fn lidar_raycast(
+        &self,
+        physics_world: PhysicsWorldId,
+        query: RaycastQuery,
+    ) -> Result<Vec<RaycastHit>, PhysicsError> {
+        let mut hits = self.backend.raycast(physics_world, query)?;
+        hits.retain(|hit| {
+            self.world
+                .get::<Link>(hit.entity)
+                .is_none_or(|link| link.robot != self.robot)
+        });
+        Ok(hits)
+    }
 }
 
 /// One detected return before bloom, thresholding and clamping are applied.
@@ -2645,5 +2698,50 @@ mod tests {
         assert_eq!(lidar_worker_count(LIDAR_RAYS_PER_WORKER * 2 - 1), 1);
         let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         assert_eq!(lidar_worker_count(LIDAR_RAYS_PER_WORKER * 1000), available);
+    }
+
+    #[test]
+    fn mounted_scan_follows_its_parent_and_skips_its_own_robot() {
+        let mut world = World::new();
+        let robot = spawn_named(&mut world, "robot");
+        let link = spawn_named(&mut world, "link");
+        world.entity_mut(link).insert((
+            Link {
+                robot,
+                name: "link".into(),
+            },
+            Transform3::from_translation_rotation(Vec3::new(2.0, 0.0, 0.0), Quat::IDENTITY),
+        ));
+        let lidar = spawn_named(&mut world, "lidar");
+        world.entity_mut(lidar).insert((
+            rne_ecs::Parent(link),
+            Transform3::from_translation_rotation(Vec3::Y, Quat::IDENTITY),
+            LidarSelfFilter { robot },
+        ));
+        let wall = spawn_named(&mut world, "wall");
+        let hit = |entity, distance_m| RaycastHit {
+            entity,
+            point_m: Vec3::ZERO,
+            normal: Vec3::NEG_X,
+            distance_m,
+        };
+        let physics = OrderedHitPhysics {
+            hits: vec![hit(link, 0.5), hit(wall, 3.0)],
+            fail: false,
+        };
+        let spec = LidarSpec {
+            ray_count: 1,
+            min_angle_rad: 0.0,
+            max_angle_rad: 0.0,
+            height_offset_m: 0.0,
+            ..LidarSpec::default()
+        };
+        let scan = |world: &World| {
+            sample_lidar_at_entity(&physics, PhysicsWorldId(1), world, lidar, &spec).points_m
+        };
+        assert_relative_eq!(scan(&world)[0].x, 5.0, epsilon = 1e-9);
+        assert_relative_eq!(scan(&world)[0].y, 1.0, epsilon = 1e-9);
+        world.entity_mut(lidar).remove::<LidarSelfFilter>();
+        assert_relative_eq!(scan(&world)[0].x, 2.5, epsilon = 1e-9);
     }
 }

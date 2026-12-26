@@ -149,7 +149,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let mut manifest = DatasetManifest::new(
-        "rne-diff-drive-reference-v3",
+        "rne-diff-drive-reference-v4",
         sha256(&task_bytes),
         simulation.fixed_delta().ticks(),
         environment.world_seed(),
@@ -329,7 +329,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let summary_json = format!("{}\n", serde_json::to_string_pretty(&summary)?);
     if verify_golden {
         let golden = fs::read_to_string(
-            workspace.join("tests/golden/datasets/diff-drive-reference-summary-v3.json"),
+            workspace.join("tests/golden/datasets/diff-drive-reference-summary-v4.json"),
         )?;
         if summary_json != golden {
             return Err(io::Error::other(format!(

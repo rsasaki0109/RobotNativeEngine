@@ -5,6 +5,7 @@
 #![deny(missing_docs)]
 
 pub mod course;
+pub mod get_up;
 pub mod lidar;
 pub mod movers;
 pub mod nav;
@@ -204,10 +205,22 @@ impl LeggedSim {
         own::about(self.sim.plant().quadruped()).to_string()
     }
 
+    /// See [`Sim::get_up`].
+    #[wasm_bindgen(js_name = getUp)]
+    pub fn get_up(&mut self) -> Result<(), JsError> {
+        self.sim.get_up().map_err(js)
+    }
+
+    /// See [`Sim::throw_down`].
+    #[wasm_bindgen(js_name = throwDown)]
+    pub fn throw_down(&mut self, seed: u32) -> Result<(), JsError> {
+        self.sim.throw_down(u64::from(seed)).map_err(js)
+    }
+
     /// See [`Sim::set_own`].
     #[wasm_bindgen(js_name = setOwn)]
-    pub fn set_own(&mut self, own: bool) -> Result<(), JsError> {
-        self.sim.set_own(own).map_err(js)
+    pub fn set_own(&mut self, own: bool, gets_up: bool) -> Result<(), JsError> {
+        self.sim.set_own(own, gets_up).map_err(js)
     }
 
     /// See [`Sim::own_frame`]: `undefined`, or [`own::Frame`] as JSON; its IMU samples are then in

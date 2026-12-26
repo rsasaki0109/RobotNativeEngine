@@ -122,10 +122,14 @@
     <button type="button" id="pick" data-i18n="pick">Pick it up</button>
     <button type="button" id="fetch" data-mode="fetch" data-i18n="fetch">Bring it to…</button>
     <button type="button" id="place" data-mode="place" data-i18n="place">Put down at…</button>
+    <button type="button" id="tidy" data-mode="tidy" data-i18n="tidy">Tidy it all up…</button>
   </div>
   <p class="hint" data-i18n="manip-hint">The robot looks for the object with its cameras, drives up to it, grasps it,
     and carries it. For “Bring it to” and “Put down at”, click a spot on the floor or on a table top in the view or
-    on the map.</p>
+    on the map. For “Tidy it all up”, click open floor: all things go there, side by side. To have household
+    things instead of the cubes, choose them under Simulation: the robot does not know their sizes, measures each
+    with its hand camera, takes it from above or from the side, and squeezes no harder than its fingers feel it needs.
+    Squeezed too hard, a paper cup, a snack box or a banana is crushed.</p>
   <p class="job" id="job" aria-live="polite"></p>
 
   <h2 data-i18n="h-drive">Base</h2>
@@ -155,7 +159,7 @@
 
   <h2 data-i18n="h-bench">Evaluation</h2>
   <div class="row"><label for="bench-kind" data-i18n="bench-kind">Of</label>
-    <select id="bench-kind"><option value="navigation" data-i18n="kind-nav">navigation</option><option value="pick-place" data-i18n="kind-arm">pick and place</option></select></div>
+    <select id="bench-kind"><option value="navigation" data-i18n="kind-nav">navigation</option><option value="pick-place" data-i18n="kind-arm">pick and place</option><option value="household" data-i18n="kind-things">household things</option></select></div>
   <div class="row"><label for="bench-runs" data-i18n="bench-runs">Runs of each task</label>
     <select id="bench-runs"><option>1</option><option>3</option><option>5</option></select></div>
   <div class="buttons">
@@ -173,6 +177,9 @@
     when it has seen 55 m² of floor, or 90 in the office).</p>
   <p class="hint" data-i18n="bench-hint-arm">Pick and place: eight tasks in the apartment, the last with three people walking around, or four in the
     office. One succeeds when the cube is lifted in time, or let go within 15 cm of the place asked for, at the right height.</p>
+  <p class="hint" data-i18n="bench-hint-things">Household things: in the apartment, taking eight different ones off where they stand, one a run, then
+    tidying up five of them, and all eight; in the office, tidying up its four. Their sizes, places and turns differ from
+    run to run. A thing counts as tidied up when it lies whole on the floor within 40 cm of the place asked for.</p>
 
   <h2 data-i18n="h-arm">Arm and gripper</h2>
   <div class="buttons">
@@ -217,6 +224,8 @@
     <select id="speed"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></div>
   <div class="row"><label for="place-in" data-i18n="place-in">Place</label>
     <select id="place-in"><option value="apartment" data-i18n="pl-apartment">Apartment</option><option value="office" data-i18n="pl-office">Office</option></select></div>
+  <div class="row"><label for="things" data-i18n="things">Things to pick up</label>
+    <select id="things"><option value="cubes" data-i18n="th-cubes">coloured cubes</option><option value="household" data-i18n="th-household">household things</option></select></div>
   <div class="row"><label for="people" data-i18n="people">People walking around</label>
     <select id="people"><option>0</option><option>1</option><option>2</option><option>3</option></select></div>
   <div class="buttons">
@@ -244,7 +253,10 @@
       <tr id="r-people" hidden><th data-i18n="t-people">Bumps into people</th><td id="v-people">–</td></tr>
       <tr><th data-i18n="t-trial">Last drive</th><td id="v-trial">–</td></tr>
       <tr><th data-i18n="t-hold">Holding</th><td id="v-hold">–</td></tr>
+      <tr><th data-i18n="t-force">Grip force</th><td id="v-force">–</td></tr>
+      <tr id="r-crushed" hidden><th data-i18n="t-crushed">Crushed</th><td id="v-crushed" class="bad">–</td></tr>
       <tr><th data-i18n="t-job">Pick and place</th><td id="v-job">–</td></tr>
+      <tr><th data-i18n="t-seen">Recognised, how surely</th><td id="v-seen">–</td></tr>
     </table>
   </div>
   <div class="mode-tip" id="tip" hidden data-i18n="tip">Click the floor to send the robot there</div>

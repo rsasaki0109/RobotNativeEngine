@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+  <asset><unit name="meter" meter="1"/><up_axis>Y_UP</up_axis></asset>
+  <library_images><image id="image"><init_from>red_above_green.png</init_from></image></library_images>
+  <library_effects><effect id="effect"><profile_COMMON>
+    <newparam sid="surface"><surface type="2D"><init_from>image</init_from></surface></newparam>
+    <newparam sid="sampler"><sampler2D><source>surface</source></sampler2D></newparam>
+    <technique sid="common"><lambert><diffuse><texture texture="sampler" texcoord="UV"/></diffuse></lambert></technique>
+  </profile_COMMON></effect></library_effects>
+  <library_materials><material id="panel"><instance_effect url="#effect"/></material></library_materials>
+  <library_geometries><geometry id="quad"><mesh>
+    <source id="pos"><float_array id="pos-a" count="12">-1 -1 0 1 -1 0 1 1 0 -1 1 0</float_array>
+      <technique_common><accessor source="#pos-a" count="4" stride="3"/></technique_common></source>
+    <source id="uv"><float_array id="uv-a" count="8">0 0 1 0 1 1 0 1</float_array>
+      <technique_common><accessor source="#uv-a" count="4" stride="2"/></technique_common></source>
+    <vertices id="vtx"><input semantic="POSITION" source="#pos"/></vertices>
+    <triangles material="panel" count="2"><input semantic="VERTEX" source="#vtx" offset="0"/>
+      <input semantic="TEXCOORD" source="#uv" offset="0"/><p>0 1 2 0 2 3</p></triangles>
+  </mesh></geometry></library_geometries>
+  <library_visual_scenes><visual_scene id="scene"><node>
+    <instance_geometry url="#quad"/></node></visual_scene></library_visual_scenes>
+  <scene><instance_visual_scene url="#scene"/></scene>
+</COLLADA>

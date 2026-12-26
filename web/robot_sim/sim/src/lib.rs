@@ -3,6 +3,9 @@
 
 pub mod arm;
 pub mod autonomy;
+pub mod detect;
+pub mod grasp;
+pub mod look;
 pub mod manip;
 pub mod office;
 pub mod own;
@@ -13,6 +16,8 @@ pub mod physics;
 pub mod robot;
 pub mod sensors;
 pub mod sim;
+pub mod things;
+pub mod tidy;
 pub mod world;
 
 use autonomy::Task;
@@ -245,6 +250,13 @@ impl RobotSim {
         }
     }
 
+    /// Finds the things in `names`, or all there are, and carries them to around a world point;
+    /// false for an unknown name.
+    pub fn tidy(&mut self, x: f64, y: f64, names: Option<Vec<String>>) -> bool {
+        let at = self.sim.to_map(x, y);
+        self.sim.tidy_up(at, names.as_deref())
+    }
+
     /// The last hand-camera image as RGBA, [`sensors::WRIST_W`] × [`sensors::WRIST_H`].
     #[wasm_bindgen(js_name = wristImage)]
     pub fn wrist_image(&self) -> Vec<u8> {
@@ -261,7 +273,7 @@ fn rgba(d: &sensors::Depth, far_m: f32) -> Vec<u8> {
     let mut out = Vec::with_capacity(d.colors.len() * 4);
     for ((&c, &range), &hit) in d.colors.iter().zip(&d.ranges).zip(&d.hit) {
         let shade = if hit {
-            (1.0 - range / far_m).clamp(0.15, 1.0)
+            (1.0 - range / far_m).clamp(0.35, 1.0)
         } else {
             0.0
         };

@@ -62,7 +62,8 @@ LOOK_FRAMES = 5  # it looks around for so many frames before it searches its pla
 SEARCHES_M = (1.0, 2.0)  # around where it fell; the second time if the walls fit less well than FITS
 SEARCH_RAD, FITS = 0.8, 0.7
 ANEW_M = 1.5  # it maps the ground anew this near
-BODY_M = 0.3  # height of a standing body above the ground
+BODY_M = 0.3  # height of a standing body above the ground...
+UNDER_M = 0.25  # ...which is this far around its middle, at least
 GET_OUT_M = 0.6  # how far it goes back to where there is room
 
 
@@ -238,6 +239,7 @@ class Ground:
         away = np.hypot(x - here[0], y - here[1])
         gone = (away >= least) & (away < most)
         self.certain[gone], self.count[gone], self.lower[gone] = 0, 0, 0
+        return away
 
 
 class Mover:
@@ -473,7 +475,10 @@ class LidarNavigation:
                 self.fix = compose(found, inverse(body))
         here = compose(self.fix, body)[:2]
         self.ground.settle(np.column_stack([move(self.fix, points[:, :2]), points[:, 2]]), here, height - BODY_M)
-        self.ground.forget(here, 0, ANEW_M)
+        away = self.ground.forget(here, 0, ANEW_M)
+        # It does not see the ground it stands on, and would take the top of a box beside it for that.
+        under = away < UNDER_M
+        self.ground.height[under], self.ground.certain[under], self.ground.count[under] = height + self.ground.lift - BODY_M, 1e4, 2
 
     def moving(self, points, body, height, now):
         """Which of the points are of people, or whatever else moves."""

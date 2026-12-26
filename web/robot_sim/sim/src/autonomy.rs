@@ -16,7 +16,7 @@ use rne_nav::{
     plan_path, Costmap, CostmapConfig, DwaConfig, DwaOutcome, DwaPlanner, GlobalPlannerConfig,
     GridCoord, LaserScan2d, OccupancyGrid, Path2d, Pose2d, VelocityCommand2d,
 };
-use rne_slam::{Slam2d, SlamConfig};
+use rne_slam::{scan_points_2d, LikelihoodField, ScanMatcher, Slam2d, SlamConfig};
 use serde::Serialize;
 
 pub const RESOLUTION_M: f64 = 0.05;
@@ -25,6 +25,10 @@ pub const RESOLUTION_M: f64 = 0.05;
 const KEYFRAME_M: f64 = 0.25;
 const KEYFRAME_RAD: f64 = 0.25;
 const KEYFRAME_S: f64 = 2.0;
+/// A scan goes onto the map when more than this share of it is not on it yet, or passes through what is.
+const NEWS: f64 = 0.02;
+/// Or when it sees across more than so many cells that are not known yet.
+const NEW_CELLS: usize = 8;
 /// Base speed limits.
 pub const MAX_SPEED: f64 = 0.5;
 pub const MAX_TURN: f64 = 1.2;
@@ -32,6 +36,10 @@ pub const MAX_TURN: f64 = 1.2;
 const MARGIN_M: f64 = 0.06;
 /// With no way to a goal at that margin, one at this is taken: hardly wider than the robot.
 const TIGHT_MARGIN_M: f64 = 0.01;
+/// A way longer than so many times the straight one, and so many metres, goes far round; one through
+/// narrower places is taken instead if it is no longer than this share of it.
+const FAR_ROUND: [f64; 2] = [1.3, 2.0];
+const SHORT_CUT: f64 = 0.6;
 /// The path is planned again this often.
 const REPLAN_S: f64 = 1.0;
 const GOAL_TOLERANCE_M: f64 = 0.12;
@@ -64,7 +72,14 @@ const PULLED_IN_M: f64 = 0.015;
 const PULL_LIMIT_S: f64 = 4.0;
 /// Depth points between these heights above the floor are obstacles for the base.
 const OBSTACLE_MIN_Z: f32 = 0.06;
+/// About how far a thing on the floor reaches from its middle.
+const LYING_R_M: f64 = 0.05;
 const OBSTACLE_MAX_Z: f32 = 1.1;
+/// A thing to pick up is so far across at most, half of it; what it stands on is seen within this;
+/// and it stands out by so much.
+const THING_M: f64 = 0.15;
+const THING_RIM_M: f64 = 0.30;
+const BUMP_M: f64 = 0.025;
 /// Log-odds for the depth layer: a hit counts more than a sighting of the floor.
 const DEPTH_HIT: f64 = 0.9;
 const DEPTH_FLOOR: f64 = -0.4;
@@ -89,6 +104,20 @@ const LOOK_ROUND_RAD_S: f64 = 0.6;
 const MOVED_CELLS: isize = 2;
 /// The depth camera counts as having looked at what it hits this close.
 const VIEW_RANGE_M: f32 = 2.5;
+/// From further away than this, a look does not tell what small things there are; and the second time
+/// around it looks from nearer.
+const LOOK_M: f32 = 2.2;
+const LOOK_AGAIN_M: f32 = 1.6;
+/// Tops of furniture between these heights are looked at too, from at least so much higher.
+const TOP_LOW_M: f32 = 0.3;
+const TOP_HIGH_M: f32 = 1.0;
+const TOP_FROM_M: f32 = 0.15;
+/// From nearer than this what stands there is told apart.
+const TOP_VIEW_M: f32 = 1.7;
+/// So many cells of a top not looked at in a 7 × 7 window, its edge for one, are worth a look.
+const UNVIEWED_TOP: usize = 5;
+/// It goes so much further to look at the top of a table than at that of something else, or the floor.
+const NO_TABLE_M: f64 = 4.0;
 
 /// The height of a table top not seen itself is that of its rim: of at least this many cells
 /// seen within this distance.
@@ -126,7 +155,10 @@ pub enum NavState {
 
 pub struct Autonomy {
     slam: Slam2d,
+    slam_config: SlamConfig,
+    /// The odometry at the last scan that went onto the map, and at the last one matched with it.
     keyframe_odom: Option<Pose2d>,
+    matched_odom: Option<Pose2d>,
     keyframe_s: f64,
     /// Map-frame estimate of the base.
     pub estimate: Pose2d,
@@ -140,10 +172,16 @@ pub struct Autonomy {
     /// The last scan, and where it saw something that is not on the map (see [`MOVED_CELLS`]).
     scan: Option<LaserScan2d>,
     moved: Vec<GridCoord>,
-    /// Cells the depth camera has looked at (hit within [`VIEW_RANGE_M`]), for searching.
+    /// Cells the depth camera has looked at (hit within `view_m`), for searching.
     viewed: Vec<bool>,
+    /// Those where it has seen the top of something from above.
+    topped: Vec<bool>,
+    /// From how near a look counts.
+    view_m: f32,
     /// The SLAM grid with the obstacle layer on top, and its costmap.
     merged: OccupancyGrid,
+    /// Things lying on the floor, map frame: too low for the LiDAR, but not to be driven over.
+    lying: Vec<[f64; 2]>,
     costmap: Option<Costmap>,
     costmap_dirty: bool,
     pub task: Task,
@@ -162,6 +200,8 @@ pub struct Autonomy {
     looking: bool,
     /// The way there is planned and driven at [`TIGHT_MARGIN_M`].
     tight: bool,
+    /// The last [`Autonomy::approach`] led out by a way that needs that.
+    narrow_way: bool,
     /// The pose the base has pulled in to, from [`PULL_IN_M`] back, or is pulling in to.
     pulled_in: Option<Pose2d>,
     pull_s: f64,
@@ -241,6 +281,8 @@ impl Autonomy {
         let slam = Slam2d::new(grid.clone(), config);
         Self {
             slam,
+            slam_config: config,
+            matched_odom: None,
             keyframe_odom: None,
             keyframe_s: 0.0,
             estimate: Pose2d::new(0.0, 0.0, 0.0),
@@ -250,7 +292,10 @@ impl Autonomy {
             scan: None,
             moved: Vec::new(),
             viewed: vec![false; cells * cells],
+            topped: vec![false; cells * cells],
+            view_m: LOOK_M,
             merged: grid,
+            lying: Vec::new(),
             costmap: None,
             costmap_dirty: true,
             task: Task::Idle,
@@ -284,6 +329,7 @@ impl Autonomy {
             shut_s: 0.0,
             looking: false,
             tight: false,
+            narrow_way: false,
             pulled_in: None,
             pull_s: 0.0,
             done_count: 0,
@@ -296,14 +342,18 @@ impl Autonomy {
     /// Takes a LiDAR scan with the odometry pose at the time; maps it when the robot has moved
     /// a keyframe's worth. Updates the estimate either way.
     pub fn on_scan(&mut self, scan: &LaserScan2d, odom: Pose2d) {
-        let due = self.keyframe_odom.is_none_or(|last| {
+        let due = self.matched_odom.is_none_or(|last| {
             let d = last.inverse().compose(odom);
             d.x_m.hypot(d.y_m) >= KEYFRAME_M
                 || d.yaw_rad.abs() >= KEYFRAME_RAD
                 || scan.time_s - self.keyframe_s >= KEYFRAME_S
         });
-        if due && self.slam.process(scan, odom, lidar_from_base()).is_ok() {
+        if due && self.localize(scan, odom) {
+            self.matched_odom = Some(odom);
+            self.keyframe_s = scan.time_s;
+        } else if due && self.slam.process(scan, odom, lidar_from_base()).is_ok() {
             self.keyframe_odom = Some(odom);
+            self.matched_odom = Some(odom);
             self.keyframe_s = scan.time_s;
             self.keyframes += 1;
             self.costmap_dirty = true;
@@ -315,6 +365,67 @@ impl Autonomy {
         self.find_moved();
     }
 
+    /// Finds the pose in the map as it is, and says whether the scan shows nothing new there. Then
+    /// it does not go onto the map: each one is matched a few millimetres off, and drawn over the
+    /// walls again and again the map would wander off with them.
+    fn localize(&mut self, scan: &LaserScan2d, odom: Pose2d) -> bool {
+        let Some(last) = self.keyframe_odom else {
+            return false;
+        };
+        let since = last.inverse().compose(odom);
+        let points = scan_points_2d(scan, self.slam_config.max_beams);
+        let grid = self.slam.grid();
+        let Ok(field) = LikelihoodField::from_occupancy(grid, &self.slam_config.likelihood) else {
+            return false;
+        };
+        let matcher = ScanMatcher::new(self.slam_config.matcher);
+        let predicted = self.slam.pose().compose(since);
+        let Some(found) = matcher.match_scan(&field, &points, lidar_from_base(), predicted) else {
+            return false;
+        };
+        let sensor = found.pose.compose(lidar_from_base());
+        let (mut hits, mut new, mut through) = (0, 0, 0);
+        let mut unknown = HashSet::new();
+        for (i, &r) in scan.ranges_m.iter().enumerate() {
+            if r > scan.range_max_m {
+                continue;
+            }
+            hits += 1;
+            let (s, c) = (scan.angle_min_rad + i as f64 * scan.angle_increment_rad).sin_cos();
+            let at =
+                |r: f64| grid.world_to_grid(sensor.transform_point(Vec3::new(r * c, r * s, 0.0)));
+            let wall = at(r).is_some_and(|cell| {
+                (-1..=1).any(|dy| {
+                    (-1..=1).any(|dx| {
+                        grid.is_occupied(GridCoord {
+                            x: cell.x + dx,
+                            y: cell.y + dy,
+                        })
+                    })
+                })
+            });
+            new += usize::from(!wall);
+            let mut passes = false;
+            for cell in (0..((r - 0.2) / RESOLUTION_M).max(0.0) as usize)
+                .filter_map(|k| at(k as f64 * RESOLUTION_M))
+            {
+                passes |= grid.is_occupied(cell);
+                if !grid.is_occupied(cell) && !grid.is_free(cell) {
+                    unknown.insert((cell.x, cell.y));
+                }
+            }
+            through += usize::from(passes);
+        }
+        let most = NEWS * hits as f64;
+        if new as f64 > most || through as f64 > most || unknown.len() > NEW_CELLS {
+            return false;
+        }
+        // [`Slam2d`] goes on from its last scan with the odometry since.
+        self.slam.set_pose(found.pose.compose(since.inverse()));
+        self.keyframes += 1;
+        true
+    }
+
     /// Moves the estimate with odometry since the last keyframe.
     pub fn on_odometry(&mut self, odom: Pose2d) {
         if let Some(last) = self.keyframe_odom {
@@ -323,12 +434,12 @@ impl Autonomy {
     }
 
     /// Takes a depth image: obstacles between the floor and the robot's height mark the layer,
-    /// the floor clears it where it is seen. Things of the colours `loose` are not mapped: they
+    /// the floor clears it where it is seen. What is labelled as a thing is not mapped: things
     /// get picked up, carried past the camera and dropped, and are lower than an obstacle.
-    pub fn on_depth(&mut self, depth: &Depth, loose: &[u32]) {
+    pub fn on_depth(&mut self, depth: &Depth) {
         let mut changed = self.clear_seen_past(depth);
-        for ((p, hit), color) in depth.base_points.iter().zip(&depth.hit).zip(&depth.colors) {
-            if *hit && loose.contains(color) {
+        for ((p, hit), label) in depth.base_points.iter().zip(&depth.hit).zip(&depth.labels) {
+            if *hit && *label != 0 {
                 continue;
             }
             let height = p[2] + BASE_Z;
@@ -339,9 +450,11 @@ impl Autonomy {
                 continue;
             };
             let range = (p[0] * p[0] + p[1] * p[1]).sqrt();
-            if *hit && range < VIEW_RANGE_M {
+            if *hit && range < self.view_m {
                 let i = cell.y as usize * self.obstacles.width() + cell.x as usize;
                 self.viewed[i] = true;
+                self.topped[i] |=
+                    range < TOP_VIEW_M && height > TOP_LOW_M && depth.origin[2] > p[2] + TOP_FROM_M;
             }
             if *hit && height > OBSTACLE_MIN_Z && height < OBSTACLE_MAX_Z {
                 changed |= self.obstacles.apply_occupied(cell, DEPTH_HIT);
@@ -359,6 +472,49 @@ impl Autonomy {
         }
         if changed {
             self.costmap_dirty = true;
+        }
+    }
+
+    /// Takes a thing at map point `at`, with its top at `top_m`, off the map again: seen from too
+    /// far to be told from furniture, it is a bump on what it stands on.
+    pub fn take_off(&mut self, at: [f64; 2], top_m: f64) {
+        let map = self.height_map();
+        let on = |z: f32| z > OBSTACLE_MIN_Z && f64::from(z) < top_m - BUMP_M;
+        let mut around: Vec<f32> = (map.seen_near(at[0], at[1], THING_RIM_M).into_iter())
+            .filter(|&z| on(z))
+            .collect();
+        around.sort_by(f32::total_cmp);
+        let support = if around.len() < RIM_CELLS {
+            0.0
+        } else {
+            around[around.len() / 4]
+        };
+        let (w, h) = (self.obstacles.width(), self.obstacles.height());
+        let Some(middle) = (self.obstacles).world_to_grid(Vec3::new(at[0], at[1], 0.0)) else {
+            return;
+        };
+        let r = (THING_M / RESOLUTION_M).ceil() as isize;
+        for y in (middle.y - r).max(0)..=(middle.y + r).min(h as isize - 1) {
+            for x in (middle.x - r).max(0)..=(middle.x + r).min(w as isize - 1) {
+                let cell = GridCoord { x, y };
+                let p = self.obstacles.grid_to_world(cell);
+                let i = y as usize * w + x as usize;
+                let z = f64::from(self.heights[i]);
+                let bump = z > f64::from(support) + BUMP_M && z < top_m + BUMP_M;
+                if !bump || (p.x - at[0]).hypot(p.y - at[1]) > THING_M {
+                    continue;
+                }
+                self.heights[i] = support;
+                self.in_plane[i] = false;
+                if support == 0.0 {
+                    while self.obstacles.probability(cell).unwrap_or(0.0) >= 0.5 {
+                        if !self.obstacles.apply_free(cell, DEPTH_THROUGH) {
+                            break;
+                        }
+                    }
+                }
+                self.costmap_dirty = true;
+            }
         }
     }
 
@@ -558,6 +714,27 @@ impl Autonomy {
         radii: &[f64],
         fits: impl Fn(Pose2d) -> Option<f64>,
     ) -> Option<Pose2d> {
+        self.narrow_way = false;
+        let pose = self.approach_as_it_is(target, radii, &fits)?;
+        if pose.is_some() || self.tight {
+            return pose;
+        }
+        // Maybe only a narrow way leads there.
+        self.set_tight(true);
+        let found = self.approach_as_it_is(target, radii, &fits);
+        self.set_tight(false);
+        let pose = found?;
+        self.narrow_way = pose.is_some();
+        pose
+    }
+
+    /// [`Autonomy::approach`] at the margin in use.
+    fn approach_as_it_is(
+        &mut self,
+        target: Vec3,
+        radii: &[f64],
+        fits: &impl Fn(Pose2d) -> Option<f64>,
+    ) -> Option<Option<Pose2d>> {
         let estimate = self.estimate;
         let costmap = self.costmap()?.clone();
         let (w, h) = (costmap.width(), costmap.height());
@@ -634,40 +811,80 @@ impl Autonomy {
                 }
             }
         }
-        best.map(|(_, p)| p)
+        Some(best.map(|(_, p)| p))
     }
 
-    /// The nearest patch of known floor the depth camera has not looked at yet, as a map
-    /// point: somewhere left to search. Patches smaller than `min_cells` unseen cells in a
+    /// The nearest patch of known floor the depth camera has not looked at yet, or top of a table that
+    /// it has only seen the edge of, as a map point: somewhere left to search. Patches smaller than `min_cells` unseen cells in a
     /// 7 × 7 window are ignored.
     pub fn unviewed(&mut self, min_cells: usize) -> Option<Vec3> {
+        self.unviewed_within(min_cells, f64::INFINITY)
+    }
+
+    /// The same, no further away than `most_m`.
+    pub fn unviewed_within(&mut self, min_cells: usize, most_m: f64) -> Option<Vec3> {
         self.refresh();
         let grid = &self.merged;
         let (w, h) = (grid.width(), grid.height());
         let open: Vec<bool> = (0..w * h)
             .map(|i| !self.viewed[i] && grid.is_free(coord(i, w)))
             .collect();
+        let tops: Vec<bool> = (self.heights.iter().zip(&self.topped))
+            .map(|(h, seen)| (TOP_LOW_M..TOP_HIGH_M).contains(h) && !seen)
+            .collect();
+        // Walls and the fronts of cupboards, of which it may have seen the lower part only.
+        let walls = self.slam.grid();
+        let wall = |i: usize| {
+            let c = coord(i, w);
+            (-1..=1).any(|dy| {
+                (-1..=1).any(|dx| {
+                    walls.is_occupied(GridCoord {
+                        x: c.x + dx,
+                        y: c.y + dy,
+                    })
+                })
+            })
+        };
+        let tops: Vec<bool> = (tops.iter().enumerate())
+            .map(|(i, &top)| top && !wall(i))
+            .collect();
         let here = grid.world_to_grid(Vec3::new(self.estimate.x_m, self.estimate.y_m, 0.0))?;
-        let mut best: Option<(isize, GridCoord)> = None;
+        let mut best: Option<(f64, GridCoord)> = None;
         for y in 3..h.saturating_sub(3) {
             for x in 3..w.saturating_sub(3) {
-                if !open[y * w + x] {
+                let top = tops[y * w + x];
+                if !open[y * w + x] && !top {
                     continue;
                 }
                 let c = coord(y * w + x, w);
-                let d2 = (c.x - here.x).pow(2) + (c.y - here.y).pow(2);
-                if best.is_some_and(|(b, _)| d2 >= b) {
+                let away = RESOLUTION_M * ((c.x - here.x) as f64).hypot((c.y - here.y) as f64);
+                if away > most_m || best.is_some_and(|(b, _)| away >= b) {
                     continue;
                 }
-                let mut n = 0;
+                let (mut n, mut high, mut seen, mut under) = (0, false, 0, 0);
                 for dy in -3..=3isize {
                     for dx in -3..=3isize {
                         let j = (y as isize + dy) as usize * w + (x as isize + dx) as usize;
-                        n += open[j] as usize;
+                        n += if top { tops[j] } else { open[j] } as usize;
+                        high |= self.heights[j] >= TOP_HIGH_M;
+                        seen += self.topped[j] as usize;
+                        under += usize::from(tops[j] && walls.is_free(coord(j, w)));
                     }
                 }
-                if n >= min_cells {
-                    best = Some((d2, c));
+                // A wall, or a cupboard, has no top to look at; and beside what it has seen from
+                // above it is only the front.
+                let worth = if top {
+                    n >= UNVIEWED_TOP && !high && seen < UNVIEWED_TOP
+                } else {
+                    n >= min_cells
+                };
+                // The LiDAR sees beneath a table, but not beneath a bed or a sofa.
+                let table = top && 2 * under >= n;
+                // Rather where there is much of it to see.
+                let share = if table { n as f64 / 49.0 } else { 0.0 };
+                let cost = away + NO_TABLE_M * (1.0 - share);
+                if worth && best.is_none_or(|(b, _)| cost < b) {
+                    best = Some((cost, c));
                 }
             }
         }
@@ -677,6 +894,8 @@ impl Autonomy {
     /// Forgets what the depth camera has looked at, to search everywhere again.
     pub fn forget_views(&mut self) {
         self.viewed.fill(false);
+        self.topped.fill(false);
+        self.view_m = LOOK_AGAIN_M;
     }
 
     /// Stops searching around map point `at`: marks it looked at within `radius_m`.
@@ -694,6 +913,7 @@ impl Autonomy {
                 let (x, y) = (centre.x + dx, centre.y + dy);
                 if dx * dx + dy * dy <= r * r && x >= 0 && y >= 0 && x < w && y < h {
                     self.viewed[(y * w + x) as usize] = true;
+                    self.topped[(y * w + x) as usize] = true;
                 }
             }
         }
@@ -832,9 +1052,32 @@ impl Autonomy {
         }
     }
 
+    /// Whether the planned way is much longer than the straight one.
+    fn goes_far_round(&self) -> bool {
+        self.path.as_ref().is_some_and(|path| {
+            let (Some(a), Some(b)) = (path.start(), path.goal()) else {
+                return false;
+            };
+            let straight = (a.x_m - b.x_m).hypot(a.y_m - b.y_m);
+            path.length_m() > FAR_ROUND[0] * straight + FAR_ROUND[1]
+        })
+    }
+
+    /// Plans with the least margin from now on, or with the usual one.
     fn set_tight(&mut self, tight: bool) {
         self.costmap_dirty |= self.tight != tight;
         self.tight = tight;
+    }
+
+    /// Drives around these places from now on: where things lie on the floor.
+    pub fn drive_around(&mut self, lying: Vec<[f64; 2]>) {
+        let same = lying.len() == self.lying.len()
+            && (lying.iter().zip(&self.lying))
+                .all(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]) < RESOLUTION_M / 2.0);
+        if !same {
+            self.lying = lying;
+            self.costmap_dirty = true;
+        }
     }
 
     fn refresh(&mut self) {
@@ -851,6 +1094,21 @@ impl Autonomy {
         }
         for &cell in &self.moved {
             merged.apply_occupied(cell, 6.0);
+        }
+        for at in &self.lying {
+            let n = (LYING_R_M / RESOLUTION_M).ceil() as isize;
+            let Some(c) = merged.world_to_grid(Vec3::new(at[0], at[1], 0.0)) else {
+                continue;
+            };
+            for (dx, dy) in (-n..=n).flat_map(|dy| (-n..=n).map(move |dx| (dx, dy))) {
+                if dx * dx + dy * dy <= n * n {
+                    let cell = GridCoord {
+                        x: c.x + dx,
+                        y: c.y + dy,
+                    };
+                    merged.apply_occupied(cell, 6.0);
+                }
+            }
         }
         self.merged = merged;
         self.costmap = Costmap::from_occupancy(&self.merged, &costmap_config(self.margin()))
@@ -992,9 +1250,24 @@ impl Autonomy {
             self.replan_in = REPLAN_S;
             self.set_tight(false);
             let mut planned = self.replan();
-            if planned.is_err() && matches!(self.task, Task::GoTo { face: false, .. }) {
+            let narrow = match self.task {
+                Task::GoTo { face, .. } => !face || self.narrow_way,
+                _ => false,
+            };
+            if planned.is_err() && narrow {
                 self.set_tight(true);
                 planned = self.replan();
+            } else if narrow && self.goes_far_round() {
+                // Maybe only because the map has a doorway a few centimetres too narrow.
+                let round = self.path.take();
+                self.set_tight(true);
+                let through = self.replan().ok().and(self.path.as_ref());
+                let length = |path: &Path2d| path.length_m();
+                if through.map_or(f64::MAX, length) > SHORT_CUT * round.as_ref().map_or(0.0, length)
+                {
+                    self.set_tight(false);
+                    self.path = round;
+                }
             }
             self.shut.clear();
             if planned.is_ok() {

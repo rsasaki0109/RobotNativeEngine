@@ -42,9 +42,8 @@
 //!   the flat Dr Johnson one, so the route must avoid the scene's objects.
 //! - `RNE_MESH_SCENE=FILE.glb`: render a textured mesh interior instead of
 //!   the splat (no walkers, no fixed overview camera), shifted by
-//!   `RNE_MESH_OFFSET=x,z`, with `RNE_MESH_FLIP_V` for textures whose v
-//!   runs the other way (ReplicaCAD's). `--mesh-test OUT` renders four
-//!   views from its centre to check one.
+//!   `RNE_MESH_OFFSET=x,z`. `--mesh-test OUT` renders four views from its
+//!   centre to check one.
 //! - `RNE_PEOPLE_MASKS=1` (with `RNE_WALKERS`): also `mav0/cam0_mask/<ns>.png`, the
 //!   walkers' silhouettes in cam0 (255 where they change the image, occlusion
 //!   included), from a second cam0 render with them hidden.
@@ -529,8 +528,7 @@ fn localizability_grid(output: &Path) -> Result<(), Box<dyn Error>> {
 
 /// A textured mesh scene (glTF), drawn as one item per material part
 /// (`RNE_MESH_SCENE`), in place of the splat: its file coordinates shifted by
-/// `RNE_MESH_OFFSET=x,z` (0,0) in x and z, and with `RNE_MESH_FLIP_V` its
-/// textures' v flipped.
+/// `RNE_MESH_OFFSET=x,z` (0,0) in x and z.
 fn mesh_render_scene(path: &Path) -> Result<RenderScene, Box<dyn Error>> {
     let offset = match std::env::var("RNE_MESH_OFFSET") {
         Ok(text) => {
@@ -547,12 +545,7 @@ fn mesh_render_scene(path: &Path) -> Result<RenderScene, Box<dyn Error>> {
         Err(_) => Vec3::ZERO,
     };
     let mut scene = RenderScene::new();
-    for mut part in load_mesh_parts(path)? {
-        if std::env::var_os("RNE_MESH_FLIP_V").is_some() {
-            for uv in &mut part.mesh.texcoords {
-                uv[1] = 1.0 - uv[1];
-            }
-        }
+    for part in load_mesh_parts(path)? {
         scene.items.push(RenderSceneItem {
             transform: Transform3::from_translation_rotation(offset, Quat::IDENTITY),
             shape: VisualShape::DynamicMesh,

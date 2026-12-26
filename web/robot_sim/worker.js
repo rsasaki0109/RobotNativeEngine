@@ -8,6 +8,7 @@
 //      goTo { x, y }, explore, stop
 //      arm { preset } | arm { q: [5] } | reach { x, y, z, yaw } | gripper { closed }
 //      pick { item }, place { x, y }, fetch { item, x, y }  (on its own; x, y a world point)
+//      tidy { x, y }                  (brings all things there)
 //      speed { factor }, pause { paused }
 //      bench { seeds, place, kind }   (an evaluation there, bench.js, in place of the simulation; start ends it)
 //      own { url }                    (your own program, bridge.js; url null: the built-in ones)
@@ -169,7 +170,7 @@ async function bench(seeds, place, kind) {
   const myRun = run += 1;
   const items = RobotSimBench.plan({ seeds, own: ownUrl !== null, tasks: RobotSimBench.tasksIn(place, kind) });
   let shown = 0;
-  let people = null;  // in the scene the page has
+  let shape = null;  // of the scene the page has
   let window0 = performance.now();
   let from = 0;  // the simulated time at window0
   const tick = async (s) => {
@@ -198,8 +199,10 @@ async function bench(seeds, place, kind) {
           lastLidar = lastDepth = lastMapVersion = -1;
           window0 = performance.now();
           from = 0;
-          if (people !== (item.task.people || 0)) {
-            people = item.task.people || 0;
+          // Household things are of other sizes with each seed.
+          const now = `${item.task.people || 0} ${item.task.things ? item.seed : ''}`;
+          if (shape !== now) {
+            shape = now;
             postScene(s);
           }
           post(s, null, window0);
@@ -274,6 +277,7 @@ onmessage = (event) => {
       case 'pick': sim.pick(m.item); break;
       case 'place': sim.place(m.x, m.y); break;
       case 'fetch': sim.fetch(m.item, m.x, m.y); break;
+      case 'tidy': sim.tidy(m.x, m.y); break;
     }
   } catch (e) {
     fail(e);

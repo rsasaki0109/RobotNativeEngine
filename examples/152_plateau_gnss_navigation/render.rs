@@ -7,12 +7,15 @@
 //! camera. PNG frames plus `frames.json` (for `encode.py`'s HUD) go to the
 //! output directory.
 
-use crate::facades::ProceduralFacades;
 use crate::gnss::{SolutionLabel, LEVER_ARMS_M};
 use crate::nav::{FrameRecord, RunReport, LIDAR_HEIGHT_M};
 use crate::plateau::{self, PlateauCity};
+use crate::props::{self, Kit, Person};
+use crate::relief::Walls;
+use crate::roads::Streets;
 use crate::rooftops::Rooftops;
-use crate::streets::{Streets, ASPHALT_TILE_M, ROAD_LIFT_M};
+use crate::streets::{hash, noise, ASPHALT_TILE_M, ROAD_LIFT_M};
+use crate::traffic::{Movers, Street};
 use rne_gnss::{trace_satellite, GnssScene, PathKind, SignalPath, SurfaceMaterial};
 use rne_math::{Quat, Vec3};
 use rne_nav::Pose2d;
@@ -30,6 +33,10 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const WIDTH: u32 = 960;
 const HEIGHT: u32 = 540;
+/// Frames are rendered at this many times their size and averaged down: the
+/// renderer draws one sample per pixel, and window bars, railings and
+/// leaves would crawl.
+const SUPERSAMPLE: u32 = 2;
 /// Satellite rays are drawn this far toward the sky, meters.
 const SKY_REACH_M: f64 = 160.0;
 
@@ -65,6 +72,19 @@ impl SolidMesh {
         self.triangle(corners, normal);
         let n = self.texcoords.len();
         self.texcoords[n - 3..].copy_from_slice(&uv);
+    }
+
+    /// A triangle with a normal per corner, for rounded shapes.
+    pub(crate) fn smooth(&mut self, corners: [Vec3; 3], normals: [Vec3; 3]) {
+        self.triangle(corners, normals[0]);
+        let n = self.normals.len();
+        self.normals[n - 3..].copy_from_slice(&normals.map(|v| v.as_vec3().to_array()));
+    }
+
+    pub(crate) fn scale_texcoords(&mut self, scale: f32) {
+        for uv in &mut self.texcoords {
+            *uv = uv.map(|v| v * scale);
+        }
     }
 
     pub(crate) fn face(&mut self, points: [Vec3; 4], normal: Vec3) {
@@ -171,40 +191,54 @@ fn golden_hour() -> bool {
     std::env::args().any(|a| a == "--render-golden-hour")
 }
 
-/// The sky and the sun of the render, and the colour it clears to.
-fn lighting(backend: &mut WgpuRenderBackend) -> [f32; 4] {
-    if !golden_hour() {
-        backend.set_environment(environment());
-        return [0.58, 0.70, 0.93, 1.0];
+/// The sky and the sun of the render, and the colour it clears to: midday
+/// by default, softer under a white sky in the `rain`.
+fn lighting(backend: &mut WgpuRenderBackend, rain: bool) -> [f32; 4] {
+    // Toward the sun in the renderer's frame (x east, y up, z south).
+    let toward = |elevation_deg: f64, azimuth_deg: f64| {
+        let (elevation, azimuth) = (elevation_deg.to_radians(), azimuth_deg.to_radians());
+        let v = p(
+            elevation.cos() * azimuth.sin(),
+            elevation.cos() * azimuth.cos(),
+            elevation.sin(),
+        );
+        [v.x as f32, v.y as f32, v.z as f32]
+    };
+    if golden_hour() {
+        backend.set_environment(evening_environment());
+        // 15 degrees up, from the west-southwest.
+        backend.set_sun(SunLight {
+            direction: toward(15.0, 250.0),
+            ambient: 0.34,
+            diffuse: 0.95,
+            shadow_strength: 0.88,
+            shadow_focus: None,
+        });
+        return [0.96, 0.74, 0.52, 1.0];
     }
-    backend.set_environment(evening_environment());
-    // 15 degrees up, from 250 degrees (west-southwest), in the renderer's
-    // frame (x east, y up, z south).
-    let (elevation, azimuth) = (15.0_f64.to_radians(), 250.0_f64.to_radians());
-    let to_sun = p(
-        elevation.cos() * azimuth.sin(),
-        elevation.cos() * azimuth.cos(),
-        elevation.sin(),
-    );
+    backend.set_environment(environment(rain));
     backend.set_sun(SunLight {
-        direction: [to_sun.x as f32, to_sun.y as f32, to_sun.z as f32],
-        ambient: 0.34,
-        diffuse: 0.95,
-        shadow_strength: 0.88,
+        direction: toward(56.0, 205.0),
+        ambient: if rain { 0.30 } else { 0.08 },
+        diffuse: if rain { 0.9 } else { 2.6 },
+        shadow_strength: if rain { 0.6 } else { 0.95 },
         shadow_focus: None,
     });
-    [0.96, 0.74, 0.52, 1.0]
+    if rain {
+        [0.68, 0.71, 0.75, 1.0]
+    } else {
+        [0.58, 0.72, 0.92, 1.0]
+    }
 }
 
-/// Keeps the shadow map within 90 m of `focus` (golden hour only).
+/// Keeps the shadow map around the robot, where its texels are fine enough
+/// for railings, people and lamps.
 fn focus_shadows(backend: &mut WgpuRenderBackend, focus: Vec3) {
-    if golden_hour() {
-        let sun = SunLight {
-            shadow_focus: Some(([focus.x, focus.y, focus.z], 90.0)),
-            ..backend.sun()
-        };
-        backend.set_sun(sun);
-    }
+    let sun = SunLight {
+        shadow_focus: Some(([focus.x, focus.y, focus.z], 70.0)),
+        ..backend.sun()
+    };
+    backend.set_sun(sun);
 }
 
 /// An evening sky: deep blue overhead, orange toward the horizon, warm
@@ -236,29 +270,43 @@ fn evening_environment() -> EnvironmentLighting {
     }
 }
 
-/// A clear-day sky.
-fn environment() -> EnvironmentLighting {
-    let (width, height) = (64, 32);
+/// The day's sky with clouds, over a band of buildings: what the glass
+/// mirrors.
+fn environment(rain: bool) -> EnvironmentLighting {
+    let (width, height) = (256, 128);
     let mut rgba = Vec::new();
     for row in 0..height {
-        let y = row as f32 / (height - 1) as f32;
-        for _ in 0..width {
-            let (r, g, b) = if y < 0.5 {
-                let up = 1.0 - y * 2.0;
-                (0.58 - 0.35 * up, 0.70 - 0.30 * up, 0.93 - 0.12 * up)
+        let y = f64::from(row) / f64::from(height - 1);
+        for column in 0..width {
+            let x = f64::from(column) / f64::from(width);
+            let up = 1.0 - y * 2.0;
+            // Roofs at different heights along the horizon.
+            let skyline = 0.10 + 0.16 * hash(i64::from(column / 5), 3, 131);
+            let c = if up > skyline {
+                let puff = 0.6 * noise(x, y * 2.0, 8, 132) + 0.4 * noise(x, y * 2.0, 24, 133);
+                let cloud = ((puff - 0.48) * 5.0).clamp(0.0, 1.0);
+                if rain {
+                    [0.62, 0.65, 0.69].map(|v| v + 0.16 * cloud)
+                } else {
+                    let blue = [0.52 - 0.28 * up, 0.68 - 0.28 * up, 0.95 - 0.12 * up];
+                    [0, 1, 2].map(|k| blue[k] + (1.0 - blue[k]) * 0.85 * cloud)
+                }
+            } else if up > 0.0 {
+                let tone = 0.22 + 0.22 * hash(i64::from(column / 5), 4, 131);
+                [tone, tone * 0.98, tone * 0.95]
             } else {
-                (0.34, 0.32, 0.29)
+                [0.25, 0.25, 0.26]
             };
-            rgba.extend([r, g, b, 1.0]);
+            rgba.extend([c[0] as f32, c[1] as f32, c[2] as f32, 1.0]);
         }
     }
     EnvironmentLighting {
         map: Some(Arc::new(
             EnvironmentMap::from_rgba32f(width, height, rgba).expect("environment"),
         )),
-        intensity: 0.9,
-        diffuse_strength: 1.1,
-        specular_strength: 0.3,
+        intensity: 1.35,
+        diffuse_strength: 0.9,
+        specular_strength: 1.3,
         rotation_rad: 0.0,
     }
 }
@@ -276,6 +324,7 @@ fn photos(city: &PlateauCity) -> bool {
 fn sights(city: &PlateauCity, route: &[(f64, f64)]) -> Vec<(Vec3, Vec3)> {
     let mut sights = Vec::new();
     let mut heading: Option<f64> = None;
+    let mut swung = 0.0;
     for pair in route.windows(2) {
         let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
         let length = (bx - ax).hypot(by - ay);
@@ -289,6 +338,9 @@ fn sights(city: &PlateauCity, route: &[(f64, f64)]) -> Vec<(Vec3, Vec3)> {
             let yaw = from + turn * (s * length / 6.0).min(1.0);
             let (x, y) = (ax + s * (bx - ax), ay + s * (by - ay));
             let focus = Vec3::new(x, y, city.ground_m(x, y) + CHASE_LIFT_M);
+            let reach = (CHASE_DISTANCE_M, CHASE_PITCH_RAD);
+            swung += 0.4 * (swing(city, focus, yaw, reach, swung) - swung);
+            let yaw = yaw + swung;
             let back = CHASE_DISTANCE_M * CHASE_PITCH_RAD.sin();
             let eye = focus
                 + Vec3::new(
@@ -306,13 +358,12 @@ fn sights(city: &PlateauCity, route: &[(f64, f64)]) -> Vec<(Vec3, Vec3)> {
 /// Buildings, furniture, terrain and the planned route.
 fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Streets) {
     let mut scene = RenderScene::new();
-    let (mut glass, mut concrete, mut roofs, mut furniture) = (
-        SolidMesh::default(),
+    let (mut glass, mut concrete, mut roofs) = (
         SolidMesh::default(),
         SolidMesh::default(),
         SolidMesh::default(),
     );
-    let mut walls = ProceduralFacades::new();
+    let mut walls = Walls::default();
     let mut rooftops = Rooftops::default();
     let photos = photos(city);
     for tri in city.mesh.triangles() {
@@ -331,10 +382,7 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
         let corners = tri.vertices.map(pv);
         let normal = pv(tri.normal);
         let mesh = if tri.material == SurfaceMaterial::ABSORBER {
-            if tri.object < 1_000_000 {
-                continue; // ground and closure surfaces
-            }
-            &mut furniture
+            continue; // ground and closure surfaces; the furniture is below
         } else if tri.normal.z > 0.7 {
             if !bridge
                 && (tri.object as usize) < city.buildings.len()
@@ -347,13 +395,11 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
             .buildings
             .get(tri.object as usize)
             .filter(|_| !bridge)
-            .is_some_and(|building| {
+            .is_some_and(|_| {
                 walls.add(
-                    building,
                     tri.object as usize,
                     tri.material == SurfaceMaterial::GLASS,
                     tri.vertices,
-                    pv,
                 )
             })
         {
@@ -395,23 +441,17 @@ fn static_city(city: &PlateauCity, route: &[(f64, f64)]) -> (RenderScene, Street
     if photos {
         scene.items.extend(facade_items(city, route, &mut walls));
     }
-    scene.items.extend(walls.items());
-    scene
-        .items
-        .extend(rooftops.items(&city.buildings, &sights(city, route)));
+    let sights = sights(city, route);
+    scene.items.extend(walls.items(city, route, &sights));
+    scene.items.extend(rooftops.items(&city.buildings, &sights));
     if let Some(scenery) = &city.scenery {
         scene
             .items
             .extend(crate::streets::scenery_items(&scenery.solids));
     }
-    push(
-        &mut scene,
-        furniture,
-        linear([90, 92, 96]),
-        0.6,
-        0.3,
-        [0.0; 3],
-    );
+    let mut kit = Kit::default();
+    props::furniture(&mut kit, city, route, &sights);
+    scene.items.extend(kit.items());
 
     // The streets and the ground around the route.
     let (mut x0, mut y0, mut x1, mut y1) = (
@@ -613,7 +653,7 @@ fn pack_photos(city: &PlateauCity, route: &[(f64, f64)]) -> (Vec<Slot>, usize) {
 fn facade_items(
     city: &PlateauCity,
     route: &[(f64, f64)],
-    walls: &mut ProceduralFacades,
+    walls: &mut Walls,
 ) -> Vec<RenderSceneItem> {
     let facades = &city.facades;
     if facades.images.is_empty() {
@@ -700,18 +740,9 @@ fn facade_items(
                     [uv[0], uv[2], uv[1]],
                 );
             }
-            None if city
-                .buildings
-                .get(facade.object as usize)
-                .is_some_and(|building| {
-                    walls.add(
-                        building,
-                        facade.object as usize,
-                        facade.glass,
-                        facade.vertices,
-                        pv,
-                    )
-                }) => {}
+            None if city.buildings.get(facade.object as usize).is_some_and(|_| {
+                walls.add(facade.object as usize, facade.glass, facade.vertices)
+            }) => {}
             None => {
                 plain.triangle(corners, normal);
                 plain.triangle([corners[0], corners[2], corners[1]], -normal);
@@ -757,27 +788,18 @@ fn frame_items(
 ) {
     let (x, y, yaw) = (frame.truth.x_m, frame.truth.y_m, frame.truth.yaw_rad);
     let z = frame.ground_m + streets.surface_m(x, y);
-    let mut body = SolidMesh::default();
-    let rotation = Quat::from_rotation_y(yaw);
-    body.box_at(p(x, y, z + 0.3), Vec3::new(0.45, 0.25, 0.3), rotation);
+    let mut kit = Kit::default();
+    props::robot(&mut kit, x, y, z, yaw);
     let mut antennas = SolidMesh::default();
     for lever in LEVER_ARMS_M {
         let (s, c) = yaw.sin_cos();
         let (ax, ay) = (x + lever.x * c - lever.y * s, y + lever.x * s + lever.y * c);
         antennas.box_at(
-            p(ax, ay, z + 0.85),
-            Vec3::new(0.09, 0.05, 0.09),
+            p(ax, ay, z + 0.66),
+            Vec3::new(0.07, 0.03, 0.07),
             Quat::IDENTITY,
         );
     }
-    push(
-        scene,
-        body,
-        linear([250, 200, 40]),
-        0.5,
-        0.1,
-        [0.25, 0.18, 0.02],
-    );
     push(
         scene,
         antennas,
@@ -849,8 +871,20 @@ fn frame_items(
     } else {
         push_lidar3d(scene, frame);
     }
-    push_people(scene, city, streets, frame);
-    push_vehicles(scene, frame);
+    // Who walks where, from where they were a frame earlier and are next.
+    let now = run.frames.partition_point(|f| f.t < frame.t);
+    let around = |k: usize| run.frames.get(k).map(|f| &f.movers.people);
+    let (before, after) = (now.checked_sub(1).and_then(around), around(now + 1));
+    push_people(
+        &mut kit,
+        city,
+        streets,
+        &frame.movers,
+        before.zip(after),
+        (frame.t, frame.rain),
+    );
+    props::vehicles(&mut kit, &frame.movers.vehicles);
+    scene.items.extend(kit.items());
     push_rain(scene, frame);
 }
 
@@ -1070,50 +1104,35 @@ fn push_ghost(
     );
 }
 
-/// Pedestrians: a body and a head each, in a few clothing colours.
+/// Where the people of a frame are.
+type Positions = Vec<(f64, f64)>;
+
+/// The people of a frame, facing where they walk (`around`: the same people
+/// just before and after).
 fn push_people(
-    scene: &mut RenderScene,
+    kit: &mut Kit,
     city: &PlateauCity,
     streets: &Streets,
-    frame: &FrameRecord,
+    movers: &Movers,
+    around: Option<(&Positions, &Positions)>,
+    (t, rain): (f64, bool),
 ) {
-    const CLOTHES: [[u8; 3]; 4] = [[40, 45, 60], [150, 40, 40], [220, 215, 200], [60, 90, 70]];
-    let mut bodies: [SolidMesh; 4] = Default::default();
-    let mut heads = SolidMesh::default();
-    for (i, &(px, py)) in frame.movers.people.iter().enumerate() {
-        let z = city.ground_m(px, py) + streets.surface_m(px, py);
-        bodies[i % CLOTHES.len()].box_at(
-            p(px, py, z + 0.75),
-            Vec3::new(0.22, 0.75, 0.15),
-            Quat::IDENTITY,
-        );
-        heads.box_at(p(px, py, z + 1.6), Vec3::splat(0.11), Quat::IDENTITY);
-    }
-    for (mesh, colour) in bodies.into_iter().zip(CLOTHES) {
-        push(scene, mesh, linear(colour), 0.8, 0.0, [0.0; 3]);
-    }
-    push(scene, heads, linear([225, 185, 150]), 0.7, 0.0, [0.0; 3]);
-}
-
-/// Vehicles: a body and a darker glasshouse.
-fn push_vehicles(scene: &mut RenderScene, frame: &FrameRecord) {
-    let (mut bodies, mut windows) = (SolidMesh::default(), SolidMesh::default());
-    for v in &frame.movers.vehicles {
-        let rotation = Quat::from_rotation_y(v.yaw_rad);
-        let (hl, hw, hh) = v.half;
-        bodies.box_at(
-            p(v.center.0, v.center.1, v.ground_m + 0.2 + 0.6 * hh),
-            Vec3::new(hl, 0.6 * hh, hw),
-            rotation,
-        );
-        windows.box_at(
-            p(v.center.0, v.center.1, v.ground_m + 0.2 + 1.5 * hh),
-            Vec3::new(0.9 * hl, 0.35 * hh, 0.95 * hw),
-            rotation,
-        );
-    }
-    push(scene, bodies, linear([200, 200, 205]), 0.3, 0.6, [0.0; 3]);
-    push(scene, windows, linear([40, 50, 60]), 0.1, 0.2, [0.0; 3]);
+    let people: Vec<Person> = movers
+        .people
+        .iter()
+        .enumerate()
+        .map(|(i, &(x, y))| {
+            let heading = around
+                .and_then(|(a, b)| a.get(i).zip(b.get(i)))
+                .and_then(|(&a, &b)| props::heading(a, b));
+            Person {
+                at: Vec3::new(x, y, city.ground_m(x, y) + streets.surface_m(x, y)),
+                yaw: heading.unwrap_or_else(|| props::idle_heading(i)),
+                walking: heading.is_some(),
+            }
+        })
+        .collect();
+    props::people(kit, &people, t, rain);
 }
 
 /// Rain streaks around the robot, different every frame (deterministic).
@@ -1158,9 +1177,71 @@ struct Chase {
     initialized: bool,
     /// `--render-cinematic`: low and close behind the robot.
     cinematic: bool,
+    /// How far it is swung around the robot from behind it ([`swing`]).
+    swing: f64,
     /// The camera's distance from the focus, shortened where a building
     /// stands between them.
     distance: f64,
+}
+
+/// How far to swing the camera around the robot, from behind it along `yaw`
+/// (the ENU heading), so that no building hides the street: on a sidewalk the
+/// facade beside it would fill half the picture. `reach` is the camera's
+/// distance and pitch from the vertical, `was` the present swing.
+fn swing(city: &PlateauCity, focus: Vec3, yaw: f64, reach: (f64, f64), was: f64) -> f64 {
+    if city.ways.is_none() {
+        return 0.0;
+    }
+    let sees = |from: Vec3, to: Vec3| {
+        let d = to - from;
+        city.mesh.raycast(from, d.normalize(), d.length()).is_none()
+    };
+    let score = |offset: f64| {
+        let (sin, cos) = (yaw + offset).sin_cos();
+        let (distance, pitch) = reach;
+        let eye = focus
+            + Vec3::new(
+                -cos * distance * pitch.sin(),
+                -sin * distance * pitch.sin(),
+                distance * pitch.cos(),
+            );
+        // The robot counts most, then the street around it in the picture.
+        let mut score = if sees(focus, eye) { 6.0 } else { 0.0 };
+        for (ahead, aside) in [
+            (-12.0, -8.0),
+            (-12.0, 8.0),
+            (0.0, -14.0),
+            (0.0, 14.0),
+            (15.0, -14.0),
+            (15.0, 14.0),
+            (15.0, 0.0),
+        ] {
+            let q = focus + Vec3::new(ahead * cos - aside * sin, ahead * sin + aside * cos, 0.0);
+            score += f64::from(u8::from(!city.mesh.contains(q) && sees(q, eye)));
+        }
+        // Walls close to the camera fill the picture without hiding the robot.
+        let ahead = (focus - eye).normalize();
+        let right = Vec3::new(sin, -cos, 0.0);
+        for across in [-0.7, -0.45, -0.2, 0.2, 0.45, 0.7] {
+            for up in [-0.1, 0.25] {
+                let ray = ahead + right * across + Vec3::new(0.0, 0.0, up);
+                let near = city.mesh.raycast(eye, ray.normalize(), 0.7 * distance);
+                score -= 0.6 * f64::from(u8::from(near.is_some()));
+            }
+        }
+        score - 0.8 * offset.abs() - 1.2 * (offset - was).abs()
+    };
+    (-7..=7)
+        .map(|k| 0.2 * f64::from(k))
+        .map(|offset| (score(offset), offset))
+        .fold((f64::NEG_INFINITY, 0.0), |best, x| {
+            if x.0 > best.0 {
+                x
+            } else {
+                best
+            }
+        })
+        .1
 }
 
 /// `--render-cinematic`: a low camera close behind the robot, and only the
@@ -1205,6 +1286,7 @@ impl Chase {
                 focus,
                 initialized: true,
                 cinematic: self.cinematic,
+                swing: 0.0,
                 distance: 0.0,
             };
         }
@@ -1219,19 +1301,29 @@ impl Chase {
         } else {
             (CHASE_PITCH_RAD, CHASE_DISTANCE_M)
         };
+        // Back from the renderer's frame (x east, y up, z south) to ENU.
+        let enu = |v: Vec3| Vec3::new(v.x, -v.z, v.y);
+        // The renderer's yaw is a quarter turn behind the ENU heading.
+        let heading = self.yaw + FRAC_PI_2;
+        let to = swing(
+            city,
+            enu(self.focus),
+            heading,
+            (distance, pitch),
+            self.swing,
+        );
+        self.swing += if self.distance <= 0.0 { 1.0 } else { 0.25 } * (to - self.swing);
         // At a corner the camera behind the robot can end up inside a
         // building, which then shows its back faces (none) and the sky
         // through them: pull in to just in front of the first facade
         // between the focus and the camera, at once, and ease back out.
         let mut orbit = CameraOrbit {
-            yaw_rad: self.yaw,
+            yaw_rad: self.yaw + self.swing,
             pitch_rad: pitch_rad(pitch),
             distance_m: distance,
             focus: self.focus,
         };
         let eye = orbit.camera_transform().translation;
-        // Back from the renderer's frame (x east, y up, z south) to ENU.
-        let enu = |v: Vec3| Vec3::new(v.x, -v.z, v.y);
         let (from, to) = (enu(self.focus), enu(eye));
         let clear = city
             .mesh
@@ -1249,6 +1341,27 @@ impl Chase {
 
 fn pitch_rad(pitch: f64) -> f64 {
     pitch.clamp(0.2, FRAC_PI_2 - 0.1)
+}
+
+/// A supersampled image at its final size.
+fn averaged(rgba: &[u8]) -> Vec<u8> {
+    let s = SUPERSAMPLE as usize;
+    let (width, height) = (WIDTH as usize, HEIGHT as usize);
+    let mut out = Vec::with_capacity(width * height * 4);
+    for y in 0..height {
+        for x in 0..width {
+            for channel in 0..4 {
+                let sum: usize = (0..s * s)
+                    .map(|k| {
+                        let (px, py) = (x * s + k % s, y * s + k / s);
+                        usize::from(rgba[(py * width * s + px) * 4 + channel])
+                    })
+                    .sum();
+                out.push(((sum + s * s / 2) / (s * s)) as u8);
+            }
+        }
+    }
+    out
 }
 
 fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
@@ -1304,9 +1417,21 @@ fn minimap(city: &PlateauCity, route: &[(f64, f64)], run: &RunReport) -> serde_j
 pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     let mut backend = WgpuRenderBackend::new()?;
-    let clear = lighting(&mut backend);
-    let (scene, _) = static_city(city, route);
-    let mut camera = Camera::new(WIDTH, HEIGHT, 0.9);
+    let clear = lighting(&mut backend, false);
+    let (mut scene, streets) = static_city(city, route);
+    // The rush hour's people and vehicles, standing still.
+    let street = Street::new(city, route, crate::rush_hour(), 7);
+    let (before, now, after) = (
+        street.at(59.0, route[0], city),
+        street.at(60.0, route[0], city),
+        street.at(61.0, route[0], city),
+    );
+    let mut kit = Kit::default();
+    let around = Some((&before.people, &after.people));
+    push_people(&mut kit, city, &streets, &now, around, (60.0, false));
+    props::vehicles(&mut kit, &now.vehicles);
+    scene.items.extend(kit.items());
+    let mut camera = Camera::new(WIDTH * SUPERSAMPLE, HEIGHT * SUPERSAMPLE, 0.9);
     camera.far_m = if city.scenery.is_some() {
         1500.0
     } else {
@@ -1329,7 +1454,7 @@ pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> R
             &dir.join(format!("preview_{k}.png")),
             WIDTH,
             HEIGHT,
-            &image.color.rgba8,
+            &averaged(&image.color.rgba8),
         )?;
     }
     println!("  wrote 8 previews to {}", dir.display());
@@ -1385,7 +1510,7 @@ pub(crate) fn render(
         .map_or(Ok(2), |v| v.parse())?;
     std::fs::create_dir_all(dir)?;
     let mut backend = WgpuRenderBackend::new()?;
-    let clear = lighting(&mut backend);
+    let clear = lighting(&mut backend, run.frames.iter().any(|f| f.rain));
     backend.set_taa(TaaSettings {
         enabled: false,
         ..TaaSettings::default()
@@ -1395,7 +1520,7 @@ pub(crate) fn render(
         ..GnssScene::open_sky()
     };
     let (base_scene, streets) = static_city(city, route);
-    let mut camera = Camera::new(WIDTH, HEIGHT, 0.9);
+    let mut camera = Camera::new(WIDTH * SUPERSAMPLE, HEIGHT * SUPERSAMPLE, 0.9);
     camera.far_m = if city.scenery.is_some() {
         1500.0
     } else {
@@ -1406,6 +1531,7 @@ pub(crate) fn render(
         focus: Vec3::ZERO,
         initialized: false,
         cinematic: cinematic(),
+        swing: 0.0,
         distance: 0.0,
     };
     // `--render-from S` / `--render-to S`: only the frames of that stretch of
@@ -1447,7 +1573,12 @@ pub(crate) fn render(
             focus_shadows(&mut backend, orbit.focus);
             let image =
                 backend.render_scene_camera(&camera, &orbit.camera_transform(), &scene, clear)?;
-            write_png(&dir.join(&name), WIDTH, HEIGHT, &image.color.rgba8)?;
+            write_png(
+                &dir.join(&name),
+                WIDTH,
+                HEIGHT,
+                &averaged(&image.color.rgba8),
+            )?;
         }
         let error =
             (frame.estimate.x_m - frame.truth.x_m).hypot(frame.estimate.y_m - frame.truth.y_m);

@@ -1,0 +1,186 @@
+//! A Unitree G1 moves a roll of tape from the middle drawer of a unit to the
+//! top one, by contact alone.
+//!
+//! It hooks its fingers behind a drawer's bar and pulls, takes the roll by its
+//! wall between thumb and fingers, puts it on the table, pushes the drawer
+//! shut, opens the one above, puts the roll in and shuts it too. The drawers
+//! slide freely and the roll is held by friction only: nothing is welded, and
+//! nothing but the robot's motors, inside their torque limits, moves anything.
+//!
+//! It works by sight. The color and depth camera in its head, simulated with
+//! a depth noise like a RealSense D435's, shows it the dark bars and the pink roll; it
+//! knows their shapes and how high the drawers sit, but not where the unit and
+//! the roll stand. It looks again after each part, moves its hand aside when
+//! that is in the way, and repeats what did not work. The simulator's own
+//! places only keep the score.
+//!
+//! It stands on its own feet. The posture that brings the hand to its place
+//! also keeps both soles down and the center of mass over them; the legs carry
+//! it with torques from a whole-body controller that knows what the soles can
+//! bear, and the waist turns the head to what it looks for. The controller
+//! reads the pelvis's motion from the simulation, where a real robot would
+//! estimate it; the hand and the eyes go by the joint angles and the pelvis's
+//! tilt and heading alone, taking the feet to be where they were at the start.
+//!
+//! ```text
+//! cargo run --release -p g1_drawers --example 173_g1_drawers
+//! ```
+//!
+//! `--seed 5` picks another room, `--seeds 20` tries that many and counts,
+//! `--film` draws 1280 x 720 frames to `target/g1-drawers/film`, and `--gif`
+//! renders `docs/media/g1-drawers.gif`.
+
+mod arm;
+mod film;
+mod room;
+mod sight;
+mod stance;
+mod task;
+
+use arm::Arm;
+use film::Recorder;
+use room::Room;
+use sight::Eyes;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use task::{End, Errand, Outcome};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let number = |name: &str| {
+        let place = args.iter().position(|arg| arg == name)?;
+        args.get(place + 1)?.parse::<u64>().ok()
+    };
+    let has = |name: &str| args.iter().any(|arg| arg == name);
+    let seed = number("--seed").unwrap_or(0);
+    if let Some(count) = number("--seeds") {
+        let outcomes = attempts(seed, count);
+        for (seed, outcome) in &outcomes {
+            println!("{}", report(*seed, outcome));
+        }
+        let done = outcomes.iter().filter(|(_, o)| o.end == End::Done).count();
+        println!("{count} rooms: {done} done");
+        return;
+    }
+    let mut recorder = Recorder::default();
+    let filmed = has("--film") || has("--gif");
+    let outcome = attempt(seed, &mut |arm| {
+        if filmed {
+            recorder.record(arm);
+        }
+    });
+    println!("{}", report(seed, &outcome));
+    let target = root().join("target/g1-drawers");
+    if has("--film") {
+        let frames = target.join("film");
+        recorder
+            .render(&frames, (1280, 720), 1)
+            .expect("render the film");
+        println!("wrote {}", frames.display());
+    }
+    if has("--gif") {
+        let frames = target.join("gif");
+        recorder
+            .render(&frames, (512, 288), 3)
+            .expect("render the GIF's frames");
+        encode(&frames, &root().join("docs/media/g1-drawers.gif"));
+    }
+}
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn encode(frames: &Path, gif: &Path) {
+    let status = std::process::Command::new("python3")
+        .arg(root().join("tools/encode_gif.py"))
+        .args([frames, gif])
+        .args(["--fps", "10", "--colors", "64"])
+        .status()
+        .expect("run encode_gif.py");
+    assert!(status.success(), "encode_gif.py failed");
+}
+
+fn report(seed: u64, outcome: &Outcome) -> String {
+    format!(
+        "room {seed}: {:?} after {:.1} s, {} tries again; the hand's path within {:.1} cm of \
+         reach, the arm on the body for {} steps, \
+         a foot slid {:.1} cm; {} looks, off by {:.1} mm at most",
+        outcome.end,
+        outcome.seconds,
+        outcome.again,
+        outcome.missed_m * 100.0,
+        outcome.touched,
+        outcome.slipped_m * 100.0,
+        outcome.looks,
+        outcome.misjudged_m * 1000.0
+    )
+}
+
+/// One room, from start to end.
+fn attempt(seed: u64, watch: &mut dyn FnMut(&Arm)) -> Outcome {
+    static NUMBER: AtomicU64 = AtomicU64::new(0);
+    let number = NUMBER.fetch_add(1, Ordering::Relaxed);
+    let name = format!("g1-drawers-{}-{number}", std::process::id());
+    let dir = std::env::temp_dir().join(name);
+    let room = Room::new(seed);
+    let scene = room.write(&dir).expect("write the room");
+    let mut arm = Arm::load(&scene);
+    std::fs::remove_dir_all(&dir).expect("remove the room's files");
+    Errand::new(&mut arm, Eyes::new(seed), watch).run()
+}
+
+/// Rooms of this and the following seeds, on a few threads.
+fn attempts(first: u64, count: u64) -> Vec<(u64, Outcome)> {
+    let next = AtomicU64::new(first);
+    let mut outcomes: Vec<(u64, Outcome)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..count.min(4))
+            .map(|_| {
+                scope.spawn(|| {
+                    let seeds = std::iter::from_fn(|| {
+                        let seed = next.fetch_add(1, Ordering::Relaxed);
+                        (seed < first + count).then_some(seed)
+                    });
+                    seeds
+                        .map(|seed| (seed, attempt(seed, &mut |_| {})))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a room"))
+            .collect()
+    });
+    outcomes.sort_by_key(|(seed, _)| *seed);
+    outcomes
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_roll_goes_from_the_middle_drawer_to_the_top_one() {
+        for (seed, outcome) in attempts(100, 3) {
+            assert_eq!(outcome.end, End::Done, "room {seed}: {outcome:?}");
+            assert_eq!(outcome.touched, 0, "room {seed}: {outcome:?}");
+            assert!(outcome.slipped_m < 0.04, "room {seed}: {outcome:?}");
+        }
+    }
+
+    #[test]
+    fn a_room_plays_out_the_same_every_time() {
+        let seconds_and_place = || {
+            let mut last = None;
+            let outcome = attempt(7, &mut |arm| last = Some(arm.palm().to_array()));
+            (outcome.seconds, last)
+        };
+        let (one, other) = std::thread::scope(|scope| {
+            let one = scope.spawn(seconds_and_place);
+            let other = seconds_and_place();
+            (one.join().expect("a room"), other)
+        });
+        assert_eq!(one, other);
+    }
+}

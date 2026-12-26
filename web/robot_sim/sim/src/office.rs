@@ -7,8 +7,8 @@
 
 use crate::physics::{cuboid, upright_cylinder, Physics, Rgb};
 use crate::world::{
-    chair, dynamic, fixed, floor_and_walls, item, table, World, CARDBOARD, DARK_WOOD, FABRIC,
-    METAL, WHITE, WOOD,
+    chair, dynamic, fixed, floor_and_walls, table, World, CARDBOARD, DARK_WOOD, FABRIC, METAL,
+    WHITE, WOOD,
 };
 
 const PANEL: Rgb = 0x6f8296;
@@ -224,14 +224,8 @@ pub fn build(physics: &mut Physics) -> World {
         CARDBOARD,
     );
 
-    let items = vec![
-        item(physics, "red cube", [11.7, 7.6], 0.42, 0xd23c32),
-        item(physics, "blue cube", [12.25, 7.85], 0.42, 0x2f6bd6),
-        item(physics, "green cube", [1.25, 0.5], 0.74, 0x2fa84f),
-        item(physics, "yellow cube", [6.1, 1.9], 0.0, 0xe2b31b),
-    ];
     World {
-        items,
+        items: Vec::new(),
         surfaces,
         size_m: SIZE_M,
         start: [1.0, 5.0, 0.0],

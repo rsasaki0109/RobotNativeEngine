@@ -22,7 +22,12 @@ mod lidar3d;
 mod nav;
 mod plateau;
 #[cfg(feature = "capture")]
+mod props;
+#[cfg(feature = "capture")]
+mod relief;
+#[cfg(feature = "capture")]
 mod render;
+mod roads;
 #[cfg(feature = "capture")]
 mod rooftops;
 #[cfg(feature = "capture")]
@@ -30,6 +35,7 @@ mod streets;
 mod suburb;
 mod traffic;
 mod urbannav;
+mod ways;
 
 #[cfg(feature = "capture")]
 fn render_area(
@@ -69,6 +75,7 @@ use plateau::PlateauCity;
 use rne_gnss::Constellation;
 use rne_math::Vec3;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// A station area: the PLATEAU tile and the ENU origin.
 struct Area {
@@ -231,6 +238,30 @@ fn load_city(area: &Area, data: &Path) -> Result<PlateauCity, String> {
     )
 }
 
+/// The robot's route, and the ways of everyone else, over the sidewalks,
+/// crossings and carriageways; with `--road-route`, or in an area without
+/// them, a route blind to them, with the crowd and the traffic beside it.
+fn plan(city: &mut PlateauCity, area: &Area) -> Vec<(f64, f64)> {
+    if !std::env::args().any(|a| a == "--road-route") {
+        city.scramble = (area.slug == "shibuya").then(|| area.waypoints[0]);
+        city.ways = ways::Ways::plan(city, area.waypoints).map(Arc::new);
+    }
+    let Some(ways) = &city.ways else {
+        return nav::plan_route(city, area.waypoints);
+    };
+    let shares: Vec<String> = ways
+        .shares()
+        .iter()
+        .map(|(name, share)| format!("{share:.0} % {name}"))
+        .collect();
+    println!(
+        "  on foot: {}; {} signalled crossings",
+        shares.join(", "),
+        ways.signals.len()
+    );
+    ways.route.clone()
+}
+
 fn main() -> Result<(), String> {
     let data = PathBuf::from(
         std::env::args()
@@ -286,7 +317,7 @@ fn main() -> Result<(), String> {
             println!("  wrote {}", png.display());
             continue;
         }
-        let route = nav::plan_route(&city, area.waypoints);
+        let route = plan(&mut city, area);
         // The synthetic suburb has its own poles.
         let furniture = if area.tiles.is_empty() {
             0
@@ -378,6 +409,16 @@ fn main() -> Result<(), String> {
 }
 
 /// The constellations the sky survey compares.
+/// Dry weather with a dense crowd, a scramble crossing and traffic.
+fn rush_hour() -> Weather {
+    Weather {
+        pedestrians: RUSH_HOUR_PEDESTRIANS,
+        rain: false,
+        scramble: SCRAMBLE_CROSSERS,
+        vehicles: RUSH_HOUR_VEHICLES,
+    }
+}
+
 /// `--weather crowd|rain|rush`: the runs' conditions, as in `--conditions`
 /// (a crowd along the route; the crowd in rain; rush hour, with a scramble
 /// crossing and traffic).
@@ -396,12 +437,7 @@ fn weather_flag() -> Result<Option<Weather>, String> {
             rain: true,
             ..crowd
         },
-        "rush" => Weather {
-            pedestrians: RUSH_HOUR_PEDESTRIANS,
-            rain: false,
-            scramble: SCRAMBLE_CROSSERS,
-            vehicles: RUSH_HOUR_VEHICLES,
-        },
+        "rush" => rush_hour(),
         other => return Err(format!("--weather {other}: clear, crowd, rain or rush")),
     }))
 }
@@ -471,10 +507,8 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 factor_graph: false,
                 weather: if weather {
                     Weather {
-                        pedestrians: RUSH_HOUR_PEDESTRIANS,
                         rain: true,
-                        scramble: SCRAMBLE_CROSSERS,
-                        vehicles: RUSH_HOUR_VEHICLES,
+                        ..rush_hour()
                     }
                 } else {
                     Weather::default()
@@ -608,12 +642,7 @@ fn condition_runs() -> Vec<(&'static str, RunOptions, f64)> {
     };
     // Rush hour: a denser crowd along the route, a scramble crossing at its
     // start and end, and traffic on the street.
-    let rush = Weather {
-        pedestrians: RUSH_HOUR_PEDESTRIANS,
-        rain: false,
-        scramble: SCRAMBLE_CROSSERS,
-        vehicles: RUSH_HOUR_VEHICLES,
-    };
+    let rush = rush_hour();
     let glass = plateau::GLASS_TOWER_HEIGHT_M;
     let clear = Weather::default();
     vec![
@@ -657,7 +686,7 @@ fn print_report(label: &str, report: &RunReport, wall_s: f64) {
     );
     println!(
         "  {:<24} sky: {:.1} tracked ({:.1} LOS, {:.1} NLOS/diffracted); GNSS {:.0} s, LiDAR {:.0} s, \
-         dead reckoning {:.0} s (longest {:.1} s, {} safety stops); waited for obstacles {:.0} s; \
+         dead reckoning {:.0} s (longest {:.1} s, {} safety stops); waited for obstacles {:.0} s, for walk signals {:.0} s; \
          someone within 0.5 m {:.1} s; min LiDAR clearance {:.2} m; odometry scale {:.4}, gyro bias {:.4} rad/s [{wall_s:.0} s]",
         "",
         report.tracked / epochs,
@@ -669,6 +698,7 @@ fn print_report(label: &str, report: &RunReport, wall_s: f64) {
         report.longest_dead_reckoning_s,
         report.safety_stops,
         report.obstacle_wait_s,
+        report.signal_wait_s,
         report.close_s,
         report.clearance_m,
         report.odometry_scale.0,

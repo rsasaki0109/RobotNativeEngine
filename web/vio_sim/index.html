@@ -213,6 +213,11 @@
     </select></div>
   <div class="row"><label for="s-imunoise">IMU noise (× the grade's)</label><output id="o-imunoise"></output>
     <input id="s-imunoise" type="range" min="0" max="5" step="0.5" value="1"></div>
+  <div class="row"><label for="s-toldnoise">IMU noise the VIO is told</label>
+    <select id="s-toldnoise">
+      <option value="sensor" selected>The sensor's own</option>
+      <option value="app">As the phone app (much looser)</option>
+    </select></div>
 
   <div class="row"><label for="s-estimator">Estimator</label>
     <select id="s-estimator">
@@ -222,6 +227,8 @@
   <div class="row" id="bridge-box" hidden><label for="bridge-url">Its address</label>
     <input id="bridge-url" type="text" value="ws://localhost:8765" spellcheck="false" autocomplete="off">
     <small>The page sends every frame and its IMU samples to a program on your machine, waits for the camera's pose, and measures it against the truth, which it never sends. To try it, save <a href="bridge/rne_bridge.py" download>rne_bridge.py</a> and the example <a href="bridge/msckf_vio.py" download>msckf_vio.py</a> in one folder and run <code>python3 msckf_vio.py</code> (it needs numpy). The browser may ask whether this page may reach your local network. <a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md">Protocol</a></small></div>
+  <div class="row"><label for="s-sway">Hand sway (from the start on)</label><output id="o-sway"></output>
+    <input id="s-sway" type="range" min="0" max="2" step="0.5" value="0"></div>
   <div class="row"><label for="s-seed">Random seed</label><output id="o-seed"></output>
     <input id="s-seed" type="range" min="1" max="20" step="1" value="1"></div>
 
@@ -297,6 +304,7 @@
       <li><b>Corridor, facing forward.</b> Walking straight down a corridor gives a single camera little parallax at the centre of the image; the side-looking walk tracks far better.</li>
       <li><b>Street, driving.</b> 6 m/s straight ahead, buildings 10 m away and a featureless sky.</li>
       <li><b>People.</b> Points on walking people move against the scene: the estimator has to reject them.</li>
+      <li><b>A crowd, phone in hand.</b> City street, people crossing in front, all six of them, Hand sway × 1, the Realistic phone preset and the noise told as the phone app: the sway while standing still tilts the first estimate of gravity, and the far buildings do little to correct it. Older versions of the estimator ran away here.</li>
       <li><b>Lights off, auto exposure.</b> The image darkens, the exposure climbs and the noise with it; the tracks have to survive the jump in brightness.</li>
       <li><b>Rolling shutter.</b> 30 ms readout while panning: each row is seen at its own time, which the estimator does not model.</li>
       <li><b>Pan in place.</b> A single camera needs translation to triangulate. Watch the scale wander.</li>

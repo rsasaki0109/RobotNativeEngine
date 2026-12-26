@@ -1,0 +1,30 @@
+[package]
+name = "g1_drawers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+png = { workspace = true }
+rne_ai = { workspace = true }
+rne_core = { workspace = true }
+rne_dynamics = { workspace = true }
+rne_ecs = { workspace = true }
+rne_math = { workspace = true }
+rne_physics = { workspace = true }
+rne_render = { workspace = true }
+rne_render_cpu = { workspace = true }
+rne_render_wgpu = { workspace = true, features = ["viewer"] }
+rne_robot = { workspace = true }
+rne_wbc = { workspace = true }
+rne_world = { workspace = true }
+
+[[example]]
+name = "173_g1_drawers"
+path = "main.rs"
+test = true

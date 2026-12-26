@@ -52,6 +52,7 @@ fn judge(course: &Course, from: [Foothold; 2], goal: VaultGoal) -> (f64, String)
         double_s: 0.14,
         swing_s: 0.46,
         lift_m: 0.07,
+        wait: 0.0,
     });
     let plan = WalkPlan::new(feet, HEIGHT_M, steps.to_vec(), 0.4);
     for k in 0..(plan.duration_s() * CONTROL_HZ) as usize {
@@ -205,6 +206,7 @@ pub(crate) fn run(course: &Course, rounds: usize) {
                                     hands,
                                     to,
                                     clear_x_m,
+                                    carry: None,
                                     style,
                                 };
                                 trials.push(judge(course, from, goal));

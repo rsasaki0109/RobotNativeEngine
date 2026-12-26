@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Builder, SCENES, personAt } from "./scenes.js";
-import { GRAVITY, IMU_FROM_CAM, IMU_FROM_CAM_POSE, Motion, gaussian, mat, rng } from "./world.js";
+import { GRAVITY, IMU_FROM_CAM, IMU_FROM_CAM_POSE, Motion, START_STILL_S, gaussian, mat, rng } from "./world.js";
 import { EurocRecorder, crc32, quatFromMat, zlib } from "./euroc.js";
 import { inflateSync } from "node:zlib";
 import { BridgeVio, encodeFrame, sensorsOf } from "./bridge.js";
@@ -53,7 +53,7 @@ test("every path starts at rest and stays inside its scene", () => {
     for (const [name, path] of Object.entries(scene.paths)) {
       const m = new Motion({ path, manual: scene.manual, imuRate: IMU_RATE, controls: { speed: 1, shakeAmp: 1 } });
       const first = m.pose(0);
-      for (let k = 1; k < IMU_RATE * 0.9; k++) {
+      for (let k = 1; k < IMU_RATE * START_STILL_S; k++) {
         const q = m.pose(k);
         assert.deepEqual(q.p, first.p, `${key}/${name}: still at step ${k}`);
       }
@@ -66,6 +66,21 @@ test("every path starts at rest and stays inside its scene", () => {
       }
     }
   }
+});
+
+test("the living room's quick turns are quick, and slow in between", () => {
+  const { pose } = SCENES.room.paths.turns, dt = 1 / IMU_RATE;
+  const rate = (s) => Math.abs(pose(s + dt).yaw - pose(s).yaw) / dt;
+  let quick = 0, top = 0, stepMax = 0;
+  for (let s = 0; s < 40; s += dt) {
+    top = Math.max(top, rate(s));
+    stepMax = Math.max(stepMax, Math.abs(rate(s + dt) - rate(s)) / dt);
+    if (rate(s) > 1) quick += dt;
+  }
+  assert.ok(top > 1.05 && top < 1.3, `turns at ${top.toFixed(2)} rad/s`);
+  assert.ok(rate(4) < 0.1 && rate(9) < 0.1, "walks straight between the turns");
+  assert.ok(quick > 8 && quick < 16, `${quick.toFixed(1)} s of 40 turning`);
+  assert.ok(stepMax < 10, `eases in and out: ${stepMax.toFixed(1)} rad/s²`);
 });
 
 test("no path outruns the speed at which the watchdog takes the VIO for lost", () => {
@@ -109,9 +124,38 @@ test("lens distortion inverts over the image", () => {
   }
 });
 
+test("a hand sways from the start, by centimetres, and only when asked to", () => {
+  const scene = SCENES.street, path = scene.paths.crowd;
+  const motion = (sway) => new Motion({ path, manual: scene.manual, imuRate: IMU_RATE, sway, controls: { speed: 1, shakeAmp: 1 } });
+  const still = motion(0), hand = motion(1);
+  let far = 0, turned = 0, fast = 0;
+  for (let k = 1; k < IMU_RATE * 20; k++) {
+    const a = still.pose(k), b = hand.pose(k);
+    far = Math.max(far, Math.hypot(...b.p.map((v, i) => v - a.p[i])));
+    turned = Math.max(turned, Math.hypot(...mat.log(mat.mul(mat.t(a.R), b.R))));
+    if (k < IMU_RATE * 0.9) fast = Math.max(fast, Math.hypot(...hand.imuTrue(k).accel) - GRAVITY);
+  }
+  assert.ok(far > 0.01 && far < 0.04, `${(far * 100).toFixed(1)} cm`);
+  assert.ok(turned > 0.005 && turned < 0.04, `${turned.toFixed(3)} rad`);
+  // Calm enough to pass for a phone held still.
+  assert.ok(fast > 0.01 && fast < 0.8, `${fast.toFixed(2)} m/s² at rest`);
+});
+
+test("the crowd crosses in front of the camera and clear of the parked cars", () => {
+  const { paths, people } = SCENES.street;
+  assert.equal(paths.crowd.people.length, people.length);
+  const car = { x: [-37.1, -32.9], y: [-3.95, -2.25] };
+  for (const { a, b } of paths.crowd.people) {
+    const inY = a[1] + 0.3 > car.y[0] && a[1] - 0.3 < car.y[1];
+    const inX = Math.max(a[0], b[0]) + 0.3 > car.x[0] && Math.min(a[0], b[0]) - 0.3 < car.x[1];
+    assert.ok(!(inX && inY), `a person walks through a car at y ${a[1]}`);
+    assert.ok(a[1] - paths.crowd.pose(0).p[1] > 1.5, "keeps clear of the camera");
+  }
+});
+
 test("people stay on their routes", () => {
   for (const [key, scene] of Object.entries(SCENES)) {
-    for (const route of scene.people ?? []) {
+    for (const route of [...(scene.people ?? []), ...Object.values(scene.paths).flatMap((p) => p.people ?? [])]) {
       const L = Math.hypot(route.b[0] - route.a[0], route.b[1] - route.a[1]);
       for (let t = 0; t < 120; t += 0.37) {
         const { p } = personAt(route, t);

@@ -860,7 +860,7 @@ Reproduce (`S` a scratch directory, the stage at `$S/stage.glb`):
 ```bash
 RNE_MESH_SCENE=$S/stage.glb cargo run --release -p active_slam_explore --example 164_active_slam_explore -- \
   --world replicacad --camera-map --dump $S/dump --route-out $S/route
-RNE_MESH_SCENE=$S/stage.glb RNE_MESH_FLIP_V=1 RNE_MESH_OFFSET=-5.04,-5.20 RNE_WAYPOINTS="$(cat $S/route.information_gain)" \
+RNE_MESH_SCENE=$S/stage.glb RNE_MESH_OFFSET=-5.04,-5.20 RNE_WAYPOINTS="$(cat $S/route.information_gain)" \
   RNE_ROUTE_ONCE=1 RNE_MAX_STEPS=15000 cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- $S/export
 # in visloc-rs:
 basalt_euroc_online_slam_demo --euroc-dir $S/export --calibration $S/export/visloc_calib.json \
@@ -2244,6 +2244,175 @@ is not known.
   the closest.
 - The first meetings came at 117.5 to 135.1 s, with the drones 0.6 to 1.0 m
   off by then.
+
+**Meeting sooner did not pay** (2026-12-25). Other rules for when to meet
+were tried in simulated flights: the same planner, map and city, with VIO
+drift recorded in real flights and simulated matches in place of visloc-rs.
+The means of three drones over the same eight start conditions, as the
+difference from the present rule (with its standard error):
+
+| rule | seen when explored | seen at 200 s | first meeting | error steered on |
+| --- | --- | --- | --- | --- |
+| present rule | 55.9% | 50.8% | 150 s | 0.57 m |
+| first revisit after 110 m, not 150 m | -1.5 (0.5) | -2.3 (0.9) | -6 s (4) | -0.06 m (0.07) |
+| home by the views on the way that score at least 20 | -6.7 (0.8) | -7.4 (0.9) | -40 s (12) | -0.07 m (0.05) |
+| the same, at least 14 | +3.5 (1.7) | -1.3 (1.2) | -13 s (12) | -0.06 m (0.04) |
+| the same, at least 10 | +5.3 (1.3) | +1.9 (1.3) | +25 s (10) | +0.03 m (0.06) |
+
+The rule at 14 looked best, being the only one with more seen and an earlier
+meeting, so it was flown again under eight new conditions. The gain was gone:
+-1.7 points (2.3) seen, -1 s (8) to the first meeting, +0.01 m (0.08). It was
+the best of several by chance, and the present rule stays. The rule at 10 was
+not flown again: it meets later. These flights leave out what a real one adds
+(the joint map error above all), and none of these rules was flown for real.
+
+**Where the drift before the first meeting came from** (2026-12-25). The
+recorded images and IMU agree with the true poses, and the gyroscope alone,
+integrated, is only 0.03 degrees off after 240 s. The VIO threw that away:
+
+- Example 165 gave the noise of one IMU sample where visloc-rs reads a density,
+  so the IMU passed for 14 times worse than it is.
+- Told the truth, the solver stopped far from the solution (6.25 m). It needs
+  a lighter damping and double precision.
+- The first pose was levelled with one accelerometer sample, 0.3 degrees off.
+
+With these three fixed, replaying the first 130 s of the last flight gave
+0.21 m instead of 0.31 m. A new flight with them was a mixed result:
+
+| | before | with the three fixes |
+| --- | --- | --- |
+| error steered on, drones 1, 2, 3 | 0.33, 0.43, 0.38 m | 0.21, 0.20, 0.50 m |
+| joint map error | 0.21, 0.47, 0.23 m | 0.21, 0.13, 0.32 m |
+| off just before the first meeting | 0.6 to 1.0 m | 0.4 to 0.6 m |
+| seen at 200 s | 56.5% | 56.2% |
+| seen when explored | 63.3% at 250 s | 62.0% at 246 s |
+
+No collision, 6.1 m at the closest, 10 meetings. Drone 3 got worse although
+its VIO alone was only 0.21 m off. In its first half second the VIO was up to
+0.5 m and 13 degrees off: the first window's velocity is free, and the plain
+ground close to the camera misled it. It came back, but at 14.6 s a loop to a
+keyframe from that moment turned the whole trajectory by 0.66 degrees.
+
+So the server now holds the VIO still until the IMU moves, the biases start at
+their mean at rest and are held to its precision, and the bias walks told are
+smaller. Replaying this flight, 250 s with each drone's own loops and without
+meetings, mean error:
+
+| drone | as flown | with the start fixed |
+| --- | --- | --- |
+| 1 | 0.49 m | 0.40 m |
+| 2 | 0.30 m | 0.23 m |
+| 3 | 0.54 m | 0.22 m |
+
+Drone 1 alone is 0.23 m off, so its own loops made it worse. Of its 27 loops
+one did it, at 122 s: 0.37 degrees off in heading and 0.42 m in position, and
+kept, for the pose graph takes the VIO's heading to drift by 0.2 degrees per
+keyframe. After 115 s the VIO was off by 0.12 degrees. Most of the drones'
+own loops are off by more than the VIO they correct.
+
+A loop's roll and pitch show it. Gravity holds the VIO's within 0.05 degrees,
+so the difference is the loop's error. The server now leaves out loops more
+than 0.2 degrees off (`--loop-tilt`). Mean error replayed on three recorded
+flights:
+
+| flight | all loops | tilt within 0.2 degrees | no own loops |
+| --- | --- | --- | --- |
+| this one, start fixed, no meetings | 0.28 m | 0.23 m | 0.25 m |
+| the one before | 0.38 m | 0.33 m | 0.33 m |
+| the one before that | 0.44 m | 0.42 m | 0.42 m |
+
+The limit was chosen on the first two; the third was replayed after. 0.1
+degrees does the same, 0.3 lets drone 1's bad loop back in. Trusting the VIO's
+heading more in the graph instead (0.02 degrees per keyframe) helped less and
+weakened the meetings. What is left of the loops' gain is small: the meetings
+do the correcting.
+
+A full flight with the fixed start and this limit (one flight each, so
+differences prove little):
+
+| drones 1, 2, 3 | two flights before | the flight before | this flight |
+| --- | --- | --- | --- |
+| error steered on | 0.33, 0.43, 0.38 m | 0.21, 0.20, 0.50 m | 0.23, 0.31, 0.14 m |
+| its mean | 0.38 m | 0.30 m | 0.23 m |
+| joint map error | 0.21, 0.47, 0.23 m | 0.21, 0.13, 0.32 m | 0.24, 0.36, 0.11 m |
+| its mean | 0.30 m | 0.22 m | 0.24 m |
+| seen when explored | 63.3% at 250 s | 62.0% at 246 s | 65.2% at 253 s |
+
+No collision, 8.9 m at the closest, 9 meetings. In the first second the VIO is
+now at most 0.016 m off (0.51 m before). Replayed without meetings, this
+flight's mean error is 0.39 m with the tilt limit, 0.42 m without it and 0.41 m
+with the VIO alone; drone 1 gains (0.47 to 0.37 m), drone 3 loses a little
+(0.42 to 0.44 m).
+
+Two things are left:
+
+- Drone 2 never matched another drone's frame itself. All its corrections came
+  from drones 1 and 3 matching frames it had kept long before. Such a match
+  places the old frame, not where the drone is now, and loosely: the one at
+  155.7 s put drone 2's frame from 94 s at 0.50 m, where drone 2 had been 0.12 m
+  off. It still ended drone 2's revisit, 0.3 s after it began, and reset its
+  distance since a meeting. Drone 2 then drifted to 0.6 m. Now such a match
+  ends the revisit only if the drone has flown less than 37.5 m since the
+  frame (what it is taken to drift in that is a match's own 0.15 m), and the
+  distance since a meeting counts from the frame. Flown below.
+- The VIO alone still turns by up to 1 degree in 240 s (drone 3), and is 0.9 to
+  1.4 m off by 200 s on two of the drones. The simulated gyro is far better
+  than that, so it comes from the images. The cause is not known.
+
+The next flight changed only when a revisit ends:
+
+| | the flight above | revisits not ended by old frames |
+| --- | --- | --- |
+| error steered on, drones 1, 2, 3 | 0.23, 0.31, 0.14 m | 0.25, 0.15, 0.18 m |
+| its mean | 0.23 m | 0.20 m |
+| joint map error, drones 1, 2, 3 | 0.24, 0.36, 0.11 m | 0.41, 0.22, 0.17 m |
+| its mean | 0.24 m | 0.27 m |
+| 45% seen | 133 s | 126 s |
+| seen at 200 s | 60% | 55% |
+| seen when explored | 65.2% at 253 s | 65.0% at 272 s |
+| last drone landed | 267 s | 280 s |
+
+No collision, 6.1 m at the closest, 12 meetings. All nine revisits ended with a
+match of the drone's own. At 169.7 s drone 3 matched a frame drone 2 had kept
+155 s before; drone 2 stayed on its revisit and matched one itself 0.8 s later.
+Its error stayed at 0.1 to 0.3 m for the whole flight. That costs some 20 s.
+
+The joint solve made the map worse here than the poses the drones steered on
+(0.41 against 0.27 m for drone 1, 0.22 against 0.16 m for drone 2). Three
+causes, all in `tools/aerial_joint_graph.py`:
+
+- **It stopped before the bottom.** An error that grows over a whole flight
+  costs almost nothing. The solver quit within 0.01 of the least cost, and the
+  map was still up to 0.2 m off what that gives. Gauss-Newton with exact
+  derivatives gets there, in 1 s instead of 20 to 44 s.
+- **Gravity was not in it.** The mapper's adjustment has no gravity and leans
+  over a flight. Every keyframe is now held to the VIO's roll and pitch
+  (0.1 degrees; 0.03 to 0.5 give the same).
+- **The mapper's steps were taken for too good in position and too poor in
+  heading.** Against the truth 50 steps are 0.05 to 0.11 m and 0.02 to 0.15
+  degrees off. Now 0.04 m and 0.1 degrees a step, from 0.02 and 0.2. Values
+  from 0.03 to 0.08 m and 0.1 to 0.4 degrees are within 0.01 m of each other on
+  average, so this is not finely tuned, but it was chosen on these flights.
+
+The five last flights solved again, mean error of points 8 to 30 m from the
+camera (m; the first four have no depth images left):
+
+| flight | steered on | solved as before | to the bottom | with gravity | and the steps' noise |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0.49 | 0.28 | 0.27 | 0.23 | 0.23 |
+| 2 | 0.43 | 0.31 | 0.28 | 0.27 | 0.25 |
+| 3 | 0.34 | 0.22 | 0.20 | 0.18 | 0.18 |
+| 4 | 0.24 | 0.23 | 0.14 | 0.13 | 0.15 |
+| 5 | 0.20 | 0.26 | 0.25 | 0.21 | 0.14 |
+| mean | 0.34 | 0.26 | 0.23 | 0.20 | 0.19 |
+
+With the depth images of the last flight the map error is 0.21, 0.12 and
+0.10 m, against 0.41, 0.22 and 0.17 m. The VIO's steps in place of the
+mapper's, or both together, were no better over the five flights. Two false
+meetings of 1 to 8 m planted in flights 2, 4 and 5 (24 draws each) changed the
+error by at most 0.002 m.
+
+The gains rest on the simulated IMU, which has no bias and only white noise.
 
 ## Decisions
 
