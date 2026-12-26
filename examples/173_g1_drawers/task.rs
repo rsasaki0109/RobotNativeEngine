@@ -3,7 +3,9 @@
 
 use crate::arm::{Arm, Grip, Reach, CONTROL_HZ};
 use crate::room::{self, Room, BAR_M, DRAWERS, FLOOR_M, HOLE_M, ROLL, ROLL_M, TABLE_M, TALL_M};
+use crate::sight::{Eyes, Seen};
 use rne_math::Vec3;
+use std::rc::Rc;
 
 /// The hand hooked over a bar, open around the wall of the roll, and shut.
 const HOOKED: Grip = Grip {
@@ -34,11 +36,22 @@ const OVER_M: f64 = 0.095;
 const BACK_M: f64 = 0.062;
 const ASIDE_M: [f64; 2] = [-0.17, 0.22];
 
+/// From an open drawer's bar to where the hand waits before it shuts it.
+const ABOVE: Vec3 = Vec3::new(-0.04, 0.14, 0.0);
+/// From the top drawer's bar to where the hand hides nothing.
+const CLEAR: Vec3 = Vec3::new(-0.06, 0.10, 0.20);
+/// How well a drawer must be shut or open.
+const NEARLY_M: f64 = 0.03;
+
 /// How the errand went.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum End {
     /// The roll lies in the closed upper drawer.
     Done,
+    /// The drawers were not found.
+    NoDrawers,
+    /// The roll was not found.
+    NoRoll,
     /// A drawer did not open this far.
     NotOpened(usize),
     /// The roll did not come up with the hand.
@@ -61,74 +74,151 @@ pub(crate) struct Outcome {
     pub(crate) missed_m: f64,
     /// Control steps at whose end the arm pressed on the robot's own body.
     pub(crate) touched: u64,
+    /// Pictures taken, and the largest error in where a bar or the roll was
+    /// taken to be, in meters.
+    pub(crate) looks: usize,
+    pub(crate) misjudged_m: f64,
 }
 
 /// The errand under way.
 pub(crate) struct Errand<'a> {
-    pub(crate) arm: &'a mut Arm,
-    pub(crate) watch: &'a mut dyn FnMut(&Arm),
+    arm: &'a mut Arm,
+    eyes: Eyes,
+    watch: &'a mut dyn FnMut(&Arm),
     again: usize,
+    looks: usize,
+    misjudged_m: f64,
+    /// Where the bars of the drawers are taken to be, and how far off they
+    /// were when shut.
+    bars: [Vec3; 3],
+    shut_m: f64,
+    /// The hand went out of the way and is not over a bar.
+    is_aside: bool,
 }
 
 impl<'a> Errand<'a> {
-    pub(crate) fn new(arm: &'a mut Arm, watch: &'a mut dyn FnMut(&Arm)) -> Self {
+    pub(crate) fn new(arm: &'a mut Arm, eyes: Eyes, watch: &'a mut dyn FnMut(&Arm)) -> Self {
         Self {
             arm,
+            eyes,
             watch,
             again: 0,
+            looks: 0,
+            misjudged_m: 0.0,
+            bars: [Vec3::ZERO; 3],
+            shut_m: 0.0,
+            is_aside: false,
         }
     }
 
     /// Moves the roll from the middle drawer to the top one.
-    pub(crate) fn run(&mut self, room: &Room) -> Outcome {
-        let end = self.steps(room).err().unwrap_or(End::Done);
+    pub(crate) fn run(&mut self) -> Outcome {
+        let mut end = self.steps().err().unwrap_or(End::Done);
+        if end == End::Done && !self.is_done() {
+            end = End::NotPlaced;
+        }
         Outcome {
             end,
             seconds: self.arm.steps as f64 / CONTROL_HZ,
             again: self.again,
             missed_m: self.arm.missed_m,
             touched: self.arm.touched,
+            looks: self.looks,
+            misjudged_m: self.misjudged_m,
         }
     }
 
-    fn steps(&mut self, room: &Room) -> Result<(), End> {
-        let [face, across] = room.unit;
+    fn steps(&mut self) -> Result<(), End> {
+        self.find_drawers()?;
         self.open(1)?;
-        self.take(self.over(1))?;
-        let aside = Vec3::new(face + ASIDE_M[0], TABLE_M, across + ASIDE_M[1]);
-        self.put(aside, self.over(1))?;
+        let front = Vec3::new(self.shut_m + BAR_M, TABLE_M, self.bars[1].z);
+        let aside = front + Vec3::new(ASIDE_M[0], 0.0, ASIDE_M[1]);
+        self.bring(1, aside)?;
         self.close(1)?;
         self.open(2)?;
-        self.take(self.over(2))?;
-        let inside = self.bar(2) + Vec3::new(BAR_M + BACK_M, FLOOR_M, 0.0);
-        self.put(inside, self.over(2))?;
+        let inside = self.bars[2] + Vec3::new(BAR_M + BACK_M, FLOOR_M, 0.0);
+        self.bring(2, inside)?;
         self.close(2)?;
-        let back = self.bar(2) + Vec3::new(-0.10, 0.0, 0.08);
-        self.hook(back, 0.8);
-        let roll = self.roll();
-        let kept = (roll.y - Room::drawer_m(2)).abs() < 0.5 * room::PITCH_M && roll.x > face;
-        if kept {
-            Ok(())
-        } else {
-            Err(End::NotPlaced)
+        self.hook(self.bars[2] + Vec3::new(-0.10, 0.0, 0.08), 0.8);
+        Ok(())
+    }
+
+    /// The simulator's word on it, which the robot never hears: the roll lies
+    /// in the upper drawer and both are shut.
+    fn is_done(&self) -> bool {
+        let roll = self.arm.place(ROLL);
+        let drawer = self.arm.place(DRAWERS[2]);
+        let slides = DRAWERS.map(|name| self.arm.sim.named_joint_position(name).expect("slide"));
+        (roll.y - drawer.y).abs() < 0.5 * room::PITCH_M
+            && roll.x > drawer.x
+            && slides.iter().all(|slide| *slide < NEARLY_M)
+    }
+
+    /// Takes a picture.
+    fn look(&mut self) -> Rc<Seen> {
+        let seen = Rc::new(self.eyes.look(self.arm));
+        self.looks += 1;
+        for (name, bar) in DRAWERS.iter().zip(&seen.bars) {
+            let real = self.arm.place(name) - Vec3::X * BAR_M;
+            if let Some((off, across)) = bar {
+                let across = across.unwrap_or(real.z);
+                self.misjudge(Vec3::new(*off, real.y, across), real);
+            }
         }
+        if let Some(roll) = seen.roll {
+            self.misjudge(roll, self.arm.place(ROLL));
+        }
+        self.arm.seen = Some(seen.clone());
+        seen
     }
 
-    /// Middle of a drawer's bar, wherever the drawer is.
-    fn bar(&self, drawer: usize) -> Vec3 {
-        let front = self.arm.sim.named_transform(DRAWERS[drawer]);
-        front.expect("drawer").translation - Vec3::X * BAR_M
+    /// Keeps the score of the robot's sight.
+    fn misjudge(&mut self, seen: Vec3, real: Vec3) {
+        self.misjudged_m = self.misjudged_m.max(seen.distance(real));
     }
 
-    /// Middle of the roll.
-    fn roll(&self) -> Vec3 {
-        let roll = self.arm.sim.named_transform(ROLL);
-        roll.expect("roll").translation
+    fn find_drawers(&mut self) -> Result<(), End> {
+        let seen = self.look();
+        let bars: Vec<_> = seen.bars.iter().flatten().collect();
+        let across: Vec<f64> = bars.iter().filter_map(|(_, across)| *across).collect();
+        if across.is_empty() {
+            return Err(End::NoDrawers);
+        }
+        let mean = |values: &[f64]| values.iter().sum::<f64>() / values.len() as f64;
+        self.shut_m = mean(&bars.iter().map(|(off, _)| *off).collect::<Vec<_>>());
+        let across = mean(&across);
+        self.bars = [0, 1, 2].map(|drawer| Vec3::new(self.shut_m, Room::drawer_m(drawer), across));
+        Ok(())
     }
 
-    fn opened_m(&self, drawer: usize) -> f64 {
-        let slide = self.arm.sim.named_joint_position(DRAWERS[drawer]);
-        slide.expect("slide")
+    /// Looks how far a drawer is pulled out, and once more with the hand out
+    /// of the way if it hides the bar; hidden still, the bar is taken to be
+    /// where it was.
+    fn pulled_m(&mut self, drawer: usize) -> f64 {
+        let mut seen = self.look().bars[drawer];
+        if seen.is_none() {
+            self.step_aside();
+            seen = self.look().bars[drawer];
+        }
+        if let Some((off, _)) = seen {
+            self.bars[drawer].x = off;
+        }
+        self.shut_m - self.bars[drawer].x
+    }
+
+    /// Moves the hand to where it hides nothing.
+    fn step_aside(&mut self) {
+        self.hook(self.bars[2] + CLEAR, 1.2);
+        self.is_aside = true;
+    }
+
+    /// Looks for the roll, and once more with the hand out of the way.
+    fn find_roll(&mut self) -> Result<Vec3, End> {
+        if let Some(roll) = self.look().roll {
+            return Ok(roll);
+        }
+        self.step_aside();
+        self.look().roll.ok_or(End::NoRoll)
     }
 
     /// Height that clears an open drawer.
@@ -158,15 +248,14 @@ impl<'a> Errand<'a> {
     /// Hooks the fingers behind a drawer's bar and pulls.
     fn open(&mut self, drawer: usize) -> Result<(), End> {
         for _ in 0..3 {
-            let bar = self.bar(drawer);
+            let bar = self.bars[drawer];
             self.hook(bar + Vec3::new(-0.08, 0.03, 0.0), 1.6);
             self.hook(bar + Vec3::new(BEHIND_M, 0.03, 0.0), 0.7);
             self.hook(bar + Vec3::new(BEHIND_M, -0.02, 0.0), 0.5);
-            let pull = PULL_M - self.opened_m(drawer);
-            self.hook(bar + Vec3::new(BEHIND_M - pull, -0.02, 0.0), 1.6);
-            let bar = self.bar(drawer);
-            self.hook(bar + Vec3::new(0.01, 0.17, 0.0), 0.9);
-            if self.opened_m(drawer) > PULL_M - 0.03 {
+            let out = self.shut_m - PULL_M;
+            self.hook(Vec3::new(out + BEHIND_M, bar.y - 0.02, bar.z), 1.6);
+            self.hook(Vec3::new(out + 0.01, bar.y + 0.17, bar.z), 0.9);
+            if self.pulled_m(drawer) > PULL_M - NEARLY_M {
                 return Ok(());
             }
             self.again += 1;
@@ -174,17 +263,19 @@ impl<'a> Errand<'a> {
         Err(End::NotOpened(drawer))
     }
 
-    /// Takes the roll by its wall and lifts it to a height; the hand comes and
-    /// goes at that height.
-    fn take(&mut self, over: f64) -> Result<(), End> {
+    /// Brings the roll to stand on `goal`, over an open drawer.
+    fn bring(&mut self, drawer: usize, goal: Vec3) -> Result<(), End> {
+        let over = self.over(drawer);
+        let mut roll = self.find_roll()?;
         for _ in 0..3 {
-            let foot = self.roll() - Vec3::Y * (0.5 * TALL_M);
-            let high = Vec3::new(foot.x, over, foot.z);
-            self.pinch(high, OPEN, 1.3);
-            self.pinch(foot, OPEN, 0.5 + 1.5 * (over - foot.y));
-            self.pinch(foot, SHUT, 0.5);
-            self.pinch(high, SHUT, 0.5 + 2.0 * (over - foot.y));
-            if self.roll().y > 0.5 * (foot.y + over) {
+            let foot = roll - Vec3::Y * (0.5 * TALL_M);
+            if self.take(foot, over) {
+                self.put(goal, over);
+            }
+            self.hook(self.bars[drawer] + ABOVE, 1.2);
+            self.is_aside = false;
+            roll = self.find_roll()?;
+            if (roll.x - goal.x).hypot(roll.z - goal.z) < 0.04 {
                 return Ok(());
             }
             self.again += 1;
@@ -192,33 +283,46 @@ impl<'a> Errand<'a> {
         Err(End::NotTaken)
     }
 
+    /// Takes a roll that stands on `foot` by its wall and lifts it; the hand
+    /// comes and goes at that height. False if it is seen to have stayed
+    /// down; bent over the table, the robot does not see its hand.
+    fn take(&mut self, foot: Vec3, over: f64) -> bool {
+        let high = Vec3::new(foot.x, over, foot.z);
+        self.pinch(high, OPEN, 1.3);
+        self.pinch(foot, OPEN, 0.5 + 1.5 * (over - foot.y));
+        self.pinch(foot, SHUT, 0.5);
+        self.pinch(high, SHUT, 0.5 + 2.0 * (over - foot.y));
+        let seen = self.look().pink_m;
+        seen.is_none_or(|height| height > 0.5 * (foot.y + over))
+    }
+
     /// Puts the roll down on `foot`.
-    fn put(&mut self, foot: Vec3, over: f64) -> Result<(), End> {
+    fn put(&mut self, foot: Vec3, over: f64) {
         let high = Vec3::new(foot.x, over, foot.z);
         self.pinch(high, SHUT, 1.5);
         self.pinch(foot + Vec3::Y * 0.002, SHUT, 0.5 + 2.0 * (over - foot.y));
         self.pinch(foot, OPEN, 0.4);
         self.pinch(high, OPEN, 0.4 + 1.5 * (over - foot.y));
-        let off = self.roll() - foot;
-        if Vec3::new(off.x, off.y - 0.5 * TALL_M, off.z).length() < 0.04 {
-            Ok(())
-        } else {
-            Err(End::NotPlaced)
-        }
     }
 
     /// Pushes a drawer shut with the fingertips on its bar.
     fn close(&mut self, drawer: usize) -> Result<(), End> {
-        let bar = self.bar(drawer);
-        self.hook(bar + Vec3::new(-0.04, 0.14, 0.0), 1.2);
-        self.hook(bar + Vec3::new(-0.03, -0.015, 0.0), 0.6);
-        let shut = bar + Vec3::X * self.opened_m(drawer);
-        self.hook(shut + Vec3::new(-0.01, -0.015, 0.0), 1.5);
-        self.hook(shut + Vec3::new(-0.07, 0.0, 0.0), 0.4);
-        if self.opened_m(drawer) < 0.01 {
-            Ok(())
-        } else {
-            Err(End::NotClosed(drawer))
+        for _ in 0..2 {
+            if self.is_aside {
+                self.hook(self.bars[drawer] + ABOVE, 1.2);
+                self.is_aside = false;
+            }
+            let bar = self.bars[drawer];
+            self.hook(bar + Vec3::new(-0.03, -0.015, 0.0), 0.6);
+            let shut = Vec3::new(self.shut_m, bar.y, bar.z);
+            self.hook(shut + Vec3::new(-0.01, -0.015, 0.0), 1.5);
+            self.hook(shut + Vec3::new(-0.07, 0.0, 0.0), 0.4);
+            if self.pulled_m(drawer) < NEARLY_M {
+                return Ok(());
+            }
+            self.again += 1;
+            self.step_aside();
         }
+        Err(End::NotClosed(drawer))
     }
 }

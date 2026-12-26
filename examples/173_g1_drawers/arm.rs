@@ -2,14 +2,16 @@
 //! moved along straight lines.
 
 use crate::room::{frame_names, DRAWERS, ROLL};
+use crate::sight::{Limb, Seen};
 use rne_ai::{UrdfJointPositionTarget, UrdfSceneSim};
 use rne_core::SimDuration;
 use rne_dynamics::{gravity_torque, ArticulatedModel, DenseMatrix};
 use rne_ecs::Entity;
-use rne_math::{Quat, Vec3};
+use rne_math::{Mat4, Quat, Transform3, Vec3};
 use rne_physics::CollisionGroups;
 use rne_robot::{Joint, Robot};
 use std::path::Path;
+use std::rc::Rc;
 
 /// Control rate, and physics steps per control step.
 pub(crate) const CONTROL_HZ: f64 = 250.0;
@@ -110,6 +112,8 @@ pub(crate) struct Arm {
     /// Control steps at whose end the right arm pressed on the rest of the
     /// robot.
     pub(crate) touched: u64,
+    /// The robot's last look, for the film.
+    pub(crate) seen: Option<Rc<Seen>>,
     /// Links of the right arm and hand, and all others of the robot.
     own: [Vec<Entity>; 2],
     /// What the asked angles are shifted by, against a steady error.
@@ -260,6 +264,7 @@ impl Arm {
             missed_m: 0.0,
             steps: 0,
             touched: 0,
+            seen: None,
             own,
             trim: vec![0.0; CHAIN.len()],
         };
@@ -410,9 +415,89 @@ impl Arm {
         self.hand = (to, reach.pitch);
     }
 
+    /// Where a link really is, for the film and the score.
+    pub(crate) fn place(&self, link: &str) -> Vec3 {
+        self.sim.named_transform(link).expect(link).translation
+    }
+
     /// Where the palm is.
     pub(crate) fn palm(&self) -> Vec3 {
-        let palm = self.sim.named_transform(PALM);
-        palm.expect("palm").translation
+        self.place(PALM)
+    }
+
+    /// Where links are, by the measured joint angles.
+    fn measured(&self, names: &[&str]) -> Vec<Transform3> {
+        let kinematic = self.model.kinematic();
+        let angles = self.joints.iter();
+        let angles: Vec<f64> = angles
+            .map(|joint| self.sim.named_joint_position(joint).expect("a joint"))
+            .collect();
+        let state = kinematic.forward_kinematics(&angles).expect("kinematics");
+        names
+            .iter()
+            .map(|name| {
+                let link = kinematic.link_entity_by_name(name).expect(name);
+                let at = state.link_transform(link).expect(name);
+                Transform3::from_translation_rotation(at.translation, at.rotation)
+            })
+            .collect()
+    }
+
+    /// The camera in the head, looking down its -z.
+    pub(crate) fn camera(&self) -> Transform3 {
+        let mut at = self.measured(&["d435_link"])[0];
+        let axes = Mat4::from_cols(
+            (-Vec3::Y).extend(0.0),
+            Vec3::Z.extend(0.0),
+            (-Vec3::X).extend(0.0),
+            Vec3::ZERO.extend(1.0),
+        );
+        at.rotation *= Quat::from_mat4(&axes);
+        at
+    }
+
+    /// The robot's own arms and hands, a little thicker than they are.
+    pub(crate) fn outline(&self) -> Vec<Limb> {
+        let mut limbs = Vec::new();
+        for side in ["left", "right"] {
+            let parts = [
+                "shoulder_yaw_link",
+                "elbow_link",
+                "wrist_roll_link",
+                "wrist_yaw_link",
+                "hand_palm_link",
+                "hand_thumb_1_link",
+                "hand_thumb_2_link",
+                "hand_middle_0_link",
+                "hand_middle_1_link",
+                "hand_index_0_link",
+                "hand_index_1_link",
+            ]
+            .map(|part| format!("{side}_{part}"));
+            let at = self.measured(&parts.each_ref().map(String::as_str));
+            let mut limb = |from: Vec3, to: Vec3, thick_m: f64| {
+                limbs.push(Limb {
+                    ends: [from, to],
+                    thick_m,
+                });
+            };
+            for k in 0..4 {
+                limb(at[k].translation, at[k + 1].translation, 0.07);
+            }
+            let palm = at[4];
+            limb(
+                palm.translation,
+                palm.translation + palm.rotation * Vec3::X * 0.09,
+                0.06,
+            );
+            let out = if side == "left" { -Vec3::Y } else { Vec3::Y };
+            for (first, along) in [(5, out), (7, Vec3::X), (9, Vec3::X)] {
+                let [near, far] = [at[first], at[first + 1]];
+                let tip = far.translation + far.rotation * along * PAD_M;
+                limb(near.translation, far.translation, 0.028);
+                limb(far.translation, tip, 0.024);
+            }
+        }
+        limbs
     }
 }
