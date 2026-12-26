@@ -64,7 +64,8 @@ const AVOID_M: f64 = 0.15;
 const UNVIEWED_PATCH: usize = 30;
 /// Tops nearer than this are looked at before anything else.
 const TOP_FIRST_M: f64 = 3.0;
-/// Something lower than this is small: a cube, a sponge or a banana.
+/// But only so many times, unless it is lower than this and hardly to be seen from anywhere else.
+const TOP_LOOKS: u32 = 2;
 const SMALL_M: f32 = 0.08;
 /// A place out of reach is moved towards the base by up to this, each metre of it costing as
 /// much as this many metres of driving.
@@ -255,6 +256,8 @@ pub struct Manip {
     /// exploration has run out of frontiers.
     turns: u8,
     viewing: Option<Vec3>,
+    /// How often it has looked for a table top close by to look at first.
+    top_looks: u32,
     explored: bool,
     /// Everything has been looked at once already.
     searched: bool,
@@ -305,6 +308,7 @@ impl Manip {
             surface: 0.0,
             turns: 0,
             viewing: None,
+            top_looks: 0,
             explored: false,
             searched: false,
             scouting: false,
@@ -748,15 +752,16 @@ impl Sim {
             return;
         }
         m.next_try_s = now + 0.5;
-        let small = (self.perception.kinds[item].model.poses.first())
-            .is_some_and(|pose| pose.high[1] < SMALL_M);
-        self.autonomy.seeks_small = small;
-        // For something small a table close by first, then all over the place, then what it has not looked at yet.
+        let high = (self.perception.kinds[item].model.poses.first()).map_or(0.0, |p| p.high[1]);
+        // The tops of tables close by first, then all over the place, then what it has not looked at yet.
         let explored = self.manip.as_ref().unwrap().explored;
         let unviewed = if explored {
             self.autonomy.unviewed(UNVIEWED_PATCH)
         } else {
-            let within = if small { TOP_FIRST_M } else { 0.0 };
+            let m = self.manip.as_mut().unwrap();
+            let most = if high < SMALL_M { u32::MAX } else { TOP_LOOKS };
+            m.top_looks += 1;
+            let within = if m.top_looks > most { 0.0 } else { TOP_FIRST_M };
             self.autonomy.unviewed_within(usize::MAX, within)
         };
         if let Some(at) = unviewed {

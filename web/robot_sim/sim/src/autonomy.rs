@@ -16,7 +16,7 @@ use rne_nav::{
     plan_path, Costmap, CostmapConfig, DwaConfig, DwaOutcome, DwaPlanner, GlobalPlannerConfig,
     GridCoord, LaserScan2d, OccupancyGrid, Path2d, Pose2d, VelocityCommand2d,
 };
-use rne_slam::{Slam2d, SlamConfig};
+use rne_slam::{scan_points_2d, LikelihoodField, ScanMatcher, Slam2d, SlamConfig};
 use serde::Serialize;
 
 pub const RESOLUTION_M: f64 = 0.05;
@@ -25,6 +25,10 @@ pub const RESOLUTION_M: f64 = 0.05;
 const KEYFRAME_M: f64 = 0.25;
 const KEYFRAME_RAD: f64 = 0.25;
 const KEYFRAME_S: f64 = 2.0;
+/// A scan goes onto the map when more than this share of it is not on it yet, or passes through what is.
+const NEWS: f64 = 0.02;
+/// Or when it sees across more than so many cells that are not known yet.
+const NEW_CELLS: usize = 8;
 /// Base speed limits.
 pub const MAX_SPEED: f64 = 0.5;
 pub const MAX_TURN: f64 = 1.2;
@@ -108,10 +112,12 @@ const LOOK_AGAIN_M: f32 = 1.6;
 const TOP_LOW_M: f32 = 0.3;
 const TOP_HIGH_M: f32 = 1.0;
 const TOP_FROM_M: f32 = 0.15;
-/// From nearer than this to find something small there.
+/// From nearer than this what stands there is told apart.
 const TOP_VIEW_M: f32 = 1.7;
 /// So many cells of a top not looked at in a 7 × 7 window, its edge for one, are worth a look.
 const UNVIEWED_TOP: usize = 5;
+/// It goes so much further to look at the top of a table than at that of something else, or the floor.
+const NO_TABLE_M: f64 = 4.0;
 
 /// The height of a table top not seen itself is that of its rim: of at least this many cells
 /// seen within this distance.
@@ -149,7 +155,10 @@ pub enum NavState {
 
 pub struct Autonomy {
     slam: Slam2d,
+    slam_config: SlamConfig,
+    /// The odometry at the last scan that went onto the map, and at the last one matched with it.
     keyframe_odom: Option<Pose2d>,
+    matched_odom: Option<Pose2d>,
     keyframe_s: f64,
     /// Map-frame estimate of the base.
     pub estimate: Pose2d,
@@ -167,8 +176,6 @@ pub struct Autonomy {
     viewed: Vec<bool>,
     /// Those where it has seen the top of something from above.
     topped: Vec<bool>,
-    /// Whether what it searches for is only a few pixels large across a room.
-    pub seeks_small: bool,
     /// From how near a look counts.
     view_m: f32,
     /// The SLAM grid with the obstacle layer on top, and its costmap.
@@ -274,6 +281,8 @@ impl Autonomy {
         let slam = Slam2d::new(grid.clone(), config);
         Self {
             slam,
+            slam_config: config,
+            matched_odom: None,
             keyframe_odom: None,
             keyframe_s: 0.0,
             estimate: Pose2d::new(0.0, 0.0, 0.0),
@@ -284,7 +293,6 @@ impl Autonomy {
             moved: Vec::new(),
             viewed: vec![false; cells * cells],
             topped: vec![false; cells * cells],
-            seeks_small: false,
             view_m: LOOK_M,
             merged: grid,
             lying: Vec::new(),
@@ -334,14 +342,18 @@ impl Autonomy {
     /// Takes a LiDAR scan with the odometry pose at the time; maps it when the robot has moved
     /// a keyframe's worth. Updates the estimate either way.
     pub fn on_scan(&mut self, scan: &LaserScan2d, odom: Pose2d) {
-        let due = self.keyframe_odom.is_none_or(|last| {
+        let due = self.matched_odom.is_none_or(|last| {
             let d = last.inverse().compose(odom);
             d.x_m.hypot(d.y_m) >= KEYFRAME_M
                 || d.yaw_rad.abs() >= KEYFRAME_RAD
                 || scan.time_s - self.keyframe_s >= KEYFRAME_S
         });
-        if due && self.slam.process(scan, odom, lidar_from_base()).is_ok() {
+        if due && self.localize(scan, odom) {
+            self.matched_odom = Some(odom);
+            self.keyframe_s = scan.time_s;
+        } else if due && self.slam.process(scan, odom, lidar_from_base()).is_ok() {
             self.keyframe_odom = Some(odom);
+            self.matched_odom = Some(odom);
             self.keyframe_s = scan.time_s;
             self.keyframes += 1;
             self.costmap_dirty = true;
@@ -351,6 +363,67 @@ impl Autonomy {
         self.scan = Some(scan.clone());
         self.clear_gone();
         self.find_moved();
+    }
+
+    /// Finds the pose in the map as it is, and says whether the scan shows nothing new there. Then
+    /// it does not go onto the map: each one is matched a few millimetres off, and drawn over the
+    /// walls again and again the map would wander off with them.
+    fn localize(&mut self, scan: &LaserScan2d, odom: Pose2d) -> bool {
+        let Some(last) = self.keyframe_odom else {
+            return false;
+        };
+        let since = last.inverse().compose(odom);
+        let points = scan_points_2d(scan, self.slam_config.max_beams);
+        let grid = self.slam.grid();
+        let Ok(field) = LikelihoodField::from_occupancy(grid, &self.slam_config.likelihood) else {
+            return false;
+        };
+        let matcher = ScanMatcher::new(self.slam_config.matcher);
+        let predicted = self.slam.pose().compose(since);
+        let Some(found) = matcher.match_scan(&field, &points, lidar_from_base(), predicted) else {
+            return false;
+        };
+        let sensor = found.pose.compose(lidar_from_base());
+        let (mut hits, mut new, mut through) = (0, 0, 0);
+        let mut unknown = HashSet::new();
+        for (i, &r) in scan.ranges_m.iter().enumerate() {
+            if r > scan.range_max_m {
+                continue;
+            }
+            hits += 1;
+            let (s, c) = (scan.angle_min_rad + i as f64 * scan.angle_increment_rad).sin_cos();
+            let at =
+                |r: f64| grid.world_to_grid(sensor.transform_point(Vec3::new(r * c, r * s, 0.0)));
+            let wall = at(r).is_some_and(|cell| {
+                (-1..=1).any(|dy| {
+                    (-1..=1).any(|dx| {
+                        grid.is_occupied(GridCoord {
+                            x: cell.x + dx,
+                            y: cell.y + dy,
+                        })
+                    })
+                })
+            });
+            new += usize::from(!wall);
+            let mut passes = false;
+            for cell in (0..((r - 0.2) / RESOLUTION_M).max(0.0) as usize)
+                .filter_map(|k| at(k as f64 * RESOLUTION_M))
+            {
+                passes |= grid.is_occupied(cell);
+                if !grid.is_occupied(cell) && !grid.is_free(cell) {
+                    unknown.insert((cell.x, cell.y));
+                }
+            }
+            through += usize::from(passes);
+        }
+        let most = NEWS * hits as f64;
+        if new as f64 > most || through as f64 > most || unknown.len() > NEW_CELLS {
+            return false;
+        }
+        // [`Slam2d`] goes on from its last scan with the odometry since.
+        self.slam.set_pose(found.pose.compose(since.inverse()));
+        self.keyframes += 1;
+        true
     }
 
     /// Moves the estimate with odometry since the last keyframe.
@@ -380,9 +453,8 @@ impl Autonomy {
             if *hit && range < self.view_m {
                 let i = cell.y as usize * self.obstacles.width() + cell.x as usize;
                 self.viewed[i] = true;
-                self.topped[i] |= (range < TOP_VIEW_M || !self.seeks_small)
-                    && height > TOP_LOW_M
-                    && depth.origin[2] > p[2] + TOP_FROM_M;
+                self.topped[i] |=
+                    range < TOP_VIEW_M && height > TOP_LOW_M && depth.origin[2] > p[2] + TOP_FROM_M;
             }
             if *hit && height > OBSTACLE_MIN_Z && height < OBSTACLE_MAX_Z {
                 changed |= self.obstacles.apply_occupied(cell, DEPTH_HIT);
@@ -760,8 +832,24 @@ impl Autonomy {
         let tops: Vec<bool> = (self.heights.iter().zip(&self.topped))
             .map(|(h, seen)| (TOP_LOW_M..TOP_HIGH_M).contains(h) && !seen)
             .collect();
+        // Walls and the fronts of cupboards, of which it may have seen the lower part only.
+        let walls = self.slam.grid();
+        let wall = |i: usize| {
+            let c = coord(i, w);
+            (-1..=1).any(|dy| {
+                (-1..=1).any(|dx| {
+                    walls.is_occupied(GridCoord {
+                        x: c.x + dx,
+                        y: c.y + dy,
+                    })
+                })
+            })
+        };
+        let tops: Vec<bool> = (tops.iter().enumerate())
+            .map(|(i, &top)| top && !wall(i))
+            .collect();
         let here = grid.world_to_grid(Vec3::new(self.estimate.x_m, self.estimate.y_m, 0.0))?;
-        let mut best: Option<(isize, GridCoord)> = None;
+        let mut best: Option<(f64, GridCoord)> = None;
         for y in 3..h.saturating_sub(3) {
             for x in 3..w.saturating_sub(3) {
                 let top = tops[y * w + x];
@@ -769,28 +857,34 @@ impl Autonomy {
                     continue;
                 }
                 let c = coord(y * w + x, w);
-                let d2 = (c.x - here.x).pow(2) + (c.y - here.y).pow(2);
-                if d2 as f64 > (most_m / RESOLUTION_M).powi(2) || best.is_some_and(|(b, _)| d2 >= b)
-                {
+                let away = RESOLUTION_M * ((c.x - here.x) as f64).hypot((c.y - here.y) as f64);
+                if away > most_m || best.is_some_and(|(b, _)| away >= b) {
                     continue;
                 }
-                let (mut n, mut high, mut seen) = (0, false, 0);
+                let (mut n, mut high, mut seen, mut under) = (0, false, 0, 0);
                 for dy in -3..=3isize {
                     for dx in -3..=3isize {
                         let j = (y as isize + dy) as usize * w + (x as isize + dx) as usize;
                         n += if top { tops[j] } else { open[j] } as usize;
                         high |= self.heights[j] >= TOP_HIGH_M;
                         seen += self.topped[j] as usize;
+                        under += usize::from(tops[j] && walls.is_free(coord(j, w)));
                     }
                 }
                 // A wall, or a cupboard, has no top to look at; and beside what it has seen from
                 // above it is only the front.
-                if if top {
+                let worth = if top {
                     n >= UNVIEWED_TOP && !high && seen < UNVIEWED_TOP
                 } else {
                     n >= min_cells
-                } {
-                    best = Some((d2, c));
+                };
+                // The LiDAR sees beneath a table, but not beneath a bed or a sofa.
+                let table = top && 2 * under >= n;
+                // Rather where there is much of it to see.
+                let share = if table { n as f64 / 49.0 } else { 0.0 };
+                let cost = away + NO_TABLE_M * (1.0 - share);
+                if worth && best.is_none_or(|(b, _)| cost < b) {
+                    best = Some((cost, c));
                 }
             }
         }

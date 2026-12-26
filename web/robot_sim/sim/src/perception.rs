@@ -217,9 +217,13 @@ impl Perception {
             }
         }
         if self.tracks.len() > MOST_TRACKS {
-            // What is hardly a thing goes first, then what has not been seen for longest.
+            // What is hardly a thing goes first, then what has not been seen for longest; what it
+            // knows for sure stays, however long ago it saw that.
             let other = self.kinds.len();
-            let key = |t: &Track| (t.chance(other) > 1.0 - MAYBE, -t.time_s);
+            let key = |t: &Track| {
+                let known = (0..other).any(|k| t.chance(k) > SURE);
+                (!known, t.chance(other) > 1.0 - MAYBE, -t.time_s)
+            };
             (self.tracks).sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap());
             self.tracks.truncate(MOST_TRACKS);
         }
@@ -633,6 +637,26 @@ mod tests {
         p.look(&mut image, Pose2d::new(0.0, 0.0, 0.0), 0.0, Some(hand));
         assert!(image.labels.contains(&HELD) && !image.labels.contains(&label(0)));
         assert!(p.memory[0].is_none());
+    }
+
+    #[test]
+    fn what_it_knows_is_not_pushed_out_by_what_it_is_not_sure_of() {
+        let mut p = knows(&[RED]);
+        p.put(0, 3.0, 3.0, 0.025, 1.0);
+        for i in 0..2 * MOST_TRACKS {
+            p.tracks.push(Track {
+                x_m: 5.0 + i as f64,
+                y_m: 0.0,
+                top_m: 0.1,
+                weight: 5.0,
+                time_s: 10.0 + i as f64,
+                belief: vec![-0.1, 0.0],
+            });
+        }
+        let mut image = from_above(&[]);
+        p.look(&mut image, Pose2d::new(0.0, 0.0, 0.0), 500.0, None);
+        assert_eq!(p.tracks.len(), MOST_TRACKS);
+        assert!(p.memory[0].is_some());
     }
 
     #[test]

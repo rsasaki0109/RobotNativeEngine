@@ -12,25 +12,31 @@ use serde::Serialize;
 
 /// Something this close to the middle of the area is tidied up.
 const AREA_R_M: f64 = 0.37;
-/// The things go this far apart, in three rows of three.
-const SPACING_M: f64 = 0.2;
+/// One thing goes in the middle and seven on a circle around it, so that the hand gets to each from
+/// outside and there is as much room between them as there can be, about 26 cm.
+const RING_M: f64 = 0.3;
+/// The order around the circle, so that the first ones have the most room.
+const RING: [usize; 7] = [0, 2, 4, 6, 1, 3, 5];
 /// A place in the area is free when nothing is known closer to it than this.
 const FREE_M: f64 = 0.12;
 /// How often it goes for one thing before it leaves it.
 const TRIES: u32 = 3;
+/// After so many failed attempts to put a thing down it takes another free place for it, and so
+/// often at most.
+const PLACE_TRIES: u32 = 2;
+const OTHER_PLACES: u32 = 4;
+/// What it could not take, and has looked for another way to for so long, waits until the others
+/// are done.
+const STUCK_S: f64 = 40.0;
 
-/// The middle first, so that those around it do not stand in the way.
-const PLACES: [[f64; 2]; 9] = [
-    [0.0, 0.0],
-    [1.0, 0.0],
-    [-1.0, 0.0],
-    [0.0, 1.0],
-    [0.0, -1.0],
-    [1.0, 1.0],
-    [-1.0, -1.0],
-    [1.0, -1.0],
-    [-1.0, 1.0],
-];
+/// The places in the area around `at`: the middle first, so that the others are not in the way.
+fn places(at: [f64; 2]) -> impl Iterator<Item = [f64; 2]> {
+    let ring = RING.map(|k| {
+        let (s, c) = (k as f64 * std::f64::consts::TAU / RING.len() as f64).sin_cos();
+        [at[0] + RING_M * c, at[1] + RING_M * s]
+    });
+    std::iter::once(at).chain(ring)
+}
 
 pub struct Tidy {
     /// The middle of the area, map frame.
@@ -38,6 +44,10 @@ pub struct Tidy {
     /// Of each kind: whether it is to be tidied up, and how often that went wrong.
     wanted: Vec<bool>,
     tries: Vec<u32>,
+    /// How often it took another place for it.
+    moves: Vec<u32>,
+    /// Since when it has been looking for another way to what it could not take.
+    stuck_since_s: Option<f64>,
     /// How it ended.
     pub end: Option<Stage>,
 }
@@ -58,7 +68,9 @@ impl Tidy {
         Self {
             at,
             tries: vec![0; wanted.len()],
+            moves: vec![0; wanted.len()],
             wanted,
+            stuck_since_s: None,
             end: None,
         }
     }
@@ -76,6 +88,13 @@ impl Tidy {
         }
     }
 
+    /// Whether there is something else to fetch than `item` that has not failed more often.
+    fn others(&self, item: usize, seen: &Perception) -> bool {
+        (0..self.wanted.len()).any(|k| {
+            k != item && self.wanted[k] && self.tries[k] <= self.tries[item] && !self.there(k, seen)
+        })
+    }
+
     /// What to fetch next from map point `from`: what failed least, then the nearest known.
     fn next(&self, seen: &Perception, from: [f64; 2]) -> Option<usize> {
         let far = |k: usize| seen.memory[k].map_or(f64::MAX, |s| off([s.x_m, s.y_m], from));
@@ -84,12 +103,17 @@ impl Tidy {
             .min_by(|&a, &b| (self.tries[a].cmp(&self.tries[b])).then(far(a).total_cmp(&far(b))))
     }
 
-    /// Where in the area the next thing goes.
-    fn free_place(&self, seen: &Perception) -> [f64; 2] {
-        let places = PLACES.map(|[x, y]| [self.at[0] + SPACING_M * x, self.at[1] + SPACING_M * y]);
-        (places.into_iter())
-            .find(|&p| (seen.memory.iter().flatten()).all(|s| off([s.x_m, s.y_m], p) > FREE_M))
-            .unwrap_or(self.at)
+    /// Where in the area thing `k` goes: the first free place, or a later one if it could not be
+    /// put down there.
+    fn free_place(&self, k: usize, seen: &Perception) -> [f64; 2] {
+        let known = || seen.memory.iter().flatten();
+        let free: Vec<[f64; 2]> = places(self.at)
+            .filter(|&p| known().all(|s| off([s.x_m, s.y_m], p) > FREE_M))
+            .collect();
+        match free.len() {
+            0 => self.at,
+            n => free[self.moves[k] as usize % n],
+        }
     }
 }
 
@@ -123,6 +147,7 @@ impl Sim {
     /// Goes on with the next thing, once a fetch has ended; and while it is still searching for
     /// one, takes another that has come into view.
     pub(crate) fn tidy_tick(&mut self) {
+        let now = self.time_s();
         let Some(tidy) = self.tidy.as_mut().filter(|t| t.end.is_none()) else {
             return;
         };
@@ -130,6 +155,16 @@ impl Sim {
             return;
         };
         let item = m.item().unwrap();
+        if m.stage != Stage::Searching || m.attempts == 0 {
+            tidy.stuck_since_s = None;
+        } else if now - *tidy.stuck_since_s.get_or_insert(now) > STUCK_S
+            && tidy.others(item, &self.perception)
+        {
+            tidy.stuck_since_s = None;
+            tidy.tries[item] += 1;
+            self.next_thing();
+            return;
+        }
         match m.stage {
             Stage::Done => self.next_thing(),
             Stage::Failed { .. } => {
@@ -140,9 +175,17 @@ impl Sim {
                 let e = self.autonomy.estimate;
                 let next = tidy.next(&self.perception, [e.x_m, e.y_m]);
                 if let Some(k) = next.filter(|&k| self.perception.memory[k].is_some()) {
-                    let at = tidy.free_place(&self.perception);
+                    let at = tidy.free_place(k, &self.perception);
                     m.job = Job::Fetch { item: k, at };
                 }
+            }
+            Stage::PlaceApproaching
+                if m.attempts >= PLACE_TRIES
+                    && tidy.moves[item] < OTHER_PLACES
+                    && self.perception.held == Some(item) =>
+            {
+                tidy.moves[item] += 1;
+                self.next_thing();
             }
             _ => {}
         }
@@ -169,7 +212,7 @@ impl Sim {
             });
             return;
         };
-        let at = tidy.free_place(&self.perception);
+        let at = tidy.free_place(item, &self.perception);
         self.go_on_with(Job::Fetch { item, at });
     }
 }
@@ -212,17 +255,29 @@ mod tests {
 
     #[test]
     fn puts_things_apart_and_all_of_them_in_the_area() {
-        let mut seen = perception(&[None; 9]);
-        let tidy = Tidy::new([3.0, 1.0], vec![true; 9]);
-        for k in 0..9 {
-            let [x, y] = tidy.free_place(&seen);
+        let mut seen = perception(&[None; 8]);
+        let tidy = Tidy::new([3.0, 1.0], vec![true; 8]);
+        for k in 0..8 {
+            let [x, y] = tidy.free_place(k, &seen);
             assert!(seen
                 .memory
                 .iter()
                 .flatten()
-                .all(|s| off([s.x_m, s.y_m], [x, y]) > SPACING_M - 1e-9));
+                .all(|s| off([s.x_m, s.y_m], [x, y]) > 0.25));
             seen.put(k, x, y, 0.1, 0.0);
         }
-        assert_eq!(tidy.view(&seen).tidied, 9);
+        assert_eq!(tidy.view(&seen).tidied, 8);
+    }
+
+    #[test]
+    fn takes_another_place_for_what_cannot_be_put_down() {
+        let seen = perception(&[None, Some([3.0, 1.0])]);
+        let mut tidy = Tidy::new([3.0, 1.0], vec![true; 2]);
+        let first = tidy.free_place(0, &seen);
+        tidy.moves[0] = 1;
+        let next = tidy.free_place(0, &seen);
+        assert!(off(first, next) > 0.25);
+        assert!(off(next, tidy.at) < AREA_R_M);
+        assert_eq!(tidy.free_place(1, &seen), first);
     }
 }

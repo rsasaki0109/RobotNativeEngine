@@ -72,7 +72,9 @@ controls.
   frame is where the robot started; the page draws it in the world through that
   start pose.
   - `rne_slam::Slam2d` matches a LiDAR keyframe every 0.25 m or 0.25 rad, and
-    every 2 s in between, and closes loops.
+    every 2 s in between, and closes loops. A scan that shows nothing new only gives the pose,
+    and does not go onto the map: drawn over the same walls for minutes, each a few
+    millimetres off, they would take the map along with them.
   - A depth-camera obstacle layer marks anything between 6 cm and 1.1 m above
     the floor, and clears where the floor is seen, except under something it
     has seen higher up. It also clears a cell when the camera sees past where
@@ -116,8 +118,10 @@ controls.
   - **Search:** turn on the spot, explore, then visit the patches of floor the
     camera has not looked at yet. While searching, the arm holds the hand
     camera high (*scan* pose), so it sees over table tops, which the base's
-    camera, 30 cm above the floor, cannot. Table tops not yet looked at count too;
-    for something small, those within 3 m come first.
+    camera, 30 cm above the floor, cannot. The tops of tables within
+    3 m come first, twice for what is over 8 cm high. After exploring, it rather goes to a
+    large top with floor under it, a table, than to a bed or what is left of the floor. A top
+    counts as looked at from within 1.7 m.
   - **Approach:** the base pose to work from is chosen by driving distance,
     among poses facing the object from which the arm reaches it with a 4 cm
     margin, and from which the upper arm and forearm clear every surface the
@@ -158,10 +162,10 @@ controls.
     much more to be safe, and assume less whenever it slides.
   - **Putting down:** lowered until the pads feel that it stands, then let go. If
     it hides the place from the hand camera, the robot goes by its map there.
-- **Tidying up** (`sim/src/tidy.rs`) brings everything to one place on the floor, up to nine
-  things 20 cm apart: what it has seen first, the nearest first, then it searches
+- **Tidying up** (`sim/src/tidy.rs`) brings everything to one place on the floor, up to eight
+  things, one in the middle and the others around it, about 26 cm apart: what it has seen first, the nearest first, then it searches
   for the rest. If another thing comes into view meanwhile, it takes that. What fails is
-  tried again later, three times in all. On the way it drives around what lies
+  tried again later, three times in all, and what cannot be put down in one place goes to another. On the way it drives around what lies
   on the floor, which the LiDAR does not see.
 - **The step** (`sim/src/sim.rs`): physics at 200 Hz, control at 20 Hz, LiDAR
   at 10 Hz, depth at 5 Hz. The worker runs as many steps as the chosen speed
