@@ -2511,8 +2511,31 @@ with 150 m and 0.5 s at rest (65.0%, 0.14 m) it saw a little more, no better
 mapped. Drone 3 is the worst; its first revisit failed. The view was within
 105 m in a straight line, but the way there around the buildings was longer
 than the 60 s a revisit may take covers (180 m at 3 m/s). It met another drone
-10 s later, 70 s after it had set out. A view's distance should be that of the
-way there.
+10 s later, 70 s after it had set out.
+
+So the drones now choose by the way there: the oldest view within 105 m of
+flying, else the one with the shortest way. 200 m is the default. Flown once:
+
+| | straight line | way there |
+| --- | --- | --- |
+| 60% seen at | 198 s | 196 s |
+| seen when explored | 68.1% at 251 s | 70.2% at 248 s |
+| revisits | 6, 221 s, 1 failed | 6, 210 s, none failed |
+| VIO alone | 0.38 m | 0.33 m |
+| steered on | 0.23 m | 0.24 m (0.31, 0.12, 0.28) |
+| joint map | 0.15 m | 0.18 m (0.18, 0.13, 0.23) |
+
+No collisions; 6.2 m apart at the closest; the last landed at 255 s. Two of the
+first three revisits still had 154 and 165 m to go, with nothing nearer, and
+the first meetings came at 157 and 176 s. Drone 3 went back to a view of its
+own, which left it 0.26 m off. The joint map is worst, 0.3 to 0.5 m, from 60 to
+150 s, between the pads and that first fix.
+
+Against 150 m between revisits and 0.5 s at rest (65.0%, 0.14 m), the two
+flights with 200 m saw 3 to 5 points more, with a map as good or 0.04 m worse:
+more is seen in the time, and the map is not better. What sets both is the VIO's
+position, which on the same first 150 m is off by 0.36 to 0.39 m for drone 3 on
+all five flights.
 
 The gains rest on the simulated IMU, which has no bias and only white noise.
 
