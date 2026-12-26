@@ -2412,6 +2412,30 @@ mapper's, or both together, were no better over the five flights. Two false
 meetings of 1 to 8 m planted in flights 2, 4 and 5 (24 draws each) changed the
 error by at most 0.002 m.
 
+**Why the VIO's heading turns.** Adding up the gyro alone, with its true bias
+of zero, turns by at most 0.14 degrees in 240 s on the last two flights; the VIO
+turned by up to 1.03. So the VIO makes the heading worse than its gyro. It has the
+bias wrong: the mean of 0.5 s at rest is good to 3e-5 rad/s, which is 0.4
+degrees in 240 s, and the weight that goes with it lets the images pull the bias
+about by as much again. Drone 3's mean at rest was right in heading, and its
+VIO still turned the most.
+
+The last flight's images and IMU replayed, VIO alone, 250 s (the longer rests
+are made up from the same noise, one draw per drone):
+
+| gyro bias | heading off at 240 s, drones 1, 2, 3 | mean position error |
+| --- | --- | --- |
+| as flown: 0.5 s at rest | -0.48, -0.20, 0.05 deg (most: 0.48) | 0.47 m |
+| 0.5 s, held there | 0.46, -0.86, 0.02 deg | 0.38 m |
+| 5 s at rest, weighted to match | -0.38, 0.04, -0.11 deg | 0.41 m |
+| 10 s at rest, held | -0.10, -0.17, 0.09 deg | 0.38 m |
+| the true bias, held | 0.03, -0.03, 0.05 deg | 0.35 m |
+
+10 s on the pads costs no flying. A bias that wanders as a real IMU's does would
+need it looser. What is left with a perfect heading, 0.35 m, is no bias of
+scale (within 0.11%): about 2.5 cm a second at random, some 40% of it (squared)
+from the worst 5% of the seconds. Not flown yet.
+
 The gains rest on the simulated IMU, which has no bias and only white noise.
 
 ## Decisions
