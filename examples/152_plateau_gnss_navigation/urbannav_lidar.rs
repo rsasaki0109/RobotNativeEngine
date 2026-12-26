@@ -997,6 +997,12 @@ fn corridor_map(
             *columns.entry((cell(p.x), cell(p.y), side)).or_insert(next)
         }));
     }
+    if let Some(warp) = lidar3d::Warp::from_flag() {
+        warp.describe(route);
+        for p in &mut points {
+            *p = warp.moved(*p);
+        }
+    }
     let map = rne_slam::PointCloudMap::new(&points, &normals, 1.0)
         .and_then(|m| m.with_surfaces(walls))
         .expect("point-cloud map");

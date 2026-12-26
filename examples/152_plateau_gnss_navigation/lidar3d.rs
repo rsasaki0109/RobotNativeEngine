@@ -167,6 +167,79 @@ pub(crate) struct MapEdit {
     pub aged: bool,
 }
 
+/// `--map-warp SIGMA_M[,LENGTH_M]`: a smooth random shift of the whole prior
+/// map, walls and point cloud alike, another one with `--warp-seed K`. Its
+/// east and north parts have the standard deviation `SIGMA_M` and the
+/// correlation `exp(-d² / 2 LENGTH_M²)` over the distance `d`: UrbanNav's real
+/// scans show 0.27 m and 30 m in Shinjuku.
+pub(crate) struct Warp {
+    /// Wave numbers (radians per meter) and the phases of the two parts.
+    waves: Vec<[f64; 4]>,
+    amplitude_m: f64,
+}
+
+/// Waves summed in a [`Warp`].
+const WARP_WAVES: u64 = 48;
+
+impl Warp {
+    pub(crate) fn from_flag() -> Option<Self> {
+        let value = |flag: &str| std::env::args().skip_while(|a| a != flag).nth(1);
+        let given = value("--map-warp")?;
+        let (sigma, length) = given.split_once(',').unwrap_or((&given, "30"));
+        let number = |v: &str| -> f64 {
+            v.parse()
+                .ok()
+                .filter(|v| *v > 0.0)
+                .unwrap_or_else(|| panic!("--map-warp {given}: positive numbers"))
+        };
+        let seed = value("--warp-seed").map_or(0, |v| v.parse().expect("--warp-seed K"));
+        Some(Self::new(number(sigma), number(length), seed))
+    }
+
+    fn new(sigma_m: f64, length_m: f64, seed: u64) -> Self {
+        let waves = (0..WARP_WAVES)
+            .map(|k| {
+                let u = |salt| unit_hash(seed << 16 | k, salt);
+                // A Gaussian correlation has Gaussian wave numbers.
+                let radius = (-2.0 * (1.0 - u(81)).ln()).sqrt() / length_m;
+                let (sin, cos) = (std::f64::consts::TAU * u(82)).sin_cos();
+                let [east, north] = [u(83), u(84)].map(|u| std::f64::consts::TAU * u);
+                [radius * cos, radius * sin, east, north]
+            })
+            .collect();
+        Self {
+            waves,
+            amplitude_m: sigma_m * (2.0 / WARP_WAVES as f64).sqrt(),
+        }
+    }
+
+    /// Where the map has the point that stands at `p`.
+    pub(crate) fn moved(&self, p: Vec3) -> Vec3 {
+        let (mut east, mut north) = (0.0, 0.0);
+        for [kx, ky, a, b] in &self.waves {
+            let phase = kx * p.x + ky * p.y;
+            east += (phase + a).cos();
+            north += (phase + b).cos();
+        }
+        p + Vec3::new(east, north, 0.0) * self.amplitude_m
+    }
+
+    /// Says how far off the map is along `route` (RMS per axis).
+    pub(crate) fn describe(&self, route: &[(f64, f64)]) {
+        let square: f64 = route
+            .iter()
+            .map(|&(x, y)| {
+                let p = Vec3::new(x, y, 0.0);
+                (self.moved(p) - p).length_squared()
+            })
+            .sum();
+        println!(
+            "  the 3D map is warped, {:.2} m per axis along the route (RMS)",
+            (0.5 * square / route.len().max(1) as f64).sqrt()
+        );
+    }
+}
+
 /// The 3D LiDAR's prior map: indexed for matching, and its points (for
 /// lidar_localization_ros2's registration with `--lidarloc`).
 pub(crate) struct Map3d {
@@ -451,6 +524,12 @@ pub(crate) fn build_map(
         if place(p, false).is_some() {
             points.push(if edit.aged { Aging::surveyed(p) } else { p });
             normals.push(n);
+        }
+    }
+    if let Some(warp) = Warp::from_flag() {
+        warp.describe(route);
+        for p in &mut points {
+            *p = warp.moved(*p);
         }
     }
     // The ground and the surveyed points are no wall's.
@@ -1083,6 +1162,27 @@ mod tests {
             map_error: None,
             converged: true,
         }
+    }
+
+    #[test]
+    fn a_warp_has_its_size_and_length() {
+        let offset = |w: &Warp, x: f64, y: f64| {
+            let p = Vec3::new(x, y, 5.0);
+            w.moved(p) - p
+        };
+        // Over many draws: 0.3 m per axis, alike 5 m on, unlike 120 m on.
+        let (mut own, mut near, mut far) = (0.0, 0.0, 0.0);
+        for seed in 0..400 {
+            let w = Warp::new(0.3, 30.0, seed);
+            let here = offset(&w, 100.0, -50.0);
+            assert_eq!(here.z, 0.0);
+            own += 0.5 * here.dot(here) / 400.0;
+            near += 0.5 * here.dot(offset(&w, 105.0, -50.0)) / 400.0;
+            far += 0.5 * here.dot(offset(&w, 100.0, 70.0)) / 400.0;
+        }
+        assert!((own.sqrt() - 0.3).abs() < 0.03, "{own}");
+        assert!(near / own > 0.95, "{near} {own}");
+        assert!((far / own).abs() < 0.15, "{far} {own}");
     }
 
     #[test]

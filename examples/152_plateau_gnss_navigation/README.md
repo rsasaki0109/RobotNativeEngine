@@ -1639,6 +1639,41 @@ difference is taken out, the base's position being known only through the track;
 and the track's makers had the same satellites. Why two surveys share the shift
 is not known; one may have been aligned to the other.
 
+**A map that is off as a whole (`--map-warp SIGMA_M[,LENGTH_M]`).** The
+simulation takes that in as a smooth random shift of the whole 3D map, walls
+and point cloud alike, while the world stays where it is. What the buildings'
+matches at one place share with the point cloud's at another says how far it
+reaches: about the same up to 30 m, a third at 40 m, nothing by 100 m. That is
+0.27 m per axis with a correlation of `exp(-d²/2·30²)`, the default length.
+`--warp-seed K` draws another. Along the UrbanNav drive, with
+`--wall-offsets 0.42`:
+
+| | Real | Simulated, walls only | Simulated, walls and warp |
+|------|------|------|------|
+| matches off the truth, median / RMS | 0.36 / 0.47 m | 0.15 / 0.24 m | 0.36 / 0.42 m |
+| buildings and point cloud, shared per axis | 0.28 m | -0.02 m | 0.22 m |
+| share of the scan on the map, median | 0.25 | 0.49 | 0.48 |
+
+The errors are now as large as the real ones; the size and length were
+fitted to this same drive. The fit of the scans is not touched by it.
+
+The robot's runs with both (walls and warp drawn with the same seed, one seed of
+the noise; RMSE / max, and the share of the time outside the claimed 99.7 %
+ellipse):
+
+| Area, draw | Without | `--wall-error 0.42` | `--wall-error 0.42,0.3` |
+|------|------|------|------|
+| Nishi-Shinjuku, 1 | 0.44 / 1.73 m, 76 % | 0.34 / 0.73 m, 26 % | 0.34 / 0.76 m, 4 % |
+| Nishi-Shinjuku, 2 | 0.36 / 0.95 m, 67 % | 0.25 / 0.58 m, 4 % | 0.26 / 0.63 m, 2 % |
+| Shibuya, 1 | 0.45 / 2.08 m, 71 % | 0.23 / 0.49 m, 2 % | 0.26 / 0.71 m, 2 % |
+| Shibuya, 2 | 0.35 / 2.17 m, 71 % | 0.24 / 0.56 m, 6 % | 0.25 / 0.64 m, 2 % |
+| Central Park, 1 | 0.28 / 0.86 m, 61 % | 0.15 / 0.46 m, 13 % | 0.15 / 0.61 m, 7 % |
+
+All fifteen reach the goal without a safety stop, at least 2 m clear of
+anything. Without the allowance the robot is up to 2.2 m off and does not know
+it. Either setting keeps it within 0.8 m; the 0.3 m makes no estimate better,
+but keeps the claim honest where the walls alone do not (26 % and 13 %).
+
 Add `--by-part` (and `--by-consensus`, slow: use `--scan-step 16`) to the export
 above, or export every scan (`--scan-step 1`) for the revisits;
 `urbannav_matches.py` prints the rest.
