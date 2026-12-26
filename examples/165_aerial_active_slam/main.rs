@@ -861,7 +861,8 @@ impl Drone {
                 // With `--meet`, another drone's view first: matching to it
                 // ties the two estimates together (`meet`).
                 self.fix_at_m = self.flown_est_m;
-                let reach_m = 0.7 * m.revisit_after_m;
+                // Going back less often is no reason to go back farther.
+                let reach_m = 0.7 * m.revisit_after_m.min(scale().revisit_after_m);
                 let theirs = pick_anchor(&m.map, &m.shared, others, at, time_s, reach_m);
                 let peer = theirs.is_some();
                 let whose = if peer { "another drone's" } else { "the" };
