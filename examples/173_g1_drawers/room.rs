@@ -17,7 +17,9 @@ const BOARD_M: f64 = 0.008;
 const FRONT_M: f64 = 0.09;
 const FRONT_THICK_M: f64 = 0.008;
 pub(crate) const BAR_M: f64 = 0.042;
-const BAR_HALF_M: f64 = 0.005;
+pub(crate) const BAR_HALF_M: f64 = 0.005;
+/// How long the bar is.
+pub(crate) const LONG_M: f64 = 0.13;
 pub(crate) const OPENS_M: f64 = 0.23;
 /// Top of a drawer's floor over the middle of its front.
 pub(crate) const FLOOR_M: f64 = -0.038;
@@ -214,7 +216,7 @@ fn unit_urdf() -> String {
             ),
             (
                 [-BAR_M, 0.0, 0.0],
-                [2.0 * BAR_HALF_M, 0.13, 2.0 * BAR_HALF_M],
+                [2.0 * BAR_HALF_M, LONG_M, 2.0 * BAR_HALF_M],
                 0.0,
                 DARK,
             ),

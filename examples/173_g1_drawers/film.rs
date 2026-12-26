@@ -1,6 +1,7 @@
 //! The film: the recorded moments in a room with a slatted wall.
 
 use crate::arm::{Arm, CONTROL_HZ};
+use crate::sight::{Seen, SIZE};
 use png::{BitDepth, ColorType, Encoder};
 use rne_ai::build_visual_render_scene;
 use rne_math::{Mat4, Quat, Transform3, Vec3};
@@ -9,6 +10,7 @@ use rne_render::{
 };
 use rne_render_wgpu::{SunLight, WgpuRenderBackend};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// Frames a second, of recording and of film.
 const FILM_HZ: f64 = 25.0;
@@ -23,8 +25,8 @@ const FOLLOW: f64 = 0.3;
 #[derive(Debug, Default)]
 pub(crate) struct Recorder {
     meshes: MeshRenderCache,
-    /// What was seen, and where the palm was.
-    moments: Vec<(RenderScene, Vec3)>,
+    /// The scene, where the palm was, and the robot's last look.
+    moments: Vec<(RenderScene, Vec3, Option<Rc<Seen>>)>,
 }
 
 impl Recorder {
@@ -43,7 +45,7 @@ impl Recorder {
         self.meshes
             .resolve_scene(&mut scene, &roots)
             .expect("the robot's meshes");
-        self.moments.push((scene, arm.palm()));
+        self.moments.push((scene, arm.palm(), arm.seen.clone()));
     }
 
     /// Draws every so many of the moments as PNG files.
@@ -72,9 +74,9 @@ impl Recorder {
         let mut camera = Camera::new(width, height, 0.62);
         camera.near_m = 0.05;
         camera.far_m = 30.0;
-        let room = room();
+        let room = furniture();
         let mut focus = FOCUS;
-        for (index, (moment, palm)) in self.moments.iter().enumerate() {
+        for (index, (moment, palm, seen)) in self.moments.iter().enumerate() {
             focus = focus.lerp(FOCUS + (*palm - FOCUS) * FOLLOW, 0.04);
             if index % every != 0 {
                 continue;
@@ -82,13 +84,47 @@ impl Recorder {
             let mut scene = moment.clone();
             scene.items.extend(room.iter().cloned());
             let view = look_at(focus + EYE, focus);
-            let output = backend
+            let mut output = backend
                 .render_scene_camera(&camera, &view, &scene, [0.05, 0.05, 0.05, 1.0])
                 .map_err(std::io::Error::other)?;
+            if let Some(seen) = seen {
+                inset(&mut output.color.rgba8, (width, height), seen);
+            }
             let path = dir.join(format!("frame-{:04}.png", index / every));
             write_png(&path, &output.color.rgba8, (width, height))?;
         }
         Ok(())
+    }
+}
+
+/// Draws what the robot saw into the lower left corner, a third as wide as the
+/// picture, with what it took for a bar or the roll in bright green.
+fn inset(rgba: &mut [u8], (width, height): (u32, u32), seen: &Seen) {
+    let mut look = seen.picture.clone();
+    for pixel in &seen.marked {
+        look[4 * pixel..4 * pixel + 3].copy_from_slice(&[60, 255, 90]);
+    }
+    let wide = width / 3;
+    let tall = wide * SIZE.1 / SIZE.0;
+    let edge = (width / 320).max(1);
+    let (left, top) = (3 * edge, height - tall - 3 * edge);
+    for row in 0..tall + 2 * edge {
+        for column in 0..wide + 2 * edge {
+            let to = 4 * ((top - edge + row) * width + left - edge + column) as usize;
+            let inside =
+                (edge..wide + edge).contains(&column) && (edge..tall + edge).contains(&row);
+            let color = if inside {
+                let (x, y) = (
+                    (column - edge) * SIZE.0 / wide,
+                    (row - edge) * SIZE.1 / tall,
+                );
+                let from = 4 * (y * SIZE.0 + x) as usize;
+                [look[from], look[from + 1], look[from + 2]]
+            } else {
+                [235; 3]
+            };
+            rgba[to..to + 3].copy_from_slice(&color);
+        }
     }
 }
 
@@ -111,7 +147,7 @@ fn block(at: [f64; 3], size: [f64; 3], colour: [f32; 3], roughness: f32) -> Rend
 
 /// Floor, the slatted wall behind the table, and the post that holds the
 /// robot by its hips.
-fn room() -> Vec<RenderSceneItem> {
+pub(crate) fn furniture() -> Vec<RenderSceneItem> {
     const WALL_Z: f64 = -0.95;
     let mut items = vec![
         block([0.5, -0.01, 0.5], [7.0, 0.04, 7.0], [0.16, 0.15, 0.14], 0.7),

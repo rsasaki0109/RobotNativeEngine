@@ -6,8 +6,13 @@
 //! shut, opens the one above, puts the roll in and shuts it too. The drawers
 //! slide freely and the roll is held by friction only: nothing is welded, and
 //! nothing but the robot's motors, inside their torque limits, moves anything.
-//! After each part it looks whether it worked and tries again if not. It is
-//! told where the drawers and the roll are, and its hips are held by a post.
+//!
+//! It works by sight. The color and depth camera in its head, simulated with
+//! a depth noise like a RealSense D435's, shows it the dark bars and the pink roll; it
+//! knows their shapes and how high the drawers sit, but not where the unit and
+//! the roll stand. It looks again after each part, moves its hand aside when
+//! that is in the way, and repeats what did not work. The simulator's own
+//! places only keep the score. A post holds the robot's hips.
 //!
 //! ```text
 //! cargo run --release -p g1_drawers --example 173_g1_drawers
@@ -20,11 +25,13 @@
 mod arm;
 mod film;
 mod room;
+mod sight;
 mod task;
 
 use arm::Arm;
 use film::Recorder;
 use room::Room;
+use sight::Eyes;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use task::{End, Errand, Outcome};
@@ -88,12 +95,14 @@ fn encode(frames: &Path, gif: &Path) {
 fn report(seed: u64, outcome: &Outcome) -> String {
     format!(
         "room {seed}: {:?} after {:.1} s, {} tries again; the hand's path within {:.1} cm of \
-         reach, the arm on the body for {} steps",
+         reach, the arm on the body for {} steps; {} looks, off by {:.1} mm at most",
         outcome.end,
         outcome.seconds,
         outcome.again,
         outcome.missed_m * 100.0,
-        outcome.touched
+        outcome.touched,
+        outcome.looks,
+        outcome.misjudged_m * 1000.0
     )
 }
 
@@ -107,7 +116,7 @@ fn attempt(seed: u64, watch: &mut dyn FnMut(&Arm)) -> Outcome {
     let scene = room.write(&dir).expect("write the room");
     let mut arm = Arm::load(&scene);
     std::fs::remove_dir_all(&dir).expect("remove the room's files");
-    Errand::new(&mut arm, watch).run(&room)
+    Errand::new(&mut arm, Eyes::new(seed), watch).run()
 }
 
 /// Rooms of this and the following seeds, on a few threads.
