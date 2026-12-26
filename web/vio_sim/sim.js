@@ -84,6 +84,7 @@ const formats = {
   "s-cald": (v) => (v == 0 ? "exact" : `${v} %`),
   "s-calr": (v) => (v == 0 ? "exact" : `${(+v).toFixed(2)}°`),
   "s-calt": (v) => (v == 0 ? "exact" : `${v} cm`),
+  "s-sway": (v) => (v == 0 ? "none" : `× ${v}`),
   "s-seed": (v) => `${v}`,
   "l-speed": (v) => `× ${(+v).toFixed(1)}`,
   "l-noise": (v) => `${v}`,
@@ -137,6 +138,7 @@ function scenario() {
     toldNoise: $("s-toldnoise").value,
     offsetS: +$("s-offset").value / 1000,
     cal: { f: +$("s-calf").value, c: +$("s-calc").value, d: +$("s-cald").value, r: +$("s-calr").value, t: +$("s-calt").value },
+    sway: +$("s-sway").value,
     seed: +$("s-seed").value,
     estimator: $("s-estimator").value,
   };
@@ -492,7 +494,9 @@ async function start() {
   wake();
   $("error").hidden = true;
   const scn = scenario();
-  const sc = SCENES[scn.scene];
+  // A path may bring its own people.
+  const sc = { ...SCENES[scn.scene] };
+  sc.people = sc.paths[scn.path]?.people ?? sc.people;
   setStatus("init", "Building the scene", "");
   await new Promise((r) => setTimeout(r, 20)); // let the status paint
   if (id !== runId) return;
@@ -519,7 +523,7 @@ async function start() {
   sim = {
     id, scn, sc, renderer, lens, spf, rig, key: scenarioKey(),
     own: started.estimator, // your own estimator's name, null for visloc-rs
-    motion: new Motion({ path: scn.path === "manual" ? null : sc.paths[scn.path], manual: sc.manual, imuRate: IMU_RATE, controls: ctl }),
+    motion: new Motion({ path: scn.path === "manual" ? null : sc.paths[scn.path], manual: sc.manual, imuRate: IMU_RATE, sway: scn.sway, controls: ctl }),
     gain: 1,
     rand: rng(scn.seed * 7919),
     camRand: rng(scn.seed * 104729 + 3), // frame stamps and drops (own stream)
