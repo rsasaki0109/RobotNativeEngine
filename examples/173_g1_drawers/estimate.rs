@@ -26,10 +26,11 @@ const ACCEL_WANDERS: f64 = 5.0e-4;
 /// How a standing foot creeps, in meters and radians per root second.
 const CREEPS_M: f64 = 2.0e-3;
 const CREEPS_RAD: f64 = 2.0e-3;
-/// How well the legs tell a sole's place and tilt, its heading, and that it
-/// is on the floor.
+/// How well the legs tell a sole's place, that it is flat, its heading, and
+/// that it is on the floor. A sole tips onto its edge when the body sways, for
+/// as long as that lasts, so how flat it is counts for little.
 const LEG_M: f64 = 3.0e-3;
-const FLAT_RAD: f64 = 1.5e-2;
+const FLAT_RAD: f64 = 0.2;
 const HEADING_RAD: f64 = 5.0e-3;
 const FLOOR_M: f64 = 2.0e-3;
 
@@ -295,4 +296,57 @@ fn cross(v: Vec3) -> Mat3 {
         Vec3::new(-v.z, 0.0, v.x),
         Vec3::new(v.y, -v.x, 0.0),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Where a swaying pelvis is.
+    fn sway(t: f64) -> Transform3 {
+        let at = Vec3::new(0.05 * (1.3 * t).sin(), 0.75, 0.04 * (2.1 * t).sin());
+        let turned = Vec3::new(0.05 * (1.7 * t).sin(), 0.1 * t.sin(), 0.04 * t.cos());
+        Transform3::from_translation_rotation(at, Quat::from_scaled_axis(turned) * upright())
+    }
+
+    #[test]
+    fn it_finds_its_tilt_and_speed_in_spite_of_the_sensors_biases() {
+        const DT: f64 = 0.002;
+        let (gyro, accel) = (Vec3::new(0.01, -0.008, 0.005), Vec3::new(0.05, -0.04, 0.06));
+        let feet = [-0.12, 0.12].map(|across| {
+            Transform3::from_translation_rotation(Vec3::new(0.0, -SOLE.z, across), upright())
+        });
+        let mut estimate = Estimate::new(sway(0.0), Vec3::ZERO);
+        let speed = |t: f64| (sway(t + DT).translation - sway(t - DT).translation) / (2.0 * DT);
+        for step in 1..5000 {
+            let t = f64::from(step) * DT;
+            let (was, now) = (sway(t - DT), sway(t));
+            let gain = (speed(t) - speed(t - DT)) / DT;
+            let force = now.rotation.inverse() * (gain - GRAVITY_M_S2);
+            let rate = (was.rotation.inverse() * now.rotation).to_scaled_axis() / DT;
+            estimate.go_on(rate + gyro, force + accel, DT);
+            let into = now.rotation.inverse();
+            let legs = feet.map(|foot| {
+                Transform3::from_translation_rotation(
+                    into * (foot.translation - now.translation),
+                    into * foot.rotation,
+                )
+            });
+            // One foot after the other is in the air.
+            let phase = (step / 250) % 4;
+            estimate.stand(legs, [phase != 1, phase != 3]);
+        }
+        let t = 4999.0 * DT;
+        let (real, taken) = (sway(t), estimate.pelvis());
+        let tilt = (real.rotation * taken.rotation.inverse()).to_scaled_axis();
+        assert!(tilt.x.hypot(tilt.z) < 0.01, "{tilt}");
+        assert!(real.translation.distance(taken.translation) < 0.02);
+        let off = estimate.rotation * estimate.twist()[0] - speed(t);
+        assert!(off.length() < 0.02, "{off}");
+        assert!(
+            estimate.gyro_bias.distance(gyro) < 0.003,
+            "{}",
+            estimate.gyro_bias
+        );
+    }
 }
