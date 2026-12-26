@@ -462,14 +462,17 @@ controller gives the legs the torques that keep the center of mass over the
 soles, and the waist turns the head to what it looks for. The drawers slide
 freely and the roll is held by friction alone; nothing is welded. In 40 rooms
 not used in tuning, with the unit also moved by up to 3 cm nearer or farther and
-6 cm to either side, it did it 40 times and never fell. A foot slid 1.6 cm at
-most after the walk, and it misjudged a place by 1.5 cm at most. A foot in the
-air lands elsewhere than planned when the body sways too far. The walk and the
-balance read the pelvis's motion from the simulation instead of estimating it.
-How often the plastic and the edges fail is a guess, not measured on a real
-camera, and light does not glare on them. The robot knows the shapes, the
-drawers' heights and that the unit stands squarely on the table, and the hand's
-path is written by hand, not learned.
+6 cm to either side, it did it 40 times and never fell; in 4 of them it had to
+try a part again. A foot slid 0.7 cm at most after the walk, and it misjudged a
+place by 2.1 cm at most. A foot in the air lands elsewhere than planned when the
+body sways too far. Nothing tells it how its pelvis moves: it estimates that
+from an inertial sensor with noise and biases, its joint angles and the feet
+that stand, to within 0.8 degrees of tilt and 1.9 cm over a walk. When a foot
+lands it takes from its plan, not from a sensor. How often the plastic and the
+edges fail is a guess, not measured on a real camera, and light does not glare
+on them. The robot knows the shapes, the drawers' heights and that the unit
+stands squarely on the table, and the hand's path is written by hand, not
+learned.
 [source](../examples/173_g1_drawers/main.rs)*
 
 <p align="center">
