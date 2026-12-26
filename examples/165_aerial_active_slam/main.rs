@@ -458,12 +458,15 @@ struct Drone {
     met_at_s: f64,
     tried: BTreeMap<(usize, i64), usize>,
     meetings: usize,
-    /// The meetings that corrected this drone (the others corrected only the
-    /// drone it met).
+    /// The meetings that corrected where this drone is (the others corrected
+    /// only the drone it met, or where this one was long before).
     placed: usize,
+    /// Metres flown on the estimate when each of `snapshots` was kept.
+    kept_at_m: Vec<f64>,
     match_errors: Vec<f64>,
-    // Metres flown on the estimate at the last meeting that moved it, and
-    // at the last time it set off (or failed to) to meet.
+    // Metres flown on the estimate at the last pose of its own a meeting
+    // placed (another drone may match a frame it kept long ago), and at the
+    // last time it set off (or failed to) to meet.
     met_at_m: f64,
     meet_try_at_m: f64,
     /// How long the image has been blank ([`BLANK_SHARE`]).
@@ -482,7 +485,7 @@ impl Drone {
         dir: &std::path::Path,
         server: Option<(&str, &[String])>,
     ) -> Self {
-        let rig = Rig::new(stage, pad, PAD_YAW_RAD, dir, server);
+        let rig = Rig::new(id, stage, pad, PAD_YAW_RAD, dir, server);
         let hover = pad + Vec3::new(0.0, scale().takeoff_m, 0.0);
         let last = rig.truth().translation;
         let last_est = rig.estimate().translation;
@@ -506,6 +509,7 @@ impl Drone {
             fix_at_m: 0.0,
             revisits: 0,
             snapshots: Vec::new(),
+            kept_at_m: Vec::new(),
             fixed_at_m: 0.0,
             corrections_seen: 0,
             met_at_s: 0.0,
@@ -531,6 +535,19 @@ impl Drone {
     /// the drift since the last fix.
     fn drift_m(&self) -> f64 {
         MATCH_SIGMA_M + DRIFT_PER_M * (self.flown_est_m - self.fixed_at_m).max(0.0)
+    }
+
+    /// Another drone's match placed the frame this drone kept at `t`: a
+    /// correction of where it is now only if it has not drifted much since.
+    fn placed_at(&mut self, t: i64) {
+        let kept = self.snapshots.iter().position(|(s, _)| s.t == t);
+        let Some(&at_m) = kept.and_then(|k| self.kept_at_m.get(k)) else {
+            return;
+        };
+        self.met_at_m = self.met_at_m.max(at_m);
+        if places_it_now(self.flown_est_m - at_m) {
+            self.placed += 1;
+        }
     }
 
     /// The best view for this drone from `at`, with its score.
@@ -599,6 +616,7 @@ impl Drone {
         if far {
             let drift = self.drift_m();
             self.snapshots.push((snapshot, drift));
+            self.kept_at_m.push(self.flown_est_m);
         }
     }
 
@@ -1169,6 +1187,12 @@ impl Drone {
     }
 }
 
+/// Whether placing a frame a drone kept `since_m` metres ago places the drone
+/// too: what it has drifted since is no more than a match's own error.
+fn places_it_now(since_m: f64) -> bool {
+    DRIFT_PER_M * since_m <= MATCH_SIGMA_M
+}
+
 /// The other drones' frames drone `i` has not tried yet, as anchors
 /// for its revisits (`--meet`), without those where one failed.
 fn shared_frames(drones: &[Drone], i: usize) -> Vec<Anchor> {
@@ -1369,8 +1393,7 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
         drones[i].met_at_m = drones[i].flown_est_m;
     }
     if send_j && took_j {
-        drones[j].placed += 1;
-        drones[j].met_at_m = drones[j].flown_est_m;
+        drones[j].placed_at(snapshot.t);
     }
     if sigma_i < my_drift {
         // Fixed by a drone that had drifted less: its drift, combined.
@@ -1637,6 +1660,14 @@ mod tests {
         let left = worth_going_back_to(&anchors, &anchors[..1]);
         let left: Vec<(f64, f64)> = left.iter().map(|a| (a.position.x, a.yaw_rad)).collect();
         assert_eq!(left, [(0.0, 1.5), (5.0, 3.1)]);
+    }
+
+    #[test]
+    fn placing_an_old_frame_does_not_place_the_drone() {
+        // Two drones that pass each other, some metres after the frame.
+        assert!(places_it_now(0.0) && places_it_now(20.0));
+        // A frame from a minute before.
+        assert!(!places_it_now(130.0));
     }
 
     #[test]
