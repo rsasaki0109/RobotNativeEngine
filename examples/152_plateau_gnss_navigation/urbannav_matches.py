@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Whether matches are off by as much as walls off the map foretell.
+
+Reads what `--urbannav-lidar SCANS --export-matches OUT` wrote: per scan, how
+far its match from the true pose is off, and how far walls a metre out would
+put it, and the sides of the point cloud's 2 m columns. Prints, for the real and the simulated scans, the errors in three
+groups by the error foretold, the rank correlation of the two, the offsets of
+walls and cloud and the rest that explain them best, and how often the truth lies
+outside the 99.7 % ellipse. Needs numpy.
+"""
+
+import argparse
+import csv
+import itertools
+
+import numpy as np
+
+CHI2_997 = 11.62  # 99.7 %, two degrees of freedom
+
+
+def ranks(v):
+    r = np.empty(len(v))
+    r[np.argsort(v)] = np.arange(len(v))
+    return r
+
+
+def spearman(a, b):
+    return np.corrcoef(ranks(a), ranks(b))[0, 1]
+
+
+def covariances(m, sigma, cloud, rest):
+    own = np.array([[m["own_xx"], m["own_xy"]], [m["own_xy"], m["own_yy"]]])
+    walls = np.array([[m["walls_xx"], m["walls_xy"]], [m["walls_xy"], m["walls_yy"]]])
+    columns = np.array([[m["cloud_xx"], m["cloud_xy"]], [m["cloud_xy"], m["cloud_yy"]]])
+    c = own + sigma**2 * walls + cloud**2 * columns + rest**2 * np.eye(2)[:, :, None]
+    return np.moveaxis(c, 2, 0)
+
+
+def squared(m, c):
+    d = np.stack([m["dx"], m["dy"]], 1)
+    return np.einsum("ni,nij,nj->n", d, np.linalg.inv(c), d)
+
+
+def loss(m, p):
+    """Negative log likelihood of the errors (Gaussian), up to a constant."""
+    c = covariances(m, *p)
+    return 0.5 * np.sum(squared(m, c) + np.log(np.linalg.det(c)))
+
+
+def best(m, walls=True, cloud=False):
+    """The offsets of walls and cloud columns and the rest that fit best."""
+    grid = itertools.product(np.arange(0, 1.01, 0.1) if walls else [0.0],
+                             np.arange(0, 2.01, 0.2) if cloud else [0.0],
+                             np.arange(0.02, 0.61, 0.04))
+    return min(grid, key=lambda p: loss(m, p))
+
+
+def outside(m, p):
+    return 100 * np.mean(squared(m, covariances(m, *p)) > CHI2_997)
+
+
+def blocks(m, length_s):
+    return np.unique(np.floor(m["tow_s"] / length_s), return_inverse=True)[1]
+
+
+def spread(m, stat, rng, length_s=20.0, draws=300):
+    """5 % and 95 % of `stat` over draws of whole stretches of the drive."""
+    b = blocks(m, length_s)
+    groups = [np.flatnonzero(b == k) for k in range(b.max() + 1)]
+    values = []
+    for _ in range(draws):
+        pick = np.concatenate([groups[k] for k in rng.integers(len(groups), size=len(groups))])
+        values.append(stat({k: v[pick] for k, v in m.items()}))
+    return np.nanpercentile(values, [5, 95])
+
+
+def report(name, m, wall_sigma, rest):
+    off = np.hypot(m["dx"], m["dy"])
+    told = np.sqrt(m["walls_xx"] + m["walls_yy"])
+    print(f"{name}: {len(off)} matches, off by {np.median(off):.2f} m (median), "
+          f"{np.sqrt(np.mean(off**2)):.2f} m (RMS); fit {np.median(m['fit']):.2f}")
+    forward = np.cos(m["yaw"]) * m["dx"] + np.sin(m["yaw"]) * m["dy"]
+    left = np.cos(m["yaw"]) * m["dy"] - np.sin(m["yaw"]) * m["dx"]
+    print(f"  on average {m['dx'].mean():+.2f} m east, {m['dy'].mean():+.2f} m north; "
+          f"{forward.mean():+.2f} m forward, {left.mean():+.2f} m left; "
+          f"{np.degrees(m['dyaw'].mean()):+.2f} deg")
+    order = np.argsort(told)
+    for part in np.array_split(order, 3):
+        rms = lambda v: np.sqrt(np.mean(v[part] ** 2))
+        print(f"  foretold {wall_sigma * rms(told):.2f} m: off {rms(off):.2f} m (RMS), "
+              f"{np.median(off[part]):.2f} m (median)")
+    lo, hi = spread(m, lambda q: spearman(np.sqrt(q["walls_xx"] + q["walls_yy"]),
+                                          np.hypot(q["dx"], q["dy"])),
+                    np.random.default_rng(0))
+    print(f"  rank correlation {spearman(told, off):.2f} ({lo:.2f} to {hi:.2f})")
+    given = (wall_sigma, 0.0, rest)
+    fits = [("as given", given), ("rest alone", best(m, walls=False)), ("walls, rest", best(m)),
+            ("walls, cloud, rest", best(m, cloud=True))]
+    for label, p in fits:
+        print(f"  {label:18}: walls {p[0]:.2f} m, cloud {p[1]:.2f} m, rest {p[2]:.2f} m; "
+              f"-log L {loss(m, p):.1f}; truth outside the 99.7 % ellipse {outside(m, p):.0f} %")
+    first = m["tow_s"] < np.median(m["tow_s"])
+    for a, b in [(first, ~first), (~first, first)]:
+        p = best({k: v[a] for k, v in m.items()})
+        o = outside({k: v[b] for k, v in m.items()}, p)
+        print(f"  fitted on half the drive: walls {p[0]:.2f} m, rest {p[2]:.2f} m; "
+              f"outside on the other half {o:.0f} %")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("matches")
+    p.add_argument("--wall-error", type=float, default=0.42, help="wall offset, m")
+    p.add_argument("--rest", type=float, default=0.03, help="error of the rest, m")
+    a = p.parse_args()
+    with open(a.matches, newline="") as f:
+        rows = list(csv.DictReader(f))
+    for kind in ["real", "simulated"]:
+        mine = [r for r in rows if r["kind"] == kind]
+        m = {k: np.array([float(r[k]) for r in mine]) for k in rows[0] if k != "kind"}
+        report(f"{kind}, all", m, a.wall_error, a.rest)
+        used = m["usable"] > 0
+        if 30 <= used.sum() < len(used):
+            report(f"{kind}, usable", {k: v[used] for k, v in m.items()}, a.wall_error, a.rest)
+
+
+if __name__ == "__main__":
+    main()

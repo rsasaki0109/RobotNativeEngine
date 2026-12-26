@@ -204,7 +204,7 @@ impl PointCloudMap {
 
     /// How far `matched` may be off if every numbered surface of the map
     /// stands off its place along its normal, each by its own draw of
-    /// standard deviation `sigma_m`: the draws carried through the match's
+    /// standard deviation `sigma_m(surface)`: the draws carried through the match's
     /// normal equations to first order. A scan held by one wall takes that
     /// wall's error whole, one held by many averages theirs, and one held by
     /// exact points hardly feels the walls. Zero without
@@ -213,7 +213,7 @@ impl PointCloudMap {
         &self,
         points_sensor: &[Vec3],
         matched: &PointCloudMatch,
-        sigma_m: f64,
+        sigma_m: impl Fn(u32) -> f64,
         config: &PointCloudMatchConfig,
     ) -> Option<MapOffsetError> {
         let state = [
@@ -246,9 +246,9 @@ impl PointCloudMap {
         for (i, row) in h.iter_mut().enumerate() {
             row[i] += 1.0e-6 * scale + 1.0e-9;
         }
-        let variance = sigma_m * sigma_m;
         let (mut xx, mut xy, mut yy, mut yaw) = (0.0, 0.0, 0.0, 0.0);
-        for pull in pulls.into_values() {
+        for (surface, pull) in pulls {
+            let variance = sigma_m(surface).powi(2);
             let moved = solve4(h, pull)?;
             xx += variance * moved[0] * moved[0];
             xy += variance * moved[0] * moved[1];
@@ -614,10 +614,10 @@ mod tests {
             yy += (m.pose.y_m - still.pose.y_m).powi(2);
         }
         let map = PointCloudMap::new(&points, &normals, 1.0).unwrap();
-        let exact = map.offset_error(&seen, &still, 0.1, &config).unwrap();
+        let exact = map.offset_error(&seen, &still, |_| 0.1, &config).unwrap();
         assert_eq!(exact.position_covariance_m2, [[0.0; 2]; 2]);
         let map = map.with_surfaces(surfaces).unwrap();
-        let told = map.offset_error(&seen, &still, 0.1, &config).unwrap();
+        let told = map.offset_error(&seen, &still, |_| 0.1, &config).unwrap();
         let [[a, _], [_, d]] = told.position_covariance_m2;
         assert!((a.sqrt() / xx.sqrt() - 1.0).abs() < 0.2, "{a} {xx}");
         assert!((d.sqrt() / yy.sqrt() - 1.0).abs() < 0.2, "{d} {yy}");

@@ -305,17 +305,22 @@ fn phantom_cars(city: &PlateauCity, route: &[(f64, f64)]) -> (Vec<Vec3>, Vec<Vec
     (points, normals)
 }
 
-/// `--wall-error SIGMA_M`: how far the localizer takes each wall of the map to
-/// be off along its normal.
-pub(crate) fn wall_error() -> Option<f64> {
-    static SIGMA_M: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
-    *SIGMA_M.get_or_init(|| {
-        std::env::args()
+/// `--wall-error SIGMA_M[,REST_M]`: how far the localizer takes each wall of
+/// the map to be off along its normal, and a match for everything else.
+pub(crate) fn wall_error() -> Option<(f64, f64)> {
+    static ERROR: std::sync::OnceLock<Option<(f64, f64)>> = std::sync::OnceLock::new();
+    *ERROR.get_or_init(|| {
+        let value = std::env::args()
             .skip_while(|a| a != "--wall-error")
-            .nth(1)
-            .and_then(|v| v.parse().ok())
-            .filter(|v: &f64| *v > 0.0)
+            .nth(1)?;
+        parse_wall_error(&value)
     })
+}
+
+fn parse_wall_error(value: &str) -> Option<(f64, f64)> {
+    let (walls, rest) = value.split_once(',').unwrap_or((value, "0.03"));
+    let [walls, rest] = [walls, rest].map(|v| v.parse().ok().filter(|v: &f64| *v > 0.0));
+    Some((walls?, rest?))
 }
 
 /// `m` with how far walls off by [`wall_error`] may have put it.
@@ -324,8 +329,8 @@ pub(crate) fn with_wall_error(
     points: &[Vec3],
     mut m: PointCloudMatch,
 ) -> PointCloudMatch {
-    if let Some(sigma_m) = wall_error() {
-        m.map_error = map.offset_error(points, &m, sigma_m, &match_config());
+    if let Some((sigma_m, _)) = wall_error() {
+        m.map_error = map.offset_error(points, &m, |_| sigma_m, &match_config());
     }
     m
 }
@@ -338,6 +343,20 @@ pub(crate) fn wall_side(normal: Vec3) -> Option<u8> {
             .round()
             .rem_euclid(8.0) as u8
     })
+}
+
+/// Numbers for [`PointCloudMap::with_surfaces`]: one per side of a building.
+#[derive(Default)]
+pub(crate) struct WallNumbers(std::collections::HashMap<(u32, u8), u32>);
+
+impl WallNumbers {
+    /// The number of the wall `triangle` is part of, 0 for a roof or ground.
+    pub(crate) fn of(&mut self, triangle: &rne_gnss::MeshTriangle) -> u32 {
+        wall_side(triangle.normal).map_or(0, |side| {
+            let next = self.0.len() as u32 + 1;
+            *self.0.entry((triangle.object, side)).or_insert(next)
+        })
+    }
 }
 
 /// The prior map: the mesh's surfaces and the open terrain within
@@ -368,7 +387,7 @@ pub(crate) fn build_map(
         }
     };
     let (mut points, mut normals, mut walls) = (Vec::new(), Vec::new(), Vec::new());
-    let mut numbers = std::collections::HashMap::new();
+    let mut numbers = WallNumbers::default();
     for triangle in city.mesh.triangles() {
         let vegetation =
             city.scenery.is_some() && triangle.material == rne_gnss::SurfaceMaterial::ABSORBER;
@@ -377,10 +396,7 @@ pub(crate) fn build_map(
         }
         let [a, b, c] = triangle.vertices;
         let normal = triangle.normal;
-        let wall = wall_side(normal).map_or(0, |side| {
-            let next = numbers.len() as u32 + 1;
-            *numbers.entry((triangle.object, side)).or_insert(next)
-        });
+        let wall = numbers.of(triangle);
         let longest = (b - a).length().max((c - b).length()).max((a - c).length());
         let k = (longest / MAP_SPACING_M).ceil().max(1.0) as usize;
         for i in 0..=k {
@@ -1067,6 +1083,14 @@ mod tests {
             map_error: None,
             converged: true,
         }
+    }
+
+    #[test]
+    fn a_wall_error_reads_with_and_without_the_rest() {
+        assert_eq!(parse_wall_error("0.42"), Some((0.42, 0.03)));
+        assert_eq!(parse_wall_error("0.42,0.3"), Some((0.42, 0.3)));
+        assert_eq!(parse_wall_error("0"), None);
+        assert_eq!(parse_wall_error("0.42,x"), None);
     }
 
     #[test]

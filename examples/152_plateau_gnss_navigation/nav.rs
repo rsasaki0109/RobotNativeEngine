@@ -1685,12 +1685,14 @@ impl MapError {
     ///
     /// `--wall-error SIGMA_M` instead gives how far each wall is off along its
     /// normal (0.42 m as measured), and what that does to a match follows from
-    /// the walls its scan hits; a few centimetres are left for the rest.
+    /// the walls its scan hits. `--wall-error SIGMA_M,REST_M` also sets what is
+    /// left for the rest: 0.03 m, which suits the simulation, while real
+    /// scans need 0.3 m.
     fn from_flag() -> Self {
-        if let Some(wall_sigma_m) = lidar3d::wall_error() {
+        if let Some((wall_sigma_m, rest_m)) = lidar3d::wall_error() {
             return Self {
-                sigma_m: 0.03,
-                yaw_sigma_rad: 0.001,
+                sigma_m: rest_m,
+                yaw_sigma_rad: 0.001_f64.max(0.02 * rest_m),
                 correlation_m: 20.0,
                 process_m2_s: 0.001,
                 wall_sigma_m,

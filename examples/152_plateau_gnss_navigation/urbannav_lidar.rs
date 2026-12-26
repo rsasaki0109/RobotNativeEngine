@@ -918,6 +918,12 @@ impl Corridor {
     }
 }
 
+/// Surfaces of the map numbered from here on are the point cloud's, those
+/// below PLATEAU's walls.
+const CLOUD_SURFACES: u32 = 1 << 31;
+/// The columns the point cloud is cut into, whose sides are off together, m.
+const CLOUD_COLUMN_M: f64 = 2.0;
+
 /// The prior map as [`lidar3d::build_map`] samples it (the exact PLATEAU
 /// surfaces up to [`lidar3d::MAP_MAX_HEIGHT_M`] above the ground and the
 /// open terrain, every [`lidar3d::MAP_SPACING_M`]), around the drive.
@@ -929,9 +935,11 @@ fn corridor_map(
     let started = std::time::Instant::now();
     let corridor = Corridor::new(route);
     let spacing = lidar3d::MAP_SPACING_M;
-    let (mut points, mut normals) = (Vec::new(), Vec::new());
+    let (mut points, mut normals, mut walls) = (Vec::new(), Vec::new(), Vec::new());
+    let mut numbers = lidar3d::WallNumbers::default();
     for triangle in city.mesh.triangles() {
         let [a, b, c] = triangle.vertices;
+        let wall = numbers.of(triangle);
         if ![a, b, c].iter().any(|v| corridor.contains(v.x, v.y)) {
             continue;
         }
@@ -944,6 +952,7 @@ fn corridor_map(
                 if p.z - city.ground_m(p.x, p.y) <= lidar3d::MAP_MAX_HEIGHT_M {
                     points.push(p);
                     normals.push(triangle.normal);
+                    walls.push(wall);
                 }
             }
         }
@@ -968,13 +977,29 @@ fn corridor_map(
             }
         }
     }
+    let mut cloud = 0;
     for &(p, n) in extra {
         if corridor.contains(p.x, p.y) {
+            cloud += 1;
             points.push(p);
             normals.push(n);
         }
     }
-    let map = rne_slam::PointCloudMap::new(&points, &normals, 1.0).expect("point-cloud map");
+    // The ground is no surface that stands off; the point cloud's are the
+    // sides of 2 m columns.
+    walls.resize(points.len() - cloud, 0);
+    let mut columns = std::collections::HashMap::new();
+    for n in points.len() - cloud..points.len() {
+        let (p, side) = (points[n], lidar3d::wall_side(normals[n]));
+        walls.push(side.map_or(0, |side| {
+            let next = CLOUD_SURFACES + columns.len() as u32;
+            let cell = |v: f64| (v / CLOUD_COLUMN_M).floor() as i32;
+            *columns.entry((cell(p.x), cell(p.y), side)).or_insert(next)
+        }));
+    }
+    let map = rne_slam::PointCloudMap::new(&points, &normals, 1.0)
+        .and_then(|m| m.with_surfaces(walls))
+        .expect("point-cloud map");
     println!(
         "  3D LiDAR map: {} points ({:.1} s)",
         map.len(),
@@ -1167,6 +1192,20 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
         .nth(1)
     {
         return export_walls(&city, &refs, &on_drive, mount, Path::new(&out));
+    }
+    if let Some(out) = std::env::args()
+        .skip_while(|a| a != "--export-matches")
+        .nth(1)
+    {
+        return export_matches(
+            &city,
+            &refs,
+            &on_drive,
+            mount,
+            street.as_ref(),
+            &map,
+            Path::new(&out),
+        );
     }
     if std::env::args().any(|a| a == "--robust-match") {
         robust_match(&city, &refs, &on_drive, mount, street.as_ref(), &map);
@@ -1756,6 +1795,90 @@ fn export_walls(
         "  {beams} beams that meet a building written to {}",
         out.display()
     );
+    Ok(())
+}
+
+/// `--export-matches OUT [--scan-step N]`: how far off the real and the
+/// simulated scans' matches from the true pose are, and how far walls a metre
+/// out, and the sides of the point cloud's columns, would put them
+/// ([`rne_slam::PointCloudMap::offset_error`]), for
+/// `urbannav_matches.py`. A CSV line per match.
+fn export_matches(
+    city: &PlateauCity,
+    refs: &[Reference],
+    scans: &[&Scan],
+    mount: Mounting,
+    street: Option<&Street>,
+    map: &rne_slam::PointCloudMap,
+    out: &Path,
+) -> Result<(), String> {
+    let scans: Vec<&Scan> = scans.iter().step_by(scan_step()).copied().collect();
+    let lines = |scan: &&Scan| {
+        let mut s = place(city, refs, scan, mount)?;
+        let tow = scan.unix_s - GPS_WEEK_START_UNIX_S;
+        if let Some(street) = street {
+            s.vehicles = street.around(city, &s, tow);
+        }
+        let at = s.sensor;
+        let line = |simulated: bool| {
+            let p = points(city, &s, simulated);
+            let m = map.match_scan(&p, at, s.z_m, &measuring_config())?;
+            let of = |cloud: bool| {
+                let sigma = move |n| f64::from(u8::from((n >= CLOUD_SURFACES) == cloud));
+                map.offset_error(&p, &m, sigma, &measuring_config())
+            };
+            let (walls, cloud) = (of(false)?, of(true)?);
+            let [own_x, own_y] = m.position_covariance_m2;
+            let [walls_x, walls_y] = walls.position_covariance_m2;
+            let [cloud_x, cloud_y] = cloud.position_covariance_m2;
+            let values = [
+                tow,
+                at.x_m,
+                at.y_m,
+                at.yaw_rad,
+                m.pose.x_m - at.x_m,
+                m.pose.y_m - at.y_m,
+                rne_nav::wrap_angle(m.pose.yaw_rad - at.yaw_rad),
+                own_x[0],
+                own_x[1],
+                own_y[1],
+                walls_x[0],
+                walls_x[1],
+                walls_y[1],
+                walls.yaw_variance_rad2,
+                cloud_x[0],
+                cloud_x[1],
+                cloud_y[1],
+                cloud.yaw_variance_rad2,
+                m.fit_fraction,
+                m.inlier_fraction,
+                f64::from(u8::from(usable(&m))),
+            ];
+            let kind = if simulated { "simulated" } else { "real" };
+            let values = values.map(|v| format!("{v:.7}")).join(",");
+            Some(format!("{kind},{values}\n"))
+        };
+        Some([line(false), line(true)])
+    };
+    let workers = std::thread::available_parallelism().map_or(1, usize::from);
+    let written: Vec<String> = std::thread::scope(|scope| {
+        let handles: Vec<_> = scans
+            .chunks(scans.len().div_ceil(workers).max(1))
+            .map(|part| scope.spawn(|| part.iter().filter_map(lines).collect::<Vec<_>>()))
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().expect("a matching thread"))
+            .flatten()
+            .flatten()
+            .collect()
+    });
+    let header = "kind,tow_s,x,y,yaw,dx,dy,dyaw,own_xx,own_xy,own_yy,\
+                  walls_xx,walls_xy,walls_yy,walls_yaw,\
+                  cloud_xx,cloud_xy,cloud_yy,cloud_yaw,fit,inliers,usable\n";
+    std::fs::write(out, header.to_string() + &written.concat())
+        .map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("  {} matches written to {}", written.len(), out.display());
     Ok(())
 }
 

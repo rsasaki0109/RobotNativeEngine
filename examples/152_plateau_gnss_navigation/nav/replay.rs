@@ -210,7 +210,7 @@ fn matches(
                             let z = city.ground_m(at.x_m, at.y_m) + lidar3d::SENSOR_HEIGHT_M;
                             let mut m = map.cloud.match_scan(points, at, z, &config);
                             if let Some(m) = m.as_mut() {
-                                m.map_error = map.cloud.offset_error(points, m, 1.0, &config);
+                                m.map_error = map.cloud.offset_error(points, m, |_| 1.0, &config);
                             }
                             (at, m)
                         })

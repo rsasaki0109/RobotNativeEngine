@@ -1540,10 +1540,50 @@ Live runs, RMSE / max and the share of the time outside the claimed ellipse:
 | | draw 1 | 0.10 / 0.69 m, 10 % | 0.11 / 0.61 m, 3 % | 0.06 / 0.31 m, 1 % |
 | | as mapped | 0.02 / 0.37 m, 0 % | 0.13 / 0.73 m, 4 % | 0.06 / 0.35 m, 2 % |
 
-(* outside from a replay of the run.) It helps in the park as well, and is the
-one to use. The test favours it, though: the walls here are moved the
-way it assumes, by the sigma it is told, and the point cloud is exact, which a
-real one is not (its trunks and leaves have moved since the survey).
+(* outside from a replay of the run.) It helps in the park as well. But the
+test favours it: the walls here are moved the way it assumes, by the sigma it
+is told, and the point cloud is exact.
+
+**Against the drive's scans it falls short.** `--export-matches OUT` writes how
+far the matches of the real scans, and of simulated ones with walls 0.42 m off,
+are from the true pose, with what the walls foretell, and
+`urbannav_matches.py` compares them (every fourth scan, 514 of the drive):
+
+| | Real | Simulated |
+|------|------|------|
+| off the true pose, median / RMS | 0.36 / 0.47 m | 0.15 / 0.24 m |
+| the same where 0.12 / 0.20 / 0.26 m is foretold (simulated 0.09 / 0.18 / 0.27 m), RMS | 0.41 / 0.55 / 0.44 m | 0.12 / 0.21 / 0.33 m |
+| rank correlation of foretold and off | 0.03 (-0.09 to 0.14) | 0.60 (0.53 to 0.66) |
+| outside the 99.7 % ellipse, walls 0.42 m and 0.03 m for the rest | 45 % | 10 % |
+| best fit: walls, the rest (per axis) | 0.4 m, 0.30 m | 0.4 m, 0.10 m |
+| outside with that | 1 % | 0 % |
+
+The calculation is right where its assumptions hold, but on real scans some
+0.3 m per axis comes from elsewhere, and hides what the walls do: one 0.34 m for
+every match explains the real errors as well (the log likelihood differs by 1).
+It is not the point cloud standing off in 2 m columns, whose best share is
+none; what it is, is open. It is steady: either half of the drive gives 0.30 m,
+which leaves the truth outside 0-2 % of the time on the other. Only 61 of the
+real matches pass the example's checks, and they say the same. The 0.42 m was
+measured on this same drive, whose reference and mounting have errors too.
+
+So for a real robot give the rest as well, `--wall-error 0.42,0.3`. In the
+simulation, which lacks that error, it costs most of the gain (replays, RMSE):
+
+| Run | Without | `0.42` | `0.42,0.3` |
+|------|------|------|------|
+| Nishi-Shinjuku, draw 0 | 0.38 m | 0.26 m | 0.38 m |
+| Nishi-Shinjuku, draw 2 | 0.24 m | 0.19 m | 0.21 m |
+| Central Park, draw 1 | 0.10 m | 0.06 m | 0.11 m |
+
+```sh
+cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
+  --urbannav-lidar target/urbannav/shinjuku_scans.bin \
+  --mounting 9.34,-0.06,0.56,-0.89,0.543,-14.67,0.06 \
+  --pointcloud-map --leafless-map --trunks --sim-vehicles 13 --survey-ground \
+  --wall-offsets 0.42 --scan-step 4 --export-matches target/urbannav/matches.csv
+python3 examples/152_plateau_gnss_navigation/urbannav_matches.py target/urbannav/matches.csv
+```
 
 Such settings are compared on recorded runs. `--record-trace FILE` writes
 what the localizer was fed, and `--replay FILE[,FILE...] --variants
