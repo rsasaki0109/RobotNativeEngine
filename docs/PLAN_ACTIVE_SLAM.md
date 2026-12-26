@@ -2354,10 +2354,33 @@ Two things are left:
   distance since a meeting. Drone 2 then drifted to 0.6 m. Now such a match
   ends the revisit only if the drone has flown less than 37.5 m since the
   frame (what it is taken to drift in that is a match's own 0.15 m), and the
-  distance since a meeting counts from the frame. Not flown yet.
+  distance since a meeting counts from the frame. Flown below.
 - The VIO alone still turns by up to 1 degree in 240 s (drone 3), and is 0.9 to
   1.4 m off by 200 s on two of the drones. The simulated gyro is far better
   than that, so it comes from the images. The cause is not known.
+
+The next flight changed only when a revisit ends:
+
+| | the flight above | revisits not ended by old frames |
+| --- | --- | --- |
+| error steered on, drones 1, 2, 3 | 0.23, 0.31, 0.14 m | 0.25, 0.15, 0.18 m |
+| its mean | 0.23 m | 0.20 m |
+| joint map error, drones 1, 2, 3 | 0.24, 0.36, 0.11 m | 0.41, 0.22, 0.17 m |
+| its mean | 0.24 m | 0.27 m |
+| 45% seen | 133 s | 126 s |
+| seen at 200 s | 60% | 55% |
+| seen when explored | 65.2% at 253 s | 65.0% at 272 s |
+| last drone landed | 267 s | 280 s |
+
+No collision, 6.1 m at the closest, 12 meetings. All nine revisits ended with a
+match of the drone's own. At 169.7 s drone 3 matched a frame drone 2 had kept
+155 s before; drone 2 stayed on its revisit and matched one itself 0.8 s later.
+Its error stayed at 0.1 to 0.3 m for the whole flight. That costs some 20 s.
+
+The joint solve made the map worse here than the poses the drones steered on
+(0.41 against 0.27 m for drone 1, 0.22 against 0.16 m for drone 2). It starts
+from the mapper's own trajectories, and drone 1's was 0.82 m off. Why it does
+not reach what the live corrections do is the next question.
 
 The gains rest on the simulated IMU, which has no bias and only white noise.
 
