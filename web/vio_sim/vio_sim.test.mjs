@@ -5,7 +5,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { Builder, SCENES, personAt } from "./scenes.js";
-import { GRAVITY, IMU_FROM_CAM, IMU_FROM_CAM_POSE, Motion, gaussian, mat, rng } from "./world.js";
+import { GRAVITY, IMU_FROM_CAM, IMU_FROM_CAM_POSE, Motion, START_STILL_S, gaussian, mat, rng } from "./world.js";
 import { EurocRecorder, crc32, quatFromMat, zlib } from "./euroc.js";
 import { inflateSync } from "node:zlib";
 import { BridgeVio, encodeFrame, sensorsOf } from "./bridge.js";
@@ -53,7 +53,7 @@ test("every path starts at rest and stays inside its scene", () => {
     for (const [name, path] of Object.entries(scene.paths)) {
       const m = new Motion({ path, manual: scene.manual, imuRate: IMU_RATE, controls: { speed: 1, shakeAmp: 1 } });
       const first = m.pose(0);
-      for (let k = 1; k < IMU_RATE * 0.9; k++) {
+      for (let k = 1; k < IMU_RATE * START_STILL_S; k++) {
         const q = m.pose(k);
         assert.deepEqual(q.p, first.p, `${key}/${name}: still at step ${k}`);
       }

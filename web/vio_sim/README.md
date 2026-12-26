@@ -34,8 +34,9 @@ the estimator and its live phone demo.
 - `world.js`: the camera's poses on a 240 Hz IMU clock (a scene path, or
   driven by the keys) and the IMU readings they produce (central
   differences, so they agree with the poses exactly; then the IMU grade's noise,
-  bias and bias random walk). Scripted paths start at rest, as Basalt's
-  window does.
+  bias and bias random walk). Scripted paths rest for 1.5 s first: the
+  VIO starts after 1 s of stillness, at zero velocity, and setting off just
+  as it starts costs it scale (the room's orbit 0.05–0.06 m of ATE more).
 - `share.js`: settings links and the results file (below), shared with
   `web/lidar_sim`.
 - `euroc.js`: a run as a EuRoC dataset (below): the recorder, and the PNG

@@ -98,6 +98,11 @@ export function gaussian(rand) {
 
 const smoothstep = (u) => (u <= 0 ? 0 : u >= 1 ? 1 : u * u * (3 - 2 * u));
 
+/** Seconds a path rests before it sets off. The VIO starts after 1 s of
+ * stillness, at zero velocity: setting off just then costs it scale. A person
+ * waits for the page to stop saying "Hold still". */
+export const START_STILL_S = 1.5;
+
 /** A hand's slow sway at time `t`, all the time and before the first step too:
  * about 1.5 cm and half a degree below 1 Hz, with a little tremor. */
 function handSway(t, a) {
@@ -119,7 +124,7 @@ function handSway(t, a) {
 export class Motion {
   /** `path`: a scene path ({ pose(s) }), or null to drive by the keys from
    * `manual` ({ p, yaw, min, max }). */
-  constructor({ path, manual, imuRate, startStill = 1.0, rampSeconds = 2.0, sway = 0, controls }) {
+  constructor({ path, manual, imuRate, startStill = START_STILL_S, rampSeconds = 2.0, sway = 0, controls }) {
     this.path = path;
     this.limits = manual;
     this.dt = 1 / imuRate;
