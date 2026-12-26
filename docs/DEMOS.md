@@ -446,26 +446,27 @@ controls; placement is reported separately. See the
 
 ## G1 manipulation and deformables
 
-![A Unitree G1 looks at a table from a good meter away, walks up to it, opens the middle drawer of a unit, puts a pink roll of tape on the table, shuts the drawer, opens the top one, puts the roll in and shuts it; an inset shows what its head camera sees, with the bars and the roll marked in green](media/g1-drawers.gif)
+![A Unitree G1 looks at a table from a good meter away, walks up to it, opens the middle drawer of a unit, puts a pink roll of tape on the table, shuts the drawer, opens the top one, puts the roll in and shuts it; insets show the depths and the colors its head camera sees, with the bars and the roll marked in green](media/g1-drawers.gif)
 
 *A G1 walks to a table and moves a roll of tape from the middle drawer to the
-top one, by sight: the inset is its head camera, green what it took for a bar or
-the roll. It starts 1.2 to 1.6 m short of where it works, up to 0.5 m to the
-side and turned by up to 0.4 rad, finds the bars, walks up short of the table,
-looks again and walks the rest to where they are within reach. Then it hooks its
-fingers behind a drawer's bar and pulls, takes the roll by its wall between
-thumb and fingers, and pushes the drawers shut. A whole-body controller gives
-the legs the torques that keep the center of mass over the soles, and the waist
-turns the head to what it looks for. The drawers slide freely and the roll is
-held by friction alone; nothing is welded. In 40 rooms not used in tuning, with
-the unit also moved by up to 3 cm nearer or farther and 6 cm to either side, it
-did it 40 times and never fell. A foot slid 1.6 cm at most after the walk, and
-it misjudged a place by 1.4 cm at most. A foot in the air lands elsewhere than
-planned when the body sways too far. The walk and the balance read the pelvis's
-motion from the simulation instead of estimating it. The camera's depth noise is
-random from pixel to pixel, without holes, and the plastic is opaque to it,
-which is kinder than a real one. The robot knows the shapes and the drawers'
-heights, and the hand's path is written by hand, not learned.
+top one, by sight: the insets are its head camera's colors, green what it took
+for a bar or the roll, and depths, red where there are none. The camera has the
+troubles of a real one: the drawers' clear plastic mostly gives no depth or that
+of what is behind it, edges and dark things have holes, depths err in patches,
+and every room has other light. It starts 1.2 to 1.6 m short of where it works,
+up to 0.5 m to the side and turned by up to 0.4 rad, finds the bars, walks up
+short of the table, looks again and walks the rest to where they are within
+reach. Then it hooks its fingers behind a drawer's bar and pulls, takes the roll
+by its wall between thumb and fingers, and pushes the drawers shut. A whole-body
+controller gives the legs the torques that keep the center of mass over the
+soles, and the waist turns the head to what it looks for. The drawers slide
+freely and the roll is held by friction alone; nothing is welded. RESULT A foot
+in the air lands elsewhere than planned when the body sways too far. The walk
+and the balance read the pelvis's motion from the simulation instead of
+estimating it. How often the plastic and the edges fail is a guess, not measured
+on a real camera, and light does not glare on them. The robot knows the shapes,
+the drawers' heights and that the unit stands squarely on the table, and the
+hand's path is written by hand, not learned.
 [source](../examples/173_g1_drawers/main.rs)*
 
 <p align="center">
