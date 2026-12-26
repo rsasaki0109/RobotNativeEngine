@@ -912,3 +912,26 @@ fn an_outside_program_tidies_up_and_squeezes_as_hard_as_it_says() {
     step(&mut sim, serde_json::json!({"status": "done"})).unwrap();
     assert_eq!(sim.status().job.unwrap().stage, Stage::Done);
 }
+
+#[test]
+fn the_map_stays_where_it_is_on_a_long_run() {
+    // Carrying things through the same rooms, most scans show what is on the map already.
+    let off = std::thread::scope(|scope| {
+        let runs = [3, 9].map(|seed| {
+            scope.spawn(move || {
+                let mut sim = household(seed, [1.4, 1.2, 0.3]);
+                let place = sim.to_map(3.3, 1.0);
+                assert!(sim.tidy_up(place, None));
+                settle(&mut sim, 300.0);
+                let mut off = 0.0;
+                for _ in 0..100 {
+                    settle(&mut sim, 1.0);
+                    off += sim.status().slam_error_m / 100.0;
+                }
+                off
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    assert!(off.iter().all(|off| *off < 0.06), "{off:.3?} m off");
+}

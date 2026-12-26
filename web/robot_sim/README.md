@@ -72,7 +72,9 @@ controls.
   frame is where the robot started; the page draws it in the world through that
   start pose.
   - `rne_slam::Slam2d` matches a LiDAR keyframe every 0.25 m or 0.25 rad, and
-    every 2 s in between, and closes loops.
+    every 2 s in between, and closes loops. A scan that shows nothing new only gives the pose,
+    and does not go onto the map: drawn over the same walls for minutes, each a few
+    millimetres off, they would take the map along with them.
   - A depth-camera obstacle layer marks anything between 6 cm and 1.1 m above
     the floor, and clears where the floor is seen, except under something it
     has seen higher up. It also clears a cell when the camera sees past where
@@ -116,8 +118,10 @@ controls.
   - **Search:** turn on the spot, explore, then visit the patches of floor the
     camera has not looked at yet. While searching, the arm holds the hand
     camera high (*scan* pose), so it sees over table tops, which the base's
-    camera, 30 cm above the floor, cannot. Table tops not yet looked at count too;
-    for something small, those within 3 m come first.
+    camera, 30 cm above the floor, cannot. The tops of tables within
+    3 m come first, twice for what is over 8 cm high. After exploring, it rather goes to a
+    large top with floor under it, a table, than to a bed or what is left of the floor. A top
+    counts as looked at from within 1.7 m.
   - **Approach:** the base pose to work from is chosen by driving distance,
     among poses facing the object from which the arm reaches it with a 4 cm
     margin, and from which the upper arm and forearm clear every surface the
@@ -158,10 +162,10 @@ controls.
     much more to be safe, and assume less whenever it slides.
   - **Putting down:** lowered until the pads feel that it stands, then let go. If
     it hides the place from the hand camera, the robot goes by its map there.
-- **Tidying up** (`sim/src/tidy.rs`) brings everything to one place on the floor, up to nine
-  things 20 cm apart: what it has seen first, the nearest first, then it searches
+- **Tidying up** (`sim/src/tidy.rs`) brings everything to one place on the floor, up to eight
+  things, one in the middle and the others around it, about 26 cm apart: what it has seen first, the nearest first, then it searches
   for the rest. If another thing comes into view meanwhile, it takes that. What fails is
-  tried again later, three times in all. On the way it drives around what lies
+  tried again later, three times in all, and what cannot be put down in one place goes to another. On the way it drives around what lies
   on the floor, which the LiDAR does not see.
 - **The step** (`sim/src/sim.rs`): physics at 200 Hz, control at 20 Hz, LiDAR
   at 10 Hz, depth at 5 Hz. The worker runs as many steps as the chosen speed
@@ -300,21 +304,21 @@ bumps into furniture; nobody was touched):
 | kitchen | 5/5 · 24.5 s · 10.5 m · 0 | 5/5 · 23.8 s · 11.1 m · 0 |
 | around-table | 5/5 · 13.6 s · 4.6 m · 0 | 5/5 · 24.7 s · 11.5 m · 0 |
 | kitchen-to-bedroom | 5/5 · 19.7 s · 8.0 m · 0 | 5/5 · 24.6 s · 10.0 m · 0 |
-| bedroom-to-shelf | 5/5 · 25.9 s · 10.2 m · 0 | 5/5 · 25.8 s · 12.0 m · 0 |
-| explore | 5/5 · 42.3 s · 16.7 m · 0 | 5/5 · 38.8 s · 17.6 m · 3 |
-| people-bedroom | 3/5 · 20.4 s · 8.1 m · 0 | 5/5 · 22.6 s · 10.0 m · 0 |
+| bedroom-to-shelf | 5/5 · 26.0 s · 10.2 m · 0 | 5/5 · 25.7 s · 11.9 m · 0 |
+| explore | 5/5 · 41.9 s · 16.5 m · 0 | 5/5 · 34.8 s · 16.5 m · 0 |
+| people-bedroom | 3/5 · 20.4 s · 8.1 m · 0 | 5/5 · 22.9 s · 10.1 m · 0 |
 | people-kitchen | 4/5 · 32.5 s · 13.3 m · 0 | 4/5 · 31.8 s · 13.8 m · 0 |
-| people-kitchen-to-bedroom | 3/5 · 25.9 s · 9.9 m · 0 | 5/5 · 43.2 s · 17.3 m · 0 |
-| people-bedroom-to-shelf | 5/5 · 28.7 s · 10.5 m · 2 | 5/5 · 57.1 s · 23.7 m · 0 |
+| people-kitchen-to-bedroom | 3/5 · 25.8 s · 9.9 m · 0 | 5/5 · 43.8 s · 17.2 m · 0 |
+| people-bedroom-to-shelf | 5/5 · 28.2 s · 10.5 m · 0 | 5/5 · 40.9 s · 15.1 m · 0 |
 | office-room | 4/5 · 25.0 s · 10.3 m · 0 | 5/5 · 21.7 s · 10.1 m · 0 |
 | office-next-room | 5/5 · 20.5 s · 8.2 m · 0 | 5/5 · 18.0 s · 8.2 m · 0 |
-| office-cubicle | 5/5 · 32.5 s · 14.0 m · 0 | 5/5 · 28.6 s · 13.3 m · 0 |
-| office-store | 5/5 · 78.5 s · 33.1 m · 0 | 5/5 · 41.9 s · 18.9 m · 0 |
-| office-explore | 4/5 · 180.2 s · 56.3 m · 0 | 5/5 · 161.3 s · 68.5 m · 0 |
-| office-people-room | 1/5 · 27.3 s · 10.5 m · 0 | 3/5 · 46.3 s · 19.3 m · 0 |
-| office-people-cubicle | 0/5 · – · – · 0 | 3/5 · 80.3 s · 28.3 m · 1 |
-| office-people-store | 1/5 · 41.0 s · 14.2 m · 0 | 4/5 · 48.9 s · 21.2 m · 0 |
-| **All** | 80/100 · 35.0 s · 13.2 m · 2 | 94/100 · 37.8 s · 16.3 m · 4 |
+| office-cubicle | 5/5 · 32.4 s · 13.9 m · 0 | 5/5 · 28.6 s · 13.3 m · 0 |
+| office-store | 2/5 · 78.7 s · 33.0 m · 0 | 5/5 · 39.6 s · 17.9 m · 0 |
+| office-explore | 5/5 · 168.2 s · 52.5 m · 0 | 5/5 · 170.8 s · 72.6 m · 0 |
+| office-people-room | 1/5 · 27.3 s · 10.5 m · 0 | 3/5 · 42.8 s · 19.2 m · 0 |
+| office-people-cubicle | 0/5 · – · – · 0 | 3/5 · 105.8 s · 40.4 m · 1 |
+| office-people-store | 1/5 · 41.0 s · 14.2 m · 0 | 3/5 · 72.3 s · 29.6 m · 0 |
+| **All** | 78/100 · 34.3 s · 12.7 m · 0 | 93/100 · 38.5 s · 16.5 m · 1 |
 
 In the apartment without people the tasks tell apart how fast a navigation is;
 with people, and in the office, whether it arrives at all. The example keeps 6 cm
@@ -349,22 +353,22 @@ distance, off the place, bumps into furniture; nobody was touched):
 | Task | Example | RNE |
 | --- | --- | --- |
 | pick-near | 3/3 · 19.0 s · 1.5 m · – · 0 | 3/3 · 22.1 s · 1.4 m · – · 0 |
-| pick-floor | 3/3 · 25.1 s · 1.9 m · – · 0 | 3/3 · 32.3 s · 2.0 m · – · 0 |
-| pick-high | 3/3 · 155.0 s · 35.0 m · – · 0 | 3/3 · 49.4 s · 6.1 m · – · 0 |
-| to-floor | 3/3 · 36.7 s · 2.6 m · 3.2 cm · 0 | 3/3 · 43.1 s · 2.7 m · 2.8 cm · 0 |
-| to-low-table | 3/3 · 51.4 s · 6.2 m · 7.5 cm · 0 | 3/3 · 55.7 s · 6.5 m · 7.5 cm · 0 |
-| to-high-table | 3/3 · 142.7 s · 29.8 m · 5.8 cm · 0 | 3/3 · 58.5 s · 9.4 m · 3.2 cm · 0 |
-| from-far | 3/3 · 120.2 s · 36.3 m · 3.5 cm · 0 | 2/3 · 174.0 s · 36.3 m · 5.4 cm · 0 |
-| people-to-floor | 2/3 · 92.6 s · 24.5 m · 2.8 cm · 0 | 3/3 · 70.9 s · 14.7 m · 4.4 cm · 0 |
-| office-pick-floor | 3/3 · 20.4 s · 1.5 m · – · 0 | 3/3 · 31.8 s · 1.4 m · – · 0 |
+| pick-floor | 3/3 · 25.2 s · 1.9 m · – · 0 | 3/3 · 32.4 s · 2.0 m · – · 0 |
+| pick-high | 2/3 · 83.7 s · 18.5 m · – · 0 | 2/3 · 72.5 s · 16.2 m · – · 0 |
+| to-floor | 3/3 · 36.5 s · 2.6 m · 2.8 cm · 0 | 3/3 · 43.2 s · 2.7 m · 2.1 cm · 0 |
+| to-low-table | 3/3 · 47.6 s · 6.1 m · 8.8 cm · 0 | 3/3 · 55.9 s · 6.5 m · 5.4 cm · 0 |
+| to-high-table | 3/3 · 135.6 s · 29.2 m · 5.4 cm · 0 | 3/3 · 54.7 s · 9.3 m · 1.6 cm · 0 |
+| from-far | 3/3 · 114.3 s · 31.7 m · 2.4 cm · 0 | 3/3 · 166.4 s · 39.2 m · 2.8 cm · 0 |
+| people-to-floor | 2/3 · 70.2 s · 16.1 m · 4.6 cm · 0 | 3/3 · 104.3 s · 22.6 m · 4.5 cm · 0 |
+| office-pick-floor | 3/3 · 20.9 s · 1.5 m · – · 0 | 3/3 · 31.9 s · 1.4 m · – · 0 |
 | office-pick-low | 3/3 · 14.8 s · 0.7 m · – · 0 | 3/3 · 17.1 s · 0.6 m · – · 0 |
-| office-to-room | 3/3 · 79.9 s · 5.2 m · 3.3 cm · 0 | 3/3 · 41.4 s · 4.5 m · 3.3 cm · 0 |
-| office-to-desk | 3/3 · 64.1 s · 12.7 m · 4.5 cm · 0 | 3/3 · 81.2 s · 15.7 m · 4.5 cm · 0 |
-| **All** | 35/36 · 67.8 s · 12.8 m · 4.5 cm · 0 | 35/36 · 53.1 s · 7.6 m · 4.4 cm · 0 |
+| office-to-room | 3/3 · 36.6 s · 4.1 m · 3.7 cm · 0 | 3/3 · 43.1 s · 4.7 m · 3.7 cm · 0 |
+| office-to-desk | 3/3 · 60.1 s · 12.6 m · 7.7 cm · 0 | 3/3 · 80.5 s · 15.7 m · 3.1 cm · 0 |
+| **All** | 34/36 · 54.1 s · 10.1 m · 5.1 cm · 0 | 35/36 · 60.0 s · 10.0 m · 3.3 cm · 0 |
 
-Both succeed nearly every time: RNE's once runs out of time, and the example once finds
-no way to get next to the cube. Three runs of a task are few: a difference of one says
-little.
+Both succeed nearly every time: each once runs out of time on the high table, and the
+example once finds no way to get next to its place. Three runs of a task are few: a
+difference of one says little.
 
 ## Evaluate household things
 
@@ -388,23 +392,21 @@ tidied, crushed, bumps into furniture):
 | Task | Example | RNE |
 | --- | --- | --- |
 | take-can | 5/5 · 18.8 s · 1.4 m · – · 0 · 0 | 5/5 · 20.9 s · 1.3 m · – · 0 · 0 |
-| take-paper-cup | 4/5 · 130.2 s · 24.1 m · – · 0 · 0 | 5/5 · 145.2 s · 25.6 m · – · 0 · 0 |
-| take-sponge | 5/5 · 19.9 s · 1.6 m · – · 0 · 0 | 5/5 · 30.4 s · 1.7 m · – · 0 · 0 |
-| take-ball | 5/5 · 25.5 s · 1.4 m · – · 0 · 0 | 5/5 · 25.7 s · 1.2 m · – · 0 · 0 |
-| take-banana | 5/5 · 28.1 s · 1.9 m · – · 0 · 0 | 5/5 · 34.1 s · 1.8 m · – · 0 · 0 |
-| take-snack-box | 1/5 · 38.4 s · 0.8 m · – · 0 · 0 | 5/5 · 33.1 s · 2.1 m · – · 0 · 0 |
-| take-bottle | 1/5 · 134.8 s · 44.5 m · – · 0 · 0 | 4/5 · 79.5 s · 20.2 m · – · 0 · 0 |
-| take-cup | 4/5 · 80.4 s · 19.4 m · – · 0 · 0 | 5/5 · 80.1 s · 19.8 m · – · 0 · 2 |
-| tidy-five | 4/5 · 305.5 s · 45.5 m · 24/25 · 0 · 1 | 5/5 · 274.2 s · 33.1 m · 25/25 · 0 · 0 |
-| tidy-all | 0/5 · – · – · 25/40 · 0 · 7 | 2/5 · 555.3 s · 81.2 m · 35/40 · 0 · 0 |
-| office-tidy | 0/5 · – · – · 14/20 · 0 · 1 | 4/5 · 592.3 s · 135.3 m · 19/20 · 0 · 0 |
-| **All** | 34/55 · 79.4 s · 12.7 m · 63/85 · 0 · 9 | 50/55 · 140.3 s · 24.4 m · 79/85 · 0 · 2 |
+| take-paper-cup | 5/5 · 131.2 s · 28.8 m · – · 0 · 0 | 5/5 · 49.1 s · 7.0 m · – · 0 · 0 |
+| take-sponge | 5/5 · 19.9 s · 1.6 m · – · 0 · 0 | 5/5 · 26.4 s · 1.5 m · – · 0 · 0 |
+| take-ball | 5/5 · 25.2 s · 1.4 m · – · 0 · 0 | 5/5 · 28.8 s · 1.2 m · – · 0 · 0 |
+| take-banana | 5/5 · 28.2 s · 1.9 m · – · 0 · 0 | 5/5 · 34.4 s · 1.8 m · – · 0 · 0 |
+| take-snack-box | 2/5 · 27.5 s · 0.9 m · – · 0 · 0 | 5/5 · 33.1 s · 2.1 m · – · 0 · 0 |
+| take-bottle | 2/5 · 108.2 s · 24.5 m · – · 0 · 0 | 5/5 · 76.1 s · 15.3 m · – · 0 · 0 |
+| take-cup | 4/5 · 93.4 s · 20.6 m · – · 0 · 4 | 5/5 · 84.9 s · 18.7 m · – · 0 · 0 |
+| tidy-five | 5/5 · 287.3 s · 43.4 m · 25/25 · 0 · 0 | 4/5 · 295.7 s · 36.9 m · 24/25 · 0 · 0 |
+| tidy-all | 0/5 · – · – · 29/40 · 1 · 13 | 4/5 · 668.2 s · 100.7 m · 39/40 · 0 · 0 |
+| office-tidy | 0/5 · – · – · 15/20 · 0 · 1 | 4/5 · 581.3 s · 155.7 m · 19/20 · 0 · 0 |
+| **All** | 38/55 · 84.2 s · 13.8 m · 69/85 · 1 · 18 | 52/55 · 152.9 s · 27.3 m · 82/85 · 0 · 0 |
 
-Taking one thing, RNE's succeeds in 39 runs of 40, and it brings 79 things of 85 to
-their place; none is crushed. Tidying up all eight is where it falls short: twice it ran
-out of its 20 minutes, once with everything in place, and once it left two things. A white
-paper cup looks much like the walls from afar, so finding it takes minutes. The
-example takes things from above only, so the bottle hardly ever, and it does not get
+Taking one thing, RNE's succeeds in all 40 runs, and it brings 82 things of 85 to
+their place; none is crushed. The three runs it loses ran out of time with one thing
+left. The example takes things from above only, so the bottle seldom, and it does not get
 everywhere on the high tables and in the office. The seeds were also used while tuning.
 
 ## People
