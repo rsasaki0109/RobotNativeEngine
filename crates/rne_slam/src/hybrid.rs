@@ -357,7 +357,8 @@ pub struct HybridLocalizerConfig {
     /// `lidar_map_correlation_m` travelled, however many scans that takes,
     /// and none while the robot stands. The gate judges each match by it in
     /// full. Without it the estimate grows certain of the map's error and
-    /// turns away the RTK fixes that would show it.
+    /// turns away the RTK fixes that would show it. A match that brings its
+    /// own (`PointCloudMatch::map_error`) has that added, on the same terms.
     #[serde(default)]
     pub lidar_map_sigma_m: f64,
     /// The same for a match's heading, radians.
@@ -1210,7 +1211,7 @@ impl HybridLocalizer {
                     self.ekf.position_mahalanobis_squared_covariance(
                         m.pose.x_m,
                         m.pose.y_m,
-                        m.position_covariance_m2,
+                        self.with_map_error(m, 1.0).0,
                     ) <= LIDAR_HANDOVER_CHI_SQUARE
                 };
                 let heading_agrees = || {
@@ -1283,7 +1284,14 @@ impl HybridLocalizer {
         let mut position = m.position_covariance_m2;
         position[0][0] += variance(self.config.lidar_map_sigma_m);
         position[1][1] += variance(self.config.lidar_map_sigma_m);
-        let yaw = m.yaw_variance_rad2 + variance(self.config.lidar_map_yaw_sigma_rad);
+        let mut yaw = m.yaw_variance_rad2 + variance(self.config.lidar_map_yaw_sigma_rad);
+        if let Some(e) = m.map_error.filter(|_| self.config.lidar_map_sigma_m > 0.0) {
+            for (sum, own) in position.iter_mut().zip(e.position_covariance_m2) {
+                sum[0] += repeats * own[0];
+                sum[1] += repeats * own[1];
+            }
+            yaw += repeats * e.yaw_variance_rad2;
+        }
         (position, yaw)
     }
 
@@ -1617,6 +1625,7 @@ impl HybridLocalizer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pointcloud_map::MapOffsetError;
     use rne_nav::{FrameId, GridCoord};
     use std::f64::consts::TAU;
 
@@ -1944,6 +1953,7 @@ mod tests {
             rmse_m: 0.02,
             inlier_fraction: 0.9,
             fit_fraction: 0.9,
+            map_error: None,
             converged: true,
         }
     }
@@ -2109,6 +2119,37 @@ mod tests {
         assert_eq!(localizer.source(), LocalizationSource::Lidar);
         let scale = localizer.odometry_scale();
         assert!((scale - 1.0 / 1.02).abs() < 0.004, "{scale}");
+    }
+
+    #[test]
+    fn a_matchs_own_map_error_is_allowed_for_where_it_lies() {
+        let config = HybridLocalizerConfig {
+            lidar_keeps_charge: true,
+            lidar_map_sigma_m: 0.03,
+            ekf: EkfConfig {
+                process_noise_position: 1.0e-6,
+                initial_position_variance_m2: 0.25,
+                ..HybridLocalizerConfig::default().ekf
+            },
+            ..HybridLocalizerConfig::default()
+        };
+        let mut localizer =
+            HybridLocalizer::new(room_map(), Pose2d::new(13.0, 0.0, 0.0), config).unwrap();
+        // The wall ahead may be off, those beside are exact.
+        let matched = PointCloudMatch {
+            map_error: Some(MapOffsetError {
+                position_covariance_m2: [[0.16, 0.0], [0.0, 0.0]],
+                yaw_variance_rad2: 0.0,
+            }),
+            ..cloud_match(13.0, 0.0, [1e-4, 1e-4])
+        };
+        for k in 0..100 {
+            let t = 0.2 * f64::from(k);
+            localizer.update_lidar_match(Some(&matched), t).unwrap();
+        }
+        let c = localizer.ekf().covariance();
+        assert!(c[0][0].sqrt() > 0.3, "{}", c[0][0].sqrt());
+        assert!(c[1][1].sqrt() < 0.2, "{}", c[1][1].sqrt());
     }
 
     #[test]

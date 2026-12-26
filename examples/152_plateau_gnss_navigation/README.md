@@ -1502,17 +1502,52 @@ Shibuya the largest error halves and the claim becomes honest. In the park it
 gains nothing. Few walls are in reach there, so the matches are only 0.07 m
 off per axis, and allowing for 0.2 m hands the estimate to RTK, whose fixes
 among the trees are at times 0.3-0.6 m off while claiming 0.14 m. The map's
-error should follow what the scan sees rather than be one number for a city;
-until then this stays an option. The factor graph does not have it yet.
+error should follow what the scan sees rather than be one number for a city,
+which is what `--wall-error` below does. The factor graph has neither yet.
 
 The park also showed a fault of the first version: the filter was told the
 start to a metre when it is known to a decimetre, and a first float solution
 5 m off pulled the estimate 1 m away (max 0.96-0.98 m in all three park runs). With
 `--map-error` it is now told the decimetre.
 
+**The error each scan's walls make (`--wall-error SIGMA_M`).** The map knows
+which side of which building each of its points is on, so
+`PointCloudMap::offset_error` works out, per match, how far off it would be if
+every wall stood off its place by its own draw. A scan held by one wall takes
+that wall's error whole, one held by many averages theirs, and one held by the
+surveyed point cloud hardly feels them. The one number is how far walls are
+off, and that is measured (0.42 m), not tuned; 3 cm and 0.001 rad are left for
+the rest. On recorded runs, the matches in three groups by what it foretells:
+
+| Run | Foretold | Off |
+|------|------|------|
+| Nishi-Shinjuku, draw 0 | 0.13 / 0.21 / 0.34 m | 0.20 / 0.32 / 0.52 m |
+| Nishi-Shinjuku, draw 1 | 0.14 / 0.22 / 0.31 m | 0.15 / 0.20 / 0.23 m |
+| Central Park, draw 1 | 0.00 / 0.04 / 0.18 m | 0.02 / 0.04 / 0.16 m |
+
+Live runs, RMSE / max and the share of the time outside the claimed ellipse:
+
+| Area | Walls | Without | `--map-error 0.2` | `--wall-error 0.42` |
+|------|------|------|------|------|
+| Nishi-Shinjuku | draw 0 | 0.41 / 1.48 m, 65 %* | 0.36 / 0.75 m, 9 % | 0.27 / 0.59 m, 2 % |
+| | draw 2 | 0.25 / 0.71 m, 44 %* | 0.20 / 0.56 m, 0 % | 0.19 / 0.60 m, 2 % |
+| | draw 3 | 0.28 / 0.81 m, 48 % | 0.21 / 0.57 m, 0 % | 0.20 / 0.60 m, 1 % |
+| | as mapped | 0.03 / 0.28 m, 1 %* | 0.09 / 0.40 m, 1 % | 0.09 / 0.47 m, 2 % |
+| Shibuya | draw 0 | 0.33 / 1.00 m, 60 % | 0.24 / 0.53 m, 5 % | 0.21 / 0.48 m, 1 % |
+| | draw 1 | 0.33 / 1.13 m, 60 % | 0.25 / 0.50 m, 1 % | 0.22 / 0.70 m, 4 % |
+| | as mapped | 0.12 / 1.41 m, 3 % | 0.12 / 0.38 m, 0 % | 0.08 / 0.38 m, 1 % |
+| Central Park | draw 0 | 0.08 / 0.53 m, 5 % | 0.10 / 0.56 m, 3 % | 0.06 / 0.35 m, 1 % |
+| | draw 1 | 0.10 / 0.69 m, 10 % | 0.11 / 0.61 m, 3 % | 0.06 / 0.31 m, 1 % |
+| | as mapped | 0.02 / 0.37 m, 0 % | 0.13 / 0.73 m, 4 % | 0.06 / 0.35 m, 2 % |
+
+(* outside from a replay of the run.) It helps in the park as well, and is the
+one to use. The test favours it, though: the walls here are moved the
+way it assumes, by the sigma it is told, and the point cloud is exact, which a
+real one is not (its trunks and leaves have moved since the survey).
+
 Such settings are compared on recorded runs. `--record-trace FILE` writes
 what the localizer was fed, and `--replay FILE[,FILE...] --variants
-SIGMA_M:YAW_RAD:CORRELATION_M:PROCESS_M2_S,...` (with the run's other flags)
+SIGMA_M:YAW_RAD:CORRELATION_M:PROCESS_M2_S[:WALL_SIGMA_M],...` (with the run's other flags)
 feeds it to each variant, matching every scan once, and prints how far the
 matches are off and for how long:
 
@@ -1520,7 +1555,7 @@ matches are off and for how long:
 run="cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
   --quick --area shinjuku --lidar3d --beidou --pointcloud-map --leafless-map --trunks"
 $run --wall-offsets 0.42 --wall-seed 2 --record-trace target/walls2.trace
-$run --replay target/walls2.trace --variants 0:0:10:0.05,0.2:0.004:20:0.001
+$run --replay target/walls2.trace --variants 0:0:10:0.05,0.2:0.004:20:0.001,0.03:0.001:20:0.001:0.42
 ```
 
 The trunks are the next: they are inferred from the crowns, and the world's

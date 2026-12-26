@@ -10,7 +10,9 @@ use crate::lidar3d;
 use crate::plateau::PlateauCity;
 use rne_math::Vec3;
 use rne_nav::Pose2d;
-use rne_slam::{AbsoluteHeadingFix, AbsolutePositionFix, FixKind, GnssDecision, PointCloudMatch};
+use rne_slam::{
+    AbsoluteHeadingFix, AbsolutePositionFix, FixKind, GnssDecision, MapOffsetError, PointCloudMatch,
+};
 use std::io::Write;
 use std::path::PathBuf;
 
@@ -206,7 +208,11 @@ fn matches(
                     part.iter()
                         .map(|&(at, points)| {
                             let z = city.ground_m(at.x_m, at.y_m) + lidar3d::SENSOR_HEIGHT_M;
-                            (at, map.cloud.match_scan(points, at, z, &config))
+                            let mut m = map.cloud.match_scan(points, at, z, &config);
+                            if let Some(m) = m.as_mut() {
+                                m.map_error = map.cloud.offset_error(points, m, 1.0, &config);
+                            }
+                            (at, m)
                         })
                         .collect::<Vec<_>>()
                 })
@@ -243,6 +249,31 @@ fn print_matches(matches: &[(Pose2d, Option<PointCloudMatch>)]) {
         square.sqrt(),
         mean(|o| o[3] * o[3]).sqrt()
     );
+    // How far off walls a metre out would put the matches: the wall offset
+    // that explains the errors seen, in three groups by how exposed they are.
+    let mut told: Vec<[f64; 4]> = matches
+        .iter()
+        .filter_map(|(at, m)| Some((at, m.filter(|m| lidar3d::acceptable_from(m, *at))?)))
+        .filter_map(|(at, m)| {
+            let e = m.map_error?;
+            let [[a, _], [_, d]] = e.position_covariance_m2;
+            let yaw = rne_nav::wrap_angle(m.pose.yaw_rad - at.yaw_rad);
+            let off = (m.pose.x_m - at.x_m).powi(2) + (m.pose.y_m - at.y_m).powi(2);
+            Some([a + d, off, e.yaw_variance_rad2, yaw * yaw])
+        })
+        .collect();
+    told.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    for part in told.chunks(told.len().div_ceil(3).max(1)) {
+        let mean = |k: usize| (part.iter().map(|t| t[k]).sum::<f64>() / part.len() as f64).sqrt();
+        println!(
+            "  walls 1 m off would put {} matches {:.2} m and {:.4} rad off; they are {:.2} m and {:.4} rad off",
+            part.len(),
+            mean(0),
+            mean(2),
+            mean(1),
+            mean(3)
+        );
+    }
     let correlations: Vec<String> = [1.0, 2.0, 5.0, 10.0, 20.0, 40.0]
         .iter()
         .map(|&lag| {
@@ -265,10 +296,19 @@ fn print_matches(matches: &[(Pose2d, Option<PointCloudMatch>)]) {
     );
 }
 
+/// The error of walls `sigma_m` off, from that of walls a metre off.
+fn scaled(e: MapOffsetError, sigma_m: f64) -> MapOffsetError {
+    let by = sigma_m * sigma_m;
+    MapOffsetError {
+        position_covariance_m2: e.position_covariance_m2.map(|row| row.map(|v| by * v)),
+        yaw_variance_rad2: by * e.yaw_variance_rad2,
+    }
+}
+
 fn replay(
     trace: &Trace,
     matches: &[(Pose2d, Option<PointCloudMatch>)],
-    mut localizer: Localizer,
+    (mut localizer, wall_sigma_m): (Localizer, f64),
 ) -> Outcome {
     let mut matches = matches.iter();
     let mut outcome = Outcome::default();
@@ -305,11 +345,14 @@ fn replay(
                 }
             }
             Event::Scan(_) => {
-                let m = matches.next().and_then(|(_, m)| m.as_ref());
+                let m = matches.next().and_then(|(_, m)| *m).map(|mut m| {
+                    m.map_error = m.map_error.map(|e| scaled(e, wall_sigma_m));
+                    m
+                });
                 let pose = localizer.pose();
                 if let Localizer::Hybrid(h) = &mut localizer {
                     let m = m.filter(|m| lidar3d::acceptable_from(m, pose));
-                    h.update_lidar_match(m, t).expect("lidar");
+                    h.update_lidar_match(m.as_ref(), t).expect("lidar");
                 }
             }
         }
@@ -318,7 +361,8 @@ fn replay(
     outcome
 }
 
-/// `--variants` as `SIGMA_M:YAW_RAD:CORRELATION_M:PROCESS` separated by commas.
+/// `--variants` as `SIGMA_M:YAW_RAD:CORRELATION_M:PROCESS[:WALL_SIGMA_M]`
+/// separated by commas.
 fn variants() -> Vec<MapError> {
     std::env::args()
         .skip_while(|a| a != "--variants")
@@ -332,6 +376,7 @@ fn variants() -> Vec<MapError> {
                 yaw_sigma_rad: v[1],
                 correlation_m: v[2],
                 process_m2_s: v[3],
+                wall_sigma_m: v.get(4).copied().unwrap_or(0.0),
             }
         })
         .collect()
@@ -367,7 +412,7 @@ pub(crate) fn run(
                         options.osm_map_sigma_m,
                         v,
                     );
-                    let mut o = replay(&trace, &matches, localizer);
+                    let mut o = replay(&trace, &matches, (localizer, v.wall_sigma_m));
                     let n = o.errors.len().max(1) as f64;
                     let worst = o
                         .errors
@@ -378,9 +423,9 @@ pub(crate) fn run(
                     let rmse = (o.errors.iter().map(|e| e * e).sum::<f64>() / n).sqrt();
                     o.errors.sort_by(f64::total_cmp);
                     let line = format!(
-                        "    {:.2} m {:.4} rad {:4.0} m {:.4} m2/s: RMSE {rmse:.3} m, p95 {:.2}, max {:.2} (at {worst:.0} s); \
+                        "    {:.2} m {:.4} rad {:4.0} m {:.4} m2/s, walls {:.2} m: RMSE {rmse:.3} m, p95 {:.2}, max {:.2} (at {worst:.0} s); \
                          claims {:.2} m, truth outside 99.7 % {:.0} % of the time; {} fixes fused, the worst {:.2} m off (at {:.0} s), {:.0} s dead reckoning; odometry scale {:.4}",
-                        v.sigma_m, v.yaw_sigma_rad, v.correlation_m, v.process_m2_s,
+                        v.sigma_m, v.yaw_sigma_rad, v.correlation_m, v.process_m2_s, v.wall_sigma_m,
                         o.errors.get((0.95 * n) as usize).copied().unwrap_or(0.0),
                         o.errors.last().copied().unwrap_or(0.0),
                         o.claimed_m / n,

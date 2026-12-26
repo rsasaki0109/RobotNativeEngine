@@ -1079,6 +1079,7 @@ mod tests {
                 rmse_m: 0.02,
                 inlier_fraction: 0.9,
                 fit_fraction: 0.9,
+                map_error: None,
                 converged: true,
             };
             graph.update_lidar_match(&matched, t);

@@ -72,7 +72,7 @@ pub use point_to_plane::{
     VoxelPointIndex,
 };
 pub use pointcloud_map::{
-    PointCloudMap, PointCloudMapError, PointCloudMatch, PointCloudMatchConfig,
+    MapOffsetError, PointCloudMap, PointCloudMapError, PointCloudMatch, PointCloudMatchConfig,
 };
 pub use pose_graph::{PoseGraph, PoseGraphEdge, PoseGraphError};
 pub use pose_graph3d::{PoseGraph3d, PoseGraph3dEdge, PoseGraph3dError, POSE3D_DIM};

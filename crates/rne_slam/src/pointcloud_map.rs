@@ -136,6 +136,22 @@ pub struct PointCloudMatch {
     pub fit_fraction: f64,
     /// Whether the iteration converged.
     pub converged: bool,
+    /// How far the map's own error may have put this match off
+    /// ([`PointCloudMap::offset_error`]), when the caller worked it out:
+    /// [`crate::HybridLocalizer`] allows for it. `None` from
+    /// [`PointCloudMap::match_scan`].
+    #[serde(default)]
+    pub map_error: Option<MapOffsetError>,
+}
+
+/// How far a match may be off because the map's surfaces are
+/// ([`PointCloudMap::offset_error`]).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MapOffsetError {
+    /// Planar position covariance, m².
+    pub position_covariance_m2: [[f64; 2]; 2],
+    /// Yaw variance, rad².
+    pub yaw_variance_rad2: f64,
 }
 
 /// Map points with normals, indexed for nearest-neighbour queries.
@@ -143,6 +159,8 @@ pub struct PointCloudMatch {
 pub struct PointCloudMap {
     index: VoxelPointIndex,
     normals: Vec<Vec3>,
+    /// The surface each point belongs to; empty without [`Self::with_surfaces`].
+    surfaces: Vec<u32>,
 }
 
 impl PointCloudMap {
@@ -169,7 +187,110 @@ impl PointCloudMap {
         Ok(Self {
             index: VoxelPointIndex::new(points, voxel_size_m),
             normals: normals.iter().map(|n| *n / n.length()).collect(),
+            surfaces: Vec::new(),
         })
+    }
+
+    /// Names the surface each point belongs to, for [`Self::offset_error`]:
+    /// points with the same number are off together (a wall of a city
+    /// model), those with 0 are taken as exact (a survey's own returns).
+    pub fn with_surfaces(mut self, surfaces: Vec<u32>) -> Result<Self, PointCloudMapError> {
+        if surfaces.len() != self.normals.len() {
+            return Err(PointCloudMapError::NormalLengthMismatch);
+        }
+        self.surfaces = surfaces;
+        Ok(self)
+    }
+
+    /// How far `matched` may be off if every numbered surface of the map
+    /// stands off its place along its normal, each by its own draw of
+    /// standard deviation `sigma_m`: the draws carried through the match's
+    /// normal equations to first order. A scan held by one wall takes that
+    /// wall's error whole, one held by many averages theirs, and one held by
+    /// exact points hardly feels the walls. Zero without
+    /// [`Self::with_surfaces`]; `None` when the scan does not pin the pose.
+    pub fn offset_error(
+        &self,
+        points_sensor: &[Vec3],
+        matched: &PointCloudMatch,
+        sigma_m: f64,
+        config: &PointCloudMatchConfig,
+    ) -> Option<MapOffsetError> {
+        let state = [
+            matched.pose.x_m,
+            matched.pose.y_m,
+            matched.z_m,
+            matched.pose.yaw_rad,
+        ];
+        // Per surface, the pull of a metre's offset on the pose.
+        let mut pulls: std::collections::BTreeMap<u32, [f64; 4]> =
+            std::collections::BTreeMap::new();
+        let mut h = [[0.0; 4]; 4];
+        for p in points_sensor {
+            let Some((nearest, jacobian, _, weight)) = self.correspond(*p, state, config) else {
+                continue;
+            };
+            for row in 0..4 {
+                for col in 0..4 {
+                    h[row][col] += weight * jacobian[row] * jacobian[col];
+                }
+            }
+            if let Some(&surface) = self.surfaces.get(nearest).filter(|s| **s != 0) {
+                let pull = pulls.entry(surface).or_default();
+                for (sum, j) in pull.iter_mut().zip(jacobian) {
+                    *sum += weight * j;
+                }
+            }
+        }
+        let scale = (0..4).map(|i| h[i][i]).fold(0.0, f64::max);
+        for (i, row) in h.iter_mut().enumerate() {
+            row[i] += 1.0e-6 * scale + 1.0e-9;
+        }
+        let variance = sigma_m * sigma_m;
+        let (mut xx, mut xy, mut yy, mut yaw) = (0.0, 0.0, 0.0, 0.0);
+        for pull in pulls.into_values() {
+            let moved = solve4(h, pull)?;
+            xx += variance * moved[0] * moved[0];
+            xy += variance * moved[0] * moved[1];
+            yy += variance * moved[1] * moved[1];
+            yaw += variance * moved[3] * moved[3];
+        }
+        Some(MapOffsetError {
+            position_covariance_m2: clamp_covariance(
+                [[xx, xy], [xy, yy]],
+                0.0,
+                config.max_position_variance_m2,
+            ),
+            yaw_variance_rad2: yaw,
+        })
+    }
+
+    /// A scan point's nearest map point within reach, the residual's
+    /// Jacobian over (x, y, z, yaw), the residual and its Huber weight.
+    fn correspond(
+        &self,
+        p: Vec3,
+        state: [f64; 4],
+        config: &PointCloudMatchConfig,
+    ) -> Option<(usize, [f64; 4], f64, f64)> {
+        let (sin, cos) = state[3].sin_cos();
+        // The rotated point relative to the sensor, and in the world.
+        let rotated = Vec3::new(cos * p.x - sin * p.y, sin * p.x + cos * p.y, p.z);
+        let world = rotated + Vec3::new(state[0], state[1], state[2]);
+        let (nearest, distance) = self.index.nearest(world)?;
+        if distance > config.max_correspondence_distance_m {
+            return None;
+        }
+        let n = self.normals[nearest];
+        let residual = n.dot(world - self.index.point(nearest));
+        let weight = if residual.abs() <= config.huber_m {
+            1.0
+        } else {
+            config.huber_m / residual.abs()
+        };
+        // d residual / d (x, y, z, yaw).
+        let jacobian = [n.x, n.y, n.z, n.x * -rotated.y + n.y * rotated.x];
+        Some((nearest, jacobian, residual, weight))
     }
 
     /// Number of map points.
@@ -276,6 +397,7 @@ impl PointCloudMap {
             rmse_m: rmse,
             inlier_fraction: fraction,
             fit_fraction: fits as f64 / points_sensor.len() as f64,
+            map_error: None,
             converged,
         })
     }
@@ -289,29 +411,13 @@ impl PointCloudMap {
         state: [f64; 4],
         config: &PointCloudMatchConfig,
     ) -> Option<([[f64; 4]; 4], [f64; 4], usize, f64, usize)> {
-        let (sin, cos) = state[3].sin_cos();
         let mut h = [[0.0; 4]; 4];
         let mut b = [0.0; 4];
         let (mut inliers, mut squared, mut fits) = (0_usize, 0.0, 0_usize);
         for p in points_sensor {
-            // The rotated point relative to the sensor, and in the world.
-            let rotated = Vec3::new(cos * p.x - sin * p.y, sin * p.x + cos * p.y, p.z);
-            let world = rotated + Vec3::new(state[0], state[1], state[2]);
-            let Some((nearest, distance)) = self.index.nearest(world) else {
+            let Some((_, jacobian, residual, weight)) = self.correspond(*p, state, config) else {
                 continue;
             };
-            if distance > config.max_correspondence_distance_m {
-                continue;
-            }
-            let n = self.normals[nearest];
-            let residual = n.dot(world - self.index.point(nearest));
-            let weight = if residual.abs() <= config.huber_m {
-                1.0
-            } else {
-                config.huber_m / residual.abs()
-            };
-            // d residual / d (x, y, z, yaw).
-            let jacobian = [n.x, n.y, n.z, n.x * -rotated.y + n.y * rotated.x];
             for row in 0..4 {
                 for col in 0..4 {
                     h[row][col] += weight * jacobian[row] * jacobian[col];
@@ -464,6 +570,58 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn walls_off_their_place_move_a_match_by_the_error_foretold() {
+        let (points, normals) = street(true);
+        // The south wall, the two north ones and the one across; the ground
+        // is exact.
+        let surfaces: Vec<u32> = points
+            .iter()
+            .zip(&normals)
+            .map(|(p, n)| match (n.x < -0.5, n.y) {
+                (true, _) => 4,
+                (_, y) if y > 0.5 => 1,
+                (_, y) if y < -0.5 => 2 + u32::from(p.x > 10.0),
+                _ => 0,
+            })
+            .collect();
+        let config = PointCloudMatchConfig {
+            huber_m: 1.0,
+            ..PointCloudMatchConfig::default()
+        };
+        let seen = scan(true, 0.0, 0.0, 1.0);
+        let start = Pose2d::new(0.0, 0.0, 0.0);
+        let matched_with = |offsets: [f64; 5]| {
+            let moved: Vec<Vec3> = points
+                .iter()
+                .zip(&normals)
+                .zip(&surfaces)
+                .map(|((p, n), s)| *p + *n * offsets[*s as usize])
+                .collect();
+            let map = PointCloudMap::new(&moved, &normals, 1.0).unwrap();
+            map.match_scan(&seen, start, 1.0, &config).unwrap()
+        };
+        let still = matched_with([0.0; 5]);
+        // Each wall alone, 0.1 m off: the sum of the squares is foretold.
+        let (mut xx, mut yy) = (0.0, 0.0);
+        for wall in 1..5 {
+            let mut offsets = [0.0; 5];
+            offsets[wall] = 0.1;
+            let m = matched_with(offsets);
+            xx += (m.pose.x_m - still.pose.x_m).powi(2);
+            yy += (m.pose.y_m - still.pose.y_m).powi(2);
+        }
+        let map = PointCloudMap::new(&points, &normals, 1.0).unwrap();
+        let exact = map.offset_error(&seen, &still, 0.1, &config).unwrap();
+        assert_eq!(exact.position_covariance_m2, [[0.0; 2]; 2]);
+        let map = map.with_surfaces(surfaces).unwrap();
+        let told = map.offset_error(&seen, &still, 0.1, &config).unwrap();
+        let [[a, _], [_, d]] = told.position_covariance_m2;
+        assert!((a.sqrt() / xx.sqrt() - 1.0).abs() < 0.2, "{a} {xx}");
+        assert!((d.sqrt() / yy.sqrt() - 1.0).abs() < 0.2, "{d} {yy}");
+        assert!(map.with_surfaces(vec![0]).is_err());
     }
 
     #[test]

@@ -305,6 +305,41 @@ fn phantom_cars(city: &PlateauCity, route: &[(f64, f64)]) -> (Vec<Vec3>, Vec<Vec
     (points, normals)
 }
 
+/// `--wall-error SIGMA_M`: how far the localizer takes each wall of the map to
+/// be off along its normal.
+pub(crate) fn wall_error() -> Option<f64> {
+    static SIGMA_M: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    *SIGMA_M.get_or_init(|| {
+        std::env::args()
+            .skip_while(|a| a != "--wall-error")
+            .nth(1)
+            .and_then(|v| v.parse().ok())
+            .filter(|v: &f64| *v > 0.0)
+    })
+}
+
+/// `m` with how far walls off by [`wall_error`] may have put it.
+pub(crate) fn with_wall_error(
+    map: &PointCloudMap,
+    points: &[Vec3],
+    mut m: PointCloudMatch,
+) -> PointCloudMatch {
+    if let Some(sigma_m) = wall_error() {
+        m.map_error = map.offset_error(points, &m, sigma_m, &match_config());
+    }
+    m
+}
+
+/// The side of its building a wall is on, the eighth of the compass it faces;
+/// `None` for roofs and ground. The walls of a side are off together.
+pub(crate) fn wall_side(normal: Vec3) -> Option<u8> {
+    (normal.z.abs() < 0.3).then(|| {
+        (normal.y.atan2(normal.x) / std::f64::consts::FRAC_PI_4)
+            .round()
+            .rem_euclid(8.0) as u8
+    })
+}
+
 /// The prior map: the mesh's surfaces and the open terrain within
 /// `corridor_m` of the route, up to `MAP_MAX_HEIGHT_M` above the ground,
 /// sampled every `MAP_SPACING_M`, with exact normals, as edited by `edit`,
@@ -332,7 +367,8 @@ pub(crate) fn build_map(
             _ => Some(p),
         }
     };
-    let (mut points, mut normals) = (Vec::new(), Vec::new());
+    let (mut points, mut normals, mut walls) = (Vec::new(), Vec::new(), Vec::new());
+    let mut numbers = std::collections::HashMap::new();
     for triangle in city.mesh.triangles() {
         let vegetation =
             city.scenery.is_some() && triangle.material == rne_gnss::SurfaceMaterial::ABSORBER;
@@ -341,6 +377,10 @@ pub(crate) fn build_map(
         }
         let [a, b, c] = triangle.vertices;
         let normal = triangle.normal;
+        let wall = wall_side(normal).map_or(0, |side| {
+            let next = numbers.len() as u32 + 1;
+            *numbers.entry((triangle.object, side)).or_insert(next)
+        });
         let longest = (b - a).length().max((c - b).length()).max((a - c).length());
         let k = (longest / MAP_SPACING_M).ceil().max(1.0) as usize;
         for i in 0..=k {
@@ -352,6 +392,7 @@ pub(crate) fn build_map(
                     if let Some(q) = place(p, height > 0.5) {
                         points.push(if edit.aged { Aging::surveyed(q) } else { q });
                         normals.push(normal);
+                        walls.push(wall);
                     }
                 }
             }
@@ -396,7 +437,11 @@ pub(crate) fn build_map(
             normals.push(n);
         }
     }
-    let map = PointCloudMap::new(&points, &normals, 1.0).expect("point-cloud map");
+    // The ground and the surveyed points are no wall's.
+    walls.resize(points.len(), 0);
+    let map = PointCloudMap::new(&points, &normals, 1.0)
+        .and_then(|m| m.with_surfaces(walls))
+        .expect("point-cloud map");
     println!(
         "  3D LiDAR map: {} points ({:.1} s)",
         map.len(),
@@ -1019,6 +1064,7 @@ mod tests {
             rmse_m: 0.05,
             inlier_fraction,
             fit_fraction,
+            map_error: None,
             converged: true,
         }
     }
@@ -1079,6 +1125,7 @@ mod tests {
             rmse_m: 0.1,
             inlier_fraction: 0.9,
             fit_fraction: 0.7,
+            map_error: None,
             converged: true,
         };
         let l = loosened_for_dense_fog(m);

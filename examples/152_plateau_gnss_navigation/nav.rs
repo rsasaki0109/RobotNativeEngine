@@ -297,6 +297,7 @@ impl Localizer {
                 global = lidar3d::lidarloc_global(loc, map, points, t);
             }
         }
+        let with_map_error = |m| lidar3d::with_wall_error(map, points, m);
         let mut raw = || match lidarloc {
             Some(loc) => lidar3d::lidarloc_match(loc, map, points, pose, z, t),
             None => map.match_scan(points, pose, z, &lidar3d::match_config()),
@@ -335,6 +336,7 @@ impl Localizer {
                         m
                     };
                     *last_fit = m.map(|m| m.fit_fraction);
+                    let m = m.map(with_map_error);
                     h.update_lidar_match(m.as_ref(), t).expect("lidar");
                 }
                 // Until the robot has first been placed (an unknown start),
@@ -354,6 +356,7 @@ impl Localizer {
                         }
                     }
                     *last_fit = m.map(|m| m.fit_fraction);
+                    let m = m.map(with_map_error);
                     h.update_lidar_match(m.as_ref(), t).expect("lidar");
                 }
                 LocalizationSource::DeadReckoning if t - *last_search_s >= 1.0 => {
@@ -361,6 +364,7 @@ impl Localizer {
                     local();
                     let found = lidar3d::search(map, points, pose, z, h.lidar_search_window_m());
                     *last_fit = found.map(|m| m.fit_fraction);
+                    let found = found.map(with_map_error);
                     h.update_lidar_match(found.as_ref(), t).expect("lidar");
                 }
                 _ => {}
@@ -1657,6 +1661,9 @@ struct MapError {
     correlation_m: f64,
     /// Position noise of the wheels, m² per second.
     process_m2_s: f64,
+    /// Offset of each wall along its normal; what it does to a match is
+    /// worked out from the walls the scan hits, and added.
+    wall_sigma_m: f64,
 }
 
 impl MapError {
@@ -1666,6 +1673,7 @@ impl MapError {
         yaw_sigma_rad: 0.0,
         correlation_m: 10.0,
         process_m2_s: 0.05,
+        wall_sigma_m: 0.0,
     };
 
     /// `--map-error SIGMA_M`: the 3D map's walls are off, and put a match
@@ -1674,7 +1682,20 @@ impl MapError {
     /// (0.14-0.26 m per axis, half of it still there after 20 m). The wheels
     /// must then carry the estimate over such a stretch, so their noise is
     /// set nearer what it is (1 % and a gyro).
+    ///
+    /// `--wall-error SIGMA_M` instead gives how far each wall is off along its
+    /// normal (0.42 m as measured), and what that does to a match follows from
+    /// the walls its scan hits; a few centimetres are left for the rest.
     fn from_flag() -> Self {
+        if let Some(wall_sigma_m) = lidar3d::wall_error() {
+            return Self {
+                sigma_m: 0.03,
+                yaw_sigma_rad: 0.001,
+                correlation_m: 20.0,
+                process_m2_s: 0.001,
+                wall_sigma_m,
+            };
+        }
         let sigma_m = std::env::args()
             .skip_while(|a| a != "--map-error")
             .nth(1)
@@ -1685,6 +1706,7 @@ impl MapError {
             yaw_sigma_rad: 0.004,
             correlation_m: 20.0,
             process_m2_s: 0.001,
+            wall_sigma_m: 0.0,
         })
     }
 }
@@ -2097,6 +2119,7 @@ mod tests {
             rmse_m: 0.05,
             inlier_fraction: 0.8,
             fit_fraction: 0.8,
+            map_error: None,
             converged: true,
         };
         let estimate = Pose2d::new(0.0, 0.0, 0.0);

@@ -471,11 +471,11 @@ fn move_walls(triangles: &mut [rne_gnss::MeshTriangle], sigma_m: f64) {
     };
     // Per corner, the walls that meet there: side to normal.
     let mut corners: HashMap<(u32, i64, i64), BTreeMap<u8, Vec3>> = HashMap::new();
-    for t in triangles.iter().filter(|t| t.normal.z.abs() < 0.3) {
+    for t in triangles.iter() {
+        let Some(side) = crate::lidar3d::wall_side(t.normal) else {
+            continue;
+        };
         let n = Vec3::new(t.normal.x, t.normal.y, 0.0).normalize();
-        let side = (n.y.atan2(n.x) / std::f64::consts::FRAC_PI_4)
-            .round()
-            .rem_euclid(8.0) as u8;
         for v in t.vertices {
             corners
                 .entry(corner(t.object, v))
