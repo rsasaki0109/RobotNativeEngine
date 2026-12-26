@@ -2436,7 +2436,45 @@ need it looser. What is left with a perfect heading, 0.35 m, is no bias of
 scale (within 0.11%): about 2.5 cm a second at random, some 40% of it (squared)
 from the worst 5% of the seconds. The example now rests 10.1 s, and
 visloc-rs's `accurate_imu` configuration averages 10 s and holds the bias to
-it. Not flown yet.
+it.
+
+Flown once, against the flight before it (times count from the end of the rest,
+less the 0.6 s earlier flights rested):
+
+| | 0.5 s at rest | 10 s at rest, held |
+| --- | --- | --- |
+| VIO heading off, most at any 75 m mark, drones 1, 2, 3 | 0.59, 0.36, 0.29 deg | 0.18, 0.10, 0.36 deg |
+| VIO alone, mean position error | 0.50 m | 0.28 m |
+| steered on | 0.20 m | 0.18 m |
+| joint map | 0.14 m | 0.10 m (0.11, 0.09, 0.09) |
+| seen when explored | 65.0% at 272 s | 60.0% at 254 s |
+| 45% seen at | 125 s | 154 s |
+
+No collisions; the drones came no closer than 5.9 m; the last landed at 271 s.
+Drone 3's heading still turned 0.36 degrees. Its gyro's mean over the rest was
+off by 1e-5 rad/s, which is 0.14 degrees in 240 s; the rest is not explained.
+
+Less was seen, though the revisits took as long in all (240 s against 242 s,
+the three drones added up). The three first ones began together at 83 to 86 s
+and all led back to the pads, 43 to 53 s each; the flight before, one of them
+was 22 s. 78 views were flown to by 200 s, against 96. An earlier flight
+with the same first revisits (50, 43, 45 s) saw 45% at 148 s, so this is the
+revisits' luck and not the rest.
+
+Leaving meetings out of the joint solve afterwards (error over the time flown,
+not the measure above) says which are worth their flying:
+
+| meetings kept | flight before | this flight |
+| --- | --- | --- |
+| all | 0.16 m | 0.15 m |
+| none before 130 s (no first revisit) | 0.19 m | 0.15 m |
+| none before 180 s | 0.23 m | 0.19 m |
+| none after 135 s | 0.24 m | 0.22 m |
+| none | 0.53 m | 0.30 m |
+
+With the heading held, the map did not need the first revisit, which cost 141 s
+of the three drones' flying. That does not show how the drones would steer
+without it. Not flown yet: a longer way between revisits.
 
 The gains rest on the simulated IMU, which has no bias and only white noise.
 
