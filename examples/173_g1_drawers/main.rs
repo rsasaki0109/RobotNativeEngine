@@ -7,12 +7,17 @@
 //! slide freely and the roll is held by friction only: nothing is welded, and
 //! nothing but the robot's motors, inside their torque limits, moves anything.
 //!
-//! It works by sight. The color and depth camera in its head, simulated with
-//! a depth noise like a RealSense D435's, shows it the dark bars and the pink roll; it
-//! knows their shapes and how high the drawers sit, but not where the unit and
-//! the roll stand. It looks again after each part, moves its hand aside when
-//! that is in the way, and repeats what did not work. The simulator's own
-//! places only keep the score.
+//! It works by sight. The color and depth camera in its head is simulated with
+//! what makes a real one, a RealSense D435, hard to use: the clear plastic of
+//! the drawers mostly gives no depth or that of what is behind it, edges and
+//! dark things have holes, one of its two eyes does not see past near things,
+//! the depths err in patches, and every room has other light. The robot looks
+//! for the dark bars and the pink roll, and for the table's edge to tell from
+//! afar which way the drawers face; it knows their shapes and how high the
+//! drawers sit, but not where the unit and the roll stand. It looks again after
+//! each part and where it found nothing, moves its hand aside when that is in
+//! the way, and repeats what did not work. The simulator's own places only keep
+//! the score.
 //!
 //! It starts a good meter away, somewhere and not quite facing the table. It
 //! looks for the bars, walks up with its arms down, stops short of the table to
@@ -37,6 +42,7 @@
 //! renders `docs/media/g1-drawers.gif`.
 
 mod arm;
+mod camera;
 mod film;
 mod room;
 mod sight;

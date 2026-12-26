@@ -2,22 +2,12 @@
 //! the bars of the drawers and the roll of tape found in it.
 
 use crate::arm::Arm;
-use crate::film::furniture;
+use crate::camera::{focal_px, HeadCamera, Shot, SIZE};
 use crate::room::{Room, BAR_HALF_M, HOLE_M, LONG_M, ROLL_M, TABLE_M, TALL_M};
-use rne_ai::build_visual_render_scene;
-use rne_core::DeterministicRng;
-use rne_math::{Transform3, Vec3};
-use rne_render::{Camera, MeshRenderCache};
-use rne_render_cpu::{CpuRayTracer, CpuRayTracerConfig};
-use std::path::{Path, PathBuf};
+use rne_math::{Quat, Transform3, Vec3};
 
-/// The camera's picture: a RealSense D435's smallest depth mode, and its
-/// height in degrees.
-pub(crate) const SIZE: (u32, u32) = (424, 240);
-const TALL_DEG: f64 = 58.0;
-/// Distance of its two eyes, and how well it matches their pictures.
-const EYES_M: f64 = 0.05;
-const MATCH_PX: f64 = 0.08;
+/// Points that make a line, at least.
+const FEWEST: usize = 10;
 
 /// One look: what was found, in the world's frame.
 #[derive(Clone, Debug, Default)]
@@ -33,93 +23,146 @@ pub(crate) struct Seen {
     /// Middle height of what was seen of the roll.
     pub(crate) pink_m: Option<f64>,
     /// The picture, and its pixels that were taken for a bar or the roll.
-    pub(crate) picture: Vec<u8>,
+    pub(crate) shot: Shot,
     pub(crate) marked: Vec<usize>,
 }
 
-/// The camera and what is needed to simulate it.
+/// The robot's sight.
 #[derive(Debug)]
 pub(crate) struct Eyes {
-    meshes: MeshRenderCache,
-    dice: DeterministicRng,
+    camera: HeadCamera,
 }
 
 impl Eyes {
     pub(crate) fn new(seed: u64) -> Self {
         Self {
-            meshes: MeshRenderCache::default(),
-            dice: DeterministicRng::new(seed ^ 0xE7E5),
+            camera: HeadCamera::new(seed),
         }
     }
 
     /// Takes a picture and looks for the bars and the roll.
     pub(crate) fn look(&mut self, arm: &Arm) -> Seen {
-        let mut scene = build_visual_render_scene(arm.sim.world());
-        let roots: Vec<&Path> = arm
-            .sim
-            .mesh_package_roots()
-            .iter()
-            .map(PathBuf::as_path)
-            .collect();
-        self.meshes
-            .resolve_scene(&mut scene, &roots)
-            .expect("the robot's meshes");
-        scene.items.extend(furniture());
-        let mut camera = Camera::new(SIZE.0, SIZE.1, TALL_DEG.to_radians());
-        camera.near_m = 0.05;
-        camera.far_m = 10.0;
         // It sees from where the camera is, and reckons from where it takes
         // the camera to be.
         let [view, real] = arm.camera();
-        let tracer = CpuRayTracer::new(CpuRayTracerConfig {
-            samples_per_axis: 1,
-            threads: 1,
-            ..CpuRayTracerConfig::default()
-        });
-        let shot = tracer.render(&camera, &real, &scene, [0.05, 0.05, 0.05, 1.0]);
+        let shot = self.camera.shoot(&arm.sim, &real);
         let body = arm.outline();
-        let focal = 0.5 * f64::from(SIZE.1) / (0.5 * TALL_DEG.to_radians()).tan();
+        let focal = focal_px();
         let (mut dark, mut pink, mut bars) = (Vec::new(), Vec::new(), Vec::new());
-        for (pixel, depth) in shot.depth.depth_m.iter().enumerate() {
-            let depth = f64::from(*depth);
-            let depth = depth + self.normal() * depth * depth * MATCH_PX / (focal * EYES_M);
-            let color = &shot.color.rgba8[4 * pixel..4 * pixel + 3];
+        // The lowest that is seen of the table top in each column.
+        let mut edge = vec![None; SIZE.0 as usize];
+        for (pixel, depth) in shot.depth_m.iter().enumerate() {
+            let Some(depth) = *depth else {
+                continue;
+            };
+            let color = &shot.rgba[4 * pixel..4 * pixel + 3];
             let [r, g, b] = [color[0], color[1], color[2]].map(f64::from);
             let is_pink = r > 1.6 * g && b > g;
             let is_dark = r.max(g).max(b) < 110.0;
-            if !is_pink && !is_dark {
-                continue;
-            }
             let (column, row) = (pixel as u32 % SIZE.0, pixel as u32 / SIZE.0);
             let right = (f64::from(column) + 0.5 - 0.5 * f64::from(SIZE.0)) / focal;
             let up = (0.5 * f64::from(SIZE.1) - f64::from(row) - 0.5) / focal;
             let at = place(&view, Vec3::new(right, up, -1.0) * depth);
+            let is_free = !body.iter().any(|part| part.holds(at));
+            if !is_pink && !is_dark {
+                if (at.y - TABLE_M).abs() < 0.02 && depth < 2.5 && is_free {
+                    edge[column as usize] = Some(at);
+                }
+                continue;
+            }
             // The bars are gray, unlike the wall.
             let is_bar = is_dark && r < 1.3 * b && at.y > TABLE_M && depth < 2.5;
-            if is_bar && !body.iter().any(|part| part.holds(at)) {
+            if is_bar && is_free {
                 bars.push((pixel, at));
             }
             let near = (0.15..0.75).contains(&at.x) && at.z > -0.3 && at.y > TABLE_M + 0.005;
-            if !near || body.iter().any(|part| part.holds(at)) {
+            if !near || !is_free {
                 continue;
             }
             if is_pink { &mut pink } else { &mut dark }.push((pixel, at));
         }
         let mut seen = Seen {
-            picture: shot.color.rgba8,
+            shot,
             ..Seen::default()
         };
-        seen.find_unit(&bars);
+        seen.find_unit(&bars, &edge.into_iter().flatten().collect::<Vec<_>>());
         seen.find_bars(&dark);
         seen.find_roll(&pink);
         seen
     }
+}
 
-    /// A number spread like a bell of width one.
-    fn normal(&mut self) -> f64 {
-        let radius = (-2.0 * self.dice.uniform_f64(1.0e-12, 1.0).ln()).sqrt();
-        radius * self.dice.uniform_f64(0.0, std::f64::consts::TAU).cos()
+/// A line across, seen from above.
+#[derive(Clone, Copy, Debug)]
+struct Line {
+    middle: Vec3,
+    /// How far the way across it is turned to the left.
+    heading: f64,
+    /// From end to end.
+    reach_m: f64,
+}
+
+/// The line with the most points within `blur` of it.
+fn line(points: &[Vec3], blur: f64) -> Option<Line> {
+    let count = |heading: f64| on_line(points, heading, blur).len();
+    let mut best = (0..=75)
+        .map(|k| 0.02 * f64::from(k) - 0.75)
+        .max_by_key(|heading| count(*heading))?;
+    // Its own points tell its direction better.
+    for _ in 0..3 {
+        let on = on_line(points, best, blur);
+        if on.len() < 30 {
+            return None;
+        }
+        let mean = on.iter().fold(Vec3::ZERO, |sum, at| sum + *at) / on.len() as f64;
+        let turned = Quat::from_rotation_y(best);
+        let [mut square, mut skew] = [0.0; 2];
+        for at in &on {
+            let off = turned.inverse() * (*at - mean);
+            square += off.z * off.z;
+            skew += off.z * off.x;
+        }
+        best += (skew / square.max(1.0e-9)).atan();
     }
+    line_at(points, best, blur)
+}
+
+/// The same with a given heading.
+fn line_at(points: &[Vec3], heading: f64, blur: f64) -> Option<Line> {
+    let on = on_line(points, heading, blur);
+    if on.len() < FEWEST {
+        return None;
+    }
+    let turned = Quat::from_rotation_y(heading);
+    let local: Vec<Vec3> = on.iter().map(|at| turned.inverse() * *at).collect();
+    let [left, right] = [0.02, 0.98].map(|part| quantile(local.iter().map(|at| at.z), part));
+    let middle = Vec3::new(
+        quantile(local.iter().map(|at| at.x), 0.5),
+        0.0,
+        0.5 * (left + right),
+    );
+    Some(Line {
+        middle: turned * middle,
+        heading,
+        reach_m: right - left,
+    })
+}
+
+/// The points within `blur` of the line of this heading that has the most.
+fn on_line(points: &[Vec3], heading: f64, blur: f64) -> Vec<Vec3> {
+    let ahead = Quat::from_rotation_y(heading) * Vec3::X;
+    let mut off: Vec<(f64, Vec3)> = points.iter().map(|at| (at.dot(ahead), *at)).collect();
+    off.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut first, mut best) = (0, 0..0);
+    for last in 0..off.len() {
+        while off[last].0 - off[first].0 > 2.0 * blur {
+            first += 1;
+        }
+        if last + 1 - first > best.len() {
+            best = first..last + 1;
+        }
+    }
+    off[best].iter().map(|(_, at)| *at).collect()
 }
 
 fn place(view: &Transform3, point: Vec3) -> Vec3 {
@@ -150,48 +193,34 @@ impl Limb {
 
 impl Seen {
     /// Where the unit is, by the points on its bars: they lie on one line, seen
-    /// from above.
-    fn find_unit(&mut self, points: &[(usize, Vec3)]) {
+    /// from above. From afar the line is too short to tell which way the unit
+    /// faces; the `edge` of the table it stands squarely on is longer.
+    fn find_unit(&mut self, points: &[(usize, Vec3)], edge: &[Vec3]) {
         let level: Vec<(usize, Vec3)> = points
             .iter()
             .copied()
             .filter(|(_, at)| (0..3).any(|drawer| (at.y - Room::drawer_m(drawer)).abs() < 0.02))
             .collect();
-        if level.len() < 30 {
+        if level.len() < FEWEST {
             return;
         }
-        let mut middle = Vec3::new(
-            quantile(level.iter().map(|(_, at)| at.x), 0.5),
-            0.0,
-            quantile(level.iter().map(|(_, at)| at.z), 0.5),
-        );
-        let mut heading = 0.0;
-        for reach in [0.12, 0.09, 0.09] {
-            let near: Vec<Vec3> = level
-                .iter()
-                .map(|(_, at)| Vec3::new(at.x, 0.0, at.z) - middle)
-                .filter(|off| off.length() < reach)
-                .collect();
-            if near.len() < 30 {
-                return;
-            }
-            let mean = near.iter().fold(Vec3::ZERO, |sum, off| sum + *off) / near.len() as f64;
-            let [mut xx, mut xz, mut zz] = [0.0; 3];
-            for off in &near {
-                let (x, z) = (off.x - mean.x, off.z - mean.z);
-                xx += x * x;
-                xz += x * z;
-                zz += z * z;
-            }
-            // The long way of the points is across.
-            heading = 0.5 * (2.0 * xz).atan2(zz - xx);
-            middle += mean;
-        }
-        let there = level
-            .iter()
-            .filter(|(_, at)| (at.x - middle.x).hypot(at.z - middle.z) < 0.09);
-        self.marked.extend(there.map(|(pixel, _)| pixel));
-        self.unit = Some((middle, heading));
+        let about = |axis: fn(&Vec3) -> f64| quantile(level.iter().map(|(_, at)| axis(at)), 0.5);
+        let middle = Vec3::new(about(|at| at.x), 0.0, about(|at| at.z));
+        let near: Vec<(usize, Vec3)> = level
+            .into_iter()
+            .filter(|(_, at)| (at.x - middle.x).hypot(at.z - middle.z) < 0.12)
+            .collect();
+        let places: Vec<Vec3> = near.iter().map(|(_, at)| *at).collect();
+        let blur = 0.004 + 0.007 * middle.length_squared();
+        let along = line(edge, blur).filter(|along| along.reach_m > 0.4);
+        let Some(bar) = (match along {
+            Some(along) => line_at(&places, along.heading, blur),
+            None => line(&places, blur),
+        }) else {
+            return;
+        };
+        self.marked.extend(near.iter().map(|(pixel, _)| pixel));
+        self.unit = Some((bar.middle, bar.heading));
     }
 
     /// Bars are dark, level with the middle of a drawer, and nearer than
@@ -269,5 +298,22 @@ impl Seen {
         if pink.len() >= 200 && least < 0.003 {
             self.roll = Some(Vec3::new(best.0, top_m - 0.5 * TALL_M, best.1));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_is_found_among_other_points() {
+        let turned = Quat::from_rotation_y(0.3);
+        let on = (0..60).map(|k| turned * Vec3::new(1.0, 0.0, 0.01 * f64::from(k)));
+        let beside = (0..40).map(|k| Vec3::new(1.2 + 0.02 * f64::from(k), 0.0, 0.1));
+        let points: Vec<Vec3> = on.chain(beside).collect();
+        let found = line(&points, 0.005).expect("a line");
+        assert!((found.heading - 0.3).abs() < 0.005, "{found:?}");
+        let middle = turned * Vec3::new(1.0, 0.0, 0.295);
+        assert!(found.middle.distance(middle) < 0.01, "{found:?}");
     }
 }

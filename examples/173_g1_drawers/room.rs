@@ -161,7 +161,8 @@ fn link(name: &str, mass_kg: f64, boxes: &[([f64; 3], [f64; 3], f64, &str)]) -> 
     text + "  </link>\n"
 }
 
-const CLEAR: &str = "0.55 0.70 0.80";
+/// Clear plastic.
+pub(crate) const CLEAR: [f64; 3] = [0.55, 0.70, 0.80];
 const DARK: &str = "0.10 0.11 0.13";
 const PINK: &str = "0.86 0.16 0.34";
 
@@ -198,6 +199,8 @@ pub(crate) fn frame_names() -> Vec<String> {
 /// the closed fronts.
 fn unit_urdf() -> String {
     let mut text = String::from("<?xml version=\"1.0\"?>\n<robot name=\"unit\">\n");
+    let clear = CLEAR.map(|part| part.to_string()).join(" ");
+    let clear = clear.as_str();
     text += &link("rail", 4.0, &[]);
     let (inside, deep) = (WIDE_M - 2.0 * BOARD_M - 0.008, DEEP_M - 0.02);
     let back = FRONT_THICK_M + 0.5 * deep;
@@ -209,19 +212,19 @@ fn unit_urdf() -> String {
                 [0.5 * FRONT_THICK_M, 0.0, 0.0],
                 [FRONT_THICK_M, WIDE_M - 0.006, FRONT_M],
                 0.0,
-                CLEAR,
+                clear,
             ),
             (
                 [back, 0.0, FLOOR_M - 0.003],
                 [deep, inside, 0.006],
                 0.0,
-                CLEAR,
+                clear,
             ),
             (
                 [FRONT_THICK_M + deep, 0.0, up],
                 [0.004, inside, wall],
                 0.0,
-                CLEAR,
+                clear,
             ),
             (
                 [-BAR_M, 0.0, 0.0],
@@ -235,7 +238,7 @@ fn unit_urdf() -> String {
                 [back, side * 0.5 * inside, up],
                 [deep, 0.004, wall],
                 0.0,
-                CLEAR,
+                clear,
             ));
             parts.push((
                 [-0.5 * BAR_M, side * 0.06, 0.0],
