@@ -18,7 +18,7 @@ const FILM_HZ: f64 = 25.0;
 const EYE: Vec3 = Vec3::new(-0.10, 0.46, 1.36);
 /// What it looks at when the hand is over the unit, and how much of the
 /// hand's way it follows.
-const FOCUS: Vec3 = Vec3::new(0.30, 0.96, 0.12);
+const FOCUS: Vec3 = Vec3::new(0.30, 0.88, 0.12);
 const FOLLOW: f64 = 0.3;
 
 /// Records moments of a simulation.
@@ -156,24 +156,6 @@ pub(crate) fn furniture() -> Vec<RenderSceneItem> {
             [7.0, 2.8, 0.03],
             [0.10, 0.055, 0.03],
             0.9,
-        ),
-        block(
-            [-0.17, 0.42, 0.0],
-            [0.08, 0.84, 0.08],
-            [0.04, 0.04, 0.045],
-            0.4,
-        ),
-        block(
-            [-0.10, 0.82, 0.0],
-            [0.14, 0.05, 0.10],
-            [0.04, 0.04, 0.045],
-            0.4,
-        ),
-        block(
-            [-0.17, 0.02, 0.0],
-            [0.50, 0.03, 0.55],
-            [0.04, 0.04, 0.045],
-            0.4,
         ),
     ];
     for k in 0..60 {

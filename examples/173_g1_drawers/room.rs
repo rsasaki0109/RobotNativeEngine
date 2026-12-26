@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// Height of the table.
-pub(crate) const TABLE_M: f64 = 0.68;
+pub(crate) const TABLE_M: f64 = 0.60;
 /// From one drawer to the next, and the outside of the unit, deep and wide.
 pub(crate) const PITCH_M: f64 = 0.12;
 const DEEP_M: f64 = 0.26;
@@ -75,7 +75,7 @@ impl Room {
             across + self.roll[1],
         ];
         let robots = [
-            ("g1", g1.display().to_string(), "fixed", [0.0, 0.82, 0.0]),
+            ("g1", g1.display().to_string(), "dynamic", [0.0, 0.82, 0.0]),
             ("unit", "unit.urdf".into(), "fixed", [face, TABLE_M, across]),
             ("roll", "roll.urdf".into(), "dynamic", roll),
         ];

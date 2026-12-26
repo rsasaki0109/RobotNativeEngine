@@ -12,7 +12,15 @@
 //! knows their shapes and how high the drawers sit, but not where the unit and
 //! the roll stand. It looks again after each part, moves its hand aside when
 //! that is in the way, and repeats what did not work. The simulator's own
-//! places only keep the score. A post holds the robot's hips.
+//! places only keep the score.
+//!
+//! It stands on its own feet. The posture that brings the hand to its place
+//! also keeps both soles down and the center of mass over them; the legs carry
+//! it with torques from a whole-body controller that knows what the soles can
+//! bear, and the waist turns the head to what it looks for. The controller
+//! reads the pelvis's motion from the simulation, where a real robot would
+//! estimate it; the hand and the eyes go by the joint angles and the pelvis's
+//! tilt and heading alone, taking the feet to be where they were at the start.
 //!
 //! ```text
 //! cargo run --release -p g1_drawers --example 173_g1_drawers
@@ -26,6 +34,7 @@ mod arm;
 mod film;
 mod room;
 mod sight;
+mod stance;
 mod task;
 
 use arm::Arm;
@@ -95,12 +104,14 @@ fn encode(frames: &Path, gif: &Path) {
 fn report(seed: u64, outcome: &Outcome) -> String {
     format!(
         "room {seed}: {:?} after {:.1} s, {} tries again; the hand's path within {:.1} cm of \
-         reach, the arm on the body for {} steps; {} looks, off by {:.1} mm at most",
+         reach, the arm on the body for {} steps, \
+         a foot slid {:.1} cm; {} looks, off by {:.1} mm at most",
         outcome.end,
         outcome.seconds,
         outcome.again,
         outcome.missed_m * 100.0,
         outcome.touched,
+        outcome.slipped_m * 100.0,
         outcome.looks,
         outcome.misjudged_m * 1000.0
     )
@@ -154,6 +165,7 @@ mod tests {
         for (seed, outcome) in attempts(100, 3) {
             assert_eq!(outcome.end, End::Done, "room {seed}: {outcome:?}");
             assert_eq!(outcome.touched, 0, "room {seed}: {outcome:?}");
+            assert!(outcome.slipped_m < 0.04, "room {seed}: {outcome:?}");
         }
     }
 
@@ -164,6 +176,11 @@ mod tests {
             let outcome = attempt(7, &mut |arm| last = Some(arm.palm().to_array()));
             (outcome.seconds, last)
         };
-        assert_eq!(seconds_and_place(), seconds_and_place());
+        let (one, other) = std::thread::scope(|scope| {
+            let one = scope.spawn(seconds_and_place);
+            let other = seconds_and_place();
+            (one.join().expect("a room"), other)
+        });
+        assert_eq!(one, other);
     }
 }
