@@ -25,6 +25,9 @@ pub(crate) struct Seen {
     /// The bars, lowest first: how far off, and their middle across if both
     /// ends were in sight.
     pub(crate) bars: [Option<(f64, Option<f64>)>; 3],
+    /// Middle of the shut drawers' bars and which way they face away from the
+    /// robot, as a heading to the left, from any distance.
+    pub(crate) unit: Option<(Vec3, f64)>,
     /// Middle of the roll, when enough of it was in sight.
     pub(crate) roll: Option<Vec3>,
     /// Middle height of what was seen of the roll.
@@ -65,16 +68,18 @@ impl Eyes {
         let mut camera = Camera::new(SIZE.0, SIZE.1, TALL_DEG.to_radians());
         camera.near_m = 0.05;
         camera.far_m = 10.0;
-        let view = arm.camera();
+        // It sees from where the camera is, and reckons from where it takes
+        // the camera to be.
+        let [view, real] = arm.camera();
         let tracer = CpuRayTracer::new(CpuRayTracerConfig {
             samples_per_axis: 1,
             threads: 1,
             ..CpuRayTracerConfig::default()
         });
-        let shot = tracer.render(&camera, &view, &scene, [0.05, 0.05, 0.05, 1.0]);
+        let shot = tracer.render(&camera, &real, &scene, [0.05, 0.05, 0.05, 1.0]);
         let body = arm.outline();
         let focal = 0.5 * f64::from(SIZE.1) / (0.5 * TALL_DEG.to_radians()).tan();
-        let (mut dark, mut pink) = (Vec::new(), Vec::new());
+        let (mut dark, mut pink, mut bars) = (Vec::new(), Vec::new(), Vec::new());
         for (pixel, depth) in shot.depth.depth_m.iter().enumerate() {
             let depth = f64::from(*depth);
             let depth = depth + self.normal() * depth * depth * MATCH_PX / (focal * EYES_M);
@@ -89,6 +94,11 @@ impl Eyes {
             let right = (f64::from(column) + 0.5 - 0.5 * f64::from(SIZE.0)) / focal;
             let up = (0.5 * f64::from(SIZE.1) - f64::from(row) - 0.5) / focal;
             let at = place(&view, Vec3::new(right, up, -1.0) * depth);
+            // The bars are gray, unlike the wall.
+            let is_bar = is_dark && r < 1.3 * b && at.y > TABLE_M && depth < 2.5;
+            if is_bar && !body.iter().any(|part| part.holds(at)) {
+                bars.push((pixel, at));
+            }
             let near = (0.15..0.75).contains(&at.x) && at.z > -0.3 && at.y > TABLE_M + 0.005;
             if !near || body.iter().any(|part| part.holds(at)) {
                 continue;
@@ -99,6 +109,7 @@ impl Eyes {
             picture: shot.color.rgba8,
             ..Seen::default()
         };
+        seen.find_unit(&bars);
         seen.find_bars(&dark);
         seen.find_roll(&pink);
         seen
@@ -138,6 +149,51 @@ impl Limb {
 }
 
 impl Seen {
+    /// Where the unit is, by the points on its bars: they lie on one line, seen
+    /// from above.
+    fn find_unit(&mut self, points: &[(usize, Vec3)]) {
+        let level: Vec<(usize, Vec3)> = points
+            .iter()
+            .copied()
+            .filter(|(_, at)| (0..3).any(|drawer| (at.y - Room::drawer_m(drawer)).abs() < 0.02))
+            .collect();
+        if level.len() < 30 {
+            return;
+        }
+        let mut middle = Vec3::new(
+            quantile(level.iter().map(|(_, at)| at.x), 0.5),
+            0.0,
+            quantile(level.iter().map(|(_, at)| at.z), 0.5),
+        );
+        let mut heading = 0.0;
+        for reach in [0.12, 0.09, 0.09] {
+            let near: Vec<Vec3> = level
+                .iter()
+                .map(|(_, at)| Vec3::new(at.x, 0.0, at.z) - middle)
+                .filter(|off| off.length() < reach)
+                .collect();
+            if near.len() < 30 {
+                return;
+            }
+            let mean = near.iter().fold(Vec3::ZERO, |sum, off| sum + *off) / near.len() as f64;
+            let [mut xx, mut xz, mut zz] = [0.0; 3];
+            for off in &near {
+                let (x, z) = (off.x - mean.x, off.z - mean.z);
+                xx += x * x;
+                xz += x * z;
+                zz += z * z;
+            }
+            // The long way of the points is across.
+            heading = 0.5 * (2.0 * xz).atan2(zz - xx);
+            middle += mean;
+        }
+        let there = level
+            .iter()
+            .filter(|(_, at)| (at.x - middle.x).hypot(at.z - middle.z) < 0.09);
+        self.marked.extend(there.map(|(pixel, _)| pixel));
+        self.unit = Some((middle, heading));
+    }
+
     /// Bars are dark, level with the middle of a drawer, and nearer than
     /// anything else that is dark there; their front is what is seen.
     fn find_bars(&mut self, dark: &[(usize, Vec3)]) {

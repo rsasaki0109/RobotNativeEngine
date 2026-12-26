@@ -1,6 +1,7 @@
 //! Standing: both soles stay where they are on the floor and the center of
 //! mass over the middle between them, whatever the hand does.
 
+use g1_parkour::walk::{Foothold, Step, WalkPlan};
 use rne_dynamics::{center_of_mass, com_jacobian, link_motions, ArticulatedModel};
 use rne_ecs::Entity;
 use rne_math::{Quat, Transform3, Vec3};
@@ -26,6 +27,10 @@ const CORNERS: [Vec3; 4] = [
 /// Where the feet stand: their links' x and distance from the middle.
 const FOOT_M: [f64; 2] = [-0.02, 0.12];
 const FRICTION: f64 = 0.7;
+/// How far and how much to the side the body goes with a step, and turns.
+const STRIDE_M: f64 = 0.2;
+const SIDESTEP_M: f64 = 0.06;
+const TURN_RAD: f64 = 0.15;
 
 /// A posture and how it changes, in the model's coordinates.
 #[derive(Clone, Debug)]
@@ -55,6 +60,12 @@ fn turning_axes(q: &[f64]) -> [Vec3; 3] {
         yaw * Vec3::Y,
         Vec3::Z,
     ]
+}
+
+/// Which way a foot points, to the left of straight ahead.
+pub(crate) fn heading(foot: Quat) -> f64 {
+    let ahead = foot * Vec3::X;
+    (-ahead.z).atan2(ahead.x)
 }
 
 /// Two feet on the floor.
@@ -211,9 +222,56 @@ impl Stance {
         solved.expect("whole-body solve").joint_torque_nm
     }
 
-    /// The feet and where they stood at first.
-    pub(crate) fn feet(&self) -> [(&'static str, Vec3); 2] {
-        [0, 1].map(|side| (FEET[side], self.at[side].translation))
+    /// The feet and where they stand.
+    pub(crate) fn feet(&self) -> [(&'static str, Transform3); 2] {
+        [0, 1].map(|side| (FEET[side], self.at[side]))
+    }
+
+    /// Takes the feet to stand flat on the floor about here.
+    pub(crate) fn stand_on(&mut self, feet: [Transform3; 2]) {
+        self.at = feet.map(|foot| {
+            let at = Vec3::new(foot.translation.x, -SOLE.z, foot.translation.z);
+            let turned = Quat::from_rotation_y(heading(foot.rotation));
+            Transform3::from_translation_rotation(at, turned * upright())
+        });
+    }
+
+    /// Steps from here to stand about a place, given by the middle between the
+    /// soles and the heading to the left, with the center of mass so high.
+    pub(crate) fn walk(&self, height_m: f64, (to, last): (Vec3, f64)) -> WalkPlan {
+        let mut from = self.middle();
+        from.y = 0.0;
+        let feet = self.at.map(|foot| Foothold {
+            sole: foot.translation + foot.rotation * SOLE,
+            yaw: heading(foot.rotation),
+        });
+        let first = 0.5 * (feet[0].yaw + feet[1].yaw);
+        let aside = |yaw: f64| Quat::from_rotation_y(yaw) * Vec3::Z;
+        let count = ((to - from).length() / STRIDE_M)
+            .max((to - from).dot(aside(last)).abs() / SIDESTEP_M)
+            .max((last - first).abs() / TURN_RAD)
+            .ceil()
+            .max(1.0) as usize;
+        // The foot on the side it goes to is the first.
+        let lead = usize::from((to - from).dot(aside(first)) > 0.0);
+        let steps = (1..=count + 1).map(|k| {
+            let part = (k as f64 / count as f64).min(1.0);
+            let foot = (lead + k + 1) % 2;
+            let yaw = first + (last - first) * part;
+            let side = if foot == 0 { -FOOT_M[1] } else { FOOT_M[1] };
+            Step {
+                foot,
+                to: Foothold {
+                    sole: from.lerp(to, part) + aside(yaw) * side,
+                    yaw,
+                },
+                double_s: 0.16,
+                swing_s: 0.5,
+                lift_m: 0.05,
+                wait: 0.0,
+            }
+        });
+        WalkPlan::new(feet, height_m, steps.collect(), 0.6)
     }
 
     /// The pelvis's coordinates: turned by `tilt`, it is where the joints have
