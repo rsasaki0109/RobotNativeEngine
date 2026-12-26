@@ -255,8 +255,9 @@ fn plan(city: &mut PlateauCity, area: &Area) -> Vec<(f64, f64)> {
         .map(|(name, share)| format!("{share:.0} % {name}"))
         .collect();
     println!(
-        "  on foot: {}; {} signalled crossings",
+        "  on foot: {}; {:.0} % of the pavements 1.5 m or more from the curb; {} signalled crossings",
         shares.join(", "),
+        ways.off_the_curb(),
         ways.signals.len()
     );
     ways.route.clone()
