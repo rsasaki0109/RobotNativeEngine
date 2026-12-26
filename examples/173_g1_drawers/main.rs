@@ -26,12 +26,15 @@
 //! elsewhere when the body sways too far for the ankles to bring it back.
 //!
 //! It stands on its own feet. The posture that brings the hand to its place
-//! also keeps both soles down and the center of mass over them; the legs carry
-//! it with torques from a whole-body controller that knows what the soles can
-//! bear, and the waist turns the head to what it looks for. The controller
-//! reads the pelvis's motion from the simulation, where a real robot would
-//! estimate it; the hand and the eyes go by the joint angles and the pelvis's
-//! tilt and heading alone, taking the feet to be where the walk put them.
+//! also keeps both soles down, the knees bent and the center of mass over the
+//! feet; the legs carry it with torques from a whole-body controller that knows
+//! what the soles can bear, and the waist turns the head to what it looks for.
+//!
+//! Nothing tells it where its pelvis is, how it leans or how fast it moves. It
+//! works that out from an inertial sensor with noise and biases, from its joint
+//! angles, whose zeros are a little off, and from the feet that should be
+//! standing: a Kalman filter in `estimate.rs`. Only the motors of the waist and
+//! the arms, springs inside the simulation, know their own angles exactly.
 //!
 //! ```text
 //! cargo run --release -p g1_drawers --example 173_g1_drawers
@@ -43,8 +46,10 @@
 
 mod arm;
 mod camera;
+mod estimate;
 mod film;
 mod room;
+mod senses;
 mod sight;
 mod stance;
 mod task;
@@ -117,7 +122,7 @@ fn report(seed: u64, outcome: &Outcome) -> String {
     format!(
         "room {seed}: {:?} after {:.1} s, {:.1} m in {} walks within {:.1} cm of plan, {} tries again; the hand's path within {:.1} cm of \
          reach, the arm on the body for {} steps, \
-         a foot slid {:.1} cm; {} looks, off by {:.1} mm at most",
+         a foot slid {:.1} cm; {} looks, off by {:.1} mm at most; its own pelvis was off by {:.1} cm, {:.2} deg and {:.1} cm/s",
         outcome.end,
         outcome.seconds,
         outcome.walked_m,
@@ -128,7 +133,10 @@ fn report(seed: u64, outcome: &Outcome) -> String {
         outcome.touched,
         outcome.slipped_m * 100.0,
         outcome.looks,
-        outcome.misjudged_m * 1000.0
+        outcome.misjudged_m * 1000.0,
+        outcome.lost.place_m * 100.0,
+        outcome.lost.tilt_rad.to_degrees(),
+        outcome.lost.speed_m_s * 100.0
     )
 }
 
@@ -140,7 +148,7 @@ fn attempt(seed: u64, watch: &mut dyn FnMut(&Arm)) -> Outcome {
     let dir = std::env::temp_dir().join(name);
     let room = Room::new(seed);
     let scene = room.write(&dir).expect("write the room");
-    let mut arm = Arm::load(&scene, room.start());
+    let mut arm = Arm::load(&scene, room.start(), seed);
     std::fs::remove_dir_all(&dir).expect("remove the room's files");
     Errand::new(&mut arm, Eyes::new(seed), watch).run()
 }

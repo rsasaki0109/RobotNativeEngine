@@ -1,7 +1,7 @@
 //! The errand: open a drawer, take the roll out, close it, and put the roll
 //! into the drawer above.
 
-use crate::arm::{Arm, Grip, Reach, CONTROL_HZ};
+use crate::arm::{Arm, Grip, Lost, Reach, CONTROL_HZ};
 use crate::room::{self, Room, BAR_M, DRAWERS, FLOOR_M, HOLE_M, ROLL, ROLL_M, TABLE_M, TALL_M};
 use crate::sight::{Eyes, Seen};
 use rne_math::{Quat, Transform3, Vec3};
@@ -112,6 +112,8 @@ pub(crate) struct Outcome {
     /// roll was taken to be, in meters.
     pub(crate) looks: usize,
     pub(crate) misjudged_m: f64,
+    /// How wrong the robot was about its own pelvis.
+    pub(crate) lost: Lost,
 }
 
 /// The errand under way.
@@ -168,6 +170,7 @@ impl<'a> Errand<'a> {
             off_m: self.arm.off_m,
             looks: self.looks,
             misjudged_m: self.misjudged_m,
+            lost: self.arm.lost,
         }
     }
 
