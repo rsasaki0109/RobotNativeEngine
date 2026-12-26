@@ -21,6 +21,7 @@ mod figures;
 mod gnss;
 mod lidar3d;
 mod nav;
+mod passes;
 mod plateau;
 #[cfg(feature = "capture")]
 mod props;
@@ -217,7 +218,6 @@ const SURVEY_RADIUS_M: f64 = 300.0;
 const SURVEY_STEP_M: f64 = 3.0;
 const ANTENNA_HEIGHT_M: f64 = 1.5;
 const ELEVATION_MASK_DEG: f64 = 10.0;
-const SKY_EPOCH_S: f64 = 20_000.0;
 
 /// How far the robot's prior map has each OpenStreetMap object from where
 /// it stands, 1-sigma per axis, m: `--osm-survey-error <m>`, else 0 (the
@@ -448,18 +448,19 @@ fn main() -> Result<(), String> {
             .then(|| lidar3d_world(&mut city, &route))
             .transpose()?;
         let weather = weather_flag()?;
+        let mut ran = false;
         for (label, options, glass_from_m) in runs {
             let options = RunOptions {
                 weather: weather.unwrap_or(options.weather),
                 ..options
             };
-            if quick && main_run.is_some() {
-                break;
-            }
             if let Some(only) = &only_config {
                 if !label.contains(only.as_str()) {
                     continue;
                 }
+            }
+            if quick && std::mem::replace(&mut ran, true) {
+                break;
             }
             let styled = (options.weather.rain || glass_from_m != plateau::GLASS_TOWER_HEIGHT_M)
                 .then(|| city.restyled(glass_from_m, options.weather.rain));
@@ -1004,7 +1005,7 @@ fn satellite_directions(city: &PlateauCity, constellation: &Constellation, at: V
         .filter_map(|i| {
             let d = city
                 .frame
-                .ecef_vector_to_enu(constellation.position_ecef(i, epoch, SKY_EPOCH_S) - rx)
+                .ecef_vector_to_enu(constellation.position_ecef(i, epoch, nav::sky_epoch_s()) - rx)
                 .normalize();
             (d.z.asin().to_degrees() >= ELEVATION_MASK_DEG).then_some(d)
         })

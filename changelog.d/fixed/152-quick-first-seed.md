@@ -1,0 +1,1 @@
+- Example 152's `--quick` stops after the first configuration with `--first-seed K` too, not only with seed 0.

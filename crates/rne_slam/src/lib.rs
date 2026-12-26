@@ -24,6 +24,7 @@ pub mod lio_ekf;
 pub mod lio_iekf;
 pub mod lio_inertial;
 pub mod localization;
+pub mod map_offsets;
 pub mod odometry3d;
 pub mod point_to_plane;
 pub mod pointcloud_map;
@@ -66,6 +67,9 @@ pub use lio_ekf::{LioEkf, LioEkfConfig, LioEkfError, LioEkfUpdate};
 pub use lio_iekf::{LioIekf, LioIekfConfig, LioIekfError, LioIekfUpdate};
 pub use lio_inertial::{LioInertialConfig, LioInertialEkf, LioInertialError, LioInertialUpdate};
 pub use localization::{Amcl, AmclConfig, AmclUpdate, Particle};
+pub use map_offsets::{
+    MapOffset, MapOffsets, MapOffsetsConfig, MapOffsetsError, PassMeasurement, PassSample,
+};
 pub use odometry3d::{voxel_downsample, IcpOdometry, IcpOdometryConfig, IcpOdometryUpdate};
 pub use point_to_plane::{
     estimate_normals, IcpPointToPlane, PointToPlaneConfig, PointToPlaneError, PointToPlaneResult,

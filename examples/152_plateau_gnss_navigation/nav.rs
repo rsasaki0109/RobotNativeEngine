@@ -8,6 +8,7 @@ use crate::crowd::{pedestrian_range, Air, Weather};
 use crate::explain::{Explainer, Status};
 use crate::gnss::{GnssOutput, RobotGnss, SolutionLabel, BODY_HEIGHT_M};
 use crate::lidar3d::{self, WhenToApply};
+use crate::passes;
 use crate::plateau::PlateauCity;
 use crate::traffic::{vehicle_range_planar, Movers, Street};
 use rne_core::DeterministicRng;
@@ -50,8 +51,9 @@ const STOP_SIGMA_M: f64 = 1.0;
 /// ...but no longer than this, s.
 const MAX_DEAD_RECKONING_PLACED_S: f64 = 30.0;
 const STOP_DISTANCE_M: f64 = 0.6;
-/// Constellation time at the start of the run (sets the sky geometry).
-pub(crate) const SKY_EPOCH_S: f64 = 20_000.0;
+/// Constellation time at the start of the run (sets the sky geometry), without
+/// `--sky-hours`.
+const SKY_EPOCH_S: f64 = 20_000.0;
 /// Give up after this much simulated time, or two seconds a metre of route
 /// if that is longer.
 const TIMEOUT_S: f64 = 1_800.0;
@@ -275,6 +277,7 @@ impl Localizer {
             foggy,
             innovations,
             last_fixed_s,
+            pass,
         } = state;
         let spread = match lidar3d::match_spread() {
             WhenToApply::Off => false,
@@ -297,7 +300,13 @@ impl Localizer {
                 global = lidar3d::lidarloc_global(loc, map, points, t);
             }
         }
-        let with_map_error = |m| lidar3d::with_wall_error(map, points, m);
+        let mut with_map_error = |m| {
+            let m = lidar3d::with_wall_error(map, points, m);
+            if let Some(pass) = pass {
+                pass.matched(&m);
+            }
+            passes::corrected(m)
+        };
         let mut raw = || match lidarloc {
             Some(loc) => lidar3d::lidarloc_match(loc, map, points, pose, z, t),
             None => map.match_scan(points, pose, z, &lidar3d::match_config()),
@@ -336,7 +345,7 @@ impl Localizer {
                         m
                     };
                     *last_fit = m.map(|m| m.fit_fraction);
-                    let m = m.map(with_map_error);
+                    let m = m.map(&mut with_map_error);
                     h.update_lidar_match(m.as_ref(), t).expect("lidar");
                 }
                 // Until the robot has first been placed (an unknown start),
@@ -501,6 +510,8 @@ struct MatchState {
     innovations: std::collections::VecDeque<(f64, f64)>,
     /// Time of the latest RTK fixed solution, seconds.
     last_fixed_s: f64,
+    /// What this pass sees of the map's offsets, with `--learn-map`.
+    pass: Option<passes::PassRecorder>,
 }
 
 impl MatchState {
@@ -515,11 +526,30 @@ impl MatchState {
             foggy: false,
             innovations: std::collections::VecDeque::new(),
             last_fixed_s: f64::NEG_INFINITY,
+            pass: None,
         }
     }
 
-    /// Notes the time of an RTK fixed solution for the slip check.
+    /// The wheels moved the robot by `step_m`, for `--learn-map`.
+    fn note_step(&mut self, step_m: f64, localizer: &Localizer) {
+        if let Some(pass) = &mut self.pass {
+            pass.step(step_m, localizer.pose().yaw_rad);
+        }
+    }
+
+    /// Writes the pass of `--learn-map`.
+    fn finish_pass(&mut self, localizer: &Localizer) {
+        if let Some(pass) = self.pass.take() {
+            pass.finish(localizer.odometry_scale());
+        }
+    }
+
+    /// Notes the time of an RTK fixed solution for the slip check, and the
+    /// solution for `--learn-map`.
     fn note_fix(&mut self, fix: Option<&AbsolutePositionFix>, t: f64) {
+        if let Some(pass) = &mut self.pass {
+            pass.fixed(fix);
+        }
         if fix.is_some_and(|f| f.kind == FixKind::Fixed) {
             self.last_fixed_s = t;
         }
@@ -531,11 +561,20 @@ impl Lidar3dState {
         Self {
             rng: DeterministicRng::new(seed),
             last_scan_s: f64::NEG_INFINITY,
-            matching: MatchState::new(lidarloc),
+            matching: MatchState {
+                pass: passes::PassRecorder::from_flag(),
+                ..MatchState::new(lidarloc)
+            },
             fog: lidar3d::FogDetector::default(),
             scans: 0,
             foggy_scans: 0,
         }
+    }
+
+    /// Writes the pass of `--learn-map`; returns [`Self::foggy_share`].
+    fn finish(&mut self, localizer: &Localizer) -> Option<f64> {
+        self.matching.finish_pass(localizer);
+        self.foggy_share()
     }
 
     /// With `--weather-filter auto` or `--match-spread auto`, the share of
@@ -1326,6 +1365,20 @@ pub(crate) fn tracking_threshold_dbhz() -> f64 {
 /// The tracking threshold measured on the UrbanNav Shinjuku drive, dB-Hz.
 pub(crate) const URBAN_TRACKING_THRESHOLD_DBHZ: f64 = 15.0;
 
+/// Constellation time at the start of the run: `--sky-hours H` sets out H hours
+/// later, under other satellites. The real sky is only known for its own hours.
+pub(crate) fn sky_epoch_s() -> f64 {
+    let hours: f64 = std::env::args()
+        .skip_while(|a| a != "--sky-hours")
+        .nth(1)
+        .map_or(0.0, |v| v.parse().expect("--sky-hours HOURS"));
+    assert!(
+        hours == 0.0 || !real_sky_requested(),
+        "--sky-hours moves the nominal sky, not --real-sky"
+    );
+    SKY_EPOCH_S + 3600.0 * hours
+}
+
 /// `--real-sky`: the IGS broadcast sky of 2026-11-26 instead of the nominal
 /// constellations, with IGS precise orbits and clocks as the truth (GPS).
 pub(crate) fn real_sky_requested() -> bool {
@@ -1428,8 +1481,7 @@ pub(crate) fn run(
         ..RunReport::default()
     };
     let mut trace = replay::Recorder::from_flag(gnss.uses_libgnss(), start);
-    let mut leg = 0;
-    let mut drive = Driver::new(options.avoid);
+    let (mut leg, mut drive) = (0, Driver::new(options.avoid));
     let mut explain = Explainer::new();
     let body = |p: Pose2d| BodyPose {
         x_m: p.x_m,
@@ -1464,6 +1516,7 @@ pub(crate) fn run(
         let odom_w = command.angular_rad_s + 0.001 + 0.005 * gaussian(&mut rng);
         odom = integrate(odom, odom_v, odom_w, DT_S);
         hybrid.predict(DT_S, odom_v, odom_w);
+        lidar3d_state.matching.note_step(odom_v * DT_S, &hybrid);
         if let Some(trace) = &mut trace {
             trace.tick(odom_v, odom_w, truth);
         }
@@ -1480,7 +1533,7 @@ pub(crate) fn run(
         // the very satellites that could relocalize it.
         let map_aid =
             options.map_aided_gnss && hybrid.source() != LocalizationSource::DeadReckoning;
-        let now = SKY_EPOCH_S + t;
+        let now = sky_epoch_s() + t;
         let outputs: Vec<GnssOutput> = gnss.step(
             &scene,
             map_aid.then_some(&model),
@@ -1557,7 +1610,7 @@ pub(crate) fn run(
         tick += 1;
     }
     report.duration_s = tick as f64 * DT_S;
-    report.foggy_share = lidar3d_state.foggy_share();
+    report.foggy_share = lidar3d_state.finish(&hybrid);
     (report.odometry_scale, report.ghost_odometry_scale) = odometry_scales(&hybrid, ghost.as_ref());
     report
 }
@@ -1578,7 +1631,7 @@ fn robot_gnss(
         constellation,
         city.frame,
         receiver,
-        SKY_EPOCH_S + 300.0,
+        sky_epoch_s() + 300.0,
         base_enu_m,
     )
 }
@@ -1691,7 +1744,8 @@ impl MapError {
     fn from_flag() -> Self {
         if let Some((wall_sigma_m, rest_m)) = lidar3d::wall_error() {
             return Self {
-                sigma_m: rest_m,
+                // `--learnt-map` gives each match what is left of it.
+                sigma_m: if passes::corrects() { 0.03 } else { rest_m },
                 yaw_sigma_rad: 0.001_f64.max(0.02 * rest_m),
                 correlation_m: 20.0,
                 process_m2_s: 0.001,

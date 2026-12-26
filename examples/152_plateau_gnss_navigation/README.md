@@ -1674,6 +1674,41 @@ anything. Without the allowance the robot is up to 2.2 m off and does not know
 it. Either setting keeps it within 0.8 m; the 0.3 m makes no estimate better,
 but keeps the claim honest where the walls alone do not (26 % and 13 %).
 
+**Learning where the map is off (`--learn-map FILE`, `--learnt-map
+FILE[,FILE...]`).** `--wall-error 0.42,0.3` only knows that the map is off.
+Which way it is off at a place comes back on every pass (correlation 0.96-0.98
+between two simulated ones, whose map stays put by construction; 0.71 on the
+real drive's revisits), so it can be learnt. `--learn-map` writes what a run saw,
+every 2 m: its matches, its RTK fixes and its wheels, never a true pose.
+`--learnt-map` takes such files, works out the offset everywhere along them
+(`rne_slam::MapOffsets`, a Gaussian process: a match shows position plus
+offset, a fix the position, the wheels join them), subtracts it from each match
+and gives the match what is left as its map error. A fix more than 1 m from the
+matches around it is taken as wrong.
+
+A second pass under the same satellites gains nothing much (0.09 → 0.09 m in
+the park, 0.21 → 0.23 m in Shibuya, 0.29 → 0.26 m in Nishi-Shinjuku): RTK
+fixes, and errs, at the same places again. `--sky-hours H` sets out H hours
+later. Passes at 0, 3, 6 and 9 h, then the robot at 12 h with a new noise seed
+(RMSE / max, share of the time outside the claimed 99.7 % ellipse; walls 0.42 m
+off, `--map-warp 0.27`, `--wall-error 0.42,0.3` throughout):
+
+| Area, draw | Nothing learnt | One pass | Four passes |
+|------|------|------|------|
+| Nishi-Shinjuku, 1 | 0.35 / 1.15 m, 7 % | 0.23 / 0.63 m, 1 % | 0.14 / 0.38 m, 1 % |
+| Nishi-Shinjuku, 2 | 0.28 / 0.80 m, 3 % | 0.21 / 0.56 m, 1 % | 0.15 / 0.44 m, 0 % |
+| Shibuya, 1 | 0.21 / 0.55 m, 2 % | 0.23 / 0.47 m, 1 % | 0.21 / 0.44 m, 2 % |
+| Shibuya, 2 | 0.19 / 0.46 m, 1 % | 0.22 / 0.71 m, 4 % | 0.16 / 0.49 m, 2 % |
+| Central Park, 1 | 0.22 / 0.95 m, 6 % | 0.09 / 0.42 m, 1 % | 0.07 / 0.44 m, 1 % |
+
+All reach the goal without a safety stop, at least 2.3 m clear. Four passes halve
+the error in Nishi-Shinjuku and cut it to a third in the park. Shibuya gains
+little: the offsets learnt there (first draw) stay 0.18 m per axis off however
+many passes are added, while they claim 0.10 m; its fixes seem to be wrong the
+same way each time. The learner's settings (the 1 m gate, the doubled variance)
+were chosen on the first draws; it assumes the shift's length (30 m) that the
+simulation was given. One noise seed each; not yet tried on real passes.
+
 Add `--by-part` (and `--by-consensus`, slow: use `--scan-step 16`) to the export
 above, or export every scan (`--scan-step 1`) for the revisits;
 `urbannav_matches.py` prints the rest.
