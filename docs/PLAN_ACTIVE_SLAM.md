@@ -2492,8 +2492,27 @@ No collisions; 12.7 m apart at the closest; the last landed at 255 s. No earlier
 flight saw more than 65.2%. But one meeting a drone, 209 to 238 s in, comes too
 late: drones 1 and 3 are 0.6 m off around the middle of the flight even after the
 joint solve, which a fix at the end does not reach. Their headings turned by no
-more than 0.12 degrees, so this is the VIO's position wandering. Not flown yet:
-200 m, for two revisits a drone, about 110 and 200 s in.
+more than 0.12 degrees, so this is the VIO's position wandering.
+
+Then with 200 m, one flight again:
+
+| | 150 m | 200 m | 300 m |
+| --- | --- | --- | --- |
+| 45% / 60% seen at | 154 s / 254 s | 107 s / 198 s | 115 s / 156 s |
+| seen when explored | 60.0% at 254 s | 68.1% at 251 s | 73.9% at 244 s |
+| revisits | 9, 240 s | 6, 221 s | 3, 169 s |
+| VIO alone | 0.28 m | 0.38 m | 0.36 m |
+| steered on | 0.18 m | 0.23 m (0.21, 0.16, 0.33) | 0.35 m |
+| joint map | 0.10 m | 0.15 m (0.14, 0.09, 0.21) | 0.27 m |
+
+No collisions; 5.7 m apart at the closest. The VIO alone was as far off as with
+300 m, and the joint map came out at about half the error. Against the flight
+with 150 m and 0.5 s at rest (65.0%, 0.14 m) it saw a little more, no better
+mapped. Drone 3 is the worst; its first revisit failed. The view was within
+105 m in a straight line, but the way there around the buildings was longer
+than the 60 s a revisit may take covers (180 m at 3 m/s). It met another drone
+10 s later, 70 s after it had set out. A view's distance should be that of the
+way there.
 
 The gains rest on the simulated IMU, which has no bias and only white noise.
 
