@@ -1,6 +1,7 @@
 //! The film: the recorded moments in a room with a slatted wall.
 
 use crate::arm::{Arm, CONTROL_HZ};
+use crate::room::TABLE_M;
 use crate::sight::{Seen, SIZE};
 use png::{BitDepth, ColorType, Encoder};
 use rne_ai::build_visual_render_scene;
@@ -15,11 +16,11 @@ use std::rc::Rc;
 /// Frames a second, of recording and of film.
 const FILM_HZ: f64 = 25.0;
 /// The camera, from the point it looks at.
-const EYE: Vec3 = Vec3::new(-0.10, 0.46, 1.36);
+const EYE: Vec3 = Vec3::new(-0.35, 0.50, 2.15);
 /// What it looks at when the hand is over the unit, and how much of the
 /// hand's way it follows.
-const FOCUS: Vec3 = Vec3::new(0.30, 0.96, 0.12);
-const FOLLOW: f64 = 0.3;
+const FOCUS: Vec3 = Vec3::new(0.24, 0.66, 0.05);
+const FOLLOW: f64 = 0.15;
 
 /// Records moments of a simulation.
 #[derive(Debug, Default)]
@@ -157,29 +158,17 @@ pub(crate) fn furniture() -> Vec<RenderSceneItem> {
             [0.10, 0.055, 0.03],
             0.9,
         ),
-        block(
-            [-0.17, 0.42, 0.0],
-            [0.08, 0.84, 0.08],
-            [0.04, 0.04, 0.045],
-            0.4,
-        ),
-        block(
-            [-0.10, 0.82, 0.0],
-            [0.14, 0.05, 0.10],
-            [0.04, 0.04, 0.045],
-            0.4,
-        ),
-        block(
-            [-0.17, 0.02, 0.0],
-            [0.50, 0.03, 0.55],
-            [0.04, 0.04, 0.045],
-            0.4,
-        ),
     ];
-    for k in 0..60 {
+    // The table's legs, out of everything's way.
+    for (x, z) in [(0.32, -0.51), (1.04, -0.51), (0.32, 0.71), (1.04, 0.71)] {
+        let tall = TABLE_M - 0.04;
+        let at = [x, 0.5 * tall, z];
+        items.push(block(at, [0.05, tall, 0.05], [0.62, 0.62, 0.62], 0.6));
+    }
+    for k in 0..110 {
         let shade = 0.88 + 0.12 * ((k * 7 % 11) as f32 / 10.0);
         let wood = [0.46, 0.27, 0.13].map(|c| c * shade);
-        let x = -0.9 + 0.05 * f64::from(k);
+        let x = -1.9 + 0.05 * f64::from(k);
         items.push(block([x, 1.4, WALL_Z], [0.032, 2.8, 0.03], wood, 0.6));
     }
     items
