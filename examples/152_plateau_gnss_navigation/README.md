@@ -1712,8 +1712,8 @@ simulation was given. One noise seed each.
 
 The last column is the default since the real drive (next) showed that part of a
 match's error is a pass's own and does not come back. The simulation has no such
-part, so allowing for it costs some of the gain there: half to a bit less in
-Nishi-Shinjuku.
+part, so allowing for it costs a fifth to a third of the gain in Nishi-Shinjuku
+and the park.
 
 **Does it hold on the real drive? (`--urbannav-revisits MATCHES --rtk
 SOLUTIONS`)** UrbanNav's drive comes back to some streets after 17 to 20
@@ -1729,7 +1729,7 @@ fixes, and foretells how far off the scans there will be:
 So it helps on the real drive too, but by a fifth (left over off: 0.82, 95 %
 interval 0.68 to 0.99), not by half, and one short stretch (10 scans) got worse.
 Taking over the offset of the nearest earlier scan makes it worse (0.31 m): what
-the two visits do not share is as large as what they do. The 0.15 m was chosen on these
+the two visits do not share is at least as large as what they do. The 0.15 m was chosen on these
 same stretches, and only the honest claim depends on it. The limits: one earlier
 visit only, at nearly the same hour and in the same direction, three metres to
 the side; and the dataset has no wheel readings, so those are the reference track
