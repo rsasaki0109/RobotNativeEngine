@@ -446,6 +446,21 @@ controls; placement is reported separately. See the
 
 ## G1 manipulation and deformables
 
+![A Unitree G1 opens the middle drawer of a unit, puts a pink roll of tape on the table, shuts the drawer, opens the top one, puts the roll in and shuts it; an inset shows what its head camera sees, with the bars and the roll marked in green](media/g1-drawers.gif)
+
+*A G1 moves a roll of tape from the middle drawer to the top one by sight: the
+inset is its head camera, green what it took for a bar or the roll. It hooks
+its fingers behind a drawer's bar and pulls, takes the roll by its wall between
+thumb and fingers, and pushes the drawers shut. The drawers slide freely and
+the roll is held by friction alone; nothing is welded. In 40 rooms not used in
+tuning, with the unit up to 3 cm nearer or farther and 6 cm to either side, it
+did it 40 times, its arm never on its own body; it misjudged a place by 7.5 mm
+at most. The camera's depth noise is random from pixel to pixel, without holes,
+and the plastic is opaque to it, which is kinder than a real one. The robot
+knows the shapes and the drawers' heights, the hand's path is written by hand,
+not learned, and a post holds its hips.
+[source](../examples/173_g1_drawers/main.rs)*
+
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="media/unitree-g1-dex3.png">
@@ -458,6 +473,9 @@ controls; placement is reported separately. See the
 </p>
 
 ```bash
+# Roll of tape from one drawer to another
+cargo run --release -p g1_drawers --example 173_g1_drawers
+
 # Two-contact Dex3 grasp, lift, carry, and release
 cargo run -p unitree_g1_dex3_pick_place --example 42_unitree_g1_dex3_pick_place
 
