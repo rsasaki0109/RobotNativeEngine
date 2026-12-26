@@ -49,8 +49,17 @@ const IMU_DT_S: f64 = 0.005;
 const IMU_DT_NS: i64 = 5_000_000;
 const IMU_PER_FRAME: u64 = 10;
 const PREVIEW_EVERY: u64 = 3;
+/// The IMU's noise in one sample (m/s^2, rad/s). It has no bias.
 const ACCEL_NOISE: f64 = 0.016;
 const GYRO_NOISE: f64 = 0.000_282;
+/// How fast visloc-rs is told its biases may wander (per root second):
+/// hardly, for they do not.
+const ACCEL_BIAS_WALK: f64 = 1e-5;
+const GYRO_BIAS_WALK: f64 = 1e-6;
+/// The drone rests on its pad with the IMU on this long before the first
+/// image (0.6 s): visloc-rs levels its first pose with the mean of 0.5 s.
+/// One sample is 0.1 to 0.3 degrees off, and so is the map from then on.
+const REST_TICKS: u64 = 120;
 const GRAVITY: f64 = 9.81;
 
 /// The drone's camera as the planner sees it.
@@ -183,9 +192,10 @@ fn vio_to_body() -> Quat {
 }
 
 impl Rig {
-    /// The drone resting at `pad` facing `yaw`; with `server`, visloc-rs
+    /// Drone `id` resting at `pad` facing `yaw`; with `server`, visloc-rs
     /// estimates its pose.
     pub(crate) fn new(
+        id: usize,
         stage: &Stage,
         pad: Vec3,
         yaw: f64,
@@ -222,7 +232,7 @@ impl Rig {
                 far_m: scale().far_m,
                 ..Camera::new(WIDTH, HEIGHT, FOV_Y_RAD)
             },
-            rng: WorldRandom::new(0x0d_0e_e5),
+            rng: WorldRandom::new(0x0d_0e_e5 + id as u64),
             tick: 0,
             dir: dir.to_path_buf(),
             server,
@@ -247,7 +257,10 @@ impl Rig {
             frame_t: 0,
             snapshot: None,
         };
-        rig.imu(Vec3::ZERO, Vec3::new(0.0, GRAVITY, 0.0));
+        for tick in 0..=REST_TICKS {
+            rig.tick = tick;
+            rig.imu(Vec3::ZERO, Vec3::new(0.0, GRAVITY, 0.0));
+        }
         rig.render(stage, &[]);
         rig
     }
@@ -782,7 +795,7 @@ fn start_server(server: &str, extra: &[String], dir: &Path) -> Server {
         Path::new(server)
             .ancestors()
             .nth(4)
-            .map(|root| root.join("configs/basalt/variants/official_euroc_ds/euroc_config.json"))
+            .map(|root| root.join("configs/basalt/variants/accurate_imu/config.json"))
             .expect("set VISLOC_CONFIG to visloc-rs's Basalt config")
             .display()
             .to_string()
@@ -818,6 +831,15 @@ fn start_server(server: &str, extra: &[String], dir: &Path) -> Server {
                 .map(|s| vec!["--loop-sigma-scale".to_string(), s.to_string()])
                 .unwrap_or_default(),
         )
+        .args(
+            scale()
+                .loop_tilt_deg
+                .map(|d| vec!["--loop-tilt".to_string(), d.to_string()])
+                .unwrap_or_default(),
+        )
+        // It starts from rest; without this the first window's velocity is
+        // free, and over plain ground the images throw it half a metre off.
+        .arg("--static-hold")
         .args(scale().moving_tracks.then_some("--moving-tracks"))
         .args(extra)
         .stdin(Stdio::piped())
@@ -852,6 +874,10 @@ fn calibration() -> String {
     let intrinsics = format!(
         r#"{{"camera_type": "ds", "intrinsics": {{"fx": {f}, "fy": {f}, "cx": {cx}, "cy": {cy}, "xi": 0.0, "alpha": 0.0}}}}"#
     );
+    // visloc-rs takes densities: a sample's noise is theirs times the root of
+    // the rate.
+    let density = |sample: f64| sample * IMU_DT_S.sqrt();
+    let xyz = |v: f64| format!("[{v}, {v}, {v}]");
     let identity =
         r#"{"px": 0.0, "py": 0.0, "pz": 0.0, "qx": 0.0, "qy": 0.0, "qz": 0.0, "qw": 1.0}"#;
     format!(
@@ -863,10 +889,10 @@ fn calibration() -> String {
     "calib_accel_bias": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     "calib_gyro_bias": [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
     "imu_update_rate": 200.0,
-    "accel_noise_std": [{ACCEL_NOISE}, {ACCEL_NOISE}, {ACCEL_NOISE}],
-    "gyro_noise_std": [{GYRO_NOISE}, {GYRO_NOISE}, {GYRO_NOISE}],
-    "accel_bias_std": [0.001, 0.001, 0.001],
-    "gyro_bias_std": [0.0001, 0.0001, 0.0001],
+    "accel_noise_std": {},
+    "gyro_noise_std": {},
+    "accel_bias_std": {},
+    "gyro_bias_std": {},
     "T_mocap_world": {identity},
     "T_imu_marker": {identity},
     "mocap_time_offset_ns": 0,
@@ -876,7 +902,11 @@ fn calibration() -> String {
 }}
 "#,
         cam(-0.5 * scale().baseline_m),
-        cam(0.5 * scale().baseline_m)
+        cam(0.5 * scale().baseline_m),
+        xyz(density(ACCEL_NOISE)),
+        xyz(density(GYRO_NOISE)),
+        xyz(ACCEL_BIAS_WALK),
+        xyz(GYRO_BIAS_WALK)
     )
 }
 
@@ -953,6 +983,21 @@ fn write_png(path: &Path, color: png::ColorType, depth: png::BitDepth, data: &[u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visloc_is_told_the_noise_the_imu_has() {
+        let text = calibration();
+        let told = |key: &str| -> f64 {
+            let from = text.find(key).expect(key) + key.len() + 4;
+            let rest = &text[from..];
+            rest[..rest.find(',').expect("a list")]
+                .parse()
+                .expect("a number")
+        };
+        // What visloc-rs makes of it for one sample at 200 Hz.
+        assert!((told("accel_noise_std") * 200f64.sqrt() - ACCEL_NOISE).abs() < 1e-9);
+        assert!((told("gyro_noise_std") * 200f64.sqrt() - GYRO_NOISE).abs() < 1e-9);
+    }
 
     #[test]
     fn integrating_the_imu_gives_back_a_turning_climb() {
