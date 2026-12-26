@@ -36,6 +36,7 @@ mod survey;
 mod traffic;
 mod urbannav;
 mod urbannav_lidar;
+mod urbannav_revisits;
 mod urbannav_rtk;
 
 #[cfg(feature = "capture")]
@@ -315,13 +316,16 @@ fn load_city(area: &Area, data: &Path) -> Result<PlateauCity, String> {
     )
 }
 
-/// `--urbannav-rtk DIR`, `--urbannav-lidar SCANS`, `--shadow-matching CSV` or `--urbannav CSV`:
+/// `--urbannav-rtk DIR`, `--urbannav-lidar SCANS`, `--urbannav-revisits MATCHES`, `--shadow-matching CSV` or `--urbannav CSV`:
 /// the checks against the
 /// UrbanNav drive, if asked for.
 fn urbannav_mode(data: &Path, beidou: bool) -> Option<Result<(), String>> {
     let value = |flag: &str| std::env::args().skip_while(|a| a != flag).nth(1);
     if let Some(dir) = value("--urbannav-rtk") {
         return Some(urbannav_rtk::run(data, Path::new(&dir), beidou));
+    }
+    if let Some(matches) = value("--urbannav-revisits") {
+        return Some(urbannav_revisits::run(Path::new(&matches)));
     }
     if let Some(scans) = value("--urbannav-lidar") {
         return Some(urbannav_lidar::run(data, Path::new(&scans)));

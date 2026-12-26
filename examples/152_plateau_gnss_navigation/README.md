@@ -1693,21 +1693,52 @@ later. Passes at 0, 3, 6 and 9 h, then the robot at 12 h with a new noise seed
 (RMSE / max, share of the time outside the claimed 99.7 % ellipse; walls 0.42 m
 off, `--map-warp 0.27`, `--wall-error 0.42,0.3` throughout):
 
-| Area, draw | Nothing learnt | One pass | Four passes |
-|------|------|------|------|
-| Nishi-Shinjuku, 1 | 0.35 / 1.15 m, 7 % | 0.23 / 0.63 m, 1 % | 0.14 / 0.38 m, 1 % |
-| Nishi-Shinjuku, 2 | 0.28 / 0.80 m, 3 % | 0.21 / 0.56 m, 1 % | 0.15 / 0.44 m, 0 % |
-| Shibuya, 1 | 0.21 / 0.55 m, 2 % | 0.23 / 0.47 m, 1 % | 0.21 / 0.44 m, 2 % |
-| Shibuya, 2 | 0.19 / 0.46 m, 1 % | 0.22 / 0.71 m, 4 % | 0.16 / 0.49 m, 2 % |
-| Central Park, 1 | 0.22 / 0.95 m, 6 % | 0.09 / 0.42 m, 1 % | 0.07 / 0.44 m, 1 % |
+| Area, draw | Nothing learnt | One pass | Four passes | Four, 0.15 m a pass's own |
+|------|------|------|------|------|
+| Nishi-Shinjuku, 1 | 0.35 / 1.15 m, 7 % | 0.23 / 0.63 m, 1 % | 0.14 / 0.38 m, 1 % | 0.18 / 0.48 m, 1 % |
+| Nishi-Shinjuku, 2 | 0.28 / 0.80 m, 3 % | 0.21 / 0.56 m, 1 % | 0.15 / 0.44 m, 0 % | 0.19 / 0.65 m, 4 % |
+| Shibuya, 1 | 0.21 / 0.55 m, 2 % | 0.23 / 0.47 m, 1 % | 0.21 / 0.44 m, 2 % | 0.23 / 0.57 m, 3 % |
+| Shibuya, 2 | 0.19 / 0.46 m, 1 % | 0.22 / 0.71 m, 4 % | 0.16 / 0.49 m, 2 % | 0.18 / 0.45 m, 1 % |
+| Central Park, 1 | 0.22 / 0.95 m, 6 % | 0.09 / 0.42 m, 1 % | 0.07 / 0.44 m, 1 % | 0.11 / 0.53 m, 4 % |
 
 All reach the goal without a safety stop, at least 2.3 m clear. Four passes halve
-the error in Nishi-Shinjuku and cut it to a third in the park. Shibuya gains
+the error in Nishi-Shinjuku and cut it to a third in the park, in the
+simulation. Shibuya gains
 little: the offsets learnt there (first draw) stay 0.18 m per axis off however
 many passes are added, while they claim 0.10 m; its fixes seem to be wrong the
 same way each time. The learner's settings (the 1 m gate, the doubled variance)
 were chosen on the first draws; it assumes the shift's length (30 m) that the
-simulation was given. One noise seed each; not yet tried on real passes.
+simulation was given. One noise seed each.
+
+The last column is the default since the real drive (next) showed that part of a
+match's error is a pass's own and does not come back. The simulation has no such
+part, so allowing for it costs some of the gain there: half to a bit less in
+Nishi-Shinjuku.
+
+**Does it hold on the real drive? (`--urbannav-revisits MATCHES --rtk
+SOLUTIONS`)** UrbanNav's drive comes back to some streets after 17 to 20
+minutes: 133 scans, three stretches. Before each, the same learner gets the
+drive up to a minute earlier, its real matches and its receiver's real RTK
+fixes, and foretells how far off the scans there will be:
+
+| Off the reference track, per axis | Before | Learnt offset subtracted | Claimed | Outside 99.7 % |
+|------|------|------|------|------|
+| all of the error taken as the map's | 0.27 m | 0.24 m | 0.19 m | 16 % |
+| 0.15 m of it taken as the pass's own (`pass_sigma_m`, the default) | 0.27 m | 0.23 m | 0.28 m | 1 % |
+
+So it helps on the real drive too, but by a fifth (left over off: 0.82, 95 %
+interval 0.68 to 0.99), not by half, and one short stretch (10 scans) got worse.
+Taking over the offset of the nearest earlier scan makes it worse (0.31 m): what
+the two visits do not share is as large as what they do. The 0.15 m was chosen on these
+same stretches, and only the honest claim depends on it. The limits: one earlier
+visit only, at nearly the same hour and in the same direction, three metres to
+the side; and the dataset has no wheel readings, so those are the reference track
+with a wheel-like error put on it (five draws).
+
+```sh
+cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
+  --urbannav-revisits target/urbannav/matches.csv --rtk target/urbannav/solutions.csv
+```
 
 Add `--by-part` (and `--by-consensus`, slow: use `--scan-step 16`) to the export
 above, or export every scan (`--scan-step 1`) for the revisits;

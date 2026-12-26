@@ -11,6 +11,9 @@
 //! - the offset is the map's shift, alike over [`MapOffsetsConfig::shift_length_m`],
 //!   and what the walls a scan hits add to it, alike over the shorter
 //!   [`MapOffsetsConfig::wall_length_m`];
+//! - a part of a match's error is the pass's own (parked cars, another lane)
+//!   and does not come back: alike along one pass over
+//!   [`MapOffsetsConfig::pass_length_m`], it is told apart from the map's;
 //! - the position is the odometry's plus an error that grows with the
 //!   distance, so it is known near the fixes and less so between them.
 //!
@@ -58,6 +61,11 @@ pub struct MapOffsetsConfig {
     pub shift_length_m: f64,
     /// Length of the Gaussian correlation of the walls' part, m.
     pub wall_length_m: f64,
+    /// Standard deviation per axis of the part of a match's error that is the
+    /// pass's own and not there the next time, m.
+    pub pass_sigma_m: f64,
+    /// Length of that part's Gaussian correlation along the way, m.
+    pub pass_length_m: f64,
     /// Noise of a match per axis, m.
     pub match_sigma_m: f64,
     /// Noise of an RTK fix per axis, m, before its weight.
@@ -82,6 +90,8 @@ impl Default for MapOffsetsConfig {
             shift_sigma_m: 0.27,
             shift_length_m: 30.0,
             wall_length_m: 12.0,
+            pass_sigma_m: 0.15,
+            pass_length_m: 10.0,
             match_sigma_m: 0.04,
             fix_sigma_m: 0.12,
             fix_gate_m: 1.0,
@@ -203,7 +213,12 @@ impl MapOffsets {
                     .map(|(j, &(other, o))| {
                         let wall = &self.axes[axis].wall_sigma_m;
                         let map = match (self.places[i], self.places[j]) {
-                            (Some(a), Some(b)) => self.alike(a, b, wall[i] * wall[j]),
+                            (Some(a), Some(b)) => {
+                                let apart = (s.travelled_m - o.travelled_m) / c.pass_length_m;
+                                let own = c.pass_sigma_m.powi(2) * (-0.5 * apart * apart).exp();
+                                self.alike(a, b, wall[i] * wall[j])
+                                    + if pass == other { own } else { 0.0 }
+                            }
                             _ => 0.0,
                         };
                         // The odometry begins at a match, off by the map's
@@ -280,7 +295,8 @@ impl MapOffsets {
             let known: f64 = forward(&own.factor, &to).iter().map(|v| v * v).sum();
             let unlearnt = c.shift_sigma_m.powi(2) + variance;
             let left = (c.variance_factor * (unlearnt - known).max(0.0)).min(unlearnt);
-            (offset, left + c.floor_sigma_m.powi(2))
+            let own = c.pass_sigma_m.powi(2) + c.floor_sigma_m.powi(2);
+            (offset, left + own)
         });
         MapOffset {
             offset_m: solved.map(|s| s.0),
@@ -437,7 +453,10 @@ mod tests {
         assert!(sure(40.0) < sure(130.0));
         let away = learnt.at([150.0, 400.0], [0.04, 0.0]);
         assert!(away.offset_m[0].hypot(away.offset_m[1]) < 1.0e-6);
-        assert!((away.variance_m2[0] - (0.27_f64.powi(2) + 0.04 + 0.0025)).abs() < 1.0e-6);
+        assert!(
+            (away.variance_m2[0] - (0.27_f64.powi(2) + 0.04 + 0.15_f64.powi(2) + 0.0025)).abs()
+                < 1.0e-6
+        );
     }
 
     #[test]
@@ -451,6 +470,30 @@ mod tests {
         let learnt =
             MapOffsets::learn(&[pass(wrong)], MapOffsetsConfig::default()).expect("learnt");
         assert!(left(&learnt, 0, 290) < 0.12, "{}", left(&learnt, 0, 290));
+    }
+
+    #[test]
+    fn what_a_pass_has_to_itself_is_not_learnt() {
+        // A pass whose matches are 0.3 m off for 15 m beside a parked lorry, and
+        // two without it.
+        let mut with = pass(|_| [0.0; 2]);
+        for s in &mut with {
+            if s.by != PassMeasurement::Fix && (40.0..55.0).contains(&s.travelled_m) {
+                s.measured_m[1] += 0.3;
+            }
+        }
+        let clean = || pass(|_| [0.0; 2]);
+        let at_lorry = |passes: &[Vec<PassSample>]| {
+            let learnt = MapOffsets::learn(passes, MapOffsetsConfig::default()).expect("learnt");
+            let [dx, dy] = shift(47.0);
+            (learnt.at([47.0 + dx, dy], [0.0; 2]).offset_m[1] - dy).abs()
+        };
+        let (one, three) = (
+            at_lorry(&[with.clone()]),
+            at_lorry(&[with, clean(), clean()]),
+        );
+        assert!(one < 0.25, "{one}");
+        assert!(three < 0.6 * one, "{three} {one}");
     }
 
     #[test]
