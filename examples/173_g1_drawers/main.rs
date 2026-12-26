@@ -15,8 +15,10 @@
 //! places only keep the score.
 //!
 //! It starts a good meter away, somewhere and not quite facing the table. It
-//! looks for the bars, walks to where they are within its reach, looks again,
-//! and walks once more if it does not stand right. The walk is example 167's.
+//! looks for the bars, walks up with its arms down, stops short of the table to
+//! bring its hand up and look again, and walks the rest to where the bars are
+//! within its reach. The walk is example 167's; a foot in the air is sent
+//! elsewhere when the body sways too far for the ankles to bring it back.
 //!
 //! It stands on its own feet. The posture that brings the hand to its place
 //! also keeps both soles down and the center of mass over them; the legs carry
