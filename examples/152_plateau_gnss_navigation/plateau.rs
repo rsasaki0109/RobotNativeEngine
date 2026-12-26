@@ -69,8 +69,12 @@ pub(crate) struct PlateauCity {
     pub(crate) roads: Arc<Vec<[Vec3; 3]>>,
     /// The roads' intersections (PLATEAU's road polygons without a section
     /// type), one triangle list per polygon.
-    #[cfg_attr(not(feature = "capture"), allow(dead_code))]
     pub(crate) junctions: Arc<Vec<Vec<[Vec3; 3]>>>,
+    /// The centre of the scramble crossing, where the area has one.
+    pub(crate) scramble: Option<(f64, f64)>,
+    /// Where the robot, the people and the vehicles go, once planned over
+    /// the sidewalks and carriageways ([`crate::ways`]).
+    pub(crate) ways: Option<Arc<crate::ways::Ways>>,
     /// Terrain heights on a grid (see [`TERRAIN_CELL_M`]).
     terrain: Vec<f64>,
     terrain_half_cells: usize,
@@ -410,6 +414,8 @@ impl PlateauCity {
             facades: Arc::new(facades),
             roads: Arc::new(roads),
             junctions: Arc::new(junctions),
+            scramble: None,
+            ways: None,
             terrain: Vec::new(),
             terrain_half_cells: (radius_m / TERRAIN_CELL_M).ceil() as usize + 1,
             scenery: None,
@@ -449,6 +455,8 @@ impl PlateauCity {
             facades: Arc::new(Facades::default()),
             roads: Arc::new(roads),
             junctions: Arc::new(Vec::new()),
+            scramble: None,
+            ways: None,
             terrain: vec![0.0; n * n],
             terrain_half_cells,
             scenery: Some(Arc::new(scenery)),
@@ -492,7 +500,8 @@ impl PlateauCity {
     /// Adds the street furniture LOD2 models leave out along a route: utility
     /// poles and signposts every 6-14 m (an irregular, fixed sequence) about
     /// 0.8 m in front of the facades on both sides, and a vending machine
-    /// against the facade at every fourth spot. They are part of the city
+    /// against the facade at every fourth spot. With ways planned over the
+    /// sidewalks, the poles stand at the curb. They are part of the city
     /// for the sensors and the prior map (GNSS treats them as small
     /// absorbers). Returns how many were placed.
     pub(crate) fn add_street_furniture(&mut self, route: &[(f64, f64)]) -> usize {
@@ -523,10 +532,22 @@ impl PlateauCity {
                     };
                     let vending = k % 4 == 3;
                     let offset = if vending { h - 0.4 } else { h - 0.8 };
-                    if offset < 1.8 {
+                    let mut spot = (px + nx * offset, py + ny * offset);
+                    if let Some(ways) = &self.ways {
+                        // Off the carriageway and out of the robot's way;
+                        // poles stand at the curb where there is a sidewalk.
+                        if !vending {
+                            if let Some(curb) = ways.curb((px, py), (nx, ny), h, k % 2 == 0) {
+                                spot = curb;
+                            }
+                        }
+                        if !ways.may_stand(spot) {
+                            continue;
+                        }
+                    } else if offset < 1.8 {
                         continue;
                     }
-                    let (cx, cy) = (px + nx * offset, py + ny * offset);
+                    let (cx, cy) = spot;
                     if placed.iter().any(|q| (q.0 - cx).hypot(q.1 - cy) < 3.0) {
                         continue;
                     }

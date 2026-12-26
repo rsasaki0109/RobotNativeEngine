@@ -14,13 +14,19 @@
 //! that is in the way, and repeats what did not work. The simulator's own
 //! places only keep the score.
 //!
+//! It starts a good meter away, somewhere and not quite facing the table. It
+//! looks for the bars, walks up with its arms down, stops short of the table to
+//! bring its hand up and look again, and walks the rest to where the bars are
+//! within its reach. The walk is example 167's; a foot in the air is sent
+//! elsewhere when the body sways too far for the ankles to bring it back.
+//!
 //! It stands on its own feet. The posture that brings the hand to its place
 //! also keeps both soles down and the center of mass over them; the legs carry
 //! it with torques from a whole-body controller that knows what the soles can
 //! bear, and the waist turns the head to what it looks for. The controller
 //! reads the pelvis's motion from the simulation, where a real robot would
 //! estimate it; the hand and the eyes go by the joint angles and the pelvis's
-//! tilt and heading alone, taking the feet to be where they were at the start.
+//! tilt and heading alone, taking the feet to be where the walk put them.
 //!
 //! ```text
 //! cargo run --release -p g1_drawers --example 173_g1_drawers
@@ -103,11 +109,14 @@ fn encode(frames: &Path, gif: &Path) {
 
 fn report(seed: u64, outcome: &Outcome) -> String {
     format!(
-        "room {seed}: {:?} after {:.1} s, {} tries again; the hand's path within {:.1} cm of \
+        "room {seed}: {:?} after {:.1} s, {:.1} m in {} walks within {:.1} cm of plan, {} tries again; the hand's path within {:.1} cm of \
          reach, the arm on the body for {} steps, \
          a foot slid {:.1} cm; {} looks, off by {:.1} mm at most",
         outcome.end,
         outcome.seconds,
+        outcome.walked_m,
+        outcome.walks,
+        outcome.off_m * 100.0,
         outcome.again,
         outcome.missed_m * 100.0,
         outcome.touched,
@@ -125,7 +134,7 @@ fn attempt(seed: u64, watch: &mut dyn FnMut(&Arm)) -> Outcome {
     let dir = std::env::temp_dir().join(name);
     let room = Room::new(seed);
     let scene = room.write(&dir).expect("write the room");
-    let mut arm = Arm::load(&scene);
+    let mut arm = Arm::load(&scene, room.start());
     std::fs::remove_dir_all(&dir).expect("remove the room's files");
     Errand::new(&mut arm, Eyes::new(seed), watch).run()
 }
@@ -165,6 +174,7 @@ mod tests {
         for (seed, outcome) in attempts(100, 3) {
             assert_eq!(outcome.end, End::Done, "room {seed}: {outcome:?}");
             assert_eq!(outcome.touched, 0, "room {seed}: {outcome:?}");
+            assert!(outcome.walked_m > 0.8, "room {seed}: {outcome:?}");
             assert!(outcome.slipped_m < 0.04, "room {seed}: {outcome:?}");
         }
     }
