@@ -104,6 +104,8 @@ const CLEAR_OF_M: f64 = 0.25;
 /// Legs seen in one place in so many scans are those of a table or a chair: nobody stands in front
 /// of the robot for so long.
 const STOOD_SCANS: u8 = 120;
+/// Nearer than this it may be the robot's own arm, down at the floor.
+const ARM_M: f64 = 1.0;
 /// Once so many cells had legs in them and then did not, there are people about.
 const WALKED_CELLS: usize = 20;
 /// What the depth camera sees this near to something that moves belongs to that.
@@ -118,6 +120,9 @@ const GONE_MAP_M: f64 = 3.0;
 const ROUND_M: f64 = 1.5;
 const HOLD_M: f64 = 1.0;
 const HOLD_S: f64 = 20.0;
+/// With people about, it looks again for so long before it takes the nearest place to the goal for
+/// the best there is.
+const SHORT_S: f64 = 10.0;
 /// This near to where it waits it stands still.
 const HOLD_NEAR_M: f64 = 0.3;
 const LOOK_ROUND_RAD_S: f64 = 0.6;
@@ -232,6 +237,8 @@ pub struct Autonomy {
     /// and for how long it has waited on this drive since it last got on.
     hold: Option<f64>,
     held_s: f64,
+    /// How long it has looked again from the nearest place to the goal.
+    short_s: f64,
     looking: bool,
     /// The way there is planned and driven at [`TIGHT_MARGIN_M`].
     tight: bool,
@@ -375,6 +382,7 @@ impl Autonomy {
             shut_s: 0.0,
             hold: None,
             held_s: 0.0,
+            short_s: 0.0,
             looking: false,
             tight: false,
             narrow_way: false,
@@ -763,7 +771,12 @@ impl Autonomy {
         let mut legs: Vec<GridCoord> = (legs_of(&scan, &moved).iter()).map(|&(_, c)| c).collect();
         legs.dedup();
         let width = self.slam.grid().width();
+        let here = self.estimate;
         let mut around: Vec<usize> = (legs.iter())
+            .filter(|&&c| {
+                let at = self.slam.grid().grid_to_world(c);
+                (at.x - here.x_m).hypot(at.y - here.y_m) > ARM_M
+            })
             .flat_map(|c| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dx| (c.x + dx, c.y + dy))))
             .filter(|&(x, y)| self.slam.grid().contains(GridCoord { x, y }))
             .map(|(x, y)| y as usize * width + x as usize)
@@ -1300,6 +1313,7 @@ impl Autonomy {
         self.shut_s = 0.0;
         self.hold = None;
         self.held_s = 0.0;
+        self.short_s = 0.0;
         self.looking = false;
         self.set_tight(false);
         self.done_count = 0;
@@ -1550,6 +1564,21 @@ impl Autonomy {
                 c
             }
             Ok(DwaOutcome::Reached) if self.hold.is_some() => VelocityCommand2d::ZERO,
+            Ok(DwaOutcome::Reached)
+                if matches!(self.task, Task::GoTo { face: false, .. })
+                    && to_goal > REARRIVE_M
+                    && self.walked >= WALKED_CELLS
+                    && self.short_s < SHORT_S =>
+            {
+                // Someone may have been in the way there.
+                let before = self.short_s;
+                self.short_s += dt;
+                if (before / FORGET_S).floor() < (self.short_s / FORGET_S).floor() {
+                    self.forget_far();
+                }
+                self.looking = true;
+                return self.wait();
+            }
             Ok(DwaOutcome::Reached) => match self.task {
                 // The end of the path, which is as near the goal as the planner gets.
                 Task::GoTo { face: true, .. } => {

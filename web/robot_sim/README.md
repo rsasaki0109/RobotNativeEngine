@@ -96,7 +96,8 @@ controls.
     there are people about: what looks like legs then goes on the map only after 12 s in
     one place, and what the map has comes off it again when the beams pass there.
   - When someone in the way makes it more than 1.5 m longer, the robot drives up to 1 m
-    before them and waits up to 20 s for them to walk on, before it goes round.
+    before them and waits up to 20 s for them to walk on, before it goes round. Stopped short of the goal
+    with people about, it looks round for another 10 s before it says it is there.
   - With no way to the goal at the usual 6 cm beyond the footprint, or only a much
     longer one, a way at 1 cm is taken: the map can have a doorway a few
     centimetres too narrow. With none there either, the robot waits up to 30 s. After 3 s it
