@@ -26,7 +26,7 @@
 //! for every metre there (the apartment's default, with 15); the city's
 //! default is the voxels over the metres there plus 12
 //! ([`scale::ViewScore`]). `--revisit-after M` flies back to an earlier view every
-//! M metres for visloc-rs to close a loop (150 over the city, off in the
+//! M metres for visloc-rs to close a loop (200 over the city, off in the
 //! apartment). `--movers` puts cars and people on the city's roads
 //! ([`movers`]). `--drones N` flies N drones over the city on one shared
 //! map, each from its own pad; with `--meet` (and `--visloc`) a revisit
@@ -208,11 +208,12 @@ const DRIFT_PER_M: f64 = 0.004;
 /// frame within half that distance flown, and asks again after a quarter.
 const MEET_DRIFT_M: f64 = 0.45;
 
-/// The earlier view to fly back to from `at`: among anchors at least
-/// [`ANCHOR_AGE_S`] old, the earliest within `reach_m` (the estimate had
-/// drifted least there, and a loop to it takes the drift since away), else
-/// the nearest; the first of three the map has a path to. None where one of
-/// `others` is or is going ([`Drone::keep_off`]): it would have to stay off.
+/// The earlier view to fly back to from `at` and the way there: among anchors
+/// at least [`ANCHOR_AGE_S`] old, the earliest with a way of `reach_m` or
+/// less (the estimate had drifted least there, and a loop to it takes the
+/// drift since away), else the one with the shortest way. None the drone
+/// would not get to before it gives up, and none where one of `others` is or
+/// is going ([`Drone::keep_off`]): it would have to stay off.
 fn pick_anchor(
     map: &VoxelMap,
     anchors: &[Anchor],
@@ -221,26 +222,38 @@ fn pick_anchor(
     time_s: f64,
     reach_m: f64,
 ) -> Option<(Anchor, Vec<Vec3>)> {
-    let mut old: Vec<Anchor> = anchors
+    let in_time_m = scale().speed_m_s * scale().view_timeout_s;
+    let old: Vec<Anchor> = anchors
         .iter()
-        .filter(|a| time_s - a.time_s >= ANCHOR_AGE_S && !taken(a.position, others))
+        .filter(|a| {
+            time_s - a.time_s >= ANCHOR_AGE_S
+                && (a.position - at).length() <= in_time_m
+                && !taken(a.position, others)
+        })
         .copied()
         .collect();
-    old.sort_by(|a, b| {
-        let key = |x: &Anchor| {
-            let d = (x.position - at).length();
-            if d <= reach_m {
-                (0, x.time_s)
-            } else {
-                (1, d)
-            }
-        };
-        let (ka, kb) = (key(a), key(b));
-        ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
-    });
+    let goals: Vec<Vec3> = old.iter().map(|a| a.position).collect();
+    let key = |(anchor, path): &(Anchor, Vec<Vec3>)| {
+        let way_m = length_m(path);
+        if way_m <= reach_m {
+            (0, anchor.time_s)
+        } else {
+            (1, way_m)
+        }
+    };
     old.into_iter()
-        .take(3)
-        .find_map(|a| way_back(map, at, a.position).map(|path| (a, path)))
+        .zip(map.paths_to(at, &goals, 2.0 * scale().voxel_m))
+        .filter_map(|(anchor, path)| Some((anchor, path?)))
+        .filter(|(_, path)| length_m(path) <= in_time_m)
+        .min_by(|a, b| {
+            let (ka, kb) = (key(a), key(b));
+            ka.0.cmp(&kb.0).then(ka.1.total_cmp(&kb.1))
+        })
+}
+
+/// The length of `path` (m).
+fn length_m(path: &[Vec3]) -> f64 {
+    path.windows(2).map(|w| (w[1] - w[0]).length()).sum()
 }
 
 /// `anchors` without those next to one in `failed` ([`FAILED_NEAR_M`],
@@ -861,8 +874,7 @@ impl Drone {
                 // With `--meet`, another drone's view first: matching to it
                 // ties the two estimates together (`meet`).
                 self.fix_at_m = self.flown_est_m;
-                // Going back less often is no reason to go back farther.
-                let reach_m = 0.7 * m.revisit_after_m.min(scale().revisit_after_m);
+                let reach_m = (0.7 * m.revisit_after_m).min(scale().revisit_reach_m);
                 let theirs = pick_anchor(&m.map, &m.shared, others, at, time_s, reach_m);
                 let peer = theirs.is_some();
                 let whose = if peer { "another drone's" } else { "the" };
@@ -873,13 +885,14 @@ impl Drone {
                     Some((anchor, path)) => {
                         self.revisits += 1;
                         println!(
-                            "{tag}{time_s:5.1}s {:.0} m since the last revisit: revisit {}, back to {whose} view at ({:.1}, {:.1}, {:.1}) from {:.0}s",
+                            "{tag}{time_s:5.1}s {:.0} m since the last revisit: revisit {}, back to {whose} view at ({:.1}, {:.1}, {:.1}) from {:.0}s, {:.0} m away",
                             m.revisit_after_m,
                             self.revisits,
                             anchor.position.x,
                             anchor.position.y,
                             anchor.position.z,
-                            anchor.time_s
+                            anchor.time_s,
+                            length_m(&path)
                         );
                         Phase::Revisit {
                             anchor,
@@ -1631,6 +1644,43 @@ mod tests {
         map.observe(at(0.5), &[at(6.5)]);
         assert!(!way_clear(&map, &path, at(2.5)));
         assert!(way_clear(&map, &path, at(8.5)));
+    }
+
+    #[test]
+    fn the_way_there_counts_and_not_the_straight_line() {
+        // Two rooms side by side, joined at the far end of the wall.
+        let lattice = Lattice::new(Vec3::ZERO, Vec3::new(8.0, 3.0, 6.0));
+        let mut map = VoxelMap::new(lattice);
+        map.assume_free(Vec3::new(4.0, 1.5, 3.0), 20.0, 0.0, 3.0);
+        let eye = Vec3::new(1.0, 1.5, 1.5);
+        let step = 0.5 * scale().voxel_m;
+        let (along, up) = ((6.0 / step) as i32, (3.0 / step) as i32);
+        for (i, j) in (0..along).flat_map(|i| (0..up).map(move |j| (i, j))) {
+            // Straight on, so that no ray clears another's hit.
+            let hit = Vec3::new(f64::from(i) * step, f64::from(j) * step, 3.0);
+            for _ in 0..4 {
+                map.observe(hit - Vec3::new(0.0, 0.0, 0.5), &[hit]);
+            }
+        }
+        let anchor = |x: f64, z: f64, time_s: f64| Anchor {
+            position: Vec3::new(x, 1.5, z),
+            yaw_rad: 0.0,
+            time_s,
+        };
+        // The older view is nearer in a straight line, behind the wall.
+        let (behind, here) = (anchor(1.0, 4.5, 1.0), anchor(4.5, 1.5, 2.0));
+        let pick = |anchors: &[Anchor], reach_m: f64| {
+            pick_anchor(&map, anchors, &[], eye, 100.0, reach_m).map(|(a, path)| {
+                let way_m = length_m(&path);
+                (a.time_s, way_m)
+            })
+        };
+        let (_, around_m) = pick(&[behind], 4.0).expect("a way around the wall");
+        assert!(around_m > 8.0, "{around_m}");
+        assert_eq!(pick(&[behind, here], 4.0).map(|p| p.0), Some(2.0));
+        assert_eq!(pick(&[behind, here], 20.0).map(|p| p.0), Some(1.0));
+        // With neither in reach, the shorter way.
+        assert_eq!(pick(&[behind, here], 1.0).map(|p| p.0), Some(2.0));
     }
 
     #[test]

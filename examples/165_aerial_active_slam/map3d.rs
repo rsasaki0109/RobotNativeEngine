@@ -681,8 +681,34 @@ impl VoxelMap {
     /// A path from `position` through flying space to `goal` (to the free
     /// voxel nearest it with room for the drone, within `slack_m`).
     pub(crate) fn path_to(&self, position: Vec3, goal: Vec3, slack_m: f64) -> Option<Vec<Vec3>> {
+        self.paths_to(position, &[goal], slack_m).pop()?
+    }
+
+    /// [`Self::path_to`] each of `goals`, for little more than one costs.
+    pub(crate) fn paths_to(
+        &self,
+        position: Vec3,
+        goals: &[Vec3],
+        slack_m: f64,
+    ) -> Vec<Option<Vec<Vec3>>> {
         let clearance = self.clearance();
-        let reach = self.reach(position, &clearance)?;
+        let Some(reach) = self.reach(position, &clearance) else {
+            return vec![None; goals.len()];
+        };
+        goals
+            .iter()
+            .map(|goal| self.path_within(&reach, &clearance, position, *goal, slack_m))
+            .collect()
+    }
+
+    fn path_within(
+        &self,
+        reach: &Reach,
+        clearance: &[u8],
+        position: Vec3,
+        goal: Vec3,
+        slack_m: f64,
+    ) -> Option<Vec<Vec3>> {
         let l = self.lattice;
         let r = (slack_m / scale().voxel_m).ceil() as i64;
         let g = l.index(goal)?;
