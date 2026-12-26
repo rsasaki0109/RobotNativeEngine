@@ -1,5 +1,6 @@
 //! Pedestrians on the sidewalks along the route, and the weather.
 
+use crate::ways::{Line, Walk, Ways};
 use rne_core::DeterministicRng;
 use rne_gnss::{SceneBox, SurfaceMaterial};
 use rne_math::Vec3;
@@ -30,6 +31,8 @@ pub(crate) struct Weather {
 /// One pedestrian walking back and forth along a stretch of the route.
 #[derive(Clone, Copy, Debug)]
 struct Walker {
+    /// Which of the crowd's walks it is on.
+    walk: usize,
     start_m: f64,
     span_m: f64,
     lateral_m: f64,
@@ -58,8 +61,7 @@ const CROSSING_HALF_M: f64 = 14.0;
 /// Deterministic from the seed.
 #[derive(Clone, Debug)]
 pub(crate) struct Crowd {
-    route: Vec<(f64, f64)>,
-    cumulative_m: Vec<f64>,
+    walks: Vec<Walk>,
     walkers: Vec<Walker>,
     crossing: (f64, f64),
     crossers: Vec<Crosser>,
@@ -67,12 +69,8 @@ pub(crate) struct Crowd {
 
 impl Crowd {
     pub(crate) fn new(route: &[(f64, f64)], count: usize, seed: u64) -> Self {
-        let mut cumulative_m = vec![0.0];
-        for pair in route.windows(2) {
-            let length = (pair[1].0 - pair[0].0).hypot(pair[1].1 - pair[0].1);
-            cumulative_m.push(cumulative_m.last().expect("start") + length);
-        }
-        let total = *cumulative_m.last().expect("length");
+        let line = Line::new(route.to_vec());
+        let total = line.length_m();
         let mut rng = DeterministicRng::new(seed);
         let walkers = (0..count)
             .map(|_| {
@@ -83,6 +81,7 @@ impl Crowd {
                     1.0
                 };
                 Walker {
+                    walk: 0,
                     start_m: rng.uniform_f64(0.0, (total - span_m).max(0.0)),
                     span_m,
                     lateral_m: side * rng.uniform_f64(1.2, 3.0),
@@ -92,10 +91,54 @@ impl Crowd {
             })
             .collect();
         Self {
-            route: route.to_vec(),
-            cumulative_m,
+            walks: vec![Walk {
+                line,
+                room: Vec::new(),
+            }],
             walkers,
             crossing: route[0],
+            crossers: Vec::new(),
+        }
+    }
+
+    /// People on the sidewalks of a city's ways, in turn on each: they stay
+    /// between the walls and the curb and turn back at the crossings, which
+    /// they leave to the scramble's people.
+    pub(crate) fn on_sidewalks(ways: &Ways, count: usize, seed: u64) -> Self {
+        let mut rng = DeterministicRng::new(seed);
+        let walkers = (0..count)
+            .filter_map(|k| {
+                let walk = k % ways.walks.len();
+                let room = &ways.walks[walk].room;
+                // Up to 90 m around a random spot, as far as the sidewalk goes.
+                let (from, to) = (0..20).find_map(|_| {
+                    let middle = rng.uniform_f64(0.0, room.len() as f64) as usize;
+                    let half = rng.uniform_f64(15.0, 45.0) as usize;
+                    room.get(middle).copied().flatten()?;
+                    let from = (middle.saturating_sub(half)..middle)
+                        .rev()
+                        .find(|&i| room[i].is_none())
+                        .map_or(middle.saturating_sub(half), |i| i + 1);
+                    let end = (middle + half).min(room.len() - 1);
+                    let to = (middle..=end)
+                        .find(|&i| room[i].is_none())
+                        .map_or(end, |i| i - 1);
+                    (to >= from + 8).then_some((from as f64, to as f64))
+                })?;
+                Some(Walker {
+                    walk,
+                    start_m: from,
+                    span_m: to - from,
+                    lateral_m: rng.uniform_f64(-3.0, 3.0),
+                    speed_m_s: rng.uniform_f64(0.9, 1.6),
+                    phase_m: rng.uniform_f64(0.0, 2.0 * (to - from)),
+                })
+            })
+            .collect();
+        Self {
+            walks: ways.walks.clone(),
+            walkers,
+            crossing: ways.route[0],
             crossers: Vec::new(),
         }
     }
@@ -103,10 +146,20 @@ impl Crowd {
     /// Adds `count` people crossing the intersection at the route's start:
     /// each walk phase every one walks from its corner to another one
     /// (straight across or diagonally), leaving within the first 10 s.
-    pub(crate) fn with_scramble(mut self, count: usize, seed: u64) -> Self {
-        let mut rng = DeterministicRng::new(seed);
+    pub(crate) fn with_scramble(self, count: usize, seed: u64) -> Self {
         let h = CROSSING_HALF_M;
-        let corners = [(h, h), (-h, h), (-h, -h), (h, -h)];
+        self.with_scramble_at([(h, h), (-h, h), (-h, -h), (h, -h)], count, seed)
+    }
+
+    /// [`Self::with_scramble`] between corners given relative to the route's
+    /// start.
+    pub(crate) fn with_scramble_at(
+        mut self,
+        corners: [(f64, f64); 4],
+        count: usize,
+        seed: u64,
+    ) -> Self {
+        let mut rng = DeterministicRng::new(seed);
         self.crossers = (0..count)
             .map(|_| {
                 let from = (rng.uniform_f64(0.0, 4.0) as usize).min(3);
@@ -162,7 +215,7 @@ impl Crowd {
             let d = (w.phase_m + w.speed_m_s * time_s).rem_euclid(2.0 * w.span_m);
             let along = if d < w.span_m { d } else { 2.0 * w.span_m - d };
             (
-                self.point_beside(w.start_m + along, w.lateral_m),
+                self.walks[w.walk].beside(w.start_m + along, w.lateral_m),
                 w.lateral_m,
             )
         });
@@ -183,20 +236,24 @@ impl Crowd {
             .chain(crossing)
             .collect()
     }
+}
 
-    fn point_beside(&self, s_m: f64, lateral_m: f64) -> (f64, f64) {
-        let leg = self
-            .cumulative_m
-            .partition_point(|&c| c <= s_m)
-            .clamp(1, self.route.len() - 1);
-        let (a, b) = (self.route[leg - 1], self.route[leg]);
-        let length = (b.0 - a.0).hypot(b.1 - a.1).max(1.0e-9);
-        let f = ((s_m - self.cumulative_m[leg - 1]) / length).clamp(0.0, 1.0);
-        let (dx, dy) = ((b.0 - a.0) / length, (b.1 - a.1) / length);
-        (
-            a.0 + f * (b.0 - a.0) - dy * lateral_m,
-            a.1 + f * (b.1 - a.1) + dx * lateral_m,
-        )
+impl Walk {
+    /// A point on the walk, to the left (positive) or right of its line by
+    /// `lateral_m` or as far as there is room.
+    fn beside(&self, s_m: f64, lateral_m: f64) -> (f64, f64) {
+        let lateral = if self.room.is_empty() {
+            lateral_m
+        } else {
+            let last = self.room.len() - 1;
+            let at = |k: usize| self.room[k.min(last)].unwrap_or((0.0, 0.0));
+            let k = s_m.max(0.0) as usize;
+            let (a, b, f) = (at(k), at(k + 1), s_m.max(0.0).fract());
+            let between = |a: f64, b: f64| a + f * (b - a);
+            lateral_m.clamp(-between(a.1, b.1), between(a.0, b.0))
+        };
+        let (x, y, _) = self.line.beside(s_m, lateral);
+        (x, y)
     }
 }
 

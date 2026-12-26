@@ -4,12 +4,14 @@
 //! `rne_slam::HybridLocalizer` with the same safety logic.
 
 use crate::avoid::Avoider;
+use crate::crowd::SIGNAL_CYCLE_S;
 use crate::crowd::{pedestrian_range, Weather};
 use crate::explain::{Explainer, Status};
 use crate::gnss::{GnssOutput, RobotGnss, SolutionLabel, BODY_HEIGHT_M};
 use crate::lidar3d;
 use crate::plateau::PlateauCity;
 use crate::traffic::{vehicle_range, vehicle_range_planar, Movers, Street};
+use crate::ways::{Line, Signal};
 use rne_core::DeterministicRng;
 use rne_gnss::{BodyPose, Constellation, GnssScene, ReceiverConfig, SignalPath, TraceConfig};
 use rne_math::Vec3;
@@ -487,111 +489,173 @@ fn record_scan3d(
 /// Seconds between recorded frames.
 pub(crate) const RECORD_PERIOD_S: f64 = 1.0;
 
-/// Plans a walking route through the given ENU waypoints over open street
-/// cells (nothing overhead below 3 m), preferring to keep clear of facades.
-pub(crate) fn plan_route(city: &PlateauCity, waypoints: &[(f64, f64)]) -> Vec<(f64, f64)> {
-    let (mut x0, mut y0, mut x1, mut y1) = (
-        f64::INFINITY,
-        f64::INFINITY,
-        f64::NEG_INFINITY,
-        f64::NEG_INFINITY,
-    );
-    for &(x, y) in waypoints {
-        x0 = x0.min(x);
-        y0 = y0.min(y);
-        x1 = x1.max(x);
-        y1 = y1.max(y);
+/// The open street cells (nothing overhead below 3 m) around some
+/// waypoints, and each cell's distance from the nearest blocked one.
+pub(crate) struct PlanGrid {
+    origin: (f64, f64),
+    cell_m: f64,
+    w: usize,
+    h: usize,
+    clearance_m: Vec<f64>,
+}
+
+impl PlanGrid {
+    pub(crate) fn new(city: &PlateauCity, waypoints: &[(f64, f64)], cell_m: f64) -> Self {
+        let (mut x0, mut y0, mut x1, mut y1) = (
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        );
+        for &(x, y) in waypoints {
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+        let margin = 150.0;
+        let (x0, y0) = (x0 - margin, y0 - margin);
+        let w = ((x1 + margin - x0) / cell_m) as usize;
+        let h = ((y1 + margin - y0) / cell_m) as usize;
+        let center = |i: usize, j: usize| {
+            (
+                x0 + (i as f64 + 0.5) * cell_m,
+                y0 + (j as f64 + 0.5) * cell_m,
+            )
+        };
+        let blocked: Vec<bool> = (0..w * h)
+            .map(|k| {
+                let (x, y) = center(k % w, k / w);
+                city.mesh
+                    .contains(Vec3::new(x, y, city.ground_m(x, y) + 1.0))
+            })
+            .collect();
+        // Distance to the nearest blocked cell (two-pass chamfer).
+        let mut clearance = vec![f64::INFINITY; w * h];
+        for k in 0..w * h {
+            if blocked[k] {
+                clearance[k] = 0.0;
+            }
+        }
+        let diag = std::f64::consts::SQRT_2;
+        for j in 0..h {
+            for i in 0..w {
+                let k = j * w + i;
+                let mut best = clearance[k];
+                if i > 0 {
+                    best = best.min(clearance[k - 1] + 1.0);
+                }
+                if j > 0 {
+                    best = best.min(clearance[k - w] + 1.0);
+                    if i > 0 {
+                        best = best.min(clearance[k - w - 1] + diag);
+                    }
+                    if i + 1 < w {
+                        best = best.min(clearance[k - w + 1] + diag);
+                    }
+                }
+                clearance[k] = best;
+            }
+        }
+        for j in (0..h).rev() {
+            for i in (0..w).rev() {
+                let k = j * w + i;
+                let mut best = clearance[k];
+                if i + 1 < w {
+                    best = best.min(clearance[k + 1] + 1.0);
+                }
+                if j + 1 < h {
+                    best = best.min(clearance[k + w] + 1.0);
+                    if i + 1 < w {
+                        best = best.min(clearance[k + w + 1] + diag);
+                    }
+                    if i > 0 {
+                        best = best.min(clearance[k + w - 1] + diag);
+                    }
+                }
+                clearance[k] = best;
+            }
+        }
+        clearance.iter_mut().for_each(|c| *c *= cell_m);
+        Self {
+            origin: (x0, y0),
+            cell_m,
+            w,
+            h,
+            clearance_m: clearance,
+        }
     }
-    let margin = 150.0;
-    let (x0, y0) = (x0 - margin, y0 - margin);
-    let w = ((x1 + margin - x0) / PLAN_CELL_M) as usize;
-    let h = ((y1 + margin - y0) / PLAN_CELL_M) as usize;
-    let center = |i: usize, j: usize| {
+
+    /// The centre of cell `k`.
+    fn center(&self, k: usize) -> (f64, f64) {
         (
-            x0 + (i as f64 + 0.5) * PLAN_CELL_M,
-            y0 + (j as f64 + 0.5) * PLAN_CELL_M,
+            self.origin.0 + ((k % self.w) as f64 + 0.5) * self.cell_m,
+            self.origin.1 + ((k / self.w) as f64 + 0.5) * self.cell_m,
         )
-    };
-    let blocked: Vec<bool> = (0..w * h)
-        .map(|k| {
-            let (x, y) = center(k % w, k / w);
-            city.mesh
-                .contains(Vec3::new(x, y, city.ground_m(x, y) + 1.0))
-        })
-        .collect();
-    // Distance to the nearest blocked cell (two-pass chamfer).
-    let mut clearance = vec![f64::INFINITY; w * h];
-    for k in 0..w * h {
-        if blocked[k] {
-            clearance[k] = 0.0;
-        }
     }
-    let diag = std::f64::consts::SQRT_2;
-    for j in 0..h {
-        for i in 0..w {
-            let k = j * w + i;
-            let mut best = clearance[k];
-            if i > 0 {
-                best = best.min(clearance[k - 1] + 1.0);
-            }
-            if j > 0 {
-                best = best.min(clearance[k - w] + 1.0);
-                if i > 0 {
-                    best = best.min(clearance[k - w - 1] + diag);
-                }
-                if i + 1 < w {
-                    best = best.min(clearance[k - w + 1] + diag);
-                }
-            }
-            clearance[k] = best;
-        }
-    }
-    for j in (0..h).rev() {
-        for i in (0..w).rev() {
-            let k = j * w + i;
-            let mut best = clearance[k];
-            if i + 1 < w {
-                best = best.min(clearance[k + 1] + 1.0);
-            }
-            if j + 1 < h {
-                best = best.min(clearance[k + w] + 1.0);
-                if i + 1 < w {
-                    best = best.min(clearance[k + w + 1] + diag);
-                }
-                if i > 0 {
-                    best = best.min(clearance[k + w - 1] + diag);
-                }
-            }
-            clearance[k] = best;
-        }
-    }
-    let cell_of = |(x, y): (f64, f64)| {
-        let i = ((x - x0) / PLAN_CELL_M) as usize;
-        let j = ((y - y0) / PLAN_CELL_M) as usize;
-        // Snap to the nearest cell with 3 m clearance.
+
+    /// The nearest cell to a point, within 80 m, where `ok(centre,
+    /// clearance)` holds.
+    fn snap(&self, (x, y): (f64, f64), ok: &dyn Fn((f64, f64), f64) -> bool) -> usize {
+        let i = ((x - self.origin.0) / self.cell_m) as usize;
+        let j = ((y - self.origin.1) / self.cell_m) as usize;
+        let reach = (80.0 / self.cell_m) as i64;
         let mut best = (usize::MAX, f64::INFINITY);
-        for dj in -20_i64..=20 {
-            for di in -20_i64..=20 {
+        for dj in -reach..=reach {
+            for di in -reach..=reach {
                 let (ii, jj) = (i as i64 + di, j as i64 + dj);
-                if ii < 0 || jj < 0 || ii >= w as i64 || jj >= h as i64 {
+                if ii < 0 || jj < 0 || ii >= self.w as i64 || jj >= self.h as i64 {
                     continue;
                 }
-                let k = jj as usize * w + ii as usize;
+                let k = jj as usize * self.w + ii as usize;
                 let d = ((di * di + dj * dj) as f64).sqrt();
-                if clearance[k] >= 3.0 && d < best.1 {
+                if d < best.1 && ok(self.center(k), self.clearance_m[k]) {
                     best = (k, d);
                 }
             }
         }
         best.0
-    };
+    }
+
+    /// The cheapest way from one point to another: `cost(centre, clearance)`
+    /// is a cell's cost per metre (at least 1), or `None` where it is
+    /// closed. The ends are snapped to cells where `ok` holds.
+    pub(crate) fn leg(
+        &self,
+        (from, to): ((f64, f64), (f64, f64)),
+        ok: &dyn Fn((f64, f64), f64) -> bool,
+        cost: &dyn Fn((f64, f64), f64) -> Option<f64>,
+    ) -> Vec<(f64, f64)> {
+        let costs: Vec<f64> = (0..self.w * self.h)
+            .map(|k| cost(self.center(k), self.clearance_m[k]).unwrap_or(f64::INFINITY))
+            .collect();
+        astar(
+            self.w,
+            self.h,
+            &costs,
+            self.snap(from, ok),
+            self.snap(to, ok),
+        )
+        .into_iter()
+        .map(|k| self.center(k))
+        .collect()
+    }
+}
+
+/// A cell's cost by its distance from the nearest wall: it needs 1.5 m and
+/// prefers 4 m or more.
+fn facade_cost(clearance_m: f64) -> Option<f64> {
+    (clearance_m >= 1.5).then(|| 1.0 + 3.0 * (4.0 - clearance_m).max(0.0))
+}
+
+/// Plans a walking route through the given ENU waypoints over the open
+/// street, preferring to keep clear of facades and blind to sidewalks and
+/// carriageways ([`crate::ways`] plans with them).
+pub(crate) fn plan_route(city: &PlateauCity, waypoints: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let grid = PlanGrid::new(city, waypoints, PLAN_CELL_M);
     let mut route: Vec<(f64, f64)> = Vec::new();
     for pair in waypoints.windows(2) {
-        let (start, goal) = (cell_of(pair[0]), cell_of(pair[1]));
-        let leg: Vec<(f64, f64)> = astar(w, h, &clearance, start, goal)
-            .into_iter()
-            .map(|k| center(k % w, k / w))
-            .collect();
+        let leg = grid.leg((pair[0], pair[1]), &|_, c| c >= 3.0, &|_, c| facade_cost(c));
         for p in simplify(&leg, 0.4) {
             if route.last() != Some(&p) {
                 route.push(p);
@@ -601,7 +665,8 @@ pub(crate) fn plan_route(city: &PlateauCity, waypoints: &[(f64, f64)]) -> Vec<(f
     route
 }
 
-fn astar(w: usize, h: usize, clearance: &[f64], start: usize, goal: usize) -> Vec<usize> {
+/// `costs` is each cell's cost per step into it (infinite where closed).
+fn astar(w: usize, h: usize, costs: &[f64], start: usize, goal: usize) -> Vec<usize> {
     #[derive(PartialEq)]
     struct Node(f64, usize);
     impl Eq for Node {}
@@ -642,8 +707,7 @@ fn astar(w: usize, h: usize, clearance: &[f64], start: usize, goal: usize) -> Ve
                 continue;
             }
             let n = jj as usize * w + ii as usize;
-            // Need 1.5 m to the nearest wall; prefer 4 m or more.
-            if clearance[n] < 1.5 {
+            if costs[n].is_infinite() {
                 continue;
             }
             let step = if di != 0 && dj != 0 {
@@ -651,8 +715,7 @@ fn astar(w: usize, h: usize, clearance: &[f64], start: usize, goal: usize) -> Ve
             } else {
                 1.0
             };
-            let penalty = 1.0 + 3.0 * (4.0 - clearance[n]).max(0.0);
-            let c = cost[k] + step * penalty;
+            let c = cost[k] + step * costs[n];
             if c < cost[n] {
                 cost[n] = c;
                 parent[n] = k;
@@ -672,7 +735,7 @@ fn astar(w: usize, h: usize, clearance: &[f64], start: usize, goal: usize) -> Ve
 }
 
 /// Ramer–Douglas–Peucker.
-fn simplify(points: &[(f64, f64)], tolerance: f64) -> Vec<(f64, f64)> {
+pub(crate) fn simplify(points: &[(f64, f64)], tolerance: f64) -> Vec<(f64, f64)> {
     if points.len() < 3 {
         return points.to_vec();
     }
@@ -811,6 +874,8 @@ pub(crate) struct RunReport {
     pub safety_stops: usize,
     /// Time stopped for something within 0.6 m ahead (pedestrians), s.
     pub obstacle_wait_s: f64,
+    /// Waiting for the walk signal at crossings.
+    pub signal_wait_s: f64,
     pub stopped_s: f64,
     pub clearance_m: f64,
     /// Time with a person or a vehicle within 0.5 m of the robot's centre
@@ -952,7 +1017,7 @@ pub(crate) fn run(
 ) -> RunReport {
     let (constellation, constellation_name) = constellation(&options);
     let (mut scene, model) = gnss_scene(city, options.weather.rain);
-    let street = Street::new(route, options.weather, options.seed);
+    let street = Street::new(city, route, options.weather, options.seed);
     // A large odd multiplier spreads small seeds over the whole range.
     let reseed = options.seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     let mut gnss = robot_gnss(city, &constellation, base_enu_m, reseed);
@@ -977,7 +1042,13 @@ pub(crate) fn run(
         ..RunReport::default()
     };
     let mut leg = 0;
-    let mut drive = Driver::new(options.avoid);
+    // With traffic, the robot waits for the walk signal.
+    let signals = city
+        .ways
+        .as_ref()
+        .filter(|_| options.weather.vehicles > 0)
+        .map_or(Vec::new(), |w| w.signals.clone());
+    let mut drive = Driver::new(options.avoid, route, signals);
     let mut explain = Explainer::new();
     let body = |p: Pose2d| BodyPose {
         x_m: p.x_m,
@@ -985,7 +1056,7 @@ pub(crate) fn run(
         z_m: city.ground_m(p.x_m, p.y_m) + BODY_HEIGHT_M,
         yaw_rad: p.yaw_rad,
     };
-    let timeout_s = timeout_s(route);
+    let timeout_s = timeout_s(route) + SIGNAL_CYCLE_S * drive.signals.len() as f64;
     let mut tick = 0_usize;
     let wall = std::time::Instant::now();
     let verbose = std::env::args().any(|a| a == "--verbose");
@@ -996,12 +1067,7 @@ pub(crate) fn run(
         if t > timeout_s {
             break;
         }
-        let command = drive.command(
-            route,
-            &mut leg,
-            (hybrid.pose(), hybrid.source()),
-            &mut report,
-        );
+        let command = drive.command(&mut leg, (hybrid.pose(), hybrid.source()), t, &mut report);
         let Some(command) = command else {
             report.reached = true;
             break;
@@ -1313,16 +1379,21 @@ fn follow_route(
     None
 }
 
-/// The route follower, the optional avoidance and the safety gate.
+/// The route follower, the walk signals, the optional avoidance and the
+/// safety gate.
 struct Driver {
+    route: Line,
+    signals: Vec<Signal>,
     safety: Safety,
     front_clearance_m: f64,
     avoider: Option<Avoider>,
 }
 
 impl Driver {
-    fn new(avoid: bool) -> Self {
+    fn new(avoid: bool, route: &[(f64, f64)], signals: Vec<Signal>) -> Self {
         Self {
+            route: Line::new(route.to_vec()),
+            signals,
             safety: Safety::default(),
             front_clearance_m: f64::INFINITY,
             avoider: avoid.then(Avoider::new),
@@ -1337,15 +1408,33 @@ impl Driver {
         }
     }
 
+    /// Whether the robot stands at a crossing whose walk signal is off (or
+    /// goes off too soon).
+    fn held(&self, leg: usize, estimate: Pose2d, t: f64) -> bool {
+        let (a, b) = (self.route.points[leg], self.route.points[leg + 1]);
+        let length = self.route.at_m[leg + 1] - self.route.at_m[leg];
+        let along = ((estimate.x_m - a.0) * (b.0 - a.0) + (estimate.y_m - a.1) * (b.1 - a.1))
+            / length.max(1.0e-9);
+        let s = self.route.at_m[leg] + along.clamp(0.0, length);
+        self.signals.iter().any(|signal| {
+            (0.0..0.5).contains(&(signal.route_m.0 - s))
+                && !signal.walk(t.rem_euclid(SIGNAL_CYCLE_S))
+        })
+    }
+
     /// The command for this tick (`None` at the goal).
     fn command(
         &mut self,
-        route: &[(f64, f64)],
         leg: &mut usize,
         (estimate, source): (Pose2d, LocalizationSource),
+        t: f64,
         report: &mut RunReport,
     ) -> Option<VelocityCommand2d> {
-        let mut command = follow_route(route, leg, estimate)?;
+        let mut command = follow_route(&self.route.points, leg, estimate)?;
+        if self.held(*leg, estimate, t) {
+            report.signal_wait_s += DT_S;
+            command.linear_m_s = 0.0;
+        }
         if let Some(avoider) = &self.avoider {
             command = avoider.command(command, estimate);
         }
@@ -1548,7 +1637,11 @@ mod tests {
                 clearance[j * w + i] = d.max(if blocked { 0.0 } else { 1.6 });
             }
         }
-        let path = astar(w, h, &clearance, 2 * w + 2, 2 * w + 27);
+        let costs: Vec<f64> = clearance
+            .iter()
+            .map(|&c| facade_cost(c).unwrap_or(f64::INFINITY))
+            .collect();
+        let path = astar(w, h, &costs, 2 * w + 2, 2 * w + 27);
         assert_eq!(*path.first().unwrap(), 2 * w + 2);
         assert_eq!(*path.last().unwrap(), 2 * w + 27);
         assert!(path.iter().all(|&k| clearance[k] >= 1.5));
