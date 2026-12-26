@@ -1,112 +1,117 @@
 {
   "room-orbit": {
-    "ate": 0.0708,
+    "ate": 0.0864,
     "resets": 0,
-    "scale": 0.9671
+    "scale": 0.9636
   },
   "room-walk": {
-    "ate": 0.0189,
+    "ate": 0.0226,
     "resets": 0,
-    "scale": 1.0019
-  },
-  "corridor-forward": {
-    "ate": 0.0336,
-    "resets": 0,
-    "scale": 1.0068
-  },
-  "corridor-side": {
-    "ate": 0.035,
-    "resets": 0,
-    "scale": 1.008
-  },
-  "warehouse-aisles": {
-    "ate": 0.0424,
-    "resets": 0,
-    "scale": 0.9971
-  },
-  "warehouse-high": {
-    "ate": 0.09,
-    "resets": 0,
-    "scale": 0.987
-  },
-  "street-sidewalk": {
-    "ate": 0.1828,
-    "resets": 0,
-    "scale": 1.0374
-  },
-  "room-orbit-wide-lens": {
-    "ate": 0.0598,
-    "resets": 0,
-    "scale": 0.9771
-  },
-  "room-orbit-rolling-shutter": {
-    "ate": 0.053,
-    "resets": 0,
-    "scale": 0.9803
-  },
-  "room-orbit-people": {
-    "ate": 0.0595,
-    "resets": 0,
-    "scale": 0.9726
-  },
-  "warehouse-aisles-blackout": {
-    "ate": 0.0347,
-    "resets": 0,
-    "scale": 0.9994
-  },
-  "drjohnson-walk": {
-    "ate": 0.0248,
-    "resets": 0,
-    "scale": 1.0051
-  },
-  "drjohnson-orbit": {
-    "ate": 0.0982,
-    "resets": 0,
-    "scale": 0.9296
-  },
-  "street-drive": {
-    "ate": 1.3657,
-    "resets": 0,
-    "scale": 0.9555
-  },
-  "room-orbit-phone": {
-    "ate": 0.1437,
-    "resets": 0,
-    "scale": 0.9919
-  },
-  "room-walk-phone": {
-    "ate": 0.1077,
-    "resets": 0,
-    "scale": 1.0363
-  },
-  "corridor-side-phone": {
-    "ate": 0.024,
-    "resets": 0,
-    "scale": 1.001
-  },
-  "warehouse-aisles-phone": {
-    "ate": 0.1022,
-    "resets": 0,
-    "scale": 0.9822
-  },
-  "room-walk-covered": {
-    "ate": 0.0287,
-    "resets": 3,
-    "scale": 1.0043
-  },
-  "street-drive-covered": {
-    "ate": 1.2031,
-    "resets": 3,
-    "scale": 0.964
+    "scale": 0.9973
   },
   "room-turns": {
-    "ate": 0.028,
+    "ate": 0.0295,
     "resets": 0,
-    "scale": 1.001
+    "scale": 0.9889
+  },
+  "corridor-forward": {
+    "ate": 0.0213,
+    "resets": 0,
+    "scale": 0.9976
+  },
+  "corridor-side": {
+    "ate": 0.0072,
+    "resets": 0,
+    "scale": 0.9988
+  },
+  "warehouse-aisles": {
+    "ate": 0.0745,
+    "resets": 0,
+    "scale": 0.9898
+  },
+  "warehouse-high": {
+    "ate": 0.0864,
+    "resets": 0,
+    "scale": 1.0106
+  },
+  "street-sidewalk": {
+    "ate": 0.1288,
+    "resets": 0,
+    "scale": 1.0261
+  },
+  "room-orbit-wide-lens": {
+    "ate": 0.0651,
+    "resets": 0,
+    "scale": 0.9713
+  },
+  "room-orbit-rolling-shutter": {
+    "ate": 0.0549,
+    "resets": 0,
+    "scale": 0.9837
+  },
+  "room-orbit-people": {
+    "ate": 0.092,
+    "resets": 0,
+    "scale": 0.9563
+  },
+  "warehouse-aisles-blackout": {
+    "ate": 0.0391,
+    "resets": 0,
+    "scale": 0.9996
+  },
+  "room-walk-covered": {
+    "ate": 0.0273,
+    "resets": 3,
+    "scale": 1.0006
+  },
+  "street-drive-covered": {
+    "ate": 0.8017,
+    "resets": 3,
+    "scale": 0.9775
+  },
+  "room-orbit-phone": {
+    "ate": 0.1086,
+    "resets": 0,
+    "scale": 1.0047
+  },
+  "room-walk-phone": {
+    "ate": 0.0876,
+    "resets": 0,
+    "scale": 1.0294
+  },
+  "corridor-side-phone": {
+    "ate": 0.0351,
+    "resets": 0,
+    "scale": 0.9956
+  },
+  "warehouse-aisles-phone": {
+    "ate": 0.1149,
+    "resets": 0,
+    "scale": 0.9772
   },
   "room-turns-phone-app": {
-    "ate": 0.168,
+    "ate": 0.1911,
     "resets": 0,
-    "scale": 1.133
+    "scale": 1.1575
+  },
+  "street-crowd-phone-app": {
+    "ate": 1.1048,
+    "resets": 1,
+    "scale": 1.4035
+  },
+  "drjohnson-walk": {
+    "ate": 0.0869,
+    "resets": 0,
+    "scale": 1.0203
+  },
+  "drjohnson-orbit": {
+    "ate": 0.1864,
+    "resets": 0,
+    "scale": 0.8634
+  },
+  "street-drive": {
+    "ate": 1.3893,
+    "resets": 0,
+    "scale": 0.9531
   }
 }
