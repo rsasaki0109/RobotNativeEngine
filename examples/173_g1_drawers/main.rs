@@ -43,8 +43,10 @@
 
 mod arm;
 mod camera;
+mod estimate;
 mod film;
 mod room;
+mod senses;
 mod sight;
 mod stance;
 mod task;
@@ -117,7 +119,7 @@ fn report(seed: u64, outcome: &Outcome) -> String {
     format!(
         "room {seed}: {:?} after {:.1} s, {:.1} m in {} walks within {:.1} cm of plan, {} tries again; the hand's path within {:.1} cm of \
          reach, the arm on the body for {} steps, \
-         a foot slid {:.1} cm; {} looks, off by {:.1} mm at most",
+         a foot slid {:.1} cm; {} looks, off by {:.1} mm at most; its own pelvis was off by {:.1} cm, {:.2} deg and {:.1} cm/s",
         outcome.end,
         outcome.seconds,
         outcome.walked_m,
@@ -128,7 +130,10 @@ fn report(seed: u64, outcome: &Outcome) -> String {
         outcome.touched,
         outcome.slipped_m * 100.0,
         outcome.looks,
-        outcome.misjudged_m * 1000.0
+        outcome.misjudged_m * 1000.0,
+        outcome.lost.place_m * 100.0,
+        outcome.lost.tilt_rad.to_degrees(),
+        outcome.lost.speed_m_s * 100.0
     )
 }
 
@@ -140,7 +145,7 @@ fn attempt(seed: u64, watch: &mut dyn FnMut(&Arm)) -> Outcome {
     let dir = std::env::temp_dir().join(name);
     let room = Room::new(seed);
     let scene = room.write(&dir).expect("write the room");
-    let mut arm = Arm::load(&scene, room.start());
+    let mut arm = Arm::load(&scene, room.start(), seed);
     std::fs::remove_dir_all(&dir).expect("remove the room's files");
     Errand::new(&mut arm, Eyes::new(seed), watch).run()
 }

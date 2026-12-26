@@ -17,7 +17,7 @@ pub(crate) const BASE: usize = 6;
 pub(crate) const PELVIS_M: f64 = 0.72;
 /// Links of the feet, and the middle and corners of a sole in their frame.
 const FEET: [&str; 2] = ["left_ankle_roll_link", "right_ankle_roll_link"];
-const SOLE: Vec3 = Vec3::new(0.035, 0.0, -0.035);
+pub(crate) const SOLE: Vec3 = Vec3::new(0.035, 0.0, -0.035);
 const CORNERS: [Vec3; 4] = [
     Vec3::new(-0.05, 0.025, -0.035),
     Vec3::new(-0.05, -0.025, -0.035),

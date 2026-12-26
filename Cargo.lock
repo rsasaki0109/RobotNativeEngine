@@ -1575,6 +1575,7 @@ dependencies = [
  "png",
  "rne_ai",
  "rne_core",
+ "rne_data",
  "rne_dynamics",
  "rne_ecs",
  "rne_math",
@@ -1583,6 +1584,7 @@ dependencies = [
  "rne_render_cpu",
  "rne_render_wgpu",
  "rne_robot",
+ "rne_sensor",
  "rne_wbc",
  "rne_world",
 ]

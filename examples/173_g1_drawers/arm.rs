@@ -2,7 +2,9 @@
 //! the legs' giving the torques that keep the balance, and its right hand moved
 //! along straight lines.
 
+use crate::estimate::Estimate;
 use crate::room::{frame_names, DRAWERS, ROLL, TABLE_M};
+use crate::senses::Senses;
 use crate::sight::{Limb, Seen};
 use crate::stance::{
     base_twist, heading, tilt_angles, turn, upright, Moving, Stance, BASE, PELVIS_M,
@@ -10,7 +12,7 @@ use crate::stance::{
 use g1_parkour::plant::Body;
 use g1_parkour::walk::{stand_angle, Walker};
 use rne_ai::{UrdfJointPositionTarget, UrdfSceneSim};
-use rne_core::SimDuration;
+use rne_core::{SimDuration, SimTime};
 use rne_dynamics::{center_of_mass, gravity_torque, DenseMatrix};
 use rne_ecs::Entity;
 use rne_math::{Mat4, Quat, Transform3, Vec3};
@@ -21,8 +23,12 @@ use std::rc::Rc;
 
 /// Control rate, with one physics step each.
 pub(crate) const CONTROL_HZ: f64 = 500.0;
+/// Iterations of the physics solver; with 4 the feet slowly turn on the floor.
+const SOLVER_PASSES: usize = 8;
 /// Control steps for which the legs keep their torques.
 const BALANCE_EVERY: u64 = 2;
+/// How long after a foot should be down it is taken to stand.
+const LANDS_S: f64 = 0.03;
 
 /// The hand's palm; its x points to the fingers, its y out of the palm.
 const PALM: &str = "right_hand_palm_link";
@@ -61,7 +67,10 @@ const LEGS: [&str; 12] = [
     "right_ankle_roll_link",
 ];
 /// How freely the pelvis moves and turns.
-const PELVIS: [f64; BASE] = [0.3, 0.02, 0.3, 0.02, 0.02, 0.05];
+const PELVIS: [f64; BASE] = [0.3, 0.002, 0.3, 0.002, 0.01, 0.025];
+/// How far the knees bend where nothing asks otherwise: a stretched leg
+/// carries nothing sideways and does not bend again.
+const KNEE_RAD: f64 = 0.8;
 const PELVIS_LINK: &str = "pelvis";
 /// How far an arm swings for a step, in radians per meter.
 const SWING: f64 = 1.2;
@@ -135,6 +144,15 @@ impl Reach {
     }
 }
 
+/// Largest errors of the pelvis's place, tilt and speed as the robot took them
+/// to be; its place is reckoned anew after each walk.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Lost {
+    pub(crate) place_m: f64,
+    pub(crate) tilt_rad: f64,
+    pub(crate) speed_m_s: f64,
+}
+
 /// The robot in its room.
 #[allow(missing_debug_implementations)] // It holds a whole simulation.
 pub(crate) struct Arm {
@@ -168,6 +186,16 @@ pub(crate) struct Arm {
     pub(crate) walked_m: f64,
     /// Largest distance of where the body was about to tip to from the plan.
     pub(crate) off_m: f64,
+    /// How wrong it was about its own pelvis.
+    pub(crate) lost: Lost,
+    senses: Senses,
+    estimate: Estimate,
+    /// The pelvis's center of mass in its link.
+    lever: Vec3,
+    /// The feet that stand, by the plan.
+    planted: [bool; 2],
+    /// Where they really stood when the robot stopped, in the world.
+    stood: [Vec3; 2],
     is_walking: bool,
     pub(crate) steps: u64,
     /// Control steps at whose end the right arm pressed on the rest of the
@@ -232,10 +260,10 @@ fn keep_apart(sim: &mut UrdfSceneSim) {
 
 impl Arm {
     /// Loads a room, the feet about `start`; the knees are a little bent.
-    pub(crate) fn load(scene: &Path, start: Transform3) -> Self {
+    pub(crate) fn load(scene: &Path, start: Transform3, seed: u64) -> Self {
         let mut sim = UrdfSceneSim::from_scene_path_with_solver_iterations_and_fixed_delta(
             scene,
-            4,
+            SOLVER_PASSES,
             SimDuration::from_ticks((1.0e9 / CONTROL_HZ) as u64),
         )
         .expect("load the room");
@@ -293,7 +321,10 @@ impl Arm {
                 )
             })
             .collect();
-        free.extend(LEGS.iter().map(|name| (find(name), 1.0, None)));
+        free.extend(LEGS.iter().map(|name| {
+            let rest = name.contains("knee").then_some(KNEE_RAD);
+            (find(name), 1.0, rest)
+        }));
         let chain = CHAIN.iter().zip(REST);
         free.extend(chain.map(|((name, ease), rest)| (find(name), *ease, Some(rest))));
         let fingers = FINGERS.iter().map(|name| find(name)).collect();
@@ -336,6 +367,8 @@ impl Arm {
                 .collect()
         });
         let trim = vec![0.0; free.len()];
+        let inertia = body.model.link_inertia(0).expect("pelvis");
+        let lever = inertia.center_of_mass_m;
         let stance = Stance::new(&body.model, torque_nm.clone());
         body.torque_limit_nm = torque_nm;
         let mut arm = Self {
@@ -344,6 +377,12 @@ impl Arm {
             home: start,
             walked_m: 0.0,
             off_m: 0.0,
+            lost: Lost::default(),
+            senses: Senses::new(seed, joints.len()),
+            estimate: Estimate::new(Transform3::IDENTITY, lever),
+            lever,
+            planted: [true; 2],
+            stood: [Vec3::ZERO; 2],
             is_walking: false,
             joints,
             stiffness,
@@ -391,6 +430,11 @@ impl Arm {
         assert!(self
             .sim
             .displace_named_body_m(PELVIS_LINK, place.to_array()));
+        self.stood = self.soles_now();
+        let pelvis = Vec3::new(self.q[0], self.q[1], self.q[2]);
+        let pelvis = Transform3::from_translation_rotation(pelvis, turned * upright());
+        self.estimate = Estimate::new(pelvis, self.lever);
+        self.senses.angles.copy_from_slice(&self.q[BASE..]);
     }
 
     /// Palm's place and rotation at the asked angles.
@@ -460,17 +504,38 @@ impl Arm {
         self.missed_m = self.missed_m.max(self.palm_asked().0.distance(at));
     }
 
-    /// Angles and speeds of all joints, as measured.
-    fn joints_now(&self) -> (Vec<f64>, Vec<f64>) {
-        let joints = self.joints.iter();
-        let both = joints.map(|joint| {
+    /// Feels its joints and the pelvis's motion, and works out from them where
+    /// it is.
+    fn feel(&mut self) {
+        let real = self.joints.iter().map(|joint| {
             let speed = self.sim.named_joint_velocity(joint).expect("a joint");
-            (
-                self.sim.named_joint_position(joint).expect("a joint"),
-                speed,
+            let angle = self.sim.named_joint_position(joint).expect("a joint");
+            (angle, speed)
+        });
+        self.senses.feel_joints(real);
+        let pelvis = self.body.model.link_entity(0).expect("pelvis");
+        let now = SimTime::from_ticks(self.steps * (1.0e9 / CONTROL_HZ) as u64);
+        let felt = self.senses.feel_motion(self.sim.world(), pelvis, now);
+        self.estimate.go_on(
+            felt.angular_velocity_rad_s,
+            felt.linear_acceleration_m_s2,
+            1.0 / CONTROL_HZ,
+        );
+        let kinematic = self.body.model.kinematic();
+        let mut q = vec![0.0; BASE];
+        q.extend_from_slice(&self.senses.angles);
+        let state = kinematic.forward_kinematics(&q).expect("kinematics");
+        let base = state.link_transform(pelvis).expect("pelvis");
+        let into = base.rotation.inverse();
+        let legs = self.stance.feet().map(|(name, _)| {
+            let link = kinematic.link_entity_by_name(name).expect(name);
+            let at = state.link_transform(link).expect(name);
+            Transform3::from_translation_rotation(
+                into * (at.translation - base.translation),
+                into * at.rotation,
             )
         });
-        both.unzip()
+        self.estimate.stand(legs, self.planted);
     }
 
     /// Whether it lies on the floor.
@@ -478,36 +543,33 @@ impl Arm {
         self.place(PELVIS_LINK).y < 0.5
     }
 
-    /// How the whole robot moves; its pelvis by what stands for an inertial
-    /// sensor.
-    fn moving(&self, angles: &[f64], speeds: &[f64]) -> Moving {
-        let link = self.body.model.link_entity(0).expect("pelvis");
-        let real = self.sim.named_transform(PELVIS_LINK).expect("pelvis");
-        let pose = self.pose(PELVIS_LINK);
-        let body = self.sim.world().get::<RigidBody>(link).expect("pelvis");
-        let omega = body.angular_velocity_rad_s;
-        let lever = self
-            .body
-            .model
-            .link_inertia(0)
-            .map_or(Vec3::ZERO, |inertia| {
-                real.rotation * inertia.center_of_mass_m
-            });
-        let velocity = body.linear_velocity_m_s - omega.cross(lever);
-        let into = real.rotation.inverse();
+    /// How the whole robot moves, as it takes it to.
+    fn moving(&self) -> Moving {
+        let pose = self.estimate.pelvis();
         let mut q = pose.translation.to_array().to_vec();
         q.extend(tilt_angles(pose.rotation * upright().inverse()));
-        q.extend_from_slice(angles);
-        let mut qd = (into * velocity).to_array().to_vec();
-        qd.extend((into * omega).to_array());
-        qd.extend_from_slice(speeds);
+        q.extend_from_slice(&self.senses.angles);
+        let twist = self.estimate.twist();
+        let mut qd: Vec<f64> = twist.iter().flat_map(|part| part.to_array()).collect();
+        qd.extend_from_slice(&self.senses.speeds);
         Moving { q, qd }
+    }
+
+    /// How the pelvis really moves: its place and rotation in the robot's
+    /// frame, and its speed in its own.
+    fn real_pelvis(&self) -> (Transform3, Vec3) {
+        let pose = self.pose(PELVIS_LINK);
+        let link = self.body.model.link_entity(0).expect("pelvis");
+        let body = self.sim.world().get::<RigidBody>(link).expect("pelvis");
+        let into = (self.home.rotation * pose.rotation).inverse();
+        let turning = into * body.angular_velocity_rad_s;
+        let speed = into * body.linear_velocity_m_s - turning.cross(self.lever);
+        (pose, speed)
     }
 
     /// Gives the legs the torques that keep the balance along the asked motion.
     fn stand(&mut self, before: &[f64]) {
-        let (angles, speeds) = self.joints_now();
-        let now = self.moving(&angles, &speeds);
+        let now = self.moving();
         let rates = self
             .q
             .iter()
@@ -547,8 +609,7 @@ impl Arm {
     /// holds the robot's own weight and follows the asked speed.
     fn step(&mut self, before: &[f64]) {
         for (k, (dof, _, _)) in self.free.iter().enumerate().skip(BASE + LEGS.len()) {
-            let real = self.sim.named_joint_position(&self.joints[*dof - BASE]);
-            let off = self.q[*dof] - real.expect("a joint");
+            let off = self.q[*dof] - self.senses.angles[*dof - BASE];
             self.trim[k] = (self.trim[k] + 0.03 * off).clamp(-TRIM_RAD, TRIM_RAD);
         }
         let weight = gravity_torque(&self.body.model, &self.q).expect("weight");
@@ -571,18 +632,25 @@ impl Arm {
             .step_joint_position_actuation_targets_substeps(&targets, 1)
             .expect("physics step");
         self.steps += 1;
+        self.feel();
         self.keep_score();
     }
 
     /// Watches for what must not happen.
     fn keep_score(&mut self) {
-        for (foot, at) in self.stance.feet() {
-            if self.is_walking {
-                break;
+        if !self.is_walking {
+            for (foot, at) in self.soles_now().into_iter().zip(self.stood) {
+                self.slipped_m = self.slipped_m.max(foot.distance(at));
             }
-            let off = self.place(foot) - at.translation;
-            self.slipped_m = self.slipped_m.max(off.x.hypot(off.z));
         }
+        let (real, speed) = self.real_pelvis();
+        let taken = self.estimate.pelvis();
+        let off = real.translation - taken.translation;
+        let lost = &mut self.lost;
+        lost.place_m = lost.place_m.max(off.length());
+        let tilt = (real.rotation * taken.rotation.inverse()).to_scaled_axis();
+        lost.tilt_rad = lost.tilt_rad.max(tilt.x.hypot(tilt.z));
+        lost.speed_m_s = lost.speed_m_s.max(speed.distance(self.estimate.twist()[0]));
         let points = self.sim.physics_contact_points().expect("contacts");
         let [arm, body] = &self.own;
         let own = |a: Entity, b: Entity| arm.contains(&a) && body.contains(&b);
@@ -592,6 +660,27 @@ impl Arm {
         {
             self.touched += 1;
         }
+    }
+
+    /// Where the feet really are on the floor, in the world.
+    fn soles_now(&self) -> [Vec3; 2] {
+        self.stance.feet().map(|(name, _)| {
+            let real = self.sim.named_transform(name).expect(name).translation;
+            Vec3::new(real.x, 0.0, real.z)
+        })
+    }
+
+    /// Keeps the score from where the robot takes itself to be: what it lost
+    /// on a walk is not an error in where it sees something.
+    fn start_anew(&mut self) {
+        let real = self.sim.named_transform(PELVIS_LINK).expect("pelvis");
+        let taken = self.estimate.pelvis();
+        let turned = heading(real.rotation) - heading(taken.rotation);
+        let rotation = Quat::from_rotation_y(turned);
+        let mut place = real.translation - rotation * taken.translation;
+        place.y = self.home.translation.y;
+        self.home = Transform3::from_translation_rotation(place, rotation);
+        self.stood = self.soles_now();
     }
 
     /// Walks to stand about a place, `watch`ing every step: the middle between
@@ -607,13 +696,14 @@ impl Arm {
         let held = self.q.clone();
         self.is_walking = true;
         for tick in 0..(plan.duration_s() * CONTROL_HZ) as usize {
-            let (angles, speeds) = self.joints_now();
-            let now = self.moving(&angles, &speeds);
+            let now = self.moving();
             let state = self.body.state_at(now.q, now.qd);
             let t = tick as f64 / CONTROL_HZ;
+            let airborne = [t, t - LANDS_S].map(|t| plan.foot_in_air(t));
+            self.planted = [0, 1].map(|foot| !airborne.contains(&Some(foot)));
             // An ankle alone cannot bring back a body that sways too far.
             if tick % CATCH_EVERY == 0 {
-                if !plan.is_swinging(t) {
+                if airborne[0].is_none() {
                     meant = plan.clone();
                 } else if let Some(better) = meant.catching(&state, t, CATCH_M, APART_M) {
                     plan = better;
@@ -666,9 +756,10 @@ impl Arm {
             watch(self);
         }
         self.is_walking = false;
+        self.planted = [true; 2];
         self.walked_m += to.0.length();
-        let feet = self.stance.feet().map(|(name, _)| self.pose(name));
-        self.stance.stand_on(feet);
+        self.stance.stand_on(self.estimate.feet());
+        self.start_anew();
         self.hand.0 = self.palm_asked().0;
     }
 
@@ -690,6 +781,7 @@ impl Arm {
         ));
         self.q[..3].copy_from_slice(&base.translation.to_array());
         self.q[3..BASE].copy_from_slice(&tilt_angles(base.rotation));
+        self.estimate.reframe(frame);
         let feet = self.stance.feet().map(|(_, at)| local(at));
         self.stance.stand_on(feet);
         self.hand.0 = self.palm_asked().0;
@@ -771,11 +863,11 @@ impl Arm {
     /// and heading, and the feet's places at the start.
     fn measured(&self, names: &[&str]) -> Vec<Transform3> {
         let kinematic = self.body.model.kinematic();
-        let (angles, _) = self.joints_now();
-        let pose = self.pose(PELVIS_LINK);
+        let angles = &self.senses.angles;
+        let pose = self.estimate.pelvis();
         let tilt = tilt_angles(pose.rotation * upright().inverse());
-        let mut q = self.stance.pelvis(&self.body.model, tilt, &angles).to_vec();
-        q.extend(angles);
+        let mut q = self.stance.pelvis(&self.body.model, tilt, angles).to_vec();
+        q.extend_from_slice(angles);
         let state = kinematic.forward_kinematics(&q).expect("kinematics");
         names
             .iter()

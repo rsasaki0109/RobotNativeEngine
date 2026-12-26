@@ -149,10 +149,11 @@ impl WalkPlan {
         self.knots.len() as f64 * KNOT_S
     }
 
-    /// Whether a foot is in the air at `t`.
-    pub fn is_swinging(&self, t: f64) -> bool {
-        self.step_at(t)
-            .is_some_and(|(index, into)| into >= self.steps[index].double_s)
+    /// The foot in the air at `t`: 0 is the left one.
+    pub fn foot_in_air(&self, t: f64) -> Option<usize> {
+        let (index, into) = self.step_at(t)?;
+        let step = &self.steps[index];
+        (into >= step.double_s).then_some(step.foot)
     }
 
     /// The plan with the foot now in the air put down where it catches the
