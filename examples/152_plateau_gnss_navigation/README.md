@@ -1562,7 +1562,7 @@ The calculation is right where its assumptions hold, but on real scans some
 0.3 m per axis comes from elsewhere, and hides what the walls do: one 0.34 m for
 every match explains the real errors as well (the log likelihood differs by 1).
 It is not the point cloud standing off in 2 m columns, whose best share is
-none; what it is, is open. It is steady: either half of the drive gives 0.30 m,
+none; what it is is looked into below. It is steady: either half of the drive gives 0.30 m,
 which leaves the truth outside 0-2 % of the time on the other. Only 61 of the
 real matches pass the example's checks, and they say the same. The 0.42 m was
 measured on this same drive, whose reference and mounting have errors too.
@@ -1584,6 +1584,45 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
   --wall-offsets 0.42 --scan-step 4 --export-matches target/urbannav/matches.csv
 python3 examples/152_plateau_gnss_navigation/urbannav_matches.py target/urbannav/matches.csv
 ```
+
+**Where the other 0.3 m comes from (`--by-part`).** Each part of a scan is then
+matched on its own too, from the true pose (every eighth scan, 257; off per
+axis, RMS; all returns 0.34 m):
+
+| Real returns | Off |
+|------|------|
+| without what the leaves', trunks', low or high cloud's beams return, each | 0.34-0.35 m |
+| without those whose beams should end on a building | 0.32 m |
+| without those 1 m or more nearer than the static world | 0.29 m |
+| only those whose beams should end on a building (and the ground) | 0.49 m |
+| only those whose beams should end on the point cloud (and the ground) | 0.32 m |
+
+No one thing causes it, and what the map lacks is a small part. But parts with
+no such return in common are off the same way:
+
+| Shared error per axis | Real | Simulated |
+|------|------|------|
+| buildings and point cloud | 0.28 m (0.24 to 0.32) | -0.02 m (-0.06 to 0.05) |
+| the same, best agreement instead of a match (`--by-consensus`, 128 scans) | 0.24 m (0.17 to 0.29) | 0.04 m (-0.03 to 0.07) |
+
+That is about the whole 0.3 m. The simulation, with the same matcher and beams,
+has none of it, so it is not how the matching is done. The second row looks for
+the pose where most of the scan lies within a decimetre of the map, so that a
+fence or parked cars along one kerb should not pull it, and the shift stays.
+PLATEAU and the point cloud thus largely agree with each other there, and the
+drive's reference track with neither. The shift goes with the place: on two
+visits within 2 m, 11 to 30 minutes apart, it correlates at 0.71 (0.85
+between places that far apart on one visit), and it averages under 0.1 m over
+the drive, so it is no constant offset between datums or of the mounting.
+
+Whether the track or both maps are off cannot be told from these data. If it is
+the track, a robot does not have this error and `--wall-error 0.42` alone is
+nearer the truth; if it is the maps, GNSS and LiDAR will disagree by it.
+Until that is known, `0.42,0.3` is the careful choice.
+
+Add `--by-part` (and `--by-consensus`, slow: use `--scan-step 16`) to the export
+above, or export every scan (`--scan-step 1`) for the revisits;
+`urbannav_matches.py` prints the rest.
 
 Such settings are compared on recorded runs. `--record-trace FILE` writes
 what the localizer was fed, and `--replay FILE[,FILE...] --variants

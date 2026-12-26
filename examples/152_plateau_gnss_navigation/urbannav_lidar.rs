@@ -1798,7 +1798,93 @@ fn export_walls(
     Ok(())
 }
 
-/// `--export-matches OUT [--scan-step N]`: how far off the real and the
+/// Where within 0.8 m of `at` the scan agrees with the map best
+/// ([`rne_slam::PointCloudMap::agreement`], 0.1 m wide), to 5 cm, the heading
+/// kept: unlike a match, not pulled by what stands beside mapped surfaces.
+fn consensus(map: &rne_slam::PointCloudMap, points: &[Vec3], at: Pose2d, z_m: f64) -> Pose2d {
+    let best_of = |around: Pose2d, step: f64, reach: i32| {
+        (-reach..=reach)
+            .flat_map(|i| (-reach..=reach).map(move |j| (i, j)))
+            .map(|(i, j)| {
+                let (x, y) = (step * f64::from(i), step * f64::from(j));
+                let pose = Pose2d::new(around.x_m + x, around.y_m + y, around.yaw_rad);
+                (map.agreement(points, pose, z_m, 0.1), pose)
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .map_or(around, |(_, pose)| pose)
+    };
+    best_of(best_of(at, 0.1, 8), 0.05, 1)
+}
+
+/// A return, for [`parts`].
+struct PartReturn {
+    /// In the level sensor frame.
+    at: Vec3,
+    /// What its beam should end on ([`SOURCES`]; their number for nothing).
+    source: usize,
+    /// How much farther it is than that, meters.
+    beyond_m: f64,
+    height_m: f64,
+    /// The eighth of the turn its beam points into.
+    eighth: i64,
+}
+
+/// Parts of a scan's real (or simulated) returns to match on their own, by name, for
+/// `--export-matches OUT --by-part`: without what the beams of one source
+/// ([`SOURCES`]) return, without returns the static world lacks, and disjoint
+/// halves. Each keeps the terrain's beams (they hold the height).
+fn parts(city: &PlateauCity, s: &Placed, simulated: bool) -> Vec<(String, Vec<Vec3>)> {
+    let mut sources = Sources::default();
+    let returns: Vec<PartReturn> = s
+        .beams
+        .iter()
+        .filter_map(|beam| {
+            let range = if simulated {
+                simulated_range(city, s, beam).map(|(r, _)| r)
+            } else {
+                beam.range
+                    .filter(|r| (MIN_RANGE_M..=COMPARE_RANGE_M).contains(r))
+            }?;
+            let at = beam.origin + beam.dir * range;
+            let world = rotate_z(at, s.sensor.yaw_rad);
+            let ground = city.ground_m(s.sensor.x_m + world.x, s.sensor.y_m + world.y);
+            let eighth = (beam.dir.y.atan2(beam.dir.x) / std::f64::consts::FRAC_PI_4).floor();
+            let sim = static_range(city, s, beam);
+            Some(PartReturn {
+                at,
+                source: sim.map_or(SOURCES.len(), |sim| sources.add(city, s, beam, sim)),
+                beyond_m: sim.map_or(f64::NEG_INFINITY, |(t, _)| range - t),
+                height_m: s.z_m + at.z - ground,
+                eighth: eighth as i64,
+            })
+        })
+        .collect();
+    let only = |keep: &dyn Fn(&PartReturn) -> bool| {
+        let kept: Vec<Vec3> = returns.iter().filter(|r| keep(r)).map(|r| r.at).collect();
+        lidar3d::downsample(&kept)
+    };
+    let mut parts: Vec<(String, Vec<Vec3>)> = (1..SOURCES.len() - 1)
+        .map(|k| {
+            let name = SOURCES[k].replace(',', "");
+            (format!("no {name}"), only(&|r| r.source != k))
+        })
+        .collect();
+    let mut add = |name: &str, keep: &dyn Fn(&PartReturn) -> bool| {
+        parts.push((name.to_string(), only(keep)));
+    };
+    add("no unmapped nearer", &|r| r.beyond_m > -UNMAPPED_NEARER_M);
+    add("no beyond", &|r| r.beyond_m < UNMAPPED_NEARER_M);
+    add("neither", &|r| r.beyond_m.abs() < UNMAPPED_NEARER_M);
+    add("buildings", &|r| r.source <= 1);
+    add("cloud", &|r| r.source == 0 || (2..=6).contains(&r.source));
+    add("low", &|r| r.source == 0 || r.height_m < 4.5);
+    add("high", &|r| r.source == 0 || r.height_m >= 4.5);
+    add("even eighths", &|r| r.source == 0 || r.eighth % 2 == 0);
+    add("odd eighths", &|r| r.source == 0 || r.eighth % 2 != 0);
+    parts
+}
+
+/// `--export-matches OUT [--scan-step N] [--by-part]`: how far off the real and the
 /// simulated scans' matches from the true pose are, and how far walls a metre
 /// out, and the sides of the point cloud's columns, would put them
 /// ([`rne_slam::PointCloudMap::offset_error`]), for
@@ -1813,6 +1899,8 @@ fn export_matches(
     out: &Path,
 ) -> Result<(), String> {
     let scans: Vec<&Scan> = scans.iter().step_by(scan_step()).copied().collect();
+    let by_consensus = std::env::args().any(|a| a == "--by-consensus");
+    let by_part = std::env::args().any(|a| a == "--by-part");
     let lines = |scan: &&Scan| {
         let mut s = place(city, refs, scan, mount)?;
         let tow = scan.unix_s - GPS_WEEK_START_UNIX_S;
@@ -1820,9 +1908,28 @@ fn export_matches(
             s.vehicles = street.around(city, &s, tow);
         }
         let at = s.sensor;
-        let line = |simulated: bool| {
-            let p = points(city, &s, simulated);
-            let m = map.match_scan(&p, at, s.z_m, &measuring_config())?;
+        let line = |kind: &str, p: Vec<Vec3>| {
+            // The search is slow: only the parts whose agreement tells.
+            if by_consensus
+                && !["real", "buildings", "cloud"]
+                    .iter()
+                    .any(|k| kind.ends_with(k))
+            {
+                return None;
+            }
+            let mut m = map.match_scan(&p, at, s.z_m, &measuring_config())?;
+            if by_consensus {
+                // The road is flat: it fits anywhere.
+                let standing: Vec<Vec3> = p
+                    .iter()
+                    .filter(|p| {
+                        let w = rotate_z(**p, at.yaw_rad);
+                        s.z_m + p.z - city.ground_m(at.x_m + w.x, at.y_m + w.y) > 0.3
+                    })
+                    .copied()
+                    .collect();
+                (m.pose, m.z_m) = (consensus(map, &standing, at, s.z_m), s.z_m);
+            }
             let of = |cloud: bool| {
                 let sigma = move |n| f64::from(u8::from((n >= CLOUD_SURFACES) == cloud));
                 map.offset_error(&p, &m, sigma, &measuring_config())
@@ -1854,11 +1961,22 @@ fn export_matches(
                 m.inlier_fraction,
                 f64::from(u8::from(usable(&m))),
             ];
-            let kind = if simulated { "simulated" } else { "real" };
             let values = values.map(|v| format!("{v:.7}")).join(",");
             Some(format!("{kind},{values}\n"))
         };
-        Some([line(false), line(true)])
+        let mut written = vec![
+            line("real", points(city, &s, false)),
+            line("simulated", points(city, &s, true)),
+        ];
+        if by_part {
+            for (kind, p) in parts(city, &s, true) {
+                written.push(line(&format!("simulated {kind}"), p));
+            }
+            for (kind, p) in parts(city, &s, false) {
+                written.push(line(&kind, p));
+            }
+        }
+        Some(written)
     };
     let workers = std::thread::available_parallelism().map_or(1, usize::from);
     let written: Vec<String> = std::thread::scope(|scope| {

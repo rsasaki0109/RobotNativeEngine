@@ -6,7 +6,10 @@ far its match from the true pose is off, and how far walls a metre out would
 put it, and the sides of the point cloud's 2 m columns. Prints, for the real and the simulated scans, the errors in three
 groups by the error foretold, the rank correlation of the two, the offsets of
 walls and cloud and the rest that explain them best, and how often the truth lies
-outside the 99.7 % ellipse. Needs numpy.
+outside the 99.7 % ellipse. With `--by-part` in the export it adds how far each
+part of the scans is off on its own and the error that parts without a point in
+common share; with every scan exported, whether the error comes back when the
+drive does. Needs numpy.
 """
 
 import argparse
@@ -107,6 +110,50 @@ def report(name, m, wall_sigma, rest):
               f"outside on the other half {o:.0f} %")
 
 
+def rms(v):
+    return np.sqrt(np.mean(v**2))
+
+
+def both(a, b):
+    """Errors (east, north) of two kinds in the scans that have both within 1.5 m."""
+    _, i, j = np.intersect1d(a["tow_s"], b["tow_s"], return_indices=True)
+    da, db = (np.stack([m["dx"][k], m["dy"][k]], 1) for m, k in [(a, i), (b, j)])
+    ok = (np.hypot(*da.T) < 1.5) & (np.hypot(*db.T) < 1.5)
+    return da[ok], db[ok]
+
+
+def shared(name, a, b, stretch):
+    """Prints the error per axis that two sets of matches have in common."""
+    if len(a) < 10:
+        return
+    root = lambda v: np.sign(v) * np.sqrt(abs(v))
+    common = lambda i: np.mean(a[i] * b[i])
+    groups = np.array_split(np.arange(len(a)), max(len(a) // stretch, 2))
+    rng = np.random.default_rng(0)
+    draws = [common(np.concatenate([groups[k] for k in rng.integers(len(groups), size=len(groups))]))
+             for _ in range(400)]
+    lo, hi = np.percentile(draws, [5, 95])
+    print(f"  {name}: {rms(a):.2f} and {rms(b):.2f} m per axis, {root(common(slice(None))):+.2f} m "
+          f"shared ({root(lo):+.2f} to {root(hi):+.2f}), "
+          f"correlation {common(slice(None)) / (rms(a) * rms(b)):.2f}, {len(a)} pairs")
+
+
+def revisits(m, within_m=2.0, after_s=120.0):
+    """Errors at a place and at the same place on a later visit the same way."""
+    t, x, y = m["tow_s"], m["x"], m["y"]
+    d = np.stack([m["dx"], m["dy"]], 1)
+    ok = np.hypot(*d.T) < 1.5
+    pairs = []
+    for i in np.flatnonzero(ok):
+        far = np.hypot(x - x[i], y - y[i])
+        c = np.flatnonzero(ok & (t > t[i] + after_s) & (far < within_m)
+                           & (np.cos(m["yaw"] - m["yaw"][i]) > 0.8))
+        if len(c):
+            pairs.append((i, c[np.argmin(far[c])]))
+    i, j = np.array(pairs, int).reshape(-1, 2).T
+    return d[i], d[j]
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("matches")
@@ -115,13 +162,27 @@ def main():
     a = p.parse_args()
     with open(a.matches, newline="") as f:
         rows = list(csv.DictReader(f))
+    kinds = {kind: {k: np.array([float(r[k]) for r in rows if r["kind"] == kind])
+                    for k in rows[0] if k != "kind"}
+             for kind in dict.fromkeys(r["kind"] for r in rows)}
     for kind in ["real", "simulated"]:
-        mine = [r for r in rows if r["kind"] == kind]
-        m = {k: np.array([float(r[k]) for r in mine]) for k in rows[0] if k != "kind"}
+        if kind not in kinds:
+            continue
+        m = kinds[kind]
         report(f"{kind}, all", m, a.wall_error, a.rest)
         used = m["usable"] > 0
         if 30 <= used.sum() < len(used):
             report(f"{kind}, usable", {k: v[used] for k, v in m.items()}, a.wall_error, a.rest)
+    others = [k for k in kinds if k not in ("real", "simulated")]
+    if others:
+        print("parts of the scans on their own, off per axis (RMS):")
+    for k in others:
+        print(f"  {k}: {rms(np.hypot(kinds[k]['dx'], kinds[k]['dy'])) / np.sqrt(2):.2f} m")
+    for a, b in [("buildings", "cloud"), ("low", "high"), ("even eighths", "odd eighths")]:
+        for of in ["", "simulated "]:
+            if of + a in kinds and of + b in kinds:
+                shared(f"{of}{a} / {b}", *both(kinds[of + a], kinds[of + b]), 8)
+    shared("two visits within 2 m", *revisits(kinds["real"]), 10)
 
 
 if __name__ == "__main__":

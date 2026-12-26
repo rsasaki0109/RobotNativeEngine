@@ -265,6 +265,22 @@ impl PointCloudMap {
         })
     }
 
+    /// How well a scan lies on the map at a pose, without moving it: the mean
+    /// over its points of `exp(-r² / 2 width_m²)`, `r` being the distance to
+    /// the nearest map point's surface. Points a few widths off count for
+    /// nothing, so its peak is where most of the scan agrees, whatever stands
+    /// beside the mapped surfaces.
+    pub fn agreement(&self, points_sensor: &[Vec3], pose: Pose2d, z_m: f64, width_m: f64) -> f64 {
+        let state = [pose.x_m, pose.y_m, z_m, pose.yaw_rad];
+        let config = PointCloudMatchConfig::default();
+        let sum: f64 = points_sensor
+            .iter()
+            .filter_map(|p| self.correspond(*p, state, &config))
+            .map(|(_, _, r, _)| (-0.5 * (r / width_m).powi(2)).exp())
+            .sum();
+        sum / points_sensor.len().max(1) as f64
+    }
+
     /// A scan point's nearest map point within reach, the residual's
     /// Jacobian over (x, y, z, yaw), the residual and its Huber weight.
     fn correspond(
@@ -570,6 +586,22 @@ mod tests {
             }
         }
         out
+    }
+
+    #[test]
+    fn agreement_peaks_at_the_truth_beside_clutter() {
+        let (points, normals) = street(true);
+        let map = PointCloudMap::new(&points, &normals, 1.0).unwrap();
+        let mut seen = scan(true, 0.0, 0.0, 1.0);
+        // A fence half a metre before the south wall, on the south side only.
+        let fence: Vec<Vec3> = seen
+            .iter()
+            .filter(|p| p.y < -5.9)
+            .map(|p| *p + Vec3::new(0.0, 0.5, 0.0))
+            .collect();
+        seen.extend(fence);
+        let at = |y: f64| map.agreement(&seen, Pose2d::new(0.0, y, 0.0), 1.0, 0.1);
+        assert!(at(0.0) > at(0.1) && at(0.0) > at(-0.1) && at(0.0) > at(-0.5));
     }
 
     #[test]
