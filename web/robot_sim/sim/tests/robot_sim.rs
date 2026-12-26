@@ -833,6 +833,46 @@ fn it_takes_a_bottle_from_the_side() {
 }
 
 #[test]
+fn it_pushes_a_box_round_whose_narrow_side_it_cannot_get_to() {
+    // The box points its narrow sides at the wall behind the desk, and over the desk.
+    let took = std::thread::scope(|scope| {
+        let runs = [7, 8].map(|seed| {
+            scope.spawn(move || takes(&mut household(seed, [7.0, 2.7, 0.4]), "snack box", 120.0))
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    assert_eq!(took, [true, true]);
+}
+
+#[test]
+fn it_searches_the_office_without_going_back_and_forth() {
+    // The paper cup is in a room at the other end.
+    let found_s = std::thread::scope(|scope| {
+        let runs = [1, 2, 4].map(|seed| {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    place: Place::Office,
+                    things: Things::Household,
+                    start: Some([4.6, 3.4, -1.57]),
+                    ..Options::default()
+                });
+                settle(&mut sim, 1.0);
+                let item = sim.perception.index("paper cup").unwrap();
+                sim.start_job(Job::Pick { item });
+                while sim.manip.as_ref().unwrap().stage == Stage::Searching && sim.time_s() < 400.0
+                {
+                    sim.step();
+                }
+                sim.time_s()
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    assert!(found_s.iter().all(|&s| s < 330.0), "{found_s:?}");
+}
+
+#[test]
 fn all_the_strength_of_the_fingers_crushes_a_paper_cup() {
     let mut sim = household(51, [1.4, 1.2, 0.3]);
     assert!(takes(&mut sim, "paper cup", 120.0));

@@ -54,6 +54,13 @@ const FACE_TOLERANCE_M: f64 = 0.04;
 const STALL_S: f64 = 12.0;
 /// Waiting for the way to open again is counted apart, and has failed after this long.
 const SHUT_STALL_S: f64 = 30.0;
+/// So far from where it got stuck in a narrow way it is through.
+const THROUGH_M: f64 = 1.0;
+/// It explores where it would see at least so much more, and through narrow ways only a room.
+const LEAST_GAIN_M2: f64 = 0.3;
+const ROOM_GAIN_M2: f64 = 2.0;
+/// Not further than this from where it was for a while, it is stuck.
+const STUCK_M: f64 = 0.3;
 const PROGRESS_M: f64 = 0.05;
 const DETOUR_M: f64 = 1.0;
 const MAX_DETOURS: u32 = 4;
@@ -140,11 +147,36 @@ const TOP_LOW_M: f32 = 0.3;
 const TOP_HIGH_M: f32 = 1.0;
 const TOP_FROM_M: f32 = 0.15;
 /// From nearer than this what stands there is told apart.
-const TOP_VIEW_M: f32 = 1.7;
+const TOP_VIEW_M: f32 = 1.5;
 /// So many cells of a top not looked at in a 7 × 7 window, its edge for one, are worth a look.
 const UNVIEWED_TOP: usize = 5;
-/// It goes so much further to look at the top of a table than at that of something else, or the floor.
-const NO_TABLE_M: f64 = 4.0;
+/// So many cells of floor not looked at in such a window are.
+const UNVIEWED_FLOOR: usize = 30;
+/// What a cell of the top of something else than a table, and what four by four cells of floor are
+/// worth, of what two by two cells of a table's top are.
+const OTHER_TOP_WORTH: f64 = 0.25;
+const FLOOR_WORTH: f64 = 0.5;
+/// It looks from a grid of so many cells, in so many directions, at what is this far to each side
+/// and between so near and so far; and a look costs as much as driving this far.
+const VIEW_FROM_CELLS: isize = 5;
+const VIEW_TURNS: usize = 24;
+const VIEW_HALF_RAD: f64 = 0.45;
+const VIEW_NEAR_M: f64 = 0.5;
+const VIEW_TOP_M: f64 = 1.3;
+const VIEW_FLOOR_M: f64 = 1.6;
+const VIEW_COST_M: f64 = 2.0;
+/// Something that may be what it searches for is worth so much, seen from so near.
+const HINT_WORTH: f64 = 100.0;
+const VIEW_HINT_M: f64 = 1.2;
+
+/// Somewhere left to search.
+struct Unviewed {
+    cell: GridCoord,
+    at: Vec3,
+    /// It has to be seen from nearer than this.
+    far_m: f64,
+    worth: f64,
+}
 
 /// The height of a table top not seen itself is that of its rim: of at least this many cells
 /// seen within this distance.
@@ -242,6 +274,13 @@ pub struct Autonomy {
     looking: bool,
     /// The way there is planned and driven at [`TIGHT_MARGIN_M`].
     tight: bool,
+    /// Exploring, it got stuck here, in a narrow way: it goes on with the least margin until it is through.
+    squeezed_at: Option<Pose2d>,
+    /// It explores what only narrow ways lead to: there is nothing else left.
+    through_narrow: bool,
+    /// Where it is while it explores, and how long it has not got away from there.
+    stood_at: Option<Pose2d>,
+    stood_s: f64,
     /// The last [`Autonomy::approach`] led out by a way that needs that.
     narrow_way: bool,
     /// The pose the base has pulled in to, from [`PULL_IN_M`] back, or is pulling in to.
@@ -355,7 +394,7 @@ impl Autonomy {
             state: NavState::Idle,
             path: None,
             replan_in: 0.0,
-            explorer: Explorer::new(explorer_config()),
+            explorer: Explorer::new(explorer_config(MARGIN_M, LEAST_GAIN_M2)),
             dwa: DwaPlanner::new(DwaConfig {
                 max_linear_m_s: MAX_SPEED,
                 min_linear_m_s: 0.0,
@@ -385,6 +424,10 @@ impl Autonomy {
             short_s: 0.0,
             looking: false,
             tight: false,
+            squeezed_at: None,
+            through_narrow: false,
+            stood_at: None,
+            stood_s: 0.0,
             narrow_way: false,
             pulled_in: None,
             pull_s: 0.0,
@@ -916,30 +959,7 @@ impl Autonomy {
         let (w, h) = (costmap.width(), costmap.height());
         let start = free_near(&costmap, Vec3::new(estimate.x_m, estimate.y_m, 0.0), 0.6)?;
         let start = costmap.world_to_grid(start)?;
-        // Driving distance in cells to every cell the base can get to.
-        let mut dist = vec![u32::MAX; w * h];
-        dist[start.y as usize * w + start.x as usize] = 0;
-        let mut queue = std::collections::VecDeque::from([start]);
-        while let Some(c) = queue.pop_front() {
-            let d = dist[c.y as usize * w + c.x as usize];
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let n = GridCoord {
-                    x: c.x + dx,
-                    y: c.y + dy,
-                };
-                if n.x < 0 || n.y < 0 || n.x >= w as isize || n.y >= h as isize {
-                    continue;
-                }
-                let i = n.y as usize * w + n.x as usize;
-                let passable = costmap
-                    .cost_at(n)
-                    .is_some_and(|v| v < rne_nav::COST_INSCRIBED);
-                if dist[i] == u32::MAX && passable {
-                    dist[i] = d + 1;
-                    queue.push_back(n);
-                }
-            }
-        }
+        let dist = driving_cells(&costmap, start);
         let mut best: Option<(f64, Pose2d)> = None;
         for &r in radii {
             for k in 0..48 {
@@ -990,23 +1010,117 @@ impl Autonomy {
         Some(best.map(|(_, p)| p))
     }
 
-    /// The nearest patch of known floor the depth camera has not looked at yet, or top of a table that
-    /// it has only seen the edge of, as a map point: somewhere left to search. Patches smaller than `min_cells` unseen cells in a
-    /// 7 × 7 window are ignored.
-    pub fn unviewed(&mut self, min_cells: usize) -> Option<Vec3> {
-        self.unviewed_within(min_cells, f64::INFINITY)
+    /// Where to look next, and what at: the pose from which it sees the most, for the way there, of the
+    /// known floor the depth camera has not looked at yet and of the tops of tables that it has only
+    /// seen the edge of. Without `floor` only the tops, and from no further away than `most_m`. At
+    /// `hints` may be what it searches for, that likely. None if it would see less than `least`.
+    pub fn next_view(
+        &mut self,
+        floor: bool,
+        most_m: f64,
+        hints: &[([f64; 2], f64)],
+        least: f64,
+    ) -> Option<(Pose2d, Vec<GridCoord>, Vec<[f64; 2]>)> {
+        self.refresh();
+        let mut left = self.unviewed(floor);
+        for (h, chance) in hints {
+            let at = Vec3::new(h[0], h[1], 0.0);
+            left.extend(self.merged.world_to_grid(at).map(|cell| Unviewed {
+                cell,
+                at,
+                far_m: VIEW_HINT_M,
+                worth: HINT_WORTH * chance,
+            }));
+        }
+        let estimate = self.estimate;
+        let costmap = self.costmap()?.clone();
+        let start = free_near(&costmap, Vec3::new(estimate.x_m, estimate.y_m, 0.0), 0.6)?;
+        let dist = driving_cells(&costmap, costmap.world_to_grid(start)?);
+        let w = costmap.width();
+        let mut best: Option<(f64, Pose2d, Vec<GridCoord>)> = None;
+        for (i, &d) in dist.iter().enumerate() {
+            let c = coord(i, w);
+            if d == u32::MAX || c.x % VIEW_FROM_CELLS != 0 || c.y % VIEW_FROM_CELLS != 0 {
+                continue;
+            }
+            let away = d as f64 * RESOLUTION_M;
+            if away > most_m {
+                continue;
+            }
+            let from = costmap.grid_to_world(c);
+            let near: Vec<&Unviewed> = (left.iter())
+                .filter(|u| {
+                    let r = (u.at.x - from.x).hypot(u.at.y - from.y);
+                    r > VIEW_NEAR_M && r < u.far_m
+                })
+                .collect();
+            let over = away + VIEW_COST_M;
+            let worth = |all: f64| best.as_ref().is_none_or(|(b, ..)| all / over > *b);
+            if near.is_empty() || !worth(near.iter().map(|u| u.worth).sum()) {
+                continue;
+            }
+            let seen: Vec<(f64, &Unviewed)> = (near.into_iter())
+                .filter(|u| self.within_reach(from, u.at))
+                .map(|u| ((u.at.y - from.y).atan2(u.at.x - from.x), u))
+                .collect();
+            for k in 0..VIEW_TURNS {
+                let yaw = wrap(k as f64 * std::f64::consts::TAU / VIEW_TURNS as f64);
+                let there = || (seen.iter()).filter(|(a, _)| wrap(a - yaw).abs() < VIEW_HALF_RAD);
+                let score = there().map(|(_, u)| u.worth).sum::<f64>() / over;
+                if score > 0.0
+                    && score * over >= least
+                    && best.as_ref().is_none_or(|(b, ..)| score > *b)
+                {
+                    let pose = Pose2d::new(from.x, from.y, yaw);
+                    best = Some((score, pose, there().map(|(_, u)| u.cell).collect()));
+                }
+            }
+        }
+        let (_, pose, cells) = best?;
+        let hinted = (hints.iter().map(|(at, _)| *at))
+            .filter(|h| {
+                let cell = self.merged.world_to_grid(Vec3::new(h[0], h[1], 0.0));
+                cell.is_some_and(|c| cells.contains(&c))
+            })
+            .collect();
+        Some((pose, cells, hinted))
     }
 
-    /// The same, no further away than `most_m`.
-    pub fn unviewed_within(&mut self, min_cells: usize, most_m: f64) -> Option<Vec3> {
-        self.refresh();
+    /// The share of `cells` it has still not looked at.
+    pub fn still_unviewed(&self, cells: &[GridCoord]) -> f64 {
+        let w = self.obstacles.width();
+        let left = (cells.iter())
+            .filter(|c| {
+                let i = c.y as usize * w + c.x as usize;
+                let top = (TOP_LOW_M..TOP_HIGH_M).contains(&self.heights[i]);
+                !if top { self.topped[i] } else { self.viewed[i] }
+            })
+            .count();
+        left as f64 / cells.len().max(1) as f64
+    }
+
+    /// Stops searching at `cells`, which it cannot get to see.
+    pub fn give_up_on(&mut self, cells: &[GridCoord]) {
+        let (w, h) = (
+            self.obstacles.width() as isize,
+            self.obstacles.height() as isize,
+        );
+        for c in cells {
+            for y in (c.y - 2).max(0)..=(c.y + 2).min(h - 1) {
+                for x in (c.x - 2).max(0)..=(c.x + 2).min(w - 1) {
+                    self.viewed[(y * w + x) as usize] = true;
+                    self.topped[(y * w + x) as usize] = true;
+                }
+            }
+        }
+    }
+
+    /// What it has not looked at yet and is worth a look, one cell in some.
+    fn unviewed(&self, floor: bool) -> Vec<Unviewed> {
         let grid = &self.merged;
         let (w, h) = (grid.width(), grid.height());
         let open: Vec<bool> = (0..w * h)
-            .map(|i| !self.viewed[i] && grid.is_free(coord(i, w)))
-            .collect();
-        let tops: Vec<bool> = (self.heights.iter().zip(&self.topped))
-            .map(|(h, seen)| (TOP_LOW_M..TOP_HIGH_M).contains(h) && !seen)
+            .map(|i| floor && !self.viewed[i] && grid.is_free(coord(i, w)))
             .collect();
         // Walls and the fronts of cupboards, of which it may have seen the lower part only.
         let walls = self.slam.grid();
@@ -1021,20 +1135,17 @@ impl Autonomy {
                 })
             })
         };
-        let tops: Vec<bool> = (tops.iter().enumerate())
-            .map(|(i, &top)| top && !wall(i))
+        let tops: Vec<bool> = (0..w * h)
+            .map(|i| {
+                let top = (TOP_LOW_M..TOP_HIGH_M).contains(&self.heights[i]);
+                top && !self.topped[i] && !wall(i)
+            })
             .collect();
-        let here = grid.world_to_grid(Vec3::new(self.estimate.x_m, self.estimate.y_m, 0.0))?;
-        let mut best: Option<(f64, GridCoord)> = None;
-        for y in 3..h.saturating_sub(3) {
-            for x in 3..w.saturating_sub(3) {
+        let mut left = Vec::new();
+        for y in (3..h.saturating_sub(3)).step_by(2) {
+            for x in (3..w.saturating_sub(3)).step_by(2) {
                 let top = tops[y * w + x];
-                if !open[y * w + x] && !top {
-                    continue;
-                }
-                let c = coord(y * w + x, w);
-                let away = RESOLUTION_M * ((c.x - here.x) as f64).hypot((c.y - here.y) as f64);
-                if away > most_m || best.is_some_and(|(b, _)| away >= b) {
+                if !top && (!open[y * w + x] || x % 4 != 3 || y % 4 != 3) {
                     continue;
                 }
                 let (mut n, mut high, mut seen, mut under) = (0, false, 0, 0);
@@ -1049,22 +1160,28 @@ impl Autonomy {
                 }
                 // A wall, or a cupboard, has no top to look at; and beside what it has seen from
                 // above it is only the front.
-                let worth = if top {
-                    n >= UNVIEWED_TOP && !high && seen < UNVIEWED_TOP
+                let worth = if !top {
+                    f64::from(u8::from(n >= UNVIEWED_FLOOR)) * FLOOR_WORTH
+                } else if n < UNVIEWED_TOP || high || seen >= UNVIEWED_TOP {
+                    0.0
+                } else if 2 * under >= n {
+                    // The LiDAR sees beneath a table, but not beneath a bed or a sofa.
+                    1.0
                 } else {
-                    n >= min_cells
+                    OTHER_TOP_WORTH
                 };
-                // The LiDAR sees beneath a table, but not beneath a bed or a sofa.
-                let table = top && 2 * under >= n;
-                // Rather where there is much of it to see.
-                let share = if table { n as f64 / 49.0 } else { 0.0 };
-                let cost = away + NO_TABLE_M * (1.0 - share);
-                if worth && best.is_none_or(|(b, _)| cost < b) {
-                    best = Some((cost, c));
+                if worth > 0.0 {
+                    let cell = coord(y * w + x, w);
+                    left.push(Unviewed {
+                        cell,
+                        at: grid.grid_to_world(cell),
+                        far_m: if top { VIEW_TOP_M } else { VIEW_FLOOR_M },
+                        worth,
+                    });
                 }
             }
         }
-        best.map(|(_, c)| grid.grid_to_world(c))
+        left
     }
 
     /// Forgets what the depth camera has looked at, to search everywhere again.
@@ -1072,27 +1189,6 @@ impl Autonomy {
         self.viewed.fill(false);
         self.topped.fill(false);
         self.view_m = LOOK_AGAIN_M;
-    }
-
-    /// Stops searching around map point `at`: marks it looked at within `radius_m`.
-    pub fn give_up_on(&mut self, at: Vec3, radius_m: f64) {
-        let Some(centre) = self.obstacles.world_to_grid(at) else {
-            return;
-        };
-        let r = (radius_m / RESOLUTION_M).ceil() as isize;
-        let (w, h) = (
-            self.obstacles.width() as isize,
-            self.obstacles.height() as isize,
-        );
-        for dy in -r..=r {
-            for dx in -r..=r {
-                let (x, y) = (centre.x + dx, centre.y + dy);
-                if dx * dx + dy * dy <= r * r && x >= 0 && y >= 0 && x < w && y < h {
-                    self.viewed[(y * w + x) as usize] = true;
-                    self.topped[(y * w + x) as usize] = true;
-                }
-            }
-        }
     }
 
     /// Whether nothing stands between a base at map point `from` and `to` that the arm would have
@@ -1318,7 +1414,10 @@ impl Autonomy {
         self.set_tight(false);
         self.done_count = 0;
         self.arrived = false;
-        self.explorer = Explorer::new(explorer_config());
+        self.squeezed_at = None;
+        self.through_narrow = false;
+        self.stood_at = None;
+        self.explorer = Explorer::new(explorer_config(MARGIN_M, LEAST_GAIN_M2));
         self.state = if self.task == Task::Idle {
             NavState::Idle
         } else {
@@ -1411,6 +1510,37 @@ impl Autonomy {
                 });
             }
         }
+        if let Task::Explore = self.task {
+            let at = self.estimate;
+            let away = |from: &Pose2d| (from.x_m - at.x_m).hypot(from.y_m - at.y_m);
+            if self
+                .squeezed_at
+                .as_ref()
+                .is_some_and(|from| away(from) > THROUGH_M)
+            {
+                self.squeezed_at = None;
+            }
+            if self
+                .stood_at
+                .as_ref()
+                .is_none_or(|from| away(from) > STUCK_M)
+            {
+                self.stood_at = Some(at);
+                self.stood_s = 0.0;
+            }
+            self.stood_s += dt;
+            if self.stood_s > STALL_S {
+                self.stood_at = None;
+                self.replan_in = 0.0;
+                if self.squeezed_at.replace(at).is_some() {
+                    // Not that way either: what it knows by now has to do.
+                    self.squeezed_at = None;
+                    self.path = None;
+                    self.state = NavState::Explored;
+                    return (0.0, 0.0);
+                }
+            }
+        }
         if self.recovery_s > 0.0 {
             self.recovery_s -= dt;
             self.state = NavState::Recovering;
@@ -1423,7 +1553,8 @@ impl Autonomy {
         self.replan_in -= dt;
         if self.replan_in <= 0.0 || (self.path.is_none() && self.shut.is_empty()) {
             self.replan_in = REPLAN_S;
-            self.set_tight(false);
+            let exploring = self.task == Task::Explore && self.through_narrow;
+            self.set_tight(exploring || self.squeezed_at.is_some());
             let mut planned = self.replan();
             let narrow = match self.task {
                 Task::GoTo { face, .. } => !face || self.narrow_way,
@@ -1478,6 +1609,15 @@ impl Autonomy {
                         // frontier can hide behind the robot until it turns.
                         self.done_count += 1;
                         self.path = None;
+                        if self.done_count >= 3 && !self.through_narrow {
+                            // Maybe the map has a doorway a few centimetres too narrow.
+                            self.through_narrow = true;
+                            self.done_count = 2;
+                            self.explorer =
+                                Explorer::new(explorer_config(TIGHT_MARGIN_M, ROOM_GAIN_M2));
+                            self.replan_in = 0.0;
+                            return (0.0, 0.0);
+                        }
                         if self.done_count >= 3 {
                             self.state = NavState::Explored;
                             return (0.0, 0.0);
@@ -2017,7 +2157,7 @@ fn costmap_config(margin_m: f64) -> CostmapConfig {
     }
 }
 
-fn explorer_config() -> ExplorerConfig {
+fn explorer_config(margin_m: f64, min_gain_m2: f64) -> ExplorerConfig {
     ExplorerConfig {
         frontier: FrontierConfig {
             min_cluster_cells: 8,
@@ -2027,14 +2167,43 @@ fn explorer_config() -> ExplorerConfig {
             fov_rad: std::f64::consts::TAU,
             rays: 180,
         },
-        costmap: costmap_config(MARGIN_M),
+        costmap: costmap_config(margin_m),
         policy: ScorePolicy::InformationGain {
             distance_weight: 4.0,
         },
-        min_gain_m2: 0.3,
+        min_gain_m2,
         switch_margin: 0.5,
         hysteresis_radius_m: 1.0,
         escape_radius_m: 0.4,
         viewpoint_standoff_m: 0.0,
     }
+}
+
+/// Driving distance in cells from `start` to every cell the base can get to; the others have the most.
+fn driving_cells(costmap: &rne_nav::Costmap, start: GridCoord) -> Vec<u32> {
+    let (w, h) = (costmap.width(), costmap.height());
+    let mut dist = vec![u32::MAX; w * h];
+    dist[start.y as usize * w + start.x as usize] = 0;
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some(c) = queue.pop_front() {
+        let d = dist[c.y as usize * w + c.x as usize];
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let n = GridCoord {
+                x: c.x + dx,
+                y: c.y + dy,
+            };
+            if n.x < 0 || n.y < 0 || n.x >= w as isize || n.y >= h as isize {
+                continue;
+            }
+            let i = n.y as usize * w + n.x as usize;
+            let passable = costmap
+                .cost_at(n)
+                .is_some_and(|v| v < rne_nav::COST_INSCRIBED);
+            if dist[i] == u32::MAX && passable {
+                dist[i] = d + 1;
+                queue.push_back(n);
+            }
+        }
+    }
+    dist
 }

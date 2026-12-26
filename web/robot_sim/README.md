@@ -120,13 +120,14 @@ controls.
     60 %. A mistake is put right by looking on, and what is no longer where it was is
     forgotten. The page shows how sure the robot is. Up close, the hand camera
     fits a cube's top face: its centre, and the turn of its sides.
-  - **Search:** turn on the spot, explore, then visit the patches of floor the
-    camera has not looked at yet. While searching, the arm holds the hand
+  - **Search:** turn on the spot, look on the tables close by, explore, then look
+    wherever the camera has not looked yet. While searching, the arm holds the hand
     camera high (*scan* pose), so it sees over table tops, which the base's
-    camera, 30 cm above the floor, cannot. The tops of tables within
-    3 m come first, twice for what is over 8 cm high. After exploring, it rather goes to a
-    large top with floor under it, a table, than to a bed or what is left of the floor. A top
-    counts as looked at from within 1.7 m.
+    camera, 30 cm above the floor, cannot. Each time the robot goes to the pose from which it
+    sees the most for the way it has to drive there, around the walls: a table's top, with
+    floor under it, counts more than a bed or the floor, and more still something that may be
+    what it searches for. Exploring, it stops at tables on its way. A top counts as looked at
+    from within 1.5 m, and a look takes at least a second.
   - **Approach:** the base pose to work from is chosen by driving distance,
     among poses facing the object from which the arm reaches it with a 4 cm
     margin, and from which the upper arm and forearm clear every surface the
@@ -161,7 +162,9 @@ controls.
     stands where they go down. Or from the side, with the hand level: what is
     too tall, or stands too high, to be reached from above. A bottle is rather
     taken from the side than by its neck. If one way fails, or the thing slips
-    away, the robot tries another, from another place.
+    away, the robot tries another, from another place. When the base cannot get to where the
+    narrow side of a box points, because of a wall, one open finger pushes the far end of the box
+    a few centimetres on, low down, until it has turned.
   - **By feel:** the fingers close with 5 N. As the thing is lifted, they squeeze
     as hard as its pull at the pads needs at the friction they assume, half as
     much more to be safe, and assume less whenever it slides.
@@ -518,6 +521,8 @@ The tests (`sim/tests/robot_sim.rs`) check that:
   people to a cubicle, and nobody kicks it away;
 - a run repeats exactly;
 - the depth camera never sees the robot;
+- a box whose narrow side points at a wall gets pushed round and taken;
+- searching the office, the robot does not go back and forth;
 - exploring, the robot takes nothing for a thing that it is not.
 
 `build.sh` does not run wasm-opt, because binaryen 108 breaks wasm-bindgen's

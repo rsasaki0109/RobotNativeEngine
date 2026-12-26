@@ -1,0 +1,2 @@
+- `web/robot_sim`: exploring, the robot no longer stays in front of a narrow doorway, or leaves out the rooms behind one.
+- `web/robot_sim`: single pixels at the edge of what the hand holds no longer block the robot's way.
