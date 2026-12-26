@@ -19,6 +19,7 @@ mod release_artifacts;
 mod release_exit;
 mod release_readiness;
 mod task_scale;
+mod web_locks;
 
 pub(crate) use rne_asset_cli::failure_capsule;
 
@@ -2718,12 +2719,14 @@ fn ci() -> anyhow::Result<()> {
     behavior_ci(&mut std::iter::empty::<String>())
 }
 
-/// Formatting, dependency boundaries, and Clippy.
+/// Formatting, dependency boundaries, browser lock files, and Clippy.
 fn ci_lint() -> anyhow::Result<()> {
     run_step("cargo fmt --all -- --check")?;
     lint_boundaries()?;
     let fragments = changelog::collect_fragments(&workspace_root()?.join(changelog::FRAGMENT_DIR))?;
     println!("changelog: {} fragment(s) valid", fragments.len());
+    let web_crates = web_locks::check(&workspace_root()?)?;
+    println!("web lock files: {web_crates} up to date");
     run_step("cargo clippy --locked --workspace --all-targets -- -D warnings")
 }
 
