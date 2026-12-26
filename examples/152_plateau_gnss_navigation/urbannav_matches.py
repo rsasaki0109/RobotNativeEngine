@@ -9,7 +9,9 @@ walls and cloud and the rest that explain them best, and how often the truth lie
 outside the 99.7 % ellipse. With `--by-part` in the export it adds how far each
 part of the scans is off on its own and the error that parts without a point in
 common share; with every scan exported, whether the error comes back when the
-drive does. Needs numpy.
+drive does. `--rtk` takes the RTK solutions of the drive's own receiver
+(`--urbannav-rtk DIR --real --export-solutions OUT`) and says whether they side
+with the reference track or with the matches. Needs numpy.
 """
 
 import argparse
@@ -154,11 +156,56 @@ def revisits(m, within_m=2.0, after_s=120.0):
     return d[i], d[j]
 
 
+def with_rtk(kinds, path, clock_s):
+    """Prints whether RTK fixed solutions side with the track or the matches."""
+    with open(path, newline="") as f:
+        fixes = [r for r in csv.DictReader(f) if r["kind"] == "fixed"]
+    t = np.array([float(r["tow_s"]) for r in fixes])
+    e = np.array([[float(r["dx"]), float(r["dy"])] for r in fixes])
+    right = np.hypot(*e.T) < 1.0
+    print(f"RTK: {len(t)} fixed solutions, {100 * np.mean(~right):.1f} % over 1 m off the "
+          f"track and left out; the rest {np.median(np.hypot(*e[right].T)):.2f} m off (median)")
+    t, e = t[right], e[right] - np.median(e[right], axis=0)
+
+    def paired(m):
+        at = m["tow_s"] + clock_s
+        i = np.clip(np.searchsorted(t, at), 1, len(t) - 1)
+        i -= np.abs(at - t[i - 1]) < np.abs(at - t[i])
+        return np.abs(t[i] - at) < 0.6, i
+
+    m = kinds["real"]
+    d = np.stack([m["dx"], m["dy"]], 1)
+    near, i = paired(m)
+    ok = np.hypot(*d.T) < 1.5
+    a, b = d[near & ok], e[i[near & ok]]
+    slope = lambda k: np.sum(a[k] * b[k]) / np.sum(a[k] ** 2)
+    stretch = np.unique(m["tow_s"][near & ok] // 20, return_inverse=True)[1]
+    groups = [np.flatnonzero(stretch == k) for k in range(stretch.max() + 1)]
+    rng = np.random.default_rng(0)
+    draws = [slope(np.concatenate([groups[k] for k in rng.integers(len(groups), size=len(groups))]))
+             for _ in range(400)]
+    print(f"  {len(a)} scans with a fix, in {len(groups)} stretches of 20 s: matches {rms(a):.2f} m "
+          f"off per axis ({rms(d[ok & ~near]):.2f} m elsewhere)")
+    print(f"  RTK follows the matches off the track by {slope(slice(None)):.2f} of their error "
+          f"({np.percentile(draws, 5):.2f} to {np.percentile(draws, 95):.2f}; 1: the track is "
+          f"off, 0: the map)")
+    big = np.hypot(*a.T) > 0.3
+    print(f"  where matches are over 0.3 m off ({big.sum()} scans, "
+          f"{len(np.unique(stretch[big]))} stretches): RTK {np.median(np.hypot(*b[big].T)):.2f} m "
+          f"off the track, {np.median(np.hypot(*(a - b)[big].T)):.2f} m off the match (medians)")
+    if "buildings" in kinds and "cloud" in kinds:
+        fixed = [{k: v[paired(kinds[n])[0]] for k, v in kinds[n].items()}
+                 for n in ("buildings", "cloud")]
+        shared("buildings / cloud, with a fix", *both(*fixed), 8)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("matches")
     p.add_argument("--wall-error", type=float, default=0.42, help="wall offset, m")
     p.add_argument("--rest", type=float, default=0.03, help="error of the rest, m")
+    p.add_argument("--rtk", help="solutions of --export-solutions")
+    p.add_argument("--clock", type=float, default=0.543, help="the scans' clock, s (--mounting)")
     a = p.parse_args()
     with open(a.matches, newline="") as f:
         rows = list(csv.DictReader(f))
@@ -178,11 +225,13 @@ def main():
         print("parts of the scans on their own, off per axis (RMS):")
     for k in others:
         print(f"  {k}: {rms(np.hypot(kinds[k]['dx'], kinds[k]['dy'])) / np.sqrt(2):.2f} m")
-    for a, b in [("buildings", "cloud"), ("low", "high"), ("even eighths", "odd eighths")]:
+    for one, two in [("buildings", "cloud"), ("low", "high"), ("even eighths", "odd eighths")]:
         for of in ["", "simulated "]:
-            if of + a in kinds and of + b in kinds:
-                shared(f"{of}{a} / {b}", *both(kinds[of + a], kinds[of + b]), 8)
+            if of + one in kinds and of + two in kinds:
+                shared(f"{of}{one} / {two}", *both(kinds[of + one], kinds[of + two]), 8)
     shared("two visits within 2 m", *revisits(kinds["real"]), 10)
+    if a.rtk:
+        with_rtk(kinds, a.rtk, a.clock)
 
 
 if __name__ == "__main__":

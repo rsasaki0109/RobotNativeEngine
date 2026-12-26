@@ -232,7 +232,9 @@ fn horizontal_sigma_m(frame: &rne_gnss::EnuFrame, solution: &rne_adapter_gnsspp:
 /// matches the base's rate without holding it), with `--l1` on L1-band
 /// signals only; prints the RTK solution shares and, for fixed, float and
 /// single solutions, the horizontal errors and the errors over the sigma
-/// each solution reported.
+/// each solution reported. `--real --export-solutions OUT` writes each
+/// solution's kind, time and offset east and north of the reference as CSV,
+/// for `urbannav_matches.py --rtk`.
 pub(crate) fn run(data: &Path, dir: &Path, beidou: bool) -> Result<(), String> {
     let rate_hz = std::env::args()
         .skip_while(|a| a != "--rate")
@@ -688,6 +690,7 @@ fn run_real(drive: &Drive, dir: &Path) -> Result<(), String> {
     let frame = rne_gnss::EnuFrame::new(Geodetic::from_ecef(drive.base_ecef_m));
     let (mut tally, started) = (Tally::default(), std::time::Instant::now());
     let (mut still, mut moving) = scatters();
+    let mut exported = String::from("kind,tow_s,dx,dy,sigma\n");
     let mut base_index = 0;
     for pose in &drive.poses {
         // The rover epoch of this pose (2 ms after it) and the base epoch of
@@ -747,9 +750,19 @@ fn run_real(drive: &Drive, dir: &Path) -> Result<(), String> {
         let truth = frame.ecef_to_enu(pose.geodetic.to_ecef());
         let fix = frame.ecef_to_enu(solution.position_ecef_m);
         let error = (fix.x - truth.x).hypot(fix.y - truth.y);
-        tally.add(label, Some((error, horizontal_sigma_m(&frame, &solution))));
+        let sigma = horizontal_sigma_m(&frame, &solution);
+        tally.add(label, Some((error, sigma)));
+        let kind = ["none", "single", "float", "fixed"][label as usize];
+        let (east, north) = (fix.x - truth.x, fix.y - truth.y);
+        exported += &format!("{kind},{:.2},{east:.4},{north:.4},{sigma:.4}\n", pose.tow_s);
     }
     tally.print(drive.poses.len(), started);
+    if let Some(out) = std::env::args()
+        .skip_while(|a| a != "--export-solutions")
+        .nth(1)
+    {
+        std::fs::write(&out, exported).map_err(|e| format!("{out}: {e}"))?;
+    }
     still.print("standing still");
     moving.print("moving, 10 s windows");
     Ok(())

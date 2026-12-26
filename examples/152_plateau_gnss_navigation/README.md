@@ -1615,10 +1615,29 @@ visits within 2 m, 11 to 30 minutes apart, it correlates at 0.71 (0.85
 between places that far apart on one visit), and it averages under 0.1 m over
 the drive, so it is no constant offset between datums or of the mounting.
 
-Whether the track or both maps are off cannot be told from these data. If it is
-the track, a robot does not have this error and `--wall-error 0.42` alone is
-nearer the truth; if it is the maps, GNSS and LiDAR will disagree by it.
-Until that is known, `0.42,0.3` is the careful choice.
+**The maps are off, not the track (`--rtk`).** RTK on the drive's own u-blox
+data needs neither the reference track nor a map. `--urbannav-rtk DIR --real
+--export-solutions OUT` writes its solutions, and `urbannav_matches.py --rtk OUT`
+sets them against the matches of the same moments (every scan, 5 Hz with
+`--base-hold 1 --beidou`, 3,843 fixed solutions):
+
+| Scans with an RTK fix (809 of 2,055, 64 stretches of 20 s) | |
+|------|------|
+| matches off the track, per axis | 0.27 m (0.36 m elsewhere) |
+| share of that by which RTK is off the track the same way (1: the track, 0: the maps) | 0.03 (-0.01 to 0.06) |
+| where a match is over 0.3 m off (360 scans): RTK off the track, median | 0.05 m |
+| the same: RTK off the match, median | 0.48 m |
+| buildings and point cloud, shared error (every eighth scan) | 0.23 m (0.18 to 0.27) |
+
+RTK sides with the track, there too where the matches are far off and where
+both maps share the shift. So a robot has this error: its GNSS and its LiDAR
+will disagree by some 0.3 m, changing from place to place, and
+`--wall-error 0.42,0.3` is the setting for it. The limits: a fix needs open sky,
+so the deepest streets, where the matches are worse still, are not tested; 2.3 %
+of the fixes, over 1 m off the track, were left out as wrong; the median
+difference is taken out, the base's position being known only through the track;
+and the track's makers had the same satellites. Why two surveys share the shift
+is not known; one may have been aligned to the other.
 
 Add `--by-part` (and `--by-consensus`, slow: use `--scan-step 16`) to the export
 above, or export every scan (`--scan-step 1`) for the revisits;
