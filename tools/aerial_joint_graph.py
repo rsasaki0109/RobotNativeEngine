@@ -13,6 +13,8 @@ tool joins them in one pose graph over all drones:
   pad's offset from drone 1's pad (the pads are known), and the keyframes
   of its first `--head` seconds where the drone's own estimate
   (`slam/trajectory_causal.tum`) put them;
+- gravity: every keyframe's roll and pitch are the VIO's, which do not
+  drift; the adjustment's do, for it has no gravity;
 - meetings (`droneN/meetings.txt`, written by the example): the query
   camera in the peer camera's frame, between the keyframes at or before the
   two frames, with a Cauchy loss so a wrong match does little.
@@ -37,8 +39,8 @@ import os
 import time
 
 import numpy as np
-from scipy.optimize import least_squares
-from scipy.sparse import lil_matrix
+from scipy.sparse import csr_matrix
+from scipy.sparse.linalg import splu
 from scipy.spatial.transform import Rotation as Rot
 
 
@@ -129,55 +131,93 @@ def build(drones, args, T_IC):
     return edges, anchors, meets
 
 
-def solve(drones, n, edges, anchors):
-    ea = np.array([e[0] for e in edges])
-    eb = np.array([e[1] for e in edges])
-    zi_r = Rot.from_matrix(np.array([inv(e[2])[:3, :3] for e in edges]))
-    zi_t = np.array([inv(e[2])[:3, 3] for e in edges])
-    es = np.array([[e[3]] * 3 + [e[4]] * 3 for e in edges])
+def hat(v):
+    """The cross-product matrix of each row."""
+    z = np.zeros(len(v))
+    return np.stack([z, -v[:, 2], v[:, 1], v[:, 2], z, -v[:, 0], -v[:, 1], v[:, 0], z], 1).reshape(-1, 3, 3)
+
+
+def turn(m):
+    return m.transpose(0, 2, 1)
+
+
+def solve(drones, n, edges, anchors, tilt_sigma):
+    """Gauss-Newton to the bottom: an error that grows over a whole flight
+    costs almost nothing, so a solver that stops when the cost barely falls
+    leaves tenths of a metre in the map.
+
+    Unknowns per keyframe: a turn in its own frame and a shift in the world."""
+    a, b = np.array([e[0] for e in edges]), np.array([e[1] for e in edges])
+    z = np.array([e[2] for e in edges])
+    zr, zt = z[:, :3, :3], z[:, :3, 3]
+    ew = 1.0 / np.array([[e[3]] * 3 + [e[4]] * 3 for e in edges])
     robust = np.array([e[5] for e in edges])
-    an = np.array([a[0] for a in anchors])
-    ai_r = Rot.from_matrix(np.array([inv(a[1])[:3, :3] for a in anchors]))
-    ai_t = np.array([inv(a[1])[:3, 3] for a in anchors])
-    asg = np.array([[a[2]] * 3 + [a[3]] * 3 for a in anchors])
+    an, am = np.array([k[0] for k in anchors]), np.array([k[1] for k in anchors])
+    aw = 1.0 / np.array([[k[2]] * 3 + [k[3]] * 3 for k in anchors])
+    # Gravity in each keyframe's body, by the VIO.
+    up = np.array([d["vio"][i][2, :3] for d in drones for i in d["vi"]])
+    init = np.array([m for d in drones for m in d["init"]])
+    R, p = init[:, :3, :3], init[:, :3, 3]
 
-    def residual(x):
-        x = x.reshape(-1, 6)
-        ra, rb = Rot.from_rotvec(x[ea, :3]), Rot.from_rotvec(x[eb, :3])
-        r_e = zi_r * (ra.inv() * rb)
-        t_e = zi_r.apply(ra.inv().apply(x[eb, 3:] - x[ea, 3:])) + zi_t
-        res = np.hstack([t_e, r_e.as_rotvec()]) / es
-        nrm = np.linalg.norm(res, axis=1)  # Cauchy on the meetings, scale one sigma
-        res *= np.where(robust, np.sqrt(np.log1p(nrm ** 2)) / np.maximum(nrm, 1e-9), 1.0)[:, None]
-        rn = Rot.from_rotvec(x[an, :3])
-        res_a = np.hstack([ai_r.apply(x[an, 3:]) + ai_t, (ai_r * rn).as_rotvec()]) / asg
-        return np.concatenate([res.ravel(), res_a.ravel()])
+    def entries(row, node, block):
+        """Rows from `row` on, one block per entry, against the nodes' unknowns."""
+        m, h, _ = block.shape
+        rows = row + h * np.arange(m)[:, None, None] + np.arange(h)[None, :, None]
+        cols = 6 * node[:, None, None] + np.arange(6)[None, None, :]
+        return [np.broadcast_to(x, block.shape).ravel() for x in (rows, cols, block)]
 
-    sparsity = lil_matrix((6 * (len(edges) + len(anchors)), 6 * n), dtype=int)
-    for k, (a, b) in enumerate(zip(ea, eb)):
-        sparsity[6 * k: 6 * k + 6, 6 * a: 6 * a + 6] = 1
-        sparsity[6 * k: 6 * k + 6, 6 * b: 6 * b + 6] = 1
-    for k, a in enumerate(an):
-        r = 6 * (len(edges) + k)
-        sparsity[r: r + 6, 6 * a: 6 * a + 6] = 1
-    x0 = np.zeros((n, 6))
-    for d in drones:
-        for k, m in enumerate(d["init"]):
-            x0[d["base"] + k] = [*Rot.from_matrix(m[:3, :3]).as_rotvec(), *m[:3, 3]]
-    start = time.time()
-    c0 = 0.5 * np.sum(residual(x0.ravel()) ** 2)
-    sol = least_squares(residual, x0.ravel(), jac_sparsity=sparsity, method="trf", x_scale="jac", max_nfev=60)
-    print(f"cost {c0:.1f} -> {sol.cost:.1f} in {time.time() - start:.0f} s")
+    start, first, step = time.time(), None, np.inf
+    for _ in range(100):
+        # Edges: position in the first keyframe's frame, then rotation.
+        d = np.einsum("nji,nj->ni", R[a], p[b] - p[a])
+        turned = Rot.from_matrix(turn(zr) @ turn(R[a]) @ R[b]).as_rotvec()
+        re = np.hstack([np.einsum("nji,nj->ni", zr, d - zt), turned]) * ew
+        sq = (re ** 2).sum(1)  # Cauchy on the meetings, scale one sigma
+        w = np.where(robust, 1.0 / np.sqrt(1.0 + sq), 1.0)[:, None]
+        ja, jb = np.zeros((len(a), 6, 6)), np.zeros((len(a), 6, 6))
+        jb[:, :3, 3:] = turn(zr) @ turn(R[a])
+        ja[:, :3, 3:] = -jb[:, :3, 3:]
+        ja[:, :3, :3] = turn(zr) @ hat(d)
+        jb[:, 3:, :3] = np.eye(3) + 0.5 * hat(turned)
+        ja[:, 3:, :3] = -jb[:, 3:, :3] @ turn(R[b]) @ R[a]
+        # Anchors.
+        at = np.einsum("nji,nj->ni", am[:, :3, :3], p[an] - am[:, :3, 3])
+        ar = Rot.from_matrix(turn(am[:, :3, :3]) @ R[an]).as_rotvec()
+        ra = np.hstack([at, ar]) * aw
+        jn = np.zeros((len(an), 6, 6))
+        jn[:, :3, 3:] = turn(am[:, :3, :3])
+        jn[:, 3:, :3] = np.eye(3) + 0.5 * hat(ar)
+        # Gravity.
+        rg = (R[:, 2, :] - up) / tilt_sigma
+        jg = np.zeros((n, 3, 6))
+        jg[:, :, :3] = hat(R[:, 2, :]) / tilt_sigma
+
+        cost = 0.5 * (np.where(robust, np.log1p(sq), sq).sum() + (ra ** 2).sum() + (rg ** 2).sum())
+        first = cost if first is None else first
+        if step < 1e-5:
+            break
+        m, k = 6 * len(a), 6 * (len(a) + len(an))
+        ew_, aw_ = (ew * w)[:, :, None], aw[:, :, None]
+        parts = [entries(0, a, ja * ew_), entries(0, b, jb * ew_), entries(m, an, jn * aw_),
+                 entries(k, np.arange(n), jg)]
+        rows, cols, values = (np.concatenate(x) for x in zip(*parts))
+        J = csr_matrix((values, (rows, cols)), (k + 3 * n, 6 * n))
+        r = np.concatenate([(re * w).ravel(), ra.ravel(), rg.ravel()])
+        x = splu((J.T @ J).tocsc()).solve(-(J.T @ r)).reshape(-1, 6)
+        R, p = R @ Rot.from_rotvec(x[:, :3]).as_matrix(), p + x[:, 3:]
+        step = np.abs(x).max()
+    print(f"cost {first:.1f} -> {cost:.1f} in {time.time() - start:.1f} s"
+          + ("" if step < 1e-5 else f", NOT SETTLED: the last step was {step:.1g}"))
     if robust.any():
-        rr = residual(sol.x)[: 6 * len(edges)].reshape(-1, 6)[robust]
-        print("meeting residuals (sigmas):", np.round(np.linalg.norm(rr, axis=1), 1).tolist())
-    return sol.x.reshape(-1, 6)
+        print("meeting residuals (sigmas):", np.round(np.sqrt(sq[robust]), 1).tolist())
+    return R, p
 
 
-def write(drones, x):
+def write(drones, R, p):
     for d in drones:
-        xs = x[d["base"]: d["base"] + len(d["kt"])]
-        new = [pose(v[3:], Rot.from_rotvec(v[:3]).as_quat()) for v in xs]
+        new = np.tile(np.eye(4), (len(d["kt"]), 1, 1))
+        new[:, :3, :3] = R[d["base"]: d["base"] + len(d["kt"])]
+        new[:, :3, 3] = p[d["base"]: d["base"] + len(d["kt"])]
         V_W = inv(d["W_V"])
         lines = ["# timestamp tx ty tz qx qy qz qw"]
         for i, t in enumerate(d["vt"]):
@@ -256,8 +296,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("dir", help="the run's --out directory")
     ap.add_argument("--head", type=float, default=30.0, help="seconds at the start anchored on the drone's estimate")
-    ap.add_argument("--odo-sigma", type=float, default=0.02, help="m per keyframe step")
-    ap.add_argument("--odo-deg", type=float, default=0.2)
+    ap.add_argument("--odo-sigma", type=float, default=0.04, help="m per keyframe step")
+    ap.add_argument("--odo-deg", type=float, default=0.1)
+    ap.add_argument("--tilt-deg", type=float, default=0.1, help="the VIO's roll and pitch")
     ap.add_argument("--meet-sigma", type=float, default=0.15, help="m per meeting")
     ap.add_argument("--meet-deg", type=float, default=1.5)
     ap.add_argument("--no-meet", action="store_true", help="leave the meetings out")
@@ -267,7 +308,7 @@ def main():
     T_IC, _ = calib(drones[0]["run"])
     edges, anchors, meets = build(drones, args, T_IC)
     print(f"{n} keyframes in {len(drones)} drones, {meets} meetings")
-    write(drones, solve(drones, n, edges, anchors))
+    write(drones, *solve(drones, n, edges, anchors, np.radians(args.tilt_deg)))
     if args.check:
         check(drones, args.head)
 

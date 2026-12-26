@@ -2378,9 +2378,39 @@ match of the drone's own. At 169.7 s drone 3 matched a frame drone 2 had kept
 Its error stayed at 0.1 to 0.3 m for the whole flight. That costs some 20 s.
 
 The joint solve made the map worse here than the poses the drones steered on
-(0.41 against 0.27 m for drone 1, 0.22 against 0.16 m for drone 2). It starts
-from the mapper's own trajectories, and drone 1's was 0.82 m off. Why it does
-not reach what the live corrections do is the next question.
+(0.41 against 0.27 m for drone 1, 0.22 against 0.16 m for drone 2). Three
+causes, all in `tools/aerial_joint_graph.py`:
+
+- **It stopped before the bottom.** An error that grows over a whole flight
+  costs almost nothing. The solver quit within 0.01 of the least cost, and the
+  map was still up to 0.2 m off what that gives. Gauss-Newton with exact
+  derivatives gets there, in 1 s instead of 20 to 44 s.
+- **Gravity was not in it.** The mapper's adjustment has no gravity and leans
+  over a flight. Every keyframe is now held to the VIO's roll and pitch
+  (0.1 degrees; 0.03 to 0.5 give the same).
+- **The mapper's steps were taken for too good in position and too poor in
+  heading.** Against the truth 50 steps are 0.05 to 0.11 m and 0.02 to 0.15
+  degrees off. Now 0.04 m and 0.1 degrees a step, from 0.02 and 0.2. Values
+  from 0.03 to 0.08 m and 0.1 to 0.4 degrees are within 0.01 m of each other on
+  average, so this is not finely tuned, but it was chosen on these flights.
+
+The five last flights solved again, mean error of points 8 to 30 m from the
+camera (m; the first four have no depth images left):
+
+| flight | steered on | solved as before | to the bottom | with gravity | and the steps' noise |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0.49 | 0.28 | 0.27 | 0.23 | 0.23 |
+| 2 | 0.43 | 0.31 | 0.28 | 0.27 | 0.25 |
+| 3 | 0.34 | 0.22 | 0.20 | 0.18 | 0.18 |
+| 4 | 0.24 | 0.23 | 0.14 | 0.13 | 0.15 |
+| 5 | 0.20 | 0.26 | 0.25 | 0.21 | 0.14 |
+| mean | 0.34 | 0.26 | 0.23 | 0.20 | 0.19 |
+
+With the depth images of the last flight the map error is 0.21, 0.12 and
+0.10 m, against 0.41, 0.22 and 0.17 m. The VIO's steps in place of the
+mapper's, or both together, were no better over the five flights. Two false
+meetings of 1 to 8 m planted in flights 2, 4 and 5 (24 draws each) changed the
+error by at most 0.002 m.
 
 The gains rest on the simulated IMU, which has no bias and only white noise.
 
