@@ -136,17 +136,17 @@ the first bore; on the way back it slips the other way, so part of it cancels:
 
 | Fittings | Largest odometry error on the first lap | Odometry ATE / final | SLAM ATE / final |
 |---|---|---|---|
-| 100 % | 0.6 m | 0.37 / 1.11 m | 0.23 / 0.18 m, 8 loops |
-| 100 %, 8 cars | 1.1 m | 0.96 / 2.84 m | 0.80 / 0.44 m, 6 loops |
+| 100 % | 0.9 m | 0.37 / 1.11 m | 0.23 / 0.18 m, 8 loops |
+| 100 %, 8 cars | 2.5 m | 1.53 / 4.36 m | 1.10 / 1.02 m, 7 loops |
 | 50 % | 16 m | 8.0 / 2.6 m | 8.0 / 2.9 m, 7 loops |
-| none | 123 m | 39 / 50 m | 39 / 50 m, 4 loops |
+| none | 124 m | 39 / 50 m | 39 / 50 m, 4 loops |
 
-Over one lap with other seeds, the largest error was 0.5 to 1.7 m with all fittings (seeds 1 to 3,
-some with cars), 9 to 16 m with half and 86 to 123 m with none. The loops close on the second lap.
+Over the first lap at seeds 1 to 3, the largest error was 0.8 to 1.0 m with all fittings, 2.4 to
+4.6 m with 8 cars as well, 9 to 16 m with half the fittings and 83 to 124 m with none. The loops close on the second lap.
 With all or half of the fittings each one joined two places within a few metres of each other. In
 the bare tunnel they joined places up to 87 m apart: there is nothing to tell them by. The cars,
-which the scans see move along the one direction that is hard to tell, cost more here than in the
-other scenes.
+which overtake and so move along the one direction that is hard to tell, cost more here than in
+the other scenes: the SLAM's ATE over the two laps was 0.7 to 2.0 m with 8 of them (seeds 1 to 3).
 
 `tunnel.js` generates the detailed model on the page, so there is no file to load and it follows
 the slider. The fittings come in a fixed order, spread over the length: a higher setting has the
@@ -162,7 +162,8 @@ carries the number; the random seed varies where they start and how fast they ar
 
 - Each follows a closed path of its scene on the scene's floor. Ten times a second it looks 3 s ahead and
   slows or stops for the platform, for whoever is ahead on its path, and, a person, for a car or
-  a forklift. So a car waits behind the platform, and a person at a crossing until it has gone.
+  a forklift. So a car waits behind the platform in its own lane, and passes it in the next one
+  where the two run side by side at least 0.8 m apart; a person waits at a crossing until it has gone.
 - In manual driving, running into one stops the platform. It can back away.
 - The LiDAR sees each where it is when the ray leaves the sensor (`LidarRaycaster::lidar_raycast_at`),
   so a passing car is smeared over the 0.1 s of a frame, by up to 0.5 m. Walking legs swing.
@@ -176,7 +177,7 @@ But for the tunnel (above), they hardly disturb the SLAM here: enough of the wor
 | Office, handheld | 0.044 / 0.044 | 0.036 / 0.035 | 0.031 / 0.031 | 0.039 / 0.039 |
 | Warehouse, wheeled | 0.032 / 0.028 | 0.032 / 0.029 | 0.032 / 0.030 | 0.032 / 0.029 |
 | Warehouse, cart | 0.029 / 0.029 | 0.027 / 0.028 | 0.028 / 0.028 | 0.034 / 0.033 |
-| Campus, cart | 0.099 / 0.105 | 0.149 / 0.104 | 0.085 / 0.093 | 0.101 / 0.087 |
+| Campus, cart | 0.099 / 0.105 | 0.149 / 0.104 | 0.086 / 0.094 | 0.103 / 0.082 |
 | Campus, handheld | 0.046 / 0.042 | 0.070 / 0.052 | 0.060 / 0.048 | 0.067 / 0.052 |
 | Parking garage, wheeled | 0.155 / 0.153 | 0.152 / 0.151 | 0.153 / 0.153 | 0.153 / 0.152 |
 
