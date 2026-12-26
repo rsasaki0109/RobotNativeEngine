@@ -148,6 +148,8 @@ const TOP_HIGH_M: f32 = 1.0;
 const TOP_FROM_M: f32 = 0.15;
 /// From nearer than this what stands there is told apart.
 const TOP_VIEW_M: f32 = 1.5;
+/// And not in this part of an image at each of its edges.
+const EDGE_PART: usize = 10;
 /// So many cells of a top not looked at in a 7 × 7 window, its edge for one, are worth a look.
 const UNVIEWED_TOP: usize = 5;
 /// So many cells of floor not looked at in such a window are.
@@ -160,7 +162,7 @@ const FLOOR_WORTH: f64 = 0.5;
 /// and between so near and so far; and a look costs as much as driving this far.
 const VIEW_FROM_CELLS: isize = 5;
 const VIEW_TURNS: usize = 24;
-const VIEW_HALF_RAD: f64 = 0.45;
+const VIEW_HALF_RAD: f64 = 0.4;
 const VIEW_NEAR_M: f64 = 0.5;
 const VIEW_TOP_M: f64 = 1.3;
 const VIEW_FLOOR_M: f64 = 1.6;
@@ -556,7 +558,14 @@ impl Autonomy {
     /// get picked up, carried past the camera and dropped, and are lower than an obstacle.
     pub fn on_depth(&mut self, depth: &Depth) {
         let mut changed = self.clear_seen_past(depth);
-        for ((p, hit), label) in depth.base_points.iter().zip(&depth.hit).zip(&depth.labels) {
+        let [across, down] = depth.size;
+        // What the image's edge cuts off is not told from other things.
+        let whole = |k: usize| {
+            let inside = |i: usize, n: usize| i >= n / EDGE_PART && i < n - n / EDGE_PART;
+            inside(k % across, across) && inside(k / across, down)
+        };
+        let pixels = depth.base_points.iter().zip(&depth.hit).zip(&depth.labels);
+        for (k, ((p, hit), label)) in pixels.enumerate() {
             if *hit && *label != 0 {
                 continue;
             }
@@ -571,8 +580,10 @@ impl Autonomy {
             if *hit && range < self.view_m {
                 let i = cell.y as usize * self.obstacles.width() + cell.x as usize;
                 self.viewed[i] = true;
-                self.topped[i] |=
-                    range < TOP_VIEW_M && height > TOP_LOW_M && depth.origin[2] > p[2] + TOP_FROM_M;
+                self.topped[i] |= whole(k)
+                    && range < TOP_VIEW_M
+                    && height > TOP_LOW_M
+                    && depth.origin[2] > p[2] + TOP_FROM_M;
             }
             if *hit && height > OBSTACLE_MIN_Z && height < OBSTACLE_MAX_Z {
                 if self.is_someones(cell) {
