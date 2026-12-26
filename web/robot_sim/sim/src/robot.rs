@@ -37,7 +37,7 @@ const ARM_STIFFNESS: [f32; 5] = [2400.0, 3600.0, 2800.0, 2000.0, 1200.0];
 const ARM_TORQUE: [f32; 5] = [40.0, 80.0, 50.0, 20.0, 8.0];
 /// Each finger's open position (inner face from the centre line is this minus its half
 /// thickness), its closing speed and the force it squeezes with.
-const FINGER_OPEN_M: f32 = 0.05;
+pub const FINGER_OPEN_M: f32 = 0.05;
 const FINGER_MIN_M: f32 = 0.008;
 const FINGER_HALF_T: f32 = 0.006;
 /// The gap between the open fingers.
