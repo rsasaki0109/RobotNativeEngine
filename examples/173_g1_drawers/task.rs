@@ -57,6 +57,8 @@ const FAR_LEAN: f64 = -0.4;
 const STAND_M: f64 = 0.03;
 const STAND_RAD: f64 = 0.12;
 const SHORT_M: [f64; 5] = [0.4, 0.0, 0.0, 0.0, 0.0];
+/// How often it looks for what it does not find.
+const LOOKS: usize = 3;
 /// Where the fingertips wait for the work to begin.
 const START: Vec3 = Vec3::new(0.36, TABLE_M + 0.20, 0.22);
 /// How well a drawer must be shut or open.
@@ -193,7 +195,7 @@ impl<'a> Errand<'a> {
         self.arm.lean = FAR_LEAN;
         for short_m in SHORT_M {
             self.wait(0.8);
-            let (unit, heading) = self.look().unit.ok_or(End::NoDrawers)?;
+            let (unit, heading) = self.look_for(|seen| seen.unit).ok_or(End::NoDrawers)?;
             let turned = Quat::from_rotation_y(heading);
             let stand = unit - turned * (REACH + Vec3::X * short_m);
             if short_m == 0.0 && stand.length() < STAND_M && heading.abs() < STAND_RAD {
@@ -214,6 +216,18 @@ impl<'a> Errand<'a> {
             self.arm.lean = LEAN;
         }
         Err(End::NotReached)
+    }
+
+    /// Looks for something, more than once if need be: the camera's holes are
+    /// elsewhere in the next picture.
+    fn look_for<T>(&mut self, find: impl Fn(&Seen) -> Option<T>) -> Option<T> {
+        for _ in 0..LOOKS {
+            if let Some(found) = find(&self.look()) {
+                return Some(found);
+            }
+            self.wait(0.1);
+        }
+        None
     }
 
     /// Reckons from another place on the floor.
@@ -270,12 +284,14 @@ impl<'a> Errand<'a> {
     }
 
     fn find_drawers(&mut self) -> Result<(), End> {
-        let seen = self.look();
-        let bars: Vec<_> = seen.bars.iter().flatten().collect();
+        let bars = self.look_for(|seen| {
+            let bars: Vec<_> = seen.bars.iter().flatten().copied().collect();
+            bars.iter()
+                .any(|(_, across)| across.is_some())
+                .then_some(bars)
+        });
+        let bars = bars.ok_or(End::NoDrawers)?;
         let across: Vec<f64> = bars.iter().filter_map(|(_, across)| *across).collect();
-        if across.is_empty() {
-            return Err(End::NoDrawers);
-        }
         let mean = |values: &[f64]| values.iter().sum::<f64>() / values.len() as f64;
         self.shut_m = mean(&bars.iter().map(|(off, _)| *off).collect::<Vec<_>>());
         let across = mean(&across);
@@ -287,10 +303,10 @@ impl<'a> Errand<'a> {
     /// of the way if it hides the bar; hidden still, the bar is taken to be
     /// where it was.
     fn pulled_m(&mut self, drawer: usize) -> f64 {
-        let mut seen = self.look().bars[drawer];
+        let mut seen = self.look_for(|seen| seen.bars[drawer]);
         if seen.is_none() {
             self.step_aside();
-            seen = self.look().bars[drawer];
+            seen = self.look_for(|seen| seen.bars[drawer]);
         }
         if let Some((off, _)) = seen {
             self.bars[drawer].x = off;
@@ -327,11 +343,11 @@ impl<'a> Errand<'a> {
         if self.arm.gaze < -0.3 {
             self.step_aside();
         }
-        if let Some(roll) = self.look().roll {
+        if let Some(roll) = self.look_for(|seen| seen.roll) {
             return Ok(roll);
         }
         self.step_aside();
-        self.look().roll.ok_or(End::NoRoll)
+        self.look_for(|seen| seen.roll).ok_or(End::NoRoll)
     }
 
     /// Height that clears an open drawer.
