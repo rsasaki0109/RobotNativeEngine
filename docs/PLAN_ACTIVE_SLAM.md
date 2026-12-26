@@ -2474,7 +2474,26 @@ not the measure above) says which are worth their flying:
 
 With the heading held, the map did not need the first revisit, which cost 141 s
 of the three drones' flying. That does not show how the drones would steer
-without it. Not flown yet: a longer way between revisits.
+without it.
+
+Flown with 300 m between revisits instead of 150 (`--revisit-after 300`, going
+no farther back than before, one flight each):
+
+| | 150 m | 300 m |
+| --- | --- | --- |
+| 45% / 60% seen at | 154 s / 254 s | 115 s / 156 s |
+| seen when explored | 60.0% at 254 s | 73.9% at 244 s |
+| revisits | 9, 240 s of flying | 3, 169 s |
+| VIO alone | 0.28 m | 0.36 m |
+| steered on | 0.18 m | 0.35 m (0.46, 0.21, 0.38) |
+| joint map | 0.10 m | 0.27 m (0.36, 0.13, 0.32) |
+
+No collisions; 12.7 m apart at the closest; the last landed at 255 s. No earlier
+flight saw more than 65.2%. But one meeting a drone, 209 to 238 s in, comes too
+late: drones 1 and 3 are 0.6 m off around the middle of the flight even after the
+joint solve, which a fix at the end does not reach. Their headings turned by no
+more than 0.12 degrees, so this is the VIO's position wandering. Not flown yet:
+200 m, for two revisits a drone, about 110 and 200 s in.
 
 The gains rest on the simulated IMU, which has no bias and only white noise.
 
