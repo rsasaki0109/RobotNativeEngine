@@ -343,12 +343,13 @@ fn sights(city: &PlateauCity, route: &[(f64, f64)]) -> Vec<(Vec3, Vec3)> {
             swung.0 += 0.4 * (to.0 - swung.0);
             swung.1 += 0.4 * (to.1 - swung.1);
             let yaw = yaw + swung.0;
-            let back = CHASE_DISTANCE_M * swung.1.sin();
+            let distance = standoff(CHASE_DISTANCE_M, CHASE_PITCH_RAD, swung.1);
+            let back = distance * swung.1.sin();
             let eye = focus
                 + Vec3::new(
                     -yaw.cos() * back,
                     -yaw.sin() * back,
-                    CHASE_DISTANCE_M * swung.1.cos(),
+                    distance * swung.1.cos(),
                 );
             sights.push((focus, eye));
         }
@@ -1191,6 +1192,13 @@ struct Chase {
     distance: f64,
 }
 
+/// How far the chase camera stands off at a pitch, given how far at the
+/// `preferred` one: nearer the steeper it looks down, among the roofs rather
+/// than above them.
+fn standoff(distance: f64, preferred: f64, pitch: f64) -> f64 {
+    distance * (1.0 - 0.7 * (preferred - pitch)).clamp(0.5, 1.0)
+}
+
 /// How far to swing the camera around the robot, from behind it along `yaw`
 /// (the ENU heading), so that no building hides the street: on a sidewalk the
 /// facade beside it would fill half the picture. Returns the swing and which
@@ -1212,6 +1220,7 @@ fn swing(
     };
     let score = |offset: f64, pitch: f64| {
         let (sin, cos) = (yaw + offset).sin_cos();
+        let distance = standoff(distance, pitches[0], pitch);
         let eye = focus
             + Vec3::new(
                 -cos * distance * pitch.sin(),
@@ -1339,6 +1348,7 @@ impl Chase {
         let ease = if first { 1.0 } else { 0.25 };
         self.swing += ease * (to.0 - self.swing);
         self.pitch += ease * (to.1 - self.pitch);
+        let distance = standoff(distance, pitch, self.pitch);
         // At a corner the camera behind the robot can end up inside a
         // building, which then shows its back faces (none) and the sky
         // through them: pull in to just in front of the first facade
