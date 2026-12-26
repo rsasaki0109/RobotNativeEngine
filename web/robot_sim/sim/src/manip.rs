@@ -8,11 +8,11 @@
 
 use crate::arm::{carry, closing_along, hand_out, top_down, CARRY_AT, SCAN, TURRET_AT};
 use crate::autonomy::{HeightMap, NavState, Task};
-use crate::grasp::{self, Grasp};
+use crate::grasp::{self, Front, Grasp};
 use crate::own::OwnTask;
 use crate::pads::Feel;
 use crate::perception::{label, surface_z, top_face, Sighting, HELD};
-use crate::robot::{BASE_Z, MAX_GAP_M};
+use crate::robot::{BASE_Z, FINGER_OPEN_M, MAX_GAP_M};
 use crate::sensors::{self, Depth};
 use crate::sim::Sim;
 use rne_math::Vec3;
@@ -60,13 +60,18 @@ const SCOUT_VIEWS: u8 = 8;
 const ATTEMPTS: u32 = 5;
 /// An approach pose this near one that could not be driven to is not tried again.
 const AVOID_M: f64 = 0.15;
-/// Unseen floor cells (of a 7 × 7 window) worth driving over to look at.
-const UNVIEWED_PATCH: usize = 30;
+/// With less than this left to see of what it goes to look at, it goes on to the next.
+const STILL_UNVIEWED: f64 = 0.15;
+const TELL_S: f64 = 1.2;
 /// Tops nearer than this are looked at before anything else.
 const TOP_FIRST_M: f64 = 3.0;
-/// But only so many times, unless it is lower than this and hardly to be seen from anywhere else.
-const TOP_LOOKS: u32 = 2;
-const SMALL_M: f32 = 0.08;
+/// While it explores it looks this often for a table so near to its way.
+const GLANCE_S: f64 = 2.0;
+const GLANCE_M: f64 = 2.5;
+/// If there is at least so much to see ([`Autonomy::next_view`]).
+const GLANCE_WORTH: f64 = 9.0;
+/// What it has checked is not checked again within this.
+const CHECKED_M: f64 = 0.25;
 /// A place out of reach is moved towards the base by up to this, each metre of it costing as
 /// much as this many metres of driving.
 const MAX_PLACE_SHIFT_M: f32 = 0.35;
@@ -95,6 +100,18 @@ const GLIMPSE_S: f64 = 15.0;
 const TALL_M: f64 = 0.165;
 /// Around a thing held over its place, the surface shows within this.
 const PLACE_AROUND_M: f32 = 0.13;
+/// It pushes something round so many times, at once when the base cannot get to its narrow side, or
+/// after so many attempts: with one finger so far in from its end, so high above what it stands
+/// on, from so far before it and so far on.
+const NUDGES: u32 = 4;
+const NUDGE_AFTER: u32 = 2;
+const NUDGE_IN_M: f32 = 0.012;
+const NUDGE_UP_M: [f32; 3] = [0.045, 0.06, 0.075];
+const NUDGE_FROM_M: f32 = 0.07;
+const NUDGE_REACH_M: f32 = 0.09;
+const NUDGE_M: [f32; 4] = [0.05, 0.04, 0.03, 0.02];
+/// The fingertips are this far past the grasp point.
+const TIP_M: f32 = 0.02;
 /// It goes along a long side within this angle.
 const ALONG_RAD: f64 = 0.27;
 /// With the hand level the upper arm comes low over a table's edge: at best this clear of it; closer
@@ -102,7 +119,7 @@ const ALONG_RAD: f64 = 0.27;
 /// none will do: the links are that much thinner than they are counted.
 const SIDE_CLEAR_M: f32 = 0.02;
 const SIDE_TIGHT_COST_M: f64 = 1.5;
-const SIDE_ALLOW_M: f32 = 0.012;
+const SIDE_ALLOW_M: f32 = 0.006;
 /// The hand turns level this far from the turret, and no lower than this (base frame).
 const FOLD_R: f32 = 0.35;
 const FOLD_Z: f32 = 0.2;
@@ -246,6 +263,8 @@ pub struct Manip {
     /// that (map frame).
     level: bool,
     long: Option<f64>,
+    /// How often it has pushed it round, because it could not get to its narrow side.
+    nudges: u32,
     /// How often grasping it went wrong: the next try takes the next way.
     misses: usize,
     /// It was not where it should be once already.
@@ -255,9 +274,12 @@ pub struct Manip {
     /// Turns on the spot done while searching, the floor patch being looked at, and whether
     /// exploration has run out of frontiers.
     turns: u8,
-    viewing: Option<Vec3>,
-    /// How often it has looked for a table top close by to look at first.
-    top_looks: u32,
+    viewing: Vec<GridCoord>,
+    seen_since_s: Option<f64>,
+    /// Where it went to see whether that is what it searches for.
+    checked: Vec<[f64; 2]>,
+    /// When it looks next for a table on its way while it explores.
+    next_glance_s: f64,
     explored: bool,
     /// Everything has been looked at once already.
     searched: bool,
@@ -303,12 +325,15 @@ impl Manip {
             below: 0.0,
             level: false,
             long: None,
+            nudges: 0,
             misses: 0,
             lost: false,
             surface: 0.0,
             turns: 0,
-            viewing: None,
-            top_looks: 0,
+            viewing: Vec::new(),
+            seen_since_s: None,
+            checked: Vec::new(),
+            next_glance_s: 0.0,
             explored: false,
             searched: false,
             scouting: false,
@@ -626,14 +651,33 @@ impl Sim {
             .unwrap_or(0.0)
     }
 
-    /// A base pose to take something of unknown shape from the side.
+    /// A base pose to take something of unknown shape from the side; or, when there is none along its
+    /// long side, one near enough to push it round.
     fn side_approach(&mut self, seen: Sighting) -> Option<Pose2d> {
+        let m = self.manip.as_ref().unwrap();
+        let long = m.long;
+        let push = long.is_some() && m.nudges < NUDGES;
+        let along = self.side_approach_along(seen, long, REACH_MARGIN_M);
+        along.or_else(|| {
+            push.then(|| self.side_approach_along(seen, None, NUDGE_REACH_M))
+                .flatten()
+        })
+    }
+
+    /// A base pose to take something from the side along `long`, that would still reach it `margin`
+    /// further away.
+    fn side_approach_along(
+        &mut self,
+        seen: Sighting,
+        long: Option<f64>,
+        margin: f32,
+    ) -> Option<Pose2d> {
         let at = [seen.x_m, seen.y_m];
         let support = self.support_m(at, seen.z_m);
         let z = (support - BASE_Z as f64) as f32 + side_height((seen.z_m - support) as f32);
         let map = self.autonomy.height_map();
         let m = self.manip.as_ref().unwrap();
-        let (avoid, long) = (m.avoid.clone(), m.long);
+        let avoid = m.avoid.clone();
         let fits = move |pose: Pose2d| {
             if Manip::avoids(&avoid, pose) {
                 return None;
@@ -647,7 +691,7 @@ impl Sim {
             let p = pose.inverse_transform_point(Vec3::new(at[0], at[1], 0.0));
             let takes = |clear_m| {
                 let to = [p.x as f32, p.y as f32];
-                takes_level(to, z, REACH_MARGIN_M, clear_m, &map, pose)
+                takes_level(to, z, margin, clear_m, &map, pose)
             };
             // Rather a little further away than with the arm close to a table's edge.
             if takes(SIDE_CLEAR_M) {
@@ -708,13 +752,28 @@ impl Sim {
             NavState::Idle | NavState::Reached | NavState::Explored | NavState::Failed { .. }
         );
         let m = self.manip.as_mut().unwrap();
+        // On the way it may have seen what it was going to look at.
+        let in_view =
+            !m.viewing.is_empty() && self.autonomy.still_unviewed(&m.viewing) < STILL_UNVIEWED;
+        // It takes a few images to tell what is there.
+        let since = m.seen_since_s.get_or_insert(now);
+        let seen = in_view && now - *since > TELL_S;
+        if !in_view {
+            m.seen_since_s = None;
+        }
+        let glances = self.autonomy.task == Task::Explore && now >= m.next_glance_s;
+        if busy && glances {
+            m.next_glance_s = now + GLANCE_S;
+            self.go_to_view(item, false, GLANCE_M, GLANCE_WORTH);
+            return;
+        }
+        let m = self.manip.as_mut().unwrap();
         match self.autonomy.task {
-            Task::Turn { .. } | Task::Explore | Task::GoTo { .. } if busy => return,
+            Task::Turn { .. } | Task::Explore | Task::GoTo { .. } if busy && !seen => return,
             Task::Explore => m.explored = true,
             Task::GoTo { .. } => {
-                if let Some(at) = m.viewing.take() {
-                    self.autonomy.give_up_on(at, 0.4);
-                }
+                let cells = std::mem::take(&mut m.viewing);
+                self.autonomy.give_up_on(&cells);
             }
             _ => {}
         }
@@ -752,32 +811,14 @@ impl Sim {
             return;
         }
         m.next_try_s = now + 0.5;
-        let high = (self.perception.kinds[item].model.poses.first()).map_or(0.0, |p| p.high[1]);
         // The tops of tables close by first, then all over the place, then what it has not looked at yet.
         let explored = self.manip.as_ref().unwrap().explored;
-        let unviewed = if explored {
-            self.autonomy.unviewed(UNVIEWED_PATCH)
+        let (within, least) = if explored {
+            (f64::INFINITY, 0.0)
         } else {
-            let m = self.manip.as_mut().unwrap();
-            let most = if high < SMALL_M { u32::MAX } else { TOP_LOOKS };
-            m.top_looks += 1;
-            let within = if m.top_looks > most { 0.0 } else { TOP_FIRST_M };
-            self.autonomy.unviewed_within(usize::MAX, within)
+            (TOP_FIRST_M, GLANCE_WORTH)
         };
-        if let Some(at) = unviewed {
-            match self.autonomy.approach(at, &[1.0, 1.4, 1.8], |_| Some(0.0)) {
-                Some(pose) => {
-                    self.manip.as_mut().unwrap().viewing = Some(at);
-                    self.autonomy.set_task(Task::GoTo {
-                        goal: pose,
-                        face: true,
-                    });
-                }
-                None => {
-                    self.autonomy.give_up_on(at, 0.5);
-                    self.autonomy.set_task(Task::Idle);
-                }
-            }
+        if self.go_to_view(item, explored, within, least) {
             return;
         }
         if !self.manip.as_ref().unwrap().explored {
@@ -794,6 +835,31 @@ impl Sim {
         } else {
             self.fail(&format!("could not find the {name}"));
         }
+    }
+
+    /// Goes to where it sees the most of what it has not looked at yet ([`Autonomy::next_view`]), if
+    /// there is any such place no further than `most_m`.
+    fn go_to_view(&mut self, item: usize, floor: bool, most_m: f64, least: f64) -> bool {
+        let checked = |at: &[f64; 2], all: &[[f64; 2]]| {
+            (all.iter()).any(|c| (c[0] - at[0]).hypot(c[1] - at[1]) < CHECKED_M)
+        };
+        let mut hints = if floor {
+            self.perception.maybe(item)
+        } else {
+            Vec::new()
+        };
+        let m = self.manip.as_ref().unwrap();
+        hints.retain(|(at, _)| !checked(at, &m.checked));
+        let Some((goal, cells, hinted)) = self.autonomy.next_view(floor, most_m, &hints, least)
+        else {
+            return false;
+        };
+        let m = self.manip.as_mut().unwrap();
+        // To a hint it goes all the way.
+        m.viewing = if hinted.is_empty() { cells } else { Vec::new() };
+        m.checked.extend(hinted);
+        self.autonomy.set_task(Task::GoTo { goal, face: true });
+        true
     }
 
     fn arrive(&mut self) {
@@ -1168,6 +1234,9 @@ impl Sim {
             let m = self.manip.as_mut().unwrap();
             m.long = front.long.map(|a| yaw + a as f64);
             self.avoid_here();
+            if self.nudge(item, &front, toward, from) {
+                return;
+            }
             self.retry("too wide for the fingers from here");
             return;
         }
@@ -1187,6 +1256,13 @@ impl Sim {
             self.retry("out of the arm's reach");
             return;
         };
+        // It may be further away than it was thought to be.
+        let map = self.autonomy.height_map();
+        if !steps_clear(&map, self.autonomy.estimate, &out, -SIDE_ALLOW_M) {
+            self.avoid_here();
+            self.retry("the arm cannot reach it from here");
+            return;
+        }
         let m = self.manip.as_mut().unwrap();
         m.way = Some(Way::Side(at));
         m.below = z - front.support;
@@ -1196,6 +1272,65 @@ impl Sim {
         steps.push(Step::Grip(true));
         self.feel = Some(Feel::default());
         self.set_stage(Stage::Grasping, &steps);
+    }
+
+    /// Pushes the far end of a thing with a long side on, so that it turns that side towards the
+    /// robot, and looks again: when the base cannot get to where that side points. Whether it does.
+    fn nudge(&mut self, item: usize, front: &Front, toward: f32, from: [f32; 3]) -> bool {
+        let Some(long) = front.long else {
+            return false;
+        };
+        let m = self.manip.as_ref().unwrap();
+        if m.nudges >= NUDGES {
+            return false;
+        }
+        let (seen, along, early) = (
+            self.perception.memory[item],
+            m.long,
+            m.attempts < NUDGE_AFTER,
+        );
+        let goes_round = seen.is_some_and(|s| {
+            let pose = self.side_approach_along(s, along, REACH_MARGIN_M);
+            pose.is_some()
+        });
+        if early && goes_round {
+            return false;
+        }
+        // To the left of the way the hand points, if the far end is there.
+        let turn = sensors::wrap(2.0 * (long - toward) as f64) / 2.0;
+        let side = turn.signum() as f32;
+        let end = front.ends[usize::from(side > 0.0)];
+        // One of the open fingers meets it, and the other passes beside it.
+        let left = end[1] + side * (FINGER_OPEN_M - NUDGE_IN_M);
+        let map = self.autonomy.height_map();
+        let push = |up: f32, on: f32| {
+            let at = |far: f32| {
+                let z = front.support + up;
+                polar(toward + left.atan2(far), far.hypot(left), z)
+            };
+            let before = at(end[0] - NUDGE_FROM_M);
+            let past = at(end[0] - TIP_M + on);
+            let mut steps = line_out(from, before)?;
+            steps.extend(line_out(before, past)?);
+            steps.extend(line_out(past, before)?);
+            steps.extend(line_out(before, from)?);
+            steps_clear(&map, self.autonomy.estimate, &steps, -SIDE_ALLOW_M).then_some(steps)
+        };
+        // As far as the arm reaches, and as low as it can: higher up it might fall over.
+        let steps = (NUDGE_M.iter())
+            .flat_map(|&on| NUDGE_UP_M.map(|up| (up, on)))
+            .find_map(|(up, on)| push(up, on));
+        let Some(steps) = steps else {
+            return false;
+        };
+        let m = self.manip.as_mut().unwrap();
+        m.nudges += 1;
+        m.long = None;
+        m.avoid.pop();
+        let mut all = vec![Step::Grip(false)];
+        all.extend(steps);
+        self.set_stage(Stage::Looking, &all);
+        true
     }
 
     /// Takes a thing held from the side up and back, and turns the hand down with it to carry.

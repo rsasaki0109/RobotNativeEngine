@@ -92,12 +92,17 @@ controls.
     off. A goal it makes no progress towards for 12 s is given up as failed.
   - What walks around is planned around while the LiDAR sees it on floor that the
     map has as free, and comes off the depth layer once the LiDAR's beams pass
-    where it stood.
+    where it stood. Once something as narrow as two legs has been seen to walk on,
+    there are people about: what looks like legs then goes on the map only after 12 s in
+    one place, and what the map has comes off it again when the beams pass there.
+  - When someone in the way makes it more than 1.5 m longer, the robot drives up to 1 m
+    before them and waits up to 20 s for them to walk on, before it goes round. Stopped short of the goal
+    with people about, it looks round for another 10 s before it says it is there.
   - With no way to the goal at the usual 6 cm beyond the footprint, or only a much
     longer one, a way at 1 cm is taken: the map can have a doorway a few
-    centimetres too narrow. With none there either, the robot waits up to 20 s. After 3 s it
-    forgets the depth layer more than 1 m away, as people may have left while out
-    of sight, and turns on the spot to look at the rest again.
+    centimetres too narrow. With none there either, the robot waits up to 30 s. After 3 s it
+    forgets the depth layer more than 1 m away, and the small things on the map there that
+    stand by themselves, as people may have left while out of sight, and turns on the spot to look at the rest again.
   - **Explore** asks `rne_explore`'s information-gain `Explorer` for frontiers
     until none is left.
 - **Pick and place** (`sim/src/perception.rs`, `sim/src/manip.rs`) uses the
@@ -115,13 +120,14 @@ controls.
     60 %. A mistake is put right by looking on, and what is no longer where it was is
     forgotten. The page shows how sure the robot is. Up close, the hand camera
     fits a cube's top face: its centre, and the turn of its sides.
-  - **Search:** turn on the spot, explore, then visit the patches of floor the
-    camera has not looked at yet. While searching, the arm holds the hand
+  - **Search:** turn on the spot, look on the tables close by, explore, then look
+    wherever the camera has not looked yet. While searching, the arm holds the hand
     camera high (*scan* pose), so it sees over table tops, which the base's
-    camera, 30 cm above the floor, cannot. The tops of tables within
-    3 m come first, twice for what is over 8 cm high. After exploring, it rather goes to a
-    large top with floor under it, a table, than to a bed or what is left of the floor. A top
-    counts as looked at from within 1.7 m.
+    camera, 30 cm above the floor, cannot. Each time the robot goes to the pose from which it
+    sees the most for the way it has to drive there, around the walls: a table's top, with
+    floor under it, counts more than a bed or the floor, and more still something that may be
+    what it searches for. Exploring, it stops at tables on its way. A top counts as looked at
+    from within 1.5 m, and a look takes at least a second.
   - **Approach:** the base pose to work from is chosen by driving distance,
     among poses facing the object from which the arm reaches it with a 4 cm
     margin, and from which the upper arm and forearm clear every surface the
@@ -156,7 +162,9 @@ controls.
     stands where they go down. Or from the side, with the hand level: what is
     too tall, or stands too high, to be reached from above. A bottle is rather
     taken from the side than by its neck. If one way fails, or the thing slips
-    away, the robot tries another, from another place.
+    away, the robot tries another, from another place. When the base cannot get to where the
+    narrow side of a box points, because of a wall, one open finger pushes the far end of the box
+    a few centimetres on, low down, until it has turned.
   - **By feel:** the fingers close with 5 N. As the thing is lifted, they squeeze
     as hard as its pull at the pads needs at the friction they assume, half as
     much more to be safe, and assume less whenever it slides.
@@ -306,25 +314,26 @@ bumps into furniture; nobody was touched):
 | kitchen-to-bedroom | 5/5 · 19.7 s · 8.0 m · 0 | 5/5 · 24.6 s · 10.0 m · 0 |
 | bedroom-to-shelf | 5/5 · 26.0 s · 10.2 m · 0 | 5/5 · 25.7 s · 11.9 m · 0 |
 | explore | 5/5 · 41.9 s · 16.5 m · 0 | 5/5 · 34.8 s · 16.5 m · 0 |
-| people-bedroom | 3/5 · 20.4 s · 8.1 m · 0 | 5/5 · 22.9 s · 10.1 m · 0 |
-| people-kitchen | 4/5 · 32.5 s · 13.3 m · 0 | 4/5 · 31.8 s · 13.8 m · 0 |
-| people-kitchen-to-bedroom | 3/5 · 25.8 s · 9.9 m · 0 | 5/5 · 43.8 s · 17.2 m · 0 |
-| people-bedroom-to-shelf | 5/5 · 28.2 s · 10.5 m · 0 | 5/5 · 40.9 s · 15.1 m · 0 |
+| people-bedroom | 4/5 · 26.9 s · 9.3 m · 0 | 5/5 · 16.7 s · 7.5 m · 0 |
+| people-kitchen | 5/5 · 32.2 s · 12.9 m · 0 | 4/5 · 33.1 s · 11.8 m · 0 |
+| people-kitchen-to-bedroom | 4/5 · 33.6 s · 12.0 m · 0 | 5/5 · 52.0 s · 17.4 m · 0 |
+| people-bedroom-to-shelf | 5/5 · 30.9 s · 11.5 m · 0 | 5/5 · 41.8 s · 15.4 m · 0 |
 | office-room | 4/5 · 25.0 s · 10.3 m · 0 | 5/5 · 21.7 s · 10.1 m · 0 |
 | office-next-room | 5/5 · 20.5 s · 8.2 m · 0 | 5/5 · 18.0 s · 8.2 m · 0 |
 | office-cubicle | 5/5 · 32.4 s · 13.9 m · 0 | 5/5 · 28.6 s · 13.3 m · 0 |
 | office-store | 2/5 · 78.7 s · 33.0 m · 0 | 5/5 · 39.6 s · 17.9 m · 0 |
-| office-explore | 5/5 · 168.2 s · 52.5 m · 0 | 5/5 · 170.8 s · 72.6 m · 0 |
-| office-people-room | 1/5 · 27.3 s · 10.5 m · 0 | 3/5 · 42.8 s · 19.2 m · 0 |
-| office-people-cubicle | 0/5 · – · – · 0 | 3/5 · 105.8 s · 40.4 m · 1 |
-| office-people-store | 1/5 · 41.0 s · 14.2 m · 0 | 3/5 · 72.3 s · 29.6 m · 0 |
-| **All** | 78/100 · 34.3 s · 12.7 m · 0 | 93/100 · 38.5 s · 16.5 m · 1 |
+| office-explore | 5/5 · 168.2 s · 52.5 m · 0 | 5/5 · 171.6 s · 75.0 m · 0 |
+| office-people-room | 1/5 · 27.3 s · 10.6 m · 0 | 5/5 · 25.9 s · 10.4 m · 0 |
+| office-people-cubicle | 0/5 · – · – · 0 | 4/5 · 57.0 s · 18.9 m · 0 |
+| office-people-store | 2/5 · 58.4 s · 22.3 m · 0 | 4/5 · 55.0 s · 20.8 m · 0 |
+| **All** | 82/100 · 35.4 s · 13.0 m · 0 | 97/100 · 36.3 s · 15.2 m · 0 |
 
 In the apartment without people the tasks tell apart how fast a navigation is;
 with people, and in the office, whether it arrives at all. The example keeps 6 cm
 from everything when it plans, and so finds some of the office's narrow ways shut.
-With people, both lose drives in the same ways: someone stands in the way for too
-long, or was mapped there and has gone since, or the way round takes too long. Five
+With people, the example takes its way for shut when someone stands in it, or has stood
+there; RNE's waits for them, and loses 3 drives of 35 when it gets stuck beside someone or
+the way round takes too long. The seeds were also used while tuning. Five
 runs of a task are few: a difference of one or two there says little.
 
 ## Evaluate pick and place
@@ -354,21 +363,20 @@ distance, off the place, bumps into furniture; nobody was touched):
 | --- | --- | --- |
 | pick-near | 3/3 · 19.0 s · 1.5 m · – · 0 | 3/3 · 22.1 s · 1.4 m · – · 0 |
 | pick-floor | 3/3 · 25.2 s · 1.9 m · – · 0 | 3/3 · 32.4 s · 2.0 m · – · 0 |
-| pick-high | 2/3 · 83.7 s · 18.5 m · – · 0 | 2/3 · 72.5 s · 16.2 m · – · 0 |
+| pick-high | 2/3 · 83.7 s · 18.5 m · – · 0 | 3/3 · 76.2 s · 19.9 m · – · 0 |
 | to-floor | 3/3 · 36.5 s · 2.6 m · 2.8 cm · 0 | 3/3 · 43.2 s · 2.7 m · 2.1 cm · 0 |
 | to-low-table | 3/3 · 47.6 s · 6.1 m · 8.8 cm · 0 | 3/3 · 55.9 s · 6.5 m · 5.4 cm · 0 |
-| to-high-table | 3/3 · 135.6 s · 29.2 m · 5.4 cm · 0 | 3/3 · 54.7 s · 9.3 m · 1.6 cm · 0 |
-| from-far | 3/3 · 114.3 s · 31.7 m · 2.4 cm · 0 | 3/3 · 166.4 s · 39.2 m · 2.8 cm · 0 |
-| people-to-floor | 2/3 · 70.2 s · 16.1 m · 4.6 cm · 0 | 3/3 · 104.3 s · 22.6 m · 4.5 cm · 0 |
+| to-high-table | 3/3 · 135.6 s · 29.2 m · 5.4 cm · 0 | 3/3 · 54.2 s · 9.3 m · 1.5 cm · 0 |
+| from-far | 3/3 · 114.3 s · 31.7 m · 2.4 cm · 0 | 3/3 · 83.6 s · 19.5 m · 2.9 cm · 0 |
+| people-to-floor | 3/3 · 52.8 s · 8.9 m · 4.4 cm · 0 | 3/3 · 82.1 s · 12.9 m · 4.5 cm · 0 |
 | office-pick-floor | 3/3 · 20.9 s · 1.5 m · – · 0 | 3/3 · 31.9 s · 1.4 m · – · 0 |
 | office-pick-low | 3/3 · 14.8 s · 0.7 m · – · 0 | 3/3 · 17.1 s · 0.6 m · – · 0 |
 | office-to-room | 3/3 · 36.6 s · 4.1 m · 3.7 cm · 0 | 3/3 · 43.1 s · 4.7 m · 3.7 cm · 0 |
 | office-to-desk | 3/3 · 60.1 s · 12.6 m · 7.7 cm · 0 | 3/3 · 80.5 s · 15.7 m · 3.1 cm · 0 |
-| **All** | 34/36 · 54.1 s · 10.1 m · 5.1 cm · 0 | 35/36 · 60.0 s · 10.0 m · 3.3 cm · 0 |
+| **All** | 35/36 · 53.1 s · 9.7 m · 5.0 cm · 0 | 36/36 · 51.9 s · 8.1 m · 3.3 cm · 0 |
 
-Both succeed nearly every time: each once runs out of time on the high table, and the
-example once finds no way to get next to its place. Three runs of a task are few: a
-difference of one says little.
+Both succeed nearly every time: the example once runs out of time on the high table. Three
+runs of a task are few: a difference of one says little.
 
 ## Evaluate household things
 
@@ -392,21 +400,20 @@ tidied, crushed, bumps into furniture):
 | Task | Example | RNE |
 | --- | --- | --- |
 | take-can | 5/5 · 18.8 s · 1.4 m · – · 0 · 0 | 5/5 · 20.9 s · 1.3 m · – · 0 · 0 |
-| take-paper-cup | 5/5 · 131.2 s · 28.8 m · – · 0 · 0 | 5/5 · 49.1 s · 7.0 m · – · 0 · 0 |
-| take-sponge | 5/5 · 19.9 s · 1.6 m · – · 0 · 0 | 5/5 · 26.4 s · 1.5 m · – · 0 · 0 |
+| take-paper-cup | 5/5 · 131.2 s · 28.8 m · – · 0 · 0 | 5/5 · 48.5 s · 4.8 m · – · 0 · 0 |
+| take-sponge | 5/5 · 19.9 s · 1.6 m · – · 0 · 0 | 5/5 · 25.6 s · 1.5 m · – · 0 · 0 |
 | take-ball | 5/5 · 25.2 s · 1.4 m · – · 0 · 0 | 5/5 · 28.8 s · 1.2 m · – · 0 · 0 |
 | take-banana | 5/5 · 28.2 s · 1.9 m · – · 0 · 0 | 5/5 · 34.4 s · 1.8 m · – · 0 · 0 |
 | take-snack-box | 2/5 · 27.5 s · 0.9 m · – · 0 · 0 | 5/5 · 33.1 s · 2.1 m · – · 0 · 0 |
-| take-bottle | 2/5 · 108.2 s · 24.5 m · – · 0 · 0 | 5/5 · 76.1 s · 15.3 m · – · 0 · 0 |
-| take-cup | 4/5 · 93.4 s · 20.6 m · – · 0 · 4 | 5/5 · 84.9 s · 18.7 m · – · 0 · 0 |
-| tidy-five | 5/5 · 287.3 s · 43.4 m · 25/25 · 0 · 0 | 4/5 · 295.7 s · 36.9 m · 24/25 · 0 · 0 |
-| tidy-all | 0/5 · – · – · 29/40 · 1 · 13 | 4/5 · 668.2 s · 100.7 m · 39/40 · 0 · 0 |
-| office-tidy | 0/5 · – · – · 15/20 · 0 · 1 | 4/5 · 581.3 s · 155.7 m · 19/20 · 0 · 0 |
-| **All** | 38/55 · 84.2 s · 13.8 m · 69/85 · 1 · 18 | 52/55 · 152.9 s · 27.3 m · 82/85 · 0 · 0 |
+| take-bottle | 2/5 · 108.2 s · 24.5 m · – · 0 · 0 | 5/5 · 101.9 s · 26.7 m · – · 0 · 0 |
+| take-cup | 4/5 · 93.4 s · 20.6 m · – · 0 · 4 | 5/5 · 144.4 s · 36.8 m · – · 0 · 0 |
+| tidy-five | 5/5 · 287.3 s · 43.4 m · 25/25 · 0 · 0 | 5/5 · 313.3 s · 38.3 m · 25/25 · 0 · 0 |
+| tidy-all | 0/5 · – · – · 29/40 · 1 · 13 | 5/5 · 574.8 s · 84.7 m · 40/40 · 0 · 0 |
+| office-tidy | 0/5 · – · – · 15/20 · 0 · 1 | 5/5 · 483.0 s · 122.4 m · 20/20 · 0 · 0 |
+| **All** | 38/55 · 84.2 s · 13.8 m · 69/85 · 1 · 18 | 55/55 · 164.4 s · 29.2 m · 85/85 · 0 · 0 |
 
-Taking one thing, RNE's succeeds in all 40 runs, and it brings 82 things of 85 to
-their place; none is crushed. The three runs it loses ran out of time with one thing
-left. The example takes things from above only, so the bottle seldom, and it does not get
+RNE's succeeds in all 55 runs; none of the things is crushed. How long it takes to find a
+single thing is partly luck: the cup took between 66 s and 255 s. The example takes things from above only, so the bottle seldom, and it does not get
 everywhere on the high tables and in the office. The seeds were also used while tuning.
 
 ## People
@@ -420,7 +427,8 @@ shows them as they really are.
   come from the seed.
 - A person stops for the robot, or for another person, less than a metre ahead,
   and turns back after 2 to 4 s. Nobody walks into a robot that stands still, so
-  a contact is the robot's doing. They do not step aside. In the office's
+  a contact is the robot's doing. Standing, they put their feet together, and do not
+  squeeze past a robot they nearly touch. They do not step aside. In the office's
   corridor they keep to the north side, which leaves the robot just room to pass.
 
 ## Apartment visuals
@@ -508,9 +516,12 @@ The tests (`sim/tests/robot_sim.rs`) check that:
   base to a goal, is scored by the truth, and moves nothing once it is done;
 - people walk clear of the furniture, never into a standing robot, and the LiDAR
   sees them; driving into one counts; the robot gets past them to another room;
-- in the office, the robot gets down the passage to the store without a bump;
+- in the office, the robot gets down the passage to the store without a bump, and past
+  people to a cubicle, and nobody kicks it away;
 - a run repeats exactly;
 - the depth camera never sees the robot;
+- a box whose narrow side points at a wall gets pushed round and taken;
+- searching the office, the robot does not go back and forth;
 - exploring, the robot takes nothing for a thing that it is not.
 
 `build.sh` does not run wasm-opt, because binaryen 108 breaks wasm-bindgen's

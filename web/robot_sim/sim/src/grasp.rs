@@ -77,6 +77,8 @@ pub struct Front {
     pub support: f32,
     /// The direction of its long side, about z, if it has one.
     pub long: Option<f32>,
+    /// The rightmost and the leftmost of what is seen of it: how far away, and to the left.
+    pub ends: [[f32; 2]; 2],
 }
 
 /// The support is within this of where the map has it.
@@ -103,12 +105,20 @@ pub fn measure_front(
     let (s, c) = toward.sin_cos();
     let mut near = f32::MAX;
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    let mut ends = [[0.0, f32::MAX], [0.0, f32::MIN]];
     let at_hand = (support + up - FINGER_HALF_M)..(support + up + FINGER_HALF_M);
     for p in thing.iter().filter(|p| at_hand.contains(&p[2])) {
         let (x, y) = (p[0] - eye[0], p[1] - eye[1]);
-        near = near.min(c * x + s * y);
-        lo = lo.min(c * y - s * x);
-        hi = hi.max(c * y - s * x);
+        let at = [c * x + s * y, c * y - s * x];
+        near = near.min(at[0]);
+        lo = lo.min(at[1]);
+        hi = hi.max(at[1]);
+        if at[1] < ends[0][1] {
+            ends[0] = at;
+        }
+        if at[1] > ends[1][1] {
+            ends[1] = at;
+        }
     }
     if lo > hi {
         return None;
@@ -128,6 +138,7 @@ pub fn measure_front(
         top: thing.iter().map(|p| p[2]).fold(f32::MIN, f32::max),
         support,
         long,
+        ends,
     })
 }
 

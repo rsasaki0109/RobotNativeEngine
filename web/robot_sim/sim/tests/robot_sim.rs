@@ -530,6 +530,40 @@ fn it_gets_past_people_to_another_room() {
 }
 
 #[test]
+fn in_the_office_it_waits_for_people_rather_than_go_far_round() {
+    // To the cubicle at the other end of the corridor, along which two of the three walk.
+    let reached = std::thread::scope(|scope| {
+        let runs = [41, 42, 44, 45, 101, 102].map(|seed| {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    place: Place::Office,
+                    people: 3,
+                    start: Some([12.25, 3.4, 1.57]),
+                    ..Options::default()
+                });
+                settle(&mut sim, 1.0);
+                sim.go_to(1.3, 7.2, None);
+                let (mut at, mut fastest) = (sim.truth(), 0.0f64);
+                while sim.autonomy.state != NavState::Reached && sim.time_s() < 120.0 {
+                    sim.step();
+                    let now = sim.truth();
+                    fastest = fastest.max((now.x_m - at.x_m).hypot(now.y_m - at.y_m) * 200.0);
+                    at = now;
+                }
+                // Nobody kicks it away.
+                assert!(fastest < 1.5, "seed {seed}: {fastest} m/s");
+                (at.x_m - 1.3).hypot(at.y_m - 7.2) < 0.25
+            })
+        });
+        runs.map(|run| run.join().unwrap() as usize)
+            .iter()
+            .sum::<usize>()
+    });
+    assert!(reached >= 5, "{reached} of 6");
+}
+
+#[test]
 fn in_the_office_it_gets_through_the_passage_to_the_store() {
     // The way there goes by the break room, which is a dead end, or straight up the passage.
     let mut sim = Sim::new(Options {
@@ -796,6 +830,46 @@ fn it_takes_a_bottle_from_the_side() {
             .sum::<usize>()
     });
     assert!(level >= 2, "{level} of 3");
+}
+
+#[test]
+fn it_pushes_a_box_round_whose_narrow_side_it_cannot_get_to() {
+    // The box points its narrow sides at the wall behind the desk, and over the desk.
+    let took = std::thread::scope(|scope| {
+        let runs = [7, 8].map(|seed| {
+            scope.spawn(move || takes(&mut household(seed, [7.0, 2.7, 0.4]), "snack box", 120.0))
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    assert_eq!(took, [true, true]);
+}
+
+#[test]
+fn it_searches_the_office_without_going_back_and_forth() {
+    // The paper cup is in a room at the other end.
+    let found_s = std::thread::scope(|scope| {
+        let runs = [1, 2, 4].map(|seed| {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    place: Place::Office,
+                    things: Things::Household,
+                    start: Some([4.6, 3.4, -1.57]),
+                    ..Options::default()
+                });
+                settle(&mut sim, 1.0);
+                let item = sim.perception.index("paper cup").unwrap();
+                sim.start_job(Job::Pick { item });
+                while sim.manip.as_ref().unwrap().stage == Stage::Searching && sim.time_s() < 400.0
+                {
+                    sim.step();
+                }
+                sim.time_s()
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    assert!(found_s.iter().all(|&s| s < 330.0), "{found_s:?}");
 }
 
 #[test]
