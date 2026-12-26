@@ -92,12 +92,16 @@ controls.
     off. A goal it makes no progress towards for 12 s is given up as failed.
   - What walks around is planned around while the LiDAR sees it on floor that the
     map has as free, and comes off the depth layer once the LiDAR's beams pass
-    where it stood.
+    where it stood. Once something as narrow as two legs has been seen to walk on,
+    there are people about: what looks like legs then goes on the map only after 12 s in
+    one place, and what the map has comes off it again when the beams pass there.
+  - When someone in the way makes it more than 1.5 m longer, the robot drives up to 1 m
+    before them and waits up to 20 s for them to walk on, before it goes round.
   - With no way to the goal at the usual 6 cm beyond the footprint, or only a much
     longer one, a way at 1 cm is taken: the map can have a doorway a few
-    centimetres too narrow. With none there either, the robot waits up to 20 s. After 3 s it
-    forgets the depth layer more than 1 m away, as people may have left while out
-    of sight, and turns on the spot to look at the rest again.
+    centimetres too narrow. With none there either, the robot waits up to 30 s. After 3 s it
+    forgets the depth layer more than 1 m away, and the small things on the map there that
+    stand by themselves, as people may have left while out of sight, and turns on the spot to look at the rest again.
   - **Explore** asks `rne_explore`'s information-gain `Explorer` for frontiers
     until none is left.
 - **Pick and place** (`sim/src/perception.rs`, `sim/src/manip.rs`) uses the
@@ -420,7 +424,8 @@ shows them as they really are.
   come from the seed.
 - A person stops for the robot, or for another person, less than a metre ahead,
   and turns back after 2 to 4 s. Nobody walks into a robot that stands still, so
-  a contact is the robot's doing. They do not step aside. In the office's
+  a contact is the robot's doing. Standing, they put their feet together, and do not
+  squeeze past a robot they nearly touch. They do not step aside. In the office's
   corridor they keep to the north side, which leaves the robot just room to pass.
 
 ## Apartment visuals
@@ -508,7 +513,8 @@ The tests (`sim/tests/robot_sim.rs`) check that:
   base to a goal, is scored by the truth, and moves nothing once it is done;
 - people walk clear of the furniture, never into a standing robot, and the LiDAR
   sees them; driving into one counts; the robot gets past them to another room;
-- in the office, the robot gets down the passage to the store without a bump;
+- in the office, the robot gets down the passage to the store without a bump, and past
+  people to a cubicle, and nobody kicks it away;
 - a run repeats exactly;
 - the depth camera never sees the robot;
 - exploring, the robot takes nothing for a thing that it is not.
