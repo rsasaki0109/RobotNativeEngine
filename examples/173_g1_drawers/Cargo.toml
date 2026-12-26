@@ -10,6 +10,7 @@ publish = false
 workspace = true
 
 [dependencies]
+g1_parkour = { path = "../167_g1_parkour", version = "0.4.2" }
 png = { workspace = true }
 rne_ai = { workspace = true }
 rne_core = { workspace = true }
@@ -21,6 +22,7 @@ rne_render = { workspace = true }
 rne_render_cpu = { workspace = true }
 rne_render_wgpu = { workspace = true, features = ["viewer"] }
 rne_robot = { workspace = true }
+rne_wbc = { workspace = true }
 rne_world = { workspace = true }
 
 [[example]]

@@ -16,7 +16,7 @@ use rne_nav::{
     plan_path, Costmap, CostmapConfig, DwaConfig, DwaOutcome, DwaPlanner, GlobalPlannerConfig,
     GridCoord, LaserScan2d, OccupancyGrid, Path2d, Pose2d, VelocityCommand2d,
 };
-use rne_slam::{Slam2d, SlamConfig};
+use rne_slam::{scan_points_2d, LikelihoodField, ScanMatcher, Slam2d, SlamConfig};
 use serde::Serialize;
 
 pub const RESOLUTION_M: f64 = 0.05;
@@ -25,6 +25,10 @@ pub const RESOLUTION_M: f64 = 0.05;
 const KEYFRAME_M: f64 = 0.25;
 const KEYFRAME_RAD: f64 = 0.25;
 const KEYFRAME_S: f64 = 2.0;
+/// A scan goes onto the map when more than this share of it is not on it yet, or passes through what is.
+const NEWS: f64 = 0.02;
+/// Or when it sees across more than so many cells that are not known yet.
+const NEW_CELLS: usize = 8;
 /// Base speed limits.
 pub const MAX_SPEED: f64 = 0.5;
 pub const MAX_TURN: f64 = 1.2;
@@ -49,7 +53,14 @@ const FACE_TOLERANCE_M: f64 = 0.04;
 /// [`MAX_DETOURS`] times without coming anywhere new (a cell of [`PLACE_M`]) in between.
 const STALL_S: f64 = 12.0;
 /// Waiting for the way to open again is counted apart, and has failed after this long.
-const SHUT_STALL_S: f64 = 20.0;
+const SHUT_STALL_S: f64 = 30.0;
+/// So far from where it got stuck in a narrow way it is through.
+const THROUGH_M: f64 = 1.0;
+/// It explores where it would see at least so much more, and through narrow ways only a room.
+const LEAST_GAIN_M2: f64 = 0.3;
+const ROOM_GAIN_M2: f64 = 2.0;
+/// Not further than this from where it was for a while, it is stuck.
+const STUCK_M: f64 = 0.3;
 const PROGRESS_M: f64 = 0.05;
 const DETOUR_M: f64 = 1.0;
 const MAX_DETOURS: u32 = 4;
@@ -94,6 +105,33 @@ const GONE_RANGE_M: f64 = 3.5;
 const FORGET_BEYOND_M: f64 = 1.0;
 const FORGET_S: f64 = 3.0;
 /// From then on it also turns on the spot, for the camera to see what is still there nearby.
+/// Someone's two legs are not wider than this, and stand so far in front of what is behind them.
+const LEGS_M: f64 = 0.5;
+const CLEAR_OF_M: f64 = 0.25;
+/// Legs seen in one place in so many scans are those of a table or a chair: nobody stands in front
+/// of the robot for so long.
+const STOOD_SCANS: u8 = 120;
+/// Nearer than this it may be the robot's own arm, down at the floor.
+const ARM_M: f64 = 1.0;
+/// Once so many cells had legs in them and then did not, there are people about.
+const WALKED_CELLS: usize = 20;
+/// What the depth camera sees this near to something that moves belongs to that.
+const MOVER_M: f64 = 0.4;
+/// Of what stands by itself on the map, no more cells than this may have been someone.
+const SMALL_CELLS: usize = 20;
+/// Off the map again after so many scans that pass it, from this near.
+const GONE_SCANS: u8 = 5;
+const GONE_MAP_M: f64 = 3.0;
+/// When someone in the way makes the way so much longer, the robot waits this near to them for up
+/// to so long, before it goes round. Someone who stands in front of a robot mostly walks on.
+const ROUND_M: f64 = 1.5;
+const HOLD_M: f64 = 1.0;
+const HOLD_S: f64 = 20.0;
+/// With people about, it looks again for so long before it takes the nearest place to the goal for
+/// the best there is.
+const SHORT_S: f64 = 10.0;
+/// This near to where it waits it stands still.
+const HOLD_NEAR_M: f64 = 0.3;
 const LOOK_ROUND_RAD_S: f64 = 0.6;
 /// A LiDAR return on floor known to be free, and this many cells from anything mapped, is
 /// something that has moved there: planned around for as long as it is seen.
@@ -108,10 +146,37 @@ const LOOK_AGAIN_M: f32 = 1.6;
 const TOP_LOW_M: f32 = 0.3;
 const TOP_HIGH_M: f32 = 1.0;
 const TOP_FROM_M: f32 = 0.15;
-/// From nearer than this to find something small there.
-const TOP_VIEW_M: f32 = 1.7;
+/// From nearer than this what stands there is told apart.
+const TOP_VIEW_M: f32 = 1.5;
 /// So many cells of a top not looked at in a 7 × 7 window, its edge for one, are worth a look.
 const UNVIEWED_TOP: usize = 5;
+/// So many cells of floor not looked at in such a window are.
+const UNVIEWED_FLOOR: usize = 30;
+/// What a cell of the top of something else than a table, and what four by four cells of floor are
+/// worth, of what two by two cells of a table's top are.
+const OTHER_TOP_WORTH: f64 = 0.25;
+const FLOOR_WORTH: f64 = 0.5;
+/// It looks from a grid of so many cells, in so many directions, at what is this far to each side
+/// and between so near and so far; and a look costs as much as driving this far.
+const VIEW_FROM_CELLS: isize = 5;
+const VIEW_TURNS: usize = 24;
+const VIEW_HALF_RAD: f64 = 0.45;
+const VIEW_NEAR_M: f64 = 0.5;
+const VIEW_TOP_M: f64 = 1.3;
+const VIEW_FLOOR_M: f64 = 1.6;
+const VIEW_COST_M: f64 = 0.5;
+/// Something that may be what it searches for is worth so much, seen from so near.
+const HINT_WORTH: f64 = 100.0;
+const VIEW_HINT_M: f64 = 1.2;
+
+/// Somewhere left to search.
+struct Unviewed {
+    cell: GridCoord,
+    at: Vec3,
+    /// It has to be seen from nearer than this.
+    far_m: f64,
+    worth: f64,
+}
 
 /// The height of a table top not seen itself is that of its rim: of at least this many cells
 /// seen within this distance.
@@ -149,7 +214,10 @@ pub enum NavState {
 
 pub struct Autonomy {
     slam: Slam2d,
+    slam_config: SlamConfig,
+    /// The odometry at the last scan that went onto the map, and at the last one matched with it.
     keyframe_odom: Option<Pose2d>,
+    matched_odom: Option<Pose2d>,
     keyframe_s: f64,
     /// Map-frame estimate of the base.
     pub estimate: Pose2d,
@@ -163,12 +231,19 @@ pub struct Autonomy {
     /// The last scan, and where it saw something that is not on the map (see [`MOVED_CELLS`]).
     scan: Option<LaserScan2d>,
     moved: Vec<GridCoord>,
+    /// Per cell of the SLAM grid, how many scans in a row have passed what is on the map there: from
+    /// [`GONE_SCANS`] it is taken for someone who has walked on.
+    passed: Vec<u8>,
+    /// Per cell, in how many scans there was something like legs there, less those that passed it.
+    stood: Vec<u8>,
+    /// How many cells legs have left again.
+    walked: usize,
+    /// Where of [`Self::moved`] it looks like someone's legs.
+    legs: Vec<GridCoord>,
     /// Cells the depth camera has looked at (hit within `view_m`), for searching.
     viewed: Vec<bool>,
     /// Those where it has seen the top of something from above.
     topped: Vec<bool>,
-    /// Whether what it searches for is only a few pixels large across a room.
-    pub seeks_small: bool,
     /// From how near a look counts.
     view_m: f32,
     /// The SLAM grid with the obstacle layer on top, and its costmap.
@@ -190,9 +265,22 @@ pub struct Autonomy {
     /// Why there is no way to the goal at the moment.
     shut: String,
     shut_s: f64,
+    /// Waiting for someone to get out of the way: how much way is left after the end of the path,
+    /// and for how long it has waited on this drive since it last got on.
+    hold: Option<f64>,
+    held_s: f64,
+    /// How long it has looked again from the nearest place to the goal.
+    short_s: f64,
     looking: bool,
     /// The way there is planned and driven at [`TIGHT_MARGIN_M`].
     tight: bool,
+    /// Exploring, it got stuck here, in a narrow way: it goes on with the least margin until it is through.
+    squeezed_at: Option<Pose2d>,
+    /// It explores what only narrow ways lead to: there is nothing else left.
+    through_narrow: bool,
+    /// Where it is while it explores, and how long it has not got away from there.
+    stood_at: Option<Pose2d>,
+    stood_s: f64,
     /// The last [`Autonomy::approach`] led out by a way that needs that.
     narrow_way: bool,
     /// The pose the base has pulled in to, from [`PULL_IN_M`] back, or is pulling in to.
@@ -220,8 +308,15 @@ struct Progress {
 
 impl Progress {
     /// Counts `dt` more seconds, of waiting if the way is `shut`; true when the path has not got
-    /// shorter for too long.
-    fn stalled(&mut self, dt: f64, shut: bool, path: Option<&Path2d>, at: Pose2d) -> bool {
+    /// shorter for too long. The way goes on for `beyond_m` after the path.
+    fn stalled(
+        &mut self,
+        dt: f64,
+        shut: bool,
+        path: Option<&Path2d>,
+        beyond_m: f64,
+        at: Pose2d,
+    ) -> bool {
         if shut {
             self.waited_s += dt;
         } else {
@@ -235,7 +330,7 @@ impl Progress {
             let done = path
                 .closest_point(Vec3::new(at.x_m, at.y_m, 0.0))
                 .map_or(0.0, |c| c.arc_length_m);
-            let left = path.length_m() - done;
+            let left = path.length_m() - done + beyond_m;
             let least = self.least_m.unwrap_or(f64::INFINITY);
             // A way that turned out to be shut makes for a longer one.
             let detour = left > least + DETOUR_M && self.detours < MAX_DETOURS;
@@ -274,6 +369,8 @@ impl Autonomy {
         let slam = Slam2d::new(grid.clone(), config);
         Self {
             slam,
+            slam_config: config,
+            matched_odom: None,
             keyframe_odom: None,
             keyframe_s: 0.0,
             estimate: Pose2d::new(0.0, 0.0, 0.0),
@@ -282,9 +379,12 @@ impl Autonomy {
             in_plane: vec![false; cells * cells],
             scan: None,
             moved: Vec::new(),
+            passed: vec![0; cells * cells],
+            stood: vec![0; cells * cells],
+            walked: 0,
+            legs: Vec::new(),
             viewed: vec![false; cells * cells],
             topped: vec![false; cells * cells],
-            seeks_small: false,
             view_m: LOOK_M,
             merged: grid,
             lying: Vec::new(),
@@ -294,7 +394,7 @@ impl Autonomy {
             state: NavState::Idle,
             path: None,
             replan_in: 0.0,
-            explorer: Explorer::new(explorer_config()),
+            explorer: Explorer::new(explorer_config(MARGIN_M, LEAST_GAIN_M2)),
             dwa: DwaPlanner::new(DwaConfig {
                 max_linear_m_s: MAX_SPEED,
                 min_linear_m_s: 0.0,
@@ -319,8 +419,15 @@ impl Autonomy {
             progress: Progress::default(),
             shut: String::new(),
             shut_s: 0.0,
+            hold: None,
+            held_s: 0.0,
+            short_s: 0.0,
             looking: false,
             tight: false,
+            squeezed_at: None,
+            through_narrow: false,
+            stood_at: None,
+            stood_s: 0.0,
             narrow_way: false,
             pulled_in: None,
             pull_s: 0.0,
@@ -334,14 +441,23 @@ impl Autonomy {
     /// Takes a LiDAR scan with the odometry pose at the time; maps it when the robot has moved
     /// a keyframe's worth. Updates the estimate either way.
     pub fn on_scan(&mut self, scan: &LaserScan2d, odom: Pose2d) {
-        let due = self.keyframe_odom.is_none_or(|last| {
+        let due = self.matched_odom.is_none_or(|last| {
             let d = last.inverse().compose(odom);
             d.x_m.hypot(d.y_m) >= KEYFRAME_M
                 || d.yaw_rad.abs() >= KEYFRAME_RAD
                 || scan.time_s - self.keyframe_s >= KEYFRAME_S
         });
-        if due && self.slam.process(scan, odom, lidar_from_base()).is_ok() {
+        if due && self.localize(scan, odom) {
+            self.matched_odom = Some(odom);
+            self.keyframe_s = scan.time_s;
+        } else if due
+            && self
+                .slam
+                .process(&self.standing(scan, odom), odom, lidar_from_base())
+                .is_ok()
+        {
             self.keyframe_odom = Some(odom);
+            self.matched_odom = Some(odom);
             self.keyframe_s = scan.time_s;
             self.keyframes += 1;
             self.costmap_dirty = true;
@@ -351,6 +467,81 @@ impl Autonomy {
         self.scan = Some(scan.clone());
         self.clear_gone();
         self.find_moved();
+    }
+
+    /// The scan without what moves, which does not belong on the map.
+    fn standing(&self, scan: &LaserScan2d, odom: Pose2d) -> LaserScan2d {
+        let mut standing = scan.clone();
+        if let Some(last) = self.keyframe_odom {
+            let at = self.slam.pose().compose(last.inverse().compose(odom));
+            for (i, cell) in legs_of(scan, &self.moved_in(scan, at)) {
+                if self.walked >= WALKED_CELLS && !self.has_stood(cell) {
+                    standing.ranges_m[i] = f64::INFINITY;
+                }
+            }
+        }
+        standing
+    }
+
+    /// Finds the pose in the map as it is, and says whether the scan shows nothing new there. Then
+    /// it does not go onto the map: each one is matched a few millimetres off, and drawn over the
+    /// walls again and again the map would wander off with them.
+    fn localize(&mut self, scan: &LaserScan2d, odom: Pose2d) -> bool {
+        let Some(last) = self.keyframe_odom else {
+            return false;
+        };
+        let since = last.inverse().compose(odom);
+        let points = scan_points_2d(scan, self.slam_config.max_beams);
+        let grid = self.slam.grid();
+        let Ok(field) = LikelihoodField::from_occupancy(grid, &self.slam_config.likelihood) else {
+            return false;
+        };
+        let matcher = ScanMatcher::new(self.slam_config.matcher);
+        let predicted = self.slam.pose().compose(since);
+        let Some(found) = matcher.match_scan(&field, &points, lidar_from_base(), predicted) else {
+            return false;
+        };
+        let sensor = found.pose.compose(lidar_from_base());
+        let (mut hits, mut new, mut through) = (0, 0, 0);
+        let mut unknown = HashSet::new();
+        for (i, &r) in scan.ranges_m.iter().enumerate() {
+            if r > scan.range_max_m {
+                continue;
+            }
+            hits += 1;
+            let (s, c) = (scan.angle_min_rad + i as f64 * scan.angle_increment_rad).sin_cos();
+            let at =
+                |r: f64| grid.world_to_grid(sensor.transform_point(Vec3::new(r * c, r * s, 0.0)));
+            let wall = at(r).is_some_and(|cell| {
+                (-1..=1).any(|dy| {
+                    (-1..=1).any(|dx| {
+                        grid.is_occupied(GridCoord {
+                            x: cell.x + dx,
+                            y: cell.y + dy,
+                        })
+                    })
+                })
+            });
+            new += usize::from(!wall);
+            let mut passes = false;
+            for cell in (0..((r - 0.2) / RESOLUTION_M).max(0.0) as usize)
+                .filter_map(|k| at(k as f64 * RESOLUTION_M))
+            {
+                passes |= grid.is_occupied(cell);
+                if !grid.is_occupied(cell) && !grid.is_free(cell) {
+                    unknown.insert((cell.x, cell.y));
+                }
+            }
+            through += usize::from(passes);
+        }
+        let most = NEWS * hits as f64;
+        if new as f64 > most || through as f64 > most || unknown.len() > NEW_CELLS {
+            return false;
+        }
+        // [`Slam2d`] goes on from its last scan with the odometry since.
+        self.slam.set_pose(found.pose.compose(since.inverse()));
+        self.keyframes += 1;
+        true
     }
 
     /// Moves the estimate with odometry since the last keyframe.
@@ -380,11 +571,13 @@ impl Autonomy {
             if *hit && range < self.view_m {
                 let i = cell.y as usize * self.obstacles.width() + cell.x as usize;
                 self.viewed[i] = true;
-                self.topped[i] |= (range < TOP_VIEW_M || !self.seeks_small)
-                    && height > TOP_LOW_M
-                    && depth.origin[2] > p[2] + TOP_FROM_M;
+                self.topped[i] |=
+                    range < TOP_VIEW_M && height > TOP_LOW_M && depth.origin[2] > p[2] + TOP_FROM_M;
             }
             if *hit && height > OBSTACLE_MIN_Z && height < OBSTACLE_MAX_Z {
+                if self.is_someones(cell) {
+                    continue;
+                }
                 changed |= self.obstacles.apply_occupied(cell, DEPTH_HIT);
                 let i = cell.y as usize * self.obstacles.width() + cell.x as usize;
                 self.heights[i] = self.heights[i].max(height);
@@ -529,6 +722,25 @@ impl Autonomy {
             for x in (here.x - r).max(0)..=(here.x + r).min(w - 1) {
                 let i = (y * w + x) as usize;
                 let cell = GridCoord { x, y };
+                if (1..STOOD_SCANS).contains(&self.stood[i])
+                    && self
+                        .beside(self.obstacles.grid_to_world(cell), GONE_RANGE_M)
+                        .1
+                {
+                    self.stood[i] -= 1;
+                    self.walked += usize::from(self.stood[i] == 0);
+                }
+                if self.slam.grid().is_occupied(cell) {
+                    let at = self.slam.grid().grid_to_world(cell);
+                    let (near, past) = self.beside(at, GONE_MAP_M);
+                    let before = self.is_gone(cell);
+                    self.passed[i] = match (near, past) {
+                        (true, _) => 0,
+                        (_, true) => self.passed[i].saturating_add(1),
+                        _ => self.passed[i],
+                    };
+                    self.costmap_dirty |= self.is_gone(cell) != before;
+                }
                 if !self.in_plane[i]
                     || !self
                         .beside(self.obstacles.grid_to_world(cell), GONE_RANGE_M)
@@ -545,7 +757,8 @@ impl Autonomy {
         }
     }
 
-    /// Forgets the depth camera's layer further than [`FORGET_BEYOND_M`] from the robot.
+    /// Forgets the depth camera's layer further than [`FORGET_BEYOND_M`] from the robot, and takes
+    /// what stands by itself on the map there for someone who has walked on, until it is seen again.
     pub fn forget_far(&mut self) {
         let here = self.estimate;
         for i in 0..self.heights.len() {
@@ -557,44 +770,122 @@ impl Autonomy {
                 self.in_plane[i] = false;
             }
         }
+        let grid = self.slam.grid();
+        let mut done = vec![false; self.passed.len()];
+        for first in 0..done.len() {
+            if done[first] || !grid.is_occupied(coord(first, grid.width())) {
+                continue;
+            }
+            done[first] = true;
+            let mut blob = vec![first];
+            let mut k = 0;
+            while let Some(&i) = blob.get(k) {
+                k += 1;
+                let c = coord(i, grid.width());
+                for (dx, dy) in (-1..=1).flat_map(|dy| (-1..=1).map(move |dx| (dx, dy))) {
+                    let (x, y) = (c.x + dx, c.y + dy);
+                    if grid.is_occupied(GridCoord { x, y }) {
+                        let j = y as usize * grid.width() + x as usize;
+                        if !std::mem::replace(&mut done[j], true) {
+                            blob.push(j);
+                        }
+                    }
+                }
+            }
+            if blob.len() > SMALL_CELLS {
+                continue;
+            }
+            for i in blob {
+                let at = grid.grid_to_world(coord(i, grid.width()));
+                if (at.x - here.x_m).hypot(at.y - here.y_m) > FORGET_BEYOND_M {
+                    self.passed[i] = GONE_SCANS;
+                }
+            }
+        }
         self.costmap_dirty = true;
     }
 
     /// Finds where the last scan sees something on floor the map has as free.
     fn find_moved(&mut self) {
-        let Some(scan) = &self.scan else {
+        let Some(scan) = self.scan.take() else {
             return;
         };
-        let sensor = self.estimate.compose(lidar_from_base());
-        let grid = self.slam.grid();
-        let mut moved = Vec::new();
-        for (i, &r) in scan.ranges_m.iter().enumerate() {
-            if r > scan.range_max_m {
-                continue;
-            }
-            let a = scan.angle_min_rad + i as f64 * scan.angle_increment_rad;
-            let at = sensor.transform_point(Vec3::new(r * a.cos(), r * a.sin(), 0.0));
-            let Some(cell) = grid.world_to_grid(at) else {
-                continue;
-            };
-            if !grid.is_free(cell) || moved.last() == Some(&cell) {
-                continue;
-            }
-            let n = MOVED_CELLS;
-            let mapped = (-n..=n)
-                .flat_map(|dy| (-n..=n).map(move |dx| (dx, dy)))
-                .any(|(dx, dy)| {
-                    grid.is_occupied(GridCoord {
-                        x: cell.x + dx,
-                        y: cell.y + dy,
-                    })
-                });
-            if !mapped {
-                moved.push(cell);
-            }
+        let moved = self.moved_in(&scan, self.estimate);
+        let mut legs: Vec<GridCoord> = (legs_of(&scan, &moved).iter()).map(|&(_, c)| c).collect();
+        legs.dedup();
+        let width = self.slam.grid().width();
+        let here = self.estimate;
+        let mut around: Vec<usize> = (legs.iter())
+            .filter(|&&c| {
+                let at = self.slam.grid().grid_to_world(c);
+                (at.x - here.x_m).hypot(at.y - here.y_m) > ARM_M
+            })
+            .flat_map(|c| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dx| (c.x + dx, c.y + dy))))
+            .filter(|&(x, y)| self.slam.grid().contains(GridCoord { x, y }))
+            .map(|(x, y)| y as usize * width + x as usize)
+            .collect();
+        around.sort_unstable();
+        around.dedup();
+        for i in around {
+            self.stood[i] = self.stood[i].saturating_add(1);
         }
+        legs.retain(|&cell| self.walked >= WALKED_CELLS && !self.has_stood(cell));
+        self.legs = legs;
+        // On floor not seen before it may as well be a wall, unless it looks like someone's legs.
+        let grid = self.slam.grid();
+        let mut moved: Vec<GridCoord> = (moved.into_iter().map(|(_, cell)| cell))
+            .filter(|&cell| grid.is_free(cell) || self.legs.contains(&cell))
+            .collect();
+        moved.dedup();
         self.costmap_dirty |= moved != self.moved;
         self.moved = moved;
+        self.scan = Some(scan);
+    }
+
+    /// The beams of a scan from `at` that see something the map does not have there, and where.
+    fn moved_in(&self, scan: &LaserScan2d, at: Pose2d) -> Vec<(usize, GridCoord)> {
+        let sensor = at.compose(lidar_from_base());
+        let grid = self.slam.grid();
+        let beams = scan.ranges_m.iter().enumerate();
+        (beams.filter(|(_, &r)| r <= scan.range_max_m))
+            .filter_map(|(i, &r)| {
+                let a = scan.angle_min_rad + i as f64 * scan.angle_increment_rad;
+                let at = sensor.transform_point(Vec3::new(r * a.cos(), r * a.sin(), 0.0));
+                Some((i, grid.world_to_grid(at)?))
+            })
+            .filter(|&(_, cell)| {
+                let n = MOVED_CELLS;
+                !grid.is_occupied(cell)
+                    && !(-n..=n)
+                        .flat_map(|dy| (-n..=n).map(move |dx| (dx, dy)))
+                        .any(|(dx, dy)| {
+                            let cell = GridCoord {
+                                x: cell.x + dx,
+                                y: cell.y + dy,
+                            };
+                            grid.is_occupied(cell) && !self.is_gone(cell)
+                        })
+            })
+            .collect()
+    }
+
+    /// Whether `cell` is so near to someone's legs that what the camera sees there is them.
+    fn is_someones(&self, cell: GridCoord) -> bool {
+        (self.legs.iter()).any(|leg| {
+            let (dx, dy) = ((leg.x - cell.x) as f64, (leg.y - cell.y) as f64);
+            dx.hypot(dy) * RESOLUTION_M < MOVER_M
+        })
+    }
+
+    /// Whether what looks like legs at `cell` has been there for too long to be someone's.
+    fn has_stood(&self, cell: GridCoord) -> bool {
+        self.stood[cell.y as usize * self.slam.grid().width() + cell.x as usize] >= STOOD_SCANS
+    }
+
+    /// Whether what the SLAM map has at `cell` has walked on since.
+    fn is_gone(&self, cell: GridCoord) -> bool {
+        self.passed[cell.y as usize * self.slam.grid().width() + cell.x as usize] >= GONE_SCANS
+            && self.walked >= WALKED_CELLS
     }
 
     /// The SLAM grid with depth obstacles, and what has just moved, on top: what the robot plans on.
@@ -668,30 +959,7 @@ impl Autonomy {
         let (w, h) = (costmap.width(), costmap.height());
         let start = free_near(&costmap, Vec3::new(estimate.x_m, estimate.y_m, 0.0), 0.6)?;
         let start = costmap.world_to_grid(start)?;
-        // Driving distance in cells to every cell the base can get to.
-        let mut dist = vec![u32::MAX; w * h];
-        dist[start.y as usize * w + start.x as usize] = 0;
-        let mut queue = std::collections::VecDeque::from([start]);
-        while let Some(c) = queue.pop_front() {
-            let d = dist[c.y as usize * w + c.x as usize];
-            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-                let n = GridCoord {
-                    x: c.x + dx,
-                    y: c.y + dy,
-                };
-                if n.x < 0 || n.y < 0 || n.x >= w as isize || n.y >= h as isize {
-                    continue;
-                }
-                let i = n.y as usize * w + n.x as usize;
-                let passable = costmap
-                    .cost_at(n)
-                    .is_some_and(|v| v < rne_nav::COST_INSCRIBED);
-                if dist[i] == u32::MAX && passable {
-                    dist[i] = d + 1;
-                    queue.push_back(n);
-                }
-            }
-        }
+        let dist = driving_cells(&costmap, start);
         let mut best: Option<(f64, Pose2d)> = None;
         for &r in radii {
             for k in 0..48 {
@@ -742,59 +1010,178 @@ impl Autonomy {
         Some(best.map(|(_, p)| p))
     }
 
-    /// The nearest patch of known floor the depth camera has not looked at yet, or top of a table that
-    /// it has only seen the edge of, as a map point: somewhere left to search. Patches smaller than `min_cells` unseen cells in a
-    /// 7 × 7 window are ignored.
-    pub fn unviewed(&mut self, min_cells: usize) -> Option<Vec3> {
-        self.unviewed_within(min_cells, f64::INFINITY)
+    /// Where to look next, and what at: the pose from which it sees the most, for the way there, of the
+    /// known floor the depth camera has not looked at yet and of the tops of tables that it has only
+    /// seen the edge of. Without `floor` only the tops, and from no further away than `most_m`. At
+    /// `hints` may be what it searches for, that likely. None if it would see less than `least`.
+    pub fn next_view(
+        &mut self,
+        floor: bool,
+        most_m: f64,
+        hints: &[([f64; 2], f64)],
+        least: f64,
+    ) -> Option<(Pose2d, Vec<GridCoord>, Vec<[f64; 2]>)> {
+        self.refresh();
+        let mut left = self.unviewed(floor);
+        for (h, chance) in hints {
+            let at = Vec3::new(h[0], h[1], 0.0);
+            left.extend(self.merged.world_to_grid(at).map(|cell| Unviewed {
+                cell,
+                at,
+                far_m: VIEW_HINT_M,
+                worth: HINT_WORTH * chance,
+            }));
+        }
+        let estimate = self.estimate;
+        let costmap = self.costmap()?.clone();
+        let start = free_near(&costmap, Vec3::new(estimate.x_m, estimate.y_m, 0.0), 0.6)?;
+        let dist = driving_cells(&costmap, costmap.world_to_grid(start)?);
+        let w = costmap.width();
+        let mut best: Option<(f64, Pose2d, Vec<GridCoord>)> = None;
+        for (i, &d) in dist.iter().enumerate() {
+            let c = coord(i, w);
+            if d == u32::MAX || c.x % VIEW_FROM_CELLS != 0 || c.y % VIEW_FROM_CELLS != 0 {
+                continue;
+            }
+            let away = d as f64 * RESOLUTION_M;
+            if away > most_m {
+                continue;
+            }
+            let from = costmap.grid_to_world(c);
+            let near: Vec<&Unviewed> = (left.iter())
+                .filter(|u| {
+                    let r = (u.at.x - from.x).hypot(u.at.y - from.y);
+                    r > VIEW_NEAR_M && r < u.far_m
+                })
+                .collect();
+            let over = away + VIEW_COST_M;
+            let worth = |all: f64| best.as_ref().is_none_or(|(b, ..)| all / over > *b);
+            if near.is_empty() || !worth(near.iter().map(|u| u.worth).sum()) {
+                continue;
+            }
+            let seen: Vec<(f64, &Unviewed)> = (near.into_iter())
+                .filter(|u| self.within_reach(from, u.at))
+                .map(|u| ((u.at.y - from.y).atan2(u.at.x - from.x), u))
+                .collect();
+            for k in 0..VIEW_TURNS {
+                let yaw = wrap(k as f64 * std::f64::consts::TAU / VIEW_TURNS as f64);
+                let there = || (seen.iter()).filter(|(a, _)| wrap(a - yaw).abs() < VIEW_HALF_RAD);
+                let score = there().map(|(_, u)| u.worth).sum::<f64>() / over;
+                if score > 0.0
+                    && score * over >= least
+                    && best.as_ref().is_none_or(|(b, ..)| score > *b)
+                {
+                    let pose = Pose2d::new(from.x, from.y, yaw);
+                    best = Some((score, pose, there().map(|(_, u)| u.cell).collect()));
+                }
+            }
+        }
+        let (_, pose, cells) = best?;
+        let hinted = (hints.iter().map(|(at, _)| *at))
+            .filter(|h| {
+                let cell = self.merged.world_to_grid(Vec3::new(h[0], h[1], 0.0));
+                cell.is_some_and(|c| cells.contains(&c))
+            })
+            .collect();
+        Some((pose, cells, hinted))
     }
 
-    /// The same, no further away than `most_m`.
-    pub fn unviewed_within(&mut self, min_cells: usize, most_m: f64) -> Option<Vec3> {
-        self.refresh();
+    /// The share of `cells` it has still not looked at.
+    pub fn still_unviewed(&self, cells: &[GridCoord]) -> f64 {
+        let w = self.obstacles.width();
+        let left = (cells.iter())
+            .filter(|c| {
+                let i = c.y as usize * w + c.x as usize;
+                let top = (TOP_LOW_M..TOP_HIGH_M).contains(&self.heights[i]);
+                !if top { self.topped[i] } else { self.viewed[i] }
+            })
+            .count();
+        left as f64 / cells.len().max(1) as f64
+    }
+
+    /// Stops searching at `cells`, which it cannot get to see.
+    pub fn give_up_on(&mut self, cells: &[GridCoord]) {
+        let (w, h) = (
+            self.obstacles.width() as isize,
+            self.obstacles.height() as isize,
+        );
+        for c in cells {
+            for y in (c.y - 2).max(0)..=(c.y + 2).min(h - 1) {
+                for x in (c.x - 2).max(0)..=(c.x + 2).min(w - 1) {
+                    self.viewed[(y * w + x) as usize] = true;
+                    self.topped[(y * w + x) as usize] = true;
+                }
+            }
+        }
+    }
+
+    /// What it has not looked at yet and is worth a look, one cell in some.
+    fn unviewed(&self, floor: bool) -> Vec<Unviewed> {
         let grid = &self.merged;
         let (w, h) = (grid.width(), grid.height());
         let open: Vec<bool> = (0..w * h)
-            .map(|i| !self.viewed[i] && grid.is_free(coord(i, w)))
+            .map(|i| floor && !self.viewed[i] && grid.is_free(coord(i, w)))
             .collect();
-        let tops: Vec<bool> = (self.heights.iter().zip(&self.topped))
-            .map(|(h, seen)| (TOP_LOW_M..TOP_HIGH_M).contains(h) && !seen)
+        // Walls and the fronts of cupboards, of which it may have seen the lower part only.
+        let walls = self.slam.grid();
+        let wall = |i: usize| {
+            let c = coord(i, w);
+            (-1..=1).any(|dy| {
+                (-1..=1).any(|dx| {
+                    walls.is_occupied(GridCoord {
+                        x: c.x + dx,
+                        y: c.y + dy,
+                    })
+                })
+            })
+        };
+        let tops: Vec<bool> = (0..w * h)
+            .map(|i| {
+                let top = (TOP_LOW_M..TOP_HIGH_M).contains(&self.heights[i]);
+                top && !self.topped[i] && !wall(i)
+            })
             .collect();
-        let here = grid.world_to_grid(Vec3::new(self.estimate.x_m, self.estimate.y_m, 0.0))?;
-        let mut best: Option<(isize, GridCoord)> = None;
-        for y in 3..h.saturating_sub(3) {
-            for x in 3..w.saturating_sub(3) {
+        let mut left = Vec::new();
+        for y in (3..h.saturating_sub(3)).step_by(2) {
+            for x in (3..w.saturating_sub(3)).step_by(2) {
                 let top = tops[y * w + x];
-                if !open[y * w + x] && !top {
+                if !top && (!open[y * w + x] || x % 4 != 3 || y % 4 != 3) {
                     continue;
                 }
-                let c = coord(y * w + x, w);
-                let d2 = (c.x - here.x).pow(2) + (c.y - here.y).pow(2);
-                if d2 as f64 > (most_m / RESOLUTION_M).powi(2) || best.is_some_and(|(b, _)| d2 >= b)
-                {
-                    continue;
-                }
-                let (mut n, mut high, mut seen) = (0, false, 0);
+                let (mut n, mut high, mut seen, mut under) = (0, false, 0, 0);
                 for dy in -3..=3isize {
                     for dx in -3..=3isize {
                         let j = (y as isize + dy) as usize * w + (x as isize + dx) as usize;
                         n += if top { tops[j] } else { open[j] } as usize;
                         high |= self.heights[j] >= TOP_HIGH_M;
                         seen += self.topped[j] as usize;
+                        under += usize::from(tops[j] && walls.is_free(coord(j, w)));
                     }
                 }
                 // A wall, or a cupboard, has no top to look at; and beside what it has seen from
                 // above it is only the front.
-                if if top {
-                    n >= UNVIEWED_TOP && !high && seen < UNVIEWED_TOP
+                let worth = if !top {
+                    f64::from(u8::from(n >= UNVIEWED_FLOOR)) * FLOOR_WORTH
+                } else if n < UNVIEWED_TOP || high || seen >= UNVIEWED_TOP {
+                    0.0
+                } else if 2 * under >= n {
+                    // The LiDAR sees beneath a table, but not beneath a bed or a sofa.
+                    1.0
                 } else {
-                    n >= min_cells
-                } {
-                    best = Some((d2, c));
+                    OTHER_TOP_WORTH
+                };
+                if worth > 0.0 {
+                    let cell = coord(y * w + x, w);
+                    left.push(Unviewed {
+                        cell,
+                        at: grid.grid_to_world(cell),
+                        far_m: if top { VIEW_TOP_M } else { VIEW_FLOOR_M },
+                        worth,
+                    });
                 }
             }
         }
-        best.map(|(_, c)| grid.grid_to_world(c))
+        left
     }
 
     /// Forgets what the depth camera has looked at, to search everywhere again.
@@ -802,27 +1189,6 @@ impl Autonomy {
         self.viewed.fill(false);
         self.topped.fill(false);
         self.view_m = LOOK_AGAIN_M;
-    }
-
-    /// Stops searching around map point `at`: marks it looked at within `radius_m`.
-    pub fn give_up_on(&mut self, at: Vec3, radius_m: f64) {
-        let Some(centre) = self.obstacles.world_to_grid(at) else {
-            return;
-        };
-        let r = (radius_m / RESOLUTION_M).ceil() as isize;
-        let (w, h) = (
-            self.obstacles.width() as isize,
-            self.obstacles.height() as isize,
-        );
-        for dy in -r..=r {
-            for dx in -r..=r {
-                let (x, y) = (centre.x + dx, centre.y + dy);
-                if dx * dx + dy * dy <= r * r && x >= 0 && y >= 0 && x < w && y < h {
-                    self.viewed[(y * w + x) as usize] = true;
-                    self.topped[(y * w + x) as usize] = true;
-                }
-            }
-        }
     }
 
     /// Whether nothing stands between a base at map point `from` and `to` that the arm would have
@@ -958,17 +1324,6 @@ impl Autonomy {
         }
     }
 
-    /// Whether the planned way is much longer than the straight one.
-    fn goes_far_round(&self) -> bool {
-        self.path.as_ref().is_some_and(|path| {
-            let (Some(a), Some(b)) = (path.start(), path.goal()) else {
-                return false;
-            };
-            let straight = (a.x_m - b.x_m).hypot(a.y_m - b.y_m);
-            path.length_m() > FAR_ROUND[0] * straight + FAR_ROUND[1]
-        })
-    }
-
     /// Plans with the least margin from now on, or with the usual one.
     fn set_tight(&mut self, tight: bool) {
         self.costmap_dirty |= self.tight != tight;
@@ -986,20 +1341,33 @@ impl Autonomy {
         }
     }
 
-    fn refresh(&mut self) {
-        if !self.costmap_dirty {
-            return;
-        }
-        self.costmap_dirty = false;
+    /// The SLAM grid with everything else on top, and what `moves` as well or not.
+    fn plan_grid(&self, moves: bool) -> OccupancyGrid {
         let mut merged = self.slam.grid().clone();
         let width = merged.width();
+        for (i, _) in (self.passed.iter().enumerate()).filter(|(_, &n)| n >= GONE_SCANS) {
+            if merged.is_occupied(coord(i, width)) && self.is_gone(coord(i, width)) {
+                merged.reset(coord(i, width));
+                merged.apply_free(coord(i, width), -4.0);
+            }
+        }
         for (i, &l) in self.obstacles.log_odds().iter().enumerate() {
-            if l > 0 && self.obstacles.probability(coord(i, width)).unwrap_or(0.0) >= 0.7 {
+            if l > 0
+                && self.obstacles.probability(coord(i, width)).unwrap_or(0.0) >= 0.7
+                && (moves || !self.is_someones(coord(i, width)))
+            {
                 merged.apply_occupied(coord(i, width), 4.0);
             }
         }
-        for &cell in &self.moved {
+        for &cell in self.moved.iter().filter(|_| moves) {
             merged.apply_occupied(cell, 6.0);
+        }
+        // People swing their legs and walk on: the least margin is for doorways only.
+        for c in self.legs.iter().filter(|_| moves && self.tight) {
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let (x, y) = (c.x + dx, c.y + dy);
+                merged.apply_occupied(GridCoord { x, y }, 6.0);
+            }
         }
         for at in &self.lying {
             let n = (LYING_R_M / RESOLUTION_M).ceil() as isize;
@@ -1016,25 +1384,16 @@ impl Autonomy {
                 }
             }
         }
-        self.merged = merged;
-        self.costmap = Costmap::from_occupancy(&self.merged, &costmap_config(self.margin()))
-            .ok()
-            .map(|mut c| {
-                // The planner and the local planner pass inscribed cells; the robot's centre there
-                // would put its body into an obstacle, so they are lethal here.
-                let cw = c.width();
-                let inscribed: Vec<usize> = c
-                    .costs()
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, &v)| v == rne_nav::COST_INSCRIBED)
-                    .map(|(i, _)| i)
-                    .collect();
-                for i in inscribed {
-                    c.apply_cost(coord(i, cw), rne_nav::COST_LETHAL);
-                }
-                c
-            });
+        merged
+    }
+
+    fn refresh(&mut self) {
+        if !self.costmap_dirty {
+            return;
+        }
+        self.costmap_dirty = false;
+        self.merged = self.plan_grid(true);
+        self.costmap = plan_costmap(&self.merged, self.margin());
         self.map_version += 1;
     }
 
@@ -1048,11 +1407,17 @@ impl Autonomy {
         self.progress = Progress::default();
         self.shut.clear();
         self.shut_s = 0.0;
+        self.hold = None;
+        self.held_s = 0.0;
+        self.short_s = 0.0;
         self.looking = false;
         self.set_tight(false);
         self.done_count = 0;
         self.arrived = false;
-        self.explorer = Explorer::new(explorer_config());
+        self.squeezed_at = None;
+        self.through_narrow = false;
+        self.stood_at = None;
+        self.explorer = Explorer::new(explorer_config(MARGIN_M, LEAST_GAIN_M2));
         self.state = if self.task == Task::Idle {
             NavState::Idle
         } else {
@@ -1129,17 +1494,51 @@ impl Autonomy {
         }
         if let Task::GoTo { .. } = self.task {
             let shut = !self.shut.is_empty();
-            if !self.arrived
-                && self
-                    .progress
-                    .stalled(dt, shut, self.path.as_ref(), self.estimate)
-            {
+            let before = self.progress.least_m;
+            let beyond = self.hold.unwrap_or(0.0);
+            let stalled =
+                (self.progress).stalled(dt, shut, self.path.as_ref(), beyond, self.estimate);
+            if self.progress.least_m < before {
+                self.held_s = 0.0;
+            }
+            if !self.arrived && stalled {
                 let reason = std::mem::take(&mut self.shut);
                 return self.give_up(if reason.is_empty() {
                     "no progress towards the goal"
                 } else {
                     &reason
                 });
+            }
+        }
+        if let Task::Explore = self.task {
+            let at = self.estimate;
+            let away = |from: &Pose2d| (from.x_m - at.x_m).hypot(from.y_m - at.y_m);
+            if self
+                .squeezed_at
+                .as_ref()
+                .is_some_and(|from| away(from) > THROUGH_M)
+            {
+                self.squeezed_at = None;
+            }
+            if self
+                .stood_at
+                .as_ref()
+                .is_none_or(|from| away(from) > STUCK_M)
+            {
+                self.stood_at = Some(at);
+                self.stood_s = 0.0;
+            }
+            self.stood_s += dt;
+            if self.stood_s > STALL_S {
+                self.stood_at = None;
+                self.replan_in = 0.0;
+                if self.squeezed_at.replace(at).is_some() {
+                    // Not that way either: what it knows by now has to do.
+                    self.squeezed_at = None;
+                    self.path = None;
+                    self.state = NavState::Explored;
+                    return (0.0, 0.0);
+                }
             }
         }
         if self.recovery_s > 0.0 {
@@ -1154,7 +1553,8 @@ impl Autonomy {
         self.replan_in -= dt;
         if self.replan_in <= 0.0 || (self.path.is_none() && self.shut.is_empty()) {
             self.replan_in = REPLAN_S;
-            self.set_tight(false);
+            let exploring = self.task == Task::Explore && self.through_narrow;
+            self.set_tight(exploring || self.squeezed_at.is_some());
             let mut planned = self.replan();
             let narrow = match self.task {
                 Task::GoTo { face, .. } => !face || self.narrow_way,
@@ -1163,7 +1563,7 @@ impl Autonomy {
             if planned.is_err() && narrow {
                 self.set_tight(true);
                 planned = self.replan();
-            } else if narrow && self.goes_far_round() {
+            } else if narrow && self.path.as_ref().is_some_and(far_round) {
                 // Maybe only because the map has a doorway a few centimetres too narrow.
                 let round = self.path.take();
                 self.set_tight(true);
@@ -1176,6 +1576,16 @@ impl Autonomy {
                 }
             }
             self.shut.clear();
+            if self.hold_back() {
+                self.held_s += REPLAN_S;
+                self.shut_s = 0.0;
+                self.looking = false;
+                planned = Ok(());
+                if self.path.is_none() {
+                    self.shut = "someone is in the way".into();
+                    return self.wait();
+                }
+            }
             if planned.is_ok() {
                 self.shut_s = 0.0;
                 self.looking = false;
@@ -1199,6 +1609,15 @@ impl Autonomy {
                         // frontier can hide behind the robot until it turns.
                         self.done_count += 1;
                         self.path = None;
+                        if self.done_count >= 3 && !self.through_narrow {
+                            // Maybe the map has a doorway a few centimetres too narrow.
+                            self.through_narrow = true;
+                            self.done_count = 2;
+                            self.explorer =
+                                Explorer::new(explorer_config(TIGHT_MARGIN_M, ROOM_GAIN_M2));
+                            self.replan_in = 0.0;
+                            return (0.0, 0.0);
+                        }
                         if self.done_count >= 3 {
                             self.state = NavState::Explored;
                             return (0.0, 0.0);
@@ -1283,6 +1702,22 @@ impl Autonomy {
             Ok(DwaOutcome::Command(c)) => {
                 self.blocked_s = 0.0;
                 c
+            }
+            Ok(DwaOutcome::Reached) if self.hold.is_some() => VelocityCommand2d::ZERO,
+            Ok(DwaOutcome::Reached)
+                if matches!(self.task, Task::GoTo { face: false, .. })
+                    && to_goal > REARRIVE_M
+                    && self.walked >= WALKED_CELLS
+                    && self.short_s < SHORT_S =>
+            {
+                // Someone may have been in the way there.
+                let before = self.short_s;
+                self.short_s += dt;
+                if (before / FORGET_S).floor() < (self.short_s / FORGET_S).floor() {
+                    self.forget_far();
+                }
+                self.looking = true;
+                return self.wait();
             }
             Ok(DwaOutcome::Reached) => match self.task {
                 // The end of the path, which is as near the goal as the planner gets.
@@ -1381,39 +1816,99 @@ impl Autonomy {
     }
 
     /// Plans a path for the current task.
+    /// The way to `goal` on `costmap`.
+    fn way(&self, costmap: &Costmap, goal: Pose2d, face: bool) -> Result<Path2d, String> {
+        let estimate = self.estimate;
+        let here = Vec3::new(estimate.x_m, estimate.y_m, 0.0);
+        // Docked close to something, the nearest cell the planner keeps to can be a
+        // little further off.
+        let start = free_near(costmap, here, 0.6)
+            .or_else(|| free_near(costmap, here, 1.2))
+            .ok_or("the robot is boxed in")?;
+        let goal = if face {
+            self.lined_up(goal)
+        } else {
+            Vec3::new(goal.x_m, goal.y_m, 0.0)
+        };
+        let target =
+            reachable_near(costmap, start, goal, 1.2).ok_or("the goal cannot be reached")?;
+        let config = GlobalPlannerConfig {
+            allow_unknown: true,
+            cost_weight: 2.0,
+            ..GlobalPlannerConfig::default()
+        };
+        let path = plan_path(costmap, start, target, &config).map_err(|e| e.to_string())?;
+        let mut points: Vec<Vec3> = path
+            .waypoints()
+            .iter()
+            .map(|p| Vec3::new(p.x_m, p.y_m, 0.0))
+            .collect();
+        points[0] = Vec3::new(estimate.x_m, estimate.y_m, 0.0);
+        Ok(Path2d::from_points(&points).prune_collinear(0.01))
+    }
+
+    /// When someone stands in the way, and the way round them is much longer or there is none: goes
+    /// up to them on the way there would be without them, and waits.
+    fn hold_back(&mut self) -> bool {
+        self.hold = None;
+        let Task::GoTo { goal, face } = self.task else {
+            return false;
+        };
+        if self.legs.is_empty() || self.held_s > HOLD_S {
+            return false;
+        }
+        // Through a doorway with the least margin, if that is much shorter, as when planning.
+        let grid = self.plan_grid(false);
+        let on = |margin_m: f64| self.way(&plan_costmap(&grid, margin_m)?, goal, face).ok();
+        let usual = on(MARGIN_M);
+        let narrow = (!face || self.narrow_way) && usual.as_ref().is_none_or(far_round);
+        let least = narrow.then(|| on(TIGHT_MARGIN_M)).flatten();
+        let Some(way) = (match (usual, least) {
+            (Some(a), Some(b)) if b.length_m() > SHORT_CUT * a.length_m() => Some(a),
+            (a, b) => b.or(a),
+        }) else {
+            return false;
+        };
+        let round = self.path.as_ref().map_or(f64::INFINITY, |p| p.length_m());
+        let whole = way.length_m();
+        if round < whole + ROUND_M {
+            return false;
+        }
+        let Some(now) = self.costmap() else {
+            return false;
+        };
+        let shut = |m: &f64| {
+            way.point_at_distance(*m)
+                .and_then(|p| now.world_to_grid(p))
+                .is_some_and(|c| now.is_lethal(c))
+        };
+        let Some(at) = ((1..).map(|k| k as f64 * RESOLUTION_M))
+            .take_while(|&m| m < whole)
+            .find(shut)
+        else {
+            return false;
+        };
+        let to = (at - HOLD_M).max(0.0);
+        self.hold = Some(whole - to);
+        self.path = (to > HOLD_NEAR_M).then(|| {
+            let mut points: Vec<Vec3> = (0..)
+                .map(|k| k as f64 * 0.1)
+                .take_while(|&m| m < to)
+                .filter_map(|m| way.point_at_distance(m))
+                .collect();
+            points.extend(way.point_at_distance(to));
+            Path2d::from_points(&points).prune_collinear(0.01)
+        });
+        true
+    }
+
     fn replan(&mut self) -> Result<(), String> {
         let estimate = self.estimate;
         match self.task.clone() {
             Task::Idle | Task::Turn { .. } => Ok(()),
             Task::GoTo { goal, face } => {
                 let costmap = self.costmap().ok_or("no map yet")?.clone();
-                let here = Vec3::new(estimate.x_m, estimate.y_m, 0.0);
-                // Docked close to something, the nearest cell the planner keeps to can be a
-                // little further off.
-                let start = free_near(&costmap, here, 0.6)
-                    .or_else(|| free_near(&costmap, here, 1.2))
-                    .ok_or("the robot is boxed in")?;
-                let goal = if face {
-                    self.lined_up(goal)
-                } else {
-                    Vec3::new(goal.x_m, goal.y_m, 0.0)
-                };
-                let target = reachable_near(&costmap, start, goal, 1.2)
-                    .ok_or("the goal cannot be reached")?;
-                let config = GlobalPlannerConfig {
-                    allow_unknown: true,
-                    cost_weight: 2.0,
-                    ..GlobalPlannerConfig::default()
-                };
-                let path =
-                    plan_path(&costmap, start, target, &config).map_err(|e| e.to_string())?;
-                let mut points: Vec<Vec3> = path
-                    .waypoints()
-                    .iter()
-                    .map(|p| Vec3::new(p.x_m, p.y_m, 0.0))
-                    .collect();
-                points[0] = Vec3::new(estimate.x_m, estimate.y_m, 0.0);
-                self.path = Some(Path2d::from_points(&points).prune_collinear(0.01));
+                self.path = Some(self.way(&costmap, goal, face)?);
                 Ok(())
             }
             Task::Explore => {
@@ -1599,6 +2094,60 @@ fn reachable_near(costmap: &Costmap, start: Vec3, goal: Vec3, radius_m: f64) -> 
     })
 }
 
+/// Whether a way is much longer than the straight one.
+fn far_round(path: &Path2d) -> bool {
+    let (Some(a), Some(b)) = (path.start(), path.goal()) else {
+        return false;
+    };
+    let straight = (a.x_m - b.x_m).hypot(a.y_m - b.y_m);
+    path.length_m() > FAR_ROUND[0] * straight + FAR_ROUND[1]
+}
+
+/// Those of the beams of `moved` that see something as narrow as two legs, clear of all behind them.
+fn legs_of(scan: &LaserScan2d, moved: &[(usize, GridCoord)]) -> Vec<(usize, GridCoord)> {
+    let ranges = &scan.ranges_m;
+    let n = ranges.len();
+    let split = |i: usize, j: usize| (ranges[i] - ranges[j]).abs() > CLEAR_OF_M;
+    (moved.iter().copied())
+        .filter(|&(i, _)| {
+            let most = (LEGS_M / (ranges[i].max(0.1) * scan.angle_increment_rad)) as usize + 1;
+            // To the next jump on either side to something further off. One leg may hide some of the
+            // other.
+            let edge = |step: usize| {
+                let mut at = i;
+                for k in 1..=most.min(n / 2) {
+                    let next = (at + step) % n;
+                    if split(next, at) {
+                        if ranges[next] > ranges[at] {
+                            return Some(k);
+                        }
+                        if moved.binary_search_by_key(&next, |m| m.0).is_err() {
+                            return None;
+                        }
+                    }
+                    at = next;
+                }
+                None
+            };
+            matches!((edge(1), edge(n - 1)), (Some(a), Some(b)) if a + b <= most + 1)
+        })
+        .collect()
+}
+
+fn plan_costmap(grid: &OccupancyGrid, margin_m: f64) -> Option<Costmap> {
+    let mut costmap = Costmap::from_occupancy(grid, &costmap_config(margin_m)).ok()?;
+    // The planner and the local planner pass inscribed cells; the robot's centre there would put
+    // its body into an obstacle, so they are lethal here.
+    let inscribed: Vec<usize> = (costmap.costs().iter().enumerate())
+        .filter(|(_, &v)| v == rne_nav::COST_INSCRIBED)
+        .map(|(i, _)| i)
+        .collect();
+    for i in inscribed {
+        costmap.apply_cost(coord(i, costmap.width()), rne_nav::COST_LETHAL);
+    }
+    Some(costmap)
+}
+
 fn costmap_config(margin_m: f64) -> CostmapConfig {
     CostmapConfig {
         inscribed_radius_m: FOOTPRINT_R as f64 + margin_m,
@@ -1608,7 +2157,7 @@ fn costmap_config(margin_m: f64) -> CostmapConfig {
     }
 }
 
-fn explorer_config() -> ExplorerConfig {
+fn explorer_config(margin_m: f64, min_gain_m2: f64) -> ExplorerConfig {
     ExplorerConfig {
         frontier: FrontierConfig {
             min_cluster_cells: 8,
@@ -1618,14 +2167,43 @@ fn explorer_config() -> ExplorerConfig {
             fov_rad: std::f64::consts::TAU,
             rays: 180,
         },
-        costmap: costmap_config(MARGIN_M),
+        costmap: costmap_config(margin_m),
         policy: ScorePolicy::InformationGain {
             distance_weight: 4.0,
         },
-        min_gain_m2: 0.3,
+        min_gain_m2,
         switch_margin: 0.5,
         hysteresis_radius_m: 1.0,
         escape_radius_m: 0.4,
         viewpoint_standoff_m: 0.0,
     }
+}
+
+/// Driving distance in cells from `start` to every cell the base can get to; the others have the most.
+fn driving_cells(costmap: &rne_nav::Costmap, start: GridCoord) -> Vec<u32> {
+    let (w, h) = (costmap.width(), costmap.height());
+    let mut dist = vec![u32::MAX; w * h];
+    dist[start.y as usize * w + start.x as usize] = 0;
+    let mut queue = std::collections::VecDeque::from([start]);
+    while let Some(c) = queue.pop_front() {
+        let d = dist[c.y as usize * w + c.x as usize];
+        for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let n = GridCoord {
+                x: c.x + dx,
+                y: c.y + dy,
+            };
+            if n.x < 0 || n.y < 0 || n.x >= w as isize || n.y >= h as isize {
+                continue;
+            }
+            let i = n.y as usize * w + n.x as usize;
+            let passable = costmap
+                .cost_at(n)
+                .is_some_and(|v| v < rne_nav::COST_INSCRIBED);
+            if dist[i] == u32::MAX && passable {
+                dist[i] = d + 1;
+                queue.push_back(n);
+            }
+        }
+    }
+    dist
 }

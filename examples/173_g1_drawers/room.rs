@@ -2,12 +2,12 @@
 //! loads.
 
 use rne_core::DeterministicRng;
-use rne_math::Vec3;
+use rne_math::{Quat, Transform3, Vec3};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 /// Height of the table.
-pub(crate) const TABLE_M: f64 = 0.68;
+pub(crate) const TABLE_M: f64 = 0.60;
 /// From one drawer to the next, and the outside of the unit, deep and wide.
 pub(crate) const PITCH_M: f64 = 0.12;
 const DEEP_M: f64 = 0.26;
@@ -43,6 +43,8 @@ pub(crate) struct Room {
     /// The roll in the middle drawer, back from the front's face and across
     /// from the unit's middle.
     pub(crate) roll: [f64; 2],
+    /// Where the robot starts, and its heading to the left.
+    pub(crate) robot: [f64; 3],
 }
 
 impl Room {
@@ -53,7 +55,14 @@ impl Room {
         Self {
             unit: [about(0.52, 0.03), about(0.18, 0.06)],
             roll: [about(0.062, 0.006), about(0.0, 0.04)],
+            robot: [about(-1.35, 0.15), about(0.0, 0.5), about(0.0, 0.4)],
         }
+    }
+
+    /// The robot's own frame at the start.
+    pub(crate) fn start(&self) -> Transform3 {
+        let [x, z, heading] = self.robot;
+        Transform3::from_translation_rotation(Vec3::new(x, 0.0, z), Quat::from_rotation_y(heading))
     }
 
     /// Height of the middle of a drawer's front.
@@ -75,7 +84,7 @@ impl Room {
             across + self.roll[1],
         ];
         let robots = [
-            ("g1", g1.display().to_string(), "fixed", [0.0, 0.82, 0.0]),
+            ("g1", g1.display().to_string(), "dynamic", [0.0, 0.82, 0.0]),
             ("unit", "unit.urdf".into(), "fixed", [face, TABLE_M, across]),
             ("roll", "roll.urdf".into(), "dynamic", roll),
         ];
@@ -152,7 +161,8 @@ fn link(name: &str, mass_kg: f64, boxes: &[([f64; 3], [f64; 3], f64, &str)]) -> 
     text + "  </link>\n"
 }
 
-const CLEAR: &str = "0.55 0.70 0.80";
+/// Clear plastic.
+pub(crate) const CLEAR: [f64; 3] = [0.55, 0.70, 0.80];
 const DARK: &str = "0.10 0.11 0.13";
 const PINK: &str = "0.86 0.16 0.34";
 
@@ -189,6 +199,8 @@ pub(crate) fn frame_names() -> Vec<String> {
 /// the closed fronts.
 fn unit_urdf() -> String {
     let mut text = String::from("<?xml version=\"1.0\"?>\n<robot name=\"unit\">\n");
+    let clear = CLEAR.map(|part| part.to_string()).join(" ");
+    let clear = clear.as_str();
     text += &link("rail", 4.0, &[]);
     let (inside, deep) = (WIDE_M - 2.0 * BOARD_M - 0.008, DEEP_M - 0.02);
     let back = FRONT_THICK_M + 0.5 * deep;
@@ -200,19 +212,19 @@ fn unit_urdf() -> String {
                 [0.5 * FRONT_THICK_M, 0.0, 0.0],
                 [FRONT_THICK_M, WIDE_M - 0.006, FRONT_M],
                 0.0,
-                CLEAR,
+                clear,
             ),
             (
                 [back, 0.0, FLOOR_M - 0.003],
                 [deep, inside, 0.006],
                 0.0,
-                CLEAR,
+                clear,
             ),
             (
                 [FRONT_THICK_M + deep, 0.0, up],
                 [0.004, inside, wall],
                 0.0,
-                CLEAR,
+                clear,
             ),
             (
                 [-BAR_M, 0.0, 0.0],
@@ -226,7 +238,7 @@ fn unit_urdf() -> String {
                 [back, side * 0.5 * inside, up],
                 [deep, 0.004, wall],
                 0.0,
-                CLEAR,
+                clear,
             ));
             parts.push((
                 [-0.5 * BAR_M, side * 0.06, 0.0],

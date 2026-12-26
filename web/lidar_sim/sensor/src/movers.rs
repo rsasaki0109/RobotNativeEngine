@@ -24,6 +24,11 @@ const HORIZON_STEP_S: f64 = 0.25;
 const SPEED_SHARES: [f64; 6] = [1.0, 0.75, 0.5, 0.25, 0.1, 0.0];
 /// Braking is this many times the acceleration.
 const BRAKING: f64 = 2.5;
+/// Free width that is enough between two that pass side by side, as in neighbouring lanes, in
+/// metres. Otherwise a mover keeps its shape's `room_m`.
+const PASSING_M: f64 = 0.8;
+/// Headings (either way) this close count as side by side: the sine of the angle between them.
+const PASSING_SIN: f64 = 0.17;
 
 /// The people and vehicles of a run.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -504,6 +509,22 @@ impl Footprint {
         };
         apart - self.radius - other.radius
     }
+
+    /// Whether the two are in lanes of their own: parallel, or nearly, with `PASSING_M` between.
+    fn passes(&self, other: &Self) -> bool {
+        if (other.yaw - self.yaw).sin().abs() > PASSING_SIN {
+            return false;
+        }
+        let (s, c) = self.yaw.sin_cos();
+        let (os, oc) = other.yaw.sin_cos();
+        let aside = |along: f64| {
+            let x = other.p[0] + along * oc - self.p[0];
+            let y = other.p[1] + along * os - self.p[1];
+            y * c - x * s
+        };
+        let (a, b) = (aside(-other.half), aside(other.half));
+        a * b > 0.0 && a.abs().min(b.abs()) >= self.radius + other.radius + PASSING_M
+    }
 }
 
 /// The movers of a run.
@@ -713,7 +734,9 @@ impl Movers {
                         let dt = k as f64 * HORIZON_STEP_S;
                         let own = self.footprint(i, m.state.travelled + v * dt);
                         for other in &others {
-                            room = room.min(own.gap(&other[k]));
+                            if !own.passes(&other[k]) {
+                                room = room.min(own.gap(&other[k]));
+                            }
                         }
                     }
                     if room >= self.shapes[m.shape].spec.room_m {
@@ -1060,6 +1083,20 @@ mod tests {
         p.p[1] = -20.0;
         drive(&mut m, &mut p, 5.0);
         assert!((m.movers[0].state.speed - 4.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_car_overtakes_in_the_next_lane_but_not_in_its_own_or_too_close() {
+        let path = vec![[0.0, 0.0], [400.0, 0.0], [400.0, 60.0], [0.0, 60.0]];
+        // 3.5 m between the lanes' centres, as in the tunnel; then half of the platform's lane.
+        for (aside, overtakes) in [(3.5, true), (-3.5, true), (1.6, false), (0.0, false)] {
+            let mut m = movers(&[("car", path.clone(), 5.0, 5.0)]);
+            let mut p = platform(25.0, aside, 3.0);
+            let [gap, _] = drive(&mut m, &mut p, 40.0);
+            let ahead = m.movers[0].state.p[0] - p.p[0];
+            assert_eq!(ahead > 10.0, overtakes, "{aside} m aside: {ahead} m ahead");
+            assert!(gap > 0.3, "{aside} m aside: {gap} m");
+        }
     }
 
     #[test]

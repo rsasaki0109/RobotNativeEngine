@@ -1571,6 +1571,7 @@ dependencies = [
 name = "g1_drawers"
 version = "0.4.2"
 dependencies = [
+ "g1_parkour",
  "png",
  "rne_ai",
  "rne_core",
@@ -1582,6 +1583,7 @@ dependencies = [
  "rne_render_cpu",
  "rne_render_wgpu",
  "rne_robot",
+ "rne_wbc",
  "rne_world",
 ]
 

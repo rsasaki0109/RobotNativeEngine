@@ -996,6 +996,35 @@ test('movers start where the page draws them, and their paths are clear in the m
   }
 });
 
+test('road tunnel: cars overtake the cart in the other lane', { skip: !haveModules && 'run build.sh --node first' }, async () => {
+  const { LidarSim } = await getModules();
+  const scene = SCENES.tunnel;
+  const { options, cruise } = PLATFORMS.cart;
+  const count = 6;
+  const sim = sceneSim(LidarSim, scene, sceneJson(scene), JSON.stringify({ ...options, start: startOf(scene), seed: 1 }));
+  sim.setMovers(JSON.stringify(sceneMovers(scene, count, 1)));
+  const autopilot = new Autopilot(scene.route, { laps: 1, cruise });
+  const behind = new Set();
+  let overtaken = 0;
+  // Through the first bore; the platform goes along x there.
+  for (let f = 0; f < 550; f++) {
+    const [v, w] = autopilot.command(sim.state(), f * 0.1);
+    sim.step(v, w);
+    assert.ok(!sim.collided(), `ran into a car at ${f / 10} s`);
+    const [x, y, yaw] = sim.state();
+    if (x < 0 || Math.abs(yaw) > 0.1) continue;
+    const cars = sim.movers();
+    for (let i = 0; i < count; i++) {
+      const dx = cars[6 * i] - x;
+      if (Math.abs(cars[6 * i + 1] - y) > 5) behind.delete(i);
+      else if (dx < -3) behind.add(i);
+      else if (dx > 3 && behind.delete(i)) overtaken += 1;
+    }
+  }
+  sim.free();
+  assert.ok(overtaken >= 1, 'no car overtook');
+});
+
 test('office, handheld: people in the corridor are scanned and do not stop the run', { skip: !haveModules && 'run build.sh --node first' }, async () => {
   const [alone, among] = [0, MAX_MOVERS].map((movers) => run({ scene: 'office', platform: 'handheld', laps: 1, seconds: 30, movers }));
   const [a, b] = [await alone, await among];

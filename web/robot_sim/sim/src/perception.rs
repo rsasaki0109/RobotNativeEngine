@@ -96,6 +96,9 @@ const ELSE_FIRST: f32 = 1.5;
 /// Likelier than this, it is taken for the kind; and less likely than this, it is not a thing.
 const SURE: f32 = 0.6;
 const MAYBE: f32 = 0.1;
+/// It may be of a kind if that is so likely, seen in so many pixels.
+const HINT: f64 = 0.12;
+const HINT_PIXELS: f64 = 3.0;
 /// Sightings this near to each other are of one thing, further from afar.
 const SAME_M: f64 = 0.10;
 const SAME_PER_M: f64 = 0.03;
@@ -110,6 +113,8 @@ const HELD_LONG_M: f32 = 0.16;
 /// And so far to the side; and at least so far down from the fingers' middle.
 const HELD_WIDE_M: f32 = 0.13;
 const HELD_BELOW_M: f32 = 0.035;
+/// Nothing else is this near to the fingers.
+const HELD_NEAR_M: f32 = 0.09;
 /// A place seen so far beyond has nothing there.
 const PAST_M: f32 = 0.08;
 const PAST_RANGE_M: f64 = 1.5;
@@ -217,9 +222,13 @@ impl Perception {
             }
         }
         if self.tracks.len() > MOST_TRACKS {
-            // What is hardly a thing goes first, then what has not been seen for longest.
+            // What is hardly a thing goes first, then what has not been seen for longest; what it
+            // knows for sure stays, however long ago it saw that.
             let other = self.kinds.len();
-            let key = |t: &Track| (t.chance(other) > 1.0 - MAYBE, -t.time_s);
+            let key = |t: &Track| {
+                let known = (0..other).any(|k| t.chance(k) > SURE);
+                (!known, t.chance(other) > 1.0 - MAYBE, -t.time_s)
+            };
             (self.tracks).sort_by(|a, b| key(a).partial_cmp(&key(b)).unwrap());
             self.tracks.truncate(MOST_TRACKS);
         }
@@ -250,6 +259,12 @@ impl Perception {
                 continue;
             }
             for i in detect::grow(image, start, &mut taken, |_, b| within(b, HELD_WIDE_M)) {
+                image.labels[i] = HELD;
+            }
+        }
+        // A pixel or two at its edge, or at the fingers', hang together with nothing.
+        for i in 0..image.hit.len() {
+            if within(i, HELD_NEAR_M) {
                 image.labels[i] = HELD;
             }
         }
@@ -406,6 +421,15 @@ impl Perception {
             let half = kind.size_m.map_or(0.0, |size| size as f64 / 2.0);
             seen.map(|s| ([s.x_m, s.y_m], s.z_m + half))
         })
+    }
+
+    /// Where something is that may be of kind `k`, and how likely that is, but it is not sure.
+    pub fn maybe(&self, k: usize) -> Vec<([f64; 2], f64)> {
+        let clear = |t: &&Track| t.weight >= HINT_PIXELS;
+        (self.tracks.iter().filter(clear))
+            .map(|t| ([t.x_m, t.y_m], f64::from(t.chance(k))))
+            .filter(|(_, chance)| (HINT..=f64::from(SURE)).contains(chance))
+            .collect()
     }
 
     /// How sure the robot is that what it takes for kind `k` is one.
@@ -636,6 +660,26 @@ mod tests {
     }
 
     #[test]
+    fn what_it_knows_is_not_pushed_out_by_what_it_is_not_sure_of() {
+        let mut p = knows(&[RED]);
+        p.put(0, 3.0, 3.0, 0.025, 1.0);
+        for i in 0..2 * MOST_TRACKS {
+            p.tracks.push(Track {
+                x_m: 5.0 + i as f64,
+                y_m: 0.0,
+                top_m: 0.1,
+                weight: 5.0,
+                time_s: 10.0 + i as f64,
+                belief: vec![-0.1, 0.0],
+            });
+        }
+        let mut image = from_above(&[]);
+        p.look(&mut image, Pose2d::new(0.0, 0.0, 0.0), 500.0, None);
+        assert_eq!(p.tracks.len(), MOST_TRACKS);
+        assert!(p.memory[0].is_some());
+    }
+
+    #[test]
     fn what_is_below_the_hand_is_not_in_it() {
         // For an outside program, which does not say what it took: the floor is no part of it.
         let mut p = knows(&[RED]);
@@ -648,6 +692,22 @@ mod tests {
             assert!(!floor || near || *label != HELD, "{at:?}");
         }
         assert!(image.labels.contains(&HELD));
+    }
+
+    #[test]
+    fn a_pixel_at_the_edge_of_what_it_holds_is_no_obstacle() {
+        let mut p = knows(&[RED]);
+        p.held = Some(0);
+        let mut image = from_above(&[([0.6, 0.0], 0.025, RED)]);
+        let hand = [0.6, 0.0, 0.03 - BASE_Z];
+        // Nothing around it is as high.
+        let floor = |at: &[f32; 3]| at[2] + BASE_Z < 0.01;
+        let alone = (image.base_points.iter())
+            .position(|at| floor(at) && ((at[0] - 0.6).hypot(at[1]) - 0.07).abs() < 0.01)
+            .unwrap();
+        image.base_points[alone][2] = hand[2] + 0.05;
+        p.look(&mut image, Pose2d::new(0.0, 0.0, 0.0), 0.0, Some(hand));
+        assert_eq!(image.labels[alone], HELD);
     }
 
     #[test]

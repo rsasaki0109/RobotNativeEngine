@@ -15,7 +15,7 @@ import json
 import math
 import pathlib
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont
 
 SOURCE_COLOURS = {
     "Gnss": (60, 130, 255),
@@ -363,7 +363,7 @@ def main():
     parser.add_argument("--stride", type=int, default=3, help="use every Nth rendered frame")
     parser.add_argument("--fps", type=float, default=7.0)
     parser.add_argument("--width", type=int, default=560)
-    parser.add_argument("--colors", type=int, default=64)
+    parser.add_argument("--colors", type=int, default=96)
     parser.add_argument("--label", default="", help="what the run shows, after the area in the title")
     parser.add_argument(
         "--clean",
@@ -418,8 +418,24 @@ def main():
     for im in samples:
         sheet.paste(im, (0, y))
         y += im.height
-    base = sheet.quantize(colors=args.colors - len(exact), method=Image.Quantize.MEDIANCUT)
-    entries = base.getpalette()[: 3 * (args.colors - len(exact))]
+    # A third of the scene's entries go to its saturated colours: they cover so
+    # little of the frame that the greys would otherwise take every entry, and
+    # trees, signs and rays would turn grey.
+    room = args.colors - len(exact)
+    vivid = sheet.convert("HSV").getchannel("S").point(lambda s: 255 if s > 90 else 0)
+    vivid = ImageChops.multiply(
+        vivid, sheet.convert("L").point(lambda v: 255 if v > 45 else 0)
+    )
+    entries = []
+    for mask, share in ((vivid, room // 3), (ImageChops.invert(vivid), room - room // 3)):
+        raw = sheet.tobytes()
+        data = b"".join(raw[3 * i : 3 * i + 3] for i, m in enumerate(mask.tobytes()) if m)
+        if not data:
+            continue
+        strip = Image.frombytes("RGB", (len(data) // 3, 1), data)
+        entries.extend(
+            strip.quantize(colors=share, method=Image.Quantize.MEDIANCUT).getpalette()[: 3 * share]
+        )
     for colour in exact:
         entries.extend(colour)
     palette = Image.new("P", (1, 1))

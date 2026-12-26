@@ -72,7 +72,7 @@ use rne_render_3dgs::{
     load_gaussian_splat_background, render_hybrid_scene_camera, GaussianSplatBackground,
 };
 use rne_render_wgpu::WgpuRenderBackend;
-use rne_sensor::{sample_imu, ImuSpec};
+use rne_sensor::{sample_imu_stateful, ImuSpec, ImuState, SensorNoiseKey};
 
 const MAX_STEPS: u64 = 2_400; // 40 s at the 1/60 s fixed step
 const CAMERA_PERIOD_STEPS: u64 = 3; // 20 Hz
@@ -671,7 +671,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err(io::Error::other("episode ended during reset").into());
     }
     let mut observation = initial.observation;
-    let robot = *environment.simulation().robot();
     let mut backend = WgpuRenderBackend::new()
         .map_err(|error| io::Error::other(format!("wgpu unavailable: {error}")))?;
     let splat_env = validate_gaussian_splat_manifest_with_override(&manifest, None)
@@ -712,7 +711,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map(|path| mesh_render_scene(Path::new(&path)))
         .transpose()?;
     let camera = Camera::new(CAMERA_WIDTH, CAMERA_HEIGHT, CAMERA_FOV_Y_RAD);
-    let imu_spec = ImuSpec::default();
+    // Carries the last velocity, so the accelerometer feels the robot's motion.
+    let mut imu_state = ImuState::default();
 
     let mut cam0_csv = String::from("#timestamp [ns],filename\n");
     let mut cam1_csv = String::from("#timestamp [ns],filename\n");
@@ -743,15 +743,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         let timestamp_ns = sim.sim_time().ticks();
         let world = sim.world();
 
-        let imu = sample_imu(world, robot.base_link, &imu_spec);
+        let (gyro, accel) = base_imu(&environment, imu_count, &mut imu_state);
         imu_csv.push_str(&format!(
             "{timestamp_ns},{},{},{},{},{},{}\n",
-            imu.angular_velocity_rad_s.x,
-            imu.angular_velocity_rad_s.y,
-            imu.angular_velocity_rad_s.z,
-            imu.linear_acceleration_m_s2.x,
-            imu.linear_acceleration_m_s2.y,
-            imu.linear_acceleration_m_s2.z,
+            gyro.x, gyro.y, gyro.z, accel.x, accel.y, accel.z,
         ));
         imu_count += 1;
 
@@ -996,9 +991,69 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
+/// The base's noise-free IMU now: angular velocity (rad/s) and specific force
+/// (m/s^2), body frame. `state` holds the last sample's velocity: the
+/// accelerometer needs it to feel the robot speed up and turn, not gravity alone.
+fn base_imu(environment: &DiffDriveEpisode, index: u64, state: &mut ImuState) -> (Vec3, Vec3) {
+    let sim = environment.simulation();
+    let spec = ImuSpec::default();
+    let sample = sample_imu_stateful(
+        sim.world(),
+        sim.robot().base_link,
+        &spec,
+        SensorNoiseKey::new(0, spec.seed, 0, index),
+        sim.sim_time(),
+        state,
+    );
+    (
+        sample.angular_velocity_rad_s,
+        sample.linear_acceleration_m_s2,
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{parse_route, people_mask};
+    use std::path::Path;
+
+    use rne_ai::{DiffDriveAction, DiffDriveEpisode, DiffDriveEpisodeConfig, Episode};
+    use rne_sensor::ImuState;
+
+    use super::{base_imu, parse_route, people_mask, IMU_UPDATE_RATE_HZ};
+
+    #[test]
+    fn imu_feels_the_robot_turning() {
+        let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut environment = DiffDriveEpisode::new(DiffDriveEpisodeConfig {
+            goal_x_m: 1.0e9,
+            scene_path: Some(workspace.join("assets/scenes/drjohnson_nav.rne.scene.toml")),
+            ..DiffDriveEpisodeConfig::default()
+        });
+        let mut last = environment.reset().observation;
+        let mut state = ImuState::default();
+        for step in 0..30 {
+            // A steady turn while driving.
+            let now = environment
+                .step(DiffDriveAction {
+                    left_velocity_rad_s: 3.0,
+                    right_velocity_rad_s: 5.0,
+                })
+                .observation;
+            let (gyro, a) = base_imu(&environment, step, &mut state);
+            let speed_m_s = (now.base_x_m - last.base_x_m).hypot(now.base_z_m - last.base_z_m)
+                * IMU_UPDATE_RATE_HZ;
+            last = now;
+            if step < 20 {
+                continue;
+            }
+            let centripetal = speed_m_s * gyro.y.abs();
+            assert!(centripetal > 0.1, "the robot turns: {centripetal}");
+            assert!(
+                (a.x.hypot(a.z) - centripetal).abs() < 0.02 * centripetal,
+                "{a:?} against {centripetal}"
+            );
+            assert!((a.y - 9.81).abs() < 1e-6, "gravity: {a:?}");
+        }
+    }
 
     #[test]
     fn people_mask_marks_the_pixels_the_walkers_change() {

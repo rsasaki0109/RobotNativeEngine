@@ -19,6 +19,8 @@ const LEG_R: f32 = 0.07;
 const LEG_APART: f64 = 0.11;
 const STRIDE_M: f64 = 0.7;
 const SWING_M: f64 = 0.2;
+/// Standing, the feet are together, and get there and back this fast (m/s).
+const FEET_M_S: f64 = 0.8;
 const SPEED_M_S: [f64; 2] = [0.55, 0.8];
 const ACCEL: f64 = 1.5;
 /// Walking on again after a stop, once this fast.
@@ -29,6 +31,8 @@ const CORNER_M: f64 = 0.25;
 /// Someone nearer than this, centre to centre, and ahead is in the way.
 const ROBOT_M: f64 = 0.95;
 const PERSON_M: f64 = 0.9;
+/// Nobody squeezes past a robot this near.
+const TOUCH_M: f64 = 0.55;
 /// Blocked this long, a person turns back.
 const PATIENCE_S: [f64; 2] = [2.0, 4.0];
 /// Nobody starts nearer than this to the robot or to each other.
@@ -78,6 +82,8 @@ struct Person {
     pace: f64,
     speed: f64,
     walked_m: f64,
+    /// How far the feet swing to and fro at the moment.
+    swing_m: f64,
     blocked_s: f64,
     patience_s: f64,
 }
@@ -158,6 +164,7 @@ impl People {
                 pace: between(SPEED_M_S, &mut noise),
                 speed: 0.0,
                 walked_m: 0.0,
+                swing_m: 0.0,
                 blocked_s: 0.0,
                 patience_s: between(PATIENCE_S, &mut noise),
             };
@@ -180,13 +187,14 @@ impl People {
         for k in 0..self.people.len() {
             let others = self.positions();
             let p = &mut self.people[k];
-            let ahead = |q: [f64; 2], reach: f64| {
+            let ahead = |q: [f64; 2], reach: f64, cos: f64| {
                 let (dx, dy) = (q[0] - p.at[0], q[1] - p.at[1]);
                 let d = dx.hypot(dy);
-                d < reach && dx * p.yaw.cos() + dy * p.yaw.sin() > 0.3 * d
+                d < reach && dx * p.yaw.cos() + dy * p.yaw.sin() > cos * d
             };
-            let blocked = ahead(robot, ROBOT_M)
-                || (others.iter().enumerate()).any(|(i, &q)| i != k && ahead(q, PERSON_M));
+            let blocked = ahead(robot, ROBOT_M, 0.3)
+                || ahead(robot, TOUCH_M, 0.0)
+                || (others.iter().enumerate()).any(|(i, &q)| i != k && ahead(q, PERSON_M, 0.3));
             if blocked {
                 p.blocked_s += dt;
                 if p.blocked_s > p.patience_s {
@@ -218,6 +226,8 @@ impl People {
             p.at[0] += p.speed * dt * p.yaw.cos();
             p.at[1] += p.speed * dt * p.yaw.sin();
             p.walked_m += p.speed * dt;
+            let swing = SWING_M * (p.speed / p.pace).min(1.0);
+            p.swing_m += (swing - p.swing_m).clamp(-FEET_M_S * dt, FEET_M_S * dt);
             for (body, pose) in p.poses() {
                 physics.bodies[body].set_next_kinematic_position(pose);
             }
@@ -233,7 +243,7 @@ impl Person {
 
     /// The poses of the torso and the legs, which swing with the way walked.
     fn poses(&self) -> [(RigidBodyHandle, Isometry<Real>); 3] {
-        let swing = SWING_M * (self.walked_m * std::f64::consts::PI / STRIDE_M).sin();
+        let swing = self.swing_m * (self.walked_m * std::f64::consts::PI / STRIDE_M).sin();
         let place = |ahead: f64, left: f64| {
             let (s, c) = self.yaw.sin_cos();
             Isometry::new(

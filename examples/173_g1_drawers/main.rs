@@ -7,12 +7,31 @@
 //! slide freely and the roll is held by friction only: nothing is welded, and
 //! nothing but the robot's motors, inside their torque limits, moves anything.
 //!
-//! It works by sight. The color and depth camera in its head, simulated with
-//! a depth noise like a RealSense D435's, shows it the dark bars and the pink roll; it
-//! knows their shapes and how high the drawers sit, but not where the unit and
-//! the roll stand. It looks again after each part, moves its hand aside when
-//! that is in the way, and repeats what did not work. The simulator's own
-//! places only keep the score. A post holds the robot's hips.
+//! It works by sight. The color and depth camera in its head is simulated with
+//! what makes a real one, a RealSense D435, hard to use: the clear plastic of
+//! the drawers mostly gives no depth or that of what is behind it, edges and
+//! dark things have holes, one of its two eyes does not see past near things,
+//! the depths err in patches, and every room has other light. The robot looks
+//! for the dark bars and the pink roll, and for the table's edge to tell from
+//! afar which way the drawers face; it knows their shapes and how high the
+//! drawers sit, but not where the unit and the roll stand. It looks again after
+//! each part and where it found nothing, moves its hand aside when that is in
+//! the way, and repeats what did not work. The simulator's own places only keep
+//! the score.
+//!
+//! It starts a good meter away, somewhere and not quite facing the table. It
+//! looks for the bars, walks up with its arms down, stops short of the table to
+//! bring its hand up and look again, and walks the rest to where the bars are
+//! within its reach. The walk is example 167's; a foot in the air is sent
+//! elsewhere when the body sways too far for the ankles to bring it back.
+//!
+//! It stands on its own feet. The posture that brings the hand to its place
+//! also keeps both soles down and the center of mass over them; the legs carry
+//! it with torques from a whole-body controller that knows what the soles can
+//! bear, and the waist turns the head to what it looks for. The controller
+//! reads the pelvis's motion from the simulation, where a real robot would
+//! estimate it; the hand and the eyes go by the joint angles and the pelvis's
+//! tilt and heading alone, taking the feet to be where the walk put them.
 //!
 //! ```text
 //! cargo run --release -p g1_drawers --example 173_g1_drawers
@@ -23,9 +42,11 @@
 //! renders `docs/media/g1-drawers.gif`.
 
 mod arm;
+mod camera;
 mod film;
 mod room;
 mod sight;
+mod stance;
 mod task;
 
 use arm::Arm;
@@ -94,13 +115,18 @@ fn encode(frames: &Path, gif: &Path) {
 
 fn report(seed: u64, outcome: &Outcome) -> String {
     format!(
-        "room {seed}: {:?} after {:.1} s, {} tries again; the hand's path within {:.1} cm of \
-         reach, the arm on the body for {} steps; {} looks, off by {:.1} mm at most",
+        "room {seed}: {:?} after {:.1} s, {:.1} m in {} walks within {:.1} cm of plan, {} tries again; the hand's path within {:.1} cm of \
+         reach, the arm on the body for {} steps, \
+         a foot slid {:.1} cm; {} looks, off by {:.1} mm at most",
         outcome.end,
         outcome.seconds,
+        outcome.walked_m,
+        outcome.walks,
+        outcome.off_m * 100.0,
         outcome.again,
         outcome.missed_m * 100.0,
         outcome.touched,
+        outcome.slipped_m * 100.0,
         outcome.looks,
         outcome.misjudged_m * 1000.0
     )
@@ -114,7 +140,7 @@ fn attempt(seed: u64, watch: &mut dyn FnMut(&Arm)) -> Outcome {
     let dir = std::env::temp_dir().join(name);
     let room = Room::new(seed);
     let scene = room.write(&dir).expect("write the room");
-    let mut arm = Arm::load(&scene);
+    let mut arm = Arm::load(&scene, room.start());
     std::fs::remove_dir_all(&dir).expect("remove the room's files");
     Errand::new(&mut arm, Eyes::new(seed), watch).run()
 }
@@ -154,6 +180,8 @@ mod tests {
         for (seed, outcome) in attempts(100, 3) {
             assert_eq!(outcome.end, End::Done, "room {seed}: {outcome:?}");
             assert_eq!(outcome.touched, 0, "room {seed}: {outcome:?}");
+            assert!(outcome.walked_m > 0.8, "room {seed}: {outcome:?}");
+            assert!(outcome.slipped_m < 0.04, "room {seed}: {outcome:?}");
         }
     }
 
@@ -164,6 +192,11 @@ mod tests {
             let outcome = attempt(7, &mut |arm| last = Some(arm.palm().to_array()));
             (outcome.seconds, last)
         };
-        assert_eq!(seconds_and_place(), seconds_and_place());
+        let (one, other) = std::thread::scope(|scope| {
+            let one = scope.spawn(seconds_and_place);
+            let other = seconds_and_place();
+            (one.join().expect("a room"), other)
+        });
+        assert_eq!(one, other);
     }
 }

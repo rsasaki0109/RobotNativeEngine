@@ -34,8 +34,9 @@ the estimator and its live phone demo.
 - `world.js`: the camera's poses on a 240 Hz IMU clock (a scene path, or
   driven by the keys) and the IMU readings they produce (central
   differences, so they agree with the poses exactly; then the IMU grade's noise,
-  bias and bias random walk). Scripted paths start at rest, as Basalt's
-  window does.
+  bias and bias random walk). Scripted paths rest for 1.5 s first: the
+  VIO starts after 1 s of stillness, at zero velocity, and setting off just
+  as it starts costs it scale (the room's orbit 0.05–0.06 m of ATE more).
 - `share.js`: settings links and the results file (below), shared with
   `web/lidar_sim`.
 - `euroc.js`: a run as a EuRoC dataset (below): the recorder, and the PNG
@@ -136,6 +137,10 @@ for the gyroscope, about 20 times this phone sensor's): loose enough to cover
 what a real phone's timing does to its readings, and so easier for bad
 points to pull. It is not part of a preset.
 
+**Hand sway** moves the camera as a hand does all the time, before the first
+step too: about 1.5 cm and half a degree, slower than 1 Hz. Not part of a
+preset either.
+
 The metrics show **drift**, the position error at the end over the distance
 travelled, next to the ATE: the ATE is taken after the best yaw and
 translation alignment over the whole run, which hides drift.
@@ -143,7 +148,7 @@ translation alignment over the whole run, which hides drift.
 ## Controls
 
 The environment, path, realism preset, lens, image size, frame rate, field
-of view, IMU grade and noise, the noise the VIO is told, and the calibration errors (camera-IMU time
+of view, IMU grade and noise, the noise the VIO is told, the hand's sway, and the calibration errors (camera-IMU time
 offset included) apply on Start. Speed, image noise,
 exposure (and whether it lengthens in the dark), rolling shutter,
 compression, frame stamp jitter, dropped frames, vignetting, auto exposure, the lighting (steady,
@@ -229,6 +234,7 @@ match.
 
 `bench/run.mjs` runs the cases in `bench/cases.json` (each scene's paths,
 the room's quick turns also as a phone app with people walking,
+a crowded sidewalk as a phone app in a swaying hand,
 Dr Johnson's with 150 000 gaussians, and
 the room and warehouse with a wide lens, a 20 ms rolling shutter, people
 walking or the lights going off, and the room, corridor and warehouse with

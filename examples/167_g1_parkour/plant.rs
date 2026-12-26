@@ -141,7 +141,12 @@ impl Plant {
 }
 
 impl Body {
-    fn read(sim: &mut UrdfSceneSim, robot: Entity) -> Self {
+    /// Reads a robot of a loaded scene.
+    ///
+    /// # Panics
+    ///
+    /// When `robot` is not a robot with a base link and actuated joints.
+    pub fn read(sim: &mut UrdfSceneSim, robot: Entity) -> Self {
         let world = sim.world_mut();
         let base = world.get::<Robot>(robot).expect("robot").base_link;
         let saved = world.get::<Transform3>(base).copied().unwrap_or_default();
@@ -237,6 +242,16 @@ impl Body {
             q[6 + dof] = sim.named_joint_position(joint).expect("position");
             qd[6 + dof] = sim.named_joint_velocity(joint).expect("velocity");
         }
+        self.state_at(q, qd)
+    }
+
+    /// The state with these coordinates and their speeds, the base's as a twist
+    /// in its own frame.
+    ///
+    /// # Panics
+    ///
+    /// When there are not as many as the model has.
+    pub fn state_at(&self, q: Vec<f64>, qd: Vec<f64>) -> State {
         let motions = link_motions(&self.model, &q, &qd).expect("link motions");
         let (mut mass, mut com, mut com_velocity) = (0.0, Vec3::ZERO, Vec3::ZERO);
         for (index, motion) in motions.iter().enumerate() {
