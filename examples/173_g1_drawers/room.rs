@@ -2,7 +2,7 @@
 //! loads.
 
 use rne_core::DeterministicRng;
-use rne_math::Vec3;
+use rne_math::{Quat, Transform3, Vec3};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -43,6 +43,8 @@ pub(crate) struct Room {
     /// The roll in the middle drawer, back from the front's face and across
     /// from the unit's middle.
     pub(crate) roll: [f64; 2],
+    /// Where the robot starts, and its heading to the left.
+    pub(crate) robot: [f64; 3],
 }
 
 impl Room {
@@ -53,7 +55,14 @@ impl Room {
         Self {
             unit: [about(0.52, 0.03), about(0.18, 0.06)],
             roll: [about(0.062, 0.006), about(0.0, 0.04)],
+            robot: [about(-1.35, 0.15), about(0.0, 0.5), about(0.0, 0.4)],
         }
+    }
+
+    /// The robot's own frame at the start.
+    pub(crate) fn start(&self) -> Transform3 {
+        let [x, z, heading] = self.robot;
+        Transform3::from_translation_rotation(Vec3::new(x, 0.0, z), Quat::from_rotation_y(heading))
     }
 
     /// Height of the middle of a drawer's front.

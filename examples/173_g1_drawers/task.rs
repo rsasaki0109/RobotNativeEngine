@@ -4,7 +4,7 @@
 use crate::arm::{Arm, Grip, Reach, CONTROL_HZ};
 use crate::room::{self, Room, BAR_M, DRAWERS, FLOOR_M, HOLE_M, ROLL, ROLL_M, TABLE_M, TALL_M};
 use crate::sight::{Eyes, Seen};
-use rne_math::{Quat, Vec3};
+use rne_math::{Quat, Transform3, Vec3};
 use std::rc::Rc;
 
 /// The hand hooked over a bar, open around the wall of the roll, and shut.
@@ -45,6 +45,20 @@ const CLEAR: Vec3 = Vec3::new(-0.06, 0.10, 0.20);
 const BESIDE: Vec3 = Vec3::new(0.2, 1.02, 0.45);
 const ASIDE_RAD: f64 = 0.8;
 const GAZE: f64 = 0.6;
+/// Where the drawers' bars are best, from where it stands, how far before that
+/// the soles' middle is, and how far the waist leans forward there and to look
+/// far.
+const REACH: Vec3 = Vec3::new(0.478, 0.0, 0.18);
+const SOLES_M: f64 = 0.015;
+const LEAN: f64 = -0.2;
+const FAR_LEAN: f64 = -0.4;
+/// How near to that is near enough, and how far short of it
+/// each walk ends.
+const STAND_M: f64 = 0.03;
+const STAND_RAD: f64 = 0.12;
+const SHORT_M: [f64; 5] = [0.4, 0.0, 0.0, 0.0, 0.0];
+/// Where the fingertips wait for the work to begin.
+const START: Vec3 = Vec3::new(0.36, TABLE_M + 0.20, 0.22);
 /// How well a drawer must be shut or open.
 const NEARLY_M: f64 = 0.03;
 
@@ -55,6 +69,8 @@ pub(crate) enum End {
     Done,
     /// The robot lay on the floor.
     Fell,
+    /// It did not get to stand in front of the drawers.
+    NotReached,
     /// The drawers were not found.
     NoDrawers,
     /// The roll was not found.
@@ -81,7 +97,14 @@ pub(crate) struct Outcome {
     pub(crate) missed_m: f64,
     /// Control steps at whose end the arm pressed on the robot's own body.
     pub(crate) touched: u64,
-    /// How far a foot got from where it stood at first, in meters.
+    /// Walks until it stood in the right place, and how far they went, in
+    /// meters.
+    pub(crate) walks: usize,
+    pub(crate) walked_m: f64,
+    /// Largest distance on them of where the body was about to tip to from
+    /// the plan, in meters.
+    pub(crate) off_m: f64,
+    /// How far a foot got from where the last walk had put it, in meters.
     pub(crate) slipped_m: f64,
     /// Pictures taken, and the largest error in where on the table a bar or the
     /// roll was taken to be, in meters.
@@ -95,6 +118,7 @@ pub(crate) struct Errand<'a> {
     eyes: Eyes,
     watch: &'a mut dyn FnMut(&Arm),
     again: usize,
+    walks: usize,
     looks: usize,
     misjudged_m: f64,
     /// Where the bars of the drawers are taken to be, and how far off they
@@ -112,6 +136,7 @@ impl<'a> Errand<'a> {
             eyes,
             watch,
             again: 0,
+            walks: 0,
             looks: 0,
             misjudged_m: 0.0,
             bars: [Vec3::ZERO; 3],
@@ -136,12 +161,16 @@ impl<'a> Errand<'a> {
             missed_m: self.arm.missed_m,
             touched: self.arm.touched,
             slipped_m: self.arm.slipped_m,
+            walks: self.walks,
+            walked_m: self.arm.walked_m,
+            off_m: self.arm.off_m,
             looks: self.looks,
             misjudged_m: self.misjudged_m,
         }
     }
 
     fn steps(&mut self) -> Result<(), End> {
+        self.approach()?;
         self.find_drawers()?;
         self.open(1)?;
         let front = Vec3::new(self.shut_m + BAR_M, TABLE_M, self.bars[1].z);
@@ -154,6 +183,55 @@ impl<'a> Errand<'a> {
         self.close(2)?;
         self.hook(self.bars[2] + Vec3::new(-0.10, 0.0, 0.08), 0.8);
         Ok(())
+    }
+
+    /// Walks to where the unit is in reach, and reckons from there on in the
+    /// unit's directions. From afar those are known to a few degrees only, so
+    /// it stops short of the table, brings its hand up, and looks again; and
+    /// again on arrival.
+    fn approach(&mut self) -> Result<(), End> {
+        self.arm.lean = FAR_LEAN;
+        for short_m in SHORT_M {
+            self.wait(0.8);
+            let (unit, heading) = self.look().unit.ok_or(End::NoDrawers)?;
+            let turned = Quat::from_rotation_y(heading);
+            let stand = unit - turned * (REACH + Vec3::X * short_m);
+            if short_m == 0.0 && stand.length() < STAND_M && heading.abs() < STAND_RAD {
+                self.reframe(Vec3::ZERO, turned);
+                self.arm.lean = LEAN;
+                self.hook(START, 1.0);
+                return Ok(());
+            }
+            self.walks += 1;
+            self.arm.lean = 0.0;
+            self.wait(0.5);
+            let soles = stand + turned * Vec3::X * SOLES_M;
+            self.arm.walk((soles, heading), short_m > 0.0, self.watch);
+            if self.arm.has_fallen() {
+                return Err(End::Fell);
+            }
+            self.reframe(stand, turned);
+            self.arm.lean = LEAN;
+        }
+        Err(End::NotReached)
+    }
+
+    /// Reckons from another place on the floor.
+    fn reframe(&mut self, at: Vec3, turned: Quat) {
+        self.arm
+            .reframe(Transform3::from_translation_rotation(at, turned));
+    }
+
+    /// Holds the hand still.
+    fn wait(&mut self, seconds: f64) {
+        let (at, pitch, turn) = self.arm.hand;
+        let still = Reach {
+            point: Vec3::ZERO,
+            at,
+            pitch,
+            turn,
+        };
+        self.arm.go(still, HOOKED, seconds, self.watch);
     }
 
     /// The simulator's word on it, which the robot never hears: the roll lies
@@ -240,14 +318,7 @@ impl<'a> Errand<'a> {
     /// Turns the head, and all above the waist, to a place.
     fn face(&mut self, place: Vec3) {
         self.arm.gaze = -GAZE * place.z.atan2(place.x);
-        let (at, pitch, turn) = self.arm.hand;
-        let still = Reach {
-            point: Vec3::ZERO,
-            at,
-            pitch,
-            turn,
-        };
-        self.arm.go(still, HOOKED, 0.7, self.watch);
+        self.wait(0.7);
     }
 
     /// Looks for the roll `near` a place.

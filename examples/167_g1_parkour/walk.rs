@@ -149,6 +149,53 @@ impl WalkPlan {
         self.knots.len() as f64 * KNOT_S
     }
 
+    /// Whether a foot is in the air at `t`.
+    pub fn is_swinging(&self, t: f64) -> bool {
+        self.step_at(t)
+            .is_some_and(|(index, into)| into >= self.steps[index].double_s)
+    }
+
+    /// The plan with the foot now in the air put down where it catches the
+    /// body, which is about to tip elsewhere than planned; the steps after it
+    /// stay. `None` when that is no more than `least_m` away, or no foot is
+    /// between its first and last fifth of the way. The foot stays at least
+    /// `apart_m` to its side of the other.
+    pub fn catching(&self, state: &State, t: f64, least_m: f64, apart_m: f64) -> Option<Self> {
+        const MOST_M: f64 = 0.06;
+        let (index, into) = self.step_at(t)?;
+        let step = self.steps[index];
+        let u = (into - step.double_s) / step.swing_s;
+        if !(0.2..0.8).contains(&u) {
+            return None;
+        }
+        let grows = (self.omega * (1.0 - u) * step.swing_s).exp();
+        let by = (self.off_plan(state, t) * grows).clamp_length_max(MOST_M);
+        if by.length() < least_m {
+            return None;
+        }
+        let stand = self.stances[index][1 - step.foot];
+        let side = if step.foot == 0 { -1.0 } else { 1.0 };
+        let aside = Quat::from_rotation_y(stand.yaw) * Vec3::Z * side;
+        let mut steps = self.steps.clone();
+        let to = &mut steps[index].to.sole;
+        *to += by;
+        *to += aside * (apart_m - (*to - stand.sole).dot(aside)).max(0.0);
+        Some(Self::new(
+            self.stances[0],
+            self.height_m,
+            steps,
+            self.starts[0],
+        ))
+    }
+
+    /// Where over the ground the body is about to tip to, from where it is
+    /// planned to.
+    fn off_plan(&self, state: &State, t: f64) -> Vec3 {
+        let knot = self.knots[((t / KNOT_S) as usize).min(self.knots.len() - 1)];
+        let off = state.com + state.com_velocity / self.omega - knot.dcm;
+        Vec3::new(off.x, 0.0, off.z)
+    }
+
     /// Height of the center of mass at `t` and its rate, for ground with
     /// steps: it begins to rise or sink before the foot gets there.
     fn smooth_height(&self, t: f64) -> (f64, f64) {
