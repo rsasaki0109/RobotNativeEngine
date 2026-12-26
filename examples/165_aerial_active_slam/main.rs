@@ -1428,7 +1428,8 @@ fn main() {
     let server = string_arg("--visloc");
     let dir =
         PathBuf::from(string_arg("--out").unwrap_or_else(|| "target/aerial_active_slam".into()));
-    let max_time_s = number_arg("--time").unwrap_or(240.0);
+    // The clock starts with the rest on the pad, the time to fly after it.
+    let max_time_s = rig::REST_S + number_arg("--time").unwrap_or(240.0);
     let count = number_arg("--drones").map_or(1, |n| n.max(1.0) as usize);
 
     let city = string_arg("--city").map(PathBuf::from);

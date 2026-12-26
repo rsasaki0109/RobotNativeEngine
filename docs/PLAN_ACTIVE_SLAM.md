@@ -2434,7 +2434,9 @@ are made up from the same noise, one draw per drone):
 10 s on the pads costs no flying. A bias that wanders as a real IMU's does would
 need it looser. What is left with a perfect heading, 0.35 m, is no bias of
 scale (within 0.11%): about 2.5 cm a second at random, some 40% of it (squared)
-from the worst 5% of the seconds. Not flown yet.
+from the worst 5% of the seconds. The example now rests 10.1 s, and
+visloc-rs's `accurate_imu` configuration averages 10 s and holds the bias to
+it. Not flown yet.
 
 The gains rest on the simulated IMU, which has no bias and only white noise.
 
