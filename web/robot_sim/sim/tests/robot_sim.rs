@@ -530,6 +530,40 @@ fn it_gets_past_people_to_another_room() {
 }
 
 #[test]
+fn in_the_office_it_waits_for_people_rather_than_go_far_round() {
+    // To the cubicle at the other end of the corridor, along which two of the three walk.
+    let reached = std::thread::scope(|scope| {
+        let runs = [41, 42, 44, 45, 101, 102].map(|seed| {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    place: Place::Office,
+                    people: 3,
+                    start: Some([12.25, 3.4, 1.57]),
+                    ..Options::default()
+                });
+                settle(&mut sim, 1.0);
+                sim.go_to(1.3, 7.2, None);
+                let (mut at, mut fastest) = (sim.truth(), 0.0f64);
+                while sim.autonomy.state != NavState::Reached && sim.time_s() < 120.0 {
+                    sim.step();
+                    let now = sim.truth();
+                    fastest = fastest.max((now.x_m - at.x_m).hypot(now.y_m - at.y_m) * 200.0);
+                    at = now;
+                }
+                // Nobody kicks it away.
+                assert!(fastest < 1.5, "seed {seed}: {fastest} m/s");
+                (at.x_m - 1.3).hypot(at.y_m - 7.2) < 0.25
+            })
+        });
+        runs.map(|run| run.join().unwrap() as usize)
+            .iter()
+            .sum::<usize>()
+    });
+    assert!(reached >= 5, "{reached} of 6");
+}
+
+#[test]
 fn in_the_office_it_gets_through_the_passage_to_the_store() {
     // The way there goes by the break room, which is a dead end, or straight up the passage.
     let mut sim = Sim::new(Options {
