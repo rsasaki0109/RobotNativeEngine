@@ -311,25 +311,26 @@ bumps into furniture; nobody was touched):
 | kitchen-to-bedroom | 5/5 · 19.7 s · 8.0 m · 0 | 5/5 · 24.6 s · 10.0 m · 0 |
 | bedroom-to-shelf | 5/5 · 26.0 s · 10.2 m · 0 | 5/5 · 25.7 s · 11.9 m · 0 |
 | explore | 5/5 · 41.9 s · 16.5 m · 0 | 5/5 · 34.8 s · 16.5 m · 0 |
-| people-bedroom | 3/5 · 20.4 s · 8.1 m · 0 | 5/5 · 22.9 s · 10.1 m · 0 |
-| people-kitchen | 4/5 · 32.5 s · 13.3 m · 0 | 4/5 · 31.8 s · 13.8 m · 0 |
-| people-kitchen-to-bedroom | 3/5 · 25.8 s · 9.9 m · 0 | 5/5 · 43.8 s · 17.2 m · 0 |
-| people-bedroom-to-shelf | 5/5 · 28.2 s · 10.5 m · 0 | 5/5 · 40.9 s · 15.1 m · 0 |
+| people-bedroom | 4/5 · 26.9 s · 9.3 m · 0 | 5/5 · 16.7 s · 7.5 m · 0 |
+| people-kitchen | 5/5 · 32.2 s · 12.9 m · 0 | 4/5 · 33.1 s · 11.8 m · 0 |
+| people-kitchen-to-bedroom | 4/5 · 33.6 s · 12.0 m · 0 | 5/5 · 52.0 s · 17.4 m · 0 |
+| people-bedroom-to-shelf | 5/5 · 30.9 s · 11.5 m · 0 | 5/5 · 41.8 s · 15.4 m · 0 |
 | office-room | 4/5 · 25.0 s · 10.3 m · 0 | 5/5 · 21.7 s · 10.1 m · 0 |
 | office-next-room | 5/5 · 20.5 s · 8.2 m · 0 | 5/5 · 18.0 s · 8.2 m · 0 |
 | office-cubicle | 5/5 · 32.4 s · 13.9 m · 0 | 5/5 · 28.6 s · 13.3 m · 0 |
 | office-store | 2/5 · 78.7 s · 33.0 m · 0 | 5/5 · 39.6 s · 17.9 m · 0 |
 | office-explore | 5/5 · 168.2 s · 52.5 m · 0 | 5/5 · 170.8 s · 72.6 m · 0 |
-| office-people-room | 1/5 · 27.3 s · 10.5 m · 0 | 3/5 · 42.8 s · 19.2 m · 0 |
-| office-people-cubicle | 0/5 · – · – · 0 | 3/5 · 105.8 s · 40.4 m · 1 |
-| office-people-store | 1/5 · 41.0 s · 14.2 m · 0 | 3/5 · 72.3 s · 29.6 m · 0 |
-| **All** | 78/100 · 34.3 s · 12.7 m · 0 | 93/100 · 38.5 s · 16.5 m · 1 |
+| office-people-room | 1/5 · 27.3 s · 10.6 m · 0 | 5/5 · 25.9 s · 10.4 m · 0 |
+| office-people-cubicle | 0/5 · – · – · 0 | 4/5 · 57.0 s · 18.9 m · 0 |
+| office-people-store | 2/5 · 58.4 s · 22.3 m · 0 | 4/5 · 55.0 s · 20.8 m · 0 |
+| **All** | 82/100 · 35.4 s · 13.0 m · 0 | 97/100 · 36.2 s · 15.0 m · 0 |
 
 In the apartment without people the tasks tell apart how fast a navigation is;
 with people, and in the office, whether it arrives at all. The example keeps 6 cm
 from everything when it plans, and so finds some of the office's narrow ways shut.
-With people, both lose drives in the same ways: someone stands in the way for too
-long, or was mapped there and has gone since, or the way round takes too long. Five
+With people, the example takes its way for shut when someone stands in it, or has stood
+there; RNE's waits for them, and loses 3 drives of 35 when it gets stuck beside someone or
+the way round takes too long. The seeds were also used while tuning. Five
 runs of a task are few: a difference of one or two there says little.
 
 ## Evaluate pick and place
@@ -364,16 +365,15 @@ distance, off the place, bumps into furniture; nobody was touched):
 | to-low-table | 3/3 · 47.6 s · 6.1 m · 8.8 cm · 0 | 3/3 · 55.9 s · 6.5 m · 5.4 cm · 0 |
 | to-high-table | 3/3 · 135.6 s · 29.2 m · 5.4 cm · 0 | 3/3 · 54.7 s · 9.3 m · 1.6 cm · 0 |
 | from-far | 3/3 · 114.3 s · 31.7 m · 2.4 cm · 0 | 3/3 · 166.4 s · 39.2 m · 2.8 cm · 0 |
-| people-to-floor | 2/3 · 70.2 s · 16.1 m · 4.6 cm · 0 | 3/3 · 104.3 s · 22.6 m · 4.5 cm · 0 |
+| people-to-floor | 3/3 · 52.8 s · 8.9 m · 4.4 cm · 0 | 3/3 · 82.1 s · 12.9 m · 4.5 cm · 0 |
 | office-pick-floor | 3/3 · 20.9 s · 1.5 m · – · 0 | 3/3 · 31.9 s · 1.4 m · – · 0 |
 | office-pick-low | 3/3 · 14.8 s · 0.7 m · – · 0 | 3/3 · 17.1 s · 0.6 m · – · 0 |
 | office-to-room | 3/3 · 36.6 s · 4.1 m · 3.7 cm · 0 | 3/3 · 43.1 s · 4.7 m · 3.7 cm · 0 |
 | office-to-desk | 3/3 · 60.1 s · 12.6 m · 7.7 cm · 0 | 3/3 · 80.5 s · 15.7 m · 3.1 cm · 0 |
-| **All** | 34/36 · 54.1 s · 10.1 m · 5.1 cm · 0 | 35/36 · 60.0 s · 10.0 m · 3.3 cm · 0 |
+| **All** | 35/36 · 53.1 s · 9.7 m · 5.0 cm · 0 | 35/36 · 58.1 s · 9.2 m · 3.3 cm · 0 |
 
-Both succeed nearly every time: each once runs out of time on the high table, and the
-example once finds no way to get next to its place. Three runs of a task are few: a
-difference of one says little.
+Both succeed nearly every time: each once runs out of time on the high table. Three runs
+of a task are few: a difference of one says little.
 
 ## Evaluate household things
 
