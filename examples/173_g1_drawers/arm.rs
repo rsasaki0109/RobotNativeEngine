@@ -518,7 +518,7 @@ impl Arm {
             let off = self.q[*dof] - real.expect("a joint");
             self.trim[k] = (self.trim[k] + 0.03 * off).clamp(-TRIM_RAD, TRIM_RAD);
         }
-        if self.steps % BALANCE_EVERY == 0 {
+        if self.steps.is_multiple_of(BALANCE_EVERY) {
             self.stand(before);
         }
         let weight = gravity_torque(&self.model, &self.q).expect("weight");
