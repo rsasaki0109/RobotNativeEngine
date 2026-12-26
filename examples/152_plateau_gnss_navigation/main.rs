@@ -22,6 +22,10 @@ mod lidar3d;
 mod nav;
 mod plateau;
 #[cfg(feature = "capture")]
+mod props;
+#[cfg(feature = "capture")]
+mod relief;
+#[cfg(feature = "capture")]
 mod render;
 #[cfg(feature = "capture")]
 mod rooftops;
@@ -378,6 +382,16 @@ fn main() -> Result<(), String> {
 }
 
 /// The constellations the sky survey compares.
+/// Dry weather with a dense crowd, a scramble crossing and traffic.
+fn rush_hour() -> Weather {
+    Weather {
+        pedestrians: RUSH_HOUR_PEDESTRIANS,
+        rain: false,
+        scramble: SCRAMBLE_CROSSERS,
+        vehicles: RUSH_HOUR_VEHICLES,
+    }
+}
+
 /// `--weather crowd|rain|rush`: the runs' conditions, as in `--conditions`
 /// (a crowd along the route; the crowd in rain; rush hour, with a scramble
 /// crossing and traffic).
@@ -396,12 +410,7 @@ fn weather_flag() -> Result<Option<Weather>, String> {
             rain: true,
             ..crowd
         },
-        "rush" => Weather {
-            pedestrians: RUSH_HOUR_PEDESTRIANS,
-            rain: false,
-            scramble: SCRAMBLE_CROSSERS,
-            vehicles: RUSH_HOUR_VEHICLES,
-        },
+        "rush" => rush_hour(),
         other => return Err(format!("--weather {other}: clear, crowd, rain or rush")),
     }))
 }
@@ -471,10 +480,8 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 factor_graph: false,
                 weather: if weather {
                     Weather {
-                        pedestrians: RUSH_HOUR_PEDESTRIANS,
                         rain: true,
-                        scramble: SCRAMBLE_CROSSERS,
-                        vehicles: RUSH_HOUR_VEHICLES,
+                        ..rush_hour()
                     }
                 } else {
                     Weather::default()
@@ -608,12 +615,7 @@ fn condition_runs() -> Vec<(&'static str, RunOptions, f64)> {
     };
     // Rush hour: a denser crowd along the route, a scramble crossing at its
     // start and end, and traffic on the street.
-    let rush = Weather {
-        pedestrians: RUSH_HOUR_PEDESTRIANS,
-        rain: false,
-        scramble: SCRAMBLE_CROSSERS,
-        vehicles: RUSH_HOUR_VEHICLES,
-    };
+    let rush = rush_hour();
     let glass = plateau::GLASS_TOWER_HEIGHT_M;
     let clear = Weather::default();
     vec![

@@ -5,16 +5,19 @@
 //! knows only what its sensors told it. Ground truth is kept beside it for scoring. A job
 //! (see [`crate::manip`]) drives the base and the arm together to fetch things.
 
-use crate::arm::top_down;
+use crate::arm::{forward, top_down};
 use crate::autonomy::{Autonomy, NavState, Task, MAX_SPEED, MAX_TURN};
-use crate::manip::{Manip, Stage};
+use crate::look::Lamps;
+use crate::manip::{Manip, Stage, EMPTY_GAP_M};
 use crate::own::{Own, OwnTask, Trial};
-use crate::pads::Pads;
+use crate::pads::{Feel, Pads};
 use crate::people::{People, MAX_PEOPLE};
 use crate::perception::{Kind, Perception, Sighting};
 use crate::physics::{Physics, ENV, PERSON, STEP_HZ};
 use crate::robot::Robot;
 use crate::sensors::{self, planar, Noise, Odometry};
+use crate::things::Things;
+use crate::tidy::{Tidy, TidyView};
 use crate::world::{self, Place, World};
 use rapier3d::prelude::*;
 use rne_nav::{GridCoord, Pose2d, COST_LETHAL};
@@ -23,6 +26,8 @@ use serde::Serialize;
 const CONTROL_EVERY: u64 = 10;
 const LIDAR_EVERY: u64 = 20;
 const DEPTH_EVERY: u64 = 40;
+/// Squeezed too hard for this long, a thing is crushed.
+const CRUSH_S: f64 = 0.1;
 /// The base's speeds ramp at these rates, whoever drives.
 pub(crate) const ACCEL: f64 = 1.0;
 pub(crate) const ANG_ACCEL: f64 = 3.0;
@@ -33,6 +38,8 @@ pub(crate) const ANG_ACCEL: f64 = 3.0;
 pub struct Options {
     pub seed: u64,
     pub place: Place,
+    /// What there is to pick up.
+    pub things: Things,
     /// The robot's start in the world: x, y, yaw; the place's own when not given.
     pub start: Option<[f64; 3]>,
     /// How many people walk around, up to [`MAX_PEOPLE`].
@@ -44,6 +51,7 @@ impl Default for Options {
         Self {
             seed: 1,
             place: Place::default(),
+            things: Things::default(),
             start: None,
             people: 0,
         }
@@ -55,13 +63,23 @@ pub struct Sim {
     pub world: World,
     pub robot: Robot,
     pub people: People,
-    pads: Pads,
+    pub(crate) pads: Pads,
+    /// Squeezes by what the pads feel, while something not known is grasped.
+    pub(crate) feel: Option<Feel>,
+    /// How much of what is held the pads carried before it was put down, N.
+    pub(crate) weight_n: f32,
+    /// How long what is held has been squeezed harder than it bears, seconds.
+    crushing_s: f64,
     pub autonomy: Autonomy,
     /// The outside program, while one is connected.
     pub own: Option<Own>,
+    /// How far what it holds has slid along the pads, for the outside program.
+    pub(crate) own_slid_m: f32,
     /// How the last drive went.
     pub(crate) trial: Option<Trial>,
     pub(crate) odom: Odometry,
+    /// The light the cameras see by.
+    pub(crate) lamps: Lamps,
     pub(crate) noise: Noise,
     /// The map frame's pose in the world: where the robot started.
     pub start: Pose2d,
@@ -80,6 +98,8 @@ pub struct Sim {
     pub wrist: Option<sensors::Depth>,
     pub perception: Perception,
     pub manip: Option<Manip>,
+    /// Tidying up, of which `manip` is the fetch in hand.
+    pub tidy: Option<Tidy>,
     floor: RigidBodyHandle,
     touching: bool,
     pub bumps: usize,
@@ -93,7 +113,7 @@ pub struct Sim {
 impl Sim {
     pub fn new(options: Options) -> Self {
         let mut physics = Physics::new();
-        let world = world::build(&mut physics, options.place);
+        let world = world::build(&mut physics, options.place, options.things, options.seed);
         let floor = physics
             .bodies
             .iter()
@@ -122,6 +142,7 @@ impl Sim {
             .map(|i| Kind {
                 name: i.name.clone(),
                 rgb: i.rgb,
+                model: i.model.clone(),
                 size_m: i.size_m,
             })
             .collect();
@@ -131,10 +152,15 @@ impl Sim {
             robot,
             people,
             pads: Pads::default(),
+            feel: None,
+            weight_n: 0.0,
+            crushing_s: 0.0,
             autonomy: Autonomy::new(size),
             own: None,
+            own_slid_m: 0.0,
             trial: None,
             odom,
+            lamps: Lamps::new(options.seed),
             noise,
             start,
             steps: 0,
@@ -148,6 +174,7 @@ impl Sim {
             wrist: None,
             perception: Perception::new(kinds),
             manip: None,
+            tidy: None,
             floor,
             touching: false,
             bumps: 0,
@@ -189,11 +216,19 @@ impl Sim {
                 .drive(&mut self.physics, self.sent.0 as f32, self.sent.1 as f32);
         }
         self.robot.update(&mut self.physics, dt as f32);
+        self.robot.brake(&mut self.physics, self.sent == (0.0, 0.0));
         self.pads.update(
             &mut self.physics,
             &self.robot,
-            self.world.items.iter().map(|i| i.body),
+            self.world.items.iter().map(|i| (i.body, i.grip)),
         );
+        if let Some(feel) = &mut self.feel {
+            let lifted = (self.manip.as_ref()).is_none_or(|m| m.stage != Stage::Grasping);
+            let force = feel.update(&self.pads, lifted, dt as f32);
+            self.robot.set_grip_force(Some(force));
+        }
+        self.own_slid_m += self.pads.slid_m;
+        self.crush(dt);
         let at = self.truth();
         self.people.step(&mut self.physics, [at.x_m, at.y_m]);
         self.physics.step();
@@ -218,36 +253,33 @@ impl Sim {
             self.autonomy.on_odometry(self.odom.pose);
         }
         if self.steps.is_multiple_of(DEPTH_EVERY) {
-            let depth = sensors::depth(&self.physics, &self.robot, &mut self.noise);
-            let items: Vec<u32> = self.perception.kinds.iter().map(|k| k.rgb).collect();
-            self.autonomy.on_depth(&depth, &items);
-            let time_s = self.time_s();
-            self.perception
-                .on_depth(&depth, self.autonomy.estimate, time_s);
+            let mut depth =
+                sensors::depth(&self.physics, &self.robot, &self.lamps, &mut self.noise);
+            self.look(&mut depth);
+            self.autonomy.on_depth(&depth);
+            for (at, top_m) in self.perception.tops() {
+                self.autonomy.take_off(at, top_m);
+            }
+            self.autonomy.drive_around(self.perception.on_floor());
             self.depth = Some(depth);
             self.depth_count += 1;
-            let own_arm = (self.own.as_ref()).is_some_and(|o| matches!(o.task, OwnTask::Job(_)));
-            if own_arm {
-                // Its hand camera sees as far as the base's, and onto the map.
-                let wrist = sensors::wrist_far(&self.physics, &self.robot, &mut self.noise);
-                self.autonomy.on_depth(&wrist, &items);
-                self.wrist = Some(wrist);
-            } else if self.scanning() {
-                // Searching with the hand camera held high: it sees over table tops, onto the map too.
-                let wrist = sensors::wrist_far(&self.physics, &self.robot, &mut self.noise);
-                self.autonomy.on_depth(&wrist, &items);
-                self.perception
-                    .on_depth(&wrist, self.autonomy.estimate, time_s);
-                self.wrist = Some(wrist);
+            let own_arm = (self.own.as_ref()).is_some_and(|o| o.task.handles());
+            // An outside program's hand camera sees as far as the base's, and onto the map; so does
+            // the built-in one's held high to search, over table tops.
+            let far = own_arm || self.scanning();
+            let take = if far {
+                sensors::wrist_far
             } else {
-                let wrist = sensors::wrist(&self.physics, &self.robot, &mut self.noise);
-                if self.manip.is_some() {
-                    // Hand down over the front of the base, it sees the edges of tables from above
-                    // as the base comes up to them, which the base camera cannot.
-                    self.autonomy.on_depth(&wrist, &items);
-                }
-                self.wrist = Some(wrist);
+                sensors::wrist
+            };
+            let mut wrist = take(&self.physics, &self.robot, &self.lamps, &mut self.noise);
+            self.look(&mut wrist);
+            if far || self.manip.is_some() {
+                // Hand down over the front of the base, it sees the edges of tables from above
+                // as the base comes up to them, which the base camera cannot.
+                self.autonomy.on_depth(&wrist);
             }
+            self.wrist = Some(wrist);
         }
         if self.steps.is_multiple_of(CONTROL_EVERY) {
             let truth = self.truth();
@@ -282,6 +314,32 @@ impl Sim {
         }
     }
 
+    /// Has the robot tell what an image shows.
+    pub(crate) fn look(&mut self, image: &mut sensors::Depth) {
+        let gap = self.robot.gripper_gap(&self.physics);
+        let holding = self.robot.gripper_closed() && gap > EMPTY_GAP_M;
+        let hand = holding.then(|| forward(&self.robot.arm_angles(&self.physics)).grasp);
+        let time_s = self.time_s();
+        (self.perception).look(image, self.autonomy.estimate, time_s, hand);
+    }
+
+    /// What is squeezed harder than it bears for a moment is crushed.
+    fn crush(&mut self, dt: f64) {
+        let force = self.robot.grip_force();
+        let mut fragile = (self.world.items.iter_mut())
+            .filter(|item| !item.crushed && item.crush_n.is_some_and(|most| force > most));
+        let crushing = fragile.find(|item| {
+            self.robot.gripper_closed() && self.robot.squeezes(&self.physics, item.body)
+        });
+        match crushing {
+            None => self.crushing_s = 0.0,
+            Some(item) => {
+                self.crushing_s += dt;
+                item.crushed = self.crushing_s >= CRUSH_S;
+            }
+        }
+    }
+
     /// Whether the robot touches the building or furniture (anything fixed but the floor).
     fn bumping(&self) -> bool {
         self.robot.bodies().iter().any(|&b| {
@@ -300,6 +358,7 @@ impl Sim {
     /// Hands the base to the autonomy with `task`, or takes it back with `Task::Idle`.
     pub fn set_task(&mut self, task: Task) {
         self.stop_trial();
+        self.tidy = None;
         self.manip = None;
         if let Some(own) = &mut self.own {
             own.set_task(OwnTask::Idle);
@@ -363,9 +422,16 @@ impl Sim {
     pub fn set_gripper(&mut self, closed: bool) {
         self.cancel_job();
         self.robot.set_gripper(closed);
+        self.squeeze_fully();
         if !closed {
             self.perception.held = None;
         }
+    }
+
+    /// From now on the fingers squeeze with all they have, whatever the pads feel.
+    pub(crate) fn squeeze_fully(&mut self) {
+        self.feel = None;
+        self.robot.set_grip_force(None);
     }
 
     /// The item held between both fingers, if any (ground truth, for the page).
@@ -455,22 +521,32 @@ impl Sim {
             arm_goal: self.robot.arm_goal(),
             gripper_closed: self.robot.gripper_closed(),
             gripper_gap_m: self.robot.gripper_gap(&self.physics),
+            grip_force_n: self.robot.grip_force(),
             holding: self.held_item().map(str::to_string),
+            crushed: (self.world.items.iter())
+                .filter(|item| item.crushed)
+                .map(|item| item.name.clone())
+                .collect(),
             job: (self.manip.as_ref())
-                .map(|m| (m.job, m.stage.clone(), m.attempts))
-                .or_else(|| {
-                    let (job, stage) = self.own.as_ref()?.job()?;
-                    Some((job, stage, 0))
+                .map(|m| {
+                    let (kind, stage) = (m.job.kind(), m.stage.clone());
+                    (kind, m.item(), m.place(), stage, m.attempts)
                 })
-                .map(|(job, stage, attempts)| JobView {
-                    kind: job.kind(),
-                    item: job.item().map(|k| self.perception.kinds[k].name.clone()),
-                    place: job.place().map(|at| {
-                        let p = self.start.compose(Pose2d::new(at[0], at[1], 0.0));
-                        [p.x_m, p.y_m]
-                    }),
-                    stage,
-                    attempts,
+                .or_else(|| self.own.as_ref()?.job())
+                .map(|(kind, item, place, stage, attempts)| {
+                    let tidy = self.tidy.as_ref();
+                    let place = tidy.map(|t| t.at).or(place);
+                    JobView {
+                        kind: if tidy.is_some() { "tidy" } else { kind },
+                        item: item.map(|k| self.perception.kinds[k].name.clone()),
+                        place: place.map(|at| {
+                            let p = self.start.compose(Pose2d::new(at[0], at[1], 0.0));
+                            [p.x_m, p.y_m]
+                        }),
+                        stage: tidy.and_then(|t| t.end.clone()).unwrap_or(stage),
+                        attempts,
+                        tidy: tidy.map(|t| t.view(&self.perception)),
+                    }
                 }),
             objects: self
                 .perception
@@ -482,6 +558,7 @@ impl Sim {
                     name: kind.name.clone(),
                     rgb: kind.rgb,
                     held: self.perception.held == Some(k),
+                    sure: self.perception.sure(k),
                     at: seen.map(|s: Sighting| {
                         let p = self.start.compose(Pose2d::new(s.x_m, s.y_m, 0.0));
                         [p.x_m, p.y_m, s.z_m]
@@ -573,7 +650,10 @@ pub struct Status {
     pub arm_goal: [f32; 5],
     pub gripper_closed: bool,
     pub gripper_gap_m: f32,
+    pub grip_force_n: f32,
     pub holding: Option<String>,
+    /// What has been squeezed too hard.
+    pub crushed: Vec<String>,
     pub job: Option<JobView>,
     /// What the robot remembers of each object: where it last saw it (world x, y, height of the
     /// centre), or that it holds it.
@@ -586,8 +666,11 @@ pub struct JobView {
     pub item: Option<String>,
     /// World x, y.
     pub place: Option<[f64; 2]>,
+    /// Of the thing in work, when tidying up, until all is done.
     pub stage: Stage,
     pub attempts: u32,
+    /// How much of the tidying up is done.
+    pub tidy: Option<TidyView>,
 }
 
 #[derive(Debug, Serialize)]
@@ -595,6 +678,8 @@ pub struct ObjectView {
     pub name: String,
     pub rgb: u32,
     pub held: bool,
+    /// How sure the robot is that it is this one, 0 to 1.
+    pub sure: f32,
     pub at: Option<[f64; 3]>,
 }
 

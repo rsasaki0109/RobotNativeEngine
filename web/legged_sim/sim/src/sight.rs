@@ -8,7 +8,7 @@
 use crate::odometry::Odometry;
 use crate::own::{Frame, ImuSample};
 use rne_locomotion::{BaseState, Quadruped};
-use rne_math::Vec3;
+use rne_math::{Quat, Vec3};
 
 /// Cells of the map, in metres, and how many along each side; it moves along with the body.
 pub const CELL_M: f64 = 0.04;
@@ -75,6 +75,11 @@ impl Sight {
             shift_m: Vec3::ZERO,
             time_s: 0.0,
         }
+    }
+
+    /// The body leans like that, before the first readings come.
+    pub fn lean(&mut self, attitude: Quat) {
+        self.odometry.attitude = attitude;
     }
 
     /// The body as the odometry has it.

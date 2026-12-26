@@ -4,7 +4,7 @@ use rne_legged_sim::own::{about, ImuSample, Reply, GROUND};
 use rne_legged_sim::own_nav::{self, Progress, Task};
 use rne_legged_sim::round::{Outcome, Round};
 use rne_legged_sim::sim::{Options, Phase, Sim, Status};
-use rne_locomotion::go2_learning::terrain_height_m;
+use rne_locomotion::{go2_learning::terrain_height_m, Quadruped};
 use rne_math::Vec3;
 
 fn sim(course: Kind, level: f64) -> Sim {
@@ -450,7 +450,7 @@ fn stand_on_own(sim: &mut Sim, seconds: f64) -> Vec<ImuSample> {
 fn own_gait_is_told_what_sensors_would_measure() {
     let mut sim = sim(Kind::Flat, 0.0);
     assert!(sim.own_frame().is_none(), "the built-in gait walks");
-    sim.set_own(true).unwrap();
+    sim.set_own(true, false).unwrap();
     let samples = stand_on_own(&mut sim, 4.0);
     assert_eq!(samples.len(), 4 * 500 - 5);
     let late = &samples[1000..];
@@ -480,7 +480,7 @@ fn own_gait_is_shown_the_ground_as_the_lidar_saw_it() {
         sim.step(50).unwrap();
         assert_eq!(sim.status().unwrap().phase, Phase::Up);
     }
-    sim.set_own(true).unwrap();
+    sim.set_own(true, false).unwrap();
     let (frame, bytes, _) = sim.own_frame().unwrap();
     let [rows, columns] = GROUND.shape;
     assert_eq!(frame.arrays[0].name, "ground");
@@ -532,7 +532,7 @@ fn the_same_seed_gives_your_gait_the_same_noise() {
             ..Options::default()
         };
         let mut sim = Sim::new(&options).unwrap();
-        sim.set_own(true).unwrap();
+        sim.set_own(true, false).unwrap();
         stand_on_own(&mut sim, 0.2)
     };
     assert_eq!(run(3), run(3));
@@ -547,7 +547,7 @@ fn the_imu_follows_a_lean_and_starts_anew_with_the_robot() {
     sim.step(6000).unwrap();
     let before = sim.status().unwrap();
     assert!(before.tilt_rad > 0.03, "{}", before.tilt_rad);
-    sim.set_own(true).unwrap();
+    sim.set_own(true, false).unwrap();
     let (frame, ..) = sim.own_frame().unwrap();
     let [x, y, _, w] = frame.attitude;
     let tilt = 2.0 * x.hypot(y).atan2(w);
@@ -566,7 +566,7 @@ fn the_imu_follows_a_lean_and_starts_anew_with_the_robot() {
 #[test]
 fn own_commands_reach_the_motors_and_wrong_ones_are_refused() {
     let mut sim = sim(Kind::Flat, 0.0);
-    sim.set_own(true).unwrap();
+    sim.set_own(true, false).unwrap();
     let reply = |json: serde_json::Value| serde_json::from_value::<Reply>(json).unwrap();
     // Limp motors: it sinks to the ground and there is nothing more to ask.
     sim.own_reply(&reply(
@@ -578,7 +578,7 @@ fn own_commands_reach_the_motors_and_wrong_ones_are_refused() {
     assert!(sim.own_frame().is_none());
     sim.stand_up().unwrap();
     // The built-in one takes over again, standing until told to walk.
-    sim.set_own(false).unwrap();
+    sim.set_own(false, false).unwrap();
     assert!(sim.own_frame().is_none());
     assert_eq!(walk(&mut sim, 0.7, 40.0).phase, Phase::Up);
 
@@ -743,7 +743,137 @@ fn your_own_navigation_knows_the_whole_round() {
     // After a fall it is given the place again.
     let task = info.task_id;
     sim.push([0.0, 45.0]);
-    sim.step(1500).unwrap();
+    sim.step(5000).unwrap();
     let (info, ..) = sim.own_nav_frame().unwrap();
     assert!(info.resets == 1 && info.task_id > task && info.goal.is_some());
+}
+
+/// Least distance between the bones of two legs, and between a leg's and the body's box, in metres.
+fn between_limbs(go2: &Quadruped, joints: &[f64]) -> f64 {
+    const PARTS: usize = 8;
+    let legs: [Vec<Vec3>; 4] = std::array::from_fn(|leg| {
+        let geometry = go2.legs()[leg];
+        let angles = geometry.joints.map(|joint| joints[joint]);
+        let (sin, cos) = angles[0].sin_cos();
+        let turned = |x: f64, z: f64| {
+            let y = geometry.thigh_offset_y_m;
+            geometry.hip_offset_m + Vec3::new(x, cos * y - sin * z, sin * y + cos * z)
+        };
+        let length = geometry.thigh_length_m;
+        let shoulder = turned(0.0, 0.0);
+        let knee = turned(-length * angles[1].sin(), -length * angles[1].cos());
+        let foot = go2.leg_forward_kinematics(leg, angles);
+        let along =
+            |a: Vec3, b: Vec3| (0..=PARTS).map(move |i| a + (b - a) * (i as f64 / PARTS as f64));
+        along(shoulder, knee).chain(along(knee, foot)).collect()
+    });
+    let half = Vec3::new(0.188, 0.047, 0.057);
+    let mut least = f64::INFINITY;
+    for (i, leg) in legs.iter().enumerate() {
+        for point in leg {
+            let out = (point.abs() - half).max(Vec3::ZERO);
+            least = least.min(out.length());
+            for other in legs[..i].iter().flatten() {
+                least = least.min((*point - *other).length());
+            }
+        }
+    }
+    least
+}
+
+#[test]
+fn gets_up_by_its_own_motors_however_it_lies() {
+    let runs = [
+        (Kind::Flat, 0.0, 0.0),
+        (Kind::Rough, 14.0, 8.0),
+        (Kind::Slope, 12.0, 5.5),
+        (Kind::House, 6.0, 1.0),
+    ]
+    .map(|(course, level, along)| {
+        std::thread::spawn(move || {
+            let mut on_its_back = 0;
+            for seed in 0..5 {
+                let options = Options {
+                    course,
+                    level: Some(level),
+                    start: [along, 0.0, 0.0],
+                    ..Options::default()
+                };
+                let mut sim = Sim::new(&options).unwrap();
+                sim.throw_down(seed).unwrap();
+                sim.step(750).unwrap();
+                let state = sim.plant().base_state();
+                on_its_back += u32::from((state.rotation * Vec3::Z).z < -0.5);
+                sim.get_up().unwrap();
+                // What it is asked while it gets up it does then.
+                sim.drive([0.3, 0.0, 0.0]);
+                sim.status().unwrap();
+                let (mut steps, mut at) = (0, state.position_m);
+                while sim.status().unwrap().phase == Phase::GettingUp {
+                    sim.step(5).unwrap();
+                    steps += 5;
+                    let now = sim.plant().base_state().position_m;
+                    assert!((now - at).length() < 0.03, "{course:?} {seed}: it is moved");
+                    at = now;
+                    // Folding, the legs come from any pose.
+                    if steps > 400 {
+                        let plant = sim.plant();
+                        let least = between_limbs(plant.quadruped(), plant.joint_positions_rad());
+                        assert!(
+                            least > 0.035,
+                            "{course:?} {seed}: {least} m between its limbs"
+                        );
+                    }
+                }
+                sim.step(1000).unwrap();
+                let status = sim.status().unwrap();
+                assert_eq!(
+                    (status.phase, status.placed, status.falls, status.stepping),
+                    (Phase::Up, 0, 1, true),
+                    "{course:?} {seed}"
+                );
+                assert!(status.torque_share <= 1.0 + 1e-9);
+            }
+            on_its_back
+        })
+    });
+    let on_its_back: u32 = runs.into_iter().map(|run| run.join().unwrap()).sum();
+    assert!(on_its_back >= 5, "{on_its_back}");
+}
+
+#[test]
+fn your_own_gait_gets_up_if_it_says_so_and_is_placed_if_it_cannot() {
+    let mut sim = sim(Kind::Flat, 0.0);
+    sim.set_own(true, true).unwrap();
+    sim.throw_down(3).unwrap();
+    sim.step(500).unwrap();
+    assert!(sim.own_frame().is_none(), "it lies until it is to get up");
+    sim.get_up().unwrap();
+    sim.step(5).unwrap();
+    let (frame, _, imu) = sim.own_frame().unwrap();
+    assert!(frame.getting_up && imu.len() == 5);
+    // It never moves a motor.
+    let mut waited_s = 0;
+    while sim.status().unwrap().phase == Phase::GettingUp {
+        assert_eq!(sim.status().unwrap().placed, 0);
+        sim.step(500).unwrap();
+        waited_s += 1;
+    }
+    let status = sim.status().unwrap();
+    assert_eq!((status.placed, status.phase), (1, Phase::Up));
+    assert!((19..=21).contains(&waited_s), "{waited_s}");
+    let (frame, ..) = sim.own_frame().unwrap();
+    assert!(!frame.getting_up && frame.resets == 1);
+
+    // One that does not say so is not asked: the built-in motion gets it up.
+    sim.set_own(true, false).unwrap();
+    sim.throw_down(3).unwrap();
+    sim.step(500).unwrap();
+    sim.get_up().unwrap();
+    while sim.status().unwrap().phase == Phase::GettingUp {
+        assert!(sim.own_frame().is_none());
+        sim.step(50).unwrap();
+    }
+    assert_eq!(sim.status().unwrap().placed, 1);
+    assert_eq!(sim.own_frame().unwrap().0.resets, 2);
 }

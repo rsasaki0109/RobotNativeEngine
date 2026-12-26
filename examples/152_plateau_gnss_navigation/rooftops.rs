@@ -250,7 +250,7 @@ impl Plan {
     }
 }
 
-fn segment_distance(v: Vec3, a: Vec3, b: Vec3) -> f64 {
+pub(crate) fn segment_distance(v: Vec3, a: Vec3, b: Vec3) -> f64 {
     let d = b - a;
     let t = ((v - a).dot(d) / d.dot(d).max(1.0e-9)).clamp(0.0, 1.0);
     (v - a - d * t).length()

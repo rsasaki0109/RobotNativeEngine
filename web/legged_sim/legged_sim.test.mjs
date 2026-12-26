@@ -126,7 +126,7 @@ r = self.start["robot"]
 assert len(r["joints"]) == 12 and r["joints"][4] == "FR_thigh", r["joints"]
 stamps, accel, gyro = f.imu_array()
 assert len(stamps) == (0 if f.seq == 0 else 2) and (stamps[1:] - stamps[:-1] == 2000000).all(), stamps
-assert set(f.info) == {"command", "resets", "q", "dq", "tau", "foot_force", "attitude", "arrays"}, f.info.keys()
+assert set(f.info) == {"command", "resets", "getting_up", "q", "dq", "tau", "foot_force", "attitude", "arrays"}, f.info.keys()
 ground, about = f.array("ground"), self.start["ground"]
 assert (ground is not None) == (f.seq % 13 == 0), f.seq  # 0.05 s at 250 Hz
 if ground is not None:
@@ -221,7 +221,7 @@ test('the evaluation of a navigation goes by the truth', { skip: !built || !have
 
 test('a round goes on after falls, and past a place without a way', { skip: !built }, async () => {
   const pushed = await evaluate({ task: navTask('pushed-round') });
-  assert.ok(pushed.success && pushed.outcome === 'finished' && pushed.falls >= 1, JSON.stringify(pushed));
+  assert.ok(pushed.success && pushed.outcome === 'finished' && pushed.falls >= 1 && pushed.placed === 0, JSON.stringify(pushed));
   assert.ok(pushed.goal_error_m < 0.5 && pushed.position_error_m < 0.3);
   const task = { ...navTask('round'), goals: [[1.7, -0.2], [-6.5, 2.5]] };
   const stops = [];
@@ -286,6 +286,21 @@ test('the evaluation scores the built-in gait by the truth', { skip: !built }, a
   assert.match(table, /- RNE, steps-12, seed 1: fallen after/);
 });
 
+test('the evaluation counts how often it gets up by itself', { skip: !built || !haveNumpy }, async () => {
+  const rne = await evaluate({ task: task('get-up-slope-12') });
+  assert.ok(rne.success && rne.got_up === 3 && rne.falls === undefined && rne.get_up_s < 12, JSON.stringify(rne));
+  await withEstimator(['trot_gait.py', '--port', '0'], async (url) => {
+    const own = await evaluate({ task: task('get-up'), own: true }, { url, WebSocketImpl: WebSocket });
+    assert.ok(own.success && own.got_up === 3 && own.get_up_s < 12, JSON.stringify(own));
+    assert.match(bench.markdown([rne, own]), /\| get-up \| 1\/1 · \d\.\d s \| – \|/);
+  });
+  await withEstimator(serveCode('return {"q": self.start["robot"]["stand_q"], "kp": 100, "kd": 3}'), async (url) => {
+    const run = await evaluate({ task: task('get-up'), own: true }, { url, WebSocketImpl: WebSocket });
+    assert.deepEqual([run.success, run.outcome, run.got_up], [false, 'gave_up', 0]);
+    assert.match(run.reason, /gets_up/);
+  });
+});
+
 test('the evaluation gives no success for standing still, and a broken gait loses its run', { skip: !built || !haveNumpy }, async () => {
   const own = (body, name, more) => withEstimator(serveCode(body), (url) => evaluate({ task: { ...task(name), ...more }, own: true }, { url, WebSocketImpl: WebSocket }));
   const stand = 'return {"q": self.start["robot"]["stand_q"], "kp": 100, "kd": 3}';
@@ -321,7 +336,7 @@ test('every text is in Japanese too', () => {
   const [ja, en] = [table('JA'), table('EN')];
   const inPage = [...read('index.html', 'utf8').matchAll(/data-i18n="([^"]+)"/g)].map((m) => m[1]);
   assert.ok(inPage.length > 40);
-  const tasks = bench.TASKS.map((x) => (x.course ? `c_${x.course}` : `k_${x.name}`));
+  const tasks = bench.TASKS.map((x) => (x.throws ? 'k_get_up' : x.course ? `c_${x.course}` : `k_${x.name}`));
   tasks.push(...bench.NAV_TASKS.map((x) => `n_${x.name}`));
   for (const key of tasks) assert.ok(en[key], `no English for ${key}`);
   for (const key of [...inPage, ...Object.keys(en)]) assert.ok(ja[key], `no Japanese for ${key}`);

@@ -60,7 +60,7 @@ async function main() {
   if (!Number.isInteger(jobs) || jobs < 1) usage('--jobs takes a whole number from 1');
   if (args['no-rne'] && !args.own) usage('--no-rne leaves nothing to run without --own');
   const tasks = bench.TASKS.filter((x) => names.includes(x.name));
-  if (new Set(tasks.map(bench.kindOf)).size > 1) usage('--only takes tasks of one kind: driving, or pick and place');
+  if (new Set(tasks.map(bench.kindOf)).size > 1) usage('--only takes tasks of one kind: driving, pick and place, or household things');
   if (!fs.existsSync(path.join(here, '../pkg/rne_robot_sim_bg.wasm'))) usage('run web/robot_sim/build.sh first');
 
   const items = bench.plan({ seeds, own: !!args.own, rne: !args['no-rne'], tasks });
@@ -88,7 +88,7 @@ async function main() {
     }
   });
   console.log(bench.markdown(results));
-  if (args.out) fs.writeFileSync(args.out, `${JSON.stringify({ goal_m: bench.GOAL_M, place_m: bench.PLACE_M, results }, null, 1)}\n`);
+  if (args.out) fs.writeFileSync(args.out, `${JSON.stringify({ goal_m: bench.GOAL_M, place_m: bench.PLACE_M, area_m: bench.AREA_M, results }, null, 1)}\n`);
 }
 
 if (isMainThread) main().then(() => process.exit(0), (e) => { console.error(`run.mjs: ${e.message}`); process.exit(1); });

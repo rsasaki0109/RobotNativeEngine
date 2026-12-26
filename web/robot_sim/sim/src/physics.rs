@@ -7,6 +7,7 @@
 //! people ([`PERSON`]), and the robot ([`ROBOT`]). The robot does not collide
 //! with itself, and its sensors do not see it.
 
+use crate::look::{color_at, Look};
 use rapier3d::prelude::*;
 use serde::Serialize;
 
@@ -89,10 +90,22 @@ impl Physics {
         body: RigidBody,
         colliders: Vec<(ColliderBuilder, Rgb)>,
     ) -> RigidBodyHandle {
+        let plain = |rgb| Look::plain(rgb).pack([0.0; 3]);
+        let colliders = (colliders.into_iter()).map(|(c, rgb)| (c, plain(rgb)));
+        self.add_with_looks(name, body, colliders.collect())
+    }
+
+    /// The same, each collider with its packed [`Look`].
+    pub(crate) fn add_with_looks(
+        &mut self,
+        name: &str,
+        body: RigidBody,
+        colliders: Vec<(ColliderBuilder, u128)>,
+    ) -> RigidBodyHandle {
         let handle = self.bodies.insert(body);
-        for (builder, rgb) in colliders {
+        for (builder, look) in colliders {
             self.colliders.insert_with_parent(
-                builder.user_data(rgb as u128).build(),
+                builder.user_data(look).build(),
                 handle,
                 &mut self.bodies,
             );
@@ -145,6 +158,34 @@ impl Physics {
             true,
             filter,
         )
+    }
+
+    /// The same, with the colour of what it hits there, and which way its surface faces.
+    pub(crate) fn cast_color(
+        &self,
+        origin: Point<Real>,
+        dir: Vector<Real>,
+        max_m: Real,
+        groups: Group,
+    ) -> Option<(Real, Rgb, [f32; 3])> {
+        let filter = QueryFilter::new().groups(InteractionGroups::new(Group::ALL, groups));
+        let ray = Ray::new(origin, dir);
+        let (c, hit) = (self.query).cast_ray_and_get_normal(
+            &self.bodies,
+            &self.colliders,
+            &ray,
+            max_m,
+            true,
+            filter,
+        )?;
+        let collider = &self.colliders[c];
+        let mut p = ray.point_at(hit.time_of_impact);
+        if let Some(body) = collider.parent() {
+            p = self.bodies[body].position().inverse_transform_point(&p);
+        }
+        let n = hit.normal;
+        let rgb = color_at(collider.user_data, [p.x, p.y, p.z]);
+        Some((hit.time_of_impact, rgb, [n.x, n.y, n.z]))
     }
 
     /// Whether any collider of `body` touches a collider in `groups`.
@@ -221,7 +262,7 @@ impl Physics {
                             size,
                             pos: [pose.translation.x, pose.translation.y, pose.translation.z],
                             quat: [q.i, q.j, q.k, q.w],
-                            color: collider.user_data as u32,
+                            color: collider.user_data as u32 & 0xff_ffff,
                         })
                     })
                     .collect();

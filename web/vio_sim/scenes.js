@@ -127,6 +127,17 @@ function stadium(s, x0, x1, y0, y1) {
 
 // ------------------------------------------------------------------ scenes
 
+/** Yaw (rad) of quick turns: from `first` seconds on, every `period`, `angle`
+ * radians at about `rate` rad/s, easing in and out over `ease` seconds. */
+function quickTurns(s, { first, period, angle, rate, ease = 0.3 }) {
+  // The integral of a smoothstep over [0, ease], then a constant 1.
+  const ramp = (u) => (u <= 0 ? 0 : u >= ease ? u - ease / 2 : ease * ((u / ease) ** 3 - (u / ease) ** 4 / 2));
+  const last = angle / rate; // where the rate starts to fall
+  let yaw = 0;
+  for (let t = first; t < s; t += period) yaw += rate * (ramp(s - t) - ramp(s - t - last));
+  return yaw;
+}
+
 const ROOM_PATHS = {
   orbit: {
     label: "Orbit around the table",
@@ -177,6 +188,18 @@ const ROOM_PATHS = {
         yaw: -Math.PI / 2 + 1.3 * Math.sin(0.3 * s),
         pitch: 0.15 * Math.sin(0.23 * s),
         roll: 0,
+      };
+    },
+  },
+  turns: {
+    label: "Slow walk with quick turns",
+    pose(s) {
+      const step = 2 * Math.PI * 0.95 * s;
+      return {
+        p: [1.6 * Math.sin(0.25 * s) + 0.01 * Math.sin(step / 2), 1.2 * Math.sin(0.19 * s) - 0.4, 1.45 + 0.012 * Math.cos(step)],
+        yaw: 0.6 + 0.1 * Math.sin(0.33 * s) + quickTurns(s, { first: 5, period: 5.5, angle: 2.2, rate: 1.15 }),
+        pitch: -0.12 + 0.03 * Math.sin(0.7 * s),
+        roll: 0.015 * Math.sin(step / 2),
       };
     },
   },

@@ -167,6 +167,40 @@ may do so to a wrist. The robot's own links do not collide with each other.
 The course is known in advance, not seen.
 [source](../examples/167_g1_parkour/main.rs)*
 
+![A Unitree G1 crosses a field of stepping stones; dots show the map its head LiDAR builds, and tiles the footholds it means to use](media/g1-stepping-stones.gif)
+
+*The same G1 crosses stones it has only seen. Its head Mid-360 fills a height
+map (the dots); from that map alone it picks its next footholds (the tiles)
+while it walks, and how high to lift each foot. Among the good stones are
+leaning ones and ones too small for a foot. On 100 random fields that played no
+part in tuning, it crossed 96, fell on 3 and stopped once where it saw no way
+on. The robot gets its own pose from the simulator, is told where to go, and
+that the deck is flat for the first meter; every field has a way across.
+[source](../examples/169_g1_stepping_stones/main.rs)*
+
+![A Unitree G1 walks over platforms it maps with its head LiDAR, steps over a narrow gap and jumps the wide ones, up and down](media/g1-sees-and-jumps.gif)
+
+*Here it also jumps. It walks as far as steps lead; where a gap is too wide or
+too high, it finds on its map where to take off and where to land, and works
+out the jump from how far and how high that is: 45 to 92 cm from feet to feet,
+30 cm down to 20 cm up. No jump is made for one gap; all come from one set of
+planes through the three jumps above. On 60 random courses that played no part
+in tuning it crossed 56, fell twice while walking and stopped twice; all 198
+jumps landed. It is told the same as on the stones.
+[source](../examples/170_g1_sees_and_jumps/main.rs)*
+
+![A Unitree G1 maps a course with its head LiDAR, vaults over two red walls with both hands on top and jumps the gaps between platforms](media/g1-sees-and-vaults.gif)
+
+*And here it vaults. It finds each wall on its map, measures how high and how
+thick it is, stops 58 cm before its middle, puts both hands on top and swings
+its legs through, off the ground on its hands alone. The vault is worked out
+from the height, between ways found by search for three heights: 36 to 44 cm,
+12 to 20 cm thick. If it lands off balance it catches itself with quick steps.
+Vaults are still the hard part: on 40 random courses of two walls and two jumps
+that played no part in tuning it crossed 26 and fell in 14, every time at a
+wall; 60 vaults landed. Its pose and the goal come from the simulator.
+[source](../examples/172_g1_sees_and_vaults/main.rs)*
+
 ![The official Unitree G1 completing a backflip in native RoboSim/Rapier dynamics and landing on its feet](media/unitree-g1-robosim-native-backflip.gif)
 
 *A full backflip in native RoboSim/Rapier: 62.5 µs step, 21 convex body colliders with self-collision, bounded joint effort and gravity only — no imposed base trajectory, no root wrench, no RL. It lands on its feet and is still standing 15 s later. Peak joint speed is 1.039x the URDF rating, under the unchanged 1.05 gate.*
@@ -412,6 +446,18 @@ controls; placement is reported separately. See the
 
 ## G1 manipulation and deformables
 
+![A Unitree G1 opens the middle drawer of a clear unit, puts a pink roll of tape on the table, shuts the drawer, opens the top one, puts the roll in and shuts it](media/g1-drawers.gif)
+
+*A G1 moves a roll of tape from the middle drawer to the top one. It hooks its
+fingers behind a drawer's bar and pulls, takes the roll by its wall between
+thumb and fingers, and pushes the drawers shut. The drawers slide freely and
+the roll is held by friction alone; nothing is welded. In 40 rooms not used in
+tuning, with the unit up to 3 cm nearer or farther and 6 cm to either side, it
+did it 40 times at the first try, its arm never on its own body. The hand's
+path is written by hand, not learned; the simulator tells it where the drawers
+and the roll are, and a post holds its hips.
+[source](../examples/173_g1_drawers/main.rs)*
+
 <p align="center">
   <picture>
     <source media="(prefers-reduced-motion: reduce)" srcset="media/unitree-g1-dex3.png">
@@ -424,6 +470,9 @@ controls; placement is reported separately. See the
 </p>
 
 ```bash
+# Roll of tape from one drawer to another
+cargo run --release -p g1_drawers --example 173_g1_drawers
+
 # Two-contact Dex3 grasp, lift, carry, and release
 cargo run -p unitree_g1_dex3_pick_place --example 42_unitree_g1_dex3_pick_place
 
@@ -957,10 +1006,10 @@ See [the method, results and limits](../examples/144_g1_sim2sim/README.md) and
 `tools/onnx_eval` fetches pretrained ONNX models pinned by revision and
 SHA-256, runs them on the CPU with tract, and scores them against what RNE
 knows exactly. Depth Anything V2 Small, on eight renders of a warehouse corner
-at 518 px, reaches AbsRel 0.018 and δ1 0.997 after the usual scale-and-shift
+at 518 px, reaches AbsRel 0.017 and δ1 0.997 after the usual scale-and-shift
 alignment. The publisher's int8 quantizations are 3.6× smaller (27 MB against
 99 MB) and stay within about 1% of float32, but on x86 tract runs them slower:
-5.4 s against 4.8 s on one thread, and 4.3 s against 2.3 s on four. RNE's
+3.3 s against 3.0 s on one thread, and 2.4 s against 1.3 s on four. RNE's
 ground truth also shows where the model is wrong: every variant pulls a flat
 roller shutter out of its wall. The same runtime runs the G1 walking policy
 rebuilt as a standard ONNX graph: its actions match MuJoCo's recording within

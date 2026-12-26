@@ -45,6 +45,8 @@ const ALL_RED_S: f64 = 4.0;
 /// A vehicle at one instant: footprint centre, heading and half sizes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct VehicleBox {
+    /// The same vehicle keeps its number for the whole run.
+    pub id: usize,
     pub center: (f64, f64),
     pub ground_m: f64,
     pub yaw_rad: f64,
@@ -163,6 +165,7 @@ impl Traffic {
                         && crate::nav::distance_to_route(&self.route, px, py) >= ROUTE_CLEAR_M
                 });
                 clear.then_some(VehicleBox {
+                    id: k,
                     center: (x, y),
                     ground_m: ground,
                     yaw_rad: yaw,
@@ -513,6 +516,7 @@ mod tests {
     #[test]
     fn a_ray_hits_a_turned_vehicle_on_its_side() {
         let bus = VehicleBox {
+            id: 0,
             center: (10.0, 0.0),
             ground_m: 0.0,
             yaw_rad: std::f64::consts::FRAC_PI_2,

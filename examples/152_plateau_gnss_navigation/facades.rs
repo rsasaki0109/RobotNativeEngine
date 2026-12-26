@@ -8,7 +8,6 @@
 use crate::plateau::Building;
 use crate::render::{linear, SolidMesh};
 use crate::streets::{hash, noise, to_srgb};
-use rne_math::Vec3;
 use rne_render::{ImageFrame, RenderSceneItem};
 use std::sync::Arc;
 
@@ -16,27 +15,31 @@ use std::sync::Arc;
 const SIZE: u32 = 512;
 const BAYS: u32 = 4;
 const STOREYS: u32 = 4;
+/// Bays and storeys of one texture tile.
+pub(crate) const TILE: (f64, f64) = (BAYS as f64, STOREYS as f64);
+/// One tile of the blank wall texture spans this, metres.
+const WALL_TILE_M: f32 = 4.0;
 
 /// How a facade looks: the wall, its windows and its storey height.
 #[derive(Clone, Copy)]
-struct Style {
+pub(crate) struct Style {
     /// Storey height and bay width, metres.
-    storey_m: f64,
-    bay_m: f64,
+    pub(crate) storey_m: f64,
+    pub(crate) bay_m: f64,
     /// Wall colour (sRGB) and its tile-to-tile variation.
     wall: [f64; 3],
     /// The windows' share of a bay's width and of a storey's height, and
     /// how far above the floor they start (share of the storey).
-    window_w: f64,
-    window_h: f64,
-    sill: f64,
-    pattern: Pattern,
+    pub(crate) window_w: f64,
+    pub(crate) window_h: f64,
+    pub(crate) sill: f64,
+    pub(crate) pattern: Pattern,
     roughness: f32,
     metallic: f32,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Pattern {
+pub(crate) enum Pattern {
     /// Glass from floor to floor between thin mullions, a dark spandrel at
     /// each slab.
     Curtain,
@@ -50,29 +53,29 @@ enum Pattern {
     Tiled,
 }
 
-const STYLES: [Style; 9] = [
+pub(crate) const STYLES: [Style; 9] = [
     // 0, 1: glass towers.
     Style {
         storey_m: 4.0,
         bay_m: 1.6,
-        wall: [92.0, 112.0, 128.0],
+        wall: [112.0, 142.0, 164.0],
         window_w: 0.94,
         window_h: 0.82,
         sill: 0.12,
         pattern: Pattern::Curtain,
         roughness: 0.2,
-        metallic: 0.45,
+        metallic: 0.7,
     },
     Style {
         storey_m: 4.2,
         bay_m: 1.8,
-        wall: [118.0, 128.0, 126.0],
+        wall: [136.0, 154.0, 156.0],
         window_w: 0.95,
         window_h: 0.78,
         sill: 0.14,
         pattern: Pattern::Curtain,
         roughness: 0.22,
-        metallic: 0.4,
+        metallic: 0.65,
     },
     // 2, 3: offices.
     Style {
@@ -159,7 +162,7 @@ const STYLES: [Style; 9] = [
 /// The style of a building's walls: glass walls curtain glass; the rest
 /// by height (offices above 30 m, flats and offices from 12 m, small
 /// buildings below), varied by the building's index.
-fn style_of(building: &Building, index: usize, glass: bool) -> usize {
+pub(crate) fn style_of(building: &Building, index: usize, glass: bool) -> usize {
     let pick = |choices: &[usize]| {
         choices[(hash(index as i64, 7, 41) * choices.len() as f64) as usize % choices.len()]
     };
@@ -304,74 +307,88 @@ fn texture(style: &Style, seed: u64) -> ImageFrame {
     ImageFrame::from_rgba8(SIZE, SIZE, rgba)
 }
 
-/// Collects building walls by style and turns them into draw items.
-pub(crate) struct ProceduralFacades {
-    meshes: Vec<SolidMesh>,
+/// Whether a texture pixel's place in its bay and storey is smooth.
+fn is_smooth(style: &Style, fx: f64, fy: f64) -> bool {
+    let across = (fx - 0.5).abs() < 0.5 * style.window_w;
+    let up = fy > style.sill && fy < style.sill + style.window_h;
+    match style.pattern {
+        // Glass and metal alike: a seam at every mullion would shimmer.
+        Pattern::Curtain => true,
+        Pattern::Ribbon => up,
+        _ => across && up,
+    }
 }
 
-impl ProceduralFacades {
-    pub(crate) fn new() -> Self {
-        Self {
-            meshes: STYLES.iter().map(|_| SolidMesh::default()).collect(),
-        }
-    }
-
-    /// Adds an ENU wall triangle of `building` (both sides drawn). Returns
-    /// false for a surface that is not a wall (roofs and floors), which the
-    /// caller draws as before.
-    pub(crate) fn add(
-        &mut self,
-        building: &Building,
-        index: usize,
-        glass: bool,
-        enu: [Vec3; 3],
-        to_render: impl Fn(Vec3) -> Vec3,
-    ) -> bool {
-        let n = (enu[1] - enu[0]).cross(enu[2] - enu[0]).normalize_or_zero();
-        if n.z.abs() > 0.3 {
-            return false;
-        }
-        let style_index = style_of(building, index, glass);
-        let style = &STYLES[style_index];
-        let h = (n.x * n.x + n.y * n.y).sqrt().max(1.0e-9);
-        let (hx, hy) = (n.x / h, n.y / h);
-        let base = building.z_range.0;
-        // Along the wall in bays, up from the foot in storeys: one texture
-        // tile spans BAYS bays and STOREYS storeys.
-        let uv = enu.map(|v| {
-            let along = -hy * v.x + hx * v.y;
-            [
-                (along / (style.bay_m * f64::from(BAYS))) as f32,
-                (-(v.z - base) / (style.storey_m * f64::from(STOREYS))) as f32,
-            ]
-        });
-        let corners = enu.map(&to_render);
-        let normal = to_render(n);
-        let mesh = &mut self.meshes[style_index];
-        mesh.textured(corners, normal, uv);
-        mesh.textured(
-            [corners[0], corners[2], corners[1]],
-            -normal,
-            [uv[0], uv[2], uv[1]],
-        );
-        true
-    }
-
-    pub(crate) fn items(self) -> Vec<RenderSceneItem> {
-        let mut items = Vec::new();
-        for (k, (mesh, style)) in self.meshes.into_iter().zip(STYLES.iter()).enumerate() {
-            if mesh.positions.is_empty() {
-                continue;
-            }
-            let mut item = mesh.item(
-                linear([255, 255, 255]),
-                style.roughness,
-                style.metallic,
-                [0.0; 3],
+/// The normal and roughness maps of a style's windows: every pane tilted a
+/// little its own way, so that the panes of a wall mirror different pieces
+/// of the sky, and smooth between matt walls.
+fn pane_maps(style: &Style, seed: u64) -> (ImageFrame, ImageFrame) {
+    let (mut normals, mut roughness) = (Vec::new(), Vec::new());
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let (bx, by) = (
+                f64::from(x) / f64::from(SIZE) * f64::from(BAYS),
+                f64::from(y) / f64::from(SIZE) * f64::from(STOREYS),
             );
-            item.base_color_texture = Some(Arc::new(texture(style, 100 + 10 * k as u64)));
-            items.push(item);
+            let glass = is_smooth(style, bx.fract(), 1.0 - by.fract());
+            let tilt = |k: u64| {
+                if glass {
+                    (hash(bx as i64, by as i64, seed + k) - 0.5) * 0.10
+                } else {
+                    0.0
+                }
+            };
+            let encode = |v: f64| ((v * 0.5 + 0.5) * 255.0).round() as u8;
+            normals.extend([encode(tilt(7)), encode(tilt(8)), 255, 255]);
+            let r = if glass { 26 } else { 200 };
+            roughness.extend([r, r, r, 255]);
         }
-        items
     }
+    (
+        ImageFrame::from_rgba8(SIZE, SIZE, normals),
+        ImageFrame::from_rgba8(SIZE, SIZE, roughness),
+    )
+}
+
+/// The draw item of the wall planes of a style, with its windows.
+pub(crate) fn item(mesh: SolidMesh, style: &Style, seed: u64) -> RenderSceneItem {
+    let mut item = mesh.item(linear([255, 255, 255]), 1.0, style.metallic, [0.0; 3]);
+    item.base_color_texture = Some(Arc::new(texture(style, seed)));
+    let (normals, roughness) = pane_maps(style, seed);
+    item.material = item
+        .material
+        .with_texture_maps(Some(Arc::new(normals)), Some(Arc::new(roughness)));
+    item
+}
+
+/// The draw item of the raised parts of a style's walls: the wall finish
+/// without windows. Expects texture coordinates in metres.
+pub(crate) fn wall_item(mut mesh: SolidMesh, style: &Style, seed: u64) -> RenderSceneItem {
+    mesh.scale_texcoords(1.0 / WALL_TILE_M);
+    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
+    for y in 0..SIZE {
+        for x in 0..SIZE {
+            let (u, v) = (
+                f64::from(x) / f64::from(SIZE),
+                f64::from(y) / f64::from(SIZE),
+            );
+            let grain = hash(i64::from(x), i64::from(y), seed) - 0.5;
+            let weather = noise(u, v, 4, seed + 1) - 0.5;
+            let streaks = noise(u, v, 32, seed + 2) - 0.5;
+            let mut shade = 1.0 + weather * 0.12 + streaks * 0.05 + grain * 0.05;
+            if style.pattern == Pattern::Tiled {
+                let row = v * 40.0;
+                let column = u * 20.0 + if row as i64 % 2 == 0 { 0.0 } else { 0.5 };
+                if row.fract() < 0.12 || column.fract() < 0.06 {
+                    shade *= 0.82;
+                } else {
+                    shade *= 0.95 + 0.1 * hash(column as i64 % 20, row as i64, seed + 3);
+                }
+            }
+            rgba.extend(to_srgb(style.wall.map(|c| c * shade)));
+        }
+    }
+    let mut item = mesh.item(linear([255, 255, 255]), style.roughness, 0.0, [0.0; 3]);
+    item.base_color_texture = Some(Arc::new(ImageFrame::from_rgba8(SIZE, SIZE, rgba)));
+    item
 }

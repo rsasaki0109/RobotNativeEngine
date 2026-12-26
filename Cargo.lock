@@ -1568,6 +1568,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "g1_drawers"
+version = "0.4.2"
+dependencies = [
+ "png",
+ "rne_ai",
+ "rne_core",
+ "rne_dynamics",
+ "rne_ecs",
+ "rne_math",
+ "rne_physics",
+ "rne_render",
+ "rne_render_wgpu",
+ "rne_robot",
+ "rne_world",
+]
+
+[[package]]
 name = "g1_forward_stride"
 version = "0.4.2"
 dependencies = [
@@ -1657,6 +1674,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "g1_sees_and_jumps"
+version = "0.4.2"
+dependencies = [
+ "g1_parkour",
+ "g1_stepping_stones",
+ "rne_core",
+ "rne_math",
+]
+
+[[package]]
+name = "g1_sees_and_vaults"
+version = "0.4.2"
+dependencies = [
+ "g1_parkour",
+ "g1_sees_and_jumps",
+ "g1_stepping_stones",
+ "rne_core",
+ "rne_math",
+]
+
+[[package]]
 name = "g1_sim2sim"
 version = "0.4.2"
 dependencies = [
@@ -1672,6 +1710,19 @@ dependencies = [
  "rne_robot",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "g1_stepping_stones"
+version = "0.4.2"
+dependencies = [
+ "g1_parkour",
+ "rne_core",
+ "rne_math",
+ "rne_nav",
+ "rne_render",
+ "rne_sensor",
+ "rne_world",
 ]
 
 [[package]]
@@ -4496,6 +4547,7 @@ dependencies = [
  "anyhow",
  "base64",
  "clap",
+ "png",
  "rne_ai",
  "rne_assets",
  "rne_collision_bake",
@@ -4513,13 +4565,16 @@ dependencies = [
  "rne_physics_rapier",
  "rne_plugin",
  "rne_render",
+ "rne_render_cpu",
  "rne_robot",
  "rne_sensor",
  "rne_sumo",
  "rne_traci",
  "rne_traffic",
+ "rne_urdf_import",
  "rne_usd",
  "rne_world",
+ "roxmltree",
  "serde",
  "serde_json",
  "sha2",
@@ -5065,9 +5120,11 @@ dependencies = [
  "rne_core",
  "rne_math",
  "rne_world",
+ "roxmltree",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror 2.0.18",
  "tobj",
  "toml",

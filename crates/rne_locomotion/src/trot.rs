@@ -127,6 +127,8 @@ struct Ground {
     landed: [bool; 4],
     /// Height of a standing foot's middle above the ground seen below it.
     anchor_m: Option<f64>,
+    /// Takes the slope from the feet's first places at once.
+    at_once: bool,
 }
 
 impl Ground {
@@ -183,13 +185,18 @@ impl Ground {
             yz += d.y * d.z;
         }
         let determinant = xx * yy - xy * xy;
+        let share = if std::mem::take(&mut self.at_once) {
+            1.0
+        } else {
+            dt_s / SLOPE_TAU_S
+        };
         if determinant > 1.0e-6 {
             let found = [
                 (yy * xz - xy * yz) / determinant,
                 (xx * yz - xy * xz) / determinant,
             ];
             for (slope, found) in self.slope.iter_mut().zip(found) {
-                *slope += (found.clamp(-MAX_SLOPE, MAX_SLOPE) - *slope) * dt_s / SLOPE_TAU_S;
+                *slope += (found.clamp(-MAX_SLOPE, MAX_SLOPE) - *slope) * share;
             }
         }
         for (uneven, at) in self.uneven_m.iter_mut().zip(touched) {
@@ -285,6 +292,15 @@ impl TrotController {
     /// Restarts the gait cycle and forgets the heading target.
     pub fn reset(&mut self) {
         *self = Self::new(self.params);
+    }
+
+    /// [`Self::reset`] for a robot that stands on its four feet, perhaps on a
+    /// slope: the next [`Self::stand_on_ground`] or [`Self::update_on_ground`]
+    /// takes the slope from where they are, instead of starting from level
+    /// ground.
+    pub fn reset_on_feet(&mut self) {
+        self.reset();
+        self.ground.at_once = true;
     }
 
     /// Controller tuning.
@@ -667,6 +683,34 @@ mod tests {
     use crate::sim::{QuadrupedTerrainSim, TerrainSimConfig};
     use rne_physics::FractalTerrain;
     use std::sync::Arc;
+
+    #[test]
+    fn reset_on_feet_takes_the_slope_at_once() {
+        let go2 = Quadruped::go2().expect("go2");
+        // Standing square to a slope of 0.3 up ahead.
+        let state = BaseState {
+            position_m: Vec3::ZERO,
+            rotation: Quat::from_rotation_y(-(0.3f64).atan()),
+            linear_velocity_m_s: Vec3::ZERO,
+            angular_velocity_rad_s: Vec3::ZERO,
+        };
+        let feedback = GroundFeedback {
+            joint_positions_rad: go2.stand_pose_rad(),
+            loaded: [true; 4],
+        };
+        let mut trot = TrotController::new(TrotParams::default());
+        trot.stand_on_ground(&go2, &state, &feedback, 0.002);
+        assert!(trot.ground.slope[0] < 0.01, "{:?}", trot.ground.slope);
+        trot.reset_on_feet();
+        trot.stand_on_ground(&go2, &state, &feedback, 0.002);
+        let [ahead, left] = trot.ground.slope;
+        assert!(
+            (ahead - 0.3).abs() < 0.01 && left.abs() < 0.01,
+            "{ahead} {left}"
+        );
+        trot.stand_on_ground(&go2, &state, &feedback, 0.002);
+        assert!((trot.ground.slope[0] - 0.3).abs() < 0.01);
+    }
 
     fn rough_terrain(seed: u64) -> rne_physics::ColliderShape {
         FractalTerrain {

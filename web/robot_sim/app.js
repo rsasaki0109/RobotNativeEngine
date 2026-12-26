@@ -7,6 +7,7 @@ import {
   PlaneGeometry, Points, PointsMaterial, Raycaster, RingGeometry, MeshBasicMaterial, Scene, SphereGeometry,
   SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
 } from './vendor/three.js';
+import { THINGS, drawThing } from './things.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -15,22 +16,28 @@ const JA = {
   back: '← シミュレータ一覧',
   title: '移動マニピュレータ',
   lede: '家具のある部屋やオフィスで、アーム付きの車輪ロボットが Rapier の物理で動きます。ロボットが知っているのは自分の LiDAR、深度カメラ、ハンドカメラ、ジャイロ、車輪エンコーダから得たことだけです。RNE の 2D SLAM で地図を作り、RNE のコストマップ、A*、Dynamic Window で経路を計画して走り、物を自分で見つけて拾い、置きます。',
-  'h-manip': 'ピック・アンド・プレース', item: '対象', pick: '拾う', fetch: '持ってくる…', place: 'ここに置く…',
-  'manip-hint': 'ロボットはカメラで対象を探し、近づいてつかみ、運びます。「持ってくる」と「ここに置く」は、続けて 3D ビューか地図で床またはテーブルの上の置き場所をクリックします。',
+  'h-manip': 'ピック・アンド・プレース', item: '対象', pick: '拾う', fetch: '持ってくる…', place: 'ここに置く…', tidy: '全部片付ける…',
+  'manip-hint': 'ロボットはカメラで対象を探し、近づいてつかみ、運びます。「持ってくる」と「ここに置く」は、続けて 3D ビューか地図で床またはテーブルの上の置き場所をクリックします。「全部片付ける」は広い床をクリックすると、すべての物をそこに並べて置きます。「シミュレーション」で日用品を選ぶと、キューブの代わりに日用品が置かれます。ロボットは大きさを知らないので、1 つずつハンドカメラで測り、上か横からつかみ、指で感じる必要な分だけの力で握ります。紙コップ、お菓子の箱、バナナは、強く握りすぎるとつぶれます。',
   'place-tip': '置き場所をクリック: 床かテーブルの上', 't-job': 'ピック・アンド・プレース',
   'c-depth': '台車の深度カメラ', 'c-wrist': 'ハンドカメラ', 'l-seen': 'ロボットが見た物体',
+  can: '缶', bottle: 'ペットボトル', cup: 'コップ', 'snack box': 'お菓子の箱', ball: 'ボール', sponge: 'スポンジ', banana: 'バナナ', 'paper cup': '紙コップ',
   'red cube': '赤いキューブ', 'blue cube': '青いキューブ', 'green cube': '緑のキューブ', 'yellow cube': '黄色いキューブ',
   j_searching: '{item}を探しています', j_approaching: '{item}に近づいています', j_looking: 'ハンドカメラで{item}を見ています',
   j_grasping: '{item}をつかんでいます', j_lifting: '{item}を持ち上げています', j_place_approaching: '{item}を置き場所へ運んでいます',
   j_place_looking: '空いている平らな場所を探しています', j_placing: '{item}を置いています', j_retreating: 'アームを戻しています',
-  j_done: '完了', j_failed: '失敗: ', j_none: 'なし', j_held: '持っている物',
+  j_done: '完了', j_failed: '失敗: ', j_none: 'なし', j_held: '持っている物', j_tidy: '片付け {n}/{of}: ',
+  things: '拾う物', 'th-cubes': '色つきのキューブ', 'th-household': '日用品', 't-force': '握る力', 't-crushed': 'つぶれた物', 't-seen': '見分けた物と確かさ',
+  'kind-things': '日用品', b_tidied: '片付けた数', b_crushed: 'つぶした数', o_tidied: '{of} 個のうち {n} 個', o_crushed: 'つぶした: {what}',
+  'take-can': '缶を拾う', 'take-paper-cup': '紙コップを拾う', 'take-sponge': 'スポンジを拾う', 'take-ball': 'ボールを拾う', 'take-banana': 'バナナを拾う', 'take-snack-box': 'お菓子の箱を拾う',
+  'take-bottle': 'ペットボトルを拾う', 'take-cup': 'コップを拾う', 'tidy-five': '5 個を片付ける', 'tidy-all': '8 個全部を片付ける', 'office-tidy': '4 個全部を片付ける',
+  'bench-hint-things': '日用品: 部屋では、8 種類の物を 1 回に 1 つずつ拾い、続けて 5 個と 8 個全部を片付けます。オフィスでは 4 個全部を片付けます。大きさ、場所、向きは回ごとに変わります。頼んだ場所から 40 cm 以内の床に、つぶさずに置けた物を片付いたと数えます。',
   'h-drive': '台車', manual: '手動で運転', goal: 'ゴールをクリック', explore: '自動で探索', stop: '停止',
   'drive-hint': 'W A S D か矢印キーで運転します。ゴールモードでは床か地図をクリックします。',
   'h-own': '自作のプログラム', 'own-url': 'アドレス', 'own-connect': '接続', 'own-disconnect': '切断',
   'own-hint': '手元のプログラムに、センサの値とロボットの地図を毎回送り、内蔵の代わりに動かしてもらいます。真値は送りません。試すには、rne_bridge.py と見本のどちらかを同じフォルダに保存して実行します（numpy が必要）。dwa_nav.py は「ゴールをクリック」と「自動で探索」、pick_place.py は「拾う」「持ってくる」「ここに置く」を受け持ちます:',
   'own-protocol': 'プロトコル', own_off: 'すべて内蔵のプログラムが動かします。', own_connecting: '接続中… シミュレーションは待っています。',
   own_on: '{name} の担当: {tasks}。ほかは内蔵が動かします。', own_all: '{name} がすべて動かします。',
-  k_goto: 'ゴールへの走行', k_explore: '探索', k_pick: '拾う', k_place: '置く', k_fetch: '持ってくる', j_own: '{name}: ', own_waiting: '{name} の返事を待っています…',
+  k_goto: 'ゴールへの走行', k_explore: '探索', k_pick: '拾う', k_place: '置く', k_fetch: '持ってくる', k_tidy: '片付ける', j_own: '{name}: ', own_waiting: '{name} の返事を待っています…',
   't-own': '自作の推定誤差', 't-trial': '最後の走行', by_own: '自作', by_rne: 'RNE',
   o_driving: '走行中', o_done: '完了', o_failed: '失敗', o_stopped: '中止', o_bumps: '接触 {n}', o_error: 'ゴールまで {d} cm',
   'h-bench': '評価', 'bench-kind': '評価するもの', 'kind-nav': 'ナビゲーション', 'kind-arm': 'ピック・アンド・プレース', 'bench-runs': '課題ごとの回数', 'bench-start': '評価を始める', 'bench-stop': '評価をやめる',
@@ -72,7 +79,7 @@ const EN_STATE = {
   s_recovering: 'Backing off to recover', s_reached: 'Reached the goal', s_explored: 'Exploration finished', s_failed: 'Failed: ',
   s_explore: 'Exploring', s_paused: 'Paused', nothing: 'nothing',
   'own-connect': 'Connect', 'own-disconnect': 'Disconnect', own_off: 'The built-in programs do everything.', own_all: '{name} does everything.',
-  k_goto: 'driving to goals', k_explore: 'exploring', k_pick: 'picking up', k_place: 'putting down', k_fetch: 'fetching', j_own: '{name}: ',
+  k_goto: 'driving to goals', k_explore: 'exploring', k_pick: 'picking up', k_place: 'putting down', k_fetch: 'fetching', k_tidy: 'tidying up', j_own: '{name}: ',
   own_connecting: 'Connecting… the simulation waits.', own_on: '{name} takes: {tasks}. The built-in programs do the rest.', own_waiting: 'Waiting for {name}…',
   by_own: 'yours', by_rne: 'RNE', o_driving: 'driving', o_done: 'done', o_failed: 'failed', o_stopped: 'stopped',
   o_bumps: '{n} bumps', o_error: '{d} cm from the goal', open: 'Open gripper', close: 'Close gripper',
@@ -92,7 +99,10 @@ const EN_STATE = {
   j_searching: 'Looking for the {item}', j_approaching: 'Driving up to the {item}', j_looking: 'Looking at the {item} with the hand camera',
   j_grasping: 'Grasping the {item}', j_lifting: 'Lifting the {item}', j_place_approaching: 'Carrying the {item} to the place',
   j_place_looking: 'Looking for a clear, flat spot', j_placing: 'Putting the {item} down', j_retreating: 'Pulling the arm back',
-  j_done: 'Done', j_failed: 'Failed: ', j_none: 'none', j_held: 'what it holds',
+  j_done: 'Done', j_failed: 'Failed: ', j_none: 'none', j_held: 'what it holds', j_tidy: 'Tidying up, {n} of {of}: ',
+  b_tidied: 'Things tidied up', b_crushed: 'Crushed', o_tidied: '{n} of {of}', o_crushed: 'crushed the {what}',
+  'take-can': 'Take the can', 'take-paper-cup': 'Take the paper cup', 'take-sponge': 'Take the sponge', 'take-ball': 'Take the ball', 'take-banana': 'Take the banana',
+  'take-snack-box': 'Take the snack box', 'take-bottle': 'Take the bottle', 'take-cup': 'Take the cup', 'tidy-five': 'Tidy up five', 'tidy-all': 'Tidy up all eight', 'office-tidy': 'Tidy up all four',
 };
 const english = new Map();
 document.querySelectorAll('[data-i18n]').forEach((el) => english.set(el, el.textContent));
@@ -120,20 +130,20 @@ function showOwn() {
   $('own').textContent = t(own.state === 'off' ? 'own-connect' : 'own-disconnect');
   $('own-url').disabled = own.state !== 'off';
   const tasks = own.tasks || [];
-  const text = t(own.state === 'on' && tasks.length === 5 ? 'own_all' : `own_${own.state}`);
+  const text = t(own.state === 'on' && tasks.length === 6 ? 'own_all' : `own_${own.state}`);
   $('own-state').textContent = own.error || text.replace('{name}', name).replace('{tasks}', tasks.map((x) => t(`k_${x}`)).join(lang === 'ja' ? '、' : ', '));
   $('own-state').className = `job ${own.error ? 'bad' : own.state === 'on' ? 'good' : ''}`;
 }
 
 // The evaluation (bench.js): { results, seeds, running: the worker's last { index, count, item }, end, error }.
-const { summarize, GOAL_M, PLACE_M, KINDS } = globalThis.RobotSimBench;
+const { summarize, GOAL_M, PLACE_M, AREA_M, KINDS } = globalThis.RobotSimBench;
 let bench = null;
 const taskName = (name) => t(name === 'explore' ? 'explore_task' : name);
 function showBench() {
   const running = bench && bench.running;
   $('bench').textContent = t(running ? 'bench-stop' : 'bench-start');
   $('bench-runs').disabled = $('bench-kind').disabled = !!running;
-  for (const id of ['pick', 'fetch', 'place', 'explore', 'stop', 'own', 'stow', 'ready', 'carry', 'grip', 'reach', 'speed', 'place-in', 'people', 'restart']) $(id).disabled = !!running;
+  for (const id of ['pick', 'fetch', 'place', 'tidy', 'explore', 'stop', 'own', 'stow', 'ready', 'carry', 'grip', 'reach', 'speed', 'place-in', 'things', 'people', 'restart']) $(id).disabled = !!running;
   document.querySelectorAll('#modes button').forEach((b) => { b.disabled = !!running; });
   if (!bench) return;
   let text = bench.error || (bench.end ? t(bench.end) : '');
@@ -177,12 +187,20 @@ function showBench() {
   if (bench.kind === 'pick-place') {
     total.append(row(t('b_off'), sums.map((s) => (s.off_m === null ? '–' : `${fmt(s.off_m * 100, 1)} cm`))));
   }
+  if (bench.kind === 'household') {
+    total.append(
+      row(t('b_tidied'), sums.map((s) => (s.of ? { text: `${s.tidied}/${s.of}`, bad: s.tidied < s.of } : '–'))),
+      row(t('b_crushed'), sums.map((s) => ({ text: String(s.crushed), bad: s.crushed > 0 }))),
+    );
+  }
   total.firstChild.className = 'total';
   $('bench-table').replaceChildren(head, tasks, total);
   const bad = results.filter((r) => !r.success).map((r) => {
     const parts = [r.name, taskName(r.task), t(r.outcome === 'error' ? 'o_error_run' : `o_${r.outcome}`)];
     if (r.error_m !== null) parts.push(t(bench.kind === 'pick-place' ? 'o_off' : 'o_error').replace('{d}', fmt(r.error_m * 100, 0)));
     if (r.mapped_m2 !== null) parts.push(`${fmt(r.mapped_m2, 0)} m²`);
+    if (r.of) parts.push(t('o_tidied').replace('{n}', r.tidied).replace('{of}', r.of));
+    if (r.crushed && r.crushed.length) parts.push(t('o_crushed').replace('{what}', r.crushed.map(itemName).join(', ')));
     if (r.person_bumps) parts.push(t('o_person'));
     if (r.reason) parts.push(r.reason);
     return parts.join(' · ');
@@ -220,7 +238,7 @@ function onBench(m) {
   showBench();
 }
 $('bench-save').onclick = () => {
-  const data = JSON.stringify({ goal_m: GOAL_M, place_m: PLACE_M, results: bench.results }, null, 1);
+  const data = JSON.stringify({ goal_m: GOAL_M, place_m: PLACE_M, area_m: AREA_M, results: bench.results }, null, 1);
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
   a.download = `${bench.kind}.json`;
@@ -347,20 +365,22 @@ function buildScene(desc, layout) {
     group.children[0].traverse((mesh) => {
       if (mesh.isMesh) {
         mesh.geometry.dispose();
-        mesh.material.dispose();
+        for (const material of [mesh.material].flat()) material.dispose();
       }
     });
   }
   surfaces = [];
   bodies = desc.map((body, i) => {
     const group = new Group();
-    const proxy = new Group();
+    group.userData.name = body.name;
+    const thing = THINGS.includes(body.name);
+    const proxy = thing ? drawThing(body) : new Group();
     group.add(proxy);
     if (body.name === 'robot base') robotBase = i;
     const plain = /^(person|office) /.test(body.name);  // no models: drawn by their colliders
     const walls = body.name === 'walls' || body.name === 'office walls';
     if (!body.dynamic && !walls) surfaces.push(proxy);
-    for (const part of body.parts) {
+    for (const part of thing ? [] : body.parts) {
       const [a, b, c] = part.size;
       let geometry;
       if (part.kind === 'box') geometry = new BoxGeometry(2 * a, 2 * b, 2 * c);
@@ -384,7 +404,7 @@ function buildScene(desc, layout) {
       proxy.add(mesh);
     }
     scene.add(group);
-    if (plain) return group;
+    if (plain || thing) return group;
     model(body.name).then((root) => {
       if (!root || !group.parent) return; // failed or replaced by Restart
       const visual = root.clone();
@@ -435,6 +455,8 @@ scene.add(goalRing);
 // Where the robot believes each object is: a ring around it in the object's colour.
 const seenMarkers = new Map();
 function showSeen(objects) {
+  // Those of the other set, before Restart.
+  for (const [name, ring] of seenMarkers) ring.visible = objects.some((o) => o.name === name);
   for (const o of objects) {
     let ring = seenMarkers.get(o.name);
     if (!ring) {
@@ -444,6 +466,7 @@ function showSeen(objects) {
       seenMarkers.set(o.name, ring);
     }
     ring.visible = !!o.at && !o.held;
+    ring.material.opacity = 0.25 + 0.65 * o.sure;  // faint while it is not sure
     if (o.at) ring.position.set(o.at[0], o.at[1], o.at[2] + 0.04);
   }
 }
@@ -451,6 +474,10 @@ const placeMarker = new Mesh(new RingGeometry(0.08, 0.12, 4), new MeshBasicMater
 placeMarker.renderOrder = 2;
 placeMarker.visible = false;
 scene.add(placeMarker);
+// The area things are tidied up to.
+const areaRing = new Mesh(new RingGeometry(AREA_M - 0.012, AREA_M, 64), new MeshBasicMaterial({ color: 0xf2c14e }));
+areaRing.visible = false;
+scene.add(areaRing);
 const estimateArrow = new ArrowHelper(new Vector3(1, 0, 0), new Vector3(), 0.45, 0x5aa9f0, 0.14, 0.1);
 scene.add(estimateArrow);
 
@@ -565,7 +592,7 @@ function drawMap(status) {
 mapCanvas.addEventListener('click', (e) => {
   const r = mapCanvas.getBoundingClientRect();
   const [x, y] = fromMapPx((e.clientX - r.left) * mapCanvas.width / r.width, (e.clientY - r.top) * mapCanvas.height / r.height);
-  if (mode === 'fetch' || mode === 'place') sendPlace(x, y);
+  if (PLACING.includes(mode)) sendPlace(x, y);
   else sendGoal(x, y);
 });
 
@@ -590,11 +617,13 @@ let follow = true;
 const keys = new Set();
 const send = (m) => worker.postMessage(m);
 
+/** The modes that wait for a click on a place to put things. */
+const PLACING = ['fetch', 'place', 'tidy'];
 function setMode(m) {
   mode = m;
   document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === m));
   $('tip').hidden = m !== 'goal';
-  $('place-tip').hidden = m !== 'fetch' && m !== 'place';
+  $('place-tip').hidden = !PLACING.includes(m);
 }
 document.querySelectorAll('#modes [data-mode]').forEach((b) => {
   b.onclick = () => {
@@ -606,9 +635,10 @@ $('explore').onclick = () => { setMode('auto'); send({ type: 'explore' }); };
 $('pick').onclick = () => { setMode('auto'); send({ type: 'pick', item: $('item').value }); };
 $('fetch').onclick = () => setMode(mode === 'fetch' ? 'manual' : 'fetch');
 $('place').onclick = () => setMode(mode === 'place' ? 'manual' : 'place');
+$('tidy').onclick = () => setMode(mode === 'tidy' ? 'manual' : 'tidy');
 function sendPlace(x, y) {
   if (mode === 'fetch') send({ type: 'fetch', item: $('item').value, x, y });
-  else send({ type: 'place', x, y });
+  else send({ type: mode, x, y });
   setMode('auto');
 }
 $('stop').onclick = () => { send({ type: 'stop' }); setMode('manual'); };
@@ -645,7 +675,7 @@ const raycaster = new Raycaster();
 let down = null;
 canvas.addEventListener('pointerdown', (e) => { down = [e.clientX, e.clientY]; });
 canvas.addEventListener('pointerup', (e) => {
-  const placing = mode === 'fetch' || mode === 'place';
+  const placing = PLACING.includes(mode);
   if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5 || (mode !== 'goal' && !placing)) return;
   const r = canvas.getBoundingClientRect();
   const ndc = new Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
@@ -679,7 +709,7 @@ $('own').onclick = () => {
 };
 $('speed').onchange = () => send({ type: 'speed', factor: Number($('speed').value) });
 $('pause').onclick = () => { paused = !paused; send({ type: 'pause', paused }); applyLanguage(); };
-$('people').onchange = $('place-in').onchange = () => start();
+$('people').onchange = $('things').onchange = $('place-in').onchange = () => start();
 $('restart').onclick = () => start();
 $('follow').onclick = () => { follow = !follow; $('follow').classList.toggle('on', follow); };
 
@@ -690,11 +720,13 @@ const fmt = (v, d = 2) => (v == null || !Number.isFinite(v) ? '–' : v.toFixed(
 function jobText(job) {
   if (!job) return ['', ''];
   const stage = typeof job.stage === 'string' ? job.stage : Object.keys(job.stage)[0];
+  const ended = stage === 'done' || stage === 'failed';
   const item = job.item ? itemName(job.item) : t('j_held');
   let text = t(`j_${stage}`).replace('{item}', item).replace('{name}', own.name || '');
+  if (job.tidy && !ended) text = t('j_tidy').replace('{n}', job.tidy.tidied).replace('{of}', job.tidy.of) + text;
   if (stage === 'own') text += job.stage.own.note || '…';
   if (stage === 'failed') text += job.stage.failed.reason;
-  if (job.attempts > 0 && stage !== 'done' && stage !== 'failed') text += ` (${job.attempts + 1})`;
+  if (job.attempts > 0 && !ended) text += ` (${job.attempts + 1})`;
   return [text, stage === 'done' ? 'good' : stage === 'failed' ? 'bad' : ''];
 }
 function stateText(s) {
@@ -730,11 +762,18 @@ function showStatus(s) {
   $('v-own').textContent = s.own_error_m == null ? '–' : `${fmt(s.own_error_m * 100, 1)} cm`;
   $('v-trial').textContent = trialText(s.trial);
   $('v-hold').textContent = s.holding ? itemName(s.holding) : t('nothing');
+  $('v-force').textContent = s.gripper_closed ? `${fmt(s.grip_force_n, 0)} N` : '–';
+  $('r-crushed').hidden = !s.crushed.length;
+  $('v-crushed').textContent = s.crushed.map(itemName).join(', ');
+  const seen = s.objects.filter((o) => o.at && !o.held);
+  $('v-seen').textContent = seen.map((o) => `${itemName(o.name)} ${fmt(o.sure * 100, 0)} %`).join(', ') || '–';
   const [job, jobCls] = jobText(s.job);
-  $('v-job').textContent = s.job ? job : t('j_none');
+  // While it tidies up, what it is doing now is in the title above.
+  const tidied = s.job && s.job.tidy && t('o_tidied').replace('{n}', s.job.tidy.tidied).replace('{of}', s.job.tidy.of);
+  $('v-job').textContent = tidied || (s.job ? job : t('j_none'));
   $('job').textContent = job;
   $('job').className = `job ${jobCls}`;
-  if (s.objects.length && $('item').options.length !== s.objects.length) {
+  if (s.objects.map((o) => o.name).join() !== [...$('item').options].map((o) => o.value).join()) {
     $('item').replaceChildren(...s.objects.map((o) => new Option(itemName(o.name), o.name)));
   }
   const deg = (r) => (r * 180 / Math.PI).toFixed(0).padStart(4);
@@ -772,6 +811,10 @@ worker.onmessage = (event) => {
     if (m.depth) setPoints(depthPoints, m.depth);
     if (m.depthImage) drawDepth(m.depthImage);
     if (m.wristImage) drawWrist(m.wristImage);
+    bodies.forEach((body) => {
+      // Squeezed flat between the fingers, more or less.
+      if (m.status.crushed.includes(body.userData.name)) body.scale.set(0.75, 0.75, 1);
+    });
     if (m.map) setMap(m.map);
     if (m.rate) rate = m.rate;
     latest = m.status;
@@ -784,7 +827,7 @@ function start() {
   gripperClosed = false;
   setMode('manual');
   applyLanguage();
-  send({ type: 'start', options: { place: $('place-in').value, people: Number($('people').value) } });
+  send({ type: 'start', options: { place: $('place-in').value, things: $('things').value, people: Number($('people').value) } });
 }
 
 let followed = null;
@@ -799,7 +842,10 @@ function render() {
     for (let i = 0; i < path.length / 2; i++) pts.set([path[2 * i], path[2 * i + 1], 0.012], 3 * i);
     setPoints(pathLine, pts);
     showSeen(s.objects);
-    placeMarker.visible = !!(s.job && s.job.place);
+    const tidying = !!(s.job && s.job.tidy);
+    areaRing.visible = tidying;
+    if (tidying) markDestination(areaRing, s.job.place);
+    placeMarker.visible = !!(s.job && s.job.place) && !tidying;
     if (placeMarker.visible) markDestination(placeMarker, s.job.place);
     goalRing.visible = !!s.goal;
     if (s.goal) markDestination(goalRing, s.goal);

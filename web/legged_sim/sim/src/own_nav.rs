@@ -9,7 +9,7 @@ use crate::odometry::Odometry;
 use crate::own::{Array, Frame, ImuSample};
 use crate::sim::DT_S;
 use rne_locomotion::Quadruped;
-use rne_math::Vec3;
+use rne_math::{Quat, Vec3};
 use rne_nav::Pose2d;
 use serde::{Deserialize, Serialize};
 
@@ -163,8 +163,8 @@ impl OwnNav {
     }
 
     /// It stands again after a fall.
-    pub fn stand_again(&mut self) {
-        self.odometry.stand();
+    pub fn stand_again(&mut self, attitude: Quat) {
+        self.odometry.stand(attitude);
         self.imu.clear();
         self.odometry_rows.clear();
         self.gathered.clear();

@@ -68,6 +68,21 @@ test("every path starts at rest and stays inside its scene", () => {
   }
 });
 
+test("the living room's quick turns are quick, and slow in between", () => {
+  const { pose } = SCENES.room.paths.turns, dt = 1 / IMU_RATE;
+  const rate = (s) => Math.abs(pose(s + dt).yaw - pose(s).yaw) / dt;
+  let quick = 0, top = 0, stepMax = 0;
+  for (let s = 0; s < 40; s += dt) {
+    top = Math.max(top, rate(s));
+    stepMax = Math.max(stepMax, Math.abs(rate(s + dt) - rate(s)) / dt);
+    if (rate(s) > 1) quick += dt;
+  }
+  assert.ok(top > 1.05 && top < 1.3, `turns at ${top.toFixed(2)} rad/s`);
+  assert.ok(rate(4) < 0.1 && rate(9) < 0.1, "walks straight between the turns");
+  assert.ok(quick > 8 && quick < 16, `${quick.toFixed(1)} s of 40 turning`);
+  assert.ok(stepMax < 10, `eases in and out: ${stepMax.toFixed(1)} rad/s²`);
+});
+
 test("no path outruns the speed at which the watchdog takes the VIO for lost", () => {
   for (const [id, scene] of Object.entries(SCENES)) {
     for (const [name, path] of Object.entries(scene.paths)) {

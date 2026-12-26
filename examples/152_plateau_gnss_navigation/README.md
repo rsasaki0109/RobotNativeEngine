@@ -35,7 +35,15 @@ shapes, their walls drawn with procedural facades (`facades.rs`): storeys
 counted from each building's foot and windows in one of nine styles chosen
 by its height and material (glass curtain walls on the towers, ribbon or
 punched windows on offices, balconies and tiled walls on flats and smaller
-buildings), each window a little lighter or darker. `--render-photos` uses
+buildings), each window a little lighter or darker. Along the route the
+walls have depth (`relief.rs`): piers, spandrels and sills around set-back
+windows, columns and floor bands on the glass towers, balconies with railings,
+and at street level shop fronts with name boards, awnings and blade signs
+(invented names). Vehicles, people (under umbrellas in the rain), the robot
+and the street furniture (`props.rs`) are shaped around the boxes the sensors
+see; the poles are drawn as street trees, lamps and signposts. The frames are
+lit by a midday sun with a shadow map kept around the robot, and averaged
+down from twice their size. `--render-photos` uses
 PLATEAU's photo textures instead (`app:ParameterizedTexture`, fetched with
 `fetch_plateau_tokyo.py --textures`; `--texture-size 1024` keeps them
 sharp): they are oblique aerial imagery, blurred and often skewed across
@@ -45,8 +53,8 @@ Flat roofs get a waterproofed surface, a parapet along their outer edges and
 the equipment of Tokyo's roofs (`rooftops.rs`): stair houses, water tanks,
 rows of air conditioners and ducts, and cooling towers on the high-rises, by
 the building's height and the roof's free area, and clear of the camera's
-line to the robot. Like the facades they are only drawn: the signals and the
-LiDAR pass through them.
+line to the robot. Like the walls' relief and the trees' crowns they are only
+drawn: the signals and the LiDAR pass through them.
 The streets are PLATEAU's road surfaces (`tran`) draped
 over the terrain, and the railway viaducts and pedestrian decks around the
 stations are its bridges (`brid`). PLATEAU's LOD1 roads run from building
@@ -59,7 +67,8 @@ smooth curbs and the white edge lines. The road polygons without a section
 type (`uro:sectionType`) are PLATEAU's intersections, and every wide road
 gets a zebra crossing where it enters one. The asphalt and the tiles are
 generated textures. `--render-preview DIR` renders the city alone at eight
-points along the route, without running the robot.
+points along the route with the rush hour's people and vehicles standing
+still, without running the robot.
 
 ## What is simulated
 
@@ -858,8 +867,9 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
 
 * LOD2 buildings are prisms with roofs: no balconies, signs, glass detail or
   ground-floor arcades in the geometry, and the facade material is guessed
-  from the height. The procedural facades are painted on: they follow
-  the building's height and material, not its real appearance.
+  from the height. The procedural facades, their relief, the shops and the
+  signs are only drawn: they follow the building's height and material, not
+  its real appearance.
 * The bridges, decks and road surfaces are drawn but not yet part of the
   GNSS and LiDAR models, and the photo textures do not change the facade
   material.

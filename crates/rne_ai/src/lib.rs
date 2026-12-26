@@ -197,6 +197,10 @@ pub use env::{
     unitree_g1_12dof_walk_scene_path, PdJointConfig, PdJointWalker, PolicyWalkError,
     PolicyWalkPlant, PolicyWalkStep, UnitreeRlGymWalker,
 };
+pub use env::{
+    RecordedJointCommand, SceneRecording, SCENE_RECORDING_EXTENSION, SCENE_RECORDING_VERSION,
+};
+pub use env::{SceneJointCommand, SceneJointLimits, SceneSim, SceneSimError};
 pub use episode::{Episode, EpisodeRandomSnapshot, EpisodeStep, TerminationReason};
 pub use flagship::{
     flagship_mobile_lift_task_spec, flagship_mobile_lift_task_spec_v2,

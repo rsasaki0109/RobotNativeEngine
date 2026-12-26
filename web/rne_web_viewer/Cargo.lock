@@ -2368,6 +2368,7 @@ dependencies = [
  "rne_core",
  "rne_math",
  "rne_world",
+ "roxmltree",
  "serde",
  "serde_json",
  "sha2",

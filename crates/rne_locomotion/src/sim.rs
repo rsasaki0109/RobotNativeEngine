@@ -124,6 +124,8 @@ pub struct QuadrupedTerrainSim {
     /// Each actuated joint's own stiffness and damping, in place of the
     /// configuration's: see [`Self::set_joint_pd_gains`].
     joint_gains: Option<[Vec<f64>; 2]>,
+    /// See [`Self::set_recovery_speed_m_s`].
+    recovery_speed_m_s: f64,
 }
 
 /// The highest point of a height field, in the locomotion frame's z, and the
@@ -244,6 +246,7 @@ impl QuadrupedTerrainSim {
             body_sphere_links: Vec::new(),
             terrain_bounds: TerrainBounds::NONE,
             joint_gains: None,
+            recovery_speed_m_s: f64::INFINITY,
         };
         sim.terrain_bounds = TerrainBounds::of(&sim.terrain);
         sim.reset_standing(0.0, 0.0, 0.0)?;
@@ -352,6 +355,25 @@ impl QuadrupedTerrainSim {
             return Err(LocomotionError::InvalidInput("friction coefficient"));
         }
         self.config.friction_coefficient = friction;
+        Ok(())
+    }
+
+    /// Pushes a foot or body sphere that is inside the terrain out of it no
+    /// faster than this, in meters per second; without a limit by default.
+    ///
+    /// A sphere feels a steep face only once its center is over it, and is then
+    /// a whole radius deep. Driven out at the usual share of that depth per
+    /// step, a robot whose head touches a wall leaves it at several meters per
+    /// second.
+    ///
+    /// # Errors
+    ///
+    /// [`LocomotionError::InvalidInput`] unless `speed_m_s` is positive.
+    pub fn set_recovery_speed_m_s(&mut self, speed_m_s: f64) -> Result<(), LocomotionError> {
+        if speed_m_s.is_nan() || speed_m_s <= 0.0 {
+            return Err(LocomotionError::InvalidInput("recovery speed"));
+        }
+        self.recovery_speed_m_s = speed_m_s;
         Ok(())
     }
 
@@ -480,6 +502,19 @@ impl QuadrupedTerrainSim {
             step_time_s: self.config.step_time_s,
             ..self.config.contact
         };
+        // The contact step drives a contact out at a share of its depth, so a
+        // limit on the speed is one on the depth.
+        let deepest_m = self.recovery_speed_m_s * config.step_time_s / config.penetration_recovery;
+        let limited: Option<Vec<ContactPoint>> = contacts
+            .iter()
+            .any(|contact| contact.gap_m < -deepest_m)
+            .then(|| {
+                let mut limited = contacts.clone();
+                for contact in &mut limited {
+                    contact.gap_m = contact.gap_m.max(-deepest_m);
+                }
+                limited
+            });
         // The feet warm-start from the previous step; body contacts come and
         // go, so they start cold.
         let warm = self.warm.as_ref().map(|feet_warm| {
@@ -493,7 +528,7 @@ impl QuadrupedTerrainSim {
             &self.q,
             &self.qd,
             &tau,
-            &contacts,
+            limited.as_ref().unwrap_or(&contacts),
             Some(&pd),
             &config,
             warm.as_deref(),
@@ -719,6 +754,40 @@ mod tests {
             assert!(sim.set_body_spheres(vec![bad]).is_err());
         }
         assert!(sim.body_spheres().is_empty());
+    }
+
+    #[test]
+    fn a_robot_inside_the_ground_leaves_it_no_faster_than_the_limit() {
+        let go2 = Arc::new(Quadruped::go2().expect("go2"));
+        let command = JointCommand::positions(go2.stand_pose_rad().to_vec());
+        let fastest = |limit_m_s: Option<f64>| {
+            let config = TerrainSimConfig::default();
+            let mut sim =
+                QuadrupedTerrainSim::new(go2.clone(), flat_terrain(), config).expect("sim");
+            if let Some(limit) = limit_m_s {
+                sim.set_recovery_speed_m_s(limit).expect("limit");
+            }
+            // 4 cm into the ground.
+            let mut q = sim.q().to_vec();
+            q[2] -= 0.04;
+            sim.set_state(&q, &vec![0.0; q.len()]).expect("state");
+            let first = sim.step(&command, Vec3::ZERO).expect("step");
+            assert!(first.deepest_gap_m() < -0.03, "{}", first.deepest_gap_m());
+            let mut fastest: f64 = 0.0;
+            for _ in 0..500 {
+                sim.step(&command, Vec3::ZERO).expect("step");
+                fastest = fastest.max(sim.base_state().linear_velocity_m_s.z);
+            }
+            assert!(sim.base_clearance_m().expect("clearance") > 0.25);
+            fastest
+        };
+        let (free, limited) = (fastest(None), fastest(Some(0.5)));
+        assert!(free > 0.8 && limited < 0.6, "{free} {limited}");
+        let mut sim =
+            QuadrupedTerrainSim::new(go2.clone(), flat_terrain(), TerrainSimConfig::default())
+                .expect("sim");
+        assert!(sim.set_recovery_speed_m_s(0.0).is_err());
+        assert!(sim.set_recovery_speed_m_s(f64::NAN).is_err());
     }
 
     #[test]

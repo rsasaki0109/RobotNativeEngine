@@ -1,4 +1,4 @@
-// The evaluations of navigation and of pick and place: fixed sets of tasks, each from a fresh start
+// The evaluations of navigation, of pick and place, and of household things: fixed sets of tasks, each from a fresh start
 // with an empty map, scored by the truth in the same way for your own program (bridge.js) and
 // the built-in one. The page's worker and bench/run.mjs both run it from here. No DOM.
 (function (root, factory) {
@@ -11,6 +11,9 @@
   const GOAL_M = 0.25;
   /** A cube set down closer than this to the place asked for, by the truth, is there. */
   const PLACE_M = 0.15;
+  /** Things tidied up lie closer than this to the middle of the place asked for, on the floor. */
+  const AREA_M = 0.4;
+  const FLOOR_M = 0.2;
   /** The cube's centre may be this far off its height at rest: more, and it lies on something else. */
   const REST_M = 0.02;
   const HALF_CUBE_M = 0.025;
@@ -59,9 +62,18 @@
     { name: 'office-pick-low', in: 'office', start: [12.05, 6.3, 1.57], pick: 'red cube', limitS: 90 },
     { name: 'office-to-room', in: 'office', start: [12.05, 6.3, 1.57], pick: 'red cube', place: [12.25, 3.4], height: 0, limitS: 180 },
     { name: 'office-to-desk', in: 'office', start: [4.6, 3.4, -1.57], pick: 'yellow cube', place: [1.6, 0.68], height: 0.74, limitS: 240 },
+    // Household things, of other sizes and in other places from seed to seed: pick is one to take off
+    // where it stands; tidy are those (null: all) to bring to around a place on the floor.
+    ...[['can', 'near'], ['paper cup', 'near'], ['sponge', 'near'], ['ball', 'near'], ['banana', 'bedroom'], ['snack box', 'bedroom'],
+      ['bottle', 'near'], ['cup', 'near']].map(([pick, from]) => (
+      { name: `take-${pick.replace(' ', '-')}`, things: 'household', start: from === 'near' ? [1.4, 1.2, 0.3] : [8.0, 2.8, 0.0], pick, limitS: 300 })),
+    { name: 'tidy-five', things: 'household', start: [1.4, 1.2, 0.3], tidy: ['can', 'paper cup', 'sponge', 'ball', 'banana'], place: [3.3, 1.0], limitS: 600 },
+    { name: 'tidy-all', things: 'household', start: [1.4, 1.2, 0.3], tidy: null, place: [3.3, 1.0], limitS: 1200 },
+    { name: 'office-tidy', in: 'office', things: 'household', start: [4.6, 3.4, -1.57], tidy: null, place: [12.3, 6.9], limitS: 900 },
   ];
 
   const isPickPlace = (task) => !!task.pick;
+  const isTidy = (task) => task.tidy !== undefined;
 
   /**
    * One drive on a new simulation of `task`: `link` is a started BridgeNavigation for `sim`, or
@@ -153,10 +165,61 @@
       ? !held && off <= PLACE_M && Math.abs(at[2] - task.height - HALF_CUBE_M) <= REST_M
       : held && at[2] - lay[2] >= LIFT_M;
     const touched = now.person_bumps - from.person_bumps;
+    const { crushed } = now;
     return {
-      task: task.name, seed, navigation: link ? 'own' : 'rne', success: outcome === 'done' && there && touched === 0,
+      task: task.name, seed, navigation: link ? 'own' : 'rne', success: outcome === 'done' && there && touched === 0 && !crushed.length,
       outcome, reason, time_s: end.time_s - from.time_s, distance_m: end.distance_m - from.distance_m,
-      bumps: now.bumps - from.bumps, person_bumps: touched, error_m: off, mapped_m2: null, held, cube: at,
+      bumps: now.bumps - from.bumps, person_bumps: touched, error_m: off, mapped_m2: null, held, cube: at, crushed,
+    };
+  }
+
+  /** Like drive(), for a task to tidy things up. */
+  async function tidyUp({ sim, task, seed, link, tick }) {
+    if (link) sim.useOwn(true, link.tasks);
+    const scan = async () => {
+      sim.step(sim.stepsToFrame());
+      if (link) sim.ownReply(JSON.stringify(await link.step(sim.ownFrame(), sim.timeS())));
+      return !tick || (await tick(sim)) !== false;
+    };
+    const bodies = JSON.parse(sim.scene());
+    const names = task.tidy || JSON.parse(sim.status()).objects.map((o) => o.name);
+    let outcome = 'working';
+    let reason = '';
+    let from = JSON.parse(sim.status());
+    let end = from;
+    try {
+      for (let i = 0; i < WARM_UP_SCANS; i++) if (!(await scan())) return null;
+      from = JSON.parse(sim.status());
+      sim.tidy(task.place[0], task.place[1], names);
+      while (outcome === 'working') {
+        if (!(await scan())) return null;
+        end = JSON.parse(sim.status());
+        const { stage } = end.job;
+        if (stage === 'done') outcome = 'done';
+        else if (stage.failed) [outcome, reason] = ['failed', stage.failed.reason];
+        else if (end.time_s - from.time_s >= task.limitS) outcome = 'timeout';
+      }
+      for (let i = 0; i < SETTLE_SCANS; i++) if (!(await scan())) return null;
+    } catch (e) {
+      if (!link) throw e;
+      sim.stop();
+      end = JSON.parse(sim.status());
+      outcome = 'error';
+      reason = String(e.message || e);
+    }
+    const now = JSON.parse(sim.status());
+    const poses = sim.poses();
+    const there = names.filter((name) => {
+      const at = 7 * bodies.findIndex((b) => b.name === name);
+      return now.holding !== name && !now.crushed.includes(name) && poses[at + 2] < FLOOR_M
+        && Math.hypot(poses[at] - task.place[0], poses[at + 1] - task.place[1]) <= AREA_M;
+    });
+    const touched = now.person_bumps - from.person_bumps;
+    return {
+      task: task.name, seed, navigation: link ? 'own' : 'rne', success: outcome === 'done' && there.length === names.length && touched === 0,
+      outcome, reason, time_s: end.time_s - from.time_s, distance_m: end.distance_m - from.distance_m,
+      bumps: now.bumps - from.bumps, person_bumps: touched, error_m: null, mapped_m2: null,
+      tidied: there.length, of: names.length, left: names.filter((n) => !there.includes(n)), crushed: now.crushed,
     };
   }
 
@@ -173,8 +236,8 @@
   }
 
   /** The kinds of evaluation, and the kinds of task a program must take for each. */
-  const KINDS = { navigation: ['goto', 'explore'], 'pick-place': ['pick', 'fetch'] };
-  const kindOf = (task) => (isPickPlace(task) ? 'pick-place' : 'navigation');
+  const KINDS = { navigation: ['goto', 'explore'], 'pick-place': ['pick', 'fetch'], household: ['pick', 'tidy'] };
+  const kindOf = (task) => (task.things === 'household' ? 'household' : isPickPlace(task) ? 'pick-place' : 'navigation');
   /** The tasks of `kind` in 'apartment' or 'office', or in both. */
   const tasksIn = (place, kind = 'navigation') => TASKS.filter((x) => kindOf(x) === kind && (!place || (x.in || 'apartment') === place));
 
@@ -183,7 +246,7 @@
    * drives. `onSim(sim)` gets the simulation before it moves. Rejects when it cannot connect.
    */
   async function run({ RobotSim, WebSocketImpl, url, item, onSim, onLink, tick }) {
-    const sim = new RobotSim(JSON.stringify({ seed: item.seed, start: item.task.start, people: item.task.people || 0, place: item.task.in || 'apartment' }));
+    const sim = new RobotSim(JSON.stringify({ seed: item.seed, start: item.task.start, people: item.task.people || 0, place: item.task.in || 'apartment', things: item.task.things || 'cubes' }));
     let link = null;
     try {
       if (onSim) onSim(sim);
@@ -196,7 +259,7 @@
           throw new Error(`${link.client.name} does not take the tasks this evaluation is made of: ${needs.join(', ')}`);
         }
       }
-      const result = await (isPickPlace(item.task) ? pickPlace : drive)({ sim, task: item.task, seed: item.seed, link, tick });
+      const result = await (isPickPlace(item.task) ? pickPlace : isTidy(item.task) ? tidyUp : drive)({ sim, task: item.task, seed: item.seed, link, tick });
       return result && { ...result, name: link ? link.client.name : 'RNE' };
     } finally {
       if (onLink) onLink(null);
@@ -218,6 +281,8 @@
       runs: runs.length, successes: good.length, time_s: mean(good, 'time_s'), distance_m: mean(good, 'distance_m'),
       bumps: runs.reduce((n, r) => n + r.bumps, 0), person_bumps: runs.reduce((n, r) => n + r.person_bumps, 0),
       off_m: mean(good.filter((r) => r.held !== undefined && r.error_m !== null), 'error_m'),
+      tidied: runs.reduce((n, r) => n + (r.tidied || 0), 0), of: runs.reduce((n, r) => n + (r.of || 0), 0),
+      crushed: runs.reduce((n, r) => n + (r.crushed ? r.crushed.length : 0), 0),
     };
   }
 
@@ -226,21 +291,23 @@
     const navs = ['own', 'rne'].filter((n) => results.some((r) => r.navigation === n));
     const names = navs.map((n) => results.find((r) => r.navigation === n).name);
     const f = (v, unit) => (v === null ? '–' : `${v.toFixed(1)} ${unit}`);
-    const arm = results.some((r) => r.held !== undefined);
+    const arm = results.some((r) => r.held !== undefined && r.error_m !== null);
+    const things = results.some((r) => r.of);
     const off = (s) => (arm ? ` · ${f(s.off_m === null ? null : 100 * s.off_m, 'cm')}` : '');
-    const cell = (s) => (s.runs ? `${s.successes}/${s.runs} · ${f(s.time_s, 's')} · ${f(s.distance_m, 'm')}${off(s)} · ${s.bumps}` : '–');
+    const tidied = (s) => (things ? ` · ${s.of ? `${s.tidied}/${s.of}` : '–'} · ${s.crushed}` : '');
+    const cell = (s) => (s.runs ? `${s.successes}/${s.runs} · ${f(s.time_s, 's')} · ${f(s.distance_m, 'm')}${off(s)}${tidied(s)} · ${s.bumps}` : '–');
     const row = (label, task) => `| ${label} | ${navs.map((n) => cell(summarize(results, n, task))).join(' | ')} |`;
     const tasks = [...new Set(results.map((r) => r.task))];
-    const lines = [`| Successes · time · distance${arm ? ' · off the place' : ''} · bumps | ${names.join(' | ')} |`, `| --- |${' --- |'.repeat(navs.length)}`,
+    const lines = [`| Successes · time · distance${arm ? ' · off the place' : ''}${things ? ' · things tidied · crushed' : ''} · bumps | ${names.join(' | ')} |`, `| --- |${' --- |'.repeat(navs.length)}`,
       ...tasks.map((x) => row(x, x)), row('**All**', null)];
     const bad = results.filter((r) => !r.success);
     if (bad.length) lines.push('', 'Not successful:', '');
     for (const r of bad) {
-      const where = r.error_m !== null ? `, ${r.error_m.toFixed(2)} m from the ${r.held === undefined ? 'goal' : 'place'}` : r.mapped_m2 !== null ? `, ${r.mapped_m2.toFixed(0)} m² mapped` : '';
-      lines.push(`- ${r.name}, ${r.task}, seed ${r.seed}: ${r.outcome} after ${r.time_s.toFixed(1)} s${where}${r.person_bumps ? ', touched a person' : ''}${r.reason ? ` (${r.reason.replace(/\s+/g, ' ')})` : ''}`);
+      const where = r.error_m !== null ? `, ${r.error_m.toFixed(2)} m from the ${r.held === undefined ? 'goal' : 'place'}` : r.mapped_m2 !== null ? `, ${r.mapped_m2.toFixed(0)} m² mapped` : r.of ? `, ${r.tidied} of ${r.of} tidied` : '';
+      lines.push(`- ${r.name}, ${r.task}, seed ${r.seed}: ${r.outcome} after ${r.time_s.toFixed(1)} s${where}${r.person_bumps ? ', touched a person' : ''}${r.crushed && r.crushed.length ? `, crushed the ${r.crushed.join(', ')}` : ''}${r.reason ? ` (${r.reason.replace(/\s+/g, ' ')})` : ''}`);
     }
     return `${lines.join('\n')}\n`;
   }
 
-  return { GOAL_M, PLACE_M, TASKS, KINDS, tasksIn, kindOf, plan, run, summarize, markdown };
+  return { GOAL_M, PLACE_M, AREA_M, TASKS, KINDS, tasksIn, kindOf, plan, run, summarize, markdown };
 });
