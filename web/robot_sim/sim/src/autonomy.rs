@@ -146,10 +146,16 @@ const LOOK_AGAIN_M: f32 = 1.6;
 const TOP_LOW_M: f32 = 0.3;
 const TOP_HIGH_M: f32 = 1.0;
 const TOP_FROM_M: f32 = 0.15;
+/// A table may go on for so many cells from where it has seen it, unless it has seen from so high up
+/// that there is none; that is worth so much of what is surely a table.
+const OVER_CELLS: isize = 6;
+const OVER_FROM_M: f32 = 0.75;
+const OVER_WORTH: f64 = 0.5;
 /// From nearer than this what stands there is told apart.
 const TOP_VIEW_M: f32 = 1.5;
 /// So many cells of a top not looked at in a 7 × 7 window, its edge for one, are worth a look.
 const UNVIEWED_TOP: usize = 5;
+const UNVIEWED_OVER: usize = 12;
 /// So many cells of floor not looked at in such a window are.
 const UNVIEWED_FLOOR: usize = 30;
 /// What a cell of the top of something else than a table, and what four by four cells of floor are
@@ -244,6 +250,8 @@ pub struct Autonomy {
     viewed: Vec<bool>,
     /// Those where it has seen the top of something from above.
     topped: Vec<bool>,
+    /// And where it has seen from as high up that there is none.
+    bare: Vec<bool>,
     /// From how near a look counts.
     view_m: f32,
     /// The SLAM grid with the obstacle layer on top, and its costmap.
@@ -385,6 +393,7 @@ impl Autonomy {
             legs: Vec::new(),
             viewed: vec![false; cells * cells],
             topped: vec![false; cells * cells],
+            bare: vec![false; cells * cells],
             view_m: LOOK_M,
             merged: grid,
             lying: Vec::new(),
@@ -573,6 +582,7 @@ impl Autonomy {
                 self.viewed[i] = true;
                 self.topped[i] |=
                     range < TOP_VIEW_M && height > TOP_LOW_M && depth.origin[2] > p[2] + TOP_FROM_M;
+                self.bare[i] |= height < TOP_LOW_M && depth.origin[2] + BASE_Z > OVER_FROM_M;
             }
             if *hit && height > OBSTACLE_MIN_Z && height < OBSTACLE_MAX_Z {
                 if self.is_someones(cell) {
@@ -1093,10 +1103,36 @@ impl Autonomy {
             .filter(|c| {
                 let i = c.y as usize * w + c.x as usize;
                 let top = (TOP_LOW_M..TOP_HIGH_M).contains(&self.heights[i]);
-                !if top { self.topped[i] } else { self.viewed[i] }
+                !if top {
+                    self.topped[i]
+                } else {
+                    self.viewed[i] && !self.may_be_top(**c)
+                }
             })
             .count();
         left as f64 / cells.len().max(1) as f64
+    }
+
+    /// Whether a table it has seen may go on over `cell`: the floor seen there from low down can be
+    /// what is under it.
+    fn may_be_top(&self, cell: GridCoord) -> bool {
+        let (w, h) = (
+            self.obstacles.width() as isize,
+            self.obstacles.height() as isize,
+        );
+        let i = (cell.y * w + cell.x) as usize;
+        if self.heights[i] >= TOP_LOW_M || self.bare[i] || self.topped[i] {
+            return false;
+        }
+        let walls = self.slam.grid();
+        let near = |c: isize, n: isize| (c - OVER_CELLS).max(0)..=(c + OVER_CELLS).min(n - 1);
+        walls.is_free(cell)
+            && near(cell.y, h).any(|y| {
+                near(cell.x, w).any(|x| {
+                    (TOP_LOW_M..TOP_HIGH_M).contains(&self.heights[(y * w + x) as usize])
+                        && walls.is_free(GridCoord { x, y })
+                })
+            })
     }
 
     /// Stops searching at `cells`, which it cannot get to see.
@@ -1141,18 +1177,28 @@ impl Autonomy {
                 top && !self.topped[i] && !wall(i)
             })
             .collect();
+        let over: Vec<bool> = (0..w * h)
+            .map(|i| floor && self.may_be_top(coord(i, w)))
+            .collect();
         let mut left = Vec::new();
         for y in (3..h.saturating_sub(3)).step_by(2) {
             for x in (3..w.saturating_sub(3)).step_by(2) {
                 let top = tops[y * w + x];
-                if !top && (!open[y * w + x] || x % 4 != 3 || y % 4 != 3) {
+                let more = !top && over[y * w + x];
+                if !top && !more && (!open[y * w + x] || x % 4 != 3 || y % 4 != 3) {
                     continue;
                 }
                 let (mut n, mut high, mut seen, mut under) = (0, false, 0, 0);
                 for dy in -3..=3isize {
                     for dx in -3..=3isize {
                         let j = (y as isize + dy) as usize * w + (x as isize + dx) as usize;
-                        n += if top { tops[j] } else { open[j] } as usize;
+                        n += if top {
+                            tops[j]
+                        } else if more {
+                            over[j]
+                        } else {
+                            open[j]
+                        } as usize;
                         high |= self.heights[j] >= TOP_HIGH_M;
                         seen += self.topped[j] as usize;
                         under += usize::from(tops[j] && walls.is_free(coord(j, w)));
@@ -1160,7 +1206,9 @@ impl Autonomy {
                 }
                 // A wall, or a cupboard, has no top to look at; and beside what it has seen from
                 // above it is only the front.
-                let worth = if !top {
+                let worth = if more {
+                    f64::from(u8::from(n >= UNVIEWED_OVER)) * OVER_WORTH
+                } else if !top {
                     f64::from(u8::from(n >= UNVIEWED_FLOOR)) * FLOOR_WORTH
                 } else if n < UNVIEWED_TOP || high || seen >= UNVIEWED_TOP {
                     0.0
@@ -1175,7 +1223,11 @@ impl Autonomy {
                     left.push(Unviewed {
                         cell,
                         at: grid.grid_to_world(cell),
-                        far_m: if top { VIEW_TOP_M } else { VIEW_FLOOR_M },
+                        far_m: if top || more {
+                            VIEW_TOP_M
+                        } else {
+                            VIEW_FLOOR_M
+                        },
                         worth,
                     });
                 }
@@ -1188,6 +1240,7 @@ impl Autonomy {
     pub fn forget_views(&mut self) {
         self.viewed.fill(false);
         self.topped.fill(false);
+        self.bare.fill(false);
         self.view_m = LOOK_AGAIN_M;
     }
 
