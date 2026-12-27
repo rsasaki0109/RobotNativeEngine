@@ -68,6 +68,7 @@ pub struct WalkPlan {
     knots: Vec<Knot>,
     omega: f64,
     height_m: f64,
+    inward_m: f64,
 }
 
 const KNOT_S: f64 = 1.0 / CONTROL_HZ;
@@ -92,6 +93,19 @@ impl WalkPlan {
     /// crosses over in double support; the divergent part of the motion is
     /// integrated back from rest at the end, which is what keeps it bounded.
     pub fn new(feet: [Foothold; 2], height_m: f64, steps: Vec<Step>, settle_s: f64) -> Self {
+        Self::leaning_in(feet, height_m, steps, settle_s, 0.0)
+    }
+
+    /// The same with the weight `inward_m` from the middle of the standing
+    /// foot toward the other. On a foot that finds hold only under a part of
+    /// its sole, the body then rather tips to where the other foot catches it.
+    pub fn leaning_in(
+        feet: [Foothold; 2],
+        height_m: f64,
+        steps: Vec<Step>,
+        settle_s: f64,
+        inward_m: f64,
+    ) -> Self {
         let omega = (GRAVITY_M_S2 / height_m).sqrt();
         let middle = |feet: &[Foothold; 2]| (feet[0].sole + feet[1].sole) * 0.5;
         let mut stances = vec![feet];
@@ -110,7 +124,9 @@ impl WalkPlan {
             let mut feet = stances[stances.len() - 1];
             starts.push(clock);
             // Roll from heel to toe over the standing foot.
-            let stand = feet[1 - step.foot];
+            let mut stand = feet[1 - step.foot];
+            let inward = if step.foot == 0 { -inward_m } else { inward_m };
+            stand.sole += Quat::from_rotation_y(stand.yaw) * Vec3::Z * inward;
             let ahead = Quat::from_rotation_y(stand.yaw) * Vec3::X;
             let travel = (step.to.sole - feet[step.foot].sole).dot(ahead);
             let roll = ahead * (0.12 * travel).clamp(-0.03, 0.03);
@@ -144,6 +160,7 @@ impl WalkPlan {
             knots,
             omega,
             height_m,
+            inward_m,
         }
     }
 
@@ -183,11 +200,12 @@ impl WalkPlan {
         let to = &mut steps[index].to.sole;
         *to += by;
         *to += aside * (apart_m - (*to - stand.sole).dot(aside)).max(0.0);
-        Some(Self::new(
+        Some(Self::leaning_in(
             self.stances[0],
             self.height_m,
             steps,
             self.starts[0],
+            self.inward_m,
         ))
     }
 
@@ -197,6 +215,17 @@ impl WalkPlan {
         let knot = self.knots[((t / KNOT_S) as usize).min(self.knots.len() - 1)];
         let off = state.com + state.com_velocity / self.omega - knot.dcm;
         Vec3::new(off.x, 0.0, off.z)
+    }
+
+    /// How much later than at `t` the plan has the body where it is about to
+    /// tip to now, in seconds: a body that was pushed outward over the
+    /// standing foot takes longer to come back. Zero where the plan rests.
+    pub fn ahead_s(&self, state: &State, t: f64) -> f64 {
+        const RESTS_M_S: f64 = 0.08;
+        let knot = self.knots[((t / KNOT_S) as usize).min(self.knots.len() - 1)];
+        let mut goes = (knot.dcm - knot.zmp) * self.omega;
+        goes.y = 0.0;
+        self.off_plan(state, t).dot(goes) / goes.length_squared().max(RESTS_M_S * RESTS_M_S)
     }
 
     /// Height of the center of mass at `t` and its rate, for ground with
