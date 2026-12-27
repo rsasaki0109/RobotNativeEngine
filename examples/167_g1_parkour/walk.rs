@@ -328,11 +328,21 @@ impl Walker {
         let mut planted = [true; 2];
         let mut frames = self.extra.clone();
         let mut swinging = None;
-        if let Some((index, u)) = plan.swing_at(t) {
+        let by_clock = || {
+            let (index, into) = plan.step_at(t)?;
+            let step = &plan.steps[index];
+            (into >= step.double_s).then(|| (index, (into - step.double_s) / step.swing_s))
+        };
+        let last = if self.down.is_some() {
+            plan.swing_at(t)
+        } else {
+            by_clock()
+        };
+        if let Some((index, u)) = last {
             let foot = plan.steps[index].foot;
             // Before the next step the last one is still under way for a foot
             // that has not come down.
-            let is_up = self.down.map_or(u < 1.0, |down| !down[foot]);
+            let is_up = self.down.is_none_or(|down| !down[foot]);
             if is_up {
                 planted[foot] = false;
                 swinging = Some((index, u));
