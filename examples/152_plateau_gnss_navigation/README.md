@@ -466,14 +466,14 @@ localizers keep it. **On the sidewalk** (the default route), 3 seeds each:
 
 | Area | Localizer | `--avoid` | Goal | Time | RMSE median (max error) | Waiting for obstacles | Waiting for walk signals | Someone within 0.5 m |
 |------|-----------|-----------|------|------|-------------------------|-----------------------|--------------------------|----------------------|
-| Shibuya | hybrid | – | 3/3 | 1136-1140 s | 0.01 m (0.09 m) | 4-8 s | 235-239 s | 4.2-7.5 s |
-| Shibuya | hybrid | ✓ | 3/3 | 1247-1438 s | 0.01 m (0.08 m) | 0 s | 129-251 s | 5.6-11.6 s |
+| Shibuya | hybrid | – | 3/3 | 1136-1140 s | 0.01 m (0.09 m) | 5-8 s | 235-239 s | 4.1-7.5 s |
+| Shibuya | hybrid | ✓ | 3/3 | 1319-1438 s | 0.01 m (0.27 m) | 0 s | 117-204 s | 5.5-7.1 s |
 | Shibuya | factor graph | – | 3/3 | 1138 s | 0.01 m (0.08 m) | 5-9 s | 234-237 s | 4.6-6.4 s |
-| Shibuya | factor graph | ✓ | 3/3 | 1346-1448 s | 0.00 m (0.06 m) | 0 s | 110-222 s | 2.9-10.1 s |
-| Nishi-Shinjuku | hybrid | – | 3/3 | 1629-1630 s | 0.01 m (0.26 m) | 5-6 s | 222-226 s | 3.3-7.8 s |
-| Nishi-Shinjuku | hybrid | ✓ | 3/3 | 1743-1753 s | 0.01 m (0.83 m) | 0 s | 152-184 s | 5.2-16.9 s |
+| Shibuya | factor graph | ✓ | 3/3 | 1346-1519 s | 0.00 m (0.06 m) | 0 s | 114-204 s | 3.5-10.4 s |
+| Nishi-Shinjuku | hybrid | – | 3/3 | 1629-1630 s | 0.01 m (0.09 m) | 5-6 s | 222-226 s | 3.5-8.7 s |
+| Nishi-Shinjuku | hybrid | ✓ | 3/3 | 1743-1843 s | 0.01 m (0.08 m) | 0 s | 162-194 s | 14.6-16.8 s |
 | Nishi-Shinjuku | factor graph | – | 3/3 | 1629-1630 s | 0.01 m (0.11 m) | 5-6 s | 224-225 s | 3.5-7.7 s |
-| Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1743-1834 s | 0.01 m (0.09 m) | 0 s | 122-177 s | 6.6-17.5 s |
+| Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1744-1836 s | 0.01 m (0.08 m) | 0 s | 121-177 s | 6.2-17.1 s |
 
 The vehicles follow one another (the intelligent driver model: 1.5 m/s² to
 accelerate, 2 m/s² to brake, a 2 m gap at a standstill, 1.5 s of headway)
@@ -521,8 +521,8 @@ fix to take over, the first two while it still ran along the curb:
   three. The wheels should have ruled it out, but they were carried along by
   the gyro's own heading: after three minutes without an agreeing fix, mostly
   at red lights, its drift had put them 1.1 m off, on the wrong run's side.
-  In both localizers they now follow the estimate's heading, and the worst
-  error is 0.08 m.
+  In both localizers they now follow the estimate's heading. The worst error
+  was 0.08 m then; the runs of the table have one of 0.27 m.
 
 A fourth was the hybrid's 0.83 m in Nishi-Shinjuku in one seed of three. The
 crowd on the scramble crossing held correct matches at 60 % of the scan on
@@ -540,11 +540,13 @@ clusters the returns the map cannot explain into people (cutting long
 clusters, the sides of buses, into 1 m pieces), tracks them, and picks the
 command nearest the route follower's whose rollout clears them, for 2 s or,
 in a crowd where nothing does, for 1 or 0.5 s (standing still among people
-who do not give way is not safer than moving on). It never waits for
-obstacles, and spends less time at red lights in all runs but one, but it is
-slower to the goal in every run, by 2 to 5 minutes in Shibuya and 2 to 3 in
-Nishi-Shinjuku. Nor does it keep people away: near misses last longer in ten
-of the twelve runs (3-12 s against 4-8 s in Shibuya, 5-18 s against 3-8 s in
+who do not give way is not safer than moving on). After 3 s at a standstill it
+turns to the freer side: standing straight in front of a pole had been its best
+choice for good, and one hybrid run in Shibuya never arrived. It never waits
+for obstacles, and spends less time at red lights in every run, but it is
+slower to the goal in every run, by 3 to 6 minutes in Shibuya and 2 to 4 in
+Nishi-Shinjuku. Nor does it keep people away: near misses last longer in nine
+of the twelve runs (4-10 s against 4-8 s in Shibuya, 6-17 s against 4-9 s in
 Nishi-Shinjuku). A planner that avoids people reactively helps where the
 robot would otherwise stand in their way, and hurts where pressing on was the
 safer choice; deciding which is the open problem.
