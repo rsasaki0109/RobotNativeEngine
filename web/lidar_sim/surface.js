@@ -8,6 +8,7 @@
 // [material name, surface, strength]; the first match counts. Names: models/*.glb and tunnel.js.
 export const SURFACES = [
   [/glass|glazing|lens|lamp|diffuser|display|glow/i, null, 0],
+  [/^tunnel asphalt/i, 'carriageway', 1],
   [/^asphalt/i, 'asphalt', 1],
   [/tunnel lining/i, 'lining', 1],
   [/^wall panels/i, 'tiles', 1],
@@ -35,6 +36,21 @@ export const CODE = {
     tone += 0.3 * grain + 0.13 * patch_ - 0.5 * crack;
     bump = 0.0016 * grain - 0.004 * crack;
     rough = -0.1 * patch_;`,
+  // The road in the tunnel (tunnel.js): wheels polish two tracks a lane, oil drips between them.
+  carriageway: `
+    float grain = noise(p * 95.0) * seen(95.0, w) + 0.6 * noise(p * 210.0) * seen(210.0, w);
+    float across = abs(p.y - (p.y > 14.0 ? 28.0 : 0.0));
+    float lane = abs(across - 1.75);
+    float track = 1.0 - smoothstep(0.12, 0.42, abs(lane - 0.78) + 0.05 * noise(p * vec3(0.3, 1.0, 1.0)));
+    float drip = (1.0 - smoothstep(0.0, 0.38, lane)) * (0.6 + 0.6 * noise(p * vec3(0.8, 3.0, 1.0)));
+    float dust = smoothstep(3.1, 3.9, across);
+    float seam = 1.0 - smoothstep(0.012, 0.022 + w, abs(across - 0.12));
+    float cut = 1.0 - smoothstep(0.01, 0.018 + w, abs(fract(p.x / 20.0 + 0.31) - 0.5) * 20.0);
+    float patch_ = noise(p * vec3(0.2, 0.7, 1.0)) + 0.5 * noise(p * 1.3);
+    tone += 0.24 * grain + 0.12 * patch_ - 0.2 * track - 0.34 * drip + 0.5 * dust - 0.5 * max(seam, cut);
+    tint += dust * vec3(0.05, 0.02, -0.03);
+    bump = 0.0014 * grain * (1.0 - 0.6 * track) - 0.003 * max(seam, cut);
+    rough = -0.32 * track - 0.25 * drip;`,
   concrete: `
     float stain = noise(p * 0.45) + 0.6 * noise(p * 1.9) * seen(1.9, w) + 0.4 * noise(p * 8.0) * seen(8.0, w);
     float pores = smoothstep(0.45, 0.75, noise(p * 60.0)) * seen(60.0, w);
@@ -134,13 +150,46 @@ const on = { value: 1 };
 /** Draws the surfaces' detail, or leaves it away (it costs the graphics card some work). */
 export function showSurfaces(yes) { on.value = yes ? 1 : 0; }
 
+// The tunnel's lamps (tunnel.js): their light on what is near, reckoned in the shader from where
+// they hang, as there are too many for lights of three.js's. The share of them that is there, or
+// -1 in the other scenes.
+const lamps = { value: -1 };
+export function showLamps(share) { lamps.value = share; }
+export const LAMP_LIGHT = `
+  uniform float lampShare;
+  vec3 lampLight(vec3 p, vec3 n) {
+    float bore = p.y > 14.0 ? 1.0 : 0.0;
+    float y = p.y - 28.0 * bore, first = 5.0 + 3.5 * bore;
+    float out_ = max(-p.x, p.x - 160.0);
+    if (lampShare >= 0.0 && out_ > -0.02 && out_ < 0.9 && abs(y) < 9.0 && p.z < 9.3) {
+      // The floodlights on the coping wash down the wall round the mouth.
+      return vec3(1.0, 0.87, 0.66) * 0.9 * exp(-0.22 * (9.3 - p.z)) * exp(-0.3 * abs(abs(y) - 3.0)) * (1.0 - smoothstep(6.0, 8.8, abs(y)));
+    }
+    if (lampShare < 0.0 || abs(y) > 5.6 || p.z > 7.0 || out_ > 14.0) return vec3(0.0);
+    float near = floor((p.x - first) / 4.0 + 0.5);
+    float direct = 0.0, thrown = 0.0;
+    for (int k = -4; k <= 4; k++) {
+      float i = near + float(k);
+      if (i < 0.0 || first + 4.0 * i > 155.0) continue;
+      if (max(0.02, fract((i + 1.0) * 0.6180339887 + 0.37 * bore + 0.52)) > lampShare) continue;
+      vec3 l = vec3(first + 4.0 * i, mod(i, 2.0) > 0.5 ? 2.7 : -2.7, 5.5) - vec3(p.x, y, p.z);
+      float d2 = dot(l, l) + 0.35;
+      float d = sqrt(d2);
+      direct += max(0.0, dot(n, l) / d) * smoothstep(-0.05, 0.75, l.z / d) / d2;
+      thrown += 1.0 / (d2 + 9.0);  // off the road and the walls
+    }
+    if (out_ > 0.0) { direct *= exp(-0.4 * out_); thrown = 0.0; }
+    return vec3(1.0, 0.87, 0.66) * (LAMP_POWER * direct + 1.3 * thrown);
+  }
+`.replace('LAMP_POWER', '15.0');
+
 /** The rule for a material's name, [pattern, surface or null, strength], if there is one. */
 export const surfaceOf = (name) => SURFACES.find(([pattern]) => pattern.test(name));
 
-/** Gives a material the detail of its surface, by its name. */
+/** Gives a material the detail of its surface, by its name, and the light of the tunnel's lamps. */
 export function addSurface(material) {
+  if (!material.isMeshStandardMaterial) return;
   const [, kind, strength] = surfaceOf(material.name) ?? [];
-  if (!kind || !material.isMeshStandardMaterial) return;
   material.onBeforeCompile = (shader) => {
     shader.uniforms.surfaceOn = on;
     const after = (stage, chunk, code) => {
@@ -150,7 +199,11 @@ export function addSurface(material) {
     };
     after('vertexShader', 'common', 'varying vec3 vPlace;');
     after('vertexShader', 'project_vertex', 'vPlace = (modelMatrix * vec4(transformed, 1.0)).xyz;');
-    after('fragmentShader', 'common', HEAD);
+    shader.uniforms.lampShare = lamps;
+    after('fragmentShader', 'common', (kind ? HEAD : 'varying vec3 vPlace;') + LAMP_LIGHT);
+    after('fragmentShader', 'emissivemap_fragment', `
+      if (lampShare >= 0.0) totalEmissiveRadiance += diffuseColor.rgb * lampLight(vPlace, inverseTransformDirection(normal, viewMatrix));`);
+    if (!kind) return;
     after('fragmentShader', 'color_fragment', `
       float surfaceBump = 0.0;
       float surfaceRough = 0.0;
@@ -175,5 +228,5 @@ export function addSurface(material) {
         normal = normalize(abs(det) * normal - slope);
       }`);
   };
-  material.customProgramCacheKey = () => `surface ${kind} ${strength}`;
+  material.customProgramCacheKey = () => `surface ${kind || ''} ${strength || ''}`;
 }
