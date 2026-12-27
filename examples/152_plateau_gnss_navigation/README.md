@@ -88,19 +88,20 @@ RMSE / max, and the share of the time outside the claimed 99.7 % ellipse:
 
 | Area | Perfect map | `--realistic` |
 |------|------|------|
-| Nishi-Shinjuku | 0.04 / 0.39 m, 1 % | 0.38 / 0.89 m, 4 % |
-| | 0.03 / 0.40 m, 1 % | 0.31 / 0.73 m, 4 % |
-| | 0.04 / 0.43 m, 1 % | 0.38 / 1.08 m, 7 % |
-| Shibuya | 0.04 / 0.64 m, 1 % | 0.38 / 0.77 m, 5 % |
-| | 0.04 / 0.46 m, 1 % | 0.45 / 1.37 m, 13 % |
-| | 0.03 / 0.43 m, 1 % | 0.26 / 0.65 m, 2 % |
-| Central Park | 0.02 / 0.37 m, 0 % | 0.15 / 0.67 m, 4 % |
-| | 0.02 / 0.38 m, 0 % | 0.11 / 0.47 m, 2 % |
-| | 0.02 / 0.35 m, 0 % | 0.11 / 0.45 m, 1 % |
+| Nishi-Shinjuku | 0.04 / 0.39 m, 1 % | 0.37 / 0.84 m, 0 % |
+| | 0.03 / 0.40 m, 1 % | 0.31 / 0.60 m, 0 % |
+| | 0.04 / 0.43 m, 1 % | 0.36 / 1.04 m, 2 % |
+| Shibuya | 0.04 / 0.64 m, 1 % | 0.37 / 0.68 m, 2 % |
+| | 0.04 / 0.46 m, 1 % | 0.25 / 0.69 m, 2 % |
+| | 0.03 / 0.43 m, 1 % | 0.87 / 2.68 m, 21 % |
+| Central Park | 0.02 / 0.37 m, 0 % | 0.12 / 0.50 m, 0 % |
+| | 0.02 / 0.38 m, 0 % | 0.12 / 0.59 m, 2 % |
+| | 0.02 / 0.35 m, 0 % | 0.12 / 0.74 m, 2 % |
 
-So expect 0.3-0.45 m in the streets, not 0.03 m. All eighteen runs reach the goal
-without a safety stop. The claimed ellipse is still too small (it should be left
-0.3 % of the time).
+So expect 0.25-0.45 m in the streets, not 0.03 m, and now and then a run like the last of
+Shibuya's, 2.7 m off without noticing ([more](#an-rtk-fix-that-is-off---gnss-error)). All
+eighteen runs reach the goal without a safety stop. The claimed ellipse is still too small
+(it should be left 0.3 % of the time).
 
 Before `--street-changes` the streets gave 0.18-0.36 m and the park 0.09-0.13 m, so
 for the robot with GNSS it costs little. Without GNSS (`--ghost`, same runs) it
@@ -2017,8 +2018,23 @@ Seventeen settings were tried on draws 1-3, and `0.3,10` was the choice there, n
 to what was measured and honest. Draws 4-6 did not bear it out: allowing for the ten
 seconds holds off the good fixes too, which costs the park half its accuracy, and no
 longer keeps the promise. `0.2,0` does no harm on either and claims too much a third as
-often, so `--realistic` has that. As draws 4-6 then had a part in the choice, it is
-being run on others.
+often, so `--realistic` has that.
+
+Draws 4-6 then had a part in the choice, so it was run live on others, and the gain is
+smaller than the replays had it (mean RMSE / largest error, time outside; nine runs each):
+
+| `--gnss-error` | Draws 7-9, live | Draws 1-3, live |
+|------|------|------|
+| without | 0.30 / 1.22 m, 4.7 % | 0.28 / 1.37 m, 4.7 % |
+| `0.2,0` | 0.27 / 1.10 m, 2.8 % | 0.32 / 2.68 m, 3.4 % |
+
+It is outside less in twelve of the eighteen runs and more in three. One of these is bad:
+Shibuya, draw 3, goes from 0.26 / 0.65 m to 0.87 / 2.68 m. That run hangs on little:
+`0.15,0`, `0.25,0` and `0.2,1` gave 0.41, 0.42 and 0.27 m there, and a replay of its own
+GNSS with `0.2,0` gave 0.41 m. In that replay a few wrong fixes pull the estimate off where
+the scans match badly, and it stays 1.2 m off for 45 s though the matches point back, as
+they count once per 20 m: slow to be led astray, slow to return. No allowance for RTK
+mends that; it takes noticing that the matches keep disagreeing the same way.
 
 ### Shadow matching on the drive (`--shadow-matching`)
 
