@@ -524,6 +524,7 @@ The tests (`sim/tests/robot_sim.rs`) check that:
 - the depth camera never sees the robot;
 - a box whose narrow side points at a wall gets pushed round and taken;
 - searching the office, the robot does not go back and forth;
+- tidying up, a thing goes to another place when there is no way to the first;
 - the far side of a table seen only in part is looked at before driving off;
 - exploring, the robot takes nothing for a thing that it is not.
 

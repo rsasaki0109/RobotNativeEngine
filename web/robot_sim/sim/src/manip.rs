@@ -372,6 +372,15 @@ impl Manip {
     }
 
     /// Whether `pose` is near an approach pose that could not be driven to.
+    /// From how many viewpoints it has looked for a way to the place, while it knows of none.
+    pub(crate) fn place_scouts(&self) -> u32 {
+        if self.scouting {
+            self.scouts as u32
+        } else {
+            0
+        }
+    }
+
     fn avoids(avoid: &[[f64; 2]], pose: Pose2d) -> bool {
         avoid
             .iter()

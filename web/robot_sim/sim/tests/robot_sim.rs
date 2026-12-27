@@ -944,6 +944,34 @@ fn it_tidies_up() {
 }
 
 #[test]
+fn it_puts_a_thing_elsewhere_when_it_finds_no_way_to_its_place() {
+    // Looking for a way to one place in the area, it drove around it for two minutes.
+    let took_s = std::thread::scope(|scope| {
+        let runs = [(3, 1.2), (6, 1.5)].map(|(seed, start_s)| {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    ..Options::default()
+                });
+                settle(&mut sim, start_s);
+                let names = ["can", "paper cup", "sponge", "ball", "banana"].map(String::from);
+                let at = sim.to_map(3.3, 1.0);
+                assert!(sim.tidy_up(at, Some(&names)));
+                while sim.tidy.as_ref().unwrap().end.is_none() && sim.time_s() < 500.0 {
+                    sim.step();
+                }
+                let end = sim.tidy.as_ref().unwrap().end.clone();
+                assert_eq!(end, Some(Stage::Done), "seed {seed}");
+                sim.time_s()
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    assert!(took_s.iter().all(|&s| s < 330.0), "{took_s:?}");
+}
+
+#[test]
 fn the_brakes_let_go_when_it_drives_off() {
     let mut sim = Sim::new(Options::default());
     sim.set_manual(0.3, 0.0);
