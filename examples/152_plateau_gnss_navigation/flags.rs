@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 /// map's, the map as a whole 0.27 m, each run's matches another 0.18 m of
 /// their own, and the localizer told of the first two; and what of the street
 /// is no longer, or never was, where the map has it.
-const REALISTIC: [(&str, Option<&str>); 14] = [
+const REALISTIC: [(&str, Option<&str>); 15] = [
     ("--lidar3d", None),
     ("--beidou", None),
     ("--pointcloud-map", None),
@@ -23,6 +23,7 @@ const REALISTIC: [(&str, Option<&str>); 14] = [
     ("--map-warp", Some("0.27")),
     ("--pass-error", Some("0.18")),
     ("--wall-error", Some("0.42,0.3")),
+    ("--gnss-error", Some("0.2,0")),
 ];
 
 /// The arguments of the command line, `--realistic` spelt out.

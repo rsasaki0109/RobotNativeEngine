@@ -77,6 +77,7 @@ UrbanNav's real drive through Shinjuku; a flag given as well keeps its own value
 | `--map-warp 0.27` | a 3D map that is off as a whole, smoothly | real scans, buildings against point cloud |
 | `--pass-error 0.18` | matches off by a different amount on each run | real scans, streets driven twice |
 | `--wall-error 0.42,0.3` | a localizer that allows for the first two | |
+| `--gnss-error 0.2,0` | a localizer that allows for wrong RTK fixes | [recorded runs](#an-rtk-fix-that-is-off---gnss-error) |
 
 `--draw K` draws other walls, another shift of the map and other changes; `--first-seed K` draws other
 noise and another error of the run's own.
@@ -1359,7 +1360,7 @@ see it. Two opposite ways would see it twice over. A clock off by `dt`
 shows up between visits the same way as `dt` times their difference in
 speed. All 262 usable revisits of this drive run the same way. So the
 self-consistency check fixes only the clock: forward offset
-+0.11 m + 0.032 s × (v′ − v), so the clock looked right to 0.03 s (it was
++0.11 m + 0.032 s × (v′ − v), so the clock looked right to 0.03 s (it is
 0.08 s off and drifting: see "The clock" below). The yaw
 and lateral offset can then only come from the map. With them moved by
 the bias the PLATEAU matches showed from the true pose (yaw 8.63° to
@@ -1970,7 +1971,7 @@ above, or export every scan (`--scan-step 1`) for the revisits;
 
 Such settings are compared on recorded runs. `--record-trace FILE` writes
 what the localizer was fed, and `--replay FILE[,FILE...] --variants
-SIGMA_M:YAW_RAD:CORRELATION_M:PROCESS_M2_S[:WALL_SIGMA_M],...` (with the run's other flags)
+SIGMA_M:YAW_RAD:CORRELATION_M:PROCESS_M2_S[:WALL_SIGMA_M[:GNSS_SIGMA_M:GNSS_S]],...` (with the run's other flags)
 feeds it to each variant, matching every scan once, and prints how far the
 matches are off and for how long:
 
@@ -1988,6 +1989,36 @@ match, its error and its claimed spread to `FILE.0`, `FILE.1`, ... (CSV).
 The trunks are the next: they are inferred from the crowns, and the world's
 stand exactly where the map has them.
 
+
+### An RTK fix that is off (`--gnss-error`)
+
+With the street as different from the map as it is, the truth lay outside the claimed
+99.7 % ellipse 3 % of the time instead of 0.3 %, 11 % in one run through Shibuya.
+Most of that is RTK. In Shibuya the fixed solutions within 2 m of the truth are 0.37 m
+off per axis (RMS), and claim 0.14 m; an error there lasts some ten seconds
+(correlation 0.2 after 5 s, 0.15 after 10 s, none after 20 s), in Nishi-Shinjuku and
+the park under one. The localizer took each, five times a second, for a fresh
+measurement as good as it claims.
+
+`--gnss-error SIGMA_M,SECONDS` allows an RTK solution that much more error, and says
+how long it lasts: an error is counted once in that time, however many solutions come
+(`gnss_error_sigma_m`, `gnss_correlation_s`). Replays of recorded `--realistic` runs,
+three areas and three draws each half; mean RMSE, largest error, and share of the time
+outside the ellipse:
+
+| `--gnss-error` | Draws 1-3 | Draws 4-6 |
+|------|------|------|
+| without | 0.24 / 1.08 m, 3.0 % | 0.29 / 1.06 m, 2.8 % |
+| `0.2,0` | 0.24 / 0.90 m, 1.2 % | 0.28 / 1.02 m, 0.9 % |
+| `0.2,20` | 0.28 / 0.74 m, 0.2 % | 0.33 / 1.51 m, 1.6 % |
+| `0.3,10` | 0.28 / 0.79 m, 0.2 % | 0.33 / 1.43 m, 1.1 % |
+
+Seventeen settings were tried on draws 1-3, and `0.3,10` was the choice there, nearest
+to what was measured and honest. Draws 4-6 did not bear it out: allowing for the ten
+seconds holds off the good fixes too, which costs the park half its accuracy, and no
+longer keeps the promise. `0.2,0` does no harm on either and claims too much a third as
+often, so `--realistic` has that. As draws 4-6 then had a part in the choice, it is
+being run on others.
 
 ### Shadow matching on the drive (`--shadow-matching`)
 
@@ -3412,7 +3443,7 @@ What it lacked was a reason to trust anything but the matches. So it now
 holds a slipping match back only if an RTK fixed solution arrived within
 the last 5 s. Under open sky the fixes catch the robot once the matches
 stop; among buildings, with no recent fix, the matches go on holding
-it. Over the same ten seeds, Nishi-Shinjuku came back to where it was
+it. Over the same ten seeds, Nishi-Shinjuku came back to where it is
 (at 50 m a mean of 0.32 m against 0.31 m and a median of 0.25 m against
 0.26 m; at 100 m 0.11 m on nine seeds, 0.12 m on one), and every run
 reached its goal.
