@@ -183,16 +183,32 @@ const WARP_WAVES: u64 = 48;
 
 impl Warp {
     pub(crate) fn from_flag() -> Option<Self> {
-        let value = |flag: &str| std::env::args().skip_while(|a| a != flag).nth(1);
-        let given = value("--map-warp")?;
-        let (sigma, length) = given.split_once(',').unwrap_or((&given, "30"));
+        let seed = std::env::args()
+            .skip_while(|a| a != "--warp-seed")
+            .nth(1)
+            .map_or(0, |v| v.parse().expect("--warp-seed K"));
+        Self::sized("--map-warp", "30", seed)
+    }
+
+    /// `--pass-error SIGMA_M[,LENGTH_M]`: how far off the matches of one pass
+    /// (one seed of the noise) are for reasons that are gone the next time.
+    /// UrbanNav's real scans show about 0.15 m and 6 m. That is too short
+    /// for a warp of the map, which a scan would average out, so it is added
+    /// to the matches themselves.
+    pub(crate) fn of_pass(seed: u64) -> Option<Self> {
+        Self::sized("--pass-error", "6", 0x9A55 + seed)
+    }
+
+    /// The shift of `flag SIGMA_M[,LENGTH_M]`.
+    fn sized(flag: &str, length_m: &str, seed: u64) -> Option<Self> {
+        let given = std::env::args().skip_while(|a| a != flag).nth(1)?;
+        let (sigma, length) = given.split_once(',').unwrap_or((&given, length_m));
         let number = |v: &str| -> f64 {
             v.parse()
                 .ok()
                 .filter(|v| *v > 0.0)
-                .unwrap_or_else(|| panic!("--map-warp {given}: positive numbers"))
+                .unwrap_or_else(|| panic!("{flag} {given}: positive numbers"))
         };
-        let seed = value("--warp-seed").map_or(0, |v| v.parse().expect("--warp-seed K"));
         Some(Self::new(number(sigma), number(length), seed))
     }
 
@@ -222,6 +238,13 @@ impl Warp {
             north += (phase + b).cos();
         }
         p + Vec3::new(east, north, 0.0) * self.amplitude_m
+    }
+
+    /// `m`, off by the shift where it lies.
+    pub(crate) fn misplaced(&self, mut m: PointCloudMatch) -> PointCloudMatch {
+        let at = self.moved(Vec3::new(m.pose.x_m, m.pose.y_m, 0.0));
+        (m.pose.x_m, m.pose.y_m) = (at.x, at.y);
+        m
     }
 
     /// Says how far off the map is along `route` (RMS per axis).
@@ -1162,6 +1185,20 @@ mod tests {
             map_error: None,
             converged: true,
         }
+    }
+
+    #[test]
+    fn a_misplaced_match_keeps_its_heading_and_moves_by_the_warp() {
+        let warp = Warp::new(0.15, 6.0, 3);
+        let m = PointCloudMatch {
+            pose: Pose2d::new(10.0, 20.0, 0.3),
+            ..matched(0.5, 0.5)
+        };
+        let off = warp.misplaced(m);
+        let to = warp.moved(Vec3::new(10.0, 20.0, 0.0));
+        assert_eq!((off.pose.x_m, off.pose.y_m), (to.x, to.y));
+        assert_eq!(off.pose.yaw_rad, 0.3);
+        assert!((to.x - 10.0).hypot(to.y - 20.0) > 0.001);
     }
 
     #[test]

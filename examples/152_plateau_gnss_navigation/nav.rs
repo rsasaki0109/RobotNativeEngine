@@ -278,6 +278,7 @@ impl Localizer {
             innovations,
             last_fixed_s,
             pass,
+            own_error,
         } = state;
         let spread = match lidar3d::match_spread() {
             WhenToApply::Off => false,
@@ -302,6 +303,7 @@ impl Localizer {
         }
         let mut with_map_error = |m| {
             let m = lidar3d::with_wall_error(map, points, m);
+            let m = own_error.as_ref().map_or(m, |own| own.misplaced(m));
             if let Some(pass) = pass {
                 pass.matched(&m);
             }
@@ -384,6 +386,7 @@ impl Localizer {
                 let m = local().filter(|m| lidar3d::keeps_to(m, pose));
                 *last_fit = m.map(|m| m.fit_fraction);
                 if let Some(m) = m {
+                    let m = own_error.as_ref().map_or(m, |own| own.misplaced(m));
                     g.update_lidar_match(&m, t);
                 }
             }
@@ -512,10 +515,12 @@ struct MatchState {
     last_fixed_s: f64,
     /// What this pass sees of the map's offsets, with `--learn-map`.
     pass: Option<passes::PassRecorder>,
+    /// How far off this pass's matches are, with `--pass-error`.
+    own_error: Option<lidar3d::Warp>,
 }
 
 impl MatchState {
-    fn new(lidarloc: Option<lidar3d::Tracker>) -> Self {
+    fn new(lidarloc: Option<lidar3d::Tracker>, seed: u64) -> Self {
         Self {
             last_search_s: f64::NEG_INFINITY,
             last_global_s: f64::NEG_INFINITY,
@@ -527,6 +532,7 @@ impl MatchState {
             innovations: std::collections::VecDeque::new(),
             last_fixed_s: f64::NEG_INFINITY,
             pass: None,
+            own_error: lidar3d::Warp::of_pass(seed),
         }
     }
 
@@ -557,13 +563,13 @@ impl MatchState {
 }
 
 impl Lidar3dState {
-    fn new(seed: u64, lidarloc: Option<lidar3d::Tracker>) -> Self {
+    fn new(reseed: u64, cloud: Option<&lidar3d::Map3d>, options: &RunOptions) -> Self {
         Self {
-            rng: DeterministicRng::new(seed),
+            rng: DeterministicRng::new(0x3D_11DA ^ reseed),
             last_scan_s: f64::NEG_INFINITY,
             matching: MatchState {
                 pass: passes::PassRecorder::from_flag(),
-                ..MatchState::new(lidarloc)
+                ..MatchState::new(lidarloc(cloud, options), options.seed)
             },
             fog: lidar3d::FogDetector::default(),
             scans: 0,
@@ -1472,7 +1478,7 @@ pub(crate) fn run(
     let mut rng = DeterministicRng::new(0x5_1B_0A ^ reseed);
     // The 3D LiDAR draws from its own stream (the rest of the noise is the
     // same as with the planar slice).
-    let mut lidar3d_state = Lidar3dState::new(0x3D_11DA ^ reseed, lidarloc(cloud, &options));
+    let mut lidar3d_state = Lidar3dState::new(reseed, cloud, &options);
     let (mut truth, mut odom) = (start, start);
     let (record_period_s, stop_s) = recording(&options);
     let mut report = RunReport {
@@ -1665,7 +1671,7 @@ fn localizers(
     };
     let ghost = (options.ghost && options.lidar3d).then(|| Ghost {
         localizer: localizer(false),
-        matching: MatchState::new(lidarloc(cloud, options)),
+        matching: MatchState::new(lidarloc(cloud, options), options.seed),
     });
     (localizer(options.factor_graph), ghost)
 }

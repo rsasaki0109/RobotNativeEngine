@@ -1106,7 +1106,7 @@ of the scan that lies on the localizer's map. It is made with:
 ```bash
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
   --urbannav-lidar target/urbannav/shinjuku_scans.bin \
-  --mounting 9.34,-0.06,0.56,-0.89,0.543,-14.67,0.06 \
+  --mounting 9.34,-0.06,0.56,-0.89,0.461,-14.67,0.06,32 \
   --pointcloud-map --leafless-map --trunks --sim-vehicles 13 \
   --export-scans target/urbannav/export.bin --export-range 1660,150
 python3 examples/152_plateau_gnss_navigation/urbannav_lidar_frames.py \
@@ -1295,7 +1295,8 @@ see it. Two opposite ways would see it twice over. A clock off by `dt`
 shows up between visits the same way as `dt` times their difference in
 speed. All 262 usable revisits of this drive run the same way. So the
 self-consistency check fixes only the clock: forward offset
-+0.11 m + 0.032 s × (v′ − v), so the clock is right to 0.03 s. The yaw
++0.11 m + 0.032 s × (v′ − v), so the clock looked right to 0.03 s (it was
+0.08 s off and drifting: see "The clock" below). The yaw
 and lateral offset can then only come from the map. With them moved by
 the bias the PLATEAU matches showed from the true pose (yaw 8.63° to
 9.34°, left 0.31 to 0.56 m, clock +0.543 s, so `--mounting
@@ -1310,7 +1311,7 @@ the bias the PLATEAU matches showed from the true pose (yaw 8.63° to
 
 The bias goes and the matches tighten. The fit does not move at all.
 The mounting is now known to a few centimetres and a fraction of a
-degree, with the clock checked independently of any map. What is left
+degree (but not the clock). What is left
 of the gap is the world and the matcher, not the sensor's placement.
 The real scans fit the PLATEAU-and-2023 map at 0.18 against the
 simulation's 0.56. They fit their own street's map at 0.47. From 1 m and
@@ -1419,7 +1420,7 @@ one, cast at the same walls the map is made of, does.
 ```sh
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
   --urbannav-lidar target/urbannav/shinjuku_scans.bin \
-  --mounting 9.34,-0.06,0.56,-0.89,0.543,-14.67,0.06 \
+  --mounting 9.34,-0.06,0.56,-0.89,0.461,-14.67,0.06,32 \
   --pointcloud-map --leafless-map --trunks --survey-ground \
   --scan-step 2 --export-walls target/urbannav/walls.bin
 python3 examples/152_plateau_gnss_navigation/urbannav_walls.py target/urbannav/walls.bin
@@ -1579,7 +1580,7 @@ simulation, which lacks that error, it costs most of the gain (replays, RMSE):
 ```sh
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
   --urbannav-lidar target/urbannav/shinjuku_scans.bin \
-  --mounting 9.34,-0.06,0.56,-0.89,0.543,-14.67,0.06 \
+  --mounting 9.34,-0.06,0.56,-0.89,0.461,-14.67,0.06,32 \
   --pointcloud-map --leafless-map --trunks --sim-vehicles 13 --survey-ground \
   --wall-offsets 0.42 --scan-step 4 --export-matches target/urbannav/matches.csv
 python3 examples/152_plateau_gnss_navigation/urbannav_matches.py target/urbannav/matches.csv
@@ -1587,32 +1588,31 @@ python3 examples/152_plateau_gnss_navigation/urbannav_matches.py target/urbannav
 
 **Where the other 0.3 m comes from (`--by-part`).** Each part of a scan is then
 matched on its own too, from the true pose (every eighth scan, 257; off per
-axis, RMS; all returns 0.34 m):
+axis, RMS; all returns 0.33 m; from here on with the clock corrected, below):
 
 | Real returns | Off |
 |------|------|
-| without what the leaves', trunks', low or high cloud's beams return, each | 0.34-0.35 m |
-| without those whose beams should end on a building | 0.32 m |
+| without what the leaves', trunks', low or high cloud's beams return, each | 0.33-0.34 m |
+| without those whose beams should end on a building | 0.29 m |
 | without those 1 m or more nearer than the static world | 0.29 m |
-| only those whose beams should end on a building (and the ground) | 0.49 m |
-| only those whose beams should end on the point cloud (and the ground) | 0.32 m |
+| only those whose beams should end on a building (and the ground) | 0.51 m |
+| only those whose beams should end on the point cloud (and the ground) | 0.29 m |
 
 No one thing causes it, and what the map lacks is a small part. But parts with
 no such return in common are off the same way:
 
 | Shared error per axis | Real | Simulated |
 |------|------|------|
-| buildings and point cloud | 0.28 m (0.24 to 0.32) | -0.02 m (-0.06 to 0.05) |
-| the same, best agreement instead of a match (`--by-consensus`, 128 scans) | 0.24 m (0.17 to 0.29) | 0.04 m (-0.03 to 0.07) |
+| buildings and point cloud | 0.26 m (0.22 to 0.30) | -0.02 m (-0.06 to 0.05) |
+| the same, best agreement instead of a match (`--by-consensus`, 128 scans, old clock) | 0.24 m (0.17 to 0.29) | 0.04 m (-0.03 to 0.07) |
 
-That is about the whole 0.3 m. The simulation, with the same matcher and beams,
+That is most of the 0.3 m. The simulation, with the same matcher and beams,
 has none of it, so it is not how the matching is done. The second row looks for
 the pose where most of the scan lies within a decimetre of the map, so that a
 fence or parked cars along one kerb should not pull it, and the shift stays.
 PLATEAU and the point cloud thus largely agree with each other there, and the
 drive's reference track with neither. The shift goes with the place: on two
-visits within 2 m, 11 to 30 minutes apart, it correlates at 0.71 (0.85
-between places that far apart on one visit), and it averages under 0.1 m over
+visits within 2 m, 11 to 30 minutes apart, it correlates at 0.73, and it averages under 0.1 m over
 the drive, so it is no constant offset between datums or of the mounting.
 
 **The maps are off, not the track (`--rtk`).** RTK on the drive's own u-blox
@@ -1621,13 +1621,13 @@ data needs neither the reference track nor a map. `--urbannav-rtk DIR --real
 sets them against the matches of the same moments (every scan, 5 Hz with
 `--base-hold 1 --beidou`, 3,843 fixed solutions):
 
-| Scans with an RTK fix (809 of 2,055, 64 stretches of 20 s) | |
+| Scans with an RTK fix (810 of 2,055, 64 stretches of 20 s) | |
 |------|------|
-| matches off the track, per axis | 0.27 m (0.36 m elsewhere) |
-| share of that by which RTK is off the track the same way (1: the track, 0: the maps) | 0.03 (-0.01 to 0.06) |
-| where a match is over 0.3 m off (360 scans): RTK off the track, median | 0.05 m |
-| the same: RTK off the match, median | 0.48 m |
-| buildings and point cloud, shared error (every eighth scan) | 0.23 m (0.18 to 0.27) |
+| matches off the track, per axis | 0.25 m (0.34 m elsewhere) |
+| share of that by which RTK is off the track the same way (1: the track, 0: the maps) | 0.04 (-0.00 to 0.09) |
+| where a match is over 0.3 m off (325 scans): RTK off the track, median | 0.06 m |
+| the same: RTK off the match, median | 0.45 m |
+| buildings and point cloud, shared error (every eighth scan) | 0.20 m (0.15 to 0.25) |
 
 RTK sides with the track, there too where the matches are far off and where
 both maps share the shift. So a robot has this error: its GNSS and its LiDAR
@@ -1639,19 +1639,42 @@ difference is taken out, the base's position being known only through the track;
 and the track's makers had the same satellites. Why two surveys share the shift
 is not known; one may have been aligned to the other.
 
+**The clock.** A clock that is off by `dt` puts every match `dt` × speed ahead,
+which no map does. The real ones showed just that: no error along the street
+standing, 0.34 m behind at 9-12 m/s, and the simulated ones, with the same beams
+and matcher, none. UrbanNav's scans carry the recording computer's time, not GPS
+time, and the error also changed along the drive. `urbannav_matches.py` now fits
+both on an export of every scan, and `--mounting` takes the drift as an eighth
+value, in ppm about the middle of the drive. It takes two rounds, since a match is
+drawn towards the pose it starts from: moving that along the street moved the
+match by about half as much. (So all errors measured from the true pose are, if
+anything, understated.)
+
+| Clock | Matches ahead of the truth | All scans, per axis | Over 6 m/s |
+|------|------|------|------|
+| 0.543 s | -35 ms × speed, +14 ppm | 0.33 m | 0.37 m |
+| 0.461 s, 32 ppm | +3 ms × speed (-4 to 11), -2 ppm | 0.31 m | 0.29 m |
+
+So some of what was put down to the maps here was the clock. It was a small
+part of the shift: that goes from 0.28 to 0.26 m, and RTK still sides with the
+track. But the difference between two visits falls from 0.32 to 0.27 m per axis.
+The tables before "Where the other 0.3 m comes from" were made with the old clock
+(the commands have the new one); the walls' 0.42 m comes from pairs of walls in
+one scan, which it moves alike.
+
 **A map that is off as a whole (`--map-warp SIGMA_M[,LENGTH_M]`).** The
 simulation takes that in as a smooth random shift of the whole 3D map, walls
 and point cloud alike, while the world stays where it is. What the buildings'
 matches at one place share with the point cloud's at another says how far it
-reaches: about the same up to 30 m, a third at 40 m, nothing by 100 m. That is
+reaches: about the same up to 30 m, half at 40 m, little by 100 m. That is
 0.27 m per axis with a correlation of `exp(-d²/2·30²)`, the default length.
 `--warp-seed K` draws another. Along the UrbanNav drive, with
 `--wall-offsets 0.42`:
 
 | | Real | Simulated, walls only | Simulated, walls and warp |
 |------|------|------|------|
-| matches off the truth, median / RMS | 0.36 / 0.47 m | 0.15 / 0.24 m | 0.36 / 0.42 m |
-| buildings and point cloud, shared per axis | 0.28 m | -0.02 m | 0.22 m |
+| matches off the truth, median / RMS | 0.35 / 0.46 m | 0.15 / 0.24 m | 0.36 / 0.42 m |
+| buildings and point cloud, shared per axis | 0.26 m | -0.02 m | 0.22 m |
 | share of the scan on the map, median | 0.25 | 0.49 | 0.48 |
 
 The errors are now as large as the real ones; the size and length were
@@ -1677,7 +1700,7 @@ but keeps the claim honest where the walls alone do not (26 % and 13 %).
 **Learning where the map is off (`--learn-map FILE`, `--learnt-map
 FILE[,FILE...]`).** `--wall-error 0.42,0.3` only knows that the map is off.
 Which way it is off at a place comes back on every pass (correlation 0.96-0.98
-between two simulated ones, whose map stays put by construction; 0.71 on the
+between two simulated ones, whose map stays put by construction; 0.73 on the
 real drive's revisits), so it can be learnt. `--learn-map` writes what a run saw,
 every 2 m: its matches, its RTK fixes and its wheels, never a true pose.
 `--learnt-map` takes such files, works out the offset everywhere along them
@@ -1711,7 +1734,7 @@ were chosen on the first draws; it assumes the shift's length (30 m) that the
 simulation was given. One noise seed each.
 
 The last column is the default since the real drive (next) showed that part of a
-match's error is a pass's own and does not come back. The simulation has no such
+match's error is a pass's own and does not come back. These runs have no such
 part, so allowing for it costs a fifth to a third of the gain in Nishi-Shinjuku
 and the park.
 
@@ -1723,11 +1746,11 @@ fixes, and foretells how far off the scans there will be:
 
 | Off the reference track, per axis | Before | Learnt offset subtracted | Claimed | Outside 99.7 % |
 |------|------|------|------|------|
-| all of the error taken as the map's | 0.27 m | 0.24 m | 0.19 m | 16 % |
-| 0.15 m of it taken as the pass's own (`pass_sigma_m`, the default) | 0.27 m | 0.23 m | 0.28 m | 1 % |
+| all of the error taken as the map's | 0.27 m | 0.23 m | 0.19 m | 16 % |
+| 0.15 m of it taken as the pass's own (`pass_sigma_m`, the default) | 0.27 m | 0.23 m | 0.28 m | 0 % |
 
 So it helps on the real drive too, but by a fifth (left over off: 0.82, 95 %
-interval 0.68 to 0.99), not by half, and one short stretch (10 scans) got worse.
+interval 0.68 to 0.98), not by half, and one short stretch (10 scans) got worse.
 Taking over the offset of the nearest earlier scan makes it worse (0.31 m): what
 the two visits do not share is at least as large as what they do. The 0.15 m was chosen on these
 same stretches, and only the honest claim depends on it. The limits: one earlier
@@ -1739,6 +1762,50 @@ with a wheel-like error put on it (five draws).
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
   --urbannav-revisits target/urbannav/matches.csv --rtk target/urbannav/solutions.csv
 ```
+
+**What one pass has to itself (`--pass-error SIGMA_M[,LENGTH_M]`).** Two visits
+to a place, 2 to 30 minutes apart, differ by 0.27 m per axis on the real drive
+(143 pairs within 5 m), so each has 0.19 m of its own. The simulated scans, whose
+traffic differs too, have 0.07 m. Matched part by part (`--by-part
+--revisits-only`), a visit's own error is:
+
+| Returns | Real | Simulated |
+|------|------|------|
+| all | 0.19 m (0.15 to 0.23) | 0.07 m |
+| without those 1 m or more nearer than the static world (vehicles, people) | 0.17 m (0.14 to 0.20) | 0.07 m |
+| without those nearer or beyond it | 0.16 m (0.13 to 0.18) | 0.07 m |
+| without the trunks', the leaves' or the low cloud's, each | 0.21 m | 0.07-0.11 m |
+
+So what stands there on one visit only (parked and passing vehicles, people)
+is a part, about a third of the variance, and no one class of what is mapped
+explains the rest. How far to the side the other visit was matters little (0.18 m
+within 1.5 m, 0.20 m at 3-5 m). Halves of a scan with no beam in common share 0.11 m of it,
+so that much moves the scan as a whole; the reference track's own error may be in
+there (RTK, on the 24 pairs with a fix both times, differs from it by 0.14 m a
+visit, its own noise included). The rest is unexplained. It changes
+fast: half is gone after some 6 m, all but 0.08 m after 10 m.
+
+That is too short to put in as a warp of the map, which a scan would average
+out, so `--pass-error` adds it to the matches: a smooth random shift along the
+way (6 m long), drawn anew with each `--first-seed`. The localizer is not told.
+0.15 m is at the low end of what the real drive shows (0.18 m on top of the
+simulation's own). The four-pass experiment above, with it:
+
+| Area, draw | Nothing learnt | Four passes | Without `--pass-error`: nothing learnt, four passes |
+|------|------|------|------|
+| Nishi-Shinjuku, 1 | 0.32 / 0.80 m, 1 % | 0.25 / 0.62 m, 2 % | 0.35, 0.18 m |
+| Nishi-Shinjuku, 2 | 0.24 / 0.71 m, 2 % | 0.18 / 0.54 m, 3 % | 0.28, 0.19 m |
+| Shibuya, 1 | 0.29 / 0.74 m, 6 % | 0.22 / 0.56 m, 5 % | 0.21, 0.23 m |
+| Central Park, 1 | 0.15 / 0.57 m, 2 % | 0.10 / 0.45 m, 1 % | 0.22, 0.11 m |
+
+Learning now takes a quarter off the error (mean of the four, 0.25 to 0.19 m)
+where it took a third (0.27 to 0.18 m): nearer to the fifth it takes off the
+matches of the real drive. One noise seed each, so a single row says little (the
+park's first column fell). Over the 16 runs without a learnt map that both sets
+have (four passes, four draws), the error rises from 0.24 to 0.28 m RMSE and the
+time outside the claimed 99.7 % ellipse from 3 to 5 % (16 % in the worst run), with
+`--wall-error 0.42,0.3` unchanged. All 24 runs reach the goal without a safety
+stop, at least 2.1 m clear, at most 1.35 m off.
 
 Add `--by-part` (and `--by-consensus`, slow: use `--scan-step 16`) to the export
 above, or export every scan (`--scan-step 1`) for the revisits;
@@ -3347,7 +3414,7 @@ needs the drive's `lidar.bag`:
 python3 examples/152_plateau_gnss_navigation/urbannav_lidar.py Tokyo_Data/Shinjuku/lidar.bag \
     target/urbannav/flight_scans.bin --start 1770 --every 0.1 --stride 1 --limit 440
 $run --urbannav-lidar target/urbannav/flight_scans.bin \
-    --mounting 9.34,-0.06,0.56,-0.89,0.543,-14.67,0.06 \
+    --mounting 9.34,-0.06,0.56,-0.89,0.461,-14.67,0.06,32 \
     --pointcloud-map --leafless-map --trunks --sim-vehicles 13 \
     --export-scans target/urbannav/flight.bin --export-range 0,440 --export-reach 60
 flight="python3 examples/152_plateau_gnss_navigation/urbannav_lidar_flight.py target/urbannav/flight.bin"

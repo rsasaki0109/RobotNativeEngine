@@ -9,7 +9,9 @@ walls and cloud and the rest that explain them best, and how often the truth lie
 outside the 99.7 % ellipse. With `--by-part` in the export it adds how far each
 part of the scans is off on its own and the error that parts without a point in
 common share; with every scan exported, whether the error comes back when the
-drive does. `--rtk` takes the RTK solutions of the drive's own receiver
+drive does, and whether the scans' clock is right (an error ahead that grows
+with the speed); with `--by-part --revisits-only`, how much of each part's error
+is one visit's own. `--rtk` takes the RTK solutions of the drive's own receiver
 (`--urbannav-rtk DIR --real --export-solutions OUT`) and says whether they side
 with the reference track or with the matches. Needs numpy.
 """
@@ -156,6 +158,55 @@ def revisits(m, within_m=2.0, after_s=120.0):
     return d[i], d[j]
 
 
+def own_parts(kinds):
+    """Prints how much of each part's error differs between a visit and the
+    last one within 5 m, over two minutes before: the visit's own. Over the
+    root of two, it is one visit's. Needs `--by-part --revisits-only`."""
+    of = {k: dict(zip(m["tow_s"], np.stack([m["dx"], m["dy"]], 1))) for k, m in kinds.items()}
+    m = kinds["real"]
+    t, x, y = m["tow_s"], m["x"], m["y"]
+    pairs = []
+    for i in range(len(t)):
+        far = np.hypot(x - x[i], y - y[i])
+        c = np.flatnonzero((t[i] - t > 120) & (far < 5))
+        if len(c):
+            pairs.append((t[i], t[c[np.argmin(far[c])]]))
+    if len(pairs) < 100 or len(pairs) < len(t) / 3:
+        return
+    print("a visit's own error, per axis (it differs from the last visit's by root two of it):")
+    for k, off in of.items():
+        two = [(off[i], off[j]) for i, j in pairs if i in off and j in off]
+        d = np.array([a - b for a, b in two if max(np.hypot(*a), np.hypot(*b)) < 1.5])
+        own = lambda v: np.sqrt(np.mean(v ** 2) / 2)
+        groups = np.array_split(np.arange(len(d)), max(len(d) // 10, 2))
+        rng = np.random.default_rng(0)
+        lo, hi = np.percentile([own(d[np.concatenate([groups[g] for g in rng.integers(len(groups), size=len(groups))])])
+                                for _ in range(400)], [2.5, 97.5])
+        print(f"  {k}: {own(d):.2f} m ({lo:.2f} to {hi:.2f}), {len(d)} pairs")
+
+
+def with_clock(name, m):
+    """Prints how the error along the car's heading grows with its speed: a
+    clock off by so many seconds, which no map can cause. Needs every scan."""
+    t, at = m["tow_s"], np.stack([m["x"], m["y"]], 1)
+    if np.median(np.diff(t)) > 1.5:
+        return
+    speed = np.hypot(*(np.gradient(at, axis=0) / np.gradient(t)[:, None]).T)
+    ahead = m["dx"] * np.cos(m["yaw"]) + m["dy"] * np.sin(m["yaw"])
+    minutes = (t - 282340.0) / 60
+    x = np.stack([np.ones(len(t)), speed, speed * minutes], 1)
+    fit = lambda k: np.linalg.lstsq(x[k], ahead[k], rcond=None)[0]
+    blocks = np.unique(t // 60, return_inverse=True)[1]
+    groups = [np.flatnonzero(blocks == k) for k in range(blocks.max() + 1)]
+    rng = np.random.default_rng(0)
+    draws = np.array([fit(np.concatenate([groups[k] for k in rng.integers(len(groups), size=len(groups))]))
+                      for _ in range(400)])
+    (_, clock, drift), (low, high) = fit(slice(None)), np.percentile(draws, [2.5, 97.5], axis=0)
+    print(f"{name}: ahead of the truth by {1e3 * clock:+.0f} ms x speed ({1e3 * low[1]:+.0f} to "
+          f"{1e3 * high[1]:+.0f}) mid-drive, changing by {1e6 * drift / 60:+.0f} ppm "
+          f"({1e6 * low[2] / 60:+.0f} to {1e6 * high[2] / 60:+.0f}): add both to the clock of --mounting")
+
+
 def with_rtk(kinds, path, clock_s):
     """Prints whether RTK fixed solutions side with the track or the matches."""
     with open(path, newline="") as f:
@@ -205,7 +256,7 @@ def main():
     p.add_argument("--wall-error", type=float, default=0.42, help="wall offset, m")
     p.add_argument("--rest", type=float, default=0.03, help="error of the rest, m")
     p.add_argument("--rtk", help="solutions of --export-solutions")
-    p.add_argument("--clock", type=float, default=0.543, help="the scans' clock, s (--mounting)")
+    p.add_argument("--clock", type=float, default=0.461, help="the scans' clock, s (--mounting)")
     a = p.parse_args()
     with open(a.matches, newline="") as f:
         rows = list(csv.DictReader(f))
@@ -220,6 +271,7 @@ def main():
         used = m["usable"] > 0
         if 30 <= used.sum() < len(used):
             report(f"{kind}, usable", {k: v[used] for k, v in m.items()}, a.wall_error, a.rest)
+        with_clock(kind, m)
     others = [k for k in kinds if k not in ("real", "simulated")]
     if others:
         print("parts of the scans on their own, off per axis (RMS):")
@@ -230,6 +282,8 @@ def main():
             if of + one in kinds and of + two in kinds:
                 shared(f"{of}{one} / {two}", *both(kinds[of + one], kinds[of + two]), 8)
     shared("two visits within 2 m", *revisits(kinds["real"]), 10)
+    if others:
+        own_parts(kinds)
     if a.rtk:
         with_rtk(kinds, a.rtk, a.clock)
 

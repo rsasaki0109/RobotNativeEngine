@@ -142,12 +142,27 @@ struct Mounting {
     offset_m: Vec3,
     /// Whether the decoded azimuths run the other way.
     mirrored: bool,
-    /// Seconds added to the scans' stamps to put them on GPS time.
+    /// Seconds added to the scans' stamps to put them on GPS time, at
+    /// [`DRIVE_MIDDLE_S`].
     dt_s: f64,
+    /// How much that grows, seconds per second: the recording computer's
+    /// clock was not kept on GPS time.
+    drift: f64,
     /// The sensor's own roll and pitch on the car, radians (right side
     /// down and nose up positive, about the sensor's axes before `yaw_rad`):
     /// the drive's VLP-32C is mounted pitched about 15° nose down.
     tilt_rad: (f64, f64),
+}
+
+/// The middle of the Shinjuku drive, GPS seconds of the week.
+const DRIVE_MIDDLE_S: f64 = 282_340.0;
+
+impl Mounting {
+    /// The scan's stamp in GPS seconds of the week.
+    fn gps_s(&self, scan: &Scan) -> f64 {
+        let stamp = scan.unix_s - GPS_WEEK_START_UNIX_S;
+        stamp + self.dt_s + self.drift * (stamp - DRIVE_MIDDLE_S)
+    }
 }
 
 /// One beam of a placed scan, in the level sensor frame of the scan's
@@ -209,7 +224,7 @@ fn sensor_at(
 /// Places `scan` (its header stamp taken as the end of the revolution)
 /// at the reference, each firing column at its own time.
 fn place(city: &PlateauCity, refs: &[Reference], scan: &Scan, mount: Mounting) -> Option<Placed> {
-    let end = scan.unix_s - GPS_WEEK_START_UNIX_S + mount.dt_s;
+    let end = mount.gps_s(scan);
     let (at, yaw, _, _) = sensor_at(city, refs, end, mount)?;
     let columns = (scan.beams.len() / 32).max(1);
     let mut beams = Vec::with_capacity(scan.beams.len());
@@ -592,6 +607,7 @@ fn calibrate(
         offset_m: Vec3::new(0.0, 0.0, 0.0),
         mirrored: false,
         dt_s: 0.0,
+        drift: 0.0,
         tilt_rad,
     };
     let mut score = facade_agreement(city, refs, &sample, mount);
@@ -706,7 +722,7 @@ fn match_height(
         .iter()
         .step_by(10)
         .filter_map(|scan| {
-            let t = scan.unix_s - GPS_WEEK_START_UNIX_S + mount.dt_s;
+            let t = mount.gps_s(scan);
             let (at, ..) = sensor_at(city, refs, t, mount)?;
             Some(at.z - city.ground_m(at.x, at.y))
         })
@@ -1016,32 +1032,33 @@ fn corridor_map(
 
 /// `--mounting YAW_DEG,FORWARD_M,LEFT_M,UP_M,CLOCK_S`: a mounting fitted
 /// before, instead of fitting it again.
-/// `--mounting yaw,forward,left,up,clock[,pitch,roll]` (degrees, meters,
-/// seconds); without the last two, the sensor's tilt is `tilt_rad`.
+/// `--mounting yaw,forward,left,up,clock[,pitch,roll[,drift]]` (degrees, meters,
+/// seconds, and parts per million the clock drifts); without pitch and roll, the
+/// sensor's tilt is `tilt_rad`.
 fn mounting_flag(tilt_rad: (f64, f64)) -> Option<Mounting> {
-    let v: Vec<f64> = std::env::args()
-        .skip_while(|a| a != "--mounting")
-        .nth(1)?
-        .split(',')
-        .filter_map(|x| x.parse().ok())
-        .collect();
-    match v[..] {
-        [yaw, forward, left, up, clock] => Some(Mounting {
-            yaw_rad: yaw.to_radians(),
-            offset_m: Vec3::new(forward, left, up),
-            mirrored: false,
-            dt_s: clock,
-            tilt_rad,
-        }),
-        [yaw, forward, left, up, clock, pitch, roll] => Some(Mounting {
-            yaw_rad: yaw.to_radians(),
-            offset_m: Vec3::new(forward, left, up),
-            mirrored: false,
-            dt_s: clock,
-            tilt_rad: (roll.to_radians(), pitch.to_radians()),
-        }),
-        _ => None,
-    }
+    let given = std::env::args().skip_while(|a| a != "--mounting").nth(1)?;
+    mounting_from(&given, tilt_rad)
+}
+
+/// The mounting written as `--mounting` takes it.
+fn mounting_from(given: &str, tilt_rad: (f64, f64)) -> Option<Mounting> {
+    let v: Vec<f64> = given.split(',').filter_map(|x| x.parse().ok()).collect();
+    let (tilt_rad, drift_ppm) = match v[..] {
+        [_, _, _, _, _] => (tilt_rad, 0.0),
+        [.., pitch, roll] if v.len() == 7 => ((roll.to_radians(), pitch.to_radians()), 0.0),
+        [.., pitch, roll, drift] if v.len() == 8 => {
+            ((roll.to_radians(), pitch.to_radians()), drift)
+        }
+        _ => return None,
+    };
+    Some(Mounting {
+        yaw_rad: v[0].to_radians(),
+        offset_m: Vec3::new(v[1], v[2], v[3]),
+        mirrored: false,
+        dt_s: v[4],
+        drift: drift_ppm * 1.0e-6,
+        tilt_rad,
+    })
 }
 
 /// `--drive-half 1|2`: judges the first or the second half of the drive
@@ -1528,7 +1545,7 @@ impl Street {
 
 /// The sensor's horizontal speed at the scan, m/s.
 fn sensor_speed(city: &PlateauCity, refs: &[Reference], scan: &Scan, mount: Mounting) -> f64 {
-    let t = scan.unix_s - GPS_WEEK_START_UNIX_S + mount.dt_s;
+    let t = mount.gps_s(scan);
     match (
         sensor_at(city, refs, t - 0.5, mount),
         sensor_at(city, refs, t + 0.5, mount),
@@ -1644,14 +1661,15 @@ impl Revisits {
             (e, l) = (-a / 2.0, -median(&self.opposite, 1) / 2.0);
         }
         println!(
-            "  so: --mounting {:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2}",
+            "  so: --mounting {:.2},{:.2},{:.2},{:.2},{:.3},{:.2},{:.2},{:.1}",
             mount.yaw_rad.to_degrees(),
             mount.offset_m.x - e,
             mount.offset_m.y - l,
             mount.offset_m.z,
             mount.dt_s - dt,
             mount.tilt_rad.1.to_degrees(),
-            mount.tilt_rad.0.to_degrees()
+            mount.tilt_rad.0.to_degrees(),
+            mount.drift * 1.0e6
         );
     }
 }
@@ -1890,8 +1908,36 @@ fn parts(city: &PlateauCity, s: &Placed, simulated: bool) -> Vec<(String, Vec<Ve
     parts
 }
 
-/// `--export-matches OUT [--scan-step N] [--by-part]`: how far off the real and the
-/// simulated scans' matches from the true pose are, and how far walls a metre
+/// The scans where the drive passes twice: within 5 m of one taken over two
+/// minutes before or after, thinned to one every 2 m.
+fn revisited<'a>(
+    city: &PlateauCity,
+    refs: &[Reference],
+    scans: &[&'a Scan],
+    mount: Mounting,
+) -> Vec<&'a Scan> {
+    let mut placed: Vec<(&Scan, Vec3)> = Vec::new();
+    for scan in scans {
+        if let Some((at, ..)) = sensor_at(city, refs, mount.gps_s(scan), mount) {
+            if placed.last().is_none_or(|(_, p)| (at - *p).length() >= 2.0) {
+                placed.push((scan, at));
+            }
+        }
+    }
+    let twice = |(scan, at): &(&Scan, Vec3)| {
+        placed.iter().any(|(other, p)| {
+            (other.unix_s - scan.unix_s).abs() > 120.0 && (p.x - at.x).hypot(p.y - at.y) < 5.0
+        })
+    };
+    placed
+        .iter()
+        .filter(|s| twice(s))
+        .map(|(scan, _)| *scan)
+        .collect()
+}
+
+/// `--export-matches OUT [--scan-step N] [--by-part] [--revisits-only]`: how
+/// far off the real and the simulated scans' matches from the true pose are, and how far walls a metre
 /// out, and the sides of the point cloud's columns, would put them
 /// ([`rne_slam::PointCloudMap::offset_error`]), for
 /// `urbannav_matches.py`. A CSV line per match.
@@ -1904,7 +1950,12 @@ fn export_matches(
     map: &rne_slam::PointCloudMap,
     out: &Path,
 ) -> Result<(), String> {
-    let scans: Vec<&Scan> = scans.iter().step_by(scan_step()).copied().collect();
+    let scans = if std::env::args().any(|a| a == "--revisits-only") {
+        revisited(city, refs, scans, mount)
+    } else {
+        scans.to_vec()
+    };
+    let scans: Vec<&Scan> = scans.into_iter().step_by(scan_step()).collect();
     let by_consensus = std::env::args().any(|a| a == "--by-consensus");
     let by_part = std::env::args().any(|a| a == "--by-part");
     let lines = |scan: &&Scan| {
@@ -2225,6 +2276,21 @@ mod tests {
             pitch_deg: 0.0,
             heading_deg,
         }
+    }
+
+    #[test]
+    fn a_mounting_s_clock_drifts_about_the_middle_of_the_drive() {
+        let steady = mounting_from("9,0,0.5,-0.9,0.5,-14,0.1", (0.0, 0.0)).expect("7 values");
+        let drifting = mounting_from("9,0,0.5,-0.9,0.5,-14,0.1,32", (0.0, 0.0)).expect("8 values");
+        let after = |s: f64| Scan {
+            unix_s: GPS_WEEK_START_UNIX_S + DRIVE_MIDDLE_S + s,
+            beams: Vec::new(),
+        };
+        let clock = |m: &Mounting, s: f64| m.gps_s(&after(s)) - DRIVE_MIDDLE_S - s;
+        assert!((clock(&steady, 1000.0) - 0.5).abs() < 1.0e-5);
+        assert!((clock(&drifting, 0.0) - 0.5).abs() < 1.0e-5);
+        assert!((clock(&drifting, 1000.0) - 0.532).abs() < 1.0e-5);
+        assert!(mounting_from("9,0,0.5", (0.0, 0.0)).is_none());
     }
 
     #[test]
