@@ -7,7 +7,7 @@
 //! localizer's own estimate instead, as a run does (minutes), and `--replay-log
 //! FILE` writes what each scan did to it.
 
-use super::{build_localizer, Localizer, MapError, RunOptions, ScanWorld, DT_S};
+use super::{build_localizer, Localizer, MapError, RunOptions, ScanWorld, CLAIM_CHI_SQUARE, DT_S};
 use crate::lidar3d;
 use crate::plateau::PlateauCity;
 use rne_math::Vec3;
@@ -329,9 +329,12 @@ fn log_scan(
     truth: Pose2d,
     localizer: &Localizer,
     m: Option<&PointCloudMatch>,
+    fix: [f64; 4],
 ) {
     let e = localizer.pose();
-    let claimed_m = localizer.claim(truth).map_or(f64::NAN, |c| c.0);
+    let (claimed_m, chi_square) = localizer
+        .claim(truth)
+        .map_or((f64::NAN, f64::NAN), |c| (c.0, c.1));
     let mut row = vec![t, truth.x_m, truth.y_m, truth.yaw_rad];
     row.extend([e.x_m, e.y_m, e.yaw_rad, claimed_m]);
     row.extend(m.map_or([f64::NAN; 9], |m| {
@@ -348,6 +351,8 @@ fn log_scan(
             f64::from(u8::from(lidar3d::acceptable_from(m, e))),
         ]
     }));
+    row.push(chi_square);
+    row.extend(fix);
     let row: Vec<String> = row.iter().map(|v| format!("{v:.5}")).collect();
     writeln!(log, "{}", row.join(",")).expect("--replay-log");
 }
@@ -359,19 +364,21 @@ fn replay(
     trace: &Trace,
     matches: &[(Pose2d, Option<PointCloudMatch>)],
     (mut localizer, wall_sigma_m): (Localizer, f64),
-    live: Live,
+    (live, own): (Live, Option<&lidar3d::Warp>),
     mut log: Option<std::io::BufWriter<std::fs::File>>,
 ) -> Outcome {
     let mut matches = matches.iter();
     let mut outcome = Outcome::default();
     let mut tick = 0_usize;
+    // The solution since the last scan: where, its kind, and whether fused.
+    let mut last_fix = [f64::NAN; 4];
     let mut truth = trace.start;
     let judge = |l: &Localizer, truth: Pose2d, o: &mut Outcome| {
         let Localizer::Hybrid(h) = l else { return };
         let p = h.pose();
         o.errors.push((p.x_m - truth.x_m).hypot(p.y_m - truth.y_m));
-        let (claimed_m, outside) = l.claim(truth).expect("a hybrid");
-        o.outside += usize::from(outside);
+        let (claimed_m, chi_square) = l.claim(truth).expect("a hybrid");
+        o.outside += usize::from(chi_square > CLAIM_CHI_SQUARE);
         o.claimed_m += claimed_m;
         o.dead_reckoning += usize::from(h.source() == rne_slam::LocalizationSource::DeadReckoning);
     };
@@ -388,6 +395,10 @@ fn replay(
             }
             Event::Gnss(fix, heading) => {
                 let d = localizer.update_gnss(fix.as_ref(), heading.as_ref(), t);
+                if let Some(f) = fix {
+                    let fused = f64::from(u8::from(d == Some(GnssDecision::Fused)));
+                    last_fix = [f.x_m, f.y_m, f64::from(f.kind as u8), fused];
+                }
                 if let (Some(GnssDecision::Fused), Some(f)) = (d, fix) {
                     outcome.fused_fixes += 1;
                     let off = (f.x_m - truth.x_m).hypot(f.y_m - truth.y_m);
@@ -403,8 +414,10 @@ fn replay(
                     Some((city, map)) => match_from(points, from, city, map),
                     None => from_truth,
                 };
+                let raw = raw.map(|m| own.map_or(m, |own| own.misplaced(m)));
                 if let Some(log) = &mut log {
-                    log_scan(log, t, truth, &localizer, raw.as_ref());
+                    log_scan(log, t, truth, &localizer, raw.as_ref(), last_fix);
+                    last_fix = [f64::NAN; 4];
                 }
                 let m = raw.map(|mut m| {
                     m.map_error = m.map_error.map(|e| scaled(e, wall_sigma_m));
@@ -422,8 +435,8 @@ fn replay(
     outcome
 }
 
-/// `--variants` as `SIGMA_M:YAW_RAD:CORRELATION_M:PROCESS[:WALL_SIGMA_M]`
-/// separated by commas.
+/// `--variants` as `SIGMA_M:YAW_RAD:CORRELATION_M:PROCESS[:WALL_SIGMA_M
+/// [:GNSS_SIGMA_M:GNSS_S]]` separated by commas.
 fn variants() -> Vec<MapError> {
     std::env::args()
         .skip_while(|a| a != "--variants")
@@ -438,6 +451,10 @@ fn variants() -> Vec<MapError> {
                 correlation_m: v[2],
                 process_m2_s: v[3],
                 wall_sigma_m: v.get(4).copied().unwrap_or(0.0),
+                gnss: (
+                    v.get(5).copied().unwrap_or(0.0),
+                    v.get(6).copied().unwrap_or(0.0),
+                ),
             }
         })
         .collect()
@@ -452,7 +469,7 @@ fn log_file(k: usize) -> Option<std::io::BufWriter<std::fs::File>> {
     let path = format!("{path}.{k}");
     let file = std::fs::File::create(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let mut log = std::io::BufWriter::new(file);
-    let names = "t,x,y,yaw,ex,ey,eyaw,sigma,mx,my,myaw,fit,inliers,cxx,cxy,cyy,taken";
+    let names = "t,x,y,yaw,ex,ey,eyaw,sigma,mx,my,myaw,fit,inliers,cxx,cxy,cyy,taken,chi2,fx,fy,fkind,fused";
     writeln!(log, "{names}").expect("--replay-log");
     Some(log)
 }
@@ -468,6 +485,7 @@ pub(crate) fn run(
     let world = ScanWorld::new(city, route, &options);
     let variants = variants();
     let live = crate::flags::args().any(|a| a == "--live-matches");
+    let own = lidar3d::Warp::of_pass(options.seed);
     for path in traces {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let trace = parse(&bytes).ok_or_else(|| format!("{}: cut short", path.display()))?;
@@ -490,7 +508,7 @@ pub(crate) fn run(
                     );
                     let log = log_file(k);
                     let live = live.then_some((city, map));
-                    let mut o = replay(&trace, &matches, (localizer, v.wall_sigma_m), live, log);
+                    let mut o = replay(&trace, &matches, (localizer, v.wall_sigma_m), (live, own.as_ref()), log);
                     let n = o.errors.len().max(1) as f64;
                     let worst = o
                         .errors
@@ -501,9 +519,9 @@ pub(crate) fn run(
                     let rmse = (o.errors.iter().map(|e| e * e).sum::<f64>() / n).sqrt();
                     o.errors.sort_by(f64::total_cmp);
                     let line = format!(
-                        "    {:.2} m {:.4} rad {:4.0} m {:.4} m2/s, walls {:.2} m: RMSE {rmse:.3} m, p95 {:.2}, max {:.2} (at {worst:.0} s); \
+                        "    {:.2} m {:.4} rad {:4.0} m {:.4} m2/s, walls {:.2} m, GNSS {:.2} m {:.0} s: RMSE {rmse:.3} m, p95 {:.2}, max {:.2} (at {worst:.0} s); \
                          claims {:.2} m, truth outside 99.7 % {:.0} % of the time; {} fixes fused, the worst {:.2} m off (at {:.0} s), {:.0} s dead reckoning; odometry scale {:.4}",
-                        v.sigma_m, v.yaw_sigma_rad, v.correlation_m, v.process_m2_s, v.wall_sigma_m,
+                        v.sigma_m, v.yaw_sigma_rad, v.correlation_m, v.process_m2_s, v.wall_sigma_m, v.gnss.0, v.gnss.1,
                         o.errors.get((0.95 * n) as usize).copied().unwrap_or(0.0),
                         o.errors.last().copied().unwrap_or(0.0),
                         o.claimed_m / n,

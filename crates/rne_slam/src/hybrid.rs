@@ -83,6 +83,9 @@ const LIDAR_LOCK_RELEASE_M: f64 = 0.25;
 /// ([`HybridLocalizerConfig::odometry_scale_calibration`]).
 const ODOMETRY_SCALE_SEGMENT_M: f64 = 20.0;
 
+/// GNSS solutions come no faster than this, seconds (`gnss_correlation_s`).
+const GNSS_MIN_PERIOD_S: f64 = 0.05;
+
 /// Largest horizontal sigma of the estimate, meters, at both ends of an
 /// odometry-scale sample.
 const ODOMETRY_SCALE_MAX_SIGMA_M: f64 = 0.15;
@@ -214,6 +217,20 @@ pub struct HybridLocalizerConfig {
     pub min_float_variance_m2: f64,
     /// Floor on the per-axis variance of an RTK fixed fix, in m².
     pub min_fixed_variance_m2: f64,
+    /// Error of an RTK fixed or float solution beyond what it reports, meters
+    /// per axis (0 = off): among buildings a reflection, or an ambiguity fixed
+    /// wrongly, puts it decimetres off while it claims centimetres. Added to the
+    /// variance a solution is fused and gated with.
+    #[serde(default)]
+    pub gnss_error_sigma_m: f64,
+    /// Time over which a GNSS solution's error stays the same, seconds (0 =
+    /// off: each is a fresh measurement). The next epoch sees the same
+    /// reflections and the same ambiguities, so fixes five times a second make the
+    /// estimate certain of their error: with this they carry it once per
+    /// `gnss_correlation_s`, however many come in it. The gate judges each fix on
+    /// its own.
+    #[serde(default)]
+    pub gnss_correlation_s: f64,
     /// Heading innovations beyond this many sigma are rejected.
     pub heading_gate_sigma: f64,
     /// Consecutive healthy epochs before GNSS takes over.
@@ -473,6 +490,8 @@ impl Default for HybridLocalizerConfig {
             lidar_drop_unmapped_returns: false,
             lidar_unmapped_distance_m: 1.0,
             lidar_motion_check_scans: 0,
+            gnss_error_sigma_m: 0.0,
+            gnss_correlation_s: 0.0,
             lidar_map_sigma_m: 0.0,
             lidar_map_yaw_sigma_rad: 0.0,
             lidar_map_correlation_m: map_correlation_m(),
@@ -524,6 +543,8 @@ pub struct HybridLocalizer {
     /// robot, its sigma, when, and the estimate then
     /// (`lidar_lost_search_gnss_check_s`).
     last_rtk: Option<(f64, f64, f64, f64, Pose2d)>,
+    /// When a GNSS solution was last fused, seconds (`gnss_correlation_s`).
+    last_gnss_s: f64,
     source: LocalizationSource,
     gnss_good_streak: usize,
     gnss_bad_streak: usize,
@@ -608,6 +629,7 @@ impl HybridLocalizer {
             lidar_search: false,
             failed_searches: 0,
             last_rtk: None,
+            last_gnss_s: f64::NEG_INFINITY,
             source: LocalizationSource::Gnss,
             gnss_good_streak: 0,
             gnss_bad_streak: 0,
@@ -804,8 +826,12 @@ impl HybridLocalizer {
         if self.source != LocalizationSource::Gnss && !corrects_lidar {
             return Ok(GnssDecision::Healthy);
         }
+        // Fixes per independent sample of their error.
+        let since = (time_s - self.last_gnss_s).max(GNSS_MIN_PERIOD_S);
+        let repeats = (self.config.gnss_correlation_s / since).max(1.0);
+        self.last_gnss_s = time_s;
         self.ekf
-            .update_position(fix.x_m, fix.y_m, self.gnss_variance_m2(fix))?;
+            .update_position(fix.x_m, fix.y_m, repeats * self.gnss_variance_m2(fix))?;
         if fix.kind == FixKind::Fixed {
             self.agreed_dead_reckoned = Some(self.ekf.pose());
         }
@@ -1607,7 +1633,11 @@ impl HybridLocalizer {
             FixKind::Float => self.config.min_float_variance_m2,
             FixKind::Fixed => self.config.min_fixed_variance_m2,
         };
-        (fix.horizontal_std_m * fix.horizontal_std_m).max(floor)
+        let beyond = match fix.kind {
+            FixKind::Single => 0.0,
+            FixKind::Float | FixKind::Fixed => self.config.gnss_error_sigma_m,
+        };
+        (fix.horizontal_std_m * fix.horizontal_std_m).max(floor) + beyond * beyond
     }
 
     fn switch(&mut self, to: LocalizationSource, time_s: f64) {
@@ -2209,6 +2239,33 @@ mod tests {
             }
             assert_eq!(localizer.source(), expected, "{allowed:?}");
         }
+    }
+
+    #[test]
+    fn a_lasting_gnss_error_is_not_averaged_away() {
+        // Ten seconds of RTK fixed fixes, five a second, standing still.
+        let sigma = |error_m: f64, lasts_s: f64| {
+            let mut config = HybridLocalizerConfig {
+                gnss_error_sigma_m: error_m,
+                gnss_correlation_s: lasts_s,
+                ..HybridLocalizerConfig::default()
+            };
+            config.ekf.process_noise_position = 1.0e-6;
+            let mut localizer =
+                HybridLocalizer::new(room_map(), Pose2d::new(13.0, 0.0, 0.0), config).unwrap();
+            for step in 0..50 {
+                localizer.predict(0.2, 0.0, 0.0).unwrap();
+                localizer
+                    .update_gnss(Some(&rtk_fixed(13.0)), 0.2 * f64::from(step))
+                    .unwrap();
+            }
+            localizer.ekf().covariance()[0][0].sqrt()
+        };
+        assert!(sigma(0.0, 0.0) < 0.03, "{}", sigma(0.0, 0.0));
+        assert!(sigma(0.3, 0.0) < 0.1, "{}", sigma(0.3, 0.0));
+        // The first fix counts in full, and all the others as one more.
+        let lasting = sigma(0.3, 10.0);
+        assert!((0.18..0.3).contains(&lasting), "{lasting}");
     }
 
     #[test]

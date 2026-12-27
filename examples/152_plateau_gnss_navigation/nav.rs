@@ -132,14 +132,14 @@ impl Localizer {
         }
     }
 
-    /// The hybrid's position sigma, m, and whether `truth` lies outside its
-    /// 99.7 % ellipse.
-    fn claim(&self, truth: Pose2d) -> Option<(f64, bool)> {
+    /// The hybrid's position sigma, m, and how far off by it `truth` lies (squared
+    /// Mahalanobis; over [`CLAIM_CHI_SQUARE`] outside the 99.7 % ellipse).
+    fn claim(&self, truth: Pose2d) -> Option<(f64, f64)> {
         let Self::Hybrid(h) = self else { return None };
         let off =
             h.ekf()
                 .position_mahalanobis_squared_covariance(truth.x_m, truth.y_m, [[0.0; 2]; 2]);
-        Some((self.position_sigma_m(), off > CLAIM_CHI_SQUARE))
+        Some((self.position_sigma_m(), off))
     }
 
     /// The odometry scale the hybrid calibrated (1 for the factor graph).
@@ -1275,7 +1275,9 @@ impl RunReport {
         let estimate = localizer.pose();
         self.errors
             .push((estimate.x_m - truth.x_m).hypot(estimate.y_m - truth.y_m));
-        self.claims.extend(localizer.claim(truth));
+        let claim = localizer.claim(truth);
+        self.claims
+            .extend(claim.map(|(sigma_m, off)| (sigma_m, off > CLAIM_CHI_SQUARE)));
         self.time_in[source_index(localizer.source())] += DT_S;
         if tick.is_multiple_of(10) {
             self.track.push((truth, estimate, localizer.source()));
@@ -1723,6 +1725,9 @@ struct MapError {
     /// Offset of each wall along its normal; what it does to a match is
     /// worked out from the walls the scan hits, and added.
     wall_sigma_m: f64,
+    /// Error of an RTK solution beyond what it claims, m per axis, and how long
+    /// it lasts, s.
+    gnss: (f64, f64),
 }
 
 impl MapError {
@@ -1733,6 +1738,7 @@ impl MapError {
         correlation_m: 10.0,
         process_m2_s: 0.05,
         wall_sigma_m: 0.0,
+        gnss: (0.0, 0.0),
     };
 
     /// `--map-error SIGMA_M`: the 3D map's walls are off, and put a match
@@ -1756,6 +1762,7 @@ impl MapError {
                 correlation_m: 20.0,
                 process_m2_s: 0.001,
                 wall_sigma_m,
+                gnss: gnss_error(),
             };
         }
         let sigma_m = crate::flags::args()
@@ -1769,8 +1776,24 @@ impl MapError {
             correlation_m: 20.0,
             process_m2_s: 0.001,
             wall_sigma_m: 0.0,
+            gnss: gnss_error(),
         })
     }
+}
+
+/// `--gnss-error SIGMA_M,SECONDS`: what the localizer allows an RTK solution
+/// beyond what it claims, per axis, and how long that stays the same.
+fn gnss_error() -> (f64, f64) {
+    let Some(given) = crate::flags::args()
+        .skip_while(|a| a != "--gnss-error")
+        .nth(1)
+    else {
+        return (0.0, 0.0);
+    };
+    given
+        .split_once(',')
+        .and_then(|(m, s)| Some((m.parse().ok()?, s.parse().ok()?)))
+        .unwrap_or_else(|| panic!("--gnss-error {given}: SIGMA_M,SECONDS"))
 }
 
 fn build_localizer(
@@ -1845,6 +1868,7 @@ fn build_localizer(
     // After long dead reckoning a relocalizing match must agree with the
     // gyro's heading: in the park a wrong place fits only turned.
     config.lidar_relocalize_yaw_gate_sigma = 3.0;
+    (config.gnss_error_sigma_m, config.gnss_correlation_s) = map_error.gnss;
     config.lidar_map_sigma_m = map_error.sigma_m;
     config.lidar_map_yaw_sigma_rad = map_error.yaw_sigma_rad;
     config.lidar_map_correlation_m = map_error.correlation_m;
