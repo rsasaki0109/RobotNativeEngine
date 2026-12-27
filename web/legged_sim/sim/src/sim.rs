@@ -35,7 +35,7 @@ const FALLEN_TILT_RAD: f64 = 1.0;
 const FALLEN_HEIGHT_M: f64 = 0.12;
 /// How close to the edge of the course its middle may come, in metres.
 const EDGE_M: f64 = 0.6;
-/// The same in the house, in the walls around it.
+/// The same on a course with navigation, in the walls or the hedge around it.
 const IN_WALL_M: f64 = 0.2;
 /// It stands still at the start of a run for this long, in seconds.
 const SETTLE_S: f64 = 0.5;
@@ -233,6 +233,8 @@ pub struct Sim {
     senses: Senses,
     /// Whether the gait looks at the ground ahead.
     looks: bool,
+    /// Where [`Self::walk_course`] ends, on a course with navigation.
+    goal_m: Option<[f64; 2]>,
     pilot: Option<Pilot>,
     round: Option<Round>,
     fallen_at_s: f64,
@@ -457,6 +459,7 @@ impl Sim {
             own: None,
             senses,
             looks: true,
+            goal_m: None,
             pilot: None,
             round: None,
             fallen_at_s: 0.0,
@@ -464,7 +467,8 @@ impl Sim {
             seed: options.seed,
             resets: 0,
         };
-        sim.pilot = (options.course == Kind::House).then(|| sim.pilot(false));
+        sim.goal_m = options.course.goal_m();
+        sim.pilot = sim.goal_m.map(|_| sim.pilot(false));
         Ok(sim)
     }
 
@@ -601,11 +605,13 @@ impl Sim {
     }
 
     /// Walks from here to the finish line at `speed` m/s, steering back to the course's middle;
-    /// in the house, to the far room upstairs, by its own navigation.
+    /// in the house and on the field, to [`Kind::goal_m`], by its own navigation.
     pub fn walk_course(&mut self, speed: f64) {
         let [speed, ..] = clamp_command([speed, 0.0, 0.0]);
         self.finished_s = None;
-        self.go_to(course::HOUSE_GOAL_M, speed);
+        if let Some(goal_m) = self.goal_m {
+            self.go_to(goal_m, speed);
+        }
         self.walk = Some((speed, self.time_s));
     }
 
@@ -1129,7 +1135,7 @@ impl Sim {
             tally.turn_error_rad_s += turn * turn * DT_S;
         }
         let at = state.position_m;
-        // The house has walls around it: beside one it is still inside.
+        // The house has walls around it, and the field a hedge: beside one it is still inside.
         let edge_m = if self.pilot.is_some() {
             IN_WALL_M
         } else {

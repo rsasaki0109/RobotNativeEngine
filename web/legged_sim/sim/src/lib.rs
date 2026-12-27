@@ -6,6 +6,7 @@
 
 pub mod course;
 pub mod get_up;
+pub mod ground;
 pub mod lidar;
 pub mod movers;
 pub mod nav;
