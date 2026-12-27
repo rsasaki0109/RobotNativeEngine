@@ -75,6 +75,12 @@ const START: Vec3 = Vec3::new(0.36, TABLE_M + 0.20, 0.22);
 /// How well a drawer must be shut or open.
 const NEARLY_M: f64 = 0.03;
 
+/// How long the hand takes to go straight up or down by so much. Low over the
+/// table the whole robot bends for that, and rising faster it would tip over.
+fn rise_s(by_m: f64) -> f64 {
+    0.15 + 4.0 * by_m
+}
+
 /// How the errand went.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum End {
@@ -546,9 +552,9 @@ impl<'a> Errand<'a> {
     fn take(&mut self, foot: Vec3, over: f64) -> bool {
         let high = Vec3::new(foot.x, over, foot.z);
         self.pinch(high, OPEN, 1.0);
-        self.pinch(foot, OPEN, 0.4 + 1.5 * (over - foot.y));
+        self.pinch(foot, OPEN, rise_s(over - foot.y));
         self.pinch(foot, SHUT, 0.45);
-        self.pinch(high, SHUT, 0.4 + 1.6 * (over - foot.y));
+        self.pinch(high, SHUT, rise_s(over - foot.y));
         let seen = self.look().pink_m;
         seen.is_none_or(|height| height > 0.5 * (foot.y + over))
     }
@@ -557,9 +563,9 @@ impl<'a> Errand<'a> {
     fn put(&mut self, foot: Vec3, over: f64) {
         let high = Vec3::new(foot.x, over, foot.z);
         self.pinch(high, SHUT, 1.1);
-        self.pinch(foot + Vec3::Y * 0.002, SHUT, 0.45 + 1.7 * (over - foot.y));
+        self.pinch(foot + Vec3::Y * 0.002, SHUT, rise_s(over - foot.y));
         self.pinch(foot, OPEN, 0.4);
-        self.pinch(high, OPEN, 0.4 + 1.5 * (over - foot.y));
+        self.pinch(high, OPEN, rise_s(over - foot.y));
     }
 
     /// Pushes a drawer shut with the fingertips on its bar.

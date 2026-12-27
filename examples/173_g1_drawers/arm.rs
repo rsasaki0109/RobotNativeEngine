@@ -71,6 +71,10 @@ const PELVIS: [f64; BASE] = [0.3, 0.002, 0.3, 0.002, 0.01, 0.025];
 /// How far the knees bend where nothing asks otherwise: a stretched leg
 /// carries nothing sideways and does not bend again.
 const KNEE_RAD: f64 = 0.5;
+/// How much more they bend, and how much lower the pelvis goes, when the hand is
+/// at the second height or below it; from the first on they begin to.
+const STOOP: (f64, f64) = (0.8, 0.10);
+const STOOPS_M: [f64; 2] = [0.95, 0.72];
 /// How far they stay bent wherever the hand has to go: straight ones cannot
 /// keep the balance.
 const BENT_RAD: f64 = 0.3;
@@ -995,6 +999,19 @@ impl Arm {
         self.adrift.translation = self.adrift.translation.lerp(off, part);
     }
 
+    /// Lets the knees do their part when the hand goes low: with the hips alone a
+    /// leg would be stretched, and then it cannot keep the balance.
+    fn stoop(&mut self, hand_m: f64) {
+        let [from, to] = STOOPS_M;
+        let part = ((from - hand_m) / (from - to)).clamp(0.0, 1.0);
+        self.free[1].2 = Some(PELVIS_M - STOOP.1 * part);
+        for (name, free) in LEGS.iter().zip(&mut self.free[BASE..]) {
+            if name.contains("knee") {
+                free.2 = Some(KNEE_RAD + STOOP.0 * part);
+            }
+        }
+    }
+
     /// What moves in a motion, as it is asked to be now.
     fn moved(&self) -> [f64; MOVED] {
         let (at, pitch, aside) = self.hand;
@@ -1046,6 +1063,7 @@ impl Arm {
             let now = motion.next();
             self.free[waist].2 = Some(now[5]);
             self.free[waist + 2].2 = Some(now[6]);
+            self.stoop(now[1]);
             self.drift();
             let back = self.adrift.rotation.inverse();
             let at = back * (Vec3::new(now[0], now[1], now[2]) - self.adrift.translation);
