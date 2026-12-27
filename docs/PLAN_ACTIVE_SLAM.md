@@ -2539,6 +2539,120 @@ all five flights.
 
 The gains rest on the simulated IMU, which has no bias and only white noise.
 
+**Where the VIO's position wanders** (2026-12-27). Not from one place: on all
+five flights drone 3 was equally far off after 150 m because the paths and the
+simulated noise are the same for the first 65 s, not because of what is there.
+Replays of the last flight, VIO alone:
+
+- Tracked points are off by 0.2 px (median) from the true poses, with no common
+  direction, no lag along the image motion, and independent between points.
+- Solving the first 65 s's tracks and IMU all at once, up to each time and with
+  the true attitudes, is 0.12 and 0.05 m off (drones 1 and 3, mean over six
+  times) where the VIO is 0.16 and 0.09. Without the IMU's accelerations, but
+  with later frames too, it is no better than the VIO.
+- More points, a detection grid of 20 to 55 px (50 now), three drones for
+  250 s:
+
+  | grid | mean error | drift in 5 s, places with points | time for three |
+  | --- | --- | --- | --- |
+  | 55 px | 0.34 m | 7.3 cm | 284 s |
+  | 50 px | 0.32 m | 6.9 cm | 338 s |
+  | 45 px | 0.27 m | 6.0 cm | 398 s |
+  | 30 px | 0.36 m | 6.0 cm | 604 s |
+  | 25 px | 0.35 m | 5.4 cm | 732 s |
+  | 22 px | 0.30 m | 5.0 cm | 852 s |
+  | 20 px | 0.23 m | 5.2 cm | 937 s |
+
+  The drift falls steadily, by a quarter. The mean error does not follow it: on
+  one flight it is mostly chance. The grid stays at 50.
+- The tenth of the seconds with the fewest points (over a plain dark roof, for
+  one) drift about twice as fast. Taking their drift out leaves the mean error
+  at 0.28 m from 0.31 over the seven grids, and no lower at 50 px, so flying
+  around such places is not worth much by itself.
+
+**What the VIO loses** (2026-12-27). Not the IMU: integrated the VIO's way it
+agrees with the true path to its noise (1.1 mm/s over 1 s), and the VIO's speed
+changes from frame to frame about as much as that noise. With tilt, heading and
+biases unknown too, the solve of everything at once is still at 0.12 and 0.04 m
+where the VIO is at 0.16 and 0.09 (drones 1 and 3). Found:
+
+- Points that are a little off count too much. The Huber limit is 1 px, tracks
+  are good to 0.2 px, and removing outliers was off (`vio_outlier_threshold`
+  does nothing without `vio_filter_outliers`). This is most of it.
+- The biases measured at rest are doubled at the first solve: the first
+  frame's prior takes the starting value off twice. The gyro's then stays wrong.
+- The tilt and the zero speed known from the rest are not in that prior. The
+  first frames after the start tilted by up to 3.5 degrees; with both in, 0.02.
+- Leaving out the frames between keyframes and ending a point with its first
+  keyframe, as the VIO does, costs the full solve 0.01 m. Left as it is.
+
+Replays of the same flight, VIO alone, three drones for 250 s:
+
+| | mean error | drift in 5 s | drift in 20 s |
+| --- | --- | --- | --- |
+| as flown | 0.32 m | 7.6 cm | 16.3 cm |
+| prior put right, accelerometer bias held harder | 0.31 m | 6.9 cm | 14.8 cm |
+| and Huber limit 0.3 px | 0.19 m | 4.6 cm | 9.9 cm |
+| and Huber limit 0.15 px | 0.17 m | 3.9 cm | 9.0 cm |
+| and points over 1.5 px removed | 0.15 m | 3.7 cm | 8.4 cm |
+
+It takes no longer. In the first 65 s the drift falls at each step from 1 to
+0.5, 0.3 and 0.15 px. The limits were chosen on this one flight and on drawn
+images; real cameras track worse and may need wider ones.
+
+**Flown with it** (2026-12-27; visloc-rs has it on a branch). One flight each,
+200 m between revisits, three-drone means:
+
+| | before | with it |
+| --- | --- | --- |
+| VIO alone | 0.33 m | 0.20 m |
+| map, by the estimate steered on | 0.24 m | 0.17 m |
+| map, by the joint solve | 0.18 m | 0.14 m |
+| time in revisits | 210 s | 151 s |
+| seen after 200 s | 61.2% | 57.6% |
+| seen when explored | 70.2% at 248 s | 64.9% at 258 s |
+
+No collisions. The error fell on all three measures; less was seen, and one
+flight cannot say whether that is chance. The paths differ from the start.
+
+The joint solve lagged: from 80 to 105 s drone 1's mapper slipped 0.3 m and the
+solve followed it, to 0.6 m where the VIO was at 0.2. The 4 DoF pose graph of
+the flight itself, its last answer applied to the whole path, did better over
+the six stored flights: 0.143 m against 0.161.
+
+**What the joint solve trusts** (2026-12-27). Headings, far too little.
+Measured against the truth over six flights, three drones each:
+
+| | assumed | measured |
+| --- | --- | --- |
+| a meeting's heading (56 meetings) | 1.5 deg | 0.08 deg rms |
+| a meeting's position | 0.15 m | 0.07 m rms |
+| the mapper's change of heading in 20 s | 1 deg | 0.01 to 0.04 deg |
+
+With 0.1 degrees and 0.07 m for a meeting and 0.01 degrees a keyframe step
+(tighter gains nothing), the mean path error falls in every flight:
+
+| | i6 | i7 | i8 | i9 | j1 | k1 | mean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| before | 0.135 | 0.104 | 0.264 | 0.141 | 0.184 | 0.140 | 0.161 m |
+| now | 0.108 | 0.101 | 0.188 | 0.128 | 0.161 | 0.103 | 0.132 m |
+
+The map of the last flight (k1) goes from 0.14 to 0.10 m. One meeting spoilt on
+purpose (1 m and 3 degrees, or 0.4 m and 1 degree) raises the mean of five
+flights from 0.120 to at most 0.134; with the old weights it went from 0.141 to
+as much as 0.193. The VIO's change of heading as an extra term is not needed:
+the mapper's is as good. The weights are for drawn images and an ideal camera
+model; `--odo-deg`, `--meet-sigma` and `--meet-deg` loosen them.
+
+Each drone's own loops, which the joint solve does not have, are not worth
+adding. Taken from replays of two flights they change the mean path error from
+0.161 to 0.162 m (j1) and from 0.103 to 0.100 (k1). Nearly all of them join the
+first seconds after take-off, where the VIO is off by 0.02 to 0.05 m and the
+loop by 0.1 or more. One set does better than the VIO (j1's drone 3, 92 s
+apart: 0.04 m against 0.38), but it ties two moments that are both off by
+0.3 m, so it brings neither nearer the truth. Only the meetings do that:
+without them the error is 0.33 and 0.24 m.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
