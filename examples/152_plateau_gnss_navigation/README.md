@@ -6,7 +6,7 @@ python3 scripts/fetch_open_geodata.py osm --bbox 139.6983,35.6589,139.7019,35.66
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6937,35.6887,139.6977,35.6927  # once: OSM, Nishi-Shinjuku
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6888,35.6870,139.6925,35.6920  # once: OSM, Central Park
 python3 scripts/fetch_open_geodata.py tokyopc --sheets 09LD1637 09LD1638 09LD1639 09LD1647 09LD1648 09LD1649 09LD1657 09LD1658 09LD1659  # optional, 2 GB: Tokyo's laser point cloud, Nishi-Shinjuku and Central Park (`--pointcloud-survey`, `--realistic`)
-python3 scripts/fetch_open_geodata.py tokyopc --sheets 09LD2659 09LD2669 09LD2750 09LD2760  # optional, 0.9 GB: the same, Shibuya
+python3 scripts/fetch_open_geodata.py tokyopc --sheets 09LD2649 09LD2659 09LD2669 09LD2740 09LD2750 09LD2760  # optional, 1.3 GB: the same, Shibuya
 scripts/build_gnsspp.sh                           # once: libgnss++ for RTK
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation
 ```
