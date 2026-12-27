@@ -324,7 +324,8 @@ fn photos(city: &PlateauCity) -> bool {
 fn sights(city: &PlateauCity, route: &[(f64, f64)]) -> Vec<(Vec3, Vec3)> {
     let mut sights = Vec::new();
     let mut heading: Option<f64> = None;
-    let mut swung = 0.0;
+    let pitches = [CHASE_PITCH_RAD, STEEP_PITCHES_RAD[0], STEEP_PITCHES_RAD[1]];
+    let mut swung = (0.0, CHASE_PITCH_RAD);
     for pair in route.windows(2) {
         let ((ax, ay), (bx, by)) = (pair[0], pair[1]);
         let length = (bx - ax).hypot(by - ay);
@@ -338,15 +339,17 @@ fn sights(city: &PlateauCity, route: &[(f64, f64)]) -> Vec<(Vec3, Vec3)> {
             let yaw = from + turn * (s * length / 6.0).min(1.0);
             let (x, y) = (ax + s * (bx - ax), ay + s * (by - ay));
             let focus = Vec3::new(x, y, city.ground_m(x, y) + CHASE_LIFT_M);
-            let reach = (CHASE_DISTANCE_M, CHASE_PITCH_RAD);
-            swung += 0.4 * (swing(city, focus, yaw, reach, swung) - swung);
-            let yaw = yaw + swung;
-            let back = CHASE_DISTANCE_M * CHASE_PITCH_RAD.sin();
+            let to = swing(city, (focus, yaw), CHASE_DISTANCE_M, &pitches, swung);
+            swung.0 += 0.4 * (to.0 - swung.0);
+            swung.1 += 0.4 * (to.1 - swung.1);
+            let yaw = yaw + swung.0;
+            let distance = standoff(CHASE_DISTANCE_M, CHASE_PITCH_RAD, swung.1);
+            let back = distance * swung.1.sin();
             let eye = focus
                 + Vec3::new(
                     -yaw.cos() * back,
                     -yaw.sin() * back,
-                    CHASE_DISTANCE_M * CHASE_PITCH_RAD.cos(),
+                    distance * swung.1.cos(),
                 );
             sights.push((focus, eye));
         }
@@ -1169,6 +1172,9 @@ fn push_rain(scene: &mut RenderScene, frame: &FrameRecord) {
 const CHASE_DISTANCE_M: f64 = 42.0;
 const CHASE_PITCH_RAD: f64 = 0.95;
 const CHASE_LIFT_M: f64 = 3.0;
+/// Steeper pitches from the vertical, for streets so narrow that the
+/// buildings beside them hide the robot from behind.
+const STEEP_PITCHES_RAD: [f64; 2] = [0.65, 0.35];
 
 /// A chase camera that follows behind the robot, smoothed.
 struct Chase {
@@ -1179,26 +1185,42 @@ struct Chase {
     cinematic: bool,
     /// How far it is swung around the robot from behind it ([`swing`]).
     swing: f64,
+    /// Its pitch from the vertical, eased toward [`swing`]'s.
+    pitch: f64,
     /// The camera's distance from the focus, shortened where a building
     /// stands between them.
     distance: f64,
 }
 
+/// How far the chase camera stands off at a pitch, given how far at the
+/// `preferred` one: nearer the steeper it looks down, among the roofs rather
+/// than above them.
+fn standoff(distance: f64, preferred: f64, pitch: f64) -> f64 {
+    distance * (1.0 - 0.7 * (preferred - pitch)).clamp(0.5, 1.0)
+}
+
 /// How far to swing the camera around the robot, from behind it along `yaw`
 /// (the ENU heading), so that no building hides the street: on a sidewalk the
-/// facade beside it would fill half the picture. `reach` is the camera's
-/// distance and pitch from the vertical, `was` the present swing.
-fn swing(city: &PlateauCity, focus: Vec3, yaw: f64, reach: (f64, f64), was: f64) -> f64 {
+/// facade beside it would fill half the picture. Returns the swing and which
+/// of `pitches` (from the vertical, the preferred one first) shows it best;
+/// `was` is the present swing and pitch.
+fn swing(
+    city: &PlateauCity,
+    (focus, yaw): (Vec3, f64),
+    distance: f64,
+    pitches: &[f64],
+    was: (f64, f64),
+) -> (f64, f64) {
     if city.ways.is_none() {
-        return 0.0;
+        return (0.0, pitches[0]);
     }
     let sees = |from: Vec3, to: Vec3| {
         let d = to - from;
         city.mesh.raycast(from, d.normalize(), d.length()).is_none()
     };
-    let score = |offset: f64| {
+    let score = |offset: f64, pitch: f64| {
         let (sin, cos) = (yaw + offset).sin_cos();
-        let (distance, pitch) = reach;
+        let distance = standoff(distance, pitches[0], pitch);
         let eye = focus
             + Vec3::new(
                 -cos * distance * pitch.sin(),
@@ -1229,12 +1251,14 @@ fn swing(city: &PlateauCity, focus: Vec3, yaw: f64, reach: (f64, f64), was: f64)
                 score -= 0.6 * f64::from(u8::from(near.is_some()));
             }
         }
-        score - 0.8 * offset.abs() - 1.2 * (offset - was).abs()
+        let steep = 3.0 * (pitches[0] - pitch) + 2.0 * (pitch - was.1).abs();
+        score - 0.8 * offset.abs() - 1.2 * (offset - was.0).abs() - steep
     };
-    (-7..=7)
-        .map(|k| 0.2 * f64::from(k))
-        .map(|offset| (score(offset), offset))
-        .fold((f64::NEG_INFINITY, 0.0), |best, x| {
+    pitches
+        .iter()
+        .flat_map(|&pitch| (-7..=7).map(move |k| (0.2 * f64::from(k), pitch)))
+        .map(|(offset, pitch)| (score(offset, pitch), (offset, pitch)))
+        .fold((f64::NEG_INFINITY, (0.0, pitches[0])), |best, x| {
             if x.0 > best.0 {
                 x
             } else {
@@ -1287,6 +1311,7 @@ impl Chase {
                 initialized: true,
                 cinematic: self.cinematic,
                 swing: 0.0,
+                pitch: 0.0,
                 distance: 0.0,
             };
         }
@@ -1305,21 +1330,32 @@ impl Chase {
         let enu = |v: Vec3| Vec3::new(v.x, -v.z, v.y);
         // The renderer's yaw is a quarter turn behind the ENU heading.
         let heading = self.yaw + FRAC_PI_2;
+        let mut pitches = vec![pitch];
+        if !skyline && !self.cinematic {
+            pitches.extend(STEEP_PITCHES_RAD);
+        }
+        let first = self.distance <= 0.0;
+        if first {
+            self.pitch = pitch;
+        }
         let to = swing(
             city,
-            enu(self.focus),
-            heading,
-            (distance, pitch),
-            self.swing,
+            (enu(self.focus), heading),
+            distance,
+            &pitches,
+            (self.swing, self.pitch),
         );
-        self.swing += if self.distance <= 0.0 { 1.0 } else { 0.25 } * (to - self.swing);
+        let ease = if first { 1.0 } else { 0.25 };
+        self.swing += ease * (to.0 - self.swing);
+        self.pitch += ease * (to.1 - self.pitch);
+        let distance = standoff(distance, pitch, self.pitch);
         // At a corner the camera behind the robot can end up inside a
         // building, which then shows its back faces (none) and the sky
         // through them: pull in to just in front of the first facade
         // between the focus and the camera, at once, and ease back out.
         let mut orbit = CameraOrbit {
             yaw_rad: self.yaw + self.swing,
-            pitch_rad: pitch_rad(pitch),
+            pitch_rad: pitch_rad(self.pitch),
             distance_m: distance,
             focus: self.focus,
         };
@@ -1532,6 +1568,7 @@ pub(crate) fn render(
         initialized: false,
         cinematic: cinematic(),
         swing: 0.0,
+        pitch: 0.0,
         distance: 0.0,
     };
     // `--render-from S` / `--render-to S`: only the frames of that stretch of
