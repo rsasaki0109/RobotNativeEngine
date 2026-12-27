@@ -59,8 +59,11 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   - Platforms: a person walking with the sensor held up, a wheeled robot, a
     trotting quadruped and a fast cart. Each has the lidar_slam RKO-LIO preset
     that fits it.
-- `movers.js`: the shapes of the people, cars and forklifts that move (below), and which of a
-  scene's paths (`traffic` in `scenes.js`) they take. The LiDAR and the page use the same parts.
+- `bodies.js`: the bodies of the people, cars and forklifts that move, and what the platforms are
+  drawn with: closed surfaces made from curves and sizes, so there is no file to load. The LiDAR
+  and the page use the same triangles.
+- `movers.js`: how the people, cars and forklifts move (below), which bodies there are of each, and
+  which of a scene's paths (`traffic` in `scenes.js`) they take.
 - `autopilot.js`: pure pursuit along a scene's route on the true pose. The
   platform holds still first, while RKO-LIO's initialization levels its map with
   gravity.
@@ -160,13 +163,20 @@ campus and on the garage's lowest storey, forklifts and people in the warehouse,
 office, cars that overtake in the tunnel. At 0, the default, the data and the estimates are those of a world that stands still. A settings link
 carries the number; the random seed varies where they start and how fast they are.
 
+There are six cars (a saloon, a hatchback, an SUV, a taxi, a small van and a pickup with cartons),
+five people (with a shoulder bag, a backpack or a telephone; in the warehouse with a helmet and a
+vest, and a clipboard or a carton) and three loads on the forklifts (cartons, drums, a wrapped
+pallet), of 3,500 to 14,500 triangles each. They come in turn.
+
 - Each follows a closed path of its scene on the scene's floor. Ten times a second it looks 3 s ahead and
   slows or stops for the platform, for whoever is ahead on its path, and, a person, for a car or
   a forklift. So a car waits behind the platform in its own lane, and passes it in the next one
   where the two run side by side at least 0.8 m apart; a person waits at a crossing until it has gone.
 - In manual driving, running into one stops the platform. It can back away.
 - The LiDAR sees each where it is when the ray leaves the sensor (`LidarRaycaster::lidar_raycast_at`),
-  so a passing car is smeared over the 0.1 s of a frame, by up to 0.5 m. Walking legs swing.
+  so a passing car is smeared over the 0.1 s of a frame, by up to 0.5 m. Walking legs and arms swing.
+  Legs, swinging arms and wheels are plain capsules and cylinders to it; only the page gives
+  them shoes, hands and spokes.
 - The SLAM is not told: what moves goes into the scan matching, and leaves a trail in the map.
 
 But for the tunnel (above), they hardly disturb the SLAM here: enough of the world stands still. The ATE in metres, odometry

@@ -214,6 +214,7 @@
       route: [[9, 4], [51, 4], [51, 16.25], [9, 16.25], [9, 27.25], [51, 27.25], [51, 37.5], [9, 37.5]],
       // Forklifts around the middle racks, on the inner side of the aisles; people around the others.
       traffic: {
+        people: 'worker',
         order: ['forklift', 'north', 'south', 'south', 'north', 'forklift', 'north', 'south'],
         lanes: {
           forklift: { shape: 'forklift', path: [[10.3, 17.8], [52, 17.8], [52, 25.7], [10.3, 25.7]] },

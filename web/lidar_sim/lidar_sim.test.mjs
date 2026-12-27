@@ -26,6 +26,7 @@ const { FITTINGS } = require('./tunnel.js');
 const { readGlb, writeGlb, triangulateScene, sceneSim } = require('./gltf.js');
 const { Autopilot } = require('./autopilot.js');
 const { SHAPES, MAX_MOVERS, sceneMovers, startStates } = require('./movers.js');
+const { KINDS, body } = require('./bodies.js');
 const { Pipeline, Backend, Drift, Track, compose, inverse, align4, yawPose, sceneBackendParams } = require('./pipeline.js');
 const { BagRecorder, START_SEC } = require('./rosbag.js');
 
@@ -261,7 +262,7 @@ test('people and vehicles have clear paths, and the seed settles who moves where
       for (let n = 1; n <= MAX_MOVERS; n++) {
         const spec = sceneMovers(scene, n, seed);
         const states = startStates(spec, () => 0);
-        const reach = (i) => SHAPES[spec.movers[i].shape].radius_m + (SHAPES[spec.movers[i].shape].half_length_m || 0);
+        const reach = (i) => SHAPES[spec.movers[i].kind].radius_m + (SHAPES[spec.movers[i].kind].half_length_m || 0);
         for (let i = 0; i < n; i++) {
           const [x, y] = states.slice(6 * i, 6 * i + 2);
           assert.ok(Math.hypot(x - sx, y - sy) > reach(i) + 0.6, `${id}: mover ${i} of ${n} (seed ${seed}) starts on the platform`);
@@ -272,6 +273,41 @@ test('people and vehicles have clear paths, and the seed settles who moves where
           }
         }
       }
+    }
+  }
+});
+
+test('the bodies that move are closed surfaces the size of their kind, with a paint for every part', () => {
+  const robots = fs.readFileSync(path.join(here, 'robots.js'), 'utf8');
+  for (const [kind, all] of Object.entries(KINDS)) {
+    const { radius_m: r, half_length_m: half = 0 } = SHAPES[kind];
+    for (const name of Object.keys(all)) {
+      const { parts, gait } = body(kind, name);
+      const edges = new Map();
+      let volume = 0;
+      for (const part of parts) {
+        assert.match(robots, new RegExp(`\\b${part.paint}: \\[`), `${kind} ${name}: no colour for ${part.paint}`);
+        assert.ok(part.reflectivity > 0 && part.reflectivity < 1);
+        if (part.type !== 'mesh') continue;
+        const p = part.positions;
+        for (let i = 0; i < p.length; i += 3) {
+          // Mirrors and what is carried may stick out a little.
+          assert.ok(Math.abs(p[i]) < half + r + 0.4 && Math.abs(p[i + 1]) < r + 0.15 && p[i + 2] > 0.05 && p[i + 2] < 2.25, `${kind} ${name}: ${part.paint} at ${p.slice(i, i + 3)}`);
+        }
+        for (let i = 0; i < part.indices.length; i += 3) {
+          const [a, b, c] = [0, 1, 2].map((k) => p.slice(3 * part.indices[i + k], 3 * part.indices[i + k] + 3));
+          volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+          for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+            // Every edge is there once in either direction: +1 for one, -1 for the other.
+            const [x, y] = [u.join(), v.join()];
+            const [key, way] = x < y ? [`${x} ${y}`, 1] : [`${y} ${x}`, -1];
+            edges.set(key, (edges.get(key) || 0) + way);
+          }
+        }
+      }
+      assert.equal([...edges.values()].filter(Boolean).length, 0, `${kind} ${name} has holes`);
+      assert.ok(volume > 0.03, `${kind} ${name}: ${volume} m3`);
+      if (kind === 'person') assert.equal(gait.legs.length, 2);
     }
   }
 });
@@ -1028,6 +1064,27 @@ test('road tunnel: cars overtake the cart in the other lane', { skip: !haveModul
   }
   sim.free();
   assert.ok(overtaken >= 1, 'no car overtook');
+});
+
+test('the LiDAR sees the bodies that the page draws', { skip: !haveModules && 'run build.sh --node first' }, async () => {
+  const { LidarSim } = await getModules();
+  for (const [kind, all] of Object.entries(KINDS)) {
+    for (const name of Object.keys(all)) {
+      // Alone on a plane, waiting as the platform is in its way, 4 m off.
+      const scan = (shape) => {
+        const sim = new LidarSim(JSON.stringify({ boxes: [], cylinders: [] }), JSON.stringify({ start: [0, 0, 0], seed: 1, range_noise_m: 0, sensor_height_m: 1 }));
+        if (shape) sim.setMovers(JSON.stringify({ shapes: { it: shape }, movers: [{ shape: 'it', path: [[4, -30], [4, 30]], start_m: 30, speed_m_s: 0.001 }] }));
+        const cloud = (sim.step(0, 0), Array.from(sim.worldPoints()));
+        sim.free();
+        return cloud;
+      };
+      const mesh = { ...SHAPES[kind], ...body(kind, name) };
+      const points = scan(mesh);
+      let on = 0;
+      for (let i = 0; i < points.length; i += 3) if (points[i] > 2 && points[i] < 6.5 && Math.abs(points[i + 1]) < 3 && points[i + 2] > 0.1) on += 1;
+      assert.ok(on > 40, `${kind} ${name}: ${on} points`);
+    }
+  }
 });
 
 test('office, handheld: people in the corridor are scanned and do not stop the run', { skip: !haveModules && 'run build.sh --node first' }, async () => {
