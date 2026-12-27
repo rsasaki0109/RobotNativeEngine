@@ -73,6 +73,8 @@ const KNEE_RAD: f64 = 0.8;
 /// How far they stay bent wherever the hand has to go: straight ones cannot
 /// keep the balance.
 const BENT_RAD: f64 = 0.3;
+/// How far the other joints of the legs stay from their ends.
+const SPARE_RAD: f64 = 0.1;
 /// How far any joint is asked to turn in a control step.
 const STEP_RAD: f64 = 0.01;
 /// Where it is shoved: the link, and how high over its origin.
@@ -237,12 +239,15 @@ fn gains(link: &str) -> (f64, f64) {
     }
 }
 
-/// The least a joint is asked to bend, whatever it could.
-fn least_rad(link: &str) -> f64 {
+/// How far a joint is asked to turn, less than it could. A leg gives way to
+/// what pushes on it: at the end of an ankle the heel would come up.
+fn asked_range(link: &str, lower: f64, upper: f64) -> (f64, f64) {
     if link.contains("knee") {
-        BENT_RAD
+        (BENT_RAD, upper)
+    } else if LEGS.contains(&link) {
+        (lower + SPARE_RAD, upper - SPARE_RAD)
     } else {
-        f64::MIN
+        (lower, upper)
     }
 }
 
@@ -348,7 +353,7 @@ impl Arm {
             } else {
                 limits.max_effort
             });
-            range.push((limits.lower.max(least_rad(&name)), limits.upper));
+            range.push(asked_range(&name, limits.lower, limits.upper));
             stiffness.push(k);
             damping.push(d);
             if LEGS.contains(&name.as_str()) {

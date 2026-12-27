@@ -31,8 +31,10 @@ const ROLL_KG: f64 = 0.12;
 const SIDES: usize = 16;
 
 /// Boards on the floor, 2 to 10 mm thick, and how wide they are.
-const BOARDS: usize = 5;
+const BOARDS: usize = 3;
 const BOARD_WIDE_M: f64 = 0.3;
+/// Where the way of the boards ends: the heels come to stand 0.1 m from here.
+const LAST_BOARD_M: f64 = -0.35;
 
 /// Links of the drawers, lowest first.
 pub(crate) const DRAWERS: [&str; 3] = ["drawer_bottom", "drawer_middle", "drawer_top"];
@@ -75,12 +77,12 @@ impl Room {
         let unit = [about(0.52, 0.03), about(0.18, 0.06)];
         let roll = [about(0.062, 0.006), about(0.0, 0.04)];
         let robot = [about(-1.35, 0.15), about(0.0, 0.5), about(0.0, 0.4)];
-        // Along the way, but not where the robot starts.
+        // Along the way, but not where the robot starts nor where it works.
         let boards = std::array::from_fn(|k| {
             let part = (k as f64 + 0.5) / BOARDS as f64;
             let from = robot[0] + 0.35 + 0.5 * BOARD_WIDE_M;
             [
-                from + (0.1 - from) * part,
+                from + (LAST_BOARD_M - from) * part,
                 robot[1] * (1.0 - part) + about(0.0, 0.2),
                 about(0.006, 0.004),
             ]
