@@ -160,7 +160,7 @@ count toward taking over. Two escapes keep a wrong estimate from locking
 GNSS out: 15 gate-rejected RTK fixed solutions that agree with each other
 relative to the odometry re-anchor the estimate on them, and a solution
 that has failed only the gate for 30 s is taken anyway if it is RTK fixed
-or the EKF's own uncertainty has grown past 3 m. After 3 s of dead reckoning the robot stops until GNSS or the
+or the EKF's own uncertainty has grown past 3 m. After 10 s of dead reckoning (3 s with `--lidar3d`) the robot stops until GNSS or the
 LiDAR has it again. The factor graph does not switch: it weighs the last
 seconds of all sources together, and its HUD lines report the inputs
 instead of verdicts.

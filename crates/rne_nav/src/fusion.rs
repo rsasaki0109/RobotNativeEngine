@@ -202,11 +202,25 @@ impl EkfFusion {
 
     /// Advances the constant-velocity motion model by `dt_s`.
     pub fn predict(&mut self, dt_s: f64) -> Result<(), FusionError> {
-        if !dt_s.is_finite() {
+        self.predict_with_position_noise(dt_s, self.config.process_noise_position)
+    }
+
+    /// [`Self::predict`] with this position process noise (per second)
+    /// instead of the configured one: a robot whose wheels stand still, for
+    /// example, gains no position error, so its noise is zero.
+    pub fn predict_with_position_noise(
+        &mut self,
+        dt_s: f64,
+        process_noise_position: f64,
+    ) -> Result<(), FusionError> {
+        if !dt_s.is_finite() || !process_noise_position.is_finite() {
             return Err(FusionError::NonFiniteInput);
         }
         if dt_s <= 0.0 {
             return Err(FusionError::NonPositiveTime);
+        }
+        if process_noise_position < 0.0 {
+            return Err(FusionError::InvalidVariance);
         }
 
         let (x, y, yaw, v, omega) = (
@@ -233,8 +247,8 @@ impl EkfFusion {
         self.covariance = mul_5x5(&self.covariance, &transpose_5x5(&jacobian));
 
         let q = [
-            self.config.process_noise_position * dt_s,
-            self.config.process_noise_position * dt_s,
+            process_noise_position * dt_s,
+            process_noise_position * dt_s,
             self.config.process_noise_yaw * dt_s,
             self.config.process_noise_velocity * dt_s,
             self.config.process_noise_yaw_rate * dt_s,
