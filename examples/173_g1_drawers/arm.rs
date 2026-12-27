@@ -3,6 +3,7 @@
 //! along straight lines.
 
 use crate::estimate::Estimate;
+use crate::motion::{Motion, MOVED};
 use crate::room::{frame_names, Room, Shove, DRAWERS, ROLL, SHOVE_S, TABLE_M};
 use crate::senses::Senses;
 use crate::sight::{Limb, Seen};
@@ -73,6 +74,8 @@ const KNEE_RAD: f64 = 0.8;
 /// How far they stay bent wherever the hand has to go: straight ones cannot
 /// keep the balance.
 const BENT_RAD: f64 = 0.3;
+/// A hand that goes no farther stays.
+const STILL_M: f64 = 0.004;
 /// How slowly the arm follows the chest's drift.
 const DRIFTS_S: f64 = 0.5;
 /// How far the other joints of the legs stay from their ends.
@@ -192,6 +195,8 @@ pub(crate) struct Arm {
     pub(crate) gaze: f64,
     /// The same for how far the waist leans it forward.
     pub(crate) lean: f64,
+    /// The hand's motions under way.
+    motion: Option<Motion>,
     /// Largest distance of the asked hand from the wanted one, in meters.
     pub(crate) missed_m: f64,
     /// Where the chest is taken to be, from where the asked posture has it.
@@ -481,6 +486,7 @@ impl Arm {
             hand: (Vec3::ZERO, 0.0, 0.0),
             gaze: 0.0,
             lean: 0.0,
+            motion: None,
             missed_m: 0.0,
             adrift: Transform3::default(),
             steps: 0,
@@ -907,6 +913,7 @@ impl Arm {
         self.stance.stand_on(self.estimate.feet());
         self.start_anew();
         self.hand.0 = self.palm_asked().0;
+        self.motion = None;
     }
 
     /// Tells everything in another frame from now on, given in the old one.
@@ -931,6 +938,7 @@ impl Arm {
         let feet = self.stance.feet().map(|(_, at)| local(at));
         self.stance.stand_on(feet);
         self.hand.0 = self.palm_asked().0;
+        self.motion = None;
         self.adrift = Transform3::default();
         self.home = Transform3::from_translation_rotation(
             self.home.translation + self.home.rotation * frame.translation,
@@ -955,8 +963,22 @@ impl Arm {
         self.adrift.translation = self.adrift.translation.lerp(off, part);
     }
 
+    /// What moves in a motion, as it is asked to be now.
+    fn moved(&self) -> [f64; MOVED] {
+        let (at, pitch, aside) = self.hand;
+        let waist = BASE + LEGS.len();
+        let rest = |k: usize| self.free[waist + k].2.unwrap_or(0.0);
+        let mut moved = [0.0; MOVED];
+        moved[..7].copy_from_slice(&[at.x, at.y, at.z, pitch, aside, rest(0), rest(2)]);
+        for (moved, dof) in moved[7..].iter_mut().zip(&self.fingers) {
+            *moved = self.q[*dof];
+        }
+        moved
+    }
+
     /// Moves the hand on a straight line and the fingers with it, `watch`ing
-    /// every step.
+    /// every step. It returns a little before the hand comes to rest, which it
+    /// does along with the next motion; only the fingers are waited for.
     pub(crate) fn go(
         &mut self,
         reach: Reach,
@@ -964,38 +986,40 @@ impl Arm {
         seconds: f64,
         watch: &mut dyn FnMut(&Self),
     ) {
-        let (from, pitch, aside) = self.hand;
         let to = reach.at - Reach::rotation(reach.pitch, reach.turn) * reach.point;
-        let first: Vec<f64> = self.fingers.iter().map(|dof| self.q[*dof]).collect();
-        let shape = [
+        let ([thumb, bent], [first, second]) = (grip.thumb, grip.fingers);
+        let aim = [
+            to.x,
+            to.y,
+            to.z,
+            reach.pitch,
+            reach.turn,
+            self.gaze,
+            self.lean,
             0.0,
-            grip.thumb[0],
-            grip.thumb[1],
-            grip.fingers[0],
-            grip.fingers[1],
-            grip.fingers[0],
-            grip.fingers[1],
+            thumb,
+            bent,
+            first,
+            second,
+            first,
+            second,
         ];
-        let waist = BASE + LEGS.len();
-        let gaze = self.free[waist].2.unwrap_or(0.0);
-        let lean = self.free[waist + 2].2.unwrap_or(0.0);
         let steps = (seconds * CONTROL_HZ).ceil() as usize;
-        for step in 1..=steps {
-            let part = step as f64 / steps as f64;
-            let part = part * part * (3.0 - 2.0 * part);
+        let mut motion = self.motion.take().unwrap_or(Motion::at(self.moved()));
+        let shifts = (0..3).all(|k| (aim[k] - motion.to[k]).abs() < STILL_M);
+        let grips = (8..MOVED).any(|k| (aim[k] - motion.to[k]).abs() > HELD_RAD);
+        let waist = BASE + LEGS.len();
+        for _ in 0..motion.aim(aim, steps, shifts && grips) {
             let before = self.q.clone();
-            self.free[waist].2 = Some(gaze + (self.gaze - gaze) * part);
-            self.free[waist + 2].2 = Some(lean + (self.lean - lean) * part);
-            let now = Reach::rotation(
-                pitch + (reach.pitch - pitch) * part,
-                aside + (reach.turn - aside) * part,
-            );
+            let now = motion.next();
+            self.free[waist].2 = Some(now[5]);
+            self.free[waist + 2].2 = Some(now[6]);
             self.drift();
             let back = self.adrift.rotation.inverse();
-            let at = back * (from.lerp(to, part) - self.adrift.translation);
-            self.solve(at, back * now);
-            for (k, dof) in self.fingers.clone().into_iter().enumerate() {
-                self.q[dof] = first[k] + (shape[k] - first[k]) * part;
+            let at = back * (Vec3::new(now[0], now[1], now[2]) - self.adrift.translation);
+            self.solve(at, back * Reach::rotation(now[3], now[4]));
+            for (dof, angle) in self.fingers.iter().zip(&now[7..]) {
+                self.q[*dof] = *angle;
             }
             if self.steps.is_multiple_of(BALANCE_EVERY) {
                 self.stand(&before);
@@ -1003,6 +1027,7 @@ impl Arm {
             self.step(&before);
             watch(self);
         }
+        self.motion = Some(motion);
         self.hand = (to, reach.pitch, reach.turn);
     }
 

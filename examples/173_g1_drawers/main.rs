@@ -60,6 +60,7 @@ mod camera;
 mod estimate;
 mod film;
 mod glare;
+mod motion;
 mod room;
 mod senses;
 mod sight;
