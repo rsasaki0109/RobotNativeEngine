@@ -4,7 +4,7 @@
 //! signal and the vehicles stop.
 
 use crate::crowd::WALK_PHASE_S;
-use crate::nav::{distance_to_route, simplify, PlanGrid};
+use crate::nav::{distance_to_route, route_is_free, simplify, PlanGrid};
 use crate::plateau::PlateauCity;
 use crate::roads::{Point, Streets, Surface};
 use rne_math::Vec3;
@@ -132,6 +132,23 @@ impl Ways {
         if city.junctions.is_empty() {
             return None;
         }
+        // Each cell by its centre. A thin or leaky solid slips between those (one
+        // in Shinjuku Central Park stood on the route, and the robot stopped
+        // before it for good): then again, by nine points a cell.
+        let ways = Self::plan_on(city, waypoints, 1);
+        let solid = |x: f64, y: f64| {
+            let z = city.ground_m(x, y) + crate::nav::LIDAR_HEIGHT_M;
+            city.mesh.contains(Vec3::new(x, y, z))
+        };
+        Some(if route_is_free(&ways.route, solid) {
+            ways
+        } else {
+            Self::plan_on(city, waypoints, 3)
+        })
+    }
+
+    /// [`Self::plan`] on a grid that looks for walls at `samples`² points a cell.
+    fn plan_on(city: &PlateauCity, waypoints: &[Point], samples: usize) -> Self {
         let (mut lo, mut hi) = (waypoints[0], waypoints[0]);
         for w in waypoints {
             lo = (lo.0.min(w.0), lo.1.min(w.1));
@@ -144,7 +161,7 @@ impl Ways {
             hi.1 + MARGIN_M,
         ];
         let streets = Streets::new(city, bounds);
-        let grid = PlanGrid::new(city, waypoints, CELL_M);
+        let grid = PlanGrid::new(city, waypoints, CELL_M, samples);
         let on_foot = |q: Point, clearance: f64| {
             clearance >= WALL_M + 0.3
                 && matches!(
@@ -215,7 +232,7 @@ impl Ways {
             .into_iter()
             .map(|points| walk(city, &streets, Line::new(points)))
             .collect();
-        Some(Self {
+        Self {
             streets,
             scramble: city.scramble,
             route,
@@ -224,7 +241,7 @@ impl Ways {
             oncoming_m,
             unsignalled: unsignalled(&line, &signals),
             signals,
-        })
+        }
     }
 
     pub(crate) fn surface(&self, q: Point) -> Surface {

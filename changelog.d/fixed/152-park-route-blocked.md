@@ -1,0 +1,1 @@
+- Example 152: the sidewalk route through Shinjuku Central Park ran through a thin PLATEAU solid that the planning grid's cell centres missed, and the robot stood before it until the time ran out. A route with anything in the robot's stopping distance at LiDAR height is now planned again on a finer look at the walls; the routes in Shibuya and Nishi-Shinjuku stay as they were.

@@ -722,7 +722,12 @@ pub(crate) struct PlanGrid {
 }
 
 impl PlanGrid {
-    pub(crate) fn new(city: &PlateauCity, waypoints: &[(f64, f64)], cell_m: f64) -> Self {
+    pub(crate) fn new(
+        city: &PlateauCity,
+        waypoints: &[(f64, f64)],
+        cell_m: f64,
+        samples: usize,
+    ) -> Self {
         let (mut x0, mut y0, mut x1, mut y1) = (
             f64::INFINITY,
             f64::INFINITY,
@@ -748,8 +753,12 @@ impl PlanGrid {
         let blocked: Vec<bool> = (0..w * h)
             .map(|k| {
                 let (x, y) = center(k % w, k / w);
-                city.mesh
-                    .contains(Vec3::new(x, y, city.ground_m(x, y) + 1.0))
+                (0..samples * samples).any(|n| {
+                    let off = |i: usize| ((i as f64 + 0.5) / samples as f64 - 0.5) * cell_m;
+                    let (x, y) = (x + off(n % samples), y + off(n / samples));
+                    city.mesh
+                        .contains(Vec3::new(x, y, city.ground_m(x, y) + 1.0))
+                })
             })
             .collect();
         // Distance to the nearest blocked cell (two-pass chamfer).
@@ -870,11 +879,29 @@ fn facade_cost(clearance_m: f64) -> Option<f64> {
     (clearance_m >= 1.5).then(|| 1.0 + 3.0 * (4.0 - clearance_m).max(0.0))
 }
 
+/// Whether nothing the LiDAR would see stands within [`STOP_DISTANCE_M`] of the
+/// route, where the robot would stop for good.
+pub(crate) fn route_is_free(route: &[(f64, f64)], solid: impl Fn(f64, f64) -> bool) -> bool {
+    const STEP_M: f64 = 0.1;
+    let reach = (STOP_DISTANCE_M / STEP_M).round() as i32;
+    let line = Line::new(route.to_vec());
+    let stations = (line.length_m() / (2.0 * STEP_M)) as usize;
+    (0..=stations).all(|n| {
+        let (x, y, _) = line.beside(2.0 * STEP_M * n as f64, 0.0);
+        (-reach..=reach).all(|i| {
+            (-reach..=reach).all(|j| {
+                i * i + j * j > reach * reach
+                    || !solid(x + STEP_M * f64::from(i), y + STEP_M * f64::from(j))
+            })
+        })
+    })
+}
+
 /// Plans a walking route through the given ENU waypoints over the open
 /// street, preferring to keep clear of facades and blind to sidewalks and
 /// carriageways ([`crate::ways`] plans with them).
 pub(crate) fn plan_route(city: &PlateauCity, waypoints: &[(f64, f64)]) -> Vec<(f64, f64)> {
-    let grid = PlanGrid::new(city, waypoints, PLAN_CELL_M);
+    let grid = PlanGrid::new(city, waypoints, PLAN_CELL_M, 1);
     let mut route: Vec<(f64, f64)> = Vec::new();
     for pair in waypoints.windows(2) {
         let leg = grid.leg((pair[0], pair[1]), &|_, c| c >= 3.0, &|_, c| facade_cost(c));
@@ -2507,6 +2534,15 @@ mod tests {
             simplify(&points, 0.1),
             vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]
         );
+    }
+
+    #[test]
+    fn a_route_past_a_thin_wall_is_free_only_at_a_distance() {
+        let route = [(0.0, 0.0), (10.0, 0.0)];
+        let wall = |at: f64| move |x: f64, y: f64| (x - 5.0).abs() < 0.2 && (y - at).abs() < 0.06;
+        assert!(!route_is_free(&route, wall(0.0)));
+        assert!(!route_is_free(&route, wall(0.5)));
+        assert!(route_is_free(&route, wall(0.8)));
     }
 
     #[test]
