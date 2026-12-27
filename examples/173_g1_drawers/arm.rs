@@ -809,18 +809,14 @@ impl Arm {
         let mut touch = self.touch();
         let mut steps = Steps::default();
         self.is_walking = true;
-        let mut t = 0.0;
-        for tick in 0.. {
-            if t >= plan.duration_s() {
-                break;
-            }
+        for tick in 0..(plan.duration_s() * CONTROL_HZ) as usize {
             let now = self.moving();
             let floor = touch.feel(&self.body.model, &now, &self.given);
             let state = self.body.state_at(now.q, now.qd);
-            let since_s = tick as f64 / CONTROL_HZ;
+            let t = tick as f64 / CONTROL_HZ;
             let in_air = plan.foot_in_air(t);
-            steps.feel(since_s, in_air, floor);
-            self.planted = steps.steady(since_s);
+            steps.feel(t, in_air, floor);
+            self.planted = steps.steady(t);
             walker.down = Some(steps.down);
             let in_air = in_air.filter(|foot| !steps.down[*foot]);
             // An ankle alone cannot bring back a body that sways too far.
@@ -876,10 +872,6 @@ impl Arm {
             self.push(&torque);
             self.step(&before);
             watch(self);
-            // It waits for a body that was held up, and hurries after one
-            // that goes ahead.
-            let hurry = plan.ahead_s(&state, t) / envf("TAU", 0.1);
-            t += hurry.clamp(-envf("SLOW", 0.7), envf("FAST", 0.3)).mul_add(1.0, 1.0) / CONTROL_HZ;
         }
         self.is_walking = false;
         self.planted = [true; 2];
@@ -1066,8 +1058,4 @@ impl Arm {
         }
         limbs
     }
-}
-
-pub(crate) fn envf(name: &str, or: f64) -> f64 {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or)
 }

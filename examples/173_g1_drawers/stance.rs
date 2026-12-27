@@ -277,7 +277,7 @@ impl Stance {
                 wait: 0.25,
             }
         });
-        WalkPlan::leaning_in(feet, height_m, steps.collect(), 0.6, crate::arm::envf("INW", 0.0))
+        WalkPlan::new(feet, height_m, steps.collect(), 0.6)
     }
 
     /// The pelvis's coordinates: turned by `tilt`, it is where the joints have
