@@ -75,6 +75,8 @@ const KNEE_RAD: f64 = 0.8;
 const BENT_RAD: f64 = 0.3;
 /// How far the other joints of the legs stay from their ends.
 const SPARE_RAD: f64 = 0.1;
+/// More than any ankle turns.
+const ANY_RAD: f64 = 3.0;
 /// How far any joint is asked to turn in a control step.
 const STEP_RAD: f64 = 0.01;
 /// Where it is shoved: the link, and how high over its origin.
@@ -432,6 +434,14 @@ impl Arm {
         let lever = inertia.center_of_mass_m;
         let stance = Stance::new(&body.model, torque_nm.clone());
         body.torque_limit_nm = torque_nm;
+        for (joint, range) in body.joints.iter().zip(&mut body.ranges) {
+            // A sole that tips over the edge of a board takes the ankle to its
+            // end. Holding it off from there, before all else, would cost the
+            // balance; the ankle's own stop does it.
+            if joint.contains("ankle") {
+                (range.lower, range.upper) = (-ANY_RAD, ANY_RAD);
+            }
+        }
         let mut arm = Self {
             sim,
             body,
