@@ -9,8 +9,9 @@
 // truth stay under the gates below; the same seed gives the same estimates twice.
 //
 // Run: node --test web/lidar_sim/lidar_sim.test.mjs
+// LIDAR_SIM_PART=1/4 runs the first of four parts of the tests, to run them side by side.
 // LIDAR_SIM_FULL=1 also runs the warehouse and the office's second lap (several minutes).
-import test from 'node:test';
+import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,6 +33,10 @@ const pkg = path.join(here, 'pkg');
 const haveModules = ['rne_lidar_sim.js', 'rne_lidar_sim_bg.wasm', 'params.json', 'backend_params.json',
   'node/slam_web_node.js', 'node/slam_backend_node.js'].every((f) => fs.existsSync(path.join(pkg, f)));
 const full = process.env.LIDAR_SIM_FULL === '1';
+const [part, parts] = (process.env.LIDAR_SIM_PART || '1/1').split('/').map(Number);
+assert.ok(part >= 1 && part <= parts, 'LIDAR_SIM_PART is like 1/4');
+let tests = 0;
+const test = (...args) => { if (tests++ % parts === part - 1) nodeTest(...args); };
 
 // --- without the modules -----------------------------------------------------------------------
 

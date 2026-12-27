@@ -1,0 +1,30 @@
+name: Set up a web build
+description: What every build job of pages.yml needs.
+inputs:
+  workspace:
+    description: The Cargo workspace whose build is cached.
+    required: true
+  tools:
+    description: Tools of taiki-e/install-action, comma separated; none by default.
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: dtolnay/rust-toolchain@1.95.0
+      with:
+        targets: wasm32-unknown-unknown
+    # Only main saves: a pull request's cache helps no other branch, and takes the room of those
+    # that do.
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: ${{ inputs.workspace }}
+        save-if: ${{ github.ref == 'refs/heads/main' }}
+    # wasm-bindgen's version is the one in the Cargo.lock of what is built. With another one, the
+    # build scripts still build the right one from source, which takes a minute.
+    - uses: taiki-e/install-action@v2
+      if: inputs.tools != ''
+      with:
+        tool: ${{ inputs.tools }}
+    # The simulators' tests run the example estimators of web/bridge, and skip them without numpy.
+    - shell: bash
+      run: python3 -c 'import numpy' || { sudo apt-get update -q && sudo apt-get install -y -q python3-numpy; }

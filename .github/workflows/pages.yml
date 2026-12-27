@@ -16,6 +16,7 @@ on:
       - "assets/robots/g1_description/**"
       - "assets/robots/go2_description/**"
       - ".github/workflows/pages.yml"
+      - ".github/actions/web-setup/**"
   pull_request:
     paths:
       - "web/rne_web_viewer/**"
@@ -31,6 +32,7 @@ on:
       - "assets/robots/g1_description/**"
       - "assets/robots/go2_description/**"
       - ".github/workflows/pages.yml"
+      - ".github/actions/web-setup/**"
   workflow_dispatch:
 
 permissions:
@@ -44,24 +46,20 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build:
+  # Each job checks one page and builds its part of the site; `deploy` puts the parts together.
+
+  # The G1 playground's controls, model and control.
+  g1_test:
     runs-on: ubuntu-latest
+    env:
+      # Nobody debugs these builds, and they compile faster without.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: ./.github/actions/web-setup
         with:
-          targets: wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            web/rne_web_viewer
-            web/lidar_sim/sensor
-            web/robot_sim/sim
-            web/legged_sim/sim
-          shared-key: g1-web
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: trunk@0.21.14
+          workspace: web/rne_web_viewer
       - name: Check browser controls, scenes and replay inspector
         run: |
           node --check web/rne_web_viewer/i18n.js
@@ -76,42 +74,27 @@ jobs:
           node web/rne_web_viewer/controls.test.cjs
           node web/rne_web_viewer/replay.test.cjs
           node web/rne_web_viewer/scene_editor.test.cjs
+      - name: Test G1 model and control without a GPU
+        working-directory: web/rne_web_viewer
+        run: cargo test --locked --lib
+
+  # The top page, and the G1 playground.
+  g1:
+    runs-on: ubuntu-latest
+    env:
+      # Nobody debugs these builds, and they compile faster without.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/web-setup
+        with:
+          workspace: web/rne_web_viewer
+          tools: trunk@0.21.14
       - name: Check the top page
         run: |
           node --check web/portal/portal.js
           node web/portal/portal.test.cjs
-      - name: Check the visual-inertial SLAM simulator
-        run: |
-          # The example estimators of web/bridge, which the simulators' tests run over a WebSocket.
-          python3 -c 'import numpy' || sudo apt-get install -y python3-numpy
-          for f in web/vio_sim/*.js; do node --check "$f"; done
-          node --check web/vio_sim/bench/run.mjs
-          node --check web/vio_sim/tools/make_splat.mjs
-          node web/vio_sim/vio_sim.test.mjs
-      - name: Check the LiDAR SLAM simulator's sensors
-        working-directory: web/lidar_sim/sensor
-        run: |
-          cargo fmt --all --check
-          cargo clippy --locked --release --all-targets -- -D warnings
-          cargo clippy --locked --release --target wasm32-unknown-unknown -- -D warnings
-          cargo test --locked --release
-      - name: Check the mobile manipulator simulator
-        working-directory: web/robot_sim/sim
-        run: |
-          cargo fmt --all --check
-          cargo clippy --locked --release --all-targets -- -D warnings
-          cargo clippy --locked --release --target wasm32-unknown-unknown -- -D warnings
-          cargo test --locked --release
-      - name: Check the legged robot simulator
-        working-directory: web/legged_sim/sim
-        run: |
-          cargo fmt --all --check
-          cargo clippy --locked --release --all-targets -- -D warnings
-          cargo clippy --locked --release --target wasm32-unknown-unknown -- -D warnings
-          cargo test --locked --release
-      - name: Test G1 model and control without a GPU
-        working-directory: web/rne_web_viewer
-        run: cargo test --locked --lib
       - name: Check WASM compilation
         working-directory: web/rne_web_viewer
         run: |
@@ -129,6 +112,28 @@ jobs:
           cp -r web/rne_web_viewer/dist site/g1
           cp web/portal/index.html web/portal/portal.js site/
           test -f site/g1/index.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-g1
+          path: site
+          if-no-files-found: error
+          retention-days: 7
+
+  # The visual-inertial SLAM simulator.
+  vio_sim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/web-setup
+        with:
+          workspace: web/vio_sim/.visloc-rs/bindings/wasm
+          tools: wasm-bindgen@0.2.129
+      - name: Check the visual-inertial SLAM simulator
+        run: |
+          for f in web/vio_sim/*.js; do node --check "$f"; done
+          node --check web/vio_sim/bench/run.mjs
+          node --check web/vio_sim/tools/make_splat.mjs
+          node web/vio_sim/vio_sim.test.mjs
       # The simulator is static JavaScript; its estimator is visloc-rs's
       # wasm build at the commit in web/vio_sim/VISLOC_REV.
       - name: Build the visual-inertial SLAM simulator
@@ -141,6 +146,36 @@ jobs:
           test -f site/vio_sim/scenes/drjohnson.splat
           test -f site/vio_sim/pkg/visloc_wasm_bg.wasm
           test -f site/vio_sim/vendor/three.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-vio-sim
+          path: site
+          if-no-files-found: error
+          retention-days: 7
+
+  # The LiDAR SLAM simulator.
+  lidar_sim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/web-setup
+        with:
+          workspace: web/lidar_sim/sensor
+          tools: wasm-bindgen@0.2.130
+      - name: Check the LiDAR SLAM simulator's sensors
+        working-directory: web/lidar_sim/sensor
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --release --all-targets -- -D warnings
+          cargo clippy --locked --release --target wasm32-unknown-unknown -- -D warnings
+          cargo test --locked --release
+      # What Emscripten compiled of the SLAM the last time.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ccache
+          key: lidar-slam-${{ hashFiles('web/lidar_sim/LIDARSLAM_REV', 'web/lidar_sim/build.sh') }}
+      - name: Install ccache
+        run: sudo apt-get update -q && sudo apt-get install -y -q ccache
       # The LiDAR simulator's sensors are ./sensor (rne_sensor's Mid-360 model) built with
       # wasm-bindgen; its SLAM is lidar_slam's Emscripten build at web/lidar_sim/LIDARSLAM_REV.
       # The headless test runs that SLAM on the simulated data and gates its errors.
@@ -148,7 +183,13 @@ jobs:
         run: |
           web/lidar_sim/build.sh --node
           for f in web/lidar_sim/*.js; do node --check "$f"; done
-          node --test web/lidar_sim/lidar_sim.test.mjs
+          # The runs take minutes, each on one core.
+          tests=()
+          for part in 1/4 2/4 3/4 4/4; do
+            LIDAR_SIM_PART=$part node --test web/lidar_sim/lidar_sim.test.mjs &
+            tests+=($!)
+          done
+          for test in "${tests[@]}"; do wait "$test"; done
           mkdir -p site/lidar_sim/pkg
           cp -r web/lidar_sim/index.html web/lidar_sim/*.js web/lidar_sim/vendor site/lidar_sim/
           mkdir -p site/lidar_sim/bridge && cp web/bridge/*.py site/lidar_sim/bridge/
@@ -160,6 +201,29 @@ jobs:
           test -f site/lidar_sim/pkg/rne_lidar_sim_bg.wasm
           test -f site/lidar_sim/pkg/slam_web.wasm
           test -f site/lidar_sim/pkg/slam_backend.wasm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-lidar-sim
+          path: site
+          if-no-files-found: error
+          retention-days: 7
+
+  # The mobile manipulator simulator.
+  robot_sim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/web-setup
+        with:
+          workspace: web/robot_sim/sim
+          tools: wasm-bindgen@0.2.130
+      - name: Check the mobile manipulator simulator
+        working-directory: web/robot_sim/sim
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --release --all-targets -- -D warnings
+          cargo clippy --locked --release --target wasm32-unknown-unknown -- -D warnings
+          cargo test --locked --release
       # The mobile manipulator simulator is ./sim (Rapier physics, the robot's sensors, and
       # rne_slam, rne_nav and rne_explore) built with wasm-bindgen; the page is plain JavaScript.
       - name: Build the mobile manipulator simulator
@@ -174,6 +238,29 @@ jobs:
           mkdir -p site/robot_sim/bridge && cp web/bridge/*.py site/robot_sim/bridge/
           test -f site/robot_sim/pkg/rne_robot_sim_bg.wasm
           test -f site/robot_sim/vendor/three.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: site-robot-sim
+          path: site
+          if-no-files-found: error
+          retention-days: 7
+
+  # The legged robot simulator.
+  legged_sim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/web-setup
+        with:
+          workspace: web/legged_sim/sim
+          tools: wasm-bindgen@0.2.130
+      - name: Check the legged robot simulator
+        working-directory: web/legged_sim/sim
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --release --all-targets -- -D warnings
+          cargo clippy --locked --release --target wasm32-unknown-unknown -- -D warnings
+          cargo test --locked --release
       # A Unitree Go2 on courses of terrain: rne_locomotion's physics and gait built with
       # wasm-bindgen; the page is plain JavaScript.
       - name: Build the legged robot simulator
@@ -187,12 +274,16 @@ jobs:
           mkdir -p site/legged_sim/bridge && cp web/bridge/*.py site/legged_sim/bridge/
           test -f site/legged_sim/pkg/rne_legged_sim_bg.wasm
           test -f site/legged_sim/pkg/models/base.glb
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-artifact@v4
         with:
+          name: site-legged-sim
           path: site
+          if-no-files-found: error
+          retention-days: 7
+
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: build
+    needs: [g1_test, g1, vio_sim, lidar_sim, robot_sim, legged_sim]
     permissions:
       pages: write
       id-token: write
@@ -201,6 +292,17 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: site-*
+          merge-multiple: true
+          path: site
+      - name: Check that every page is there
+        run: |
+          for page in . g1 vio_sim lidar_sim robot_sim legged_sim; do test -f "site/$page/index.html"; done
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
       - name: Deploy GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

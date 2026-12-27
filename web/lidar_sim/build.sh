@@ -18,7 +18,7 @@
 #
 # Needs: git, rustup (RNE's pinned toolchain gets the wasm32-unknown-unknown target),
 # wasm-bindgen-cli matching sensor/Cargo.lock (installed if missing or different), optionally
-# wasm-opt (binaryen 110 or newer) on PATH or in $WASM_OPT, and Emscripten with lidar_slam's header-only
+# wasm-opt (binaryen 110 or newer) on PATH or in $WASM_OPT and ccache, and Emscripten with lidar_slam's header-only
 # dependencies: when $WASM_INCLUDE_DIR is unset, lidar_slam's web/install_wasm_toolchain.sh
 # installs them (apt-get, Ubuntu 24.04) into $here/.wasm-include.
 set -euo pipefail
@@ -87,6 +87,10 @@ include="${WASM_INCLUDE_DIR:-}"
 if [[ -z "$include" ]]; then
   include="$here/.wasm-include"
   "$src/web/install_wasm_toolchain.sh" "$include"
+fi
+# The builds for the page and for Node compile the same files: with ccache, only once.
+if command -v ccache >/dev/null; then
+  export EM_COMPILER_WRAPPER="${EM_COMPILER_WRAPPER:-$(command -v ccache)}"
 fi
 "$src/web/build_wasm.sh" --include-dir "$include" --out-dir "$here/pkg"
 # The browser demo's parameters at the same commit: odometry (pipeline.js adds the Mid-360 presets)
