@@ -5,11 +5,11 @@
 //! exponentially from the inscribed radius to the configured inflation radius,
 //! which keeps the map deterministic and planner-friendly.
 
-use crate::grid::{GridCoord, GridError, OccupancyGrid};
+use crate::distance::obstacle_distances;
+use crate::grid::{least_log_odds, GridCoord, GridError, OccupancyGrid};
 use crate::pose2d::Pose2d;
 use rne_math::Vec3;
 use serde::{Deserialize, Serialize};
-use std::f64::consts::SQRT_2;
 
 /// Cost of free space.
 pub const COST_FREE: u8 = 0;
@@ -74,50 +74,31 @@ impl Costmap {
         let height = grid.height();
         let resolution = grid.resolution_m();
 
-        let mut lethal = vec![false; width * height];
-        let mut known = vec![false; width * height];
-        for y in 0..height {
-            for x in 0..width {
-                let coord = GridCoord {
-                    x: x as isize,
-                    y: y as isize,
-                };
-                let index = y * width + x;
-                let probability = grid.probability(coord).unwrap_or(0.5);
-                if probability >= config.occupied_probability {
-                    lethal[index] = true;
-                    known[index] = true;
-                } else if probability <= config.free_probability {
-                    known[index] = true;
+        let reach_cells = config.inflation_radius_m / resolution;
+        let distances = obstacle_distances(grid, config.occupied_probability, reach_cells);
+        let occupied = least_log_odds(|p| p >= config.occupied_probability);
+        let not_free = least_log_odds(|p| p > config.free_probability);
+        let costs = (grid.log_odds().iter().zip(&distances))
+            .map(|(&log_odds, &distance)| {
+                if occupied.is_some_and(|least| log_odds >= least) {
+                    return COST_LETHAL;
                 }
-            }
-        }
-        let distances = chamfer_distance(&lethal, width, height);
-
-        let mut costs = vec![COST_NO_INFORMATION; width * height];
-        for y in 0..height {
-            for x in 0..width {
-                let index = y * width + x;
-                if lethal[index] {
-                    costs[index] = COST_LETHAL;
-                    continue;
+                if not_free.is_some_and(|least| log_odds >= least) {
+                    return COST_NO_INFORMATION;
                 }
-                if !known[index] {
-                    continue;
-                }
-                let distance_m = distances[index] * resolution;
+                let distance_m = distance * resolution;
                 if distance_m <= config.inscribed_radius_m {
-                    costs[index] = COST_INSCRIBED;
+                    COST_INSCRIBED
                 } else if distance_m < config.inflation_radius_m {
                     let decay =
                         -config.cost_scaling_factor * (distance_m - config.inscribed_radius_m);
                     let cost = (COST_INSCRIBED as f64 * decay.exp()).round();
-                    costs[index] = cost.clamp(1.0, (COST_INSCRIBED - 1) as f64) as u8;
+                    cost.clamp(1.0, (COST_INSCRIBED - 1) as f64) as u8
                 } else {
-                    costs[index] = COST_FREE;
+                    COST_FREE
                 }
-            }
-        }
+            })
+            .collect();
 
         Ok(Self {
             width,
@@ -226,63 +207,6 @@ impl Costmap {
         };
         true
     }
-}
-
-/// Two-pass chamfer distance transform in cell units from the nearest lethal cell.
-fn chamfer_distance(lethal: &[bool], width: usize, height: usize) -> Vec<f64> {
-    let mut distance = vec![f64::INFINITY; lethal.len()];
-    for (cell, is_lethal) in distance.iter_mut().zip(lethal) {
-        if *is_lethal {
-            *cell = 0.0;
-        }
-    }
-
-    for y in 0..height {
-        for x in 0..width {
-            let index = y * width + x;
-            if distance[index] == 0.0 {
-                continue;
-            }
-            let mut best = distance[index];
-            if x > 0 {
-                best = best.min(distance[index - 1] + 1.0);
-            }
-            if y > 0 {
-                best = best.min(distance[index - width] + 1.0);
-                if x > 0 {
-                    best = best.min(distance[index - width - 1] + SQRT_2);
-                }
-                if x + 1 < width {
-                    best = best.min(distance[index - width + 1] + SQRT_2);
-                }
-            }
-            distance[index] = best;
-        }
-    }
-
-    for y in (0..height).rev() {
-        for x in (0..width).rev() {
-            let index = y * width + x;
-            if distance[index] == 0.0 {
-                continue;
-            }
-            let mut best = distance[index];
-            if x + 1 < width {
-                best = best.min(distance[index + 1] + 1.0);
-            }
-            if y + 1 < height {
-                best = best.min(distance[index + width] + 1.0);
-                if x + 1 < width {
-                    best = best.min(distance[index + width + 1] + SQRT_2);
-                }
-                if x > 0 {
-                    best = best.min(distance[index + width - 1] + SQRT_2);
-                }
-            }
-            distance[index] = best;
-        }
-    }
-    distance
 }
 
 #[cfg(test)]

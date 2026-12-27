@@ -122,6 +122,8 @@ or a contact with an impossible impulse. Look at the first frame with
 
 These notes do not fail the check:
 
+- **"has no effect".** Nothing reads that key, so it is ignored. It is misspelt,
+  or belongs in another section.
 - **"link sank".** With no commands, joints only resist motion, so an arm sags
   and a legged robot folds. That is expected; run a controller.
 - **"joints fell behind their targets".** The joint did not reach what the run
@@ -170,6 +172,6 @@ others as +Y up; `--up` overrides that.
 
 - A robot file holds one `[lidar]`. Noise, weather and beam width are set from
   Rust; see [LiDAR simulation](LIDAR_SIMULATION.md).
-- `check` and `preview` run the built-in controllers, not plugins.
+- `check` and `preview` do not run scenario files (`[scenario]`).
 - Joint positions in a replay are the commanded ones for joints under position
-  control. `check` measures the real angles from the links.
+  control. `check` and controller plugins get the measured ones.

@@ -1,1 +1,0 @@
-- `rne_math`: `Mat3`, a three-by-three matrix in double precision.

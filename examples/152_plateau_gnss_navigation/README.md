@@ -113,14 +113,20 @@ still, without running the robot.
   toward Dogenzaka, north up Koen-dori and back (950 m); Shinjuku from near
   the station's west side among the towers and back (1500 m). A metre of
   carriageway costs as much as 20 m of sidewalk, so the robot walks around
-  to a zebra crossing. Where the sidewalks and carriageways are comes from
+  to a zebra crossing. Once the streets are chosen, the route moves inward on
+  their pavements, 3.5 m from the curb where there is room: the pavement often
+  goes on to the buildings beyond PLATEAU's road areas. Where the sidewalks and carriageways are comes from
   PLATEAU's road areas as described above (`roads.rs`): the sidewalks'
   width and the crossings are assumptions, not data.
 
-| Share of the route | Sidewalk | Crossings | Carriageway | Roads without sidewalks | Plazas, passages |
-|--------------------|----------|-----------|-------------|-------------------------|------------------|
-| Shibuya | 73 % | 13 % | 2 % | 0 % | 12 % |
-| Nishi-Shinjuku | 66 % | 13 % | 2 % | 2 % | 17 % |
+| Share of the route | Sidewalk in the road areas | Pavements and plazas off them | Crossings | Carriageway | Roads without sidewalks |
+|--------------------|----------------------------|-------------------------------|-----------|-------------|-------------------------|
+| Shibuya | 63 % | 22 % | 13 % | 2 % | 0 % |
+| Nishi-Shinjuku | 17 % | 64 % | 14 % | 2 % | 2 % |
+
+  Of the way on pavements and plazas, 83 % is 1.5 m or more from the curb in
+  Shibuya and 93 % in Nishi-Shinjuku (48 % and 67 % before the route moved
+  inward).
 
   Until this was added the planner only kept clear of facades, and the robot
   spent 4–5 % of its time on sidewalks. `--road-route` still plans that way,
@@ -239,23 +245,28 @@ waiting for signals):
 
 | Area | Configuration | Goal | Position RMSE / max | RTK fixed | GNSS / LiDAR time | Longest dead reckoning |
 |------|---------------|------|---------------------|-----------|-------------------|------------------------|
-| Shibuya | map-aided GNSS + QZSS | reached, 919 s | 0.26 / 2.28 m | 28 % | 132 / 786 s | 0.1 s |
-| Shibuya | no map aid | reached, 946 s | 0.53 / 4.05 m | 13 % | 106 / 839 s | 0.1 s |
-| Shibuya | no QZSS | reached, 921 s | 0.31 / 1.98 m | 10 % | 58 / 863 s | 0.1 s |
-| Shibuya | **factor graph** | reached, 927 s | 0.46 / 2.81 m | 29 % | — | 0.1 s |
-| Shibuya | factor graph, no map aid | reached, 927 s | 0.54 / 2.96 m | 18 % | — | 0.1 s |
-| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 1448 s | 0.66 / 6.76 m | 44 % | 504 / 943 s | 0.1 s |
-| Nishi-Shinjuku | no map aid | **not reached** (lost) | 146.91 / 269.64 m | 2 % | 8 / 2146 s | 756 s |
-| Nishi-Shinjuku | no QZSS | reached, 1476 s | 0.75 / 6.78 m | 28 % | 259 / 1215 s | 0.1 s |
-| Nishi-Shinjuku | **factor graph** | reached, 1429 s | 0.51 / 3.39 m | 45 % | — | 0.1 s |
-| Nishi-Shinjuku | factor graph, no map aid | reached, 1463 s | 0.61 / 4.04 m | 32 % | — | 0.1 s |
+| Shibuya | map-aided GNSS + QZSS | reached, 936 s | 0.85 / 5.18 m | 27 % | 188 / 748 s | 0.1 s |
+| Shibuya | no map aid | reached, 1024 s | 3.06 / 9.76 m | 14 % | 96 / 903 s | 24.4 s |
+| Shibuya | no QZSS | reached, 951 s | 0.76 / 4.45 m | 8 % | 51 / 900 s | 0.1 s |
+| Shibuya | **factor graph** | reached, 934 s | 0.74 / 3.74 m | 32 % | — | 0.1 s |
+| Shibuya | factor graph, no map aid | reached, 925 s | 0.82 / 3.58 m | 17 % | — | 0.1 s |
+| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 1596 s | 1.94 / 8.11 m | 47 % | 499 / 1093 s | 0.1 s |
+| Nishi-Shinjuku | no map aid | **not reached** (stuck) | 33.88 / 38.91 m | 0 % | 3 / 2962 s | 10.7 s |
+| Nishi-Shinjuku | no QZSS | reached, 1560 s | 1.27 / 8.06 m | 33 % | 306 / 1252 s | 0.1 s |
+| Nishi-Shinjuku | **factor graph** | reached, 1464 s | 0.64 / 3.98 m | 47 % | — | 0.1 s |
+| Nishi-Shinjuku | factor graph, no map aid | reached, 1528 s | 0.79 / 4.10 m | 35 % | — | 0.1 s |
 
-In Shibuya the sidewalk is the harder place: RTK is fixed about half as
-often as on the road, or less, and the errors grow in every configuration
-but the one without QZSS. The Nishi-Shinjuku route is half as long again,
-and RTK is fixed more often along it; the hybrid still needs the NLOS
-exclusion. These are single runs with one noise
-seed.
+With the planar LiDAR the sidewalk is the harder place: the errors are
+larger than on the road (but for two Nishi-Shinjuku runs, the hybrid without
+QZSS and the factor graph without map aid), and they grew
+again when the route moved inward from the curb, in all nine runs that reach
+the goal (Shibuya's hybrid had 0.26 m RMSE along the curb, Nishi-Shinjuku's
+0.66 m, its factor graph 0.51 m). RTK is
+fixed about as often as along the curb, so the loss is probably the LiDAR's;
+why has not been traced. The 3D LiDAR does not have it: 0.01 m RMSE (0.06 m at
+worst) over the Nishi-Shinjuku route of the render above. The hybrid still
+needs the NLOS exclusion in Nishi-Shinjuku. These are single runs with one
+noise seed.
 
 ### Crowds, rain and glass canyons (`--conditions --seeds 3`)
 
@@ -445,21 +456,21 @@ localizers keep it. **On the sidewalk** (the default route), 3 seeds each:
 
 | Area | Localizer | `--avoid` | Goal | Time | RMSE median (max error) | Waiting for obstacles | Waiting for walk signals | Someone within 0.5 m |
 |------|-----------|-----------|------|------|-------------------------|-----------------------|--------------------------|----------------------|
-| Shibuya | hybrid | – | 3/3 | 1124-1127 s | 0.01 m (0.13 m) | 7-10 s | 222-223 s | 4.7-7.7 s |
-| Shibuya | hybrid | ✓ | 3/3 | 1243-1347 s | 0.01 m (0.22 m) | 0 s | 104-159 s | 6.4-14.0 s |
-| Shibuya | factor graph | – | 3/3 | 1124-1129 s | 0.01 m (0.04 m) | 6-12 s | 222-224 s | 4.5-9.7 s |
-| Shibuya | factor graph | ✓ | 3/3 | 1326-1519 s | 0.00 m (0.03 m) | 0 s | 86-115 s | 5.2-13.5 s |
-| Nishi-Shinjuku | hybrid | – | 3/3 | 1631-1732 s | 0.01 m (0.17 m) | 6-93 s | 252-275 s | 3.5-92.0 s |
-| Nishi-Shinjuku | hybrid | ✓ | 3/3 | 1746-1937 s | 0.01 m (0.83 m) | 0 s | 113-154 s | 12.1-26.5 s |
-| Nishi-Shinjuku | factor graph | – | 3/3 | 1631-1733 s | 0.00 m (0.08 m) | 7-92 s | 259-276 s | 3.4-92.0 s |
-| Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1845-2041 s | 0.01 m (0.24 m) | 0 s | 131-203 s | 12.2-92.3 s |
+| Shibuya | hybrid | – | 3/3 | 1136-1140 s | 0.01 m (0.19 m) | 4-8 s | 235-239 s | 4.2-7.5 s |
+| Shibuya | hybrid | ✓ | 3/3 | 1247-1438 s | 0.01 m (0.08 m) | 0 s | 129-251 s | 5.6-11.6 s |
+| Shibuya | factor graph | – | 3/3 | 1138 s | 0.01 m (0.08 m) | 5-9 s | 234-237 s | 4.6-6.4 s |
+| Shibuya | factor graph | ✓ | 3/3 | 1346-1448 s | 0.00 m (0.06 m) | 0 s | 110-222 s | 2.9-10.1 s |
+| Nishi-Shinjuku | hybrid | – | 3/3 | 1629-1630 s | 0.01 m (0.26 m) | 5-6 s | 222-226 s | 3.3-7.8 s |
+| Nishi-Shinjuku | hybrid | ✓ | 3/3 | 1743-1753 s | 0.01 m (0.83 m) | 0 s | 152-184 s | 5.2-16.9 s |
+| Nishi-Shinjuku | factor graph | – | 3/3 | 1629-1630 s | 0.01 m (0.11 m) | 5-6 s | 224-225 s | 3.5-7.7 s |
+| Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1743-1834 s | 0.01 m (0.09 m) | 0 s | 122-177 s | 6.6-17.5 s |
 
 The vehicles follow one another (the intelligent driver model: 1.5 m/s² to
 accelerate, 2 m/s² to brake, a 2 m gap at a standstill, 1.5 s of headway)
 and stop at the scramble crossing's stop line through its walk phase and
 4 s of all-red, so queues build up beside the crossing. The run reports how
-often they hide a satellite the buildings leave in view: in 3–6 % of GNSS
-epochs in Shibuya and 6–8 % in Nishi-Shinjuku (less than 0.1 satellite per
+often they hide a satellite the buildings leave in view: in 3–5 % of GNSS
+epochs in Shibuya and 4–7 % in Nishi-Shinjuku (less than 0.1 satellite per
 epoch).
 
 On the road route (`--road-route`), the queues first cost the hybrid with `--lidar3d` a metre in
@@ -485,42 +496,44 @@ every seed on the road route, with and without `--avoid`.
 The construction run's factor graph improves too (0.06 m, 2.40 m at
 worst, to 0.03 m, 0.11 m).
 
-The sidewalk route, with `--avoid`, found two more ways for a wrong RTK fix
-to take over:
+The sidewalk route, with `--avoid`, found three more ways for a wrong RTK
+fix to take over, the first two while it still ran along the curb:
 
 * In Shibuya one wrong fix moved the hybrid 3.6 m for 6 s. After 150
   rejected fixes the gate gave up and accepted the next one unchecked. While
-  the LiDAR keeps charge, only a consistent run of fixes now does that; the
-  worst error is 0.22 m.
+  the LiDAR keeps charge, only a consistent run of fixes now does that.
 * In Nishi-Shinjuku the factor graph jumped 13.8 m at 157 s and never
   reached the goal in one seed of three. No fix had agreed with the estimate
   yet, so there was nothing to hold the wrong run against. It is now held
   against the known start carried along by the wheels, and all three seeds
-  arrive (0.24 m at worst).
+  arrive.
+* In Shibuya a run of fixes 1.8 m off moved the hybrid 2.7 m in one seed of
+  three. The wheels should have ruled it out, but they were carried along by
+  the gyro's own heading: after three minutes without an agreeing fix, mostly
+  at red lights, its drift had put them 1.1 m off, on the wrong run's side.
+  In both localizers they now follow the estimate's heading, and the worst
+  error is 0.08 m.
 
-The hybrid's 0.83 m in Nishi-Shinjuku is in the seed where it dead reckons
-longest (28 s, with a safety stop); the two fixes did not change it.
+The hybrid's 0.83 m in Nishi-Shinjuku is in one seed of three (0.21 and
+0.10 m in the others), and the third fix did not change it; why has not been
+traced.
 
 "Someone within 0.5 m" is the time a person's body or a vehicle was closer
 than 0.5 m to the robot's centre (its footprint is 0.35 m): a near miss or
 worse. Without `--avoid` the robot follows the route and stops for anything
-within 0.6 m ahead: up to 12 s in Shibuya, and about 90 s in two of the
-three Nishi-Shinjuku seeds, in one of which someone was within 0.5 m for
-92 s. `--avoid`
+within 0.6 m ahead, 4 to 9 s in every run. `--avoid`
 clusters the returns the map cannot explain into people (cutting long
 clusters, the sides of buses, into 1 m pieces), tracks them, and picks the
 command nearest the route follower's whose rollout clears them, for 2 s or,
 in a crowd where nothing does, for 1 or 0.5 s (standing still among people
 who do not give way is not safer than moving on). It never waits for
-obstacles, and spends less time at red lights, but it is slower to the goal
-in every run, by 2 to 7 minutes in Shibuya and by up to 7 in Nishi-Shinjuku.
-Nor does it reliably keep people away: near misses last longer in five of
-six Shibuya runs (5-14 s against 5-10 s), and in Nishi-Shinjuku it cuts the hybrid's
-worst run from 92 s to 27 s while one factor graph run still has 92 s. On
-the road route it kept every run to about 16 s. A planner that avoids people
-reactively helps where the robot would otherwise stand in their way, and
-hurts where pressing on was the safer choice; deciding which is the open
-problem.
+obstacles, and spends less time at red lights in all runs but one, but it is
+slower to the goal in every run, by 2 to 5 minutes in Shibuya and 2 to 3 in
+Nishi-Shinjuku. Nor does it keep people away: near misses last longer in ten
+of the twelve runs (3-12 s against 4-8 s in Shibuya, 5-18 s against 3-8 s in
+Nishi-Shinjuku). A planner that avoids people reactively helps where the
+robot would otherwise stand in their way, and hurts where pressing on was the
+safer choice; deciding which is the open problem.
 
 ### The ray tracer against a real drive (`--urbannav`)
 
@@ -712,8 +725,8 @@ encoded with `--width 640 --colors 192`):
 ![The suburb from behind the robot: houses, parked cars and utility poles, then the fields where only GNSS holds it](../../docs/media/plateau-gnss-suburb-promo.gif)
 
 Shibuya's unknown start is shown on the sidewalk route. There the localizer
-without GNSS stays 10–25 m off for the first 184 s and then finds itself
-(7.8 m RMSE over the run, against 0.05 m with GNSS); on the old route of the
+without GNSS stays 10–25 m off for the first 194 s and then finds itself
+(8.1 m RMSE over the run, against 0.04 m with GNSS); on the old route of the
 table it never did.
 
 ![Shibuya with the localizers switched on 25 m from where they think: the localizer without GNSS stays 10–25 m off for three minutes, until the LiDAR match finds the right street](../../docs/media/plateau-gnss-shibuya-unknown-start.gif)

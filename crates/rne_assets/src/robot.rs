@@ -260,7 +260,7 @@ struct UrdfRobotAssetExtensions {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-struct RobotAssetExtensions {
+pub(crate) struct RobotAssetExtensions {
     #[serde(default)]
     urdf: Option<UrdfRobotAssetExtensions>,
     #[serde(default)]

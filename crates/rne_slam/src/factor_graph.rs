@@ -236,8 +236,9 @@ pub struct FactorGraphLocalizer {
     /// Offsets (fix − estimate) of consecutive rejected RTK fixed fixes.
     rejected_offsets: Vec<(f64, f64)>,
     /// The estimate at the last RTK fixed fix that agreed with it (the
-    /// initial pose before one does), carried along by the odometry since.
-    agreed_dead_reckoned: Vec3a,
+    /// initial position before one does), carried along since by the wheels'
+    /// travel in the estimate's heading.
+    agreed_dead_reckoned: (f64, f64),
     /// How far off `agreed_dead_reckoned` may be, meters: three sigma of
     /// the initial position until an RTK fixed fix agrees, then zero.
     agreed_slack_m: f64,
@@ -282,7 +283,7 @@ impl FactorGraphLocalizer {
             last_lidar_s: f64::NEG_INFINITY,
             time_s: 0.0,
             rejected_offsets: Vec::new(),
-            agreed_dead_reckoned: pose,
+            agreed_dead_reckoned: (pose[0], pose[1]),
             agreed_slack_m: 3.0 * config.initial_std_m,
         })
     }
@@ -308,16 +309,15 @@ impl FactorGraphLocalizer {
 
     /// Integrates wheel speed and yaw rate over `dt_s`.
     pub fn predict(&mut self, dt_s: f64, linear_m_s: f64, angular_rad_s: f64) {
+        // Along the estimate's heading, which the gyro's drift does not turn.
+        let mid = self.pose().yaw_rad + 0.5 * angular_rad_s * dt_s;
+        self.agreed_dead_reckoned.0 += linear_m_s * dt_s * mid.cos();
+        self.agreed_dead_reckoned.1 += linear_m_s * dt_s * mid.sin();
         let a = &mut self.accumulated;
         let mid = a.delta[2] + 0.5 * angular_rad_s * dt_s;
         a.delta[0] += linear_m_s * dt_s * mid.cos();
         a.delta[1] += linear_m_s * dt_s * mid.sin();
         a.delta[2] = wrap_angle(a.delta[2] + angular_rad_s * dt_s);
-        let agreed = &mut self.agreed_dead_reckoned;
-        let mid = agreed[2] + 0.5 * angular_rad_s * dt_s;
-        agreed[0] += linear_m_s * dt_s * mid.cos();
-        agreed[1] += linear_m_s * dt_s * mid.sin();
-        agreed[2] = wrap_angle(agreed[2] + angular_rad_s * dt_s);
         a.distance_m += (linear_m_s * dt_s).abs();
         a.turn_rad += (angular_rad_s * dt_s).abs();
         a.time_s += dt_s;
@@ -379,7 +379,7 @@ impl FactorGraphLocalizer {
         }
         if fix.kind == FixKind::Fixed && weight >= 0.5 {
             let now = self.pose();
-            self.agreed_dead_reckoned = [now.x_m, now.y_m, now.yaw_rad];
+            self.agreed_dead_reckoned = (now.x_m, now.y_m);
             self.agreed_slack_m = 0.0;
         }
         if fix.kind != FixKind::Fixed || weight >= 0.1 {
@@ -416,7 +416,7 @@ impl FactorGraphLocalizer {
         let now = self.pose();
         let offset = mx.hypot(my);
         let agreed = self.agreed_dead_reckoned;
-        let from_wheels = ((now.x_m + mx - agreed[0]).hypot(now.y_m + my - agreed[1])
+        let from_wheels = ((now.x_m + mx - agreed.0).hypot(now.y_m + my - agreed.1)
             - self.agreed_slack_m)
             .max(0.0);
         let ratio = self.config.gnss_reanchor_min_departure_ratio;
