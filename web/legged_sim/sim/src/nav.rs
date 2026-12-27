@@ -144,6 +144,19 @@ const WAIT_S: f64 = 45.0;
 
 /// After a fall it looks around for so long, in seconds, before it searches its place on the map.
 const LOOK_AROUND_S: f64 = 0.5;
+/// Where there are no walls, it first turns to where it looked before the fall, to so near, in
+/// radians: the LiDAR looks ahead, and the ground behind it may be new to it.
+const TURNED_BACK_RAD: f64 = 0.2;
+/// Where it knows less than this share of the ground again, it looks all around.
+const KNOWS_AGAIN: f64 = 0.4;
+/// It looks for its place no longer than this.
+const MOST_LOST_S: f64 = 20.0;
+/// Leaning further than the second of these, in radians, it goes straight down, so fast, until it
+/// leans less than the first.
+const LEANS_RAD: [f64; 2] = [0.2, 0.44];
+const DOWN_M_S: f64 = 0.3;
+/// A step so high on the map is the side of a thing that stands there, in metres.
+const SIDE_STEP_M: f32 = 0.25;
 /// How far around the place of the fall and the gyro's heading it searches, and in what steps; the
 /// second time, if the walls fit the map less well than this there, further.
 const SEARCH: [ScanMatchConfig; 2] = [search(1.0, 11, 0.8, 33), search(2.0, 21, 0.8, 33)];
@@ -218,19 +231,20 @@ impl Still {
         self.readings += 1;
     }
 
+    fn start_frame(&mut self) {
+        (self.turn_rad, self.rates, self.readings) = (0.0, 0.0, 0);
+    }
+
     fn end_frame(&mut self, frame_s: f64) {
         if self.rates < STILL_RAD_S * STILL_RAD_S * f64::from(self.readings) {
             self.turned_rad += self.turn_rad;
             self.stood_s += frame_s;
         }
-        (self.turn_rad, self.rates, self.readings) = (0.0, 0.0, 0);
+        self.start_frame();
     }
 
-    fn bias_rad_s(&self) -> f64 {
-        if self.stood_s < STILL_S {
-            return 0.0;
-        }
-        self.turned_rad / self.stood_s
+    fn bias_rad_s(&self) -> Option<f64> {
+        (self.stood_s >= STILL_S).then(|| self.turned_rad / self.stood_s)
     }
 }
 
@@ -267,6 +281,12 @@ pub struct Nav {
     command: [f64; 3],
     /// Since when it stands after a fall and does not know where, in seconds.
     lost_s: Option<f64>,
+    /// The odometry's heading when it last knew where it was.
+    faced_rad: f64,
+    /// How far it has turned to look all around since a fall, if it had to.
+    round_rad: Option<f64>,
+    /// Whether it is on its way down from ground too steep.
+    goes_down: bool,
     /// Whether it leaned too far to map anything during this frame.
     tips: bool,
     /// Whether there are too few walls around to go by.
@@ -313,6 +333,9 @@ impl Nav {
             movers: Movers::default(),
             command: [0.0; 3],
             lost_s: None,
+            faced_rad: 0.0,
+            round_rad: None,
+            goes_down: false,
             tips: false,
             open: false,
             still: Still::default(),
@@ -358,20 +381,27 @@ impl Nav {
         self.frame_s += dt_s;
         if self.frame_s >= FRAME_S - 1.0e-9 {
             self.frame_s = 0.0;
+            self.still.end_frame(FRAME_S);
             if let Some(lost_s) = &mut self.lost_s {
                 *lost_s += FRAME_S;
                 if *lost_s < LOOK_AROUND_S - 1.0e-9 {
                     return;
                 }
-                self.find_itself();
+                if !self.open {
+                    self.find_itself();
+                } else if !self.find_itself_on_ground() {
+                    return;
+                }
             }
             if self.tips {
                 self.gathered.clear();
                 self.tips = false;
             }
-            self.still.end_frame(FRAME_S);
             self.take_frame();
             self.steer();
+            if let Some(down) = self.way_down().filter(|_| self.state == State::Walking) {
+                self.command = down;
+            }
         }
     }
 
@@ -383,7 +413,9 @@ impl Nav {
     /// It stands again after a fall, somewhere near, with the map it had.
     pub fn stand_again(&mut self, attitude: Quat) {
         self.odometry.stand(attitude);
+        self.still.start_frame();
         self.lost_s = Some(0.0);
+        self.round_rad = None;
         self.frame_s = 0.0;
         self.gathered.clear();
         self.tips = false;
@@ -460,6 +492,89 @@ impl Nav {
         self.forget(|away_m| away_m < ANEW_M);
     }
 
+    /// Where there are no walls, the way straight down, without a turn, from ground steeper than it
+    /// walks on: there it got by mistake, as after a fall. It feels that by its lean.
+    fn way_down(&mut self) -> Option<[f64; 3]> {
+        let up = self.odometry.attitude * Vec3::Z;
+        let lean_rad = up.x.hypot(up.y).atan2(up.z);
+        let most_rad = LEANS_RAD[usize::from(!self.goes_down)];
+        self.goes_down = self.open && lean_rad > most_rad;
+        if !self.goes_down {
+            return None;
+        }
+        let heading = Quat::from_rotation_z(-self.odometry.pose().yaw_rad);
+        let down = heading * Vec3::new(up.x, up.y, 0.0).normalize() * DOWN_M_S;
+        Some([down.x, down.y, 0.0])
+    }
+
+    /// The same where there are no walls, by the shape of the ground: it turns to where it looked
+    /// before the fall, as far as the gyro knows, and, where it knows little of the ground again,
+    /// about once. Whether it is done.
+    fn find_itself_on_ground(&mut self) -> bool {
+        let odometry = self.odometry.pose();
+        let turned_rad = crate::sim::wrap(odometry.yaw_rad - self.faced_rad);
+        let in_time = self.lost_s.is_some_and(|lost_s| lost_s < MOST_LOST_S);
+        self.command = [0.0; 3];
+        if let Some(down) = self.way_down().filter(|_| in_time) {
+            self.command = down;
+            return false;
+        }
+        if let Some(round_rad) = &mut self.round_rad {
+            *round_rad += turned_rad.max(0.0);
+            self.faced_rad = odometry.yaw_rad;
+            if *round_rad < TAU && in_time {
+                self.command[2] = MAX_TURN_RAD_S;
+                return false;
+            }
+        } else if turned_rad.abs() > TURNED_BACK_RAD && in_time {
+            self.command[2] = (-2.0 * turned_rad).clamp(-MAX_TURN_RAD_S, MAX_TURN_RAD_S);
+            return false;
+        }
+        let points: Vec<Vec3> = self
+            .gathered
+            .iter()
+            .map(|point| {
+                let own = odometry.inverse_transform_point(Vec3::new(point.x, point.y, 0.0));
+                Vec3::new(own.x, own.y, point.z)
+            })
+            .collect();
+        let height = |at| match self.known(at) {
+            Some(ground) => Some(ground.height_m),
+            None => {
+                let cell = self.cells[index(at)?];
+                (cell.count >= 5).then_some(f64::from(cell.height_m))
+            }
+        };
+        let steps = self.steps();
+        let is_side = |at| {
+            let middle = index(at)?;
+            (self.cells[middle].count >= 2).then(|| {
+                [1, CELLS[0]].into_iter().any(|by| {
+                    let around = [middle.saturating_sub(by), middle, middle + by];
+                    around
+                        .into_iter()
+                        .any(|cell| steps.get(cell).is_some_and(|step| *step > SIDE_STEP_M))
+                })
+            })
+        };
+        let found = ground::find(&points, self.pose(), &height, &is_side);
+        let knows_again = found.is_some_and(|found| found.known > KNOWS_AGAIN);
+        if !knows_again && self.round_rad.is_none() && in_time {
+            self.round_rad = Some(0.0);
+            return false;
+        }
+        self.lost_s = None;
+        self.gathered.clear();
+        let Some(ground::Found { pose, plane, .. }) = found else {
+            return true;
+        };
+        self.slam.set_pose(pose);
+        self.keyframe = Some((odometry, self.time_s));
+        self.odometry.lean(plane[1], plane[2]);
+        self.lift_m = plane[0];
+        true
+    }
+
     /// The command that follows the path: forward, left (m/s) and turning left (rad/s).
     pub fn command(&self) -> [f64; 3] {
         self.command
@@ -531,6 +646,7 @@ impl Nav {
     fn take_frame(&mut self) {
         let mut points = std::mem::take(&mut self.gathered);
         let odometry = self.odometry.pose();
+        self.faced_rad = odometry.yaw_rad;
         let moving = self.take_movers(&mut points);
         let due = self.keyframe.is_none_or(|(last, at_s)| {
             let moved = last.inverse().compose(odometry);
@@ -769,8 +885,12 @@ impl Nav {
     fn lay_on_ground(&mut self, points: &mut [Vec3]) {
         let here = self.pose();
         // Walls would show how the heading drifts; the ground hardly does.
+        let drift_rad_s = self
+            .still
+            .bias_rad_s()
+            .map_or(0.0, |bias| bias - self.odometry.allowed_turn_rad_s());
         let drift = Shift {
-            turn_rad: -self.still.bias_rad_s() * FRAME_S,
+            turn_rad: -drift_rad_s * FRAME_S,
             ..Shift::NONE
         };
         for point in points.iter_mut() {
@@ -1233,7 +1353,9 @@ impl Nav {
         if self.no_way_s >= FORGET_AFTER_S && !self.looked_again {
             self.looked_again = true;
             self.no_way_s = 0.0;
-            self.forget(|away_m| away_m > FORGET_BEYOND_M);
+            // Where it slid, the ground around it may be mapped where it is not.
+            let near_m = if self.open { ANEW_M } else { 0.0 };
+            self.forget(|away_m| away_m > FORGET_BEYOND_M || away_m < near_m);
         }
         if self.no_way_s >= NO_WAY_S {
             self.state = State::NoWay;

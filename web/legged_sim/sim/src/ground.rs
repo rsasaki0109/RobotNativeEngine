@@ -4,6 +4,7 @@
 use crate::sight::solve;
 use rne_math::Vec3;
 use rne_nav::Pose2d;
+use std::collections::BTreeMap;
 
 /// Fewest points on known ground from which a frame is laid on the map.
 const LEAST_POINTS: usize = 150;
@@ -128,6 +129,188 @@ pub fn lay(points: &[Vec3], here: Pose2d, known: &impl Fn(Vec3) -> Option<Known>
     Some(shift)
 }
 
+/// A search around a place: how far to each side, in metres, and in radians, and in what steps.
+type Around = ([f64; 2], [f64; 2]);
+/// After a fall it searches this far around the place of the fall, and then closer around so many
+/// of the best places that lie apart. How it turned the gyro knows well.
+const SEARCH: Around = ([3.0, 0.05], [0.12, 0.05]);
+const PLACES: usize = 12;
+const APART_M: f64 = 0.25;
+const CLOSER: Around = ([0.1, 0.05], [0.05, 0.025]);
+const CLOSEST: Around = ([0.04, 0.02], [0.02, 0.01]);
+/// It goes by one point for each such square of ground, in metres.
+const SEARCH_CELL_M: f64 = 0.05;
+/// Heights in it further apart than this are of a side of something, in metres.
+const EVEN_M: f64 = 0.09;
+/// And this far apart they are of the side of a thing that stands there, which tells more than
+/// ground does, and from further away.
+const SIDE_M: f64 = 0.15;
+const SIDE_NEAR_M: f64 = 6.0;
+/// So many of the squares are enough, of the ground and of sides.
+const SEARCH_POINTS: usize = 600;
+const SIDE_POINTS: usize = 200;
+/// A side where the map has even ground counts as so far off, in metres.
+const NO_SIDE_M: f64 = 0.06;
+/// A point counts as no further off than this, in metres, and one on ground not known as so far off.
+const MOST_OFF_M: f64 = 0.1;
+/// It has often turned towards ground it never saw.
+const NOT_KNOWN_M: f64 = 0.012;
+/// How far off its lean may be when it stands up, in radians.
+const MOST_LEAN: f64 = 0.04;
+/// The fewest points that must be on known ground.
+const LEAST_KNOWN: usize = 40;
+
+/// Where [`find`] found the robot.
+#[derive(Clone, Copy, Debug)]
+pub struct Found {
+    /// Its place on the map.
+    pub pose: Pose2d,
+    /// How much higher the ground is there than it seemed: at the robot, in metres, and per metre
+    /// ahead of it and to its left, by which its lean is off.
+    pub plane: [f64; 3],
+    /// The share of what it saw that is on known ground there.
+    pub known: f64,
+}
+
+/// Where a robot that takes itself to be at `near` is, from what it has seen all around: the place
+/// near there where `points`, in its own level frame, fit best on the ground of the given height,
+/// and on what stands there with steep sides.
+pub fn find(
+    points: &[Vec3],
+    near: Pose2d,
+    height_m: &impl Fn(Vec3) -> Option<f64>,
+    is_side: &impl Fn(Vec3) -> Option<bool>,
+) -> Option<Found> {
+    let [points, sides] = squares(points);
+    if points.len() < LEAST_POINTS {
+        return None;
+    }
+    let mut offs = Vec::with_capacity(points.len());
+    // How badly the points fit at a place, and how much higher the ground is there.
+    let mut fit = |at: Pose2d| {
+        offs.clear();
+        offs.extend(points.iter().filter_map(|point| {
+            let on_map = at.transform_point(Vec3::new(point.x, point.y, 0.0));
+            height_m(on_map).map(|height_m| (*point, height_m - point.z))
+        }));
+        if offs.len() < LEAST_KNOWN {
+            return None;
+        }
+        let plane = plane_through(&mut offs);
+        let not_known = (points.len() - offs.len()) as f64 * NOT_KNOWN_M;
+        let off = |(point, off): &(Vec3, f64)| (off - on(plane, *point)).abs().min(MOST_OFF_M);
+        let side = |point: &Vec3| {
+            let on_map = at.transform_point(Vec3::new(point.x, point.y, 0.0));
+            is_side(on_map).map_or(NOT_KNOWN_M, |is| if is { 0.0 } else { NO_SIDE_M })
+        };
+        let sum = not_known + offs.iter().map(off).sum::<f64>();
+        let known = offs.len() as f64 / points.len() as f64;
+        Some((sum + sides.iter().map(side).sum::<f64>(), at, plane, known))
+    };
+    let mut around = |middle: Pose2d, (reach, step): Around| {
+        let mut fits = Vec::new();
+        let [ways, turns] = std::array::from_fn(|i| (reach[i] / step[i]).round() as i32);
+        for turn in -turns..=turns {
+            for x in -ways..=ways {
+                for y in -ways..=ways {
+                    fits.extend(fit(Pose2d::new(
+                        middle.x_m + f64::from(x) * step[0],
+                        middle.y_m + f64::from(y) * step[0],
+                        middle.yaw_rad + f64::from(turn) * step[1],
+                    )));
+                }
+            }
+        }
+        fits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        fits
+    };
+    let mut places: Vec<Pose2d> = Vec::new();
+    for (_, at, ..) in around(near, SEARCH) {
+        let is_other = |place: &Pose2d| (place.x_m - at.x_m).hypot(place.y_m - at.y_m) > APART_M;
+        if places.len() < PLACES && places.iter().all(is_other) {
+            places.push(at);
+        }
+    }
+    let best = places
+        .into_iter()
+        .filter_map(|place| {
+            let (_, closer, ..) = around(place, CLOSER).into_iter().next()?;
+            around(closer, CLOSEST).into_iter().next()
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))?;
+    let (_, pose, plane, known) = best;
+    Some(Found { pose, plane, known })
+}
+
+/// What `points` show, one point for each [`SEARCH_CELL_M`] of the ground, however many fell there:
+/// even ground, and the sides of trees, rocks and hedges.
+fn squares(points: &[Vec3]) -> [Vec<Vec3>; 2] {
+    let mut cells = BTreeMap::<[i32; 2], (Vec3, f64, [f64; 2])>::new();
+    for point in points {
+        if point.x.hypot(point.y) > SIDE_NEAR_M {
+            continue;
+        }
+        let cell = [point.x, point.y].map(|way_m| (way_m / SEARCH_CELL_M).floor() as i32);
+        let (sum, count, [low, high]) =
+            cells
+                .entry(cell)
+                .or_insert((Vec3::ZERO, 0.0, [f64::INFINITY, f64::NEG_INFINITY]));
+        *sum += *point;
+        *count += 1.0;
+        *low = low.min(point.z);
+        *high = high.max(point.z);
+    }
+    let [mut even, mut sides] = [Vec::new(), Vec::new()];
+    for (sum, count, [low, high]) in cells.into_values() {
+        let at = sum / count;
+        if high - low > SIDE_M {
+            sides.push(at);
+        } else if count >= 2.0 && high - low < EVEN_M && at.x.hypot(at.y) < NEAR_M {
+            even.push(at);
+        }
+    }
+    [(even, SEARCH_POINTS), (sides, SIDE_POINTS)].map(|(points, most)| {
+        let every = points.len().div_ceil(most).max(1);
+        points.into_iter().step_by(every).collect()
+    })
+}
+
+/// Height of a plane at a point.
+fn on([up, ahead, left]: [f64; 3], point: Vec3) -> f64 {
+    up + ahead * point.x + left * point.y
+}
+
+/// The plane through most of the heights given at points.
+fn plane_through(offs: &mut [(Vec3, f64)]) -> [f64; 3] {
+    let half = offs.len() / 2;
+    let middle = offs.select_nth_unstable_by(half, |a, b| a.1.total_cmp(&b.1));
+    let mut plane = [middle.1 .1, 0.0, 0.0];
+    for near_m in [2.0 * MOST_OFF_M, MOST_OFF_M] {
+        let (mut a, mut b) = ([[0.0; 3]; 3], [0.0; 3]);
+        for (point, off) in offs.iter() {
+            let left = off - on(plane, *point);
+            if left.abs() > near_m {
+                continue;
+            }
+            let row = [1.0, point.x, point.y];
+            for (a, (b, one)) in a.iter_mut().zip(b.iter_mut().zip(row)) {
+                for (a, other) in a.iter_mut().zip(row) {
+                    *a += one * other;
+                }
+                *b += one * left;
+            }
+        }
+        let Some(more) = solve(a, b) else {
+            break;
+        };
+        plane = std::array::from_fn(|i| plane[i] + more[i]);
+    }
+    for lean in &mut plane[1..] {
+        *lean = lean.clamp(-MOST_LEAN, MOST_LEAN);
+    }
+    plane
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -169,6 +352,36 @@ mod tests {
         }
         assert!((found.turn_rad + slip.turn_rad).abs() < 0.002, "{found:?}");
         assert!((found.plane[0] + slip.plane[0]).abs() < 0.005, "{found:?}");
+    }
+
+    #[test]
+    fn finds_itself_on_the_ground_after_a_slide() {
+        let true_pose = Pose2d::new(0.7, -0.3, 0.4);
+        // In the robot's own frame, which is 30 cm lower than it takes it to be, and leans.
+        let points: Vec<_> = seen(true_pose, Shift::NONE)
+            .into_iter()
+            .map(|at| {
+                let own = true_pose.inverse_transform_point(Vec3::new(at.x, at.y, 0.0));
+                Vec3::new(own.x, own.y, at.z - 0.3 - 0.03 * own.x)
+            })
+            .collect();
+        let near = Pose2d::new(-0.4, 0.6, 0.45);
+        let height = |at| ground(at).map(|known| known.height_m);
+        let no_side = |_| Some(false);
+        let Found {
+            pose: found, plane, ..
+        } = find(&points, near, &height, &no_side).unwrap();
+        let off_m = (found.x_m - true_pose.x_m).hypot(found.y_m - true_pose.y_m);
+        assert!(off_m < 0.06, "{found:?}");
+        assert!(
+            (found.yaw_rad - true_pose.yaw_rad).abs() < 0.03,
+            "{found:?}"
+        );
+        assert!(
+            (plane[0] - 0.3).abs() < 0.01 && (plane[1] - 0.03).abs() < 0.005,
+            "{plane:?}"
+        );
+        assert!(find(&points[..20], near, &height, &no_side).is_none());
     }
 
     #[test]

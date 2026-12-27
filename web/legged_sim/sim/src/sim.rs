@@ -1374,7 +1374,7 @@ fn clamp_command(command: [f64; 3]) -> [f64; 3] {
 }
 
 /// `angle` within half a turn of zero.
-fn wrap(angle: f64) -> f64 {
+pub(crate) fn wrap(angle: f64) -> f64 {
     let (sin, cos) = angle.sin_cos();
     sin.atan2(cos)
 }
