@@ -192,23 +192,22 @@ unless noted).
 
 | Area | Configuration | Goal | Position RMSE / max | RTK fixed | GNSS / LiDAR time | Longest dead reckoning |
 |------|---------------|------|---------------------|-----------|-------------------|------------------------|
-| Shibuya | map-aided GNSS + QZSS | reached, 802 s | 0.18 / 1.51 m | 53 % | 393 / 408 s | 0.1 s |
-| Shibuya | no map aid | reached, 788 s | 0.19 / 1.47 m | 40 % | 317 / 471 s | 0.1 s |
-| Shibuya | no QZSS | reached, 782 s | 0.41 / 2.40 m | 24 % | 157 / 626 s | 0.1 s |
-| Shibuya | **factor graph** | reached, 776 s | 0.30 / 3.31 m | 61 % | — | 0.1 s |
-| Shibuya | factor graph, no map aid | reached, 787 s | 0.27 / 3.52 m | 48 % | — | 0.1 s |
-| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 1059 s | 1.27 / 6.79 m | 31 % | 217 / 835 s | 5.7 s |
-| Nishi-Shinjuku | no map aid | **not reached** (lost) | 35.26 / 75.35 m | 13 % | 98 / 1481 s | 93 s |
-| Nishi-Shinjuku | no QZSS | reached, 1171 s, after a 96 s safety stop | 3.45 / 8.96 m | 18 % | 60 / 1013 s | 96 s |
-| Nishi-Shinjuku | **factor graph** | reached, 986 s | 0.45 / 2.39 m | 35 % | — | 0.1 s |
-| Nishi-Shinjuku | factor graph, no map aid | reached, 995 s | 1.18 / 35.64 m | 12 % | — | 0.1 s |
+| Shibuya | map-aided GNSS + QZSS | reached, 898 s | 0.09 / 1.20 m | 50 % | 342 / 555 s | 0.1 s |
+| Shibuya | no map aid | reached, 894 s | 0.07 / 1.01 m | 16 % | 138 / 756 s | 0.1 s |
+| Shibuya | no QZSS | reached, 887 s | 0.04 / 0.91 m | 23 % | 160 / 726 s | 0.1 s |
+| Shibuya | **factor graph** | reached, 877 s | 0.03 / 0.13 m | 45 % | — | 0.1 s |
+| Shibuya | factor graph, no map aid | reached, 881 s | 0.03 / 0.23 m | 21 % | — | 0.1 s |
+| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 976 s | 0.18 / 1.78 m | 30 % | 230 / 743 s | 1.8 s |
+| Nishi-Shinjuku | no map aid | reached, 985 s | 0.25 / 2.16 m | 12 % | 84 / 900 s | 1.4 s |
+| Nishi-Shinjuku | no QZSS | reached, 969 s | 0.12 / 1.83 m | 21 % | 118 / 850 s | 1.1 s |
+| Nishi-Shinjuku | **factor graph** | reached, 958 s | 0.39 / 3.30 m | 31 % | — | 0.1 s |
+| Nishi-Shinjuku | factor graph, no map aid | reached, 953 s | 0.26 / 2.26 m | 11 % | — | 0.1 s |
 
-The LiDAR map carries the robot through Shibuya with or without the
-GNSS aids. Among the Nishi-Shinjuku towers the hybrid arbiter needs both
-aids: without QZSS it has to stop for 96 s, and without the NLOS exclusion
-it gets lost: wrong RTK fixes that slip through move the estimate, and the
-LiDAR gate below then keeps the scans from pulling it back (with the gate
-off, that run reaches the goal with 6.4 m RMSE).
+The LiDAR map carries the robot through both areas with or without the GNSS
+aids; the hybrid is even a little more accurate without QZSS, when GNSS is in
+charge for half as long. With a prior map of filled-in
+buildings (see the sidewalk runs below) the hybrid needed both aids there: it
+stopped for 96 s without QZSS and got lost without the NLOS exclusion.
 
 The hybrid here runs with three options for streets like these (all off
 by default in `HybridLocalizerConfig`):
@@ -228,16 +227,16 @@ by default in `HybridLocalizerConfig`):
   estimate, not the receiver, is wrong: the EKF is re-anchored there and
   LiDAR tracking restarts. (While dead reckoning, float solutions count.)
 
-Without them the hybrid reached the Nishi-Shinjuku goal in 2 of 3 noise
-realizations even on a clear day, in 0 of 3 in a crowd.
+Without them, and with the filled-in map, the hybrid reached the
+Nishi-Shinjuku goal in 2 of 3 noise realizations even on a clear day, in 0 of
+3 in a crowd.
 
 The **factor graph** (`rne_slam::FactorGraphLocalizer`, `--config "factor
 graph"`) weighs the last few seconds of odometry, GNSS and LiDAR together
 instead of switching: GNSS fixes go in under a Cauchy kernel, so a wrong
 RTK fix that disagrees with the odometry and the scans loses its weight
 rather than being gated by one threshold. It reaches the goal everywhere
-without a stop, even without the NLOS exclusion, though then with one 36 m
-excursion before RTK re-anchors it. Its "GNSS / LiDAR time" is not
+without a stop, even without the NLOS exclusion. Its "GNSS / LiDAR time" is not
 comparable (it does not switch), so the table leaves it out.
 
 The same runs **on the sidewalk** (the default route; no traffic, so no
