@@ -626,7 +626,7 @@ fn validate_object_shapes(object: &SceneObjectAsset) -> Result<(), String> {
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
-struct SceneExtensions {
+pub(crate) struct SceneExtensions {
     #[serde(default)]
     objects: Vec<SceneObjectExtensions>,
 }
