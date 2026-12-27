@@ -130,6 +130,8 @@ pub(crate) struct Scale {
     /// estimate), fly back to an earlier view to let visloc-rs recognise
     /// the place; hold there at most this long.
     pub(crate) revisit_after_m: f64,
+    /// The longest way back to go for an older view rather than a nearer.
+    pub(crate) revisit_reach_m: f64,
     pub(crate) revisit_hold_s: f64,
 }
 
@@ -180,6 +182,7 @@ pub(crate) const APARTMENT: Scale = Scale {
     loop_tilt_deg: None,
     moving_tracks: false,
     revisit_after_m: f64::INFINITY,
+    revisit_reach_m: f64::INFINITY,
     revisit_hold_s: 4.0,
 };
 
@@ -229,7 +232,8 @@ pub(crate) const CITY: Scale = Scale {
     loop_sigma_scale: Some(2.0),
     loop_tilt_deg: Some(0.2),
     moving_tracks: true,
-    revisit_after_m: 150.0,
+    revisit_after_m: 200.0,
+    revisit_reach_m: 105.0,
     revisit_hold_s: 6.0,
 };
 

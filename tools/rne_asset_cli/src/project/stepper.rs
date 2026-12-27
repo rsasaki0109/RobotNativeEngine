@@ -1,20 +1,22 @@
 //! Steps a run manifest the way `rne-asset run` does, or a recording from
 //! `rne_ai::SceneSim`, one step at a time.
 
+use crate::joint_meter::{joint_coordinate, JointMeter};
 use crate::{
     apply_replay_action, build_episode_setup, interpolate_joint_positions, manifest_action,
-    robot_named_joint_entity, EpisodeSetup,
+    plugin_controller_action, robot_named_joint_entity, start_controller, EpisodeSetup,
+    PluginControllerConfig,
 };
 use anyhow::{ensure, Context as _, Result};
 use rne_ai::SceneRecording;
 use rne_assets::{load_run_manifest, RunControllerKind, RunManifest, RunPhysicsBackend};
 use rne_core::{SimDuration, SimTime};
 use rne_log::ReplayAction;
-use rne_math::{Hertz, Quat, Vec3};
-use rne_physics::{PrismaticJointDesc, RevoluteJointDesc};
+use rne_math::{Hertz, Vec3};
+use rne_plugin::ControllerScheduler;
 use rne_robot::{
     apply_actuator_commands, differential_drive_kinematics, sync_all_joint_motors_from_actuators,
-    ActuatorCommandBuffer, Joint, Robot,
+    ActuatorCommandBuffer, Joint, JointKind, Robot,
 };
 use rne_world::world_transform_of;
 use std::path::{Path, PathBuf};
@@ -122,12 +124,24 @@ impl Motion for RecordingStepper {
     }
 }
 
+impl Drop for RunStepper {
+    fn drop(&mut self) {
+        if let Some(plugin) = &mut self.plugin {
+            // The drawing or the check is done; there is nothing left to undo.
+            let _ = plugin.shutdown();
+        }
+    }
+}
+
 /// A run in progress.
 pub(super) struct RunStepper {
     pub(super) setup: EpisodeSetup,
     pub(super) manifest: RunManifest,
     pub(super) scene: PathBuf,
     action: ReplayAction,
+    /// Runs the controller plugin, when the manifest names one.
+    plugin: Option<ControllerScheduler>,
+    pub(super) meter: JointMeter,
     commands: ActuatorCommandBuffer,
     dt: SimDuration,
     sim_time: SimTime,
@@ -157,17 +171,25 @@ impl RunStepper {
         let manifest = load_run_manifest(path)
             .with_context(|| format!("load run manifest {}", path.display()))?;
         ensure!(
-            manifest.scenario.is_none() && manifest.controller.kind != RunControllerKind::Plugin,
-            "only runs with a built-in controller are supported here; use `rne-asset run` for \
-             plugin and scenario runs"
+            manifest.scenario.is_none(),
+            "scenario runs are not supported here; use `rne-asset run`"
         );
         let scene = manifest.resolve_scene_path(path);
         let setup = build_episode_setup(&scene, manifest.seed, manifest.physics.backend)?;
         let (action, _) = manifest_action(&manifest);
+        let plugin = PluginControllerConfig::from_manifest(path, &manifest)
+            .map(|config| {
+                let robots = setup.controller_robots.iter();
+                let robot_ids = robots.map(|(robot_id, _)| robot_id.clone()).collect();
+                start_controller(config.build()?, robot_ids, setup.seed)
+            })
+            .transpose()?;
         Ok(Self {
             setup,
             scene,
             action,
+            plugin,
+            meter: JointMeter::default(),
             commands: ActuatorCommandBuffer::new(),
             dt: SimDuration::from_hertz(Hertz::new(manifest.clock.hz)),
             sim_time: SimTime::ZERO,
@@ -178,7 +200,11 @@ impl RunStepper {
 
     /// Applies the controller's action and advances the physics one step.
     pub(super) fn step(&mut self) -> Result<ReplayAction> {
-        let action = if self.manifest.controller.kind == RunControllerKind::JointTrajectory {
+        let action = if let Some(plugin) = &mut self.plugin {
+            self.meter
+                .measure(&self.setup, self.dt.as_seconds().value());
+            plugin_controller_action(plugin, &self.setup, &self.meter, self.step, self.sim_time)?
+        } else if self.manifest.controller.kind == RunControllerKind::JointTrajectory {
             interpolate_joint_positions(&self.manifest.controller.joint_trajectories, self.time_s())
         } else {
             self.action.clone()
@@ -220,22 +246,11 @@ impl RunStepper {
     fn position_error(&self, joint: rne_ecs::Entity, target: f64) -> Option<f64> {
         let world = &self.setup.world;
         let joint = world.get::<Joint>(joint)?;
-        let parent = world_transform_of(world, joint.parent_link);
-        let child = world_transform_of(world, joint.child_link);
-        if let Some(desc) = world.get::<RevoluteJointDesc>(joint.child_link) {
-            let relative = desc.relative_rotation.inverse()
-                * parent.rotation.inverse()
-                * child.rotation
-                * Quat::from_axis_angle(desc.axis, -target);
-            let sine = Vec3::new(relative.x, relative.y, relative.z).dot(desc.axis);
-            let error = 2.0 * sine.atan2(relative.w);
-            // Quaternions cover rotations twice; take the short way round.
-            let wrapped = error - std::f64::consts::TAU * (error / std::f64::consts::TAU).round();
-            return Some(wrapped.abs());
+        let error = joint_coordinate(world, joint)? - target;
+        if joint.kind == JointKind::Prismatic {
+            return Some(error.abs());
         }
-        let desc = world.get::<PrismaticJointDesc>(joint.child_link)?;
-        let offset = parent.rotation.inverse() * (child.translation - parent.translation)
-            - desc.anchor_parent_m;
-        Some((offset.dot(desc.relative_rotation * desc.axis) - target).abs())
+        let wrapped = error - std::f64::consts::TAU * (error / std::f64::consts::TAU).round();
+        Some(wrapped.abs())
     }
 }

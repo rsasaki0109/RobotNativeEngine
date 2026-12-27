@@ -649,6 +649,11 @@ fn add_environment(args: &AddEnvironmentArgs) -> Result<()> {
         Some(up) => up,
         None => default_up_axis(&args.mesh)?,
     };
+    ensure!(
+        args.mesh.is_file(),
+        "environment mesh {} was not found",
+        args.mesh.display()
+    );
     let copied = copy_mesh_file(&args.mesh, &scene_dir.join(&relative_dir))
         .with_context(|| format!("import environment {}", args.mesh.display()))?;
     let mesh = copied.mesh;
@@ -677,6 +682,8 @@ fn add_environment(args: &AddEnvironmentArgs) -> Result<()> {
     );
     if size.max_element() > 2000.0 {
         println!("  warning: that is very large; for a mesh in millimetres use a scale of 0.001");
+    } else if size.max_element() < 0.1 {
+        println!("  warning: that is very small; is --scale right? The mesh should be in metres");
     }
     if min.y < -0.05 && bundle.scene.ground.enabled {
         println!(
@@ -725,8 +732,44 @@ pub(crate) fn check_command(path: &Path) -> Result<()> {
     if is_run_manifest_path(path) {
         check_run(path)
     } else {
-        check_scene(path)
+        check_scene(path)?;
+        warn_unused_keys(path)
     }
+}
+
+/// Points out keys in a scene and its robot files, or in one robot file, that
+/// nothing reads. Those are ignored, so a misspelt one is easy to miss.
+pub(crate) fn warn_unused_keys(path: &Path) -> Result<()> {
+    let mut files = Vec::new();
+    if rne_assets::is_scene_asset_path(path) {
+        files.push((path.to_owned(), true));
+        let scene = rne_assets::load_scene_asset(path)?;
+        let mut robots: Vec<_> = scene
+            .robots
+            .iter()
+            .map(|robot| path.parent().unwrap_or(Path::new("")).join(&robot.path))
+            .collect();
+        robots.sort();
+        robots.dedup();
+        files.extend(robots.into_iter().map(|robot| (robot, false)));
+    } else if rne_assets::is_robot_asset_path(path) {
+        files.push((path.to_owned(), false));
+    }
+    for (file, is_scene) in files {
+        let text = fs::read_to_string(&file).with_context(|| format!("read {}", file.display()))?;
+        let unused = if is_scene {
+            rne_assets::unused_scene_keys(&text, &file)?
+        } else {
+            rne_assets::unused_robot_keys(&text, &file)?
+        };
+        for key in unused {
+            println!(
+                "  warning: `{key}` in {} has no effect; is it misspelt or in the wrong section?",
+                file.display()
+            );
+        }
+    }
+    Ok(())
 }
 
 fn check_scene(scene: &Path) -> Result<()> {
@@ -804,7 +847,7 @@ fn check_run(path: &Path) -> Result<()> {
             worst.len()
         );
     }
-    Ok(())
+    warn_unused_keys(&run.scene)
 }
 
 /// Follows every link and fails when one moves impossibly.
