@@ -669,9 +669,13 @@ function resetCamera(p, yaw) {
   chaseYaw = yaw;
   controls.update();
 }
-/** How far behind and above the platform the camera is: steeper indoors, to look over the walls. */
+/**
+ * How far behind and above the platform the camera is: steeper indoors, to look over the walls, and
+ * low in the tunnel, to pass under its signs and fans.
+ */
 function chaseFrom() {
   const scene = chosenScene();
+  if (scene.fittings !== undefined) return [6.5, 2.3];
   return scene.outdoor && !scene.storey_m ? [7.5, 4.8] : [4.6, 6.2];
 }
 /** How high the top view looks from: about half the scene's size. */
