@@ -216,9 +216,9 @@ pub struct HybridLocalizerConfig {
     /// Consecutive gate-only rejections after which a fix is accepted anyway,
     /// if it is an RTK fixed solution or the EKF's horizontal sigma exceeds
     /// `gate_reset_min_std_m` (a single sustained NLOS or float bias must not
-    /// drag a well-localized estimate). While the LiDAR keeps charge
-    /// (`lidar_keeps_charge`) and `gnss_reanchor_fixes` is set, an RTK fixed
-    /// solution alone does not: the run of fixes decides.
+    /// drag a well-localized estimate). While the LiDAR is in charge and
+    /// `gnss_reanchor_fixes` is set, an RTK fixed solution alone does not:
+    /// the run of fixes decides.
     pub gate_reset_epochs: usize,
     /// EKF horizontal sigma above which any gated-out fix may reset, meters.
     pub gate_reset_min_std_m: f64,
@@ -239,7 +239,7 @@ pub struct HybridLocalizerConfig {
     /// can report the same biased float solution for minutes; once the
     /// robot moves, the bias changes with the geometry. Zero by default.
     pub gnss_reanchor_min_travel_m: f64,
-    /// With `lidar_keeps_charge`, the least share of a run's offset the
+    /// While the LiDAR is in charge, the least share of a run's offset the
     /// wheels must explain for the run to show the map wrong: the fixes
     /// must lie within `1 - ratio` of the offset from where the odometry
     /// alone (since the last RTK fixed fix that agreed with the estimate,
@@ -250,8 +250,8 @@ pub struct HybridLocalizerConfig {
     /// from both, and is not taken over even after the wheels have drifted
     /// by as much. Zero (by default) takes every run.
     pub gnss_reanchor_min_departure_ratio: f64,
-    /// With `lidar_keeps_charge`, the least offset (meters) a run of
-    /// rejected fixes must show for it to take charge from the LiDAR. The
+    /// While the LiDAR is in charge, the least offset (meters) a run of
+    /// rejected fixes must show for it to move the estimate. The
     /// wheels drift between RTK fixes that agree with the map, so after a
     /// long stretch without one, a run of wrongly fixed solutions a few
     /// decimetres off can pass the departure check; a map off by less than
@@ -997,8 +997,8 @@ impl HybridLocalizer {
             .fold(0.0, f64::max);
         // Handing charge from LiDAR to GNSS, the fixes' own variance:
         // a loose estimate would let the next (wrong) match back in.
-        let map_is_wrong =
-            self.config.lidar_keeps_charge && self.source == LocalizationSource::Lidar;
+        let lidar_in_charge = self.source == LocalizationSource::Lidar;
+        let map_is_wrong = self.config.lidar_keeps_charge && lidar_in_charge;
         let floor = if map_is_wrong {
             0.0
         } else {
@@ -1027,7 +1027,7 @@ impl HybridLocalizer {
             - self.agreed_slack_m)
             .max(0.0);
         let ratio = self.config.gnss_reanchor_min_departure_ratio;
-        if map_is_wrong
+        if lidar_in_charge
             && ((ratio > 0.0 && offset - from_wheels < ratio * offset)
                 || offset < self.config.gnss_reanchor_min_offset_m)
         {
@@ -1425,12 +1425,11 @@ impl HybridLocalizer {
             let covariance = self.ekf.covariance();
             let lost =
                 (covariance[0][0] + covariance[1][1]).sqrt() >= self.config.gate_reset_min_std_m;
-            // While the LiDAR keeps charge, one fix proves nothing: whether
+            // While the LiDAR is in charge, one fix proves nothing: whether
             // RTK or the map is wrong is judged over a run of fixes, by
             // `reanchor_on_rejected_fixes`.
-            let judged_by_runs = self.config.lidar_keeps_charge
-                && self.source == LocalizationSource::Lidar
-                && self.config.gnss_reanchor_fixes > 0;
+            let judged_by_runs =
+                self.source == LocalizationSource::Lidar && self.config.gnss_reanchor_fixes > 0;
             if self.gate_streak < self.config.gate_reset_epochs
                 || !((fix.kind == FixKind::Fixed && !judged_by_runs) || lost)
             {
@@ -2027,6 +2026,46 @@ mod tests {
         }
         assert_eq!(localizer.source(), LocalizationSource::Lidar);
         assert!((localizer.pose().x_m - 13.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn a_wrong_rtk_fix_does_not_pull_a_planar_lidar_estimate_away() {
+        // Without `lidar_keeps_charge` too, while the scans hold the robot,
+        // wrongly fixed solutions 3.5 m off neither reset the gate nor
+        // re-anchor the estimate: the wheels agree with the scans.
+        let config = HybridLocalizerConfig {
+            amcl: AmclConfig {
+                particle_count: 300,
+                ..AmclConfig::default()
+            },
+            enter_gnss_min_kind: FixKind::Fixed,
+            gnss_reanchor_fixes: 5,
+            gnss_reanchor_min_departure_ratio: 0.5,
+            ..HybridLocalizerConfig::default()
+        };
+        let truth = Pose2d::new(13.0, 0.0, 0.0);
+        let mut localizer = HybridLocalizer::new(room_map(), truth, config).unwrap();
+        for step in 0..5 {
+            localizer
+                .update_gnss(Some(&rtk_fixed(13.0)), f64::from(step))
+                .unwrap();
+        }
+        for step in 5..8 {
+            localizer.update_gnss(None, f64::from(step)).unwrap();
+        }
+        let scan = scan_at(truth);
+        for step in 0..400 {
+            let t = 8.0 + 0.2 * f64::from(step);
+            localizer
+                .update_lidar(&scan, Pose2d::IDENTITY, Pose2d::IDENTITY, t)
+                .unwrap();
+            assert_eq!(localizer.source(), LocalizationSource::Lidar);
+            assert_eq!(
+                localizer.update_gnss(Some(&rtk_fixed(16.5)), t).unwrap(),
+                GnssDecision::RejectedGate
+            );
+        }
+        assert!((localizer.pose().x_m - 13.0).abs() < 0.15);
     }
 
     #[test]
