@@ -455,21 +455,21 @@ localizers keep it. **On the sidewalk** (the default route), 3 seeds each:
 
 | Area | Localizer | `--avoid` | Goal | Time | RMSE median (max error) | Waiting for obstacles | Waiting for walk signals | Someone within 0.5 m |
 |------|-----------|-----------|------|------|-------------------------|-----------------------|--------------------------|----------------------|
-| Shibuya | hybrid | – | 3/3 | 1124-1127 s | 0.01 m (0.13 m) | 7-10 s | 222-223 s | 4.7-7.7 s |
-| Shibuya | hybrid | ✓ | 3/3 | 1243-1347 s | 0.01 m (0.22 m) | 0 s | 104-159 s | 6.4-14.0 s |
-| Shibuya | factor graph | – | 3/3 | 1124-1129 s | 0.01 m (0.04 m) | 6-12 s | 222-224 s | 4.5-9.7 s |
-| Shibuya | factor graph | ✓ | 3/3 | 1326-1519 s | 0.00 m (0.03 m) | 0 s | 86-115 s | 5.2-13.5 s |
-| Nishi-Shinjuku | hybrid | – | 3/3 | 1631-1732 s | 0.01 m (0.17 m) | 6-93 s | 252-275 s | 3.5-92.0 s |
-| Nishi-Shinjuku | hybrid | ✓ | 3/3 | 1746-1937 s | 0.01 m (0.83 m) | 0 s | 113-154 s | 12.1-26.5 s |
-| Nishi-Shinjuku | factor graph | – | 3/3 | 1631-1733 s | 0.00 m (0.08 m) | 7-92 s | 259-276 s | 3.4-92.0 s |
-| Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1845-2041 s | 0.01 m (0.24 m) | 0 s | 131-203 s | 12.2-92.3 s |
+| Shibuya | hybrid | – | 3/3 | 1136-1140 s | 0.01 m (0.19 m) | 4-8 s | 235-239 s | 4.2-7.5 s |
+| Shibuya | hybrid | ✓ | 3/3 | 1247-1438 s | 0.01 m (0.08 m) | 0 s | 129-251 s | 5.6-11.6 s |
+| Shibuya | factor graph | – | 3/3 | 1138 s | 0.01 m (0.08 m) | 5-9 s | 234-237 s | 4.6-6.4 s |
+| Shibuya | factor graph | ✓ | 3/3 | 1346-1448 s | 0.00 m (0.06 m) | 0 s | 110-222 s | 2.9-10.1 s |
+| Nishi-Shinjuku | hybrid | – | 3/3 | 1629-1630 s | 0.01 m (0.26 m) | 5-6 s | 222-226 s | 3.3-7.8 s |
+| Nishi-Shinjuku | hybrid | ✓ | 3/3 | 1743-1753 s | 0.01 m (0.83 m) | 0 s | 152-184 s | 5.2-16.9 s |
+| Nishi-Shinjuku | factor graph | – | 3/3 | 1629-1630 s | 0.01 m (0.11 m) | 5-6 s | 224-225 s | 3.5-7.7 s |
+| Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1743-1834 s | 0.01 m (0.09 m) | 0 s | 122-177 s | 6.6-17.5 s |
 
 The vehicles follow one another (the intelligent driver model: 1.5 m/s² to
 accelerate, 2 m/s² to brake, a 2 m gap at a standstill, 1.5 s of headway)
 and stop at the scramble crossing's stop line through its walk phase and
 4 s of all-red, so queues build up beside the crossing. The run reports how
-often they hide a satellite the buildings leave in view: in 3–6 % of GNSS
-epochs in Shibuya and 6–8 % in Nishi-Shinjuku (less than 0.1 satellite per
+often they hide a satellite the buildings leave in view: in 3–5 % of GNSS
+epochs in Shibuya and 4–7 % in Nishi-Shinjuku (less than 0.1 satellite per
 epoch).
 
 On the road route (`--road-route`), the queues first cost the hybrid with `--lidar3d` a metre in
@@ -495,42 +495,44 @@ every seed on the road route, with and without `--avoid`.
 The construction run's factor graph improves too (0.06 m, 2.40 m at
 worst, to 0.03 m, 0.11 m).
 
-The sidewalk route, with `--avoid`, found two more ways for a wrong RTK fix
-to take over:
+The sidewalk route, with `--avoid`, found three more ways for a wrong RTK
+fix to take over, the first two while it still ran along the curb:
 
 * In Shibuya one wrong fix moved the hybrid 3.6 m for 6 s. After 150
   rejected fixes the gate gave up and accepted the next one unchecked. While
-  the LiDAR keeps charge, only a consistent run of fixes now does that; the
-  worst error is 0.22 m.
+  the LiDAR keeps charge, only a consistent run of fixes now does that.
 * In Nishi-Shinjuku the factor graph jumped 13.8 m at 157 s and never
   reached the goal in one seed of three. No fix had agreed with the estimate
   yet, so there was nothing to hold the wrong run against. It is now held
   against the known start carried along by the wheels, and all three seeds
-  arrive (0.24 m at worst).
+  arrive.
+* In Shibuya a run of fixes 1.8 m off moved the hybrid 2.7 m in one seed of
+  three. The wheels should have ruled it out, but they were carried along by
+  the gyro's own heading: after three minutes without an agreeing fix, mostly
+  at red lights, its drift had put them 1.1 m off, on the wrong run's side.
+  In both localizers they now follow the estimate's heading, and the worst
+  error is 0.08 m.
 
-The hybrid's 0.83 m in Nishi-Shinjuku is in the seed where it dead reckons
-longest (28 s, with a safety stop); the two fixes did not change it.
+The hybrid's 0.83 m in Nishi-Shinjuku is in one seed of three (0.21 and
+0.10 m in the others), and the third fix did not change it; why has not been
+traced.
 
 "Someone within 0.5 m" is the time a person's body or a vehicle was closer
 than 0.5 m to the robot's centre (its footprint is 0.35 m): a near miss or
 worse. Without `--avoid` the robot follows the route and stops for anything
-within 0.6 m ahead: up to 12 s in Shibuya, and about 90 s in two of the
-three Nishi-Shinjuku seeds, in one of which someone was within 0.5 m for
-92 s. `--avoid`
+within 0.6 m ahead, 4 to 9 s in every run. `--avoid`
 clusters the returns the map cannot explain into people (cutting long
 clusters, the sides of buses, into 1 m pieces), tracks them, and picks the
 command nearest the route follower's whose rollout clears them, for 2 s or,
 in a crowd where nothing does, for 1 or 0.5 s (standing still among people
 who do not give way is not safer than moving on). It never waits for
-obstacles, and spends less time at red lights, but it is slower to the goal
-in every run, by 2 to 7 minutes in Shibuya and by up to 7 in Nishi-Shinjuku.
-Nor does it reliably keep people away: near misses last longer in five of
-six Shibuya runs (5-14 s against 5-10 s), and in Nishi-Shinjuku it cuts the hybrid's
-worst run from 92 s to 27 s while one factor graph run still has 92 s. On
-the road route it kept every run to about 16 s. A planner that avoids people
-reactively helps where the robot would otherwise stand in their way, and
-hurts where pressing on was the safer choice; deciding which is the open
-problem.
+obstacles, and spends less time at red lights in all runs but one, but it is
+slower to the goal in every run, by 2 to 5 minutes in Shibuya and 2 to 3 in
+Nishi-Shinjuku. Nor does it keep people away: near misses last longer in ten
+of the twelve runs (3-12 s against 4-8 s in Shibuya, 5-18 s against 3-8 s in
+Nishi-Shinjuku). A planner that avoids people reactively helps where the
+robot would otherwise stand in their way, and hurts where pressing on was the
+safer choice; deciding which is the open problem.
 
 ### The ray tracer against a real drive (`--urbannav`)
 
