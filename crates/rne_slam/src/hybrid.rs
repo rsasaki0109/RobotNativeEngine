@@ -489,7 +489,8 @@ pub struct HybridLocalizer {
     /// `dead_reckoned`, with their variances and where `dead_reckoned` was.
     rejected_offsets: Vec<(f64, f64, f64, (f64, f64))>,
     /// The estimate at the last RTK fixed fix that agreed with it (the
-    /// initial pose before one does), carried along by odometry since
+    /// initial pose before one does), carried along since by the wheels'
+    /// travel in the estimate's heading
     /// (`gnss_reanchor_min_departure_ratio`).
     agreed_dead_reckoned: Pose2d,
     /// How far off `agreed_dead_reckoned` may be, meters: three sigma of
@@ -643,7 +644,14 @@ impl HybridLocalizer {
         if linear_m_s.is_finite() && angular_rad_s.is_finite() && dt_s.is_finite() {
             let step = Pose2d::new(linear_m_s * dt_s, 0.0, angular_rad_s * dt_s);
             self.dead_reckoned = self.dead_reckoned.compose(step);
-            self.agreed_dead_reckoned = self.agreed_dead_reckoned.compose(step);
+            // Along the estimate's heading: over minutes at red lights the
+            // gyro's drift would put the wheels a metre off within a few
+            // steps, and a map moved sideways keeps its heading.
+            self.agreed_dead_reckoned = Pose2d {
+                yaw_rad: self.ekf.pose().yaw_rad,
+                ..self.agreed_dead_reckoned
+            }
+            .compose(step);
         }
         self.ekf.update_odometry(
             linear_m_s,
@@ -2221,6 +2229,47 @@ mod tests {
         let (source, moved) = fixes_after_wheel_drift(1.0, |_| 13.0);
         assert_eq!(source, LocalizationSource::Lidar);
         assert!(moved.abs() < 0.05, "{moved}");
+    }
+
+    #[test]
+    fn gyro_drift_at_a_standstill_does_not_let_a_wrong_fix_take_over() {
+        // Two minutes at red lights without an agreeing fix turn the gyro's
+        // heading by 0.6 rad while the matches hold the estimate's; then
+        // the robot walks 4 m, and RTK fixes its ambiguities wrongly where
+        // the gyro's heading would have led.
+        let mut localizer = keeping_charge_at_13();
+        let mut t = 6.0;
+        let mut x = 13.0;
+        let mut step = |localizer: &mut HybridLocalizer, speed_m_s: f64, yaw_rate_rad_s: f64| {
+            t += 0.1;
+            x += 0.1 * speed_m_s;
+            localizer.predict(0.1, speed_m_s, yaw_rate_rad_s).unwrap();
+            localizer
+                .update_lidar_match(Some(&cloud_match(x, 0.0, [1e-4, 1e-4])), t)
+                .unwrap();
+            t
+        };
+        for _ in 0..1200 {
+            step(&mut localizer, 0.0, 0.005);
+        }
+        for _ in 0..40 {
+            step(&mut localizer, 1.0, 0.0);
+        }
+        for _ in 0..20 {
+            let t = step(&mut localizer, 0.0, 0.0);
+            let fix = AbsolutePositionFix {
+                x_m: 13.0 + 4.0 * 0.6_f64.cos(),
+                y_m: 4.0 * 0.6_f64.sin(),
+                ..rtk_fixed(17.0)
+            };
+            localizer.update_gnss(Some(&fix), t).unwrap();
+        }
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
+        let pose = localizer.pose();
+        assert!(
+            (pose.x_m - 17.0).abs() < 0.1 && pose.y_m.abs() < 0.1,
+            "{pose:?}"
+        );
     }
 
     #[test]
