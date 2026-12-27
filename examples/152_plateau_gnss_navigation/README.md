@@ -241,32 +241,42 @@ excursion before RTK re-anchors it. Its "GNSS / LiDAR time" is not
 comparable (it does not switch), so the table leaves it out.
 
 The same runs **on the sidewalk** (the default route; no traffic, so no
-waiting for signals):
+waiting for signals), summary over 3 seeds (`--seeds 3`; times are ranges,
+the rest medians, with the worst in brackets):
 
-| Area | Configuration | Goal | Position RMSE / max | RTK fixed | GNSS / LiDAR time | Longest dead reckoning |
-|------|---------------|------|---------------------|-----------|-------------------|------------------------|
-| Shibuya | map-aided GNSS + QZSS | reached, 936 s | 0.85 / 5.18 m | 27 % | 188 / 748 s | 0.1 s |
-| Shibuya | no map aid | reached, 1024 s | 3.06 / 9.76 m | 14 % | 96 / 903 s | 24.4 s |
-| Shibuya | no QZSS | reached, 951 s | 0.76 / 4.45 m | 8 % | 51 / 900 s | 0.1 s |
-| Shibuya | **factor graph** | reached, 934 s | 0.74 / 3.74 m | 32 % | — | 0.1 s |
-| Shibuya | factor graph, no map aid | reached, 925 s | 0.82 / 3.58 m | 17 % | — | 0.1 s |
-| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 1596 s | 1.94 / 8.11 m | 47 % | 499 / 1093 s | 0.1 s |
-| Nishi-Shinjuku | no map aid | **not reached** (stuck) | 33.88 / 38.91 m | 0 % | 3 / 2962 s | 10.7 s |
-| Nishi-Shinjuku | no QZSS | reached, 1560 s | 1.27 / 8.06 m | 33 % | 306 / 1252 s | 0.1 s |
-| Nishi-Shinjuku | **factor graph** | reached, 1464 s | 0.64 / 3.98 m | 47 % | — | 0.1 s |
-| Nishi-Shinjuku | factor graph, no map aid | reached, 1528 s | 0.79 / 4.10 m | 35 % | — | 0.1 s |
+| Area | Configuration | Goal | Time | RMSE | Max error | RTK fixed | Longest dead reckoning |
+|------|---------------|------|------|------|-----------|-----------|------------------------|
+| Shibuya | map-aided GNSS + QZSS | 3/3 | 906-913 s | 0.10 m (0.11) | 0.98 m (1.57) | 27 % | 0.1 s |
+| Shibuya | no map aid | 3/3 | 928-930 s | 0.44 m (0.48) | 3.41 m (3.68) | 15 % | 12.0 s |
+| Shibuya | no QZSS | 3/3 | 902-903 s | 0.06 m (0.06) | 0.69 m (0.77) | 8 % | 0.1 s |
+| Shibuya | **factor graph** | 3/3 | 900-902 s | 0.05 m (0.05) | 0.37 m (0.42) | 29 % | 0.1 s |
+| Shibuya | factor graph, no map aid | 3/3 | 902-903 s | 0.06 m (0.07) | 0.58 m (0.66) | 14 % | 0.1 s |
+| Nishi-Shinjuku | map-aided GNSS + QZSS | 3/3 | 1414-1437 s | 0.12 m (0.23) | 1.88 m (3.45) | 47 % | 2.4 s |
+| Nishi-Shinjuku | no map aid | 3/3 | 1419-1435 s | 0.10 m (0.23) | 1.44 m (3.23) | 30 % | 2.8 s |
+| Nishi-Shinjuku | no QZSS | 3/3 | 1421-1428 s | 0.07 m (0.10) | 1.09 m (1.76) | 35 % | 0.1 s |
+| Nishi-Shinjuku | **factor graph** | 3/3 | 1404-1410 s | 0.05 m (0.17) | 0.49 m (2.42) | 48 % | 0.1 s |
+| Nishi-Shinjuku | factor graph, no map aid | 3/3 | 1435-1438 s | 0.29 m (0.33) | 2.29 m (2.56) | 31 % | 0.1 s |
 
-With the planar LiDAR the sidewalk is the harder place: the errors are
-larger than on the road (but for two Nishi-Shinjuku runs, the hybrid without
-QZSS and the factor graph without map aid), and they grew
-again when the route moved inward from the curb, in all nine runs that reach
-the goal (Shibuya's hybrid had 0.26 m RMSE along the curb, Nishi-Shinjuku's
-0.66 m, its factor graph 0.51 m). RTK is
-fixed about as often as along the curb, so the loss is probably the LiDAR's;
-why has not been traced. The 3D LiDAR does not have it: 0.01 m RMSE (0.06 m at
-worst) over the Nishi-Shinjuku route of the render above. The hybrid still
-needs the NLOS exclusion in Nishi-Shinjuku. These are single runs with one
-noise seed.
+(The longest dead reckoning is the longest of the three runs.)
+
+Two things made the planar LiDAR metres worse than this here:
+
+* **The prior map was of filled-in buildings.** A pose that puts returns
+  inside a building scored 1.00 against it, the true pose 0.97, so close to
+  the walls of the sidewalk the estimate slid into them (RMSE median 0.85 m
+  in Shibuya and 0.95 m in Nishi-Shinjuku, 8.1 m at worst). The robot's map
+  now holds what a LiDAR could have mapped, the buildings' surfaces, and
+  says nothing about their inside.
+* **A run of wrong RTK fixes could replace a good LiDAR estimate.** Without
+  the NLOS exclusion, three seconds of wrongly fixed solutions 17 m off
+  moved an estimate that was 1 cm off, and Shibuya's hybrid reached the goal
+  in 1 of 3 runs on the old map and 2 of 3 on the new one. The check that a
+  run agrees with the wheels (`gnss_reanchor_min_departure_ratio`), so far
+  only made for the 3D LiDAR, now holds for the planar one too.
+
+Transients of up to 3.7 m remain in the hybrid. The 3D LiDAR has none of
+this: 0.01 m RMSE (0.06 m at worst) over the Nishi-Shinjuku route of the
+render above.
 
 ### Crowds, rain and glass canyons (`--conditions --seeds 3`)
 
@@ -403,8 +413,8 @@ Nishi-Shinjuku, built in about a minute). `rne_slam::PointCloudMap`
 matches each scan (downsampled to 0.6 m voxels) by Huber-weighted
 point-to-plane Gauss–Newton over x, y, z and yaw and reports its planar
 covariance from the inverse information. A match is used when 60 % of the
-scan lies within 0.2 m of a mapped surface (the RMS residual would count
-the people next to the walls). Both localizers take the match in place of
+scan (50 % while it tracks an already placed robot) lies within 0.2 m of a
+mapped surface (the RMS residual would count the people next to the walls). Both localizers take the match in place of
 the planar scan match (`update_lidar_match`); while the hybrid is dead
 reckoning, a search over its uncertainty, once a second, relocalizes it.
 
@@ -456,7 +466,7 @@ localizers keep it. **On the sidewalk** (the default route), 3 seeds each:
 
 | Area | Localizer | `--avoid` | Goal | Time | RMSE median (max error) | Waiting for obstacles | Waiting for walk signals | Someone within 0.5 m |
 |------|-----------|-----------|------|------|-------------------------|-----------------------|--------------------------|----------------------|
-| Shibuya | hybrid | – | 3/3 | 1136-1140 s | 0.01 m (0.19 m) | 4-8 s | 235-239 s | 4.2-7.5 s |
+| Shibuya | hybrid | – | 3/3 | 1136-1140 s | 0.01 m (0.09 m) | 4-8 s | 235-239 s | 4.2-7.5 s |
 | Shibuya | hybrid | ✓ | 3/3 | 1247-1438 s | 0.01 m (0.08 m) | 0 s | 129-251 s | 5.6-11.6 s |
 | Shibuya | factor graph | – | 3/3 | 1138 s | 0.01 m (0.08 m) | 5-9 s | 234-237 s | 4.6-6.4 s |
 | Shibuya | factor graph | ✓ | 3/3 | 1346-1448 s | 0.00 m (0.06 m) | 0 s | 110-222 s | 2.9-10.1 s |
@@ -514,9 +524,13 @@ fix to take over, the first two while it still ran along the curb:
   In both localizers they now follow the estimate's heading, and the worst
   error is 0.08 m.
 
-The hybrid's 0.83 m in Nishi-Shinjuku is in one seed of three (0.21 and
-0.10 m in the others), and the third fix did not change it; why has not been
-traced.
+A fourth was the hybrid's 0.83 m in Nishi-Shinjuku in one seed of three. The
+crowd on the scramble crossing held correct matches at 60 % of the scan on
+mapped surfaces, the least a match needed. For over a second none counted, the
+estimate loosened, and a wrong RTK fix 0.8 m off passed the gate. A match that
+tracks an already placed robot now needs 50 % (finding the robot still needs
+60 %); the worst error there is 0.08 m, and the construction run is unchanged
+(0.03 m, 0.12 m at worst).
 
 "Someone within 0.5 m" is the time a person's body or a vehicle was closer
 than 0.5 m to the robot's centre (its footprint is 0.35 m): a near miss or
