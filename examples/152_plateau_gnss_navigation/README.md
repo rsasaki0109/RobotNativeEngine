@@ -253,14 +253,13 @@ waiting for signals):
 | Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 1596 s | 1.94 / 8.11 m | 47 % | 499 / 1093 s | 0.1 s |
 | Nishi-Shinjuku | no map aid | **not reached** (stuck) | 33.88 / 38.91 m | 0 % | 3 / 2962 s | 10.7 s |
 | Nishi-Shinjuku | no QZSS | reached, 1560 s | 1.27 / 8.06 m | 33 % | 306 / 1252 s | 0.1 s |
-| Nishi-Shinjuku | **factor graph** | reached, 1466 s | 2.61 / 11.48 m | 47 % | — | 0.1 s |
-| Nishi-Shinjuku | factor graph, no map aid | reached, 1512 s | 2.58 / 11.66 m | 33 % | — | 0.1 s |
+| Nishi-Shinjuku | **factor graph** | reached, 1464 s | 0.64 / 3.98 m | 47 % | — | 0.1 s |
+| Nishi-Shinjuku | factor graph, no map aid | reached, 1528 s | 0.79 / 4.10 m | 35 % | — | 0.1 s |
 
 With the planar LiDAR the sidewalk is the harder place: the errors are
 larger than on the road (but for Nishi-Shinjuku without QZSS), and they grew
-again when the route moved inward from
-the curb, in all nine runs that reach the goal (Shibuya's hybrid had 0.26 m
-RMSE along the curb, Nishi-Shinjuku's 0.66 m, its factor graph 0.51 m). RTK is
+again when the route moved inward from the curb, in all nine
+runs that reach the goal (Shibuya's hybrid had 0.26 m RMSE along the curb, Nishi-Shinjuku's 0.66 m, its factor graph 0.51 m). RTK is
 fixed about as often as along the curb, so the loss is probably the LiDAR's;
 why has not been traced. The 3D LiDAR does not have it: 0.01 m RMSE (0.06 m at
 worst) over the Nishi-Shinjuku route of the render above. The hybrid still
