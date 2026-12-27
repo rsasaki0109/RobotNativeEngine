@@ -23,7 +23,7 @@
 /* global importScripts, wasm_bindgen, createSlamModule, LidarSimScenes, LidarSimAutopilot,
    LidarSimPipeline, RneBridgeClient, LidarSimBridge, LidarSimGltf, LidarSimBag, LidarSimMovers */
 'use strict';
-importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'tunnel.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js', 'movers.js');
+importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'tunnel.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js', 'bodies.js', 'movers.js');
 
 const MAX_AHEAD = 50;
 const SLOW_ANSWER_MS = 2000;

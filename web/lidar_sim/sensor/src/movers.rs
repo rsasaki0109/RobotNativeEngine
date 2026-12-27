@@ -6,7 +6,7 @@
 //! It never leaves its path, and nothing pushes it.
 //!
 //! The LiDAR sees a mover's parts where they are when each ray leaves the sensor, so a mover is
-//! smeared over a frame's points as a real one is. Walking legs swing with the distance walked.
+//! smeared over a frame's points as a real one is. Walking legs and arms swing with the distance walked.
 //! A shape is data (JSON): the page draws the same parts.
 
 use std::collections::BTreeMap;
@@ -14,6 +14,7 @@ use std::f64::consts::PI;
 
 use serde::Deserialize;
 
+use crate::mesh::{MeshInput, TriMesh};
 use crate::{dot, sub};
 
 /// Seconds a mover looks ahead for a conflict.
@@ -145,6 +146,13 @@ pub enum SolidSpec {
         /// Radius, in metres.
         radius: f64,
     },
+    /// A closed surface of triangles.
+    Mesh {
+        /// Vertex positions, x y z per vertex, in metres.
+        positions: Vec<f32>,
+        /// Three vertex indices per triangle.
+        indices: Vec<u32>,
+    },
 }
 
 /// Two-link legs that step with the distance walked: each foot stands for half of a stride pair,
@@ -165,6 +173,29 @@ pub struct GaitSpec {
     pub lift_m: f64,
     /// How far below the hips a standing foot is, in metres.
     pub drop_m: f64,
+    /// Fraction of the laser's energy reflected, 0 to 1.
+    #[serde(default = "default_reflectivity")]
+    pub reflectivity: f64,
+    /// Arms that swing against the legs, if any.
+    #[serde(default)]
+    pub arms: Option<ArmsSpec>,
+}
+
+/// Two-link arms that swing with the steps: fully back when the leg of the same phase is in front.
+#[derive(Clone, Debug, Deserialize)]
+pub struct ArmsSpec {
+    /// One arm each: shoulder position (as `hip`), and phase.
+    pub arms: Vec<LegSpec>,
+    /// Length of the upper arm, in metres.
+    pub upper_m: f64,
+    /// Length of the forearm with the hand, in metres.
+    pub lower_m: f64,
+    /// Radius of the upper arm; the forearm's is four fifths of it.
+    pub radius_m: f64,
+    /// How far the upper arm swings to either side of hanging, in radians.
+    pub swing_rad: f64,
+    /// How far the forearm is bent forward from the upper arm, in radians.
+    pub bend_rad: f64,
     /// Fraction of the laser's energy reflected, 0 to 1.
     #[serde(default = "default_reflectivity")]
     pub reflectivity: f64,
@@ -189,6 +220,7 @@ enum Solid {
         b: [f64; 3],
         radius: f64,
     },
+    Mesh(TriMesh),
 }
 
 impl Solid {
@@ -241,6 +273,21 @@ impl Solid {
                 }
                 Ok(Self::Capsule { a, b, radius })
             }
+            SolidSpec::Mesh {
+                ref positions,
+                ref indices,
+            } => {
+                let input = MeshInput {
+                    positions: positions.clone(),
+                    indices: indices.clone(),
+                    materials: Vec::new(),
+                };
+                input.validate(1)?;
+                if input.indices.is_empty() {
+                    return Err("a mesh needs triangles".into());
+                }
+                Ok(Self::Mesh(TriMesh::new(&input)))
+            }
         }
     }
 
@@ -276,6 +323,7 @@ impl Solid {
                 normal.map(|n| (near, n))
             }
             Self::Capsule { a, b, radius } => capsule_hit(o, d, max_t, *a, *b, *radius),
+            Self::Mesh(mesh) => mesh.nearest(o, d, max_t).map(|(t, n, _, _)| (t, n)),
         }
     }
 
@@ -304,6 +352,10 @@ impl Solid {
                 width,
             } => far(center) + (1.02 * radius).hypot(width / 2.0),
             SolidSpec::Capsule { a, b, radius } => far(a).max(far(b)) + radius,
+            SolidSpec::Mesh { ref positions, .. } => positions
+                .chunks_exact(3)
+                .map(|p| far([p[0], p[1], p[2]].map(f64::from)))
+                .fold(0.0, f64::max),
         }
     }
 }
@@ -387,6 +439,16 @@ fn leg(upper: f64, lower: f64, x: f64, z: f64) -> ([f64; 3], [f64; 3]) {
     )
 }
 
+/// The elbow and the hand of an arm that hangs from `shoulder`, swung forward by `swing`.
+fn arm_links(arms: &ArmsSpec, shoulder: [f64; 3], swing: f64) -> ([f64; 3], [f64; 3]) {
+    let link = |from: [f64; 3], length: f64, angle: f64| {
+        let (s, c) = angle.sin_cos();
+        [from[0] + length * s, from[1], from[2] - length * c]
+    };
+    let elbow = link(shoulder, arms.upper_m, swing);
+    (elbow, link(elbow, arms.lower_m, swing + arms.bend_rad))
+}
+
 /// A shape ready for rays.
 #[derive(Clone, Debug)]
 struct Shape {
@@ -394,6 +456,7 @@ struct Shape {
     // Each part with its material (an index into `Movers::reflectivities`).
     parts: Vec<(Solid, usize)>,
     leg_material: usize,
+    arm_material: usize,
     // Everything is within this of the point `bound_z` above the origin.
     bound_z: f64,
     bound_radius: f64,
@@ -608,10 +671,13 @@ impl Movers {
         let mut top = 0.0_f64;
         for part in &spec.parts {
             parts.push((Solid::new(&part.solid)?, self.material(part.reflectivity)));
-            top = top.max(match part.solid {
+            top = top.max(match &part.solid {
                 SolidSpec::Taper { z, .. } => z[1],
                 SolidSpec::Wheel { center, radius, .. } => center[2] + radius,
                 SolidSpec::Capsule { a, b, radius } => a[2].max(b[2]) + radius,
+                SolidSpec::Mesh { positions, .. } => {
+                    f64::from(positions.chunks_exact(3).map(|p| p[2]).fold(0.0, f32::max))
+                }
             });
         }
         let bound_z = top / 2.0;
@@ -621,7 +687,7 @@ impl Movers {
             .iter()
             .map(|p| Solid::reach(&p.solid, middle))
             .fold(0.0, f64::max);
-        let mut leg_material = 0;
+        let (mut leg_material, mut arm_material) = (0, 0);
         if let Some(gait) = &spec.gait {
             if !(gait.upper_m > 0.0
                 && gait.lower_m > 0.0
@@ -636,11 +702,23 @@ impl Movers {
                 let length = gait.upper_m + gait.lower_m + gait.radius_m;
                 bound_radius = bound_radius.max(dot(hip, hip).sqrt() + length);
             }
+            if let Some(arms) = &gait.arms {
+                if !(arms.upper_m > 0.0 && arms.lower_m > 0.0 && arms.radius_m > 0.0) {
+                    return Err("arms need link lengths and a radius".into());
+                }
+                arm_material = self.material(arms.reflectivity);
+                for arm in &arms.arms {
+                    let shoulder = sub(arm.hip, middle);
+                    let length = arms.upper_m + arms.lower_m + arms.radius_m;
+                    bound_radius = bound_radius.max(dot(shoulder, shoulder).sqrt() + length);
+                }
+            }
         }
         Ok(Shape {
             spec: spec.clone(),
             parts,
             leg_material,
+            arm_material,
             bound_z,
             bound_radius,
         })
@@ -879,6 +957,22 @@ impl Movers {
                         shape.leg_material,
                     );
                 }
+                if let Some(arms) = &g.arms {
+                    for arm in &arms.arms {
+                        let u = s / (2.0 * g.stride_m) + arm.phase;
+                        let swing = -stretch * arms.swing_rad * (2.0 * PI * u).cos();
+                        let (elbow, hand) = arm_links(arms, arm.hip, swing);
+                        let r = arms.radius_m;
+                        take(
+                            capsule_hit(lo, ld, max_t, arm.hip, elbow, r),
+                            shape.arm_material,
+                        );
+                        take(
+                            capsule_hit(lo, ld, max_t, elbow, hand, 0.8 * r),
+                            shape.arm_material,
+                        );
+                    }
+                }
             }
         }
         best
@@ -909,6 +1003,7 @@ mod tests {
                 let c = [a[0] + s * ab[0], a[1] + s * ab[1], a[2] + s * ab[2]];
                 dot(sub(p, c), sub(p, c)) <= radius * radius
             }
+            Solid::Mesh(_) => unreachable!("meshes are compared with the solid they copy"),
         }
     }
 
@@ -975,6 +1070,88 @@ mod tests {
             width: 0.1
         })
         .is_err());
+    }
+
+    #[test]
+    fn a_mesh_part_is_hit_as_the_taper_it_copies() {
+        let (x, y, z) = ([-1.0, 1.2], [-0.6, 0.6], [0.3, 1.1]);
+        let taper = SolidSpec::Taper {
+            z,
+            x0: x,
+            y0: y,
+            x1: x,
+            y1: y,
+        };
+        let mut positions = Vec::new();
+        for k in 0..8 {
+            positions.extend([x[k & 1] as f32, y[(k >> 1) & 1] as f32, z[k >> 2] as f32]);
+        }
+        let mesh = SolidSpec::Mesh {
+            positions,
+            indices: [
+                [0, 2, 3, 1],
+                [4, 5, 7, 6],
+                [0, 1, 5, 4],
+                [2, 6, 7, 3],
+                [0, 4, 6, 2],
+                [1, 3, 7, 5],
+            ]
+            .iter()
+            .flat_map(|q| [q[0], q[1], q[2], q[0], q[2], q[3]])
+            .collect(),
+        };
+        assert!((Solid::reach(&mesh, [0.0; 3]) - Solid::reach(&taper, [0.0; 3])).abs() < 1e-6);
+        let (mesh, taper) = (Solid::new(&mesh).unwrap(), Solid::new(&taper).unwrap());
+        let mut hits = 0;
+        for i in 0..400 {
+            let a = f64::from(i) * 2.399_963;
+            let o = [4.0 * a.cos(), 4.0 * a.sin(), f64::from(i % 20) * 0.15];
+            let d = unit(sub([(a * 1.7).sin(), 0.7 * (a * 2.3).cos(), 0.8], o));
+            match (mesh.hit(o, d, 9.0), taper.hit(o, d, 9.0)) {
+                (Some((t, n)), Some((u, m))) => {
+                    assert!((t - u).abs() < 1e-5 && dot(n, m) > 0.999, "ray {i}");
+                    hits += 1;
+                }
+                (None, None) => {}
+                (a, b) => panic!("ray {i}: {a:?} or {b:?}"),
+            }
+        }
+        assert!(hits > 100, "{hits} hits");
+        let bad = |positions, indices| Solid::new(&SolidSpec::Mesh { positions, indices }).is_err();
+        assert!(bad(vec![0.0; 9], vec![0, 1, 3]) && bad(vec![], vec![]));
+    }
+
+    #[test]
+    fn arms_swing_against_the_legs() {
+        let arms = ArmsSpec {
+            arms: Vec::new(),
+            upper_m: 0.3,
+            lower_m: 0.3,
+            radius_m: 0.05,
+            swing_rad: 0.4,
+            bend_rad: 0.3,
+            reflectivity: 0.4,
+        };
+        let shoulder = [0.0, 0.2, 1.4];
+        let (elbow, hand) = arm_links(&arms, shoulder, 0.0);
+        assert!(elbow[0].abs() < 1e-9 && (elbow[2] - 1.1).abs() < 1e-9 && hand[0] > 0.05);
+        let (elbow, _) = arm_links(&arms, shoulder, -0.4);
+        assert!(elbow[0] < -0.1 && elbow[1] == 0.2);
+        // Beside the body only an arm is in the way of the ray.
+        let spec = |arms: &str| {
+            let json = format!(
+                r#"{{"shapes":{{"p":{{"radius_m":0.3,"parts":[],"gait":{{"legs":[],"upper_m":0.4,
+                "lower_m":0.4,"radius_m":0.07,"stride_m":0.6,"lift_m":0.1,"drop_m":0.8{arms}}}}}}},
+                "movers":[{{"shape":"p","path":[[0,0],[9,0],[9,9]],"start_m":4,"speed_m_s":1}}]}}"#
+            );
+            Movers::new(&serde_json::from_str(&json).unwrap(), &|_, _, _| Some(0.0)).unwrap()
+        };
+        let hit = |m: &Movers| m.nearest([4.0, 5.0, 1.25], [0.0, -1.0, 0.0], 9.0, 0.0);
+        assert!(hit(&spec("")).is_none());
+        let with = r#","arms":{"arms":[{"hip":[0,0.2,1.4],"phase":0}],"upper_m":0.3,"lower_m":0.3,
+            "radius_m":0.05,"swing_rad":0.4,"bend_rad":0.3}"#;
+        let (t, _, _) = hit(&spec(with)).unwrap();
+        assert!((4.75 - 1e-9..4.8).contains(&t), "{t}");
     }
 
     #[test]
