@@ -135,7 +135,13 @@ The principal point costs both paths the most.
 the phone app** tells it what visloc-rs's phone page does (0.0072 rad/s/√Hz
 for the gyroscope, about 20 times this phone sensor's): loose enough to cover
 what a real phone's timing does to its readings, and so easier for bad
-points to pull. It is not part of a preset.
+points to pull. It is not part of a preset, but the street's car drive
+starts with it (`toldNoise` in `scenes.js`): told the sensor's own noise, the
+VIO seems to trust the tilt and accelerometer bias it sets off with too much,
+and the speed drifts. Over eight seeds (11-18) the median ATE there is 0.36 m with
+the app's noise and 0.75 m with the sensor's. The other paths keep the
+sensor's own: loosening the accelerometer's noise alone made the warehouse's
+high path worse.
 
 **Hand sway** moves the camera as a hand does all the time, before the first
 step too: about 1.5 cm and half a degree, slower than 1 Hz. Not part of a
@@ -259,9 +265,10 @@ touches `web/vio_sim/` (a `VISLOC_REV` bump included), split over four jobs
 often than in `bench/baseline.json` (over its seeds), or its median ATE
 exceeds 1.5 × the baseline's + 3 cm. `street-drive` is not gated: at a
 steady speed past far points the estimate's speed decays, and
-the path comes out 4–10 % short. The page changes two of the phone's settings
-there (`maxSpeed` and `vio` in `scenes.js`): the watchdog's speed limit, as it
-takes over 3 m/s for a lost phone, and 12 keyframes in the window instead of 7. The workflow passes `--ci`,
+the path came out 4–10 % short with the VIO told the sensor's own noise, and
+is within about 3 % either way with the phone app's. The page changes three settings
+there (`maxSpeed`, `vio` and `toldNoise` in `scenes.js`): the watchdog's speed limit, as it
+takes over 3 m/s for a lost phone, 12 keyframes in the window instead of 7, and the noise. The workflow passes `--ci`,
 which skips the Dr Johnson cases (`"ci": false`): SwiftShader on a hosted
 runner draws the splats about 20 × slower than a desktop CPU, over an hour a
 case, so run those locally when the splat renderer or that scene changes. To accept new numbers,
