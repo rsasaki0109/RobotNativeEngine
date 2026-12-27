@@ -278,6 +278,13 @@ impl Localizer {
         }
         let dead_reckoning =
             matches!(self, Self::Hybrid(h) if h.source() == LocalizationSource::DeadReckoning);
+        // While tracking, the localizer gates each match against the estimate.
+        let min_fit = if matches!(self, Self::Hybrid(h) if h.source() == LocalizationSource::Lidar)
+        {
+            lidar3d::MIN_FIT_TRACKING
+        } else {
+            lidar3d::MIN_FIT
+        };
         let mut global = None;
         if dead_reckoning && !*localized && t - *last_global_s >= GLOBAL_SEARCH_PERIOD_S {
             if let Some(loc) = lidarloc.as_mut() {
@@ -293,8 +300,8 @@ impl Localizer {
             let m = raw();
             *open_ground = m
                 .as_ref()
-                .is_some_and(|m| m.fit_fraction >= 0.6 && !lidar3d::acceptable(m));
-            m.filter(lidar3d::acceptable)
+                .is_some_and(|m| m.fit_fraction >= min_fit && !lidar3d::acceptable(m, min_fit));
+            m.filter(|m| lidar3d::acceptable(m, min_fit))
         };
         match self {
             Self::Hybrid(h) => match h.source() {
@@ -1062,13 +1069,7 @@ pub(crate) fn run(
     // The terrain-following slice at LiDAR height along the route: what the
     // simulated LiDAR sees; its surfaces are the robot's prior map.
     let slice = build_prior_map(city, route);
-    let (mut hybrid, mut ghost) = localizers(
-        &surfaces(&slice),
-        start,
-        gnss.uses_libgnss(),
-        &options,
-        cloud,
-    );
+    let (mut hybrid, mut ghost) = localizers(&slice, start, gnss.uses_libgnss(), &options, cloud);
     let mut rng = DeterministicRng::new(0x5_1B_0A ^ reseed);
     let mut odometry = Odometry::new(&options, reseed);
     // The 3D LiDAR draws from its own stream (the rest of the noise is the
@@ -1256,8 +1257,9 @@ fn localizers(
     cloud: Option<&lidar3d::Map3d>,
 ) -> (Localizer, Option<Ghost>) {
     let initial = initial_estimate(start, options);
+    let map = surfaces(slice);
     let localizer = |factor_graph: bool| {
-        build_localizer(slice, initial, uses_libgnss, factor_graph, options.lidar3d)
+        build_localizer(&map, initial, uses_libgnss, factor_graph, options.lidar3d)
     };
     let ghost = (options.ghost && options.lidar3d).then(|| Ghost {
         localizer: localizer(false),
