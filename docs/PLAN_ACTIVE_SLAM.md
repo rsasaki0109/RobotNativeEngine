@@ -2644,6 +2644,15 @@ as much as 0.193. The VIO's change of heading as an extra term is not needed:
 the mapper's is as good. The weights are for drawn images and an ideal camera
 model; `--odo-deg`, `--meet-sigma` and `--meet-deg` loosen them.
 
+Each drone's own loops, which the joint solve does not have, are not worth
+adding. Taken from replays of two flights they change the mean path error from
+0.161 to 0.162 m (j1) and from 0.103 to 0.100 (k1). Nearly all of them join the
+first seconds after take-off, where the VIO is off by 0.02 to 0.05 m and the
+loop by 0.1 or more. One set does better than the VIO (j1's drone 3, 92 s
+apart: 0.04 m against 0.38), but it ties two moments that are both off by
+0.3 m, so it brings neither nearer the truth. Only the meetings do that:
+without them the error is 0.33 and 0.24 m.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
