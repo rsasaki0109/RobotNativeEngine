@@ -263,7 +263,8 @@ The `VIO simulator benchmark` workflow runs it on every pull request that
 touches `web/vio_sim/` (a `VISLOC_REV` bump included), split over four jobs
 (`--shard K/4`, merged by `--merge`), and fails when a gated case resets more
 often than in `bench/baseline.json` (over its seeds), or its median ATE
-exceeds 1.5 × the baseline's + 3 cm. `street-drive` is not gated: at a
+exceeds 1.5 × the baseline's + 3 cm. A run also fails when no frame comes for
+5 min, but not for being slow on a slow runner. `street-drive` is not gated: at a
 steady speed past far points the estimate's speed decays, and
 the path came out 4–10 % short with the VIO told the sensor's own noise, and
 is within about 3 % either way with the phone app's. The page changes three settings
@@ -277,7 +278,9 @@ copy the workflow's `results.json` into `bench/baseline.json`.
 The page exposes what the benchmark reads: `window.simStopAt` (seconds of
 simulated time to pause at), `window.simCover` (`[from, seconds]` to cover
 the lens for; `cover` in a case), `window.simResult` (the summary published
-there) and `window.simSummary()` (the summary now).
+there) and `window.simSummary()` (the summary now). It sets `window.simMap`
+to `false`, which stops drawing the view of the world: without a GPU that
+took more time than the camera's images and the VIO.
 
 ## Build and run
 
