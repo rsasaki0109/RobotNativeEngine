@@ -428,6 +428,7 @@ hierarchy builds in 0.3 s.
 web/lidar_sim/build.sh --node             # everything into web/lidar_sim/pkg
 python3 -m http.server -d web/lidar_sim 8000   # then open http://127.0.0.1:8000/
 node --test web/lidar_sim/lidar_sim.test.mjs   # headless checks
+# LIDAR_SIM_PART=1/4 runs a fourth of them, to run the parts side by side.
 (cd web/lidar_sim/sensor && cargo test --release)
 ```
 
@@ -438,6 +439,8 @@ example's lap needs numpy and is skipped without it.
 
 - Rust with RNE's toolchain. It adds the `wasm32-unknown-unknown` target.
 - wasm-bindgen-cli matching `sensor/Cargo.lock`. It installs it if needed.
+- Optionally ccache. The SLAM's builds for the page and for the test then share
+  what they compile.
 - Emscripten with lidar_slam's header-only dependencies. Without
   `$WASM_INCLUDE_DIR`, lidar_slam's `web/install_wasm_toolchain.sh` installs
   them with apt-get (Ubuntu 24.04).

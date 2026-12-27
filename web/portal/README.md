@@ -17,9 +17,9 @@ forwards them to `g1/` with the query and hash unchanged before the page is
 drawn, and also when a hash is added while the page is open. This page has no
 anchors of its own.
 
-The Pages workflow (`.github/workflows/pages.yml`) assembles `site/`: this page
-at the root, the G1 bundle in `g1/`, the simulators beside it. Each page links
-back here.
+The Pages workflow (`.github/workflows/pages.yml`) checks and builds the pages in
+three jobs side by side, and then assembles the site: this page at the root, the G1
+bundle in `g1/`, the simulators beside it. Each page links back here.
 
 ```bash
 node web/portal/portal.test.cjs   # forwarding, language, links, both languages
