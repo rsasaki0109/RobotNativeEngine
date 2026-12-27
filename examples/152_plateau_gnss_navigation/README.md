@@ -86,15 +86,15 @@ RMSE / max, and the share of the time outside the claimed 99.7 % ellipse:
 
 | Area | Perfect map | `--realistic` |
 |------|------|------|
-| Nishi-Shinjuku | 0.03 / 0.36 m, 1 % | 0.34 / 0.81 m, 0 % |
-| | 0.03 / 0.33 m, 1 % | 0.29 / 0.63 m, 2 % |
-| | 0.03 / 0.34 m, 1 % | 0.33 / 0.79 m, 4 % |
+| Nishi-Shinjuku | 0.04 / 0.39 m, 1 % | 0.36 / 0.78 m, 3 % |
+| | 0.03 / 0.40 m, 1 % | 0.28 / 0.52 m, 0 % |
+| | 0.04 / 0.43 m, 1 % | 0.29 / 0.70 m, 1 % |
 | Shibuya | 0.04 / 0.64 m, 1 % | 0.33 / 0.69 m, 2 % |
 | | 0.04 / 0.46 m, 1 % | 0.18 / 0.70 m, 2 % |
 | | 0.03 / 0.43 m, 1 % | 0.29 / 0.92 m, 4 % |
-| Central Park | 0.02 / 0.37 m, 0 % | 0.26 / 1.27 m, 9 % |
-| | 0.02 / 0.21 m, 0 % | 0.09 / 0.37 m, 4 % |
-| | 0.02 / 0.35 m, 0 % | 0.10 / 0.32 m, 0 % |
+| Central Park | 0.02 / 0.37 m, 0 % | 0.11 / 0.67 m, 2 % |
+| | 0.02 / 0.38 m, 0 % | 0.13 / 0.58 m, 6 % |
+| | 0.02 / 0.35 m, 0 % | 0.09 / 0.36 m, 1 % |
 
 So expect 0.3 m in the streets, not 0.03 m. All eighteen runs reach the goal
 without a safety stop. The claimed ellipse is still too small at
@@ -104,8 +104,7 @@ Shibuya with a perfect map used to err by 0.21, 0.09 and 0.12 m, up to 2.19 m. T
 was the survey day's crowd, frozen on the scramble crossing
 ([`--standing-only`](#who-was-crossing-that-day---standing-only)). With `--realistic`
 taking it out changed little (0.30, 0.35 and 0.25 m before): there the map's own
-errors are the larger part. Nishi-Shinjuku's and the park's rows are from before
-`--standing-only`.
+errors are the larger part. Nishi-Shinjuku and the park err about as much as before.
 
 It is still kinder than the street: the real drive's scans have a quarter of
 their returns on the map, the simulated ones half. The offsets come from one
