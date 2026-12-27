@@ -865,6 +865,35 @@ fn it_pushes_a_box_round_whose_narrow_side_it_cannot_get_to() {
 }
 
 #[test]
+fn it_looks_on_the_whole_of_a_table_seen_only_in_part() {
+    // The cup is on the far side of the dining table; what it sees of the floor there, from low
+    // down, is under it.
+    let found_s = std::thread::scope(|scope| {
+        let runs = [15, 21, 30].map(|seed| {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    ..Options::default()
+                });
+                settle(&mut sim, 2.0);
+                let item = sim.perception.index("cup").unwrap();
+                sim.start_job(Job::Pick { item });
+                while sim.manip.as_ref().unwrap().stage == Stage::Searching && sim.time_s() < 250.0
+                {
+                    sim.step();
+                }
+                sim.time_s()
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    // Without, it goes all around the apartment first: 183 s to 234 s.
+    let quick = found_s.iter().filter(|&&s| s < 100.0).count();
+    assert!(quick >= 2, "{found_s:?}");
+}
+
+#[test]
 fn it_searches_the_office_without_going_back_and_forth() {
     // The paper cup is in a room at the other end.
     let found_s = std::thread::scope(|scope| {
@@ -932,6 +961,34 @@ fn it_tidies_up() {
             .sum::<usize>()
     });
     assert!(tidied >= 2, "{tidied} of 3");
+}
+
+#[test]
+fn it_puts_a_thing_elsewhere_when_it_finds_no_way_to_its_place() {
+    // Looking for a way to one place in the area, it drove around it for two minutes.
+    let took_s = std::thread::scope(|scope| {
+        let runs = [(3, 1.2), (6, 1.5)].map(|(seed, start_s)| {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    ..Options::default()
+                });
+                settle(&mut sim, start_s);
+                let names = ["can", "paper cup", "sponge", "ball", "banana"].map(String::from);
+                let at = sim.to_map(3.3, 1.0);
+                assert!(sim.tidy_up(at, Some(&names)));
+                while sim.tidy.as_ref().unwrap().end.is_none() && sim.time_s() < 500.0 {
+                    sim.step();
+                }
+                let end = sim.tidy.as_ref().unwrap().end.clone();
+                assert_eq!(end, Some(Stage::Done), "seed {seed}");
+                sim.time_s()
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    assert!(took_s.iter().all(|&s| s < 330.0), "{took_s:?}");
 }
 
 #[test]
