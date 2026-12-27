@@ -149,7 +149,9 @@ const TOP_FROM_M: f32 = 0.15;
 /// A table may go on for so many cells from where it has seen it, unless it has seen from so high up
 /// that there is none; that is worth so much of what is surely a table.
 const OVER_CELLS: isize = 6;
-const OVER_FROM_M: f32 = 0.75;
+/// So high are tables that the LiDAR sees under; and what is so far below a top is not on it.
+const TABLE_M: f32 = 0.73;
+const UNDER_TOP_M: f32 = 0.05;
 const OVER_WORTH: f64 = 0.5;
 /// From nearer than this what stands there is told apart.
 const TOP_VIEW_M: f32 = 1.5;
@@ -565,6 +567,7 @@ impl Autonomy {
     /// get picked up, carried past the camera and dropped, and are lower than an obstacle.
     pub fn on_depth(&mut self, depth: &Depth) {
         let mut changed = self.clear_seen_past(depth);
+        self.see_through_tables(depth);
         for ((p, hit), label) in depth.base_points.iter().zip(&depth.hit).zip(&depth.labels) {
             if *hit && *label != 0 {
                 continue;
@@ -582,7 +585,6 @@ impl Autonomy {
                 self.viewed[i] = true;
                 self.topped[i] |=
                     range < TOP_VIEW_M && height > TOP_LOW_M && depth.origin[2] > p[2] + TOP_FROM_M;
-                self.bare[i] |= height < TOP_LOW_M && depth.origin[2] + BASE_Z > OVER_FROM_M;
             }
             if *hit && height > OBSTACLE_MIN_Z && height < OBSTACLE_MAX_Z {
                 if self.is_someones(cell) {
@@ -1111,6 +1113,30 @@ impl Autonomy {
             })
             .count();
         left as f64 / cells.len().max(1) as f64
+    }
+
+    /// Where the camera looks through the height of a table's top from above, there is none. (What it
+    /// sees of the floor may be under one.)
+    fn see_through_tables(&mut self, depth: &Depth) {
+        let from = depth.origin;
+        let top = TABLE_M - BASE_Z;
+        if from[2] < top + TOP_FROM_M / 2.0 {
+            return;
+        }
+        for (p, hit) in depth.base_points.iter().zip(&depth.hit) {
+            if !hit || p[2] > top - UNDER_TOP_M {
+                continue;
+            }
+            let part = (from[2] - top) / (from[2] - p[2]);
+            let (x, y) = (
+                from[0] + part * (p[0] - from[0]),
+                from[1] + part * (p[1] - from[1]),
+            );
+            let at = (self.estimate).transform_point(Vec3::new(x as f64, y as f64, 0.0));
+            if let Some(c) = self.obstacles.world_to_grid(at) {
+                self.bare[c.y as usize * self.obstacles.width() + c.x as usize] = true;
+            }
+        }
     }
 
     /// Whether a table it has seen may go on over `cell`: the floor seen there from low down can be

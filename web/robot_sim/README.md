@@ -127,7 +127,9 @@ controls.
     sees the most for the way it has to drive there, around the walls: a table's top, with
     floor under it, counts more than a bed or the floor, and more still something that may be
     what it searches for. Exploring, it stops at tables on its way. A top counts as looked at
-    from within 1.5 m, and a look takes at least a second.
+    from within 1.5 m, and a look takes at least a second. The floor seen under a table does not
+    tell that no top is above it: the rest of a table counts as not looked at until the hand
+    camera has looked on it, or through its height beside it.
   - **Approach:** the base pose to work from is chosen by driving distance,
     among poses facing the object from which the arm reaches it with a 4 cm
     margin, and from which the upper arm and forearm clear every surface the
@@ -522,6 +524,7 @@ The tests (`sim/tests/robot_sim.rs`) check that:
 - the depth camera never sees the robot;
 - a box whose narrow side points at a wall gets pushed round and taken;
 - searching the office, the robot does not go back and forth;
+- the far side of a table seen only in part is looked at before driving off;
 - exploring, the robot takes nothing for a thing that it is not.
 
 `build.sh` does not run wasm-opt, because binaryen 108 breaks wasm-bindgen's
