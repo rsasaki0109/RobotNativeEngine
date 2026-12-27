@@ -2050,8 +2050,28 @@ and 7-9:
 | 1, 20 m | 0.44 m | 1.93 m | 8.3 % |
 
 The gain in the middle row is draw 3 alone, which any small change mends; without it
-0.35 m becomes 0.37 m. The false fit has to be caught in the matching: from a wrong start,
-matches agree with the estimate.
+0.35 m becomes 0.37 m. From a wrong start, matches agree with the estimate.
+
+Nor does the fit tell a false place from the right one well enough to act on. Every 5 s
+of three recorded runs (Shibuya draws 1 and 3, Nishi-Shinjuku draw 1) the scan was matched
+from 49 starts up to 1.5 m either way of the truth:
+
+| | Shibuya | Nishi-Shinjuku |
+|------|------|------|
+| Match more than 0.7 m off, started from the truth | 7-8 % | 8 % |
+| started 1 m off | 36-37 % | 26 % |
+| The best right end fits better than the best false one, one scan | 55-61 % | 80 % |
+| Right start fits better than one held 1 m or more off, over 30 s | 88-91 % | 98 % |
+| Of five starts 1 m apart, taking the best fit: off by more than 0.7 m, from the truth | 25-28 % | |
+
+So trying several starts per scan makes a good estimate worse. Over time the evidence
+does grow, but eight places around the estimate are eight chances for a wrong one to win:
+moving to the best of them after 30 s if it fits 0.01 better would mend 34 % of the
+estimates that are 1-1.5 m off in Shibuya and spoil 16 % of the good ones, which are far
+more common; asking for 0.03 over 60 s spoils none and mends 7 %. How far the ends of
+several starts scatter hardly warns either (AUC 0.52-0.65). None of this was built. What
+is ambiguous is the map, 30 % of a scan on it: a map nearer to today's street is what is
+left to try.
 
 ### Shadow matching on the drive (`--shadow-matching`)
 
