@@ -78,10 +78,8 @@ UrbanNav's real drive through Shinjuku; a flag given as well keeps its own value
 | `--pass-error 0.18` | matches off by a different amount on each run | real scans, streets driven twice |
 | `--wall-error 0.42,0.3` | a localizer that allows for the first two | |
 
-`--draw K` draws other walls and another shift of the map; `--first-seed K` draws other
+`--draw K` draws other walls, another shift of the map and other changes; `--first-seed K` draws other
 noise and another error of the run's own.
-
-(The table is from before `--street-changes`; its runs are being repeated.)
 
 Three draws each (`--draw K --first-seed K`, K = 1 to 3), against the same street, crowd
 and sensors with a perfect map (the first two rows' flags, `--standing-only` and the crowd only);
@@ -89,28 +87,32 @@ RMSE / max, and the share of the time outside the claimed 99.7 % ellipse:
 
 | Area | Perfect map | `--realistic` |
 |------|------|------|
-| Nishi-Shinjuku | 0.04 / 0.39 m, 1 % | 0.36 / 0.78 m, 3 % |
-| | 0.03 / 0.40 m, 1 % | 0.28 / 0.52 m, 0 % |
-| | 0.04 / 0.43 m, 1 % | 0.29 / 0.70 m, 1 % |
-| Shibuya | 0.04 / 0.64 m, 1 % | 0.33 / 0.69 m, 2 % |
-| | 0.04 / 0.46 m, 1 % | 0.18 / 0.70 m, 2 % |
-| | 0.03 / 0.43 m, 1 % | 0.29 / 0.92 m, 4 % |
-| Central Park | 0.02 / 0.37 m, 0 % | 0.11 / 0.67 m, 2 % |
-| | 0.02 / 0.38 m, 0 % | 0.13 / 0.58 m, 6 % |
-| | 0.02 / 0.35 m, 0 % | 0.09 / 0.36 m, 1 % |
+| Nishi-Shinjuku | 0.04 / 0.39 m, 1 % | 0.38 / 0.89 m, 4 % |
+| | 0.03 / 0.40 m, 1 % | 0.31 / 0.73 m, 4 % |
+| | 0.04 / 0.43 m, 1 % | 0.38 / 1.08 m, 7 % |
+| Shibuya | 0.04 / 0.64 m, 1 % | 0.38 / 0.77 m, 5 % |
+| | 0.04 / 0.46 m, 1 % | 0.45 / 1.37 m, 13 % |
+| | 0.03 / 0.43 m, 1 % | 0.26 / 0.65 m, 2 % |
+| Central Park | 0.02 / 0.37 m, 0 % | 0.15 / 0.67 m, 4 % |
+| | 0.02 / 0.38 m, 0 % | 0.11 / 0.47 m, 2 % |
+| | 0.02 / 0.35 m, 0 % | 0.11 / 0.45 m, 1 % |
 
-So expect 0.3 m in the streets, not 0.03 m. All eighteen runs reach the goal
-without a safety stop. The claimed ellipse is still too small at
-times (it should be left 0.3 % of the time).
+So expect 0.3-0.45 m in the streets, not 0.03 m. All eighteen runs reach the goal
+without a safety stop. The claimed ellipse is still too small (it should be left
+0.3 % of the time).
+
+Before `--street-changes` the streets gave 0.18-0.36 m and the park 0.09-0.13 m, so
+for the robot with GNSS it costs little. Without GNSS (`--ghost`, same runs) it
+decides: in the park the LiDAR alone was 0.25-0.34 m off, and is now 1.14-2.75 m, up
+to 7.3 m, for there the guessed trunks in the map had held it. In the streets it is
+0.33-0.55 m.
 
 Shibuya with a perfect map used to err by 0.21, 0.09 and 0.12 m, up to 2.19 m. That
 was the survey day's crowd, frozen on the scramble crossing
-([`--standing-only`](#who-was-crossing-that-day---standing-only)). With `--realistic`
-taking it out changed little (0.30, 0.35 and 0.25 m before): there the map's own
-errors are the larger part. Nishi-Shinjuku and the park err about as much as before.
+([`--standing-only`](#who-was-crossing-that-day---standing-only)).
 
-It is still kinder than the street: the real drive's scans have a quarter of
-their returns on the map, the simulated ones half. The offsets come from one
+It is still kinder than the street: a fifth of the real drive's returns lie on the
+map, a third of the simulated ones. The offsets and the changes come from one
 drive by a car in one district; Shibuya and the park are given the same, none
 having been measured there.
 
