@@ -407,15 +407,15 @@ tidied, crushed, bumps into furniture):
 | take-ball | 5/5 · 25.2 s · 1.4 m · – · 0 · 0 | 5/5 · 28.8 s · 1.2 m · – · 0 · 0 |
 | take-banana | 5/5 · 28.2 s · 1.9 m · – · 0 · 0 | 5/5 · 34.4 s · 1.8 m · – · 0 · 0 |
 | take-snack-box | 2/5 · 27.5 s · 0.9 m · – · 0 · 0 | 5/5 · 33.1 s · 2.1 m · – · 0 · 0 |
-| take-bottle | 2/5 · 108.2 s · 24.5 m · – · 0 · 0 | 5/5 · 101.9 s · 26.7 m · – · 0 · 0 |
-| take-cup | 4/5 · 93.4 s · 20.6 m · – · 0 · 4 | 5/5 · 144.4 s · 36.8 m · – · 0 · 0 |
-| tidy-five | 5/5 · 287.3 s · 43.4 m · 25/25 · 0 · 0 | 5/5 · 313.3 s · 38.3 m · 25/25 · 0 · 0 |
-| tidy-all | 0/5 · – · – · 29/40 · 1 · 13 | 5/5 · 574.8 s · 84.7 m · 40/40 · 0 · 0 |
-| office-tidy | 0/5 · – · – · 15/20 · 0 · 1 | 5/5 · 483.0 s · 122.4 m · 20/20 · 0 · 0 |
-| **All** | 38/55 · 84.2 s · 13.8 m · 69/85 · 1 · 18 | 55/55 · 164.4 s · 29.2 m · 85/85 · 0 · 0 |
+| take-bottle | 2/5 · 108.2 s · 24.5 m · – · 0 · 0 | 5/5 · 73.2 s · 16.8 m · – · 0 · 0 |
+| take-cup | 4/5 · 93.4 s · 20.6 m · – · 0 · 4 | 5/5 · 77.6 s · 16.6 m · – · 0 · 0 |
+| tidy-five | 5/5 · 287.3 s · 43.4 m · 25/25 · 0 · 0 | 5/5 · 280.7 s · 34.1 m · 25/25 · 0 · 0 |
+| tidy-all | 0/5 · – · – · 29/40 · 1 · 13 | 5/5 · 591.9 s · 88.8 m · 40/40 · 0 · 0 |
+| office-tidy | 0/5 · – · – · 15/20 · 0 · 1 | 5/5 · 442.3 s · 102.8 m · 20/20 · 0 · 0 |
+| **All** | 38/55 · 84.2 s · 13.8 m · 69/85 · 1 · 18 | 55/55 · 150.6 s · 24.7 m · 85/85 · 0 · 0 |
 
 RNE's succeeds in all 55 runs; none of the things is crushed. How long it takes to find a
-single thing is partly luck: the cup took between 66 s and 255 s. The example takes things from above only, so the bottle seldom, and it does not get
+single thing is partly luck: the cup took between 65 s and 111 s. The example takes things from above only, so the bottle seldom, and it does not get
 everywhere on the high tables and in the office. The seeds were also used while tuning.
 
 ## People
