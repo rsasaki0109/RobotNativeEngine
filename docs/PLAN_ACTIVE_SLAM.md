@@ -2653,8 +2653,9 @@ apart: 0.04 m against 0.38), but it ties two moments that are both off by
 0.3 m, so it brings neither nearer the truth. Only the meetings do that:
 without them the error is 0.33 and 0.24 m.
 
-**Less seen in the last flight: within chance** (2026-12-27). The same setup saw
-68.1, 70.2 and 64.9% in three full flights. Flights without pictures (views
+**Less seen in the last flight: within chance** (2026-12-27). Three full flights
+with the same score and 200 m between revisits (other details changed) saw
+68.1, 70.2 and 64.9%. Flights without pictures (views
 cast from the true pose, the VIO's drift and the meetings drawn from what the
 flights recorded) spread as much, with a standard deviation of 2.5 points.
 
