@@ -2031,10 +2031,27 @@ smaller than the replays had it (mean RMSE / largest error, time outside; nine r
 It is outside less in twelve of the eighteen runs and more in three. One of these is bad:
 Shibuya, draw 3, goes from 0.26 / 0.65 m to 0.87 / 2.68 m. That run hangs on little:
 `0.15,0`, `0.25,0` and `0.2,1` gave 0.41, 0.42 and 0.27 m there, and a replay of its own
-GNSS with `0.2,0` gave 0.41 m. In that replay a few wrong fixes pull the estimate off where
-the scans match badly, and it stays 1.2 m off for 45 s though the matches point back, as
-they count once per 20 m: slow to be led astray, slow to return. No allowance for RTK
-mends that; it takes noticing that the matches keep disagreeing the same way.
+GNSS with `0.2,0` gave 0.41 m. In that replay a few wrong fixes pull the estimate 0.7 m off where
+the scans match badly. For the next 20 s the scans, matched from there, find a false fit
+1-1.6 m off on the same side and confirm it; then they point back, but count once per
+20 m, and a metre is within what the map's error and the estimate's own explain. It is
+back after 45 s.
+
+Widening the estimate when the mean of the latest matches stays to one side of it was
+tried and left out. On the eighteen recorded runs none of twelve settings beat going
+without: the cautious ones changed nothing, the eager ones cost accuracy (0.26 to 0.27 m
+and more) and followed the map's error where RTK was right. In Shibuya, live, draws 1-3
+and 7-9:
+
+| Widened beyond (squared Mahalanobis, mean over) | Mean RMSE | Largest error | Outside |
+|------|------|------|------|
+| never | 0.44 m | 2.68 m | 7.0 % |
+| 2, 10 m | 0.38 m | 1.58 m | 4.2 % |
+| 1, 20 m | 0.44 m | 1.93 m | 8.3 % |
+
+The gain in the middle row is draw 3 alone, which any small change mends; without it
+0.35 m becomes 0.37 m. The false fit has to be caught in the matching: from a wrong start,
+matches agree with the estimate.
 
 ### Shadow matching on the drive (`--shadow-matching`)
 

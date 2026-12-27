@@ -438,25 +438,6 @@ impl EkfFusion {
         (d * dx * dx - 2.0 * b * dx * dy + a * dy * dy) / det
     }
 
-    /// Widens the position's covariance by `offset_m · offset_mᵀ · scale`: the
-    /// estimate stays where it is and is less certain along `offset_m`, so what
-    /// measures it next moves it more that way. For an estimate its
-    /// measurements keep disagreeing with on the same side.
-    pub fn widen_position(&mut self, offset_m: [f64; 2], scale: f64) -> Result<(), FusionError> {
-        if !(offset_m[0].is_finite() && offset_m[1].is_finite()) {
-            return Err(FusionError::NonFiniteInput);
-        }
-        if !(scale >= 0.0 && scale.is_finite()) {
-            return Err(FusionError::InvalidVariance);
-        }
-        for i in 0..2 {
-            for j in 0..2 {
-                self.covariance[i][j] += scale * offset_m[i] * offset_m[j];
-            }
-        }
-        Ok(())
-    }
-
     /// Squared Mahalanobis distance of a planar position fix from the
     /// current estimate, for gating outliers before [`Self::update_position`].
     pub fn position_mahalanobis_squared(&self, x_m: f64, y_m: f64, variance_m2: f64) -> f64 {

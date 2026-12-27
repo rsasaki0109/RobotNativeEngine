@@ -384,18 +384,6 @@ pub struct HybridLocalizerConfig {
     /// Travel over which the map's error stays the same, meters.
     #[serde(default = "map_correlation_m")]
     pub lidar_map_correlation_m: f64,
-    /// Squared Mahalanobis distance up to which the estimate may stay off the
-    /// *mean* of the latest point-cloud matches (0 = off). Matches that carry the
-    /// map's error once per `lidar_map_correlation_m` bring an estimate that a
-    /// wrong fix pulled away back only slowly, and it claims to be right all
-    /// the while. When they lie to the same side of it by more than its own
-    /// uncertainty and the map's error explain, it is widened along that side until
-    /// they do: it then claims no more than it knows, and returns faster.
-    #[serde(default)]
-    pub lidar_disagreement_chi_square: f64,
-    /// Travel over which that mean forgets, meters.
-    #[serde(default = "disagreement_memory_m")]
-    pub lidar_disagreement_memory_m: f64,
     /// Variance of a fused AMCL yaw, in rad².
     pub lidar_yaw_variance_rad2: f64,
     /// Odometry forward-velocity variance.
@@ -446,10 +434,6 @@ pub struct HybridLocalizerConfig {
     /// a float solution, though not trusted to take over, tells them apart.
     #[serde(default)]
     pub lidar_lost_search_gnss_check_s: f64,
-}
-
-fn disagreement_memory_m() -> f64 {
-    10.0
 }
 
 fn map_correlation_m() -> f64 {
@@ -510,8 +494,6 @@ impl Default for HybridLocalizerConfig {
             gnss_correlation_s: 0.0,
             lidar_map_sigma_m: 0.0,
             lidar_map_yaw_sigma_rad: 0.0,
-            lidar_disagreement_chi_square: 0.0,
-            lidar_disagreement_memory_m: disagreement_memory_m(),
             lidar_map_correlation_m: map_correlation_m(),
             lidar_yaw_variance_rad2: 0.0025,
             odometry_linear_variance: 0.0025,
@@ -574,8 +556,6 @@ pub struct HybridLocalizer {
     /// Distance the wheels covered since the last fused point-cloud match,
     /// meters (`lidar_map_sigma_m`).
     travelled_since_match_m: f64,
-    /// Where the latest matches lie from the estimate.
-    disagreement: Disagreement,
     /// Signed distance the wheels covered since the last scan, meters.
     travelled_since_scan_m: f64,
     /// Per recent scan: the wheels' distance so far, and the matched
@@ -657,7 +637,6 @@ impl HybridLocalizer {
             lidar_low_streak: 0,
             reanchor_streak: 0,
             travelled_since_match_m: 0.0,
-            disagreement: Disagreement::default(),
             travelled_since_scan_m: 0.0,
             motion_history: std::collections::VecDeque::new(),
             travelled_m: 0.0,
@@ -851,10 +830,8 @@ impl HybridLocalizer {
         let since = (time_s - self.last_gnss_s).max(GNSS_MIN_PERIOD_S);
         let repeats = (self.config.gnss_correlation_s / since).max(1.0);
         self.last_gnss_s = time_s;
-        let before = self.ekf.pose();
         self.ekf
             .update_position(fix.x_m, fix.y_m, repeats * self.gnss_variance_m2(fix))?;
-        self.disagreement.estimate_moved(before, self.ekf.pose());
         if fix.kind == FixKind::Fixed {
             self.agreed_dead_reckoned = Some(self.ekf.pose());
         }
@@ -1350,12 +1327,9 @@ impl HybridLocalizer {
             / self.travelled_since_match_m.max(LIDAR_MAP_MIN_TRAVEL_M))
         .max(1.0);
         let (position, yaw) = self.with_map_error(m, repeats);
-        self.widen_if_matches_stay_aside(m)?;
         self.travelled_since_match_m = 0.0;
-        let before = self.ekf.pose();
         self.ekf
             .update_position_covariance(m.pose.x_m, m.pose.y_m, position)?;
-        self.disagreement.estimate_moved(before, self.ekf.pose());
         self.ekf.update_yaw(m.pose.yaw_rad, yaw)?;
         if self.config.lidar_map_sigma_m > 0.0 {
             let [[a, _], [_, d]] = m.position_covariance_m2;
@@ -1366,34 +1340,6 @@ impl HybridLocalizer {
             });
         } else {
             self.sample_estimate_calibration();
-        }
-        Ok(())
-    }
-
-    /// Widens the estimate when the matches keep lying to one side of it
-    /// (`lidar_disagreement_chi_square`).
-    fn widen_if_matches_stay_aside(&mut self, m: &PointCloudMatch) -> Result<(), FusionError> {
-        let allowed = self.config.lidar_disagreement_chi_square;
-        if allowed <= 0.0 {
-            return Ok(());
-        }
-        let at = self.ekf.pose();
-        let travel_m = self.travelled_since_match_m.max(LIDAR_MAP_MIN_TRAVEL_M);
-        self.disagreement.add(
-            [m.pose.x_m - at.x_m, m.pose.y_m - at.y_m],
-            (-travel_m / self.config.lidar_disagreement_memory_m).exp(),
-        );
-        let Some(mean) = self.disagreement.mean() else {
-            return Ok(());
-        };
-        let off = self.ekf.position_mahalanobis_squared_covariance(
-            at.x_m + mean[0],
-            at.y_m + mean[1],
-            self.with_map_error(m, 1.0).0,
-        );
-        if off.is_finite() && off > allowed {
-            // By Sherman and Morrison this brings `off` down to `allowed`.
-            self.ekf.widen_position(mean, 1.0 / allowed - 1.0 / off)?;
         }
         Ok(())
     }
@@ -1695,7 +1641,6 @@ impl HybridLocalizer {
     }
 
     fn switch(&mut self, to: LocalizationSource, time_s: f64) {
-        self.disagreement = Disagreement::default();
         if self.source != to {
             self.transitions.push(SourceTransition {
                 time_s,
@@ -1704,35 +1649,6 @@ impl HybridLocalizer {
             });
             self.source = to;
         }
-    }
-}
-
-/// The mean of where the latest matches lie from the estimate, each counting
-/// for the travel since the one before.
-#[derive(Clone, Copy, Debug, Default)]
-struct Disagreement {
-    sum_m: [f64; 2],
-    weight: f64,
-}
-
-impl Disagreement {
-    /// Takes in a match `offset_m` off the estimate; `keep` is left of those before.
-    fn add(&mut self, offset_m: [f64; 2], keep: f64) {
-        for (sum, offset) in self.sum_m.iter_mut().zip(offset_m) {
-            *sum = keep * *sum + (1.0 - keep) * offset;
-        }
-        self.weight = keep * self.weight + (1.0 - keep);
-    }
-
-    /// What the estimate moved by, the matches no longer lie off it.
-    fn estimate_moved(&mut self, from: Pose2d, to: Pose2d) {
-        self.sum_m[0] -= self.weight * (to.x_m - from.x_m);
-        self.sum_m[1] -= self.weight * (to.y_m - from.y_m);
-    }
-
-    /// The mean, once matches over 0.7 of the memory are in it.
-    fn mean(&self) -> Option<[f64; 2]> {
-        (self.weight >= 0.5).then(|| self.sum_m.map(|s| s / self.weight))
     }
 }
 
@@ -2323,50 +2239,6 @@ mod tests {
             }
             assert_eq!(localizer.source(), expected, "{allowed:?}");
         }
-    }
-
-    #[test]
-    fn matches_that_stay_aside_widen_the_estimate_and_bring_it_back() {
-        // The estimate is 1.2 m aside and certain; the matches are right.
-        let walk = |chi_square: f64, aside_m: f64| {
-            let mut config = HybridLocalizerConfig {
-                lidar_map_sigma_m: 0.3,
-                lidar_disagreement_chi_square: chi_square,
-                lidar_gate_chi_square: 25.0,
-                ..HybridLocalizerConfig::default()
-            };
-            config.ekf.process_noise_position = 1.0e-3;
-            let start = Pose2d::new(11.0, aside_m, 0.0);
-            let mut localizer = HybridLocalizer::new(room_map(), start, config).unwrap();
-            for step in 0..10 {
-                localizer.ekf.update_position(11.0, aside_m, 0.01).unwrap();
-                localizer.gnss_good_streak = step;
-            }
-            localizer.source = LocalizationSource::Lidar;
-            for k in 1..=100 {
-                localizer.predict(0.2, 0.5, 0.0).unwrap();
-                let at = cloud_match(11.0 + 0.1 * f64::from(k % 40), 0.0, [1e-4, 1e-4]);
-                let at = PointCloudMatch {
-                    pose: Pose2d::new(localizer.pose().x_m, 0.0, 0.0),
-                    ..at
-                };
-                localizer
-                    .update_lidar_match(Some(&at), 0.2 * f64::from(k))
-                    .unwrap();
-            }
-            let sigma = localizer.ekf().covariance()[1][1].sqrt();
-            (localizer.pose().y_m.abs(), sigma)
-        };
-        let (off, sigma) = walk(0.0, 1.2);
-        let (widened_off, widened_sigma) = walk(2.0, 1.2);
-        assert!(widened_off < 0.7 * off, "{widened_off} {off}");
-        assert!(
-            widened_off < 3.0 * widened_sigma,
-            "{widened_off} {widened_sigma}"
-        );
-        assert!(widened_sigma >= sigma);
-        // An offset the map's error explains changes nothing.
-        assert_eq!(walk(2.0, 0.2), walk(0.0, 0.2));
     }
 
     #[test]
