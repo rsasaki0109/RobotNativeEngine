@@ -71,8 +71,20 @@ function fillPaths() {
   sel.add(new Option("Drive it yourself (keys / buttons)", "manual"));
   if ([...sel.options].some((o) => o.value === keep)) sel.value = keep;
 }
-$("s-scene").addEventListener("input", fillPaths);
+/** A path may have its own default for the noise the VIO is told (`toldNoise`
+ * in scenes.js). It gives way to the next path's, but a person's choice of
+ * another one stays. */
+let toldDefault = $("s-toldnoise").value;
+function applyToldDefault() {
+  const sel = $("s-toldnoise");
+  const next = SCENES[$("s-scene").value].paths[$("s-path").value]?.toldNoise ?? "sensor";
+  if (sel.value === toldDefault) sel.value = next;
+  toldDefault = next;
+}
+$("s-scene").addEventListener("input", () => { fillPaths(); applyToldDefault(); });
+$("s-path").addEventListener("input", applyToldDefault);
 fillPaths();
+applyToldDefault();
 
 /** Lenses: radial-tangential [k1, k2, p1, p2]. */
 const formats = {
