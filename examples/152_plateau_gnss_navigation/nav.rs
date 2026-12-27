@@ -1728,6 +1728,9 @@ struct MapError {
     /// Error of an RTK solution beyond what it claims, m per axis, and how long
     /// it lasts, s.
     gnss: (f64, f64),
+    /// How far the estimate may stay off the mean of the matches (squared
+    /// Mahalanobis, 0 = off), and the travel that mean goes over, m.
+    disagreement: (f64, f64),
 }
 
 impl MapError {
@@ -1739,6 +1742,7 @@ impl MapError {
         process_m2_s: 0.05,
         wall_sigma_m: 0.0,
         gnss: (0.0, 0.0),
+        disagreement: (0.0, 10.0),
     };
 
     /// `--map-error SIGMA_M`: the 3D map's walls are off, and put a match
@@ -1763,6 +1767,7 @@ impl MapError {
                 process_m2_s: 0.001,
                 wall_sigma_m,
                 gnss: gnss_error(),
+                disagreement: match_disagreement(),
             };
         }
         let sigma_m = crate::flags::args()
@@ -1777,6 +1782,7 @@ impl MapError {
             process_m2_s: 0.001,
             wall_sigma_m: 0.0,
             gnss: gnss_error(),
+            disagreement: match_disagreement(),
         })
     }
 }
@@ -1784,16 +1790,22 @@ impl MapError {
 /// `--gnss-error SIGMA_M,SECONDS`: what the localizer allows an RTK solution
 /// beyond what it claims, per axis, and how long that stays the same.
 fn gnss_error() -> (f64, f64) {
-    let Some(given) = crate::flags::args()
-        .skip_while(|a| a != "--gnss-error")
-        .nth(1)
-    else {
-        return (0.0, 0.0);
-    };
-    given
+    pair("--gnss-error").unwrap_or((0.0, 0.0))
+}
+
+/// `--match-disagreement CHI_SQUARE,METERS`: how far the estimate may stay off
+/// the mean of the latest matches before it is widened, and over what travel.
+fn match_disagreement() -> (f64, f64) {
+    pair("--match-disagreement").unwrap_or((0.0, 10.0))
+}
+
+/// The two numbers `flag` is given.
+fn pair(flag: &str) -> Option<(f64, f64)> {
+    let given = crate::flags::args().skip_while(|a| a != flag).nth(1)?;
+    let pair = given
         .split_once(',')
-        .and_then(|(m, s)| Some((m.parse().ok()?, s.parse().ok()?)))
-        .unwrap_or_else(|| panic!("--gnss-error {given}: SIGMA_M,SECONDS"))
+        .and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?)));
+    Some(pair.unwrap_or_else(|| panic!("{flag} {given}: two numbers, A,B")))
 }
 
 fn build_localizer(
@@ -1869,6 +1881,10 @@ fn build_localizer(
     // gyro's heading: in the park a wrong place fits only turned.
     config.lidar_relocalize_yaw_gate_sigma = 3.0;
     (config.gnss_error_sigma_m, config.gnss_correlation_s) = map_error.gnss;
+    (
+        config.lidar_disagreement_chi_square,
+        config.lidar_disagreement_memory_m,
+    ) = map_error.disagreement;
     config.lidar_map_sigma_m = map_error.sigma_m;
     config.lidar_map_yaw_sigma_rad = map_error.yaw_sigma_rad;
     config.lidar_map_correlation_m = map_error.correlation_m;

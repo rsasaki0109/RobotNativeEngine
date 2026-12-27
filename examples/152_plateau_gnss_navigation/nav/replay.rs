@@ -436,7 +436,7 @@ fn replay(
 }
 
 /// `--variants` as `SIGMA_M:YAW_RAD:CORRELATION_M:PROCESS[:WALL_SIGMA_M
-/// [:GNSS_SIGMA_M:GNSS_S]]` separated by commas.
+/// [:GNSS_SIGMA_M:GNSS_S[:CHI_SQUARE:METERS]]]` separated by commas.
 fn variants() -> Vec<MapError> {
     std::env::args()
         .skip_while(|a| a != "--variants")
@@ -454,6 +454,10 @@ fn variants() -> Vec<MapError> {
                 gnss: (
                     v.get(5).copied().unwrap_or(0.0),
                     v.get(6).copied().unwrap_or(0.0),
+                ),
+                disagreement: (
+                    v.get(7).copied().unwrap_or(0.0),
+                    v.get(8).copied().unwrap_or(10.0),
                 ),
             }
         })
@@ -519,9 +523,9 @@ pub(crate) fn run(
                     let rmse = (o.errors.iter().map(|e| e * e).sum::<f64>() / n).sqrt();
                     o.errors.sort_by(f64::total_cmp);
                     let line = format!(
-                        "    {:.2} m {:.4} rad {:4.0} m {:.4} m2/s, walls {:.2} m, GNSS {:.2} m {:.0} s: RMSE {rmse:.3} m, p95 {:.2}, max {:.2} (at {worst:.0} s); \
+                        "    {:.2} m {:.4} rad {:4.0} m {:.4} m2/s, walls {:.2} m, GNSS {:.2} m {:.0} s, aside {} {} m: RMSE {rmse:.3} m, p95 {:.2}, max {:.2} (at {worst:.0} s); \
                          claims {:.2} m, truth outside 99.7 % {:.0} % of the time; {} fixes fused, the worst {:.2} m off (at {:.0} s), {:.0} s dead reckoning; odometry scale {:.4}",
-                        v.sigma_m, v.yaw_sigma_rad, v.correlation_m, v.process_m2_s, v.wall_sigma_m, v.gnss.0, v.gnss.1,
+                        v.sigma_m, v.yaw_sigma_rad, v.correlation_m, v.process_m2_s, v.wall_sigma_m, v.gnss.0, v.gnss.1, v.disagreement.0, v.disagreement.1,
                         o.errors.get((0.95 * n) as usize).copied().unwrap_or(0.0),
                         o.errors.last().copied().unwrap_or(0.0),
                         o.claimed_m / n,
