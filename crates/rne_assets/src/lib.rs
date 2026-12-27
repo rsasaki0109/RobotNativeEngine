@@ -8,6 +8,7 @@ pub mod robot;
 pub mod run;
 pub mod scene;
 pub mod spawn;
+mod unused;
 pub mod visual;
 
 pub use error::AssetError;
@@ -41,6 +42,7 @@ pub use spawn::{
     spawn_scene_bundle, spawn_scene_with_sources, LidarMountSpawned, RobotSensorMounts,
     SpawnSceneOptions, SpawnedRobot, SpawnedScene, UrdfSourceMap, WristCameraMountSpawned,
 };
+pub use unused::{unused_robot_keys, unused_scene_keys};
 pub use visual::{
     load_visual_manifest, parse_visual_manifest, validate_visual_manifest, VisualBudget,
     VisualLink, VisualManifest, MM_MOBILE_LIFT_COORDINATE_SYSTEM, MM_MOBILE_LIFT_MODEL_NAME,

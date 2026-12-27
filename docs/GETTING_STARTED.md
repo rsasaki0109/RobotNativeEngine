@@ -22,12 +22,13 @@ Ubuntu, the Xcode command line tools on macOS, the Visual Studio C++ build
 tools on Windows).
 
 ```bash
-git clone https://github.com/rsasaki0109/RobotNativeEngine.git
+git clone --depth 1 https://github.com/rsasaki0109/RobotNativeEngine.git
 cd RobotNativeEngine
 cargo install --locked --path tools/rne_asset_cli
 ```
 
-The first build takes a few minutes. If you would rather not install anything,
+The clone takes 2 GB of disk; without `--depth 1`, which leaves out the history,
+it takes 3 GB. The first build takes a few minutes. If you would rather not install anything,
 write `cargo run --release -p rne_asset_cli --` wherever this page says
 `rne-asset`.
 
@@ -86,6 +87,9 @@ rne-asset check my_sim/main.rne.scene.toml   # one second without commands
 rne-asset check my_sim/demo.rne.run.toml     # the whole run, and how well joints follow
 ```
 
+It also points out keys that have no effect, such as a misspelt `mass` for
+`mass_kg`.
+
 ## 4. Bring your robot
 
 ```bash
@@ -130,6 +134,23 @@ in metres (`--scale 0.001` for millimetres) or not the usual way up (`--up z`),
 and place it with `--at X Y Z`. The command prints the size it came to, which
 is the quickest way to spot a wrong unit.
 
+No room at hand? This repository has a small lab. Give it a project of its own:
+
+```bash
+rne-asset new my_lab
+rne-asset add-environment my_lab/main.rne.scene.toml assets/environments/openarm_lab/lab.glb --at 0.5 0.445 -1
+rne-asset preview my_lab/demo.rne.run.toml -o lab.png
+```
+
+<img src="media/getting-started-lab.webp" alt="The starter robot pushes its box across the floor of a lab with cabinets and a workbench" width="420">
+
+The robot stays where it was, so `--at` decides where in the room it stands. If
+the preview shows no robot, it is probably behind or inside something: change
+`translation_m` of the environment in `main.rne.scene.toml`, or look from
+another side with `--azimuth-deg`. This lab's floor is 0.45 m below its origin.
+Raising it by slightly less hides it just under the scene's own flat ground,
+which the command mentions as a warning.
+
 To do both at once: `rne-asset new my_robot --urdf robot.urdf --environment room.glb`.
 
 ## 6. Write a controller
@@ -158,9 +179,16 @@ gain = 2.0
 max_velocity_rad_s = 4.0
 ```
 
-`rne-asset run my_sim/demo.rne.run.toml` now calls your code. The control law
-is in `rne_controller_step_v3` in `my_controller/src/lib.rs`. `preview` and
-`check` do not load plugins; use `run`. The full interface is in the
+`run`, `check` and `preview` now call your code. This one turns the left wheel
+once and stops, so the robot swings around its right wheel:
+
+```bash
+rne-asset preview my_sim/demo.rne.run.toml -o controller.png
+```
+
+The control law is in `rne_controller_step_v3` in `my_controller/src/lib.rs`.
+Build the plugin again after each change. The joint positions and velocities it
+gets are measured, not the ones it commanded. The full interface is in the
 [Plugin SDK](PLUGIN_SDK.md).
 
 ## 7. Train in Python
