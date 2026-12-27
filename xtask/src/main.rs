@@ -4,6 +4,7 @@ mod accelerator;
 mod benchmark;
 mod capability_report;
 mod changelog;
+mod closed_pull_requests;
 mod dataset;
 mod docs_evidence_retention;
 mod evidence;
@@ -2719,7 +2720,7 @@ fn ci() -> anyhow::Result<()> {
     behavior_ci(&mut std::iter::empty::<String>())
 }
 
-/// Formatting, dependency boundaries, browser lock files, and Clippy.
+/// Formatting, dependency boundaries, browser lock files, workflows, and Clippy.
 fn ci_lint() -> anyhow::Result<()> {
     run_step("cargo fmt --all -- --check")?;
     lint_boundaries()?;
@@ -2727,6 +2728,8 @@ fn ci_lint() -> anyhow::Result<()> {
     println!("changelog: {} fragment(s) valid", fragments.len());
     let web_crates = web_locks::check(&workspace_root()?)?;
     println!("web lock files: {web_crates} up to date");
+    let workflows = closed_pull_requests::check(&workspace_root()?)?;
+    println!("workflows: {workflows} stop when their pull request closes");
     run_step("cargo clippy --locked --workspace --all-targets -- -D warnings")
 }
 

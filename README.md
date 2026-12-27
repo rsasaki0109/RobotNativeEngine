@@ -262,6 +262,9 @@ cargo run -p xtask -- ci
 `manipulator`, `locomotion`, `assets` and `media` partitions, e.g.
 `cargo run -p xtask -- ci-smoke media`.
 
+On GitHub, closing or merging a pull request stops the checks it still has running or
+waiting. `xtask ci-lint` checks that every workflow for pull requests does so.
+
 ## Installed product proof
 
 The native release archive includes a one-command installed product proof:

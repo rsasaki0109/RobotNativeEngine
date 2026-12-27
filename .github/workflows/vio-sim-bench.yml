@@ -9,6 +9,8 @@ name: VIO simulator benchmark
 
 on:
   pull_request:
+    # `closed` stops what still runs or waits for the pull request; see `concurrency`.
+    types: [opened, synchronize, reopened, closed]
     paths:
       - "web/vio_sim/**"
       - ".github/workflows/vio-sim-bench.yml"
@@ -17,12 +19,16 @@ on:
 permissions:
   contents: read
 
+# When a pull request closes, the run for `closed` takes the place of its others and skips every job,
+# so that they do not hold runners. The group is the pull request's number: once merged, its
+# `github.ref` is main.
 concurrency:
-  group: vio-sim-bench-${{ github.ref }}
+  group: vio-sim-bench-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   bench:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -66,7 +72,7 @@ jobs:
 
   report:
     needs: bench
-    if: always()
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

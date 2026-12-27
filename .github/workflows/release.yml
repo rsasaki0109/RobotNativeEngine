@@ -2,6 +2,8 @@ name: Release rehearsal
 
 on:
   pull_request:
+    # `closed` stops what still runs or waits for the pull request; see `concurrency`.
+    types: [opened, synchronize, reopened, closed]
   push:
     tags: ["v0.4.*"]
   workflow_dispatch:
@@ -14,8 +16,15 @@ env:
   MUJOCO_VERSION: "3.9.0"
   RELEASE_VERSION: "0.4.3"
 
+# A pull request keeps only its latest run, and none once it is closed: the run for `closed` takes
+# the place of the others and skips every job. Any other run is on its own.
+concurrency:
+  group: release-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   linux:
+    if: github.event.action != 'closed'
     # Built on the oldest supported Ubuntu so the bundle and wheel load on glibc 2.35
     # (Ubuntu 22.04) and newer; ubuntu-latest pulled in glibc 2.43 symbols for v0.4.1.
     runs-on: ubuntu-22.04
@@ -136,6 +145,7 @@ jobs:
             artifacts/extracted-evidence/flagship-proof
 
   windows:
+    if: github.event.action != 'closed'
     runs-on: windows-latest
     permissions:
       contents: read
@@ -268,7 +278,7 @@ jobs:
   release_candidate:
     runs-on: ubuntu-latest
     needs: [linux, windows]
-    if: always()
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.95.0

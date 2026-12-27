@@ -2,6 +2,8 @@ name: Gazebo conformance
 
 on:
   pull_request:
+    # `closed` stops what still runs or waits for the pull request; see `concurrency`.
+    types: [opened, synchronize, reopened, closed]
     paths:
       - ".github/workflows/gazebo.yml"
       - "Cargo.lock"
@@ -20,8 +22,15 @@ on:
       - "crates/rne_ai/**"
   workflow_dispatch:
 
+# A pull request keeps only its latest run, and none once it is closed: the run for `closed` takes
+# the place of the others and skips every job. Any other run is on its own.
+concurrency:
+  group: gazebo-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   openarm_adapter:
+    if: github.event.action != 'closed'
     name: OpenArm adapter / Gazebo Harmonic 8.16.0
     runs-on: ubuntu-22.04
     timeout-minutes: 25

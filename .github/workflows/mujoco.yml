@@ -24,6 +24,8 @@ on:
       - "xtask/src/main.rs"
       - ".github/workflows/mujoco.yml"
   pull_request:
+    # `closed` stops what still runs or waits for the pull request; see `concurrency`.
+    types: [opened, synchronize, reopened, closed]
     paths:
       - "Cargo.toml"
       - "Cargo.lock"
@@ -49,8 +51,15 @@ on:
 permissions:
   contents: read
 
+# A pull request keeps only its latest run, and none once it is closed: the run for `closed` takes
+# the place of the others and skips every job. Any other run is on its own.
+concurrency:
+  group: mujoco-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   mujoco:
+    if: github.event.action != 'closed'
     name: MuJoCo (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
