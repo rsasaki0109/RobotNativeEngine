@@ -90,6 +90,9 @@ const CHEST_M: f64 = 0.15;
 const PELVIS_LINK: &str = "pelvis";
 /// How far an arm swings for a step, in radians per meter.
 const SWING: f64 = 1.2;
+/// How much lower the center of mass goes to walk: a leg that is bent more
+/// reaches farther to catch the body.
+const LOWER_M: f64 = 0.035;
 /// How long the arms take to go down or up.
 const LOWERS_S: f64 = 1.2;
 /// How often a foot in the air is sent elsewhere to catch the body, by how
@@ -864,7 +867,7 @@ impl Arm {
     /// the way, and are up again at its end; they swing against the legs'.
     pub(crate) fn walk(&mut self, to: (Vec3, f64), has_room: bool, watch: &mut dyn FnMut(&Self)) {
         let mut plan = self.stance.walk(
-            center_of_mass(&self.body.model, &self.q).expect("mass").y,
+            center_of_mass(&self.body.model, &self.q).expect("mass").y - LOWER_M,
             to,
         );
         let mut meant = plan.clone();

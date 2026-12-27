@@ -267,9 +267,14 @@ impl<'a> Errand<'a> {
     /// Looks for something, more than once if need be: the camera's holes are
     /// elsewhere in the next picture.
     fn look_for<T>(&mut self, find: impl Fn(&Seen) -> Option<T>) -> Option<T> {
+        self.try_looking(|errand| find(&errand.look()))
+    }
+
+    fn try_looking<T>(&mut self, look: impl Fn(&mut Self) -> Option<T>) -> Option<T> {
         for _ in 0..LOOKS {
-            if let Some(found) = find(&self.look()) {
-                return Some(found);
+            let found = look(self);
+            if found.is_some() {
+                return found;
             }
             self.wait(0.1);
         }
@@ -333,12 +338,16 @@ impl<'a> Errand<'a> {
                 self.misjudge(Vec3::new(off, real.y, across), real);
             }
         }
-        if let Some(roll) = seen.roll {
-            let real = self.arm.place(ROLL);
-            self.misjudge(Vec3::new(roll.x, real.y, roll.z), real);
-        }
         self.arm.seen = Some(seen.clone());
         seen
+    }
+
+    /// Takes a picture to tell where the roll is.
+    fn look_for_roll(&mut self) -> Option<Vec3> {
+        let roll = self.look().roll?;
+        let real = self.arm.place(ROLL);
+        self.misjudge(Vec3::new(roll.x, real.y, roll.z), real);
+        Some(roll)
     }
 
     /// Keeps the score of the robot's sight.
@@ -410,11 +419,11 @@ impl<'a> Errand<'a> {
         } else {
             self.face(near);
         }
-        if let Some(roll) = self.look_for(|seen| seen.roll) {
+        if let Some(roll) = self.try_looking(Self::look_for_roll) {
             return Ok(roll);
         }
         self.step_aside();
-        self.look_for(|seen| seen.roll).ok_or(End::NoRoll)
+        self.try_looking(Self::look_for_roll).ok_or(End::NoRoll)
     }
 
     /// Turns to the roll it is about to take and looks a few times more: at
@@ -424,7 +433,7 @@ impl<'a> Errand<'a> {
         self.wait(0.2);
         let mut seen = Vec::new();
         for _ in 0..LOOKS {
-            seen.extend(self.look().roll);
+            seen.extend(self.look_for_roll());
             self.wait(0.1);
         }
         if seen.is_empty() {
