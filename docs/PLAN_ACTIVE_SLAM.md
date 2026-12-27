@@ -2549,11 +2549,7 @@ Replays of the last flight, VIO alone:
 - Solving the first 65 s's tracks and IMU all at once, up to each time and with
   the true attitudes, is 0.12 and 0.05 m off (drones 1 and 3, mean over six
   times) where the VIO is 0.16 and 0.09. Without the IMU's accelerations, but
-  with later frames too, it is no better than the VIO. In 1 s the VIO's error
-  changes its speed by about 3 cm/s, ten times what the IMU would let it. So
-  part of what the IMU knows is lost, and it is not known where. Holding the
-  accelerometer's bias harder, more solver iterations and a larger window did
-  not bring it back.
+  with later frames too, it is no better than the VIO.
 - More points, a detection grid of 20 to 55 px (50 now), three drones for
   250 s:
 
@@ -2573,6 +2569,37 @@ Replays of the last flight, VIO alone:
   one) drift about twice as fast. Taking their drift out leaves the mean error
   at 0.28 m from 0.31 over the seven grids, and no lower at 50 px, so flying
   around such places is not worth much by itself.
+
+**What the VIO loses** (2026-12-27). Not the IMU: integrated the VIO's way it
+agrees with the true path to its noise (1.1 mm/s over 1 s), and the VIO's speed
+changes from frame to frame about as much as that noise. With tilt, heading and
+biases unknown too, the solve of everything at once is still at 0.12 and 0.04 m
+where the VIO is at 0.16 and 0.09 (drones 1 and 3). Found:
+
+- Points that are a little off count too much. The Huber limit is 1 px, tracks
+  are good to 0.2 px, and removing outliers was off (`vio_outlier_threshold`
+  does nothing without `vio_filter_outliers`). This is most of it.
+- The biases measured at rest are doubled at the first solve: the first
+  frame's prior takes the starting value off twice. The gyro's then stays wrong.
+- The tilt and the zero speed known from the rest are not in that prior. The
+  first frames after the start tilted by up to 3.5 degrees; with both in, 0.02.
+- Leaving out the frames between keyframes and ending a point with its first
+  keyframe, as the VIO does, costs the full solve 0.01 m. Left as it is.
+
+Replays of the same flight, VIO alone, three drones for 250 s:
+
+| | mean error | drift in 5 s | drift in 20 s |
+| --- | --- | --- | --- |
+| as flown | 0.32 m | 7.6 cm | 16.3 cm |
+| prior put right, accelerometer bias held harder | 0.31 m | 6.9 cm | 14.8 cm |
+| and Huber limit 0.3 px | 0.19 m | 4.6 cm | 9.9 cm |
+| and Huber limit 0.15 px | 0.17 m | 3.9 cm | 9.0 cm |
+| and points over 1.5 px removed | 0.15 m | 3.7 cm | 8.4 cm |
+
+It takes no longer. In the first 65 s the drift falls at each step from 1 to
+0.5, 0.3 and 0.15 px. The limits were chosen on this one flight and on drawn
+images; real cameras track worse and may need wider ones. Not yet in visloc-rs,
+and not yet flown.
 
 ## Decisions
 
