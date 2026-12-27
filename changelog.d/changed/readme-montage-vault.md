@@ -1,1 +1,0 @@
-- The README montage shows the G1 vaulting a wall on its hands, and the Go2 with its new trot.

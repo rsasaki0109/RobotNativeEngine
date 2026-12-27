@@ -25,6 +25,8 @@ const TRIES: u32 = 3;
 /// often at most.
 const PLACE_TRIES: u32 = 2;
 const OTHER_PLACES: u32 = 4;
+/// And so it does after looking at a place from so many sides without finding a way to it.
+const PLACE_SCOUTS: u32 = 2;
 /// What it could not take, and has looked for another way to for so long, waits until the others
 /// are done.
 const STUCK_S: f64 = 40.0;
@@ -180,7 +182,7 @@ impl Sim {
                 }
             }
             Stage::PlaceApproaching
-                if m.attempts >= PLACE_TRIES
+                if (m.attempts >= PLACE_TRIES || m.place_scouts() > PLACE_SCOUTS)
                     && tidy.moves[item] < OTHER_PLACES
                     && self.perception.held == Some(item) =>
             {

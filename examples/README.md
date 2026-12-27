@@ -4,6 +4,15 @@ New here, or bringing your own robot? Start with
 [Getting started](../docs/GETTING_STARTED.md); the examples assume you know the
 scene, robot and run files it introduces.
 
+Good ones to read first, small and without a GPU:
+
+- [06_scene_load](06_scene_load): load a scene file from Rust and simulate it.
+- [01_diff_drive_lidar](01_diff_drive_lidar): a driving robot with an IMU, a LiDAR and wheel encoders.
+- [05_episode_diff_drive](05_episode_diff_drive): reward, termination and recording.
+- [171_own_scene_rl](171_own_scene_rl): train a policy on your own scene, in Python.
+
+All of them:
+
 | Example | Command | Description |
 |---------|---------|-------------|
 | Hello world | `cargo run -p hello_world --example 00_hello_world` | ECS world + transform propagation |

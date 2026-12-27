@@ -615,3 +615,90 @@ fn commented_lidar_section_works_once_uncommented() {
     let report = lidar::report(&setup(&project));
     assert!(report[0].contains("0.20 m height"), "{report:?}");
 }
+
+/// Turns the starter's left wheel with the built-in velocity servo, which runs
+/// through the same interface as a controller plugin of one's own.
+fn plugin_run(project: &Path, joint: &str) -> PathBuf {
+    let path = project.join("plugin.rne.run.toml");
+    let manifest = format!(
+        "version = 1\nscene = \"main.rne.scene.toml\"\n[clock]\nsteps = 1440\nhz = 240.0\n\
+         [controller]\nkind = \"plugin\"\nplugin = \"velocity_servo\"\njoint = \"{joint}\"\n\
+         target_rad = 9.0\ngain = 2.0\nmax_velocity_rad_s = 4.0\n"
+    );
+    fs::write(&path, manifest).expect("write run");
+    path
+}
+
+/// Plays the run and returns the left wheel's measured angle and velocity,
+/// which must agree with the poses of the links.
+fn left_wheel_after(path: &Path) -> (f64, f64) {
+    let mut run = RunStepper::new(path).unwrap();
+    while run.advance().unwrap() {}
+    let world = &run.setup.world;
+    let wheel = crate::named_joint_entities(world, "left_wheel_joint").unwrap()[0];
+    let (angle_rad, velocity_rad_s) = run.meter.state(wheel).unwrap();
+    let joint = world.get::<rne_robot::Joint>(wheel).unwrap();
+    let from_poses = crate::joint_meter::joint_coordinate(world, joint).unwrap();
+    // The meter last looked before the final step.
+    let since_rad = from_poses - angle_rad - velocity_rad_s / 240.0;
+    let turns = since_rad / std::f64::consts::TAU;
+    assert!(
+        (turns - turns.round()).abs() < 1.0e-3,
+        "{angle_rad} and {from_poses}"
+    );
+    (angle_rad, velocity_rad_s)
+}
+
+#[test]
+fn plugin_runs_can_be_checked_and_drawn() {
+    let root = TempDir::new().expect("temp dir");
+    let project = root.path().join("sim");
+    new_project(&[text(&project)]).expect("create starter");
+    let path = plugin_run(&project, "left_wheel_joint");
+    check_command(&path).expect("check a plugin run");
+
+    // Only a controller that sees the wheel turn can stop it at its target.
+    let (angle_rad, velocity_rad_s) = left_wheel_after(&path);
+    assert!(
+        (angle_rad - 9.0).abs() < 0.1,
+        "stopped at {angle_rad:.2} rad"
+    );
+    assert!(
+        velocity_rad_s.abs() < 0.2,
+        "still turning at {velocity_rad_s:.2} rad/s"
+    );
+
+    let wrong = plugin_run(&project, "left_wheel");
+    let error = format!("{:#}", check_command(&wrong).expect_err("unknown joint"));
+    assert!(
+        error.contains("left_wheel_joint, right_wheel_joint"),
+        "{error}"
+    );
+
+    // Joints solved as constraints between free bodies follow slowly, but are
+    // measured as well, past a full turn.
+    let robot = project.join("robot.rne.robot.toml");
+    let edited = fs::read_to_string(&robot).unwrap();
+    let edited = edited.replace("multibody = true", "multibody = false");
+    fs::write(&robot, edited).unwrap();
+    let (angle_rad, _) = left_wheel_after(&plugin_run(&project, "left_wheel_joint"));
+    assert!(angle_rad > 7.0, "turned {angle_rad:.2} rad");
+}
+
+#[test]
+fn a_mesh_that_is_not_there_leaves_nothing_behind() {
+    let root = TempDir::new().expect("temp dir");
+    let project = root.path().join("sim");
+    new_project(&[text(&project)]).expect("create starter");
+    let args = AddEnvironmentArgs {
+        scene: project.join(SCENE_FILE),
+        mesh: root.path().join("room.glb"),
+        name: None,
+        up: None,
+        scale: 1.0,
+        at: vec![0.0; 3],
+    };
+    let error = add_environment(&args).expect_err("no such mesh");
+    assert!(error.to_string().contains("was not found"), "{error}");
+    assert!(!project.join("environment").exists());
+}

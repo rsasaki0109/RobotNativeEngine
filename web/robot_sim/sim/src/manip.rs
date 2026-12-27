@@ -102,11 +102,11 @@ const TALL_M: f64 = 0.165;
 const PLACE_AROUND_M: f32 = 0.13;
 /// It pushes something round so many times, at once when the base cannot get to its narrow side, or
 /// after so many attempts: with one finger so far in from its end, so high above what it stands
-/// on, from so far before it and so far on.
+/// on (higher up a box falls over), from so far before it and so far on.
 const NUDGES: u32 = 4;
 const NUDGE_AFTER: u32 = 2;
 const NUDGE_IN_M: f32 = 0.012;
-const NUDGE_UP_M: [f32; 3] = [0.045, 0.06, 0.075];
+const NUDGE_UP_M: f32 = 0.045;
 const NUDGE_FROM_M: f32 = 0.07;
 const NUDGE_REACH_M: f32 = 0.09;
 const NUDGE_M: [f32; 4] = [0.05, 0.04, 0.03, 0.02];
@@ -372,6 +372,15 @@ impl Manip {
     }
 
     /// Whether `pose` is near an approach pose that could not be driven to.
+    /// From how many viewpoints it has looked for a way to the place, while it knows of none.
+    pub(crate) fn place_scouts(&self) -> u32 {
+        if self.scouting {
+            self.scouts as u32
+        } else {
+            0
+        }
+    }
+
     fn avoids(avoid: &[[f64; 2]], pose: Pose2d) -> bool {
         avoid
             .iter()
@@ -1303,9 +1312,9 @@ impl Sim {
         // One of the open fingers meets it, and the other passes beside it.
         let left = end[1] + side * (FINGER_OPEN_M - NUDGE_IN_M);
         let map = self.autonomy.height_map();
-        let push = |up: f32, on: f32| {
+        let push = |on: f32| {
             let at = |far: f32| {
-                let z = front.support + up;
+                let z = front.support + NUDGE_UP_M;
                 polar(toward + left.atan2(far), far.hypot(left), z)
             };
             let before = at(end[0] - NUDGE_FROM_M);
@@ -1316,15 +1325,14 @@ impl Sim {
             steps.extend(line_out(before, from)?);
             steps_clear(&map, self.autonomy.estimate, &steps, -SIDE_ALLOW_M).then_some(steps)
         };
-        // As far as the arm reaches, and as low as it can: higher up it might fall over.
-        let steps = (NUDGE_M.iter())
-            .flat_map(|&on| NUDGE_UP_M.map(|up| (up, on)))
-            .find_map(|(up, on)| push(up, on));
-        let Some(steps) = steps else {
+        // As far as the arm reaches.
+        let Some(steps) = NUDGE_M.into_iter().find_map(push) else {
             return false;
         };
         let m = self.manip.as_mut().unwrap();
         m.nudges += 1;
+        // It gets on by pushing: the look before it was no failed attempt.
+        m.attempts = m.attempts.saturating_sub(1);
         m.long = None;
         m.avoid.pop();
         let mut all = vec![Step::Grip(false)];
