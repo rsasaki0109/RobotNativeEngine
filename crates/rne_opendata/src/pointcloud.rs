@@ -63,6 +63,7 @@ pub struct LasPoints<'a> {
     next: u64,
     scale: [f64; 3],
     origin: [f64; 3],
+    timed: bool,
 }
 
 impl<'a> LasPoints<'a> {
@@ -102,12 +103,29 @@ impl<'a> LasPoints<'a> {
             next: 0,
             scale: [f64_at(131), f64_at(139), f64_at(147)],
             origin: [f64_at(155), f64_at(163), f64_at(171)],
+            timed: matches!(format, 1 | 3) && length >= 28,
         })
     }
 
     /// How many points the file has.
     pub fn len(&self) -> u64 {
         self.count
+    }
+
+    /// The points with the GPS time each was measured, s (`None` in point
+    /// formats 0 and 2, which have none): places flown over more than once
+    /// show what moved in between.
+    pub fn with_gps_time(mut self) -> impl Iterator<Item = (LasPoint, Option<f64>)> + 'a {
+        std::iter::from_fn(move || {
+            let start = self.offset + self.next as usize * self.length;
+            let point = self.next()?;
+            let time = self
+                .timed
+                .then(|| self.bytes.get(start + 20..start + 28)?.try_into().ok())
+                .flatten()
+                .map(f64::from_le_bytes);
+            Some((point, time))
+        })
     }
 
     /// Whether the file has no points.
@@ -351,6 +369,21 @@ mod tests {
             (1, 1)
         );
         assert_eq!(points[1].classification, 5);
+    }
+
+    #[test]
+    fn points_come_with_their_gps_time_where_the_format_has_it() {
+        let mut bytes = las(&[(1000, 2000, 3000, 0x11, 2), (0, 0, 0, 0x11, 1)]);
+        bytes[227 + 34 + 20..227 + 34 + 28].copy_from_slice(&523_000.5_f64.to_le_bytes());
+        let times: Vec<_> = LasPoints::new(&bytes)
+            .unwrap()
+            .with_gps_time()
+            .map(|(p, t)| (p.classification, t))
+            .collect();
+        assert_eq!(times, [(2, Some(0.0)), (1, Some(523_000.5))]);
+        bytes[104] = 2;
+        let mut untimed = LasPoints::new(&bytes).unwrap().with_gps_time();
+        assert_eq!(untimed.next().unwrap().1, None);
     }
 
     #[test]

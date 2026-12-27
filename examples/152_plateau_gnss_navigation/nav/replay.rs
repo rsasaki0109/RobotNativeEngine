@@ -3,7 +3,9 @@
 //! FILE[,FILE...] --variants LIST` feeds it again to localizers with other
 //! settings. The robot walks as it did when recorded, and each scan is matched
 //! once, from the true pose, for all of them, so a replay compares settings in
-//! seconds; a run confirms one.
+//! seconds; a run confirms one. `--live-matches` matches each scan from the
+//! localizer's own estimate instead, as a run does (minutes), and `--replay-log
+//! FILE` writes what each scan did to it.
 
 use super::{build_localizer, Localizer, MapError, RunOptions, ScanWorld, DT_S};
 use crate::lidar3d;
@@ -305,10 +307,60 @@ fn scaled(e: MapOffsetError, sigma_m: f64) -> MapOffsetError {
     }
 }
 
+/// `points` matched from the pose `from`, with the map's error.
+fn match_from(
+    points: &[Vec3],
+    from: Pose2d,
+    city: &PlateauCity,
+    map: &lidar3d::Map3d,
+) -> Option<PointCloudMatch> {
+    let config = lidar3d::match_config();
+    let z = city.ground_m(from.x_m, from.y_m) + lidar3d::SENSOR_HEIGHT_M;
+    let mut m = map.cloud.match_scan(points, from, z, &config)?;
+    m.map_error = map.cloud.offset_error(points, &m, |_| 1.0, &config);
+    Some(m)
+}
+
+/// One line of `--replay-log`: where the robot was, where the localizer had
+/// it, its sigma, and the match it got.
+fn log_scan(
+    log: &mut impl Write,
+    t: f64,
+    truth: Pose2d,
+    localizer: &Localizer,
+    m: Option<&PointCloudMatch>,
+) {
+    let e = localizer.pose();
+    let claimed_m = localizer.claim(truth).map_or(f64::NAN, |c| c.0);
+    let mut row = vec![t, truth.x_m, truth.y_m, truth.yaw_rad];
+    row.extend([e.x_m, e.y_m, e.yaw_rad, claimed_m]);
+    row.extend(m.map_or([f64::NAN; 9], |m| {
+        let c = m.position_covariance_m2;
+        [
+            m.pose.x_m,
+            m.pose.y_m,
+            m.pose.yaw_rad,
+            m.fit_fraction,
+            m.inlier_fraction,
+            c[0][0],
+            c[0][1],
+            c[1][1],
+            f64::from(u8::from(lidar3d::acceptable_from(m, e))),
+        ]
+    }));
+    let row: Vec<String> = row.iter().map(|v| format!("{v:.5}")).collect();
+    writeln!(log, "{}", row.join(",")).expect("--replay-log");
+}
+
+/// The city and map to match against as the replay goes.
+type Live<'a> = Option<(&'a PlateauCity, &'a lidar3d::Map3d)>;
+
 fn replay(
     trace: &Trace,
     matches: &[(Pose2d, Option<PointCloudMatch>)],
     (mut localizer, wall_sigma_m): (Localizer, f64),
+    live: Live,
+    mut log: Option<std::io::BufWriter<std::fs::File>>,
 ) -> Outcome {
     let mut matches = matches.iter();
     let mut outcome = Outcome::default();
@@ -344,8 +396,17 @@ fn replay(
                     }
                 }
             }
-            Event::Scan(_) => {
-                let m = matches.next().and_then(|(_, m)| *m).map(|mut m| {
+            Event::Scan(points) => {
+                let from_truth = matches.next().and_then(|(_, m)| *m);
+                let from = localizer.pose();
+                let raw = match live {
+                    Some((city, map)) => match_from(points, from, city, map),
+                    None => from_truth,
+                };
+                if let Some(log) = &mut log {
+                    log_scan(log, t, truth, &localizer, raw.as_ref());
+                }
+                let m = raw.map(|mut m| {
                     m.map_error = m.map_error.map(|e| scaled(e, wall_sigma_m));
                     m
                 });
@@ -382,6 +443,20 @@ fn variants() -> Vec<MapError> {
         .collect()
 }
 
+/// `--replay-log FILE`: each scan of the variant `k` as a line of
+/// [`log_scan`], in `FILE` with `.k` added.
+fn log_file(k: usize) -> Option<std::io::BufWriter<std::fs::File>> {
+    let path = crate::flags::args()
+        .skip_while(|a| a != "--replay-log")
+        .nth(1)?;
+    let path = format!("{path}.{k}");
+    let file = std::fs::File::create(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let mut log = std::io::BufWriter::new(file);
+    let names = "t,x,y,yaw,ex,ey,eyaw,sigma,mx,my,myaw,fit,inliers,cxx,cxy,cyy,taken";
+    writeln!(log, "{names}").expect("--replay-log");
+    Some(log)
+}
+
 pub(crate) fn run(
     city: &PlateauCity,
     route: &[(f64, f64)],
@@ -392,6 +467,7 @@ pub(crate) fn run(
     let map = cloud.ok_or("--replay needs --lidar3d")?;
     let world = ScanWorld::new(city, route, &options);
     let variants = variants();
+    let live = crate::flags::args().any(|a| a == "--live-matches");
     for path in traces {
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let trace = parse(&bytes).ok_or_else(|| format!("{}: cut short", path.display()))?;
@@ -412,7 +488,9 @@ pub(crate) fn run(
                         options.osm_map_sigma_m,
                         v,
                     );
-                    let mut o = replay(&trace, &matches, (localizer, v.wall_sigma_m));
+                    let log = log_file(k);
+                    let live = live.then_some((city, map));
+                    let mut o = replay(&trace, &matches, (localizer, v.wall_sigma_m), live, log);
                     let n = o.errors.len().max(1) as f64;
                     let worst = o
                         .errors

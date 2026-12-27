@@ -30,6 +30,7 @@ mod remap;
 #[cfg(feature = "capture")]
 mod render;
 mod shadow;
+mod standing;
 #[cfg(feature = "capture")]
 mod streets;
 mod suburb;

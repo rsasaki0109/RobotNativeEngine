@@ -70,6 +70,7 @@ UrbanNav's real drive through Shinjuku; a flag given as well keeps its own value
 |------|------|------|
 | `--lidar3d --pointcloud-map --leafless-map --trunks` | the street as surveyed, not bare buildings | Tokyo's airborne laser point cloud |
 | `--beidou` | the constellations a robot's receiver tracks | |
+| `--standing-only` | without the people and vehicles of the survey day | [the survey's passes](#who-was-crossing-that-day---standing-only) |
 | `--weather crowd` | 60 pedestrians | [an estimate](#how-crowded-is-nishi-shinjuku) from MLIT's people-flow data |
 | `--wall-offsets 0.42` | walls that stand off the map's | real scans, pairs of walls |
 | `--map-warp 0.27` | a 3D map that is off as a whole, smoothly | real scans, buildings against point cloud |
@@ -80,7 +81,7 @@ UrbanNav's real drive through Shinjuku; a flag given as well keeps its own value
 noise and another error of the run's own.
 
 Three draws each (`--draw K --first-seed K`, K = 1 to 3), against the same street, crowd
-and sensors with a perfect map (the first two rows' flags and the crowd only);
+and sensors with a perfect map (the first two rows' flags, `--standing-only` and the crowd only);
 RMSE / max, and the share of the time outside the claimed 99.7 % ellipse:
 
 | Area | Perfect map | `--realistic` |
@@ -88,21 +89,23 @@ RMSE / max, and the share of the time outside the claimed 99.7 % ellipse:
 | Nishi-Shinjuku | 0.03 / 0.36 m, 1 % | 0.34 / 0.81 m, 0 % |
 | | 0.03 / 0.33 m, 1 % | 0.29 / 0.63 m, 2 % |
 | | 0.03 / 0.34 m, 1 % | 0.33 / 0.79 m, 4 % |
-| Shibuya | 0.21 / 2.19 m, 3 % | 0.30 / 0.70 m, 2 % |
-| | 0.09 / 0.96 m, 2 % | 0.35 / 0.90 m, 10 % |
-| | 0.12 / 1.38 m, 3 % | 0.25 / 0.68 m, 1 % |
+| Shibuya | 0.04 / 0.64 m, 1 % | 0.33 / 0.69 m, 2 % |
+| | 0.04 / 0.46 m, 1 % | 0.18 / 0.70 m, 2 % |
+| | 0.03 / 0.43 m, 1 % | 0.29 / 0.92 m, 4 % |
 | Central Park | 0.02 / 0.37 m, 0 % | 0.26 / 1.27 m, 9 % |
 | | 0.02 / 0.21 m, 0 % | 0.09 / 0.37 m, 4 % |
 | | 0.02 / 0.35 m, 0 % | 0.10 / 0.32 m, 0 % |
 
 So expect 0.3 m in the streets, not 0.03 m. All eighteen runs reach the goal
 without a safety stop. The claimed ellipse is still too small at
-times (it should be left 0.3 % of the time). Shibuya's largest errors are with the
-perfect map, where the localizer trusts each match to centimetres. With
-`--wall-error 0.42,0.3` there too they fall to 0.58, 0.59 and 0.96 m, but the RMSE is
-0.16, 0.17 and 0.29 m, so about half of Shibuya's squared error is there without any
-error of the map. It is not the
-crowd's either (1.56 m at most without it, first seed); its cause is not known.
+times (it should be left 0.3 % of the time).
+
+Shibuya with a perfect map used to err by 0.21, 0.09 and 0.12 m, up to 2.19 m. That
+was the survey day's crowd, frozen on the scramble crossing
+([`--standing-only`](#who-was-crossing-that-day---standing-only)). With `--realistic`
+taking it out changed little (0.30, 0.35 and 0.25 m before): there the map's own
+errors are the larger part. Nishi-Shinjuku's and the park's rows are from before
+`--standing-only`.
 
 It is still kinder than the street: the real drive's scans have a quarter of
 their returns on the map, the simulated ones half. The offsets come from one
@@ -1415,6 +1418,26 @@ odometry seed centimetres off, where yaw starts would not help and
 would cost five matches a scan. Its `--match-spread` check already
 starts matches around the seed to judge one.
 
+#### Who was crossing that day (`--standing-only`)
+
+A survey plane freezes whoever is in the street. Shibuya's scramble crossing
+stands full of people in Tokyo's point cloud, and in this world they were solid
+voxels, with a trench 3 m wide cut through them for the robot. On those 20 m
+the matches wandered by up to 2 m while claiming 0.02-0.03 m; 88 to 98 % of the
+squared error of three runs with a perfect map came from there.
+
+The plane passes over a place several times, minutes to over an hour apart, and
+the points carry their GPS time. `--standing-only` judges each 0.3 m column of
+what is 0.4-4.2 m high by that: it stays if almost no pass saw the ground there
+(a planter, a wall) or if it is next to such a column, if two passes saw it
+reach over 2.2 m (a pole, a tree), if three saw its top at the same height (a
+railing), if it is mostly leaves, or if only one pass looked. The rest is left
+out of both the world and the map. The moving people are `--weather crowd`'s.
+
+The rule was set by eye on views of the three areas, not against a list of what
+stands there. A vehicle parked through all the passes stays, and something thin
+and low that two passes missed goes.
+
 #### The road's height and the walls (`--survey-ground`, `--clear-vehicles`)
 
 The terrain is an estimate from the bases of PLATEAU's buildings, and the
@@ -1880,6 +1903,10 @@ run="cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_n
 $run --wall-offsets 0.42 --wall-seed 2 --record-trace target/walls2.trace
 $run --replay target/walls2.trace --variants 0:0:10:0.05,0.2:0.004:20:0.001,0.03:0.001:20:0.001:0.42
 ```
+
+With `--live-matches` each scan is matched again from that variant's own estimate, as
+in the run, so an error that feeds itself shows; `--replay-log FILE` then writes every
+match, its error and its claimed spread to `FILE.0`, `FILE.1`, ... (CSV).
 
 The trunks are the next: they are inferred from the crowns, and the world's
 stand exactly where the map has them.

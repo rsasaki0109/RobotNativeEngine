@@ -7,12 +7,13 @@ use std::sync::OnceLock;
 /// The offsets are UrbanNav's, from its real scans: walls 0.42 m off the
 /// map's, the map as a whole 0.27 m, each run's matches another 0.18 m of
 /// their own, and the localizer told of the first two.
-const REALISTIC: [(&str, Option<&str>); 10] = [
+const REALISTIC: [(&str, Option<&str>); 11] = [
     ("--lidar3d", None),
     ("--beidou", None),
     ("--pointcloud-map", None),
     ("--leafless-map", None),
     ("--trunks", None),
+    ("--standing-only", None),
     ("--weather", Some("crowd")),
     ("--wall-offsets", Some("0.42")),
     ("--map-warp", Some("0.27")),

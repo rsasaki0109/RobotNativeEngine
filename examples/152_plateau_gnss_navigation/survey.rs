@@ -16,6 +16,7 @@
 use crate::nav::{build_prior_map, distance_to_route};
 use crate::plateau::PlateauCity;
 use crate::remap;
+use crate::standing::Return;
 use rne_gnss::Geodetic;
 use rne_gnss::TriangleMesh;
 use rne_math::Vec3;
@@ -77,6 +78,8 @@ struct Cloud {
     /// above Tokyo Peil.
     ground: HashMap<(i64, i64), f64>,
     sheets: Vec<String>,
+    /// Returns left out as of something only passing (`--standing-only`).
+    gone: usize,
 }
 
 /// Plane rectangular coordinates to the city's ENU, as an affine map fitted
@@ -438,6 +441,12 @@ impl CloudWorld {
         }
         out
     }
+}
+
+/// `--standing-only`: leaves out of the point cloud what stood there on some
+/// of the survey's passes only ([`crate::standing`]): people, vehicles.
+pub(crate) fn standing_only_flag() -> bool {
+    crate::flags::args().any(|a| a == "--standing-only")
 }
 
 /// `--clear-vehicles`: leaves out of the point cloud's world and map the
@@ -1214,6 +1223,13 @@ pub(crate) fn cloud_world(
     leafless: bool,
 ) -> Result<CloudWorld, String> {
     let cloud = load(city, route)?;
+    if standing_only_flag() {
+        println!(
+            "  {} of the point cloud's {} returns off the ground left out: of people and vehicles, there on some of the survey's passes only",
+            cloud.gone,
+            cloud.gone + cloud.points.len()
+        );
+    }
     let ground = |x: f64, y: f64| city.ground_m(x, y);
     let road = clear_vehicles_flag().then(|| RoadCells::new(&city.roads, route));
     let edits = Edits {
@@ -1401,7 +1417,10 @@ fn load(city: &PlateauCity, route: &[(f64, f64)]) -> Result<Cloud, String> {
     };
     let mut ground: HashMap<(i64, i64), f64> = HashMap::new();
     let mut means: HashMap<(i64, i64), (f64, f64)> = HashMap::new();
-    let mut others: Vec<(f64, f64, f64, bool)> = Vec::new();
+    let mut others: Vec<(f64, f64, f64, bool, f64)> = Vec::new();
+    // The ground's returns too, for `--standing-only`.
+    let standing_only = standing_only_flag();
+    let mut ground_seen: Vec<(f64, f64, f64, f64)> = Vec::new();
     for sheet in &sheets {
         let path = PathBuf::from(format!("target/opendata/tokyopc/{sheet}.las"));
         let bytes = std::fs::read(&path).map_err(|e| {
@@ -1411,7 +1430,9 @@ fn load(city: &PlateauCity, route: &[(f64, f64)]) -> Result<Cloud, String> {
                 sheets.iter().cloned().collect::<Vec<_>>().join(" ")
             )
         })?;
-        for p in LasPoints::new(&bytes).map_err(|e| format!("{}: {e}", path.display()))? {
+        let points = LasPoints::new(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        for (p, time_s) in points.with_gps_time() {
+            let time_s = time_s.unwrap_or(f64::NAN);
             // Class 7 is noise, 18 high noise.
             if matches!(p.classification, 7 | 18) {
                 continue;
@@ -1430,30 +1451,56 @@ fn load(city: &PlateauCity, route: &[(f64, f64)]) -> Result<Cloud, String> {
                 let m = means.entry(key).or_insert((0.0, 0.0));
                 m.0 += p.z;
                 m.1 += 1.0;
+                if standing_only {
+                    ground_seen.push((e, n, p.z, time_s));
+                }
             } else {
-                others.push((e, n, p.z, p.number_of_returns > 1));
+                others.push((e, n, p.z, p.number_of_returns > 1, time_s));
             }
         }
     }
     let ground_cells = ground.len();
     let ground = fill_ground(ground);
-    let points = others
-        .into_iter()
-        .filter_map(|(e, n, z, several)| {
-            let key = (
-                (e / GROUND_CELL_M).floor() as i64,
-                (n / GROUND_CELL_M).floor() as i64,
-            );
-            ground
-                .get(&key)
-                .map(|g| ([e as f32, n as f32, (z - g) as f32], several))
+    let seen = |(e, n, z, several, time_s): (f64, f64, f64, bool, f64)| {
+        let key = (
+            (e / GROUND_CELL_M).floor() as i64,
+            (n / GROUND_CELL_M).floor() as i64,
+        );
+        ground.get(&key).map(|g| Return {
+            at: (e, n),
+            height_m: z - g,
+            several,
+            time_s,
         })
+    };
+    let mut returns: Vec<Return> = others.into_iter().filter_map(seen).collect();
+    let passing = if standing_only {
+        let others = returns.len();
+        returns.extend(
+            ground_seen
+                .into_iter()
+                .filter_map(|(e, n, z, t)| seen((e, n, z, false, t))),
+        );
+        let mut passing = crate::standing::passing(&returns);
+        returns.truncate(others);
+        passing.truncate(others);
+        passing
+    } else {
+        vec![false; returns.len()]
+    };
+    let gone = passing.iter().filter(|p| **p).count();
+    let points = returns
+        .iter()
+        .zip(passing)
+        .filter(|(_, passing)| !passing)
+        .map(|(r, _)| ([r.at.0 as f32, r.at.1 as f32, r.height_m as f32], r.several))
         .collect();
     Ok(Cloud {
         points,
         ground_cells,
         ground: means.into_iter().map(|(k, (z, n))| (k, z / n)).collect(),
         sheets: sheets.into_iter().collect(),
+        gone,
     })
 }
 
@@ -1743,6 +1790,7 @@ mod tests {
             ground_cells: 0,
             ground: HashMap::new(),
             sheets: Vec::new(),
+            gone: 0,
         };
         let clutter = clutter_cells(&cloud, &[(-20.0, 0.0), (20.0, 0.0)], false);
         assert!(clutter.cleared >= 1);
@@ -1770,6 +1818,7 @@ mod tests {
             ground_cells: 0,
             ground: HashMap::new(),
             sheets: Vec::new(),
+            gone: 0,
         };
         let voxels = Voxels::build(
             &cloud,
@@ -1863,6 +1912,7 @@ mod tests {
             ground_cells: 0,
             ground: HashMap::new(),
             sheets: Vec::new(),
+            gone: 0,
         };
         let build = |aged| {
             Voxels::build(
@@ -1974,6 +2024,7 @@ mod tests {
             ground_cells: 0,
             ground: HashMap::new(),
             sheets: Vec::new(),
+            gone: 0,
         };
         let v = |x: f64, y: f64| Vec3::new(x, y, 0.0);
         let route = [(-50.0, -20.0), (50.0, -20.0)];
@@ -2014,6 +2065,7 @@ mod tests {
             ground_cells: 0,
             ground: HashMap::new(),
             sheets: Vec::new(),
+            gone: 0,
         };
         let world = clutter_cells(&cloud, &route, false);
         let map = clutter_cells(&cloud, &route, true);
