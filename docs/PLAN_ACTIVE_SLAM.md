@@ -2412,6 +2412,131 @@ mapper's, or both together, were no better over the five flights. Two false
 meetings of 1 to 8 m planted in flights 2, 4 and 5 (24 draws each) changed the
 error by at most 0.002 m.
 
+**Why the VIO's heading turns.** Adding up the gyro alone, with its true bias
+of zero, turns by at most 0.14 degrees in 240 s on the last two flights; the VIO
+turned by up to 1.03. So the VIO makes the heading worse than its gyro. It has the
+bias wrong: the mean of 0.5 s at rest is good to 3e-5 rad/s, which is 0.4
+degrees in 240 s, and the weight that goes with it lets the images pull the bias
+about by as much again. Drone 3's mean at rest was right in heading, and its
+VIO still turned the most.
+
+The last flight's images and IMU replayed, VIO alone, 250 s (the longer rests
+are made up from the same noise, one draw per drone):
+
+| gyro bias | heading off at 240 s, drones 1, 2, 3 | mean position error |
+| --- | --- | --- |
+| as flown: 0.5 s at rest | -0.48, -0.20, 0.05 deg (most: 0.48) | 0.47 m |
+| 0.5 s, held there | 0.46, -0.86, 0.02 deg | 0.38 m |
+| 5 s at rest, weighted to match | -0.38, 0.04, -0.11 deg | 0.41 m |
+| 10 s at rest, held | -0.10, -0.17, 0.09 deg | 0.38 m |
+| the true bias, held | 0.03, -0.03, 0.05 deg | 0.35 m |
+
+10 s on the pads costs no flying. A bias that wanders as a real IMU's does would
+need it looser. What is left with a perfect heading, 0.35 m, is no bias of
+scale (within 0.11%): about 2.5 cm a second at random, some 40% of it (squared)
+from the worst 5% of the seconds. The example now rests 10.1 s, and
+visloc-rs's `accurate_imu` configuration averages 10 s and holds the bias to
+it.
+
+Flown once, against the flight before it (times count from the end of the rest,
+less the 0.6 s earlier flights rested):
+
+| | 0.5 s at rest | 10 s at rest, held |
+| --- | --- | --- |
+| VIO heading off, most at any 75 m mark, drones 1, 2, 3 | 0.59, 0.36, 0.29 deg | 0.18, 0.10, 0.36 deg |
+| VIO alone, mean position error | 0.50 m | 0.28 m |
+| steered on | 0.20 m | 0.18 m |
+| joint map | 0.14 m | 0.10 m (0.11, 0.09, 0.09) |
+| seen when explored | 65.0% at 272 s | 60.0% at 254 s |
+| 45% seen at | 125 s | 154 s |
+
+No collisions; the drones came no closer than 5.9 m; the last landed at 271 s.
+Drone 3's heading still turned 0.36 degrees. Its gyro's mean over the rest was
+off by 1e-5 rad/s, which is 0.14 degrees in 240 s; the rest is not explained.
+
+Less was seen, though the revisits took as long in all (240 s against 242 s,
+the three drones added up). The three first ones began together at 83 to 86 s
+and all led back to the pads, 43 to 53 s each; the flight before, one of them
+was 22 s. 78 views were flown to by 200 s, against 96. An earlier flight
+with the same first revisits (50, 43, 45 s) saw 45% at 148 s, so this is the
+revisits' luck and not the rest.
+
+Leaving meetings out of the joint solve afterwards (error over the time flown,
+not the measure above) says which are worth their flying:
+
+| meetings kept | flight before | this flight |
+| --- | --- | --- |
+| all | 0.16 m | 0.15 m |
+| none before 130 s (no first revisit) | 0.19 m | 0.15 m |
+| none before 180 s | 0.23 m | 0.19 m |
+| none after 135 s | 0.24 m | 0.22 m |
+| none | 0.53 m | 0.30 m |
+
+With the heading held, the map did not need the first revisit, which cost 141 s
+of the three drones' flying. That does not show how the drones would steer
+without it.
+
+Flown with 300 m between revisits instead of 150 (`--revisit-after 300`, going
+no farther back than before, one flight each):
+
+| | 150 m | 300 m |
+| --- | --- | --- |
+| 45% / 60% seen at | 154 s / 254 s | 115 s / 156 s |
+| seen when explored | 60.0% at 254 s | 73.9% at 244 s |
+| revisits | 9, 240 s of flying | 3, 169 s |
+| VIO alone | 0.28 m | 0.36 m |
+| steered on | 0.18 m | 0.35 m (0.46, 0.21, 0.38) |
+| joint map | 0.10 m | 0.27 m (0.36, 0.13, 0.32) |
+
+No collisions; 12.7 m apart at the closest; the last landed at 255 s. No earlier
+flight saw more than 65.2%. But one meeting a drone, 209 to 238 s in, comes too
+late: drones 1 and 3 are 0.6 m off around the middle of the flight even after the
+joint solve, which a fix at the end does not reach. Their headings turned by no
+more than 0.12 degrees, so this is the VIO's position wandering.
+
+Then with 200 m, one flight again:
+
+| | 150 m | 200 m | 300 m |
+| --- | --- | --- | --- |
+| 45% / 60% seen at | 154 s / 254 s | 107 s / 198 s | 115 s / 156 s |
+| seen when explored | 60.0% at 254 s | 68.1% at 251 s | 73.9% at 244 s |
+| revisits | 9, 240 s | 6, 221 s | 3, 169 s |
+| VIO alone | 0.28 m | 0.38 m | 0.36 m |
+| steered on | 0.18 m | 0.23 m (0.21, 0.16, 0.33) | 0.35 m |
+| joint map | 0.10 m | 0.15 m (0.14, 0.09, 0.21) | 0.27 m |
+
+No collisions; 5.7 m apart at the closest. The VIO alone was as far off as with
+300 m, and the joint map came out at about half the error. Against the flight
+with 150 m and 0.5 s at rest (65.0%, 0.14 m) it saw a little more, no better
+mapped. Drone 3 is the worst; its first revisit failed. The view was within
+105 m in a straight line, but the way there around the buildings was longer
+than the 60 s a revisit may take covers (180 m at 3 m/s). It met another drone
+10 s later, 70 s after it had set out.
+
+So the drones now choose by the way there: the oldest view within 105 m of
+flying, else the one with the shortest way. 200 m is the default. Flown once:
+
+| | straight line | way there |
+| --- | --- | --- |
+| 60% seen at | 198 s | 196 s |
+| seen when explored | 68.1% at 251 s | 70.2% at 248 s |
+| revisits | 6, 221 s, 1 failed | 6, 210 s, none failed |
+| VIO alone | 0.38 m | 0.33 m |
+| steered on | 0.23 m | 0.24 m (0.31, 0.12, 0.28) |
+| joint map | 0.15 m | 0.18 m (0.18, 0.13, 0.23) |
+
+No collisions; 6.2 m apart at the closest; the last landed at 255 s. Two of the
+first three revisits still had 154 and 165 m to go, with nothing nearer, and
+the first meetings came at 157 and 176 s. Drone 3 went back to a view of its
+own, which left it 0.26 m off. The joint map is worst, 0.3 to 0.5 m, from 60 to
+150 s, between the pads and that first fix.
+
+Against 150 m between revisits and 0.5 s at rest (65.0%, 0.14 m), the two
+flights with 200 m saw 3 to 5 points more, with a map as good or 0.04 m worse:
+more is seen in the time, and the map is not better. What sets both is the VIO's
+position, which on the same first 150 m is off by 0.36 to 0.39 m for drone 3 on
+all five flights.
+
 The gains rest on the simulated IMU, which has no bias and only white noise.
 
 ## Decisions
