@@ -70,7 +70,7 @@ const LEGS: [&str; 12] = [
 const PELVIS: [f64; BASE] = [0.3, 0.002, 0.3, 0.002, 0.01, 0.025];
 /// How far the knees bend where nothing asks otherwise: a stretched leg
 /// carries nothing sideways and does not bend again.
-const KNEE_RAD: f64 = 0.8;
+const KNEE_RAD: f64 = 0.5;
 /// How far they stay bent wherever the hand has to go: straight ones cannot
 /// keep the balance.
 const BENT_RAD: f64 = 0.3;
@@ -116,7 +116,7 @@ const FINGERS: [&str; 7] = [
     "right_hand_index_1_link",
 ];
 
-/// Place and pitch of the palm at the start.
+/// Place and pitch of the palm after the first walk.
 const READY: (Vec3, f64) = (Vec3::new(0.24, TABLE_M + 0.22, 0.22), 0.17);
 
 /// Shape of the hand: the thumb's two bends and the fingers' two.
@@ -195,6 +195,10 @@ pub(crate) struct Arm {
     pub(crate) gaze: f64,
     /// The same for how far the waist leans it forward.
     pub(crate) lean: f64,
+    /// The angles that bring the hand to where it works; until the first walk
+    /// it hangs down.
+    ready: Vec<f64>,
+    is_hanging: bool,
     /// The hand's motions under way.
     motion: Option<Motion>,
     /// Largest distance of the asked hand from the wanted one, in meters.
@@ -271,6 +275,16 @@ fn free_ankles(body: &mut Body) {
             (range.lower, range.upper) = (-ANY_RAD, ANY_RAD);
         }
     }
+}
+
+/// Angle of a joint of an arm that hangs down.
+fn hanging_angle(link: &str) -> f64 {
+    let wide = if link.contains("shoulder_roll") {
+        WIDE
+    } else {
+        1.0
+    };
+    wide * stand_angle(link)
 }
 
 /// Gives the joints their motors' rotors, in the simulation and in the robot's
@@ -419,9 +433,9 @@ impl Arm {
             q[*dof] = rest.unwrap_or(0.0);
         }
         for (name, angle) in [
-            ("left_shoulder_pitch_link", 0.6),
+            ("left_shoulder_pitch_link", 0.25),
             ("left_shoulder_roll_link", 0.25),
-            ("left_elbow_link", 0.9),
+            ("left_elbow_link", 1.1),
         ] {
             q[find(name)] = angle;
         }
@@ -486,6 +500,8 @@ impl Arm {
             hand: (Vec3::ZERO, 0.0, 0.0),
             gaze: 0.0,
             lean: 0.0,
+            ready: Vec::new(),
+            is_hanging: false,
             motion: None,
             missed_m: 0.0,
             adrift: Transform3::default(),
@@ -500,10 +516,15 @@ impl Arm {
         arm
     }
 
-    /// Puts the hand where the errand begins, before time starts.
+    /// Works out where the hand will begin, and lets it hang, before time starts.
     fn make_ready(&mut self) {
         self.hand = (READY.0, READY.1, 0.0);
         for _ in 0..3000 {
+            self.solve(READY.0, Reach::rotation(READY.1, 0.0));
+        }
+        self.ready = self.q.clone();
+        self.is_hanging = true;
+        for _ in 0..1000 {
             self.solve(READY.0, Reach::rotation(READY.1, 0.0));
         }
         self.missed_m = 0.0;
@@ -548,6 +569,7 @@ impl Arm {
         let count = self.free.len();
         let mut rows = self.stance.rows(&self.body.model, &self.q);
         let (place, turned) = self.palm_asked();
+        let hand_rows = if self.is_hanging { 0 } else { 6 };
         let (off, spin) = (at - place, turn(turned, rotation));
         let kinematic = self.body.model.kinematic();
         let jacobian = kinematic
@@ -556,6 +578,7 @@ impl Arm {
         for (row, off) in [off.x, off.y, off.z, spin.x, spin.y, spin.z]
             .into_iter()
             .enumerate()
+            .take(hand_rows)
         {
             let line = (0..self.q.len()).map(|k| jacobian.get(row, k));
             rows.push((off, line.collect()));
@@ -563,7 +586,13 @@ impl Arm {
         let mut home: Vec<f64> = self
             .free
             .iter()
-            .map(|(dof, _, rest)| rest.map_or(0.0, |rest| 0.03 * (rest - self.q[*dof])))
+            .map(|(dof, _, rest)| {
+                let name = dof.checked_sub(BASE).map(|joint| &self.joints[joint]);
+                let name = name.filter(|name| self.is_hanging && name.starts_with("right_"));
+                let name = name.filter(|name| !LEGS.contains(&name.as_str()));
+                let rest = name.map_or(*rest, |name| Some(hanging_angle(name)));
+                rest.map_or(0.0, |rest| 0.03 * (rest - self.q[*dof]))
+            })
             .collect();
         let lines: Vec<Vec<f64>> = rows
             .iter()
@@ -618,7 +647,9 @@ impl Arm {
         for (k, (dof, _, _)) in self.free.iter().enumerate() {
             self.q[*dof] = (self.q[*dof] + steps[k]).clamp(bounds[k].0, bounds[k].1);
         }
-        self.missed_m = self.missed_m.max(self.palm_asked().0.distance(at));
+        if !self.is_hanging {
+            self.missed_m = self.missed_m.max(self.palm_asked().0.distance(at));
+        }
     }
 
     /// Feels its joints and the pelvis's motion, and works out from them where
@@ -840,6 +871,7 @@ impl Arm {
         let mut walker = Walker::new(&self.body);
         walker.steadies_s_inv = STEADIES_S_INV;
         let held = self.q.clone();
+        let raised = if self.is_hanging { &self.ready } else { &held }.clone();
         let mut touch = self.touch();
         let mut steps = Steps::default();
         self.is_walking = true;
@@ -869,13 +901,9 @@ impl Arm {
             let part = part * part * (3.0 - 2.0 * part);
             for (k, name) in self.joints.iter().enumerate() {
                 if CHAIN.iter().any(|(chain, _)| chain == name) || name.starts_with("left") {
-                    let held = held[BASE + k];
-                    let wide = if name.contains("shoulder_roll") {
-                        WIDE
-                    } else {
-                        1.0
-                    };
-                    walker.posture[k] = held + (wide * stand_angle(name) - held) * part;
+                    let is_over = 2.0 * t > plan.duration_s();
+                    let up = if is_over { &raised } else { &held }[BASE + k];
+                    walker.posture[k] = up + (hanging_angle(name) - up) * part;
                 }
             }
             // Each arm swings with the opposite leg.
@@ -908,6 +936,7 @@ impl Arm {
             watch(self);
         }
         self.is_walking = false;
+        self.is_hanging = false;
         self.planted = [true; 2];
         self.walked_m += to.0.length();
         self.stance.stand_on(self.estimate.feet());

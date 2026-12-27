@@ -54,12 +54,13 @@ const ASIDE_RAD: f64 = 0.8;
 const PINCH_RAD: f64 = 0.4;
 const GAZE: f64 = 0.6;
 /// Where the drawers' bars are best, from where it stands, how far before that
-/// the soles' middle is, and how far the waist leans forward there and to look
-/// far.
+/// the soles' middle is, and how far the waist leans forward there, to look
+/// far, and to look for what it did not find so: the camera looks down.
 const REACH: Vec3 = Vec3::new(0.478, 0.0, 0.18);
 const SOLES_M: f64 = 0.015;
-const LEAN: f64 = -0.2;
-const FAR_LEAN: f64 = -0.4;
+const LEAN: f64 = -0.1;
+const FAR_LEAN: f64 = -0.25;
+const FARTHER_LEAN: f64 = -0.4;
 /// How near to that is near enough, and how far short of it
 /// each walk ends.
 const STAND_M: f64 = 0.03;
@@ -69,7 +70,7 @@ const SHORT_M: [f64; 5] = [0.4, 0.0, 0.0, 0.0, 0.0];
 const LOOKS: usize = 3;
 /// How often it looks which way the drawers face.
 const FACINGS: usize = 5;
-/// Where the fingertips wait for the work to begin.
+/// Where the fingertips wait before the work and after it.
 const START: Vec3 = Vec3::new(0.36, TABLE_M + 0.20, 0.22);
 /// How well a drawer must be shut or open.
 const NEARLY_M: f64 = 0.03;
@@ -199,7 +200,9 @@ impl<'a> Errand<'a> {
         let inside = self.bars[2] + Vec3::new(BAR_M + BACK_M, FLOOR_M, 0.0);
         self.bring(2, aside, inside)?;
         self.close(2)?;
-        self.hook(self.bars[2] + Vec3::new(-0.10, 0.0, 0.08), 0.8);
+        self.arm.gaze = 0.0;
+        self.hook(START, 1.0);
+        self.wait(0.3);
         Ok(())
     }
 
@@ -239,7 +242,13 @@ impl<'a> Errand<'a> {
     /// Looks for the unit a few times: one picture tells which way it faces to
     /// a few degrees only.
     fn find_unit(&mut self) -> Option<(Vec3, f64)> {
-        let first = self.look_for(|seen| seen.unit)?;
+        let mut first = self.look_for(|seen| seen.unit);
+        if first.is_none() {
+            self.arm.lean = FARTHER_LEAN;
+            self.wait(0.5);
+            first = self.look_for(|seen| seen.unit);
+        }
+        let first = first?;
         let mut found = vec![first];
         for _ in 1..FACINGS {
             self.wait(0.1);
@@ -318,9 +327,10 @@ impl<'a> Errand<'a> {
         self.looks += 1;
         for (name, bar) in DRAWERS.iter().zip(&seen.bars) {
             let real = self.arm.place(name) - self.arm.ahead(name) * BAR_M;
-            if let Some((off, across)) = bar {
+            // From afar it does not go by single bars.
+            if let Some((off, across)) = bar.filter(|_| self.walks > 0) {
                 let across = across.unwrap_or(real.z);
-                self.misjudge(Vec3::new(*off, real.y, across), real);
+                self.misjudge(Vec3::new(off, real.y, across), real);
             }
         }
         if let Some(roll) = seen.roll {
