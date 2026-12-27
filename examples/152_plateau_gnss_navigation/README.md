@@ -257,7 +257,8 @@ waiting for signals):
 | Nishi-Shinjuku | factor graph, no map aid | reached, 1528 s | 0.79 / 4.10 m | 35 % | — | 0.1 s |
 
 With the planar LiDAR the sidewalk is the harder place: the errors are
-larger than on the road (but for Nishi-Shinjuku without QZSS), and they grew
+larger than on the road (but for two Nishi-Shinjuku runs, the hybrid without
+QZSS and the factor graph without map aid), and they grew
 again when the route moved inward from the curb, in all nine runs that reach
 the goal (Shibuya's hybrid had 0.26 m RMSE along the curb, Nishi-Shinjuku's
 0.66 m, its factor graph 0.51 m). RTK is
