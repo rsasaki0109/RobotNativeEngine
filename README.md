@@ -207,11 +207,11 @@ Both SLAM simulators can also run your own estimator over a
 
 `rne_py` loads your own scenes (`rne_py.SceneSim`, see
 [Train in Python](docs/GETTING_STARTED.md#7-train-in-python)) and exposes native
-environments for policy experiments. `SceneSim` needs version 0.4.3 or newer:
+environments for policy experiments. The package on PyPI is still 0.4.0, without
+`SceneSim`, so build from source, which needs a Rust toolchain:
 
 ```bash
-pip install rne_py
-# newest, from source (needs Rust): pip install ./crates/rne_py
+pip install ./crates/rne_py    # from a clone
 # or: pip install "git+https://github.com/rsasaki0109/RobotNativeEngine#subdirectory=crates/rne_py"
 ```
 
