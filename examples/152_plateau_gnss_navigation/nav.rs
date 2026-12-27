@@ -1476,8 +1476,8 @@ impl Driver {
             report.signal_wait_s += DT_S;
             command.linear_m_s = 0.0;
         }
-        if let Some(avoider) = &self.avoider {
-            command = avoider.command(command, estimate);
+        if let Some(avoider) = &mut self.avoider {
+            command = avoider.command(command, estimate, DT_S);
         }
         Some(
             self.safety
