@@ -34,6 +34,43 @@ deterministic simulation, synthetic sensors, embodied AI and policy evaluation.
   ray-traced rendering, behind engine-neutral traits.
 - **ROS 2 is an optional adapter,** never a core dependency.
 
+## Quickstart
+
+You need [Rust](https://rustup.rs) and a C compiler. No GPU is needed for
+these commands:
+
+```bash
+git clone --depth 1 https://github.com/rsasaki0109/RobotNativeEngine.git
+cd RobotNativeEngine
+cargo install --locked --path tools/rne_asset_cli
+
+rne-asset new my_sim                              # a robot, a box and a wall
+rne-asset preview my_sim/demo.rne.run.toml        # draw the run to preview.png
+rne-asset run my_sim/demo.rne.run.toml            # simulate it and record a replay
+```
+
+<img src="docs/media/getting-started-starter.webp" alt="The starter project: a blue two-wheeled robot drives forward, pushes an orange box and stops when the box meets a wall" width="420">
+
+[**Getting started**](docs/GETTING_STARTED.md) goes on from here: change the
+scene, bring your robot and your room, write a controller, train a policy.
+
+**Bring your own robot and environment** with one command. It copies the
+meshes, puts the robot on the floor, checks that it simulates and says what is
+missing from the model:
+
+```bash
+rne-asset new my_robot --urdf robot.urdf --environment room.glb
+```
+
+| I want to | Start here |
+| --- | --- |
+| Import my URDF, room or terrain, or fix one that breaks | [Bring your robot](docs/BRING_YOUR_ROBOT.md) |
+| Move a robot by hand, with RGB, depth and LiDAR views (GPU) | [Robot workbench](docs/ROBOT_WORKBENCH.md): `cargo run --release --locked -p robot_workbench` |
+| Write my own controller | [Getting started, step 6](docs/GETTING_STARTED.md#6-write-a-controller) |
+| Train a policy in Python | [Getting started, step 7](docs/GETTING_STARTED.md#7-train-in-python) |
+| Connect ROS 2 | [ROS 2](#ros-2) |
+| Read working code | [Examples](examples/README.md) |
+
 ## Showcase
 
 One demo per idea, rendered by wgpu from deterministic simulation or pinned
@@ -166,63 +203,6 @@ Nothing to install; the simulators run as WebAssembly on your machine.
 Both SLAM simulators can also run your own estimator over a
 [local WebSocket](web/bridge/README.md).
 
-## Independent validation wanted
-
-RNE remains below 1.0 until outside projects reproduce tasks and pass the
-shipped conformance kits (native bundles include the tools; no source
-checkout needed).
-
-Only [v0.4.2 official
-assets](https://github.com/rsasaki0109/RobotNativeEngine/releases/tag/v0.4.2) qualify;
-if that page lacks the native archives and `SHA256SUMS` yet, prepare the
-checklist but do not open an evidence issue (v0.1.0 does not qualify).
-
-- [External project reproduction + Failure Capsule](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=external-project-evidence.yml)
-- [Installed flagship reproduction](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=installed-flagship-reproduction.yml)
-- [Third-party plugin conformance](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=third-party-plugin-evidence.yml)
-- [External physics/simulator/hardware/accelerator conformance](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=external-system-evidence.yml)
-
-See the [external evidence intake guide](docs/EXTERNAL_EVIDENCE_INTAKE.md).
-Opening an issue is only the start of review: it does not imply acceptance;
-in-repo reference implementations do not count as independent evidence.
-
-## Quickstart
-
-You need [Rust](https://rustup.rs) and a C compiler. No GPU is needed for
-these commands:
-
-```bash
-git clone --depth 1 https://github.com/rsasaki0109/RobotNativeEngine.git
-cd RobotNativeEngine
-cargo install --locked --path tools/rne_asset_cli
-
-rne-asset new my_sim                              # a robot, a box and a wall
-rne-asset preview my_sim/demo.rne.run.toml        # draw the run to preview.png
-rne-asset run my_sim/demo.rne.run.toml            # simulate it and record a replay
-```
-
-<img src="docs/media/getting-started-starter.webp" alt="The starter project: a blue two-wheeled robot drives forward, pushes an orange box and stops when the box meets a wall" width="420">
-
-[**Getting started**](docs/GETTING_STARTED.md) goes on from here: change the
-scene, bring your robot and your room, write a controller, train a policy.
-
-**Bring your own robot and environment** with one command. It copies the
-meshes, puts the robot on the floor, checks that it simulates and says what is
-missing from the model:
-
-```bash
-rne-asset new my_robot --urdf robot.urdf --environment room.glb
-```
-
-| I want to | Start here |
-| --- | --- |
-| Import my URDF, room or terrain, or fix one that breaks | [Bring your robot](docs/BRING_YOUR_ROBOT.md) |
-| Move a robot by hand, with RGB, depth and LiDAR views (GPU) | [Robot workbench](docs/ROBOT_WORKBENCH.md): `cargo run --release --locked -p robot_workbench` |
-| Write my own controller | [Getting started, step 6](docs/GETTING_STARTED.md#6-write-a-controller) |
-| Train a policy in Python | [Getting started, step 7](docs/GETTING_STARTED.md#7-train-in-python) |
-| Connect ROS 2 | [ROS 2](#ros-2) |
-| Read working code | [Examples](examples/README.md) |
-
 ## Python
 
 `rne_py` loads your own scenes (`rne_py.SceneSim`, see
@@ -300,6 +280,26 @@ Third-party plugins, physics backends, adapters, and external task
 reproductions go through the fixed
 [external evidence intake](docs/EXTERNAL_EVIDENCE_INTAKE.md); submission
 never implies acceptance.
+
+## Independent validation wanted
+
+RNE remains below 1.0 until outside projects reproduce tasks and pass the
+shipped conformance kits (native bundles include the tools; no source
+checkout needed).
+
+Only [v0.4.2 official
+assets](https://github.com/rsasaki0109/RobotNativeEngine/releases/tag/v0.4.2) qualify;
+if that page lacks the native archives and `SHA256SUMS` yet, prepare the
+checklist but do not open an evidence issue (v0.1.0 does not qualify).
+
+- [External project reproduction + Failure Capsule](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=external-project-evidence.yml)
+- [Installed flagship reproduction](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=installed-flagship-reproduction.yml)
+- [Third-party plugin conformance](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=third-party-plugin-evidence.yml)
+- [External physics/simulator/hardware/accelerator conformance](https://github.com/rsasaki0109/RobotNativeEngine/issues/new?template=external-system-evidence.yml)
+
+See the [external evidence intake guide](docs/EXTERNAL_EVIDENCE_INTAKE.md).
+Opening an issue is only the start of review: it does not imply acceptance;
+in-repo reference implementations do not count as independent evidence.
 
 ## Documentation
 

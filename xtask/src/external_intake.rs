@@ -538,15 +538,9 @@ fn validate_flagship_submission_template(text: &str) -> Result<()> {
 }
 
 fn validate_readme_discovery(readme: &str, registry: &IntakeRegistry) -> Result<()> {
-    let heading = readme
-        .find("## Independent validation wanted\n")
-        .context("README is missing the independent-validation heading")?;
-    let quickstart = readme
-        .find("## Quickstart\n")
-        .context("README is missing the quickstart heading")?;
     anyhow::ensure!(
-        heading < quickstart,
-        "README independent-validation routes must appear before Quickstart"
+        readme.contains("## Independent validation wanted\n"),
+        "README is missing the independent-validation heading"
     );
     anyhow::ensure!(
         readme.contains("docs/EXTERNAL_EVIDENCE_INTAKE.md"),
