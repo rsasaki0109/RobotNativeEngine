@@ -164,7 +164,7 @@ impl WalkPlan {
     /// between its first and last fifth of the way. The foot stays at least
     /// `apart_m` to its side of the other.
     pub fn catching(&self, state: &State, t: f64, least_m: f64, apart_m: f64) -> Option<Self> {
-        let most_m = envf("MOST", 0.06);
+        const MOST_M: f64 = 0.06;
         let (index, into) = self.step_at(t)?;
         let step = self.steps[index];
         let u = (into - step.double_s) / step.swing_s;
@@ -172,7 +172,7 @@ impl WalkPlan {
             return None;
         }
         let grows = (self.omega * (1.0 - u) * step.swing_s).exp();
-        let by = (self.off_plan(state, t) * grows).clamp_length_max(most_m);
+        let by = (self.off_plan(state, t) * grows).clamp_length_max(MOST_M);
         if by.length() < least_m {
             return None;
         }
@@ -262,6 +262,9 @@ pub struct Walker {
     /// where it is, and one that finds no ground goes on down. `None` goes by
     /// the plan's clock.
     pub down: Option<[bool; 2]>,
+    /// How fast a standing foot that moves is brought to rest, in 1/s; with
+    /// zero it is only kept from moving faster.
+    pub steadies_s_inv: f64,
     /// Swing-foot pose when it left the ground.
     liftoff: Option<(usize, Vec3, Quat)>,
 }
@@ -285,6 +288,7 @@ impl Walker {
             extra: Vec::new(),
             over_edges: false,
             down: None,
+            steadies_s_inv: 0.0,
             liftoff: None,
         }
     }
@@ -375,10 +379,7 @@ impl Walker {
         for foot in 0..2 {
             if planted[foot] {
                 let link = body.link(FEET[foot]);
-                let part = envf("POLY", 1.0);
-                contacts.extend(SOLE.map(|point| {
-                    ContactPoint::new(link, SOLE_MIDDLE + (point - SOLE_MIDDLE) * part, FRICTION)
-                }));
+                contacts.extend(SOLE.map(|point| ContactPoint::new(link, point, FRICTION)));
             }
         }
 
@@ -429,7 +430,7 @@ impl Walker {
                     posture: Some(&posture),
                     frames: &frames,
                     joint_acceleration_bounds_rad_s2: Some(&body.acceleration_bounds(state)),
-                    contact_velocity_gain_s_inv: envf("CVG", 0.0),
+                    contact_velocity_gain_s_inv: self.steadies_s_inv,
                     ..WholeBodyProblem::default()
                 },
             )
@@ -704,8 +705,4 @@ pub fn set_down(plant: &mut Plant, robot: usize, feet: [Foothold; 2]) {
     let now = soles(&plant.bodies[robot], &plant.state(robot));
     plant.displace(robot, (feet[0].sole + feet[1].sole - now[0] - now[1]) * 0.5);
     plant.step_slack();
-}
-
-pub fn envf(name: &str, or: f64) -> f64 {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or)
 }

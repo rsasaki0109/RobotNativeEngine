@@ -216,7 +216,6 @@ impl<'a> Errand<'a> {
                 return Err(End::Fell);
             }
             self.reframe(stand, turned);
-            if std::env::var("WALKONLY").is_ok() && short_m == 0.0 { return Err(End::NoRoll); }
             self.arm.lean = LEAN;
         }
         Err(End::NotReached)

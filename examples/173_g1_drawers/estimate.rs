@@ -26,11 +26,9 @@ const ACCEL_WANDERS: f64 = 5.0e-4;
 /// How a standing foot creeps, in meters and radians per root second.
 const CREEPS_M: f64 = 2.0e-3;
 const CREEPS_RAD: f64 = 2.0e-3;
-/// How well the legs tell a sole's place, that it is flat, its heading, and
-/// how level the floor is where it comes down. A sole tips onto its edge when the body sways, for
-/// as long as that lasts, so how flat it is counts for little.
+/// How well the legs tell a sole's place and its heading, and how even the
+/// floor is where it comes down.
 const LEG_M: f64 = 3.0e-3;
-const FLAT_RAD: f64 = 0.2;
 const HEADING_RAD: f64 = 5.0e-3;
 const FLOOR_M: f64 = 8.0e-3;
 
@@ -187,21 +185,17 @@ impl Estimate {
             }
             rows.push((off[axis], row, LEG_M));
         }
-        // The sole is flat and its heading stays.
-        let flat = Quat::from_rotation_y(self.yaws[foot]) * upright();
-        let off = turn(link, flat);
+        // The sole keeps its heading. Whether it is level nobody knows: it may
+        // stand on an edge.
+        let level = Quat::from_rotation_y(self.yaws[foot]) * upright();
+        let off = turn(link, level);
         let rotation = Mat3::from_quat(self.rotation);
-        for axis in 0..3 {
-            let mut row = [0.0; COUNT];
-            for k in 0..3 {
-                row[TILT + k] = rotation.col(k)[axis];
-            }
-            if axis == 1 {
-                row[YAWS + foot] = -1.0;
-            }
-            let trust = if axis == 1 { HEADING_RAD } else { crate::room::envf("FLAT", 3.0) };
-            rows.push((off[axis], row, trust));
+        let mut row = [0.0; COUNT];
+        for k in 0..3 {
+            row[TILT + k] = rotation.col(k).y;
         }
+        row[YAWS + foot] = -1.0;
+        rows.push((off.y, row, HEADING_RAD));
         if has_landed {
             let mut row = [0.0; COUNT];
             row[places + 1] = 1.0;

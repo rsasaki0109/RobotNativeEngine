@@ -27,6 +27,8 @@ const FOLLOW: f64 = 0.15;
 const WORKS_X_M: f64 = 0.04;
 const SHIFT: f64 = 0.5;
 const BACK: f64 = 0.3;
+/// How long a shove shows, which itself is over at once.
+const ARROW_S: f64 = 0.5;
 
 /// Records moments of a simulation.
 #[derive(Debug, Default)]
@@ -53,6 +55,9 @@ impl Recorder {
         self.meshes
             .resolve_scene(&mut scene, &roots)
             .expect("the robot's meshes");
+        if let Some((at, force_n)) = arm.shoved(ARROW_S) {
+            scene.items.extend(arrow(at, force_n.normalize()));
+        }
         self.moments.push((
             scene,
             arm.home.translation + arm.home.rotation * arm.palm(),
@@ -179,11 +184,38 @@ fn block(at: [f64; 3], size: [f64; 3], colour: [f32; 3], roughness: f32) -> Rend
     item
 }
 
+/// An arrow that pushes on a place at the height of the chest.
+fn arrow(at: Vec3, toward: Vec3) -> [RenderSceneItem; 2] {
+    const RED: [f32; 4] = [0.95, 0.12, 0.05, 1.0];
+    let turned = Quat::from_rotation_y(heading(toward));
+    [(0.36, [0.26, 0.035, 0.035]), (0.20, [0.08, 0.09, 0.09])].map(|(before, size)| {
+        let place = rne_world::Transform3::from_translation_rotation(at - toward * before, turned);
+        let shape = VisualShape::Box {
+            size_m: Vec3::from_array(size),
+        };
+        let mut item =
+            RenderScene::item_from_visual(place, shape, RED, rne_world::Transform3::default());
+        item.material = PbrMaterial::new(RED, 0.5, 0.0, [0.5, 0.05, 0.02]);
+        item
+    })
+}
+
+/// Turn about +y that takes +x to a direction.
+fn heading(toward: Vec3) -> f64 {
+    (-toward.z).atan2(toward.x)
+}
+
 /// Floor, the slatted wall behind the table, and the table's legs.
 pub(crate) fn furniture() -> Vec<RenderSceneItem> {
     const WALL_Z: f64 = -0.95;
     let mut items = vec![
-        block([0.0, -0.01, 0.5], [9.0, 0.04, 7.0], [0.16, 0.15, 0.14], 0.7),
+        // Its top is the real floor's: there are thin boards on it.
+        block(
+            [0.0, -0.0195, 0.5],
+            [9.0, 0.04, 7.0],
+            [0.16, 0.15, 0.14],
+            0.7,
+        ),
         block(
             [0.0, 1.4, WALL_Z - 0.03],
             [9.0, 2.8, 0.03],

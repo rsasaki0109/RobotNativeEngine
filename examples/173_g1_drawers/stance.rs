@@ -178,7 +178,7 @@ impl Stance {
         let contacts: Vec<ContactPoint> = self
             .links
             .iter()
-            .flat_map(|link| CORNERS.map(|corner| ContactPoint::new(*link, SOLE + (corner - SOLE) * crate::room::envf("SPOLY", 1.0), FRICTION)))
+            .flat_map(|link| CORNERS.map(|corner| ContactPoint::new(*link, corner, FRICTION)))
             .collect();
         let along = com_jacobian(model, &plan.q).expect("com jacobian");
         let along = [0, 1, 2].map(|axis| -> f64 {
@@ -270,10 +270,11 @@ impl Stance {
                     sole: from.lerp(to, part) + aside(yaw) * side,
                     yaw,
                 },
-                double_s: crate::room::envf("DBL", 0.16),
-                swing_s: crate::room::envf("SWG", 0.5),
-                lift_m: crate::room::envf("LIFT", 0.07),
-                wait: crate::room::envf("WAIT", 0.25),
+                double_s: 0.16,
+                swing_s: 0.5,
+                // Up before it goes ahead: there may be an edge.
+                lift_m: 0.07,
+                wait: 0.25,
             }
         });
         WalkPlan::new(feet, height_m, steps.collect(), 0.6)

@@ -142,3 +142,38 @@ impl Steps {
         [0, 1].map(|foot| self.down[foot] && t - self.came_s[foot] > ROCKS_S)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_foot_stands_when_it_is_felt_to_and_not_when_the_plan_says_so() {
+        let mut steps = Steps::default();
+        steps.feel(0.1, Some(0), [0.0, 350.0]);
+        assert_eq!(steps.down, [false, true]);
+        // It scrapes the floor as it leaves.
+        steps.feel(0.2, Some(0), [90.0, 260.0]);
+        assert_eq!(steps.down, [false, true]);
+        // The swing is over, but there is no ground yet.
+        steps.feel(0.6, None, [5.0, 345.0]);
+        assert_eq!(steps.down, [false, true]);
+        steps.feel(0.65, None, [80.0, 270.0]);
+        assert_eq!(steps.down, [true; 2]);
+        assert_eq!(steps.steady(0.655), [false, true]);
+        assert_eq!(steps.steady(0.68), [true; 2]);
+        // On the next one it comes down early, on something high.
+        steps.feel(0.8, Some(1), [350.0, 0.0]);
+        steps.feel(1.1, Some(1), [280.0, 70.0]);
+        assert_eq!(steps.down, [true; 2]);
+    }
+
+    #[test]
+    fn a_foot_has_to_stand_before_the_other_leaves() {
+        let mut steps = Steps::default();
+        steps.feel(0.1, Some(0), [0.0, 350.0]);
+        steps.feel(0.7, None, [0.0, 350.0]);
+        steps.feel(0.8, Some(1), [40.0, 310.0]);
+        assert_eq!(steps.down, [true, false]);
+    }
+}

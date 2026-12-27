@@ -30,7 +30,7 @@ pub(crate) const TALL_M: f64 = 0.048;
 const ROLL_KG: f64 = 0.12;
 const SIDES: usize = 16;
 
-/// Boards on the floor, and how wide they are.
+/// Boards on the floor, 2 to 10 mm thick, and how wide they are.
 const BOARDS: usize = 5;
 const BOARD_WIDE_M: f64 = 0.3;
 
@@ -79,11 +79,10 @@ impl Room {
         let boards = std::array::from_fn(|k| {
             let part = (k as f64 + 0.5) / BOARDS as f64;
             let from = robot[0] + 0.35 + 0.5 * BOARD_WIDE_M;
-            let thick = std::env::var("THICK").ok().and_then(|v| v.parse().ok()).unwrap_or(0.010);
             [
                 from + (0.1 - from) * part,
                 robot[1] * (1.0 - part) + about(0.0, 0.2),
-                0.002 + (thick - 0.002) * (0.5 + about(0.0, 0.5)),
+                about(0.006, 0.004),
             ]
         });
         // On the first walk, on the second, and at work.
@@ -91,7 +90,7 @@ impl Room {
             let toward = Quat::from_rotation_y(about(0.0, std::f64::consts::PI));
             Shove {
                 at_s: about(middle, by),
-                force_n: toward * Vec3::X * envf("SHOVE", SHOVE_N),
+                force_n: toward * Vec3::X * SHOVE_N,
             }
         });
         Self {
@@ -171,7 +170,11 @@ impl Room {
         }
         for (k, [x, z, thick]) in self.boards.iter().enumerate() {
             let at = Vec3::new(*x, 0.5 * thick, *z);
-            stand(&format!("board_{k}"), at, Vec3::new(BOARD_WIDE_M, *thick, BOARD_WIDE_M));
+            stand(
+                &format!("board_{k}"),
+                at,
+                Vec3::new(BOARD_WIDE_M, *thick, BOARD_WIDE_M),
+            );
         }
         let path = dir.join("room.rne.scene.toml");
         std::fs::write(&path, scene)?;
@@ -329,8 +332,4 @@ fn roll_urdf() -> String {
         "<?xml version=\"1.0\"?>\n<robot name=\"roll\">\n{}</robot>\n",
         link(ROLL, ROLL_KG, &staves)
     )
-}
-
-pub(crate) fn envf(name: &str, or: f64) -> f64 {
-    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or)
 }
