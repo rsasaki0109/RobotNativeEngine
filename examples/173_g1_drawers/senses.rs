@@ -14,6 +14,8 @@ use rne_sensor::{
 const ANGLE_RAD: f64 = 0.0003;
 const SPEED_RAD_S: f64 = 0.02;
 const ZERO_RAD: f64 = 0.002;
+/// How much a new reading of a speed counts against those before.
+const SMOOTH: f64 = 0.4;
 /// The inertial sensor's biases when it is turned on.
 const GYRO_BIAS_RAD_S: f64 = 0.005;
 const ACCEL_BIAS_M_S2: f64 = 0.05;
@@ -74,7 +76,8 @@ impl Senses {
     pub(crate) fn feel_joints(&mut self, real: impl Iterator<Item = (f64, f64)>) {
         for (k, (angle, speed)) in real.enumerate() {
             self.angles[k] = angle + self.zeros[k] + ANGLE_RAD * normal(&mut self.dice);
-            self.speeds[k] = speed + SPEED_RAD_S * normal(&mut self.dice);
+            let felt = speed + SPEED_RAD_S * normal(&mut self.dice);
+            self.speeds[k] += SMOOTH * (felt - self.speeds[k]);
         }
     }
 

@@ -22,6 +22,8 @@ pub const SOLE: [Vec3; 4] = [
 pub const SOLE_MIDDLE: Vec3 = Vec3::new(0.035, 0.0, -0.035);
 pub const FEET: [&str; 2] = ["left_ankle_roll_link", "right_ankle_roll_link"];
 pub const FRICTION: f64 = 0.7;
+/// How fast a foot goes on down that should be standing and is not.
+const SINKS_M_S: f64 = 0.15;
 
 /// A place for a foot: the middle of its sole and its heading about +y.
 #[derive(Clone, Copy, Debug)]
@@ -218,6 +220,14 @@ impl WalkPlan {
         (index < self.steps.len()).then(|| (index, t - self.starts[index]))
     }
 
+    /// The last swing begun by `t` and how far into it, beyond 1 once it
+    /// should be over.
+    fn swing_at(&self, t: f64) -> Option<(usize, f64)> {
+        let into = |index: usize| t - self.starts[index] - self.steps[index].double_s;
+        let index = (0..self.steps.len()).rev().find(|k| into(*k) >= 0.0)?;
+        Some((index, into(index) / self.steps[index].swing_s))
+    }
+
     fn stance_at(&self, t: f64) -> &[Foothold; 2] {
         let done = self.starts.iter().filter(|start| **start <= t).count();
         // At `starts[k]` the stance is `stances[k]`.
@@ -248,6 +258,13 @@ pub struct Walker {
     /// body, the center of mass goes up and down smoothly, and the trunk may
     /// give way a little to the swinging legs.
     pub over_edges: bool,
+    /// Which feet are felt to stand. A foot that comes down early then stands
+    /// where it is, and one that finds no ground goes on down. `None` goes by
+    /// the plan's clock.
+    pub down: Option<[bool; 2]>,
+    /// How fast a standing foot that moves is brought to rest, in 1/s; with
+    /// zero it is only kept from moving faster.
+    pub steadies_s_inv: f64,
     /// Swing-foot pose when it left the ground.
     liftoff: Option<(usize, Vec3, Quat)>,
 }
@@ -270,6 +287,8 @@ impl Walker {
             torso: body.link_index("torso_link"),
             extra: Vec::new(),
             over_edges: false,
+            down: None,
+            steadies_s_inv: 0.0,
             liftoff: None,
         }
     }
@@ -309,11 +328,24 @@ impl Walker {
         let mut planted = [true; 2];
         let mut frames = self.extra.clone();
         let mut swinging = None;
-        if let Some((index, into)) = plan.step_at(t) {
+        let by_clock = || {
+            let (index, into) = plan.step_at(t)?;
             let step = &plan.steps[index];
-            if into >= step.double_s {
-                planted[step.foot] = false;
-                swinging = Some((index, (into - step.double_s) / step.swing_s));
+            (into >= step.double_s).then(|| (index, (into - step.double_s) / step.swing_s))
+        };
+        let last = if self.down.is_some() {
+            plan.swing_at(t)
+        } else {
+            by_clock()
+        };
+        if let Some((index, u)) = last {
+            let foot = plan.steps[index].foot;
+            // Before the next step the last one is still under way for a foot
+            // that has not come down.
+            let is_up = self.down.is_none_or(|down| !down[foot]);
+            if is_up {
+                planted[foot] = false;
+                swinging = Some((index, u));
             }
         }
         if swinging.is_none() {
@@ -333,11 +365,16 @@ impl Walker {
                     (index, sole, pose.rotation)
                 }
             };
-            let reference = if self.over_edges {
-                swing_over_edges(step, from, from_rotation, u)
+            let mut reference = if self.over_edges {
+                swing_over_edges(step, from, from_rotation, u.min(1.0))
             } else {
-                swing(step, from, from_rotation, u)
+                swing(step, from, from_rotation, u.min(1.0))
             };
+            let late_s = (u - 1.0).max(0.0) * step.swing_s;
+            if late_s > 0.0 {
+                reference.position_m.y -= SINKS_M_S * late_s;
+                reference.velocity_m_s.y -= SINKS_M_S;
+            }
             frames.push(FrameTask::track(
                 body.link(FEET[step.foot]),
                 SOLE_MIDDLE,
@@ -403,6 +440,7 @@ impl Walker {
                     posture: Some(&posture),
                     frames: &frames,
                     joint_acceleration_bounds_rad_s2: Some(&body.acceleration_bounds(state)),
+                    contact_velocity_gain_s_inv: self.steadies_s_inv,
                     ..WholeBodyProblem::default()
                 },
             )

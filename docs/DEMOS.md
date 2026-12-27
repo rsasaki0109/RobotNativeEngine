@@ -460,17 +460,22 @@ reach. Then it hooks its fingers behind a drawer's bar and pulls, takes the roll
 by its wall between thumb and fingers, and pushes the drawers shut. A whole-body
 controller gives the legs the torques that keep the center of mass over the
 soles, and the waist turns the head to what it looks for. The drawers slide
-freely and the roll is held by friction alone; nothing is welded. In 40 rooms
-not used in tuning, with the unit also moved by up to 3 cm nearer or farther and
-6 cm to either side, it did it 40 times and never fell; in 4 of them it had to
-try a part again. A foot slid 0.7 cm at most after the walk, and it misjudged a
-place by 2.1 cm at most. A foot in the air lands elsewhere than planned when the
-body sways too far. Nothing tells it how its pelvis moves: it estimates that
-from an inertial sensor with noise and biases, its joint angles and the feet
-that stand, to within 0.8 degrees of tilt and 1.9 cm over a walk. When a foot
-lands it takes from its plan, not from a sensor. How often the plastic and the
-edges fail is a guess, not measured on a real camera, and light does not glare
-on them. The robot knows the shapes, the drawers' heights and that the unit
+freely and the roll is held by friction alone; nothing is welded. Three boards 2
+to 10 mm thick lie in the way, and three times something shoves its chest with
+20 N for 0.15 s (the red arrow); it is told of neither. It feels its feet land
+from the torques of its legs' motors, and stands on a board it meets early. In
+40 rooms not used in tuning, with the unit also moved by up to 3 cm nearer or
+farther and 6 cm to either side, it did it 39 times and never fell; once it did
+not find the drawers from where it started, and in 12 rooms it had to try a part
+again. A foot slid 1.5 cm at most after the walk, and it misjudged a place by
+3.6 cm at most. A foot in the air lands elsewhere than planned when the body
+sways too far. Nothing tells it how its pelvis moves: it estimates that from an
+inertial sensor with noise and biases, its joint angles and the feet that stand,
+to within 1.3 degrees of tilt and 3.6 cm over a walk. It cannot take everything:
+with 40 N it fell on the way in 7 of 40 rooms, and half on a board it does not
+stand firmly enough to work, so none lies where it does. How often the plastic
+and the edges fail is a guess, not measured on a real camera, and light does not
+glare on them. The robot knows the shapes, the drawers' heights and that the unit
 stands squarely on the table, and the hand's path is written by hand, not
 learned.
 [source](../examples/173_g1_drawers/main.rs)*

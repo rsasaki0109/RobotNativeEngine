@@ -222,15 +222,20 @@ impl Stance {
         solved.expect("whole-body solve").joint_torque_nm
     }
 
+    /// Links of the feet.
+    pub(crate) fn links(&self) -> [Entity; 2] {
+        self.links
+    }
+
     /// The feet and where they stand.
     pub(crate) fn feet(&self) -> [(&'static str, Transform3); 2] {
         [0, 1].map(|side| (FEET[side], self.at[side]))
     }
 
-    /// Takes the feet to stand flat on the floor about here.
+    /// Takes the feet to stand level about here.
     pub(crate) fn stand_on(&mut self, feet: [Transform3; 2]) {
         self.at = feet.map(|foot| {
-            let at = Vec3::new(foot.translation.x, -SOLE.z, foot.translation.z);
+            let at = foot.translation;
             let turned = Quat::from_rotation_y(heading(foot.rotation));
             Transform3::from_translation_rotation(at, turned * upright())
         });
@@ -267,8 +272,9 @@ impl Stance {
                 },
                 double_s: 0.16,
                 swing_s: 0.5,
-                lift_m: 0.05,
-                wait: 0.0,
+                // Up before it goes ahead: there may be an edge.
+                lift_m: 0.07,
+                wait: 0.25,
             }
         });
         WalkPlan::new(feet, height_m, steps.collect(), 0.6)
