@@ -2539,6 +2539,41 @@ all five flights.
 
 The gains rest on the simulated IMU, which has no bias and only white noise.
 
+**Where the VIO's position wanders** (2026-12-27). Not from one place: on all
+five flights drone 3 was equally far off after 150 m because the paths and the
+simulated noise are the same for the first 65 s, not because of what is there.
+Replays of the last flight, VIO alone:
+
+- Tracked points are off by 0.2 px (median) from the true poses, with no common
+  direction, no lag along the image motion, and independent between points.
+- Solving the first 65 s's tracks and IMU all at once, up to each time and with
+  the true attitudes, is 0.12 and 0.05 m off (drones 1 and 3, mean over six
+  times) where the VIO is 0.16 and 0.09. Without the IMU's accelerations, but
+  with later frames too, it is no better than the VIO. In 1 s the VIO's error
+  changes its speed by about 3 cm/s, ten times what the IMU would let it. So
+  part of what the IMU knows is lost, and it is not known where. Holding the
+  accelerometer's bias harder, more solver iterations and a larger window did
+  not bring it back.
+- More points, a detection grid of 20 to 55 px (50 now), three drones for
+  250 s:
+
+  | grid | mean error | drift in 5 s, places with points | time for three |
+  | --- | --- | --- | --- |
+  | 55 px | 0.34 m | 7.3 cm | 284 s |
+  | 50 px | 0.32 m | 6.9 cm | 338 s |
+  | 45 px | 0.27 m | 6.0 cm | 398 s |
+  | 30 px | 0.36 m | 6.0 cm | 604 s |
+  | 25 px | 0.35 m | 5.4 cm | 732 s |
+  | 22 px | 0.30 m | 5.0 cm | 852 s |
+  | 20 px | 0.23 m | 5.2 cm | 937 s |
+
+  The drift falls steadily, by a quarter. The mean error does not follow it: on
+  one flight it is mostly chance. The grid stays at 50.
+- The tenth of the seconds with the fewest points (over a plain dark roof, for
+  one) drift about twice as fast. Taking their drift out leaves the mean error
+  at 0.28 m from 0.31 over the seven grids, and no lower at 50 px, so flying
+  around such places is not worth much by itself.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
