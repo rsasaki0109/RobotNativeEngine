@@ -100,7 +100,8 @@ without a safety stop. The claimed ellipse is still too small at
 times (it should be left 0.3 % of the time). Shibuya's largest errors are with the
 perfect map, where the localizer trusts each match to centimetres. With
 `--wall-error 0.42,0.3` there too they fall to 0.58, 0.59 and 0.96 m, but the RMSE is
-0.16, 0.17 and 0.29 m, so most of Shibuya's error is not the map's. It is not the
+0.16, 0.17 and 0.29 m, so about half of Shibuya's squared error is there without any
+error of the map. It is not the
 crowd's either (1.56 m at most without it, first seed); its cause is not known.
 
 It is still kinder than the street: the real drive's scans have a quarter of
