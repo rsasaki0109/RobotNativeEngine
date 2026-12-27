@@ -79,7 +79,7 @@ const SNOW_ECHO_RANGE_M: (f64, f64) = (1.0, 6.0);
 fn visibility_override_m() -> Option<f64> {
     static VISIBILITY: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
     *VISIBILITY.get_or_init(|| {
-        let args: Vec<String> = std::env::args().collect();
+        let args: Vec<String> = crate::flags::args().collect();
         args.iter()
             .position(|a| a == "--visibility")
             .and_then(|i| args.get(i + 1))

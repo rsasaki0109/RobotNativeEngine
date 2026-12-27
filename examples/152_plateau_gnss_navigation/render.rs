@@ -832,7 +832,7 @@ struct Chase {
 /// reflected and diffracted signals (the scenery shows; the line-of-sight
 /// rays would hide it).
 fn cinematic() -> bool {
-    std::env::args().any(|a| a == "--render-cinematic")
+    crate::flags::args().any(|a| a == "--render-cinematic")
 }
 
 impl Chase {
@@ -870,7 +870,7 @@ impl Chase {
 
 /// `--render-look-up`: the cinematic camera aims nearly level, for towers.
 fn look_up() -> bool {
-    std::env::args().any(|a| a == "--render-look-up")
+    crate::flags::args().any(|a| a == "--render-look-up")
 }
 
 /// How far above the robot the chase camera aims (m), its pitch from the
@@ -887,7 +887,10 @@ fn chase_view(cinematic: bool, look_up: bool) -> (f64, f64, f64) {
 
 /// `--render-size WxH`: the pictures' size in pixels, 960x540 without it.
 fn picture_size() -> Result<(u32, u32)> {
-    match std::env::args().skip_while(|a| a != "--render-size").nth(1) {
+    match crate::flags::args()
+        .skip_while(|a| a != "--render-size")
+        .nth(1)
+    {
         Some(text) => parse_size(&text)
             .ok_or_else(|| format!("--render-size takes WxH, such as 1280x720, not {text}").into()),
         None => Ok(DEFAULT_SIZE),
@@ -1112,7 +1115,7 @@ pub(crate) fn render(
     _base: Vec3,
     run: &RunReport,
 ) -> Result<()> {
-    let stride: usize = std::env::args()
+    let stride: usize = crate::flags::args()
         .skip_while(|a| a != "--render-stride")
         .nth(1)
         .map_or(Ok(2), |v| v.parse())?;
@@ -1145,10 +1148,12 @@ pub(crate) fn render(
     // `--render-from S` / `--render-to S`: only the frames of that stretch of
     // the run.
     let seconds = |flag: &str| -> Result<Option<f64>> {
-        Ok(match std::env::args().skip_while(|a| a != flag).nth(1) {
-            Some(v) => Some(v.parse()?),
-            None => None,
-        })
+        Ok(
+            match crate::flags::args().skip_while(|a| a != flag).nth(1) {
+                Some(v) => Some(v.parse()?),
+                None => None,
+            },
+        )
     };
     let (from_s, to_s) = (seconds("--render-from")?, seconds("--render-to")?);
     let started = std::time::Instant::now();

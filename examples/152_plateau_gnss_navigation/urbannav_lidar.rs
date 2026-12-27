@@ -1036,7 +1036,9 @@ fn corridor_map(
 /// seconds, and parts per million the clock drifts); without pitch and roll, the
 /// sensor's tilt is `tilt_rad`.
 fn mounting_flag(tilt_rad: (f64, f64)) -> Option<Mounting> {
-    let given = std::env::args().skip_while(|a| a != "--mounting").nth(1)?;
+    let given = crate::flags::args()
+        .skip_while(|a| a != "--mounting")
+        .nth(1)?;
     mounting_from(&given, tilt_rad)
 }
 
@@ -1064,7 +1066,7 @@ fn mounting_from(given: &str, tilt_rad: (f64, f64)) -> Option<Mounting> {
 /// `--drive-half 1|2`: judges the first or the second half of the drive
 /// only, to fit on one and test on the other.
 fn drive_half() -> Option<usize> {
-    std::env::args()
+    crate::flags::args()
         .skip_while(|a| a != "--drive-half")
         .nth(1)
         .and_then(|v| v.parse().ok())
@@ -1073,7 +1075,7 @@ fn drive_half() -> Option<usize> {
 
 /// `--scan-step N`: judges every `N`th scan of the drive only.
 fn scan_step() -> usize {
-    std::env::args()
+    crate::flags::args()
         .skip_while(|a| a != "--scan-step")
         .nth(1)
         .and_then(|v| v.parse().ok())
@@ -1140,7 +1142,7 @@ fn judge(
 /// with the model along the drive (`--reference CSV`, the dataset's
 /// `reference.csv`; by default under `target/urbannav/Shinjuku`).
 pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
-    let reference = std::env::args()
+    let reference = crate::flags::args()
         .skip_while(|a| a != "--reference")
         .nth(1)
         .unwrap_or_else(|| "target/urbannav/Shinjuku/reference.csv".to_string());
@@ -1192,11 +1194,11 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
         corridor_map(&city, &route, &[])
     };
     let street = sim_vehicles_flag().map(|per_100m| Street::new(&route, refs[0].tow_s, per_100m));
-    if std::env::args().any(|a| a == "--count-vehicles") {
+    if crate::flags::args().any(|a| a == "--count-vehicles") {
         count_vehicles(&city, &refs, &on_drive, mount, street.as_ref());
         return Ok(());
     }
-    if let Some(out) = std::env::args()
+    if let Some(out) = crate::flags::args()
         .skip_while(|a| a != "--export-scans")
         .nth(1)
     {
@@ -1210,13 +1212,13 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
             Path::new(&out),
         );
     }
-    if let Some(out) = std::env::args()
+    if let Some(out) = crate::flags::args()
         .skip_while(|a| a != "--export-walls")
         .nth(1)
     {
         return export_walls(&city, &refs, &on_drive, mount, Path::new(&out));
     }
-    if let Some(out) = std::env::args()
+    if let Some(out) = crate::flags::args()
         .skip_while(|a| a != "--export-matches")
         .nth(1)
     {
@@ -1230,11 +1232,11 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
             Path::new(&out),
         );
     }
-    if std::env::args().any(|a| a == "--robust-match") {
+    if crate::flags::args().any(|a| a == "--robust-match") {
         robust_match(&city, &refs, &on_drive, mount, street.as_ref(), &map);
         return Ok(());
     }
-    if std::env::args().any(|a| a == "--self-map") {
+    if crate::flags::args().any(|a| a == "--self-map") {
         self_map(&city, &refs, &on_drive, mount);
         return Ok(());
     }
@@ -1422,7 +1424,7 @@ const STREET_REACH_M: f64 = 40.0;
 /// `--sim-vehicles PER_100M`: vehicles per 100 m of street for the
 /// simulated beams.
 fn sim_vehicles_flag() -> Option<f64> {
-    std::env::args()
+    crate::flags::args()
         .skip_while(|a| a != "--sim-vehicles")
         .nth(1)
         .and_then(|v| v.parse().ok())
@@ -1696,7 +1698,7 @@ fn export_scans(
     map: &rne_slam::PointCloudMap,
     out: &Path,
 ) -> Result<(), String> {
-    let range: Vec<usize> = std::env::args()
+    let range: Vec<usize> = crate::flags::args()
         .skip_while(|a| a != "--export-range")
         .nth(1)
         .map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect())
@@ -1705,7 +1707,7 @@ fn export_scans(
         [first, count] => (first, count),
         _ => (300, 150),
     };
-    let reach = std::env::args()
+    let reach = crate::flags::args()
         .skip_while(|a| a != "--export-reach")
         .nth(1)
         .and_then(|v| v.parse().ok())
@@ -1950,14 +1952,14 @@ fn export_matches(
     map: &rne_slam::PointCloudMap,
     out: &Path,
 ) -> Result<(), String> {
-    let scans = if std::env::args().any(|a| a == "--revisits-only") {
+    let scans = if crate::flags::args().any(|a| a == "--revisits-only") {
         revisited(city, refs, scans, mount)
     } else {
         scans.to_vec()
     };
     let scans: Vec<&Scan> = scans.into_iter().step_by(scan_step()).collect();
-    let by_consensus = std::env::args().any(|a| a == "--by-consensus");
-    let by_part = std::env::args().any(|a| a == "--by-part");
+    let by_consensus = crate::flags::args().any(|a| a == "--by-consensus");
+    let by_part = crate::flags::args().any(|a| a == "--by-part");
     let lines = |scan: &&Scan| {
         let mut s = place(city, refs, scan, mount)?;
         let tow = scan.unix_s - GPS_WEEK_START_UNIX_S;

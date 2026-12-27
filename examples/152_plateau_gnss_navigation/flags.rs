@@ -1,0 +1,83 @@
+//! The command line, and `--realistic`: the settings real data gave, in one.
+
+use std::sync::OnceLock;
+
+/// What `--realistic` stands for: a flag, and its value if it takes one.
+///
+/// The offsets are UrbanNav's, from its real scans: walls 0.42 m off the
+/// map's, the map as a whole 0.27 m, each run's matches another 0.18 m of
+/// their own, and the localizer told of the first two.
+const REALISTIC: [(&str, Option<&str>); 10] = [
+    ("--lidar3d", None),
+    ("--beidou", None),
+    ("--pointcloud-map", None),
+    ("--leafless-map", None),
+    ("--trunks", None),
+    ("--weather", Some("crowd")),
+    ("--wall-offsets", Some("0.42")),
+    ("--map-warp", Some("0.27")),
+    ("--pass-error", Some("0.18")),
+    ("--wall-error", Some("0.42,0.3")),
+];
+
+/// The arguments of the command line, `--realistic` spelt out.
+pub(crate) fn args() -> impl Iterator<Item = String> {
+    static ARGS: OnceLock<Vec<String>> = OnceLock::new();
+    ARGS.get_or_init(|| spelt_out(std::env::args().collect()))
+        .iter()
+        .cloned()
+}
+
+/// `given` with what `--realistic` stands for added, but for the flags given
+/// themselves, and with `--draw K` as the seed of both the walls and the map.
+fn spelt_out(mut given: Vec<String>) -> Vec<String> {
+    if !given.iter().any(|a| a == "--realistic") {
+        return given;
+    }
+    assert!(
+        !given
+            .iter()
+            .any(|a| a.starts_with("--urbannav") || a == "--shadow-matching"),
+        "--realistic is for the robot's runs: the checks against the drive have the real errors"
+    );
+    let draw = given.iter().skip_while(|a| *a != "--draw").nth(1).cloned();
+    let seeds = ["--wall-seed", "--warp-seed"].map(|flag| (flag, draw.as_deref()));
+    let seeds = seeds.into_iter().filter(|(_, draw)| draw.is_some());
+    for (flag, value) in REALISTIC.into_iter().chain(seeds.collect::<Vec<_>>()) {
+        if !given.iter().any(|a| a == flag) {
+            given.push(flag.to_string());
+            given.extend(value.map(str::to_string));
+        }
+    }
+    given
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spelt(line: &str) -> String {
+        spelt_out(line.split(' ').map(str::to_string).collect()).join(" ")
+    }
+
+    #[test]
+    fn a_line_without_realistic_stays_as_it_is() {
+        assert_eq!(spelt("152 --quick --draw 2"), "152 --quick --draw 2");
+    }
+
+    #[test]
+    fn realistic_adds_its_settings_and_the_draw_but_keeps_those_given() {
+        let line = spelt("152 --realistic --draw 2 --weather street --wall-seed 7");
+        assert!(line.contains("--lidar3d") && line.contains("--map-warp 0.27"));
+        assert!(line.contains("--warp-seed 2") && line.contains("--wall-seed 7"));
+        assert_eq!(line.matches("--weather").count(), 1);
+        assert_eq!(line.matches("--wall-seed").count(), 1);
+        assert!(!spelt("152 --realistic").contains("-seed"));
+    }
+
+    #[test]
+    #[should_panic(expected = "robot's runs")]
+    fn realistic_is_not_for_the_real_drive() {
+        spelt("152 --urbannav-lidar scans.bin --realistic");
+    }
+}

@@ -5,7 +5,8 @@ python3 scripts/fetch_plateau_tokyo.py            # once: ~450 MB of CityGML
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6983,35.6589,139.7019,35.6618  # once: OSM, Shibuya
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6937,35.6887,139.6977,35.6927  # once: OSM, Nishi-Shinjuku
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6888,35.6870,139.6925,35.6920  # once: OSM, Central Park
-python3 scripts/fetch_open_geodata.py tokyopc --sheets 09LD1637 09LD1638 09LD1639 09LD1647 09LD1648 09LD1649 09LD1657 09LD1658 09LD1659  # optional, 2 GB: Tokyo's laser point cloud, Nishi-Shinjuku and Central Park (`--pointcloud-survey`)
+python3 scripts/fetch_open_geodata.py tokyopc --sheets 09LD1637 09LD1638 09LD1639 09LD1647 09LD1648 09LD1649 09LD1657 09LD1658 09LD1659  # optional, 2 GB: Tokyo's laser point cloud, Nishi-Shinjuku and Central Park (`--pointcloud-survey`, `--realistic`)
+python3 scripts/fetch_open_geodata.py tokyopc --sheets 09LD2659 09LD2669 09LD2750 09LD2760  # optional, 0.9 GB: the same, Shibuya
 scripts/build_gnsspp.sh                           # once: libgnss++ for RTK
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation
 ```
@@ -51,6 +52,61 @@ type (`uro:sectionType`) are PLATEAU's intersections, and every wide road
 gets a zebra crossing where it enters one. The asphalt and the tiles are
 generated textures. `--render-preview DIR` renders the city alone at eight
 points along the route, without running the robot.
+
+Most results below are from a map without errors, and are better than a real
+robot would do. For figures nearer to a real street, use `--realistic`:
+
+### Realistic settings (`--realistic`)
+
+```bash
+cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
+  --quick --area shinjuku --realistic --draw 1     # needs the point cloud's sheets
+```
+
+It stands for the settings that the sections below measured, mostly against
+UrbanNav's real drive through Shinjuku; a flag given as well keeps its own value:
+
+| Settings | What they put in | From |
+|------|------|------|
+| `--lidar3d --pointcloud-map --leafless-map --trunks` | the street as surveyed, not bare buildings | Tokyo's airborne laser point cloud |
+| `--beidou` | the constellations a robot's receiver tracks | |
+| `--weather crowd` | 60 pedestrians | [an estimate](#how-crowded-is-nishi-shinjuku) from MLIT's people-flow data |
+| `--wall-offsets 0.42` | walls that stand off the map's | real scans, pairs of walls |
+| `--map-warp 0.27` | a 3D map that is off as a whole, smoothly | real scans, buildings against point cloud |
+| `--pass-error 0.18` | matches off by a different amount on each run | real scans, streets driven twice |
+| `--wall-error 0.42,0.3` | a localizer that allows for the first two | |
+
+`--draw K` draws other walls and another shift of the map; `--first-seed K` draws other
+noise and another error of the run's own.
+
+Three draws each (`--draw K --first-seed K`, K = 1 to 3), against the same street, crowd
+and sensors with a perfect map (the first two rows' flags and the crowd only);
+RMSE / max, and the share of the time outside the claimed 99.7 % ellipse:
+
+| Area | Perfect map | `--realistic` |
+|------|------|------|
+| Nishi-Shinjuku | 0.03 / 0.36 m, 1 % | 0.34 / 0.81 m, 0 % |
+| | 0.03 / 0.33 m, 1 % | 0.29 / 0.63 m, 2 % |
+| | 0.03 / 0.34 m, 1 % | 0.33 / 0.79 m, 4 % |
+| Shibuya | 0.21 / 2.19 m, 3 % | 0.30 / 0.70 m, 2 % |
+| | 0.09 / 0.96 m, 2 % | 0.35 / 0.90 m, 10 % |
+| | 0.12 / 1.38 m, 3 % | 0.25 / 0.68 m, 1 % |
+| Central Park | 0.02 / 0.37 m, 0 % | 0.26 / 1.27 m, 9 % |
+| | 0.02 / 0.21 m, 0 % | 0.09 / 0.37 m, 4 % |
+| | 0.02 / 0.35 m, 0 % | 0.10 / 0.32 m, 0 % |
+
+So expect 0.3 m in the streets, not 0.03 m. All eighteen runs reach the goal
+without a safety stop. The claimed ellipse is still too small at
+times (it should be left 0.3 % of the time). Shibuya's largest errors are with the
+perfect map, where the localizer trusts each match to centimetres. With
+`--wall-error 0.42,0.3` there too they fall to 0.58, 0.59 and 0.96 m, but the RMSE is
+0.16, 0.17 and 0.29 m, so most of Shibuya's error is not the map's. It is not the
+crowd's either (1.56 m at most without it, first seed); its cause is not known.
+
+It is still kinder than the street: the real drive's scans have a quarter of
+their returns on the map, the simulated ones half. The offsets come from one
+drive by a car in one district; Shibuya and the park are given the same, none
+having been measured there.
 
 ## What is simulated
 
@@ -3324,9 +3380,9 @@ still from runs without it.
   not obstruct one another; vehicles keep to two lanes beside the route at
   constant speed (no signals, no turning; they are left out where a lane
   would run into a building or within 1.5 m of the route).
-* The 3D LiDAR's map is the mesh the world is made of, so map error and
-  change are absent and its accuracy is optimistic (`--osm-survey-error`
-  moves the OSM objects in the planar map only).
+* Unless `--realistic` (or its flags) is given, the 3D LiDAR's map is the mesh
+  the world is made of, so map error and change are absent and its accuracy is
+  optimistic (`--osm-survey-error` moves the OSM objects in the planar map only).
 * Rain does not attenuate GNSS (well under 0.1 dB at L-band) and does not
   change the LiDAR's maximum range.
 * The terrain is interpolated from building bases, not a road surface

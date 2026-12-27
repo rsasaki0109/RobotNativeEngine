@@ -16,6 +16,7 @@ mod crowd;
 mod explain;
 #[cfg(feature = "capture")]
 mod figures;
+mod flags;
 #[allow(dead_code)]
 #[path = "../151_gnss_lidar_navigation/gnss.rs"]
 mod gnss;
@@ -225,7 +226,7 @@ const ELEVATION_MASK_DEG: f64 = 10.0;
 /// map is the robot's own survey). About 1 m (1.25 m on average) is a map
 /// taken from OpenStreetMap itself: objects traced from aerial imagery.
 fn osm_survey_error_m() -> f64 {
-    std::env::args()
+    flags::args()
         .skip_while(|a| a != "--osm-survey-error")
         .nth(1)
         .and_then(|v| v.parse().ok())
@@ -244,7 +245,7 @@ fn add_osm_scenery(
     let Some(bbox) = area.osm_bbox else {
         return Ok(());
     };
-    if std::env::args().any(|a| a == "--no-osm-scenery") {
+    if flags::args().any(|a| a == "--no-osm-scenery") {
         return Ok(());
     }
     let path = PathBuf::from(format!(
@@ -270,7 +271,7 @@ fn add_osm_scenery(
     if sigma > 0.0 {
         println!("  the prior map has them {sigma} m off (1-sigma per axis, per way and tree)");
     }
-    if std::env::args().any(|a| a == "--osm-real-world") {
+    if flags::args().any(|a| a == "--osm-real-world") {
         let (moves, in_the_way) = survey::osm_moves(city, route)?;
         let rms = (moves.values().map(|(x, y)| x * x + y * y).sum::<f64>()
             / moves.len().max(1) as f64)
@@ -320,7 +321,7 @@ fn load_city(area: &Area, data: &Path) -> Result<PlateauCity, String> {
 /// the checks against the
 /// UrbanNav drive, if asked for.
 fn urbannav_mode(data: &Path, beidou: bool) -> Option<Result<(), String>> {
-    let value = |flag: &str| std::env::args().skip_while(|a| a != flag).nth(1);
+    let value = |flag: &str| flags::args().skip_while(|a| a != flag).nth(1);
     if let Some(dir) = value("--urbannav-rtk") {
         return Some(urbannav_rtk::run(data, Path::new(&dir), beidou));
     }
@@ -339,7 +340,7 @@ fn urbannav_mode(data: &Path, beidou: bool) -> Option<Result<(), String>> {
 /// Where the city model is: `--data DIR`.
 fn data_dir() -> PathBuf {
     PathBuf::from(
-        std::env::args()
+        flags::args()
             .skip_while(|a| a != "--data")
             .nth(1)
             .unwrap_or_else(|| "target/plateau/tokyo23".to_string()),
@@ -348,21 +349,21 @@ fn data_dir() -> PathBuf {
 
 /// `--replay TRACE[,TRACE...]`: traces written with `--record-trace`.
 fn replay_flag() -> Option<Vec<PathBuf>> {
-    let list = std::env::args().skip_while(|a| a != "--replay").nth(1)?;
+    let list = flags::args().skip_while(|a| a != "--replay").nth(1)?;
     Some(list.split(',').map(PathBuf::from).collect())
 }
 
 fn main() -> Result<(), String> {
     let data = data_dir();
-    let survey_only = std::env::args().any(|a| a == "--survey");
-    let quick = std::env::args().any(|a| a == "--quick");
-    let use_lidar3d = std::env::args().any(|a| a == "--lidar3d");
-    let avoid = std::env::args().any(|a| a == "--avoid");
-    let beidou = std::env::args().any(|a| a == "--beidou");
-    let conditions = std::env::args().any(|a| a == "--conditions");
+    let survey_only = flags::args().any(|a| a == "--survey");
+    let quick = flags::args().any(|a| a == "--quick");
+    let use_lidar3d = flags::args().any(|a| a == "--lidar3d");
+    let avoid = flags::args().any(|a| a == "--avoid");
+    let beidou = flags::args().any(|a| a == "--beidou");
+    let conditions = flags::args().any(|a| a == "--conditions");
     let seeds = seed_range()?;
-    let only_config = std::env::args().skip_while(|a| a != "--config").nth(1);
-    let render_dir = std::env::args()
+    let only_config = flags::args().skip_while(|a| a != "--config").nth(1);
+    let render_dir = flags::args()
         .skip_while(|a| a != "--render")
         .nth(1)
         .map(PathBuf::from);
@@ -370,7 +371,7 @@ fn main() -> Result<(), String> {
     if let Some(result) = urbannav_mode(&data, beidou) {
         return result;
     }
-    let only = std::env::args().skip_while(|a| a != "--area").nth(1);
+    let only = flags::args().skip_while(|a| a != "--area").nth(1);
     for area in AREAS.iter().filter(|a| {
         only.as_ref()
             .map_or(!a.by_name_only, |o| o.eq_ignore_ascii_case(a.slug))
@@ -421,21 +422,18 @@ fn main() -> Result<(), String> {
             base.z
         );
         describe_pointcloud_world(&city, &route)?;
-        if std::env::args().any(|a| a == "--pointcloud-survey") {
+        if flags::args().any(|a| a == "--pointcloud-survey") {
             survey::run(&city, &route)?;
             continue;
         }
-        if std::env::args().any(|a| a == "--aliasing") {
+        if flags::args().any(|a| a == "--aliasing") {
             let marks = aliasing::run(&city, &route)?;
             let png = PathBuf::from(format!("target/152_{}_aliasing.png", area.slug));
             write_map(&png, &city, &survey, &route, None, &marks)?;
             println!("  wrote {}", png.display());
             continue;
         }
-        if let Some(dir) = std::env::args()
-            .skip_while(|a| a != "--render-preview")
-            .nth(1)
-        {
+        if let Some(dir) = flags::args().skip_while(|a| a != "--render-preview").nth(1) {
             preview_area(&Path::new(&dir).join(area.slug), &city, &route)?;
             continue;
         }
@@ -445,7 +443,7 @@ fn main() -> Result<(), String> {
         } else {
             standard_runs(
                 render_dir.is_some(),
-                std::env::args().any(|a| a == "--render-weather"),
+                flags::args().any(|a| a == "--render-weather"),
             )
         };
         let cloud = use_lidar3d
@@ -514,7 +512,7 @@ fn main() -> Result<(), String> {
 /// several processes.
 fn seed_range() -> Result<std::ops::Range<u64>, String> {
     let number = |flag: &str, default: u64| -> Result<u64, String> {
-        std::env::args()
+        flags::args()
             .skip_while(|a| a != flag)
             .nth(1)
             .map_or(Ok(default), |n| n.parse())
@@ -530,7 +528,7 @@ fn seed_range() -> Result<std::ops::Range<u64>, String> {
 /// scramble crossing, which only Shibuya has), or the crowd in dense fog or
 /// falling snow ([`Air`]).
 fn weather_flag() -> Result<Option<Weather>, String> {
-    let Some(name) = std::env::args().skip_while(|a| a != "--weather").nth(1) else {
+    let Some(name) = flags::args().skip_while(|a| a != "--weather").nth(1) else {
         return Ok(None);
     };
     let crowd = Weather {
@@ -640,7 +638,7 @@ fn osm_map_error(city: &PlateauCity) -> (f64, f64) {
 /// `--osm-remap-passes <n>`: how many mapping runs correct the map before
 /// the reported run, each on the map the one before corrected (default 1).
 fn remap_passes() -> usize {
-    std::env::args()
+    flags::args()
         .skip_while(|a| a != "--osm-remap-passes")
         .nth(1)
         .and_then(|v| v.parse().ok())
@@ -651,7 +649,7 @@ fn remap_passes() -> usize {
 /// `--osm-remap-sigma <m>`: the OSM objects' uncertainty on the corrected
 /// map (else that of `--osm-map-sigma`).
 fn remap_sigma_m() -> Option<f64> {
-    std::env::args()
+    flags::args()
         .skip_while(|a| a != "--osm-remap-sigma")
         .nth(1)
         .and_then(|v| v.parse().ok())
@@ -661,11 +659,11 @@ fn remap_sigma_m() -> Option<f64> {
 /// `--ghost` and `--unknown-start` on a run's options.
 fn with_flags(options: RunOptions) -> RunOptions {
     RunOptions {
-        ghost: std::env::args().any(|a| a == "--ghost"),
-        unknown_start: std::env::args().any(|a| a == "--unknown-start"),
-        lidarloc: std::env::args().any(|a| a == "--lidarloc"),
+        ghost: flags::args().any(|a| a == "--ghost"),
+        unknown_start: flags::args().any(|a| a == "--unknown-start"),
+        lidarloc: flags::args().any(|a| a == "--lidarloc"),
         osm_map_sigma_m: nav::osm_map_sigma_m(),
-        osm_remap: std::env::args().any(|a| a == "--osm-remap"),
+        osm_remap: flags::args().any(|a| a == "--osm-remap"),
         ..options
     }
 }
@@ -676,7 +674,7 @@ fn with_flags(options: RunOptions) -> RunOptions {
 /// rebuilt since the survey.
 fn map_edit() -> lidar3d::MapEdit {
     let numbers = |flag: &str| {
-        std::env::args().skip_while(|a| a != flag).nth(1).map(|v| {
+        flags::args().skip_while(|a| a != flag).nth(1).map(|v| {
             v.split(':')
                 .map(|n| {
                     n.parse::<f64>()
@@ -688,7 +686,7 @@ fn map_edit() -> lidar3d::MapEdit {
     lidar3d::MapEdit {
         gap: numbers("--map-gap").map(|v| (v[0], v[1])),
         shift: numbers("--map-shift").map(|v| ((v[0], v[1]), (v[2], v[3]))),
-        aged: std::env::args().any(|a| a == "--aged-map"),
+        aged: flags::args().any(|a| a == "--aged-map"),
     }
 }
 
@@ -1161,7 +1159,7 @@ fn lidar3d_world(city: &mut PlateauCity, route: &[(f64, f64)]) -> Result<lidar3d
                 world.trunks.len() - listed
             );
         }
-        if std::env::args().any(|a| a == "--pointcloud-map") {
+        if flags::args().any(|a| a == "--pointcloud-map") {
             println!(
                 "  the 3D map has {} of the point cloud's voxels{}",
                 world.map.occupied,
@@ -1172,7 +1170,7 @@ fn lidar3d_world(city: &mut PlateauCity, route: &[(f64, f64)]) -> Result<lidar3d
                 }
             );
         }
-        if map_edit().aged && std::env::args().any(|a| a == "--pointcloud-map") {
+        if map_edit().aged && flags::args().any(|a| a == "--pointcloud-map") {
             println!(
                 "  the map's survey is aged: {} voxels of leaves grown over since, {} of {} small low objects moved",
                 world.map.eroded, world.map.moved.0, world.map.moved.1
@@ -1181,7 +1179,7 @@ fn lidar3d_world(city: &mut PlateauCity, route: &[(f64, f64)]) -> Result<lidar3d
         city.cloud_world = Some(std::sync::Arc::new(world));
     }
     Ok(match city.cloud_world.as_ref() {
-        Some(world) if std::env::args().any(|a| a == "--pointcloud-map") => lidar3d::build_map(
+        Some(world) if flags::args().any(|a| a == "--pointcloud-map") => lidar3d::build_map(
             &city.buildings_only(),
             route,
             lidar3d::RANGE_M + 4.0,
@@ -1194,7 +1192,7 @@ fn lidar3d_world(city: &mut PlateauCity, route: &[(f64, f64)]) -> Result<lidar3d
 
 /// Whether `--pointcloud-world` or `--pointcloud-map` was given.
 fn pointcloud_world() -> bool {
-    std::env::args().any(|a| a == "--pointcloud-world" || a == "--pointcloud-map")
+    flags::args().any(|a| a == "--pointcloud-world" || a == "--pointcloud-map")
 }
 
 /// With `--pointcloud-world`, how much of Tokyo's point cloud the LiDAR
@@ -1203,7 +1201,7 @@ fn describe_pointcloud_world(city: &PlateauCity, route: &[(f64, f64)]) -> Result
     if pointcloud_world() {
         let (clutter, map) = survey::clutter(city, route)?;
         let area = |c: &survey::Clutter| c.cells.len() as f64 * c.cell_m * c.cell_m;
-        let map = if std::env::args().any(|a| a == "--pointcloud-map") {
+        let map = if flags::args().any(|a| a == "--pointcloud-map") {
             format!(
                 "the map is PLATEAU's buildings and the single returns of it ({:.0} m²)",
                 area(&map)

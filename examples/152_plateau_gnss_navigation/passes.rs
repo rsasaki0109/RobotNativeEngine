@@ -25,7 +25,9 @@ pub(crate) struct PassRecorder {
 impl PassRecorder {
     /// The recorder of `--learn-map FILE`.
     pub(crate) fn from_flag() -> Option<Self> {
-        let path = std::env::args().skip_while(|a| a != "--learn-map").nth(1)?;
+        let path = crate::flags::args()
+            .skip_while(|a| a != "--learn-map")
+            .nth(1)?;
         Some(Self::new(path))
     }
 
@@ -140,7 +142,7 @@ fn learnt() -> Option<&'static MapOffsets> {
     static LEARNT: std::sync::OnceLock<Option<MapOffsets>> = std::sync::OnceLock::new();
     LEARNT
         .get_or_init(|| {
-            let files = std::env::args()
+            let files = crate::flags::args()
                 .skip_while(|a| a != "--learnt-map")
                 .nth(1)?;
             let (_, rest_m) = crate::lidar3d::wall_error()
@@ -164,7 +166,7 @@ fn learnt() -> Option<&'static MapOffsets> {
 
 /// Whether the run corrects its matches by earlier passes.
 pub(crate) fn corrects() -> bool {
-    std::env::args().any(|a| a == "--learnt-map")
+    crate::flags::args().any(|a| a == "--learnt-map")
 }
 
 /// `m` less the map's learnt offset, with what is left of it as its map error.

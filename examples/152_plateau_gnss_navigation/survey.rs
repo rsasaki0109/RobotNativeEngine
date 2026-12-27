@@ -237,7 +237,7 @@ const TREE_SPACING_M: f64 = 4.0;
 pub(crate) fn tree_spacing_m() -> f64 {
     static SPACING: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
     *SPACING.get_or_init(|| {
-        std::env::args()
+        crate::flags::args()
             .skip_while(|a| a != "--tree-spacing")
             .nth(1)
             .and_then(|v| v.parse().ok())
@@ -280,7 +280,7 @@ pub(crate) struct Trunk {
 /// `--street-trees` implies it.
 pub(crate) fn trunks() -> bool {
     static TRUNKS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *TRUNKS.get_or_init(|| street_trees() || std::env::args().any(|a| a == "--trunks"))
+    *TRUNKS.get_or_init(|| street_trees() || crate::flags::args().any(|a| a == "--trunks"))
 }
 
 /// `--street-trees`: the trees along the metropolitan roads stand where
@@ -288,7 +288,7 @@ pub(crate) fn trunks() -> bool {
 /// ([`listed_trees`]); elsewhere the trunks are inferred from the crowns.
 pub(crate) fn street_trees() -> bool {
     static LISTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *LISTED.get_or_init(|| std::env::args().any(|a| a == "--street-trees"))
+    *LISTED.get_or_init(|| crate::flags::args().any(|a| a == "--street-trees"))
 }
 
 /// A tree of the register: where it stands (east, north, m), its trunk's
@@ -443,13 +443,13 @@ impl CloudWorld {
 /// `--clear-vehicles`: leaves out of the point cloud's world and map the
 /// vehicles that stood or drove on the roads as the survey plane passed.
 pub(crate) fn clear_vehicles_flag() -> bool {
-    std::env::args().any(|a| a == "--clear-vehicles")
+    crate::flags::args().any(|a| a == "--clear-vehicles")
 }
 
 /// `--wall-offsets SIGMA_M`: the walls the 3D LiDAR sees stand off the
 /// map's, each by its own normal draw ([`move_walls`]). 0 without the flag.
 pub(crate) fn wall_offsets_flag() -> f64 {
-    std::env::args()
+    crate::flags::args()
         .skip_while(|a| a != "--wall-offsets")
         .nth(1)
         .and_then(|v| v.parse().ok())
@@ -522,7 +522,7 @@ fn move_walls(triangles: &mut [rne_gnss::MeshTriangle], sigma_m: f64) {
 fn wall_draw(object: u32, side: u8) -> f64 {
     static SEED: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
     let seed = SEED.get_or_init(|| {
-        std::env::args()
+        crate::flags::args()
             .skip_while(|a| a != "--wall-seed")
             .nth(1)
             .and_then(|v| v.parse().ok())
@@ -696,7 +696,7 @@ fn extent(object: &[(i64, i64)]) -> (f64, f64) {
 /// `--survey-ground`: whether the terrain is the point cloud's ground along
 /// the route, not the estimate from the buildings' bases.
 pub(crate) fn survey_ground_flag() -> bool {
-    std::env::args().any(|a| a == "--survey-ground")
+    crate::flags::args().any(|a| a == "--survey-ground")
 }
 
 /// Puts the city's terrain on the point cloud's ground returns within reach

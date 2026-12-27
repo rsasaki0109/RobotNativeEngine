@@ -183,7 +183,7 @@ const WARP_WAVES: u64 = 48;
 
 impl Warp {
     pub(crate) fn from_flag() -> Option<Self> {
-        let seed = std::env::args()
+        let seed = crate::flags::args()
             .skip_while(|a| a != "--warp-seed")
             .nth(1)
             .map_or(0, |v| v.parse().expect("--warp-seed K"));
@@ -201,7 +201,7 @@ impl Warp {
 
     /// The shift of `flag SIGMA_M[,LENGTH_M]`.
     fn sized(flag: &str, length_m: &str, seed: u64) -> Option<Self> {
-        let given = std::env::args().skip_while(|a| a != flag).nth(1)?;
+        let given = crate::flags::args().skip_while(|a| a != flag).nth(1)?;
         let (sigma, length) = given.split_once(',').unwrap_or((&given, length_m));
         let number = |v: &str| -> f64 {
             v.parse()
@@ -406,7 +406,7 @@ fn phantom_cars(city: &PlateauCity, route: &[(f64, f64)]) -> (Vec<Vec3>, Vec<Vec
 pub(crate) fn wall_error() -> Option<(f64, f64)> {
     static ERROR: std::sync::OnceLock<Option<(f64, f64)>> = std::sync::OnceLock::new();
     *ERROR.get_or_init(|| {
-        let value = std::env::args()
+        let value = crate::flags::args()
             .skip_while(|a| a != "--wall-error")
             .nth(1)?;
         parse_wall_error(&value)
@@ -955,7 +955,7 @@ const TRACKING_SHIFT_M: f64 = 0.5;
 /// ([`fits`]).
 pub(crate) fn leafless() -> bool {
     static LEAFLESS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *LEAFLESS.get_or_init(|| std::env::args().any(|a| a == "--leafless-map"))
+    *LEAFLESS.get_or_init(|| crate::flags::args().any(|a| a == "--leafless-map"))
 }
 
 /// Whether a match lies on the map: [`MIN_FIT`] of the scan within 0.2 m
@@ -1026,7 +1026,7 @@ pub(crate) enum WhenToApply {
 /// Whether and when the command line's `flag` (optionally followed by
 /// `auto`) applies.
 fn when_to_apply(flag: &str) -> WhenToApply {
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<String> = crate::flags::args().collect();
     match args.iter().position(|a| a == flag) {
         None => WhenToApply::Off,
         Some(i) if args.get(i + 1).is_some_and(|a| a == "auto") => WhenToApply::InFog,

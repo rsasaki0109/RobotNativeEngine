@@ -245,7 +245,7 @@ fn interval(all: &[Foretold]) -> (f64, f64) {
 /// Prints, per revisit and over all, the matches' error before and after
 /// subtracting what the earlier drive taught.
 pub(crate) fn run(matches: &Path) -> Result<(), String> {
-    let solutions = std::env::args()
+    let solutions = crate::flags::args()
         .skip_while(|a| a != "--rtk")
         .nth(1)
         .ok_or("--urbannav-revisits needs --rtk SOLUTIONS")?;

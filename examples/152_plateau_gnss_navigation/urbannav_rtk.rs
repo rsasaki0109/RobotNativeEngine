@@ -236,7 +236,7 @@ fn horizontal_sigma_m(frame: &rne_gnss::EnuFrame, solution: &rne_adapter_gnsspp:
 /// solution's kind, time and offset east and north of the reference as CSV,
 /// for `urbannav_matches.py --rtk`.
 pub(crate) fn run(data: &Path, dir: &Path, beidou: bool) -> Result<(), String> {
-    let rate_hz = std::env::args()
+    let rate_hz = crate::flags::args()
         .skip_while(|a| a != "--rate")
         .nth(1)
         .and_then(|v| v.parse().ok())
@@ -244,7 +244,7 @@ pub(crate) fn run(data: &Path, dir: &Path, beidou: bool) -> Result<(), String> {
     let drive = Drive::load(dir, beidou, rate_hz)?;
     println!(
         "UrbanNav Shinjuku, {}: {} poses at {rate_hz} Hz over {:.0} s, {}",
-        if std::env::args().any(|a| a == "--real") {
+        if crate::flags::args().any(|a| a == "--real") {
             "the drive's own RINEX"
         } else {
             "simulated"
@@ -257,7 +257,7 @@ pub(crate) fn run(data: &Path, dir: &Path, beidou: bool) -> Result<(), String> {
             "GPS, Galileo, QZSS"
         },
     );
-    if std::env::args().any(|a| a == "--real") {
+    if crate::flags::args().any(|a| a == "--real") {
         return run_real(&drive, dir);
     }
     let city = crate::urbannav::load_city(data)?;
@@ -273,7 +273,7 @@ fn run_simulated(drive: &Drive, city: &crate::plateau::PlateauCity) -> Result<()
     // `--base-km D`: the base moved toward the route's centre, D km from
     // it, along the line to the real one (at the real one's height).
     let mut base_enu_m = city.frame.ecef_to_enu(drive.base_ecef_m);
-    if let Some(km) = std::env::args()
+    if let Some(km) = crate::flags::args()
         .skip_while(|a| a != "--base-km")
         .nth(1)
         .and_then(|v| v.parse::<f64>().ok())
@@ -283,7 +283,7 @@ fn run_simulated(drive: &Drive, city: &crate::plateau::PlateauCity) -> Result<()
         base_enu_m = Vec3::new(moved.x, moved.y, base_enu_m.z);
     }
     // `--base-height H`: the base H m above the city's ground plane.
-    if let Some(height) = std::env::args()
+    if let Some(height) = crate::flags::args()
         .skip_while(|a| a != "--base-height")
         .nth(1)
         .and_then(|v| v.parse::<f64>().ok())
@@ -655,7 +655,7 @@ fn to_epoch(
 /// observations moved to the rover's time along their Doppler (0: only the
 /// base epoch of the same second).
 fn base_hold_s() -> f64 {
-    std::env::args()
+    crate::flags::args()
         .skip_while(|a| a != "--base-hold")
         .nth(1)
         .and_then(|v| v.parse().ok())
@@ -664,7 +664,7 @@ fn base_hold_s() -> f64 {
 
 /// `--l1`: L1-band signals only, in the simulation and on the real data.
 fn single_frequency() -> bool {
-    std::env::args().any(|a| a == "--l1")
+    crate::flags::args().any(|a| a == "--l1")
 }
 
 fn read_observations(path: &Path) -> Result<RinexObservations, String> {
@@ -757,7 +757,7 @@ fn run_real(drive: &Drive, dir: &Path) -> Result<(), String> {
         exported += &format!("{kind},{:.2},{east:.4},{north:.4},{sigma:.4}\n", pose.tow_s);
     }
     tally.print(drive.poses.len(), started);
-    if let Some(out) = std::env::args()
+    if let Some(out) = crate::flags::args()
         .skip_while(|a| a != "--export-solutions")
         .nth(1)
     {

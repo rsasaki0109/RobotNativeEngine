@@ -128,7 +128,7 @@ pub(crate) fn run(
     route: &[(f64, f64)],
 ) -> Result<Vec<(f64, f64, [u8; 3])>, String> {
     let started = std::time::Instant::now();
-    let surface_only = std::env::args().any(|a| a == "--surface-field");
+    let surface_only = crate::flags::args().any(|a| a == "--surface-field");
     let samples = survey(city, route, surface_only);
     let marks = print(&samples);
     println!(

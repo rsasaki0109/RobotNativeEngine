@@ -642,7 +642,7 @@ fn record_scan3d(
 /// recorded run may stop: at `--render-to S`, since nothing later is drawn.
 fn recording(options: &RunOptions) -> (f64, f64) {
     let seconds = |flag: &str| -> Option<f64> {
-        std::env::args()
+        crate::flags::args()
             .skip_while(|a| a != flag)
             .nth(1)?
             .parse()
@@ -954,7 +954,7 @@ const CERTAIN_PROBABILITY: f64 = 0.68;
 /// be off, 1-sigma, m: `--osm-map-sigma <m>`, else 0 (the map is exact).
 /// See `LikelihoodConfig::uncertain_position_sigma_m`.
 pub(crate) fn osm_map_sigma_m() -> f64 {
-    std::env::args()
+    crate::flags::args()
         .skip_while(|a| a != "--osm-map-sigma")
         .nth(1)
         .and_then(|v| v.parse().ok())
@@ -964,12 +964,12 @@ pub(crate) fn osm_map_sigma_m() -> f64 {
 
 /// `--pointcloud-world`, or `--pointcloud-map` (which implies it).
 pub(crate) fn pointcloud_world_flag() -> bool {
-    std::env::args().any(|a| a == "--pointcloud-world" || a == "--pointcloud-map")
+    crate::flags::args().any(|a| a == "--pointcloud-world" || a == "--pointcloud-map")
 }
 
 /// `--pointcloud-map`.
 fn pointcloud_map_flag() -> bool {
-    std::env::args().any(|a| a == "--pointcloud-map")
+    crate::flags::args().any(|a| a == "--pointcloud-map")
 }
 
 /// With `--pointcloud-world`, the slice the LiDAR scans: PLATEAU's
@@ -1316,7 +1316,7 @@ impl RunReport {
 /// 2026-11-26 03:00 GPS time (noon in Tokyo) and it corrects with that
 /// day's broadcast Klobuchar coefficients.
 pub(crate) fn receiver_config() -> ReceiverConfig {
-    let traced_only = std::env::args().any(|a| a == "--traced-only");
+    let traced_only = crate::flags::args().any(|a| a == "--traced-only");
     let mut config = ReceiverConfig {
         trace: TraceConfig {
             max_interaction_distance_m: 90.0,
@@ -1361,7 +1361,7 @@ pub(crate) fn receiver_config() -> ReceiverConfig {
 /// Shinjuku drive reported signals down to 10 dB-Hz, 1 % of them under 16
 /// (the library's default, 28, is a geodetic receiver's).
 pub(crate) fn tracking_threshold_dbhz() -> f64 {
-    std::env::args()
+    crate::flags::args()
         .skip_while(|a| a != "--tracking-threshold")
         .nth(1)
         .and_then(|v| v.parse().ok())
@@ -1374,7 +1374,7 @@ pub(crate) const URBAN_TRACKING_THRESHOLD_DBHZ: f64 = 15.0;
 /// Constellation time at the start of the run: `--sky-hours H` sets out H hours
 /// later, under other satellites. The real sky is only known for its own hours.
 pub(crate) fn sky_epoch_s() -> f64 {
-    let hours: f64 = std::env::args()
+    let hours: f64 = crate::flags::args()
         .skip_while(|a| a != "--sky-hours")
         .nth(1)
         .map_or(0.0, |v| v.parse().expect("--sky-hours HOURS"));
@@ -1388,7 +1388,7 @@ pub(crate) fn sky_epoch_s() -> f64 {
 /// `--real-sky`: the IGS broadcast sky of 2026-11-26 instead of the nominal
 /// constellations, with IGS precise orbits and clocks as the truth (GPS).
 pub(crate) fn real_sky_requested() -> bool {
-    std::env::args().any(|a| a == "--real-sky")
+    crate::flags::args().any(|a| a == "--real-sky")
 }
 
 fn real_sky_epoch() -> rne_gnss::GnssTime {
@@ -1498,7 +1498,7 @@ pub(crate) fn run(
     let timeout_s = timeout_s(route);
     let mut tick = 0_usize;
     let wall = std::time::Instant::now();
-    let verbose = std::env::args().any(|a| a == "--verbose");
+    let verbose = crate::flags::args().any(|a| a == "--verbose");
     let (mut last_scan, mut last_label) = (Vec::new(), None);
     loop {
         let t = tick as f64 * DT_S;
@@ -1758,7 +1758,7 @@ impl MapError {
                 wall_sigma_m,
             };
         }
-        let sigma_m = std::env::args()
+        let sigma_m = crate::flags::args()
             .skip_while(|a| a != "--map-error")
             .nth(1)
             .and_then(|v| v.parse().ok())
