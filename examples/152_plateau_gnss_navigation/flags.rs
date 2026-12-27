@@ -6,14 +6,18 @@ use std::sync::OnceLock;
 ///
 /// The offsets are UrbanNav's, from its real scans: walls 0.42 m off the
 /// map's, the map as a whole 0.27 m, each run's matches another 0.18 m of
-/// their own, and the localizer told of the first two.
-const REALISTIC: [(&str, Option<&str>); 11] = [
+/// their own, and the localizer told of the first two; and what of the street
+/// is no longer, or never was, where the map has it.
+const REALISTIC: [(&str, Option<&str>); 14] = [
     ("--lidar3d", None),
     ("--beidou", None),
     ("--pointcloud-map", None),
     ("--leafless-map", None),
     ("--trunks", None),
     ("--standing-only", None),
+    ("--street-changes", Some("0.65,0.85,0.7,0.8")),
+    ("--tree-spacing", Some("8")),
+    ("--map-trunks", Some("none")),
     ("--weather", Some("crowd")),
     ("--wall-offsets", Some("0.42")),
     ("--map-warp", Some("0.27")),
@@ -30,7 +34,8 @@ pub(crate) fn args() -> impl Iterator<Item = String> {
 }
 
 /// `given` with what `--realistic` stands for added, but for the flags given
-/// themselves, and with `--draw K` as the seed of both the walls and the map.
+/// themselves, and with `--draw K` as the seed of the walls, the map and the
+/// street's changes.
 fn spelt_out(mut given: Vec<String>) -> Vec<String> {
     if !given.iter().any(|a| a == "--realistic") {
         return given;
@@ -42,7 +47,8 @@ fn spelt_out(mut given: Vec<String>) -> Vec<String> {
         "--realistic is for the robot's runs: the checks against the drive have the real errors"
     );
     let draw = given.iter().skip_while(|a| *a != "--draw").nth(1).cloned();
-    let seeds = ["--wall-seed", "--warp-seed"].map(|flag| (flag, draw.as_deref()));
+    let seeds =
+        ["--wall-seed", "--warp-seed", "--changes-seed"].map(|flag| (flag, draw.as_deref()));
     let seeds = seeds.into_iter().filter(|(_, draw)| draw.is_some());
     for (flag, value) in REALISTIC.into_iter().chain(seeds.collect::<Vec<_>>()) {
         if !given.iter().any(|a| a == flag) {

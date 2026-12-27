@@ -13,10 +13,13 @@
 //! * PLATEAU's building footprints against where the point cloud stands
 //!   tall: the shift that best lines them up, and how well they overlap.
 
+mod changes;
+
 use crate::nav::{build_prior_map, distance_to_route};
 use crate::plateau::PlateauCity;
 use crate::remap;
 use crate::standing::Return;
+use changes::Changes;
 use rne_gnss::Geodetic;
 use rne_gnss::TriangleMesh;
 use rne_math::Vec3;
@@ -417,19 +420,35 @@ fn place_trunks(
 pub(crate) struct CloudWorld {
     /// PLATEAU's buildings, without OSM's objects or the synthetic poles.
     pub(crate) mesh: Arc<TriangleMesh>,
+    /// What of the walls has changed since the map (`--street-changes`).
+    changes: Option<Changes>,
     pub(crate) voxels: Voxels,
     /// The map's voxels ([`cloud_world`]).
     pub(crate) map: Voxels,
-    /// With `--trunks`, the trunks under the crowns (in `mesh`).
+    /// With `--trunks`, the trunks under the crowns (in `mesh`, but for what
+    /// `--street-changes` moves).
     pub(crate) trunks: Vec<Trunk>,
 }
 
 impl CloudWorld {
+    /// The first of the world's buildings and trunks along a beam: the range, up
+    /// to `max_t`, and the triangle.
+    pub(crate) fn mesh_range(&self, origin: Vec3, dir: Vec3, max_t: f64) -> Option<(f64, usize)> {
+        let (t, n) = self.mesh.raycast(origin, dir, max_t)?;
+        let Some(changes) = self.changes else {
+            return Some((t, n));
+        };
+        let wall = &self.mesh.triangles()[n];
+        let t = changes.behind_wall((wall.object, wall.normal), (origin + dir * t, dir), t);
+        (t <= max_t).then_some((t, n))
+    }
+
     /// The trunks' sides as map points with normals, one per
     /// [`VOXEL_M`] of height on each side, like the voxels' faces.
     pub(crate) fn trunk_surface(&self) -> Vec<(Vec3, Vec3)> {
         let mut out = Vec::new();
-        for t in &self.trunks {
+        let mapped = map_trunks_flag();
+        for t in self.trunks.iter().filter(|t| mapped.has(t)) {
             let half = 0.5 * t.side_m;
             let levels = (t.height_m / VOXEL_M).floor() as usize;
             for k in 0..levels {
@@ -440,6 +459,42 @@ impl CloudWorld {
             }
         }
         out
+    }
+}
+
+/// Which trunks the 3D map has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MapTrunks {
+    /// Every trunk of the world.
+    All,
+    /// Those of the register (`--street-trees`).
+    Listed,
+    /// None.
+    Without,
+}
+
+impl MapTrunks {
+    fn has(self, trunk: &Trunk) -> bool {
+        match self {
+            Self::All => true,
+            Self::Listed => trunk.listed,
+            Self::Without => false,
+        }
+    }
+}
+
+/// `--map-trunks all|listed|none`: which of the world's trunks the map has.
+/// An airborne survey sees no trunks, and those inferred from the crowns
+/// stand no nearer a real one than chance.
+fn map_trunks_flag() -> MapTrunks {
+    let given = crate::flags::args()
+        .skip_while(|a| a != "--map-trunks")
+        .nth(1);
+    match given.as_deref() {
+        None | Some("all") => MapTrunks::All,
+        Some("listed") => MapTrunks::Listed,
+        Some("none") => MapTrunks::Without,
+        Some(other) => panic!("--map-trunks {other}: all, listed or none"),
     }
 }
 
@@ -1236,7 +1291,7 @@ pub(crate) fn cloud_world(
         clear_vehicles: road.as_ref(),
         ..Edits::default()
     };
-    let voxels = Voxels::build(&cloud, route, ground, (1, 0.0), edits);
+    let mut voxels = Voxels::build(&cloud, route, ground, (1, 0.0), edits);
     let trunks: Vec<Trunk> = if trunks() {
         let listed = if street_trees() {
             listed_trees(city, route)?
@@ -1247,12 +1302,27 @@ pub(crate) fn cloud_world(
     } else {
         Vec::new()
     };
+    let changes = Changes::from_flags();
+    if let Some(changes) = changes {
+        let way = |x: f64, y: f64| distance_to_route(route, x, y) < CLUTTER_ROUTE_CLEAR_M;
+        let moved = voxels.change(changes, ground, way);
+        println!("  {moved} voxels of the street are not where the map has them");
+    }
     let mut mesh = city.buildings_only().mesh.triangles().to_vec();
     let offsets_m = wall_offsets_flag();
     if offsets_m > 0.0 {
         move_walls(&mut mesh, offsets_m);
     }
     for (n, t) in trunks.iter().enumerate() {
+        // An inferred trunk stands nowhere near a real one.
+        let mut t = *t;
+        if let Some(changes) = changes.filter(|_| !t.listed) {
+            t.at = changes.trunk(t.at);
+            t.ground_m = ground(t.at.0, t.at.1);
+            if distance_to_route(route, t.at.0, t.at.1) < TRUNK_ROUTE_CLEAR_M {
+                continue;
+            }
+        }
         mesh.extend(crate::plateau::oriented_box(
             (t.at.0, t.at.1, t.ground_m),
             0.0,
@@ -1262,6 +1332,7 @@ pub(crate) fn cloud_world(
     }
     Ok(CloudWorld {
         mesh: Arc::new(TriangleMesh::new(mesh)),
+        changes,
         voxels,
         map: Voxels::build(
             &cloud,

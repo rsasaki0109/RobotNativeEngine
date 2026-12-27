@@ -68,10 +68,11 @@ pub(crate) fn scan(
             };
             let (sin_w, cos_w) = (pose.yaw_rad + az).sin_cos();
             let world = Vec3::new(cos_el * cos_w, cos_el * sin_w, sin_el);
-            let mesh = city.cloud_world.as_ref().map_or(&city.mesh, |w| &w.mesh);
-            let mut range = mesh
-                .raycast(origin, world, RANGE_M)
-                .map_or(f64::INFINITY, |(t, _)| t);
+            let solid = match city.cloud_world.as_ref() {
+                Some(w) => w.mesh_range(origin, world, RANGE_M),
+                None => city.mesh.raycast(origin, world, RANGE_M),
+            };
+            let mut range = solid.map_or(f64::INFINITY, |(t, _)| t);
             if let Some(t) = ground_hit(city, origin, world, range) {
                 range = t;
             }

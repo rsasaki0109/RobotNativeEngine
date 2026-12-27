@@ -71,6 +71,7 @@ UrbanNav's real drive through Shinjuku; a flag given as well keeps its own value
 | `--lidar3d --pointcloud-map --leafless-map --trunks` | the street as surveyed, not bare buildings | Tokyo's airborne laser point cloud |
 | `--beidou` | the constellations a robot's receiver tracks | |
 | `--standing-only` | without the people and vehicles of the survey day | [the survey's passes](#who-was-crossing-that-day---standing-only) |
+| `--street-changes 0.65,0.85,0.7,0.8 --tree-spacing 8 --map-trunks none` | things of the map that are gone or elsewhere, walls set back, no guessed trunks in the map | [real scans, beam by beam](#what-the-map-has-and-the-street-has-not---street-changes) |
 | `--weather crowd` | 60 pedestrians | [an estimate](#how-crowded-is-nishi-shinjuku) from MLIT's people-flow data |
 | `--wall-offsets 0.42` | walls that stand off the map's | real scans, pairs of walls |
 | `--map-warp 0.27` | a 3D map that is off as a whole, smoothly | real scans, buildings against point cloud |
@@ -79,6 +80,8 @@ UrbanNav's real drive through Shinjuku; a flag given as well keeps its own value
 
 `--draw K` draws other walls and another shift of the map; `--first-seed K` draws other
 noise and another error of the run's own.
+
+(The table is from before `--street-changes`; its runs are being repeated.)
 
 Three draws each (`--draw K --first-seed K`, K = 1 to 3), against the same street, crowd
 and sensors with a perfect map (the first two rows' flags, `--standing-only` and the crowd only);
@@ -1436,6 +1439,79 @@ out of both the world and the map. The moving people are `--weather crowd`'s.
 The rule was set by eye on views of the three areas, not against a list of what
 stands there. A vehicle parked through all the passes stays, and something thin
 and low that two passes missed goes.
+
+#### What the map has and the street has not (`--street-changes`)
+
+The simulated scans still lay on the map twice as much as the real ones, because
+the world and the map were made of the same things. `--export-beams OUT` writes
+where every beam ends, really and in the simulation, and `urbannav_beams.py` sets the
+two side by side.
+
+**The trunks were guesses.** The scans show posts: places that stop beams, with free
+space around them. Trunks with a real post within 1 m, and the same trunks moved 5 m
+aside, which is chance:
+
+| Trunks | Seen | Post within 1 m | Chance |
+|------|------|------|------|
+| inferred from the crowns, tops 4 m apart | 1220 | 24 % | 18 % |
+| the same, 8 m apart | 453 | 26 % | 16 % |
+| Tokyo's register of street trees | 186 | 61 % | 16 % |
+
+The register's trees are there. The inferred ones hardly are, yet all of them stood
+in the map exactly where the world had them. Leaving them out of the map
+(`--map-trunks none`) costs the real scans nothing that can be told from noise
+(from the true pose 0.34 m off instead of 0.33 m, 86 scans).
+
+**Half of the rest is not there either.** Real returns against where the beam
+would first meet the street as mapped, within 40 m (first half of the drive):
+
+| The map has | nearer | within 1 m | beyond |
+|------|------|------|------|
+| a wall of PLATEAU's | 31 % | 30 % | 39 % |
+| leaves | 21 % | 22 % | 56 % |
+| something under 2 m | 27 % | 34 % | 39 % |
+| something at 2-4.5 m | 30 % | 26 % | 44 % |
+| something higher | 39 % | 25 % | 36 % |
+
+Beams go through glass and into recesses, five years lie between the drive and the
+survey, and a plane sees the top of a street and not its sides. So
+`--street-changes WALLS,LEAVES,LOW,TALL` changes the world, and not the map: that
+share of the point cloud's 1.5 m blocks is gone, half of them to a place 2-6 m
+off; that share of the walls' 1.5 m panels is set back by 2.5 m (median, lognormal);
+and the inferred trunks stand 2-6 m from where they were. `--changes-seed K` draws
+others. The shares 0.65, 0.85, 0.7 and 0.8 were chosen on the first half of the
+drive to match the table above. On the second half, which had no part in it
+(`--drive-half 2 --scan-step 8 --map-warp 0.27 --wall-offsets 0.42 --sim-vehicles 13
+--standing-only`, 129 scans):
+
+| Second half, from 1 m and 2° off | Simulated before | With the changes | Real |
+|------|------|------|------|
+| error after matching, median / p90 | 0.32 / 0.56 m | 0.55 / 1.03 m | 0.64 / 1.16 m |
+| yaw error, p90 | 0.60° | 1.74° | 2.08° |
+| fit, median | 0.45 | 0.31 | 0.20 |
+| usable by the example's checks | 99 % | 77 % | 8 % |
+
+(The real column is against the map without the trunks; with them it is 0.66 /
+1.13 m.) The errors now come close. The fit does not quite, and so the checks still
+pass far more simulated matches than real ones. Most of what is left is the road:
+where the simulated beam meets it, 93 % of the simulated returns lie on the map and
+57 % of the real ones, about a fifth of which end on something standing there. The
+beams were fitted, not the match errors. Where a changed block goes is chance: the
+world is as different from the map as the street is, but it is not a truer picture
+of the street, and floating bits of tree are part of it. All of this is from one drive
+through Shinjuku.
+
+```sh
+run="cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
+  --urbannav-lidar target/urbannav/shinjuku_scans.bin \
+  --mounting 9.34,-0.06,0.56,-0.89,0.461,-14.67,0.06,32 --pointcloud-map --leafless-map \
+  --trunks --tree-spacing 8 --map-trunks none --survey-ground --standing-only \
+  --wall-offsets 0.42 --scan-step 16"
+$run --export-beams target/urbannav/mapped.bin
+$run --street-changes 0.65,0.85,0.7,0.8 --export-beams target/urbannav/changed.bin
+python3 examples/152_plateau_gnss_navigation/urbannav_beams.py \
+  target/urbannav/mapped.bin target/urbannav/changed.bin
+```
 
 #### The road's height and the walls (`--survey-ground`, `--clear-vehicles`)
 

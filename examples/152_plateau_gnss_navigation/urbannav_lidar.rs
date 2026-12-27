@@ -285,8 +285,11 @@ fn static_range(city: &PlateauCity, s: &Placed, beam: &Beam) -> Option<(f64, boo
     // With `--pointcloud-world`, as the robot's LiDAR sees it: PLATEAU's
     // buildings (and the trunks) and the point cloud's voxels.
     let cloud = city.cloud_world.as_deref();
-    let mesh = cloud.map_or(&city.mesh, |w| &w.mesh);
-    let mesh = mesh.raycast(origin, world, COMPARE_RANGE_M).map(|(t, _)| t);
+    let mesh = match cloud {
+        Some(w) => w.mesh_range(origin, world, COMPARE_RANGE_M),
+        None => city.mesh.raycast(origin, world, COMPARE_RANGE_M),
+    }
+    .map(|(t, _)| t);
     let ground = lidar3d::ground_hit(city, origin, world, COMPARE_RANGE_M);
     let solid = match (mesh, ground) {
         (Some(m), Some(g)) if g < m => Some((g, true)),
@@ -1219,6 +1222,13 @@ pub(crate) fn run(data: &Path, scans: &Path) -> Result<(), String> {
         return export_walls(&city, &refs, &on_drive, mount, Path::new(&out));
     }
     if let Some(out) = crate::flags::args()
+        .skip_while(|a| a != "--export-beams")
+        .nth(1)
+    {
+        let out = Path::new(&out);
+        return export_beams(&city, &refs, &on_drive, mount, street.as_ref(), out);
+    }
+    if let Some(out) = crate::flags::args()
         .skip_while(|a| a != "--export-matches")
         .nth(1)
     {
@@ -1820,6 +1830,85 @@ fn export_walls(
     println!(
         "  {beams} beams that meet a building written to {}",
         out.display()
+    );
+    Ok(())
+}
+
+/// `--export-beams OUT [--scan-step N]`: every beam as the drive's sensor and
+/// the simulated one see it, for `urbannav_beams.py`. Per beam, f32: the scan's GPS
+/// time of week, what the simulated beam ends on (its place in [`SOURCES`], -1
+/// for nothing), its range, the real one (0 for no return), the beam's
+/// start (east, north, height, m) and direction, and how high above the ground the
+/// simulated and the real return lie. `OUT.trunks` has the simulated trunks:
+/// east, north, ground, height and side, m.
+fn export_beams(
+    city: &PlateauCity,
+    refs: &[Reference],
+    scans: &[&Scan],
+    mount: Mounting,
+    street: Option<&Street>,
+    out: &Path,
+) -> Result<(), String> {
+    let write = |path: &Path, values: &[f32]| {
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+    };
+    let mut values: Vec<f32> = Vec::new();
+    for scan in scans.iter().step_by(scan_step()) {
+        let Some(mut s) = place(city, refs, scan, mount) else {
+            continue;
+        };
+        let tow = scan.unix_s - GPS_WEEK_START_UNIX_S;
+        if let Some(street) = street {
+            s.vehicles = street.around(city, &s, tow);
+        }
+        for beam in &s.beams {
+            let sim = simulated_range(city, &s, beam);
+            let source = sim.map_or(-1.0, |sim| {
+                Sources::default().add(city, &s, beam, sim) as f64
+            });
+            let from = Vec3::new(s.sensor.x_m, s.sensor.y_m, s.z_m)
+                + rotate_z(beam.origin, s.sensor.yaw_rad);
+            let dir = rotate_z(beam.dir, s.sensor.yaw_rad);
+            let above = |range: f64| {
+                let p = from + dir * range;
+                p.z - city.ground_m(p.x, p.y)
+            };
+            let (cast, seen) = (sim.map_or(0.0, |(t, _)| t), beam.range.unwrap_or(0.0));
+            values.extend(
+                [
+                    tow,
+                    source,
+                    cast,
+                    seen,
+                    from.x,
+                    from.y,
+                    from.z,
+                    dir.x,
+                    dir.y,
+                    dir.z,
+                    above(cast),
+                    above(seen),
+                ]
+                .map(|v| v as f32),
+            );
+        }
+    }
+    write(out, &values)?;
+    let trunks = city.cloud_world.as_deref().map_or(&[][..], |w| &w.trunks);
+    let trunks: Vec<f32> = trunks
+        .iter()
+        .flat_map(|t| [t.at.0, t.at.1, t.ground_m, t.height_m, t.side_m])
+        .map(|v| v as f32)
+        .collect();
+    let mut name = out.as_os_str().to_owned();
+    name.push(".trunks");
+    write(Path::new(&name), &trunks)?;
+    println!(
+        "  {} beams written to {}, and {} trunks",
+        values.len() / 12,
+        out.display(),
+        trunks.len() / 5
     );
     Ok(())
 }
