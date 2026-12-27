@@ -24,8 +24,8 @@
 //! --texture-size 1024`), flown at city scale ([`scale::CITY`]). `--time S` bounds the exploration (default 240 s);
 //! `--nbv-weight W` picks views by the frontier voxels they promise less W
 //! for every metre there (the apartment's default, with 15); the city's
-//! default is the voxels over the metres there plus 12
-//! ([`scale::ViewScore`]). `--revisit-after M` flies back to an earlier view every
+//! default is the surface voxels they should find over the metres there plus
+//! 12 ([`scale::ViewScore`]). `--revisit-after M` flies back to an earlier view every
 //! M metres for visloc-rs to close a loop (200 over the city, off in the
 //! apartment). `--movers` puts cars and people on the city's roads
 //! ([`movers`]). `--drones N` flies N drones over the city on one shared
@@ -575,7 +575,7 @@ impl Drone {
         self.views += 1;
         m.views += 1;
         println!(
-            "{}{time_s:5.1}s 3D surface seen {:4.1}%; view {} at ({:.1}, {:.1}, {:.1}) facing {:.0} deg: {} frontier voxels, {} textured rays",
+            "{}{time_s:5.1}s 3D surface seen {:4.1}%; view {} at ({:.1}, {:.1}, {:.1}) facing {:.0} deg: {} frontier voxels, {} textured rays{}",
             self.tag(m),
             100.0 * m.coverage.fraction(),
             m.views,
@@ -584,7 +584,9 @@ impl Drone {
             view.position.z,
             view.yaw_rad.to_degrees(),
             view.gain_voxels,
-            view.textured_rays
+            view.textured_rays,
+            view.surface_voxels
+                .map_or(String::new(), |n| format!(", {n:.0} surface voxels expected"))
         );
         self.since_check_s = 0.0;
     }

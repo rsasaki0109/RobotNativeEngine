@@ -4,14 +4,14 @@
 
 use std::sync::OnceLock;
 
-/// What makes one next-best view better than another. Both count the new
-/// voxels a view promises, less where there is little to track.
+/// What makes one next-best view better than another. Both count what a view
+/// promises, less where there is little to track.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ViewScore {
-    /// The voxels, less this many for every metre of the way there.
+    /// The frontier voxels, less this many for every metre of the way there.
     PerMetre(f64),
-    /// The voxels over the length of the way there plus this many metres:
-    /// voxels for the time spent, with the flight a view costs however near
+    /// The surface voxels the view should find (`VoxelMap::expected_surface`)
+    /// over the length of the way there plus this many metres: surface for the time spent, with the flight a view costs however near
     /// it is (speeding up, braking and turning to it).
     Rate {
         /// Metres added to every way.
@@ -20,6 +20,12 @@ pub(crate) enum ViewScore {
 }
 
 impl ViewScore {
+    /// Whether a view is worth the surface it should find rather than its
+    /// frontier voxels.
+    pub(crate) fn counts_surface(self) -> bool {
+        matches!(self, Self::Rate { .. })
+    }
+
     /// The score of a view worth `voxels` at the end of `path_m` metres.
     pub(crate) fn of(self, voxels: f64, path_m: f64) -> f64 {
         match self {

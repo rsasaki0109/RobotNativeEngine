@@ -2663,13 +2663,14 @@ to free ones that its rays hit first, says little about the new surface it then
 finds: the correlation is 0.1 to 0.5. Empty air above a street counts as much
 as a wall.
 
-**Trial: a view's worth is the surface it should find.** The map itself says
+**A view's worth is the surface it should find.** The map itself says
 how often a known voxel holds surface at each height. A ray goes on through
 unknown voxels, adds that share for each one, and ends where it has most likely
-met something. Tried in the simulated flights only; not in the example yet.
-Means of 16 seeds, the last 8 not used to choose anything:
+met something. The city's default now (`ViewScore::Rate`); the apartment keeps
+its score, not having been tried. Means of 16 simulated flights, the last 8
+seeds not used to choose anything:
 
-| | now | trial | difference, standard error |
+| | frontier | surface | difference, standard error |
 | --- | --- | --- | --- |
 | seen at 150 s | 43.9% | 52.0% | +8.0, 0.5 |
 | seen at 200 s | 54.7% | 61.1% | +6.3, 1.0 |
@@ -2678,7 +2679,7 @@ Means of 16 seeds, the last 8 not used to choose anything:
 | error after the joint solve | 0.16 m | 0.13 m | -0.03, 0.01 |
 
 It sees more at the end with every seed, and nothing collides. Variants over
-the first 8 seeds, seen when explored (the trial: 67.7%):
+the first 8 seeds, seen when explored (as built: 67.7%):
 
 - also claiming the unknown voxels behind the frontier: 67.7%;
 - candidates within 110 m instead of 70: 68.3%, within chance;
