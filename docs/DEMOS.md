@@ -453,31 +453,33 @@ top one, by sight: the insets are its head camera's colors, green what it took
 for a bar or the roll, and depths, red where there are none. The camera has the
 troubles of a real one: the drawers' clear plastic mostly gives no depth or that
 of what is behind it, edges and dark things have holes, depths err in patches,
-and every room has other light. It starts 1.2 to 1.6 m short of where it works,
-up to 0.5 m to the side and turned by up to 0.4 rad, finds the bars, walks up
-short of the table, looks again and walks the rest to where they are within
-reach. Then it hooks its fingers behind a drawer's bar and pulls, takes the roll
-by its wall between thumb and fingers, and pushes the drawers shut. A whole-body
-controller gives the legs the torques that keep the center of mass over the
-soles, and the waist turns the head to what it looks for. The drawers slide
-freely and the roll is held by friction alone; nothing is welded. Three boards 2
-to 10 mm thick lie in the way, and three times something shoves its chest with
-20 N for 0.15 s (the red arrow); it is told of neither. It feels its feet land
-from the torques of its legs' motors, and stands on a board it meets early. In
-40 rooms not used in tuning, with the unit also moved by up to 3 cm nearer or
-farther and 6 cm to either side, it did it 39 times and never fell; once it did
-not find the drawers from where it started, and in 12 rooms it had to try a part
-again. A foot slid 1.5 cm at most after the walk, and it misjudged a place by
-3.6 cm at most. A foot in the air lands elsewhere than planned when the body
+and every room has other light. Lamps and a window mirror in the plastic and the
+table top, and where they are bright the camera sees white and measures next to
+no depth. It starts 1.2 to 1.6 m short of where it works, up to 0.5 m to the
+side and turned by up to 0.4 rad, finds the bars, walks up short of the table,
+looks again and walks the rest to where they are within reach. Then it hooks its
+fingers behind a drawer's bar and pulls, takes the roll by its wall between
+thumb and fingers, and pushes the drawers shut. A whole-body controller gives
+the legs the torques that keep the center of mass over the soles, and the waist
+turns the head to what it looks for. The drawers slide freely and the roll is
+held by friction alone; nothing is welded. Three boards 2 to 10 mm thick lie in
+the way, and three times something shoves its chest with 20 N for 0.15 s (the
+red arrow); it is told of neither. It feels its feet land from the torques of
+its legs' motors, and stands on a board it meets early. The unit stands up to
+0.25 rad askew on the table, which the robot sees by the bars once it is near.
+In 40 rooms not used in tuning, with the unit also moved by up to 3 cm nearer or
+farther and 6 cm to either side, it did it 40 times, without trying any part
+again. A foot slid 1.1 cm at most after the walk, and it misjudged a place by
+3.0 cm at most. A foot in the air lands elsewhere than planned when the body
 sways too far. Nothing tells it how its pelvis moves: it estimates that from an
 inertial sensor with noise and biases, its joint angles and the feet that stand,
-to within 1.3 degrees of tilt and 3.6 cm over a walk. It cannot take everything:
-with 40 N it fell on the way in 7 of 40 rooms, and half on a board it does not
-stand firmly enough to work, so none lies where it does. How often the plastic
-and the edges fail is a guess, not measured on a real camera, and light does not
-glare on them. The robot knows the shapes, the drawers' heights and that the unit
-stands squarely on the table, and the hand's path is written by hand, not
-learned.
+to within 1.5 degrees of tilt and 7.2 cm over a walk; at work the arm makes up
+for how far the chest is from where it was meant to be. It cannot take
+everything: with 40 N an earlier version fell on the way in 7 of 40 rooms, and
+half on a board it does not stand firmly enough to work, so none lies where it
+does. How often the plastic and the edges fail, and how much glares, is a guess,
+not measured on a real camera. The robot knows the shapes and the drawers'
+heights, and the hand's path is written by hand, not learned.
 [source](../examples/173_g1_drawers/main.rs)*
 
 <p align="center">
