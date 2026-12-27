@@ -2615,15 +2615,34 @@ images; real cameras track worse and may need wider ones.
 No collisions. The error fell on all three measures; less was seen, and one
 flight cannot say whether that is chance. The paths differ from the start.
 
-The joint solve now lags: from 80 to 105 s drone 1's mapper slipped 0.3 m and
-the solve followed it, to 0.6 m where the VIO was at 0.2. Over 5 s and more the
-VIO is now about as good as the mapper, but the solve takes only its tilt.
-Solving six stored flights again with the VIO's change of heading over 10 s
-added (0.3 degrees) lowers the mean path error from 0.161 to 0.148 m, and in this
-flight from 0.140 to 0.114; one of the six gets worse (0.104 to 0.116). Its
-change of position adds little. The 4 DoF pose graph of the flight itself, its
-last answer applied to the whole path, is at 0.143 over the six: it has each
-drone's own loops as edges, the joint solve has not. Neither is built in.
+The joint solve lagged: from 80 to 105 s drone 1's mapper slipped 0.3 m and the
+solve followed it, to 0.6 m where the VIO was at 0.2. The 4 DoF pose graph of
+the flight itself, its last answer applied to the whole path, did better over
+the six stored flights: 0.143 m against 0.161.
+
+**What the joint solve trusts** (2026-12-27). Headings, far too little.
+Measured against the truth over six flights, three drones each:
+
+| | assumed | measured |
+| --- | --- | --- |
+| a meeting's heading (56 meetings) | 1.5 deg | 0.08 deg rms |
+| a meeting's position | 0.15 m | 0.07 m rms |
+| the mapper's change of heading in 20 s | 1 deg | 0.01 to 0.04 deg |
+
+With 0.1 degrees and 0.07 m for a meeting and 0.01 degrees a keyframe step
+(tighter gains nothing), the mean path error falls in every flight:
+
+| | i6 | i7 | i8 | i9 | j1 | k1 | mean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| before | 0.135 | 0.104 | 0.264 | 0.141 | 0.184 | 0.140 | 0.161 m |
+| now | 0.108 | 0.101 | 0.188 | 0.128 | 0.161 | 0.103 | 0.132 m |
+
+The map of the last flight (k1) goes from 0.14 to 0.10 m. One meeting spoilt on
+purpose (1 m and 3 degrees, or 0.4 m and 1 degree) raises the mean of five
+flights from 0.120 to at most 0.134; with the old weights it went from 0.141 to
+as much as 0.193. The VIO's change of heading as an extra term is not needed:
+the mapper's is as good. The weights are for drawn images and an ideal camera
+model; `--odo-deg`, `--meet-sigma` and `--meet-deg` loosen them.
 
 ## Decisions
 
