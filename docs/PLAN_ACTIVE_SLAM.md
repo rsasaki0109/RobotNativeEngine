@@ -2653,6 +2653,41 @@ apart: 0.04 m against 0.38), but it ties two moments that are both off by
 0.3 m, so it brings neither nearer the truth. Only the meetings do that:
 without them the error is 0.33 and 0.24 m.
 
+**Less seen in the last flight: chance** (2026-12-27). Flown again without
+pictures (views cast from the true pose, the VIO's drift and the meetings
+drawn from what the flights recorded), the same setup sees 57.6 to 67.9% over
+16 seeds, 64.2 on average. The last flight's 64.9% lies in the middle.
+
+The records do show a weak spot. What a view promises, the unknown voxels next
+to free ones that its rays hit first, says little about the new surface it then
+finds: the correlation is 0.1 to 0.5. Empty air above a street counts as much
+as a wall.
+
+**Trial: a view's worth is the surface it should find.** The map itself says
+how often a known voxel holds surface at each height. A ray goes on through
+unknown voxels, adds that share for each one, and ends where it has most likely
+met something. Tried in the simulated flights only; not in the example yet.
+Means of 16 seeds, the last 8 not used to choose anything:
+
+| | now | trial | difference, standard error |
+| --- | --- | --- | --- |
+| seen at 150 s | 43.9% | 52.0% | +8.0, 0.5 |
+| seen at 200 s | 54.7% | 61.1% | +6.3, 1.0 |
+| seen when explored | 64.2% | 67.7% | +3.6, 0.6 |
+| 45% seen after | 161 s | 129 s | -32, 5 |
+| error after the joint solve | 0.16 m | 0.13 m | -0.03, 0.01 |
+
+It sees more at the end with every seed, and nothing collides. Variants over
+the first 8 seeds, seen when explored (the trial: 67.7%):
+
+- also claiming the unknown voxels behind the frontier: 67.7%;
+- candidates within 110 m instead of 70: 68.3%, within chance;
+- an overhead of 6 m instead of 12: 66.0%; of 24 m: 63.8%;
+- letting a meeting wait for half as good a view: 68.2 against 67.7% over all
+  16 seeds, within chance.
+
+Whether it holds with drawn pictures and the real VIO needs a full flight.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
