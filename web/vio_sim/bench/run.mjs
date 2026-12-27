@@ -17,9 +17,12 @@
 // and Playwright's Chromium. A case's `query` is added to the page's URL, and
 // its `cover` ([from, seconds] of simulated time) covers the lens. Each case sets
 // the page's controls (by element id), runs to `seconds` of simulated time
-// and reads window.simResult; `timeoutS` (default 60 x seconds + 120) bounds
-// its wall time. A case that errors or times out fails. Runs are deterministic for a given browser and
-// renderer: simulated time does not depend on wall-clock speed.
+// and reads window.simResult. A run fails when it errors, when no frame comes
+// for `stallS` (default 300) of wall time, or when it takes over `timeoutS`
+// (default 120 x seconds + 120). The latter only bounds a hopeless run: hosted
+// runners differ by 2x in speed, which says nothing about the estimator. Runs
+// are deterministic for a given browser and renderer: simulated time does not
+// depend on wall-clock speed.
 //
 // --ci skips the cases marked `"ci": false` (the splat scene: SwiftShader on a
 // hosted runner draws it about 20x slower than on a desktop CPU, over an hour
@@ -131,10 +134,13 @@ async function runCaseIn(browser, c) {
     for (const [id, v] of Object.entries(c.controls)) set(id, v);
     window.simStopAt = c.seconds;
     window.simCover = c.cover;
+    window.simMap = false; // the view of the world; the camera's images are drawn all the same
     document.getElementById("b-start").click();
   }, { c });
   const t0 = Date.now();
-  const timeoutMs = (c.timeoutS ?? c.seconds * 60 + 120) * 1000;
+  const timeoutMs = (c.timeoutS ?? c.seconds * 120 + 120) * 1000;
+  const stallMs = (c.stallS ?? 300) * 1000;
+  let lastFrames = null, lastFrameAt = t0;
   // Poll for the result; log progress now and then, and say how far a case
   // got when it times out.
   const state = () =>
@@ -152,6 +158,11 @@ async function runCaseIn(browser, c) {
     const where = `sim t ${st.t?.toFixed(1) ?? "–"} s, ${st.frames ?? "–"} frames, status ${JSON.stringify(st.status)}`;
     const errs = [...errors, ...consoleErrors.map((e) => `console: ${e}`)].map((e) => `; ${e}`).join("").slice(0, 600);
     if (Date.now() - t0 > timeoutMs) throw new Error(`timed out after ${(timeoutMs / 1000).toFixed(0)} s at ${where}${errs}`);
+    if (st.frames !== lastFrames) {
+      lastFrames = st.frames;
+      lastFrameAt = Date.now();
+    }
+    if (Date.now() - lastFrameAt > stallMs) throw new Error(`no new frame for ${(stallMs / 1000).toFixed(0)} s at ${where}${errs}`);
     if (Date.now() - lastLog > 120000) {
       console.error(`  ${c.name}: ${((Date.now() - t0) / 1000).toFixed(0)} s, ${where}${errs}`);
       lastLog = Date.now();
@@ -272,6 +283,10 @@ if (markdownFile) await appendFile(markdownFile, md + "\n");
 if (outFile) await writeFile(outFile, JSON.stringify(Object.fromEntries(results.map((r) => [r.name, r])), null, 2) + "\n");
 const failed = rows.filter(({ v }) => !v.ok);
 if (failed.length) {
-  console.error(`regressed: ${failed.map(({ r }) => r.name).join(", ")}`);
+  // A run that did not finish says nothing about the numbers.
+  const names = (rows) => rows.map(({ r }) => r.name).join(", ");
+  const unfinished = failed.filter(({ r }) => r.error), regressed = failed.filter(({ r }) => !r.error);
+  if (unfinished.length) console.error(`did not finish: ${names(unfinished)}`);
+  if (regressed.length) console.error(`regressed: ${names(regressed)}`);
   process.exit(1);
 }

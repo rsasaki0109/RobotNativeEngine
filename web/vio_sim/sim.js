@@ -439,8 +439,12 @@ function resizeMap() {
 new ResizeObserver(resizeMap).observe($("map"));
 
 (function frame() {
-  orbit.update();
-  map.render(scene, view);
+  // The benchmark (bench/run.mjs) sets window.simMap to false: nobody looks, and without a GPU
+  // this view takes most of the time.
+  if (window.simMap !== false) {
+    orbit.update();
+    map.render(scene, view);
+  }
   requestAnimationFrame(frame);
 })();
 
