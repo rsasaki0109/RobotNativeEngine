@@ -17,6 +17,12 @@ const MARGIN_M: f64 = 200.0;
 /// A metre on the carriageway costs as much as this many on a sidewalk, so
 /// the robot walks this far around to a crossing.
 const CARRIAGEWAY_COST: f64 = 20.0;
+/// How far from the curb the robot walks where the pavement is that wide,
+/// meters: PLATEAU's roads often end 3 m from the curb while the pavement
+/// goes on to the buildings.
+const INWARD_M: f64 = 3.5;
+/// How far from the way chosen on PLATEAU's roads it may move inward, meters.
+const INWARD_REACH_M: f64 = 6.0;
 /// Vehicle lanes on either side of the carriageway's middle, meters.
 const LANE_M: f64 = 2.2;
 /// The second lane from the middle, meters.
@@ -159,9 +165,27 @@ impl Ways {
             };
             Some(ground + 1.5 * (1.8 - clearance).max(0.0))
         };
-        let route = through(waypoints, 0.45, |ends| grid.leg(ends, &on_foot, &foot_cost));
+        // Which streets and crossings first, on PLATEAU's roads; then where
+        // on their pavements.
+        let streetwise = through(waypoints, 0.45, |ends| grid.leg(ends, &on_foot, &foot_cost));
+        let along = near(&streetwise, INWARD_REACH_M);
+        let route = through(waypoints, 0.6, |ends| {
+            grid.leg(ends, &on_foot, &|q, clearance| {
+                if clearance < WALL_M {
+                    return None;
+                }
+                let ground = match streets.surface(q.0, q.1) {
+                    Surface::Sidewalk | Surface::Off => 1.0 + curb_cost(streets.curb_m(q.0, q.1)),
+                    Surface::Crossing | Surface::Narrow => 1.3,
+                    Surface::Carriageway => CARRIAGEWAY_COST,
+                };
+                let astray = if along.contains(&key(q)) { 0.0 } else { 6.0 };
+                Some(ground + astray + 1.5 * (1.6 - clearance).max(0.0))
+            })
+        });
         // The crowd's other sidewalk: the same way, but off the robot's.
-        let taken = near(&route, 4.0);
+        let mut taken = near(&streetwise, 4.0);
+        taken.extend(near(&route, 4.0));
         let other = through(waypoints, 0.45, |ends| {
             grid.leg(ends, &on_foot, &|q, c| {
                 foot_cost(q, c).map(|v| v + if taken.contains(&key(q)) { 6.0 } else { 0.0 })
@@ -309,6 +333,19 @@ impl Ways {
         self.drive.beside(s_m, lateral)
     }
 
+    /// What share of the robot's way on pavements keeps 1.5 m from the curb,
+    /// percent, for the report.
+    pub(crate) fn off_the_curb(&self) -> f64 {
+        let line = &self.walks[0].line;
+        let curbs: Vec<f64> = (0..line.length_m() as usize)
+            .map(|k| line.beside(k as f64, 0.0))
+            .filter(|&(x, y, _)| matches!(self.surface((x, y)), Surface::Sidewalk | Surface::Off))
+            .map(|(x, y, _)| self.streets.curb_m(x, y))
+            .collect();
+        let off = curbs.iter().filter(|&&m| m >= 1.5).count();
+        100.0 * off as f64 / curbs.len().max(1) as f64
+    }
+
     /// What share of the route is on each surface, for the report.
     pub(crate) fn shares(&self) -> [(&'static str, f64); 5] {
         let line = &self.walks[0].line;
@@ -324,7 +361,7 @@ impl Ways {
             ("crossings", share(1)),
             ("carriageway", share(2)),
             ("roads without sidewalks", share(3)),
-            ("plazas and passages", share(4)),
+            ("pavements and plazas off the road areas", share(4)),
         ]
     }
 }
@@ -344,6 +381,12 @@ fn through(
         }
     }
     out
+}
+
+/// What a metre `curb_m` from the curb costs on top: not along it, where the
+/// poles stand, and further in where there is room.
+fn curb_cost(curb_m: f64) -> f64 {
+    2.0 * (1.2 - curb_m).max(0.0) + 0.3 * (INWARD_M - curb_m).max(0.0)
 }
 
 /// A point's metre square.
@@ -604,6 +647,15 @@ mod tests {
                 vec![(60.0, 0.0), (100.0, 0.0)]
             ]
         );
+    }
+
+    #[test]
+    fn the_robot_walks_further_in_where_the_pavement_is_wide() {
+        assert!(curb_cost(0.5) > curb_cost(1.5) + 1.0);
+        assert!(curb_cost(1.5) > curb_cost(3.0));
+        assert_eq!(curb_cost(INWARD_M), curb_cost(10.0));
+        // Never worth stepping onto the carriageway.
+        assert!(1.0 + curb_cost(0.0) < CARRIAGEWAY_COST);
     }
 
     #[test]

@@ -39,6 +39,8 @@ pub(crate) struct Streets {
     wide: Vec<bool>,
     /// Distance from the nearest intersection, meters.
     from_junction: Vec<f32>,
+    /// Distance from the nearest carriageway or crossing, meters.
+    from_curb: Vec<f32>,
     /// Where people cross: the zebra crossings and the scramble crossing.
     crossing: Vec<bool>,
     /// The zebra crossings' bars, end to end.
@@ -78,10 +80,14 @@ impl Streets {
         let distance = distance_outside(&road, nx, ny);
         let half_width = (WIDE_ROAD_M / 2.0) as f32;
         let reach = (WIDE_ROAD_M / CELL_M) as usize;
-        let wide = max_filter(&distance, nx, ny, reach)
+        let wide: Vec<bool> = max_filter(&distance, nx, ny, reach)
             .iter()
             .map(|&d| d >= half_width)
             .collect();
+        let up_the_curb: Vec<bool> = (0..nx * ny)
+            .map(|k| !(road[k] && wide[k] && f64::from(distance[k]) >= SIDEWALK_M))
+            .collect();
+        let from_curb = distance_outside(&up_the_curb, nx, ny);
         let mut streets = Self {
             origin: (x0, y0),
             nx,
@@ -90,6 +96,7 @@ impl Streets {
             distance,
             wide,
             from_junction,
+            from_curb,
             crossing: vec![false; nx * ny],
             bars: Vec::new(),
             scramble_corners: None,
@@ -220,6 +227,14 @@ impl Streets {
     /// How far a point is inside the roads, meters (zero outside).
     pub(crate) fn depth_m(&self, x: f64, y: f64) -> f64 {
         self.nearest(x, y).map_or(0.0, |(i, j)| self.at(i, j).1)
+    }
+
+    /// How far a point off the carriageways and crossings is from the
+    /// nearest, meters (zero on them).
+    pub(crate) fn curb_m(&self, x: f64, y: f64) -> f64 {
+        self.nearest(x, y).map_or(f64::INFINITY, |(i, j)| {
+            f64::from(self.from_curb[j * self.nx + i])
+        })
     }
 
     /// Whether a node is on a road, its distance from outside the roads,
