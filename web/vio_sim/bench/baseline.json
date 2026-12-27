@@ -90,14 +90,14 @@
     "scale": 0.9773
   },
   "room-turns-phone-app": {
-    "ate": 0.1162,
+    "ate": 0.1326,
     "resets": 0,
-    "scale": 1.0786
+    "scale": 1.0792
   },
   "street-crowd-phone-app": {
-    "ate": 0.3239,
+    "ate": 0.2028,
     "resets": 0,
-    "scale": 1.1561
+    "scale": 1.151
   },
   "drjohnson-walk": {
     "ate": 0.0693,
