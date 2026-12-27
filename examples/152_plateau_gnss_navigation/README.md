@@ -340,22 +340,24 @@ max error):
 
 | Area | Condition | Hybrid: goal | RMSE | Max | Factor graph: goal | RMSE | Max |
 |------|-----------|--------------|------|-----|--------------------|------|-----|
-| Shibuya | clear | 3/3 | 0.31 / 0.35 m | 4.8 m | 3/3 | 0.06 / 0.13 m | 1.7 m |
-| Shibuya | crowd | 3/3 | 0.10 / 0.14 m | 1.7 m | 3/3 | 0.45 / 0.67 m | 7.0 m |
-| Shibuya | crowd + rain | 3/3 | 0.43 / 1.80 m | 10.0 m | 3/3 | 0.29 / 0.51 m | 5.0 m |
-| Shibuya | glass from 20 m | 3/3 | 0.13 / 0.27 m | 3.0 m | 3/3 | 0.07 / 0.36 m | 3.1 m |
-| Nishi-Shinjuku | clear | 3/3 | 1.58 / 1.59 m | 9.0 m | 3/3 | 0.68 / 0.75 m | 5.4 m |
-| Nishi-Shinjuku | crowd | 3/3 | 1.14 / 1.35 m | 7.1 m | 3/3 | 0.76 / 1.00 m | 6.8 m |
-| Nishi-Shinjuku | crowd + rain | 3/3 | 1.39 / 1.66 m | 9.1 m | 3/3 | 0.86 / 5.86 m | 26.1 m |
-| Nishi-Shinjuku | glass from 20 m | 3/3 | 1.13 / 1.37 m | 9.5 m | 3/3 | 0.64 / 0.71 m | 6.1 m |
+| Shibuya | clear | 3/3 | 0.05 / 0.19 m | 0.8 m | 3/3 | 0.02 / 0.02 m | 0.2 m |
+| Shibuya | crowd | 3/3 | 0.13 / 0.43 m | 3.1 m | 3/3 | 0.03 / 0.07 m | 1.1 m |
+| Shibuya | crowd + rain | 3/3 | 0.08 / 0.14 m | 1.3 m | 3/3 | 0.03 / 0.04 m | 0.6 m |
+| Shibuya | glass from 20 m | 3/3 | 0.09 / 0.12 m | 1.3 m | 3/3 | 0.03 / 0.03 m | 0.2 m |
+| Nishi-Shinjuku | clear | 3/3 | 0.04 / 0.07 m | 0.9 m | 3/3 | 0.12 / 0.45 m | 5.6 m |
+| Nishi-Shinjuku | crowd | 3/3 | 0.07 / 0.10 m | 1.0 m | 3/3 | 0.05 / 0.07 m | 0.8 m |
+| Nishi-Shinjuku | crowd + rain | 3/3 | 0.11 / 0.13 m | 1.3 m | 3/3 | 0.08 / 0.31 m | 4.3 m |
+| Nishi-Shinjuku | glass from 20 m | 3/3 | 0.06 / 0.09 m | 1.3 m | 3/3 | 0.27 / 0.35 m | 3.6 m |
 
-RTK fixed rises from 37–60 % to 68–89 % of the time in Shibuya and from
-28–37 % to 49–59 % in Nishi-Shinjuku, and the time without any solution
-drops from 7–10 % to 2–3 % and from 35–37 % to 17–20 %. Both localizers
-reach the goal in all 48 runs; the hybrid's Nishi-Shinjuku crowd failure
-is gone. Most medians improve; the hybrid in clear Nishi-Shinjuku does
-not (1.58 m, with one 42 s dead-reckoning stretch), and one factor-graph rain run there has a 26 m excursion
-before a fix pulls it back.
+RTK fixed rises from 32–50 % to 68–89 % of the time in Shibuya and from
+25–33 % to 46–60 % in Nishi-Shinjuku, and the time without any solution
+drops from 13–17 % to 1–2 % and from 37–40 % to 18–20 %. Both localizers
+reach the goal in all 48 runs. The hybrid gains most in Nishi-Shinjuku, where
+its medians fall from 0.18–0.26 m to 0.04–0.11 m; the factor graph's glass
+canyon there does not improve (0.27 m against 0.14 m), and excursions of
+4–6 m remain in its clear and rain runs. At rush hour in Nishi-Shinjuku the
+planar hybrid now arrives in all three runs, but stands for minutes in one of
+them (355 s of dead reckoning, 4.1 m RMSE).
 
 The first BeiDou runs found a factor-graph failure (2 of 3 Nishi-Shinjuku
 crowd and crowd + rain runs, up to 590 m off). Along a street that
