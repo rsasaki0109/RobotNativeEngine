@@ -59,6 +59,29 @@ pub struct OccupancyGrid {
     log_odds: Vec<i16>,
 }
 
+/// The least raw [`OccupancyGrid::log_odds`] that come to a probability for which `enough` holds,
+/// which then holds for all greater ones; `None` when it does for none. For telling many cells
+/// apart without an exponential for each.
+pub fn least_log_odds(enough: impl Fn(f64) -> bool) -> Option<i16> {
+    let end = i32::from(i16::MAX) + 1;
+    let (mut low, mut high) = (i32::from(i16::MIN), end);
+    while low < high {
+        let middle = (low + high).div_euclid(2);
+        if enough(probability_of(middle as i16)) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    (low < end).then_some(low as i16)
+}
+
+/// The probability that raw log-odds come to.
+fn probability_of(log_odds: i16) -> f64 {
+    let odds = (log_odds as f64 / LOG_ODDS_SCALE).exp();
+    odds / (1.0 + odds)
+}
+
 impl OccupancyGrid {
     /// Creates an unknown grid whose cell `(0, 0)` center sits at `origin`.
     pub fn new(
@@ -338,9 +361,7 @@ impl OccupancyGrid {
     }
 
     fn probability_at_index(&self, index: usize) -> f64 {
-        let log_odds = self.log_odds[index] as f64 / LOG_ODDS_SCALE;
-        let odds = log_odds.exp();
-        odds / (1.0 + odds)
+        probability_of(self.log_odds[index])
     }
 
     fn world_to_grid_continuous(&self, point_m: Vec3) -> (f64, f64) {

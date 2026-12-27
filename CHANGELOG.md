@@ -611,6 +611,11 @@ All notable changes to Robot Native Engine are documented in this file. New entr
   benchmark has a new baseline.
 - `rne_wbc`: bounded solves try block pivoting before the one-at-a-time active
   set, reaching the same unique optimum in fewer factorizations.
+- `Costmap` and `LikelihoodField` are built several times faster, with the same values:
+  both share `rne_nav::obstacle_distances`, which computes only the part of the grid
+  around its obstacles, and `least_log_odds`, which tells occupied cells apart without
+  an exponential for each. The robot in `web/robot_sim` drives exactly as before and
+  takes 35 % less computing in the browser when nobody is around.
 
 ### Fixed
 
@@ -847,6 +852,10 @@ All notable changes to Robot Native Engine are documented in this file. New entr
   page's script has loaded now starts the run once it has.
 - `web/vio_sim/build.sh` skips a wasm-opt older than binaryen 110, whose output
   failed to start ("WebAssembly.Table.grow(): failed to grow table").
+- `web/robot_sim`: the robot no longer takes a table for looked at when it has only seen the floor under it; it finds the
+  cup on the dining table in 57 s on average instead of 77 s.
+- `web/robot_sim`: tidying up, the robot takes another free place when it finds no way to the first, instead of driving
+  around it for minutes.
 
 ## [0.4.2] - 2026-12-14
 
