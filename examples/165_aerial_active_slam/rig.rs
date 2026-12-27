@@ -55,11 +55,13 @@ const GYRO_NOISE: f64 = 0.000_282;
 /// How fast visloc-rs is told its biases may wander (per root second):
 /// hardly, for they do not.
 const ACCEL_BIAS_WALK: f64 = 1e-5;
-const GYRO_BIAS_WALK: f64 = 1e-6;
+const GYRO_BIAS_WALK: f64 = 1e-7;
 /// The drone rests on its pad with the IMU on this long before the first
-/// image (0.6 s): visloc-rs levels its first pose with the mean of 0.5 s.
-/// One sample is 0.1 to 0.3 degrees off, and so is the map from then on.
-const REST_TICKS: u64 = 120;
+/// image (10.1 s): visloc-rs levels its first pose and takes the biases from
+/// the mean of 10 s. With 0.5 s the gyro's bias is good to 3e-5 rad/s only,
+/// and the heading turns by 0.4 degrees in a flight of 240 s.
+const REST_TICKS: u64 = 2020;
+pub(crate) const REST_S: f64 = REST_TICKS as f64 * IMU_DT_S;
 const GRAVITY: f64 = 9.81;
 
 /// The drone's camera as the planner sees it.
