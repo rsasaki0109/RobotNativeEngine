@@ -253,6 +253,17 @@ fn asked_range(link: &str, lower: f64, upper: f64) -> (f64, f64) {
     }
 }
 
+/// Lets the walk take the ankles to their ends. A sole that tips over the edge
+/// of a board does so; holding the ankle off from there, before all else, would
+/// cost the balance, and the ankle's own stop does it anyway.
+fn free_ankles(body: &mut Body) {
+    for (joint, range) in body.joints.iter().zip(&mut body.ranges) {
+        if joint.contains("ankle") {
+            (range.lower, range.upper) = (-ANY_RAD, ANY_RAD);
+        }
+    }
+}
+
 /// Gives the joints their motors' rotors, in the simulation and in the robot's
 /// own idea of itself.
 fn give_rotors(sim: &mut UrdfSceneSim, body: &mut Body, joints: &[String]) {
@@ -434,14 +445,7 @@ impl Arm {
         let lever = inertia.center_of_mass_m;
         let stance = Stance::new(&body.model, torque_nm.clone());
         body.torque_limit_nm = torque_nm;
-        for (joint, range) in body.joints.iter().zip(&mut body.ranges) {
-            // A sole that tips over the edge of a board takes the ankle to its
-            // end. Holding it off from there, before all else, would cost the
-            // balance; the ankle's own stop does it.
-            if joint.contains("ankle") {
-                (range.lower, range.upper) = (-ANY_RAD, ANY_RAD);
-            }
-        }
+        free_ankles(&mut body);
         let mut arm = Self {
             sim,
             body,
