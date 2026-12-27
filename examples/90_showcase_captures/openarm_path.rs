@@ -1,23 +1,61 @@
-//! Cartesian arm paths for the OpenArm showcase.
+//! Cartesian arm paths and gravity feed-forward for the OpenArm showcase.
 //!
-//! The keyposes are inverse-kinematics solutions that put each gripper where
-//! it must be: over the block, on it, at the relay point, on the pad. Blending
-//! straight between them in *joint* space moved the hands along whatever arc
-//! the seven joints happened to trace, swung elbows up and out, and reached
-//! across the torso on the way. Here only the keyposes' gripper poses are kept.
-//! The gripper moves between them in a straight line (position) and a slerp
-//! (orientation) on a smooth time profile, and every control step is solved by
-//! damped least squares, warm-started from the step before, with the arm's
-//! spare degree of freedom pulled toward a hanging, elbow-down posture.
+//! Every waypoint says where the point between the fingertips is and which way
+//! the gripper faces. The gripper moves between waypoints in a straight line on
+//! a smooth time profile, and every control step is solved by damped least
+//! squares, warm-started from the step before, with the arm's spare degree of
+//! freedom pulled toward a posture with the elbow hanging beside the body.
+//!
+//! The facing is interpolated as yaw and pitch, never as a general rotation, so
+//! the fingers stay level and what they hold stays upright all the way.
 
 use anyhow::{Context, Result};
 use rne_ai::UrdfSceneSim;
 use rne_ecs::Entity;
 use rne_math::{Quat, Vec3};
+use rne_physics::{RigidBody, RigidBodyInertia};
 use rne_robot::{KinematicModel, Robot};
+use std::f64::consts::PI;
 
-/// The seven arm joints solved here; the finger joints follow the keyposes.
+/// The seven arm joints solved here; the two finger joints follow the waypoints.
 pub(crate) const ARM_JOINTS: usize = 7;
+
+/// How far the grip point, between the fingertips, is from the gripper link's
+/// origin along the direction the gripper faces. A cylinder centred there sits
+/// in the hooks of both fingers.
+const GRIP_DEPTH_M: f64 = 0.145;
+
+const GRAVITY_M_S2: f64 = 9.81;
+
+/// Where one gripper is at `step`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Waypoint {
+    pub(crate) step: u64,
+    /// The point between the fingertips, in the world.
+    pub(crate) grip_m: [f64; 3],
+    /// Facing: 0 is straight out over the bench (+z), positive turns toward +x.
+    pub(crate) yaw_rad: f64,
+    /// Opening of each finger from closed.
+    pub(crate) finger_rad: f64,
+}
+
+/// Both grippers face this far below level.
+const PITCH_RAD: f64 = -0.10;
+
+impl Waypoint {
+    /// The gripper link's pose: it faces along its own -z, its x is up, and the
+    /// fingers open along its y, which stays level.
+    fn pose(grip: Vec3, yaw_rad: f64) -> GripperPose {
+        // Half a turn about x + y puts the link's x up, its y along +x and its -z
+        // along +z.
+        let level = Quat::from_axis_angle(Vec3::new(1.0, 1.0, 0.0).normalize(), PI);
+        let turn = Quat::from_rotation_y(yaw_rad) * Quat::from_rotation_x(-PITCH_RAD);
+        GripperPose {
+            position: grip - turn * Vec3::Z * GRIP_DEPTH_M,
+            rotation: (turn * level).normalize(),
+        }
+    }
+}
 
 /// One arm's kinematics, gripper link and preferred posture.
 pub(crate) struct ArmSolver {
@@ -25,6 +63,8 @@ pub(crate) struct ArmSolver {
     gripper: Entity,
     limits: Vec<(f64, f64)>,
     rest: [f64; ARM_JOINTS],
+    /// Every link's entity, mass and centre of mass in the link's frame.
+    masses: Vec<(Entity, f64, Vec3)>,
 }
 
 /// A gripper pose: position and orientation in the world.
@@ -64,12 +104,35 @@ impl ArmSolver {
             .take(ARM_JOINTS)
             .map(|limit| (limit.lower, limit.upper))
             .collect();
+        let masses = (0..model.link_count())
+            .filter_map(|index| {
+                let entity = model.link_entity(index)?;
+                let body = sim.world().get::<RigidBody>(entity)?;
+                let inertia = sim.world().get::<RigidBodyInertia>(entity)?;
+                Some((entity, body.mass_kg, inertia.center_of_mass_local_m))
+            })
+            .collect();
         Ok(Self {
             model,
             gripper,
             limits,
             rest,
+            masses,
         })
+    }
+
+    /// The effort each joint of the arm needs to hold it still at `pose`. The
+    /// fingers' own weight is left out.
+    pub(crate) fn gravity_effort_nm(&self, pose: &[f64; 9]) -> Result<[f64; 9]> {
+        let q = self.full(&std::array::from_fn(|joint| pose[joint]));
+        let mut effort = [0.0; 9];
+        for &(link, mass_kg, com) in &self.masses {
+            let jacobian = self.model.jacobian(&q, link, com)?;
+            for (joint, value) in effort.iter_mut().take(ARM_JOINTS).enumerate() {
+                *value += jacobian.get(1, joint) * mass_kg * GRAVITY_M_S2;
+            }
+        }
+        Ok(effort)
     }
 
     fn full(&self, q: &[f64; ARM_JOINTS]) -> Vec<f64> {
@@ -188,45 +251,50 @@ fn solve6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
     Some(x)
 }
 
-/// Every step's nine joint targets for one arm: the gripper glides between
-/// the keyposes' gripper poses on `ease`, solved by IK from the step before;
-/// the two finger targets blend between the keyposes' finger values.
+/// Every step's nine joint targets for one arm. `finger_sign` is the direction
+/// in which this arm's finger joints open. Fails if a waypoint is out of reach.
 pub(crate) fn plan_arm(
     solver: &ArmSolver,
-    keyframes: &[(u64, [f64; 9])],
+    waypoints: &[Waypoint],
     steps: u64,
+    finger_sign: f64,
     ease: impl Fn(f64) -> f64,
 ) -> Result<Vec<[f64; 9]>> {
-    let arm = |pose: &[f64; 9]| -> [f64; ARM_JOINTS] { std::array::from_fn(|k| pose[k]) };
-    let targets: Vec<GripperPose> = keyframes
-        .iter()
-        .map(|(_, pose)| solver.gripper_pose(&arm(pose)))
-        .collect::<Result<_>>()?;
-    let mut q = arm(&keyframes[0].1);
+    let mut q = solver.rest;
     let mut plan = Vec::with_capacity(steps as usize + 1);
     for step in 0..=steps {
-        let segment = keyframes
-            .windows(2)
-            .position(|window| step <= window[1].0)
-            .unwrap_or(keyframes.len() - 2);
-        let (start, end) = (keyframes[segment], keyframes[segment + 1]);
-        let alpha = if end.0 > start.0 {
-            ease((step.saturating_sub(start.0)) as f64 / (end.0 - start.0) as f64)
+        let next = waypoints
+            .iter()
+            .position(|waypoint| step <= waypoint.step)
+            .unwrap_or(waypoints.len() - 1);
+        let (start, end) = (waypoints[next.saturating_sub(1)], waypoints[next]);
+        let alpha = if end.step > start.step {
+            ease((step.saturating_sub(start.step)) as f64 / (end.step - start.step) as f64)
         } else {
             1.0
         };
-        let (from, to) = (targets[segment], targets[segment + 1]);
-        let target = GripperPose {
-            position: from.position + (to.position - from.position) * alpha,
-            rotation: from.rotation.slerp(to.rotation, alpha).normalize(),
-        };
-        q = solver.solve(target, q)?;
-        let mut pose = [0.0; 9];
-        pose[..ARM_JOINTS].copy_from_slice(&q);
-        for (finger, value) in pose.iter_mut().enumerate().skip(ARM_JOINTS) {
-            *value = start.1[finger] + (end.1[finger] - start.1[finger]) * alpha;
+        let blend = |from: f64, to: f64| from + (to - from) * alpha;
+        let grip = Vec3::from_array(std::array::from_fn(|axis| {
+            blend(start.grip_m[axis], end.grip_m[axis])
+        }));
+        let target = Waypoint::pose(grip, blend(start.yaw_rad, end.yaw_rad));
+        // The first solve starts from the rest posture, not from a neighbour.
+        for _ in 0..if step == 0 { 10 } else { 1 } {
+            q = solver.solve(target, q)?;
         }
-        plan.push(pose);
+        let miss_m = (solver.gripper_pose(&q)?.position - target.position).length();
+        anyhow::ensure!(
+            miss_m < 2e-3,
+            "OpenArm step {step}: grip point {grip} is {miss_m:.4} m out of reach"
+        );
+        let finger = finger_sign * blend(start.finger_rad, end.finger_rad);
+        plan.push(std::array::from_fn(|joint| {
+            if joint < ARM_JOINTS {
+                q[joint]
+            } else {
+                finger
+            }
+        }));
     }
     Ok(plan)
 }

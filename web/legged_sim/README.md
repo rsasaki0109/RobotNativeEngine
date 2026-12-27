@@ -1,0 +1,378 @@
+# Legged robot simulator
+
+A browser page, on Pages at
+<https://rsasaki0109.github.io/RobotNativeEngine/legged_sim/>, with a Unitree
+Go2 on slopes, steps, stairs and bumps. It walks with RNE's feedback trot in
+RNE's own contact physics. You drive it, push it, change its gait and the
+ground, and see where it falls. In the house it finds its own way with a LiDAR.
+Or your own program walks it or finds the way, from its sensors alone. Nothing is installed or downloaded at run time.
+
+## What runs
+
+One WebAssembly module, `sim/` (Rust), steps the robot in a worker
+(`worker.js`); the page (`app.js`, three.js) draws it and passes on the controls. In Node, 10 s of walking take
+about 0.3 s.
+
+- **Physics:** `rne_locomotion`'s `QuadrupedTerrainSim` at 500 Hz: the Go2's
+  articulated body (16.087 kg) with hard contacts and an exact friction cone.
+  The robot moves only by its 12 joint motors, within their torque limits, and
+  holds the ground only by friction. Its body, hips and thighs touch the ground
+  too, so it can lie on it after a fall.
+- **Gait:** `rne_locomotion`'s `TrotController::update_on_seen_ground`. Diagonal pairs
+  of legs step in turn, and each foot lands where it catches the difference between
+  the speed asked for and the speed measured. The body leans with the slope its feet
+  have found, a foot that meets the ground early stands there, and one that
+  finds none reaches down for it. Pushed while it stands, it steps. It lands beside an edge instead of on
+  it, up to 10 cm ahead or behind, keeps to that place when its speed changes, and lifts its feet over the highest
+  ground on their way.
+- **What the gait knows** (`sim/src/sight.rs`): only what the robot's sensors tell, with their noise. Its speed and
+  lean come from the legs and the IMU (`odometry.rs`). The LiDAR's points near the feet make a map of
+  heights in 4 cm cells that moves along with the body, and each twentieth of a second of points is laid on it,
+  since a foot that slips takes the odometry along. Walls do not count for that: from another height other
+  points of them are seen. Just after landing a foot may still slide, and does not count for the speed. Whether a foot is loaded is the contacts' own word. The page
+  can switch the look at the ground off.
+- **Courses** (`sim/src/course.rs`): 20 × 8 m height fields, sampled every 4 cm,
+  so a riser slopes over 4 cm. The robot starts 15 m from the finish. The bumps
+  have 20 shapes to choose from. The house has rooms on two floors, joined by five
+  stairs and by a ramp, and boxes that stand elsewhere for each of 20 seeds.
+- **Falls:** it has fallen when it leans more than 57° or its body is less than
+  12 cm above the ground. Its joints then go limp until you let it [get up](#getting-up).
+
+The same settings give the same run. The page keeps the course, its difficulty
+and the friction in its address, so a link opens the same course.
+
+## What the built-in gait can do
+
+How many of twelve starts, up to 30 cm apart, reach the finish without a fall in
+1.5 times what the speed would need, with the usual gait and a friction of 0.8. After the slash, without
+looking at the ground:
+
+| Course | 0.3 m/s | 0.5 m/s | 0.7 m/s | 0.9 m/s |
+| --- | --- | --- | --- | --- |
+| Bumps, 14 cm (the highest) | 12 / 12 | 12 / 12 | 12 / 12 | 12 / 12 |
+| Slope, 20° (the steepest) | 12 / 12 | 12 / 12 | 12 / 12 | 12 / 12 |
+| Steps, 8 cm | 12 / 12 | 12 / 12 | 12 / 12 | 12 / 12 |
+| Stairs, 8 cm | 12 / 12 | 12 / 12 | 12 / 12 | 12 / 11 |
+| Steps, 10 cm | 12 / 0 | 12 / 5 | 12 / 1 | 11 / 2 |
+| Stairs, 10 cm | 12 / 1 | 12 / 10 | 12 / 3 | 11 / 2 |
+| Steps, 12 cm (the highest) | 12 / 0 | 12 / 0 | 12 / 0 | 12 / 0 |
+| Stairs, 12 cm (the highest) | 11 / 0 | 11 / 0 | 12 / 0 | 10 / 0 |
+
+Of 96 other starts on the stairs of 12 cm it walks 88, 92 and 90 to the finish at 0.3, 0.5 and 0.7 m/s, and of 96 it
+walks 76 at 0.9. There it also falls now and then on 10 cm, in 3 of 192 runs on the steps and the stairs. It falls mostly on the
+way up, when a foot stands on an edge and slips off.
+At 1 m/s it went up the slope of 20° in 47 of 48 runs.
+
+It lifts its feet 10 cm, and higher over steps it sees. At 0.5 m/s it withstood
+pushes of 15 N·s from the side (0.1 s long) from each of five starts, and from two of them 20; standing, it fell at 20.
+
+## Getting up
+
+After a fall it gets up by its own 12 motors, within their torque limits, and by its IMU, joints and foot forces
+alone (`sim/src/get_up.rs`):
+
+1. It folds its legs and waits until it lies still.
+2. If it does not lie on its belly, it rolls over the side it leans to: the legs swing over the body, press on the
+   ground behind its back and turn it over in under two seconds. The poses were found by a search in the simulation.
+3. It pushes itself up, on a slope of more than 11 degrees with its feet downhill of the middle to keep the weight above them, and counts as standing when it is upright and its feet carry its weight.
+
+If that fails it tries again, over the other side. After five tries the simulator sets it on its
+feet, and the page says so.
+
+The legs could pass through each other and through the body here, as the robot does not touch itself. So the motion was chosen
+to keep them apart: between the middle lines of two legs, or of a leg and the body's box, there are always at least 3.5 cm (a test
+holds it to that). Only as it folds its legs out of the pose it fell in may they cross.
+
+**Throw it down** on the page drops it limp from 45 cm, turned any way. How often it then got up by itself:
+
+| Where, 100 throws each | Up by itself | Still up 2 s later | Time |
+| --- | --- | --- | --- |
+| level ground | 100 | 100 | 4.5 s |
+| level ground, slippery (friction 0.25) | 100 | 100 | 4.5 s |
+| bumps of 14 cm | 100 | 100 | 4.6 s |
+| slope of 12° | 100 | 100 | 5.6 s |
+| slope of 20° | 100 | 100 | 5.4 s |
+| stairs of 8 cm | 100 | 100 | 5.0 s |
+| stairs of 12 cm | 92 | 97 | 6.8 s |
+| beside a wall in the house | 99 | 100 | 5.1 s |
+| beside a box in the house | 99 | 99 | 4.8 s |
+
+The second count includes the throws after which it was set on its feet. The longest took 15 s.
+
+It has no map of the ground when it stands up, and looks around while it stands. Sent straight off in any direction from
+the middle of the stairs, it can fall again.
+
+Looking costs little: a second of walking takes about 0.03 s to compute, against 0.01 s without the LiDAR. Only rays
+that can end near the feet are cast.
+
+## Finding its own way
+
+In the house, click the floor or the map and the robot walks there, or let it go to the
+far room upstairs. Click several places and it goes on a round, see [below](#a-round-and-falls). Nobody tells it where it is or what the house looks like.
+
+- **Sensors** (`sim/src/lidar.rs`): a Livox Mid-360's scan pattern from `rne_sensor`, on the back
+  and tilted 25° forward to see the ground ahead of the feet. A third of the sensor's points
+  are cast, one by one while the body sways, with 1 cm of noise. The IMU, joints and foot forces
+  are those your own gait gets.
+- **Where it is** (`odometry.rs`, `nav.rs`): the legs' and the IMU's speed, added up. The lean
+  comes from the gyro, corrected where gravity and the legs' speed disagree. `rne_slam`'s
+  `Slam2d` then matches the walls, 1 to 1.7 m above the floor.
+- **The ground:** a map of heights in 5 cm cells. Each frame is laid on what was mapped before.
+- **The way:** `rne_nav`'s costmap and planner, once a second. A rise of more than 11 cm
+  within 20 cm is an obstacle, and what it has not seen yet is worth a try. Over steps it goes at
+  most 0.4 m/s. If it finds no way it forgets the map further off and looks
+  once more before it gives up.
+
+- **What moves** (`movers.rs`): a group of points that stands apart, is no larger than a person and
+  is seen to move. It is kept off the map, which also forgets what is no longer there. The way goes around it
+  and where it will be in a second. The robot slows or stops for what would come within 70 cm in
+  the next two seconds, and waits rather than walk more than 3 m further. On stairs of more than 8 cm it always waits.
+
+It keeps to its path unless another one is clearly better, so that it does not swerve before the stairs.
+
+From the start to the far room upstairs, with other arrangements of the boxes and other starts, at 0.5 and at 1 m/s:
+
+| Stairs | Arrived without a fall | Mean time, 0.5 · 1 m/s |
+| --- | --- | --- |
+| 2 cm | 16/16 · 16/16 | 39 · 22 s |
+| 6 cm | 16/16 · 16/16 | 40 · 25 s |
+| 8 cm | 24/24 · 48/48 | 41 · 26 s |
+| 10 cm | 48/48 · 48/48 | 41 · 26 s |
+| 12 cm | 120/120 · 118/120, by the ramp | 53 · 36 s |
+
+In one of the runs that failed it fell, in the other it took a way for closed and gave up.
+It climbs stairs up to 10 cm, and takes the ramp instead of those of 12 cm. By the stairs it would be there in 41 and 27 s,
+but it fell in 6 of 240 such runs, against 1 of 240 by the ramp.
+It stopped 11 to 28 cm from the goal on average, mostly by the error of its position. With your own gait connected,
+navigation steers that one instead. The simulation runs 3 to 5 times as fast as real time
+here in Node, against about 25 to 30 times on the other courses.
+
+### A round, and falls
+
+Places clicked one after the other are visited in that order (`sim/src/round.rs`), up to 20 of them; with **Clicks
+add to the round** off, a click sends it straight there instead. The page lists each place and how it went:
+
+- A place it finds no way to, or gets no nearer to, is left out, with the reason, and it goes on to the next.
+- When it falls it lies for two seconds, gets up and goes on. After three falls on the way to
+  one place it leaves that one out.
+
+It slides up to a metre or two while it falls, and its legs cannot tell how far. The gyro still tells how it turned. So it
+looks around for half a second and searches the pose around the place of the fall at which the walls fit its map
+best, takes the height from the flat ground there, and maps the nearest 1.5 m anew. After that it is as sure of its place
+as before the fall. It [gets up by itself](#getting-up); where it cannot, the simulator puts it on its feet where it lies, or up to 60 cm
+beside that if it lies against a wall or a box.
+
+Pushed over with 45 N·s up to four times on a round of three places, among three people, it got to all of them in 55 of 62
+runs. In the others it fell three times on the way to one of them.
+
+### People
+
+**People walking around** (0 to 3; `people` in the options) puts people on routes through the
+house (`sim/src/people.rs`): around the hall, through the rooms upstairs, and up the stairs and down the
+ramp. The robot is not told about them, only its LiDAR sees them; the page shows them as they are.
+
+- They walk at 0.55 to 0.8 m/s. Speeds and starting places come from the seed.
+- A person stops for the robot, or for another person, about a metre ahead, and turns back after 2 to
+  4 s. Nobody walks into a robot that stands still, so a contact is the robot's doing. It is counted, and
+  pushes the robot back.
+
+From the start to the far room upstairs with three people, as above:
+
+| Stairs | Arrived without a fall or a contact | Mean time, 0.5 · 1 m/s |
+| --- | --- | --- |
+| 6 cm | 47/48 · 48/48 | 49 · 33 s |
+| 10 cm | 48/48 · 47/48 | 49 · 34 s |
+
+It touched nobody in any of these runs. In one that failed it fell at the top of the stairs. In the other it found
+no way on upstairs, went back to look for one, and gave up. People add little to the time it takes to compute.
+
+## Your own gait
+
+Press **Connect** under **Your own program** and a gait on your machine has the
+12 motors. The page sends it what the robot's sensors measure (`sim/src/own.rs`)
+and waits for the answer, so a slow program slows the simulation and misses
+nothing:
+
+- **It gets**, 100 times a second or at a rate of its choice from 50 to 500: the
+  joints' angles, rates and torques, the ground's force on each foot, the IMU at
+  500 Hz with its own attitude estimate, and the speed asked for. Every 0.05 s comes the ground around the
+  feet, as heights on a grid of 1.2 by 0.64 m: the map that the built-in gait uses, made from the LiDAR. All but the
+  torques have noise, and the IMU has biases, drawn from the seed. It is never sent the
+  body's true position, speed or lean, nor the true shape of the ground.
+- **It answers** with an angle, a rate, a stiffness, a damping and an extra torque
+  for each motor, as a real Go2's low-level commands do.
+
+The [protocol and an example to start from](../bridge/README.md#your-own-gait)
+are in `web/bridge`. The example, `trot_gait.py`, is about 400 lines of numpy. It
+estimates its speed from its feet and the IMU, leans with the slope it finds, and stops a foot that meets the
+ground early. On the map it sets its feet beside edges and lifts them over steps, as the built-in gait
+does. It climbs steps and stairs of 10 cm, and some of 12 ([below](#evaluate-a-gait)). It also gets the robot up after a fall. A gait that does not
+say it does that (`gets_up`) is not asked while the robot lies: RNE's motion gets it up.
+
+With both on one machine an answer took 2 to 3 ms in Chromium, enough for three times
+real time.
+
+## Your own navigation
+
+A program that says it takes the task `"goto"` navigates instead, in the house, and the
+built-in gait walks it (`sim/src/own_nav.rs`):
+
+- **It gets**, every 0.1 s: the LiDAR's points, each with the moment it was measured; the IMU, the
+  joints and the feet's forces at 500 Hz; an odometry made from the legs and the IMU, which drifts; and the goal, those after it on a round
+  and the speed asked for. It is never sent the true position, the map of the house, or how high the stairs are.
+- **It answers** with a speed forward, to the left and in turning, and says when it has arrived or
+  gives up. It can send its path and its own position for the page to draw. The page's map then
+  shows the LiDAR's points where the program says it is.
+
+The [protocol and an example](../bridge/README.md#your-own-navigation-on-legs) are in
+`web/bridge`. The example, `lidar_nav.py`, is about 630 lines of numpy: it matches the walls as Hector
+SLAM does, maps the ground's height, tells people by how their points move, plans with A*, and finds itself on its map after a fall.
+
+## Evaluate a gait
+
+**Run the evaluation** on the page walks twenty-four tasks (`bench.js`), each on a
+fresh simulation: one that follows commands, seventeen courses to the finish, two that push, and four that throw it down. With your own gait connected, it and RNE's walk the same ones. The
+same runs from the command line, several at a time:
+
+```bash
+web/legged_sim/build.sh
+node web/legged_sim/bench/run.mjs --own ws://localhost:8765 --out results.json
+```
+
+`--seeds 1,2,3` (the default) sets the runs of each task. The seed sets where the robot
+starts (up to 30 cm along the course, 20 cm across and 3° of heading from the usual
+place), the bumps, the sensors' noise and when the pushes come. `--only stairs-6,slope-16`
+picks tasks, `--no-rne` leaves out RNE's gait, and `--blind` shows neither the ground. The page's runs are those of
+seeds 1, 2, ..., with the same numbers.
+
+- **Success** on a course: it reaches the finish without a fall, in 1.5 times what
+  the speed asked for would need. The speed is 0.5 m/s, and 0.9 in `fast`; the friction is
+  0.8, and 0.25 in `slippery`. In `commands` it must stay up for 34 s of walking in every
+  direction and turning, within 15 cm/s and 0.3 rad/s of the command (root mean
+  square).
+- **Pushes** of 5, 10, 15... up to 40 N·s come from alternate sides every 3 s until it falls. The
+  strongest one withstood is the result, and 15 N·s are a success.
+- **Getting up:** it is thrown down three times, on level ground, on the bumps, on the slope and on the stairs, and has to get up and
+  stand for 2 s by itself each time. The mean time it takes is the result.
+- **Speed error** is the root mean square difference between the command and the
+  true speed, averaged over about a stride. The command's ramps are in it.
+- **Cost of transport** is the motors' positive mechanical work per weight and
+  distance. The heat in the motors is not in it.
+- Speed error and cost are means over the successful runs without pushes. Compare them only
+  where both succeed as often.
+- A program that fails in one run loses that run, and the next one starts with a
+  new connection. When nothing answers there any more, the evaluation stops.
+
+Both go by the same kind of sensors and the same map of the ground, but RNE's gait plans 500 times a second. `trot_gait.py` and RNE's, `--seeds 1,2,3,4,5`
+(successes, speed error and cost of transport, the push withstood, or the time to get up):
+
+| Task | trot_gait.py | RNE |
+| --- | --- | --- |
+| commands | 5/5 · 11.5 cm/s · 0.73 | 5/5 · 11.1 cm/s · 0.46 |
+| fast | 5/5 · 9.6 cm/s · 0.43 | 5/5 · 8.5 cm/s · 0.24 |
+| slippery | 5/5 · 7.2 cm/s · 0.46 | 5/5 · 4.2 cm/s · 0.24 |
+| bumps-6 | 5/5 · 5.1 cm/s · 0.49 | 5/5 · 4.0 cm/s · 0.24 |
+| bumps-14 | 5/5 · 5.2 cm/s · 0.51 | 5/5 · 4.0 cm/s · 0.26 |
+| slope-12 | 5/5 · 5.1 cm/s · 0.54 | 5/5 · 4.0 cm/s · 0.29 |
+| slope-16 | 5/5 · 5.2 cm/s · 0.59 | 5/5 · 4.2 cm/s · 0.32 |
+| slope-20 | 5/5 · 5.7 cm/s · 0.66 | 5/5 · 4.6 cm/s · 0.38 |
+| steps-4 | 5/5 · 5.2 cm/s · 0.53 | 5/5 · 4.0 cm/s · 0.27 |
+| steps-6 | 5/5 · 5.3 cm/s · 0.56 | 5/5 · 4.3 cm/s · 0.33 |
+| steps-8 | 5/5 · 5.6 cm/s · 0.60 | 5/5 · 4.2 cm/s · 0.35 |
+| steps-10 | 5/5 · 5.9 cm/s · 0.64 | 5/5 · 4.3 cm/s · 0.40 |
+| steps-12 | 5/5 · 6.4 cm/s · 0.69 | 5/5 · 4.5 cm/s · 0.43 |
+| stairs-4 | 5/5 · 5.3 cm/s · 0.51 | 5/5 · 4.1 cm/s · 0.28 |
+| stairs-6 | 5/5 · 5.4 cm/s · 0.55 | 5/5 · 4.4 cm/s · 0.32 |
+| stairs-8 | 4/5 · 5.8 cm/s · 0.60 | 5/5 · 4.5 cm/s · 0.36 |
+| stairs-10 | 4/5 · 5.8 cm/s · 0.63 | 5/5 · 4.7 cm/s · 0.39 |
+| stairs-12 | 3/5 · 7.0 cm/s · 0.73 | 5/5 · 5.4 cm/s · 0.44 |
+| push-standing | 5/5 · 15.0 N·s | 5/5 · 15.0 N·s |
+| push-walking | 5/5 · 15.0 N·s | 5/5 · 18.0 N·s |
+| get-up | 5/5 · 5.3 s | 5/5 · 4.6 s |
+| get-up-bumps-14 | 5/5 · 5.5 s | 5/5 · 4.7 s |
+| get-up-slope-12 | 5/5 · 5.3 s | 5/5 · 4.6 s |
+| get-up-stairs-8 | 4/5 · 5.9 s | 5/5 · 5.3 s |
+| **All** | 115/120 · 6.2 cm/s · 0.58 · 15.0 N·s · 5.5 s | 120/120 · 4.9 cm/s · 0.33 · 16.5 N·s · 4.8 s |
+
+The two walk in much the same way. RNE's steps at 500 Hz and follows
+the command more closely, at about 60 % of the work. With `--blind`, `trot_gait.py`
+climbs the stairs of 10 cm in 6 of 10 runs and those of 12 cm in none, 83 successes in the 100 runs that do not throw it down, with about a tenth less work; RNE's climbs 10 cm in 9 of 10 and 12 cm in none.
+Five runs of a task are few: a difference of one or two there
+says little. With seeds 6 to 17 as well, `trot_gait.py` climbs the stairs of 8 cm in 16 of 17 runs and those of 10 cm in 15.
+
+## Evaluate a navigation
+
+Sixteen tasks in the house, chosen on the page under **Evaluation**, or
+
+```bash
+node web/legged_sim/bench/run.mjs --nav --own ws://localhost:8765 --out results.json
+```
+
+It goes to the hall, upstairs with stairs of 2 to 12 cm, upstairs at 1 m/s (the others are at 0.5), upstairs and
+back to the first room, to the hall, upstairs and back with three
+people walking around, to a place inside a solid block that cannot be reached, and on a round of three places: to the
+hall, upstairs and back to the first room, alone, among three people, and pushed over with 45 N·s about 8 and 45 s after the start. The seed moves the
+boxes, the start and the pushes, and changes the sensors' noise.
+
+- **Success:** it says it has arrived within 50 cm of each goal, by the truth, without a fall and
+  without touching anyone. On a round it may fall and get up. For each goal it
+  has 30 s and three times what the straight way would need, and 20 s more for each push. For the place out of reach, it has to
+  say that it gives up.
+- **Time**, **distance from the goal** at the end (the furthest of its goals) and the mean **error
+  of its position** are means over the successful runs with a goal that can be reached.
+
+Both navigations walk on the built-in gait and get the same sensors' readings, with different noise.
+`--seeds 1,2,3,4,5`:
+
+| Task | lidar_nav.py | RNE |
+| --- | --- | --- |
+| hall | 5/5 · 23.1 s · 0.14 m · 0.05 m | 5/5 · 23.9 s · 0.11 m · 0.03 m |
+| up-2 | 5/5 · 38.8 s · 0.16 m · 0.09 m | 5/5 · 38.2 s · 0.27 m · 0.08 m |
+| up-6 | 5/5 · 39.9 s · 0.20 m · 0.08 m | 5/5 · 39.9 s · 0.28 m · 0.07 m |
+| up-8 | 5/5 · 40.7 s · 0.18 m · 0.09 m | 5/5 · 40.1 s · 0.25 m · 0.07 m |
+| up-10 | 5/5 · 40.7 s · 0.22 m · 0.09 m | 5/5 · 40.1 s · 0.25 m · 0.07 m |
+| up-12 | 5/5 · 51.3 s · 0.17 m · 0.09 m | 5/5 · 51.4 s · 0.18 m · 0.04 m |
+| up-fast | 5/5 · 23.6 s · 0.21 m · 0.09 m | 5/5 · 24.1 s · 0.29 m · 0.08 m |
+| round-trip | 5/5 · 87.1 s · 0.18 m · 0.08 m | 5/5 · 89.3 s · 0.25 m · 0.08 m |
+| people-hall | 5/5 · 23.7 s · 0.13 m · 0.05 m | 5/5 · 24.3 s · 0.16 m · 0.02 m |
+| people-up-6 | 5/5 · 45.6 s · 0.22 m · 0.09 m | 5/5 · 49.2 s · 0.29 m · 0.09 m |
+| people-up-10 | 5/5 · 48.1 s · 0.18 m · 0.09 m | 5/5 · 50.5 s · 0.28 m · 0.08 m |
+| people-round-trip | 5/5 · 112.7 s · 0.26 m · 0.09 m | 5/5 · 123.1 s · 0.27 m · 0.09 m |
+| nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
+| round | 5/5 · 97.6 s · 0.25 m · 0.08 m | 5/5 · 97.8 s · 0.18 m · 0.05 m |
+| people-round | 5/5 · 121.9 s · 0.22 m · 0.07 m | 5/5 · 126.9 s · 0.21 m · 0.05 m |
+| pushed-round | 5/5 · 104.4 s · 0.23 m · 0.10 m | 5/5 · 104.1 s · 0.18 m · 0.11 m |
+| **All** | 80/80 · 59.9 s · 0.20 m · 0.08 m | 80/80 · 61.5 s · 0.23 m · 0.07 m |
+
+There is little between the two. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 52 of 52 other runs with people.
+
+## Limits
+
+- The sensors have no delay, and the foot forces are the contacts', not a
+  pressure sensor's.
+
+- A foot feels a riser only once its centre is over it, a limit of
+  `rne_locomotion`'s sphere contacts.
+- The body touches the ground at points and spheres on its collision shapes.
+- The robot does not touch itself. While it falls, and as it folds its legs after that, they may pass through each other.
+- After a fall it looks for itself within 2 m of where it fell. Moved further, it would not find itself.
+- Navigation expects walls above everything it walks on. It takes someone who has not moved since it
+  first saw them for a part of the house until they walk on, and people beyond 6 m are not told apart.
+- People keep to their routes and do not step aside.
+
+## Build and run
+
+```bash
+web/legged_sim/build.sh                       # pkg/: the module, the Go2's meshes, three.js
+python3 -m http.server -d web 8000            # then open http://localhost:8000/legged_sim/
+```
+
+Tests:
+
+```bash
+(cd web/legged_sim/sim && cargo test --release)
+node --test web/legged_sim/legged_sim.test.mjs   # after build.sh; with numpy it also walks trot_gait.py
+```
+
+The meshes are Unitree's
+([provenance and license](../../assets/robots/go2_description/UPSTREAM.md)).

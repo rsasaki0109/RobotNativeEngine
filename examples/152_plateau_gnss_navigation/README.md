@@ -36,10 +36,32 @@ the rain, localizing with the 3D LiDAR (below), and both track BeiDou as
 well (`--beidou`); without `--lidar3d` the render draws the planar scan's
 beams instead.
 
-The city in the renders is PLATEAU's own: the buildings carry their
-photo textures (`app:ParameterizedTexture`, fetched with
-`fetch_plateau_tokyo.py --textures` and shrunk to 256 px, packed into
-4096 px atlases), the streets are PLATEAU's road surfaces (`tran`) draped
+The city in the renders is PLATEAU's own: the buildings are its LOD2
+shapes, their walls drawn with procedural facades (`facades.rs`): storeys
+counted from each building's foot and windows in one of nine styles chosen
+by its height and material (glass curtain walls on the towers, ribbon or
+punched windows on offices, balconies and tiled walls on flats and smaller
+buildings), each window a little lighter or darker. Along the route the
+walls have depth (`relief.rs`): piers, spandrels and sills around set-back
+windows, columns and floor bands on the glass towers, balconies with railings,
+and at street level shop fronts with name boards, awnings and blade signs
+(invented names). Vehicles, people (under umbrellas in the rain), the robot
+and the street furniture (`props.rs`) are shaped around the boxes the sensors
+see; the poles are drawn as street trees, lamps and signposts. The frames are
+lit by a midday sun with a shadow map kept around the robot, and averaged
+down from twice their size. `--render-photos` uses
+PLATEAU's photo textures instead (`app:ParameterizedTexture`, fetched with
+`fetch_plateau_tokyo.py --textures`; `--texture-size 1024` keeps them
+sharp): they are oblique aerial imagery, blurred and often skewed across
+the walls, and are packed into at most ten 4096 px atlases, 1024 px for a
+building within 40 m of the route, 512 px within 100 m and 256 px beyond.
+Flat roofs get a waterproofed surface, a parapet along their outer edges and
+the equipment of Tokyo's roofs (`rooftops.rs`): stair houses, water tanks,
+rows of air conditioners and ducts, and cooling towers on the high-rises, by
+the building's height and the roof's free area, and clear of the camera's
+line to the robot. Like the walls' relief and the trees' crowns they are only
+drawn: the signals and the LiDAR pass through them.
+The streets are PLATEAU's road surfaces (`tran`) draped
 over the terrain, and the railway viaducts and pedestrian decks around the
 stations are its bridges (`brid`). PLATEAU's LOD1 roads run from building
 line to building line, sidewalks included, so the render places those
@@ -51,7 +73,8 @@ smooth curbs and the white edge lines. The road polygons without a section
 type (`uro:sectionType`) are PLATEAU's intersections, and every wide road
 gets a zebra crossing where it enters one. The asphalt and the tiles are
 generated textures. `--render-preview DIR` renders the city alone at eight
-points along the route, without running the robot.
+points along the route with the rush hour's people and vehicles standing
+still, without running the robot.
 
 Most results below are from a map without errors, and are better than a real
 robot would do. For figures nearer to a real street, use `--realistic`:
@@ -149,17 +172,39 @@ having been measured there.
 * **Street furniture** — LOD2 facades are flat, so at LiDAR height a street
   is a featureless corridor; real Tokyo sidewalks are lined with utility
   poles, signposts and vending machines. The example places them along the
-  route (every 6–14 m, irregularly, near the facades); they are part of the
-  world, the prior map and the GNSS scene.
+  route (every 6–14 m, irregularly, at the curb of a sidewalk or near the
+  facades); they are part of the world, the prior map and the GNSS scene.
 * **Localization** — `rne_slam::HybridLocalizer` as in example 151 (or the
   sliding-window `FactorGraphLocalizer`, below), with `lidar_anisotropic` on: each scan match is fused with a covariance from
   the curvature of its score, so a match along a corridor constrains only
   the cross-track position, and the particle filter's own match (over a
   wider window) can re-anchor the EKF when it explains the scans better.
-* **Route** — waypoints on the streets, joined by A* over the open street
-  cells keeping clear of facades: Shibuya from the scramble crossing west
-  toward Dogenzaka, north up Koen-dori and back (750 m); Shinjuku from near
-  the station's west side among the towers and back (960 m).
+* **Route** — waypoints on the streets, joined by A* over sidewalks,
+  crossings and plazas (`ways.rs`): Shibuya from the scramble crossing west
+  toward Dogenzaka, north up Koen-dori and back (950 m); Shinjuku from near
+  the station's west side among the towers and back (1500 m). A metre of
+  carriageway costs as much as 20 m of sidewalk, so the robot walks around
+  to a zebra crossing. Once the streets are chosen, the route moves inward on
+  their pavements, 3.5 m from the curb where there is room: the pavement often
+  goes on to the buildings beyond PLATEAU's road areas. Where the sidewalks and carriageways are comes from
+  PLATEAU's road areas as described above (`roads.rs`): the sidewalks'
+  width and the crossings are assumptions, not data.
+
+| Share of the route | Sidewalk in the road areas | Pavements and plazas off them | Crossings | Carriageway | Roads without sidewalks |
+|--------------------|----------------------------|-------------------------------|-----------|-------------|-------------------------|
+| Shibuya | 63 % | 22 % | 13 % | 2 % | 0 % |
+| Nishi-Shinjuku | 17 % | 64 % | 14 % | 2 % | 2 % |
+
+  Of the way on pavements and plazas, 83 % is 1.5 m or more from the curb in
+  Shibuya and 93 % in Nishi-Shinjuku (48 % and 67 % before the route moved
+  inward).
+
+  Until this was added the planner only kept clear of facades, and the robot
+  spent 4–5 % of its time on sidewalks. `--road-route` still plans that way,
+  with the crowd and the traffic beside the robot; **the results below were
+  measured with it unless they say "on the sidewalk"**, and it reproduces
+  them. The synthetic suburb and tunnels have no sidewalks: there the robot
+  keeps to the road.
 
 ### How the hybrid switches
 
@@ -346,6 +391,34 @@ without a stop, even without the NLOS exclusion, though then with one 36 m
 excursion before RTK re-anchors it. Its "GNSS / LiDAR time" is not
 comparable (it does not switch), so the table leaves it out.
 
+The same runs **on the sidewalk** (the default route; no traffic, so no
+waiting for signals):
+
+| Area | Configuration | Goal | Position RMSE / max | RTK fixed | GNSS / LiDAR time | Longest dead reckoning |
+|------|---------------|------|---------------------|-----------|-------------------|------------------------|
+| Shibuya | map-aided GNSS + QZSS | reached, 936 s | 0.85 / 5.18 m | 27 % | 188 / 748 s | 0.1 s |
+| Shibuya | no map aid | reached, 1024 s | 3.06 / 9.76 m | 14 % | 96 / 903 s | 24.4 s |
+| Shibuya | no QZSS | reached, 951 s | 0.76 / 4.45 m | 8 % | 51 / 900 s | 0.1 s |
+| Shibuya | **factor graph** | reached, 934 s | 0.74 / 3.74 m | 32 % | — | 0.1 s |
+| Shibuya | factor graph, no map aid | reached, 925 s | 0.82 / 3.58 m | 17 % | — | 0.1 s |
+| Nishi-Shinjuku | map-aided GNSS + QZSS | reached, 1596 s | 1.94 / 8.11 m | 47 % | 499 / 1093 s | 0.1 s |
+| Nishi-Shinjuku | no map aid | **not reached** (stuck) | 33.88 / 38.91 m | 0 % | 3 / 2962 s | 10.7 s |
+| Nishi-Shinjuku | no QZSS | reached, 1560 s | 1.27 / 8.06 m | 33 % | 306 / 1252 s | 0.1 s |
+| Nishi-Shinjuku | **factor graph** | reached, 1464 s | 0.64 / 3.98 m | 47 % | — | 0.1 s |
+| Nishi-Shinjuku | factor graph, no map aid | reached, 1528 s | 0.79 / 4.10 m | 35 % | — | 0.1 s |
+
+With the planar LiDAR the sidewalk is the harder place: the errors are
+larger than on the road (but for two Nishi-Shinjuku runs, the hybrid without
+QZSS and the factor graph without map aid), and they grew
+again when the route moved inward from the curb, in all nine runs that reach
+the goal (Shibuya's hybrid had 0.26 m RMSE along the curb, Nishi-Shinjuku's
+0.66 m, its factor graph 0.51 m). RTK is
+fixed about as often as along the curb, so the loss is probably the LiDAR's;
+why has not been traced. The 3D LiDAR does not have it: 0.01 m RMSE (0.06 m at
+worst) over the Nishi-Shinjuku route of the render above. The hybrid still
+needs the NLOS exclusion in Nishi-Shinjuku. These are single runs with one
+noise seed.
+
 ### Look-alike places for a planar LiDAR (`--aliasing`)
 
 `--aliasing` looks for the places a planar LiDAR can mistake for others,
@@ -355,7 +428,8 @@ within 25 m (headings within 0.15 rad, as the gyro keeps them) and keeps
 the best rival that is a separate peak (the scores on the way there dip;
 a pose further along a featureless street is degeneracy, not a second
 place). A *danger* zone is one where the rival fits at least 0.95 of the
-truth's score.
+truth's score. The figures of this section and the next are on the road route
+(`--road-route`).
 
 | Area | Likelihood field | Danger (≥ 0.95) | Caution (0.9–0.95) |
 |------|------------------|-----------------|--------------------|
@@ -775,7 +849,8 @@ are metal boxes to the GNSS ray tracer (strong reflectors the NLOS
 exclusion's city model does not have) and obstacles to both LiDARs. With
 the planar slice the factor graph loses the robot there (RMSE 114 m in a
 trial run before the vehicles were added); with `--lidar3d` both
-localizers keep it:
+localizers keep it. On the road route (`--road-route`; measured before the traffic
+followed signals):
 
 | Area | Localizer | `--avoid` | Goal | Time | RMSE median | Waiting for obstacles | Someone within 0.5 m |
 |------|-----------|-----------|------|------|-------------|-----------------------|----------------------|
@@ -788,24 +863,88 @@ localizers keep it:
 | Nishi-Shinjuku | factor graph | – | 3/3 | 1034-1036 s | 0.00 m | 86-88 s | 9.4-85.9 s |
 | Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1048-1116 s | 0.00 m | 0 s | 7.7-12.0 s |
 
+**On the sidewalk** (the default route), 3 seeds each:
+
+| Area | Localizer | `--avoid` | Goal | Time | RMSE median (max error) | Waiting for obstacles | Waiting for walk signals | Someone within 0.5 m |
+|------|-----------|-----------|------|------|-------------------------|-----------------------|--------------------------|----------------------|
+| Shibuya | hybrid | – | 3/3 | 1136-1140 s | 0.01 m (0.19 m) | 4-8 s | 235-239 s | 4.2-7.5 s |
+| Shibuya | hybrid | ✓ | 3/3 | 1247-1438 s | 0.01 m (0.08 m) | 0 s | 129-251 s | 5.6-11.6 s |
+| Shibuya | factor graph | – | 3/3 | 1138 s | 0.01 m (0.08 m) | 5-9 s | 234-237 s | 4.6-6.4 s |
+| Shibuya | factor graph | ✓ | 3/3 | 1346-1448 s | 0.00 m (0.06 m) | 0 s | 110-222 s | 2.9-10.1 s |
+| Nishi-Shinjuku | hybrid | – | 3/3 | 1629-1630 s | 0.01 m (0.26 m) | 5-6 s | 222-226 s | 3.3-7.8 s |
+| Nishi-Shinjuku | hybrid | ✓ | 3/3 | 1743-1753 s | 0.01 m (0.83 m) | 0 s | 152-184 s | 5.2-16.9 s |
+| Nishi-Shinjuku | factor graph | – | 3/3 | 1629-1630 s | 0.01 m (0.11 m) | 5-6 s | 224-225 s | 3.5-7.7 s |
+| Nishi-Shinjuku | factor graph | ✓ | 3/3 | 1743-1834 s | 0.01 m (0.09 m) | 0 s | 122-177 s | 6.6-17.5 s |
+
+The vehicles follow one another (the intelligent driver model: 1.5 m/s² to
+accelerate, 2 m/s² to brake, a 2 m gap at a standstill, 1.5 s of headway)
+and stop at the scramble crossing's stop line through its walk phase and
+4 s of all-red, so queues build up beside the crossing. The run reports how
+often they hide a satellite the buildings leave in view: in 3–5 % of GNSS
+epochs in Shibuya and 4–7 % in Nishi-Shinjuku (less than 0.1 satellite per
+epoch).
+
+On the road route (`--road-route`), the queues first cost the hybrid with `--lidar3d` a metre in
+Shibuya: after a long stretch without an RTK fix that agreed with the map,
+the wheels had drifted half a metre from the LiDAR estimate, and a run of
+wrongly fixed solutions 0.3 m off passed the check meant for a rebuilt
+street and took charge (0.87 m off for 3 s). A rebuilt street moves the
+facades by metres, so a run must now be at least 1 m off
+(`gnss_reanchor_min_offset_m`); Shibuya at rush hour is back to an RMSE of
+0.01 m (0.07 m at worst) in 3 seeds, and the construction run
+(`--map-shift`) is unchanged. The factor graph had the same weakness
+without even the hybrid's departure check: in Shibuya it moved its window
+five times onto a run of RTK fixed solutions 2.2 m off, and stayed there
+for 12 s once the LiDAR lost the match (RMSE median 0.19 m, 4.3 m at
+worst). Both localizers now re-anchor only on a run that agrees with
+where the wheels put the robot (`gnss_reanchor_min_departure_ratio`): a
+rebuilt street pulls the estimate off the odometry while the fixes stay
+with it, and a wrong fix jumps away from both. Checking only how far the
+estimate had left the wheels was not enough: they drift a metre over a
+long stretch without an agreeing fix, and a wrong run 1.2 m off passed.
+The factor graph's worst error in Shibuya at rush hour was then 0.02 m in
+every seed on the road route, with and without `--avoid`.
+The construction run's factor graph improves too (0.06 m, 2.40 m at
+worst, to 0.03 m, 0.11 m).
+
+The sidewalk route, with `--avoid`, found three more ways for a wrong RTK
+fix to take over, the first two while it still ran along the curb:
+
+* In Shibuya one wrong fix moved the hybrid 3.6 m for 6 s. After 150
+  rejected fixes the gate gave up and accepted the next one unchecked. While
+  the LiDAR keeps charge, only a consistent run of fixes now does that.
+* In Nishi-Shinjuku the factor graph jumped 13.8 m at 157 s and never
+  reached the goal in one seed of three. No fix had agreed with the estimate
+  yet, so there was nothing to hold the wrong run against. It is now held
+  against the known start carried along by the wheels, and all three seeds
+  arrive.
+* In Shibuya a run of fixes 1.8 m off moved the hybrid 2.7 m in one seed of
+  three. The wheels should have ruled it out, but they were carried along by
+  the gyro's own heading: after three minutes without an agreeing fix, mostly
+  at red lights, its drift had put them 1.1 m off, on the wrong run's side.
+  In both localizers they now follow the estimate's heading, and the worst
+  error is 0.08 m.
+
+The hybrid's 0.83 m in Nishi-Shinjuku is in one seed of three (0.21 and
+0.10 m in the others), and the third fix did not change it; why has not been
+traced.
+
 "Someone within 0.5 m" is the time a person's body or a vehicle was closer
 than 0.5 m to the robot's centre (its footprint is 0.35 m): a near miss or
 worse. Without `--avoid` the robot follows the route and stops for anything
-within 0.6 m ahead. In Nishi-Shinjuku the crossing at the start catches it:
-it stops for about 85 s while the crowd crosses, and the people who do not
-give way walk into it from the sides, for up to 86 s in a run. `--avoid`
+within 0.6 m ahead, 4 to 9 s in every run. `--avoid`
 clusters the returns the map cannot explain into people (cutting long
 clusters, the sides of buses, into 1 m pieces), tracks them, and picks the
 command nearest the route follower's whose rollout clears them, for 2 s or,
 in a crowd where nothing does, for 1 or 0.5 s (standing still among people
-who do not give way is not safer than moving on). It never waits there and
-keeps the near misses under 16 s in every run. In Shibuya, where the robot
-starts in the middle of the crossing just as the walk phase begins, the
-plain follower walks straight out ahead of the crowd; `--avoid` slows down
-to weave and is caught by it, with more near misses (5-18 s) and one to
-two minutes longer to the goal. A planner that avoids people reactively helps where the
-robot would otherwise stand in their way, and hurts where pressing on was
-the safer choice; deciding which is the open problem.
+who do not give way is not safer than moving on). It never waits for
+obstacles, and spends less time at red lights in all runs but one, but it is
+slower to the goal in every run, by 2 to 5 minutes in Shibuya and 2 to 3 in
+Nishi-Shinjuku. Nor does it keep people away: near misses last longer in ten
+of the twelve runs (3-12 s against 4-8 s in Shibuya, 5-18 s against 3-8 s in
+Nishi-Shinjuku). A planner that avoids people reactively helps where the
+robot would otherwise stand in their way, and hurts where pressing on was the
+safer choice; deciding which is the open problem.
 
 ### The ray tracer against a real drive (`--urbannav`)
 
@@ -815,7 +954,8 @@ How close is the simulated sky to the real one in these streets? The
 19 December 2018 with a u-blox F9P receiver and an Applanix POS LV620
 reference. `urbannav.py` reads its rover RINEX, the broadcast ephemerides
 and the reference, and lists once a second every GPS, Galileo, QZSS and
-BeiDou satellite above 5° with its direction at the true position and the
+BeiDou satellite above 5° with its direction at the true position (at the
+time the receiver measured, its clock offset taken off its time tag) and the
 C/N0 the receiver measured (BeiDou in BeiDou time, with its own Earth
 constants and the geostationary satellites' tilted-frame orbit formula).
 Satellites the receiver never tracked anywhere on the drive are left out:
@@ -826,70 +966,102 @@ of sight, NLOS (only a reflected or diffracted path) and blocked:
 
 ```bash
 python3 scripts/fetch_plateau_tokyo.py 53394514 53394515 53394524 53394534
-# Tokyo_Data/Shinjuku/{reference.csv, base.nav, rover_ublox.obs} from the dataset
+# Tokyo_Data/Shinjuku/{reference.csv, base.nav, rover_ublox.obs, base_trimble.obs} from the dataset
 python3 examples/152_plateau_gnss_navigation/urbannav.py target/urbannav/Shinjuku target/urbannav/shinjuku_sky.csv
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- --urbannav target/urbannav/shinjuku_sky.csv
 ```
 
-| Predicted | Share of 58 913 satellite-epochs | Tracked by the receiver | C/N0 median | ≥ 40 dB-Hz |
+| Predicted | Share of 58 885 satellite-epochs | Tracked by the receiver | C/N0 median | ≥ 40 dB-Hz |
 |-----------|-------|---------|------|------|
-| line of sight | 58.3 % | 92.8 % | 44 dB-Hz | 66.0 % |
-| NLOS (reflected or diffracted) | 14.9 % | 60.0 % | 31 dB-Hz | 4.6 % |
-| blocked | 26.9 % | 23.6 % | 26 dB-Hz | 0.4 % |
+| line of sight | 56.5 % | 93.0 % | 44 dB-Hz | 67.9 % |
+| NLOS (reflected or diffracted) | 15.2 % | 61.8 % | 31 dB-Hz | 5.0 % |
+| blocked | 28.4 % | 26.3 % | 27 dB-Hz | 0.5 % |
 
 The classes separate the way the physics says they should: what the model
 calls line of sight is tracked and strong, what it calls NLOS is tracked but
 about 13 dB weaker (the reflection loss), and what it calls blocked is
 mostly lost. 98 % of the strong signals were predicted line of sight. As a
-classifier of strong signals the model agrees with the receiver on 79 % of
-the satellite-epochs, about as often as the best elevation mask (53°,
+classifier of strong signals the model agrees with the receiver on 81 % of
+the satellite-epochs, against 79 % for the best elevation mask (53°,
 chosen after the fact); between 20 and 60° elevation, where the street
-rather than the elevation decides, 75 % against 72 %. By system it agrees
-on 84 % of the GPS and Galileo satellite-epochs and on 74 % of the QZSS
-and BeiDou ones (without BeiDou: 82 % overall, against 79 % for the best
-mask, and 78.5 % against 71 % between 20 and 60°). Over the drive it predicts 16.4 satellites in line of
-sight per second (10.9 without BeiDou); the receiver tracked 11.0 at 40
-dB-Hz or more (7.7). Its misses: 34 %
-of the predicted line-of-sight signals were weaker than 40 dB-Hz (trees,
-overpasses and pedestrian decks are not in LOD2, and the reference point is
-the vehicle's IMU, 2.8 m above the terrain, not the antenna), and 24 % of
-the predicted blocked ones were still tracked (diffraction the model
-underestimates, and buildings whose LOD2 outline is larger than the real
-one).
+rather than the elevation decides, 77.5 % against 72 %. By system it agrees
+on 86 % of the GPS and 85 % of the Galileo satellite-epochs and on 76 % of
+the QZSS and BeiDou ones (without BeiDou: 83 % overall, against 79 %
+for the best mask, and 80 % against 71 % between 20 and 60°). Over the drive it
+predicts 15.9 satellites in line of sight per second (10.6 without
+BeiDou); the receiver tracked 11.0 at 40 dB-Hz or more (7.7). Its
+misses: 32 % of the predicted line-of-sight signals were weaker than 40
+dB-Hz (trees, overpasses and pedestrian decks are not in LOD2, and the
+reference point is the vehicle's IMU, 2.8 m above the terrain, not the
+antenna), and 26 % of the predicted blocked ones were still tracked
+(through reflections the model misses: see their code below).
 
-The signal strength says which path arrived; the pseudorange says how late.
-`urbannav.py` also writes each pseudorange's error: the rover's minus the
-base station's (9 km away, so the satellite clock, the ionosphere and the
-troposphere cancel), less the true geometry, the receivers' clock
-difference (per second, the median over the GPS satellites above 30° and
-at 42 dB-Hz or more) and each system's constant code bias against GPS
-(Galileo −0.3 m, QZSS +1.4 m, BeiDou −1.4 m); a constant 0.4 m vector
-fitted over the drive takes up the base's surveyed position and the
-antenna's offset from the reference point. On 24 665 satellite-epochs
-(those seconds with three such GPS satellites):
+#### Code errors
 
-| Predicted | Measured error p10 / median / p90 | Later than 5 m | Predicted extra path, median |
-|-----------|------|------|------|
-| line of sight | −1.3 / −0.1 / 1.6 m | 5.0 % | 0 |
-| reflected | 0.0 / 20.1 / 137.2 m | 73.3 % | 36.5 m |
-| diffracted | −2.4 / 2.1 / 41.7 m | 39.2 % | 0.2 m |
-| blocked (but tracked) | −0.0 / 23.8 / 121.3 m | 72.7 % | – |
+The receiver's pseudoranges say more than its C/N0: how late each signal
+arrived. With the dataset's base station (a Trimble receiver 9 km away),
+`urbannav.py` also writes each satellite's L1 code single difference,
+rover minus base, less the true ranges. The satellite's clock and orbit
+cancel in it, and over 9 km so does nearly all of the atmosphere; what is
+left is the rover's own code error plus the two receivers' clocks.
+`--urbannav` takes the clocks off (one offset per second and a constant per
+system, both the median over the signals at 45 dB-Hz or more, which are
+within a meter of the truth whatever the model says) and compares the
+error left, over 28 816 satellite-epochs, with the excess delay of the
+path the simulated receiver would track (the strongest; zero in line of
+sight):
 
-Line of sight is right to a metre and a half. The NLOS delays have the
-right scale and correlate with the measured ones (0.56), but they are not
-a forecast: the predicted delay is within 3 m of the measured one for 36 %
-of the NLOS signals and within 10 m for 59 %, little better than one
-constant for all of them. The reflections the model traces are mostly
-longer than the ones the receiver tracked (36.5 m against 20.1 m), and
-two in five "diffracted" signals are more than 5 m late (one in ten more
-than 40 m), reflections the model missed. The largest gap is the last row: 8 % of the
-tracked signals came by paths the model does not find (beyond its 90 m
-reach, off details LOD2 does not have, or scattered), a median 24 m late,
-and the ray-traced receiver alone does not track them at all. Tracing out to
-300 m finds a third of them but makes the reflections longer still
-(46 m predicted against 24 m measured). Left at that, the simulation
-would hand the positioning fewer bad pseudoranges than the street does;
-the next section adds them.
+| Predicted | Measured code error, median | p90 | Model, median | p90 | Measured minus model, satellite by satellite, median |
+|-----------|------|------|------|------|------|
+| line of sight | 0.0 m | 1.3 m | 0 | 0 | 0.0 m |
+| NLOS, reflected once (1 474) | 20.8 m | 98.0 m | 33.6 m | 92.0 m | −2.4 m |
+| NLOS, reflected twice (160) | 32.0 m | 64.4 m | 74.6 m | 75.2 m | −16.1 m |
+| NLOS, diffracted (2 077) | 2.5 m | 37.9 m | 0.2 m | 1.2 m | +2.3 m |
+| NLOS, any | 8.9 m | 66.3 m | 1.1 m | 74.1 m | |
+| blocked, still tracked | 22.8 m | 110.2 m | no path | | |
+
+Where the model sees the satellite the code is right: 90 % of the signals
+are within 1.3 m once the clocks are off (the median is zero by
+construction, the clocks coming from the strong signals, most of which are
+these). Where it predicts
+NLOS the code is late, by about what the model says: satellite by
+satellite, the predicted and measured delays correlate 0.54, 72 % agree
+within 20 m and the median difference is 6.8 m, against delays of up to a
+hundred meters. The model's C/N0 matches too: the measured is 1.6 dB below
+the model's in line of sight and 0.8 dB below it in NLOS (medians; the
+NLOS spread, ±12 dB, is the fading of several reflections adding up,
+which the comparison leaves out).
+
+The medians of a class can mislead: single reflections are 21 m late
+against the model's 34 m, but satellite by satellite the model is only 2.4
+m long at the median; the two distributions differ in which satellites
+fill their middles, not in how far the model is off for each. Where it is
+off, it is off in three places. Double reflections run long, 75 m against
+32 m: the receiver tracked something shorter than the model's strongest
+path (160 satellite-epochs, too few to say what). Diffraction runs short,
+0.2 m against 2.5 m with a tail to 38 m: where it predicts a signal bent
+over an edge, the receiver often tracked a reflection instead. And the
+satellites it calls blocked but the receiver still tracked arrived 23 m
+late at the median: reflections it misses, not diffraction. None of the
+changes tried closed these gaps (each moved the satellite-by-satellite
+correlation by at most 0.02 and the median difference by at most 0.7 m):
+searching for reflectors up to 300 m away instead of 90 m, tracking the
+earliest path within 3, 6 or 10 dB of the strongest, tracing single
+reflections only, and treating the towers' facades as concrete instead of
+glass. The receiver model is left as it was.
+
+A second measurement, made independently (clocks from the GPS satellites above
+30° and at 42 dB-Hz or more, a constant bias per system), agrees: medians of
+20.1 m for reflected, 2.1 m for diffracted and 23.8 m for blocked but tracked
+signals, a correlation of 0.56.
+
+The largest gap is the last row: 8 % of the tracked signals came by paths the
+model does not find (beyond its 90 m reach, off details LOD2 does not have,
+or scattered), a median 24 m late, and the ray-traced receiver alone does not
+track them at all. Tracing out to 300 m finds a third of them but makes the
+reflections longer still. Left at that, the simulation would hand the
+positioning fewer bad pseudoranges than the street does; the next section
+adds them.
 
 ### Signals the model does not find
 
@@ -2139,7 +2311,7 @@ cargo run --release -p plateau_gnss_navigation --features capture --example 152_
 | Case (3D LiDAR, BeiDou) | With GNSS: RMSE (max) | Without GNSS: RMSE (max) |
 |------|-----------------------|--------------------------|
 | **Open ground** (`--area suburb`): a synthetic 1.2 km straight road, houses at both ends and 500 m of rice paddies and fields between them | 0.00 m (0.11 m) | 25 m (74 m) |
-| **Unknown start** (`--area shibuya --unknown-start`): both start 25 m from the truth with a 30 m sigma | 0.60 m (25 m, the first second) | 61 m (109 m) |
+| **Unknown start** (`--area shibuya --unknown-start`): both start 25 m from the truth with a 30 m sigma | 0.57 m (25 m, the first second) | 73 m (125 m) |
 | **Park** (`--area park`, before its OSM scenery): through Shinjuku Central Park and back | 0.21 m (3.0 m) | 29 m (109 m) |
 | **Off the map** (`--area shibuya --map-gap 430:570`): the spur north of the route's turn, 140 m there and back, is not in the LiDAR map | 0.18 m (1.4 m) | 0.22 m (1.4 m) |
 | **Construction** (`--area shibuya --map-shift 430:570:2.5:0`): the spur's buildings stand 2.5 m east of where the map has them | 0.16 m (2.5 m) | 1.11 m (2.5 m) |
@@ -2184,7 +2356,8 @@ against 31 m).
   agrees (`HybridLocalizerConfig::lidar_keeps_charge`). Until it does, the LiDAR
   can follow the shifted buildings for a few seconds, 2.5 m off: whether it
   locks onto them first is chance (0.22 m at most in an earlier run, 2.5 m
-  now, with or without the gyro calibration).
+  in the table's, with or without the gyro calibration, and 0.12 m in the
+  latest).
 
 Among tall buildings GNSS does not replace the map. With most of
 Shibuya's route left out of the LiDAR map (`--map-gap 300:754`), RTK fixes
@@ -2201,7 +2374,12 @@ encoded with `--width 640 --colors 192`):
 
 ![The suburb from behind the robot: houses, parked cars and utility poles, then the fields where only GNSS holds it](../../docs/media/plateau-gnss-suburb-promo.gif)
 
-![Shibuya with the localizers switched on 25 m from where they think: the localizer without GNSS never finds itself, up to 109 m off](../../docs/media/plateau-gnss-shibuya-unknown-start.gif)
+Shibuya's unknown start is shown on the sidewalk route. There the localizer
+without GNSS stays 10–25 m off for the first 194 s and then finds itself
+(8.1 m RMSE over the run, against 0.04 m with GNSS); on the old route of the
+table it never did.
+
+![Shibuya with the localizers switched on 25 m from where they think: the localizer without GNSS stays 10–25 m off for three minutes, until the LiDAR match finds the right street](../../docs/media/plateau-gnss-shibuya-unknown-start.gif)
 
 ### A tunnel (`--area tunnel`)
 
@@ -2382,8 +2560,8 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
 | Shibuya, with GNSS | 0.01 m (0.06 m) | 0.09 m (1.06 m) | 0.03 m (0.45 m) |
 | Shibuya, without GNSS | 0.00 m (0.04 m) | 0.03 m (0.11 m) | 0.03 m (0.12 m) |
 | Shibuya at rush hour (`--weather rush`), with GNSS | 0.01 m (0.07 m) | | 0.03 m (0.13 m) |
-| Shibuya, unknown start, with GNSS | 0.60 m (25 m) | | 0.60 m (25 m) |
-| Shibuya, unknown start, without GNSS | 61 m (109 m) | | 0.64 m (25 m) |
+| Shibuya, unknown start, with GNSS | 0.57 m (25 m) | | 0.57 m (25 m) |
+| Shibuya, unknown start, without GNSS | 73 m (125 m) | | 0.60 m (25 m) |
 | Suburb, with GNSS | 0.00 m (0.11 m) | 0.10 m (1.87 m) | 0.02 m (0.19 m) |
 | Suburb, without GNSS | 25 m (74 m) | 90 m (242 m) | 19 m (34 m) |
 | Tunnel (`--area tunnel`), with GNSS | 0.02 m (0.55 m) | | 0.04 m (0.29 m) |
@@ -2392,7 +2570,7 @@ cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_naviga
 * **Unknown start.** lidar_localization_ros2's global search finds the robot
   in the first scan (14 s of computing), without GNSS. `rne_slam` searches
   only a few metres around a start 25 m off, and without GNSS never finds
-  itself.
+  itself on this route.
 
 ![Shibuya with both localizers started 25 m off: lidar_localization_ros2's global search places the one without GNSS (red) in the first scan](../../docs/media/plateau-gnss-lidarloc-unknown-start.gif)
 * **Everywhere else** the two hold the robot alike. NDT's 1 m cells are
@@ -3560,15 +3738,20 @@ still from runs without it.
 ## Limits
 
 * LOD2 buildings are prisms with roofs: no balconies, signs, glass detail or
-  ground-floor arcades, and the facade material is guessed from the height.
+  ground-floor arcades in the geometry, and the facade material is guessed
+  from the height. The procedural facades, their relief, the shops and the
+  signs are only drawn: they follow the building's height and material, not
+  its real appearance.
 * The bridges, decks and road surfaces are drawn but not yet part of the
   GNSS and LiDAR models, and the photo textures do not change the facade
   material.
 * The street furniture, the pedestrians and the traffic are synthetic:
   pedestrians walk fixed stretches or straight across the crossing and do
-  not obstruct one another; vehicles keep to two lanes beside the route at
-  constant speed (no signals, no turning; they are left out where a lane
-  would run into a building or within 1.5 m of the route).
+  not obstruct one another; vehicles drive a loop along the route's streets,
+  follow one another and stop where the robot crosses, but not at other
+  intersections (they are left out where a lane would leave the carriageway,
+  near the scramble crossing, and where two would overlap while turning).
+  Every signal changes at the same time.
 * Unless `--realistic` (or its flags) is given, the 3D LiDAR's map is the mesh
   the world is made of, so map error and change are absent and its accuracy is
   optimistic (`--osm-survey-error` moves the OSM objects in the planar map only).
@@ -3585,11 +3768,10 @@ under the PLATEAU site policy (compatible with CC BY 4.0). The model is
 fetched at run time and not stored in this repository; the media in
 `docs/media` are derived from it.
 
-To regenerate the GIFs (any GPU, or Mesa's lavapipe; Pillow for the HUD
-and the textures):
+To regenerate the GIFs (any GPU, or Mesa's lavapipe; Pillow for the HUD):
 
 ```bash
-python3 scripts/fetch_plateau_tokyo.py --textures
+python3 scripts/fetch_plateau_tokyo.py
 cargo run --release -p plateau_gnss_navigation --features capture \
     --example 152_plateau_gnss_navigation -- --quick --area shibuya --lidar3d --beidou --render-weather --render target/152_render
 cargo run --release -p plateau_gnss_navigation --features capture \
@@ -3601,23 +3783,15 @@ python3 examples/152_plateau_gnss_navigation/encode.py target/152_render/shinjuk
 ### What the render makes up
 
 The buildings' shapes and photos are PLATEAU's. The rest of the picture is
-for looks (`figures.rs`, `streets.rs`): pedestrians are the repository's CC0
-human mesh in a walk cycle, under umbrellas in the rain, and the cars, taxis,
-trucks, buses and the rover are original procedural models. Walls without a
-photo get made-up rows of windows. Hedges, trees, lamp posts and
-vending machines (`props.rs`) stand where the simulation has boxes; it has
-only the trees' trunks, so their crowns are made up. None of it reaches the simulation: the
-LiDAR and GNSS models still see plain boxes for people and vehicles, so
-points can lie slightly off the drawn figures. `--render-preview DIR` also
-draws the models in a row (`figures_0.png` to `figures_2.png`); with
+for looks (`props.rs`, `facades.rs`, `rooftops.rs`, `streets.rs`): people,
+vehicles, the rover, trees and signs are procedural models standing where the
+simulation has boxes, and walls near the route get made-up windows and shop
+fronts. None of it reaches the simulation: the LiDAR and GNSS models still see
+plain boxes, so points can lie slightly off the drawn figures.
+`--render-preview DIR` draws eight views of the route; with
 `--render-cinematic` it draws the city from the robot's camera every 20 m
-instead, to choose a scene. `--render-look-up` aims that camera nearly level,
-for towers.
-
-Until 2026-12-25 the render read its photo atlas upside down and put other
-buildings' photos on the walls. Of the committed GIFs only
-`plateau-gnss-lidarloc-unknown-start.gif` predates the fix. No measurement
-used the photos.
+instead, to choose a scene. `--render-look-up` aims that camera nearly level
+from close behind, `--render-skyline` from farther back.
 
 ### Full-size footage
 

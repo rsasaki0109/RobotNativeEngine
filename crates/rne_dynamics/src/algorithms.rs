@@ -631,7 +631,9 @@ pub fn link_motions(
                 acceleration[index][0],
                 acceleration[index][1],
                 acceleration[index][2],
-            );
+            )
+            // A spatial acceleration leaves out the turning of the velocity.
+            + angular_velocity.cross(linear_velocity);
         let angular_acceleration = rotation
             * Vec3::new(
                 acceleration[index][3],

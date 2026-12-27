@@ -122,6 +122,10 @@ pub(crate) enum Kind {
     Office,
     Loop,
     Maze,
+    /// The Dr Johnson room, from its 3DGS capture (`drjohnson.rs`).
+    DrJohnson,
+    /// The ReplicaCAD apartment, from its glTF stage (`apartment.rs`).
+    ReplicaCad,
 }
 
 impl Kind {
@@ -133,6 +137,8 @@ impl Kind {
             "office" => Some(Self::Office),
             "loop" => Some(Self::Loop),
             "maze" => Some(Self::Maze),
+            "drjohnson" => Some(Self::DrJohnson),
+            "replicacad" => Some(Self::ReplicaCad),
             _ => None,
         }
     }
@@ -143,6 +149,8 @@ impl Kind {
             Self::Office => "office",
             Self::Loop => "loop",
             Self::Maze => "maze",
+            Self::DrJohnson => "drjohnson",
+            Self::ReplicaCad => "replicacad",
         }
     }
 }
@@ -154,6 +162,8 @@ pub(crate) fn generate(kind: Kind, seed: u64) -> Scene {
         Kind::Office => office(seed),
         Kind::Loop => loop_world(seed),
         Kind::Maze => maze(seed),
+        Kind::DrJohnson => crate::drjohnson::scene(),
+        Kind::ReplicaCad => crate::apartment::scene(),
     }
 }
 

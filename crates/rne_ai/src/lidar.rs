@@ -34,7 +34,13 @@ pub fn lidar_stream_for_index(index: usize) -> StreamId {
 }
 
 /// Copies the robot base pose onto a free-floating `LiDAR` mount entity.
+///
+/// A `LiDAR` with a [`rne_ecs::Parent`], as URDF robots have, already follows its
+/// link and is left alone.
 pub fn sync_lidar_mount(world: &mut World, base_link: Entity, lidar: Entity, offset_m: Vec3) {
+    if world.get::<rne_ecs::Parent>(lidar).is_some() {
+        return;
+    }
     let Some(base) = world.get::<rne_world::Transform3>(base_link).copied() else {
         return;
     };
@@ -132,5 +138,22 @@ model_name = "diff_drive"
             .translation
             .y;
         assert!((lidar_y - 0.45).abs() < 1e-6);
+    }
+
+    #[test]
+    fn diff_drive_scan_starts_at_the_mount_offset() {
+        let scene = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/scenes/mesh_diff_drive.rne.scene.toml");
+        let mut world = World::new();
+        let spawned = load_and_spawn_scene(&mut world, &scene).expect("spawn scene");
+        let mount = spawned.lidar_mounts[0];
+        let height_m = |entity| rne_world::world_transform_of(&world, entity).translation.y;
+        let rne_sensor::SensorKind::Lidar(spec) =
+            &world.get::<Sensor>(mount.lidar).expect("sensor").kind
+        else {
+            panic!("lidar");
+        };
+        let origin_m = height_m(mount.lidar) + spec.height_offset_m;
+        assert!((origin_m - height_m(mount.base_link) - 0.2).abs() < 1e-9);
     }
 }

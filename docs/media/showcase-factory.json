@@ -11,7 +11,7 @@
     "final_state_digest": 6837136069841105881,
     "replay_final_state_digest": 6837136069841105881,
     "replay_match": true,
-    "outcome": "touched_parts=3/3; stop_error_m=[0.001, 0.001, 0.001]; tip_offset_m=[0.009, 0.009, 0.012]; tip_height_m=[0.0019, 0.0017, 0.0019]; touch_push_m=[0.0008, 0.0007, 0.0009]; hand_contact_steps=[28, 30, 27]; max_drift_m=0.035; max_tilt_deg=0.5; official_g1_meshes=35"
+    "outcome": "touched_parts=3/3; stop_error_m=[0.001, 0.001, 0.001]; tip_offset_m=[0.009, 0.009, 0.012]; tip_height_m=[0.0019, 0.0017, 0.0019]; touch_push_m=[0.0008, 0.0007, 0.0009]; hand_contact_steps=[28, 30, 27]; max_drift_m=0.035; max_tilt_deg=0.5; official_g1_meshes=52"
   },
   "capture": {
     "gpu_rendered": true,
@@ -20,11 +20,11 @@
     "frame_count": 80,
     "frame_pattern": "target/rne-showcase-factory/frame-%03d.png",
     "gif_path": "docs/media/showcase-factory.gif",
-    "gif_bytes": 2638709,
-    "gif_sha256": "7565f616e8a08ee6f6fb66fcac40c9f95ff8c996f66693f2f6ed0802fb7f72af",
+    "gif_bytes": 3945430,
+    "gif_sha256": "0132bf0b3b8b3dfc7c7b7cc2bd0529a901058bee8630fe049feee8bb5dfc900c",
     "poster_path": "docs/media/showcase-factory.png",
-    "poster_bytes": 88762,
-    "poster_sha256": "a61fc781e2a6fd45a82298ac846a59f8f7ad61803ed5e825b0ec24bbf06aee34",
+    "poster_bytes": 234512,
+    "poster_sha256": "4af4f315a38eebf208e4a1174dd7919a07a521a562501d12428cf2d808b018b9",
     "poster_frame": 40,
     "sampled_sim_steps": [
       15,
@@ -192,7 +192,7 @@
     ],
     "unique_render_hashes": 80,
     "duplicate_adjacent_frames": 0,
-    "ffmpeg_command": "ffmpeg -y -loglevel error -framerate 10 -i target/rne-showcase-factory/frame-%03d.png -frames:v 80 -vf 'fps=10,noise=alls=1:allf=t,scale=960:540:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=32:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3' -loop 0 docs/media/showcase-factory.gif"
+    "ffmpeg_command": "ffmpeg -y -loglevel error -framerate 10 -i target/rne-showcase-factory/frame-%03d.png -frames:v 80 -vf 'fps=10,noise=alls=1:allf=t,scale=960:540:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=64:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3' -loop 0 docs/media/showcase-factory.gif"
   },
   "camera": {
     "fov_y_rad": 0.7853981633974483,
@@ -202,6 +202,7 @@
   },
   "provenance": [
     "assets/scenes/unitree_g1_factory.rne.scene.toml",
+    "assets/environments/factory_cell/PROVENANCE.md",
     "assets/robots/unitree_g1_dynamic.rne.robot.toml",
     "crates/rne_ai/src/env/urdf_scene/unitree_g1_commanded_gait.rs",
     "examples/90_showcase_captures/factory.rs"

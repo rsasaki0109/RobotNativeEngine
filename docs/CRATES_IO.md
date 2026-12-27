@@ -20,7 +20,7 @@ its manifest is left alone. It is excluded when publishing instead
 (`--exclude rne_py`): a PyO3 `cdylib` is of no use as a crates.io dependency.
 
 All `rne_*` dependencies are declared in the root `Cargo.toml` as
-`{ version = "=0.4.0", path = ... }`, so the packaged crates resolve each other
+`{ version = "=0.4.3", path = ... }`, so the packaged crates resolve each other
 on crates.io at exactly the workspace version. Bumping the version therefore
 means changing the workspace version and every `=x.y.z` pin together.
 
@@ -74,9 +74,25 @@ replaced or deleted, and the crate names become taken.
    https://crates.io/api/v1/crates/<name>/<version>` is `200` once published)
    and rerun with `--exclude <name>` for every published crate, once the
    rate-limit time in the error message has passed.
-4. Tag the release and publish `rne_py` to PyPI as usual.
+4. Tag the release and publish `rne_py` as in [PyPI](#pypi).
 
 The crates now exist, so crates.io Trusted Publishing can be configured per
 crate and used from a workflow for later releases. Use a token scoped to
 `rne_*` with only the publish scopes for a manual publish, and revoke it
 afterwards.
+
+## PyPI
+
+The release workflow creates the GitHub release with `GITHUB_TOKEN`, and GitHub
+starts no other workflow for that, so `rne_py` is **not** published by itself
+(0.4.1 and 0.4.2 never reached PyPI). Once the release exists, start it by hand on
+the tag:
+
+```bash
+gh workflow run pypi.yml --ref v0.4.3 -f repository=pypi
+curl -s https://pypi.org/pypi/rne_py/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])'
+```
+
+It builds and tests wheels for Linux, macOS and Windows and a source package, and
+publishes only if all of them pass. A version can be yanked but never replaced.
+TestPyPI has no trusted publisher for this repository, so that target fails.

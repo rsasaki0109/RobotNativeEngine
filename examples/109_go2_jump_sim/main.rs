@@ -110,7 +110,8 @@
 //! plan. It does not yet remove the forward pitch: the pitch comes from the
 //! whole-body solve, so replanning around it does not change it.
 //!
-//! `--gif` renders the live jump to `docs/media/go2-jump.gif`: the frames come
+//! `--gif` renders the live jump to `docs/media/go2-jump.gif` (the committed
+//! one is `--wbc-stance --gif`, its still is frame 26): the frames come
 //! from the same headless simulation the metrics report, so the GIF shows the
 //! real jump (requires a GPU; set `RNE_SKIP_GPU` to skip the capture).
 //!

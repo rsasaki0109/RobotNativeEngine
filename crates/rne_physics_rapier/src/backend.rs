@@ -1033,6 +1033,8 @@ impl PhysicsBackend for RapierBackend {
                 let physics_owned = world.get::<PhysicsOwnedPose>(entity).is_some();
                 if let Some(body) = state.bodies.get_mut(body_handle) {
                     if !physics_owned {
+                        // A no-op unless the type changed since the last sync.
+                        body.set_body_type(body_type_to_rapier(rigid_body.body_type), true);
                         if rigid_body.body_type == RigidBodyType::Kinematic
                             && world.get::<CommandedKinematicPose>(entity).is_some()
                         {
@@ -1999,6 +2001,9 @@ fn apply_joint_motors(
             }
         }
     }
+    // A changed command must reach a robot that came to rest: Rapier leaves the
+    // joints of sleeping bodies alone, so nothing else would ever wake it.
+    let mut commanded = Vec::new();
     for (entity, joint_handle) in &state.entity_to_joint {
         let Some(axis) = motor_axis_for_entity(world, *entity) else {
             continue;
@@ -2012,7 +2017,11 @@ fn apply_joint_motors(
         let Some(joint) = state.impulse_joints.get_mut(*joint_handle) else {
             continue;
         };
+        let before = joint.data.motors[axis as usize];
         apply_motor_command(world, *entity, axis, &mut joint.data)?;
+        if joint.data.motors[axis as usize] != before {
+            commanded.push(*entity);
+        }
     }
     for (entity, joint_handle) in &state.entity_to_multibody_joint {
         let Some(axis) = motor_axis_for_entity(world, *entity) else {
@@ -2051,7 +2060,20 @@ fn apply_joint_motors(
         let Some(link) = multibody.link_mut(link_id) else {
             continue;
         };
+        let before = link.joint.data.motors[axis as usize];
         apply_motor_command(world, *entity, axis, &mut link.joint.data)?;
+        if link.joint.data.motors[axis as usize] != before {
+            commanded.push(*entity);
+        }
+    }
+    commanded.sort_unstable();
+    for entity in commanded {
+        let body = state.entity_to_body.get(&entity).copied();
+        if let Some(body) = body.and_then(|handle| state.bodies.get_mut(handle)) {
+            if body.is_sleeping() {
+                body.wake_up(true);
+            }
+        }
     }
     apply_direct_joint_efforts(world, state, entities, transforms)?;
     apply_passive_coulomb_friction(world, state, entities, transforms)?;
@@ -5036,6 +5058,35 @@ mod tests {
     }
 
     #[test]
+    fn body_type_changes_reach_an_existing_body() {
+        let (mut backend, physics_world, mut world, _, cube) = setup_world();
+        let height = |world: &World| world.get::<Transform3>(cube).unwrap().translation.y;
+        let mut run = |world: &mut World, body_type: RigidBodyType| {
+            let mut body = world.get_mut::<RigidBody>(cube).unwrap();
+            body.body_type = body_type;
+            body.linear_velocity_m_s = Vec3::ZERO;
+            for _ in 0..10 {
+                backend.sync_from_ecs(world, physics_world).unwrap();
+                backend.step(physics_world, fixed_step()).unwrap();
+                backend.sync_to_ecs(world, physics_world).unwrap();
+            }
+        };
+
+        run(&mut world, RigidBodyType::Dynamic);
+        let falling = height(&world);
+        assert!(falling < 5.0);
+
+        for held in [RigidBodyType::Kinematic, RigidBodyType::Fixed] {
+            let before = height(&world);
+            run(&mut world, held);
+            assert_eq!(height(&world), before, "{held:?} body fell");
+
+            run(&mut world, RigidBodyType::Dynamic);
+            assert!(height(&world) < before, "released {held:?} body hung");
+        }
+    }
+
+    #[test]
     fn sync_to_ecs_writes_dynamic_body_velocity() {
         let (mut backend, physics_world, mut world, _, cube) = setup_world();
 
@@ -5659,6 +5710,68 @@ mod tests {
             step_physics(&mut backend, &mut world, physics_world, fixed_step()).unwrap();
         }
         *world.get::<JointState>(child).expect("joint state")
+    }
+
+    #[test]
+    fn a_new_command_moves_a_joint_that_fell_asleep() {
+        for multibody in [true, false] {
+            let mut backend = RapierBackend::new();
+            let physics_world = backend.create_world(PhysicsWorldDesc::default()).unwrap();
+            let mut world = World::new();
+            let parent = spawn_named(&mut world, "resting_parent");
+            world.entity_mut(parent).insert((
+                RigidBody {
+                    body_type: RigidBodyType::Fixed,
+                    ..RigidBody::default()
+                },
+                Collider::sphere(0.05),
+                Transform3::default(),
+            ));
+            let child = spawn_named(&mut world, "resting_child");
+            world.entity_mut(child).insert((
+                RigidBody::default(),
+                Collider::sphere(0.05),
+                Transform3::from_translation_rotation(-Vec3::Y, Quat::IDENTITY),
+                RevoluteJointDesc {
+                    parent,
+                    axis: Vec3::Z,
+                    anchor_parent_m: Vec3::ZERO,
+                    anchor_child_m: Vec3::Y,
+                    relative_rotation: Quat::IDENTITY,
+                    lower_rad: None,
+                    upper_rad: None,
+                },
+                JointActuation::RevoluteVelocity {
+                    target_velocity_rad_s: 0.0,
+                    gain_nm_s_per_rad: 40.0,
+                    max_effort_nm: 100.0,
+                },
+            ));
+            if multibody {
+                world.entity_mut(parent).insert(MultibodyLink);
+                world.entity_mut(child).insert(MultibodyLink);
+            }
+            for _ in 0..240 {
+                step_physics(&mut backend, &mut world, physics_world, fixed_step()).unwrap();
+            }
+            let state = &backend.worlds[&physics_world];
+            let body = &state.bodies[state.entity_to_body[&child]];
+            assert!(body.is_sleeping(), "multibody={multibody}");
+
+            world
+                .entity_mut(child)
+                .insert(JointActuation::RevoluteVelocity {
+                    target_velocity_rad_s: 1.0,
+                    gain_nm_s_per_rad: 40.0,
+                    max_effort_nm: 100.0,
+                });
+            for _ in 0..30 {
+                step_physics(&mut backend, &mut world, physics_world, fixed_step()).unwrap();
+            }
+            let moved_m = world.get::<Transform3>(child).unwrap().translation.x;
+            // Asleep it would not move at all. The impulse joint moves little even awake.
+            assert!(moved_m > 1.0e-3, "multibody={multibody}: {moved_m}");
+        }
     }
 
     #[test]

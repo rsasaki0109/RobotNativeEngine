@@ -13,7 +13,7 @@
 
 use crate::plateau::PlateauCity;
 use rne_gnss::{
-    trace_satellite, Geodetic, GnssScene, GnssSystem, PathKind, Propagation, SatelliteId,
+    azimuth_elevation, trace_satellite, Geodetic, GnssScene, GnssSystem, PathKind, SatelliteId,
     SignalKind,
 };
 use rne_math::Vec3;
@@ -32,10 +32,8 @@ const GROUND_TP_M: f64 = 38.0;
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Class {
     LineOfSight,
-    /// Only a reflected path reaches the antenna, or one is the strongest.
+    /// Only reflected or diffracted paths reach the antenna.
     Nlos,
-    /// The strongest path is diffracted over or around an edge.
-    Diffracted,
     Blocked,
 }
 
@@ -52,9 +50,22 @@ pub(crate) struct Row {
     pub(crate) az_deg: f64,
     pub(crate) el_deg: f64,
     pub(crate) cn0_dbhz: Option<f64>,
-    /// The pseudorange's measured error (rover minus base, less the true
-    /// geometry and the clocks), meters, where the base tracked it too.
-    pub(crate) pr_error_m: Option<f64>,
+    /// The code's single difference to the base station less the true
+    /// ranges (m), when both receivers tracked the satellite.
+    pub(crate) code_sd_m: Option<f64>,
+}
+
+/// What the model predicts for one satellite-epoch.
+struct Prediction {
+    class: Class,
+    /// The excess delay of the path the receiver tracks (m): 0 in line of
+    /// sight, the strongest reflection or diffraction otherwise.
+    excess_m: Option<f64>,
+    /// The C/N0 of that path before multipath fading (dB-Hz).
+    cn0_dbhz: Option<f64>,
+    /// The reflections on that path: 0 for a path diffracted over an edge
+    /// (or the direct one).
+    bounces: u8,
 }
 
 pub(crate) fn read(path: &Path) -> Result<Vec<Row>, String> {
@@ -80,10 +91,10 @@ pub(crate) fn read(path: &Path) -> Result<Vec<Row>, String> {
             az_deg: num(f[5])?,
             el_deg: num(f[6])?,
             cn0_dbhz: (!f[7].trim().is_empty()).then(|| num(f[7])).transpose()?,
-            pr_error_m: f
+            code_sd_m: f
                 .get(8)
-                .filter(|v| !v.trim().is_empty())
-                .map(|v| num(v))
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| num(s))
                 .transpose()?,
         });
     }
@@ -135,6 +146,65 @@ pub(crate) fn load_city(data: &Path) -> Result<PlateauCity, String> {
     Ok(city)
 }
 
+/// The model's prediction for one satellite-epoch at the antenna (ENU).
+fn predict(
+    city: &PlateauCity,
+    scene: &GnssScene,
+    config: &rne_gnss::ReceiverConfig,
+    row: &Row,
+    antenna: Vec3,
+) -> Prediction {
+    let (az, el) = (row.az_deg.to_radians(), row.el_deg.to_radians());
+    let u = Vec3::new(az.sin() * el.cos(), az.cos() * el.cos(), el.sin());
+    let signal = match row.system {
+        'E' => SignalKind::GalE1,
+        'J' => SignalKind::QzsL1Ca,
+        'C' => SignalKind::BdsB1I,
+        _ => SignalKind::GpsL1Ca,
+    };
+    if !city.mesh.occluded(antenna, u, 3_000.0) {
+        Prediction {
+            class: Class::LineOfSight,
+            excess_m: Some(0.0),
+            cn0_dbhz: Some(config.signal.antenna_cn0_dbhz(signal, el)),
+            bounces: 0,
+        }
+    } else {
+        // As the simulated receiver does: it tracks the strongest path.
+        let propagation = trace_satellite(scene, antenna, u, &config.trace);
+        let strongest = propagation
+            .indirect_paths()
+            .map(|p| {
+                let (_, arrival_el) = azimuth_elevation(p.arrival_direction);
+                let power = config.signal.antenna_cn0_dbhz(signal, arrival_el)
+                    - p.loss_db(signal.wavelength_m());
+                (
+                    power,
+                    p.excess_delay_m,
+                    match p.kind {
+                        PathKind::Reflected { bounces } => bounces,
+                        _ => 0,
+                    },
+                )
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0));
+        match strongest {
+            Some((power, excess, bounces)) => Prediction {
+                class: Class::Nlos,
+                excess_m: Some(excess),
+                cn0_dbhz: Some(power),
+                bounces,
+            },
+            None => Prediction {
+                class: Class::Blocked,
+                excess_m: None,
+                cn0_dbhz: None,
+                bounces: 0,
+            },
+        }
+    }
+}
+
 /// Traces every satellite-epoch of the CSV and prints how the measured
 /// signals compare with the predictions.
 fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
@@ -143,11 +213,9 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
         mesh: Some(city.mesh.clone()),
         ..GnssScene::open_sky()
     };
-    let receiver = crate::nav::receiver_config();
-    let trace = receiver.trace;
+    let config = crate::nav::receiver_config();
+    let mut predictions = Vec::with_capacity(rows.len());
     let mut simulated = Vec::with_capacity(rows.len());
-    let mut classes = Vec::with_capacity(rows.len());
-    let mut delays = Vec::with_capacity(rows.len());
     let mut heights = Vec::new();
     let mut last_tow = f64::NAN;
     for row in &rows {
@@ -160,19 +228,10 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
         }
         let (az, el) = (row.az_deg.to_radians(), row.el_deg.to_radians());
         let u = Vec3::new(az.sin() * el.cos(), az.cos() * el.cos(), el.sin());
-        let (class, delay) = if !city.mesh.occluded(antenna, u, 3_000.0) {
-            (Class::LineOfSight, Some(0.0))
-        } else {
-            match tracked_path(&trace_satellite(&scene, antenna, u, &trace)) {
-                Some((delay, true)) => (Class::Diffracted, Some(delay)),
-                Some((delay, false)) => (Class::Nlos, Some(delay)),
-                None => (Class::Blocked, None),
-            }
-        };
-        classes.push(class);
-        delays.push(delay);
-        simulated.push(simulate(&receiver, &scene, row, antenna, u));
+        simulated.push(simulate(&config, &scene, row, antenna, u));
+        predictions.push(predict(city, &scene, &config, row, antenna));
     }
+    let classes: Vec<Class> = predictions.iter().map(|p| p.class).collect();
     let epochs = heights.len();
     println!(
         "UrbanNav Shinjuku: {} satellite-epochs (GPS, Galileo, QZSS, BeiDou above 5°) over {epochs} s; \
@@ -189,7 +248,7 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
         let members: Vec<&Row> = rows
             .iter()
             .zip(&classes)
-            .filter(|(_, c)| c.coarse() == class)
+            .filter(|(_, c)| **c == class)
             .map(|(r, _)| r)
             .collect();
         let tracked: Vec<f64> = members.iter().filter_map(|r| r.cn0_dbhz).collect();
@@ -278,7 +337,7 @@ fn validate(city: &PlateauCity, csv: &Path) -> Result<(), String> {
          correlation {:.2}",
         cov / (sp * ss)
     );
-    print_pseudorange_errors(&rows, &classes, &delays);
+    print_pseudoranges(&rows, &predictions);
     print_simulated_receiver(&rows, &simulated);
     Ok(())
 }
@@ -433,122 +492,202 @@ fn print_simulated_receiver(rows: &[Row], simulated: &[Option<Simulated>]) {
     );
 }
 
-impl Class {
-    /// Diffracted counted as NLOS (only an indirect path).
-    fn coarse(self) -> Self {
-        match self {
-            Self::Diffracted => Self::Nlos,
-            other => other,
+fn percentile(mut v: Vec<f64>, q: f64) -> f64 {
+    if v.is_empty() {
+        return f64::NAN;
+    }
+    v.sort_by(f64::total_cmp);
+    v[((v.len() - 1) as f64 * q).round() as usize]
+}
+
+/// Each satellite-epoch's measured code error (m), by row index.
+///
+/// A code single difference holds the rover's error and the two receivers'
+/// clocks: one offset per epoch, plus a constant per system (the receivers'
+/// inter-system biases). Both are the median over the strong (>= 45 dB-Hz)
+/// signals, which are within a meter of the truth whatever the model says, so
+/// the residual left is the rover's own code error, independent of the model.
+fn code_errors(rows: &[Row]) -> Vec<(usize, f64)> {
+    const STRONG_DBHZ: f64 = 45.0;
+    let strong = |r: &Row| r.code_sd_m.is_some() && r.cn0_dbhz.is_some_and(|c| c >= STRONG_DBHZ);
+    // Epochs as index ranges (rows come sorted by time).
+    let mut epochs: Vec<std::ops::Range<usize>> = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        match epochs.last_mut() {
+            Some(e) if rows[e.start].tow_s == row.tow_s => e.end = i + 1,
+            _ => epochs.push(i..i + 1),
         }
     }
-}
-
-/// The extra path length of the path a receiver would track among the
-/// indirect ones: the strongest at L1 (the receiver model's choice; the
-/// antenna's gain by arrival direction is left out), the shortest of equals;
-/// and whether it is diffracted.
-fn tracked_path(propagation: &Propagation) -> Option<(f64, bool)> {
-    const L1_WAVELENGTH_M: f64 = 0.190_293_672_798;
-    propagation
-        .indirect_paths()
-        .min_by(|a, b| {
-            a.loss_db(L1_WAVELENGTH_M)
-                .total_cmp(&b.loss_db(L1_WAVELENGTH_M))
-                .then(a.excess_delay_m.total_cmp(&b.excess_delay_m))
-        })
-        .map(|p| (p.excess_delay_m, p.kind == PathKind::Diffracted))
-}
-
-/// The measured pseudorange errors by predicted class, and for the NLOS
-/// signals how the measured delay compares with the predicted one.
-fn print_pseudorange_errors(rows: &[Row], classes: &[Class], delays: &[Option<f64>]) {
-    let quantile = |mut v: Vec<f64>, q: f64| {
-        if v.is_empty() {
-            return f64::NAN;
-        }
-        v.sort_by(f64::total_cmp);
-        v[((v.len() - 1) as f64 * q).round() as usize]
-    };
-    let measured: Vec<(f64, Class, Option<f64>)> = rows
+    let systems = ['G', 'E', 'J', 'C'];
+    // GPS's clock per epoch, then each system's constant offset from it.
+    let gps_clock: Vec<Option<f64>> = epochs
         .iter()
-        .zip(classes)
-        .zip(delays)
-        .filter_map(|((r, c), d)| r.pr_error_m.map(|e| (e, *c, *d)))
+        .map(|e| {
+            let v: Vec<f64> = rows[e.clone()]
+                .iter()
+                .filter(|r| r.system == 'G' && strong(r))
+                .filter_map(|r| r.code_sd_m)
+                .collect();
+            (v.len() >= 2).then(|| median(v))
+        })
         .collect();
+    let offsets: Vec<f64> = systems
+        .iter()
+        .map(|&system| {
+            let v: Vec<f64> = epochs
+                .iter()
+                .zip(&gps_clock)
+                .filter_map(|(e, c)| c.map(|c| (e, c)))
+                .flat_map(|(e, c)| {
+                    rows[e.clone()]
+                        .iter()
+                        .filter(move |r| r.system == system && strong(r))
+                        .filter_map(move |r| r.code_sd_m.map(|sd| sd - c))
+                })
+                .collect();
+            if v.is_empty() {
+                0.0
+            } else {
+                median(v)
+            }
+        })
+        .collect();
+    let offset = |system: char| {
+        systems
+            .iter()
+            .position(|s| *s == system)
+            .map_or(0.0, |k| offsets[k])
+    };
+    // One clock per epoch from every strong signal; the residuals.
+    let mut residuals: Vec<(usize, f64)> = Vec::new();
+    for e in &epochs {
+        let v: Vec<f64> = rows[e.clone()]
+            .iter()
+            .filter(|r| strong(r))
+            .filter_map(|r| r.code_sd_m.map(|sd| sd - offset(r.system)))
+            .collect();
+        if v.len() < 4 {
+            continue;
+        }
+        let clock = median(v);
+        for i in e.clone() {
+            if let Some(sd) = rows[i].code_sd_m {
+                residuals.push((i, sd - offset(rows[i].system) - clock));
+            }
+        }
+    }
+    residuals
+}
+
+/// The code errors the drive measured against the ones the model predicts.
+fn print_pseudoranges(rows: &[Row], predictions: &[Prediction]) {
+    let residuals = code_errors(rows);
     println!(
-        "  pseudorange errors measured ({} tracked satellite-epochs, rover minus base, less the \
-         true geometry and the clocks):",
-        measured.len()
+        "  code error (single difference to the base, clocks removed): {} satellite-epochs",
+        residuals.len()
     );
-    println!("  predicted          count   measured p10 / median / p90    > 5 m   predicted delay median");
+    println!(
+        "  predicted          measured median  p90      > 5 m    model median  p90      > 5 m"
+    );
     for (class, name) in [
         (Class::LineOfSight, "line of sight"),
-        (Class::Nlos, "NLOS, reflected"),
-        (Class::Diffracted, "NLOS, diffracted"),
+        (Class::Nlos, "NLOS (reflected)"),
         (Class::Blocked, "blocked"),
     ] {
-        let errors: Vec<f64> = measured
+        let members: Vec<(f64, Option<f64>)> = residuals
             .iter()
-            .filter(|m| m.1 == class)
-            .map(|m| m.0)
+            .filter(|(i, _)| predictions[*i].class == class)
+            .map(|(i, e)| (*e, predictions[*i].excess_m))
             .collect();
-        let late = errors.iter().filter(|e| **e > 5.0).count();
-        let predicted: Vec<f64> = measured
-            .iter()
-            .filter(|m| m.1 == class)
-            .filter_map(|m| m.2)
-            .collect();
+        let measured: Vec<f64> = members.iter().map(|m| m.0).collect();
+        let model: Vec<f64> = members.iter().filter_map(|m| m.1).collect();
+        let over = |v: &[f64]| {
+            100.0 * v.iter().filter(|e| **e > 5.0).count() as f64 / v.len().max(1) as f64
+        };
+        let model_text = if model.is_empty() {
+            "(no path)".to_string()
+        } else {
+            format!(
+                "{:6.1} m  {:6.1} m  {:5.1} %",
+                percentile(model.clone(), 0.5),
+                percentile(model.clone(), 0.9),
+                over(&model)
+            )
+        };
         println!(
-            "  {name:<17} {:6}   {:6.1} / {:5.1} / {:5.1} m       {:5.1} %   {}",
-            errors.len(),
-            quantile(errors.clone(), 0.1),
-            quantile(errors.clone(), 0.5),
-            quantile(errors.clone(), 0.9),
-            100.0 * late as f64 / errors.len().max(1) as f64,
-            if predicted.is_empty() {
-                "-".to_string()
-            } else {
-                format!("{:.1} m", quantile(predicted, 0.5))
-            }
+            "  {name:<17} {:6.1} m       {:6.1} m  {:5.1} %   {model_text}",
+            percentile(measured.clone(), 0.5),
+            percentile(measured.clone(), 0.9),
+            over(&measured),
         );
     }
-    // For NLOS: does the predicted delay say how late the signal is, better
-    // than one constant (the median measured NLOS error)?
-    let nlos: Vec<(f64, f64)> = measured
-        .iter()
-        .filter(|m| m.1.coarse() == Class::Nlos)
-        .filter_map(|m| m.2.map(|d| (m.0, d)))
-        .collect();
-    if nlos.len() < 2 {
-        return;
+    for (bounces, name) in [
+        (1, "reflected once"),
+        (2, "reflected twice"),
+        (0, "diffracted"),
+    ] {
+        let members: Vec<(f64, f64)> = residuals
+            .iter()
+            .filter(|(i, _)| {
+                predictions[*i].class == Class::Nlos && predictions[*i].bounces == bounces
+            })
+            .filter_map(|(i, e)| predictions[*i].excess_m.map(|x| (*e, x)))
+            .collect();
+        let measured: Vec<f64> = members.iter().map(|m| m.0).collect();
+        let model: Vec<f64> = members.iter().map(|m| m.1).collect();
+        let paired: Vec<f64> = members.iter().map(|m| m.0 - m.1).collect();
+        println!(
+            "    of which {name:<15} {:5}: measured median {:5.1} m, p90 {:5.1} m; \
+             model median {:5.1} m, p90 {:5.1} m; measured minus model, satellite by \
+             satellite, median {:+5.1} m",
+            members.len(),
+            percentile(measured.clone(), 0.5),
+            percentile(measured, 0.9),
+            percentile(model.clone(), 0.5),
+            percentile(model, 0.9),
+            percentile(paired, 0.5)
+        );
     }
-    let constant = quantile(nlos.iter().map(|n| n.0).collect(), 0.5);
-    let model_abs = quantile(nlos.iter().map(|(e, d)| (e - d).abs()).collect(), 0.5);
-    let constant_abs = quantile(
-        nlos.iter().map(|(e, _)| (e - constant).abs()).collect(),
-        0.5,
-    );
-    let within = |tol: f64| {
-        100.0 * nlos.iter().filter(|(e, d)| (e - d).abs() <= tol).count() as f64 / nlos.len() as f64
-    };
+    // Satellite by satellite in NLOS: does the predicted delay match?
+    let nlos: Vec<(f64, f64)> = residuals
+        .iter()
+        .filter(|(i, _)| predictions[*i].class == Class::Nlos)
+        .filter_map(|(i, e)| predictions[*i].excess_m.map(|x| (*e, x)))
+        .collect();
     let n = nlos.len() as f64;
-    let (me, md) = (
-        nlos.iter().map(|n| n.0).sum::<f64>() / n,
-        nlos.iter().map(|n| n.1).sum::<f64>() / n,
+    let (mm, mp) = (
+        nlos.iter().map(|x| x.0).sum::<f64>() / n,
+        nlos.iter().map(|x| x.1).sum::<f64>() / n,
     );
-    let cov = nlos.iter().map(|(e, d)| (e - me) * (d - md)).sum::<f64>() / n;
-    let (se, sd) = (
-        (nlos.iter().map(|(e, _)| (e - me).powi(2)).sum::<f64>() / n).sqrt(),
-        (nlos.iter().map(|(_, d)| (d - md).powi(2)).sum::<f64>() / n).sqrt(),
-    );
+    let cov = nlos.iter().map(|x| (x.0 - mm) * (x.1 - mp)).sum::<f64>() / n;
+    let sm = (nlos.iter().map(|x| (x.0 - mm).powi(2)).sum::<f64>() / n).sqrt();
+    let sp = (nlos.iter().map(|x| (x.1 - mp).powi(2)).sum::<f64>() / n).sqrt();
+    let within =
+        |tol: f64| 100.0 * nlos.iter().filter(|x| (x.0 - x.1).abs() <= tol).count() as f64 / n;
     println!(
-        "  NLOS: measured minus predicted delay, median |difference| {model_abs:.1} m (one constant, \
-         {constant:.1} m: {constant_abs:.1} m); within 3 m {:.0} %, within 10 m {:.0} %; \
-         correlation {:.2}",
-        within(3.0),
-        within(10.0),
-        cov / (se * sd)
+        "  NLOS satellite by satellite: predicted and measured delay correlate {:.2}; \
+         within 5 m of each other {:.0} %, within 20 m {:.0} %; median |difference| {:.1} m",
+        cov / (sm * sp),
+        within(5.0),
+        within(20.0),
+        median(nlos.iter().map(|x| (x.0 - x.1).abs()).collect())
     );
+    // C/N0: the model's against the receiver's, where both exist.
+    for (class, name) in [(Class::LineOfSight, "line of sight"), (Class::Nlos, "NLOS")] {
+        let d: Vec<f64> = rows
+            .iter()
+            .zip(predictions)
+            .filter(|(_, p)| p.class == class)
+            .filter_map(|(r, p)| Some(r.cn0_dbhz? - p.cn0_dbhz?))
+            .collect();
+        println!(
+            "  C/N0 {name}: measured minus model median {:+.1} dB (p10 {:+.1}, p90 {:+.1}) over {} tracked",
+            percentile(d.clone(), 0.5),
+            percentile(d.clone(), 0.1),
+            percentile(d.clone(), 0.9),
+            d.len()
+        );
+    }
 }
 
 /// How often the line-of-sight call agrees with a strong signal, per system.

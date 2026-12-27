@@ -1,0 +1,635 @@
+"""A small LiDAR navigation for the bridge: an example to replace with your own.
+
+Takes the Unitree Go2 of web/legged_sim through the house, in numpy alone. It lays
+the LiDAR's points out by the robot's odometry, matches the walls to correct that,
+maps the height of the ground, and plans with A* over what the robot can step on and
+around what it cannot. It tells people by how their points move, and goes around them or
+waits. After a fall it finds its place on the map again. Run it, then choose the house in web/legged_sim, press Connect and
+click where to go:
+
+    python3 -m pip install numpy
+    python3 lidar_nav.py
+"""
+
+import heapq
+import math
+
+import numpy as np
+
+import rne_bridge
+
+CELL_M = 0.05
+CELLS = (400, 800)  # rows along y and columns along x; the start is in the middle
+WALLS_M = (1.0, 1.7)  # heights at which there is nothing but walls
+WALL_SIGMA_M = 0.1  # how blurred the map of the walls is that a scan is matched to
+KEYFRAME = (0.25, 0.2, 2.0)  # a scan is matched after so many metres, radians or seconds
+GROUND_RANGE_M = 4.0  # how far off heights are taken
+MOST_CERTAIN = 1.7e5  # 1/m^2, so that a height keeps following
+STEP_WAY, SHADOW_WAY = 4, 7  # cells within which a rise is a step, and over unseen ground
+SURE_STEP_M = 0.16  # lower ones may be noise, and need others beside them
+ROUGH_STEP_M = 0.045  # a detour is worth it to avoid higher steps...
+CAREFUL = (0.06, 0.4)  # ...and over steps higher than this it goes no faster than that
+CLEAR_M, ROOM_M = 0.27, 0.6  # its middle keeps this far from walls, and rather this far
+UNKNOWN_COST, ROUGH_COST = 0.6, 0.4  # on top of 1 for each metre
+PLAN_S = 1.0
+LOOKAHEAD_M = 0.45
+GOAL_M = 0.15
+NUDGE_M = 0.35  # how far a goal too near to something is moved
+MAX_LEFT_M_S, MAX_TURN_RAD_S = 0.2, 0.8
+NO_WAY_S, STALL_S = 4.0, 15.0  # it gives up after so long without a way, or getting no nearer
+
+# People, and whatever else moves: groups of points that stand apart and are seen to move.
+FRAME_S = 0.1
+UPRIGHT_M = 0.25  # what is so much higher than the ground is not ground
+SEEN_M = 6.0  # it looks for them this near
+GROUP_CELL_M, GROUP_GAP = 0.1, 3  # points so many cells apart belong together
+WIDE_M, HIGH_M = 0.8, 0.4  # one is no wider than this, and at least so high
+LEAST_POINTS = 8
+MOVED_M, PROVE_S, REST_S = 0.3, 1.0, 8.0  # it has to move so far within PROVE_S, and again within REST_S
+MEMORY_S = 1.5  # out of sight, it is remembered for so long
+GONE_FRAMES = 5  # what only ground was seen through so often is gone from the map
+KEEP_CLEAR_M, KEEP_ROOM_M, KEEP_COST = 0.55, 1.0, 1.5  # the way keeps this far, and rather this far, from them
+STOP_M, STOP_S = 0.7, 2.0  # it slows or stops for whoever would come this near within this time
+AMONG_PLAN_S = 0.5  # with someone around it plans this often...
+WORTH_M = 3.0  # ...and waits rather than walk so much further
+STEEP_STEP_M = 0.08  # on higher steps it always waits
+PATIENCE_S = 45.0  # with someone around, it takes this much longer before it gives up
+
+
+# After a fall.
+TIPS_COS = 0.92  # leaning further than this it slides, and nothing is mapped
+LOOK_FRAMES = 5  # it looks around for so many frames before it searches its place
+SEARCHES_M = (1.0, 2.0)  # around where it fell; the second time if the walls fit less well than FITS
+SEARCH_RAD, FITS = 0.8, 0.7
+ANEW_M = 1.5  # it maps the ground anew this near
+BODY_M = 0.3  # height of a standing body above the ground...
+UNDER_M = 0.25  # ...which is this far around its middle, at least
+GET_OUT_M = 0.6  # how far it goes back to where there is room
+
+
+def rotations(q):
+    """Matrices [n, 3, 3] of quaternions [n, 4], x y z w."""
+    x, y, z, w = q.T
+    return np.stack([
+        1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+        2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+        2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)], 1).reshape(-1, 3, 3)
+
+
+def move(pose, points):
+    """Points [n, 2] of the frame that lies at `pose` (x, y, yaw)."""
+    c, s = math.cos(pose[2]), math.sin(pose[2])
+    return points @ np.array([[c, s], [-s, c]]) + pose[:2]
+
+
+def compose(a, b):
+    return np.array([*move(a, np.asarray(b[:2])), a[2] + b[2]])
+
+
+def inverse(a):
+    c, s = math.cos(a[2]), math.sin(a[2])
+    return np.array([-c * a[0] - s * a[1], s * a[0] - c * a[1], -a[2]])
+
+
+def cells_of(xy):
+    """Rows and columns, not rounded, of points [n, 2] of the map."""
+    return xy[:, 1] / CELL_M + CELLS[0] / 2, xy[:, 0] / CELL_M + CELLS[1] / 2
+
+
+class Walls:
+    """The walls as a blurred picture, and the scan matched to it (as Hector SLAM does)."""
+
+    def __init__(self):
+        self.field = np.zeros(CELLS, np.float32)
+        reach = range(-5, 6)
+        self.stamp = [(r, c, math.exp(-0.5 * (r * r + c * c) * (CELL_M / WALL_SIGMA_M) ** 2)) for r in reach for c in reach]
+
+    def thin(self, xy):
+        """One point for each cell, so that near walls do not outweigh far ones."""
+        _, first = np.unique(np.floor(xy / CELL_M).astype(int) @ [4096, 1], return_index=True)
+        return xy[first]
+
+    def match(self, xy, pose):
+        """The pose near `pose` at which the points `xy` lie best on the walls so far."""
+        pose = np.array(pose, float)
+        for _ in range(12):
+            at = move(pose, xy)
+            r, c = cells_of(at)
+            r, c = r - 0.5, c - 0.5
+            r0, c0 = np.floor(r).astype(int), np.floor(c).astype(int)
+            inside = (r0 >= 0) & (c0 >= 0) & (r0 < CELLS[0] - 1) & (c0 < CELLS[1] - 1)
+            r0, c0, v, u = r0[inside], c0[inside], (r - r0)[inside], (c - c0)[inside]
+            f = self.field
+            a, b, d, e = f[r0, c0], f[r0, c0 + 1], f[r0 + 1, c0], f[r0 + 1, c0 + 1]
+            value = (a * (1 - u) + b * u) * (1 - v) + (d * (1 - u) + e * u) * v
+            along_x = ((b - a) * (1 - v) + (e - d) * v) / CELL_M
+            along_y = ((d - a) * (1 - u) + (e - b) * u) / CELL_M
+            arm = (at - pose[:2])[inside]
+            jacobian = np.stack([along_x, along_y, along_y * arm[:, 0] - along_x * arm[:, 1]], 1)
+            step = np.linalg.solve(jacobian.T @ jacobian + np.diag([50.0, 50.0, 200.0]), jacobian.T @ (1 - value))
+            pose += np.clip(step, -0.03, 0.03)
+            if np.abs(step).max() < 1e-4:
+                break
+        return pose
+
+    def fit(self, xy, pose):
+        """How well the points `xy` lie on the walls at `pose`, from 0 to 1."""
+        r, c = (np.floor(v).astype(int) for v in cells_of(move(pose, xy)))
+        inside = (r >= 0) & (c >= 0) & (r < CELLS[0]) & (c < CELLS[1])
+        return self.field[r[inside], c[inside]].sum() / len(xy)
+
+    def search(self, xy, pose, within):
+        """The pose up to `within` metres around `pose` where the points `xy` fit best, and how well."""
+        some = xy[::len(xy) // 200 + 1]
+        steps = np.arange(-within, within + 0.05, 0.1) + 1e-9
+        dr, dc = (v.ravel()[:, None] for v in np.meshgrid(steps / CELL_M, steps / CELL_M, indexing="ij"))
+        best = -1, None
+        for turn in np.linspace(-SEARCH_RAD, SEARCH_RAD, 33):
+            r, c = cells_of(move([*pose[:2], pose[2] + turn], some))
+            r, c = np.floor(r + dr).astype(int), np.floor(c + dc).astype(int)
+            fits = self.field[np.clip(r, 0, CELLS[0] - 1), np.clip(c, 0, CELLS[1] - 1)].sum(1)
+            i = fits.argmax()
+            if fits[i] > best[0]:
+                best = fits[i], [pose[0] + dc[i, 0] * CELL_M, pose[1] + dr[i, 0] * CELL_M, pose[2] + turn]
+        at = self.match(xy, best[1])
+        return at, self.fit(xy, at)
+
+    def add(self, xy):
+        r, c = (np.floor(v).astype(int) for v in cells_of(xy))
+        for dr, dc, value in self.stamp:
+            i, j = np.clip(r + dr, 0, CELLS[0] - 1), np.clip(c + dc, 0, CELLS[1] - 1)
+            self.field[i, j] = np.maximum(self.field[i, j], value)
+
+
+class Ground:
+    """The height of the ground in each cell, with its inverse variance (0: not seen)."""
+
+    def __init__(self):
+        self.height = np.zeros(CELLS)
+        self.certain = np.zeros(CELLS)
+        self.count = np.zeros(CELLS, int)
+        self.lower = np.zeros(CELLS, int)  # frames in which only something lower was seen
+        self.lift = 0.0  # of the map above the odometry, whose height drifts
+
+    def add(self, points, here):
+        """Lays points [n, 3] of the map on what is there, and takes them in."""
+        points = points + [0, 0, self.lift]
+        off = points[:, :2] - here
+        away = np.hypot(*off.T)
+        near = away < GROUND_RANGE_M
+        points, off, away = points[near], off[near], away[near]
+        r, c = (np.floor(v).astype(int) for v in cells_of(points[:, :2]))
+        inside = (r >= 0) & (c >= 0) & (r < CELLS[0]) & (c < CELLS[1])
+        points, off, away, r, c = points[inside], off[inside], away[inside], r[inside], c[inside]
+        sigma = 0.01 + 0.015 * away
+        # The plane by which the points are off the map: the attitude is never quite right.
+        gap = self.height[r, c] - points[:, 2]
+        known = (self.count[r, c] >= 5) & (np.abs(gap) < 0.05) & (away < 3)
+        z = points[:, 2].copy()
+        if known.sum() >= 100:
+            a = np.column_stack([np.ones(len(off)), off])
+            w = (0.01 / sigma[known, None]) ** 2
+            fix = np.linalg.solve(a[known].T @ (a[known] * w) + np.diag([0, 20.0, 20.0]), a[known].T @ (gap[known, None] * w))[:, 0]
+            z += a @ fix
+            self.lift += fix[0]
+        # The weighted mean of this frame's points in each cell, then a Kalman update.
+        cell, back = np.unique(r * CELLS[1] + c, return_inverse=True)
+        weight = np.bincount(back, 1 / sigma ** 2)
+        mean = np.bincount(back, z / sigma ** 2) / weight
+        height, certain, count = (v.reshape(-1) for v in (self.height, self.certain, self.count))
+        total = certain[cell] + weight
+        height[cell] += (mean - height[cell]) * weight / total
+        certain[cell] = np.minimum(total, MOST_CERTAIN)
+        count[cell] += np.bincount(back)
+        # Where only the ground is seen now, whatever stood there is gone.
+        top = np.full(len(cell), -np.inf)
+        np.maximum.at(top, back, z)
+        lower = self.lower.reshape(-1)
+        lower[cell] = np.where(top < height[cell] - 0.15, lower[cell] + 1, 0)
+        gone = lower[cell] >= GONE_FRAMES
+        height[cell[gone]], certain[cell[gone]], count[cell[gone]], lower[cell[gone]] = top[gone], 1e4, 2, 0
+
+    def upright(self, points, here, feet):
+        """Which points [n, 3] of the map stand up from the ground, and whether the map has them there."""
+        r, c = (np.clip(np.floor(v).astype(int), 1, n - 2) for v, n in zip(cells_of(points[:, :2]), CELLS))
+        z = points[:, 2] + self.lift
+        known = self.count[r, c] >= 3
+        ground = np.where(known, np.minimum(self.height[r, c], feet + UPRIGHT_M), feet)
+        up = (z - ground > UPRIGHT_M) & (np.hypot(*(points[:, :2] - here).T) < SEEN_M)
+        mapped = np.zeros(len(points), bool)
+        for dr in (-1, 0, 1):
+            for dc in (-1, 0, 1):
+                i, j = r + dr, c + dc
+                mapped |= (self.count[i, j] > 0) & (z - self.height[i, j] <= UPRIGHT_M)
+        return up, mapped & known
+
+    def settle(self, points, here, feet):
+        """Takes the lift anew from points [n, 3] of the map around the robot, whose feet are at `feet`."""
+        r, c = (np.clip(np.floor(v).astype(int), 0, n - 1) for v, n in zip(cells_of(points[:, :2]), CELLS))
+        # Only where it is flat: a little off, they would be laid on the walls.
+        flat = steps_of(self.height, self.count >= 2) < ROUGH_STEP_M
+        use = (np.hypot(*(points[:, :2] - here).T) < 2) & (np.abs(points[:, 2] - feet) < UPRIGHT_M) & (self.count[r, c] >= 5) & flat[r, c]
+        if use.sum() >= 50:
+            self.lift = np.median(self.height[r, c][use] - points[use, 2])
+
+    def forget(self, here, least, most=math.inf):
+        """Makes the ground from `least` to `most` metres away unknown, to look at it again."""
+        rows, columns = np.ogrid[:CELLS[0], :CELLS[1]]
+        x, y = (columns + 0.5 - CELLS[1] / 2) * CELL_M, (rows + 0.5 - CELLS[0] / 2) * CELL_M
+        away = np.hypot(x - here[0], y - here[1])
+        gone = (away >= least) & (away < most)
+        self.certain[gone], self.count[gone], self.lower[gone] = 0, 0, 0
+        return away
+
+
+class Mover:
+    def __init__(self, at, now, mapped):
+        self.at, self.velocity, self.seen = at, np.zeros(2), now
+        self.stood_at, self.since = at, -math.inf if mapped else now  # where it stood last, since when
+        self.moved = False
+
+    def found(self, at, now):
+        off = at - self.at
+        self.at = self.at + 0.4 * off
+        velocity = self.velocity + 0.08 / FRAME_S * off
+        self.velocity = velocity * min(1, 1.2 / max(1e-9, np.linalg.norm(velocity)))
+        self.seen = now
+        if math.dist(self.at, self.stood_at) > MOVED_M:
+            self.moved, self.stood_at, self.since = True, self.at, now
+
+    def fixed(self, now):
+        """Whether it has stood for so long that it is a part of the house."""
+        return now - self.since > (REST_S if self.moved else PROVE_S)
+
+
+class Movers:
+    """What moves around the robot, followed from frame to frame."""
+
+    def __init__(self):
+        self.all = []
+        self.around = []  # those that are not a part of the house
+
+    def see(self, points, mapped, now):
+        """Takes in upright points [n, 3]; which of them are of something that moves, or may."""
+        moves = np.zeros(len(points), bool)
+        for m in self.all:
+            m.at = m.at + m.velocity * FRAME_S
+            if m.moved and not m.fixed(now):  # known to move, so it may be close to a wall
+                own = ~mapped & ~moves & (np.hypot(*(points[:, :2] - m.at).T) < 0.45)
+                moves |= own
+                if own.sum() >= LEAST_POINTS:
+                    m.found(points[own, :2].mean(0), now)
+        left = np.nonzero(~moves)[0]
+        for group in groups_of(points[left, :2]):
+            group = left[group]
+            if len(group) < LEAST_POINTS:
+                moves[group] = True  # too little to tell yet
+                continue
+            size = np.ptp(points[group], axis=0)
+            if size[:2].max() < WIDE_M and size[2] > HIGH_M:
+                moves[group] = self.follow(points[group, :2].mean(0), mapped[group].mean() > 0.5, now)
+        self.all = [m for m in self.all if now - m.seen < MEMORY_S]
+        self.around = [m for m in self.all if not m.fixed(now)]
+        return moves
+
+    def follow(self, at, mapped, now):
+        near = [m for m in self.all if m.seen < now and math.dist(m.at, at) < 0.5]
+        if not near:
+            self.all.append(Mover(at, now, mapped))
+            return not mapped
+        m = min(near, key=lambda m: math.dist(m.at, at))
+        if mapped and not m.moved:
+            m.stood_at = at  # a part of the house of which more comes into view
+        m.found(at, now)
+        return not m.fixed(now)
+
+    def meets(self, here, ahead):
+        """Whether someone would come too near on the way `ahead`: (time, place) in turn."""
+        for m in self.around:
+            least = min(STOP_M, math.dist(m.at, here) - 0.02)  # one already near must not get nearer
+            if any(math.dist(m.at + m.velocity * t, at) < least for t, at in ahead):
+                return True
+        return False
+
+
+def groups_of(xy):
+    """Indices of the points [n, 2] in groups that stand apart from each other."""
+    cells = {}
+    for i, cell in enumerate(map(tuple, np.floor(xy / GROUP_CELL_M).astype(int).tolist())):
+        cells.setdefault(cell, []).append(i)
+    reach = [(r, c) for r in range(-GROUP_GAP, GROUP_GAP + 1) for c in range(-GROUP_GAP, GROUP_GAP + 1)]
+    groups = []
+    while cells:
+        cell, group = cells.popitem()
+        queue = [cell]
+        while queue:
+            r, c = queue.pop()
+            for dr, dc in reach:
+                more = cells.pop((r + dr, c + dc), None)
+                if more:
+                    group += more
+                    queue.append((r + dr, c + dc))
+        groups.append(np.array(group))
+    return groups
+
+
+def steps_of(height, seen):
+    """The highest step at each cell: the rise within STEP_WAY cells, or over a gap in the map."""
+    height = height.astype(np.float32)
+    steps = np.zeros(height.shape, np.float32)
+    rows, columns = height.shape
+    for dr, dc, way, most in ((0, 1, STEP_WAY, SHADOW_WAY), (1, 0, STEP_WAY, SHADOW_WAY), (1, 1, 3, 5), (1, -1, 3, 5)):
+        shadow = np.ones(height.shape, bool)
+        for k in range(1, most + 1):
+            r, c = k * dr, k * dc
+            here = (slice(0, rows - r), slice(max(0, -c), columns - max(0, c)))
+            there = (slice(r, rows), slice(max(0, c), columns + min(0, c)))
+            step = np.abs(height[there] - height[here])
+            use = seen[here] & seen[there]
+            if k > way:
+                use &= shadow[here]
+            if k > 2:
+                use &= shadow[here] | (step <= SURE_STEP_M)
+            step = np.where(use, step, 0)
+            np.maximum(steps[here], step, out=steps[here])
+            np.maximum(steps[there], step, out=steps[there])
+            shadow[here] &= ~seen[there]
+    return steps
+
+
+def distances(mask, reach):
+    """Distance in cells to the nearest one of `mask`, exact up to `reach`."""
+    x = np.arange(mask.shape[1])
+    left = np.maximum.accumulate(np.where(mask, x, -9999), 1)
+    right = np.minimum.accumulate(np.where(mask, x, 9999)[:, ::-1], 1)[:, ::-1]
+    row = np.minimum(np.minimum(x - left, right - x), 9999).astype(np.float32) ** 2
+    best = row.copy()
+    for d in range(1, reach + 1):
+        best[d:] = np.minimum(best[d:], row[:-d] + d * d)
+        best[:-d] = np.minimum(best[:-d], row[d:] + d * d)
+    return np.sqrt(best)
+
+
+def length_of(way):
+    """Length of a way through cells [n, 2], in metres."""
+    return np.linalg.norm(np.diff(way, axis=0), axis=1).sum() * CELL_M
+
+
+def nearest_open(shut, at, reach):
+    """The open cell nearest to `at` within `reach` cells, or None."""
+    row, column = int(at[0]), int(at[1])
+    if not shut[row, column]:
+        return row, column
+    rows, columns = np.nonzero(~shut)
+    d = (rows - at[0]) ** 2 + (columns - at[1]) ** 2
+    return (int(rows[d.argmin()]), int(columns[d.argmin()])) if len(d) and d.min() <= reach ** 2 else None
+
+
+def search(cost, shut, start, goal):
+    """A*: the cheapest way as cells [n, 2], or None."""
+    h, w = cost.shape
+    shut = shut.copy()
+    shut[[0, -1]] = shut[:, [0, -1]] = True
+    cost, shut = cost.ravel().tolist(), shut.ravel().tolist()
+    first, last = start[0] * w + start[1], goal[0] * w + goal[1]
+
+    def ahead(i):
+        dr, dc = abs(i // w - goal[0]), abs(i % w - goal[1])
+        return max(dr, dc) + 0.4142 * min(dr, dc)
+
+    around = [(1, 1), (-1, 1), (w, 1), (-w, 1), (w + 1, 1.4142), (w - 1, 1.4142), (1 - w, 1.4142), (-w - 1, 1.4142)]
+    spent, came, closed, queue = {first: 0.0}, {}, set(), [(ahead(first), first)]
+    while queue:
+        _, i = heapq.heappop(queue)
+        if i == last:
+            way = [i]
+            while way[-1] in came:
+                way.append(came[way[-1]])
+            return np.array([divmod(i, w) for i in reversed(way)])
+        if i in closed:
+            continue
+        closed.add(i)
+        for step, length in around:
+            j = i + step
+            if shut[j] or j in closed:
+                continue
+            s = spent[i] + length * cost[j]
+            if s < spent.get(j, math.inf):
+                spent[j], came[j] = s, i
+                heapq.heappush(queue, (s + ahead(j), j))
+    return None
+
+
+class LidarNavigation:
+    tasks = ("goto",)
+
+    def __init__(self, start):
+        self.max_step = start["navigation"]["max_step_m"]
+        self.resets = 0
+        self.task = None
+        self.walls, self.ground, self.movers = Walls(), Ground(), Movers()
+        self.fix = np.zeros(3)  # the odometry's origin in the map
+        self.keyframe = None
+        self.looks = None  # what it has seen since it stands again, until it knows where that is
+
+    def frame(self, f):
+        info, now = f.info, f.stamp_ns * 1e-9
+        if info["resets"] != self.resets:
+            self.resets = info["resets"]
+            self.task = None
+            if self.keyframe is not None:
+                self.looks, self.movers = [], Movers()
+        odometry, points = f.array("odometry"), f.array("points")
+        turned = rotations(odometry[:, 3:])
+        fired = points[:, 3].astype(int)  # with which row of the odometry each point goes
+        points = np.einsum("nij,nj->ni", turned[fired], points[:, :3]) + odometry[fired, :3]
+        body = np.array([*odometry[-1, :2], math.atan2(turned[-1, 1, 0], turned[-1, 0, 0])])
+        if self.looks is not None:
+            self.looks.append(points)
+            if len(self.looks) < LOOK_FRAMES:
+                return {}
+            self.find_itself(np.concatenate(self.looks), body, odometry[-1, 2])
+            self.looks = None
+        elif (turned[:, 2, 2] < TIPS_COS).any():
+            return {}
+        points = points[~self.moving(points, body, odometry[-1, 2], now)]
+        self.locate(points, body, now)
+        pose = compose(self.fix, body)
+        self.ground.add(np.column_stack([move(self.fix, points[:, :2]), points[:, 2]]), pose[:2])
+        return {"pose": pose, **self.go(info, pose, now)}
+
+    def find_itself(self, points, body, height):
+        """Finds its place on the map after a fall, near where that was: the odometry does not know how it slid."""
+        z = points[:, 2] + self.ground.lift
+        walls = points[(z > WALLS_M[0]) & (z < WALLS_M[1]), :2]
+        if len(walls) >= 50:
+            scan = self.walls.thin(move(inverse(body), walls))
+            best = 0
+            for within in SEARCHES_M:
+                pose, fits = self.walls.search(scan, compose(self.fix, body), within)
+                if fits > best:
+                    best, found = fits, pose
+                if fits > FITS:
+                    break
+            if best:
+                self.fix = compose(found, inverse(body))
+        here = compose(self.fix, body)[:2]
+        self.ground.settle(np.column_stack([move(self.fix, points[:, :2]), points[:, 2]]), here, height - BODY_M)
+        away = self.ground.forget(here, 0, ANEW_M)
+        # It does not see the ground it stands on, and would take the top of a box beside it for that.
+        under = away < UNDER_M
+        self.ground.height[under], self.ground.certain[under], self.ground.count[under] = height + self.ground.lift - BODY_M, 1e4, 2
+
+    def moving(self, points, body, height, now):
+        """Which of the points are of people, or whatever else moves."""
+        pose = compose(self.fix, body)
+        at = np.column_stack([move(self.fix, points[:, :2]), points[:, 2]])
+        up, mapped = self.ground.upright(at, pose[:2], height + self.ground.lift - 0.3)
+        moving = up.copy()
+        moving[up] = self.movers.see(at[up], mapped[up], now)
+        for m in self.movers.around:  # their feet are not the ground either
+            moving |= np.hypot(*(at[:, :2] - m.at).T) < 0.4
+        return moving
+
+    def locate(self, points, body, now):
+        """Corrects the odometry by the walls."""
+        if self.keyframe is not None:
+            last, at = self.keyframe
+            moved = compose(inverse(last), body)
+            if math.hypot(*moved[:2]) < KEYFRAME[0] and abs(moved[2]) < KEYFRAME[1] and now - at < KEYFRAME[2]:
+                return
+        z = points[:, 2] + self.ground.lift
+        walls = points[(z > WALLS_M[0]) & (z < WALLS_M[1]), :2]
+        if len(walls) < 50:
+            return
+        # Around the body, so that a turn does not swing the scan about the odometry's far origin.
+        scan = self.walls.thin(move(inverse(body), walls))
+        pose = compose(self.fix, body)
+        if self.keyframe is not None:
+            pose = self.walls.match(scan, pose)
+            self.fix = compose(pose, inverse(body))
+        self.walls.add(move(pose, scan))
+        self.keyframe = body, now
+
+    def go(self, info, pose, now):
+        if info["task"] != "goto":
+            return {}
+        if self.task != info["task_id"]:
+            self.task = info["task_id"]
+            self.path, self.planned = None, -math.inf
+            self.no_way_since, self.looked_again = None, False
+            self.least, self.since, self.detours, self.waited = math.inf, now, 0, 0.0
+        among = bool(self.movers.around)
+        if now - self.planned >= (AMONG_PLAN_S if among else PLAN_S) - 1e-6:
+            self.planned = now
+            steep = self.path is not None and self.step_near(self.path, *self.along(pose)) > STEEP_STEP_M
+            self.path = self.plan(pose, np.array(info["goal"]), steep)
+            if self.path is not None:
+                self.no_way_since = None
+            elif self.no_way_since is None:
+                self.no_way_since = now
+            elif now - self.no_way_since >= NO_WAY_S:
+                return {"status": "failed", "reason": "no way to the goal"}
+            elif not self.looked_again:
+                self.looked_again, self.no_way_since = True, None
+                self.ground.forget(pose, 1.2)
+        if self.path is None:
+            return {}
+        path = self.path
+        if math.dist(path[-1], pose[:2]) < GOAL_M:
+            return {"status": "done"}
+        # What is left of the path from the point nearest to the body.
+        nearest, along = self.along(pose)
+        if among and self.waited < PATIENCE_S:
+            self.waited += FRAME_S
+            self.since += FRAME_S
+        if along[-1] < self.least - 0.05 or (along[-1] > self.least + 1 and self.detours < 6):
+            self.detours += along[-1] > self.least
+            self.least, self.since, self.waited = along[-1], now, 0.0
+        elif now - self.since > STALL_S:
+            return {"status": "failed", "reason": "no progress"}
+        aim = path[min(np.searchsorted(along, LOOKAHEAD_M), len(path) - 1)]
+        off = math.remainder(math.atan2(*(aim - pose[:2])[::-1]) - pose[2], 2 * math.pi)
+        speed = min(info["speed"], 0.15 + 0.8 * math.dist(path[-1], pose[:2]))
+        if self.step_near(path, nearest, along) > CAREFUL[0]:
+            speed = min(speed, CAREFUL[1])
+        for share in (1, 0.5, 0):
+            times = np.linspace(STOP_S / 8, STOP_S, 8)
+            places = path[np.minimum(np.searchsorted(along, share * speed * times), len(path) - 1)]
+            if share == 0:
+                return {"command": [0, 0, 0], "path": path[nearest:]}
+            if not self.movers.meets(pose[:2], list(zip(times, places))):
+                break
+        speed *= share
+        # It turns on the spot first if the way leads elsewhere.
+        forward = speed * max(0, 2 * math.cos(off) - 1)
+        left = np.clip(speed * math.sin(off), -MAX_LEFT_M_S, MAX_LEFT_M_S) * max(0, math.cos(off))
+        turn = np.clip(2 * off, -MAX_TURN_RAD_S, MAX_TURN_RAD_S)
+        return {"command": [forward, left, turn], "path": path[nearest:]}
+
+    def along(self, pose):
+        """The point of the path nearest to the body, and how far along from there each one is."""
+        nearest = int(np.linalg.norm(self.path - pose[:2], axis=1).argmin())
+        along = np.concatenate([[0], np.linalg.norm(np.diff(self.path, axis=0), axis=1).cumsum()])
+        return nearest, along - along[nearest]
+
+    def step_near(self, path, nearest, along):
+        """The highest step under the hind feet, the body and what comes next."""
+        return self.path_steps[(along > -0.35) & (along < 0.65)].max(initial=0)
+
+    def plan(self, pose, goal, steep):
+        """A path (points of the map) to the goal, around whoever moves unless it is `steep`, or None."""
+        seen = self.ground.count >= 2
+        # Only the part of the map that matters: what was seen, the robot and the goal.
+        rows, columns = np.nonzero(seen)
+        ends = np.array(cells_of(np.array([pose[:2], goal]))).T
+        low = np.minimum([rows.min(initial=9999), columns.min(initial=9999)], ends.min(0)) - 20
+        high = np.maximum([rows.max(initial=0), columns.max(initial=0)], ends.max(0)) + 20
+        low = np.clip(low // 2 * 2, 0, CELLS).astype(int)
+        high = np.clip(high // 2 * 2, 0, CELLS).astype(int)
+        part = tuple(slice(a, b) for a, b in zip(low, high))
+        ends -= low
+        if (ends < 0).any() or (ends >= high - low).any():
+            return None  # off the map
+        steps = steps_of(self.ground.height[part], seen[part])
+        blocked = steps > self.max_step
+        # One low step alone may be noise.
+        beside = np.pad(blocked.astype(int), 1)
+        beside = sum(beside[1 + r:beside.shape[0] - 1 + r, 1 + c:beside.shape[1] - 1 + c] for r in (-1, 0, 1) for c in (-1, 0, 1))
+        blocked &= (steps > SURE_STEP_M) | (beside >= 5)
+        away = distances(blocked, int(ROOM_M / CELL_M) + 1) * CELL_M
+        cost = 1 + 2 * np.clip((ROOM_M - away) / (ROOM_M - CLEAR_M), 0, 1) ** 2
+        cost += UNKNOWN_COST * ~seen[part] + ROUGH_COST * (steps > ROUGH_STEP_M)
+        # A* over cells of twice the size.
+        fours = lambda v: v.reshape(v.shape[0] // 2, 2, -1, 2)
+        cost, shut = fours(cost).max((1, 3)), fours(away).mean((1, 3)) < CLEAR_M
+        at = self.way(cost, shut, ends)
+        if self.movers.around and not steep:
+            # Around where they are, and will be in a second, if they are on the way.
+            rows, columns = np.ogrid[:cost.shape[0], :cost.shape[1]]
+            near = np.full(cost.shape, np.inf)
+            for m in self.movers.around:
+                for ahead in (0, 0.5, 1):
+                    r, c = (np.array(cells_of((m.at + m.velocity * ahead)[None]))[:, 0] - low) / 2
+                    near = np.minimum(near, np.hypot(rows + 0.5 - r, columns + 0.5 - c) * 2 * CELL_M)
+            if at is None or near[tuple((at // 2).astype(int).T)].min() < KEEP_ROOM_M:
+                around = self.way(cost + KEEP_COST * (near < KEEP_ROOM_M), shut | (near < KEEP_CLEAR_M), ends)
+                # Rather than far around someone, it goes straight there and waits.
+                if around is not None and (at is None or length_of(around) < length_of(at) + WORTH_M):
+                    at = around
+        if at is None:
+            return None
+        self.path_steps = steps[tuple(at.astype(int).T)]
+        return (at + low - np.array(CELLS) / 2)[:, ::-1] * CELL_M
+
+    def way(self, cost, shut, ends):
+        """The cheapest way between the `ends`, or from and to the nearest open places, or None."""
+        start, end = (nearest_open(shut, at // 2, reach / CELL_M / 2) for at, reach in zip(ends, (GET_OUT_M, NUDGE_M)))
+        way = search(cost, shut, start, end) if start and end else None
+        if way is None:
+            return None
+        return np.concatenate([way * 2 + 1.0, ends[1:]] if end == tuple(ends[1] // 2) else [way * 2 + 1.0])
+
+
+if __name__ == "__main__":
+    rne_bridge.main(LidarNavigation, "lidar_nav", __doc__.splitlines()[0])

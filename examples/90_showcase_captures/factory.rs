@@ -12,8 +12,7 @@
 //! kinematic chain, and the G1 stands on its own legs throughout.
 
 use super::media::{
-    capture_frames, push_box, push_box_material, push_cylinder, CameraEvidence, CaptureFrame,
-    ShowcaseMetadata, SimulationEvidence,
+    capture_frames, CameraEvidence, CaptureFrame, ShowcaseMetadata, SimulationEvidence,
 };
 use anyhow::{Context, Result};
 use rne_ai::{
@@ -27,7 +26,7 @@ use rne_physics::{
     hash_physics_state, Collider, ColliderShape, CommandedKinematicPose, PhysicsMaterial,
     RigidBody, RigidBodyType,
 };
-use rne_render::{MeshRenderCache, PbrMaterial, RenderScene};
+use rne_render::{MeshRenderCache, RenderScene, VisualShape};
 use rne_render_wgpu::CameraOrbit;
 use rne_robot::{KinematicModel, Robot};
 use rne_world::Transform3;
@@ -230,6 +229,7 @@ pub fn run(repo_root: &Path, capture: bool) -> Result<ShowcaseMetadata> {
         camera: CAMERA,
         provenance: vec![
             "assets/scenes/unitree_g1_factory.rne.scene.toml",
+            "assets/environments/factory_cell/PROVENANCE.md",
             "assets/robots/unitree_g1_dynamic.rne.robot.toml",
             "crates/rne_ai/src/env/urdf_scene/unitree_g1_commanded_gait.rs",
             "examples/90_showcase_captures/factory.rs",
@@ -886,13 +886,22 @@ fn render_scene(
     stage: Stage,
 ) -> Result<(RenderScene, usize)> {
     let mut scene = build_visual_render_scene(sim.world());
-    // The belt and the parts carry colliders but no visuals, and the scene
-    // builder draws such bodies as plain collider boxes; they are drawn in
-    // detail below instead.
-    let own: Vec<Vec3> = std::iter::once("conveyor_belt")
-        .chain(parts.iter().map(String::as_str))
-        .filter_map(|name| sim.named_transform(name).map(|t| t.translation))
-        .collect();
+    // Only this capture substitutes the cell for the scene's placeholder
+    // visuals and the collider fallbacks. Keep the shared world intact.
+    let own: Vec<Vec3> = [
+        "conveyor_belt",
+        "inspection_station",
+        "inspection_display",
+        "inspection_status_light",
+        "safety_barrier",
+        "parts_shelf",
+        "factory_back_wall",
+        "ground",
+    ]
+    .into_iter()
+    .chain(parts.iter().map(String::as_str))
+    .filter_map(|name| sim.named_transform(name).map(|t| t.translation))
+    .collect();
     scene.items.retain(|item| {
         !own.iter()
             .any(|at| (item.transform.translation - *at).length() < 1e-9)
@@ -910,11 +919,13 @@ fn render_scene(
         .iter()
         .filter(|item| item.mesh.is_some())
         .count();
-    push_conveyor(&mut scene, belt.travelled_m);
-    for (index, name) in parts.iter().enumerate() {
-        if let Some(transform) = sim.named_transform(name) {
-            push_part(&mut scene, transform.translation, transform.rotation, index);
-        }
+    // Resolve separately so the official mesh count still measures the G1.
+    let mut cell = RenderScene::new();
+    push_asset(&mut cell, "cell", Vec3::ZERO, Quat::IDENTITY);
+    push_cleats(&mut cell, belt.travelled_m);
+    for (name, finish) in parts.iter().zip(FINISHES) {
+        let pose = sim.named_transform(name).context("missing conveyor part")?;
+        push_asset(&mut cell, finish, pose.translation, pose.rotation);
     }
     let active = match stage {
         Stage::Reach { index, .. }
@@ -923,229 +934,178 @@ fn render_scene(
         | Stage::Retract { index, .. } => Some(index),
         _ => None,
     };
-    push_inspection_lamps(&mut scene, lamps, active);
-    push_dressing(&mut scene);
+    push_inspection_lamps(&mut cell, lamps, active);
+    cache
+        .resolve_scene(&mut cell, &[Path::new(CELL_DIR)])
+        .context("resolve inspection cell meshes")?;
+    scene.items.extend(cell.items);
     Ok((scene, mesh_items))
 }
 
-/// The conveyor: a frame on legs, end rollers, side guards, and the belt,
-/// whose cleats move with how far the simulated belt has travelled.
-fn push_conveyor(scene: &mut RenderScene, travelled_m: f64) {
-    const FRAME: [f32; 4] = [0.30, 0.34, 0.38, 1.0];
-    const BELT: [f32; 4] = [0.07, 0.075, 0.08, 1.0];
-    const CLEAT: [f32; 4] = [0.18, 0.19, 0.20, 1.0];
-    const GUARD: [f32; 4] = [0.92, 0.72, 0.12, 1.0];
-    let (z0, z1) = CONVEYOR_Z_M;
-    let length = z1 - z0;
-    let mid = 0.5 * (z0 + z1);
-    push_box_material(
-        scene,
-        Vec3::new(BELT_X_M, BELT_TOP_M - 0.004, mid),
-        Vec3::new(2.0 * BELT_HALF_WIDTH_M, 0.008, length),
-        Quat::IDENTITY,
-        BELT,
-        PbrMaterial::new(BELT, 0.8, 0.0, [0.0; 3]),
-    );
+const CELL_DIR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../assets/environments/factory_cell"
+);
+const FINISHES: [&str; PART_START_Z_M.len()] = ["alloy", "brass", "anodised"];
+
+fn push_asset(scene: &mut RenderScene, name: &str, at: Vec3, rotation: Quat) {
+    scene.items.push(RenderScene::item_from_visual(
+        Transform3::from_translation_rotation(at, rotation),
+        VisualShape::Mesh {
+            path: format!("{name}.glb"),
+            scale: Vec3::ONE,
+        },
+        [1.0; 4],
+        Transform3::IDENTITY,
+    ));
+}
+
+/// Split cleats flank the parts, leaving a flat contact patch down the centre.
+fn push_cleats(scene: &mut RenderScene, travelled_m: f64) {
+    let (start, end) = CONVEYOR_Z_M;
     let spacing = 0.12;
-    let offset = travelled_m.rem_euclid(spacing);
-    let mut z = z0 + offset;
-    while z < z1 {
-        push_box(
+    let mut z = start + travelled_m.rem_euclid(spacing);
+    while z < end {
+        push_asset(
             scene,
-            Vec3::new(BELT_X_M, BELT_TOP_M + 0.002, z),
-            Vec3::new(2.0 * BELT_HALF_WIDTH_M - 0.02, 0.004, 0.012),
-            CLEAT,
+            "cleat",
+            Vec3::new(BELT_X_M, BELT_TOP_M, z),
+            Quat::IDENTITY,
         );
         z += spacing;
     }
-    for side in [-1.0, 1.0] {
-        let x = BELT_X_M + side * (BELT_HALF_WIDTH_M + 0.03);
-        push_box_material(
-            scene,
-            Vec3::new(x, BELT_TOP_M - 0.05, mid),
-            Vec3::new(0.05, 0.10, length + 0.12),
-            Quat::IDENTITY,
-            FRAME,
-            PbrMaterial::new(FRAME, 0.4, 0.6, [0.0; 3]),
-        );
-        push_box(
-            scene,
-            Vec3::new(x, BELT_TOP_M + 0.008, mid),
-            Vec3::new(0.012, 0.016, length),
-            GUARD,
-        );
-        for z in [z0 + 0.1, mid, z1 - 0.1] {
-            push_box(
-                scene,
-                Vec3::new(x, 0.5 * (BELT_TOP_M - 0.1), z),
-                Vec3::new(0.05, BELT_TOP_M - 0.1, 0.05),
-                FRAME,
-            );
-        }
-    }
-    for z in [z0, z1] {
-        push_cylinder(
-            scene,
-            Vec3::new(BELT_X_M, BELT_TOP_M - 0.035, z),
-            0.035,
-            2.0 * BELT_HALF_WIDTH_M + 0.04,
-            Quat::from_rotation_arc(Vec3::Z, Vec3::X),
-            [0.55, 0.57, 0.6, 1.0],
-        );
-    }
-    // Drive motor at the far end.
-    push_box(
-        scene,
-        Vec3::new(
-            BELT_X_M + BELT_HALF_WIDTH_M + 0.12,
-            BELT_TOP_M - 0.08,
-            z1 - 0.05,
-        ),
-        Vec3::new(0.12, 0.12, 0.14),
-        [0.15, 0.32, 0.55, 1.0],
-    );
 }
 
-/// A part: a machined block with a darker top plate and a bore.
-fn push_part(scene: &mut RenderScene, at: Vec3, rotation: Quat, index: usize) {
-    let tones = [
-        [0.72, 0.74, 0.78, 1.0],
-        [0.80, 0.52, 0.18, 1.0],
-        [0.40, 0.58, 0.72, 1.0],
-    ];
-    let tone = tones[index % tones.len()];
-    push_box_material(
-        scene,
-        at,
-        PART_HALF_M * 2.0,
-        rotation,
-        tone,
-        PbrMaterial::new(tone, 0.35, 0.7, [0.0; 3]),
-    );
-    push_cylinder(
-        scene,
-        at + rotation * Vec3::new(0.0, PART_HALF_M.y + 0.001, 0.0),
-        0.012,
-        0.004,
-        rotation * Quat::from_rotation_arc(Vec3::Z, Vec3::Y),
-        [0.08, 0.08, 0.09, 1.0],
-    );
-}
-
-/// A stack of three lamps on a post at the inspection point: one per part,
-/// amber until the hand is reported touching that part, green after; the
-/// one being inspected wears a white ring.
+/// The lenses latch green on first contact. The white collar marks the
+/// current inspection in the gap below its lens.
 fn push_inspection_lamps(scene: &mut RenderScene, lamps: &[bool], active: Option<usize>) {
     let base = Vec3::new(
         BELT_X_M + BELT_HALF_WIDTH_M + 0.12,
         BELT_TOP_M,
         INSPECT_Z_M + 0.6,
     );
-    push_box(
-        scene,
-        base + Vec3::new(0.0, 0.2, 0.0),
-        Vec3::new(0.03, 0.4, 0.03),
-        [0.25, 0.27, 0.3, 1.0],
-    );
-    for (index, touched) in lamps.iter().enumerate() {
-        let colour = if *touched {
-            [0.15, 1.0, 0.45]
-        } else {
-            [1.0, 0.62, 0.1]
-        };
-        let at = base + Vec3::new(0.0, 0.42 + 0.07 * index as f64, 0.0);
-        push_cylinder(
+    for (index, &touched) in lamps.iter().enumerate() {
+        let at = base + Vec3::Y * (0.42 + 0.07 * index as f64);
+        push_asset(
             scene,
+            if touched { "green" } else { "amber" },
             at,
-            0.035,
-            0.06,
-            Quat::from_rotation_arc(Vec3::Z, Vec3::Y),
-            [colour[0], colour[1], colour[2], 1.0],
+            Quat::IDENTITY,
         );
-        if let Some(last) = scene.items.last_mut() {
-            last.material =
-                PbrMaterial::new([colour[0], colour[1], colour[2], 1.0], 0.3, 0.0, colour);
-        }
         if active == Some(index) {
-            push_cylinder(
-                scene,
-                at,
-                0.042,
-                0.012,
-                Quat::from_rotation_arc(Vec3::Z, Vec3::Y),
-                [0.95, 0.95, 0.95, 1.0],
-            );
+            push_asset(scene, "opal", at - Vec3::Y * 0.035, Quat::IDENTITY);
         }
     }
 }
 
-fn push_dressing(scene: &mut RenderScene) {
-    // Render-only factory dressing: a tiled floor, overhead light fixtures
-    // and a pipe run.
-    const FLOOR_TILE: [f32; 4] = [0.40, 0.42, 0.44, 1.0];
-    const FLOOR_TILE_ALT: [f32; 4] = [0.20, 0.22, 0.24, 1.0];
-    const FIXTURE_BEAM: [f32; 4] = [0.24, 0.28, 0.33, 1.0];
-    const FIXTURE_LIGHT: [f32; 4] = [0.94, 0.95, 0.88, 1.0];
-    const PIPE: [f32; 4] = [0.36, 0.40, 0.43, 1.0];
-    const CONCRETE: [f32; 4] = [0.30, 0.31, 0.32, 1.0];
-    const BACK_WALL: [f32; 4] = [0.28, 0.32, 0.38, 1.0];
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rne_render::load_mesh_parts;
 
-    // Painted floor tiles under and around the inspection route replace the
-    // flat untextured slab with visible scale and structure. The default
-    // collider-derived ground box's top surface sits at world y = 0.0, so
-    // these sit a visible few millimeters above it rather than underneath.
-    for (index, x_m) in [-0.6, -0.1, 0.4, 0.9].into_iter().enumerate() {
-        for (row, z_m) in [-1.0, -0.5, 0.0, 0.5].into_iter().enumerate() {
-            let alt = (index + row) % 2 == 0;
-            push_box(
-                scene,
-                Vec3::new(x_m, 0.012, z_m),
-                Vec3::new(0.46, 0.024, 0.46),
-                if alt { FLOOR_TILE } else { FLOOR_TILE_ALT },
+    // Conservative triangle bounds also catch faces spanning a keep-out
+    // with all three vertices outside it.
+    fn check_clearance(lo: Vec3, hi: Vec3) {
+        // Standing body, hand sweep, camera sightline and part lane.
+        for (lower, upper) in [
+            ([-0.27, 0.001, -0.36], [0.18, 1.5, 0.36]),
+            ([0.12, 0.69, -0.3], [0.53, 1.21, 0.37]),
+            ([0.53, 0.72, 0.0], [1.1, 1.5, 0.55]),
+            ([1.1, 0.94, 0.22], [1.87, 1.51, 0.8]),
+            (
+                [BELT_X_M - 0.055, BELT_TOP_M + 0.0001, CONVEYOR_Z_M.0],
+                [BELT_X_M + 0.055, BELT_TOP_M + 0.13, CONVEYOR_Z_M.1],
+            ),
+        ] {
+            assert!(
+                hi.cmple(lower.into()).any() || lo.cmpge(upper.into()).any(),
+                "obstruction {lo:?} to {hi:?}"
             );
         }
     }
-    // A concrete slab around the tiles, and the back wall carried up and
-    // across.
-    push_box(
-        scene,
-        Vec3::new(0.3, 0.004, 0.2),
-        Vec3::new(4.2, 0.008, 3.4),
-        CONCRETE,
-    );
-    push_box(
-        scene,
-        Vec3::new(1.775, 1.2, -1.15),
-        Vec3::new(0.35, 2.4, 0.08),
-        BACK_WALL,
-    );
-    push_box(
-        scene,
-        Vec3::new(0.0, 2.2, -1.15),
-        Vec3::new(3.2, 0.4, 0.08),
-        BACK_WALL,
-    );
-    // Overhead light fixtures and a pipe run give the ceiling area depth.
-    push_box(
-        scene,
-        Vec3::new(0.0, 1.62, -1.17),
-        Vec3::new(3.3, 0.08, 0.08),
-        FIXTURE_BEAM,
-    );
-    for x_m in [-1.25, -0.4, 0.45, 1.25] {
-        push_cylinder(
-            scene,
-            Vec3::new(x_m, 1.42, -1.08),
-            0.022,
-            2.6,
-            Quat::IDENTITY,
-            PIPE,
-        );
-        push_box(
-            scene,
-            Vec3::new(x_m, 2.05, 0.0),
-            Vec3::new(0.42, 0.04, 0.14),
-            FIXTURE_LIGHT,
-        );
+
+    #[test]
+    fn cleats_and_lenses_follow_the_simulation() -> Result<()> {
+        let mut scene = RenderScene::new();
+        push_cleats(&mut scene, 0.26);
+        let first = scene.items[0].transform.translation;
+        assert!((first.z - CONVEYOR_Z_M.0 - 0.02).abs() < 1e-9);
+        let cleats = scene.items.len();
+        push_inspection_lamps(&mut scene, &[true, false, false], Some(1));
+        MeshRenderCache::new().resolve_scene(&mut scene, &[Path::new(CELL_DIR)])?;
+        let lenses = &scene.items[cleats..];
+        assert_eq!(lenses.len(), 4);
+        let [r, g, _] = lenses[0].material.emissive_rgb;
+        assert!(g > r);
+        let [r, g, _] = lenses[1].material.emissive_rgb;
+        assert!(r > g);
+        let collar = lenses[2].transform.translation.y;
+        assert!((lenses[1].transform.translation.y - collar - 0.035).abs() < 1e-9);
+        Ok(())
+    }
+
+    #[test]
+    fn factory_assets_fit_and_leave_working_space() -> Result<()> {
+        let mut bytes = 0;
+        let mut materials = 0;
+        let mut triangles = 0;
+        let mut files = std::collections::BTreeSet::new();
+        for entry in fs::read_dir(CELL_DIR)? {
+            let path = entry?.path();
+            if path.extension().is_none_or(|ext| ext != "glb") {
+                continue;
+            }
+            bytes += path.metadata()?.len();
+            let name = path.file_stem().unwrap().to_str().unwrap();
+            files.insert(name.to_owned());
+            let raw = fs::read(&path)?;
+            let len = u32::from_le_bytes(raw[12..16].try_into()?);
+            let doc: serde_json::Value = serde_json::from_slice(&raw[20..20 + len as usize])?;
+            let parts = load_mesh_parts(&path)?;
+            assert_eq!(parts.len(), doc["materials"].as_array().unwrap().len());
+            assert!(!parts.is_empty());
+            materials += parts.len(); // one primitive per material
+            let mut min = Vec3::splat(f64::INFINITY);
+            let mut max = -min;
+            for part in parts {
+                let mesh = part.mesh;
+                triangles += mesh.triangle_count();
+                for face in mesh.indices.chunks_exact(3) {
+                    let [a, b, c] = [0, 1, 2]
+                        .map(|i| Vec3::from(mesh.positions[face[i] as usize].map(f64::from)));
+                    let normal = (b - a).cross(c - a);
+                    for &index in face {
+                        let n = Vec3::from(mesh.normals[index as usize].map(f64::from));
+                        assert!(
+                            normal.dot(n) > 0.0 && n.is_normalized(),
+                            "{name}: invalid normal"
+                        );
+                    }
+                    let lo = a.min(b).min(c);
+                    let hi = a.max(b).max(c);
+                    min = min.min(lo);
+                    max = max.max(hi);
+                    if name == "cell" {
+                        check_clearance(lo, hi);
+                    } else if name == "cleat" {
+                        assert!(hi.x <= -0.055 || lo.x >= 0.055);
+                    }
+                }
+            }
+            if FINISHES.contains(&name) {
+                assert!((min + PART_HALF_M).length() < 1e-6);
+                assert!((max - PART_HALF_M).length() < 1e-6);
+            }
+        }
+        let expected = FINISHES
+            .into_iter()
+            .chain(["cell", "cleat", "amber", "green", "opal"])
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(files, expected);
+        assert!(triangles <= 200_000, "{triangles} triangles");
+        assert!(materials <= 30, "{materials} materials");
+        assert!(bytes <= 12_000_000, "{bytes} bytes");
+        Ok(())
     }
 }

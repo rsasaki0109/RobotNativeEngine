@@ -1,7 +1,7 @@
 //! Occupancy likelihood field for scan matching.
 
 use rne_math::Vec3;
-use rne_nav::{GridCoord, GridError, OccupancyGrid, Pose2d};
+use rne_nav::{obstacle_distances, GridCoord, GridError, OccupancyGrid, Pose2d};
 use serde::{Deserialize, Serialize};
 use std::f64::consts::SQRT_2;
 
@@ -140,7 +140,12 @@ impl LikelihoodField {
             })
         };
         let certain = gaussian(
-            chamfer_distance(&obstacles, width, height),
+            if config.surface_only {
+                chamfer_distance(&obstacles, width, height)
+            } else {
+                let reach_cells = config.max_distance_m / resolution;
+                obstacle_distances(grid, config.occupied_probability, reach_cells)
+            },
             config.sigma_m,
             config.max_distance_m,
             1.0,

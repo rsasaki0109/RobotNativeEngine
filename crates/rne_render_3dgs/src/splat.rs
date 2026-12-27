@@ -12,7 +12,7 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 use thiserror::Error;
-use wgpu_3dgs_viewer::{Gaussians, Viewer};
+use wgpu_3dgs_viewer::{GaussianDisplayMode, GaussianShDegree, Gaussians, Viewer};
 
 /// Error while loading or rendering a Gaussian splat background.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -146,6 +146,24 @@ impl GaussianSplatBackground {
     #[must_use]
     pub fn renderer_identity(&self) -> &str {
         &self.environment.renderer_identity
+    }
+
+    /// Draws every Gaussian `size` times as wide as it was trained; 1 is the default.
+    ///
+    /// A reconstruction thinned to every n-th Gaussian has gaps that show the clear
+    /// colour. Widening what is left closes them, at the cost of some sharpness.
+    /// Colour only: the proxy depth is unchanged. A size that is not finite and
+    /// positive is ignored.
+    pub fn set_splat_size(&mut self, queue: &wgpu::Queue, size: f32) {
+        if size.is_finite() && size > 0.0 {
+            self.viewer.update_gaussian_transform(
+                queue,
+                size,
+                GaussianDisplayMode::Splat,
+                GaussianShDegree::new_unchecked(3),
+                false,
+            );
+        }
     }
 
     /// Environment identifier from the manifest.

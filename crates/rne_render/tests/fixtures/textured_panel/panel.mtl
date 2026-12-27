@@ -1,0 +1,4 @@
+newmtl panel
+Kd 1 1 1
+map_Kd red_above_green.png
+map_Bump leans_up.png

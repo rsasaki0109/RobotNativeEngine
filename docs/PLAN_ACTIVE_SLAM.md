@@ -744,6 +744,1915 @@ not fixed forward), or knowing texture before entering (a camera that
 sees further than the LiDAR, which the belief would then use). The
 interface and the camera model stay, opt-in, for those.
 
+#### P4 with visloc-rs: where the camera localizes, and routes that keep it localized
+
+The camera half of P4, measured with visloc-rs on the Dr Johnson 3DGS
+interior instead of a texture model.
+
+- **Map.** Example 113 exported its 40 s route (800 stereo frames, 20 Hz,
+  and IMU); visloc-rs `basalt_euroc_online_slam_demo --save-map` built a
+  map from it in 19 s: 220 keyframes, 4,859 landmarks, SLAM ATE 1.5 cm.
+  A second episode on another route localized 757 of 800 images against it
+  (`basalt_euroc_localize_demo`), RMSE 3.8 cm, median 0.9 cm.
+- **Where the camera localizes.** Example 113 `--localizability-grid`
+  renders the left camera at every pose of a 0.25 m grid over the floor,
+  eight headings each (1,248 images, 5 min on CPU). Localized against the
+  map one by one, 237 land within 0.3 m of the pose they were rendered at
+  and 3 elsewhere. It depends on both place and heading: in the middle of
+  the room 2–4 of the 8 headings localize, at the edges none; facing 270°
+  localizes at 62 of 156 positions, facing 0° at 13.
+- **Routes.** Over that field, between 415 pairs of positions,
+  `tools/visloc_localizability.py plan` compares the shortest route with
+  one where a metre the camera (facing the direction of travel) would not
+  localize costs 4 m. Predicted: 1.64 against 0.19 blind metres, for
+  2.16 against 2.97 m of driving.
+- **Checked by rendering.** For 8 pairs drawn at random, both routes were
+  rendered every 5 cm and localized in order against the map:
+
+| | images localized | longest stretch without a fix |
+| --- | --- | --- |
+| shortest route | 71 / 310 (23 %) | 0.35–2.30 m |
+| localizability-aware route | 431 / 465 (93 %) | 0–0.35 m |
+
+  No fix on either route was more than 0.3 m off. On five of the eight
+  pairs the shortest route localized nothing over its whole length
+  (1.6–2.3 m).
+
+So, unlike the texture model above, a real camera localizer gives the
+planner something to work with: here the camera's heading matters as much
+as its position, and a route that faces the room's textured side is longer (2.97
+against 2.16 m on average over the 415 pairs) but keeps the camera
+localized. This is navigation between
+known places, not yet exploration: the Dr Johnson collision scene is a
+bare floor, so there is no LiDAR map to explore; the field also had to be
+measured beforehand from a map of the room. Next: a pose-graph SLAM in
+the room from the renders (or depth), so exploration and localizability
+come from the same run.
+
+Reproduce (visloc-rs and RNE checked out side by side; `S` a scratch
+directory):
+
+```bash
+cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- target/drjohnson_map
+cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- target/drjohnson_grid --localizability-grid
+# in visloc-rs, with --features image-io:
+basalt_euroc_online_slam_demo --euroc-dir target/drjohnson_map --calibration target/drjohnson_map/visloc_calib.json \
+  --config configs/basalt/variants/official_euroc_ds/euroc_config.json --out-dir $S/slam --save-map $S/map
+basalt_euroc_localize_demo --map $S/map --euroc-dir target/drjohnson_grid --out-dir $S/grid_loc
+python3 tools/visloc_localizability.py field $S/slam/trajectory_online.tum target/drjohnson_map/gt.tum target/drjohnson_grid $S/grid_loc $S/field.csv
+python3 tools/visloc_localizability.py plan $S/field.csv $S/routes
+# for each route i and tag short/aware:
+RNE_POSES=$S/routes/${i}_${tag}.txt 113_drjohnson_euroc_export $S/routes/${i}_${tag} --localizability-grid
+basalt_euroc_localize_demo --map $S/map --euroc-dir $S/routes/${i}_${tag} --out-dir $S/routes/${i}_${tag}_loc
+python3 tools/visloc_localizability.py eval $S/slam/trajectory_online.tum target/drjohnson_map/gt.tum $S/routes 8
+```
+
+#### Visual active SLAM in a furnished apartment
+
+![Visual active SLAM in the ReplicaCAD apartment](media/visual-active-slam-replicacad.gif)
+
+[![The same run as visual SLAM: tracked map points and the landmarks in 3D](media/visual-slam-replicacad.png)](media/visual-slam-replicacad.mp4)
+
+The [MP4](media/visual-slam-replicacad.mp4) shows the same run as a visual SLAM
+system usually is: on the camera, the map points visloc-rs tracks (landmarks a
+keyframe within 0.6 s observed, projected with the frame's SLAM pose); on the
+right, the landmarks in 3D coloured by height, the SLAM trajectory and the
+camera's frustum over the floor the camera has seen, with the frontiers and goal.
+
+Exploration and the camera map now come from the same run. Example 164
+`--camera-map` explores what a forward camera (90 deg, 4 m) has seen rather
+than the 360 deg LiDAR map: frontiers are the edges of the camera's view,
+and at each reached goal the robot turns to the heading that sees the most
+unknown space. The route it drove (`--route-out`) is rendered by example 113
+as a stereo + IMU `EuRoC` sequence and mapped by visloc-rs online SLAM, so the
+landmarks in the GIF are visloc-rs's, appearing at the keyframe that first
+saw them.
+
+The world is the [ReplicaCAD](https://aihabitat.org/datasets/replica_cad/)
+apartment (Meta, CC BY 4.0; baked-lighting stage
+`stages_uncompressed/Baked_sc0_staging_00.glb` from the Hugging Face
+`ai-habitat/ReplicaCAD_baked_lighting` dataset, not committed): `--world
+replicacad` builds its floor plan from points sampled on the mesh, and 113
+renders the textured mesh (`RNE_MESH_SCENE`). With `--camera-map` the costmap
+keeps a 0.15 m margin over the robot's 0.25 m radius instead of 0.3 m: at
+0.55 m the apartment's doorways and the gaps between its furniture close.
+
+Some rooms stay out of reach even so, behind doors narrower than the
+robot's clearance, but a camera can see into them from outside.
+`ExplorerConfig::viewpoint_standoff_m` (2 m with `--camera-map`): once no
+reachable frontier is left, the goal for an unreachable one is the best
+reachable cell within 2 m of it, facing it, that would see at least
+1.2 m² of unknown space. Used for every frontier, or with the robot
+turning to face the frontier on arrival instead of looking around, it
+made exploration slower; used last, it adds the rooms seen through doors.
+
+| run | time | distance | camera coverage | visloc-rs ATE (RMSE / max) | keyframes / landmarks |
+| --- | --- | --- | --- | --- | --- |
+| nearest frontier, no viewpoints | 76 s | 26.8 m | 88.7 % | 8.4 / 22.6 cm (150 s export) | 1015 / 3659 |
+| nearest frontier | 121 s | 41.9 m | 95.1 % (90 % at 111 s) | | |
+| information gain (GIF) | 108 s | 38.3 m | 95.5 % (90 % at 72 s) | 2.3 / 10.9 cm (250 s export) | 875 / 4729 |
+
+In the Dr Johnson room the viewpoints take `--camera-map` from 86.6 to
+97.3 % (nearest frontier).
+
+Reproduce (`S` a scratch directory, the stage at `$S/stage.glb`):
+
+```bash
+RNE_MESH_SCENE=$S/stage.glb cargo run --release -p active_slam_explore --example 164_active_slam_explore -- \
+  --world replicacad --camera-map --dump $S/dump --route-out $S/route
+RNE_MESH_SCENE=$S/stage.glb RNE_MESH_OFFSET=-5.04,-5.20 RNE_WAYPOINTS="$(cat $S/route.information_gain)" \
+  RNE_ROUTE_ONCE=1 RNE_MAX_STEPS=15000 cargo run --release -p drjohnson_euroc_export --example 113_drjohnson_euroc_export -- $S/export
+# in visloc-rs:
+basalt_euroc_online_slam_demo --euroc-dir $S/export --calibration $S/export/visloc_calib.json \
+  --config configs/basalt/variants/official_euroc_ds/euroc_config.json --out-dir $S/slam --save-map $S/map
+python3 tools/visual_active_slam_gif.py $S/export $S/slam $S/map $S/dump/information_gain out.gif \
+  --bounds=-8.2,-0.2,-10.4,3.2 --landscape --place apartment --size 480x360 --every 3 --ms 180
+# the visual SLAM MP4:
+python3 tools/visual_active_slam_video.py $S/export $S/slam $S/map $S/dump/information_gain out.mp4 --every 3 --fps 30
+```
+
+#### Steering on visual SLAM
+
+[![The robot steering on visloc-rs: tracked map points and the landmarks in 3D](media/visual-slam-replicacad-closed-loop.png)](media/visual-slam-replicacad-closed-loop.mp4)
+
+Above, visloc-rs mapped a route 164 had already driven on its LiDAR SLAM
+estimate. With `--visloc SERVER DIR` the loop is closed: the robot plans,
+follows its path and integrates the camera map on visloc-rs's pose. Neither
+its pose nor its map comes from the LiDAR any more; the camera map is built
+from cam0's depth image, as from an RGB-D camera. (The LiDAR's 2D SLAM
+still runs, only for the report's "SLAM err" column.)
+
+- **Sensors** (`visual.rs`, 113's rig). The stereo pair is rendered from
+  the ReplicaCAD stage at the true pose at 20 Hz. The IMU is simulated at
+  200 Hz from the base's motion. To keep that signal smooth, the base's
+  speed and turn rate follow the commands with bounded acceleration
+  (2 m/s², 8 rad/s²), in 5 ms steps; a bump stops it dead.
+- **Depth.** cam0's depth image is the render's, exact. Points 0.15–1.2 m
+  above the floor (the floor plan's obstacle band) are obstacles. A cell an
+  obstacle was ever seen in stays an obstacle: under a table the floor
+  shows between the legs, but the robot cannot pass. Floor points mark
+  their cells free, and so does the space up to the nearest obstacle or
+  farthest floor point in each direction. Before this rule the tables were
+  free inside and the robot drove at them until the time limit.
+- **SLAM.** visloc-rs `basalt_vio_stream_server` takes the frames one at a
+  time over stdin. It answers each with the VIO pose, corrected by the
+  newest keyframe of the online mapper's last merged optimization (one every
+  20 keyframes). The answer becomes the robot's estimate.
+- **Output.** `DIR/information_gain` gets the run as a `EuRoC` tree (with a
+  colour cam0 preview every third frame), the server's trajectories and
+  its map, so the tools above take it like a 113 export.
+
+Information gain, two runs per row:
+
+| pose / camera map from | time | distance | camera coverage | estimate error (mean / max) | mapper corrections | collisions |
+| --- | --- | --- | --- | --- | --- | --- |
+| LiDAR SLAM / LiDAR in the camera's view (above) | 108 s | 38.3 m | 95.5 % (90 % at 72 s) | | | |
+| visual SLAM / LiDAR in the camera's view | 144 s | 47.7 m | 94.3 % (90 % at 83 s) | 3.8 / 13.1 cm | 29 | 2 |
+| | 131 s | 46.1 m | 94.1 % (90 % at 85 s) | 3.8 / 13.2 cm | 26 | 1 |
+| visual SLAM / depth image (MP4) | 65 s | 25.3 m | 95.7 % (90 % at 54 s) | 11.5 / 24.5 cm | 13 | 1 |
+| | 62 s | 24.7 m | 96.0 % (90 % at 55 s) | 10.7 / 18.0 cm | 12 | 1 |
+
+- The error is the estimate's distance from the truth in the start frame,
+  with no alignment.
+- With the depth image the run is twice as fast. The camera sees the floor
+  wider and farther than the 4 m LiDAR beams cut to its view, so frontiers
+  clear sooner.
+- The estimate is further off with the depth image. It is a consistent
+  offset rather than noise: aligned to the truth as a whole, the final
+  trajectory of the MP4 run is 2.5 cm off (RMSE). The cause is not traced.
+- On the LiDAR map, exploring took longer with the visual estimate than
+  with the LiDAR one. The cause is not traced; the bounded acceleration is
+  one candidate.
+- The runs differ because the mapper optimizes in the background, on wall
+  time.
+- Rendering and VIO run at about 5 frames a second on 4 CPU cores: a 60 s
+  run takes about 4 minutes.
+
+Reproduce (visloc-rs checked out beside RNE and built with
+`cargo build --release --features image-io --example basalt_vio_stream_server`):
+
+```bash
+RNE_MESH_SCENE=$S/stage.glb cargo run --release -p active_slam_explore --example 164_active_slam_explore -- \
+  --world replicacad --camera-map --dump $S/dump \
+  --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server $S/vl
+python3 tools/visual_active_slam_video.py $S/vl/information_gain $S/vl/information_gain/slam $S/vl/information_gain/map \
+  $S/dump/information_gain out.mp4 --every 1 --fps 30
+```
+
+The server's Basalt configuration is
+`configs/basalt/variants/official_euroc_ds/euroc_config.json` in the
+visloc-rs checkout the server was built in (`VISLOC_CONFIG` overrides it).
+
+#### Dense reconstruction from the same run
+
+[![The apartment reconstructed from the robot's RGB-D camera at the visual SLAM poses](media/visual-slam-replicacad-tsdf.png)](media/visual-slam-replicacad-tsdf.mp4)
+
+The [MP4](media/visual-slam-replicacad-tsdf.mp4) rebuilds the apartment in 3D
+from the same camera.
+
+- **Input.** The `--visloc` run also writes cam0's depth every third frame
+  (`preview_depth/cam0`, 16-bit millimetres, beside `preview_rgb/cam0`).
+- **Fusion.**
+  - `tools/visual_active_slam_tsdf.py` fuses each RGB-D frame into a coloured
+    TSDF (4 cm voxels, 12 cm truncation, depth up to 4 m).
+  - Each frame goes in at the pose visloc-rs answered for it
+    (`slam/trajectory_causal.tum`): the pose the robot steered on.
+  - Ground truth is not used.
+- **Rendering.** The MP4 above draws the TSDF's zero crossings as points,
+  shaded by the field's gradient (`--surface points`). The tool now ray casts
+  the surface instead by default (`--surface raycast`): sphere tracing on the
+  field, a secant step on the trilinear field for the hit, gradient normals.
+  The truncation grows with depth (×d/1.5 m beyond 1.5 m): with a fixed one,
+  the floor seen at a grazing angle broke into stripes. Everything 1.9 m
+  above the floor is cut away (`--cut`), so the rooms can be seen from above.
+- **Result.**
+  - 417 frames (62 s, 96.3 % explored) give about 115,000 surface voxels.
+  - The sofa, tables, chairs, stairs and walls line up across visits. The
+    frames checked show no doubled wall where the robot came back.
+  - The floor right around the robot stays empty: the camera, 0.6 m up with a
+    1.2 rad field of view, does not see the floor within about 1.1 m of the
+    base.
+- **Cost.** The fusion and the frames take about 5 minutes on 4 CPU cores
+  (numpy and Pillow, no GPU).
+
+Reproduce, after the run above:
+
+```bash
+python3 tools/visual_active_slam_tsdf.py $S/vl/information_gain out.mp4
+```
+
+#### Next-best views in 3D (`--nbv3d`)
+
+The floor plan is done when no frontier is left on it, but the walls above
+the obstacle band, the shelves and the furniture's sides are only partly
+seen by then. With `--visloc --nbv3d` the robot goes on, for `--nbv-time`
+seconds (default 120), to views chosen on a 3D map (`voxels.rs`).
+
+- **Map.** 10 cm voxels from 5 cm under the floor to 1.9 m, log-odds from
+  cam0's depth at the estimated pose (every fourth pixel up to 4 m).
+- **Gain.** A 3D frontier voxel is unknown and next to a free one. A
+  candidate view (every 0.4 m of reachable floor, 8 headings) scores the
+  distinct frontier voxels its rays (40 × 24 through the camera's frustum)
+  hit first, past 0.3 m. A view needs 30 to be worth going to, and pays 15
+  per metre of path (`--nbv-weight`).
+- **Bookkeeping.** A view is not chosen twice. Frontier voxels a view
+  promised and did not reveal are given up: they are behind something the
+  camera cannot get round.
+- **Score.** Ground truth only: the mesh voxelized at 10 cm; the surface
+  voxels a camera ray from the reachable floor can hit are "observable"; a
+  voxel is seen when a depth point, placed with the true pose, lands in it
+  or next to it.
+
+Share of the observable surface seen, 120 s after the floor was done:
+
+| next view | floor done | after 120 s | distance | collisions |
+| --- | --- | --- | --- | --- |
+| best view (`--nbv3d`) | 78.0 % | 87.0 % | 61 m | 1 |
+| | 77.0 % | 86.5 % | | |
+| random reachable view (`--nbv-random SEED`) | 77.0 % | 86.2 % | 72 m | |
+| | 76.1 % | 83.9 % | | |
+
+- The best view gains +9.0 and +9.5 points, the random one +9.2 and +7.8.
+  50 s in, about +7.0 against +5.8. The edge is within the run-to-run spread
+  of two runs a row.
+- What stays unseen was not traced. One reading: from a camera fixed at
+  0.6 m on the floor, most views see most of what a better one would, so
+  the choice matters little. A drone chooses height too (example 165).
+
+#### Flying (example 165)
+
+[![A drone exploring the apartment in 3D on visual-inertial SLAM, then landing](media/visual-slam-aerial-tsdf.png)](media/visual-slam-aerial-tsdf.mp4)
+
+Example 165 (`aerial_active_slam`) puts the stereo camera and IMU on a
+quadrotor in the same apartment. The mission: take off from a pad to 1 m,
+turn once round, fly to 3D next-best views until none is worth it (or
+`--time`, default 240 s), then land on the nearest flat spot its map shows.
+
+- **Vehicle.** `rne_robot::MultirotorFlight`: position → velocity →
+  acceleration cascade with tilt (0.7 m/s, 0.4 m/s climb, 1.5 m/s²). Its
+  body is a 0.15 m sphere against a 5 cm grid of the mesh; a contact stops
+  it. The IMU (200 Hz) is the flight's acceleration and turn rate; the
+  stereo pair (20 Hz) looks 0.35 rad down.
+- **Map** (`map3d.rs`). 10 cm voxels up to 2.4 m from the depth camera at
+  the estimated pose. Flying space is free and at least 3 voxels from
+  anything occupied or unknown; paths are Dijkstra on the 26-neighbourhood
+  of that space. Candidate views: every 0.4 m of it at 0.7, 1.1 and 1.5 m,
+  8 headings, scored as in 164, then scaled by what the tracker would
+  have to hold on to (below).
+- **Texture.** Each depth point carries whether cam0's image around it is
+  textured: the mean intensity gradient over 9 × 9 pixels is at least 2
+  grey levels (edges, grain and patterns pass, blank walls do not). Each
+  voxel keeps that evidence (+2 a textured hit, −1 a blank one). A view's
+  rays that end on a known textured voxel are counted; under 150 of its
+  1200, its gain is scaled down in proportion, to no less than a quarter.
+- **Following.** A carrot 0.35 m ahead on the path; the drone faces where it
+  flies until 0.6 m from the view, then turns to the view's heading. The
+  path is rechecked against the map every second.
+- **Bumps.** A contact is what a flight controller would feel: the
+  direction it was moving. The map marks a 0.15 m ball just past the body
+  that way as occupied, which the camera's rays no longer clear (the
+  underside of the stairs, seen from above through its back face, is free
+  to the camera), and the drone plans again from there. Contacts less than
+  a second apart are one collision.
+- **Landing.** A site is an occupied layer flat over 5 × 5 voxels with 0.6 m
+  free above it; the nearest by path wins. The drone flies over it and
+  descends until it rests, or until its legs touch down: a downward contact
+  while descending is a landing, even when the estimate is a few
+  centimetres high (without that, one run pressed on the floor for two
+  minutes).
+- **Score.** Observable surface: what rays from the reachable flying space
+  (0.45–2.05 m) can hit; seen as in 164.
+
+| pose | explored | surface seen (end) | views | distance | landed | collisions | estimate error (mean / max) | mapper corrections |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| truth (body 0.18 m) | 244 s (time up) | 97.3 % | 31 | 83.4 m | floor, flat | 1 (a door frame) | | |
+| visloc-rs (MP4) | 242 s (time up) | 94.9 % | 29 | 77.0 m | floor, flat, 0.18 m from the site | 0 | 19.1 / 83.0 cm | 47 |
+| visloc-rs with the pose graph (below) | 245 s (time up) | 95.0 % | 26 | 60.4 m | a surface 0.65 m up, flat | 5 (one spot) | 8.4 / 17.2 cm | 152 |
+| with bumps and texture, run 1 | 253 s (time up) | 95.2 % | 23 | 68.9 m | floor, flat | 3 | 8.2 / 55.5 cm | 45 |
+| with bumps and texture, run 2 | 246 s (time up) | 96.2 % | 24 | 67.2 m | floor, flat | 3 | 8.1 / 29.1 cm | 28 |
+
+- 27,445 surface voxels are observable from the flying space.
+- On visloc-rs, 90 % is seen at 140 s. After 180 s each view adds under
+  0.5 point: the views left promise 30–60 frontier voxels and mostly do not
+  deliver them.
+- Every view chosen was at 1.5 m, the highest candidate: the camera looks
+  0.35 rad down, so from up there it sees the most. The candidate heights
+  are worth revisiting.
+- Without the pose graph the estimate drifted more than on the ground
+  robot (164: 11 cm mean), and the drone landed 0.18 m from the site it
+  picked. Traced below.
+- With the body at 0.18 m the truth run touched a door frame once: the
+  flying space's 3-voxel clearance left about 2 cm. The body is now 0.15 m.
+- A 240 s flight takes about 16 minutes on 4 CPU cores with visloc-rs.
+- The five collisions of the pose-graph run are one spot touched again and
+  again between 162 and 169 s (the drone pushes back towards its target),
+  not a correction's jump: the largest jump of the answered pose was 0.14 m,
+  at 227 s. The flying space's margin (about 0.15 m past the body) is thin
+  against the estimate's error; the truth run touched once too.
+- With bumps and texture (the last two rows; collisions counted a second
+  apart, so the rows above count more for the same contacts), the stairs
+  are touched once instead of again and again, and both runs land on the
+  floor. The other two contacts are the same in both runs, at 43 and 125 s:
+  a door frame and a shelf's edge beside the drone, out of the camera's
+  view. A run with bumps alone hit the stairs seven times and pressed on
+  the floor until time ran out (the touchdown above came from it).
+- The textured-ray count of the views chosen runs from 17 to 764;
+  how much it changes the tracking is not measured yet: the runs vary
+  (the mapper's loop search is seeded from the clock), and the mean error
+  is the same as without it.
+
+##### Where the drift came from, and the pose graph
+
+The run above answered the drone's pose 19 cm off on average, 83 cm at
+worst. Fed the same recording again (the stereo pair is rendered at the true
+pose, so the input does not depend on the estimate), the server reproduces
+it within a few centimetres, so it could be measured open loop.
+
+- **VIO.** The yaw is good to 0.4 degrees for 90 s, then drifts 4.5 degrees
+  in 30 s while the drone turns fast (up to 46 degrees/s) along a hallway of
+  blank walls. Halving the turn rate cost views (16 instead of 29); its
+  error was not measured, because the run ran out of time before landing
+  and a panic lost its trajectories (now the report says "NOT landed" and
+  keeps the run).
+- **The mapper saw it.** From 184 s it accepted dozens of loops back to the
+  hallway's first visit, each measuring a rotation 4.6 degrees off the VIO.
+- **It corrected late.** The background global BA ran on one thread; at
+  about 1000 keyframes a pass took 50-60 s, so those loops moved the
+  answered pose at 235 s. More iterations a pass made the passes slower and
+  fewer. With visloc-rs's loop-closure factors the estimate broke (1.3 m
+  mean): a loop 21 degrees off was among those accepted.
+- **And at the wrong end.** The mapper leaves the gauge free, so the pass
+  that took the loops in turned the map's start, not its end. Taken back to
+  the first keyframe's VIO pose, the final error went from 28 to 5 cm, but
+  the mean did not change.
+- **The fix** (visloc-rs `basalt_vio_stream_server --pose-graph`, which 165
+  uses). Each accepted loop gets a relative pose from a rigid fit of the
+  two keyframes' stereo points, and a 4-DoF pose graph (position and yaw
+  over the keyframes' VIO poses, loops that disagree dropped) is solved on
+  every loop, in about 90 ms at 1000 keyframes. On the replay: 23 to 9 cm
+  mean, 85 to 30 cm worst. Flying on it, the table's last row.
+
+Reproduce (visloc-rs as above):
+
+```bash
+RNE_MESH_SCENE=$S/stage.glb cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
+  --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/drone
+python3 tools/visual_active_slam_tsdf.py $S/drone out.mp4 --aerial
+```
+
+##### Over Shibuya (PLATEAU)
+
+![The drone over Dogenzaka, Shibuya: PLATEAU LOD2 buildings with their photos](media/visual-slam-aerial-city.png)
+
+The same mission over a city block: `--city DIR` loads PLATEAU's 2020 Tokyo
+LOD2 buildings (`scripts/fetch_plateau_tokyo.py --textures --texture-size
+1024`, CC BY 4.0 compatible) in a 220 m square up Dogenzaka from the
+scramble crossing, where the LOD2 buildings stand closest (102 of them,
+105 photos; round the crossing itself, 66 in a 240 m square).
+
+- **Scale** (`scale.rs`). The mission's distances move into one place: 1 m
+  voxels, 35 m camera range, candidate views every 6 m at 8-28 m within
+  70 m, a 0.5 m drone at 3 m/s, a 0.6 m stereo baseline (at 20 m a 6 cm
+  one sees about a pixel of disparity; the runs in the table below flew
+  0.2 m, the loop runs further down 0.6 m). The apartment's values are
+  the default, unchanged.
+- **Stage** (`city.rs`). Buildings with their photos packed into atlases
+  (1024 px a photo), a terrain from the buildings' ground heights, the
+  roads draped on it, and both paved with textures that do not repeat
+  within 14 m: a regular slab grid gave the tracker look-alike corners. The
+  collision grid is a bitset at 0.25 m. The take-off pad is the clear spot
+  nearest the centre.
+- **Sky.** Pixels that see nothing within range clear the space they look
+  through; otherwise the sky above the drone stays unknown and there is no
+  flying space.
+- **Landing.** With 1 m voxels the map does not know a surface's height to
+  the centimetre; the descent aims 1.5 m below it and ends on touchdown.
+
+| run | explored | surface seen | views | distance | landed | collisions | estimate error (mean / max) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| round the crossing, square ground grid | — | 25.0 % | 41 | 317 m | lost (outside the map) | 1 | diverged after 130 s |
+| Dogenzaka, irregular paving | 240 s (time up) | 34.8 % | 58 | 523 m | a surface 0.37 m up, flat | 0 | 2.5 / 5.7 m |
+
+- The first run drifted to 3 m in 120 s, then flew out over the empty
+  ground east of the crossing, where only the grid was in view, and the
+  estimate ran away. The second, among more buildings and on irregular
+  paving, held: 2.5 m mean over 523 m (about 0.5 % of the distance).
+- A third of the observable surface in 240 s: the block is large for the
+  time; coverage was still rising about a point every 4 s.
+- A city run takes about 30 minutes on 4 CPU cores with visloc-rs.
+
+###### Closing loops on purpose
+
+The Dogenzaka run above got no correction from visloc-rs: its loops
+matched buildings 20-60 m away, and the pose graph's loop fit (a rigid
+fit of the two keyframes' stereo points) took points within 8 m only.
+Three changes, two in visloc-rs and one in the mission:
+
+- **Reach.** The server takes stereo points out to 60 m for a loop
+  (`--loop-depth`, `loop_depth_m` in `scale.rs`).
+- **Angles, not points.** At 40 m a 0.6 m stereo pair's depth is good to
+  about 4 m, and a rigid fit of such points was off by metres and degrees
+  against the truth. The loop is fitted instead to the angles between one
+  keyframe's stereo points and the other keyframe's rays
+  (`--loop-pointwise 0.5`), which depth errors hardly move: replaying a
+  recorded flight, the loop edges came to 0.1-0.4 m of the truth and the
+  answers' error from 0.83 m mean / 2.68 m max to 0.52 / 1.30 m.
+- **Going back.** A flight that only explores seldom sees a place twice.
+  Every 150 m flown (on the estimate) the drone flies back to the earliest
+  view it held within 105 m (where it had drifted least), faces the way
+  it faced then and holds up to 6 s for visloc-rs to recognise the place,
+  then explores on (`--revisit-after M`; off in the apartment).
+
+| run (0.6 m baseline, same mission) | revisits | surface seen | distance | landed | collisions | estimate error (mean / max / at the end) |
+| --- | --- | --- | --- | --- | --- | --- |
+| exploring only | 0 | 34.8 % | 503 m | a surface 11.4 m up, flat | 0 | 1.02 / 2.92 / 2.79 m |
+| going back every 150 m | 3 (each closed a loop) | 32.5 % | 553 m | on the pad's ground, flat | 0 | **0.56 / 1.26 / 0.26 m** |
+
+- Going back costs a little exploration (two points of surface in
+  240 s) and halves the error; the final error is a tenth.
+- A loop to a view that had already drifted takes only the drift since:
+  revisiting the nearest view, the first try's loop at 120 s left the
+  error at 1.1 m. The earliest view in reach was the take-off hover each
+  time after that.
+
+###### Traffic
+
+`--movers` puts 24 cars (5-10 m/s) and 60 people (1-1.6 m/s) on the
+block, each going to and fro along a straight stretch of road (the
+PLATEAU roads rasterized at 1 m), drawn in every camera frame but not in
+the ground truth's surface. Where each is depends on the time alone, so
+a run is reproducible (`movers.rs`). The report now counts the map's
+occupied voxels more than a voxel from any surface, and how many of those
+are within 3 m over it (where traffic leaves its marks).
+
+| run (with revisits) | estimate error (mean / max / at the end) | stray voxels (of occupied) | landed |
+| --- | --- | --- | --- |
+| no traffic | 0.38 / 1.48 / 0.30 m | 0 | flat |
+| traffic | diverged at 60 s (162 m) | — | not flat, out of the map |
+| traffic, `--moving-tracks` | 1.08 / 3.14 / 3.11 m | 4679 (10.9 %) | flat |
+| traffic, ground-truth poses | 0 | 143 (0.4 %), all within 3 m over the street | flat |
+
+- **Tracking.** A car seen from 10-30 m is a few pixels, but its tracks
+  move against the IMU's prediction, and with 84 of them about the VIO
+  ran away at 60 s. visloc-rs's box-free moving-track filter (a track
+  whose error against the IMU-predicted pose is over 3 px and 4 times
+  the frame's 30th-percentile error for two frames is left out for a
+  second; `--moving-tracks`, on over the city) kept it: 1.08 m mean, with
+  the loops still closing on each revisit. Traffic still costs accuracy
+  (0.38 m without); tighter thresholds (2 px, 3 times) gave 0.80 m
+  replaying the same flight, one replay, so the defaults stay.
+- **Mapping.** With the poses right, the cars and people left 143 stray
+  voxels: where they stood when last seen. Rays to the street behind a
+  car's old place clear it; the rest are places not looked at again. The
+  4679 of the visloc-rs run are mostly walls doubled by the 1-3 m drift,
+  at any height.
+
+###### Several drones
+
+`--drones N` flies N drones from pads 20 m apart (the clear spots nearest
+the centre), each with its own rig, visloc-rs server and output folder
+(`DIR/droneN`), taking turns one control period each so they keep time.
+They build and plan on one voxel map, each at its own estimate. A view's
+gain leaves out frontier another drone's view was promised, so two drones
+do not fly to see the same unknown; views and landing sites keep 10 m
+(`separation_m`) from the other drones and their goals. Each camera sees
+the others (a hub, crossed arms and four rotors, `DroneLook`), and the
+report gives how close they came. Three drones, the same 240 s, no
+traffic, with revisits:
+
+| run | surface seen | estimate error (mean per drone) | closest | stray voxels | collisions |
+| --- | --- | --- | --- | --- | --- |
+| one drone | 27.0 % | 0.38 m | — | 0 | 0 |
+| three drones, unseen by each other | 42.0 % | 0.40 / 0.17 / 0.43 m | 11.8 m | 0 | 0 |
+| three drones, seen by each other | 48.5 % | 0.52 / 0.22 / 0.51 m | 8.8 m | 376 (0.5 %) | 0 |
+
+Every revisit but one closed a loop. The drones seen by the others leave a
+few stray voxels where they were, and their tracks are among those the
+moving-track filter drops. One drone of each three-drone run came down on
+a site the map had as flat that is not (a 0.25 m step on a roof edge, the
+Dogenzaka slope): the landing site's flatness is the map's, at 1 m
+voxels.
+
+```bash
+cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
+  --city target/plateau/tokyo23_1k --drones 3 --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/swarm
+```
+
+[![Three drones over Dogenzaka fused into one TSDF on their visloc-rs poses](media/visual-slam-aerial-swarm-tsdf.png)](media/visual-slam-aerial-swarm-tsdf.mp4)
+
+The video fuses the 4612 RGB-D frames of the run where the drones see each
+other into one 0.4 m TSDF, each at the pose its own visloc-rs estimated,
+with drone 1's path in orange, drone 2's in green and drone 3's in pink.
+Each drone's estimate starts at its pad, so `--also` places the other runs
+by where their pads are from the first:
+
+```bash
+python3 tools/visual_active_slam_tsdf.py $S/swarm/drone1 docs/media/visual-slam-aerial-swarm-tsdf.mp4 \
+  --also $S/swarm/drone2 $S/swarm/drone3 --aerial --rest-height 0.3 --voxel 0.4 --trunc 1.0 \
+  --max-depth 35 --cut 60 --height 50 --below 15 --lens 2 --render-every 12
+```
+
+With `--meet` the drones correct each other. Each keeps a cam0 frame with
+its depth every 4 m or 0.35 rad of turn, with its estimate and how far it
+has flown since its last fix (a loop closed or a meeting). With
+`--meet`, a revisit flies to the pose of a frame another drone kept, not
+to one of its own. There visloc-rs's `M` matches the camera to that frame:
+ORB features of the frame with depth, searched near where the two
+estimates put them, then P3P RANSAC. Each drone is placed by the other's
+estimate and handed to its own server's pose graph as a prior (`A`). The
+prior's sigma is 0.15 m combined with the other's drift (0.15 m + 0.4 % of
+the metres flown since its fix), and it is dropped beyond 3 sigma or 4 m
+from the estimate. The drones explore apart, so before this they never saw
+the same place close enough to match: across a street, a view a few metres
+off already sees other walls.
+
+In the same three-drone run, drone 3 met drone 1's frame from 14 s twice.
+At 123 s it had drifted 1.04 m on visual-inertial odometry. The match put
+it 0.07 m from the truth with 30 inliers, and its estimate dropped to
+0.45 m at once. At 180 s the match was 0.04 m off the truth with 52
+inliers, and the error went from 0.46 m to 0.32 m. That run corrected
+only part of the drift: the graph's VIO edges (0.01 m a keyframe, kept tight so false loops are dropped) let
+it bend about 0.2 m over 500 keyframes, as far as the prior's own sigma.
+Loosening them to 0.03 m let four false loops through at 27 s and threw
+drone 3 1.9 m off. So the servers now weigh a meeting's prior as if its
+sigma were a quarter of its own (visloc-rs's `--prior-sigma-scale 0.25`),
+and still drop it past three of its own sigmas. Weighting it at a quarter
+of its sigma and gating it there too dropped drone 1's correct match 1.5 m
+from its estimate. A drone also places the other's frame only if it had
+drifted less than that frame had.
+
+A meeting now takes back the whole drift. With the gate also at a
+quarter, drone 3 met drone 1's frame at 156 s and went from 0.32 m to
+0.05 m, staying near 0.2 m to the end. With the gate at the prior's own
+sigma, drone 1 met drone 3's frame at 162 s and went from 0.30 m to
+0.09 m. That run's means are 0.40 / 0.15 / 0.92 m, with 54.9 % of
+the surface seen, against 0.52 / 0.22 / 0.51 m and 48.5 % without
+meetings. Drone 3 met no one in that run: its frame from 16 s was placed
+by drone 1, which fixed that old frame but not the metre it had drifted
+since. Each run has one or two meetings, and the routes differ from run
+to run, so a single run's means do not yet show the meetings beating
+their absence.
+
+Drones did fly to each other's frames, but turned back before matching.
+A revisit ended on any new correction, and a drone's own loops close
+every few seconds, so drone 3 gave up its two trips to drone 1's frame
+with no match tried. A revisit to another drone's frame now ends only
+on a meeting. In the next run drones 1 and 3 met twice, at 160 s and
+256 s. Each match was 0.06 to 0.11 m off the truth and moved the
+estimate by about 1 m. The means are still 0.59 / 0.15 / 0.68 m, with
+47.0 % of the surface seen. Drone 1 dropped to 0.38 m after its
+meeting. It then flew 90 m away to explore and drifted back to 1.1 m.
+The trips also took time from exploring. A meeting removes the drift
+once, but the drift returns within the next 150 m.
+
+Own loops close to frames a few seconds old and do not bound the
+drift, so a drone now also goes to meet after it has drifted 0.45 m
+by its drift model since its last meeting, about 75 m. It goes only
+to another drone's frame within half that, and looks again every
+quarter. In that run drones 1 and 3 met five times each between 133 s
+and 218 s. Drone 1 fell from 0.80 m to 0.24 m and stayed near 0.2 to
+0.35 m. The means are 0.37 / 0.27 / 0.54 m (0.39 m across the three)
+with 47.2 % of the surface seen, against 0.42 m across the three
+without meetings. Drone 2 never met anyone; its error is its own
+route's. The late matches to drone 3's newer frames were 0.33 m off
+the truth, because those frames had drifted too.
+
+To see whether that holds beyond one run, the same flight was run in
+pairs, without and with `--meet`. The routes were varied through
+`--nbv-weight` (10, 12, 15 and 18). Each pair shares a weight.
+
+| `--nbv-weight` | without: drones 1 / 2 / 3, mean | with `--meet` | surface seen without / with |
+|---|---|---|---|
+| 10 | 0.39 / 0.19 / 0.38, 0.32 | 0.60 / 0.18 / 0.31, 0.36 | 43.1 / 45.5 % |
+| 12 | 0.66 / 0.17 / 0.66, 0.50 | 0.41 / 0.24 / 0.50, 0.38 | 50.9 / 54.0 % |
+| 15 | 0.52 / 0.22 / 0.51, 0.42 | 0.37 / 0.27 / 0.54, 0.39 | 48.5 / 47.2 % |
+| 18 | 0.57 / 0.15 / 0.79, 0.50 | 0.36 / 0.17 / 0.37, 0.30 | 45.6 / 44.8 % |
+
+Over the four pairs the mean error is 0.43 m without meetings and
+0.36 m with them, 17 % less. For drones 1 and 3, the two that met, it
+is 0.56 m and 0.43 m. Drone 2 met no one in any run; it stays near
+0.2 m either way. Meetings won three of the four pairs. In the fourth,
+at weight 10, drone 1 met only twice and drifted to 0.6 m between
+meetings. The surface seen is 47.0 % without and 47.9 % with, so the
+trips cost no coverage. Four pairs, with the paired differences
+spread by 0.11 m, are still too few to call the gain certain.
+
+A kept frame holds the estimate the drone had when it took it. Later
+loop closures do not move it, so a late match can pass drift on. A
+trial moved each kept frame after every correction to where the
+drone's pose graph now puts it: the correction of the last keyframe
+before the frame, applied to the frame's VIO pose. The same four
+weights were flown again with `--meet` and this re-placement. The
+drones moved their kept frames by 30 m to 160 m each over a run.
+
+| `--nbv-weight` | with `--meet` | with re-placement: drones 1 / 2 / 3, mean | surface seen |
+|---|---|---|---|
+| 10 | 0.36 | 0.77 / 0.21 / 0.32, 0.43 | 49.5 % |
+| 12 | 0.38 | 0.44 / 0.21 / 0.26, 0.30 | 52.2 % |
+| 15 | 0.39 | 0.83 / 0.21 / 0.33, 0.46 | 42.9 % |
+| 18 | 0.30 | 0.38 / 0.23 / 0.44, 0.35 | 50.3 % |
+
+The mean is 0.39 m, against 0.36 m without the re-placement; it won
+one pair of four. Drone 3 did better in three of the four runs. Drone
+1 lost the runs at weights 10 and 15: late in each, its revisits to
+drone 3's frame from 14 s ended without a match, and it drifted to
+about 1.5 m. That frame is from before any correction, so the
+re-placement barely moved it. The difference, 0.03 m, is well inside
+the spread between runs, so the re-placement was left out.
+
+[![Drones 1 and 3 correcting each other's estimates over Dogenzaka](media/visual-slam-aerial-meet.png)](media/visual-slam-aerial-meet.mp4)
+
+The video is the weight-12 run with meetings, from above. Each drone's
+true path is faint, the pose it steered on is in its colour, and the
+error between the two is red. The grey dots are the drones' visloc-rs
+landmarks. Around the two meetings that moved an estimate by more than
+0.25 m, the view zooms in and slows. At 130.5 s drone 3 matched drone 1's
+frame from 14 s and went from 0.62 m to 0.09 m. At 239.2 s drone 1
+matched drone 3's frame and went from 0.58 m to 0.12 m. On the right
+is each drone's error against time, with each meeting marked. The tool
+reads only the run's trajectories, landmarks and log, so the images can
+be deleted first. The truth places each drone's frame on the city for
+the picture only:
+
+```bash
+python3 tools/aerial_meet_video.py $S/mt12 $S/mt12.log docs/media/visual-slam-aerial-meet.mp4
+```
+
+[![Drone 3 matching drone 1's frame over Dogenzaka, seen in 3D](media/visual-slam-aerial-meet-3d.png)](media/visual-slam-aerial-meet-3d.mp4)
+
+The same in 3D, from another run at weight 12 with meetings that kept its
+images. Example 165 draws the city itself here: `--render-views POSES
+DIR` renders the stage and the drones from the cameras a file lists,
+colour and depth, instead of flying. The tool moves that camera in a
+slow turn over the block and down to each meeting that moved an estimate
+by 0.25 m or more. It draws the paths over the picture, dimmed where the
+depth puts a building in front. At 159.3 s drone 3 matched drone 1's
+frame from 14 s and went from 0.53 m to 0.12 m. The frame is drawn where
+drone 1 took it, and the two images matched are on the right. Drone 1's
+meeting at 244.0 s took it only from 0.79 m to 0.45 m, so the camera
+stays up there:
+
+```bash
+python3 tools/aerial_meet_3d.py $S/meet $S/meet.log docs/media/visual-slam-aerial-meet-3d.mp4 \
+  --city target/plateau/tokyo23_1k
+```
+
+[![Three drones' visual SLAM maps growing over Dogenzaka](media/visual-slam-aerial-map-3d.png)](media/visual-slam-aerial-map-3d.mp4)
+
+With `--map` the same run shows the SLAM itself. Each drone's visloc-rs
+landmarks appear as they are first seen, the newest bright, and its
+keyframes as small cameras, all in its colour, over a faint city. On the
+right is each drone's cam0 at its latest keyframe, with the landmarks it
+tracks there. Each map is placed by its gauge, fitted on the first 30 s
+of keyframes to the estimate the drone steered on, and not on the truth.
+Where a drone has drifted, its points stand off the buildings. By the
+end drones 1 and 3 each have about 1000 keyframes and 8000 to 10000
+landmarks. Drone 2 landed at 146 s with 632 keyframes and 2500. At a
+meeting the matched keyframe is drawn bold and linked to the drone:
+
+```bash
+python3 tools/aerial_meet_3d.py $S/meet $S/meet.log docs/media/visual-slam-aerial-map-3d.mp4 \
+  --city target/plateau/tokyo23_1k --map
+```
+
+```bash
+cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
+  --city target/plateau/tokyo23_1k --drones 3 --meet --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/meet
+```
+
+```bash
+python3 scripts/fetch_plateau_tokyo.py --textures --texture-size 1024 --output target/plateau/tokyo23_1k \
+  53393585 53393586 53393595 53393596
+cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
+  --city target/plateau/tokyo23_1k --visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server --out $S/city
+```
+
+[![The Dogenzaka run fused into a TSDF on the visloc-rs poses, seen from above](media/visual-slam-aerial-city-tsdf.png)](media/visual-slam-aerial-city-tsdf.mp4)
+
+The video fuses the run's 1729 RGB-D frames at the poses visloc-rs
+estimated (no ground truth, no LiDAR) into a 0.4 m TSDF of about
+200 x 215 x 50 m, with the flown path in yellow. The tool's city options
+set the drone's rest height, the volume's top and how far below the pad
+it reaches (the street climbs Dogenzaka), and a longer lens so the tall
+buildings lean out less:
+
+```bash
+python3 tools/visual_active_slam_tsdf.py $S/city docs/media/visual-slam-aerial-city-tsdf.mp4 --aerial \
+  --rest-height 0.3 --voxel 0.4 --trunc 1.0 --max-depth 35 --cut 60 --height 50 --below 15 --lens 2 --render-every 4
+```
+
+###### All drones in 6 DoF after the flight
+
+In flight each drone's visloc-rs pose graph is 4 DoF and holds only its
+own loops and the meetings it made. The mapper's bundle adjustment at
+the end is 6 DoF but knows no meetings and has a free gauge. For a
+better map at no cost in flight time, `tools/aerial_joint_graph.py`
+solves every drone together after the flight. Its nodes are the
+mapper's keyframes and its odometry their relative poses from the
+adjustment. Each meeting the example logs to `droneN/meetings.txt` (the
+query camera in the peer camera's frame, and whether the drone used it)
+joins two drones, with a Cauchy loss. The gauge is the known pads and
+the first 30 s of each drone's own estimate. It writes
+`droneN/slam/trajectory_joint.tum`; `--check` places depth points at the
+estimated and the true poses and compares their distance.
+
+Over three runs (weight 12 and 18 with meetings, 12 without), the mean
+map error over the three drones, in metres:
+
+| run | steered on | mapper alone | joint |
+| --- | --- | --- | --- |
+| weight 12, 4 meetings | 0.35 | 0.37 | 0.27 |
+| weight 18, 2 meetings | 0.36 | 0.31 | 0.26 |
+| weight 12, no meetings | 0.35 | 0.19 | 0.22 |
+
+With meetings the joint solve is best: they pull a drone whose
+adjustment has drifted in yaw back onto the others (drone 3 at weight
+12 goes from 0.56 to 0.31 m). Without them it is about the mapper's, a
+little worse because 30 s of in-flight estimate holds its gauge where
+the mapper alone gets a rigid fit. Adding the 4 DoF pose graph's last
+solution (on the whole flight, with its meetings) as a loose prior
+helped the runs with meetings a little but made the run without them
+worse (one drone's was 0.68 m off), so it is left out. Three runs and a few meetings each are not enough to
+say more. The solve takes about 25 s for 2800 keyframes:
+
+```bash
+python3 tools/aerial_joint_graph.py $S/meet --check
+```
+
+A false match would pull two drones' estimates apart, so a meeting is
+now checked before it is used. The drone also matches its frame to the
+other's kept frames next to the one matched (within 8 m and 0.6 rad,
+the nearest two, until one matches). The two matches must place it
+within 0.3 m of each other, or the meeting is dropped. If neither
+frame matches, the meeting is used unchecked, as before.
+
+No meeting was dropped in the two flights with the check, so its effect
+in flight is not shown. The one at weight 12 tried only the nearest
+frame, the one at weight 18 the nearest two:
+
+| `--nbv-weight` | check | meetings, dropped | surface seen | joint map error |
+| --- | --- | --- | --- | --- |
+| 12 | no | 4, - | 54.5 % | 0.27 m |
+| 12 | one frame | 6, 0 | 53.6 % | 0.27 m |
+| 18 | no | 2, - | 49.4 % | 0.26 m |
+| 18 | two frames | 4, 0 | 52.7 % | 0.32 m |
+
+At weight 18 all four meetings were checked (0.04 to 0.13 m apart), and
+each match was within 0.06 m of the true relative pose. Nothing was
+dropped, so the check did not cost the map the 0.06 m; these are single
+flights. What a check like this cannot see is the drift of the other
+drone's frame: two of those four frames were themselves 0.5 m off.
+
+Bad matches are rare: of the 17 recorded in six earlier flights, one
+was off by more than 0.13 m (0.46 m). To see the rule work, the
+frames of 66 candidate meetings from those flights were rendered again
+and matched by the real server, with the search started up to 4 m off.
+The rule itself was a copy in a script, not the example's code:
+
+| frames tried | good matches (< 0.1 m off) dropped | middling (0.1 to 0.3 m) | bad (over 0.3 m) |
+| --- | --- | --- | --- |
+| 1 | 0 of 245 | 5 of 51 | 1 of 18 |
+| 2 | 0 of 245 | 5 of 51 | 15 of 18 |
+| 4 | 3 of 245 | 15 of 51 | 17 of 18 |
+
+The 18 bad ones come from only four meetings, so 15 of 18 is a rough
+figure. Frames from a place more than 15 m away never matched (0 of
+1320). The check is insurance against a rare bad match, not a gain in
+accuracy.
+
+###### Where each drone's drift grows
+
+The recorded flights (57 drone flights over Shibuya) say the VIO drifts
+at a steady rate, about 7 cm per 2 s, nearly the same hovering, moving,
+turning or climbing, and 0.5 degrees of yaw per minute. It is a little
+worse high up or seeing only far things. The exception is a wall or roof
+a few metres away filling the view: one drone lost 13 m in about 10 s
+before landing.
+
+Two inputs from example 165 were wrong, and are fixed:
+
+- **The IMU did not add up to the flight.** Each step moved the drone by
+  its new velocity but reported the mean acceleration, and gave the force
+  in the attitude at the end of the step, where a preintegration applies
+  it halfway. The drone now moves by the mean velocity, and a unit test
+  integrates the IMU back to the motion.
+- **The principal point was half a pixel off.** visloc-rs's pixel (0, 0)
+  is a pixel's centre, so a 640x480 image is centred at (319.5, 239.5).
+  A fit to two flights' images gave the same. Examples 113 and 164 had
+  the same offset.
+
+A third change was tried and left out: a larger VIO window (5 recent
+frames and 12 keyframes, for 3 and 7). Replaying seven recorded drone
+flights through the VIO alone, it helped:
+
+| replay | mean VIO error | drift over 64 s |
+| --- | --- | --- |
+| as recorded | 0.53 m | 46.5 cm |
+| principal point | 0.57 m | 45.8 cm |
+| and larger window | 0.45 m | 38.8 cm |
+| and IMU | 0.39 m | 38.5 cm |
+
+In flight, all three together did not make the map better (three drones,
+mean; one flight per row):
+
+| `--nbv-weight` | changes | surface seen | joint map error | VIO drift over 64 s |
+| --- | --- | --- | --- | --- |
+| 12 | none | 54.5 % | 0.27 m | 54 cm |
+| 12 | none | 53.6 % | 0.27 m | 44 cm |
+| 12 | all three | 52.5 % | 0.27 m | 43 cm |
+| 18 | none | 49.4 % | 0.26 m | 41 cm |
+| 18 | none | 52.7 % | 0.32 m | 50 cm |
+| 18 | all three | 54.6 % | 0.32 m | 62 cm |
+
+The larger window made the VIO about 1.5 times slower for no gain seen in
+flight, so it stays at 3 and 7. The other two stay because the old inputs
+were wrong, not because the map improved; the two without the window have
+not been flown over the city for a full flight. In both flights the
+mapper also corrected drone 2 less often (3 and 9 times, for 25 to 54
+before); why is not known.
+
+One of these flights dropped a meeting, the first time in flight: its two
+matches were 0.36 m apart. Whether that match was wrong was not recorded.
+
+###### Landing and looking where there is something to track
+
+The bursts of drift above come from images with next to nothing on them,
+not from being close. In 39 recorded drone flights three drones lost more
+than 0.2 m in half a second for seconds on end: two hovering in front of a
+near-black wall that filled the view, one landing on a plain roof (13 m).
+All three were in flights of the partitioned variant, which is not in the
+example. The 559 half seconds with a surface within 5 m over half the
+view, drawn again:
+
+| image with texture | half seconds | off by more than 10 cm |
+| --- | --- | --- |
+| under 5 % | 115 | 46 |
+| 5 % and over | 444 | 8 |
+
+So with less than 5 % of the image textured (about one image in fifty):
+
+- a drone hovering at a place it came back to, for a loop to close, leaves
+  after 0.5 s;
+- the place is not kept as one to come back to, for itself or another.
+
+And a landing site must show 150 of the 1200 rays of a view on textured
+surfaces in some heading, or the site with the most is taken. The drone
+turns to that heading before it goes down. Over streets every heading had
+texture on 17 to 60 % of the image; on roofs 10 m up and more it was 2 to
+25 %, depending on the heading.
+
+The roof landing that failed, flown again by script and rendered (level
+body, the VIO alone, four IMU noise seeds, all within 0.1 m of each
+other):
+
+| heading on the way down | before the descent | at touchdown | 4 s later |
+| --- | --- | --- | --- |
+| as flown | 1.0 m | 9.0 m | 18.4 m |
+| turned by 135 degrees | 2.1 m | 1.7 m | 1.7 m |
+| turned by 180 degrees | 1.2 m | 1.1 m | 1.1 m |
+
+Full flights with three drones over Shibuya, to look for side effects:
+
+| flight | weight | surface seen | mean map error, joint |
+| --- | --- | --- | --- |
+| six earlier flights | 12, 18 | 49.4 to 54.6 % | 0.26 to 0.32 m |
+| rules, also leaving blank views while exploring | 18 | 42.4 % | 0.26 m |
+| the same | 12 | 46.8 % | 0.32 m |
+| rules as above | 18 | 44.7 % | 0.27 m |
+| without the rules | 18 | 45.8 % | 0.20 m |
+
+(Two more at weight 12 stopped before the end, for want of disk and of
+memory.) Leaving blank views while exploring was dropped: near surfaces,
+none of 17 blank spells while exploring had started a drift. The flight
+without the rules saw as little as those with them, so they are not what
+made the coverage low; one flight each does not settle smaller effects.
+
+What the flights that saw little share is the late views: after 140 s, 15
+to 21 of their 28 to 34 views promised fewer than 250 voxels, against 0
+to 3 of 24 to 36 in four of the five best (correlation with the coverage
+over the ten flights: -0.92). After a revisit, drone 1 picks off leftovers
+near the centre instead of flying on to where hundreds of voxels are left.
+
+###### Leftovers later: views by the voxels per second
+
+`voxels - W * path` prefers a leftover next door to a large area farther
+on. Two other scores, tried on flights at the true pose (no `--visloc`,
+frames at 4 Hz, three drones over Shibuya, about 25 minutes each with three
+at once). A flight is repeated by changing `--revisit-after`, which sends
+it another way from the first revisit on. First, three flights each (140,
+150, 160 m):
+
+| score | surface seen, mean | late views under 250 voxels |
+| --- | --- | --- |
+| voxels - 18 path (`--nbv-weight 18`) | 44.3 % | 56 % |
+| voxels - 12 path | 46.4 % | 44 % |
+| voxels / (path + 6 m) | 43.9 % | 24 % |
+| **voxels / (path + 12 m)** | 50.6 % | 11 % |
+| views of 250 and more first, then 18 path | 49.5 % | 0 % |
+| views of 250 and more first, then 12 path | 46.3 % | 3 % |
+
+So the small late views are not the whole story: with 12 path they went
+and the coverage did not rise. Then the best of these against what was the
+default (15 path) in twelve new pairs, 125 to 178 m:
+
+| | 15 path | voxels / (path + 12 m) | difference |
+| --- | --- | --- | --- |
+| surface seen, mean of 12 | 45.5 % | 47.6 % | +2.0, standard error 0.8 |
+| pairs won | 4 | 8 | |
+
+The gain is small, a third of what the first three flights promised (it
+was picked there as the best of several), and p is about 0.03 by flipping
+signs; six pairs were added after the first six gave +2.3 with p about
+0.1. It is the city's default now (`ViewScore::Rate`); the 12 m are the
+4 s of flight that speeding up, braking and turning cost, roughly.
+`--nbv-weight W` gives the old score, and the apartment keeps it, not
+having been tried.
+
+One side effect: the drones cross each other's way more. Nothing in the
+example keeps them apart on the way, only their goals (10 m). In the twelve
+pairs they came within 8 m of each other in four flights (2.8, 3.8, 6.1 and
+6.7 m), against none with 15 path. Flights with
+`--meet` came as close with the old score too (under 5 m in 11 of 17).
+
+A full flight with visloc-rs and `--meet` (150 m between revisits), before
+the drones gave way to each other:
+
+| score | surface seen | mean map error, joint | drones closest |
+| --- | --- | --- | --- |
+| 18 path, main before this work | 45.8 % | 0.20 m | 3.3 m |
+| 18 path, texture rules | 44.7 % | 0.27 m | 4.2 m |
+| voxels / (path + 12 m), texture rules | 46.4 % | 0.21 m | 1.6 m |
+
+One flight each: the map is as good as before, and the coverage agrees
+with the small gain above without proving it.
+
+###### Giving way in flight
+
+Each drone looks 4 s ahead at where it and the others are heading and, if
+that brings two within 6 m, flies the velocity nearest to the one it wanted
+that does not (`avoid.rs`). They share estimated positions and velocities.
+A drone taking off, descending or landed does not give way.
+
+The twelve flights above with voxels / (path + 12 m), again with giving
+way (true poses, no visloc-rs):
+
+| revisit after | closest, without | closest, with | seen, without | seen, with | gave way |
+| --- | --- | --- | --- | --- | --- |
+| 125 m | 12.6 m | 12.6 m | 41.2 % | 41.2 % | 0 s |
+| 130 m | 6.1 m | 6.5 m | 41.2 % | 41.1 % | 1.3 s |
+| 135 m | 11.4 m | 11.4 m | 47.6 % | 47.6 % | 0 s |
+| 138 m | 12.6 m | 12.6 m | 47.9 % | 47.9 % | 0 s |
+| 142 m | 11.1 m | 11.1 m | 44.9 % | 44.9 % | 0 s |
+| 145 m | 8.8 m | 9.1 m | 45.8 % | 45.4 % | 3.1 s |
+| 152 m | 12.5 m | 8.5 m | 53.3 % | 46.3 % | 0.7 s |
+| 155 m | 12.5 m | 6.5 m | 53.6 % | 46.5 % | 2.6 s |
+| 162 m | 2.8 m | 6.1 m | 48.5 % | 47.9 % | 11.7 s |
+| 165 m | 8.1 m | 8.1 m | 47.5 % | 47.5 % | 0 s |
+| 170 m | 6.7 m | 7.3 m | 52.6 % | 52.6 % | 1.7 s |
+| 178 m | 3.8 m | 8.5 m | 46.8 % | 48.8 % | 0.1 s |
+| least / mean | 2.8 m | 6.1 m | 47.6 % | 46.5 % | |
+
+It keeps the 6 m. Whether it costs coverage is open: -1.1 points with a
+standard error of 0.8, nearly all of it from 152 and 155 m. Those two are
+the same flight up to 138 s, where a moment of giving way shifted a drone
+by 0.2 s, the next views went to the other drones, and the rest of the
+flight differed. Flights without giving way differ as much from one
+revisit distance to the next (45.8 % at 145 m, 53.3 % at 152 m).
+
+Full flights (visloc-rs, `--meet`, 150 m between revisits), one each:
+
+| | not giving way | giving way | and views to go back to kept clear |
+| --- | --- | --- | --- |
+| drones closest | 1.6 m | 5.8 m | 6.4 m |
+| surface seen | 46.4 % | 52.6 % | 50.2 % |
+| map error, joint, drones 1 / 2 / 3 | 0.15 / 0.17 / 0.31 m | 0.38 / 0.17 / 0.32 m | 0.22 / 0.18 / 0.33 m |
+| the same, mean | 0.21 m | 0.29 m | 0.24 m |
+| meetings | 4 | 1 | 3 |
+| gave way, all drones | | 19 s | 5 s |
+
+The gap holds on estimates 0.3 to 0.7 m off on average. In the second
+flight the map got worse with fewer meetings, and one of them was lost to
+giving way: at 205 s two drones set out within 0.3 s for the same place,
+one to another drone's view and one to its own, and the first had to stay
+6 m off the second and never arrived. Views and landing sites kept clear of
+where the others go, the views to go back to did not. Now they do
+(`taken`): a drone passes over one where another is or is going. In the
+third flight that sent drone 3 to another view at 89 s, every later revisit
+met another drone, and the drones gave way less. With one flight each, the
+0.03 m left to the first are not a difference to rely on.
+
+###### Touching down
+
+About one landing in six was reported on a step of 25 cm. The steps were
+cells of the collision grid on ground that slopes by a degree or so; the
+report now looks at the triangles under the legs. Of 238 recorded landings,
+38 had been called uneven; two were, both across the seam between
+neighbouring roofs (an 18 cm step, a 20 cm gap 10 m deep, which had passed
+as flat). The 1 m map shows neither, and nothing avoids them yet.
+
+One landing in the full flights above was wrong in another way: the
+estimated height had sunk by about 1.6 m, the descent aimed 1.5 m under
+where the ground should be on that estimate, and the drone stopped 20 cm
+up and counted as landed. Now it goes on down until the legs touch. Short
+flights with the estimate made to sink after the site was chosen, with the
+body's height over the ground at the end (0.1 to 0.35 m
+when it stands):
+
+| estimate sinks by | before | now |
+| --- | --- | --- |
+| 1.6 m | 0.63 m | 0.13 m |
+| 3 m | 1.35 m | 0.13 m |
+
+###### Another way back
+
+In 35 full flights 13 of 252 revisits ended with 5 m or more still to go:
+the drones gave up as soon as any voxel of the planned path turned
+occupied. In the flight after the landing change one drone lost two
+meetings in a row that way, and its map error came out at 0.42 m
+(0.22 m the time before; one flight each, so not shown to be the cause).
+Replaying that flight's depth images reproduced one of the two: a building
+about 15 m ahead, in voxels the map had wrongly held free.
+
+Now a drone looks only at the part of the path still ahead and plans
+another way to the same view; it gives up when there is none. Short flights
+on the true pose, with a 7 x 7 x 3 m wall put in the map across the path 2 s
+into each revisit (rays through it clear it again, sometimes before the
+drone looks):
+
+| revisit after | before: given up | now: given up |
+| --- | --- | --- |
+| 110 m | 2 of 5 | 0 of 5 |
+| 140 m | 2 of 2 | 0 of 2 |
+
+Every revisit flown out reached its view, with no collisions. Four pairs of
+flights with an estimate up to a metre off never had the way blocked, and
+flew the same before and after. In the replay the way around was itself
+gone 0.75 s later, so some revisits will still end early.
+
+One full flight with visloc-rs, next to the one before the change (one each,
+not reproducible, so the differences prove nothing):
+
+| | before | now |
+| --- | --- | --- |
+| revisits given up on a blocked way | 2 of 8 | 0 of 8 |
+| surface seen at the end of exploring | 53.6 % | 54.5 % |
+| all landed at | 263 s | 262 s |
+| meetings used by the joint graph | 3 | 2 |
+| joint map error, drones 1 / 2 / 3 | 0.42 / 0.18 / 0.34 m | 0.39 / 0.33 / 0.32 m |
+| closest approach | 7.6 m | 5.8 m |
+
+All three landed flat with no collisions. The flight does not log a new way
+being planned, so it does not show whether the change came into play.
+
+###### Arrived, and no match
+
+In each of the last three full flights one revisit reached another drone's
+view, hovered there for about 7 s and left without a correction. Each time
+it was drone 1, at a view of drone 3's with 171 corners that have depth.
+The saved images of the last flight give two reasons:
+
+- A frame was tried once, where it came into range (3 m, 17 deg), and never
+  again. That try was too far off; the hover tried nothing.
+- At the view itself 20 to 25 points agreed, and a match needed 30. A guess
+  at the true pose, or none at all, did not change that: the image is of a
+  plain facade. The poses from those points were 0.01 to 0.18 m off.
+
+How right matches are by the points that agree, from pairs of that flight's
+images taken near each other (374, many from the same hover):
+
+| points | pairs | error, median | worst |
+| --- | --- | --- | --- |
+| 10 to 15 | 58 | 0.15 m | 1.44 m |
+| 15 to 20 | 80 | 0.12 m | 0.53 m |
+| 20 to 30 | 40 | 0.10 m | 0.29 m |
+| 30 and more | 78 | 0.06 m | 0.38 m |
+
+Of 1200 pairs from different places none agreed on 10.
+
+Now a frame is tried up to 5 times, untried ones first, and 20 points are
+enough (visloc-rs's `--match-inliers`). The frame a match is checked against
+still needs 30: with 20, the check dropped 2 of 30 good matches, with 30
+none of 20.
+
+Both rules run over the recorded flight, on its fixed path:
+
+| | before | now |
+| --- | --- | --- |
+| drone 1, revisit 3 | no match in 7 s | matched, 0.05 to 0.26 m off |
+| drone 3, revisit 2 | matched at 145.6 s | at 141.6 s, 0.08 m off |
+| drone 3, revisit 3 | matched at 245.4 s | the same |
+
+A full flight with both rules (one flight, so differences prove little):
+
+| | before | now |
+| --- | --- | --- |
+| drone 1, revisit 3 | left after 18 s, no match | matched after 14 s, 20 points |
+| revisits left without a correction | 1 of 8 | 0 of 8 |
+| meetings | 2 | 9 |
+| 3D surface seen | 54.5% | 48.1% |
+| all landed | 262 s | 251 s |
+| joint map error, drones 1, 2, 3 | 0.39, 0.33, 0.32 m | 0.47, 0.17, 0.37 m |
+
+- The match with 20 points was 1.18 m from drone 1's estimate and 0.25 m
+  off the truth, the other drone's own error included. Two of the nine had
+  fewer than 30 points; the other was 0.30 m off. Five of the nine came
+  within 8 s, when drone 1 flew where drone 3 had been.
+- Drone 1's larger map error is not from the matches: its odometry was
+  already worse before the first of them (0.7 to 1.2 m at 80 to 130 s,
+  against 0.5 to 0.9 m), its joint map error was 0.2 m from 170 to 200 s,
+  where it met drone 3, and 0.5 to 0.8 m after the last match.
+- Less was seen than in the three flights before (50.2 to 54.5%). Up to
+  180 s it was the same (38.6% against 38.1%). The next section has why.
+
+###### Called back from the south-west street
+
+Six full flights fall in two groups by one thing, whether the street in the
+south-west (x < 5, z < -45) was looked at:
+
+| flights | views there | by | 3D surface seen |
+| --- | --- | --- | --- |
+| four | 10 to 12 | drone 3 | 50.2 to 54.5% |
+| two | 1 | drone 1 | 46.4 and 48.1% |
+
+One of the two is older than the retry and the 20 points, and in the other
+drone 1 had turned to the south-west at 132 s, before the first match at
+145 s. So the new rules are not the reason. What happens is this:
+
+- At 145 s drone 3 matches a frame of drone 1's from 14 s. That fixes drone 3
+  only, so drone 1 still counts as long without a meeting.
+- The drone nearer the south-west goes there. If it is drone 3 it stays for
+  about 45 s. If it is drone 1 it is called back to a meeting after one view,
+  10 to 14 s later.
+- After the meeting it does not return. A view is scored by its own new
+  voxels per metre, so the score does not show that a whole street is unseen
+  there. In the last flight's map, rebuilt from its depth images, the best
+  view in the south-west scored 5.1 against 8.3 at 173 s and 4.8 against 6.2
+  at 185 s. At 185 s drone 1 flew 70 m to the north-east instead, where drone
+  3 already was, with 240 views to choose from in the south-west, 43 m away.
+
+Now a meeting that is due waits while the next view scores at least 14, until
+the routine revisit is due 150 m after the last one. The 14 comes from three
+recalls of one flight: the best view scored 13.7 at a harmless one, 15.0 at
+one that is not put off (150 m already flown) and 17.3 at the one that emptied
+the south-west. One flight with it, next to
+the two before:
+
+| | retry, before | retry and 20 points | and meetings wait |
+| --- | --- | --- | --- |
+| views in the south-west | 11 | 1 | 19 |
+| 3D surface seen at 200 s | 45.7% | 43.2% | 51.4% |
+| 3D surface seen when explored | 54.5% | 48.1% | 55.7% |
+| all landed | 262 s | 251 s | 271 s |
+| meetings | 2 | 9 | 5 |
+| map error, joint (drones 1, 2, 3) | 0.39, 0.33, 0.32 m | 0.47, 0.17, 0.37 m | 0.54, 0.17, 0.63 m |
+| closest two drones | 5.8 m | 12.0 m | 5.5 m |
+
+- Drone 1 stayed in the south-west from 145 s and put its meeting off from
+  172 to 203 s. More was seen than in any flight before.
+- The map is less accurate. The drones had no meeting between 149 and 237 s.
+  The steering estimates of drones 1 and 3 were already 1.2 and 1.4 m off when
+  they first waited (172 and 187 s), and 2.1 m off at 200 s. So waiting is not
+  the whole reason, but it may have let the error grow. Whether a meeting at
+  172 s would have matched is not known.
+
+The same program flown a second time:
+
+| | first | second |
+| --- | --- | --- |
+| views in the south-west | 19 | 1 |
+| 3D surface seen at 200 s | 51.4% | 43.1% |
+| 3D surface seen when explored | 55.7% | 51.2% |
+| all landed | 271 s | 275 s |
+| meetings | 5 | 5 |
+| map error, joint (drones 1, 2, 3) | 0.54, 0.17, 0.63 m | 0.35, 0.22, 0.41 m |
+| closest two drones | 5.5 m | 5.9 m |
+
+- The loss of accuracy did not come back, although drone 1 put its meeting off
+  for longer (172 to 229 s). Its steering estimate stayed 0.5 to 0.7 m off.
+- Nor did the gain in what is seen. This time no drone went to the south-west
+  before 238 s. The rule keeps a drone there that has gone, but sends none.
+- Two flights do not show a gain over the flights before the rule (46.4 to
+  54.5%), and both landed later than the last two before it (251 and 262 s).
+
+What is left is the score, which does not count what else is unseen around a
+view.
+
+###### What is unseen around a view, and a drone in a yard
+
+Tried on flights at the true pose. They are faster now: depth is cast
+through the 25 cm collision grid instead of rendered (95% of the rays end
+within 0.6 m of the rendered depth) and texture is taken per voxel from the
+images of three full flights. Four at once take 5 minutes, where three took
+25. There are no meetings and no drift in them. This is not in the example.
+
+First, how to measure what is unseen around a place, against the truth:
+
+| measure, in squares of 40 to 60 m | correlation with the unseen surface |
+| --- | --- |
+| frontier voxels | -0.5 to -0.6 |
+| columns with nothing occupied yet | 0.76 to 0.82 |
+
+An unseen column holds about three surface voxels, all through the flight.
+Then a score with the columns within 15, 25 or 35 m added, over the time
+to look at them too. None of eight settings saw more than the score as it
+is, over four sets of pads (0.0 to -3.6 points at the end), so it is not in
+the example.
+
+The reason for much of what is not seen was elsewhere. In the last six full
+flights drone 2 stopped exploring after 94 to 134 s, the others after 241 s
+or more. Its pad was in a yard with walls on all sides up to the top of the
+map: no way out keeps the planner's 3 m from them. The pads were the clear
+spots nearest the centre, and nothing asked for a way out. Now a drone over
+its pad must be in the largest connected part of the flying space.
+
+Eight flights at the true pose from different pads, before and after (the
+first and the fifth have the same pads):
+
+| | before | after |
+| --- | --- | --- |
+| 3D surface seen at 200 s, mean | 33.3% | 48.5% |
+| 3D surface seen when explored, mean | 40.7% | 58.7% |
+| the same, from the default pads (two flights) | 51.7, 53.4% | 57.2, 57.2% |
+| 45% seen, from the default pads | 213 s | 166 s |
+| drones that stopped before 150 s | 12 of 24 | 0 of 24 |
+| collisions | 0 | 0 |
+
+The mean gain is larger than from the default pads because other starts had
+two drones in yards. The score with the columns, flown again from the new
+pads in two settings, gave 58.7 and 56.5%: still no gain.
+
+One full flight with visloc-rs from the new pads, against the six before it
+from the old ones (the last two of the six also had the meetings that wait):
+
+| | six flights before | new pads |
+| --- | --- | --- |
+| 3D surface seen at 200 s | 43.1 to 51.4% | 59.6% |
+| 3D surface seen when explored | 48.1 to 55.7% | 68.6% |
+| 45% seen | 182 to 214 s | 138 s |
+| drone 2 landed or stopped | 107 to 147 s | 254 s |
+| last drone landed | 251 to 275 s | 271 s |
+| joint map error, mean of the drones | 0.24 to 0.45 m | 0.33 m |
+| closest two drones came | 5.5 to 12.0 m | 5.3 m |
+| collisions | 0 | 0 |
+
+All three drones explored to the end and landed flat, with six meetings. The
+coverage is outside the range of the earlier flights; the map error is inside
+it, so the flight shows more seen in the same time, not a better map. Steered
+on, before the joint solve, drone 3 was 0.81 m off on average, and the closest
+approach is the smallest of the seven. It is one flight, and flights do not
+repeat exactly.
+
+#### Why the third drone was 0.8 m off on average
+
+Of the seven full flights, the last (from the new pads) had the largest error
+of one drone's estimate on the way: 0.76 m on average for drone 3. From the
+poses it steered on (`slam/trajectory_causal.tum`):
+
+- Its first match, at 127 s, took the error from 1.45 to 0.12 m. Matches do
+  correct a drone in flight.
+- **Before that match** it had drifted for 127 s without one. The worst
+  stretch was 78 to 81 s, 0.25 m over 8 m, facing a dark, plain facade.
+- **After it**, the error grew back to about 1 m by 200 s, with no further
+  correction until 254 s. The heading had drifted by 0.8 degrees, which
+  accounts for most of the growth.
+- The match at 254 s was 0.96 m off the truth: it was to a frame of drone 2,
+  itself about 0.9 m off. Drone 2 got no correction from another drone in the
+  whole flight.
+
+Two faults in the example keep drones from getting corrections:
+
+1. A match places the other drone too only if this one has drifted less.
+   `meet` counts a meeting for both all the same, so the other one's revisit
+   ends as done, up to 21 m short of its view, with nothing corrected. That
+   was 14 of the 55 revisits of the seven flights, at least one in each (six
+   of them went to the drone's own view and could have closed a loop at the
+   same moment). Drone 1 then went on to errors of about 1 m in the second and
+   third of them.
+2. A view where a revisit failed is offered again. Drone 2 left the same view
+   with nothing to track there at 129 and at 246 s, and flew 40 s to it the
+   second time.
+
+Both are fixed: only a meeting that corrects a drone ends its revisit, and the
+views within 3 m and 0.6 rad of one where its revisit found nothing are not
+offered to it again.
+
+One full flight with the fixes, from the same pads (one each, so differences
+prove little):
+
+| | before the fixes | with the fixes |
+| --- | --- | --- |
+| error steered on, mean of drones 1, 2, 3 | 0.38, 0.55, 0.76 m | 0.49, 0.38, 0.55 m |
+| joint map error, mean of the drones | 0.33 m | 0.35 m |
+| 45% seen | 138 s | 162 s |
+| 3D surface seen at 200 s | 59.6% | 57.3% |
+| 3D surface seen when explored | 68.6% | 64.9% |
+| last drone landed | 271 s | 266 s |
+| closest two drones came | 5.3 m | 5.1 m |
+| collisions | 0 | 0 |
+
+- All seven revisits that ended as met had corrected the drone itself. At 134 s
+  drones 1 and 3 matched frames of drone 2, which was on a revisit and got
+  nothing from it. The old rule would have ended that revisit; it went on, and
+  1.2 s later drone 2's error went from 0.43 to 0.06 m.
+- Drone 2 found nothing to track at one view at 131 s and was sent to one
+  1.3 m away that faced some 40 degrees elsewhere, which matched after 4 s. No
+  view where a revisit failed was flown to again.
+- The mean over the three drones went from 0.56 to 0.47 m, but drone 1 got
+  worse. Its last two revisits, from 214 to 255 s, reached their views and
+  matched nothing, and it was about 1.1 m off when it went to land. The
+  next section has why.
+- The map after the joint solve is no better, and less was seen. Drone 1
+  looked at 7 views after 130 s, against 20 in the flight before.
+
+#### At the right place, and too few points
+
+Drone 1's last two revisits of that flight hovered at their views for 7 s and
+matched nothing in ten tries. To see why, the camera images were rendered
+again at the recorded true poses and matched with visloc-rs offline.
+
+- **It was in the right place.** At the first view it was 0.2 to 0.4 m from
+  where drone 3 had taken the picture, at the second 1.2 m, facing within 2
+  and 7 degrees.
+- **The drift was not the cause.** A guess at the true pose matched no better
+  than the one from the estimates.
+- **The pictures show mostly dark paving.** Typically 8 to 19 points agreed,
+  where a match needs 20. Those poses were mostly 0.05 to 0.25 m off, so the
+  matches were right but too thin.
+
+Two limits throw most points away. The corner detector keeps only corners
+above 1% of the strongest in the image, and a roof edge against the sky is
+much stronger than the paving. And points of the other drone's picture more
+than 40 m away are not used, though its depth reaches 65 m.
+
+Share of the hover frames (two a second) with 20 points or more, and of all
+151 pairs near each other in the images rendered:
+
+| corners kept above | points up to | first view | second view | all near pairs | worst error at 20 to 30 points |
+| --- | --- | --- | --- | --- | --- |
+| 1% (now) | 40 m (now) | 1 of 16 | 0 of 14 | 18% | 0.48 m |
+| 1% | 64 m | 9 of 16 | 0 of 14 | 32% | 0.30 m |
+| 0.3% | 40 m | 16 of 16 | 6 of 14 | 46% | 1.06 m |
+| 0.3% | 64 m | 16 of 16 | 12 of 14 | 62% | 0.44 m |
+| 0.1% | 64 m | 16 of 16 | 13 of 14 | 72% | 0.46 m |
+
+Of 955 pairs of images of different places, none agreed on more than 7
+points in any row. So 0.3% with 64 m finds both matches without letting wrong
+ones in. These images are of one flight.
+
+So visloc-rs got an option for the corner limit (`--match-quality`), and
+`--meet` now asks for 0.3% and 64 m. One full flight with it, against the two
+before:
+
+| | before the revisit fixes | with them | and 0.3%, 64 m |
+| --- | --- | --- | --- |
+| meetings | 6 | 7 | 11 |
+| revisits to a view, ended without a match | 0 | 2 | 0 |
+| matches checked against a second frame | 1 of 6 | 0 of 7 | 9 of 11 |
+| worst match, against the truth | 0.96 m | 0.47 m | 0.47 m |
+| error steered on, mean of the three | 0.56 m | 0.47 m | 0.36 m |
+| joint map error, mean of the three | 0.33 m | 0.35 m | 0.26 m |
+| 45% seen at | 138 s | 162 s | 138 s |
+| seen at 200 s | 59.6% | 57.3% | 60.7% |
+| seen when explored | 68.6% | 64.9% | 67.9% |
+| last one landed at | 271 s | 266 s | 267 s |
+
+Revisits that were left because nothing could be tracked there are not
+counted as ended without a match: two, one and one.
+
+The second frame matters: a match is compared with one to the frame next to
+it, and before there was almost never a second match to compare with.
+
+It is one flight, and flights differ, so the errors and the share seen are not
+proof by themselves; the matches and their checks are what the change acts
+on. The drones came no closer than 4.7 m, with no collision.
+
+One thing stood out that this does not touch. At 121 s a correction moved
+drone 1's estimate from 0.6 to 1.5 m off, nearly all of it in height, with no
+meeting at the time. The next meeting put it right 10 s later. The next
+section looks into why.
+
+#### A drone's own loops can make it worse
+
+The same flight was flown again with every loop, meeting and solved pose of
+the pose graph logged, and each of the 70 loops compared with the truth. The
+jump at 121 s did not come back, but one like it did: at 238 s drone 1 went
+from 0.3 to 0.75 m off, back to 0.3 and to 0.6 m within half a second, with no
+meeting.
+
+- **The places were right, the measured poses were not.** No loop joined two
+  different places. The median loop was 0.28 m off, the worst tenth more than
+  2 m. The loops at 238 s were 0.9 to 1.7 m off.
+- **A small turn becomes a large shift.** Over all loops the position error
+  follows the rotation error (correlation 0.97 on log scales), at 0.9 m per
+  degree: what is matched is about 50 m away, so a pose fitted to it can turn
+  by a degree and shift by a metre and still fit. The graph gives every loop
+  the same 0.2 m and 1 degree.
+- **Agreement does not show it.** Four of the five loops of one frame at
+  238 s were 1.3 to 1.7 m off in the same direction.
+- **The solver stops early.** Its conjugate gradients end before they have
+  converged on graphs of 500 keyframes and more, up to 0.8 m from the
+  solution for some keyframes. Redone offline with the same stopping rule the
+  logged poses come out to 2 micrometres; with a tighter one they match a
+  direct solve. The first step at 238 s, 0.30 to 0.74 m, is this alone: solved
+  fully it is 0.31 m.
+
+The jump of the flight before is probably the first of these: that flight's
+log is gone, but this time too seven of the ten loops back to the take-off at
+116 to 121 s were 1.2 to 2.0 m off in height. The graph dropped those seven.
+
+The logged loops and meetings solved again in other ways, with the error of
+the pose steered on (the flight itself does not change, so what the drones
+would have done differently is not in it):
+
+| | mean of the three | worst, drone 1 | solves that made it over 0.1 m worse |
+| --- | --- | --- | --- |
+| as flown | 0.454 m | 1.31 m | 2 |
+| solved fully | 0.453 m | 1.31 m | 1 |
+| solved fully, loops at twice the noise, same gate | 0.438 m | 1.27 m | 0 |
+| solved fully, loops at four times the noise, same gate | 0.425 m | 1.26 m | 0 |
+| solved fully, no loops of its own | 0.422 m | 1.48 m | 0 |
+
+So the jumps can go, but the mean hardly moves: most of the error is drift
+before the first meeting, which came at 114 to 130 s. Drone 3 was 2.0 m off
+by then.
+
+The flight had 17 meetings, the worst match 0.45 m off, no revisit that
+ended without a match except one left because nothing could be tracked, and
+no collision (5.6 m at the closest). The joint map error was 0.23, 0.25 and
+0.37 m. It saw less than the flight before: 51.9% at 200 s and 54.2% when
+explored, against 60.7% and 67.9%, in the same scene with the same pads. Why
+is not known.
+
+**Flown with the fix** (solved fully, loops at twice the noise):
+
+- The server's 49 solves match a direct solve of the same graph to
+  2 micrometres.
+- None of the 35 corrections without a meeting made the pose steered on worse
+  by more than 0.02 m. One of the 14 with a meeting did, by 0.19 m: drone 3 at
+  145.5 s, when it met drone 1.
+- The mean error steered on was 0.33, 0.43 and 0.38 m, the worst 1.06 m
+  (before: 0.36, 0.35 and 0.65 m, worst 2.05 m). Two flights differ by more
+  than the fix, so this is not its gain. Replayed on this flight's log the old
+  solver gives 0.398 m, solving fully 0.418 m, and the fix 0.380 m, so the
+  mean hardly moves here either. The old solver makes one solve 0.15 m worse,
+  at 174 s; solving fully is enough to avoid it, so this flight does not show
+  that the doubled noise is needed.
+- Joint map error 0.21, 0.47 and 0.23 m (before: 0.23, 0.25 and 0.37 m), so
+  drone 2's map was worse. Why is not known.
+- 56.5% seen at 200 s and 63.3% when explored at 250 s. 11 meetings, one match
+  0.95 m off its neighbour frame dropped by the check, no collision, 6.8 m at
+  the closest.
+- The first meetings came at 117.5 to 135.1 s, with the drones 0.6 to 1.0 m
+  off by then.
+
+**Meeting sooner did not pay** (2026-12-25). Other rules for when to meet
+were tried in simulated flights: the same planner, map and city, with VIO
+drift recorded in real flights and simulated matches in place of visloc-rs.
+The means of three drones over the same eight start conditions, as the
+difference from the present rule (with its standard error):
+
+| rule | seen when explored | seen at 200 s | first meeting | error steered on |
+| --- | --- | --- | --- | --- |
+| present rule | 55.9% | 50.8% | 150 s | 0.57 m |
+| first revisit after 110 m, not 150 m | -1.5 (0.5) | -2.3 (0.9) | -6 s (4) | -0.06 m (0.07) |
+| home by the views on the way that score at least 20 | -6.7 (0.8) | -7.4 (0.9) | -40 s (12) | -0.07 m (0.05) |
+| the same, at least 14 | +3.5 (1.7) | -1.3 (1.2) | -13 s (12) | -0.06 m (0.04) |
+| the same, at least 10 | +5.3 (1.3) | +1.9 (1.3) | +25 s (10) | +0.03 m (0.06) |
+
+The rule at 14 looked best, being the only one with more seen and an earlier
+meeting, so it was flown again under eight new conditions. The gain was gone:
+-1.7 points (2.3) seen, -1 s (8) to the first meeting, +0.01 m (0.08). It was
+the best of several by chance, and the present rule stays. The rule at 10 was
+not flown again: it meets later. These flights leave out what a real one adds
+(the joint map error above all), and none of these rules was flown for real.
+
+**Where the drift before the first meeting came from** (2026-12-25). The
+recorded images and IMU agree with the true poses, and the gyroscope alone,
+integrated, is only 0.03 degrees off after 240 s. The VIO threw that away:
+
+- Example 165 gave the noise of one IMU sample where visloc-rs reads a density,
+  so the IMU passed for 14 times worse than it is.
+- Told the truth, the solver stopped far from the solution (6.25 m). It needs
+  a lighter damping and double precision.
+- The first pose was levelled with one accelerometer sample, 0.3 degrees off.
+
+With these three fixed, replaying the first 130 s of the last flight gave
+0.21 m instead of 0.31 m. A new flight with them was a mixed result:
+
+| | before | with the three fixes |
+| --- | --- | --- |
+| error steered on, drones 1, 2, 3 | 0.33, 0.43, 0.38 m | 0.21, 0.20, 0.50 m |
+| joint map error | 0.21, 0.47, 0.23 m | 0.21, 0.13, 0.32 m |
+| off just before the first meeting | 0.6 to 1.0 m | 0.4 to 0.6 m |
+| seen at 200 s | 56.5% | 56.2% |
+| seen when explored | 63.3% at 250 s | 62.0% at 246 s |
+
+No collision, 6.1 m at the closest, 10 meetings. Drone 3 got worse although
+its VIO alone was only 0.21 m off. In its first half second the VIO was up to
+0.5 m and 13 degrees off: the first window's velocity is free, and the plain
+ground close to the camera misled it. It came back, but at 14.6 s a loop to a
+keyframe from that moment turned the whole trajectory by 0.66 degrees.
+
+So the server now holds the VIO still until the IMU moves, the biases start at
+their mean at rest and are held to its precision, and the bias walks told are
+smaller. Replaying this flight, 250 s with each drone's own loops and without
+meetings, mean error:
+
+| drone | as flown | with the start fixed |
+| --- | --- | --- |
+| 1 | 0.49 m | 0.40 m |
+| 2 | 0.30 m | 0.23 m |
+| 3 | 0.54 m | 0.22 m |
+
+Drone 1 alone is 0.23 m off, so its own loops made it worse. Of its 27 loops
+one did it, at 122 s: 0.37 degrees off in heading and 0.42 m in position, and
+kept, for the pose graph takes the VIO's heading to drift by 0.2 degrees per
+keyframe. After 115 s the VIO was off by 0.12 degrees. Most of the drones'
+own loops are off by more than the VIO they correct.
+
+A loop's roll and pitch show it. Gravity holds the VIO's within 0.05 degrees,
+so the difference is the loop's error. The server now leaves out loops more
+than 0.2 degrees off (`--loop-tilt`). Mean error replayed on three recorded
+flights:
+
+| flight | all loops | tilt within 0.2 degrees | no own loops |
+| --- | --- | --- | --- |
+| this one, start fixed, no meetings | 0.28 m | 0.23 m | 0.25 m |
+| the one before | 0.38 m | 0.33 m | 0.33 m |
+| the one before that | 0.44 m | 0.42 m | 0.42 m |
+
+The limit was chosen on the first two; the third was replayed after. 0.1
+degrees does the same, 0.3 lets drone 1's bad loop back in. Trusting the VIO's
+heading more in the graph instead (0.02 degrees per keyframe) helped less and
+weakened the meetings. What is left of the loops' gain is small: the meetings
+do the correcting.
+
+A full flight with the fixed start and this limit (one flight each, so
+differences prove little):
+
+| drones 1, 2, 3 | two flights before | the flight before | this flight |
+| --- | --- | --- | --- |
+| error steered on | 0.33, 0.43, 0.38 m | 0.21, 0.20, 0.50 m | 0.23, 0.31, 0.14 m |
+| its mean | 0.38 m | 0.30 m | 0.23 m |
+| joint map error | 0.21, 0.47, 0.23 m | 0.21, 0.13, 0.32 m | 0.24, 0.36, 0.11 m |
+| its mean | 0.30 m | 0.22 m | 0.24 m |
+| seen when explored | 63.3% at 250 s | 62.0% at 246 s | 65.2% at 253 s |
+
+No collision, 8.9 m at the closest, 9 meetings. In the first second the VIO is
+now at most 0.016 m off (0.51 m before). Replayed without meetings, this
+flight's mean error is 0.39 m with the tilt limit, 0.42 m without it and 0.41 m
+with the VIO alone; drone 1 gains (0.47 to 0.37 m), drone 3 loses a little
+(0.42 to 0.44 m).
+
+Two things are left:
+
+- Drone 2 never matched another drone's frame itself. All its corrections came
+  from drones 1 and 3 matching frames it had kept long before. Such a match
+  places the old frame, not where the drone is now, and loosely: the one at
+  155.7 s put drone 2's frame from 94 s at 0.50 m, where drone 2 had been 0.12 m
+  off. It still ended drone 2's revisit, 0.3 s after it began, and reset its
+  distance since a meeting. Drone 2 then drifted to 0.6 m. Now such a match
+  ends the revisit only if the drone has flown less than 37.5 m since the
+  frame (what it is taken to drift in that is a match's own 0.15 m), and the
+  distance since a meeting counts from the frame. Flown below.
+- The VIO alone still turns by up to 1 degree in 240 s (drone 3), and is 0.9 to
+  1.4 m off by 200 s on two of the drones. The simulated gyro is far better
+  than that, so it comes from the images. The cause is not known.
+
+The next flight changed only when a revisit ends:
+
+| | the flight above | revisits not ended by old frames |
+| --- | --- | --- |
+| error steered on, drones 1, 2, 3 | 0.23, 0.31, 0.14 m | 0.25, 0.15, 0.18 m |
+| its mean | 0.23 m | 0.20 m |
+| joint map error, drones 1, 2, 3 | 0.24, 0.36, 0.11 m | 0.41, 0.22, 0.17 m |
+| its mean | 0.24 m | 0.27 m |
+| 45% seen | 133 s | 126 s |
+| seen at 200 s | 60% | 55% |
+| seen when explored | 65.2% at 253 s | 65.0% at 272 s |
+| last drone landed | 267 s | 280 s |
+
+No collision, 6.1 m at the closest, 12 meetings. All nine revisits ended with a
+match of the drone's own. At 169.7 s drone 3 matched a frame drone 2 had kept
+155 s before; drone 2 stayed on its revisit and matched one itself 0.8 s later.
+Its error stayed at 0.1 to 0.3 m for the whole flight. That costs some 20 s.
+
+The joint solve made the map worse here than the poses the drones steered on
+(0.41 against 0.27 m for drone 1, 0.22 against 0.16 m for drone 2). Three
+causes, all in `tools/aerial_joint_graph.py`:
+
+- **It stopped before the bottom.** An error that grows over a whole flight
+  costs almost nothing. The solver quit within 0.01 of the least cost, and the
+  map was still up to 0.2 m off what that gives. Gauss-Newton with exact
+  derivatives gets there, in 1 s instead of 20 to 44 s.
+- **Gravity was not in it.** The mapper's adjustment has no gravity and leans
+  over a flight. Every keyframe is now held to the VIO's roll and pitch
+  (0.1 degrees; 0.03 to 0.5 give the same).
+- **The mapper's steps were taken for too good in position and too poor in
+  heading.** Against the truth 50 steps are 0.05 to 0.11 m and 0.02 to 0.15
+  degrees off. Now 0.04 m and 0.1 degrees a step, from 0.02 and 0.2. Values
+  from 0.03 to 0.08 m and 0.1 to 0.4 degrees are within 0.01 m of each other on
+  average, so this is not finely tuned, but it was chosen on these flights.
+
+The five last flights solved again, mean error of points 8 to 30 m from the
+camera (m; the first four have no depth images left):
+
+| flight | steered on | solved as before | to the bottom | with gravity | and the steps' noise |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 0.49 | 0.28 | 0.27 | 0.23 | 0.23 |
+| 2 | 0.43 | 0.31 | 0.28 | 0.27 | 0.25 |
+| 3 | 0.34 | 0.22 | 0.20 | 0.18 | 0.18 |
+| 4 | 0.24 | 0.23 | 0.14 | 0.13 | 0.15 |
+| 5 | 0.20 | 0.26 | 0.25 | 0.21 | 0.14 |
+| mean | 0.34 | 0.26 | 0.23 | 0.20 | 0.19 |
+
+With the depth images of the last flight the map error is 0.21, 0.12 and
+0.10 m, against 0.41, 0.22 and 0.17 m. The VIO's steps in place of the
+mapper's, or both together, were no better over the five flights. Two false
+meetings of 1 to 8 m planted in flights 2, 4 and 5 (24 draws each) changed the
+error by at most 0.002 m.
+
+**Why the VIO's heading turns.** Adding up the gyro alone, with its true bias
+of zero, turns by at most 0.14 degrees in 240 s on the last two flights; the VIO
+turned by up to 1.03. So the VIO makes the heading worse than its gyro. It has the
+bias wrong: the mean of 0.5 s at rest is good to 3e-5 rad/s, which is 0.4
+degrees in 240 s, and the weight that goes with it lets the images pull the bias
+about by as much again. Drone 3's mean at rest was right in heading, and its
+VIO still turned the most.
+
+The last flight's images and IMU replayed, VIO alone, 250 s (the longer rests
+are made up from the same noise, one draw per drone):
+
+| gyro bias | heading off at 240 s, drones 1, 2, 3 | mean position error |
+| --- | --- | --- |
+| as flown: 0.5 s at rest | -0.48, -0.20, 0.05 deg (most: 0.48) | 0.47 m |
+| 0.5 s, held there | 0.46, -0.86, 0.02 deg | 0.38 m |
+| 5 s at rest, weighted to match | -0.38, 0.04, -0.11 deg | 0.41 m |
+| 10 s at rest, held | -0.10, -0.17, 0.09 deg | 0.38 m |
+| the true bias, held | 0.03, -0.03, 0.05 deg | 0.35 m |
+
+10 s on the pads costs no flying. A bias that wanders as a real IMU's does would
+need it looser. What is left with a perfect heading, 0.35 m, is no bias of
+scale (within 0.11%): about 2.5 cm a second at random, some 40% of it (squared)
+from the worst 5% of the seconds. The example now rests 10.1 s, and
+visloc-rs's `accurate_imu` configuration averages 10 s and holds the bias to
+it.
+
+Flown once, against the flight before it (times count from the end of the rest,
+less the 0.6 s earlier flights rested):
+
+| | 0.5 s at rest | 10 s at rest, held |
+| --- | --- | --- |
+| VIO heading off, most at any 75 m mark, drones 1, 2, 3 | 0.59, 0.36, 0.29 deg | 0.18, 0.10, 0.36 deg |
+| VIO alone, mean position error | 0.50 m | 0.28 m |
+| steered on | 0.20 m | 0.18 m |
+| joint map | 0.14 m | 0.10 m (0.11, 0.09, 0.09) |
+| seen when explored | 65.0% at 272 s | 60.0% at 254 s |
+| 45% seen at | 125 s | 154 s |
+
+No collisions; the drones came no closer than 5.9 m; the last landed at 271 s.
+Drone 3's heading still turned 0.36 degrees. Its gyro's mean over the rest was
+off by 1e-5 rad/s, which is 0.14 degrees in 240 s; the rest is not explained.
+
+Less was seen, though the revisits took as long in all (240 s against 242 s,
+the three drones added up). The three first ones began together at 83 to 86 s
+and all led back to the pads, 43 to 53 s each; the flight before, one of them
+was 22 s. 78 views were flown to by 200 s, against 96. An earlier flight
+with the same first revisits (50, 43, 45 s) saw 45% at 148 s, so this is the
+revisits' luck and not the rest.
+
+Leaving meetings out of the joint solve afterwards (error over the time flown,
+not the measure above) says which are worth their flying:
+
+| meetings kept | flight before | this flight |
+| --- | --- | --- |
+| all | 0.16 m | 0.15 m |
+| none before 130 s (no first revisit) | 0.19 m | 0.15 m |
+| none before 180 s | 0.23 m | 0.19 m |
+| none after 135 s | 0.24 m | 0.22 m |
+| none | 0.53 m | 0.30 m |
+
+With the heading held, the map did not need the first revisit, which cost 141 s
+of the three drones' flying. That does not show how the drones would steer
+without it.
+
+Flown with 300 m between revisits instead of 150 (`--revisit-after 300`, going
+no farther back than before, one flight each):
+
+| | 150 m | 300 m |
+| --- | --- | --- |
+| 45% / 60% seen at | 154 s / 254 s | 115 s / 156 s |
+| seen when explored | 60.0% at 254 s | 73.9% at 244 s |
+| revisits | 9, 240 s of flying | 3, 169 s |
+| VIO alone | 0.28 m | 0.36 m |
+| steered on | 0.18 m | 0.35 m (0.46, 0.21, 0.38) |
+| joint map | 0.10 m | 0.27 m (0.36, 0.13, 0.32) |
+
+No collisions; 12.7 m apart at the closest; the last landed at 255 s. No earlier
+flight saw more than 65.2%. But one meeting a drone, 209 to 238 s in, comes too
+late: drones 1 and 3 are 0.6 m off around the middle of the flight even after the
+joint solve, which a fix at the end does not reach. Their headings turned by no
+more than 0.12 degrees, so this is the VIO's position wandering.
+
+Then with 200 m, one flight again:
+
+| | 150 m | 200 m | 300 m |
+| --- | --- | --- | --- |
+| 45% / 60% seen at | 154 s / 254 s | 107 s / 198 s | 115 s / 156 s |
+| seen when explored | 60.0% at 254 s | 68.1% at 251 s | 73.9% at 244 s |
+| revisits | 9, 240 s | 6, 221 s | 3, 169 s |
+| VIO alone | 0.28 m | 0.38 m | 0.36 m |
+| steered on | 0.18 m | 0.23 m (0.21, 0.16, 0.33) | 0.35 m |
+| joint map | 0.10 m | 0.15 m (0.14, 0.09, 0.21) | 0.27 m |
+
+No collisions; 5.7 m apart at the closest. The VIO alone was as far off as with
+300 m, and the joint map came out at about half the error. Against the flight
+with 150 m and 0.5 s at rest (65.0%, 0.14 m) it saw a little more, no better
+mapped. Drone 3 is the worst; its first revisit failed. The view was within
+105 m in a straight line, but the way there around the buildings was longer
+than the 60 s a revisit may take covers (180 m at 3 m/s). It met another drone
+10 s later, 70 s after it had set out.
+
+So the drones now choose by the way there: the oldest view within 105 m of
+flying, else the one with the shortest way. 200 m is the default. Flown once:
+
+| | straight line | way there |
+| --- | --- | --- |
+| 60% seen at | 198 s | 196 s |
+| seen when explored | 68.1% at 251 s | 70.2% at 248 s |
+| revisits | 6, 221 s, 1 failed | 6, 210 s, none failed |
+| VIO alone | 0.38 m | 0.33 m |
+| steered on | 0.23 m | 0.24 m (0.31, 0.12, 0.28) |
+| joint map | 0.15 m | 0.18 m (0.18, 0.13, 0.23) |
+
+No collisions; 6.2 m apart at the closest; the last landed at 255 s. Two of the
+first three revisits still had 154 and 165 m to go, with nothing nearer, and
+the first meetings came at 157 and 176 s. Drone 3 went back to a view of its
+own, which left it 0.26 m off. The joint map is worst, 0.3 to 0.5 m, from 60 to
+150 s, between the pads and that first fix.
+
+Against 150 m between revisits and 0.5 s at rest (65.0%, 0.14 m), the two
+flights with 200 m saw 3 to 5 points more, with a map as good or 0.04 m worse:
+more is seen in the time, and the map is not better. What sets both is the VIO's
+position, which on the same first 150 m is off by 0.36 to 0.39 m for drone 3 on
+all five flights.
+
+The gains rest on the simulated IMU, which has no bias and only white noise.
+
+**Where the VIO's position wanders** (2026-12-27). Not from one place: on all
+five flights drone 3 was equally far off after 150 m because the paths and the
+simulated noise are the same for the first 65 s, not because of what is there.
+Replays of the last flight, VIO alone:
+
+- Tracked points are off by 0.2 px (median) from the true poses, with no common
+  direction, no lag along the image motion, and independent between points.
+- Solving the first 65 s's tracks and IMU all at once, up to each time and with
+  the true attitudes, is 0.12 and 0.05 m off (drones 1 and 3, mean over six
+  times) where the VIO is 0.16 and 0.09. Without the IMU's accelerations, but
+  with later frames too, it is no better than the VIO.
+- More points, a detection grid of 20 to 55 px (50 now), three drones for
+  250 s:
+
+  | grid | mean error | drift in 5 s, places with points | time for three |
+  | --- | --- | --- | --- |
+  | 55 px | 0.34 m | 7.3 cm | 284 s |
+  | 50 px | 0.32 m | 6.9 cm | 338 s |
+  | 45 px | 0.27 m | 6.0 cm | 398 s |
+  | 30 px | 0.36 m | 6.0 cm | 604 s |
+  | 25 px | 0.35 m | 5.4 cm | 732 s |
+  | 22 px | 0.30 m | 5.0 cm | 852 s |
+  | 20 px | 0.23 m | 5.2 cm | 937 s |
+
+  The drift falls steadily, by a quarter. The mean error does not follow it: on
+  one flight it is mostly chance. The grid stays at 50.
+- The tenth of the seconds with the fewest points (over a plain dark roof, for
+  one) drift about twice as fast. Taking their drift out leaves the mean error
+  at 0.28 m from 0.31 over the seven grids, and no lower at 50 px, so flying
+  around such places is not worth much by itself.
+
+**What the VIO loses** (2026-12-27). Not the IMU: integrated the VIO's way it
+agrees with the true path to its noise (1.1 mm/s over 1 s), and the VIO's speed
+changes from frame to frame about as much as that noise. With tilt, heading and
+biases unknown too, the solve of everything at once is still at 0.12 and 0.04 m
+where the VIO is at 0.16 and 0.09 (drones 1 and 3). Found:
+
+- Points that are a little off count too much. The Huber limit is 1 px, tracks
+  are good to 0.2 px, and removing outliers was off (`vio_outlier_threshold`
+  does nothing without `vio_filter_outliers`). This is most of it.
+- The biases measured at rest are doubled at the first solve: the first
+  frame's prior takes the starting value off twice. The gyro's then stays wrong.
+- The tilt and the zero speed known from the rest are not in that prior. The
+  first frames after the start tilted by up to 3.5 degrees; with both in, 0.02.
+- Leaving out the frames between keyframes and ending a point with its first
+  keyframe, as the VIO does, costs the full solve 0.01 m. Left as it is.
+
+Replays of the same flight, VIO alone, three drones for 250 s:
+
+| | mean error | drift in 5 s | drift in 20 s |
+| --- | --- | --- | --- |
+| as flown | 0.32 m | 7.6 cm | 16.3 cm |
+| prior put right, accelerometer bias held harder | 0.31 m | 6.9 cm | 14.8 cm |
+| and Huber limit 0.3 px | 0.19 m | 4.6 cm | 9.9 cm |
+| and Huber limit 0.15 px | 0.17 m | 3.9 cm | 9.0 cm |
+| and points over 1.5 px removed | 0.15 m | 3.7 cm | 8.4 cm |
+
+It takes no longer. In the first 65 s the drift falls at each step from 1 to
+0.5, 0.3 and 0.15 px. The limits were chosen on this one flight and on drawn
+images; real cameras track worse and may need wider ones.
+
+**Flown with it** (2026-12-27; visloc-rs has it on a branch). One flight each,
+200 m between revisits, three-drone means:
+
+| | before | with it |
+| --- | --- | --- |
+| VIO alone | 0.33 m | 0.20 m |
+| map, by the estimate steered on | 0.24 m | 0.17 m |
+| map, by the joint solve | 0.18 m | 0.14 m |
+| time in revisits | 210 s | 151 s |
+| seen after 200 s | 61.2% | 57.6% |
+| seen when explored | 70.2% at 248 s | 64.9% at 258 s |
+
+No collisions. The error fell on all three measures; less was seen, and one
+flight cannot say whether that is chance. The paths differ from the start.
+
+The joint solve lagged: from 80 to 105 s drone 1's mapper slipped 0.3 m and the
+solve followed it, to 0.6 m where the VIO was at 0.2. The 4 DoF pose graph of
+the flight itself, its last answer applied to the whole path, did better over
+the six stored flights: 0.143 m against 0.161.
+
+**What the joint solve trusts** (2026-12-27). Headings, far too little.
+Measured against the truth over six flights, three drones each:
+
+| | assumed | measured |
+| --- | --- | --- |
+| a meeting's heading (56 meetings) | 1.5 deg | 0.08 deg rms |
+| a meeting's position | 0.15 m | 0.07 m rms |
+| the mapper's change of heading in 20 s | 1 deg | 0.01 to 0.04 deg |
+
+With 0.1 degrees and 0.07 m for a meeting and 0.01 degrees a keyframe step
+(tighter gains nothing), the mean path error falls in every flight:
+
+| | i6 | i7 | i8 | i9 | j1 | k1 | mean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| before | 0.135 | 0.104 | 0.264 | 0.141 | 0.184 | 0.140 | 0.161 m |
+| now | 0.108 | 0.101 | 0.188 | 0.128 | 0.161 | 0.103 | 0.132 m |
+
+The map of the last flight (k1) goes from 0.14 to 0.10 m. One meeting spoilt on
+purpose (1 m and 3 degrees, or 0.4 m and 1 degree) raises the mean of five
+flights from 0.120 to at most 0.134; with the old weights it went from 0.141 to
+as much as 0.193. The VIO's change of heading as an extra term is not needed:
+the mapper's is as good. The weights are for drawn images and an ideal camera
+model; `--odo-deg`, `--meet-sigma` and `--meet-deg` loosen them.
+
+Each drone's own loops, which the joint solve does not have, are not worth
+adding. Taken from replays of two flights they change the mean path error from
+0.161 to 0.162 m (j1) and from 0.103 to 0.100 (k1). Nearly all of them join the
+first seconds after take-off, where the VIO is off by 0.02 to 0.05 m and the
+loop by 0.1 or more. One set does better than the VIO (j1's drone 3, 92 s
+apart: 0.04 m against 0.38), but it ties two moments that are both off by
+0.3 m, so it brings neither nearer the truth. Only the meetings do that:
+without them the error is 0.33 and 0.24 m.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

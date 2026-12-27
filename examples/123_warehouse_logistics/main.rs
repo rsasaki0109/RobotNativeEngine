@@ -213,6 +213,8 @@ const WIDTH: u32 = 960;
 const HEIGHT: u32 = 540;
 const CLEAR_COLOR: [f32; 4] = [0.30, 0.34, 0.40, 1.0];
 const FRAME_COUNT: usize = 120;
+/// Frames kept after the delivery is done.
+const HOLD_FRAMES: usize = 10;
 
 fn elevator_spec() -> ElevatorSpec {
     ElevatorSpec {
@@ -664,6 +666,8 @@ struct TruckPose {
 
 struct Mission {
     frames: Vec<Frame>,
+    /// The simulation step the delivery finished on.
+    done_step: usize,
     /// Each phase in the order it was entered, for the run's own report.
     order: Vec<Phase>,
     presses: u32,
@@ -820,7 +824,7 @@ fn read_call_button(
     button.just_pressed()
 }
 
-fn run_mission(capture: bool, trace: bool) -> Mission {
+fn run_mission(sample_every: Option<usize>, trace: bool) -> Mission {
     let spec = elevator_spec();
     spec.validate().expect("elevator specification");
 
@@ -849,7 +853,7 @@ fn run_mission(capture: bool, trace: bool) -> Mission {
     let dt = SimDuration::from_hertz(Hertz::new(PHYSICS_HZ));
     let dt_s = 1.0 / PHYSICS_HZ;
     let steps = (MAX_SECONDS * PHYSICS_HZ) as usize;
-    let sample_every = (steps / FRAME_COUNT).max(1);
+    let capture = sample_every.is_some();
 
     // Settle before anything is commanded.
     for _ in 0..(PHYSICS_HZ as usize / 2) {
@@ -863,6 +867,7 @@ fn run_mission(capture: bool, trace: bool) -> Mission {
     let mut carried_offset: Option<Vec3> = None;
     let mut frames = Vec::new();
     let mut order = vec![phase];
+    let mut done_step = None;
     let mut commanded_x_m_s = 0.0_f64;
     let mut commanded_z_m_s = 0.0_f64;
 
@@ -944,7 +949,7 @@ fn run_mission(capture: bool, trace: bool) -> Mission {
             order.push(phase);
         }
 
-        if capture && step % sample_every == 0 && frames.len() < FRAME_COUNT {
+        if sample_every.is_some_and(|every| step % every == 0) && frames.len() < FRAME_COUNT {
             frames.push(Frame {
                 car_y_m: elevator.car_height_m(),
                 door_opening_m: elevator.door_opening_m(),
@@ -958,8 +963,11 @@ fn run_mission(capture: bool, trace: bool) -> Mission {
                 phase,
             });
         }
-        if matches!(phase, Phase::Done) && !capture {
-            break;
+        if matches!(phase, Phase::Done) {
+            done_step.get_or_insert(step);
+            if !capture {
+                break;
+            }
         }
         if matches!(phase, Phase::Done) && frames.len() >= FRAME_COUNT {
             break;
@@ -985,6 +993,7 @@ fn run_mission(capture: bool, trace: bool) -> Mission {
         "the car travelled with its doors open"
     );
     Mission {
+        done_step: done_step.expect("the delivery finished"),
         frames,
         order,
         presses,
@@ -2348,7 +2357,12 @@ fn write_png(path: &Path, rgba: &[u8]) -> std::io::Result<()> {
 fn main() {
     let smoke = std::env::args().any(|argument| argument == "--smoke");
     let trace = std::env::args().any(|argument| argument == "--trace");
-    let mission = run_mission(!smoke, trace);
+    let mut mission = run_mission(None, trace);
+    if !smoke {
+        // Spread the frames over the job itself, with a short hold at its end.
+        let every = mission.done_step.div_ceil(FRAME_COUNT - HOLD_FRAMES);
+        mission = run_mission(Some(every), false);
+    }
 
     println!(
         "mission: {} press(es), lifted {:.3} m off the stand, worst carry slip {:.4} m, case delivered to floor {} at ({:.2}, {:.2}, {:.2})",

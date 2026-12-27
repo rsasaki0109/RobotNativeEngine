@@ -1,0 +1,119 @@
+# RNE_WALKER_SCENE: a party in the Dr Johnson interior (RNE world x, z; see
+# scene_walkers.rs). Circles of guests talking round the robot's loop
+# (x -2.95..-0.95, z -4.75..-3.0), and guests mingling between them.
+area = [-3.7, -5.7, 0.2, -2.1]
+
+[[poi]]
+name = "circle in the middle"
+stand = [-1.25, -4.35]
+face = [-1.65, -3.90]
+dwell_s = [5.0, 10.0]
+chat = true
+
+[[poi]]
+name = "circle by the fireplace"
+stand = [-3.45, -2.20]
+face = [-2.60, -2.45]
+dwell_s = [5.0, 10.0]
+chat = true
+
+[[poi]]
+name = "circle in the south"
+stand = [-1.15, -5.50]
+face = [-2.00, -5.35]
+dwell_s = [5.0, 10.0]
+chat = true
+
+[[poi]]
+name = "circle by the radiator"
+stand = [0.10, -3.45]
+face = [-0.25, -4.00]
+dwell_s = [5.0, 10.0]
+chat = true
+
+[[poi]]
+name = "table"
+stand = [-3.00, -5.40]
+face = [-3.00, -6.30]
+dwell_s = [5.0, 10.0]
+chat = true
+
+[[walker]]
+role = "guest"
+at = [-1.35, -3.90]
+face = [-1.65, -3.90]
+
+[[walker]]
+role = "guest"
+at = [-1.80, -3.64]
+face = [-1.65, -3.90]
+
+[[walker]]
+role = "guest"
+at = [-1.80, -4.16]
+face = [-1.65, -3.90]
+
+[[walker]]
+role = "guest"
+at = [-3.05, -2.45]
+face = [-2.60, -2.45]
+
+[[walker]]
+role = "guest"
+at = [-2.60, -2.20]
+face = [-2.60, -2.45]
+
+[[walker]]
+role = "guest"
+at = [-2.15, -2.45]
+face = [-2.60, -2.45]
+
+[[walker]]
+role = "guest"
+at = [-2.45, -5.30]
+face = [-2.00, -5.35]
+
+[[walker]]
+role = "guest"
+at = [-1.55, -5.30]
+face = [-2.00, -5.35]
+
+[[walker]]
+role = "guest"
+at = [-2.00, -5.62]
+face = [-2.00, -5.35]
+
+[[walker]]
+role = "guest"
+at = [-0.40, -3.60]
+face = [-0.25, -4.00]
+
+[[walker]]
+role = "guest"
+at = [-0.40, -4.40]
+face = [-0.25, -4.00]
+
+[[walker]]
+role = "guest"
+at = [0.10, -4.00]
+face = [-0.25, -4.00]
+
+[[walker]]
+role = "guest"
+at = [-3.45, -3.70]
+face = [-3.45, -4.20]
+
+[[walker]]
+role = "guest"
+at = [-3.45, -4.20]
+face = [-3.45, -3.70]
+
+[[walker]]
+role = "visitor"
+
+[[walker]]
+role = "follower"
+leader = 14
+
+[[walker]]
+role = "visitor"

@@ -16,7 +16,8 @@ pub(crate) const GATES: [(f64, f64, f64); 8] = [
 ];
 /// Side of the square gate opening, in meters.
 pub(crate) const GATE_OPENING_M: f64 = 2.4;
-const STEP_M: f64 = 0.1;
+/// Spacing of the path samples.
+pub(crate) const STEP_M: f64 = 0.1;
 
 /// The closed flight path through the gate centres.
 pub(crate) struct Course {

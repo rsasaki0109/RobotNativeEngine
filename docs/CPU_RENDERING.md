@@ -21,7 +21,7 @@ let boxes = output.item_boxes(&person_items); // exact 2D boxes of visible parts
 | --- | --- |
 | Boxes, spheres, cylinders | Analytic intersection in the item's unit local space (the same unit shapes as `rne_render_wgpu`) |
 | Triangle meshes | Static, or skinned on the CPU (`GltfAnimationPlayer::sample_part_cpu`); median-split BVH with leaves of 4 triangles, rebuilt each frame |
-| Color | `color_rgba × material.base_color_rgba × base-color texture` (bilinear, sRGB-decoded), as in the wgpu shader |
+| Color | `color_rgba × material.base_color_rgba × base-color texture` (bilinear, sRGB-decoded, `v` from the bottom), as in the wgpu shader |
 | Lighting | Lambert from one sun with a hard shadow ray, sky/ground hemisphere ambient, emissive |
 | Anti-aliasing | `samples_per_axis²` color rays per pixel (default 4) |
 | Depth | Linear view depth from the pixel centre, `far_m` where nothing is hit |

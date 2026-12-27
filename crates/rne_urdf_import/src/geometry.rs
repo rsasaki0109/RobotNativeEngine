@@ -45,7 +45,8 @@ pub fn collider_from_element(
                 });
             }
             let (center_m, half_extents_m) = mesh_aabb_collider(path, *scale, root)?;
-            local_offset.translation += center_m;
+            // The center is in the mesh frame, which the element's rpy may turn.
+            local_offset.translation += local_offset.rotation * center_m;
             ColliderShape::Cuboid { half_extents_m }
         }
     };
@@ -404,6 +405,35 @@ mod tests {
             assert!(half_extents_m.y > 0.1);
             assert!(half_extents_m.z > 0.1);
         }
+    }
+
+    #[test]
+    fn mesh_collision_center_turns_with_the_element_origin() {
+        let dir = std::env::temp_dir().join(format!("rne_mesh_center_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // A facet whose bounding box is centred on (1, 0.5, 0.5) in the mesh frame.
+        std::fs::write(
+            dir.join("offset.stl"),
+            "solid s\nfacet normal 1 0 0\nouter loop\nvertex 0.5 0 0\n\
+             vertex 1.5 1 0\nvertex 1 0 1\nendloop\nendfacet\nendsolid s\n",
+        )
+        .unwrap();
+        let element = UrdfGeometryElement {
+            origin_xyz: Vec3::new(0.0, 0.0, 2.0),
+            origin_rpy: Vec3::new(0.0, 0.0, std::f64::consts::FRAC_PI_2),
+            material_rgba: None,
+            geometry: UrdfGeometry::Mesh {
+                path: "offset.stl".into(),
+                scale: Vec3::ONE,
+            },
+        };
+        let collider = collider_from_element(&element, Some(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+        let center = collider.unwrap().local_offset.translation;
+        assert!(
+            center.distance(Vec3::new(-0.5, 1.0, 2.5)) < 1e-6,
+            "{center}"
+        );
     }
 
     #[test]

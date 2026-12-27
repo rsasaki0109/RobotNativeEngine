@@ -38,6 +38,10 @@ pub(crate) struct Facade {
     /// The photo and the vertices' texture coordinates (`CityGML`'s, v up),
     /// or `None` for an untextured surface of a textured building.
     pub(crate) texture: Option<(u32, [[f32; 2]; 3])>,
+    /// The building's index in [`PlateauCity::buildings`] (bridges: past
+    /// the end) and whether the ray tracing has this surface as glass.
+    pub(crate) object: u32,
+    pub(crate) glass: bool,
 }
 
 /// The photo textures of the loaded buildings.
@@ -65,7 +69,6 @@ pub(crate) struct PlateauCity {
     pub(crate) roads: Arc<Vec<[Vec3; 3]>>,
     /// The roads' intersections (PLATEAU's road polygons without a section
     /// type), one triangle list per polygon.
-    #[cfg_attr(not(feature = "capture"), allow(dead_code))]
     pub(crate) junctions: Arc<Vec<Vec<[Vec3; 3]>>>,
     /// The hedges [`Self::add_osm_scenery`] placed, as surveyed (the
     /// prior map has them so; a run sees them as [`crate::nav`]'s
@@ -78,6 +81,11 @@ pub(crate) struct PlateauCity {
     /// The OpenStreetMap objects' footprints where they stand, for fitting
     /// the survey to a run's scans (`crate::remap`).
     pub(crate) osm_pieces: Arc<Vec<OsmPiece>>,
+    /// The centre of the scramble crossing, where the area has one.
+    pub(crate) scramble: Option<(f64, f64)>,
+    /// Where the robot, the people and the vehicles go, once planned over
+    /// the sidewalks and carriageways ([`crate::ways`]).
+    pub(crate) ways: Option<Arc<crate::ways::Ways>>,
     /// Terrain heights on a grid (see [`TERRAIN_CELL_M`]).
     terrain: Vec<f64>,
     terrain_half_cells: usize,
@@ -169,15 +177,19 @@ impl Facades {
     }
 
     /// The tiles' bridges, railway viaducts and pedestrian decks (`brid`,
-    /// next to the building files) within `radius_m`, for drawing only:
-    /// they are open surfaces, so both sides of each triangle are kept.
+    /// next to the building files) within `radius_m`: drawn, and added to
+    /// `sensed` as concrete for GNSS and the LiDAR (a viaduct over a street
+    /// hides the sky and shows in the scans). They are open surfaces, so both
+    /// sides of each triangle are kept. Returns how many were added.
     fn add_bridges(
         &mut self,
         paths: &[PathBuf],
         to_enu: &dyn Fn([f64; 3]) -> Vec3,
         radius_m: f64,
         index: &mut HashMap<PathBuf, u32>,
-    ) -> Result<(), String> {
+        sensed: &mut Vec<MeshTriangle>,
+    ) -> Result<usize, String> {
+        let mut count = 0;
         for path in paths {
             let Some(brid) = sibling(path, "brid_6697_op.gml") else {
                 continue;
@@ -198,6 +210,17 @@ impl Facades {
                     continue;
                 }
                 let images = self.add_images(index, &folder, &bridge.images);
+                let object = BRIDGE_OBJECT_BASE + count as u32;
+                count += 1;
+                for [a, b, c] in &corners {
+                    for vertices in [[*a, *b, *c], [*a, *c, *b]] {
+                        if let Some(tri) =
+                            MeshTriangle::new(vertices, SurfaceMaterial::CONCRETE, object)
+                        {
+                            sensed.push(tri);
+                        }
+                    }
+                }
                 for (t, [a, b, c]) in bridge.triangles.iter().zip(corners) {
                     let texture = t.texture.and_then(|tex| {
                         let image = images[tex.image as usize]?;
@@ -206,17 +229,25 @@ impl Facades {
                     self.triangles.push(Facade {
                         vertices: [a, b, c],
                         texture,
+                        object,
+                        glass: false,
                     });
                     self.triangles.push(Facade {
                         vertices: [a, c, b],
                         texture: texture.map(|(image, uv)| (image, [uv[0], uv[2], uv[1]])),
+                        object,
+                        glass: false,
                     });
                 }
             }
         }
-        Ok(())
+        Ok(count)
     }
 }
+
+/// Object ids of bridges in the sensor mesh, after the buildings' and
+/// before the street furniture's.
+pub(crate) const BRIDGE_OBJECT_BASE: u32 = 500_000;
 
 /// The file of another PLATEAU theme for the same mesh as `path` (a
 /// building file): `53393586_bldg_6697_2_op.gml` and `"tran_6668_op.gml"`
@@ -353,10 +384,13 @@ impl PlateauCity {
             for (t, [a, b, c]) in building.triangles.iter().zip(&corners) {
                 let material = match t.surface {
                     BuildingSurface::Wall | BuildingSurface::Unknown => wall,
-                    BuildingSurface::Roof | BuildingSurface::OuterCeiling => {
-                        SurfaceMaterial::CONCRETE
-                    }
-                    // Ground and closure surfaces are never seen from outside.
+                    // Closure surfaces close a building part where LOD2 split
+                    // it; where nothing stands against them they face the
+                    // street like a wall.
+                    BuildingSurface::Roof
+                    | BuildingSurface::OuterCeiling
+                    | BuildingSurface::Closure => SurfaceMaterial::CONCRETE,
+                    // Ground surfaces are never seen from outside.
                     _ => SurfaceMaterial::ABSORBER,
                 };
                 let vertices = if flip { [*a, *c, *b] } else { [*a, *b, *c] };
@@ -369,7 +403,12 @@ impl PlateauCity {
                         let uv = tex.uv.map(|[u, v]| [u as f32, v as f32]);
                         Some((image, if flip { [uv[0], uv[2], uv[1]] } else { uv }))
                     });
-                    facades.triangles.push(Facade { vertices, texture });
+                    facades.triangles.push(Facade {
+                        vertices,
+                        texture,
+                        object,
+                        glass: material == SurfaceMaterial::GLASS,
+                    });
                 }
             }
             buildings.push(Building {
@@ -378,7 +417,7 @@ impl PlateauCity {
                 textured,
             });
         }
-        facades.add_bridges(paths, &to_enu, radius_m, &mut image_index)?;
+        facades.add_bridges(paths, &to_enu, radius_m, &mut image_index, &mut triangles)?;
         if buildings.is_empty() {
             return Err(format!("no buildings within {radius_m} m of {center:?}"));
         }
@@ -392,6 +431,8 @@ impl PlateauCity {
             facades: Arc::new(facades),
             roads: Arc::new(roads),
             junctions: Arc::new(junctions),
+            scramble: None,
+            ways: None,
             terrain: Vec::new(),
             terrain_half_cells: (radius_m / TERRAIN_CELL_M).ceil() as usize + 1,
             hedges: Arc::new(Vec::new()),
@@ -436,6 +477,8 @@ impl PlateauCity {
             facades: Arc::new(Facades::default()),
             roads: Arc::new(roads),
             junctions: Arc::new(Vec::new()),
+            scramble: None,
+            ways: None,
             terrain: vec![0.0; n * n],
             terrain_half_cells,
             hedges: Arc::new(Vec::new()),
@@ -562,7 +605,8 @@ impl PlateauCity {
     /// Adds the street furniture LOD2 models leave out along a route: utility
     /// poles and signposts every 6-14 m (an irregular, fixed sequence) about
     /// 0.8 m in front of the facades on both sides, and a vending machine
-    /// against the facade at every fourth spot. They are part of the city
+    /// against the facade at every fourth spot. With ways planned over the
+    /// sidewalks, the poles stand at the curb. They are part of the city
     /// for the sensors and the prior map (GNSS treats them as small
     /// absorbers). Returns how many were placed.
     pub(crate) fn add_street_furniture(&mut self, route: &[(f64, f64)]) -> usize {
@@ -593,10 +637,22 @@ impl PlateauCity {
                     };
                     let vending = k % 4 == 3;
                     let offset = if vending { h - 0.4 } else { h - 0.8 };
-                    if offset < 1.8 {
+                    let mut spot = (px + nx * offset, py + ny * offset);
+                    if let Some(ways) = &self.ways {
+                        // Off the carriageway and out of the robot's way;
+                        // poles stand at the curb where there is a sidewalk.
+                        if !vending {
+                            if let Some(curb) = ways.curb((px, py), (nx, ny), h, k % 2 == 0) {
+                                spot = curb;
+                            }
+                        }
+                        if !ways.may_stand(spot) {
+                            continue;
+                        }
+                    } else if offset < 1.8 {
                         continue;
                     }
-                    let (cx, cy) = (px + nx * offset, py + ny * offset);
+                    let (cx, cy) = spot;
                     if placed.iter().any(|q| (q.0 - cx).hypot(q.1 - cy) < 3.0) {
                         continue;
                     }

@@ -121,6 +121,11 @@ pub struct QuadrupedTerrainSim {
     body_sphere_links: Vec<usize>,
     /// Bounds of the terrain: see [`TerrainBounds`].
     terrain_bounds: TerrainBounds,
+    /// Each actuated joint's own stiffness and damping, in place of the
+    /// configuration's: see [`Self::set_joint_pd_gains`].
+    joint_gains: Option<[Vec<f64>; 2]>,
+    /// See [`Self::set_recovery_speed_m_s`].
+    recovery_speed_m_s: f64,
 }
 
 /// The highest point of a height field, in the locomotion frame's z, and the
@@ -240,6 +245,8 @@ impl QuadrupedTerrainSim {
             body_spheres: Vec::new(),
             body_sphere_links: Vec::new(),
             terrain_bounds: TerrainBounds::NONE,
+            joint_gains: None,
+            recovery_speed_m_s: f64::INFINITY,
         };
         sim.terrain_bounds = TerrainBounds::of(&sim.terrain);
         sim.reset_standing(0.0, 0.0, 0.0)?;
@@ -280,7 +287,8 @@ impl QuadrupedTerrainSim {
     }
 
     /// Sets the joint PD gains the step integrates implicitly: stiffness
-    /// in N·m per radian, damping in N·m·s per radian.
+    /// in N·m per radian, damping in N·m·s per radian. The same for every
+    /// joint, and in place of any [`Self::set_joint_pd_gains`].
     pub fn set_pd_gains(
         &mut self,
         position_gain_nm_rad: f64,
@@ -295,6 +303,28 @@ impl QuadrupedTerrainSim {
         }
         self.config.position_gain_nm_rad = position_gain_nm_rad;
         self.config.velocity_gain_nm_s_rad = velocity_gain_nm_s_rad;
+        self.joint_gains = None;
+        Ok(())
+    }
+
+    /// [`Self::set_pd_gains`] with a stiffness and a damping of its own for
+    /// each actuated joint, until the next [`Self::set_pd_gains`].
+    pub fn set_joint_pd_gains(
+        &mut self,
+        position_gains_nm_rad: &[f64],
+        velocity_gains_nm_s_rad: &[f64],
+    ) -> Result<(), LocomotionError> {
+        let actuated = self.quadruped.actuated_count();
+        let valid = |gains: &[f64]| {
+            gains.len() == actuated && gains.iter().all(|gain| gain.is_finite() && *gain >= 0.0)
+        };
+        if !valid(position_gains_nm_rad) || !valid(velocity_gains_nm_s_rad) {
+            return Err(LocomotionError::InvalidInput("joint PD gains"));
+        }
+        self.joint_gains = Some([
+            position_gains_nm_rad.to_vec(),
+            velocity_gains_nm_s_rad.to_vec(),
+        ]);
         Ok(())
     }
 
@@ -325,6 +355,25 @@ impl QuadrupedTerrainSim {
             return Err(LocomotionError::InvalidInput("friction coefficient"));
         }
         self.config.friction_coefficient = friction;
+        Ok(())
+    }
+
+    /// Pushes a foot or body sphere that is inside the terrain out of it no
+    /// faster than this, in meters per second; without a limit by default.
+    ///
+    /// A sphere feels a steep face only once its center is over it, and is then
+    /// a whole radius deep. Driven out at the usual share of that depth per
+    /// step, a robot whose head touches a wall leaves it at several meters per
+    /// second.
+    ///
+    /// # Errors
+    ///
+    /// [`LocomotionError::InvalidInput`] unless `speed_m_s` is positive.
+    pub fn set_recovery_speed_m_s(&mut self, speed_m_s: f64) -> Result<(), LocomotionError> {
+        if speed_m_s.is_nan() || speed_m_s <= 0.0 {
+            return Err(LocomotionError::InvalidInput("recovery speed"));
+        }
+        self.recovery_speed_m_s = speed_m_s;
         Ok(())
     }
 
@@ -431,9 +480,15 @@ impl QuadrupedTerrainSim {
         for (slot, torque) in tau[base..].iter_mut().zip(&command.feedforward_nm) {
             *slot = *torque;
         }
+        let [position_gains, velocity_gains] = self.joint_gains.clone().unwrap_or_else(|| {
+            [
+                vec![self.config.position_gain_nm_rad; actuated],
+                vec![self.config.velocity_gain_nm_s_rad; actuated],
+            ]
+        });
         let pd = JointPdControl {
-            position_gains: vec![self.config.position_gain_nm_rad; actuated],
-            velocity_gains: vec![self.config.velocity_gain_nm_s_rad; actuated],
+            position_gains,
+            velocity_gains,
             target_positions: command.positions_rad.clone(),
             target_velocities: if command.velocities_rad_s.is_empty() {
                 vec![0.0; actuated]
@@ -447,6 +502,19 @@ impl QuadrupedTerrainSim {
             step_time_s: self.config.step_time_s,
             ..self.config.contact
         };
+        // The contact step drives a contact out at a share of its depth, so a
+        // limit on the speed is one on the depth.
+        let deepest_m = self.recovery_speed_m_s * config.step_time_s / config.penetration_recovery;
+        let limited: Option<Vec<ContactPoint>> = contacts
+            .iter()
+            .any(|contact| contact.gap_m < -deepest_m)
+            .then(|| {
+                let mut limited = contacts.clone();
+                for contact in &mut limited {
+                    contact.gap_m = contact.gap_m.max(-deepest_m);
+                }
+                limited
+            });
         // The feet warm-start from the previous step; body contacts come and
         // go, so they start cold.
         let warm = self.warm.as_ref().map(|feet_warm| {
@@ -460,7 +528,7 @@ impl QuadrupedTerrainSim {
             &self.q,
             &self.qd,
             &tau,
-            &contacts,
+            limited.as_ref().unwrap_or(&contacts),
             Some(&pd),
             &config,
             warm.as_deref(),
@@ -593,6 +661,43 @@ mod tests {
     }
 
     #[test]
+    fn joint_gains_are_each_joints_own_until_reset() {
+        let go2 = Arc::new(Quadruped::go2().expect("go2"));
+        let mut sim =
+            QuadrupedTerrainSim::new(go2.clone(), flat_terrain(), TerrainSimConfig::default())
+                .expect("sim");
+        let command = JointCommand::positions(go2.stand_pose_rad().to_vec());
+        let limp_joints = go2.legs()[1].joints;
+        let mut kp = vec![100.0; 12];
+        let mut kd = vec![3.0; 12];
+        for joint in limp_joints {
+            kp[joint] = 0.0;
+            kd[joint] = 0.0;
+        }
+        sim.set_joint_pd_gains(&kp, &kd).expect("gains");
+        let torques = sim
+            .step(&command, Vec3::ZERO)
+            .expect("step")
+            .actuator_torques;
+        for (joint, torque) in torques.iter().enumerate() {
+            assert_eq!(*torque == 0.0, limp_joints.contains(&joint), "{torques:?}");
+        }
+        sim.set_pd_gains(100.0, 3.0).expect("gains");
+        let torques = sim
+            .step(&command, Vec3::ZERO)
+            .expect("step")
+            .actuator_torques;
+        assert!(torques.iter().all(|torque| *torque != 0.0), "{torques:?}");
+
+        for (kp, kd) in [
+            (vec![1.0; 11], vec![1.0; 12]),
+            (vec![1.0; 12], vec![-1.0; 12]),
+        ] {
+            assert!(sim.set_joint_pd_gains(&kp, &kd).is_err());
+        }
+    }
+
+    #[test]
     fn body_spheres_hold_a_limp_robot_off_the_floor() {
         let go2 = Arc::new(Quadruped::go2().expect("go2"));
         // No PD: the legs give way and the body drops.
@@ -649,6 +754,40 @@ mod tests {
             assert!(sim.set_body_spheres(vec![bad]).is_err());
         }
         assert!(sim.body_spheres().is_empty());
+    }
+
+    #[test]
+    fn a_robot_inside_the_ground_leaves_it_no_faster_than_the_limit() {
+        let go2 = Arc::new(Quadruped::go2().expect("go2"));
+        let command = JointCommand::positions(go2.stand_pose_rad().to_vec());
+        let fastest = |limit_m_s: Option<f64>| {
+            let config = TerrainSimConfig::default();
+            let mut sim =
+                QuadrupedTerrainSim::new(go2.clone(), flat_terrain(), config).expect("sim");
+            if let Some(limit) = limit_m_s {
+                sim.set_recovery_speed_m_s(limit).expect("limit");
+            }
+            // 4 cm into the ground.
+            let mut q = sim.q().to_vec();
+            q[2] -= 0.04;
+            sim.set_state(&q, &vec![0.0; q.len()]).expect("state");
+            let first = sim.step(&command, Vec3::ZERO).expect("step");
+            assert!(first.deepest_gap_m() < -0.03, "{}", first.deepest_gap_m());
+            let mut fastest: f64 = 0.0;
+            for _ in 0..500 {
+                sim.step(&command, Vec3::ZERO).expect("step");
+                fastest = fastest.max(sim.base_state().linear_velocity_m_s.z);
+            }
+            assert!(sim.base_clearance_m().expect("clearance") > 0.25);
+            fastest
+        };
+        let (free, limited) = (fastest(None), fastest(Some(0.5)));
+        assert!(free > 0.8 && limited < 0.6, "{free} {limited}");
+        let mut sim =
+            QuadrupedTerrainSim::new(go2.clone(), flat_terrain(), TerrainSimConfig::default())
+                .expect("sim");
+        assert!(sim.set_recovery_speed_m_s(0.0).is_err());
+        assert!(sim.set_recovery_speed_m_s(f64::NAN).is_err());
     }
 
     #[test]

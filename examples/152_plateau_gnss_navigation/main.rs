@@ -15,7 +15,7 @@ mod avoid;
 mod crowd;
 mod explain;
 #[cfg(feature = "capture")]
-mod figures;
+mod facades;
 mod flags;
 #[allow(dead_code)]
 #[path = "../151_gnss_lidar_navigation/gnss.rs"]
@@ -26,9 +26,14 @@ mod passes;
 mod plateau;
 #[cfg(feature = "capture")]
 mod props;
+#[cfg(feature = "capture")]
+mod relief;
 mod remap;
 #[cfg(feature = "capture")]
 mod render;
+mod roads;
+#[cfg(feature = "capture")]
+mod rooftops;
 mod shadow;
 mod standing;
 #[cfg(feature = "capture")]
@@ -40,6 +45,7 @@ mod urbannav;
 mod urbannav_lidar;
 mod urbannav_revisits;
 mod urbannav_rtk;
+mod ways;
 
 #[cfg(feature = "capture")]
 fn render_area(
@@ -79,6 +85,7 @@ use plateau::PlateauCity;
 use rne_gnss::Constellation;
 use rne_math::Vec3;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// A station area: the PLATEAU tile and the ENU origin.
 struct Area {
@@ -338,6 +345,31 @@ fn urbannav_mode(data: &Path, beidou: bool) -> Option<Result<(), String>> {
     value("--urbannav").map(|csv| urbannav::run(data, Path::new(&csv)))
 }
 
+/// The robot's route, and the ways of everyone else, over the sidewalks,
+/// crossings and carriageways; with `--road-route`, or in an area without
+/// them, a route blind to them, with the crowd and the traffic beside it.
+fn plan(city: &mut PlateauCity, area: &Area) -> Vec<(f64, f64)> {
+    if !flags::args().any(|a| a == "--road-route") {
+        city.scramble = (area.slug == "shibuya").then(|| area.waypoints[0]);
+        city.ways = ways::Ways::plan(city, area.waypoints).map(Arc::new);
+    }
+    let Some(ways) = &city.ways else {
+        return nav::plan_route(city, area.waypoints);
+    };
+    let shares: Vec<String> = ways
+        .shares()
+        .iter()
+        .map(|(name, share)| format!("{share:.0} % {name}"))
+        .collect();
+    println!(
+        "  on foot: {}; {:.0} % of the pavements 1.5 m or more from the curb; {} signalled crossings",
+        shares.join(", "),
+        ways.off_the_curb(),
+        ways.signals.len()
+    );
+    ways.route.clone()
+}
+
 /// Where the city model is: `--data DIR`.
 fn data_dir() -> PathBuf {
     PathBuf::from(
@@ -400,7 +432,7 @@ fn main() -> Result<(), String> {
             println!("  wrote {}", png.display());
             continue;
         }
-        let route = nav::plan_route(&city, area.waypoints);
+        let route = plan(&mut city, area);
         // The synthetic suburb has its own poles.
         // With `--pointcloud-world` the point cloud has the real poles, and a
         // map from PLATEAU and OSM has no synthetic ones.
@@ -508,6 +540,17 @@ fn main() -> Result<(), String> {
 }
 
 /// The constellations the sky survey compares.
+/// Dry weather with a dense crowd, a scramble crossing and traffic.
+fn rush_hour() -> Weather {
+    Weather {
+        pedestrians: RUSH_HOUR_PEDESTRIANS,
+        rain: false,
+        scramble: SCRAMBLE_CROSSERS,
+        vehicles: RUSH_HOUR_VEHICLES,
+        air: Air::Clear,
+    }
+}
+
 /// The seeds to run: `--seeds N` of them (1 by default) from
 /// `--first-seed K` (0 by default), so a long sweep can be split over
 /// several processes.
@@ -543,13 +586,7 @@ fn weather_flag() -> Result<Option<Weather>, String> {
             rain: true,
             ..crowd
         },
-        "rush" => Weather {
-            pedestrians: RUSH_HOUR_PEDESTRIANS,
-            rain: false,
-            scramble: SCRAMBLE_CROSSERS,
-            vehicles: RUSH_HOUR_VEHICLES,
-            air: Air::Clear,
-        },
+        "rush" => rush_hour(),
         "street" => Weather {
             pedestrians: RUSH_HOUR_PEDESTRIANS,
             vehicles: RUSH_HOUR_VEHICLES,
@@ -665,6 +702,7 @@ fn with_flags(options: RunOptions) -> RunOptions {
         lidarloc: flags::args().any(|a| a == "--lidarloc"),
         osm_map_sigma_m: nav::osm_map_sigma_m(),
         osm_remap: flags::args().any(|a| a == "--osm-remap"),
+        realistic_sensors: flags::args().any(|a| a == "--realistic-sensors"),
         ..options
     }
 }
@@ -717,11 +755,8 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 factor_graph: false,
                 weather: if weather {
                     Weather {
-                        pedestrians: RUSH_HOUR_PEDESTRIANS,
                         rain: true,
-                        scramble: SCRAMBLE_CROSSERS,
-                        vehicles: RUSH_HOUR_VEHICLES,
-                        air: Air::Clear,
+                        ..rush_hour()
                     }
                 } else {
                     Weather::default()
@@ -735,6 +770,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 lidarloc: false,
                 osm_map_sigma_m: 0.0,
                 osm_remap: false,
+                realistic_sensors: false,
             },
         ),
         (
@@ -754,6 +790,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 lidarloc: false,
                 osm_map_sigma_m: 0.0,
                 osm_remap: false,
+                realistic_sensors: false,
             },
         ),
         (
@@ -773,6 +810,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 lidarloc: false,
                 osm_map_sigma_m: 0.0,
                 osm_remap: false,
+                realistic_sensors: false,
             },
         ),
         (
@@ -792,6 +830,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 lidarloc: false,
                 osm_map_sigma_m: 0.0,
                 osm_remap: false,
+                realistic_sensors: false,
             },
         ),
         (
@@ -811,6 +850,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 lidarloc: false,
                 osm_map_sigma_m: 0.0,
                 osm_remap: false,
+                realistic_sensors: false,
             },
         ),
     ]
@@ -846,6 +886,7 @@ fn condition_runs() -> Vec<(&'static str, RunOptions, f64)> {
         lidarloc: false,
         osm_map_sigma_m: 0.0,
         osm_remap: false,
+        realistic_sensors: false,
     };
     let crowd = Weather {
         pedestrians: PEDESTRIANS,
@@ -863,13 +904,7 @@ fn condition_runs() -> Vec<(&'static str, RunOptions, f64)> {
     };
     // Rush hour: a denser crowd along the route, a scramble crossing at its
     // start and end, and traffic on the street.
-    let rush = Weather {
-        pedestrians: RUSH_HOUR_PEDESTRIANS,
-        rain: false,
-        scramble: SCRAMBLE_CROSSERS,
-        vehicles: RUSH_HOUR_VEHICLES,
-        air: Air::Clear,
-    };
+    let rush = rush_hour();
     let glass = plateau::GLASS_TOWER_HEIGHT_M;
     let clear = Weather::default();
     vec![
@@ -913,7 +948,7 @@ fn print_report(label: &str, report: &RunReport, wall_s: f64) {
     );
     println!(
         "  {:<24} sky: {:.1} tracked ({:.1} LOS, {:.1} NLOS/diffracted); GNSS {:.0} s, LiDAR {:.0} s, \
-         dead reckoning {:.0} s (longest {:.1} s, {} safety stops); waited for obstacles {:.0} s; \
+         dead reckoning {:.0} s (longest {:.1} s, {} safety stops); waited for obstacles {:.0} s, for walk signals {:.0} s; \
          someone within 0.5 m {:.1} s; min LiDAR clearance {:.2} m; odometry scale {:.4}, gyro bias {:.4} rad/s [{wall_s:.0} s]",
         "",
         report.tracked / epochs,
@@ -925,6 +960,7 @@ fn print_report(label: &str, report: &RunReport, wall_s: f64) {
         report.longest_dead_reckoning_s,
         report.safety_stops,
         report.obstacle_wait_s,
+        report.signal_wait_s,
         report.close_s,
         report.clearance_m,
         report.odometry_scale.0,
@@ -944,6 +980,15 @@ fn print_report(label: &str, report: &RunReport, wall_s: f64) {
             "  {:<24} fog detector (auto): {:.0} % of the 3D scans taken as in dense fog",
             "",
             100.0 * share
+        );
+    }
+    if report.vehicle_hidden_epochs > 0 {
+        println!(
+            "  {:<24} vehicles hid satellites the buildings left in view in {:.0} % of epochs \
+             ({:.2} per epoch on average)",
+            "",
+            100.0 * report.vehicle_hidden_epochs as f64 / epochs,
+            report.vehicle_hidden / epochs,
         );
     }
     if !report.ghost_errors.is_empty() {
@@ -1177,7 +1222,7 @@ fn lidar3d_world(city: &mut PlateauCity, route: &[(f64, f64)]) -> Result<lidar3d
                 world.map.eroded, world.map.moved.0, world.map.moved.1
             );
         }
-        city.cloud_world = Some(std::sync::Arc::new(world));
+        city.cloud_world = Some(Arc::new(world));
     }
     Ok(match city.cloud_world.as_ref() {
         Some(world) if flags::args().any(|a| a == "--pointcloud-map") => lidar3d::build_map(

@@ -4,13 +4,20 @@ on:
   push:
     branches: [main]
   pull_request:
+    # `closed` stops what still runs or waits for the pull request; see `concurrency`.
+    types: [opened, synchronize, reopened, closed]
   # Manual run from the Actions UI; useful when PR push events are dropped.
   workflow_dispatch:
 
-# Keep only the latest CI run for each branch or pull request.
+# On a pull request, keep only the latest run. On main, let a started run finish:
+# cancelling it on every merge left main untested while merges came faster than runs
+# completed. Of the runs waiting behind it, only the newest is kept.
+# When a pull request closes, the run for `closed` takes the place of its others and skips every job,
+# so that they do not hold runners. The group is the pull request's number: once merged, its
+# `github.ref` is main.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # The former single `workspace` job ran every stage in sequence with no caching and
 # took 26-34 minutes cold. The stages are independent, so they run as parallel jobs
@@ -19,6 +26,7 @@ concurrency:
 # lint job benefits.
 jobs:
   lint:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +44,7 @@ jobs:
   # with nextest's deterministic hash partitioning. Asset validation runs on the
   # first shard only.
   test:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -65,6 +74,7 @@ jobs:
         run: cargo run --locked -p xtask -- ci-test ${{ matrix.partition }}/3
 
   smoke:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -81,6 +91,7 @@ jobs:
         run: cargo run --locked -p xtask -- ci-smoke ${{ matrix.partition }}
 
   rl:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -118,6 +129,7 @@ jobs:
             ${{ runner.temp }}/so101-gravity-cross-sim.json.gz
 
   hard-contact-drop:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -189,6 +201,7 @@ jobs:
           if-no-files-found: warn
 
   headless:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -208,6 +221,7 @@ jobs:
           retention-days: 14
 
   flagship:
+    if: github.event.action != 'closed'
     strategy:
       fail-fast: false
       matrix:
@@ -229,6 +243,7 @@ jobs:
           path: artifacts/flagship-validation/
 
   msrv:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -240,6 +255,7 @@ jobs:
         run: cargo check --locked --workspace --all-targets
 
   release_contract:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -266,6 +282,7 @@ jobs:
           path: artifacts/compatibility/report.json
 
   semver:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -496,6 +513,7 @@ jobs:
           cargo semver-checks check-release "${packages[@]}" --baseline-rev "$baseline" --release-type patch
 
   behavior_ci:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -526,6 +544,7 @@ jobs:
           path: artifacts/behavior-ci/
 
   evidence:
+    if: github.event.action != 'closed'
     name: evidence (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -581,6 +600,7 @@ jobs:
             artifacts/datasets/unitree-g1-wgpu.rne-dataset/
 
   parity:
+    if: github.event.action != 'closed'
     # M5 defines the GitHub-hosted Windows parity runner as its benchmark class.
     runs-on: windows-latest
     steps:
@@ -611,6 +631,7 @@ jobs:
           path: artifacts/scenario-scale/report.json
 
   supply_chain:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -631,6 +652,7 @@ jobs:
           path: artifacts/supply-chain/
 
   fuzz_smoke:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -652,6 +674,7 @@ jobs:
   # other jobs build the adapter's stub): the adapter's tests, required to run,
   # and example 152 driving the synthetic suburb with --lidarloc.
   lidarloc:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     env:
       RNE_LIDARLOC_DIR: ${{ github.workspace }}/../lidarloc/install
@@ -690,7 +713,7 @@ jobs:
   workspace:
     runs-on: ubuntu-latest
     needs: [lint, test, smoke, rl, headless, flagship, msrv, release_contract, semver, behavior_ci, evidence, parity, supply_chain, fuzz_smoke]
-    if: always()
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.95.0

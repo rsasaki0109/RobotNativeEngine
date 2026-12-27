@@ -17,6 +17,8 @@ rne_render_wgpu = { workspace = true }
 rne_render_3dgs = { workspace = true }
 rne_sensor = { workspace = true }
 png = { workspace = true }
+serde = { workspace = true }
+toml = { workspace = true }
 
 [[example]]
 name = "113_drjohnson_euroc_export"

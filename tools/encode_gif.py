@@ -36,7 +36,9 @@ def main() -> None:
     montage = Image.new("RGB", (width, height * len(samples)))
     for index, sample in enumerate(samples):
         montage.paste(sample, (0, index * height))
-    palette = montage.quantize(colors=args.colors, method=Image.Quantize.MEDIANCUT)
+    # Median cut alone merges small patches of colour, such as a painted bay, into
+    # their neighbours; one k-means pass gives them their own entry back.
+    palette = montage.quantize(colors=args.colors, method=Image.Quantize.MEDIANCUT, kmeans=1)
     indexed = [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in frames]
     indexed[0].save(
         args.output,

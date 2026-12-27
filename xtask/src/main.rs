@@ -4,6 +4,7 @@ mod accelerator;
 mod benchmark;
 mod capability_report;
 mod changelog;
+mod closed_pull_requests;
 mod dataset;
 mod docs_evidence_retention;
 mod evidence;
@@ -19,6 +20,7 @@ mod release_artifacts;
 mod release_exit;
 mod release_readiness;
 mod task_scale;
+mod web_locks;
 
 pub(crate) use rne_asset_cli::failure_capsule;
 
@@ -37,7 +39,7 @@ use std::{
 
 const HERO_CONTACT_SHEET_FRAMES: [usize; 9] = [0, 6, 12, 18, 24, 30, 36, 42, 47];
 const DEFAULT_BEHAVIOR_SEED_RANGE: &str = "0..10";
-pub(crate) const RELEASE_VERSION: &str = "0.4.0";
+pub(crate) const RELEASE_VERSION: &str = "0.4.3";
 const RELEASE_MSRV: &str = "1.88.0";
 const SUPPLY_CHAIN_POLICY_DATE: &str = "2026-08-12";
 const CARGO_DENY_VERSION: &str = "0.20.2";
@@ -2718,12 +2720,16 @@ fn ci() -> anyhow::Result<()> {
     behavior_ci(&mut std::iter::empty::<String>())
 }
 
-/// Formatting, dependency boundaries, and Clippy.
+/// Formatting, dependency boundaries, browser lock files, workflows, and Clippy.
 fn ci_lint() -> anyhow::Result<()> {
     run_step("cargo fmt --all -- --check")?;
     lint_boundaries()?;
     let fragments = changelog::collect_fragments(&workspace_root()?.join(changelog::FRAGMENT_DIR))?;
     println!("changelog: {} fragment(s) valid", fragments.len());
+    let web_crates = web_locks::check(&workspace_root()?)?;
+    println!("web lock files: {web_crates} up to date");
+    let workflows = closed_pull_requests::check(&workspace_root()?)?;
+    println!("workflows: {workflows} stop when their pull request closes");
     run_step("cargo clippy --locked --workspace --all-targets -- -D warnings")
 }
 
@@ -2800,6 +2806,7 @@ fn run_media_smokes() -> anyhow::Result<()> {
     )?;
     run_step("cargo run --locked -p car_race --example 128_car_race -- --smoke")?;
     run_step("cargo run --locked -p uav_race --example 129_uav_race -- --smoke")?;
+    run_step("cargo run --locked -p loop_race --example 166_loop_race -- --smoke")?;
     run_step(
         "cargo run --locked -p warehouse_fleet --example 140_warehouse_fleet -- target/warehouse-fleet-ci/trace.json target/warehouse-fleet-ci/validation.json",
     )?;
@@ -3989,6 +3996,36 @@ fn venv_python(root: &Path) -> PathBuf {
     }
 }
 
+/// Creates the starter project as a new user would and trains on it.
+fn own_scene_rl_smoke(root: &Path, venv_py: &Path) -> anyhow::Result<()> {
+    let project = artifacts_dir(root)?.join("own-scene-rl");
+    if project.exists() {
+        fs::remove_dir_all(&project)?;
+    }
+    let project = project.to_string_lossy().into_owned();
+    let rne_asset = |args: &[&str]| {
+        let cargo = ["run", "--locked", "--release", "-p", "rne_asset_cli", "--"];
+        run_program(Path::new("cargo"), &[&cargo, args].concat())
+    };
+    rne_asset(&["new", &project])?;
+    let scene = format!("{project}/main.rne.scene.toml");
+    let recording = format!("{project}/reach.rne-recording");
+    for script in ["train.py", "train_ppo.py"] {
+        let script_path = format!("examples/171_own_scene_rl/{script}");
+        run_program(
+            venv_py,
+            &[&script_path, &scene, "--smoke", "--record", &recording],
+        )?;
+        rne_asset(&[
+            "preview",
+            &recording,
+            "--out",
+            &format!("{project}/reach.png"),
+        ])?;
+    }
+    Ok(())
+}
+
 fn mobile_manipulator_rl_smokes() -> anyhow::Result<()> {
     let root = workspace_root()?;
     let python_api_report = artifacts_dir(&root)?.join("python-api/report.json");
@@ -3999,6 +4036,7 @@ fn mobile_manipulator_rl_smokes() -> anyhow::Result<()> {
         run_step(&format!("{host_python} -m venv .venv"))?;
     }
     run_program(&venv_py, &["release/test_python_api_compat.py"])?;
+    run_program(&venv_py, &["release/test_glibc_ceiling.py"])?;
     run_program(
         &venv_py,
         &["-m", "pip", "install", "-q", "--upgrade", "pip", "maturin"],
@@ -4056,6 +4094,7 @@ fn mobile_manipulator_rl_smokes() -> anyhow::Result<()> {
         let script_path = format!("examples/93_g1_joint_locomotion_rl/{script}");
         run_program(&venv_py, &[&script_path, "--smoke"])?;
     }
+    own_scene_rl_smoke(&root, &venv_py)?;
     // Example 148's extension is separate from rne_py: rne_locomotion, which
     // it binds, is not published.
     run_program(

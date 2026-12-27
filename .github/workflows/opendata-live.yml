@@ -9,6 +9,8 @@ on:
     - cron: "17 3 * * 1"
   workflow_dispatch:
   pull_request:
+    # `closed` stops what still runs or waits for the pull request; see `concurrency`.
+    types: [opened, synchronize, reopened, closed]
     paths:
       - "crates/rne_opendata/**"
       - "crates/rne_gnss/src/rinex.rs"
@@ -19,8 +21,13 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: opendata-live-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
   live:
+    if: github.event.action != 'closed'
     name: Fetch and parse
     runs-on: ubuntu-latest
     steps:

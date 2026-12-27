@@ -2,7 +2,7 @@ kind = "urdf"
 model_name = "unitree_g1_23dof"
 
 [urdf]
-path = "g1_description/g1_23dof.urdf"
+path = "g1_description/g1_23dof.rne.visual.urdf"
 base_body_type = "fixed"
 initial_translation_m = [0.0, 0.80, 0.0]
 initial_rotation_rpy = [-1.5707963267948966, 0.0, 0.0]

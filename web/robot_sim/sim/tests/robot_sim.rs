@@ -1,0 +1,1101 @@
+//! The simulation end to end: the base drives on its wheels, the gripper holds a cube by
+//! friction, the robot navigates and explores on its own SLAM map, finds, picks up and puts
+//! down cubes on its own, and a run repeats exactly.
+
+use rapier3d::prelude::*;
+use rne_robot_sim::arm;
+use rne_robot_sim::autonomy::{NavState, Task};
+use rne_robot_sim::manip::{Job, Stage};
+use rne_robot_sim::sim::{Options, Sim};
+use rne_robot_sim::things::Things;
+use rne_robot_sim::world::Place;
+
+fn settle(sim: &mut Sim, seconds: f64) {
+    for _ in 0..(seconds * 200.0) as usize {
+        sim.step();
+    }
+}
+
+/// Runs until the navigation finishes or `limit_s` passes; returns the final state.
+fn run_task(sim: &mut Sim, limit_s: f64) -> NavState {
+    let end = sim.time_s() + limit_s;
+    while sim.time_s() < end {
+        settle(sim, 0.5);
+        let state = sim.status().nav;
+        if matches!(
+            state,
+            NavState::Reached | NavState::Explored | NavState::Failed { .. }
+        ) {
+            return state;
+        }
+    }
+    sim.status().nav
+}
+
+#[test]
+fn the_base_drives_on_its_wheels() {
+    let mut sim = Sim::new(Options::default());
+    settle(&mut sim, 0.5);
+    let start = sim.truth();
+    sim.set_manual(0.4, 0.0);
+    settle(&mut sim, 3.0);
+    sim.set_manual(0.0, 0.0);
+    settle(&mut sim, 1.0);
+    let end = sim.truth();
+    let moved = (end.x_m - start.x_m).hypot(end.y_m - start.y_m);
+    // 0.4 m/s for 3 s with 1 m/s² ramps up and down: 1.2 m, and straight.
+    assert!((moved - 1.2).abs() < 0.05, "moved {moved}");
+    assert!((end.yaw_rad - start.yaw_rad).abs() < 0.03);
+    let base = sim.robot.base_pose(&sim.physics);
+    assert!(
+        (base.translation.z - 0.13).abs() < 0.01,
+        "the base stays on the floor"
+    );
+    // Odometry measured the trip from the wheels and the gyro, with its calibration error.
+    let s = sim.status();
+    assert!(s.odometry_error_m < 0.05, "{}", s.odometry_error_m);
+}
+
+#[test]
+fn the_gripper_holds_a_cube_by_friction() {
+    // In front of the coffee table, facing the red cube.
+    let mut sim = Sim::new(Options {
+        seed: 1,
+        start: Some([1.75, 2.84, std::f64::consts::FRAC_PI_2]),
+        ..Options::default()
+    });
+    settle(&mut sim, 1.0);
+    let cube = sim
+        .world
+        .items
+        .iter()
+        .find(|i| i.name == "red cube")
+        .unwrap()
+        .body;
+    let base = sim.robot.base_pose(&sim.physics);
+    let at = base.inverse_transform_point(&(*sim.physics.bodies[cube].translation()).into());
+    let yaw = -std::f32::consts::FRAC_PI_2;
+    assert!(sim.reach([at.x, at.y, at.z + 0.1], yaw));
+    settle(&mut sim, 3.0);
+    assert!(sim.reach([at.x, at.y, at.z + 0.008], yaw));
+    settle(&mut sim, 1.5);
+    sim.robot.set_gripper(true);
+    settle(&mut sim, 1.0);
+    assert_eq!(sim.status().holding.as_deref(), Some("red cube"));
+    sim.robot.set_arm_goal(arm::carry());
+    settle(&mut sim, 4.0);
+    let held = *sim.physics.bodies[cube].translation();
+    assert!(held.z > 0.85, "lifted above the table tops: {held:?}");
+    let grasp = sim.robot.grasp_point(&sim.physics);
+    assert!((held - grasp.coords).norm() < 0.03, "between the fingers");
+    // Driving with it.
+    sim.set_manual(-0.3, 0.0);
+    settle(&mut sim, 2.0);
+    sim.set_manual(0.0, 0.0);
+    settle(&mut sim, 1.0);
+    assert_eq!(sim.status().holding.as_deref(), Some("red cube"));
+    // And letting go drops it.
+    sim.robot.set_gripper(false);
+    settle(&mut sim, 2.0);
+    assert!(
+        sim.physics.bodies[cube].translation().z < 0.1,
+        "dropped to the floor"
+    );
+    assert_eq!(sim.status().holding, None);
+}
+
+#[test]
+fn it_navigates_to_another_room_on_its_own_map() {
+    let mut sim = Sim::new(Options::default());
+    settle(&mut sim, 0.5);
+    // The bedroom, through two doorways, in a part of the apartment not yet mapped.
+    sim.go_to(8.0, 2.5, None);
+    let state = run_task(&mut sim, 120.0);
+    let s = sim.status();
+    assert_eq!(state, NavState::Reached, "{s:?}");
+    assert!((s.truth[0] - 8.0).hypot(s.truth[1] - 2.5) < 0.25, "{s:?}");
+    assert!(s.slam_error_m < 0.1, "{}", s.slam_error_m);
+    assert_eq!(s.bumps, 0);
+}
+
+#[test]
+fn it_explores_the_apartment() {
+    let mut sim = Sim::new(Options::default());
+    sim.set_task(Task::Explore);
+    let state = run_task(&mut sim, 300.0);
+    assert_eq!(state, NavState::Explored);
+    let (cells, _) = sim.map();
+    let mapped_m2 = cells.iter().filter(|&&c| c == 1 || c == 4).count() as f64 * 0.05 * 0.05;
+    let s = sim.status();
+    // The floor not under furniture is about 66 m².
+    assert!(mapped_m2 > 55.0, "mapped {mapped_m2} m²");
+    assert!(s.slam_error_m < 0.15, "{}", s.slam_error_m);
+    assert_eq!(s.bumps, 0);
+}
+
+#[test]
+fn a_run_repeats_exactly() {
+    let run = || {
+        let mut sim = Sim::new(Options::default());
+        sim.go_to(3.5, 5.5, None);
+        settle(&mut sim, 15.0);
+        (sim.physics.poses(), sim.status().estimate)
+    };
+    assert_eq!(run(), run());
+}
+
+#[test]
+fn the_sensors_never_see_the_robot() {
+    let mut sim = Sim::new(Options::default());
+    // Arm out in front of the depth camera and over the LiDAR.
+    sim.robot.set_arm_goal(arm::READY);
+    settle(&mut sim, 3.0);
+    let base = sim.robot.base_pose(&sim.physics);
+    let robot: Vec<_> = sim.robot.bodies();
+    let depth = sim.depth.as_ref().unwrap();
+    for (p, hit) in depth.base_points.iter().zip(&depth.hit) {
+        if *hit {
+            let world = base * point![p[0], p[1], p[2]];
+            let inside = sim.physics.query.intersection_with_shape(
+                &sim.physics.bodies,
+                &sim.physics.colliders,
+                &Isometry::translation(world.x, world.y, world.z),
+                &Ball::new(0.005),
+                QueryFilter::new(),
+            );
+            if let Some(c) = inside {
+                let parent = sim.physics.colliders[c].parent().unwrap();
+                assert!(
+                    !robot.contains(&parent),
+                    "the camera saw the robot at {world:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Runs a fetch of `item` to world point `to` until it ends; returns the last stage and where
+/// the cube is.
+fn fetch(seed: u64, item: &str, to: [f64; 2]) -> (Stage, Vector<Real>, usize) {
+    let mut sim = Sim::new(Options {
+        seed,
+        ..Options::default()
+    });
+    settle(&mut sim, 0.5);
+    let k = sim.perception.index(item).unwrap();
+    let at = sim.to_map(to[0], to[1]);
+    sim.start_job(Job::Fetch { item: k, at });
+    let mut stage = Stage::Searching;
+    while sim.time_s() < 300.0 {
+        settle(&mut sim, 0.5);
+        stage = sim.status().job.unwrap().stage;
+        if matches!(stage, Stage::Done | Stage::Failed { .. }) {
+            break;
+        }
+    }
+    settle(&mut sim, 2.0);
+    let cube = *sim.physics.bodies[sim.world.items[k].body].translation();
+    (stage, cube, sim.status().bumps)
+}
+
+/// Fetches with four seeds at once, of which three have to pass `ok` with at most one bump (the
+/// fingertips can brush the surface as they put the cube down). The physics is
+/// chaotic and its floating point can differ between platforms (libm), so no one seed's run is the
+/// same everywhere; of many seeds, nearly every run succeeds.
+fn fetch_most(item: &str, to: [f64; 2], ok: impl Fn(&Vector<Real>) -> bool) {
+    let outcomes: Vec<_> = std::thread::scope(|scope| {
+        let runs: Vec<_> = (1..=4)
+            .map(|seed| scope.spawn(move || (seed, fetch(seed, item, to))))
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let passed = outcomes
+        .iter()
+        .filter(|(_, (stage, cube, bumps))| *stage == Stage::Done && ok(cube) && *bumps <= 1)
+        .count();
+    assert!(passed >= 3, "{passed} of 4 runs succeeded: {outcomes:?}");
+}
+
+#[test]
+fn it_fetches_a_cube_onto_the_dining_table() {
+    // From the coffee table in the living room, through the doorway, onto the table top:
+    // standing on the top, near the spot asked for.
+    fetch_most("red cube", [7.1, 5.4], |cube| {
+        (6.4..7.8).contains(&cube.x)
+            && (5.0..5.85).contains(&cube.y)
+            && (cube.z - 0.765).abs() < 0.01
+            && (cube.x - 7.1).hypot(cube.y - 5.4) < 0.3
+    });
+}
+
+#[test]
+fn it_fetches_a_cube_from_a_table_to_the_floor() {
+    fetch_most("red cube", [6.0, 7.0], |cube| {
+        (cube.x - 6.0).hypot(cube.y - 7.0) < 0.1 && cube.z < 0.03
+    });
+}
+
+#[test]
+fn it_fetches_a_cube_from_between_the_chairs() {
+    // The green cube on the dining table can be reached from hardly more than one place, between
+    // the chairs, which the base has to pull in to.
+    fetch_most("green cube", [2.0, 3.3], |cube| {
+        (cube.x - 2.0).hypot(cube.y - 3.3) < 0.1 && (cube.z - 0.445).abs() < 0.01
+    });
+}
+
+#[test]
+fn a_held_cube_does_not_creep_through_the_fingers() {
+    let mut sim = Sim::new(Options {
+        seed: 1,
+        start: Some([1.75, 2.84, std::f64::consts::FRAC_PI_2]),
+        ..Options::default()
+    });
+    settle(&mut sim, 1.0);
+    let cube = sim.world.items[0].body;
+    let base = sim.robot.base_pose(&sim.physics);
+    let at = base.inverse_transform_point(&(*sim.physics.bodies[cube].translation()).into());
+    let yaw = -std::f32::consts::FRAC_PI_2;
+    assert!(sim.reach([at.x, at.y, at.z + 0.1], yaw));
+    settle(&mut sim, 3.0);
+    assert!(sim.reach([at.x, at.y, at.z + 0.008], yaw));
+    settle(&mut sim, 1.5);
+    sim.robot.set_gripper(true);
+    settle(&mut sim, 1.0);
+    sim.robot.set_arm_goal(arm::carry());
+    settle(&mut sim, 4.0);
+    let in_hand = |sim: &Sim| {
+        let hand = sim.physics.bodies[sim.robot.links[4]].position();
+        hand.inv_mul(sim.physics.bodies[cube].position())
+    };
+    let before = in_hand(&sim);
+    // Jerked left and right for a minute, longer than any carry across the apartment.
+    for k in 0..60 {
+        sim.set_manual(0.0, if k % 2 == 0 { 1.2 } else { -1.2 });
+        settle(&mut sim, 1.0);
+    }
+    let after = in_hand(&sim);
+    let moved = (after.translation.vector - before.translation.vector).norm();
+    assert!(moved < 0.003, "moved {moved} m in the hand");
+    let turned = after.rotation.angle_to(&before.rotation);
+    assert!(turned < 0.05, "turned {turned} rad in the hand");
+}
+
+#[test]
+fn the_heading_estimate_holds_while_standing() {
+    // The gyro's bias alone would turn it by 0.18 rad in a minute.
+    let mut sim = Sim::new(Options::default());
+    settle(&mut sim, 60.0);
+    let error = (sim.truth().yaw_rad - sim.estimate_world().yaw_rad).abs();
+    assert!(error < 0.02, "{error} rad");
+}
+
+#[test]
+fn a_pose_the_base_cannot_take_fails() {
+    // On the coffee table, with a heading to work from: not somewhere near it, and not forever.
+    let mut sim = Sim::new(Options::default());
+    settle(&mut sim, 0.5);
+    sim.go_to(2.0, 3.6, Some(0.0));
+    let state = run_task(&mut sim, 90.0);
+    assert!(matches!(state, NavState::Failed { .. }), "{state:?}");
+    assert_eq!(sim.status().bumps, 0);
+}
+
+#[test]
+fn placing_needs_something_in_the_hand() {
+    let mut sim = Sim::new(Options::default());
+    settle(&mut sim, 0.5);
+    let at = sim.to_map(3.0, 1.5);
+    sim.start_job(Job::Place { at });
+    settle(&mut sim, 0.5);
+    assert!(matches!(
+        sim.status().job.unwrap().stage,
+        Stage::Failed { .. }
+    ));
+}
+
+fn reply(json: serde_json::Value) -> rne_robot_sim::own::Reply {
+    serde_json::from_value(json).unwrap()
+}
+
+#[test]
+fn an_outside_navigation_drives_on_what_the_robot_knows() {
+    let mut sim = Sim::new(Options::default());
+    sim.use_own(Some(&["goto", "explore"])).unwrap();
+    sim.go_to(2.9, 1.2, None);
+    let goal = sim.to_map(2.9, 1.2);
+    let mut maps = 0;
+    let mut done = false;
+    for frame in 0..100 {
+        for _ in 0..sim.steps_to_scan() {
+            sim.step();
+        }
+        let (info, bytes) = sim.own_frame().unwrap();
+        let info: serde_json::Value = serde_json::from_str(&info).unwrap();
+        // The arrays are what the JSON says, to the byte.
+        let mut size = 0;
+        for a in info["arrays"].as_array().unwrap() {
+            let n: u64 = a["shape"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|n| n.as_u64().unwrap())
+                .product();
+            size += n * if a["dtype"] == "<f4" { 4 } else { 1 };
+            maps += (a["name"] == "map") as u32;
+        }
+        assert_eq!(size, bytes.len() as u64, "frame {frame}: {info}");
+        assert!(!info.to_string().contains("truth"));
+        if done {
+            // Over: nothing it still answers moves the robot.
+            assert_eq!(info["task"], "idle");
+            sim.own_reply(reply(
+                serde_json::json!({"command": [0.5, 0.0], "pose": info["slam_pose"]}),
+            ))
+            .unwrap();
+            continue;
+        }
+        assert_eq!(info["task"], "goto");
+        // Turn to the goal, then drive to it.
+        let at: [f64; 3] = serde_json::from_value(info["slam_pose"].clone()).unwrap();
+        let (dx, dy) = (goal[0] - at[0], goal[1] - at[1]);
+        let turn = (dy.atan2(dx) - at[2]).sin();
+        done = dx.hypot(dy) < 0.1;
+        let v = if turn.abs() < 0.2 { 0.4 } else { 0.0 };
+        sim.own_reply(reply(serde_json::json!({
+            "command": [v, 2.0 * turn], "status": if done { "done" } else { "driving" },
+            "path": [[at[0], at[1]], goal], "pose": at,
+        })))
+        .unwrap();
+    }
+    let s = sim.status();
+    let trial = s.trial.unwrap();
+    assert!(done && trial.own && trial.outcome == "done", "{trial:?}");
+    assert_eq!(s.nav, NavState::Reached);
+    assert!(trial.error_m.unwrap() < 0.2, "{trial:?}");
+    assert!(
+        (1.2..1.8).contains(&trial.distance_m) && trial.bumps == 0,
+        "{trial:?}"
+    );
+    assert!(s.own_error_m.unwrap() < 0.1);
+    // Two a second at most, and the first at once.
+    assert!((2..=20).contains(&maps), "{maps} maps");
+    // Given back, the built-in navigation takes the next goal.
+    sim.use_own(None).unwrap();
+    sim.go_to(1.6, 1.4, None);
+    assert_eq!(run_task(&mut sim, 60.0), NavState::Reached);
+    let trial = sim.status().trial.unwrap();
+    assert!(!trial.own && trial.outcome == "done", "{trial:?}");
+}
+
+#[test]
+fn answers_that_cannot_be_used_are_refused() {
+    let mut sim = Sim::new(Options::default());
+    sim.use_own(Some(&["goto", "explore"])).unwrap();
+    sim.explore();
+    let mut say = |json| sim.own_reply(reply(json));
+    assert!(say(serde_json::json!({"status": "lost"})).is_err());
+    let long = vec![[0.0, 0.0]; 3000];
+    assert!(say(serde_json::json!({ "path": long })).is_err());
+    // It takes no task for the arm, so the arm is not its to move.
+    assert!(say(serde_json::json!({"gripper": "close"})).is_err());
+    // Faster than the base goes is as fast as it goes.
+    say(serde_json::json!({"command": [9.0, -9.0]})).unwrap();
+    assert_eq!(sim.own.as_ref().unwrap().command, (0.5, -1.2));
+    sim.own_reply(reply(
+        serde_json::json!({"status": "failed", "reason": "no way"}),
+    ))
+    .unwrap();
+    let s = sim.status();
+    assert_eq!(s.task, "explore");
+    assert_eq!(
+        s.nav,
+        NavState::Failed {
+            reason: "no way".into()
+        }
+    );
+    assert_eq!(s.trial.unwrap().outcome, "failed");
+}
+
+#[test]
+fn people_walk_clear_of_the_furniture_and_stop_for_the_robot() {
+    use rne_robot_sim::physics::ENV;
+    // In the middle of a route, where most of them come by.
+    let places = [
+        (Place::Apartment, [3.4, 3.4, 0.3]),
+        (Place::Office, [7.0, 5.0, 0.3]),
+    ];
+    for (seed, (place, start)) in (1..=2).flat_map(|seed| places.map(|p| (seed, p))) {
+        let mut sim = Sim::new(Options {
+            seed,
+            place,
+            people: 3,
+            start: Some(start),
+            ..Options::default()
+        });
+        let mut walked = [0.0; 3];
+        let mut at = sim.people.positions();
+        assert_eq!(at.len(), 3);
+        let mut seen = 0;
+        for step in 0..200 * 90 {
+            sim.step();
+            let now = sim.people.positions();
+            for k in 0..3 {
+                walked[k] += (now[k][0] - at[k][0]).hypot(now[k][1] - at[k][1]);
+            }
+            at = now;
+            if step % 20 != 0 {
+                continue;
+            }
+            for (_, body) in sim.physics.bodies.iter().filter(|(_, b)| b.is_kinematic()) {
+                for &c in body.colliders() {
+                    let c = &sim.physics.colliders[c];
+                    let mut hit = false;
+                    sim.physics.query.intersections_with_shape(
+                        &sim.physics.bodies,
+                        &sim.physics.colliders,
+                        c.position(),
+                        c.shape(),
+                        QueryFilter::new().groups(InteractionGroups::new(Group::ALL, ENV)),
+                        |other| {
+                            // The soles are 2 cm above the floor.
+                            hit |= sim.physics.colliders[other].position().translation.z > 0.0;
+                            true
+                        },
+                    );
+                    assert!(!hit, "{place:?}, seed {seed}: someone walks through {at:?}");
+                }
+            }
+            for p in sim.lidar_points.chunks(3) {
+                seen += at
+                    .iter()
+                    .any(|q| (q[0] - p[0] as f64).hypot(q[1] - p[1] as f64) < 0.35)
+                    as usize;
+            }
+        }
+        assert!(
+            walked.iter().all(|&m| m > 10.0),
+            "{place:?}, seed {seed}: {walked:?}"
+        );
+        assert!(seen > 500, "seed {seed}: the LiDAR saw {seen} points");
+        assert_eq!(sim.status().person_bumps, 0, "seed {seed}");
+        let t = sim.truth();
+        assert!(
+            (t.x_m - start[0]).hypot(t.y_m - start[1]) < 0.01,
+            "seed {seed}"
+        );
+    }
+}
+
+#[test]
+fn driving_into_someone_counts() {
+    let mut sim = Sim::new(Options {
+        people: 1,
+        ..Options::default()
+    });
+    // Straight at them, wherever they are, until contact.
+    for _ in 0..200 * 120 {
+        let (t, p) = (sim.truth(), sim.people.positions()[0]);
+        let off = (p[1] - t.y_m).atan2(p[0] - t.x_m) - t.yaw_rad;
+        let off = off.sin().atan2(off.cos());
+        let clear = p[0] < 4.5 && p[1] < 3.0;
+        sim.set_manual(if clear && off.abs() < 0.5 { 0.5 } else { 0.0 }, 2.0 * off);
+        sim.step();
+        if sim.person_bumps > 0 {
+            assert_eq!(sim.bumps, 0);
+            return;
+        }
+    }
+    panic!("never met");
+}
+
+#[test]
+fn it_gets_past_people_to_another_room() {
+    let reached = (1..=3)
+        .filter(|&seed| {
+            let mut sim = Sim::new(Options {
+                seed,
+                people: 3,
+                ..Options::default()
+            });
+            settle(&mut sim, 1.0);
+            sim.go_to(8.0, 2.5, None);
+            let state = run_task(&mut sim, 90.0);
+            let s = sim.status();
+            assert_eq!(s.person_bumps + s.bumps, 0, "seed {seed}");
+            state == NavState::Reached && s.trial.unwrap().error_m.unwrap() < 0.25
+        })
+        .count();
+    assert!(reached >= 2, "{reached} of 3");
+}
+
+#[test]
+fn in_the_office_it_waits_for_people_rather_than_go_far_round() {
+    // To the cubicle at the other end of the corridor, along which two of the three walk.
+    let reached = std::thread::scope(|scope| {
+        let runs = [41, 42, 44, 45, 101, 102].map(|seed| {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    place: Place::Office,
+                    people: 3,
+                    start: Some([12.25, 3.4, 1.57]),
+                    ..Options::default()
+                });
+                settle(&mut sim, 1.0);
+                sim.go_to(1.3, 7.2, None);
+                let (mut at, mut fastest) = (sim.truth(), 0.0f64);
+                while sim.autonomy.state != NavState::Reached && sim.time_s() < 120.0 {
+                    sim.step();
+                    let now = sim.truth();
+                    fastest = fastest.max((now.x_m - at.x_m).hypot(now.y_m - at.y_m) * 200.0);
+                    at = now;
+                }
+                // Nobody kicks it away.
+                assert!(fastest < 1.5, "seed {seed}: {fastest} m/s");
+                (at.x_m - 1.3).hypot(at.y_m - 7.2) < 0.25
+            })
+        });
+        runs.map(|run| run.join().unwrap() as usize)
+            .iter()
+            .sum::<usize>()
+    });
+    assert!(reached >= 5, "{reached} of 6");
+}
+
+#[test]
+fn in_the_office_it_gets_through_the_passage_to_the_store() {
+    // The way there goes by the break room, which is a dead end, or straight up the passage.
+    let mut sim = Sim::new(Options {
+        place: Place::Office,
+        ..Options::default()
+    });
+    settle(&mut sim, 1.0);
+    let t = sim.truth();
+    assert!((t.x_m - 1.0).hypot(t.y_m - 5.0) < 0.01, "{t:?}");
+    sim.go_to(9.1, 6.4, None);
+    assert_eq!(run_task(&mut sim, 120.0), NavState::Reached);
+    let s = sim.status();
+    assert!(s.trial.unwrap().error_m.unwrap() < 0.25);
+    assert!(s.slam_error_m < 0.2, "{}", s.slam_error_m);
+    assert_eq!(s.bumps, 0);
+}
+
+#[test]
+fn an_outside_program_picks_up_a_cube() {
+    // In front of the coffee table, as in the_gripper_holds_a_cube_by_friction.
+    let mut sim = Sim::new(Options {
+        start: Some([1.75, 2.74, std::f64::consts::FRAC_PI_2]),
+        ..Options::default()
+    });
+    assert!(sim.use_own(Some(&["juggle"])).is_err());
+    sim.use_own(Some(&["pick"])).unwrap();
+    // What it does not take stays with the built-in programs.
+    let there = sim.start;
+    sim.go_to(there.x_m, there.y_m, None);
+    assert!(!sim.status().trial.unwrap().own);
+    let item = sim.perception.index("red cube").unwrap();
+    sim.start_job(Job::Pick { item });
+    let info = sim.own_info();
+    assert_eq!(info["items"][item]["name"], "red cube");
+    let ask = |sim: &mut Sim, answer: serde_json::Value, frames: usize| {
+        let mut last = None;
+        for _ in 0..frames {
+            for _ in 0..sim.steps_to_scan() {
+                sim.step();
+            }
+            let (info, bytes) = sim.own_frame().unwrap();
+            let info: serde_json::Value = serde_json::from_str(&info).unwrap();
+            assert!(info["arm"]["joints"].is_array(), "{info}");
+            sim.own_reply(reply(answer.clone())).unwrap();
+            last = Some((info, bytes));
+        }
+        last.unwrap()
+    };
+    // The driving is left to the built-in navigation: up to the table.
+    let up = serde_json::json!({"drive_to": [0.1, 0.0, 0.0], "gripper": "open", "note": "driving"});
+    let (info, _) = ask(&mut sim, up, 60);
+    assert_eq!(
+        (&info["task"], &info["item"]),
+        (&"pick".into(), &"red cube".into())
+    );
+    assert_eq!(info["drive"]["state"], "done", "{info}");
+    let job = sim.status().job.unwrap();
+    assert_eq!(
+        job.stage,
+        Stage::Own {
+            note: "driving".into()
+        }
+    );
+    // Out of reach is said so, and leaves the arm where it is.
+    let before = sim.robot.arm_goal();
+    let (info, _) = ask(&mut sim, serde_json::json!({"hand": [2.0, 0.0, 0.5]}), 2);
+    assert_eq!(info["arm"]["reachable"], false);
+    assert_eq!(sim.robot.arm_goal(), before);
+    // The cube is about half a metre ahead: a look from above finds it in the hand's image.
+    let above = |x: f64, y: f64, z: f64| serde_json::json!({"hand": [x, y, z, 0.0]});
+    ask(&mut sim, above(0.5, 0.0, 0.62), 40);
+    let (mut info, mut bytes) = ask(&mut sim, above(0.5, 0.0, 0.62), 1);
+    if info["arrays"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|a| a["name"] != "hand")
+    {
+        (info, bytes) = ask(&mut sim, above(0.5, 0.0, 0.62), 1);
+    }
+    let mut arrays = std::collections::HashMap::new();
+    let mut at = 0;
+    for a in info["arrays"].as_array().unwrap() {
+        let n: u64 = (a["shape"].as_array().unwrap().iter())
+            .map(|n| n.as_u64().unwrap())
+            .product();
+        let n = n as usize * if a["dtype"] == "<f4" { 4 } else { 1 };
+        arrays.insert(a["name"].as_str().unwrap().to_string(), &bytes[at..at + n]);
+        at += n;
+    }
+    assert_eq!(at, bytes.len());
+    let mut top = Vec::new();
+    assert_eq!(arrays["hand_rgb"].len(), 3 * arrays["hand_label"].len());
+    for (p, &label) in arrays["hand"].chunks(12).zip(arrays["hand_label"]) {
+        let v = |i: usize| f32::from_le_bytes(p[4 * i..4 * i + 4].try_into().unwrap()) as f64;
+        if label as usize == item + 1 && v(2) > 0.46 {
+            top.push([v(0), v(1)]);
+        }
+    }
+    assert!(top.len() > 20, "{} pixels", top.len());
+    let mean = |i: usize| top.iter().map(|p| p[i]).sum::<f64>() / top.len() as f64;
+    let (x, y) = (mean(0), mean(1));
+    ask(&mut sim, above(x, y, 0.453), 25);
+    let mut close = above(x, y, 0.453);
+    close["gripper"] = "close".into();
+    ask(&mut sim, close, 10);
+    let (info, _) = ask(&mut sim, above(x, y, 0.7), 20);
+    let gap = info["gripper"]["gap_m"].as_f64().unwrap();
+    assert!((0.03..0.075).contains(&gap), "{gap}");
+    assert_eq!(sim.held_item(), Some("red cube"));
+    // Said to be done, it is over; moving the arm by hand is again the page's.
+    sim.own_reply(reply(serde_json::json!({"status": "done"})))
+        .unwrap();
+    assert_eq!(sim.status().job.unwrap().stage, Stage::Done);
+    assert_eq!(sim.status().bumps, 0);
+    sim.set_gripper(false);
+    assert!(sim.status().job.is_none());
+}
+
+/// Fetches `item` to world point `at` in a new simulation; how far from it the cube ends, and its
+/// height.
+fn fetch_off(options: Options, item: &str, at: [f64; 2], limit_s: f64) -> (f64, f64) {
+    let mut sim = Sim::new(options);
+    settle(&mut sim, 1.0);
+    let k = sim.perception.index(item).unwrap();
+    let place = sim.to_map(at[0], at[1]);
+    sim.start_job(Job::Fetch { item: k, at: place });
+    while !sim.manip.as_ref().unwrap().finished() && sim.time_s() < limit_s {
+        settle(&mut sim, 0.5);
+    }
+    assert_eq!(sim.status().job.unwrap().stage, Stage::Done);
+    assert_eq!(sim.status().bumps, 0);
+    let p = sim.physics.bodies[sim.world.items[k].body].translation();
+    let off = (p.x as f64 - at[0]).hypot(p.y as f64 - at[1]);
+    (off, p.z as f64)
+}
+
+#[test]
+fn a_cube_goes_near_its_place_on_a_desk_seen_only_in_part() {
+    // The chair hides some of the desk's top, and only from beside the chair does the arm reach.
+    let options = Options {
+        seed: 2,
+        place: rne_robot_sim::world::Place::Office,
+        start: Some([4.6, 3.4, -1.57]),
+        ..Options::default()
+    };
+    let (off, z) = fetch_off(options, "yellow cube", [1.6, 0.68], 180.0);
+    assert!(off < 0.12 && (z - 0.765).abs() < 0.02, "{off} {z}");
+}
+
+#[test]
+fn a_place_people_walked_through_is_found_free_again() {
+    let options = Options {
+        seed: 3,
+        people: 3,
+        start: Some([1.4, 1.2, 0.3]),
+        ..Options::default()
+    };
+    let (off, z) = fetch_off(options, "red cube", [8.0, 2.5], 180.0);
+    assert!(off < 0.12 && z < 0.03, "{off} {z}");
+}
+
+fn household(seed: u64, start: [f64; 3]) -> Sim {
+    let mut sim = Sim::new(Options {
+        seed,
+        things: Things::Household,
+        start: Some(start),
+        ..Options::default()
+    });
+    settle(&mut sim, 1.0);
+    sim
+}
+
+/// Where the thing called `name` really is.
+fn thing_at(sim: &Sim, name: &str) -> Vector<Real> {
+    let k = sim.perception.index(name).unwrap();
+    *sim.physics.bodies[sim.world.items[k].body].translation()
+}
+
+#[test]
+fn it_takes_nothing_for_what_it_is_not() {
+    for (things, least) in [(Things::Household, 3), (Things::Cubes, 1)] {
+        let mut sim = Sim::new(Options {
+            things,
+            ..Options::default()
+        });
+        sim.set_task(Task::Explore);
+        let kinds = sim.perception.kinds.len();
+        let mut found = vec![false; kinds];
+        while sim.time_s() < 80.0 {
+            settle(&mut sim, 0.2);
+            for (k, found) in found.iter_mut().enumerate() {
+                let Some(seen) = sim.perception.memory[k] else {
+                    continue;
+                };
+                let name = sim.perception.kinds[k].name.clone();
+                let p = thing_at(&sim, &name);
+                let at = sim.to_map(p.x as f64, p.y as f64);
+                let off = (seen.x_m - at[0]).hypot(seen.y_m - at[1]);
+                assert!(off < 0.25, "{name} {off} m off at {} s", sim.time_s());
+                *found = true;
+            }
+        }
+        let n = found.iter().filter(|f| **f).count();
+        assert!(n >= least, "{things:?}: {n} found");
+    }
+}
+
+/// Picks up `name`; whether it is held well above where it stood, and nothing is crushed.
+fn takes(sim: &mut Sim, name: &str, limit_s: f64) -> bool {
+    let item = sim.perception.index(name).unwrap();
+    let before = thing_at(sim, name);
+    sim.start_job(Job::Pick { item });
+    while !sim.manip.as_ref().unwrap().finished() && sim.time_s() < limit_s {
+        settle(sim, 0.5);
+    }
+    settle(sim, 1.0);
+    let s = sim.status();
+    println!(
+        "{name}: {:?} after {:.0} s, {:.0} N",
+        s.job.unwrap().stage,
+        s.time_s,
+        s.grip_force_n
+    );
+    sim.held_item() == Some(name) && thing_at(sim, name).z > before.z + 0.05 && s.crushed.is_empty()
+}
+
+#[test]
+fn it_takes_things_it_does_not_know_the_size_of_without_crushing_them() {
+    // Sizes and places are other ones for every seed.
+    let near = [1.4, 1.2, 0.3];
+    let runs = [
+        ("can", near),
+        ("paper cup", near),
+        ("sponge", near),
+        ("ball", near),
+        ("banana", [8.0, 2.8, std::f64::consts::PI]),
+    ];
+    let taken = std::thread::scope(|scope| {
+        let runs: Vec<_> = (runs.iter())
+            .flat_map(|&run| [51, 52].map(|seed| (run, seed)))
+            .map(|((name, start), seed)| {
+                scope.spawn(move || takes(&mut household(seed, start), name, 120.0))
+            })
+            .collect();
+        (runs.into_iter())
+            .map(|run| run.join().unwrap() as usize)
+            .sum::<usize>()
+    });
+    assert!(taken >= 9, "{taken} of 10");
+}
+
+#[test]
+fn it_takes_a_bottle_from_the_side() {
+    let level = std::thread::scope(|scope| {
+        let runs = [51, 52, 53].map(|seed| {
+            scope.spawn(move || {
+                let mut sim = household(seed, [6.0, 6.4, -1.57]);
+                takes(&mut sim, "bottle", 240.0) && sim.manip.as_ref().unwrap().is_level()
+            })
+        });
+        runs.map(|run| run.join().unwrap() as usize)
+            .iter()
+            .sum::<usize>()
+    });
+    assert!(level >= 2, "{level} of 3");
+}
+
+#[test]
+fn it_pushes_a_box_round_whose_narrow_side_it_cannot_get_to() {
+    // The box points its narrow sides at the wall behind the desk, and over the desk. It is told
+    // where the box is: whether it makes it out from 2 m away at once, or searches the other rooms
+    // first, turns on the last digits. So does one push in some; hence one of the four may fail.
+    let start = [7.0, 2.7, 0.4];
+    let took = std::thread::scope(|scope| {
+        let runs = [(7, 0.0), (7, 0.01), (8, 0.0), (8, 0.01)].map(|(seed, dx)| {
+            scope.spawn(move || {
+                let [x, y, yaw] = [start[0] + dx, start[1], start[2]];
+                let mut sim = household(seed, [x, y, yaw]);
+                let item = sim.perception.index("snack box").unwrap();
+                let at = thing_at(&sim, "snack box");
+                // The map's frame is where the robot started.
+                let (east, north) = (at.x as f64 - x, at.y as f64 - y);
+                let (s, c) = yaw.sin_cos();
+                let (time_s, top_m) = (sim.time_s(), at.z as f64 + 0.075);
+                sim.perception.put(
+                    item,
+                    c * east + s * north,
+                    c * north - s * east,
+                    top_m,
+                    time_s,
+                );
+                takes(&mut sim, "snack box", 240.0)
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    assert!(took.iter().filter(|took| **took).count() >= 3, "{took:?}");
+}
+
+#[test]
+fn it_looks_on_the_whole_of_a_table_seen_only_in_part() {
+    // The cup is on the far side of the dining table; what it sees of the floor there, from low
+    // down, is under it.
+    let found_s = std::thread::scope(|scope| {
+        let runs = [15, 21, 30].map(|seed| {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    ..Options::default()
+                });
+                settle(&mut sim, 2.0);
+                let item = sim.perception.index("cup").unwrap();
+                sim.start_job(Job::Pick { item });
+                while sim.manip.as_ref().unwrap().stage == Stage::Searching && sim.time_s() < 250.0
+                {
+                    sim.step();
+                }
+                sim.time_s()
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    // Without, it goes all around the apartment first: 183 s to 234 s.
+    let quick = found_s.iter().filter(|&&s| s < 100.0).count();
+    assert!(quick >= 2, "{found_s:?}");
+}
+
+#[test]
+fn it_searches_the_office_without_going_back_and_forth() {
+    // The paper cup is in a room at the other end.
+    let found_s = std::thread::scope(|scope| {
+        let runs = [1, 2, 4].map(|seed| {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    place: Place::Office,
+                    things: Things::Household,
+                    start: Some([4.6, 3.4, -1.57]),
+                    ..Options::default()
+                });
+                settle(&mut sim, 1.0);
+                let item = sim.perception.index("paper cup").unwrap();
+                sim.start_job(Job::Pick { item });
+                while sim.manip.as_ref().unwrap().stage == Stage::Searching && sim.time_s() < 400.0
+                {
+                    sim.step();
+                }
+                sim.time_s()
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    // One search takes 50 s to 310 s, by the last digits; without, all took over 380 s.
+    let mean_s = found_s.iter().sum::<f64>() / found_s.len() as f64;
+    assert!(mean_s < 330.0, "{found_s:?}");
+}
+
+#[test]
+fn all_the_strength_of_the_fingers_crushes_a_paper_cup() {
+    let mut sim = household(51, [1.4, 1.2, 0.3]);
+    assert!(takes(&mut sim, "paper cup", 120.0));
+    assert!(sim.status().grip_force_n < 8.0);
+    sim.set_gripper(true);
+    settle(&mut sim, 0.5);
+    assert_eq!(sim.status().crushed, ["paper cup"]);
+}
+
+#[test]
+fn it_tidies_up() {
+    let names = ["can", "paper cup", "ball"].map(String::from);
+    let at = [3.3, 1.0];
+    let tidied = std::thread::scope(|scope| {
+        let runs = [51, 52, 53].map(|seed| {
+            let names = &names;
+            scope.spawn(move || {
+                let mut sim = household(seed, [1.4, 1.2, 0.3]);
+                let on_map = sim.to_map(at[0], at[1]);
+                assert!(!sim.tidy_up(on_map, Some(&["elephant".to_string()])));
+                assert!(sim.tidy_up(on_map, Some(names)));
+                while sim.tidy.as_ref().unwrap().end.is_none() && sim.time_s() < 400.0 {
+                    settle(&mut sim, 0.5);
+                }
+                let job = sim.status().job.unwrap();
+                assert_eq!((job.kind, job.tidy.unwrap().of), ("tidy", 3));
+                let there = names.iter().all(|name| {
+                    let p = thing_at(&sim, name);
+                    (p.x as f64 - at[0]).hypot(p.y as f64 - at[1]) < 0.4 && p.z < 0.15
+                });
+                println!("seed {seed}: {:?} after {:.0} s", job.stage, sim.time_s());
+                there && job.stage == Stage::Done && sim.status().crushed.is_empty()
+            })
+        });
+        runs.map(|run| run.join().unwrap() as usize)
+            .iter()
+            .sum::<usize>()
+    });
+    assert!(tidied >= 2, "{tidied} of 3");
+}
+
+#[test]
+fn it_puts_a_thing_elsewhere_when_it_finds_no_way_to_its_place() {
+    // Looking for a way to one place in the area, it drove around it for two minutes. How long all
+    // of it takes turns on the last digits, but no way to a place takes that long any more.
+    let longest_s = std::thread::scope(|scope| {
+        let runs = [(3, 1.2), (6, 1.5)].map(|(seed, start_s)| {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    ..Options::default()
+                });
+                settle(&mut sim, start_s);
+                let names = ["can", "paper cup", "sponge", "ball", "banana"].map(String::from);
+                let at = sim.to_map(3.3, 1.0);
+                assert!(sim.tidy_up(at, Some(&names)));
+                let (mut since_s, mut longest_s) = (None, 0.0_f64);
+                while sim.tidy.as_ref().unwrap().end.is_none() && sim.time_s() < 500.0 {
+                    sim.step();
+                    let on_its_way =
+                        (sim.manip.as_ref()).is_some_and(|m| m.stage == Stage::PlaceApproaching);
+                    let now = sim.time_s();
+                    if on_its_way {
+                        longest_s = longest_s.max(now - *since_s.get_or_insert(now));
+                    } else {
+                        since_s = None;
+                    }
+                }
+                longest_s
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    assert!(
+        longest_s.iter().all(|&s| s > 0.0 && s < 70.0),
+        "{longest_s:?}"
+    );
+}
+
+#[test]
+fn the_brakes_let_go_when_it_drives_off() {
+    let mut sim = Sim::new(Options::default());
+    sim.set_manual(0.3, 0.0);
+    settle(&mut sim, 1.0);
+    sim.set_manual(0.0, 0.0);
+    settle(&mut sim, 1.0);
+    let force = |sim: &Sim| {
+        (sim.robot.bodies().into_iter())
+            .map(|b| &sim.physics.bodies[b])
+            .map(|b| b.user_force().norm() + b.user_torque().norm())
+            .sum::<f32>()
+    };
+    // Shoved, it holds its place.
+    let base = sim.robot.bodies()[0];
+    sim.physics.bodies[base].apply_impulse(vector![0.0, 1.5, 0.0], true);
+    settle(&mut sim, 0.01);
+    assert!(force(&sim) > 0.1, "{}", force(&sim));
+    sim.set_manual(0.3, 0.0);
+    settle(&mut sim, 0.5);
+    assert_eq!(force(&sim), 0.0);
+}
+
+#[test]
+fn an_outside_program_tidies_up_and_squeezes_as_hard_as_it_says() {
+    let mut sim = household(51, [1.4, 1.2, 0.3]);
+    sim.use_own(Some(&["tidy"])).unwrap();
+    let info = sim.own_info();
+    // It has to measure them.
+    assert!(info["items"][0]["size_m"].is_null(), "{info}");
+    let force = &info["gripper"]["force_n"];
+    let place = sim.to_map(3.3, 1.0);
+    assert!(sim.tidy_up(place, Some(&["can".into(), "ball".into()])));
+    let step = |sim: &mut Sim, answer: serde_json::Value| {
+        for _ in 0..sim.steps_to_scan() {
+            sim.step();
+        }
+        let (info, _) = sim.own_frame().unwrap();
+        sim.own_reply(reply(answer))
+            .map(|()| serde_json::from_str::<serde_json::Value>(&info).unwrap())
+    };
+    let info = step(&mut sim, serde_json::json!({"grip_force_n": 6.0})).unwrap();
+    assert_eq!(info["task"], "tidy");
+    assert_eq!(info["items"], serde_json::json!(["can", "ball"]));
+    assert!((info["place"][0].as_f64().unwrap() - place[0]).abs() < 1e-6);
+    // Level, and then down with the fingers closing across one way only.
+    let info = step(
+        &mut sim,
+        serde_json::json!({"hand": [0.55, 0, 0.6], "pitch": 0.0}),
+    )
+    .unwrap();
+    assert_eq!(info["gripper"]["force_n"], 6.0);
+    let q = sim.robot.arm_goal();
+    assert!((q[1] + q[2] + q[3]).abs() < 1e-3, "{q:?}");
+    let mut across = |closing: f64| {
+        step(
+            &mut sim,
+            serde_json::json!({"hand": [0.55, 0, 0.6], "closing": closing}),
+        )
+        .unwrap();
+        sim.robot.arm_goal()[4]
+    };
+    let turned = across(0.2) - across(0.2 + std::f64::consts::FRAC_PI_2);
+    assert!((turned.abs() - std::f32::consts::FRAC_PI_2).abs() < 1e-3);
+    let both = serde_json::json!({"hand": [0.55, 0, 0.6], "closing": 0.0, "pitch": 0.0});
+    assert!(step(&mut sim, both).is_err());
+    // No harder than the fingers can.
+    step(&mut sim, serde_json::json!({"grip_force_n": 500.0})).unwrap();
+    assert_eq!(sim.robot.grip_force() as f64, force[1].as_f64().unwrap());
+    step(&mut sim, serde_json::json!({"status": "done"})).unwrap();
+    assert_eq!(sim.status().job.unwrap().stage, Stage::Done);
+}
+
+#[test]
+fn the_map_stays_where_it_is_on_a_long_run() {
+    // Carrying things through the same rooms, most scans show what is on the map already.
+    let off = std::thread::scope(|scope| {
+        let runs = [3, 9].map(|seed| {
+            scope.spawn(move || {
+                let mut sim = household(seed, [1.4, 1.2, 0.3]);
+                let place = sim.to_map(3.3, 1.0);
+                assert!(sim.tidy_up(place, None));
+                settle(&mut sim, 300.0);
+                let mut off = 0.0;
+                for _ in 0..100 {
+                    settle(&mut sim, 1.0);
+                    off += sim.status().slam_error_m / 100.0;
+                }
+                off
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    assert!(off.iter().all(|off| *off < 0.06), "{off:.3?} m off");
+}

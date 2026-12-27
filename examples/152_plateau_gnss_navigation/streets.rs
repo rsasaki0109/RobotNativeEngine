@@ -2,30 +2,16 @@
 //! behind curbs and paved in tiles, white edge lines, tactile paving and
 //! zebra crossings where the roads enter their intersections.
 //!
-//! PLATEAU's LOD1 road areas (`tran`) run from building line to building
-//! line, sidewalks included, without saying where the carriageway is. They
-//! are rasterized at `CELL_M`; the distance of every raster node from the
-//! nearest point outside the roads then places the sidewalks: the outer
-//! `SIDEWALK_M` of every road at least `WIDE_ROAD_M` wide. Marching squares
-//! turn the raster back into smooth curbs and lines.
+//! `roads.rs` says where they are, on a raster; marching squares turn it
+//! back into smooth curbs and lines.
 
 use crate::plateau::{Cover, Finish, PlateauCity, Scenery, Solid};
 use crate::render::{linear, p, SolidMesh};
+use crate::roads::{Streets, SIDEWALK_M};
 use rne_math::Vec3;
 use rne_render::{ImageFrame, RenderSceneItem};
-use std::collections::VecDeque;
 use std::sync::Arc;
 
-/// A point or direction in the ENU plane.
-type Point = (f64, f64);
-
-/// Raster spacing, meters.
-const CELL_M: f64 = 0.5;
-/// Sidewalk width, meters.
-const SIDEWALK_M: f64 = 3.0;
-/// Roads narrower than this (building line to building line) have no
-/// raised sidewalks, only painted edge lines, meters.
-const WIDE_ROAD_M: f64 = 10.0;
 /// Curb height (the sidewalk above the carriageway), meters.
 const CURB_M: f64 = 0.15;
 /// The carriageway's surface relative to the terrain, meters.
@@ -34,83 +20,7 @@ pub(crate) const ROAD_LIFT_M: f64 = -0.04;
 pub(crate) const ASPHALT_TILE_M: f64 = 16.0;
 const PAVING_TILE_M: f64 = 4.8;
 
-/// The rasterized road areas.
-pub(crate) struct Streets {
-    origin: (f64, f64),
-    nx: usize,
-    ny: usize,
-    road: Vec<bool>,
-    /// Distance from the nearest point outside the roads, meters.
-    distance: Vec<f32>,
-    wide: Vec<bool>,
-    /// Distance from the nearest intersection, meters.
-    from_junction: Vec<f32>,
-}
-
 impl Streets {
-    /// Rasterizes the city's roads over a rectangle (ENU x0, y0, x1, y1).
-    pub(crate) fn new(city: &PlateauCity, bounds: [f64; 4]) -> Self {
-        let [x0, y0, x1, y1] = bounds;
-        let nx = ((x1 - x0) / CELL_M) as usize + 1;
-        let ny = ((y1 - y0) / CELL_M) as usize + 1;
-        let road = rasterize(city.roads.iter(), (x0, y0), nx, ny);
-        let junction = rasterize(city.junctions.iter().flatten(), (x0, y0), nx, ny);
-        let outside_junctions: Vec<bool> = junction.iter().map(|&j| !j).collect();
-        let from_junction = distance_outside(&outside_junctions, nx, ny);
-        // Close the slivers between neighbouring road polygons.
-        let road = erode(&dilate(&road, nx, ny), nx, ny);
-        let distance = distance_outside(&road, nx, ny);
-        let half_width = (WIDE_ROAD_M / 2.0) as f32;
-        let reach = (WIDE_ROAD_M / CELL_M) as usize;
-        let wide = max_filter(&distance, nx, ny, reach)
-            .iter()
-            .map(|&d| d >= half_width)
-            .collect();
-        Self {
-            origin: (x0, y0),
-            nx,
-            ny,
-            road,
-            distance,
-            wide,
-            from_junction,
-        }
-    }
-
-    /// Whether a node is on a road, its distance from outside the roads,
-    /// whether the road is wide and its distance from an intersection.
-    fn at(&self, i: usize, j: usize) -> (bool, f64, bool, f64) {
-        let k = j * self.nx + i;
-        (
-            self.road[k],
-            f64::from(self.distance[k]),
-            self.wide[k],
-            f64::from(self.from_junction[k]),
-        )
-    }
-
-    fn node(&self, i: usize, j: usize) -> (f64, f64) {
-        (
-            self.origin.0 + i as f64 * CELL_M,
-            self.origin.1 + j as f64 * CELL_M,
-        )
-    }
-
-    fn nearest(&self, x: f64, y: f64) -> Option<(usize, usize)> {
-        let i = ((x - self.origin.0) / CELL_M).round();
-        let j = ((y - self.origin.1) / CELL_M).round();
-        (i >= 0.0 && j >= 0.0 && (i as usize) < self.nx && (j as usize) < self.ny)
-            .then_some((i as usize, j as usize))
-    }
-
-    /// Whether a point is on a raised sidewalk.
-    fn on_sidewalk(&self, x: f64, y: f64) -> bool {
-        self.nearest(x, y).is_some_and(|(i, j)| {
-            let (road, d, wide, _) = self.at(i, j);
-            road && wide && d < SIDEWALK_M
-        })
-    }
-
     /// How far above the terrain the street surface is at a point, meters:
     /// people and the robot stand on it.
     pub(crate) fn surface_m(&self, x: f64, y: f64) -> f64 {
@@ -191,75 +101,6 @@ impl Streets {
             }
         }
     }
-}
-
-/// Marks the raster nodes inside the triangles.
-fn rasterize<'a>(
-    triangles: impl Iterator<Item = &'a [Vec3; 3]>,
-    (x0, y0): (f64, f64),
-    nx: usize,
-    ny: usize,
-) -> Vec<bool> {
-    let mut inside = vec![false; nx * ny];
-    for &[a, b, c] in triangles {
-        let lo = |v: f64, o: f64| ((v - o) / CELL_M).floor().max(0.0) as usize;
-        let (i0, i1) = (
-            lo(a.x.min(b.x).min(c.x), x0),
-            (lo(a.x.max(b.x).max(c.x), x0) + 2).min(nx),
-        );
-        let (j0, j1) = (
-            lo(a.y.min(b.y).min(c.y), y0),
-            (lo(a.y.max(b.y).max(c.y), y0) + 2).min(ny),
-        );
-        let edge =
-            |p: Vec3, q: Vec3, x: f64, y: f64| (q.x - p.x) * (y - p.y) - (q.y - p.y) * (x - p.x);
-        for j in j0..j1 {
-            for i in i0..i1 {
-                let (x, y) = (x0 + i as f64 * CELL_M, y0 + j as f64 * CELL_M);
-                let (u, v, w) = (edge(a, b, x, y), edge(b, c, x, y), edge(c, a, x, y));
-                if (u >= 0.0 && v >= 0.0 && w >= 0.0) || (u <= 0.0 && v <= 0.0 && w <= 0.0) {
-                    inside[j * nx + i] = true;
-                }
-            }
-        }
-    }
-    inside
-}
-
-/// The outline edges of a polygon's triangles, each with the outward
-/// normal (ENU, unit).
-fn outline(triangles: &[[Vec3; 3]]) -> Vec<(Point, Point, Point)> {
-    let key = |v: Vec3| ((v.x * 1000.0).round() as i64, (v.y * 1000.0).round() as i64);
-    let mut count = std::collections::HashMap::new();
-    for t in triangles {
-        for k in 0..3 {
-            let (a, b) = (key(t[k]), key(t[(k + 1) % 3]));
-            *count
-                .entry(if a < b { (a, b) } else { (b, a) })
-                .or_insert(0) += 1;
-        }
-    }
-    let mut edges = Vec::new();
-    for t in triangles {
-        for k in 0..3 {
-            let (a, b, c) = (t[k], t[(k + 1) % 3], t[(k + 2) % 3]);
-            let (ka, kb) = (key(a), key(b));
-            if count[&if ka < kb { (ka, kb) } else { (kb, ka) }] != 1 {
-                continue;
-            }
-            let (dx, dy) = (b.x - a.x, b.y - a.y);
-            let length = dx.hypot(dy);
-            if length < 1.0e-3 {
-                continue;
-            }
-            let mut n = (-dy / length, dx / length);
-            if n.0 * (c.x - a.x) + n.1 * (c.y - a.y) > 0.0 {
-                n = (-n.0, -n.1);
-            }
-            edges.push(((a.x, a.y), (b.x, b.y), n));
-        }
-    }
-    edges
 }
 
 /// One marching-squares cell.
@@ -443,33 +284,9 @@ fn markings(city: &PlateauCity, streets: &Streets) -> [SolidMesh; 3] {
         |a, b| strip(&mut tactile, a, b, 0.3, |q| z(q.0, q.1, side_lift + 0.02)),
     );
 
-    // Zebra crossings across every wide road where it enters an
-    // intersection: 0.45 m bars along the traffic, 0.45 m apart, from 0.5 m
-    // to 4.5 m outside the intersection, over the carriageway only.
     let mut zebra = SolidMesh::default();
-    let carriageway = |q: (f64, f64)| {
-        streets.nearest(q.0, q.1).is_some_and(|(i, j)| {
-            let (road, d, wide, junction_m) = streets.at(i, j);
-            road && wide && d > SIDEWALK_M + 0.5 && junction_m > 0.0
-        })
-    };
-    for junction in city.junctions.iter() {
-        for (a, b, n) in outline(junction) {
-            let (dx, dy) = (b.0 - a.0, b.1 - a.1);
-            let length = dx.hypot(dy);
-            let t = (dx / length, dy / length);
-            let mut s = 0.225;
-            while s < length {
-                let c = (a.0 + t.0 * s, a.1 + t.1 * s);
-                let at = |k: f64| (c.0 + n.0 * k, c.1 + n.1 * k);
-                if carriageway(at(0.5)) && carriageway(at(2.5)) && carriageway(at(4.5)) {
-                    strip(&mut zebra, at(0.5), at(4.5), 0.45, |q| {
-                        z(q.0, q.1, ROAD_LIFT_M + 0.05)
-                    });
-                }
-                s += 0.9;
-            }
-        }
+    for &(a, b) in &streets.bars {
+        strip(&mut zebra, a, b, 0.45, |q| z(q.0, q.1, ROAD_LIFT_M + 0.05));
     }
 
     [lines, tactile, zebra]
@@ -552,124 +369,6 @@ fn strip(
     }
 }
 
-fn dilate(mask: &[bool], nx: usize, ny: usize) -> Vec<bool> {
-    let mut out = mask.to_vec();
-    for j in 0..ny {
-        for i in 0..nx {
-            if mask[j * nx + i] {
-                continue;
-            }
-            out[j * nx + i] = [(-1, 0), (1, 0), (0, -1), (0, 1)].iter().any(|&(di, dj)| {
-                let (a, b) = (i as i64 + di, j as i64 + dj);
-                a >= 0
-                    && b >= 0
-                    && (a as usize) < nx
-                    && (b as usize) < ny
-                    && mask[b as usize * nx + a as usize]
-            });
-        }
-    }
-    out
-}
-
-fn erode(mask: &[bool], nx: usize, ny: usize) -> Vec<bool> {
-    let inverted: Vec<bool> = mask.iter().map(|&m| !m).collect();
-    dilate(&inverted, nx, ny).iter().map(|&m| !m).collect()
-}
-
-/// Euclidean distance of every road node from the nearest point outside
-/// the roads (half a cell nearer than the nearest node outside), meters;
-/// zero outside.
-fn distance_outside(road: &[bool], nx: usize, ny: usize) -> Vec<f32> {
-    const FAR: f32 = 1.0e9;
-    let mut grid: Vec<f32> = road.iter().map(|&r| if r { FAR } else { 0.0 }).collect();
-    let mut line = vec![0.0_f32; nx.max(ny)];
-    let mut out = vec![0.0_f32; nx.max(ny)];
-    for j in 0..ny {
-        line[..nx].copy_from_slice(&grid[j * nx..(j + 1) * nx]);
-        squared_distance_1d(&line[..nx], &mut out[..nx]);
-        grid[j * nx..(j + 1) * nx].copy_from_slice(&out[..nx]);
-    }
-    for i in 0..nx {
-        for j in 0..ny {
-            line[j] = grid[j * nx + i];
-        }
-        squared_distance_1d(&line[..ny], &mut out[..ny]);
-        for j in 0..ny {
-            grid[j * nx + i] = out[j];
-        }
-    }
-    grid.iter()
-        .map(|&s| ((s.sqrt() - 0.5) * CELL_M as f32).max(0.0))
-        .collect()
-}
-
-/// Felzenszwalb and Huttenlocher's lower envelope of parabolas: `out[q]`
-/// is the minimum over p of `(q - p)^2 + f[p]`.
-fn squared_distance_1d(f: &[f32], out: &mut [f32]) {
-    let n = f.len();
-    let f: Vec<f64> = f.iter().map(|&v| f64::from(v)).collect();
-    let mut v = vec![0_usize; n];
-    let mut z = vec![0.0_f64; n + 1];
-    let mut k = 0;
-    z[0] = f64::NEG_INFINITY;
-    z[1] = f64::INFINITY;
-    let meet = |q: usize, p: usize| {
-        ((f[q] + (q * q) as f64) - (f[p] + (p * p) as f64)) / (2.0 * (q as f64 - p as f64))
-    };
-    for q in 1..n {
-        let mut s = meet(q, v[k]);
-        while s <= z[k] {
-            k -= 1;
-            s = meet(q, v[k]);
-        }
-        k += 1;
-        v[k] = q;
-        z[k] = s;
-        z[k + 1] = f64::INFINITY;
-    }
-    k = 0;
-    for (q, o) in out.iter_mut().enumerate() {
-        while z[k + 1] < q as f64 {
-            k += 1;
-        }
-        let d = q as f64 - v[k] as f64;
-        *o = (d * d + f[v[k]]) as f32;
-    }
-}
-
-/// The maximum over a square of `reach` nodes either side.
-fn max_filter(values: &[f32], nx: usize, ny: usize, reach: usize) -> Vec<f32> {
-    let run = |get: &dyn Fn(usize) -> f32, n: usize, put: &mut dyn FnMut(usize, f32)| {
-        let mut window: VecDeque<usize> = VecDeque::new();
-        let mut next = 0;
-        for q in 0..n {
-            while next < n && next <= q + reach {
-                while window.back().is_some_and(|&b| get(b) <= get(next)) {
-                    window.pop_back();
-                }
-                window.push_back(next);
-                next += 1;
-            }
-            while window.front().is_some_and(|&f| f + reach < q) {
-                window.pop_front();
-            }
-            put(q, window.front().map_or(0.0, |&f| get(f)));
-        }
-    };
-    let mut rows = vec![0.0_f32; nx * ny];
-    for j in 0..ny {
-        run(&|i| values[j * nx + i], nx, &mut |i, v| {
-            rows[j * nx + i] = v
-        });
-    }
-    let mut out = vec![0.0_f32; nx * ny];
-    for i in 0..nx {
-        run(&|j| rows[j * nx + i], ny, &mut |j, v| out[j * nx + i] = v);
-    }
-    out
-}
-
 /// A deterministic hash of a lattice point to [0, 1).
 pub(crate) fn hash(x: i64, y: i64, seed: u64) -> f64 {
     let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
@@ -682,7 +381,7 @@ pub(crate) fn hash(x: i64, y: i64, seed: u64) -> f64 {
 }
 
 /// Value noise with `period` lattice cells across a tile that repeats.
-fn noise(u: f64, v: f64, period: i64, seed: u64) -> f64 {
+pub(crate) fn noise(u: f64, v: f64, period: i64, seed: u64) -> f64 {
     let (x, y) = (u * period as f64, v * period as f64);
     let (i, j) = (x.floor() as i64, y.floor() as i64);
     let (fx, fy) = (x - i as f64, y - j as f64);
@@ -694,7 +393,7 @@ fn noise(u: f64, v: f64, period: i64, seed: u64) -> f64 {
     top * (1.0 - sy) + bottom * sy
 }
 
-fn to_srgb(rgb: [f64; 3]) -> [u8; 4] {
+pub(crate) fn to_srgb(rgb: [f64; 3]) -> [u8; 4] {
     let c = rgb.map(|v| v.round().clamp(0.0, 255.0) as u8);
     [c[0], c[1], c[2], 255]
 }
@@ -762,32 +461,6 @@ fn cover_texture(cover: Cover) -> ImageFrame {
                     [150.0 * t, 130.0 * t, 100.0 * t]
                 }
                 Cover::Concrete => unreachable!(),
-            };
-            rgba.extend(to_srgb(rgb));
-        }
-    }
-    ImageFrame::from_rgba8(size, size, rgba)
-}
-
-/// Leaf colours to pick from: greens on the left half, gold on the right,
-/// and one dark texel's worth for the shade inside a hedge.
-pub(crate) fn foliage() -> ImageFrame {
-    let size = 128_u32;
-    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
-    for y in 0..size {
-        for x in 0..size {
-            let (light, hue) = (
-                hash(i64::from(x / 2), i64::from(y / 2), 31),
-                hash(i64::from(x / 2), i64::from(y / 2), 32),
-            );
-            let t = 0.7 + 0.55 * light;
-            // The shader's v runs up: the shade's corner is the last rows.
-            let rgb = if x < 4 && y >= size - 4 {
-                [46.0, 66.0, 34.0]
-            } else if x < size / 2 {
-                [(62.0 + 38.0 * hue) * t, 98.0 * t, 44.0 * t]
-            } else {
-                [212.0 * t, (150.0 + 36.0 * hue) * t, 44.0 * t]
             };
             rgba.extend(to_srgb(rgb));
         }
@@ -897,68 +570,6 @@ fn finish_texture(finish: Finish) -> (f64, ImageFrame) {
     (tile, ImageFrame::from_rgba8(size, size, rgba))
 }
 
-/// Metres the window texture spans: four bays by four storeys.
-const WINDOWS_M: (f64, f64) = (13.6, 14.4);
-
-/// Adds an ENU triangle of a building without photos: walls take the
-/// window texture, anything lying flat its frame colour.
-pub(crate) fn wall(mesh: &mut SolidMesh, corners: [Vec3; 3], normal: Vec3) {
-    let h = normal.x.hypot(normal.y);
-    let uv = corners.map(|v| {
-        if h < 0.7 {
-            return [0.0, 0.0];
-        }
-        let along = (-normal.y * v.x + normal.x * v.y) / h;
-        [(along / WINDOWS_M.0) as f32, (v.z / WINDOWS_M.1) as f32]
-    });
-    mesh.textured(
-        corners.map(|v| p(v.x, v.y, v.z)),
-        p(normal.x, normal.y, normal.z),
-        uv,
-    );
-}
-
-/// Rows of windows, made up: PLATEAU has no photo of these walls. The
-/// texture's corner is wall.
-pub(crate) fn windows() -> Arc<ImageFrame> {
-    let size = 512_u32;
-    let bay = f64::from(size) / 4.0;
-    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
-    for y in 0..size {
-        for x in 0..size {
-            let (i, j) = ((f64::from(x) / bay).floor(), (f64::from(y) / bay).floor());
-            let (u, v) = (f64::from(x) / bay - i, f64::from(y) / bay - j);
-            let grain = noise(f64::from(x) / 512.0, f64::from(y) / 512.0, 64, 5) * 10.0;
-            let rgb = if !(0.1..0.9).contains(&u) || !(0.24..0.8).contains(&v) {
-                // Wall, a joint at each storey, a sill under each window.
-                let joint = if v < 0.03 { 26.0 } else { 0.0 };
-                let sill = if (0.8..0.84).contains(&v) && (0.08..0.92).contains(&u) {
-                    24.0
-                } else {
-                    0.0
-                };
-                [228.0, 226.0, 222.0].map(|c| c + grain - joint - sill)
-            } else if (u - 0.5).abs() < 0.012
-                || !(0.115..=0.885).contains(&u)
-                || !(0.255..=0.785).contains(&v)
-            {
-                [120.0, 122.0, 126.0]
-            } else {
-                // Glass: the sky toward the top, some blinds drawn.
-                let pane = hash(i as i64 * 2 + i64::from(u > 0.5), j as i64, 21);
-                let sky = 1.0 - (v - 0.24) / 0.56;
-                if pane < 0.25 && sky > 0.35 + pane {
-                    [176.0, 174.0, 166.0]
-                } else {
-                    [38.0, 48.0, 60.0].map(|c| c + 46.0 * sky + 22.0 * pane)
-                }
-            };
-            rgba.extend(to_srgb(rgb));
-        }
-    }
-    Arc::new(ImageFrame::from_rgba8(size, size, rgba))
-}
-
 /// Texture coordinates of an ENU point on a surface with normal `n`, in
 /// tiles of `tile` metres: walls run along their length and up, slopes
 /// along the contour and down, flat surfaces east and north.
@@ -1060,58 +671,4 @@ fn paving(size: u32, blocks: u32, base: [u8; 3], seed: u64) -> ImageFrame {
         }
     }
     ImageFrame::from_rgba8(size, size, rgba)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn distance_transform_is_euclidean() {
-        // A 9 x 9 road with one node outside it at its centre.
-        let (nx, ny) = (9, 9);
-        let mut road = vec![true; nx * ny];
-        road[4 * nx + 4] = false;
-        let d = distance_outside(&road, nx, ny);
-        let expect = |i: usize, j: usize| {
-            let r = ((i as f64 - 4.0).powi(2) + (j as f64 - 4.0).powi(2)).sqrt();
-            ((r - 0.5) * CELL_M).max(0.0)
-        };
-        for j in 0..ny {
-            for i in 0..nx {
-                assert!((f64::from(d[j * nx + i]) - expect(i, j)).abs() < 1.0e-5);
-            }
-        }
-    }
-
-    #[test]
-    fn outline_skips_shared_edges_and_points_outward() {
-        // A unit square from two triangles: four outline edges.
-        let v = |x: f64, y: f64| Vec3::new(x, y, 0.0);
-        let square = [
-            [v(0.0, 0.0), v(1.0, 0.0), v(1.0, 1.0)],
-            [v(0.0, 0.0), v(1.0, 1.0), v(0.0, 1.0)],
-        ];
-        let edges = outline(&square);
-        assert_eq!(edges.len(), 4);
-        for (a, b, n) in edges {
-            let mid = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
-            // Outward: away from the centre.
-            assert!(n.0 * (mid.0 - 0.5) + n.1 * (mid.1 - 0.5) > 0.0);
-        }
-    }
-
-    #[test]
-    fn max_filter_spreads_a_peak() {
-        let (nx, ny) = (7, 5);
-        let mut values = vec![0.0; nx * ny];
-        values[2 * nx + 3] = 1.0;
-        let out = max_filter(&values, nx, ny, 1);
-        for j in 0..ny {
-            for i in 0..nx {
-                let inside = (2..=4).contains(&i) && (1..=3).contains(&j);
-                assert_eq!(out[j * nx + i], if inside { 1.0 } else { 0.0 });
-            }
-        }
-    }
 }

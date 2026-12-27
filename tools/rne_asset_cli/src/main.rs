@@ -1,9 +1,12 @@
 //! Command-line tools for RNE scene and robot assets.
 
 mod frontend_transport;
+mod joint_meter;
+mod project;
 
 use anyhow::{Context as _, Result};
 use clap::{Parser, Subcommand};
+use joint_meter::JointMeter;
 use rne_assets::{
     inspect_asset, load_run_manifest, load_scene_bundle, smoke_spawn_scene, spawn_scene_bundle,
     validate_asset, AssetHotReloader, RunControllerKind, RunJointTrajectory, RunPhysicsBackend,
@@ -30,7 +33,7 @@ use rne_openscenario::{
 };
 use rne_physics::{
     hash_physics_state, require_capabilities, ContactEvent, PhysicsBackend, PhysicsCapability,
-    PhysicsError, PhysicsWorldDesc, PhysicsWorldId,
+    PhysicsError, PhysicsWorldDesc, PhysicsWorldId, RaycastHit, RaycastQuery,
 };
 use rne_physics_analytic::AnalyticBackend;
 use rne_physics_rapier::{step_physics, RapierBackend};
@@ -128,7 +131,7 @@ fn parse_run_sensor_kind(text: &str) -> Result<RunSensorKind, String> {
 #[command(
     name = "rne-asset",
     version,
-    about = "Validate, simulate, and watch RNE asset files"
+    about = "Start RNE projects; validate, simulate, and watch their asset files"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -137,6 +140,17 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
+    /// Start a project, from your own URDF and environment or a starter robot.
+    New(project::NewArgs),
+    /// Simulate a scene for a second and report models that break.
+    Check {
+        /// Scene asset path.
+        path: PathBuf,
+    },
+    /// Draw a scene or a run to a PNG on the CPU.
+    Preview(project::PreviewArgs),
+    /// Copy an environment mesh into a scene as a solid object.
+    AddEnvironment(project::AddEnvironmentArgs),
     /// Parse and validate a `.rne.scene.toml` or `.rne.robot.toml` file.
     Validate {
         /// Scene or robot asset path.
@@ -377,6 +391,10 @@ enum FailureCapsuleCommand {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Commands::New(args) => project::new_command(&args),
+        Commands::Check { path } => project::check_command(&path),
+        Commands::Preview(args) => project::preview_command(&args),
+        Commands::AddEnvironment(args) => project::add_environment_command(&args),
         Commands::Validate { path, spawn } => validate_command(&path, spawn),
         Commands::Inspect { path } => inspect_command(&path),
         Commands::Simulate {
@@ -515,7 +533,7 @@ fn validate_command(path: &Path, spawn: bool) -> Result<()> {
             );
         }
     }
-    Ok(())
+    project::warn_unused_keys(path)
 }
 
 fn inspect_command(path: &Path) -> Result<()> {
@@ -570,6 +588,26 @@ struct PluginControllerConfig {
 }
 
 impl PluginControllerConfig {
+    /// Reads the plugin settings of the manifest at `path`, if it runs a plugin.
+    fn from_manifest(path: &Path, manifest: &rne_assets::RunManifest) -> Option<Self> {
+        let controller = &manifest.controller;
+        (controller.kind == RunControllerKind::Plugin).then(|| Self {
+            joint: controller.joint.clone(),
+            target_rad: controller.target_rad,
+            gain: controller.gain,
+            max_velocity_rad_s: controller.max_velocity_rad_s,
+            library: controller
+                .library
+                .as_deref()
+                .map(|library| manifest.resolve_output_path(path, library)),
+            plugin_paths: controller
+                .plugin_paths
+                .iter()
+                .map(|search_path| manifest.resolve_output_path(path, search_path))
+                .collect(),
+        })
+    }
+
     /// Builds the concrete controller plugin (the policy callback boundary).
     ///
     /// With [`Self::library`] set, the plugin is loaded directly from the
@@ -578,6 +616,12 @@ impl PluginControllerConfig {
     /// built-in [`VelocityServoController`] is used.
     fn build(&self) -> Result<Box<dyn ControllerPlugin>> {
         if let Some(library) = &self.library {
+            anyhow::ensure!(
+                library.is_file(),
+                "controller library {} was not found; build the plugin first, and check the file \
+                 name, which differs between Linux, macOS and Windows",
+                library.display()
+            );
             rne_plugin::load_controller_library(
                 library,
                 &self.joint,
@@ -714,64 +758,13 @@ fn run_manifest_command(
         return run_scenario_manifest(path, &manifest, scenario, None, replay_out_override);
     }
     let scene_path = manifest.resolve_scene_path(path);
-    let (action, replay_controller) = match manifest.controller.kind {
-        RunControllerKind::None => (
-            ReplayAction::differential_drive(0.0),
-            ArtifactControllerKind::None,
-        ),
-        RunControllerKind::DifferentialDrive => (
-            ReplayAction::differential_drive(manifest.controller.wheel_velocity_rad_s),
-            ArtifactControllerKind::DifferentialDrive,
-        ),
-        RunControllerKind::JointVelocity => (
-            ReplayAction::joint_velocity(
-                manifest.controller.joint.clone(),
-                manifest.controller.velocity_rad_s,
-            ),
-            ArtifactControllerKind::JointVelocity,
-        ),
-        RunControllerKind::JointEffort => (
-            ReplayAction::joint_effort(
-                manifest.controller.joint.clone(),
-                manifest.controller.effort_nm,
-            ),
-            ArtifactControllerKind::JointEffort,
-        ),
-        RunControllerKind::JointTrajectory => (
-            ReplayAction::differential_drive(0.0),
-            ArtifactControllerKind::JointTrajectory,
-        ),
-        RunControllerKind::Plugin => (
-            ReplayAction::differential_drive(0.0),
-            ArtifactControllerKind::Plugin,
-        ),
-    };
+    let (action, replay_controller) = manifest_action(&manifest);
     let trajectories = if manifest.controller.kind == RunControllerKind::JointTrajectory {
         manifest.controller.joint_trajectories.clone()
     } else {
         Vec::new()
     };
-    let plugin = if manifest.controller.kind == RunControllerKind::Plugin {
-        Some(PluginControllerConfig {
-            joint: manifest.controller.joint.clone(),
-            target_rad: manifest.controller.target_rad,
-            gain: manifest.controller.gain,
-            max_velocity_rad_s: manifest.controller.max_velocity_rad_s,
-            library: manifest
-                .controller
-                .library
-                .as_deref()
-                .map(|library| manifest.resolve_output_path(path, library)),
-            plugin_paths: manifest
-                .controller
-                .plugin_paths
-                .iter()
-                .map(|search_path| manifest.resolve_output_path(path, search_path))
-                .collect(),
-        })
-    } else {
-        None
-    };
+    let plugin = PluginControllerConfig::from_manifest(path, &manifest);
     let replay_out = match replay_out_override {
         Some(override_path) => Some(override_path.to_path_buf()),
         None => manifest
@@ -846,6 +839,44 @@ fn run_manifest_command(
         run_simulation(&scene_path, options, Some(&mut control), Some(&publisher))
     } else {
         run_simulation(&scene_path, options, None, None)
+    }
+}
+
+/// The constant action a manifest's controller commands, and its replay label.
+///
+/// Trajectory and plugin controllers compute their action every step instead.
+fn manifest_action(manifest: &rne_assets::RunManifest) -> (ReplayAction, ArtifactControllerKind) {
+    match manifest.controller.kind {
+        RunControllerKind::None => (
+            ReplayAction::differential_drive(0.0),
+            ArtifactControllerKind::None,
+        ),
+        RunControllerKind::DifferentialDrive => (
+            ReplayAction::differential_drive(manifest.controller.wheel_velocity_rad_s),
+            ArtifactControllerKind::DifferentialDrive,
+        ),
+        RunControllerKind::JointVelocity => (
+            ReplayAction::joint_velocity(
+                manifest.controller.joint.clone(),
+                manifest.controller.velocity_rad_s,
+            ),
+            ArtifactControllerKind::JointVelocity,
+        ),
+        RunControllerKind::JointEffort => (
+            ReplayAction::joint_effort(
+                manifest.controller.joint.clone(),
+                manifest.controller.effort_nm,
+            ),
+            ArtifactControllerKind::JointEffort,
+        ),
+        RunControllerKind::JointTrajectory => (
+            ReplayAction::differential_drive(0.0),
+            ArtifactControllerKind::JointTrajectory,
+        ),
+        RunControllerKind::Plugin => (
+            ReplayAction::differential_drive(0.0),
+            ArtifactControllerKind::Plugin,
+        ),
     }
 }
 
@@ -926,6 +957,17 @@ impl RunnerBackend {
         match self {
             Self::Rapier(backend) => backend.contacts(physics_world),
             Self::Analytic(backend) => backend.contacts(physics_world),
+        }
+    }
+
+    fn raycast(
+        &self,
+        physics_world: PhysicsWorldId,
+        query: RaycastQuery,
+    ) -> Result<Vec<RaycastHit>, PhysicsError> {
+        match self {
+            Self::Rapier(backend) => backend.raycast(physics_world, query),
+            Self::Analytic(backend) => backend.raycast(physics_world, query),
         }
     }
 
@@ -1921,6 +1963,14 @@ struct EpisodeSetup {
     controller_robots: Vec<(String, rne_ecs::Entity)>,
     seed: u64,
     robot_count: usize,
+    lidar_mounts: Vec<rne_ai::LidarMount>,
+}
+
+impl EpisodeSetup {
+    /// Moves sensors to where their robots are now. Call after each physics step.
+    fn sync_sensor_mounts(&mut self) {
+        rne_ai::sync_lidar_mounts(&mut self.world, &self.lidar_mounts);
+    }
 }
 
 /// Loads, spawns, and synchronizes the episode's initial world state.
@@ -1971,6 +2021,7 @@ fn build_episode_setup(
         controller_robots,
         seed,
         robot_count: spawned.robots.len(),
+        lidar_mounts: rne_ai::lidar_mounts_from_spawned(&spawned.lidar_mounts),
     })
 }
 
@@ -2064,33 +2115,15 @@ fn simulate_scene_with_snapshot_options(
         .map(|(robot_id, _)| robot_id.clone())
         .collect::<Vec<_>>();
     let mut scheduler = plugin
-        .map(|plugin| {
-            let mut scheduler = ControllerScheduler::new();
-            scheduler.register("manifest_controller", plugin, controller_robot_ids.clone())?;
-            Ok::<_, rne_plugin::ControllerScheduleError>(scheduler)
-        })
-        .transpose()
-        .context("register controller plugin")?;
-    if let Some(scheduler) = scheduler.as_mut() {
-        let initialize = scheduler.configure().and_then(|()| {
-            scheduler.activate(ControllerResetContext {
-                episode: 0,
-                seed: setup.seed,
-                step: 0,
-                sim_time_ticks: 0,
-            })
-        });
-        if let Err(error) = initialize {
-            let _ = scheduler.shutdown();
-            return Err(error).context("initialize controller plugin");
-        }
-    }
+        .map(|plugin| start_controller(plugin, controller_robot_ids.clone(), setup.seed))
+        .transpose()?;
     let mut episode = 0_u64;
     let run_result = (|| -> Result<SimulationRun> {
         'episode: loop {
             let dt = SimDuration::from_hertz(Hertz::new(hz));
             let mut sim_time = SimTime::ZERO;
             let mut command_buffer = ActuatorCommandBuffer::new();
+            let mut joint_meter = JointMeter::default();
             let mut data_bus = InMemoryDataBus::with_capacity_per_stream(
                 RUNNER_DATA_BUS_RETAINED_FRAMES_PER_STREAM,
             )
@@ -2145,7 +2178,8 @@ fn simulate_scene_with_snapshot_options(
                 } else if !trajectories.is_empty() {
                     interpolate_joint_positions(trajectories, sim_time.as_seconds().value())
                 } else if let Some(scheduler) = scheduler.as_mut() {
-                    plugin_controller_action(scheduler, &setup, step, sim_time)?
+                    joint_meter.measure(&setup, dt.as_seconds().value());
+                    plugin_controller_action(scheduler, &setup, &joint_meter, step, sim_time)?
                 } else {
                     action.clone()
                 };
@@ -2164,6 +2198,7 @@ fn simulate_scene_with_snapshot_options(
                     .step(&mut setup.world, setup.physics_world, dt)
                     .map_err(|error| anyhow::anyhow!("physics step: {error}"))?;
                 sim_time = sim_time + dt;
+                setup.sync_sensor_mounts();
                 sample_sensors_for(
                     &setup.backend,
                     &mut setup.world,
@@ -2420,19 +2455,55 @@ fn sample_trajectory(waypoints: &[RunTrajectoryWaypoint], t_s: f64) -> f64 {
     unreachable!("t_s is clamped between the first and last waypoints")
 }
 
+/// Registers a controller plugin and brings it to its first step.
+fn start_controller(
+    plugin: Box<dyn ControllerPlugin>,
+    robot_ids: Vec<String>,
+    seed: u64,
+) -> Result<ControllerScheduler> {
+    let mut scheduler = ControllerScheduler::new();
+    scheduler
+        .register("manifest_controller", plugin, robot_ids)
+        .context("register controller plugin")?;
+    let initialize = scheduler.configure().and_then(|()| {
+        scheduler.activate(ControllerResetContext {
+            episode: 0,
+            seed,
+            step: 0,
+            sim_time_ticks: 0,
+        })
+    });
+    if let Err(error) = initialize {
+        let _ = scheduler.shutdown();
+        return Err(error).context("initialize controller plugin");
+    }
+    Ok(scheduler)
+}
+
 /// Invokes the controller scheduler on a canonical robot-scoped observation.
 fn plugin_controller_action(
     scheduler: &mut ControllerScheduler,
     setup: &EpisodeSetup,
+    joint_meter: &JointMeter,
     step: u64,
     sim_time: SimTime,
 ) -> Result<ReplayAction> {
-    let observation =
-        capture_controller_observation(&setup.world, &setup.controller_robots, step, sim_time)?;
+    let observation = capture_controller_observation(
+        &setup.world,
+        &setup.controller_robots,
+        joint_meter,
+        step,
+        sim_time,
+    )?;
     let action = scheduler
         .step(&observation)
         .context("step controller plugin")?;
-    controller_replay_action(action)
+    controller_replay_action(action).with_context(|| {
+        format!(
+            "does `joint` in the run file name a joint of the scene? It has {}",
+            joint_names(&setup.world, None)
+        )
+    })
 }
 
 fn controller_replay_action(action: ControllerActionFrame) -> Result<ReplayAction> {
@@ -2460,6 +2531,7 @@ fn controller_replay_action(action: ControllerActionFrame) -> Result<ReplayActio
 fn capture_controller_observation(
     world: &World,
     controller_robots: &[(String, rne_ecs::Entity)],
+    joint_meter: &JointMeter,
     step: u64,
     sim_time: SimTime,
 ) -> Result<ControllerObservationFrame> {
@@ -2483,10 +2555,13 @@ fn capture_controller_observation(
                     return None;
                 }
                 let name = world.get::<Name>(entity)?;
+                let (position, velocity) = joint_meter
+                    .state(entity)
+                    .unwrap_or((joint.position, joint.velocity));
                 Some(ControllerJointObservation::position_velocity(
                     name.0.clone(),
-                    joint.position,
-                    joint.velocity,
+                    position,
+                    velocity,
                 ))
             })
             .collect::<Vec<_>>();
@@ -2635,14 +2710,33 @@ fn robot_named_joint_entity(
     joints.sort_unstable();
     anyhow::ensure!(
         joints.len() == 1,
-        "expected one joint named `{joint_name}` on controller robot `{robot_id}`, found {}",
-        joints.len()
+        "expected one joint named `{joint_name}` on controller robot `{robot_id}`, found {}; it has {}",
+        joints.len(),
+        joint_names(world, Some(robot))
     );
     anyhow::ensure!(
         world.get::<Actuator>(joints[0]).is_some(),
         "joint `{joint_name}` on robot `{robot_id}` has no actuator; enable URDF articulation for this scene"
     );
     Ok(joints[0])
+}
+
+/// Lists the joints that commands can move, on one robot or on all.
+fn joint_names(world: &World, robot: Option<rne_ecs::Entity>) -> String {
+    let names: std::collections::BTreeSet<_> = world
+        .iter_entities()
+        .filter_map(|entity_ref| {
+            let joint = world.get::<Joint>(entity_ref.id())?;
+            (joint.kind != JointKind::Fixed && robot.is_none_or(|robot| joint.robot == robot))
+                .then(|| world.get::<Name>(entity_ref.id()))
+                .flatten()
+                .map(|name| name.0.as_str())
+        })
+        .collect();
+    if names.is_empty() {
+        return "none".to_owned();
+    }
+    names.into_iter().collect::<Vec<_>>().join(", ")
 }
 
 fn named_joint_entities(world: &World, name: &str) -> Result<Vec<rne_ecs::Entity>> {
@@ -2660,7 +2754,8 @@ fn named_joint_entities(world: &World, name: &str) -> Result<Vec<rne_ecs::Entity
     joints.sort_unstable();
     anyhow::ensure!(
         !joints.is_empty(),
-        "no ECS joint named `{name}` exists in the scene"
+        "the scene has no joint named `{name}`; it has {}",
+        joint_names(world, None)
     );
     for joint in &joints {
         anyhow::ensure!(
@@ -3726,8 +3821,8 @@ mod tests {
         interpolate_joint_positions, parse_control_line, plugin_command, replay_command,
         replay_input_digest, replay_scenario_command, run_manifest_command,
         runner_status_line_with_limit, simulate_scene, simulate_scene_with_action_schedule,
-        stable_co_sim_hash, sumo_net_command, verify_physics_requirements, LiveSnapshotOptions,
-        PluginCommand, PluginControllerConfig, ScenarioReplayArtifact,
+        stable_co_sim_hash, sumo_net_command, verify_physics_requirements, JointMeter,
+        LiveSnapshotOptions, PluginCommand, PluginControllerConfig, ScenarioReplayArtifact,
     };
     use rne_assets::{
         load_scene_bundle, spawn_scene_bundle, RunPhysicsBackend, RunPhysicsCapability,
@@ -3924,6 +4019,23 @@ mod tests {
             "subscribed lidar payloads must be recorded"
         );
         assert_eq!(payloads[0].kind, "lidar");
+        // The wall is parallel to the robot's path, so the point one ray meets on it
+        // moves along with the robot.
+        let mut hits_x_m = artifact.frames.iter().flat_map(|frame| {
+            frame.observation.sensor_payloads.iter().map(|payload| {
+                let rne_log::ReplaySensorPayloadData::Lidar(cloud) = &payload.data else {
+                    panic!("lidar payload");
+                };
+                let ray = cloud.ray_indices.iter().position(|ray| *ray == 90);
+                cloud.points_m[ray.expect("the ray toward the wall")].x
+            })
+        });
+        let first = hits_x_m.next().expect("first scan");
+        let last = hits_x_m.last().expect("last scan");
+        assert!(
+            last - first > 0.5,
+            "the scan stayed behind: {first} to {last}"
+        );
         replay_command(&replay_path).expect("replay lidar payload artifact");
     }
 
@@ -4778,9 +4890,14 @@ mod tests {
             world.get_mut::<Joint>(joint).expect("joint").position = 0.5;
         }
 
-        let observation =
-            capture_controller_observation(&world, &controller_robots, 0, SimTime::ZERO)
-                .expect("capture controller observation");
+        let observation = capture_controller_observation(
+            &world,
+            &controller_robots,
+            &JointMeter::default(),
+            0,
+            SimTime::ZERO,
+        )
+        .expect("capture controller observation");
         let mut scheduler = ControllerScheduler::new();
         scheduler
             .register(

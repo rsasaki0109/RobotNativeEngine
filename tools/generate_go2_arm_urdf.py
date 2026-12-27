@@ -2,7 +2,7 @@
 """Generate assets/robots/go2_description/go2_arm.rne.urdf.
 
 Appends a generic 5-DOF arm with a two-finger parallel gripper to the welded
-Go2's URDF (go2_description.rne.urdf): yaw, shoulder pitch, elbow pitch, wrist
+Go2's URDF (go2_description.rne.visual.urdf): yaw, shoulder pitch, elbow pitch, wrist
 pitch, wrist roll, and two prismatic fingers. It is not a specific product;
 sizes and masses are chosen for a Go2-scale manipulator (1.46 kg in all) that can
 reach a door knob 0.6 m above the floor and turn it.
@@ -13,7 +13,7 @@ reach a door knob 0.6 m above the floor and turn it.
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "assets/robots/go2_description/go2_description.rne.urdf"
+SOURCE = ROOT / "assets/robots/go2_description/go2_description.rne.visual.urdf"
 OUTPUT = ROOT / "assets/robots/go2_description/go2_arm.rne.urdf"
 
 UPPER_M = 0.28

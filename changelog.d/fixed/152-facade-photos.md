@@ -1,1 +1,0 @@
-- Example 152: the 3D render put other buildings' photos on the PLATEAU buildings, because it read its photo atlas upside down. Each wall now shows its own photo. Only pictures were affected, no measurements.

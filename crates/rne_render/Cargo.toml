@@ -17,6 +17,7 @@ image = { workspace = true }
 rne_core = { workspace = true }
 rne_math = { workspace = true }
 rne_world = { workspace = true }
+roxmltree = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
@@ -26,3 +27,4 @@ tobj = { workspace = true }
 
 [dev-dependencies]
 approx = "0.5"
+tempfile = "3"
