@@ -333,6 +333,13 @@ fn keep_apart(sim: &mut UrdfSceneSim) {
     }
 }
 
+/// Every imported joint has a motor that holds it still; the drawers' let go.
+fn free_drawers(sim: &mut UrdfSceneSim) {
+    for drawer in DRAWERS {
+        assert!(sim.configure_named_position_motor(drawer, 0.0, 0.0, 1.0e-9));
+    }
+}
+
 impl Arm {
     /// Loads a room, the feet about `start`; the knees are a little bent.
     pub(crate) fn load(scene: &Path, room: &Room, seed: u64) -> Self {
@@ -344,10 +351,7 @@ impl Arm {
         .expect("load the room");
         assert!(sim.set_contact_softness(120.0, 5.0));
         keep_apart(&mut sim);
-        for drawer in DRAWERS {
-            // Every imported joint has a motor that holds it still.
-            assert!(sim.configure_named_position_motor(drawer, 0.0, 0.0, 1.0e-9));
-        }
+        free_drawers(&mut sim);
         let mut robots: Vec<Entity> = sim
             .world()
             .iter_entities()

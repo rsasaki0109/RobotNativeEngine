@@ -12,9 +12,12 @@
 //! the drawers mostly gives no depth or that of what is behind it, edges and
 //! dark things have holes, one of its two eyes does not see past near things,
 //! the depths err in patches, and every room has other light. The robot looks
-//! for the dark bars and the pink roll, and for the table's edge to tell from
-//! afar which way the drawers face; it knows their shapes and how high the
-//! drawers sit, but not where the unit and the roll stand. It looks again after
+//! for the dark bars and the pink roll; it knows their shapes and how high the
+//! drawers sit, but not where the unit and the roll stand. The unit stands up to
+//! 0.25 rad askew on the table. From afar the robot takes it to stand square to
+//! the table's edge, and from nearer it sees by the bars which way it faces.
+//! Lamps and a window mirror in the plastic and the table top, in `glare.rs`,
+//! and blind the camera where they are bright. The robot looks again after
 //! each part and where it found nothing, moves its hand aside when that is in
 //! the way, and repeats what did not work. The simulator's own places only keep
 //! the score.
@@ -35,6 +38,8 @@
 //! also keeps both soles down, the knees bent and the center of mass over the
 //! feet; the legs carry it with torques from a whole-body controller that knows
 //! what the soles can bear, and the waist turns the head to what it looks for.
+//! The feet and legs give a little, and the arm makes up for how far that takes
+//! the chest, by the robot's own estimate, from where it was meant to be.
 //!
 //! Nothing tells it where its pelvis is, how it leans or how fast it moves. It
 //! works that out from an inertial sensor with noise and biases, from its joint
