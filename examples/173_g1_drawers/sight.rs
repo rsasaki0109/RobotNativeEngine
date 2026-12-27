@@ -9,6 +9,11 @@ use rne_math::{Quat, Transform3, Vec3};
 /// Points that make a line, at least.
 const FEWEST: usize = 10;
 
+/// Table seen this near the bottom of the picture may go on below it.
+const EDGE_PX: u32 = 4;
+/// How near the bars tell which way they face.
+const NEAR_M: f64 = 1.2;
+
 /// One look: what was found, in the world's frame.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Seen {
@@ -18,6 +23,8 @@ pub(crate) struct Seen {
     /// Middle of the shut drawers' bars and which way they face away from the
     /// robot, as a heading to the left, from any distance.
     pub(crate) unit: Option<(Vec3, f64)>,
+    /// The near edge of the table.
+    pub(crate) edge: Option<Line>,
     /// Middle of the roll, when enough of it was in sight.
     pub(crate) roll: Option<Vec3>,
     /// Middle height of what was seen of the roll.
@@ -66,7 +73,7 @@ impl Eyes {
             let is_free = !body.iter().any(|part| part.holds(at));
             if !is_pink && !is_dark {
                 if (at.y - TABLE_M).abs() < 0.02 && depth < 2.5 && is_free {
-                    edge[column as usize] = Some(at);
+                    edge[column as usize] = (row + EDGE_PX < SIZE.1).then_some(at);
                 }
                 continue;
             }
@@ -94,10 +101,10 @@ impl Eyes {
 
 /// A line across, seen from above.
 #[derive(Clone, Copy, Debug)]
-struct Line {
-    middle: Vec3,
+pub(crate) struct Line {
+    pub(crate) middle: Vec3,
     /// How far the way across it is turned to the left.
-    heading: f64,
+    pub(crate) heading: f64,
     /// From end to end.
     reach_m: f64,
 }
@@ -194,7 +201,8 @@ impl Limb {
 impl Seen {
     /// Where the unit is, by the points on its bars: they lie on one line, seen
     /// from above. From afar the line is too short to tell which way the unit
-    /// faces; the `edge` of the table it stands squarely on is longer.
+    /// faces; someone will have put it about squarely on the table, whose
+    /// `edge` is longer.
     fn find_unit(&mut self, points: &[(usize, Vec3)], edge: &[Vec3]) {
         let level: Vec<(usize, Vec3)> = points
             .iter()
@@ -212,10 +220,11 @@ impl Seen {
             .collect();
         let places: Vec<Vec3> = near.iter().map(|(_, at)| *at).collect();
         let blur = 0.004 + 0.007 * middle.length_squared();
-        let along = line(edge, blur).filter(|along| along.reach_m > 0.4);
-        let Some(bar) = (match along {
-            Some(along) => line_at(&places, along.heading, blur),
-            None => line(&places, blur),
+        self.edge = line(edge, blur).filter(|along| along.reach_m > 0.4);
+        let is_near = middle.length() < NEAR_M;
+        let Some(bar) = (match self.edge {
+            Some(along) if !is_near => line_at(&places, along.heading, blur),
+            _ => line(&places, blur),
         }) else {
             return;
         };

@@ -991,6 +991,11 @@ impl Arm {
         self.pose(link).translation
     }
 
+    /// Which way a drawer really goes in, for the score.
+    pub(crate) fn ahead(&self, drawer: &str) -> Vec3 {
+        self.pose(drawer).rotation * Vec3::X
+    }
+
     /// Where the palm is.
     pub(crate) fn palm(&self) -> Vec3 {
         self.place(PALM)

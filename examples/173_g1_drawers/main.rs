@@ -54,6 +54,7 @@ mod arm;
 mod camera;
 mod estimate;
 mod film;
+mod glare;
 mod room;
 mod senses;
 mod sight;
