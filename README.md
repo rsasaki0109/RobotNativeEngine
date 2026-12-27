@@ -207,11 +207,11 @@ Both SLAM simulators can also run your own estimator over a
 
 `rne_py` loads your own scenes (`rne_py.SceneSim`, see
 [Train in Python](docs/GETTING_STARTED.md#7-train-in-python)) and exposes native
-environments for policy experiments. The package on PyPI (0.4.0) does not have
-`SceneSim` yet, so build from source, which needs a Rust toolchain:
+environments for policy experiments. `SceneSim` needs version 0.4.3 or newer:
 
 ```bash
-pip install ./crates/rne_py    # from a clone
+pip install rne_py
+# newest, from source (needs Rust): pip install ./crates/rne_py
 # or: pip install "git+https://github.com/rsasaki0109/RobotNativeEngine#subdirectory=crates/rne_py"
 ```
 
@@ -287,8 +287,8 @@ RNE remains below 1.0 until outside projects reproduce tasks and pass the
 shipped conformance kits (native bundles include the tools; no source
 checkout needed).
 
-Only [v0.4.2 official
-assets](https://github.com/rsasaki0109/RobotNativeEngine/releases/tag/v0.4.2) qualify;
+Only [v0.4.3 official
+assets](https://github.com/rsasaki0109/RobotNativeEngine/releases/tag/v0.4.3) qualify;
 if that page lacks the native archives and `SHA256SUMS` yet, prepare the
 checklist but do not open an evidence issue (v0.1.0 does not qualify).
 

@@ -1,1 +1,0 @@
-- The LiDAR SLAM simulator's walking person bends their knees forward, not backward.

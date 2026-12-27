@@ -791,7 +791,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rne_core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "rne_math",
  "serde",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "rne_data"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "rne_core",
  "rne_ecs",
@@ -813,7 +813,7 @@ dependencies = [
 
 [[package]]
 name = "rne_ecs"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bevy_ecs",
  "serde",
@@ -838,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "rne_math"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "glam",
  "serde",
@@ -846,7 +846,7 @@ dependencies = [
 
 [[package]]
 name = "rne_physics"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bevy_ecs",
  "rne_core",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "rne_render"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bevy_ecs",
  "gltf",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "rne_robot"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bevy_ecs",
  "rne_core",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "rne_sensor"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bevy_ecs",
  "rne_core",
@@ -910,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "rne_world"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bevy_ecs",
  "petgraph 0.7.1",

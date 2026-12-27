@@ -861,7 +861,7 @@ checksum = "60a357793950651c4ed0f3f52338f53b2f809f32d83a07f72909fa13e4c6c1e3"
 
 [[package]]
 name = "rne_core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "rne_math",
  "serde",
@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "rne_explore"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "rne_math",
  "rne_nav",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "rne_math"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "glam",
  "serde",
@@ -886,7 +886,7 @@ dependencies = [
 
 [[package]]
 name = "rne_nav"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bevy_ecs",
  "rne_math",
@@ -912,7 +912,7 @@ dependencies = [
 
 [[package]]
 name = "rne_slam"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "bevy_ecs",
  "rne_core",

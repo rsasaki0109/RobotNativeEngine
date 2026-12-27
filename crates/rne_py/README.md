@@ -24,8 +24,7 @@ while not step.done:
 ```
 
 Your own robot and environment, from any `.rne.scene.toml` such as the one
-`rne-asset new my_sim` writes. `SceneSim` came after 0.4.0; if
-`rne_py.SceneSim` is missing, install from source as above:
+`rne-asset new my_sim` writes. `SceneSim` needs 0.4.3 or newer:
 
 ```python
 sim = rne_py.SceneSim("my_sim/main.rne.scene.toml", hz=240.0)

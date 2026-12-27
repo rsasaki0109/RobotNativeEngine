@@ -193,12 +193,14 @@ gets are measured, not the ones it commanded. The full interface is in the
 
 ## 7. Train in Python
 
-`rne_py` loads the same scene files. Install it from the clone:
+`rne_py` loads the same scene files:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install ./crates/rne_py
+.venv/bin/pip install "rne_py>=0.4.3"
 ```
+
+To match a newer clone, build it from there instead: `.venv/bin/pip install ./crates/rne_py`.
 
 ```python
 import rne_py
