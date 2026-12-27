@@ -46,10 +46,12 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Each job checks one page and builds its part of the site; `deploy` puts the parts together.
+  # Three jobs of about the same length check the pages and build their parts of the site; `deploy`
+  # puts the parts together. Not a job per page: when runners are scarce each job waits for its own,
+  # and six took as long as one.
 
-  # The G1 playground's controls, model and control.
-  g1_test:
+  # The top page, the G1 playground and the visual-inertial SLAM simulator.
+  g1_vio:
     runs-on: ubuntu-latest
     env:
       # Nobody debugs these builds, and they compile faster without.
@@ -59,7 +61,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/web-setup
         with:
-          workspace: web/rne_web_viewer
+          workspaces: |
+            web/rne_web_viewer
+            web/vio_sim/.visloc-rs/bindings/wasm
+          tools: trunk@0.21.14,wasm-bindgen@0.2.129
       - name: Check browser controls, scenes and replay inspector
         run: |
           node --check web/rne_web_viewer/i18n.js
@@ -77,20 +82,6 @@ jobs:
       - name: Test G1 model and control without a GPU
         working-directory: web/rne_web_viewer
         run: cargo test --locked --lib
-
-  # The top page, and the G1 playground.
-  g1:
-    runs-on: ubuntu-latest
-    env:
-      # Nobody debugs these builds, and they compile faster without.
-      CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_PROFILE_TEST_DEBUG: 0
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/web-setup
-        with:
-          workspace: web/rne_web_viewer
-          tools: trunk@0.21.14
       - name: Check the top page
         run: |
           node --check web/portal/portal.js
@@ -112,22 +103,6 @@ jobs:
           cp -r web/rne_web_viewer/dist site/g1
           cp web/portal/index.html web/portal/portal.js site/
           test -f site/g1/index.html
-      - uses: actions/upload-artifact@v4
-        with:
-          name: site-g1
-          path: site
-          if-no-files-found: error
-          retention-days: 7
-
-  # The visual-inertial SLAM simulator.
-  vio_sim:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/web-setup
-        with:
-          workspace: web/vio_sim/.visloc-rs/bindings/wasm
-          tools: wasm-bindgen@0.2.129
       - name: Check the visual-inertial SLAM simulator
         run: |
           for f in web/vio_sim/*.js; do node --check "$f"; done
@@ -148,7 +123,7 @@ jobs:
           test -f site/vio_sim/vendor/three.js
       - uses: actions/upload-artifact@v4
         with:
-          name: site-vio-sim
+          name: site-g1-vio
           path: site
           if-no-files-found: error
           retention-days: 7
@@ -160,7 +135,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/web-setup
         with:
-          workspace: web/lidar_sim/sensor
+          workspaces: web/lidar_sim/sensor
           tools: wasm-bindgen@0.2.130
       - name: Check the LiDAR SLAM simulator's sensors
         working-directory: web/lidar_sim/sensor
@@ -208,15 +183,20 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The mobile manipulator simulator.
-  robot_sim:
+  # The mobile manipulator and the legged robot simulator.
+  robots:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/web-setup
         with:
-          workspace: web/robot_sim/sim
+          workspaces: web/robot_sim/sim
           tools: wasm-bindgen@0.2.130
+      # Both are built of the same crates, with the same profile: compile those once.
+      - name: Share one target directory
+        run: |
+          mkdir -p web/robot_sim/sim/target
+          ln -s ../../robot_sim/sim/target web/legged_sim/sim/target
       - name: Check the mobile manipulator simulator
         working-directory: web/robot_sim/sim
         run: |
@@ -238,22 +218,6 @@ jobs:
           mkdir -p site/robot_sim/bridge && cp web/bridge/*.py site/robot_sim/bridge/
           test -f site/robot_sim/pkg/rne_robot_sim_bg.wasm
           test -f site/robot_sim/vendor/three.js
-      - uses: actions/upload-artifact@v4
-        with:
-          name: site-robot-sim
-          path: site
-          if-no-files-found: error
-          retention-days: 7
-
-  # The legged robot simulator.
-  legged_sim:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/web-setup
-        with:
-          workspace: web/legged_sim/sim
-          tools: wasm-bindgen@0.2.130
       - name: Check the legged robot simulator
         working-directory: web/legged_sim/sim
         run: |
@@ -276,14 +240,14 @@ jobs:
           test -f site/legged_sim/pkg/models/base.glb
       - uses: actions/upload-artifact@v4
         with:
-          name: site-legged-sim
+          name: site-robots
           path: site
           if-no-files-found: error
           retention-days: 7
 
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-    needs: [g1_test, g1, vio_sim, lidar_sim, robot_sim, legged_sim]
+    needs: [g1_vio, lidar_sim, robots]
     permissions:
       pages: write
       id-token: write

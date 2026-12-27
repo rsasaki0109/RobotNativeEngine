@@ -213,7 +213,7 @@ In repository **Settings → Pages → Build and deployment**, select **GitHub
 Actions** as the source. The `.github/workflows/pages.yml` workflow tests
 the controls and embedded model, checks the WASM target, builds a static
 bundle, and deploys it on changes to `main` (or a manual workflow run).
-Pull requests build and upload each page as an artifact without deploying.
+Pull requests build and upload the pages as artifacts without deploying.
 
 For this repository the playground is at
 `https://rsasaki0109.github.io/RobotNativeEngine/g1/`. The site's root is a top

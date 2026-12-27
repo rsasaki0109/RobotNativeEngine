@@ -1,8 +1,8 @@
 name: Set up a web build
 description: What every build job of pages.yml needs.
 inputs:
-  workspace:
-    description: The Cargo workspace whose build is cached.
+  workspaces:
+    description: The Cargo workspaces whose builds are cached, one a line.
     required: true
   tools:
     description: Tools of taiki-e/install-action, comma separated; none by default.
@@ -17,7 +17,7 @@ runs:
     # that do.
     - uses: Swatinem/rust-cache@v2
       with:
-        workspaces: ${{ inputs.workspace }}
+        workspaces: ${{ inputs.workspaces }}
         save-if: ${{ github.ref == 'refs/heads/main' }}
     # wasm-bindgen's version is the one in the Cargo.lock of what is built. With another one, the
     # build scripts still build the right one from source, which takes a minute.
