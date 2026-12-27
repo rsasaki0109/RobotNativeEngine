@@ -2598,8 +2598,32 @@ Replays of the same flight, VIO alone, three drones for 250 s:
 
 It takes no longer. In the first 65 s the drift falls at each step from 1 to
 0.5, 0.3 and 0.15 px. The limits were chosen on this one flight and on drawn
-images; real cameras track worse and may need wider ones. Not yet in visloc-rs,
-and not yet flown.
+images; real cameras track worse and may need wider ones.
+
+**Flown with it** (2026-12-27; visloc-rs has it on a branch). One flight each,
+200 m between revisits, three-drone means:
+
+| | before | with it |
+| --- | --- | --- |
+| VIO alone | 0.33 m | 0.20 m |
+| map, by the estimate steered on | 0.24 m | 0.17 m |
+| map, by the joint solve | 0.18 m | 0.14 m |
+| time in revisits | 210 s | 151 s |
+| seen after 200 s | 61.2% | 57.6% |
+| seen when explored | 70.2% at 248 s | 64.9% at 258 s |
+
+No collisions. The error fell on all three measures; less was seen, and one
+flight cannot say whether that is chance. The paths differ from the start.
+
+The joint solve now lags: from 80 to 105 s drone 1's mapper slipped 0.3 m and
+the solve followed it, to 0.6 m where the VIO was at 0.2. Over 5 s and more the
+VIO is now about as good as the mapper, but the solve takes only its tilt.
+Solving six stored flights again with the VIO's change of heading over 10 s
+added (0.3 degrees) lowers the mean path error from 0.161 to 0.148 m, and in this
+flight from 0.140 to 0.114; one of the six gets worse (0.104 to 0.116). Its
+change of position adds little. The 4 DoF pose graph of the flight itself, its
+last answer applied to the whole path, is at 0.143 over the six: it has each
+drone's own loops as edges, the joint solve has not. Neither is built in.
 
 ## Decisions
 
