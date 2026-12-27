@@ -25,6 +25,11 @@
 //! within its reach. The walk is example 167's; a foot in the air is sent
 //! elsewhere when the body sways too far for the ankles to bring it back.
 //!
+//! Boards up to a centimeter thick lie in the way, which it does not know of,
+//! and it is shoved three times. It feels its feet land from the torques of
+//! its legs' motors in `touch.rs`: one that meets a board early stands there,
+//! and one that finds no floor in time goes on down.
+//!
 //! It stands on its own feet. The posture that brings the hand to its place
 //! also keeps both soles down, the knees bent and the center of mass over the
 //! feet; the legs carry it with torques from a whole-body controller that knows

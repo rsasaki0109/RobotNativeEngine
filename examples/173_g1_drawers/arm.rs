@@ -237,6 +237,29 @@ fn gains(link: &str) -> (f64, f64) {
     }
 }
 
+/// The least a joint is asked to bend, whatever it could.
+fn least_rad(link: &str) -> f64 {
+    if link.contains("knee") {
+        BENT_RAD
+    } else {
+        f64::MIN
+    }
+}
+
+/// Gives the joints their motors' rotors, in the simulation and in the robot's
+/// own idea of itself.
+fn give_rotors(sim: &mut UrdfSceneSim, body: &mut Body, joints: &[String]) {
+    for (k, name) in joints.iter().enumerate() {
+        let inertia_kg_m2 = rotor_kg_m2(name);
+        let link = body.model.kinematic().link_entity_by_name(name);
+        sim.world_mut()
+            .entity_mut(link.expect("a link"))
+            .insert(RevoluteJointArmature { inertia_kg_m2 });
+        let set = body.model.set_joint_armature(BASE + k, inertia_kg_m2);
+        set.expect("a joint");
+    }
+}
+
 /// What the rotor of a joint's motor adds to its inertia through the gears;
 /// a foot alone has a thirtieth of that about its long axis. About what
 /// MuJoCo Menagerie's model of the robot has.
@@ -312,7 +335,6 @@ impl Arm {
         let mut body = Body::read(&mut sim, robots[0]);
         let kinematic = body.model.kinematic();
         let mut joints = Vec::new();
-        let mut rotors = Vec::new();
         let mut torque_nm = Vec::new();
         let (mut stiffness, mut damping, mut range) = (Vec::new(), Vec::new(), Vec::new());
         for joint in kinematic.movable_joint_entities() {
@@ -320,23 +342,13 @@ impl Arm {
             let index = kinematic.link_index(child).expect("link");
             let name = kinematic.link_name(index).expect("name").to_string();
             let limits = sim.world().get::<Joint>(joint).expect("joint").limits;
-            let inertia_kg_m2 = rotor_kg_m2(&name);
-            rotors.push(inertia_kg_m2);
-            sim.world_mut()
-                .entity_mut(child)
-                .insert(RevoluteJointArmature { inertia_kg_m2 });
             let (k, d) = gains(&name);
             torque_nm.push(if name.contains("_hand_") {
                 100.0
             } else {
                 limits.max_effort
             });
-            let bent = if name.contains("knee") {
-                BENT_RAD
-            } else {
-                f64::MIN
-            };
-            range.push((limits.lower.max(bent), limits.upper));
+            range.push((limits.lower.max(least_rad(&name)), limits.upper));
             stiffness.push(k);
             damping.push(d);
             if LEGS.contains(&name.as_str()) {
@@ -352,10 +364,7 @@ impl Arm {
             ));
             joints.push(name);
         }
-        for (k, rotor) in rotors.iter().enumerate() {
-            let set = body.model.set_joint_armature(BASE + k, *rotor);
-            set.expect("a joint");
-        }
+        give_rotors(&mut sim, &mut body, &joints);
         let kinematic = body.model.kinematic();
         let find = |name: &str| BASE + joints.iter().position(|joint| joint == name).expect(name);
         let mut free: Vec<(usize, f64, Option<f64>)> = (0..BASE)

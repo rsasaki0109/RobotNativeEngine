@@ -123,8 +123,8 @@ impl Steps {
             self.left_s[foot] = t;
         }
         self.was = in_air;
-        for foot in 0..2 {
-            if t - self.left_s[foot] > LEAVES_S && floor_n[foot] > STANDS_N {
+        for (foot, push_n) in floor_n.into_iter().enumerate() {
+            if t - self.left_s[foot] > LEAVES_S && push_n > STANDS_N {
                 self.come_down(foot, t);
             }
         }
