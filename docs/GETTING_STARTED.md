@@ -265,3 +265,6 @@ times as fast as one after another, with exactly the same results.
 | Simulate sensors | [LiDAR](LIDAR_SIMULATION.md), [camera](CAMERA_SIMULATION.md), [IMU](IMU_SIMULATION.md) |
 | Embed the engine in a Rust program | [Scene assets example](../examples/06_scene_load), then the [architecture](architecture/000_overview.md) |
 | See what it can do | [Demos](DEMOS.md), [examples](../examples/README.md) |
+
+Stuck? [Open an issue](https://github.com/rsasaki0109/RobotNativeEngine/issues/new)
+with the command, what it printed, and your operating system.
