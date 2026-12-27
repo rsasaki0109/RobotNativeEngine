@@ -3,6 +3,10 @@ name: Publish rne_py to PyPI
 # Publishing uses PyPI Trusted Publishing (OIDC); no API token is stored.
 # One-time setup on pypi.org: add a pending publisher for project `rne_py`
 # (owner rsasaki0109, repo RobotNativeEngine, workflow pypi.yml, environment pypi).
+#
+# release.yml creates releases with GITHUB_TOKEN, and GitHub starts no workflow for
+# events made with that token. So after such a release, run this workflow by hand on
+# the release tag with repository = pypi (docs/CRATES_IO.md, "PyPI").
 
 on:
   release:
