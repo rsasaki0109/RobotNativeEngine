@@ -57,6 +57,12 @@
   .lidar { --tint: var(--lidar); }
   .robot { --tint: var(--robot); }
   .legged { --tint: var(--legged); }
+  .own { margin-top: 32px; padding: 18px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+  .own h2 { font-size: 18px; margin: 0 0 6px; font-weight: 600; }
+  .own p { color: var(--muted); font-size: 14px; margin: 0; max-width: 72ch; }
+  .own pre { margin: 14px 0; padding: 12px 14px; background: var(--stage); border: 1px solid var(--line); border-radius: 6px; overflow-x: auto; font-family: var(--mono); font-size: 13px; }
+  .own .go { display: inline-block; color: var(--accent); font-weight: 600; margin-right: 20px; }
+  .own .go:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   footer { margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
   footer p { margin: 4px 0; }
   @media (prefers-reduced-motion: reduce) { .card { transition: none; } .card:hover { transform: none; } }
@@ -162,6 +168,20 @@
       <span class="open"><span lang="en">Open the legged robot simulator →</span><span lang="ja">脚ロボットシミュレータを開く →</span></span>
     </a></li>
   </ul>
+
+  <section class="own">
+    <h2><span lang="en">Simulate your own robot</span><span lang="ja">自分のロボットを動かす</span></h2>
+    <p>
+      <span lang="en">On your computer, RNE loads your URDF and your room, runs your controller, and trains policies in Python. It needs Rust and a C compiler, but no GPU and no ROS.</span>
+      <span lang="ja">手元の PC では、自分の URDF と部屋のデータを読み込み、自作のコントローラーを動かし、Python で学習できます。必要なのは Rust と C コンパイラで、GPU も ROS も要りません。</span>
+    </p>
+    <pre>git clone --depth 1 https://github.com/rsasaki0109/RobotNativeEngine.git
+cd RobotNativeEngine
+cargo install --locked --path tools/rne_asset_cli
+rne-asset new my_robot --urdf robot.urdf --environment room.glb</pre>
+    <a class="go" href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/docs/GETTING_STARTED.md"><span lang="en">Getting started →</span><span lang="ja">入門ガイド（英語）→</span></a>
+    <a class="go" href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/docs/BRING_YOUR_ROBOT.md"><span lang="en">Bring your robot →</span><span lang="ja">ロボットの取り込み（英語）→</span></a>
+  </section>
 
   <footer>
     <p>
