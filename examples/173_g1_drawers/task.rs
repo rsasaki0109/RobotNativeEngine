@@ -41,7 +41,10 @@ const ASIDE_M: [f64; 2] = [-0.17, 0.22];
 const INSIDE_M: f64 = 0.05;
 
 /// From an open drawer's bar to where the hand waits before it shuts it.
-const ABOVE: Vec3 = Vec3::new(-0.04, 0.14, 0.0);
+const ABOVE: Vec3 = Vec3::new(-0.065, 0.14, 0.0);
+/// How far before the bar the hand comes down to push it: nearer, a finger may
+/// land on top, fall behind the bar at the end, and pull the drawer open again.
+const BEFORE_M: f64 = 0.055;
 /// From the top drawer's bar to where the hand hides nothing.
 const CLEAR: Vec3 = Vec3::new(-0.06, 0.10, 0.20);
 /// Where the hand hides nothing on the right of the table, how far it turns
@@ -541,7 +544,7 @@ impl<'a> Errand<'a> {
                 self.is_aside = false;
             }
             let bar = self.bars[drawer];
-            self.hook_turned(bar + Vec3::new(-0.03, -0.015, 0.0), slant, 0.6);
+            self.hook_turned(bar + Vec3::new(-BEFORE_M, -0.015, 0.0), slant, 0.6);
             let shut = Vec3::new(self.shut_m, bar.y, bar.z);
             self.hook_turned(shut + Vec3::new(-0.01, -0.015, 0.0), slant, 1.5);
             self.hook_turned(shut + Vec3::new(-0.07, 0.0, 0.0), slant, 0.4);
