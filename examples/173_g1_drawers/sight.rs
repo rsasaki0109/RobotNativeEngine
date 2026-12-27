@@ -3,7 +3,7 @@
 
 use crate::arm::Arm;
 use crate::camera::{focal_px, HeadCamera, Shot, SIZE};
-use crate::room::{Room, BAR_HALF_M, HOLE_M, LONG_M, ROLL_M, TABLE_M, TALL_M};
+use crate::room::{Room, BAR_HALF_M, BAR_M, HOLE_M, LONG_M, ROLL_M, TABLE_M, TALL_M};
 use rne_math::{Quat, Transform3, Vec3};
 
 /// Points that make a line, at least.
@@ -265,6 +265,20 @@ impl Seen {
     /// The roll is pink; its axis is where the points lie best on its two
     /// walls or, on top, between them.
     fn find_roll(&mut self, pink: &[(usize, Vec3)]) {
+        // Seen through a drawer's front, some points get the front's depth.
+        let is_on_front = |at: Vec3| {
+            self.bars.iter().enumerate().any(|(drawer, bar)| {
+                bar.is_some_and(|(off, _)| {
+                    (at.x - off - BAR_M).abs() < 0.012
+                        && (at.y - Room::drawer_m(drawer)).abs() < 0.05
+                })
+            })
+        };
+        let pink: Vec<(usize, Vec3)> = pink
+            .iter()
+            .filter(|(_, at)| !is_on_front(*at))
+            .copied()
+            .collect();
         if pink.len() < 60 {
             return;
         }

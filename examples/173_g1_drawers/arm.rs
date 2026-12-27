@@ -73,6 +73,8 @@ const KNEE_RAD: f64 = 0.8;
 /// How far they stay bent wherever the hand has to go: straight ones cannot
 /// keep the balance.
 const BENT_RAD: f64 = 0.3;
+/// How slowly the arm follows the chest's drift.
+const DRIFTS_S: f64 = 0.5;
 /// How far the other joints of the legs stay from their ends.
 const SPARE_RAD: f64 = 0.1;
 /// More than any ankle turns.
@@ -192,6 +194,8 @@ pub(crate) struct Arm {
     pub(crate) lean: f64,
     /// Largest distance of the asked hand from the wanted one, in meters.
     pub(crate) missed_m: f64,
+    /// Where the chest is taken to be, from where the asked posture has it.
+    adrift: Transform3,
     /// The robot's own frame, in which all else here is told, in the world's:
     /// level, on the floor between the feet.
     pub(crate) home: Transform3,
@@ -474,6 +478,7 @@ impl Arm {
             gaze: 0.0,
             lean: 0.0,
             missed_m: 0.0,
+            adrift: Transform3::default(),
             steps: 0,
             touched: 0,
             slipped_m: 0.0,
@@ -922,10 +927,28 @@ impl Arm {
         let feet = self.stance.feet().map(|(_, at)| local(at));
         self.stance.stand_on(feet);
         self.hand.0 = self.palm_asked().0;
+        self.adrift = Transform3::default();
         self.home = Transform3::from_translation_rotation(
             self.home.translation + self.home.rotation * frame.translation,
             self.home.rotation * frame.rotation,
         );
+    }
+
+    /// Follows, slowly, how far the chest is from where the asked posture has
+    /// it: the feet give a little, and the arm is to make up for it.
+    fn drift(&mut self) {
+        let kinematic = self.body.model.kinematic();
+        let state = kinematic
+            .forward_kinematics(&self.q)
+            .expect("forward kinematics");
+        let chest = kinematic.link_entity_by_name(CHEST).expect("chest");
+        let asked = state.link_transform(chest).expect("chest");
+        let real = self.measured(&[CHEST])[0];
+        let turned = real.rotation * asked.rotation.inverse();
+        let off = real.translation - turned * asked.translation;
+        let part = 1.0 / (DRIFTS_S * CONTROL_HZ);
+        self.adrift.rotation = self.adrift.rotation.slerp(turned, part);
+        self.adrift.translation = self.adrift.translation.lerp(off, part);
     }
 
     /// Moves the hand on a straight line and the fingers with it, `watch`ing
@@ -963,7 +986,10 @@ impl Arm {
                 pitch + (reach.pitch - pitch) * part,
                 aside + (reach.turn - aside) * part,
             );
-            self.solve(from.lerp(to, part), now);
+            self.drift();
+            let back = self.adrift.rotation.inverse();
+            let at = back * (from.lerp(to, part) - self.adrift.translation);
+            self.solve(at, back * now);
             for (k, dof) in self.fingers.clone().into_iter().enumerate() {
                 self.q[dof] = first[k] + (shape[k] - first[k]) * part;
             }

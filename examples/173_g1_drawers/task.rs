@@ -36,8 +36,9 @@ const OVER_M: f64 = 0.095;
 const BACK_M: f64 = 0.062;
 const ASIDE_M: [f64; 2] = [-0.17, 0.22];
 
-/// How far from the table's edge the middle of the roll is put at least.
-const INSIDE_M: f64 = 0.08;
+/// How far from the table's edge the middle of the roll is put at least; much
+/// farther, and the open drawer would be in the arm's way.
+const INSIDE_M: f64 = 0.05;
 
 /// From an open drawer's bar to where the hand waits before it shuts it.
 const ABOVE: Vec3 = Vec3::new(-0.04, 0.14, 0.0);
@@ -47,6 +48,7 @@ const CLEAR: Vec3 = Vec3::new(-0.06, 0.10, 0.20);
 /// there, and the part of the way to a place that the waist turns to face it.
 const BESIDE: Vec3 = Vec3::new(0.2, 1.02, 0.45);
 const ASIDE_RAD: f64 = 0.8;
+const PINCH_RAD: f64 = 0.4;
 const GAZE: f64 = 0.6;
 /// Where the drawers' bars are best, from where it stands, how far before that
 /// the soles' middle is, and how far the waist leans forward there and to look
@@ -439,8 +441,9 @@ impl<'a> Errand<'a> {
 
     /// The hand around the far wall of a roll that stands at `foot`.
     fn pinch(&mut self, foot: Vec3, grip: Grip, seconds: f64) {
-        // Off to the side the whole arm turns there.
-        let turn = ASIDE_RAD * ((foot.z - 0.27) / 0.18).clamp(0.0, 1.0);
+        // Off to the side the whole arm turns there, but the wrist stays clear
+        // of an open drawer.
+        let turn = PINCH_RAD * ((foot.z - 0.27) / 0.18).clamp(0.0, 1.0);
         let wall = Quat::from_rotation_y(-turn) * Vec3::X * (0.5 * (ROLL_M + HOLE_M));
         let reach = Reach {
             turn,
@@ -484,7 +487,12 @@ impl<'a> Errand<'a> {
             if !self.is_aside {
                 self.hook(self.bars[drawer] + ABOVE, 1.2);
             }
-            roll = self.find_roll(goal)?;
+            roll = match self.find_roll(goal) {
+                Ok(roll) => roll,
+                // Behind the open drawer: it will be seen when that is shut.
+                Err(_) if goal.y < near.y => return Ok(()),
+                Err(end) => return Err(end),
+            };
             if (roll.x - goal.x).hypot(roll.z - goal.z) < 0.04 {
                 return Ok(());
             }
