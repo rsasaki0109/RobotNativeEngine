@@ -27,12 +27,12 @@ const ACCEL_WANDERS: f64 = 5.0e-4;
 const CREEPS_M: f64 = 2.0e-3;
 const CREEPS_RAD: f64 = 2.0e-3;
 /// How well the legs tell a sole's place, that it is flat, its heading, and
-/// that it is on the floor. A sole tips onto its edge when the body sways, for
+/// how level the floor is where it comes down. A sole tips onto its edge when the body sways, for
 /// as long as that lasts, so how flat it is counts for little.
 const LEG_M: f64 = 3.0e-3;
 const FLAT_RAD: f64 = 0.2;
 const HEADING_RAD: f64 = 5.0e-3;
-const FLOOR_M: f64 = 2.0e-3;
+const FLOOR_M: f64 = 8.0e-3;
 
 /// The filter.
 #[derive(Clone, Debug)]
@@ -95,12 +95,12 @@ impl Estimate {
         [speed - self.turning.cross(self.lever), self.turning]
     }
 
-    /// Where the feet's links stand, flat on the floor.
+    /// Where the feet's links stand, level.
     pub(crate) fn feet(&self) -> [Transform3; 2] {
         [0, 1].map(|foot| {
             let turned = Quat::from_rotation_y(self.yaws[foot]) * upright();
             let sole = self.soles[foot];
-            let at = Vec3::new(sole.x, 0.0, sole.z) - turned * SOLE;
+            let at = sole - turned * SOLE;
             Transform3::from_translation_rotation(at, turned)
         })
     }
@@ -152,7 +152,8 @@ impl Estimate {
             let leg = legs[foot];
             let sole = leg.translation + leg.rotation * SOLE;
             let link = self.rotation * leg.rotation;
-            if !self.planted[foot] {
+            let has_landed = !self.planted[foot];
+            if has_landed {
                 // It has just been put down, no matter where.
                 self.planted[foot] = true;
                 self.soles[foot] = self.place + self.rotation * (sole - self.lever);
@@ -166,11 +167,11 @@ impl Estimate {
                     self.spread[k][k] = 1.0;
                 }
             }
-            self.correct(foot, sole - self.lever, link);
+            self.correct(foot, sole - self.lever, link, has_landed);
         }
     }
 
-    fn correct(&mut self, foot: usize, seen: Vec3, link: Quat) {
+    fn correct(&mut self, foot: usize, seen: Vec3, link: Quat, has_landed: bool) {
         let back = Mat3::from_quat(self.rotation.inverse());
         let meant = back * (self.soles[foot] - self.place);
         let places = FEET + 3 * foot;
@@ -198,12 +199,14 @@ impl Estimate {
             if axis == 1 {
                 row[YAWS + foot] = -1.0;
             }
-            let trust = if axis == 1 { HEADING_RAD } else { FLAT_RAD };
+            let trust = if axis == 1 { HEADING_RAD } else { crate::room::envf("FLAT", 3.0) };
             rows.push((off[axis], row, trust));
         }
-        let mut row = [0.0; COUNT];
-        row[places + 1] = 1.0;
-        rows.push((-self.soles[foot].y, row, FLOOR_M));
+        if has_landed {
+            let mut row = [0.0; COUNT];
+            row[places + 1] = 1.0;
+            rows.push((-self.soles[foot].y, row, FLOOR_M));
+        }
         self.learn(&rows);
     }
 

@@ -53,6 +53,7 @@ mod senses;
 mod sight;
 mod stance;
 mod task;
+mod touch;
 
 use arm::Arm;
 use film::Recorder;
@@ -148,7 +149,7 @@ fn attempt(seed: u64, watch: &mut dyn FnMut(&Arm)) -> Outcome {
     let dir = std::env::temp_dir().join(name);
     let room = Room::new(seed);
     let scene = room.write(&dir).expect("write the room");
-    let mut arm = Arm::load(&scene, room.start(), seed);
+    let mut arm = Arm::load(&scene, &room, seed);
     std::fs::remove_dir_all(&dir).expect("remove the room's files");
     Errand::new(&mut arm, Eyes::new(seed), watch).run()
 }

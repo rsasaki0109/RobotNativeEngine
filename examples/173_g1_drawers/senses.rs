@@ -74,7 +74,8 @@ impl Senses {
     pub(crate) fn feel_joints(&mut self, real: impl Iterator<Item = (f64, f64)>) {
         for (k, (angle, speed)) in real.enumerate() {
             self.angles[k] = angle + self.zeros[k] + ANGLE_RAD * normal(&mut self.dice);
-            self.speeds[k] = speed + SPEED_RAD_S * normal(&mut self.dice);
+            let felt = speed + SPEED_RAD_S * normal(&mut self.dice);
+            self.speeds[k] += crate::room::envf("ALPHA", 0.4) * (felt - self.speeds[k]);
         }
     }
 

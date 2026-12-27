@@ -30,10 +30,26 @@ pub(crate) const TALL_M: f64 = 0.048;
 const ROLL_KG: f64 = 0.12;
 const SIDES: usize = 16;
 
+/// Boards on the floor, and how wide they are.
+const BOARDS: usize = 5;
+const BOARD_WIDE_M: f64 = 0.3;
+
 /// Links of the drawers, lowest first.
 pub(crate) const DRAWERS: [&str; 3] = ["drawer_bottom", "drawer_middle", "drawer_top"];
 /// Link of the roll.
 pub(crate) const ROLL: &str = "tape_roll";
+
+/// A shove from the side, front or back.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Shove {
+    /// When it begins; it lasts [`SHOVE_S`].
+    pub(crate) at_s: f64,
+    pub(crate) force_n: Vec3,
+}
+
+/// How long a shove lasts, and how hard it is.
+pub(crate) const SHOVE_S: f64 = 0.15;
+const SHOVE_N: f64 = 20.0;
 
 /// Where things stand at the start.
 #[derive(Clone, Copy, Debug)]
@@ -45,6 +61,10 @@ pub(crate) struct Room {
     pub(crate) roll: [f64; 2],
     /// Where the robot starts, and its heading to the left.
     pub(crate) robot: [f64; 3],
+    /// Thin boards on the floor: where, and how thick.
+    pub(crate) boards: [[f64; 3]; BOARDS],
+    /// Shoves against the chest.
+    pub(crate) shoves: [Shove; 3],
 }
 
 impl Room {
@@ -52,10 +72,34 @@ impl Room {
     pub(crate) fn new(seed: u64) -> Self {
         let mut dice = DeterministicRng::new(173 + seed);
         let mut about = |middle: f64, by: f64| middle + dice.uniform_f64(-by, by);
+        let unit = [about(0.52, 0.03), about(0.18, 0.06)];
+        let roll = [about(0.062, 0.006), about(0.0, 0.04)];
+        let robot = [about(-1.35, 0.15), about(0.0, 0.5), about(0.0, 0.4)];
+        // Along the way, but not where the robot starts.
+        let boards = std::array::from_fn(|k| {
+            let part = (k as f64 + 0.5) / BOARDS as f64;
+            let from = robot[0] + 0.35 + 0.5 * BOARD_WIDE_M;
+            let thick = std::env::var("THICK").ok().and_then(|v| v.parse().ok()).unwrap_or(0.010);
+            [
+                from + (0.1 - from) * part,
+                robot[1] * (1.0 - part) + about(0.0, 0.2),
+                0.002 + (thick - 0.002) * (0.5 + about(0.0, 0.5)),
+            ]
+        });
+        // On the first walk, on the second, and at work.
+        let shoves = [(4.0, 2.0), (10.7, 1.0), (32.0, 14.0)].map(|(middle, by)| {
+            let toward = Quat::from_rotation_y(about(0.0, std::f64::consts::PI));
+            Shove {
+                at_s: about(middle, by),
+                force_n: toward * Vec3::X * envf("SHOVE", SHOVE_N),
+            }
+        });
         Self {
-            unit: [about(0.52, 0.03), about(0.18, 0.06)],
-            roll: [about(0.062, 0.006), about(0.0, 0.04)],
-            robot: [about(-1.35, 0.15), about(0.0, 0.5), about(0.0, 0.4)],
+            unit,
+            roll,
+            robot,
+            boards,
+            shoves,
         }
     }
 
@@ -124,6 +168,10 @@ impl Room {
         stand("table", table, Vec3::new(0.8, 0.04, 1.3));
         for (name, (at, size)) in frame_names().iter().zip(frame()) {
             stand(name, Vec3::new(face, TABLE_M, across) + at, size);
+        }
+        for (k, [x, z, thick]) in self.boards.iter().enumerate() {
+            let at = Vec3::new(*x, 0.5 * thick, *z);
+            stand(&format!("board_{k}"), at, Vec3::new(BOARD_WIDE_M, *thick, BOARD_WIDE_M));
         }
         let path = dir.join("room.rne.scene.toml");
         std::fs::write(&path, scene)?;
@@ -281,4 +329,8 @@ fn roll_urdf() -> String {
         "<?xml version=\"1.0\"?>\n<robot name=\"roll\">\n{}</robot>\n",
         link(ROLL, ROLL_KG, &staves)
     )
+}
+
+pub(crate) fn envf(name: &str, or: f64) -> f64 {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or)
 }

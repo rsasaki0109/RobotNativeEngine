@@ -19,6 +19,8 @@ rne_dynamics = { workspace = true }
 rne_ecs = { workspace = true }
 rne_math = { workspace = true }
 rne_physics = { workspace = true }
+# Joint armature.
+rne_physics_rapier = { workspace = true, features = ["experimental-armature"] }
 rne_render = { workspace = true }
 rne_render_cpu = { workspace = true }
 rne_render_wgpu = { workspace = true, features = ["viewer"] }
@@ -26,6 +28,11 @@ rne_robot = { workspace = true }
 rne_sensor = { workspace = true }
 rne_wbc = { workspace = true }
 rne_world = { workspace = true }
+
+# rne_physics_rapier is only referenced through its "experimental-armature"
+# feature.
+[package.metadata.cargo-machete]
+ignored = ["rne_physics_rapier"]
 
 [[example]]
 name = "173_g1_drawers"

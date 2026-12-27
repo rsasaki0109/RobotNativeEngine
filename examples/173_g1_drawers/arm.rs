@@ -3,12 +3,13 @@
 //! along straight lines.
 
 use crate::estimate::Estimate;
-use crate::room::{frame_names, DRAWERS, ROLL, TABLE_M};
+use crate::room::{frame_names, Room, Shove, DRAWERS, ROLL, SHOVE_S, TABLE_M};
 use crate::senses::Senses;
 use crate::sight::{Limb, Seen};
 use crate::stance::{
     base_twist, heading, tilt_angles, turn, upright, Moving, Stance, BASE, PELVIS_M,
 };
+use crate::touch::{Steps, Touch};
 use g1_parkour::plant::Body;
 use g1_parkour::walk::{stand_angle, Walker};
 use rne_ai::{UrdfJointPositionTarget, UrdfSceneSim};
@@ -16,7 +17,7 @@ use rne_core::{SimDuration, SimTime};
 use rne_dynamics::{center_of_mass, gravity_torque, DenseMatrix};
 use rne_ecs::Entity;
 use rne_math::{Mat4, Quat, Transform3, Vec3};
-use rne_physics::{CollisionGroups, JointActuation, RigidBody};
+use rne_physics::{CollisionGroups, JointActuation, RevoluteJointArmature, RigidBody};
 use rne_robot::{Joint, Robot};
 use std::path::Path;
 use std::rc::Rc;
@@ -27,8 +28,6 @@ pub(crate) const CONTROL_HZ: f64 = 500.0;
 const SOLVER_PASSES: usize = 8;
 /// Control steps for which the legs keep their torques.
 const BALANCE_EVERY: u64 = 2;
-/// How long after a foot should be down it is taken to stand.
-const LANDS_S: f64 = 0.03;
 
 /// The hand's palm; its x points to the fingers, its y out of the palm.
 const PALM: &str = "right_hand_palm_link";
@@ -71,6 +70,14 @@ const PELVIS: [f64; BASE] = [0.3, 0.002, 0.3, 0.002, 0.01, 0.025];
 /// How far the knees bend where nothing asks otherwise: a stretched leg
 /// carries nothing sideways and does not bend again.
 const KNEE_RAD: f64 = 0.8;
+/// How far they stay bent wherever the hand has to go: straight ones cannot
+/// keep the balance.
+const BENT_RAD: f64 = 0.3;
+/// How far any joint is asked to turn in a control step.
+const STEP_RAD: f64 = 0.01;
+/// Where it is shoved: the link, and how high over its origin.
+const CHEST: &str = "torso_link";
+const CHEST_M: f64 = 0.15;
 const PELVIS_LINK: &str = "pelvis";
 /// How far an arm swings for a step, in radians per meter.
 const SWING: f64 = 1.2;
@@ -192,6 +199,10 @@ pub(crate) struct Arm {
     estimate: Estimate,
     /// The pelvis's center of mass in its link.
     lever: Vec3,
+    /// What pushes it on the way.
+    shoves: [Shove; 3],
+    /// Torques the motors of the legs were last given, by joint.
+    given: Vec<f64>,
     /// The feet that stand, by the plan.
     planted: [bool; 2],
     /// Where they really stood when the robot stopped, in the world.
@@ -221,6 +232,23 @@ fn gains(link: &str) -> (f64, f64) {
         (500.0, 14.0)
     } else {
         (1500.0, 60.0)
+    }
+}
+
+/// What the rotor of a joint's motor adds to its inertia through the gears;
+/// a foot alone has a thirtieth of that about its long axis. About what
+/// MuJoCo Menagerie's model of the robot has.
+fn rotor_kg_m2(link: &str) -> f64 {
+    if link.contains("_hand_") {
+        0.0
+    } else if link.contains("knee") || link.contains("hip_roll") {
+        0.025
+    } else if link.contains("hip") || link.contains("waist_yaw") {
+        0.010
+    } else if link.contains("ankle") || link.contains("waist") || link.contains("torso") {
+        0.007
+    } else {
+        0.004
     }
 }
 
@@ -260,7 +288,7 @@ fn keep_apart(sim: &mut UrdfSceneSim) {
 
 impl Arm {
     /// Loads a room, the feet about `start`; the knees are a little bent.
-    pub(crate) fn load(scene: &Path, start: Transform3, seed: u64) -> Self {
+    pub(crate) fn load(scene: &Path, room: &Room, seed: u64) -> Self {
         let mut sim = UrdfSceneSim::from_scene_path_with_solver_iterations_and_fixed_delta(
             scene,
             SOLVER_PASSES,
@@ -282,6 +310,7 @@ impl Arm {
         let mut body = Body::read(&mut sim, robots[0]);
         let kinematic = body.model.kinematic();
         let mut joints = Vec::new();
+        let mut rotors = Vec::new();
         let mut torque_nm = Vec::new();
         let (mut stiffness, mut damping, mut range) = (Vec::new(), Vec::new(), Vec::new());
         for joint in kinematic.movable_joint_entities() {
@@ -289,13 +318,20 @@ impl Arm {
             let index = kinematic.link_index(child).expect("link");
             let name = kinematic.link_name(index).expect("name").to_string();
             let limits = sim.world().get::<Joint>(joint).expect("joint").limits;
+            rotors.push(rotor_kg_m2(&name) * crate::room::envf("ARMA", 1.0));
+            sim.world_mut()
+                .entity_mut(child)
+                .insert(RevoluteJointArmature {
+                    inertia_kg_m2: *rotors.last().unwrap(),
+                });
             let (k, d) = gains(&name);
             torque_nm.push(if name.contains("_hand_") {
                 100.0
             } else {
                 limits.max_effort
             });
-            range.push((limits.lower, limits.upper));
+            let bent = if name.contains("knee") { BENT_RAD } else { f64::MIN };
+            range.push((limits.lower.max(bent), limits.upper));
             stiffness.push(k);
             damping.push(d);
             if LEGS.contains(&name.as_str()) {
@@ -311,6 +347,11 @@ impl Arm {
             ));
             joints.push(name);
         }
+        for (k, rotor) in rotors.iter().enumerate() {
+            let set = body.model.set_joint_armature(BASE + k, *rotor);
+            set.expect("a joint");
+        }
+        let kinematic = body.model.kinematic();
         let find = |name: &str| BASE + joints.iter().position(|joint| joint == name).expect(name);
         let mut free: Vec<(usize, f64, Option<f64>)> = (0..BASE)
             .map(|k| {
@@ -367,6 +408,7 @@ impl Arm {
                 .collect()
         });
         let trim = vec![0.0; free.len()];
+        let torque_count = joints.len();
         let inertia = body.model.link_inertia(0).expect("pelvis");
         let lever = inertia.center_of_mass_m;
         let stance = Stance::new(&body.model, torque_nm.clone());
@@ -374,13 +416,15 @@ impl Arm {
         let mut arm = Self {
             sim,
             body,
-            home: start,
+            home: room.start(),
+            shoves: room.shoves,
             walked_m: 0.0,
             off_m: 0.0,
             lost: Lost::default(),
             senses: Senses::new(seed, joints.len()),
             estimate: Estimate::new(Transform3::IDENTITY, lever),
             lever,
+            given: vec![0.0; torque_count],
             planted: [true; 2],
             stood: [Vec3::ZERO; 2],
             is_walking: false,
@@ -468,7 +512,7 @@ impl Arm {
             let line = (0..self.q.len()).map(|k| jacobian.get(row, k));
             rows.push((off, line.collect()));
         }
-        let home: Vec<f64> = self
+        let mut home: Vec<f64> = self
             .free
             .iter()
             .map(|(dof, _, rest)| rest.map_or(0.0, |rest| 0.03 * (rest - self.q[*dof])))
@@ -477,29 +521,50 @@ impl Arm {
             .iter()
             .map(|(_, line)| self.free.iter().map(|(dof, _, _)| line[*dof]).collect())
             .collect();
-        let mut square = DenseMatrix::zeros(rows.len(), rows.len());
-        let mut wanted = vec![0.0; rows.len()];
-        for (row, line) in lines.iter().enumerate() {
-            for (other, across) in lines.iter().enumerate() {
-                let sum: f64 = (0..count)
-                    .map(|k| line[k] * self.free[k].1 * across[k])
-                    .sum();
-                let give = if row < 12 { 1.0e-7 } else { 1.0e-5 };
-                square.set(row, other, sum + if row == other { give } else { 0.0 });
+        let bounds: Vec<(f64, f64)> = self
+            .free
+            .iter()
+            .map(|(dof, _, _)| {
+                let range = dof.checked_sub(BASE).map(|joint| self.range[joint]);
+                range.map_or((f64::MIN, f64::MAX), |(low, high)| (low + 0.02, high - 0.02))
+            })
+            .collect();
+        let mut eases: Vec<f64> = self.free.iter().map(|(_, ease, _)| *ease).collect();
+        // A joint that would go past its end stays there, and the others do
+        // without it.
+        let mut steps = vec![0.0; count];
+        for _ in 0..3 {
+            let mut square = DenseMatrix::zeros(rows.len(), rows.len());
+            let mut wanted = vec![0.0; rows.len()];
+            for (row, line) in lines.iter().enumerate() {
+                for (other, across) in lines.iter().enumerate() {
+                    let sum: f64 = (0..count).map(|k| line[k] * eases[k] * across[k]).sum();
+                    let give = if row < 12 { 1.0e-7 } else { 1.0e-5 };
+                    square.set(row, other, sum + if row == other { give } else { 0.0 });
+                }
+                let already: f64 = line.iter().zip(&home).map(|(a, b)| a * b).sum();
+                wanted[row] = rows[row].0 - already;
             }
-            let already: f64 = line.iter().zip(&home).map(|(a, b)| a * b).sum();
-            wanted[row] = rows[row].0 - already;
+            let solved = square.solve(&wanted).expect("solvable");
+            for k in 0..count {
+                let pull: f64 = lines.iter().zip(&solved).map(|(l, s)| l[k] * s).sum();
+                steps[k] = home[k] + eases[k] * pull;
+            }
+            let most = steps.iter().fold(STEP_RAD, |most, step| most.max(step.abs()));
+            let mut ends = false;
+            for k in 0..count {
+                steps[k] *= STEP_RAD / most;
+                let next = self.q[self.free[k].0] + steps[k];
+                if eases[k] > 0.0 && !(bounds[k].0..=bounds[k].1).contains(&next) {
+                    (eases[k], home[k], ends) = (0.0, 0.0, true);
+                }
+            }
+            if !ends {
+                break;
+            }
         }
-        let solved = square.solve(&wanted).expect("solvable");
-        for k in 0..count {
-            let (dof, ease, _) = self.free[k];
-            let pull: f64 = lines.iter().zip(&solved).map(|(l, s)| l[k] * s).sum();
-            let step = (home[k] + ease * pull).clamp(-0.01, 0.01);
-            self.q[dof] += step;
-            if dof >= BASE {
-                let (lower, upper) = self.range[dof - BASE];
-                self.q[dof] = self.q[dof].clamp(lower + 0.02, upper - 0.02);
-            }
+        for (k, (dof, _, _)) in self.free.iter().enumerate() {
+            self.q[*dof] = (self.q[*dof] + steps[k]).clamp(bounds[k].0, bounds[k].1);
         }
         self.missed_m = self.missed_m.max(self.palm_asked().0.distance(at));
     }
@@ -588,7 +653,7 @@ impl Arm {
 
     /// Gives the legs their part of the torques of all joints.
     fn push(&mut self, torque: &[f64]) {
-        for (joint, effort_nm) in self.joints.iter().zip(torque) {
+        for ((joint, effort_nm), kept) in self.joints.iter().zip(torque).zip(&mut self.given) {
             if !LEGS.contains(&joint.as_str()) {
                 continue;
             }
@@ -601,6 +666,7 @@ impl Arm {
             } = &mut *actuation
             {
                 *given = effort_nm.clamp(-*max_effort_nm, *max_effort_nm);
+                *kept = *given;
             }
         }
     }
@@ -628,12 +694,31 @@ impl Arm {
                 }
             })
             .collect();
+        let now = self.steps as f64 / CONTROL_HZ;
+        for shove in self.shoves {
+            if (shove.at_s..shove.at_s + SHOVE_S).contains(&now) {
+                let chest = self.sim.named_transform(CHEST).expect(CHEST);
+                let at = chest.translation + chest.rotation * Vec3::Z * CHEST_M;
+                assert!(self
+                    .sim
+                    .apply_named_link_wrench(CHEST, at, shove.force_n, Vec3::ZERO));
+            }
+        }
         self.sim
             .step_joint_position_actuation_targets_substeps(&targets, 1)
             .expect("physics step");
         self.steps += 1;
         self.feel();
         self.keep_score();
+        if std::env::var("LOGW").is_ok() && !self.is_walking && self.steps % 50 == 0 {
+            let (real, _) = self.real_pelvis();
+            let soles = self.soles_now();
+            let mid = (soles[0] + soles[1]) * 0.5;
+            let mass = rne_dynamics::center_of_mass(&self.body.model, &self.moving().q).unwrap();
+            let up = real.rotation * upright().inverse() * Vec3::Y;
+            let most = LEGS.iter().map(|n| { let k = self.joints.iter().position(|j| j == n).unwrap(); (self.given[k].abs() as i32, self.senses.angles[k]) }).collect::<Vec<_>>();
+            eprintln!("S {:.2} up [{:.3} {:.3}] mass-mid [{:.0} {:.0}] soles y {:.0} {:.0} hand {:.0?} legs {:.2?}", self.steps as f64 / CONTROL_HZ, up.x, up.z, (mass.x - mid.x) * 1e3, (mass.z - mid.z) * 1e3, soles[0].y * 1e3, soles[1].y * 1e3, (self.palm() * 1e3).to_array(), most);
+        }
     }
 
     /// Watches for what must not happen.
@@ -683,6 +768,28 @@ impl Arm {
         self.stood = self.soles_now();
     }
 
+    fn dbg_floor(&self, felt: [f64; 2]) {
+        if std::env::var("LOG").is_err() { return; }
+        let pts = self.sim.physics_contact_points().unwrap();
+        let real = self.stance.links().map(|e| pts.iter().filter(|p| p.entity_a == e || p.entity_b == e).map(|p| p.normal_force_n).sum::<f64>());
+        let ys = self.stance.feet().map(|(n, _)| { let a = self.pose(n); ((a.translation + a.rotation * crate::stance::SOLE).y * 1e3).round() });
+        let es = self.estimate.feet().map(|a| ((a.translation + a.rotation * crate::stance::SOLE).y * 1e3).round());
+        eprintln!("SOLES real {ys:?} est {es:?}");
+        eprintln!("FLOOR {:.3} {:?} real {:.0} {:.0} felt {:.0} {:.0}", self.steps as f64 / CONTROL_HZ, self.planted.map(u8::from), real[0], real[1], felt[0], felt[1]);
+    }
+
+    /// The legs' sense of touch, from now on.
+    fn touch(&self) -> Touch {
+        let legs = ["left", "right"].map(|side| {
+            let joints = self.joints.iter().enumerate();
+            let own = joints.filter(|(_, name)| {
+                LEGS.contains(&name.as_str()) && name.starts_with(side)
+            });
+            own.map(|(k, _)| BASE + k).collect()
+        });
+        Touch::new(self.stance.links(), legs, &self.moving())
+    }
+
     /// Walks to stand about a place, `watch`ing every step: the middle between
     /// the soles and the heading to the left. With room for it the arms go down on
     /// the way, and are up again at its end; they swing against the legs'.
@@ -694,16 +801,23 @@ impl Arm {
         let mut meant = plan.clone();
         let mut walker = Walker::new(&self.body);
         let held = self.q.clone();
+        let mut touch = self.touch();
+        let mut steps = Steps::default();
         self.is_walking = true;
         for tick in 0..(plan.duration_s() * CONTROL_HZ) as usize {
             let now = self.moving();
+            let floor = touch.feel(&self.body.model, &now, &self.given);
+            self.dbg_floor(floor);
             let state = self.body.state_at(now.q, now.qd);
             let t = tick as f64 / CONTROL_HZ;
-            let airborne = [t, t - LANDS_S].map(|t| plan.foot_in_air(t));
-            self.planted = [0, 1].map(|foot| !airborne.contains(&Some(foot)));
+            let in_air = plan.foot_in_air(t);
+            steps.feel(t, in_air, floor);
+            self.planted = steps.steady(t);
+            walker.down = Some(steps.down);
+            let in_air = in_air.filter(|foot| !steps.down[*foot]);
             // An ankle alone cannot bring back a body that sways too far.
             if tick % CATCH_EVERY == 0 {
-                if airborne[0].is_none() {
+                if in_air.is_none() {
                     meant = plan.clone();
                 } else if let Some(better) = meant.catching(&state, t, CATCH_M, APART_M) {
                     plan = better;
@@ -751,6 +865,38 @@ impl Arm {
             }
             let (torque, trace) = walker.control(&self.body, &state, &plan, t);
             self.off_m = self.off_m.max(trace.off_plan_m);
+            let win = crate::room::envf("AT", 1e9);
+            if self.steps as f64 / CONTROL_HZ > win && (self.steps as f64 / CONTROL_HZ) < win + 0.08 {
+                let side = crate::room::envf("SIDE", 0.0) as usize;
+                let (name, _) = self.stance.feet()[side];
+                let e = self.stance.links()[side];
+                let at = self.sim.named_transform(name).unwrap();
+                let into = at.rotation.inverse();
+                let pts: Vec<String> = self.sim.physics_contact_points().unwrap().iter().filter(|p| p.entity_a == e || p.entity_b == e).map(|p| {
+                    let l = (into * (p.point_world_m - at.translation)) * 1e3;
+                    let n = p.normal_a_to_b * if p.entity_b == e { 1.0 } else { -1.0 };
+                    format!("[{:.0} {:.0} {:.0}] n({:.2} {:.2} {:.2}) {:.0}N", l.x, l.y, l.z, n.x, n.y, n.z, p.normal_force_n)
+                }).collect();
+                let tq: Vec<String> = self.joints.iter().enumerate().filter(|(_, n)| LEGS.contains(&n.as_str()) && n.starts_with(["left", "right"][side])).map(|(k, n)| format!("{}{:.0}({:.1})", &n[n.find('_').unwrap() + 1..n.len() - 5], torque[k], self.senses.speeds[k])).collect();
+                eprintln!("P {:.3} {:?} | {}", self.steps as f64 / CONTROL_HZ, pts, tq.join(" "));
+            }
+            if std::env::var("LOG").is_ok() && tick % 10 == 0 {
+                let pts = self.sim.physics_contact_points().unwrap();
+                let n = self.stance.feet().map(|(n, _)| {
+                    let e = self.body.model.kinematic().link_entity_by_name(n).unwrap();
+                    let f: f64 = pts.iter().filter(|p| p.entity_a == e || p.entity_b == e).map(|p| p.normal_force_n).sum();
+                    let at = self.pose(n);
+                    let tl = tilt_angles(at.rotation * upright().inverse());
+                    let mm = |v: f64| (v * 1e3).round() as i64;
+                    let sole = at.translation + at.rotation * crate::stance::SOLE;
+                    (f.round() as i64, [mm(sole.x), mm(sole.y), mm(sole.z)], [mm(tl[0]), mm(tl[2])])
+                });
+                let (real, speed) = self.real_pelvis();
+                let e = self.estimate.pelvis();
+                let tw = (real.rotation * e.rotation.inverse()).to_scaled_axis() * 1e3;
+                let dv = (speed - self.estimate.twist()[0]) * 1e3;
+                eprintln!("W {t:.2} air {in_air:?} down {:?} off {:.0}mm L {:?} R {:?} err tilt {:.0} {:.0} v {:.0} {:.0} felt {:.0?} y {:.0}", steps.down.map(u8::from), trace.off_plan_m * 1e3, n[0], n[1], tw.x, tw.z, dv.x, dv.y, floor, (real.translation.y - e.translation.y) * 1e3);
+            }
             self.push(&torque);
             self.step(&before);
             watch(self);
