@@ -353,6 +353,27 @@ impl<'a> Errand<'a> {
         self.look_for(|seen| seen.roll).ok_or(End::NoRoll)
     }
 
+    /// Turns to the roll it is about to take and looks a few times more: at
+    /// the edge of the picture a part of it is cut off, and every look errs.
+    fn look_closely(&mut self, roll: Vec3) -> Vec3 {
+        self.face(roll);
+        self.wait(0.4);
+        let mut seen = Vec::new();
+        for _ in 0..LOOKS {
+            seen.extend(self.look().roll);
+            self.wait(0.1);
+        }
+        if seen.is_empty() {
+            return roll;
+        }
+        let middle = |axis: fn(&Vec3) -> f64| {
+            let mut values: Vec<f64> = seen.iter().map(axis).collect();
+            values.sort_by(f64::total_cmp);
+            values[values.len() / 2]
+        };
+        Vec3::new(middle(|at| at.x), middle(|at| at.y), middle(|at| at.z))
+    }
+
     /// Height that clears an open drawer.
     fn over(&self, drawer: usize) -> f64 {
         Room::drawer_m(drawer) + OVER_M
@@ -411,6 +432,7 @@ impl<'a> Errand<'a> {
         let over = self.over(drawer);
         let mut roll = self.find_roll(near)?;
         for _ in 0..3 {
+            roll = self.look_closely(roll);
             let foot = roll - Vec3::Y * (0.5 * TALL_M);
             if self.take(foot, over) {
                 self.put(goal, over);

@@ -3,12 +3,13 @@
 //! along straight lines.
 
 use crate::estimate::Estimate;
-use crate::room::{frame_names, DRAWERS, ROLL, TABLE_M};
+use crate::room::{frame_names, Room, Shove, DRAWERS, ROLL, SHOVE_S, TABLE_M};
 use crate::senses::Senses;
 use crate::sight::{Limb, Seen};
 use crate::stance::{
     base_twist, heading, tilt_angles, turn, upright, Moving, Stance, BASE, PELVIS_M,
 };
+use crate::touch::{Steps, Touch};
 use g1_parkour::plant::Body;
 use g1_parkour::walk::{stand_angle, Walker};
 use rne_ai::{UrdfJointPositionTarget, UrdfSceneSim};
@@ -16,7 +17,7 @@ use rne_core::{SimDuration, SimTime};
 use rne_dynamics::{center_of_mass, gravity_torque, DenseMatrix};
 use rne_ecs::Entity;
 use rne_math::{Mat4, Quat, Transform3, Vec3};
-use rne_physics::{CollisionGroups, JointActuation, RigidBody};
+use rne_physics::{CollisionGroups, JointActuation, RevoluteJointArmature, RigidBody};
 use rne_robot::{Joint, Robot};
 use std::path::Path;
 use std::rc::Rc;
@@ -27,8 +28,6 @@ pub(crate) const CONTROL_HZ: f64 = 500.0;
 const SOLVER_PASSES: usize = 8;
 /// Control steps for which the legs keep their torques.
 const BALANCE_EVERY: u64 = 2;
-/// How long after a foot should be down it is taken to stand.
-const LANDS_S: f64 = 0.03;
 
 /// The hand's palm; its x points to the fingers, its y out of the palm.
 const PALM: &str = "right_hand_palm_link";
@@ -71,6 +70,18 @@ const PELVIS: [f64; BASE] = [0.3, 0.002, 0.3, 0.002, 0.01, 0.025];
 /// How far the knees bend where nothing asks otherwise: a stretched leg
 /// carries nothing sideways and does not bend again.
 const KNEE_RAD: f64 = 0.8;
+/// How far they stay bent wherever the hand has to go: straight ones cannot
+/// keep the balance.
+const BENT_RAD: f64 = 0.3;
+/// How far the other joints of the legs stay from their ends.
+const SPARE_RAD: f64 = 0.1;
+/// More than any ankle turns.
+const ANY_RAD: f64 = 3.0;
+/// How far any joint is asked to turn in a control step.
+const STEP_RAD: f64 = 0.01;
+/// Where it is shoved: the link, and how high over its origin.
+const CHEST: &str = "torso_link";
+const CHEST_M: f64 = 0.15;
 const PELVIS_LINK: &str = "pelvis";
 /// How far an arm swings for a step, in radians per meter.
 const SWING: f64 = 1.2;
@@ -83,6 +94,8 @@ const CATCH_M: f64 = 0.01;
 const APART_M: f64 = 0.16;
 /// How near to its asked angle a motor of the upper body holds its joint.
 const HELD_RAD: f64 = 0.003;
+/// How fast a standing foot that rocks is brought to rest, in 1/s.
+const STEADIES_S_INV: f64 = 20.0;
 /// How much further from the body than in example 167's walk: the hands are
 /// wide.
 const WIDE: f64 = 2.2;
@@ -192,6 +205,10 @@ pub(crate) struct Arm {
     estimate: Estimate,
     /// The pelvis's center of mass in its link.
     lever: Vec3,
+    /// What pushes it on the way.
+    shoves: [Shove; 3],
+    /// Torques the motors of the legs were last given, by joint.
+    given: Vec<f64>,
     /// The feet that stand, by the plan.
     planted: [bool; 2],
     /// Where they really stood when the robot stopped, in the world.
@@ -221,6 +238,60 @@ fn gains(link: &str) -> (f64, f64) {
         (500.0, 14.0)
     } else {
         (1500.0, 60.0)
+    }
+}
+
+/// How far a joint is asked to turn, less than it could. A leg gives way to
+/// what pushes on it: at the end of an ankle the heel would come up.
+fn asked_range(link: &str, lower: f64, upper: f64) -> (f64, f64) {
+    if link.contains("knee") {
+        (BENT_RAD, upper)
+    } else if LEGS.contains(&link) {
+        (lower + SPARE_RAD, upper - SPARE_RAD)
+    } else {
+        (lower, upper)
+    }
+}
+
+/// Lets the walk take the ankles to their ends. A sole that tips over the edge
+/// of a board does so; holding the ankle off from there, before all else, would
+/// cost the balance, and the ankle's own stop does it anyway.
+fn free_ankles(body: &mut Body) {
+    for (joint, range) in body.joints.iter().zip(&mut body.ranges) {
+        if joint.contains("ankle") {
+            (range.lower, range.upper) = (-ANY_RAD, ANY_RAD);
+        }
+    }
+}
+
+/// Gives the joints their motors' rotors, in the simulation and in the robot's
+/// own idea of itself.
+fn give_rotors(sim: &mut UrdfSceneSim, body: &mut Body, joints: &[String]) {
+    for (k, name) in joints.iter().enumerate() {
+        let inertia_kg_m2 = rotor_kg_m2(name);
+        let link = body.model.kinematic().link_entity_by_name(name);
+        sim.world_mut()
+            .entity_mut(link.expect("a link"))
+            .insert(RevoluteJointArmature { inertia_kg_m2 });
+        let set = body.model.set_joint_armature(BASE + k, inertia_kg_m2);
+        set.expect("a joint");
+    }
+}
+
+/// What the rotor of a joint's motor adds to its inertia through the gears;
+/// a foot alone has a thirtieth of that about its long axis. About what
+/// MuJoCo Menagerie's model of the robot has.
+fn rotor_kg_m2(link: &str) -> f64 {
+    if link.contains("_hand_") {
+        0.0
+    } else if link.contains("knee") || link.contains("hip_roll") {
+        0.025
+    } else if link.contains("hip") || link.contains("waist_yaw") {
+        0.010
+    } else if link.contains("ankle") || link.contains("waist") || link.contains("torso") {
+        0.007
+    } else {
+        0.004
     }
 }
 
@@ -260,7 +331,7 @@ fn keep_apart(sim: &mut UrdfSceneSim) {
 
 impl Arm {
     /// Loads a room, the feet about `start`; the knees are a little bent.
-    pub(crate) fn load(scene: &Path, start: Transform3, seed: u64) -> Self {
+    pub(crate) fn load(scene: &Path, room: &Room, seed: u64) -> Self {
         let mut sim = UrdfSceneSim::from_scene_path_with_solver_iterations_and_fixed_delta(
             scene,
             SOLVER_PASSES,
@@ -295,7 +366,7 @@ impl Arm {
             } else {
                 limits.max_effort
             });
-            range.push((limits.lower, limits.upper));
+            range.push(asked_range(&name, limits.lower, limits.upper));
             stiffness.push(k);
             damping.push(d);
             if LEGS.contains(&name.as_str()) {
@@ -311,6 +382,8 @@ impl Arm {
             ));
             joints.push(name);
         }
+        give_rotors(&mut sim, &mut body, &joints);
+        let kinematic = body.model.kinematic();
         let find = |name: &str| BASE + joints.iter().position(|joint| joint == name).expect(name);
         let mut free: Vec<(usize, f64, Option<f64>)> = (0..BASE)
             .map(|k| {
@@ -367,20 +440,24 @@ impl Arm {
                 .collect()
         });
         let trim = vec![0.0; free.len()];
+        let torque_count = joints.len();
         let inertia = body.model.link_inertia(0).expect("pelvis");
         let lever = inertia.center_of_mass_m;
         let stance = Stance::new(&body.model, torque_nm.clone());
         body.torque_limit_nm = torque_nm;
+        free_ankles(&mut body);
         let mut arm = Self {
             sim,
             body,
-            home: start,
+            home: room.start(),
+            shoves: room.shoves,
             walked_m: 0.0,
             off_m: 0.0,
             lost: Lost::default(),
             senses: Senses::new(seed, joints.len()),
             estimate: Estimate::new(Transform3::IDENTITY, lever),
             lever,
+            given: vec![0.0; torque_count],
             planted: [true; 2],
             stood: [Vec3::ZERO; 2],
             is_walking: false,
@@ -468,7 +545,7 @@ impl Arm {
             let line = (0..self.q.len()).map(|k| jacobian.get(row, k));
             rows.push((off, line.collect()));
         }
-        let home: Vec<f64> = self
+        let mut home: Vec<f64> = self
             .free
             .iter()
             .map(|(dof, _, rest)| rest.map_or(0.0, |rest| 0.03 * (rest - self.q[*dof])))
@@ -477,29 +554,54 @@ impl Arm {
             .iter()
             .map(|(_, line)| self.free.iter().map(|(dof, _, _)| line[*dof]).collect())
             .collect();
-        let mut square = DenseMatrix::zeros(rows.len(), rows.len());
-        let mut wanted = vec![0.0; rows.len()];
-        for (row, line) in lines.iter().enumerate() {
-            for (other, across) in lines.iter().enumerate() {
-                let sum: f64 = (0..count)
-                    .map(|k| line[k] * self.free[k].1 * across[k])
-                    .sum();
-                let give = if row < 12 { 1.0e-7 } else { 1.0e-5 };
-                square.set(row, other, sum + if row == other { give } else { 0.0 });
+        let bounds: Vec<(f64, f64)> = self
+            .free
+            .iter()
+            .map(|(dof, _, _)| {
+                let range = dof.checked_sub(BASE).map(|joint| self.range[joint]);
+                range.map_or((f64::MIN, f64::MAX), |(low, high)| {
+                    (low + 0.02, high - 0.02)
+                })
+            })
+            .collect();
+        let mut eases: Vec<f64> = self.free.iter().map(|(_, ease, _)| *ease).collect();
+        // A joint that would go past its end stays there, and the others do
+        // without it.
+        let mut steps = vec![0.0; count];
+        for _ in 0..3 {
+            let mut square = DenseMatrix::zeros(rows.len(), rows.len());
+            let mut wanted = vec![0.0; rows.len()];
+            for (row, line) in lines.iter().enumerate() {
+                for (other, across) in lines.iter().enumerate() {
+                    let sum: f64 = (0..count).map(|k| line[k] * eases[k] * across[k]).sum();
+                    let give = if row < 12 { 1.0e-7 } else { 1.0e-5 };
+                    square.set(row, other, sum + if row == other { give } else { 0.0 });
+                }
+                let already: f64 = line.iter().zip(&home).map(|(a, b)| a * b).sum();
+                wanted[row] = rows[row].0 - already;
             }
-            let already: f64 = line.iter().zip(&home).map(|(a, b)| a * b).sum();
-            wanted[row] = rows[row].0 - already;
+            let solved = square.solve(&wanted).expect("solvable");
+            for k in 0..count {
+                let pull: f64 = lines.iter().zip(&solved).map(|(l, s)| l[k] * s).sum();
+                steps[k] = home[k] + eases[k] * pull;
+            }
+            let most = steps
+                .iter()
+                .fold(STEP_RAD, |most, step| most.max(step.abs()));
+            let mut ends = false;
+            for k in 0..count {
+                steps[k] *= STEP_RAD / most;
+                let next = self.q[self.free[k].0] + steps[k];
+                if eases[k] > 0.0 && !(bounds[k].0..=bounds[k].1).contains(&next) {
+                    (eases[k], home[k], ends) = (0.0, 0.0, true);
+                }
+            }
+            if !ends {
+                break;
+            }
         }
-        let solved = square.solve(&wanted).expect("solvable");
-        for k in 0..count {
-            let (dof, ease, _) = self.free[k];
-            let pull: f64 = lines.iter().zip(&solved).map(|(l, s)| l[k] * s).sum();
-            let step = (home[k] + ease * pull).clamp(-0.01, 0.01);
-            self.q[dof] += step;
-            if dof >= BASE {
-                let (lower, upper) = self.range[dof - BASE];
-                self.q[dof] = self.q[dof].clamp(lower + 0.02, upper - 0.02);
-            }
+        for (k, (dof, _, _)) in self.free.iter().enumerate() {
+            self.q[*dof] = (self.q[*dof] + steps[k]).clamp(bounds[k].0, bounds[k].1);
         }
         self.missed_m = self.missed_m.max(self.palm_asked().0.distance(at));
     }
@@ -588,7 +690,7 @@ impl Arm {
 
     /// Gives the legs their part of the torques of all joints.
     fn push(&mut self, torque: &[f64]) {
-        for (joint, effort_nm) in self.joints.iter().zip(torque) {
+        for ((joint, effort_nm), kept) in self.joints.iter().zip(torque).zip(&mut self.given) {
             if !LEGS.contains(&joint.as_str()) {
                 continue;
             }
@@ -601,6 +703,7 @@ impl Arm {
             } = &mut *actuation
             {
                 *given = effort_nm.clamp(-*max_effort_nm, *max_effort_nm);
+                *kept = *given;
             }
         }
     }
@@ -628,12 +731,28 @@ impl Arm {
                 }
             })
             .collect();
+        if let Some((at, force_n)) = self.shoved(SHOVE_S) {
+            assert!(self
+                .sim
+                .apply_named_link_wrench(CHEST, at, force_n, Vec3::ZERO));
+        }
         self.sim
             .step_joint_position_actuation_targets_substeps(&targets, 1)
             .expect("physics step");
         self.steps += 1;
         self.feel();
         self.keep_score();
+    }
+
+    /// Where and how it is shoved, or was less than `since_s` after a shove
+    /// began, in the room's frame.
+    pub(crate) fn shoved(&self, since_s: f64) -> Option<(Vec3, Vec3)> {
+        let now = self.steps as f64 / CONTROL_HZ;
+        let is_on = |shove: &&Shove| (shove.at_s..shove.at_s + since_s).contains(&now);
+        let shove = self.shoves.iter().find(is_on)?;
+        let chest = self.sim.named_transform(CHEST).expect(CHEST);
+        let at = chest.translation + chest.rotation * Vec3::Z * CHEST_M;
+        Some((at, shove.force_n))
     }
 
     /// Watches for what must not happen.
@@ -683,6 +802,17 @@ impl Arm {
         self.stood = self.soles_now();
     }
 
+    /// The legs' sense of touch, from now on.
+    fn touch(&self) -> Touch {
+        let legs = ["left", "right"].map(|side| {
+            let joints = self.joints.iter().enumerate();
+            let own =
+                joints.filter(|(_, name)| LEGS.contains(&name.as_str()) && name.starts_with(side));
+            own.map(|(k, _)| BASE + k).collect()
+        });
+        Touch::new(self.stance.links(), legs, &self.moving())
+    }
+
     /// Walks to stand about a place, `watch`ing every step: the middle between
     /// the soles and the heading to the left. With room for it the arms go down on
     /// the way, and are up again at its end; they swing against the legs'.
@@ -693,17 +823,24 @@ impl Arm {
         );
         let mut meant = plan.clone();
         let mut walker = Walker::new(&self.body);
+        walker.steadies_s_inv = STEADIES_S_INV;
         let held = self.q.clone();
+        let mut touch = self.touch();
+        let mut steps = Steps::default();
         self.is_walking = true;
         for tick in 0..(plan.duration_s() * CONTROL_HZ) as usize {
             let now = self.moving();
+            let floor = touch.feel(&self.body.model, &now, &self.given);
             let state = self.body.state_at(now.q, now.qd);
             let t = tick as f64 / CONTROL_HZ;
-            let airborne = [t, t - LANDS_S].map(|t| plan.foot_in_air(t));
-            self.planted = [0, 1].map(|foot| !airborne.contains(&Some(foot)));
+            let in_air = plan.foot_in_air(t);
+            steps.feel(t, in_air, floor);
+            self.planted = steps.steady(t);
+            walker.down = Some(steps.down);
+            let in_air = in_air.filter(|foot| !steps.down[*foot]);
             // An ankle alone cannot bring back a body that sways too far.
             if tick % CATCH_EVERY == 0 {
-                if airborne[0].is_none() {
+                if in_air.is_none() {
                     meant = plan.clone();
                 } else if let Some(better) = meant.catching(&state, t, CATCH_M, APART_M) {
                     plan = better;

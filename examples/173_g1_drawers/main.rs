@@ -25,6 +25,12 @@
 //! within its reach. The walk is example 167's; a foot in the air is sent
 //! elsewhere when the body sways too far for the ankles to bring it back.
 //!
+//! Boards 2 to 10 mm thick lie in the way, though not where it stands to work,
+//! and three times something shoves its chest with 20 N for 0.15 s. It is told
+//! of neither. It feels its feet land from the torques of
+//! its legs' motors in `touch.rs`: one that meets a board early stands there,
+//! and one that finds no floor in time goes on down.
+//!
 //! It stands on its own feet. The posture that brings the hand to its place
 //! also keeps both soles down, the knees bent and the center of mass over the
 //! feet; the legs carry it with torques from a whole-body controller that knows
@@ -53,6 +59,7 @@ mod senses;
 mod sight;
 mod stance;
 mod task;
+mod touch;
 
 use arm::Arm;
 use film::Recorder;
@@ -148,7 +155,7 @@ fn attempt(seed: u64, watch: &mut dyn FnMut(&Arm)) -> Outcome {
     let dir = std::env::temp_dir().join(name);
     let room = Room::new(seed);
     let scene = room.write(&dir).expect("write the room");
-    let mut arm = Arm::load(&scene, room.start(), seed);
+    let mut arm = Arm::load(&scene, &room, seed);
     std::fs::remove_dir_all(&dir).expect("remove the room's files");
     Errand::new(&mut arm, Eyes::new(seed), watch).run()
 }
