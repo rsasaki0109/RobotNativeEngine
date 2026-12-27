@@ -2653,41 +2653,43 @@ apart: 0.04 m against 0.38), but it ties two moments that are both off by
 0.3 m, so it brings neither nearer the truth. Only the meetings do that:
 without them the error is 0.33 and 0.24 m.
 
-**Less seen in the last flight: chance** (2026-12-27). Flown again without
-pictures (views cast from the true pose, the VIO's drift and the meetings
-drawn from what the flights recorded), the same setup sees 57.6 to 67.9% over
-16 seeds, 64.2 on average. The last flight's 64.9% lies in the middle.
+**Less seen in the last flight: within chance** (2026-12-27). The same setup saw
+68.1, 70.2 and 64.9% in three full flights. Flights without pictures (views
+cast from the true pose, the VIO's drift and the meetings drawn from what the
+flights recorded) spread as much, with a standard deviation of 2.5 points.
 
-The records do show a weak spot. What a view promises, the unknown voxels next
-to free ones that its rays hit first, says little about the new surface it then
-finds: the correlation is 0.1 to 0.5. Empty air above a street counts as much
-as a wall.
+**Views by the surface they should find: tried, not kept.** What a view
+promises now, the unknown voxels next to free ones that its rays hit first,
+says little about the new surface it then finds: empty air counts as much as a
+wall. The trial let a ray go on through unknown voxels and counted each by how
+often the known ones at its height hold surface, until the ray had most likely
+met something.
 
-**A view's worth is the surface it should find.** The map itself says
-how often a known voxel holds surface at each height. A ray goes on through
-unknown voxels, adds that share for each one, and ends where it has most likely
-met something. The city's default now (`ViewScore::Rate`); the apartment keeps
-its score, not having been tried. Means of 16 simulated flights, the last 8
-seeds not used to choose anything:
+- The first simulated flights, 16 seeds each, gave +8.0 points at 150 s and
+  +3.6 at the end. The seeds changed only the VIO's drift, and all flights took
+  nearly the same way for the first 100 s (two were the same throughout), so
+  they were far from 16 independent ones and the standard errors meant little.
+- One full flight with it, against the three before (times since take-off):
 
-| | frontier | surface | difference, standard error |
-| --- | --- | --- | --- |
-| seen at 150 s | 43.9% | 52.0% | +8.0, 0.5 |
-| seen at 200 s | 54.7% | 61.1% | +6.3, 1.0 |
-| seen when explored | 64.2% | 67.7% | +3.6, 0.6 |
-| 45% seen after | 161 s | 129 s | -32, 5 |
-| error after the joint solve | 0.16 m | 0.13 m | -0.03, 0.01 |
+  | | frontier (3 flights) | surface (1 flight) |
+  | --- | --- | --- |
+  | seen at 100 s | 42.2 to 42.7% | 33.1% |
+  | seen at 150 s | 51.5 to 53.1% | 40.9% |
+  | seen when explored | 64.9 to 70.2% | 61.8% |
+  | 45% seen after | 107 to 108 s | 166 s |
+  | map error, joint, last flight before and this one | 0.10 m | 0.12 m |
 
-It sees more at the end with every seed, and nothing collides. Variants over
-the first 8 seeds, seen when explored (as built: 67.7%):
+- Simulated again with each view's worth varied by 15% at random, so that the
+  flights part from the first view on, 16 pairs: -0.5 +- 1.3 points at 150 s,
+  +3.1 +- 1.2 at 200 s, +3.7 +- 1.3 when explored (11 of 16 won), no change in
+  the error.
 
-- also claiming the unknown voxels behind the frontier: 67.7%;
-- candidates within 110 m instead of 70: 68.3%, within chance;
-- an overhead of 6 m instead of 12: 66.0%; of 24 m: 63.8%;
-- letting a meeting wait for half as good a view: 68.2 against 67.7% over all
-  16 seeds, within chance.
-
-Whether it holds with drawn pictures and the real VIO needs a full flight.
+The expected surface does agree better with what a view finds (correlation
+0.56 against 0.44 over the full flight's 71 views), but the views lie farther
+apart (17 m against 7) and the early lead was one lucky way. The late gain is
+seen only in the simulator, and that is not to be trusted here: with the
+frontier score it sees 60% when explored where the full flights see 65 to 70.
+It has to match them before it may choose between scores.
 
 ## Decisions
 

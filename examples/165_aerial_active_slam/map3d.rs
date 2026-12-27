@@ -13,11 +13,8 @@
 //! voxels (unknown, next to free) its camera would see: rays across the
 //! image, through free space to the first voxel that is not free, counting it
 //! if it is on the frontier. The next view maximises gain minus a weight
-//! times the path length or, over the city, the surface voxels the view
-//! should find for the metres there ([`ViewScore`]): its rays go on through
-//! unknown voxels, each holding surface as often as the known voxels at its
-//! height do. Frontier voxels a view promised but did not see are given up,
-//! so a blind spot does not draw the drone back forever.
+//! times the path length. Frontier voxels a view promised but did not see
+//! are given up, so a blind spot does not draw the drone back forever.
 //!
 //! A landing site is the top of an occupied layer, flat over the drone's
 //! footprint and free above it, below flying space the drone can reach.
@@ -45,12 +42,6 @@ const TRACKING_FLOOR: f64 = 0.25;
 /// blank hit), and its bound.
 const TEXTURE_UP: i8 = 2;
 const TEXTURE_CLAMP: i8 = 8;
-/// Known voxels at each height, and the surface ones among them, assumed
-/// before any is seen.
-const LAYER_PRIOR: (f64, f64) = (10.0, 1.0);
-/// A ray through unknown voxels ends when it has gone on with at most this
-/// probability.
-const RAY_ENDS: f64 = 0.05;
 const TRIED_YAW_RAD: f64 = 0.5;
 /// Landing sites closer than this (voxels) to one looked round from see
 /// much the same.
@@ -252,34 +243,12 @@ impl CameraModel {
     }
 }
 
-/// The camera's centre and [`VIEW_RAYS`] directions across its image, for a
-/// level body at `position` facing `yaw`.
-fn view_rays(camera: &CameraModel, position: Vec3, yaw: f64) -> impl Iterator<Item = (Vec3, Vec3)> {
-    let (origin, rotation) = camera.pose(position, yaw);
-    let (nu, nv) = VIEW_RAYS;
-    let (w, h, focal_px) = (
-        f64::from(camera.width),
-        f64::from(camera.height),
-        camera.focal_px,
-    );
-    (0..nu * nv).map(move |n| {
-        let (a, b) = (n / nv, n % nv);
-        let u = (a as f64 + 0.5) / nu as f64 * w - 0.5 * w;
-        let v = (b as f64 + 0.5) / nv as f64 * h - 0.5 * h;
-        let dir = rotation * Vec3::new(u / focal_px, v / focal_px, 1.0);
-        (origin, dir.normalize())
-    })
-}
-
 /// A chosen view: where to fly and which way to face.
 #[derive(Clone, Debug)]
 pub(crate) struct View {
     pub(crate) position: Vec3,
     pub(crate) yaw_rad: f64,
     pub(crate) gain_voxels: usize,
-    /// Surface voxels it should find, if the score asks
-    /// ([`ViewScore::counts_surface`]).
-    pub(crate) surface_voxels: Option<f64>,
     /// Rays ending on a known textured surface.
     pub(crate) textured_rays: usize,
     pub(crate) path: Vec<Vec3>,
@@ -335,8 +304,6 @@ pub(crate) struct VoxelMap {
     pub(crate) lattice: Lattice,
     log_odds: Vec<i8>,
     frontier: Vec<bool>,
-    /// The share of known voxels that hold surface, by height layer.
-    surface_share: Vec<f64>,
     /// Per drone, the frontier voxels its current view promised.
     promised: Vec<Vec<usize>>,
     /// The drone (plus one; zero for none) a frontier voxel is promised
@@ -359,7 +326,6 @@ impl VoxelMap {
             lattice,
             log_odds: vec![0; lattice.len()],
             frontier: vec![false; lattice.len()],
-            surface_share: Vec::new(),
             promised: Vec::new(),
             claim: vec![0; lattice.len()],
             given_up: vec![false; lattice.len()],
@@ -520,52 +486,6 @@ impl VoxelMap {
         }
     }
 
-    fn update_surface_share(&mut self) {
-        let l = self.lattice;
-        let mut layers = vec![LAYER_PRIOR; l.ny];
-        for (v, log_odds) in self.log_odds.iter().enumerate() {
-            let (known, surface) = &mut layers[l.coords(v).1];
-            *known += f64::from(u8::from(*log_odds != 0));
-            *surface += f64::from(u8::from(*log_odds > 0));
-        }
-        self.surface_share = layers.iter().map(|(known, on)| on / known).collect();
-    }
-
-    /// The surface voxels drone `who` should find from a level body at
-    /// `position` facing `yaw`. A ray runs through free voxels and on into
-    /// unknown ones; each of those holds surface, and ends the ray, with its
-    /// layer's share. A voxel counts once, for the first ray through it, and
-    /// not if it was given up or promised to another drone.
-    fn expected_surface(
-        &mut self,
-        camera: &CameraModel,
-        position: Vec3,
-        yaw: f64,
-        who: usize,
-    ) -> f64 {
-        let mine = u8::try_from(who + 1).expect("fewer than 255 drones");
-        self.epoch += 1;
-        let l = self.lattice;
-        let mut sum = 0.0;
-        for (origin, dir) in view_rays(camera, position, yaw) {
-            let mut goes_on = 1.0;
-            l.walk(origin, dir, scale().camera_clear_m, scale().range_m, |v| {
-                if self.log_odds[v] != 0 {
-                    return self.log_odds[v] < 0;
-                }
-                let share = self.surface_share[l.coords(v).1];
-                let open = self.claim[v] == 0 || self.claim[v] == mine;
-                if self.stamp[v] != self.epoch && !self.given_up[v] && open {
-                    self.stamp[v] = self.epoch;
-                    sum += goes_on * share;
-                }
-                goes_on *= 1.0 - share;
-                goes_on > RAY_ENDS
-            });
-        }
-        sum
-    }
-
     /// Distinct frontier voxels the camera sees from a level body at
     /// `position` facing `yaw`, and how many of its rays end on a known
     /// textured surface (something for the tracker to hold on to).
@@ -579,29 +499,38 @@ impl VoxelMap {
     ) -> (usize, usize) {
         let mine = u8::try_from(who + 1).expect("fewer than 255 drones");
         self.epoch += 1;
+        let (origin, rotation) = camera.pose(position, yaw);
+        let (nu, nv) = VIEW_RAYS;
+        let (w, h) = (f64::from(camera.width), f64::from(camera.height));
         let mut count = 0;
         let mut textured = 0;
-        for (origin, dir) in view_rays(camera, position, yaw) {
-            self.lattice
-                .walk(origin, dir, scale().camera_clear_m, scale().range_m, |v| {
-                    if self.log_odds[v] < 0 {
-                        return true;
-                    }
-                    if self.log_odds[v] > 0 && self.texture[v] > 0 {
-                        textured += 1;
-                    }
-                    if self.frontier[v]
-                        && self.stamp[v] != self.epoch
-                        && (self.claim[v] == 0 || self.claim[v] == mine)
-                    {
-                        self.stamp[v] = self.epoch;
-                        count += 1;
-                        if let Some(seen) = seen.as_mut() {
-                            seen.push(v);
+        for a in 0..nu {
+            for b in 0..nv {
+                let u = (a as f64 + 0.5) / nu as f64 * w - 0.5 * w;
+                let v = (b as f64 + 0.5) / nv as f64 * h - 0.5 * h;
+                let dir = (rotation * Vec3::new(u / camera.focal_px, v / camera.focal_px, 1.0))
+                    .normalize();
+                let (log_odds, frontier, texture, claim) =
+                    (&self.log_odds, &self.frontier, &self.texture, &self.claim);
+                let (stamp, epoch) = (&mut self.stamp, self.epoch);
+                self.lattice
+                    .walk(origin, dir, scale().camera_clear_m, scale().range_m, |v| {
+                        if log_odds[v] < 0 {
+                            return true;
                         }
-                    }
-                    false
-                });
+                        if log_odds[v] > 0 && texture[v] > 0 {
+                            textured += 1;
+                        }
+                        if frontier[v] && stamp[v] != epoch && (claim[v] == 0 || claim[v] == mine) {
+                            stamp[v] = epoch;
+                            count += 1;
+                            if let Some(seen) = seen.as_mut() {
+                                seen.push(v);
+                            }
+                        }
+                        false
+                    });
+            }
         }
         (count, textured)
     }
@@ -639,13 +568,10 @@ impl VoxelMap {
     ) -> Option<(f64, View)> {
         self.release(who);
         self.update_frontier();
-        if score.counts_surface() {
-            self.update_surface_share();
-        }
         let clearance = self.clearance();
         let reach = self.reach(position, &clearance)?;
         let l = self.lattice;
-        let mut best: Option<(f64, usize, View)> = None;
+        let mut best: Option<(f64, Vec3, f64, usize, usize, usize)> = None;
         for height in scale().candidate_heights_m {
             let Some(j) = l
                 .index(Vec3::new(l.min.x, floor_y + height, l.min.z))
@@ -685,29 +611,24 @@ impl VoxelMap {
                         let tracking = TRACKING_FLOOR
                             + (1.0 - TRACKING_FLOOR)
                                 * (textured as f64 / TRACKING_RAYS as f64).min(1.0);
-                        let surface_voxels = score
-                            .counts_surface()
-                            .then(|| self.expected_surface(camera, at, yaw, who));
-                        let worth = surface_voxels.unwrap_or(gain as f64);
-                        let utility = score.of(worth * tracking, path_m);
+                        let utility = score.of(gain as f64 * tracking, path_m);
                         if best.as_ref().is_none_or(|b| utility > b.0) {
-                            let view = View {
-                                position: at,
-                                yaw_rad: yaw,
-                                gain_voxels: gain,
-                                surface_voxels,
-                                textured_rays: textured,
-                                path: Vec::new(),
-                            };
-                            best = Some((utility, v, view));
+                            best = Some((utility, at, yaw, gain, textured, v));
                         }
                     }
                 }
             }
         }
-        let (utility, v, mut view) = best?;
-        view.path = reach.path(v)?.into_iter().map(|p| l.centre(p)).collect();
-        view.path[0] = position;
+        let (utility, at, yaw, gain_voxels, textured_rays, v) = best?;
+        let mut path: Vec<Vec3> = reach.path(v)?.into_iter().map(|p| l.centre(p)).collect();
+        path[0] = position;
+        let view = View {
+            position: at,
+            yaw_rad: yaw,
+            gain_voxels,
+            textured_rays,
+            path,
+        };
         Some((utility, view))
     }
 
@@ -1068,61 +989,6 @@ mod tests {
             )
             .expect("a view of the unknown");
         assert!(view.gain_voxels >= scale().min_gain_voxels);
-    }
-
-    #[test]
-    fn unknown_voxels_count_by_how_often_their_height_holds_surface() {
-        let lattice = Lattice::new(Vec3::new(-2.0, -0.05, -2.0), Vec3::new(2.0, 2.45, 2.0));
-        let mut map = VoxelMap::new(lattice);
-        let eye = Vec3::new(0.0, 1.1, 0.0);
-        map.assume_free(Vec3::new(0.0, 0.0, 0.0), 0.8, 0.0, 2.0);
-        let mut worth = |share: f64| {
-            map.surface_share = vec![share; lattice.ny];
-            map.expected_surface(&CAMERA, eye, 0.0, 0)
-        };
-        let (none, few, many) = (worth(0.0), worth(0.01), worth(0.1));
-        assert_eq!(none, 0.0, "empty air is worth nothing");
-        assert!(few > 0.0 && many > 2.0 * few, "{few} {many}");
-        // Certain to end on the first unknown voxel: the frontier, and those a
-        // ray reaches across an edge.
-        map.surface_share = vec![1.0; lattice.ny];
-        map.update_frontier();
-        let first = map.expected_surface(&CAMERA, eye, 0.0, 0);
-        let frontier = map.gain(&CAMERA, eye, 0.0, 0, None).0 as f64;
-        assert!(
-            first >= frontier && first < 1.5 * frontier,
-            "{first} {frontier}"
-        );
-        // Promised to the first drone, they are worth nothing to the second.
-        let (_, view) = map
-            .best_view(
-                &CAMERA,
-                eye,
-                0.0,
-                ViewScore::Rate { overhead_m: 1.0 },
-                0,
-                &[],
-            )
-            .expect("a view of the unknown");
-        assert!(view.surface_voxels.is_some_and(|n| n > 0.0));
-        map.promise(&CAMERA, 0, &view);
-        let (at, yaw) = (view.position, view.yaw_rad);
-        let first = map.expected_surface(&CAMERA, at, yaw, 0);
-        assert!(map.expected_surface(&CAMERA, at, yaw, 1) < first);
-    }
-
-    #[test]
-    fn a_layer_with_walls_has_a_larger_share_than_the_air_above() {
-        let (mut map, _) = room();
-        map.update_surface_share();
-        let layer = |y: f64| {
-            let v = map.lattice.index(Vec3::new(0.0, y, 0.0)).expect("inside");
-            map.surface_share[map.lattice.coords(v).1]
-        };
-        assert!(layer(0.0) > 2.0 * layer(1.0), "the floor against the room");
-        assert!(layer(1.0) > 0.0 && layer(1.0) < 0.5);
-        let blank = VoxelMap::new(map.lattice);
-        assert!(blank.surface_share.is_empty(), "only when a score asks");
     }
 
     #[test]
