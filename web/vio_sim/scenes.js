@@ -671,6 +671,10 @@ export const SCENES = {
         // At a steady speed only the window's keyframes hold the scale: 12
         // rather than the phone's 7 let it decay more slowly.
         vio: { "config.vio_max_kfs": 12 },
+        // Told the sensor's own noise, the VIO keeps the small error in tilt
+        // and accelerometer bias it sets off with, and the speed drifts all
+        // the way. The phone app's looser noise halves the error.
+        toldNoise: "app",
         pose(s) {
           const q = shuttle(s, -45, 45, 6);
           return {

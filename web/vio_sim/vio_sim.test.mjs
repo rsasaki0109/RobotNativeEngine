@@ -4,6 +4,7 @@
 // Run: node web/vio_sim/vio_sim.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { Builder, SCENES, personAt } from "./scenes.js";
 import { GRAVITY, IMU_FROM_CAM, IMU_FROM_CAM_POSE, Motion, START_STILL_S, gaussian, mat, rng } from "./world.js";
 import { EurocRecorder, crc32, quatFromMat, zlib } from "./euroc.js";
@@ -96,6 +97,19 @@ test("no path outruns the speed at which the watchdog takes the VIO for lost", (
       assert.ok(top < limit, `${id}/${name}: ${top.toFixed(1)} m/s of ${limit}`);
     }
   }
+});
+
+test("a path's own default for the told noise is one the page offers", async () => {
+  const html = await readFile(new URL("./index.html", import.meta.url), "utf8");
+  const select = html.match(/<select id="s-toldnoise">[\s\S]*?<\/select>/)[0];
+  const options = [...select.matchAll(/value="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(options, ["sensor", "app"]);
+  for (const [id, scene] of Object.entries(SCENES)) {
+    for (const [name, path] of Object.entries(scene.paths)) {
+      if (path.toldNoise !== undefined) assert.ok(options.includes(path.toldNoise), `${id} ${name}`);
+    }
+  }
+  assert.equal(SCENES.street.paths.drive.toldNoise, "app");
 });
 
 test("the true IMU reads gravity and no rotation at rest", () => {
