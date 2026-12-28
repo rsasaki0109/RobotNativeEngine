@@ -598,13 +598,21 @@ pub(crate) fn match_config() -> PointCloudMatchConfig {
 /// on open ground the scan holds only the ground, which fits anywhere.
 const UNCONSTRAINED_VARIANCE_M2: f64 = 25.0;
 
-/// Whether a match is good enough to use: most of the scan lies on mapped
+/// The share of a scan on mapped surfaces a match needs to place the robot.
+pub(crate) const MIN_FIT: f64 = 0.6;
+
+/// The share it needs to track a placed robot: the crowd on the scramble
+/// crossing holds good matches at 0.6, and a second without one was enough for
+/// a wrong RTK fix 0.8 m off to be fused.
+pub(crate) const MIN_FIT_TRACKING: f64 = 0.5;
+
+/// Whether a match is good enough to use: `min_fit` of the scan lies on mapped
 /// surfaces (the RMS residual would also count people next to walls), and
 /// something in it pins the position in at least one horizontal direction.
-pub(crate) fn acceptable(m: &PointCloudMatch) -> bool {
+pub(crate) fn acceptable(m: &PointCloudMatch, min_fit: f64) -> bool {
     let [[xx, xy], [_, yy]] = m.position_covariance_m2;
     let smaller = 0.5 * (xx + yy) - (0.25 * (xx - yy).powi(2) + xy * xy).sqrt();
-    m.fit_fraction >= 0.6 && smaller < UNCONSTRAINED_VARIANCE_M2
+    m.fit_fraction >= min_fit && smaller < UNCONSTRAINED_VARIANCE_M2
 }
 
 /// A relocalizing match: tries starts on a grid over `±window_m` around
@@ -635,7 +643,10 @@ pub(crate) fn search(
             // search (it fits some other street).
             let inside =
                 (m.pose.x_m - around.x_m).hypot(m.pose.y_m - around.y_m) <= window_m * 1.5 + 1.0;
-            if inside && acceptable(&m) && best.is_none_or(|b| m.fit_fraction > b.fit_fraction) {
+            if inside
+                && acceptable(&m, MIN_FIT)
+                && best.is_none_or(|b| m.fit_fraction > b.fit_fraction)
+            {
                 best = Some(m);
             }
         }

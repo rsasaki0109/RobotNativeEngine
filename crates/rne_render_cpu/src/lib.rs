@@ -37,7 +37,7 @@ use rne_render::{
     RenderSceneItem, RenderTarget, VisualShape,
 };
 
-use bvh::{Aabb, Bvh, Triangle};
+use bvh::{Aabb, Bvh, Key, Tree, Triangle};
 
 /// Item id of a pixel that sees no scene item.
 pub const BACKGROUND_ITEM: u32 = u32::MAX;
@@ -133,7 +133,18 @@ impl CpuRayTracer {
         scene: &RenderScene,
         clear_color: [f32; 4],
     ) -> CpuRenderOutput {
-        let prepared = Prepared::new(scene);
+        self.render_prepared(camera, view, &PreparedScene::new(scene), clear_color)
+    }
+
+    /// Renders like [`Self::render`], from a scene prepared before: several
+    /// pictures of one scene, or of parts of it, need the preparation once.
+    pub fn render_prepared(
+        &self,
+        camera: &Camera,
+        view: &Transform3,
+        scene: &PreparedScene,
+        clear_color: [f32; 4],
+    ) -> CpuRenderOutput {
         let width = camera.width as usize;
         let height = camera.height as usize;
         let mut rgba8 = vec![0_u8; width * height * 4];
@@ -180,7 +191,7 @@ impl CpuRayTracer {
                     .zip(ids.chunks_mut(width))
                     .enumerate()
                 {
-                    frame.render_row(&prepared, first_row + offset, color_row, depth_row, id_row);
+                    frame.render_row(scene, first_row + offset, color_row, depth_row, id_row);
                 }
             }
         };
@@ -300,20 +311,29 @@ impl Frame {
 
     fn render_row(
         &self,
-        scene: &Prepared,
+        scene: &PreparedScene,
         row: usize,
         color: &mut [u8],
         depth: &mut [f32],
         ids: &mut [u32],
     ) {
+        let mut near = Vec::new();
         let n = self.samples;
         let inv = 1.0 / n as f32;
         for x in 0..self.width {
             // Depth and id from the pixel centre, so masks are crisp.
             let center = self.direction(x as f32 + 0.5, row as f32 + 0.5);
-            if let Some(hit) = scene.closest(self.origin, center, self.near, self.far) {
+            let seen = scene.closest(self.origin, center, self.near, self.far, &mut near);
+            if let Some(hit) = &seen {
                 depth[x] = hit.t;
                 ids[x] = hit.item;
+            }
+            let shade =
+                |hit: Option<&Hit>, dir| hit.map_or(self.clear, |hit| self.shade(scene, hit, dir));
+            if n == 1 {
+                // The one sample is the pixel's centre.
+                color[x * 4..x * 4 + 4].copy_from_slice(&encode(shade(seen.as_ref(), center)));
+                continue;
             }
             let mut sum = Vec3::ZERO;
             for sy in 0..n {
@@ -322,17 +342,15 @@ impl Frame {
                         x as f32 + (sx as f32 + 0.5) * inv,
                         row as f32 + (sy as f32 + 0.5) * inv,
                     );
-                    sum += match scene.closest(self.origin, dir, self.near, self.far) {
-                        Some(hit) => self.shade(scene, &hit, dir),
-                        None => self.clear,
-                    };
+                    let hit = scene.closest(self.origin, dir, self.near, self.far, &mut near);
+                    sum += shade(hit.as_ref(), dir);
                 }
             }
             color[x * 4..x * 4 + 4].copy_from_slice(&encode(sum * (inv * inv)));
         }
     }
 
-    fn shade(&self, scene: &Prepared, hit: &Hit, dir: Vec3) -> Vec3 {
+    fn shade(&self, scene: &PreparedScene, hit: &Hit, dir: Vec3) -> Vec3 {
         let item = &scene.items[hit.item as usize];
         let mut albedo = item.tint;
         if let (Some(texture), Some(uv)) = (&item.texture, hit.uv) {
@@ -532,11 +550,16 @@ struct ItemShading {
     tint: Vec3,
     emissive: Vec3,
     texture: Option<Arc<Texture>>,
+    hidden: bool,
 }
 
-/// The scene in ray-tracing form.
-struct Prepared {
+/// A scene in ray-tracing form, for [`CpuRayTracer::render_prepared`].
+#[derive(Debug)]
+pub struct PreparedScene {
     bvh: Bvh,
+    /// Over the primitives, which `order` lists as the tree has them.
+    tree: Tree,
+    order: Vec<u32>,
     primitives: Vec<Primitive>,
     items: Vec<ItemShading>,
 }
@@ -549,8 +572,9 @@ fn to_quat(q: rne_math::DQuat) -> glam::Quat {
     glam::Quat::from_xyzw(q.x as f32, q.y as f32, q.z as f32, q.w as f32).normalize()
 }
 
-impl Prepared {
-    fn new(scene: &RenderScene) -> Self {
+impl PreparedScene {
+    /// Prepares a scene.
+    pub fn new(scene: &RenderScene) -> Self {
         let mut triangles = Vec::new();
         let mut primitives = Vec::new();
         let mut items = Vec::with_capacity(scene.items.len());
@@ -629,17 +653,53 @@ impl Prepared {
                 });
             }
         }
+        let mut keys: Vec<Key> = primitives
+            .iter()
+            .enumerate()
+            .map(|(index, primitive)| Key {
+                bounds: primitive.bounds,
+                center: primitive.translation,
+                item: primitive.item,
+                index: index as u32,
+            })
+            .collect();
+        let tree = Tree::build(&mut keys);
         Self {
-            bvh: Bvh::build(triangles),
+            bvh: Bvh::build(&triangles),
+            tree,
+            order: keys.iter().map(|key| key.index).collect(),
             primitives,
             items,
         }
     }
 
-    fn closest(&self, origin: Vec3, dir: Vec3, t_min: f32, t_max: f32) -> Option<Hit> {
+    /// Leaves out the items, by their index in the scene, that `hidden` holds
+    /// for, and shows all others. They cast no shadows either.
+    pub fn hide(&mut self, hidden: impl Fn(usize) -> bool) {
+        for (index, item) in self.items.iter_mut().enumerate() {
+            item.hidden = hidden(index);
+        }
+    }
+
+    fn shows(&self, item: u32) -> bool {
+        !self.items[item as usize].hidden
+    }
+
+    /// The closest hit. `near` is room to work in.
+    fn closest(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        t_min: f32,
+        t_max: f32,
+        near: &mut Vec<u32>,
+    ) -> Option<Hit> {
         let mut best: Option<Hit> = None;
         let mut limit = t_max;
-        if let Some((t, index, u, v)) = self.bvh.closest(origin, dir, t_min, limit) {
+        if let Some((t, index, u, v)) = self
+            .bvh
+            .closest(origin, dir, t_min, limit, |item| self.shows(item))
+        {
             let tri = &self.bvh.triangles[index];
             let w = 1.0 - u - v;
             let normal = (tri.n[0] * w + tri.n[1] * u + tri.n[2] * v)
@@ -656,12 +716,22 @@ impl Prepared {
                 uv: Some(uv),
             });
         }
+        // Faces that touch are told apart by the order in the scene, so the
+        // primitives along the ray are tried in that order, not the tree's.
+        near.clear();
+        self.tree.closest(origin, dir, t_min, limit, |index, _| {
+            near.push(self.order[index]);
+            None
+        });
+        near.sort_unstable();
         let inv_dir = dir.recip();
-        for primitive in &self.primitives {
-            if primitive
-                .bounds
-                .hit(origin, inv_dir, t_min, limit)
-                .is_none()
+        for index in near {
+            let primitive = &self.primitives[*index as usize];
+            if !self.shows(primitive.item)
+                || primitive
+                    .bounds
+                    .hit(origin, inv_dir, t_min, limit)
+                    .is_none()
             {
                 continue;
             }
@@ -679,11 +749,12 @@ impl Prepared {
     }
 
     fn occluded(&self, origin: Vec3, dir: Vec3, t_min: f32, t_max: f32) -> bool {
-        let inv_dir = dir.recip();
-        self.primitives.iter().any(|p| {
-            p.bounds.hit(origin, inv_dir, t_min, t_max).is_some()
-                && p.intersect(origin, dir, t_min, t_max).is_some()
-        }) || self.bvh.occluded(origin, dir, t_min, t_max)
+        self.tree.any(origin, dir, t_min, t_max, |index| {
+            let primitive = &self.primitives[self.order[index] as usize];
+            self.shows(primitive.item) && primitive.intersect(origin, dir, t_min, t_max).is_some()
+        }) || self
+            .bvh
+            .occluded(origin, dir, t_min, t_max, |item| self.shows(item))
     }
 }
 
@@ -695,6 +766,7 @@ fn shading(item: &RenderSceneItem, texture: Option<Arc<Texture>>) -> ItemShading
         tint: Vec3::new(c[0] * b[0], c[1] * b[1], c[2] * b[2]),
         emissive: Vec3::from(e),
         texture,
+        hidden: false,
     }
 }
 

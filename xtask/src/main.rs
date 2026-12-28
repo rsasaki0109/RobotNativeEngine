@@ -4,6 +4,7 @@ mod accelerator;
 mod benchmark;
 mod capability_report;
 mod changelog;
+mod closed_pull_requests;
 mod dataset;
 mod docs_evidence_retention;
 mod evidence;
@@ -38,7 +39,7 @@ use std::{
 
 const HERO_CONTACT_SHEET_FRAMES: [usize; 9] = [0, 6, 12, 18, 24, 30, 36, 42, 47];
 const DEFAULT_BEHAVIOR_SEED_RANGE: &str = "0..10";
-pub(crate) const RELEASE_VERSION: &str = "0.4.3";
+pub(crate) const RELEASE_VERSION: &str = "0.4.4";
 const RELEASE_MSRV: &str = "1.88.0";
 const SUPPLY_CHAIN_POLICY_DATE: &str = "2026-08-12";
 const CARGO_DENY_VERSION: &str = "0.20.2";
@@ -2719,7 +2720,7 @@ fn ci() -> anyhow::Result<()> {
     behavior_ci(&mut std::iter::empty::<String>())
 }
 
-/// Formatting, dependency boundaries, browser lock files, and Clippy.
+/// Formatting, dependency boundaries, browser lock files, workflows, and Clippy.
 fn ci_lint() -> anyhow::Result<()> {
     run_step("cargo fmt --all -- --check")?;
     lint_boundaries()?;
@@ -2727,6 +2728,8 @@ fn ci_lint() -> anyhow::Result<()> {
     println!("changelog: {} fragment(s) valid", fragments.len());
     let web_crates = web_locks::check(&workspace_root()?)?;
     println!("web lock files: {web_crates} up to date");
+    let workflows = closed_pull_requests::check(&workspace_root()?)?;
+    println!("workflows: {workflows} stop when their pull request closes");
     run_step("cargo clippy --locked --workspace --all-targets -- -D warnings")
 }
 

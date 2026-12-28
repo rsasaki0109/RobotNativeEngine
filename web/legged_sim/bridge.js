@@ -93,7 +93,7 @@
     /** Gives `sim`, a LeggedSim, into the program's hands. */
     take(sim) {
       if (this.kind === 'gait') sim.setOwn(true, this.getsUp);
-      else if (!sim.setOwnNav(true)) throw new Error('this program navigates, and only the house has a LiDAR to navigate by: choose that course');
+      else if (!sim.setOwnNav(true)) throw new Error('this program navigates, and only the house and the field are to be navigated: choose one of those courses');
     }
 
     /** Asks the program once about `sim` and passes on its answer. Resolves to whether it was asked:

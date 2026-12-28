@@ -9,6 +9,8 @@ name: VIO simulator benchmark
 
 on:
   pull_request:
+    # `closed` stops what still runs or waits for the pull request; see `concurrency`.
+    types: [opened, synchronize, reopened, closed]
     paths:
       - "web/vio_sim/**"
       - ".github/workflows/vio-sim-bench.yml"
@@ -17,20 +19,26 @@ on:
 permissions:
   contents: read
 
+# When a pull request closes, the run for `closed` takes the place of its others and skips every job,
+# so that they do not hold runners. The group is the pull request's number: once merged, its
+# `github.ref` is main.
 concurrency:
-  group: vio-sim-bench-${{ github.ref }}
+  group: vio-sim-bench-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   bench:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
-    # A hosted runner takes about 22 min for each Realistic phone run (blur x
-    # rolling-shutter bands x compression per frame); a shard has four or
-    # five of the eighteen and about eleven others.
+    # A hosted runner takes 5 to 14 min for each Realistic phone run (blur x
+    # rolling-shutter bands x compression per frame); a shard has about
+    # seven or eight of the thirty and thirteen others, an estimated 35 to
+    # 65 min in all. The runners differ about twofold in speed, so the limit
+    # leaves room.
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -66,7 +74,7 @@ jobs:
 
   report:
     needs: bench
-    if: always()
+    if: ${{ !cancelled() && github.event.action != 'closed' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

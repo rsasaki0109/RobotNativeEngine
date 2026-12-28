@@ -65,9 +65,11 @@
   const UPSTAIRS = [8.3, 2.4];
   /** Of a round: to the hall, upstairs and back to the first room. */
   const ROUND = [[-2.5, -3.0], UPSTAIRS, [-8.0, -2.5]];
+  /** Beyond the bank and the gully of the field. */
+  const ACROSS = [7.5, 0.0];
   /** A push of a round that topples it, in N·s, the time it has more for each, and how much later at most a seed makes it. */
   const TOPPLE = { push: 45, moreS: 20, laterS: 5 };
-  // In the house, level in cm: goes to each of the goals (x and y on the course) in turn. people:
+  // In the house, level in cm, and on the field, in degrees: goes to each of the goals (x and y on the course) in turn. people:
   // so many walk around, and it must not touch them. nowhere: the goal cannot be reached, and it has to say so.
   // round: it knows all the goals from the start, and gets up after a fall. pushes: so many seconds after the start.
   const NAV_TASKS = [
@@ -87,6 +89,11 @@
     { name: 'round', course: 'house', level: 6, speed: 0.5, goals: ROUND, round: true },
     { name: 'people-round', course: 'house', level: 6, speed: 0.5, people: 3, goals: ROUND, round: true },
     { name: 'pushed-round', course: 'house', level: 6, speed: 0.5, goals: ROUND, round: true, pushes: [8, 45] },
+    { name: 'field-8', course: 'field', level: 8, speed: 0.5, goals: [ACROSS] },
+    { name: 'field-14', course: 'field', level: 14, speed: 0.5, goals: [ACROSS] },
+    { name: 'field-20', course: 'field', level: 20, speed: 0.5, goals: [ACROSS] },
+    { name: 'field-fast', course: 'field', level: 14, speed: 1, goals: [ACROSS] },
+    { name: 'pushed-field', course: 'field', level: 14, speed: 0.5, goals: [ACROSS, [-8.0, 0.0]], round: true, pushes: [12, 57] },
   ];
   const TASKS_OF = { gait: TASKS, navigation: NAV_TASKS };
 

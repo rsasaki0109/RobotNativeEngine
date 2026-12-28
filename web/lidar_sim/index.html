@@ -25,6 +25,7 @@
     --slam: #5aa9f0;
     --loop: #e05ad0;
     --scan: #ff5d8f;
+    --moving: #ffe14d;
     --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
     color-scheme: dark;
   }
@@ -119,7 +120,7 @@
   <div class="row"><label for="movers" data-i18n="movers">People and vehicles on the move</label><output id="movers-out"></output><input id="movers" type="range" min="0" max="12" step="1" value="0">
     <span class="hint" data-i18n="movers_hint">People, cars and forklifts go about in the scene. The LiDAR hits them too, so they leave trails in the map. The SLAM still has all that stands still to match, so its error changes by a few centimetres at most (in the tunnel, where there is little to match, it can grow by a metre or more). They wait for the platform where they would run into it.</span></div>
   <div class="row" id="fittings-row" hidden><label for="fittings" data-i18n="fittings">Tunnel fittings</label><output id="fittings-out"></output><input id="fittings" type="range" min="0" max="100" step="10" value="100">
-    <span class="hint" data-i18n="fittings_hint">How many of the lamps, jet fans, signs, hydrant cabinets and emergency exits are there. A bare tunnel has the same shape everywhere, so the LiDAR cannot tell how far in it is, and the odometry slips along the tunnel. Take some away to see where it gives in.</span></div>
+    <span class="hint" data-i18n="fittings_hint">How many of the lamps, jet fans, signs, hydrant cabinets, emergency exits, cameras and so on are there. A bare tunnel has the same shape everywhere, so the LiDAR cannot tell how far in it is, and the odometry slips along the tunnel. Take some away to see where it gives in.</span></div>
   <div class="row"><label for="model" data-i18n="model">3D model</label>
     <select id="model"><option value="" data-i18n="model_none">None: boxes and cylinders</option><option value="bundled" data-i18n="model_bundled" selected>The scene's model</option><option value="file" data-i18n="model_file">From a .glb file…</option></select>
     <input id="model-file" type="file" accept=".glb,model/gltf-binary" hidden>
@@ -138,6 +139,8 @@
   <div class="row" id="bridge-row" hidden><label for="bridge-url" data-i18n="bridge_url">Its address</label>
     <input id="bridge-url" type="text" value="ws://localhost:8765" spellcheck="false" autocomplete="off">
     <span class="hint" data-i18n-html="bridge_hint">The page sends every scan and its IMU samples to a program on your machine, waits for the pose, and measures it against the truth, which it never sends. To try it, save <a href="bridge/rne_bridge.py" download>rne_bridge.py</a> and the example <a href="bridge/ndt_lio.py" download>ndt_lio.py</a> in one folder and run <code>python3 ndt_lio.py</code> (it needs numpy). The browser may ask whether this page may reach your local network. <a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md">Protocol</a></span></div>
+  <div class="row check" id="skip-moving-row"><input id="skip-moving" type="checkbox"><label for="skip-moving" data-i18n="skip_moving">Leave out what moves</label>
+    <span class="hint" data-i18n="skip_moving_hint">Finds the points on people and vehicles that move, from the scans and the odometry alone, and keeps them from the odometry and the map. They are drawn in yellow. It helps in the tunnel with cars; in the other scenes, enough stands still that it makes little difference.</span></div>
   <div class="row"><label for="drift" data-i18n="drift">Drift added to the odometry</label><output id="drift-out"></output><input id="drift" type="range" min="0" max="8" step="0.5" value="0">
     <span class="hint" data-i18n="drift_hint">Turns the odometry's heading a little more with every metre, as a poorer estimator would drift. Watch the map pull straight when a loop closes; between loops it drifts again. The campus closes its only loop at the very end of a lap, and beyond about 2° it may miss it. At 0 the odometry is left as it is.</span></div>
   <div class="row check"><input id="backend" type="checkbox" checked><label for="backend" data-i18n="backend">Loop closure (graph_based_slam)</label></div>
@@ -200,6 +203,7 @@
     <div><i style="background:var(--slam)"></i><span data-i18n="l_slam">SLAM</span></div>
     <div><i style="background:var(--loop)"></i><span data-i18n="l_loop">Loop edge</span></div>
     <div><i style="background:var(--scan)"></i><span data-i18n="l_scan">Current scan</span></div>
+    <div id="legend-moving" hidden><i style="background:var(--moving)"></i><span data-i18n="l_moving">Left out: it moves</span></div>
   </div>
   <div class="keys" id="keys" hidden data-i18n="keys">W/↑ forward · S/↓ back · A D/← → turn</div>
   <div class="chart"><canvas id="chart"></canvas></div>

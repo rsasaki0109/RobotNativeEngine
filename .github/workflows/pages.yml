@@ -18,6 +18,8 @@ on:
       - ".github/workflows/pages.yml"
       - ".github/actions/web-setup/**"
   pull_request:
+    # `closed` stops what still runs or waits for the pull request; see `concurrency`.
+    types: [opened, synchronize, reopened, closed]
     paths:
       - "web/rne_web_viewer/**"
       - "web/vio_sim/**"
@@ -38,8 +40,11 @@ on:
 permissions:
   contents: read
 
+# When a pull request closes, the run for `closed` takes the place of its others and skips every job,
+# so that they do not hold runners. The group is the pull request's number: once merged, its
+# `github.ref` is main.
 concurrency:
-  group: g1-pages-${{ github.ref }}
+  group: g1-pages-${{ github.event.pull_request.number || github.ref }}
   # On main, let a started run finish: cancelling it on every push kept the
   # site from being deployed while pushes came faster than runs completed. Of
   # the runs waiting behind it, only the newest is kept.
@@ -52,6 +57,7 @@ jobs:
 
   # The top page, the G1 playground and the visual-inertial SLAM simulator.
   g1_vio:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     env:
       # Nobody debugs these builds, and they compile faster without.
@@ -130,6 +136,7 @@ jobs:
 
   # The LiDAR SLAM simulator.
   lidar_sim:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -185,6 +192,7 @@ jobs:
 
   # The mobile manipulator and the legged robot simulator.
   robots:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

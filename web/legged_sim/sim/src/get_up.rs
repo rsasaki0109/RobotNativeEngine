@@ -18,6 +18,9 @@ const FOLDED: Leg = [0.0, 1.36, -2.72];
 const MOST_ASIDE_M: f64 = 0.13;
 /// It may lie as steep as this, 11 degrees, on the edge of a step: only what is more is a slope.
 const LEVEL_TAN: f64 = 0.2;
+/// If it leaned too far as it stood up, it stretches the legs downhill next time, to lean up to so
+/// much less than the ground, in radians.
+const LESS_RAD: f64 = 0.4;
 /// Rolling over the right side: how long to take to each pose, in seconds, and the left and the
 /// right legs' angles in it. Found by search, for the least that turns it over with the legs apart:
 /// the legs swing over the body, press on the ground behind its back, and it falls on its belly.
@@ -77,6 +80,8 @@ pub struct GetUp {
     /// Rolls over its left side instead of its right.
     left: bool,
     tries: u32,
+    /// It has leaned too far as it pushed itself up, or stood.
+    is_steep: bool,
     /// The legs stretched to stand.
     standing: [Leg; 4],
 }
@@ -90,6 +95,7 @@ impl GetUp {
             from: q,
             left: false,
             tries: 0,
+            is_steep: false,
             standing: [FOLDED; 4],
         }
     }
@@ -149,7 +155,7 @@ impl GetUp {
                 }
                 self.tries += 1;
                 if up.z >= ON_BELLY_COS {
-                    self.standing = standing(go2, up);
+                    self.standing = standing(go2, up, self.is_steep);
                     self.go(Part::Rise);
                 } else {
                     // What stopped it on one side may not be on the other.
@@ -168,13 +174,17 @@ impl GetUp {
                     Part::Wait
                 });
             }
-            Part::Rise if up.z < ON_BELLY_COS => self.start_over(frame),
+            Part::Rise if up.z < ON_BELLY_COS => {
+                self.is_steep = true;
+                self.start_over(frame);
+            }
             Part::Rise if self.since_s >= RISE_S => self.go(Part::Stand),
             Part::Stand if self.since_s >= STAND_S => {
                 let carried_n: f64 = frame.foot_force.iter().sum();
                 if up.z >= UPRIGHT_COS && carried_n >= CARRIED_N {
                     return Progress::Up;
                 }
+                self.is_steep |= carried_n >= CARRIED_N;
                 self.start_over(frame);
             }
             _ => {}
@@ -198,10 +208,19 @@ impl GetUp {
 }
 
 /// The legs' angles to stand on ground square to the body, where `up` is up in the body's frame: on
-/// a slope the feet are out of the middle, downhill, so that the weight is above them.
-fn standing(go2: &Quadruped, up: Vec3) -> [Leg; 4] {
+/// a slope the feet are out of the middle, downhill, so that the weight is above them. With `less`
+/// the body then leans [`LESS_RAD`] less than the ground.
+fn standing(go2: &Quadruped, up: Vec3, less: bool) -> [Leg; 4] {
+    let lean_rad = up.x.hypot(up.y).atan2(up.z);
+    let less_rad = if less { lean_rad.min(LESS_RAD) } else { 0.0 };
+    let axis = Vec3::new(-up.y, up.x, 0.0).normalize_or_zero();
+    // How the ground turns in the body's frame as the body rights itself.
+    let turn = Quat::from_axis_angle(axis, -less_rad);
+    let up = turn * up;
     from_fn(|leg| {
         let foot = go2.legs()[leg].stand_foot_m;
+        let middle = Vec3::new(0.0, 0.0, foot.z);
+        let foot = middle + turn * (foot - middle);
         let lean = Vec3::new(up.x, up.y, 0.0) / up.z;
         let slope = lean - lean.clamp_length_max(LEVEL_TAN);
         let aside = slope * foot.z;

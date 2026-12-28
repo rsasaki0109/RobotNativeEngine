@@ -36,6 +36,9 @@ const BOARD_WIDE_M: f64 = 0.3;
 /// Where the way of the boards ends: the heels come to stand 0.1 m from here.
 const LAST_BOARD_M: f64 = -0.35;
 
+/// How far from square to the table the unit may stand.
+const ASKEW_RAD: f64 = 0.25;
+
 /// Links of the drawers, lowest first.
 pub(crate) const DRAWERS: [&str; 3] = ["drawer_bottom", "drawer_middle", "drawer_top"];
 /// Link of the roll.
@@ -58,6 +61,8 @@ const SHOVE_N: f64 = 20.0;
 pub(crate) struct Room {
     /// Face of the closed drawers, and the middle of the unit across.
     pub(crate) unit: [f64; 2],
+    /// How far the unit is turned to the left on the table.
+    pub(crate) turned: f64,
     /// The roll in the middle drawer, back from the front's face and across
     /// from the unit's middle.
     pub(crate) roll: [f64; 2],
@@ -88,15 +93,18 @@ impl Room {
             ]
         });
         // On the first walk, on the second, and at work.
-        let shoves = [(4.0, 2.0), (10.7, 1.0), (32.0, 14.0)].map(|(middle, by)| {
+        let shoves = [(4.0, 2.0), (10.7, 1.0), (22.0, 6.0)].map(|(middle, by)| {
             let toward = Quat::from_rotation_y(about(0.0, std::f64::consts::PI));
             Shove {
                 at_s: about(middle, by),
                 force_n: toward * Vec3::X * SHOVE_N,
             }
         });
+        // As someone put it down.
+        let turned = about(0.0, ASKEW_RAD);
         Self {
             unit,
+            turned,
             roll,
             robot,
             boards,
@@ -123,34 +131,39 @@ impl Room {
         std::fs::write(dir.join("unit.urdf"), unit_urdf())?;
         std::fs::write(dir.join("roll.urdf"), roll_urdf())?;
         let [face, across] = self.unit;
-        let roll = [
-            face + self.roll[0],
-            Self::drawer_m(1) + FLOOR_M + 0.5 * TALL_M + 0.001,
-            across + self.roll[1],
-        ];
+        let foot = Vec3::new(face, TABLE_M, across);
+        let turned = Quat::from_rotation_y(self.turned);
+        let up = Self::drawer_m(1) - TABLE_M + FLOOR_M + 0.5 * TALL_M + 0.001;
+        let roll = foot + turned * Vec3::new(self.roll[0], up, self.roll[1]);
         let robots = [
-            ("g1", g1.display().to_string(), "dynamic", [0.0, 0.82, 0.0]),
-            ("unit", "unit.urdf".into(), "fixed", [face, TABLE_M, across]),
-            ("roll", "roll.urdf".into(), "dynamic", roll),
+            (
+                "g1",
+                g1.display().to_string(),
+                "dynamic",
+                Vec3::Y * 0.82,
+                0.0,
+            ),
+            ("unit", "unit.urdf".into(), "fixed", foot, self.turned),
+            ("roll", "roll.urdf".into(), "dynamic", roll, self.turned),
         ];
         let mut scene =
             String::from("[world]\ngravity_m_s2 = [0.0, -9.81, 0.0]\n\n[ground]\nenabled = true\n");
-        for (name, urdf, base, at) in robots {
+        for (name, urdf, base, at, turned) in robots {
             let file = format!("{name}.rne.robot.toml");
             let text = format!(
                 "kind = \"urdf\"\nmodel_name = \"{name}\"\n\n[urdf]\npath = \"{urdf}\"\n\
                  base_body_type = \"{base}\"\n\
                  initial_translation_m = [{:.5}, {:.5}, {:.5}]\n\
-                 initial_rotation_rpy = [-1.5707963267948966, 0.0, 0.0]\n\
+                 initial_rotation_rpy = [-1.5707963267948966, {turned:.6}, 0.0]\n\
                  articulation = true\nmultibody = true\nself_collisions = false\n\
                  use_declared_inertial_masses = true\npreserve_collision_parts = true\n\
                  convex_mesh_collisions = true\nuse_joint_origin_rpy = true\nweld_fixed_children = true\n",
-                at[0], at[1], at[2]
+                at.x, at.y, at.z
             );
             std::fs::write(dir.join(&file), text)?;
             write!(scene, "\n[[robots]]\npath = \"{file}\"\n").expect("write to a string");
         }
-        let mut stand = |name: &str, at: Vec3, size: Vec3| {
+        let mut stand = |name: &str, at: Vec3, turned: f64, size: Vec3| {
             let shape = format!(
                 "shape = \"box\", size_m = [{:.4}, {:.4}, {:.4}]",
                 size.x, size.y, size.z
@@ -159,6 +172,7 @@ impl Room {
                 scene,
                 "\n[[objects]]\nname = \"{name}\"\nfriction = 0.8\n\
                  translation_m = [{:.5}, {:.5}, {:.5}]\n\
+                 rotation_rpy_rad = [0.0, {turned:.6}, 0.0]\n\
                  visual = {{ {shape}, color_rgba = [0.86, 0.88, 0.90, 1.0] }}\n\
                  collision = {{ {shape} }}\n",
                 at.x, at.y, at.z
@@ -166,15 +180,16 @@ impl Room {
             .expect("write to a string");
         };
         let table = Vec3::new(0.68, TABLE_M - 0.02, 0.1);
-        stand("table", table, Vec3::new(0.8, 0.04, 1.3));
+        stand("table", table, 0.0, Vec3::new(0.8, 0.04, 1.3));
         for (name, (at, size)) in frame_names().iter().zip(frame()) {
-            stand(name, Vec3::new(face, TABLE_M, across) + at, size);
+            stand(name, foot + turned * at, self.turned, size);
         }
         for (k, [x, z, thick]) in self.boards.iter().enumerate() {
             let at = Vec3::new(*x, 0.5 * thick, *z);
             stand(
                 &format!("board_{k}"),
                 at,
+                0.0,
                 Vec3::new(BOARD_WIDE_M, *thick, BOARD_WIDE_M),
             );
         }
@@ -214,6 +229,8 @@ fn link(name: &str, mass_kg: f64, boxes: &[([f64; 3], [f64; 3], f64, &str)]) -> 
     text + "  </link>\n"
 }
 
+/// The table top.
+pub(crate) const WHITE: [f64; 3] = [0.86, 0.88, 0.90];
 /// Clear plastic.
 pub(crate) const CLEAR: [f64; 3] = [0.55, 0.70, 0.80];
 const DARK: &str = "0.10 0.11 0.13";

@@ -20,7 +20,7 @@ its manifest is left alone. It is excluded when publishing instead
 (`--exclude rne_py`): a PyO3 `cdylib` is of no use as a crates.io dependency.
 
 All `rne_*` dependencies are declared in the root `Cargo.toml` as
-`{ version = "=0.4.3", path = ... }`, so the packaged crates resolve each other
+`{ version = "=0.4.4", path = ... }`, so the packaged crates resolve each other
 on crates.io at exactly the workspace version. Bumping the version therefore
 means changing the workspace version and every `=x.y.z` pin together.
 
@@ -89,10 +89,14 @@ starts no other workflow for that, so `rne_py` is **not** published by itself
 the tag:
 
 ```bash
-gh workflow run pypi.yml --ref v0.4.3 -f repository=pypi
+gh workflow run pypi.yml --ref v0.4.4 -f repository=pypi
 curl -s https://pypi.org/pypi/rne_py/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])'
 ```
 
 It builds and tests wheels for Linux, macOS and Windows and a source package, and
-publishes only if all of them pass. A version can be yanked but never replaced.
+publishes only if all of them pass. The wheels also hold the `rne-asset` command:
+the workflow builds it into `crates/rne_py/rne_py.data/scripts`, from where maturin
+packs it, and `release/python_wheel_command_smoke.py` runs it once installed. The
+source package has only the Python module. A pull request that touches the packaging
+runs the same builds and tests without publishing. A version can be yanked but never replaced.
 TestPyPI has no trusted publisher for this repository, so that target fails.

@@ -248,7 +248,7 @@ fn cell_of(point: Vec3) -> [i64; 2] {
 const HOLD: f64 = 20.0;
 
 /// Solves a symmetric positive definite system.
-fn solve<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; N]> {
+pub(crate) fn solve<const N: usize>(mut a: [[f64; N]; N], mut b: [f64; N]) -> Option<[f64; N]> {
     for i in 0..N {
         if a[i][i] < 1.0e-9 {
             return None;

@@ -14,7 +14,7 @@ use rne_wbc::{
 /// its roll, pitch and yaw in the model's sense.
 pub(crate) const BASE: usize = 6;
 /// Height of the pelvis it stands with when nothing asks otherwise.
-pub(crate) const PELVIS_M: f64 = 0.72;
+pub(crate) const PELVIS_M: f64 = 0.76;
 /// Links of the feet, and the middle and corners of a sole in their frame.
 const FEET: [&str; 2] = ["left_ankle_roll_link", "right_ankle_roll_link"];
 pub(crate) const SOLE: Vec3 = Vec3::new(0.035, 0.0, -0.035);
@@ -139,7 +139,9 @@ impl Stance {
             let now = state.link_transform(*link).expect("foot");
             let off = at.translation - now.translation;
             let spin = turn(now.rotation, at.rotation);
-            let jacobian = kinematic.jacobian(q, *link, Vec3::ZERO).expect("jacobian");
+            let jacobian = kinematic
+                .jacobian_at(&state, q, *link, Vec3::ZERO)
+                .expect("jacobian");
             for (row, off) in [off.x, off.y, off.z, spin.x, spin.y, spin.z]
                 .into_iter()
                 .enumerate()

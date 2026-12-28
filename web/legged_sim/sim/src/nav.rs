@@ -6,6 +6,8 @@
 //! Everything is in the map's frame: level, with its origin on the ground below the body at the
 //! start and x along its heading then. The robot does not know where in the world that is.
 
+use crate::ground::{self, Known};
+use crate::lidar::MOUNT_M;
 use crate::movers::{Mover, Movers};
 use crate::odometry::Odometry;
 use crate::own::{Frame, ImuSample};
@@ -20,6 +22,7 @@ use rne_slam::{
     ScanMatcher, Slam2d, SlamConfig,
 };
 use serde::Serialize;
+use std::f32::consts::SQRT_2;
 use std::f64::consts::{PI, TAU};
 
 /// Length of a LiDAR frame, after which the map and the command are renewed.
@@ -60,6 +63,39 @@ const ROOM_M: f64 = 0.6;
 /// Over steps higher than this it goes no faster than so many m/s.
 const CAREFUL_STEP_M: f32 = 0.06;
 const CAREFUL_M_S: f64 = 0.4;
+/// Where walls stand in fewer than this share of all directions, it goes by the ground instead.
+const WALLED: f64 = 0.25;
+/// Steepest slope it takes in the open (rise over run), from which slope on it rather goes elsewhere,
+/// and what the steepest costs, of 253. The slope is that over so many cells each way.
+const STEEPEST: f32 = 0.43;
+const GENTLE: f32 = 0.14;
+const SLOPE_COST: f32 = 90.0;
+const SLOPE_WAY: usize = 4;
+/// Rays tell this far off, in metres, how high ground not seen can be at most.
+const OVER_RANGE_M: f64 = 2.5;
+/// Such ground is a drop if it lies steeper below the ground seen within so many cells, by at
+/// least so much, in metres.
+const DROP_WAY: usize = 8;
+const DROP_M: f32 = 0.1;
+/// Between two places seen up to so many cells apart, the ground is taken to be as steep as the way
+/// from one to the other: going down, it does not see the ground right ahead of its feet.
+const GAP_WAY: usize = 40;
+/// In the open it plans this often, and goes no faster than so many m/s where the ground this far
+/// ahead of its middle, in metres, is neither seen nor known from both sides.
+const PLAN_OPEN_S: f64 = 0.4;
+const BLIND_M_S: f64 = 0.2;
+const BLIND_M: [f64; 2] = [0.3, 0.8];
+/// The most it goes in the open, and on and near a slope there, in m/s.
+const OPEN_M_S: f64 = 0.7;
+const SLOPE_M_S: f64 = 0.5;
+/// Of a rise in the open, so many standard deviations of the heights may be noise.
+const DOUBT: f32 = 1.5;
+/// It stands still while its joints turn no faster than this in a frame (root mean square, in rad/s,
+/// the noise included), and knows the gyro's bias once it has for so long, in seconds.
+const STILL_RAD_S: f64 = 0.1;
+const STILL_S: f64 = 0.3;
+/// Further than this from the bias known so far, in rad/s, the gyro tells a turn.
+const STILL_OFF_RAD_S: f64 = 0.009;
 const PLAN_S: f64 = 1.0;
 /// It keeps to its path unless another one is better by so many metres of open ground.
 const KEEP_M: f64 = 0.5;
@@ -110,6 +146,45 @@ const WAIT_S: f64 = 45.0;
 
 /// After a fall it looks around for so long, in seconds, before it searches its place on the map.
 const LOOK_AROUND_S: f64 = 0.5;
+/// Where there are no walls, it first turns to where it looked before the fall, to so near, in
+/// radians: the LiDAR looks ahead, and the ground behind it may be new to it.
+const TURNED_BACK_RAD: f64 = 0.2;
+/// Where it knows less than this share of the ground again, it looks all around.
+const KNOWS_AGAIN: f64 = 0.4;
+/// It looks for its place no longer than this.
+const MOST_LOST_S: f64 = 20.0;
+/// In the open, going slower than this it turns on the spot. How fast it goes back there, per metre
+/// away and at most.
+const ON_THE_SPOT_M_S: f64 = 0.03;
+const KEEP_PER_S: f64 = 2.0;
+const KEEP_M_S: f64 = 0.2;
+/// What stands this near is in the way of its legs as it turns, if it is so much higher or lower
+/// than the ground under it and not over its head, in metres.
+const TURNS_M: [f64; 2] = [0.15, 0.6];
+const TRIPS_M: f64 = 0.12;
+const OVERHEAD_M: f64 = 0.6;
+/// It is on an edge if it leans more than this, in radians, to where the ground so far away is so
+/// much deeper than its feet, in metres. If it is so much higher there, that is not the way down.
+const EDGE_RAD: f64 = 0.1;
+const EDGE_M: [f64; 2] = [0.7, 2.2];
+const DEEP_M: f64 = 0.25;
+/// Then it goes there in such steps, and turns only so fast while it is further than this away.
+const MAKE_ROOM_M: f64 = 0.15;
+const MAKES_ROOM_M: f64 = 0.1;
+const MAKES_ROOM_TURN: f64 = 0.3;
+/// Then it looks again every so often, until it was right so many times, or has looked so often.
+const LOOK_BACK_S: f64 = 3.0;
+const SURE: u32 = 3;
+const MOST_LOOKS: u32 = 8;
+/// It was wrong if it fits so far away, in metres, so much better.
+const ELSEWHERE_M: f64 = 0.15;
+const BETTER: f64 = 0.8;
+/// Leaning further than the second of these, in radians, it goes straight down, so fast, until it
+/// leans less than the first. To look around after a fall it goes where it leans less than that at once.
+const LEANS_RAD: [f64; 2] = [0.2, 0.44];
+const DOWN_M_S: f64 = 0.3;
+/// A step so high on the map is the side of a thing that stands there, in metres.
+const SIDE_STEP_M: f32 = 0.25;
 /// How far around the place of the fall and the gyro's heading it searches, and in what steps; the
 /// second time, if the walls fit the map less well than this there, further.
 const SEARCH: [ScanMatchConfig; 2] = [search(1.0, 11, 0.8, 33), search(2.0, 21, 0.8, 33)];
@@ -161,6 +236,63 @@ struct Cell {
     count: u32,
     /// Frames in which only something lower was seen here, since the last other one.
     lower: u8,
+    /// The lowest ray that passed over it before it was seen, in metres; 0: none.
+    over_m: f32,
+    /// Whether it was seen before it was forgotten.
+    was_seen: bool,
+}
+
+/// What it knew before a fall. Where it found itself may be wrong, so it looks again as it walks on.
+#[derive(Clone, Debug)]
+struct Before {
+    cells: Vec<Cell>,
+    /// What it has seen since it last looked, in the odometry's frame.
+    seen: Vec<Vec3>,
+    seen_s: f64,
+    looks: u32,
+    /// How often it was where it took itself to be, since it last was not.
+    agreed: u32,
+}
+
+/// What the gyro tells about the vertical while the robot stands still is its bias.
+#[derive(Clone, Debug, Default)]
+struct Still {
+    /// Of the frame under way: the turn, the joints' rates squared, and the readings.
+    turn_rad: f64,
+    rates: f64,
+    readings: u32,
+    /// Over all the time it stood.
+    turned_rad: f64,
+    stood_s: f64,
+}
+
+impl Still {
+    fn step(&mut self, frame: &Frame, imu: &ImuSample, attitude: Quat, dt_s: f64) {
+        self.turn_rad += (attitude * imu.gyro_rad_s).z * dt_s;
+        self.rates += frame.dq.iter().map(|rate| rate * rate).sum::<f64>() / 12.0;
+        self.readings += 1;
+    }
+
+    fn start_frame(&mut self) {
+        (self.turn_rad, self.rates, self.readings) = (0.0, 0.0, 0);
+    }
+
+    fn end_frame(&mut self, frame_s: f64) {
+        let is_still = self.rates < STILL_RAD_S * STILL_RAD_S * f64::from(self.readings);
+        // With its joints at rest it can still turn: on a slope its feet slide after it got up.
+        let turns = self
+            .bias_rad_s()
+            .is_some_and(|bias| (self.turn_rad / frame_s - bias).abs() > STILL_OFF_RAD_S);
+        if is_still && !turns {
+            self.turned_rad += self.turn_rad;
+            self.stood_s += frame_s;
+        }
+        self.start_frame();
+    }
+
+    fn bias_rad_s(&self) -> Option<f64> {
+        (self.stood_s >= STILL_S).then(|| self.turned_rad / self.stood_s)
+    }
 }
 
 /// The navigator.
@@ -182,6 +314,8 @@ pub struct Nav {
     path: Option<Path2d>,
     /// [`Self::steps`] at the last plan.
     steps: Vec<f32>,
+    /// [`Self::slopes`] at the last plan, in the open.
+    slopes: Vec<f32>,
     plan_in_s: f64,
     no_way_s: f64,
     looked_again: bool,
@@ -194,8 +328,21 @@ pub struct Nav {
     command: [f64; 3],
     /// Since when it stands after a fall and does not know where, in seconds.
     lost_s: Option<f64>,
+    /// The odometry's heading when it last knew where it was.
+    faced_rad: f64,
+    /// How far it has turned to look all around since a fall, if it had to.
+    round_rad: Option<f64>,
+    /// Where it stands while it turns on the spot in the open, in the odometry's frame.
+    turns_at: Option<Vec3>,
+    /// In the open, until it is sure of its place again after a fall.
+    before: Option<Before>,
+    /// Whether it is on its way down from ground too steep.
+    goes_down: bool,
     /// Whether it leaned too far to map anything during this frame.
     tips: bool,
+    /// Whether there are too few walls around to go by.
+    open: bool,
+    still: Still,
     /// Points of the last whole frame, in the map's frame.
     shown: Vec<Vec3>,
 }
@@ -227,6 +374,7 @@ impl Nav {
             state: State::Idle,
             path: None,
             steps: Vec::new(),
+            slopes: Vec::new(),
             plan_in_s: 0.0,
             no_way_s: 0.0,
             looked_again: false,
@@ -236,7 +384,14 @@ impl Nav {
             movers: Movers::default(),
             command: [0.0; 3],
             lost_s: None,
+            faced_rad: 0.0,
+            round_rad: None,
+            turns_at: None,
+            before: None,
+            goes_down: false,
             tips: false,
+            open: false,
+            still: Still::default(),
             shown: Vec::new(),
         }
     }
@@ -269,7 +424,8 @@ impl Nav {
         returns: &[Vec3],
         dt_s: f64,
     ) {
-        self.odometry.step(go2, frame, imu);
+        self.odometry.step(go2, frame, &self.without_bias(imu));
+        self.still.step(frame, imu, self.odometry.attitude, dt_s);
         let (attitude, at) = (self.odometry.attitude, self.odometry.position_m);
         self.gathered
             .extend(returns.iter().map(|point| at + attitude * *point));
@@ -278,31 +434,57 @@ impl Nav {
         self.frame_s += dt_s;
         if self.frame_s >= FRAME_S - 1.0e-9 {
             self.frame_s = 0.0;
+            self.still.end_frame(FRAME_S);
             if let Some(lost_s) = &mut self.lost_s {
                 *lost_s += FRAME_S;
                 if *lost_s < LOOK_AROUND_S - 1.0e-9 {
                     return;
                 }
-                self.find_itself();
+                if !self.open {
+                    self.find_itself();
+                } else if !self.find_itself_on_ground() {
+                    self.keep_place();
+                    return;
+                }
             }
             if self.tips {
                 self.gathered.clear();
                 self.tips = false;
             }
+            self.look_back();
             self.take_frame();
             self.steer();
+            if let Some(down) = self.way_down().filter(|_| self.state == State::Walking) {
+                self.command = down;
+            }
+            self.keep_place();
         }
     }
 
     /// See [`Odometry::tumble`].
     pub fn tumble(&mut self, imu: &ImuSample) {
-        self.odometry.tumble(imu);
+        self.odometry.tumble(&self.without_bias(imu));
+    }
+
+    /// In the open the gyro's readings without its bias about the vertical, as far as it is known.
+    /// Walls would show how the heading drifts; the ground hardly does.
+    fn without_bias(&self, imu: &ImuSample) -> ImuSample {
+        let mut imu = *imu;
+        if let Some(bias) = self.still.bias_rad_s().filter(|_| self.open) {
+            imu.gyro_rad_s.z -= bias - self.odometry.gyro_bias_rad_s().z;
+        }
+        imu
     }
 
     /// It stands again after a fall, somewhere near, with the map it had.
     pub fn stand_again(&mut self, attitude: Quat) {
         self.odometry.stand(attitude);
+        if let Some(before) = self.before.take().filter(|before| before.looks == 0) {
+            self.cells = before.cells;
+        }
+        self.still.start_frame();
         self.lost_s = Some(0.0);
+        self.round_rad = None;
         self.frame_s = 0.0;
         self.gathered.clear();
         self.tips = false;
@@ -379,6 +561,245 @@ impl Nav {
         self.forget(|away_m| away_m < ANEW_M);
     }
 
+    /// Where there are no walls, the way straight down, without a turn, from ground steeper than it
+    /// walks on: there it got by mistake, as after a fall. It feels that by its lean.
+    fn way_down(&mut self) -> Option<[f64; 3]> {
+        let up = self.odometry.attitude * Vec3::Z;
+        let lean_rad = up.x.hypot(up.y).atan2(up.z);
+        let turns_there = self.lost_s.is_some();
+        let most_rad = LEANS_RAD[usize::from(!self.goes_down && !turns_there)];
+        self.goes_down = self.open && lean_rad > most_rad;
+        if !self.goes_down {
+            return None;
+        }
+        let heading = Quat::from_rotation_z(-self.odometry.pose().yaw_rad);
+        let down = Vec3::new(up.x, up.y, 0.0).normalize();
+        // At the foot of a bank it may lean against it.
+        if most_that_way(&self.ground_around(), down, |height_m| height_m > DEEP_M) {
+            return None;
+        }
+        let down = heading * down * DOWN_M_S;
+        Some([down.x, down.y, 0.0])
+    }
+
+    /// Turning on the spot it drifts, and beside a thing or on a bank it would trip or step over the
+    /// edge. In the open it first makes room, and then goes back to where it began to turn.
+    fn keep_place(&mut self) {
+        let [ahead, left, turn] = self.command;
+        if !self.open || turn == 0.0 || ahead.hypot(left) > ON_THE_SPOT_M_S {
+            self.turns_at = None;
+            return;
+        }
+        let at = self.odometry.pose();
+        let here = Vec3::new(at.x_m, at.y_m, 0.0);
+        if let Some(way) = self.way_to_room() {
+            self.turns_at = Some(here + way * MAKE_ROOM_M);
+        }
+        let back = *self.turns_at.get_or_insert(here) - here;
+        if back.length() > MAKES_ROOM_M {
+            self.command[2] *= MAKES_ROOM_TURN;
+        }
+        let back = (back * KEEP_PER_S).clamp_length_max(KEEP_M_S);
+        let back = Quat::from_rotation_z(-at.yaw_rad) * back;
+        (self.command[0], self.command[1]) = (back.x, back.y);
+    }
+
+    /// The ground around it, up to `EDGE_M` away, from its feet, along the odometry's axes: what it
+    /// has seen since it stands after a fall, or its map.
+    fn ground_around(&self) -> Vec<Vec3> {
+        let at = self.odometry.position_m;
+        let feet = Vec3::new(at.x, at.y, at.z - STANDING_M);
+        let is_near = |to: &Vec3| to.x.hypot(to.y) < EDGE_M[1];
+        if self.lost_s.is_some() {
+            let around = self.gathered.iter().map(|point| *point - feet);
+            return around.filter(is_near).collect();
+        }
+        let to_odometry = self.map_from_odometry().inverse();
+        let here = self.pose();
+        let grid = empty_grid();
+        let reach = (EDGE_M[1] / CELL_M) as isize;
+        let Some(middle) = grid.world_to_grid(Vec3::new(here.x_m, here.y_m, 0.0)) else {
+            return Vec::new();
+        };
+        (-reach..=reach)
+            .flat_map(|y| (-reach..=reach).map(move |x| (x, y)))
+            .filter_map(|(x, y)| {
+                let at = grid.grid_to_world(GridCoord {
+                    x: middle.x + x,
+                    y: middle.y + y,
+                });
+                let cell = self.cells[index(at)?];
+                let at = to_odometry.transform_point(at);
+                let height_m = f64::from(cell.height_m) - self.lift_m;
+                (cell.count > 0).then(|| Vec3::new(at.x, at.y, height_m) - feet)
+            })
+            .filter(is_near)
+            .collect()
+    }
+
+    /// Which way, in the odometry's frame, it has more room to turn, if it has too little here.
+    fn way_to_room(&self) -> Option<Vec3> {
+        let around = self.ground_around();
+        let up = self.odometry.attitude * Vec3::Z;
+        let down = Vec3::new(up.x, up.y, 0.0);
+        // On the edge of a bank it leans to where the ground lies deep; at its foot it does not.
+        if down.length().atan2(up.z) > EDGE_RAD {
+            let down = down.normalize();
+            if most_that_way(&around, down, |height_m| height_m < -DEEP_M) {
+                return Some(-down);
+            }
+        }
+        let mut away = Vec3::ZERO;
+        let (mut near, mut stands) = (0, 0);
+        for to in &around {
+            let flat = Vec3::new(to.x, to.y, 0.0);
+            let way_m = flat.length();
+            if (TURNS_M[0]..TURNS_M[1]).contains(&way_m) {
+                near += 1;
+                // Above or below the ground it stands on.
+                let off_m = to.z + up.dot(flat) / up.z;
+                if off_m.abs() > TRIPS_M && off_m < OVERHEAD_M {
+                    stands += 1;
+                    away -= flat * ((TURNS_M[1] - way_m) / way_m);
+                }
+            }
+        }
+        let is_sure = stands >= 3 && 20 * stands > near && away.length() > 0.0;
+        is_sure.then(|| away.normalize())
+    }
+
+    /// The same where there are no walls, by the shape of the ground: it turns to where it looked
+    /// before the fall, as far as the gyro knows, and, where it knows little of the ground again,
+    /// about once. Whether it is done.
+    fn find_itself_on_ground(&mut self) -> bool {
+        let odometry = self.odometry.pose();
+        let turned_rad = crate::sim::wrap(odometry.yaw_rad - self.faced_rad);
+        let in_time = self.lost_s.is_some_and(|lost_s| lost_s < MOST_LOST_S);
+        self.command = [0.0; 3];
+        if let Some(down) = self.way_down().filter(|_| in_time) {
+            self.command = down;
+            return false;
+        }
+        if let Some(round_rad) = &mut self.round_rad {
+            *round_rad += turned_rad.max(0.0);
+            self.faced_rad = odometry.yaw_rad;
+            if *round_rad < TAU && in_time {
+                self.command[2] = MAX_TURN_RAD_S;
+                return false;
+            }
+        } else if turned_rad.abs() > TURNED_BACK_RAD && in_time {
+            self.command[2] = (-2.0 * turned_rad).clamp(-MAX_TURN_RAD_S, MAX_TURN_RAD_S);
+            return false;
+        }
+        let found = self.search(&self.gathered);
+        let knows_again = found.is_some_and(|found| found.known > KNOWS_AGAIN);
+        if !knows_again && self.round_rad.is_none() && in_time {
+            self.round_rad = Some(0.0);
+            return false;
+        }
+        self.lost_s = None;
+        self.gathered.clear();
+        self.before = Some(Before {
+            cells: self.cells.clone(),
+            seen: Vec::new(),
+            seen_s: 0.0,
+            looks: 0,
+            agreed: 0,
+        });
+        if let Some(found) = found {
+            self.take_place(found);
+        }
+        true
+    }
+
+    /// Whether it is where it took itself to be since a fall: as it walks on it sees more of the
+    /// ground it knew before. What it mapped from a wrong place it forgets.
+    fn look_back(&mut self) {
+        let Some(before) = &mut self.before else {
+            return;
+        };
+        if self.tips || !self.open {
+            return;
+        }
+        before.seen.extend(self.gathered.iter().step_by(2));
+        before.seen_s += FRAME_S;
+        if before.seen_s < LOOK_BACK_S - 1.0e-9 {
+            return;
+        }
+        let Some(mut before) = self.before.take() else {
+            return;
+        };
+        std::mem::swap(&mut self.cells, &mut before.cells);
+        let found = self.search(&before.seen);
+        let mut is_wrong = false;
+        if let Some(found) = found.filter(|found| found.known > KNOWS_AGAIN) {
+            let away = self.pose().inverse().compose(found.pose);
+            let away_m = away.x_m.hypot(away.y_m);
+            let [off_m, here_m] = found.off_m;
+            is_wrong = away_m > ELSEWHERE_M && off_m < BETTER * here_m;
+            if is_wrong {
+                self.take_place(found);
+                self.path = None;
+                self.plan_in_s = 0.0;
+                before.agreed = 0;
+            } else if away_m < ELSEWHERE_M {
+                before.agreed += 1;
+            }
+        }
+        if is_wrong {
+            before.cells.clone_from(&self.cells);
+        } else {
+            std::mem::swap(&mut self.cells, &mut before.cells);
+        }
+        before.seen.clear();
+        before.seen_s = 0.0;
+        before.looks += 1;
+        if before.agreed < SURE && before.looks < MOST_LOOKS {
+            self.before = Some(before);
+        }
+    }
+
+    /// Where on the map it has seen `points`, of the odometry's frame.
+    fn search(&self, points: &[Vec3]) -> Option<ground::Found> {
+        let odometry = self.odometry.pose();
+        let points: Vec<Vec3> = points
+            .iter()
+            .map(|point| {
+                let own = odometry.inverse_transform_point(Vec3::new(point.x, point.y, 0.0));
+                Vec3::new(own.x, own.y, point.z)
+            })
+            .collect();
+        let height = |at| match self.known(at) {
+            Some(ground) => Some(ground.height_m),
+            None => {
+                let cell = self.cells[index(at)?];
+                (cell.count >= 5).then_some(f64::from(cell.height_m))
+            }
+        };
+        let steps = self.steps();
+        let is_side = |at| {
+            let middle = index(at)?;
+            (self.cells[middle].count >= 2).then(|| {
+                [1, CELLS[0]].into_iter().any(|by| {
+                    let around = [middle.saturating_sub(by), middle, middle + by];
+                    around
+                        .into_iter()
+                        .any(|cell| steps.get(cell).is_some_and(|step| *step > SIDE_STEP_M))
+                })
+            })
+        };
+        ground::find(&points, self.pose(), &height, &is_side)
+    }
+
+    /// Goes on from where it found itself.
+    fn take_place(&mut self, found: ground::Found) {
+        let ground::Found { pose, plane, .. } = found;
+        self.slam.set_pose(pose);
+        self.keyframe = Some((self.odometry.pose(), self.time_s));
+        self.odometry.lean(plane[1], plane[2]);
+        self.lift_m = plane[0];
+    }
+
     /// The command that follows the path: forward, left (m/s) and turning left (rad/s).
     pub fn command(&self) -> [f64; 3] {
         self.command
@@ -420,14 +841,20 @@ impl Nav {
         (cell.count > 0).then_some(f64::from(cell.height_m))
     }
 
-    /// A byte for each cell: 0 not seen, 255 too high to step on, else 100 and the height in cm.
+    /// A byte for each cell: 0 not seen, 255 too high to step on or too steep, else 100 and the height in cm.
     pub fn picture(&self) -> Vec<u8> {
-        let blocked = Self::blocked(&self.steps());
+        let steps = self.steps();
+        let mut blocked = Self::blocked(&steps);
+        if self.open {
+            for (blocked, slope) in blocked.iter_mut().zip(self.slopes(&steps)) {
+                *blocked |= slope > STEEPEST;
+            }
+        }
         let cells = self.cells.iter().zip(blocked);
         cells
             .map(|(cell, blocked)| match (cell.count, blocked) {
-                (0, _) => 0,
                 (_, true) => 255,
+                (0, _) => 0,
                 _ => height_byte(f64::from(cell.height_m)),
             })
             .collect()
@@ -444,6 +871,7 @@ impl Nav {
     fn take_frame(&mut self) {
         let mut points = std::mem::take(&mut self.gathered);
         let odometry = self.odometry.pose();
+        self.faced_rad = odometry.yaw_rad;
         let moving = self.take_movers(&mut points);
         let due = self.keyframe.is_none_or(|(last, at_s)| {
             let moved = last.inverse().compose(odometry);
@@ -453,7 +881,15 @@ impl Nav {
         });
         if due {
             let scan = self.walls(&points, odometry);
-            if self
+            // While it leans too far there are no points at all.
+            if !points.is_empty() {
+                self.open = is_open(&scan);
+            }
+            if self.open {
+                let here = self.map_from_odometry().compose(odometry);
+                self.slam.set_pose(here);
+                self.keyframe = Some((odometry, self.time_s));
+            } else if self
                 .slam
                 .process(&scan, odometry, Pose2d::new(0.0, 0.0, 0.0))
                 .is_ok()
@@ -469,7 +905,11 @@ impl Nav {
                 Vec3::new(flat.x, flat.y, point.z + self.lift_m)
             })
             .collect();
-        self.level(&mut points);
+        if self.open {
+            self.lay_on_ground(&mut points);
+        } else {
+            self.level(&mut points);
+        }
         let here = self.pose();
         for point in &points {
             let range_m = (point.x - here.x_m).hypot(point.y - here.y_m);
@@ -494,6 +934,9 @@ impl Nav {
             }
         }
         self.clear_gone(&points);
+        if self.open {
+            self.look_over(&points);
+        }
         points.extend(moving);
         self.shown = points;
     }
@@ -590,7 +1033,7 @@ impl Nav {
                     height_m,
                     variance_m2: (HEIGHT_SIGMA_M[0] as f32).powi(2),
                     count: 2,
-                    lower: 0,
+                    ..Cell::default()
                 };
             }
         }
@@ -665,6 +1108,180 @@ impl Nav {
         self.lift_m += lift;
     }
 
+    /// Finds how far the odometry is off by the slopes of the ground, and lays a frame on it.
+    fn lay_on_ground(&mut self, points: &mut [Vec3]) {
+        let here = self.pose();
+        let Some(shift) = ground::lay(points, here, &|at| self.known(at)) else {
+            return;
+        };
+        for point in points.iter_mut() {
+            *point = shift.apply(here, *point);
+        }
+        self.slam
+            .set_pose(shift.on_plane(here).compose(self.slam.pose()));
+        self.lift_m += shift.plane[0];
+    }
+
+    /// The ground mapped at a place, where it is sure.
+    fn known(&self, at: Vec3) -> Option<Known> {
+        const WAY: usize = 2;
+        let columns = CELLS[0];
+        let index = index(at)?;
+        let (row, column) = (index / columns, index % columns);
+        if !(WAY..CELLS[1] - WAY).contains(&row) || !(WAY..columns - WAY).contains(&column) {
+            return None;
+        }
+        let height = |index: usize| {
+            let cell = self.cells[index];
+            (cell.count >= 5).then_some(f64::from(cell.height_m))
+        };
+        let rise = |by: usize| {
+            let step_m = height(index + WAY * by)? - height(index - WAY * by)?;
+            Some(step_m / (2 * WAY) as f64 / CELL_M)
+        };
+        let rise = [rise(1)?, rise(columns)?];
+        let origin = origin();
+        let middle = |cell: usize| (cell as f64 + 0.5) * CELL_M;
+        let off = [
+            at.x - origin.x_m - middle(column),
+            at.y - origin.y_m - middle(row),
+        ];
+        Some(Known {
+            height_m: height(index)? + rise[0] * off[0] + rise[1] * off[1],
+            rise,
+        })
+    }
+
+    /// Takes down how low the rays to `points` passed over ground not seen yet.
+    fn look_over(&mut self, points: &[Vec3]) {
+        let pose = self.pose();
+        let mount = self.odometry.attitude * MOUNT_M;
+        let turn = Quat::from_rotation_z(pose.yaw_rad - self.odometry.pose().yaw_rad);
+        let from =
+            turn * mount + Vec3::new(pose.x_m, pose.y_m, self.odometry.position_m.z + self.lift_m);
+        for point in points {
+            let ray = *point - from;
+            let way_m = ray.x.hypot(ray.y);
+            if ray.z >= 0.0 || way_m < CELL_M {
+                continue;
+            }
+            let step = ray * (CELL_M / way_m);
+            let cells = (way_m.min(OVER_RANGE_M) / CELL_M) as usize;
+            for k in 1..cells {
+                let at = from + step * k as f64;
+                let Some(cell) = index(at).map(|index| &mut self.cells[index]) else {
+                    break;
+                };
+                if cell.count == 0 && (cell.over_m == 0.0 || (at.z as f32) < cell.over_m) {
+                    cell.over_m = at.z as f32;
+                }
+            }
+        }
+    }
+
+    /// How steep the ground is at every cell in the open (rise over run), 0 where that is not known;
+    /// ground not seen counts where it can only be a drop.
+    fn slopes(&self, steps: &[f32]) -> Vec<f32> {
+        let columns = CELLS[0];
+        let mut slopes = vec![0.0_f32; self.cells.len()];
+        let seen = |index: usize| {
+            let cell = self.cells[index];
+            (cell.count >= 2).then_some(cell.height_m)
+        };
+        let cell_m = CELL_M as f32;
+        for row in DROP_WAY..CELLS[1] - DROP_WAY {
+            for column in DROP_WAY..columns - DROP_WAY {
+                let index = row * columns + column;
+                let cell = self.cells[index];
+                if cell.count >= 2 {
+                    let rise = |by: usize| match (
+                        seen(index + SLOPE_WAY * by),
+                        seen(index - SLOPE_WAY * by),
+                    ) {
+                        (Some(ahead), Some(behind)) => {
+                            let doubt_m =
+                                self.doubt_m(index + SLOPE_WAY * by, index - SLOPE_WAY * by);
+                            ((ahead - behind).abs() - doubt_m).max(0.0)
+                                / ((2 * SLOPE_WAY) as f32 * cell_m)
+                        }
+                        _ => 0.0,
+                    };
+                    slopes[index] = rise(1).hypot(rise(columns));
+                } else if cell.count == 0 && cell.over_m != 0.0 {
+                    for (by, length) in [
+                        (1, 1.0),
+                        (columns, 1.0),
+                        (columns + 1, SQRT_2),
+                        (columns - 1, SQRT_2),
+                    ] {
+                        for back in [true, false] {
+                            let beside = (1..=DROP_WAY).find_map(|way| {
+                                let other = if back {
+                                    index - way * by
+                                } else {
+                                    index + way * by
+                                };
+                                seen(other).map(|height_m| (way, height_m))
+                            });
+                            let Some((way, height_m)) = beside else {
+                                continue;
+                            };
+                            let drop_m = height_m - cell.over_m;
+                            if drop_m > DROP_M {
+                                let way_m = way as f32 * length * cell_m;
+                                slopes[index] = slopes[index].max(drop_m / way_m);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Across what is not seen. Behind a rock it says nothing of the ground.
+        let end = |index: usize| seen(index).filter(|_| f64::from(steps[index]) <= MAX_STEP_M);
+        for (by, length) in [
+            (1, 1.0),
+            (columns, 1.0),
+            (columns + 1, SQRT_2),
+            (columns - 1, SQRT_2),
+        ] {
+            for row in 1..CELLS[1] - 1 {
+                for column in 1..columns - 1 {
+                    let from = row * columns + column;
+                    let Some(from_m) = end(from).filter(|_| self.cells[from + by].count == 0)
+                    else {
+                        continue;
+                    };
+                    let room = match by {
+                        1 => columns - 1 - column,
+                        _ if by == columns => CELLS[1] - 1 - row,
+                        _ if by > columns => (columns - 1 - column).min(CELLS[1] - 1 - row),
+                        _ => column.min(CELLS[1] - 1 - row),
+                    };
+                    let most = room.min(GAP_WAY);
+                    let Some(gap) = (2..=most).find(|k| self.cells[from + k * by].count > 0) else {
+                        continue;
+                    };
+                    let Some(to_m) = end(from + gap * by) else {
+                        continue;
+                    };
+                    let step_m = (to_m - from_m).abs();
+                    let slope = step_m / (gap as f32 * length * cell_m);
+                    // Low steps are none of its business, but then the ground there is known.
+                    let slope = if step_m > DROP_M { slope } else { 0.0 };
+                    // Where it once saw the ground there was no hole to miss.
+                    if (1..gap).any(|k| self.cells[from + k * by].was_seen) {
+                        continue;
+                    }
+                    for k in 1..gap {
+                        let between = &mut slopes[from + k * by];
+                        *between = between.max(slope.max(f32::MIN_POSITIVE));
+                    }
+                }
+            }
+        }
+        slopes
+    }
+
     /// The highest step at every cell seen, in metres: 0 where nothing is known.
     ///
     /// The map smears a riser over a few cells, so a low step is the rise within `STEP_WAY`
@@ -699,7 +1316,7 @@ impl Nav {
                         let Some(there) = seen(other) else {
                             continue;
                         };
-                        let step = (there - here).abs();
+                        let step = ((there - here).abs() - self.doubt_m(index, other)).max(0.0);
                         if way <= 2 || shadow || f64::from(step) <= SURE_STEP_M {
                             steps[index] = steps[index].max(step);
                             steps[other] = steps[other].max(step);
@@ -712,13 +1329,23 @@ impl Nav {
         steps
     }
 
+    /// How much of the rise between two cells may be noise, in metres. Between walls it is not asked.
+    fn doubt_m(&self, one: usize, other: usize) -> f32 {
+        if !self.open {
+            return 0.0;
+        }
+        DOUBT * (self.cells[one].variance_m2 + self.cells[other].variance_m2).sqrt()
+    }
+
     /// Whether each cell is too high to step on, from [`Self::steps`].
     pub fn blocked(steps: &[f32]) -> Vec<bool> {
         let columns = CELLS[0];
         let high = |index: usize| f64::from(steps[index]) > MAX_STEP_M;
+        let inside = columns + 1..steps.len() - columns - 1;
         (0..steps.len())
             .map(|index| {
-                if !high(index) || f64::from(steps[index]) > SURE_STEP_M {
+                let is_sure = f64::from(steps[index]) > SURE_STEP_M;
+                if !high(index) || is_sure || !inside.contains(&index) {
                     return high(index);
                 }
                 // One of them alone may be noise.
@@ -739,7 +1366,10 @@ impl Nav {
         for (index, cell) in self.cells.iter_mut().enumerate() {
             let at = grid.grid_to_world(coord(index));
             if is_gone((at.x - here.x_m).hypot(at.y - here.y_m)) {
-                *cell = Cell::default();
+                *cell = Cell {
+                    was_seen: cell.was_seen || cell.count > 0,
+                    ..Cell::default()
+                };
             }
         }
     }
@@ -747,7 +1377,15 @@ impl Nav {
     /// Plans a way to the goal, around what moves too if `around`.
     fn plan(&mut self, goal: Vec3, around: bool) -> Result<Path2d, PlanError> {
         let steps = self.steps();
-        let blocked = Self::blocked(&steps);
+        let mut blocked = Self::blocked(&steps);
+        let slopes = if self.open {
+            self.slopes(&steps)
+        } else {
+            Vec::new()
+        };
+        for (blocked, slope) in blocked.iter_mut().zip(&slopes) {
+            *blocked |= *slope > STEEPEST;
+        }
         let mut grid = empty_grid();
         for (index, blocked) in blocked.iter().enumerate() {
             let cell = coord(index);
@@ -775,6 +1413,12 @@ impl Nav {
             } else if f64::from(*step) > ROUGH_STEP_M {
                 costmap.apply_cost(cell, ROUGH_COST);
             }
+            if let Some(slope) = slopes.get(index).filter(|slope| **slope > GENTLE) {
+                let cost = SLOPE_COST * (slope - GENTLE) / (STEEPEST - GENTLE);
+                if f32::from(costmap.cost_at(cell).unwrap_or(COST_LETHAL)) < cost {
+                    costmap.apply_cost(cell, cost as u8);
+                }
+            }
         }
         if around {
             self.keep_off(&mut costmap);
@@ -788,6 +1432,7 @@ impl Nav {
             ..GlobalPlannerConfig::default()
         };
         self.steps = steps;
+        self.slopes = slopes;
         let found = plan_path(&costmap, start, goal, &config)?;
         // Another way that is hardly better, a step to the side, only makes it swerve.
         let price = |path: &Path2d| price(path, &costmap, start, config.cost_weight);
@@ -836,11 +1481,25 @@ impl Nav {
 
     /// The highest step of the path under the hind feet, the body and what comes next.
     fn highest_step(&self, path: &Path2d, along_m: f64) -> f32 {
-        (-4..=8)
-            .filter_map(|k| path.point_at_distance(along_m + f64::from(k) * 0.08))
-            .filter_map(index)
-            .map(|index| self.steps[index])
-            .fold(0.0, f32::max)
+        highest(&self.steps, path, along_m)
+    }
+
+    /// The steepest slope there, in the open.
+    fn steepest(&self, path: &Path2d, along_m: f64) -> f32 {
+        highest(&self.slopes, path, along_m)
+    }
+
+    /// Whether nothing tells how the ground is a little further along the path.
+    fn is_blind(&self, path: &Path2d, along_m: f64) -> bool {
+        let parts = ((BLIND_M[1] - BLIND_M[0]) / CELL_M) as usize;
+        self.open
+            && (0..=parts)
+                .filter_map(|k| path.point_at_distance(along_m + BLIND_M[0] + k as f64 * CELL_M))
+                .filter_map(index)
+                .any(|index| {
+                    let is_known = self.slopes.get(index).is_some_and(|slope| *slope > 0.0);
+                    self.cells[index].count == 0 && !is_known
+                })
     }
 
     /// Whether it stands on steps on which it had better not turn round.
@@ -880,7 +1539,11 @@ impl Nav {
         self.plan_in_s -= FRAME_S;
         if self.plan_in_s <= 0.0 {
             let among = !self.movers.around().is_empty();
-            self.plan_in_s = if among { PLAN_AMONG_S } else { PLAN_S };
+            self.plan_in_s = match (self.open, among) {
+                (true, _) => PLAN_OPEN_S,
+                (_, true) => PLAN_AMONG_S,
+                _ => PLAN_S,
+            };
             // Where something stands in the only way, or the way around it is long, it goes there and waits.
             let steep = self.on_steep_steps();
             let kept = self.path.clone();
@@ -911,7 +1574,9 @@ impl Nav {
         if self.no_way_s >= FORGET_AFTER_S && !self.looked_again {
             self.looked_again = true;
             self.no_way_s = 0.0;
-            self.forget(|away_m| away_m > FORGET_BEYOND_M);
+            // Where it slid, the ground around it may be mapped where it is not.
+            let near_m = if self.open { ANEW_M } else { 0.0 };
+            self.forget(|away_m| away_m > FORGET_BEYOND_M || away_m < near_m);
         }
         if self.no_way_s >= NO_WAY_S {
             self.state = State::NoWay;
@@ -953,6 +1618,15 @@ impl Nav {
         } else {
             f64::INFINITY
         };
+        let most = if !self.open {
+            most
+        } else if self.is_blind(path, closest.arc_length_m) {
+            BLIND_M_S
+        } else if self.steepest(path, closest.arc_length_m) > GENTLE {
+            most.min(SLOPE_M_S)
+        } else {
+            most.min(OPEN_M_S)
+        };
         let aim = path
             .point_at_distance(closest.arc_length_m + LOOKAHEAD_M)
             .unwrap_or(end);
@@ -979,10 +1653,39 @@ impl Nav {
     }
 }
 
+/// The highest of a map's `values` under the hind feet, the body and what comes next on `path`.
+fn highest(values: &[f32], path: &Path2d, along_m: f64) -> f32 {
+    (-4..=8)
+        .filter_map(|k| path.point_at_distance(along_m + f64::from(k) * 0.08))
+        .filter_map(index)
+        .filter_map(|index| values.get(index))
+        .copied()
+        .fold(0.0, f32::max)
+}
+
+/// Whether there are too few walls around to go by.
+fn is_open(walls: &LaserScan2d) -> bool {
+    let seen = walls.ranges_m.iter().filter(|range| range.is_finite());
+    (seen.count() as f64) < WALLED * BEAMS as f64
+}
+
 /// The world position of cell (0, 0)'s corner, in the map's frame.
 fn origin() -> Pose2d {
     let [x, y] = CELLS.map(|cells| -0.5 * cells as f64 * CELL_M);
     Pose2d::new(x, y, 0.0)
+}
+
+/// Whether most of the ground `around` that lies that `way`, `EDGE_M` away, is so high.
+fn most_that_way(around: &[Vec3], way: Vec3, is_so: impl Fn(f64) -> bool) -> bool {
+    let (mut all, mut so) = (0, 0);
+    for to in around {
+        let way_m = to.x.hypot(to.y);
+        if way_m > EDGE_M[0] && to.x * way.x + to.y * way.y > 0.85 * way_m {
+            all += 1;
+            so += u32::from(is_so(to.z));
+        }
+    }
+    all >= 5 && 2 * so > all
 }
 
 fn empty_grid() -> OccupancyGrid {
@@ -1061,4 +1764,65 @@ fn solve(a: [[f64; 3]; 3], b: [f64; 3]) -> Option<[f64; 3]> {
             determinant(replaced) / whole
         })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ground_lies_deep_only_where_the_bank_ends() {
+        // From the edge of a bank along x, half a metre high.
+        let at = |k: i32| f64::from(k) * 0.1;
+        let around: Vec<Vec3> = (-20..=20)
+            .flat_map(|x| (-20..=20).map(move |y| (at(x), at(y))))
+            .map(|(x, y)| Vec3::new(x, y, if x > 0.5 { -0.5 } else { 0.0 }))
+            .collect();
+        let is_deep = |way| most_that_way(&around, way, |height_m| height_m < -DEEP_M);
+        assert!(is_deep(Vec3::X));
+        assert!(!is_deep(-Vec3::X) && !is_deep(Vec3::Y));
+        // Next to nothing seen tells nothing.
+        assert!(!most_that_way(&around[..3], -Vec3::X, |_| true));
+    }
+
+    /// Frames of standing with its joints at rest, the gyro reading so much about the vertical.
+    fn stand(still: &mut Still, gyro_rad_s: f64, frames: usize) {
+        let frame = Frame {
+            command: [0.0; 3],
+            resets: 0,
+            getting_up: false,
+            arrays: Vec::new(),
+            q: [0.0; 12],
+            dq: [0.0; 12],
+            tau: [0.0; 12],
+            foot_force: [40.0; 4],
+            attitude: [0.0, 0.0, 0.0, 1.0],
+        };
+        let imu = ImuSample {
+            time_s: 0.0,
+            accel_m_s2: Vec3::Z * 9.81,
+            gyro_rad_s: Vec3::Z * gyro_rad_s,
+        };
+        for _ in 0..frames {
+            for _ in 0..50 {
+                still.step(&frame, &imu, Quat::IDENTITY, FRAME_S / 50.0);
+            }
+            still.end_frame(FRAME_S);
+        }
+    }
+
+    #[test]
+    fn a_slow_slide_is_not_the_gyros_bias() {
+        let mut still = Still::default();
+        assert_eq!(still.bias_rad_s(), None);
+        stand(&mut still, 0.005, 10);
+        // It got up on a slope, and its feet slide.
+        stand(&mut still, 0.04, 10);
+        let bias_rad_s = still.bias_rad_s().unwrap();
+        assert!((bias_rad_s - 0.005).abs() < 1.0e-6, "{bias_rad_s}");
+        // A little more is noise, and counts.
+        stand(&mut still, 0.007, 10);
+        let bias_rad_s = still.bias_rad_s().unwrap();
+        assert!((bias_rad_s - 0.006).abs() < 1.0e-6, "{bias_rad_s}");
+    }
 }

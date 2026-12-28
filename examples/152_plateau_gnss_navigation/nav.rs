@@ -38,7 +38,13 @@ const MAP_RESOLUTION_M: f64 = 0.1;
 const MAP_CORRIDOR_M: f64 = LIDAR_RANGE_M + 4.0;
 /// Route planning grid and clearance.
 const PLAN_CELL_M: f64 = 1.0;
-const MAX_DEAD_RECKONING_S: f64 = 3.0;
+/// How long the robot drives on by its wheels alone. A planar LiDAR loses a
+/// wide junction full of people and vehicles for a few metres; the wheels, 1 %
+/// off, carry the robot across, where standing in it nothing would find it.
+const MAX_DEAD_RECKONING_S: f64 = 10.0;
+/// The same with the 3D LiDAR, which loses the map only where it has not been
+/// placed yet or the map ends.
+const MAX_DEAD_RECKONING_3D_S: f64 = 3.0;
 const STOP_DISTANCE_M: f64 = 0.6;
 /// Constellation time at the start of the run (sets the sky geometry).
 pub(crate) const SKY_EPOCH_S: f64 = 20_000.0;
@@ -278,6 +284,13 @@ impl Localizer {
         }
         let dead_reckoning =
             matches!(self, Self::Hybrid(h) if h.source() == LocalizationSource::DeadReckoning);
+        // While tracking, the localizer gates each match against the estimate.
+        let min_fit = if matches!(self, Self::Hybrid(h) if h.source() == LocalizationSource::Lidar)
+        {
+            lidar3d::MIN_FIT_TRACKING
+        } else {
+            lidar3d::MIN_FIT
+        };
         let mut global = None;
         if dead_reckoning && !*localized && t - *last_global_s >= GLOBAL_SEARCH_PERIOD_S {
             if let Some(loc) = lidarloc.as_mut() {
@@ -293,8 +306,8 @@ impl Localizer {
             let m = raw();
             *open_ground = m
                 .as_ref()
-                .is_some_and(|m| m.fit_fraction >= 0.6 && !lidar3d::acceptable(m));
-            m.filter(lidar3d::acceptable)
+                .is_some_and(|m| m.fit_fraction >= min_fit && !lidar3d::acceptable(m, min_fit));
+            m.filter(|m| lidar3d::acceptable(m, min_fit))
         };
         match self {
             Self::Hybrid(h) => match h.source() {
@@ -796,6 +809,39 @@ fn build_prior_map(city: &PlateauCity, route: &[(f64, f64)]) -> OccupancyGrid {
     grid
 }
 
+/// The map a robot could have made of `filled`: the surfaces of what is
+/// occupied, and nothing known of the inside. With the buildings filled in, a
+/// pose that puts the returns inside them matches the scan as well as the
+/// right one (better, with the range noise), and the estimate slides toward
+/// the walls.
+fn surfaces(filled: &OccupancyGrid) -> OccupancyGrid {
+    let mut grid = OccupancyGrid::new(
+        filled.width(),
+        filled.height(),
+        filled.resolution_m(),
+        filled.origin(),
+    )
+    .expect("map");
+    let is_free = |x, y| {
+        filled
+            .probability(GridCoord { x, y })
+            .is_some_and(|p| p < 0.5)
+    };
+    for y in 0..filled.height() as isize {
+        for x in 0..filled.width() as isize {
+            let coord = GridCoord { x, y };
+            let beside_free =
+                || is_free(x + 1, y) || is_free(x - 1, y) || is_free(x, y + 1) || is_free(x, y - 1);
+            if is_free(x, y) {
+                grid.mark_free(coord);
+            } else if filled.is_occupied(coord) && beside_free() {
+                grid.mark_occupied(coord);
+            }
+        }
+    }
+    grid
+}
+
 /// Distance from a point to the route and the arc length along the route
 /// of the nearest point on it, meters.
 pub(crate) fn station_on_route(route: &[(f64, f64)], x: f64, y: f64) -> (f64, f64) {
@@ -1027,7 +1073,7 @@ pub(crate) fn run(
         (route[1].1 - route[0].1).atan2(route[1].0 - route[0].0),
     );
     // The terrain-following slice at LiDAR height along the route: what the
-    // simulated LiDAR sees and the robot's prior map.
+    // simulated LiDAR sees; its surfaces are the robot's prior map.
     let slice = build_prior_map(city, route);
     let (mut hybrid, mut ghost) = localizers(&slice, start, gnss.uses_libgnss(), &options, cloud);
     let mut rng = DeterministicRng::new(0x5_1B_0A ^ reseed);
@@ -1048,7 +1094,7 @@ pub(crate) fn run(
         .as_ref()
         .filter(|_| options.weather.vehicles > 0)
         .map_or(Vec::new(), |w| w.signals.clone());
-    let mut drive = Driver::new(options.avoid, route, signals);
+    let mut drive = Driver::new(&options, route, signals);
     let mut explain = Explainer::new();
     let body = |p: Pose2d| BodyPose {
         x_m: p.x_m,
@@ -1217,8 +1263,9 @@ fn localizers(
     cloud: Option<&lidar3d::Map3d>,
 ) -> (Localizer, Option<Ghost>) {
     let initial = initial_estimate(start, options);
+    let map = surfaces(slice);
     let localizer = |factor_graph: bool| {
-        build_localizer(slice, initial, uses_libgnss, factor_graph, options.lidar3d)
+        build_localizer(&map, initial, uses_libgnss, factor_graph, options.lidar3d)
     };
     let ghost = (options.ghost && options.lidar3d).then(|| Ghost {
         localizer: localizer(false),
@@ -1289,6 +1336,15 @@ fn build_localizer(
     config.lidar_drop_unmapped_returns = true;
     config.gnss_reanchor_fixes = 15;
     config.lidar_gate_chi_square = 16.0;
+    // Where people and vehicles hide most of the street from the planar
+    // LiDAR (a wide junction in Nishi-Shinjuku's rush hour), what is left of
+    // it still holds the robot; standing there without any, it does not take
+    // a wrong RTK fix. The 3D LiDAR sees over them.
+    if !lidar3d {
+        config.lidar_unmapped_min_explained = 15;
+        config.lidar_init_min_explained = 40;
+        config.gnss_reanchor_check_while_lost = true;
+    }
     // The 3D LiDAR holds the robot wherever the map reaches: it keeps
     // charge, and RTK fixes correct it instead of taking over.
     config.lidar_keeps_charge = lidar3d;
@@ -1390,13 +1446,21 @@ struct Driver {
 }
 
 impl Driver {
-    fn new(avoid: bool, route: &[(f64, f64)], signals: Vec<Signal>) -> Self {
+    fn new(options: &RunOptions, route: &[(f64, f64)], signals: Vec<Signal>) -> Self {
         Self {
             route: Line::new(route.to_vec()),
             signals,
-            safety: Safety::default(),
+            safety: Safety {
+                max_dead_reckoning_s: if options.lidar3d {
+                    MAX_DEAD_RECKONING_3D_S
+                } else {
+                    MAX_DEAD_RECKONING_S
+                },
+                dead_reckoning_s: 0.0,
+                stopped: false,
+            },
             front_clearance_m: f64::INFINITY,
-            avoider: avoid.then(Avoider::new),
+            avoider: options.avoid.then(Avoider::new),
         }
     }
 
@@ -1435,8 +1499,8 @@ impl Driver {
             report.signal_wait_s += DT_S;
             command.linear_m_s = 0.0;
         }
-        if let Some(avoider) = &self.avoider {
-            command = avoider.command(command, estimate);
+        if let Some(avoider) = &mut self.avoider {
+            command = avoider.command(command, estimate, DT_S);
         }
         Some(
             self.safety
@@ -1445,10 +1509,11 @@ impl Driver {
     }
 }
 
-/// Stops after 3 s of dead reckoning (until GNSS or LiDAR localizes again)
+/// Stops after `max_dead_reckoning_s` (until GNSS or LiDAR localizes again)
 /// and stops forward motion before anything within 0.6 m ahead.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Safety {
+    max_dead_reckoning_s: f64,
     dead_reckoning_s: f64,
     stopped: bool,
 }
@@ -1468,7 +1533,7 @@ impl Safety {
         }
         report.longest_dead_reckoning_s =
             report.longest_dead_reckoning_s.max(self.dead_reckoning_s);
-        if self.dead_reckoning_s > MAX_DEAD_RECKONING_S {
+        if self.dead_reckoning_s > self.max_dead_reckoning_s {
             if !self.stopped {
                 report.safety_stops += 1;
             }
@@ -1659,6 +1724,32 @@ mod tests {
             simplify(&points, 0.1),
             vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]
         );
+    }
+
+    #[test]
+    fn the_robots_map_holds_only_the_buildings_surfaces() {
+        let mut filled = OccupancyGrid::new(20, 20, 0.1, Pose2d::IDENTITY).expect("grid");
+        for y in 0..20 {
+            for x in 0..20 {
+                let coord = GridCoord { x, y };
+                if x >= 10 {
+                    filled.mark_occupied(coord);
+                } else {
+                    filled.mark_free(coord);
+                }
+            }
+        }
+        let map = surfaces(&filled);
+        let p = |x| map.probability(GridCoord { x, y: 5 }).expect("inside");
+        assert!(p(9) < 0.5);
+        assert!(map.is_occupied(GridCoord { x: 10, y: 5 }));
+        assert_eq!(p(11), 0.5);
+        // Returns inside the building no longer match it.
+        let field =
+            rne_slam::LikelihoodField::from_occupancy(&map, &Default::default()).expect("field");
+        let score = |x: f64| field.score(Vec3::new(x, 0.5, 0.0));
+        assert!(score(1.0) > 0.99);
+        assert!(score(1.8) < 0.1);
     }
 
     #[test]

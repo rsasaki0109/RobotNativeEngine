@@ -4,10 +4,15 @@
 // The people and vehicles that move in a scene (Crowd) are the LiDAR's own: their parts
 // come from bodies.js, by way of movers.js.
 import * as THREE from './vendor/three.js';
+import { addSurface } from './surface.js';
 
 const { Sculptor, trunk, head, arm, gait } = self.LidarSimBodies;
 
-const paint = (color, roughness = 0.5, metalness = 0) => new THREE.MeshStandardMaterial({ color, roughness, metalness });
+const paint = (color, roughness = 0.5, metalness = 0) => {
+  const m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  addSurface(m);  // for the light of the tunnel's lamps
+  return m;
+};
 const ORANGE = 0xe0753f;
 const DARK = 0x23272c;
 const PALE = 0xdfe3e2;

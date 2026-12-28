@@ -667,7 +667,24 @@ impl KinematicModel {
         target_link: Entity,
         point_local: Vec3,
     ) -> Result<Jacobian, KinematicsError> {
-        let state = self.forward_kinematics(q)?;
+        self.jacobian_at(&self.forward_kinematics(q)?, q, target_link, point_local)
+    }
+
+    /// The same as [`Self::jacobian`] from the forward kinematics of `q`, which
+    /// several Jacobians of one posture then share.
+    pub fn jacobian_at(
+        &self,
+        state: &ForwardKinematics,
+        q: &[f64],
+        target_link: Entity,
+        point_local: Vec3,
+    ) -> Result<Jacobian, KinematicsError> {
+        if q.len() != self.dof() {
+            return Err(KinematicsError::JointCountMismatch {
+                provided: q.len(),
+                expected: self.dof(),
+            });
+        }
         let target = self
             .link_index(target_link)
             .ok_or(KinematicsError::UnknownLink(target_link))?;

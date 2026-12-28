@@ -2,12 +2,13 @@
 //! use: clear plastic, holes, noise that hangs together, and changing light.
 
 use crate::film::furniture;
+use crate::glare::{Glare, Lamps};
 use crate::room::CLEAR;
 use rne_ai::{build_visual_render_scene, UrdfSceneSim};
 use rne_core::DeterministicRng;
 use rne_math::Transform3;
-use rne_render::{Camera, MeshRenderCache, RenderScene};
-use rne_render_cpu::{CpuRayTracer, CpuRayTracerConfig, CpuRenderOutput};
+use rne_render::{Camera, MeshRenderCache};
+use rne_render_cpu::{CpuRayTracer, CpuRayTracerConfig, CpuRenderOutput, PreparedScene};
 use std::path::{Path, PathBuf};
 
 /// The picture: a RealSense D435's smallest depth mode, and its height in
@@ -34,6 +35,9 @@ const DARK_HOLES: f64 = 0.12;
 const HOLES: f64 = 0.01;
 /// A step in depth that makes an edge, as part of the depth.
 const EDGE: f64 = 0.03;
+/// Part of the pixels where a lamp or window mirrored in a thing blinds the
+/// camera that get the depth of the mirrored one; the others get none.
+const MIRRORED: f64 = 0.15;
 /// Noise of a color, of 255.
 const GRAIN: f64 = 4.0;
 
@@ -50,6 +54,7 @@ pub(crate) struct HeadCamera {
     meshes: MeshRenderCache,
     dice: DeterministicRng,
     tracer: CpuRayTracer,
+    lamps: Lamps,
 }
 
 /// Focal length in pixels.
@@ -84,6 +89,7 @@ impl HeadCamera {
             meshes: MeshRenderCache::default(),
             dice,
             tracer: CpuRayTracer::new(config),
+            lamps: Lamps::new(seed),
         }
     }
 
@@ -99,35 +105,53 @@ impl HeadCamera {
         let mut camera = Camera::new(SIZE.0, SIZE.1, TALL_DEG.to_radians());
         camera.near_m = 0.05;
         camera.far_m = 10.0;
-        let trace = |scene: &RenderScene| {
-            self.tracer
-                .render(&camera, view, scene, [0.05, 0.05, 0.05, 1.0])
-        };
-        let with = trace(&scene);
         let is_clear: Vec<bool> = scene
             .items
             .iter()
             .map(|item| is_plastic(item.color_rgba))
             .collect();
-        scene.items.retain(|item| !is_plastic(item.color_rgba));
-        let without = trace(&scene);
+        let mut prepared = PreparedScene::new(&scene);
+        let mut shine = |hidden: &dyn Fn(usize) -> bool| {
+            prepared.hide(hidden);
+            let clear = [0.05, 0.05, 0.05, 1.0];
+            let picture = self.tracer.render_prepared(&camera, view, &prepared, clear);
+            let glare = self.lamps.glare(&picture, &scene.items, view);
+            (picture, glare)
+        };
+        let (with, mirrored) = shine(&|_| false);
+        // What lies behind the plastic is glossy too.
+        let (without, behind) = shine(&|item| is_clear[item]);
         let plastic: Vec<bool> = with
             .item_ids
             .iter()
             .map(|item| is_clear.get(*item as usize).copied().unwrap_or(false))
             .collect();
-        let rgba = self.expose(&with, &without, &plastic);
-        let depth_m = self.measure(&with, &without, &plastic, &rgba);
+        let glare: Vec<Glare> = mirrored
+            .into_iter()
+            .zip(behind)
+            .zip(&plastic)
+            .map(|((front, behind), plastic)| {
+                if *plastic {
+                    front.over(behind, PASSES)
+                } else {
+                    front
+                }
+            })
+            .collect();
+        let (rgba, blinded) = self.expose(&with, &without, &plastic, &glare);
+        let depth_m = self.measure(&with, &without, &plastic, &rgba, &blinded);
         Shot { rgba, depth_m }
     }
 
-    /// The colors, with the exposure the camera chooses and its noise.
+    /// The colors, with the exposure the camera chooses and its noise, and how
+    /// far what blinds it seems, where something does.
     fn expose(
         &mut self,
         with: &CpuRenderOutput,
         without: &CpuRenderOutput,
         plastic: &[bool],
-    ) -> Vec<u8> {
+        glare: &[Glare],
+    ) -> (Vec<u8>, Vec<Option<f64>>) {
         let mut light: Vec<f64> = with
             .color
             .rgba8
@@ -137,15 +161,21 @@ impl HeadCamera {
             .map(|(at, (sheet, behind))| {
                 let [sheet, behind] =
                     [sheet, behind].map(|part| (f64::from(*part) / 255.0).powf(2.2));
-                if plastic[at / 4] {
+                let own = if plastic[at / 4] {
                     sheet + (behind - sheet) * PASSES
                 } else {
                     sheet
-                }
+                };
+                own + glare[at / 4].light
             })
             .collect();
-        let mean = light.iter().sum::<f64>() / light.len() as f64;
+        let mean = light.iter().map(|part| part.min(1.0)).sum::<f64>() / light.len() as f64;
         let gain = (0.36 / mean).clamp(0.5, 2.5);
+        // Where glare alone is all that the camera can count.
+        let blinded = glare
+            .iter()
+            .map(|glare| (glare.light * gain > 1.0).then_some(glare.depth_m))
+            .collect();
         for (at, part) in light.iter_mut().enumerate() {
             if at % 4 < 3 {
                 *part = 255.0 * (*part * gain).powf(1.0 / 2.2) + GRAIN * self.normal();
@@ -153,10 +183,11 @@ impl HeadCamera {
                 *part = 255.0;
             }
         }
-        light
+        let rgba = light
             .into_iter()
             .map(|part| part.clamp(0.0, 255.0) as u8)
-            .collect()
+            .collect();
+        (rgba, blinded)
     }
 
     /// The depths that matching the two eyes' pictures gives.
@@ -166,6 +197,7 @@ impl HeadCamera {
         without: &CpuRenderOutput,
         plastic: &[bool],
         rgba: &[u8],
+        blinded: &[Option<f64>],
     ) -> Vec<Option<f64>> {
         let errs = self.patches();
         let through = self.patches();
@@ -174,7 +206,10 @@ impl HeadCamera {
         let mut real: Vec<Option<f64>> = Vec::with_capacity(WIDE * TALL);
         for pixel in 0..WIDE * TALL {
             let sheet = f64::from(with.depth.depth_m[pixel]);
-            real.push(if plastic[pixel] {
+            real.push(if let Some(lamp) = blinded[pixel] {
+                let part = 1.0 / (1.0 + (-1.7 * through[pixel]).exp());
+                (part < MIRRORED).then_some(lamp)
+            } else if plastic[pixel] {
                 // Patches spread like a bell to an even share.
                 let part = 1.0 / (1.0 + (-1.7 * through[pixel]).exp());
                 if part < NOTHING {

@@ -164,7 +164,7 @@ impl WalkPlan {
     /// between its first and last fifth of the way. The foot stays at least
     /// `apart_m` to its side of the other.
     pub fn catching(&self, state: &State, t: f64, least_m: f64, apart_m: f64) -> Option<Self> {
-        const MOST_M: f64 = 0.06;
+        const MOST_M: f64 = 0.30;
         let (index, into) = self.step_at(t)?;
         let step = self.steps[index];
         let u = (into - step.double_s) / step.swing_s;

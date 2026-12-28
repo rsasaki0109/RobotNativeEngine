@@ -30,7 +30,7 @@ fn walk(sim: &mut Sim, speed: f64, limit_s: f64) -> Status {
 
 #[test]
 fn walks_every_course_at_its_usual_level() {
-    let kinds = Kind::ALL.into_iter().filter(|kind| *kind != Kind::House);
+    let kinds = Kind::ALL.into_iter().filter(|kind| kind.goal_m().is_none());
     let runs: Vec<_> = kinds
         .map(|kind| {
             let run = std::thread::spawn(move || walk(&mut sim(kind, kind.levels()[1]), 0.5, 60.0));
@@ -142,7 +142,7 @@ fn courses_start_and_finish_on_level_ground() {
             .expect("on the course")
             .height_m
     };
-    for kind in Kind::ALL.into_iter().filter(|kind| *kind != Kind::House) {
+    for kind in Kind::ALL.into_iter().filter(|kind| kind.goal_m().is_none()) {
         let terrain = course::terrain(kind, f64::INFINITY, 3);
         for x in [course::START_X_M, -7.2, course::FINISH_X_M, 9.0] {
             assert_eq!(height(&terrain, x), 0.0, "{kind:?} at {x}");
@@ -702,6 +702,61 @@ fn a_round_goes_on_after_a_fall_and_past_a_place_without_a_way() {
     assert!(sim.status().unwrap().round.is_none());
 }
 
+/// The bank and the gully of the field are crossed where they are gentle, and nowhere else.
+#[test]
+fn crosses_a_field_without_walls_by_the_shape_of_the_ground() {
+    let runs = Kind::Field.levels().map(|steepness_deg| {
+        std::thread::spawn(move || {
+            let mut sim = sim(Kind::Field, steepness_deg);
+            sim.walk_course(0.7);
+            loop {
+                sim.step(50).unwrap();
+                let status = sim.status().unwrap();
+                let time_s = status.time_s;
+                assert!(status.phase == Phase::Up && time_s < 90.0, "{status:?}");
+                let lean_deg = status.tilt_rad.to_degrees();
+                assert!(lean_deg < steepness_deg + 15.0, "{lean_deg} at {time_s} s");
+                let nav = status.nav.unwrap();
+                assert!(
+                    nav.error_m.unwrap() < 0.4,
+                    "{:?} at {time_s} s",
+                    nav.error_m
+                );
+                if nav.state != State::Walking {
+                    assert_eq!(nav.state, State::Arrived);
+                    let [x, y, _] = status.position_m;
+                    let [goal_x, goal_y] = course::FIELD_GOAL_M;
+                    assert!((x - goal_x).hypot(y - goal_y) < 0.5, "{x} {y}");
+                    break;
+                }
+            }
+        })
+    });
+    for run in runs {
+        run.join().unwrap();
+    }
+}
+
+#[test]
+fn finds_itself_again_on_the_field_after_a_fall() {
+    let mut sim = sim(Kind::Field, 14.0);
+    assert!(sim.go_round(&[course::FIELD_GOAL_M, [-8.0, 0.0]], 0.5));
+    let status = round_off(&mut sim, &[13.0, 58.0], 200.0);
+    assert!(status.falls >= 2, "{}", status.falls);
+    for stop in status.round.unwrap().stops {
+        assert_eq!(stop.outcome, Some(Outcome::Arrived), "{stop:?}");
+        assert!(stop.off_m.unwrap() < 0.5, "{stop:?}");
+    }
+}
+
+#[test]
+fn gives_up_on_a_place_beyond_the_hedge() {
+    let mut field = sim(Kind::Field, 8.0);
+    let (state, status) = navigate(&mut field, [-8.0, 3.95], 0.6);
+    assert!(matches!(state, State::NoWay | State::Stuck), "{status:?}");
+    assert_eq!(status.phase, Phase::Up);
+}
+
 #[test]
 fn it_is_never_set_on_its_feet_in_a_wall() {
     let mut sim = sim(Kind::House, 6.0);
@@ -839,6 +894,53 @@ fn gets_up_by_its_own_motors_however_it_lies() {
     });
     let on_its_back: u32 = runs.into_iter().map(|run| run.join().unwrap()).sum();
     assert!(on_its_back >= 5, "{on_its_back}");
+}
+
+#[test]
+fn stretches_the_legs_downhill_to_get_up_on_the_side_of_a_bank() {
+    for ahead in [5.6, 5.8] {
+        let options = Options {
+            course: Kind::Field,
+            level: Some(14.0),
+            seed: 1,
+            start: [ahead, -2.6, 0.0],
+            ..Options::default()
+        };
+        let mut sim = Sim::new(&options).unwrap();
+        sim.throw_down(8).unwrap();
+        sim.step(750).unwrap();
+        sim.get_up().unwrap();
+        while sim.status().unwrap().phase == Phase::GettingUp {
+            sim.step(10).unwrap();
+        }
+        sim.step(1000).unwrap();
+        let status = sim.status().unwrap();
+        let phase_placed_falls = (status.phase, status.placed, status.falls);
+        assert_eq!(phase_placed_falls, (Phase::Up, 0, 1), "{ahead}");
+    }
+}
+
+#[test]
+fn steps_away_from_the_hedge_before_it_turns() {
+    for seed in 1..=3 {
+        let options = Options {
+            course: Kind::Field,
+            seed,
+            // 30 cm from the hedge, which its legs would touch as it turns.
+            start: [0.0, 3.4, 0.0],
+            ..Options::default()
+        };
+        let mut sim = Sim::new(&options).unwrap();
+        sim.step(500).unwrap();
+        sim.go_round(&[[-8.0, -2.5]], 0.5);
+        sim.step(500).unwrap();
+        let first = sim.status().unwrap();
+        assert!(first.position_m[1] < 3.32, "{seed}: {:?}", first.position_m);
+        assert!(first.heading_rad.abs() < 0.4, "{seed}: it turns first");
+        sim.step(1500).unwrap();
+        let then = sim.status().unwrap();
+        assert!(then.heading_rad < -1.2 && then.falls == 0, "{seed}");
+    }
 }
 
 #[test]

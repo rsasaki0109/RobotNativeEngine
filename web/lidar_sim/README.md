@@ -64,6 +64,7 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   and the page use the same triangles.
 - `movers.js`: how the people, cars and forklifts move (below), which bodies there are of each, and
   which of a scene's paths (`traffic` in `scenes.js`) they take.
+- `moving.js`: finds the points on what moves and keeps them from the odometry, if asked to (below).
 - `autopilot.js`: pure pursuit along a scene's route on the true pose. The
   platform holds still first, while RKO-LIO's initialization levels its map with
   gravity.
@@ -94,7 +95,7 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   reflections, and a gloss for each material of the bundled models, by its name.
 - `surface.js`: the grain of the surfaces, by the materials' names: asphalt, stained concrete,
   grass, leaves, worn paint. Noise in the shaders: no file, no triangle more, and nothing the
-  LiDAR sees.
+  LiDAR sees. The light of the tunnel's lamps is reckoned there too, from those that are there.
 - `batch.js`: puts a bundled model's meshes together by material and 40 m square before it is
   drawn. The same picture with 55 to 310 draw calls instead of 66 to 1760, from eight viewpoints
   in the four models.
@@ -126,8 +127,9 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
 ## The road tunnel
 
 Two straight bores of 160 m, out through one and back through the other, with a yard to turn in at
-either end. **Tunnel fittings** sets how many of the 110 lamps, jet fans, signs, hydrant cabinets
-and emergency exits are there, from none to all.
+either end. **Tunnel fittings** sets how many of the 198 lamps, jet fans, signs, hydrant cabinets,
+emergency exits, cameras, loudspeakers, lane signals, switch boxes and kerb markers are there, from
+none to all.
 
 A tunnel is the textbook hard place for LiDAR SLAM. The lining is the same all along, so a scan
 gives the height, the distance to the walls and the heading, but not how far in the platform is.
@@ -139,17 +141,22 @@ the first bore; on the way back it slips the other way, so part of it cancels:
 
 | Fittings | Largest odometry error on the first lap | Odometry ATE / final | SLAM ATE / final |
 |---|---|---|---|
-| 100 % | 0.9 m | 0.37 / 1.11 m | 0.23 / 0.18 m, 8 loops |
-| 100 %, 8 cars | 2.2 m | 1.34 / 1.37 m | 1.13 / 0.73 m, 8 loops |
-| 50 % | 16 m | 8.0 / 2.6 m | 8.0 / 2.9 m, 7 loops |
-| none | 124 m | 39 / 50 m | 39 / 50 m, 4 loops |
+| 100 % | 1.2 m | 0.51 / 1.14 m | 0.35 / 0.12 m, 6 loops |
+| 100 %, 8 cars | 1.0 m | 0.93 / 3.09 m | 0.82 / 2.70 m, 6 loops |
+| 50 % | 9.1 m | 8.7 / 22 m | 8.6 / 22 m, 6 loops |
+| none | 89 m | 41 / 1.3 m | 41 / 1.3 m, 5 loops |
 
-Over the first lap at seeds 1 to 3, the largest error was 0.8 to 1.0 m with all fittings, 1.2 to
-2.2 m with 8 cars as well, 9 to 16 m with half the fittings and 83 to 124 m with none. The loops close on the second lap.
-With all or half of the fittings each one joined two places within a few metres of each other. In
-the bare tunnel they joined places up to 87 m apart: there is nothing to tell them by. The cars,
-which overtake and so move along the one direction that is hard to tell, cost more here than in
-the other scenes: the SLAM's ATE over the two laps was 1.0 to 1.3 m with 8 of them (seeds 1 to 3).
+The small final error of the bare tunnel is luck, slips one way and the other that cancelled: look at
+the ATE. Over the first lap at seeds 1 to 3, the largest error was 0.8 to 1.2 m with all fittings, 1.0
+to 1.4 m with 8 cars as well, 6.7 to 9.1 m with half the fittings and 82 to 98 m with none. The loops
+close on the second lap. With all of the fittings each one joined two places within about 4 m of
+each other. With half of them one joined places 29 m apart, and in the bare tunnel up to 102 m:
+there is nothing to tell them by. The cars, which overtake and so move along the one direction that
+is hard to tell, can cost more here than in the other scenes: the SLAM's ATE over the two laps was
+0.36 to 0.82 m with 8 of them (seeds 1 to 3). They can be left out (below).
+
+The pipes, cable trays, handrails, gutters and kerbs run from portal to portal without a joint, so
+they are there at any setting and tell as little as the lining.
 
 `tunnel.js` generates the detailed model on the page, so there is no file to load and it follows
 the slider. The fittings come in a fixed order, spread over the length: a higher setting has the
@@ -177,7 +184,8 @@ pallet), of 3,500 to 14,500 triangles each. They come in turn.
   so a passing car is smeared over the 0.1 s of a frame, by up to 0.5 m. Walking legs and arms swing.
   Legs, swinging arms and wheels are plain capsules and cylinders to it; only the page gives
   them shoes, hands and spokes.
-- The SLAM is not told: what moves goes into the scan matching, and leaves a trail in the map.
+- The SLAM is not told: what moves goes into the scan matching, and leaves a trail in the map, unless
+  it is left out (below).
 
 But for the tunnel (above), they hardly disturb the SLAM here: enough of the world stands still. The ATE in metres, odometry
 / SLAM, in the detailed models (seed 1, the default laps):
@@ -195,6 +203,63 @@ One seed each, so differences of a few centimetres either way are not a trend. W
 cart's loop on the campus did not close. The platform ran
 into nobody in any of these runs. The trails are what remains to be seen: a map for navigation
 would have to drop them.
+
+## Leave out what moves
+
+**Leave out what moves** (`moving.js`, off by default) finds the points on people and vehicles that
+move, from the scans and the odometry alone: it is told nothing of the movers. RKO-LIO does not
+get those points, so they are not in the map either. The page draws them in yellow, and a settings
+link carries the switch. Your own estimator gets every point, and so does a recorded bag.
+
+- Where rays went through and nothing stood, space is free. What appears there came.
+- Points off the ground are joined into clusters. One that is no larger than a car, stands on the
+  ground and largely came into free space moves. Lamps, fans and signs hang, so they are not taken
+  for a car that has just come into view.
+- A car that drives away ahead shows only its back, which never comes into free space. So clusters
+  are followed from scan to scan: one moves if both of its ends do and rays go through where it was.
+- What moves is expected in the next scan at its place and with its size, and what is there is taken
+  for it: far away a car falls into pieces.
+
+It is made for the tunnel, where the few points missed matter most: a car's back, ahead for a long
+time, moves along the one direction that is hard to tell. With 8 cars and the cart's two laps, at
+seeds 13 to 18, which it was not tuned on:
+
+| Tunnel, 8 cars, mean of 6 seeds | SLAM ATE | SLAM final |
+|---|---|---|
+| All points | 0.59 m | 0.44 m |
+| Without what it finds | 0.28 m | 0.17 m |
+| Without the points truly on the cars | 0.33 m | 0.26 m |
+
+The ATE was lower at each of the six. That it did better than the truth is no merit of its own: six
+seeds do not tell the two apart.
+
+Elsewhere it changes little. The mean SLAM ATE without and with it, in metres: 0.29 and 0.28 in the
+tunnel without cars (seeds 1 to 6); with 8 movers (seeds 1 to 3) 0.06 and 0.05 in the office, 0.05
+and 0.05 in the warehouse, 0.10 and 0.10 on the campus, 0.12 and 0.12 in the garage.
+
+Over the first 50 s at seed 1 with 8 movers, it found 96 % of the points on them in the tunnel and on the campus,
+89 % in the office and 86 % in the warehouse, and took 0.1 to 1 % of the other points for moving. So
+some of the trails remain in the map. What stands still when it comes into view is not
+found until it moves. It takes about 20 ms per scan here, within the time shown for the odometry.
+
+**On real scans it did not help.** Tried unchanged, with the same RKO-LIO, on two drives of
+[UrbanNav-HK](https://github.com/IPNL-POLYU/UrbanNavDataset) (a car in Hong Kong traffic, a Velodyne
+HDL-32E, about 55,000 points per scan), one run each:
+
+| Drive | Horizontal ATE, all points | Without what it finds |
+|---|---|---|
+| Tunnel-1, the harbour tunnel, 398 s, 3.15 km | 770.5 m | 768.5 m |
+| Medium-Urban-1, the first 400 s, 1.83 km | 1.62 m | 1.73 m |
+
+- In the tunnel the odometry takes itself to stand still while the car drives at 12 m/s, as in the bare
+  tunnel here. Leaving out nearly all that is between the walls above the road, vehicles included,
+  did not free it either: the tunnel's shape is what fails it, not the traffic.
+- In the city, the traffic hardly disturbs the odometry to begin with. The filter finds cars that drive, but
+  also takes parts of the road and the pavement for moving, which the flat floors here do not show.
+- It took 150 to 270 ms per scan there, with other work running beside it: too slow for 10 scans a second.
+
+So it helps where there is something to tell the way along by and the traffic hides it, as in the
+tunnel here. It is a switch of this simulator, not a filter for a real vehicle.
 
 ## Add drift to the odometry
 

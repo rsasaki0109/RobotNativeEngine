@@ -1,40 +1,52 @@
 //! A Unitree G1 moves a roll of tape from the middle drawer of a unit to the
-//! top one, by contact alone.
+//! top one with both hands, by contact alone.
 //!
-//! It hooks its fingers behind a drawer's bar and pulls, takes the roll by its
-//! wall between thumb and fingers, puts it on the table, pushes the drawer
-//! shut, opens the one above, puts the roll in and shuts it too. The drawers
-//! slide freely and the roll is held by friction only: nothing is welded, and
-//! nothing but the robot's motors, inside their torque limits, moves anything.
+//! The left hand hooks its fingers behind a drawer's bar, pulls, and holds it
+//! while the right one takes the roll out by its wall between thumb and
+//! fingers. The right hand waits with the roll beside the drawers while the
+//! left one pushes the drawer shut and opens the one above, puts the roll in,
+//! and the left one shuts that too. The drawers slide freely and the roll is
+//! held by friction only: nothing is welded, and nothing but the robot's
+//! motors, inside their torque limits, moves anything.
 //!
 //! It works by sight. The color and depth camera in its head is simulated with
 //! what makes a real one, a RealSense D435, hard to use: the clear plastic of
 //! the drawers mostly gives no depth or that of what is behind it, edges and
 //! dark things have holes, one of its two eyes does not see past near things,
 //! the depths err in patches, and every room has other light. The robot looks
-//! for the dark bars and the pink roll, and for the table's edge to tell from
-//! afar which way the drawers face; it knows their shapes and how high the
-//! drawers sit, but not where the unit and the roll stand. It looks again after
-//! each part and where it found nothing, moves its hand aside when that is in
-//! the way, and repeats what did not work. The simulator's own places only keep
-//! the score.
+//! for the dark bars and the pink roll; it knows their shapes and how high the
+//! drawers sit, but not where the unit and the roll stand. The unit stands up
+//! to 0.25 rad askew on the table. From afar the robot takes it to stand square
+//! to the table's edge, and from nearer it sees by the bars which way it faces.
+//! Lamps and a window mirror in the plastic and the table top, in `glare.rs`,
+//! and blind the camera where they are bright. The robot looks again after each
+//! part, takes a drawer whose bar its hand hides to be where the hand is, and
+//! repeats what did not work. Halfway, with the drawers shut, it looks where it
+//! stands: its feet may have turned a little. The simulator's own places only
+//! keep the score.
 //!
 //! It starts a good meter away, somewhere and not quite facing the table. It
 //! looks for the bars, walks up with its arms down, stops short of the table to
-//! bring its hand up and look again, and walks the rest to where the bars are
+//! bring its hands up and look again, and walks the rest to where the bars are
 //! within its reach. The walk is example 167's; a foot in the air is sent
 //! elsewhere when the body sways too far for the ankles to bring it back.
 //!
 //! Boards 2 to 10 mm thick lie in the way, though not where it stands to work,
 //! and three times something shoves its chest with 20 N for 0.15 s. It is told
-//! of neither. It feels its feet land from the torques of
-//! its legs' motors in `touch.rs`: one that meets a board early stands there,
-//! and one that finds no floor in time goes on down.
+//! of neither. It feels its feet land from the torques of its legs' motors in
+//! `touch.rs`: one that meets a board early stands there, and one that finds no
+//! floor in time goes on down.
 //!
-//! It stands on its own feet. The posture that brings the hand to its place
+//! A motion begins while the last one still comes to rest, in `motion.rs`, and
+//! one hand moves while the other does. It takes about 30 s.
+//!
+//! It stands on its own feet. The posture that brings the hands to their places
 //! also keeps both soles down, the knees bent and the center of mass over the
-//! feet; the legs carry it with torques from a whole-body controller that knows
-//! what the soles can bear, and the waist turns the head to what it looks for.
+//! feet; for low places the knees bend more. The legs carry it with torques
+//! from a whole-body controller that knows what the soles can bear, and the
+//! waist turns the head to what it looks for. The feet and legs give a little,
+//! and the arms make up for how far that takes the chest, by the robot's own
+//! estimate, from where it was meant to be.
 //!
 //! Nothing tells it where its pelvis is, how it leans or how fast it moves. It
 //! works that out from an inertial sensor with noise and biases, from its joint
@@ -54,6 +66,8 @@ mod arm;
 mod camera;
 mod estimate;
 mod film;
+mod glare;
+mod motion;
 mod room;
 mod senses;
 mod sight;
@@ -190,28 +204,25 @@ fn attempts(first: u64, count: u64) -> Vec<(u64, Outcome)> {
 mod tests {
     use super::*;
 
+    /// Three rooms, and the first of them once more: a room takes a minute.
     #[test]
-    fn the_roll_goes_from_the_middle_drawer_to_the_top_one() {
-        for (seed, outcome) in attempts(100, 3) {
-            assert_eq!(outcome.end, End::Done, "room {seed}: {outcome:?}");
-            assert_eq!(outcome.touched, 0, "room {seed}: {outcome:?}");
-            assert!(outcome.walked_m > 0.8, "room {seed}: {outcome:?}");
-            assert!(outcome.slipped_m < 0.04, "room {seed}: {outcome:?}");
-        }
-    }
-
-    #[test]
-    fn a_room_plays_out_the_same_every_time() {
-        let seconds_and_place = || {
-            let mut last = None;
-            let outcome = attempt(7, &mut |arm| last = Some(arm.palm().to_array()));
-            (outcome.seconds, last)
+    fn the_roll_goes_to_the_top_drawer_and_the_same_way_every_time() {
+        let play = |seed| {
+            let mut palm = None;
+            let outcome = attempt(seed, &mut |arm| palm = Some(arm.palm().to_array()));
+            (outcome, palm)
         };
-        let (one, other) = std::thread::scope(|scope| {
-            let one = scope.spawn(seconds_and_place);
-            let other = seconds_and_place();
-            (one.join().expect("a room"), other)
+        let [first, second, third, again] = std::thread::scope(|scope| {
+            [100, 101, 102, 100]
+                .map(|seed| scope.spawn(move || play(seed)))
+                .map(|room| room.join().expect("a room"))
         });
-        assert_eq!(one, other);
+        assert_eq!(format!("{first:?}"), format!("{again:?}"));
+        for (outcome, _) in [first, second, third] {
+            assert_eq!(outcome.end, End::Done, "{outcome:?}");
+            assert_eq!(outcome.touched, 0, "{outcome:?}");
+            assert!(outcome.walked_m > 0.8, "{outcome:?}");
+            assert!(outcome.slipped_m < 0.04, "{outcome:?}");
+        }
     }
 }

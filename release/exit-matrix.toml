@@ -1,5 +1,5 @@
 schema_version = 1
-release_version = "0.4.3"
+release_version = "0.4.4"
 locked_graph = "Cargo.lock"
 blocker_registry = "release/blockers.toml"
 artifact_attestation_policy = "release/artifact-attestation.toml"

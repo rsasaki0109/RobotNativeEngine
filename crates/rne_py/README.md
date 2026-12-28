@@ -6,6 +6,10 @@ Python bindings for [Robot Native Engine](https://github.com/rsasaki0109/RobotNa
 pip install rne_py
 ```
 
+From 0.4.4 on, this also installs the `rne-asset` command, which makes, checks, runs
+and draws projects. A source install does not; there, use
+`cargo install --locked --path tools/rne_asset_cli` in a checkout.
+
 Installing from source needs a Rust toolchain (see `rust-toolchain.toml`):
 
 ```bash
@@ -24,8 +28,7 @@ while not step.done:
 ```
 
 Your own robot and environment, from any `.rne.scene.toml` such as the one
-`rne-asset new my_sim` writes. `SceneSim` needs 0.4.3 or newer;
-until that is on PyPI, install from source as above:
+`rne-asset new my_sim` writes. `SceneSim` needs 0.4.3 or newer:
 
 ```python
 sim = rne_py.SceneSim("my_sim/main.rne.scene.toml", hz=240.0)

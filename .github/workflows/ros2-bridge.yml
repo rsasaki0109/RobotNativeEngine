@@ -21,6 +21,8 @@ on:
       - "crates/rne_sensor/**"
       - "crates/rne_world/**"
   pull_request:
+    # `closed` stops what still runs or waits for the pull request; see `concurrency`.
+    types: [opened, synchronize, reopened, closed]
     paths:
       - ".github/workflows/ros2-bridge.yml"
       - "adapters/ros2/rne_ros2_bridge/**"
@@ -40,8 +42,15 @@ on:
       - "crates/rne_world/**"
   workflow_dispatch:
 
+# A pull request keeps only its latest run, and none once it is closed: the run for `closed` takes
+# the place of the others and skips every job. Any other run is on its own.
+concurrency:
+  group: ros2-bridge-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   rne_ros2_bridge:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
