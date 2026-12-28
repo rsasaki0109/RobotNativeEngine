@@ -240,8 +240,26 @@ and 0.05 in the warehouse, 0.10 and 0.10 on the campus, 0.12 and 0.12 in the gar
 Over the first 50 s at seed 1 with 8 movers, it found 96 % of the points on them in the tunnel and on the campus,
 89 % in the office and 86 % in the warehouse, and took 0.1 to 1 % of the other points for moving. So
 some of the trails remain in the map. What stands still when it comes into view is not
-found until it moves. All of this is in simulation: it has not been tried on real scans. It takes
-about 20 ms per scan here, within the time shown for the odometry.
+found until it moves. It takes about 20 ms per scan here, within the time shown for the odometry.
+
+**On real scans it did not help.** Tried unchanged, with the same RKO-LIO, on two drives of
+[UrbanNav-HK](https://github.com/IPNL-POLYU/UrbanNavDataset) (a car in Hong Kong traffic, a Velodyne
+HDL-32E, about 55,000 points per scan), one run each:
+
+| Drive | Horizontal ATE, all points | Without what it finds |
+|---|---|---|
+| Tunnel-1, the harbour tunnel, 398 s, 3.15 km | 770.5 m | 768.5 m |
+| Medium-Urban-1, the first 400 s, 1.83 km | 1.62 m | 1.73 m |
+
+- In the tunnel the odometry takes itself to stand still while the car drives at 12 m/s, as in the bare
+  tunnel here. Leaving out nearly all that is between the walls above the road, vehicles included,
+  did not free it either: the tunnel's shape is what fails it, not the traffic.
+- In the city, the traffic hardly disturbs the odometry to begin with. The filter finds cars that drive, but
+  also takes parts of the road and the pavement for moving, which the flat floors here do not show.
+- It took 150 to 270 ms per scan there, with other work running beside it: too slow for 10 scans a second.
+
+So it helps where there is something to tell the way along by and the traffic hides it, as in the
+tunnel here. It is a switch of this simulator, not a filter for a real vehicle.
 
 ## Add drift to the odometry
 
