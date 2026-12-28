@@ -2653,6 +2653,131 @@ apart: 0.04 m against 0.38), but it ties two moments that are both off by
 0.3 m, so it brings neither nearer the truth. Only the meetings do that:
 without them the error is 0.33 and 0.24 m.
 
+**Less seen in the last flight: within chance** (2026-12-27). Three full flights
+with the same score and 200 m between revisits (other details changed) saw
+68.1, 70.2 and 64.9%. Flights without pictures (views
+cast from the true pose, the VIO's drift and the meetings drawn from what the
+flights recorded) spread as much, with a standard deviation of 2.5 points.
+
+**Views by the surface they should find: tried, not kept.** What a view
+promises now, the unknown voxels next to free ones that its rays hit first,
+says little about the new surface it then finds: empty air counts as much as a
+wall. The trial let a ray go on through unknown voxels and counted each by how
+often the known ones at its height hold surface, until the ray had most likely
+met something.
+
+- The first simulated flights, 16 seeds each, gave +8.0 points at 150 s and
+  +3.6 at the end. The seeds changed only the VIO's drift, and all flights took
+  nearly the same way for the first 100 s (two were the same throughout), so
+  they were far from 16 independent ones and the standard errors meant little.
+- One full flight with it, against the three before (times since take-off):
+
+  | | frontier (3 flights) | surface (1 flight) |
+  | --- | --- | --- |
+  | seen at 100 s | 42.2 to 42.7% | 33.1% |
+  | seen at 150 s | 51.5 to 53.1% | 40.9% |
+  | seen when explored | 64.9 to 70.2% | 61.8% |
+  | 45% seen after | 107 to 108 s | 166 s |
+  | map error, joint, last flight before and this one | 0.10 m | 0.12 m |
+
+- Simulated again with each view's worth varied by 15% at random, so that the
+  flights part from the first view on, 16 pairs: -0.5 +- 1.3 points at 150 s,
+  +3.1 +- 1.2 at 200 s, +3.7 +- 1.3 when explored (11 of 16 won), no change in
+  the error.
+
+The expected surface does agree better with what a view finds (correlation
+0.56 against 0.44 over the full flight's 71 views), but the views lie farther
+apart (17 m against 7), and the early lead was one lucky way.
+
+**The simulated flights saw too little** (2026-12-28). Led along the true paths
+of full flights, their camera saw 3 to 4 points less than the real one, and
+more so on the frontier score's paths. It cast rays at the 0.25 m collision
+grid, whose cells stop a slanting ray early, at every 8th pixel, and mapped one
+frame in four. Cast at the triangles, at every 4th pixel and with every frame,
+it follows a full flight's share seen within 0.1 points all the way (one
+flight; with one frame in four 1 point too little, three flights). Depth
+agrees with the drawn images; which surfaces have texture only roughly
+(textured rays correlate 0.75 to 0.9).
+
+With that (every second frame, a view's worth varied by 5%), 12 pairs, times
+since take-off:
+
+| | 3 full flights, frontier | simulated, frontier | simulated, surface |
+| --- | --- | --- | --- |
+| seen at 100 s | 42.4% | 41.0% | 41.7% |
+| seen at 150 s | 52.2% | 50.7% | 46.7% |
+| seen at 200 s | 59.7% | 59.9% | 57.3% |
+| seen when explored | 67.7% | 67.8%, sd 3.7 | 67.7%, sd 5.9 |
+
+The simulated flights now match the full ones, and the late gain is gone:
+-0.1 +- 2.1 points when explored, -4.0 +- 1.9 at 150 s, and flights spread
+more. The full flight with the surface score (61.8%) is one of the poorer
+draws. The frontier score stays.
+
+**Where the drones fly back to hardly matters, how often does** (2026-12-28).
+The simulated flights above also threw good matches away: they took an angle
+of 5 degrees for one of 355, and 4 revisits in 10 met another drone, against
+45 of 46 meeting or closing a loop in full flights. Both scores suffered it
+alike; the table was not flown again. Corrected, 9 in 10 meet, and the
+revisits take as long as in full flights: the first 44 s (42 s), the second
+22 s (24 s).
+
+12 pairs, one frame in four mapped, against the present choice (the oldest
+view of another drone within 105 m):
+
+| | seen when explored | error after the joint solve |
+| --- | --- | --- |
+| present | 66.2% | 0.13 m |
+| the nearest view | +1.9 +- 1.2 | 0.14 m |
+| near and old weighed | +1.9 +- 1.3 | 0.14 m |
+| first revisit at 140, 200, 260 m | +0.9 +- 1.1 | 0.13 m |
+| no revisits | +13.3 +- 1.2 | 0.21 m |
+
+The way is what costs: at the first revisit the nearest view of another drone
+is still 114 m away, against 126 m to the one chosen. None of the first three
+is worth a change.
+
+**Faster, and back less often** (2026-12-28). In full flights half the time
+is flown at the 3 m/s limit. 12 simulated pairs against 3 m/s and 200 m
+between revisits, on other flights than the table above:
+
+| | seen at 150 s | at 200 s | when explored | error after the joint solve |
+| --- | --- | --- | --- | --- |
+| 3 m/s, 200 m | 49.5% | 59.6% | 66.7% | 0.13 m |
+| 3 m/s, 250 m | 52.9% | 59.3% | +3.4 +- 1.4 | 0.14 m |
+| 4 m/s, 200 m | 51.0% | 60.4% | +2.6 +- 1.1 | 0.13 m |
+| 4 m/s, 270 m | 57.5% | 65.1% | +7.5 +- 1.1 | 0.13 m |
+| 4 m/s, 270 m, 3.4 for 2.5 m/s^2 | 57.0% | 64.8% | +7.9 +- 1.4 | 0.14 m |
+
+What the three drones saw in 250 s they see in 200 s at 4 m/s and 270 m. At
+5 m/s 8 collisions in 12 flights, no more seen than at 4. Without the harder
+acceleration, which gains nothing, the city now flies 4 m/s with a carrot
+3.4 m ahead, 270 m between revisits. Most collisions (one at 3 m/s too) were
+with the end of the map, a view 0.5 m inside it and an estimate off by as
+much: views now keep 2 m inside, and none of these 72 flights collided.
+
+The simulated VIO drifts by the metre as at 3 m/s; the full flight below shows
+the real one does too.
+
+**Full flights at 4 m/s: more seen, as true** (2026-12-28). Two flights with
+270 m between revisits; the second with a view's worth varied by 5%, to fly
+other ways:
+
+| | 3 full flights, 3 m/s, 200 m | first | second | mean of the two | 12 simulated |
+| --- | --- | --- | --- | --- | --- |
+| seen at 100 s | 42.4% | 44.5% | 40.9% | 42.7% | 42.1% |
+| seen at 150 s | 52.2% | 55.6% | 57.7% | 56.7% | 57.5% |
+| seen at 200 s | 59.7% | 59.5% | 68.9% | 64.2% | 65.1% |
+| seen when explored | 67.7% | 68.6% | 77.0% | 72.8% | 74.2%, sd 3.0 |
+| map after the joint solve | 0.14 m (the last) | 0.12 m | 0.09 m | 0.10 m | 0.13 m |
+
+The flights fall where the simulated ones do: about 5 points more when
+explored, against 7.5 expected, and two flights leave that loose by 2 to 3
+points. The VIO alone was off 0.17 and 0.13 m on average (0.20 and 0.14 m in
+the last two flights at 3 m/s): the faster flight costs it nothing. No
+collision, and all 10 revisits met another drone. Led along the first
+flight's paths, the simulated camera sees the same within 0.1 points.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
