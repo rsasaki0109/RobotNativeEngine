@@ -4,7 +4,8 @@
 //! moves when they do, as the ball is under the feet. That its own weight pulls
 //! it down makes the hands squeeze as hard as the friction they count on needs.
 //! The arms have too few joints to lower the box and keep it level: the robot
-//! crouches to set it down.
+//! crouches to take it and to set it down. When both hands are at it they take
+//! its weight little by little, so that the body has time to lean back.
 
 use g1_parkour::plant::{upright, Body, Plant, State};
 use g1_parkour::vault::HANDS;
@@ -43,8 +44,16 @@ const BORNE_M: f64 = 0.015;
 /// How long the robot takes to rise again.
 const RISES_S: f64 = 1.2;
 /// How far the hands open when it stands, and in how long.
-const OPENS_M: f64 = 0.09;
+pub(crate) const OPENS_M: f64 = 0.09;
 pub(crate) const OPENS_S: f64 = 0.5;
+
+/// How fast hands that should have the box go on inward, how far at most, and
+/// how near they are when they have it.
+const PRESSES_M_S: f64 = 0.08;
+const PRESSES_M: f64 = 0.06;
+const TOUCHES_M: f64 = 0.014;
+/// How long the hands take to take the box's weight.
+const TAKES_S: f64 = 0.5;
 
 /// The robot's hold on the box.
 #[derive(Clone, Copy, Debug)]
@@ -52,11 +61,17 @@ pub(crate) struct Grip {
     pub(crate) entity: Entity,
     /// Where the palms are before the chest while they carry it.
     pub(crate) held: [Vec3; 2],
+    /// How far the robot crouches to take it, when the hands close, when they
+    /// have it, and how far from `held` that was.
+    pub(crate) low_m: f64,
+    pub(crate) closes_from_s: f64,
+    pub(crate) taken_s: Option<f64>,
+    off: Vec3,
     /// When it is to be set down, and when it was.
     pub(crate) lowers_from_s: f64,
     pub(crate) let_go_s: Option<f64>,
     /// How high it was before it was set down.
-    pub(crate) from_m: Option<f64>,
+    from_m: Option<f64>,
 }
 
 /// From 0 to 1 and how fast, for as much of the time.
@@ -66,24 +81,71 @@ fn ease(u: f64) -> (f64, f64) {
 }
 
 impl Grip {
-    /// Notices when something bears the box, `high_m` over the floor, and lets
-    /// go of it.
-    pub(crate) fn feel(&mut self, t: f64, high_m: f64) {
-        if t < self.lowers_from_s || self.let_go_s.is_some() {
+    /// A hold on the box that is yet to be taken, `low_m` under where it is
+    /// carried.
+    pub(crate) fn new(entity: Entity, held: [Vec3; 2], low_m: f64) -> Self {
+        Self {
+            entity,
+            held,
+            low_m,
+            closes_from_s: f64::INFINITY,
+            taken_s: None,
+            off: Vec3::ZERO,
+            lowers_from_s: f64::INFINITY,
+            let_go_s: None,
+            from_m: None,
+        }
+    }
+
+    /// The part of the box's weight that the hands bear, if they have it.
+    pub(crate) fn bears(&self, t: f64) -> Option<f64> {
+        let taken = self.taken_s.filter(|_| self.let_go_s.is_none())?;
+        Some(((t - taken) / TAKES_S).clamp(0.01, 1.0))
+    }
+
+    /// Notices when both hands are at the box, and later when something bears
+    /// it, to let go of it.
+    pub(crate) fn feel(&mut self, t: f64, body: &Body, state: &State, load: &Load, yaw: f64) {
+        if self.taken_s.is_none() && t > self.closes_from_s {
+            let palms = [0, 1].map(|hand| load.palm_at(body, state, hand));
+            let near = |hand: usize| {
+                let side = if hand == 0 { -1.0 } else { 1.0 };
+                palms[hand].z * side - 0.5 * SIZE_M.z < TOUCHES_M
+            };
+            if near(0) && near(1) {
+                let torso = &state.motions[body.link_index("torso_link")].world_transform;
+                let turn = Quat::from_rotation_y(-yaw);
+                let middle = load.middle + load.rotation * ((palms[0] + palms[1]) * 0.5);
+                self.taken_s = Some(t);
+                self.off =
+                    turn * (middle - torso.translation) - (self.held[0] + self.held[1]) * 0.5;
+            }
+        }
+        if t < self.lowers_from_s || self.let_go_s.is_some() || self.taken_s.is_none() {
             return;
         }
+        let high_m = load.middle.y;
         let from = *self.from_m.get_or_insert(high_m);
         if high_m - (from - self.crouch(t).0) > BORNE_M {
             self.let_go_s = Some(t);
         }
     }
 
-    /// How far the robot is to crouch to set the box down, and how fast.
+    /// How far the robot is to crouch to take the box or to set it down, and
+    /// how fast.
     pub(crate) fn crouch(&self, t: f64) -> (f64, f64) {
+        if t < self.lowers_from_s {
+            let (down, sinking) = ease((t - self.closes_from_s) / RISES_S + 1.0);
+            let taken = self.taken_s.unwrap_or(f64::INFINITY);
+            let (up, rising) = ease((t - taken - TAKES_S) / RISES_S);
+            return (
+                self.low_m * (down - up),
+                self.low_m * (sinking - rising) / RISES_S,
+            );
+        }
         let down = |t: f64| (t - self.lowers_from_s).max(0.0) * LOWERS_M_S;
         match self.let_go_s {
-            None if t > self.lowers_from_s => (down(t), LOWERS_M_S),
-            None => (0.0, 0.0),
+            None => (down(t), LOWERS_M_S),
             // The hands open first.
             Some(at) => {
                 let (up, rising) = ease((t - at - OPENS_S) / RISES_S);
@@ -94,11 +156,19 @@ impl Grip {
 
     /// Where the palms are to be from the chest, and how they are to move.
     fn palms(&self, t: f64) -> [(Vec3, Vec3); 2] {
-        let since = self.let_go_s.map_or(0.0, |at| t - at);
-        let (apart, parting) = ease(since / OPENS_S);
+        let (apart, parting) = match (self.taken_s, self.let_go_s) {
+            (None, _) => (1.0, 0.0),
+            (_, None) => (0.0, 0.0),
+            (_, Some(at)) => ease((t - at) / OPENS_S),
+        };
+        let since = self.taken_s.map_or(0.0, |at| t - at);
+        let (home, homing) = ease((since - TAKES_S) / RISES_S);
         [0, 1].map(|hand| {
             let out = Vec3::Z * if hand == 0 { -OPENS_M } else { OPENS_M };
-            (self.held[hand] + out * apart, out * (parting / OPENS_S))
+            (
+                self.held[hand] + self.off * (1.0 - home) + out * apart,
+                out * (parting / OPENS_S) - self.off * (homing / RISES_S),
+            )
         })
     }
 
@@ -107,6 +177,7 @@ impl Grip {
         &self,
         body: &Body,
         state: &State,
+        load: &Load,
         t: f64,
         yaw: f64,
         turning: f64,
@@ -114,14 +185,30 @@ impl Grip {
         let facing = Quat::from_rotation_y(yaw);
         let torso = &state.motions[body.link_index("torso_link")];
         let palms = self.palms(t);
+        // Closing hands go for the box, wherever it is before the chest.
+        let closing = match self.taken_s {
+            None => ease((t - self.closes_from_s) / OPENS_S),
+            Some(_) => (0.0, 0.0),
+        };
         [0, 1].map(|hand| {
             let motion = &state.motions[body.link_index(HANDS[hand])];
             let (before, moving) = (facing * palms[hand].0, facing * palms[hand].1);
+            let mut position_m = torso.world_transform.translation + before;
+            let mut velocity_m_s =
+                torso.linear_velocity_world_m_s + (Vec3::Y * turning).cross(before) + moving;
+            if closing.0 > 0.0 {
+                let side = if hand == 0 { -1.0 } else { 1.0 };
+                let late = (t - self.closes_from_s - OPENS_S).max(0.0);
+                let inside = (PRESSES_M_S * late).min(PRESSES_M);
+                let face = Vec3::Z * (side * (0.5 * SIZE_M.z - inside));
+                let to = load.middle + load.rotation * face;
+                velocity_m_s =
+                    velocity_m_s * (1.0 - closing.0) + (to - position_m) * (closing.1 / OPENS_S);
+                position_m = position_m.lerp(to, closing.0);
+            }
             let reference = FrameReference {
-                position_m: torso.world_transform.translation + before,
-                velocity_m_s: torso.linear_velocity_world_m_s
-                    + (Vec3::Y * turning).cross(before)
-                    + moving,
+                position_m,
+                velocity_m_s,
                 acceleration_m_s2: Vec3::ZERO,
                 rotation: facing * upright(),
                 angular_velocity_rad_s: Vec3::Y * turning,
@@ -174,9 +261,11 @@ impl Load {
         }
     }
 
-    /// The robot's state with its center of mass that of both.
-    pub(crate) fn with(&self, mut state: State, robot_kg: f64) -> State {
-        let share = self.mass_kg / (robot_kg + self.mass_kg);
+    /// The robot's state with its center of mass that of both, as far as it
+    /// bears the box.
+    pub(crate) fn with(&self, mut state: State, robot_kg: f64, bears: f64) -> State {
+        let kg = bears * self.mass_kg;
+        let share = kg / (robot_kg + kg);
         state.com = state.com.lerp(self.middle, share);
         state.com_velocity = state.com_velocity.lerp(self.velocity, share);
         state
@@ -197,8 +286,15 @@ impl Load {
             + Mat3::from_diagonal(Vec3::splat(-1.0 / self.mass_kg))
     }
 
-    /// Where both hands push it.
-    pub(crate) fn touches(&self, body: &Body, state: &State) -> Vec<Touch> {
+    /// Where a palm is on the box.
+    fn palm_at(&self, body: &Body, state: &State, hand: usize) -> Vec3 {
+        let pose = state.motions[body.link_index(HANDS[hand])].world_transform;
+        let at = pose.translation + pose.rotation * palm(hand);
+        self.rotation.inverse() * (at - self.middle)
+    }
+
+    /// Where both hands push it, when they bear a part of its weight.
+    pub(crate) fn touches(&self, body: &Body, state: &State, bears: f64) -> Vec<Touch> {
         let mut touches = Vec::new();
         for (hand, name) in HANDS.into_iter().enumerate() {
             let motion = &state.motions[body.link_index(name)];
@@ -206,8 +302,7 @@ impl Load {
             let side = if hand == 0 { -1.0 } else { 1.0 };
             let out = self.rotation * Vec3::Z * side;
             // Where the palm's middle is on the face of the box.
-            let palm_at = pose.translation + pose.rotation * palm(hand);
-            let on = self.rotation.inverse() * (palm_at - self.middle);
+            let on = self.palm_at(body, state, hand);
             for (x, y) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)] {
                 let on = Vec3::new(
                     on.x + x * PATCH_M[0],
@@ -225,7 +320,8 @@ impl Load {
                 touches.push(Touch {
                     point: ContactPoint::with_normal(body.link(name), local, FRICTION, out),
                     at,
-                    drift: Vec3::Y * -GRAVITY_M_S2 + self.spin.cross(self.spin.cross(turned))
+                    drift: Vec3::Y * (-GRAVITY_M_S2 * bears)
+                        + self.spin.cross(self.spin.cross(turned))
                         - sliding * SLIDING_S_INV
                         - out * (gap * PARTING_S_INV2),
                     most_n: 0.25 * MOST_N,
