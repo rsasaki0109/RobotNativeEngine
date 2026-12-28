@@ -163,7 +163,7 @@ impl ScanMatcher {
     }
 }
 
-fn score_pose(
+pub(crate) fn score_pose(
     field: &LikelihoodField,
     points_sensor: &[Vec3],
     sensor_from_base: Pose2d,

@@ -34,7 +34,9 @@
 use crate::likelihood::LikelihoodField;
 use crate::localization::{Amcl, AmclConfig, AmclUpdate};
 use crate::pointcloud_map::PointCloudMatch;
-use crate::scan_match::{match_position_covariance, scan_points_2d, ScanMatchConfig, ScanMatcher};
+use crate::scan_match::{
+    match_position_covariance, scan_points_2d, score_pose, ScanMatchConfig, ScanMatcher,
+};
 use rne_math::Vec3;
 use rne_nav::{
     EkfConfig, EkfFusion, FusionError, GridError, LaserScan2d, OccupancyGrid, Pose2d,
@@ -60,6 +62,16 @@ const LIDAR_REANCHOR_M: f64 = 2.0;
 
 /// Consecutive scans of such disagreement before the EKF is re-anchored.
 const LIDAR_REANCHOR_SCANS: usize = 10;
+
+/// Largest share of the returns that may end past the mapped surfaces for the
+/// people and vehicles in front of them to be dropped by
+/// `lidar_unmapped_min_explained`: they only ever shorten beams, while a wrong
+/// pose also puts returns inside and behind the buildings.
+const LIDAR_MAX_BEYOND_SHARE: f64 = 0.1;
+
+/// How far the wheels may have drifted, as a share of the distance covered,
+/// when a run of fixes is held against them while dead reckoning.
+const WHEEL_DRIFT_SHARE: f64 = 0.01;
 
 /// Least travel over the motion-check window for the check to judge, meters.
 const LIDAR_LOCK_MIN_TRAVEL_M: f64 = 0.5;
@@ -257,6 +269,15 @@ pub struct HybridLocalizerConfig {
     /// decimetres off can pass the departure check; a map off by less than
     /// this is still worth following. Zero (by default) takes every run.
     pub gnss_reanchor_min_offset_m: f64,
+    /// Judges runs of rejected fixes while dead reckoning too. A run must pass
+    /// `gnss_reanchor_min_departure_ratio` there (the wheels may have drifted
+    /// by `WHEEL_DRIFT_SHARE` of the way) unless it lasts
+    /// `gate_reset_epochs`, and no single fix resets the gate unless the
+    /// estimate is as loose as `gate_reset_min_std_m`. A robot waiting for a
+    /// fix in a canyon otherwise takes the first wrong one, metres away from
+    /// where it stopped. Off by default.
+    #[serde(default)]
+    pub gnss_reanchor_check_while_lost: bool,
     /// Minimum scan-match score to fuse a LiDAR pose.
     pub lidar_min_score: f64,
     /// Minimum score of the wide relocalization match that starts LiDAR mode.
@@ -298,7 +319,8 @@ pub struct HybridLocalizerConfig {
     /// person walking beside the robot looks like a pole that keeps pace
     /// with it and holds the match back. When more than half the returns
     /// would go, the estimate is the more likely culprit and the scan is
-    /// used whole. Off by default.
+    /// used whole, unless `lidar_unmapped_min_explained` says otherwise. Off
+    /// by default.
     pub lidar_drop_unmapped_returns: bool,
     /// Distance from mapped structure beyond which a return is unexplained,
     /// meters; capped at the likelihood field's reach
@@ -306,6 +328,20 @@ pub struct HybridLocalizerConfig {
     /// close to facades and poles too, but tolerates less error in the
     /// estimate.
     pub lidar_unmapped_distance_m: f64,
+    /// With `lidar_drop_unmapped_returns`, drops the unexplained returns even
+    /// when they are the majority, as in a crowd or beside a queue of
+    /// vehicles, if at least this many returns are left that the map explains
+    /// and hardly any end past its surfaces: what hides a wall stands in
+    /// front of it, but a wrong pose puts returns behind it too. Zero (off)
+    /// by default.
+    #[serde(default)]
+    pub lidar_unmapped_min_explained: usize,
+    /// The same for a match that would relocalize the robot and scores less
+    /// than `lidar_init_min_score`: it is scored again without the returns
+    /// the map cannot explain at the matched pose, if at least this many are
+    /// left. Zero (off) by default.
+    #[serde(default)]
+    pub lidar_init_min_explained: usize,
     /// When, over this many scans, the matched positions advance along the
     /// direction of travel by less than half the distance the wheels covered
     /// (at least `LIDAR_LOCK_MIN_TRAVEL_M` of it), the matches are not fused:
@@ -410,6 +446,7 @@ impl Default for HybridLocalizerConfig {
             gnss_reanchor_min_travel_m: 0.0,
             gnss_reanchor_min_departure_ratio: 0.0,
             gnss_reanchor_min_offset_m: 0.0,
+            gnss_reanchor_check_while_lost: false,
             lidar_min_score: 0.35,
             lidar_init_min_score: 0.5,
             lidar_map_margin_m: 2.0,
@@ -423,6 +460,8 @@ impl Default for HybridLocalizerConfig {
             lidar_keeps_charge: false,
             lidar_drop_unmapped_returns: false,
             lidar_unmapped_distance_m: 1.0,
+            lidar_unmapped_min_explained: 0,
+            lidar_init_min_explained: 0,
             lidar_motion_check_scans: 0,
             lidar_yaw_variance_rad2: 0.0025,
             odometry_linear_variance: 0.0025,
@@ -496,6 +535,11 @@ pub struct HybridLocalizer {
     /// How far off `agreed_dead_reckoned` may be, meters: three sigma of
     /// the initial position until an RTK fixed fix agrees, then zero.
     agreed_slack_m: f64,
+    /// The wheels' distance since that fix, meters.
+    travelled_since_agreed_m: f64,
+    /// Epochs the current run of rejected fixes has disagreed with the wheels
+    /// while dead reckoning (`gnss_reanchor_check_while_lost`).
+    doubted_run_epochs: usize,
     /// RTK showed the map wrong where LiDAR was in charge
     /// (`lidar_keeps_charge`): until a match agrees with the estimate again,
     /// a relocalizing match must agree too.
@@ -554,6 +598,8 @@ impl HybridLocalizer {
             rejected_offsets: Vec::new(),
             agreed_dead_reckoned: initial_pose,
             agreed_slack_m: 3.0 * config.ekf.initial_position_variance_m2.sqrt(),
+            travelled_since_agreed_m: 0.0,
+            doubted_run_epochs: 0,
             lidar_distrusted: false,
             last_amcl: None,
             transitions: Vec::new(),
@@ -639,6 +685,7 @@ impl HybridLocalizer {
         let angular_rad_s = angular_rad_s - self.gyro_bias_rad_s;
         self.ekf.predict(dt_s)?;
         if linear_m_s.is_finite() && dt_s.is_finite() {
+            self.travelled_since_agreed_m += (linear_m_s * dt_s).abs();
             self.travelled_since_scan_m += linear_m_s * dt_s;
         }
         if linear_m_s.is_finite() && angular_rad_s.is_finite() && dt_s.is_finite() {
@@ -728,6 +775,7 @@ impl HybridLocalizer {
         if fix.kind == FixKind::Fixed {
             self.agreed_dead_reckoned = self.ekf.pose();
             self.agreed_slack_m = 0.0;
+            self.travelled_since_agreed_m = 0.0;
         }
         self.sample_odometry_calibration();
         Ok(GnssDecision::Fused)
@@ -778,7 +826,11 @@ impl HybridLocalizer {
             return Ok(None);
         }
         let filtered = if self.config.lidar_drop_unmapped_returns {
-            self.without_unmapped_returns(scan, sensor_from_base)
+            self.without_unmapped_returns(
+                scan,
+                self.ekf.pose().compose(sensor_from_base),
+                self.config.lidar_unmapped_min_explained,
+            )
         } else {
             None
         };
@@ -906,15 +958,17 @@ impl HybridLocalizer {
         Ok(Some(update))
     }
 
-    /// The scan without the returns the map cannot explain at the current
-    /// estimate (see `lidar_drop_unmapped_returns`); `None` when nothing is
-    /// dropped or too much would be.
+    /// The scan without the returns the map cannot explain with the sensor at
+    /// this pose (see `lidar_drop_unmapped_returns`); `None` when nothing is
+    /// dropped or too much would be. More than half may go only if
+    /// `min_explained` (unless zero) are left that the map explains (see
+    /// `lidar_unmapped_min_explained`).
     fn without_unmapped_returns(
         &self,
         scan: &LaserScan2d,
-        sensor_from_base: Pose2d,
+        sensor: Pose2d,
+        min_explained: usize,
     ) -> Option<LaserScan2d> {
-        let sensor = self.ekf.pose().compose(sensor_from_base);
         // The field is exp(-d²/2σ²) within its reach and zero beyond.
         let likelihood = self.config.amcl.likelihood;
         let distance = self.config.lidar_unmapped_distance_m;
@@ -924,7 +978,7 @@ impl HybridLocalizer {
             (-(distance * distance) / (2.0 * likelihood.sigma_m * likelihood.sigma_m)).exp()
         };
         let mut filtered = scan.clone();
-        let (mut valid, mut dropped) = (0_usize, 0_usize);
+        let (mut valid, mut dropped, mut beyond) = (0_usize, 0_usize, 0_usize);
         for (index, range) in filtered.ranges_m.iter_mut().enumerate() {
             if !(range.is_finite() && *range >= scan.range_min_m && *range <= scan.range_max_m) {
                 continue;
@@ -938,12 +992,20 @@ impl HybridLocalizer {
                 .world_to_grid(end)
                 .and_then(|coord| self.map.probability(coord))
                 .is_some_and(|p| p < 0.5);
-            if free && self.field.score(end) <= threshold {
+            if self.field.score(end) > threshold {
+                continue;
+            }
+            if free {
                 *range = f64::INFINITY;
                 dropped += 1;
+            } else {
+                beyond += 1;
             }
         }
-        (dropped > 0 && 2 * dropped <= valid).then_some(filtered)
+        let hidden = min_explained > 0
+            && valid - dropped - beyond >= min_explained
+            && beyond as f64 <= LIDAR_MAX_BEYOND_SHARE * valid as f64;
+        (dropped > 0 && (2 * dropped <= valid || hidden)).then_some(filtered)
     }
 
     /// Tracks runs of gate-rejected RTK fixed fixes (see
@@ -966,6 +1028,7 @@ impl HybridLocalizer {
             (GnssDecision::RejectedGate | GnssDecision::RejectedQuality, _) => return Ok(false),
             _ => {
                 self.rejected_offsets.clear();
+                self.doubted_run_epochs = 0;
                 return Ok(false);
             }
         }
@@ -1016,6 +1079,7 @@ impl HybridLocalizer {
         if spread > self.config.gnss_reanchor_spread_m
             || travelled < self.config.gnss_reanchor_min_travel_m
         {
+            self.doubted_run_epochs = 0;
             return Ok(false);
         }
         let offset = mx.hypot(my);
@@ -1036,6 +1100,17 @@ impl HybridLocalizer {
             self.rejected_offsets.clear();
             return Ok(false);
         }
+        if lost && self.config.gnss_reanchor_check_while_lost && ratio > 0.0 {
+            let drift_m = WHEEL_DRIFT_SHARE * self.travelled_since_agreed_m;
+            if offset - (from_wheels - drift_m).max(0.0) < ratio * offset {
+                // Neither the estimate nor the wheels are anywhere near:
+                // only a run that lasts is believed.
+                self.doubted_run_epochs += 1;
+                if self.doubted_run_epochs < self.config.gate_reset_epochs {
+                    return Ok(false);
+                }
+            }
+        }
         let pose = Pose2d::new(origin.x_m + mx, origin.y_m + my, self.ekf.pose().yaw_rad);
         let ekf = EkfConfig {
             initial_position_variance_m2: variance_m2,
@@ -1043,6 +1118,7 @@ impl HybridLocalizer {
         };
         self.ekf = EkfFusion::with_initial_state(ekf, pose, self.ekf.velocity())?;
         self.rejected_offsets.clear();
+        self.doubted_run_epochs = 0;
         self.gate_streak = 0;
         // The particle filter followed the old placement; search the map
         // again around the new one.
@@ -1331,9 +1407,23 @@ impl HybridLocalizer {
         else {
             return Ok(());
         };
+        let mut matched = matched;
+        let mut points = points;
+        let mut unhidden = None;
+        let min_explained = self.config.lidar_init_min_explained;
+        if matched.score < self.config.lidar_init_min_score && min_explained > 0 {
+            // People and vehicles lower every pose's score alike.
+            let sensor = matched.pose.compose(sensor_from_base);
+            unhidden = self.without_unmapped_returns(scan, sensor, min_explained);
+            if let Some(scan) = &unhidden {
+                points = scan_points_2d(scan, self.config.amcl.max_beams);
+                matched.score = score_pose(&self.field, &points, sensor_from_base, matched.pose);
+            }
+        }
         if matched.score < self.config.lidar_init_min_score {
             return Ok(());
         }
+        let scan = unhidden.as_ref().unwrap_or(scan);
         let config = AmclConfig {
             initial_translation_std_m: 0.15,
             initial_rotation_std_rad: 0.05,
@@ -1428,8 +1518,12 @@ impl HybridLocalizer {
             // While the LiDAR is in charge, one fix proves nothing: whether
             // RTK or the map is wrong is judged over a run of fixes, by
             // `reanchor_on_rejected_fixes`.
-            let judged_by_runs =
-                self.source == LocalizationSource::Lidar && self.config.gnss_reanchor_fixes > 0;
+            let judged_by_runs = self.config.gnss_reanchor_fixes > 0
+                && match self.source {
+                    LocalizationSource::Gnss => false,
+                    LocalizationSource::Lidar => true,
+                    LocalizationSource::DeadReckoning => self.config.gnss_reanchor_check_while_lost,
+                };
             if self.gate_streak < self.config.gate_reset_epochs
                 || !((fix.kind == FixKind::Fixed && !judged_by_runs) || lost)
             {
@@ -1612,7 +1706,7 @@ mod tests {
         let localizer = HybridLocalizer::new(room_map(), truth, config).unwrap();
         let clean = scan_at(truth);
         assert!(localizer
-            .without_unmapped_returns(&clean, Pose2d::IDENTITY)
+            .without_unmapped_returns(&clean, truth, 0)
             .is_none());
         // A person 1.5 m ahead hides the beams around 0°; the pillar at
         // (16, 1) and the walls stay.
@@ -1621,7 +1715,7 @@ mod tests {
             crowded.ranges_m[beam] = 1.5;
         }
         let filtered = localizer
-            .without_unmapped_returns(&crowded, Pose2d::IDENTITY)
+            .without_unmapped_returns(&crowded, truth, 0)
             .unwrap();
         for (beam, (&kept, &original)) in filtered.ranges_m.iter().zip(&clean.ranges_m).enumerate()
         {
@@ -1635,8 +1729,152 @@ mod tests {
         // suspect, not the scan, so nothing is dropped.
         let lost = HybridLocalizer::new(room_map(), Pose2d::new(16.0, 2.0, 1.0), config).unwrap();
         assert!(lost
-            .without_unmapped_returns(&crowded, Pose2d::IDENTITY)
+            .without_unmapped_returns(&crowded, lost.pose(), 0)
             .is_none());
+    }
+
+    /// The room as a robot inside would map it: nothing is known of what is
+    /// behind the walls.
+    fn room_map_from_inside() -> OccupancyGrid {
+        let mut map = OccupancyGrid::new(300, 300, 0.1, Pose2d::new(0.0, -15.0, 0.0)).unwrap();
+        for y in 0..map.height() as isize {
+            for x in 0..map.width() as isize {
+                let coord = GridCoord { x, y };
+                let world = map.grid_to_world(coord);
+                if is_wall(world.x, world.y) {
+                    map.mark_occupied(coord);
+                } else if (10.0..=20.0).contains(&world.x) && (-3.0..=3.0).contains(&world.y) {
+                    map.mark_free(coord);
+                }
+            }
+        }
+        map
+    }
+
+    /// `scan` with people 0.8 to 1.4 m from the robot over the beams of
+    /// `hidden`.
+    fn crowded(scan: &LaserScan2d, hidden: std::ops::Range<usize>) -> LaserScan2d {
+        let mut scan = scan.clone();
+        for beam in hidden {
+            scan.ranges_m[beam] = 0.8 + 0.2 * (beam / 5 % 4) as f64;
+        }
+        scan
+    }
+
+    #[test]
+    fn a_crowd_that_hides_most_of_the_walls_is_dropped() {
+        let truth = Pose2d::new(13.0, 0.0, 0.0);
+        let localizer =
+            HybridLocalizer::new(room_map(), truth, HybridLocalizerConfig::default()).unwrap();
+        // 120 of 180 beams end on people; 60 still reach the walls.
+        let scan = crowded(&scan_at(truth), 30..150);
+        assert!(localizer
+            .without_unmapped_returns(&scan, truth, 0)
+            .is_none());
+        let kept = localizer
+            .without_unmapped_returns(&scan, truth, 15)
+            .unwrap();
+        assert_eq!(kept.ranges_m.iter().filter(|r| r.is_finite()).count(), 60);
+        // Too few returns on the map to vouch for the estimate.
+        assert!(localizer
+            .without_unmapped_returns(&scan, truth, 80)
+            .is_none());
+    }
+
+    #[test]
+    fn returns_behind_the_walls_show_a_wrong_pose_not_a_crowd() {
+        let truth = Pose2d::new(13.0, 0.0, 0.0);
+        let localizer = HybridLocalizer::new(
+            room_map_from_inside(),
+            truth,
+            HybridLocalizerConfig::default(),
+        )
+        .unwrap();
+        let scan = crowded(&scan_at(truth), 40..140);
+        assert!(localizer
+            .without_unmapped_returns(&scan, truth, 15)
+            .is_some());
+        // Two metres off, the far wall's returns end past it.
+        let wrong = Pose2d::new(15.0, 0.0, 0.0);
+        assert!(localizer
+            .without_unmapped_returns(&scan, wrong, 5)
+            .is_none());
+    }
+
+    #[test]
+    fn a_crowd_does_not_keep_the_lidar_from_relocalizing() {
+        let relocalized = |lidar_init_min_explained: usize| {
+            let mut config = HybridLocalizerConfig {
+                lidar_init_min_explained,
+                ..HybridLocalizerConfig::default()
+            };
+            config.ekf.initial_position_variance_m2 = 0.04;
+            let start = Pose2d::new(13.0, 0.0, 0.0);
+            let mut localizer =
+                HybridLocalizer::new(room_map_from_inside(), start, config).unwrap();
+            for step in 0..3 {
+                localizer.update_gnss(None, f64::from(step)).unwrap();
+            }
+            let truth = Pose2d::new(13.4, -0.2, 0.0);
+            let scan = crowded(&scan_at(truth), 30..150);
+            localizer
+                .update_lidar(&scan, Pose2d::IDENTITY, Pose2d::IDENTITY, 4.0)
+                .unwrap();
+            let pose = localizer.pose();
+            let error_m = (pose.x_m - truth.x_m).hypot(pose.y_m - truth.y_m);
+            (localizer.source(), error_m)
+        };
+        assert_eq!(relocalized(0).0, LocalizationSource::DeadReckoning);
+        let (source, error_m) = relocalized(40);
+        assert_eq!(source, LocalizationSource::Lidar);
+        assert!(error_m < 0.15, "{error_m}");
+    }
+
+    /// A robot standing at (13, 0) without a map match or GNSS, its estimate
+    /// at `estimate_x`, that then gets RTK fixed fixes at `fix_x`: the epochs
+    /// until the estimate is there, of 400.
+    fn epochs_until_a_run_is_believed(check: bool, estimate_x: f64, fix_x: f64) -> Option<usize> {
+        let mut config = HybridLocalizerConfig {
+            gnss_reanchor_fixes: 15,
+            gnss_reanchor_min_departure_ratio: 0.5,
+            gnss_reanchor_check_while_lost: check,
+            ..HybridLocalizerConfig::default()
+        };
+        config.ekf.initial_position_variance_m2 = 0.04;
+        let start = Pose2d::new(13.0, 0.0, 0.0);
+        let mut localizer = HybridLocalizer::new(room_map(), start, config).unwrap();
+        localizer.update_gnss(Some(&rtk_fixed(13.0)), 0.0).unwrap();
+        for step in 1..4 {
+            localizer.update_gnss(None, f64::from(step)).unwrap();
+        }
+        assert_eq!(localizer.source(), LocalizationSource::DeadReckoning);
+        // A wrong match moves the estimate, not the wheels.
+        localizer.ekf = EkfFusion::with_initial_state(
+            config.ekf,
+            Pose2d::new(estimate_x, 0.0, 0.0),
+            localizer.ekf.velocity(),
+        )
+        .unwrap();
+        (0..400).find(|step| {
+            for _ in 0..4 {
+                localizer.predict(0.05, 0.0, 0.0).unwrap();
+            }
+            let t = 4.0 + 0.2 * *step as f64;
+            localizer.update_gnss(Some(&rtk_fixed(fix_x)), t).unwrap();
+            (localizer.pose().x_m - fix_x).abs() < 0.2
+        })
+    }
+
+    #[test]
+    fn a_wrong_rtk_run_does_not_move_a_robot_that_waits_for_a_fix() {
+        // Unchecked, three seconds of fixes 7.5 m off are taken.
+        assert_eq!(epochs_until_a_run_is_believed(false, 13.0, 20.5), Some(14));
+        // Checked against the wheels, only a run of half a minute is, and
+        // not a single fix once the gate has failed that long.
+        let epochs = epochs_until_a_run_is_believed(true, 13.0, 20.5).unwrap();
+        assert!(epochs >= 150, "{epochs}");
+        // Where the wheels agree with the fixes, the estimate is wrong.
+        assert_eq!(epochs_until_a_run_is_believed(true, 15.5, 13.0), Some(14));
     }
 
     #[test]

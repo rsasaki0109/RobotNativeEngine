@@ -1,9 +1,11 @@
 //! Motions that flow into each other: the next one begins while the last one
 //! still comes to rest, and the two add up.
 
-/// What a motion moves at once: the hand's place, pitch and turn, where the
-/// waist faces and leans to, and the joints of the fingers.
-pub(crate) const MOVED: usize = 14;
+/// What a motion moves at once for each hand, its place, pitch, turn and the
+/// joints of its fingers, and in all: where the waist faces and leans to comes
+/// last.
+pub(crate) const PER_HAND: usize = 12;
+pub(crate) const MOVED: usize = 2 * PER_HAND + 2;
 /// The part of a motion's time at its end that the next one shares.
 const SHARED: f64 = 0.25;
 
