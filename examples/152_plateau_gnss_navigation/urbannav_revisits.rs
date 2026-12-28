@@ -4,9 +4,9 @@
 //! MATCHES is what `--urbannav-lidar SCANS --export-matches OUT --scan-step 1`
 //! wrote, SOLUTIONS what `--urbannav-rtk DIR --real --export-solutions OUT`
 //! wrote. Before each street driven a second time, the learner gets the drive up to
-//! a minute earlier: its matches and its receiver's RTK fixes. The dataset has
-//! no wheel readings, so the way between is the reference track's with an
-//! error like the robot's wheels put on it. What it then foretells for the
+//! a minute earlier: its matches and its receiver's RTK fixes. The way
+//! between is the reference track's with an error like the robot's wheels put
+//! on it (the drive's own wheel speed is not used). What it then foretells for the
 //! street is set against how far the scans there are off the reference track.
 
 use crate::nav::gaussian;

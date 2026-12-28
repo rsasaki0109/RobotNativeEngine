@@ -7,10 +7,11 @@ use std::sync::OnceLock;
 /// The offsets are UrbanNav's, from its real scans: walls 0.42 m off the
 /// map's, the map as a whole 0.27 m, each run's matches another 0.18 m of
 /// their own, and the localizer told of the first two; and what of the street
-/// is no longer, or never was, where the map has it. `--avoid` is no measurement:
+/// is no longer, or never was, where the map has it. The gyro's and wheels'
+/// errors are its car's; `--ideal-sensors` leaves them out. `--avoid` is no measurement:
 /// a robot that is decimetres off its line meets what the line passes, and without
 /// it stands there. `--no-avoid` leaves it out.
-const REALISTIC: [(&str, Option<&str>); 16] = [
+const REALISTIC: [(&str, Option<&str>); 17] = [
     ("--lidar3d", None),
     ("--beidou", None),
     ("--pointcloud-map", None),
@@ -26,6 +27,7 @@ const REALISTIC: [(&str, Option<&str>); 16] = [
     ("--pass-error", Some("0.18")),
     ("--wall-error", Some("0.42,0.3")),
     ("--gnss-error", Some("0.2,0")),
+    ("--realistic-sensors", None),
     ("--avoid", None),
 ];
 
@@ -55,7 +57,12 @@ fn spelt_out(mut given: Vec<String>) -> Vec<String> {
         ["--wall-seed", "--warp-seed", "--changes-seed"].map(|flag| (flag, draw.as_deref()));
     let seeds = seeds.into_iter().filter(|(_, draw)| draw.is_some());
     for (flag, value) in REALISTIC.into_iter().chain(seeds.collect::<Vec<_>>()) {
-        let left_out = flag == "--avoid" && given.iter().any(|a| a == "--no-avoid");
+        let left_out = [
+            ("--avoid", "--no-avoid"),
+            ("--realistic-sensors", "--ideal-sensors"),
+        ]
+        .iter()
+        .any(|(of, without)| flag == *of && given.iter().any(|a| a == without));
         if !left_out && !given.iter().any(|a| a == flag) {
             given.push(flag.to_string());
             given.extend(value.map(str::to_string));
@@ -87,6 +94,8 @@ mod tests {
         assert!(!spelt("152 --realistic").contains("-seed"));
         assert!(line.contains(" --avoid"));
         assert!(!spelt("152 --realistic --no-avoid").contains(" --avoid"));
+        assert!(line.contains(" --realistic-sensors"));
+        assert!(!spelt("152 --realistic --ideal-sensors").contains("--realistic-sensors"));
     }
 
     #[test]

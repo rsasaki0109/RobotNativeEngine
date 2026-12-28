@@ -101,6 +101,7 @@ UrbanNav's real drive through Shinjuku; a flag given as well keeps its own value
 | `--pass-error 0.18` | matches off by a different amount on each run | real scans, streets driven twice |
 | `--wall-error 0.42,0.3` | a localizer that allows for the first two | |
 | `--gnss-error 0.2,0` | a localizer that allows for wrong RTK fixes | [recorded runs](#an-rtk-fix-that-is-off---gnss-error) |
+| `--realistic-sensors` | a gyro that wanders, wheels that slip, 3D scans swept while moving (`--ideal-sensors`: none) | [the drive's IMU and wheels](#the-drives-gyro-and-wheels---realistic-sensors) |
 | `--avoid` | a robot that goes around what its error puts in its way (`--no-avoid`: waits for it) | the runs below |
 
 `--draw K` draws other walls, another shift of the map and other changes; `--first-seed K` draws other
@@ -2230,8 +2231,8 @@ Taking over the offset of the nearest earlier scan makes it worse (0.31 m): what
 the two visits do not share is at least as large as what they do. The 0.15 m was chosen on these
 same stretches, and only the honest claim depends on it. The limits: one earlier
 visit only, at nearly the same hour and in the same direction, three metres to
-the side; and the dataset has no wheel readings, so those are the reference track
-with a wheel-like error put on it (five draws).
+the side; and the wheels are the reference track with a made-up error put on it (five
+draws), larger than the one [measured since](#the-drives-gyro-and-wheels---realistic-sensors).
 
 ```sh
 cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
@@ -2306,6 +2307,41 @@ match, its error and its claimed spread to `FILE.0`, `FILE.1`, ... (CSV).
 The trunks are the next: they are inferred from the crowns, and the world's
 stand exactly where the map has them.
 
+
+### The drive's gyro and wheels (`--realistic-sensors`)
+
+UrbanNav's `imu.csv` holds the car's 50 Hz body rates and wheel speed beside the
+reference (Applanix POS LV620), for two drives: Shinjuku (35 minutes) and Odaiba (21).
+`urbannav_imu.py` compares them, after fitting each drive's gyro scale, axes, clock and
+mean bias. The Allan deviation of the gyro that is left, in 10⁻⁵ rad/s:
+
+| Over | 1 s | 10 s | 30 s | 100 s | 300 s | 500 s |
+|------|------|------|------|------|------|------|
+| Shinjuku | 34 | 11 | 6.5 | 4.0 | 5.2 | 8.1 |
+| Odaiba | 30 | 12 | 7.6 | 4.8 | 7.0 | 9.3 |
+| Random walks as fitted | 36 | 11 | 6.8 | 4.9 | 6.1 | 7.5 |
+| As assumed before | 112 | 36 | 21 | 16 | 21 | 26 |
+
+| | Assumed before | Measured |
+|------|------|------|
+| Bias random walk | 2.0e-5 rad/s/√s | 5.7e-6 (1.2e-6 to 8.1e-6, 95 %, from drives simulated with it) |
+| Angle random walk | 1.1e-3 rad/√s | 3.6e-4 (3.4e-4 to 4.1e-4), much of it from the driving: standing it is 7e-5 |
+| Gyro scale | exact | 1.003 on both drives |
+| Wheels' distance error | 0.02 m over 100 m | 0.09 m, growing with the root of the distance |
+
+So the gyro wandered a third as much as assumed, and the wheels four times more. Most of
+the car's wheel error is left out: its speed is one side's, half a metre from the
+reference point, and a robot averages both. `--realistic-sensors` now has the measured
+values. Three things it still assumes: the mean bias, 0.001 rad/s against the drives'
+0.0001-0.0002 (one device does not tell what another starts with); the wheels' 1 %,
+against 0.2 % measured, for the same reason; and the half percent of slip in the rain.
+It is a car's IMU, on two drives; a cheaper one may wander more.
+
+```sh
+# Tokyo_Data/{Shinjuku,Odaiba}/{imu.csv,reference.csv} from the dataset
+python3 examples/152_plateau_gnss_navigation/urbannav_imu.py \
+  target/urbannav/Shinjuku target/urbannav/Odaiba
+```
 
 ### An RTK fix that is off (`--gnss-error`)
 

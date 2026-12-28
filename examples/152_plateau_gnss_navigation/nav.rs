@@ -104,24 +104,31 @@ pub(crate) struct RunOptions {
     /// Keep the scan points near the mapped OSM objects
     /// ([`RunReport::osm_points`], `--osm-remap`).
     pub osm_remap: bool,
-    /// Sensors as they behave on a robot (`--realistic-sensors`): the gyro's
-    /// bias wanders (a random walk of [`GYRO_BIAS_WALK_RAD_S`] per root
-    /// second from 0.001 rad/s), the wheels slip half a percent more on wet
-    /// roads, and each 3D scan is taken over its 0.1 s sweep while the robot
-    /// moves, without deskewing. Without it the bias and the scale are
-    /// constant and every scan is instantaneous.
+    /// Sensors as they behave on a vehicle (`--realistic-sensors`): the gyro
+    /// and the wheels err as UrbanNav's did (`urbannav_imu.py`), the wheels
+    /// slip half a percent more on wet roads, and each 3D scan is taken over
+    /// its 0.1 s sweep while the robot moves, without deskewing. Without it
+    /// the bias and the scale are constant and every scan is instantaneous.
     pub realistic_sensors: bool,
 }
 
-/// The gyro bias's random walk with `--realistic-sensors`, rad/s per root
-/// second: about 0.6 mrad/s over a kilometre of driving.
-const GYRO_BIAS_WALK_RAD_S: f64 = 2.0e-5;
+/// The gyro with `--realistic-sensors`, as measured on UrbanNav Tokyo's two
+/// drives: its bias's random walk, rad/s per root second...
+const GYRO_BIAS_WALK_RAD_S: f64 = 5.7e-6;
+/// ...its angle's, rad per root second...
+const GYRO_ANGLE_WALK_RAD: f64 = 3.6e-4;
+/// ...and its scale.
+const GYRO_SCALE: f64 = 1.003;
+
+/// The wheels' distance error there, m per root metre: 0.09 m over 100 m, on
+/// top of their scale.
+const WHEEL_WALK_M: f64 = 0.0085;
 
 /// Extra wheel scale on wet roads with `--realistic-sensors`.
 const WET_SLIP: f64 = 0.005;
 
 /// The wheels and the gyro: 1 % long and 0.001 rad/s high, with
-/// `--realistic-sensors` a wandering bias and wet-road slip.
+/// `--realistic-sensors` the errors measured on a real drive and wet-road slip.
 struct Odometry {
     /// Its own stream, so that the run's other draws stay as without
     /// `--realistic-sensors`.
@@ -152,13 +159,19 @@ impl Odometry {
 
     /// The wheels' speed and the gyro's rate over one step of `command`.
     fn read(&mut self, command: &VelocityCommand2d, rng: &mut DeterministicRng) -> (f64, f64) {
-        if self.realistic {
-            self.gyro_bias_rad_s += GYRO_BIAS_WALK_RAD_S * DT_S.sqrt() * gaussian(&mut self.quirks);
-        }
         self.last_command = (command.linear_m_s, command.angular_rad_s);
+        let (v, w) = self.last_command;
+        let (of_wheels, of_gyro) = (gaussian(rng), gaussian(rng));
+        if !self.realistic {
+            return (
+                v * self.wheel_scale + 0.01 * of_wheels,
+                w + self.gyro_bias_rad_s + 0.005 * of_gyro,
+            );
+        }
+        self.gyro_bias_rad_s += GYRO_BIAS_WALK_RAD_S * DT_S.sqrt() * gaussian(&mut self.quirks);
         (
-            command.linear_m_s * self.wheel_scale + 0.01 * gaussian(rng),
-            command.angular_rad_s + self.gyro_bias_rad_s + 0.005 * gaussian(rng),
+            v * self.wheel_scale + WHEEL_WALK_M * (v.abs() / DT_S).sqrt() * of_wheels,
+            GYRO_SCALE * w + self.gyro_bias_rad_s + GYRO_ANGLE_WALK_RAD / DT_S.sqrt() * of_gyro,
         )
     }
 }
@@ -2572,6 +2585,51 @@ mod tests {
             simplify(&points, 0.1),
             vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)]
         );
+    }
+
+    #[test]
+    fn realistic_wheels_and_gyro_err_as_the_urbannav_drive() {
+        let mut quirks = DeterministicRng::new(1);
+        let mut rng = DeterministicRng::new(2);
+        let forward = VelocityCommand2d {
+            linear_m_s: 1.0,
+            angular_rad_s: 0.0,
+        };
+        // The spread of the distance and heading errors over 100 m.
+        let (mut wheels, mut gyro) = (0.0, 0.0);
+        for run in 0..200 {
+            let mut odometry = Odometry {
+                quirks: quirks.clone(),
+                realistic: true,
+                gyro_bias_rad_s: 0.0,
+                wheel_scale: 1.0,
+                last_command: (0.0, 0.0),
+            };
+            quirks = DeterministicRng::new(100 + run);
+            let (mut x, mut yaw) = (-100.0, 0.0);
+            for _ in 0..(100.0 / DT_S) as usize {
+                let (v, w) = odometry.read(&forward, &mut rng);
+                x += v * DT_S;
+                yaw += w * DT_S;
+            }
+            wheels += x * x / 200.0;
+            gyro += yaw * yaw / 200.0;
+        }
+        assert!((0.07..0.10).contains(&wheels.sqrt()), "{}", wheels.sqrt());
+        assert!((0.003..0.006).contains(&gyro.sqrt()), "{}", gyro.sqrt());
+        // Standing, the wheels read nothing.
+        let mut odometry = Odometry {
+            quirks,
+            realistic: true,
+            gyro_bias_rad_s: 0.0,
+            wheel_scale: 1.0,
+            last_command: (0.0, 0.0),
+        };
+        let stop = VelocityCommand2d {
+            linear_m_s: 0.0,
+            angular_rad_s: 0.0,
+        };
+        assert_eq!(odometry.read(&stop, &mut rng).0, 0.0);
     }
 
     #[test]
