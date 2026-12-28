@@ -6,7 +6,8 @@
 // In:  start { run, scene, platform, seed, imuNoise, rangeNoise, drift (degrees per 100 m added to
 //              the odometry's heading, pipeline.js Drift), movers (how many people and vehicles
 //              move in the scene, movers.js), fittings (0 to 1, for the tunnel: the share of its
-//              fittings that is there, tunnel.js), backend (bool), manual, laps,
+//              fittings that is there, tunnel.js), skipMoving (bool: keep the points on what moves
+//              from RKO-LIO, moving.js), backend (bool), manual, laps,
 //              speed, estimatorUrl (null for RKO-LIO; else the WebSocket of your own estimator,
 //              bridge.js), record (bool: a ROS 2 bag, rosbag.js), port (a MessagePort to the backend
 //              worker, with backend), model (optional: { name, buffer (a GLB's ArrayBuffer),
@@ -21,9 +22,9 @@
 //      frame { run, ... see below },
 //      done { run }, bag { blob, frames, truncated } | bag { none: true }, error { message }
 /* global importScripts, wasm_bindgen, createSlamModule, LidarSimScenes, LidarSimAutopilot,
-   LidarSimPipeline, RneBridgeClient, LidarSimBridge, LidarSimGltf, LidarSimBag, LidarSimMovers */
+   LidarSimPipeline, RneBridgeClient, LidarSimBridge, LidarSimGltf, LidarSimBag, LidarSimMovers, LidarSimMoving */
 'use strict';
-importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'tunnel.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js', 'bodies.js', 'movers.js');
+importScripts('pkg/rne_lidar_sim.js', 'pkg/slam_web.js', 'tunnel.js', 'scenes.js', 'autopilot.js', 'pipeline.js', 'bridge_client.js', 'bridge.js', 'rosbag.js', 'gltf.js', 'bodies.js', 'movers.js', 'moving.js');
 
 const MAX_AHEAD = 50;
 const SLOW_ANSWER_MS = 2000;
@@ -137,6 +138,7 @@ async function start(m) {
       range_noise_m: String(m.rangeNoise), added_drift_deg_per_100m: `${m.drift || 0} (on the page only: the estimate here is without it)`, manual: String(!!m.manual), laps: String(m.laps || scene.laps),
       rko_lio_preset: estimator ? 'none' : platform.preset, sensor_options: options,
       movers: String(movers ? movers.movers.length : 0),
+      moving_points_kept_from_rko_lio: String(!estimator && !!m.skipMoving),
       ...(scene.fittings !== undefined && { fittings: String(scene.fittings) }),
       model: m.model ? `${m.model.name}${m.model.keepScene ? ' + scene' : ''}` : 'none',
     },
@@ -148,6 +150,7 @@ async function start(m) {
     odometryParams: mods.odometryParams,
     preset: platform.preset,
     fields,
+    moving: m.skipMoving ? new LidarSimMoving.MovingPoints() : null,
   });
   const port = m.backend ? m.port : null;
   if (port) {
@@ -214,7 +217,7 @@ async function start(m) {
       }
       self.postMessage({
         type: 'frame', run: m.run, frame, t, truth: r.truth, state: sim.state(), collided: r.collided,
-        movers: sim.movers(), scan: r.scan, outputs, map, ms: { sim: r.simMs, odometry: r.odometryMs },
+        movers: sim.movers(), scan: r.scan, left: r.left || null, outputs, map, ms: { sim: r.simMs, odometry: r.odometryMs },
         behind: sent - acked, lap: autopilot.lap, warnings: odometry.warnings.splice(0),
         rec: recorder && { frames: recorder.frames, bytes: recorder.bytes, full: recorder.full, finished: !!recorder.finished },
       }, transfer);
