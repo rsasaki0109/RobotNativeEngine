@@ -52,10 +52,10 @@ impl Ball {
     }
 
     /// How fast the ball begins to spin for its moment about where it touches
-    /// the floor: it rolls there without slipping, and pivots freely.
+    /// the floor: it rolls there without slipping, and does not pivot.
     fn easing() -> Mat3 {
         let roll = 1.0 / (INERTIA_KG_M2 + MASS_KG * RADIUS_M * RADIUS_M);
-        Mat3::from_diagonal(Vec3::new(roll, 1.0 / INERTIA_KG_M2, roll))
+        Mat3::from_diagonal(Vec3::new(roll, 0.0, roll))
     }
 
     /// What a force on the robot at place `from` does to the skin at `at`.
@@ -66,5 +66,26 @@ impl Ball {
     /// What a force on the robot at place `from` does to the ball's middle.
     pub(crate) fn push(&self, from: Vec3) -> Mat3 {
         self.mobility(self.middle, from)
+    }
+}
+
+/// The floor's hold on the ball against pivoting. A ball that a robot stands on
+/// is flat below, and rubs there over a patch; the simulated one touches the
+/// floor in a point. The patch gives way like a spring, and slips when that is
+/// too much for it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Patch {
+    wound_rad: f64,
+}
+
+impl Patch {
+    /// Moment on the ball about the vertical, after another `seconds`.
+    pub(crate) fn hold(&mut self, spin_rad_s: f64, seconds: f64) -> f64 {
+        const STIFF_NM_RAD: f64 = 400.0;
+        const DAMPING_NM_S: f64 = 5.0;
+        let most = crate::rider::ev("PATCH", 10.0);
+        let limit = most / STIFF_NM_RAD;
+        self.wound_rad = (self.wound_rad + spin_rad_s * seconds).clamp(-limit, limit);
+        (-STIFF_NM_RAD * self.wound_rad - DAMPING_NM_S * spin_rad_s).clamp(-most, most)
     }
 }

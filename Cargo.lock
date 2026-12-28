@@ -1574,6 +1574,7 @@ dependencies = [
  "rne_physics",
  "rne_render",
  "rne_render_wgpu",
+ "rne_robot",
  "rne_wbc",
  "rne_world",
 ]

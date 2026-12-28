@@ -3,7 +3,7 @@
 use crate::ball::{self, Ball, RADIUS_M};
 use crate::plan::{self, Along, Line, Stand};
 use crate::pose::{self, Place};
-use g1_parkour::plant::{upright, Plant, State, CONTROL_HZ};
+use g1_parkour::plant::{upright, Plant, State, CONTROL_HZ, PHYSICS_STEPS};
 use g1_parkour::walk::{hold_rotation, FEET, GRAVITY_M_S2, SOLE, SOLE_MIDDLE};
 use rne_ecs::Entity;
 use rne_math::{Mat3, Quat, Vec3};
@@ -43,9 +43,8 @@ fn sole_reach() -> f64 {
 
 /// A foot on the ball, `out` to the right of the top and `ahead` of it, in
 /// radians, facing `yaw`.
-fn on_ball(middle: Vec3, ahead: f64, out: f64, yaw: f64) -> Place {
+fn on_ball(middle: Vec3, up: Vec3, yaw: f64) -> Place {
     let facing = Quat::from_rotation_y(yaw);
-    let up = facing * Vec3::new(ahead.sin(), 1.0, out.sin()).normalize();
     let lean = Quat::from_rotation_arc(Vec3::Y, up);
     Place { sole: middle + up * sole_reach(), rotation: lean * facing * upright() }
 }
@@ -73,11 +72,36 @@ impl Gait {
     }
 }
 
-/// Distance, speed and acceleration of a smooth ride of `far_m`.
-fn ride(t: f64, far_m: f64, seconds: f64) -> (f64, f64, f64) {
-    let u = (t / seconds).clamp(0.0, 1.0);
-    let w = std::f64::consts::TAU;
-    (far_m * (u - (w * u).sin() / w), far_m / seconds * (1.0 - (w * u).cos()), far_m / seconds / seconds * w * (w * u).sin())
+/// The way to go: along +x, out to the side by `aside_m` and back.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Course { begin_s: f64, seconds: f64, far_m: f64, aside_m: f64 }
+
+/// Where the ball is to be, how fast, and which way the robot faces.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Goal { ball: Vec3, velocity: Vec3, yaw: f64 }
+
+impl Course {
+    fn at(&self, t: f64) -> Goal {
+        let wave = std::f64::consts::TAU;
+        let u = ((t - self.begin_s) / self.seconds).clamp(0.0, 1.0);
+        // Speeds up over the first part and slows down over the last.
+        let ramp = ev("RAMP", 0.25);
+        let gone = |x: f64| x * x * x * (1.0 - 0.5 * x) * ramp;
+        let fast = |x: f64| x * x * (3.0 - 2.0 * x);
+        let (done, rate) = if u < ramp { (gone(u / ramp), fast(u / ramp)) }
+            else if u > 1.0 - ramp { (1.0 - ramp - gone((1.0 - u) / ramp), fast((1.0 - u) / ramp)) }
+            else { (u - 0.5 * ramp, 1.0) };
+        let (done, rate) = (done / (1.0 - ramp), rate / (1.0 - ramp) / self.seconds);
+        // x is not quite the length gone, but nearly in step with it.
+        let slope = 0.5 * wave * self.aside_m * (wave * done).sin();
+        let way = Vec3::new(self.far_m, 0.0, slope);
+        let side = 0.5 * self.aside_m * (1.0 - (wave * done).cos());
+        Goal {
+            ball: Vec3::new(self.far_m * done, 0.0, side),
+            velocity: way * rate,
+            yaw: if self.far_m > 0.0 { -slope.atan2(self.far_m) } else { 0.0 },
+        }
+    }
 }
 
 pub(crate) struct Rider {
@@ -110,12 +134,14 @@ impl Rider {
         let ball = plant.sim.world().iter_entities()
             .find(|e| e.get::<rne_ecs::Name>().is_some_and(|n| n.0 == ball::NAME))
             .expect("ball").id();
+        // Moments can be put on links only.
+        plant.sim.world_mut().entity_mut(ball).insert(rne_robot::Link { robot: ball, name: ball::NAME.into() });
         // Pose it high above everything, then set it down.
         plant.displace(0, Vec3::Y * 5.0);
         plant.step_slack();
         let middle = Ball::see(&plant, ball).middle;
-        let out = ev("OUT", 0.24);
-        let feet = [on_ball(middle, 0.0, -out, 0.0), on_ball(middle, 0.0, out, 0.0)];
+        let out = ev("OUT", 0.17);
+        let feet = [-out, out].map(|out| on_ball(middle, Vec3::new(0.0, out.cos(), out.sin()), 0.0));
         let com = middle + Vec3::Y * (RADIUS_M + ev("H", 0.64));
         let q = pose::stand(&plant.bodies[0], feet, com, 0.0);
         let names = plant.bodies[0].joints.clone();
@@ -143,7 +169,7 @@ impl Rider {
         }
     }
 
-    pub(crate) fn torque(&mut self, state: &State, ball: &Ball, roll: Vec3, land: Place, swing: Option<Swing>, shares: [f64; 2]) -> (Vec<f64>, Vec3, bool) {
+    pub(crate) fn torque(&mut self, state: &State, ball: &Ball, roll: Vec3, facing: (f64, f64), land: Place, swing: Option<Swing>, shares: [f64; 2]) -> (Vec<f64>, Vec3, bool) {
         let body = &self.plant.bodies[0];
         let height = state.com.y;
         let ease = GRAVITY_M_S2 / height;
@@ -175,7 +201,7 @@ impl Rider {
                 };
                 let to = land;
                 let u = swing.u;
-                let lift = ev("LIFT", 0.03);
+                let lift = ev("LIFT", 0.045);
                 let ease_in = |u: f64| u * u * u * (10.0 - 15.0 * u + 6.0 * u * u);
                 // Around the ball, not through it.
                 let round = Quat::from_rotation_arc(from.normalize(), to.sole.normalize()).to_scaled_axis();
@@ -223,7 +249,7 @@ impl Rider {
             task: Some(SupportTask { per_force: &per_force, acceleration_m_s2: roll, weight: ev("WB", 1.0e3) }),
         };
         let torso = body.link_index("torso_link");
-        frames.extend([0, torso].map(|link| hold_rotation(body, link, &state.motions[link], upright(), Vec3::ZERO, 200.0, ev("WT", 5.0e2))));
+        frames.extend([0, torso].map(|link| hold_rotation(body, link, &state.motions[link], Quat::from_rotation_y(facing.0) * upright(), Vec3::Y * facing.1, 200.0, ev("WT", 5.0e2))));
         let posture = PostureTask {
             desired_joint_positions: self.stand.clone(),
             desired_joint_velocities: None, desired_joint_accelerations: None,
@@ -258,16 +284,21 @@ pub(crate) fn try_out() {
     let mut rider = Rider::new();
     let end = (ev("END", 20.0) * CONTROL_HZ) as u64;
     let shove = Vec3::new(ev("VX", 0.0), 0.0, ev("VZ", 0.0));
-    let gait = Gait { begin: ev("BEGIN", 1.0), step_s: ev("STEP", 0.36), double: ev("DOUBLE", 0.3) };
+    let gait = Gait { begin: ev("BEGIN", 1.0), step_s: ev("STEP", 0.22), double: ev("DOUBLE", 0.4) };
     let mut feet = Feet { landed: -1, came: [-9.0; 2] };
     let mut warm = [Vec::new(), Vec::new()];
     let mut roll = Vec3::ZERO;
     let mut film = std::env::var("FILM").ok().map(|_| crate::film::Recorder::default());
     let (mut worst, mut close, mut slid, mut far) = (0.0_f64, 9.0_f64, 0.0_f64, 0.0_f64);
     let mut land = [0.0; 2];
+    let mut land_world = Vec3::ZERO;
     let mut broken = [0.0; 2];
     let reach = sole_reach();
     let out_m = reach * ev("OUT", 0.17).sin();
+    let course = Course { begin_s: ev("GO", 4.0), seconds: ev("SECS", 10.0), far_m: ev("FAR", 0.0), aside_m: ev("ASIDE", 0.0) };
+    let mut patch = ball::Patch::default();
+    let (mut drag, mut before, mut wanted) = (Vec3::ZERO, Vec3::ZERO, Vec3::ZERO);
+    let (mut astray, mut turned) = (0.0_f64, 0.0_f64);
     for k in 0..end {
         let state = rider.plant.state(0);
         let ball = Ball::see(&rider.plant, rider.ball);
@@ -283,7 +314,7 @@ pub(crate) fn try_out() {
         }
         if swing.is_some_and(|s| s.number <= feet.landed) { swing = None; }
         let soles = g1_parkour::walk::soles(&rider.plant.bodies[0], &state).map(|s| s - ball.middle);
-        if k % ev("EVERY", 5.0) as u64 == 0 {
+        if k % ev("EVERY", 10.0) as u64 == 0 {
             // When each foot stands in the time to come.
             let knot = |time: f64| ((time - t) / plan::KNOT_S).round().max(0.0) as usize;
             let mut stands: Vec<(usize, usize, usize, bool)> = Vec::new();
@@ -303,38 +334,54 @@ pub(crate) fn try_out() {
             stands.sort_by_key(|s| s.1);
             let ease = GRAVITY_M_S2 / state.com.y;
             let height = ball.middle.y + soles.iter().map(|s| s.y).fold(0.0, f64::max);
+            // All of it as seen by the robot, facing where it is to face now.
+            let facing = course.at(t).yaw;
+            let into = Quat::from_rotation_y(-facing);
+            let goals: Vec<Goal> = (0..=plan::KNOTS).map(|i| course.at(t + i as f64 * plan::KNOT_S)).collect();
+            let mut ask = Vec3::ZERO;
             for axis in [0, 2] {
                 let a = axis / 2;
-                let now = Along { com: state.com[axis], com_v: state.com_velocity[axis], ball: ball.middle[axis], ball_v: ball.velocity[axis] };
+                let now = Along { com: (into * state.com)[axis], com_v: (into * state.com_velocity)[axis], ball: (into * ball.middle)[axis], ball_v: (into * ball.velocity)[axis] };
                 let line = Line {
                     ease, share: height / state.com.y, push: PUSH,
                     half: if a == 0 { ev("HX", 0.06) } else { ev("HZ", 0.018) },
-                    home: if a == 0 { [0.0; 2] } else { [-out_m, out_m] },
                     reach: if a == 0 { [ev("RX", 0.1); 2] } else { [(out_m - ev("NEAR", 0.042)).max(0.0), ev("RZ", 0.04)] }, beside: a == 1,
                 };
-                let goal: Vec<(f64, f64)> = (0..=plan::KNOTS).map(|i| {
-                    if a == 1 { return (0.0, 0.0); }
-                    let (x, v, _) = ride(t + i as f64 * plan::KNOT_S - ev("GO", 4.0), ev("FAR", 0.0), ev("SECS", 10.0));
-                    (x, v)
-                }).collect();
-                let list: Vec<Stand> = stands.iter().map(|s| Stand { foot: s.0, from: s.1, until: s.2, now: s.3.then(|| soles[s.0][axis]) }).collect();
+                let goal: Vec<(f64, f64)> = goals.iter().map(|g| ((into * g.ball)[axis], (into * g.velocity)[axis])).collect();
+                let list: Vec<Stand> = stands.iter().map(|s| Stand { foot: s.0, from: s.1, until: s.2, now: s.3.then(|| (into * soles[s.0])[axis]),
+                    home: (Quat::from_rotation_y(goals[s.1.min(plan::KNOTS)].yaw - facing) * Vec3::Z * if s.0 == 0 { -out_m } else { out_m })[axis] }).collect();
                 let (u, lands, off) = plan::plan(&line, &now, &list, &goal, &mut warm[a]);
-                roll[axis] = u;
+                ask[axis] = u;
                 broken[a] = off;
                 if let Some(first) = lands.first() { land[a] = *first; }
             }
+            roll = into.inverse() * ask;
+            land_world = into.inverse() * Vec3::new(land[0], 0.0, land[1]);
         }
+        // What the ball did not do of what it was asked to, over a while.
+        if k > 0 {
+            let did = (ball.velocity - before) * CONTROL_HZ;
+            drag += (did - wanted) * (ev("KD", 1.0) / CONTROL_HZ);
+            drag.y = 0.0;
+            drag = drag.clamp_length_max(ev("DMAX", 2.0));
+        }
+        before = ball.velocity;
+        wanted = roll;
+        let asked = roll - drag;
         let share = |foot: usize| {
-            let mut most: f64 = ((t - feet.came[foot]) / ev("LOAD", 0.04)).clamp(0.05, 1.0);
+            let mut most: f64 = ((t - feet.came[foot]) / ev("LOAD", 0.025)).clamp(0.05, 1.0);
             for n in [number, number + 1] {
-                if n >= 0 && n > feet.landed && (n % 2) as usize == foot { let (up, _) = gait.span(n); if up > t { most = most.min((up - t) / ev("LOAD", 0.04)); } }
+                if n >= 0 && n > feet.landed && (n % 2) as usize == foot { let (up, _) = gait.span(n); if up > t { most = most.min((up - t) / ev("LOAD", 0.025)); } }
             }
             most.max(0.02)
         };
-        let up = Vec3::new(land[0], 0.0, land[1]);
+        let up = land_world;
         let up = (up + Vec3::Y * (reach * reach - up.length_squared()).max(0.01).sqrt()) / reach;
-        let place = on_ball(Vec3::ZERO, (up.x / up.y).atan(), (up.z / up.y).atan(), 0.0);
-        let (torque, _, sat) = rider.torque(&state, &ball, roll, place, swing, [share(0), share(1)]);
+        let goal = course.at(t);
+        let until = swing.map_or(0.0, |s| (1.0 - s.u) * s.seconds);
+        let place = on_ball(Vec3::ZERO, up, course.at(t + until + 0.6 * gait.step_s).yaw);
+        let turning = (course.at(t + 0.01).yaw - goal.yaw) / 0.01;
+        let (torque, _, sat) = rider.torque(&state, &ball, asked, (goal.yaw, turning), place, swing, [share(0), share(1)]);
         if k as f64 % ev("LOG", 250.0) == 0.0 {
             let mm = |v: Vec3| v.to_array().map(|x| (x * 1000.0).round() as i64);
             println!("{t:.2} com {:?} v {:?} ball {:?} v {:?} want {:?} feet {:?} land {:?} broken {:.3} {:.3} yaw {:.1} spin {:.2} sat {sat} {:?}",
@@ -356,11 +403,17 @@ pub(crate) fn try_out() {
         }
         if state.com.y < 0.8 || !state.com.y.is_finite() { println!("fell at {t:.2}"); return; }
         if (ev("AT", 3.0)..ev("AT", 3.0) + ev("FOR", 0.15)).contains(&t) && shove != Vec3::ZERO {
-            assert!(rider.plant.sim.apply_named_link_wrench("torso_link", state.motions[rider.plant.bodies[0].link_index("torso_link")].world_transform.translation + Vec3::Y * 0.15, shove, Vec3::ZERO), "shove");
+            assert!(rider.plant.sim.apply_named_link_wrench("torso_link", state.motions[rider.plant.bodies[0].link_index("torso_link")].world_transform.translation + Vec3::Y * 0.15, shove * PHYSICS_STEPS as f64, Vec3::ZERO), "shove");
         }
-        if t > ev("GO", 4.0) + ev("SECS", 10.0) + 1.0 { let (x, _, _) = ride(1e9, ev("FAR", 0.0), 1.0); worst = worst.max((ball.middle - Vec3::new(x, RADIUS_M, 0.0)).length()); }
-        if t > 0.5 { close = close.min(soles[1].z - soles[0].z); }
-        far = far.max(soles[0].x.abs()).max(soles[1].x.abs());
+        let miss = (ball.middle - goal.ball - Vec3::Y * RADIUS_M).length();
+        if t > course.begin_s + course.seconds + 1.0 { worst = worst.max(miss); } else { astray = astray.max(miss); }
+        let facing = Quat::from_rotation_y(-goal.yaw);
+        turned = turned.max((state.q[4] - goal.yaw).abs());
+        // A wrench lasts for one of the physics steps only.
+        let hold = patch.hold(ball.spin.y, 1.0 / CONTROL_HZ);
+        assert!(rider.plant.sim.apply_named_link_wrench(ball::NAME, ball.middle, Vec3::ZERO, Vec3::Y * hold * PHYSICS_STEPS as f64), "patch");
+        if t > 0.5 { close = close.min((soles[1] - soles[0]).length()); }
+        far = far.max((facing * soles[0]).x.abs()).max((facing * soles[1]).x.abs());
         for (foot, name) in FEET.iter().enumerate() {
             if swing.is_some_and(|s| s.foot == foot) || !rider.plant.touching(&[name]) { continue; }
             let m = &state.motions[rider.plant.bodies[0].link_index(name)];
@@ -378,5 +431,5 @@ pub(crate) fn try_out() {
     if let (Some(film), Ok(dir)) = (&film, std::env::var("FILM")) {
         film.render(std::path::Path::new(&dir), (1280, 720), ev("SKIP", 1.0) as usize).expect("film");
     }
-    println!("stood off {:.0} mm, close {:.0} mm, slip {:.0} mm, ahead {:.0} mm", worst * 1000.0, close * 1000.0, slid * 1000.0, far * 1000.0);
+    println!("stood off {:.0} mm, close {:.0} mm, slip {:.0} mm, ahead {:.0} mm, astray {:.0} mm, turned {:.1} deg", worst * 1000.0, close * 1000.0, slid * 1000.0, far * 1000.0, astray * 1000.0, turned.to_degrees());
 }

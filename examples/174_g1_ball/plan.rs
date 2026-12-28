@@ -24,6 +24,8 @@ pub(crate) struct Stand {
     pub(crate) until: usize,
     /// Where it stands now from the ball's middle; `None` if it is yet to land.
     pub(crate) now: Option<f64>,
+    /// Where it likes to stand.
+    pub(crate) home: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -36,8 +38,7 @@ pub(crate) struct Line {
     pub(crate) push: f64,
     /// Half the length of a sole that may be used.
     pub(crate) half: f64,
-    /// Where each foot likes to stand, and how far off it may.
-    pub(crate) home: [f64; 2],
+    /// How far off its home a foot may stand, inward and outward.
     pub(crate) reach: [f64; 2],
     /// Feet stand beside each other along this line.
     pub(crate) beside: bool,
@@ -45,9 +46,9 @@ pub(crate) struct Line {
 
 impl Line {
     /// Where a foot may land: `reach` inward and outward of its home.
-    fn range(&self, foot: usize) -> (f64, f64) {
-        let home = self.home[foot];
-        if foot == 0 { (home - self.reach[1], home + self.reach[0]) } else { (home - self.reach[0], home + self.reach[1]) }
+    fn range(&self, stand: &Stand) -> (f64, f64) {
+        let home = stand.home;
+        if stand.foot == 0 { (home - self.reach[1], home + self.reach[0]) } else { (home - self.reach[0], home + self.reach[1]) }
     }
 }
 
@@ -93,7 +94,7 @@ pub(crate) fn plan(line: &Line, now: &Along, stands: &[Stand], goal: &[(f64, f64
         landing.push(if let Some(at) = stand.now { constant(at) } else {
             next += 1;
             let row = unknown(next - 1);
-            let (lo, hi) = line.range(stand.foot);
+            let (lo, hi) = line.range(stand);
             limits.push((row.clone(), lo, hi));
             row
         });
@@ -104,17 +105,17 @@ pub(crate) fn plan(line: &Line, now: &Along, stands: &[Stand], goal: &[(f64, f64
     };
     for k in 0..KNOTS {
         let u = unknown(k);
-        cost.push((u.clone(), ev("QU", 1.0e-1)));
-        limits.push((u.clone().iter().map(|f| f * 0.01).collect(), -0.01 * ev("UMAX", 6.0), 0.01 * ev("UMAX", 6.0)));
+        cost.push((u.clone(), ev("QU", 5.0e-2)));
+        limits.push((u.clone().iter().map(|f| f * 0.01).collect(), -0.01 * ev("UMAX", 10.0), 0.01 * ev("UMAX", 10.0)));
         // Middle of the push while the knot lasts.
         let mid = |j: usize| add(&x[k][j], &x[k + 1][j], 1.0).iter().map(|f| 0.5 * f).collect::<Row>();
         let push = add(&add(&mid(0), &mid(2), -1.0).iter().map(|f| f * line.share).collect(), &u, line.push * (1.0 - line.share));
         let on: Vec<usize> = (0..stands.len()).filter(|i| stands[*i].from <= k && k < stands[*i].until).collect();
         for &i in &on {
             let at = place(i, k);
-            let home = line.home[stands[i].foot];
+            let home = stands[i].home;
             cost.push((add(&at, &constant(home), -1.0), ev("QR", 20.0)));
-            if stands[i].from < k { let (lo, hi) = line.range(stands[i].foot); let more = 0.5 * line.reach[1]; limits.push((at, lo - more, hi + more)); }
+            if stands[i].from < k { let (lo, hi) = line.range(&stands[i]); let more = 0.5 * line.reach[1]; limits.push((at, lo - more, hi + more)); }
         }
         match on[..] {
             [i] => {
@@ -151,7 +152,7 @@ fn landing_index(stands: &[Stand]) -> Vec<bool> { stands.iter().map(|s| s.now.is
 /// Splits the quadratic program into a linear one with a fixed matrix and a
 /// clamp, and goes back and forth.
 fn solve(n: usize, cost: &[(Row, f64)], limits: &[(Row, f64, f64)], warm: &mut Vec<f64>, _line: &Line, _l: &[bool]) -> (f64, Vec<f64>, f64) {
-    let rho = ev("RHO", 1.0e3);
+    let rho = ev("RHO", 1.0e2);
     let mut m = vec![0.0; n * n];
     let mut g = vec![0.0; n];
     for (row, w) in cost.iter().map(|(r, w)| (r, *w)).chain(limits.iter().map(|(r, _, _)| (r, 0.0))) {

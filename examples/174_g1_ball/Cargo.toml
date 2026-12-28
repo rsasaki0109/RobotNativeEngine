@@ -20,6 +20,7 @@ rne_math = { workspace = true }
 rne_physics = { workspace = true }
 rne_render = { workspace = true }
 rne_render_wgpu = { workspace = true, features = ["viewer"] }
+rne_robot = { workspace = true }
 rne_wbc = { workspace = true }
 rne_world = { workspace = true }
 
