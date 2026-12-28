@@ -444,8 +444,8 @@ mod tests {
 
     #[test]
     fn a_pass_shows_where_the_map_is_off() {
-        let learnt =
-            MapOffsets::learn(&[pass(|_| [0.0; 2])], MapOffsetsConfig::default()).expect("learnt");
+        let c = MapOffsetsConfig::default();
+        let learnt = MapOffsets::learn(&[pass(|_| [0.0; 2])], c).expect("learnt");
         assert!(left(&learnt, 0, 290) < 0.08, "{}", left(&learnt, 0, 290));
         // Surer beside the fixes than in the stretch without, and as unsure
         // as without learning where nobody has been.
@@ -453,10 +453,9 @@ mod tests {
         assert!(sure(40.0) < sure(130.0));
         let away = learnt.at([150.0, 400.0], [0.04, 0.0]);
         assert!(away.offset_m[0].hypot(away.offset_m[1]) < 1.0e-6);
-        assert!(
-            (away.variance_m2[0] - (0.27_f64.powi(2) + 0.04 + 0.15_f64.powi(2) + 0.0025)).abs()
-                < 1.0e-6
-        );
+        let unlearnt =
+            c.shift_sigma_m.powi(2) + 0.04 + c.pass_sigma_m.powi(2) + c.floor_sigma_m.powi(2);
+        assert!((away.variance_m2[0] - unlearnt).abs() < 1.0e-6);
     }
 
     #[test]
