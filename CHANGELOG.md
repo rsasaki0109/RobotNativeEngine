@@ -9,6 +9,9 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Added
 
+- The LiDAR SLAM simulator can leave out what moves: it finds the points on people and vehicles from
+  the scans and the odometry alone, draws them in yellow, and keeps them from RKO-LIO and the map.
+  Off by default.
 - The legged robot simulator has a field without walls: a bank and a gully with one gentle way each,
   rocks, trees and a hedge. The robot finds its way over it, and its place on it after a fall, by the shape of the
   ground its LiDAR sees. Five new evaluation tasks, also for your own navigation, score it.
@@ -18,6 +21,10 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Changed
 
+- `web/vio_sim`'s benchmark runs its four most variable cases (the crowded
+  street, the car drive and both flights high in the warehouse) on six seeds
+  instead of three. The drive's old baseline, 0.18 m, came from three lucky
+  seeds: seven others give 0.46 m with the same VIO.
 - On the field, the legged robot simulator's navigation knows its place better after a fall: it no longer takes a slow slide for
   the gyro's bias, keeps its heading while it lies, and checks its place against the map from before
   the fall as it walks on. Pushed over twice on a round, it reaches both places within 50 cm in 155 of 192 runs instead of 119.
