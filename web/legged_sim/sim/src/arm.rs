@@ -108,6 +108,30 @@ pub fn reach(grip_m: Vec3, pitch_rad: f64, roll_rad: f64) -> Option<Pose> {
     pose.iter().zip(LIMITS).all(holds).then_some(pose)
 }
 
+/// `pose` with each joint within its limits.
+pub fn within_limits(pose: Pose) -> Pose {
+    std::array::from_fn(|i| pose[i].clamp(LIMITS[i][0], LIMITS[i][1]))
+}
+
+/// What your own program is told of the arm once.
+pub fn about() -> serde_json::Value {
+    serde_json::json!({
+        "joints": JOINTS[..5],
+        "limits_rad": LIMITS,
+        "max_joint_rad_s": RATE_RAD_S,
+        "shoulder": SHOULDER_M.to_array(),
+        "upper_arm_m": LINK_M,
+        "forearm_m": LINK_M,
+        "hand_m": HAND_M,
+        "stowed": STOWED,
+        "carry": crate::fetch::carrying(),
+        "max_gap_m": 2.0 * OPEN_M,
+        "fingers_past_hand_m": TIP_M,
+        "finger_force_n": SQUEEZE_N,
+        "camera": crate::camera::about(),
+    })
+}
+
 /// The roll that closes the fingers along the horizontal direction `closing_rad` (from forward, to
 /// the left) for a hand pointing straight down at `grip_m`: the nearest of the two that do.
 pub fn roll_for(grip_m: Vec3, closing_rad: f64) -> f64 {
@@ -203,6 +227,11 @@ impl Arm {
     /// How much higher the point between the pads is than where the motors are sent, in metres.
     pub fn lag_m(&self, joint_positions_rad: &[f64]) -> f64 {
         grip(&self.pose(joint_positions_rad)).z - grip(&self.now).z
+    }
+
+    /// The point between the pads where the motors are sent now.
+    pub fn sent(&self) -> Vec3 {
+        grip(&self.now)
     }
 
     /// Which finger a link is, left first.

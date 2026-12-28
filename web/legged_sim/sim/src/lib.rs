@@ -258,10 +258,14 @@ impl LeggedSim {
         self.sim.stand_up().map_err(js)
     }
 
-    /// What your own gait is told once ([`own::about`]), as JSON.
+    /// What your own program is told once ([`own::about`], and [`arm::about`] if it carries the arm), as JSON.
     #[wasm_bindgen(js_name = ownInfo)]
     pub fn own_info(&self) -> String {
-        own::about(self.sim.plant().quadruped()).to_string()
+        let mut about = own::about(self.sim.plant().quadruped());
+        if self.sim.has_arm() {
+            about["arm"] = arm::about();
+        }
+        about.to_string()
     }
 
     /// See [`Sim::get_up`].
@@ -308,8 +312,8 @@ impl LeggedSim {
 
     /// See [`Sim::set_own_nav`].
     #[wasm_bindgen(js_name = setOwnNav)]
-    pub fn set_own_nav(&mut self, own: bool) -> bool {
-        self.sim.set_own_nav(own)
+    pub fn set_own_nav(&mut self, own: bool, fetches: bool) -> bool {
+        self.sim.set_own_nav(own, fetches)
     }
 
     /// See [`Sim::own_nav_frame`]: `undefined`, or [`own_nav::Info`] as JSON; its IMU samples are

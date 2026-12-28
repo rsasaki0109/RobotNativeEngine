@@ -342,12 +342,12 @@ fn gives_up_on_a_place_without_a_way() {
 fn your_own_navigation_gets_every_reading_and_steers() {
     let mut sim = sim(Kind::House, 6.0);
     assert!(sim.own_nav_frame().is_none(), "the built-in one navigates");
-    assert!(sim.set_own_nav(true));
+    assert!(sim.set_own_nav(true, false));
     assert!(sim.own_nav_frame().is_none(), "nothing was measured yet");
     sim.step(50).unwrap();
     let (info, bytes, imu) = sim.own_nav_frame().unwrap();
     assert_eq!((info.task, info.goal, imu.len()), (Task::Idle, None, 50));
-    let shapes = info.arrays.clone().map(|array| array.shape);
+    let shapes: Vec<_> = info.arrays.iter().map(|array| &array.shape[..]).collect();
     assert_eq!(shapes[..4], [[50, 7], [50, 12], [50, 12], [50, 4]]);
     let points = shapes[4][0];
     assert!((3000..6700).contains(&points), "{points} points");
@@ -413,15 +413,15 @@ fn your_own_navigation_gets_every_reading_and_steers() {
     };
     assert!(sim.own_nav_reply(wrong).is_err());
     // The built-in one takes over again, and other courses have none.
-    assert!(sim.set_own_nav(false));
+    assert!(sim.set_own_nav(false, false));
     assert!(sim.own_nav_frame().is_none());
-    assert!(!self::sim(Kind::Flat, 0.0).set_own_nav(true));
+    assert!(!self::sim(Kind::Flat, 0.0).set_own_nav(true, false));
 }
 
 #[test]
 fn your_own_navigation_stays_in_charge_after_a_fall() {
     let mut sim = sim(Kind::House, 6.0);
-    sim.set_own_nav(true);
+    sim.set_own_nav(true, false);
     sim.push([0.0, 80.0]);
     sim.step(1500).unwrap();
     assert_eq!(sim.status().unwrap().phase, Phase::Fallen);
@@ -777,7 +777,7 @@ fn it_is_never_set_on_its_feet_in_a_wall() {
 #[test]
 fn your_own_navigation_knows_the_whole_round() {
     let mut sim = sim(Kind::House, 6.0);
-    sim.set_own_nav(true);
+    sim.set_own_nav(true, false);
     sim.step(50).unwrap();
     let start = sim.status().unwrap().nav.unwrap();
     assert!(sim.go_round(&[[-6.0, 0.0], [-2.5, -3.0]], 0.5));
@@ -1013,7 +1013,7 @@ fn fetch_it(
             let is = sim.things().nth(index).unwrap().1;
             return (errand, is.position_m, is.rotation * Vec3::Z);
         }
-        if falls == Some(errand.stage) {
+        if falls.is_some() && falls == errand.stage {
             falls = None;
             sim.throw_down(3).unwrap();
         }
@@ -1083,7 +1083,7 @@ fn says_when_there_is_nothing_to_fetch_and_leaves_an_errand_when_told_to() {
     assert!(sim.status().unwrap().arm.unwrap().fetch.is_none());
     // Only with the arm, and only where it navigates itself.
     assert!(!self::sim(Kind::House, 6.0).fetch([-6.0, 2.0], None, 0.5));
-    assert!(sim.set_own_nav(true));
+    assert!(sim.set_own_nav(true, false));
     assert!(!sim.fetch([-6.0, 2.0], None, 0.5));
 }
 
@@ -1131,4 +1131,75 @@ fn own_gait_has_the_legs_only_and_the_arm_stays_folded() {
     assert!(!sim.fetch([-6.0, 2.0], None, 0.5));
     assert_eq!(sim.status().unwrap().phase, Phase::Up);
     assert!((hand(&mut sim) - before).length() < 0.03);
+}
+
+#[test]
+fn your_own_program_gets_the_errand_again_after_a_fall_and_keeps_its_grip() {
+    let mut sim = house_with_arm(1);
+    assert!(sim.set_own_nav(true, false));
+    assert!(
+        !sim.fetch([-6.0, 2.0], None, 0.5),
+        "it does not take the task"
+    );
+    assert!(sim.set_own_nav(true, true));
+    assert!(sim.fetch([-6.0, 2.0], Some([-7.0, 0.0]), 0.5));
+    sim.step(50).unwrap();
+    let (first, ..) = sim.own_nav_frame().unwrap();
+    assert_eq!(first.task, Task::Fetch);
+    let from_start = |at: Option<[f64; 2]>, x: f64, y: f64| {
+        let [is_x, is_y] = at.unwrap();
+        (is_x - x + course::START_X_M).hypot(is_y - y) < 0.1
+    };
+    assert!(from_start(first.goal, -6.0, 2.0) && from_start(first.to, -7.0, 0.0));
+    // The hand keeps to its place while the body turns away under it.
+    let at = [0.42, 0.0, -0.05];
+    let reply = |command, hand, gripper| own_nav::Reply {
+        command,
+        hand,
+        gripper: Some(gripper),
+        ..own_nav::Reply::default()
+    };
+    let grip = |sim: &Sim| {
+        let base = sim.plant().base_state();
+        let frames = sim.poses().unwrap();
+        let hand = frames.chunks(7).nth(17 + 5).unwrap();
+        (
+            base,
+            Vec3::new(hand[0].into(), hand[1].into(), hand[2].into()),
+        )
+    };
+    sim.own_nav_reply(reply(None, Some(at), own_nav::Gripper::Open))
+        .unwrap();
+    sim.step(700).unwrap();
+    let (before, held_at) = grip(&sim);
+    sim.own_nav_frame().unwrap();
+    sim.own_nav_reply(reply(Some([0.0, 0.0, 0.3]), None, own_nav::Gripper::Close))
+        .unwrap();
+    sim.step(600).unwrap();
+    let (after, still_at) = grip(&sim);
+    assert!((after.heading_rad() - before.heading_rad()).abs() > 0.15);
+    assert!((still_at - held_at).length() < 0.05, "{held_at} {still_at}");
+    let (info, ..) = sim.own_nav_frame().unwrap();
+    let arm = info.arm.unwrap();
+    assert!(arm.reachable && arm.gap_m < 0.01, "{arm:?}");
+
+    for falls in 1..=3 {
+        sim.throw_down(falls).unwrap();
+        assert!(sim.own_nav_frame().is_none());
+        while sim.status().unwrap().phase != Phase::Up {
+            sim.step(50).unwrap();
+        }
+        sim.step(50).unwrap();
+        let (info, ..) = sim.own_nav_frame().unwrap();
+        assert_eq!(info.resets as u64, falls);
+        if falls < 3 {
+            assert_eq!((info.task, info.goal), (Task::Fetch, first.goal));
+            assert!(info.task_id > first.task_id);
+        } else {
+            assert_eq!(info.task, Task::Idle);
+        }
+    }
+    let errand = sim.status().unwrap().arm.unwrap().fetch.unwrap();
+    assert_eq!(errand.outcome, Some(fetch::Outcome::Fell));
+    assert!(errand.took_s.is_some());
 }
