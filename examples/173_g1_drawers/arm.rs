@@ -206,6 +206,8 @@ pub(crate) struct Arm {
     /// it hangs down.
     ready: Vec<f64>,
     is_hanging: bool,
+    /// It stands where it works. Until then it stands straight, to walk well.
+    pub(crate) is_at_work: bool,
     /// The hand's motions under way.
     motion: Option<Motion>,
     /// Largest distance of the asked hand from the wanted one, in meters.
@@ -509,6 +511,7 @@ impl Arm {
             lean: 0.0,
             ready: Vec::new(),
             is_hanging: false,
+            is_at_work: false,
             motion: None,
             missed_m: 0.0,
             adrift: Transform3::default(),
@@ -1003,7 +1006,11 @@ impl Arm {
     /// leg would be stretched, and then it cannot keep the balance.
     fn stoop(&mut self, hand_m: f64) {
         let [from, to] = STOOPS_M;
-        let part = ((from - hand_m) / (from - to)).clamp(0.0, 1.0);
+        let part = if self.is_at_work {
+            ((from - hand_m) / (from - to)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
         self.free[1].2 = Some(PELVIS_M - STOOP.1 * part);
         for (name, free) in LEGS.iter().zip(&mut self.free[BASE..]) {
             if name.contains("knee") {
