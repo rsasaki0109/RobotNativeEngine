@@ -5,7 +5,8 @@
 //! once, from the true pose, for all of them, so a replay compares settings in
 //! seconds; a run confirms one. `--live-matches` matches each scan from the
 //! localizer's own estimate instead, as a run does (minutes), and `--replay-log
-//! FILE` writes what each scan did to it.
+//! FILE` writes what each scan did to it. `--learnt-map` corrects the matches
+//! as in a run.
 
 use super::{build_localizer, Localizer, MapError, RunOptions, ScanWorld, CLAIM_CHI_SQUARE, DT_S};
 use crate::lidar3d;
@@ -429,7 +430,7 @@ fn replay(
                 }
                 let m = raw.map(|mut m| {
                     m.map_error = m.map_error.map(|e| scaled(e, wall_sigma_m));
-                    m
+                    super::passes::corrected(m)
                 });
                 let pose = localizer.pose();
                 if let Localizer::Hybrid(h) = &mut localizer {
