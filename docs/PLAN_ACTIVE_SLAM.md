@@ -2778,6 +2778,22 @@ the last two flights at 3 m/s): the faster flight costs it nothing. No
 collision, and all 10 revisits met another drone. Led along the first
 flight's paths, the simulated camera sees the same within 0.1 points.
 
+**Looking around on the way to a revisit: no** (2026-12-28). A drone due for
+a revisit flies straight to the other drone's view. Letting it first take a
+good unseen view, if the way through it to the revisit is little longer, 12
+simulated pairs each against the city's settings (seen 74.2%, 0.13 m):
+
+| a view on the way | seen at 200 s | when explored | error after the joint solve |
+| --- | --- | --- | --- |
+| once due, up to 60 m late | +2.0 +- 0.6 | +1.4 +- 1.0 | 0.14 m, worse in 9 of 12 |
+| the same, only the best views | +0.1 +- 0.3 | +0.3 +- 0.5 | 0.13 m |
+| from 80 m before due, up to 40 m late | +0.5 +- 0.7 | +1.2 +- 1.1 | 0.14 m, worse in 9 of 12 |
+| from 80 m before due, never late | +0.8 +- 0.9 | -0.3 +- 1.3 | 0.13 m |
+
+What the first gains it takes from the map: it is the later revisit again.
+The best of four with a gain this small may be chance too, and full flights
+differ by more than that. Nothing is changed.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
