@@ -4,7 +4,7 @@ A browser page, on Pages at
 <https://rsasaki0109.github.io/RobotNativeEngine/legged_sim/>, with a Unitree
 Go2 on slopes, steps, stairs and bumps. It walks with RNE's feedback trot in
 RNE's own contact physics. You drive it, push it, change its gait and the
-ground, and see where it falls. In the house it finds its own way with a LiDAR.
+ground, and see where it falls. In a house and on a field without walls it finds its own way with a LiDAR.
 Or your own program walks it or finds the way, from its sensors alone. Nothing is installed or downloaded at run time.
 
 ## What runs
@@ -34,7 +34,9 @@ about 0.3 s.
 - **Courses** (`sim/src/course.rs`): 20 × 8 m height fields, sampled every 4 cm,
   so a riser slopes over 4 cm. The robot starts 15 m from the finish. The bumps
   have 20 shapes to choose from. The house has rooms on two floors, joined by five
-  stairs and by a ramp, and boxes that stand elsewhere for each of 20 seeds.
+  stairs and by a ramp, and boxes that stand elsewhere for each of 20 seeds. The field has a bank and a
+  gully right across it with sides of 45°, each with one gentle way of 8 to 20° (the level), ten rocks, five trees, bumps of 5 cm and
+  a low hedge around it. Its seed moves all but the hedge.
 - **Falls:** it has fallen when it leans more than 57° or its body is less than
   12 cm above the ground. Its joints then go limp until you let it [get up](#getting-up).
 
@@ -107,8 +109,8 @@ that can end near the feet are cast.
 
 ## Finding its own way
 
-In the house, click the floor or the map and the robot walks there, or let it go to the
-far room upstairs. Click several places and it goes on a round, see [below](#a-round-and-falls). Nobody tells it where it is or what the house looks like.
+In the house and on the field, click the ground or the map and the robot walks there, or let it go to the
+far room upstairs or beyond the bank and the gully. Click several places and it goes on a round, see [below](#a-round-and-falls). Nobody tells it where it is or what the house looks like.
 
 - **Sensors** (`sim/src/lidar.rs`): a Livox Mid-360's scan pattern from `rne_sensor`, on the back
   and tilted 25° forward to see the ground ahead of the feet. A third of the sensor's points
@@ -147,6 +149,32 @@ It stopped 11 to 28 cm from the goal on average, mostly by the error of its posi
 navigation steers that one instead. The simulation runs 3 to 5 times as fast as real time
 here in Node, against about 25 to 30 times on the other courses.
 
+### Without walls
+
+On the field there is next to nothing at the height of the walls it matches in the house. When it sees walls in fewer than a quarter
+of the directions, it goes by the ground instead (`sim/src/ground.rs`):
+
+- **Where it is:** each frame of points is laid on the map of heights it has made so far, which tells the position wherever the ground
+  is not flat. The fit moves only a part of the way each time and is held to the odometry. While the robot stands, the gyro's
+  bias is measured.
+- **The way:** slopes of more than 23° are closed to it, steep ones cost more, and so do edges behind which the ground is not seen. So it looks
+  for the gentle ways. On slopes it goes at most 0.5 m/s.
+
+From the start to beyond the bank and the gully, 32 seeds each:
+
+| Gentle ways | Arrived within 50 cm without a fall, 0.5 · 1 m/s | Mean time | Mean error of its position |
+| --- | --- | --- | --- |
+| 8° | 32/32 · 32/32 | 40 · 33 s | 5 cm |
+| 14° | 30/32 · 31/32 | 48 · 44 s | 5 cm |
+| 20° | 31/32 · 31/32 | 55 · 51 s | 5 cm |
+
+In two of the five runs that failed it fell, in the other three it stopped 61 to 64 cm from the goal.
+
+After a fall it walks down first if it stands on a steep side, turns back to where it was heading, and searches the
+pose at which the ground, and the sides of rocks, trees and the hedge, fit its map. This is harder than with walls. Sent there and back and pushed over twice on
+the way, it reached both places by its own reckoning in 84 of 96 runs. In the others it fell three times on the way to one of them. In 138 of those 168 arrivals it was within
+50 cm of the place, on average 33 cm from it, and at worst 2.1 m. Both places of a round were within 50 cm in 59 of the 96 runs.
+
 ### A round, and falls
 
 Places clicked one after the other are visited in that order (`sim/src/round.rs`), up to 20 of them; with **Clicks
@@ -156,7 +184,7 @@ add to the round** off, a click sends it straight there instead. The page lists 
 - When it falls it lies for two seconds, gets up and goes on. After three falls on the way to
   one place it leaves that one out.
 
-It slides up to a metre or two while it falls, and its legs cannot tell how far. The gyro still tells how it turned. So it
+In the house, it slides up to a metre or two while it falls, and its legs cannot tell how far. The gyro still tells how it turned. So it
 looks around for half a second and searches the pose around the place of the fall at which the walls fit its map
 best, takes the height from the flat ground there, and maps the nearest 1.5 m anew. After that it is as sure of its place
 as before the fall. It [gets up by itself](#getting-up); where it cannot, the simulator puts it on its feet where it lies, or up to 60 cm
@@ -214,7 +242,7 @@ real time.
 
 ## Your own navigation
 
-A program that says it takes the task `"goto"` navigates instead, in the house, and the
+A program that says it takes the task `"goto"` navigates instead, in the house and on the field, and the
 built-in gait walks it (`sim/src/own_nav.rs`):
 
 - **It gets**, every 0.1 s: the LiDAR's points, each with the moment it was measured; the IMU, the
@@ -302,17 +330,18 @@ says little. With seeds 6 to 17 as well, `trot_gait.py` climbs the stairs of 8 c
 
 ## Evaluate a navigation
 
-Sixteen tasks in the house, chosen on the page under **Evaluation**, or
+Twenty-one tasks, sixteen in the house and five on the field, chosen on the page under **Evaluation**, or
 
 ```bash
 node web/legged_sim/bench/run.mjs --nav --own ws://localhost:8765 --out results.json
 ```
 
-It goes to the hall, upstairs with stairs of 2 to 12 cm, upstairs at 1 m/s (the others are at 0.5), upstairs and
+In the house it goes to the hall, upstairs with stairs of 2 to 12 cm, upstairs at 1 m/s (the others are at 0.5), upstairs and
 back to the first room, to the hall, upstairs and back with three
 people walking around, to a place inside a solid block that cannot be reached, and on a round of three places: to the
-hall, upstairs and back to the first room, alone, among three people, and pushed over with 45 N·s about 8 and 45 s after the start. The seed moves the
-boxes, the start and the pushes, and changes the sensors' noise.
+hall, upstairs and back to the first room, alone, among three people, and pushed over with 45 N·s about 8 and 45 s after the start. On the field
+it goes beyond the bank and the gully, with gentle ways of 8, 14 and 20° and at 1 m/s, and there and back, pushed over about 12 and 57 s after the start. The seed moves the
+boxes, the rocks and the gentle ways, the start and the pushes, and changes the sensors' noise.
 
 - **Success:** it says it has arrived within 50 cm of each goal, by the truth, without a fall and
   without touching anyone. On a round it may fall and get up. For each goal it
@@ -342,9 +371,15 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 | round | 5/5 · 97.6 s · 0.25 m · 0.08 m | 5/5 · 97.8 s · 0.18 m · 0.05 m |
 | people-round | 5/5 · 121.9 s · 0.22 m · 0.07 m | 5/5 · 126.9 s · 0.21 m · 0.05 m |
 | pushed-round | 5/5 · 104.4 s · 0.23 m · 0.10 m | 5/5 · 104.1 s · 0.18 m · 0.11 m |
-| **All** | 80/80 · 59.9 s · 0.20 m · 0.08 m | 80/80 · 61.5 s · 0.23 m · 0.07 m |
+| field-8 | 5/5 · 38.2 s · 0.26 m · 0.13 m | 5/5 · 40.1 s · 0.12 m · 0.03 m |
+| field-14 | 3/5 · 38.7 s · 0.26 m · 0.11 m | 5/5 · 46.2 s · 0.15 m · 0.03 m |
+| field-20 | 1/5 · 44.2 s · 0.44 m · 0.20 m | 5/5 · 56.8 s · 0.17 m · 0.04 m |
+| field-fast | 3/5 · 23.8 s · 0.24 m · 0.10 m | 5/5 · 42.0 s · 0.14 m · 0.03 m |
+| pushed-field | 3/5 · 102.3 s · 0.26 m · 0.14 m | 4/5 · 103.1 s · 0.32 m · 0.24 m |
+| **All** | 95/105 · 58.1 s · 0.21 m · 0.09 m | 104/105 · 60.1 s · 0.22 m · 0.07 m |
 
-There is little between the two. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 52 of 52 other runs with people.
+In the house there is little between the two. On the field the example falls on the steep sides, as it goes by walls and does not mind a slope: one to improve on. RNE's failure
+is an arrival 70 cm from the goal after two falls. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 52 of 52 other runs with people.
 
 ## Limits
 
@@ -355,8 +390,8 @@ There is little between the two. With seeds 6 to 13 as well, both succeed in 24 
   `rne_locomotion`'s sphere contacts.
 - The body touches the ground at points and spheres on its collision shapes.
 - The robot does not touch itself. While it falls, and as it folds its legs after that, they may pass through each other.
-- After a fall it looks for itself within 2 m of where it fell. Moved further, it would not find itself.
-- Navigation expects walls above everything it walks on. It takes someone who has not moved since it
+- After a fall it looks for itself within 2 m of where it fell, or 3 m where there are no walls. Moved further, it would not find itself.
+- Navigation expects walls above everything it walks on, or ground that is not flat: on a flat field without anything on it only the odometry is left. People walk in the house only. It takes someone who has not moved since it
   first saw them for a part of the house until they walk on, and people beyond 6 m are not told apart.
 - People keep to their routes and do not step aside.
 

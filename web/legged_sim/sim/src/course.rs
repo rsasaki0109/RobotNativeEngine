@@ -38,17 +38,21 @@ pub enum Kind {
     Stairs,
     /// Rooms on two floors, joined by five stairs and by a ramp; the level is one riser in cm.
     House,
+    /// A field without walls: a bank and a gully across it, each with one gentle way over, rocks and
+    /// trees. The level is the steepness of the gentle ways in degrees.
+    Field,
 }
 
 impl Kind {
     /// Every kind, in the order the page lists them.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Flat,
         Self::Rough,
         Self::Slope,
         Self::Blocks,
         Self::Stairs,
         Self::House,
+        Self::Field,
     ];
 
     /// The lowest, the usual and the highest level.
@@ -60,6 +64,16 @@ impl Kind {
             Self::Blocks => [2.0, 4.0, 12.0],
             Self::Stairs => [2.0, 4.0, 12.0],
             Self::House => [2.0, 6.0, 12.0],
+            Self::Field => [8.0, 14.0, 20.0],
+        }
+    }
+
+    /// Where the walk ends on a course the robot has to find its way through.
+    pub fn goal_m(self) -> Option<[f64; 2]> {
+        match self {
+            Self::House => Some(HOUSE_GOAL_M),
+            Self::Field => Some(FIELD_GOAL_M),
+            _ => None,
         }
     }
 }
@@ -70,19 +84,25 @@ pub fn terrain(kind: Kind, level: f64, seed: u64) -> ColliderShape {
     let level = if level.is_finite() { level } else { usual }.clamp(lowest, highest);
     let columns = (SIZE_M[0] / CELL_M).round() as usize + 1;
     let rows = (SIZE_M[1] / CELL_M).round() as usize + 1;
-    let bumps = (kind == Kind::Rough).then(|| {
+    let bumps_m = match kind {
+        Kind::Rough => Some(level * 0.01),
+        Kind::Field => Some(FIELD_BUMPS_M),
+        _ => None,
+    };
+    let bumps = bumps_m.map(|amplitude_m| {
         FractalTerrain {
             size_x_m: SIZE_M[0],
             size_z_m: SIZE_M[1],
             columns: columns as u32,
             rows: rows as u32,
             frequency_per_m: 0.5,
-            amplitude_m: level * 0.01,
+            amplitude_m,
             ..FractalTerrain::default()
         }
         .heights_m(seed)
         .expect("the bumps are valid")
     });
+    let field = (kind == Kind::Field).then(|| Field::new(level, seed));
     let mut heights = vec![0.0; rows * columns];
     for column in 0..columns {
         let x = column as f64 * CELL_M - 0.5 * SIZE_M[0];
@@ -92,6 +112,9 @@ pub fn terrain(kind: Kind, level: f64, seed: u64) -> ColliderShape {
             let y = 0.5 * SIZE_M[1] - row as f64 * CELL_M;
             heights[index] = match &bumps {
                 _ if kind == Kind::House => house(level * 0.01, seed, x, y),
+                Some(bumps) if field.is_some() => field
+                    .as_ref()
+                    .map_or(0.0, |field| field.height_m(x, y, bumps[index])),
                 // Level ground at both ends.
                 Some(bumps) => {
                     bumps[index] * ((x + 7.0).min(FINISH_X_M - 0.5 - x) / 1.5).clamp(0.0, 1.0)
@@ -169,10 +192,121 @@ fn house(riser: f64, seed: u64, x: f64, y: f64) -> f64 {
     floor
 }
 
+/// Where the walk through [`Kind::Field`] ends: beyond the bank and the gully.
+pub const FIELD_GOAL_M: [f64; 2] = [7.5, 0.0];
+/// Bumps all over the field, in metres.
+const FIELD_BUMPS_M: f64 = 0.05;
+/// A hedge around the field: how thick, and how high above the ground.
+const HEDGE_M: [f64; 2] = [0.3, 0.6];
+/// The middles of the bank and of the gully, along x; how wide the bank's top and the gully's
+/// floor are, and how long the gentle way up or down is.
+const BANK_X_M: f64 = -3.0;
+const GULLY_X_M: f64 = 3.2;
+const FLAT_M: f64 = 0.8;
+const GENTLE_M: f64 = 2.0;
+/// Steepness of their sides everywhere else (rise over run).
+const STEEP: f64 = 1.0;
+/// Half the width of the gentle way, and over how much more its sides turn steep.
+const WAY_M: [f64; 2] = [0.9, 0.6];
+const ROCKS: usize = 10;
+const TREES: usize = 5;
+/// Radius and height of the trees, which are bare trunks.
+const TREE_M: [f64; 2] = [0.12, 2.0];
+
+/// What `seed` makes of [`Kind::Field`].
+struct Field {
+    /// Height of the bank, and depth of the gully.
+    rise_m: f64,
+    /// Where across the field the ways over the bank and through the gully are.
+    ways_y_m: [f64; 2],
+    /// Middle, radius and height of each rock.
+    rocks: Vec<[f64; 4]>,
+    trees: Vec<[f64; 2]>,
+}
+
+impl Field {
+    fn new(level: f64, seed: u64) -> Self {
+        let mut chance = SplitMix64(seed ^ 0x4649_454c_4400_0001);
+        let mut within = |least: f64, most: f64| least + (most - least) * chance.uniform();
+        // On opposite sides, so that the way winds.
+        let side = if within(-1.0, 1.0) < 0.0 { -1.0 } else { 1.0 };
+        let ways_y_m = [side * within(1.0, 2.4), -side * within(1.0, 2.4)];
+        let mut things: Vec<[f64; 4]> = Vec::new();
+        while things.len() < ROCKS + TREES {
+            let rock = things.len() < ROCKS;
+            let (radius, height) = if rock {
+                (within(0.2, 0.45), within(0.2, 0.5))
+            } else {
+                (TREE_M[0], TREE_M[1])
+            };
+            let (x, y) = (within(-7.0, 8.0), within(-3.4, 3.4));
+            // Room at both ends and on the ways, and to pass between any two.
+            let ends = [[START_X_M, 0.0], FIELD_GOAL_M];
+            let clear = ends
+                .iter()
+                .all(|end| (x - end[0]).hypot(y - end[1]) > 1.2 + radius)
+                && [BANK_X_M, GULLY_X_M]
+                    .iter()
+                    .zip(ways_y_m)
+                    .all(|(way_x, way_y)| {
+                        (x - way_x).abs() > 0.5 * FLAT_M + GENTLE_M + 0.6
+                            || (y - way_y).abs() > 1.3 + radius
+                    })
+                && things.iter().all(|[other_x, other_y, other, _]| {
+                    (x - other_x).hypot(y - other_y) > radius + other + 0.9
+                });
+            if clear {
+                things.push([x, y, radius, height]);
+            }
+        }
+        let trees = things.split_off(ROCKS).into_iter().map(|[x, y, ..]| [x, y]);
+        Self {
+            rise_m: GENTLE_M * level.to_radians().tan(),
+            ways_y_m,
+            trees: trees.collect(),
+            rocks: things,
+        }
+    }
+
+    /// Height at (`x`, `y`), with `bump` metres of the bumps there.
+    fn height_m(&self, x: f64, y: f64, bump: f64) -> f64 {
+        // How much of the bank or the gully there is, from 0 to 1.
+        let part = |middle: f64, way_y: f64| {
+            let beside = (((y - way_y).abs() - WAY_M[0]) / WAY_M[1]).clamp(0.0, 1.0);
+            let steep_m = self.rise_m / STEEP;
+            let side_m = GENTLE_M + (steep_m - GENTLE_M) * beside;
+            (1.0 - ((x - middle).abs() - 0.5 * FLAT_M) / side_m).clamp(0.0, 1.0)
+        };
+        let [over, through] = self.ways_y_m;
+        let shape = part(BANK_X_M, over) - part(GULLY_X_M, through);
+        // Level where the robot stands at the start.
+        let from_start = (x - START_X_M).hypot(y);
+        let mut height = self.rise_m * shape + bump * ((from_start - 0.7) / 1.5).clamp(0.0, 1.0);
+        for [rock_x, rock_y, radius, rock] in &self.rocks {
+            let off = (x - rock_x).hypot(y - rock_y) / radius;
+            if off < 1.0 {
+                height += rock * (1.0 - off * off).sqrt();
+            }
+        }
+        if self
+            .trees
+            .iter()
+            .any(|[tree_x, tree_y]| (x - tree_x).hypot(y - tree_y) < TREE_M[0])
+        {
+            height += TREE_M[1];
+        }
+        let edge = (0.5 * SIZE_M[0] - x.abs()).min(0.5 * SIZE_M[1] - y.abs());
+        if edge <= HEDGE_M[0] {
+            height += HEDGE_M[1];
+        }
+        height
+    }
+}
+
 /// Height at `x` of the courses that are the same all the way across.
 fn profile(kind: Kind, level: f64, x: f64) -> f64 {
     match kind {
-        Kind::Flat | Kind::Rough | Kind::House => 0.0,
+        Kind::Flat | Kind::Rough | Kind::House | Kind::Field => 0.0,
         Kind::Slope => (4.0f64).min(5.0 - x.abs()).max(0.0) * level.to_radians().tan(),
         Kind::Blocks => {
             // Tops 1.6 m long every 2.8 m, from x = -5.4 to 4.6.

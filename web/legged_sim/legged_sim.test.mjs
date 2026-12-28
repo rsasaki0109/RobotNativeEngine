@@ -27,7 +27,8 @@ if (built) {
 
 test('the module walks a course as the page runs it', { skip: !built }, () => {
   const about = JSON.parse(api.about());
-  assert.deepEqual(about.courses.map((c) => c.name), ['flat', 'rough', 'slope', 'blocks', 'stairs', 'house']);
+  assert.deepEqual(about.courses.map((c) => c.name), ['flat', 'rough', 'slope', 'blocks', 'stairs', 'house', 'field']);
+  assert.deepEqual(about.courses.map((c) => c.goal_m !== null), [false, false, false, false, false, true, true]);
   const sim = new api.LeggedSim(JSON.stringify({ course: 'stairs', level: 4 }));
   const heights = sim.heights();
   assert.equal(heights.length % sim.columns(), 0);
@@ -58,13 +59,14 @@ test('the page is a module without mistakes that show when it is loaded', () => 
 
 test('the module shows the page what navigation sees and plans', { skip: !built }, () => {
   const about = JSON.parse(api.about());
+  const goal = about.courses.find((c) => c.name === 'house').goal_m;
   const sim = new api.LeggedSim(JSON.stringify({ course: 'house', level: 6 }));
   assert.ok(Math.abs(Math.max(...sim.heights()) - about.wall_m) < 1e-6);
-  assert.ok(sim.goTo(...about.house_goal_m, 0.5));
+  assert.ok(sim.goTo(...goal, 0.5));
   sim.step(2500);
   const { nav } = JSON.parse(sim.status());
   assert.equal(nav.state, 'walking');
-  assert.ok(Math.hypot(nav.goal[0] - about.house_goal_m[0], nav.goal[1] - about.house_goal_m[1]) < 1e-9);
+  assert.ok(Math.hypot(nav.goal[0] - goal[0], nav.goal[1] - goal[1]) < 1e-9);
   assert.ok(nav.error_m < 0.3);
   const origin = sim.navOrigin();
   assert.ok(Math.abs(origin[0] - about.start_x_m) < 0.05 && Math.abs(origin[1]) < 0.05);
@@ -170,7 +172,7 @@ test('lidar_nav.py finds its way upstairs over the bridge', { skip: !built || !h
     assert.ok(among.success && among.person_bumps === 0, JSON.stringify(among));
     assert.ok(run.time_s < 50 && run.goal_error_m < 0.5 && run.position_error_m > 0.001 && run.position_error_m < 0.25, JSON.stringify(run));
     await assert.rejects(evaluate({ task: task('fast'), own: true }, { url, WebSocketImpl: WebSocket }), /is a navigation, and these tasks are for a gait/);
-    await assert.rejects(walkOwn(url, { course: 'flat' }, 0.5, () => true), /only the house has a LiDAR/);
+    await assert.rejects(walkOwn(url, { course: 'flat' }, 0.5, () => true), /only the house and the field/);
   });
 });
 
@@ -235,6 +237,11 @@ test('lidar_nav.py finds itself again after it was pushed over', { skip: !built 
     const run = await evaluate({ task: navTask('pushed-round'), own: true }, { url, WebSocketImpl: WebSocket });
     assert.ok(run.success && run.falls >= 1 && run.position_error_m < 0.3, JSON.stringify(run));
   });
+});
+
+test('it crosses a field without walls', { skip: !built }, async () => {
+  const run = await evaluate({ task: navTask('field-14') });
+  assert.ok(run.success && run.falls === 0 && run.goal_error_m < 0.5 && run.position_error_m < 0.2, JSON.stringify(run));
 });
 
 test('people walk around in the house, and touching one fails a run', { skip: !built }, async () => {

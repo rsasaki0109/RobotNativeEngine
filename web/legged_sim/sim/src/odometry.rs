@@ -123,6 +123,19 @@ impl Odometry {
         self.stood_s = [LANDING_S; 4];
     }
 
+    /// How much of the gyro's turn about the vertical it already takes for its bias.
+    pub fn allowed_turn_rad_s(&self) -> f64 {
+        (self.attitude * self.gyro_bias_rad_s).z
+    }
+
+    /// The ground rises by so much more per metre ahead and to the left than it seemed: the body leans
+    /// otherwise.
+    pub fn lean(&mut self, ahead: f64, left: f64) {
+        let heading = Quat::from_rotation_z(self.pose().yaw_rad);
+        let turn = heading * Vec3::new(left, -ahead, 0.0);
+        self.attitude = (Quat::from_scaled_axis(turn) * self.attitude).normalize();
+    }
+
     /// The body as the robot itself takes it to be, for a gait. The place and the heading are from the start.
     pub fn state(&self) -> BaseState {
         BaseState {
