@@ -21,6 +21,11 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Changed
 
+- Migration: `rne_slam::HybridLocalizerConfig` has three new public fields,
+  `gnss_reanchor_check_while_lost`, `lidar_unmapped_min_explained` and
+  `lidar_init_min_explained`, all off by default. Rust code that lists every field
+  of the struct has to add them or end with `..Default::default()`. Saved
+  configurations still load.
 - G1 drawers (example 173): the robot works with both hands. The left one opens a drawer and stays at its bar while the
   right one takes the roll, and changes drawers while the right one holds it, so the roll no longer goes by way of the
   table and the errand takes about 31 s instead of 41 s. It looks where it stands halfway, and a foot in the air may land
