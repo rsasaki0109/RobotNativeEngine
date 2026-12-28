@@ -26,25 +26,31 @@ const PLAN_EVERY: u64 = 5;
 /// How far the push of the feet must pass the ball's foot for each m/s^2.
 const PUSH: f64 = 1.4 * ball::MASS_KG * RADIUS_M / WEIGHT_N;
 /// Where the feet like to stand, to the side of the ball's top, in radians.
-const OUT_RAD: f64 = 0.154;
+const OUT_RAD: f64 = 0.207;
 /// Least way of a landing foot from the ball's top to the side, and how far
 /// outward of its home and how far ahead and behind it may land.
-const NEAR_M: f64 = 0.036;
-const OUTWARD_M: f64 = 0.0825;
-const AHEAD_M: f64 = 0.10;
-/// Half the length and width of a sole that the plan uses.
-const HALF_SOLE_M: [f64; 2] = [0.06, 0.025];
+const NEAR_M: f64 = 0.05;
+const OUTWARD_M: f64 = 0.089;
+const AHEAD_M: f64 = 0.11;
+/// How far from the middle of a sole the plan lets the push go: behind and
+/// ahead, where the ankle's motor is soon at its limit, and to the sides.
+const SOLE_LENGTH_M: [f64; 2] = [0.056, 0.025];
+const SOLE_WIDTH_M: [f64; 2] = [0.0287; 2];
+/// How far the feet are turned outward, in radians.
+const TOES_RAD: f64 = 0.03;
+/// Least way between the middles of the soles, to the side, in a swing.
+const APART_M: f64 = 0.10;
 /// How far ahead of its home a foot lands, in steps' time of riding.
-const LEAD: f64 = 0.44;
+const LEAD: f64 = 0.40;
 /// A swinging foot is lifted, and led outward past the other.
-const LIFT_M: f64 = 0.04;
-const BOW_M: f64 = 0.027;
+const LIFT_M: f64 = 0.03;
+const BOW_M: f64 = 0.029;
 /// How fast a foot goes on down that should have landed.
 const SINKS_M_S: f64 = 0.2;
 /// How fast what the ball does not do of what it is asked to is learned, and
 /// the most of it.
-const LEARNS_S_INV: f64 = 1.9;
-const LEARNED_M_S2: f64 = 2.0;
+const LEARNS_S_INV: f64 = 1.18;
+const LEARNED_M_S2: f64 = 1.7;
 /// How a standing foot is kept from sliding on the ball, and on it.
 const SLIDING_S_INV: f64 = 40.0;
 const LIFTING_S_INV2: f64 = 200.0;
@@ -165,8 +171,13 @@ impl Rider {
         plant.displace(0, Vec3::Y * 5.0);
         plant.step_slack();
         let middle = Ball::see(&plant, ball).middle;
-        let feet = [-OUT_RAD, OUT_RAD]
-            .map(|out| on_ball(middle, Vec3::new(0.0, out.cos(), out.sin()), 0.0));
+        let feet = [-OUT_RAD, OUT_RAD].map(|out| {
+            on_ball(
+                middle,
+                Vec3::new(0.0, out.cos(), out.sin()),
+                -TOES_RAD * out.signum(),
+            )
+        });
         let com = middle + Vec3::Y * (RADIUS_M + TALL_M);
         let q = pose::stand(&plant.bodies[0], feet, com);
         let names = plant.bodies[0].joints.clone();
@@ -235,11 +246,15 @@ impl Rider {
         let lands_in = swing.map_or(0.0, |swing| (1.0 - swing.done) * swing.seconds);
         // Its heading is right in the middle of its time on the ball.
         let yaw = course.at(t + lands_in + 0.6 * STEP_S).yaw;
+        let toes = swing.map_or(
+            0.0,
+            |swing| if swing.foot == 0 { TOES_RAD } else { -TOES_RAD },
+        );
         let act = Act {
             roll: self.roll - self.drag,
             yaw: goal.yaw,
             turning: (course.at(t + 0.01).yaw - goal.yaw) / 0.01,
-            landing: on_ball(Vec3::ZERO, self.landing, yaw),
+            landing: on_ball(Vec3::ZERO, self.landing, yaw + toes),
             swing,
             loads: self.gait.loads(),
         };
@@ -299,7 +314,7 @@ impl Rider {
                 ease: GRAVITY_M_S2 / state.com.y,
                 share: height / state.com.y,
                 push: PUSH,
-                half_m: HALF_SOLE_M[line],
+                sole_m: [SOLE_LENGTH_M, SOLE_WIDTH_M][line],
                 reach_m: if across {
                     [out - NEAR_M, OUTWARD_M]
                 } else {
@@ -352,7 +367,8 @@ impl Rider {
         let round = Quat::from_rotation_arc(from.normalize(), to.sole.normalize());
         let round = round.to_scaled_axis();
         let outward = if swing.foot == 0 { -BOW_M } else { BOW_M };
-        let aside = Quat::from_rotation_y(act.yaw) * Vec3::Z * outward;
+        let out = Quat::from_rotation_y(act.yaw) * Vec3::Z * outward.signum();
+        let aside = out * outward.abs();
         let ease = |u: f64| u * u * u * (10.0 - 15.0 * u + 6.0 * u * u);
         let path = |u: f64| {
             let s = ease(u);
@@ -371,14 +387,19 @@ impl Rider {
         let down = -to.sole.normalize() * SINKS_M_S;
         let late = swing.late_s > 0.0;
         let turning = 30.0 * (u * (1.0 - u)).powi(2) / swing.seconds;
+        // Kept beside the foot that stands, whatever that does.
+        let place = ball.middle + path(u) + down * swing.late_s;
+        let other = &state.motions[body.link_index(FEET[1 - swing.foot])].world_transform;
+        let other = other.translation + other.rotation * SOLE_MIDDLE;
+        let short = (APART_M - (place - other).dot(out)).max(0.0);
         let reference = FrameReference {
-            position_m: ball.middle + path(u) + down * swing.late_s,
+            position_m: place + out * short,
             velocity_m_s: ball.velocity + if late { down } else { speed },
             acceleration_m_s2: act.roll + if late { Vec3::ZERO } else { bend },
             rotation: Quat::from_scaled_axis(turn * ease(u)) * from_turn,
             angular_velocity_rad_s: turn * turning,
         };
-        let (gain, weight) = (900.0, 1.0e3);
+        let (gain, weight) = (900.0, 2.5e3);
         let damping = 2.0 * f64::sqrt(gain);
         let link = body.link(name);
         FrameTask::track(link, SOLE_MIDDLE, motion, &reference, gain, damping, weight)
@@ -434,7 +455,7 @@ impl Rider {
             task: Some(SupportTask {
                 per_force: &per_force,
                 acceleration_m_s2: act.roll,
-                weight: 3.3e3,
+                weight: 4.8e3,
             }),
         };
         // The body falls away from the push of the feet.

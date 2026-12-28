@@ -203,25 +203,26 @@ wall; 60 vaults landed. Its pose and the goal come from the simulator.
 
 ![A Unitree G1 stands on a striped ball and rides it with quick steps along a winding line, through three gates and into a yellow circle; red arrows show where it is shoved](media/g1-ball.gif)
 
-*The G1 rides a ball that rolls freely: 65 cm across and 1.5 kg. It takes five
-steps a second, and the ball goes where the soles push it. Every 10 ms a planner
-looks 1.2 s ahead for how the ball is to roll and where the next foot is to land
-on it; a whole-body controller finds the torques at 500 Hz, and knows how the
-ball gives way under each foot. Nothing is learned. The way turns up to 45
-degrees to either side, at up to 0.4 m/s. Without shoves the ball stays within
-4 cm of the line; here the chest is shoved with 25 N on the way and 40 N in the
-circle, for 0.15 s each (the red arrows), and it still stops less than 1 cm from
-the middle. On 40 ways of random width and speed that played no part in tuning,
-with a shove of 10 to 30 N from any side, it arrived 38 times and fell twice,
-each time within a second of the shove. Standing on the ball it took 40 N from
-either side and 60 N from behind, but fell to 60 N from the side and 40 N from
-the front.
+*The G1 rides a ball that rolls freely: 65 cm across and 1.5 kg. It takes six
+to seven steps a second, and the ball goes where the soles push it. Every 10 ms
+a planner looks 1.2 s ahead for how the ball is to roll and where the next foot
+is to land on it; a whole-body controller finds the torques at 500 Hz, and knows
+how the ball gives way under each foot. Nothing is learned. The way turns up to
+45 degrees to either side, at up to 0.4 m/s. Without shoves the ball stays within
+5 cm of the line; here the chest is shoved with 25 N on the way and 40 N in the
+circle, for 0.15 s each (the red arrows). That throws it up to 20 cm off, and it
+ends 3 cm from the middle. On 40 ways of random width and speed that played no
+part in tuning, with a shove of 10 to 40 N from any side, it arrived 40 times.
+Stepping on the spot, shoved at eight moments of its steps, it always took 40 N
+from every side and 50 N from the front and from behind; to 50 N from the side
+it fell 4 times of 16, and to 60 N from the side always.
 What is simplified: the ball is rigid, so that a sole stands on it with its four
 corners; a moment of up to 10 Nm stands for the flat patch below a real ball that
 keeps it from turning on the spot. The robot gets its own state and the ball's
-from the simulator, and its links do not collide with each other: here the
-middles of its soles, 6 cm wide, stay 6 cm apart or more, but on some of the
-other ways a shove brought them within 5 cm, and nothing checks its shins.
+from the simulator. Its links do not collide with each other, but the room
+between its legs is measured, from the knees down, with rods as wide as they are:
+1 cm or more on all of those ways and for all shoves up to 40 N, while beyond
+that they may pass through each other. Its arms are not checked.
 [source](../examples/174_g1_ball/main.rs)*
 
 ![The official Unitree G1 completing a backflip in native RoboSim/Rapier dynamics and landing on its feet](media/unitree-g1-robosim-native-backflip.gif)

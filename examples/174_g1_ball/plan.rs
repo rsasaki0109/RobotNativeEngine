@@ -15,27 +15,27 @@ pub(crate) const KNOT_S: f64 = 0.03;
 /// body are from their goal, how fast they are against it, the ball's
 /// acceleration, how far a foot is from its home, and the push from the middle
 /// of the sole.
-const BALL: f64 = 52.0;
-const BODY: f64 = 35.0;
-const BALL_SPEED: f64 = 7.4;
-const BODY_SPEED: f64 = 4.2;
-const ROLL: f64 = 0.014;
-const HOME: f64 = 6.4;
-const MIDDLE: f64 = 20.0;
+const BALL: f64 = 16.0;
+const BODY: f64 = 15.0;
+const BALL_SPEED: f64 = 9.9;
+const BODY_SPEED: f64 = 7.6;
+const ROLL: f64 = 0.0098;
+const HOME: f64 = 2.1;
+const MIDDLE: f64 = 17.0;
 /// The first four of them, for the last knot, are so many times as much.
 const LAST: f64 = 10.0;
 /// Weights of the squares by which limits are passed. A plan always exists
 /// this way, and when the robot is thrown far off it is still a good one.
-const ON_SOLE: f64 = 1.2e3;
-const IN_REACH: f64 = 1.0e3;
-const CLEAR: f64 = 6.0e3;
+const ON_SOLE: f64 = 1.05e3;
+const IN_REACH: f64 = 850.0;
+const CLEAR: f64 = 1.07e4;
 const ROLL_LIMIT: f64 = 1.0e3;
 /// Most acceleration of the ball.
 const ROLL_M_S2: f64 = 25.0;
 /// Accelerations are large against ways; the solver ties them so much looser.
 const ROLL_SCALE: f64 = 0.01;
 /// The way toward the middle of the other foot that must stay free.
-const CLEAR_M: f64 = 0.087;
+const CLEAR_M: f64 = 0.101;
 /// How hard the solver ties the limits to the rest, and how often it goes
 /// between the two.
 const TIE: f64 = 250.0;
@@ -74,8 +74,8 @@ pub(crate) struct Line {
     pub(crate) share: f64,
     /// How far the push must pass the ball's foot for each m/s^2 of the ball.
     pub(crate) push: f64,
-    /// Half the length of a sole that may be used.
-    pub(crate) half_m: f64,
+    /// How far from the middle of a sole the push may be, behind and ahead.
+    pub(crate) sole_m: [f64; 2],
     /// How far off its home a foot may land, inward and outward.
     pub(crate) reach_m: [f64; 2],
     /// Whether the feet stand beside each other along this line, foot 0 before
@@ -270,7 +270,7 @@ pub(crate) fn plan(
             [i] => {
                 let off = push.plus(-1.0, &feet.place(i, k));
                 costs.push((off.clone(), MIDDLE));
-                limits.push((off, -line.half_m, line.half_m, ON_SOLE));
+                limits.push((off, -line.sole_m[0], line.sole_m[1], ON_SOLE));
             }
             [i, j] => {
                 let first_is_0 = stands[i].foot < stands[j].foot;
@@ -281,10 +281,10 @@ pub(crate) fn plan(
                 if line.beside {
                     let from_one = push.plus(-1.0, &one);
                     let from_other = push.plus(-1.0, &other);
-                    limits.push((from_one, -line.half_m, f64::INFINITY, ON_SOLE));
-                    limits.push((from_other, f64::NEG_INFINITY, line.half_m, ON_SOLE));
+                    limits.push((from_one, -line.sole_m[0], f64::INFINITY, ON_SOLE));
+                    limits.push((from_other, f64::NEG_INFINITY, line.sole_m[1], ON_SOLE));
                 } else {
-                    limits.push((off, -line.half_m, line.half_m, ON_SOLE));
+                    limits.push((off, -line.sole_m[0], line.sole_m[1], ON_SOLE));
                 }
             }
             _ => {}
@@ -424,7 +424,7 @@ mod tests {
             ease: 7.6,
             share: 0.5,
             push: 0.002,
-            half_m: 0.06,
+            sole_m: [0.06; 2],
             reach_m: [0.1; 2],
             beside: false,
         };

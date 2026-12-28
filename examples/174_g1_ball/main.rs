@@ -11,7 +11,8 @@
 //! shoved, which it is not told.
 //!
 //! `--trials COUNT` rides that many ways of random shape and speed with random
-//! shoves, from `--seed`, and counts how they end. `--film` writes frames to
+//! shoves, from `--seed`, and counts how they end. `--stand` shoves it on the
+//! spot from every side. `--film` writes frames to
 //! `target/g1-ball/film` and `--gif` the demo GIF.
 //!
 //! The ball is rigid. That a real one is flat where it is stood on, and does
@@ -21,13 +22,14 @@ mod ball;
 mod course;
 mod film;
 mod gait;
+mod legs;
 mod plan;
 mod pose;
 mod rider;
 
 use course::Course;
 use g1_parkour::plant::CONTROL_HZ;
-use g1_parkour::walk::{soles, FEET};
+use g1_parkour::walk::FEET;
 use g1_sees_and_jumps::trial::every;
 use rider::Rider;
 use rne_core::DeterministicRng;
@@ -39,7 +41,7 @@ use std::process::ExitCode;
 const STEPS_FROM_S: f64 = 1.0;
 const RIDES_FROM_S: f64 = 2.5;
 /// How long it goes on when it has arrived.
-const HOLDS_S: f64 = 4.0;
+const HOLDS_S: f64 = 5.0;
 /// How long a shove lasts.
 const SHOVE_S: f64 = 0.15;
 /// Lower than this over the ball's middle, the body has fallen.
@@ -65,8 +67,8 @@ struct Report {
     /// it was from the circle's middle at the end.
     astray_m: f64,
     off_m: f64,
-    /// Least way between the middles of the soles, to the side.
-    feet_apart_m: f64,
+    /// Least room between the legs; below zero if they went through each other.
+    legs_room_m: f64,
 }
 
 /// Rides a course; `film` records it.
@@ -86,7 +88,7 @@ fn ride(course: &Course, shoves: &[Shove], mut film: Option<&mut film::Recorder>
     };
     let others: Vec<&str> = others.iter().map(String::as_str).collect();
     let mut report = Report {
-        feet_apart_m: f64::INFINITY,
+        legs_room_m: f64::INFINITY,
         ..Report::default()
     };
     let end = ((course.end_s + HOLDS_S) * CONTROL_HZ) as u64;
@@ -115,9 +117,8 @@ fn ride(course: &Course, shoves: &[Shove], mut film: Option<&mut film::Recorder>
         let goal = course.at(t);
         report.off_m = ((ball.middle - goal.ball) * Vec3::new(1.0, 0.0, 1.0)).length();
         report.astray_m = report.astray_m.max(report.off_m);
-        let [one, other] = soles(&rider.plant.bodies[0], &state);
-        let aside = Quat::from_rotation_y(goal.yaw) * Vec3::Z;
-        report.feet_apart_m = report.feet_apart_m.min((other - one).dot(aside));
+        let room = legs::room(&rider.plant.bodies[0], &state);
+        report.legs_room_m = report.legs_room_m.min(room);
     }
     report
 }
@@ -140,7 +141,7 @@ fn random(seed: u64) -> (Course, Vec<Shove>) {
     let course = Course::new(RIDES_FROM_S, 4.2, aside, dice.uniform_f64(0.25, 0.4));
     let at_s = dice.uniform_f64(course.begin_s, course.end_s);
     let toward = Quat::from_rotation_y(dice.uniform_f64(0.0, std::f64::consts::TAU)) * Vec3::X;
-    let force_n = toward * dice.uniform_f64(10.0, 30.0);
+    let force_n = toward * dice.uniform_f64(10.0, 40.0);
     (course, vec![Shove { at_s, force_n }])
 }
 
@@ -151,12 +152,12 @@ fn tell(name: &str, course: &Course, report: &Report) {
         _ => "arrived",
     };
     println!(
-        "{name}: {end} after {:.1} of {:.1} s; at most {:.0} mm off the way, {:.0} at the end; feet {:.0} mm apart at least",
+        "{name}: {end} after {:.1} of {:.1} s; at most {:.0} mm off the way, {:.0} at the end; legs {:.0} mm apart at least",
         report.seconds,
         course.end_s + HOLDS_S,
         1000.0 * report.astray_m,
         1000.0 * report.off_m,
-        1000.0 * report.feet_apart_m,
+        1000.0 * report.legs_room_m,
     );
 }
 
@@ -168,6 +169,37 @@ fn trials(seed: u64, count: usize) -> Vec<Report> {
         tell(&name, &course, &report);
         report
     })
+}
+
+/// Shoves a robot that steps on the spot, from every side at several moments of
+/// its steps, and tells how often it stays on the ball.
+fn stand_shoves(newtons: &[f64]) {
+    const SIDES: [(&str, Vec3); 4] = [
+        ("from behind", Vec3::X),
+        ("from the front", Vec3::NEG_X),
+        ("from its left", Vec3::Z),
+        ("from its right", Vec3::NEG_Z),
+    ];
+    const MOMENTS: usize = 8;
+    let count = newtons.len() * SIDES.len() * MOMENTS;
+    let reports = every(count, |k| {
+        let force_n = SIDES[k / MOMENTS % SIDES.len()].1 * newtons[k / MOMENTS / SIDES.len()];
+        // Two steps, in parts.
+        let at_s = 3.0 + 2.0 * gait::STEP_S * (k % MOMENTS) as f64 / MOMENTS as f64;
+        ride(&Course::spot(3.0), &[Shove { at_s, force_n }], None)
+    });
+    for (k, reports) in reports.chunks(MOMENTS).enumerate() {
+        let stood = reports.iter().filter(|report| !report.fell);
+        let room = stood.clone().map(|report| report.legs_room_m);
+        println!(
+            "{:.0} N {}: stood {} of {MOMENTS}, at most {:.0} mm off, legs {:.0} mm apart at least",
+            newtons[k / SIDES.len()],
+            SIDES[k % SIDES.len()].0,
+            stood.clone().count(),
+            1000.0 * stood.map(|report| report.astray_m).fold(0.0, f64::max),
+            1000.0 * room.fold(f64::INFINITY, f64::min),
+        );
+    }
 }
 
 fn flag(name: &str) -> bool {
@@ -187,6 +219,10 @@ fn main() -> ExitCode {
         let good = |report: &&Report| !report.fell && !report.bumped;
         let good = reports.iter().filter(good).count();
         println!("{good} of {count} rides arrived");
+        return ExitCode::SUCCESS;
+    }
+    if flag("--stand") {
+        stand_shoves(&[30.0, 40.0, 50.0, 60.0]);
         return ExitCode::SUCCESS;
     }
     let (course, shoves) = shown();
@@ -219,6 +255,6 @@ mod tests {
         let report = &reports[0];
         assert!(!report.fell && !report.bumped, "{report:?}");
         assert!(report.off_m < 0.05, "{report:?}");
-        assert!(report.feet_apart_m > 0.05, "{report:?}");
+        assert!(report.legs_room_m > 0.0, "{report:?}");
     }
 }

@@ -119,6 +119,18 @@ fn it_navigates_to_another_room_on_its_own_map() {
 }
 
 #[test]
+fn it_drives_off_from_close_beside_a_box() {
+    // The cardboard box is right behind it, and the kitchen through the doorway to its left.
+    for (x, y, yaw) in [(7.0, 2.9, 0.4), (6.96, 2.96, 0.17)] {
+        let mut sim = household(7, [x, y, yaw]);
+        sim.go_to(7.35, 4.5, None);
+        let state = run_task(&mut sim, 30.0);
+        assert_eq!(state, NavState::Reached, "from {x}, {y}");
+        assert_eq!(sim.status().bumps, 0, "from {x}, {y}");
+    }
+}
+
+#[test]
 fn it_explores_the_apartment() {
     let mut sim = Sim::new(Options::default());
     sim.set_task(Task::Explore);

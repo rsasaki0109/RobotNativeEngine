@@ -28,6 +28,7 @@ pub(crate) struct Course {
     pub(crate) end_s: f64,
     far_m: f64,
     aside_m: f64,
+    gates: &'static [f64],
     /// Length of the way to each piece's begin.
     lengths_m: Vec<f64>,
 }
@@ -41,6 +42,7 @@ impl Course {
             end_s: begin_s,
             far_m,
             aside_m,
+            gates: &GATES,
             lengths_m: vec![0.0],
         };
         let mut length = 0.0;
@@ -50,6 +52,13 @@ impl Course {
             course.lengths_m.push(length);
         }
         course.end_s += length / speed_m_s / (1.0 - RAMP);
+        course
+    }
+
+    /// No way at all: standing on the spot, without gates, until a time.
+    pub(crate) fn spot(end_s: f64) -> Self {
+        let mut course = Self::new(end_s, 1.0e-3, 0.0, 1.0);
+        course.gates = &[];
         course
     }
 
@@ -109,7 +118,7 @@ impl Course {
             let aside = Vec3::new(-ahead.z, 0.0, ahead.x) * (0.5 * GATE_M);
             [self.place(part) - aside, self.place(part) + aside]
         };
-        GATES.into_iter().flat_map(gate).collect()
+        self.gates.iter().copied().flat_map(gate).collect()
     }
 }
 
