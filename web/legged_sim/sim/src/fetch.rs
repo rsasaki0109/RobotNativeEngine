@@ -1,0 +1,940 @@
+//! Fetching: the robot walks to where a thing is said to lie, finds it with the hand's depth camera,
+//! takes it off the floor, brings it back and puts it down.
+//!
+//! It is told a place, not what lies there nor how large it is. What it knows comes from its sensors:
+//! the camera, navigation's pose, the odometry, the joints, and how far the fingers close.
+
+use crate::arm::{self, Arm, Pose};
+use crate::camera::PIXEL_RAD;
+use crate::nav;
+use crate::sim::{wrap, DT_S};
+use rne_locomotion::BaseState;
+use rne_math::{Quat, Vec3};
+use rne_nav::Pose2d;
+use serde::Serialize;
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+
+/// It looks for the thing this far around the place, in metres.
+const AROUND_M: f64 = 0.6;
+/// It leaves navigation's way for a thing it sees no further away than this, in metres.
+const NEAR_M: f64 = 1.7;
+/// It stops so far before the place to look round, in metres.
+const STOP_M: f64 = 0.8;
+/// Tracking it, it looks this far around where it was, in metres.
+const TRACK_M: f64 = 0.2;
+/// It stands so that the thing is this far ahead of the body's middle, in metres; and how far off
+/// that, ahead and to the side, will do.
+pub const AHEAD_M: f64 = 0.43;
+const OFF_M: [f64; 2] = [0.03, 0.05];
+/// A thing worth taking is no wider and no higher than this, in metres.
+const MOST_M: f64 = 0.17;
+/// The widest it takes, in metres: the open hand is 8 cm wide.
+const WIDEST_M: f64 = 0.072;
+/// The grip point goes this far below the top, and at least so far above the floor, in metres.
+const DEEP_M: f64 = 0.020;
+const LOW_M: f64 = 0.028;
+/// From so far above it comes straight down, and so far it lifts the thing.
+const ABOVE_M: f64 = 0.10;
+/// Fingers closer together than this hold nothing, in metres.
+const EMPTY_M: f64 = 0.006;
+/// How fast it sets it down, in m/s; how much deeper it tries than the floor should be, and how far the
+/// hand must lag behind for the floor to be felt, in metres.
+const SET_M_S: f64 = 0.10;
+const DEEPER_M: f64 = 0.05;
+const FEEL_M: f64 = 0.005;
+/// It feels for the floor from so far above where it should be, in metres, and compares with the lag over
+/// this long before, in seconds.
+const FLOOR_M: f64 = 0.025;
+const SWAY_S: f64 = 0.2;
+/// Where navigation finds no way it waits so long, in seconds, for it to clear, so often.
+const WAIT_S: f64 = 4.0;
+const MOST_WAITS: u32 = 4;
+/// It sets it down where it is if the last bit of the way takes longer than this.
+const LAST_BIT_S: f64 = 15.0;
+/// The LiDAR's returns this near the hand's axis are of the thing in it, in metres.
+const HELD_M: f64 = 0.10;
+/// Attempts, and falls, after which it gives up.
+const MOST_TRIES: u32 = 4;
+const MOST_FALLS: u32 = 3;
+/// How long it turns on the spot to look for the thing, in seconds, and how fast, in rad/s.
+const LOOK_ROUND: [f64; 2] = [11.0, 0.65];
+/// It gives up walking up to a thing after so long, and after not seeing it for so long.
+const APPROACH_S: f64 = 25.0;
+const UNSEEN_S: f64 = 3.0;
+/// Pictures put together to measure it.
+const PICTURES: usize = 3;
+
+/// What it is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    /// On its way to the place, by navigation.
+    Going,
+    /// Turning on the spot there, looking.
+    Searching,
+    /// Walking up to the thing it sees.
+    Approaching,
+    /// Looking at it from above.
+    Measuring,
+    /// The open hand goes over it, and then down.
+    Reaching,
+    /// The hand is around it.
+    Lowering,
+    /// The fingers close.
+    Closing,
+    /// Up from the floor.
+    Lifting,
+    /// On its way back with it.
+    Returning,
+    /// Putting it down: over the floor, on the floor, letting go, and up again.
+    Placing,
+    /// Down to the floor with it.
+    Setting,
+    /// The fingers open.
+    Releasing,
+    /// The hand goes up, and then back.
+    Leaving,
+    /// See [`Outcome`].
+    Over,
+}
+
+/// How it ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outcome {
+    /// It put the thing down where it was to.
+    Brought,
+    /// It saw nothing there that it could take.
+    NotFound,
+    /// The thing is wider than the hand opens.
+    TooWide,
+    /// It got nowhere near the place, or not all the way back with the thing, and put it down there.
+    NoWay,
+    /// It did not get hold of it, or lost it, too often.
+    Lost,
+    /// It fell too often.
+    Fell,
+}
+
+/// What it measured of a thing.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct Size {
+    /// Across, the narrow way, and the other, in metres.
+    pub width_m: f64,
+    /// See `width_m`.
+    pub length_m: f64,
+    /// Above the floor, in metres.
+    pub height_m: f64,
+}
+
+/// What the sensors tell at one step.
+pub struct Senses<'a> {
+    /// Simulated time, in seconds.
+    pub time_s: f64,
+    /// Navigation's pose on its map, and what it is doing.
+    pub pose: Pose2d,
+    /// See `pose`.
+    pub nav: nav::State,
+    /// The body by the odometry.
+    pub body: &'a BaseState,
+    /// Height of the floor under the feet there.
+    pub floor_m: f64,
+    /// How wide the fingers stand open.
+    pub gap_m: f64,
+    /// How much higher the hand is than it was sent.
+    pub lag_m: f64,
+    /// The camera's points in the body's frame, when there is a new picture.
+    pub picture: Option<&'a [Vec3]>,
+}
+
+impl Senses<'_> {
+    fn to_body(&self, at: Vec3) -> Vec3 {
+        self.body.rotation.conjugate() * (at - self.body.position_m)
+    }
+
+    /// The same without the body's lean: ahead, left and up of its middle.
+    fn to_level(&self, at: Vec3) -> Vec3 {
+        Quat::from_rotation_z(-self.body.heading_rad()) * (at - self.body.position_m)
+    }
+
+    /// A place on the map, on the floor in the odometry's frame.
+    fn off_map(&self, [x, y]: [f64; 2]) -> Vec3 {
+        let level = self.pose.inverse_transform_point(Vec3::new(x, y, 0.0));
+        let at = self.body.position_m + Quat::from_rotation_z(self.body.heading_rad()) * level;
+        Vec3::new(at.x, at.y, self.floor_m)
+    }
+
+    fn on_map(&self, at: Vec3) -> [f64; 2] {
+        let level = self.to_level(at);
+        let at = self.pose.transform_point(Vec3::new(level.x, level.y, 0.0));
+        [at.x, at.y]
+    }
+
+    fn away_m(&self, at: Vec3) -> f64 {
+        (at - self.body.position_m).truncate().length()
+    }
+}
+
+/// How the body is to move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Go {
+    /// By navigation to a place on its map.
+    To([f64; 2]),
+    /// Forward and left in m/s, turning left in rad/s; all zero stands.
+    Walk([f64; 3]),
+}
+
+/// How it takes a thing, in the odometry's frame.
+#[derive(Clone, Copy, Debug)]
+struct Grasp {
+    at: Vec3,
+    /// The direction the fingers close along.
+    closing_rad: f64,
+}
+
+/// One errand.
+pub struct Fetch {
+    /// Where the thing is said to lie, and where it goes, on the map.
+    near: [f64; 2],
+    home: [f64; 2],
+    stage: Stage,
+    since_s: f64,
+    /// When the arm got to where it was sent in this stage.
+    there_s: Option<f64>,
+    /// Where it sees the thing, in the odometry's frame, since when, and how often in a row.
+    at: Vec3,
+    seen_s: f64,
+    sightings: usize,
+    /// What it sees while it measures.
+    points: Vec<Vec3>,
+    pictures: usize,
+    grasp: Option<Grasp>,
+    size: Option<Size>,
+    /// Height of the grip above the floor while it holds the thing.
+    held_m: f64,
+    /// How far the hand lagged before it went down with the thing.
+    lag_m: f64,
+    tries: u32,
+    falls: u32,
+    waits: u32,
+    wait_until_s: f64,
+    /// How it will have ended once the thing is down.
+    ends: Outcome,
+    outcome: Option<Outcome>,
+}
+
+impl Fetch {
+    /// What lies near `near` is to come to `home`, both on navigation's map.
+    pub fn new(near: [f64; 2], home: [f64; 2], time_s: f64) -> Self {
+        Self {
+            near,
+            home,
+            stage: Stage::Going,
+            since_s: time_s,
+            there_s: None,
+            at: Vec3::ZERO,
+            seen_s: time_s,
+            sightings: 0,
+            points: Vec::new(),
+            pictures: 0,
+            grasp: None,
+            size: None,
+            held_m: 0.0,
+            lag_m: 0.0,
+            tries: 0,
+            falls: 0,
+            waits: 0,
+            wait_until_s: time_s,
+            ends: Outcome::Brought,
+            outcome: None,
+        }
+    }
+
+    /// What it is doing.
+    pub fn stage(&self) -> Stage {
+        self.stage
+    }
+
+    /// How it ended, once it is over.
+    pub fn outcome(&self) -> Option<Outcome> {
+        self.outcome
+    }
+
+    /// What it measured of the thing.
+    pub fn size(&self) -> Option<Size> {
+        self.size
+    }
+
+    /// Attempts at taking it that failed.
+    pub fn tries(&self) -> u32 {
+        self.tries
+    }
+
+    /// Whether it needs the camera now.
+    pub fn looks(&self) -> bool {
+        matches!(
+            self.stage,
+            Stage::Going | Stage::Searching | Stage::Approaching | Stage::Measuring
+        )
+    }
+
+    /// Whether a point in the body's frame is of the thing in the hand, which is at `grip_m` there.
+    pub fn is_held(&self, point: Vec3, grip_m: Vec3) -> bool {
+        let off = point - grip_m;
+        self.held() && off.truncate().length() < HELD_M && off.z.abs() < 0.06 + self.held_m
+    }
+
+    /// It stands again after a fall at `at` on the map, its fingers `gap_m` open: what it held it still
+    /// holds, or it lies there.
+    pub fn fell(&mut self, at: [f64; 2], gap_m: f64, time_s: f64) {
+        if self.outcome.is_some() {
+            return;
+        }
+        self.falls += 1;
+        if self.held() && gap_m > EMPTY_M {
+            self.enter(Stage::Returning, time_s);
+        } else {
+            if self.held() {
+                self.near = at;
+            }
+            self.enter(Stage::Going, time_s);
+        }
+        if self.falls >= MOST_FALLS {
+            self.end(Outcome::Fell, time_s);
+        }
+    }
+
+    /// Whether it holds the thing, as far as it knows.
+    fn held(&self) -> bool {
+        matches!(
+            self.stage,
+            Stage::Lifting | Stage::Returning | Stage::Placing | Stage::Setting
+        )
+    }
+
+    fn enter(&mut self, stage: Stage, time_s: f64) {
+        self.stage = stage;
+        self.since_s = time_s;
+        self.there_s = None;
+        self.seen_s = time_s;
+        self.sightings = 0;
+        self.points.clear();
+        self.pictures = 0;
+    }
+
+    fn end(&mut self, outcome: Outcome, time_s: f64) {
+        self.outcome = Some(outcome);
+        self.enter(Stage::Over, time_s);
+    }
+
+    /// Whether it waits once more for a way to clear.
+    fn waits(&mut self, time_s: f64) -> bool {
+        let again = self.waits < MOST_WAITS;
+        if again {
+            self.waits += 1;
+            self.wait_until_s = time_s + WAIT_S;
+            self.since_s = self.wait_until_s;
+        }
+        again
+    }
+
+    /// Another attempt from `stage` on, or the end.
+    fn again(&mut self, stage: Stage, time_s: f64) {
+        self.tries += 1;
+        if self.tries >= MOST_TRIES {
+            self.end(Outcome::Lost, time_s);
+        } else {
+            self.enter(stage, time_s);
+        }
+    }
+
+    /// Takes in the sensors, sends the arm, and says where the body goes.
+    pub fn step(&mut self, senses: &Senses, arm: &mut Arm) -> Go {
+        let now_s = senses.time_s;
+        let for_s = now_s - self.since_s;
+        if arm.is_there() {
+            self.there_s.get_or_insert(now_s);
+        } else {
+            self.there_s = None;
+        }
+        // How long the arm has been where it was sent; at first it has not been sent.
+        let there_s = self
+            .there_s
+            .map_or(0.0, |from_s| now_s - from_s)
+            .min(for_s - 0.02);
+        if now_s < self.wait_until_s {
+            return STAND;
+        }
+        match self.stage {
+            Stage::Going => {
+                let place = senses.off_map(self.near);
+                let away_m = senses.away_m(place);
+                arm.go(if away_m < NEAR_M + AROUND_M {
+                    looking(1.0)
+                } else {
+                    arm::STOWED
+                });
+                arm.open(0.0);
+                if self.sees(senses, place, AROUND_M) && senses.away_m(self.at) < NEAR_M {
+                    self.enter(Stage::Approaching, now_s);
+                } else if away_m < STOP_M {
+                    self.enter(Stage::Searching, now_s);
+                } else if for_s > 0.5 {
+                    match senses.nav {
+                        nav::State::Idle | nav::State::Walking => {}
+                        _ if away_m < NEAR_M => self.enter(Stage::Searching, now_s),
+                        _ if self.waits(now_s) => return STAND,
+                        _ => self.end(Outcome::NoWay, now_s),
+                    }
+                }
+                Go::To(self.near)
+            }
+            Stage::Searching => {
+                let place = senses.off_map(self.near);
+                arm.go(looking(0.9));
+                if self.sees(senses, place, AROUND_M) {
+                    self.enter(Stage::Approaching, now_s);
+                } else if for_s > LOOK_ROUND[0] {
+                    self.end(Outcome::NotFound, now_s);
+                }
+                Go::Walk([0.0, 0.0, LOOK_ROUND[1]])
+            }
+            Stage::Approaching => self.approach(senses, arm),
+            Stage::Measuring => {
+                let level = senses.to_level(self.at);
+                let over = Vec3::new(
+                    level.x - 0.05,
+                    level.y,
+                    senses.floor_m - senses.body.position_m.z + 0.34,
+                );
+                match arm::reach(over, 1.35, 0.0) {
+                    Some(pose) => arm.go(pose),
+                    None => self.again(Stage::Approaching, now_s),
+                }
+                if let Some(points) = senses.picture.filter(|_| there_s > 0.4) {
+                    self.points.extend(in_odometry(senses, points));
+                    self.pictures += 1;
+                    if self.pictures >= PICTURES {
+                        self.measure(senses);
+                    }
+                }
+                STAND
+            }
+            Stage::Reaching | Stage::Lowering | Stage::Closing | Stage::Lifting => {
+                self.take(senses, arm, there_s);
+                STAND
+            }
+            Stage::Returning => {
+                arm.go(carrying());
+                if senses.gap_m < EMPTY_M {
+                    // It lies somewhere behind.
+                    self.near = [senses.pose.x_m, senses.pose.y_m];
+                    self.again(Stage::Going, now_s);
+                    STAND
+                } else {
+                    self.bring(senses)
+                }
+            }
+            Stage::Placing | Stage::Setting | Stage::Releasing | Stage::Leaving => {
+                self.put_down(senses, arm, there_s);
+                STAND
+            }
+            Stage::Over => STAND,
+        }
+    }
+
+    /// Whether the last pictures show a thing within `radius_m` of `around`; it is then at
+    /// [`Self::at`].
+    fn sees(&mut self, senses: &Senses, around: Vec3, radius_m: f64) -> bool {
+        let Some(points) = senses.picture else {
+            return false;
+        };
+        let points = in_odometry(senses, points);
+        let found = find(&points, around, radius_m, senses.body.position_m).filter(|found| {
+            self.sightings == 0 || (found.middle - self.at).truncate().length() < TRACK_M
+        });
+        match found {
+            Some(found) => {
+                self.at = found.middle;
+                self.seen_s = senses.time_s;
+                self.sightings += 1;
+            }
+            None => self.sightings = 0,
+        }
+        self.sightings >= 2
+    }
+
+    fn approach(&mut self, senses: &Senses, arm: &mut Arm) -> Go {
+        let now_s = senses.time_s;
+        arm.go(looking(senses.to_level(self.at).x));
+        arm.open(0.0);
+        let around = self.at;
+        self.sees(senses, around, TRACK_M);
+        self.at = Vec3::new(self.at.x, self.at.y, senses.floor_m);
+        if now_s - self.seen_s > UNSEEN_S || now_s - self.since_s > APPROACH_S {
+            self.near = senses.on_map(self.at);
+            self.again(Stage::Going, now_s);
+            return STAND;
+        }
+        match walk_up(senses, self.at) {
+            None if now_s - self.seen_s < 0.5 => {
+                self.enter(Stage::Measuring, now_s);
+                STAND
+            }
+            go => go.unwrap_or(STAND),
+        }
+    }
+
+    /// Back with it: by navigation, and the last bit so that the place is where the arm reaches.
+    fn bring(&mut self, senses: &Senses) -> Go {
+        let now_s = senses.time_s;
+        let place = senses.off_map(self.home);
+        let last_m = if self.sightings > 0 { 1.2 } else { STOP_M };
+        if senses.away_m(place) < last_m {
+            if self.sightings == 0 {
+                self.sightings = 1;
+                self.seen_s = now_s;
+            }
+            return walk_up(senses, place)
+                .filter(|_| now_s - self.seen_s < LAST_BIT_S)
+                .unwrap_or_else(|| {
+                    self.enter(Stage::Placing, now_s);
+                    STAND
+                });
+        }
+        self.sightings = 0;
+        if now_s - self.since_s > 0.5
+            && !matches!(senses.nav, nav::State::Idle | nav::State::Walking)
+        {
+            if senses.nav != nav::State::Arrived {
+                if self.waits(now_s) {
+                    return STAND;
+                }
+                self.ends = Outcome::NoWay;
+            }
+            self.enter(Stage::Placing, now_s);
+        }
+        Go::To(self.home)
+    }
+
+    /// From the points gathered: how to take the thing.
+    fn measure(&mut self, senses: &Senses) {
+        let now_s = senses.time_s;
+        let Some(found) = find(&self.points, self.at, 0.12, senses.body.position_m) else {
+            self.again(Stage::Approaching, now_s);
+            return;
+        };
+        let top = top_of(&found);
+        self.size = Some(Size {
+            width_m: top.width_m,
+            length_m: top.length_m,
+            height_m: found.top_m - found.floor_m,
+        });
+        if top.width_m > WIDEST_M {
+            self.end(Outcome::TooWide, now_s);
+            return;
+        }
+        let height = (found.top_m - DEEP_M).max(found.floor_m + LOW_M);
+        let grasp = Grasp {
+            at: Vec3::new(top.middle.x, top.middle.y, height),
+            closing_rad: top.across_rad,
+        };
+        self.held_m = height - found.floor_m;
+        self.at = grasp.at;
+        let poses = [0.0, ABOVE_M].map(|up| over(senses, &grasp, up));
+        if poses.iter().all(Option::is_some) {
+            self.grasp = Some(grasp);
+            self.enter(Stage::Reaching, now_s);
+        } else {
+            self.again(Stage::Approaching, now_s);
+        }
+    }
+
+    /// Over it, down, closing, and up.
+    fn take(&mut self, senses: &Senses, arm: &mut Arm, there_s: f64) {
+        let now_s = senses.time_s;
+        let Some(grasp) = self.grasp else {
+            self.again(Stage::Approaching, now_s);
+            return;
+        };
+        let up = match self.stage {
+            Stage::Reaching | Stage::Lifting => ABOVE_M,
+            _ => 0.0,
+        };
+        arm.open(match self.stage {
+            Stage::Reaching | Stage::Lowering => arm::OPEN_M,
+            _ => 0.0,
+        });
+        // The body sways, the thing does not.
+        if let Some(pose) = over(senses, &grasp, up) {
+            arm.go(pose);
+        }
+        let done = there_s > 0.3 || now_s - self.since_s > 4.0;
+        match self.stage {
+            Stage::Reaching if done && now_s - self.since_s > 0.6 => {
+                self.enter(Stage::Lowering, now_s)
+            }
+            Stage::Lowering if done => self.enter(Stage::Closing, now_s),
+            Stage::Closing if now_s - self.since_s > 0.8 => self.enter(Stage::Lifting, now_s),
+            Stage::Lifting if done => {
+                if senses.gap_m > EMPTY_M {
+                    self.enter(Stage::Returning, now_s);
+                } else {
+                    self.again(Stage::Approaching, now_s);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Over the floor, down, letting go, and up.
+    fn put_down(&mut self, senses: &Senses, arm: &mut Arm, there_s: f64) {
+        let now_s = senses.time_s;
+        let for_s = now_s - self.since_s;
+        let goes = matches!(self.stage, Stage::Placing | Stage::Setting);
+        let grasp = match self.grasp.filter(|_| !goes) {
+            // Letting go the hand stays where it is, and then goes straight up.
+            Some(grasp) => grasp,
+            None => {
+                let ahead = Quat::from_rotation_z(senses.body.heading_rad()) * Vec3::X * AHEAD_M;
+                // Down until it feels the floor under the thing: the arm lags behind where it is sent.
+                let up = if self.stage == Stage::Setting {
+                    (ABOVE_M - SET_M_S * for_s).max(-DEEPER_M)
+                } else {
+                    ABOVE_M
+                };
+                let at = senses.body.position_m + ahead;
+                Grasp {
+                    at: Vec3::new(at.x, at.y, senses.floor_m + self.held_m + up),
+                    closing_rad: senses.body.heading_rad() + FRAC_PI_2,
+                }
+            }
+        };
+        let up = if self.stage == Stage::Leaving {
+            ABOVE_M
+        } else {
+            0.0
+        };
+        if let Some(pose) = over(senses, &grasp, up) {
+            arm.go(pose);
+        }
+        let done = there_s > 0.3 || for_s > 4.0;
+        match self.stage {
+            Stage::Placing if done && for_s > 1.0 => {
+                self.enter(Stage::Setting, now_s);
+                self.lag_m = senses.lag_m;
+            }
+            // Higher up it is the body's sway.
+            Stage::Setting if ABOVE_M - SET_M_S * for_s > FLOOR_M => {
+                self.lag_m += (senses.lag_m - self.lag_m) * (DT_S / SWAY_S);
+            }
+            Stage::Setting if senses.lag_m - self.lag_m > FEEL_M || for_s > 4.0 => {
+                self.grasp = Some(Grasp {
+                    at: grasp.at + Vec3::Z * senses.lag_m,
+                    ..grasp
+                });
+                self.enter(Stage::Releasing, now_s)
+            }
+            Stage::Releasing => {
+                arm.open(arm::OPEN_M);
+                if for_s > 0.6 {
+                    self.enter(Stage::Leaving, now_s);
+                }
+            }
+            Stage::Leaving if done => {
+                arm.go(arm::STOWED);
+                arm.open(0.0);
+                self.end(self.ends, now_s);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Walks so that `at` gets to [`AHEAD_M`] before the body; `None` once it is.
+fn walk_up(senses: &Senses, at: Vec3) -> Option<Go> {
+    let level = senses.to_level(at);
+    let off = [level.x - AHEAD_M, level.y];
+    if off[0].abs() < OFF_M[0] && off[1].abs() < OFF_M[1] {
+        return None;
+    }
+    let far = level.x.hypot(level.y);
+    let bearing = level.y.atan2(level.x);
+    let turn = (1.5 * bearing).clamp(-0.6, 0.6);
+    if far > 0.7 && bearing.abs() > 0.5 {
+        return Some(Go::Walk([0.0, 0.0, turn]));
+    }
+    let left = if far > 0.7 {
+        0.0
+    } else {
+        off[1].clamp(-0.1, 0.1)
+    };
+    Some(Go::Walk([(1.2 * off[0]).clamp(-0.15, 0.35), left, turn]))
+}
+
+const STAND: Go = Go::Walk([0.0; 3]);
+
+/// The hand high before the head, the camera on the floor `ahead_m` before the body's middle.
+fn looking(ahead_m: f64) -> Pose {
+    const RAISED: [f64; 2] = [-1.55, 2.3];
+    const EYE_M: [f64; 2] = [0.34, 0.58];
+    let pitch = EYE_M[1].atan2(ahead_m.max(0.3) - EYE_M[0]).clamp(0.5, 1.45);
+    // In steps, so that the arm gets there.
+    let pitch = (pitch / 0.1).round() * 0.1;
+    [
+        0.0,
+        RAISED[0],
+        RAISED[1],
+        pitch - RAISED[0] - RAISED[1],
+        0.0,
+    ]
+}
+
+/// Holding something before the head, above what the LiDAR sees.
+pub fn carrying() -> Pose {
+    arm::reach(Vec3::new(0.32, 0.0, 0.42), FRAC_PI_2, 0.0).unwrap_or(arm::STOWED)
+}
+
+/// The pose with the hand `up_m` above a grasp, pointing down, or as nearly as it reaches.
+fn over(senses: &Senses, grasp: &Grasp, up_m: f64) -> Option<Pose> {
+    let at = senses.to_body(grasp.at + Vec3::Z * up_m);
+    let closing = wrap(grasp.closing_rad - senses.body.heading_rad());
+    let roll = arm::roll_for(at, closing);
+    [FRAC_PI_2, 1.4, 1.25, 1.1]
+        .into_iter()
+        .find_map(|pitch| arm::reach(at, pitch, roll))
+}
+
+fn in_odometry(senses: &Senses, points: &[Vec3]) -> Vec<Vec3> {
+    let body = senses.body;
+    points
+        .iter()
+        .map(|at| body.position_m + body.rotation * *at)
+        .collect()
+}
+
+/// Something standing by itself on the floor.
+#[derive(Clone, Debug)]
+struct Found {
+    /// Of its points from above, at the floor's height.
+    middle: Vec3,
+    floor_m: f64,
+    top_m: f64,
+    points: Vec<Vec3>,
+}
+
+/// Points this far above the floor are not of it, in metres, and how much more for the square of each
+/// metre away.
+const OFF_FLOOR_M: [f64; 2] = [0.010, 0.003];
+/// Points of the floor, and of a thing, that it takes.
+const FLOOR_POINTS: usize = 40;
+const LEAST_POINTS: usize = 5;
+/// Points so far below a thing's highest still are of its top, in metres.
+const TOP_M: f64 = 0.010;
+
+/// The thing nearest to `around`, at most `radius_m` away, seen from near `eye`.
+fn find(points: &[Vec3], around: Vec3, radius_m: f64, eye: Vec3) -> Option<Found> {
+    let off = |at: Vec3| (at - around).truncate().length();
+    let near: Vec<Vec3> = points
+        .iter()
+        .copied()
+        .filter(|at| off(*at) < radius_m + 0.3)
+        .collect();
+    let floor = floor_of(&near, around)?;
+    let height =
+        |at: Vec3| at.z - (floor[0] + floor[1] * (at.x - around.x) + floor[2] * (at.y - around.y));
+    let away = |at: Vec3| (at - eye).length();
+    let mut left: Vec<Vec3> = near
+        .into_iter()
+        .filter(|at| height(*at) > OFF_FLOOR_M[0] + OFF_FLOOR_M[1] * away(*at).powi(2))
+        .collect();
+    let mut best: Option<Found> = None;
+    while let Some(first) = left.pop() {
+        // What hangs together with it.
+        let mut group = vec![first];
+        let mut next = 0;
+        while next < group.len() {
+            let from = group[next];
+            let link = (2.2 * PIXEL_RAD * away(from)).max(0.012);
+            next += 1;
+            left.retain(|at| {
+                let joins = (*at - from).length() < link;
+                if joins {
+                    group.push(*at);
+                }
+                !joins
+            });
+        }
+        let top = group.iter().map(|at| height(*at)).fold(0.0, f64::max);
+        let (low, high) = group.iter().fold(
+            (Vec3::splat(f64::INFINITY), Vec3::splat(f64::NEG_INFINITY)),
+            |(low, high), at| (low.min(*at), high.max(*at)),
+        );
+        let middle = (low + high) * 0.5;
+        if group.len() < LEAST_POINTS
+            || top > MOST_M
+            || (high - low).truncate().max_element() > MOST_M
+            || off(middle) > radius_m
+            || best
+                .as_ref()
+                .is_some_and(|best| off(best.middle) < off(middle))
+        {
+            continue;
+        }
+        let floor_m = middle.z - height(middle);
+        // The middle of what is near the highest point, for that is one of the noise.
+        let mut heights: Vec<f64> = (group.iter().map(|at| height(*at)))
+            .filter(|height| *height > top - TOP_M)
+            .collect();
+        heights.sort_by(f64::total_cmp);
+        let top = heights[heights.len() / 2];
+        best = Some(Found {
+            middle: Vec3::new(middle.x, middle.y, floor_m),
+            floor_m,
+            top_m: floor_m + top,
+            points: group,
+        });
+    }
+    best
+}
+
+/// The floor around a place as a plane: its height there, and its rise along x and y.
+fn floor_of(points: &[Vec3], around: Vec3) -> Option<[f64; 3]> {
+    const BAND_M: f64 = 0.02;
+    // The height that most points have.
+    let mut bands = std::collections::BTreeMap::new();
+    for at in points {
+        *bands.entry((at.z / BAND_M).round() as i64).or_insert(0) += 1;
+    }
+    let (band, _) = bands
+        .iter()
+        .max_by_key(|(band, count)| (**count, std::cmp::Reverse(**band)))?;
+    let mut floor = [*band as f64 * BAND_M, 0.0, 0.0];
+    for _ in 0..4 {
+        let (mut a, mut b, mut n) = ([[0.0; 3]; 3], [0.0; 3], 0);
+        for at in points {
+            let row = [1.0, at.x - around.x, at.y - around.y];
+            let is = floor[0] + floor[1] * row[1] + floor[2] * row[2];
+            if (at.z - is).abs() > 0.012 {
+                continue;
+            }
+            for (a, (b, left)) in a.iter_mut().zip(b.iter_mut().zip(row)) {
+                for (a, right) in a.iter_mut().zip(row) {
+                    *a += left * right;
+                }
+                *b += left * at.z;
+            }
+            n += 1;
+        }
+        if n < FLOOR_POINTS {
+            return None;
+        }
+        // A little hold on level where the points lie in one line.
+        a[1][1] += 1.0e-3;
+        a[2][2] += 1.0e-3;
+        floor = crate::sight::solve(a, b)?;
+    }
+    Some(floor)
+}
+
+/// The upper part of a thing from above.
+struct Top {
+    middle: Vec3,
+    width_m: f64,
+    length_m: f64,
+    /// The direction across the narrow side.
+    across_rad: f64,
+}
+
+/// The smallest box around the upper part of a thing.
+fn top_of(found: &Found) -> Top {
+    const PART_M: f64 = 0.02;
+    let upper: Vec<Vec3> = found
+        .points
+        .iter()
+        .copied()
+        .filter(|at| at.z > found.top_m - PART_M)
+        .collect();
+    // Without the odd point far out by noise.
+    let span = |angle: f64| {
+        let along = Vec3::new(angle.cos(), angle.sin(), 0.0);
+        let mut values: Vec<f64> = upper.iter().map(|at| at.dot(along)).collect();
+        values.sort_by(f64::total_cmp);
+        let skip = values.len() / 50;
+        [values[skip], values[values.len() - 1 - skip]]
+    };
+    let mut best: Option<(f64, Top)> = None;
+    for step in 0..45 {
+        let angle = PI * f64::from(step) / 45.0;
+        let [a, b] = [span(angle), span(angle + FRAC_PI_2)];
+        let (width, length) = (a[1] - a[0], b[1] - b[0]);
+        let area = width * length;
+        if width <= length && best.as_ref().is_none_or(|(least, _)| area < *least) {
+            let [u, v] = [0.5 * (a[0] + a[1]), 0.5 * (b[0] + b[1])];
+            let (sin, cos) = angle.sin_cos();
+            let middle = Vec3::new(u * cos - v * sin, u * sin + v * cos, found.top_m);
+            let top = Top {
+                middle,
+                width_m: width,
+                length_m: length,
+                across_rad: angle % TAU,
+            };
+            best = Some((area, top));
+        }
+    }
+    best.map_or(
+        Top {
+            middle: found.middle,
+            width_m: 0.0,
+            length_m: 0.0,
+            across_rad: 0.0,
+        },
+        |(_, top)| top,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A floor sloping by `rise` with a box on it, as seen from above.
+    fn scene(rise: f64, half: [f64; 2], height: f64, turned: f64) -> Vec<Vec3> {
+        let (sin, cos) = turned.sin_cos();
+        let mut points = Vec::new();
+        for i in -80..80 {
+            for j in -80..80 {
+                let (x, y) = (f64::from(i) * 0.005, f64::from(j) * 0.005);
+                let (u, v) = (cos * x + sin * y, cos * y - sin * x);
+                let on = u.abs() < half[0] && v.abs() < half[1];
+                points.push(Vec3::new(x, y, rise * x + if on { height } else { 0.0 }));
+            }
+        }
+        points
+    }
+
+    #[test]
+    fn it_can_carry_and_reach_the_floor() {
+        assert_ne!(carrying(), arm::STOWED);
+        for up in [0.0, ABOVE_M] {
+            let at = Vec3::new(AHEAD_M, 0.0, -0.33 + LOW_M + up);
+            assert!(arm::reach(at, FRAC_PI_2, 0.0).is_some());
+        }
+    }
+
+    #[test]
+    fn finds_and_measures_what_stands_on_a_sloping_floor() {
+        let points = scene(0.05, [0.02, 0.035], 0.10, 0.5);
+        let eye = Vec3::new(0.0, 0.0, 0.5);
+        let found = find(&points, Vec3::new(0.05, 0.0, 0.0), 0.2, eye).unwrap();
+        assert!(found.middle.length() < 0.01, "{}", found.middle);
+        let top = top_of(&found);
+        assert!((top.width_m - 0.04).abs() < 0.008, "{}", top.width_m);
+        assert!((top.length_m - 0.07).abs() < 0.008, "{}", top.length_m);
+        assert!((top.across_rad - 0.5).abs() < 0.08, "{}", top.across_rad);
+        assert!((found.top_m - found.floor_m - 0.10).abs() < 0.006);
+        // Too far from where it looks, too large, or nothing at all.
+        assert!(find(&points, Vec3::new(0.3, 0.0, 0.0), 0.2, eye).is_none());
+        assert!(find(&scene(0.0, [0.1, 0.1], 0.1, 0.0), Vec3::ZERO, 0.2, eye).is_none());
+        assert!(find(&scene(0.0, [0.02, 0.02], 0.0, 0.0), Vec3::ZERO, 0.2, eye).is_none());
+    }
+}
