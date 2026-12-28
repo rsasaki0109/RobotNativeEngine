@@ -13,10 +13,12 @@
 //! With `--visloc SERVER DIR` each frame goes to visloc-rs
 //! `basalt_vio_stream_server` with the IMU since the last one (as example
 //! 164 does), and its corrected pose is the drone's estimate; without it the
-//! estimate is the truth. `DIR` gets the run as a `EuRoC` tree with
-//! `preview_rgb/cam0` and `preview_depth/cam0` every third frame and the true
-//! trajectory in the VIO world's convention (`slam/trajectory_truth.tum`),
-//! so `tools/visual_active_slam_tsdf.py` takes it.
+//! estimate is the truth; with `--simulate` both the pictures and the
+//! estimate are stand-ins ([`crate::simulated`]). `DIR` gets the run as a
+//! `EuRoC` tree with `preview_rgb/cam0` and `preview_depth/cam0` every third
+//! frame and the true trajectory in the VIO world's convention
+//! (`slam/trajectory_truth.tum`), so `tools/visual_active_slam_tsdf.py` takes
+//! it (a simulated run has the true trajectory only).
 //!
 //! Frames: RNE's world is Y up; the body is x forward, y up, z right
 //! (`Quat::from_rotation_y(yaw)` turns it); the VIO world is gravity-aligned
@@ -24,6 +26,7 @@
 
 use crate::map3d::CameraModel;
 use crate::scale::scale;
+use crate::simulated::{gaussian, Estimator, Simulation, FRAMES_PER_PICTURE, MATCH_INLIERS};
 use crate::world::Stage;
 use rne_core::SimDuration;
 use rne_ecs::{spawn_named, Entity, World};
@@ -122,6 +125,19 @@ pub(crate) struct Snapshot {
     pub(crate) cam0: PathBuf,
     pub(crate) depth: PathBuf,
     pub(crate) estimate: Transform3,
+    /// Where it was: only a simulated match may use it.
+    pub(crate) truth: Transform3,
+}
+
+/// Where a drone's estimate comes from.
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'a> {
+    /// The true pose.
+    Truth,
+    /// The visloc-rs server at this path, with more options.
+    Visloc(&'a str, &'a [String]),
+    /// A stand-in for the server and the renderer.
+    Simulated(&'a Simulation),
 }
 
 /// A match of this drone's newest frame to another's [`Snapshot`]: the
@@ -155,12 +171,14 @@ pub(crate) struct DepthFrame {
 pub(crate) struct Rig {
     world: World,
     drone: Entity,
-    backend: WgpuRenderBackend,
+    /// The renderer, except in a simulated flight.
+    backend: Option<WgpuRenderBackend>,
     camera: Camera,
     rng: WorldRandom,
     tick: u64,
     dir: PathBuf,
     server: Option<Server>,
+    simulated: Option<Estimator>,
     start: Transform3,
     last_rotation: Quat,
     imu_lines: String,
@@ -194,24 +212,28 @@ fn vio_to_body() -> Quat {
 }
 
 impl Rig {
-    /// Drone `id` resting at `pad` facing `yaw`; with `server`, visloc-rs
-    /// estimates its pose.
+    /// Drone `id` resting at `pad` facing `yaw`; `source` gives its
+    /// estimate.
     pub(crate) fn new(
         id: usize,
         stage: &Stage,
         pad: Vec3,
         yaw: f64,
         dir: &Path,
-        server: Option<(&str, &[String])>,
+        source: Source,
     ) -> Self {
-        for sub in [
-            "mav0/cam0/data",
-            "mav0/cam1/data",
-            "mav0/imu0",
-            "preview_rgb/cam0",
-            "preview_depth/cam0",
-            "slam",
-        ] {
+        let subs: &[&str] = match source {
+            Source::Simulated(_) => &["slam"],
+            _ => &[
+                "mav0/cam0/data",
+                "mav0/cam1/data",
+                "mav0/imu0",
+                "preview_rgb/cam0",
+                "preview_depth/cam0",
+                "slam",
+            ],
+        };
+        for sub in subs {
             fs::create_dir_all(dir.join(sub)).expect("create the run directory");
         }
         fs::write(dir.join("visloc_calib.json"), calibration()).expect("write the calibration");
@@ -225,11 +247,19 @@ impl Rig {
         world
             .entity_mut(drone)
             .insert((body, start, RigidBody::default()));
-        let server = server.map(|(path, extra)| start_server(path, extra, dir));
+        let (server, simulated) = match source {
+            Source::Truth => (None, None),
+            Source::Visloc(path, extra) => (Some(start_server(path, extra, dir)), None),
+            Source::Simulated(simulation) => {
+                (None, Some(Estimator::new(simulation.clone(), id, start)))
+            }
+        };
         let mut rig = Self {
             world,
             drone,
-            backend: WgpuRenderBackend::new().expect("wgpu"),
+            backend: simulated
+                .is_none()
+                .then(|| WgpuRenderBackend::new().expect("wgpu")),
             camera: Camera {
                 far_m: scale().far_m,
                 ..Camera::new(WIDTH, HEIGHT, FOV_Y_RAD)
@@ -238,6 +268,7 @@ impl Rig {
             tick: 0,
             dir: dir.to_path_buf(),
             server,
+            simulated,
             start,
             last_rotation: start.rotation,
             imu_lines: String::new(),
@@ -399,6 +430,9 @@ impl Rig {
     }
 
     fn imu(&mut self, omega: Vec3, force: Vec3) {
+        if self.simulated.is_some() {
+            return;
+        }
         let t = self.tick as i64 * IMU_DT_NS;
         let w = [omega.x, omega.y, omega.z];
         let a = [force.x, force.y, force.z];
@@ -416,15 +450,29 @@ impl Rig {
         let _ = writeln!(self.imu_csv, "{t},{}", text.replace(' ', ","));
     }
 
+    /// The pose in the renderer's convention of a camera `lateral` metres to
+    /// the right of the body truly at `truth`.
+    fn view(truth: Transform3, lateral: f64) -> rne_math::Transform3 {
+        let local = Transform3::from_translation_rotation(
+            Vec3::new(CAMERA_FORWARD_M, 0.0, lateral),
+            Quat::from_rotation_z(-PITCH_RAD) * Quat::from_rotation_y(-std::f64::consts::FRAC_PI_2),
+        );
+        let world = truth.mul_transform(&local);
+        rne_math::Transform3::from_translation_rotation(world.translation, world.rotation)
+    }
+
     /// Renders the stereo pair at the true pose, sends it to the server (if
     /// any) and keeps cam0's depth.
     fn render(&mut self, stage: &Stage, others: &[(Vec3, Quat)]) {
+        if self.simulated.is_some() {
+            self.render_simulated();
+            return;
+        }
         let scene = stage.scene_at(self.time_s(), others);
         let scene = scene.as_ref();
         let t = self.tick as i64 * IMU_DT_NS;
         let truth = self.truth();
         let name = format!("{t}.png");
-        let model = camera_model();
         let mut depth = Vec::new();
         let mut texture = Vec::new();
         let mut preview = false;
@@ -435,19 +483,16 @@ impl Rig {
             if side == "cam1" && self.server.is_none() {
                 continue;
             }
-            let local = Transform3::from_translation_rotation(
-                Vec3::new(CAMERA_FORWARD_M, 0.0, lateral),
-                Quat::from_rotation_z(-PITCH_RAD)
-                    * Quat::from_rotation_y(-std::f64::consts::FRAC_PI_2),
-            );
-            let world_pose = truth.mul_transform(&local);
-            let pose = rne_math::Transform3::from_translation_rotation(
-                world_pose.translation,
-                world_pose.rotation,
-            );
             let pass = self
                 .backend
-                .render_scene_camera(&self.camera, &pose, scene, scale().sky_rgba)
+                .as_mut()
+                .expect("a renderer")
+                .render_scene_camera(
+                    &self.camera,
+                    &Self::view(truth, lateral),
+                    scene,
+                    scale().sky_rgba,
+                )
                 .expect("render the camera");
             if self.server.is_some() {
                 write_gray_png(
@@ -457,7 +502,7 @@ impl Rig {
             }
             if side == "cam0" {
                 depth.clone_from(&pass.depth.depth_m);
-                texture = texture_mask(&pass.color.rgba8);
+                texture = texture_mask(&pass.color.rgba8, WIDTH, TEXTURE);
                 if (self.tick / IMU_PER_FRAME).is_multiple_of(PREVIEW_EVERY) {
                     write_rgb_png(
                         &self.dir.join(format!("preview_rgb/cam0/{name}")),
@@ -472,6 +517,64 @@ impl Rig {
             }
         }
         let _ = writeln!(self.cam_csv, "{t},{name}");
+        self.log_truth(t, truth);
+        if self.server.is_some() {
+            self.exchange(t, &name);
+            self.frame_t = t;
+            if preview {
+                self.snapshot = Some(Snapshot {
+                    t,
+                    cam0: self.dir.join(format!("mav0/cam0/data/{name}")),
+                    depth: self.dir.join(format!("preview_depth/cam0/{name}")),
+                    estimate: self.estimate,
+                    truth,
+                });
+            }
+        } else {
+            self.estimate = truth;
+        }
+        self.errors
+            .push((self.estimate.translation - truth.translation).length());
+        self.keep_depth(truth, &depth, &texture, 1);
+    }
+
+    /// The frame of a simulated flight: the estimate, and now and then a
+    /// picture.
+    fn render_simulated(&mut self) {
+        let t = self.tick as i64 * IMU_DT_NS;
+        let truth = self.truth();
+        self.log_truth(t, truth);
+        let simulated = self.simulated.as_mut().expect("a simulated flight");
+        self.estimate = simulated.step(t, truth, self.estimate);
+        self.frame_t = t;
+        self.errors
+            .push((self.estimate.translation - truth.translation).length());
+        let frame = self.tick / IMU_PER_FRAME;
+        if frame.is_multiple_of(PREVIEW_EVERY) {
+            self.snapshot = Some(Snapshot {
+                t,
+                cam0: PathBuf::new(),
+                depth: PathBuf::new(),
+                estimate: self.estimate,
+                truth,
+            });
+        }
+        if frame.is_multiple_of(FRAMES_PER_PICTURE) {
+            let view = Self::view(truth, -0.5 * scale().baseline_m);
+            let camera = Camera {
+                far_m: scale().far_m,
+                ..Camera::new(WIDTH / SMALLER, HEIGHT / SMALLER, FOV_Y_RAD)
+            };
+            let picture = simulated
+                .simulation
+                .picture(&camera, &view, scale().sky_rgba);
+            let texture = texture_mask(&picture.color.rgba8, camera.width, SMALL_TEXTURE);
+            self.keep_depth(truth, &picture.depth.depth_m, &texture, SMALLER);
+        }
+    }
+
+    /// The true pose at frame `t`, for `gt.tum` and `slam/trajectory_truth.tum`.
+    fn log_truth(&mut self, t: i64, truth: Transform3) {
         let q = truth.rotation;
         let p = truth.translation;
         let _ = writeln!(
@@ -493,26 +596,15 @@ impl Rig {
             qv.z,
             qv.w
         );
-        if self.server.is_some() {
-            self.exchange(t, &name);
-            self.frame_t = t;
-            if preview {
-                self.snapshot = Some(Snapshot {
-                    t,
-                    cam0: self.dir.join(format!("mav0/cam0/data/{name}")),
-                    depth: self.dir.join(format!("preview_depth/cam0/{name}")),
-                    estimate: self.estimate,
-                });
-            }
-        } else {
-            self.estimate = truth;
-        }
-        self.errors
-            .push((self.estimate.translation - truth.translation).length());
-        let cam_pose = |body: Transform3| model.pose_of(body);
-        let (origin_true, rot_true) = cam_pose(truth);
-        let (origin_est, rot_est) = cam_pose(self.estimate);
-        let (local, textured, misses) = back_project(&depth, &texture, &model);
+    }
+
+    /// Keeps what the depth camera at the body truly at `truth` saw, in
+    /// images `smaller` times smaller than the camera's.
+    fn keep_depth(&mut self, truth: Transform3, depth: &[f32], texture: &[bool], smaller: u32) {
+        let model = camera_model();
+        let (origin_true, rot_true) = model.pose_of(truth);
+        let (origin_est, rot_est) = model.pose_of(self.estimate);
+        let (local, textured, misses) = back_project(depth, texture, &model, smaller);
         let textured_share =
             texture.iter().filter(|t| **t).count() as f64 / texture.len().max(1) as f64;
         self.frames.push(DepthFrame {
@@ -579,6 +671,15 @@ impl Rig {
     /// other's frame, from the estimates) puts it; `None` without a server
     /// or a match.
     pub(crate) fn match_peer(&mut self, peer: &Snapshot, guess: (Vec3, Quat)) -> Option<PeerMatch> {
+        if let Some(simulated) = self.simulated.as_mut() {
+            let (translation, rotation) = simulated.match_to(&camera_model(), peer.truth)?;
+            return Some(PeerMatch {
+                t: self.frame_t,
+                translation,
+                rotation,
+                inliers: MATCH_INLIERS,
+            });
+        }
         let query = self
             .dir
             .join(format!("mav0/cam0/data/{}.png", self.frame_t));
@@ -648,6 +749,10 @@ impl Rig {
         sigma_m: f64,
         sigma_deg: f64,
     ) -> bool {
+        if let Some(simulated) = self.simulated.as_mut() {
+            self.estimate = simulated.correct(t, body, self.estimate);
+            return true;
+        }
         let (p, q) = self.to_vio(body);
         let Some(server) = self.server.as_mut() else {
             return false;
@@ -668,6 +773,11 @@ impl Rig {
         )
     }
 
+    /// In a simulated flight, the mean error a joint solve should leave (m).
+    pub(crate) fn solved_error_m(&self) -> Option<f64> {
+        self.simulated.as_ref().map(Estimator::solved_error_m)
+    }
+
     /// Ends the run: the server's final optimization and the manifests.
     pub(crate) fn finish(mut self) {
         if let Some(mut server) = self.server.take() {
@@ -677,6 +787,12 @@ impl Rig {
             let status = server.child.wait().expect("wait for the visloc-rs server");
             assert!(status.success(), "visloc-rs server failed (see server.log)");
         }
+        fs::write(self.dir.join("gt.tum"), &self.gt_tum).expect("write the ground truth");
+        fs::write(self.dir.join("slam/trajectory_truth.tum"), &self.truth_tum)
+            .expect("write the true trajectory");
+        if self.simulated.is_some() {
+            return;
+        }
         for side in ["cam0", "cam1"] {
             fs::write(
                 self.dir.join(format!("mav0/{side}/data.csv")),
@@ -685,9 +801,6 @@ impl Rig {
             .expect("write a camera manifest");
         }
         fs::write(self.dir.join("mav0/imu0/data.csv"), &self.imu_csv).expect("write the IMU");
-        fs::write(self.dir.join("gt.tum"), &self.gt_tum).expect("write the ground truth");
-        fs::write(self.dir.join("slam/trajectory_truth.tum"), &self.truth_tum)
-            .expect("write the true trajectory");
     }
 }
 
@@ -711,24 +824,29 @@ impl CameraModel {
 /// Camera-frame (`OpenCV`) points for every 4th pixel with depth in range,
 /// whether each sits on texture (see [`texture_mask`]), and, where
 /// `clear_misses`, the pixels that saw nothing in range (the sky, or far
-/// away) as points at the range: space the camera saw through.
+/// away) as points at the range: space the camera saw through. Of images
+/// `smaller` times smaller than the camera's, as many pixels.
 fn back_project(
     depth: &[f32],
     texture: &[bool],
     model: &CameraModel,
+    smaller: u32,
 ) -> (Vec<Vec3>, Vec<bool>, Vec<Vec3>) {
-    let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
+    let (width, height) = ((WIDTH / smaller) as usize, (HEIGHT / smaller) as usize);
+    let (cx, cy) = (width as f64 / 2.0, height as f64 / 2.0);
+    let focal_px = model.focal_px / f64::from(smaller);
+    let step = 4 / smaller as usize;
     let range = scale().range_m;
     let mut points = Vec::new();
     let mut textured = Vec::new();
     let mut misses = Vec::new();
-    for v in (0..HEIGHT as usize).step_by(4) {
-        for u in (0..WIDTH as usize).step_by(4) {
-            let i = v * WIDTH as usize + u;
+    for v in (0..height).step_by(step) {
+        for u in (0..width).step_by(step) {
+            let i = v * width + u;
             let d = f64::from(depth[i]);
             let ray = Vec3::new(
-                (u as f64 + 0.5 - cx) / model.focal_px,
-                (v as f64 + 0.5 - cy) / model.focal_px,
+                (u as f64 + 0.5 - cx) / focal_px,
+                (v as f64 + 0.5 - cy) / focal_px,
                 1.0,
             );
             if d > 0.05 && d <= range {
@@ -742,17 +860,35 @@ fn back_project(
     (points, textured, misses)
 }
 
-/// Mean intensity gradient (|dx| + |dy|, 0–255 grey levels) over a window
-/// at or above which a pixel counts as textured: edges and grain pass,
-/// blank walls do not.
-const TEXTURE_GRADIENT: f64 = 2.0;
-/// Half the side of that window (px).
-const TEXTURE_HALF_WINDOW: usize = 4;
+/// What counts as texture.
+#[derive(Clone, Copy)]
+struct Texture {
+    /// Mean intensity gradient (|dx| + |dy|, 0–255 grey levels) over a window
+    /// at or above which a pixel counts as textured: edges and grain pass,
+    /// blank walls do not.
+    gradient: f64,
+    /// Half the side of that window (px).
+    half_window_px: usize,
+}
+const TEXTURE: Texture = Texture {
+    gradient: 2.0,
+    half_window_px: 4,
+};
+/// The simulated camera's pictures are this many times smaller. The ray
+/// tracer takes a pixel's centre and not its mean, which makes them rougher:
+/// with this gradient they are textured where the renderer's are, on 95% of
+/// the pixels of 40 views of the city.
+const SMALLER: u32 = 2;
+const SMALL_TEXTURE: Texture = Texture {
+    gradient: 5.0,
+    half_window_px: 2,
+};
 
 /// Which pixels of an RGBA image sit on texture a feature tracker can
 /// follow.
-fn texture_mask(rgba: &[u8]) -> Vec<bool> {
-    let (w, h) = (WIDTH as usize, HEIGHT as usize);
+fn texture_mask(rgba: &[u8], width: u32, look: Texture) -> Vec<bool> {
+    let w = width as usize;
+    let h = rgba.len() / (4 * w);
     let grey = |x: usize, y: usize| {
         let p = &rgba[4 * (y * w + x)..];
         0.299 * f64::from(p[0]) + 0.587 * f64::from(p[1]) + 0.114 * f64::from(p[2])
@@ -777,7 +913,7 @@ fn texture_mask(rgba: &[u8]) -> Vec<bool> {
             sum[(y + 1) * (w + 1) + x + 1] = sum[y * (w + 1) + x + 1] + row;
         }
     }
-    let r = TEXTURE_HALF_WINDOW;
+    let r = look.half_window_px;
     let mut mask = vec![false; w * h];
     for y in 0..h {
         let (y0, y1) = (y.saturating_sub(r), (y + r + 1).min(h));
@@ -785,7 +921,7 @@ fn texture_mask(rgba: &[u8]) -> Vec<bool> {
             let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(w));
             let total = sum[y1 * (w + 1) + x1] - sum[y0 * (w + 1) + x1] - sum[y1 * (w + 1) + x0]
                 + sum[y0 * (w + 1) + x0];
-            mask[y * w + x] = total / ((y1 - y0) * (x1 - x0)) as f64 >= TEXTURE_GRADIENT;
+            mask[y * w + x] = total / ((y1 - y0) * (x1 - x0)) as f64 >= look.gradient;
         }
     }
     mask
@@ -924,12 +1060,6 @@ fn rate_and_force(from: Quat, to: Quat, acceleration: Vec3) -> (Vec3, Vec3) {
     )
 }
 
-fn gaussian(rng: &mut WorldRandom) -> f64 {
-    let u = rng.uniform_f64(1e-12, 1.0);
-    let v = rng.uniform_f64(0.0, 1.0);
-    (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()
-}
-
 fn write_gray_png(path: &Path, rgba: &[u8]) {
     let luma: Vec<u8> = rgba
         .chunks_exact(4)
@@ -999,6 +1129,22 @@ mod tests {
         // What visloc-rs makes of it for one sample at 200 Hz.
         assert!((told("accel_noise_std") * 200f64.sqrt() - ACCEL_NOISE).abs() < 1e-9);
         assert!((told("gyro_noise_std") * 200f64.sqrt() - GYRO_NOISE).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_smaller_depth_image_gives_the_same_points() {
+        let model = camera_model();
+        // A wall 10 m ahead of the camera.
+        let of = |smaller: u32| {
+            let pixels = (WIDTH / smaller * (HEIGHT / smaller)) as usize;
+            back_project(&vec![10.0; pixels], &vec![true; pixels], &model, smaller).0
+        };
+        let (full, half) = (of(1), of(2));
+        assert_eq!(full.len(), half.len());
+        for (a, b) in full.iter().zip(&half) {
+            // Their pixels' centres are half a small pixel apart.
+            assert!((*a - *b).length() < 10.0 / model.focal_px, "{a} {b}");
+        }
     }
 
     #[test]

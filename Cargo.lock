@@ -40,6 +40,7 @@ dependencies = [
  "rne_physics",
  "rne_plateau",
  "rne_render",
+ "rne_render_cpu",
  "rne_render_wgpu",
  "rne_robot",
  "rne_world",
