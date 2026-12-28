@@ -2759,27 +2759,24 @@ much: views now keep 2 m inside, and none of these 72 flights collided.
 The simulated VIO drifts by the metre as at 3 m/s; the full flight below shows
 the real one does too.
 
-**One full flight at 4 m/s: as true, sooner at first, not more in the end**
-(2026-12-28).
+**Full flights at 4 m/s: more seen, as true** (2026-12-28). Two flights with
+270 m between revisits; the second with a view's worth varied by 5%, to fly
+other ways:
 
-| | 3 full flights, 3 m/s, 200 m | full flight, 4 m/s, 270 m | 12 simulated, 4 m/s, 270 m |
-| --- | --- | --- | --- |
-| seen at 100 s | 42.4% | 44.5% | 42.1% |
-| seen at 150 s | 52.2% | 55.6% | 57.5% |
-| seen at 200 s | 59.7% | 59.5% | 65.1% |
-| seen when explored | 67.7% | 68.6% | 74.2%, sd 3.0 |
+| | 3 full flights, 3 m/s, 200 m | first | second | mean of the two | 12 simulated |
+| --- | --- | --- | --- | --- | --- |
+| seen at 100 s | 42.4% | 44.5% | 40.9% | 42.7% | 42.1% |
+| seen at 150 s | 52.2% | 55.6% | 57.7% | 56.7% | 57.5% |
+| seen at 200 s | 59.7% | 59.5% | 68.9% | 64.2% | 65.1% |
+| seen when explored | 67.7% | 68.6% | 77.0% | 72.8% | 74.2%, sd 3.0 |
+| map after the joint solve | 0.14 m (the last) | 0.12 m | 0.09 m | 0.10 m | 0.13 m |
 
-The VIO alone was off 0.17 m on average (0.20 m in the last flight at 3 m/s
-with the same configuration of its IMU noise, 0.14 m in the one with the
-surface score), the maps after the joint solve 0.12 m (0.14 and 0.12 m). No
-collision, all 5 revisits met another drone. So 4 m/s costs no accuracy.
-
-The gain when explored did not show: 68.6% is where the poorest of the 12
-simulated flights ended (68.3%), 2 sd under their mean. Led along this
-flight's paths, the simulated camera sees the same within 0.1 points, so the
-camera is not the reason. Either the flight was a poor draw, or the drones
-choose other ways in full flights than in simulated ones; one flight does not
-tell.
+The flights fall where the simulated ones do: about 5 points more when
+explored, against 7.5 expected, and two flights leave that loose by 2 to 3
+points. The VIO alone was off 0.17 and 0.13 m on average (0.20 and 0.14 m in
+the last two flights at 3 m/s): the faster flight costs it nothing. No
+collision, and all 10 revisits met another drone. Led along the first
+flight's paths, the simulated camera sees the same within 0.1 points.
 
 ## Decisions
 
