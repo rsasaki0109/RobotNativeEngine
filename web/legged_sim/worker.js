@@ -53,12 +53,12 @@ function postNav(of) {
 }
 
 /** Shows the page a new simulation. */
-function show(of) {
+function show(of, course) {
   run += 1;
   samples = [];
   navPosted = mapPosted = -Infinity;
   const heights = of.heights();
-  postMessage({ type: 'course', run, heights, columns: of.columns() }, [heights.buffer]);
+  postMessage({ type: 'course', run, course, heights, columns: of.columns() }, [heights.buffer]);
   look(JSON.parse(of.status()));
   post(of);
 }
@@ -71,7 +71,7 @@ function start(options, gait) {
   sim.setGait(gait[0], gait[1]);
   sim.setLooks(gait[2]);
   owed = 0;
-  show(sim);
+  show(sim, options.course);
   if (own.url !== null) connect(own.url);  // one connection for each run
 }
 
@@ -155,7 +155,7 @@ async function runBench(seeds, about) {
       let shown = null;
       const result = await LeggedSimBench.run({
         LeggedSim: wasm_bindgen.LeggedSim, WebSocketImpl: WebSocket, url, item,
-        onSim(of) { shown = of; show(of); },
+        onSim(of) { shown = of; show(of, item.task.course || 'flat'); },
         onLink(link) { mine.link = link; },
         async tick(now) {
           look(now);
