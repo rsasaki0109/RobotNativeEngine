@@ -21,6 +21,11 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Changed
 
+- G1 drawers (example 173): the robot works with both hands. The left one opens a drawer and stays at its bar while the
+  right one takes the roll, and changes drawers while the right one holds it, so the roll no longer goes by way of the
+  table and the errand takes about 31 s instead of 41 s. It looks where it stands halfway, and a foot in the air may land
+  up to 30 cm from its planned place to catch the body (`WalkPlan::catching` in example 167). 40 of 40 rooms not used in
+  tuning, without trying any part again.
 - `web/vio_sim`'s benchmark runs its four most variable cases (the crowded
   street, the car drive and both flights high in the warehouse) on six seeds
   instead of three. The drive's old baseline, 0.18 m, came from three lucky
@@ -85,6 +90,16 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Fixed
 
+- `HybridLocalizer`: a planar LiDAR keeps the robot, or finds it again, where
+  people and vehicles hide most of the map:
+  `lidar_unmapped_min_explained` and `lidar_init_min_explained` drop their
+  returns even when they are the majority, as long as enough others lie on
+  the map and hardly any behind its surfaces.
+  `gnss_reanchor_check_while_lost` holds runs of RTK fixes against the wheels
+  while dead reckoning too. All are off by default. Example 152 uses them
+  with the planar LiDAR, and drives on for 10 s of dead reckoning instead of
+  3 s; its hybrid had lost the robot in Nishi-Shinjuku's rush hour in one run
+  of three.
 - `HybridLocalizer`: while a planar LiDAR is in charge, wrongly fixed RTK
   solutions no longer replace the estimate: `gnss_reanchor_min_departure_ratio`
   and `gnss_reanchor_min_offset_m` now judge a run of fixes there too, not
