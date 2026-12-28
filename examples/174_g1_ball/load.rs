@@ -5,12 +5,14 @@
 //! it down makes the hands squeeze as hard as the friction they count on needs.
 //! The arms have too few joints to lower the box and keep it level: the robot
 //! crouches to take it and to set it down. Nobody says what it weighs: the hands
-//! bear more and more until it leaves the table, and what they bear then is what
-//! the robot goes by.
+//! bear more and more until it leaves the table, and from then on the arms' motors
+//! tell it.
 
+use crate::pose::arm;
 use g1_parkour::plant::{upright, Body, Plant, State, CONTROL_HZ};
 use g1_parkour::vault::HANDS;
 use g1_parkour::walk::GRAVITY_M_S2;
+use rne_dynamics::{frame_jacobian, gravity_torque, DenseMatrix};
 use rne_ecs::Entity;
 use rne_math::{Mat3, Quat, Vec3};
 use rne_physics::RigidBody;
@@ -39,11 +41,18 @@ pub(crate) fn palm(hand: usize) -> Vec3 {
 }
 
 /// How fast the box is set down.
-const LOWERS_M_S: f64 = 0.06;
+const LOWERS_M_S: f64 = 0.08;
 /// It stands when it is so much higher than it should be by then.
 const BORNE_M: f64 = 0.015;
-/// How long the robot takes to rise again.
+/// How long the robot takes to crouch or to rise again at least, and for each
+/// metre.
 const RISES_S: f64 = 1.2;
+const RISES_S_M: f64 = 12.0;
+
+fn rises_s(deep_m: f64) -> f64 {
+    RISES_S.max(RISES_S_M * deep_m)
+}
+
 /// How far the hands open when it stands, and in how long.
 pub(crate) const OPENS_M: f64 = 0.09;
 pub(crate) const OPENS_S: f64 = 0.5;
@@ -53,11 +62,19 @@ pub(crate) const OPENS_S: f64 = 0.5;
 const PRESSES_M_S: f64 = 0.08;
 const PRESSES_M: f64 = 0.06;
 const TOUCHES_M: f64 = 0.014;
+/// How fast the robot crouches more or less to have its palms as high as the
+/// box's middle, and how near to that they must be to take it.
+const LEVELS_S_INV: f64 = 2.0;
+const LEVEL_M: f64 = 0.012;
 /// How fast the hands bear more until the box leaves the table, at how much, and
 /// what they bear at most.
 const BEARS_KG_S: f64 = 4.0;
 const LEAVES_M: f64 = 0.006;
 const MOST_KG: f64 = 5.0;
+/// Over how long what the arms' motors do tells the weight, and how high the box
+/// must be over the table for that.
+const WEIGHS_S: f64 = 1.0;
+const CLEAR_M: f64 = 0.02;
 /// As light as the box may be to the controller, whatever it weighs.
 const LEAST_KG: f64 = 0.5;
 
@@ -78,6 +95,10 @@ pub(crate) struct Grip {
     pub(crate) kg: f64,
     rested_m: f64,
     pub(crate) lifted_s: Option<f64>,
+    /// Whether it was well over the table since, and what the arms' motors bear
+    /// now.
+    clear: bool,
+    pub(crate) borne_kg: Option<f64>,
     /// When it is to be set down, and when it was.
     pub(crate) lowers_from_s: f64,
     pub(crate) let_go_s: Option<f64>,
@@ -105,6 +126,8 @@ impl Grip {
             kg: 0.0,
             rested_m: 0.0,
             lifted_s: None,
+            clear: false,
+            borne_kg: None,
             lowers_from_s: f64::INFINITY,
             let_go_s: None,
             from_m: None,
@@ -117,15 +140,22 @@ impl Grip {
     }
 
     /// Finds out what the box weighs: what the hands bear when it leaves the
-    /// table.
+    /// table, and then what the arms' motors do.
     fn weigh(&mut self, t: f64, load: &Load) {
-        if self.lifted_s.is_some() {
-            return;
+        let risen = load.middle.y - self.rested_m;
+        if self.lifted_s.is_none() {
+            self.kg += BEARS_KG_S / CONTROL_HZ;
+            if risen > LEAVES_M {
+                self.lifted_s = Some(t);
+            }
         }
-        self.kg = (self.kg + BEARS_KG_S / CONTROL_HZ).min(MOST_KG);
-        if load.middle.y > self.rested_m + LEAVES_M {
-            self.lifted_s = Some(t);
+        // While the table bears a part, the motors do not tell the whole.
+        self.clear |= risen > CLEAR_M;
+        let free = self.clear && t < self.lowers_from_s;
+        if let Some(borne) = self.borne_kg.filter(|_| free) {
+            self.kg += (borne - self.kg) / (WEIGHS_S * CONTROL_HZ);
         }
+        self.kg = self.kg.clamp(0.0, MOST_KG);
     }
 
     /// Notices when both hands are at the box, and later when something bears
@@ -137,7 +167,9 @@ impl Grip {
                 let side = if hand == 0 { -1.0 } else { 1.0 };
                 palms[hand].z * side - 0.5 * SIZE_M.z < TOUCHES_M
             };
-            if near(0) && near(1) {
+            let high_m = 0.5 * (palms[0].y + palms[1].y);
+            self.low_m += LEVELS_S_INV * high_m / CONTROL_HZ;
+            if near(0) && near(1) && high_m.abs() < LEVEL_M {
                 let torso = &state.motions[body.link_index("torso_link")].world_transform;
                 let turn = Quat::from_rotation_y(-yaw);
                 let middle = load.middle + load.rotation * ((palms[0] + palms[1]) * 0.5);
@@ -165,12 +197,13 @@ impl Grip {
     /// how fast.
     pub(crate) fn crouch(&self, t: f64) -> (f64, f64) {
         if t < self.lowers_from_s {
-            let (down, sinking) = ease((t - self.closes_from_s) / RISES_S + 1.0);
+            let seconds = rises_s(self.low_m);
+            let (down, sinking) = ease((t - self.closes_from_s) / seconds + 1.0);
             let lifted = self.lifted_s.unwrap_or(f64::INFINITY);
-            let (up, rising) = ease((t - lifted) / RISES_S);
+            let (up, rising) = ease((t - lifted) / seconds);
             return (
                 self.low_m * (down - up),
-                self.low_m * (sinking - rising) / RISES_S,
+                self.low_m * (sinking - rising) / seconds,
             );
         }
         let down = |t: f64| (t - self.lowers_from_s).max(0.0) * LOWERS_M_S;
@@ -178,8 +211,9 @@ impl Grip {
             None => (down(t), LOWERS_M_S),
             // The hands open first.
             Some(at) => {
-                let (up, rising) = ease((t - at - OPENS_S) / RISES_S);
-                (down(at) * (1.0 - up), -down(at) * rising / RISES_S)
+                let seconds = rises_s(down(at));
+                let (up, rising) = ease((t - at - OPENS_S) / seconds);
+                (down(at) * (1.0 - up), -down(at) * rising / seconds)
             }
         }
     }
@@ -361,4 +395,37 @@ impl Load {
         }
         touches
     }
+}
+
+/// The mass that the arms bear with their hands: what their motors do more than
+/// for the arms alone, if nothing speeds up.
+pub(crate) fn borne_kg(body: &Body, state: &State, torque_nm: &[f64]) -> f64 {
+    let alone = gravity_torque(&body.model, &state.q).expect("gravity");
+    let up = |(hand, side): (usize, &str)| {
+        let link = body.link(HANDS[hand]);
+        let reach = frame_jacobian(&body.model, &state.q, link, palm(hand)).expect("a hand");
+        let arm = arm(body, side);
+        let mut square = DenseMatrix::zeros(3, 3);
+        let mut pull = [0.0; 3];
+        for dof in arm {
+            for (row, pull) in pull.iter_mut().enumerate() {
+                let to = reach.get(row, dof);
+                *pull += to * (torque_nm[dof - 6] - alone[dof]);
+                for other in 0..3 {
+                    square.set(
+                        row,
+                        other,
+                        square.get(row, other) + to * reach.get(other, dof),
+                    );
+                }
+            }
+        }
+        square.solve(&pull).map_or(0.0, |force| force[1])
+    };
+    ["left", "right"]
+        .into_iter()
+        .enumerate()
+        .map(up)
+        .sum::<f64>()
+        / GRAVITY_M_S2
 }
