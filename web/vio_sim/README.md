@@ -269,7 +269,10 @@ steady speed past far points the estimate's speed decays, and
 the path came out 4–10 % short with the VIO told the sensor's own noise, and
 is within about 3 % either way with the phone app's. The page changes three settings
 there (`maxSpeed`, `vio` and `toldNoise` in `scenes.js`): the watchdog's speed limit, as it
-takes over 3 m/s for a lost phone, 12 keyframes in the window instead of 7, and the noise. The workflow passes `--ci`,
+takes over 3 m/s for a lost phone, 12 keyframes in the window instead of 7, and the noise. Two more cases with the
+realistic phone and the app's noise are not gated either, but show whether a change
+helps there: `warehouse-high-phone-app` and `street-drive-phone-app` come out
+10–20 % short. The workflow passes `--ci`,
 which skips the Dr Johnson cases (`"ci": false`): SwiftShader on a hosted
 runner draws the splats about 20 × slower than a desktop CPU, over an hour a
 case, so run those locally when the splat renderer or that scene changes. To accept new numbers,
