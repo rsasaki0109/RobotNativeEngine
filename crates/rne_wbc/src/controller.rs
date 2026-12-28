@@ -6,7 +6,7 @@ use rne_dynamics::{
     DenseMatrix, DynamicsError, LinkMotion,
 };
 use rne_ecs::Entity;
-use rne_math::{Quat, Vec3};
+use rne_math::{Mat3, Quat, Vec3};
 use thiserror::Error;
 
 /// Error returned while building or solving a whole-body control problem.
@@ -255,6 +255,58 @@ impl FrameTask {
     }
 }
 
+/// A support that moves when the robot pushes it, such as a ball it stands on.
+///
+/// The material of the support at contact `i` accelerates by
+/// `drift_m_s2[i] + sum_j mobility[i * n + j] * force_j`, where `force_j` is
+/// the force on the robot at contact `j`, in world coordinates, and `n` the
+/// number of contacts.
+#[derive(Clone, Copy, Debug)]
+pub struct MovingSupport<'a> {
+    /// Acceleration at each contact without any force from the robot, in m/s².
+    pub drift_m_s2: &'a [Vec3],
+    /// What a newton at contact `j` adds at contact `i`, row by row, in 1/kg.
+    pub mobility: &'a [Mat3],
+    /// What is asked of the support itself.
+    pub task: Option<SupportTask<'a>>,
+}
+
+impl MovingSupport<'_> {
+    /// How the support accelerates at a contact under these forces on the robot.
+    fn acceleration(&self, contact: usize, forces_n: &[Vec3]) -> Vec3 {
+        let row = &self.mobility[contact * forces_n.len()..];
+        let pairs = row.iter().zip(forces_n);
+        pairs.fold(self.drift_m_s2[contact], |sum, (mobility, force)| {
+            sum + *mobility * *force
+        })
+    }
+
+    fn is_valid(&self, contacts: usize) -> bool {
+        self.drift_m_s2.len() == contacts
+            && self.mobility.len() == contacts * contacts
+            && self.drift_m_s2.iter().all(|drift| drift.is_finite())
+            && self.mobility.iter().all(|mobility| mobility.is_finite())
+            && self.task.is_none_or(|task| {
+                task.per_force.len() == contacts
+                    && task.per_force.iter().all(|part| part.is_finite())
+                    && task.acceleration_m_s2.is_finite()
+                    && task.weight.is_finite()
+                    && task.weight >= 0.0
+            })
+    }
+}
+
+/// An acceleration of the support that the contact forces are to bring about.
+#[derive(Clone, Copy, Debug)]
+pub struct SupportTask<'a> {
+    /// What a newton at each contact adds to it, in 1/kg.
+    pub per_force: &'a [Mat3],
+    /// The acceleration wanted of the forces, in m/s².
+    pub acceleration_m_s2: Vec3,
+    /// Weight of the task.
+    pub weight: f64,
+}
+
 /// Everything one solve is asked to do. An empty `contacts` is a flight phase:
 /// the base then follows gravity and only the joints and the momentum they
 /// exchange with it can be shaped.
@@ -281,6 +333,8 @@ pub struct WholeBodyProblem<'a> {
     /// the default of zero a contact is only kept from accelerating, and one
     /// that slides keeps sliding.
     pub contact_velocity_gain_s_inv: f64,
+    /// How what the contacts are on moves; at rest when absent.
+    pub support: Option<&'a MovingSupport<'a>>,
 }
 
 /// Result of one whole-body control solve.
@@ -382,6 +436,7 @@ impl WholeBodyController {
                 posture_joint_factors: None,
                 joint_acceleration_bounds_rad_s2: None,
                 contact_velocity_gain_s_inv: 0.0,
+                support: None,
             },
         )
     }
@@ -408,6 +463,7 @@ impl WholeBodyController {
             posture_joint_factors,
             joint_acceleration_bounds_rad_s2,
             contact_velocity_gain_s_inv,
+            support,
         } = *problem;
         if model.base_dof() != 6 {
             return Err(WbcError::RequiresFloatingBase);
@@ -457,6 +513,11 @@ impl WholeBodyController {
         }
         if contacts.iter().any(|contact| !contact.is_valid()) {
             return Err(WbcError::InvalidInput("a contact point is invalid"));
+        }
+        if support.is_some_and(|support| !support.is_valid(contacts.len())) {
+            return Err(WbcError::InvalidInput(
+                "a moving support must be finite and cover every contact",
+            ));
         }
 
         let mass = mass_matrix(model, q)?;
@@ -526,9 +587,32 @@ impl WholeBodyController {
                 let mut coefficients = vec![0.0; cols];
                 coefficients[..nv].copy_from_slice(&jacobian[component]);
                 let sliding: f64 = jacobian[component].iter().zip(qd).map(|(j, v)| j * v).sum();
-                let target = -contact_bias[contact].to_array()[component]
+                let mut target = -contact_bias[contact].to_array()[component]
                     - contact_velocity_gain_s_inv * sliding;
+                if let Some(support) = support {
+                    target += support.drift_m_s2[contact].to_array()[component];
+                    let from = contact * contacts.len();
+                    let row = &support.mobility[from..from + contacts.len()];
+                    for (other, mobility) in row.iter().enumerate() {
+                        for (axis, along) in mobility.row(component).to_array().iter().enumerate() {
+                            coefficients[nv + 3 * other + axis] = -along;
+                        }
+                    }
+                }
                 push_row(&mut rows, &mut rhs, coefficients, target, contact_scale);
+            }
+        }
+
+        // What the forces are to do to a moving support.
+        if let Some(task) = support.and_then(|support| support.task) {
+            for component in 0..3 {
+                let mut coefficients = vec![0.0; cols];
+                for (contact, per_force) in task.per_force.iter().enumerate() {
+                    let row = per_force.row(component).to_array();
+                    coefficients[nv + 3 * contact..nv + 3 * contact + 3].copy_from_slice(&row);
+                }
+                let target = task.acceleration_m_s2.to_array()[component];
+                push_row(&mut rows, &mut rhs, coefficients, target, task.weight.sqrt());
             }
         }
 
@@ -845,11 +929,15 @@ impl WholeBodyController {
         let mut contact_acceleration_residual_m_s2 = Vec::with_capacity(contacts.len());
         for (contact, jacobian) in contact_jacobians.iter().enumerate() {
             let mut squared = 0.0;
+            let moved = support.map_or(Vec3::ZERO, |support| {
+                support.acceleration(contact, &contact_forces_world_n)
+            });
             for component in 0..3 {
                 let acceleration = (0..nv)
                     .map(|column| jacobian[component][column] * joint_acceleration[column])
                     .sum::<f64>()
-                    + contact_bias[contact].to_array()[component];
+                    + contact_bias[contact].to_array()[component]
+                    - moved.to_array()[component];
                 squared += acceleration * acceleration;
             }
             contact_acceleration_residual_m_s2.push(squared.sqrt());
