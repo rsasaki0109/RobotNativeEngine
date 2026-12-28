@@ -262,6 +262,7 @@ pub(crate) fn try_out() {
     let mut feet = Feet { landed: -1, came: [-9.0; 2] };
     let mut warm = [Vec::new(), Vec::new()];
     let mut roll = Vec3::ZERO;
+    let mut film = std::env::var("FILM").ok().map(|_| crate::film::Recorder::default());
     let (mut worst, mut close, mut slid, mut far) = (0.0_f64, 9.0_f64, 0.0_f64, 0.0_f64);
     let mut land = [0.0; 2];
     let mut broken = [0.0; 2];
@@ -354,7 +355,7 @@ pub(crate) fn try_out() {
             println!();
         }
         if state.com.y < 0.8 || !state.com.y.is_finite() { println!("fell at {t:.2}"); return; }
-        if (3.0..3.0 + ev("FOR", 0.15)).contains(&t) && shove != Vec3::ZERO {
+        if (ev("AT", 3.0)..ev("AT", 3.0) + ev("FOR", 0.15)).contains(&t) && shove != Vec3::ZERO {
             assert!(rider.plant.sim.apply_named_link_wrench("torso_link", state.motions[rider.plant.bodies[0].link_index("torso_link")].world_transform.translation + Vec3::Y * 0.15, shove, Vec3::ZERO), "shove");
         }
         if t > ev("GO", 4.0) + ev("SECS", 10.0) + 1.0 { let (x, _, _) = ride(1e9, ev("FAR", 0.0), 1.0); worst = worst.max((ball.middle - Vec3::new(x, RADIUS_M, 0.0)).length()); }
@@ -366,7 +367,16 @@ pub(crate) fn try_out() {
             let arm = m.world_transform.rotation * SOLE_MIDDLE;
             slid += (m.linear_velocity_world_m_s + m.angular_velocity_world_rad_s.cross(arm) - ball.skin_velocity(m.world_transform.translation + arm)).length() / CONTROL_HZ;
         }
+        if let Some(film) = &mut film {
+            let at = state.motions[rider.plant.bodies[0].link_index("torso_link")].world_transform.translation + Vec3::Y * 0.15;
+            let shows = shove != Vec3::ZERO && (ev("AT", 3.0)..ev("AT", 3.0) + 0.5).contains(&t);
+            let pose = rider.plant.sim.named_transform(ball::NAME).expect("ball");
+            film.record(&rider.plant, rne_math::Transform3 { translation: pose.translation, rotation: pose.rotation, scale: Vec3::ONE }, shows.then_some((at, shove)));
+        }
         rider.plant.step(&[torque]);
+    }
+    if let (Some(film), Ok(dir)) = (&film, std::env::var("FILM")) {
+        film.render(std::path::Path::new(&dir), (1280, 720), ev("SKIP", 1.0) as usize).expect("film");
     }
     println!("stood off {:.0} mm, close {:.0} mm, slip {:.0} mm, ahead {:.0} mm", worst * 1000.0, close * 1000.0, slid * 1000.0, far * 1000.0);
 }
