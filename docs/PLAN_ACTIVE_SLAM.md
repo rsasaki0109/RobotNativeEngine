@@ -2714,6 +2714,29 @@ The simulated flights now match the full ones, and the late gain is gone:
 more. The full flight with the surface score (61.8%) is one of the poorer
 draws. The frontier score stays.
 
+**Where the drones fly back to hardly matters, how often does** (2026-12-28).
+The simulated flights above also threw good matches away: they took an angle
+of 5 degrees for one of 355, and 4 revisits in 10 met another drone, against
+45 of 46 meeting or closing a loop in full flights. Both scores suffered it
+alike; the table was not flown again. Corrected, 9 in 10 meet, and the
+revisits take as long as in full flights: the first 44 s (42 s), the second
+22 s (24 s).
+
+12 pairs, one frame in four mapped, against the present choice (the oldest
+view of another drone within 105 m):
+
+| | seen when explored | error after the joint solve |
+| --- | --- | --- |
+| present | 66.2% | 0.13 m |
+| the nearest view | +1.9 +- 1.2 | 0.14 m |
+| near and old weighed | +1.9 +- 1.3 | 0.14 m |
+| first revisit at 140, 200, 260 m | +0.9 +- 1.1 | 0.13 m |
+| no revisits | +13.3 +- 1.2 | 0.21 m |
+
+The way is what costs: at the first revisit the nearest view of another drone
+is still 114 m away, against 126 m to the one chosen. None of the first three
+is worth a change.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
