@@ -49,6 +49,8 @@ const CATCH_SPEED_M_S: f64 = 0.1;
 const GRAVITY_M_S2: f64 = 9.81;
 /// It is set on its feet across no higher step than this, in metres.
 const STAND_STEP_M: f64 = 0.17;
+/// On the field, if it can, where nothing is so much higher or lower than its middle, in metres.
+const STAND_LEVEL_M: f64 = 0.12;
 /// Your own gait has so long to get up, in seconds. It is up once the body leans less than this, is
 /// so high and hardly moves for so long.
 const OWN_GET_UP_S: f64 = 20.0;
@@ -201,6 +203,8 @@ pub struct Tally {
 pub struct Sim {
     go2: Arc<Quadruped>,
     plant: QuadrupedTerrainSim,
+    /// It is set on its feet where the ground is this level, in metres, if there is such a place.
+    stand_level_m: f64,
     trot: TrotController,
     /// Kinematic links drawn: the body, then hip, thigh, calf and foot of each leg.
     drawn: Vec<usize>,
@@ -425,6 +429,12 @@ impl Sim {
             sensors: Sensors::new(options.seed ^ 0x4e41_5600, &plant.base_state()),
             sight: Sight::new(&go2, in_leg_order(&go2, plant.joint_positions_rad())),
         };
+        // The field has steep sides on which it would fall at once.
+        let stand_level_m = if options.course == Kind::Field {
+            STAND_LEVEL_M
+        } else {
+            f64::INFINITY
+        };
         let count = if options.course == Kind::House {
             options.people.min(MAX_PEOPLE)
         } else {
@@ -434,6 +444,7 @@ impl Sim {
         let people = People::new(plant.terrain(), count, options.seed, [at.x, at.y]);
         let mut sim = Self {
             go2,
+            stand_level_m,
             plant,
             trot: TrotController::new(gait_params()),
             drawn,
@@ -730,7 +741,12 @@ impl Sim {
         }
         let state = self.plant.base_state();
         let at = state.position_m;
-        let [x, y] = room_to_stand(self.plant.terrain(), [at.x, at.y], state.heading_rad());
+        let [x, y] = room_to_stand(
+            self.plant.terrain(),
+            [at.x, at.y],
+            state.heading_rad(),
+            self.stand_level_m,
+        );
         self.plant.reset_standing(x, y, state.heading_rad())?;
         let state = self.plant.base_state();
         self.senses.sensors.reset(&state);
@@ -1267,23 +1283,34 @@ fn pose(state: &rne_locomotion::BaseState) -> Pose2d {
 }
 
 /// `at`, or the nearest place around it where a robot with that heading has its feet on no wall
-/// or box, nor beside a drop: on stairs at most.
-fn room_to_stand(terrain: &ColliderShape, at: [f64; 2], heading_rad: f64) -> [f64; 2] {
+/// or box, nor beside a drop: on stairs at most. If there is one where nothing under it is `level_m`
+/// higher or lower than its middle, it is that.
+fn room_to_stand(
+    terrain: &ColliderShape,
+    at: [f64; 2],
+    heading_rad: f64,
+    level_m: f64,
+) -> [f64; 2] {
     let (sin, cos) = heading_rad.sin_cos();
-    let is_free = |[x, y]: [f64; 2]| {
+    let is_free = |[x, y]: [f64; 2], most_m: f64| {
         let height_m = |i: i32, j: i32| {
             let (u, v) = (f64::from(i) * 0.12, f64::from(j) * 0.12);
             terrain_height_m(terrain, x + cos * u - sin * v, y + sin * u + cos * v)
         };
+        let middle_m = height_m(0, 0);
         (-3..=3).all(|i| {
             (-2..=2).all(|j| {
                 let here_m = height_m(i, j);
-                (i == 3 || (height_m(i + 1, j) - here_m).abs() < STAND_STEP_M)
+                (here_m - middle_m).abs() < most_m
+                    && (i == 3 || (height_m(i + 1, j) - here_m).abs() < STAND_STEP_M)
                     && (j == 2 || (height_m(i, j + 1) - here_m).abs() < STAND_STEP_M)
             })
         })
     };
-    around(at).find(|&place| is_free(place)).unwrap_or(at)
+    let first = |most_m| around(at).find(|&place| is_free(place, most_m));
+    first(level_m)
+        .or_else(|| first(f64::INFINITY))
+        .unwrap_or(at)
 }
 
 /// `at`, or the nearest place around it with no wall or box within the reach of the legs.

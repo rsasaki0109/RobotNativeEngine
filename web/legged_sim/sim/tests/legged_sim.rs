@@ -897,6 +897,53 @@ fn gets_up_by_its_own_motors_however_it_lies() {
 }
 
 #[test]
+fn stretches_the_legs_downhill_to_get_up_on_the_side_of_a_bank() {
+    for ahead in [5.6, 5.8] {
+        let options = Options {
+            course: Kind::Field,
+            level: Some(14.0),
+            seed: 1,
+            start: [ahead, -2.6, 0.0],
+            ..Options::default()
+        };
+        let mut sim = Sim::new(&options).unwrap();
+        sim.throw_down(8).unwrap();
+        sim.step(750).unwrap();
+        sim.get_up().unwrap();
+        while sim.status().unwrap().phase == Phase::GettingUp {
+            sim.step(10).unwrap();
+        }
+        sim.step(1000).unwrap();
+        let status = sim.status().unwrap();
+        let phase_placed_falls = (status.phase, status.placed, status.falls);
+        assert_eq!(phase_placed_falls, (Phase::Up, 0, 1), "{ahead}");
+    }
+}
+
+#[test]
+fn steps_away_from_the_hedge_before_it_turns() {
+    for seed in 1..=3 {
+        let options = Options {
+            course: Kind::Field,
+            seed,
+            // 30 cm from the hedge, which its legs would touch as it turns.
+            start: [0.0, 3.4, 0.0],
+            ..Options::default()
+        };
+        let mut sim = Sim::new(&options).unwrap();
+        sim.step(500).unwrap();
+        sim.go_round(&[[-8.0, -2.5]], 0.5);
+        sim.step(500).unwrap();
+        let first = sim.status().unwrap();
+        assert!(first.position_m[1] < 3.32, "{seed}: {:?}", first.position_m);
+        assert!(first.heading_rad.abs() < 0.4, "{seed}: it turns first");
+        sim.step(1500).unwrap();
+        let then = sim.status().unwrap();
+        assert!(then.heading_rad < -1.2 && then.falls == 0, "{seed}");
+    }
+}
+
+#[test]
 fn your_own_gait_gets_up_if_it_says_so_and_is_placed_if_it_cannot() {
     let mut sim = sim(Kind::Flat, 0.0);
     sim.set_own(true, true).unwrap();
