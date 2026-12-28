@@ -96,7 +96,10 @@ rate and decides which absolute source corrects it:
 2. **Hand-over** — after `leave_gnss_epochs` unhealthy epochs the source drops
    to dead reckoning. Inside the prior occupancy map, each scan runs a wide
    correlative scan match sized by the EKF covariance; a good match seeds an
-   `Amcl` particle filter.
+   `Amcl` particle filter. In a crowd every match scores low; with
+   `lidar_init_min_explained` it is judged without the returns the map cannot
+   explain. With `gnss_reanchor_check_while_lost` a run of RTK fixes that the
+   wheels contradict must last `gate_reset_epochs` to be believed here.
 3. **LiDAR** — each AMCL update is refined by a local scan match, and the
    refined pose and yaw are fused. An optional gate
    (`lidar_gate_chi_square`, off by default, 99 % in example 151) treats

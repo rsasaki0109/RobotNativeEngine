@@ -1,0 +1,1 @@
+- Example 152: with the 3D LiDAR too, RTK fixes are held against the wheels while the robot dead reckons (`gnss_reanchor_check_while_lost`). Standing before an obstacle in Nishi-Shinjuku without a match, it had jumped 36 m to three wrong ones.

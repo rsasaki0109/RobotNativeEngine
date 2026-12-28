@@ -45,8 +45,14 @@ const MAP_RESOLUTION_M: f64 = 0.1;
 const MAP_CORRIDOR_M: f64 = LIDAR_RANGE_M + 4.0;
 /// Route planning grid and clearance.
 const PLAN_CELL_M: f64 = 1.0;
-const MAX_DEAD_RECKONING_S: f64 = 3.0;
-/// The hybrid keeps driving on dead reckoning past [`MAX_DEAD_RECKONING_S`]
+/// How long the robot drives on by its wheels alone. A planar LiDAR loses a
+/// wide junction full of people and vehicles for a few metres; the wheels, 1 %
+/// off, carry the robot across, where standing in it nothing would find it.
+const MAX_DEAD_RECKONING_S: f64 = 10.0;
+/// The same with the 3D LiDAR, which loses the map only where it has not been
+/// placed yet or the map ends.
+const MAX_DEAD_RECKONING_3D_S: f64 = 3.0;
+/// The hybrid keeps driving on dead reckoning past that
 /// while its position uncertainty stays under this, m...
 const STOP_SIGMA_M: f64 = 1.0;
 /// ...but no longer than this, s.
@@ -2044,6 +2050,17 @@ fn build_localizer(
     // edge it found the same street 22 m back.
     config.lidar_lost_search_gnss_check_s = 10.0;
     config.lidar_gate_chi_square = 16.0;
+    // Where people and vehicles hide most of the street from the planar
+    // LiDAR (a wide junction in Nishi-Shinjuku's rush hour), what is left of
+    // it still holds the robot. The 3D LiDAR sees over them.
+    if !lidar3d {
+        config.lidar_unmapped_min_explained = 15;
+        config.lidar_init_min_explained = 40;
+    }
+    // Standing without a match, the robot does not take a wrong RTK fix: with
+    // the 3D LiDAR too, one that had waited for 100 s jumped 36 m to three of them
+    // (`--realistic`).
+    config.gnss_reanchor_check_while_lost = true;
     // The 3D LiDAR holds the robot wherever the map reaches: it keeps
     // charge, and RTK fixes correct it instead of taking over.
     config.lidar_keeps_charge = lidar3d;
@@ -2161,7 +2178,7 @@ impl Driver {
         Self {
             route: Line::new(route.to_vec()),
             signals,
-            safety: Safety::default(),
+            safety: Safety::new(options.lidar3d),
             front_clearance_m: f64::INFINITY,
             avoider: options.avoid.then(Avoider::new),
         }
@@ -2213,16 +2230,29 @@ impl Driver {
     }
 }
 
-/// Stops after 3 s of dead reckoning once the position uncertainty is over
+/// Stops after `max_dead_reckoning_s` once the position uncertainty is over
 /// 1 m, or after 30 s regardless (until GNSS or LiDAR localizes again), and
 /// stops forward motion before anything within 0.6 m ahead.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Safety {
+    max_dead_reckoning_s: f64,
     dead_reckoning_s: f64,
     stopped: bool,
 }
 
 impl Safety {
+    fn new(lidar3d: bool) -> Self {
+        Self {
+            max_dead_reckoning_s: if lidar3d {
+                MAX_DEAD_RECKONING_3D_S
+            } else {
+                MAX_DEAD_RECKONING_S
+            },
+            dead_reckoning_s: 0.0,
+            stopped: false,
+        }
+    }
+
     fn gate(
         &mut self,
         mut command: VelocityCommand2d,
@@ -2238,7 +2268,7 @@ impl Safety {
         }
         report.longest_dead_reckoning_s =
             report.longest_dead_reckoning_s.max(self.dead_reckoning_s);
-        if self.dead_reckoning_s > MAX_DEAD_RECKONING_S
+        if self.dead_reckoning_s > self.max_dead_reckoning_s
             && (sigma_m > STOP_SIGMA_M || self.dead_reckoning_s > MAX_DEAD_RECKONING_PLACED_S)
         {
             if !self.stopped {
@@ -2486,7 +2516,7 @@ mod tests {
         let dr = LocalizationSource::DeadReckoning;
         let ticks = |s: f64| (s / DT_S).round() as usize;
         let run = |sigma_m: f64, seconds: f64| {
-            let mut safety = Safety::default();
+            let mut safety = Safety::new(true);
             let mut report = RunReport::default();
             let mut last = forward;
             for _ in 0..ticks(seconds) {
@@ -2501,7 +2531,7 @@ mod tests {
         assert_eq!(run(0.8, 10.0), (forward, 0));
         assert_eq!(run(0.8, 30.2), (VelocityCommand2d::ZERO, 1));
         // A localized tick resets the clock.
-        let mut safety = Safety::default();
+        let mut safety = Safety::new(true);
         let mut report = RunReport::default();
         for _ in 0..ticks(3.2) {
             safety.gate(forward, dr, 1.5, f64::INFINITY, &mut report);

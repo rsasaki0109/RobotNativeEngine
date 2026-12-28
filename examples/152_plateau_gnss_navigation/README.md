@@ -246,8 +246,8 @@ count toward taking over. Two escapes keep a wrong estimate from locking
 GNSS out: 15 gate-rejected RTK fixed solutions that agree with each other
 relative to the odometry re-anchor the estimate on them, and a solution
 that has failed only the gate for 30 s is taken anyway if it is RTK fixed
-or the EKF's own uncertainty has grown past 3 m. After 3 s of dead
-reckoning the robot stops until GNSS or the LiDAR has it again, unless
+or the EKF's own uncertainty has grown past 3 m. After 10 s of dead
+reckoning (3 s with `--lidar3d`) the robot stops until GNSS or the LiDAR has it again, unless
 the hybrid's position uncertainty is still under 1 m: then it drives on,
 for at most 30 s. The factor graph does not switch: it weighs the last
 seconds of all sources together, and its HUD lines report the inputs
@@ -436,12 +436,12 @@ the rest medians, with the worst in brackets):
 | Area | Configuration | Goal | Time | RMSE | Max error | RTK fixed | Longest dead reckoning |
 |------|---------------|------|------|------|-----------|-----------|------------------------|
 | Shibuya | map-aided GNSS + QZSS | 3/3 | 906-913 s | 0.10 m (0.11) | 0.98 m (1.57) | 27 % | 0.1 s |
-| Shibuya | no map aid | 3/3 | 928-930 s | 0.44 m (0.48) | 3.41 m (3.68) | 15 % | 12.0 s |
+| Shibuya | no map aid | 3/3 | 921-928 s | 0.31 m (0.31) | 3.41 m (3.68) | 16 % | 3.6 s |
 | Shibuya | no QZSS | 3/3 | 902-903 s | 0.06 m (0.06) | 0.69 m (0.77) | 8 % | 0.1 s |
 | Shibuya | **factor graph** | 3/3 | 900-902 s | 0.05 m (0.05) | 0.37 m (0.42) | 29 % | 0.1 s |
 | Shibuya | factor graph, no map aid | 3/3 | 902-903 s | 0.06 m (0.07) | 0.58 m (0.66) | 14 % | 0.1 s |
 | Nishi-Shinjuku | map-aided GNSS + QZSS | 3/3 | 1414-1437 s | 0.12 m (0.23) | 1.88 m (3.45) | 47 % | 2.4 s |
-| Nishi-Shinjuku | no map aid | 3/3 | 1419-1435 s | 0.10 m (0.23) | 1.44 m (3.23) | 30 % | 2.8 s |
+| Nishi-Shinjuku | no map aid | 3/3 | 1419-1442 s | 0.10 m (0.27) | 1.44 m (3.44) | 30 % | 2.4 s |
 | Nishi-Shinjuku | no QZSS | 3/3 | 1421-1428 s | 0.07 m (0.10) | 1.09 m (1.76) | 35 % | 0.1 s |
 | Nishi-Shinjuku | **factor graph** | 3/3 | 1404-1410 s | 0.05 m (0.17) | 0.49 m (2.42) | 48 % | 0.1 s |
 | Nishi-Shinjuku | factor graph, no map aid | 3/3 | 1435-1438 s | 0.29 m (0.33) | 2.29 m (2.56) | 31 % | 0.1 s |
@@ -727,23 +727,43 @@ street (2026-12-28):
 | Shibuya | crowd | 3/3 | 0.11 / 0.14 m | 1.2 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
 | Shibuya | crowd + rain | 3/3 | 0.11 / 0.13 m | 0.9 m | 3/3 | 0.03 / 0.03 m | 0.2 m |
 | Shibuya | glass from 20 m | 3/3 | 0.23 / 0.24 m | 2.5 m | 3/3 | 0.03 / 0.03 m | 0.1 m |
-| Nishi-Shinjuku | clear | 3/3 | 0.18 / 0.45 m | 3.8 m | 3/3 | 0.39 / 0.57 m | 5.0 m |
-| Nishi-Shinjuku | crowd | 3/3 | 0.22 / 0.27 m | 2.5 m | 3/3 | 0.23 / 0.41 m | 3.3 m |
-| Nishi-Shinjuku | crowd + rain | 3/3 | 0.26 / 0.58 m | 3.8 m | 3/3 | 0.06 / 0.14 m | 1.3 m |
+| Nishi-Shinjuku | clear | 3/3 | 0.18 / 0.32 m | 3.8 m | 3/3 | 0.39 / 0.57 m | 5.0 m |
+| Nishi-Shinjuku | crowd | 3/3 | 0.20 / 0.22 m | 2.5 m | 3/3 | 0.23 / 0.41 m | 3.3 m |
+| Nishi-Shinjuku | crowd + rain | 3/3 | 0.20 / 0.26 m | 2.1 m | 3/3 | 0.06 / 0.14 m | 1.3 m |
 | Nishi-Shinjuku | glass from 20 m | 3/3 | 0.20 / 0.30 m | 4.3 m | 3/3 | 0.14 / 0.17 m | 2.0 m |
 
 Both localizers keep the robot going through crowds, rain and glass in all
-48 runs. The crowd and the rain cost Shibuya nothing; in Nishi-Shinjuku the
-hybrid's error grows by up to a half, and a rain run there dead-reckoned for
-20 s, most of it a safety stop. The factor graph never dead-reckons for more
+48 runs. The crowd and the rain cost Shibuya nothing and Nishi-Shinjuku's
+hybrid 2 cm (0.18 to 0.20 m); it dead-reckons there for up to 5 s at a time
+without having to stop. The factor graph never dead-reckons for more
 than 0.1 s; its worst moments (up to 5 m, in clear Nishi-Shinjuku) are short.
 The glass canyon matters less than expected: more multipath, but the NLOS
 exclusion and the robust kernels take most of it.
 
-**Rush hour** (below) is still too much for the planar slice among the
-towers: Nishi-Shinjuku's hybrid reached the goal in 2 of 3 runs on the road
-route (RMSE 0.57 and 0.70 m) and lost the robot in the third. In Shibuya all
-three arrive (0.23 m median, 1.6 m at worst).
+At **rush hour** (below) the hybrid arrives in all three runs on the road
+route in both areas: 0.11 m RMSE (0.21 m at worst, 2.1 m max) in Shibuya,
+0.14 m (0.18 m, 1.1 m max) in Nishi-Shinjuku. It used to lose the robot in one
+of three runs there, always at the same wide junction, where people and
+vehicles hide all but a few of the mapped walls and poles. Three things fixed
+it:
+
+* **The people are dropped even when they are the majority.** With more than
+  half of the returns unexplained, the whole scan used to be matched, people
+  included, on the grounds that the estimate might be wrong. The two cases
+  differ: what hides a wall stands in front of it, while a wrong pose also puts
+  returns behind the walls. If hardly any do, 15 returns on the map are enough
+  to track with (`lidar_unmapped_min_explained`). A match that would find a
+  lost robot again is judged without the people too, if 40 are left
+  (`lidar_init_min_explained`).
+* **RTK is checked while dead reckoning too**
+  (`gnss_reanchor_check_while_lost`). A robot waiting in a canyon for a fix
+  took a run of wrong ones 5–8 m off, or, once 150 fixes had been rejected, a
+  single one 24 m off. A run that the wheels contradict is now believed only
+  after 30 s.
+* **The robot drives on for 10 s of dead reckoning, not 3 s.** Standing in the
+  junction it saw nothing to find itself by; a few metres on it does, and the
+  wheels are 1 % off. It still stops there once per run, and is found again
+  after 16 to 58 s of dead reckoning in all.
 
 With a prior map of filled-in buildings, these errors were several times
 larger (medians up to 1.9 m) and the hybrid failed one of its 24 runs:
@@ -858,23 +878,23 @@ street (2026-12-28):
 | Area | Condition | Hybrid: goal | RMSE median / worst | Max | Factor graph: goal | RMSE median / worst | Max |
 |------|-----------|--------------|---------------------|-----|--------------------|---------------------|-----|
 | Shibuya | clear | 3/3 | 0.05 / 0.19 m | 0.8 m | 3/3 | 0.02 / 0.02 m | 0.2 m |
-| Shibuya | crowd | 3/3 | 0.13 / 0.43 m | 3.1 m | 3/3 | 0.03 / 0.07 m | 1.1 m |
+| Shibuya | crowd | 3/3 | 0.13 / 0.29 m | 3.2 m | 3/3 | 0.03 / 0.07 m | 1.1 m |
 | Shibuya | crowd + rain | 3/3 | 0.08 / 0.14 m | 1.3 m | 3/3 | 0.03 / 0.04 m | 0.6 m |
 | Shibuya | glass from 20 m | 3/3 | 0.09 / 0.12 m | 1.3 m | 3/3 | 0.03 / 0.03 m | 0.2 m |
 | Nishi-Shinjuku | clear | 3/3 | 0.04 / 0.07 m | 0.9 m | 3/3 | 0.12 / 0.45 m | 5.6 m |
 | Nishi-Shinjuku | crowd | 3/3 | 0.07 / 0.10 m | 1.0 m | 3/3 | 0.05 / 0.07 m | 0.8 m |
-| Nishi-Shinjuku | crowd + rain | 3/3 | 0.11 / 0.13 m | 1.3 m | 3/3 | 0.08 / 0.31 m | 4.3 m |
+| Nishi-Shinjuku | crowd + rain | 3/3 | 0.10 / 0.13 m | 1.3 m | 3/3 | 0.08 / 0.31 m | 4.3 m |
 | Nishi-Shinjuku | glass from 20 m | 3/3 | 0.06 / 0.09 m | 1.3 m | 3/3 | 0.27 / 0.35 m | 3.6 m |
 
 RTK fixed rises from 32–50 % to 68–89 % of the time in Shibuya and from
 25–33 % to 46–60 % in Nishi-Shinjuku, and the time without any solution
 drops from 13–17 % to 1–2 % and from 37–40 % to 18–20 %. Both localizers
 reach the goal in all 48 runs. The hybrid gains most in Nishi-Shinjuku, where
-its medians fall from 0.18–0.26 m to 0.04–0.11 m; the factor graph's glass
+its medians fall from 0.18–0.20 m to 0.04–0.10 m; the factor graph's glass
 canyon there does not improve (0.27 m against 0.14 m), and excursions of
 4–6 m remain in its clear and rain runs. At rush hour in Nishi-Shinjuku the
-planar hybrid now arrives in all three runs, but stands for minutes in one of
-them (355 s of dead reckoning, 4.1 m RMSE).
+planar hybrid's RMSE is 0.10 m in all three runs (1.6 m max), with at most
+30 s of dead reckoning.
 
 The first BeiDou runs found a factor-graph failure (2 of 3 Nishi-Shinjuku
 crowd and crowd + rain runs, up to 590 m off). Along a street that
@@ -894,7 +914,7 @@ would catch it. The tables above are with it.
 
 ### A 3D LiDAR (`--lidar3d`)
 
-The hybrid's errors and failures above come from the planar slice: at 0.3 m a LOD2
+The hybrid's errors above come from the planar slice: at 0.3 m a LOD2
 street is two flat walls, the poles are the only thing that pins the robot
 along it, and the people on the sidewalk hide them. `--lidar3d` gives the
 robot a 16-ring LiDAR instead (±15°, 1° azimuth, 60 m, 5 Hz, held level),
@@ -954,7 +974,8 @@ step aside for the robot; the people on the crossing do not. The vehicles
 are metal boxes to the GNSS ray tracer (strong reflectors the NLOS
 exclusion's city model does not have) and obstacles to both LiDARs. With
 the planar slice the factor graph loses the robot there (RMSE 114 m in a
-trial run before the vehicles were added), and the hybrid in one of six; with `--lidar3d` both
+trial run before the vehicles were added), and the hybrid still has to
+stop and find itself on the road route in Nishi-Shinjuku; with `--lidar3d` both
 localizers keep it. On the road route (`--road-route`; measured before the traffic
 followed signals):
 
