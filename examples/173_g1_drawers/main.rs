@@ -204,28 +204,25 @@ fn attempts(first: u64, count: u64) -> Vec<(u64, Outcome)> {
 mod tests {
     use super::*;
 
+    /// Three rooms, and the first of them once more: a room takes a minute.
     #[test]
-    fn the_roll_goes_from_the_middle_drawer_to_the_top_one() {
-        for (seed, outcome) in attempts(100, 3) {
-            assert_eq!(outcome.end, End::Done, "room {seed}: {outcome:?}");
-            assert_eq!(outcome.touched, 0, "room {seed}: {outcome:?}");
-            assert!(outcome.walked_m > 0.8, "room {seed}: {outcome:?}");
-            assert!(outcome.slipped_m < 0.04, "room {seed}: {outcome:?}");
-        }
-    }
-
-    #[test]
-    fn a_room_plays_out_the_same_every_time() {
-        let seconds_and_place = || {
-            let mut last = None;
-            let outcome = attempt(7, &mut |arm| last = Some(arm.palm().to_array()));
-            (outcome.seconds, last)
+    fn the_roll_goes_to_the_top_drawer_and_the_same_way_every_time() {
+        let play = |seed| {
+            let mut palm = None;
+            let outcome = attempt(seed, &mut |arm| palm = Some(arm.palm().to_array()));
+            (outcome, palm)
         };
-        let (one, other) = std::thread::scope(|scope| {
-            let one = scope.spawn(seconds_and_place);
-            let other = seconds_and_place();
-            (one.join().expect("a room"), other)
+        let [first, second, third, again] = std::thread::scope(|scope| {
+            [100, 101, 102, 100]
+                .map(|seed| scope.spawn(move || play(seed)))
+                .map(|room| room.join().expect("a room"))
         });
-        assert_eq!(one, other);
+        assert_eq!(format!("{first:?}"), format!("{again:?}"));
+        for (outcome, _) in [first, second, third] {
+            assert_eq!(outcome.end, End::Done, "{outcome:?}");
+            assert_eq!(outcome.touched, 0, "{outcome:?}");
+            assert!(outcome.walked_m > 0.8, "{outcome:?}");
+            assert!(outcome.slipped_m < 0.04, "{outcome:?}");
+        }
     }
 }

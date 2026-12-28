@@ -464,6 +464,7 @@ impl WholeBodyController {
         let motions = link_motions(model, q, qd)?;
         let com = center_of_mass(model, q)?;
         let com_jacobian = com_jacobian(model, q)?;
+        let kinematics = model.kinematic().forward_kinematics(q)?;
 
         // Contact Jacobians, point bias accelerations, and cones.
         let mut contact_jacobians: Vec<Vec<Vec<f64>>> = Vec::with_capacity(contacts.len());
@@ -474,8 +475,13 @@ impl WholeBodyController {
                 .kinematic()
                 .link_index(contact.link)
                 .ok_or(WbcError::UnknownContactLink(contact.link))?;
-            let jacobian =
-                rne_dynamics::frame_jacobian(model, q, contact.link, contact.point_local_m)?;
+            let jacobian = rne_dynamics::frame_jacobian_at(
+                model,
+                &kinematics,
+                q,
+                contact.link,
+                contact.point_local_m,
+            )?;
             let mut rows = vec![vec![0.0; nv]; 3];
             for (row, values) in rows.iter_mut().enumerate() {
                 for (column, value) in values.iter_mut().enumerate() {
@@ -555,7 +561,13 @@ impl WholeBodyController {
                     .ok_or(WbcError::InvalidInput(
                         "a frame task link is not in the model",
                     ))?;
-            let jacobian = rne_dynamics::frame_jacobian(model, q, task.link, task.point_local_m)?;
+            let jacobian = rne_dynamics::frame_jacobian_at(
+                model,
+                &kinematics,
+                q,
+                task.link,
+                task.point_local_m,
+            )?;
             let motion = &motions[link_index];
             let parts = [
                 (

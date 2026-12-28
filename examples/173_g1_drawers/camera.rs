@@ -7,8 +7,8 @@ use crate::room::CLEAR;
 use rne_ai::{build_visual_render_scene, UrdfSceneSim};
 use rne_core::DeterministicRng;
 use rne_math::Transform3;
-use rne_render::{Camera, MeshRenderCache, RenderScene};
-use rne_render_cpu::{CpuRayTracer, CpuRayTracerConfig, CpuRenderOutput};
+use rne_render::{Camera, MeshRenderCache};
+use rne_render_cpu::{CpuRayTracer, CpuRayTracerConfig, CpuRenderOutput, PreparedScene};
 use std::path::{Path, PathBuf};
 
 /// The picture: a RealSense D435's smallest depth mode, and its height in
@@ -105,22 +105,22 @@ impl HeadCamera {
         let mut camera = Camera::new(SIZE.0, SIZE.1, TALL_DEG.to_radians());
         camera.near_m = 0.05;
         camera.far_m = 10.0;
-        let trace = |scene: &RenderScene| {
-            self.tracer
-                .render(&camera, view, scene, [0.05, 0.05, 0.05, 1.0])
-        };
-        let with = trace(&scene);
         let is_clear: Vec<bool> = scene
             .items
             .iter()
             .map(|item| is_plastic(item.color_rgba))
             .collect();
-        let glossy = scene.items.clone();
-        scene.items.retain(|item| !is_plastic(item.color_rgba));
-        let mirrored = self.lamps.glare(&with, &glossy, view);
-        let without = trace(&scene);
+        let mut prepared = PreparedScene::new(&scene);
+        let mut shine = |hidden: &dyn Fn(usize) -> bool| {
+            prepared.hide(hidden);
+            let clear = [0.05, 0.05, 0.05, 1.0];
+            let picture = self.tracer.render_prepared(&camera, view, &prepared, clear);
+            let glare = self.lamps.glare(&picture, &scene.items, view);
+            (picture, glare)
+        };
+        let (with, mirrored) = shine(&|_| false);
         // What lies behind the plastic is glossy too.
-        let behind = self.lamps.glare(&without, &scene.items, view);
+        let (without, behind) = shine(&|item| is_clear[item]);
         let plastic: Vec<bool> = with
             .item_ids
             .iter()

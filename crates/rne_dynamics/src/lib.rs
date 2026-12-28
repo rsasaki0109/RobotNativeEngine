@@ -38,8 +38,8 @@ mod test_models;
 pub use aba::aba;
 pub use algorithms::{
     center_of_mass, com_jacobian, constrained_forward_dynamics, forward_dynamics, frame_jacobian,
-    gravity_torque, impulse_velocity, link_motions, mass_matrix, non_linear_effects, rnea,
-    ContactSpec, DenseMatrix, LinkMotion, CONTACT_REGULARIZATION,
+    frame_jacobian_at, gravity_torque, impulse_velocity, link_motions, mass_matrix,
+    non_linear_effects, rnea, ContactSpec, DenseMatrix, LinkMotion, CONTACT_REGULARIZATION,
 };
 pub use contact::{
     contact_frame, contact_step, contact_step_coupled, contact_step_coupled_with_external_forces,

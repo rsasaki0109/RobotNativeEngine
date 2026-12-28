@@ -139,7 +139,9 @@ impl Stance {
             let now = state.link_transform(*link).expect("foot");
             let off = at.translation - now.translation;
             let spin = turn(now.rotation, at.rotation);
-            let jacobian = kinematic.jacobian(q, *link, Vec3::ZERO).expect("jacobian");
+            let jacobian = kinematic
+                .jacobian_at(&state, q, *link, Vec3::ZERO)
+                .expect("jacobian");
             for (row, off) in [off.x, off.y, off.z, spin.x, spin.y, spin.z]
                 .into_iter()
                 .enumerate()
