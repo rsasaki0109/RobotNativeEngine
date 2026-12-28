@@ -59,7 +59,7 @@ fn scene_path() -> PathBuf {
 /// The robot in its standing posture with its soles on `feet`.
 fn standing_plant(course: &Course, feet: [Foothold; 2]) -> Plant {
     let mut plant = Plant::load(&scene_path());
-    vault::add_contact_shapes(&mut plant);
+    vault::add_contact_shapes(&mut plant, &vault::GUARDS);
     for name in FEET {
         assert!(plant.sim.set_named_collider_friction(name, 1.0));
     }

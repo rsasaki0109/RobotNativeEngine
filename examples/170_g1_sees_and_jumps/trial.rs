@@ -47,7 +47,7 @@ pub fn plant_on(blocks: &[Stone], feet: [Foothold; 2]) -> Plant {
     std::fs::write(&scene, text).expect("scene");
     let mut plant = Plant::load(&scene);
     std::fs::remove_file(&scene).expect("remove the scene");
-    vault::add_contact_shapes(&mut plant);
+    vault::add_contact_shapes(&mut plant, &vault::GUARDS);
     for name in FEET {
         assert!(plant.sim.set_named_collider_friction(name, 1.0));
     }

@@ -2,7 +2,7 @@
 
 use crate::ball::RADIUS_M;
 use crate::course::Course;
-use crate::POST_M;
+use crate::load::{self, Load};
 use g1_parkour::plant::{Plant, CONTROL_HZ};
 use png::{BitDepth, ColorType, Encoder};
 use rne_ai::build_visual_render_scene;
@@ -32,7 +32,13 @@ pub(crate) struct Recorder {
 
 impl Recorder {
     /// Call at every control step.
-    pub(crate) fn record(&mut self, plant: &Plant, ball: Transform3, shove: Option<(Vec3, Vec3)>) {
+    pub(crate) fn record(
+        &mut self,
+        plant: &Plant,
+        ball: Transform3,
+        load: Option<Load>,
+        shove: Option<(Vec3, Vec3)>,
+    ) {
         self.ticks += 1;
         if !(self.ticks - 1).is_multiple_of((CONTROL_HZ / FILM_HZ) as u64) {
             return;
@@ -59,6 +65,15 @@ impl Recorder {
                 0.35,
             ));
         }
+        if let Some(load) = load {
+            let card = PbrMaterial::new([0.72, 0.48, 0.24, 1.0], 0.8, 0.0, [0.0; 3]);
+            let tape = PbrMaterial::new([0.90, 0.82, 0.62, 1.0], 0.4, 0.0, [0.0; 3]);
+            let band = load::SIZE_M * Vec3::new(1.0, 1.0, 0.0) + Vec3::new(0.002, 0.002, 0.05);
+            for (size, material) in [(load::SIZE_M, card), (band, tape)] {
+                let part = cuboid(load.middle, load.rotation, size, material);
+                scene.items.push(part);
+            }
+        }
         if let Some((at, force)) = shove {
             scene.items.extend(arrow(at, force.normalize()));
         }
@@ -73,6 +88,7 @@ impl Recorder {
     pub(crate) fn render(
         &self,
         course: &Course,
+        things: &[(String, Vec3, Vec3)],
         dir: &Path,
         gif: Option<PathBuf>,
     ) -> std::io::Result<()> {
@@ -90,7 +106,7 @@ impl Recorder {
         camera.near_m = 0.05;
         camera.far_m = 60.0;
         let mut fixed = floor();
-        fixed.extend(gates(course));
+        fixed.extend(around(things));
         fixed.push(way(course));
         fixed.extend(circle(course.at(f64::INFINITY).ball));
         let mut focus = None;
@@ -182,24 +198,25 @@ fn gores(odd: usize) -> TriangleMesh {
     mesh
 }
 
-/// The posts of the gates.
-fn gates(course: &Course) -> Vec<RenderSceneItem> {
+/// The posts of the gates and the table.
+fn around(things: &[(String, Vec3, Vec3)]) -> Vec<RenderSceneItem> {
     const COLORS: [[f32; 4]; 3] = [
         [0.10, 0.45, 0.95, 1.0],
         [0.10, 0.75, 0.35, 1.0],
         [0.75, 0.25, 0.85, 1.0],
     ];
-    let post = |(k, foot): (usize, Vec3)| {
-        let color = COLORS[k / 2 % COLORS.len()];
-        let middle = foot + Vec3::Y * (0.5 * POST_M.y);
-        cuboid(
-            middle,
-            Quat::IDENTITY,
-            POST_M,
-            PbrMaterial::new(color, 0.4, 0.0, [0.0; 3]),
-        )
+    const WOOD: [f32; 4] = [0.55, 0.36, 0.20, 1.0];
+    let thing = |(k, (name, middle, size)): (usize, &(String, Vec3, Vec3))| {
+        let post = name.starts_with("post");
+        let color = if post {
+            COLORS[k / 2 % COLORS.len()]
+        } else {
+            WOOD
+        };
+        let material = PbrMaterial::new(color, 0.4, 0.0, [0.0; 3]);
+        cuboid(*middle, Quat::IDENTITY, *size, material)
     };
-    course.posts().into_iter().enumerate().map(post).collect()
+    things.iter().enumerate().map(thing).collect()
 }
 
 /// The circle to stop in, painted on the floor as two rings.

@@ -17,13 +17,16 @@ use rne_wbc::{
     WholeBodyController, WholeBodyProblem,
 };
 
+/// A link with the size and the middle of a box on it that must stay clear.
+pub type Guard = (&'static str, [f64; 3], [f64; 3]);
+
 pub const HANDS: [&str; 2] = [
     "left_wrist_roll_rubber_hand",
     "right_wrist_roll_rubber_hand",
 ];
 /// Links that have no business touching a block, and a box around each: its
 /// size and middle in the link's frame, from the link's mesh.
-const GUARDS: [(&str, [f64; 3], [f64; 3]); 7] = [
+pub const GUARDS: [Guard; 7] = [
     ("left_knee_link", [0.09, 0.07, 0.32], [0.01, 0.0, -0.14]),
     ("right_knee_link", [0.09, 0.07, 0.32], [0.01, 0.0, -0.14]),
     ("left_hip_yaw_link", [0.10, 0.08, 0.20], [-0.03, 0.0, -0.11]),
@@ -66,7 +69,7 @@ const RAISING_S: f64 = 0.33;
 /// # Panics
 ///
 /// When a link is missing or has a collider already.
-pub fn add_contact_shapes(plant: &mut Plant) {
+pub fn add_contact_shapes(plant: &mut Plant, guards: &[Guard]) {
     for hand in HANDS {
         let size = [
             0.09,
@@ -80,13 +83,15 @@ pub fn add_contact_shapes(plant: &mut Plant) {
         ];
         assert!(plant.sim.add_named_box_contact_proxy_at(hand, size, middle));
     }
-    for (link, size, middle) in GUARDS {
-        assert!(plant.sim.add_named_box_contact_proxy_at(link, size, middle));
+    for (link, size, middle) in guards {
+        assert!(plant
+            .sim
+            .add_named_box_contact_proxy_at(link, *size, *middle));
     }
     // Like the feet, they pass through the rest of the robot.
     let body = &plant.bodies[0];
     let own = body.link(FEET[0]);
-    let shapes: Vec<_> = GUARDS
+    let shapes: Vec<_> = guards
         .iter()
         .map(|(link, _, _)| *link)
         .chain(HANDS)

@@ -3,9 +3,11 @@
 use crate::ball::{self, Ball, Patch, RADIUS_M};
 use crate::course::{Course, Goal};
 use crate::gait::{Gait, Swing, STEP_S};
+use crate::load::{self, Grip, Load};
 use crate::plan::{self, Along, Line, Plan, Stand, KNOTS, KNOT_S};
 use crate::pose::{self, Place};
 use g1_parkour::plant::{upright, Plant, State, CONTROL_HZ, PHYSICS_STEPS};
+use g1_parkour::vault::{add_contact_shapes, Guard, GUARDS, HANDS};
 use g1_parkour::walk::{hold_rotation, soles, FEET, GRAVITY_M_S2, SOLE, SOLE_MIDDLE};
 use rne_ecs::Entity;
 use rne_math::{Mat3, Quat, Vec3};
@@ -17,8 +19,10 @@ use std::f64::consts::PI;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-/// The robot's weight.
-const WEIGHT_N: f64 = 34.13 * GRAVITY_M_S2;
+const ROBOT_KG: f64 = 34.13;
+const WEIGHT_N: f64 = ROBOT_KG * GRAVITY_M_S2;
+/// How far before the chest it holds a box.
+const HOLDS_AHEAD_M: f64 = 0.35;
 /// Center of mass over the top of the ball.
 const TALL_M: f64 = 0.64;
 /// Control steps from one plan to the next.
@@ -73,9 +77,20 @@ fn on_ball(middle: Vec3, up: Vec3, yaw: f64) -> Place {
     }
 }
 
+/// Shins as slim as they are above the ankles, where they come close to the
+/// ball.
+fn slim(guard: Guard) -> Guard {
+    let (link, _, _) = guard;
+    if link.contains("knee") {
+        (link, [0.064, 0.046, 0.30], [0.010, 0.0, -0.15])
+    } else {
+        guard
+    }
+}
+
 /// The robot, the ball, and things that only stand there: by name, middle,
 /// and size.
-fn scene(robot: &str, posts: &[(String, Vec3, Vec3)]) -> String {
+fn scene(robot: &str, posts: &[(String, Vec3, Vec3)], load_kg: Option<f64>) -> String {
     let mut text = format!(
         "[world]\ngravity_m_s2 = [0.0, -9.81, 0.0]\nseed = 174\n\n[ground]\nenabled = true\n\n\
          [[robots]]\npath = \"{robot}\"\n"
@@ -93,6 +108,15 @@ fn scene(robot: &str, posts: &[(String, Vec3, Vec3)]) -> String {
     };
     let rolls = format!("body_type = \"dynamic\"\nmass_kg = {}\n", ball::MASS_KG);
     object(ball::NAME, Vec3::Y * RADIUS_M, &rolls, &round);
+    if let Some(kg) = load_kg {
+        let size = load::SIZE_M;
+        let shape = format!(
+            "{{ shape = \"box\", size_m = [{}, {}, {}]",
+            size.x, size.y, size.z
+        );
+        let falls = format!("body_type = \"dynamic\"\nmass_kg = {kg}\n");
+        object(load::NAME, Vec3::new(0.0, 9.0, 0.0), &falls, &shape);
+    }
     for (name, middle, size) in posts {
         let shape = format!(
             "{{ shape = \"box\", size_m = [{}, {}, {}]",
@@ -122,6 +146,8 @@ struct Act {
 pub(crate) struct Rider {
     pub(crate) plant: Plant,
     ball: Entity,
+    /// Its hold on the box, if it has one.
+    pub(crate) grip: Option<Grip>,
     patch: Patch,
     controller: WholeBodyController,
     /// Joint angles of the posture it begins in.
@@ -141,8 +167,12 @@ pub(crate) struct Rider {
 
 impl Rider {
     /// A robot that stands on the ball at the origin and begins to step at a
-    /// time.
-    pub(crate) fn new(posts: &[(String, Vec3, Vec3)], steps_from_s: f64) -> Self {
+    /// time, with a box between its hands if that has a mass.
+    pub(crate) fn new(
+        posts: &[(String, Vec3, Vec3)],
+        steps_from_s: f64,
+        load_kg: Option<f64>,
+    ) -> Self {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let robot = root.join("assets/robots/unitree_g1_ball.rne.robot.toml");
         let dir = root.join("target/g1-ball");
@@ -151,16 +181,22 @@ impl Rider {
         let thread = format!("{:?}", std::thread::current().id());
         let thread: String = thread.chars().filter(char::is_ascii_digit).collect();
         let file = dir.join(format!("{}-{thread}.rne.scene.toml", std::process::id()));
-        std::fs::write(&file, scene(&robot.display().to_string(), posts)).expect("write the scene");
+        std::fs::write(&file, scene(&robot.display().to_string(), posts, load_kg))
+            .expect("write the scene");
         let mut plant = Plant::load(&file);
         std::fs::remove_file(&file).expect("remove the scene");
         for name in FEET {
             assert!(plant.sim.set_named_collider_friction(name, 1.0));
         }
-        let world = plant.sim.world_mut();
-        let mut names = world.query::<(Entity, &rne_ecs::Name)>();
-        let found = names.iter(world).find(|(_, name)| name.0 == ball::NAME);
-        let ball = found.expect("ball").0;
+        add_contact_shapes(&mut plant, &GUARDS.map(slim));
+        let mut named = |wanted: &str| {
+            let world = plant.sim.world_mut();
+            let mut names = world.query::<(Entity, &rne_ecs::Name)>();
+            let found = names.iter(world).find(|(_, name)| name.0 == wanted);
+            found.map(|found| found.0)
+        };
+        let ball = named(ball::NAME).expect("ball");
+        let load = named(load::NAME);
         // Moments are put on links only.
         let link = rne_robot::Link {
             robot: ball,
@@ -178,8 +214,10 @@ impl Rider {
                 -TOES_RAD * out.signum(),
             )
         });
-        let com = middle + Vec3::Y * (RADIUS_M + TALL_M);
-        let q = pose::stand(&plant.bodies[0], feet, com);
+        let hold = load_kg.map(|_| (load::SIZE_M.z, HOLDS_AHEAD_M));
+        let back = load_kg.map_or(0.0, |kg| HOLDS_AHEAD_M * kg / ROBOT_KG);
+        let com = middle + Vec3::Y * (RADIUS_M + TALL_M) - Vec3::X * back;
+        let q = pose::stand(&plant.bodies[0], feet, com, hold);
         let names = plant.bodies[0].joints.clone();
         let angles = q[6..].iter().copied();
         let set: Vec<(&str, f64)> = names.iter().map(String::as_str).zip(angles).collect();
@@ -188,6 +226,31 @@ impl Rider {
         let above = Vec3::Y * 0.001;
         let there = Vec3::new(q[0], q[1], q[2]) + above;
         plant.displace(0, there - Vec3::new(now.q[0], now.q[1], now.q[2]));
+        let load = load.map(|load| {
+            let body = &plant.bodies[0];
+            let mut placed = q.clone();
+            placed[1] += above.y;
+            let state = body.state_at(placed, vec![0.0; q.len()]);
+            let palms = [0, 1].map(|hand| {
+                let pose = state.motions[body.link_index(HANDS[hand])].world_transform;
+                pose.translation + pose.rotation * load::palm(hand)
+            });
+            let torso = state.motions[body.link_index("torso_link")].world_transform;
+            let offset = (palms[0] + palms[1]) * 0.5 - Load::see(&plant, load).middle;
+            assert!(plant
+                .sim
+                .displace_named_body_m(load::NAME, offset.to_array()));
+            for hand in HANDS {
+                assert!(plant.sim.set_named_collider_friction(hand, 1.0));
+            }
+            Grip {
+                entity: load,
+                held: palms.map(|palm| palm - torso.translation),
+                lowers_from_s: f64::INFINITY,
+                let_go_s: None,
+                from_m: None,
+            }
+        });
         let limits = plant.bodies[0].torque_limit_nm.clone();
         Self {
             controller: WholeBodyController::new(WholeBodyConfig {
@@ -201,6 +264,7 @@ impl Rider {
             }),
             plant,
             ball,
+            grip: load,
             patch: Patch::default(),
             stand: q[6..].to_vec(),
             gait: Gait::new(steps_from_s),
@@ -226,7 +290,14 @@ impl Rider {
     /// which foot is in the air.
     pub(crate) fn step(&mut self, course: &Course) -> (State, Ball, Option<Swing>) {
         let t = self.seconds();
-        let state = self.plant.state(0);
+        let mut state = self.plant.state(0);
+        if let Some(grip) = &mut self.grip {
+            let load = Load::see(&self.plant, grip.entity);
+            grip.feel(t, load.middle.y);
+            if grip.let_go_s.is_none() {
+                state = load.with(state, ROBOT_KG);
+            }
+        }
         let ball = self.ball();
         let touching = FEET.map(|foot| self.plant.touching(&[foot]));
         let swing = self.gait.at(t, touching);
@@ -444,11 +515,40 @@ impl Rider {
                 most.push(act.loads[foot] * 0.75 * WEIGHT_N);
             }
         }
-        let mobility: Vec<Mat3> = places
-            .iter()
-            .flat_map(|at| places.iter().map(|from| ball.mobility(*at, *from)))
+        let on_ball = places.len();
+        if let Some(grip) = &self.grip {
+            frames.extend(grip.tasks(body, state, self.seconds(), act.yaw, act.turning));
+        }
+        let carried = self.grip.filter(|grip| grip.let_go_s.is_none());
+        let load = carried.map(|grip| Load::see(&self.plant, grip.entity));
+        if let Some(load) = &load {
+            for touch in load.touches(body, state) {
+                contacts.push(touch.point);
+                places.push(touch.at);
+                drift.push(touch.drift);
+                most.push(touch.most_n);
+            }
+        }
+        let count = places.len();
+        let mobility: Vec<Mat3> = (0..count * count)
+            .map(|pair| match ((pair / count), (pair % count), &load) {
+                (at, from, _) if at < on_ball && from < on_ball => {
+                    ball.mobility(places[at], places[from])
+                }
+                (at, from, Some(load)) if at >= on_ball && from >= on_ball => {
+                    load.mobility(places[at], places[from])
+                }
+                _ => Mat3::ZERO,
+            })
             .collect();
-        let per_force: Vec<Mat3> = places.iter().map(|from| ball.push(*from)).collect();
+        let pushes = |(k, from): (usize, &Vec3)| {
+            if k < on_ball {
+                ball.push(*from)
+            } else {
+                Mat3::ZERO
+            }
+        };
+        let per_force: Vec<Mat3> = places.iter().enumerate().map(pushes).collect();
         let support = MovingSupport {
             drift_m_s2: &drift,
             mobility: &mobility,
@@ -461,8 +561,11 @@ impl Rider {
         // The body falls away from the push of the feet.
         let mut falls = state.com - ball.middle - act.roll * PUSH;
         falls *= GRAVITY_M_S2 / state.com.y;
-        let high = ball.middle.y + RADIUS_M + TALL_M - state.com.y;
-        falls.y = 100.0 * high - 20.0 * state.com_velocity.y;
+        let (crouch, sinking) = self
+            .grip
+            .map_or((0.0, 0.0), |grip| grip.crouch(self.seconds()));
+        let high = ball.middle.y + RADIUS_M + TALL_M - crouch - state.com.y;
+        falls.y = 100.0 * high - 20.0 * (sinking + state.com_velocity.y);
         let com = ComTask {
             desired_position_m: state.com,
             desired_velocity_m_s: state.com_velocity,
