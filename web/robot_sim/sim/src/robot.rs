@@ -23,7 +23,9 @@ pub const HALF_SIZE: [f32; 2] = [0.245, 0.241];
 pub const LIDAR_AT: [f32; 3] = [-0.12, 0.0, 0.17];
 /// The depth camera's position in the chassis frame and its downward tilt.
 pub const CAMERA_AT: [f32; 3] = [0.2, 0.0, 0.16];
-pub const CAMERA_TILT: f32 = 0.25;
+/// Hardly down: tilted more, it misses the edge of a table until the base is under it, where the
+/// LiDAR sees only the legs.
+pub const CAMERA_TILT: f32 = 0.05;
 
 /// Wheel motor torque limit, N m, and the most wheel speed asked for, rad/s.
 const WHEEL_TORQUE: f32 = 12.0;

@@ -61,7 +61,7 @@ controls.
   own returns.
   - **2D LiDAR:** 720 beams, 360°, 8 m, 1 cm noise, 10 Hz, at 0.30 m.
   - **Depth camera:** 64 × 40 pixels, 80° × 57°, 3.5 m, 5 Hz, on the front of
-    the chassis, tilted 14° down. Its noise grows with the square of range.
+    the chassis, tilted 3° down. Its noise grows with the square of range.
   - **Hand camera:** 48 × 48 pixels, 57°, 1.5 m, 5 Hz, on the hand, tilted
     13° forward so that it sees past what the fingers hold.
   - **Gyro and wheel encoders:** the gyro has a bias, and the odometry's wheel

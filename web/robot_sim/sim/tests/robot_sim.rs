@@ -131,6 +131,18 @@ fn it_drives_off_from_close_beside_a_box() {
 }
 
 #[test]
+fn it_does_not_drive_in_under_the_edge_of_a_table() {
+    // Through the doorway right in front of the dining table, on to the far side of the kitchen.
+    for start in [[7.54, 3.63, 1.3], [5.74, 2.58, 1.86]] {
+        let mut sim = household(7, start);
+        sim.go_to(6.0, 6.7, None);
+        let state = run_task(&mut sim, 60.0);
+        assert_eq!(state, NavState::Reached, "from {start:?}");
+        assert_eq!(sim.status().bumps, 0, "from {start:?}");
+    }
+}
+
+#[test]
 fn it_explores_the_apartment() {
     let mut sim = Sim::new(Options::default());
     sim.set_task(Task::Explore);
