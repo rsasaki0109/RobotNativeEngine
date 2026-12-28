@@ -3,6 +3,7 @@
 
 use crate::people::People;
 use crate::sim::DT_S;
+use crate::things::Clutter;
 use rne_locomotion::{go2_learning::SplitMix64, BaseState};
 use rne_math::{Quat, Vec3};
 use rne_physics::ColliderShape;
@@ -166,13 +167,21 @@ impl Lidar {
         })
     }
 
+    /// Distance along the unit `direction` to the ground or a wall within `reach_m`.
+    pub fn cast(&self, from: Vec3, direction: Vec3, reach_m: f64) -> Option<f64> {
+        self.relief.cast(from, direction, reach_m)
+    }
+
     /// Casts what it fires during one physics step from a body in `state`, and gives the returns
-    /// in the body's frame. Returns from beyond `reach_m` are left out, which saves the work for
+    /// in the body's frame. Between the points of the `arm` in the body's frame it sees only the arm,
+    /// which is left out. Returns from beyond `reach_m` are left out, which saves the work for
     /// who only looks at the ground near the feet.
     pub fn step(
         &mut self,
         state: &BaseState,
         people: &People,
+        clutter: &Clutter,
+        arm: Option<&[Vec3; 4]>,
         reach_m: f64,
         returns: &mut Vec<Vec3>,
     ) {
@@ -184,10 +193,16 @@ impl Lidar {
         let period_s = FIRING_STRIDE as f64 * LIVOX_MID360_FIRING_PERIOD_S;
         while self.cast as f64 * period_s < self.time_s {
             for direction in self.pattern[self.cast % self.pattern.len()] {
+                if arm.is_some_and(|arm| is_behind(arm, mount * direction)) {
+                    continue;
+                }
                 let along = turned * direction;
                 let person = people.cast(from, along).filter(|range| *range < reach_m);
-                let ground = self.relief.cast(from, along, person.unwrap_or(reach_m));
-                if let Some(range) = ground.or(person) {
+                let loose = clutter
+                    .cast(from, along, person.unwrap_or(reach_m))
+                    .or(person);
+                let ground = self.relief.cast(from, along, loose.unwrap_or(reach_m));
+                if let Some(range) = ground.or(loose) {
                     let range = range + self.noise.normal() * RANGE_NOISE_M;
                     if range >= RANGE_M[0] {
                         returns.push(MOUNT_M + mount * direction * range);
@@ -197,6 +212,27 @@ impl Lidar {
             self.cast += 1;
         }
     }
+}
+
+/// Half the thickness of the arm, in metres.
+const ARM_M: f64 = 0.035;
+
+/// Whether the arm through these points of the body's frame is in the way of a ray from the sensor.
+fn is_behind(arm: &[Vec3; 4], along: Vec3) -> bool {
+    arm.windows(2).any(|ends| {
+        // The nearest the ray comes to the line between two of them.
+        let (a, link) = (ends[0] - MOUNT_M, ends[1] - ends[0]);
+        let across = link - along * link.dot(along);
+        let off = a - along * a.dot(along);
+        let long = across.length_squared();
+        let share = if long > 1.0e-12 {
+            (-off.dot(across) / long).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let near = a + link * share;
+        near.dot(along) > 0.0 && (off + across * share).length_squared() < ARM_M * ARM_M
+    })
 }
 
 /// What your own navigation is told of it once.

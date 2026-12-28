@@ -38,18 +38,18 @@ function look(now = JSON.parse(sim.status())) {
   });
 }
 function post(of = sim) {
-  const poses = of.poses();
-  postMessage({ type: 'frame', run, status, samples, poses, answerMs: own.link ? own.ms : null }, [poses.buffer]);
+  const [poses, things] = [of.poses(), of.thingPoses()];
+  postMessage({ type: 'frame', run, status, samples, poses, things, answerMs: own.link ? own.ms : null }, [poses.buffer, things.buffer]);
   samples = [];
   posted = performance.now();
   if (status.nav && posted - navPosted > NAV_MS) postNav(of);
 }
 function postNav(of) {
   navPosted = posted;
-  const [origin, path, points] = [of.navOrigin(), of.navPath(), of.navPoints()];
+  const [origin, path, points, hand] = [of.navOrigin(), of.navPath(), of.navPoints(), of.handPoints()];
   const map = posted - mapPosted > MAP_MS ? of.navMap() : null;
   if (map) mapPosted = posted;
-  postMessage({ type: 'nav', run, origin, path, points, map }, [path.buffer, points.buffer, ...(map ? [map.buffer] : [])]);
+  postMessage({ type: 'nav', run, origin, path, points, hand, map }, [path.buffer, points.buffer, hand.buffer, ...(map ? [map.buffer] : [])]);
 }
 
 /** Shows the page a new simulation. */
@@ -58,7 +58,7 @@ function show(of, course) {
   samples = [];
   navPosted = mapPosted = -Infinity;
   const heights = of.heights();
-  postMessage({ type: 'course', run, course, heights, columns: of.columns() }, [heights.buffer]);
+  postMessage({ type: 'course', run, course, heights, columns: of.columns(), things: JSON.parse(of.things()) }, [heights.buffer]);
   look(JSON.parse(of.status()));
   post(of);
 }
@@ -188,7 +188,7 @@ function fail(error) {
   postMessage({ type: 'error', message: String(error.message || error) });
 }
 
-const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'setLooks', 'standUp', 'getUp', 'throwDown', 'goRound', 'addPlace'];
+const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'setLooks', 'standUp', 'getUp', 'throwDown', 'goRound', 'addPlace', 'fetch'];
 onmessage = ({ data: m }) => {
   try {
     if (m.type === 'start') start(m.options, m.gait);
