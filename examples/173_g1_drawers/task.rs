@@ -284,8 +284,8 @@ impl<'a> Errand<'a> {
         for _ in 0..FACINGS {
             let seen = self.look();
             let whole = seen.bars.iter().flatten();
-            let whole = whole.filter_map(|(off, across)| Some((*off, (*across)?)));
-            if let (Some((_, heading)), Some((off, across))) = (seen.unit, whole.last()) {
+            let mut whole = whole.filter_map(|(off, across)| Some((*off, (*across)?)));
+            if let (Some((_, heading)), Some((off, across))) = (seen.unit, whole.next_back()) {
                 found.push((Vec3::new(off, 0.0, across), heading));
             }
             self.wait(0.1);
