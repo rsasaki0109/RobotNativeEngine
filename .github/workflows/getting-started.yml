@@ -1,0 +1,46 @@
+name: Getting started guide
+
+# Follows docs/GETTING_STARTED.md on every system it names, with the released `rne_py` from
+# PyPI. Not on pull requests: macOS machines are scarce. To try a branch, start it by hand:
+#   gh workflow run getting-started.yml --ref <branch>
+
+on:
+  push:
+    branches: [claude/youthful-thompson-9fy87w] # TEMPORARY
+  schedule:
+    - cron: "23 17 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: getting-started-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guide:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Follow the guide
+        env:
+          # What a newcomer has, not the version this repository pins.
+          RUSTUP_TOOLCHAIN: stable
+        run: python release/getting_started_guide.py --work "${{ runner.temp }}/guide"
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pictures-${{ matrix.os }}
+          path: ${{ runner.temp }}/guide/*.png
+          retention-days: 14
