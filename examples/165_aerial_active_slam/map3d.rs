@@ -20,6 +20,7 @@
 //! footprint and free above it, below flying space the drone can reach.
 
 use crate::scale::{scale, ViewScore};
+use crate::simulated::Worth;
 use rne_math::{Quat, Vec3};
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -323,6 +324,8 @@ pub(crate) struct VoxelMap {
     /// Evidence that a voxel's surface has texture a tracker can use:
     /// up for textured hits, down for blank ones.
     texture: Vec<i8>,
+    /// Varies what views are worth, in a simulated flight.
+    pub(crate) worth: Option<Worth>,
 }
 
 impl VoxelMap {
@@ -339,6 +342,7 @@ impl VoxelMap {
             tried: Vec::new(),
             bumped: vec![false; lattice.len()],
             texture: vec![0; lattice.len()],
+            worth: None,
         }
     }
 
@@ -619,7 +623,8 @@ impl VoxelMap {
                         let tracking = TRACKING_FLOOR
                             + (1.0 - TRACKING_FLOOR)
                                 * (textured as f64 / TRACKING_RAYS as f64).min(1.0);
-                        let utility = score.of(gain as f64 * tracking, path_m);
+                        let vary = self.worth.as_mut().map_or(1.0, Worth::factor);
+                        let utility = score.of(gain as f64 * tracking * vary, path_m);
                         if best.as_ref().is_none_or(|b| utility > b.0) {
                             best = Some((utility, at, yaw, gain, textured, v));
                         }

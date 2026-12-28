@@ -321,15 +321,17 @@ impl Coverage {
                 }
             }
         }
-        let mut observable = vec![false; l.len()];
         let (w, h) = (f64::from(camera.width), f64::from(camera.height));
-        for v in (0..l.len()).filter(|&v| reached[v]) {
-            let (i, j, k) = l.coords(v);
+        let (step, (low, high)) = (scale().observe_step, scale().observe_heights_m);
+        let from: Vec<usize> = (0..l.len())
+            .filter(|&v| {
+                let (i, j, k) = l.coords(v);
+                let y = l.centre(v).y;
+                reached[v] && [i, j, k].iter().all(|n| n % step == 0) && y >= low && y <= high
+            })
+            .collect();
+        let look_from = &|v: usize, observable: &mut [bool]| {
             let c = l.centre(v);
-            let (step, (low, high)) = (scale().observe_step, scale().observe_heights_m);
-            if i % step != 0 || k % step != 0 || j % step != 0 || c.y < low || c.y > high {
-                continue;
-            }
             for yaw_step in 0..12 {
                 let (origin, rotation) =
                     camera.pose(c, std::f64::consts::TAU * f64::from(yaw_step) / 12.0);
@@ -350,7 +352,28 @@ impl Coverage {
                     }
                 }
             }
-        }
+        };
+        let threads = std::thread::available_parallelism().map_or(1, usize::from);
+        let mut observable = vec![false; l.len()];
+        std::thread::scope(|scope| {
+            let parts: Vec<_> = from
+                .chunks(from.len().div_ceil(threads).max(1))
+                .map(|part| {
+                    scope.spawn(move || {
+                        let mut seen = vec![false; l.len()];
+                        for &v in part {
+                            look_from(v, &mut seen);
+                        }
+                        seen
+                    })
+                })
+                .collect();
+            for part in parts {
+                for (all, seen) in observable.iter_mut().zip(part.join().expect("a worker")) {
+                    *all |= seen;
+                }
+            }
+        });
         let observable_count = observable.iter().filter(|&&o| o).count();
         Self {
             lattice: l,
