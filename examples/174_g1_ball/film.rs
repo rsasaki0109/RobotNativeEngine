@@ -108,7 +108,7 @@ impl Recorder {
         let mut fixed = floor();
         fixed.extend(around(things));
         fixed.push(way(course));
-        fixed.extend(circle(course.at(f64::INFINITY).ball));
+        fixed.extend(circle(course.end()));
         let mut focus = None;
         for (index, (moment, ball)) in self.moments.iter().enumerate() {
             let aim = Vec3::new(ball.x, 1.06, 0.6 * ball.z);

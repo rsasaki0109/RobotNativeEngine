@@ -44,7 +44,7 @@ const BORNE_M: f64 = 0.015;
 const RISES_S: f64 = 1.2;
 /// How far the hands open when it stands, and in how long.
 const OPENS_M: f64 = 0.09;
-const OPENS_S: f64 = 0.5;
+pub(crate) const OPENS_S: f64 = 0.5;
 
 /// The robot's hold on the box.
 #[derive(Clone, Copy, Debug)]

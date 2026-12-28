@@ -78,7 +78,7 @@ struct Report {
     /// How far the box is from where it was to stand; infinitely if it does not.
     box_off_m: f64,
     /// Farthest that the ball was from where it should have been, and how far
-    /// it was from the circle's middle at the end.
+    /// it was from it at the end.
     astray_m: f64,
     off_m: f64,
     /// Least room between the legs; below zero if they went through each other.
@@ -94,7 +94,7 @@ fn things(course: &Course, table: bool) -> Vec<(String, Vec3, Vec3)> {
     };
     let mut things: Vec<_> = course.posts().into_iter().enumerate().map(post).collect();
     if table {
-        let end = course.at(f64::INFINITY).ball;
+        let end = course.end();
         let from = end + Vec3::X * TABLE_FROM_M;
         let middle = Vec3::new(0.5 * TABLE_M.x, TABLE_HIGH_M - 0.5 * TABLE_M.y, 0.0);
         things.push(("table".into(), from + middle, TABLE_M));
@@ -125,7 +125,8 @@ fn ride(
     load_kg: Option<f64>,
     mut film: Option<&mut film::Recorder>,
 ) -> Report {
-    let things = things(course, load_kg.is_some());
+    let mut course = course.clone();
+    let things = things(&course, load_kg.is_some());
     let mut rider = Rider::new(&things, STEPS_FROM_S, load_kg);
     if let Some(grip) = &mut rider.grip {
         grip.lowers_from_s = course.end_s + 1.0;
@@ -152,7 +153,10 @@ fn ride(
             let load = rider.grip.map(|grip| Load::see(&rider.plant, grip.entity));
             film.record(&rider.plant, pose, load, shown);
         }
-        let (state, ball, _) = rider.step(course);
+        let (state, ball, _) = rider.step(&course);
+        if let Some(let_go_s) = rider.grip.and_then(|grip| grip.let_go_s) {
+            course.backs_from_s = let_go_s + load::OPENS_S;
+        }
         report.seconds = t;
         report.bumped |= at_post(&posts, ball.middle) || bumping(&rider.plant).is_some();
         report.fell = state.com.y - ball.middle.y < FALLEN_M;
@@ -167,7 +171,7 @@ fn ride(
     }
     if let Some(grip) = &rider.grip {
         let load = Load::see(&rider.plant, grip.entity);
-        let end = course.at(f64::INFINITY).ball;
+        let end = course.end();
         let stands = grip.let_go_s.is_some()
             && (load.middle.y - TABLE_HIGH_M - 0.5 * load::SIZE_M.y).abs() < 0.01;
         let aim = end + Vec3::X * (TABLE_FROM_M + 0.11);

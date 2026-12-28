@@ -7,6 +7,9 @@ use std::f64::consts::{PI, TAU};
 const PIECES: usize = 400;
 /// Part of the time in which the ball gains its speed, and loses it again.
 const RAMP: f64 = 0.22;
+/// How far it backs off from the end if it is to, and in how long.
+const BACKS_M: f64 = 0.5;
+const BACKS_S: f64 = 2.5;
 /// Between the posts of a gate.
 pub(crate) const GATE_M: f64 = 1.0;
 /// Where the gates are, as parts of the way along x: where it is farthest to
@@ -26,6 +29,8 @@ pub(crate) struct Goal {
 pub(crate) struct Course {
     pub(crate) begin_s: f64,
     pub(crate) end_s: f64,
+    /// When to back off again after the end, if ever.
+    pub(crate) backs_from_s: f64,
     far_m: f64,
     aside_m: f64,
     gates: &'static [f64],
@@ -40,6 +45,7 @@ impl Course {
         let mut course = Self {
             begin_s,
             end_s: begin_s,
+            backs_from_s: f64::INFINITY,
             far_m,
             aside_m,
             gates: &GATES,
@@ -104,11 +110,18 @@ impl Course {
         let whole = self.lengths_m[PIECES] / (1.0 - RAMP);
         let part = self.part(whole * done);
         let ahead = self.slope(part).normalize();
+        let back = ((t - self.backs_from_s) / BACKS_S).clamp(0.0, 1.0);
+        let backing = 6.0 * back * (1.0 - back) / BACKS_S;
         Goal {
-            ball: self.place(part),
-            velocity: ahead * (whole * rate / seconds),
+            ball: self.place(part) - ahead * (BACKS_M * fast(back)),
+            velocity: ahead * (whole * rate / seconds - BACKS_M * backing),
             yaw: (-ahead.z).atan2(ahead.x),
         }
+    }
+
+    /// Where the way ends.
+    pub(crate) fn end(&self) -> Vec3 {
+        self.place(1.0)
     }
 
     /// The feet of the posts of the gates.
@@ -144,6 +157,11 @@ mod tests {
             assert!((next.yaw - now.yaw).abs() < 1.0 * step, "{t}");
             steepest = steepest.max(now.yaw.abs());
         }
+        let mut course = course;
+        course.backs_from_s = course.end_s + 1.0;
+        let back = course.at(course.backs_from_s + BACKS_S);
+        assert!((course.end() - back.ball - Vec3::X * BACKS_M).length() < 1.0e-9);
+        assert_eq!(back.velocity, Vec3::ZERO);
         assert!((40.0..50.0).contains(&steepest.to_degrees()), "{steepest}");
     }
 }
