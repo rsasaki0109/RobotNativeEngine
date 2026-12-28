@@ -34,9 +34,13 @@
 //! its legs' motors in `touch.rs`: one that meets a board early stands there,
 //! and one that finds no floor in time goes on down.
 //!
+//! A motion begins while the last one still comes to rest, in `motion.rs`, and
+//! the robot looks from where its hand is, unless that is in the way. It takes
+//! about 40 s.
+//!
 //! It stands on its own feet. The posture that brings the hand to its place
 //! also keeps both soles down, the knees bent and the center of mass over the
-//! feet; the legs carry it with torques from a whole-body controller that knows
+//! feet; for low places the knees bend more. The legs carry it with torques from a whole-body controller that knows
 //! what the soles can bear, and the waist turns the head to what it looks for.
 //! The feet and legs give a little, and the arm makes up for how far that takes
 //! the chest, by the robot's own estimate, from where it was meant to be.

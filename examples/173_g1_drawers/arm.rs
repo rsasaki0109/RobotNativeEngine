@@ -123,6 +123,12 @@ const FINGERS: [&str; 7] = [
     "right_hand_index_1_link",
 ];
 
+/// How the left arm hangs.
+const LEFT_ARM: [(&str, f64); 3] = [
+    ("left_shoulder_pitch_link", 0.25),
+    ("left_shoulder_roll_link", 0.25),
+    ("left_elbow_link", 1.1),
+];
 /// Place and pitch of the palm after the first walk.
 const READY: (Vec3, f64) = (Vec3::new(0.24, TABLE_M + 0.22, 0.22), 0.17);
 
@@ -441,11 +447,7 @@ impl Arm {
         for (dof, _, rest) in &free {
             q[*dof] = rest.unwrap_or(0.0);
         }
-        for (name, angle) in [
-            ("left_shoulder_pitch_link", 0.25),
-            ("left_shoulder_roll_link", 0.25),
-            ("left_elbow_link", 1.1),
-        ] {
+        for (name, angle) in LEFT_ARM {
             q[find(name)] = angle;
         }
         for side in ["left", "right"] {
