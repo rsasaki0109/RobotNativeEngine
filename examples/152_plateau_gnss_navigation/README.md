@@ -105,32 +105,42 @@ UrbanNav's real drive through Shinjuku; a flag given as well keeps its own value
 `--draw K` draws other walls, another shift of the map and other changes; `--first-seed K` draws other
 noise and another error of the run's own.
 
-Three draws each (`--draw K --first-seed K`, K = 1 to 3), against the same street, crowd
-and sensors with a perfect map (the first two rows' flags, `--standing-only` and the crowd only);
-RMSE / max, and the share of the time outside the claimed 99.7 % ellipse:
+Three draws each (`--draw K --first-seed K`, K = 1 to 3) on the sidewalk route, against
+one run of the same street, crowd and sensors with a perfect map (the first two rows'
+flags, `--standing-only` and the crowd only); RMSE / max, and the share of the time
+outside the claimed 99.7 % ellipse:
 
-| Area | Perfect map | `--realistic` |
-|------|------|------|
-| Nishi-Shinjuku | 0.04 / 0.39 m, 1 % | 0.37 / 0.84 m, 0 % |
-| | 0.03 / 0.40 m, 1 % | 0.31 / 0.60 m, 0 % |
-| | 0.04 / 0.43 m, 1 % | 0.36 / 1.04 m, 2 % |
-| Shibuya | 0.04 / 0.64 m, 1 % | 0.37 / 0.68 m, 2 % |
-| | 0.04 / 0.46 m, 1 % | 0.25 / 0.69 m, 2 % |
-| | 0.03 / 0.43 m, 1 % | 0.87 / 2.68 m, 21 % |
-| Central Park | 0.02 / 0.37 m, 0 % | 0.12 / 0.50 m, 0 % |
-| | 0.02 / 0.38 m, 0 % | 0.12 / 0.59 m, 2 % |
-| | 0.02 / 0.35 m, 0 % | 0.12 / 0.74 m, 2 % |
+| Area | Perfect map | `--realistic` | | waited for obstacles |
+|------|------|------|------|------|
+| Nishi-Shinjuku | 0.05 / 0.57 m, 3 % | 0.33 / 0.86 m, 1 % | goal | 1 s |
+| | | 0.35 / 0.74 m, 1 % | goal | 0 s |
+| | | 0.45 / 0.90 m, 3 % | goal | 656 s |
+| Shibuya | 0.03 / 0.43 m, 1 % | 1.41 / 1.87 m, 41 % | **stuck at 315 m** | 1580 s |
+| | | 0.60 / 1.52 m, 21 % | goal | 27 s |
+| | | 0.40 / 1.09 m, 3 % | goal | 3 s |
+| Central Park | 0.02 / 0.12 m, 0 % | 0.29 / 1.06 m, 4 % | goal | 0 s |
+| | | 0.37 / 0.77 m, 3 % | goal | 241 s |
+| | | 0.24 / 0.71 m, 3 % | goal | 148 s |
 
-So expect 0.25-0.45 m in the streets, not 0.03 m, and now and then a run like the last of
-Shibuya's, 2.7 m off without noticing ([more](#an-rtk-fix-that-is-off---gnss-error)). All
-eighteen runs reach the goal without a safety stop. The claimed ellipse is still too small
-(it should be left 0.3 % of the time).
+So expect 0.25-0.6 m, not 0.03 m, and now and then a run like Shibuya's first: over a
+metre off, and claiming 0.57 m. The error also stops the robot: off its line by
+0.9 m, in Nishi-Shinjuku's third run, it faced something it should have passed, and
+stood there for eleven minutes until the estimate came right. It waits for what is in its
+way and does not go around it; `--avoid`, which does, has not been measured with
+these settings. The claimed ellipse is too small (it should be left 0.3 % of the time).
 
-Before `--street-changes` the streets gave 0.18-0.36 m and the park 0.09-0.13 m, so
-for the robot with GNSS it costs little. Without GNSS (`--ghost`, same runs) it
-decides: in the park the LiDAR alone was 0.25-0.34 m off, and is now 1.14-2.75 m, up
-to 7.3 m, for there the guessed trunks in the map had held it. In the streets it is
-0.33-0.55 m.
+`--realistic-sensors` is not part of it: how far its gyro wanders is assumed, not
+measured. With it, draws 1 and 2 gave 0.32 m in Nishi-Shinjuku, 0.53 and
+0.40 m in Shibuya and 0.30 and 0.41 m in the park, all to the goal, and one run that got
+lost (Nishi-Shinjuku's second: 62 m off, not at the goal). Six runs do not say
+whether the sensors or chance did it.
+
+On the older road route (`--road-route`) the same three draws gave 0.31-0.37 m in
+Nishi-Shinjuku, 0.25-0.87 m in Shibuya and 0.12 m in the park, all to the goal. There, before
+`--street-changes`, the streets gave 0.18-0.36 m and the park 0.09-0.13 m. Without GNSS
+(`--ghost`, same runs) the changes decide: in the park the LiDAR alone was
+0.25-0.34 m off, and then 1.14-2.75 m, up to 7.3 m, for there the guessed trunks in the
+map had held it. In the streets it was 0.33-0.55 m.
 
 Shibuya with a perfect map used to err by 0.21, 0.09 and 0.12 m, up to 2.19 m. That
 was the survey day's crowd, frozen on the scramble crossing
