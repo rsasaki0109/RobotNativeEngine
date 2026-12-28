@@ -216,7 +216,7 @@ class MyFetching(LidarNavigation):          # which finds its way
         if info["task"] != "fetch":
             return super().go(info, pose, now)
         arm = info["arm"]
-        if arm["gap_m"] < 0.07:             # 10 cm above the floor, 43 cm ahead of the body's middle
+        if arm["gap_m"] < 0.07 or arm["moving"]:  # 10 cm above the floor, 43 cm ahead of the body's middle
             return {"hand": [0.43, 0, -0.23], "closing": 1.57, "gripper": "open", "note": "reaching out"}
         return {"status": "failed", "reason": "and now?"}
 
