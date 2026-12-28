@@ -5,7 +5,7 @@ A browser page, on Pages at
 Go2 on slopes, steps, stairs and bumps. It walks with RNE's feedback trot in
 RNE's own contact physics. You drive it, push it, change its gait and the
 ground, and see where it falls. In a house and on a field without walls it finds its own way with a LiDAR.
-Or your own program walks it or finds the way, from its sensors alone. Nothing is installed or downloaded at run time.
+With an arm on its back it fetches things from the floor. Or your own program walks it or finds the way, from its sensors alone. Nothing is installed or downloaded at run time.
 
 ## What runs
 
@@ -229,6 +229,40 @@ From the start to the far room upstairs with three people, as above:
 It touched nobody in any of these runs. In one that failed it fell at the top of the stairs. In the other it found
 no way on upstairs, went back to look for one, and gave up. People add little to the time it takes to compute.
 
+## Fetching things
+
+**Arm on its back** (`arm` in the options) puts an arm with five joints and a two-finger gripper on the robot, 1.46 kg together
+(`assets/robots/go2_description/go2_arm.rne.urdf`), and four things on the floors of the house: a can (350 g, 11.5 cm high), a carton
+(200 g), a wooden block (60 g) and a jar (250 g). Click one, or the floor near it, and the robot fetches it (`sim/src/fetch.rs`):
+
+1. It walks to the place by its own navigation. It is told only the place clicked, not what lies there.
+2. The depth camera on its hand (`sim/src/camera.rs`: 96 × 72 pixels, 70° wide, five pictures a second, with 2 to 4 mm of noise up to a metre away) looks
+   for something that stands by itself on the floor within 60 cm of the place. If it sees nothing from there it turns once on the spot.
+3. It walks up until the thing is 43 cm ahead, looks at it from above and measures it: how wide, long and high it is, and how it is turned.
+4. The open hand goes over it and down, and the fingers close across the narrow side. If they close on nothing, it tries again, up to four times.
+5. It carries the thing upright before its chest, above what the LiDAR has to see, back to where it stood, or to any place (`fetchTo`).
+6. There it lowers the thing until the arm feels the floor under it, opens the fingers and takes the hand away.
+
+After a fall it gets up. If it still holds the thing it goes on, and if not it looks for it there. Where people block the way it waits
+four seconds and tries again. It says so when it finds nothing, when the thing is wider than 7 cm, when it finds no way, and when it gives up.
+
+The physics is one solve for the robot and what it touches (`rne_locomotion`'s `QuadrupedTerrainSim::add_thing`). The fingers press with 25 N each, and only
+friction holds the thing: it can slip, swing or fall. The weight in the hand acts on the walk. The LiDAR sees the things too, and does not see through the arm.
+
+Told a place up to 28 cm from the thing, one thing in each run, 80 runs each. It succeeds when the thing stands upright within
+20 cm of where it was to go:
+
+| House | Fetched | Mean time there and back |
+| --- | --- | --- |
+| Stairs of 6 cm | 79/80 | 57 s |
+| Stairs of 12 cm | 80/80 | 68 s |
+| Stairs of 6 cm, three people | 79/80 | 67 s |
+
+In the two that failed it brought the thing to the place, but a can stood askew in the hand and fell over, and a block came down on another side.
+While it carries something the simulation runs about as fast as while it only walks. Without the arm every run is as it was before there was one.
+
+Your own gait can walk with the arm on its back, which then stays folded. It fetches only on the built-in gait and navigation.
+
 ## Your own gait
 
 Press **Connect** under **Your own program** and a gait on your machine has the
@@ -404,6 +438,7 @@ fell once, on the bank, and once found no way on after it had been pushed over. 
 - A foot feels a riser only once its centre is over it, a limit of
   `rne_locomotion`'s sphere contacts.
 - The body touches the ground at points and spheres on its collision shapes.
+- The arm does not touch the robot, walls or people, only the ground and the things. The things do not touch each other.
 - The robot does not touch itself. While it falls, and as it folds its legs after that, they may pass through each other.
 - After a fall it looks for itself within 2 m of where it fell, or 3 m where there are no walls. Moved further, it would not find itself.
 - Navigation expects walls above everything it walks on, or ground that is not flat: on a flat field without anything on it only the odometry is left. People walk in the house only. It takes someone who has not moved since it

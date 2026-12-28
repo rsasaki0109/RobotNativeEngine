@@ -4,7 +4,10 @@
 
 #![deny(missing_docs)]
 
+pub mod arm;
+pub mod camera;
 pub mod course;
+pub mod fetch;
 pub mod get_up;
 pub mod ground;
 pub mod lidar;
@@ -17,8 +20,10 @@ pub mod people;
 pub mod round;
 pub mod sight;
 pub mod sim;
+pub mod things;
 
 use course::Kind;
+use rne_locomotion::ThingShape;
 use rne_physics::ColliderShape;
 use serde::Serialize;
 use sim::{Options, Sim};
@@ -119,6 +124,58 @@ impl LeggedSim {
     #[wasm_bindgen(js_name = goTo)]
     pub fn go_to(&mut self, x_m: f64, y_m: f64, speed_m_s: f64) -> bool {
         self.sim.go_to([x_m, y_m], speed_m_s)
+    }
+
+    /// See [`Sim::fetch`]; it brings the thing to where it stands now.
+    pub fn fetch(&mut self, x_m: f64, y_m: f64, speed_m_s: f64) -> bool {
+        self.sim.fetch([x_m, y_m], None, speed_m_s)
+    }
+
+    /// See [`Sim::fetch`]; it brings the thing to a place.
+    #[wasm_bindgen(js_name = fetchTo)]
+    pub fn fetch_to(&mut self, from_m: &[f64], to_m: &[f64], speed_m_s: f64) -> bool {
+        match (from_m, to_m) {
+            (&[x, y], &[to_x, to_y]) => self.sim.fetch([x, y], Some([to_x, to_y]), speed_m_s),
+            _ => false,
+        }
+    }
+
+    /// The things to fetch, as JSON: name, color and size of each.
+    pub fn things(&self) -> String {
+        let things: Vec<_> = (self.sim.things())
+            .map(|(item, _)| match item.thing.shape {
+                ThingShape::Box { half_m } => serde_json::json!({
+                    "name": item.name, "color": item.color, "half_m": half_m.to_array(),
+                }),
+                ThingShape::Cylinder {
+                    radius_m,
+                    half_height_m,
+                } => serde_json::json!({
+                    "name": item.name, "color": item.color,
+                    "radius_m": radius_m, "half_height_m": half_height_m,
+                }),
+            })
+            .collect();
+        serde_json::to_string(&things).expect("plain data")
+    }
+
+    /// Seven numbers for each of [`Self::things`], as [`Self::poses`].
+    #[wasm_bindgen(js_name = thingPoses)]
+    pub fn thing_poses(&self) -> Vec<f32> {
+        (self.sim.things())
+            .flat_map(|(_, at)| {
+                let (p, r) = (at.position_m, at.rotation);
+                [p.x, p.y, p.z, r.x, r.y, r.z, r.w].map(|value| value as f32)
+            })
+            .collect()
+    }
+
+    /// See [`Sim::hand_points`]: x, y and z of each point.
+    #[wasm_bindgen(js_name = handPoints)]
+    pub fn hand_points(&self) -> Vec<f32> {
+        (self.sim.hand_points().iter())
+            .flat_map(|at| at.to_array().map(|value| value as f32))
+            .collect()
     }
 
     /// See [`Sim::go_round`]: x and y of each place in turn.
