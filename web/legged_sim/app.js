@@ -12,8 +12,8 @@ const params = new URLSearchParams(location.search);
 // ---- Language ---------------------------------------------------------------------------------
 const JA = {
   back: '← シミュレータ一覧', title: '脚ロボット',
-  lede: '坂、段差、でこぼこの上を、四足ロボット Unitree Go2 が歩きます。RNE の接触物理で動き、内蔵の歩行（トロット）がモーターのトルクだけで歩かせます。地面が難しすぎると転びます。「家」では自分で道を見つけて歩きます。',
-  'h-course': 'コース', course: '地面', x_rough: 'でこぼこの形', x_house: '箱の置き方', friction: '滑りにくさ（摩擦）', people: '歩き回る人の数', 't-bumps': '人への接触', o_bumped: '人に接触',
+  lede: '坂、段差、でこぼこの上を、四足ロボット Unitree Go2 が歩きます。RNE の接触物理で動き、内蔵の歩行（トロット）がモーターのトルクだけで歩かせます。地面が難しすぎると転びます。「家」と「野原」では自分で道を見つけて歩きます。',
+  'h-course': 'コース', course: '地面', x_rough: 'でこぼこの形', x_house: '箱の置き方', x_field: '地形', friction: '滑りにくさ（摩擦）', people: '歩き回る人の数', 't-bumps': '人への接触', o_bumped: '人に接触',
   walk: 'ゴールまで歩く', stop: '止まる', restart: '最初から',
   'h-drive': '操縦', speed: '歩く速さ', 'turn-left': '左を向く', 'turn-right': '右を向く', forward: '前', 'back-up': '後ろ', left: '左', right: '右',
   'drive-hint': 'ボタンを押し続けるか、W A S D で歩き、Q E で向きを変えます。矢印キーでも歩いて曲がれます。',
@@ -22,12 +22,12 @@ const JA = {
   'h-gait': '歩き方', 'l-gait': '帯は足が地面に着いている間（直近 3 秒）', lift: '足を上げる高さ', looks: '先の地面を LiDAR で見る', 'looks-about': '見ると、段の角を避けて足を置き、段より高く足を上げます。外すと、足が当たって初めて段に気づきます。自作の歩行にも、外すと地図を送りません。どちらも、本当の位置や速さは使いません。', period: '1 歩の周期',
   'h-speed': '速度', 'l-asked': '指示', 'l-measured': '実際', 'l-span': '前向き、直近 10 秒',
   'h-own': '自作プログラム', 'own-url': 'アドレス', own_connect: '接続', own_disconnect: '切断', 'own-protocol': 'プロトコル', 'l-estimate': '自作の推定',
-  'own-hint': '手元のプログラムに、内蔵の歩行か自律移動の代わりをしてもらいます。歩行には、関節・IMU・足裏の力を毎秒最大 500 回と、LiDAR から作った足元の高さの地図を毎秒最大 20 回送り、12 個のモーターを動かしてもらいます。自律移動（「家」だけ）には、関節などに加えて LiDAR の点と行き先を 0.1 秒ごとに送り、歩く速さと向きを内蔵の歩行に指示してもらいます。どちらにも正しい位置や速度は送りません。試すには、1 つ目と、残りのどちらかを同じフォルダに保存し、後のほうを実行します（numpy が必要）:',
-  own_off: '内蔵の歩行と自律移動が動かします。', own_house: '道を決めるプログラムは、LiDAR を使える「家」のコースだけで動きます。コースを「家」にして、もう一度接続してください。', own_connecting: '接続中… シミュレーションは待っています。', own_gait: '{name} が歩かせています（毎秒 {hz} 回、返事は {ms} ms）。', own_navigation: '{name} が道を決めています（毎秒 {hz} 回、返事は {ms} ms）。',
-  n_failed: 'あきらめました。', 'bench-about': '課題', 'ba-gait': '歩行（24）', 'ba-navigation': '自律移動（16）',
-  'nav-bench-hint': '「家」での 16 の課題です。1 階の広間へ、2〜12 cm の階段の家で 2 階へ、速く、往復、3 人が歩き回る中を、たどり着けない場所へ、3 か所の巡回（1 台だけ、3 人が歩き回る中、途中で 2 回押し倒される）があります。人に触れたら失敗です。自作の自律移動を接続していると、同じ課題を自作と RNE の両方が、どちらも内蔵の歩行で行います。時間内に転ばず（押し倒される巡回を除く）、ゴールから 50 cm 以内で「着いた」と言えば成功です。たどり着けない場所では、あきらめれば成功です。1 回に 5〜30 秒かかります。',
+  'own-hint': '手元のプログラムに、内蔵の歩行か自律移動の代わりをしてもらいます。歩行には、関節・IMU・足裏の力を毎秒最大 500 回と、LiDAR から作った足元の高さの地図を毎秒最大 20 回送り、12 個のモーターを動かしてもらいます。自律移動（「家」と「野原」）には、関節などに加えて LiDAR の点と行き先を 0.1 秒ごとに送り、歩く速さと向きを内蔵の歩行に指示してもらいます。どちらにも正しい位置や速度は送りません。試すには、1 つ目と、残りのどちらかを同じフォルダに保存し、後のほうを実行します（numpy が必要）:',
+  own_off: '内蔵の歩行と自律移動が動かします。', own_house: '道を決めるプログラムは、LiDAR で道を探す「家」と「野原」のコースだけで動きます。コースをどちらかにして、もう一度接続してください。', own_connecting: '接続中… シミュレーションは待っています。', own_gait: '{name} が歩かせています（毎秒 {hz} 回、返事は {ms} ms）。', own_navigation: '{name} が道を決めています（毎秒 {hz} 回、返事は {ms} ms）。',
+  n_failed: 'あきらめました。', 'bench-about': '課題', 'ba-gait': '歩行（24）', 'ba-navigation': '自律移動（21）',
+  'nav-bench-hint': '21 の課題です。「家」が 16、「野原」が 5 です。「家」では、1 階の広間へ、2〜12 cm の階段の家で 2 階へ、速く、往復、3 人が歩き回る中を、たどり着けない場所へ、3 か所の巡回（1 台だけ、3 人が歩き回る中、途中で 2 回押し倒される）があります。「野原」では、3 段階の急さの土手と溝を越える、速く越える、往復の途中で 2 回押し倒される、があります。人に触れたら失敗です。自作の自律移動を接続していると、同じ課題を自作と RNE の両方が、どちらも内蔵の歩行で行います。時間内に転ばず（押し倒される巡回を除く）、ゴールから 50 cm 以内で「着いた」と言えば成功です。たどり着けない場所では、あきらめれば成功です。1 回に 5〜30 秒かかります。',
   b_time: '時間', b_goal: 'ゴールとのずれ', b_position: '自己位置のずれ', o_gave_up: 'あきらめた', o_elsewhere: '違う場所で着いたと判断', o_finished: '着けないのに着いたと判断',
-  'n_hall': '広間へ', 'n_up-2': '2 階へ（2 cm）', 'n_up-6': '2 階へ（6 cm）', 'n_up-8': '2 階へ（8 cm）', 'n_up-10': '2 階へ（10 cm）', 'n_up-12': '2 階へ（12 cm）', 'n_up-fast': '2 階へ速く', 'n_round-trip': '往復（8 cm）', 'n_people-hall': '人あり: 広間へ', 'n_people-up-6': '人あり: 2 階へ（6 cm）', 'n_people-up-10': '人あり: 2 階へ（10 cm）', 'n_people-round-trip': '人あり: 往復（8 cm）', n_nowhere: '着けない場所へ', n_round: '3 か所の巡回', 'n_people-round': '人あり: 3 か所の巡回', 'n_pushed-round': '押し倒される巡回',
+  'n_hall': '広間へ', 'n_up-2': '2 階へ（2 cm）', 'n_up-6': '2 階へ（6 cm）', 'n_up-8': '2 階へ（8 cm）', 'n_up-10': '2 階へ（10 cm）', 'n_up-12': '2 階へ（12 cm）', 'n_up-fast': '2 階へ速く', 'n_round-trip': '往復（8 cm）', 'n_people-hall': '人あり: 広間へ', 'n_people-up-6': '人あり: 2 階へ（6 cm）', 'n_people-up-10': '人あり: 2 階へ（10 cm）', 'n_people-round-trip': '人あり: 往復（8 cm）', n_nowhere: '着けない場所へ', n_round: '3 か所の巡回', 'n_people-round': '人あり: 3 か所の巡回', 'n_pushed-round': '押し倒される巡回', 'n_field-8': '野原を越える（8°）', 'n_field-14': '野原を越える（14°）', 'n_field-20': '野原を越える（20°）', 'n_field-fast': '野原を速く', 'n_pushed-field': '野原: 押し倒される往復',
   'in-turn': 'クリックした順に回る', n_down: '転びました。起き上がって続けます。', n_round_over: '巡回が終わりました: {n} か所のうち {k} か所に着きました。',
   s_next: '向かっています', s_later: 'これから', s_arrived: '着きました（ずれ {d} cm）', s_no_way: '道が見つからず、飛ばしました', s_stuck: '近づけず、飛ばしました', s_failed: 'あきらめて、飛ばしました', s_fell: '何度も転んだので、飛ばしました', s_falls: '転倒 {n}',
   'h-bench': '評価', 'bench-runs': '課題ごとの回数', bench_start: '評価を始める', bench_stop: '評価をやめる', 'bench-save': '結果を保存 (JSON)',
@@ -38,29 +38,29 @@ const JA = {
   'h-sim': 'シミュレーション', rate: '再生速度', follow: 'ロボットを追う', forces: '地面からの力を表示',
   note: '物理と歩行は、RNE の Rust クレート rne_locomotion を WebAssembly にしたものです。ロボットは 12 個の関節モーターだけで、トルクの上限内で動き、足は摩擦だけで踏ん張ります。内蔵の歩行が頼るのは、ノイズのある関節・IMU・足裏・LiDAR の値だけです。同じ設定なら同じ結果になります。',
   't-time': 'シミュレーション時間', 't-speed': '速さ', 't-lean': '傾き', 't-height': '胴体の高さ', 't-torque': '最も重いモーターの負荷', 't-left': 'ゴールまで', 't-falls': '転倒',
-  'h-nav': '自律移動', 'nav-hint': '床か地図をクリックすると、そこへ歩きます。続けてクリックした場所へは順に回ります。道が見つからない場所は飛ばし、転んだら起き上がり、地図の上で自分の位置を探し直して続けます。LiDAR と脚と IMU だけで地図を作りながら道を見つけ、11 cm までの段は越え、それより高いものは避けます。階段が 12 cm なら、スロープを探します。歩いている人は LiDAR の点の動きで見分け、よけるか、通り過ぎるのを待ちます。',
+  'h-nav': '自律移動', 'nav-hint': '床か地図をクリックすると、そこへ歩きます。続けてクリックした場所へは順に回ります。道が見つからない場所は飛ばし、転んだら起き上がり、地図の上で自分の位置を探し直して続けます。LiDAR と脚と IMU だけで地図を作りながら道を見つけ、11 cm までの段は越え、それより高いものは避けます。階段が 12 cm なら、スロープを探します。壁のない「野原」では、地面の起伏を地図と照らし合わせて自分の位置を知り、23° より急な斜面を避けて、ゆるい所を探します。歩いている人は LiDAR の点の動きで見分け、よけるか、通り過ぎるのを待ちます。',
   'l-floor': '地面（明るいほど高い）', 'l-high': '高すぎて登れない', 'l-way': '進む道', points: 'LiDAR の点を表示', 't-off': '自己位置のずれ',
   n_idle: '行き先を待っています。', n_walking: '行き先へ歩いています。', n_arrived: '着きました。', n_no_way: 'そこへ行ける道が見つかりません。', n_stuck: '近づけないので、あきらめました。',
-  walk_house: '2 階の奥の部屋へ', c_flat: '平地', c_rough: 'でこぼこ', c_slope: '坂', c_blocks: '段差', c_stairs: '階段', c_house: '家（自律移動）',
-  v_rough: 'でこぼこの大きさ', v_slope: '坂の角度', v_blocks: '段の高さ', v_stairs: '1 段の高さ', v_house: '階段 1 段の高さ',
+  walk_house: '2 階の奥の部屋へ', walk_field: '土手と溝の向こうへ', c_flat: '平地', c_rough: 'でこぼこ', c_slope: '坂', c_blocks: '段差', c_stairs: '階段', c_house: '家（自律移動）', c_field: '野原（自律移動）',
+  v_rough: 'でこぼこの大きさ', v_slope: '坂の角度', v_blocks: '段の高さ', v_stairs: '1 段の高さ', v_house: '階段 1 段の高さ', v_field: 'ゆるい所の角度',
   s_loading: '読み込み中…', s_standing: '立っています', s_walking: '歩いています', s_course: 'ゴールへ歩いています', s_fallen: '転びました', s_getting_up: '起き上がっています', s_left: 'コースの外に出ました', s_paused: '一時停止中',
   r_placed: '自力で起き上がれなかったので、立った姿勢で置き直しました。',
   r_finished: 'ゴールしました: {t} 秒', r_fallen: '転びました（ゴールまで {d} m）', r_left: 'コースの外に出ました。「最初から」で戻ります。',
   pause: '一時停止', resume: '再開', FL: '左前', FR: '右前', RL: '左後', RR: '右後',
 };
 const EN = {
-  x_rough: 'Shape of the bumps', x_house: 'Arrangement of the boxes', walk_house: 'To the far room upstairs',
+  x_rough: 'Shape of the bumps', x_house: 'Arrangement of the boxes', x_field: 'Shape of the field', walk_house: 'To the far room upstairs', walk_field: 'Beyond the bank and the gully',
   n_idle: 'It waits for a place to go.', n_walking: 'On its way.', n_arrived: 'It is there.', n_no_way: 'It finds no way there.', n_stuck: 'It got no nearer and gave up.',
-  c_flat: 'Flat', c_rough: 'Bumps', c_slope: 'Slope', c_blocks: 'Steps', c_stairs: 'Stairs', c_house: 'House (finds its way)',
-  v_rough: 'Size of the bumps', v_slope: 'Angle', v_blocks: 'Height of a step', v_stairs: 'Height of a stair', v_house: 'Height of a stair',
+  c_flat: 'Flat', c_rough: 'Bumps', c_slope: 'Slope', c_blocks: 'Steps', c_stairs: 'Stairs', c_house: 'House (finds its way)', c_field: 'Field (finds its way)',
+  v_rough: 'Size of the bumps', v_slope: 'Angle', v_blocks: 'Height of a step', v_stairs: 'Height of a stair', v_house: 'Height of a stair', v_field: 'Angle of the gentle ways',
   s_loading: 'Loading…', s_standing: 'Standing', s_walking: 'Walking', s_course: 'Walking to the finish', s_fallen: 'Fallen', s_getting_up: 'Getting up', s_left: 'Off the course', s_paused: 'Paused',
   'stand-up': 'Set it on its feet',
   r_placed: 'It could not get up by itself and was set on its feet.',
   r_finished: 'Finished in {t} s', r_fallen: 'Fell {d} m from the finish', r_left: 'It walked off the course. “Start over” puts it back.',
-  own_connect: 'Connect', own_disconnect: 'Disconnect', own_off: 'The built-in gait and navigation have it.', own_house: 'This program navigates, and only the house has a LiDAR to navigate by. Choose that course and connect again.', own_connecting: 'Connecting… the simulation waits.',
+  own_connect: 'Connect', own_disconnect: 'Disconnect', own_off: 'The built-in gait and navigation have it.', own_house: 'This program navigates, and only the house and the field are to be navigated. Choose one of those courses and connect again.', own_connecting: 'Connecting… the simulation waits.',
   own_gait: '{name} walks it, {hz} times a second. It answers in {ms} ms.', own_navigation: '{name} finds the way, {hz} times a second. It answers in {ms} ms.',
   n_failed: 'It gave up.', b_time: 'Time', b_goal: 'Off the goal', b_position: 'Off its position', o_gave_up: 'gave up', o_elsewhere: 'arrived elsewhere', o_finished: 'arrived where nobody can',
-  'n_hall': 'To the hall', 'n_up-2': 'Upstairs (2 cm)', 'n_up-6': 'Upstairs (6 cm)', 'n_up-8': 'Upstairs (8 cm)', 'n_up-10': 'Upstairs (10 cm)', 'n_up-12': 'Upstairs (12 cm)', 'n_up-fast': 'Upstairs, fast', 'n_round-trip': 'There and back (8 cm)', 'n_people-hall': 'People: to the hall', 'n_people-up-6': 'People: upstairs (6 cm)', 'n_people-up-10': 'People: upstairs (10 cm)', 'n_people-round-trip': 'People: there and back (8 cm)', o_bumped: 'walked into someone', n_nowhere: 'Out of reach', n_round: 'Round of three places', 'n_people-round': 'People: round of three places', 'n_pushed-round': 'Round, pushed over',
+  'n_hall': 'To the hall', 'n_up-2': 'Upstairs (2 cm)', 'n_up-6': 'Upstairs (6 cm)', 'n_up-8': 'Upstairs (8 cm)', 'n_up-10': 'Upstairs (10 cm)', 'n_up-12': 'Upstairs (12 cm)', 'n_up-fast': 'Upstairs, fast', 'n_round-trip': 'There and back (8 cm)', 'n_people-hall': 'People: to the hall', 'n_people-up-6': 'People: upstairs (6 cm)', 'n_people-up-10': 'People: upstairs (10 cm)', 'n_people-round-trip': 'People: there and back (8 cm)', o_bumped: 'walked into someone', n_nowhere: 'Out of reach', n_round: 'Round of three places', 'n_people-round': 'People: round of three places', 'n_pushed-round': 'Round, pushed over', 'n_field-8': 'Across the field (8°)', 'n_field-14': 'Across the field (14°)', 'n_field-20': 'Across the field (20°)', 'n_field-fast': 'Across the field, fast', 'n_pushed-field': 'Field: there and back, pushed over',
   n_down: 'It fell, gets up and goes on.', n_round_over: 'The round is over: it got to {k} of {n} places.',
   s_next: 'on its way', s_later: 'later', s_arrived: 'was there ({d} cm off)', s_no_way: 'left out: no way there', s_stuck: 'left out: it got no nearer', s_failed: 'left out: it gave up', s_fell: 'left out: it fell too often', s_falls: 'falls: {n}',
   bench_start: 'Run the evaluation', bench_stop: 'Stop the evaluation', b_running: '{i} of {n}: {task} ({who})', b_own: 'yours', b_rne: 'RNE', b_done: 'The evaluation is done', b_stopped: 'Stopped before the end',
@@ -147,8 +147,10 @@ function gridTexture() {
 const grid = gridTexture();
 let ground = null;
 let walls = null;
+/** What is known of a course: nothing before the simulation is loaded. */
+const courseOf = (name) => (about ? about.courses.find((c) => c.name === name) : null) || {};
 /** The course as a mesh, coloured by height, with the start and finish painted on. */
-function buildGround({ heights, columns }) {
+function buildGround({ course, heights, columns }) {
   for (const mesh of [ground, walls]) {
     if (!mesh) continue;
     scene.remove(mesh);
@@ -156,27 +158,31 @@ function buildGround({ heights, columns }) {
     mesh.material.dispose();
   }
   walls = null;
-  // Walls are drawn apart, to be seen through.
+  // Walls are drawn apart, to be seen through. On the field the only things so high are trees.
   const wallFrom = about.wall_m / 2;
-  const finish = !heights.some((height) => height >= wallFrom);  // not in the house
+  const field = course === 'field';
+  const finish = !courseOf(course).goal_m;
   const rows = heights.length / columns;
   const [w, d] = about.size_m;
   const [positions, uvs, colors] = [3, 2, 3].map((n) => new Float32Array(heights.length * n));
-  const low = new Color(0x9aa7ad);
-  const high = new Color(0xd9b9a0);
-  const top = Math.max(0.06, heights.reduce((a, b) => (b < wallFrom ? Math.max(a, b) : a), 0));
+  const low = new Color(field ? 0x5d7350 : 0x9aa7ad);
+  const high = new Color(field ? 0xc3c88a : 0xd9b9a0);
+  const isHedge = (x, y) => field && Math.min(w / 2 - Math.abs(x), d / 2 - Math.abs(y)) < 0.33;
+  let [bottom, top] = [0, 0.06];
+  for (const height of heights) if (height < wallFrom) [bottom, top] = [Math.min(bottom, height), Math.max(top, height)];
   const color = new Color();
   for (let i = 0; i < heights.length; i += 1) {
     const x = ((i % columns) / (columns - 1) - 0.5) * w;
     const y = (0.5 - Math.floor(i / columns) / (rows - 1)) * d;
     positions.set([x, y, heights[i]], i * 3);
     uvs.set([x, y], i * 2);
-    color.copy(low).lerp(high, Math.max(0, heights[i] / top));
+    color.copy(low).lerp(high, (heights[i] - bottom) / (top - bottom));
     // Risers darker, so that an edge shows from any side.
-    const steep = Math.abs((heights[i + 1] ?? 0) - heights[i]) > 0.018 && (i + 1) % columns ? 0.45 : 1;
+    const steep = Math.abs((heights[i + 1] ?? 0) - heights[i]) > (field ? 0.03 : 0.018) && (i + 1) % columns ? 0.45 : 1;
     color.multiplyScalar(steep);
     if (Math.abs(x - about.start_x_m + 0.6) < 0.05) color.set(0x5aa9f0);
-    if (heights[i] >= wallFrom) color.set(0x9fb4c4);
+    if (isHedge(x, y)) color.set(0x38593a);
+    if (heights[i] >= wallFrom) color.set(field ? 0x7a5a40 : 0x9fb4c4);
     else if (finish && Math.abs(x - about.finish_x_m) < 0.09) color.set((Math.floor(y / 0.2) + (x > about.finish_x_m ? 1 : 0)) % 2 ? 0x14181c : 0xffffff);
     color.toArray(colors, i * 3);
   }
@@ -189,7 +195,7 @@ function buildGround({ heights, columns }) {
       const e = a + columns;
       // The diagonal of the physics' triangles.
       const cell = [a, e + 1, a + 1, a, e, e + 1];
-      if (Math.max(heights[a], heights[a + 1], heights[e], heights[e + 1]) >= wallFrom) tallCells.push(...cell);
+      if (Math.max(heights[a], heights[a + 1], heights[e], heights[e + 1]) >= wallFrom && !field) tallCells.push(...cell);
       else { index.set(cell, k); k += 6; }
     }
   }
@@ -584,7 +590,7 @@ function showStatus() {
   $('t-lean').textContent = `${fmt((s.tilt_rad * 180) / Math.PI, 1)}°`;
   $('t-height').textContent = `${fmt(s.height_m * 100, 1)} cm`;
   $('t-torque').textContent = `${fmt(s.torque_share * 100, 0)} %`;
-  const to = s.nav && (s.nav.goal || about.house_goal_m);
+  const to = s.nav && (s.nav.goal || courseOf($('course').value).goal_m);
   const left = to ? Math.hypot(to[0] - s.position_m[0], to[1] - s.position_m[1]) : Math.max(0, about.finish_x_m - s.position_m[0]);
   $('nav').hidden = $('points').hidden = $('off-row').hidden = !s.nav;
   if (s.nav) {
@@ -638,9 +644,9 @@ const number = (id) => Number($(id).value);
 function showValues() {
   const course = $('course').value;
   $('seed-name').textContent = t(`x_${course}`);
-  $('walk').textContent = course === 'house' ? t('walk_house') : (lang === 'ja' && JA.walk) || english.get($('walk'));
+  $('walk').textContent = courseOf(course).goal_m ? t(`walk_${course}`) : (lang === 'ja' && JA.walk) || english.get($('walk'));
   $('level-name').textContent = t(`v_${course}`);
-  $('level-out').textContent = `${number('level')} ${course === 'slope' ? '°' : 'cm'}`;
+  $('level-out').textContent = `${number('level')} ${['slope', 'field'].includes(course) ? '°' : 'cm'}`;
   $('seed-out').textContent = number('seed');
   $('friction-out').textContent = fmt(number('friction'));
   $('speed-out').textContent = `${fmt(number('speed'))} m/s`;
@@ -665,11 +671,11 @@ function start() {
   keepInUrl(options);
   $('level-row').hidden = options.course === 'flat';
   $('people-row').hidden = options.course !== 'house';
-  $('seed-row').hidden = !['rough', 'house'].includes(options.course);
+  $('seed-row').hidden = !['rough', 'house', 'field'].includes(options.course);
   showValues();
 }
 function setLevels(level) {
-  const [low, usual, high] = about.courses.find((c) => c.name === $('course').value).levels;
+  const [low, usual, high] = courseOf($('course').value).levels;
   Object.assign($('level'), { min: low, max: high, step: 1, value: level ?? usual });
 }
 

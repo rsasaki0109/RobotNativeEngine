@@ -315,21 +315,24 @@ fn plane_through(offs: &mut [(Vec3, f64)]) -> [f64; 3] {
 mod tests {
     use super::*;
 
-    /// Rolling ground.
+    /// Rolling ground, alike in no two places.
     fn ground(at: Vec3) -> Option<Known> {
         let (sin_x, cos_x) = (1.3 * at.x).sin_cos();
         let (sin_y, cos_y) = (0.9 * at.y + 0.4).sin_cos();
+        let (sin, cos) = (0.5 * at.x + 0.3).sin_cos();
         Some(Known {
-            height_m: 0.2 * sin_x * cos_y,
-            rise: [0.26 * cos_x * cos_y, -0.18 * sin_x * sin_y],
+            height_m: 0.2 * sin_x * cos_y + 0.1 * sin,
+            rise: [0.26 * cos_x * cos_y + 0.05 * cos, -0.18 * sin_x * sin_y],
         })
     }
 
     /// What is seen from `here` of it by a robot that takes itself to be off by `slip`.
     fn seen(here: Pose2d, slip: Shift) -> Vec<Vec3> {
-        (0..2500)
+        // Two points to a square.
+        (0..5000)
             .map(|i| {
-                let [x, y] = [i % 50, i / 50].map(|k| f64::from(k) * 0.1 - 2.45);
+                let [x, y] = [i / 2 % 50, i / 100].map(|k| f64::from(k) * 0.1 - 2.45);
+                let x = x + 0.01 * f64::from(i % 2);
                 let at = Vec3::new(here.x_m + x, here.y_m + y, 0.0);
                 let height_m = ground(at).unwrap().height_m;
                 slip.apply(here, Vec3::new(at.x, at.y, height_m))
@@ -345,13 +348,20 @@ mod tests {
             way_m: [0.03, -0.02],
             turn_rad: 0.01,
         };
-        let found = lay(&seen(here, slip), here, &ground).unwrap();
-        for i in 0..2 {
-            let left_m = found.way_m[i] + slip.way_m[i];
-            assert!(left_m.abs() < 0.005, "{found:?}");
+        let (mut points, there) = (seen(here, slip), seen(here, Shift::NONE));
+        let off_m = |points: &[Vec3]| {
+            let off = points.iter().zip(&there).map(|(a, b)| (*a - *b).length());
+            off.fold(0.0, f64::max)
+        };
+        assert!(off_m(&points) > 0.04);
+        // A frame moves only a part of the way: it is held to the odometry.
+        for _ in 0..60 {
+            let found = lay(&points, here, &ground).unwrap();
+            for point in &mut points {
+                *point = found.apply(here, *point);
+            }
         }
-        assert!((found.turn_rad + slip.turn_rad).abs() < 0.002, "{found:?}");
-        assert!((found.plane[0] + slip.plane[0]).abs() < 0.005, "{found:?}");
+        assert!(off_m(&points) < 0.005, "{}", off_m(&points));
     }
 
     #[test]

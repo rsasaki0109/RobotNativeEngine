@@ -656,8 +656,10 @@ impl Nav {
         });
         if due {
             let scan = self.walls(&points, odometry);
-            let walls = scan.ranges_m.iter().filter(|range| range.is_finite());
-            self.open = (walls.count() as f64) < WALLED * BEAMS as f64;
+            // While it leans too far there are no points at all.
+            if !points.is_empty() {
+                self.open = is_open(&scan);
+            }
             if self.open {
                 let here = self.map_from_odometry().compose(odometry);
                 self.slam.set_pose(here);
@@ -1125,9 +1127,11 @@ impl Nav {
     pub fn blocked(steps: &[f32]) -> Vec<bool> {
         let columns = CELLS[0];
         let high = |index: usize| f64::from(steps[index]) > MAX_STEP_M;
+        let inside = columns + 1..steps.len() - columns - 1;
         (0..steps.len())
             .map(|index| {
-                if !high(index) || f64::from(steps[index]) > SURE_STEP_M {
+                let is_sure = f64::from(steps[index]) > SURE_STEP_M;
+                if !high(index) || is_sure || !inside.contains(&index) {
                     return high(index);
                 }
                 // One of them alone may be noise.
@@ -1440,6 +1444,12 @@ fn highest(values: &[f32], path: &Path2d, along_m: f64) -> f32 {
         .filter_map(|index| values.get(index))
         .copied()
         .fold(0.0, f32::max)
+}
+
+/// Whether there are too few walls around to go by.
+fn is_open(walls: &LaserScan2d) -> bool {
+    let seen = walls.ranges_m.iter().filter(|range| range.is_finite());
+    (seen.count() as f64) < WALLED * BEAMS as f64
 }
 
 /// The world position of cell (0, 0)'s corner, in the map's frame.

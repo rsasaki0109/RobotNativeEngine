@@ -201,7 +201,7 @@ yours against RNE's, see
 ## Your own navigation on legs
 
 The same class, for `legged_sim`, with `tasks = ("goto",)`. The robot has to find its way
-through a house on two floors by its LiDAR. The page's gait walks it, and your program says how fast
+through a house on two floors, or over a field without walls, by its LiDAR. The page's gait walks it, and your program says how fast
 and where:
 
 ```python
@@ -234,6 +234,10 @@ the legs and the IMU and drifts, by half a metre or more on a longer walk: match
 correct it, or make your own from the IMU samples and the joints. The true position is never
 sent, nor where people are. To score yours against RNE's, see
 [the evaluation](../legged_sim/README.md#evaluate-a-navigation).
+
+`lidar_nav.py` is made for the house. On the field it has no walls to match and does not mind how steep the
+ground is, so it falls on the bank and the gully in about a third of the runs. To make it cross them, close steep slopes in `plan`, and
+match the ground's heights instead of the walls.
 
 ### `lidar_nav.py`, part by part
 

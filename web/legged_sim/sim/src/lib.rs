@@ -1,6 +1,6 @@
 //! The browser legged robot simulator: a Unitree Go2 on RNE's hard-contact quadruped simulation
 //! (`rne_locomotion`), walked by its feedback trot over courses of slopes, steps and bumps, and
-//! through a house by its own LiDAR navigation.
+//! through a house and over a field by its own LiDAR navigation.
 
 #![deny(missing_docs)]
 
@@ -36,6 +36,8 @@ pub fn about() -> String {
     struct Course {
         name: Kind,
         levels: [f64; 3],
+        /// Where the robot walks to by its own navigation.
+        goal_m: Option<[f64; 2]>,
     }
     #[derive(Serialize)]
     struct About {
@@ -46,7 +48,6 @@ pub fn about() -> String {
         dt_s: f64,
         max_command: [f64; 3],
         wall_m: f64,
-        house_goal_m: [f64; 2],
         map: Map,
     }
     /// The navigator's map: its cells, and their size.
@@ -60,6 +61,7 @@ pub fn about() -> String {
             .map(|name| Course {
                 name,
                 levels: name.levels(),
+                goal_m: name.goal_m(),
             })
             .into(),
         size_m: course::SIZE_M,
@@ -68,7 +70,6 @@ pub fn about() -> String {
         dt_s: sim::DT_S,
         max_command: sim::MAX_COMMAND,
         wall_m: course::WALL_M,
-        house_goal_m: course::HOUSE_GOAL_M,
         map: Map {
             cells: nav::CELLS,
             cell_m: nav::CELL_M,
