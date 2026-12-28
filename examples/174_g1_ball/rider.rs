@@ -285,10 +285,10 @@ impl Rider {
         let t = self.seconds();
         let mut state = self.plant.state(0);
         if let Some(grip) = &mut self.grip {
-            let load = Load::see(&self.plant, grip.entity);
+            let load = Load::see(&self.plant, grip.entity, grip.kg);
             grip.feel(t, &self.plant.bodies[0], &state, &load, course.at(t).yaw);
-            if let Some(bears) = grip.bears(t) {
-                state = load.with(state, ROBOT_KG, bears);
+            if grip.has() {
+                state = load.with(state, ROBOT_KG);
             }
         }
         let ball = self.ball();
@@ -512,12 +512,12 @@ impl Rider {
         let mut load = None;
         if let Some(grip) = &self.grip {
             let t = self.seconds();
-            let seen = Load::see(&self.plant, grip.entity);
+            let seen = Load::see(&self.plant, grip.entity, grip.kg);
             frames.extend(grip.tasks(body, state, &seen, t, act.yaw, act.turning));
-            load = grip.bears(t).map(|bears| (seen, bears));
+            load = grip.has().then_some(seen);
         }
-        if let Some((load, bears)) = &load {
-            for touch in load.touches(body, state, *bears) {
+        if let Some(load) = &load {
+            for touch in load.touches(body, state) {
                 contacts.push(touch.point);
                 places.push(touch.at);
                 drift.push(touch.drift);
@@ -530,7 +530,7 @@ impl Rider {
                 (at, from, _) if at < on_ball && from < on_ball => {
                     ball.mobility(places[at], places[from])
                 }
-                (at, from, Some((load, _))) if at >= on_ball && from >= on_ball => {
+                (at, from, Some(load)) if at >= on_ball && from >= on_ball => {
                     load.mobility(places[at], places[from])
                 }
                 _ => Mat3::ZERO,
