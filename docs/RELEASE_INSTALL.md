@@ -9,8 +9,8 @@ matches the host:
 
 The Linux bundle and its wheel need glibc 2.35 or newer (Ubuntu 22.04 or newer);
 the release workflow fails if any ELF file in either needs more. The v0.4.1 Linux
-bundle itself needs glibc 2.43 and does not load on Ubuntu 22.04 or 24.04; until a
-rebuilt bundle is published, use the `rne_py` wheels on PyPI (`manylinux_2_28`) there.
+bundle itself needs glibc 2.43 and does not load on Ubuntu 22.04 or 24.04; use a
+newer one there. The `rne_py` wheels on PyPI need only glibc 2.28.
 
 Extract the archive without flattening its top-level directory. Before running
 anything, first verify that the archive itself has GitHub/Sigstore provenance
