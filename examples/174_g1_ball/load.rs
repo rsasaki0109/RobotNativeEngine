@@ -4,10 +4,11 @@
 //! moves when they do, as the ball is under the feet. That its own weight pulls
 //! it down makes the hands squeeze as hard as the friction they count on needs.
 //! The arms have too few joints to lower the box and keep it level: the robot
-//! crouches to take it and to set it down. When both hands are at it they take
-//! its weight little by little, so that the body has time to lean back.
+//! crouches to take it and to set it down. Nobody says what it weighs: the hands
+//! bear more and more until it leaves the table, and what they bear then is what
+//! the robot goes by.
 
-use g1_parkour::plant::{upright, Body, Plant, State};
+use g1_parkour::plant::{upright, Body, Plant, State, CONTROL_HZ};
 use g1_parkour::vault::HANDS;
 use g1_parkour::walk::GRAVITY_M_S2;
 use rne_ecs::Entity;
@@ -52,8 +53,13 @@ pub(crate) const OPENS_S: f64 = 0.5;
 const PRESSES_M_S: f64 = 0.08;
 const PRESSES_M: f64 = 0.06;
 const TOUCHES_M: f64 = 0.014;
-/// How long the hands take to take the box's weight.
-const TAKES_S: f64 = 0.5;
+/// How fast the hands bear more until the box leaves the table, at how much, and
+/// what they bear at most.
+const BEARS_KG_S: f64 = 4.0;
+const LEAVES_M: f64 = 0.006;
+const MOST_KG: f64 = 5.0;
+/// As light as the box may be to the controller, whatever it weighs.
+const LEAST_KG: f64 = 0.5;
 
 /// The robot's hold on the box.
 #[derive(Clone, Copy, Debug)]
@@ -67,6 +73,11 @@ pub(crate) struct Grip {
     pub(crate) closes_from_s: f64,
     pub(crate) taken_s: Option<f64>,
     off: Vec3,
+    /// What the box seems to weigh, how high it was on the table, and when it
+    /// left that.
+    pub(crate) kg: f64,
+    rested_m: f64,
+    pub(crate) lifted_s: Option<f64>,
     /// When it is to be set down, and when it was.
     pub(crate) lowers_from_s: f64,
     pub(crate) let_go_s: Option<f64>,
@@ -91,16 +102,30 @@ impl Grip {
             closes_from_s: f64::INFINITY,
             taken_s: None,
             off: Vec3::ZERO,
+            kg: 0.0,
+            rested_m: 0.0,
+            lifted_s: None,
             lowers_from_s: f64::INFINITY,
             let_go_s: None,
             from_m: None,
         }
     }
 
-    /// The part of the box's weight that the hands bear, if they have it.
-    pub(crate) fn bears(&self, t: f64) -> Option<f64> {
-        let taken = self.taken_s.filter(|_| self.let_go_s.is_none())?;
-        Some(((t - taken) / TAKES_S).clamp(0.01, 1.0))
+    /// Whether the hands have the box.
+    pub(crate) fn has(&self) -> bool {
+        self.taken_s.is_some() && self.let_go_s.is_none()
+    }
+
+    /// Finds out what the box weighs: what the hands bear when it leaves the
+    /// table.
+    fn weigh(&mut self, t: f64, load: &Load) {
+        if self.lifted_s.is_some() {
+            return;
+        }
+        self.kg = (self.kg + BEARS_KG_S / CONTROL_HZ).min(MOST_KG);
+        if load.middle.y > self.rested_m + LEAVES_M {
+            self.lifted_s = Some(t);
+        }
     }
 
     /// Notices when both hands are at the box, and later when something bears
@@ -117,11 +142,16 @@ impl Grip {
                 let turn = Quat::from_rotation_y(-yaw);
                 let middle = load.middle + load.rotation * ((palms[0] + palms[1]) * 0.5);
                 self.taken_s = Some(t);
+                self.rested_m = load.middle.y;
                 self.off =
                     turn * (middle - torso.translation) - (self.held[0] + self.held[1]) * 0.5;
             }
         }
-        if t < self.lowers_from_s || self.let_go_s.is_some() || self.taken_s.is_none() {
+        if !self.has() {
+            return;
+        }
+        self.weigh(t, load);
+        if t < self.lowers_from_s {
             return;
         }
         let high_m = load.middle.y;
@@ -136,8 +166,8 @@ impl Grip {
     pub(crate) fn crouch(&self, t: f64) -> (f64, f64) {
         if t < self.lowers_from_s {
             let (down, sinking) = ease((t - self.closes_from_s) / RISES_S + 1.0);
-            let taken = self.taken_s.unwrap_or(f64::INFINITY);
-            let (up, rising) = ease((t - taken - TAKES_S) / RISES_S);
+            let lifted = self.lifted_s.unwrap_or(f64::INFINITY);
+            let (up, rising) = ease((t - lifted) / RISES_S);
             return (
                 self.low_m * (down - up),
                 self.low_m * (sinking - rising) / RISES_S,
@@ -161,8 +191,8 @@ impl Grip {
             (_, None) => (0.0, 0.0),
             (_, Some(at)) => ease((t - at) / OPENS_S),
         };
-        let since = self.taken_s.map_or(0.0, |at| t - at);
-        let (home, homing) = ease((since - TAKES_S) / RISES_S);
+        let since = self.lifted_s.map_or(0.0, |at| t - at);
+        let (home, homing) = ease(since / RISES_S);
         [0, 1].map(|hand| {
             let out = Vec3::Z * if hand == 0 { -OPENS_M } else { OPENS_M };
             (
@@ -229,7 +259,9 @@ impl Grip {
 /// The box as it moves now.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Load {
-    mass_kg: f64,
+    /// What it seems to weigh, and to resist being moved with.
+    kg: f64,
+    inert_kg: f64,
     pub(crate) middle: Vec3,
     pub(crate) rotation: Quat,
     velocity: Vec3,
@@ -249,11 +281,12 @@ fn skew(a: Vec3) -> Mat3 {
 }
 
 impl Load {
-    pub(crate) fn see(plant: &Plant, entity: Entity) -> Self {
+    pub(crate) fn see(plant: &Plant, entity: Entity, kg: f64) -> Self {
         let body = plant.sim.world().get::<RigidBody>(entity).expect("box");
         let pose = plant.sim.named_transform(NAME).expect("box");
         Self {
-            mass_kg: body.mass_kg,
+            kg,
+            inert_kg: kg.max(LEAST_KG),
             middle: pose.translation,
             rotation: pose.rotation,
             velocity: body.linear_velocity_m_s,
@@ -261,11 +294,9 @@ impl Load {
         }
     }
 
-    /// The robot's state with its center of mass that of both, as far as it
-    /// bears the box.
-    pub(crate) fn with(&self, mut state: State, robot_kg: f64, bears: f64) -> State {
-        let kg = bears * self.mass_kg;
-        let share = kg / (robot_kg + kg);
+    /// The robot's state with its center of mass that of both.
+    pub(crate) fn with(&self, mut state: State, robot_kg: f64) -> State {
+        let share = self.kg / (robot_kg + self.kg);
         state.com = state.com.lerp(self.middle, share);
         state.com_velocity = state.com_velocity.lerp(self.velocity, share);
         state
@@ -279,11 +310,11 @@ impl Load {
             square.x + square.z,
             square.x + square.y,
         );
-        let ease = Vec3::ONE / (about * (self.mass_kg / 12.0));
+        let ease = Vec3::ONE / (about * (self.inert_kg / 12.0));
         let turn = Mat3::from_quat(self.rotation);
         let ease = turn * Mat3::from_diagonal(ease) * turn.transpose();
         skew(at - self.middle) * ease * skew(from - self.middle)
-            + Mat3::from_diagonal(Vec3::splat(-1.0 / self.mass_kg))
+            + Mat3::from_diagonal(Vec3::splat(-1.0 / self.inert_kg))
     }
 
     /// Where a palm is on the box.
@@ -293,8 +324,8 @@ impl Load {
         self.rotation.inverse() * (at - self.middle)
     }
 
-    /// Where both hands push it, when they bear a part of its weight.
-    pub(crate) fn touches(&self, body: &Body, state: &State, bears: f64) -> Vec<Touch> {
+    /// Where both hands push it.
+    pub(crate) fn touches(&self, body: &Body, state: &State) -> Vec<Touch> {
         let mut touches = Vec::new();
         for (hand, name) in HANDS.into_iter().enumerate() {
             let motion = &state.motions[body.link_index(name)];
@@ -320,7 +351,7 @@ impl Load {
                 touches.push(Touch {
                     point: ContactPoint::with_normal(body.link(name), local, FRICTION, out),
                     at,
-                    drift: Vec3::Y * (-GRAVITY_M_S2 * bears)
+                    drift: Vec3::Y * (-GRAVITY_M_S2 * self.kg / self.inert_kg)
                         + self.spin.cross(self.spin.cross(turned))
                         - sliding * SLIDING_S_INV
                         - out * (gap * PARTING_S_INV2),

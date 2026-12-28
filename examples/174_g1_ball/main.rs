@@ -12,8 +12,8 @@
 //!
 //! `--carry` has it take a box from a table first, roll back, turn around on the
 //! spot, carry the box along, and set it down on a table in front of the circle.
-//! Only the squeeze of its hands holds the box. It knows where the box is and
-//! what it weighs. `--trials COUNT` rides that many ways of random shape and speed with
+//! Only the squeeze of its hands holds the box. It knows where the box is,
+//! but not what it weighs. `--trials COUNT` rides that many ways of random shape and speed with
 //! random shoves, and boxes with `--carry`, from `--seed`, and counts how they
 //! end. `--stand` shoves it on the spot from every side. `--film` writes frames
 //! to `target/g1-ball/film`, or `target/g1-ball-box/film`, and `--gif` the demo
@@ -88,6 +88,8 @@ struct Report {
     bumped: bool,
     /// How far the box is from where it was to stand; infinitely if it does not.
     box_off_m: f64,
+    /// What the box seemed to weigh.
+    felt_kg: f64,
     /// Farthest that the ball was from where it should have been, and how far
     /// it was from it at the end.
     astray_m: f64,
@@ -173,7 +175,9 @@ fn ride(
             let pose = rider.plant.sim.named_transform(ball::NAME).expect("ball");
             let pose = Transform3::from_translation_rotation(pose.translation, pose.rotation);
             let shown = shown.map(|shove| (rider.chest(), shove.force_n));
-            let load = rider.grip.map(|grip| Load::see(&rider.plant, grip.entity));
+            let load = rider
+                .grip
+                .map(|grip| Load::see(&rider.plant, grip.entity, grip.kg));
             film.record(&rider.plant, pose, load, shown);
         }
         let (state, ball, _) = rider.step(&course);
@@ -193,10 +197,11 @@ fn ride(
         report.legs_room_m = report.legs_room_m.min(room);
     }
     if let Some(grip) = &rider.grip {
-        let load = Load::see(&rider.plant, grip.entity);
+        let load = Load::see(&rider.plant, grip.entity, grip.kg);
         let off = load.middle - on_table(course.end(), course.ahead());
         let stands = grip.let_go_s.is_some() && off.y.abs() < 0.01;
         let off = off * Vec3::new(1.0, 0.0, 1.0);
+        report.felt_kg = grip.kg;
         report.box_off_m = if stands { off.length() } else { f64::INFINITY };
     }
     report
@@ -266,7 +271,10 @@ fn tell(name: &str, course: &Course, parcel: Option<Parcel>, report: &Report) {
         } else {
             "does not stand on the table".into()
         };
-        println!("    its box of {:.1} kg {stands}", parcel.mass_kg);
+        println!(
+            "    its box of {:.2} kg, felt as {:.2} kg, {stands}",
+            parcel.mass_kg, report.felt_kg
+        );
     }
 }
 

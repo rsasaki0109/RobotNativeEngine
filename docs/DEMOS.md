@@ -233,16 +233,18 @@ crouches, closes them on the box, lifts it, rolls back, turns around by 180
 degrees on the spot, and rides the way. Nothing but the squeeze of the two hands
 and friction holds the box; it is not attached. To the whole-body controller the
 box is one more thing that moves when the robot pushes it, like the ball, so the
-hands squeeze as hard as its weight and motion need. They take the weight over
-half a second. At the end the robot crouches until the other table bears the box,
-opens its hands, and rolls back half a metre. The box here weighs 2 kg and ends
-3 cm from where it was meant to. On 40 ways that played no part in tuning, with
-boxes of 0.5 to 3 kg that stood up to 3 cm to the side and 2 cm to the front or
-back of where they should, and a shove of 10 to 30 N on the way, it set the box
-down 40 times, at most 8 cm off.
-What is simplified: the robot is told the box's weight and gets its place from
-the simulator, the box always faces the robot, and both tables are as high as
-its hands. No shove comes while it takes the box or sets it down. The hands are
+hands squeeze as hard as its weight and motion need. Nobody tells the
+robot that weight: its hands bear more and more until the box leaves the table,
+and what they bear then is what it goes by. At the end the robot crouches until
+the other table bears the box, opens its hands, and rolls back half a metre. The
+box here weighs 2 kg, seemed to weigh 2.2, and ends 4 cm from where it was meant
+to. On 40 ways that played no part in tuning, with boxes of 0.5 to 3 kg that
+stood up to 3 cm to the side and 2 cm to the front or back of where they should,
+and a shove of 10 to 30 N on the way, it set the box down 40 times, at most 9 cm
+off. It took the boxes for 0.1 kg lighter to 0.8 kg heavier than they were.
+What is simplified: the robot knows the box's size and gets its place from the
+simulator, the box always faces the robot, and both tables are as high as its
+hands. No shove comes while it takes the box or sets it down. The hands are
 boxes to the physics, with a friction of 1 on the cardboard; the controller
 counts on 0.4.
 [source](../examples/174_g1_ball/load.rs)*
