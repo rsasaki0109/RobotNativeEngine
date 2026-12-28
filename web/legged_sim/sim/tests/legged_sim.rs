@@ -745,7 +745,7 @@ fn finds_itself_again_on_the_field_after_a_fall() {
     assert!(status.falls >= 2, "{}", status.falls);
     for stop in status.round.unwrap().stops {
         assert_eq!(stop.outcome, Some(Outcome::Arrived), "{stop:?}");
-        assert!(stop.off_m.unwrap() < 1.0, "{stop:?}");
+        assert!(stop.off_m.unwrap() < 0.5, "{stop:?}");
     }
 }
 
