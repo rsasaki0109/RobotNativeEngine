@@ -865,6 +865,27 @@ fn it_pushes_a_box_round_whose_narrow_side_it_cannot_get_to() {
 }
 
 #[test]
+fn it_finds_a_box_on_a_desk_two_metres_ahead_at_once() {
+    for seed in [1, 2, 3, 7] {
+        let mut sim = household(seed, [7.0, 2.9, 0.4]);
+        let item = sim.perception.index("snack box").unwrap();
+        sim.start_job(Job::Pick { item });
+        while sim.perception.memory[item].is_none() && sim.time_s() < 10.0 {
+            sim.step();
+        }
+        // The map's frame is where the robot started.
+        let seen = sim.perception.memory[item].expect("the box is in view");
+        let at = thing_at(&sim, "snack box");
+        let (s, c) = 0.4f64.sin_cos();
+        let off = [
+            7.0 + c * seen.x_m - s * seen.y_m - f64::from(at.x),
+            2.9 + s * seen.x_m + c * seen.y_m - f64::from(at.y),
+        ];
+        assert!(off[0].hypot(off[1]) < 0.3, "{off:?}");
+    }
+}
+
+#[test]
 fn it_looks_on_the_whole_of_a_table_seen_only_in_part() {
     // The cup is on the far side of the dining table; what it sees of the floor there, from low
     // down, is under it.
