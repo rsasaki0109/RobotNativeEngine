@@ -2,7 +2,7 @@
   "kind": "rne_python_api_contract",
   "schema_version": 1,
   "module": "rne_py",
-  "release_version": "0.4.3",
+  "release_version": "0.4.4",
   "exports": [
     {
       "name": "DiffDriveEpisode",

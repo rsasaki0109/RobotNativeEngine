@@ -5,6 +5,136 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-28
+
+### Added
+
+- The LiDAR SLAM simulator can leave out what moves: it finds the points on people and vehicles from
+  the scans and the odometry alone, draws them in yellow, and keeps them from RKO-LIO and the map.
+  Off by default.
+- The legged robot simulator has a field without walls: a bank and a gully with one gentle way each,
+  rocks, trees and a hedge. The robot finds its way over it, and its place on it after a fall, by the shape of the
+  ground its LiDAR sees. Five new evaluation tasks, also for your own navigation, score it.
+- The PyPI wheels of `rne_py` also install the `rne-asset` command, on Linux, macOS
+  and Windows, so `pip install rne_py` is enough to make a project, bring a robot
+  and train on it. Pull requests that touch the packaging build and test the wheels.
+
+### Changed
+
+- The LiDAR SLAM simulator's README says how leaving out what moves did on two real drives in Hong Kong:
+  it did not help there.
+- Migration: `rne_slam::HybridLocalizerConfig` has three new public fields,
+  `gnss_reanchor_check_while_lost`, `lidar_unmapped_min_explained` and
+  `lidar_init_min_explained`, all off by default. Rust code that lists every field
+  of the struct has to add them or end with `..Default::default()`. Saved
+  configurations still load.
+- G1 drawers (example 173): the robot works with both hands. The left one opens a drawer and stays at its bar while the
+  right one takes the roll, and changes drawers while the right one holds it, so the roll no longer goes by way of the
+  table and the errand takes about 31 s instead of 41 s. It looks where it stands halfway, and a foot in the air may land
+  up to 30 cm from its planned place to catch the body (`WalkPlan::catching` in example 167). 40 of 40 rooms not used in
+  tuning, without trying any part again.
+- `web/vio_sim`'s benchmark runs its four most variable cases (the crowded
+  street, the car drive and both flights high in the warehouse) on six seeds
+  instead of three. The drive's old baseline, 0.18 m, came from three lucky
+  seeds: seven others give 0.46 m with the same VIO.
+- On the field, the legged robot simulator's navigation knows its place better after a fall: it no longer takes a slow slide for
+  the gyro's bias, keeps its heading while it lies, and checks its place against the map from before
+  the fall as it walks on. Pushed over twice on a round, it reaches both places within 50 cm in 155 of 192 runs instead of 119.
+- `tools/aerial_joint_graph.py` trusts headings as far as they were measured to
+  hold: a turn per keyframe step to 0.01 degrees (was 0.1), a meeting to 0.07 m
+  and 0.1 degrees (was 0.15 m and 1.5 degrees). Over six stored flights the
+  mean path error went from 0.16 to 0.13 m, and a spoilt meeting does less harm.
+- Closing or merging a pull request stops the checks it still has running or
+  waiting, in every workflow, so that they no longer keep main's waiting for a
+  runner. A new push to a pull request also stops its older release, ROS 2, MuJoCo
+  and Gazebo runs. `xtask ci-lint` checks that each workflow does both.
+- G1 drawers (example 173): the drawer unit stands up to 0.25 rad askew on the table, and lamps and a window mirror in
+  its plastic and the table top, where they blind the head camera. The robot sees by the bars which way the unit faces,
+  and its arm makes up for the drift of its chest, which leaves the hand within a few millimeters of where it is meant
+  to be instead of 3 to 4 cm. 40 of 40 rooms not used in tuning, without trying any part again.
+- G1 drawers (example 173): the errand takes about 41 s instead of 62 s. Motions flow into each other, the hand goes out
+  of the way only where it hides something, the robot begins with its arms down, stands and walks more upright, and bends
+  its knees for low places. A foot in the air may land up to 18 cm from its planned place, not 6 cm, to catch the body
+  (`WalkPlan::catching` in example 167), and the arm stays from under an open drawer. 40 of 40 rooms not used in tuning,
+  without trying any part again.
+- G1 drawers (example 173): the robot feels its feet land from the torques of its legs' motors instead of going by its
+  plan's clock. It walks over boards 2 to 10 mm thick and takes light shoves (20 N for 0.15 s), looks more closely at
+  the roll before it takes it, and no longer straightens its knees to reach; its joints have their motors' rotor
+  inertia. 39 of 40 rooms not used in tuning, without a fall.
+- The getting-started guide has a way in without Rust: `rne-asset` from the release
+  and `rne_py` from PyPI, which now has 0.4.3.
+- The LiDAR SLAM simulator's cars, people and forklifts have curved, detailed bodies, seen alike by
+  the LiDAR and the page: six cars, five people and three loads on the forklifts. The platforms are
+  drawn in more detail too.
+- The LiDAR SLAM simulator's road tunnel has pipes, cable trays, handrails, worn wheel tracks and more
+  detailed fittings, among them cameras, lane signals and kerb markers, and its lamps light it.
+- The Pages workflow checks and builds the pages in three jobs side by
+  side, with prebuilt wasm-bindgen, instead of one after another for 40 to 60 minutes.
+  The robot and legged simulators share what they compile.
+  `web/lidar_sim/build.sh` uses ccache when it is installed, and `LIDAR_SIM_PART=1/4`
+  runs one part of the simulator's tests.
+- Example 152's robot walks further from the curb: once the streets are
+  chosen, its route moves inward on the pavement, also where that goes on
+  beyond PLATEAU's road areas to the buildings. 83 % of its way on Shibuya's
+  pavements is now 1.5 m or more from the curb (48 % before), 93 % in
+  Nishi-Shinjuku (67 %). In narrow streets the chase camera looks down more
+  steeply, so that the buildings do not hide the robot.
+- `web/vio_sim`'s benchmark also runs the warehouse's high path and the
+  street's car drive with the realistic phone preset and the phone app's IMU
+  noise. The path comes out 10-20 % short in both, so they are reported against
+  the baseline but do not fail it.
+- `web/vio_sim`: on the street's car drive the VIO is now told the phone app's
+  looser IMU noise by default. The median position error falls from 0.75 m to
+  0.36 m (eight seeds), and the path is no longer 3 % too short. The control
+  still offers the sensor's own noise; other paths keep it as their default.
+- `web/vio_sim` runs a newer visloc-rs, which trusts the gyroscope more while
+  a hand only sways the phone. On the crowded sidewalk the median error of the
+  benchmark falls from 0.32 m to 0.20 m. The benchmark has a new baseline.
+- `web/vio_sim` runs a newer visloc-rs, which tests new map points before they
+  move the estimate. On the crowded sidewalk the path no longer comes out 15 %
+  too long but 3 %, and the median error of the benchmark falls from 0.20 m to
+  0.13 m. The benchmark has a new baseline.
+
+### Fixed
+
+- `HybridLocalizer`: a planar LiDAR keeps the robot, or finds it again, where
+  people and vehicles hide most of the map:
+  `lidar_unmapped_min_explained` and `lidar_init_min_explained` drop their
+  returns even when they are the majority, as long as enough others lie on
+  the map and hardly any behind its surfaces.
+  `gnss_reanchor_check_while_lost` holds runs of RTK fixes against the wheels
+  while dead reckoning too. All are off by default. Example 152 uses them
+  with the planar LiDAR, and drives on for 10 s of dead reckoning instead of
+  3 s; its hybrid had lost the robot in Nishi-Shinjuku's rush hour in one run
+  of three.
+- `HybridLocalizer`: while a planar LiDAR is in charge, wrongly fixed RTK
+  solutions no longer replace the estimate: `gnss_reanchor_min_departure_ratio`
+  and `gnss_reanchor_min_offset_m` now judge a run of fixes there too, not
+  only with `lidar_keeps_charge`. In example 152 three seconds of fixes 17 m
+  off had replaced an estimate 1 cm off.
+- The LiDAR SLAM simulator's camera behind the platform no longer runs through the signs and fans of
+  the road tunnel.
+- `rne_nav`: `OccupancyGrid::probability` returns `None` for every cell outside
+  the grid, as documented; it panicked for some.
+- Example 152's `--avoid` no longer stands still for good in front of a pole:
+  after 3 s it turns to the side that lets it move on.
+- Example 152 keeps tracking with the 3D LiDAR through the crowd on a scramble
+  crossing: a placed robot accepts matches with half of the scan on mapped
+  surfaces (60 % before), so that a wrong RTK fix no longer slips in between.
+- Example 152's planar LiDAR map holds the buildings' surfaces instead of
+  filled-in buildings, in which a pose that put the returns inside a building
+  matched as well as the right one.
+- `rne_slam`: the hybrid and factor graph localizers no longer re-anchor on a
+  wrong run of RTK fixes because the gyro drifted: the wheel odometry the run is
+  held against now follows the estimate's heading. After three minutes, mostly at
+  red lights, without an agreeing fix it had been 1.1 m off in example 152's
+  Shibuya rush hour, and a run 1.8 m off moved the hybrid 2.7 m.
+- `web/vio_sim`'s benchmark no longer fails because a hosted runner is slow: a
+  run fails when no frame comes for 5 min, instead of when it takes 27 min. It
+  also skips drawing the page's view of the world, which takes a third to half off
+  a run and leaves its numbers as they were, and tells a run that did not finish
+  from a regression.
+
 ## [0.4.3] - 2026-12-27
 
 ### Added
