@@ -38,9 +38,17 @@ pub(crate) struct Line {
     pub(crate) half: f64,
     /// Where each foot likes to stand, and how far off it may.
     pub(crate) home: [f64; 2],
-    pub(crate) reach: f64,
+    pub(crate) reach: [f64; 2],
     /// Feet stand beside each other along this line.
     pub(crate) beside: bool,
+}
+
+impl Line {
+    /// Where a foot may land: `reach` inward and outward of its home.
+    fn range(&self, foot: usize) -> (f64, f64) {
+        let home = self.home[foot];
+        if foot == 0 { (home - self.reach[1], home + self.reach[0]) } else { (home - self.reach[0], home + self.reach[1]) }
+    }
 }
 
 /// A linear expression in the unknowns: factors, and the constant last.
@@ -66,12 +74,12 @@ pub(crate) fn plan(line: &Line, now: &Along, stands: &[Stand], goal: &[(f64, f64
         let u = unknown(k);
         let [mut c, mut v, mut b, mut w] = x[k].clone();
         for _ in 0..parts {
-            let a = add(&c, &b, -1.0).iter().map(|f| f * line.ease).collect::<Row>();
+            let a = add(&add(&c, &b, -1.0), &u, -line.push).iter().map(|f| f * line.ease).collect::<Row>();
             let half_v = add(&v, &a, 0.5 * h);
             c = add(&c, &half_v, h);
             b = add(&add(&b, &w, h), &u, 0.5 * h * h);
             w = add(&w, &u, h);
-            let a = add(&c, &b, -1.0).iter().map(|f| f * line.ease).collect::<Row>();
+            let a = add(&add(&c, &b, -1.0), &u, -line.push).iter().map(|f| f * line.ease).collect::<Row>();
             v = add(&half_v, &a, 0.5 * h);
         }
         x.push([c, v, b, w]);
@@ -85,7 +93,8 @@ pub(crate) fn plan(line: &Line, now: &Along, stands: &[Stand], goal: &[(f64, f64
         landing.push(if let Some(at) = stand.now { constant(at) } else {
             next += 1;
             let row = unknown(next - 1);
-            limits.push((row.clone(), line.home[stand.foot] - line.reach, line.home[stand.foot] + line.reach));
+            let (lo, hi) = line.range(stand.foot);
+            limits.push((row.clone(), lo, hi));
             row
         });
     }
@@ -95,17 +104,17 @@ pub(crate) fn plan(line: &Line, now: &Along, stands: &[Stand], goal: &[(f64, f64
     };
     for k in 0..KNOTS {
         let u = unknown(k);
-        cost.push((u.clone(), ev("QU", 3.0e-1)));
+        cost.push((u.clone(), ev("QU", 1.0e-1)));
         limits.push((u.clone().iter().map(|f| f * 0.01).collect(), -0.01 * ev("UMAX", 6.0), 0.01 * ev("UMAX", 6.0)));
         // Middle of the push while the knot lasts.
         let mid = |j: usize| add(&x[k][j], &x[k + 1][j], 1.0).iter().map(|f| 0.5 * f).collect::<Row>();
-        let push = add(&add(&mid(0), &mid(2), -1.0).iter().map(|f| f * line.share).collect(), &u, line.push);
+        let push = add(&add(&mid(0), &mid(2), -1.0).iter().map(|f| f * line.share).collect(), &u, line.push * (1.0 - line.share));
         let on: Vec<usize> = (0..stands.len()).filter(|i| stands[*i].from <= k && k < stands[*i].until).collect();
         for &i in &on {
             let at = place(i, k);
             let home = line.home[stands[i].foot];
             cost.push((add(&at, &constant(home), -1.0), ev("QR", 20.0)));
-            if stands[i].from < k { limits.push((at, home - 1.5 * line.reach, home + 1.5 * line.reach)); }
+            if stands[i].from < k { let (lo, hi) = line.range(stands[i].foot); let more = 0.5 * line.reach[1]; limits.push((at, lo - more, hi + more)); }
         }
         match on[..] {
             [i] => {
