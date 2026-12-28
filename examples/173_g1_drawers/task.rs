@@ -434,12 +434,13 @@ impl<'a> Errand<'a> {
         Ok(middle(&seen).0)
     }
 
-    /// The left hand's fingertips to a place on the left of a bar, and the right hand with it if
-    /// there is something for it to do.
+    /// The left hand's fingertips to a place about a bar, turned to pull, and the
+    /// right hand with it if there is something for it to do.
     fn hook(&mut self, at: Vec3, seconds: f64) {
         self.touch(at, PULLS, seconds);
     }
 
+    /// The same, turned to pull or to push.
     fn touch(&mut self, at: Vec3, (left_m, turn): (f64, f64), seconds: f64) {
         let reach = Reach {
             point: HOOKED.fingertips(),
