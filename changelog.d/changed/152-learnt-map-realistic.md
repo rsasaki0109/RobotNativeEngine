@@ -1,1 +1,1 @@
-- Example 152: learnt map offsets measured with `--realistic` (three areas, two draws). Four passes take the mean RMSE from 0.40 to 0.29 m; after a single pass one of six runs did not reach the goal, so nothing is learnt by default.
+- Example 152: learnt map offsets measured with `--realistic` (three areas, two draws). One pass takes the mean RMSE from 0.40 to 0.29 m, four passes to 0.28 m; all runs reach the goal.

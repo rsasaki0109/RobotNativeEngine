@@ -2290,18 +2290,28 @@ outside the claimed 99.7 % ellipse):
 
 | Area, draw | Nothing learnt | One pass | Four passes |
 |------|------|------|------|
-| Nishi-Shinjuku, 1 | 0.31 / 0.72 m, 1 % | 0.26 / 0.75 m, 2 % | 0.30 / 0.74 m, 3 % |
-| Nishi-Shinjuku, 2 | 0.45 / 1.15 m, 9 % | 0.26 / 0.81 m, 2 % | 0.29 / 0.99 m, 6 % |
-| Shibuya, 1 | 0.48 / 0.96 m, 8 % | goal not reached, 1.41 / 1.78 m, 85 % | 0.32 / 0.66 m, 2 % |
-| Shibuya, 2 | 0.61 / 1.37 m, 20 % | 0.40 / 0.75 m, 2 % | 0.34 / 0.74 m, 2 % |
-| Central Park, 1 | 0.33 / 1.08 m, 7 % | 0.35 / 1.23 m, 10 % | 0.34 / 1.23 m, 10 % |
-| Central Park, 2 | 0.22 / 0.70 m, 1 % | 0.23 / 0.82 m, 3 % | 0.16 / 0.55 m, 2 % |
+| Nishi-Shinjuku, 1 | 0.31 / 0.72 m, 1 % | 0.26 / 0.73 m, 4 % | 0.30 / 0.78 m, 4 % |
+| Nishi-Shinjuku, 2 | 0.45 / 1.15 m, 9 % | 0.28 / 0.78 m, 6 % | 0.28 / 0.93 m, 6 % |
+| Shibuya, 1 | 0.48 / 0.96 m, 8 % | 0.31 / 0.66 m, 1 % | 0.31 / 0.71 m, 5 % |
+| Shibuya, 2 | 0.61 / 1.37 m, 20 % | 0.39 / 0.75 m, 4 % | 0.36 / 0.71 m, 5 % |
+| Central Park, 1 | 0.33 / 1.08 m, 7 % | 0.25 / 0.94 m, 5 % | 0.24 / 0.95 m, 6 % |
+| Central Park, 2 | 0.22 / 0.70 m, 1 % | 0.22 / 0.62 m, 1 % | 0.17 / 0.56 m, 1 % |
 
-Four passes take the mean of the six from 0.40 to 0.29 m. They help most where
-the error was largest (Shibuya both times, Nishi-Shinjuku once) and change
-little on the first draw of the other two. **One pass is not safe:** in Shibuya's first draw the
-robot stood still off its route from about 450 s on. So nothing is learnt by
-default. One noise seed each.
+All runs reach the goal. The mean of the six falls from 0.40 to 0.29 m after one
+pass and 0.28 m after four, so in these runs one pass does nearly all of it. The
+time outside the claimed ellipse falls from 8 to 4 and 5 %, still well over the
+0.3 % it should be. One noise seed each. Learning stays optional: it needs a
+recorded pass.
+
+**Where the match starts matters.** A match used to begin at the corrected
+estimate. Where the map holds a match loosely (along a street) it stays near its
+start, so the learnt offset was taken off again with every scan and the error fed
+itself: after one pass, Shibuya's first draw was 1.41 m off (RMSE) and stood still
+off its route from about 450 s on. Now a match begins where the map, off by the
+learnt offset, has the robot; on that run's recording this takes the error from
+1.32 to 0.40 m. The other eleven runs reached the goal before the fix too, with
+RMSEs within 0.10 m of these. The learnt runs of the earlier sections, without
+`--realistic`, are from before the fix and were not repeated.
 
 Little more is to be had from the learner. On the second draw, learning from
 three passes and tested on the matches of the fourth, it leaves 0.28 m per axis
