@@ -245,7 +245,7 @@ Dr Johnson's with 150 000 gaussians, and
 the room and warehouse with a wide lens, a 20 ms rolling shutter, people
 walking or the lights going off, and the room, corridor and warehouse with
 the Realistic phone preset) in headless Chromium, 25 s of simulated time
-each, on three seeds (one for Dr Johnson's): the noise of one seed can move a
+each, on three seeds (six for the cases that vary most, one for Dr Johnson's): the noise of one seed can move a
 run's ATE by 2 ×, so one run says little about a change. A case reports the
 median over its seeds of the 4-DoF ATE (with the range), scale (estimated
 over true path length) and drift (final error over distance), and its resets
