@@ -1258,10 +1258,3 @@ impl Arm {
         limbs
     }
 }
-
-pub(crate) fn ev(name: &str, or: f64) -> f64 {
-    std::env::var(name)
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(or)
-}

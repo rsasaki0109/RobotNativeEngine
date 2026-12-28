@@ -2,7 +2,7 @@
 //! the roll out; the left one shuts it and opens the one above, and the right
 //! one puts the roll in.
 
-use crate::arm::{ev, Arm, Grip, Hand, Lost, Reach, CONTROL_HZ};
+use crate::arm::{Arm, Grip, Hand, Lost, Reach, CONTROL_HZ};
 use crate::room::{self, Room, BAR_M, DRAWERS, FLOOR_M, HOLE_M, ROLL, ROLL_M, TABLE_M, TALL_M};
 use crate::sight::{Eyes, Seen};
 use rne_math::{Quat, Transform3, Vec3};
@@ -24,7 +24,7 @@ const SHUT: Grip = Grip {
 /// How far the fingers slope below level when they hook and when they pinch.
 const HOOK_PITCH: f64 = 0.17;
 const PINCH_PITCH: f64 = 0.35;
-/// How far a drawer is pulled.
+/// How far a drawer is pulled: a little farther than it goes, to its stop.
 const PULL_M: f64 = 0.24;
 /// From the middle of a bar to the fingers behind it.
 const BEHIND_M: f64 = 0.021;
@@ -36,8 +36,9 @@ const OVER_M: f64 = 0.095;
 /// right of the middle.
 const BACK_M: f64 = 0.062;
 const BESIDE_M: f64 = 0.03;
-/// How far left of a bar's middle the left hand takes it, and how far the
-/// fingers of each hand point inward: the arms come from both sides.
+/// How far left of a bar's middle the left hand takes it, and how far outward
+/// the fingers of each hand point: inward, as the arms come from both sides,
+/// and more so to push, to keep the wrist off the chest.
 const LEFT_M: f64 = 0.035;
 const HOOK_RAD: f64 = -0.25;
 const PUSH_RAD: f64 = -0.6;
@@ -225,9 +226,7 @@ impl<'a> Errand<'a> {
             }
             let (unit, heading) = self.find_unit().ok_or(End::NoDrawers)?;
             let turned = Quat::from_rotation_y(heading);
-            let stand = unit
-                - turned
-                    * (Vec3::new(ev("RX", REACH.x), 0.0, ev("RZ", REACH.z)) + Vec3::X * short_m);
+            let stand = unit - turned * (REACH + Vec3::X * short_m);
             if short_m == 0.0 && stand.length() < STAND_M && heading.abs() < STAND_RAD {
                 self.reframe(Vec3::ZERO, turned);
                 self.arm.is_at_work = true;
@@ -414,7 +413,7 @@ impl<'a> Errand<'a> {
         ))
     }
 
-    /// The left hand's fingertips to a place, and the right hand with it if
+    /// The left hand's fingertips to a place on the left of a bar, and the right hand with it if
     /// there is something for it to do.
     fn hook(&mut self, at: Vec3, seconds: f64) {
         self.hook_turned(at, HOOK_RAD, seconds);
@@ -423,7 +422,7 @@ impl<'a> Errand<'a> {
     fn hook_turned(&mut self, at: Vec3, turn: f64, seconds: f64) {
         let reach = Reach {
             point: HOOKED.fingertips(),
-            at: at - Vec3::Z * ev("LM", LEFT_M),
+            at: at - Vec3::Z * LEFT_M,
             pitch: HOOK_PITCH,
             turn,
         };
@@ -433,13 +432,13 @@ impl<'a> Errand<'a> {
 
     /// The right hand around the far wall of a roll that stands at `foot`.
     fn around(foot: Vec3, grip: Grip) -> Hand {
-        let turn = ev("PR", PINCH_RAD);
+        let turn = PINCH_RAD;
         let wall = Quat::from_rotation_y(-turn) * Vec3::X * (0.5 * (ROLL_M + HOLE_M));
         let reach = Reach {
             turn,
             point: (OPEN.fingertips() + OPEN.thumb_tip()) * 0.5,
             at: foot + wall + Vec3::Y * LOW_M,
-            pitch: ev("PP", PINCH_PITCH),
+            pitch: PINCH_PITCH,
         };
         (reach, grip)
     }
@@ -452,10 +451,7 @@ impl<'a> Errand<'a> {
     /// The right hand out of the left one's way.
     fn waiting(&self, grip: Grip) -> Hand {
         let top = Vec3::new(self.shut_m, self.bars[2].y, self.bars[2].z);
-        Self::around(
-            top + Vec3::new(ev("WX", WAITS.x), ev("WY", WAITS.y), ev("WZ", WAITS.z)),
-            grip,
-        )
+        Self::around(top + WAITS, grip)
     }
 
     /// Hooks the left fingers behind a drawer's bar, pulls, and stays there.
@@ -468,7 +464,8 @@ impl<'a> Errand<'a> {
             self.hook(bar + Vec3::new(BEHIND_M, -0.02, 0.0), 0.4);
             let out = self.shut_m - PULL_M;
             self.hook(Vec3::new(out + BEHIND_M, bar.y - 0.02, bar.z), 1.2);
-            self.wait(ev("STL", 0.35));
+            // The fingers give, and the drawer comes after them.
+            self.wait(0.35);
             if self.pulled_m(drawer, out) > OPEN_M {
                 return Ok(());
             }
@@ -514,22 +511,10 @@ impl<'a> Errand<'a> {
         for _ in 0..2 {
             let bar = self.bars[drawer];
             self.hook(bar + Vec3::new(BEHIND_M, HIGH_M, 0.0), 0.4);
-            self.hook_turned(
-                bar + Vec3::new(-BEFORE_M, HIGH_M, 0.0),
-                ev("CR", PUSH_RAD),
-                0.5,
-            );
-            self.hook_turned(
-                bar + Vec3::new(-BEFORE_M, -0.015, 0.0),
-                ev("CR", PUSH_RAD),
-                0.4,
-            );
+            self.hook_turned(bar + Vec3::new(-BEFORE_M, HIGH_M, 0.0), PUSH_RAD, 0.5);
+            self.hook_turned(bar + Vec3::new(-BEFORE_M, -0.015, 0.0), PUSH_RAD, 0.4);
             let shut = Vec3::new(self.shut_m, bar.y, bar.z);
-            self.hook_turned(
-                shut + Vec3::new(ev("PUSH", 0.005), -0.015, 0.0),
-                ev("CR", PUSH_RAD),
-                1.1,
-            );
+            self.hook_turned(shut + Vec3::new(0.005, -0.015, 0.0), PUSH_RAD, 1.1);
             self.hook(shut + Vec3::new(-0.07, 0.0, 0.0), 0.35);
             if self.pulled_m(drawer, shut.x) < NEARLY_M {
                 self.bars[drawer].x = self.shut_m;

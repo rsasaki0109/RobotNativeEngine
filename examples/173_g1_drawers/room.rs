@@ -93,7 +93,7 @@ impl Room {
             ]
         });
         // On the first walk, on the second, and at work.
-        let shoves = [(4.0, 2.0), (10.7, 1.0), (32.0, 14.0)].map(|(middle, by)| {
+        let shoves = [(4.0, 2.0), (10.7, 1.0), (22.0, 6.0)].map(|(middle, by)| {
             let toward = Quat::from_rotation_y(about(0.0, std::f64::consts::PI));
             Shove {
                 at_s: about(middle, by),
