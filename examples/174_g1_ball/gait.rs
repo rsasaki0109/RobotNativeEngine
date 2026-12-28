@@ -4,8 +4,8 @@ use crate::plan::{Stand, KNOTS, KNOT_S};
 
 /// A step, and the part of it in which both feet stand, half before the foot
 /// lifts and half after it lands.
-pub(crate) const STEP_S: f64 = 0.2;
-const DOUBLE: f64 = 0.22;
+pub(crate) const STEP_S: f64 = 0.155;
+const DOUBLE: f64 = 0.21;
 /// Part of a swing after which a foot that touches has landed.
 const EARLY: f64 = 0.5;
 /// Time in which a foot takes up its load, and gives it back.
@@ -163,6 +163,7 @@ mod tests {
                 assert!(gait.loads()[1 - swing.foot] > 0.9 || swing.done > 0.8);
             }
         }
-        assert_eq!(last.map(|(number, _)| number), Some(4));
+        let steps = (0.998 / STEP_S) as i64;
+        assert_eq!(last.map(|(number, _)| number), Some(steps));
     }
 }
