@@ -14,7 +14,7 @@ permissions:
 env:
   MATURIN_VERSION: "1.13.3"
   MUJOCO_VERSION: "3.9.0"
-  RELEASE_VERSION: "0.4.3"
+  RELEASE_VERSION: "0.4.4"
 
 # A pull request keeps only its latest run, and none once it is closed: the run for `closed` takes
 # the place of the others and skips every job. Any other run is on its own.

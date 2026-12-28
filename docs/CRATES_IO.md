@@ -20,7 +20,7 @@ its manifest is left alone. It is excluded when publishing instead
 (`--exclude rne_py`): a PyO3 `cdylib` is of no use as a crates.io dependency.
 
 All `rne_*` dependencies are declared in the root `Cargo.toml` as
-`{ version = "=0.4.3", path = ... }`, so the packaged crates resolve each other
+`{ version = "=0.4.4", path = ... }`, so the packaged crates resolve each other
 on crates.io at exactly the workspace version. Bumping the version therefore
 means changing the workspace version and every `=x.y.z` pin together.
 
@@ -89,7 +89,7 @@ starts no other workflow for that, so `rne_py` is **not** published by itself
 the tag:
 
 ```bash
-gh workflow run pypi.yml --ref v0.4.3 -f repository=pypi
+gh workflow run pypi.yml --ref v0.4.4 -f repository=pypi
 curl -s https://pypi.org/pypi/rne_py/json | python3 -c 'import json, sys; print(json.load(sys.stdin)["info"]["version"])'
 ```
 
