@@ -1338,12 +1338,11 @@ fn build_localizer(
     config.lidar_gate_chi_square = 16.0;
     // Where people and vehicles hide most of the street from the planar
     // LiDAR (a wide junction in Nishi-Shinjuku's rush hour), what is left of
-    // it still holds the robot; standing there without any, it neither grows
-    // its search nor takes a wrong RTK fix. The 3D LiDAR sees over them.
+    // it still holds the robot; standing there without any, it does not take
+    // a wrong RTK fix. The 3D LiDAR sees over them.
     if !lidar3d {
         config.lidar_unmapped_min_explained = 15;
         config.lidar_init_min_explained = 40;
-        config.still_speed_m_s = 0.05;
         config.gnss_reanchor_check_while_lost = true;
     }
     // The 3D LiDAR holds the robot wherever the map reaches: it keeps

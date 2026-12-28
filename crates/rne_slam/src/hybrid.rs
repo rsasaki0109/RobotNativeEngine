@@ -375,12 +375,6 @@ pub struct HybridLocalizerConfig {
     pub odometry_linear_variance: f64,
     /// Odometry (gyro) yaw-rate variance.
     pub odometry_angular_variance: f64,
-    /// Wheel speed below which the robot counts as standing still and its
-    /// position gains no process noise, m/s. A robot waiting at a red light
-    /// or for a fix otherwise searches an ever wider area, and finds another
-    /// place that fits. Zero (off) by default.
-    #[serde(default)]
-    pub still_speed_m_s: f64,
     /// Calibrates the wheel odometry's scale online and applies it to every
     /// forward velocity: wherever the estimate is held to within
     /// `ODOMETRY_SCALE_MAX_SIGMA_M` (RTK fixed fixes, LiDAR matches that pin
@@ -472,7 +466,6 @@ impl Default for HybridLocalizerConfig {
             lidar_yaw_variance_rad2: 0.0025,
             odometry_linear_variance: 0.0025,
             odometry_angular_variance: 1.0e-4,
-            still_speed_m_s: 0.0,
             odometry_scale_calibration: false,
             gyro_bias_calibration: false,
             lidar_relocalize_yaw_gate_sigma: f64::INFINITY,
@@ -690,12 +683,7 @@ impl HybridLocalizer {
         }
         let linear_m_s = linear_m_s * self.odometry_scale;
         let angular_rad_s = angular_rad_s - self.gyro_bias_rad_s;
-        let position_noise = if linear_m_s.abs() < self.config.still_speed_m_s {
-            0.0
-        } else {
-            self.config.ekf.process_noise_position
-        };
-        self.ekf.predict_with_position_noise(dt_s, position_noise)?;
+        self.ekf.predict(dt_s)?;
         if linear_m_s.is_finite() && dt_s.is_finite() {
             self.travelled_since_agreed_m += (linear_m_s * dt_s).abs();
             self.travelled_since_scan_m += linear_m_s * dt_s;
@@ -1842,26 +1830,6 @@ mod tests {
         assert!(error_m < 0.15, "{error_m}");
     }
 
-    #[test]
-    fn a_robot_standing_still_does_not_widen_its_search() {
-        let window_after_a_minute = |still_speed_m_s: f64, speed_m_s: f64| {
-            let mut config = HybridLocalizerConfig {
-                still_speed_m_s,
-                ..HybridLocalizerConfig::default()
-            };
-            config.ekf.initial_position_variance_m2 = 0.04;
-            let start = Pose2d::new(13.0, 0.0, 0.0);
-            let mut localizer = HybridLocalizer::new(room_map(), start, config).unwrap();
-            for _ in 0..1200 {
-                localizer.predict(0.05, speed_m_s, 0.0).unwrap();
-            }
-            localizer.lidar_search_window_m()
-        };
-        assert!(window_after_a_minute(0.0, 0.0) > 5.0);
-        assert!(window_after_a_minute(0.05, 0.0) < 1.0);
-        assert!(window_after_a_minute(0.05, 1.0) > 5.0);
-    }
-
     /// A robot standing at (13, 0) without a map match or GNSS, its estimate
     /// at `estimate_x`, that then gets RTK fixed fixes at `fix_x`: the epochs
     /// until the estimate is there, of 400.
@@ -1870,7 +1838,6 @@ mod tests {
             gnss_reanchor_fixes: 15,
             gnss_reanchor_min_departure_ratio: 0.5,
             gnss_reanchor_check_while_lost: check,
-            still_speed_m_s: 0.05,
             ..HybridLocalizerConfig::default()
         };
         config.ekf.initial_position_variance_m2 = 0.04;
