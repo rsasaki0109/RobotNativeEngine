@@ -1,11 +1,13 @@
 //! A Unitree G1 moves a roll of tape from the middle drawer of a unit to the
-//! top one, by contact alone.
+//! top one with both hands, by contact alone.
 //!
-//! It hooks its fingers behind a drawer's bar and pulls, takes the roll by its
-//! wall between thumb and fingers, puts it on the table, pushes the drawer
-//! shut, opens the one above, puts the roll in and shuts it too. The drawers
-//! slide freely and the roll is held by friction only: nothing is welded, and
-//! nothing but the robot's motors, inside their torque limits, moves anything.
+//! The left hand hooks its fingers behind a drawer's bar, pulls, and holds it
+//! while the right one takes the roll out by its wall between thumb and
+//! fingers. The right hand waits with the roll beside the drawers while the
+//! left one pushes the drawer shut and opens the one above, puts the roll in,
+//! and the left one shuts that too. The drawers slide freely and the roll is
+//! held by friction only: nothing is welded, and nothing but the robot's
+//! motors, inside their torque limits, moves anything.
 //!
 //! It works by sight. The color and depth camera in its head is simulated with
 //! what makes a real one, a RealSense D435, hard to use: the clear plastic of
@@ -13,37 +15,38 @@
 //! dark things have holes, one of its two eyes does not see past near things,
 //! the depths err in patches, and every room has other light. The robot looks
 //! for the dark bars and the pink roll; it knows their shapes and how high the
-//! drawers sit, but not where the unit and the roll stand. The unit stands up to
-//! 0.25 rad askew on the table. From afar the robot takes it to stand square to
-//! the table's edge, and from nearer it sees by the bars which way it faces.
+//! drawers sit, but not where the unit and the roll stand. The unit stands up
+//! to 0.25 rad askew on the table. From afar the robot takes it to stand square
+//! to the table's edge, and from nearer it sees by the bars which way it faces.
 //! Lamps and a window mirror in the plastic and the table top, in `glare.rs`,
-//! and blind the camera where they are bright. The robot looks again after
-//! each part and where it found nothing, moves its hand aside when that is in
-//! the way, and repeats what did not work. The simulator's own places only keep
-//! the score.
+//! and blind the camera where they are bright. The robot looks again after each
+//! part, takes a drawer whose bar its hand hides to be where the hand is, and
+//! repeats what did not work. Halfway, with the drawers shut, it looks where it
+//! stands: its feet may have turned a little. The simulator's own places only
+//! keep the score.
 //!
 //! It starts a good meter away, somewhere and not quite facing the table. It
 //! looks for the bars, walks up with its arms down, stops short of the table to
-//! bring its hand up and look again, and walks the rest to where the bars are
+//! bring its hands up and look again, and walks the rest to where the bars are
 //! within its reach. The walk is example 167's; a foot in the air is sent
 //! elsewhere when the body sways too far for the ankles to bring it back.
 //!
 //! Boards 2 to 10 mm thick lie in the way, though not where it stands to work,
 //! and three times something shoves its chest with 20 N for 0.15 s. It is told
-//! of neither. It feels its feet land from the torques of
-//! its legs' motors in `touch.rs`: one that meets a board early stands there,
-//! and one that finds no floor in time goes on down.
+//! of neither. It feels its feet land from the torques of its legs' motors in
+//! `touch.rs`: one that meets a board early stands there, and one that finds no
+//! floor in time goes on down.
 //!
 //! A motion begins while the last one still comes to rest, in `motion.rs`, and
-//! the robot looks from where its hand is, unless that is in the way. It takes
-//! about 40 s.
+//! one hand moves while the other does. It takes about 30 s.
 //!
-//! It stands on its own feet. The posture that brings the hand to its place
+//! It stands on its own feet. The posture that brings the hands to their places
 //! also keeps both soles down, the knees bent and the center of mass over the
-//! feet; for low places the knees bend more. The legs carry it with torques from a whole-body controller that knows
-//! what the soles can bear, and the waist turns the head to what it looks for.
-//! The feet and legs give a little, and the arm makes up for how far that takes
-//! the chest, by the robot's own estimate, from where it was meant to be.
+//! feet; for low places the knees bend more. The legs carry it with torques
+//! from a whole-body controller that knows what the soles can bear, and the
+//! waist turns the head to what it looks for. The feet and legs give a little,
+//! and the arms make up for how far that takes the chest, by the robot's own
+//! estimate, from where it was meant to be.
 //!
 //! Nothing tells it where its pelvis is, how it leans or how fast it moves. It
 //! works that out from an inertial sensor with noise and biases, from its joint

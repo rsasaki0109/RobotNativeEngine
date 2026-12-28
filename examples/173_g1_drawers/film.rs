@@ -17,7 +17,7 @@ use std::rc::Rc;
 /// Frames a second, of recording and of film.
 const FILM_HZ: f64 = 25.0;
 /// The camera, from the point it looks at.
-const EYE: Vec3 = Vec3::new(-0.35, 0.50, 2.15);
+const EYE: Vec3 = Vec3::new(0.90, 0.90, 1.65);
 /// What it looks at when the hand is over the unit, and how much of the
 /// hand's way it follows.
 const FOCUS: Vec3 = Vec3::new(0.24, 0.66, 0.05);
