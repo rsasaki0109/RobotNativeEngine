@@ -2687,10 +2687,32 @@ met something.
 
 The expected surface does agree better with what a view finds (correlation
 0.56 against 0.44 over the full flight's 71 views), but the views lie farther
-apart (17 m against 7) and the early lead was one lucky way. The late gain is
-seen only in the simulator, and that is not to be trusted here: with the
-frontier score it sees 60% when explored where the full flights see 65 to 70.
-It has to match them before it may choose between scores.
+apart (17 m against 7), and the early lead was one lucky way.
+
+**The simulated flights saw too little** (2026-12-28). Led along the true paths
+of full flights, their camera saw 3 to 4 points less than the real one, and
+more so on the frontier score's paths. It cast rays at the 0.25 m collision
+grid, whose cells stop a slanting ray early, at every 8th pixel, and mapped one
+frame in four. Cast at the triangles, at every 4th pixel and with every frame,
+it follows a full flight's share seen within 0.1 points all the way (one
+flight; with one frame in four 1 point too little, three flights). Depth
+agrees with the drawn images; which surfaces have texture only roughly
+(textured rays correlate 0.75 to 0.9).
+
+With that (every second frame, a view's worth varied by 5%), 12 pairs, times
+since take-off:
+
+| | 3 full flights, frontier | simulated, frontier | simulated, surface |
+| --- | --- | --- | --- |
+| seen at 100 s | 42.4% | 41.0% | 41.7% |
+| seen at 150 s | 52.2% | 50.7% | 46.7% |
+| seen at 200 s | 59.7% | 59.9% | 57.3% |
+| seen when explored | 67.7% | 67.8%, sd 3.7 | 67.7%, sd 5.9 |
+
+The simulated flights now match the full ones, and the late gain is gone:
+-0.1 +- 2.1 points when explored, -4.0 +- 1.9 at 150 s, and flights spread
+more. The full flight with the surface score (61.8%) is one of the poorer
+draws. The frontier score stays.
 
 ## Decisions
 
