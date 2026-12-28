@@ -14,9 +14,12 @@ const BACKS_S: f64 = 2.5;
 pub(crate) const ASIDE_S: f64 = 1.5;
 /// When it is where it fetches something first, when it leaves again, and when
 /// it turns around to where the way goes; all from the time at which it sets off.
-const THERE_S: f64 = 2.5;
-const LEAVES_S: f64 = 7.5;
-const TURNS_S: [f64; 2] = [9.5, 14.5];
+const THERE_S: f64 = 4.0;
+const LEAVES_S: f64 = 9.0;
+const TURNS_S: [f64; 2] = [12.5, 17.5];
+/// How long it takes to move aside and turn to what it fetches, and then to go
+/// straight ahead to it; the second begins before the first is over.
+const PART_S: f64 = 2.6;
 /// Between the posts of a gate.
 pub(crate) const GATE_M: f64 = 1.0;
 /// Where the gates are, as parts of the way along x: where it is farthest to
@@ -166,11 +169,19 @@ impl Course {
                 let u = ((t - from - begin) / (end - begin)).clamp(0.0, 1.0);
                 (fast(u), 6.0 * u * (1.0 - u) / (end - begin))
             };
-            let (there, going) = moved(0.0, THERE_S);
-            let (left, leaving) = moved(LEAVES_S, LEAVES_S + THERE_S);
-            goal.ball += spot * (there - left);
-            goal.velocity += spot * (going - leaving);
-            goal.yaw += yaw * (there - left) + PI * moved(TURNS_S[0], TURNS_S[1]).0;
+            // Hands that came from aside would push it away.
+            let facing = Quat::from_rotation_y(yaw) * Vec3::X;
+            let ahead = facing * spot.dot(facing);
+            let gone_s = LEAVES_S + THERE_S;
+            let between = |to: (f64, f64), back: (f64, f64)| (to.0 - back.0, to.1 - back.1);
+            let beside = between(moved(0.0, PART_S), moved(gone_s - PART_S, gone_s));
+            let near = between(
+                moved(THERE_S - PART_S, THERE_S),
+                moved(LEAVES_S, LEAVES_S + PART_S),
+            );
+            goal.ball += (spot - ahead) * beside.0 + ahead * near.0;
+            goal.velocity += (spot - ahead) * beside.1 + ahead * near.1;
+            goal.yaw += yaw * beside.0 + PI * moved(TURNS_S[0], TURNS_S[1]).0;
         }
         goal
     }

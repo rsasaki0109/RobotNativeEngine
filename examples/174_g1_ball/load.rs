@@ -66,10 +66,12 @@ const TOUCHES_M: f64 = 0.014;
 /// box's middle, and how near to that they must be to take it.
 const LEVELS_S_INV: f64 = 2.0;
 const LEVEL_M: f64 = 0.012;
-/// How fast the hands bear more until the box leaves the table, at how much, and
-/// what they bear at most.
+/// How fast the hands bear more until the box leaves the table or they bear so
+/// much that rising will lift it, how high tells the first, and what they bear at
+/// most.
 const BEARS_KG_S: f64 = 4.0;
 const LEAVES_M: f64 = 0.006;
+const ENOUGH_KG: f64 = 3.0;
 const MOST_KG: f64 = 5.0;
 /// Over how long what the arms' motors do tells the weight, and how high the box
 /// must be over the table for that.
@@ -145,7 +147,7 @@ impl Grip {
         let risen = load.middle.y - self.rested_m;
         if self.lifted_s.is_none() {
             self.kg += BEARS_KG_S / CONTROL_HZ;
-            if risen > LEAVES_M {
+            if risen > LEAVES_M || self.kg > ENOUGH_KG {
                 self.lifted_s = Some(t);
             }
         }
