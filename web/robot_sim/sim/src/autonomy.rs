@@ -70,6 +70,16 @@ const DOCK_M: f64 = 0.6;
 /// Docking, and a pose to dock into, keep this beyond the footprint: less than the planner's
 /// margin, driven slowly and straight.
 const DOCK_CLEARANCE_M: f64 = 0.03;
+/// Having got no further than this for so long, too close to something to plan from there, it drives
+/// clear of it: to a place this near with room around it. How far it has to turn for that counts as
+/// so much way per radian.
+const STILL_M: f64 = 0.1;
+const STILL_S: f64 = 1.5;
+const CLEAR_WITHIN_M: f64 = 0.6;
+const CLEAR_TURN_M: f64 = 0.15;
+/// It is there from this near; and on the way it comes no nearer to anything than by so much.
+const CLEAR_THERE_M: f64 = 0.03;
+const CLEAR_SLACK_M: f64 = 0.02;
 /// Up to a table the base comes closer than it could turn: it lines up this far back, and pulls
 /// in and out straight, slowly.
 const PULL_IN_M: f64 = 0.12;
@@ -296,6 +306,9 @@ pub struct Autonomy {
     /// The pose the base has pulled in to, from [`PULL_IN_M`] back, or is pulling in to.
     pulled_in: Option<Pose2d>,
     pull_s: f64,
+    /// Where it has hardly moved from, and for how long; and where it drives to to get clear.
+    still: Option<(Pose2d, f64)>,
+    clear_at: Option<Vec3>,
     /// The goal position has been reached; only the heading is left (until pushed well off).
     arrived: bool,
     /// Replans in a row that found nothing left to explore.
@@ -406,6 +419,8 @@ impl Autonomy {
             path: None,
             replan_in: 0.0,
             explorer: Explorer::new(explorer_config(MARGIN_M, LEAST_GAIN_M2)),
+            still: None,
+            clear_at: None,
             dwa: DwaPlanner::new(DwaConfig {
                 max_linear_m_s: MAX_SPEED,
                 min_linear_m_s: 0.0,
@@ -1332,11 +1347,8 @@ impl Autonomy {
 
     /// Whether the base fits at map point `at` with the clearance the planner keeps.
     pub fn fits_at(&mut self, at: Vec3) -> bool {
-        self.costmap().is_some_and(|c| {
-            c.world_to_grid(at)
-                .and_then(|cell| c.cost_at(cell))
-                .is_some_and(|v| v < rne_nav::COST_INSCRIBED)
-        })
+        self.costmap()
+            .is_some_and(|c| c.world_to_grid(at).is_some_and(|cell| fits(c, cell)))
     }
 
     /// Whether the base can work from `pose` on the current map.
@@ -1493,6 +1505,8 @@ impl Autonomy {
         self.set_tight(false);
         self.done_count = 0;
         self.arrived = false;
+        self.still = None;
+        self.clear_at = None;
         self.squeezed_at = None;
         self.through_narrow = false;
         self.stood_at = None;
@@ -1763,6 +1777,13 @@ impl Autonomy {
             return (0.0, 0.0);
         }
         self.state = NavState::Driving;
+        let at = self.estimate;
+        self.still = match self.still {
+            Some((from, s)) if (from.x_m - at.x_m).hypot(from.y_m - at.y_m) < STILL_M => {
+                Some((from, s + dt))
+            }
+            _ => Some((at, 0.0)),
+        };
         if let Some(command) = self
             .dock(Vec3::new(goal.x_m, goal.y_m, 0.0))
             .or_else(|| self.undock())
@@ -1853,17 +1874,73 @@ impl Autonomy {
 
     /// The way out of a spot closer to something than the planner keeps, as after docking:
     /// straight to the nearest place it does plan from. The local planner admits no move there.
+    /// Just there the two can take turns, each turning the base back from where the other wants it:
+    /// when it gets nowhere, it goes on to where there is room.
     fn undock(&mut self) -> Option<VelocityCommand2d> {
         let e = self.estimate;
         let here = Vec3::new(e.x_m, e.y_m, 0.0);
+        if let Some(at) = self.clear_at.take() {
+            let (dx, dy) = (at.x - e.x_m, at.y - e.y_m);
+            if dx.hypot(dy) > CLEAR_THERE_M
+                && self.fits_at(at)
+                && keeps_off(&self.near_cells(), here, at)
+            {
+                self.clear_at = Some(at);
+                return Some(straight(e, dx, dy));
+            }
+        }
         if self.fits_at(here) {
             return None;
+        }
+        if self.still.is_some_and(|(_, s)| s > STILL_S) {
+            self.clear_at = self.place_clear();
+            if let Some(at) = self.clear_at {
+                return Some(straight(e, at.x - e.x_m, at.y - e.y_m));
+            }
         }
         let costmap = self.costmap()?;
         let out = free_near(costmap, here, 0.6).or_else(|| free_near(costmap, here, 1.2))?;
         let (dx, dy) = (out.x - e.x_m, out.y - e.y_m);
         // An unknown cell counts as passable.
         (dx.hypot(dy) > 1e-3).then(|| straight(e, dx, dy))
+    }
+
+    /// The nearest place with room around it that is straight ahead or back, or nearly, and away
+    /// from everything.
+    fn place_clear(&mut self) -> Option<Vec3> {
+        let e = self.estimate;
+        let here = Vec3::new(e.x_m, e.y_m, 0.0);
+        self.refresh();
+        let near = self.near_cells();
+        let costmap = self.costmap()?;
+        let centre = costmap.world_to_grid(here)?;
+        let n = (CLEAR_WITHIN_M / RESOLUTION_M).ceil() as isize;
+        let mut places: Vec<(f64, Vec3)> = around(centre, n)
+            .filter(|&c| around(c, 1).all(|c| fits(costmap, c)))
+            .filter_map(|c| {
+                let p = costmap.grid_to_world(c);
+                let (dx, dy) = (p.x - e.x_m, p.y - e.y_m);
+                let turn = wrap(dy.atan2(dx) - e.yaw_rad).abs();
+                let turn = turn.min(std::f64::consts::PI - turn);
+                let d = dx.hypot(dy);
+                (d <= CLEAR_WITHIN_M).then_some((d + CLEAR_TURN_M * turn, p))
+            })
+            .collect();
+        places.sort_by(|a, b| a.0.total_cmp(&b.0));
+        (places.into_iter().map(|(_, p)| p)).find(|&p| keeps_off(&near, here, p))
+    }
+
+    /// What is on the map around the base, as far as matters for getting clear.
+    fn near_cells(&self) -> Vec<Vec3> {
+        let grid = &self.merged;
+        let here = Vec3::new(self.estimate.x_m, self.estimate.y_m, 0.0);
+        let Some(centre) = grid.world_to_grid(here) else {
+            return Vec::new();
+        };
+        let n = ((CLEAR_WITHIN_M + FOOTPRINT_R as f64 + MARGIN_M) / RESOLUTION_M).ceil() as isize;
+        (around(centre, n).filter(|&c| grid.is_occupied(c)))
+            .map(|c| grid.grid_to_world(c))
+            .collect()
     }
 
     /// The last stretch to a goal, straight at it, when it is near and the line there is clear
@@ -2082,6 +2159,32 @@ fn straight(at: Pose2d, dx: f64, dy: f64) -> VelocityCommand2d {
         dir * (0.8 * dx.hypot(dy)).clamp(0.05, 0.25) * err.cos()
     };
     VelocityCommand2d::new(v, w)
+}
+
+/// The cells up to `n` to each side of `centre`.
+fn around(centre: GridCoord, n: isize) -> impl Iterator<Item = GridCoord> {
+    (-n..=n).flat_map(move |dy| {
+        (-n..=n).map(move |dx| GridCoord {
+            x: centre.x + dx,
+            y: centre.y + dy,
+        })
+    })
+}
+
+/// Whether the base fits in the middle of `cell` with the clearance the planner keeps.
+fn fits(costmap: &Costmap, cell: GridCoord) -> bool {
+    (costmap.cost_at(cell)).is_some_and(|v| v < rne_nav::COST_INSCRIBED)
+}
+
+/// Whether the straight way `from` one point `to` another comes no nearer to any of `things` than
+/// it starts: what is known of a table can be its edge only, with room beyond.
+fn keeps_off(things: &[Vec3], from: Vec3, to: Vec3) -> bool {
+    let room = |t: f64| {
+        let (x, y) = (from.x + t * (to.x - from.x), from.y + t * (to.y - from.y));
+        (things.iter().map(|o| (o.x - x).hypot(o.y - y))).fold(1.0, f64::min)
+    };
+    let least = room(0.0) - CLEAR_SLACK_M;
+    (1..=8).all(|k| room(k as f64 / 8.0) >= least)
 }
 
 /// The point [`PULL_IN_M`] behind `pose`.
