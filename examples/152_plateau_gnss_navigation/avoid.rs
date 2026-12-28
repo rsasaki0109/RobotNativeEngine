@@ -32,10 +32,21 @@ const CLUSTER_GAP_M: f64 = 0.5;
 /// Clusters are cut into pieces no longer than this (vehicles), meters.
 const MAX_PIECE_M: f64 = 1.0;
 
-/// A robot held this long by what stands ahead turns to get past it, seconds.
+/// A robot held this long by what stands ahead looks for a way past it, seconds.
 const HELD_S: f64 = 3.0;
-/// It then keeps turning that way until it has moved for this long, seconds.
-const PASSING_S: f64 = 1.5;
+/// A way past is a heading with this much free road, meters; the robot takes it to
+/// its end before it follows the route again.
+const PASSING_M: f64 = 1.0;
+/// At this speed, m/s, turning at `PASSING_RAD_S` first.
+const PASSING_M_S: f64 = 0.6;
+const PASSING_RAD_S: f64 = 1.0;
+/// It is not taken up to the safety gate's stop: this far, within this angle.
+const FRONT: (f64, f64) = (0.65, 0.61);
+/// Headings are tried in these steps, up to this far to either side, radians.
+const HEADING: (f64, f64) = (0.17, 2.4);
+/// Going past on the other side than last time has to spare this much turning,
+/// radians, or the robot would try the two by turns.
+const SIDE_CHANGE_RAD: f64 = 1.0;
 /// Slower than this is standing still, m/s.
 const STANDING_M_S: f64 = 0.05;
 
@@ -45,8 +56,17 @@ pub(crate) struct Avoider {
     last_scan_s: f64,
     obstacles: Vec<CircularObstacle>,
     held_s: f64,
-    /// The side (1 left, -1 right) being passed on, and the time left there.
-    passing: Option<(f64, f64)>,
+    passing: Option<Passing>,
+    /// The side (1 left, -1 right) last passed on.
+    side: Option<f64>,
+}
+
+/// On the way past something.
+#[derive(Clone, Copy)]
+struct Passing {
+    heading_rad: f64,
+    /// Where it was taken.
+    from: (f64, f64),
 }
 
 impl Avoider {
@@ -62,6 +82,7 @@ impl Avoider {
             obstacles: Vec::new(),
             held_s: 0.0,
             passing: None,
+            side: None,
         }
     }
 
@@ -170,54 +191,108 @@ impl Avoider {
     ///
     /// In front of a pole, standing still is closer to the route follower's
     /// command than turning away from it, and nothing would ever change: after
-    /// `HELD_S` the robot turns to the side that lets it move on sooner and
-    /// keeps to it until it has moved for `PASSING_S`.
+    /// `HELD_S` the robot turns to the nearest heading with a free metre and walks
+    /// it. The route follower does not get a say until then: it turns a robot
+    /// that faces away from the route back to it, to the pole. A walk signal
+    /// that is off (`wait`) does.
     pub(crate) fn command(
         &mut self,
         desired: VelocityCommand2d,
         estimate: Pose2d,
+        wait: bool,
         dt_s: f64,
     ) -> VelocityCommand2d {
+        if wait {
+            self.held_s = 0.0;
+            return desired;
+        }
+        if let Some(Passing { heading_rad, from }) = self.passing {
+            if (estimate.x_m - from.0).hypot(estimate.y_m - from.1) < PASSING_M {
+                let off = rne_nav::wrap_angle(heading_rad - estimate.yaw_rad);
+                let turn = (3.0 * off).clamp(-PASSING_RAD_S, PASSING_RAD_S);
+                if off.abs() > HEADING.0 {
+                    return VelocityCommand2d::new(0.0, turn);
+                }
+                let command = self.clearest(VelocityCommand2d::new(PASSING_M_S, turn), estimate);
+                if !self.holds(command, dt_s) {
+                    return command;
+                }
+                // Someone stepped in the way: another one.
+            }
+            self.passing = None;
+        }
         if desired.linear_m_s <= 0.0 {
             self.held_s = 0.0;
             return desired;
         }
-        let turning = |side: f64| VelocityCommand2d::new(desired.linear_m_s, side);
-        if let Some((side, left_s)) = self.passing {
-            let command = self.clearest(turning(side), estimate);
-            let left_s = if command.linear_m_s > STANDING_M_S {
-                left_s - dt_s
-            } else {
-                left_s
-            };
-            self.passing = (left_s > 0.0).then_some((side, left_s));
-            return command;
-        }
         let command = self.clearest(desired, estimate);
-        if command.linear_m_s > STANDING_M_S {
-            self.held_s = 0.0;
-            return command;
-        }
-        self.held_s += dt_s;
-        if self.held_s >= HELD_S {
-            self.held_s = 0.0;
-            let speed = |side| self.clearest(turning(side), estimate).linear_m_s;
-            let side = if speed(1.0) >= speed(-1.0) { 1.0 } else { -1.0 };
-            self.passing = Some((side, PASSING_S));
+        if self.holds(command, dt_s) {
+            self.passing = self.way_past(estimate);
         }
         command
     }
 
-    /// The command closest to `desired` that clears every obstacle over the
-    /// longest horizon at which one does.
-    ///
-    /// Of what already stands closer than the margin, only coming closer still is
-    /// ruled out. A robot whose estimate is off meets a pole beside its route
-    /// there; with the full margin every rollout, turning in place included,
-    /// starts in collision, and it stood before one until the time ran out.
-    fn clearest(&self, desired: VelocityCommand2d, estimate: Pose2d) -> VelocityCommand2d {
-        let obstacles: Vec<CircularObstacle> = self
-            .obstacles
+    /// Whether the robot has stood for `HELD_S` with this command.
+    fn holds(&mut self, command: VelocityCommand2d, dt_s: f64) -> bool {
+        if command.linear_m_s > STANDING_M_S {
+            self.held_s = 0.0;
+            return false;
+        }
+        self.held_s += dt_s;
+        let held = self.held_s >= HELD_S;
+        if held {
+            self.held_s = 0.0;
+        }
+        held
+    }
+
+    /// The nearest heading with `PASSING_M` of free road, rather on the side
+    /// taken last.
+    fn way_past(&mut self, estimate: Pose2d) -> Option<Passing> {
+        let obstacles = self.relieved(estimate);
+        let free = |turn: f64| {
+            let (dy, dx) = (estimate.yaw_rad + turn).sin_cos();
+            obstacles.iter().all(|o| {
+                let (x, y) = (o.center_m.x - estimate.x_m, o.center_m.y - estimate.y_m);
+                let (along, across) = (x * dx + y * dy, y * dx - x * dy);
+                let past = (along - along.clamp(0.0, PASSING_M)).hypot(across);
+                let ahead = across.atan2(along).abs() < FRONT.1;
+                past >= ROBOT_RADIUS_M + SAFETY_MARGIN_M + o.radius_m
+                    && !(ahead && x.hypot(y) - o.radius_m.max(0.0) < FRONT.0)
+            })
+        };
+        let steps = (HEADING.1 / HEADING.0) as usize;
+        let turns = [1.0, -1.0].map(|side| {
+            let turn = (1..=steps)
+                .map(|n| HEADING.0 * n as f64)
+                .find(|t| free(side * t));
+            let change = self.side.is_some_and(|last| last != side);
+            turn.map(|t| {
+                (
+                    t + if change { SIDE_CHANGE_RAD } else { 0.0 },
+                    side * t,
+                    side,
+                )
+            })
+        });
+        let (_, turn, side) = turns
+            .into_iter()
+            .flatten()
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        self.side = Some(side);
+        Some(Passing {
+            heading_rad: estimate.yaw_rad + turn,
+            from: (estimate.x_m, estimate.y_m),
+        })
+    }
+
+    /// The obstacles, those that already stand closer than the margin no larger
+    /// than that: of them, only coming closer still is ruled out. A robot whose
+    /// estimate is off meets a pole beside its route there; with the full margin
+    /// every rollout, turning in place included, starts in collision, and it stood
+    /// before one until the time ran out.
+    fn relieved(&self, estimate: Pose2d) -> Vec<CircularObstacle> {
+        self.obstacles
             .iter()
             .map(|o| {
                 let away = (o.center_m.x - estimate.x_m).hypot(o.center_m.y - estimate.y_m);
@@ -227,7 +302,13 @@ impl Avoider {
                     ..*o
                 }
             })
-            .collect();
+            .collect()
+    }
+
+    /// The command closest to `desired` that clears every obstacle over the
+    /// longest horizon at which one does.
+    fn clearest(&self, desired: VelocityCommand2d, estimate: Pose2d) -> VelocityCommand2d {
+        let obstacles = self.relieved(estimate);
         for horizon_s in [2.0, 1.0, 0.5] {
             let command = avoid_velocities(
                 estimate,
@@ -341,7 +422,7 @@ mod tests {
         // One tracked person; the wall is mapped, not a person.
         assert_eq!(avoider.tracker.len(), 1);
         let desired = VelocityCommand2d::new(1.2, 0.0);
-        let command = avoider.command(desired, pose, 0.1);
+        let command = avoider.command(desired, pose, false, 0.1);
         assert!(
             command.angular_rad_s.abs() > 0.1 || command.linear_m_s < 0.6,
             "{command:?}"
@@ -349,7 +430,7 @@ mod tests {
         // With the person gone, the route command passes unchanged.
         let mut clear = Avoider::new();
         clear.sense(&scan((50.0, 50.0)), pose, &map, 0.0);
-        assert_eq!(clear.command(desired, pose, 0.1), desired);
+        assert_eq!(clear.command(desired, pose, false, 0.1), desired);
         assert!(unmapped(&map, Vec3::new(1.0, 0.0, 0.0)));
         assert!(!unmapped(&map, Vec3::new(1.0, 2.9, 0.0)));
     }
@@ -357,6 +438,33 @@ mod tests {
     #[test]
     fn a_pole_straight_ahead_does_not_hold_the_robot_for_good() {
         walk_past_a_pole(1.0);
+    }
+
+    #[test]
+    fn a_wide_thing_off_to_one_side_is_passed_on_the_other() {
+        // As in Shibuya: past it, the robot has to face 60-90 degrees off the
+        // route, where the route follower turns it back.
+        let mut avoider = Avoider::new();
+        avoider.obstacles = (-3..=12)
+            .map(|k| CircularObstacle {
+                center_m: Vec3::new(1.0, 0.15 * f64::from(k), 0.0),
+                velocity_m_s: Vec3::ZERO,
+                radius_m: 0.25,
+            })
+            .collect();
+        walk_past(avoider);
+    }
+
+    #[test]
+    fn a_walk_signal_holds_the_robot_on_its_way_past() {
+        let mut avoider = Avoider::new();
+        avoider.passing = Some(Passing {
+            heading_rad: 1.0,
+            from: (0.0, 0.0),
+        });
+        let still = VelocityCommand2d::new(0.0, 0.0);
+        assert_eq!(avoider.command(still, Pose2d::IDENTITY, true, 0.1), still);
+        assert!(avoider.passing.is_some());
     }
 
     #[test]
@@ -374,13 +482,22 @@ mod tests {
                 radius_m: 0.05,
             })
             .collect();
+        walk_past(avoider);
+    }
+
+    /// Walks along y = 0 as `follow_route` does, and has to get past.
+    fn walk_past(mut avoider: Avoider) {
         let mut pose = Pose2d::new(0.0, 0.0, 0.0);
         let dt = 0.1;
-        for _ in 0..300 {
+        for _ in 0..600 {
             // The route runs along y = 0.
-            let desired =
-                VelocityCommand2d::new(1.2, (-pose.y_m - 1.5 * pose.yaw_rad).clamp(-1.0, 1.0));
-            let command = avoider.command(desired, pose, dt);
+            let bearing = (-pose.y_m).atan2(1.2) - pose.yaw_rad;
+            let desired = if bearing.abs() > 0.9 {
+                VelocityCommand2d::new(0.0, bearing.signum())
+            } else {
+                VelocityCommand2d::new(1.2, (2.0 * bearing).clamp(-1.0, 1.0))
+            };
+            let command = avoider.command(desired, pose, false, dt);
             pose = Pose2d::new(
                 pose.x_m + command.linear_m_s * pose.yaw_rad.cos() * dt,
                 pose.y_m + command.linear_m_s * pose.yaw_rad.sin() * dt,

@@ -2198,12 +2198,13 @@ impl Driver {
         report: &mut RunReport,
     ) -> Option<VelocityCommand2d> {
         let mut command = follow_route(&self.route.points, leg, estimate)?;
-        if self.held(*leg, estimate, t) {
+        let wait = self.held(*leg, estimate, t);
+        if wait {
             report.signal_wait_s += DT_S;
             command.linear_m_s = 0.0;
         }
         if let Some(avoider) = &mut self.avoider {
-            command = avoider.command(command, estimate, DT_S);
+            command = avoider.command(command, estimate, wait, DT_S);
         }
         Some(
             self.safety
