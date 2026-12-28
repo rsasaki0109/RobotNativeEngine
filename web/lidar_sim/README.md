@@ -64,6 +64,7 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   and the page use the same triangles.
 - `movers.js`: how the people, cars and forklifts move (below), which bodies there are of each, and
   which of a scene's paths (`traffic` in `scenes.js`) they take.
+- `moving.js`: finds the points on what moves and keeps them from the odometry, if asked to (below).
 - `autopilot.js`: pure pursuit along a scene's route on the true pose. The
   platform holds still first, while RKO-LIO's initialization levels its map with
   gravity.
@@ -152,7 +153,7 @@ close on the second lap. With all of the fittings each one joined two places wit
 each other. With half of them one joined places 29 m apart, and in the bare tunnel up to 102 m:
 there is nothing to tell them by. The cars, which overtake and so move along the one direction that
 is hard to tell, can cost more here than in the other scenes: the SLAM's ATE over the two laps was
-0.36 to 0.82 m with 8 of them (seeds 1 to 3).
+0.36 to 0.82 m with 8 of them (seeds 1 to 3). They can be left out (below).
 
 The pipes, cable trays, handrails, gutters and kerbs run from portal to portal without a joint, so
 they are there at any setting and tell as little as the lining.
@@ -183,7 +184,8 @@ pallet), of 3,500 to 14,500 triangles each. They come in turn.
   so a passing car is smeared over the 0.1 s of a frame, by up to 0.5 m. Walking legs and arms swing.
   Legs, swinging arms and wheels are plain capsules and cylinders to it; only the page gives
   them shoes, hands and spokes.
-- The SLAM is not told: what moves goes into the scan matching, and leaves a trail in the map.
+- The SLAM is not told: what moves goes into the scan matching, and leaves a trail in the map, unless
+  it is left out (below).
 
 But for the tunnel (above), they hardly disturb the SLAM here: enough of the world stands still. The ATE in metres, odometry
 / SLAM, in the detailed models (seed 1, the default laps):
@@ -201,6 +203,45 @@ One seed each, so differences of a few centimetres either way are not a trend. W
 cart's loop on the campus did not close. The platform ran
 into nobody in any of these runs. The trails are what remains to be seen: a map for navigation
 would have to drop them.
+
+## Leave out what moves
+
+**Leave out what moves** (`moving.js`, off by default) finds the points on people and vehicles that
+move, from the scans and the odometry alone: it is told nothing of the movers. RKO-LIO does not
+get those points, so they are not in the map either. The page draws them in yellow, and a settings
+link carries the switch. Your own estimator gets every point, and so does a recorded bag.
+
+- Where rays went through and nothing stood, space is free. What appears there came.
+- Points off the ground are joined into clusters. One that is no larger than a car, stands on the
+  ground and largely came into free space moves. Lamps, fans and signs hang, so they are not taken
+  for a car that has just come into view.
+- A car that drives away ahead shows only its back, which never comes into free space. So clusters
+  are followed from scan to scan: one moves if both of its ends do and rays go through where it was.
+- What moves is expected in the next scan at its place and with its size, and what is there is taken
+  for it: far away a car falls into pieces.
+
+It is made for the tunnel, where the few points missed matter most: a car's back, ahead for a long
+time, moves along the one direction that is hard to tell. With 8 cars and the cart's two laps, at
+seeds 13 to 18, which it was not tuned on:
+
+| Tunnel, 8 cars, mean of 6 seeds | SLAM ATE | SLAM final |
+|---|---|---|
+| All points | 0.59 m | 0.44 m |
+| Without what it finds | 0.28 m | 0.17 m |
+| Without the points truly on the cars | 0.33 m | 0.26 m |
+
+The ATE was lower at each of the six. That it did better than the truth is no merit of its own: six
+seeds do not tell the two apart.
+
+Elsewhere it changes little. The mean SLAM ATE without and with it, in metres: 0.29 and 0.28 in the
+tunnel without cars (seeds 1 to 6); with 8 movers (seeds 1 to 3) 0.06 and 0.05 in the office, 0.05
+and 0.05 in the warehouse, 0.10 and 0.10 on the campus, 0.12 and 0.12 in the garage.
+
+Over the first 50 s at seed 1 with 8 movers, it found 96 % of the points on them in the tunnel and on the campus,
+89 % in the office and 86 % in the warehouse, and took 0.1 to 1 % of the other points for moving. So
+some of the trails remain in the map. What stands still when it comes into view is not
+found until it moves. All of this is in simulation: it has not been tried on real scans. It takes
+about 20 ms per scan here, within the time shown for the odometry.
 
 ## Add drift to the odometry
 
