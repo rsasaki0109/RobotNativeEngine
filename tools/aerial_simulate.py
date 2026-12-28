@@ -31,7 +31,7 @@ MEASURES = {
     "end": "explored after (s)",
     "live": "estimate error (m)",
     "solved": "error left by a joint solve (m)",
-    "met": "revisits that met",
+    "met": "meetings",
     "hits": "collisions",
 }
 

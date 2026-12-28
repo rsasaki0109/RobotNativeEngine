@@ -2794,6 +2794,29 @@ What the first gains it takes from the map: it is the later revisit again.
 The best of four with a gain this small may be chance too, and full flights
 differ by more than that. Nothing is changed.
 
+**The simulated flights are part of the example** (2026-12-28). They needed
+tables from recorded flights and code outside the repository. Now
+`--simulate SEED` flies them from the city alone: the CPU ray tracer is the
+camera, at half the size on every fourth frame (over 40 views its depth is the
+renderer's, and 95% of its pixels agree on what is textured), and the drift is
+a random walk with a trend, fitted to one full flight's three drones. The same
+12 seeds at the city's settings:
+
+| | the simulator before | in the example | the 2 full flights |
+| --- | --- | --- | --- |
+| seen at 150 s | 57.6% | 58.4% | 56.7% |
+| seen at 200 s | 65.3% | 65.1% | 64.2% |
+| seen when explored | 74.2% | 75.0% +- 0.7 | 72.8% |
+| estimate alone off | 0.17 m | 0.17 m | 0.15 m |
+| after a joint solve | 0.13 m | 0.13 m | 0.10 m |
+| meetings a flight | 6.8 | 6.6 | 7 |
+
+The 12 flights took an hour on 4 cores, four at a time; one full flight takes
+1.5 to 2. `tools/aerial_simulate.py` flies several planners on the same seeds and
+gives the differences with their errors. What it cannot tell: anything about
+visloc-rs itself, whose drift and matches it takes as they were at the
+settings of that flight.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
