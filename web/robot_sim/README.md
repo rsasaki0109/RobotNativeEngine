@@ -122,8 +122,8 @@ controls.
     fits a cube's top face: its centre, and the turn of its sides.
   - **Search:** turn on the spot, look on the tables close by, explore, then look
     wherever the camera has not looked yet. While searching, the arm holds the hand
-    camera high (*scan* pose), so it sees over table tops, which the base's
-    camera, 30 cm above the floor, cannot. Each time the robot goes to the pose from which it
+    camera high (*scan* pose), about 30° down, so it sees over table tops, near ones and
+    those 3 m away, which the base's camera, 30 cm above the floor, cannot. Each time the robot goes to the pose from which it
     sees the most for the way it has to drive there, around the walls: a table's top, with
     floor under it, counts more than a bed or the floor, and more still something that may be
     what it searches for. Exploring, it stops at tables on its way. A top counts as looked at

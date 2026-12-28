@@ -39,8 +39,9 @@ pub const READY: [f32; 5] = [0.0, -0.6, 1.6, FRAC_PI_2 + 0.6 - 1.6, 0.0];
 
 /// Upper arm and forearm straight up, hand pitched forward and down: the hand camera high
 /// above the base, looking over table tops, for searching. The hand stays inside the base's
-/// footprint.
-pub const SCAN: [f32; 5] = [0.0, -1.45, -0.12, 2.17, 0.0];
+/// footprint. The camera looks about 30° down: at the height of a desk it sees from right in front
+/// of the base to the end of its reach.
+pub const SCAN: [f32; 5] = [0.0, -1.45, -0.12, 1.87, 0.0];
 
 /// Holding something over the front of the base, hand down, for driving with it: inside the
 /// base's footprint and above the tops of tables, so nothing the base clears can catch it.
