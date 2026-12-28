@@ -26,6 +26,8 @@ pub(crate) struct Stand {
     pub(crate) now: Option<f64>,
     /// Where it likes to stand.
     pub(crate) home: f64,
+    /// How far from there it lands, for the ball to carry it past.
+    pub(crate) lead: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,7 +88,8 @@ pub(crate) fn plan(line: &Line, now: &Along, stands: &[Stand], goal: &[(f64, f64
         x.push([c, v, b, w]);
     }
     let mut cost: Vec<(Row, f64)> = Vec::new();
-    let mut limits: Vec<(Row, f64, f64)> = Vec::new();
+    let mut limits: Vec<(Row, f64, f64, f64)> = Vec::new();
+    let (land, sole) = (ev("SL", 1e3), ev("SS", 3e3));
     // Where a foot is from the ball's middle at a knot.
     let mut landing = Vec::new();
     let mut next = KNOTS;
@@ -95,7 +98,8 @@ pub(crate) fn plan(line: &Line, now: &Along, stands: &[Stand], goal: &[(f64, f64
             next += 1;
             let row = unknown(next - 1);
             let (lo, hi) = line.range(stand);
-            limits.push((row.clone(), lo, hi));
+            let (lo, hi) = (lo + stand.lead, hi + stand.lead);
+            limits.push((row.clone(), lo, hi, land));
             row
         });
     }
@@ -103,10 +107,20 @@ pub(crate) fn plan(line: &Line, now: &Along, stands: &[Stand], goal: &[(f64, f64
         let stand = &stands[i];
         add(&add(&landing[i], &x[k][2], 1.0), &x[stand.from.min(KNOTS)][2], -1.0)
     };
+    // A foot lands clear of the other.
+    if line.beside {
+        for i in (0..stands.len()).filter(|i| stands[*i].now.is_none() && stands[*i].from < KNOTS) {
+            let k = stands[i].from;
+            let Some(j) = (0..stands.len()).find(|j| stands[*j].foot != stands[i].foot && stands[*j].from <= k && k < stands[*j].until) else { continue; };
+            let apart = add(&place(i, k), &place(j, k), -1.0);
+            let clear = ev("CLEAR", 0.068);
+            if stands[i].foot == 0 { limits.push((apart, -9.0, -clear, ev("SC", 3e3))); } else { limits.push((apart, clear, 9.0, ev("SC", 3e3))); }
+        }
+    }
     for k in 0..KNOTS {
         let u = unknown(k);
         cost.push((u.clone(), ev("QU", 5.0e-2)));
-        limits.push((u.clone().iter().map(|f| f * 0.01).collect(), -0.01 * ev("UMAX", 10.0), 0.01 * ev("UMAX", 10.0)));
+        limits.push((u.clone().iter().map(|f| f * 0.01).collect(), -0.01 * ev("UMAX", 10.0), 0.01 * ev("UMAX", 10.0), 1e3));
         // Middle of the push while the knot lasts.
         let mid = |j: usize| add(&x[k][j], &x[k + 1][j], 1.0).iter().map(|f| 0.5 * f).collect::<Row>();
         let push = add(&add(&mid(0), &mid(2), -1.0).iter().map(|f| f * line.share).collect(), &u, line.push * (1.0 - line.share));
@@ -115,13 +129,13 @@ pub(crate) fn plan(line: &Line, now: &Along, stands: &[Stand], goal: &[(f64, f64
             let at = place(i, k);
             let home = stands[i].home;
             cost.push((add(&at, &constant(home), -1.0), ev("QR", 20.0)));
-            if stands[i].from < k { let (lo, hi) = line.range(&stands[i]); let more = 0.5 * line.reach[1]; limits.push((at, lo - more, hi + more)); }
+            if stands[i].from < k { let (lo, hi) = line.range(&stands[i]); let more = 0.5 * line.reach[1] + stands[i].lead.abs(); limits.push((at, lo - more, hi + more, land)); }
         }
         match on[..] {
             [i] => {
                 let off = add(&push, &place(i, k), -1.0);
                 cost.push((off.clone(), ev("QS", 100.0)));
-                limits.push((off, -line.half, line.half));
+                limits.push((off, -line.half, line.half, sole));
             }
             [i, j] => {
                 let (i, j) = if stands[i].foot < stands[j].foot { (i, j) } else { (j, i) };
@@ -129,9 +143,9 @@ pub(crate) fn plan(line: &Line, now: &Along, stands: &[Stand], goal: &[(f64, f64
                 let off = add(&push, &middle, -1.0);
                 cost.push((off.clone(), 0.2 * ev("QS", 100.0)));
                 if line.beside {
-                    limits.push((add(&push, &place(i, k), -1.0), -line.half, 9.0));
-                    limits.push((add(&push, &place(j, k), -1.0), -9.0, line.half));
-                } else { limits.push((off, -line.half, line.half)); }
+                    limits.push((add(&push, &place(i, k), -1.0), -line.half, 9.0, sole));
+                    limits.push((add(&push, &place(j, k), -1.0), -9.0, line.half, sole));
+                } else { limits.push((off, -line.half, line.half, sole)); }
             }
             _ => {}
         }
@@ -151,11 +165,11 @@ fn landing_index(stands: &[Stand]) -> Vec<bool> { stands.iter().map(|s| s.now.is
 
 /// Splits the quadratic program into a linear one with a fixed matrix and a
 /// clamp, and goes back and forth.
-fn solve(n: usize, cost: &[(Row, f64)], limits: &[(Row, f64, f64)], warm: &mut Vec<f64>, _line: &Line, _l: &[bool]) -> (f64, Vec<f64>, f64) {
+fn solve(n: usize, cost: &[(Row, f64)], limits: &[(Row, f64, f64, f64)], warm: &mut Vec<f64>, _line: &Line, _l: &[bool]) -> (f64, Vec<f64>, f64) {
     let rho = ev("RHO", 1.0e2);
     let mut m = vec![0.0; n * n];
     let mut g = vec![0.0; n];
-    for (row, w) in cost.iter().map(|(r, w)| (r, *w)).chain(limits.iter().map(|(r, _, _)| (r, 0.0))) {
+    for (row, w) in cost.iter().map(|(r, w)| (r, *w)).chain(limits.iter().map(|(r, _, _, _)| (r, 0.0))) {
         let q = if w == 0.0 { rho } else { w };
         for i in 0..n {
             if row[i] == 0.0 { continue; }
@@ -181,18 +195,20 @@ fn solve(n: usize, cost: &[(Row, f64)], limits: &[(Row, f64, f64)], warm: &mut V
     let mut broken = 0.0;
     for _ in 0..ev("ITER", 60.0) as usize {
         let mut b: Vec<f64> = g.iter().map(|g| -g).collect();
-        for (r, (row, _, _)) in limits.iter().enumerate() {
+        for (r, (row, _, _, _)) in limits.iter().enumerate() {
             let w = rho * (warm[r] - warm[rows + r]);
             for i in 0..n { b[i] += w * row[i]; }
         }
         x = back(b);
         broken = 0.0_f64;
-        for (r, (row, lo, hi)) in limits.iter().enumerate() {
+        for (r, (row, lo, hi, soft)) in limits.iter().enumerate() {
             let v: f64 = (0..n).map(|i| row[i] * x[i]).sum();
             let (lo, hi) = (lo - row[n], hi - row[n]);
-            let z = (v + warm[rows + r]).clamp(lo, hi);
+            let to = v + warm[rows + r];
+            let z = (rho * to + soft * to.clamp(lo, hi)) / (rho + soft);
             warm[rows + r] += v - z;
             warm[r] = z;
+            let _ = z;
             broken = broken.max(lo - v).max(v - hi);
         }
     }

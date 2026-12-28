@@ -205,11 +205,13 @@ impl Rider {
                 let ease_in = |u: f64| u * u * u * (10.0 - 15.0 * u + 6.0 * u * u);
                 // Around the ball, not through it.
                 let round = Quat::from_rotation_arc(from.normalize(), to.sole.normalize()).to_scaled_axis();
+                // And clear of the foot that stands.
+                let aside = Quat::from_rotation_y(facing.0) * Vec3::Z * if foot == 0 { -ev("BOW", 0.02) } else { ev("BOW", 0.02) };
                 let path = |u: f64| {
                     let u = u.clamp(0.0, 1.0);
                     let s = ease_in(u);
                     let far = from.length() * (1.0 - s) + to.sole.length() * s + lift * (std::f64::consts::PI * u).sin().powi(2);
-                    Quat::from_scaled_axis(round * s) * from.normalize() * far
+                    Quat::from_scaled_axis(round * s) * from.normalize() * far + aside * (std::f64::consts::PI * u).sin().powi(2)
                 };
                 let e = 1.0e-3;
                 let mid = u.clamp(e, 1.0 - e);
@@ -349,6 +351,7 @@ pub(crate) fn try_out() {
                 };
                 let goal: Vec<(f64, f64)> = goals.iter().map(|g| ((into * g.ball)[axis], (into * g.velocity)[axis])).collect();
                 let list: Vec<Stand> = stands.iter().map(|s| Stand { foot: s.0, from: s.1, until: s.2, now: s.3.then(|| (into * soles[s.0])[axis]),
+                    lead: if a == 0 { 0.0 } else { -(into * goals[s.1.min(plan::KNOTS)].velocity)[axis] * ev("LEAD", 0.6) * gait.step_s },
                     home: (Quat::from_rotation_y(goals[s.1.min(plan::KNOTS)].yaw - facing) * Vec3::Z * if s.0 == 0 { -out_m } else { out_m })[axis] }).collect();
                 let (u, lands, off) = plan::plan(&line, &now, &list, &goal, &mut warm[a]);
                 ask[axis] = u;
@@ -387,6 +390,11 @@ pub(crate) fn try_out() {
             println!("{t:.2} com {:?} v {:?} ball {:?} v {:?} want {:?} feet {:?} land {:?} broken {:.3} {:.3} yaw {:.1} spin {:.2} sat {sat} {:?}",
                 mm(state.com), mm(state.com_velocity), mm(ball.middle), mm(ball.velocity), mm(roll), soles.map(mm), land.map(|x| (x * 1000.0).round()), broken[0], broken[1], state.q[4].to_degrees(), ball.spin.y, swing.map(|s| (s.foot, (s.u * 100.0).round(), s.late)));
         }
+        if ev("HF", 0.0) > 0.0 && k as f64 % ev("LOG", 250.0) == 0.0 {
+            let f = Quat::from_rotation_y(-goal.yaw);
+            let mm = |v: Vec3| [v.x, v.z].map(|x| (x * 1000.0).round() as i64);
+            println!("{t:.2} psi {:.0} rate {:.2} err {:?} v {:?} of {:?} com-ball {:?} comv {:?} feet {:?} {:?} land {:?} ask {:?} drag {:?} brk {:.3} {:.3} {:?}", goal.yaw.to_degrees(), turning, mm(f * (ball.middle - goal.ball)), mm(f * ball.velocity), mm(f * goal.velocity), mm(f * (state.com - ball.middle)), mm(f * state.com_velocity), mm(f * soles[0]), mm(f * soles[1]), land.map(|x| (x * 1000.0).round() as i64), mm(f * roll), mm(f * drag), broken[0], broken[1], swing.map(|s| s.foot));
+        }
         if ev("SLIP", 0.0) > 0.0 && k as f64 % ev("LOG", 250.0) == 0.0 {
             let mm = |v: Vec3| v.to_array().map(|x| (x * 1000.0).round() as i64);
             let floor = ball.velocity + ball.spin.cross(Vec3::Y * -RADIUS_M);
@@ -412,7 +420,8 @@ pub(crate) fn try_out() {
         // A wrench lasts for one of the physics steps only.
         let hold = patch.hold(ball.spin.y, 1.0 / CONTROL_HZ);
         assert!(rider.plant.sim.apply_named_link_wrench(ball::NAME, ball.middle, Vec3::ZERO, Vec3::Y * hold * PHYSICS_STEPS as f64), "patch");
-        if t > 0.5 { close = close.min((soles[1] - soles[0]).length()); }
+        let apart = facing * (soles[1] - soles[0]);
+        if t > 0.5 && apart.x.abs() < 0.17 { close = close.min(apart.z); }
         far = far.max((facing * soles[0]).x.abs()).max((facing * soles[1]).x.abs());
         for (foot, name) in FEET.iter().enumerate() {
             if swing.is_some_and(|s| s.foot == foot) || !rider.plant.touching(&[name]) { continue; }
