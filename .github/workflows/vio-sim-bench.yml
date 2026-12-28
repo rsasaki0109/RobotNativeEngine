@@ -35,9 +35,10 @@ jobs:
       matrix:
         shard: [1, 2, 3, 4]
     # A hosted runner takes 5 to 14 min for each Realistic phone run (blur x
-    # rolling-shutter bands x compression per frame); a shard has four or
-    # five of the eighteen and about eleven others, 20 to 27 min in all. The
-    # runners differ about twofold in speed, so the limit leaves room.
+    # rolling-shutter bands x compression per frame); a shard has five to
+    # seven of the twenty-four and about eleven others, an estimated 25 to
+    # 45 min in all. The runners differ about twofold in speed, so the limit
+    # leaves room.
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
