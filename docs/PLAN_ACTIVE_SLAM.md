@@ -2737,6 +2737,28 @@ The way is what costs: at the first revisit the nearest view of another drone
 is still 114 m away, against 126 m to the one chosen. None of the first three
 is worth a change.
 
+**Faster, and back less often** (2026-12-28). In full flights half the time
+is flown at the 3 m/s limit. 12 simulated pairs against 3 m/s and 200 m
+between revisits, on other flights than the table above:
+
+| | seen at 150 s | at 200 s | when explored | error after the joint solve |
+| --- | --- | --- | --- | --- |
+| 3 m/s, 200 m | 49.5% | 59.6% | 66.7% | 0.13 m |
+| 3 m/s, 250 m | 52.9% | 59.3% | +3.4 +- 1.4 | 0.14 m |
+| 4 m/s, 200 m | 51.0% | 60.4% | +2.6 +- 1.1 | 0.13 m |
+| 4 m/s, 270 m | 57.5% | 65.1% | +7.5 +- 1.1 | 0.13 m |
+| 4 m/s, 270 m, 3.4 for 2.5 m/s^2 | 57.0% | 64.8% | +7.9 +- 1.4 | 0.14 m |
+
+What the three drones saw in 250 s they see in 200 s at 4 m/s and 270 m. At
+5 m/s 8 collisions in 12 flights, no more seen than at 4. Without the harder
+acceleration, which gains nothing, the city now flies 4 m/s with a carrot
+3.4 m ahead, 270 m between revisits. Most collisions (one at 3 m/s too) were
+with the end of the map, a view 0.5 m inside it and an estimate off by as
+much: views now keep 2 m inside, and none of these 72 flights collided.
+
+The simulated VIO drifts by the metre as at 3 m/s; whether the real one does
+at 4 is for a full flight to tell.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

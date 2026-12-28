@@ -41,6 +41,9 @@ pub(crate) struct Scale {
     pub(crate) candidate_step: usize,
     pub(crate) candidate_heights_m: &'static [f64],
     pub(crate) candidate_radius_m: f64,
+    /// Views stay this many voxels inside the map's sides: the flying ends
+    /// there, and the estimate can be off by some tenths of a metre.
+    pub(crate) candidate_edge_voxels: usize,
     /// The depth camera's and the planner's range (m).
     pub(crate) range_m: f64,
     /// Candidate rays start this far out.
@@ -142,6 +145,7 @@ pub(crate) const APARTMENT: Scale = Scale {
     candidate_step: 4,
     candidate_heights_m: &[0.7, 1.1, 1.5],
     candidate_radius_m: f64::INFINITY,
+    candidate_edge_voxels: 0,
     range_m: 4.0,
     camera_clear_m: 0.3,
     min_gain_voxels: 30,
@@ -193,6 +197,7 @@ pub(crate) const CITY: Scale = Scale {
     candidate_step: 6,
     candidate_heights_m: &[8.0, 14.0, 20.0, 28.0],
     candidate_radius_m: 70.0,
+    candidate_edge_voxels: 2,
     range_m: 35.0,
     camera_clear_m: 2.0,
     min_gain_voxels: 30,
@@ -209,13 +214,13 @@ pub(crate) const CITY: Scale = Scale {
     legs_radius_m: 0.25,
     rest_height_m: 0.3,
     takeoff_m: 8.0,
-    lookahead_m: 3.0,
+    lookahead_m: 3.4,
     arrive_m: 1.0,
     face_goal_m: 5.0,
     descend_below_m: 1.5,
     bump_radius_m: 1.0,
     view_timeout_s: 60.0,
-    speed_m_s: 3.0,
+    speed_m_s: 4.0,
     climb_m_s: 1.5,
     acceleration_m_s2: 2.5,
     tilt_rad: 0.35,
@@ -232,7 +237,7 @@ pub(crate) const CITY: Scale = Scale {
     loop_sigma_scale: Some(2.0),
     loop_tilt_deg: Some(0.2),
     moving_tracks: true,
-    revisit_after_m: 200.0,
+    revisit_after_m: 270.0,
     revisit_reach_m: 105.0,
     revisit_hold_s: 6.0,
 };

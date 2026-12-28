@@ -90,6 +90,11 @@ impl Lattice {
         )
     }
 
+    /// Whether column (`i`, `k`) is `edge` voxels or more inside the sides.
+    fn inside(&self, i: usize, k: usize, edge: usize) -> bool {
+        i.min(k) >= edge && i + edge < self.nx && k + edge < self.nz
+    }
+
     pub(crate) fn at(&self, i: usize, j: usize, k: usize) -> usize {
         (k * self.ny + j) * self.nx + i
     }
@@ -581,6 +586,9 @@ impl VoxelMap {
             };
             for k in (0..l.nz).step_by(scale().candidate_step) {
                 for i in (0..l.nx).step_by(scale().candidate_step) {
+                    if !l.inside(i, k, scale().candidate_edge_voxels) {
+                        continue;
+                    }
                     let v = l.at(i, j, k);
                     if clearance[v] < scale().clearance_voxels {
                         continue;
@@ -881,6 +889,17 @@ mod tests {
         }
         map.observe(eye, &points);
         (map, eye, points)
+    }
+
+    #[test]
+    fn views_keep_off_the_sides_of_the_map() {
+        let l = Lattice::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 2.0));
+        assert_eq!((l.nx, l.nz), (10, 20));
+        assert!(l.inside(0, 19, 0));
+        assert!(l.inside(2, 17, 2));
+        for (i, k) in [(1, 10), (8, 10), (5, 1), (5, 18)] {
+            assert!(!l.inside(i, k, 2), "({i}, {k})");
+        }
     }
 
     #[test]
