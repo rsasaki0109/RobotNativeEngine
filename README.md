@@ -36,14 +36,11 @@ deterministic simulation, synthetic sensors, embodied AI and policy evaluation.
 
 ## Quickstart
 
-You need [Rust](https://rustup.rs) and a C compiler, or
-[a release, without Rust](docs/GETTING_STARTED.md#without-rust). No GPU is needed for
+With Python 3.9 or newer on Linux, macOS or Windows. No Rust or GPU is needed for
 these commands:
 
 ```bash
-git clone --depth 1 https://github.com/rsasaki0109/RobotNativeEngine.git
-cd RobotNativeEngine
-cargo install --locked --path tools/rne_asset_cli
+pip install rne_py                                # in a virtual environment
 
 rne-asset new my_sim                              # a robot, a box and a wall
 rne-asset preview my_sim/demo.rne.run.toml        # draw the run to preview.png
@@ -51,6 +48,8 @@ rne-asset run my_sim/demo.rne.run.toml            # simulate it and record a rep
 ```
 
 <img src="docs/media/getting-started-starter.webp" alt="The starter project: a blue two-wheeled robot drives forward, pushes an orange box and stops when the box meets a wall" width="420">
+
+To build from source instead, see [Install](docs/GETTING_STARTED.md#from-source).
 
 [**Getting started**](docs/GETTING_STARTED.md) goes on from here: change the
 scene, bring your robot and your room, write a controller, train a policy.
@@ -208,7 +207,8 @@ Both SLAM simulators can also run your own estimator over a
 
 `rne_py` loads your own scenes (`rne_py.SceneSim`, see
 [Train in Python](docs/GETTING_STARTED.md#7-train-in-python)) and exposes native
-environments for policy experiments. `SceneSim` needs version 0.4.3 or newer:
+environments for policy experiments. The wheel also installs the `rne-asset`
+command (0.4.4 or newer):
 
 ```bash
 pip install rne_py
