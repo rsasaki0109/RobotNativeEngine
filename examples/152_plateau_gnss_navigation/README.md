@@ -135,10 +135,15 @@ the error is clearly larger. The claimed ellipse is still too small (it should b
 0.3 % of the time).
 
 `--realistic-sensors` is not part of it: how far its gyro wanders is assumed, not
-measured. With it (and `--no-avoid`), draws 1 and 2 gave 0.32 m in Nishi-Shinjuku, 0.53 and
+measured. With it, Nishi-Shinjuku's three draws gave 0.32, 0.40 and 0.35 m, at most 0.93 m,
+all to the goal. With `--no-avoid`, draws 1 and 2 gave 0.32 m in Nishi-Shinjuku, 0.53 and
 0.40 m in Shibuya and 0.30 and 0.41 m in the park, all to the goal, and one run that got
-lost (Nishi-Shinjuku's second: 62 m off, not at the goal). Six runs do not say
-whether the sensors or chance did it.
+lost (Nishi-Shinjuku's second, 62 m off). It stood before an obstacle, 1.0 m off and without
+a match for 100 s, and then took three wrong RTK fixes 36 m away: while dead reckoning it
+did not ask whether the wheels had turned. Now it does (`gnss_reanchor_check_while_lost`),
+and the same run stays within 3.2 m, but still stands there and does not reach the goal;
+walking around the obstacle is what gets it there. The nine runs above are the same with
+and without the check.
 
 On the older road route (`--road-route`) the same three draws gave 0.31-0.37 m in
 Nishi-Shinjuku, 0.25-0.87 m in Shibuya and 0.12 m in the park, all to the goal. There, before
