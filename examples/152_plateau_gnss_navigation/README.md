@@ -2284,6 +2284,36 @@ time outside the claimed 99.7 % ellipse from 3 to 5 % (16 % in the worst run), w
 `--wall-error 0.42,0.3` unchanged. All 24 runs reach the goal without a safety
 stop, at least 2.1 m clear, at most 1.35 m off.
 
+**With `--realistic`.** The same experiment with everything `--realistic` sets
+(passes at 0, 3, 6 and 9 h, the robot at 12 h; RMSE / max, share of the time
+outside the claimed 99.7 % ellipse):
+
+| Area, draw | Nothing learnt | One pass | Four passes |
+|------|------|------|------|
+| Nishi-Shinjuku, 1 | 0.31 / 0.72 m, 1 % | 0.26 / 0.75 m, 2 % | 0.30 / 0.74 m, 3 % |
+| Nishi-Shinjuku, 2 | 0.45 / 1.15 m, 9 % | 0.26 / 0.81 m, 2 % | 0.29 / 0.99 m, 6 % |
+| Shibuya, 1 | 0.48 / 0.96 m, 8 % | goal not reached, 1.41 / 1.78 m, 85 % | 0.32 / 0.66 m, 2 % |
+| Shibuya, 2 | 0.61 / 1.37 m, 20 % | 0.40 / 0.75 m, 2 % | 0.34 / 0.74 m, 2 % |
+| Central Park, 1 | 0.33 / 1.08 m, 7 % | 0.35 / 1.23 m, 10 % | 0.34 / 1.23 m, 10 % |
+| Central Park, 2 | 0.22 / 0.70 m, 1 % | 0.23 / 0.82 m, 3 % | 0.16 / 0.55 m, 2 % |
+
+Four passes take the mean of the six from 0.40 to 0.29 m. They help most where
+the error was largest (Shibuya both times, Nishi-Shinjuku once) and change
+little on the first draw of the other two. **One pass is not safe:** in Shibuya's first draw the
+robot stood still off its route from about 450 s on. So nothing is learnt by
+default. One noise seed each.
+
+Little more is to be had from the learner. On the second draw, learning from
+three passes and tested on the matches of the fourth, it leaves 0.28 m per axis
+in the park, 0.32 m in Shibuya and 0.31 m in Nishi-Shinjuku (before: 0.37, 0.39,
+0.43 m); told the true positions of the three passes it would leave 0.27, 0.29 and
+0.29 m. The rest changes from pass to pass. Nor do the settings matter much:
+in replays of passes that were not learnt from, a shorter correlation length (20, 10, 6 m)
+or a smaller process noise (0.001, 0.0003 m²/s) in the localizer moves the RMSE by
+2.5 cm at most and mostly makes it claim too little; `pass_sigma_m` 0.2 with
+`pass_length_m` 6, closer to the real drive's, moves it by less than 1 cm. All were
+left as they are.
+
 Add `--by-part` (and `--by-consensus`, slow: use `--scan-step 16`) to the export
 above, or export every scan (`--scan-step 1`) for the revisits;
 `urbannav_matches.py` prints the rest.
