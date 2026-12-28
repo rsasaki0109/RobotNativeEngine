@@ -2756,8 +2756,30 @@ acceleration, which gains nothing, the city now flies 4 m/s with a carrot
 with the end of the map, a view 0.5 m inside it and an estimate off by as
 much: views now keep 2 m inside, and none of these 72 flights collided.
 
-The simulated VIO drifts by the metre as at 3 m/s; whether the real one does
-at 4 is for a full flight to tell.
+The simulated VIO drifts by the metre as at 3 m/s; the full flight below shows
+the real one does too.
+
+**One full flight at 4 m/s: as true, sooner at first, not more in the end**
+(2026-12-28).
+
+| | 3 full flights, 3 m/s, 200 m | full flight, 4 m/s, 270 m | 12 simulated, 4 m/s, 270 m |
+| --- | --- | --- | --- |
+| seen at 100 s | 42.4% | 44.5% | 42.1% |
+| seen at 150 s | 52.2% | 55.6% | 57.5% |
+| seen at 200 s | 59.7% | 59.5% | 65.1% |
+| seen when explored | 67.7% | 68.6% | 74.2%, sd 3.0 |
+
+The VIO alone was off 0.17 m on average (0.20 m in the last flight at 3 m/s
+with the same configuration of its IMU noise, 0.14 m in the one with the
+surface score), the maps after the joint solve 0.12 m (0.14 and 0.12 m). No
+collision, all 5 revisits met another drone. So 4 m/s costs no accuracy.
+
+The gain when explored did not show: 68.6% is where the poorest of the 12
+simulated flights ended (68.3%), 2 sd under their mean. Led along this
+flight's paths, the simulated camera sees the same within 0.1 points, so the
+camera is not the reason. Either the flight was a poor draw, or the drones
+choose other ways in full flights than in simulated ones; one flight does not
+tell.
 
 ## Decisions
 
