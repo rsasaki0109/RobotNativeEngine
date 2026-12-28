@@ -10,9 +10,10 @@
 //! way winds from one side to the other through three gates. On it the robot is
 //! shoved, which it is not told.
 //!
-//! `--carry` has it carry a box along, and set it down on a table in front of
-//! the circle. Only the squeeze of its hands holds the box. It knows the box's
-//! weight. `--trials COUNT` rides that many ways of random shape and speed with
+//! `--carry` has it take a box from a table first, roll back, turn around on the
+//! spot, carry the box along, and set it down on a table in front of the circle.
+//! Only the squeeze of its hands holds the box. It knows where the box is and
+//! what it weighs. `--trials COUNT` rides that many ways of random shape and speed with
 //! random shoves, and boxes with `--carry`, from `--seed`, and counts how they
 //! end. `--stand` shoves it on the spot from every side. `--film` writes frames
 //! to `target/g1-ball/film`, or `target/g1-ball-box/film`, and `--gif` the demo
@@ -61,11 +62,21 @@ struct Shove {
     force_n: Vec3,
 }
 
-/// The table's top, over which the box is carried: its size, how high it is, and
-/// how far beyond the circle's middle it begins.
+/// A table's top, over which the box is carried: its size, how high it is, and
+/// how far beyond the ball's middle it begins; and how far beyond that the middle
+/// of the box is.
 const TABLE_M: Vec3 = Vec3::new(0.40, 0.03, 0.50);
 const TABLE_HIGH_M: f64 = 1.33;
 const TABLE_FROM_M: f64 = 0.17;
+const BOX_ON_M: f64 = 0.11;
+
+/// A box to carry: its mass, and how far from where it should be it stands
+/// before it is fetched.
+#[derive(Clone, Copy, Debug)]
+struct Parcel {
+    mass_kg: f64,
+    astray: Vec3,
+}
 
 /// How a ride went.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -93,15 +104,19 @@ fn things(course: &Course, table: bool) -> Vec<(String, Vec3, Vec3)> {
         (format!("post-{k}"), middle, POST_M)
     };
     let mut things: Vec<_> = course.posts().into_iter().enumerate().map(post).collect();
-    if table {
-        let end = course.end();
-        let from = end + Vec3::X * TABLE_FROM_M;
-        let middle = Vec3::new(0.5 * TABLE_M.x, TABLE_HIGH_M - 0.5 * TABLE_M.y, 0.0);
-        things.push(("table".into(), from + middle, TABLE_M));
+    let tables = [
+        (Vec3::X * course::FETCH_M, Vec3::X),
+        (course.end(), course.ahead()),
+    ];
+    for (k, (ball, ahead)) in tables.into_iter().enumerate().filter(|_| table) {
+        let from = ball + ahead * TABLE_FROM_M;
+        let middle = Vec3::Y * (TABLE_HIGH_M - 0.5 * TABLE_M.y);
+        let middle = from + ahead * (0.5 * TABLE_M.x) + middle;
+        things.push((format!("table-{k}"), middle, TABLE_M));
         let leg = Vec3::new(0.04, TABLE_HIGH_M - TABLE_M.y, 0.04);
         for z in [-0.2, 0.2] {
-            let middle = Vec3::new(TABLE_M.x - 0.05, 0.5 * leg.y, z);
-            things.push((format!("leg{z}"), from + middle, leg));
+            let middle = ahead * (TABLE_M.x - 0.05) + Vec3::new(0.0, 0.5 * leg.y, z);
+            things.push((format!("leg-{k}{z}"), from + middle, leg));
         }
     }
     things
@@ -122,13 +137,21 @@ fn at_post(posts: &[Vec3], middle: Vec3) -> bool {
 fn ride(
     course: &Course,
     shoves: &[Shove],
-    load_kg: Option<f64>,
+    parcel: Option<Parcel>,
     mut film: Option<&mut film::Recorder>,
 ) -> Report {
     let mut course = course.clone();
-    let things = things(&course, load_kg.is_some());
-    let mut rider = Rider::new(&things, STEPS_FROM_S, load_kg);
+    let things = things(&course, parcel.is_some());
+    let on = Vec3::Y * (TABLE_HIGH_M + 0.5 * load::SIZE_M.y);
+    let on_table = |ball: Vec3, ahead: Vec3| ball + ahead * (TABLE_FROM_M + BOX_ON_M) + on;
+    let from = on_table(Vec3::X * course::FETCH_M, Vec3::X);
+    let mut rider = Rider::new(
+        &things,
+        STEPS_FROM_S,
+        parcel.map(|parcel| (parcel.mass_kg, from + parcel.astray)),
+    );
     if let Some(grip) = &mut rider.grip {
+        grip.closes_from_s = course.there_s() + 0.4;
         grip.lowers_from_s = course.end_s + 1.0;
     }
     let posts = course.posts();
@@ -171,22 +194,26 @@ fn ride(
     }
     if let Some(grip) = &rider.grip {
         let load = Load::see(&rider.plant, grip.entity);
-        let end = course.end();
-        let stands = grip.let_go_s.is_some()
-            && (load.middle.y - TABLE_HIGH_M - 0.5 * load::SIZE_M.y).abs() < 0.01;
-        let aim = end + Vec3::X * (TABLE_FROM_M + 0.11);
-        let off = (load.middle - aim) * Vec3::new(1.0, 0.0, 1.0);
+        let off = load.middle - on_table(course.end(), course.ahead());
+        let stands = grip.let_go_s.is_some() && off.y.abs() < 0.01;
+        let off = off * Vec3::new(1.0, 0.0, 1.0);
         report.box_off_m = if stands { off.length() } else { f64::INFINITY };
     }
     report
 }
 
 /// The box that is shown.
-const SHOWN_KG: f64 = 2.0;
+const SHOWN: Parcel = Parcel {
+    mass_kg: 2.0,
+    astray: Vec3::ZERO,
+};
 
 /// The course and the shoves that are shown.
 fn shown(carries: bool) -> (Course, Vec<Shove>) {
-    let course = Course::new(RIDES_FROM_S, 4.2, 0.43, 0.4);
+    let mut course = Course::new(RIDES_FROM_S, 4.2, 0.43, 0.4);
+    if carries {
+        course = course.fetching();
+    }
     let shove = |at_s: f64, force_n: Vec3| Shove { at_s, force_n };
     let mut shoves = vec![shove(course.begin_s + 5.0, Vec3::Z * -25.0)];
     if !carries {
@@ -197,19 +224,29 @@ fn shown(carries: bool) -> (Course, Vec<Shove>) {
 
 /// A way of random shape and speed, with a shove on the way, and a box of random
 /// mass if one is to be carried.
-fn random(seed: u64, carries: bool) -> (Course, Vec<Shove>, Option<f64>) {
+fn random(seed: u64, carries: bool) -> (Course, Vec<Shove>, Option<Parcel>) {
     let mut dice = DeterministicRng::new(seed);
     let aside = dice.uniform_f64(0.2, 0.43) * dice.uniform_f64(-1.0, 1.0).signum();
-    let course = Course::new(RIDES_FROM_S, 4.2, aside, dice.uniform_f64(0.25, 0.4));
+    let mut course = Course::new(RIDES_FROM_S, 4.2, aside, dice.uniform_f64(0.25, 0.4));
+    if carries {
+        course = course.fetching();
+    }
     let at_s = dice.uniform_f64(course.begin_s, course.end_s);
     let toward = Quat::from_rotation_y(dice.uniform_f64(0.0, std::f64::consts::TAU)) * Vec3::X;
     let most_n = if carries { 30.0 } else { 40.0 };
     let force_n = toward * dice.uniform_f64(10.0, most_n);
-    let load_kg = carries.then(|| dice.uniform_f64(0.5, 3.0));
-    (course, vec![Shove { at_s, force_n }], load_kg)
+    let parcel = carries.then(|| Parcel {
+        mass_kg: dice.uniform_f64(0.5, 3.0),
+        astray: Vec3::new(
+            dice.uniform_f64(-0.02, 0.02),
+            0.0,
+            dice.uniform_f64(-0.03, 0.03),
+        ),
+    });
+    (course, vec![Shove { at_s, force_n }], parcel)
 }
 
-fn tell(name: &str, course: &Course, load_kg: Option<f64>, report: &Report) {
+fn tell(name: &str, course: &Course, parcel: Option<Parcel>, report: &Report) {
     let end = match (report.fell, report.bumped) {
         (true, _) => "fell",
         (_, true) => "bumped into something",
@@ -223,22 +260,22 @@ fn tell(name: &str, course: &Course, load_kg: Option<f64>, report: &Report) {
         1000.0 * report.off_m,
         1000.0 * report.legs_room_m,
     );
-    if let Some(kg) = load_kg {
+    if let Some(parcel) = parcel {
         let stands = if report.box_off_m.is_finite() {
             format!("stands {:.0} mm off", 1000.0 * report.box_off_m)
         } else {
             "does not stand on the table".into()
         };
-        println!("    its box of {kg:.1} kg {stands}");
+        println!("    its box of {:.1} kg {stands}", parcel.mass_kg);
     }
 }
 
 fn trials(seed: u64, count: usize, carries: bool) -> Vec<Report> {
     every(count, |k| {
-        let (course, shoves, load_kg) = random(seed + k as u64, carries);
-        let report = ride(&course, &shoves, load_kg, None);
+        let (course, shoves, parcel) = random(seed + k as u64, carries);
+        let report = ride(&course, &shoves, parcel, None);
         let name = format!("ride {} {:.1?}", seed + k as u64, shoves[0]);
-        tell(&name, &course, load_kg, &report);
+        tell(&name, &course, parcel, &report);
         report
     })
 }
@@ -302,9 +339,9 @@ fn main() -> ExitCode {
     let (course, shoves) = shown(carries);
     let (gif, filmed) = (flag("--gif"), flag("--film"));
     let mut film = (gif || filmed).then(film::Recorder::default);
-    let load_kg = carries.then_some(SHOWN_KG);
-    let report = ride(&course, &shoves, load_kg, film.as_mut());
-    tell("the course", &course, load_kg, &report);
+    let parcel = carries.then_some(SHOWN);
+    let report = ride(&course, &shoves, parcel, film.as_mut());
+    tell("the course", &course, parcel, &report);
     if let Some(film) = film {
         let name = if carries { "g1-ball-box" } else { "g1-ball" };
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -342,7 +379,7 @@ mod tests {
     #[test]
     fn carries_a_box_along_and_sets_it_down() {
         let (course, shoves) = shown(true);
-        let report = ride(&course, &shoves, Some(SHOWN_KG), None);
+        let report = ride(&course, &shoves, Some(SHOWN), None);
         assert!(!report.fell && !report.bumped, "{report:?}");
         assert!(report.box_off_m < 0.05, "{report:?}");
     }
