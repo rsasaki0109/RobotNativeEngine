@@ -1,0 +1,1 @@
+- Example 152: with `--learnt-map`, a scan is matched from where the map, off by the learnt offset, has the robot, no longer from the corrected estimate. Where the map holds a match loosely it stays near its start, so the offset was taken off again with every scan: in Shibuya the estimate settled 0.7 m off along the street.

@@ -381,6 +381,7 @@ fn replay(
     let mut tick = 0_usize;
     // The solution since the last scan: where, its kind, and whether fused.
     let mut last_fix = [f64::NAN; 4];
+    let mut learnt_offset_m = [0.0; 2];
     let mut truth = trace.start;
     let judge = |l: &Localizer, truth: Pose2d, o: &mut Outcome| {
         let Localizer::Hybrid(h) = l else { return };
@@ -418,7 +419,7 @@ fn replay(
             }
             Event::Scan(points) => {
                 let from_truth = matches.next().and_then(|(_, m)| *m);
-                let from = localizer.pose();
+                let from = super::passes::on_the_map(localizer.pose(), learnt_offset_m);
                 let raw = match live {
                     Some((city, map)) => match_from(points, from, city, map),
                     None => from_truth,
@@ -430,7 +431,7 @@ fn replay(
                 }
                 let m = raw.map(|mut m| {
                     m.map_error = m.map_error.map(|e| scaled(e, wall_sigma_m));
-                    super::passes::corrected(m)
+                    super::passes::corrected(m, &mut learnt_offset_m)
                 });
                 let pose = localizer.pose();
                 if let Localizer::Hybrid(h) = &mut localizer {

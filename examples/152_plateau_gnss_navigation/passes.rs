@@ -169,11 +169,21 @@ pub(crate) fn corrects() -> bool {
     crate::flags::args().any(|a| a == "--learnt-map")
 }
 
+/// `pose` where the map, off by `offset_m`, would have it: where to begin a
+/// match. Where the map holds a match loosely, it stays near its beginning. Begun
+/// at the corrected estimate, it would have the offset taken off again with every
+/// scan, and the estimate would leave the way by several times the offset.
+pub(crate) fn on_the_map(pose: Pose2d, offset_m: [f64; 2]) -> Pose2d {
+    Pose2d::new(pose.x_m + offset_m[0], pose.y_m + offset_m[1], pose.yaw_rad)
+}
+
 /// `m` less the map's learnt offset, with what is left of it as its map error.
-pub(crate) fn corrected(mut m: PointCloudMatch) -> PointCloudMatch {
+/// `offset_m` becomes that offset, for [`on_the_map`] at the next scan.
+pub(crate) fn corrected(mut m: PointCloudMatch, offset_m: &mut [f64; 2]) -> PointCloudMatch {
     if let (Some(learnt), Some(error)) = (learnt(), m.map_error.as_mut()) {
         let walls = error.position_covariance_m2;
         let there = learnt.at([m.pose.x_m, m.pose.y_m], [walls[0][0], walls[1][1]]);
+        *offset_m = there.offset_m;
         m.pose.x_m -= there.offset_m[0];
         m.pose.y_m -= there.offset_m[1];
         let [a, b] = there.variance_m2;
@@ -185,6 +195,26 @@ pub(crate) fn corrected(mut m: PointCloudMatch) -> PointCloudMatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where the estimate settles, off by x, when a match keeps to where it
+    /// began by `held` (0: pinned by the map) and the map is off by `offset_m`.
+    fn settles(offset_m: f64, held: f64, begin: impl Fn(Pose2d) -> Pose2d) -> f64 {
+        let mut estimate = Pose2d::IDENTITY;
+        for _ in 0..100 {
+            let matched = held * begin(estimate).x_m + (1.0 - held) * offset_m;
+            estimate.x_m = matched - offset_m;
+        }
+        estimate.x_m
+    }
+
+    #[test]
+    fn an_offset_is_not_taken_off_again_with_every_scan() {
+        // As in Shibuya: 0.55 m off, matches that go 0.4 of the way.
+        let at_the_estimate = settles(-0.55, 0.6, |estimate| estimate);
+        let on_the_map = settles(-0.55, 0.6, |estimate| on_the_map(estimate, [-0.55, 0.0]));
+        assert!(at_the_estimate > 0.8, "{at_the_estimate}");
+        assert!(on_the_map.abs() < 1.0e-9, "{on_the_map}");
+    }
 
     #[test]
     fn a_pass_survives_its_file() {

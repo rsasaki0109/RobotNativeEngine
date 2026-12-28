@@ -356,6 +356,7 @@ impl Localizer {
             last_fixed_s,
             pass,
             own_error,
+            learnt_offset_m,
         } = state;
         let spread = match lidar3d::match_spread() {
             WhenToApply::Off => false,
@@ -364,6 +365,7 @@ impl Localizer {
         };
         let pose = self.pose();
         let z = city.ground_m(pose.x_m, pose.y_m) + lidar3d::SENSOR_HEIGHT_M;
+        let pose = passes::on_the_map(pose, *learnt_offset_m);
         let tracked_by_lidarloc = lidarloc.is_some();
         if let Self::Hybrid(h) = self {
             let c = h.ekf().covariance();
@@ -391,7 +393,7 @@ impl Localizer {
             if let Some(pass) = pass {
                 pass.matched(&m);
             }
-            passes::corrected(m)
+            passes::corrected(m, learnt_offset_m)
         };
         let mut raw = || match lidarloc {
             Some(loc) => lidar3d::lidarloc_match(loc, map, points, pose, z, t),
@@ -425,7 +427,7 @@ impl Localizer {
                     let tracking = *foggy && h.source() == LocalizationSource::Lidar;
                     let m = if tracking {
                         let anchored = t - *last_fixed_s <= SLIP_FIXED_RECENT_S;
-                        m.filter(|m| !(slipping(innovations, m, h.pose(), t) && anchored))
+                        m.filter(|m| !(slipping(innovations, m, pose, t) && anchored))
                     } else {
                         innovations.clear();
                         m
@@ -601,6 +603,8 @@ struct MatchState {
     pass: Option<passes::PassRecorder>,
     /// How far off this pass's matches are, with `--pass-error`.
     own_error: Option<lidar3d::Warp>,
+    /// The map's offset at the latest match, with `--learnt-map`.
+    learnt_offset_m: [f64; 2],
 }
 
 impl MatchState {
@@ -617,6 +621,7 @@ impl MatchState {
             last_fixed_s: f64::NEG_INFINITY,
             pass: None,
             own_error: lidar3d::Warp::of_pass(seed),
+            learnt_offset_m: [0.0; 2],
         }
     }
 
