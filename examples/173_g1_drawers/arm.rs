@@ -697,10 +697,11 @@ impl Arm {
     /// it.
     fn hand_rows(&self, wanted: [(Vec3, Quat); 2], rows: &mut Vec<(f64, Vec<f64>)>) {
         let kinematic = self.body.model.kinematic();
+        let state = kinematic.forward_kinematics(&self.q).expect("kinematics");
         let now = self.palms_asked();
         for ((palm, (place, turned)), (at, rotation)) in self.palms.iter().zip(now).zip(wanted) {
             let (off, spin) = (at - place, turn(turned, rotation));
-            let jacobian = kinematic.jacobian(&self.q, *palm, Vec3::ZERO);
+            let jacobian = kinematic.jacobian_at(&state, &self.q, *palm, Vec3::ZERO);
             let jacobian = jacobian.expect("jacobian");
             let off = [off.x, off.y, off.z, spin.x, spin.y, spin.z];
             for (row, off) in off.into_iter().enumerate() {

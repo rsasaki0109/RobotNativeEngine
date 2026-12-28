@@ -262,3 +262,58 @@ fn textures_are_upright_in_every_mesh_format() {
         assert!(below[1] > 60 && below[0] < 20, "{name}: below {below:?}");
     }
 }
+
+fn assert_same(one: &CpuRenderOutput, other: &CpuRenderOutput) {
+    assert_eq!(one.color.rgba8, other.color.rgba8);
+    assert_eq!(one.depth.depth_m, other.depth.depth_m);
+}
+
+#[test]
+fn hidden_items_are_as_if_not_there() {
+    let scene = busy_scene();
+    let (camera, view, clear) = (camera(64, 48), Transform3::IDENTITY, [0.1; 4]);
+    let mut prepared = PreparedScene::new(&scene);
+    prepared.hide(|item| item % 2 == 1);
+    let hidden = tracer(1).render_prepared(&camera, &view, &prepared, clear);
+    let mut fewer = scene.clone();
+    let mut index = 0;
+    fewer.items.retain(|_| {
+        index += 1;
+        index % 2 == 1
+    });
+    assert_same(&hidden, &tracer(1).render(&camera, &view, &fewer, clear));
+    // Hiding is not for good.
+    prepared.hide(|_| false);
+    assert_same(
+        &tracer(1).render_prepared(&camera, &view, &prepared, clear),
+        &tracer(1).render(&camera, &view, &scene, clear),
+    );
+}
+
+#[test]
+fn of_faces_in_one_place_the_first_item_is_seen() {
+    let mut scene = RenderScene::new();
+    for index in 0..20 {
+        let deep = 0.1 + 0.1 * f64::from(index % 5);
+        scene.items.push(item(
+            VisualShape::Box {
+                size_m: DVec3::new(4.0, 4.0, deep),
+            },
+            DVec3::new(0.0, 0.0, -4.0 - 0.5 * deep),
+            [1.0; 4],
+        ));
+    }
+    let output = tracer(1).render(&camera(16, 12), &Transform3::IDENTITY, &scene, [0.0; 4]);
+    let center = center(&output);
+    let depth = output.depth.depth_m[center];
+    let seen = output.item_ids[center];
+    assert_relative_eq!(depth, 4.0, epsilon = 1e-4);
+    // Alone, each of the items before it would have been seen farther away.
+    for before in 0..seen as usize {
+        let mut alone = PreparedScene::new(&scene);
+        alone.hide(|item| item != before);
+        let camera = camera(16, 12);
+        let output = tracer(1).render_prepared(&camera, &Transform3::IDENTITY, &alone, [0.0; 4]);
+        assert!(output.depth.depth_m[center] > depth);
+    }
+}

@@ -130,38 +130,52 @@ struct Node {
     count: u32,
 }
 
-/// Flattened median-split BVH. Triangles are reordered on build.
+/// What the tree needs to know of a thing: its bounds and center, and where it
+/// comes in the list. `item` orders things with the same center.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Key {
+    pub(crate) bounds: Aabb,
+    pub(crate) center: Vec3,
+    pub(crate) item: u32,
+    pub(crate) index: u32,
+}
+
+/// Flattened median-split tree over things of any kind.
 #[derive(Debug, Default)]
-pub(crate) struct Bvh {
+pub(crate) struct Tree {
     nodes: Vec<Node>,
-    pub(crate) triangles: Vec<Triangle>,
 }
 
 const LEAF_SIZE: usize = 4;
 
-impl Bvh {
-    pub(crate) fn build(mut triangles: Vec<Triangle>) -> Self {
-        let mut nodes = Vec::with_capacity(triangles.len().max(1) * 2 / LEAF_SIZE + 1);
-        if !triangles.is_empty() {
-            let len = triangles.len();
-            build_node(&mut nodes, &mut triangles, 0, len);
+impl Tree {
+    /// Builds a tree over things that are then to be put in the order the keys
+    /// are left in.
+    pub(crate) fn build(keys: &mut [Key]) -> Self {
+        let mut nodes = Vec::with_capacity(keys.len().max(1) * 2 / LEAF_SIZE + 1);
+        if !keys.is_empty() {
+            let len = keys.len();
+            build_node(&mut nodes, keys, 0, len);
         }
-        Self { nodes, triangles }
+        Self { nodes }
     }
 
-    /// Closest hit: `(t, triangle index, u, v)`.
+    /// Goes to the things a ray may hit, nearer boxes first. `visit` takes a
+    /// thing and the farthest distance of interest, and returns a nearer one
+    /// after a hit.
+    #[inline]
     pub(crate) fn closest(
         &self,
         origin: Vec3,
         dir: Vec3,
         t_min: f32,
         t_max: f32,
-    ) -> Option<(f32, usize, f32, f32)> {
+        mut visit: impl FnMut(usize, f32) -> Option<f32>,
+    ) {
         if self.nodes.is_empty() {
-            return None;
+            return;
         }
         let inv_dir = dir.recip();
-        let mut best: Option<(f32, usize, f32, f32)> = None;
         let mut limit = t_max;
         let mut stack = [0_u32; 64];
         let mut top = 1;
@@ -174,11 +188,8 @@ impl Bvh {
             if node.count > 0 {
                 let start = node.start_or_right as usize;
                 for index in start..start + node.count as usize {
-                    if let Some((t, u, v)) =
-                        self.triangles[index].intersect(origin, dir, t_min, limit)
-                    {
+                    if let Some(t) = visit(index, limit) {
                         limit = t;
-                        best = Some((t, index, u, v));
                     }
                 }
             } else {
@@ -210,11 +221,19 @@ impl Bvh {
                 }
             }
         }
-        best
     }
 
-    /// Whether anything blocks the ray within `(t_min, t_max)`.
-    pub(crate) fn occluded(&self, origin: Vec3, dir: Vec3, t_min: f32, t_max: f32) -> bool {
+    /// Whether `blocks` holds for any of the things a ray may hit within
+    /// `(t_min, t_max)`.
+    #[inline]
+    pub(crate) fn any(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        t_min: f32,
+        t_max: f32,
+        mut blocks: impl FnMut(usize) -> bool,
+    ) -> bool {
         if self.nodes.is_empty() {
             return false;
         }
@@ -230,10 +249,7 @@ impl Bvh {
             }
             if node.count > 0 {
                 let start = node.start_or_right as usize;
-                if self.triangles[start..start + node.count as usize]
-                    .iter()
-                    .any(|tri| tri.intersect(origin, dir, t_min, t_max).is_some())
-                {
+                if (start..start + node.count as usize).any(&mut blocks) {
                     return true;
                 }
             } else {
@@ -246,11 +262,78 @@ impl Bvh {
     }
 }
 
-fn build_node(nodes: &mut Vec<Node>, triangles: &mut [Triangle], start: usize, end: usize) -> u32 {
-    let slice = &mut triangles[start..end];
+/// Triangles in a tree. They are reordered on build.
+#[derive(Debug, Default)]
+pub(crate) struct Bvh {
+    tree: Tree,
+    pub(crate) triangles: Vec<Triangle>,
+}
+
+impl Bvh {
+    pub(crate) fn build(triangles: &[Triangle]) -> Self {
+        // Sorting small keys is much faster than sorting the triangles.
+        let mut keys: Vec<Key> = triangles
+            .iter()
+            .enumerate()
+            .map(|(index, tri)| Key {
+                bounds: tri.bounds(),
+                center: tri.centroid(),
+                item: tri.item,
+                index: index as u32,
+            })
+            .collect();
+        let tree = Tree::build(&mut keys);
+        let triangles = keys.iter().map(|key| triangles[key.index as usize]);
+        Self {
+            tree,
+            triangles: triangles.collect(),
+        }
+    }
+
+    /// Closest hit of the triangles that are `shown`: `(t, triangle index, u, v)`.
+    pub(crate) fn closest(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        t_min: f32,
+        t_max: f32,
+        shown: impl Fn(u32) -> bool,
+    ) -> Option<(f32, usize, f32, f32)> {
+        let mut best = None;
+        self.tree
+            .closest(origin, dir, t_min, t_max, |index, limit| {
+                let tri = &self.triangles[index];
+                let (t, u, v) = tri.intersect(origin, dir, t_min, limit)?;
+                if !shown(tri.item) {
+                    return None;
+                }
+                best = Some((t, index, u, v));
+                Some(t)
+            });
+        best
+    }
+
+    /// Whether a triangle that is `shown` blocks the ray within `(t_min, t_max)`.
+    pub(crate) fn occluded(
+        &self,
+        origin: Vec3,
+        dir: Vec3,
+        t_min: f32,
+        t_max: f32,
+        shown: impl Fn(u32) -> bool,
+    ) -> bool {
+        self.tree.any(origin, dir, t_min, t_max, |index| {
+            let tri = &self.triangles[index];
+            tri.intersect(origin, dir, t_min, t_max).is_some() && shown(tri.item)
+        })
+    }
+}
+
+fn build_node(nodes: &mut Vec<Node>, keys: &mut [Key], start: usize, end: usize) -> u32 {
+    let slice = &mut keys[start..end];
     let bounds = slice
         .iter()
-        .fold(Aabb::EMPTY, |acc, tri| acc.union(tri.bounds()));
+        .fold(Aabb::EMPTY, |acc, key| acc.union(key.bounds));
     let index = nodes.len() as u32;
     // Depth stays far below the traversal stack: median splits halve the count.
     if slice.len() <= LEAF_SIZE {
@@ -261,11 +344,13 @@ fn build_node(nodes: &mut Vec<Node>, triangles: &mut [Triangle], start: usize, e
         });
         return index;
     }
-    let centroid_bounds = slice.iter().fold(Aabb::EMPTY, |acc, tri| {
-        let c = tri.centroid();
-        acc.union(Aabb { min: c, max: c })
+    let centers = slice.iter().fold(Aabb::EMPTY, |acc, key| {
+        acc.union(Aabb {
+            min: key.center,
+            max: key.center,
+        })
     });
-    let extent = centroid_bounds.max - centroid_bounds.min;
+    let extent = centers.max - centers.min;
     let axis = if extent.x >= extent.y && extent.x >= extent.z {
         0
     } else if extent.y >= extent.z {
@@ -275,8 +360,8 @@ fn build_node(nodes: &mut Vec<Node>, triangles: &mut [Triangle], start: usize, e
     };
     let mid = slice.len() / 2;
     slice.select_nth_unstable_by(mid, |a, b| {
-        a.centroid()[axis]
-            .total_cmp(&b.centroid()[axis])
+        a.center[axis]
+            .total_cmp(&b.center[axis])
             .then_with(|| a.item.cmp(&b.item))
     });
     nodes.push(Node {
@@ -284,8 +369,8 @@ fn build_node(nodes: &mut Vec<Node>, triangles: &mut [Triangle], start: usize, e
         start_or_right: 0,
         count: 0,
     });
-    build_node(nodes, triangles, start, start + mid);
-    let right = build_node(nodes, triangles, start + mid, end);
+    build_node(nodes, keys, start, start + mid);
+    let right = build_node(nodes, keys, start + mid, end);
     nodes[index as usize].start_or_right = right;
     index
 }
@@ -323,7 +408,7 @@ mod tests {
             }
         }
         let brute = triangles.clone();
-        let bvh = Bvh::build(triangles);
+        let bvh = Bvh::build(&triangles);
         for k in 0..500 {
             let origin = Vec3::new((k % 37) as f32 * 0.27, (k % 23) as f32 * 0.41, 5.0);
             let dir = Vec3::new(0.01 * (k % 5) as f32, -0.02 * (k % 3) as f32, -1.0);
@@ -335,11 +420,11 @@ mod tests {
                 })
                 .min_by(|a, b| a.0.total_cmp(&b.0));
             let got = bvh
-                .closest(origin, dir, 0.0, f32::INFINITY)
+                .closest(origin, dir, 0.0, f32::INFINITY, |_| true)
                 .map(|(t, index, _, _)| (t, bvh.triangles[index].item));
             assert_eq!(got.map(|g| g.0), expected.map(|e| e.0), "ray {k}");
             assert_eq!(
-                bvh.occluded(origin, dir, 0.0, f32::INFINITY),
+                bvh.occluded(origin, dir, 0.0, f32::INFINITY, |_| true),
                 expected.is_some()
             );
         }
