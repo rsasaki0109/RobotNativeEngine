@@ -18,6 +18,9 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Changed
 
+- On the field, the legged robot simulator's navigation knows its place better after a fall: it no longer takes a slow slide for
+  the gyro's bias, keeps its heading while it lies, and checks its place against the map from before
+  the fall as it walks on. Pushed over twice on a round, it reaches both places within 50 cm in 155 of 192 runs instead of 119.
 - `tools/aerial_joint_graph.py` trusts headings as far as they were measured to
   hold: a turn per keyframe step to 0.01 degrees (was 0.1), a meeting to 0.07 m
   and 0.1 degrees (was 0.15 m and 1.5 degrees). Over six stored flights the
