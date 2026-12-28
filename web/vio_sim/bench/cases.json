@@ -23,6 +23,8 @@
     { "name": "street-crowd-phone-app", "scene": "street", "path": "crowd", "controls": { "s-preset": "phone", "s-toldnoise": "app", "s-sway": 1, "l-people": 6 }, "note": "Realistic phone preset in a swaying hand, told the phone app's IMU noise" },
     { "name": "drjohnson-walk", "seeds": [1], "scene": "drjohnson", "path": "walk", "query": "splats=150000", "timeoutS": 1800, "ci": false },
     { "name": "drjohnson-orbit", "seeds": [1], "scene": "drjohnson", "path": "orbit", "query": "splats=150000", "timeoutS": 1800, "ci": false },
-    { "name": "street-drive", "scene": "street", "path": "drive", "gate": false, "note": "known hard: far points at a steady speed, the scale decays" }
+    { "name": "street-drive", "scene": "street", "path": "drive", "gate": false, "note": "known hard: far points at a steady speed, the scale decays" },
+    { "name": "warehouse-high-phone-app", "scene": "warehouse", "path": "high", "controls": { "s-preset": "phone", "s-toldnoise": "app" }, "gate": false, "note": "known hard: the path comes out 10-20 % short" },
+    { "name": "street-drive-phone-app", "scene": "street", "path": "drive", "controls": { "s-preset": "phone", "s-toldnoise": "app" }, "gate": false, "note": "known hard: a phone's IMU and rolling shutter leave the path 10-15 % short" }
   ]
 }

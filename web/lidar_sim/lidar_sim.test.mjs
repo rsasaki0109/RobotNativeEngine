@@ -166,6 +166,27 @@ test('the tunnel\'s fittings: more of them are the same ones and some others, al
   assert.equal(withFittings(SCENES.office, 0.3), SCENES.office);
 });
 
+test('the light in the tunnel comes from where its lamps hang', async () => {
+  const { LAMP_LIGHT } = await import('./surface.js');
+  // The shader's own numbers, read out of it: it finds the lamps by rule, as it cannot be given them.
+  const [, first, shift] = LAMP_LIGHT.match(/first = ([\d.]+) \+ ([\d.]+) \* bore/).map(Number);
+  const [, last] = LAMP_LIGHT.match(/\* i > ([\d.]+)\) continue/).map(Number);
+  const [, least, golden, perBore, kind] = LAMP_LIGHT.match(/max\(([\d.]+), fract\(\(i \+ 1\.0\) \* ([\d.]+) \+ ([\d.]+) \* bore \+ ([\d.]+)\)\)/).map(Number);
+  const [, odd, even, z] = LAMP_LIGHT.match(/mod\(i, 2\.0\) > 0\.5 \? ([\d.]+) : (-[\d.]+), ([\d.]+)\)/).map(Number);
+  for (const bore of [0, 1]) {
+    const lit = [];
+    for (let i = 0; first + shift * bore + 4 * i <= last; i++) {
+      lit.push([first + shift * bore + 4 * i, i % 2 ? odd : even, Math.max(least, ((i + 1) * golden + perBore * bore + kind) % 1)]);
+    }
+    const hung = FITTINGS.filter((f) => f.kind === 'lamp' && f.bore === bore);
+    assert.equal(lit.length, hung.length);
+    hung.forEach(({ box: [x0, x1, y0, y1, z0], share }, i) => {
+      const [x, y, s] = lit[i];
+      assert.ok(Math.abs(x - (x0 + x1) / 2) < 1e-6 && Math.abs(y - (y0 + y1) / 2) < 1e-6 && Math.abs(z - z0) < 0.1 && Math.abs(s - share) < 1e-6, `lamp ${i} of bore ${bore}`);
+    });
+  }
+});
+
 /** Points every 0.25 m along a closed path. */
 function* along(path) {
   for (let i = 0; i < path.length; i++) {

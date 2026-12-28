@@ -196,7 +196,7 @@ impl OccupancyGrid {
     /// Occupancy probability of a cell, or `None` when outside the grid.
     pub fn probability(&self, coord: GridCoord) -> Option<f64> {
         self.contains(coord)
-            .then_some(self.probability_at_index(self.index(coord.x as usize, coord.y as usize)))
+            .then(|| self.probability_at_index(self.index(coord.x as usize, coord.y as usize)))
     }
 
     /// Whether a cell is occupied above the default threshold.
@@ -385,6 +385,16 @@ mod tests {
         let coord = GridCoord { x: 4, y: 6 };
         let world = grid.grid_to_world(coord);
         assert_eq!(grid.world_to_grid(world), Some(coord));
+    }
+
+    #[test]
+    fn cells_outside_the_grid_have_no_probability() {
+        let grid = grid();
+        for (x, y) in [(-1, 0), (0, -1), (10, 9), (0, 10)] {
+            let coord = GridCoord { x, y };
+            assert_eq!(grid.probability(coord), None);
+            assert!(!grid.is_known(coord));
+        }
     }
 
     #[test]

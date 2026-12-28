@@ -263,12 +263,16 @@ The `VIO simulator benchmark` workflow runs it on every pull request that
 touches `web/vio_sim/` (a `VISLOC_REV` bump included), split over four jobs
 (`--shard K/4`, merged by `--merge`), and fails when a gated case resets more
 often than in `bench/baseline.json` (over its seeds), or its median ATE
-exceeds 1.5 × the baseline's + 3 cm. `street-drive` is not gated: at a
+exceeds 1.5 × the baseline's + 3 cm. A run also fails when no frame comes for
+5 min, but not for being slow on a slow runner. `street-drive` is not gated: at a
 steady speed past far points the estimate's speed decays, and
 the path came out 4–10 % short with the VIO told the sensor's own noise, and
 is within about 3 % either way with the phone app's. The page changes three settings
 there (`maxSpeed`, `vio` and `toldNoise` in `scenes.js`): the watchdog's speed limit, as it
-takes over 3 m/s for a lost phone, 12 keyframes in the window instead of 7, and the noise. The workflow passes `--ci`,
+takes over 3 m/s for a lost phone, 12 keyframes in the window instead of 7, and the noise. Two more cases with the
+realistic phone and the app's noise are not gated either, but show whether a change
+helps there: `warehouse-high-phone-app` and `street-drive-phone-app` come out
+10–20 % short. The workflow passes `--ci`,
 which skips the Dr Johnson cases (`"ci": false`): SwiftShader on a hosted
 runner draws the splats about 20 × slower than a desktop CPU, over an hour a
 case, so run those locally when the splat renderer or that scene changes. To accept new numbers,
@@ -277,7 +281,9 @@ copy the workflow's `results.json` into `bench/baseline.json`.
 The page exposes what the benchmark reads: `window.simStopAt` (seconds of
 simulated time to pause at), `window.simCover` (`[from, seconds]` to cover
 the lens for; `cover` in a case), `window.simResult` (the summary published
-there) and `window.simSummary()` (the summary now).
+there) and `window.simSummary()` (the summary now). It sets `window.simMap`
+to `false`, which stops drawing the view of the world: without a GPU that
+took more time than the camera's images and the VIO.
 
 ## Build and run
 
