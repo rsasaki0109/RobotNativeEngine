@@ -201,6 +201,29 @@ that played no part in tuning it crossed 26 and fell in 14, every time at a
 wall; 60 vaults landed. Its pose and the goal come from the simulator.
 [source](../examples/172_g1_sees_and_vaults/main.rs)*
 
+![A Unitree G1 stands on a striped ball and rides it with quick steps along a winding line, through three gates and into a yellow circle; red arrows show where it is shoved](media/g1-ball.gif)
+
+*The G1 rides a ball that rolls freely: 65 cm across and 1.5 kg. It takes five
+steps a second, and the ball goes where the soles push it. Every 10 ms a planner
+looks 1.2 s ahead for how the ball is to roll and where the next foot is to land
+on it; a whole-body controller finds the torques at 500 Hz, and knows how the
+ball gives way under each foot. Nothing is learned. The way turns up to 45
+degrees to either side, at up to 0.4 m/s. Without shoves the ball stays within
+4 cm of the line; here the chest is shoved with 25 N on the way and 40 N in the
+circle, for 0.15 s each (the red arrows), and it still stops less than 1 cm from
+the middle. On 40 ways of random width and speed that played no part in tuning,
+with a shove of 10 to 30 N from any side, it arrived 38 times and fell twice,
+each time within a second of the shove. Standing on the ball it took 40 N from
+either side and 60 N from behind, but fell to 60 N from the side and 40 N from
+the front.
+What is simplified: the ball is rigid, so that a sole stands on it with its four
+corners; a moment of up to 10 Nm stands for the flat patch below a real ball that
+keeps it from turning on the spot. The robot gets its own state and the ball's
+from the simulator, and its links do not collide with each other: here the
+middles of its soles, 6 cm wide, stay 6 cm apart or more, but on some of the
+other ways a shove brought them within 5 cm, and nothing checks its shins.
+[source](../examples/174_g1_ball/main.rs)*
+
 ![The official Unitree G1 completing a backflip in native RoboSim/Rapier dynamics and landing on its feet](media/unitree-g1-robosim-native-backflip.gif)
 
 *A full backflip in native RoboSim/Rapier: 62.5 µs step, 21 convex body colliders with self-collision, bounded joint effort and gravity only — no imposed base trajectory, no root wrench, no RL. It lands on its feet and is still standing 15 s later. Peak joint speed is 1.039x the URDF rating, under the unchanged 1.05 gate.*
