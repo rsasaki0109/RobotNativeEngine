@@ -87,6 +87,8 @@
     return Math.sqrt(sum / a.length);
   }
 
+  const POINT_STEP = 26;  // bytes of a point in LidarSim.cloud(), see its cloudFields()
+
   // --- RKO-LIO parameters ---------------------------------------------------------------------
   // On top of the browser demo's odometry parameters (lidar_slam's docs/demo/params.json), one of
   // lidar_slam's Livox Mid-360 presets: 'mid360' is ros/lidarslam/param/rko_lio_mid360.yaml (the
@@ -157,15 +159,40 @@
     return { truth, collided: sim.collided(), scan, imu, cloud, stampNs, simMs };
   }
 
+  /** A cloud's points (LidarSim.cloud()) as [x y z t ...], t in seconds since its stamp. */
+  function pointsOf(cloud, sec, nsec) {
+    const data = new DataView(cloud.buffer, cloud.byteOffset, cloud.length);
+    const out = new Float32Array(4 * (cloud.length / POINT_STEP));
+    for (let i = 0, at = 0; at < cloud.length; i += 4, at += POINT_STEP) {
+      for (let k = 0; k < 3; k++) out[i + k] = data.getFloat32(at + 4 * k, true);
+      out[i + 3] = data.getFloat64(at + 18, true) * 1e-9 - (sec + nsec * 1e-9);
+    }
+    return out;
+  }
+
+  /** The cloud without the points that `left` marks. */
+  function without(cloud, left) {
+    const out = new Uint8Array(cloud.length);
+    let n = 0;
+    for (let i = 0; i < left.length; i++) {
+      if (left[i]) continue;
+      out.set(cloud.subarray(i * POINT_STEP, (i + 1) * POINT_STEP), n);
+      n += POINT_STEP;
+    }
+    return out.subarray(0, n);
+  }
+
   // --- the odometry: simulation and RKO-LIO -----------------------------------------------------
   class Odometry {
     /**
      * sim: a LidarSim; odometry: the instantiated slam_web module; odometryParams: lidar_slam's
      * demo parameters; preset: a key of ODOMETRY_PRESETS; fields: LidarSim.cloudFields();
-     * recorder: null, or a rosbag.js BagRecorder that gets every frame and output.
+     * recorder: null, or a rosbag.js BagRecorder that gets every frame and output; moving: null, or
+     * a moving.js MovingPoints that keeps the points on what moves from the odometry.
      */
-    constructor({ sim, odometry, odometryParams, preset, fields, recorder = null }) {
+    constructor({ sim, odometry, odometryParams, preset, fields, recorder = null, moving = null }) {
       this.sim = sim;
+      this.moving = moving;
       this.recorder = recorder;
       this.M = odometry;
       this.fields = fields;
@@ -191,13 +218,17 @@
      * Runs one frame under the command (m/s, rad/s). Returns { truth: [{ t, pose }] (at every IMU
      * sample of the frame), collided, scan (Float32Array, the raw scan in the world), outputs:
      * [{ index, t, pose, points (Float32Array, the deskewed scan in the map frame) }], simMs,
-     * odometryMs }. t is in seconds since the start.
+     * odometryMs, left (null without `moving`; else 1 for each point of the scan kept from the
+     * odometry) }. t is in seconds since the start.
      */
     step(v, w) {
       const sim = this.sim;
-      const { truth, collided, scan, imu, cloud, simMs } = readSensors(sim, v, w, this.recorder);
+      const { truth, collided, scan, imu, cloud: seen, simMs } = readSensors(sim, v, w, this.recorder);
 
       const o0 = now();
+      const points = this.moving && pointsOf(seen, sim.stampSec(), sim.stampNsec());
+      const left = this.moving && this.moving.find(points);
+      const cloud = left ? without(seen, left) : seen;
       const M = this.M;
       for (let i = 0; i < imu.length; i += 8) {
         heap(M, Float64Array).set(imu.subarray(i + 2, i + 8), this.imuPtr / 8);
@@ -211,7 +242,7 @@
       heap(M, Uint8Array).set(cloud, this.cloudPtr);
       const ok = M.ccall('slam_add_cloud', 'number',
         ['number', 'number', 'number', 'number', 'number', 'number', 'number', 'string'],
-        [sim.stampSec(), sim.stampNsec(), cloud.length / 26, 1, 26, this.cloudPtr, cloud.length, this.fields]);
+        [sim.stampSec(), sim.stampNsec(), cloud.length / POINT_STEP, 1, POINT_STEP, this.cloudPtr, cloud.length, this.fields]);
       if (!ok) throw new Error('slam_add_cloud failed (see the console)');
       const outputs = [];
       const count = M._slam_output_count();
@@ -226,10 +257,11 @@
         if (this.recorder) this.recorder.addEstimate(t, pose);
       }
       M._slam_clear_outputs();
+      if (this.moving && outputs.length) this.moving.learn(points, outputs[outputs.length - 1].pose);
       const nw = M._slam_warning_count();
       for (let i = 0; i < nw; i++) this.warnings.push(M.UTF8ToString(M._slam_warning_text(i)));
       if (nw) M._slam_clear_warnings();
-      return { truth, collided, scan, outputs, simMs, odometryMs: now() - o0 };
+      return { truth, collided, scan, left, outputs, simMs, odometryMs: now() - o0 };
     }
   }
 

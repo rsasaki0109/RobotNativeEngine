@@ -27,6 +27,7 @@ const { readGlb, writeGlb, triangulateScene, sceneSim } = require('./gltf.js');
 const { Autopilot } = require('./autopilot.js');
 const { SHAPES, MAX_MOVERS, sceneMovers, startStates } = require('./movers.js');
 const { KINDS, body } = require('./bodies.js');
+const { MovingPoints } = require('./moving.js');
 const { Pipeline, Backend, Drift, Track, compose, inverse, align4, yawPose, sceneBackendParams } = require('./pipeline.js');
 const { BagRecorder, START_SEC } = require('./rosbag.js');
 
@@ -366,7 +367,7 @@ let modules = null;
 const getModules = () => (modules ||= loadModules());
 
 /** One run as the page does it (with place recognition, the page's default). */
-async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, drift = 0, movers = 0 }) {
+async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, drift = 0, movers = 0, moving = null, watch = null }) {
   const m = await getModules();
   const scene = withFittings(SCENES[sceneId], fittings);
   const platform = PLATFORMS[platformId];
@@ -382,7 +383,7 @@ async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, s
   const pipeline = new Pipeline({
     sim, odometry: m.odometry, backend: backend ? m.backend : null, odometryParams: m.odometryParams,
     preset: platform.preset, backendParams: { ...m.backendParams, ...sceneBackendParams(scene) },
-    start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder, drift,
+    start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder, drift, moving,
   });
   const autopilot = new Autopilot(scene.route, { laps: laps ?? scene.laps, cruise: platform.cruise });
   let collided = false;
@@ -392,6 +393,7 @@ async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, s
     if (done) break;
     const r = pipeline.step(v, w);
     collided ||= r.collided;
+    if (watch) watch(sim, r, f);
     for (const o of r.outputs) poses.push(...o.pose);
   }
   pipeline.odometry.free();
@@ -1115,4 +1117,37 @@ test('office, handheld: people in the corridor are scanned and do not stop the r
   assert.ok(!b.collided, 'ran into someone');
   assert.notDeepEqual(a.poses, b.poses);
   assert.ok(b.errors.odometry.ate < 0.1, `odometry ATE ${b.errors.odometry.ate}`);
+});
+
+test('road tunnel: the points on the cars are found and little else, and without cars next to nothing', { skip: !haveModules && 'run build.sh --node first' }, async () => {
+  const model = bundledModel(SCENES.tunnel);
+  const drive = async (movers) => {
+    const count = { on: 0, found: 0, off: 0, wrong: 0 };
+    let before = null;
+    const watch = (sim, r, frame) => {
+      const cars = sim.movers();
+      for (let i = 0; frame > 30 && i < r.left.length; i++) {
+        let on = false;
+        for (let c = 0; c < cars.length && !on; c += 6) {
+          const [dx, dy, dz] = [0, 1, 2].map((k) => r.scan[3 * i + k] - cars[c + k]);
+          const [cos, sin] = [Math.cos(cars[c + 3]), Math.sin(cars[c + 3])];
+          const way = Math.hypot(cars[c] - before[c], cars[c + 1] - before[c + 1]);  // over the scan
+          const along = cos * dx + sin * dy;
+          on = along > -2.5 - way && along < 2.5 && Math.abs(cos * dy - sin * dx) < 1.1 && dz > 0.08 && dz < 2.3;
+        }
+        count[on ? 'on' : 'off'] += 1;
+        if (r.left[i]) count[on ? 'found' : 'wrong'] += 1;
+      }
+      before = cars;
+    };
+    const r = await run({ scene: 'tunnel', platform: 'cart', model, seconds: 15, backend: false, movers, moving: new MovingPoints(), watch });
+    assert.ok(r.errors.odometry.ate < 0.3, `odometry ATE ${r.errors.odometry.ate}`);
+    console.log(`# ${movers} cars: found ${count.found} of ${count.on} points on them, and ${count.wrong} of ${count.off} others`);
+    return count;
+  };
+  const cars = await drive(8);
+  assert.ok(cars.on > 10000 && cars.found > 0.85 * cars.on, `found ${cars.found} of ${cars.on} points on cars`);
+  assert.ok(cars.wrong < 0.01 * cars.off, `took ${cars.wrong} of ${cars.off} other points for moving`);
+  const none = await drive(0);
+  assert.ok(none.wrong < 0.005 * none.off, `took ${none.wrong} of ${none.off} points for moving where nothing moves`);
 });

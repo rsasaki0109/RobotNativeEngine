@@ -28,6 +28,8 @@ const TEXT = {
     h_sensors: 'センサ', imu_noise: 'IMU ノイズとバイアス', range_noise: 'LiDAR 測距ノイズ（1σ）', seed: '乱数シード',
     h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
     place_hint: 'オドメトリがずれていても再訪を見つけます。倉庫の通路のような似た場所は、ドリフトゲート（オドメトリの向きのずれで説明できる分しか補正を許さない）で除きます。オフではオドメトリの位置の近くだけを探します。',
+    skip_moving: '動くものを除く',
+    skip_moving_hint: '動いている人や車に当たった点を、スキャンとオドメトリだけから見つけて、オドメトリと地図から除きます。除いた点は黄色で描きます。車のいるトンネルで効きます。ほかのシーンでは動かないものが十分にあるので、ほとんど変わりません。',
     drift: 'オドメトリに加えるずれ',
     drift_hint: '進むほどオドメトリの向きを少しずつ回し、精度の低い推定器のようにずらします。ループが閉じた瞬間に地図がまっすぐに直る様子を見られます。ループとループの間では、またずれがたまります。キャンパスのループは周回の最後に 1 本だけで、2° を超えると閉じないことがあります。0 ならオドメトリに手を加えません。',
     t_drift: (name, d) => `${name} ＋ ${d}°/100 m`,
@@ -60,7 +62,7 @@ const TEXT = {
     t_time: '時間', t_dist: '移動距離', t_points: '点 / スキャン', t_submaps: 'サブマップ', t_ate: 'ATE', t_now: '現在の誤差',
     t_odom: 'オドメトリ（RKO-LIO）', t_slam: 'SLAM（ループ閉じ込み後）', t_loops: '閉じたループ',
     t_ms: 'ms / フレーム: センサ · オドメトリ · バックエンド', t_rt: 'シミュレーション時間 / 実時間',
-    l_truth: '真値', l_odom: 'オドメトリ', l_slam: 'SLAM', l_loop: 'ループ', l_scan: '現在のスキャン',
+    l_truth: '真値', l_odom: 'オドメトリ', l_slam: 'SLAM', l_loop: 'ループ', l_scan: '現在のスキャン', l_moving: '除いた点（動くもの）',
     keys: 'W/↑ 前進 · S/↓ 後退 · A D/← → 旋回',
     s_ready: '開始を押してください。', s_init: '静止して重力方向を推定中（RKO-LIO の初期化）…',
     s_running: '走行中', s_done: '完了: ルートを走り終えました。', s_stopped: '停止しました。',
@@ -160,6 +162,7 @@ function updateLabels() {
 // Whose odometry runs: the switch shows its address; the table names the one of the current run.
 function showEstimator() {
   $('bridge-row').hidden = $('estimator').value !== 'bridge';
+  $('skip-moving-row').hidden = $('estimator').value === 'bridge';  // that one gets every point
   const own = config ? config.estimator : null;
   const name = own ? tr('t_odom_own', own.name || tr('own')) : tr('t_odom');
   document.querySelector('[data-i18n="t_odom"]').textContent = config?.drift ? tr('t_drift', name, config.drift) : name;
@@ -466,7 +469,7 @@ function cutAbove(scene, floor) {
     const planes = scene.storey_m ? [cutPlane] : null;
     clipWith(worldGroup, planes);
     clipWith(modelGroup, planes);
-    for (const mat of [mapMaterial, scanPoints.material]) { mat.clippingPlanes = planes; mat.needsUpdate = true; }
+    for (const mat of [mapMaterial, scanPoints.material, movingPoints.material]) { mat.clippingPlanes = planes; mat.needsUpdate = true; }
   }
   // Just under the beams of the slab above, following the platform up a ramp.
   if (scene.storey_m) {
@@ -525,6 +528,10 @@ slamLine.object.position.z = 0.01;
 const scanPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xff5d8f, size: 0.035, sizeAttenuation: true, ...OVERLAY }));
 scanPoints.frustumCulled = false;
 scene3.add(scanPoints);
+// Those of its points that were kept from the odometry (moving.js).
+const movingPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xffe14d, size: 0.06, sizeAttenuation: true, ...OVERLAY }));
+movingPoints.frustumCulled = false;
+scanPoints.add(movingPoints);  // shown and hidden with the scan
 const loopLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe05ad0, ...OVERLAY }));
 loopLines.frustumCulled = false;
 scene3.add(loopLines);
@@ -823,6 +830,7 @@ backendWorker.onmessage = (e) => {
 };
 
 function clearRun() {
+  movingPoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
   for (const g of [truthLine, odomLine, slamLine]) g.clear();
   for (const cloud of submapClouds.values()) { mapRoot.remove(cloud.object); cloud.object.geometry.dispose(); }
   submapClouds.clear();
@@ -850,6 +858,7 @@ function startRun() {
     ...(scene.fittings !== undefined && { fittings: scene.fittings }),
     backend: $('backend').checked, manual: $('drive').value === 'manual', laps: Number($('laps').value),
     speed: Number($('speed').value), record: $('record').checked,
+    skipMoving: $('skip-moving').checked && $('estimator').value !== 'bridge',
     estimator: $('estimator').value === 'bridge' ? { name: '' } : null,  // null: RKO-LIO
     model: model ? { name: model.name, keepScene: $('model-keep').checked } : null,
   };
@@ -857,6 +866,7 @@ function startRun() {
   recording = config.record ? { frames: 0, bytes: 0, full: false, finished: false } : recording;
   showRecording();
   showEstimator();
+  $('legend-moving').hidden = !config.skipMoving;
   buildWorld(scene);
   clearRun();
   mapHeight = { campus: [0, 10], warehouse: [0, 8], garage: [0, 9], tunnel: [0, 7] }[sceneId] ?? [0, 2.6];
@@ -930,19 +940,19 @@ function onFrame(m) {
   if (m.map) for (const x of m.map) addMapPoints(x.submap, x.points, config.sensorHeight);
   flushBackend();
   // The current scan.
-  let scan = m.scan;
-  if (Number.isFinite(drawBelow)) {
-    const kept = new Float32Array(scan.length);
+  const drawn = (wanted) => {
+    const kept = new Float32Array(m.scan.length);
     let n = 0;
-    for (let i = 0; i < scan.length; i += 3) {
-      if (scan[i + 2] >= drawBelow) continue;
-      kept[n++] = scan[i];
-      kept[n++] = scan[i + 1];
-      kept[n++] = scan[i + 2];
+    for (let i = 0; i < m.scan.length; i += 3) {
+      if (m.scan[i + 2] >= drawBelow || (m.left && m.left[i / 3] !== wanted)) continue;
+      kept[n++] = m.scan[i];
+      kept[n++] = m.scan[i + 1];
+      kept[n++] = m.scan[i + 2];
     }
-    scan = kept.subarray(0, n);
-  }
-  scanPoints.geometry.setAttribute('position', new THREE.BufferAttribute(scan, 3));
+    return new THREE.BufferAttribute(kept.subarray(0, n), 3);
+  };
+  scanPoints.geometry.setAttribute('position', m.left || Number.isFinite(drawBelow) ? drawn(0) : new THREE.BufferAttribute(m.scan, 3));
+  if (m.left) movingPoints.geometry.setAttribute('position', drawn(1));
   scanPoints.geometry.computeBoundingSphere();
   moveRobot(lastTruth, m.t, m.movers);
   cutAbove(chosenScene(), Math.max(0.001, lastTruth[2] - config.sensorHeight));
@@ -1206,7 +1216,7 @@ updateLabels();
 // What a settings link carries: the world, the sensors, the SLAM and the speed, in the order
 // they depend on each other (a scene sets its platforms and laps). Not an estimator's address: a
 // link must not choose where the data goes.
-const SHARED = ['scene', 'platform', 'drive', 'laps', 'movers', 'fittings', 'model', 'model-keep', 'imu', 'range', 'seed', 'estimator', 'drift', 'backend', 'place', 'speed'];
+const SHARED = ['scene', 'platform', 'drive', 'laps', 'movers', 'fittings', 'model', 'model-keep', 'imu', 'range', 'seed', 'estimator', 'skip-moving', 'drift', 'backend', 'place', 'speed'];
 let linkNote = null;
 const settingsLink = () => share.link(location.href, document, 'lidar_sim', SHARED);
 function showLink(url, note) {
@@ -1220,6 +1230,7 @@ try {
   if (shared) {
     // A link from before there were movers means a run without them.
     if (!('movers' in shared)) $('movers').value = 0;
+    if (!('skip-moving' in shared)) $('skip-moving').checked = false;
     share.apply(document, shared, SHARED);
     updateLabels();
     showLink(location.href, 'link_loaded');
