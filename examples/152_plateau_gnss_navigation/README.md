@@ -108,43 +108,44 @@ UrbanNav's real drive through Shinjuku; a flag given as well keeps its own value
 noise and another error of the run's own.
 
 Three draws each (`--draw K --first-seed K`, K = 1 to 3) on the sidewalk route, against
-one run of the same street, crowd and sensors with a perfect map (the first two rows'
-flags, `--standing-only` and the crowd only); RMSE / max, and the share of the time
+one run of the same street and crowd with a perfect map and ideal sensors (the first two
+rows' flags, `--standing-only` and the crowd only); RMSE / max, and the share of the time
 outside the claimed 99.7 % ellipse:
 
-| Area | Perfect map | `--realistic` | Time | `--no-avoid` | Time (waiting) |
-|------|------|------|------|------|------|
-| Nishi-Shinjuku | 0.05 / 0.57 m, 3 % | 0.33 / 0.73 m, 1 % | 1544 s | 0.33 / 0.86 m, 1 % | 1422 s (1 s) |
-| | | 0.45 / 0.96 m, 5 % | 1672 s | 0.35 / 0.74 m, 1 % | 1422 s (0 s) |
-| | | 0.35 / 0.81 m, 1 % | 1544 s | 0.45 / 0.90 m, 3 % | 2079 s (656 s) |
-| Shibuya | 0.03 / 0.43 m, 1 % | 0.35 / 0.81 m, 1 % | 982 s | 1.41 / 1.87 m, 41 % | **stuck at 315 m** (1580 s) |
-| | | 0.45 / 1.03 m, 6 % | 1059 s | 0.60 / 1.52 m, 21 % | 939 s (27 s) |
-| | | 0.36 / 0.80 m, 0 % | 1004 s | 0.40 / 1.09 m, 3 % | 910 s (3 s) |
-| Central Park | 0.02 / 0.12 m, 0 % | 0.28 / 0.94 m, 2 % | 1571 s | 0.29 / 1.06 m, 4 % | 1507 s (0 s) |
-| | | 0.26 / 0.79 m, 1 % | 1578 s | 0.37 / 0.77 m, 3 % | 1751 s (241 s) |
-| | | 0.21 / 0.96 m, 2 % | 1561 s | 0.24 / 0.71 m, 3 % | 1660 s (148 s) |
+| Area | Perfect map | `--realistic` | Time | `--ideal-sensors` | Time | `--ideal-sensors --no-avoid` | Time (waiting) |
+|------|------|------|------|------|------|------|------|
+| Nishi-Shinjuku | 0.05 / 0.57 m, 3 % | 0.35 / 0.82 m, 1 % | 1560 s | 0.33 / 0.73 m, 1 % | 1544 s | 0.33 / 0.86 m, 1 % | 1422 s (1 s) |
+| | | 0.36 / 0.86 m, 1 % | 1626 s | 0.45 / 0.96 m, 5 % | 1672 s | 0.35 / 0.74 m, 1 % | 1422 s (0 s) |
+| | | 0.36 / 0.96 m, 4 % | 1557 s | 0.35 / 0.81 m, 1 % | 1544 s | 0.45 / 0.90 m, 3 % | 2079 s (656 s) |
+| Shibuya | 0.03 / 0.43 m, 1 % | 0.54 / 0.92 m, 7 % | 1047 s | 0.35 / 0.81 m, 1 % | 982 s | 1.41 / 1.87 m, 41 % | **stuck at 315 m** (1580 s) |
+| | | 0.41 / 0.92 m, 3 % | 990 s | 0.45 / 1.03 m, 6 % | 1059 s | 0.60 / 1.52 m, 21 % | 939 s (27 s) |
+| | | 0.37 / 0.76 m, 1 % | 1012 s | 0.36 / 0.80 m, 0 % | 1004 s | 0.40 / 1.09 m, 3 % | 910 s (3 s) |
+| Central Park | 0.02 / 0.12 m, 0 % | 0.30 / 1.04 m, 3 % | 1577 s | 0.28 / 0.94 m, 2 % | 1571 s | 0.29 / 1.06 m, 4 % | 1507 s (0 s) |
+| | | 0.25 / 0.80 m, 1 % | 1608 s | 0.26 / 0.79 m, 1 % | 1578 s | 0.37 / 0.77 m, 3 % | 1751 s (241 s) |
+| | | 0.18 / 0.92 m, 1 % | 1555 s | 0.21 / 0.96 m, 2 % | 1561 s | 0.24 / 0.71 m, 3 % | 1660 s (148 s) |
 
-So expect 0.2-0.45 m, not 0.03 m, and up to a metre at worst. All nine runs reach the goal.
+So expect 0.2-0.55 m, not 0.03 m, and up to a metre at worst. All nine runs reach the goal.
+The sensors' errors change little: 0.35 m on average with them, 0.34 m without, some runs
+better and some worse. The LiDAR and RTK take them out as they come.
 
 The error also moves the robot: off its line by 0.9 m, it faces something it should
 have passed. Without `--avoid` it stands there until the estimate comes right,
-eleven minutes in Nishi-Shinjuku's third run and for good in Shibuya's first. With it,
+eleven minutes in Nishi-Shinjuku's third run and for good in Shibuya's first
+(both `--ideal-sensors`, as is all of this comparison). With it,
 it goes around, at the price of up to a sixth more time where nothing had held it. It
 also keeps further from things: 0.50-0.56 m at the closest, against 0.25-0.37 m. The
 smaller errors may be the walking on, or other noise: in one run of the nine
 the error is clearly larger. The claimed ellipse is still too small (it should be left
 0.3 % of the time).
 
-`--realistic-sensors` is not part of it: how far its gyro wanders is assumed, not
-measured. With it, Nishi-Shinjuku's three draws gave 0.32, 0.40 and 0.35 m, at most 0.93 m,
-all to the goal. With `--no-avoid`, draws 1 and 2 gave 0.32 m in Nishi-Shinjuku, 0.53 and
-0.40 m in Shibuya and 0.30 and 0.41 m in the park, all to the goal, and one run that got
-lost (Nishi-Shinjuku's second, 62 m off). It stood before an obstacle, 1.0 m off and without
+One run got lost, when the gyro's wander was still an assumed one, three times larger
+([measured since](#the-drives-gyro-and-wheels---realistic-sensors)), and without `--avoid`:
+Nishi-Shinjuku's second, 62 m off. It stood before an obstacle, 1.0 m off and without
 a match for 100 s, and then took three wrong RTK fixes 36 m away: while dead reckoning it
 did not ask whether the wheels had turned. Now it does (`gnss_reanchor_check_while_lost`),
 and the same run stays within 3.2 m, but still stands there and does not reach the goal;
-walking around the obstacle is what gets it there. The nine runs above are the same with
-and without the check.
+walking around the obstacle is what gets it there. The nine runs with `--ideal-sensors` are
+the same with and without the check.
 
 On the older road route (`--road-route`) the same three draws gave 0.31-0.37 m in
 Nishi-Shinjuku, 0.25-0.87 m in Shibuya and 0.12 m in the park, all to the goal. There, before
