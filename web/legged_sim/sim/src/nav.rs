@@ -153,6 +153,25 @@ const TURNED_BACK_RAD: f64 = 0.2;
 const KNOWS_AGAIN: f64 = 0.4;
 /// It looks for its place no longer than this.
 const MOST_LOST_S: f64 = 20.0;
+/// In the open, going slower than this it turns on the spot. How fast it goes back there, per metre
+/// away and at most.
+const ON_THE_SPOT_M_S: f64 = 0.03;
+const KEEP_PER_S: f64 = 2.0;
+const KEEP_M_S: f64 = 0.2;
+/// What stands this near is in the way of its legs as it turns, if it is so much higher or lower
+/// than the ground under it and not over its head, in metres.
+const TURNS_M: [f64; 2] = [0.15, 0.6];
+const TRIPS_M: f64 = 0.12;
+const OVERHEAD_M: f64 = 0.6;
+/// It is on an edge if it leans more than this, in radians, to where the ground so far away is so
+/// much deeper than its feet, in metres. If it is so much higher there, that is not the way down.
+const EDGE_RAD: f64 = 0.1;
+const EDGE_M: [f64; 2] = [0.7, 2.2];
+const DEEP_M: f64 = 0.25;
+/// Then it goes there in such steps, and turns only so fast while it is further than this away.
+const MAKE_ROOM_M: f64 = 0.15;
+const MAKES_ROOM_M: f64 = 0.1;
+const MAKES_ROOM_TURN: f64 = 0.3;
 /// Then it looks again every so often, until it was right so many times, or has looked so often.
 const LOOK_BACK_S: f64 = 3.0;
 const SURE: u32 = 3;
@@ -161,7 +180,7 @@ const MOST_LOOKS: u32 = 8;
 const ELSEWHERE_M: f64 = 0.15;
 const BETTER: f64 = 0.8;
 /// Leaning further than the second of these, in radians, it goes straight down, so fast, until it
-/// leans less than the first.
+/// leans less than the first. To look around after a fall it goes where it leans less than that at once.
 const LEANS_RAD: [f64; 2] = [0.2, 0.44];
 const DOWN_M_S: f64 = 0.3;
 /// A step so high on the map is the side of a thing that stands there, in metres.
@@ -313,6 +332,8 @@ pub struct Nav {
     faced_rad: f64,
     /// How far it has turned to look all around since a fall, if it had to.
     round_rad: Option<f64>,
+    /// Where it stands while it turns on the spot in the open, in the odometry's frame.
+    turns_at: Option<Vec3>,
     /// In the open, until it is sure of its place again after a fall.
     before: Option<Before>,
     /// Whether it is on its way down from ground too steep.
@@ -365,6 +386,7 @@ impl Nav {
             lost_s: None,
             faced_rad: 0.0,
             round_rad: None,
+            turns_at: None,
             before: None,
             goes_down: false,
             tips: false,
@@ -421,6 +443,7 @@ impl Nav {
                 if !self.open {
                     self.find_itself();
                 } else if !self.find_itself_on_ground() {
+                    self.keep_place();
                     return;
                 }
             }
@@ -434,6 +457,7 @@ impl Nav {
             if let Some(down) = self.way_down().filter(|_| self.state == State::Walking) {
                 self.command = down;
             }
+            self.keep_place();
         }
     }
 
@@ -542,14 +566,106 @@ impl Nav {
     fn way_down(&mut self) -> Option<[f64; 3]> {
         let up = self.odometry.attitude * Vec3::Z;
         let lean_rad = up.x.hypot(up.y).atan2(up.z);
-        let most_rad = LEANS_RAD[usize::from(!self.goes_down)];
+        let turns_there = self.lost_s.is_some();
+        let most_rad = LEANS_RAD[usize::from(!self.goes_down && !turns_there)];
         self.goes_down = self.open && lean_rad > most_rad;
         if !self.goes_down {
             return None;
         }
         let heading = Quat::from_rotation_z(-self.odometry.pose().yaw_rad);
-        let down = heading * Vec3::new(up.x, up.y, 0.0).normalize() * DOWN_M_S;
+        let down = Vec3::new(up.x, up.y, 0.0).normalize();
+        // At the foot of a bank it may lean against it.
+        if most_that_way(&self.ground_around(), down, |height_m| height_m > DEEP_M) {
+            return None;
+        }
+        let down = heading * down * DOWN_M_S;
         Some([down.x, down.y, 0.0])
+    }
+
+    /// Turning on the spot it drifts, and beside a thing or on a bank it would trip or step over the
+    /// edge. In the open it first makes room, and then goes back to where it began to turn.
+    fn keep_place(&mut self) {
+        let [ahead, left, turn] = self.command;
+        if !self.open || turn == 0.0 || ahead.hypot(left) > ON_THE_SPOT_M_S {
+            self.turns_at = None;
+            return;
+        }
+        let at = self.odometry.pose();
+        let here = Vec3::new(at.x_m, at.y_m, 0.0);
+        if let Some(way) = self.way_to_room() {
+            self.turns_at = Some(here + way * MAKE_ROOM_M);
+        }
+        let back = *self.turns_at.get_or_insert(here) - here;
+        if back.length() > MAKES_ROOM_M {
+            self.command[2] *= MAKES_ROOM_TURN;
+        }
+        let back = (back * KEEP_PER_S).clamp_length_max(KEEP_M_S);
+        let back = Quat::from_rotation_z(-at.yaw_rad) * back;
+        (self.command[0], self.command[1]) = (back.x, back.y);
+    }
+
+    /// The ground around it, up to `EDGE_M` away, from its feet, along the odometry's axes: what it
+    /// has seen since it stands after a fall, or its map.
+    fn ground_around(&self) -> Vec<Vec3> {
+        let at = self.odometry.position_m;
+        let feet = Vec3::new(at.x, at.y, at.z - STANDING_M);
+        let is_near = |to: &Vec3| to.x.hypot(to.y) < EDGE_M[1];
+        if self.lost_s.is_some() {
+            let around = self.gathered.iter().map(|point| *point - feet);
+            return around.filter(is_near).collect();
+        }
+        let to_odometry = self.map_from_odometry().inverse();
+        let here = self.pose();
+        let grid = empty_grid();
+        let reach = (EDGE_M[1] / CELL_M) as isize;
+        let Some(middle) = grid.world_to_grid(Vec3::new(here.x_m, here.y_m, 0.0)) else {
+            return Vec::new();
+        };
+        (-reach..=reach)
+            .flat_map(|y| (-reach..=reach).map(move |x| (x, y)))
+            .filter_map(|(x, y)| {
+                let at = grid.grid_to_world(GridCoord {
+                    x: middle.x + x,
+                    y: middle.y + y,
+                });
+                let cell = self.cells[index(at)?];
+                let at = to_odometry.transform_point(at);
+                let height_m = f64::from(cell.height_m) - self.lift_m;
+                (cell.count > 0).then(|| Vec3::new(at.x, at.y, height_m) - feet)
+            })
+            .filter(is_near)
+            .collect()
+    }
+
+    /// Which way, in the odometry's frame, it has more room to turn, if it has too little here.
+    fn way_to_room(&self) -> Option<Vec3> {
+        let around = self.ground_around();
+        let up = self.odometry.attitude * Vec3::Z;
+        let down = Vec3::new(up.x, up.y, 0.0);
+        // On the edge of a bank it leans to where the ground lies deep; at its foot it does not.
+        if down.length().atan2(up.z) > EDGE_RAD {
+            let down = down.normalize();
+            if most_that_way(&around, down, |height_m| height_m < -DEEP_M) {
+                return Some(-down);
+            }
+        }
+        let mut away = Vec3::ZERO;
+        let (mut near, mut stands) = (0, 0);
+        for to in &around {
+            let flat = Vec3::new(to.x, to.y, 0.0);
+            let way_m = flat.length();
+            if (TURNS_M[0]..TURNS_M[1]).contains(&way_m) {
+                near += 1;
+                // Above or below the ground it stands on.
+                let off_m = to.z + up.dot(flat) / up.z;
+                if off_m.abs() > TRIPS_M && off_m < OVERHEAD_M {
+                    stands += 1;
+                    away -= flat * ((TURNS_M[1] - way_m) / way_m);
+                }
+            }
+        }
+        let is_sure = stands >= 3 && 20 * stands > near && away.length() > 0.0;
+        is_sure.then(|| away.normalize())
     }
 
     /// The same where there are no walls, by the shape of the ground: it turns to where it looked
@@ -1559,6 +1675,19 @@ fn origin() -> Pose2d {
     Pose2d::new(x, y, 0.0)
 }
 
+/// Whether most of the ground `around` that lies that `way`, `EDGE_M` away, is so high.
+fn most_that_way(around: &[Vec3], way: Vec3, is_so: impl Fn(f64) -> bool) -> bool {
+    let (mut all, mut so) = (0, 0);
+    for to in around {
+        let way_m = to.x.hypot(to.y);
+        if way_m > EDGE_M[0] && to.x * way.x + to.y * way.y > 0.85 * way_m {
+            all += 1;
+            so += u32::from(is_so(to.z));
+        }
+    }
+    all >= 5 && 2 * so > all
+}
+
 fn empty_grid() -> OccupancyGrid {
     OccupancyGrid::new(CELLS[0], CELLS[1], CELL_M, origin()).expect("the grid is valid")
 }
@@ -1640,6 +1769,21 @@ fn solve(a: [[f64; 3]; 3], b: [f64; 3]) -> Option<[f64; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_ground_lies_deep_only_where_the_bank_ends() {
+        // From the edge of a bank along x, half a metre high.
+        let at = |k: i32| f64::from(k) * 0.1;
+        let around: Vec<Vec3> = (-20..=20)
+            .flat_map(|x| (-20..=20).map(move |y| (at(x), at(y))))
+            .map(|(x, y)| Vec3::new(x, y, if x > 0.5 { -0.5 } else { 0.0 }))
+            .collect();
+        let is_deep = |way| most_that_way(&around, way, |height_m| height_m < -DEEP_M);
+        assert!(is_deep(Vec3::X));
+        assert!(!is_deep(-Vec3::X) && !is_deep(Vec3::Y));
+        // Next to nothing seen tells nothing.
+        assert!(!most_that_way(&around[..3], -Vec3::X, |_| true));
+    }
 
     /// Frames of standing with its joints at rest, the gyro reading so much about the vertical.
     fn stand(still: &mut Still, gyro_rad_s: f64, frames: usize) {
