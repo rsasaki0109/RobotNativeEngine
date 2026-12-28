@@ -2,7 +2,7 @@
 // a finish (gloss, metal; surface.js for their grain) for the bundled models' materials. Only drawing: the LiDAR sees the
 // model file as it is (gltf.js), so nothing here changes a run.
 import * as THREE from './vendor/three.js';
-import { addSurface, showSurfaces } from './surface.js';
+import { addSurface, showLamps, showSurfaces } from './surface.js';
 
 // Finishes by material name, for the models in models/ (their files have one gloss for all).
 // [pattern, roughness, metalness]; the first match counts.
@@ -103,6 +103,7 @@ export class Look {
     renderer.toneMappingExposure = !outdoor ? 0.68 : world.storey_m ? 0.78 : 0.92;
     scene.environment = rich ? this.environment(outdoor) : null;
     scene.environmentIntensity = outdoor ? 0.8 : 0.6;
+    showLamps(rich && world.fittings !== undefined ? world.fittings : -1);
     fill.intensity = !detailed ? 1.6 : rich ? 0.45 : 2.2;
     sun.intensity = !detailed ? 1.4 : outdoor ? 3.0 : 2.0;
     sun.color.set(!detailed ? 0xffffff : outdoor ? 0xfff0d8 : 0xfff6ea);

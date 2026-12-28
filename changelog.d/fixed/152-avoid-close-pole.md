@@ -1,0 +1,1 @@
+- Example 152 `--avoid`: a robot already closer to something than its margin can turn and move away from it again. Every motion, turning in place included, counted as a collision there, and it stood still until the time ran out.

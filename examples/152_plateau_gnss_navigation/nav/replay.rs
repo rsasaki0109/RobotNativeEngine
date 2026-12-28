@@ -236,7 +236,10 @@ fn print_matches(matches: &[(Pose2d, Option<PointCloudMatch>)]) {
     for (at, m) in matches {
         travelled += (at.x_m - last.x_m).hypot(at.y_m - last.y_m);
         last = *at;
-        if let Some(m) = m.as_ref().filter(|m| lidar3d::acceptable_from(m, *at)) {
+        if let Some(m) = m
+            .as_ref()
+            .filter(|m| lidar3d::acceptable_from(m, *at, lidar3d::MIN_FIT))
+        {
             let yaw = rne_nav::wrap_angle(m.pose.yaw_rad - at.yaw_rad);
             off.push([travelled, m.pose.x_m - at.x_m, m.pose.y_m - at.y_m, yaw]);
         }
@@ -255,7 +258,12 @@ fn print_matches(matches: &[(Pose2d, Option<PointCloudMatch>)]) {
     // that explains the errors seen, in three groups by how exposed they are.
     let mut told: Vec<[f64; 4]> = matches
         .iter()
-        .filter_map(|(at, m)| Some((at, m.filter(|m| lidar3d::acceptable_from(m, *at))?)))
+        .filter_map(|(at, m)| {
+            Some((
+                at,
+                m.filter(|m| lidar3d::acceptable_from(m, *at, lidar3d::MIN_FIT))?,
+            ))
+        })
         .filter_map(|(at, m)| {
             let e = m.map_error?;
             let [[a, _], [_, d]] = e.position_covariance_m2;
@@ -348,7 +356,7 @@ fn log_scan(
             c[0][0],
             c[0][1],
             c[1][1],
-            f64::from(u8::from(lidar3d::acceptable_from(m, e))),
+            f64::from(u8::from(lidar3d::acceptable_from(m, e, lidar3d::MIN_FIT))),
         ]
     }));
     row.push(chi_square);
@@ -425,7 +433,7 @@ fn replay(
                 });
                 let pose = localizer.pose();
                 if let Localizer::Hybrid(h) = &mut localizer {
-                    let m = m.filter(|m| lidar3d::acceptable_from(m, pose));
+                    let m = m.filter(|m| lidar3d::acceptable_from(m, pose, lidar3d::MIN_FIT));
                     h.update_lidar_match(m.as_ref(), t).expect("lidar");
                 }
             }

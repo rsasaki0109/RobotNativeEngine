@@ -3,7 +3,9 @@
 //
 // A bare tunnel looks the same from everywhere along it: a scan fixes the height, the distance to
 // the walls and the heading, but not how far in the platform is. What tells is what sticks out of
-// the lining: lamps, jet fans, signs, hydrant cabinets, emergency exits. `fittings` (0 to 1) is
+// the lining: lamps, jet fans, signs, hydrant cabinets, emergency exits, cameras, loudspeakers, lane
+// signals, switch boxes, markers on the kerbs. Pipes, cables and handrails are always there, but run
+// from portal to portal without a joint, so they tell nothing. `fittings` (0 to 1) is
 // the share of them that is there. They come in a fixed order that spreads each kind over the
 // length, so more is always the same ones and some others.
 //
@@ -34,6 +36,7 @@
   const YARD = 28;              // how far the yards reach from the portals
   const [Y0, Y1] = [BORES[0] - 9, BORES[1] + 9];
 
+  const arcAt = (z) => Math.sqrt(RADIUS * RADIUS - (z - AXIS_Z) ** 2);
   const arcZ = (y) => AXIS_Z + Math.sqrt(RADIUS * RADIUS - y * y);
 
   /** Every fitting of a full tunnel as boxes [x0, x1, y0, y1, z0, z1], y from the bore's centre,
@@ -59,6 +62,11 @@
       place('exit', bore, every(27 + shift, 35), (x) => ({ side: inner, box: [x - 1.4, x + 1.4, ...wall(inner, 4.5, 5.25), WALK_Z, 2.9] }));
       place('fan', bore, every(20 + shift, 40), (x) => ({ box: [x - 1.7, x + 1.7, -1.5, 1.5, 5.05, 6.15] }));
       place('sign', bore, every(35 + shift, 40), (x) => ({ box: [x - 0.08, x + 0.08, -1.7, 1.7, 4.7, 5.6] }));
+      place('camera', bore, every(30 + shift, 50), (x) => ({ side: inner, box: [x - 0.3, x + 0.3, ...wall(inner, 3.95, 4.35), 4.3, 4.6] }));
+      place('speaker', bore, every(44 + shift, 40), (x) => ({ side: -inner, box: [x - 0.25, x + 0.25, ...wall(-inner, 3.95, 4.3), 4.35, 4.7] }));
+      place('signal', bore, every(50 + shift, 80), (x) => ({ box: [x - 0.1, x + 0.1, -2.1, 2.1, 4.9, 5.4] }));
+      place('switchbox', bore, every(26.5 + shift, 25), (x) => ({ side: -inner, box: [x - 0.45, x + 0.45, ...wall(-inner, 4.72, 5.2), WALK_Z, 1.55] }));
+      for (const s of [-1, 1]) place(s > 0 ? 'marker' : 'studs', bore, every(6 + shift, 10), (x) => ({ side: s, box: [x - 0.06, x + 0.06, ...wall(s, 3.97, 4.05), WALK_Z, WALK_Z + 0.16] }));
     });
     return out;
   }
@@ -102,6 +110,7 @@
     'tunnel lining concrete': [[0.3, 0.29, 0.27], 0.35, 0.9],
     'wall panels': [[0.62, 0.64, 0.62], 0.65, 0.35],
     asphalt: [[0.035, 0.036, 0.04], 0.12, 0.95],
+    'tunnel asphalt': [[0.045, 0.045, 0.047], 0.12, 0.9],
     'road paint': [[0.7, 0.7, 0.66], 0.6, 0.7],
     'walkway concrete': [[0.24, 0.24, 0.23], 0.3, 0.9],
     'portal concrete': [[0.36, 0.34, 0.31], 0.35, 0.9],
@@ -117,6 +126,15 @@
     'exit sign': [[0.05, 0.5, 0.2], 0.6, 0.4, { emissive: [0.05, 0.75, 0.3], retroreflective_gain: 40 }],
     'signs blue sheeting': [[0.02, 0.09, 0.42], 0.5, 0.4, { retroreflective_gain: 60 }],
     'signs white sheeting': [[0.8, 0.8, 0.8], 0.7, 0.4, { retroreflective_gain: 60 }],
+    'letters lit': [[0.8, 0.8, 0.76], 0.6, 0.4, { emissive: [0.75, 0.72, 0.62] }],
+    'signs amber': [[0.9, 0.42, 0.03], 0.6, 0.4, { emissive: [1, 0.45, 0.03] }],
+    'signal green': [[0.05, 0.6, 0.2], 0.5, 0.4, { emissive: [0.08, 1, 0.35] }],
+    'marker lens': [[0.9, 0.55, 0.1], 0.7, 0.3, { emissive: [1, 0.5, 0.06], retroreflective_gain: 40 }],
+    'pipe red enamel': [[0.35, 0.03, 0.025], 0.35, 0.4],
+    'pipe galvanised': [[0.42, 0.44, 0.45], 0.5, 0.4],
+    'cable rubber': [[0.018, 0.018, 0.02], 0.08, 0.8],
+    'kerb nose paint': [[0.62, 0.5, 0.08], 0.55, 0.7],
+    'extinguisher red enamel': [[0.5, 0.02, 0.02], 0.4, 0.3],
     'plaster pale': [[0.5, 0.46, 0.38], 0.55, 0.9],
     'plaster grey': [[0.3, 0.32, 0.34], 0.45, 0.9],
     'window glazing': [[0.04, 0.07, 0.09], 0.1, 0.1],
@@ -165,6 +183,32 @@
     post(name, x, y, r, z0, z1, n = 10) {
       this.tube(name, r, n, (u, v, t) => [x + u, y + v, z0 + t * (z1 - z0)]);
     }
+    /** A closed profile [[x, radius]...] turned about the line along x through (y, z). */
+    turned(name, x, y, z, profile, n = 20) {
+      let area = 0;
+      profile.forEach(([a, p], k) => { const [b, q] = profile[(k + 1) % profile.length]; area += a * q - b * p; });
+      const at = ([d, r], k) => { const a = (2 * Math.PI * k) / n; return [x + d, y + r * Math.cos(a), z + r * Math.sin(a)]; };
+      profile.forEach((a, i) => {
+        const b = profile[(i + 1) % profile.length];
+        for (let k = 0; k < n; k++) {
+          const c = [at(a, k), at(b, k), at(b, k + 1), at(a, k + 1)];
+          this.face(name, ...(area < 0 ? c.reverse() : c));
+        }
+      });
+    }
+    /** A profile [[y, z]...], counterclockwise, from portal to portal: the same all along. */
+    run(name, profile) {
+      const step = 8;
+      for (let x = 0; x < LENGTH; x += step) {
+        profile.forEach(([a, p], k) => {
+          const [b, q] = profile[(k + 1) % profile.length];
+          this.face(name, [x, a, p], [x, b, q], [x + step, b, q], [x + step, a, p]);
+        });
+      }
+    }
+    runTube(name, y, z, r, n = 8) {
+      this.run(name, Array.from({ length: n }, (_, k) => [y + r * Math.cos((2 * Math.PI * k) / n), z + r * Math.sin((2 * Math.PI * k) / n)]));
+    }
     /** A tree's crown: a rough ball. */
     crown(name, x, y, z, r, rand) {
       const [rows, columns] = [5, 9];
@@ -195,6 +239,30 @@
     }
   }
 
+  // Letters of 5 by 7 dots, a row a number.
+  const LETTERS = {
+    0: [14, 17, 19, 21, 25, 17, 14], 1: [4, 12, 4, 4, 4, 4, 14], 2: [14, 17, 1, 2, 4, 8, 31], 3: [31, 2, 4, 2, 1, 17, 14], 4: [2, 6, 10, 18, 31, 2, 2],
+    5: [31, 16, 30, 1, 1, 17, 14], 6: [6, 8, 16, 30, 17, 17, 14], 7: [31, 1, 2, 4, 8, 8, 8], 8: [14, 17, 17, 14, 17, 17, 14], 9: [14, 17, 17, 15, 1, 2, 12],
+    E: [31, 16, 16, 30, 16, 16, 31], F: [31, 16, 16, 30, 16, 16, 16], I: [14, 4, 4, 4, 4, 4, 14], L: [16, 16, 16, 16, 16, 16, 31], N: [17, 25, 21, 19, 17, 17, 17],
+    O: [14, 17, 17, 17, 17, 17, 14], R: [30, 17, 17, 30, 20, 18, 17], S: [15, 16, 16, 14, 1, 1, 30], T: [31, 4, 4, 4, 4, 4, 4], U: [17, 17, 17, 17, 17, 17, 14],
+    X: [17, 17, 10, 4, 10, 17, 17], m: [0, 0, 26, 21, 21, 21, 21], '>': [4, 2, 31, 31, 31, 2, 4], ' ': [0, 0, 0, 0, 0, 0, 0],
+  };
+  /** Text as rectangles [u0, u1, v0, v1], letters `high`, its middle at (0, 0), u to the reader's right. */
+  function text(line, high) {
+    const d = high / 7;
+    const half = ((6 * line.length - 1) * d) / 2;
+    const out = [];
+    [...line].forEach((letter, i) => LETTERS[letter].forEach((bits, row) => {
+      for (let c = 0; c < 5; c++) {
+        if (!(bits & (16 >> c)) || (c > 0 && bits & (32 >> c))) continue;
+        let n = 1;
+        while (c + n < 5 && bits & (16 >> (c + n))) n += 1;
+        out.push([(6 * i + c) * d - half, (6 * i + c + n) * d - half, high / 2 - (row + 1) * d, high / 2 - row * d]);
+      }
+    }));
+    return out;
+  }
+
   /** The lining's arc from the right side's foot over the crown to the left's, as [y, z]. */
   function arc(segments) {
     const a0 = Math.asin(-AXIS_Z / RADIUS);
@@ -203,7 +271,7 @@
   }
 
   function boreMesh(m, c) {
-    const curve = arc(28);
+    const curve = arc(40);
     const step = 8;
     for (let x = 0; x < LENGTH; x += step) {
       const x1 = x + step;
@@ -213,11 +281,33 @@
         m.face(Math.max(za, zb) < 3.2 ? 'wall panels' : 'tunnel lining concrete',
           [x, c + ya, za], [x1, c + ya, za], [x1, c + yb, zb], [x, c + yb, zb]);
       }
-      m.face('asphalt', [x, c - HALF, 0], [x1, c - HALF, 0], [x1, c + HALF, 0], [x, c + HALF, 0]);
+      m.face('tunnel asphalt', [x, c - HALF, 0], [x1, c - HALF, 0], [x1, c + HALF, 0], [x, c + HALF, 0]);
     }
     for (const s of [-1, 1]) {
       const [a, b] = s > 0 ? [HALF - WALK, HALF + 0.12] : [-HALF - 0.12, -HALF + WALK];
       for (let x = 0; x < LENGTH; x += step) m.box('walkway concrete', x, x + step, c + a, c + b, 0, WALK_Z);
+      // The same all along: the kerb's painted nose, the gutter, a ledge over the panels, a handrail.
+      const side = (list) => (s > 0 ? list.map(([y, z]) => [c + y, z]) : list.map(([y, z]) => [c - y, z]).reverse());
+      const edge = HALF - WALK;
+      m.run('kerb nose paint', side([[edge - 0.012, 0.13], [edge + 0.1, 0.13], [edge + 0.1, WALK_Z + 0.008], [edge + 0.012, WALK_Z + 0.008], [edge - 0.012, WALK_Z - 0.02]]));
+      m.run('steel dark', side([[edge - 0.26, 0.0], [edge - 0.06, 0.0], [edge - 0.06, 0.008], [edge - 0.26, 0.008]]));
+      m.run('pipe galvanised', side([[4.86, 3.16], [5.0, 3.16], [5.0, 3.2], [4.86, 3.2]]));
+      m.runTube('pipe galvanised', c + s * 5.06, 1.15, 0.025);
+      const inner = c ? -1 : 1;
+      if (s === inner) {
+        // The fire main, and the drain beside it.
+        m.runTube('pipe red enamel', c + s * 4.58, 3.72, 0.09, 12);
+        m.runTube('pipe galvanised', c + s * 4.46, 3.98, 0.05, 10);
+      } else {
+        // The cable trays, open at the top, and what lies in them.
+        for (const [y, z, cables] of [[4.42, 3.6, [0.045, 0.045, 0.03, 0.055]], [4.17, 3.98, [0.03, 0.03, 0.045]]]) {
+          m.run('pipe galvanised', side([[y, z], [y + 0.36, z], [y + 0.36, z + 0.1], [y + 0.35, z + 0.1], [y + 0.35, z + 0.01], [y + 0.01, z + 0.01], [y + 0.01, z + 0.1], [y, z + 0.1]]));
+          cables.forEach((radius, k) => m.runTube('cable rubber', c + s * (y + 0.06 + 0.085 * k), z + 0.012 + radius, radius));
+        }
+      }
+      // The lamps' conduit, and the radio cable near the crown.
+      m.runTube('pipe galvanised', c + s * 2.96, arcZ(2.96) - 0.035, 0.02, 6);
+      m.runTube('cable rubber', c + s * 0.9, arcZ(0.9) - 0.07, 0.022, 6);
       m.face('road paint', ...[[0, 3.55], [LENGTH, 3.55], [LENGTH, 3.7], [0, 3.7]].map(([x, y]) => [x, c + (s > 0 ? y : y - 7.25), 0.006]));
     }
     for (let x = 2; x < LENGTH - 4; x += 10) m.face('road paint', [x, c - 0.07, 0.006], [x + 5, c - 0.07, 0.006], [x + 5, c + 0.07, 0.006], [x, c + 0.07, 0.006]);
@@ -255,6 +345,18 @@
         side(b, a);
       }
     });
+    // The tunnel's name over each mouth, the height it lets through, and black and yellow at the feet.
+    BORES.forEach((c) => {
+      const plate = (name, a, b, u, v, d) => m.box(name, Math.min(x, x + out * d), Math.max(x, x + out * d), c + a, c + b, u, v);
+      plate('steel dark', -2.3, 2.3, 7.75, 8.6, 0.06);
+      for (const [p, q, v0, v1] of text('RNE TUNNEL', 0.42)) plate('letters lit', ...[out * p, out * q].sort((g, h) => g - h), 8.17 + v0, 8.17 + v1, 0.075);
+      for (const s of [-1, 1]) {
+        for (let k = 0; k < 6; k++) plate(k % 2 ? 'steel dark' : 'kerb nose paint', ...(s > 0 ? [HALF + 0.72, HALF + 0.95] : [-HALF - 0.95, -HALF - 0.72]), 0.3 * k, 0.3 * k + 0.3, 0.03);
+        // Floodlights on the coping.
+        m.box('steel dark', ...[x + out * 0.4, x + out * 0.75].sort((g, h) => g - h), c + s * 3 - 0.2, c + s * 3 + 0.2, PORTAL_Z + 0.4, PORTAL_Z + 0.62);
+        m.box('lamp diffuser', ...[x + out * 0.75, x + out * 0.765].sort((g, h) => g - h), c + s * 3 - 0.17, c + s * 3 + 0.17, PORTAL_Z + 0.43, PORTAL_Z + 0.59);
+      }
+    });
     // The coping, and wing walls holding the hill.
     m.box('barrier concrete', x + Math.min(0, out * 0.35) - 0.25, x + Math.max(0, out * 0.35) + 0.25, Y0 - 0.2, Y1 + 0.2, PORTAL_Z, PORTAL_Z + 0.35);
     for (const [y, s] of [[Y0, -1], [Y1, 1]]) {
@@ -268,51 +370,160 @@
     const c = BORES[f.bore];
     const [x0, x1, y0, y1, z0, z1] = f.box;
     const box = (name, a, b, p, q, u, v) => m.box(name, a, b, c + p, c + q, u, v);
+    // Text on a face across the road, read by who drives in the bore, or on a side wall.
+    const across = (name, line, high, x, y, z, d) => {
+      const right = f.bore ? 1 : -1;
+      for (const [p, q, v0, v1] of text(line, high)) box(name, x - d, x + d, ...[y + right * p, y + right * q].sort((g, h) => g - h), z + v0, z + v1);
+    };
+    const along = (name, line, high, x, y, z, d) => {
+      const right = f.side;  // from the road, the right hand is +x on the left wall
+      for (const [p, q, v0, v1] of text(line, high)) box(name, ...[x + right * p, x + right * q].sort((g, h) => g - h), y - d, y + d, z + v0, z + v1);
+    };
+    const s = f.side;
+    // From the front of what stands at the wall: `deep(a, b)` is from a to b behind it.
+    const front = s > 0 ? y0 : y1;
+    const deep = (a, b) => (s > 0 ? [front + a, front + b] : [front - b, front - a]);
+    const mid = (x0 + x1) / 2;
     if (f.kind === 'lamp') {
-      box('lamp diffuser', x0 + 0.04, x1 - 0.04, y0 + 0.03, y1 - 0.03, z0, z0 + 0.04);
-      box('steel grey', x0, x1, y0, y1, z0 + 0.04, z1);
       const y = (y0 + y1) / 2;
-      for (const x of [x0 + 0.25, x1 - 0.25]) box('steel dark', x - 0.03, x + 0.03, y - 0.03, y + 0.03, z1, arcZ(y) + 0.05);
+      // The housing with sloped sides, the glass in its frame, a fin along the back, the hangers.
+      const body = [[y - 0.13, z0 + 0.02], [y + 0.13, z0 + 0.02], [y + 0.17, z0 + 0.06], [y + 0.12, z1], [y - 0.12, z1], [y - 0.17, z0 + 0.06]];
+      m.prism('steel grey', body, (u, v, t) => [x0 + t * (x1 - x0), c + u, v]);
+      box('lamp diffuser', x0 + 0.05, x1 - 0.05, y - 0.115, y + 0.115, z0, z0 + 0.03);
+      for (const x of [x0 + 0.43, x1 - 0.43]) box('steel dark', x - 0.012, x + 0.012, y - 0.12, y + 0.12, z0 - 0.006, z0 + 0.025);
+      for (const x of [x0 + 0.25, x1 - 0.25]) {
+        box('steel dark', x - 0.02, x + 0.02, y - 0.09, y - 0.07, z1 - 0.01, arcZ(y) + 0.05);
+        box('steel dark', x - 0.02, x + 0.02, y + 0.07, y + 0.09, z1 - 0.01, arcZ(y) + 0.05);
+      }
+      box('cable rubber', mid - 0.012, mid + 0.012, ...(y > 0 ? [y + 0.05, y + 0.28] : [y - 0.28, y - 0.05]), z1 + 0.01, z1 + 0.034);
     } else if (f.kind === 'fan') {
+      const z = (z0 + z1) / 2;
+      const R = (z1 - z0) / 2;
       for (const y of [-0.85, 0.85]) {
-        const z = (z0 + z1) / 2;
-        const r = (z1 - z0) / 2;
-        const ring = (r0, a, b, name) => m.tube(name, r0, 18, (u, v, t) => [a + t * (b - a), c + y + u, z + v]);
-        ring(r, x0 + 0.45, x1 - 0.45, 'steel grey');
-        ring(r * 0.86, x0, x1, 'steel grey');
-        ring(r * 0.3, x0 - 0.12, x1 + 0.12, 'steel dark');
-        for (const x of [x0 + 0.8, x1 - 0.8]) box('steel dark', x - 0.05, x + 0.05, y - 0.05, y + 0.05, z1 - 0.03, arcZ(y) + 0.05);
+        // The casing: silencers at both ends with rounded mouths, the fan's own drum between, and
+        // the way through it.
+        const half = (x1 - x0) / 2;
+        const outline = [[0.32, 0.98], [0.34, 0.9], [half - 0.12, 0.9], [half - 0.03, 0.96], [half, 0.93], [half, 0.86], [half - 0.1, 0.74]];
+        const loop = [...outline.map(([d, q]) => [d, q * R]), ...outline.slice().reverse().map(([d, q]) => [-d, q * R])];
+        m.turned('steel grey', mid, c + y, z, loop, 26);
+        for (const d of [-1.05, -0.62, 0.62, 1.05]) m.turned('pipe galvanised', mid + d, c + y, z, [[-0.025, 0.89 * R], [0.025, 0.89 * R], [0.025, 0.935 * R], [-0.025, 0.935 * R]], 26);
+        m.turned('steel dark', mid, c + y, z, [[-0.75, 0.001], [-0.55, 0.2 * R], [0.5, 0.26 * R], [0.62, 0.15 * R], [0.66, 0.001]], 16);
+        for (let k = 0; k < 9; k++) {
+          const at = (q, w, d) => { const g = (2 * Math.PI * k) / 9 + w; return [mid + d, c + y + q * R * Math.cos(g), z + q * R * Math.sin(g)]; };
+          const blade = [at(0.22, -0.2, -0.07), at(0.72, -0.12, -0.05), at(0.72, 0.12, 0.05), at(0.22, 0.2, 0.07)];
+          m.face('pipe galvanised', ...blade);
+          m.face('pipe galvanised', ...blade.slice().reverse());
+        }
+        // The guards over the mouths.
+        for (const d of [-half + 0.05, half - 0.05]) for (const q of [0.3, 0.52, 0.74]) m.turned('steel dark', mid + d, c + y, z, [[-0.008, (q - 0.02) * R], [0.008, (q - 0.02) * R], [0.008, q * R], [-0.008, q * R]], 20);
+        box('steel grey', mid - 0.2, mid + 0.2, ...(y > 0 ? [y + 0.86 * R, y + 1.1 * R] : [y - 1.1 * R, y - 0.86 * R]), z - 0.12, z + 0.12);
+        for (const x of [mid - 0.9, mid + 0.9]) {
+          for (const e of [-0.3, 0.3]) box('steel dark', x - 0.03, x + 0.03, y + e - 0.02, y + e + 0.02, z + 0.8 * R, arcZ(Math.abs(y + e)) + 0.05);
+          box('steel dark', x - 0.05, x + 0.05, y - 0.36, y + 0.36, z + 0.88 * R, z + 0.96 * R);
+        }
       }
     } else if (f.kind === 'sign') {
       const lit = f.bore ? x1 : x0;  // the drivers' side
+      const d = f.bore ? 1 : -1;
       box('steel dark', x0 + 0.01, x1 - 0.01, y0, y1, z0, z1);
-      const face = (name, a, b, u, v, d) => box(name, Math.min(lit, lit + d), Math.max(lit, lit + d), a, b, u, v);
-      const d = f.bore ? 0.02 : -0.02;
-      face('signs white sheeting', y0 + 0.03, y1 - 0.03, z0 + 0.03, z1 - 0.03, d);
-      face('signs blue sheeting', y0 + 0.08, y1 - 0.08, z0 + 0.08, z1 - 0.08, 1.6 * d);
-      for (const [a, b, u] of [[-1.3, 0.1, 0.55], [-1.3, -0.3, 0.25], [0.5, 1.3, 0.4]]) face('signs white sheeting', a, b, z0 + u, z0 + u + 0.14, 2.2 * d);
-      for (const y of [y0 + 0.4, y1 - 0.4]) box('steel dark', (x0 + x1) / 2 - 0.05, (x0 + x1) / 2 + 0.05, y - 0.05, y + 0.05, z1, arcZ(y) + 0.05);
+      const face = (name, a, b, u, v, q) => box(name, Math.min(lit, lit + d * q), Math.max(lit, lit + d * q), a, b, u, v);
+      // How far it is to the way out, and the lamp that lights the sign from above.
+      face('signs white sheeting', y0 + 0.03, y1 - 0.03, z0 + 0.03, z1 - 0.03, 0.02);
+      face('signs blue sheeting', y0 + 0.07, y1 - 0.07, z0 + 0.07, z1 - 0.07, 0.03);
+      across('signs white sheeting', `EXIT ${Math.round(f.bore ? f.x : LENGTH - f.x)}m`, 0.4, lit + d * 0.034, 0, (z0 + z1) / 2, 0.008);
+      box('steel grey', ...[lit + d * 0.1, lit + d * 0.34].sort((g, h) => g - h), -1.2, 1.2, z1 + 0.06, z1 + 0.13);
+      for (const y of [y0 + 0.4, y1 - 0.4]) {
+        box('steel dark', mid - 0.05, mid + 0.05, y - 0.05, y + 0.05, z1, arcZ(y) + 0.05);
+        box('steel dark', ...[mid, lit + d * 0.3].sort((g, h) => g - h), y - 0.02, y + 0.02, z1 + 0.08, z1 + 0.11);
+      }
+    } else if (f.kind === 'signal') {
+      // A head over either lane, a green arrow lit in it, on a beam.
+      const lit = f.bore ? x1 : x0;
+      for (const y of [-LANE, LANE]) {
+        box('steel dark', x0, x1, y - 0.33, y + 0.33, z0, z1);
+        // The arrow points down at the lane.
+        const at = lit + (f.bore ? 0.004 : -0.004);
+        for (const [a, b, u, v] of [[-0.035, 0.035, 0.12, 0.42], [-0.07, 0.07, 0.1, 0.15], [-0.12, 0.12, 0.15, 0.2], [-0.17, 0.17, 0.2, 0.24]]) box('signal green', at - 0.008, at + 0.008, y + a, y + b, z0 + u, z0 + v);
+        box('steel grey', ...(f.bore ? [x1, x1 + 0.16] : [x0 - 0.16, x0]), y - 0.33, y + 0.33, z1 - 0.012, z1);
+        box('steel dark', mid - 0.03, mid + 0.03, y - 0.03, y + 0.03, z1, arcZ(y) + 0.05);
+      }
+      box('pipe galvanised', mid - 0.03, mid + 0.03, y0 + 0.3, y1 - 0.3, z1 - 0.1, z1 - 0.04);
     } else if (f.kind === 'cabinet') {
-      const s = f.side;
-      const front = s > 0 ? y0 : y1;
       box('cabinet red enamel', x0, x1, y0, y1, z0, z1);
-      const skin = (name, a, b, u, v, d) => box(name, a, b, Math.min(front, front - s * d), Math.max(front, front - s * d), u, v);
-      skin('steel grey', x0 + 0.08, (x0 + x1) / 2 - 0.03, z0 + 0.12, z1 - 0.1, 0.03);
-      skin('steel grey', (x0 + x1) / 2 + 0.03, x1 - 0.08, z0 + 0.12, z1 - 0.1, 0.03);
+      const skin = (name, a, b, u, v, d) => box(name, a, b, ...deep(-d, 0), u, v);
+      // The hose's door, the extinguishers behind glass, the telephone, and the lamp above.
+      skin('steel grey', x0 + 0.07, mid + 0.12, z0 + 0.1, z1 - 0.36, 0.025);
+      skin('window glazing', mid + 0.2, x1 - 0.07, z0 + 0.1, z0 + 0.72, 0.012);
+      for (const x of [mid + 0.33, x1 - 0.2]) {
+        m.post('extinguisher red enamel', x, c + (deep(0, 0)[0] - s * 0.05), 0.07, z0 + 0.13, z0 + 0.55, 12);
+        m.post('steel dark', x, c + (deep(0, 0)[0] - s * 0.05), 0.03, z0 + 0.55, z0 + 0.63, 8);
+      }
+      skin('signs white sheeting', mid + 0.2, x1 - 0.07, z0 + 0.8, z1 - 0.36, 0.015);
+      along('cabinet red enamel', 'SOS', 0.11, mid + 0.465, front - s * 0.017, z1 - 0.52, 0.004);
+      skin('signs white sheeting', x0 + 0.07, x1 - 0.07, z1 - 0.3, z1 - 0.06, 0.015);
+      along('cabinet red enamel', 'FIRE', 0.15, mid, front - s * 0.017, z1 - 0.18, 0.004);
+      skin('steel dark', mid + 0.02, mid + 0.06, z0 + 0.5, z0 + 0.72, 0.055);
       const [a, b] = s > 0 ? [4.85, 5.2] : [-5.2, -4.85];
-      box('red lamp', (x0 + x1) / 2 - 0.13, (x0 + x1) / 2 + 0.13, a, b, z1 + 0.25, z1 + 0.5);
+      box('steel grey', mid - 0.05, mid + 0.05, a, b, z1 + 0.2, z1 + 0.25);
+      box('red lamp', mid - 0.12, mid + 0.12, a, b, z1 + 0.25, z1 + 0.42);
+      box('red lamp', mid - 0.07, mid + 0.07, a + 0.04, b - 0.04, z1 + 0.42, z1 + 0.5);
+    } else if (f.kind === 'camera') {
+      const [p, q] = [Math.abs(y0 + y1) / 2 - 0.08, arcAt(4.55)];
+      const y = s * p;
+      box('steel dark', mid - 0.02, mid + 0.02, ...(s > 0 ? [p, q + 0.05] : [-q - 0.05, -p]), 4.53, 4.57);
+      box('plaster pale', x0, x1 - 0.08, y - 0.07, y + 0.07, 4.36, 4.51);
+      box('steel grey', x0 - 0.06, x1 - 0.04, y - 0.085, y + 0.085, 4.51, 4.525);
+      const nose = f.bore ? x0 : x1 - 0.08;
+      m.turned('steel dark', nose, c + y, 4.435, [[-0.03, 0.001], [0.03, 0.001], [0.03, 0.05], [-0.03, 0.05]], 14);
+    } else if (f.kind === 'speaker') {
+      const p = Math.abs(y0 + y1) / 2;
+      const y = s * p;
+      box('steel dark', mid - 0.02, mid + 0.02, ...(s > 0 ? [p, arcAt(4.53) + 0.05] : [-arcAt(4.53) - 0.05, -p]), 4.51, 4.55);
+      const d = f.bore ? 1 : -1;  // the horn faces the traffic
+      m.turned('plaster grey', mid, c + y, 4.53, [[-0.18 * d, 0.05], [0.02 * d, 0.05], [0.14 * d, 0.09], [0.24 * d, 0.17], [0.22 * d, 0.17], [0.1 * d, 0.07], [-0.1 * d, 0.001], [-0.18 * d, 0.001]], 18);
+    } else if (f.kind === 'switchbox') {
+      box('steel grey', x0, x1, y0, y1, z0 + 0.08, z1);
+      box('walkway concrete', x0 - 0.04, x1 + 0.04, ...deep(-0.04, 0.48), z0, z0 + 0.08);
+      box('pipe galvanised', x0 - 0.02, x1 + 0.02, ...deep(-0.02, 0.48), z1, z1 + 0.03);
+      for (const [a, b] of [[x0 + 0.03, mid - 0.01], [mid + 0.01, x1 - 0.03]]) {
+        box('steel grey', a, b, ...deep(-0.015, 0), z0 + 0.13, z1 - 0.05);
+        for (let k = 0; k < 4; k++) box('steel dark', a + 0.08, b - 0.08, ...deep(-0.02, 0), z0 + 0.22 + 0.035 * k, z0 + 0.238 + 0.035 * k);
+      }
+      box('steel dark', mid + 0.04, mid + 0.06, ...deep(-0.045, 0), 0.95, 1.08);
+      box('signs amber', x0 + 0.13, x0 + 0.29, ...deep(-0.019, 0), 1.18, 1.32);
+      for (const x of [mid - 0.2, mid + 0.2]) m.post('pipe galvanised', x, c + s * 4.98, 0.025, z1, 3.62, 8);
+    } else if (f.kind === 'marker' || f.kind === 'studs') {
+      box('steel dark', x0, x1, y0, y1, z0, z0 + 0.04);
+      box('plaster pale', mid - 0.025, mid + 0.025, y0 + 0.01, y1 - 0.01, z0 + 0.04, z1);
+      for (const d of [-1, 1]) box('marker lens', ...[mid + d * 0.025, mid + d * 0.034].sort((g, h) => g - h), y0 + 0.016, y1 - 0.016, z0 + 0.06, z1 - 0.015);
     } else {
-      const s = f.side;
-      const front = s > 0 ? y0 : y1;
-      const deep = (a, b) => (s > 0 ? [front + a, front + b] : [front - b, front - a]);
-      // The frame, the door set back in it, and the sign over it that faces along the road.
+      // The frame with a lit band, the double door set back in it with its bars and panes, and the
+      // signs: over it along the road, and one on the frame.
       box('exit frame', x0, x0 + 0.35, y0, y1, z0, z1);
       box('exit frame', x1 - 0.35, x1, y0, y1, z0, z1);
       box('exit frame', x0 + 0.35, x1 - 0.35, y0, y1, z1 - 0.45, z1);
+      for (const [a, b] of [[x0 + 0.29, x0 + 0.33], [x1 - 0.33, x1 - 0.29]]) box('signal green', a, b, ...deep(-0.012, 0), z0 + 0.1, z1 - 0.42);
+      box('signal green', x0 + 0.29, x1 - 0.29, ...deep(-0.012, 0), z1 - 0.42, z1 - 0.38);
       box('exit door', x0 + 0.35, x1 - 0.35, ...deep(0.3, 0.38), z0, z1 - 0.45);
-      box('steel dark', x1 - 0.65, x1 - 0.5, ...deep(0.24, 0.3), 1.2, 1.3);
-      box('exit sign', (x0 + x1) / 2 - 0.07, (x0 + x1) / 2 + 0.07, ...deep(-0.55, 0.35), z1 + 0.15, z1 + 0.65);
-      box('steel dark', (x0 + x1) / 2 - 0.04, (x0 + x1) / 2 + 0.04, ...deep(0.3, 0.7), z1 + 0.35, z1 + 0.45);
+      box('steel dark', mid - 0.008, mid + 0.008, ...deep(0.295, 0.3), z0, z1 - 0.45);
+      for (const e of [-1, 1]) {
+        const range = (a, b) => (e > 0 ? [mid + a, mid + b] : [mid - b, mid - a]);
+        box('window glazing', ...range(0.28, 0.72), ...deep(0.293, 0.3), 1.5, 2.15);
+        box('steel dark', ...range(0.1, 0.92), ...deep(0.2, 0.235), 1.2, 1.25);
+        for (const a of [0.12, 0.86]) box('steel dark', ...range(a, a + 0.04), ...deep(0.22, 0.3), 1.19, 1.26);
+        box('steel grey', ...range(0.06, 0.96), ...deep(0.292, 0.3), z0 + 0.04, z0 + 0.26);
+      }
+      box('walkway concrete', x0 + 0.35, x1 - 0.35, ...deep(0, 0.3), z0, z0 + 0.03);
+      along('signs white sheeting', 'EXIT', 0.24, mid, front - s * 0.006, z1 - 0.2, 0.006);
+      box('exit sign', mid - 0.07, mid + 0.07, ...deep(-0.55, 0.35), z1 + 0.15, z1 + 0.65);
+      for (const d of [-1, 1]) {
+        const y = s * (Math.abs(front) - 0.1);
+        for (const [p, q, v0, v1] of text('EXIT', 0.2)) {
+          const right = d;  // seen from +x the right hand is +y, from -x it is -y
+          box('exit frame', ...[mid + d * 0.07, mid + d * 0.078].sort((g, h) => g - h), ...[y + right * p, y + right * q].sort((g, h) => g - h), z1 + 0.4 + v0, z1 + 0.4 + v1);
+        }
+      }
+      box('steel dark', mid - 0.04, mid + 0.04, ...deep(0.3, 0.7), z1 + 0.35, z1 + 0.45);
     }
   }
 

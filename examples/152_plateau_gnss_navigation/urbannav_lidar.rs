@@ -554,7 +554,8 @@ fn measuring_config() -> rne_slam::PointCloudMatchConfig {
 /// Whether the robot's localizer would use the match: the inlier floor of
 /// [`lidar3d::match_config`] and [`lidar3d::acceptable`].
 fn usable(m: &PointCloudMatch) -> bool {
-    m.inlier_fraction >= lidar3d::match_config().min_inlier_fraction && lidar3d::acceptable(m)
+    m.inlier_fraction >= lidar3d::match_config().min_inlier_fraction
+        && lidar3d::acceptable(m, lidar3d::MIN_FIT)
 }
 
 /// Lowest elevation of the beams the mounting is fitted on, radians: above

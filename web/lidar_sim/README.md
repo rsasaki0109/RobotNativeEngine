@@ -94,7 +94,7 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   reflections, and a gloss for each material of the bundled models, by its name.
 - `surface.js`: the grain of the surfaces, by the materials' names: asphalt, stained concrete,
   grass, leaves, worn paint. Noise in the shaders: no file, no triangle more, and nothing the
-  LiDAR sees.
+  LiDAR sees. The light of the tunnel's lamps is reckoned there too, from those that are there.
 - `batch.js`: puts a bundled model's meshes together by material and 40 m square before it is
   drawn. The same picture with 55 to 310 draw calls instead of 66 to 1760, from eight viewpoints
   in the four models.
@@ -126,8 +126,9 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
 ## The road tunnel
 
 Two straight bores of 160 m, out through one and back through the other, with a yard to turn in at
-either end. **Tunnel fittings** sets how many of the 110 lamps, jet fans, signs, hydrant cabinets
-and emergency exits are there, from none to all.
+either end. **Tunnel fittings** sets how many of the 198 lamps, jet fans, signs, hydrant cabinets,
+emergency exits, cameras, loudspeakers, lane signals, switch boxes and kerb markers are there, from
+none to all.
 
 A tunnel is the textbook hard place for LiDAR SLAM. The lining is the same all along, so a scan
 gives the height, the distance to the walls and the heading, but not how far in the platform is.
@@ -139,17 +140,22 @@ the first bore; on the way back it slips the other way, so part of it cancels:
 
 | Fittings | Largest odometry error on the first lap | Odometry ATE / final | SLAM ATE / final |
 |---|---|---|---|
-| 100 % | 0.9 m | 0.37 / 1.11 m | 0.23 / 0.18 m, 8 loops |
-| 100 %, 8 cars | 2.2 m | 1.34 / 1.37 m | 1.13 / 0.73 m, 8 loops |
-| 50 % | 16 m | 8.0 / 2.6 m | 8.0 / 2.9 m, 7 loops |
-| none | 124 m | 39 / 50 m | 39 / 50 m, 4 loops |
+| 100 % | 1.2 m | 0.51 / 1.14 m | 0.35 / 0.12 m, 6 loops |
+| 100 %, 8 cars | 1.0 m | 0.93 / 3.09 m | 0.82 / 2.70 m, 6 loops |
+| 50 % | 9.1 m | 8.7 / 22 m | 8.6 / 22 m, 6 loops |
+| none | 89 m | 41 / 1.3 m | 41 / 1.3 m, 5 loops |
 
-Over the first lap at seeds 1 to 3, the largest error was 0.8 to 1.0 m with all fittings, 1.2 to
-2.2 m with 8 cars as well, 9 to 16 m with half the fittings and 83 to 124 m with none. The loops close on the second lap.
-With all or half of the fittings each one joined two places within a few metres of each other. In
-the bare tunnel they joined places up to 87 m apart: there is nothing to tell them by. The cars,
-which overtake and so move along the one direction that is hard to tell, cost more here than in
-the other scenes: the SLAM's ATE over the two laps was 1.0 to 1.3 m with 8 of them (seeds 1 to 3).
+The small final error of the bare tunnel is luck, slips one way and the other that cancelled: look at
+the ATE. Over the first lap at seeds 1 to 3, the largest error was 0.8 to 1.2 m with all fittings, 1.0
+to 1.4 m with 8 cars as well, 6.7 to 9.1 m with half the fittings and 82 to 98 m with none. The loops
+close on the second lap. With all of the fittings each one joined two places within about 4 m of
+each other. With half of them one joined places 29 m apart, and in the bare tunnel up to 102 m:
+there is nothing to tell them by. The cars, which overtake and so move along the one direction that
+is hard to tell, can cost more here than in the other scenes: the SLAM's ATE over the two laps was
+0.36 to 0.82 m with 8 of them (seeds 1 to 3).
+
+The pipes, cable trays, handrails, gutters and kerbs run from portal to portal without a joint, so
+they are there at any setting and tell as little as the lining.
 
 `tunnel.js` generates the detailed model on the page, so there is no file to load and it follows
 the slider. The fittings come in a fixed order, spread over the length: a higher setting has the

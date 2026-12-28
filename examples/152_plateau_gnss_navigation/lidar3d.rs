@@ -967,8 +967,13 @@ pub(crate) fn match_config() -> PointCloudMatchConfig {
 const UNCONSTRAINED_VARIANCE_M2: f64 = 25.0;
 
 /// The share of the scan that must lie on mapped surfaces (within twice
-/// the Huber threshold, 0.2 m) for a match to be used.
-const MIN_FIT: f64 = 0.6;
+/// the Huber threshold, 0.2 m) for a match to place the robot.
+pub(crate) const MIN_FIT: f64 = 0.6;
+
+/// The share it needs to track a placed robot: the crowd on the scramble
+/// crossing holds good matches at 0.6, and a second without one was enough for
+/// a wrong RTK fix 0.8 m off to be fused.
+pub(crate) const MIN_FIT_TRACKING: f64 = 0.5;
 
 /// With `--leafless-map`, the share of the whole scan that must still lie
 /// on mapped surfaces.
@@ -998,30 +1003,30 @@ pub(crate) fn leafless() -> bool {
     *LEAFLESS.get_or_init(|| crate::flags::args().any(|a| a == "--leafless-map"))
 }
 
-/// Whether a match lies on the map: [`MIN_FIT`] of the scan within 0.2 m
+/// Whether a match lies on the map: `min_fit` of the scan within 0.2 m
 /// of a mapped surface; with `--leafless-map`,
 /// [`LEAFLESS_MIN_MAPPED_FIT`] of the points within a metre of one (what is
 /// mapped is where it was), and at least [`LEAFLESS_MIN_FIT_SHARE`] of the
 /// scan.
-pub(crate) fn fits(m: &PointCloudMatch) -> bool {
-    fits_on(m, leafless())
+pub(crate) fn fits(m: &PointCloudMatch, min_fit: f64) -> bool {
+    fits_on(m, min_fit, leafless())
 }
 
 /// [`fits`], with or without `--leafless-map`.
-fn fits_on(m: &PointCloudMatch, leafless: bool) -> bool {
+fn fits_on(m: &PointCloudMatch, min_fit: f64, leafless: bool) -> bool {
     if leafless {
         m.fit_fraction >= LEAFLESS_MIN_FIT_SHARE
             && m.fit_fraction >= LEAFLESS_MIN_MAPPED_FIT * m.inlier_fraction
     } else {
-        m.fit_fraction >= MIN_FIT
+        m.fit_fraction >= min_fit
     }
 }
 
 /// Whether a match is good enough to use: it lies on the map ([`fits`];
 /// the RMS residual would also count people next to walls), and something
 /// in it pins the position in at least one horizontal direction.
-pub(crate) fn acceptable(m: &PointCloudMatch) -> bool {
-    fits(m) && pins(m)
+pub(crate) fn acceptable(m: &PointCloudMatch, min_fit: f64) -> bool {
+    fits(m, min_fit) && pins(m)
 }
 
 /// Whether something in a match pins the position in at least one
@@ -1040,8 +1045,8 @@ fn pins(m: &PointCloudMatch) -> bool {
 /// than one that moves it: rain and shrubs over the mapped ground lower the
 /// share of points that fit, and a wrong fit near the seed costs little.
 /// Relocalizing ([`search`]) still asks for [`acceptable`].
-pub(crate) fn acceptable_from(m: &PointCloudMatch, seed: Pose2d) -> bool {
-    acceptable(m) || (leafless() && tracks(m, seed))
+pub(crate) fn acceptable_from(m: &PointCloudMatch, seed: Pose2d, min_fit: f64) -> bool {
+    acceptable(m, min_fit) || (leafless() && tracks(m, seed))
 }
 
 /// `--match-spread [auto]`: a tracking match counts only if matches
@@ -1201,7 +1206,10 @@ pub(crate) fn search(
             // search (it fits some other street).
             let inside =
                 (m.pose.x_m - around.x_m).hypot(m.pose.y_m - around.y_m) <= window_m * 1.5 + 1.0;
-            if inside && acceptable(&m) && best.is_none_or(|b| m.fit_fraction > b.fit_fraction) {
+            if inside
+                && acceptable(&m, MIN_FIT)
+                && best.is_none_or(|b| m.fit_fraction > b.fit_fraction)
+            {
                 best = Some(m);
             }
         }
@@ -1413,15 +1421,15 @@ mod tests {
     fn a_leafless_map_judges_the_fit_on_what_found_it() {
         // Buildings are a third of the scan and fit; the leaves find no map.
         let buildings = matched(0.3, 0.35);
-        assert!(!fits_on(&buildings, false));
-        assert!(fits_on(&buildings, true));
+        assert!(!fits_on(&buildings, MIN_FIT, false));
+        assert!(fits_on(&buildings, MIN_FIT, true));
         // Shrubs over the mapped ground: within a metre of it, not on it.
-        assert!(fits_on(&matched(0.33, 0.58), true));
+        assert!(fits_on(&matched(0.33, 0.58), MIN_FIT, true));
         // Grown leaves a little off the map count against the fit.
-        assert!(!fits_on(&matched(0.3, 0.9), true));
+        assert!(!fits_on(&matched(0.3, 0.9), MIN_FIT, true));
         // Too little of the scan on the map at all.
-        assert!(!fits_on(&matched(0.1, 0.12), true));
-        assert!(fits_on(&matched(0.7, 0.9), false));
+        assert!(!fits_on(&matched(0.1, 0.12), MIN_FIT, true));
+        assert!(fits_on(&matched(0.7, 0.9), MIN_FIT, false));
     }
 
     #[test]
@@ -1429,7 +1437,7 @@ mod tests {
         // Rain over shrubs: a quarter of the scan fits, under half of what
         // found the map.
         let rain = matched(0.25, 0.6);
-        assert!(!fits_on(&rain, true));
+        assert!(!fits_on(&rain, MIN_FIT, true));
         assert!(tracks(&rain, Pose2d::new(0.1, -0.2, 0.0)));
         // The same match a metre from where the odometry seeded it.
         assert!(!tracks(&rain, Pose2d::new(1.0, 0.0, 0.0)));

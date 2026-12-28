@@ -381,22 +381,23 @@ mod tests {
     }
 
     #[test]
-    fn cells_outside_the_grid_have_no_probability() {
-        let grid = grid();
-        for (x, y) in [(-1, 0), (0, -1), (10, 0), (0, 10), (-1, -1)] {
-            let coord = GridCoord { x, y };
-            assert_eq!(grid.probability(coord), None);
-            assert!(!grid.is_occupied(coord));
-            assert!(!grid.is_free(coord));
-        }
-    }
-
-    #[test]
     fn world_grid_round_trip() {
         let grid = OccupancyGrid::new(10, 10, 0.5, Pose2d::new(-2.0, -2.0, 0.0)).unwrap();
         let coord = GridCoord { x: 4, y: 6 };
         let world = grid.grid_to_world(coord);
         assert_eq!(grid.world_to_grid(world), Some(coord));
+    }
+
+    #[test]
+    fn cells_outside_the_grid_have_no_probability() {
+        let grid = grid();
+        for (x, y) in [(-1, 0), (0, -1), (10, 9), (0, 10), (-1, -1)] {
+            let coord = GridCoord { x, y };
+            assert_eq!(grid.probability(coord), None);
+            assert!(!grid.is_known(coord));
+            assert!(!grid.is_occupied(coord));
+            assert!(!grid.is_free(coord));
+        }
     }
 
     #[test]

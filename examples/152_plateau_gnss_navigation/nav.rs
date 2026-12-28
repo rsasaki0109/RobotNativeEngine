@@ -352,6 +352,13 @@ impl Localizer {
         }
         let dead_reckoning =
             matches!(self, Self::Hybrid(h) if h.source() == LocalizationSource::DeadReckoning);
+        // While tracking, the localizer gates each match against the estimate.
+        let min_fit = if matches!(self, Self::Hybrid(h) if h.source() == LocalizationSource::Lidar)
+        {
+            lidar3d::MIN_FIT_TRACKING
+        } else {
+            lidar3d::MIN_FIT
+        };
         let mut global = None;
         if dead_reckoning && !*localized && t - *last_global_s >= GLOBAL_SEARCH_PERIOD_S {
             if let Some(loc) = lidarloc.as_mut() {
@@ -381,8 +388,8 @@ impl Localizer {
             });
             *open_ground = m
                 .as_ref()
-                .is_some_and(|m| lidar3d::fits(m) && !lidar3d::acceptable(m));
-            m.filter(|m| lidar3d::acceptable_from(m, pose))
+                .is_some_and(|m| lidar3d::fits(m, min_fit) && !lidar3d::acceptable(m, min_fit));
+            m.filter(|m| lidar3d::acceptable_from(m, pose, min_fit))
         };
         match self {
             Self::Hybrid(h) => match h.source() {
@@ -2195,8 +2202,8 @@ impl Driver {
             report.signal_wait_s += DT_S;
             command.linear_m_s = 0.0;
         }
-        if let Some(avoider) = &self.avoider {
-            command = avoider.command(command, estimate);
+        if let Some(avoider) = &mut self.avoider {
+            command = avoider.command(command, estimate, DT_S);
         }
         Some(
             self.safety

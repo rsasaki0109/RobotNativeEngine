@@ -160,19 +160,19 @@ scene from Project PLATEAU's LOD2 model of Tokyo
 Station and Nishi-Shinjuku from the official archive with range requests)
 and runs the same robot there. QZSS roughly quadruples the share of
 street points that see eight or more satellites. The robot walks both
-routes (750 m and 960 m) with a position RMSE of 0.18 m and 1.27 m with
-the hybrid arbiter, 0.30 m and 0.45 m with the factor graph.
+routes (along the road, 750 m and 960 m) with a position RMSE of 0.09 m and
+0.18 m with the hybrid arbiter, 0.03 m and 0.39 m with the factor graph.
 `--conditions --seeds 3` adds 60 pedestrians on the sidewalks (LiDAR
 returns and GNSS occluders), rain (LiDAR dropouts, noise and drop returns;
-wet, stronger reflectors) and glass curtain walls from 20 m: the factor
-graph reaches the goal in all 24 runs (RMSE median at most 2.1 m), the
-hybrid in 23. The hybrid needs three options for that: LiDAR returns in
+wet, stronger reflectors) and glass curtain walls from 20 m: both reach
+the goal in all 24 runs (RMSE median at most 0.26 m with the hybrid, 0.39 m
+with the factor graph). The hybrid needs three options for that: LiDAR returns in
 the map's free space (pedestrians) are dropped, scan matches are gated, and
 a run of RTK fixes that agree relative to the odometry but fail the gate
-re-anchors it. Without them it failed every Nishi-Shinjuku crowd run.
+re-anchors it.
 With a 16-ring 3D LiDAR matched against a point-cloud map of the same mesh
 (`--lidar3d`, `rne_slam::PointCloudMap`), both localizers reach the goal
-in all 24 runs with an RMSE median of 0.05-0.32 m (hybrid) and under a
+in all 24 runs with an RMSE median of 0.01-0.03 m (hybrid) and under a
 centimetre (factor graph): the scan sees over the crowd to the facades,
 which pin the robot along the street where the planar slice could not.
 

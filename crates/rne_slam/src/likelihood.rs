@@ -73,6 +73,11 @@ pub struct LikelihoodField {
 
 impl LikelihoodField {
     /// Builds a likelihood field from an occupancy grid.
+    ///
+    /// The grid should hold obstacles' surfaces, as a map made with a LiDAR
+    /// does. In a grid with their insides filled in (rasterized from a city
+    /// or CAD model), a pose that puts the endpoints inside an obstacle scores
+    /// as well as the right one, so matches slide toward the walls.
     pub fn from_occupancy(
         grid: &OccupancyGrid,
         config: &LikelihoodConfig,

@@ -32,6 +32,26 @@ it takes 3 GB. The first build takes a few minutes. If you would rather not inst
 write `cargo run --release -p rne_asset_cli --` wherever this page says
 `rne-asset`.
 
+### Without Rust
+
+On Linux (x86-64, Ubuntu 22.04 or newer), take the command from a release. It is a
+29 MB download:
+
+```bash
+curl -fLO https://github.com/rsasaki0109/RobotNativeEngine/releases/download/v0.4.3/rne-0.4.3-x86_64-unknown-linux-gnu.tar.gz
+tar xzf rne-0.4.3-x86_64-unknown-linux-gnu.tar.gz
+export PATH="$PWD/rne-0.4.3-x86_64-unknown-linux-gnu/bin:$PATH"
+```
+
+On Windows, extract `rne-0.4.3-x86_64-pc-windows-msvc.zip` from the
+[same release](https://github.com/rsasaki0109/RobotNativeEngine/releases/tag/v0.4.3)
+and add its `bin` folder to `PATH`. There is no macOS build yet.
+
+That is enough for every step but the [controller](#6-write-a-controller), which is
+Rust code. Paths on this page that start with `assets/` or `examples/` are files in
+the repository, so download those you want from there.
+[Install a release](RELEASE_INSTALL.md) shows how to verify the download.
+
 ## 2. Run the starter project
 
 ```bash
@@ -193,14 +213,14 @@ gets are measured, not the ones it commanded. The full interface is in the
 
 ## 7. Train in Python
 
-`rne_py` loads the same scene files. Install it from the clone:
+`rne_py` loads the same scene files. It needs Python 3.9 or newer, but no Rust:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install ./crates/rne_py
+.venv/bin/pip install "rne_py>=0.4.3"
 ```
 
-The package on PyPI is older and cannot load scene files yet.
+To match a newer clone, build it from there instead: `.venv/bin/pip install ./crates/rne_py`.
 
 ```python
 import rne_py
@@ -225,6 +245,13 @@ drive to random goals, in about a minute and without installing anything else:
 
 ```bash
 .venv/bin/python examples/171_own_scene_rl/train.py my_sim/main.rne.scene.toml
+```
+
+Without a clone, download the script first:
+
+```bash
+curl -fLO https://raw.githubusercontent.com/rsasaki0109/RobotNativeEngine/v0.4.3/examples/171_own_scene_rl/train.py
+.venv/bin/python train.py my_sim/main.rne.scene.toml
 ```
 
 It goes from 0% to at least 90% of goals reached. For your robot and task, change
