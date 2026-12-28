@@ -133,11 +133,16 @@ pub fn lay(points: &[Vec3], here: Pose2d, known: &impl Fn(Vec3) -> Option<Known>
 type Around = ([f64; 2], [f64; 2]);
 /// After a fall it searches this far around the place of the fall, and then closer around so many
 /// of the best places that lie apart. How it turned the gyro knows well.
-const SEARCH: Around = ([3.0, 0.05], [0.12, 0.05]);
+const SEARCH: Around = ([3.0, 0.0], [0.12, 0.05]);
+/// At first it goes by one in so many of the points.
+const FEW: usize = 3;
 const PLACES: usize = 12;
 const APART_M: f64 = 0.25;
-const CLOSER: Around = ([0.1, 0.05], [0.05, 0.025]);
-const CLOSEST: Around = ([0.04, 0.02], [0.02, 0.01]);
+const CLOSER: Around = ([0.1, 0.02], [0.05, 0.02]);
+const CLOSEST: Around = ([0.04, 0.01], [0.02, 0.01]);
+/// The gyro knows how it turned: 0.02 radians off that count as so far off, in metres, and twice as
+/// many four times as much.
+const TURNED_M: f64 = 0.0005;
 /// It goes by one point for each such square of ground, in metres.
 const SEARCH_CELL_M: f64 = 0.05;
 /// Heights in it further apart than this are of a side of something, in metres.
@@ -170,6 +175,8 @@ pub struct Found {
     pub plane: [f64; 3],
     /// The share of what it saw that is on known ground there.
     pub known: f64,
+    /// How far off what it saw is there on average, in metres, and how far where it took itself to be.
+    pub off_m: [f64; 2],
 }
 
 /// Where a robot that takes itself to be at `near` is, from what it has seen all around: the place
@@ -187,37 +194,48 @@ pub fn find(
     }
     let mut offs = Vec::with_capacity(points.len());
     // How badly the points fit at a place, and how much higher the ground is there.
-    let mut fit = |at: Pose2d| {
+    let mut fit = |at: Pose2d, every: usize| {
         offs.clear();
-        offs.extend(points.iter().filter_map(|point| {
+        let points = points.iter().step_by(every);
+        let sides = sides.iter().step_by(every);
+        let count = points.len();
+        offs.extend(points.filter_map(|point| {
             let on_map = at.transform_point(Vec3::new(point.x, point.y, 0.0));
             height_m(on_map).map(|height_m| (*point, height_m - point.z))
         }));
-        if offs.len() < LEAST_KNOWN {
+        if offs.len() * every < LEAST_KNOWN {
             return None;
         }
         let plane = plane_through(&mut offs);
-        let not_known = (points.len() - offs.len()) as f64 * NOT_KNOWN_M;
+        let not_known = (count - offs.len()) as f64 * NOT_KNOWN_M;
         let off = |(point, off): &(Vec3, f64)| (off - on(plane, *point)).abs().min(MOST_OFF_M);
         let side = |point: &Vec3| {
             let on_map = at.transform_point(Vec3::new(point.x, point.y, 0.0));
             is_side(on_map).map_or(NOT_KNOWN_M, |is| if is { 0.0 } else { NO_SIDE_M })
         };
         let sum = not_known + offs.iter().map(off).sum::<f64>();
-        let known = offs.len() as f64 / points.len() as f64;
-        Some((sum + sides.iter().map(side).sum::<f64>(), at, plane, known))
+        let known = offs.len() as f64 / count as f64;
+        let all = (count + sides.len()) as f64;
+        let turned = ((at.yaw_rad - near.yaw_rad) / 0.02).powi(2) * TURNED_M;
+        Some((
+            turned + (sum + sides.map(side).sum::<f64>()) / all,
+            at,
+            plane,
+            known,
+        ))
     };
-    let mut around = |middle: Pose2d, (reach, step): Around| {
+    let mut around = |middle: Pose2d, (reach, step): Around, every: usize| {
         let mut fits = Vec::new();
         let [ways, turns] = std::array::from_fn(|i| (reach[i] / step[i]).round() as i32);
         for turn in -turns..=turns {
             for x in -ways..=ways {
                 for y in -ways..=ways {
-                    fits.extend(fit(Pose2d::new(
+                    let at = Pose2d::new(
                         middle.x_m + f64::from(x) * step[0],
                         middle.y_m + f64::from(y) * step[0],
                         middle.yaw_rad + f64::from(turn) * step[1],
-                    )));
+                    );
+                    fits.extend(fit(at, every));
                 }
             }
         }
@@ -225,21 +243,27 @@ pub fn find(
         fits
     };
     let mut places: Vec<Pose2d> = Vec::new();
-    for (_, at, ..) in around(near, SEARCH) {
+    for (_, at, ..) in around(near, SEARCH, FEW) {
         let is_other = |place: &Pose2d| (place.x_m - at.x_m).hypot(place.y_m - at.y_m) > APART_M;
         if places.len() < PLACES && places.iter().all(is_other) {
             places.push(at);
         }
     }
-    let best = places
+    let mut close = |place: Pose2d| {
+        let (_, closer, ..) = around(place, CLOSER, 1).into_iter().next()?;
+        around(closer, CLOSEST, 1).into_iter().next()
+    };
+    let here_m = close(near).map_or(MOST_OFF_M, |(off_m, ..)| off_m);
+    let (off_m, pose, plane, known) = places
         .into_iter()
-        .filter_map(|place| {
-            let (_, closer, ..) = around(place, CLOSER).into_iter().next()?;
-            around(closer, CLOSEST).into_iter().next()
-        })
+        .filter_map(close)
         .min_by(|a, b| a.0.total_cmp(&b.0))?;
-    let (_, pose, plane, known) = best;
-    Some(Found { pose, plane, known })
+    Some(Found {
+        pose,
+        plane,
+        known,
+        off_m: [off_m, here_m],
+    })
 }
 
 /// What `points` show, one point for each [`SEARCH_CELL_M`] of the ground, however many fell there:
