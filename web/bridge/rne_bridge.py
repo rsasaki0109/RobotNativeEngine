@@ -23,7 +23,8 @@ camera and the joints, and moves the arm.
 In web/legged_sim it is a gait or a navigation. A gait walks the robot: its frame() gets the joints, the IMU, the feet's
 forces and the heights of the ground around them, and returns a dict with the motors' commands. `rate_hz = 250` asks for that
 many frames a second. With `tasks = ("goto",)` it navigates: its frame() gets the LiDAR's points, the
-odometry and the goal every 0.1 s, and returns (forward, left, turn rate) for the built-in gait.
+odometry and the goal every 0.1 s, and returns (forward, left, turn rate) for the built-in gait. With
+`tasks = ("goto", "fetch")` it also gets the hand camera and the arm, and fetches things.
 
 Run as a script it answers every frame with the identity: a check of the connection.
 """

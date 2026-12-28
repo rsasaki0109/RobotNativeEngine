@@ -136,6 +136,69 @@ test('with the arm the module fetches a thing, and shows the page the arm, the t
   plain.free();
 });
 
+const fetchTask = (name) => bench.FETCH_TASKS.find((x) => x.name === name);
+
+test('fetch_nav.py fetches a thing over the bridge', { skip: !built || !haveNumpy }, async () => {
+  await withEstimator(['fetch_nav.py', '--port', '0'], async (url) => {
+    const notes = new Set();
+    const own = (name, tick) => evaluate({ task: fetchTask(name), own: true }, { url, WebSocketImpl: WebSocket, tick });
+    const run = await own('block', (s) => { if (s.arm.fetch) notes.add(s.arm.fetch.note); return true; });
+    assert.ok(run.success && run.outcome === 'finished' && run.name === 'fetch_nav' && run.goal_error_m < 0.2, JSON.stringify(run));
+    assert.ok(notes.has('bringing it') && notes.has('taking it: 4 x 4 x 4 cm'), [...notes].join('; '));
+    const nothing = await own('nothing');
+    assert.deepEqual([nothing.success, nothing.outcome, nothing.reason], [true, 'gave_up', 'nothing to take there']);
+  });
+});
+
+test('a program that fetches gets the camera and the arm, and moves it', { skip: !built || !haveNumpy }, async () => {
+  const body = `
+import numpy as np
+about, arm, depth = self.start["arm"], f.info["arm"], f.array("depth")
+camera = about["camera"]
+assert set(arm) == {"q", "hand", "sent", "gap_m", "moving", "reachable", "depth_row"}, arm.keys()
+assert (depth is None) == (arm["depth_row"] is None)
+if f.info["task"] != "fetch":
+    assert depth is None and "to" not in f.info
+    return None
+assert np.allclose(f.info["to"], [0.43, 0], atol=0.1), f.info["to"]
+self.n = getattr(self, "n", 0) + 1
+if depth is not None:
+    assert depth.shape == (camera["height"], camera["width"], 3) and 0 <= arm["depth_row"] < 50
+    assert np.isfinite(depth).any() or self.n > 18, "it sees nothing"  # folded, it does not
+    self.pictures = getattr(self, "pictures", 0) + 1
+if self.n <= 15: return {"hand": [0.45, 0.1, -0.1], "closing": 0.3, "gripper": "open", "note": "there"}
+if self.n == 16:
+    assert abs(np.array(arm["hand"]) - [0.45, 0.1, -0.1]).max() < 0.02 and arm["gap_m"] > 0.07, arm
+    assert arm["reachable"] and not arm["moving"] and self.pictures in (7, 8), (arm, self.pictures)
+    return {"hand": [2, 0, 0], "gripper": "close"}
+if self.n <= 30:
+    assert self.n != 18 or not arm["reachable"]
+    return {"arm": about["stowed"]} if self.n > 18 else {}
+assert abs(np.array(arm["q"]) - about["stowed"]).max() < 0.05 and arm["gap_m"] < 0.01, arm
+return {"status": "done"}`;
+  const code = serveCode(body);
+  code[1] = code[1].replace('class E:', 'class E:\n    tasks = ("goto", "fetch")');
+  await withEstimator(code, async (url) => {
+    // It says it is done, and the thing still lies where it was.
+    const run = await evaluate({ task: fetchTask('jar'), own: true }, { url, WebSocketImpl: WebSocket });
+    assert.deepEqual([run.outcome, run.reason, run.success], ['elsewhere', '', false], JSON.stringify(run));
+  });
+  code[1] = code[1].replace('"goto", "fetch"', '"goto",');
+  await withEstimator(code, (url) => assert.rejects(evaluate({ task: fetchTask('jar'), own: true }, { url, WebSocketImpl: WebSocket }), /does not take the task "fetch"/));
+  assert.throws(() => readReply({ seq: 0, hand: [1, 2, 3] }, 0, 'navigation'), /has hand, but its tasks have no "fetch"/);
+  assert.throws(() => readReply({ seq: 0, gripper: 'half' }, 0, 'navigation', true), /gripper is not one of open, close/);
+  assert.equal(readReply({ seq: 0, note: 'x' }, 0, 'navigation', true).note, 'x');
+});
+
+test('the evaluation of fetching goes by the truth', { skip: !built }, async () => {
+  const run = await evaluate({ task: fetchTask('block') });
+  assert.ok(run.success && run.goal_error_m < 0.2 && run.time_s < 40, JSON.stringify(run));
+  assert.deepEqual(await evaluate({ task: fetchTask('block') }), run);
+  const nothing = await evaluate({ task: fetchTask('nothing') });
+  assert.deepEqual([nothing.success, nothing.reason, nothing.goal_error_m], [true, 'not_found', null]);
+  assert.match(bench.markdown([run, nothing]), /\| block \| 1\/1 · [\d.]+ s · 0\.\d+ m · 0\.\d+ m \|/);
+});
+
 test('trot_gait.py walks up and down stairs over the bridge', { skip: !built || !haveNumpy }, async () => {
   await withEstimator(['trot_gait.py', '--port', '0'], async (url) => {
     const run = await walkOwn(url, { course: 'stairs', level: 4 }, 0.5, (s) => s.finished_s !== null || s.phase !== 'up' || s.time_s > 40);
@@ -373,7 +436,7 @@ test('every text is in Japanese too', () => {
   const inPage = [...read('index.html', 'utf8').matchAll(/data-i18n="([^"]+)"/g)].map((m) => m[1]);
   assert.ok(inPage.length > 40);
   const tasks = bench.TASKS.map((x) => (x.throws ? 'k_get_up' : x.course ? `c_${x.course}` : `k_${x.name}`));
-  tasks.push(...bench.NAV_TASKS.map((x) => `n_${x.name}`));
+  tasks.push(...bench.NAV_TASKS.map((x) => `n_${x.name}`), ...bench.FETCH_TASKS.map((x) => `p_${x.name}`));
   for (const key of tasks) assert.ok(en[key], `no English for ${key}`);
   for (const key of [...inPage, ...Object.keys(en)]) assert.ok(ja[key], `no Japanese for ${key}`);
 });

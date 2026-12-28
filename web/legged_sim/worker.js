@@ -82,7 +82,7 @@ function drop(error = '') {
   if (program) program.close();
   if (sim && link) {
     if (link.kind === 'gait') sim.setOwn(false, false);
-    else sim.setOwnNav(false);
+    else sim.setOwnNav(false, false);
   }
   tell({ error });
 }
@@ -96,7 +96,7 @@ async function connect(url) {
     if (own !== mine) return;
     mine.program.take(sim);
     Object.assign(mine, { link: mine.program, next: 0, ms: null });
-    tell({ name, kind: mine.link.kind, hz: Math.round(1 / (mine.link.steps * dt)) });
+    tell({ name, kind: mine.link.kind, fetches: mine.link.fetches, hz: Math.round(1 / (mine.link.steps * dt)) });
   } catch (error) {
     if (own === mine) drop(error.message);
   }
@@ -143,12 +143,12 @@ async function runBench(seeds, about) {
   endBench();
   const mine = bench = { link: null };
   const { url } = own;
-  const kind = own.link && own.link.kind;
+  const { kind, fetches } = own.link || {};
   if (own.program) own.program.close();
   own = { url };  // start() connects anew
   if (sim) sim.free();
   sim = null;
-  const items = LeggedSimBench.plan({ seeds, own: kind === about, tasks: LeggedSimBench.TASKS_OF[about] });
+  const items = LeggedSimBench.plan({ seeds, own: about === 'fetching' ? !!fetches : kind === about, tasks: LeggedSimBench.TASKS_OF[about] });
   try {
     for (const [index, item] of items.entries()) {
       postMessage({ type: 'bench', index, count: items.length, item: { task: item.task.name, own: item.own } });
