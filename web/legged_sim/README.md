@@ -78,8 +78,9 @@ alone (`sim/src/get_up.rs`):
    ground behind its back and turn it over in under two seconds. The poses were found by a search in the simulation.
 3. It pushes itself up, on a slope of more than 11 degrees with its feet downhill of the middle to keep the weight above them, and counts as standing when it is upright and its feet carry its weight.
 
-If that fails it tries again, over the other side. After five tries the simulator sets it on its
-feet, and the page says so.
+If that fails it tries again, over the other side. If it leaned too far as it pushed itself up, on the side of a bank, it stretches
+the legs downhill the next time, so that its body leans up to 23 degrees less than the ground. After five tries the simulator sets it on its
+feet, and the page says so. On the field that is on level ground, if there is any within 60 cm.
 
 The legs could pass through each other and through the body here, as the robot does not touch itself. So the motion was chosen
 to keep them apart: between the middle lines of two legs, or of a leg and the body's box, there are always at least 3.5 cm (a test
@@ -170,20 +171,24 @@ From the start to beyond the bank and the gully, 32 seeds each:
 
 In one of the four runs that failed it fell, in the other three it stopped 53 to 62 cm from the goal.
 
-After a fall it walks down first if it stands on a steep side, turns back to where it was heading, and searches the
+On the spot it does not turn beside a thing or an edge, where it would trip. If something within 60 cm stands higher than 12 cm, it first steps away from it.
+The LiDAR does not see an edge so near. But there the body leans to where the ground lies deep, so it steps back the other way.
+
+After a fall it walks down first if the ground leans more than 11 degrees, turns back to where it was heading, and searches the
 place at which the ground, and the sides of rocks, trees and the hedge, fit its map. How it turned the gyro knows to a degree or two, and
 the search hardly touches that: a heading 5° off costs 90 cm over the next 10 m. Where it slid to ground it never saw, there is little to go by. So
 it keeps the map from before the fall, and looks every three seconds, up to eight times, whether what it has seen since fits better elsewhere on it.
 
-This is harder than with walls. Sent there and back and pushed over twice on the way, 64 seeds for each of the three gentle ways:
+This is harder than with walls. Sent there and back and pushed over twice on the way, 128 seeds for each of the three gentle ways:
 
-| Of 192 runs | |
+| Of 384 runs | |
 | --- | --- |
-| Both places within 50 cm | 155 |
-| Both places reached by its own reckoning | 165 |
-| Distance from the place on arrival, mean · worst | 20 cm · 3.2 m |
+| Both places within 50 cm | 310 |
+| Both places reached by its own reckoning | 338 |
+| Falls without a push | 46 |
+| Distance from the place on arrival, mean · worst | 24 cm · 2.8 m |
 
-In the others it fell three times on the way to one place, mostly as it got up on the steep side of the bank or the gully, or found no way on.
+In the others it fell three times on the way to one place, mostly soon after it got up at the bank or the gully, or found no way on.
 
 ### A round, and falls
 
@@ -383,13 +388,13 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 | pushed-round | 5/5 · 104.4 s · 0.23 m · 0.10 m | 5/5 · 104.1 s · 0.18 m · 0.11 m |
 | field-8 | 5/5 · 38.2 s · 0.26 m · 0.13 m | 5/5 · 40.1 s · 0.14 m · 0.03 m |
 | field-14 | 3/5 · 38.7 s · 0.26 m · 0.11 m | 4/5 · 47.0 s · 0.15 m · 0.03 m |
-| field-20 | 1/5 · 44.2 s · 0.44 m · 0.20 m | 5/5 · 57.0 s · 0.19 m · 0.04 m |
+| field-20 | 1/5 · 44.2 s · 0.44 m · 0.20 m | 5/5 · 56.5 s · 0.19 m · 0.04 m |
 | field-fast | 3/5 · 23.8 s · 0.24 m · 0.10 m | 5/5 · 42.2 s · 0.15 m · 0.03 m |
-| pushed-field | 3/5 · 102.3 s · 0.26 m · 0.14 m | 5/5 · 104.0 s · 0.16 m · 0.29 m |
-| **All** | 95/105 · 58.1 s · 0.21 m · 0.09 m | 104/105 · 60.8 s · 0.21 m · 0.07 m |
+| pushed-field | 3/5 · 102.3 s · 0.26 m · 0.14 m | 4/5 · 104.0 s · 0.24 m · 0.28 m |
+| **All** | 95/105 · 58.1 s · 0.21 m · 0.09 m | 103/105 · 60.3 s · 0.22 m · 0.07 m |
 
 In the house there is little between the two. On the field the example falls on the steep sides, as it goes by walls and does not mind a slope: one to improve on. RNE
-fell once, on the bank. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 52 of 52 other runs with people.
+fell once, on the bank, and once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 52 of 52 other runs with people.
 
 ## Limits
 
