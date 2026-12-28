@@ -83,6 +83,17 @@ fn rise_s(by_m: f64) -> f64 {
     0.15 + 4.0 * by_m
 }
 
+/// The middle one of some places and headings, each value for itself.
+fn middle(found: &[(Vec3, f64)]) -> (Vec3, f64) {
+    let middle = |value: fn(&(Vec3, f64)) -> f64| {
+        let mut values: Vec<f64> = found.iter().map(value).collect();
+        values.sort_by(f64::total_cmp);
+        values[values.len() / 2]
+    };
+    let at = Vec3::new(middle(|f| f.0.x), middle(|f| f.0.y), middle(|f| f.0.z));
+    (at, middle(|f| f.1))
+}
+
 /// How the errand went.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum End {
@@ -201,6 +212,7 @@ impl<'a> Errand<'a> {
         self.fetch()?;
         self.meanwhile = Some(self.waiting(SHUT));
         self.close(1)?;
+        self.find_itself();
         self.open(2)?;
         let inside = Vec3::new(BAR_M + BACK_M, FLOOR_M, BESIDE_M);
         self.put(self.bars[2] + inside, Room::drawer_m(2) + OVER_M);
@@ -261,13 +273,30 @@ impl<'a> Errand<'a> {
             self.wait(0.1);
             found.extend(self.look().unit);
         }
-        let middle = |value: fn(&(Vec3, f64)) -> f64| {
-            let mut values: Vec<f64> = found.iter().map(value).collect();
-            values.sort_by(f64::total_cmp);
-            values[values.len() / 2]
-        };
-        let at = Vec3::new(middle(|f| f.0.x), 0.0, middle(|f| f.0.z));
-        Some((at, middle(|f| f.1)))
+        Some(middle(&found))
+    }
+
+    /// Looks at the shut drawers again, and reckons from where it finds itself:
+    /// shoved at work, its feet may have turned a little, which it does not
+    /// feel.
+    fn find_itself(&mut self) {
+        let mut found = Vec::new();
+        for _ in 0..FACINGS {
+            let seen = self.look();
+            let whole = seen.bars.iter().flatten();
+            let whole = whole.filter_map(|(off, across)| Some((*off, (*across)?)));
+            if let (Some((_, heading)), Some((off, across))) = (seen.unit, whole.last()) {
+                found.push((Vec3::new(off, 0.0, across), heading));
+            }
+            self.wait(0.1);
+        }
+        if found.len() < LOOKS {
+            return;
+        }
+        let (at, heading) = middle(&found);
+        let turned = Quat::from_rotation_y(heading);
+        let bar = Vec3::new(self.shut_m, 0.0, self.bars[2].z);
+        self.reframe(at - turned * bar, turned);
     }
 
     /// Looks for something, more than once if need be: the camera's holes are
@@ -396,21 +425,12 @@ impl<'a> Errand<'a> {
     fn find_roll(&mut self) -> Result<Vec3, End> {
         let first = self.try_looking(Self::look_for_roll).ok_or(End::NoRoll)?;
         self.face(first);
-        let mut seen = vec![first];
+        let mut seen = vec![(first, 0.0)];
         for _ in 0..LOOKS {
-            seen.extend(self.look_for_roll());
+            seen.extend(self.look_for_roll().map(|roll| (roll, 0.0)));
             self.wait(0.1);
         }
-        let middle = |axis: fn(&Vec3) -> f64| {
-            let mut values: Vec<f64> = seen.iter().map(axis).collect();
-            values.sort_by(f64::total_cmp);
-            values[values.len() / 2]
-        };
-        Ok(Vec3::new(
-            middle(|at| at.x),
-            middle(|at| at.y),
-            middle(|at| at.z),
-        ))
+        Ok(middle(&seen).0)
     }
 
     /// The left hand's fingertips to a place on the left of a bar, and the right hand with it if
