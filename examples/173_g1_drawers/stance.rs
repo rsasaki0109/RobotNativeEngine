@@ -14,7 +14,7 @@ use rne_wbc::{
 /// its roll, pitch and yaw in the model's sense.
 pub(crate) const BASE: usize = 6;
 /// Height of the pelvis it stands with when nothing asks otherwise.
-pub(crate) const PELVIS_M: f64 = 0.72;
+pub(crate) const PELVIS_M: f64 = 0.76;
 /// Links of the feet, and the middle and corners of a sole in their frame.
 const FEET: [&str; 2] = ["left_ankle_roll_link", "right_ankle_roll_link"];
 pub(crate) const SOLE: Vec3 = Vec3::new(0.035, 0.0, -0.035);
