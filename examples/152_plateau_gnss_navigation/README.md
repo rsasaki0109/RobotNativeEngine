@@ -101,6 +101,7 @@ UrbanNav's real drive through Shinjuku; a flag given as well keeps its own value
 | `--pass-error 0.18` | matches off by a different amount on each run | real scans, streets driven twice |
 | `--wall-error 0.42,0.3` | a localizer that allows for the first two | |
 | `--gnss-error 0.2,0` | a localizer that allows for wrong RTK fixes | [recorded runs](#an-rtk-fix-that-is-off---gnss-error) |
+| `--avoid` | a robot that goes around what its error puts in its way (`--no-avoid`: waits for it) | the runs below |
 
 `--draw K` draws other walls, another shift of the map and other changes; `--first-seed K` draws other
 noise and another error of the run's own.
@@ -110,27 +111,31 @@ one run of the same street, crowd and sensors with a perfect map (the first two 
 flags, `--standing-only` and the crowd only); RMSE / max, and the share of the time
 outside the claimed 99.7 % ellipse:
 
-| Area | Perfect map | `--realistic` | | waited for obstacles |
-|------|------|------|------|------|
-| Nishi-Shinjuku | 0.05 / 0.57 m, 3 % | 0.33 / 0.86 m, 1 % | goal | 1 s |
-| | | 0.35 / 0.74 m, 1 % | goal | 0 s |
-| | | 0.45 / 0.90 m, 3 % | goal | 656 s |
-| Shibuya | 0.03 / 0.43 m, 1 % | 1.41 / 1.87 m, 41 % | **stuck at 315 m** | 1580 s |
-| | | 0.60 / 1.52 m, 21 % | goal | 27 s |
-| | | 0.40 / 1.09 m, 3 % | goal | 3 s |
-| Central Park | 0.02 / 0.12 m, 0 % | 0.29 / 1.06 m, 4 % | goal | 0 s |
-| | | 0.37 / 0.77 m, 3 % | goal | 241 s |
-| | | 0.24 / 0.71 m, 3 % | goal | 148 s |
+| Area | Perfect map | `--realistic` | Time | `--no-avoid` | Time (waiting) |
+|------|------|------|------|------|------|
+| Nishi-Shinjuku | 0.05 / 0.57 m, 3 % | 0.33 / 0.73 m, 1 % | 1544 s | 0.33 / 0.86 m, 1 % | 1422 s (1 s) |
+| | | 0.45 / 0.96 m, 5 % | 1672 s | 0.35 / 0.74 m, 1 % | 1422 s (0 s) |
+| | | 0.35 / 0.81 m, 1 % | 1544 s | 0.45 / 0.90 m, 3 % | 2079 s (656 s) |
+| Shibuya | 0.03 / 0.43 m, 1 % | 0.35 / 0.81 m, 1 % | 982 s | 1.41 / 1.87 m, 41 % | **stuck at 315 m** (1580 s) |
+| | | 0.45 / 1.03 m, 6 % | 1059 s | 0.60 / 1.52 m, 21 % | 939 s (27 s) |
+| | | 0.36 / 0.80 m, 0 % | 1004 s | 0.40 / 1.09 m, 3 % | 910 s (3 s) |
+| Central Park | 0.02 / 0.12 m, 0 % | 0.28 / 0.94 m, 2 % | 1571 s | 0.29 / 1.06 m, 4 % | 1507 s (0 s) |
+| | | 0.26 / 0.79 m, 1 % | 1578 s | 0.37 / 0.77 m, 3 % | 1751 s (241 s) |
+| | | 0.21 / 0.96 m, 2 % | 1561 s | 0.24 / 0.71 m, 3 % | 1660 s (148 s) |
 
-So expect 0.25-0.6 m, not 0.03 m, and now and then a run like Shibuya's first: over a
-metre off, and claiming 0.57 m. The error also stops the robot: off its line by
-0.9 m, in Nishi-Shinjuku's third run, it faced something it should have passed, and
-stood there for eleven minutes until the estimate came right. It waits for what is in its
-way and does not go around it; `--avoid`, which does, has not been measured with
-these settings. The claimed ellipse is too small (it should be left 0.3 % of the time).
+So expect 0.2-0.45 m, not 0.03 m, and up to a metre at worst. All nine runs reach the goal.
+
+The error also moves the robot: off its line by 0.9 m, it faces something it should
+have passed. Without `--avoid` it stands there until the estimate comes right,
+eleven minutes in Nishi-Shinjuku's third run and for good in Shibuya's first. With it,
+it goes around, at the price of up to a sixth more time where nothing had held it. It
+also keeps further from things: 0.50-0.56 m at the closest, against 0.25-0.37 m. The
+smaller errors may be the walking on, or other noise: in one run of the nine
+the error is clearly larger. The claimed ellipse is still too small (it should be left
+0.3 % of the time).
 
 `--realistic-sensors` is not part of it: how far its gyro wanders is assumed, not
-measured. With it, draws 1 and 2 gave 0.32 m in Nishi-Shinjuku, 0.53 and
+measured. With it (and `--no-avoid`), draws 1 and 2 gave 0.32 m in Nishi-Shinjuku, 0.53 and
 0.40 m in Shibuya and 0.30 and 0.41 m in the park, all to the goal, and one run that got
 lost (Nishi-Shinjuku's second: 62 m off, not at the goal). Six runs do not say
 whether the sensors or chance did it.
@@ -1043,8 +1048,14 @@ clusters, the sides of buses, into 1 m pieces), tracks them, and picks the
 command nearest the route follower's whose rollout clears them, for 2 s or,
 in a crowd where nothing does, for 1 or 0.5 s (standing still among people
 who do not give way is not safer than moving on). After 3 s at a standstill it
-turns to the freer side: standing straight in front of a pole had been its best
-choice for good, and one hybrid run in Shibuya never arrived. It never waits
+takes the nearest heading with a free metre and walks that metre before it follows the
+route again: standing straight in front of a pole had been its best choice for good, and
+a route follower that turns a robot back to its route had kept it before wider things.
+Of what is already closer than its margin, it only may not come closer. (The table is from
+before the last two; since, one hybrid run each took 1243 s in Shibuya, 1346 s before,
+and 1636 s in
+Nishi-Shinjuku, 1743 s before, with someone within 0.5 m for 6.7 and 2.9 s, 10.8 and
+16.7 s before.) It never waits
 for obstacles, and spends less time at red lights in every run, but it is
 slower to the goal in every run, by 3 to 6 minutes in Shibuya and 2 to 4 in
 Nishi-Shinjuku. Nor does it keep people away: near misses last longer in nine
