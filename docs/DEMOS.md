@@ -211,11 +211,12 @@ how the ball gives way under each foot. Nothing is learned. The way turns up to
 45 degrees to either side, at up to 0.4 m/s. Without shoves the ball stays within
 5 cm of the line; here the chest is shoved with 25 N on the way and 40 N in the
 circle, for 0.15 s each (the red arrows). That throws it up to 20 cm off, and it
-ends 3 cm from the middle. On 40 ways of random width and speed that played no
+ends 2 cm from the middle. On 40 ways of random width and speed that played no
 part in tuning, with a shove of 10 to 40 N from any side, it arrived 40 times.
 Stepping on the spot, shoved at eight moments of its steps, it always took 40 N
-from every side and 50 N from the front and from behind; to 50 N from the side
-it fell 4 times of 16, and to 60 N from the side always.
+from every side and 50 N from the front and from behind; with 50 N from the side
+it fell or touched the ball with a shin 11 times of 16, and with 60 N from the
+side always.
 What is simplified: the ball is rigid, so that a sole stands on it with its four
 corners; a moment of up to 10 Nm stands for the flat patch below a real ball that
 keeps it from turning on the spot. The robot gets its own state and the ball's
@@ -224,6 +225,21 @@ between its legs is measured, from the knees down, with rods as wide as they are
 1 cm or more on all of those ways and for all shoves up to 40 N, while beyond
 that they may pass through each other. Its arms are not checked.
 [source](../examples/174_g1_ball/main.rs)*
+
+![The Unitree G1 rides the ball through the gates with a cardboard box between its hands, sets the box down on a table, opens its hands, and rolls back](media/g1-ball-box.gif)
+
+*With `--carry` it takes a box along. Nothing but the squeeze of the two hands
+and friction holds the box; it is not attached. To the whole-body controller the
+box is one more thing that moves when the robot pushes it, like the ball, so the
+hands squeeze as hard as its weight and motion need. At the end the robot
+crouches until the table bears the box, opens its hands, and rolls back half a
+metre. The box here weighs 2 kg and stands 2 cm from where it was meant to. On 40
+ways that played no part in tuning, with boxes of 0.5 to 3 kg and a shove of 10
+to 30 N on the way, it arrived and set the box down 40 times, at most 6 cm off.
+What is simplified: the box begins between the hands, and the robot is told its
+weight and gets its place from the simulator. The hands are boxes to the
+physics, with a friction of 1 on the cardboard; the controller counts on 0.4.
+[source](../examples/174_g1_ball/load.rs)*
 
 ![The official Unitree G1 completing a backflip in native RoboSim/Rapier dynamics and landing on its feet](media/unitree-g1-robosim-native-backflip.gif)
 
