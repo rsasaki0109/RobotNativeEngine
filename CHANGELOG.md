@@ -21,6 +21,8 @@ All notable changes to Robot Native Engine are documented in this file. New entr
 
 ### Changed
 
+- The LiDAR SLAM simulator's README says how leaving out what moves did on two real drives in Hong Kong:
+  it did not help there.
 - Migration: `rne_slam::HybridLocalizerConfig` has three new public fields,
   `gnss_reanchor_check_while_lost`, `lidar_unmapped_min_explained` and
   `lidar_init_min_explained`, all off by default. Rust code that lists every field
