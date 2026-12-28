@@ -91,10 +91,11 @@ impl Recorder {
         camera.far_m = 60.0;
         let mut fixed = floor();
         fixed.extend(gates(course));
+        fixed.push(way(course));
         fixed.extend(circle(course.at(f64::INFINITY).ball));
         let mut focus = None;
         for (index, (moment, ball)) in self.moments.iter().enumerate() {
-            let aim = Vec3::new(ball.x, 0.98, 0.6 * ball.z);
+            let aim = Vec3::new(ball.x, 1.06, 0.6 * ball.z);
             let at = focus.map_or(aim, |at: Vec3| at.lerp(aim, 0.08));
             focus = Some(at);
             if index % every != 0 {
@@ -109,7 +110,7 @@ impl Recorder {
             });
             let mut scene = moment.clone();
             scene.items.extend(fixed.iter().cloned());
-            let view = look_at(at + Vec3::new(1.9, 0.55, 2.8), at);
+            let view = look_at(at + Vec3::new(1.7, 1.15, 2.8), at);
             let output = backend
                 .render_scene_camera(&camera, &view, &scene, [0.055, 0.065, 0.085, 1.0])
                 .map_err(std::io::Error::other)?;
@@ -183,15 +184,22 @@ fn gores(odd: usize) -> TriangleMesh {
 
 /// The posts of the gates.
 fn gates(course: &Course) -> Vec<RenderSceneItem> {
-    const BLUE: [f32; 4] = [0.10, 0.45, 0.95, 1.0];
-    let post = |foot: Vec3| {
-        let place = Transform3::from_translation_rotation(
-            foot + Vec3::Y * (0.5 * POST_M.y),
+    const COLORS: [[f32; 4]; 3] = [
+        [0.10, 0.45, 0.95, 1.0],
+        [0.10, 0.75, 0.35, 1.0],
+        [0.75, 0.25, 0.85, 1.0],
+    ];
+    let post = |(k, foot): (usize, Vec3)| {
+        let color = COLORS[k / 2 % COLORS.len()];
+        let middle = foot + Vec3::Y * (0.5 * POST_M.y);
+        cuboid(
+            middle,
             Quat::IDENTITY,
-        );
-        item(place, VisualShape::Box { size_m: POST_M }, None, BLUE, 0.4)
+            POST_M,
+            PbrMaterial::new(color, 0.4, 0.0, [0.0; 3]),
+        )
     };
-    course.posts().into_iter().map(post).collect()
+    course.posts().into_iter().enumerate().map(post).collect()
 }
 
 /// The circle to stop in, painted on the floor as two rings.
@@ -219,6 +227,31 @@ fn circle(middle: Vec3) -> Vec<RenderSceneItem> {
         )
     };
     [(0.02, 0.06), (0.40, 0.45)].into_iter().map(ring).collect()
+}
+
+/// The way that the ball is to go, painted on the floor.
+fn way(course: &Course) -> RenderSceneItem {
+    const WHITE: [f32; 4] = [0.80, 0.82, 0.86, 1.0];
+    const PIECES: u32 = 300;
+    let mut mesh = empty();
+    for piece in 0..=PIECES {
+        let part = f64::from(piece) / f64::from(PIECES);
+        let goal = course.at(course.begin_s + part * (course.end_s - course.begin_s));
+        let aside = Quat::from_rotation_y(goal.yaw) * Vec3::Z * 0.01;
+        for at in [goal.ball - aside, goal.ball + aside] {
+            push(&mut mesh, at + Vec3::Y * 0.0015, Vec3::Y);
+        }
+    }
+    for first in (0..PIECES).map(|piece| 2 * piece) {
+        mesh.indices.extend([0, 1, 3, 0, 3, 2].map(|k| first + k));
+    }
+    item(
+        Transform3::IDENTITY,
+        VisualShape::DynamicMesh,
+        Some(Arc::new(mesh)),
+        WHITE,
+        0.6,
+    )
 }
 
 fn empty() -> TriangleMesh {
@@ -274,15 +307,22 @@ fn arrow(at: Vec3, toward: Vec3) -> [RenderSceneItem; 2] {
     const RED: [f32; 4] = [0.95, 0.12, 0.05, 1.0];
     let turned = Quat::from_rotation_y(heading(toward));
     [(0.36, [0.26, 0.035, 0.035]), (0.20, [0.08, 0.09, 0.09])].map(|(before, size)| {
-        let place = rne_world::Transform3::from_translation_rotation(at - toward * before, turned);
-        let shape = VisualShape::Box {
-            size_m: Vec3::from_array(size),
-        };
-        let mut item =
-            RenderScene::item_from_visual(place, shape, RED, rne_world::Transform3::default());
-        item.material = PbrMaterial::new(RED, 0.5, 0.0, [0.5, 0.05, 0.02]);
-        item
+        let glow = PbrMaterial::new(RED, 0.5, 0.0, [0.5, 0.05, 0.02]);
+        cuboid(at - toward * before, turned, Vec3::from_array(size), glow)
     })
+}
+
+fn cuboid(middle: Vec3, turned: Quat, size_m: Vec3, material: PbrMaterial) -> RenderSceneItem {
+    let place = rne_world::Transform3::from_translation_rotation(middle, turned);
+    let shape = VisualShape::Box { size_m };
+    let mut item = RenderScene::item_from_visual(
+        place,
+        shape,
+        material.base_color_rgba,
+        rne_world::Transform3::default(),
+    );
+    item.material = material;
+    item
 }
 
 /// Turn about +y that takes +x to a direction.

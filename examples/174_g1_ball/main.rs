@@ -39,13 +39,13 @@ use std::process::ExitCode;
 const STEPS_FROM_S: f64 = 1.0;
 const RIDES_FROM_S: f64 = 2.5;
 /// How long it goes on when it has arrived.
-const HOLDS_S: f64 = 3.0;
+const HOLDS_S: f64 = 4.0;
 /// How long a shove lasts.
 const SHOVE_S: f64 = 0.15;
 /// Lower than this over the ball's middle, the body has fallen.
 const FALLEN_M: f64 = 0.70;
 /// Posts of the gates.
-const POST_M: Vec3 = Vec3::new(0.06, 1.7, 0.06);
+const POST_M: Vec3 = Vec3::new(0.05, 1.0, 0.05);
 
 /// A push on the chest at a time.
 #[derive(Clone, Copy, Debug)]
@@ -124,9 +124,12 @@ fn ride(course: &Course, shoves: &[Shove], mut film: Option<&mut film::Recorder>
 
 /// The course and the shoves that are shown.
 fn shown() -> (Course, Vec<Shove>) {
-    let ev = |n: &str, d: f64| std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-    let course = Course::new(RIDES_FROM_S, ev("FAR", 4.2), ev("ASIDE", 0.43), ev("SPEED", 0.4));
-    let shoves = vec![Shove { at_s: ev("AT", 4.0), force_n: Vec3::new(ev("VX", 0.0), 0.0, ev("VZ", 0.0)) }];
+    let course = Course::new(RIDES_FROM_S, 4.2, 0.43, 0.4);
+    let shove = |at_s: f64, force_n: Vec3| Shove { at_s, force_n };
+    let shoves = vec![
+        shove(course.begin_s + 5.0, Vec3::Z * -25.0),
+        shove(course.end_s + 0.6, Vec3::Z * 40.0),
+    ];
     (course, shoves)
 }
 

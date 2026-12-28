@@ -32,6 +32,6 @@ pub mod controller;
 pub use contact::{ContactPoint, FrictionCone};
 pub use controller::{
     joint_limit_accelerations, BaseAttitudeTask, ComTask, FrameReference, FrameTask, JointRange,
-    MovingSupport, PostureTask, SupportTask, WbcError, WholeBodyConfig, WholeBodyController, WholeBodyProblem,
-    WholeBodySolution,
+    MovingSupport, PostureTask, SupportTask, WbcError, WholeBodyConfig, WholeBodyController,
+    WholeBodyProblem, WholeBodySolution,
 };

@@ -525,20 +525,21 @@ impl WholeBodyController {
             ));
         }
 
+        if normal_force_limits_n.is_some_and(|limits| {
+            limits.len() != contacts.len()
+                || limits.iter().any(|limit| limit.is_nan() || *limit < 0.0)
+        }) {
+            return Err(WbcError::InvalidInput(
+                "normal force limits must be one non-negative number per contact",
+            ));
+        }
+
         let mass = mass_matrix(model, q)?;
         let bias = non_linear_effects(model, q, qd)?;
         let motions = link_motions(model, q, qd)?;
         let com = center_of_mass(model, q)?;
         let com_jacobian = com_jacobian(model, q)?;
         let kinematics = model.kinematic().forward_kinematics(q)?;
-
-        if normal_force_limits_n.is_some_and(|limits| {
-            limits.len() != contacts.len() || limits.iter().any(|limit| limit.is_nan() || *limit < 0.0)
-        }) {
-            return Err(WbcError::InvalidInput(
-                "normal force limits must be one non-negative number per contact",
-            ));
-        }
 
         // Contact Jacobians, point bias accelerations, and cones.
         let mut contact_jacobians: Vec<Vec<Vec<f64>>> = Vec::with_capacity(contacts.len());
@@ -625,7 +626,13 @@ impl WholeBodyController {
                     coefficients[nv + 3 * contact..nv + 3 * contact + 3].copy_from_slice(&row);
                 }
                 let target = task.acceleration_m_s2.to_array()[component];
-                push_row(&mut rows, &mut rhs, coefficients, target, task.weight.sqrt());
+                push_row(
+                    &mut rows,
+                    &mut rhs,
+                    coefficients,
+                    target,
+                    task.weight.sqrt(),
+                );
             }
         }
 
@@ -1898,6 +1905,70 @@ mod tests {
                 "{braked} against {slid}"
             );
         }
+    }
+
+    /// A cart of 2 kg without friction under a contact.
+    fn on_a_cart(
+        task: Option<SupportTask<'_>>,
+        limits: Option<&[f64]>,
+    ) -> (WholeBodySolution, Vec3) {
+        let (_world, model, arm) = floating_arm();
+        let q = [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.4];
+        let config = WholeBodyConfig {
+            enforce_contact_cones: true,
+            ..WholeBodyConfig::default()
+        };
+        // It goes along x and z only.
+        let mobility = [Mat3::from_diagonal(Vec3::new(-0.5, 0.0, -0.5))];
+        let solution = WholeBodyController::new(config)
+            .solve_problem(
+                &model,
+                &q,
+                &[0.0; 7],
+                &WholeBodyProblem {
+                    contacts: &[ContactPoint::new(arm, Vec3::ZERO, 1.0)],
+                    support: Some(&MovingSupport {
+                        drift_m_s2: &[Vec3::Z * 0.3],
+                        mobility: &mobility,
+                        task,
+                    }),
+                    normal_force_limits_n: limits,
+                    ..WholeBodyProblem::default()
+                },
+            )
+            .expect("solve");
+        let jacobian = rne_dynamics::frame_jacobian(&model, &q, arm, Vec3::ZERO).expect("jacobian");
+        let row = |axis: usize| -> f64 {
+            (0..7)
+                .map(|dof| jacobian.get(axis, dof) * solution.joint_acceleration[dof])
+                .sum()
+        };
+        let moved = Vec3::new(row(0), row(1), row(2));
+        (solution, moved)
+    }
+
+    #[test]
+    fn a_contact_goes_along_with_a_cart_that_it_pushes() {
+        let per_force = [Mat3::from_diagonal(Vec3::new(-0.5, 0.0, -0.5))];
+        let task = SupportTask {
+            per_force: &per_force,
+            acceleration_m_s2: Vec3::Z * 0.8,
+            weight: 1.0e4,
+        };
+        let (solution, moved) = on_a_cart(Some(task), None);
+        let force = solution.contact_forces_world_n[0];
+        assert!((force.z + 1.6).abs() < 0.05, "{force}");
+        let cart = Vec3::new(-0.5 * force.x, 0.0, 0.3 - 0.5 * force.z);
+        assert!((moved - cart).length() < 0.02, "{moved} against {cart}");
+    }
+
+    #[test]
+    fn a_contact_pushes_no_harder_than_it_may() {
+        let (free, _) = on_a_cart(None, None);
+        let (held, _) = on_a_cart(None, Some(&[4.0]));
+        assert!(free.contact_forces_world_n[0].y > 5.0, "{free:?}");
+        let force = held.contact_forces_world_n[0].y;
+        assert!((0.0..4.0 + 1.0e-6).contains(&force), "{force}");
     }
 
     #[test]
