@@ -79,13 +79,17 @@ pub(crate) struct Patch {
 }
 
 impl Patch {
-    /// Moment on the ball about the vertical, after another `seconds`.
+    const STIFFNESS_NM_RAD: f64 = 400.0;
+    const DAMPING_NM_S: f64 = 5.0;
+    /// Two thirds of friction 0.6 times the robot's weight times the radius,
+    /// 7.5 cm, of the patch of a ball that is pressed in by a centimeter.
+    pub(crate) const MOST_NM: f64 = 10.0;
+
+    /// Moment on the ball about the vertical after another `seconds`.
     pub(crate) fn hold(&mut self, spin_rad_s: f64, seconds: f64) -> f64 {
-        const STIFF_NM_RAD: f64 = 400.0;
-        const DAMPING_NM_S: f64 = 5.0;
-        let most = crate::rider::ev("PATCH", 10.0);
-        let limit = most / STIFF_NM_RAD;
+        let limit = Self::MOST_NM / Self::STIFFNESS_NM_RAD;
         self.wound_rad = (self.wound_rad + spin_rad_s * seconds).clamp(-limit, limit);
-        (-STIFF_NM_RAD * self.wound_rad - DAMPING_NM_S * spin_rad_s).clamp(-most, most)
+        let moment = -Self::STIFFNESS_NM_RAD * self.wound_rad - Self::DAMPING_NM_S * spin_rad_s;
+        moment.clamp(-Self::MOST_NM, Self::MOST_NM)
     }
 }

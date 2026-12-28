@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 g1_parkour = { path = "../167_g1_parkour", version = "0.4.3" }
+g1_sees_and_jumps = { path = "../170_g1_sees_and_jumps", version = "0.4.3" }
 png = { workspace = true }
 rne_ai = { workspace = true }
 rne_core = { workspace = true }

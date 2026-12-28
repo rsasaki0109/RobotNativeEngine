@@ -1,6 +1,6 @@
 //! A posture that stands on the ball.
 
-use g1_parkour::plant::{upright, Body};
+use g1_parkour::plant::Body;
 use g1_parkour::walk::{stand_angle, FEET, SOLE_MIDDLE};
 use rne_dynamics::{center_of_mass, DenseMatrix};
 use rne_math::{Quat, Vec3};
@@ -12,23 +12,21 @@ pub(crate) struct Place {
     pub(crate) rotation: Quat,
 }
 
-/// The model's coordinates with the feet in these places, the trunk upright
-/// facing `yaw`, and the center of mass at a place.
-pub(crate) fn stand(body: &Body, feet: [Place; 2], com: Vec3, yaw: f64) -> Vec<f64> {
+/// The model's coordinates with the feet in these places, the trunk upright,
+/// and the center of mass at a place.
+pub(crate) fn stand(body: &Body, feet: [Place; 2], com: Vec3) -> Vec<f64> {
     let legs: Vec<usize> = (0..body.joints.len())
         .filter(|dof| {
             let name = &body.joints[*dof];
-            ["hip", "knee", "ankle"].iter().any(|part| name.contains(part))
+            ["hip", "knee", "ankle"]
+                .iter()
+                .any(|part| name.contains(part))
         })
         .map(|dof| 6 + dof)
         .collect();
     let mut q = vec![0.0; 6];
     q.extend(body.joints.iter().map(|name| stand_angle(name)));
     q[..3].copy_from_slice(&(com + Vec3::Y * 0.05).to_array());
-    let tilt = Quat::from_rotation_y(yaw);
-    let forward = tilt * Vec3::X;
-    // The model's angles are of Rz Ry Rx.
-    q[4] = (-forward.z).asin();
     let free: Vec<usize> = (0..3).chain(legs).collect();
     let miss = |q: &[f64]| {
         let state = body.model.kinematic().forward_kinematics(q).expect("pose");
@@ -51,7 +49,10 @@ pub(crate) fn stand(body: &Body, feet: [Place; 2], com: Vec3, yaw: f64) -> Vec<f
                 let mut other = q.clone();
                 other[*dof] += 1.0e-6;
                 let moved = miss(&other);
-                off.iter().zip(moved).map(|(a, b)| (a - b) / 1.0e-6).collect()
+                off.iter()
+                    .zip(moved)
+                    .map(|(a, b)| (a - b) / 1.0e-6)
+                    .collect()
             })
             .collect();
         let count = off.len();
@@ -68,6 +69,5 @@ pub(crate) fn stand(body: &Body, feet: [Place; 2], com: Vec3, yaw: f64) -> Vec<f
             q[*dof] += step.clamp(-0.2, 0.2);
         }
     }
-    let _ = upright();
     q
 }

@@ -1565,6 +1565,7 @@ name = "g1_ball"
 version = "0.4.4"
 dependencies = [
  "g1_parkour",
+ "g1_sees_and_jumps",
  "png",
  "rne_ai",
  "rne_core",

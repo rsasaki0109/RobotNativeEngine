@@ -1,28 +1,63 @@
 //! Looks ahead along one line over the floor: how the ball is to roll, and
 //! where the feet are to land on it, so that the body stays above it.
-
-use crate::rider::ev;
+//!
+//! The body is a pendulum on a ball that is light against it: the push of the
+//! feet goes along the line from the ball's foot on the floor to the center of
+//! mass, a little off it to make the ball roll. It must pass through the soles
+//! that stand, and those are carried along by the ball. So a ball that rolls
+//! under one foot goes where that foot lets it, and to go anywhere takes steps.
 
 /// Knots looked ahead, and the time between two.
 pub(crate) const KNOTS: usize = 40;
 pub(crate) const KNOT_S: f64 = 0.03;
 
+/// Weights of the squares of what should be small: how far the ball and the
+/// body are from their goal, how fast they are against it, the ball's
+/// acceleration, how far a foot is from its home, and the push from the middle
+/// of the sole.
+const BALL: f64 = 52.0;
+const BODY: f64 = 35.0;
+const BALL_SPEED: f64 = 7.4;
+const BODY_SPEED: f64 = 4.2;
+const ROLL: f64 = 0.014;
+const HOME: f64 = 6.4;
+const MIDDLE: f64 = 20.0;
+/// The first four of them, for the last knot, are so many times as much.
+const LAST: f64 = 10.0;
+/// Weights of the squares by which limits are passed. A plan always exists
+/// this way, and when the robot is thrown far off it is still a good one.
+const ON_SOLE: f64 = 1.2e3;
+const IN_REACH: f64 = 1.0e3;
+const CLEAR: f64 = 6.0e3;
+const ROLL_LIMIT: f64 = 1.0e3;
+/// Most acceleration of the ball.
+const ROLL_M_S2: f64 = 25.0;
+/// Accelerations are large against ways; the solver ties them so much looser.
+const ROLL_SCALE: f64 = 0.01;
+/// The way toward the middle of the other foot that must stay free.
+const CLEAR_M: f64 = 0.087;
+/// How hard the solver ties the limits to the rest, and how often it goes
+/// between the two.
+const TIE: f64 = 250.0;
+const PASSES: usize = 70;
+
 /// Place and speed of the body and the ball along the line.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Along {
-    pub(crate) com: f64,
-    pub(crate) com_v: f64,
+    pub(crate) body: f64,
+    pub(crate) body_v: f64,
     pub(crate) ball: f64,
     pub(crate) ball_v: f64,
 }
 
-/// A foot that stands from one knot to before another.
+/// A foot that stands from one knot to before another. All places of feet are
+/// from the ball's middle.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Stand {
     pub(crate) foot: usize,
     pub(crate) from: usize,
     pub(crate) until: usize,
-    /// Where it stands now from the ball's middle; `None` if it is yet to land.
+    /// Where it stands now; `None` if it is yet to land.
     pub(crate) now: Option<f64>,
     /// Where it likes to stand.
     pub(crate) home: f64,
@@ -30,187 +65,386 @@ pub(crate) struct Stand {
     pub(crate) lead: f64,
 }
 
+/// What stays the same along a line.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Line {
-    /// `g / height` of the body over the floor.
+    /// Gravity over the height of the body over the floor, in 1/s^2.
     pub(crate) ease: f64,
     /// Height of the soles over that of the body.
     pub(crate) share: f64,
-    /// Place of the push on the ball for each m/s^2 of the ball.
+    /// How far the push must pass the ball's foot for each m/s^2 of the ball.
     pub(crate) push: f64,
     /// Half the length of a sole that may be used.
-    pub(crate) half: f64,
-    /// How far off its home a foot may stand, inward and outward.
-    pub(crate) reach: [f64; 2],
-    /// Feet stand beside each other along this line.
+    pub(crate) half_m: f64,
+    /// How far off its home a foot may land, inward and outward.
+    pub(crate) reach_m: [f64; 2],
+    /// Whether the feet stand beside each other along this line, foot 0 before
+    /// foot 1, or level with each other.
     pub(crate) beside: bool,
 }
 
-impl Line {
-    /// Where a foot may land: `reach` inward and outward of its home.
-    fn range(&self, stand: &Stand) -> (f64, f64) {
-        let home = stand.home;
-        if stand.foot == 0 { (home - self.reach[1], home + self.reach[0]) } else { (home - self.reach[0], home + self.reach[1]) }
+/// What to do now, along a line.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Plan {
+    /// Acceleration of the ball, in m/s^2.
+    pub(crate) roll: f64,
+    /// Where the next foot is to land, if one is to.
+    pub(crate) landing: Option<f64>,
+}
+
+/// A linear expression in the unknowns: their factors, then the constant.
+#[derive(Clone, Debug)]
+struct Row(Vec<f64>);
+
+impl Row {
+    fn constant(unknowns: usize, value: f64) -> Self {
+        let mut row = vec![0.0; unknowns + 1];
+        row[unknowns] = value;
+        Self(row)
+    }
+
+    fn unknown(unknowns: usize, index: usize) -> Self {
+        let mut row = vec![0.0; unknowns + 1];
+        row[index] = 1.0;
+        Self(row)
+    }
+
+    /// This and `by` times another.
+    fn plus(&self, by: f64, other: &Self) -> Self {
+        let pairs = self.0.iter().zip(&other.0);
+        Self(pairs.map(|(a, b)| a + by * b).collect())
+    }
+
+    fn times(&self, by: f64) -> Self {
+        Self(self.0.iter().map(|a| a * by).collect())
+    }
+
+    /// This less a number.
+    fn less(mut self, value: f64) -> Self {
+        *self.0.last_mut().expect("a constant") -= value;
+        self
+    }
+
+    fn middle(&self, other: &Self) -> Self {
+        self.plus(1.0, other).times(0.5)
     }
 }
 
-/// A linear expression in the unknowns: factors, and the constant last.
-type Row = Vec<f64>;
+/// An expression, what it should be at least and at most, and the weight of the
+/// square of how much it is beyond that.
+type Limit = (Row, f64, f64, f64);
 
-fn add(a: &Row, b: &Row, by: f64) -> Row {
-    a.iter().zip(b).map(|(a, b)| a + by * b).collect()
-}
+/// Body, its speed, ball, and its speed at a knot.
+type Knot = [Row; 4];
 
-/// Ball's acceleration now, places where the feet yet to land do so, and how
-/// far the plan breaks its limits.
-pub(crate) fn plan(line: &Line, now: &Along, stands: &[Stand], goal: &[(f64, f64)], warm: &mut Vec<f64>) -> (f64, Vec<f64>, f64) {
-    let coming = stands.iter().filter(|s| s.now.is_none()).count();
-    let n = KNOTS + coming;
-    let zero = vec![0.0; n + 1];
-    let constant = |v: f64| { let mut r = zero.clone(); r[n] = v; r };
-    let unknown = |k: usize| { let mut r = zero.clone(); r[k] = 1.0; r };
-    // States at the knots.
-    let mut x = vec![[constant(now.com), constant(now.com_v), constant(now.ball), constant(now.ball_v)]];
-    let parts = 4;
-    let h = KNOT_S / f64::from(parts);
+/// The state at every knot, for an acceleration of the ball that is another
+/// unknown from each knot to the next.
+fn roll_out(line: &Line, now: &Along, unknowns: usize) -> Vec<Knot> {
+    const PARTS: usize = 4;
+    let h = KNOT_S / PARTS as f64;
+    let start = [now.body, now.body_v, now.ball, now.ball_v];
+    let mut knots = vec![start.map(|value| Row::constant(unknowns, value))];
     for k in 0..KNOTS {
-        let u = unknown(k);
-        let [mut c, mut v, mut b, mut w] = x[k].clone();
-        for _ in 0..parts {
-            let a = add(&add(&c, &b, -1.0), &u, -line.push).iter().map(|f| f * line.ease).collect::<Row>();
-            let half_v = add(&v, &a, 0.5 * h);
-            c = add(&c, &half_v, h);
-            b = add(&add(&b, &w, h), &u, 0.5 * h * h);
-            w = add(&w, &u, h);
-            let a = add(&add(&c, &b, -1.0), &u, -line.push).iter().map(|f| f * line.ease).collect::<Row>();
-            v = add(&half_v, &a, 0.5 * h);
+        let roll = Row::unknown(unknowns, k);
+        let [mut body, mut body_v, mut ball, mut ball_v] = knots[k].clone();
+        let falls = |body: &Row, ball: &Row| {
+            let off = body.plus(-1.0, ball).plus(-line.push, &roll);
+            off.times(line.ease)
+        };
+        for _ in 0..PARTS {
+            let halfway = body_v.plus(0.5 * h, &falls(&body, &ball));
+            body = body.plus(h, &halfway);
+            ball = ball.plus(h, &ball_v).plus(0.5 * h * h, &roll);
+            ball_v = ball_v.plus(h, &roll);
+            body_v = halfway.plus(0.5 * h, &falls(&body, &ball));
         }
-        x.push([c, v, b, w]);
+        knots.push([body, body_v, ball, ball_v]);
     }
-    let mut cost: Vec<(Row, f64)> = Vec::new();
-    let mut limits: Vec<(Row, f64, f64, f64)> = Vec::new();
-    let (land, sole) = (ev("SL", 1e3), ev("SS", 3e3));
-    // Where a foot is from the ball's middle at a knot.
-    let mut landing = Vec::new();
-    let mut next = KNOTS;
-    for stand in stands {
-        landing.push(if let Some(at) = stand.now { constant(at) } else {
-            next += 1;
-            let row = unknown(next - 1);
-            let (lo, hi) = line.range(stand);
-            let (lo, hi) = (lo + stand.lead, hi + stand.lead);
-            limits.push((row.clone(), lo, hi, land));
-            row
-        });
+    knots
+}
+
+/// The feet on the ball in the time to come.
+struct Feet<'a> {
+    stands: &'a [Stand],
+    landings: Vec<Row>,
+    knots: &'a [Knot],
+}
+
+impl Feet<'_> {
+    /// Where a foot is at a knot: the ball's skin there moves on ahead of its
+    /// middle as fast as that goes itself.
+    fn place(&self, index: usize, knot: usize) -> Row {
+        let ball = |k: usize| &self.knots[k][2];
+        let from = self.stands[index].from.min(KNOTS);
+        let landing = &self.landings[index];
+        landing.plus(1.0, ball(knot)).plus(-1.0, ball(from))
     }
-    let place = |i: usize, k: usize| {
-        let stand = &stands[i];
-        add(&add(&landing[i], &x[k][2], 1.0), &x[stand.from.min(KNOTS)][2], -1.0)
+
+    fn standing(&self, knot: usize) -> Vec<usize> {
+        let stands = |i: &usize| self.stands[*i].from <= knot && knot < self.stands[*i].until;
+        (0..self.stands.len()).filter(stands).collect()
+    }
+
+    /// Where the feet may land.
+    fn limit_landings(&self, line: &Line, limits: &mut Vec<Limit>) {
+        for (i, stand) in self.stands.iter().enumerate() {
+            if stand.now.is_some() {
+                continue;
+            }
+            let [low, high] = reach(line, stand).map(|end| end + stand.lead);
+            limits.push((self.landings[i].clone(), low, high, IN_REACH));
+            if !line.beside || stand.from >= KNOTS {
+                continue;
+            }
+            for j in self.standing(stand.from) {
+                if self.stands[j].foot == stand.foot {
+                    continue;
+                }
+                let apart = self
+                    .place(i, stand.from)
+                    .plus(-1.0, &self.place(j, stand.from));
+                let outward = if stand.foot == 0 { -1.0 } else { 1.0 };
+                let apart = apart.times(outward);
+                limits.push((apart, CLEAR_M, f64::INFINITY, CLEAR));
+            }
+        }
+    }
+}
+
+fn reach(line: &Line, stand: &Stand) -> [f64; 2] {
+    let [inward, outward] = line.reach_m;
+    let ends = if stand.foot == 0 {
+        [-outward, inward]
+    } else {
+        [-inward, outward]
     };
-    // A foot lands clear of the other.
-    if line.beside {
-        for i in (0..stands.len()).filter(|i| stands[*i].now.is_none() && stands[*i].from < KNOTS) {
-            let k = stands[i].from;
-            let Some(j) = (0..stands.len()).find(|j| stands[*j].foot != stands[i].foot && stands[*j].from <= k && k < stands[*j].until) else { continue; };
-            let apart = add(&place(i, k), &place(j, k), -1.0);
-            let clear = ev("CLEAR", 0.068);
-            if stands[i].foot == 0 { limits.push((apart, -9.0, -clear, ev("SC", 3e3))); } else { limits.push((apart, clear, 9.0, ev("SC", 3e3))); }
-        }
-    }
+    ends.map(|end| stand.home + end)
+}
+
+/// Plans along a line; `goal` has the ball's place and speed at every knot, and
+/// `memory` what the solver keeps from one plan to the next.
+pub(crate) fn plan(
+    line: &Line,
+    now: &Along,
+    stands: &[Stand],
+    goal: &[(f64, f64)],
+    memory: &mut Vec<f64>,
+) -> Plan {
+    let coming = stands.iter().filter(|stand| stand.now.is_none()).count();
+    let unknowns = KNOTS + coming;
+    let knots = roll_out(line, now, unknowns);
+    let mut next = KNOTS..;
+    let landings = stands.iter().map(|stand| match stand.now {
+        Some(at) => Row::constant(unknowns, at),
+        None => Row::unknown(unknowns, next.next().expect("endless")),
+    });
+    let feet = Feet {
+        stands,
+        landings: landings.collect(),
+        knots: &knots,
+    };
+    let mut costs: Vec<(Row, f64)> = Vec::new();
+    let mut limits: Vec<Limit> = Vec::new();
+    feet.limit_landings(line, &mut limits);
     for k in 0..KNOTS {
-        let u = unknown(k);
-        cost.push((u.clone(), ev("QU", 5.0e-2)));
-        limits.push((u.clone().iter().map(|f| f * 0.01).collect(), -0.01 * ev("UMAX", 10.0), 0.01 * ev("UMAX", 10.0), 1e3));
-        // Middle of the push while the knot lasts.
-        let mid = |j: usize| add(&x[k][j], &x[k + 1][j], 1.0).iter().map(|f| 0.5 * f).collect::<Row>();
-        let push = add(&add(&mid(0), &mid(2), -1.0).iter().map(|f| f * line.share).collect(), &u, line.push * (1.0 - line.share));
-        let on: Vec<usize> = (0..stands.len()).filter(|i| stands[*i].from <= k && k < stands[*i].until).collect();
+        let roll = Row::unknown(unknowns, k);
+        costs.push((roll.clone(), ROLL));
+        let most = ROLL_M_S2 * ROLL_SCALE;
+        limits.push((roll.times(ROLL_SCALE), -most, most, ROLL_LIMIT));
+        let on = feet.standing(k);
         for &i in &on {
-            let at = place(i, k);
-            let home = stands[i].home;
-            cost.push((add(&at, &constant(home), -1.0), ev("QR", 20.0)));
-            if stands[i].from < k { let (lo, hi) = line.range(&stands[i]); let more = 0.5 * line.reach[1] + stands[i].lead.abs(); limits.push((at, lo - more, hi + more, land)); }
+            let stand = &stands[i];
+            let at = feet.place(i, k);
+            costs.push((at.clone().less(stand.home), HOME));
+            if stand.from < k {
+                let more = 0.5 * line.reach_m[1] + stand.lead.abs();
+                let [low, high] = reach(line, stand);
+                limits.push((at, low - more, high + more, IN_REACH));
+            }
         }
+        // Where the push goes through the ball's skin, halfway to the next knot.
+        let during = |part: usize| knots[k][part].middle(&knots[k + 1][part]);
+        let push = during(0).plus(-1.0, &during(2)).times(line.share);
+        let push = push.plus(line.push * (1.0 - line.share), &roll);
         match on[..] {
             [i] => {
-                let off = add(&push, &place(i, k), -1.0);
-                cost.push((off.clone(), ev("QS", 100.0)));
-                limits.push((off, -line.half, line.half, sole));
+                let off = push.plus(-1.0, &feet.place(i, k));
+                costs.push((off.clone(), MIDDLE));
+                limits.push((off, -line.half_m, line.half_m, ON_SOLE));
             }
             [i, j] => {
-                let (i, j) = if stands[i].foot < stands[j].foot { (i, j) } else { (j, i) };
-                let middle = add(&place(i, k), &place(j, k), 1.0).iter().map(|f| 0.5 * f).collect::<Row>();
-                let off = add(&push, &middle, -1.0);
-                cost.push((off.clone(), 0.2 * ev("QS", 100.0)));
+                let first_is_0 = stands[i].foot < stands[j].foot;
+                let (i, j) = if first_is_0 { (i, j) } else { (j, i) };
+                let (one, other) = (feet.place(i, k), feet.place(j, k));
+                let off = push.plus(-1.0, &one.middle(&other));
+                costs.push((off.clone(), 0.2 * MIDDLE));
                 if line.beside {
-                    limits.push((add(&push, &place(i, k), -1.0), -line.half, 9.0, sole));
-                    limits.push((add(&push, &place(j, k), -1.0), -9.0, line.half, sole));
-                } else { limits.push((off, -line.half, line.half, sole)); }
+                    let from_one = push.plus(-1.0, &one);
+                    let from_other = push.plus(-1.0, &other);
+                    limits.push((from_one, -line.half_m, f64::INFINITY, ON_SOLE));
+                    limits.push((from_other, f64::NEG_INFINITY, line.half_m, ON_SOLE));
+                } else {
+                    limits.push((off, -line.half_m, line.half_m, ON_SOLE));
+                }
             }
             _ => {}
         }
     }
-    for k in 1..=KNOTS {
-        let last = if k == KNOTS { ev("QT", 10.0) } else { 1.0 };
-        let (to, to_v) = goal[k];
-        cost.push((add(&x[k][2], &constant(to), -1.0), last * ev("QB", 5.0)));
-        cost.push((add(&x[k][3], &constant(to_v), -1.0), last * ev("QV", 1.0)));
-        cost.push((add(&x[k][0], &constant(to), -1.0), last * ev("QC", 5.0)));
-        cost.push((add(&x[k][1], &constant(to_v), -1.0), last * ev("QD", 1.0)));
+    for (k, (place, speed)) in goal.iter().enumerate().skip(1) {
+        let more = if k == KNOTS { LAST } else { 1.0 };
+        let goals = [
+            (*place, BODY),
+            (*speed, BODY_SPEED),
+            (*place, BALL),
+            (*speed, BALL_SPEED),
+        ];
+        for (state, (goal, weight)) in knots[k].iter().zip(goals) {
+            costs.push((state.clone().less(goal), more * weight));
+        }
     }
-    solve(n, &cost, &limits, warm, line, &landing_index(stands))
+    let solution = solve(unknowns, &costs, &limits, memory);
+    Plan {
+        roll: solution[0],
+        landing: solution.get(KNOTS).copied(),
+    }
 }
 
-fn landing_index(stands: &[Stand]) -> Vec<bool> { stands.iter().map(|s| s.now.is_none()).collect() }
+/// Lower triangle of a symmetric positive matrix's root, row by row.
+struct Root {
+    size: usize,
+    lower: Vec<f64>,
+}
 
-/// Splits the quadratic program into a linear one with a fixed matrix and a
-/// clamp, and goes back and forth.
-fn solve(n: usize, cost: &[(Row, f64)], limits: &[(Row, f64, f64, f64)], warm: &mut Vec<f64>, _line: &Line, _l: &[bool]) -> (f64, Vec<f64>, f64) {
-    let rho = ev("RHO", 1.0e2);
-    let mut m = vec![0.0; n * n];
-    let mut g = vec![0.0; n];
-    for (row, w) in cost.iter().map(|(r, w)| (r, *w)).chain(limits.iter().map(|(r, _, _, _)| (r, 0.0))) {
-        let q = if w == 0.0 { rho } else { w };
-        for i in 0..n {
-            if row[i] == 0.0 { continue; }
-            if w != 0.0 { g[i] += q * row[i] * row[n]; }
-            for j in 0..=i { m[i * n + j] += q * row[i] * row[j]; }
+impl Root {
+    fn new(size: usize, mut lower: Vec<f64>) -> Self {
+        for i in 0..size {
+            for j in 0..=i {
+                let (above, row) = lower.split_at(i * size);
+                let other = if i == j { row } else { &above[j * size..] };
+                let shared: f64 = row[..j].iter().zip(&other[..j]).map(|(a, b)| a * b).sum();
+                let left = lower[i * size + j] - shared;
+                lower[i * size + j] = if i == j {
+                    left.max(1.0e-12).sqrt()
+                } else {
+                    left / lower[j * size + j]
+                };
+            }
         }
+        Self { size, lower }
     }
-    for i in 0..n {
-        for j in 0..=i {
-            let mut s = m[i * n + j];
-            for k in 0..j { s -= m[i * n + k] * m[j * n + k]; }
-            m[i * n + j] = if i == j { s.max(1e-12).sqrt() } else { s / m[j * n + j] };
+
+    fn solve(&self, mut b: Vec<f64>) -> Vec<f64> {
+        let row = |i: usize| &self.lower[i * self.size..(i + 1) * self.size];
+        for i in 0..self.size {
+            let known: f64 = row(i)[..i].iter().zip(&b).map(|(l, x)| l * x).sum();
+            b[i] = (b[i] - known) / row(i)[i];
         }
-    }
-    let back = |mut b: Vec<f64>| {
-        for i in 0..n { for k in 0..i { b[i] -= m[i * n + k] * b[k]; } b[i] /= m[i * n + i]; }
-        for i in (0..n).rev() { for k in i + 1..n { b[i] -= m[k * n + i] * b[k]; } b[i] /= m[i * n + i]; }
+        for i in (0..self.size).rev() {
+            b[i] /= row(i)[i];
+            let x = b[i];
+            for (left, l) in b[..i].iter_mut().zip(row(i)) {
+                *left -= l * x;
+            }
+        }
         b
-    };
-    let rows = limits.len();
-    if warm.len() != 2 * rows { *warm = vec![0.0; 2 * rows]; }
-    let mut x = vec![0.0; n];
-    let mut broken = 0.0;
-    for _ in 0..ev("ITER", 60.0) as usize {
-        let mut b: Vec<f64> = g.iter().map(|g| -g).collect();
-        for (r, (row, _, _, _)) in limits.iter().enumerate() {
-            let w = rho * (warm[r] - warm[rows + r]);
-            for i in 0..n { b[i] += w * row[i]; }
-        }
-        x = back(b);
-        broken = 0.0_f64;
-        for (r, (row, lo, hi, soft)) in limits.iter().enumerate() {
-            let v: f64 = (0..n).map(|i| row[i] * x[i]).sum();
-            let (lo, hi) = (lo - row[n], hi - row[n]);
-            let to = v + warm[rows + r];
-            let z = (rho * to + soft * to.clamp(lo, hi)) / (rho + soft);
-            warm[rows + r] += v - z;
-            warm[r] = z;
-            let _ = z;
-            broken = broken.max(lo - v).max(v - hi);
+    }
+}
+
+/// The unknowns with the least cost, by going back and forth between the costs
+/// and the limits (the alternating direction method of multipliers).
+fn solve(
+    unknowns: usize,
+    costs: &[(Row, f64)],
+    limits: &[Limit],
+    memory: &mut Vec<f64>,
+) -> Vec<f64> {
+    let mut square = vec![0.0; unknowns * unknowns];
+    let mut pull = vec![0.0; unknowns];
+    let tied = limits.iter().map(|(row, ..)| (row, TIE, false));
+    let paid = costs.iter().map(|(row, weight)| (row, *weight, true));
+    for (Row(row), weight, pulls) in paid.chain(tied) {
+        for i in 0..unknowns {
+            let by = weight * row[i];
+            if by == 0.0 {
+                continue;
+            }
+            if pulls {
+                pull[i] -= by * row[unknowns];
+            }
+            let line = &mut square[i * unknowns..=i * unknowns + i];
+            line.iter_mut().zip(row).for_each(|(sum, a)| *sum += by * a);
         }
     }
-    (x[0], x[KNOTS..].to_vec(), broken)
+    let root = Root::new(unknowns, square);
+    let count = limits.len();
+    if memory.len() != 2 * count {
+        *memory = vec![0.0; 2 * count];
+    }
+    let (kept, owed) = memory.split_at_mut(count);
+    let mut x = vec![0.0; unknowns];
+    for _ in 0..PASSES {
+        let mut b = pull.clone();
+        for (r, (Row(row), ..)) in limits.iter().enumerate() {
+            let by = TIE * (kept[r] - owed[r]);
+            b.iter_mut().zip(row).for_each(|(sum, a)| *sum += by * a);
+        }
+        x = root.solve(b);
+        for (r, (Row(row), low, high, weight)) in limits.iter().enumerate() {
+            let value: f64 = row.iter().zip(&x).map(|(a, x)| a * x).sum();
+            let to = value + owed[r];
+            let within = to.clamp(low - row[unknowns], high - row[unknowns]);
+            kept[r] = (TIE * to + weight * within) / (TIE + weight);
+            owed[r] = to - kept[r];
+        }
+    }
+    x
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_limit_gives_way_by_its_weight() {
+        // Least of (x - 3)^2 + 9 (x - 1)^2 beyond x = 1 is at 1.2.
+        let x = Row::unknown(1, 0);
+        let costs = [(x.clone().less(3.0), 1.0)];
+        let limits = [(x, f64::NEG_INFINITY, 1.0, 9.0)];
+        let mut memory = Vec::new();
+        for _ in 0..40 {
+            solve(1, &costs, &limits, &mut memory);
+        }
+        let solution = solve(1, &costs, &limits, &mut memory);
+        assert!((solution[0] - 1.2).abs() < 1.0e-3, "{solution:?}");
+    }
+
+    #[test]
+    fn the_ball_goes_after_a_body_that_leans() {
+        let line = Line {
+            ease: 7.6,
+            share: 0.5,
+            push: 0.002,
+            half_m: 0.06,
+            reach_m: [0.1; 2],
+            beside: false,
+        };
+        let now = Along {
+            body: 0.02,
+            body_v: 0.05,
+            ball: 0.0,
+            ball_v: 0.0,
+        };
+        let stands = [0, 1].map(|foot| Stand {
+            foot,
+            from: 0,
+            until: usize::MAX,
+            now: Some(0.0),
+            home: 0.0,
+            lead: 0.0,
+        });
+        let goal = [(0.0, 0.0); KNOTS + 1];
+        let plan = plan(&line, &now, &stands, &goal, &mut Vec::new());
+        assert!((1.0..ROLL_M_S2).contains(&plan.roll), "{plan:?}");
+        assert_eq!(plan.landing, None);
+    }
 }

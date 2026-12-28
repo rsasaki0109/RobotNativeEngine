@@ -1,0 +1,140 @@
+//! The way to go: winding through gates into a circle.
+
+use rne_math::Vec3;
+use std::f64::consts::{PI, TAU};
+
+/// Pieces that the way is cut into to measure it.
+const PIECES: usize = 400;
+/// Part of the time in which the ball gains its speed, and loses it again.
+const RAMP: f64 = 0.22;
+/// Between the posts of a gate.
+pub(crate) const GATE_M: f64 = 1.0;
+/// Where the gates are, as parts of the way along x: where it is farthest to
+/// one side, where it crosses over at its steepest, and farthest to the other.
+const GATES: [f64; 3] = [1.0 / 3.0, 0.5, 2.0 / 3.0];
+
+/// Where the ball is to be, how fast, and which way the robot is to face.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Goal {
+    pub(crate) ball: Vec3,
+    pub(crate) velocity: Vec3,
+    pub(crate) yaw: f64,
+}
+
+/// A way from the origin along +x, first to one side, then to the other.
+#[derive(Clone, Debug)]
+pub(crate) struct Course {
+    pub(crate) begin_s: f64,
+    pub(crate) end_s: f64,
+    far_m: f64,
+    aside_m: f64,
+    /// Length of the way to each piece's begin.
+    lengths_m: Vec<f64>,
+}
+
+impl Course {
+    /// A course that ends `far_m` ahead, winds by `aside_m` to each side, first
+    /// to the right if that is positive, and is ridden at up to `speed_m_s`.
+    pub(crate) fn new(begin_s: f64, far_m: f64, aside_m: f64, speed_m_s: f64) -> Self {
+        let mut course = Self {
+            begin_s,
+            end_s: begin_s,
+            far_m,
+            aside_m,
+            lengths_m: vec![0.0],
+        };
+        let mut length = 0.0;
+        for piece in 0..PIECES {
+            let part = (piece as f64 + 0.5) / PIECES as f64;
+            length += course.slope(part).length() / PIECES as f64;
+            course.lengths_m.push(length);
+        }
+        course.end_s += length / speed_m_s / (1.0 - RAMP);
+        course
+    }
+
+    /// The place at a part of the way along x.
+    fn place(&self, part: f64) -> Vec3 {
+        // At most one, at a third of the way.
+        let side = (0.5 * (TAU * part).sin() - 0.25 * (2.0 * TAU * part).sin()) / 0.75;
+        let side = side / (PI / 3.0).sin();
+        Vec3::new(self.far_m * part, 0.0, self.aside_m * side)
+    }
+
+    /// How the place changes with that part.
+    fn slope(&self, part: f64) -> Vec3 {
+        let side = PI * ((TAU * part).cos() - (2.0 * TAU * part).cos()) / 0.75;
+        let side = side / (PI / 3.0).sin();
+        Vec3::new(self.far_m, 0.0, self.aside_m * side)
+    }
+
+    /// The part of the way along x at which its length is this.
+    fn part(&self, length_m: f64) -> f64 {
+        let next = self.lengths_m.partition_point(|length| *length <= length_m);
+        if next > PIECES {
+            return 1.0;
+        }
+        let (from, to) = (self.lengths_m[next - 1], self.lengths_m[next]);
+        ((next - 1) as f64 + (length_m - from) / (to - from)) / PIECES as f64
+    }
+
+    /// The goal at a time.
+    pub(crate) fn at(&self, t: f64) -> Goal {
+        let seconds = self.end_s - self.begin_s;
+        let u = ((t - self.begin_s) / seconds).clamp(0.0, 1.0);
+        let gone = |x: f64| RAMP * x * x * x * (1.0 - 0.5 * x);
+        let fast = |x: f64| x * x * (3.0 - 2.0 * x);
+        let (done, rate) = if u < RAMP {
+            (gone(u / RAMP), fast(u / RAMP))
+        } else if u > 1.0 - RAMP {
+            let left = (1.0 - u) / RAMP;
+            (1.0 - RAMP - gone(left), fast(left))
+        } else {
+            (u - 0.5 * RAMP, 1.0)
+        };
+        let whole = self.lengths_m[PIECES] / (1.0 - RAMP);
+        let part = self.part(whole * done);
+        let ahead = self.slope(part).normalize();
+        Goal {
+            ball: self.place(part),
+            velocity: ahead * (whole * rate / seconds),
+            yaw: (-ahead.z).atan2(ahead.x),
+        }
+    }
+
+    /// The feet of the posts of the gates.
+    pub(crate) fn posts(&self) -> Vec<Vec3> {
+        let gate = |part: f64| {
+            let ahead = self.slope(part).normalize();
+            let aside = Vec3::new(-ahead.z, 0.0, ahead.x) * (0.5 * GATE_M);
+            [self.place(part) - aside, self.place(part) + aside]
+        };
+        GATES.into_iter().flat_map(gate).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_way_is_smooth_and_ends_where_it_should() {
+        let course = Course::new(2.0, 4.2, 0.43, 0.4);
+        let end = course.at(course.end_s + 1.0);
+        assert!((end.ball - Vec3::X * 4.2).length() < 1.0e-9);
+        assert_eq!(end.velocity, Vec3::ZERO);
+        assert!(end.yaw.abs() < 1.0e-9);
+        let step = 1.0e-3;
+        let mut steepest: f64 = 0.0;
+        for k in 0..((course.end_s - course.begin_s) / step) as usize {
+            let t = course.begin_s + k as f64 * step;
+            let (now, next) = (course.at(t), course.at(t + step));
+            let speed = (next.ball - now.ball) / step;
+            assert!((speed - now.velocity).length() < 0.01, "{t}: {speed}");
+            assert!(now.velocity.length() < 0.4 + 1.0e-9);
+            assert!((next.yaw - now.yaw).abs() < 1.0 * step, "{t}");
+            steepest = steepest.max(now.yaw.abs());
+        }
+        assert!((40.0..50.0).contains(&steepest.to_degrees()), "{steepest}");
+    }
+}
