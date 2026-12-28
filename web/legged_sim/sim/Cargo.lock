@@ -1196,6 +1196,7 @@ name = "rne_legged_sim"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.3.4",
+ "rne_ecs",
  "rne_locomotion",
  "rne_math",
  "rne_nav",

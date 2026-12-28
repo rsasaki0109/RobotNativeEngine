@@ -126,7 +126,7 @@ impl Recorder {
             });
             let mut scene = moment.clone();
             scene.items.extend(fixed.iter().cloned());
-            let view = look_at(at + Vec3::new(1.7, 1.15, 2.8), at);
+            let view = look_at(at + Vec3::new(1.7 * course.ahead().x, 1.15, 2.8), at);
             let output = backend
                 .render_scene_camera(&camera, &view, &scene, [0.055, 0.065, 0.085, 1.0])
                 .map_err(std::io::Error::other)?;

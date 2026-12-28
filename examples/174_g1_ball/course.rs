@@ -1,6 +1,6 @@
 //! The way to go: winding through gates into a circle.
 
-use rne_math::Vec3;
+use rne_math::{Quat, Vec3};
 use std::f64::consts::{PI, TAU};
 
 /// Pieces that the way is cut into to measure it.
@@ -10,6 +10,13 @@ const RAMP: f64 = 0.22;
 /// How far it backs off from the end if it is to, and in how long.
 const BACKS_M: f64 = 0.5;
 const BACKS_S: f64 = 2.5;
+/// How far ahead it goes to fetch something first, when it is there, when it
+/// leaves again, and when it turns around to where the way goes; all from the
+/// time at which it sets off.
+pub(crate) const FETCH_M: f64 = 0.5;
+const THERE_S: f64 = 2.5;
+const LEAVES_S: f64 = 6.0;
+const TURNS_S: [f64; 2] = [8.0, 13.0];
 /// Between the posts of a gate.
 pub(crate) const GATE_M: f64 = 1.0;
 /// Where the gates are, as parts of the way along x: where it is farthest to
@@ -31,6 +38,8 @@ pub(crate) struct Course {
     pub(crate) end_s: f64,
     /// When to back off again after the end, if ever.
     pub(crate) backs_from_s: f64,
+    /// When it sets off to fetch something, if it does.
+    fetches_from_s: Option<f64>,
     far_m: f64,
     aside_m: f64,
     gates: &'static [f64],
@@ -46,6 +55,7 @@ impl Course {
             begin_s,
             end_s: begin_s,
             backs_from_s: f64::INFINITY,
+            fetches_from_s: None,
             far_m,
             aside_m,
             gates: &GATES,
@@ -59,6 +69,30 @@ impl Course {
         }
         course.end_s += length / speed_m_s / (1.0 - RAMP);
         course
+    }
+
+    /// The same way the other way around, after something ahead was fetched.
+    pub(crate) fn fetching(mut self) -> Self {
+        self.fetches_from_s = Some(self.begin_s);
+        self.begin_s += TURNS_S[1];
+        self.end_s += TURNS_S[1];
+        self
+    }
+
+    /// When it is where it fetches something.
+    pub(crate) fn there_s(&self) -> f64 {
+        self.fetches_from_s
+            .map_or(f64::INFINITY, |from| from + THERE_S)
+    }
+
+    /// Turns the way around if something is fetched first.
+    fn around(&self) -> Quat {
+        Quat::from_rotation_y(self.fetches_from_s.map_or(0.0, |_| PI))
+    }
+
+    /// Which way the way goes at its end.
+    pub(crate) fn ahead(&self) -> Vec3 {
+        self.around() * Vec3::X
     }
 
     /// No way at all: standing on the spot, without gates, until a time.
@@ -112,16 +146,28 @@ impl Course {
         let ahead = self.slope(part).normalize();
         let back = ((t - self.backs_from_s) / BACKS_S).clamp(0.0, 1.0);
         let backing = 6.0 * back * (1.0 - back) / BACKS_S;
-        Goal {
-            ball: self.place(part) - ahead * (BACKS_M * fast(back)),
-            velocity: ahead * (whole * rate / seconds - BACKS_M * backing),
+        let mut goal = Goal {
+            ball: self.around() * (self.place(part) - ahead * (BACKS_M * fast(back))),
+            velocity: self.around() * ahead * (whole * rate / seconds - BACKS_M * backing),
             yaw: (-ahead.z).atan2(ahead.x),
+        };
+        if let Some(from) = self.fetches_from_s {
+            let moved = |begin: f64, end: f64| {
+                let u = ((t - from - begin) / (end - begin)).clamp(0.0, 1.0);
+                (fast(u), 6.0 * u * (1.0 - u) / (end - begin))
+            };
+            let (there, going) = moved(0.0, THERE_S);
+            let (left, leaving) = moved(LEAVES_S, LEAVES_S + THERE_S);
+            goal.ball += Vec3::X * (FETCH_M * (there - left));
+            goal.velocity += Vec3::X * (FETCH_M * (going - leaving));
+            goal.yaw += PI * moved(TURNS_S[0], TURNS_S[1]).0;
         }
+        goal
     }
 
     /// Where the way ends.
     pub(crate) fn end(&self) -> Vec3 {
-        self.place(1.0)
+        self.around() * self.place(1.0)
     }
 
     /// The feet of the posts of the gates.
@@ -129,7 +175,7 @@ impl Course {
         let gate = |part: f64| {
             let ahead = self.slope(part).normalize();
             let aside = Vec3::new(-ahead.z, 0.0, ahead.x) * (0.5 * GATE_M);
-            [self.place(part) - aside, self.place(part) + aside]
+            [-aside, aside].map(|aside| self.around() * (self.place(part) + aside))
         };
         self.gates.iter().copied().flat_map(gate).collect()
     }

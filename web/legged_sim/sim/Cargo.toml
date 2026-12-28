@@ -14,6 +14,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+rne_ecs = { path = "../../../crates/rne_ecs" }
 rne_locomotion = { path = "../../../crates/rne_locomotion" }
 rne_math = { path = "../../../crates/rne_math" }
 rne_nav = { path = "../../../crates/rne_nav" }

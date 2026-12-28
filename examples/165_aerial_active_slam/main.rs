@@ -15,7 +15,7 @@
 //! ```text
 //! RNE_MESH_SCENE=stage.glb cargo run --release -p aerial_active_slam --example 165_aerial_active_slam -- \
 //!   [--visloc ../visloc-rs/target/release/examples/basalt_vio_stream_server] [--out DIR] \
-//!   [--time 240] [--nbv-weight W] [--city target/plateau/tokyo23 [--movers] [--drones N [--meet [--meet-drift 0.45]]]] [--revisit-after M]
+//!   [--time 240] [--nbv-weight W] [--city target/plateau/tokyo23 [--movers] [--drones N [--meet [--meet-drift 0.45] [--simulate SEED]]]] [--revisit-after M]
 //! ```
 //!
 //! The stage is `ReplicaCAD`'s (as for example 164's `--world replicacad`;
@@ -34,9 +34,12 @@
 //! frame, so each estimate becomes a pose-graph prior for the other's
 //! server (`meet`); a drone that has drifted `--meet-drift D` metres
 //! (0.45) since its last meeting also flies to another drone's view
-//! nearby. The run goes to `DIR` (default `target/aerial_active_slam`)
-//! as a `EuRoC` tree that `tools/visual_active_slam_tsdf.py` takes (each
-//! drone's in `DIR/droneN`).
+//! nearby. `--simulate SEED` flies such a fleet in minutes, without a GPU
+//! and without visloc-rs, on a stand-in for its estimates and matches
+//! ([`simulated`]): for comparing planners over many flights
+//! (`tools/aerial_simulate.py`). The run goes to `DIR` (default
+//! `target/aerial_active_slam`) as a `EuRoC` tree that
+//! `tools/visual_active_slam_tsdf.py` takes (each drone's in `DIR/droneN`).
 
 mod avoid;
 mod city;
@@ -44,15 +47,17 @@ mod map3d;
 mod movers;
 mod rig;
 mod scale;
+mod simulated;
 mod views;
 mod world;
 
 use avoid::Mover;
 use map3d::{CameraModel, Landing, View, VoxelMap};
-use rig::{PeerMatch, Rig, Snapshot};
+use rig::{PeerMatch, Rig, Snapshot, Source};
 use rne_math::{Quat, Vec3};
 use rne_world::Transform3;
 use scale::{scale, ViewScore};
+use simulated::{Simulation, Worth};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use world::{Coverage, Stage};
@@ -491,14 +496,8 @@ struct Drone {
 }
 
 impl Drone {
-    fn new(
-        id: usize,
-        stage: &Stage,
-        pad: Vec3,
-        dir: &std::path::Path,
-        server: Option<(&str, &[String])>,
-    ) -> Self {
-        let rig = Rig::new(id, stage, pad, PAD_YAW_RAD, dir, server);
+    fn new(id: usize, stage: &Stage, pad: Vec3, dir: &std::path::Path, source: Source) -> Self {
+        let rig = Rig::new(id, stage, pad, PAD_YAW_RAD, dir, source);
         let hover = pad + Vec3::new(0.0, scale().takeoff_m, 0.0);
         let last = rig.truth().translation;
         let last_est = rig.estimate().translation;
@@ -1127,7 +1126,7 @@ impl Drone {
     }
 
     /// The drone's lines of the report; its rig's run is written out.
-    fn report(self, m: &Mission, server: bool) {
+    fn report(self, m: &Mission, estimated: bool) {
         let tag = self.tag(m);
         let truth = self.rig.truth().translation;
         // A body at rest is up to half a cell of the collision grid higher.
@@ -1177,7 +1176,7 @@ impl Drone {
         let (mean, max) = self.rig.error();
         println!(
             "{tag}estimate error mean {mean:.3} m, max {max:.3} m{}",
-            if server {
+            if estimated {
                 format!(
                     ", {} mapper corrections, {} revisits{}",
                     self.rig.corrections,
@@ -1197,6 +1196,9 @@ impl Drone {
                 " (ground-truth poses)".to_string()
             }
         );
+        if let Some(error_m) = self.rig.solved_error_m() {
+            println!("{tag}a joint solve should leave {error_m:.3} m on average");
+        }
         self.rig.finish();
     }
 }
@@ -1438,6 +1440,48 @@ fn least_gap(drones: &[Drone]) -> f64 {
         .fold(f64::INFINITY, f64::min)
 }
 
+/// Prints what the fleet saw, how near its drones came to each other, and what
+/// its map holds.
+fn print_seen(m: &Mission, drones: &[Drone], closest_m: f64) {
+    let explored_s = drones
+        .iter()
+        .map(|d| d.explored.map_or(d.rig.time_s(), |e| e.0))
+        .fold(0.0, f64::max);
+    let explored_seen = drones
+        .iter()
+        .filter_map(|d| d.explored.map(|e| e.1))
+        .fold(0.0, f64::max);
+    let coverage = &m.coverage;
+    println!(
+        "3D surface seen {:.1}% of the observable ({} voxels) when explored at {explored_s:.0}s after {} views; {:.1}% at the end",
+        100.0 * explored_seen,
+        coverage.observable_count(),
+        m.views,
+        100.0 * coverage.fraction()
+    );
+    if m.fleet {
+        println!(
+            "{} drones came no closer than {closest_m:.1} m to each other",
+            drones.len()
+        );
+    }
+    let map = &m.map;
+    let occupied = map.occupied().count();
+    let ghosts = m.stage.off_surface(map.occupied());
+    // Traffic leaves its marks low over the street; a drifted estimate
+    // doubles walls at any height.
+    let low = ghosts
+        .iter()
+        .filter(|&&v| m.stage.height_over_surface(v).is_some_and(|h| h <= 3.0))
+        .count();
+    println!(
+        "map knows {} voxels and holds {occupied} occupied, {} ({:.1}%) more than a voxel from any surface, {low} of them within 3 m over it",
+        map.known(),
+        ghosts.len(),
+        100.0 * ghosts.len() as f64 / occupied.max(1) as f64
+    );
+}
+
 fn main() {
     let server = string_arg("--visloc");
     let dir =
@@ -1445,6 +1489,12 @@ fn main() {
     // The clock starts with the rest on the pad, the time to fly after it.
     let max_time_s = rig::REST_S + number_arg("--time").unwrap_or(240.0);
     let count = number_arg("--drones").map_or(1, |n| n.max(1.0) as usize);
+    let flag = |name: &str| std::env::args().any(|a| a == name);
+    let seed = number_arg("--simulate").map(|n| n as u64);
+    assert!(
+        seed.is_none() || (server.is_none() && count > 1 && flag("--meet") && !flag("--movers")),
+        "--simulate is for --drones N --meet, without --visloc and --movers"
+    );
 
     let city = string_arg("--city").map(PathBuf::from);
     if city.is_some() {
@@ -1452,7 +1502,7 @@ fn main() {
     }
     // The stage, and the ground under the take-off pads.
     let (mut stage, grounds) = match &city {
-        Some(dir) => city::load(dir, std::env::args().any(|a| a == "--movers"), count),
+        Some(dir) => city::load(dir, flag("--movers"), count),
         None => {
             assert!(count == 1, "the apartment has room for one drone");
             (Stage::apartment(), vec![Vec3::new(PAD.0, 0.0, PAD.1)])
@@ -1480,6 +1530,8 @@ fn main() {
     for (pad, ground) in pads.iter().zip(&grounds) {
         map.assume_free(*pad, radius, ground.y + bottom, ground.y + top);
     }
+    map.worth = seed.map(Worth::new);
+    let simulation = seed.map(|seed| Simulation::new(seed, &stage.render));
     let mut mission = Mission {
         stage: &stage,
         camera,
@@ -1491,13 +1543,18 @@ fn main() {
         meet_after_m: meet_after_m(),
         views: 0,
         fleet: count > 1,
-        meet: count > 1 && server.is_some() && std::env::args().any(|a| a == "--meet"),
+        meet: count > 1 && (server.is_some() || seed.is_some()) && flag("--meet"),
         shared: Vec::new(),
     };
     let extra = if mission.meet {
         meet_options()
     } else {
         Vec::new()
+    };
+    let source = match (&simulation, &server) {
+        (Some(simulation), _) => Source::Simulated(simulation),
+        (None, Some(path)) => Source::Visloc(path, &extra),
+        (None, None) => Source::Truth,
     };
     // One drone flies into `DIR`, more each into `DIR/droneN`.
     let mut drones: Vec<Drone> = pads
@@ -1509,13 +1566,7 @@ fn main() {
             } else {
                 dir.clone()
             };
-            Drone::new(
-                id,
-                &stage,
-                *pad,
-                &dir,
-                server.as_deref().map(|s| (s, &extra[..])),
-            )
+            Drone::new(id, &stage, *pad, &dir, source)
         })
         .collect();
 
@@ -1563,42 +1614,9 @@ fn main() {
     for drone in &mut drones {
         drone.see(&mut mission);
     }
-    let explored_s = drones
-        .iter()
-        .map(|d| d.explored.map_or(d.rig.time_s(), |e| e.0))
-        .fold(0.0, f64::max);
-    let explored_seen = drones
-        .iter()
-        .filter_map(|d| d.explored.map(|e| e.1))
-        .fold(0.0, f64::max);
-    let coverage = &mission.coverage;
-    println!(
-        "3D surface seen {:.1}% of the observable ({} voxels) when explored at {explored_s:.0}s after {} views; {:.1}% at the end",
-        100.0 * explored_seen,
-        coverage.observable_count(),
-        mission.views,
-        100.0 * coverage.fraction()
-    );
-    if count > 1 {
-        println!("{count} drones came no closer than {closest_m:.1} m to each other");
-    }
-    let map = &mission.map;
-    let occupied = map.occupied().count();
-    let ghosts = stage.off_surface(map.occupied());
-    // Traffic leaves its marks low over the street; a drifted estimate
-    // doubles walls at any height.
-    let low = ghosts
-        .iter()
-        .filter(|&&v| stage.height_over_surface(v).is_some_and(|h| h <= 3.0))
-        .count();
-    println!(
-        "map knows {} voxels and holds {occupied} occupied, {} ({:.1}%) more than a voxel from any surface, {low} of them within 3 m over it",
-        map.known(),
-        ghosts.len(),
-        100.0 * ghosts.len() as f64 / occupied.max(1) as f64
-    );
+    print_seen(&mission, &drones, closest_m);
     for drone in drones {
-        drone.report(&mission, server.is_some());
+        drone.report(&mission, server.is_some() || seed.is_some());
     }
 }
 
@@ -1612,6 +1630,7 @@ mod tests {
             t,
             cam0: "cam0.png".into(),
             depth: "depth.png".into(),
+            truth: Transform3::IDENTITY,
             estimate: Transform3::from_translation_rotation(
                 Vec3::new(x, 20.0, 0.0),
                 Quat::from_rotation_y(yaw),

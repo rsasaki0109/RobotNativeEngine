@@ -108,7 +108,7 @@
     <button id="lang" class="lang" type="button">日本語</button>
   </div>
   <p class="lede" data-i18n="lede">A Unitree Go2 on slopes, steps and bumps, in RNE's own contact physics. Its built-in trot
-    walks it with motor torques alone, and falls when the ground gets too hard. In the house and on the field it finds its own way.</p>
+    walks it with motor torques alone, and falls when the ground gets too hard. In the house and on the field it finds its own way, and with an arm on its back it fetches things in the house.</p>
 
   <h2 data-i18n="h-course">Course</h2>
   <div class="row"><label for="course" data-i18n="course">Ground</label><select id="course"></select></div>
@@ -118,6 +118,7 @@
     <input type="range" id="seed" min="1" max="20" step="1" value="1"></div>
   <div class="row" id="people-row"><label for="people" data-i18n="people">People walking around</label><select id="people">
     <option>0</option><option>1</option><option>2</option><option>3</option></select></div>
+  <div class="row"><label for="arm" data-i18n="arm">Arm on its back</label><input type="checkbox" id="arm"></div>
   <div class="row"><label for="friction" data-i18n="friction">Grip (friction)</label><output id="friction-out"></output>
     <input type="range" id="friction" min="0.05" max="1.2" step="0.05" value="0.8"></div>
   <div class="buttons">
@@ -132,6 +133,12 @@
     <p class="hint" data-i18n="nav-hint">Click the floor or the map to send it there, and other places in turn for a round. It leaves out a place it finds no way to, and after a fall it gets up, finds itself on its map and goes on. It finds the way from its LiDAR, legs and IMU alone,
       mapping as it goes: over steps up to 11 cm, around anything higher. With stairs of 12 cm it looks for the ramp.
     It tells people walking around by how the LiDAR's points move, and goes around them or waits.</p>
+    <div id="fetching" hidden>
+      <div class="buttons"><button type="button" id="fetches" class="on" aria-pressed="true" data-i18n="fetches">Clicks fetch things</button></div>
+      <p class="hint" data-i18n="fetch-hint">Click a thing on the floor, or near it. The robot walks there, finds the thing with the depth camera on its hand,
+        measures it, picks it up and puts it down where it stood when you clicked. It is told only the place you clicked, not what lies there. Orange points: what the camera sees.</p>
+      <p class="job" id="fetch-state" aria-live="polite"></p>
+    </div>
     <canvas id="map" class="chart"></canvas>
     <div class="legend">
       <span><i style="background:#8fa3ad"></i><span data-i18n="l-floor">Ground, brighter the higher</span></span>

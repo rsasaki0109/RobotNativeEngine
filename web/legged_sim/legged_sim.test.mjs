@@ -107,6 +107,35 @@ async function walkOwn(url, options, speed, done) {
   return { status, name, steps: gait.steps, estimates };
 }
 
+test('with the arm the module fetches a thing, and shows the page the arm, the things and what the camera sees', { skip: !built }, () => {
+  const sim = new api.LeggedSim(JSON.stringify({ course: 'house', arm: true }));
+  sim.step(500);
+  const things = JSON.parse(sim.things());
+  assert.deepEqual(things.map((thing) => thing.name), ['can', 'carton', 'block', 'jar']);
+  assert.equal(sim.poses().length, (17 + 8) * 7);
+  const at = (i) => [...sim.thingPoses().slice(i * 7, i * 7 + 3)];
+  const near = things.map((_, i) => i).reduce((a, b) => (at(a)[0] < at(b)[0] ? a : b));
+  const from = JSON.parse(sim.status()).position_m;
+  assert.ok(sim.fetch(at(near)[0], at(near)[1], 0.5));
+  let seen = 0;
+  let status;
+  do {
+    sim.step(100);
+    status = JSON.parse(sim.status());
+    seen = Math.max(seen, sim.handPoints().length);
+  } while (!status.arm.fetch.outcome && status.time_s < 120);
+  assert.equal(status.arm.fetch.outcome, 'brought');
+  assert.equal(status.arm.fetch.brought[0], near);
+  assert.ok(Math.hypot(at(near)[0] - from[0], at(near)[1] - from[1]) < 0.7);
+  assert.ok(seen > 1000 && sim.handPoints().length === 0);
+  sim.free();
+  const plain = new api.LeggedSim(JSON.stringify({ course: 'house' }));
+  assert.equal(plain.poses().length, 17 * 7);
+  assert.equal(plain.things(), '[]');
+  assert.equal(JSON.parse(plain.status()).arm, null);
+  plain.free();
+});
+
 test('trot_gait.py walks up and down stairs over the bridge', { skip: !built || !haveNumpy }, async () => {
   await withEstimator(['trot_gait.py', '--port', '0'], async (url) => {
     const run = await walkOwn(url, { course: 'stairs', level: 4 }, 0.5, (s) => s.finished_s !== null || s.phase !== 'up' || s.time_s > 40);
