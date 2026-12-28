@@ -3,6 +3,7 @@
 //! along straight lines.
 
 use crate::estimate::Estimate;
+use crate::motion::{Motion, MOVED};
 use crate::room::{frame_names, Room, Shove, DRAWERS, ROLL, SHOVE_S, TABLE_M};
 use crate::senses::Senses;
 use crate::sight::{Limb, Seen};
@@ -69,10 +70,16 @@ const LEGS: [&str; 12] = [
 const PELVIS: [f64; BASE] = [0.3, 0.002, 0.3, 0.002, 0.01, 0.025];
 /// How far the knees bend where nothing asks otherwise: a stretched leg
 /// carries nothing sideways and does not bend again.
-const KNEE_RAD: f64 = 0.8;
+const KNEE_RAD: f64 = 0.5;
+/// How much more they bend, and how much lower the pelvis goes, when the hand is
+/// at the second height or below it; from the first on they begin to.
+const STOOP: (f64, f64) = (0.8, 0.10);
+const STOOPS_M: [f64; 2] = [0.95, 0.72];
 /// How far they stay bent wherever the hand has to go: straight ones cannot
 /// keep the balance.
 const BENT_RAD: f64 = 0.3;
+/// A hand that goes no farther stays.
+const STILL_M: f64 = 0.004;
 /// How slowly the arm follows the chest's drift.
 const DRIFTS_S: f64 = 0.5;
 /// How far the other joints of the legs stay from their ends.
@@ -87,6 +94,9 @@ const CHEST_M: f64 = 0.15;
 const PELVIS_LINK: &str = "pelvis";
 /// How far an arm swings for a step, in radians per meter.
 const SWING: f64 = 1.2;
+/// How much lower the center of mass goes to walk: a leg that is bent more
+/// reaches farther to catch the body.
+const LOWER_M: f64 = 0.035;
 /// How long the arms take to go down or up.
 const LOWERS_S: f64 = 1.2;
 /// How often a foot in the air is sent elsewhere to catch the body, by how
@@ -113,7 +123,13 @@ const FINGERS: [&str; 7] = [
     "right_hand_index_1_link",
 ];
 
-/// Place and pitch of the palm at the start.
+/// How the left arm hangs.
+const LEFT_ARM: [(&str, f64); 3] = [
+    ("left_shoulder_pitch_link", 0.25),
+    ("left_shoulder_roll_link", 0.25),
+    ("left_elbow_link", 1.1),
+];
+/// Place and pitch of the palm after the first walk.
 const READY: (Vec3, f64) = (Vec3::new(0.24, TABLE_M + 0.22, 0.22), 0.17);
 
 /// Shape of the hand: the thumb's two bends and the fingers' two.
@@ -192,6 +208,14 @@ pub(crate) struct Arm {
     pub(crate) gaze: f64,
     /// The same for how far the waist leans it forward.
     pub(crate) lean: f64,
+    /// The angles that bring the hand to where it works; until the first walk
+    /// it hangs down.
+    ready: Vec<f64>,
+    is_hanging: bool,
+    /// It stands where it works. Until then it stands straight, to walk well.
+    pub(crate) is_at_work: bool,
+    /// The hand's motions under way.
+    motion: Option<Motion>,
     /// Largest distance of the asked hand from the wanted one, in meters.
     pub(crate) missed_m: f64,
     /// Where the chest is taken to be, from where the asked posture has it.
@@ -266,6 +290,16 @@ fn free_ankles(body: &mut Body) {
             (range.lower, range.upper) = (-ANY_RAD, ANY_RAD);
         }
     }
+}
+
+/// Angle of a joint of an arm that hangs down.
+fn hanging_angle(link: &str) -> f64 {
+    let wide = if link.contains("shoulder_roll") {
+        WIDE
+    } else {
+        1.0
+    };
+    wide * stand_angle(link)
 }
 
 /// Gives the joints their motors' rotors, in the simulation and in the robot's
@@ -413,11 +447,7 @@ impl Arm {
         for (dof, _, rest) in &free {
             q[*dof] = rest.unwrap_or(0.0);
         }
-        for (name, angle) in [
-            ("left_shoulder_pitch_link", 0.6),
-            ("left_shoulder_roll_link", 0.25),
-            ("left_elbow_link", 0.9),
-        ] {
+        for (name, angle) in LEFT_ARM {
             q[find(name)] = angle;
         }
         for side in ["left", "right"] {
@@ -481,6 +511,10 @@ impl Arm {
             hand: (Vec3::ZERO, 0.0, 0.0),
             gaze: 0.0,
             lean: 0.0,
+            ready: Vec::new(),
+            is_hanging: false,
+            is_at_work: false,
+            motion: None,
             missed_m: 0.0,
             adrift: Transform3::default(),
             steps: 0,
@@ -494,10 +528,15 @@ impl Arm {
         arm
     }
 
-    /// Puts the hand where the errand begins, before time starts.
+    /// Works out where the hand will begin, and lets it hang, before time starts.
     fn make_ready(&mut self) {
         self.hand = (READY.0, READY.1, 0.0);
         for _ in 0..3000 {
+            self.solve(READY.0, Reach::rotation(READY.1, 0.0));
+        }
+        self.ready = self.q.clone();
+        self.is_hanging = true;
+        for _ in 0..1000 {
             self.solve(READY.0, Reach::rotation(READY.1, 0.0));
         }
         self.missed_m = 0.0;
@@ -542,6 +581,7 @@ impl Arm {
         let count = self.free.len();
         let mut rows = self.stance.rows(&self.body.model, &self.q);
         let (place, turned) = self.palm_asked();
+        let hand_rows = if self.is_hanging { 0 } else { 6 };
         let (off, spin) = (at - place, turn(turned, rotation));
         let kinematic = self.body.model.kinematic();
         let jacobian = kinematic
@@ -550,6 +590,7 @@ impl Arm {
         for (row, off) in [off.x, off.y, off.z, spin.x, spin.y, spin.z]
             .into_iter()
             .enumerate()
+            .take(hand_rows)
         {
             let line = (0..self.q.len()).map(|k| jacobian.get(row, k));
             rows.push((off, line.collect()));
@@ -557,7 +598,13 @@ impl Arm {
         let mut home: Vec<f64> = self
             .free
             .iter()
-            .map(|(dof, _, rest)| rest.map_or(0.0, |rest| 0.03 * (rest - self.q[*dof])))
+            .map(|(dof, _, rest)| {
+                let name = dof.checked_sub(BASE).map(|joint| &self.joints[joint]);
+                let name = name.filter(|name| self.is_hanging && name.starts_with("right_"));
+                let name = name.filter(|name| !LEGS.contains(&name.as_str()));
+                let rest = name.map_or(*rest, |name| Some(hanging_angle(name)));
+                rest.map_or(0.0, |rest| 0.03 * (rest - self.q[*dof]))
+            })
             .collect();
         let lines: Vec<Vec<f64>> = rows
             .iter()
@@ -612,7 +659,9 @@ impl Arm {
         for (k, (dof, _, _)) in self.free.iter().enumerate() {
             self.q[*dof] = (self.q[*dof] + steps[k]).clamp(bounds[k].0, bounds[k].1);
         }
-        self.missed_m = self.missed_m.max(self.palm_asked().0.distance(at));
+        if !self.is_hanging {
+            self.missed_m = self.missed_m.max(self.palm_asked().0.distance(at));
+        }
     }
 
     /// Feels its joints and the pelvis's motion, and works out from them where
@@ -827,13 +876,14 @@ impl Arm {
     /// the way, and are up again at its end; they swing against the legs'.
     pub(crate) fn walk(&mut self, to: (Vec3, f64), has_room: bool, watch: &mut dyn FnMut(&Self)) {
         let mut plan = self.stance.walk(
-            center_of_mass(&self.body.model, &self.q).expect("mass").y,
+            center_of_mass(&self.body.model, &self.q).expect("mass").y - LOWER_M,
             to,
         );
         let mut meant = plan.clone();
         let mut walker = Walker::new(&self.body);
         walker.steadies_s_inv = STEADIES_S_INV;
         let held = self.q.clone();
+        let raised = if self.is_hanging { &self.ready } else { &held }.clone();
         let mut touch = self.touch();
         let mut steps = Steps::default();
         self.is_walking = true;
@@ -863,13 +913,9 @@ impl Arm {
             let part = part * part * (3.0 - 2.0 * part);
             for (k, name) in self.joints.iter().enumerate() {
                 if CHAIN.iter().any(|(chain, _)| chain == name) || name.starts_with("left") {
-                    let held = held[BASE + k];
-                    let wide = if name.contains("shoulder_roll") {
-                        WIDE
-                    } else {
-                        1.0
-                    };
-                    walker.posture[k] = held + (wide * stand_angle(name) - held) * part;
+                    let is_over = 2.0 * t > plan.duration_s();
+                    let up = if is_over { &raised } else { &held }[BASE + k];
+                    walker.posture[k] = up + (hanging_angle(name) - up) * part;
                 }
             }
             // Each arm swings with the opposite leg.
@@ -902,11 +948,13 @@ impl Arm {
             watch(self);
         }
         self.is_walking = false;
+        self.is_hanging = false;
         self.planted = [true; 2];
         self.walked_m += to.0.length();
         self.stance.stand_on(self.estimate.feet());
         self.start_anew();
         self.hand.0 = self.palm_asked().0;
+        self.motion = None;
     }
 
     /// Tells everything in another frame from now on, given in the old one.
@@ -931,6 +979,7 @@ impl Arm {
         let feet = self.stance.feet().map(|(_, at)| local(at));
         self.stance.stand_on(feet);
         self.hand.0 = self.palm_asked().0;
+        self.motion = None;
         self.adrift = Transform3::default();
         self.home = Transform3::from_translation_rotation(
             self.home.translation + self.home.rotation * frame.translation,
@@ -955,8 +1004,39 @@ impl Arm {
         self.adrift.translation = self.adrift.translation.lerp(off, part);
     }
 
+    /// Lets the knees do their part when the hand goes low: with the hips alone a
+    /// leg would be stretched, and then it cannot keep the balance.
+    fn stoop(&mut self, hand_m: f64) {
+        let [from, to] = STOOPS_M;
+        let part = if self.is_at_work {
+            ((from - hand_m) / (from - to)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.free[1].2 = Some(PELVIS_M - STOOP.1 * part);
+        for (name, free) in LEGS.iter().zip(&mut self.free[BASE..]) {
+            if name.contains("knee") {
+                free.2 = Some(KNEE_RAD + STOOP.0 * part);
+            }
+        }
+    }
+
+    /// What moves in a motion, as it is asked to be now.
+    fn moved(&self) -> [f64; MOVED] {
+        let (at, pitch, aside) = self.hand;
+        let waist = BASE + LEGS.len();
+        let rest = |k: usize| self.free[waist + k].2.unwrap_or(0.0);
+        let mut moved = [0.0; MOVED];
+        moved[..7].copy_from_slice(&[at.x, at.y, at.z, pitch, aside, rest(0), rest(2)]);
+        for (moved, dof) in moved[7..].iter_mut().zip(&self.fingers) {
+            *moved = self.q[*dof];
+        }
+        moved
+    }
+
     /// Moves the hand on a straight line and the fingers with it, `watch`ing
-    /// every step.
+    /// every step. It returns a little before the hand comes to rest, which it
+    /// does along with the next motion; only the fingers are waited for.
     pub(crate) fn go(
         &mut self,
         reach: Reach,
@@ -964,38 +1044,41 @@ impl Arm {
         seconds: f64,
         watch: &mut dyn FnMut(&Self),
     ) {
-        let (from, pitch, aside) = self.hand;
         let to = reach.at - Reach::rotation(reach.pitch, reach.turn) * reach.point;
-        let first: Vec<f64> = self.fingers.iter().map(|dof| self.q[*dof]).collect();
-        let shape = [
+        let ([thumb, bent], [first, second]) = (grip.thumb, grip.fingers);
+        let aim = [
+            to.x,
+            to.y,
+            to.z,
+            reach.pitch,
+            reach.turn,
+            self.gaze,
+            self.lean,
             0.0,
-            grip.thumb[0],
-            grip.thumb[1],
-            grip.fingers[0],
-            grip.fingers[1],
-            grip.fingers[0],
-            grip.fingers[1],
+            thumb,
+            bent,
+            first,
+            second,
+            first,
+            second,
         ];
-        let waist = BASE + LEGS.len();
-        let gaze = self.free[waist].2.unwrap_or(0.0);
-        let lean = self.free[waist + 2].2.unwrap_or(0.0);
         let steps = (seconds * CONTROL_HZ).ceil() as usize;
-        for step in 1..=steps {
-            let part = step as f64 / steps as f64;
-            let part = part * part * (3.0 - 2.0 * part);
+        let mut motion = self.motion.take().unwrap_or(Motion::at(self.moved()));
+        let shifts = (0..3).all(|k| (aim[k] - motion.to[k]).abs() < STILL_M);
+        let grips = (8..MOVED).any(|k| (aim[k] - motion.to[k]).abs() > HELD_RAD);
+        let waist = BASE + LEGS.len();
+        for _ in 0..motion.aim(aim, steps, shifts && grips) {
             let before = self.q.clone();
-            self.free[waist].2 = Some(gaze + (self.gaze - gaze) * part);
-            self.free[waist + 2].2 = Some(lean + (self.lean - lean) * part);
-            let now = Reach::rotation(
-                pitch + (reach.pitch - pitch) * part,
-                aside + (reach.turn - aside) * part,
-            );
+            let now = motion.next();
+            self.free[waist].2 = Some(now[5]);
+            self.free[waist + 2].2 = Some(now[6]);
+            self.stoop(now[1]);
             self.drift();
             let back = self.adrift.rotation.inverse();
-            let at = back * (from.lerp(to, part) - self.adrift.translation);
-            self.solve(at, back * now);
-            for (k, dof) in self.fingers.clone().into_iter().enumerate() {
-                self.q[dof] = first[k] + (shape[k] - first[k]) * part;
+            let at = back * (Vec3::new(now[0], now[1], now[2]) - self.adrift.translation);
+            self.solve(at, back * Reach::rotation(now[3], now[4]));
+            for (dof, angle) in self.fingers.iter().zip(&now[7..]) {
+                self.q[*dof] = *angle;
             }
             if self.steps.is_multiple_of(BALANCE_EVERY) {
                 self.stand(&before);
@@ -1003,6 +1086,7 @@ impl Arm {
             self.step(&before);
             watch(self);
         }
+        self.motion = Some(motion);
         self.hand = (to, reach.pitch, reach.turn);
     }
 

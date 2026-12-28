@@ -94,5 +94,9 @@ curl -s https://pypi.org/pypi/rne_py/json | python3 -c 'import json, sys; print(
 ```
 
 It builds and tests wheels for Linux, macOS and Windows and a source package, and
-publishes only if all of them pass. A version can be yanked but never replaced.
+publishes only if all of them pass. The wheels also hold the `rne-asset` command:
+the workflow builds it into `crates/rne_py/rne_py.data/scripts`, from where maturin
+packs it, and `release/python_wheel_command_smoke.py` runs it once installed. The
+source package has only the Python module. A pull request that touches the packaging
+runs the same builds and tests without publishing. A version can be yanked but never replaced.
 TestPyPI has no trusted publisher for this repository, so that target fails.

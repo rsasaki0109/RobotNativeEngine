@@ -467,19 +467,21 @@ the way, and three times something shoves its chest with 20 N for 0.15 s (the
 red arrow); it is told of neither. It feels its feet land from the torques of
 its legs' motors, and stands on a board it meets early. The unit stands up to
 0.25 rad askew on the table, which the robot sees by the bars once it is near.
-In 40 rooms not used in tuning, with the unit also moved by up to 3 cm nearer or
-farther and 6 cm to either side, it did it 40 times, without trying any part
-again. A foot slid 1.1 cm at most after the walk, and it misjudged a place by
-3.0 cm at most. A foot in the air lands elsewhere than planned when the body
-sways too far. Nothing tells it how its pelvis moves: it estimates that from an
-inertial sensor with noise and biases, its joint angles and the feet that stand,
-to within 1.5 degrees of tilt and 7.2 cm over a walk; at work the arm makes up
-for how far the chest is from where it was meant to be. It cannot take
-everything: with 40 N an earlier version fell on the way in 7 of 40 rooms, and
-half on a board it does not stand firmly enough to work, so none lies where it
-does. How often the plastic and the edges fail, and how much glares, is a guess,
-not measured on a real camera. The robot knows the shapes and the drawers'
-heights, and the hand's path is written by hand, not learned.
+Its motions flow into each other, its knees bend when the hand goes low, and it
+stands and walks upright otherwise. In 40 rooms not used in tuning, with the unit also moved by up to 3 cm nearer or
+farther and 6 cm to either side, it did it 40 times, in 40 to 46 s, without
+trying any part again. A foot slid 2.5 cm at most after the walk, and it
+misjudged a place by 2.9 cm at most. A foot in the air lands up to 18 cm from
+where it was planned when the body sways too far. Nothing tells it how its
+pelvis moves: it estimates that from an inertial sensor with noise and biases,
+its joint angles and the feet that stand, to within 1.5 degrees of tilt and 6.4
+cm over a walk; at work the arm makes up for how far the chest is from where it
+was meant to be. It cannot take everything: with 40 N an earlier version fell on
+the way in 4 of 14 rooms, and half on a board it does not stand firmly enough to
+work, so none lies where it does. How often the plastic and the edges fail, and
+how much glares, is a guess, not measured on a real camera. The robot knows the
+shapes and the drawers' heights, and the hand's path is written by hand, not
+learned.
 [source](../examples/173_g1_drawers/main.rs)*
 
 <p align="center">
