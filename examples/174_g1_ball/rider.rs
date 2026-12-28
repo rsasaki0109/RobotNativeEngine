@@ -1,16 +1,20 @@
 //! Balancing on the ball.
 
 use crate::ball::{self, Ball, RADIUS_M};
+use crate::plan::{self, Along, Line, Stand};
 use crate::pose::{self, Place};
 use g1_parkour::plant::{upright, Plant, State, CONTROL_HZ};
-use g1_parkour::walk::{hold_rotation, stand_angle, FEET, GRAVITY_M_S2, SOLE, SOLE_MIDDLE};
+use g1_parkour::walk::{hold_rotation, FEET, GRAVITY_M_S2, SOLE, SOLE_MIDDLE};
 use rne_ecs::Entity;
 use rne_math::{Mat3, Quat, Vec3};
 use rne_wbc::{
-    ComTask, ContactPoint, MovingSupport, PostureTask, SupportTask, WholeBodyConfig,
+    ComTask, ContactPoint, FrameReference, FrameTask, MovingSupport, PostureTask, SupportTask, WholeBodyConfig,
     WholeBodyController, WholeBodyProblem,
 };
 use std::path::PathBuf;
+
+/// What the robot weighs.
+const G1_KG: f64 = 34.0;
 
 pub(crate) fn ev(name: &str, or: f64) -> f64 {
     std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(or)
@@ -43,8 +47,40 @@ fn on_ball(middle: Vec3, ahead: f64, out: f64, yaw: f64) -> Place {
     Place { sole: middle + up * sole_reach(), rotation: lean * facing * upright() }
 }
 
+/// Stepping on the spot of the ball: which foot is in the air, and how far.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Swing { foot: usize, u: f64, seconds: f64, number: i64, late: f64 }
+
+/// Which feet stand, by the clock: a step is `step_s`, and both feet stand
+/// for `double` of it, half at its begin and half at its end.
+pub(crate) struct Gait { begin: f64, step_s: f64, double: f64 }
+
+impl Gait {
+    /// When step `number` lifts its foot, and when it lands.
+    fn span(&self, number: i64) -> (f64, f64) {
+        let start = self.begin + number as f64 * self.step_s;
+        let d = 0.5 * self.double * self.step_s;
+        (start + d, start + self.step_s - d)
+    }
+    fn at(&self, t: f64) -> Option<Swing> {
+        let number = ((t - self.begin) / self.step_s).floor() as i64;
+        if number < 0 { return None; }
+        let (up, down) = self.span(number);
+        (up <= t && t < down).then(|| Swing { foot: (number % 2) as usize, u: (t - up) / (down - up), seconds: down - up, number, late: 0.0 })
+    }
+}
+
+/// Distance, speed and acceleration of a smooth ride of `far_m`.
+fn ride(t: f64, far_m: f64, seconds: f64) -> (f64, f64, f64) {
+    let u = (t / seconds).clamp(0.0, 1.0);
+    let w = std::f64::consts::TAU;
+    (far_m * (u - (w * u).sin() / w), far_m / seconds * (1.0 - (w * u).cos()), far_m / seconds / seconds * w * (w * u).sin())
+}
+
 pub(crate) struct Rider {
+    liftoff: Option<(i64, Vec3, Quat)>,
     pub(crate) plant: Plant,
+    stand: Vec<f64>,
     ball: Entity,
     controller: WholeBodyController,
 }
@@ -52,13 +88,19 @@ pub(crate) struct Rider {
 impl Rider {
     pub(crate) fn new() -> Self {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let robot = root.join("assets/robots/unitree_g1_fused.rne.robot.toml");
+        let robot = root.join("assets/robots/unitree_g1_ball.rne.robot.toml");
         let dir = root.join("target/g1-ball");
         std::fs::create_dir_all(&dir).expect("dir");
         let file = dir.join(format!("{}.rne.scene.toml", std::process::id()));
         std::fs::write(&file, scene(&robot.display().to_string())).expect("scene");
         let mut plant = Plant::load(&file);
         std::fs::remove_file(&file).expect("remove");
+        if ev("DUMP", 0.0) > 0.0 {
+            for e in plant.sim.world().iter_entities() {
+                let n = e.get::<rne_ecs::Name>().map(|n| n.0.clone()).unwrap_or_default();
+                if let Some(c) = e.get::<rne_physics::Collider>() { println!("{n}: {c:?} {:?}", e.contains::<rne_physics::RigidBody>()); }
+            }
+        }
         for name in FEET {
             assert!(plant.sim.set_named_collider_friction(name, 1.0));
         }
@@ -93,20 +135,16 @@ impl Rider {
             }),
             plant,
             ball,
+            liftoff: None,
+            stand: q[6..].to_vec(),
         }
     }
 
-    pub(crate) fn torque(&mut self, state: &State, ball: &Ball) -> (Vec<f64>, Vec3, bool) {
+    pub(crate) fn torque(&mut self, state: &State, ball: &Ball, roll: Vec3, land: Place, swing: Option<Swing>, shares: [f64; 2]) -> (Vec<f64>, Vec3, bool) {
         let body = &self.plant.bodies[0];
         let height = state.com.y;
         let ease = GRAVITY_M_S2 / height;
-        // The ball under the body, as a pendulum that stands on its middle.
-        let p = ev("P", 3.0);
-        let gains = [p.powi(4) / ease + 6.0 * p * p + ease, 4.0 * p.powi(3) / ease + 4.0 * p,
-            -6.0 * p * p - ease, -4.0 * p];
         let flat = |v: Vec3| Vec3::new(v.x, 0.0, v.z);
-        let roll = flat(state.com) * gains[0] + flat(state.com_velocity) * gains[1]
-            + flat(ball.middle) * gains[2] + flat(ball.velocity) * gains[3];
         let mut push = flat(state.com - ball.middle) * ease;
         let tall = ball.middle.y + RADIUS_M + ev("H", 0.64);
         push.y = 100.0 * (tall - height) - 20.0 * state.com_velocity.y;
@@ -117,15 +155,56 @@ impl Rider {
         let mut contacts = Vec::new();
         let mut places = Vec::new();
         let mut drift = Vec::new();
-        for name in FEET {
+        let mut caps = Vec::new();
+        let mut frames = Vec::new();
+        for (foot, name) in FEET.into_iter().enumerate() {
             let motion = &state.motions[body.link_index(name)];
+            if let Some(swing) = swing.filter(|swing| swing.foot == foot) {
+                let pose = motion.world_transform;
+                let (_, from, from_turn) = match self.liftoff {
+                    Some(liftoff) if liftoff.0 == swing.number => liftoff,
+                    _ => {
+                        let sole = pose.translation + pose.rotation * SOLE_MIDDLE;
+                        let new = (swing.number, sole - ball.middle, pose.rotation);
+                        self.liftoff = Some(new);
+                        new
+                    }
+                };
+                let to = land;
+                let u = swing.u;
+                let s = u * u * u * (10.0 - 15.0 * u + 6.0 * u * u);
+                let ds = 30.0 * u * u * (1.0 - u) * (1.0 - u) / swing.seconds;
+                let dds = 60.0 * u * (1.0 - u) * (1.0 - 2.0 * u) / swing.seconds / swing.seconds;
+                let lift = ev("LIFT", 0.035);
+                // Up and down with rest at both ends.
+                let hump = (std::f64::consts::PI * u).sin().powi(2);
+                let e = 1.0e-3;
+                let h = |u: f64| { let u = u.clamp(0.0, 1.0); (std::f64::consts::PI * u).sin().powi(2) };
+                let dh = (h(u + e) - h(u - e)) / (2.0 * e) / swing.seconds;
+                let ddh = (h(u + e) + h(u - e) - 2.0 * h(u)) / (e * e) / swing.seconds / swing.seconds;
+                let way = to.sole - from;
+                let turn = to.rotation * from_turn.inverse();
+                let turn = (if turn.w < 0.0 { -turn } else { turn }).to_scaled_axis();
+                let reference = FrameReference {
+                    position_m: ball.middle + from + way * s + Vec3::Y * (lift * hump - ev("DOWN", 0.2) * swing.late),
+                    velocity_m_s: ball.velocity + way * ds + Vec3::Y * (lift * dh - if swing.late > 0.0 { ev("DOWN", 0.2) } else { 0.0 }),
+                    acceleration_m_s2: roll + way * dds + Vec3::Y * (lift * ddh),
+                    rotation: Quat::from_scaled_axis(turn * s) * from_turn,
+                    angular_velocity_rad_s: turn * ds,
+                };
+                frames.push(FrameTask::track(body.link(name), SOLE_MIDDLE, motion, &reference, ev("KF", 900.0), 2.0 * ev("KF", 900.0).sqrt(), ev("WF", 1.0e3)));
+                continue;
+            }
             for corner in SOLE {
                 let arm = motion.world_transform.rotation * corner;
                 let at = motion.world_transform.translation + arm;
                 let velocity = motion.linear_velocity_world_m_s + motion.angular_velocity_world_rad_s.cross(arm);
                 contacts.push(ContactPoint::with_normal(body.link(name), corner, 0.7, at - ball.middle));
-                drift.push(ball.skin_drift(at) - (velocity - ball.skin_velocity(at)) * ev("KS", 20.0));
+                let up = (at - ball.middle).normalize();
+                let gap = (at - ball.middle).length() - RADIUS_M;
+                drift.push(ball.skin_drift(at) - (velocity - ball.skin_velocity(at)) * ev("KS", 40.0) - up * (gap * ev("KG", 400.0)));
                 places.push(at);
+                caps.push(shares[foot] * ev("CAP", 1.5) * 335.0 * 0.5 * (1.0 - (gap - 0.001) / ev("GAP", 0.004)).clamp(0.02, 1.0));
             }
         }
         let mobility: Vec<Mat3> = places.iter().flat_map(|at| places.iter().map(move |from| ball.mobility(*at, *from))).collect();
@@ -135,42 +214,140 @@ impl Rider {
             task: Some(SupportTask { per_force: &per_force, acceleration_m_s2: roll, weight: ev("WB", 1.0e3) }),
         };
         let torso = body.link_index("torso_link");
-        let frames = [0, torso].map(|link| hold_rotation(body, link, &state.motions[link], upright(), Vec3::ZERO, 200.0, ev("WT", 3.0e2)));
+        frames.extend([0, torso].map(|link| hold_rotation(body, link, &state.motions[link], upright(), Vec3::ZERO, 200.0, ev("WT", 3.0e2))));
         let posture = PostureTask {
-            desired_joint_positions: body.joints.iter().map(|n| stand_angle(n)).collect(),
+            desired_joint_positions: self.stand.clone(),
             desired_joint_velocities: None, desired_joint_accelerations: None,
             position_gain_s_inv2: 60.0, velocity_gain_s_inv: 15.0,
         };
         let solution = self.controller.solve_problem(&body.model, &state.q, &state.qd, &WholeBodyProblem {
             contacts: &contacts, com: Some(&com), posture: Some(&posture), frames: &frames,
             joint_acceleration_bounds_rad_s2: Some(&body.acceleration_bounds(state)),
-            support: Some(&support), ..WholeBodyProblem::default()
+            support: Some(&support), normal_force_limits_n: Some(&caps), ..WholeBodyProblem::default()
         }).expect("solve");
+        let mut pushed = Vec3::ZERO;
+        for (p, f) in per_force.iter().zip(&solution.contact_forces_world_n) { pushed += *p * *f; }
+        if ev("PRED", 0.0) > 0.0 {
+            let f = |k: usize| { let v: Vec3 = solution.contact_forces_world_n[k..k + 4].iter().copied().sum(); v.to_array().map(|x| x.round()) };
+            print!("asked {:?} pred {:?} com {:?} F {:?} {:?} ", roll.to_array().map(|x| (x * 100.0).round() / 100.0), pushed.to_array().map(|x| (x * 100.0).round() / 100.0),
+                solution.com_acceleration_m_s2.to_array().map(|x| (x * 100.0).round() / 100.0), f(0), if places.len() > 4 { f(4) } else { [0.0; 3] });
+        }
         (solution.joint_torque_nm, roll, solution.torque_saturated)
     }
+}
+
+
+/// Feet by the clock, and as they touch.
+struct Feet {
+    /// Number of the step whose foot has landed.
+    landed: i64,
+    /// When a foot last came down.
+    came: [f64; 2],
 }
 
 pub(crate) fn try_out() {
     let mut rider = Rider::new();
     let end = (ev("END", 20.0) * CONTROL_HZ) as u64;
     let shove = Vec3::new(ev("VX", 0.0), 0.0, ev("VZ", 0.0));
+    let gait = Gait { begin: ev("BEGIN", 1.0), step_s: ev("STEP", 0.36), double: ev("DOUBLE", 0.3) };
+    let mut feet = Feet { landed: -1, came: [-9.0; 2] };
+    let mut warm = [Vec::new(), Vec::new()];
+    let mut roll = Vec3::ZERO;
+    let mut land = [0.0; 2];
+    let mut broken = [0.0; 2];
+    let reach = sole_reach();
+    let out_m = reach * ev("OUT", 0.15).sin();
     for k in 0..end {
         let state = rider.plant.state(0);
         let ball = Ball::see(&rider.plant, rider.ball);
-        let (torque, roll, sat) = rider.torque(&state, &ball);
-        if k as f64 % ev("LOG", 250.0) == 0.0 {
-            let mm = |v: Vec3| v.to_array().map(|x| (x * 1000.0).round());
-            let feet = g1_parkour::walk::soles(&rider.plant.bodies[0], &state).map(|s| mm(s - ball.middle));
-            println!("{:.2} com {:?} v {:?} ball {:?} v {:?} want {:?} feet {:?} yaw {:.1} spin {:.2} sat {sat}", k as f64 / CONTROL_HZ,
-                mm(state.com), mm(state.com_velocity), mm(ball.middle), mm(ball.velocity), mm(roll), feet, state.q[4].to_degrees(), ball.spin.y);
-        }
-        if state.com.y < 0.8 { println!("fell at {:.2}", k as f64 / CONTROL_HZ); return; }
         let t = k as f64 / CONTROL_HZ;
+        // The step now, held on for a foot that is late, cut for an early one.
+        let number = ((t - gait.begin) / gait.step_s).floor() as i64;
+        let mut swing = gait.at(t);
+        if number >= 0 && feet.landed < number {
+            let (up, down) = gait.span(number);
+            let touching = rider.plant.touching(&[FEET[(number % 2) as usize]]);
+            if t > up + ev("EARLY", 0.5) * (down - up) && touching { feet.landed = number; feet.came[(number % 2) as usize] = t; }
+            else if t >= down { swing = Some(Swing { foot: (number % 2) as usize, u: 1.0, seconds: down - up, number, late: t - down }); }
+        }
+        if swing.is_some_and(|s| s.number <= feet.landed) { swing = None; }
+        let soles = g1_parkour::walk::soles(&rider.plant.bodies[0], &state).map(|s| s - ball.middle);
+        if k % ev("EVERY", 5.0) as u64 == 0 {
+            // When each foot stands in the time to come.
+            let knot = |time: f64| ((time - t) / plan::KNOT_S).round().max(0.0) as usize;
+            let mut stands: Vec<(usize, usize, usize, bool)> = Vec::new();
+            for foot in 0..2 {
+                let mut from = Some((0, true));
+                if swing.is_some_and(|s| s.foot == foot) { from = None; }
+                for n in number.max(0)..number.max(0) + 12 {
+                    if (n % 2) as usize != foot || n <= feet.landed { continue; }
+                    let (up, down) = gait.span(n);
+                    if let Some((begin, now)) = from { let until = knot(up); if until > begin { stands.push((foot, begin, until, now)); } }
+                    let begin = knot(down).max(usize::from(from.is_none() || n > number));
+                    if begin >= plan::KNOTS { from = None; break; }
+                    from = Some((begin, false));
+                }
+                if let Some((begin, now)) = from { stands.push((foot, begin, 999, now)); }
+            }
+            stands.sort_by_key(|s| s.1);
+            let ease = GRAVITY_M_S2 / state.com.y;
+            let height = ball.middle.y + soles.iter().map(|s| s.y).fold(0.0, f64::max);
+            for axis in [0, 2] {
+                let a = axis / 2;
+                let now = Along { com: state.com[axis], com_v: state.com_velocity[axis], ball: ball.middle[axis], ball_v: ball.velocity[axis] };
+                let line = Line {
+                    ease, share: height / state.com.y, push: 1.4 * ball::MASS_KG * RADIUS_M / (G1_KG * GRAVITY_M_S2),
+                    half: if a == 0 { ev("HX", 0.06) } else { ev("HZ", 0.018) },
+                    home: if a == 0 { [0.0; 2] } else { [-out_m, out_m] },
+                    reach: if a == 0 { ev("RX", 0.08) } else { ev("RZ", 0.02) }, beside: a == 1,
+                };
+                let goal: Vec<(f64, f64)> = (0..=plan::KNOTS).map(|i| {
+                    if a == 1 { return (0.0, 0.0); }
+                    let (x, v, _) = ride(t + i as f64 * plan::KNOT_S - ev("GO", 4.0), ev("FAR", 0.0), ev("SECS", 10.0));
+                    (x, v)
+                }).collect();
+                let list: Vec<Stand> = stands.iter().map(|s| Stand { foot: s.0, from: s.1, until: s.2, now: s.3.then(|| soles[s.0][axis]) }).collect();
+                let (u, lands, off) = plan::plan(&line, &now, &list, &goal, &mut warm[a]);
+                roll[axis] = u;
+                broken[a] = off;
+                if let Some(first) = lands.first() { land[a] = *first; }
+            }
+        }
+        let share = |foot: usize| {
+            let mut most: f64 = ((t - feet.came[foot]) / ev("LOAD", 0.04)).clamp(0.05, 1.0);
+            for n in [number, number + 1] {
+                if n >= 0 && n > feet.landed && (n % 2) as usize == foot { let (up, _) = gait.span(n); if up > t { most = most.min((up - t) / ev("LOAD", 0.04)); } }
+            }
+            most.max(0.02)
+        };
+        let up = Vec3::new(land[0], 0.0, land[1]);
+        let up = (up + Vec3::Y * (reach * reach - up.length_squared()).max(0.01).sqrt()) / reach;
+        let place = on_ball(Vec3::ZERO, (up.x / up.y).atan(), (up.z / up.y).atan(), 0.0);
+        let (torque, _, sat) = rider.torque(&state, &ball, roll, place, swing, [share(0), share(1)]);
+        if k as f64 % ev("LOG", 250.0) == 0.0 {
+            let mm = |v: Vec3| v.to_array().map(|x| (x * 1000.0).round() as i64);
+            println!("{t:.2} com {:?} v {:?} ball {:?} v {:?} want {:?} feet {:?} land {:?} broken {:.3} {:.3} yaw {:.1} spin {:.2} sat {sat} {:?}",
+                mm(state.com), mm(state.com_velocity), mm(ball.middle), mm(ball.velocity), mm(roll), soles.map(mm), land.map(|x| (x * 1000.0).round()), broken[0], broken[1], state.q[4].to_degrees(), ball.spin.y, swing.map(|s| (s.foot, (s.u * 100.0).round(), s.late)));
+        }
+        if ev("SLIP", 0.0) > 0.0 && k as f64 % ev("LOG", 250.0) == 0.0 {
+            let mm = |v: Vec3| v.to_array().map(|x| (x * 1000.0).round() as i64);
+            let floor = ball.velocity + ball.spin.cross(Vec3::Y * -RADIUS_M);
+            print!("   floor slip {:?}", mm(floor));
+            for name in FEET {
+                let m = &state.motions[rider.plant.bodies[0].link_index(name)];
+                let arm = m.world_transform.rotation * SOLE_MIDDLE;
+                let at = m.world_transform.translation + arm;
+                let v = m.linear_velocity_world_m_s + m.angular_velocity_world_rad_s.cross(arm) - ball.skin_velocity(at);
+                let gaps = SOLE.map(|c| ((m.world_transform.translation + m.world_transform.rotation * c - ball.middle).length() - RADIUS_M) * 1000.0).map(|x| x.round() as i64);
+                print!(" | {name:.5} slip {:?} turn {:.1} gaps {gaps:?}", mm(v), m.angular_velocity_world_rad_s.y - ball.spin.y);
+            }
+            println!();
+        }
+        if state.com.y < 0.8 || !state.com.y.is_finite() { println!("fell at {t:.2}"); return; }
         if (3.0..3.0 + ev("FOR", 0.15)).contains(&t) && shove != Vec3::ZERO {
             assert!(rider.plant.sim.apply_named_link_wrench("torso_link", state.motions[rider.plant.bodies[0].link_index("torso_link")].world_transform.translation + Vec3::Y * 0.15, shove, Vec3::ZERO), "shove");
         }
         rider.plant.step(&[torque]);
-        let _ = SOLE_MIDDLE;
     }
     println!("stood");
 }

@@ -335,6 +335,9 @@ pub struct WholeBodyProblem<'a> {
     pub contact_velocity_gain_s_inv: f64,
     /// How what the contacts are on moves; at rest when absent.
     pub support: Option<&'a MovingSupport<'a>>,
+    /// Most normal force of each contact, in newtons, to load and unload a foot
+    /// smoothly. Needs [`WholeBodyConfig::enforce_contact_cones`].
+    pub normal_force_limits_n: Option<&'a [f64]>,
 }
 
 /// Result of one whole-body control solve.
@@ -437,6 +440,7 @@ impl WholeBodyController {
                 joint_acceleration_bounds_rad_s2: None,
                 contact_velocity_gain_s_inv: 0.0,
                 support: None,
+                normal_force_limits_n: None,
             },
         )
     }
@@ -464,6 +468,7 @@ impl WholeBodyController {
             joint_acceleration_bounds_rad_s2,
             contact_velocity_gain_s_inv,
             support,
+            normal_force_limits_n,
         } = *problem;
         if model.base_dof() != 6 {
             return Err(WbcError::RequiresFloatingBase);
@@ -526,6 +531,14 @@ impl WholeBodyController {
         let com = center_of_mass(model, q)?;
         let com_jacobian = com_jacobian(model, q)?;
         let kinematics = model.kinematic().forward_kinematics(q)?;
+
+        if normal_force_limits_n.is_some_and(|limits| {
+            limits.len() != contacts.len() || limits.iter().any(|limit| limit.is_nan() || *limit < 0.0)
+        }) {
+            return Err(WbcError::InvalidInput(
+                "normal force limits must be one non-negative number per contact",
+            ));
+        }
 
         // Contact Jacobians, point bias accelerations, and cones.
         let mut contact_jacobians: Vec<Vec<Vec<f64>>> = Vec::with_capacity(contacts.len());
@@ -832,9 +845,15 @@ impl WholeBodyController {
         }
         let mut lower = vec![f64::NEG_INFINITY; total_cols];
         let mut upper = vec![f64::INFINITY; total_cols];
-        if pyramids.is_some() {
+        if let Some(edges) = &pyramids {
             for value in &mut lower[nv..nv + force_cols] {
                 *value = 0.0;
+            }
+            for (contact, limit) in normal_force_limits_n.into_iter().flatten().enumerate() {
+                let normal = contacts[contact].normal_world.normalize();
+                for (k, edge) in edges[contact].iter().enumerate() {
+                    upper[nv + 4 * contact + k] = 0.25 * limit / edge.dot(normal);
+                }
             }
         }
         if enforce_torques {
