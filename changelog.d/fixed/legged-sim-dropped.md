@@ -1,0 +1,1 @@
+- `web/legged_sim`: after a fall with a thing in its hand the quadruped looks for it around where it fell, not only where it had taken it from.

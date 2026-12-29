@@ -313,7 +313,7 @@ SLAM does, maps the ground's height, tells people by how their points move, plan
   by up to 50 cm to where the floor is level and free, before it and for the robot behind it. Without such a place the page says so.
 - **One after the other**, those nearest to the row first, since beside the row it has no room to turn. What fails it tries once more, after the others.
 - **If it falls** with something in the hand, it turns round once to find its place on the map again, and then looks for the thing up to 1.6 m
-  around itself.
+  around itself. Sometimes it takes itself to be somewhere else after a fall, and then puts the thing down beside its place.
 - **It keeps off** what it has put down and where the others are said to stand: ground near them costs navigation extra. The LiDAR does not
   tell such small things from the ground.
 - **To its place in the row** it comes from straight behind, 95 cm away, and turns there and not beside the others. They stand 28 cm apart.
@@ -508,8 +508,8 @@ in the row. `--seeds 1,2,3,4,5`:
 | tidy | 5/5 · 250.9 s · 0.03 m · 0.07 m · 20/20 things | 5/5 · 250.1 s · 0.05 m · 0.08 m · 20/20 things |
 | tidy-12 | 5/5 · 276.8 s · 0.03 m · 0.06 m · 20/20 things | 5/5 · 279.0 s · 0.04 m · 0.08 m · 20/20 things |
 | people-tidy | 5/5 · 292.5 s · 0.03 m · 0.07 m · 20/20 things | 4/5 · 294.7 s · 0.04 m · 0.08 m · 19/20 things |
-| pushed-tidy | 5/5 · 273.2 s · 0.03 m · 0.06 m · 20/20 things | 5/5 · 288.6 s · 0.04 m · 0.13 m · 20/20 things |
-| **All** | 20/20 · 273.3 s · 0.03 m · 0.06 m · 80/80 things | 19/20 · 277.2 s · 0.04 m · 0.09 m · 79/80 things |
+| pushed-tidy | 5/5 · 273.2 s · 0.03 m · 0.06 m · 20/20 things | 5/5 · 287.9 s · 0.05 m · 0.13 m · 20/20 things |
+| **All** | 20/20 · 273.3 s · 0.03 m · 0.06 m · 80/80 things | 19/20 · 277.0 s · 0.04 m · 0.09 m · 79/80 things |
 
 Successes, time, distance of the things from their places, error of the robot's position, and things in the row. RNE's one failure: it took itself to be
 20 cm from where it was and put the can beside its place.
