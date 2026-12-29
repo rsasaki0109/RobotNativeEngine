@@ -212,6 +212,51 @@ assert way(walls) is None`;
   assert.equal(run.status, 0, run.stderr);
 });
 
+test('lidar_nav.py finds its place by the slopes of the ground, and closes steep ones', { skip: !haveNumpy }, () => {
+  const code = `
+import sys
+sys.path.insert(0, sys.argv[1])
+import numpy as np
+from lidar_nav import CELL_M, CELLS, STEEPEST, Ground, move, slopes_of
+def height(x, y):
+    return 0.15 * np.sin(1.3 * x) + 0.12 * np.sin(1.7 * y + x) + 0.1 * np.sin(0.6 * y * y / 4 + 0.7 * x)
+ground = Ground()
+y, x = ((np.arange(n) + 0.5 - n / 2) * CELL_M for n in CELLS)
+x, y = np.meshgrid(x, y)
+ground.height, near = height(x, y), np.hypot(x, y) < 8
+ground.count[near], ground.certain[near] = 10, 1e5
+rng = np.random.default_rng(1)
+pose = np.array([1.0, 0.5, 0.4])
+own = rng.uniform(-3, 3, (6000, 2))
+on_map = move(pose, own)
+z = height(*on_map.T) - 0.3 + rng.normal(0, 0.01, len(own))  # the odometry's height is off by 0.3 m
+def off(at):
+    return np.abs(at - pose).max()
+guess = pose + [0.04, -0.03, 0.01]
+lift = 0.3
+for _ in range(30):  # a part of the way with each frame
+    moved = ground.lay(np.column_stack([move(guess, own), z]), guess, lift)
+    guess, lift = guess + moved[3:], lift + moved[0]
+assert off(guess) < 0.01, guess
+found, lift, known, bad, here = ground.find(np.column_stack([own, z]), pose + [0.9, -0.7, 0.03])
+assert off(found) < 0.02 and abs(lift - 0.3) < 0.01 and known > 0.9 and bad < 0.5 * here, (found, lift, known, bad, here)
+# A bank of 30 degrees, and one of 10; the first is closed also where it is not seen.
+bank = np.clip(x, 0, 2) * np.tan(np.radians(30)) + np.clip(-x, 0, 2) * np.tan(np.radians(10))
+count = np.where((x > 0.5) & (x < 1.5), 0, 10)
+steep = slopes_of(bank, np.full(CELLS, 1e5), count) > STEEPEST
+row = CELLS[0] // 2
+assert steep[row, (x[row] > 0.5) & (x[row] < 1.5)].all() and not steep[row, x[row] < -0.3].any()`;
+  const run = spawnSync('python3', ['-c', code, fileURLToPath(new URL('../bridge', import.meta.url))], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+});
+
+test('lidar_nav.py crosses the field', { skip: !built || !haveNumpy }, async () => {
+  await withEstimator(['lidar_nav.py', '--port', '0'], async (url) => {
+    const run = await evaluate({ task: bench.NAV_TASKS.find((task) => task.name === 'field-20'), own: true }, { url, WebSocketImpl: WebSocket });
+    assert.ok(run.success && run.position_error_m < 0.1, JSON.stringify(run));
+  });
+});
+
 test('fetch_nav.py tidies up over the bridge', { skip: !built || !haveNumpy }, async () => {
   await withEstimator(['fetch_nav.py', '--port', '0'], async (url) => {
     // The two nearest will do.

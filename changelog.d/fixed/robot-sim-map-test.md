@@ -1,0 +1,1 @@
+- The mobile manipulator simulator's test that the map stays in place on long runs takes the mean of eight runs instead of four. Four could be off by chance on another version of the maths library, and that kept the site from being published.

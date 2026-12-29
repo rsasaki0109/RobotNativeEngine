@@ -11,6 +11,7 @@ click where to go:
     python3 lidar_nav.py
 """
 
+import copy
 import heapq
 import math
 
@@ -37,6 +38,15 @@ CAREFUL = (0.06, 0.4)  # ...and over steps higher than this it goes no faster th
 CLEAR_M, ROOM_M = 0.27, 0.6  # its middle keeps this far from walls, and rather this far
 UNKNOWN_COST, ROUGH_COST = 0.6, 0.4  # on top of 1 for each metre
 AVOID_COST = 2.0, 1.0  # of small things to walk around
+
+# In the open, without walls, it goes by the ground.
+STEEPEST, GENTLE, SLOPE_COST = 0.43, 0.14, 1.35  # rise over run: closed from there on, free up to there, and what is in between costs
+SLOPE_WAY, GAP_WAY, DROP_M, DOUBT = 4, 40, 0.1, 1.5  # over so many cells each way; across so many not seen, from so much on; so many sigma may be noise
+OPEN_M_S, SLOPE_M_S = 0.7, 0.5  # the most it goes there, and on a slope
+SIDE, LAID_OFF_M = 1.5, 0.05  # steeper is the side of something; a point so far off, and this times the rise, is of something else
+STILL_RAD_S, STILL_S, SLIDES_RAD_S = 0.1, 0.3, 0.009  # its joints turn no faster while it stands; so long tells the gyro's bias; so far off it slides
+LAID_POINTS, LAID_HOLD = 150, np.array([0, 20.0, 20.0, 25.0, 25.0, 30.0])  # it needs so many; keeps the lean, the place and the heading
+
 PLAN_S = 1.0
 LOOKAHEAD_M = 0.45
 GOAL_M = 0.15
@@ -61,6 +71,13 @@ WORTH_M = 3.0  # ...and waits rather than walk so much further
 STEEP_STEP_M = 0.08  # on higher steps it always waits
 PATIENCE_S = 45.0  # with someone around, it takes this much longer before it gives up
 
+# After a fall in the open it searches its place by the ground: so far around, and closer at so many places.
+SEARCH_M, PLACES, LEAST_KNOWN = 3.0, 12, 40  # with so many points on known ground at least
+SIDE_RANGE_M, EVEN_M, SIDE_M, SIDE_STEP_M = 6.0, 0.09, 0.15, 0.25  # what tells even ground from the side of something, seen and on the map
+MOST_OFF_M, NOT_KNOWN_M, NO_SIDE_M, TURNED_M = 0.1, 0.012, 0.06, 0.0005  # how badly a point fits: at most, on unknown ground, a side on even ground; and 0.02 rad
+KNOWS_AGAIN, FACING_RAD, MOST_LOST_S = 0.4, 0.2, 20.0  # with less of the ground known it looks all around, once it faces as before, but no longer than so
+AGAIN_S, SURE, MOST_LOOKS = 3.0, 3, 8  # then it looks again every so often, until it was right so many times, or looked so often
+ELSEWHERE_M, BETTER = 0.15, 0.8  # it was wrong if it fits so far away so much better
 
 # After a fall.
 TIPS_COS = 0.92  # leaning further than this it slides, and nothing is mapped
@@ -261,8 +278,90 @@ class Ground:
         self.lower = np.zeros(CELLS, int)  # frames in which only something lower was seen
         self.lift = 0.0  # of the map above the odometry, whose height drifts
 
-    def add(self, points, here):
-        """Lays points [n, 3] of the map on what is there, and takes them in."""
+    def lay(self, points, pose, lift, hold=LAID_HOLD):
+        """Lays a frame's points [n, 3] of the map on the slopes of the ground: how it has to move, or None.
+
+        That is up at the robot, up per metre along x and y, along x and y, and to the left around it."""
+        off = points[:, :2] - pose[:2]
+        away = np.hypot(*off.T)
+        near = away < GROUND_RANGE_M
+        off, z, away = off[near], points[near, 2] + lift, away[near]
+        moved = np.zeros(6)
+        for _ in range(2):
+            at = np.column_stack([move(moved[3:], off), z + moved[0] + off @ moved[1:3]])
+            row, column = cells_of(at[:, :2] + pose[:2])
+            r, c = (np.clip(np.floor(v).astype(int), 2, n - 3) for v, n in zip((row, column), CELLS))
+            known = np.minimum.reduce([self.count[r + i, c + j] for i, j in ((0, 0), (2, 0), (-2, 0), (0, 2), (0, -2))]) >= 5
+            r, c, at, sigma = r[known], c[known], at[known], 0.01 + 0.015 * away[known]
+            rise = np.column_stack([self.height[r, c + 2] - self.height[r, c - 2], self.height[r + 2, c] - self.height[r - 2, c]]) / (4 * CELL_M)
+            within = np.column_stack([column[known] - c, row[known] - r]) - 0.5
+            gap = self.height[r, c] + (rise * within).sum(1) * CELL_M - at[:, 2]
+            steep = np.hypot(*rise.T)
+            use = (steep < SIDE) & (np.abs(gap) < LAID_OFF_M * (1 + steep))
+            if use.sum() < LAID_POINTS:
+                return None
+            x, y = at[:, 0], at[:, 1]
+            a = np.column_stack([np.ones(len(at)), x, y, -rise, rise[:, 0] * y - rise[:, 1] * x])[use]
+            w = ((0.01 / sigma) ** 2 / (1 + steep ** 2))[use, None]
+            moved += np.linalg.solve(a.T @ (a * w) + np.diag(hold), a.T @ (gap[use, None] * w)[:, 0] - hold * moved)
+        return moved
+
+    def find(self, points, near):
+        """Where near a pose the points [n, 3] of the body's level frame fit best on the ground, and on what stands there.
+
+        That pose, the lift there, the share of the points on known ground, and how badly they fit there and at `near`."""
+        even, sides = squares_of(points)
+        if len(even) < LAID_POINTS:
+            return None
+        steps = np.pad(steps_of(self.height, self.count >= 2) > SIDE_STEP_M, 1)
+        side = (steps[1:-1, 1:-1] | steps[2:, 1:-1] | steps[:-2, 1:-1] | steps[1:-1, 2:] | steps[1:-1, :-2]).ravel()
+        height = np.where(self.count >= 5, self.height, np.nan).ravel()
+        seen = (self.count >= 2).ravel()
+
+        def cells(poses, xy):
+            c, s = np.cos(poses[:, 2:]), np.sin(poses[:, 2:])
+            x, y = poses[:, :1] + c * xy[:, 0] - s * xy[:, 1], poses[:, 1:2] + s * xy[:, 0] + c * xy[:, 1]
+            row, column = (np.clip((v / CELL_M + n / 2).astype(int), 0, n - 1) for v, n in ((y, CELLS[0]), (x, CELLS[1])))
+            return row * CELLS[1] + column
+
+        def fit(poses, every=1, plane=(0, 0)):
+            ground, stands = even[::every], sides[::every]
+            off = height[cells(poses, ground[:, :2])] - ground[:, 2] - ground[:, :2] @ plane
+            known = (~np.isnan(off)).sum(1)
+            lift = np.sort(off, 1)[np.arange(len(off)), known // 2]  # those not known come last
+            bad = np.where(np.isnan(off), NOT_KNOWN_M, np.minimum(np.abs(off - lift[:, None]), MOST_OFF_M)).sum(1)
+            at = cells(poses, stands[:, :2])
+            bad += np.where(seen[at], np.where(side[at], 0, NO_SIDE_M), NOT_KNOWN_M).sum(1)
+            turned = ((poses[:, 2] - near[2]) / 0.02) ** 2 * TURNED_M
+            return np.where(known * every < LEAST_KNOWN, np.inf, bad / (len(ground) + len(stands)) + turned), lift, known / len(ground)
+
+        def closer(pose):
+            """Lays it on the slopes there."""
+            pose, lift, plane = pose.copy(), fit(pose[None])[1][0], np.zeros(2)
+            for _ in range(4):
+                moved = None if np.isnan(lift) else self.lay(np.column_stack([move(pose, even[:, :2]), even[:, 2]]), pose, lift, LAID_HOLD / 20)
+                if moved is None:
+                    break
+                pose, lift = pose + moved[3:], lift + moved[0]
+                plane = move([0, 0, -pose[2]], moved[None, 1:3])[0]
+            (bad,), (lift,), (known,) = fit(pose[None], plane=plane)
+            return bad, pose, lift, known
+
+        reach = np.arange(-SEARCH_M, SEARCH_M + 1e-6, 0.12)
+        tries = np.stack(np.meshgrid(reach, reach, np.arange(-2, 3) * 0.05), -1).reshape(-1, 3) + near
+        bad = fit(tries, 3)[0]
+        places = []
+        for i in np.argsort(bad):
+            if len(places) == PLACES or bad[i] == np.inf:
+                break
+            if all(math.dist(tries[i, :2], place[:2]) > 0.25 for place in places):
+                places.append(tries[i])
+        here = closer(np.array(near))
+        best = min([here, *map(closer, places)], key=lambda found: found[0])
+        return None if best[0] == np.inf else (*best[1:], best[0], here[0])
+
+    def add(self, points, here, level=True):
+        """Takes in points [n, 3] of the map, laid on what is there if they are to be made `level`."""
         points = points + [0, 0, self.lift]
         off = points[:, :2] - here
         away = np.hypot(*off.T)
@@ -276,7 +375,7 @@ class Ground:
         gap = self.height[r, c] - points[:, 2]
         known = (self.count[r, c] >= 5) & (np.abs(gap) < 0.05) & (away < 3)
         z = points[:, 2].copy()
-        if known.sum() >= 100:
+        if level and known.sum() >= 100:
             a = np.column_stack([np.ones(len(off)), off])
             w = (0.01 / sigma[known, None]) ** 2
             fix = np.linalg.solve(a[known].T @ (a[known] * w) + np.diag([0, 20.0, 20.0]), a[known].T @ (gap[known, None] * w))[:, 0]
@@ -447,6 +546,41 @@ def steps_of(height, seen):
     return steps
 
 
+def squares_of(points):
+    """What the points [n, 3] show, one for each cell: even ground, and the sides of trees, rocks and hedges."""
+    points = points[np.hypot(points[:, 0], points[:, 1]) < SIDE_RANGE_M]
+    _, back, count = np.unique(np.floor(points[:, :2] / CELL_M).astype(int) @ [4096, 1], return_inverse=True, return_counts=True)
+    mean = np.column_stack([np.bincount(back, v) / count for v in points.T])
+    high, low = np.full(len(count), -np.inf), np.full(len(count), np.inf)
+    np.maximum.at(high, back, points[:, 2])
+    np.minimum.at(low, back, points[:, 2])
+    even = mean[(count >= 2) & (high - low < EVEN_M) & (np.hypot(mean[:, 0], mean[:, 1]) < GROUND_RANGE_M)]
+    sides = mean[high - low > SIDE_M]
+    return even[::math.ceil(len(even) / 600) or 1], sides[::math.ceil(len(sides) / 200) or 1]
+
+
+def slopes_of(height, certain, count):
+    """How steep the ground is at each cell (rise over run), and between the ground seen on both sides of what is not."""
+    rise = []
+    for h, sure, n in ((height, certain, count), (height.T, certain.T, count.T)):
+        far, slope = SLOPE_WAY, np.zeros(h.shape)
+        both = (n[:, 2 * far:] >= 2) & (n[:, :-2 * far] >= 2) & (n[:, far:-far] >= 2)
+        noise = DOUBT * np.sqrt(1 / np.maximum(sure[:, 2 * far:], 1) + 1 / np.maximum(sure[:, :-2 * far], 1))
+        step = np.maximum(np.abs(h[:, 2 * far:] - h[:, :-2 * far]) - noise, 0)
+        slope[:, far:-far] = np.where(both, step / (2 * far * CELL_M), 0)
+        # Going down it does not see the ground right ahead of its feet.
+        x = np.arange(h.shape[1])
+        left = np.maximum.accumulate(np.where(n >= 2, x, -1), 1)
+        right = np.minimum.accumulate(np.where(n >= 2, x, h.shape[1])[:, ::-1], 1)[:, ::-1]
+        between = (n == 0) & (left >= 0) & (right < h.shape[1]) & (right - left <= GAP_WAY)
+        rows, columns = np.nonzero(between)
+        a, b = left[rows, columns], right[rows, columns]
+        step = np.abs(h[rows, b] - h[rows, a])
+        slope[rows, columns] = np.where(step > DROP_M, step / ((b - a) * CELL_M), 0)
+        rise.append(slope)
+    return np.hypot(rise[0], rise[1].T)
+
+
 def distances(mask, reach):
     """Distance in cells to the nearest one of `mask`, exact up to `reach`."""
     x = np.arange(mask.shape[1])
@@ -531,8 +665,10 @@ class LidarNavigation:
         self.walls, self.faces, self.ground, self.movers = Walls(), Faces(), Ground(), Movers()
         self.fix = np.zeros(3)  # the odometry's origin in the map
         self.keyframe = None
+        self.last, self.drifted, self.stood = None, 0.0, 0.0  # its last heading and when, how far it turned standing still, and how long
         self.indoors, self.others_seen = None, 0  # and how many scans in a row looked otherwise
         self.looks = None  # what it has seen since it stands again, until it knows where that is
+        self.faced, self.fell, self.known_before = 0.0, 0.0, None  # how it faced last, when it fell, and the ground known before
 
     # Places it rather does not walk over: where on the map, and how near it rather does not come, and better not.
     avoid = ()
@@ -542,26 +678,58 @@ class LidarNavigation:
         if info["resets"] != self.resets:
             self.resets = info["resets"]
             self.task = None
-            if self.keyframe is not None:
-                self.looks, self.movers = [], Movers()
+            if self.indoors is not None:  # it has a map
+                self.looks, self.movers, self.fell = [], Movers(), now
+                self.known_before = self.round = self.found = None  # how far it has turned round, and where the ground fits best so far
         odometry, points = f.array("odometry"), self.others(f.array("points"), info)
         turned = rotations(odometry[:, 3:])
         fired = points[:, 3].astype(int)  # with which row of the odometry each point goes
         points = np.einsum("nij,nj->ni", turned[fired], points[:, :3]) + odometry[fired, :3]
         body = np.array([*odometry[-1, :2], math.atan2(turned[-1, 1, 0], turned[-1, 0, 0])])
+        self.steady(body, f.array("dq"), now)
+        tips = (turned[:, 2, 2] < TIPS_COS).any()
         if self.looks is not None:
-            self.looks.append(points)
-            if len(self.looks) < LOOK_FRAMES:
-                return {}
-            self.find_itself(np.concatenate(self.looks), body, odometry[-1, 2])
+            if self.indoors is False:
+                if (command := self.look_around(points, body, odometry[-1, 2], tips, now)) is not None:
+                    return {"command": command}
+            else:
+                self.looks.append(points)
+                if len(self.looks) < LOOK_FRAMES:
+                    return {}
+                self.find_itself(np.concatenate(self.looks), body, odometry[-1, 2])
             self.looks = None
-        elif (turned[:, 2, 2] < TIPS_COS).any():
+        elif tips:
             return {}
+        elif self.known_before is not None:
+            self.look_back(points, body, now)
         points = points[~self.moving(points, body, odometry[-1, 2], now)]
         self.locate(points, body, now)
         pose = compose(self.fix, body)
-        self.ground.add(np.column_stack([move(self.fix, points[:, :2]), points[:, 2]]), pose[:2])
+        at = np.column_stack([move(self.fix, points[:, :2]), points[:, 2]])
+        moved = None if self.indoors else self.ground.lay(at, pose, self.ground.lift)
+        if moved is not None:
+            off = at[:, :2] - pose[:2]
+            at = np.column_stack([move(moved[3:], off) + pose[:2], at[:, 2] + off @ moved[1:3]])
+            self.ground.lift += moved[0]
+            pose = pose + moved[3:]
+            self.fix = compose(pose, inverse(body))
+        self.ground.add(at, pose[:2], moved is None)
+        self.faced = pose[2]
         return {"pose": pose, **self.go(info, pose, now)}
+
+    def steady(self, body, rates, now):
+        """Learns the gyro's bias about the vertical while the robot stands still, and in the open takes it off."""
+        if self.last is not None and now > self.last[1]:
+            passed = now - self.last[1]
+            turned = math.remainder(body[2] - self.last[0], 2 * math.pi)
+            still = np.sqrt((rates ** 2).mean()) < STILL_RAD_S
+            # On a slope its feet may slide.
+            if still and (self.stood < STILL_S or abs(turned / passed - self.drifted / self.stood) < SLIDES_RAD_S):
+                self.drifted, self.stood = self.drifted + turned, self.stood + passed
+            if self.indoors is False and self.stood >= STILL_S:
+                pose = compose(self.fix, body) - [0, 0, self.drifted / self.stood * passed]
+                self.fix = compose(pose, inverse(body))
+        self.last = body[2], now
 
     def others(self, points, info):
         """The LiDAR's points [n, 4] that are not of the robot itself, nor of what it carries: all of them."""
@@ -584,10 +752,60 @@ class LidarNavigation:
                 self.fix = compose(found, inverse(body))
         here = compose(self.fix, body)[:2]
         self.ground.settle(np.column_stack([move(self.fix, points[:, :2]), points[:, 2]]), here, height - BODY_M)
-        away = self.ground.forget(here, 0, ANEW_M)
+        self.map_anew(body, height)
+
+    def map_anew(self, body, height):
+        """Forgets the ground around it, where it may have slid."""
+        away = self.ground.forget(compose(self.fix, body)[:2], 0, ANEW_M)
         # It does not see the ground it stands on, and would take the top of a box beside it for that.
         under = away < UNDER_M
         self.ground.height[under], self.ground.certain[under], self.ground.count[under] = height + self.ground.lift - BODY_M, 1e4, 2
+
+    def look_around(self, points, body, height, tips, now):
+        """After a fall in the open: turns to where it looked before, and if it knows little of the ground there, once round. None when done."""
+        if not tips:
+            self.looks.append(points)
+        in_time = now - self.fell < MOST_LOST_S
+        heading = compose(self.fix, body)[2]
+        off = math.remainder(self.faced - heading, 2 * math.pi)
+        if self.round is not None:
+            self.round, self.faced = self.round + max(0, -off), heading
+            if self.round < 2 * math.pi and in_time:
+                return [0, 0, MAX_TURN_RAD_S]
+        elif in_time and (abs(off) > FACING_RAD or len(self.looks) < LOOK_FRAMES):
+            return [0, 0, np.clip(2 * off, -MAX_TURN_RAD_S, MAX_TURN_RAD_S)]
+        found = self.find_on_ground(self.ground, self.looks, body)
+        if found is not None and (self.found is None or found[3] < self.found[1]):
+            self.found = compose(found[0], inverse(body)), found[3], found[1]
+        if (found is None or found[2] < KNOWS_AGAIN) and self.round is None and in_time:
+            self.round = 0.0
+            return [0, 0, MAX_TURN_RAD_S]
+        self.known_before = copy.deepcopy(self.ground), [], now, 0, 0  # the seen since, since when, how often it looked, how often it was right
+        if self.found is not None:
+            self.fix, _, self.ground.lift = self.found
+        self.map_anew(body, height)
+        return None
+
+    def look_back(self, points, body, now):
+        """Whether what it has seen since fits better elsewhere on the ground known before the fall: then it is there."""
+        ground, seen, since, looks, right = self.known_before
+        seen.append(points[::2])
+        if now - since < AGAIN_S:
+            return
+        found = self.find_on_ground(ground, seen, body)
+        if found is not None and found[2] > KNOWS_AGAIN:
+            pose, lift, _, bad, here = found
+            away = math.dist(pose[:2], compose(self.fix, body)[:2])
+            if away > ELSEWHERE_M and bad < BETTER * here:
+                self.fix, self.ground, right, self.task = compose(pose, inverse(body)), copy.deepcopy(ground), 0, None
+                self.ground.lift = lift
+            elif away < ELSEWHERE_M:
+                right += 1
+        self.known_before = (ground, [], now, looks + 1, right) if looks + 1 < MOST_LOOKS and right < SURE else None
+
+    def find_on_ground(self, ground, seen, body):
+        points = np.concatenate(seen) if seen else np.zeros((0, 3))
+        return ground.find(np.column_stack([move(inverse(body), points[:, :2]), points[:, 2]]), compose(self.fix, body))
 
     def moving(self, points, body, height, now):
         """Which of the points are of people, or whatever else moves."""
@@ -609,8 +827,6 @@ class LidarNavigation:
                 return
         z = points[:, 2] + self.ground.lift
         walls = points[(z > WALLS_M[0]) & (z < WALLS_M[1]), :2]
-        if len(walls) < 50:
-            return
         # Around the body, so that a turn does not swing the scan about the odometry's far origin.
         scan = move(inverse(body), walls)
         thin, pose = self.walls.thin(scan), compose(self.fix, body)
@@ -619,13 +835,12 @@ class LidarNavigation:
         self.others_seen = 0 if walled == self.indoors else self.others_seen + 1
         if self.indoors is None or self.others_seen >= CHANGES:
             self.indoors, self.others_seen = walled, 0
+        if len(walls) < 50:
+            return
         if self.indoors:
             pose = self.faces.place(scan, pose)
             self.faces.add(scan, pose)
-        elif self.keyframe is not None:
-            # In the open the few faces there are, of trees and rocks, tell too little.
-            pose = self.walls.match(thin, pose)
-        self.fix = compose(pose, inverse(body))
+            self.fix = compose(pose, inverse(body))
         self.walls.add(move(pose, thin))
         self.keyframe = body, now
 
@@ -671,6 +886,9 @@ class LidarNavigation:
         speed = min(info["speed"], 0.15 + 0.8 * math.dist(path[-1], pose[:2]))
         if self.step_near(path, nearest, along) > CAREFUL[0]:
             speed = min(speed, CAREFUL[1])
+        if not self.indoors:
+            slope = self.path_slopes[(along > -0.35) & (along < 0.65)].max(initial=0)
+            speed = min(speed, SLOPE_M_S if slope > GENTLE else OPEN_M_S)
         for share in (1, 0.5, 0):
             times = np.linspace(STOP_S / 8, STOP_S, 8)
             places = path[np.minimum(np.searchsorted(along, share * speed * times), len(path) - 1)]
@@ -715,9 +933,14 @@ class LidarNavigation:
         beside = np.pad(blocked.astype(int), 1)
         beside = sum(beside[1 + r:beside.shape[0] - 1 + r, 1 + c:beside.shape[1] - 1 + c] for r in (-1, 0, 1) for c in (-1, 0, 1))
         blocked &= (steps > SURE_STEP_M) | (beside >= 5)
+        slopes = np.zeros(steps.shape)
+        if not self.indoors:
+            slopes = slopes_of(self.ground.height[part], self.ground.certain[part], self.ground.count[part])
+            blocked |= slopes > STEEPEST
         away = distances(blocked, int(ROOM_M / CELL_M) + 1) * CELL_M
         cost = 1 + 2 * np.clip((ROOM_M - away) / (ROOM_M - CLEAR_M), 0, 1) ** 2
         cost += UNKNOWN_COST * ~seen[part] + ROUGH_COST * (steps > ROUGH_STEP_M)
+        cost += SLOPE_COST * np.clip((slopes - GENTLE) / (STEEPEST - GENTLE), 0, 1)
         for at, clear, room in self.avoid:
             r, c = np.array(cells_of(np.array([at])))[:, 0] - low
             rows, columns = np.ogrid[:cost.shape[0], :cost.shape[1]]
@@ -742,7 +965,7 @@ class LidarNavigation:
                     at = around
         if at is None:
             return None
-        self.path_steps = steps[tuple(at.astype(int).T)]
+        self.path_steps, self.path_slopes = (v[tuple(at.astype(int).T)] for v in (steps, slopes))
         return (at + low - np.array(CELLS) / 2)[:, ::-1] * CELL_M
 
     def way(self, cost, shut, ends):
