@@ -2491,14 +2491,28 @@ The time outside the ellipse, before and after:
 |------|------|------|------|
 | Replay, Shibuya | 0.34 m | 0.30, 0.47 m | 1, 0 % |
 | Replay, Nishi-Shinjuku, hardly any RTK | 0.62 m | 0.36, 0.60 m | 9, 0 % |
+| Run, Shibuya, draw 1 | 0.48 m | - , 0.45 m | 8, 0 % |
+| Run, Shibuya, draw 2 | 0.61 m | - , 0.50 m | 20, 9 % |
+| Run, Nishi-Shinjuku, draw 1 | 0.31 m | - , 0.44 m | 1, 0 % |
+| Run, Nishi-Shinjuku, draw 2 | 0.45 m | - , 0.43 m | 9, 1 % |
+| Run, Central Park, draw 1 | 0.33 m | - , 0.38 m | 7, 0 % |
+| Run, Central Park, draw 2 | 0.22 m | - , 0.37 m | 1, 0 % |
 | Run, Shibuya, draw 1, one pass learnt | 0.31 m | - , 0.35 m | 1, 0 % |
 | Run, Shibuya, draw 2, one pass learnt | 0.39 m | - , 0.35 m | 4, 0 % |
 | Run, Nishi-Shinjuku, draw 1, one pass learnt | 0.26 m | - , 0.34 m | 4, 0 % |
 
 The RMSE is the same before and after in each. The two replays are of passes the errors
-above were chosen on; the three runs are not. Not run yet with it: Central Park, and any
-whole run without a learnt map or with four passes. The shares outside in the other tables
-of `--realistic` are from before.
+above were chosen on; the nine runs are not. Over the six without a learnt map the share
+falls from 8 to 2 %.
+
+What is left is Shibuya's second draw. For some 150 s near its end no RTK solution is
+taken, the matches confirm an estimate 0.9 to 1.3 m off, and the claim, which has them keep
+0.3 of the error, stays too small. A replay of the same recording takes one solution
+there and is outside 0 % of the time (0.34 m RMSE), so the run hangs on little. The errors
+were not changed to suit it.
+
+Not run with it: four passes learnt, and the other three runs with one. The shares outside
+in the other tables of `--realistic` are from before.
 
 ### Shadow matching on the drive (`--shadow-matching`)
 
