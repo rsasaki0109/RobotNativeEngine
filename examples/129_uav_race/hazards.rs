@@ -204,24 +204,21 @@ impl Outlook<'_> {
     fn fly(&self, offset: (f64, f64), pace: f64, near: &[&Hazard], start: f64, limit: f64) -> f64 {
         let course = self.course;
         let n = course.len();
-        let level_m_s2 = GRAVITY_M_S2 * self.flight.max_tilt_rad.tan();
         let mut cost = start;
         let mut position = self.position;
-        let mut velocity = self.flight.velocity_m_s;
+        let mut flight = self.flight;
         let mut along_m = self.index as f64 * STEP_M;
         let mut t = 0.0;
         while t < HORIZON_S && cost < limit {
             t += LOOK_STEP_S;
             let index = (along_m / STEP_M) as usize;
             let ahead = lookahead(&self.flight, pace * self.profile[index % n]);
-            let aim = course.at(index + ahead, offset);
-            let wanted = (aim - position) * self.flight.position_gain_s_inv;
-            let wanted = wanted.clamp_length_max(self.flight.max_horizontal_speed_m_s);
-            let push = (wanted - velocity) * self.flight.velocity_gain_s_inv;
-            let push = push.clamp_length_max(self.flight.max_acceleration_m_s2.min(level_m_s2));
-            velocity += push * LOOK_STEP_S;
-            position += velocity * LOOK_STEP_S;
-            along_m += velocity.dot(course.tangent[index % n]).max(0.0) * LOOK_STEP_S;
+            flight.target_position_m = course.at(index + ahead, offset);
+            let push = flight.next_acceleration_m_s2(position, LOOK_STEP_S);
+            flight.commanded_acceleration_m_s2 = push;
+            flight.velocity_m_s += push * LOOK_STEP_S;
+            position += flight.velocity_m_s * LOOK_STEP_S;
+            along_m += flight.velocity_m_s.dot(course.tangent[index % n]).max(0.0) * LOOK_STEP_S;
             let after = (along_m / STEP_M) as usize;
 
             for hazard in near {

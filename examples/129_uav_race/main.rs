@@ -40,6 +40,8 @@ const SIM_HZ: f64 = 200.0;
 const GIF_HZ: f64 = 12.0;
 const FILM_HZ: f64 = 25.0;
 const LAPS: usize = 3;
+/// Share of what a drone can do that its speed profile plans turns with.
+const LATERAL: f64 = 0.65;
 /// Radius of a drone, props included.
 pub(crate) const DRONE_RADIUS_M: f64 = 0.22;
 /// Each drone's lane: its offset (left, up) from the course line.
@@ -212,7 +214,7 @@ fn spawn(world: &mut World, course: &Course) -> Vec<Drone> {
                 Transform3::from_translation_rotation(pad, Quat::from_rotation_y(body.yaw_rad)),
                 RigidBody::default(),
             ));
-            let lateral = 0.75 * pilot.accel_m_s2.min(9.81 * pilot.tilt_rad.tan());
+            let lateral = |to: Vec3| LATERAL * body.most_acceleration_m_s2(to);
             Drone {
                 entity,
                 pilot: *pilot,
