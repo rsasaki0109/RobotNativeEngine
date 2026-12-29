@@ -238,7 +238,7 @@ guard rolls the Go2's rectangle (its rear legs reach 0.38 m behind the base)
 forward under each command and replaces one that would bring the body within
 8 cm of an obstacle; commands change at most 0.5 m/s² and 1.0 rad/s², and a
 frontier the body cannot reach is given up after 10 s. On 60 generated
-layouts plus this scene no run fell and no leg came within 0.17 m of the
+layouts plus this scene no run fell and no leg came within 0.14 m of the
 furniture; see [PLAN_ACTIVE_SLAM.md](PLAN_ACTIVE_SLAM.md) P3.
 
 ## What is not established
