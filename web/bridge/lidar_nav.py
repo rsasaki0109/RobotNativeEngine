@@ -21,7 +21,11 @@ import rne_bridge
 CELL_M = 0.05
 CELLS = (400, 800)  # rows along y and columns along x; the start is in the middle
 WALLS_M = (1.0, 1.7)  # heights at which there is nothing but walls
-WALL_SIGMA_M = 0.1  # how blurred the map of the walls is that a scan is matched to
+WALL_SIGMA_M = 0.1  # how blurred the map of the walls is that it searches its place on
+PIECE_M, ALONG_M, OFF_M = 0.1, 0.15, (0.15, 0.05)  # pieces of a wall lie so far apart; a point is so near to its piece, along and off the wall
+HALF_M, SLIPPED_M, FITS_WELL = 0.02, 0.1, 0.7  # a point so far off counts half; where few fit, it starts again with more
+FACE_M, FACE_POINTS, FLAT, LOOKS = 0.15, 5, 0.1, 30  # what tells where a wall runs, and after so many looks it stays there
+SCAN_POINTS, LEAST_ON_WALLS, HOLD = 400, 20, np.array([2.0, 2.0, 5.0])  # HOLD keeps it near the odometry's pose
 KEYFRAME = (0.25, 0.2, 2.0)  # a scan is matched after so many metres, radians or seconds
 GROUND_RANGE_M = 4.0  # how far off heights are taken
 MOST_CERTAIN = 1.7e5  # 1/m^2, so that a height keeps following
@@ -98,7 +102,7 @@ def cells_of(xy):
 
 
 class Walls:
-    """The walls as a blurred picture, and the scan matched to it (as Hector SLAM does)."""
+    """The walls as a blurred picture, to search a scan in it (as Hector SLAM does)."""
 
     def __init__(self):
         self.field = np.zeros(CELLS, np.float32)
@@ -160,6 +164,90 @@ class Walls:
         for dr, dc, value in self.stamp:
             i, j = np.clip(r + dr, 0, CELLS[0] - 1), np.clip(c + dc, 0, CELLS[1] - 1)
             self.field[i, j] = np.maximum(self.field[i, j], value)
+
+
+class Faces:
+    """The faces of the walls, to millimetres: pieces that stay where they were first seen, averaged over the first
+    looks. Back there, it is where it was before, whatever errors added up on the way."""
+
+    def __init__(self):
+        self.at, self.normal = np.zeros((0, 2)), np.zeros((0, 2))
+        self.looks = np.zeros(0)
+
+    def pairs(self, at):
+        """Which of the points `at` are near which pieces."""
+        x, y = (np.abs(at[:, i, None] - self.at[:, i]) < ALONG_M + 0.15 for i in (0, 1))
+        return np.nonzero(x & y)
+
+    def nearest(self, at, eye, pairs, off_m):
+        """Of the points `at` seen from `eye` those on a piece, that piece, and how far before it they are."""
+        i, k = pairs
+        way = at[i] - self.at[k]
+        off = (way * self.normal[k]).sum(1)
+        along = (way ** 2).sum(1) - off ** 2
+        fits = (np.abs(off) < off_m) & (along < ALONG_M ** 2) & (((eye - at[i]) * self.normal[k]).sum(1) > 0)
+        i, k, off, along = i[fits], k[fits], off[fits], along[fits]
+        order = np.lexsort((along, i))
+        i, first = np.unique(i[order], return_index=True)
+        return i, k[order][first], off[order][first]
+
+    def place(self, xy, guess):
+        """The pose near `guess` at which the points `xy` lie on the walls, or `guess` if it sees too little of them."""
+        some = xy[::len(xy) // SCAN_POINTS + 1]
+        found, fits = self.fit(some, guess, HALF_M)
+        if fits < FITS_WELL:
+            # It may have slipped.
+            other, more = self.fit(some, guess, SLIPPED_M)
+            if more > fits:
+                found = other
+        return found
+
+    def fit(self, xy, guess, first_m):
+        pose = guess = np.array(guess, float)
+        pairs = self.pairs(move(pose, xy))
+        for share in np.linspace(0, 1, 8):
+            at = move(pose, xy)
+            i, k, off = self.nearest(at, pose[:2], pairs, OFF_M[0] + (OFF_M[1] - OFF_M[0]) * share)
+            if len(i) < LEAST_ON_WALLS:
+                return guess, 0
+            arm, normal = at[i] - pose[:2], self.normal[k]
+            row = np.column_stack([normal, normal[:, 1] * arm[:, 0] - normal[:, 0] * arm[:, 1]])
+            weight = 1 / (1 + (off / (first_m + (HALF_M - first_m) * share)) ** 2)
+            pose = pose + np.linalg.solve(row.T @ (row * weight[:, None]) + np.diag(HOLD), -row.T @ (off * weight) - HOLD * (pose - guess))
+        _, _, off = self.nearest(move(pose, xy), pose[:2], pairs, OFF_M[0])
+        return pose, (1 / (1 + (off / HALF_M) ** 2)).sum() / max(len(off), 1)
+
+    def add(self, xy, pose):
+        """Takes in the points `xy` seen from `pose`."""
+        at, eye = move(pose, xy), np.asarray(pose[:2])
+        i, k, off = self.nearest(at, eye, self.pairs(at), OFF_M[1])
+        n = np.bincount(k, minlength=len(self.at)) * (self.looks < LOOKS)
+        self.looks += n
+        self.at += (np.bincount(k, off, len(self.at)) * (n > 0) / np.maximum(self.looks, 1))[:, None] * self.normal
+        new = np.ones(len(at), bool)
+        new[i] = ((at[i] - self.at[k]) ** 2).sum(1) > PIECE_M ** 2
+        some = at[new]
+        _, first = np.unique(np.floor(some / PIECE_M).astype(int) @ [4096, 1], return_index=True)
+        some = some[first]
+        near = ((some[:, None] - at) ** 2).sum(2) < FACE_M ** 2
+        enough = near.sum(1) >= FACE_POINTS
+        some, near = some[enough], near[enough].astype(float)
+        if not len(some):
+            return
+        count = near.sum(1)
+        middle = near @ at / count[:, None]
+        xx, yy, both = (near @ (at[:, a] * at[:, b]) / count - middle[:, a] * middle[:, b] for a, b in ((0, 0), (1, 1), (0, 1)))
+        mean, spread = (xx + yy) / 2, np.hypot((xx - yy) / 2, both)
+        flat = mean - spread < FLAT * (mean + spread)
+        angle = np.arctan2(2 * both, xx - yy) / 2
+        normal = np.column_stack([-np.sin(angle), np.cos(angle)])
+        normal *= np.where(((eye - middle) * normal).sum(1) < 0, -1, 1)[:, None]
+        some -= (((some - middle) * normal).sum(1))[:, None] * normal
+        # Not once more what it knows.
+        close = ((some[:, None] - self.at) ** 2).sum(2) < PIECE_M ** 2
+        flat &= ~(close & (normal @ self.normal.T > 0.7)).any(1)
+        self.at, self.normal = np.vstack([self.at, some[flat]]), np.vstack([self.normal, normal[flat]])
+        self.looks = np.append(self.looks, np.full(flat.sum(), float(FACE_POINTS)))
 
 
 class Ground:
@@ -439,7 +527,7 @@ class LidarNavigation:
         self.max_step = start["navigation"]["max_step_m"]
         self.resets = 0
         self.task = None
-        self.walls, self.ground, self.movers = Walls(), Ground(), Movers()
+        self.walls, self.faces, self.ground, self.movers = Walls(), Faces(), Ground(), Movers()
         self.fix = np.zeros(3)  # the odometry's origin in the map
         self.keyframe = None
         self.looks = None  # what it has seen since it stands again, until it knows where that is
@@ -522,12 +610,11 @@ class LidarNavigation:
         if len(walls) < 50:
             return
         # Around the body, so that a turn does not swing the scan about the odometry's far origin.
-        scan = self.walls.thin(move(inverse(body), walls))
-        pose = compose(self.fix, body)
-        if self.keyframe is not None:
-            pose = self.walls.match(scan, pose)
-            self.fix = compose(pose, inverse(body))
-        self.walls.add(move(pose, scan))
+        scan = move(inverse(body), walls)
+        pose = self.faces.place(scan, compose(self.fix, body))
+        self.fix = compose(pose, inverse(body))
+        self.faces.add(scan, pose)
+        self.walls.add(move(pose, self.walls.thin(scan)))
         self.keyframe = body, now
 
     def go(self, info, pose, now):
