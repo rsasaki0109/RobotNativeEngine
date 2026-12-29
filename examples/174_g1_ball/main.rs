@@ -279,7 +279,11 @@ fn shown(carries: bool) -> (Course, Vec<Shove>) {
     }
     let shove = |at_s: f64, force_n: Vec3| Shove { at_s, force_n };
     let mut shoves = vec![shove(course.begin_s + 5.0, Vec3::Z * -25.0)];
-    if !carries {
+    if carries {
+        // While the hands close, and while the box comes down.
+        shoves.push(shove(course.there_s() + 0.6, Vec3::Z * 30.0));
+        shoves.push(shove(course.end_s + 3.2, Vec3::Z * -40.0));
+    } else {
         shoves.push(shove(course.end_s + 0.6, Vec3::Z * 40.0));
     }
     (course, shoves)
