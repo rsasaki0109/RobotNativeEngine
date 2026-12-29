@@ -232,7 +232,7 @@ no way on upstairs, went back to look for one, and gave up. People add little to
 ## Fetching things
 
 **Arm on its back** (`arm` in the options) puts an arm with five joints and a two-finger gripper on the robot, 1.46 kg together
-(`assets/robots/go2_description/go2_arm.rne.urdf`), and four things on the floors of the house: a can (350 g, 11.5 cm high), a carton
+(`assets/robots/go2_description/go2_arm.rne.urdf`), and four things in the house, on the floor or [on low tables](#from-tables): a can (350 g, 11.5 cm high), a carton
 (200 g), a wooden block (60 g) and a jar (250 g). Click one, or the floor near it, and the robot fetches it (`sim/src/fetch.rs`):
 
 1. It walks to the place by its own navigation. It is told only the place clicked, not what lies there.
@@ -305,6 +305,23 @@ The [protocol and an example](../bridge/README.md#your-own-navigation-on-legs) a
 `web/bridge`. The example, `lidar_nav.py`, is about 630 lines of numpy: it matches the walls as Hector
 SLAM does, maps the ground's height, tells people by how their points move, plans with A*, and finds itself on its map after a fall.
 
+### From tables
+
+**Things on low tables** (`tables` in the options) puts each of the four things on a table 25, 30, 35 or 40 cm high, 6 to 14 cm from an edge that the
+robot can walk up to. The robot is told as little as before: the place, up to 28 cm off, and nothing of a table. It finds that out:
+
+- **Whether there is one**, from its own map of the ground: around the place that is higher than the floor beside it. How high exactly the
+  camera tells, for the map blurs the edges.
+- **From where to take it.** The hand reaches a thing 43 to 58 cm ahead of the body's middle, and head and legs need floor to stand on. On the
+  map it looks for the nearest place and direction with room for the body, and with a last bit of 10 to 25 cm straight ahead. Floor that it has not
+  seen costs extra, since there may be more of the table. It goes there by navigation, and decides anew once it sees the thing or more of the table.
+- **How to hold it.** Far out the arm does not reach straight down. The hand then keeps one slant from the grasp until the thing stands on the floor, and
+  closes level from its sides on what is round, which would turn between slanted fingers.
+- **Away from there** it first walks straight back, and draws the arm in slowly.
+- If the thing is not on the table, it looks for it on the floor around: it may have fallen off.
+
+@@TABLE@@
+
 ### Tidying up
 
 **Tidy it all up…**, then a click on open floor, brings all the things there into a row (`sim/src/tidy.rs`):
@@ -327,7 +344,7 @@ One that takes the task `"fetch"` as well as `"goto"` gets, with the arm on, the
   whether the fingers hold it.
 - **It answers** also with a place for the hand or the five joint angles, and opens or closes the fingers. The hand keeps to a place while the body sways.
 
-The [protocol and a start](../bridge/README.md#fetching-things-on-legs) are in `web/bridge`. The example, `fetch_nav.py`, is about 400 lines of numpy on
+The [protocol and a start](../bridge/README.md#fetching-things-on-legs) are in `web/bridge`. The example, `fetch_nav.py`, is about 630 lines of numpy on
 top of `lidar_nav.py`. It gets tidying up as one fetch after the other, and is told of the row.
 
 ## Evaluate a gait
@@ -457,14 +474,15 @@ fell once, on the bank, and once found no way on after it had been pushed over. 
 
 ## Evaluate fetching
 
-Ten tasks in the house with the arm, chosen on the page under **Evaluation**, or
+Sixteen tasks in the house with the arm, chosen on the page under **Evaluation**, or
 
 ```bash
 node web/legged_sim/bench/run.mjs --fetch --own ws://localhost:8765 --out results.json
 ```
 
 It fetches the can, the carton, the block and the jar, two of them also with stairs of 12 cm, two with three people walking around, and
-the can once pushed over with 45 N·s about 8 s after the start. In `nothing` there is nothing at the place. The seed says where the things stand, how far the place told is from them (up to 20 cm
+the can once pushed over with 45 N·s about 8 s after the start. In `nothing` there is nothing at the place. In the six with `table` the things stand [on tables](#from-tables), one of them
+in a house with stairs of 12 cm, one with people and one pushed over. The seed says where the things stand, how far the place told is from them (up to 20 cm
 along x and y each), and where it starts.
 
 - **Success:** the thing stands upright within 20 cm of where it was to go, a second after the program said it was done, and the hand has let go of
@@ -493,7 +511,8 @@ There is little between the two. `fetch_nav.py` failed once: the can hung askew 
 
 ## Evaluate tidying up
 
-Four tasks: all four things into a row near the start, in the usual house, with stairs of 12 cm, with three people walking around, and pushed over twice.
+Six tasks: all four things into a row near the start, in the usual house, with stairs of 12 cm, with three people walking around, and pushed over twice; and from
+[tables](#from-tables), alone and with three people.
 
 ```bash
 node web/legged_sim/bench/run.mjs --tidy --own ws://localhost:8765 --out results.json

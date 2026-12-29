@@ -40,6 +40,9 @@ const MOVED_M: f64 = 0.05;
 /// Facing further from where it is to than this it turns first, in radians, for so long at most, in seconds.
 const TURNS_RAD: f64 = 0.4;
 const TURN_S: f64 = 8.0;
+/// The map has a table's height at most so far off, in metres, and this many points of it tell better.
+const BLUR_M: f64 = 0.12;
+const TABLE_POINTS: usize = 150;
 /// It looks onto a table with the hand so high above the body's middle, which is so high above the floor, in metres.
 const HIGH_M: f64 = 0.52;
 const STANDS_M: f64 = 0.335;
@@ -246,6 +249,8 @@ pub struct Fetch {
     in_line: bool,
     /// How high the table is on which the thing stands, if it does, in metres, and where it goes to take it.
     table_m: Option<f64>,
+    /// The same as the camera sees it.
+    top_m: Option<f64>,
     /// It fell down, or is not to be seen on the table: it is only looked for on the floor.
     on_floor: bool,
     /// It was not on the table where it should be.
@@ -296,6 +301,7 @@ impl Fetch {
             facing_rad: None,
             in_line: false,
             table_m: None,
+            top_m: None,
             on_floor: false,
             off_table: false,
             stand: None,
@@ -615,7 +621,9 @@ impl Fetch {
         let Some(points) = senses.picture else {
             return false;
         };
-        let points = self.on_surface(senses, in_odometry(senses, points));
+        let points = in_odometry(senses, points);
+        self.see_table(senses, &points, around);
+        let points = self.on_surface(senses, points);
         let others: Vec<Vec3> = self.others.iter().map(|at| senses.off_map(*at)).collect();
         let found = find(
             &points,
@@ -742,9 +750,46 @@ impl Fetch {
         STAND
     }
 
+    /// How high the table is as the camera sees it, for the map blurs its edges: where most points are.
+    fn see_table(&mut self, senses: &Senses, points: &[Vec3], around: Vec3) {
+        const BAND_M: f64 = 0.02;
+        let Some(table_m) = self.table_m else {
+            self.top_m = None;
+            return;
+        };
+        let mapped = senses.floor_m + table_m;
+        let heights: Vec<f64> = points
+            .iter()
+            .filter(|at| (**at - around).truncate().length() < AROUND_M)
+            .map(|at| at.z)
+            .filter(|z| (z - mapped).abs() < BLUR_M)
+            .collect();
+        let near = |z: f64| {
+            heights
+                .iter()
+                .copied()
+                .filter(move |at| (at - z).abs() < BAND_M)
+        };
+        let steps = (2.0 * BLUR_M / BAND_M).round() as i32;
+        let most = (0..=steps)
+            .map(|step| mapped - BLUR_M + BAND_M * f64::from(step))
+            .map(|z| (near(z).count(), z))
+            .max_by_key(|(count, _)| *count);
+        if let Some((count, z)) = most.filter(|(count, _)| *count > TABLE_POINTS) {
+            let top_m = near(z).sum::<f64>() / count as f64 - senses.floor_m;
+            // Far more of the table than of the thing is to be seen, but not from close above.
+            if self.stage != Stage::Approaching || self.top_m.is_none() {
+                self.top_m = Some(top_m);
+            }
+        }
+    }
+
     /// The height of what the thing stands on, in the odometry's frame.
     fn surface_m(&self, senses: &Senses) -> f64 {
-        senses.floor_m + self.table_m.unwrap_or(0.0)
+        senses.floor_m
+            + self
+                .table_m
+                .map_or(0.0, |table_m| self.top_m.unwrap_or(table_m))
     }
 
     /// Of the points those on the table and just above it, if the thing is on one.
@@ -1302,8 +1347,9 @@ fn floor_of(points: &[Vec3], around: Vec3) -> Option<[f64; 3]> {
     Some(floor)
 }
 
-/// Its widest is less than this many times its narrowest: of a square it is 1.41.
-const ROUND: f64 = 1.2;
+/// The widest of something round is less than this many times its narrowest. In the camera's pictures it is up to 1.04, and at
+/// least 1.14 of a square, whose corners partly count as noise.
+const ROUND: f64 = 1.1;
 
 /// The upper part of a thing from above.
 struct Top {
@@ -1396,6 +1442,31 @@ mod tests {
             let at = Vec3::new(AHEAD_M, 0.0, -0.33 + LOW_M + up);
             assert!(arm::reach(at, FRAC_PI_2, 0.0).is_some());
         }
+    }
+
+    #[test]
+    fn finds_a_thing_that_hides_most_of_its_table() {
+        let mut points = scene(0.0, [0.03, 0.03], 0.10, 0.4);
+        points.retain(|at| at.truncate().length() < 0.045);
+        let eye = Vec3::new(0.0, 0.0, 0.5);
+        let find = |table_m| find(&points, Vec3::ZERO, 0.12, eye, &[], table_m);
+        assert!(find(None).is_none());
+        let found = find(Some(0.01)).unwrap();
+        assert!(
+            (found.top_m - found.floor_m - 0.10).abs() < 0.01,
+            "{found:?}"
+        );
+        // A square one has to be held across its sides, and a round one can be from anywhere.
+        assert!(!top_of(&found).round);
+        let mut round = found;
+        round.points = (0..900)
+            .map(|i| {
+                // Evenly over a disc.
+                let (away, angle) = (0.03 * (f64::from(i) / 900.0).sqrt(), 2.4 * f64::from(i));
+                Vec3::new(away * angle.cos(), away * angle.sin(), round.top_m)
+            })
+            .collect();
+        assert!(top_of(&round).round);
     }
 
     #[test]

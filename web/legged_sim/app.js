@@ -25,20 +25,21 @@ const JA = {
   'own-hint': '手元のプログラムに、内蔵の歩行か自律移動の代わりをしてもらいます。歩行には、関節・IMU・足裏の力を毎秒最大 500 回と、LiDAR から作った足元の高さの地図を毎秒最大 20 回送り、12 個のモーターを動かしてもらいます。自律移動（「家」と「野原」）には、関節などに加えて LiDAR の点と行き先を 0.1 秒ごとに送り、歩く速さと向きを内蔵の歩行に指示してもらいます。腕を付けると、手の深度カメラの画像も送り、腕と指を動かして物を取って来てもらえます。どちらにも正しい位置や速度は送りません。試すには、1 つ目と、残りのどちらかを同じフォルダに保存し、後のほうを実行します（numpy が必要です。fetch_nav.py には lidar_nav.py も要ります）:',
   own_off: '内蔵の歩行と自律移動が動かします。', own_house: '道を決めるプログラムは、LiDAR で道を探す「家」と「野原」のコースだけで動きます。コースをどちらかにして、もう一度接続してください。', own_connecting: '接続中… シミュレーションは待っています。', own_gait: '{name} が歩かせています（毎秒 {hz} 回、返事は {ms} ms）。', own_navigation: '{name} が道を決めています（毎秒 {hz} 回、返事は {ms} ms）。',
   'p_can': '缶を取って来る', 'p_carton': '紙パックを取って来る', 'p_block': '積み木を取って来る', 'p_jar': 'びんを取って来る', 'p_can-12': '12 cm の階段の家で缶', 'p_block-12': '12 cm の階段の家で積み木', 'p_people-carton': '人が歩く中で紙パック', 'p_people-jar': '人が歩く中でびん', 'p_pushed-can': '押し倒されても缶', 'p_nothing': '何もない場所',
-  o_dropped: '倒したか、離していない', f_yours: '自作プログラムが取りに行っています。', f_not_yours: '接続中の自作プログラムは、物を取って来る課題（"fetch"）を受け取りません。クリックした場所へは歩いて行きます。', g_gave_up: 'あきらめました。{r}', 'ba-fetching': '物を取って来る（10）',
-  'fetch-bench-hint': '10 の課題です。腕を付けた四足ロボットが「家」で、缶・紙パック・積み木・びんを取って来ます。12 cm の階段の家、3 人が歩き回る中、途中で押し倒される場合もあります。最後の 1 つは何もない場所で、「ない」と言えば成功です。教えるのは、物から左右と前後に最大 20 cm ずれた場所です。時間内に、置くはずの場所から 20 cm 以内に立てて置き、手を離せば成功です。"fetch" を受け取る自作プログラムを接続していると、同じ課題を自作と RNE の両方が行います。1 回に 5〜30 秒かかります。',
-  tidy: '全部片付ける…', tidy_where: 'どこに並べるか、床をクリックしてください', 'tidy-hint': '「全部片付ける…」を押して、空いた床をクリックします。床にある物を 1 つずつ取って来て、そこに横一列に並べます。教えるのは、それぞれの物のおおよその場所（25 cm 刻み）だけです。失敗した物は、後でもう一度取りに行きます。',
+  'p_table-can': '机の上の缶', 'p_table-carton': '机の上の紙パック', 'p_table-block-12': '12 cm の階段の家で机の上の積み木', 'p_table-jar': '机の上のびん', 'p_people-table-block': '人が歩く中で机の上の積み木', 'p_pushed-table-jar': '押し倒されても机の上のびん', 'p_table-tidy': '机の上から片付ける', 'p_people-table-tidy': '人が歩く中で机の上から',
+  o_dropped: '倒したか、離していない', f_yours: '自作プログラムが取りに行っています。', f_not_yours: '接続中の自作プログラムは、物を取って来る課題（"fetch"）を受け取りません。クリックした場所へは歩いて行きます。', g_gave_up: 'あきらめました。{r}', 'ba-fetching': '物を取って来る（16）',
+  'fetch-bench-hint': '16 の課題です。腕を付けた四足ロボットが「家」で、缶・紙パック・積み木・びんを取って来ます。12 cm の階段の家、3 人が歩き回る中、途中で押し倒される場合もあります。6 つでは、物が高さ 25〜40 cm の机の上にあります。1 つは何もない場所で、「ない」と言えば成功です。教えるのは、物から左右と前後に最大 20 cm ずれた場所です。時間内に、置くはずの場所から 20 cm 以内に立てて置き、手を離せば成功です。"fetch" を受け取る自作プログラムを接続していると、同じ課題を自作と RNE の両方が行います。1 回に 5〜30 秒かかります。',
+  tidy: '全部片付ける…', tidy_where: 'どこに並べるか、床をクリックしてください', 'tidy-hint': '「全部片付ける…」を押して、空いた床をクリックします。床や机にある物を 1 つずつ取って来て、そこに横一列に並べます。教えるのは、それぞれの物のおおよその場所（25 cm 刻み）だけです。失敗した物は、後でもう一度取りに行きます。',
   t_no_room: 'そこには、物を並べて前に立てるだけの平らな床がありません。別の場所をクリックしてください。', t_going: '片付け中: {n} 個のうち {k} 個を並べました。', t_over: '片付けが終わりました: {n} 個のうち {k} 個を並べました（{t} 秒）。',
   j_now: '取りかかっています', j_later: 'これから', j_again: 'もう一度取りに行きます', j_brought: '並べました（ずれ {d} cm）', j_not_found: '見つかりませんでした', j_too_wide: '大きすぎます', j_no_way: '道が見つかりませんでした', j_lost: 'つかみそこねました', j_fell: '何度も転びました', j_gave_up: 'あきらめました',
-  'ba-tidying': 'お片付け（4）', p_tidy: '全部片付ける', 'p_tidy-12': '12 cm の階段の家で', 'p_people-tidy': '人が歩く中で', 'p_pushed-tidy': '2 回押し倒されても', o_some_missing: '並んでいない物がある', b_things: '並べた物',
-  'tidy-bench-hint': '4 つの課題です。腕を付けた四足ロボットが「家」で、4 つの物を全部、出発地点の近くに横一列に並べます。ふつうの家、12 cm の階段の家、3 人が歩き回る中、途中で 2 回押し倒される場合があります。教えるのは、物から左右と前後に最大 20 cm ずれた場所です。時間内に、4 つとも決めた位置から 20 cm 以内に立っていれば成功です（ロボットと一緒に倒れた物は、横倒しでもかまいません）。"fetch" を受け取る自作プログラムを接続していると、同じ課題を自作と RNE の両方が行います。1 回に 30 秒ほどかかります。',
+  'ba-tidying': 'お片付け（6）', p_tidy: '全部片付ける', 'p_tidy-12': '12 cm の階段の家で', 'p_people-tidy': '人が歩く中で', 'p_pushed-tidy': '2 回押し倒されても', o_some_missing: '並んでいない物がある', b_things: '並べた物',
+  'tidy-bench-hint': '6 つの課題です。腕を付けた四足ロボットが「家」で、4 つの物を全部、出発地点の近くに横一列に並べます。ふつうの家、12 cm の階段の家、3 人が歩き回る中、途中で 2 回押し倒される場合があります。2 つでは、物が机の上にあります。教えるのは、物から左右と前後に最大 20 cm ずれた場所です。時間内に、4 つとも決めた位置から 20 cm 以内に立っていれば成功です（ロボットと一緒に倒れた物は、横倒しでもかまいません）。"fetch" を受け取る自作プログラムを接続していると、同じ課題を自作と RNE の両方が行います。1 回に 30 秒ほどかかります。',
   n_failed: 'あきらめました。', 'bench-about': '課題', 'ba-gait': '歩行（24）', 'ba-navigation': '自律移動（21）',
   'nav-bench-hint': '21 の課題です。「家」が 16、「野原」が 5 です。「家」では、1 階の広間へ、2〜12 cm の階段の家で 2 階へ、速く、往復、3 人が歩き回る中を、たどり着けない場所へ、3 か所の巡回（1 台だけ、3 人が歩き回る中、途中で 2 回押し倒される）があります。「野原」では、3 段階の急さの土手と溝を越える、速く越える、往復の途中で 2 回押し倒される、があります。人に触れたら失敗です。自作の自律移動を接続していると、同じ課題を自作と RNE の両方が、どちらも内蔵の歩行で行います。時間内に転ばず（押し倒される巡回を除く）、ゴールから 50 cm 以内で「着いた」と言えば成功です。たどり着けない場所では、あきらめれば成功です。1 回に 5〜30 秒かかります。',
   b_time: '時間', b_goal: 'ゴールとのずれ', b_position: '自己位置のずれ', o_gave_up: 'あきらめた', o_elsewhere: '違う場所で着いたと判断', o_finished: '着けないのに着いたと判断',
   'n_hall': '広間へ', 'n_up-2': '2 階へ（2 cm）', 'n_up-6': '2 階へ（6 cm）', 'n_up-8': '2 階へ（8 cm）', 'n_up-10': '2 階へ（10 cm）', 'n_up-12': '2 階へ（12 cm）', 'n_up-fast': '2 階へ速く', 'n_round-trip': '往復（8 cm）', 'n_people-hall': '人あり: 広間へ', 'n_people-up-6': '人あり: 2 階へ（6 cm）', 'n_people-up-10': '人あり: 2 階へ（10 cm）', 'n_people-round-trip': '人あり: 往復（8 cm）', n_nowhere: '着けない場所へ', n_round: '3 か所の巡回', 'n_people-round': '人あり: 3 か所の巡回', 'n_pushed-round': '押し倒される巡回', 'n_field-8': '野原を越える（8°）', 'n_field-14': '野原を越える（14°）', 'n_field-20': '野原を越える（20°）', 'n_field-fast': '野原を速く', 'n_pushed-field': '野原: 押し倒される往復',
-  arm: '背中に腕を付ける', fetches: 'クリックした物を取って来る',
-  'fetch-hint': '床にある物か、その近くをクリックします。そこまで歩き、手の深度カメラで物を見つけて大きさを測り、拾って、クリックしたときにいた場所へ持ち帰って置きます。教えるのはクリックした場所だけで、何があるかは教えません。オレンジの点は、カメラに見えているものです。',
-  f_none: '取って来る物を待っています。', f_going: 'その場所へ向かっています。', f_searching: 'その場で見回して探しています。', f_approaching: '見つけた物に近づいています。', f_measuring: '上から見て、大きさを測っています。',
+  arm: '背中に腕を付ける', tables: '物を机の上に置く', fetches: 'クリックした物を取って来る',
+  'fetch-hint': '床や机にある物か、その近くをクリックします。そこまで歩き、手の深度カメラで物を見つけて大きさを測り、拾って、クリックしたときにいた場所へ持ち帰って置きます。教えるのはクリックした場所だけで、何があるかも、それが床の上か机の上かも教えません。オレンジの点は、カメラに見えているものです。',
+  f_none: '取って来る物を待っています。', f_going: 'その場所へ向かっています。', f_searching: 'その場で見回して探しています。', f_rounding: '机の、手が届く側へ回り込んでいます。', f_approaching: '見つけた物に近づいています。', f_measuring: '上から見て、大きさを測っています。',
   f_reaching: '手を物の上に伸ばしています。', f_lowering: '手を下ろしています。', f_closing: '指を閉じています。', f_lifting: '持ち上げています。', f_returning: '持ち帰っています。',
   f_placing: '置く場所に手を伸ばしています。', f_setting: '床に下ろしています。', f_releasing: '指を開いています。', f_leaving: '手を引いています。', f_down: '転びました。起き上がって続けます。',
   g_brought: '持ち帰りました（{t} 秒、置いた場所のずれ {d} cm）。', g_not_found: 'そこには、つかめる物が見つかりませんでした。', g_too_wide: '幅 {w} cm の物は、つかめません（手は 8 cm まで開きます）。', g_no_way: '道が見つからず、あきらめました。', g_lost: '何度かつかみそこね、あきらめました。', g_fell: '何度も転び、あきらめました。', f_size: '測った大きさ: {w} × {l} × {h} cm',
@@ -75,13 +76,14 @@ const EN = {
   own_gait: '{name} walks it, {hz} times a second. It answers in {ms} ms.', own_navigation: '{name} finds the way, {hz} times a second. It answers in {ms} ms.',
   n_failed: 'It gave up.', b_time: 'Time', b_goal: 'Off the goal', b_position: 'Off its position', o_gave_up: 'gave up', o_elsewhere: 'arrived elsewhere', o_finished: 'arrived where nobody can',
   'n_hall': 'To the hall', 'n_up-2': 'Upstairs (2 cm)', 'n_up-6': 'Upstairs (6 cm)', 'n_up-8': 'Upstairs (8 cm)', 'n_up-10': 'Upstairs (10 cm)', 'n_up-12': 'Upstairs (12 cm)', 'n_up-fast': 'Upstairs, fast', 'n_round-trip': 'There and back (8 cm)', 'n_people-hall': 'People: to the hall', 'n_people-up-6': 'People: upstairs (6 cm)', 'n_people-up-10': 'People: upstairs (10 cm)', 'n_people-round-trip': 'People: there and back (8 cm)', o_bumped: 'walked into someone', n_nowhere: 'Out of reach', n_round: 'Round of three places', 'n_people-round': 'People: round of three places', 'n_pushed-round': 'Round, pushed over', 'n_field-8': 'Across the field (8°)', 'n_field-14': 'Across the field (14°)', 'n_field-20': 'Across the field (20°)', 'n_field-fast': 'Across the field, fast', 'n_pushed-field': 'Field: there and back, pushed over',
-  f_none: 'It waits for something to fetch.', f_going: 'On its way there.', f_searching: 'Turning round to look for it.', f_approaching: 'Walking up to what it sees.', f_measuring: 'Looking from above to measure it.',
+  f_none: 'It waits for something to fetch.', f_going: 'On its way there.', f_searching: 'Turning round to look for it.', f_rounding: 'Going round the table to where its arm reaches.', f_approaching: 'Walking up to what it sees.', f_measuring: 'Looking from above to measure it.',
   f_reaching: 'Reaching over it.', f_lowering: 'Lowering the hand.', f_closing: 'Closing the fingers.', f_lifting: 'Lifting it.', f_returning: 'Bringing it back.',
   f_placing: 'Reaching to where it goes.', f_setting: 'Setting it down.', f_releasing: 'Opening the fingers.', f_leaving: 'Taking the hand away.', f_down: 'It fell, gets up and goes on.',
   g_brought: 'Brought it in {t} s, {d} cm from where it was to go.', g_not_found: 'It found nothing there that it could take.', g_too_wide: 'It is {w} cm wide: too wide for the hand, which opens 8 cm.', g_no_way: 'It found no way and gave up.', g_lost: 'It missed the thing too often and gave up.', g_fell: 'It fell too often and gave up.', f_size: 'It measured {w} × {l} × {h} cm',
   n_down: 'It fell, gets up and goes on.', n_round_over: 'The round is over: it got to {k} of {n} places.',
   s_next: 'on its way', s_later: 'later', s_arrived: 'was there ({d} cm off)', s_no_way: 'left out: no way there', s_stuck: 'left out: it got no nearer', s_failed: 'left out: it gave up', s_fell: 'left out: it fell too often', s_falls: 'falls: {n}',
   'p_can': 'Fetch the can', 'p_carton': 'Fetch the carton', 'p_block': 'Fetch the block', 'p_jar': 'Fetch the jar', 'p_can-12': 'Can, 12 cm stairs', 'p_block-12': 'Block, 12 cm stairs', 'p_people-carton': 'Carton, among people', 'p_people-jar': 'Jar, among people', 'p_pushed-can': 'Can, pushed over', 'p_nothing': 'Nothing there',
+  'p_table-can': 'Can on a table', 'p_table-carton': 'Carton on a table', 'p_table-block-12': 'Block on a table, 12 cm stairs', 'p_table-jar': 'Jar on a table', 'p_people-table-block': 'Block on a table, among people', 'p_pushed-table-jar': 'Jar on a table, pushed over', 'p_table-tidy': 'From the tables', 'p_people-table-tidy': 'From the tables, among people',
   o_dropped: 'not standing, or not let go of', f_yours: 'Your program fetches it.', f_not_yours: 'Your program does not take the task "fetch". Clicks send it there.', g_gave_up: 'It gave up. {r}',
   tidy_where: 'Click where they are to stand', t_no_room: 'There is not enough level floor there for the row and to stand before it. Click somewhere else.', t_going: 'Tidying up: {k} of {n} things stand in the row.', t_over: 'Tidied up: {k} of {n} things stand in the row ({t} s).',
   j_now: 'on it', j_later: 'later', j_again: 'to be tried again', j_brought: 'in the row ({d} cm off)', j_not_found: 'not found', j_too_wide: 'too wide', j_no_way: 'no way there or back', j_lost: 'missed too often', j_fell: 'fell too often', j_gave_up: 'gave up',
@@ -805,13 +807,14 @@ function clearView() {
   pushShown.until = 0;
 }
 function start() {
-  const options = { course: $('course').value, level: number('level'), seed: number('seed'), friction: number('friction'), people: $('course').value === 'house' ? number('people') : 0, arm: $('arm').checked };
+  const options = { course: $('course').value, level: number('level'), seed: number('seed'), friction: number('friction'), people: $('course').value === 'house' ? number('people') : 0, arm: $('arm').checked, tables: $('arm').checked && $('course').value === 'house' && $('tables').checked };
   send('start', { options, gait: [number('period'), number('lift') / 100, $('looks').checked] });
   run = null;
   clearView();
   keepInUrl(options);
   $('level-row').hidden = options.course === 'flat';
   $('people-row').hidden = options.course !== 'house';
+  $('tables-row').hidden = options.course !== 'house' || !options.arm;
   $('seed-row').hidden = !['rough', 'house', 'field'].includes(options.course);
   showValues();
 }
@@ -822,7 +825,7 @@ function setLevels(level) {
 
 $('course').onchange = () => { setLevels(); start(); };
 $('level').oninput = $('seed').oninput = showValues;
-$('level').onchange = $('seed').onchange = $('people').onchange = $('arm').onchange = start;
+$('level').onchange = $('seed').onchange = $('people').onchange = $('arm').onchange = $('tables').onchange = start;
 $('friction').oninput = () => {
   call('setFriction', number('friction'));
   keepInUrl({ friction: number('friction') });
@@ -951,7 +954,7 @@ function taskName(name) {
 function showBench() {
   const running = bench && bench.running;
   $('bench').textContent = t(running ? 'bench_stop' : 'bench_start');
-  for (const id of ['bench-runs', 'bench-about', 'course', 'level', 'seed', 'people', 'arm', 'friction', 'walk', 'stop', 'restart', 'speed', 'push', 'own', 'rate']) $(id).disabled = !!running;
+  for (const id of ['bench-runs', 'bench-about', 'course', 'level', 'seed', 'people', 'arm', 'tables', 'friction', 'walk', 'stop', 'restart', 'speed', 'push', 'own', 'rate']) $(id).disabled = !!running;
   document.querySelectorAll('#drive button, #pushes button').forEach((b) => { b.disabled = !!running; });
   if (!bench) return;
   let text = bench.error || (bench.end ? t(bench.end) : '');
@@ -1089,6 +1092,7 @@ try {
   setLevels(params.get('level') ?? undefined);
   for (const id of ['seed', 'friction', 'people']) if (params.has(id)) $(id).value = params.get(id);
   $('arm').checked = params.get('arm') === 'true';
+  $('tables').checked = params.get('tables') === 'true';
   applyLanguage();
   $('rate').onchange();
   start();

@@ -145,6 +145,8 @@ test('fetch_nav.py fetches a thing over the bridge', { skip: !built || !haveNump
     const run = await own('block', (s) => { if (s.arm.fetch) notes.add(s.arm.fetch.note); return true; });
     assert.ok(run.success && run.outcome === 'finished' && run.name === 'fetch_nav' && run.goal_error_m < 0.2, JSON.stringify(run));
     assert.ok(notes.has('bringing it') && notes.has('taking it: 4 x 4 x 4 cm'), [...notes].join('; '));
+    const table = await own('table-jar', (s) => { if (s.arm.fetch) notes.add(s.arm.fetch.note); return true; });
+    assert.ok(table.success && table.goal_error_m < 0.2 && notes.has('going round the table'), JSON.stringify([table, ...notes]));
     const nothing = await own('nothing');
     assert.deepEqual([nothing.success, nothing.outcome, nothing.reason], [true, 'gave_up', 'nothing to take there']);
   });
@@ -218,6 +220,10 @@ test('the evaluation of fetching goes by the truth', { skip: !built }, async () 
   const run = await evaluate({ task: fetchTask('block') });
   assert.ok(run.success && run.goal_error_m < 0.2 && run.time_s < 40, JSON.stringify(run));
   assert.deepEqual(await evaluate({ task: fetchTask('block') }), run);
+  assert.deepEqual([bench.optionsOf({ task: fetchTask('block'), seed: 1 }).tables, bench.optionsOf({ task: fetchTask('table-jar'), seed: 1 }).tables], [false, true]);
+  let highest = 0;
+  const table = await evaluate({ task: fetchTask('table-jar') }, { onSim: (sim) => { highest = sim.thingPoses()[7 * 3 + 2]; } });
+  assert.ok(table.success && table.goal_error_m < 0.2 && highest > 0.28, JSON.stringify([table, highest]));
   const nothing = await evaluate({ task: fetchTask('nothing') });
   assert.deepEqual([nothing.success, nothing.reason, nothing.goal_error_m], [true, 'not_found', null]);
   assert.match(bench.markdown([run, nothing]), /\| block \| 1\/1 · [\d.]+ s · 0\.\d+ m · 0\.\d+ m \|/);
