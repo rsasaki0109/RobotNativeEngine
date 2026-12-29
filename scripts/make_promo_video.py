@@ -210,12 +210,13 @@ JAPANESE = {
         "ロボットが申告する誤差の範囲と、本当の位置（シミュレーション）",
     "PLATEAU and Tokyo's point cloud: CC BY 4.0 · © OpenStreetMap contributors":
         "PLATEAU・東京都点群：CC BY 4.0（加工して作成）　© OpenStreetMap contributors",
-    "Six simulated runs, all at their goal": "シミュレーション6走行、すべて目的地に到着",
-    "Shibuya, Nishi-Shinjuku and Central Park, twice each": "渋谷・西新宿・新宿中央公園を2回ずつ",
+    "With the errors of a real street put in": "現実の「ズレ」まで入れて、測った",
+    "An old, shifted map, crowds, a drifting gyro: mostly measured on a real drive": "地図のずれ・街の変化・人混み・センサーの狂い（主に実走データから）",
     "Mean error  0.40 m → 0.29 m": "平均誤差　0.40 m → 0.29 m",
     "once it has learnt from one pass where the map is off": "一度走って、地図のずれを学習すると",
     "Outside its claimed range  8 % → 2 % of the time": "申告した範囲から外れる時間　8 % → 2 %",
     "once it allows for errors that last (nothing learnt)": "長く続く誤差も見込んで申告すると（学習なし）",
+    "Means of six simulated runs": "どちらもシミュレーション6走行の平均",
     "What the antenna sees": "アンテナから見える空",
     "Satellites in line of sight along the route, from the 3D city":
         "直接見える衛星の数を、3D都市モデルから計算",
@@ -300,12 +301,13 @@ def results() -> list:
     and `--lasting-errors`, the six runs without a learnt map as the start of both)."""
     white, grey = (255, 255, 255), (205, 210, 220)
     return [
-        ("Six simulated runs, all at their goal", font("bold", 42), white, 14),
-        ("Shibuya, Nishi-Shinjuku and Central Park, twice each", font("regular", 26), grey, 52),
+        ("With the errors of a real street put in", font("bold", 42), white, 14),
+        ("An old, shifted map, crowds, a drifting gyro: mostly measured on a real drive", font("regular", 26), grey, 52),
         ("Mean error  0.40 m → 0.29 m", font("bold", 58), ACCENT, 16),
         ("once it has learnt from one pass where the map is off", font("regular", 28), grey, 48),
         ("Outside its claimed range  8 % → 2 % of the time", font("bold", 46), ACCENT, 16),
-        ("once it allows for errors that last (nothing learnt)", font("regular", 28), grey, 0),
+        ("once it allows for errors that last (nothing learnt)", font("regular", 28), grey, 50),
+        ("Means of six simulated runs", font("regular", 22), grey, 0),
     ]
 
 
