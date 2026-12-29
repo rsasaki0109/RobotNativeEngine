@@ -5,6 +5,8 @@
 //! that no foot reaches the floor while the other is on the ball.
 
 use crate::ball::{Ball, RADIUS_M};
+use crate::course::Goal;
+use crate::rider::TALL_M;
 use g1_parkour::jump::{quintic, Jump, JumpGoal, Style};
 use g1_parkour::plant::{Body, State};
 use g1_parkour::vault::Carry;
@@ -136,6 +138,26 @@ pub(crate) enum Off {
 }
 
 impl Way {
+    /// How far ahead of the ball the body is as it topples: a slower one must go
+    /// farther to be as fast when it leaves.
+    pub(crate) fn gone_m(&self, state: &State, ball: &Ball, goal: &Goal) -> f64 {
+        let speed = goal.ahead(state.com_velocity);
+        goal.ahead(state.com - ball.middle) + 0.3 * (speed - 0.6)
+    }
+
+    /// Whether a robot that rides some way is steady enough to get off. After a
+    /// shove it takes some steps to be so again.
+    pub(crate) fn may_go(&self, state: &State, ball: &Ball, goal: &Goal) -> bool {
+        let into = Quat::from_rotation_y(-goal.yaw);
+        let over = into * (state.com - ball.middle);
+        let speed = into * state.com_velocity - Vec3::X * self.rides_m_s;
+        over.x.abs() < 0.08
+            && over.z.abs() < 0.03
+            && over.y > RADIUS_M + TALL_M - 0.06
+            && speed.x.abs() < 0.12
+            && speed.z.abs() < 0.08
+    }
+
     /// Pitch of the trunk and its rate, so long after the legs began to stretch.
     pub(crate) fn lean(&self, into: f64) -> (f64, f64) {
         let still = Vec3::ZERO;
@@ -162,6 +184,6 @@ pub(crate) fn leaning(yaw: f64, lean_rad: f64) -> Quat {
 
 /// The way that the search found.
 pub(crate) const FOUND: [f64; Way::COUNT] = [
-    0.537, -0.006, 0.123, 0.036, 0.122, 0.153, 0.3, 0.259, 0.021, 5.862, -1.992, 1.796, -0.276,
-    0.292, 0.058, -0.043, 0.577, 0.146, -0.416, 0.825,
+    0.503, 0.001, 0.117, 0.058, 0.116, 0.276, 0.177, 0.330, 0.003, 6.386, -2.063, 1.933, -0.338,
+    0.274, 0.040, -0.060, 0.575, 0.136, -0.156, 1.077,
 ];

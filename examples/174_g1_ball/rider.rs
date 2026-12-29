@@ -28,7 +28,7 @@ const CROUCHES: usize = 8;
 /// How far before the chest it holds a box.
 const HOLDS_AHEAD_M: f64 = 0.35;
 /// Center of mass over the top of the ball.
-const TALL_M: f64 = 0.64;
+pub(crate) const TALL_M: f64 = 0.64;
 /// It goes for its height as if it missed it by this at most: one that stretches
 /// fast after it was pressed down flies off the ball.
 const MISSES_M: f64 = 0.04;
@@ -334,9 +334,13 @@ impl Rider {
         }
         let swing = self.gait.at(t, touching);
         if swing.is_none() && touching == [true; 2] {
-            if self.leaves.is_some_and(|(from_s, _)| t > from_s) {
+            let ready =
+                |(from_s, way): (f64, Way)| t > from_s && way.may_go(&state, &ball, &course.at(t));
+            if self.leaves.is_some_and(ready) {
                 self.off = Some(Off::Topple {
-                    from_m: course.at(t).ahead(state.com - ball.middle),
+                    from_m: self
+                        .leaves
+                        .map_or(0.0, |(_, way)| way.gone_m(&state, &ball, &course.at(t))),
                     since: None,
                 });
             }
@@ -414,7 +418,7 @@ impl Rider {
                 let goal = course.at(t);
                 let ahead = Quat::from_rotation_y(goal.yaw) * Vec3::X;
                 let over = state.com - ball.middle;
-                let gone_m = goal.ahead(over);
+                let gone_m = way.gone_m(state, ball, &goal);
                 if gone_m > way.topples_m {
                     since.get_or_insert(t);
                 }

@@ -37,11 +37,13 @@ const START: [(f64, f64, f64); Way::COUNT] = [
 ];
 
 /// How much later than the first it leaves, and how hard it is shoved before.
-const CASES: [(f64, Vec3); 4] = [
+const CASES: [(f64, Vec3); 6] = [
     (0.0, Vec3::ZERO),
     (STEP_S, Vec3::new(0.0, 0.0, 25.0)),
-    (0.08, Vec3::new(25.0, 0.0, -10.0)),
+    (0.08, Vec3::new(25.0, 0.0, -15.0)),
     (0.24, Vec3::new(-25.0, 0.0, 0.0)),
+    (0.2, Vec3::new(20.0, 0.0, 15.0)),
+    (0.0, Vec3::new(20.0, 0.0, -30.0)),
 ];
 
 /// Cost of getting off in a way, a little later or sooner in its steps and after
@@ -69,7 +71,7 @@ fn judge(way: Way, late_s: f64, shove_n: Vec3) -> (f64, String) {
         if left_s.is_some() {
             far = far.max((state.com.x - ball.middle.x).min(0.8));
         }
-        if state.com.y < 0.33 || up.y < 0.0 || t > 6.0 && left_s.is_none() {
+        if state.com.y < 0.33 || up.y < 0.0 || t > 8.0 && left_s.is_none() {
             let cost =
                 100.0 - 15.0 * since.min(2.0) - 40.0 * far + 20.0 * hits + 10.0 * leaned.min(1.5);
             return (
@@ -154,7 +156,7 @@ pub(crate) fn run(rounds: usize) {
             mean[i] = middle;
             spread[i] = 0.3 * spread[i] + 0.7 * width.max(0.1 * START[i].0);
         }
-        let stood = judged.iter().filter(|c| c.1.starts_with("4")).count();
+        let stood = judged.iter().filter(|c| c.1.starts_with("6")).count();
         println!(
             "round {round}: {stood}/{CROWD} stood; best {:.2} {}",
             judged[top].0, judged[top].1
