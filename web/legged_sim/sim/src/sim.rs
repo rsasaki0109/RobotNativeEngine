@@ -446,6 +446,13 @@ impl Navigator {
         }
     }
 
+    fn throw(&mut self, from: Quat, to: Quat) {
+        match self {
+            Self::BuiltIn(nav) => nav.throw(from, to),
+            Self::Own(nav) => nav.throw(from, to),
+        }
+    }
+
     fn stand_again(&mut self, attitude: Quat) {
         match self {
             Self::BuiltIn(nav) => nav.stand_again(attitude),
@@ -1238,6 +1245,7 @@ impl Sim {
         if self.phase == Phase::Left {
             return Ok(());
         }
+        let stood = self.plant.base_state().rotation;
         let mut chance = SplitMix64(seed ^ 0x4641_4c4c_0001);
         let mut within = |most: f64| (2.0 * chance.uniform() - 1.0) * most;
         let mut q = self.plant.q().to_vec();
@@ -1257,6 +1265,9 @@ impl Sim {
         rates[3] = within(3.0);
         rates[4] = within(1.5);
         self.plant.set_state(&q, &rates)?;
+        if let Some(pilot) = &mut self.pilot {
+            pilot.nav.throw(stood, self.plant.base_state().rotation);
+        }
         self.senses.sensors.reset(&self.plant.base_state());
         if let Some(own) = &mut self.own {
             own.sensors.reset(&self.plant.base_state());

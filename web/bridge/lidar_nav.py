@@ -60,8 +60,8 @@ PATIENCE_S = 45.0  # with someone around, it takes this much longer before it gi
 # After a fall.
 TIPS_COS = 0.92  # leaning further than this it slides, and nothing is mapped
 LOOK_FRAMES = 5  # it looks around for so many frames before it searches its place
-SEARCHES_M = (1.0, 2.0)  # around where it fell; the second time if the walls fit less well than FITS
-SEARCH_RAD, FITS = 0.8, 0.7
+FITS = 0.8  # if the walls fit less well than this, it searches on
+SEARCHES = (1.0, 0.8), (2.0, 0.8), (2.0, math.pi)  # so far around where it fell (m), and around how it faced (rad)
 ANEW_M = 1.5  # it maps the ground anew this near
 BODY_M = 0.3  # height of a standing body above the ground...
 UNDER_M = 0.25  # ...which is this far around its middle, at least
@@ -139,13 +139,13 @@ class Walls:
         inside = (r >= 0) & (c >= 0) & (r < CELLS[0]) & (c < CELLS[1])
         return self.field[r[inside], c[inside]].sum() / len(xy)
 
-    def search(self, xy, pose, within):
-        """The pose up to `within` metres around `pose` where the points `xy` fit best, and how well."""
+    def search(self, xy, pose, within, turns):
+        """The pose up to `within` metres and `turns` radians around `pose` where the points `xy` fit best, and how well."""
         some = xy[::len(xy) // 200 + 1]
         steps = np.arange(-within, within + 0.05, 0.1) + 1e-9
         dr, dc = (v.ravel()[:, None] for v in np.meshgrid(steps / CELL_M, steps / CELL_M, indexing="ij"))
         best = -1, None
-        for turn in np.linspace(-SEARCH_RAD, SEARCH_RAD, 33):
+        for turn in np.arange(-turns, turns + 0.01, 0.05):
             r, c = cells_of(move([*pose[:2], pose[2] + turn], some))
             r, c = np.floor(r + dr).astype(int), np.floor(c + dc).astype(int)
             fits = self.field[np.clip(r, 0, CELLS[0] - 1), np.clip(c, 0, CELLS[1] - 1)].sum(1)
@@ -473,8 +473,8 @@ class LidarNavigation:
         if len(walls) >= 50:
             scan = self.walls.thin(move(inverse(body), walls))
             best = 0
-            for within in SEARCHES_M:
-                pose, fits = self.walls.search(scan, compose(self.fix, body), within)
+            for within, turns in SEARCHES:
+                pose, fits = self.walls.search(scan, compose(self.fix, body), within, turns)
                 if fits > best:
                     best, found = fits, pose
                 if fits > FITS:

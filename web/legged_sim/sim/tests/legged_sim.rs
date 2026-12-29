@@ -1056,6 +1056,46 @@ fn fetches_each_thing_from_where_it_stands() {
     }
 }
 
+/// It hardly sees the walls as it falls over, and must not take itself to be out in the open for that.
+#[test]
+fn brings_the_thing_to_its_place_after_a_fall() {
+    let mut sim = house_with_arm(2);
+    let start = sim.status().unwrap().position_m;
+    let (errand, at, _) = fetch_it(&mut sim, 3, Some(fetch::Stage::Returning));
+    assert_eq!(errand.outcome, Some(fetch::Outcome::Brought), "{errand:?}");
+    let off_m = (at.x - start[0] - fetch::AHEAD_M).hypot(at.y - start[1]);
+    assert!(off_m < 0.2, "{off_m}");
+}
+
+#[test]
+fn knows_its_place_after_every_fall_in_the_house() {
+    let runs = [5, 13].map(|seed| {
+        std::thread::spawn(move || {
+            let mut sim = Sim::new(&Options {
+                course: Kind::House,
+                seed,
+                ..Options::default()
+            })
+            .unwrap();
+            sim.step(500).unwrap();
+            assert!(sim.go_round(&[[-1.5, 2.5], [4.5, -1.5]], 0.5));
+            for fall in 1..=3 {
+                sim.step(3500).unwrap();
+                sim.throw_down(seed + fall).unwrap();
+                while sim.status().unwrap().phase != Phase::Up {
+                    sim.step(50).unwrap();
+                }
+                sim.step(500).unwrap();
+                let error_m = sim.status().unwrap().nav.unwrap().error_m.unwrap();
+                assert!(error_m < 0.4, "{seed}, fall {fall}: {error_m}");
+            }
+        })
+    });
+    for run in runs {
+        run.join().unwrap();
+    }
+}
+
 #[test]
 fn picks_the_thing_up_again_after_a_fall() {
     let mut sim = house_with_arm(1);

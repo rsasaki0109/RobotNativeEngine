@@ -287,6 +287,11 @@ impl OwnNav {
         self.odometry.tumble(imu);
     }
 
+    /// See [`Odometry::throw`].
+    pub fn throw(&mut self, from: Quat, to: Quat) {
+        self.odometry.throw(from, to);
+    }
+
     /// It stands again after a fall.
     pub fn stand_again(&mut self, attitude: Quat) {
         self.odometry.stand(attitude);
