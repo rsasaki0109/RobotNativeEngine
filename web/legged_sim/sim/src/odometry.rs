@@ -112,6 +112,11 @@ impl Odometry {
         self.attitude = (self.attitude * Quat::from_scaled_axis(gyro_rad_s * DT_S)).normalize();
     }
 
+    /// It is turned from one attitude to another at once, as it is thrown down: the gyro feels that.
+    pub fn throw(&mut self, from: Quat, to: Quat) {
+        self.attitude = (self.attitude * from.conjugate() * to).normalize();
+    }
+
     /// It stands again, and goes on from the place where it fell. The IMU knows how it leans:
     /// `attitude`, of any heading.
     pub fn stand(&mut self, attitude: Quat) {
