@@ -1224,26 +1224,33 @@ fn an_outside_program_tidies_up_and_squeezes_as_hard_as_it_says() {
 fn the_map_stays_where_it_is_on_a_long_run() {
     // Carrying things through the same rooms, most scans show what is on the map already.
     let off = std::thread::scope(|scope| {
-        let runs = [(3, 1.4), (3, 1.41), (9, 1.4), (9, 1.41)].map(|(seed, x)| {
-            scope.spawn(move || {
-                let mut sim = household(seed, [x, 1.2, 0.3]);
-                let place = sim.to_map(3.3, 1.0);
-                assert!(sim.tidy_up(place, None));
-                settle(&mut sim, 300.0);
-                let mut off = 0.0;
-                for _ in 0..100 {
-                    settle(&mut sim, 1.0);
-                    off += sim.status().slam_error_m / 100.0;
-                }
-                off
+        let starts = [3, 4, 5, 9].map(|seed| [(seed, 1.4), (seed, 1.41)]);
+        let runs: Vec<_> = starts
+            .into_iter()
+            .flatten()
+            .map(|(seed, x)| {
+                scope.spawn(move || {
+                    let mut sim = household(seed, [x, 1.2, 0.3]);
+                    let place = sim.to_map(3.3, 1.0);
+                    assert!(sim.tidy_up(place, None));
+                    settle(&mut sim, 300.0);
+                    let mut off = 0.0;
+                    for _ in 0..100 {
+                        settle(&mut sim, 1.0);
+                        off += sim.status().slam_error_m / 100.0;
+                    }
+                    off
+                })
             })
-        });
-        runs.map(|run| run.join().unwrap())
+            .collect();
+        runs.into_iter()
+            .map(|run| run.join().unwrap())
+            .collect::<Vec<_>>()
     });
     println!("{off:.3?} m off");
-    // One run is 3 to 6.5 cm off, depending on the last digits, which differ from machine to
-    // machine; their mean hardly does.
+    // One run is 1.5 to 7 cm off, depending on the last digits, which differ from machine to
+    // machine, and so did the mean of four by 2 cm. Drawn over again and again, it is about 8 cm.
     let mean = off.iter().sum::<f64>() / off.len() as f64;
     assert!(mean < 0.06, "{off:.3?} m off, {mean:.3} on average");
-    assert!(off.iter().all(|off| *off < 0.08), "{off:.3?} m off");
+    assert!(off.iter().all(|off| *off < 0.1), "{off:.3?} m off");
 }

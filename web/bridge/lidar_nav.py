@@ -668,7 +668,7 @@ class LidarNavigation:
         self.last, self.drifted, self.stood = None, 0.0, 0.0  # its last heading and when, how far it turned standing still, and how long
         self.indoors, self.others_seen = None, 0  # and how many scans in a row looked otherwise
         self.looks = None  # what it has seen since it stands again, until it knows where that is
-        self.faced, self.fell, self.before = 0.0, 0.0, None  # how it faced last, when it fell, and the ground known before
+        self.faced, self.fell, self.known_before = 0.0, 0.0, None  # how it faced last, when it fell, and the ground known before
 
     # Places it rather does not walk over: where on the map, and how near it rather does not come, and better not.
     avoid = ()
@@ -680,7 +680,7 @@ class LidarNavigation:
             self.task = None
             if self.indoors is not None:  # it has a map
                 self.looks, self.movers, self.fell = [], Movers(), now
-                self.before = self.round = self.found = None  # how far it has turned round, and where the ground fits best so far
+                self.known_before = self.round = self.found = None  # how far it has turned round, and where the ground fits best so far
         odometry, points = f.array("odometry"), self.others(f.array("points"), info)
         turned = rotations(odometry[:, 3:])
         fired = points[:, 3].astype(int)  # with which row of the odometry each point goes
@@ -700,7 +700,7 @@ class LidarNavigation:
             self.looks = None
         elif tips:
             return {}
-        elif self.before is not None:
+        elif self.known_before is not None:
             self.look_back(points, body, now)
         points = points[~self.moving(points, body, odometry[-1, 2], now)]
         self.locate(points, body, now)
@@ -780,7 +780,7 @@ class LidarNavigation:
         if (found is None or found[2] < KNOWS_AGAIN) and self.round is None and in_time:
             self.round = 0.0
             return [0, 0, MAX_TURN_RAD_S]
-        self.before = copy.deepcopy(self.ground), [], now, 0, 0  # the seen since, since when, how often it looked, how often it was right
+        self.known_before = copy.deepcopy(self.ground), [], now, 0, 0  # the seen since, since when, how often it looked, how often it was right
         if self.found is not None:
             self.fix, _, self.ground.lift = self.found
         self.map_anew(body, height)
@@ -788,7 +788,7 @@ class LidarNavigation:
 
     def look_back(self, points, body, now):
         """Whether what it has seen since fits better elsewhere on the ground known before the fall: then it is there."""
-        ground, seen, since, looks, right = self.before
+        ground, seen, since, looks, right = self.known_before
         seen.append(points[::2])
         if now - since < AGAIN_S:
             return
@@ -801,7 +801,7 @@ class LidarNavigation:
                 self.ground.lift = lift
             elif away < ELSEWHERE_M:
                 right += 1
-        self.before = (ground, [], now, looks + 1, right) if looks + 1 < MOST_LOOKS and right < SURE else None
+        self.known_before = (ground, [], now, looks + 1, right) if looks + 1 < MOST_LOOKS and right < SURE else None
 
     def find_on_ground(self, ground, seen, body):
         points = np.concatenate(seen) if seen else np.zeros((0, 3))
