@@ -102,14 +102,17 @@ const TALL_M: f64 = 0.165;
 const PLACE_AROUND_M: f32 = 0.13;
 /// It pushes something round so many times, at once when the base cannot get to its narrow side, or
 /// after so many attempts: with one finger so far in from its end, so high above what it stands
-/// on (higher up a box falls over), from so far before it and so far on.
+/// on (higher up a box falls over; the higher ones for when a table's edge is in the arm's way),
+/// from so far before it and so far on.
 const NUDGES: u32 = 4;
 const NUDGE_AFTER: u32 = 2;
 const NUDGE_IN_M: f32 = 0.012;
-const NUDGE_UP_M: f32 = 0.045;
+const NUDGE_UP_M: [f32; 3] = [0.045, 0.055, 0.065];
 const NUDGE_FROM_M: f32 = 0.07;
 const NUDGE_REACH_M: f32 = 0.09;
 const NUDGE_M: [f32; 4] = [0.05, 0.04, 0.03, 0.02];
+/// Something is lower than it can be from so much on.
+const PART_SEEN_M: f32 = 0.02;
 /// The fingertips are this far past the grasp point.
 const TIP_M: f32 = 0.02;
 /// It goes along a long side within this angle.
@@ -871,7 +874,41 @@ impl Sim {
         true
     }
 
+    /// How high the top of `item`, seen at map point `target`, is at least, base frame. Seen lower than
+    /// such a thing can be, only its foot was seen: then as high as it usually is.
+    fn least_top(&self, item: usize, target: [f64; 3]) -> f32 {
+        let support =
+            self.support_m([target[0], target[1]], target[2] + f64::from(PART_SEEN_M)) as f32;
+        let poses = &self.perception.kinds[item].model.poses;
+        let lowest = poses.iter().map(|p| p.high[0]).fold(f32::MAX, f32::min);
+        match poses.first() {
+            Some(usual) if (target[2] as f32) < support + lowest - PART_SEEN_M => {
+                support + usual.high[1] - BASE_Z
+            }
+            _ => f32::MIN,
+        }
+    }
+
+    /// On the way to a thing of unknown shape, keeps to where it was last seen and to the highest its
+    /// top was: the first sighting may have been of a part of it, and it can go out of view before
+    /// the base is there.
+    fn keep_target(&mut self) {
+        let m = self.manip.as_ref().unwrap();
+        let on_the_way = m.stage == Stage::Approaching && self.autonomy.state != NavState::Reached;
+        let (true, Some(item), Some(target)) = (on_the_way, m.item(), m.target) else {
+            return;
+        };
+        if self.perception.kinds[item].size_m.is_some() {
+            return;
+        }
+        if let Some(seen) = self.perception.memory[item] {
+            let top = seen.z_m.max(target[2]);
+            self.manip.as_mut().unwrap().target = Some([seen.x_m, seen.y_m, top]);
+        }
+    }
+
     fn arrive(&mut self) {
+        self.keep_target();
         let m = self.manip.as_ref().unwrap();
         // The map fills in on the way: an approach pose that turns out to be too close to
         // something is replaced, rather than let the planner stop somewhere near it.
@@ -1009,7 +1046,9 @@ impl Sim {
         let [look_z, lowest] = if placing {
             place_look_z(at[2], self.held_size())
         } else {
-            let [_, _, top] = self.heights(m.item().unwrap(), at[2]);
+            let item = m.item().unwrap();
+            let [_, _, top] = self.heights(item, at[2]);
+            let top = top.max(self.least_top(item, target));
             [top + LOOK_CLEAR_M, top + m.look_clear_m()]
         };
         let yaw = self.keep_roll([at[0], at[1]]);
@@ -1312,21 +1351,27 @@ impl Sim {
         // One of the open fingers meets it, and the other passes beside it.
         let left = end[1] + side * (FINGER_OPEN_M - NUDGE_IN_M);
         let map = self.autonomy.height_map();
-        let push = |on: f32| {
-            let at = |far: f32| {
-                let z = front.support + NUDGE_UP_M;
-                polar(toward + left.atan2(far), far.hypot(left), z)
-            };
-            let before = at(end[0] - NUDGE_FROM_M);
-            let past = at(end[0] - TIP_M + on);
-            let mut steps = line_out(from, before)?;
+        let push = |up: f32, on: f32| {
+            let at = |far: f32, z: f32| polar(toward + left.atan2(far), far.hypot(left), z);
+            let low = front.support + up;
+            // Across first, while still back from it: at a slant the hand runs into its near end.
+            let beside = at(from_turret([from[0], from[1]]).0, from[2]);
+            let before = at(end[0] - NUDGE_FROM_M, low);
+            let past = at(end[0] - TIP_M + on, low);
+            let mut steps = line_out(from, beside)?;
+            steps.extend(line_out(beside, before)?);
             steps.extend(line_out(before, past)?);
             steps.extend(line_out(past, before)?);
-            steps.extend(line_out(before, from)?);
+            steps.extend(line_out(before, beside)?);
+            steps.extend(line_out(beside, from)?);
             steps_clear(&map, self.autonomy.estimate, &steps, -SIDE_ALLOW_M).then_some(steps)
         };
         // As far as the arm reaches.
-        let Some(steps) = NUDGE_M.into_iter().find_map(push) else {
+        let most = (front.top - front.support) / 2.0;
+        let mut ways = (NUDGE_UP_M.into_iter())
+            .filter(|&up| up == NUDGE_UP_M[0] || up < most)
+            .flat_map(|up| NUDGE_M.map(|on| (up, on)));
+        let Some(steps) = ways.find_map(|(up, on)| push(up, on)) else {
             return false;
         };
         let m = self.manip.as_mut().unwrap();
