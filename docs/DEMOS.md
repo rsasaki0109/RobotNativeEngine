@@ -245,7 +245,8 @@ that they may pass through each other. Its arms are not checked.
 
 *With `--carry` it fetches a box first, which may stand askew: it moves aside
 until it faces the box, rolls straight up to the table with open hands,
-crouches, closes them on the box, lifts it, rolls back, turns around by 180
+crouches as far as its ankles let it, brings the hands beside the middle of the
+box, closes them, lifts it, and when it stands again rolls back, turns around by 180
 degrees on the spot, and rides the way. Nothing but the squeeze of the two hands
 and friction holds the box; it is not attached. To the whole-body controller the
 box is one more thing that moves when the robot pushes it, like the ball, so the
@@ -259,17 +260,17 @@ the table, and gets off between the posts of the last gate. The box here
 weighs 2 kg, stands 20 degrees askew on a table of 1.30 m, and ends 3 cm from
 where it was meant to on one of 1.22 m, with shoves of 30 N while the hands
 close, 25 N on the way, and 40 N while the box comes down.
-On 80 ways that played no part in tuning, with boxes of 0.5 to 3 kg up to 25
+On 40 ways that played no part in tuning, with boxes of 0.5 to 3 kg up to 25
 degrees askew and up to 10 cm to the side and 3 cm to the front or back of the
 usual place, tables of 1.20 to 1.33 m, and three shoves of 10 to 30 N, one each
 while it takes the box, on the way, and while it sets it down, it set the box
-down 78 times, once 8 cm off and else at most 4 cm; it fell off the ball twice,
-and three times something other than its hands and feet touched something. It
-got off on the last 40 of these ways, and did so all 38 times that it came to
-that. It took the boxes for 0.31 kg lighter to 0.23 kg heavier than
-they were. `--handle 40` shoves it with 40 N from four sides at six moments of
-taking the box and six of setting it down: it set the box down 48 times of 48, at
-most 3.4 cm off, and twice more than its hands and feet touched something.
+down 40 times, at most 3.3 cm off, and got off each time; nothing but its hands
+and feet touched anything. It took the boxes for 0.14 kg lighter to 0.03 kg
+heavier than they were. `--handle 40` shoves it with 40 N from four sides at six
+moments of taking the box and six of setting it down: it set the box down 48
+times of 48, at most 3.5 cm off, and once more than its hands and feet touched
+something. It squeezes a light box as hard as one of 2 kg, or a shove turns it
+between the hands.
 What is simplified: the robot knows the box's size and how high the tables are,
 and gets the box's place from the simulator. Lower tables than 1.20 m were
 tried only a few times, with a box that faced the robot. The shoves push the
