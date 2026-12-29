@@ -120,7 +120,7 @@ camera state. The gates and regeneration commands are in
         <img src="docs/media/showcase-go2-door.gif" alt="A Unitree Go2 with an arm on its back grips and turns a door knob, pushes the swing door open, walks through the doorway, walks around the open door and pushes it shut from the other side, with its Livox Mid-360 returns drawn coloured by height and a close-up of the gripper on the knob" width="460">
       </picture>
       <br><b>A quadruped that opens doors</b><br>
-      <sub>The Go2 turns the knob, pushes through and shuts the door behind it, steering only on its own Mid-360 LiDAR. <a href="docs/media/showcase-go2-door.json">metadata</a> · <a href="docs/GO2_DOOR.md">details</a></sub>
+      <sub>The Go2 turns the knob, pushes through and shuts the door behind it, steering only on its own Mid-360 LiDAR. Once both fingers are on the knob it is fixed to the hand until it lets go. <a href="docs/media/showcase-go2-door.json">metadata</a> · <a href="docs/GO2_DOOR.md">details</a></sub>
     </td>
   </tr>
   <tr>

@@ -46,6 +46,10 @@ const LOWERS_M_S: f64 = 0.08;
 /// that is the table when it is no higher than this over where it should stand.
 const BORNE_M: f64 = 0.015;
 const STANDS_M: f64 = 0.015;
+/// How much higher leaning may hold its middle for it to be let go of. One that
+/// leans more is pressed on the table, by so much at most, until that levels it.
+const LEANS_M: f64 = 0.015;
+const LEVELS_M: f64 = 0.05;
 /// Farther to the side of there it is lifted again, and farther than the second
 /// even at last: there it would tip off the table.
 const ASTRAY_M: f64 = 0.03;
@@ -252,10 +256,12 @@ impl Grip {
     fn lower(&mut self, t: f64, load: &Load) {
         let from = *self.from_m.get_or_insert(load.middle.y);
         // One that leans stands on its edge, with its middle higher.
-        let off = load.middle - Vec3::Y * load.leans_m() - self.place;
+        let leans_m = load.leans_m();
+        let off = load.middle - Vec3::Y * leans_m.min(LEANS_M) - self.place;
         let astray_m = if self.at_last { TIPS_M } else { ASTRAY_M };
         let astray = off.x.hypot(off.z) > astray_m;
-        let borne = load.middle.y - (from - self.down_m) > BORNE_M;
+        let above_m = load.middle.y - (from - self.down_m);
+        let borne = above_m > BORNE_M;
         if self.sinks_m_s < 0.0 || (borne && astray) {
             self.sinks_m_s = -LOWERS_M_S;
             if self.down_m <= 0.0 {
@@ -268,7 +274,8 @@ impl Grip {
             self.sinks_m_s = 0.0;
         } else {
             // It waits for a box that was thrown up.
-            self.sinks_m_s = if borne { 0.0 } else { LOWERS_M_S };
+            let levels = leans_m > LEANS_M && above_m < LEVELS_M;
+            self.sinks_m_s = if borne && !levels { 0.0 } else { LOWERS_M_S };
         }
         self.down_m += self.sinks_m_s / CONTROL_HZ;
     }
