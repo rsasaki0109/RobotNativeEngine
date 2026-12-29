@@ -148,7 +148,7 @@ async function runBench(seeds, about) {
   own = { url };  // start() connects anew
   if (sim) sim.free();
   sim = null;
-  const items = LeggedSimBench.plan({ seeds, own: about === 'fetching' ? !!fetches : kind === about, tasks: LeggedSimBench.TASKS_OF[about] });
+  const items = LeggedSimBench.plan({ seeds, own: about === 'fetching' || about === 'tidying' ? !!fetches : kind === about, tasks: LeggedSimBench.TASKS_OF[about] });
   try {
     for (const [index, item] of items.entries()) {
       postMessage({ type: 'bench', index, count: items.length, item: { task: item.task.name, own: item.own } });
@@ -188,7 +188,7 @@ function fail(error) {
   postMessage({ type: 'error', message: String(error.message || error) });
 }
 
-const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'setLooks', 'standUp', 'getUp', 'throwDown', 'goRound', 'addPlace', 'fetch'];
+const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'setLooks', 'standUp', 'getUp', 'throwDown', 'goRound', 'addPlace', 'fetch', 'tidy'];
 onmessage = ({ data: m }) => {
   try {
     if (m.type === 'start') start(m.options, m.gait);
@@ -198,7 +198,8 @@ onmessage = ({ data: m }) => {
     else if (m.type === 'own' && m.url === null) drop();
     else if (m.type === 'own') connect(m.url);
     else if (m.type === 'call' && CALLS.includes(m.name) && sim) {
-      sim[m.name](...m.args);
+      const taken = sim[m.name](...m.args);
+      if (m.name === 'tidy' && !taken) postMessage({ type: 'no_room' });
       look();
       post();
     }

@@ -27,6 +27,11 @@ const JA = {
   'p_can': '缶を取って来る', 'p_carton': '紙パックを取って来る', 'p_block': '積み木を取って来る', 'p_jar': 'びんを取って来る', 'p_can-12': '12 cm の階段の家で缶', 'p_block-12': '12 cm の階段の家で積み木', 'p_people-carton': '人が歩く中で紙パック', 'p_people-jar': '人が歩く中でびん', 'p_pushed-can': '押し倒されても缶', 'p_nothing': '何もない場所',
   o_dropped: '倒したか、離していない', f_yours: '自作プログラムが取りに行っています。', f_not_yours: '接続中の自作プログラムは、物を取って来る課題（"fetch"）を受け取りません。クリックした場所へは歩いて行きます。', g_gave_up: 'あきらめました。{r}', 'ba-fetching': '物を取って来る（10）',
   'fetch-bench-hint': '10 の課題です。腕を付けた四足ロボットが「家」で、缶・紙パック・積み木・びんを取って来ます。12 cm の階段の家、3 人が歩き回る中、途中で押し倒される場合もあります。最後の 1 つは何もない場所で、「ない」と言えば成功です。教えるのは、物から左右と前後に最大 20 cm ずれた場所です。時間内に、置くはずの場所から 20 cm 以内に立てて置き、手を離せば成功です。"fetch" を受け取る自作プログラムを接続していると、同じ課題を自作と RNE の両方が行います。1 回に 5〜30 秒かかります。',
+  tidy: '全部片付ける…', tidy_where: 'どこに並べるか、床をクリックしてください', 'tidy-hint': '「全部片付ける…」を押して、空いた床をクリックします。床にある物を 1 つずつ取って来て、そこに横一列に並べます。教えるのは、それぞれの物のおおよその場所（25 cm 刻み）だけです。失敗した物は、後でもう一度取りに行きます。',
+  t_no_room: 'そこには、物を並べて前に立てるだけの平らな床がありません。別の場所をクリックしてください。', t_going: '片付け中: {n} 個のうち {k} 個を並べました。', t_over: '片付けが終わりました: {n} 個のうち {k} 個を並べました（{t} 秒）。',
+  j_now: '取りかかっています', j_later: 'これから', j_again: 'もう一度取りに行きます', j_brought: '並べました（ずれ {d} cm）', j_not_found: '見つかりませんでした', j_too_wide: '大きすぎます', j_no_way: '道が見つかりませんでした', j_lost: 'つかみそこねました', j_fell: '何度も転びました', j_gave_up: 'あきらめました',
+  'ba-tidying': 'お片付け（4）', p_tidy: '全部片付ける', 'p_tidy-12': '12 cm の階段の家で', 'p_people-tidy': '人が歩く中で', 'p_pushed-tidy': '2 回押し倒されても', o_some_missing: '並んでいない物がある', b_things: '並べた物',
+  'tidy-bench-hint': '4 つの課題です。腕を付けた四足ロボットが「家」で、4 つの物を全部、出発地点の近くに横一列に並べます。ふつうの家、12 cm の階段の家、3 人が歩き回る中、途中で 2 回押し倒される場合があります。教えるのは、物から左右と前後に最大 20 cm ずれた場所です。時間内に、4 つとも決めた位置から 20 cm 以内に立っていれば成功です（ロボットと一緒に倒れた物は、横倒しでもかまいません）。"fetch" を受け取る自作プログラムを接続していると、同じ課題を自作と RNE の両方が行います。1 回に 30 秒ほどかかります。',
   n_failed: 'あきらめました。', 'bench-about': '課題', 'ba-gait': '歩行（24）', 'ba-navigation': '自律移動（21）',
   'nav-bench-hint': '21 の課題です。「家」が 16、「野原」が 5 です。「家」では、1 階の広間へ、2〜12 cm の階段の家で 2 階へ、速く、往復、3 人が歩き回る中を、たどり着けない場所へ、3 か所の巡回（1 台だけ、3 人が歩き回る中、途中で 2 回押し倒される）があります。「野原」では、3 段階の急さの土手と溝を越える、速く越える、往復の途中で 2 回押し倒される、があります。人に触れたら失敗です。自作の自律移動を接続していると、同じ課題を自作と RNE の両方が、どちらも内蔵の歩行で行います。時間内に転ばず（押し倒される巡回を除く）、ゴールから 50 cm 以内で「着いた」と言えば成功です。たどり着けない場所では、あきらめれば成功です。1 回に 5〜30 秒かかります。',
   b_time: '時間', b_goal: 'ゴールとのずれ', b_position: '自己位置のずれ', o_gave_up: 'あきらめた', o_elsewhere: '違う場所で着いたと判断', o_finished: '着けないのに着いたと判断',
@@ -78,6 +83,9 @@ const EN = {
   s_next: 'on its way', s_later: 'later', s_arrived: 'was there ({d} cm off)', s_no_way: 'left out: no way there', s_stuck: 'left out: it got no nearer', s_failed: 'left out: it gave up', s_fell: 'left out: it fell too often', s_falls: 'falls: {n}',
   'p_can': 'Fetch the can', 'p_carton': 'Fetch the carton', 'p_block': 'Fetch the block', 'p_jar': 'Fetch the jar', 'p_can-12': 'Can, 12 cm stairs', 'p_block-12': 'Block, 12 cm stairs', 'p_people-carton': 'Carton, among people', 'p_people-jar': 'Jar, among people', 'p_pushed-can': 'Can, pushed over', 'p_nothing': 'Nothing there',
   o_dropped: 'not standing, or not let go of', f_yours: 'Your program fetches it.', f_not_yours: 'Your program does not take the task "fetch". Clicks send it there.', g_gave_up: 'It gave up. {r}',
+  tidy_where: 'Click where they are to stand', t_no_room: 'There is not enough level floor there for the row and to stand before it. Click somewhere else.', t_going: 'Tidying up: {k} of {n} things stand in the row.', t_over: 'Tidied up: {k} of {n} things stand in the row ({t} s).',
+  j_now: 'on it', j_later: 'later', j_again: 'to be tried again', j_brought: 'in the row ({d} cm off)', j_not_found: 'not found', j_too_wide: 'too wide', j_no_way: 'no way there or back', j_lost: 'missed too often', j_fell: 'fell too often', j_gave_up: 'gave up',
+  p_tidy: 'Tidy it all up', 'p_tidy-12': '12 cm stairs', 'p_people-tidy': 'Among people', 'p_pushed-tidy': 'Pushed over twice', o_some_missing: 'some not in the row', b_things: 'Things in the row',
   bench_start: 'Run the evaluation', bench_stop: 'Stop the evaluation', b_running: '{i} of {n}: {task} ({who})', b_own: 'yours', b_rne: 'RNE', b_done: 'The evaluation is done', b_stopped: 'Stopped before the end',
   b_all: 'All: successes', b_error: 'Off the command', b_cost: 'Cost of transport', b_push: 'Push withstood', b_bad: 'Not successful: ',
   k_commands: 'Follow commands', k_fast: 'Fast', k_slippery: 'Slippery', 'k_push-standing': 'Pushed, standing', 'k_push-walking': 'Pushed, walking', k_get_up: 'Get up', b_get_up: 'Time to get up',
@@ -418,14 +426,15 @@ function drawMap() {
   g.stroke();
   g.restore();
   const { goal } = status.nav;
-  const stops = status.round ? status.round.stops : goal ? [{ at: goal }] : [];
+  const stops = status.tidy ? status.tidy.jobs.map((job) => (job.outcome === 'brought' ? { at: job.to_m, outcome: 'arrived' } : { at: job.from_m, outcome: job.outcome }))
+    : status.round ? status.round.stops : goal ? [{ at: goal }] : [];
   g.font = '0.55px sans-serif';
   g.textAlign = 'center';
   g.textBaseline = 'middle';
   stops.forEach(({ at, outcome }, i) => {
     g.fillStyle = !outcome ? '#f0c05a' : outcome === 'arrived' ? '#5fc48a' : '#e5655b';
-    g.beginPath(); g.arc(at[0], at[1], stops.length > 1 ? 0.36 : 0.2, 0, 7); g.fill();
-    if (stops.length < 2) return;
+    g.beginPath(); g.arc(at[0], at[1], status.tidy ? 0.14 : stops.length > 1 ? 0.36 : 0.2, 0, 7); g.fill();
+    if (stops.length < 2 || status.tidy) return;
     g.save();
     g.translate(at[0], at[1]);
     g.scale(1, -1);
@@ -448,13 +457,29 @@ function floorAt(x, y) {
   const hit = ground && ray.intersectObject(ground)[0];
   return hit ? hit.point.z : 0;
 }
+/** Whether the next click says where everything goes, and whether there was no room there. */
+let tidying = false;
+let noRoom = false;
+/** Where the things stand, roughly, but for those that are at `at` already. */
+function roughPlaces(at) {
+  const places = things.map((_, i) => [...thingPoses.slice(7 * i, 7 * i + 2)]);
+  const away = places.filter((one) => Math.hypot(one[0] - at[0], one[1] - at[1]) > 0.7);
+  return (away.length ? away : places).flat().map((v) => Math.round(v * 4) / 4);
+}
 /** Whether a click fetches: your own program has to take that task. */
 const fetches = () => $('fetches').classList.contains('on') && (own.state !== 'on' || !!own.fetches);
 const inTurn = () => $('in-turn').classList.contains('on');
 /** The place among the round's to go to next, or -1. */
 const nextStop = (stops) => stops.findIndex((stop) => !stop.outcome);
 function goTo(x, y) {
+  noRoom = false;
   if (!status || !status.nav || (bench && bench.running)) return;
+  if (status.arm && tidying) {
+    tidying = false;
+    result = null;
+    call('tidy', roughPlaces([x, y]), x, y, number('speed'));
+    return;
+  }
   if (status.arm && fetches()) {
     result = null;
     call('fetch', x, y, number('speed'));
@@ -692,10 +717,14 @@ function showStatus() {
 }
 
 /** What it fetches, and how that goes. */
-function showFetch({ arm: has, phase, nav }) {
+function showFetch({ arm: has, phase, nav, tidy }) {
   $('fetching').hidden = !has;
   $('in-turn').disabled = !!has && fetches();
-  $('fetches').disabled = own.state === 'on' && !own.fetches;
+  $('fetches').disabled = $('tidy').disabled = own.state === 'on' && !own.fetches;
+  if (!has || $('tidy').disabled) tidying = false;
+  $('tidy').textContent = tidying ? t('tidy_where') : lang === 'ja' ? JA.tidy : english.get($('tidy'));
+  $('tidy').classList.toggle('on', tidying);
+  $('tidy').setAttribute('aria-pressed', tidying);
   if (!has) return;
   const { fetch } = has;
   $('nav-state').hidden = !!fetch && !fetch.outcome;
@@ -709,6 +738,14 @@ function showFetch({ arm: has, phase, nav }) {
     if (fetch.note && !fetch.outcome && phase === 'up') line += ` ${fetch.note}`;
     if (fetch.size) line += ` ${t('f_size').replace('{w}', cm(fetch.size.width_m)).replace('{l}', cm(fetch.size.length_m)).replace('{h}', cm(fetch.size.height_m))}`;
   }
+  if (tidy) {
+    const { jobs, took_s: took } = tidy;
+    const good = jobs.filter((job) => job.outcome === 'brought').length;
+    const fill = (text) => text.replace('{n}', jobs.length).replace('{k}', good).replace('{t}', fmt(took ?? 0, 0));
+    if (took === null) line = `${fill(t('t_going'))} ${line}`;
+    else [line, look] = [fill(t('t_over')), good === jobs.length ? 'good' : 'bad'];
+  }
+  if (noRoom) [line, look] = [t('t_no_room'), 'bad'];
   $('fetch-state').textContent = line;
   $('fetch-state').className = `job ${look}`;
 }
@@ -727,7 +764,12 @@ function showRound(s) {
   } else if (stops.length === 1 && stops[0].outcome === 'fell') [line, look] = [t('s_fell'), 'bad'];
   $('nav-state').textContent = line;
   $('nav-state').className = `job ${look}`;
-  const rows = stops.length < 2 ? [] : stops.map((stop, i) => {
+  const rows = s.tidy ? s.tidy.jobs.map((job, i) => {
+    const at = i === s.tidy.now && s.tidy.took_s === null;
+    const again = !at && job.outcome && !['brought', 'too_wide'].includes(job.outcome) && s.tidy.took_s === null;
+    const how = t(`j_${at ? 'now' : again ? 'again' : job.outcome ?? 'later'}`).replace('{d}', fmt((job.brought ? job.brought[1] : 0) * 100, 0));
+    return { text: `(${job.from_m.map((v) => fmt(v, 1)).join(', ')}) ${how}`, look: at || !job.outcome ? '' : job.outcome === 'brought' ? 'good' : 'bad' };
+  }) : stops.length < 2 ? [] : stops.map((stop, i) => {
     const how = t(`s_${stop.outcome ?? (i === next ? 'next' : 'later')}`).replace('{d}', fmt((stop.off_m ?? 0) * 100, 0));
     const falls = stop.falls ? t('s_falls').replace('{n}', stop.falls) : '';
     return { text: [`(${stop.at.map((v) => fmt(v, 1)).join(', ')}) ${how}`, falls, stop.reason].filter(Boolean).join(' · '), look: !stop.outcome ? '' : stop.outcome === 'arrived' ? 'good' : 'bad' };
@@ -825,6 +867,11 @@ $('in-turn').onclick = () => {
   const on = $('in-turn').classList.toggle('on');
   $('in-turn').setAttribute('aria-pressed', on);
 };
+$('tidy').onclick = () => {
+  tidying = !tidying;
+  noRoom = false;
+  if (status) showFetch(status);
+};
 $('fetches').onclick = () => {
   const on = $('fetches').classList.toggle('on');
   $('fetches').setAttribute('aria-pressed', on);
@@ -893,11 +940,11 @@ function showOwn() {
 $('own').onclick = () => send('own', { url: own.state === 'off' ? $('own-url').value.trim() : null });
 
 // ---- The evaluation (bench.js): { results, running: the worker's last { index, count, item }, end, error } ----
-const { summarize, TASKS, NAV_TASKS, FETCH_TASKS } = globalThis.LeggedSimBench;
+const { summarize, TASKS, NAV_TASKS, FETCH_TASKS, TIDY_TASKS } = globalThis.LeggedSimBench;
 let bench = null;
 function taskName(name) {
   if (NAV_TASKS.some((x) => x.name === name)) return t(`n_${name}`);
-  if (FETCH_TASKS.some((x) => x.name === name)) return t(`p_${name}`);
+  if ([...FETCH_TASKS, ...TIDY_TASKS].some((x) => x.name === name)) return t(`p_${name}`);
   const { course, level } = TASKS.find((x) => x.name === name);
   return course ? `${t(`c_${course}`)} ${level}${course === 'slope' ? '°' : ' cm'}` : t(`k_${name}`);
 }
@@ -947,6 +994,7 @@ function showBench() {
     row(t('b_all'), sums.map(count)),
     ...(navigates ? [
       row(t('b_time'), sums.map((s) => value(s.time_s, 1, ' s'))),
+      ...(sums.some((s) => s.things) ? [row(t('b_things'), sums.map((s) => ({ text: `${s.things_stand}/${s.things}`, bad: s.things_stand < s.things })))] : []),
       row(t('b_goal'), sums.map((s) => value(s.goal_error_m, 2, ' m'))),
       row(t('b_position'), sums.map((s) => value(s.position_error_m, 2, ' m'))),
     ] : [
@@ -978,7 +1026,7 @@ $('bench').onclick = () => {
   showBench();
 };
 $('bench-about').onchange = () => {
-  for (const kind of ['gait', 'navigation', 'fetching']) $(`hint-${kind}`).hidden = $('bench-about').value !== kind;
+  for (const kind of ['gait', 'navigation', 'fetching', 'tidying']) $(`hint-${kind}`).hidden = $('bench-about').value !== kind;
 };
 function onBench(m) {
   if (!bench || !bench.running) return;  // stopped meanwhile
@@ -1026,6 +1074,7 @@ const ready = new Promise((resolve) => {
       $('bench-about').onchange();
       showOwn();
     }
+    else if (m.type === 'no_room') { noRoom = true; if (status) showFetch(status); }
     else if (m.type === 'bench') onBench(m);
     else if (m.type === 'error') fail(m);
   };

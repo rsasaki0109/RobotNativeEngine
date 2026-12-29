@@ -97,6 +97,11 @@ const STILL_S: f64 = 0.3;
 /// Further than this from the bias known so far, in rad/s, the gyro tells a turn.
 const STILL_OFF_RAD_S: f64 = 0.009;
 const PLAN_S: f64 = 1.0;
+/// The body's middle rather keeps this far from small things it was told of, or this far, in metres, and
+/// what that costs, of 253.
+const AVOID_M: f64 = 0.38;
+const AVOID_ROOM_M: f64 = 0.55;
+const AVOID_COST: [u8; 2] = [230, 90];
 /// It keeps to its path unless another one is better by so many metres of open ground.
 const KEEP_M: f64 = 0.5;
 /// How far a goal that is too near to something is moved, at most.
@@ -312,6 +317,8 @@ pub struct Nav {
     speed_m_s: f64,
     state: State,
     path: Option<Path2d>,
+    /// Small things it rather does not walk over, on the map, and how far off each may be, in metres.
+    avoided: Vec<([f64; 2], f64)>,
     /// [`Self::steps`] at the last plan.
     steps: Vec<f32>,
     /// [`Self::slopes`] at the last plan, in the open.
@@ -373,6 +380,7 @@ impl Nav {
             speed_m_s: 0.0,
             state: State::Idle,
             path: None,
+            avoided: Vec::new(),
             steps: Vec::new(),
             slopes: Vec::new(),
             plan_in_s: 0.0,
@@ -413,6 +421,11 @@ impl Nav {
         self.detours = 0;
         self.waited_s = 0.0;
         self.command = [0.0; 3];
+    }
+
+    /// Until told otherwise it rather goes around these places on the map; the things may be so far off, in metres.
+    pub fn set_avoided(&mut self, places: Vec<([f64; 2], f64)>) {
+        self.avoided = places;
     }
 
     /// Takes in one physics step's sensor readings, the LiDAR's returns in the body's frame.
@@ -1423,6 +1436,16 @@ impl Nav {
         if around {
             self.keep_off(&mut costmap);
         }
+        for ([x, y], off_m) in &self.avoided {
+            let at = Vec3::new(*x, *y, 0.0);
+            raise_around(&mut costmap, at, AVOID_ROOM_M + off_m, |away_m| {
+                if away_m < AVOID_M + off_m {
+                    AVOID_COST[0]
+                } else {
+                    AVOID_COST[1]
+                }
+            });
+        }
         let here = self.pose();
         let start = nearest_free(&costmap, Vec3::new(here.x_m, here.y_m, 0.0), GET_OUT_M)
             .ok_or(PlanError::StartBlocked)?;
@@ -1711,6 +1734,27 @@ fn coord(index: usize) -> GridCoord {
     GridCoord {
         x: (index % CELLS[0]) as isize,
         y: (index / CELLS[0]) as isize,
+    }
+}
+
+/// Makes the ground less than `within_m` from `at` cost at least `cost` of the distance.
+fn raise_around(costmap: &mut Costmap, at: Vec3, within_m: f64, cost: impl Fn(f64) -> u8) {
+    let Some(middle) = costmap.world_to_grid(at) else {
+        return;
+    };
+    let reach = (within_m / CELL_M) as isize;
+    for y in -reach..=reach {
+        for x in -reach..=reach {
+            let away_m = CELL_M * (x as f64).hypot(y as f64);
+            let cell = GridCoord {
+                x: middle.x + x,
+                y: middle.y + y,
+            };
+            let least = cost(away_m);
+            if away_m < within_m && costmap.cost_at(cell).is_some_and(|is| is < least) {
+                costmap.apply_cost(cell, least);
+            }
+        }
     }
 }
 

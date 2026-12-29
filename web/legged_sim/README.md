@@ -305,6 +305,19 @@ The [protocol and an example](../bridge/README.md#your-own-navigation-on-legs) a
 `web/bridge`. The example, `lidar_nav.py`, is about 630 lines of numpy: it matches the walls as Hector
 SLAM does, maps the ground's height, tells people by how their points move, plans with A*, and finds itself on its map after a fall.
 
+### Tidying up
+
+**Tidy it all up…**, then a click on open floor, brings all the things there into a row (`sim/src/tidy.rs`):
+
+- **It is told** where each thing stands to the nearest 25 cm, where the row goes and which way to face as it puts things down. The row may shift
+  by up to 50 cm to where the floor is level and free, before it and for the robot behind it. Without such a place the page says so.
+- **One after the other**, those nearest to the row first, since beside the row it has no room to turn. What fails it tries once more, after the others.
+- **If it falls** with something in the hand, it turns round once to find its place on the map again, and then looks for the thing up to 1.6 m
+  around itself. Sometimes it takes itself to be somewhere else after a fall, and then puts the thing down beside its place.
+- **It keeps off** what it has put down and where the others are said to stand: ground near them costs navigation extra. The LiDAR does not
+  tell such small things from the ground.
+- **To its place in the row** it comes from straight behind, 95 cm away, and turns there and not beside the others. They stand 28 cm apart.
+
 ### Fetching with your own program
 
 One that takes the task `"fetch"` as well as `"goto"` gets, with the arm on, the clicks on things:
@@ -314,8 +327,8 @@ One that takes the task `"fetch"` as well as `"goto"` gets, with the arm on, the
   whether the fingers hold it.
 - **It answers** also with a place for the hand or the five joint angles, and opens or closes the fingers. The hand keeps to a place while the body sways.
 
-The [protocol and a start](../bridge/README.md#fetching-things-on-legs) are in `web/bridge`. The example, `fetch_nav.py`, is about 360 lines of numpy on
-top of `lidar_nav.py`.
+The [protocol and a start](../bridge/README.md#fetching-things-on-legs) are in `web/bridge`. The example, `fetch_nav.py`, is about 400 lines of numpy on
+top of `lidar_nav.py`. It gets tidying up as one fetch after the other, and is told of the row.
 
 ## Evaluate a gait
 
@@ -477,6 +490,29 @@ along x and y each), and where it starts.
 | **All** | 59/60 · 62.0 s · 0.03 m · 0.05 m | 59/60 · 63.4 s · 0.05 m · 0.05 m |
 
 There is little between the two. `fetch_nav.py` failed once: the can hung askew in the hand and fell over as it was let go of. RNE brought the carton and walked into someone on the way.
+
+## Evaluate tidying up
+
+Four tasks: all four things into a row near the start, in the usual house, with stairs of 12 cm, with three people walking around, and pushed over twice.
+
+```bash
+node web/legged_sim/bench/run.mjs --tidy --own ws://localhost:8765 --out results.json
+```
+
+It is told places up to 20 cm off along x and y. A run succeeds when all four stand within 20 cm of their places in the row, let go of, and no one was
+touched. In `pushed-tidy` they may lie there: the arm cannot stand up again what fell over with the robot. For each thing it has 70 s and six times what the straight way there would need, and 20 s more for each push. The table also counts the things that stand
+in the row. `--seeds 1,2,3,4,5`:
+
+| Task | fetch_nav.py | RNE |
+| --- | --- | --- |
+| tidy | 5/5 · 250.9 s · 0.03 m · 0.07 m · 20/20 things | 5/5 · 250.1 s · 0.05 m · 0.08 m · 20/20 things |
+| tidy-12 | 5/5 · 276.8 s · 0.03 m · 0.06 m · 20/20 things | 5/5 · 279.0 s · 0.04 m · 0.08 m · 20/20 things |
+| people-tidy | 5/5 · 292.5 s · 0.03 m · 0.07 m · 20/20 things | 4/5 · 294.7 s · 0.04 m · 0.08 m · 19/20 things |
+| pushed-tidy | 5/5 · 273.2 s · 0.03 m · 0.06 m · 20/20 things | 5/5 · 287.9 s · 0.05 m · 0.13 m · 20/20 things |
+| **All** | 20/20 · 273.3 s · 0.03 m · 0.06 m · 80/80 things | 19/20 · 277.0 s · 0.04 m · 0.09 m · 79/80 things |
+
+Successes, time, distance of the things from their places, error of the robot's position, and things in the row. RNE's one failure: it took itself to be
+20 cm from where it was and put the can beside its place.
 
 ## Limits
 

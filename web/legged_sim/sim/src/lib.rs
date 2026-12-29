@@ -21,6 +21,7 @@ pub mod round;
 pub mod sight;
 pub mod sim;
 pub mod things;
+pub mod tidy;
 
 use course::Kind;
 use rne_locomotion::ThingShape;
@@ -138,6 +139,12 @@ impl LeggedSim {
             (&[x, y], &[to_x, to_y]) => self.sim.fetch([x, y], Some([to_x, to_y]), speed_m_s),
             _ => false,
         }
+    }
+
+    /// See [`Sim::tidy`]: x and y of each thing in turn, and of the middle of the row.
+    pub fn tidy(&mut self, places_m: &[f64], x_m: f64, y_m: f64, speed_m_s: f64) -> bool {
+        let places: Vec<_> = places_m.chunks_exact(2).map(|at| [at[0], at[1]]).collect();
+        self.sim.tidy(&places, [x_m, y_m], speed_m_s)
     }
 
     /// The things to fetch, as JSON: name, color and size of each.

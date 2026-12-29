@@ -31,6 +31,7 @@ ROUGH_STEP_M = 0.045  # a detour is worth it to avoid higher steps...
 CAREFUL = (0.06, 0.4)  # ...and over steps higher than this it goes no faster than that
 CLEAR_M, ROOM_M = 0.27, 0.6  # its middle keeps this far from walls, and rather this far
 UNKNOWN_COST, ROUGH_COST = 0.6, 0.4  # on top of 1 for each metre
+AVOID_COST = 2.0, 1.0  # of small things to walk around
 PLAN_S = 1.0
 LOOKAHEAD_M = 0.45
 GOAL_M = 0.15
@@ -432,6 +433,9 @@ class LidarNavigation:
         self.keyframe = None
         self.looks = None  # what it has seen since it stands again, until it knows where that is
 
+    # Places it rather does not walk over: where on the map, and how near it rather does not come, and better not.
+    avoid = ()
+
     def frame(self, f):
         info, now = f.info, f.stamp_ns * 1e-9
         if info["resets"] != self.resets:
@@ -604,6 +608,11 @@ class LidarNavigation:
         away = distances(blocked, int(ROOM_M / CELL_M) + 1) * CELL_M
         cost = 1 + 2 * np.clip((ROOM_M - away) / (ROOM_M - CLEAR_M), 0, 1) ** 2
         cost += UNKNOWN_COST * ~seen[part] + ROUGH_COST * (steps > ROUGH_STEP_M)
+        for at, clear, room in self.avoid:
+            r, c = np.array(cells_of(np.array([at])))[:, 0] - low
+            rows, columns = np.ogrid[:cost.shape[0], :cost.shape[1]]
+            off = np.hypot(rows + 0.5 - r, columns + 0.5 - c) * CELL_M
+            cost += AVOID_COST[0] * (off < clear) + AVOID_COST[1] * (off < room)
         # A* over cells of twice the size.
         fours = lambda v: v.reshape(v.shape[0] // 2, 2, -1, 2)
         cost, shut = fours(cost).max((1, 3)), fours(away).mean((1, 3)) < CLEAR_M
