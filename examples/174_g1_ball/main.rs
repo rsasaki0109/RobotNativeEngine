@@ -1,4 +1,5 @@
-//! Unitree G1 rides a freely rolling ball through gates and stops in a circle.
+//! Unitree G1 rides a freely rolling ball through gates into a circle, and gets
+//! off it.
 //!
 //! ```text
 //! cargo run --release -p g1_ball --example 174_g1_ball
@@ -15,7 +16,8 @@
 //! Only the squeeze of its hands holds the box. It knows where the box is
 //! and how it is turned, but not what it weighs. `--trials COUNT` rides that many ways of random shape and speed with
 //! random shoves, and boxes with `--carry`, from `--seed`, and counts how they
-//! end. `--stand` shoves it on the spot from every side. `--film` writes frames
+//! end. `--stand` shoves it on the spot from every side. `--search ROUNDS` looks
+//! for a better way to get off the ball. `--film` writes frames
 //! to `target/g1-ball/film`, or `target/g1-ball-box/film`, and `--gif` the demo
 //! GIF.
 //!
@@ -28,14 +30,17 @@ mod film;
 mod gait;
 mod legs;
 mod load;
+mod off;
 mod plan;
 mod pose;
 mod rider;
+mod search;
 
 use course::Course;
 use g1_parkour::vault::bumping;
 use g1_sees_and_jumps::trial::every;
 use load::Load;
+use off::{Off, Way, FOUND};
 use rider::Rider;
 use rne_core::DeterministicRng;
 use rne_math::{Quat, Transform3, Vec3};
@@ -51,7 +56,11 @@ const HOLDS_S: f64 = 6.0;
 /// should be, or after so long, and stays there for a while.
 const SETTLED_M: f64 = 0.03;
 const SETTLES_S: f64 = 3.0;
-const STAYS_S: f64 = 2.0;
+const STAYS_S: f64 = 1.0;
+/// How long it stands on the floor in the end, and lower than this it has fallen
+/// there.
+const STANDS_S: f64 = 3.0;
+const DOWN_M: f64 = 0.33;
 /// How near over its place the box must be for that, and how often the robot
 /// moves aside for it at most.
 const OVER_M: f64 = 0.015;
@@ -122,14 +131,17 @@ struct Report {
     lasts_s: f64,
     fell: bool,
     /// Whether the ball touched a post, or the robot anything with a link other
-    /// than its hands and feet.
+    /// than its hands and feet, or the ball after it got off.
     bumped: bool,
+    /// Whether it stood on the floor in the end, and how far from the ball.
+    on_floor: bool,
+    from_ball_m: f64,
     /// How far the box is from where it was to stand; infinitely if it does not.
     box_off_m: f64,
     /// What the box seemed to weigh.
     felt_kg: f64,
     /// Farthest that the ball was from where it should have been, and how far
-    /// it was from it at the end.
+    /// it was from it before it got off.
     astray_m: f64,
     off_m: f64,
     /// Least room between the legs; below zero if they went through each other.
@@ -170,6 +182,17 @@ fn at_post(posts: &[Vec3], middle: Vec3) -> bool {
     })
 }
 
+/// Has the robot get off the ball from a time on, if it is to, and says when the
+/// ride ends as far as is known.
+fn go(course: &mut Course, rider: &mut Rider, from_s: f64) -> f64 {
+    if !course.gets_off {
+        return from_s;
+    }
+    let way = Way::from_array(FOUND);
+    rider.leaves = Some((course.leave(from_s, way.rides_m_s), way));
+    f64::INFINITY
+}
+
 /// Rides a course, with a box if it has a mass, which it sets down at the end;
 /// `film` records it.
 fn ride(
@@ -192,9 +215,13 @@ fn ride(
     let posts = course.posts();
     let mut report = Report {
         legs_room_m: f64::INFINITY,
-        lasts_s: course.end_s + parcel.map_or(HOLDS_S, |_| f64::INFINITY),
+        lasts_s: f64::INFINITY,
         ..Report::default()
     };
+    if parcel.is_none() {
+        let from_s = course.end_s + HOLDS_S;
+        report.lasts_s = go(&mut course, &mut rider, from_s);
+    }
     while rider.seconds() < report.lasts_s {
         let t = rider.seconds();
         let shove = shoves
@@ -211,7 +238,11 @@ fn ride(
             let load = rider
                 .grip
                 .map(|grip| Load::see(&rider.plant, grip.entity, grip.kg));
-            film.record(&rider.plant, pose, load, shown);
+            let mut aim = Vec3::new(pose.translation.x, 1.06, 0.6 * pose.translation.z);
+            if matches!(rider.off, Some(Off::Air { .. })) {
+                aim = rider.chest() * Vec3::new(1.0, 0.0, 0.6) + Vec3::Y * 0.75;
+            }
+            film.record(&rider.plant, pose, load, shown, aim);
         }
         if let Some(grip) = &mut rider.grip {
             // It looks where the box is until that is over its place.
@@ -232,25 +263,41 @@ fn ride(
         }
         let (state, ball, _) = rider.step(&course);
         report.seconds = t;
+        let room = legs::room(&rider.plant.bodies[0], &state);
+        report.legs_room_m = report.legs_room_m.min(room);
+        if let Some(off @ Off::Air { jump, .. }) = &rider.off {
+            if jump.airborne() {
+                report.lasts_s = t + STANDS_S;
+            }
+            report.bumped |= bumping(&rider.plant).is_some() || off.touched(&ball);
+            report.fell = state.com.y < DOWN_M;
+            report.on_floor = !report.fell && !jump.airborne();
+            report.from_ball_m = (state.com - ball.middle).length();
+            if report.fell {
+                break;
+            }
+            continue;
+        }
         report.bumped |= at_post(&posts, ball.middle) || bumping(&rider.plant).is_some();
         report.fell = state.com.y - ball.middle.y < FALLEN_M;
         if report.fell {
             break;
         }
-        let goal = course.at(t);
-        report.off_m = ((ball.middle - goal.ball) * Vec3::new(1.0, 0.0, 1.0)).length();
-        report.astray_m = report.astray_m.max(report.off_m);
+        if !course.leaving(t) {
+            let off = ball.middle - course.at(t).ball;
+            report.off_m = (off * Vec3::new(1.0, 0.0, 1.0)).length();
+            report.astray_m = report.astray_m.max(report.off_m);
+        }
         let upright_s = rider.grip.and_then(|grip| grip.upright_s());
         if let Some(late_s) = upright_s.map(|at| t - at).filter(|late_s| *late_s > 0.0) {
             // It cannot catch itself well while it crouches or rolls back.
             let settled = report.off_m < SETTLED_M || late_s > SETTLES_S;
             if settled && course.backs_from_s.is_infinite() {
                 course.backs_from_s = t;
-                report.lasts_s = t + course::BACKS_S + STAYS_S;
+                let from_s = t + course::BACKS_S + STAYS_S;
+                report.lasts_s = go(&mut course, &mut rider, from_s);
             }
         }
-        let room = legs::room(&rider.plant.bodies[0], &state);
-        report.legs_room_m = report.legs_room_m.min(room);
     }
     if let Some(grip) = rider.grip {
         let load = Load::see(&rider.plant, grip.entity, grip.kg);
@@ -317,6 +364,10 @@ fn random(seed: u64, carries: bool) -> (Course, Vec<Shove>, Option<Parcel>) {
         Shove { at_s, force_n }
     };
     let mut shoves = vec![shove(course.begin_s, course.end_s)];
+    if !carries {
+        // Until it gets off the ball.
+        shoves.push(shove(course.end_s, course.end_s + HOLDS_S + 1.0));
+    }
     if carries {
         let there_s = course.there_s();
         shoves.push(shove(there_s - 0.5, there_s + TAKES_S));
@@ -329,6 +380,7 @@ fn tell(name: &str, parcel: Option<Parcel>, report: &Report) {
     let end = match (report.fell, report.bumped) {
         (true, _) => "fell",
         (_, true) => "bumped into something",
+        _ if report.on_floor => "arrived and got off",
         _ => "arrived",
     };
     println!(
@@ -380,7 +432,8 @@ const SIDES: [(&str, Vec3); 4] = [
 fn table_shoves(newton: f64) {
     const MOMENTS: usize = 6;
     // A short way, as nothing happens on it.
-    let course = SHOWN.fetched(Course::new(RIDES_FROM_S, 1.0, 0.0, 0.4));
+    let mut course = SHOWN.fetched(Course::new(RIDES_FROM_S, 1.0, 0.0, 0.4));
+    course.gets_off = false;
     let phases = [
         ("taking it", course.there_s() - 0.5, 0.5 + TAKES_S),
         ("setting it down", course.end_s, PUTS_S),
@@ -457,7 +510,7 @@ fn main() -> ExitCode {
     if let Some(count) = number("--trials") {
         let reports = trials(number("--seed").unwrap_or(1), count as usize, carries);
         let good =
-            |report: &&Report| !report.fell && !report.bumped && report.box_off_m.is_finite();
+            |report: &&Report| report.on_floor && !report.bumped && report.box_off_m.is_finite();
         let good = reports.iter().filter(good).count();
         println!("{good} of {count} rides arrived");
         return ExitCode::SUCCESS;
@@ -468,6 +521,10 @@ fn main() -> ExitCode {
     }
     if let Some(newton) = number("--handle") {
         table_shoves(newton as f64);
+        return ExitCode::SUCCESS;
+    }
+    if let Some(rounds) = number("--search") {
+        search::run(rounds as usize);
         return ExitCode::SUCCESS;
     }
     let (course, shoves) = shown(carries);
@@ -488,7 +545,7 @@ fn main() -> ExitCode {
         )
         .expect("render");
     }
-    if report.fell || report.bumped || report.box_off_m.is_infinite() {
+    if !report.on_floor || report.bumped || report.box_off_m.is_infinite() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
@@ -506,6 +563,7 @@ mod tests {
         assert_eq!(reports[0], reports[1]);
         let report = &reports[0];
         assert!(!report.fell && !report.bumped, "{report:?}");
+        assert!(report.on_floor && report.from_ball_m > 0.6, "{report:?}");
         assert!(report.off_m < 0.05, "{report:?}");
         assert!(report.legs_room_m > 0.0, "{report:?}");
     }
@@ -515,6 +573,7 @@ mod tests {
         let (course, shoves) = shown(true);
         let report = ride(&course, &shoves, Some(SHOWN), None);
         assert!(!report.fell && !report.bumped, "{report:?}");
+        assert!(report.on_floor && report.from_ball_m > 0.6, "{report:?}");
         assert!(report.box_off_m < 0.05, "{report:?}");
     }
 }
