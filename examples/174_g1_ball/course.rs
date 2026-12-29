@@ -13,7 +13,7 @@ pub(crate) const BACKS_S: f64 = 2.5;
 /// How long it moves aside if it is to.
 pub(crate) const ASIDE_S: f64 = 1.5;
 /// How long it takes to ride on again.
-pub(crate) const ONWARD_S: f64 = 1.0;
+const ONWARD_S: f64 = 1.0;
 /// When it is where it fetches something first, when it leaves again, and when
 /// it turns around to where the way goes; all from the time at which it sets off.
 const THERE_S: f64 = 4.0;
@@ -45,8 +45,10 @@ pub(crate) struct Course {
     pub(crate) backs_from_s: f64,
     /// When it is to move aside after the end, and how far, each time.
     pub(crate) aside: Vec<(f64, Vec3)>,
-    /// When it rides on after the end, and how fast.
-    pub(crate) on: Option<(f64, f64)>,
+    /// Whether it gets off the ball in the end, and since when it is at that and
+    /// how fast it rides on for it.
+    pub(crate) gets_off: bool,
+    leaves: Option<(f64, f64)>,
     /// When it sets off to fetch something, if it does, to where, and how it is
     /// to face there.
     fetches: Option<(f64, Vec3, f64)>,
@@ -73,7 +75,8 @@ impl Course {
             end_s: begin_s,
             backs_from_s: f64::INFINITY,
             aside: Vec::new(),
-            on: None,
+            gets_off: true,
+            leaves: None,
             fetches: None,
             far_m,
             aside_m,
@@ -119,6 +122,7 @@ impl Course {
     pub(crate) fn spot(end_s: f64) -> Self {
         let mut course = Self::new(end_s, 1.0e-3, 0.0, 1.0);
         course.gates = &[];
+        course.gets_off = false;
         course
     }
 
@@ -171,11 +175,22 @@ impl Course {
             velocity: self.around() * ahead * (whole * rate / seconds - BACKS_M * backing),
             yaw: (-ahead.z).atan2(ahead.x),
         };
-        if let Some((from, speed)) = self.on {
-            let u = ((t - from) / ONWARD_S).clamp(0.0, 1.0);
-            let gone = ONWARD_S * u * u * u * (1.0 - 0.5 * u) + (t - from - ONWARD_S).max(0.0);
-            goal.ball += self.around() * ahead * speed * gone;
-            goal.velocity += self.around() * ahead * speed * fast(u);
+        if let Some((from, speed)) = self.leaves {
+            // Away from the table, if there is one.
+            let turn_s = self.turn_s();
+            if turn_s > 0.0 {
+                let u = ((t - from) / turn_s).clamp(0.0, 1.0);
+                goal.yaw -= PI * fast(u);
+                // To the middle of the last gate, lest it lands on a post.
+                let aside = self.around() * (Vec3::Z * self.place(GATES[2]).z);
+                goal.ball += aside * fast(u);
+                goal.velocity += aside * (6.0 * u * (1.0 - u) / turn_s);
+            }
+            let t = t - from - turn_s;
+            let u = (t / ONWARD_S).clamp(0.0, 1.0);
+            let gone = ONWARD_S * u * u * u * (1.0 - 0.5 * u) + (t - ONWARD_S).max(0.0);
+            goal.ball += Vec3::X * speed * gone;
+            goal.velocity += Vec3::X * speed * fast(u);
         }
         for (from, way) in &self.aside {
             let u = ((t - from) / ASIDE_S).clamp(0.0, 1.0);
@@ -202,6 +217,23 @@ impl Course {
             goal.yaw += yaw * beside.0 + PI * moved(TURNS_S[0], TURNS_S[1]).0;
         }
         goal
+    }
+
+    /// How long it turns to face +x before it rides on to get off.
+    fn turn_s(&self) -> f64 {
+        self.fetches.map_or(0.0, |_| TURNS_S[1] - TURNS_S[0])
+    }
+
+    /// Whether it is on its way to get off the ball.
+    pub(crate) fn leaving(&self, t: f64) -> bool {
+        self.leaves.is_some_and(|(from, _)| t > from)
+    }
+
+    /// Has it ride on along +x to get off the ball, from a time on, and says when
+    /// it is fast enough.
+    pub(crate) fn leave(&mut self, from_s: f64, speed_m_s: f64) -> f64 {
+        self.leaves = Some((from_s, speed_m_s));
+        from_s + self.turn_s() + ONWARD_S
     }
 
     /// Where the way ends.

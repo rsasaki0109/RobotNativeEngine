@@ -28,6 +28,8 @@ pub(crate) struct Way {
     /// How long the legs then stretch, and how fast the body goes up in the end.
     pub(crate) stretch_s: f64,
     pub(crate) up_m_s: f64,
+    /// How much more slowly the ball rolls at the end of that: it is kicked back.
+    pub(crate) kicks_m_s: f64,
     /// Pitch of the trunk before the legs stretch, and when the feet leave, and
     /// how fast it straightens then: what the legs turn against as they are drawn
     /// up.
@@ -52,10 +54,10 @@ pub(crate) struct Way {
 }
 
 impl Way {
-    pub(crate) const COUNT: usize = 19;
+    pub(crate) const COUNT: usize = 20;
 
     pub(crate) const fn from_array(v: [f64; Self::COUNT]) -> Self {
-        let [rides_m_s, before_m, topples_m, deep_m, stretch_s, up_m_s, lean_rad, leaves_rad, straightens_rad_s, hip_rad, knee_rad, ankle_rad, tuck, clear_m, reach_m, landing_m, give_m, arm_rad, landing_arm_rad] =
+        let [rides_m_s, before_m, topples_m, deep_m, stretch_s, up_m_s, kicks_m_s, lean_rad, leaves_rad, straightens_rad_s, hip_rad, knee_rad, ankle_rad, tuck, clear_m, reach_m, landing_m, give_m, arm_rad, landing_arm_rad] =
             v;
         Self {
             rides_m_s,
@@ -64,6 +66,7 @@ impl Way {
             deep_m,
             stretch_s,
             up_m_s,
+            kicks_m_s,
             lean_rad,
             leaves_rad,
             straightens_rad_s,
@@ -159,6 +162,6 @@ pub(crate) fn leaning(yaw: f64, lean_rad: f64) -> Quat {
 
 /// The way that the search found.
 pub(crate) const FOUND: [f64; Way::COUNT] = [
-    0.6, 0.0, 0.13, 0.0, 0.14, 0.45, 0.25, 0.0, 7.5, -1.7, 1.7, -0.3, 0.3, 0.05, -0.01, 0.62, 0.13,
-    -0.3, 0.4,
+    0.537, -0.006, 0.123, 0.036, 0.122, 0.153, 0.3, 0.259, 0.021, 5.862, -1.992, 1.796, -0.276,
+    0.292, 0.058, -0.043, 0.577, 0.146, -0.416, 0.825,
 ];

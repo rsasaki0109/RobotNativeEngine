@@ -2,7 +2,7 @@
 //! candidate judged by simulating it.
 
 use crate::ball::RADIUS_M;
-use crate::course::{Course, ONWARD_S};
+use crate::course::Course;
 use crate::gait::STEP_S;
 use crate::off::{Off, Way, FOUND};
 use crate::rider::Rider;
@@ -20,6 +20,7 @@ const START: [(f64, f64, f64); Way::COUNT] = [
     (0.04, 0.0, 0.2),
     (0.04, 0.06, 0.3),
     (0.4, 0.0, 2.0),
+    (0.3, -0.2, 1.5),
     (0.12, -0.3, 0.9),
     (0.15, -0.6, 0.6),
     (2.0, -2.0, 12.0),
@@ -36,23 +37,27 @@ const START: [(f64, f64, f64); Way::COUNT] = [
 ];
 
 /// How much later than the first it leaves, and how hard it is shoved before.
-const CASES: [(f64, f64); 4] = [(0.0, 0.0), (STEP_S, 20.0), (0.08, -20.0), (0.24, 0.0)];
+const CASES: [(f64, Vec3); 4] = [
+    (0.0, Vec3::ZERO),
+    (STEP_S, Vec3::new(0.0, 0.0, 25.0)),
+    (0.08, Vec3::new(25.0, 0.0, -10.0)),
+    (0.24, Vec3::new(-25.0, 0.0, 0.0)),
+];
 
 /// Cost of getting off in a way, a little later or sooner in its steps and after
 /// a shove to the side, and what happened.
-fn judge(way: Way, late_s: f64, shove_n: f64) -> (f64, String) {
+fn judge(way: Way, late_s: f64, shove_n: Vec3) -> (f64, String) {
     const GOES_S: f64 = 2.0;
     let mut rider = Rider::new(&[], 1.0, None);
     let mut course = Course::spot(GOES_S);
-    course.on = Some((GOES_S, way.rides_m_s));
-    rider.leaves = Some((GOES_S + ONWARD_S + late_s, way));
+    rider.leaves = Some((course.leave(GOES_S, way.rides_m_s) + late_s, way));
     let mut left_s = None;
     let (mut lowest, mut leaned) = (1.0_f64, 0.0_f64);
     let (mut hits, mut far) = (0.0, 0.0_f64);
     loop {
         let t = rider.seconds();
-        if (GOES_S..GOES_S + 0.15).contains(&t) {
-            rider.shove(Vec3::Z * shove_n);
+        if (GOES_S + 0.5..GOES_S + 0.65).contains(&t) {
+            rider.shove(shove_n);
         }
         let (state, ball, _) = rider.step(&course);
         let body = &rider.plant.bodies[0];
@@ -91,7 +96,7 @@ fn judge(way: Way, late_s: f64, shove_n: f64) -> (f64, String) {
                     + 30.0 * (0.42 - lowest).max(0.0)
                     + 6.0 * (leaned - 0.6).max(0.0)
                     + 20.0 * hits
-                    + 10.0 * (ball.velocity.x + 0.1).max(0.0)
+                    + 10.0 * (ball.velocity.x + 0.3).max(0.0)
                     + since;
                 return (
                     cost,
@@ -107,7 +112,7 @@ pub(crate) fn run(rounds: usize) {
     const CROWD: usize = 48;
     const ELITE: usize = 8;
     let mut mean = FOUND;
-    let mut spread = START.map(|s| s.0);
+    let mut spread = START.map(|s| 0.5 * s.0);
     let mut dice = DeterministicRng::new(1);
     let mut normal = move || {
         let far = (-2.0 * dice.uniform_f64(1.0e-12, 1.0).ln()).sqrt();

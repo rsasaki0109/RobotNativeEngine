@@ -418,7 +418,9 @@ impl Rider {
                 if gone_m > way.topples_m {
                     since.get_or_insert(t);
                 }
+                let mut kick = 0.0;
                 let (up, lean) = if let Some(at) = *since {
+                    kick = way.kicks_m_s * (t - at) / way.stretch_s;
                     // Faster by as much each moment that it is in time.
                     let left = (way.stretch_s - (t - at)).max(0.03);
                     ((way.up_m_s - state.com_velocity.y) / left, way.lean(t - at))
@@ -436,7 +438,7 @@ impl Rider {
                 let middle = (feet[0] + feet[1]) * 0.5 - ball.middle;
                 let astray = middle - over * part - ahead * way.before_m;
                 let follows = (state.com_velocity - ball.velocity) * part;
-                let faster = follows - astray * RETURNS_S_INV - ball.velocity;
+                let faster = follows - astray * RETURNS_S_INV - ahead * kick - ball.velocity;
                 let act = Act {
                     roll: Vec3::new(faster.x, 0.0, faster.z) * STOPS_S_INV,
                     yaw: goal.yaw,
