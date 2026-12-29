@@ -462,11 +462,12 @@ function floorAt(x, y) {
 /** Whether the next click says where everything goes, and whether there was no room there. */
 let tidying = false;
 let noRoom = false;
-/** Where the things stand, roughly, but for those that are at `at` already. */
+/** Where the things stand, roughly, but for those that are on the floor at `at` already. */
 function roughPlaces(at) {
-  const places = things.map((_, i) => [...thingPoses.slice(7 * i, 7 * i + 2)]);
-  const away = places.filter((one) => Math.hypot(one[0] - at[0], one[1] - at[1]) > 0.7);
-  return (away.length ? away : places).flat().map((v) => Math.round(v * 4) / 4);
+  const places = things.map((_, i) => [...thingPoses.slice(7 * i, 7 * i + 3)]);
+  const onTable = floorAt(...at) + 0.2;
+  const away = places.filter((one) => one[2] > onTable || Math.hypot(one[0] - at[0], one[1] - at[1]) > 0.7);
+  return (away.length ? away : places).flatMap((one) => one.slice(0, 2)).map((v) => Math.round(v * 4) / 4);
 }
 /** Whether a click fetches: your own program has to take that task. */
 const fetches = () => $('fetches').classList.contains('on') && (own.state !== 'on' || !!own.fetches);
