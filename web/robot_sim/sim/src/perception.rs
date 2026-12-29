@@ -122,8 +122,8 @@ const PAST_M: f32 = 0.08;
 const PAST_RANGE_M: f64 = 1.5;
 /// Something large this near to a place is what was seen there.
 const PART_M: f32 = 0.04;
-/// Two things of a kind this near to each other are one.
-const BESIDE_M: f64 = 0.15;
+/// What the robot put down looks like another kind if that is so much likelier.
+const CLEARLY: f32 = 6.0;
 const MOST_TRACKS: usize = 80;
 
 impl Track {
@@ -338,10 +338,16 @@ impl Perception {
         let t = &mut self.tracks[i];
         // What it put there itself is still that when it cannot tell what it sees of it, half behind
         // the arm or another thing: standing there it would see that again and again. It learns
-        // better when it looks like another kind.
-        let other = self.kinds.len();
-        let best = (0..=other).max_by(|&a, &b| one.scores[a].total_cmp(&one.scores[b]));
-        if t.put.is_none() || best != Some(other) {
+        // better when that clearly looks like another kind.
+        let likeliest = one.scores.iter().copied().fold(f32::MIN, f32::max);
+        let still = t.put.filter(|&k| {
+            one.scores.last() == Some(&likeliest) || likeliest - one.scores[k] < CLEARLY
+        });
+        if let Some(k) = still {
+            let mut scores = vec![-3.0; one.scores.len()];
+            scores[k] = 0.0;
+            t.learn(&scores);
+        } else {
             t.learn(&one.scores);
         }
         t.time_s = time_s;
@@ -356,7 +362,8 @@ impl Perception {
         let w = t.weight.min(WEIGHT_CAP);
         t.x_m = (t.x_m * w + at.x * n) / (w + n);
         t.y_m = (t.y_m * w + at.y * n) / (w + n);
-        t.weight = w + n;
+        // Seen a little beside where it was put, it is not gone.
+        t.weight = if still.is_some() { WEIGHT_CAP } else { w + n };
         let share = if top > t.top_m { TOP_RISES } else { TOP_SINKS };
         // The highest of many noisy points is too high from afar.
         let share = share / (1.0 + 100.0 * f64::from(depth_sigma(range)));
@@ -394,18 +401,13 @@ impl Perception {
     /// Takes the likeliest place of each kind for it.
     fn assign(&mut self) {
         for k in 0..self.kinds.len() {
+            let put = (self.tracks.iter()).any(|t| t.put == Some(k) && t.chance(k) > SURE);
             let best = (self.tracks.iter())
                 .map(|t| (t.chance(k), t))
                 .filter(|(chance, _)| *chance > SURE && self.held != Some(k))
-                // While what the robot put there is there, the same right next to it is a part of it.
-                .filter(|(_, t)| {
-                    t.put == Some(k)
-                        || !self.tracks.iter().any(|p| {
-                            p.put == Some(k)
-                                && p.chance(k) > SURE
-                                && (p.x_m - t.x_m).hypot(p.y_m - t.y_m) < BESIDE_M
-                        })
-                })
+                // What the robot put down is where it put it until it is gone from there, whatever
+                // else looks like it.
+                .filter(|(_, t)| t.put == Some(k) || !put)
                 // As good as sure of both, it has been moved: the last one counts.
                 .max_by(|(a, s), (b, t)| {
                     (a.min(0.95), s.time_s)
@@ -477,8 +479,13 @@ impl Perception {
     /// Puts an object in memory where the robot left it, or measured it up close.
     pub fn put(&mut self, k: usize, x_m: f64, y_m: f64, z_m: f64, time_s: f64) {
         self.forget(k);
-        let near = |t: &Track| (t.x_m - x_m).hypot(t.y_m - y_m) < SAME_M / 2.0;
-        self.tracks.retain(|t| !near(t));
+        // What it could not name there was this, and may have been seen a little beside.
+        let kinds = self.kinds.len();
+        self.tracks.retain(|t| {
+            let known = (0..kinds).any(|k| t.chance(k) > SURE);
+            let off = (t.x_m - x_m).hypot(t.y_m - y_m);
+            off >= if known { SAME_M / 2.0 } else { SAME_M }
+        });
         let mut belief = vec![LEAST_BELIEF; self.kinds.len() + 1];
         belief[k] = 0.0;
         let half = self.kinds[k].size_m.map_or(0.0, |size| size as f64 / 2.0);
@@ -491,6 +498,13 @@ impl Perception {
             belief,
             put: Some(k),
         });
+        self.assign();
+    }
+
+    /// Kind `k` is in the hand now, and no longer where the robot last knew it to be.
+    pub fn take(&mut self, k: usize) {
+        self.tracks.retain(|t| t.put != Some(k));
+        self.held = Some(k);
         self.assign();
     }
 
@@ -762,27 +776,53 @@ mod tests {
             (p.memory[0].is_some(), p.sure(1))
         };
         assert!(see([-1.0, -3.0, 0.0], 60).0);
+        // Or from afar a little more like the other.
+        assert!(see([-4.0, 0.0, -3.0], 60).0);
         // But another thing there is another thing.
-        let (red, green) = see([-4.0, 0.0, -3.0], 60);
+        let (red, green) = see([-8.0, 0.0, -3.0], 60);
         assert!(!red && green > 0.9, "{red} {green}");
     }
 
     #[test]
-    fn a_part_of_what_it_put_down_is_not_the_thing_moved() {
+    fn what_looks_like_it_elsewhere_is_not_what_it_put_down() {
         let mut p = knows(&[RED]);
         p.put(0, 2.0, 1.0, 0.05, 0.0);
-        let mut part = p.tracks[0].clone();
-        (part.x_m, part.time_s, part.put) = (2.09, 9.0, None);
-        p.tracks.push(part);
+        // A part of it, or something else far away, seen last.
+        for x in [2.09, 5.0] {
+            let mut other = p.tracks[0].clone();
+            (other.x_m, other.time_s, other.put) = (x, x, None);
+            p.tracks.push(other);
+        }
         p.assign();
         assert_eq!(p.memory[0].unwrap().x_m, 2.0);
-        // Further off it has been moved, and so it has when it is not there any more.
-        p.tracks[1].x_m = 2.5;
-        p.assign();
-        assert_eq!(p.memory[0].unwrap().x_m, 2.5);
-        p.tracks[1].x_m = 2.09;
+        // It is, when it is gone from there.
         p.tracks.remove(0);
         p.assign();
-        assert_eq!(p.memory[0].unwrap().x_m, 2.09);
+        assert_eq!(p.memory[0].unwrap().x_m, 5.0);
+    }
+
+    #[test]
+    fn what_it_took_is_not_where_it_was_any_more() {
+        let mut p = knows(&[RED]);
+        p.put(0, 5.0, 1.0, 0.5, 0.0);
+        // Lifting it, the robot is not sure of it there any more, but has not seen it gone.
+        p.tracks[0].belief = vec![0.0, 0.0];
+        p.take(0);
+        p.held = None;
+        p.put(0, 2.0, 1.0, 0.05, 1.0);
+        assert_eq!(p.tracks.len(), 1);
+        assert_eq!(p.memory[0].unwrap().x_m, 2.0);
+    }
+
+    #[test]
+    fn what_it_could_not_name_where_it_put_something_is_that() {
+        let mut p = knows(&[RED, GREEN]);
+        p.put(1, 2.0, 1.0, 0.05, 0.0);
+        let mut unknown = p.tracks[0].clone();
+        (unknown.x_m, unknown.put, unknown.belief) = (2.08, None, vec![-12.0, -12.0, 0.0]);
+        p.tracks.push(unknown);
+        p.put(0, 2.14, 1.0, 0.05, 1.0);
+        assert_eq!(p.tracks.len(), 2);
+        assert!(p.memory[0].is_some() && p.memory[1].is_some());
     }
 }
