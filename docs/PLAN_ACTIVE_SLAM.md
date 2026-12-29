@@ -2894,6 +2894,25 @@ it is not (0.185 against 0.181 m, +0.005 +- 0.009), so one flight does not
 tell whether that is chance. Nor does it tell how much more is seen: the
 simulated pairs do.
 
+**Turning sooner and faster** (2026-12-29). Flying past the views, a drone
+still turned for 108 s, 28 of them at under 1 m/s, waiting to face the next
+view. Now it turns to the next view as soon as it has chosen it, about 4 m
+before the one it faces, and at 1.2 rad/s instead of 0.8. Simulated pairs
+against the settings before, times since take-off:
+
+| | before | turning sooner, seeds 72-83 | faster, 84-95 | both, 72-83 | both, 84-95 | both, all 24 |
+| --- | --- | --- | --- | --- | --- | --- |
+| seen at 150 s | 58.3% | -0.4 +- 1.3 | +0.1 +- 1.2 | -0.8 +- 1.0 | +1.0 +- 1.1 | +0.1 +- 0.7 |
+| seen at 200 s | 68.0% | +1.4 +- 1.5 | +1.9 +- 1.1 | +4.1 +- 1.1 | +7.2 +- 1.1 | +5.6 +- 0.8 |
+| seen when explored | 77.7% | +0.1 +- 1.0 | +0.1 +- 0.7 | +2.6 +- 1.2 | +3.0 +- 1.0 | +2.8 +- 0.8 |
+| error after a joint solve | 0.14 m | +0.01 +- 0.01 | +0.02 +- 0.01 | -0.02 +- 0.01 | +0.02 +- 0.01 | 0.00 +- 0.01 |
+
+Neither alone sees more when explored; together they do, in 20 of 24 pairs.
+The slow turning falls to 10 s and a drone gets to 70 views instead of 65.
+No collision. The simulated estimate does not know how fast the camera turns,
+so whether the real VIO follows 1.2 rad/s (3.4 degrees a frame) takes a full
+flight.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
