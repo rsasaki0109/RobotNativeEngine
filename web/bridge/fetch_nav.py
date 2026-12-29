@@ -532,9 +532,18 @@ class FetchNavigation(LidarNavigation):
             yield {"command": [0, 0, min(max(1.5 * bearing, -0.6), 0.6)], **self.carry(), "note": "turning to its place"}
 
     def put_down(self):
-        """Lowers it before its feet until it stands on the floor, and lets go."""
+        """Puts it down before its feet; once more if it clings to a finger."""
+        yield from self.wait(0.5, {"note": "putting it down"})  # it comes to a stand
+        for _ in range(3):
+            yield from self.let_go()
+            yield from self.wait(0.6, {"gripper": "close"})
+            if self.empty():
+                break
+        self.held, self.pitch = None, PITCHES[0]
+
+    def let_go(self):
+        """Lowers it until it stands on the floor, opens the fingers and takes the hand away."""
         note = "putting it down"
-        yield from self.wait(0.5, {"note": note})  # it comes to a stand
         yield from self.reach(self.before(ABOVE_M), 0.3, self.heading + math.pi / 2, (self.pitch, *PITCHES), note=note)
         # On the floor the hand stays behind where it is sent. Higher up it does so by the body's sway.
         up, lags, pitches = ABOVE_M, [self.lag()], [self.pitch, *PITCHES]
@@ -549,7 +558,6 @@ class FetchNavigation(LidarNavigation):
         at, across = self.before(up + self.lag()), self.heading + math.pi / 2
         yield from self.wait(0.6, {"gripper": "open"})
         yield from self.reach(at + [0, 0, ABOVE_M], 0.2, across, (self.pitch, *PITCHES), note=note)
-        self.held, self.pitch = None, PITCHES[0]
 
     def before(self, up):
         """Where the hand is before the feet with what it holds `up` metres above the floor."""

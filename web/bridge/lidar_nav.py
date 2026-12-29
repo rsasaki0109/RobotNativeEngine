@@ -25,6 +25,7 @@ WALL_SIGMA_M = 0.1  # how blurred the map of the walls is that it searches its p
 PIECE_M, ALONG_M, OFF_M = 0.1, 0.15, (0.15, 0.05)  # pieces of a wall lie so far apart; a point is so near to its piece, along and off the wall
 HALF_M, SLIPPED_M, FITS_WELL = 0.02, 0.1, 0.7  # a point so far off counts half; where few fit, it starts again with more
 FACE_M, FACE_POINTS, FLAT, LOOKS = 0.15, 5, 0.1, 30  # what tells where a wall runs, and after so many looks it stays there
+WAYS, WALLED, CHANGES = 72, 0.25, 5  # which so many scans in a row have to tell: of so many directions, walls stand in this share at least, or it is in the open
 SCAN_POINTS, LEAST_ON_WALLS, HOLD = 400, 20, np.array([2.0, 2.0, 5.0])  # HOLD keeps it near the odometry's pose
 KEYFRAME = (0.25, 0.2, 2.0)  # a scan is matched after so many metres, radians or seconds
 GROUND_RANGE_M = 4.0  # how far off heights are taken
@@ -530,6 +531,7 @@ class LidarNavigation:
         self.walls, self.faces, self.ground, self.movers = Walls(), Faces(), Ground(), Movers()
         self.fix = np.zeros(3)  # the odometry's origin in the map
         self.keyframe = None
+        self.indoors, self.others_seen = None, 0  # and how many scans in a row looked otherwise
         self.looks = None  # what it has seen since it stands again, until it knows where that is
 
     # Places it rather does not walk over: where on the map, and how near it rather does not come, and better not.
@@ -611,10 +613,20 @@ class LidarNavigation:
             return
         # Around the body, so that a turn does not swing the scan about the odometry's far origin.
         scan = move(inverse(body), walls)
-        pose = self.faces.place(scan, compose(self.fix, body))
+        thin, pose = self.walls.thin(scan), compose(self.fix, body)
+        ways = np.arctan2(*scan.T[::-1]) * WAYS / (2 * math.pi)
+        walled = len(np.unique(np.floor(ways))) >= WALLED * WAYS
+        self.others_seen = 0 if walled == self.indoors else self.others_seen + 1
+        if self.indoors is None or self.others_seen >= CHANGES:
+            self.indoors, self.others_seen = walled, 0
+        if self.indoors:
+            pose = self.faces.place(scan, pose)
+            self.faces.add(scan, pose)
+        elif self.keyframe is not None:
+            # In the open the few faces there are, of trees and rocks, tell too little.
+            pose = self.walls.match(thin, pose)
         self.fix = compose(pose, inverse(body))
-        self.faces.add(scan, pose)
-        self.walls.add(move(pose, self.walls.thin(scan)))
+        self.walls.add(move(pose, thin))
         self.keyframe = body, now
 
     def go(self, info, pose, now):
