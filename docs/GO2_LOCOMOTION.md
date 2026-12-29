@@ -22,6 +22,12 @@ measured on the plant; the numbers that matter are pinned by tests in
 > * The foot-friction result in "The feet are not slipping" changed the
 >   friction of the loose feet, which cannot affect the robot.
 >
+> The torque controllers below also hold the calves to 30.1 rad/s, the limit of
+> hip and thigh, where the URDF gives the calf 15.7. They chatter against it:
+> in examples 60, 64 and 65 a hip is above 30.1 rad/s or a calf above 15.7 in
+> 36 % to 55 % of the steps of each such joint, so read their numbers as those
+> of a robot with faster knees than the real one.
+>
 > On this asset the scripted trot also walks tail first (it faces +x and
 > travels -x). The same model with its feet attached (`unitree_go2_jump`)
 > does not walk or steer with the scripted-trot stack below. Treat
@@ -72,6 +78,10 @@ rate; example 130 steers it to waypoints):
   half a stance of body velocity, plus velocity-error and yaw terms), along a
   lifted arc tracked by Cartesian PD, `τ = Jᵀ(Kp·e − Kd·v)`;
 * a heading loop turns heading error into the yaw-rate command.
+
+Every motor is held to the URDF's limits: 23.7 N·m and 30.1 rad/s at hip and
+thigh, 45.43 N·m and 15.7 rad/s at the calf. The calves reach theirs once, at
+the first swing of a walk.
 
 Measured: held headings 0.010 rad RMS, worst 0.048 rad; every segment ends
 within 0.01 rad of its command; 10.8 m walked along the facing; the body never

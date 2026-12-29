@@ -150,8 +150,8 @@ The pieces underneath, each with its own GIF in the docs:
   blanking; walking, every floor-facing band's no-return fraction stays
   between the recordings'. [docs/LIVOX_MID360.md](LIVOX_MID360.md)
 - **Navigation with no map given**: online SLAM on the Mid-360, A* through
-  unexplored space, both rooms reached with 0.036 m RMS localization while
-  leg odometry alone drifts 5.7 m.
+  unexplored space, both rooms reached with 0.043 m RMS localization while
+  leg odometry alone drifts 5.8 m.
   [docs/LIVOX_MID360.md](LIVOX_MID360.md#navigating-on-the-mid-360)
 
 ## G1 locomotion
@@ -1195,7 +1195,7 @@ executes it with the whole-body controller.
     <source media="(prefers-reduced-motion: reduce)" srcset="media/go2-jump.png">
     <img src="media/go2-jump.gif" alt="A Unitree Go2 crouches, pushes off, leaves the ground, and lands upright" width="460">
   <br>
-  <sub>Crouch–push–flight jump planned by the native FDDP solver on the same 16.087 kg Go2 it runs on, executed by the whole-body controller with torque feed-forward and low-gain tracking. The body rises 0.140 m, the feet clear 77 mm, the peak lean is 0.25 rad, and it lands upright (settled tilt 0.008 rad). The controller does not keep the plan's timing: the feet leave the ground ten nodes before the planned takeoff. <a href="../examples/109_go2_jump_sim/main.rs">source</a></sub>
+  <sub>Crouch–push–flight jump planned by the native FDDP solver on the same 16.087 kg Go2 it runs on, executed by the whole-body controller with torque feed-forward and low-gain tracking. The body rises 0.140 m, the feet clear 100 mm, the peak lean is 0.45 rad, and it lands upright (settled tilt 0.007 rad). Every joint is held to the URDF's torque and speed limits, the calves to 15.7 rad/s. The controller does not keep the plan's timing: the feet leave the ground ten nodes before the planned takeoff. <a href="../examples/109_go2_jump_sim/main.rs">source</a></sub>
 </p>
 
 ```bash
