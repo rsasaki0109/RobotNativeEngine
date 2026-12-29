@@ -9,7 +9,7 @@ a pose. For navigation, [`web/robot_sim`](../robot_sim/README.md) (a wheeled rob
 in an apartment or an office) takes a speed and a turn rate; for picking and
 placing it also takes where the hand goes. For walking,
 [`web/legged_sim`](../legged_sim/README.md) (a Unitree Go2) takes a command for
-each motor, or, from a navigation, how fast to walk where.
+each motor, or, from a navigation, how fast to walk where, and where the hand of its arm goes.
 
 - `rne_bridge.py`: the server's side, in Python 3.9 or later with no
   dependencies. Run as a script, it answers every frame with the start pose: a
@@ -25,6 +25,8 @@ each motor, or, from a navigation, how fast to walk where.
   and tidies up; what it does not know the size of it measures, and squeezes by feel).
 - `trot_gait.py`: an example for `legged_sim` in numpy (estimates its speed from
   legs and IMU, and trots with its feet beside the edges it sees).
+- `fetch_nav.py`: an example for `legged_sim` with the arm in numpy (finds things with the
+  depth camera on the hand, picks them up from the floor or low tables and brings them; it finds its way with `lidar_nav.py`).
 - `lidar_nav.py`: an example for `legged_sim` in numpy (matches the walls, maps the
   ground's height, plans over what the robot can step on, and goes around people).
 - `testing.mjs`: runs these from the simulators' tests.
@@ -39,6 +41,7 @@ python3 web/bridge/dwa_nav.py      # for robot_sim: navigation
 python3 web/bridge/pick_place.py   # for robot_sim: pick and place
 python3 web/bridge/trot_gait.py    # for legged_sim: a gait
 python3 web/bridge/lidar_nav.py    # for legged_sim: navigation
+python3 web/bridge/fetch_nav.py    # for legged_sim: fetching things with the arm
 ```
 
 Open the [LiDAR SLAM simulator](https://rsasaki0109.github.io/RobotNativeEngine/lidar_sim/),
@@ -50,7 +53,7 @@ press **Connect** under **Your own program** and click a goal, or choose a thing
 to fetch for `pick_place.py`; in the
 [legged robot one](https://rsasaki0109.github.io/RobotNativeEngine/legged_sim/),
 press **Connect** under **Your own program** and walk; for `lidar_nav.py` choose the
-house first, and click where to go. The pages also offer the files for download. Run
+house first, and click where to go, and for `fetch_nav.py` turn on the arm too, and click a thing. The pages also offer the files for download. Run
 one program at a time, or give each its own `--port`.
 
 Your own estimator is a class with one method:
@@ -198,6 +201,44 @@ of `place`, on the floor. To score
 yours against RNE's, see
 [the evaluation](../robot_sim/README.md#evaluate-pick-and-place).
 
+## Fetching things on legs
+
+With *Arm on its back* and `tasks = ("goto", "fetch")`, the same class for `legged_sim` as [below](#your-own-navigation-on-legs)
+also gets the depth camera on the hand and moves the arm. The page's gait walks. This one only shows how the arm moves:
+
+```python
+import rne_bridge
+from lidar_nav import LidarNavigation
+
+class MyFetching(LidarNavigation):          # which finds its way
+    tasks = ("goto", "fetch")
+    def go(self, info, pose, now):          # every 0.1 s, with its pose on the map
+        if info["task"] != "fetch":
+            return super().go(info, pose, now)
+        arm = info["arm"]
+        if arm["gap_m"] < 0.07 or arm["moving"]:  # 10 cm above the floor, 43 cm ahead of the body's middle
+            return {"hand": [0.43, 0, -0.23], "closing": 1.57, "gripper": "open", "note": "reaching out"}
+        return {"status": "failed", "reason": "and now?"}
+
+rne_bridge.serve(MyFetching, name="my fetching")
+```
+
+`fetch_nav.py` does the whole errand, and tidies up, in about 630 lines. Each part is a generator that yields an answer and gets the next frame:
+
+| Part | What it does |
+| --- | --- |
+| `look_for` | Goes to the place, looks out for something that stands by itself on the floor (`find`), and turns round once if it sees nothing. |
+| `walk_up_to` | Walks until the thing is 43 cm ahead, or up to 58 cm on a table. |
+| `look_for_table`, `stand_by`, `go_round` | Notices on `lidar_nav.py`'s map that the place is on a table, finds from where the arm reaches it, and goes there. |
+| `take` | Looks from above, measures the thing (`Thing.box`), and closes the fingers across its narrow side. |
+| `draw_back` | Straight back from a table, the arm slowly. |
+| `bring` | Carries it to `to`, and notices when it has lost it. |
+| `line_up` | Tidying up: gets behind the place in the row and turns to it there, so as not to step on what stands beside it. |
+| `put_down` | Lowers it until the hand stays behind where it is sent: it stands on the floor. |
+
+To try: a thing that fell over, two things side by side, or a faster way. To score yours against RNE's, see
+[the evaluation](../legged_sim/README.md#evaluate-fetching).
+
 ## Your own navigation on legs
 
 The same class, for `legged_sim`, with `tasks = ("goto",)`. The robot has to find its way
@@ -336,10 +377,16 @@ messages are little-endian.
      `tilt_rad`, forward, `range_m`, `range_noise_m`) and `navigation` (`frame_period_s`, `steps`
      of the physics in one frame, `max_command`, and `max_step_m`, the highest step RNE's
      navigation lets the built-in gait take).
+     With the arm on, `arm`: its `joints` and their `limits_rad`, `max_joint_rad_s`, the `shoulder`'s place on the
+     body, the lengths `upper_arm_m`, `forearm_m` and `hand_m` (from the wrist to the point between the pads),
+     `fingers_past_hand_m` (how far the fingers reach past that point), the joint angles
+     `stowed` (folded) and `carry` (holding something high before the head), `max_gap_m`, `finger_force_n`, and
+     `camera` (`width`, `height`, `fx`, `fy`, `range_m`, `range_noise_m`: in metres, and for the square
+     of each metre away; `period_s`, and `on_hand`, its place from the hand's last joint).
 2. Estimator: `{"type": "ready", "protocol": "rne-estimator", "version": 1,
    "name": "my estimator"}`. Take as long as you need. For `robot_sim`, `tasks`
    lists the kinds of task it takes, `["goto", "explore"]` if left out. For
-   `legged_sim`, `tasks` with `"goto"` makes it a navigation; without `tasks` it is a gait, whose
+   `legged_sim`, `tasks` with `"goto"` makes it a navigation, which fetches things too with `["goto", "fetch"]`; without `tasks` it is a gait, whose
    `rate_hz` is one of `rates_hz`, and which gets the robot up after a fall if `gets_up` is `true`.
 3. For each frame, the page sends a binary message (below) and waits for one
    answer: `{"type": "result", "seq": 12, "pose": [x, y, z, qx, qy, qz, qw]}`.
@@ -391,7 +438,20 @@ messages are little-endian.
 
    A navigation in `legged_sim` answers with any of `command`, `[forward, left, turn rate]`, and
    `status`, `reason`, `path` and `pose` as in `robot_sim`. The command is cut to
-   `max_command`, and the gait ramps to it.
+   `max_command`, and the gait ramps to it. One that takes the task `"fetch"` too may add, during that
+   task (from others the first five are an error):
+   - `hand`: `[x, y, z]`, where the point between the finger pads goes, in the body's frame at the frame's
+     moment. From then on the hand keeps to that place, by the odometry, while the body sways or walks.
+     Out of reach, the arm stays where it is, and `reachable` is false.
+   - `pitch`: with `hand`: how far the hand points down from forward, in rad. Without it, straight down.
+   - `closing`: with `hand`: the horizontal direction along which the fingers close, in rad from
+     forward to the left. Without it the last joint stays at 0.
+   - `arm`: the five joint angles in rad, in place of `hand`, cut to their limits.
+   - `gripper`: `"open"` or `"close"`. Closing, the fingers squeeze what is between them.
+   - `note`: a text the page shows.
+
+   These last until changed: `hand` with its `pitch` and `closing`, or `arm`, whichever came last. The
+   joints turn at up to `max_joint_rad_s` and all arrive together.
 4. Page: `{"type": "end"}`, then it closes. The estimator can stop a run with
    `{"type": "error", "message": "..."}`.
 
@@ -476,9 +536,12 @@ A navigation in `legged_sim` gets these instead:
 
 | Key | |
 | --- | --- |
-| `task` | `"goto"`, or `"idle"`: nothing to do |
+| `task` | `"goto"`, `"fetch"` (only if it is one of your `tasks`), or `"idle"`: nothing to do |
 | `task_id` | grows with each task given |
-| `goal` | `[x, y]`, or `null` |
+| `goal` | `[x, y]`, or `null`. To fetch: where the thing is said to stand; it may be up to 30 cm from there, on the floor or on a low table |
+| `to` | `[x, y]`, only to fetch: where to put it |
+| `row` | only when tidying up, during `"fetch"`: `facing_rad` (which way to face as you put the thing down), `done` (`[x, y]` of each place in the row where a thing stands already) and `others` (where the things still to come are said to stand, up to 30 cm off). Better not walk over these, nor bring one of `done` again |
+| `arm` | with the arm on: `q` (its five joint angles), `hand` (`[x, y, z]`, the point between the pads, in the body's frame), `sent` (where the motors are sent to now, likewise: `hand` stays above it when something is under the hand), `gap_m` between the fingers, `moving` (it is still on its way), `reachable`, and `depth_row` |
 | `later` | `[[x, y], ...]`: where it goes after that on a round, to plan ahead. Each becomes the `goal` of a task of its own once you say `done` or `failed` |
 | `speed` | how fast to go, in m/s |
 | `command` | `[forward, left, turn rate]` the gait follows now |
@@ -489,7 +552,17 @@ A navigation in `legged_sim` gets these instead:
   samples, from the legs and the IMU. It drifts.
 - `q`, `dq` (`<f4`, `[n, 12]`) and `foot_force` (`<f4`, `[n, 4]`): as above, at each of them.
 - `points` (`<f4`, `[m, 4]`): the LiDAR's returns, x y z in the body's frame at the moment of
-  the shot, and the row of the arrays above that this moment has.
+  the shot, and the row of the arrays above that this moment has. With something in the hand, some are of that.
+- `depth` (`<f4`, `[72, 96, 3]`): during the task `"fetch"`, when there is a new picture (5 Hz): the point that each pixel
+  of the camera on the hand sees, x y z in the body's frame at the moment of the arrays' row
+  `depth_row`; NaN where it sees nothing within its range.
+
+A fetch is over when you say `done`, with the thing standing at `to` and the fingers open, or
+`failed`. After a fall it comes again as a new task, with the same places. If the fingers still hold
+the thing `gap_m` tells; otherwise it lies near where the robot fell. The third fall ends it.
+
+Tidying up is one fetch after the other, each a new task with its own `to` in the row, 28 cm from the next. One that ends with
+`failed` comes once more after the others.
 
 While the robot lies on the ground or is off the course, no frames are sent.
 

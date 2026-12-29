@@ -4,7 +4,10 @@
 
 #![deny(missing_docs)]
 
+pub mod arm;
+pub mod camera;
 pub mod course;
+pub mod fetch;
 pub mod get_up;
 pub mod ground;
 pub mod lidar;
@@ -17,8 +20,11 @@ pub mod people;
 pub mod round;
 pub mod sight;
 pub mod sim;
+pub mod things;
+pub mod tidy;
 
 use course::Kind;
+use rne_locomotion::ThingShape;
 use rne_physics::ColliderShape;
 use serde::Serialize;
 use sim::{Options, Sim};
@@ -121,6 +127,64 @@ impl LeggedSim {
         self.sim.go_to([x_m, y_m], speed_m_s)
     }
 
+    /// See [`Sim::fetch`]; it brings the thing to where it stands now.
+    pub fn fetch(&mut self, x_m: f64, y_m: f64, speed_m_s: f64) -> bool {
+        self.sim.fetch([x_m, y_m], None, speed_m_s)
+    }
+
+    /// See [`Sim::fetch`]; it brings the thing to a place.
+    #[wasm_bindgen(js_name = fetchTo)]
+    pub fn fetch_to(&mut self, from_m: &[f64], to_m: &[f64], speed_m_s: f64) -> bool {
+        match (from_m, to_m) {
+            (&[x, y], &[to_x, to_y]) => self.sim.fetch([x, y], Some([to_x, to_y]), speed_m_s),
+            _ => false,
+        }
+    }
+
+    /// See [`Sim::tidy`]: x and y of each thing in turn, and of the middle of the row.
+    pub fn tidy(&mut self, places_m: &[f64], x_m: f64, y_m: f64, speed_m_s: f64) -> bool {
+        let places: Vec<_> = places_m.chunks_exact(2).map(|at| [at[0], at[1]]).collect();
+        self.sim.tidy(&places, [x_m, y_m], speed_m_s)
+    }
+
+    /// The things to fetch, as JSON: name, color and size of each.
+    pub fn things(&self) -> String {
+        let things: Vec<_> = (self.sim.things())
+            .map(|(item, _)| match item.thing.shape {
+                ThingShape::Box { half_m } => serde_json::json!({
+                    "name": item.name, "color": item.color, "half_m": half_m.to_array(),
+                }),
+                ThingShape::Cylinder {
+                    radius_m,
+                    half_height_m,
+                } => serde_json::json!({
+                    "name": item.name, "color": item.color,
+                    "radius_m": radius_m, "half_height_m": half_height_m,
+                }),
+            })
+            .collect();
+        serde_json::to_string(&things).expect("plain data")
+    }
+
+    /// Seven numbers for each of [`Self::things`], as [`Self::poses`].
+    #[wasm_bindgen(js_name = thingPoses)]
+    pub fn thing_poses(&self) -> Vec<f32> {
+        (self.sim.things())
+            .flat_map(|(_, at)| {
+                let (p, r) = (at.position_m, at.rotation);
+                [p.x, p.y, p.z, r.x, r.y, r.z, r.w].map(|value| value as f32)
+            })
+            .collect()
+    }
+
+    /// See [`Sim::hand_points`]: x, y and z of each point.
+    #[wasm_bindgen(js_name = handPoints)]
+    pub fn hand_points(&self) -> Vec<f32> {
+        (self.sim.hand_points().iter())
+            .flat_map(|at| at.to_array().map(|value| value as f32))
+            .collect()
+    }
+
     /// See [`Sim::go_round`]: x and y of each place in turn.
     #[wasm_bindgen(js_name = goRound)]
     pub fn go_round(&mut self, places_m: &[f64], speed_m_s: f64) -> bool {
@@ -201,10 +265,14 @@ impl LeggedSim {
         self.sim.stand_up().map_err(js)
     }
 
-    /// What your own gait is told once ([`own::about`]), as JSON.
+    /// What your own program is told once ([`own::about`], and [`arm::about`] if it carries the arm), as JSON.
     #[wasm_bindgen(js_name = ownInfo)]
     pub fn own_info(&self) -> String {
-        own::about(self.sim.plant().quadruped()).to_string()
+        let mut about = own::about(self.sim.plant().quadruped());
+        if self.sim.has_arm() {
+            about["arm"] = arm::about();
+        }
+        about.to_string()
     }
 
     /// See [`Sim::get_up`].
@@ -251,8 +319,8 @@ impl LeggedSim {
 
     /// See [`Sim::set_own_nav`].
     #[wasm_bindgen(js_name = setOwnNav)]
-    pub fn set_own_nav(&mut self, own: bool) -> bool {
-        self.sim.set_own_nav(own)
+    pub fn set_own_nav(&mut self, own: bool, fetches: bool) -> bool {
+        self.sim.set_own_nav(own, fetches)
     }
 
     /// See [`Sim::own_nav_frame`]: `undefined`, or [`own_nav::Info`] as JSON; its IMU samples are

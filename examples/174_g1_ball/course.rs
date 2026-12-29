@@ -9,14 +9,17 @@ const PIECES: usize = 400;
 const RAMP: f64 = 0.22;
 /// How far it backs off from the end if it is to, and in how long.
 const BACKS_M: f64 = 0.5;
-const BACKS_S: f64 = 2.5;
-/// How far ahead it goes to fetch something first, when it is there, when it
-/// leaves again, and when it turns around to where the way goes; all from the
-/// time at which it sets off.
-pub(crate) const FETCH_M: f64 = 0.5;
-const THERE_S: f64 = 2.5;
-const LEAVES_S: f64 = 6.0;
-const TURNS_S: [f64; 2] = [8.0, 13.0];
+pub(crate) const BACKS_S: f64 = 2.5;
+/// How long it moves aside if it is to.
+pub(crate) const ASIDE_S: f64 = 1.5;
+/// When it is where it fetches something first, when it leaves again, and when
+/// it turns around to where the way goes; all from the time at which it sets off.
+const THERE_S: f64 = 4.0;
+const LEAVES_S: f64 = 9.0;
+const TURNS_S: [f64; 2] = [12.5, 17.5];
+/// How long it takes to move aside and turn to what it fetches, and then to go
+/// straight ahead to it; the second begins before the first is over.
+const PART_S: f64 = 2.6;
 /// Between the posts of a gate.
 pub(crate) const GATE_M: f64 = 1.0;
 /// Where the gates are, as parts of the way along x: where it is farthest to
@@ -38,8 +41,11 @@ pub(crate) struct Course {
     pub(crate) end_s: f64,
     /// When to back off again after the end, if ever.
     pub(crate) backs_from_s: f64,
-    /// When it sets off to fetch something, if it does.
-    fetches_from_s: Option<f64>,
+    /// When it is to move aside after the end, and how far, each time.
+    pub(crate) aside: Vec<(f64, Vec3)>,
+    /// When it sets off to fetch something, if it does, to where, and how it is
+    /// to face there.
+    fetches: Option<(f64, Vec3, f64)>,
     far_m: f64,
     aside_m: f64,
     gates: &'static [f64],
@@ -55,7 +61,8 @@ impl Course {
             begin_s,
             end_s: begin_s,
             backs_from_s: f64::INFINITY,
-            fetches_from_s: None,
+            aside: Vec::new(),
+            fetches: None,
             far_m,
             aside_m,
             gates: &GATES,
@@ -71,9 +78,10 @@ impl Course {
         course
     }
 
-    /// The same way the other way around, after something ahead was fetched.
-    pub(crate) fn fetching(mut self) -> Self {
-        self.fetches_from_s = Some(self.begin_s);
+    /// The same way the other way around, after something was fetched from
+    /// where the ball is at a place and the robot faces some way.
+    pub(crate) fn fetching(mut self, ball: Vec3, yaw: f64) -> Self {
+        self.fetches = Some((self.begin_s, ball, yaw));
         self.begin_s += TURNS_S[1];
         self.end_s += TURNS_S[1];
         self
@@ -81,13 +89,13 @@ impl Course {
 
     /// When it is where it fetches something.
     pub(crate) fn there_s(&self) -> f64 {
-        self.fetches_from_s
-            .map_or(f64::INFINITY, |from| from + THERE_S)
+        self.fetches
+            .map_or(f64::INFINITY, |fetch| fetch.0 + THERE_S)
     }
 
     /// Turns the way around if something is fetched first.
     fn around(&self) -> Quat {
-        Quat::from_rotation_y(self.fetches_from_s.map_or(0.0, |_| PI))
+        Quat::from_rotation_y(self.fetches.map_or(0.0, |_| PI))
     }
 
     /// Which way the way goes at its end.
@@ -151,16 +159,29 @@ impl Course {
             velocity: self.around() * ahead * (whole * rate / seconds - BACKS_M * backing),
             yaw: (-ahead.z).atan2(ahead.x),
         };
-        if let Some(from) = self.fetches_from_s {
+        for (from, way) in &self.aside {
+            let u = ((t - from) / ASIDE_S).clamp(0.0, 1.0);
+            goal.ball += *way * fast(u);
+            goal.velocity += *way * (6.0 * u * (1.0 - u) / ASIDE_S);
+        }
+        if let Some((from, spot, yaw)) = self.fetches {
             let moved = |begin: f64, end: f64| {
                 let u = ((t - from - begin) / (end - begin)).clamp(0.0, 1.0);
                 (fast(u), 6.0 * u * (1.0 - u) / (end - begin))
             };
-            let (there, going) = moved(0.0, THERE_S);
-            let (left, leaving) = moved(LEAVES_S, LEAVES_S + THERE_S);
-            goal.ball += Vec3::X * (FETCH_M * (there - left));
-            goal.velocity += Vec3::X * (FETCH_M * (going - leaving));
-            goal.yaw += PI * moved(TURNS_S[0], TURNS_S[1]).0;
+            // Hands that came from aside would push it away.
+            let facing = Quat::from_rotation_y(yaw) * Vec3::X;
+            let ahead = facing * spot.dot(facing);
+            let gone_s = LEAVES_S + THERE_S;
+            let between = |to: (f64, f64), back: (f64, f64)| (to.0 - back.0, to.1 - back.1);
+            let beside = between(moved(0.0, PART_S), moved(gone_s - PART_S, gone_s));
+            let near = between(
+                moved(THERE_S - PART_S, THERE_S),
+                moved(LEAVES_S, LEAVES_S + PART_S),
+            );
+            goal.ball += (spot - ahead) * beside.0 + ahead * near.0;
+            goal.velocity += (spot - ahead) * beside.1 + ahead * near.1;
+            goal.yaw += yaw * beside.0 + PI * moved(TURNS_S[0], TURNS_S[1]).0;
         }
         goal
     }

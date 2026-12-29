@@ -107,6 +107,148 @@ async function walkOwn(url, options, speed, done) {
   return { status, name, steps: gait.steps, estimates };
 }
 
+test('with the arm the module fetches a thing, and shows the page the arm, the things and what the camera sees', { skip: !built }, () => {
+  const sim = new api.LeggedSim(JSON.stringify({ course: 'house', arm: true }));
+  sim.step(500);
+  const things = JSON.parse(sim.things());
+  assert.deepEqual(things.map((thing) => thing.name), ['can', 'carton', 'block', 'jar']);
+  assert.equal(sim.poses().length, (17 + 8) * 7);
+  const at = (i) => [...sim.thingPoses().slice(i * 7, i * 7 + 3)];
+  const near = things.map((_, i) => i).reduce((a, b) => (at(a)[0] < at(b)[0] ? a : b));
+  const from = JSON.parse(sim.status()).position_m;
+  assert.ok(sim.fetch(at(near)[0], at(near)[1], 0.5));
+  let seen = 0;
+  let status;
+  do {
+    sim.step(100);
+    status = JSON.parse(sim.status());
+    seen = Math.max(seen, sim.handPoints().length);
+  } while (!status.arm.fetch.outcome && status.time_s < 120);
+  assert.equal(status.arm.fetch.outcome, 'brought');
+  assert.equal(status.arm.fetch.brought[0], near);
+  assert.ok(Math.hypot(at(near)[0] - from[0], at(near)[1] - from[1]) < 0.7);
+  assert.ok(seen > 1000 && sim.handPoints().length === 0);
+  sim.free();
+  const plain = new api.LeggedSim(JSON.stringify({ course: 'house' }));
+  assert.equal(plain.poses().length, 17 * 7);
+  assert.equal(plain.things(), '[]');
+  assert.equal(JSON.parse(plain.status()).arm, null);
+  plain.free();
+});
+
+const fetchTask = (name) => bench.FETCH_TASKS.find((x) => x.name === name);
+
+test('fetch_nav.py fetches a thing over the bridge', { skip: !built || !haveNumpy }, async () => {
+  await withEstimator(['fetch_nav.py', '--port', '0'], async (url) => {
+    const notes = new Set();
+    const own = (name, tick) => evaluate({ task: fetchTask(name), own: true }, { url, WebSocketImpl: WebSocket, tick });
+    const run = await own('block', (s) => { if (s.arm.fetch) notes.add(s.arm.fetch.note); return true; });
+    assert.ok(run.success && run.outcome === 'finished' && run.name === 'fetch_nav' && run.goal_error_m < 0.2, JSON.stringify(run));
+    assert.ok(notes.has('bringing it') && notes.has('taking it: 4 x 4 x 4 cm'), [...notes].join('; '));
+    const table = await own('table-jar', (s) => { if (s.arm.fetch) notes.add(s.arm.fetch.note); return true; });
+    assert.ok(table.success && table.goal_error_m < 0.2 && notes.has('going round the table'), JSON.stringify([table, ...notes]));
+    const nothing = await own('nothing');
+    assert.deepEqual([nothing.success, nothing.outcome, nothing.reason], [true, 'gave_up', 'nothing to take there']);
+  });
+});
+
+test('a program that fetches gets the camera and the arm, and moves it', { skip: !built || !haveNumpy }, async () => {
+  const body = `
+import numpy as np
+about, arm, depth = self.start["arm"], f.info["arm"], f.array("depth")
+camera = about["camera"]
+assert set(arm) == {"q", "hand", "sent", "gap_m", "moving", "reachable", "depth_row"}, arm.keys()
+assert (depth is None) == (arm["depth_row"] is None)
+if f.info["task"] != "fetch":
+    assert depth is None and "to" not in f.info
+    return None
+assert np.allclose(f.info["to"], [0.43, 0], atol=0.1), f.info["to"]
+self.n = getattr(self, "n", 0) + 1
+if depth is not None:
+    assert depth.shape == (camera["height"], camera["width"], 3) and 0 <= arm["depth_row"] < 50
+    assert np.isfinite(depth).any() or self.n > 18, "it sees nothing"  # folded, it does not
+    self.pictures = getattr(self, "pictures", 0) + 1
+if self.n <= 15: return {"hand": [0.45, 0.1, -0.1], "closing": 0.3, "gripper": "open", "note": "there"}
+if self.n == 16:
+    assert abs(np.array(arm["hand"]) - [0.45, 0.1, -0.1]).max() < 0.02 and arm["gap_m"] > 0.07, arm
+    assert arm["reachable"] and not arm["moving"] and self.pictures in (7, 8), (arm, self.pictures)
+    return {"hand": [2, 0, 0], "gripper": "close"}
+if self.n <= 30:
+    assert self.n != 18 or not arm["reachable"]
+    return {"arm": about["stowed"]} if self.n > 18 else {}
+assert abs(np.array(arm["q"]) - about["stowed"]).max() < 0.05 and arm["gap_m"] < 0.01, arm
+return {"status": "done"}`;
+  const code = serveCode(body);
+  code[1] = code[1].replace('class E:', 'class E:\n    tasks = ("goto", "fetch")');
+  await withEstimator(code, async (url) => {
+    // It says it is done, and the thing still lies where it was.
+    const run = await evaluate({ task: fetchTask('jar'), own: true }, { url, WebSocketImpl: WebSocket });
+    assert.deepEqual([run.outcome, run.reason, run.success], ['elsewhere', '', false], JSON.stringify(run));
+  });
+  code[1] = code[1].replace('"goto", "fetch"', '"goto",');
+  await withEstimator(code, (url) => assert.rejects(evaluate({ task: fetchTask('jar'), own: true }, { url, WebSocketImpl: WebSocket }), /does not take the task "fetch"/));
+  assert.throws(() => readReply({ seq: 0, hand: [1, 2, 3] }, 0, 'navigation'), /has hand, but its tasks have no "fetch"/);
+  assert.throws(() => readReply({ seq: 0, gripper: 'half' }, 0, 'navigation', true), /gripper is not one of open, close/);
+  assert.equal(readReply({ seq: 0, note: 'x' }, 0, 'navigation', true).note, 'x');
+});
+
+test('lidar_nav.py finds the way out of a pocket between furniture', { skip: !haveNumpy }, () => {
+  const code = `
+import sys
+sys.path.insert(0, sys.argv[1])
+import numpy as np
+from lidar_nav import LidarNavigation
+walls = np.zeros((40, 40), bool)
+walls[11:20, 11:20] = True
+walls[14:17, 14:17] = False  # the pocket, and the robot in it
+def way(shut):
+    return LidarNavigation.way(None, np.ones(shut.shape), shut, np.array([[30.0, 30.0], [60.0, 60.0]]))
+out = way(walls)
+assert out is not None and not walls[tuple((out // 2).astype(int).T)].any() and (out[-1] == 60).all(), out
+walls[4:27, 4:27] = True  # too far to get out of
+walls[14:17, 14:17] = False
+assert way(walls) is None`;
+  const run = spawnSync('python3', ['-c', code, fileURLToPath(new URL('../bridge', import.meta.url))], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+});
+
+test('fetch_nav.py tidies up over the bridge', { skip: !built || !haveNumpy }, async () => {
+  await withEstimator(['fetch_nav.py', '--port', '0'], async (url) => {
+    // The two nearest will do.
+    const start = Date.now();
+    const seen = [];
+    const run = await evaluate({ task: bench.TIDY_TASKS[0], own: true }, { url, WebSocketImpl: WebSocket, tick: (s) => {
+      if (s.tidy) seen.push(s.tidy);
+      return !s.tidy || s.tidy.jobs.filter((job) => job.outcome).length < 2;
+    } });
+    assert.equal(run, null);
+    const { jobs } = seen.at(-1);
+    const done = jobs.filter((job) => job.outcome === 'brought');
+    assert.ok(done.length === 2 && done.every((job) => job.brought[1] < 0.15 && job.attempts === 1), JSON.stringify(jobs));
+    assert.ok(Date.now() - start < 120e3);
+  });
+});
+
+test('the evaluation of tidying up counts what stands in the row', { skip: !built }, async () => {
+  const run = await evaluate({ task: bench.TIDY_TASKS[0] });
+  assert.ok(run.success && run.things === 4 && run.things_stand === 4 && run.goal_error_m < 0.15 && run.reason === '', JSON.stringify(run));
+  assert.match(bench.markdown([run]), /\| tidy \| 1\/1 · [\d.]+ s · 0\.\d+ m · 0\.\d+ m · 4\/4 things \|/);
+  assert.deepEqual(bench.optionsOf({ task: bench.TIDY_TASKS[0], seed: 1 }).arm, true);
+});
+
+test('the evaluation of fetching goes by the truth', { skip: !built }, async () => {
+  const run = await evaluate({ task: fetchTask('block') });
+  assert.ok(run.success && run.goal_error_m < 0.2 && run.time_s < 40, JSON.stringify(run));
+  assert.deepEqual(await evaluate({ task: fetchTask('block') }), run);
+  assert.deepEqual([bench.optionsOf({ task: fetchTask('block'), seed: 1 }).tables, bench.optionsOf({ task: fetchTask('table-jar'), seed: 1 }).tables], [false, true]);
+  let highest = 0;
+  const table = await evaluate({ task: fetchTask('table-jar') }, { onSim: (sim) => { highest = sim.thingPoses()[7 * 3 + 2]; } });
+  assert.ok(table.success && table.goal_error_m < 0.2 && highest > 0.28, JSON.stringify([table, highest]));
+  const nothing = await evaluate({ task: fetchTask('nothing') });
+  assert.deepEqual([nothing.success, nothing.reason, nothing.goal_error_m], [true, 'not_found', null]);
+  assert.match(bench.markdown([run, nothing]), /\| block \| 1\/1 · [\d.]+ s · 0\.\d+ m · 0\.\d+ m \|/);
+});
+
 test('trot_gait.py walks up and down stairs over the bridge', { skip: !built || !haveNumpy }, async () => {
   await withEstimator(['trot_gait.py', '--port', '0'], async (url) => {
     const run = await walkOwn(url, { course: 'stairs', level: 4 }, 0.5, (s) => s.finished_s !== null || s.phase !== 'up' || s.time_s > 40);
@@ -344,7 +486,7 @@ test('every text is in Japanese too', () => {
   const inPage = [...read('index.html', 'utf8').matchAll(/data-i18n="([^"]+)"/g)].map((m) => m[1]);
   assert.ok(inPage.length > 40);
   const tasks = bench.TASKS.map((x) => (x.throws ? 'k_get_up' : x.course ? `c_${x.course}` : `k_${x.name}`));
-  tasks.push(...bench.NAV_TASKS.map((x) => `n_${x.name}`));
+  tasks.push(...bench.NAV_TASKS.map((x) => `n_${x.name}`), ...[...bench.FETCH_TASKS, ...bench.TIDY_TASKS].map((x) => `p_${x.name}`));
   for (const key of tasks) assert.ok(en[key], `no English for ${key}`);
   for (const key of [...inPage, ...Object.keys(en)]) assert.ok(ja[key], `no Japanese for ${key}`);
 });

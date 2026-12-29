@@ -25,6 +25,12 @@ pub const VISIBLE: Group = ENV.union(OBJECT).union(PERSON);
 /// Physics steps per second.
 pub const STEP_HZ: f64 = 200.0;
 
+/// Rolling resistance: how fast a lying cylinder's spin about its axis would slow down if nothing
+/// else held it. Rolling on the floor it is a third of that, about 0.2 m/s² for a can.
+const ROLLING_RAD_S2: Real = 20.0;
+/// A cylinder lies when its axis goes up less steeply than this (the sine).
+const LYING: Real = 0.5;
+
 /// A colour as 0xRRGGBB, kept in each collider's user data for drawing.
 pub type Rgb = u32;
 
@@ -42,6 +48,8 @@ pub struct Physics {
     pipeline: PhysicsPipeline,
     params: IntegrationParameters,
     gravity: Vector<Real>,
+    /// The bodies that are cylinders about their z axis.
+    cylinders: Vec<RigidBodyHandle>,
     /// Every body to draw, in the order of [`Physics::poses`].
     drawn: Vec<Drawn>,
 }
@@ -79,6 +87,7 @@ impl Physics {
             pipeline: PhysicsPipeline::new(),
             params,
             gravity: vector![0.0, 0.0, -9.81],
+            cylinders: Vec::new(),
             drawn: Vec::new(),
         }
     }
@@ -117,8 +126,31 @@ impl Physics {
         handle
     }
 
+    /// Has the rolling of `body`, a cylinder about its z axis, slowed down where it lies.
+    pub(crate) fn slow_rolling(&mut self, body: RigidBodyHandle) {
+        self.cylinders.push(body);
+    }
+
+    /// Rolling resistance, which Rapier has none of. Without it a cylinder lying on the floor rolls off by
+    /// itself and never stops: Rapier keeps a contact until the body has turned by a degree, and so
+    /// long it moves away backwards with the surface, and the floor pushes the cylinder on.
+    fn resist_rolling(&mut self) {
+        let most = ROLLING_RAD_S2 * self.params.dt;
+        for &handle in &self.cylinders {
+            let body = &mut self.bodies[handle];
+            let axis = body.rotation() * Vector::z();
+            if body.is_sleeping() || axis.z.abs() > LYING {
+                continue;
+            }
+            let spin = body.angvel().dot(&axis);
+            let angvel = body.angvel() - axis * spin.clamp(-most, most);
+            body.set_angvel(angvel, false);
+        }
+    }
+
     /// Advances one step.
     pub fn step(&mut self) {
+        self.resist_rolling();
         self.pipeline.step(
             &self.gravity,
             &self.params,

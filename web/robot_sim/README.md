@@ -33,7 +33,8 @@ controls.
   them in the office. They weigh from 20 g to 500 g, and their friction differs.
   From seed to seed their sizes change by up to 12 %, their places by up to 6 cm,
   and they are turned any way. Squeezed too hard, a paper cup (8 N), a banana (18 N) or
-  a snack box (20 N) is crushed. Round things roll.
+  a snack box (20 N) is crushed. Round things roll,
+  and come to a stop as on carpet.
 - **The robot** (`sim/src/robot.rs`, `sim/src/arm.rs`) is one Rapier
   multibody. It is moved only by motors, with no kinematic shortcuts:
   - **Base:** a 0.48 × 0.38 m chassis on two 8 cm wheels with a 0.44 m track,
@@ -363,22 +364,22 @@ distance, off the place, bumps into furniture; nobody was touched):
 
 | Task | Example | RNE |
 | --- | --- | --- |
-| pick-near | 3/3 · 19.0 s · 1.5 m · – · 0 | 3/3 · 22.1 s · 1.4 m · – · 0 |
-| pick-floor | 3/3 · 25.2 s · 1.9 m · – · 0 | 3/3 · 32.4 s · 2.0 m · – · 0 |
-| pick-high | 2/3 · 83.7 s · 18.5 m · – · 0 | 3/3 · 76.2 s · 19.9 m · – · 0 |
-| to-floor | 3/3 · 36.5 s · 2.6 m · 2.8 cm · 0 | 3/3 · 43.2 s · 2.7 m · 2.1 cm · 0 |
-| to-low-table | 3/3 · 47.6 s · 6.1 m · 8.8 cm · 0 | 3/3 · 55.9 s · 6.5 m · 5.4 cm · 0 |
-| to-high-table | 3/3 · 135.6 s · 29.2 m · 5.4 cm · 0 | 3/3 · 54.2 s · 9.3 m · 1.5 cm · 0 |
-| from-far | 3/3 · 114.3 s · 31.7 m · 2.4 cm · 0 | 3/3 · 83.6 s · 19.5 m · 2.9 cm · 0 |
-| people-to-floor | 3/3 · 52.8 s · 8.9 m · 4.4 cm · 0 | 3/3 · 82.1 s · 12.9 m · 4.5 cm · 0 |
-| office-pick-floor | 3/3 · 20.9 s · 1.5 m · – · 0 | 3/3 · 31.9 s · 1.4 m · – · 0 |
-| office-pick-low | 3/3 · 14.8 s · 0.7 m · – · 0 | 3/3 · 17.1 s · 0.6 m · – · 0 |
-| office-to-room | 3/3 · 36.6 s · 4.1 m · 3.7 cm · 0 | 3/3 · 43.1 s · 4.7 m · 3.7 cm · 0 |
-| office-to-desk | 3/3 · 60.1 s · 12.6 m · 7.7 cm · 0 | 3/3 · 80.5 s · 15.7 m · 3.1 cm · 0 |
-| **All** | 35/36 · 53.1 s · 9.7 m · 5.0 cm · 0 | 36/36 · 51.9 s · 8.1 m · 3.3 cm · 0 |
+| pick-near | 3/3 · 18.9 s · 1.4 m · – · 0 | 3/3 · 22.1 s · 1.4 m · – · 0 |
+| pick-floor | 3/3 · 31.4 s · 4.1 m · – · 0 | 3/3 · 32.4 s · 2.0 m · – · 0 |
+| pick-high | 3/3 · 28.6 s · 5.9 m · – · 0 | 3/3 · 29.1 s · 5.7 m · – · 0 |
+| to-floor | 3/3 · 36.9 s · 2.7 m · 3.3 cm · 0 | 3/3 · 43.2 s · 2.7 m · 2.2 cm · 0 |
+| to-low-table | 3/3 · 54.5 s · 8.6 m · 5.8 cm · 0 | 3/3 · 55.9 s · 6.5 m · 7.5 cm · 0 |
+| to-high-table | 3/3 · 118.2 s · 28.0 m · 5.6 cm · 0 | 3/3 · 50.1 s · 9.1 m · 2.1 cm · 0 |
+| from-far | 3/3 · 135.0 s · 35.4 m · 3.0 cm · 0 | 3/3 · 84.5 s · 19.7 m · 3.0 cm · 0 |
+| people-to-floor | 3/3 · 52.1 s · 9.5 m · 6.6 cm · 0 | 3/3 · 80.3 s · 13.6 m · 4.2 cm · 0 |
+| office-pick-floor | 3/3 · 29.2 s · 1.6 m · – · 0 | 3/3 · 26.0 s · 1.4 m · – · 0 |
+| office-pick-low | 3/3 · 15.5 s · 0.7 m · – · 0 | 3/3 · 17.2 s · 0.6 m · – · 0 |
+| office-to-room | 3/3 · 37.5 s · 4.2 m · 3.4 cm · 0 | 3/3 · 42.2 s · 4.4 m · 3.4 cm · 0 |
+| office-to-desk | 3/3 · 67.8 s · 12.4 m · 5.4 cm · 0 | 3/3 · 73.0 s · 16.4 m · 2.0 cm · 0 |
+| **All** | 36/36 · 52.1 s · 9.5 m · 4.7 cm · 0 | 36/36 · 46.3 s · 7.0 m · 3.5 cm · 0 |
 
-Both succeed nearly every time: the example once runs out of time on the high table. Three
-runs of a task are few: a difference of one says little.
+Both succeed every time. Three runs of a task are few: that says little about how often one
+would fail.
 
 ## Evaluate household things
 
@@ -401,22 +402,22 @@ tidied, crushed, bumps into furniture):
 
 | Task | Example | RNE |
 | --- | --- | --- |
-| take-can | 5/5 · 18.8 s · 1.4 m · – · 0 · 0 | 5/5 · 20.9 s · 1.3 m · – · 0 · 0 |
-| take-paper-cup | 5/5 · 131.2 s · 28.8 m · – · 0 · 0 | 5/5 · 48.5 s · 4.8 m · – · 0 · 0 |
-| take-sponge | 5/5 · 19.9 s · 1.6 m · – · 0 · 0 | 5/5 · 25.6 s · 1.5 m · – · 0 · 0 |
-| take-ball | 5/5 · 25.2 s · 1.4 m · – · 0 · 0 | 5/5 · 28.8 s · 1.2 m · – · 0 · 0 |
-| take-banana | 5/5 · 28.2 s · 1.9 m · – · 0 · 0 | 5/5 · 34.4 s · 1.8 m · – · 0 · 0 |
-| take-snack-box | 2/5 · 27.5 s · 0.9 m · – · 0 · 0 | 5/5 · 33.1 s · 2.1 m · – · 0 · 0 |
-| take-bottle | 2/5 · 108.2 s · 24.5 m · – · 0 · 0 | 5/5 · 73.2 s · 16.8 m · – · 0 · 0 |
-| take-cup | 4/5 · 93.4 s · 20.6 m · – · 0 · 4 | 5/5 · 77.6 s · 16.6 m · – · 0 · 0 |
-| tidy-five | 5/5 · 287.3 s · 43.4 m · 25/25 · 0 · 0 | 5/5 · 280.7 s · 34.1 m · 25/25 · 0 · 0 |
-| tidy-all | 0/5 · – · – · 29/40 · 1 · 13 | 5/5 · 591.9 s · 88.8 m · 40/40 · 0 · 0 |
-| office-tidy | 0/5 · – · – · 15/20 · 0 · 1 | 5/5 · 442.3 s · 102.8 m · 20/20 · 0 · 0 |
-| **All** | 38/55 · 84.2 s · 13.8 m · 69/85 · 1 · 18 | 55/55 · 150.6 s · 24.7 m · 85/85 · 0 · 0 |
+| take-can | 5/5 · 18.6 s · 1.4 m · – · 0 · 0 | 5/5 · 20.5 s · 1.3 m · – · 0 · 0 |
+| take-paper-cup | 5/5 · 44.5 s · 7.6 m · – · 0 · 0 | 5/5 · 40.3 s · 4.1 m · – · 0 · 0 |
+| take-sponge | 5/5 · 19.8 s · 1.6 m · – · 0 · 0 | 5/5 · 23.7 s · 1.5 m · – · 0 · 0 |
+| take-ball | 5/5 · 25.2 s · 1.4 m · – · 0 · 0 | 5/5 · 23.1 s · 1.2 m · – · 0 · 0 |
+| take-banana | 5/5 · 28.1 s · 1.8 m · – · 0 · 0 | 5/5 · 37.9 s · 2.3 m · – · 0 · 0 |
+| take-snack-box | 2/5 · 23.6 s · 0.8 m · – · 0 · 0 | 5/5 · 31.4 s · 1.1 m · – · 0 · 0 |
+| take-bottle | 0/5 · – · – · – · 0 · 0 | 5/5 · 56.3 s · 10.9 m · – · 0 · 0 |
+| take-cup | 5/5 · 69.6 s · 16.0 m · – · 0 · 0 | 5/5 · 72.6 s · 16.0 m · – · 0 · 0 |
+| tidy-five | 5/5 · 220.4 s · 27.3 m · 25/25 · 0 · 2 | 5/5 · 257.2 s · 30.0 m · 25/25 · 0 · 0 |
+| tidy-all | 0/5 · – · – · 33/40 · 0 · 5 | 5/5 · 553.7 s · 85.0 m · 40/40 · 0 · 0 |
+| office-tidy | 0/5 · – · – · 14/20 · 0 · 2 | 5/5 · 436.4 s · 100.4 m · 20/20 · 0 · 0 |
+| **All** | 37/55 · 58.8 s · 7.8 m · 72/85 · 0 · 9 | 55/55 · 141.2 s · 23.1 m · 85/85 · 0 · 0 |
 
 RNE's succeeds in all 55 runs; none of the things is crushed. How long it takes to find a
-single thing is partly luck: the cup took between 65 s and 111 s. The example takes things from above only, so the bottle seldom, and it does not get
-everywhere on the high tables and in the office. The seeds were also used while tuning.
+single thing is partly luck: the cup took between 64 s and 84 s. The example takes things from above only, and never got to
+the bottle; nor does it get everywhere on the high tables and in the office. The seeds were also used while tuning.
 
 ## People
 

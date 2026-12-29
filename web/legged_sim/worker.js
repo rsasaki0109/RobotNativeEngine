@@ -38,18 +38,18 @@ function look(now = JSON.parse(sim.status())) {
   });
 }
 function post(of = sim) {
-  const poses = of.poses();
-  postMessage({ type: 'frame', run, status, samples, poses, answerMs: own.link ? own.ms : null }, [poses.buffer]);
+  const [poses, things] = [of.poses(), of.thingPoses()];
+  postMessage({ type: 'frame', run, status, samples, poses, things, answerMs: own.link ? own.ms : null }, [poses.buffer, things.buffer]);
   samples = [];
   posted = performance.now();
   if (status.nav && posted - navPosted > NAV_MS) postNav(of);
 }
 function postNav(of) {
   navPosted = posted;
-  const [origin, path, points] = [of.navOrigin(), of.navPath(), of.navPoints()];
+  const [origin, path, points, hand] = [of.navOrigin(), of.navPath(), of.navPoints(), of.handPoints()];
   const map = posted - mapPosted > MAP_MS ? of.navMap() : null;
   if (map) mapPosted = posted;
-  postMessage({ type: 'nav', run, origin, path, points, map }, [path.buffer, points.buffer, ...(map ? [map.buffer] : [])]);
+  postMessage({ type: 'nav', run, origin, path, points, hand, map }, [path.buffer, points.buffer, hand.buffer, ...(map ? [map.buffer] : [])]);
 }
 
 /** Shows the page a new simulation. */
@@ -58,7 +58,7 @@ function show(of, course) {
   samples = [];
   navPosted = mapPosted = -Infinity;
   const heights = of.heights();
-  postMessage({ type: 'course', run, course, heights, columns: of.columns() }, [heights.buffer]);
+  postMessage({ type: 'course', run, course, heights, columns: of.columns(), things: JSON.parse(of.things()) }, [heights.buffer]);
   look(JSON.parse(of.status()));
   post(of);
 }
@@ -82,7 +82,7 @@ function drop(error = '') {
   if (program) program.close();
   if (sim && link) {
     if (link.kind === 'gait') sim.setOwn(false, false);
-    else sim.setOwnNav(false);
+    else sim.setOwnNav(false, false);
   }
   tell({ error });
 }
@@ -96,7 +96,7 @@ async function connect(url) {
     if (own !== mine) return;
     mine.program.take(sim);
     Object.assign(mine, { link: mine.program, next: 0, ms: null });
-    tell({ name, kind: mine.link.kind, hz: Math.round(1 / (mine.link.steps * dt)) });
+    tell({ name, kind: mine.link.kind, fetches: mine.link.fetches, hz: Math.round(1 / (mine.link.steps * dt)) });
   } catch (error) {
     if (own === mine) drop(error.message);
   }
@@ -143,12 +143,12 @@ async function runBench(seeds, about) {
   endBench();
   const mine = bench = { link: null };
   const { url } = own;
-  const kind = own.link && own.link.kind;
+  const { kind, fetches } = own.link || {};
   if (own.program) own.program.close();
   own = { url };  // start() connects anew
   if (sim) sim.free();
   sim = null;
-  const items = LeggedSimBench.plan({ seeds, own: kind === about, tasks: LeggedSimBench.TASKS_OF[about] });
+  const items = LeggedSimBench.plan({ seeds, own: about === 'fetching' || about === 'tidying' ? !!fetches : kind === about, tasks: LeggedSimBench.TASKS_OF[about] });
   try {
     for (const [index, item] of items.entries()) {
       postMessage({ type: 'bench', index, count: items.length, item: { task: item.task.name, own: item.own } });
@@ -188,7 +188,7 @@ function fail(error) {
   postMessage({ type: 'error', message: String(error.message || error) });
 }
 
-const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'setLooks', 'standUp', 'getUp', 'throwDown', 'goRound', 'addPlace'];
+const CALLS = ['drive', 'walkCourse', 'push', 'setFriction', 'setGait', 'setLooks', 'standUp', 'getUp', 'throwDown', 'goRound', 'addPlace', 'fetch', 'tidy'];
 onmessage = ({ data: m }) => {
   try {
     if (m.type === 'start') start(m.options, m.gait);
@@ -198,7 +198,8 @@ onmessage = ({ data: m }) => {
     else if (m.type === 'own' && m.url === null) drop();
     else if (m.type === 'own') connect(m.url);
     else if (m.type === 'call' && CALLS.includes(m.name) && sim) {
-      sim[m.name](...m.args);
+      const taken = sim[m.name](...m.args);
+      if (m.name === 'tidy' && !taken) postMessage({ type: 'no_room' });
       look();
       post();
     }

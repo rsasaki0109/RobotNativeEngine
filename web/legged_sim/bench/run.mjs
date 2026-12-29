@@ -1,7 +1,7 @@
-// Runs the evaluation of a gait or, with --nav, of a navigation (../bench.js) without a browser and
+// Runs the evaluation of a gait or, with --nav, of a navigation or, with --fetch, of fetching things, or with --tidy, of tidying up (../bench.js) without a browser and
 // prints its table.
 //
-//   node web/legged_sim/bench/run.mjs [--nav] [--own ws://localhost:8765] [--no-rne] [--seeds 1,2,3]
+//   node web/legged_sim/bench/run.mjs [--nav | --fetch | --tidy] [--own ws://localhost:8765] [--no-rne] [--seeds 1,2,3]
 //     [--only stairs-6,slope-16] [--jobs N] [--blind] [--out results.json]
 //
 // Needs web/legged_sim/pkg (build.sh) and Node.js 22 or newer. --own also evaluates the program
@@ -43,7 +43,7 @@ async function main() {
   try {
     args = parseArgs({
       options: {
-        own: { type: 'string' }, nav: { type: 'boolean' }, 'no-rne': { type: 'boolean' }, blind: { type: 'boolean' }, seeds: { type: 'string', default: '1,2,3' },
+        own: { type: 'string' }, nav: { type: 'boolean' }, fetch: { type: 'boolean' }, tidy: { type: 'boolean' }, 'no-rne': { type: 'boolean' }, blind: { type: 'boolean' }, seeds: { type: 'string', default: '1,2,3' },
         only: { type: 'string' }, jobs: { type: 'string' }, out: { type: 'string' },
       },
     }).values;
@@ -52,7 +52,7 @@ async function main() {
   }
   const seeds = args.seeds.split(',').map(Number);
   if (!seeds.every((s) => Number.isSafeInteger(s) && s >= 0)) usage('--seeds takes whole numbers, as 1,2,3');
-  const all = bench.TASKS_OF[args.nav ? 'navigation' : 'gait'];
+  const all = bench.TASKS_OF[args.tidy ? 'tidying' : args.fetch ? 'fetching' : args.nav ? 'navigation' : 'gait'];
   const names = args.only ? args.only.split(',') : all.map((x) => x.name);
   const unknown = names.find((n) => !all.some((x) => x.name === n));
   if (unknown !== undefined) usage(`no task "${unknown}"; there are ${all.map((x) => x.name).join(', ')}`);

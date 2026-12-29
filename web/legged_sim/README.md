@@ -5,7 +5,7 @@ A browser page, on Pages at
 Go2 on slopes, steps, stairs and bumps. It walks with RNE's feedback trot in
 RNE's own contact physics. You drive it, push it, change its gait and the
 ground, and see where it falls. In a house and on a field without walls it finds its own way with a LiDAR.
-Or your own program walks it or finds the way, from its sensors alone. Nothing is installed or downloaded at run time.
+With an arm on its back it fetches things from the floor. Or your own program walks it or finds the way, from its sensors alone. Nothing is installed or downloaded at run time.
 
 ## What runs
 
@@ -201,8 +201,8 @@ add to the round** off, a click sends it straight there instead. The page lists 
 
 In the house, it slides up to a metre or two while it falls, and its legs cannot tell how far. The gyro still tells how it turned. So it
 looks around for half a second and searches the pose around the place of the fall at which the walls fit its map
-best, takes the height from the flat ground there, and maps the nearest 1.5 m anew. After that it is as sure of its place
-as before the fall. It [gets up by itself](#getting-up); where it cannot, the simulator puts it on its feet where it lies, or up to 60 cm
+best. If none fits well, it searches whichever way it may face. It takes the height from the flat ground there, and maps the nearest
+1.5 m anew. After that it is as sure of its place as before the fall. It [gets up by itself](#getting-up); where it cannot, the simulator puts it on its feet where it lies, or up to 60 cm
 beside that if it lies against a wall or a box.
 
 Pushed over with 45 N·s up to four times on a round of three places, among three people, it got to all of them in 55 of 62
@@ -228,6 +228,40 @@ From the start to the far room upstairs with three people, as above:
 
 It touched nobody in any of these runs. In one that failed it fell at the top of the stairs. In the other it found
 no way on upstairs, went back to look for one, and gave up. People add little to the time it takes to compute.
+
+## Fetching things
+
+**Arm on its back** (`arm` in the options) puts an arm with five joints and a two-finger gripper on the robot, 1.46 kg together
+(`assets/robots/go2_description/go2_arm.rne.urdf`), and four things in the house, on the floor or [on low tables](#from-tables): a can (350 g, 11.5 cm high), a carton
+(200 g), a wooden block (60 g) and a jar (250 g). Click one, or the floor near it, and the robot fetches it (`sim/src/fetch.rs`):
+
+1. It walks to the place by its own navigation. It is told only the place clicked, not what lies there.
+2. The depth camera on its hand (`sim/src/camera.rs`: 96 × 72 pixels, 70° wide, five pictures a second, with 2 to 4 mm of noise up to a metre away) looks
+   for something that stands by itself on the floor within 60 cm of the place. If it sees nothing from there it turns once on the spot.
+3. It walks up until the thing is 43 cm ahead, looks at it from above and measures it: how wide, long and high it is, and how it is turned.
+4. The open hand goes over it and down, and the fingers close across the narrow side. If they close on nothing, it tries again, up to four times.
+5. It carries the thing upright before its chest, above what the LiDAR has to see, back to where it stood, or to any place (`fetchTo`).
+6. There it lowers the thing until the arm feels the floor under it, opens the fingers and takes the hand away.
+
+After a fall it gets up. If it still holds the thing it goes on, and if not it looks for it there. Where people block the way it waits
+four seconds and tries again. It says so when it finds nothing, when the thing is wider than 7 cm, when it finds no way, and when it gives up.
+
+The physics is one solve for the robot and what it touches (`rne_locomotion`'s `QuadrupedTerrainSim::add_thing`). The fingers press with 25 N each, and only
+friction holds the thing: it can slip, swing or fall. The weight in the hand acts on the walk. The LiDAR sees the things too, and does not see through the arm.
+
+Told a place up to 28 cm from the thing, one thing in each run, 80 runs each. It succeeds when the thing stands upright within
+20 cm of where it was to go:
+
+| House | Fetched | Mean time there and back |
+| --- | --- | --- |
+| Stairs of 6 cm | 79/80 | 57 s |
+| Stairs of 12 cm | 80/80 | 68 s |
+| Stairs of 6 cm, three people | 79/80 | 67 s |
+
+In the two that failed it brought the thing to the place, but a can stood askew in the hand and fell over, and a block came down on another side.
+While it carries something the simulation runs about as fast as while it only walks. Without the arm every run is as it was before there was one.
+
+Your own gait can walk with the arm on its back, which then stays folded. Your own navigation can [fetch things too](#fetching-with-your-own-program).
 
 ## Your own gait
 
@@ -270,6 +304,49 @@ built-in gait walks it (`sim/src/own_nav.rs`):
 The [protocol and an example](../bridge/README.md#your-own-navigation-on-legs) are in
 `web/bridge`. The example, `lidar_nav.py`, is about 630 lines of numpy: it matches the walls as Hector
 SLAM does, maps the ground's height, tells people by how their points move, plans with A*, and finds itself on its map after a fall.
+
+### From tables
+
+**Things on low tables** (`tables` in the options) puts each of the four things on a table 25, 30, 35 or 40 cm high, 6 to 14 cm from an edge that the
+robot can walk up to. The robot is told as little as before: the place, up to 28 cm off, and nothing of a table. It finds that out:
+
+- **Whether there is one**, from its own map of the ground: around the place that is higher than the floor beside it. How high exactly the
+  camera tells, for the map blurs the edges.
+- **From where to take it.** The hand reaches a thing 43 to 58 cm ahead of the body's middle, and head and legs need floor to stand on. On the
+  map it looks for the nearest place and direction with room for the body, and with a last bit of 10 to 25 cm straight ahead. Floor that it has not
+  seen costs extra, since there may be more of the table. It goes there by navigation, and decides anew once it sees the thing or more of the table.
+- **How to hold it.** Far out the arm does not reach straight down. The hand then keeps one slant from the grasp until the thing stands on the floor, and
+  closes level from its sides on what is round, which would turn between slanted fingers.
+- **Away from there** it first walks straight back, and draws the arm in slowly.
+- If the thing is not on the table, it looks for it on the floor around: it may have fallen off.
+
+In the [evaluation](#evaluate-fetching) it brought the thing in 36 of 36 runs with tables, and all 40 when [tidying up](#evaluate-tidying-up) from them.
+It sets things down where it takes the place to be: now and then its position is off by 20 cm after a long way, and then so are they.
+
+### Tidying up
+
+**Tidy it all up…**, then a click on open floor, brings all the things there into a row (`sim/src/tidy.rs`):
+
+- **It is told** where each thing stands to the nearest 25 cm, where the row goes and which way to face as it puts things down. The row may shift
+  by up to 50 cm to where the floor is level and free, before it and for the robot behind it. Without such a place the page says so.
+- **One after the other**, those nearest to the row first, since beside the row it has no room to turn. What fails it tries once more, after the others.
+- **If it falls** with something in the hand, it turns round once to find its place on the map again, and then looks for the thing up to 1.6 m
+  around itself.
+- **It keeps off** what it has put down and where the others are said to stand: ground near them costs navigation extra. The LiDAR does not
+  tell such small things from the ground.
+- **To its place in the row** it comes from straight behind, 95 cm away, and turns there and not beside the others. They stand 28 cm apart.
+
+### Fetching with your own program
+
+One that takes the task `"fetch"` as well as `"goto"` gets, with the arm on, the clicks on things:
+
+- **It gets** also the place told and the place to bring the thing to, the picture of the hand's depth camera five times a second as points,
+  and the arm's joints, where the hand is and is sent, and how wide the fingers stand open. It is never sent what the thing is, where it really stands, or
+  whether the fingers hold it.
+- **It answers** also with a place for the hand or the five joint angles, and opens or closes the fingers. The hand keeps to a place while the body sways.
+
+The [protocol and a start](../bridge/README.md#fetching-things-on-legs) are in `web/bridge`. The example, `fetch_nav.py`, is about 630 lines of numpy on
+top of `lidar_nav.py`. It gets tidying up as one fetch after the other, and is told of the row.
 
 ## Evaluate a gait
 
@@ -390,11 +467,80 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 | field-14 | 3/5 · 38.7 s · 0.26 m · 0.11 m | 4/5 · 47.0 s · 0.15 m · 0.03 m |
 | field-20 | 1/5 · 44.2 s · 0.44 m · 0.20 m | 5/5 · 56.5 s · 0.19 m · 0.04 m |
 | field-fast | 3/5 · 23.8 s · 0.24 m · 0.10 m | 5/5 · 42.2 s · 0.15 m · 0.03 m |
-| pushed-field | 3/5 · 102.3 s · 0.26 m · 0.14 m | 4/5 · 104.0 s · 0.24 m · 0.28 m |
-| **All** | 95/105 · 58.1 s · 0.21 m · 0.09 m | 103/105 · 60.3 s · 0.22 m · 0.07 m |
+| pushed-field | 3/5 · 97.4 s · 0.29 m · 0.16 m | 4/5 · 104.0 s · 0.24 m · 0.28 m |
+| **All** | 95/105 · 57.9 s · 0.21 m · 0.09 m | 103/105 · 60.3 s · 0.22 m · 0.07 m |
 
 In the house there is little between the two. On the field the example falls on the steep sides, as it goes by walls and does not mind a slope: one to improve on. RNE
 fell once, on the bank, and once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 52 of 52 other runs with people.
+
+## Evaluate fetching
+
+Sixteen tasks in the house with the arm, chosen on the page under **Evaluation**, or
+
+```bash
+node web/legged_sim/bench/run.mjs --fetch --own ws://localhost:8765 --out results.json
+```
+
+It fetches the can, the carton, the block and the jar, two of them also with stairs of 12 cm, two with three people walking around, and
+the can once pushed over with 45 N·s about 8 s after the start. In `nothing` there is nothing at the place. In the six with `table` the things stand [on tables](#from-tables), one of them
+in a house with stairs of 12 cm, one with people and one pushed over. The seed says where the things stand, how far the place told is from them (up to 20 cm
+along x and y each), and where it starts.
+
+- **Success:** the thing stands upright within 20 cm of where it was to go, a second after the program said it was done, and the hand has let go of
+  it. It has 70 s and six times what the straight way there would need, and 20 s more for a push. In `nothing` it has to say that it
+  gives up.
+- **Time** from the click to the end, **distance** of the thing from where it was to go, and the mean **error of its position** are means over the successful
+  runs with a thing.
+
+`--seeds 1,2,3,4,5,6`:
+
+| Task | fetch_nav.py | RNE |
+| --- | --- | --- |
+| can | 6/6 · 61.6 s · 0.02 m · 0.05 m | 6/6 · 62.0 s · 0.04 m · 0.06 m |
+| carton | 6/6 · 57.0 s · 0.02 m · 0.05 m | 6/6 · 57.4 s · 0.04 m · 0.03 m |
+| block | 6/6 · 49.7 s · 0.02 m · 0.05 m | 6/6 · 49.8 s · 0.03 m · 0.03 m |
+| jar | 6/6 · 59.2 s · 0.03 m · 0.05 m | 6/6 · 58.7 s · 0.04 m · 0.05 m |
+| can-12 | 5/6 · 68.8 s · 0.03 m · 0.05 m | 6/6 · 73.7 s · 0.06 m · 0.05 m |
+| block-12 | 6/6 · 55.6 s · 0.02 m · 0.05 m | 6/6 · 58.5 s · 0.04 m · 0.04 m |
+| people-carton | 6/6 · 64.8 s · 0.02 m · 0.05 m | 5/6 · 68.5 s · 0.04 m · 0.04 m |
+| people-jar | 6/6 · 69.7 s · 0.02 m · 0.05 m | 6/6 · 70.6 s · 0.03 m · 0.05 m |
+| pushed-can | 6/6 · 73.2 s · 0.02 m · 0.05 m | 6/6 · 72.1 s · 0.10 m · 0.12 m |
+| nothing | 6/6 · – · – · – | 6/6 · – · – · – |
+| table-can | 6/6 · 55.5 s · 0.02 m · 0.05 m | 6/6 · 55.2 s · 0.05 m · 0.04 m |
+| table-carton | 6/6 · 68.8 s · 0.03 m · 0.05 m | 6/6 · 66.5 s · 0.04 m · 0.04 m |
+| table-block-12 | 6/6 · 50.4 s · 0.03 m · 0.04 m | 6/6 · 52.3 s · 0.03 m · 0.02 m |
+| table-jar | 6/6 · 47.4 s · 0.02 m · 0.04 m | 6/6 · 45.3 s · 0.04 m · 0.03 m |
+| people-table-block | 6/6 · 55.1 s · 0.03 m · 0.04 m | 6/6 · 53.1 s · 0.04 m · 0.04 m |
+| pushed-table-jar | 6/6 · 57.1 s · 0.03 m · 0.04 m | 6/6 · 56.9 s · 0.04 m · 0.10 m |
+| **All** | 95/96 · 59.5 s · 0.02 m · 0.05 m | 95/96 · 59.9 s · 0.04 m · 0.05 m |
+
+There is little between the two. `fetch_nav.py` failed once: the can hung askew in the hand and fell over as it was let go of. RNE brought the carton and walked into someone on the way.
+
+## Evaluate tidying up
+
+Six tasks: all four things into a row near the start, in the usual house, with stairs of 12 cm, with three people walking around, and pushed over twice; and from
+[tables](#from-tables), alone and with three people.
+
+```bash
+node web/legged_sim/bench/run.mjs --tidy --own ws://localhost:8765 --out results.json
+```
+
+It is told places up to 20 cm off along x and y. A run succeeds when all four stand within 20 cm of their places in the row, let go of, and no one was
+touched. In `pushed-tidy` they may lie there: the arm cannot stand up again what fell over with the robot. For each thing it has 70 s and six times what the straight way there would need, and 20 s more for each push. The table also counts the things that stand
+in the row. `--seeds 1,2,3,4,5`:
+
+| Task | fetch_nav.py | RNE |
+| --- | --- | --- |
+| tidy | 5/5 · 250.9 s · 0.03 m · 0.07 m · 20/20 things | 5/5 · 250.6 s · 0.05 m · 0.09 m · 20/20 things |
+| tidy-12 | 5/5 · 276.8 s · 0.03 m · 0.06 m · 20/20 things | 4/5 · 277.9 s · 0.04 m · 0.07 m · 19/20 things |
+| people-tidy | 5/5 · 292.5 s · 0.03 m · 0.07 m · 20/20 things | 5/5 · 291.8 s · 0.04 m · 0.10 m · 20/20 things |
+| pushed-tidy | 5/5 · 272.5 s · 0.03 m · 0.05 m · 20/20 things | 5/5 · 283.9 s · 0.04 m · 0.12 m · 20/20 things |
+| table-tidy | 4/5 · 243.3 s · 0.04 m · 0.05 m · 19/20 things | 5/5 · 237.1 s · 0.04 m · 0.06 m · 20/20 things |
+| people-table-tidy | 5/5 · 268.1 s · 0.04 m · 0.05 m · 20/20 things | 5/5 · 254.9 s · 0.04 m · 0.09 m · 20/20 things |
+| **All** | 29/30 · 268.2 s · 0.03 m · 0.06 m · 119/120 things | 29/30 · 265.6 s · 0.04 m · 0.09 m · 119/120 things |
+
+Successes, time, distance of the things from their places, error of the robot's position, and things in the row. RNE's one failure: a
+can fell over as the fingers let go of it. So did a jar from a table for `fetch_nav.py`, which put up all 20 with seeds 6 to 10.
 
 ## Limits
 
@@ -404,6 +550,7 @@ fell once, on the bank, and once found no way on after it had been pushed over. 
 - A foot feels a riser only once its centre is over it, a limit of
   `rne_locomotion`'s sphere contacts.
 - The body touches the ground at points and spheres on its collision shapes.
+- The arm does not touch the robot, walls or people, only the ground and the things. The things do not touch each other.
 - The robot does not touch itself. While it falls, and as it folds its legs after that, they may pass through each other.
 - After a fall it looks for itself within 2 m of where it fell, or 3 m where there are no walls. Moved further, it would not find itself.
 - Navigation expects walls above everything it walks on, or ground that is not flat: on a flat field without anything on it only the odometry is left. People walk in the house only. It takes someone who has not moved since it

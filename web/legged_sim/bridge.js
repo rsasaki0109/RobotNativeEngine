@@ -48,11 +48,25 @@
     ],
   };
 
+  const angle = [Number.isFinite, 'a finite number (rad)'];
+  // One that takes the task "fetch" also moves the arm.
+  ANSWERS.fetching = [
+    ...ANSWERS.navigation,
+    ['arm', (v) => numbers(v, 5), 'five finite numbers (rad)'],
+    ['hand', (v) => numbers(v, 3), 'three finite numbers (m)'],
+    ['pitch', ...angle], ['closing', ...angle],
+    ['gripper', (v) => ['open', 'close'].includes(v), 'one of open, close'],
+    ['note', ...text],
+  ];
+  const ARM_KEYS = ['arm', 'hand', 'pitch', 'closing', 'gripper'];
+
   /** The answer to frame `seq` with its types checked, as ownReply() or ownNavReply() takes it. */
-  function readReply(m, seq, kind = 'gait') {
+  function readReply(m, seq, kind = 'gait', fetches = false) {
     if (m.seq !== seq) throw new Error(`the ${kind} answered frame ${m.seq}, not ${seq}`);
     const out = {};
-    for (const [key, ok, what] of ANSWERS[kind]) {
+    const moves = kind === 'navigation' && !fetches && ARM_KEYS.find((key) => m[key] !== undefined && m[key] !== null);
+    if (moves) throw new Error(`the navigation's answer has ${moves}, but its tasks have no "fetch"`);
+    for (const [key, ok, what] of ANSWERS[fetches ? 'fetching' : kind]) {
       if (m[key] === undefined || m[key] === null) continue;
       if (!ok(m[key])) throw new Error(`the ${kind}'s ${key} is not ${what}`);
       out[key] = m[key];
@@ -67,11 +81,12 @@
       this.seq = 0;
       this.steps = 0;  // physics steps between two frames
       this.kind = null;  // 'gait' or 'navigation', once it has said so
+      this.fetches = false;  // a navigation that also takes the task "fetch"
       this.getsUp = false;  // a gait that also gets the robot up after a fall
     }
 
     /** Connects; `info` is LeggedSim.ownInfo(), parsed. Resolves to the program's name. A program that
-     *  takes the task "goto" navigates, one without tasks is a gait. */
+     *  takes the task "goto" navigates, and fetches if it takes "fetch" too; one without tasks is a gait. */
     async start(info) {
       await this.client.start(info);
       const { tasks, rate_hz: asked, gets_up: getsUp } = this.client.ready;
@@ -79,6 +94,7 @@
       if (tasks) {
         if (!Array.isArray(tasks) || !tasks.includes('goto')) refuse('the program takes none of the tasks here: "goto"');
         this.kind = 'navigation';
+        this.fetches = tasks.includes('fetch');
         this.steps = info.navigation.steps;
       } else {
         const rate = asked ?? info.default_rate_hz;
@@ -93,7 +109,7 @@
     /** Gives `sim`, a LeggedSim, into the program's hands. */
     take(sim) {
       if (this.kind === 'gait') sim.setOwn(true, this.getsUp);
-      else if (!sim.setOwnNav(true)) throw new Error('this program navigates, and only the house and the field are to be navigated: choose one of those courses');
+      else if (!sim.setOwnNav(true, this.fetches)) throw new Error('this program navigates, and only the house and the field are to be navigated: choose one of those courses');
     }
 
     /** Asks the program once about `sim` and passes on its answer. Resolves to whether it was asked:
@@ -106,7 +122,7 @@
       const arrays = sim.ownArrays();
       const m = await this.client.frame(encodeFrame({ seq, timeS, frame, imu: sim.ownImu(), arrays }));
       if (this.client.failed) throw this.client.failed;  // closed meanwhile: `sim` may be gone
-      const reply = JSON.stringify(readReply(m, seq, this.kind));
+      const reply = JSON.stringify(readReply(m, seq, this.kind, this.fetches));
       if (navigates) sim.ownNavReply(reply);
       else sim.ownReply(reply);
       return true;

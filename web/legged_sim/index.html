@@ -108,7 +108,7 @@
     <button id="lang" class="lang" type="button">日本語</button>
   </div>
   <p class="lede" data-i18n="lede">A Unitree Go2 on slopes, steps and bumps, in RNE's own contact physics. Its built-in trot
-    walks it with motor torques alone, and falls when the ground gets too hard. In the house and on the field it finds its own way.</p>
+    walks it with motor torques alone, and falls when the ground gets too hard. In the house and on the field it finds its own way, and with an arm on its back it fetches things in the house.</p>
 
   <h2 data-i18n="h-course">Course</h2>
   <div class="row"><label for="course" data-i18n="course">Ground</label><select id="course"></select></div>
@@ -118,6 +118,8 @@
     <input type="range" id="seed" min="1" max="20" step="1" value="1"></div>
   <div class="row" id="people-row"><label for="people" data-i18n="people">People walking around</label><select id="people">
     <option>0</option><option>1</option><option>2</option><option>3</option></select></div>
+  <div class="row"><label for="arm" data-i18n="arm">Arm on its back</label><input type="checkbox" id="arm"></div>
+  <div class="row" id="tables-row"><label for="tables" data-i18n="tables">Things on low tables</label><input type="checkbox" id="tables"></div>
   <div class="row"><label for="friction" data-i18n="friction">Grip (friction)</label><output id="friction-out"></output>
     <input type="range" id="friction" min="0.05" max="1.2" step="0.05" value="0.8"></div>
   <div class="buttons">
@@ -132,6 +134,14 @@
     <p class="hint" data-i18n="nav-hint">Click the floor or the map to send it there, and other places in turn for a round. It leaves out a place it finds no way to, and after a fall it gets up, finds itself on its map and goes on. It finds the way from its LiDAR, legs and IMU alone,
       mapping as it goes: over steps up to 11 cm, around anything higher. With stairs of 12 cm it looks for the ramp.
     It tells people walking around by how the LiDAR's points move, and goes around them or waits.</p>
+    <div id="fetching" hidden>
+      <div class="buttons"><button type="button" id="fetches" class="on" aria-pressed="true" data-i18n="fetches">Clicks fetch things</button>
+        <button type="button" id="tidy" aria-pressed="false" data-i18n="tidy">Tidy it all up…</button></div>
+      <p class="hint" data-i18n="fetch-hint">Click a thing on the floor or on a table, or near it. The robot walks there, finds the thing with the depth camera on its hand,
+        measures it, picks it up and puts it down where it stood when you clicked. It is told only the place you clicked, not what lies there, nor whether on the floor or on a table. Orange points: what the camera sees.</p>
+      <p class="hint" data-i18n="tidy-hint">Tidy it all up…, then a click on open floor: it brings all the things there, one after the other, and puts them in a row. It is told where each stands to the nearest 25 cm. What fails it tries once more.</p>
+      <p class="job" id="fetch-state" aria-live="polite"></p>
+    </div>
     <canvas id="map" class="chart"></canvas>
     <div class="legend">
       <span><i style="background:#8fa3ad"></i><span data-i18n="l-floor">Ground, brighter the higher</span></span>
@@ -186,11 +196,12 @@
   <p class="job" id="own-state" aria-live="polite"></p>
   <p class="hint"><span data-i18n="own-hint">A program on your machine takes the place of the built-in gait or navigation. A gait gets
     the joints, the IMU and the feet's forces up to 500 times a second, and up to 20 times a map of the heights around its feet, made
-    from the LiDAR. It commands the 12 motors. A navigation, for the house and the field, gets the joints, the IMU and the feet's forces, the LiDAR's points and the goal every 0.1 s and tells the built-in gait how to walk. Neither is sent the true
-    position or speed. To try it, save the first and one of the others in one folder and run that one (it needs numpy):</span>
+    from the LiDAR. It commands the 12 motors. A navigation, for the house and the field, gets the joints, the IMU and the feet's forces, the LiDAR's points and the goal every 0.1 s and tells the built-in gait how to walk. With the arm on, it can also get the pictures of the depth camera on the hand, move the arm and fetch things. Neither is sent the true
+    position or speed. To try it, save the first and one of the others in one folder and run that one (it needs numpy; fetch_nav.py needs lidar_nav.py too):</span>
     <a href="bridge/rne_bridge.py" download>rne_bridge.py</a>,
     <a href="bridge/trot_gait.py" download>trot_gait.py</a>,
-    <a href="bridge/lidar_nav.py" download>lidar_nav.py</a> ·
+    <a href="bridge/lidar_nav.py" download>lidar_nav.py</a>,
+    <a href="bridge/fetch_nav.py" download>fetch_nav.py</a> ·
     <a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md#your-own-gait" data-i18n="own-protocol">Protocol</a></p>
 
   <h2 data-i18n="h-bench">Evaluation</h2>
@@ -198,6 +209,8 @@
     <select id="bench-about">
       <option value="gait" data-i18n="ba-gait">Gait (24)</option>
       <option value="navigation" data-i18n="ba-navigation">Navigation (21)</option>
+      <option value="fetching" data-i18n="ba-fetching">Fetching things (16)</option>
+      <option value="tidying" data-i18n="ba-tidying">Tidying up (6)</option>
     </select></div>
   <div class="row"><label for="bench-runs" data-i18n="bench-runs">Runs of each task</label>
     <select id="bench-runs"><option>1</option><option>3</option><option>5</option></select></div>
@@ -217,6 +230,13 @@
     and back, with three people walking around, to a place that cannot be reached, and on a round through three places: alone, among people, and pushed over twice. Five on the field: over a bank and through a gully with gentle ways of 8 to 20°, fast, and there and back, pushed over twice. With your own navigation connected, it and RNE's do the same ones, both on
     the built-in gait. One succeeds when it says it has arrived within 50 cm of the goal, in time, without a fall (but for those pushed over) and
     without touching anyone; for the place out of reach, when it gives up. Navigating takes 5 to 30 s for each run.</p>
+  <p class="hint" id="hint-fetching" data-i18n="fetch-bench-hint" hidden>Sixteen tasks in the house, with the arm: to fetch a can, a carton, a block and a jar, some with stairs of 12 cm, with three people walking
+    around or pushed over on the way, and one where there is nothing, and it has to say so. In six the thing stands on a table 25 to 40 cm high. It is told a place up to 20 cm off along both x and y. One succeeds when the thing stands within 20 cm of where it was to go, in time and let go of.
+    With your own program connected, if it takes the task "fetch", it and RNE do the same ones. Each run takes 5 to 30 s.</p>
+
+  <p class="hint" id="hint-tidying" data-i18n="tidy-bench-hint" hidden>Six tasks in the house, with the arm: to bring all four things into a row near the start, in the usual house, with stairs of 12 cm,
+    with three people walking around, and pushed over twice; in two they stand on tables. It is told places up to 20 cm off along both x and y. One succeeds when all four stand within 20 cm of their places in the row, in time; what fell over with the robot may lie there.
+    With your own program connected, if it takes the task "fetch", it and RNE do the same ones. Each run takes half a minute or so.</p>
 
   <h2 data-i18n="h-speed">Speed</h2>
   <canvas id="speeds" class="chart"></canvas>

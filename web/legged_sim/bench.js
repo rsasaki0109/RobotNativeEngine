@@ -95,7 +95,48 @@
     { name: 'field-fast', course: 'field', level: 14, speed: 1, goals: [ACROSS] },
     { name: 'pushed-field', course: 'field', level: 14, speed: 0.5, goals: [ACROSS, [-8.0, 0.0]], round: true, pushes: [12, 57] },
   ];
-  const TASKS_OF = { gait: TASKS, navigation: NAV_TASKS };
+  /** What was fetched stands so near to where it was to go, in metres, and no more than this off upright (the cosine). */
+  const PUT = { nearM: 0.2, upright: 0.95 };
+  /** Fetching: on top of the time for a goal, there and back, so long to find it, take it and put it down; and how far
+   *  the place told is from the thing at most, along x and y. */
+  const FETCH = { moreS: 40, offM: 0.2 };
+  /** It has let go of it for so long before it is looked at, in seconds. */
+  const SETTLES_S = 1;
+  /** Where nothing stands. */
+  const EMPTY_PLACE = [-6.0, 2.0];
+  // In the house, with the arm: fetches a thing to where it stands at the start. The seed says where the things are, and how
+  // far from it the place told is. nothing: there is none, and it has to say so. tables: they stand on low tables, not on the floor.
+  const FETCH_TASKS = [
+    { name: 'can', course: 'house', level: 6, speed: 0.5, fetch: 'can' },
+    { name: 'carton', course: 'house', level: 6, speed: 0.5, fetch: 'carton' },
+    { name: 'block', course: 'house', level: 6, speed: 0.5, fetch: 'block' },
+    { name: 'jar', course: 'house', level: 6, speed: 0.5, fetch: 'jar' },
+    { name: 'can-12', course: 'house', level: 12, speed: 0.5, fetch: 'can' },
+    { name: 'block-12', course: 'house', level: 12, speed: 0.5, fetch: 'block' },
+    { name: 'people-carton', course: 'house', level: 6, speed: 0.5, people: 3, fetch: 'carton' },
+    { name: 'people-jar', course: 'house', level: 6, speed: 0.5, people: 3, fetch: 'jar' },
+    { name: 'pushed-can', course: 'house', level: 6, speed: 0.5, fetch: 'can', pushes: [8] },
+    { name: 'nothing', course: 'house', level: 6, speed: 0.5, fetch: null, nowhere: true },
+    { name: 'table-can', course: 'house', level: 6, speed: 0.5, tables: true, fetch: 'can' },
+    { name: 'table-carton', course: 'house', level: 6, speed: 0.5, tables: true, fetch: 'carton' },
+    { name: 'table-block-12', course: 'house', level: 12, speed: 0.5, tables: true, fetch: 'block' },
+    { name: 'table-jar', course: 'house', level: 6, speed: 0.5, tables: true, fetch: 'jar' },
+    { name: 'people-table-block', course: 'house', level: 6, speed: 0.5, people: 3, tables: true, fetch: 'block' },
+    { name: 'pushed-table-jar', course: 'house', level: 6, speed: 0.5, tables: true, fetch: 'jar', pushes: [8] },
+  ];
+  // In the house, with the arm: brings all four things into a row near where it starts, told roughly where each stands. With
+  // `pushes` it is pushed over at those times; what falls over with it cannot be stood up again, and may be `lying` in the row.
+  const TIDY_TASKS = [
+    { name: 'tidy', course: 'house', level: 6, speed: 0.5, tidy: [-7.0, 0.0] },
+    { name: 'tidy-12', course: 'house', level: 12, speed: 0.5, tidy: [-7.0, 0.0] },
+    { name: 'people-tidy', course: 'house', level: 6, speed: 0.5, people: 3, tidy: [-7.0, 0.0] },
+    { name: 'pushed-tidy', course: 'house', level: 6, speed: 0.5, tidy: [-7.0, 0.0], pushes: [20, 90], lying: true },
+    { name: 'table-tidy', course: 'house', level: 6, speed: 0.5, tables: true, tidy: [-7.0, 0.0] },
+    { name: 'people-table-tidy', course: 'house', level: 6, speed: 0.5, people: 3, tables: true, tidy: [-7.0, 0.0] },
+  ];
+  const TASKS_OF = { gait: TASKS, navigation: NAV_TASKS, fetching: FETCH_TASKS, tidying: TIDY_TASKS };
+  /** Whether it needs the arm. */
+  const carries = (task) => task.fetch !== undefined || task.tidy !== undefined;
 
   /** What a seed changes besides the bumps, the boxes in the house, the falls and the sensors' noise: the start, and when pushes come. */
   function vary(seed) {
@@ -107,7 +148,7 @@
       return ((x ^ (x >>> 14)) >>> 0) / 2 ** 32;
     };
     const within = (most) => (2 * next() - 1) * most;
-    return { start: [within(0.3), within(0.2), within(0.05)], pushDelayS: PUSH_LATER_S * next() };
+    return { start: [within(0.3), within(0.2), within(0.05)], pushDelayS: PUSH_LATER_S * next(), told: Array.from({ length: 8 }, () => within(FETCH.offM)) };
   }
 
   /** Where a course starts, along it. */
@@ -117,7 +158,7 @@
     return [along + (task.at === undefined ? 0 : task.at - START_M), ...rest];
   };
   const optionsOf = ({ task, seed }) => ({
-    course: task.course || 'flat', level: task.level || 0, friction: task.friction || FULL_FRICTION, seed, start: startOf(task, seed), people: task.people || 0,
+    course: task.course || 'flat', level: task.level || 0, friction: task.friction || FULL_FRICTION, seed, start: startOf(task, seed), people: task.people || 0, arm: carries(task), tables: !!task.tables,
   });
 
   /**
@@ -144,7 +185,7 @@
         sim.step(n);
         untilAsked -= n;
         status = JSON.parse(sim.status());
-        if (status.phase === 'left' || (status.phase !== 'up' && !task.round && !task.throws)) outcome = status.phase;
+        if (status.phase === 'left' || (status.phase !== 'up' && !task.round && !task.throws && !carries(task))) outcome = status.phase;
         else if (status.finished_s !== null) outcome = 'finished';
         if (status.nav && status.nav.error_m !== null) offs.push(status.nav.error_m);
         if (tick && (await tick(status)) === false) stopped = true;
@@ -155,6 +196,19 @@
     const took = [];  // seconds, each time
     let missed = null;  // furthest from a goal at the end, by the truth
     const offs = [];  // of the position it believes in
+    let tookS = null;  // to fetch
+    let stand = null;  // of the things to tidy up, as many
+    const things = carries(task) ? JSON.parse(sim.things()) : [];
+    const place = (i) => [...sim.thingPoses().slice(7 * i, 7 * i + 7)];
+    /** Whether thing `i` stands on the floor as it did, how far from `to`. */
+    const stood = (i, to) => {
+      const [x, y, , qx, qy, qz, qw] = place(i);
+      const { half_m: half } = things[i];
+      // How much each of its axes points up. A cube stands on any side.
+      const up = [2 * (qx * qz - qy * qw), 2 * (qy * qz + qx * qw), 1 - 2 * (qx * qx + qy * qy)].map(Math.abs);
+      const cube = half && half.every((v) => v === half[0]);
+      return { offM: Math.hypot(x - to[0], y - to[1]), stands: (cube ? Math.max(...up) : up[2]) > PUT.upright && status.arm.holds !== i };
+    };
     try {
       await go(WARM_UP_S);
       sim.beginTally();
@@ -189,6 +243,60 @@
               took.push(s);
             }
           }
+        }
+      } else if (task.fetch !== undefined) {
+        const index = things.findIndex((thing) => thing.name === task.fetch);
+        const { told, pushDelayS } = vary(seed);
+        const near = index < 0 ? EMPTY_PLACE : place(index).slice(0, 2).map((v, i) => v + told[i]);
+        const pushes = task.pushes || [];
+        const away = Math.hypot(near[0] - status.position_m[0], near[1] - status.position_m[1]);
+        const most = GOAL_TIME.fixedS + FETCH.moreS + (2 * GOAL_TIME.straight * away) / task.speed + pushes.length * TOPPLE.moreS;
+        if (!sim.fetch(...near, task.speed)) throw new Error('it cannot fetch');
+        status = JSON.parse(sim.status());
+        const over = () => status.arm.fetch.outcome !== null;
+        for (const atS of pushes) {
+          await go(from + atS + (pushDelayS / PUSH_LATER_S) * TOPPLE.laterS, over);
+          if (outcome === null && !stopped) sim.push(0, TOPPLE.push);
+        }
+        await go(from + most, over);
+        if (outcome === null && !stopped) {
+          const { outcome: how, to_m: to, took_s: s } = status.arm.fetch;
+          tookS = s;
+          if (how === null) outcome = 'timeout';
+          else if (how !== 'brought') outcome = how === 'fell' ? 'fallen' : 'gave_up';
+          reason = how === 'gave_up' ? (status.nav.reason || '') : how && how !== 'brought' ? how : '';
+          if (index >= 0) {
+            if (outcome === null) await go(status.time_s + SETTLES_S);
+            const { offM, stands } = stood(index, to);
+            missed = offM;
+            if (outcome === null) outcome = missed > PUT.nearM ? 'elsewhere' : stands ? 'finished' : 'dropped';
+          } else if (outcome === null) outcome = 'finished';
+        }
+      } else if (task.tidy) {
+        const { told, pushDelayS } = vary(seed);
+        const near = things.map((_, i) => place(i).slice(0, 2).map((v, k) => v + told[2 * i + k]));
+        const pushes = task.pushes || [];
+        let most = pushes.length * TOPPLE.moreS;
+        for (const at of near) most += GOAL_TIME.fixedS + FETCH.moreS + (2 * GOAL_TIME.straight * Math.hypot(at[0] - task.tidy[0], at[1] - task.tidy[1])) / task.speed;
+        if (!sim.tidy(Float64Array.from(near.flat()), ...task.tidy, task.speed)) throw new Error('it cannot tidy up');
+        status = JSON.parse(sim.status());
+        const over = () => status.tidy.took_s !== null;
+        for (const [i, atS] of pushes.entries()) {
+          await go(from + atS + (pushDelayS / PUSH_LATER_S) * TOPPLE.laterS, over);
+          if (outcome === null && !stopped) sim.push(0, i % 2 ? -TOPPLE.push : TOPPLE.push);
+        }
+        await go(from + most, over);
+        if (!stopped) {
+          tookS = status.tidy.took_s;
+          if (outcome === null && !over()) outcome = 'timeout';
+          if (outcome === null) await go(status.time_s + SETTLES_S);
+          const { jobs } = status.tidy;
+          const ends = jobs.map(({ to_m: to }, i) => stood(i, to));
+          const good = ends.filter(({ offM, stands }) => offM <= PUT.nearM && (stands || (task.lying && status.arm.holds === null)));
+          stand = good.length;
+          missed = good.length ? good.reduce((sum, { offM }) => sum + offM, 0) / good.length : null;
+          reason = jobs.map((job, i) => (good.includes(ends[i]) ? '' : `${things[i].name}: ${job.outcome === 'brought' ? (ends[i].offM > PUT.nearM ? 'elsewhere' : 'toppled') : job.outcome || '-'}`)).filter(Boolean).join(', ');
+          if (outcome === null) outcome = stand === things.length ? 'finished' : 'some_missing';
         }
       } else if (task.round) {
         const pushes = task.pushes || [];
@@ -266,7 +374,9 @@
     else success = outcome === (task.nowhere ? 'gave_up' : 'finished') && bumps === 0;
     return {
       task: task.name, seed, gait: link ? 'own' : 'rne', success, outcome, reason, withstood_n_s: withstood, got_up: gotUp, get_up_s: took.length ? took.reduce((a, b) => a + b, 0) / took.length : null, along_m: status.position_m[0], ...tally,
-      ...(task.goals && { person_bumps: bumps, falls: status.falls, placed: status.placed, goal_error_m: missed, position_error_m: offs.length ? offs.reduce((a, b) => a + b, 0) / offs.length : null }),
+      ...(tookS !== null && { time_s: tookS }),
+      ...(stand !== null && { things: things.length, things_stand: stand }),
+      ...((task.goals || carries(task)) && { person_bumps: bumps, falls: status.falls, placed: status.placed, goal_error_m: missed, position_error_m: offs.length ? offs.reduce((a, b) => a + b, 0) / offs.length : null }),
     };
   }
 
@@ -296,8 +406,10 @@
         link = new bridge.BridgeProgram(url, WebSocketImpl);
         if (onLink) onLink(link);
         await link.start(JSON.parse(sim.ownInfo()));
-        const wanted = item.task.goals ? 'navigation' : 'gait';
+        const fetches = carries(item.task);
+        const wanted = item.task.goals || fetches ? 'navigation' : 'gait';
         if (link.kind !== wanted) throw new Error(`the program is a ${link.kind}, and these tasks are for a ${wanted}`);
+        if (fetches && !link.fetches) throw new Error('the program does not take the task "fetch"');
       }
       const result = await walk({ sim, task: item.task, seed: item.seed, link, tick });
       return result && { ...result, name: link ? link.client.name : 'RNE' };
@@ -313,6 +425,8 @@
     return values.length ? values.reduce((n, v) => n + v, 0) / values.length : null;
   };
 
+  const sum = (rows, key) => rows.reduce((n, r) => n + (r[key] ?? 0), 0);
+
   /**
    * What `results` come to for one side ('own' or 'rne'), over all runs or one task's. The speed
    * error and the cost are means over the successful runs without pushes, the push withstood over
@@ -327,6 +441,7 @@
     return {
       runs: runs.length, successes: runs.filter((r) => r.success).length,
       speed_error_m_s: mean(good, 'speed_error_m_s'), cost: mean(good, 'cost'), withstood_n_s: mean(pushed, 'withstood_n_s'), get_up_s: mean(runs, 'get_up_s'),
+      things: sum(runs, 'things'), things_stand: sum(runs, 'things_stand'),
       time_s: mean(there, 'time_s'), goal_error_m: mean(there, 'goal_error_m'), position_error_m: mean(there, 'position_error_m'),
     };
   }
@@ -340,7 +455,7 @@
     const cell = (s) => {
       if (!s.runs) return '–';
       const parts = [`${s.successes}/${s.runs}`];
-      if (navigates) return [...parts, f(s.time_s, 1, ' s'), f(s.goal_error_m, 2, ' m'), f(s.position_error_m, 2, ' m')].join(' · ');
+      if (navigates) return [...parts, f(s.time_s, 1, ' s'), f(s.goal_error_m, 2, ' m'), f(s.position_error_m, 2, ' m'), ...(s.things ? [`${s.things_stand}/${s.things} things`] : [])].join(' · ');
       if ((s.withstood_n_s === null && s.get_up_s === null) || s.speed_error_m_s !== null) parts.push(f(s.speed_error_m_s && 100 * s.speed_error_m_s, 1, ' cm/s'), f(s.cost, 2, ''));
       if (s.withstood_n_s !== null) parts.push(f(s.withstood_n_s, 1, ' N·s'));
       if (s.get_up_s !== null) parts.push(f(s.get_up_s, 1, ' s'));
@@ -360,5 +475,5 @@
     return `${lines.join('\n')}\n`;
   }
 
-  return { TASKS, NAV_TASKS, TASKS_OF, NEAR_M, FOLLOW, PUSH_ENOUGH, plan, optionsOf, run, summarize, markdown };
+  return { TASKS, NAV_TASKS, FETCH_TASKS, TIDY_TASKS, TASKS_OF, NEAR_M, FOLLOW, PUSH_ENOUGH, plan, optionsOf, run, summarize, markdown };
 });

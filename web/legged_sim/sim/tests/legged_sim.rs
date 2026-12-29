@@ -1,4 +1,5 @@
 use rne_legged_sim::course::{self, Kind};
+use rne_legged_sim::fetch;
 use rne_legged_sim::nav::State;
 use rne_legged_sim::own::{about, ImuSample, Reply, GROUND};
 use rne_legged_sim::own_nav::{self, Progress, Task};
@@ -341,12 +342,12 @@ fn gives_up_on_a_place_without_a_way() {
 fn your_own_navigation_gets_every_reading_and_steers() {
     let mut sim = sim(Kind::House, 6.0);
     assert!(sim.own_nav_frame().is_none(), "the built-in one navigates");
-    assert!(sim.set_own_nav(true));
+    assert!(sim.set_own_nav(true, false));
     assert!(sim.own_nav_frame().is_none(), "nothing was measured yet");
     sim.step(50).unwrap();
     let (info, bytes, imu) = sim.own_nav_frame().unwrap();
     assert_eq!((info.task, info.goal, imu.len()), (Task::Idle, None, 50));
-    let shapes = info.arrays.clone().map(|array| array.shape);
+    let shapes: Vec<_> = info.arrays.iter().map(|array| &array.shape[..]).collect();
     assert_eq!(shapes[..4], [[50, 7], [50, 12], [50, 12], [50, 4]]);
     let points = shapes[4][0];
     assert!((3000..6700).contains(&points), "{points} points");
@@ -412,15 +413,15 @@ fn your_own_navigation_gets_every_reading_and_steers() {
     };
     assert!(sim.own_nav_reply(wrong).is_err());
     // The built-in one takes over again, and other courses have none.
-    assert!(sim.set_own_nav(false));
+    assert!(sim.set_own_nav(false, false));
     assert!(sim.own_nav_frame().is_none());
-    assert!(!self::sim(Kind::Flat, 0.0).set_own_nav(true));
+    assert!(!self::sim(Kind::Flat, 0.0).set_own_nav(true, false));
 }
 
 #[test]
 fn your_own_navigation_stays_in_charge_after_a_fall() {
     let mut sim = sim(Kind::House, 6.0);
-    sim.set_own_nav(true);
+    sim.set_own_nav(true, false);
     sim.push([0.0, 80.0]);
     sim.step(1500).unwrap();
     assert_eq!(sim.status().unwrap().phase, Phase::Fallen);
@@ -776,7 +777,7 @@ fn it_is_never_set_on_its_feet_in_a_wall() {
 #[test]
 fn your_own_navigation_knows_the_whole_round() {
     let mut sim = sim(Kind::House, 6.0);
-    sim.set_own_nav(true);
+    sim.set_own_nav(true, false);
     sim.step(50).unwrap();
     let start = sim.status().unwrap().nav.unwrap();
     assert!(sim.go_round(&[[-6.0, 0.0], [-2.5, -3.0]], 0.5));
@@ -978,4 +979,388 @@ fn your_own_gait_gets_up_if_it_says_so_and_is_placed_if_it_cannot() {
     }
     assert_eq!(sim.status().unwrap().placed, 1);
     assert_eq!(sim.own_frame().unwrap().0.resets, 2);
+}
+
+fn house_with_arm(seed: u64) -> Sim {
+    house_with_things(seed, false)
+}
+
+fn house_with_things(seed: u64, tables: bool) -> Sim {
+    let mut sim = Sim::new(&Options {
+        course: Kind::House,
+        arm: true,
+        tables,
+        seed,
+        ..Options::default()
+    })
+    .unwrap();
+    sim.step(500).unwrap();
+    sim
+}
+
+/// Fetches what lies near thing `index`, thrown down once in stage `falls_in`. The errand, and where the
+/// thing is then and which way its axis points.
+fn fetch_it(
+    sim: &mut Sim,
+    index: usize,
+    falls_in: Option<fetch::Stage>,
+) -> (rne_legged_sim::sim::FetchStatus, Vec3, Vec3) {
+    let at = sim.things().nth(index).unwrap().1.position_m;
+    // Told not quite where it is.
+    assert!(sim.fetch([at.x + 0.15, at.y - 0.1], None, 0.5));
+    let mut falls = falls_in;
+    loop {
+        sim.step(100).unwrap();
+        let status = sim.status().unwrap();
+        let errand = status.arm.unwrap().fetch.unwrap();
+        assert!(status.time_s < 240.0, "{errand:?}");
+        if errand.outcome.is_some() {
+            let is = sim.things().nth(index).unwrap().1;
+            return (errand, is.position_m, is.rotation * Vec3::Z);
+        }
+        if falls.is_some() && falls == errand.stage {
+            falls = None;
+            sim.throw_down(3).unwrap();
+        }
+    }
+}
+
+#[test]
+fn fetches_each_thing_from_where_it_stands() {
+    let runs: Vec<_> = (0..4)
+        .map(|index| {
+            std::thread::spawn(move || {
+                let mut sim = house_with_arm(1);
+                let to = fetch::AHEAD_M;
+                let from = sim.status().unwrap().position_m;
+                let (errand, at, axis) = fetch_it(&mut sim, index, None);
+                (index, errand, [at.x - from[0] - to, at.y - from[1]], axis)
+            })
+        })
+        .collect();
+    for run in runs {
+        let (index, errand, off, axis) = run.join().unwrap();
+        assert_eq!(errand.outcome, Some(fetch::Outcome::Brought), "{index}");
+        assert!(off[0].hypot(off[1]) < 0.2, "{index}: {off:?}");
+        assert_eq!(errand.brought.unwrap().0, index);
+        // It stands again.
+        assert!(axis.z > 0.99, "{index}: {axis}");
+        let size = errand.size.unwrap();
+        let expected = [
+            [0.066, 0.066, 0.115],
+            [0.038, 0.062, 0.110],
+            [0.044; 3],
+            [0.060, 0.060, 0.070],
+        ][index];
+        for (is, expected) in [size.width_m, size.length_m, size.height_m]
+            .into_iter()
+            .zip(expected)
+        {
+            assert!((is - expected).abs() < 0.01, "{index}: {size:?}");
+        }
+    }
+}
+
+/// Tables of 25 to 40 cm. It is told neither that the thing is on one nor how high that is.
+#[test]
+fn takes_each_thing_from_its_table() {
+    let runs: Vec<_> = (0..4)
+        .map(|index| {
+            std::thread::spawn(move || {
+                let mut sim = house_with_things(3, true);
+                let from = sim.status().unwrap().position_m;
+                let (item, stood) = sim.things().nth(index).unwrap();
+                let half_m = item.half_height_m();
+                let on_m = stood.position_m.z - half_m;
+                let falls_in = (index == 0).then_some(fetch::Stage::Going);
+                let (errand, at, axis) = fetch_it(&mut sim, index, falls_in);
+                let off = [at.x - from[0] - fetch::AHEAD_M, at.y - from[1]];
+                let stands_m = at.z - half_m;
+                let error_m = sim.status().unwrap().nav.unwrap().error_m.unwrap();
+                (index, on_m - stands_m, errand, off, error_m, axis)
+            })
+        })
+        .collect();
+    let mut heights_m = Vec::new();
+    for run in runs {
+        let (index, down_m, errand, off, error_m, axis) = run.join().unwrap();
+        assert_eq!(errand.outcome, Some(fetch::Outcome::Brought), "{index}");
+        // It is off by as much as it takes itself to be elsewhere.
+        assert!(
+            off[0].hypot(off[1]) < 0.1 + error_m,
+            "{index}: {off:?}, {error_m}"
+        );
+        assert!(axis.z > 0.99, "{index}: {axis}");
+        heights_m.push(down_m);
+    }
+    heights_m.sort_by(f64::total_cmp);
+    assert!(heights_m[0] > 0.2, "{heights_m:?}");
+}
+
+/// It hardly sees the walls as it falls over, and must not take itself to be out in the open for that.
+#[test]
+fn brings_the_thing_to_its_place_after_a_fall() {
+    let mut sim = house_with_arm(2);
+    let start = sim.status().unwrap().position_m;
+    let (errand, at, _) = fetch_it(&mut sim, 3, Some(fetch::Stage::Returning));
+    assert_eq!(errand.outcome, Some(fetch::Outcome::Brought), "{errand:?}");
+    let off_m = (at.x - start[0] - fetch::AHEAD_M).hypot(at.y - start[1]);
+    assert!(off_m < 0.2, "{off_m}");
+}
+
+#[test]
+fn knows_its_place_after_every_fall_in_the_house() {
+    let runs = [5, 13].map(|seed| {
+        std::thread::spawn(move || {
+            let mut sim = Sim::new(&Options {
+                course: Kind::House,
+                seed,
+                ..Options::default()
+            })
+            .unwrap();
+            sim.step(500).unwrap();
+            assert!(sim.go_round(&[[-1.5, 2.5], [4.5, -1.5]], 0.5));
+            for fall in 1..=3 {
+                sim.step(3500).unwrap();
+                sim.throw_down(seed + fall).unwrap();
+                while sim.status().unwrap().phase != Phase::Up {
+                    sim.step(50).unwrap();
+                }
+                sim.step(500).unwrap();
+                let error_m = sim.status().unwrap().nav.unwrap().error_m.unwrap();
+                assert!(error_m < 0.4, "{seed}, fall {fall}: {error_m}");
+            }
+        })
+    });
+    for run in runs {
+        run.join().unwrap();
+    }
+}
+
+#[test]
+fn picks_the_thing_up_again_after_a_fall() {
+    let mut sim = house_with_arm(1);
+    let (errand, ..) = fetch_it(&mut sim, 2, Some(fetch::Stage::Returning));
+    assert_eq!(errand.outcome, Some(fetch::Outcome::Brought), "{errand:?}");
+    assert_eq!(errand.brought.unwrap().0, 2);
+    assert!(sim.status().unwrap().falls >= 1);
+}
+
+#[test]
+fn says_when_there_is_nothing_to_fetch_and_leaves_an_errand_when_told_to() {
+    let mut sim = house_with_arm(1);
+    assert!(sim.fetch([-6.0, 2.0], None, 0.5));
+    let outcome = loop {
+        sim.step(500).unwrap();
+        let status = sim.status().unwrap();
+        assert!(status.time_s < 60.0);
+        if let Some(outcome) = status.arm.unwrap().fetch.unwrap().outcome {
+            break outcome;
+        }
+    };
+    assert_eq!(outcome, fetch::Outcome::NotFound);
+    assert!(sim.fetch([-6.0, 2.0], None, 0.5));
+    assert!(sim.go_to([-6.0, 0.8], 0.5));
+    assert!(sim.status().unwrap().arm.unwrap().fetch.is_none());
+    // Only with the arm, and only where it navigates itself.
+    assert!(!self::sim(Kind::House, 6.0).fetch([-6.0, 2.0], None, 0.5));
+    assert!(sim.set_own_nav(true, false));
+    assert!(!sim.fetch([-6.0, 2.0], None, 0.5));
+}
+
+#[test]
+fn gets_up_and_walks_the_courses_with_the_arm_on() {
+    let runs = [Kind::Stairs, Kind::Rough].map(|course| {
+        std::thread::spawn(move || {
+            let mut sim = Sim::new(&Options {
+                course,
+                arm: true,
+                ..Options::default()
+            })
+            .unwrap();
+            sim.step(250).unwrap();
+            sim.throw_down(2).unwrap();
+            sim.step(1500).unwrap();
+            sim.get_up().unwrap();
+            sim.step(5000).unwrap();
+            assert_eq!(sim.status().unwrap().phase, Phase::Up);
+            let status = walk(&mut sim, 0.5, 80.0);
+            assert!(status.finished_s.is_some(), "{course:?}");
+            assert_eq!((status.falls, status.placed), (1, 0), "{course:?}");
+        })
+    });
+    for run in runs {
+        run.join().unwrap();
+    }
+}
+
+#[test]
+fn own_gait_has_the_legs_only_and_the_arm_stays_folded() {
+    let mut sim = house_with_arm(1);
+    sim.set_own(true, false).unwrap();
+    let hand = |sim: &mut Sim| {
+        let status = sim.status().unwrap();
+        let poses = sim.poses().unwrap();
+        let [x, y, z, ..] = poses.last_chunk::<7>().unwrap().map(f64::from);
+        Vec3::new(x, y, z) - Vec3::from(status.position_m)
+    };
+    let before = hand(&mut sim);
+    stand_on_own(&mut sim, 3.0);
+    let (frame, ..) = sim.own_frame().unwrap();
+    assert_eq!(frame.q.len(), 12);
+    // Nor does it fetch.
+    assert!(!sim.fetch([-6.0, 2.0], None, 0.5));
+    assert_eq!(sim.status().unwrap().phase, Phase::Up);
+    assert!((hand(&mut sim) - before).length() < 0.03);
+}
+
+#[test]
+fn your_own_program_gets_the_errand_again_after_a_fall_and_keeps_its_grip() {
+    let mut sim = house_with_arm(1);
+    assert!(sim.set_own_nav(true, false));
+    assert!(
+        !sim.fetch([-6.0, 2.0], None, 0.5),
+        "it does not take the task"
+    );
+    assert!(sim.set_own_nav(true, true));
+    assert!(sim.fetch([-6.0, 2.0], Some([-7.0, 0.0]), 0.5));
+    sim.step(50).unwrap();
+    let (first, ..) = sim.own_nav_frame().unwrap();
+    assert_eq!(first.task, Task::Fetch);
+    let from_start = |at: Option<[f64; 2]>, x: f64, y: f64| {
+        let [is_x, is_y] = at.unwrap();
+        (is_x - x + course::START_X_M).hypot(is_y - y) < 0.1
+    };
+    assert!(from_start(first.goal, -6.0, 2.0) && from_start(first.to, -7.0, 0.0));
+    // The hand keeps to its place while the body turns away under it.
+    let at = [0.42, 0.0, -0.05];
+    let reply = |command, hand, gripper| own_nav::Reply {
+        command,
+        hand,
+        gripper: Some(gripper),
+        ..own_nav::Reply::default()
+    };
+    let grip = |sim: &Sim| {
+        let base = sim.plant().base_state();
+        let frames = sim.poses().unwrap();
+        let hand = frames.chunks(7).nth(17 + 5).unwrap();
+        (
+            base,
+            Vec3::new(hand[0].into(), hand[1].into(), hand[2].into()),
+        )
+    };
+    sim.own_nav_reply(reply(None, Some(at), own_nav::Gripper::Open))
+        .unwrap();
+    sim.step(700).unwrap();
+    let (before, held_at) = grip(&sim);
+    sim.own_nav_frame().unwrap();
+    sim.own_nav_reply(reply(Some([0.0, 0.0, 0.3]), None, own_nav::Gripper::Close))
+        .unwrap();
+    sim.step(600).unwrap();
+    let (after, still_at) = grip(&sim);
+    assert!((after.heading_rad() - before.heading_rad()).abs() > 0.15);
+    assert!((still_at - held_at).length() < 0.05, "{held_at} {still_at}");
+    let (info, ..) = sim.own_nav_frame().unwrap();
+    let arm = info.arm.unwrap();
+    assert!(arm.reachable && arm.gap_m < 0.01, "{arm:?}");
+
+    for falls in 1..=3 {
+        sim.throw_down(falls).unwrap();
+        assert!(sim.own_nav_frame().is_none());
+        while sim.status().unwrap().phase != Phase::Up {
+            sim.step(50).unwrap();
+        }
+        sim.step(50).unwrap();
+        let (info, ..) = sim.own_nav_frame().unwrap();
+        assert_eq!(info.resets as u64, falls);
+        if falls < 3 {
+            assert_eq!((info.task, info.goal), (Task::Fetch, first.goal));
+            assert!(info.task_id > first.task_id);
+        } else {
+            assert_eq!(info.task, Task::Idle);
+        }
+    }
+    let errand = sim.status().unwrap().arm.unwrap().fetch.unwrap();
+    assert_eq!(errand.outcome, Some(fetch::Outcome::Fell));
+    assert!(errand.took_s.is_some());
+}
+
+#[test]
+fn it_tidies_up_and_leaves_alone_what_it_has_brought() {
+    let mut sim = house_with_arm(2);
+    let places: Vec<_> = (sim.things())
+        .map(|(_, at)| [at.position_m.x + 0.1, at.position_m.y - 0.1])
+        .collect();
+    // The two nearest to the row.
+    let away_m = |at: &[f64; 2]| (at[0] + 7.0).hypot(at[1]);
+    let mut near: Vec<usize> = (0..places.len()).collect();
+    near.sort_by(|a, b| away_m(&places[*a]).total_cmp(&away_m(&places[*b])));
+    near.truncate(2);
+    let places: Vec<_> = near.iter().map(|i| places[*i]).collect();
+    assert!(!sim.tidy(&[], [-7.0, 0.0], 0.5));
+    assert!(!sim.tidy(&places, [-30.0, 0.0], 0.5), "outside");
+    assert!(sim.status().unwrap().tidy.is_none());
+    assert!(sim.tidy(&places, [-7.0, 0.0], 0.5));
+    let tidy = loop {
+        sim.step(100).unwrap();
+        let tidy = sim.status().unwrap().tidy.unwrap();
+        if tidy.is_over() || sim.status().unwrap().time_s > 500.0 {
+            break tidy;
+        }
+    };
+    assert!(tidy.is_over());
+    for (i, job) in near.into_iter().zip(&tidy.jobs) {
+        let (item, at) = sim.things().nth(i).unwrap();
+        let off_m = (at.position_m.x - job.to_m[0]).hypot(at.position_m.y - job.to_m[1]);
+        assert_eq!(job.outcome, Some(fetch::Outcome::Brought), "{}", item.name);
+        assert!(off_m < 0.2, "{} {off_m}", item.name);
+    }
+    // Driving by hand ends it.
+    assert!(sim.tidy(&places[..1], [-7.0, 0.0], 0.5));
+    sim.drive([0.0; 3]);
+    assert!(sim.status().unwrap().tidy.is_none());
+}
+
+#[test]
+fn your_own_program_is_told_of_the_row() {
+    let mut sim = house_with_arm(1);
+    assert!(sim.set_own_nav(true, true));
+    let places = [[-4.0, 0.5], [-6.0, 2.0], [8.0, 1.0]];
+    assert!(sim.tidy(&places, [-7.0, 0.0], 0.5));
+    let answer = |status, reason: Option<&str>| own_nav::Reply {
+        status: Some(status),
+        reason: reason.map(str::to_owned),
+        ..own_nav::Reply::default()
+    };
+    let mut goals = Vec::new();
+    let mut last = 0;
+    while !sim.status().unwrap().tidy.unwrap().is_over() {
+        sim.step(50).unwrap();
+        let Some((info, ..)) = sim.own_nav_frame() else {
+            continue;
+        };
+        if info.task != Task::Fetch {
+            continue;
+        }
+        let row = info.row.unwrap();
+        assert!(info.task_id > last && info.to.is_some() && row.facing_rad.is_finite());
+        last = info.task_id;
+        goals.push((info.goal.unwrap(), row.done.len(), row.others.len()));
+        // It gives the second one up at first.
+        let gives_up = goals.len() == 2;
+        let (status, reason) = if gives_up {
+            (own_nav::Progress::Failed, Some("no"))
+        } else {
+            (own_nav::Progress::Done, None)
+        };
+        sim.own_nav_reply(answer(status, reason)).unwrap();
+    }
+    let counts: Vec<_> = goals
+        .iter()
+        .map(|(_, done, others)| (*done, *others))
+        .collect();
+    assert_eq!(counts, [(0, 2), (1, 1), (1, 1), (2, 0)]);
+    // The nearest to the row first, and what failed again at the end.
+    assert_eq!(goals[1].0, goals[3].0);
+    assert!(goals[0].0[0] < goals[1].0[0] && goals[1].0[0] < goals[2].0[0]);
 }
