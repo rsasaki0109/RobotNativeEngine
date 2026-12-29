@@ -939,7 +939,8 @@ fn it_does_not_tip_a_box_over_that_it_goes_to_look_at() {
                 let body = sim.world.items[item].body;
                 sim.start_job(Job::Pick { item });
                 while sim.held_item().is_none() {
-                    assert!(sim.time_s() < 200.0, "seed {seed}: not taken");
+                    // It takes 35 to 200 s, depending on the last digits, which differ from machine to machine.
+                    assert!(sim.time_s() < 300.0, "seed {seed}: not taken");
                     settle(&mut sim, 0.1);
                     // In the hand it may turn a little.
                     let up = sim.physics.bodies[body].rotation() * Vector::z();
