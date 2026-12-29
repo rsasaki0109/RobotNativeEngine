@@ -95,6 +95,7 @@ const REACHES_M: f64 = 0.06;
 /// much that rising will lift it, how high tells the first, and what they bear at
 /// most.
 const BEARS_KG_S: f64 = 4.0;
+const STAYS_KG_S: f64 = 1.0;
 const LEAVES_M: f64 = 0.006;
 const ENOUGH_KG: f64 = 3.0;
 const MOST_KG: f64 = 5.0;
@@ -116,7 +117,7 @@ pub(crate) struct Grip {
     pub(crate) low_m: f64,
     pub(crate) closes_from_s: f64,
     nears_from_s: f64,
-    reach_m: f64,
+    reach_m: [Vec3; 2],
     pub(crate) taken_s: Option<f64>,
     off: Vec3,
     /// How far each hand points up while it has the box.
@@ -165,7 +166,7 @@ impl Grip {
             low_m: low_m.min(DEEPEST_M),
             closes_from_s: f64::INFINITY,
             nears_from_s: f64::INFINITY,
-            reach_m: 0.0,
+            reach_m: [Vec3::ZERO; 2],
             taken_s: None,
             off: Vec3::ZERO,
             dips_rad: [0.0; 2],
@@ -199,8 +200,13 @@ impl Grip {
                 self.lifted_s = Some(t);
             }
         }
-        // While the table bears a part, the motors do not tell the whole.
+        // While the table bears a part, the motors do not tell the whole. A box
+        // that jumped a little may weigh more: it stays behind when the robot rises.
         self.clear |= risen > CLEAR_M;
+        let rises_m = self.low_m - self.crouch(t).0;
+        if self.lifted_s.is_some() && !self.clear && rises_m > risen + CLEAR_M {
+            self.kg = (self.kg + STAYS_KG_S / CONTROL_HZ).min(ENOUGH_KG);
+        }
         let free = self.clear && t < self.lowers_from_s;
         if let Some(borne) = self.borne_kg.filter(|_| free) {
             self.kg += (borne - self.kg) / (WEIGHS_S * CONTROL_HZ);
@@ -219,11 +225,14 @@ impl Grip {
             };
             let high_m = 0.5 * (palms[0].y + palms[1].y);
             let waited = t - self.closes_from_s - OPENS_S;
-            let ahead_m = 0.5 * (palms[0].x + palms[1].x);
-            let beside = ahead_m.abs() < BESIDE_M;
+            let off_m = palms.map(|palm| Vec3::new(palm.x, palm.y, 0.0));
+            let beside = off_m.iter().all(|off| off.length() < BESIDE_M);
             if waited > 0.0 {
-                let reach_m = self.reach_m - REACHES_S_INV * ahead_m / CONTROL_HZ;
-                self.reach_m = reach_m.clamp(-REACHES_M, REACHES_M);
+                let most_m = Vec3::splat(REACHES_M);
+                for (reach_m, off_m) in self.reach_m.iter_mut().zip(off_m) {
+                    *reach_m -= off_m * (REACHES_S_INV / CONTROL_HZ);
+                    *reach_m = reach_m.clamp(-most_m, most_m);
+                }
             }
             if self.nears_from_s.is_infinite() && waited > 0.0 && (beside || waited > WAITS_S) {
                 self.nears_from_s = t;
@@ -306,6 +315,12 @@ impl Grip {
         })
     }
 
+    /// Whether the robot stands upright with the box after it took it.
+    pub(crate) fn risen(&self, t: f64) -> bool {
+        let lifted = |at| t > at + rises_s(self.low_m);
+        self.clear && self.lifted_s.is_some_and(lifted)
+    }
+
     /// When the robot stands upright again after it let go of the box.
     pub(crate) fn upright_s(&self) -> Option<f64> {
         let risen = PARTS_S + rises_s(self.down_m);
@@ -365,7 +380,7 @@ impl Grip {
                 let inside = (PRESSES_M_S * late).min(PRESSES_M);
                 let beside = OPENS_M * (1.0 - nearing.0);
                 let face = Vec3::Z * (side * (0.5 * SIZE_M.z + beside - inside));
-                let to = load.middle + load.rotation * (face + Vec3::X * self.reach_m);
+                let to = load.middle + load.rotation * (face + self.reach_m[hand]);
                 velocity_m_s = velocity_m_s * (1.0 - closing.0)
                     + (to - position_m) * (closing.1 / OPENS_S)
                     - load.rotation * Vec3::Z * (side * OPENS_M * nearing.1 / OPENS_S);
