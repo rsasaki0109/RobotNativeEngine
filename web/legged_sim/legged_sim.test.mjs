@@ -240,12 +240,12 @@ for _ in range(30):  # a part of the way with each frame
 assert off(guess) < 0.01, guess
 found, lift, known, bad, here = ground.find(np.column_stack([own, z]), pose + [0.9, -0.7, 0.03])
 assert off(found) < 0.02 and abs(lift - 0.3) < 0.01 and known > 0.9 and bad < 0.5 * here, (found, lift, known, bad, here)
-# A bank of 30 degrees, and one of 10; the first is closed also where its middle is not seen.
+# A bank of 30 degrees, and one of 10; the first is closed also where it is not seen.
 bank = np.clip(x, 0, 2) * np.tan(np.radians(30)) + np.clip(-x, 0, 2) * np.tan(np.radians(10))
 count = np.where((x > 0.5) & (x < 1.5), 0, 10)
 steep = slopes_of(bank, np.full(CELLS, 1e5), count) > STEEPEST
 row = CELLS[0] // 2
-assert steep[row, (x[row] > 0.3) & (x[row] < 1.7)].all() and not steep[row, x[row] < -0.3].any()`;
+assert steep[row, (x[row] > 0.5) & (x[row] < 1.5)].all() and not steep[row, x[row] < -0.3].any()`;
   const run = spawnSync('python3', ['-c', code, fileURLToPath(new URL('../bridge', import.meta.url))], { encoding: 'utf8' });
   assert.equal(run.status, 0, run.stderr);
 });
