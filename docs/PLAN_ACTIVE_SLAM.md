@@ -2872,8 +2872,27 @@ forgets the way to a view once past it.
 Counting the turn in a view's cost as well (the longer of the way there and
 the way flown while turning) gives more at 200 s (+5.9 +- 1.3) and less when
 explored (+1.7 +- 1.1), and maps 0.03 +- 0.01 m worse, in 10 flights of 12.
-Not adopted. A full flight, which shows what the faster passes do to the real
-VIO, is still to come.
+Not adopted.
+
+One full flight, times since take-off:
+
+| | stopping, 2 full flights | flying past, 1 full flight |
+| --- | --- | --- |
+| seen at 100 s | 44.3 and 41.5% | 46.9% |
+| seen at 150 s | 55.0 and 55.9% | 62.4% |
+| seen at 200 s | 59.5 and 68.7% | 75.4% |
+| seen when explored | 68.6 and 77.0% | 77.9% |
+| views | 137 and 131 | 201 |
+| VIO alone off | 0.17 and 0.13 m | 0.14 m |
+| estimate steered on off | 0.13 and 0.12 m | 0.18 m |
+| map after the joint solve | 0.12 and 0.09 m | 0.11 m |
+
+The real VIO copes with the faster passes. No collision, 8.2 m apart at the
+closest, and all 7 revisits met another drone. The estimate the drones steer
+on was farther off than in the last two flights; over the 24 simulated pairs
+it is not (0.185 against 0.181 m, +0.005 +- 0.009), so one flight does not
+tell whether that is chance. Nor does it tell how much more is seen: the
+simulated pairs do.
 
 ## Decisions
 
