@@ -9,7 +9,7 @@ const PIECES: usize = 400;
 const RAMP: f64 = 0.22;
 /// How far it backs off from the end if it is to, and in how long.
 const BACKS_M: f64 = 0.5;
-pub(crate) const BACKS_S: f64 = 2.5;
+pub(crate) const BACKS_S: f64 = 4.0;
 /// How long it moves aside if it is to.
 pub(crate) const ASIDE_S: f64 = 1.5;
 /// How long it takes to ride on again.
@@ -17,8 +17,8 @@ const ONWARD_S: f64 = 1.0;
 /// When it is where it fetches something first, when it leaves again, and when
 /// it turns around to where the way goes; all from the time at which it sets off.
 const THERE_S: f64 = 4.0;
-const LEAVES_S: f64 = 9.0;
-const TURNS_S: [f64; 2] = [12.5, 17.5];
+const LEAVES_S: f64 = 10.0;
+const TURNS_S: [f64; 2] = [13.5, 18.5];
 /// How long it takes to move aside and turn to what it fetches, and then to go
 /// straight ahead to it; the second begins before the first is over.
 const PART_S: f64 = 2.6;

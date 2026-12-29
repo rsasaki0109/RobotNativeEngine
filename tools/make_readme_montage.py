@@ -64,7 +64,7 @@ WALL = (
     (Shot("takes/dog-and-humanoid.mp4", 0.0, WALL_S),
      Shot("lifelong-slam.gif", 2.0, WALL_S, speed=2.0)),
     (Shot("plateau-gnss-shibuya.gif", 2.0, WALL_S, speed=2.0, crop=(0, 85, 400, 225)),
-     Shot("unitree-g1-dex3.gif", 0.0, WALL_S)),
+     Shot("g1-drawers.gif", 15.0, WALL_S, crop=(100, 0, 376, 212))),
     (Shot("warehouse-fleet.gif", 5.0, WALL_S, speed=2.0, crop=(250, 180, 640, 360)),
      Shot("go2-jump.gif", 0.3, WALL_S, crop=(0, 160, 560, 315))),
     (Shot("kick-physical-go2.gif", 0.9, WALL_S, crop=(170, 90, 590, 332)),
@@ -94,7 +94,7 @@ BODY: tuple[Shot | tuple[Shot, Shot, Shot, Shot], ...] = (
     (
         Shot("house-mobile-manipulation.gif", 0.3, 2.2, "3DGS room", 1.3),
         Shot("showcase-openarm.gif", 1.9, 2.2, "OpenArm handoff", 1.5, (230, 90, 560, 315)),
-        Shot("unitree-g1-dex3.gif", 1.5, 2.2, "Dex3 pick and place", 2.5),
+        Shot("g1-drawers.gif", 14.6, 2.2, "A roll out of a drawer", 2.0, (100, 0, 376, 212)),
         Shot("unitree-g1-cloth.gif", 0.5, 2.2, "Cloth", 1.5),
     ),
     Shot("visual-slam-replicacad-tsdf.mp4", 5.0, 1.3, "Visual SLAM maps an apartment", 6.0),

@@ -8,13 +8,14 @@ commands.
 
 ![Two GT coupés, green kinematic and orange tire-limited dynamic, take the same fast left-hand sweeper under the same pure-pursuit controller; the green car holds the line while the orange one runs wide across the blue runoff, its trail turning red where the front axle saturates](media/vehicle-dynamics.gif)
 
-*Same controller, two plants: the dynamic car's trail turns red once the front axle saturates.* No-slip follows the line; the dynamic car runs wide past tire grip. [Vehicle dynamics](VEHICLE_DYNAMICS.md).
+*Same controller, two plants, drawn in one scene (they pass through each other): the dynamic car's trail turns red once the front axle saturates.* No-slip follows the line; the dynamic car runs wide past tire grip. [Vehicle dynamics](VEHICLE_DYNAMICS.md).
 
 ![Four open-wheel cars race on a circuit with kerbs, tyre walls and a grandstand, filmed from trackside camera posts; the faster cars pass on the straights](media/car-race.gif)
 
 *Four cars race three laps on the tire-limited dynamic bicycle model, from a
 grid in reverse order of pace. Each follows a minimum-curvature racing line at
-the speed its own grip and power allow; a faster car catches a slower one,
+the speed its own grip and acceleration limits allow (a friction of 1.7, wing
+downforce folded in; no drag or engine curve); a faster car catches a slower one,
 takes its tow down the straight and passes beside it, and the car behind
 always leaves room. Four passes, the fastest car wins, the closest two cars
 came was 2.47 m centre to centre, and no car left the track. The cars are
@@ -27,7 +28,9 @@ the circuit uses CC0 Poly Haven asphalt, grass, tyres and barriers.
 *Six cars race two laps of a 2 km road that loops twice, corkscrews and banks
 above a city. Nothing holds a car to the road but its speed and its wings:
 each is a point mass on the road's surface under gravity, drag, downforce and
-tyre forces inside a friction circle, and the road can push but not pull. The
+tyre forces inside a friction circle, and the road can push but not pull.
+Boost strips before the loops, the corkscrew and the bank add up to 1.4 g along
+the road, as no real road does. The
 lowest load in the race was 0.7 g, so no car came off, upside down included.
 Drivers drive each lane ahead in their heads against eight sliding blocks and
 the other cars, and take the best one: 98 blocks passed, the closest by
@@ -124,8 +127,8 @@ control and localization by
 
 With an arm on its back, the Go2 opens a latched swing door by its knob,
 walks through, and shuts it behind itself. It closes a two-finger gripper on
-the round knob, holds it only while both fingers are measured on it, and turns
-it with its wrist until the latch lets go; then it pushes the 6 kg door open to
+the round knob, takes hold only once both fingers are measured on it (the
+knob is then fixed to the hand until it lets go), and turns it with its wrist until the latch lets go; then it pushes the 6 kg door open to
 86° and back shut until the latch catches, and no part of the robot but the
 hand ever touches the door. Every walking command comes from its own Livox
 Mid-360 localization (0.058 m RMS), with the sensor model fitted to real Go2
@@ -291,6 +294,8 @@ without holding its heading target, but **that walk goes backwards**: the knees
 bend toward the way the robot faces while the body travels the other way,
 because the search that found its torque overlay scored distance without a
 direction. Measured along the facing, its 8 s windows are -0.16 m and -0.22 m.
+This walk and the next stand on placeholder masses (1 kg a link, 5 kg the
+pelvis) and one torque limit for all joints, not on the real G1's.
 
 [`UnitreeG1TorqueOverlay::FORWARD_STRIDE`](../examples/124_g1_forward_stride/main.rs)
 walks forwards, straight and without turning: +0.14 to +0.16 m per window,
@@ -337,7 +342,8 @@ stops over its place before it comes down, and keeps off the edges of steps.
 **Goods-in to delivery.** A forklift AGV takes a case off a stand, calls the
 lift, rides up with the load and sets it down on the floor above. The mast is a
 prismatic joint with a position servo and the case is an ordinary dynamic body
-throughout: it moves 0.038 m on the tines across the whole carry.
+throughout: it moves 0.038 m on the tines across the whole carry. The driving is commanded:
+the truck's speed is set, sideways too, and its wheels are not modelled.
 [source](../examples/123_warehouse_logistics/main.rs) · more lift demos in
 [Multi-floor navigation](MULTI_FLOOR_NAVIGATION.md) and
 [More demos](#two-trucks-one-lift)
@@ -571,11 +577,15 @@ hands' paths are written by hand, not learned.
   </picture>
 </p>
 
+*These two are older and simpler than the drawers above: the pelvis is fixed, and
+once the fingers touch, the cube or the cloth is attached to the palm until the
+script releases it. Friction does not hold it.*
+
 ```bash
 # Roll of tape from one drawer to another
 cargo run --release -p g1_drawers --example 173_g1_drawers
 
-# Two-contact Dex3 grasp, lift, carry, and release
+# Two-contact Dex3 grasp, lift, carry, and release (then welded to the palm)
 cargo run -p unitree_g1_dex3_pick_place --example 42_unitree_g1_dex3_pick_place
 
 # G1 hand handling live XPBD cloth

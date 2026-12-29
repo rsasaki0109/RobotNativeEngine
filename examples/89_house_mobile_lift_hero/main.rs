@@ -952,7 +952,7 @@ fn rollout(
     let evidence = SimulationEvidence {
         config: "MobileManipulatorEpisodeConfig::mobile_lift_pick_place",
         policy: "IkMobileLiftPickPlacePolicy",
-        grasp_mode: "GraspMode::Friction",
+        grasp_mode: "GraspMode::Friction until both pads close, then GraspMode::Weld",
         terminated,
         truncated,
         grasped,

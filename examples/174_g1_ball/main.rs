@@ -253,8 +253,9 @@ fn ride(
             if t > (course.end_s + 1.0).max(moved_s) && grip.lowers_from_s.is_infinite() {
                 let load = Load::see(&rider.plant, grip.entity, grip.kg);
                 let way = (grip.place - load.middle) * Vec3::new(1.0, 0.0, 1.0);
-                grip.at_last = course.aside.len() == LOOKS;
-                if way.length() < OVER_M || grip.at_last {
+                grip.at_last = course.aside.len() >= LOOKS;
+                let over_m = if grip.at_last { load::TIPS_M } else { OVER_M };
+                if way.length() < over_m {
                     grip.lowers_from_s = t;
                 } else {
                     course.aside.push((t, way.clamp_length_max(0.15)));
