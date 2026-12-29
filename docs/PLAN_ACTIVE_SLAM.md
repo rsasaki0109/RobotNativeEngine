@@ -2817,6 +2817,37 @@ gives the differences with their errors. What it cannot tell: anything about
 visloc-rs itself, whose drift and matches it takes as they were at the
 settings of that flight.
 
+**What is left unseen is mostly a matter of time** (2026-12-29). A quarter of
+the surface that can be seen is not when the drones are done. In 8 simulated
+flights at the city's settings (75.3% seen), every such voxel was put down to
+one cause, by casting rays from all views of the candidate grid at the end:
+
+| why it was not seen | of the observable surface | seen in 600 s flights |
+| --- | --- | --- |
+| a view worth flying to sees it, and time ran out | 10.2 +- 0.4% | 86% of it |
+| only views the map does not reach yet see it | 8.9 +- 0.6% | 71% |
+| no view of the candidate grid sees it | 4.6 +- 0.1% | 31%, on the way |
+| the views that see it have under 30 frontier voxels | 0.7 +- 0.1% | 16% |
+| the map has it as known, or its view was flown to | 0.2% | |
+
+The last column is 4 flights of the same seeds with `--time 600`: they see
+92.5% (78.6% at 300 s, 82.8% at 350 s, 87.0% at 400 s). A finer candidate grid
+or a lower threshold can thus win about 5 points at the most; time, 19.
+
+Where a drone's time goes, on average over the 24:
+
+| | |
+| --- | --- |
+| rest, take-off and the first look around | 24 s |
+| from view to view | 193 s |
+| revisits | 44 s |
+
+From view to view is 48 hops, over half of them about 6 m. A drone stops at
+each view for 0.5 s, so such a hop takes 2.8 s, 2.1 m/s on average; the same
+way at 4 m/s without a stop would take 109 s, not 193. That is a bound, not an
+estimate: turning takes time too. Not stopping at a view is the next thing to
+try.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
