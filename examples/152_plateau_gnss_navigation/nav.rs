@@ -721,7 +721,13 @@ fn record_scan3d(
     let mut rng = DeterministicRng::new(0x0005_CA3D);
     let (sin, cos) = truth.yaw_rad.sin_cos();
     let origin = Vec3::new(truth.x_m, truth.y_m, ground + lidar3d::SENSOR_HEIGHT_M);
-    lidar3d::scan(city, movers, options.weather, truth, ground, None, &mut rng)
+    let steps = if crate::flags::args().any(|a| a == "--render-overlay") {
+        lidar3d::FULL_AZIMUTHS
+    } else {
+        lidar3d::AZIMUTHS
+    };
+    let weather = options.weather;
+    lidar3d::scan_in_steps(steps, city, movers, weather, truth, ground, None, &mut rng)
         .into_iter()
         .map(|p| origin + Vec3::new(cos * p.x - sin * p.y, sin * p.x + cos * p.y, p.z))
         .collect()

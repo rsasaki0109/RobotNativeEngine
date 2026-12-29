@@ -937,7 +937,9 @@ fn is_direct(path: SignalPath) -> bool {
 }
 
 /// What `--render-overlay` writes of a frame, for a picture of it over the
-/// surveyed point cloud (scripts/render_drive_scene.py).
+/// surveyed point cloud (scripts/render_drive_scene.py). The LiDAR returns are in
+/// scans.bin, `scan` of them per frame, and the buildings' triangles in
+/// buildings.bin.
 fn overlay(gnss_scene: &GnssScene, frame: &FrameRecord) -> serde_json::Value {
     let rounded = |v: &Vec3| [v.x, v.y, v.z].map(|c| (c * 100.0).round() / 100.0);
     let ways: Vec<_> = signal_ways(gnss_scene, frame)
@@ -957,9 +959,20 @@ fn overlay(gnss_scene: &GnssScene, frame: &FrameRecord) -> serde_json::Value {
         "truth": [frame.truth.x_m, frame.truth.y_m, frame.truth.yaw_rad],
         "estimate": [frame.estimate.x_m, frame.estimate.y_m],
         "signals": ways,
-        "scan": frame.scan3d.iter().map(rounded).collect::<Vec<_>>(),
+        "scan": frame.scan3d.len(),
         "people": frame.movers.people,
     })
+}
+
+/// Points as little-endian 32-bit floats, east, north, up, one after the other.
+fn write_points(path: &Path, points: &[Vec3]) -> Result<()> {
+    let bytes: Vec<u8> = points
+        .iter()
+        .flat_map(|p| [p.x, p.y, p.z])
+        .flat_map(|c| (c as f32).to_le_bytes())
+        .collect();
+    std::fs::write(path, bytes)?;
+    Ok(())
 }
 
 /// The tracked satellite signals at the rear antenna.
@@ -1690,7 +1703,7 @@ pub(crate) fn render(
     let with_overlay = crate::flags::args().any(|a| a == "--render-overlay");
     let started = std::time::Instant::now();
     let mut index = Vec::new();
-    let mut overlays = Vec::new();
+    let (mut overlays, mut scans) = (Vec::new(), Vec::new());
     let write_index = |index: &Vec<serde_json::Value>| -> Result<()> {
         std::fs::write(
             dir.join("frames.json"),
@@ -1727,6 +1740,7 @@ pub(crate) fn render(
         }
         if with_overlay {
             overlays.push(overlay(&gnss_scene, frame));
+            scans.extend_from_slice(&frame.scan3d);
         }
         let error =
             (frame.estimate.x_m - frame.truth.x_m).hypot(frame.estimate.y_m - frame.truth.y_m);
@@ -1784,6 +1798,11 @@ pub(crate) fn render(
     write_index(&index)?;
     if with_overlay {
         std::fs::write(dir.join("overlay.json"), serde_json::to_string(&overlays)?)?;
+        write_points(&dir.join("scans.bin"), &scans)?;
+        let solid = city.cloud_world.as_ref();
+        let solid = solid.map_or(city.mesh.triangles(), |w| w.mesh.triangles());
+        let walls = solid.iter().flat_map(|t| t.vertices);
+        write_points(&dir.join("buildings.bin"), &walls.collect::<Vec<_>>())?;
     }
     println!("  wrote {} frames to {}", index.len(), dir.display());
     Ok(())

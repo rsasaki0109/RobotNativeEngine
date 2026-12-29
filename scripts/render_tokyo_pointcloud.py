@@ -28,6 +28,8 @@ import numba
 import numpy as np
 from PIL import Image
 
+import painted_walls
+
 SURVEY = Path("target/opendata/tokyopc")
 SHEETS = ["09LD1637", "09LD1638", "09LD1639", "09LD1647", "09LD1648", "09LD1649",
           "09LD1657", "09LD1658", "09LD1659"]
@@ -223,11 +225,16 @@ def main() -> None:
     parser.add_argument("output", type=Path, help="MP4 to write (a PNG with --still)")
     parser.add_argument("--still", type=float, action="append", metavar="T",
                         help="only the picture at T seconds (repeatable: one under the other)")
+    parser.add_argument("--walls", type=Path, metavar="NPZ",
+                        help="close the holes in facades with these painted walls "
+                             "(target/painted-walls/shinjuku.npz, from render_drive_scene.py)")
     parser.add_argument("--jobs", type=int, default=multiprocessing.cpu_count())
     args = parser.parse_args()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     for sheet in SHEETS:
         POINTS.extend(load(sheet))
+    if args.walls:
+        POINTS.extend(painted_walls.read(args.walls, TOCHO))
     print(f"{sum(len(p[2]) for p in POINTS) / 1e6:.0f} million points", flush=True)
     seconds = SHOTS[args.shot][-1][0]
     times = args.still or [k / FPS for k in range(round(seconds * FPS))]

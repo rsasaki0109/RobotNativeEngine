@@ -92,11 +92,11 @@ CLIPS = [
 # check against a real drive.
 PLATEAU_CLIPS = [
     ("tokyo-pointcloud-park", 1.0, "Shinjuku Central Park, tree by tree",
-     "Drawn from the points of Tokyo's 2023 laser survey"),
-    ("plateau-gnss-shibuya", 1.0, "Through Shibuya's scramble crossing",
-     "Simulated satellite signals over the survey: direct green, reflected red, diffracted purple"),
+     "Tokyo's 2023 laser survey; holes in facades closed with PLATEAU's walls"),
+    ("plateau-gnss-shibuya", 1.0, "The robot's LiDAR draws Shibuya",
+     "Simulated scans of 16 lasers pile up over the scramble crossing, coloured by height"),
     ("plateau-gnss-shinjuku", 1.0, "Among the Nishi-Shinjuku towers",
-     "Signals reflect off the facades; RTK comes from libgnss++"),
+     "Simulated satellite signals: direct green, reflected red, diffracted purple"),
     ("localizer-claim", 1.0, "Honest about how far off it may be",
      "The robot's own estimate against the truth, in simulation"),
     ("plateau-gnss-shibuya-sky.png", 1.0, "What the antenna sees",
@@ -197,14 +197,14 @@ JAPANESE = {
     "PLATEAU (MLIT) · OpenStreetMap · Tokyo's 2023 point cloud · UrbanNav Tokyo":
         "PLATEAU(国土交通省)・OpenStreetMap・東京都 2023年点群・UrbanNav Tokyo",
     "Shinjuku Central Park, tree by tree": "新宿中央公園を、木の1本まで",
-    "Drawn from the points of Tokyo's 2023 laser survey":
-        "東京都が2023年に公開した航空レーザー測量の点群",
-    "Through Shibuya's scramble crossing": "渋谷のスクランブル交差点を走る",
-    "Simulated satellite signals over the survey: direct green, reflected red, diffracted purple":
-        "実測の点群に重ねた衛星電波の計算：緑は直接、赤はビルで反射、紫は回折。水色はLiDAR",
+    "Tokyo's 2023 laser survey; holes in facades closed with PLATEAU's walls":
+        "東京都の航空レーザー測量（2023年）。ビルの壁の抜けはPLATEAUの面で補完",
+    "The robot's LiDAR draws Shibuya": "ロボットのLiDARが、渋谷を描いていく",
+    "Simulated scans of 16 lasers pile up over the scramble crossing, coloured by height":
+        "スクランブル交差点で、16本レーザーのスキャン（計算）を積み重ねる。色は高さ、白は最新",
     "Among the Nishi-Shinjuku towers": "西新宿の高層ビル街",
-    "Signals reflect off the facades; RTK comes from libgnss++":
-        "電波はビルの壁で反射する。RTK測位はlibgnss++",
+    "Simulated satellite signals: direct green, reflected red, diffracted purple":
+        "衛星の電波（計算）：緑は直接、赤は壁で反射、紫は角で回折。水色はLiDAR",
     "Honest about how far off it may be": "「どれくらいずれているか」を正直に言えるように",
     "The robot's own estimate against the truth, in simulation":
         "ロボットが申告する誤差の範囲と、本当の位置（シミュレーション）",

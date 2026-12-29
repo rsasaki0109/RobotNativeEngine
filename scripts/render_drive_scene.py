@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
 """Shows a run of example 152 over Tokyo's coloured point cloud, signals and all.
 
-The street is the Tokyo Metropolitan Government's 2023 survey as it was measured
-(render_tokyo_pointcloud.py), not a model of it. On it stand what the example's
-`--render-overlay` wrote of each frame: the ways the satellite signals take over
-the buildings to the robot (red reflected, purple diffracted, green direct), its
-LiDAR returns (cyan) and its way. They pass behind buildings like anything else.
+The street is the Tokyo Metropolitan Government's 2023 survey
+(render_tokyo_pointcloud.py), its facades closed with PLATEAU's walls in the
+survey's colours (painted_walls.py). On it stands what the example's
+`--render-overlay` wrote of each frame: with `--show signals` the ways the
+satellite signals take over the buildings to the robot (red reflected, purple
+diffracted, green direct) and the LiDAR scan of the moment, with `--show lidar`
+all scans so far, coloured by height, the latest white. They pass behind
+buildings like anything else.
 
     cargo run --release -p plateau_gnss_navigation --features capture \\
         --example 152_plateau_gnss_navigation -- --quick --realistic --draw 1 \\
         --area shibuya --record-period 0.2 --render-to 66 --render target/ov \\
         --render-stride 1 --render-index-only --render-overlay
     python3 scripts/render_drive_scene.py shibuya target/ov/shibuya/overlay.json \\
-        target/promo/plateau-gnss-shibuya.mp4
+        target/promo/plateau-gnss-shibuya.mp4 --show lidar
 
 Needs the area's sheets (scripts/fetch_open_geodata.py tokyopc, example 152's
 README) and what render_tokyo_pointcloud.py needs.
@@ -25,9 +28,11 @@ import multiprocessing
 import subprocess
 from pathlib import Path
 
+import numba
 import numpy as np
 from PIL import Image
 
+import painted_walls
 import render_claim_scene as claim
 import render_tokyo_pointcloud as cloud
 
@@ -36,14 +41,19 @@ FPS = 30
 # height over the street and distance behind the robot, m, at the start and at the
 # end; and its bearing from the robot, rad, at the start, and how far it turns.
 AREAS = {
-    "shibuya": ((35.6590, 139.7010), claim.SHEETS, (175, 150), (118, 88), 4.6, -0.6),
-    "shinjuku": ((35.6905, 139.6955), cloud.SHEETS, (190, 165), (150, 102), 0.3, -0.45),
+    "shibuya": ((35.6590, 139.7010), claim.SHEETS, (150, 125), (86, 78), 4.6, -0.75),
+    "shinjuku": ((35.6905, 139.6955), cloud.SHEETS, (195, 185), (150, 118), 0.3, -0.45),
 }
 COLOURS = {"reflected": (255, 70, 55), "diffracted": (190, 110, 255), "direct": (90, 255, 150)}
 SCAN, TRAIL, ROBOT = (70, 230, 255), (255, 220, 60), (255, 255, 255)
 # What is left of a light behind a building.
 HIDDEN = 0.22
 FRAMES = []
+# The scans' points in the survey's heights and where each frame's start, and
+# those of the map that piles up, with the frame each came in and its colour.
+SCANS, STARTS, PILED = [], [], []
+# A piled-up point per cube of this size, m.
+PILE_M = 0.12
 # From the example's heights to the survey's, m.
 LIFT = [0.0]
 
@@ -81,8 +91,81 @@ def add_light(light: np.ndarray, depths: np.ndarray, at: tuple, colour: tuple, r
                           weight[inside, None] * np.array(colour, dtype=np.float32) / 255)
 
 
+def by_height(z: np.ndarray) -> np.ndarray:
+    """Deep blue at the street over cyan and yellow to red at 14 m."""
+    stops = np.array([[40, 90, 255], [0, 215, 255], [90, 255, 140], [255, 225, 50], [255, 80, 40]],
+                     dtype=np.float32)
+    u = np.clip(z / 14.0, 0, 1) ** 0.6 * (len(stops) - 1)
+    i = np.minimum(u.astype(int), len(stops) - 2)
+    return (stops[i] * (1 - (u - i))[:, None] + stops[i + 1] * (u - i)[:, None]).astype(np.uint8)
+
+
+def pile_up() -> None:
+    """The first point of each small cube over the run, without the people's."""
+    of_frame = np.repeat(np.arange(len(FRAMES)), np.diff(STARTS))
+    points = SCANS[0]
+    fixed = np.ones(len(points), bool)
+    for k, frame in enumerate(FRAMES):
+        part = points[STARTS[k]:STARTS[k + 1]]
+        for x, y in frame["people"]:
+            fixed[STARTS[k]:STARTS[k + 1]] &= np.hypot(part[:, 0] - x, part[:, 1] - y) > 0.6
+    points, of_frame = points[fixed], of_frame[fixed]
+    _, first = np.unique(painted_walls.keys(points, points.min(0) - 1, PILE_M), return_index=True)
+    first.sort()
+    street = np.median([f["ground"] for f in FRAMES]) + LIFT[0]
+    PILED.extend([points[first], of_frame[first], by_height(points[first][:, 2] - street)])
+
+
+@numba.njit(cache=True, fastmath=True)
+def dots(depths, layer, xyz, rgb, camera, axes, focal, size_m, slack_m):
+    """Draws points as squares where nothing is nearer than they are but for the
+    slack; `layer` holds their depth (cm) above their colour."""
+    h, w = depths.shape
+    for i in range(len(xyz)):
+        x, y, z = xyz[i, 0] - camera[0], xyz[i, 1] - camera[1], xyz[i, 2] - camera[2]
+        depth = axes[2, 0] * x + axes[2, 1] * y + axes[2, 2] * z
+        if depth < 2.0:
+            continue
+        px = (axes[0, 0] * x + axes[0, 1] * y + axes[0, 2] * z) / depth * focal + w / 2
+        py = (axes[1, 0] * x + axes[1, 1] * y + axes[1, 2] * z) / depth * focal + h / 2
+        size = min(max(int(np.ceil(size_m * focal / depth)), 2), 7)
+        left, top = int(np.floor(px - size / 2 + 0.5)), int(np.floor(py - size / 2 + 0.5))
+        if left < 0 or top < 0 or left + size > w or top + size > h:
+            continue
+        key = ((np.uint64(depth * 100) << np.uint64(24)) | (np.uint64(rgb[i, 0]) << np.uint64(16))
+               | (np.uint64(rgb[i, 1]) << np.uint64(8)) | np.uint64(rgb[i, 2]))
+        for v in range(top, top + size):
+            for u in range(left, left + size):
+                if depth < depths[v, u] + slack_m and key < layer[v, u]:
+                    layer[v, u] = key
+
+
+def scan_picture(k: int, show: str, depths: np.ndarray, camera: np.ndarray,
+                 axes: np.ndarray) -> tuple:
+    """The LiDAR's points over the picture: colour, and how much of each pixel."""
+    layer = np.full(depths.shape, np.iinfo(np.uint64).max, dtype=np.uint64)
+    focal = depths.shape[1] / 2 / math.tan(cloud.FIELD_OF_VIEW_RAD / 2)
+    view = (camera.astype(np.float32), axes.astype(np.float32), np.float32(focal))
+    if show == "lidar":
+        points, of_frame, colours = PILED
+        n = np.searchsorted(of_frame, k, side="right")
+        dots(depths, layer, points[:n], colours[:n], *view, np.float32(0.16), np.float32(1.6))
+    now = SCANS[0][STARTS[k]:STARTS[k + 1]]
+    colour = (255, 255, 255) if show == "lidar" else SCAN
+    # In front of the map's.
+    dots(depths, layer, now + 0.15 * axes[2] * -1, np.full((len(now), 3), colour, np.uint8), *view,
+         np.float32(0.16), np.float32(1.6))
+    drawn = layer != np.iinfo(np.uint64).max
+    rgb = np.stack([(layer >> np.uint64(s)) & np.uint64(255) for s in (16, 8, 0)], -1)
+    over = cloud.OVERSAMPLE
+    shape = (cloud.HEIGHT, over, cloud.WIDTH, over)
+    cover = drawn.reshape(shape).mean((1, 3), dtype=np.float32)[..., None]
+    total = (rgb * drawn[..., None]).reshape(*shape, 3).mean((1, 3)).astype(np.float32) / 255
+    return total, cover
+
+
 def picture(job: tuple) -> bytes:
-    k, area = job
+    k, area, show = job
     frame = FRAMES[k]
     _, _, first, last, bearing, turn = AREAS[area]
     u = k / max(len(FRAMES) - 1, 1)
@@ -109,7 +192,8 @@ def picture(job: tuple) -> bytes:
     cloud.shade = shade
     depths = (kept["depth"] >> np.uint64(24)).astype(np.float32) / 100
     over = cloud.OVERSAMPLE
-    depths = depths[: cloud.HEIGHT * over : over, : cloud.WIDTH * over : over]
+    full = depths.reshape(cloud.HEIGHT * over, cloud.WIDTH * over)
+    depths = full[::over, ::over]
     forward = (target - camera) / np.linalg.norm(target - camera)
     right = np.cross(forward, (0, 0, 1.0))
     right /= np.linalg.norm(right)
@@ -122,14 +206,12 @@ def picture(job: tuple) -> bytes:
     def seen(points: list) -> tuple:
         return project(np.asarray(points, dtype=float) + lift, camera, axes, focal, size)
 
-    if frame["scan"]:
-        add_light(light, depths, seen(frame["scan"]), SCAN, 1.25, np.float32(1.0), 2.5)
     trail = np.column_stack([way[: k + 1], np.full(k + 1, frame["ground"] + 0.3)])
     if k:
         steps = np.linspace(0, k, 30 * k + 1)
         trail = np.column_stack([np.interp(steps, range(k + 1), trail[:, i]) for i in range(3)])
         add_light(light, depths, seen(trail), TRAIL, 2.8, np.float32(1.0), 3.0)
-    for signal in frame["signals"]:
+    for signal in frame["signals"] if show == "signals" else []:
         points = np.array(signal["points"])
         for a, b in zip(points[:-1], points[1:]):
             length = np.linalg.norm(b - a)
@@ -143,13 +225,19 @@ def picture(job: tuple) -> bytes:
                       COLOURS[signal["kind"]], 2.0, (faint * pulse).astype(np.float32), 1.5)
     robot = seen([[*frame["truth"][:2], frame["ground"] + 0.8]])
     add_light(light, depths, robot, ROBOT, 6.0, np.float32(1.0), 50.0)
+    scan, scan_cover = scan_picture(k, show, full, camera, axes)
+    dim = 0.78 if show == "signals" else 0.5
+    if show == "lidar":
+        # The city steps back into grey, for the scans' colours.
+        base = 0.35 * base + 0.65 * base.mean(-1, keepdims=True)
+    base = dim * base * (1 - scan_cover) + scan
     # Light covers what is under it, and glows around.
     cover = light.max(-1, keepdims=True)
     image = Image.fromarray(np.clip(255 * light, 0, 255).astype(np.uint8))
     glow = np.asarray(image.resize((size[0] // 6, size[1] // 6), Image.BOX)
                       .resize(size, Image.BICUBIC), dtype=np.float32) / 255
     colour = light / np.maximum(cover, 1e-3)
-    out = base * 0.78 * (1 - cover) + colour * cover + 0.8 * glow
+    out = base * (1 - cover) + colour * cover + 0.8 * glow
     return np.clip(255 * out, 0, 255).astype(np.uint8).tobytes()
 
 
@@ -158,24 +246,29 @@ def main() -> None:
     parser.add_argument("area", choices=sorted(AREAS))
     parser.add_argument("overlay", type=Path, help="overlay.json of the example's run")
     parser.add_argument("output", type=Path, help="MP4 to write (a PNG with --still)")
-    parser.add_argument("--from", dest="first", type=float, default=0.0, metavar="S",
-                        help="leave out the run before S seconds")
-    parser.add_argument("--to", dest="last", type=float, default=math.inf, metavar="S")
+    parser.add_argument("--show", choices=("signals", "lidar"), default="signals")
     parser.add_argument("--still", type=float, action="append", metavar="T",
                         help="only the picture at T seconds of the video (repeatable)")
     parser.add_argument("--jobs", type=int, default=multiprocessing.cpu_count())
     args = parser.parse_args()
-    FRAMES.extend(f for f in json.loads(args.overlay.read_text())
-                  if args.first <= f["t"] <= args.last)
+    FRAMES.extend(json.loads(args.overlay.read_text()))
     centre, sheets, *_ = AREAS[args.area]
     cloud.TOCHO = claim.zone9(*centre)
     for sheet in sheets:
         cloud.POINTS.extend(cloud.load(sheet))
     LIFT[0] = height_offset()
+    buildings = args.overlay.with_name("buildings.bin")
+    cloud.POINTS.extend(painted_walls.kept(
+        Path(f"target/painted-walls/{args.area}.npz"), cloud.TOCHO, cloud.POINTS, buildings, LIFT[0]))
+    points = np.fromfile(args.overlay.with_name("scans.bin"), "<f4").reshape(-1, 3)
+    SCANS.append(points + np.array([0, 0, LIFT[0]], np.float32))
+    STARTS.extend(np.cumsum([0, *(f["scan"] for f in FRAMES)]).tolist())
+    if args.show == "lidar":
+        pile_up()
     print(f"{len(FRAMES)} frames, the survey's heights {LIFT[0]:+.2f} m", flush=True)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     frames = [round(s * FPS) for s in args.still] if args.still else range(len(FRAMES))
-    jobs = [(k, args.area) for k in frames]
+    jobs = [(k, args.area, args.show) for k in frames]
     size = (cloud.WIDTH, cloud.HEIGHT)
     with multiprocessing.get_context("fork").Pool(args.jobs) as pool:
         if args.still:

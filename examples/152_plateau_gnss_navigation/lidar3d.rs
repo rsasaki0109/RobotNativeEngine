@@ -16,6 +16,9 @@ use rne_slam::{voxel_downsample, PointCloudMap, PointCloudMatch, PointCloudMatch
 pub(crate) const RINGS: usize = 16;
 /// Azimuth steps per revolution.
 pub(crate) const AZIMUTHS: usize = 360;
+/// Azimuth steps per revolution of a real VLP-16 at 10 Hz (0.2 degrees), for
+/// pictures (`--render-overlay`); the localizer uses every fifth of them.
+pub(crate) const FULL_AZIMUTHS: usize = 1800;
 /// Maximum range, meters.
 pub(crate) const RANGE_M: f64 = 60.0;
 /// Height of the sensor above the ground, meters; it is held level.
@@ -53,18 +56,33 @@ pub(crate) fn scan(
     sweep: Option<(f64, f64)>,
     rng: &mut DeterministicRng,
 ) -> Vec<Vec3> {
+    scan_in_steps(AZIMUTHS, city, movers, weather, pose, ground_m, sweep, rng)
+}
+
+/// [`scan`] with other than [`AZIMUTHS`] steps per revolution.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn scan_in_steps(
+    azimuths: usize,
+    city: &PlateauCity,
+    movers: &Movers,
+    weather: Weather,
+    pose: Pose2d,
+    ground_m: f64,
+    sweep: Option<(f64, f64)>,
+    rng: &mut DeterministicRng,
+) -> Vec<Vec3> {
     let (rain, air) = (weather.rain, weather.air);
     let end = Vec3::new(pose.x_m, pose.y_m, ground_m + SENSOR_HEIGHT_M);
-    let mut out = Vec::with_capacity(RINGS * AZIMUTHS);
+    let mut out = Vec::with_capacity(RINGS * azimuths);
     for ring in 0..RINGS {
         let (sin_el, cos_el) = elevation(ring).sin_cos();
-        for k in 0..AZIMUTHS {
-            let az = std::f64::consts::TAU * k as f64 / AZIMUTHS as f64;
+        for k in 0..azimuths {
+            let az = std::f64::consts::TAU * k as f64 / azimuths as f64;
             // Where the sensor was when it measured this azimuth: `ago`
             // seconds before the end of the sweep, moving back along the arc.
             let (origin, yaw) = match sweep {
                 Some((v, w)) => {
-                    let ago = SWEEP_S * (1.0 - k as f64 / AZIMUTHS as f64);
+                    let ago = SWEEP_S * (1.0 - k as f64 / azimuths as f64);
                     let yaw = pose.yaw_rad - w * ago;
                     let heading = pose.yaw_rad - 0.5 * w * ago;
                     let back = v * ago;

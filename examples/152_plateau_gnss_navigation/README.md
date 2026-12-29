@@ -4066,9 +4066,13 @@ from close behind, `--render-skyline` from farther back.
 
 The promotional video (docs/README_SHOWCASE.md) uses 1280x720 footage
 without the HUD, not committed. Its streets are the 2023 survey's coloured
-points themselves, not the example's model of them. `--render-overlay` writes what
-a frame holds (the ways of the satellite signals over the buildings, the 3D LiDAR
-returns, the robot) to `overlay.json`, `--render-index-only` leaves out the
+points, not the example's model of them. An aerial survey hardly sees facades, so
+`scripts/painted_walls.py` closes the holes with PLATEAU's walls, in the colours of
+the nearest surveyed points: such parts look plain, and buildings gone by 2023 are
+left out. `--render-overlay` writes what a frame holds (the ways of the satellite
+signals over the buildings, the robot) to `overlay.json`, the 3D LiDAR returns to
+`scans.bin` (at a VLP-16's 0.2 degrees; the localizer uses every fifth) and the
+buildings to `buildings.bin`, `--render-index-only` leaves out the
 example's own pictures, and `scripts/render_drive_scene.py` draws the one over the
 other. The signals are traced in the PLATEAU model, so they may bend a little off a
 surveyed wall. `--record-period S` sets the time between frames, and with
@@ -4079,8 +4083,12 @@ run="cargo run --release -p plateau_gnss_navigation --features capture --example
 common="--quick --realistic --draw 1 --record-period 0.2 --render-stride 1 --render-index-only --render-overlay"
 $run $common --area shibuya --render-to 66 --render target/152_ov
 $run $common --area shinjuku --render-from 180 --render-to 246 --render target/152_ov
-for area in shibuya shinjuku; do
-    python3 scripts/render_drive_scene.py $area target/152_ov/$area/overlay.json target/promo/plateau-gnss-$area.mp4
+drive="python3 scripts/render_drive_scene.py"    # keeps the walls in target/painted-walls
+$drive shibuya target/152_ov/shibuya/overlay.json target/promo/plateau-gnss-shibuya.mp4 --show lidar
+$drive shinjuku target/152_ov/shinjuku/overlay.json target/promo/plateau-gnss-shinjuku.mp4
+for shot in towers park; do
+    python3 scripts/render_tokyo_pointcloud.py $shot target/promo/tokyo-pointcloud-$shot.mp4 \
+        --walls target/painted-walls/shinjuku.npz
 done
 ```
 
@@ -4094,7 +4102,8 @@ video shows 747 to 771 s of draw 2):
 
 ```bash
 python3 scripts/render_claim_scene.py target/before.log.0 target/after.log.0 \
-    target/promo/localizer-claim.ja.mp4 --from 747 --to 771 --lang ja
+    target/promo/localizer-claim.ja.mp4 --from 747 --to 771 --lang ja \
+    --walls target/painted-walls/shibuya.npz
 ```
 
 The check against the UrbanNav drive is a flight behind the car, real scans

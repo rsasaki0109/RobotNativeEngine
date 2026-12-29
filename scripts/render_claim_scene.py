@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
+import painted_walls
 import render_tokyo_pointcloud as cloud
 
 SHEETS = ["09LD2649", "09LD2659", "09LD2669", "09LD2740", "09LD2750", "09LD2760"]
@@ -213,6 +214,9 @@ def main() -> None:
     parser.add_argument("--lang", choices=sorted(WORDS), default="en")
     parser.add_argument("--still", type=float, action="append", metavar="T",
                         help="only the picture at T seconds of the video (repeatable)")
+    parser.add_argument("--walls", type=Path, metavar="NPZ",
+                        help="close the holes in facades with these painted walls "
+                             "(target/painted-walls/shibuya.npz, from render_drive_scene.py)")
     parser.add_argument("--jobs", type=int, default=multiprocessing.cpu_count())
     args = parser.parse_args()
     old, new = (np.genfromtxt(f, delimiter=",", names=True) for f in (args.before, args.after))
@@ -221,6 +225,8 @@ def main() -> None:
     cloud.TOCHO = zone9(*CENTER)
     for sheet in SHEETS:
         cloud.POINTS.extend(cloud.load(sheet))
+    if args.walls:
+        cloud.POINTS.extend(painted_walls.read(args.walls, cloud.TOCHO))
     LOG.update({name: new[name] for name in ("t", "x", "y", "ex", "ey")})
     # The claimed sigma is of both axes together.
     LOG["before"], LOG["now"] = (RANGE * d["sigma"] / math.sqrt(2) for d in (old, new))
