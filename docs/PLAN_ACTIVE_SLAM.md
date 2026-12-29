@@ -2848,6 +2848,33 @@ way at 4 m/s without a stop would take 109 s, not 193. That is a bound, not an
 estimate: turning takes time too. Not stopping at a view is the next thing to
 try.
 
+**Flying past the views: a little more seen** (2026-12-29). About 4 m before a
+view it faces, a drone now chooses the next one from there and flies past
+looking at the first, unless a revisit, a meeting or the landing is due. It
+also turns to a view early enough to face it on arrival; before, it looked
+ahead until 5 m from the view and often waited there for the turn. Simulated
+flights against the city's settings, the second 12 flown to confirm the first:
+
+| | stopping | flying past, seeds 72-83 | seeds 84-95 | all 24 |
+| --- | --- | --- | --- | --- |
+| seen at 150 s | 57.5% | +0.3 +- 2.0 | -0.9 +- 2.2 | -0.3 +- 1.5 |
+| seen at 200 s | 65.3% | +4.1 +- 1.5 | +1.0 +- 1.5 | +2.5 +- 1.1 |
+| seen when explored | 75.1% | +2.7 +- 0.9 | +2.6 +- 1.3 | +2.6 +- 0.8 |
+| error after a joint solve | 0.14 m | +0.01 +- 0.01 | -0.01 +- 0.01 | 0.00 +- 0.01 |
+
+No collision in the 24. That is far less than the 84 s a drone loses between
+views: it gets to 65 views instead of 48 but flies hardly farther (460 m
+between them, 443 m before), as the views lie closer together, and it still
+turns for 120 s. In the first version a path that led back the way it came
+held a drone for 60 s in 6 of 12 flights, and nothing was gained; a drone now
+forgets the way to a view once past it.
+
+Counting the turn in a view's cost as well (the longer of the way there and
+the way flown while turning) gives more at 200 s (+5.9 +- 1.3) and less when
+explored (+1.7 +- 1.1), and maps 0.03 +- 0.01 m worse, in 10 flights of 12.
+Not adopted. A full flight, which shows what the faster passes do to the real
+VIO, is still to come.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).

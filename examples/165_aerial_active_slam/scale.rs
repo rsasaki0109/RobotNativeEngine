@@ -136,6 +136,10 @@ pub(crate) struct Scale {
     /// The longest way back to go for an older view rather than a nearer.
     pub(crate) revisit_reach_m: f64,
     pub(crate) revisit_hold_s: f64,
+    /// Whether a drone flies past a view it goes on exploring from, the next
+    /// one chosen on the way, and turns to a view in time to face it on
+    /// arrival. Otherwise it stops at each.
+    pub(crate) fly_past: bool,
 }
 
 /// Inside the `ReplicaCAD` apartment.
@@ -188,6 +192,7 @@ pub(crate) const APARTMENT: Scale = Scale {
     revisit_after_m: f64::INFINITY,
     revisit_reach_m: f64::INFINITY,
     revisit_hold_s: 4.0,
+    fly_past: false,
 };
 
 /// Over a city block: a larger drone among buildings.
@@ -240,6 +245,7 @@ pub(crate) const CITY: Scale = Scale {
     revisit_after_m: 270.0,
     revisit_reach_m: 105.0,
     revisit_hold_s: 6.0,
+    fly_past: true,
 };
 
 static SCALE: OnceLock<Scale> = OnceLock::new();
