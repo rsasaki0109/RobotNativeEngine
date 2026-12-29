@@ -201,7 +201,7 @@ that played no part in tuning it crossed 26 and fell in 14, every time at a
 wall; 60 vaults landed. Its pose and the goal come from the simulator.
 [source](../examples/172_g1_sees_and_vaults/main.rs)*
 
-![A Unitree G1 stands on a striped ball and rides it with quick steps along a winding line, through three gates and into a yellow circle; red arrows show where it is shoved](media/g1-ball.gif)
+![A Unitree G1 stands on a striped ball and rides it with quick steps along a winding line, through three gates and into a yellow circle; it hops off over the front of the ball and stands on the floor; red arrows show where it is shoved](media/g1-ball.gif)
 
 *The G1 rides a ball that rolls freely: 65 cm across and 1.5 kg. It takes six
 to seven steps a second, and the ball goes where the soles push it. Every 10 ms
@@ -213,11 +213,21 @@ how the ball gives way under each foot. Nothing is learned. The way turns up to
 circle, for 0.15 s each (the red arrows). That throws it up to 20 cm off, and it
 ends 2 cm from the middle. On 40 ways of random width and speed that played no
 part in tuning, with a shove of 10 to 40 N from any side, it arrived 40 times.
+In the end it gets off. The top of the ball is as high as its hips, so no foot
+reaches the floor from it: the robot rides on, topples ahead over the ball, kicks
+it back, draws up its legs, and lands on both feet. While it topples, the ball
+rolls so that the feet stay where they bear the body; after a shove it first
+takes the steps that it needs to be steady. How far it topples and how it kicks,
+leans, and folds its legs are 20 numbers that a search in simulation found. On 40
+more such ways, with a second shove of 10 to 40 N in the circle or as it leaves
+it, it got off and stood 40 times without touching the ball again; on two of them
+a shove had pushed the ball against a post of a gate before.
 Stepping on the spot, shoved at eight moments of its steps, it always took 40 N
 from every side and 50 N from the front and from behind; with 50 N from the side
 it fell or touched the ball with a shin 11 times of 16, and with 60 N from the
 side always.
-What is simplified: the ball is rigid, so that a sole stands on it with its four
+What is simplified: it lands at about 3 m/s, and whether the feet and joints of a real
+G1 bear that was not looked into. The ball is rigid, so that a sole stands on it with its four
 corners; a moment of up to 10 Nm stands for the flat patch below a real ball that
 keeps it from turning on the spot. The robot gets its own state and the ball's
 from the simulator. Its links do not collide with each other, but the room
@@ -226,7 +236,7 @@ between its legs is measured, from the knees down, with rods as wide as they are
 that they may pass through each other. Its arms are not checked.
 [source](../examples/174_g1_ball/main.rs)*
 
-![The Unitree G1 on the ball takes a cardboard box from a table, rolls back, turns around on the spot, rides through the gates with the box between its hands, sets it down on another table, and rolls back](media/g1-ball-box.gif)
+![The Unitree G1 on the ball takes a cardboard box from a table, rolls back, turns around on the spot, rides through the gates with the box between its hands, sets it down on another table, rolls back, turns around again, and hops off](media/g1-ball-box.gif)
 
 *With `--carry` it fetches a box first, which may stand askew: it moves aside
 until it faces the box, rolls straight up to the table with open hands,
@@ -239,16 +249,19 @@ weight: its hands bear more and more until the box leaves the table, and from
 then on the torques of its arms tell. At the end it moves the ball until the box
 is over its place, crouches until the other table bears it, and opens its hands;
 a box that a shove brought down more than 3 cm off it lifts again. It rises and
-waits until the ball is steady before it rolls back half a metre. The box here
+waits until the ball is steady before it rolls back half a metre, turns away from
+the table, and gets off between the posts of the last gate. The box here
 weighs 2 kg, stands 20 degrees askew on a table of 1.30 m, and ends 3 cm from
 where it was meant to on one of 1.22 m, with shoves of 30 N while the hands
 close, 25 N on the way, and 40 N while the box comes down.
-On 40 ways that played no part in tuning, with boxes of 0.5 to 3 kg up to 25
+On 80 ways that played no part in tuning, with boxes of 0.5 to 3 kg up to 25
 degrees askew and up to 10 cm to the side and 3 cm to the front or back of the
 usual place, tables of 1.20 to 1.33 m, and three shoves of 10 to 30 N, one each
 while it takes the box, on the way, and while it sets it down, it set the box
-down 40 times, at most 2.7 cm off; once something other than its hands and feet
-touched something. It took the boxes for 0.21 kg lighter to 0.15 kg heavier than
+down 78 times, once 8 cm off and else at most 4 cm; it fell off the ball twice,
+and three times something other than its hands and feet touched something. It
+got off on the last 40 of these ways, and did so all 38 times that it came to
+that. It took the boxes for 0.31 kg lighter to 0.23 kg heavier than
 they were. `--handle 40` shoves it with 40 N from four sides at six moments of
 taking the box and six of setting it down: it set the box down 48 times of 48, at
 most 3.4 cm off, and twice more than its hands and feet touched something.
