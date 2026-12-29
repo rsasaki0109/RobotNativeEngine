@@ -888,6 +888,55 @@ fn it_pushes_a_box_round_whose_narrow_side_it_cannot_get_to() {
     assert!(took.iter().filter(|took| **took).count() >= 3, "{took:?}");
 }
 
+/// Lays the thing called `name` on the open floor of the living room, its axis level and turned by
+/// `yaw`, moving on at `speed` across it.
+fn lay_down(sim: &mut Sim, name: &str, yaw: f32, speed: f32) {
+    let k = sim.perception.index(name).unwrap();
+    let body = &mut sim.physics.bodies[sim.world.items[k].body];
+    let turned = Isometry::rotation(Vector::z() * yaw);
+    let lying = Isometry::rotation(Vector::x() * std::f32::consts::FRAC_PI_2);
+    let at = Isometry::translation(3.3, 1.2, 0.045);
+    body.set_position(at * turned * lying, true);
+    body.set_linvel(turned * vector![speed, 0.0, 0.0], true);
+    body.set_angvel(turned * vector![0.0, speed / 0.032, 0.0], true);
+}
+
+const CYLINDERS: [&str; 4] = ["can", "bottle", "cup", "paper cup"];
+
+#[test]
+fn round_things_do_not_roll_off_by_themselves() {
+    for name in CYLINDERS {
+        for (speed, most_m) in [(0.0, 0.01), (0.3, 0.25)] {
+            let mut sim = household(1, [8.0, 2.8, 0.0]);
+            lay_down(&mut sim, name, 0.5, speed);
+            let from = thing_at(&sim, name);
+            settle(&mut sim, 5.0);
+            let stopped = thing_at(&sim, name);
+            let off = (stopped - from).xy().norm();
+            assert!(off < most_m, "{name} at {speed} m/s: {off} m");
+            // Pushed, it rolls some way first.
+            assert!(speed == 0.0 || off > 0.03, "{name}: {off} m");
+            settle(&mut sim, 5.0);
+            assert!((thing_at(&sim, name) - stopped).norm() < 0.002, "{name}");
+        }
+    }
+}
+
+#[test]
+fn it_picks_up_round_things_that_lie_on_the_floor() {
+    let took = std::thread::scope(|scope| {
+        let runs = CYLINDERS.map(|name| {
+            scope.spawn(move || {
+                let mut sim = household(1, [1.4, 1.2, 0.3]);
+                lay_down(&mut sim, name, 2.4, 0.0);
+                takes(&mut sim, name, 120.0)
+            })
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    assert!(took.iter().all(|took| *took), "{took:?}");
+}
+
 #[test]
 fn it_does_not_knock_a_box_away_that_it_goes_to_take() {
     // Coming to push it round, the hand ran into the near end of the box and shoved it out of reach

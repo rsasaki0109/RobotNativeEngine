@@ -33,7 +33,8 @@ controls.
   them in the office. They weigh from 20 g to 500 g, and their friction differs.
   From seed to seed their sizes change by up to 12 %, their places by up to 6 cm,
   and they are turned any way. Squeezed too hard, a paper cup (8 N), a banana (18 N) or
-  a snack box (20 N) is crushed. Round things roll.
+  a snack box (20 N) is crushed. Round things roll,
+  and come to a stop as on carpet.
 - **The robot** (`sim/src/robot.rs`, `sim/src/arm.rs`) is one Rapier
   multibody. It is moved only by motors, with no kinematic shortcuts:
   - **Base:** a 0.48 × 0.38 m chassis on two 8 cm wheels with a 0.44 m track,

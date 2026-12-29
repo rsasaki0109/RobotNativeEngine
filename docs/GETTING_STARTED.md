@@ -17,14 +17,26 @@ step on controllers needs Rust.
 
 ## 1. Install
 
-With Python 3.9 or newer:
+With Python 3.9 or newer, on Linux or macOS:
 
 ```bash
 python3 -m venv .venv
-. .venv/bin/activate      # on Windows: .venv\Scripts\activate
+. .venv/bin/activate
 pip install rne_py
 rne-asset --version       # 0.4.4 or newer
 ```
+
+On Windows, in PowerShell:
+
+```powershell
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install rne_py
+rne-asset --version       # 0.4.4 or newer
+```
+
+If PowerShell says that running scripts is disabled, allow it in this terminal with
+`Set-ExecutionPolicy -Scope Process RemoteSigned`, then activate again.
 
 This installs the `rne-asset` command and the `rne_py` module, ready built for
 Linux (x86-64 and ARM), macOS (Apple Silicon and Intel) and Windows (x86-64).
@@ -249,7 +261,7 @@ drive to random goals, in about a minute and without installing anything else:
 python examples/171_own_scene_rl/train.py my_sim/main.rne.scene.toml
 ```
 
-Without a clone, download the script first:
+Without a clone, download the script first (in PowerShell, write `curl.exe`):
 
 ```bash
 curl -fLO https://raw.githubusercontent.com/rsasaki0109/RobotNativeEngine/v0.4.4/examples/171_own_scene_rl/train.py
