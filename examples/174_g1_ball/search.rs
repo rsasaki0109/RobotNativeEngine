@@ -35,9 +35,12 @@ const START: [(f64, f64, f64); Way::COUNT] = [
     (0.4, -2.0, 1.2),
 ];
 
-/// Cost of getting off in a way, a little later or sooner in its steps, and what
-/// happened.
-fn judge(way: Way, late_s: f64) -> (f64, String) {
+/// How much later than the first it leaves, and how hard it is shoved before.
+const CASES: [(f64, f64); 3] = [(0.0, 0.0), (STEP_S, 20.0), (0.0, -20.0)];
+
+/// Cost of getting off in a way, a little later or sooner in its steps and after
+/// a shove to the side, and what happened.
+fn judge(way: Way, late_s: f64, shove_n: f64) -> (f64, String) {
     const GOES_S: f64 = 2.0;
     let mut rider = Rider::new(&[], 1.0, None);
     let mut course = Course::spot(GOES_S);
@@ -48,6 +51,9 @@ fn judge(way: Way, late_s: f64) -> (f64, String) {
     let (mut hits, mut far) = (0.0, 0.0_f64);
     loop {
         let t = rider.seconds();
+        if (GOES_S..GOES_S + 0.15).contains(&t) {
+            rider.shove(Vec3::Z * shove_n);
+        }
         let (state, ball, _) = rider.step(&course);
         let body = &rider.plant.bodies[0];
         let up = state.motions[body.link_index("torso_link")]
@@ -85,10 +91,11 @@ fn judge(way: Way, late_s: f64) -> (f64, String) {
                     + 30.0 * (0.42 - lowest).max(0.0)
                     + 6.0 * (leaned - 0.6).max(0.0)
                     + 20.0 * hits
+                    + 10.0 * (ball.velocity.x + 0.1).max(0.0)
                     + since;
                 return (
                     cost,
-                    format!("stood after {since:.2} s: low {lowest:.2} lean {leaned:.2} hits {hits:.3} askew {askew:.2} v {still:.2}, ball {:.2} away", (ball.middle - state.com).x),
+                    format!("stood after {since:.2} s: low {lowest:.2} lean {leaned:.2} hits {hits:.3} askew {askew:.2} v {still:.2}, ball {:.2} m off at {:.2} m/s", (ball.middle - state.com).x, ball.velocity.x),
                 );
             }
         }
@@ -118,17 +125,18 @@ pub(crate) fn run(rounds: usize) {
             .collect();
         let judged = every(CROWD, |k| {
             let way = Way::from_array(crowd[k]);
-            // The worse of the two feet landing last.
-            let first = judge(way, 0.0);
-            if first.0 > 50.0 {
-                return (first.0 + 50.0, first.1);
+            // The worst of either foot landing last, and of shoves.
+            let mut worst = (0.0, String::new());
+            for (k, (late_s, shove_n)) in CASES.into_iter().enumerate() {
+                let next = judge(way, late_s, shove_n);
+                if next.0 > 50.0 {
+                    return (next.0 + 50.0 * (CASES.len() - k) as f64, next.1);
+                }
+                if next.0 > worst.0 {
+                    worst = next;
+                }
             }
-            let second = judge(way, STEP_S);
-            if second.0 > first.0 {
-                second
-            } else {
-                first
-            }
+            worst
         });
         let mut order: Vec<usize> = (0..CROWD).collect();
         order.sort_by(|a, b| judged[*a].0.total_cmp(&judged[*b].0));
