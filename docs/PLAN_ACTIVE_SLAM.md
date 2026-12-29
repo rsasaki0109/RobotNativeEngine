@@ -674,6 +674,12 @@ not the walk's, and is left open here. Over all 61 runs SLAM error was
 runs, at most 73 in one), and 4 frontiers were given up (in 2 runs).
 Layout seed 4 runs in CI next to the dressed scene.
 
+Run again on seeds 0–59 once the calves were held to the URDF's 15.7 rad/s
+(they had 30.1) and scans were matched between the map's cells: none fell, 59
+of 60 passed as before, the closest a leg came was 0.14 m (0.17 m before), and
+SLAM error averaged 0.034 m RMS (0.035 m before), 0.076 m at worst (0.061 m).
+Seed 40 now passes; seed 37 now fails on map precision, 94.0 % (95.5 % before).
+
 On the way: an earlier version kept the SLAM scan band under the lowest
 crate (0.35 m) instead of adding the layer. It passed the dressed scene but
 not the layouts, because beams from the 0.447 m sensor to distant points

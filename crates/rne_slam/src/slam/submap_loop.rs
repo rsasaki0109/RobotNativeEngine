@@ -75,6 +75,7 @@ impl Default for SubmapLoopConfig {
                 angular_samples: 9,
                 min_valid_beams: 30,
                 coarse_downsample_factor: 4,
+                interpolate: false,
             },
             min_score: 0.6,
             max_correction_m: 0.3,

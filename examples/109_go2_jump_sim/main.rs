@@ -27,22 +27,21 @@
 //! plan.) Measured on the 16.087 kg pair (`landed` means the settled tilt
 //! stays below 0.6 rad):
 //!
-//! - `--wbc-stance` (the demo): the body rises 0.140 m, the feet clear 77 mm,
-//!   peak lean 0.246 rad, `landed=true` with a settled tilt of 0.008 rad. The
+//! - `--wbc-stance` (the demo): the body rises 0.140 m, the feet clear 100 mm,
+//!   peak lean 0.447 rad, `landed=true` with a settled tilt of 0.007 rad. The
 //!   stance does not keep the plan's timing: the body rises from node 6 while
 //!   the plan still crouches, and the feet leave the ground at node 15, ten
 //!   nodes before the planned takeoff, and are down again by node 24, so
 //!   `--tuck` (which acts in the planned flight) no longer changes these numbers.
-//! - `--wbc-stance --vel-weight 0`: rises 0.142 m, feet 113 mm, lean 0.60 rad,
+//! - `--wbc-stance --vel-weight 0`: rises 0.144 m, feet 78 mm, lean 0.49 rad,
 //!   lands.
-//! - torque + PD (no flag): the feet lift 59 mm but the body never rises above
-//!   the stand (lean 0.53 rad), and the catch settles tilted (0.75 rad,
-//!   `landed=false`).
+//! - torque + PD (no flag): the feet lift 57 mm but the body never rises above
+//!   the stand (lean 0.69 rad); the catch still ends upright.
 //! - `--position-stance` (also with `--lookahead 2`), `--wbc-stance
-//!   --no-ff-torque` and `--wbc-stance --mpc` tumble (lean 1.7 to 2.9 rad).
+//!   --no-ff-torque` and `--wbc-stance --mpc` tumble (lean 1.4 to 2.6 rad).
 //!
 //! `--com-ff` defaults to 1, the plan's own center-of-mass acceleration; the
-//! 2 it had, tuned on the 27 kg pair, leans 0.66 rad on the 16 kg one. The
+//! 2 it had, tuned on the 27 kg pair, leans 0.39 rad on the 16 kg one. The
 //! analysis below was done on the 27.1 kg pair and has not been repeated on
 //! the 16.087 kg one.
 //!
@@ -153,6 +152,15 @@ const SETTLE_STEPS: u64 = 240;
 const POSITION_STIFFNESS: f64 = 420.0;
 const POSITION_DAMPING: f64 = 28.0;
 const TORQUE_LIMIT_NM: f64 = 23.7;
+
+/// The URDF's speed limit of the joint that moves a link.
+fn speed_limit_rad_s(link: &str) -> f64 {
+    if link.ends_with("calf") {
+        15.7
+    } else {
+        30.1
+    }
+}
 const TRACK_KP: f64 = 120.0;
 const TRACK_KD: f64 = 6.0;
 const BASE_KP: f64 = 120.0;
@@ -873,7 +881,7 @@ fn main() {
                 .map(|(link, torque)| UrdfJointTorqueTarget {
                     link_name: link.as_str(),
                     torque_nm: torque.clamp(-TORQUE_LIMIT_NM, TORQUE_LIMIT_NM),
-                    max_velocity_rad_s: 30.1,
+                    max_velocity_rad_s: speed_limit_rad_s(link),
                 })
                 .collect();
             sim.step_joint_torques(&wbc_targets);
@@ -973,7 +981,7 @@ fn main() {
                 UrdfJointTorqueTarget {
                     link_name: name.as_str(),
                     torque_nm: command.clamp(-TORQUE_LIMIT_NM, TORQUE_LIMIT_NM),
-                    max_velocity_rad_s: 30.1,
+                    max_velocity_rad_s: speed_limit_rad_s(name),
                 }
             })
             .collect();
