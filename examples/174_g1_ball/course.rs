@@ -9,7 +9,7 @@ const PIECES: usize = 400;
 const RAMP: f64 = 0.22;
 /// How far it backs off from the end if it is to, and in how long.
 const BACKS_M: f64 = 0.5;
-pub(crate) const BACKS_S: f64 = 2.5;
+pub(crate) const BACKS_S: f64 = 6.0;
 /// How long it moves aside if it is to.
 pub(crate) const ASIDE_S: f64 = 1.5;
 /// How long it takes to ride on again.
@@ -17,8 +17,10 @@ const ONWARD_S: f64 = 1.0;
 /// When it is where it fetches something first, when it leaves again, and when
 /// it turns around to where the way goes; all from the time at which it sets off.
 const THERE_S: f64 = 4.0;
-const LEAVES_S: f64 = 9.0;
-const TURNS_S: [f64; 2] = [12.5, 17.5];
+const LEAVES_S: f64 = 10.0;
+const TURNS_S: [f64; 2] = [13.5, 18.5];
+/// How much later it leaves than that at most.
+const LATEST_S: f64 = 15.0;
 /// How long it takes to move aside and turn to what it fetches, and then to go
 /// straight ahead to it; the second begins before the first is over.
 const PART_S: f64 = 2.6;
@@ -52,6 +54,8 @@ pub(crate) struct Course {
     /// When it sets off to fetch something, if it does, to where, and how it is
     /// to face there.
     fetches: Option<(f64, Vec3, f64)>,
+    /// How much later than planned it leaves with that.
+    late_s: f64,
     far_m: f64,
     aside_m: f64,
     gates: &'static [f64],
@@ -78,6 +82,7 @@ impl Course {
             gets_off: true,
             leaves: None,
             fetches: None,
+            late_s: 0.0,
             far_m,
             aside_m,
             gates: &GATES,
@@ -106,6 +111,18 @@ impl Course {
     pub(crate) fn there_s(&self) -> f64 {
         self.fetches
             .map_or(f64::INFINITY, |fetch| fetch.0 + THERE_S)
+    }
+
+    /// Has it stay where it fetches something until a time at least, but not for
+    /// ever.
+    pub(crate) fn stay(&mut self, until_s: f64) {
+        let leaves_s = self.there_s() - THERE_S + LEAVES_S + self.late_s;
+        let more_s = (until_s - leaves_s).min(LATEST_S - self.late_s);
+        if more_s > 0.0 {
+            self.late_s += more_s;
+            self.begin_s += more_s;
+            self.end_s += more_s;
+        }
     }
 
     /// Turns the way around if something is fetched first.
@@ -205,16 +222,18 @@ impl Course {
             // Hands that came from aside would push it away.
             let facing = Quat::from_rotation_y(yaw) * Vec3::X;
             let ahead = facing * spot.dot(facing);
-            let gone_s = LEAVES_S + THERE_S;
+            let leaves_s = LEAVES_S + self.late_s;
+            let gone_s = leaves_s + THERE_S;
             let between = |to: (f64, f64), back: (f64, f64)| (to.0 - back.0, to.1 - back.1);
             let beside = between(moved(0.0, PART_S), moved(gone_s - PART_S, gone_s));
             let near = between(
                 moved(THERE_S - PART_S, THERE_S),
-                moved(LEAVES_S, LEAVES_S + PART_S),
+                moved(leaves_s, leaves_s + PART_S),
             );
             goal.ball += (spot - ahead) * beside.0 + ahead * near.0;
             goal.velocity += (spot - ahead) * beside.1 + ahead * near.1;
-            goal.yaw += yaw * beside.0 + PI * moved(TURNS_S[0], TURNS_S[1]).0;
+            let turns_s = TURNS_S.map(|at| at + self.late_s);
+            goal.yaw += yaw * beside.0 + PI * moved(turns_s[0], turns_s[1]).0;
         }
         goal
     }

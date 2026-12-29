@@ -65,6 +65,9 @@ const DOWN_M: f64 = 0.33;
 /// moves aside for it at most.
 const OVER_M: f64 = 0.015;
 const LOOKS: usize = 6;
+/// How long before it leaves a table it must know that it will: the planner looks
+/// ahead by less.
+const LOOKS_S: f64 = 1.5;
 /// How long it takes the box and leaves with it, and how long it sets it down.
 const TAKES_S: f64 = 5.0;
 const PUTS_S: f64 = 7.5;
@@ -245,6 +248,9 @@ fn ride(
             film.record(&rider.plant, pose, load, shown, aim);
         }
         if let Some(grip) = &mut rider.grip {
+            if !grip.risen(t) {
+                course.stay(t + LOOKS_S);
+            }
             // It looks where the box is until that is over its place.
             let moved_s = course
                 .aside
@@ -253,8 +259,9 @@ fn ride(
             if t > (course.end_s + 1.0).max(moved_s) && grip.lowers_from_s.is_infinite() {
                 let load = Load::see(&rider.plant, grip.entity, grip.kg);
                 let way = (grip.place - load.middle) * Vec3::new(1.0, 0.0, 1.0);
-                grip.at_last = course.aside.len() == LOOKS;
-                if way.length() < OVER_M || grip.at_last {
+                grip.at_last = course.aside.len() >= LOOKS;
+                let over_m = if grip.at_last { load::TIPS_M } else { OVER_M };
+                if way.length() < over_m {
                     grip.lowers_from_s = t;
                 } else {
                     course.aside.push((t, way.clamp_length_max(0.15)));
@@ -432,7 +439,7 @@ const SIDES: [(&str, Vec3); 4] = [
 fn table_shoves(newton: f64) {
     const MOMENTS: usize = 6;
     // A short way, as nothing happens on it.
-    let mut course = SHOWN.fetched(Course::new(RIDES_FROM_S, 1.0, 0.0, 0.4));
+    let mut course = SHOWN.fetched(Course::new(RIDES_FROM_S, 1.5, 0.0, 0.4));
     course.gets_off = false;
     let phases = [
         ("taking it", course.there_s() - 0.5, 0.5 + TAKES_S),
