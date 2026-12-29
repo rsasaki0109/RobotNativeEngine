@@ -2909,9 +2909,27 @@ against the settings before, times since take-off:
 
 Neither alone sees more when explored; together they do, in 20 of 24 pairs.
 The slow turning falls to 10 s and a drone gets to 70 views instead of 65.
-No collision. The simulated estimate does not know how fast the camera turns,
-so whether the real VIO follows 1.2 rad/s (3.4 degrees a frame) takes a full
-flight.
+No collision. The simulated estimate does not know how fast the camera turns
+(3.4 degrees a frame at 1.2 rad/s), so one full flight, times since take-off:
+
+| | stopping, 2 full flights | flying past, 1 | turning sooner and faster, 1 |
+| --- | --- | --- | --- |
+| seen at 150 s | 55.0 and 55.9% | 62.4% | 64.5% |
+| seen at 200 s | 59.5 and 68.7% | 75.4% | 74.2% |
+| seen when explored | 68.6 and 77.0% | 77.9% | 80.6% |
+| flown by a drone | 583 and 580 m | 642 m | 711 m |
+| VIO alone off | 0.17 and 0.13 m | 0.14 m | 0.24 m |
+| estimate steered on off | 0.13 and 0.12 m | 0.18 m | 0.16 m |
+| map after the joint solve | 0.12 and 0.09 m | 0.11 m | 0.09 m |
+
+No collision, 7.4 m apart at the closest; 6 of 7 revisits met another drone.
+The VIO alone was farther off than in any flight at 4 m/s, for each of the
+three drones. The fast turns themselves do not show it: in the 90 s spent
+turning at over 50 degrees/s it slipped 14 mm a second, against 16 to 17 mm in
+the rest of the flight and 15 mm in the flights before. Its heading was as
+true (0.03 degrees). Drift adds up over the longer way and partly by chance;
+one flight does not tell how much is which. The meetings (12) and the joint
+solve take it out of the map.
 
 ## Decisions
 
