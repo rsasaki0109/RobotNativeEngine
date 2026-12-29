@@ -506,8 +506,14 @@ pub(crate) fn run(
         let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let trace = parse(&bytes).ok_or_else(|| format!("{}: cut short", path.display()))?;
         println!("  {}: {} events", path.display(), trace.events.len());
-        let matches = matches(&trace, city, map);
-        print_matches(&matches);
+        // Matched from the variants' own estimates, those from the truth go unused.
+        let matches = if live {
+            Vec::new()
+        } else {
+            let matches = matches(&trace, city, map);
+            print_matches(&matches);
+            matches
+        };
         let next = std::sync::atomic::AtomicUsize::new(0);
         let lines = std::sync::Mutex::new(Vec::new());
         std::thread::scope(|scope| {
