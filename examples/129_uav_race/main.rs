@@ -2,14 +2,14 @@
 //! around balls that swing across it and bars that turn in it.
 //!
 //! Each drone is a `MultirotorFlight` body: a position loop that commands a
-//! bounded velocity, a velocity loop that commands a bounded acceleration,
-//! and an attitude that tilts with that acceleration up to the drone's
-//! limit. It is flown by chasing a point on the course a speed-dependent
-//! distance ahead, so the position loop asks for the speed its own profile
-//! allows at that point of the lap. The four fly the same course in four
-//! lanes, one per corner of the gate opening, so a faster drone can pass a
-//! slower one in clear air. A pilot leaves its lane to go around a hazard,
-//! predicted from how it moves (see `hazards`), and comes back for the gate.
+//! bounded velocity, and a velocity loop that commands a thrust along the
+//! body's up axis, which leans up to the drone's limit for it. It is flown
+//! by chasing a point on the course a speed-dependent distance ahead, so
+//! the position loop asks for the speed its own profile allows at that
+//! point of the lap. The four fly the same course in four lanes, one per
+//! corner of the gate opening, so a faster drone can pass a slower one in
+//! clear air. A pilot leaves its lane to go around a hazard, predicted from
+//! how it moves (see `hazards`), and comes back for the gate.
 //!
 //! Every gate crossing is checked against the opening: where the drone
 //! crossed the gate's plane, and how much room it had to the frame. The
@@ -515,7 +515,7 @@ fn check(report: &Report) {
         report.gates_passed >= PILOTS.len() * GATES.len() * LAPS,
         "a gate was skipped"
     );
-    // The closest two drones came was 0.66 m between centres.
+    // The closest two drones came was 0.78 m between centres.
     assert!(
         report.min_separation_m > 2.0 * DRONE_RADIUS_M + 0.1,
         "two drones came within {:.2} m",
@@ -526,7 +526,7 @@ fn check(report: &Report) {
         "a drone hit a ball or a bar: {:.2} m",
         report.min_hazard_room_m
     );
-    // The tightest crossing left 0.56 m between props and frame.
+    // The tightest crossing left 0.32 m between props and frame.
     assert!(report.min_gate_clearance_m > 0.3, "a drone grazed a gate");
     // The pursuit start makes the faster drones catch and pass: all six
     // pairs changed places on the course.
