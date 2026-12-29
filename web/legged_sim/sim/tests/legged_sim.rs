@@ -1203,3 +1203,83 @@ fn your_own_program_gets_the_errand_again_after_a_fall_and_keeps_its_grip() {
     assert_eq!(errand.outcome, Some(fetch::Outcome::Fell));
     assert!(errand.took_s.is_some());
 }
+
+#[test]
+fn it_tidies_up_and_leaves_alone_what_it_has_brought() {
+    let mut sim = house_with_arm(2);
+    let places: Vec<_> = (sim.things())
+        .map(|(_, at)| [at.position_m.x + 0.1, at.position_m.y - 0.1])
+        .collect();
+    // The two nearest to the row.
+    let away_m = |at: &[f64; 2]| (at[0] + 7.0).hypot(at[1]);
+    let mut near: Vec<usize> = (0..places.len()).collect();
+    near.sort_by(|a, b| away_m(&places[*a]).total_cmp(&away_m(&places[*b])));
+    near.truncate(2);
+    let places: Vec<_> = near.iter().map(|i| places[*i]).collect();
+    assert!(!sim.tidy(&[], [-7.0, 0.0], 0.5));
+    assert!(!sim.tidy(&places, [-30.0, 0.0], 0.5), "outside");
+    assert!(sim.status().unwrap().tidy.is_none());
+    assert!(sim.tidy(&places, [-7.0, 0.0], 0.5));
+    let tidy = loop {
+        sim.step(100).unwrap();
+        let tidy = sim.status().unwrap().tidy.unwrap();
+        if tidy.is_over() || sim.status().unwrap().time_s > 500.0 {
+            break tidy;
+        }
+    };
+    assert!(tidy.is_over());
+    for (i, job) in near.into_iter().zip(&tidy.jobs) {
+        let (item, at) = sim.things().nth(i).unwrap();
+        let off_m = (at.position_m.x - job.to_m[0]).hypot(at.position_m.y - job.to_m[1]);
+        assert_eq!(job.outcome, Some(fetch::Outcome::Brought), "{}", item.name);
+        assert!(off_m < 0.2, "{} {off_m}", item.name);
+    }
+    // Driving by hand ends it.
+    assert!(sim.tidy(&places[..1], [-7.0, 0.0], 0.5));
+    sim.drive([0.0; 3]);
+    assert!(sim.status().unwrap().tidy.is_none());
+}
+
+#[test]
+fn your_own_program_is_told_of_the_row() {
+    let mut sim = house_with_arm(1);
+    assert!(sim.set_own_nav(true, true));
+    let places = [[-4.0, 0.5], [-6.0, 2.0], [8.0, 1.0]];
+    assert!(sim.tidy(&places, [-7.0, 0.0], 0.5));
+    let answer = |status, reason: Option<&str>| own_nav::Reply {
+        status: Some(status),
+        reason: reason.map(str::to_owned),
+        ..own_nav::Reply::default()
+    };
+    let mut goals = Vec::new();
+    let mut last = 0;
+    while !sim.status().unwrap().tidy.unwrap().is_over() {
+        sim.step(50).unwrap();
+        let Some((info, ..)) = sim.own_nav_frame() else {
+            continue;
+        };
+        if info.task != Task::Fetch {
+            continue;
+        }
+        let row = info.row.unwrap();
+        assert!(info.task_id > last && info.to.is_some() && row.facing_rad.is_finite());
+        last = info.task_id;
+        goals.push((info.goal.unwrap(), row.done.len(), row.others.len()));
+        // It gives the second one up at first.
+        let gives_up = goals.len() == 2;
+        let (status, reason) = if gives_up {
+            (own_nav::Progress::Failed, Some("no"))
+        } else {
+            (own_nav::Progress::Done, None)
+        };
+        sim.own_nav_reply(answer(status, reason)).unwrap();
+    }
+    let counts: Vec<_> = goals
+        .iter()
+        .map(|(_, done, others)| (*done, *others))
+        .collect();
+    assert_eq!(counts, [(0, 2), (1, 1), (1, 1), (2, 0)]);
+    // The nearest to the row first, and what failed again at the end.
+    assert_eq!(goals[1].0, goals[3].0);
+    assert!(goals[0].0[0] < goals[1].0[0] && goals[1].0[0] < goals[2].0[0]);
+}

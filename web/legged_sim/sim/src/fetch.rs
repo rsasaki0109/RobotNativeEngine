@@ -16,10 +16,15 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// It looks for the thing this far around the place, in metres.
 const AROUND_M: f64 = 0.6;
+/// For what it dropped as it fell it looks this far ahead of itself all around, and this far around there, in metres.
+const DROPPED_AHEAD_M: f64 = 0.9;
+const DROPPED_M: f64 = 0.7;
 /// It leaves navigation's way for a thing it sees no further away than this, in metres.
 const NEAR_M: f64 = 1.7;
 /// It stops so far before the place to look round, in metres.
 const STOP_M: f64 = 0.8;
+/// A thing this near to where another was put is that one, in metres.
+const OTHER_M: f64 = 0.2;
 /// Tracking it, it looks this far around where it was, in metres.
 const TRACK_M: f64 = 0.2;
 /// It stands so that the thing is this far ahead of the body's middle, in metres; and how far off
@@ -49,6 +54,9 @@ const SWAY_S: f64 = 0.2;
 /// Where navigation finds no way it waits so long, in seconds, for it to clear, so often.
 const WAIT_S: f64 = 4.0;
 const MOST_WAITS: u32 = 4;
+/// Told which way to face, it first goes so far behind the place, in metres, and is there this near.
+const BEHIND_M: f64 = 0.95;
+const BEHIND_NEAR_M: f64 = 0.2;
 /// It sets it down where it is if the last bit of the way takes longer than this.
 const LAST_BIT_S: f64 = 15.0;
 /// The LiDAR's returns this near the hand's axis are of the thing in it, in metres.
@@ -200,6 +208,15 @@ pub struct Fetch {
     /// Where the thing is said to lie, and where it goes, on the map.
     near: [f64; 2],
     home: [f64; 2],
+    /// Which way it faces there on the map, if that matters, and whether it is in line.
+    facing_rad: Option<f64>,
+    in_line: bool,
+    /// It fell with the thing in its hand, which lies somewhere around: it has yet to look for it.
+    dropped: bool,
+    /// Where it saw something then in the odometry's frame, and how often: the nearest last once it has looked all around.
+    leads: Vec<(Vec3, usize)>,
+    /// Where other things stand on the map, which it leaves there.
+    others: Vec<[f64; 2]>,
     stage: Stage,
     since_s: f64,
     /// When the arm got to where it was sent in this stage.
@@ -232,6 +249,11 @@ impl Fetch {
         Self {
             near,
             home,
+            facing_rad: None,
+            in_line: false,
+            dropped: false,
+            leads: Vec::new(),
+            others: Vec::new(),
             stage: Stage::Going,
             since_s: time_s,
             there_s: None,
@@ -251,6 +273,18 @@ impl Fetch {
             ends: Outcome::Brought,
             outcome: None,
         }
+    }
+
+    /// It is to face this way on the map as it puts the thing down, and to leave alone what stands at `others`.
+    pub fn in_row(mut self, facing_rad: f64, others: Vec<[f64; 2]>) -> Self {
+        self.facing_rad = Some(facing_rad);
+        self.others = others;
+        self
+    }
+
+    /// Where on the map the thing was last, as far as it knows.
+    pub fn near(&self) -> [f64; 2] {
+        self.near
     }
 
     /// What it is doing.
@@ -297,10 +331,21 @@ impl Fetch {
         if self.held() && gap_m > EMPTY_M {
             self.enter(Stage::Returning, time_s);
         } else {
-            if self.held() {
+            // It may have thrown over what it was just letting go of.
+            let lets_go = matches!(self.stage, Stage::Releasing | Stage::Leaving);
+            if self.held() || lets_go {
                 self.near = at;
+                self.dropped = true;
+                self.leads.clear();
             }
-            self.enter(Stage::Going, time_s);
+            self.enter(
+                if self.dropped {
+                    Stage::Searching
+                } else {
+                    Stage::Going
+                },
+                time_s,
+            );
         }
         if self.falls >= MOST_FALLS {
             self.end(Outcome::Fell, time_s);
@@ -317,6 +362,7 @@ impl Fetch {
 
     fn enter(&mut self, stage: Stage, time_s: f64) {
         self.stage = stage;
+        self.in_line = false;
         self.since_s = time_s;
         self.there_s = None;
         self.seen_s = time_s;
@@ -341,8 +387,41 @@ impl Fetch {
         again
     }
 
+    /// Takes in what stands or lies ahead of it on the floor.
+    fn look_for_dropped(&mut self, senses: &Senses) {
+        let Some(points) = senses.picture else {
+            return;
+        };
+        let body = senses.body;
+        let ahead = Quat::from_rotation_z(body.heading_rad()) * Vec3::X * DROPPED_AHEAD_M;
+        let around = body.position_m + ahead;
+        let points = in_odometry(senses, points);
+        if let Some(found) = find(&points, around, DROPPED_M, body.position_m, &[]) {
+            let is_near = |at: Vec3| (at - found.middle).truncate().length() < TRACK_M;
+            match self.leads.iter_mut().find(|(at, _)| is_near(*at)) {
+                Some((at, times)) => (*at, *times) = (found.middle, *times + 1),
+                None => self.leads.push((found.middle, 1)),
+            }
+        }
+    }
+
+    /// Now that it knows where it is, leaves out what it has brought, and what it saw only once.
+    fn sort_leads(&mut self, senses: &Senses) {
+        let others: Vec<Vec3> = self.others.iter().map(|at| senses.off_map(*at)).collect();
+        self.leads.retain(|(at, times)| {
+            let is_near = |other: &Vec3| (*other - *at).truncate().length() < OTHER_M;
+            *times > 1 && !others.iter().any(is_near)
+        });
+        (self.leads).sort_by(|(a, _), (b, _)| senses.away_m(*b).total_cmp(&senses.away_m(*a)));
+    }
+
     /// Another attempt from `stage` on, or the end.
     fn again(&mut self, stage: Stage, time_s: f64) {
+        if !self.leads.is_empty() && matches!(stage, Stage::Going | Stage::Approaching) {
+            // It was not that one.
+            self.enter(Stage::Searching, time_s);
+            return;
+        }
         self.tries += 1;
         if self.tries >= MOST_TRIES {
             self.end(Outcome::Lost, time_s);
@@ -395,7 +474,18 @@ impl Fetch {
             Stage::Searching => {
                 let place = senses.off_map(self.near);
                 arm.go(looking(0.9));
-                if self.sees(senses, place, AROUND_M) {
+                if self.dropped {
+                    self.look_for_dropped(senses);
+                    if for_s > LOOK_ROUND[0] {
+                        self.dropped = false;
+                        self.near = [senses.pose.x_m, senses.pose.y_m];
+                        self.sort_leads(senses);
+                        self.enter(Stage::Searching, now_s);
+                    }
+                } else if let Some((lead, _)) = self.leads.pop() {
+                    self.enter(Stage::Approaching, now_s);
+                    self.at = lead;
+                } else if self.sees(senses, place, AROUND_M) {
                     self.enter(Stage::Approaching, now_s);
                 } else if for_s > LOOK_ROUND[0] {
                     self.end(Outcome::NotFound, now_s);
@@ -453,9 +543,11 @@ impl Fetch {
             return false;
         };
         let points = in_odometry(senses, points);
-        let found = find(&points, around, radius_m, senses.body.position_m).filter(|found| {
-            self.sightings == 0 || (found.middle - self.at).truncate().length() < TRACK_M
-        });
+        let others: Vec<Vec3> = self.others.iter().map(|at| senses.off_map(*at)).collect();
+        let found =
+            find(&points, around, radius_m, senses.body.position_m, &others).filter(|found| {
+                self.sightings == 0 || (found.middle - self.at).truncate().length() < TRACK_M
+            });
         match found {
             Some(found) => {
                 self.at = found.middle;
@@ -491,8 +583,33 @@ impl Fetch {
     /// Back with it: by navigation, and the last bit so that the place is where the arm reaches.
     fn bring(&mut self, senses: &Senses) -> Go {
         let now_s = senses.time_s;
+        if let Some(facing_rad) = self.facing_rad.filter(|_| !self.in_line) {
+            let (sin, cos) = facing_rad.sin_cos();
+            let behind = [self.home[0] - BEHIND_M * cos, self.home[1] - BEHIND_M * sin];
+            let walks = now_s - self.since_s < 0.5
+                || matches!(senses.nav, nav::State::Idle | nav::State::Walking);
+            if walks && senses.away_m(senses.off_map(behind)) > BEHIND_NEAR_M {
+                return Go::To(behind);
+            }
+            // If there is no way there, it goes to the place from where it can.
+            self.in_line = true;
+            self.since_s = now_s;
+            (self.sightings, self.seen_s) = (0, now_s);
+        }
         let place = senses.off_map(self.home);
-        let last_m = if self.sightings > 0 { 1.2 } else { STOP_M };
+        if self.in_line && self.sightings == 0 {
+            // It turns to the place first: turning while it walks it would step on the others.
+            let level = senses.to_level(place);
+            let bearing = level.y.atan2(level.x);
+            if bearing.abs() > 0.2 && now_s - self.seen_s < LAST_BIT_S {
+                return Go::Walk([0.0, 0.0, (1.5 * bearing).clamp(-0.6, 0.6)]);
+            }
+        }
+        let last_m = if self.sightings > 0 || self.facing_rad.is_some() {
+            1.2
+        } else {
+            STOP_M
+        };
         if senses.away_m(place) < last_m {
             if self.sightings == 0 {
                 self.sightings = 1;
@@ -523,7 +640,7 @@ impl Fetch {
     /// From the points gathered: how to take the thing.
     fn measure(&mut self, senses: &Senses) {
         let now_s = senses.time_s;
-        let Some(found) = find(&self.points, self.at, 0.12, senses.body.position_m) else {
+        let Some(found) = find(&self.points, self.at, 0.12, senses.body.position_m, &[]) else {
             self.again(Stage::Approaching, now_s);
             return;
         };
@@ -581,6 +698,7 @@ impl Fetch {
             Stage::Closing if now_s - self.since_s > 0.8 => self.enter(Stage::Lifting, now_s),
             Stage::Lifting if done => {
                 if senses.gap_m > EMPTY_M {
+                    self.leads.clear();
                     self.enter(Stage::Returning, now_s);
                 } else {
                     self.again(Stage::Approaching, now_s);
@@ -735,8 +853,8 @@ const LEAST_POINTS: usize = 5;
 /// Points so far below a thing's highest still are of its top, in metres.
 const TOP_M: f64 = 0.010;
 
-/// The thing nearest to `around`, at most `radius_m` away, seen from near `eye`.
-fn find(points: &[Vec3], around: Vec3, radius_m: f64, eye: Vec3) -> Option<Found> {
+/// The thing nearest to `around`, at most `radius_m` away, seen from near `eye`; none of `others`.
+fn find(points: &[Vec3], around: Vec3, radius_m: f64, eye: Vec3, others: &[Vec3]) -> Option<Found> {
     let off = |at: Vec3| (at - around).truncate().length();
     let near: Vec<Vec3> = points
         .iter()
@@ -778,6 +896,9 @@ fn find(points: &[Vec3], around: Vec3, radius_m: f64, eye: Vec3) -> Option<Found
             || top > MOST_M
             || (high - low).truncate().max_element() > MOST_M
             || off(middle) > radius_m
+            || others
+                .iter()
+                .any(|at| (*at - middle).truncate().length() < OTHER_M)
             || best
                 .as_ref()
                 .is_some_and(|best| off(best.middle) < off(middle))
@@ -928,7 +1049,7 @@ mod tests {
     fn finds_and_measures_what_stands_on_a_sloping_floor() {
         let points = scene(0.05, [0.02, 0.035], 0.10, 0.5);
         let eye = Vec3::new(0.0, 0.0, 0.5);
-        let found = find(&points, Vec3::new(0.05, 0.0, 0.0), 0.2, eye).unwrap();
+        let found = find(&points, Vec3::new(0.05, 0.0, 0.0), 0.2, eye, &[]).unwrap();
         assert!(found.middle.length() < 0.01, "{}", found.middle);
         let top = top_of(&found);
         assert!((top.width_m - 0.04).abs() < 0.008, "{}", top.width_m);
@@ -936,8 +1057,15 @@ mod tests {
         assert!((top.across_rad - 0.5).abs() < 0.08, "{}", top.across_rad);
         assert!((found.top_m - found.floor_m - 0.10).abs() < 0.006);
         // Too far from where it looks, too large, or nothing at all.
-        assert!(find(&points, Vec3::new(0.3, 0.0, 0.0), 0.2, eye).is_none());
-        assert!(find(&scene(0.0, [0.1, 0.1], 0.1, 0.0), Vec3::ZERO, 0.2, eye).is_none());
-        assert!(find(&scene(0.0, [0.02, 0.02], 0.0, 0.0), Vec3::ZERO, 0.2, eye).is_none());
+        assert!(find(&points, Vec3::new(0.3, 0.0, 0.0), 0.2, eye, &[]).is_none());
+        assert!(find(&scene(0.0, [0.1, 0.1], 0.1, 0.0), Vec3::ZERO, 0.2, eye, &[]).is_none());
+        assert!(find(
+            &scene(0.0, [0.02, 0.02], 0.0, 0.0),
+            Vec3::ZERO,
+            0.2,
+            eye,
+            &[]
+        )
+        .is_none());
     }
 }

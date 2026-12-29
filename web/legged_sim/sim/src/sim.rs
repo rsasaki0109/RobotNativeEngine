@@ -14,6 +14,7 @@ use crate::people::{People, Place, MAX_PEOPLE};
 use crate::round::{self, Round};
 use crate::sight::{self, Sight};
 use crate::things::{self, Clutter, Item, ITEMS};
+use crate::tidy::Tidy;
 use rne_locomotion::{
     go2_learning::{collision_spheres, terrain_height_m, SplitMix64},
     BodySphere, GroundFeedback, JointCommand, LocomotionError, Quadruped, QuadrupedTerrainSim,
@@ -39,6 +40,8 @@ const FALLEN_TILT_RAD: f64 = 1.0;
 const FALLEN_HEIGHT_M: f64 = 0.12;
 /// How close to the edge of the course its middle may come, in metres.
 const EDGE_M: f64 = 0.6;
+/// Where a thing is said to stand may be so far off, in metres.
+const TOLD_OFF_M: f64 = 0.2;
 /// The same on a course with navigation, in the walls or the hedge around it.
 const IN_WALL_M: f64 = 0.2;
 /// It stands still at the start of a run for this long, in seconds.
@@ -174,6 +177,8 @@ pub struct Status {
     pub nav: Option<NavStatus>,
     /// The round it is on or was on last.
     pub round: Option<Round>,
+    /// What it tidies up, or tidied up last.
+    pub tidy: Option<Tidy>,
     /// The arm, if it carries one.
     pub arm: Option<ArmStatus>,
 }
@@ -288,6 +293,7 @@ pub struct Sim {
     goal_m: Option<[f64; 2]>,
     pilot: Option<Pilot>,
     round: Option<Round>,
+    tidy: Option<Tidy>,
     fallen_at_s: f64,
     people: People,
     seed: u64,
@@ -329,6 +335,7 @@ enum Does {
     /// Your own program, told the two places on its map. It fell so often, and how it ended.
     Own {
         places: [[f64; 2]; 2],
+        row: Option<own_nav::Row>,
         falls: u32,
         outcome: Option<fetch::Outcome>,
     },
@@ -646,6 +653,7 @@ impl Sim {
             goal_m: None,
             pilot: None,
             round: None,
+            tidy: None,
             fallen_at_s: 0.0,
             people,
             seed: options.seed,
@@ -694,51 +702,127 @@ impl Sim {
             let at = state.position_m;
             [at.x + fetch::AHEAD_M * cos, at.y + fetch::AHEAD_M * sin]
         });
-        let Some(pilot) = &self.pilot else {
-            return false;
-        };
-        let good = from_m.iter().chain(&to_m).all(|v| v.is_finite())
-            && self.phase == Phase::Up
-            && self.own.is_none()
-            && match &pilot.nav {
-                Navigator::BuiltIn(_) => true,
-                Navigator::Own(nav) => nav.fetches(),
-            };
-        let places = [from_m, to_m].map(|place| pilot.on_map(place));
-        if !good || self.carrier.is_none() {
+        if !from_m.iter().chain(&to_m).all(|v| v.is_finite()) || !self.can_fetch() {
             return false;
         }
+        self.tidy = None;
+        self.begin_errand(from_m, to_m, None, speed);
+        true
+    }
+
+    fn can_fetch(&self) -> bool {
+        self.phase == Phase::Up
+            && self.own.is_none()
+            && self.carrier.is_some()
+            && self.pilot.as_ref().is_some_and(|pilot| match &pilot.nav {
+                Navigator::BuiltIn(_) => true,
+                Navigator::Own(nav) => nav.fetches(),
+            })
+    }
+
+    /// Starts one errand, in place of what it does now.
+    fn begin_errand(
+        &mut self,
+        from_m: [f64; 2],
+        to_m: [f64; 2],
+        row: Option<own_nav::Row>,
+        speed: f64,
+    ) {
         self.walk = None;
         self.round = None;
         self.end_pilot();
         let [speed, ..] = clamp_command([speed, 0.0, 0.0]);
-        let mut does = Does::BuiltIn(Box::new(Fetch::new(places[0], places[1], self.time_s)));
-        if let Some(pilot) = &mut self.pilot {
-            if let Navigator::Own(nav) = &mut pilot.nav {
+        let (Some(pilot), Some(carrier)) = (&mut self.pilot, &mut self.carrier) else {
+            return;
+        };
+        let places = [from_m, to_m].map(|place| pilot.on_map(place));
+        let does = match &mut pilot.nav {
+            Navigator::BuiltIn(nav) => {
+                let mut fetch = Fetch::new(places[0], places[1], self.time_s);
+                if let Some(row) = &row {
+                    fetch = fetch.in_row(row.facing_rad, row.done.clone());
+                }
+                let done = row.iter().flat_map(|row| &row.done).map(|at| (*at, 0.0));
+                let others = row.iter().flat_map(|row| &row.others);
+                nav.set_avoided(done.chain(others.map(|at| (*at, TOLD_OFF_M))).collect());
+                Does::BuiltIn(Box::new(fetch))
+            }
+            Navigator::Own(nav) => {
                 nav.set_fetch(places[0], places[1], speed);
+                if let Some(row) = &row {
+                    nav.set_row(row.clone());
+                }
                 pilot.drives = true;
-                does = Does::Own {
+                Does::Own {
                     places,
+                    row,
                     falls: 0,
                     outcome: None,
-                };
+                }
             }
-        }
-        if let Some(carrier) = &mut self.carrier {
-            carrier.errand = Some(Errand {
-                does,
-                speed,
-                from_s: self.time_s,
-                from_m,
-                to_m,
-                took_s: None,
-                brought: None,
-            });
-        }
+        };
+        carrier.errand = Some(Errand {
+            does,
+            speed,
+            from_s: self.time_s,
+            from_m,
+            to_m,
+            took_s: None,
+            brought: None,
+        });
+    }
+
+    /// Sends the robot with the arm to fetch what stands near each of `places_m`, and to put all of it in a row with its middle at
+    /// `at_m`, on the course; see [`Tidy`]. False where [`Self::fetch`] is, and where there is no room for the row.
+    pub fn tidy(&mut self, places_m: &[[f64; 2]], at_m: [f64; 2], speed: f64) -> bool {
+        let robot = self.plant.base_state().position_m;
+        let holds = self.carrier.as_ref().and_then(Carrier::holds);
+        let taken: Vec<_> = (0..self.plant.thing_count())
+            .filter(|i| Some(*i) != holds)
+            .filter_map(|i| Some(self.plant.thing(i)?.1.position_m))
+            .map(|at| [at.x, at.y])
+            .collect();
+        let tidy = Tidy::new(
+            places_m,
+            at_m,
+            [robot.x, robot.y],
+            &taken,
+            self.plant.terrain(),
+            speed,
+            self.time_s,
+        );
+        let Some(tidy) = tidy.filter(|_| self.can_fetch()) else {
+            return false;
+        };
+        self.leave_errand();
+        self.tidy = Some(tidy);
+        self.tidy_on()
+    }
+
+    /// Sends it for the next thing to tidy up, if there is one.
+    fn tidy_on(&mut self) -> bool {
+        let (Some(tidy), Some(pilot)) = (&mut self.tidy, &self.pilot) else {
+            return false;
+        };
+        let Some(job) = tidy.next(self.time_s) else {
+            return false;
+        };
+        let (from_m, to_m) = (job.from_m, job.to_m);
+        let row = own_nav::Row {
+            facing_rad: wrap(tidy.facing_rad - pilot.map.yaw_rad),
+            done: tidy.done().map(|at| pilot.on_map(at)).collect(),
+            others: tidy.others().map(|at| pilot.on_map(at)).collect(),
+        };
+        let speed = tidy.speed;
+        self.begin_errand(from_m, to_m, Some(row), speed);
         true
     }
 
     fn leave_errand(&mut self) {
+        self.tidy = None;
+        if let Some(Navigator::BuiltIn(nav)) = self.pilot.as_mut().map(|pilot| &mut pilot.nav) {
+            nav.set_avoided(Vec::new());
+        }
         if let Some(carrier) = &mut self.carrier {
             carrier.leave();
         }
@@ -1116,6 +1200,7 @@ impl Sim {
             (
                 Does::Own {
                     places,
+                    row,
                     falls,
                     outcome,
                 },
@@ -1124,6 +1209,9 @@ impl Sim {
                 *falls += 1;
                 if *falls < fetch::MOST_FALLS {
                     nav.set_fetch(places[0], places[1], errand.speed);
+                    if let Some(row) = row {
+                        nav.set_row(row.clone());
+                    }
                     pilot.drives = true;
                 } else {
                     *outcome = Some(fetch::Outcome::Fell);
@@ -1462,6 +1550,20 @@ impl Sim {
                 arm::STOWED
             });
         }
+        let (outcome, brought) = (errand.outcome(), errand.brought);
+        // It may have lost the thing on the way.
+        let near_m = errand
+            .built_in()
+            .zip(self.pilot.as_ref())
+            .map(|(fetch, pilot)| {
+                let [x, y] = fetch.near();
+                let at = pilot.map.transform_point(Vec3::new(x, y, 0.0));
+                [at.x, at.y]
+            });
+        if let (Some(tidy), Some(outcome)) = (&mut self.tidy, outcome) {
+            tidy.take(outcome, brought, near_m);
+            self.tidy_on();
+        }
     }
 
     /// Starts [`Self::tally`] anew.
@@ -1737,6 +1839,7 @@ impl Sim {
                 }
             }),
             round: self.round.clone(),
+            tidy: self.tidy.clone(),
             arm: self.carrier.as_ref().map(|carrier| ArmStatus {
                 gap_m: carrier.arm.gap_m(self.plant.joint_positions_rad()),
                 grip_n: carrier.touch.iter().flatten().map(|(_, n)| n).sum(),
