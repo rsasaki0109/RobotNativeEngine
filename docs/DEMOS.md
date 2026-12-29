@@ -257,7 +257,7 @@ is over its place, crouches until the other table bears it, and opens its hands;
 a box that a shove brought down more than 3 cm off it lifts again. It rises and
 waits until the ball is steady before it rolls back half a metre, turns away from
 the table, and gets off between the posts of the last gate. The box here
-weighs 2 kg, stands 20 degrees askew on a table of 1.30 m, and ends 3 cm from
+weighs 2 kg, stands 20 degrees askew on a table of 1.30 m, and ends 1 cm from
 where it was meant to on one of 1.22 m, with shoves of 30 N while the hands
 close, 25 N on the way, and 40 N while the box comes down.
 On 40 ways that played no part in tuning, with boxes of 0.5 to 3 kg up to 25
