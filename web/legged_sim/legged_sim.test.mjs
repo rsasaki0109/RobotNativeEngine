@@ -192,6 +192,26 @@ return {"status": "done"}`;
   assert.equal(readReply({ seq: 0, note: 'x' }, 0, 'navigation', true).note, 'x');
 });
 
+test('lidar_nav.py finds the way out of a pocket between furniture', { skip: !haveNumpy }, () => {
+  const code = `
+import sys
+sys.path.insert(0, sys.argv[1])
+import numpy as np
+from lidar_nav import LidarNavigation
+walls = np.zeros((40, 40), bool)
+walls[11:20, 11:20] = True
+walls[14:17, 14:17] = False  # the pocket, and the robot in it
+def way(shut):
+    return LidarNavigation.way(None, np.ones(shut.shape), shut, np.array([[30.0, 30.0], [60.0, 60.0]]))
+out = way(walls)
+assert out is not None and not walls[tuple((out // 2).astype(int).T)].any() and (out[-1] == 60).all(), out
+walls[4:27, 4:27] = True  # too far to get out of
+walls[14:17, 14:17] = False
+assert way(walls) is None`;
+  const run = spawnSync('python3', ['-c', code, fileURLToPath(new URL('../bridge', import.meta.url))], { encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+});
+
 test('fetch_nav.py tidies up over the bridge', { skip: !built || !haveNumpy }, async () => {
   await withEstimator(['fetch_nav.py', '--port', '0'], async (url) => {
     // The two nearest will do.

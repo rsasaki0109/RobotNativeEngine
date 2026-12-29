@@ -320,7 +320,8 @@ robot can walk up to. The robot is told as little as before: the place, up to 28
 - **Away from there** it first walks straight back, and draws the arm in slowly.
 - If the thing is not on the table, it looks for it on the floor around: it may have fallen off.
 
-@@TABLE@@
+In the [evaluation](#evaluate-fetching) it brought the thing in 36 of 36 runs with tables, and all 40 when [tidying up](#evaluate-tidying-up) from them.
+It sets things down where it takes the place to be: now and then its position is off by 20 cm after a long way, and then so are they.
 
 ### Tidying up
 
@@ -495,17 +496,23 @@ along x and y each), and where it starts.
 
 | Task | fetch_nav.py | RNE |
 | --- | --- | --- |
-| can | 6/6 · 61.6 s · 0.02 m · 0.06 m | 6/6 · 62.1 s · 0.05 m · 0.05 m |
+| can | 6/6 · 61.6 s · 0.02 m · 0.05 m | 6/6 · 62.0 s · 0.04 m · 0.06 m |
 | carton | 6/6 · 57.0 s · 0.02 m · 0.05 m | 6/6 · 57.4 s · 0.04 m · 0.03 m |
-| block | 6/6 · 49.7 s · 0.01 m · 0.05 m | 6/6 · 49.8 s · 0.03 m · 0.03 m |
-| jar | 6/6 · 59.2 s · 0.03 m · 0.06 m | 6/6 · 58.7 s · 0.04 m · 0.05 m |
-| can-12 | 5/6 · 68.8 s · 0.03 m · 0.06 m | 6/6 · 73.8 s · 0.06 m · 0.05 m |
+| block | 6/6 · 49.7 s · 0.02 m · 0.05 m | 6/6 · 49.8 s · 0.03 m · 0.03 m |
+| jar | 6/6 · 59.2 s · 0.03 m · 0.05 m | 6/6 · 58.7 s · 0.04 m · 0.05 m |
+| can-12 | 5/6 · 68.8 s · 0.03 m · 0.05 m | 6/6 · 73.7 s · 0.06 m · 0.05 m |
 | block-12 | 6/6 · 55.6 s · 0.02 m · 0.05 m | 6/6 · 58.5 s · 0.04 m · 0.04 m |
-| people-carton | 6/6 · 64.8 s · 0.02 m · 0.06 m | 5/6 · 68.5 s · 0.03 m · 0.04 m |
+| people-carton | 6/6 · 64.8 s · 0.02 m · 0.05 m | 5/6 · 68.5 s · 0.04 m · 0.04 m |
 | people-jar | 6/6 · 69.7 s · 0.02 m · 0.05 m | 6/6 · 70.6 s · 0.03 m · 0.05 m |
-| pushed-can | 6/6 · 73.1 s · 0.02 m · 0.05 m | 6/6 · 72.0 s · 0.07 m · 0.13 m |
+| pushed-can | 6/6 · 73.2 s · 0.02 m · 0.05 m | 6/6 · 72.1 s · 0.10 m · 0.12 m |
 | nothing | 6/6 · – · – · – | 6/6 · – · – · – |
-| **All** | 59/60 · 62.0 s · 0.03 m · 0.05 m | 59/60 · 63.4 s · 0.05 m · 0.05 m |
+| table-can | 6/6 · 55.5 s · 0.02 m · 0.05 m | 6/6 · 55.2 s · 0.05 m · 0.04 m |
+| table-carton | 6/6 · 68.8 s · 0.03 m · 0.05 m | 6/6 · 66.5 s · 0.04 m · 0.04 m |
+| table-block-12 | 6/6 · 50.4 s · 0.03 m · 0.04 m | 6/6 · 52.3 s · 0.03 m · 0.02 m |
+| table-jar | 6/6 · 47.4 s · 0.02 m · 0.04 m | 6/6 · 45.3 s · 0.04 m · 0.03 m |
+| people-table-block | 6/6 · 55.1 s · 0.03 m · 0.04 m | 6/6 · 53.1 s · 0.04 m · 0.04 m |
+| pushed-table-jar | 6/6 · 57.1 s · 0.03 m · 0.04 m | 6/6 · 56.9 s · 0.04 m · 0.10 m |
+| **All** | 95/96 · 59.5 s · 0.02 m · 0.05 m | 95/96 · 59.9 s · 0.04 m · 0.05 m |
 
 There is little between the two. `fetch_nav.py` failed once: the can hung askew in the hand and fell over as it was let go of. RNE brought the carton and walked into someone on the way.
 
@@ -528,10 +535,12 @@ in the row. `--seeds 1,2,3,4,5`:
 | tidy-12 | 5/5 · 276.8 s · 0.03 m · 0.06 m · 20/20 things | 4/5 · 277.9 s · 0.04 m · 0.07 m · 19/20 things |
 | people-tidy | 5/5 · 292.5 s · 0.03 m · 0.07 m · 20/20 things | 5/5 · 291.8 s · 0.04 m · 0.10 m · 20/20 things |
 | pushed-tidy | 5/5 · 272.5 s · 0.03 m · 0.05 m · 20/20 things | 5/5 · 283.9 s · 0.04 m · 0.12 m · 20/20 things |
-| **All** | 20/20 · 273.2 s · 0.03 m · 0.06 m · 80/80 things | 19/20 · 276.0 s · 0.04 m · 0.10 m · 79/80 things |
+| table-tidy | 4/5 · 243.3 s · 0.04 m · 0.05 m · 19/20 things | 5/5 · 237.1 s · 0.04 m · 0.06 m · 20/20 things |
+| people-table-tidy | 5/5 · 268.1 s · 0.04 m · 0.05 m · 20/20 things | 5/5 · 254.9 s · 0.04 m · 0.09 m · 20/20 things |
+| **All** | 29/30 · 268.2 s · 0.03 m · 0.06 m · 119/120 things | 29/30 · 265.6 s · 0.04 m · 0.09 m · 119/120 things |
 
 Successes, time, distance of the things from their places, error of the robot's position, and things in the row. RNE's one failure: a
-can fell over as the fingers let go of it.
+can fell over as the fingers let go of it. So did a jar from a table for `fetch_nav.py`, which put up all 20 with seeds 6 to 10.
 
 ## Limits
 
