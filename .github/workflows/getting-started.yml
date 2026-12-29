@@ -5,8 +5,6 @@ name: Getting started guide
 #   gh workflow run getting-started.yml --ref <branch>
 
 on:
-  push:
-    branches: [claude/youthful-thompson-9fy87w] # TEMPORARY
   schedule:
     - cron: "23 17 * * 6"
   workflow_dispatch:
