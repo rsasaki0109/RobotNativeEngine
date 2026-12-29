@@ -9,7 +9,7 @@ const PIECES: usize = 400;
 const RAMP: f64 = 0.22;
 /// How far it backs off from the end if it is to, and in how long.
 const BACKS_M: f64 = 0.5;
-const BACKS_S: f64 = 2.5;
+pub(crate) const BACKS_S: f64 = 2.5;
 /// How long it moves aside if it is to.
 pub(crate) const ASIDE_S: f64 = 1.5;
 /// When it is where it fetches something first, when it leaves again, and when
@@ -41,8 +41,8 @@ pub(crate) struct Course {
     pub(crate) end_s: f64,
     /// When to back off again after the end, if ever.
     pub(crate) backs_from_s: f64,
-    /// When it is to move aside after the end, and how far.
-    pub(crate) aside: Option<(f64, Vec3)>,
+    /// When it is to move aside after the end, and how far, each time.
+    pub(crate) aside: Vec<(f64, Vec3)>,
     /// When it sets off to fetch something, if it does, to where, and how it is
     /// to face there.
     fetches: Option<(f64, Vec3, f64)>,
@@ -61,7 +61,7 @@ impl Course {
             begin_s,
             end_s: begin_s,
             backs_from_s: f64::INFINITY,
-            aside: None,
+            aside: Vec::new(),
             fetches: None,
             far_m,
             aside_m,
@@ -159,10 +159,10 @@ impl Course {
             velocity: self.around() * ahead * (whole * rate / seconds - BACKS_M * backing),
             yaw: (-ahead.z).atan2(ahead.x),
         };
-        if let Some((from, way)) = self.aside {
+        for (from, way) in &self.aside {
             let u = ((t - from) / ASIDE_S).clamp(0.0, 1.0);
-            goal.ball += way * fast(u);
-            goal.velocity += way * (6.0 * u * (1.0 - u) / ASIDE_S);
+            goal.ball += *way * fast(u);
+            goal.velocity += *way * (6.0 * u * (1.0 - u) / ASIDE_S);
         }
         if let Some((from, spot, yaw)) = self.fetches {
             let moved = |begin: f64, end: f64| {
