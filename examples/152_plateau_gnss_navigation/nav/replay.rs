@@ -362,6 +362,12 @@ fn log_scan(
     }));
     row.push(chi_square);
     row.extend(fix);
+    // What walls a metre off would make of the match.
+    let walls = m.and_then(|m| m.map_error);
+    row.extend(walls.map_or([f64::NAN; 3], |e| {
+        let [[a, _], [_, d]] = e.position_covariance_m2;
+        [a, d, e.yaw_variance_rad2]
+    }));
     let row: Vec<String> = row.iter().map(|v| format!("{v:.5}")).collect();
     writeln!(log, "{}", row.join(",")).expect("--replay-log");
 }
@@ -479,7 +485,7 @@ fn log_file(k: usize) -> Option<std::io::BufWriter<std::fs::File>> {
     let path = format!("{path}.{k}");
     let file = std::fs::File::create(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let mut log = std::io::BufWriter::new(file);
-    let names = "t,x,y,yaw,ex,ey,eyaw,sigma,mx,my,myaw,fit,inliers,cxx,cxy,cyy,taken,chi2,fx,fy,fkind,fused";
+    let names = "t,x,y,yaw,ex,ey,eyaw,sigma,mx,my,myaw,fit,inliers,cxx,cxy,cyy,taken,chi2,fx,fy,fkind,fused,wxx,wyy,wyaw";
     writeln!(log, "{names}").expect("--replay-log");
     Some(log)
 }

@@ -2343,7 +2343,7 @@ $run --replay target/walls2.trace --variants 0:0:10:0.05,0.2:0.004:20:0.001,0.03
 
 With `--live-matches` each scan is matched again from that variant's own estimate, as
 in the run, so an error that feeds itself shows; `--replay-log FILE` then writes every
-match, its error and its claimed spread to `FILE.0`, `FILE.1`, ... (CSV).
+match, its error, its claimed spread and what walls a metre off would make of it to `FILE.0`, `FILE.1`, ... (CSV).
 
 The trunks are the next: they are inferred from the crowns, and the world's
 stand exactly where the map has them.
