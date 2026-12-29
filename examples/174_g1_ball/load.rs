@@ -27,8 +27,12 @@ const PALM: Vec3 = Vec3::new(0.205, 0.0, 0.005);
 const FACE_M: f64 = 0.03;
 /// Half the length and height of the patch where a hand touches the box.
 const PATCH_M: [f64; 2] = [0.035, 0.025];
-/// Friction that the grip counts on; hands and box have 1.
+/// Friction that the grip counts on; hands and box have 1. On a box lighter than
+/// this it counts on less, down to a part of it, and so squeezes it as hard: a
+/// shove turned light boxes between the hands.
 const FRICTION: f64 = 0.4;
+const LIGHT_KG: f64 = 2.0;
+const LIGHTEST: f64 = 0.25;
 /// How a hand is kept from sliding on the box, and at it.
 const SLIDING_S_INV: f64 = 40.0;
 const PARTING_S_INV2: f64 = 200.0;
@@ -471,6 +475,7 @@ impl Load {
     /// Where both hands push it.
     pub(crate) fn touches(&self, body: &Body, state: &State) -> Vec<Touch> {
         let mut touches = Vec::new();
+        let friction = FRICTION * (self.kg / LIGHT_KG).clamp(LIGHTEST, 1.0);
         for (hand, name) in HANDS.into_iter().enumerate() {
             let motion = &state.motions[body.link_index(name)];
             let pose = motion.world_transform;
@@ -493,7 +498,7 @@ impl Load {
                 let turned = self.rotation * on;
                 let sliding = moves - self.velocity - self.spin.cross(turned);
                 touches.push(Touch {
-                    point: ContactPoint::with_normal(body.link(name), local, FRICTION, out),
+                    point: ContactPoint::with_normal(body.link(name), local, friction, out),
                     at,
                     drift: Vec3::Y * (-GRAVITY_M_S2 * self.kg / self.inert_kg)
                         + self.spin.cross(self.spin.cross(turned))
