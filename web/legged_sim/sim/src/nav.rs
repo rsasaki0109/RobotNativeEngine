@@ -1,6 +1,6 @@
 //! Navigation from the robot's own sensors: the LiDAR, the legs and the IMU.
 //!
-//! `rne_slam` matches the walls to correct the odometry, the LiDAR's points build a map of the
+//! The faces of the walls correct the odometry ([`crate::walls`]), the LiDAR's points build a map of the
 //! ground's height, and `rne_nav` plans over it, around what is too high to step on.
 //!
 //! Everything is in the map's frame: level, with its origin on the ground below the body at the
@@ -11,15 +11,16 @@ use crate::lidar::MOUNT_M;
 use crate::movers::{Mover, Movers};
 use crate::odometry::Odometry;
 use crate::own::{Frame, ImuSample};
+use crate::walls::Walls;
 use rne_locomotion::Quadruped;
 use rne_math::{Quat, Vec3};
 use rne_nav::{
-    plan_path, Costmap, CostmapConfig, FrameId, GlobalPlannerConfig, GridCoord, LaserScan2d,
-    OccupancyGrid, Path2d, PlanError, Pose2d, COST_LETHAL,
+    integrate_scan, plan_path, Costmap, CostmapConfig, FrameId, GlobalPlannerConfig, GridCoord,
+    LaserScan2d, OccupancyGrid, Path2d, PlanError, Pose2d, ScanIntegrationConfig, COST_LETHAL,
 };
 use rne_slam::{
     scan_points_2d, LikelihoodConfig, LikelihoodField, ScanMatchConfig, ScanMatchResult,
-    ScanMatcher, Slam2d, SlamConfig,
+    ScanMatcher,
 };
 use serde::Serialize;
 use std::f32::consts::SQRT_2;
@@ -367,7 +368,11 @@ impl Still {
 /// The navigator.
 pub struct Nav {
     odometry: Odometry,
-    slam: Slam2d,
+    /// Its pose on the map at the last keyframe.
+    placed: Pose2d,
+    walls: Walls,
+    /// The walls once more, as a grid to search its place on after a fall.
+    grid: OccupancyGrid,
     /// Odometry at the last frame given to the matcher, and when.
     keyframe: Option<(Pose2d, f64)>,
     /// Points of the frame under way, in the odometry's frame.
@@ -423,19 +428,11 @@ pub struct Nav {
 impl Nav {
     /// A robot standing with joint angles `q`, with nothing mapped.
     pub fn new(go2: &Quadruped, q: [f64; 12]) -> Self {
-        let mut config = SlamConfig {
-            max_beams: 360,
-            ..SlamConfig::default()
-        };
-        // The odometry is good from one keyframe to the next. A wider search takes the far face of
-        // a wall just passed for the near one.
-        config.matcher.linear_window_m = 0.06;
-        config.matcher.angular_window_rad = 0.08;
-        config.matcher.levels = 7;
-        config.likelihood.sigma_m = 0.1;
         Self {
             odometry: Odometry::new(go2, q),
-            slam: Slam2d::new(empty_grid(), config),
+            placed: origin(),
+            walls: Walls::default(),
+            grid: empty_grid(),
             keyframe: None,
             gathered: Vec::new(),
             lift_m: 0.0,
@@ -585,13 +582,13 @@ impl Nav {
         };
         let odometry = self.odometry.pose();
         let near = self.pose();
-        let scan = scan_points_2d(&self.walls(&self.gathered, odometry), 180);
+        let scan = scan_points_2d(&self.scan(&self.gathered, odometry), 180);
         let field = |sigma_m| {
             let config = LikelihoodConfig {
                 sigma_m,
                 ..LikelihoodConfig::default()
             };
-            LikelihoodField::from_occupancy(self.slam.grid(), &config).ok()
+            LikelihoodField::from_occupancy(&self.grid, &config).ok()
         };
         let (Some(wide), Some(fine)) = (field(0.2), field(0.1)) else {
             return;
@@ -617,8 +614,7 @@ impl Nav {
             return;
         };
         // The matcher goes on from its last frame by the odometry.
-        self.slam
-            .set_pose(best.pose.compose(odometry.inverse()).compose(last));
+        self.placed = best.pose.compose(odometry.inverse()).compose(last);
         let to_map = self.map_from_odometry();
         let feet_m = self.odometry.position_m.z - STANDING_M;
         // Only where it is flat: a little off, they would be laid on the walls.
@@ -879,7 +875,7 @@ impl Nav {
     /// Goes on from where it found itself.
     fn take_place(&mut self, found: ground::Found) {
         let ground::Found { pose, plane, .. } = found;
-        self.slam.set_pose(pose);
+        self.placed = pose;
         self.keyframe = Some((self.odometry.pose(), self.time_s));
         self.odometry.lean(plane[1], plane[2]);
         self.lift_m = plane[0];
@@ -1058,7 +1054,7 @@ impl Nav {
 
     fn map_from_odometry(&self) -> Pose2d {
         match self.keyframe {
-            Some((odometry, _)) => self.slam.pose().compose(odometry.inverse()),
+            Some((odometry, _)) => self.placed.compose(odometry.inverse()),
             None => Pose2d::new(0.0, 0.0, 0.0),
         }
     }
@@ -1076,7 +1072,7 @@ impl Nav {
                 || self.time_s - at_s > KEYFRAME_S
         });
         if due {
-            let scan = self.walls(&points, odometry);
+            let scan = self.scan(&points, odometry);
             // While it leans too far there are no points at all.
             if !points.is_empty() {
                 self.few_walls = if is_open(&scan) {
@@ -1087,16 +1083,17 @@ impl Nav {
                 let is_first = self.keyframe.is_none();
                 self.open = self.few_walls >= if self.open || is_first { 1 } else { OPEN_LOOKS };
             }
+            let here = self.map_from_odometry().compose(odometry);
             if self.open {
-                let here = self.map_from_odometry().compose(odometry);
-                self.slam.set_pose(here);
+                self.placed = here;
                 self.keyframe = Some((odometry, self.time_s));
-            } else if self.few_walls == 0
-                && self
-                    .slam
-                    .process(&scan, odometry, Pose2d::new(0.0, 0.0, 0.0))
-                    .is_ok()
-            {
+            } else if self.few_walls == 0 {
+                let seen = self.on_walls(&points, odometry);
+                self.placed = self.walls.place(&seen, here).unwrap_or(here);
+                self.walls.add(&seen, self.placed);
+                let config = ScanIntegrationConfig::default();
+                // It fails for numbers that are not finite only, and then there is nothing to add.
+                let _ = integrate_scan(&mut self.grid, &scan, self.placed, &config);
                 self.keyframe = Some((odometry, self.time_s));
             }
         }
@@ -1242,8 +1239,17 @@ impl Nav {
         }
     }
 
+    /// Those of the points that are on walls, from the body.
+    fn on_walls(&self, points: &[Vec3], odometry: Pose2d) -> Vec<Vec3> {
+        points
+            .iter()
+            .filter(|point| (WALL_BAND_M[0]..WALL_BAND_M[1]).contains(&(point.z + self.lift_m)))
+            .map(|point| odometry.inverse_transform_point(Vec3::new(point.x, point.y, 0.0)))
+            .collect()
+    }
+
     /// The walls as a flat scan around the body.
-    fn walls(&self, points: &[Vec3], odometry: Pose2d) -> LaserScan2d {
+    fn scan(&self, points: &[Vec3], odometry: Pose2d) -> LaserScan2d {
         let step = TAU / BEAMS as f64;
         let mut ranges_m = vec![f64::NAN; BEAMS];
         for point in points {
@@ -1320,8 +1326,7 @@ impl Nav {
         for point in points.iter_mut() {
             *point = shift.apply(here, *point);
         }
-        self.slam
-            .set_pose(shift.on_plane(here).compose(self.slam.pose()));
+        self.placed = shift.on_plane(here).compose(self.placed);
         self.lift_m += shift.plane[0];
     }
 
