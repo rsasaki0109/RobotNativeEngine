@@ -278,7 +278,7 @@ class Ground:
         self.lower = np.zeros(CELLS, int)  # frames in which only something lower was seen
         self.lift = 0.0  # of the map above the odometry, whose height drifts
 
-    def lay(self, points, pose, lift):
+    def lay(self, points, pose, lift, hold=LAID_HOLD):
         """Lays a frame's points [n, 3] of the map on the slopes of the ground: how it has to move, or None.
 
         That is up at the robot, up per metre along x and y, along x and y, and to the left around it."""
@@ -303,7 +303,7 @@ class Ground:
             x, y = at[:, 0], at[:, 1]
             a = np.column_stack([np.ones(len(at)), x, y, -rise, rise[:, 0] * y - rise[:, 1] * x])[use]
             w = ((0.01 / sigma) ** 2 / (1 + steep ** 2))[use, None]
-            moved += np.linalg.solve(a.T @ (a * w) + np.diag(LAID_HOLD), a.T @ (gap[use, None] * w)[:, 0] - LAID_HOLD * moved)
+            moved += np.linalg.solve(a.T @ (a * w) + np.diag(hold), a.T @ (gap[use, None] * w)[:, 0] - hold * moved)
         return moved
 
     def find(self, points, near):
@@ -339,7 +339,7 @@ class Ground:
             """Lays it on the slopes there."""
             pose, lift, plane = pose.copy(), fit(pose[None])[1][0], np.zeros(2)
             for _ in range(4):
-                moved = None if np.isnan(lift) else self.lay(np.column_stack([move(pose, even[:, :2]), even[:, 2]]), pose, lift)
+                moved = None if np.isnan(lift) else self.lay(np.column_stack([move(pose, even[:, :2]), even[:, 2]]), pose, lift, LAID_HOLD / 20)
                 if moved is None:
                     break
                 pose, lift = pose + moved[3:], lift + moved[0]
