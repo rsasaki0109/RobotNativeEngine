@@ -22,6 +22,7 @@ pub mod sight;
 pub mod sim;
 pub mod things;
 pub mod tidy;
+pub mod walls;
 
 use course::Kind;
 use rne_locomotion::ThingShape;
