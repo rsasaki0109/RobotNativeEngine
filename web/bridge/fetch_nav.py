@@ -1,8 +1,8 @@
 """A small program that fetches things with an arm on a walking robot: an example to replace with your own.
 
 Takes the Unitree Go2 of web/legged_sim with the arm on its back to a place in the house, finds what stands
-there with the depth camera on its hand, measures it, takes it off the floor and puts it down where it
-is to go, in numpy alone. It finds its way as lidar_nav.py does. Run it, choose the house and "Arm on its back" in
+there with the depth camera on its hand, measures it, takes it off the floor or a low table and puts it down on
+the floor where it is to go, in numpy alone. It finds its way as lidar_nav.py does. Run it, choose the house and "Arm on its back" in
 web/legged_sim, press Connect and click a thing:
 
     python3 -m pip install numpy
@@ -14,7 +14,7 @@ import math
 import numpy as np
 
 import rne_bridge
-from lidar_nav import LidarNavigation, compose, groups_of, inverse, move, rotations
+from lidar_nav import CELL_M, CELLS, LidarNavigation, cells_of, compose, groups_of, inverse, move, rotations
 
 # Finding it. "Ahead" is always from the middle of the body.
 AROUND_M = 0.6  # it stands at most so far from the place told
@@ -37,6 +37,19 @@ LOWER_M, FEEL_M = 0.01, 0.006  # it lowers it so much each frame, until the hand
 FLOOR_M, DEEPER_M = 0.025, 0.05  # it feels for the floor from so far above it to so far below
 BEHIND_M = 0.95  # it comes to a place in a row from so far behind it
 TRIES, WAITS, WAIT_S = 4, 4, 4.0
+# On a table.
+TABLES_M = 0.15, 0.6  # the map is so much higher there than the floor around
+TOLD_M, FLOOR_AROUND_M, RAISED_M, TABLE_CELLS = 0.3, 1.0, 0.14, 6
+TOP_M, BLUR_M, TABLE_POINTS = 0.03, 0.12, 150  # its points are so near to its height; the map has that so far off at most
+FLATTER = 0.95, 0.8  # it may reach out further there
+HIGH_M = 0.52  # the hand is so far above the body's middle to look onto it
+REACHES_M = np.linspace(0.43, 0.58, 6)  # it stands with the thing so far ahead...
+ROOMS_M = (0.38, 0.25), (0.38, 0.1), (0.31, 0.1)  # ...with room ahead of its middle, and to come from so far behind
+BACK_M, HALF_M, STEP_M = 0.33, 0.2, 0.08  # its body reaches so far; what is this much higher is no floor
+LONG_REACH, UNSEEN = 1.5, 4.0  # what the longest reach, and floor that it has not seen, cost in metres of way
+CLOSE_M, TURN_RAD, LOOK_S = 0.15, 0.4, 5.0
+CARRY = 0.32, 0.0, 0.42  # where the hand is before the head, with something in it
+GENTLE_S = 1.5  # it draws the arm back for so long, so that what it holds does not swing
 
 
 def looking(ahead):
@@ -73,21 +86,26 @@ class Thing:
     def box(self):
         """The smallest box around its upper part: the middle, the width, the length, and the direction across."""
         xy = self.points[self.points[:, 2] > self.floor + self.height - 0.02, :2]
-        best = None
+        best, widest = None, 0
         for angle in np.radians(np.arange(0, 90, 2)):
             axes = np.array([[math.cos(angle), math.sin(angle)], [-math.sin(angle), math.cos(angle)]])
             low, high = np.percentile(xy @ axes.T, [2, 98], axis=0)  # without the odd point far out
             size = high - low
+            widest = max(widest, size.min())
             if best is None or size.prod() < best[0]:
                 across = int(size.argmin())
                 best = size.prod(), (low + high) / 2 @ axes, size.min(), size.max(), angle + across * math.pi / 2
+        self.round = widest < 1.1 * best[2]  # 1.04 at most, and of a square 1.14 at least, whose corners partly count as noise
         return best[1:]
 
 
-def find(points, around, radius, eye, others=()):
-    """The thing nearest to `around`, at most `radius` metres from there, in points [n, 3] seen from `eye`, or None. Not one of `others`."""
+def find(points, around, radius, eye, others=(), table=None):
+    """The thing nearest to `around`, at most `radius` metres from there, in points [n, 3] seen from `eye`, or None.
+    Not one of `others`. It stands on the floor, or on a table at about the height `table`."""
     points = points[np.hypot(*(points[:, :2] - around).T) < radius + 0.3]
-    floor = floor_of(points, around)
+    if table is not None:
+        points = points[(points[:, 2] > table - 0.04) & (points[:, 2] < table + LARGEST_M + 0.05)]
+    floor = floor_of(points if table is None else points[np.abs(points[:, 2] - table) < TOP_M], around)
     if floor is None:
         return None
     heights = points[:, 2] - floor[0] - (points[:, :2] - around) @ floor[1:]
@@ -105,6 +123,19 @@ def find(points, around, radius, eye, others=()):
     return best
 
 
+class Stand:
+    """How it stands to take something from the place `at` of the map on a table."""
+
+    def __init__(self, at, facing, ahead, front, back):
+        self.at, self.facing, self.ahead, self.back = [float(v) for v in at], facing, ahead, back
+        towards = np.array([math.cos(facing), math.sin(facing)])
+        middle = np.asarray(at) - ahead * towards
+        self.behind = [float(v) for v in middle - back * towards]
+        # The floor under it there, and on the last bit of the way.
+        along, across = np.meshgrid(np.linspace(front, -back - BACK_M, 17), np.linspace(-HALF_M, HALF_M, 5))
+        self.floor = middle + along.reshape(-1, 1) * towards + across.reshape(-1, 1) * np.array([-towards[1], towards[0]])
+
+
 class FetchNavigation(LidarNavigation):
     tasks = ("goto", "fetch")
 
@@ -116,6 +147,10 @@ class FetchNavigation(LidarNavigation):
         self.last_goal = None
         self.held = None  # height of the hand above the floor under what it holds
         self.stands = 0.33  # height of the body above the floor under its feet
+        self.table = None  # height of the table that the thing stands on, in the odometry's frame
+        self.seen_table = False  # by the camera, which tells better than the map
+        self.on_floor = False  # it is not on a table, or not any more
+        self.pitch = PITCHES[0]  # how the hand holds what it holds
 
     def frame(self, f):
         # Where the body is by the odometry, and the camera's points there. Over the short time that it takes
@@ -158,6 +193,7 @@ class FetchNavigation(LidarNavigation):
         if self.held is not None and near == self.last_goal and self.empty():
             near, around = self.pose[:2], DROPPED_M  # it fell, and what it held lies somewhere around
         self.last_goal = self.info["goal"]
+        self.table, self.seen_table, self.on_floor = None, False, around == DROPPED_M
         for _ in range(TRIES):
             if self.held is None or self.empty():
                 self.held = None
@@ -175,29 +211,48 @@ class FetchNavigation(LidarNavigation):
                 if self.empty():
                     near, reason, self.held = self.on_map(self.thing_at), "it slips out of the hand", None
                     continue
+                if self.table is not None:
+                    yield from self.draw_back()
             if (yield from self.bring(self.info["to"])):
                 yield from self.put_down()
                 yield {"status": "done"}
-            near, reason = self.pose[:2], "it is lost on the way"
+            near, reason, self.on_floor = self.pose[:2], "it is lost on the way", True
         yield {"status": "failed", "reason": reason}
 
     def look_for(self, near, around):
         """Goes to the place `near` of the map until it sees something there: where, or None."""
         turning, way, waits = None, self.new_way(), 0
         seen = self.thing_at = None
-        while turning is None or self.now - turning < LOOK_ROUND_S:
+        looked, stand, goal = -math.inf, None, near
+        while True:
+            if self.now - looked >= 1 and not self.on_floor:
+                looked = self.now
+                self.look_for_table(near)
+                old, stand = stand, None if self.table is None else self.stand_by(near)
+                if old and stand and math.dist(old.behind, stand.behind) < 0.4:
+                    stand = old
+                goal = stand.behind if stand else near
             place = self.off_map(near)
             away = math.dist(place, self.at[:2])
             if self.picture is not None:
-                last, seen = seen, find(self.picture, place, around, self.at, self.done)
+                last, seen = seen, self.see(place, around)
                 if seen and last and math.dist(seen.at, last.at) < SAME_M and (turning or math.dist(seen.at, self.at[:2]) < NEAR_M):
                     return seen.at
-            if turning is None and away < STOP_M:
+            if turning is None and (away < STOP_M if stand is None else math.dist(self.off_map(goal), self.at[:2]) < CLOSE_M + 0.05):
                 turning = self.now
             if turning is not None:
-                yield {"command": [0, 0, LOOK_ROUND_RAD_S], "arm": looking(0.9), "gripper": "close", "note": "looking round"}
+                faces = 0 if self.table is None else LOOK_S
+                if self.now - turning > faces + LOOK_ROUND_S:
+                    if self.table is None:
+                        return None
+                    # It may have fallen off.
+                    self.table, self.on_floor, turning = None, True, self.now
+                turn = LOOK_ROUND_RAD_S
+                if self.now - turning < faces:
+                    turn = self.turn_to(place)
+                yield {"command": [0, 0, turn], **self.look(0.9), "gripper": "close", "note": "looking round"}
                 continue
-            answer = self.walk(near, way)
+            answer = self.walk(goal, way)
             if answer.pop("status", None):  # there, or no way
                 if away < NEAR_M:
                     turning = self.now
@@ -207,53 +262,227 @@ class FetchNavigation(LidarNavigation):
                 else:
                     yield {"status": "failed", "reason": "no way there"}
             else:
-                pose = looking(1.0) if away < NEAR_M + AROUND_M else self.about["stowed"]
-                yield {**answer, "arm": pose, "gripper": "close", "note": "going there"}
-        return None
+                pose = self.look(1.0) if away < NEAR_M + AROUND_M else {"arm": self.about["stowed"]}
+                yield {**answer, **pose, "gripper": "close", "note": "going there"}
 
     def walk_up_to(self, at):
-        """Walks until the thing that it sees at `at` is AHEAD_M ahead; whether it got there."""
-        began = seen = self.now
-        self.thing_at = at
+        """Walks until the thing that it sees at `at` is where the arm reaches it; whether it got there."""
+        self.thing_at, stand = at, None
+        if self.table is not None:
+            stand = self.stand_by(self.on_map(at))
+            if stand is None:
+                yield {"status": "failed", "reason": "the arm does not reach it from anywhere"}
+            stand = yield from self.go_round(stand)
+            if stand is None:
+                return False
+        began = seen = checked = self.now
         while self.now - seen < UNSEEN_S and self.now - began < APPROACH_S:
             if self.picture is not None:
-                thing = find(self.picture, self.thing_at, SAME_M, self.at, self.done)
+                thing = self.see(self.thing_at, SAME_M)
                 if thing:
                     self.thing_at, seen = thing.at, self.now
-            command = self.towards(self.thing_at)
-            if command is None and self.now - seen < 0.5:
+                    moved = stand and math.dist(self.on_map(thing.at), stand.at) > 0.05
+                    if stand and self.now - checked >= 1 and math.dist(thing.at, self.at[:2]) > stand.ahead + stand.back / 2:
+                        checked, moved = self.now, moved or self.room(stand) is None
+                    if moved:
+                        old, stand = stand, self.stand_by(self.on_map(thing.at)) or stand
+                        if abs(math.remainder(stand.facing - old.facing, 2 * math.pi)) > TURN_RAD:
+                            return (yield from self.walk_up_to(thing.at))
+            if stand and abs(self.off_heading(stand)) > TURN_RAD and self.now - began < 8:
+                seen = self.now  # it does not look there yet
+            command = self.towards(self.thing_at) if stand is None else self.straight_to(self.thing_at, stand)
+            ahead, left = self.level(self.thing_at)
+            # Its head may stand against the table before it is quite there.
+            reaches = stand and self.now - began > 9 and ahead < REACHES_M[-1] and abs(left) < 0.12
+            if (command is None or reaches) and self.now - seen < 0.5:
                 return True
-            ahead = self.level(self.thing_at)[0]
-            yield {"command": command, "arm": looking(ahead), "gripper": "close", "note": "walking up to it"}
+            yield {"command": command or [0, 0, 0], **self.look(ahead), "gripper": "close", "note": "walking up to it"}
         return False
+
+    def go_round(self, stand):
+        """By navigation to where it goes straight ahead to the table from. How it is to stand by then, or None if there is no way."""
+        way, waits, looked = self.new_way(), 0, self.now
+        while True:
+            if self.now - looked >= 1:
+                looked = self.now
+                if self.room(stand) is None:  # by now it has seen more of the table
+                    stand = self.stand_by(stand.at) or stand
+            answer = self.walk(stand.behind, way)
+            away = math.dist(stand.behind, self.pose[:2])
+            if away < CLOSE_M or answer.pop("status", None):
+                if away < NEAR_M:
+                    return stand
+                if waits >= WAITS:
+                    return None
+                waits, way = waits + 1, self.new_way()
+                yield from self.wait(WAIT_S, {"note": "waiting for a way"})
+                continue
+            yield {**answer, **self.look(1.0), "gripper": "close", "note": "going round the table"}
+
+    def draw_back(self):
+        """Back from the table with what it holds, the arm slowly: it would swing between the fingers."""
+        arm, began, at = self.info["arm"], self.now, self.at[:2]
+        hand, closing = np.array(arm["hand"]), math.remainder(self.closing - self.heading - math.pi / 2, math.pi)
+        while (share := (self.now - began) / GENTLE_S) < 1 or (math.dist(self.at[:2], at) < 0.25 and self.now - began < 4):
+            share = min(share, 1)
+            yield {"command": [-0.2, 0, 0], "hand": hand + share * (np.array(CARRY) - hand), "pitch": self.pitch,
+                   "closing": math.pi / 2 + (1 - share) * closing, "note": "bringing it"}
+
+    def carry(self):
+        """Holding it before the head, as the hand took it."""
+        if self.pitch == PITCHES[0]:
+            return {"arm": self.about["carry"]}
+        return {"hand": CARRY, "pitch": self.pitch, "closing": math.pi / 2}
+
+    # The table.
+
+    def cells(self, at, within):
+        """The heights of the map's cells no further than `within` from the place `at` of the map, that it is sure of."""
+        n = math.ceil(within / CELL_M)
+        off = np.stack(np.meshgrid(*[np.arange(-n, n + 1) * CELL_M] * 2), -1).reshape(-1, 2)
+        heights = self.heights(np.asarray(at) + off[np.hypot(*off.T) <= within])
+        return heights[np.isfinite(heights)]
+
+    def heights(self, at):
+        """The map's height at places [n, 2], or nan."""
+        r, c = (np.clip(np.floor(v).astype(int), 0, n - 1) for v, n in zip(cells_of(at), CELLS))
+        return np.where(self.ground.count[r, c] >= 2, self.ground.height[r, c], np.nan)
+
+    def floor_around(self, at):
+        around = self.cells(at, FLOOR_AROUND_M)
+        return np.percentile(around, 5) if len(around) else math.nan
+
+    def look_for_table(self, near):
+        """Whether the map is higher around the place `near`, as a table is."""
+        floor = self.floor_around(near)
+        up = self.cells(near, TOLD_M) - floor
+        up = up[up > RAISED_M]
+        if len(up) <= TABLE_CELLS or not TABLES_M[0] < np.median(up) < TABLES_M[1]:
+            self.table, self.seen_table = None, False
+        elif not self.seen_table:
+            self.table = self.at[2] - self.stands + float(np.median(up))
+
+    def see(self, around, radius):
+        """The thing in the picture nearest to the place `around` of the odometry's frame."""
+        if self.table is not None and (radius != SAME_M or not self.seen_table):
+            # Most of what it sees around there is of the table.
+            z = self.picture[np.hypot(*(self.picture[:, :2] - around).T) < AROUND_M, 2]
+            z = z[np.abs(z - self.table) < BLUR_M]
+            steps = self.table + np.arange(-6, 7) * 0.02
+            on = np.abs(z - steps[:, None]) < 0.02
+            most = on.sum(1).argmax()
+            if on[most].sum() > TABLE_POINTS:
+                self.table, self.seen_table = float(z[on[most]].mean()), True
+        return find(self.picture, around, radius, self.at, self.done, self.table)
+
+    def look(self, ahead):
+        """The hand high before the head, with the camera on the floor or the table `ahead` metres on."""
+        if self.table is None:
+            return {"arm": looking(ahead)}
+        # As far back as the shoulder turns.
+        down = HIGH_M + self.at[2] - self.table
+        for x in np.arange(0.24, 0.53, 0.04):
+            pitch = round(min(max(math.atan2(down, max(ahead, 0.3) - x), 0.3), 1.45), 1)
+            pose = self.joints([x, 0, HIGH_M], pitch)
+            if pose:
+                return {"arm": pose}
+        return {"arm": looking(ahead)}
+
+    def joints(self, hand, pitch):
+        """The joint angles that bring the hand to a place straight ahead of the shoulder, or None."""
+        arm = self.about
+        x, z = hand[0] - arm["shoulder"][0], hand[2] - arm["shoulder"][2]
+        along, down = x - arm["hand_m"] * math.cos(pitch), -z - arm["hand_m"] * math.sin(pitch)
+        far = math.hypot(along, down)
+        if not 0.05 < far < 2 * arm["forearm_m"]:
+            return None
+        elbow = 2 * math.acos(far / (2 * arm["forearm_m"]))
+        shoulder = math.atan2(down, along) - elbow / 2
+        pose = [0.0, shoulder, elbow, pitch - shoulder - elbow, 0.0]
+        return pose if all(low <= q <= high for q, (low, high) in zip(pose, arm["limits_rad"])) else None
+
+    def stand_by(self, at):
+        """How to stand so that the arm reaches the place `at` of the map on a table: the nearest that needs no long reach, or None."""
+        for front, back in ROOMS_M:
+            best, least = None, math.inf
+            for facing in np.arange(24) * math.pi / 12:
+                for share, ahead in zip(np.linspace(0, 1, len(REACHES_M)), REACHES_M):
+                    stand = Stand(at, facing, ahead, front, back)
+                    unseen = self.room(stand)
+                    if unseen is None:
+                        continue
+                    cost = math.dist(stand.behind, self.pose[:2]) + LONG_REACH * share + UNSEEN * unseen
+                    if cost < least:
+                        best, least = stand, cost
+            if best:
+                return best
+        return None
+
+    def room(self, stand):
+        """The share of the floor that it needs there that it has not seen, or None if some is no floor."""
+        off = self.heights(stand.floor) - self.floor_around(stand.at)
+        return None if (np.abs(off) >= STEP_M).any() else float(np.isnan(off).mean())
+
+    def off_heading(self, stand):
+        return math.remainder(stand.facing - self.pose[2], 2 * math.pi)
+
+    def straight_to(self, at, stand):
+        """The command that brings it before `at` as it is to stand: it turns first, then goes sideways, then ahead. None once it is there."""
+        turn = self.off_heading(stand)
+        ahead, left = move([0, 0, -turn], np.asarray(self.level(at))[None])[0]
+        ahead -= stand.ahead
+        if abs(ahead) < OFF_M[0] and abs(left) < OFF_M[1] and abs(turn) < 0.12:
+            return None
+        turns = min(max(1.5 * turn, -0.6), 0.6)
+        if abs(turn) > TURN_RAD:
+            return [0, 0, turns]
+        return [0 if abs(left) > 0.12 else min(max(1.2 * ahead, -0.15), 0.25), min(max(1.5 * left, -0.12), 0.12), turns]
+
+    def turn_to(self, at):
+        ahead, left = self.level(at)
+        return min(max(1.5 * math.atan2(left, ahead), -0.6), 0.6)
 
     def take(self):
         """Looks at the thing from above and takes it. Its width, or None if it does not see it. Whether it has it the fingers tell."""
         level = self.level(self.thing_at)
-        over = self.at[2] - self.stands + 0.34
+        on = self.at[2] - self.stands if self.table is None else self.table
         eye = self.from_level([level[0] - 0.05, level[1]])
-        yield from self.reach([*eye, over], 0.4, pitches=(1.35,), note="measuring it")
+        for over in (0.34,) if self.table is None else (0.34, 0.29, 0.24):
+            if (yield from self.reach([*eye, on + over], 0.4, pitches=(1.35,), note="measuring it")):
+                break
         pictures = []
         while len(pictures) < PICTURES:
             if self.picture is not None:
                 pictures.append(self.picture)
             yield {}
-        thing = find(np.concatenate(pictures), self.thing_at, 0.12, self.at)
+        thing = find(np.concatenate(pictures), self.thing_at, 0.12, self.at, table=self.table)
         if thing is None:
             return None
         middle, width, length, across = thing.box()
-        self.stands = self.at[2] - thing.floor
+        if self.table is None:
+            self.stands = self.at[2] - thing.floor
         if width > WIDEST_M:
             return width
         hold = max(thing.height - DEEP_M, LOW_M)
         at = np.array([*middle, thing.floor + hold])
         note = f"taking it: {100 * width:.0f} x {100 * length:.0f} x {100 * thing.height:.0f} cm"
-        up = [0, 0, ABOVE_M]
-        yield from self.reach(at + up, 0.3, across, gripper="open", note=note)
-        yield from self.reach(at, 0.3, across, note=note)
+        up, pitches = [0, 0, ABOVE_M], PITCHES
+        if self.table is not None:
+            pitches += FLATTER
+            if thing.round:
+                # A hand that does not point straight down closes level only to its sides.
+                ahead, left = self.to_body(at)[:2] - self.about["shoulder"][:2]
+                across = self.heading + math.atan2(left, ahead) + math.pi / 2
+        self.closing = across
+        reached = yield from self.reach(at + up, 0.3, across, pitches, gripper="open", note=note)
+        if self.table is not None and reached:
+            # The same all the way: a round thing would turn between the fingers.
+            pitches = reached, *pitches
+        reached = yield from self.reach(at, 0.3, across, pitches, note=note)
+        self.pitch = reached if self.table is not None and reached else PITCHES[0]
         yield from self.wait(0.8, {"gripper": "close"})
         self.held = hold
-        yield from self.reach(at + up, 0.3, across, note=note)
+        yield from self.reach(at + up, 0.3, across, pitches, note=note)
         return width
 
     def bring(self, to):
@@ -279,9 +508,9 @@ class FetchNavigation(LidarNavigation):
                     if waits >= WAITS:
                         yield {"status": "failed", "reason": "no way back"}
                     waits, way = waits + 1, self.new_way()
-                    yield from self.wait(WAIT_S, {"arm": self.about["carry"], "note": "waiting for a way"})
+                    yield from self.wait(WAIT_S, {**self.carry(), "note": "waiting for a way"})
                     continue
-            yield {**answer, "arm": self.about["carry"], "note": "bringing it"}
+            yield {**answer, **self.carry(), "note": "bringing it"}
         self.held = None
         return False
 
@@ -293,22 +522,22 @@ class FetchNavigation(LidarNavigation):
             answer = self.walk(behind, way)
             if answer.pop("status", None):  # there, or no way
                 break
-            yield {**answer, "arm": self.about["carry"], "note": "bringing it"}
+            yield {**answer, **self.carry(), "note": "bringing it"}
         began = self.now
         while not self.empty() and self.now - began < 10:
             ahead, left = self.level(self.off_map(to))
             bearing = math.atan2(left, ahead)
             if abs(bearing) < 0.2:
                 break
-            yield {"command": [0, 0, min(max(1.5 * bearing, -0.6), 0.6)], "arm": self.about["carry"], "note": "turning to its place"}
+            yield {"command": [0, 0, min(max(1.5 * bearing, -0.6), 0.6)], **self.carry(), "note": "turning to its place"}
 
     def put_down(self):
         """Lowers it before its feet until it stands on the floor, and lets go."""
         note = "putting it down"
         yield from self.wait(0.5, {"note": note})  # it comes to a stand
-        yield from self.reach(self.before(ABOVE_M), 0.3, self.heading + math.pi / 2, note=note)
+        yield from self.reach(self.before(ABOVE_M), 0.3, self.heading + math.pi / 2, (self.pitch, *PITCHES), note=note)
         # On the floor the hand stays behind where it is sent. Higher up it does so by the body's sway.
-        up, lags, pitches = ABOVE_M, [self.lag()], list(PITCHES)
+        up, lags, pitches = ABOVE_M, [self.lag()], [self.pitch, *PITCHES]
         while up > -DEEPER_M and (up > FLOOR_M or self.lag() - np.median(lags) < FEEL_M):
             if up > FLOOR_M:
                 lags.append(self.lag())
@@ -319,27 +548,30 @@ class FetchNavigation(LidarNavigation):
             yield {"hand": self.to_body(self.before(up)), "pitch": pitches[0], "closing": math.pi / 2}
         at, across = self.before(up + self.lag()), self.heading + math.pi / 2
         yield from self.wait(0.6, {"gripper": "open"})
-        yield from self.reach(at + [0, 0, ABOVE_M], 0.2, across, note=note)
-        self.held = None
+        yield from self.reach(at + [0, 0, ABOVE_M], 0.2, across, (self.pitch, *PITCHES), note=note)
+        self.held, self.pitch = None, PITCHES[0]
 
     def before(self, up):
         """Where the hand is before the feet with what it holds `up` metres above the floor."""
         return np.array([*self.from_level([AHEAD_M, 0]), self.at[2] - self.stands + self.held + up])
 
     def reach(self, at, rests, across=None, pitches=PITCHES, **more):
-        """Sends the hand to the place `at` of the odometry's frame, and waits until it has been there for `rests` seconds."""
+        """Sends the hand to the place `at` of the odometry's frame, and waits until it has been there for `rests` seconds. How far down it points, or None out of reach."""
+        reached = None
         for pitch in pitches:
             answer = {"hand": self.to_body(at), "pitch": pitch, **more}
             if across is not None:
                 answer["closing"] = across - self.heading
             yield answer
             if self.info["arm"]["reachable"]:
+                reached = pitch
                 break
         since = began = self.now
         while self.now - since < rests and self.now - began < 4:
             if self.info["arm"]["moving"]:
                 since = self.now
             yield {}
+        return reached
 
     def wait(self, seconds, answer):
         until = self.now + seconds

@@ -26,7 +26,7 @@ each motor, or, from a navigation, how fast to walk where, and where the hand of
 - `trot_gait.py`: an example for `legged_sim` in numpy (estimates its speed from
   legs and IMU, and trots with its feet beside the edges it sees).
 - `fetch_nav.py`: an example for `legged_sim` with the arm in numpy (finds things with the
-  depth camera on the hand, picks them up and brings them; it finds its way with `lidar_nav.py`).
+  depth camera on the hand, picks them up from the floor or low tables and brings them; it finds its way with `lidar_nav.py`).
 - `lidar_nav.py`: an example for `legged_sim` in numpy (matches the walls, maps the
   ground's height, plans over what the robot can step on, and goes around people).
 - `testing.mjs`: runs these from the simulators' tests.
@@ -223,13 +223,15 @@ class MyFetching(LidarNavigation):          # which finds its way
 rne_bridge.serve(MyFetching, name="my fetching")
 ```
 
-`fetch_nav.py` does the whole errand, and tidies up, in about 400 lines. Each part is a generator that yields an answer and gets the next frame:
+`fetch_nav.py` does the whole errand, and tidies up, in about 630 lines. Each part is a generator that yields an answer and gets the next frame:
 
 | Part | What it does |
 | --- | --- |
 | `look_for` | Goes to the place, looks out for something that stands by itself on the floor (`find`), and turns round once if it sees nothing. |
-| `walk_up_to` | Walks until the thing is 43 cm ahead. |
+| `walk_up_to` | Walks until the thing is 43 cm ahead, or up to 58 cm on a table. |
+| `look_for_table`, `stand_by`, `go_round` | Notices on `lidar_nav.py`'s map that the place is on a table, finds from where the arm reaches it, and goes there. |
 | `take` | Looks from above, measures the thing (`Thing.box`), and closes the fingers across its narrow side. |
+| `draw_back` | Straight back from a table, the arm slowly. |
 | `bring` | Carries it to `to`, and notices when it has lost it. |
 | `line_up` | Tidying up: gets behind the place in the row and turns to it there, so as not to step on what stands beside it. |
 | `put_down` | Lowers it until the hand stays behind where it is sent: it stands on the floor. |
@@ -536,7 +538,7 @@ A navigation in `legged_sim` gets these instead:
 | --- | --- |
 | `task` | `"goto"`, `"fetch"` (only if it is one of your `tasks`), or `"idle"`: nothing to do |
 | `task_id` | grows with each task given |
-| `goal` | `[x, y]`, or `null`. To fetch: where the thing is said to stand; it may be up to 30 cm from there |
+| `goal` | `[x, y]`, or `null`. To fetch: where the thing is said to stand; it may be up to 30 cm from there, on the floor or on a low table |
 | `to` | `[x, y]`, only to fetch: where to put it |
 | `row` | only when tidying up, during `"fetch"`: `facing_rad` (which way to face as you put the thing down), `done` (`[x, y]` of each place in the row where a thing stands already) and `others` (where the things still to come are said to stand, up to 30 cm off). Better not walk over these, nor bring one of `done` again |
 | `arm` | with the arm on: `q` (its five joint angles), `hand` (`[x, y, z]`, the point between the pads, in the body's frame), `sent` (where the motors are sent to now, likewise: `hand` stays above it when something is under the hand), `gap_m` between the fingers, `moving` (it is still on its way), `reachable`, and `depth_row` |

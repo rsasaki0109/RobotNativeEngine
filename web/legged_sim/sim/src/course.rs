@@ -80,8 +80,23 @@ impl Kind {
 
 /// The height field of `kind` at `level` (clamped to [`Kind::levels`]). `seed` shapes the bumps.
 pub fn terrain(kind: Kind, level: f64, seed: u64) -> ColliderShape {
+    let blocks = (kind == Kind::House).then(|| blocks(seed, false));
+    shape(kind, level, seed, &blocks.unwrap_or_default())
+}
+
+/// [`Kind::House`] with low tables where the boxes are otherwise, and these tables.
+pub fn house_with_tables(level: f64, seed: u64) -> (ColliderShape, Vec<Block>) {
+    let tables = blocks(seed, true);
+    (shape(Kind::House, level, seed, &tables), tables)
+}
+
+fn clamped(kind: Kind, level: f64) -> f64 {
     let [lowest, usual, highest] = kind.levels();
-    let level = if level.is_finite() { level } else { usual }.clamp(lowest, highest);
+    if level.is_finite() { level } else { usual }.clamp(lowest, highest)
+}
+
+fn shape(kind: Kind, level: f64, seed: u64, blocks: &[Block]) -> ColliderShape {
+    let level = clamped(kind, level);
     let columns = (SIZE_M[0] / CELL_M).round() as usize + 1;
     let rows = (SIZE_M[1] / CELL_M).round() as usize + 1;
     let bumps_m = match kind {
@@ -111,7 +126,7 @@ pub fn terrain(kind: Kind, level: f64, seed: u64) -> ColliderShape {
             let index = row * columns + column;
             let y = 0.5 * SIZE_M[1] - row as f64 * CELL_M;
             heights[index] = match &bumps {
-                _ if kind == Kind::House => house(level * 0.01, seed, x, y),
+                _ if kind == Kind::House => house(level * 0.01, blocks, x, y),
                 Some(bumps) if field.is_some() => field
                     .as_ref()
                     .map_or(0.0, |field| field.height_m(x, y, bumps[index])),
@@ -164,8 +179,39 @@ const BOXES: [[f64; 5]; 4] = [
 /// How far `seed` moves each of them along x and y, at most.
 const BOX_MOVE_M: f64 = 0.35;
 
+/// Heights of the tables, in metres; `seed` says which stands where.
+const TABLES_M: [f64; 4] = [0.25, 0.30, 0.35, 0.40];
+
+/// A box or a table in the house.
+#[derive(Clone, Copy, Debug)]
+pub struct Block {
+    /// Its middle, along x and y.
+    pub at_m: [f64; 2],
+    /// Half of what it takes along x and y.
+    pub half_m: [f64; 2],
+    /// Its height above the floor it stands on.
+    pub height_m: f64,
+}
+
+fn blocks(seed: u64, tables: bool) -> Vec<Block> {
+    let mut moves = SplitMix64(seed ^ 0x484f_5553_4500_0001);
+    let mut heights = TABLES_M;
+    let mut chance = SplitMix64(seed ^ 0x5441_424c_4500_0001);
+    for i in (1..heights.len()).rev() {
+        heights.swap(i, (chance.uniform() * (i + 1) as f64) as usize % (i + 1));
+    }
+    let mut moved = |middle: f64| middle + (2.0 * moves.uniform() - 1.0) * BOX_MOVE_M;
+    let each = BOXES.into_iter().zip(heights);
+    each.map(|([x, y, half_x, half_y, box_m], table_m)| Block {
+        at_m: [moved(x), moved(y)],
+        half_m: [half_x, half_y],
+        height_m: if tables { table_m } else { box_m },
+    })
+    .collect()
+}
+
 /// Height at (`x`, `y`) of [`Kind::House`] with stairs of `riser` metres.
-fn house(riser: f64, seed: u64, x: f64, y: f64) -> f64 {
+fn house(riser: f64, blocks: &[Block], x: f64, y: f64) -> f64 {
     let within = |[x0, x1, y0, y1]: [f64; 4]| (x0..=x1).contains(&x) && (y0..=y1).contains(&y);
     if WALLS.into_iter().any(within) {
         return WALL_M;
@@ -177,12 +223,10 @@ fn house(riser: f64, seed: u64, x: f64, y: f64) -> f64 {
     } else {
         (x / 3.5).clamp(0.0, 1.0) * up
     };
-    let mut moves = SplitMix64(seed ^ 0x484f_5553_4500_0001);
-    for [middle_x, middle_y, half_x, half_y, height] in BOXES {
-        let mut moved = |middle: f64| middle + (2.0 * moves.uniform() - 1.0) * BOX_MOVE_M;
-        let (off_x, off_y) = (x - moved(middle_x), y - moved(middle_y));
-        if off_x.abs() <= half_x && off_y.abs() <= half_y {
-            return floor + height;
+    for block in blocks {
+        let off = |i: usize, v: f64| (v - block.at_m[i]).abs() <= block.half_m[i];
+        if off(0, x) && off(1, y) {
+            return floor + block.height_m;
         }
     }
     // A sill in the first doorway.

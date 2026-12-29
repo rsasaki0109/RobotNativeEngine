@@ -95,6 +95,8 @@ pub struct Options {
     pub people: usize,
     /// Whether it carries the arm. In the house there are then things for it to fetch.
     pub arm: bool,
+    /// Whether these stand on low tables instead of on the floor.
+    pub tables: bool,
 }
 
 impl Default for Options {
@@ -107,6 +109,7 @@ impl Default for Options {
             start: [0.0; 3],
             people: 0,
             arm: false,
+            tables: false,
         }
     }
 }
@@ -552,7 +555,14 @@ impl Sim {
             Quadruped::go2()?
         });
         let level = options.level.unwrap_or(options.course.levels()[1]);
-        let terrain = course::terrain(options.course, level, options.seed);
+        let (terrain, tables) = if options.tables && options.arm && options.course == Kind::House {
+            course::house_with_tables(level, options.seed)
+        } else {
+            (
+                course::terrain(options.course, level, options.seed),
+                Vec::new(),
+            )
+        };
         let config = TerrainSimConfig {
             step_time_s: DT_S,
             position_gain_nm_rad: GAINS[0],
@@ -570,7 +580,11 @@ impl Sim {
         let mut items = Vec::new();
         if options.arm && options.course == Kind::House {
             items.extend(ITEMS);
-            let places = things::places(plant.terrain(), options.seed);
+            let places = if tables.is_empty() {
+                things::places(plant.terrain(), options.seed)
+            } else {
+                things::places_on(plant.terrain(), &tables, options.seed)
+            };
             for (item, (at, heading_rad)) in items.iter().zip(places) {
                 let up = Vec3::Z * item.half_height_m();
                 plant.add_thing(item.thing, at + up, heading_rad)?;
@@ -1460,8 +1474,8 @@ impl Sim {
         } else if !errand.looks() {
             carrier.picture.clear();
         }
-        let fetch = match (&mut errand.does, &mut pilot.nav) {
-            (Does::BuiltIn(fetch), _) => fetch,
+        let (fetch, map) = match (&mut errand.does, &mut pilot.nav) {
+            (Does::BuiltIn(fetch), Navigator::BuiltIn(nav)) => (fetch, &**nav),
             (Does::Own { outcome, .. }, Navigator::Own(nav)) => {
                 if let Some(points) = picture {
                     let nowhere = Vec3::splat(f64::NAN);
@@ -1481,9 +1495,7 @@ impl Sim {
             }
             _ => return,
         };
-        let Some(at) = pilot.nav.pose() else {
-            return;
-        };
+        let at = map.pose();
         let body = self.senses.sight.state();
         // The floor is where the feet stand.
         let stands = (0..4).filter(|leg| self.down[*leg]);
@@ -1506,7 +1518,8 @@ impl Sim {
         let senses = fetch::Senses {
             time_s: self.time_s,
             pose: at,
-            nav: pilot.nav.state(),
+            nav: map.state(),
+            map,
             body: &body,
             floor_m: carrier.floor_m,
             gap_m: carrier.arm.gap_m(joints),
