@@ -133,6 +133,37 @@ enum Phase {
     Landed,
 }
 
+/// A view the drone flies past without stopping, on its way to the next: it
+/// looks at it until it is past it.
+struct Passing {
+    position: Vec3,
+    yaw_rad: f64,
+    /// How near it has come.
+    nearest_m: f64,
+    /// The waypoints of the path to the next view from here on.
+    ahead: usize,
+}
+
+impl Passing {
+    /// Whether the drone, now at `at`, is past the view: it reached it, or
+    /// cut the corner and gets no nearer. Then only the `path` from there
+    /// on is left: it may lead back the same way, and the drone would take
+    /// that for the way there and fly to and fro.
+    fn passed(&mut self, at: Vec3, path: &mut Vec<Vec3>) -> bool {
+        let off_m = (self.position - at).length();
+        if off_m > scale().arrive_m && off_m <= self.nearest_m + PASSING_SLACK_M {
+            self.nearest_m = off_m.min(self.nearest_m);
+            return false;
+        }
+        path.drain(..path.len().saturating_sub(self.ahead));
+        true
+    }
+}
+
+/// A drone this much farther (m) from the view it flies past than it was is
+/// past it.
+const PASSING_SLACK_M: f64 = 0.05;
+
 /// A place the drone held a view from (on the estimate), to come back to.
 #[derive(Clone, Copy)]
 struct Anchor {
@@ -377,6 +408,21 @@ fn carrot(path: &[Vec3], at: Vec3, lookahead: f64) -> (Vec3, Vec3) {
     }
 }
 
+/// How far the drone flies at full speed while it turns from `from` to `to`.
+fn turn_m(from: f64, to: f64) -> f64 {
+    scale().speed_m_s * map3d::wrap(to - from).abs() / rig::YAW_RATE_RAD_S
+}
+
+/// What is left of `path` from `at` on, and then `next`, which starts where
+/// it ends.
+fn joined(path: &[Vec3], at: Vec3, next: &[Vec3]) -> Vec<Vec3> {
+    let (leg, _) = nearest_leg(path, at);
+    let mut all = vec![at];
+    all.extend(path.iter().skip(leg + 1));
+    all.extend(next.iter().skip(1));
+    all
+}
+
 /// RNE's yaw (`Quat::from_rotation_y`) facing horizontal direction `d`.
 fn yaw_of(d: Vec3) -> f64 {
     (-d.z).atan2(d.x)
@@ -489,6 +535,10 @@ struct Drone {
     meet_try_at_m: f64,
     /// How long the image has been blank ([`BLANK_SHARE`]).
     blank_s: f64,
+    /// The view it is flying past on its way to the next, if any.
+    passing: Option<Passing>,
+    /// Whether it asked for the next view already on the way to this one.
+    asked_ahead: bool,
     /// Whether it is giving way to another drone, and for how long it has
     /// in all.
     giving_way: bool,
@@ -532,6 +582,8 @@ impl Drone {
             met_at_m: 0.0,
             meet_try_at_m: 0.0,
             blank_s: 0.0,
+            passing: None,
+            asked_ahead: false,
             giving_way: false,
             gave_way_s: 0.0,
         }
@@ -586,6 +638,61 @@ impl Drone {
             view.textured_rays
         );
         self.since_check_s = 0.0;
+        self.asked_ahead = false;
+    }
+
+    /// The next view from `view`, which the drone is about to reach, if it goes on exploring there: then it flies past
+    /// `view` without stopping. None if it is due to go back or to land.
+    fn view_after(
+        &mut self,
+        m: &mut Mission,
+        view: &View,
+        at: Vec3,
+        time_s: f64,
+        others: &[Vec3],
+    ) -> Option<View> {
+        self.asked_ahead = true;
+        let flown_m = self.flown_est_m + (view.position - at).length();
+        if time_s > m.max_time_s || flown_m - self.fix_at_m > m.revisit_after_m {
+            return None;
+        }
+        let meeting_due = m.meet
+            && flown_m - self.met_at_m > m.meet_after_m
+            && flown_m - self.meet_try_at_m > 0.25 * m.meet_after_m;
+        let (score, mut next) = self.next_view(m, view.position, others)?;
+        if meeting_due && score < meeting_waits_score() {
+            return None;
+        }
+        self.passing = Some(Passing {
+            position: view.position,
+            yaw_rad: view.yaw_rad,
+            nearest_m: f64::INFINITY,
+            ahead: next.path.len(),
+        });
+        next.path = joined(&view.path, at, &next.path);
+        Some(next)
+    }
+
+    /// Where to look on the way to a view `to_goal` metres off: ahead, then
+    /// at what the view is for. The view flown past comes first.
+    fn look(&self, to_goal: f64, heading: Vec3, view_yaw: f64) -> f64 {
+        if let Some(passing) = &self.passing {
+            return passing.yaw_rad;
+        }
+        if heading.x.hypot(heading.z) <= 0.3 {
+            return view_yaw;
+        }
+        let ahead = yaw_of(heading);
+        let turn_m = if scale().fly_past {
+            turn_m(ahead, view_yaw)
+        } else {
+            0.0
+        };
+        if to_goal > scale().face_goal_m + turn_m {
+            ahead
+        } else {
+            view_yaw
+        }
     }
 
     /// The fixes that end a revisit: meetings that corrected this drone, and
@@ -692,6 +799,7 @@ impl Drone {
         };
         if let Some(again) = m.map.path_to(me.at, path[path.len() - 1], scale().voxel_m) {
             *path = again;
+            self.passing = None;
             self.target = carrot(path, me.at, scale().lookahead_m).0;
         }
     }
@@ -1015,18 +1123,38 @@ impl Drone {
                             }
                         }
                     }
-                    Some((v, since)) => {
+                    Some((mut v, since)) => {
+                        let passed = |p: &mut Passing| p.passed(at, &mut v.path);
+                        if self.passing.as_mut().is_some_and(passed) {
+                            self.passing = None;
+                        }
                         let to_goal = (v.position - at).length();
                         let (carrot_at, heading) = carrot(&v.path, at, scale().lookahead_m);
                         self.target = carrot_at;
-                        self.yaw =
-                            if to_goal > scale().face_goal_m && heading.x.hypot(heading.z) > 0.3 {
-                                yaw_of(heading)
-                            } else {
-                                v.yaw_rad
-                            };
-                        let arrived = to_goal < scale().arrive_m
-                            && map3d::wrap(v.yaw_rad - est_yaw).abs() < ARRIVE_RAD;
+                        self.yaw = self.look(to_goal, heading, v.yaw_rad);
+                        let facing = map3d::wrap(v.yaw_rad - est_yaw).abs() < ARRIVE_RAD;
+                        if scale().fly_past
+                            && facing
+                            && self.passing.is_none()
+                            && !self.asked_ahead
+                            && to_goal < scale().lookahead_m + scale().arrive_m / 2.0
+                        {
+                            if let Some(next) = self.view_after(m, &v, at, time_s, others) {
+                                if self.blank_s == 0.0 {
+                                    self.anchors.push(Anchor {
+                                        position: v.position,
+                                        yaw_rad: v.yaw_rad,
+                                        time_s,
+                                    });
+                                }
+                                self.go_to(m, &next, time_s);
+                                return Phase::Explore {
+                                    view: Some((next, time_s)),
+                                    held_s: 0.0,
+                                };
+                            }
+                        }
+                        let arrived = to_goal < scale().arrive_m && facing;
                         let blocked = self.since_check_s >= 1.0 && {
                             self.since_check_s = 0.0;
                             !way_clear(&m.map, &v.path, at)
@@ -1041,6 +1169,7 @@ impl Drone {
                             });
                         }
                         if blocked || timed_out || done {
+                            self.passing = None;
                             Phase::Explore {
                                 view: None,
                                 held_s: 0.0,
@@ -1700,6 +1829,37 @@ mod tests {
         assert_eq!(pick(&[behind, here], 20.0).map(|p| p.0), Some(1.0));
         // With neither in reach, the shorter way.
         assert_eq!(pick(&[behind, here], 1.0).map(|p| p.0), Some(2.0));
+    }
+
+    #[test]
+    fn a_way_back_along_the_way_there_starts_past_the_view() {
+        let at = |x: f64| Vec3::new(x, 20.0, 0.0);
+        // Past the view at 6 m, then back to 0 m.
+        let next = [at(6.0), at(3.0), at(0.0)];
+        let mut path = joined(&[at(0.0), at(3.0), at(6.0)], at(2.5), &next);
+        assert_eq!(path, [at(2.5), at(3.0), at(6.0), at(3.0), at(0.0)]);
+        let mut passing = Passing {
+            position: at(6.0),
+            yaw_rad: 0.0,
+            nearest_m: f64::INFINITY,
+            ahead: next.len(),
+        };
+        assert!(!passing.passed(at(2.5), &mut path));
+        assert!(!passing.passed(at(4.0), &mut path));
+        assert_eq!(path.len(), 5);
+        // It turns back short of the view.
+        assert!(passing.passed(at(3.5), &mut path));
+        assert_eq!(path, next);
+        assert!(carrot(&path, at(3.5), 1.0).0.x < 3.5);
+    }
+
+    #[test]
+    fn a_bigger_turn_starts_earlier() {
+        let half = std::f64::consts::PI;
+        assert!(turn_m(0.0, 0.0).abs() < 1e-9);
+        assert!(turn_m(0.0, 1.0) > turn_m(0.0, 0.5));
+        // The short way round.
+        assert!((turn_m(0.9 * half, -0.9 * half) - turn_m(0.0, 0.2 * half)).abs() < 1e-9);
     }
 
     #[test]

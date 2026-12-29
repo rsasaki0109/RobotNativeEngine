@@ -4,6 +4,7 @@ use crate::ball::{self, Ball, Patch, RADIUS_M};
 use crate::course::{Course, Goal};
 use crate::gait::{Gait, Swing, STEP_S};
 use crate::load::{self, Grip, Load};
+use crate::off::{leaning, Off, Way};
 use crate::plan::{self, Along, Line, Plan, Stand, KNOTS, KNOT_S};
 use crate::pose::{self, Place};
 use g1_parkour::plant::{upright, Plant, State, CONTROL_HZ, PHYSICS_STEPS};
@@ -27,7 +28,7 @@ const CROUCHES: usize = 8;
 /// How far before the chest it holds a box.
 const HOLDS_AHEAD_M: f64 = 0.35;
 /// Center of mass over the top of the ball.
-const TALL_M: f64 = 0.64;
+pub(crate) const TALL_M: f64 = 0.64;
 /// It goes for its height as if it missed it by this at most: one that stretches
 /// fast after it was pressed down flies off the ball.
 const MISSES_M: f64 = 0.04;
@@ -61,6 +62,10 @@ const SINKS_M_S: f64 = 0.2;
 /// the most of it.
 const LEARNS_S_INV: f64 = 1.18;
 const LEARNED_M_S2: f64 = 1.7;
+/// How fast the feet come back to where they bear the body, and the ball to the
+/// speed for it.
+const RETURNS_S_INV: f64 = 8.0;
+const STOPS_S_INV: f64 = 15.0;
 /// How a standing foot is kept from sliding on the ball, and on it.
 const SLIDING_S_INV: f64 = 40.0;
 const LIFTING_S_INV2: f64 = 200.0;
@@ -150,6 +155,9 @@ struct Act {
     swing: Option<Swing>,
     /// Part of its full load that each foot may bear.
     loads: [f64; 2],
+    /// Acceleration of the body upward, and pitch of the trunk and its rate, if
+    /// it is to leave.
+    leaves: Option<(f64, (f64, f64))>,
 }
 
 /// A robot on a ball.
@@ -178,6 +186,9 @@ pub(crate) struct Rider {
     /// What the ball does besides what it is asked to, and its last speed.
     drag: Vec3,
     before: Option<Vec3>,
+    /// When and how to get off the ball, if ever, and what it does for that.
+    pub(crate) leaves: Option<(f64, Way)>,
+    pub(crate) off: Option<Off>,
 }
 
 impl Rider {
@@ -289,6 +300,8 @@ impl Rider {
             landing: Vec3::Y,
             drag: Vec3::ZERO,
             before: None,
+            leaves: None,
+            off: None,
         }
     }
 
@@ -315,7 +328,23 @@ impl Rider {
         }
         let ball = self.ball();
         let touching = FEET.map(|foot| self.plant.touching(&[foot]));
+        if let Some(torque) = self.leave(&state, &ball, touching, course, t) {
+            self.push(ball, torque);
+            return (state, ball, None);
+        }
         let swing = self.gait.at(t, touching);
+        if swing.is_none() && touching == [true; 2] {
+            let ready =
+                |(from_s, way): (f64, Way)| t > from_s && way.may_go(&state, &ball, &course.at(t));
+            if self.leaves.is_some_and(ready) {
+                self.off = Some(Off::Topple {
+                    from_m: self
+                        .leaves
+                        .map_or(0.0, |(_, way)| way.gone_m(&state, &ball, &course.at(t))),
+                    since: None,
+                });
+            }
+        }
         if let Some(before) = self.before {
             // It was asked for the roll less the drag, so that what is missing
             // to the roll is the error of the drag.
@@ -343,8 +372,15 @@ impl Rider {
             landing: on_ball(Vec3::ZERO, self.landing, yaw + toes),
             swing,
             loads: self.gait.loads(),
+            leaves: None,
         };
         let torque = self.torque(&state, &ball, &act);
+        self.push(ball, torque);
+        (state, ball, swing)
+    }
+
+    /// Gives the motors their torques for a control step.
+    fn push(&mut self, ball: Ball, torque: Vec<f64>) {
         // A wrench lasts for one physics step only.
         let hold = self.patch.hold(ball.spin.y, 1.0 / CONTROL_HZ) * PHYSICS_STEPS as f64;
         assert!(self.plant.sim.apply_named_link_wrench(
@@ -355,7 +391,75 @@ impl Rider {
         ));
         self.plant.step(&[torque]);
         self.steps += 1;
-        (state, ball, swing)
+    }
+
+    /// Torques to get off the ball, if it is at that.
+    fn leave(
+        &mut self,
+        state: &State,
+        ball: &Ball,
+        touching: [bool; 2],
+        course: &Course,
+        t: f64,
+    ) -> Option<Vec<f64>> {
+        let (_, way) = self.leaves?;
+        if let Some(Off::Topple {
+            since: Some(at), ..
+        }) = self.off
+        {
+            if t - at > way.stretch_s {
+                let body = &self.plant.bodies[0];
+                self.off = Some(Off::air(&way, body, state, ball, t));
+            }
+        }
+        let feet = soles(&self.plant.bodies[0], state);
+        match self.off.as_mut()? {
+            Off::Topple { from_m, since } => {
+                let goal = course.at(t);
+                let ahead = Quat::from_rotation_y(goal.yaw) * Vec3::X;
+                let over = state.com - ball.middle;
+                let gone_m = way.gone_m(state, ball, &goal);
+                if gone_m > way.topples_m {
+                    since.get_or_insert(t);
+                }
+                let (mut kick, mut eases) = (0.0, STOPS_S_INV);
+                let (up, lean) = if let Some(at) = *since {
+                    (kick, eases) = (way.kicks_m_s / way.stretch_s, 0.0);
+                    // Faster by as much each moment that it is in time.
+                    let left = (way.stretch_s - (t - at)).max(0.03);
+                    ((way.up_m_s - state.com_velocity.y) / left, way.lean(t - at))
+                } else {
+                    let high = ball.middle.y + RADIUS_M + TALL_M - way.deep_m - state.com.y;
+                    let part = (gone_m - *from_m) / (way.topples_m - *from_m).max(0.01);
+                    let part = part.clamp(0.0, 1.0);
+                    let lean = way.lean_rad * part * part * (3.0 - 2.0 * part);
+                    (100.0 * high - 20.0 * state.com_velocity.y, (lean, 0.0))
+                };
+                // The feet bear the body without turning it while they are on
+                // the line from the foot of the ball to it. They go ahead over
+                // the ball as fast as it rolls.
+                let part = 2.0 * RADIUS_M / state.com.y;
+                let middle = (feet[0] + feet[1]) * 0.5 - ball.middle;
+                let astray = middle - over * part - ahead * way.before_m;
+                let follows = (state.com_velocity - ball.velocity) * part;
+                let faster = follows - astray * RETURNS_S_INV - ball.velocity;
+                let act = Act {
+                    roll: Vec3::new(faster.x, 0.0, faster.z) * eases - ahead * kick,
+                    yaw: goal.yaw,
+                    turning: 0.0,
+                    landing: on_ball(Vec3::ZERO, Vec3::Y, goal.yaw),
+                    swing: None,
+                    loads: [1.0; 2],
+                    leaves: Some((up, lean)),
+                };
+                Some(self.torque(state, ball, &act))
+            }
+            Off::Air { jump, walker, .. } => {
+                let touching = touching.contains(&true);
+                let body = &self.plant.bodies[0];
+                Some(jump.control(walker, body, touching, state, t).0)
+            }
+        }
     }
 
     /// Joint angles of the posture that it is to be near when it crouches.
@@ -539,7 +643,9 @@ impl Rider {
                         - out.normalize() * (gap * LIFTING_S_INV2),
                 );
                 places.push(at);
-                most.push(act.loads[foot] * 0.75 * WEIGHT_N);
+                most.push(
+                    act.loads[foot] * if act.leaves.is_some() { 1.2 } else { 0.75 } * WEIGHT_N,
+                );
             }
         }
         let on_ball = places.len();
@@ -596,6 +702,9 @@ impl Rider {
         let high = ball.middle.y + RADIUS_M + TALL_M - crouch - self.own[0];
         let high = high.clamp(-MISSES_M, MISSES_M);
         falls.y = 100.0 * high - 20.0 * (sinking + self.own[1]);
+        if let Some((up, _)) = act.leaves {
+            falls.y = up;
+        }
         let com = ComTask {
             desired_position_m: state.com,
             desired_velocity_m_s: state.com_velocity,
@@ -603,8 +712,9 @@ impl Rider {
             position_gain_s_inv2: 0.0,
             velocity_gain_s_inv: 0.0,
         };
-        let facing = Quat::from_rotation_y(act.yaw) * upright();
-        let turning = Vec3::Y * act.turning;
+        let (lean, faster) = act.leaves.map_or((0.0, 0.0), |(_, lean)| lean);
+        let facing = leaning(act.yaw, lean) * upright();
+        let turning = Vec3::Y * act.turning - Quat::from_rotation_y(act.yaw) * Vec3::Z * faster;
         frames.extend([0, body.link_index("torso_link")].map(|link| {
             let motion = &state.motions[link];
             hold_rotation(body, link, motion, facing, turning, 200.0, 160.0)

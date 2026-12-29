@@ -31,13 +31,14 @@ pub(crate) struct Recorder {
 }
 
 impl Recorder {
-    /// Call at every control step.
+    /// Call at every control step; the camera looks at `aim`.
     pub(crate) fn record(
         &mut self,
         plant: &Plant,
         ball: Transform3,
         load: Option<Load>,
         shove: Option<(Vec3, Vec3)>,
+        aim: Vec3,
     ) {
         self.ticks += 1;
         if !(self.ticks - 1).is_multiple_of((CONTROL_HZ / FILM_HZ) as u64) {
@@ -77,7 +78,7 @@ impl Recorder {
         if let Some((at, force)) = shove {
             scene.items.extend(arrow(at, force.normalize()));
         }
-        self.moments.push((scene, ball.translation));
+        self.moments.push((scene, aim));
     }
 
     /// Draws the moments as PNG files, and as a GIF if there is a place for one.
@@ -110,9 +111,8 @@ impl Recorder {
         fixed.push(way(course));
         fixed.extend(circle(course.end()));
         let mut focus = None;
-        for (index, (moment, ball)) in self.moments.iter().enumerate() {
-            let aim = Vec3::new(ball.x, 1.06, 0.6 * ball.z);
-            let at = focus.map_or(aim, |at: Vec3| at.lerp(aim, 0.08));
+        for (index, (moment, aim)) in self.moments.iter().enumerate() {
+            let at = focus.map_or(*aim, |at: Vec3| at.lerp(*aim, 0.08));
             focus = Some(at);
             if index % every != 0 {
                 continue;
