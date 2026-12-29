@@ -81,13 +81,16 @@ pub(crate) fn camera_model() -> CameraModel {
 /// Velocity the flight controller asks for per metre off its target.
 pub(crate) const POSITION_GAIN_S_INV: f64 = 1.2;
 
+/// How fast the drone turns.
+pub(crate) const YAW_RATE_RAD_S: f64 = 0.8;
+
 /// An indoor drone: slow, gentle, and quick to stop.
 fn flight() -> MultirotorFlight {
     MultirotorFlight {
         max_horizontal_speed_m_s: scale().speed_m_s,
         max_climb_speed_m_s: scale().climb_m_s,
         max_acceleration_m_s2: scale().acceleration_m_s2,
-        max_yaw_rate_rad_s: 0.8,
+        max_yaw_rate_rad_s: YAW_RATE_RAD_S,
         max_tilt_rad: scale().tilt_rad,
         position_gain_s_inv: POSITION_GAIN_S_INV,
         velocity_gain_s_inv: 3.0,
