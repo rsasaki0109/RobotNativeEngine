@@ -342,6 +342,23 @@ it:
   wheels are 1 % off. It still stops there once per run, and is found again
   after 16 to 58 s of dead reckoning in all.
 
+The road route's traffic drives 5 m beside the robot, blind to the curb, so
+buses also run on the pavement there. **On the sidewalk** (the default route)
+the vehicles keep to the carriageways, and the same rush hour is easier: the
+robot was never lost, but it did stop because it could not tell where it was.
+With the three changes it no longer does (planar LiDAR, 3 seeds each, medians
+with the worst in brackets):
+
+| Area | Changes | Goal | Time | RMSE | Max error | Longest dead reckoning | Safety stops, all runs |
+|------|---------|------|------|------|-----------|------------------------|------------------------|
+| Shibuya | without | 3/3 | 1138-1144 s | 0.11 m (0.33) | 0.80 m (3.51) | 74.9 s | 5 |
+| Shibuya | with | 3/3 | 1141-1238 s | 0.10 m (0.10) | 1.04 m (1.36) | 1.2 s | 0 |
+| Nishi-Shinjuku | without | 3/3 | 1531-1631 s | 0.11 m (0.12) | 0.99 m (2.27) | 55.7 s | 6 |
+| Nishi-Shinjuku | with | 3/3 | 1529-1630 s | 0.10 m (0.15) | 1.07 m (1.93) | 3.9 s | 0 |
+
+The time to the goal hardly changes: the robot waits longer at red lights
+(100 to 250 s a run) than it stood lost.
+
 With a prior map of filled-in buildings, these errors were several times
 larger (medians up to 1.9 m) and the hybrid failed one of its 24 runs:
 beside a pedestrian who kept pace with the robot, the scan matches held the

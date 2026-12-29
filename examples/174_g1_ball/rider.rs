@@ -28,6 +28,9 @@ const CROUCHES: usize = 8;
 const HOLDS_AHEAD_M: f64 = 0.35;
 /// Center of mass over the top of the ball.
 const TALL_M: f64 = 0.64;
+/// It goes for its height as if it missed it by this at most: one that stretches
+/// fast after it was pressed down flies off the ball.
+const MISSES_M: f64 = 0.04;
 /// Control steps from one plan to the next.
 const PLAN_EVERY: u64 = 5;
 /// How far the push of the feet must pass the ball's foot for each m/s^2.
@@ -591,6 +594,7 @@ impl Rider {
             .grip
             .map_or((0.0, 0.0), |grip| grip.crouch(self.seconds()));
         let high = ball.middle.y + RADIUS_M + TALL_M - crouch - self.own[0];
+        let high = high.clamp(-MISSES_M, MISSES_M);
         falls.y = 100.0 * high - 20.0 * (sinking + self.own[1]);
         let com = ComTask {
             desired_position_m: state.com,

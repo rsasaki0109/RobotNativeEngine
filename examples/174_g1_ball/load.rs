@@ -42,8 +42,12 @@ pub(crate) fn palm(hand: usize) -> Vec3 {
 
 /// How fast the box is set down.
 const LOWERS_M_S: f64 = 0.08;
-/// It stands when it is so much higher than it should be by then.
+/// Something bears it when it is so much higher than it should be by then, and
+/// that is the table when it is no higher than this over where it should stand.
 const BORNE_M: f64 = 0.015;
+const STANDS_M: f64 = 0.015;
+/// Farther to the side of there it is lifted again.
+const ASTRAY_M: f64 = 0.03;
 /// How long the robot takes to crouch or to rise again at least, and for each
 /// metre.
 const RISES_S: f64 = 1.2;
@@ -56,6 +60,8 @@ fn rises_s(deep_m: f64) -> f64 {
 /// How far the hands open when it stands, and in how long.
 pub(crate) const OPENS_M: f64 = 0.09;
 pub(crate) const OPENS_S: f64 = 0.5;
+/// How long after it lets go the robot begins to rise.
+const PARTS_S: f64 = 0.25;
 
 /// How fast hands that should have the box go on inward, how far at most, and
 /// how near they are when they have it.
@@ -104,8 +110,14 @@ pub(crate) struct Grip {
     /// When it is to be set down, and when it was.
     pub(crate) lowers_from_s: f64,
     pub(crate) let_go_s: Option<f64>,
-    /// How high it was before it was set down.
+    /// Where it is to stand, and whether it goes there however far off it is.
+    pub(crate) place: Vec3,
+    pub(crate) at_last: bool,
+    /// How high it was before it was set down, how far the robot has crouched for
+    /// that, and how fast it does.
     from_m: Option<f64>,
+    down_m: f64,
+    sinks_m_s: f64,
 }
 
 /// From 0 to 1 and how fast, for as much of the time.
@@ -132,7 +144,11 @@ impl Grip {
             borne_kg: None,
             lowers_from_s: f64::INFINITY,
             let_go_s: None,
+            place: Vec3::ZERO,
+            at_last: false,
             from_m: None,
+            down_m: 0.0,
+            sinks_m_s: 0.0,
         }
     }
 
@@ -188,11 +204,31 @@ impl Grip {
         if t < self.lowers_from_s {
             return;
         }
-        let high_m = load.middle.y;
-        let from = *self.from_m.get_or_insert(high_m);
-        if high_m - (from - self.crouch(t).0) > BORNE_M {
+        self.lower(t, load);
+    }
+
+    /// Goes on to set the box down, and lets go of it when it stands; lifts it
+    /// again if it came down too far from its place.
+    fn lower(&mut self, t: f64, load: &Load) {
+        let from = *self.from_m.get_or_insert(load.middle.y);
+        let off = load.middle - self.place;
+        let astray = off.x.hypot(off.z) > ASTRAY_M && !self.at_last;
+        let borne = load.middle.y - (from - self.down_m) > BORNE_M;
+        if self.sinks_m_s < 0.0 || (borne && astray) {
+            self.sinks_m_s = -LOWERS_M_S;
+            if self.down_m <= 0.0 {
+                (self.down_m, self.sinks_m_s) = (0.0, 0.0);
+                self.from_m = None;
+                self.lowers_from_s = f64::INFINITY;
+            }
+        } else if borne && off.y < STANDS_M {
             self.let_go_s = Some(t);
+            self.sinks_m_s = 0.0;
+        } else {
+            // It waits for a box that was thrown up.
+            self.sinks_m_s = if borne { 0.0 } else { LOWERS_M_S };
         }
+        self.down_m += self.sinks_m_s / CONTROL_HZ;
     }
 
     /// How far the robot is to crouch to take the box or to set it down, and
@@ -208,16 +244,19 @@ impl Grip {
                 self.low_m * (sinking - rising) / seconds,
             );
         }
-        let down = |t: f64| (t - self.lowers_from_s).max(0.0) * LOWERS_M_S;
-        match self.let_go_s {
-            None => (down(t), LOWERS_M_S),
-            // The hands open first.
-            Some(at) => {
-                let seconds = rises_s(down(at));
-                let (up, rising) = ease((t - at - OPENS_S) / seconds);
-                (down(at) * (1.0 - up), -down(at) * rising / seconds)
-            }
-        }
+        let down = self.down_m;
+        self.let_go_s.map_or((down, self.sinks_m_s), |at| {
+            // The hands let go first.
+            let seconds = rises_s(down);
+            let (up, rising) = ease((t - at - PARTS_S) / seconds);
+            (down * (1.0 - up), -down * rising / seconds)
+        })
+    }
+
+    /// When the robot stands upright again after it let go of the box.
+    pub(crate) fn upright_s(&self) -> Option<f64> {
+        let risen = PARTS_S + rises_s(self.down_m);
+        self.let_go_s.map(|at| at + risen)
     }
 
     /// Where the palms are to be from the chest, and how they are to move.
