@@ -276,9 +276,9 @@ correct it, or make your own from the IMU samples and the joints. The true posit
 sent, nor where people are. To score yours against RNE's, see
 [the evaluation](../legged_sim/README.md#evaluate-a-navigation).
 
-`lidar_nav.py` is made for the house. On the field it has no walls to match and does not mind how steep the
-ground is, so it falls on the bank and the gully in about a third of the runs. To make it cross them, close steep slopes in `plan`, and
-match the ground's heights instead of the walls.
+Where walls stand in fewer than a quarter of the directions, as on the field, `lidar_nav.py` goes by the ground instead: it lays each frame on the
+slopes it has mapped, and closes slopes of more than 23°. It finds the gentle ways over the bank and the gully. Pushed over there, it finds
+its place again by the shape of the ground, but not always.
 
 ### `lidar_nav.py`, part by part
 
@@ -288,11 +288,13 @@ Every 0.1 s, `LidarNavigation.frame` goes through these. Replace one and keep th
 | --- | --- |
 | `Movers` | Groups the points that stand up from the ground. A group that stands apart, is no larger than a person and moves is followed, with its speed. Its points go no further. |
 | `Faces` | Corrects the odometry by the walls, 1 to 1.7 m up: pieces of their faces, each kept to millimetres where it was first seen. |
-| `Walls` | The same walls as a blurred picture, to search its place in after a fall. In the open, where there are few walls, it corrects the odometry by this one. |
-| `Ground` | The height of the ground in 5 cm cells. What only ground is seen through now is taken off it. |
+| `Walls` | The same walls as a blurred picture, to search its place in after a fall. |
+| `Ground` | The height of the ground in 5 cm cells. What only ground is seen through now is taken off it. In the open, `lay` corrects the odometry by its slopes, and `find` searches the place on it after a fall. |
+| `steady` | In the open: what the robot seems to turn while it stands still is the gyro's bias, and is taken off. |
 | `find_itself` | After a fall: looks around for half a second and searches the pose around the place of the fall at which the walls fit the map. |
-| `plan` | A* over what is low enough to step on, around people and where they will be in a second. |
-| `go` | Follows the path, slows on steps, and slows or stops for someone who would come too near. |
+| `look_around`, `look_back` | The same in the open: turns to where it looked before the fall, and once round if it knows little of the ground there. Then it looks every three seconds whether what it has seen since fits better elsewhere. |
+| `plan` | A* over what is low enough to step on and not too steep, around people and where they will be in a second. |
+| `go` | Follows the path, slows on steps and slopes, and slows or stops for someone who would come too near. |
 
 Constants at the top to try, with people in the house:
 

@@ -923,6 +923,48 @@ fn it_pushes_a_box_round_whose_narrow_side_it_cannot_get_to() {
     assert!(took.iter().filter(|took| **took).count() >= 3, "{took:?}");
 }
 
+#[test]
+fn it_does_not_tip_a_box_over_that_it_goes_to_look_at() {
+    // From where it starts it sees no more than the lower part of the box at first.
+    std::thread::scope(|scope| {
+        for seed in [166, 278] {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    start: Some([8.0, 2.8, 0.0]),
+                    ..Options::default()
+                });
+                let item = sim.perception.index("snack box").unwrap();
+                let body = sim.world.items[item].body;
+                sim.start_job(Job::Pick { item });
+                while sim.held_item().is_none() {
+                    assert!(sim.time_s() < 200.0, "seed {seed}: not taken");
+                    settle(&mut sim, 0.1);
+                    // In the hand it may turn a little.
+                    let up = sim.physics.bodies[body].rotation() * Vector::z();
+                    let at = sim.time_s();
+                    assert!(up.z > 0.8, "seed {seed}: tipped over at {at:.0} s");
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn it_takes_a_ball_from_under_a_desk() {
+    // All that the map has there is the desk above it, which is not how high the ball is.
+    let mut sim = Sim::new(Options {
+        seed: 6,
+        things: Things::Household,
+        place: Place::Office,
+        start: Some([4.6, 3.4, -std::f64::consts::FRAC_PI_2]),
+        ..Options::default()
+    });
+    settle(&mut sim, 1.0);
+    assert!(takes(&mut sim, "ball", 60.0));
+}
+
 /// Lays the thing called `name` on the open floor of the living room, its axis level and turned by
 /// `yaw`, moving on at `speed` across it.
 fn lay_down(sim: &mut Sim, name: &str, yaw: f32, speed: f32) {
@@ -1224,26 +1266,33 @@ fn an_outside_program_tidies_up_and_squeezes_as_hard_as_it_says() {
 fn the_map_stays_where_it_is_on_a_long_run() {
     // Carrying things through the same rooms, most scans show what is on the map already.
     let off = std::thread::scope(|scope| {
-        let runs = [(3, 1.4), (3, 1.41), (9, 1.4), (9, 1.41)].map(|(seed, x)| {
-            scope.spawn(move || {
-                let mut sim = household(seed, [x, 1.2, 0.3]);
-                let place = sim.to_map(3.3, 1.0);
-                assert!(sim.tidy_up(place, None));
-                settle(&mut sim, 300.0);
-                let mut off = 0.0;
-                for _ in 0..100 {
-                    settle(&mut sim, 1.0);
-                    off += sim.status().slam_error_m / 100.0;
-                }
-                off
+        let starts = [3, 4, 5, 9].map(|seed| [(seed, 1.4), (seed, 1.41)]);
+        let runs: Vec<_> = starts
+            .into_iter()
+            .flatten()
+            .map(|(seed, x)| {
+                scope.spawn(move || {
+                    let mut sim = household(seed, [x, 1.2, 0.3]);
+                    let place = sim.to_map(3.3, 1.0);
+                    assert!(sim.tidy_up(place, None));
+                    settle(&mut sim, 300.0);
+                    let mut off = 0.0;
+                    for _ in 0..100 {
+                        settle(&mut sim, 1.0);
+                        off += sim.status().slam_error_m / 100.0;
+                    }
+                    off
+                })
             })
-        });
-        runs.map(|run| run.join().unwrap())
+            .collect();
+        runs.into_iter()
+            .map(|run| run.join().unwrap())
+            .collect::<Vec<_>>()
     });
     println!("{off:.3?} m off");
-    // One run is 3 to 6.5 cm off, depending on the last digits, which differ from machine to
-    // machine; their mean hardly does.
+    // One run is 1.5 to 7 cm off, depending on the last digits, which differ from machine to
+    // machine, and so did the mean of four by 2 cm. Drawn over again and again, it is about 8 cm.
     let mean = off.iter().sum::<f64>() / off.len() as f64;
     assert!(mean < 0.06, "{off:.3?} m off, {mean:.3} on average");
-    assert!(off.iter().all(|off| *off < 0.08), "{off:.3?} m off");
+    assert!(off.iter().all(|off| *off < 0.1), "{off:.3?} m off");
 }

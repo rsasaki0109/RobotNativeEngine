@@ -265,6 +265,8 @@ pub struct Manip {
     /// It is approached to be taken from the side, not from above, and if it has a long side, along
     /// that (map frame).
     level: bool,
+    /// It is looked at from above lower than its top may be: there was no other way.
+    low: bool,
     long: Option<f64>,
     /// How often it has pushed it round, because it could not get to its narrow side.
     nudges: u32,
@@ -327,6 +329,7 @@ impl Manip {
             way: None,
             below: 0.0,
             level: false,
+            low: false,
             long: None,
             nudges: 0,
             misses: 0,
@@ -636,20 +639,32 @@ impl Sim {
 
     /// A base pose to pick up `item` from, and with that whether from above or from the side.
     fn pick_pose(&mut self, item: usize, seen: Sighting) -> Option<Pose2d> {
+        let [_, _, top] = self.heights(item, (seen.z_m - BASE_Z as f64) as f32);
         if self.perception.kinds[item].size_m.is_some() {
-            return self.pick_approach(item, seen);
+            return self.pick_approach(item, seen, top);
         }
         // From above if it can, but not again and again, nor by the neck of something tall.
         let tall = seen.z_m - self.support_m([seen.x_m, seen.y_m], seen.z_m) > TALL_M;
         let m = self.manip.as_ref().unwrap();
         let first = (tall != (m.misses % 3 == 2)) || m.long.is_some();
-        [first, !first].into_iter().find_map(|level| {
+        // Standing as it usually does it may be higher than what was seen of it, and the hand would run
+        // into it. From above where it cannot look over that only if there is no other way.
+        let usual = self
+            .usual_top(item, [seen.x_m, seen.y_m, seen.z_m])
+            .max(top);
+        let ways = [
+            (first, usual, false),
+            (!first, usual, false),
+            (false, top, usual > top),
+        ];
+        ways.into_iter().find_map(|(level, top, low)| {
             let pose = if level {
                 self.side_approach(seen)
             } else {
-                self.pick_approach(item, seen)
+                self.pick_approach(item, seen, top)
             }?;
-            self.manip.as_mut().unwrap().level = level;
+            let m = self.manip.as_mut().unwrap();
+            (m.level, m.low) = (level, low);
             Some(pose)
         })
     }
@@ -725,10 +740,11 @@ impl Sim {
         }
     }
 
-    /// A base pose to pick up `item`, last seen at `seen`, from.
-    fn pick_approach(&mut self, item: usize, seen: Sighting) -> Option<Pose2d> {
+    /// A base pose to pick up `item`, last seen at `seen`, from above, near enough to look at it even
+    /// if its top is at `top`, base frame.
+    fn pick_approach(&mut self, item: usize, seen: Sighting, top: f32) -> Option<Pose2d> {
         let target = [seen.x_m, seen.y_m];
-        let [grasp, ready, top] = self.heights(item, (seen.z_m - BASE_Z as f64) as f32);
+        let [grasp, ready, _] = self.heights(item, (seen.z_m - BASE_Z as f64) as f32);
         let map = self.autonomy.height_map();
         let m = self.manip.as_ref().unwrap();
         let avoid = m.avoid.clone();
@@ -872,6 +888,23 @@ impl Sim {
         m.checked.extend(hinted);
         self.autonomy.set_task(Task::GoTo { goal, face: true });
         true
+    }
+
+    /// How high the top of `item`, seen at map point `target`, is if it stands as it usually does, base
+    /// frame.
+    fn usual_top(&self, item: usize, target: [f64; 3]) -> f32 {
+        let at = Vec3::new(target[0], target[1], 0.0);
+        let Some(usual) = self.perception.kinds[item].model.poses.first() else {
+            return f32::MIN;
+        };
+        // Where the map has it that much higher than its top was seen, that is the thing itself, unless
+        // it is higher than such a thing can reach: then it lies under something.
+        let seen = target[2] + f64::from(PART_SEEN_M);
+        let most = target[2] + f64::from(usual.high[1]);
+        match self.autonomy.surface_height(at) {
+            Some(z) if (seen..most).contains(&f64::from(z)) => z - BASE_Z,
+            _ => self.support_m([target[0], target[1]], seen) as f32 + usual.high[1] - BASE_Z,
+        }
     }
 
     /// How high the top of `item`, seen at map point `target`, is at least, base frame. Seen lower than
@@ -1036,6 +1069,21 @@ impl Sim {
                 self.manip.as_mut().unwrap().target = Some([seen.x_m, seen.y_m, seen.z_m]);
             }
         }
+        if !placing && self.manip.as_ref().unwrap().low {
+            // By now the map may show another way.
+            let item = self.manip.as_ref().unwrap().item().unwrap();
+            let Some(seen) = self.perception.memory[item] else {
+                self.retry("lost track of it");
+                return;
+            };
+            let pose = self.pick_pose(item, seen);
+            let m = self.manip.as_mut().unwrap();
+            if let (Some(goal), false) = (pose, m.low) {
+                self.autonomy.set_task(Task::GoTo { goal, face: true });
+                return;
+            }
+            (m.level, m.low) = (false, true);
+        }
         let m = self.manip.as_ref().unwrap();
         let target = m.target.unwrap();
         let at = self.to_base(target);
@@ -1048,8 +1096,11 @@ impl Sim {
         } else {
             let item = m.item().unwrap();
             let [_, _, top] = self.heights(item, at[2]);
-            let top = top.max(self.least_top(item, target));
-            [top + LOOK_CLEAR_M, top + m.look_clear_m()]
+            let least = top.max(self.least_top(item, target));
+            // Until it has been measured it may be as high as it usually is.
+            let most = least.max(self.usual_top(item, target));
+            let known = if m.low { least } else { most };
+            [most + LOOK_CLEAR_M, known + m.look_clear_m()]
         };
         let yaw = self.keep_roll([at[0], at[1]]);
         // As high as the arm reaches over there and keeps clear of what is under it all the way.
