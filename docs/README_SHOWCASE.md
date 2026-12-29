@@ -31,7 +31,7 @@ observation state.
 | OpenArm v2 bimanual control | `showcase-openarm.gif` / `.png` | 3,829,241 | 225,905 | 960 x 540 |
 | Factory inspection | `showcase-factory.gif` / `.png` | 3,917,130 | 236,361 | 960 x 540 |
 | Go2 turns a door knob | `showcase-go2-door.gif` / `.png` | 1,244,504 | 123,865 | 960 x 540 |
-| PLATEAU UAV RGB-D flight | `showcase-uav.gif` / `.png` | 4,451,885 | 585,765 | 960 x 540 |
+| PLATEAU UAV RGB-D flight | `showcase-uav.gif` / `.png` | 4,643,551 | 588,346 | 960 x 540 |
 
 The current GIF total is **14,760,479 bytes**. There is no size budget (GitHub
 serves repository files up to 100 MB), but `showcase-media-check` verifies each

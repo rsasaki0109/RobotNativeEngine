@@ -1,4 +1,5 @@
 use super::*;
+use crate::components::GRAVITY_M_S2;
 
 /// Applies a world-space position and heading target to one multirotor.
 ///
@@ -27,9 +28,10 @@ pub fn command_multirotor(
 /// Advances every valid multirotor in stable entity order for one fixed step.
 ///
 /// The deterministic cascade is position error to desired velocity, desired
-/// velocity to bounded acceleration, then semi-implicit position integration.
-/// A Y-up body attitude follows the required thrust direction without exceeding
-/// [`MultirotorFlight::max_tilt_rad`]. Entities with invalid configurations or
+/// velocity to the acceleration of
+/// [`MultirotorFlight::next_acceleration_m_s2`], then semi-implicit position
+/// integration. The Y-up body's up axis is where its thrust points, which is
+/// that acceleration without gravity. Entities with invalid configurations or
 /// without a [`Transform3`] are left unchanged.
 pub fn multirotor_flight(world: &mut World, dt: SimDuration) {
     let dt_s = dt.as_seconds().value();
@@ -57,40 +59,8 @@ pub fn multirotor_flight(world: &mut World, dt: SimDuration) {
             continue;
         }
 
-        let position_error_m = flight.target_position_m - transform.translation;
-        let mut desired_velocity_m_s = position_error_m * flight.position_gain_s_inv;
-        desired_velocity_m_s.y = desired_velocity_m_s
-            .y
-            .clamp(-flight.max_climb_speed_m_s, flight.max_climb_speed_m_s);
-        let horizontal_speed_m_s = desired_velocity_m_s.x.hypot(desired_velocity_m_s.z);
-        if horizontal_speed_m_s > flight.max_horizontal_speed_m_s {
-            let scale = flight.max_horizontal_speed_m_s / horizontal_speed_m_s;
-            desired_velocity_m_s.x *= scale;
-            desired_velocity_m_s.z *= scale;
-        }
-
-        let mut acceleration_m_s2 =
-            (desired_velocity_m_s - flight.velocity_m_s) * flight.velocity_gain_s_inv;
-        acceleration_m_s2 = clamp_length(acceleration_m_s2, flight.max_acceleration_m_s2);
-        let horizontal_tilt_limit_m_s2 = 9.81 * flight.max_tilt_rad.tan();
-        let horizontal_acceleration_m_s2 = acceleration_m_s2.x.hypot(acceleration_m_s2.z);
-        if horizontal_acceleration_m_s2 > horizontal_tilt_limit_m_s2 {
-            let scale = horizontal_tilt_limit_m_s2 / horizontal_acceleration_m_s2;
-            acceleration_m_s2.x *= scale;
-            acceleration_m_s2.z *= scale;
-        }
-
+        let acceleration_m_s2 = flight.next_acceleration_m_s2(transform.translation, dt_s);
         flight.velocity_m_s += acceleration_m_s2 * dt_s;
-        flight.velocity_m_s.y = flight
-            .velocity_m_s
-            .y
-            .clamp(-flight.max_climb_speed_m_s, flight.max_climb_speed_m_s);
-        let horizontal_velocity_m_s = flight.velocity_m_s.x.hypot(flight.velocity_m_s.z);
-        if horizontal_velocity_m_s > flight.max_horizontal_speed_m_s {
-            let scale = flight.max_horizontal_speed_m_s / horizontal_velocity_m_s;
-            flight.velocity_m_s.x *= scale;
-            flight.velocity_m_s.z *= scale;
-        }
         transform.translation += flight.velocity_m_s * dt_s;
 
         let yaw_error_rad = wrap_angle_rad(flight.target_yaw_rad - flight.yaw_rad);
@@ -98,20 +68,10 @@ pub fn multirotor_flight(world: &mut World, dt: SimDuration) {
             (yaw_error_rad * 3.0).clamp(-flight.max_yaw_rate_rad_s, flight.max_yaw_rate_rad_s);
         flight.yaw_rad = wrap_angle_rad(flight.yaw_rad + yaw_rate_rad_s * dt_s);
 
-        let horizontal_acceleration = Vec3::new(acceleration_m_s2.x, 0.0, acceleration_m_s2.z);
-        let desired_up = (Vec3::Y + horizontal_acceleration / 9.81).normalize_or_zero();
-        let tilt = Quat::from_rotation_arc(Vec3::Y, desired_up);
-        let yaw = Quat::from_rotation_y(flight.yaw_rad);
-        let desired_rotation = (tilt * yaw).normalize();
-        let attitude_blend = if flight.attitude_response_s == 0.0 {
-            1.0
-        } else {
-            1.0 - (-dt_s / flight.attitude_response_s).exp()
-        };
-        transform.rotation = transform
-            .rotation
-            .slerp(desired_rotation, attitude_blend)
-            .normalize();
+        // Rotors push along the body's up axis only: it points where the thrust does.
+        let up = (acceleration_m_s2 + Vec3::Y * GRAVITY_M_S2).normalize_or(Vec3::Y);
+        let tilt = Quat::from_rotation_arc(Vec3::Y, up);
+        transform.rotation = (tilt * Quat::from_rotation_y(flight.yaw_rad)).normalize();
 
         flight.commanded_acceleration_m_s2 = acceleration_m_s2;
         if let Some(mut body) = world.get_mut::<RigidBody>(entity) {
@@ -685,15 +645,6 @@ pub(crate) fn move_towards(current: f64, target: f64, max_delta: f64) -> f64 {
         target
     } else {
         current + delta.signum() * max_delta
-    }
-}
-
-pub(crate) fn clamp_length(value: Vec3, max_length: f64) -> Vec3 {
-    let length = value.length();
-    if length > max_length && length > 0.0 {
-        value * (max_length / length)
-    } else {
-        value
     }
 }
 
