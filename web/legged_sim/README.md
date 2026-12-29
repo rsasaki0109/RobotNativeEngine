@@ -122,7 +122,7 @@ far room upstairs or beyond the bank and the gully. Click several places and it 
   1 to 1.7 m above the floor, put that right (`walls.rs`): it keeps a piece of their faces every 10 cm, each where
   it was first seen, averaged over its first looks to a few millimetres, and moves what it sees now onto them. So errors do not add up on a
   long way, and back where it was it is within 1 cm of there. Twice through the house and back, 16 times, it was
-  off by @@MEAN@@ on average and by @@MAX@@ at most.
+  off by 1 cm on average and by 5 cm at most.
 - **The ground:** a map of heights in 5 cm cells. Each frame is laid on what was mapped before.
 - **The way:** `rne_nav`'s costmap and planner, once a second. A rise of more than 11 cm
   within 20 cm is an obstacle, and what it has not seen yet is worth a try. Over steps it goes at
@@ -305,7 +305,7 @@ built-in gait walks it (`sim/src/own_nav.rs`):
   shows the LiDAR's points where the program says it is.
 
 The [protocol and an example](../bridge/README.md#your-own-navigation-on-legs) are in
-`web/bridge`. The example, `lidar_nav.py`, is about 750 lines of numpy: it finds its place by the faces of the walls, maps the ground's height, tells people by how their points move, plans with A*, and finds itself on its map after a fall.
+`web/bridge`. The example, `lidar_nav.py`, is about 760 lines of numpy: it finds its place by the faces of the walls, maps the ground's height, tells people by how their points move, plans with A*, and finds itself on its map after a fall.
 
 ### From tables
 
@@ -323,7 +323,7 @@ robot can walk up to. The robot is told as little as before: the place, up to 28
 - If the thing is not on the table, it looks for it on the floor around: it may have fallen off.
 
 In the [evaluation](#evaluate-fetching) it brought the thing in 36 of 36 runs with tables, and all 40 when [tidying up](#evaluate-tidying-up) from them.
-@@OFF@@
+Where the thing stood in the end was 4 cm from where it was to go on average, and 11 cm at most.
 
 ### Tidying up
 
@@ -449,31 +449,32 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 
 | Task | lidar_nav.py | RNE |
 | --- | --- | --- |
-| hall | 5/5 · 23.1 s · 0.14 m · 0.05 m | 5/5 · 23.9 s · 0.11 m · 0.03 m |
-| up-2 | 5/5 · 38.8 s · 0.16 m · 0.09 m | 5/5 · 38.2 s · 0.27 m · 0.08 m |
-| up-6 | 5/5 · 39.9 s · 0.20 m · 0.08 m | 5/5 · 39.9 s · 0.28 m · 0.07 m |
-| up-8 | 5/5 · 40.7 s · 0.18 m · 0.09 m | 5/5 · 40.1 s · 0.25 m · 0.07 m |
-| up-10 | 5/5 · 40.7 s · 0.22 m · 0.09 m | 5/5 · 40.1 s · 0.25 m · 0.07 m |
-| up-12 | 5/5 · 51.3 s · 0.17 m · 0.09 m | 5/5 · 51.4 s · 0.18 m · 0.04 m |
-| up-fast | 5/5 · 23.6 s · 0.21 m · 0.09 m | 5/5 · 24.1 s · 0.29 m · 0.08 m |
-| round-trip | 5/5 · 87.1 s · 0.18 m · 0.08 m | 5/5 · 89.3 s · 0.25 m · 0.08 m |
-| people-hall | 5/5 · 23.7 s · 0.13 m · 0.05 m | 5/5 · 24.3 s · 0.16 m · 0.02 m |
-| people-up-6 | 5/5 · 45.6 s · 0.22 m · 0.09 m | 5/5 · 49.2 s · 0.29 m · 0.09 m |
-| people-up-10 | 5/5 · 48.1 s · 0.18 m · 0.09 m | 5/5 · 50.5 s · 0.28 m · 0.08 m |
-| people-round-trip | 5/5 · 112.7 s · 0.26 m · 0.09 m | 5/5 · 123.1 s · 0.27 m · 0.09 m |
+| hall | 5/5 · 23.4 s · 0.14 m · 0.01 m | 5/5 · 23.5 s · 0.14 m · 0.01 m |
+| up-2 | 5/5 · 39.2 s · 0.14 m · 0.01 m | 5/5 · 38.6 s · 0.15 m · 0.01 m |
+| up-6 | 5/5 · 40.5 s · 0.14 m · 0.01 m | 5/5 · 40.0 s · 0.14 m · 0.01 m |
+| up-8 | 5/5 · 41.0 s · 0.14 m · 0.01 m | 5/5 · 40.5 s · 0.14 m · 0.01 m |
+| up-10 | 5/5 · 40.9 s · 0.14 m · 0.01 m | 5/5 · 40.5 s · 0.14 m · 0.01 m |
+| up-12 | 5/5 · 51.8 s · 0.14 m · 0.01 m | 5/5 · 50.8 s · 0.14 m · 0.01 m |
+| up-fast | 5/5 · 24.3 s · 0.13 m · 0.01 m | 5/5 · 24.6 s · 0.13 m · 0.01 m |
+| round-trip | 5/5 · 86.9 s · 0.14 m · 0.01 m | 5/5 · 89.7 s · 0.14 m · 0.01 m |
+| people-hall | 5/5 · 23.3 s · 0.15 m · 0.01 m | 5/5 · 24.1 s · 0.15 m · 0.01 m |
+| people-up-6 | 5/5 · 49.9 s · 0.14 m · 0.01 m | 5/5 · 46.8 s · 0.14 m · 0.01 m |
+| people-up-10 | 5/5 · 53.8 s · 0.14 m · 0.01 m | 5/5 · 47.6 s · 0.13 m · 0.01 m |
+| people-round-trip | 5/5 · 121.1 s · 0.15 m · 0.01 m | 5/5 · 112.9 s · 0.15 m · 0.01 m |
 | nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
-| round | 5/5 · 97.6 s · 0.25 m · 0.08 m | 5/5 · 97.8 s · 0.18 m · 0.05 m |
-| people-round | 5/5 · 121.9 s · 0.22 m · 0.07 m | 5/5 · 126.9 s · 0.21 m · 0.05 m |
-| pushed-round | 5/5 · 104.4 s · 0.23 m · 0.10 m | 5/5 · 104.1 s · 0.18 m · 0.11 m |
-| field-8 | 5/5 · 38.2 s · 0.26 m · 0.13 m | 5/5 · 40.1 s · 0.14 m · 0.03 m |
+| round | 5/5 · 99.0 s · 0.15 m · 0.01 m | 5/5 · 97.9 s · 0.15 m · 0.01 m |
+| people-round | 5/5 · 121.1 s · 0.16 m · 0.01 m | 5/5 · 119.6 s · 0.16 m · 0.01 m |
+| pushed-round | 5/5 · 104.5 s · 0.15 m · 0.05 m | 5/5 · 104.9 s · 0.15 m · 0.09 m |
+| field-8 | 5/5 · 38.6 s · 0.27 m · 0.13 m | 5/5 · 40.1 s · 0.14 m · 0.03 m |
 | field-14 | 3/5 · 38.7 s · 0.26 m · 0.11 m | 4/5 · 47.0 s · 0.15 m · 0.03 m |
 | field-20 | 1/5 · 44.2 s · 0.44 m · 0.20 m | 5/5 · 56.5 s · 0.19 m · 0.04 m |
-| field-fast | 3/5 · 23.8 s · 0.24 m · 0.10 m | 5/5 · 42.2 s · 0.15 m · 0.03 m |
-| pushed-field | 3/5 · 97.4 s · 0.29 m · 0.16 m | 4/5 · 104.0 s · 0.24 m · 0.28 m |
-| **All** | 95/105 · 57.9 s · 0.21 m · 0.09 m | 103/105 · 60.3 s · 0.22 m · 0.07 m |
+| field-fast | 2/5 · 23.4 s · 0.26 m · 0.10 m | 5/5 · 42.2 s · 0.15 m · 0.03 m |
+| pushed-field | 3/5 · 96.5 s · 0.30 m · 0.16 m | 4/5 · 104.0 s · 0.24 m · 0.28 m |
+| **All** | 94/105 · 59.5 s · 0.17 m · 0.03 m | 103/105 · 59.3 s · 0.15 m · 0.03 m |
 
 In the house there is little between the two. On the field the example falls on the steep sides, as it goes by walls and does not mind a slope: one to improve on. RNE
-fell once, on the bank, and once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 52 of 52 other runs with people.
+fell once, on the bank, and once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 31 of 32 other
+runs with people: once it ran out of time.
 
 ## Evaluate fetching
 
@@ -498,25 +499,26 @@ along x and y each), and where it starts.
 
 | Task | fetch_nav.py | RNE |
 | --- | --- | --- |
-| can | 6/6 · 61.6 s · 0.02 m · 0.05 m | 6/6 · 62.0 s · 0.04 m · 0.06 m |
-| carton | 6/6 · 57.0 s · 0.02 m · 0.05 m | 6/6 · 57.4 s · 0.04 m · 0.03 m |
-| block | 6/6 · 49.7 s · 0.02 m · 0.05 m | 6/6 · 49.8 s · 0.03 m · 0.03 m |
-| jar | 6/6 · 59.2 s · 0.03 m · 0.05 m | 6/6 · 58.7 s · 0.04 m · 0.05 m |
-| can-12 | 5/6 · 68.8 s · 0.03 m · 0.05 m | 6/6 · 73.7 s · 0.06 m · 0.05 m |
-| block-12 | 6/6 · 55.6 s · 0.02 m · 0.05 m | 6/6 · 58.5 s · 0.04 m · 0.04 m |
-| people-carton | 6/6 · 64.8 s · 0.02 m · 0.05 m | 5/6 · 68.5 s · 0.04 m · 0.04 m |
-| people-jar | 6/6 · 69.7 s · 0.02 m · 0.05 m | 6/6 · 70.6 s · 0.03 m · 0.05 m |
-| pushed-can | 6/6 · 73.2 s · 0.02 m · 0.05 m | 6/6 · 72.1 s · 0.10 m · 0.12 m |
+| can | 5/6 · 58.2 s · 0.02 m · 0.01 m | 6/6 · 61.6 s · 0.06 m · 0.01 m |
+| carton | 6/6 · 57.5 s · 0.03 m · 0.01 m | 6/6 · 57.2 s · 0.04 m · 0.01 m |
+| block | 6/6 · 50.6 s · 0.02 m · 0.01 m | 6/6 · 49.2 s · 0.03 m · 0.01 m |
+| jar | 6/6 · 60.6 s · 0.03 m · 0.01 m | 6/6 · 59.0 s · 0.04 m · 0.01 m |
+| can-12 | 6/6 · 75.3 s · 0.02 m · 0.01 m | 6/6 · 73.8 s · 0.05 m · 0.01 m |
+| block-12 | 6/6 · 56.0 s · 0.02 m · 0.01 m | 6/6 · 55.3 s · 0.03 m · 0.01 m |
+| people-carton | 6/6 · 61.5 s · 0.04 m · 0.01 m | 5/6 · 69.8 s · 0.03 m · 0.01 m |
+| people-jar | 6/6 · 69.5 s · 0.02 m · 0.01 m | 6/6 · 66.8 s · 0.04 m · 0.01 m |
+| pushed-can | 6/6 · 75.4 s · 0.02 m · 0.01 m | 5/6 · 84.1 s · 0.07 m · 0.07 m |
 | nothing | 6/6 · – · – · – | 6/6 · – · – · – |
-| table-can | 6/6 · 55.5 s · 0.02 m · 0.05 m | 6/6 · 55.2 s · 0.05 m · 0.04 m |
-| table-carton | 6/6 · 68.8 s · 0.03 m · 0.05 m | 6/6 · 66.5 s · 0.04 m · 0.04 m |
-| table-block-12 | 6/6 · 50.4 s · 0.03 m · 0.04 m | 6/6 · 52.3 s · 0.03 m · 0.02 m |
-| table-jar | 6/6 · 47.4 s · 0.02 m · 0.04 m | 6/6 · 45.3 s · 0.04 m · 0.03 m |
-| people-table-block | 6/6 · 55.1 s · 0.03 m · 0.04 m | 6/6 · 53.1 s · 0.04 m · 0.04 m |
-| pushed-table-jar | 6/6 · 57.1 s · 0.03 m · 0.04 m | 6/6 · 56.9 s · 0.04 m · 0.10 m |
-| **All** | 95/96 · 59.5 s · 0.02 m · 0.05 m | 95/96 · 59.9 s · 0.04 m · 0.05 m |
+| table-can | 6/6 · 53.6 s · 0.03 m · 0.01 m | 6/6 · 59.0 s · 0.07 m · 0.01 m |
+| table-carton | 5/6 · 64.9 s · 0.03 m · 0.01 m | 6/6 · 65.3 s · 0.05 m · 0.01 m |
+| table-block-12 | 6/6 · 51.2 s · 0.03 m · 0.01 m | 6/6 · 53.2 s · 0.03 m · 0.01 m |
+| table-jar | 6/6 · 45.5 s · 0.03 m · 0.01 m | 6/6 · 45.3 s · 0.04 m · 0.01 m |
+| people-table-block | 6/6 · 57.2 s · 0.02 m · 0.01 m | 6/6 · 50.9 s · 0.03 m · 0.01 m |
+| pushed-table-jar | 6/6 · 56.7 s · 0.03 m · 0.01 m | 6/6 · 59.3 s · 0.05 m · 0.06 m |
+| **All** | 94/96 · 59.5 s · 0.03 m · 0.01 m | 94/96 · 60.3 s · 0.04 m · 0.02 m |
 
-There is little between the two. `fetch_nav.py` failed once: the can hung askew in the hand and fell over as it was let go of. RNE brought the carton and walked into someone on the way.
+There is little between the two. `fetch_nav.py` failed twice: a can fell over as it was let go of, and a carton slipped out of the hand at the table. RNE failed twice too:
+it walked into someone while it brought the carton, and after a push a can fell over.
 
 ## Evaluate tidying up
 
@@ -533,16 +535,16 @@ in the row. `--seeds 1,2,3,4,5`:
 
 | Task | fetch_nav.py | RNE |
 | --- | --- | --- |
-| tidy | 5/5 · 250.9 s · 0.03 m · 0.07 m · 20/20 things | 5/5 · 250.6 s · 0.05 m · 0.09 m · 20/20 things |
-| tidy-12 | 5/5 · 276.8 s · 0.03 m · 0.06 m · 20/20 things | 4/5 · 277.9 s · 0.04 m · 0.07 m · 19/20 things |
-| people-tidy | 5/5 · 292.5 s · 0.03 m · 0.07 m · 20/20 things | 5/5 · 291.8 s · 0.04 m · 0.10 m · 20/20 things |
-| pushed-tidy | 5/5 · 272.5 s · 0.03 m · 0.05 m · 20/20 things | 5/5 · 283.9 s · 0.04 m · 0.12 m · 20/20 things |
-| table-tidy | 4/5 · 243.3 s · 0.04 m · 0.05 m · 19/20 things | 5/5 · 237.1 s · 0.04 m · 0.06 m · 20/20 things |
-| people-table-tidy | 5/5 · 268.1 s · 0.04 m · 0.05 m · 20/20 things | 5/5 · 254.9 s · 0.04 m · 0.09 m · 20/20 things |
-| **All** | 29/30 · 268.2 s · 0.03 m · 0.06 m · 119/120 things | 29/30 · 265.6 s · 0.04 m · 0.09 m · 119/120 things |
+| tidy | 5/5 · 254.1 s · 0.03 m · 0.01 m · 20/20 things | 4/5 · 253.8 s · 0.04 m · 0.01 m · 19/20 things |
+| tidy-12 | 5/5 · 277.2 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 273.6 s · 0.04 m · 0.01 m · 20/20 things |
+| people-tidy | 4/5 · 295.0 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 290.8 s · 0.05 m · 0.01 m · 20/20 things |
+| pushed-tidy | 5/5 · 275.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 275.9 s · 0.04 m · 0.04 m · 20/20 things |
+| table-tidy | 5/5 · 241.2 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 236.6 s · 0.03 m · 0.01 m · 20/20 things |
+| people-table-tidy | 5/5 · 274.6 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 264.0 s · 0.03 m · 0.01 m · 20/20 things |
+| **All** | 29/30 · 268.7 s · 0.02 m · 0.01 m · 120/120 things | 29/30 · 266.2 s · 0.04 m · 0.01 m · 119/120 things |
 
 Successes, time, distance of the things from their places, error of the robot's position, and things in the row. RNE's one failure: a
-can fell over as the fingers let go of it. So did a jar from a table for `fetch_nav.py`, which put up all 20 with seeds 6 to 10.
+can fell over as the fingers let go of it. `fetch_nav.py` put up all 120 things, but once walked into someone.
 
 ## Limits
 
