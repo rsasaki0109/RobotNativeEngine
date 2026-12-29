@@ -312,7 +312,7 @@ test('lidar_nav.py finds its way upstairs over the bridge', { skip: !built || !h
     // With this seed someone is in its way, and without telling people apart it finds none.
     const among = await evaluate({ task: navTask('people-hall'), seed: 3, own: true }, { url, WebSocketImpl: WebSocket });
     assert.ok(among.success && among.person_bumps === 0, JSON.stringify(among));
-    assert.ok(run.time_s < 50 && run.goal_error_m < 0.5 && run.position_error_m > 0.001 && run.position_error_m < 0.25, JSON.stringify(run));
+    assert.ok(run.time_s < 50 && run.goal_error_m < 0.5 && run.position_error_m > 0.001 && run.position_error_m < 0.04, JSON.stringify(run));
     await assert.rejects(evaluate({ task: task('fast'), own: true }, { url, WebSocketImpl: WebSocket }), /is a navigation, and these tasks are for a gait/);
     await assert.rejects(walkOwn(url, { course: 'flat' }, 0.5, () => true), /only the house and the field/);
   });
@@ -349,7 +349,7 @@ return {"status": "failed", "reason": "too far", "path": [[0, 0], [1, 1]], "pose
 
 test('the evaluation of a navigation goes by the truth', { skip: !built || !haveNumpy }, async () => {
   const there = await evaluate({ task: navTask('hall') });
-  assert.ok(there.success && there.goal_error_m < 0.5 && there.position_error_m < 0.2, JSON.stringify(there));
+  assert.ok(there.success && there.goal_error_m < 0.5 && there.position_error_m < 0.04, JSON.stringify(there));
   const code = serveCode('return {"status": "done"}');
   code[1] = code[1].replace('class E:', 'class E:\n    tasks = ("goto",)');
   await withEstimator(code, async (url) => {
@@ -377,7 +377,7 @@ test('a round goes on after falls, and past a place without a way', { skip: !bui
 test('lidar_nav.py finds itself again after it was pushed over', { skip: !built || !haveNumpy }, async () => {
   await withEstimator(['lidar_nav.py', '--port', '0'], async (url) => {
     const run = await evaluate({ task: navTask('pushed-round'), own: true }, { url, WebSocketImpl: WebSocket });
-    assert.ok(run.success && run.falls >= 1 && run.position_error_m < 0.3, JSON.stringify(run));
+    assert.ok(run.success && run.falls >= 1 && run.position_error_m < 0.06, JSON.stringify(run));
   });
 });
 

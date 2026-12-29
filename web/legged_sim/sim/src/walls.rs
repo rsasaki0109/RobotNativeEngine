@@ -264,3 +264,77 @@ fn face(points: &[Flat], places: &Places, at: Flat, eye: Flat) -> Option<(Flat, 
         },
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rne_locomotion::go2_learning::SplitMix64;
+    use std::f64::consts::PI;
+
+    /// What it sees of a room of 8 by 6 metres from `at`, with a thin wall into it, seen from both sides.
+    fn seen(at: Pose2d, noise: &mut SplitMix64) -> Vec<Vec3> {
+        let eye = [at.x_m, at.y_m];
+        let walls: [([f64; 2], [f64; 2]); 6] = [
+            ([-4.0, -3.0], [4.0, -3.0]),
+            ([4.0, -3.0], [4.0, 3.0]),
+            ([4.0, 3.0], [-4.0, 3.0]),
+            ([-4.0, 3.0], [-4.0, -3.0]),
+            ([0.0, -3.0], [0.0, -0.5]),
+            ([0.1, -0.5], [0.1, -3.0]),
+        ];
+        let nearest = |way: Flat| {
+            let hits = walls.iter().filter_map(|(from, to)| {
+                let (along, off) = (minus(*to, *from), minus(*from, eye));
+                let across = way[0] * along[1] - way[1] * along[0];
+                let range = (off[0] * along[1] - off[1] * along[0]) / across;
+                let share = (off[0] * way[1] - off[1] * way[0]) / across;
+                (range > 0.0 && (0.0..=1.0).contains(&share)).then_some(range)
+            });
+            hits.fold(f64::INFINITY, f64::min)
+        };
+        (0..720)
+            .map(|i| f64::from(i) * 0.5_f64.to_radians())
+            .filter_map(|angle| {
+                let way = [(at.yaw_rad + angle).cos(), (at.yaw_rad + angle).sin()];
+                let range = nearest(way) + 0.02 * (noise.uniform() - 0.5);
+                let point = Vec3::new(range * angle.cos(), range * angle.sin(), 0.0);
+                range.is_finite().then_some(point)
+            })
+            .collect()
+    }
+
+    /// The legs' and the gyro's errors on the way do not add up: back where it was it is there again.
+    #[test]
+    fn it_stays_where_the_walls_say() {
+        let mut noise = SplitMix64(3);
+        let mut walls = Walls::default();
+        let mut believed = Pose2d::new(-2.0, 0.8, 0.0);
+        let mut was = believed;
+        assert!(walls.place(&seen(was, &mut noise), was).is_none());
+        for step in 0..160 {
+            let angle = f64::from(step) * PI / 40.0;
+            let is = Pose2d::new(
+                -2.0 * angle.cos(),
+                0.8 + 0.8 * angle.sin(),
+                0.6 * angle.sin(),
+            );
+            let drifts = Pose2d::new(0.01, -0.005, 0.004);
+            let guess = believed.compose(was.inverse().compose(is)).compose(drifts);
+            let points = seen(is, &mut noise);
+            believed = walls.place(&points, guess).unwrap_or(is);
+            walls.add(&points, believed);
+            let off = is.inverse().compose(believed);
+            assert!(off.x_m.hypot(off.y_m) < 0.02, "{step}: {off:?}");
+            assert!(off.yaw_rad.abs() < 0.01, "{step}: {off:?}");
+            was = is;
+        }
+        assert!(walls.pieces.len() < 600, "{}", walls.pieces.len());
+        // It slipped further than usual.
+        let slipped = Pose2d::new(was.x_m + 0.1, was.y_m - 0.08, was.yaw_rad);
+        let found = walls.place(&seen(was, &mut noise), slipped).unwrap();
+        assert!(
+            (found.x_m - was.x_m).hypot(found.y_m - was.y_m) < 0.03,
+            "{found:?}"
+        );
+    }
+}

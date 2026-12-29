@@ -1,6 +1,6 @@
 //! Navigation from the robot's own sensors: the LiDAR, the legs and the IMU.
 //!
-//! `rne_slam` matches the walls to correct the odometry, the LiDAR's points build a map of the
+//! The faces of the walls correct the odometry ([`crate::walls`]), the LiDAR's points build a map of the
 //! ground's height, and `rne_nav` plans over it, around what is too high to step on.
 //!
 //! Everything is in the map's frame: level, with its origin on the ground below the body at the

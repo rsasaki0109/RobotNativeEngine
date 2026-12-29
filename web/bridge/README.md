@@ -287,7 +287,8 @@ Every 0.1 s, `LidarNavigation.frame` goes through these. Replace one and keep th
 | Part | What it does |
 | --- | --- |
 | `Movers` | Groups the points that stand up from the ground. A group that stands apart, is no larger than a person and moves is followed, with its speed. Its points go no further. |
-| `Walls` | Matches the walls, 1 to 1.7 m up, to correct the odometry. |
+| `Faces` | Corrects the odometry by the walls, 1 to 1.7 m up: pieces of their faces, each kept to millimetres where it was first seen. |
+| `Walls` | The same walls as a blurred picture, to search its place in after a fall. |
 | `Ground` | The height of the ground in 5 cm cells. What only ground is seen through now is taken off it. |
 | `find_itself` | After a fall: looks around for half a second and searches the pose around the place of the fall at which the walls fit the map. |
 | `plan` | A* over what is low enough to step on, around people and where they will be in a second. |

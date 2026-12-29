@@ -118,8 +118,11 @@ far room upstairs or beyond the bank and the gully. Click several places and it 
   are cast, one by one while the body sways, with 1 cm of noise. The IMU, joints and foot forces
   are those your own gait gets.
 - **Where it is** (`odometry.rs`, `nav.rs`): the legs' and the IMU's speed, added up. The lean
-  comes from the gyro, corrected where gravity and the legs' speed disagree. `rne_slam`'s
-  `Slam2d` then matches the walls, 1 to 1.7 m above the floor.
+  comes from the gyro, corrected where gravity and the legs' speed disagree. The walls,
+  1 to 1.7 m above the floor, put that right (`walls.rs`): it keeps a piece of their faces every 10 cm, each where
+  it was first seen, averaged over its first looks to a few millimetres, and moves what it sees now onto them. So errors do not add up on a
+  long way, and back where it was it is within 1 cm of there. Twice through the house and back, 16 times, it was
+  off by @@MEAN@@ on average and by @@MAX@@ at most.
 - **The ground:** a map of heights in 5 cm cells. Each frame is laid on what was mapped before.
 - **The way:** `rne_nav`'s costmap and planner, once a second. A rise of more than 11 cm
   within 20 cm is an obstacle, and what it has not seen yet is worth a try. Over steps it goes at
@@ -146,7 +149,7 @@ From the start to the far room upstairs, with other arrangements of the boxes an
 In one of the runs that failed it fell, in the other it took a way for closed and gave up.
 It climbs stairs up to 10 cm, and takes the ramp instead of those of 12 cm. By the stairs it would be there in 41 and 27 s,
 but it fell in 6 of 240 such runs, against 1 of 240 by the ramp.
-It stopped 11 to 28 cm from the goal on average, mostly by the error of its position. With your own gait connected,
+It stops about 15 cm from the goal, where it takes itself to be there. With your own gait connected,
 navigation steers that one instead. The simulation runs 3 to 5 times as fast as real time
 here in Node, against about 25 to 30 times on the other courses.
 
@@ -201,7 +204,7 @@ add to the round** off, a click sends it straight there instead. The page lists 
 
 In the house, it slides up to a metre or two while it falls, and its legs cannot tell how far. The gyro still tells how it turned. So it
 looks around for half a second and searches the pose around the place of the fall at which the walls fit its map
-best. If none fits well, it searches whichever way it may face. It takes the height from the flat ground there, and maps the nearest
+best, and then lies on their faces. If none fits well, it searches whichever way it may face. It takes the height from the flat ground there, and maps the nearest
 1.5 m anew. After that it is as sure of its place as before the fall. It [gets up by itself](#getting-up); where it cannot, the simulator puts it on its feet where it lies, or up to 60 cm
 beside that if it lies against a wall or a box.
 
@@ -302,8 +305,7 @@ built-in gait walks it (`sim/src/own_nav.rs`):
   shows the LiDAR's points where the program says it is.
 
 The [protocol and an example](../bridge/README.md#your-own-navigation-on-legs) are in
-`web/bridge`. The example, `lidar_nav.py`, is about 630 lines of numpy: it matches the walls as Hector
-SLAM does, maps the ground's height, tells people by how their points move, plans with A*, and finds itself on its map after a fall.
+`web/bridge`. The example, `lidar_nav.py`, is about 750 lines of numpy: it finds its place by the faces of the walls, maps the ground's height, tells people by how their points move, plans with A*, and finds itself on its map after a fall.
 
 ### From tables
 
@@ -321,7 +323,7 @@ robot can walk up to. The robot is told as little as before: the place, up to 28
 - If the thing is not on the table, it looks for it on the floor around: it may have fallen off.
 
 In the [evaluation](#evaluate-fetching) it brought the thing in 36 of 36 runs with tables, and all 40 when [tidying up](#evaluate-tidying-up) from them.
-It sets things down where it takes the place to be: now and then its position is off by 20 cm after a long way, and then so are they.
+@@OFF@@
 
 ### Tidying up
 

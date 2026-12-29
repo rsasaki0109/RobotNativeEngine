@@ -278,7 +278,7 @@ fn finds_its_way_upstairs_and_back() {
         assert_eq!(status.phase, Phase::Up, "{status:?}");
         let nav = status.nav.unwrap();
         let error_m = nav.error_m.unwrap();
-        assert!(error_m < 0.45, "off by {error_m} m");
+        assert!(error_m < 0.1, "off by {error_m} m");
         // The stairs are the short way.
         if (1.6..3.0).contains(&status.position_m[0]) {
             assert!(status.position_m[1] > 0.5, "{:?}", status.position_m);
@@ -692,9 +692,9 @@ fn a_round_goes_on_after_a_fall_and_past_a_place_without_a_way() {
     let expected = [Outcome::Arrived, Outcome::NoWay, Outcome::Arrived];
     assert_eq!(outcomes, expected, "{stops:?}");
     assert_eq!([status.falls, stops[0].falls], [1, 1], "{stops:?}");
-    assert!(stops[0].off_m.unwrap() < 0.4 && stops[2].off_m.unwrap() < 0.4);
+    assert!(stops[0].off_m.unwrap() < 0.25 && stops[2].off_m.unwrap() < 0.25);
     // It found itself on the map it had, rather than start a new one.
-    assert!(status.nav.unwrap().error_m.unwrap() < 0.3);
+    assert!(status.nav.unwrap().error_m.unwrap() < 0.05);
 
     // One more starts a new round, and the arrows end it.
     assert!(sim.add_place([-7.0, 2.0], 0.5));
@@ -1076,20 +1076,15 @@ fn takes_each_thing_from_its_table() {
                 let (errand, at, axis) = fetch_it(&mut sim, index, falls_in);
                 let off = [at.x - from[0] - fetch::AHEAD_M, at.y - from[1]];
                 let stands_m = at.z - half_m;
-                let error_m = sim.status().unwrap().nav.unwrap().error_m.unwrap();
-                (index, on_m - stands_m, errand, off, error_m, axis)
+                (index, on_m - stands_m, errand, off, axis)
             })
         })
         .collect();
     let mut heights_m = Vec::new();
     for run in runs {
-        let (index, down_m, errand, off, error_m, axis) = run.join().unwrap();
+        let (index, down_m, errand, off, axis) = run.join().unwrap();
         assert_eq!(errand.outcome, Some(fetch::Outcome::Brought), "{index}");
-        // It is off by as much as it takes itself to be elsewhere.
-        assert!(
-            off[0].hypot(off[1]) < 0.1 + error_m,
-            "{index}: {off:?}, {error_m}"
-        );
+        assert!(off[0].hypot(off[1]) < 0.15, "{index}: {off:?}");
         assert!(axis.z > 0.99, "{index}: {axis}");
         heights_m.push(down_m);
     }
@@ -1128,7 +1123,7 @@ fn knows_its_place_after_every_fall_in_the_house() {
                 }
                 sim.step(500).unwrap();
                 let error_m = sim.status().unwrap().nav.unwrap().error_m.unwrap();
-                assert!(error_m < 0.4, "{seed}, fall {fall}: {error_m}");
+                assert!(error_m < 0.1, "{seed}, fall {fall}: {error_m}");
             }
         })
     });
