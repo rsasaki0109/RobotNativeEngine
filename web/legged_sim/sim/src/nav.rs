@@ -207,6 +207,64 @@ const ANEW_M: f64 = 1.5;
 /// Points of the ground that tell how high it stands then.
 const LEAST_GROUND: usize = 50;
 
+/// The floor around a table is seen this far around a place on it, in metres.
+const TABLE_M: f64 = 1.0;
+/// What takes no more cells than this is a small thing.
+const SMALL_CELLS: usize = 6;
+/// Ground so high above the floor is not floor, in metres.
+const RAISED_M: f64 = 0.14;
+/// To take something from a table, the body's middle is this far before it at least and at most, in
+/// metres, tried in so many steps, from so many sides; and what the longest reach costs, in metres of way.
+pub const REACH_M: [f64; 2] = [0.43, 0.58];
+const REACHES: u32 = 5;
+const STAND_WAYS: u32 = 24;
+const REACH_COST: f64 = 1.5;
+/// And what it costs if none of the floor there has been seen: there may be more of the table.
+const UNSEEN_COST: f64 = 4.0;
+/// The body reaches so far ahead of its middle there, with room to sway, and so far to the sides.
+const STAND_FRONT_M: f64 = 0.38;
+/// Without the room to sway, for the map blurs the table's edge.
+const STAND_CLOSE_M: f64 = 0.31;
+const STAND_HALF_M: f64 = 0.2;
+/// The last bit of the way, straight ahead, in metres: shorter if there is a wall behind it.
+const BEHIND_M: [f64; 2] = [0.25, 0.10];
+/// And the body reaches so far behind its middle.
+const STAND_BACK_M: f64 = 0.33;
+
+/// How to stand before a thing on a table, on the map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stand {
+    /// Where the thing is.
+    pub at: [f64; 2],
+    /// Which way the body faces.
+    pub facing_rad: f64,
+    /// How far before the thing its middle is, in metres.
+    pub ahead_m: f64,
+    /// How far behind that it comes from, straight ahead, in metres.
+    pub behind_m: f64,
+    /// How far ahead of its middle there is room, in metres.
+    pub front_m: f64,
+}
+
+impl Stand {
+    /// Where the body's middle is `back_m` before it gets there.
+    pub fn body(&self, back_m: f64) -> Pose2d {
+        let (sin, cos) = self.facing_rad.sin_cos();
+        let away_m = self.ahead_m + back_m;
+        Pose2d::new(
+            self.at[0] - away_m * cos,
+            self.at[1] - away_m * sin,
+            self.facing_rad,
+        )
+    }
+
+    /// From where it walks straight ahead.
+    pub fn behind(&self) -> [f64; 2] {
+        let at = self.body(self.behind_m);
+        [at.x_m, at.y_m]
+    }
+}
+
 const fn search(way_m: f64, ways: usize, turn_rad: f64, turns: usize) -> ScanMatchConfig {
     ScanMatchConfig {
         linear_window_m: way_m,
@@ -866,6 +924,117 @@ impl Nav {
     pub fn height_m(&self, at: Vec3) -> Option<f64> {
         let cell = self.cells[index(at)?];
         (cell.count > 0).then_some(f64::from(cell.height_m))
+    }
+
+    /// How high above the floor around it the ground is `near_m` around a place: the top of a table, but not a small thing.
+    pub fn raised_m(&self, at: [f64; 2], near_m: f64) -> Option<f64> {
+        let floor = self.floor_around_m(at)?;
+        let mut raised = Vec::new();
+        self.for_cells(at, near_m, |height_m| {
+            if height_m - floor > RAISED_M {
+                raised.push(height_m - floor);
+            }
+        });
+        // Most are of its top: some are of its sides, or of what stands on it.
+        raised.sort_by(f64::total_cmp);
+        (raised.len() > SMALL_CELLS).then(|| raised[raised.len() / 2])
+    }
+
+    /// The height of the lowest ground around a place, but for the odd cell.
+    fn floor_around_m(&self, at: [f64; 2]) -> Option<f64> {
+        let mut heights = Vec::new();
+        self.for_cells(at, TABLE_M, |height_m| heights.push(height_m));
+        heights.sort_by(f64::total_cmp);
+        heights.get(heights.len() / 20).copied()
+    }
+
+    fn for_cells(&self, [x, y]: [f64; 2], within_m: f64, mut see: impl FnMut(f64)) {
+        let most = (within_m / CELL_M).ceil() as i32;
+        for row in -most..=most {
+            for column in -most..=most {
+                let [by_x, by_y] = [column, row].map(|k| f64::from(k) * CELL_M);
+                let away_m = by_x.hypot(by_y);
+                let height_m = self.sure_height_m(Vec3::new(x + by_x, y + by_y, 0.0));
+                if let Some(height_m) = height_m.filter(|_| away_m <= within_m) {
+                    see(height_m);
+                }
+            }
+        }
+    }
+
+    fn sure_height_m(&self, at: Vec3) -> Option<f64> {
+        let cell = self.cells[index(at)?];
+        (cell.count >= 2).then_some(f64::from(cell.height_m))
+    }
+
+    /// Where to stand so that the arm reaches what stands on a table at `at`, with room for the body there and on the
+    /// last bit of the way, which is straight ahead: the nearest that needs no long reach.
+    pub fn stand_by(&self, at: [f64; 2]) -> Option<Stand> {
+        let floor = self.floor_around_m(at)?;
+        let [far, near] = BEHIND_M;
+        [
+            (far, STAND_FRONT_M),
+            (near, STAND_FRONT_M),
+            (near, STAND_CLOSE_M),
+        ]
+        .into_iter()
+        .find_map(|(behind_m, front_m)| self.stand_from(at, behind_m, front_m, floor))
+    }
+
+    fn stand_from(&self, at: [f64; 2], behind_m: f64, front_m: f64, floor: f64) -> Option<Stand> {
+        let here = self.pose();
+        let mut best: Option<(f64, Stand)> = None;
+        for turn in 0..STAND_WAYS {
+            let facing_rad = f64::from(turn) * TAU / f64::from(STAND_WAYS);
+            for reach in 0..=REACHES {
+                let share = f64::from(reach) / f64::from(REACHES);
+                let ahead_m = REACH_M[0] + (REACH_M[1] - REACH_M[0]) * share;
+                let stand = Stand {
+                    at,
+                    facing_rad,
+                    ahead_m,
+                    behind_m,
+                    front_m,
+                };
+                let Some(unseen) = self.room(&stand, floor) else {
+                    continue;
+                };
+                let behind = stand.body(behind_m);
+                let way_m = (behind.x_m - here.x_m).hypot(behind.y_m - here.y_m);
+                let cost = way_m + REACH_COST * share + UNSEEN_COST * unseen;
+                if best.is_none_or(|(least, _)| cost < least) {
+                    best = Some((cost, stand));
+                }
+            }
+        }
+        best.map(|(_, stand)| stand)
+    }
+
+    /// Whether, as far as the map tells, there is room for the body at `stand` and on the last bit of the way there.
+    pub fn has_room(&self, stand: &Stand) -> bool {
+        self.floor_around_m(stand.at)
+            .is_some_and(|floor| self.room(stand, floor).is_some())
+    }
+
+    /// The share of the floor it needs that has not been seen; `None` if some of it is no floor.
+    fn room(&self, stand: &Stand, floor: f64) -> Option<f64> {
+        const ALONG: u32 = 16;
+        const ACROSS: [f64; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
+        let middle = stand.body(0.0);
+        let all_along_m = stand.front_m + stand.behind_m + STAND_BACK_M;
+        let mut unseen = 0;
+        for along in 0..=ALONG {
+            let along = stand.front_m - all_along_m * f64::from(along) / f64::from(ALONG);
+            for side in ACROSS {
+                let at = Vec3::new(along, side * STAND_HALF_M, 0.0);
+                match self.sure_height_m(middle.transform_point(at)) {
+                    Some(height_m) if (height_m - floor).abs() < MAX_STEP_M => {}
+                    Some(_) => return None,
+                    None => unseen += 1,
+                }
+            }
+        }
+        Some(f64::from(unseen) / f64::from((ALONG + 1) * ACROSS.len() as u32))
     }
 
     /// A byte for each cell: 0 not seen, 255 too high to step on or too steep, else 100 and the height in cm.
