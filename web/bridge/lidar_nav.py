@@ -386,6 +386,17 @@ def nearest_open(shut, at, reach):
     return (int(rows[d.argmin()]), int(columns[d.argmin()])) if len(d) and d.min() <= reach ** 2 else None
 
 
+def pocket(shut, at):
+    """The open cells that a way leads to from the cell `at`."""
+    inside = np.pad(np.zeros_like(shut), 1)
+    inside[at[0] + 1, at[1] + 1] = True
+    size = 0
+    while size < (size := inside.sum()):
+        wide = inside | np.roll(inside, 1, 0) | np.roll(inside, -1, 0)
+        inside[1:-1, 1:-1] = (wide | np.roll(wide, 1, 1) | np.roll(wide, -1, 1))[1:-1, 1:-1] & ~shut
+    return inside[1:-1, 1:-1]
+
+
 def search(cost, shut, start, goal):
     """A*: the cheapest way as cells [n, 2], or None."""
     h, w = cost.shape
@@ -638,7 +649,11 @@ class LidarNavigation:
     def way(self, cost, shut, ends):
         """The cheapest way between the `ends`, or from and to the nearest open places, or None."""
         start, end = (nearest_open(shut, at // 2, reach / CELL_M / 2) for at, reach in zip(ends, (GET_OUT_M, NUDGE_M)))
-        way = search(cost, shut, start, end) if start and end else None
+        way = None
+        while start and end and (way := search(cost, shut, start, end)) is None:
+            # Between furniture it may stand in a pocket, and the way starts beyond.
+            shut = shut | pocket(shut, start)
+            start = nearest_open(shut, ends[0] // 2, GET_OUT_M / CELL_M / 2)
         if way is None:
             return None
         return np.concatenate([way * 2 + 1.0, ends[1:]] if end == tuple(ends[1] // 2) else [way * 2 + 1.0])

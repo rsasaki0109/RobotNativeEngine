@@ -65,6 +65,8 @@ const SQUEEZE_N: f64 = 25.0;
 /// How fast the joints turn at most, in rad/s, and the fingers move, in m/s.
 const RATE_RAD_S: f64 = 1.6;
 const FINGER_M_S: f64 = 0.1;
+/// The share of that rate at which it carries something away from a table.
+const GENTLE: f64 = 0.4;
 /// Masses of the upper arm, the forearm, and the wrist with the hand and fingers, in kg.
 const MASSES_KG: [f64; 3] = [0.35, 0.25, 0.36];
 /// The hand's middle of mass from the wrist joint, in metres.
@@ -173,6 +175,8 @@ pub struct Arm {
     /// Where the joints are sent now, and where they end.
     now: Pose,
     to: Pose,
+    /// The share of the most rate at which it turns.
+    pace: f64,
     open_m: [f64; 2],
 }
 
@@ -190,13 +194,19 @@ impl Arm {
             fingers: [link(robot, FINGERS[0])?, link(robot, FINGERS[1])?],
             now: STOWED,
             to: STOWED,
+            pace: 1.0,
             open_m: [0.0; 2],
         })
     }
 
     /// Sends it to a pose; the joints that have less far to go turn slower, and all arrive together.
     pub fn go(&mut self, pose: Pose) {
-        self.to = pose;
+        (self.to, self.pace) = (pose, 1.0);
+    }
+
+    /// The same, but slower, so that what it holds does not swing.
+    pub fn go_gently(&mut self, pose: Pose) {
+        (self.to, self.pace) = (pose, GENTLE);
     }
 
     /// Opens the fingers so far each, in metres; at 0 they close and squeeze.
@@ -207,6 +217,7 @@ impl Arm {
     /// It is folded, its fingers closed, at once.
     pub fn reset(&mut self) {
         (self.now, self.to, self.open_m) = (STOWED, STOWED, [0.0; 2]);
+        self.pace = 1.0;
     }
 
     /// Whether the motors are sent to where [`Self::go`] ends.
@@ -250,7 +261,7 @@ impl Arm {
         let most = (0..5)
             .map(|i| (self.to[i] - self.now[i]).abs())
             .fold(0.0, f64::max);
-        let share = (RATE_RAD_S * DT_S / most.max(1.0e-9)).min(1.0);
+        let share = (self.pace * RATE_RAD_S * DT_S / most.max(1.0e-9)).min(1.0);
         for (now, to) in self.now.iter_mut().zip(self.to) {
             *now = if share < 1.0 {
                 *now + (to - *now) * share

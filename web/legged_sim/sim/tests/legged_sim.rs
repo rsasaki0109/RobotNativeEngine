@@ -982,9 +982,14 @@ fn your_own_gait_gets_up_if_it_says_so_and_is_placed_if_it_cannot() {
 }
 
 fn house_with_arm(seed: u64) -> Sim {
+    house_with_things(seed, false)
+}
+
+fn house_with_things(seed: u64, tables: bool) -> Sim {
     let mut sim = Sim::new(&Options {
         course: Kind::House,
         arm: true,
+        tables,
         seed,
         ..Options::default()
     })
@@ -1054,6 +1059,42 @@ fn fetches_each_thing_from_where_it_stands() {
             assert!((is - expected).abs() < 0.01, "{index}: {size:?}");
         }
     }
+}
+
+/// Tables of 25 to 40 cm. It is told neither that the thing is on one nor how high that is.
+#[test]
+fn takes_each_thing_from_its_table() {
+    let runs: Vec<_> = (0..4)
+        .map(|index| {
+            std::thread::spawn(move || {
+                let mut sim = house_with_things(3, true);
+                let from = sim.status().unwrap().position_m;
+                let (item, stood) = sim.things().nth(index).unwrap();
+                let half_m = item.half_height_m();
+                let on_m = stood.position_m.z - half_m;
+                let falls_in = (index == 0).then_some(fetch::Stage::Going);
+                let (errand, at, axis) = fetch_it(&mut sim, index, falls_in);
+                let off = [at.x - from[0] - fetch::AHEAD_M, at.y - from[1]];
+                let stands_m = at.z - half_m;
+                let error_m = sim.status().unwrap().nav.unwrap().error_m.unwrap();
+                (index, on_m - stands_m, errand, off, error_m, axis)
+            })
+        })
+        .collect();
+    let mut heights_m = Vec::new();
+    for run in runs {
+        let (index, down_m, errand, off, error_m, axis) = run.join().unwrap();
+        assert_eq!(errand.outcome, Some(fetch::Outcome::Brought), "{index}");
+        // It is off by as much as it takes itself to be elsewhere.
+        assert!(
+            off[0].hypot(off[1]) < 0.1 + error_m,
+            "{index}: {off:?}, {error_m}"
+        );
+        assert!(axis.z > 0.99, "{index}: {axis}");
+        heights_m.push(down_m);
+    }
+    heights_m.sort_by(f64::total_cmp);
+    assert!(heights_m[0] > 0.2, "{heights_m:?}");
 }
 
 /// It hardly sees the walls as it falls over, and must not take itself to be out in the open for that.

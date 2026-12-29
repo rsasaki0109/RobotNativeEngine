@@ -105,7 +105,7 @@
   /** Where nothing stands. */
   const EMPTY_PLACE = [-6.0, 2.0];
   // In the house, with the arm: fetches a thing to where it stands at the start. The seed says where the things are, and how
-  // far from it the place told is. nothing: there is none, and it has to say so.
+  // far from it the place told is. nothing: there is none, and it has to say so. tables: they stand on low tables, not on the floor.
   const FETCH_TASKS = [
     { name: 'can', course: 'house', level: 6, speed: 0.5, fetch: 'can' },
     { name: 'carton', course: 'house', level: 6, speed: 0.5, fetch: 'carton' },
@@ -117,6 +117,12 @@
     { name: 'people-jar', course: 'house', level: 6, speed: 0.5, people: 3, fetch: 'jar' },
     { name: 'pushed-can', course: 'house', level: 6, speed: 0.5, fetch: 'can', pushes: [8] },
     { name: 'nothing', course: 'house', level: 6, speed: 0.5, fetch: null, nowhere: true },
+    { name: 'table-can', course: 'house', level: 6, speed: 0.5, tables: true, fetch: 'can' },
+    { name: 'table-carton', course: 'house', level: 6, speed: 0.5, tables: true, fetch: 'carton' },
+    { name: 'table-block-12', course: 'house', level: 12, speed: 0.5, tables: true, fetch: 'block' },
+    { name: 'table-jar', course: 'house', level: 6, speed: 0.5, tables: true, fetch: 'jar' },
+    { name: 'people-table-block', course: 'house', level: 6, speed: 0.5, people: 3, tables: true, fetch: 'block' },
+    { name: 'pushed-table-jar', course: 'house', level: 6, speed: 0.5, tables: true, fetch: 'jar', pushes: [8] },
   ];
   // In the house, with the arm: brings all four things into a row near where it starts, told roughly where each stands. With
   // `pushes` it is pushed over at those times; what falls over with it cannot be stood up again, and may be `lying` in the row.
@@ -125,6 +131,8 @@
     { name: 'tidy-12', course: 'house', level: 12, speed: 0.5, tidy: [-7.0, 0.0] },
     { name: 'people-tidy', course: 'house', level: 6, speed: 0.5, people: 3, tidy: [-7.0, 0.0] },
     { name: 'pushed-tidy', course: 'house', level: 6, speed: 0.5, tidy: [-7.0, 0.0], pushes: [20, 90], lying: true },
+    { name: 'table-tidy', course: 'house', level: 6, speed: 0.5, tables: true, tidy: [-7.0, 0.0] },
+    { name: 'people-table-tidy', course: 'house', level: 6, speed: 0.5, people: 3, tables: true, tidy: [-7.0, 0.0] },
   ];
   const TASKS_OF = { gait: TASKS, navigation: NAV_TASKS, fetching: FETCH_TASKS, tidying: TIDY_TASKS };
   /** Whether it needs the arm. */
@@ -150,7 +158,7 @@
     return [along + (task.at === undefined ? 0 : task.at - START_M), ...rest];
   };
   const optionsOf = ({ task, seed }) => ({
-    course: task.course || 'flat', level: task.level || 0, friction: task.friction || FULL_FRICTION, seed, start: startOf(task, seed), people: task.people || 0, arm: carries(task),
+    course: task.course || 'flat', level: task.level || 0, friction: task.friction || FULL_FRICTION, seed, start: startOf(task, seed), people: task.people || 0, arm: carries(task), tables: !!task.tables,
   });
 
   /**

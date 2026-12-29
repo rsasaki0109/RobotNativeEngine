@@ -1,6 +1,6 @@
 //! Small things on the floors of the house, for the robot with the arm to fetch.
 
-use crate::course;
+use crate::course::{self, Block};
 use rne_locomotion::go2_learning::{terrain_height_m, SplitMix64};
 use rne_locomotion::{Thing, ThingShape, ThingState};
 use rne_math::Vec3;
@@ -105,6 +105,51 @@ pub fn places(terrain: &ColliderShape, seed: u64) -> Vec<(Vec3, f64)> {
             (Vec3::new(at[0], at[1], z), TAU * chance.uniform())
         })
         .collect()
+}
+
+/// So far from the edge of a table a thing's middle is, in metres.
+const EDGE_M: [f64; 2] = [0.06, 0.14];
+/// And the floor before that edge is level and free so far, in metres, and so far to the sides.
+const BEFORE_M: f64 = 1.0;
+const BESIDE_M: f64 = 0.3;
+
+/// Where each of [`ITEMS`] stands with one on each of the `tables`: near an edge that the robot can walk up to.
+pub fn places_on(terrain: &ColliderShape, tables: &[Block], seed: u64) -> Vec<(Vec3, f64)> {
+    let mut chance = SplitMix64(seed ^ 0x5448_494e_4700_0002);
+    let mut tables = tables.to_vec();
+    for i in (1..tables.len()).rev() {
+        tables.swap(i, (chance.uniform() * (i + 1) as f64) as usize % (i + 1));
+    }
+    let mut on = |table: &Block| {
+        let mut place = table.at_m;
+        for _ in 0..400 {
+            let side = (chance.uniform() * 4.0) as usize % 4;
+            let (out, way) = (side / 2, if side.is_multiple_of(2) { 1.0 } else { -1.0 });
+            let inset = EDGE_M[0] + (EDGE_M[1] - EDGE_M[0]) * chance.uniform();
+            let along = (2.0 * chance.uniform() - 1.0) * (table.half_m[1 - out] - EDGE_M[1]);
+            place[out] = table.at_m[out] + way * (table.half_m[out] - inset);
+            place[1 - out] = table.at_m[1 - out] + along;
+            let floor = |before: f64, beside: f64| {
+                let mut at = place;
+                at[out] += way * (inset + before);
+                at[1 - out] += beside;
+                terrain_height_m(terrain, at[0], at[1])
+            };
+            let here = terrain_height_m(terrain, place[0], place[1]) - table.height_m;
+            let is_free = (1..=10).all(|k| {
+                [-1.0, 0.0, 1.0].iter().all(|beside| {
+                    let before = 0.05 + (BEFORE_M - 0.05) * f64::from(k) / 10.0;
+                    (floor(before, beside * BESIDE_M) - here).abs() < 1.0e-6
+                })
+            });
+            if is_free {
+                break;
+            }
+        }
+        let z = terrain_height_m(terrain, place[0], place[1]);
+        (Vec3::new(place[0], place[1], z), TAU * chance.uniform())
+    };
+    tables.iter().map(&mut on).collect()
 }
 
 fn has_room(terrain: &ColliderShape, [x, y]: [f64; 2]) -> bool {
@@ -231,6 +276,23 @@ mod tests {
             Quat::from_rotation_x(std::f64::consts::FRAC_PI_2),
         );
         near(lies.cast(from, Vec3::X, 5.0), 1.0 - 0.019);
+    }
+
+    #[test]
+    fn on_tables_they_stand_where_the_robot_can_walk_up_to_them() {
+        for seed in 1..=40 {
+            let (house, tables) = course::house_with_tables(6.0, seed);
+            let places = places_on(&house, &tables, seed);
+            assert_eq!(places.len(), ITEMS.len());
+            for (at, _) in places {
+                let on = tables.iter().find(|table| {
+                    let off = |i: usize, v: f64| table.half_m[i] - (v - table.at_m[i]).abs();
+                    off(0, at.x).min(off(1, at.y)) > 0.05
+                });
+                let table = on.expect("on a table");
+                assert!(at.z > table.height_m - 1.0e-9, "seed {seed}: {at}");
+            }
+        }
     }
 
     #[test]
