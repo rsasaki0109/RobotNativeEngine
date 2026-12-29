@@ -105,6 +105,41 @@ fn the_gripper_holds_a_cube_by_friction() {
 }
 
 #[test]
+fn round_things_do_not_roll_between_the_fingers() {
+    for name in CYLINDERS {
+        let mut sim = household(1, [1.4, 1.2, 0.3]);
+        let k = (sim.world.items.iter().position(|i| i.name == name)).unwrap();
+        let body = sim.world.items[k].body;
+        let hand = sim.robot.links[4];
+        sim.robot.set_arm_goal(arm::carry());
+        settle(&mut sim, 3.0);
+        // Its length along the pads, kept there until the fingers have closed on it.
+        sim.robot.set_gripper(true);
+        for _ in 0..200 {
+            let grasp = sim.robot.grasp_point(&sim.physics);
+            let turned = *sim.physics.bodies[hand].rotation();
+            let thing = &mut sim.physics.bodies[body];
+            thing.set_position(Isometry::from_parts(grasp.into(), turned), true);
+            thing.set_linvel(Vector::zeros(), true);
+            thing.set_angvel(Vector::zeros(), true);
+            sim.step();
+        }
+        let in_hand = |sim: &Sim| {
+            let hand = sim.physics.bodies[hand].rotation();
+            hand.inverse() * sim.physics.bodies[body].rotation()
+        };
+        let before = in_hand(&sim);
+        // A knock that turns it about its length.
+        let spin = sim.physics.bodies[hand].rotation() * vector![0.0, 0.0, 10.0];
+        sim.physics.bodies[body].set_angvel(spin, true);
+        settle(&mut sim, 1.5);
+        assert_eq!(sim.status().holding.as_deref(), Some(name));
+        let turned = before.angle_to(&in_hand(&sim));
+        assert!(turned < 0.1, "{name} turned by {turned} rad");
+    }
+}
+
+#[test]
 fn it_navigates_to_another_room_on_its_own_map() {
     let mut sim = Sim::new(Options::default());
     settle(&mut sim, 0.5);

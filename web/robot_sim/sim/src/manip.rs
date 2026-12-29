@@ -1551,7 +1551,7 @@ impl Sim {
         }
         let m = self.manip.as_ref().unwrap();
         let item = m.item().unwrap();
-        self.perception.held = Some(item);
+        self.perception.take(item);
         self.perception.held_below_m = m.below;
         self.perception.held_level = matches!(m.way, Some(Way::Side(_)));
         self.perception.forget(item);

@@ -4,11 +4,11 @@
 //! load, or the shaking of a long drive, a held object creeps through the fingers a fraction of
 //! a millimetre at a time. A real pad does not: it shears a little and pulls back. So the finger
 //! colliders have no solver friction, and this is the friction instead: a spring and damper
-//! between the hand and what both fingers squeeze, along the pads only. Past [`SHEAR_M`] the
-//! pad's grip point slides along, which limits the pull to about 10 N for a 100 g cube: an
-//! object that catches on something still comes out, and one that is not squeezed is not held
-//! at all. Nor do the pads hold more than their friction on it: what is heavy or smooth slides
-//! through fingers that squeeze too little.
+//! between the hand and what both fingers squeeze, along the pads, and against its turning
+//! there or rolling between them. Past [`SHEAR_M`] the pad's grip point slides along, which
+//! limits the pull to about 10 N for a 100 g cube: an object that catches on something still
+//! comes out, and one that is not squeezed is not held at all. Nor do the pads hold more than
+//! their friction on it: what is heavy or smooth slides through fingers that squeeze too little.
 //!
 //! The pads also feel: how hard what they hold pulls along them, and whether it slides, as
 //! tactile fingertips do. [`Feel`] squeezes by that: no harder than needed, which is what keeps a
@@ -20,7 +20,7 @@ use rapier3d::prelude::*;
 
 /// The spring's natural frequency with the held object on it, rad/s (critically damped).
 const FREQUENCY: f32 = 80.0;
-/// How far a pad shears, and twists about the closing direction, before it slides.
+/// How far a pad shears, and lets what it holds turn, before it slides.
 const SHEAR_M: f32 = 0.015;
 const TWIST_RAD: f32 = 0.4;
 /// The radius of the patch a pad touches with, for the turning its friction holds.
@@ -132,21 +132,22 @@ impl Pads {
             shear *= most_shear / slid;
             self.slid_m = slid - most_shear;
         }
-        // Of the held thing about the axis across the pads: a bottle turns about its length far
-        // more easily than end over end.
-        let across = at.rotation * Vector::y();
+        // Turning about the axis across the pads, and rolling between them about those along them.
+        // A bottle turns about its length far more easily than end over end.
         let root = physics.bodies[item]
             .mass_properties()
             .effective_world_inv_inertia_sqrt;
-        let inertia = 1.0 / (root * across).norm_squared().max(1.0);
-        let most_twist = TWIST_RAD.min(most_n * PATCH_M / (inertia * FREQUENCY * FREQUENCY));
-        let turn = now.rotation * grip.rotation.inverse();
-        let mut twist = turn.scaled_axis().y;
-        if twist.abs() > most_twist {
-            let over = twist - most_twist.copysign(twist);
-            grip.rotation = Rotation::new(Vector::y() * over) * grip.rotation;
-            twist -= over;
+        let inertia = [Vector::x(), Vector::y(), Vector::z()]
+            .map(|axis| 1.0 / (root * (at.rotation * axis)).norm_squared().max(1.0));
+        let half_gap = robot.gripper_gap(physics) / 2.0;
+        let turn = (now.rotation * grip.rotation.inverse()).scaled_axis();
+        let mut twist = Vector::zeros();
+        for (k, arm) in [half_gap, PATCH_M, half_gap].into_iter().enumerate() {
+            let most = TWIST_RAD.min(most_n * arm / (inertia[k] * FREQUENCY * FREQUENCY));
+            twist[k] = turn[k].clamp(-most, most);
         }
+        // What is more than that slides.
+        grip.rotation = Rotation::new(-twist) * now.rotation;
 
         let body = &physics.bodies[item];
         let centre = *body.center_of_mass();
@@ -156,14 +157,13 @@ impl Pads {
         speed.y = 0.0;
         let spin = at
             .rotation
-            .inverse_transform_vector(&(body.angvel() - physics.bodies[hand].angvel()))
-            .y;
+            .inverse_transform_vector(&(body.angvel() - physics.bodies[hand].angvel()));
         self.pull_n = shear.norm() * FREQUENCY * FREQUENCY * mass;
         let force =
             at.rotation * (-(shear * FREQUENCY * FREQUENCY + speed * (2.0 * FREQUENCY)) * mass);
         self.lift_n = force.z;
-        let torque = at.rotation
-            * (Vector::y() * (-(twist * FREQUENCY * FREQUENCY + spin * 2.0 * FREQUENCY) * inertia));
+        let hold = -(twist * FREQUENCY * FREQUENCY + spin * (2.0 * FREQUENCY));
+        let torque = at.rotation * hold.component_mul(&Vector::from(inertia));
         let body = &mut physics.bodies[item];
         body.add_force(force, true);
         body.add_torque(torque, true);

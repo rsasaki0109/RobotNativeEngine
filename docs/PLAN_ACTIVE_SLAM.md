@@ -2817,6 +2817,83 @@ gives the differences with their errors. What it cannot tell: anything about
 visloc-rs itself, whose drift and matches it takes as they were at the
 settings of that flight.
 
+**What is left unseen is mostly a matter of time** (2026-12-29). A quarter of
+the surface that can be seen is not when the drones are done. In 8 simulated
+flights at the city's settings (75.3% seen), every such voxel was put down to
+one cause, by casting rays from all views of the candidate grid at the end:
+
+| why it was not seen | of the observable surface | seen in 600 s flights |
+| --- | --- | --- |
+| a view worth flying to sees it, and time ran out | 10.2 +- 0.4% | 86% of it |
+| only views the map does not reach yet see it | 8.9 +- 0.6% | 71% |
+| no view of the candidate grid sees it | 4.6 +- 0.1% | 31%, on the way |
+| the views that see it have under 30 frontier voxels | 0.7 +- 0.1% | 16% |
+| the map has it as known, or its view was flown to | 0.2% | |
+
+The last column is 4 flights of the same seeds with `--time 600`: they see
+92.5% (78.6% at 300 s, 82.8% at 350 s, 87.0% at 400 s). A finer candidate grid
+or a lower threshold can thus win about 5 points at the most; time, 19.
+
+Where a drone's time goes, on average over the 24:
+
+| | |
+| --- | --- |
+| rest, take-off and the first look around | 24 s |
+| from view to view | 193 s |
+| revisits | 44 s |
+
+From view to view is 48 hops, over half of them about 6 m. A drone stops at
+each view for 0.5 s, so such a hop takes 2.8 s, 2.1 m/s on average; the same
+way at 4 m/s without a stop would take 109 s, not 193. That is a bound, not an
+estimate: turning takes time too. Not stopping at a view is the next thing to
+try.
+
+**Flying past the views: a little more seen** (2026-12-29). About 4 m before a
+view it faces, a drone now chooses the next one from there and flies past
+looking at the first, unless a revisit, a meeting or the landing is due. It
+also turns to a view early enough to face it on arrival; before, it looked
+ahead until 5 m from the view and often waited there for the turn. Simulated
+flights against the city's settings, the second 12 flown to confirm the first:
+
+| | stopping | flying past, seeds 72-83 | seeds 84-95 | all 24 |
+| --- | --- | --- | --- | --- |
+| seen at 150 s | 57.5% | +0.3 +- 2.0 | -0.9 +- 2.2 | -0.3 +- 1.5 |
+| seen at 200 s | 65.3% | +4.1 +- 1.5 | +1.0 +- 1.5 | +2.5 +- 1.1 |
+| seen when explored | 75.1% | +2.7 +- 0.9 | +2.6 +- 1.3 | +2.6 +- 0.8 |
+| error after a joint solve | 0.14 m | +0.01 +- 0.01 | -0.01 +- 0.01 | 0.00 +- 0.01 |
+
+No collision in the 24. That is far less than the 84 s a drone loses between
+views: it gets to 65 views instead of 48 but flies hardly farther (460 m
+between them, 443 m before), as the views lie closer together, and it still
+turns for 120 s. In the first version a path that led back the way it came
+held a drone for 60 s in 6 of 12 flights, and nothing was gained; a drone now
+forgets the way to a view once past it.
+
+Counting the turn in a view's cost as well (the longer of the way there and
+the way flown while turning) gives more at 200 s (+5.9 +- 1.3) and less when
+explored (+1.7 +- 1.1), and maps 0.03 +- 0.01 m worse, in 10 flights of 12.
+Not adopted.
+
+One full flight, times since take-off:
+
+| | stopping, 2 full flights | flying past, 1 full flight |
+| --- | --- | --- |
+| seen at 100 s | 44.3 and 41.5% | 46.9% |
+| seen at 150 s | 55.0 and 55.9% | 62.4% |
+| seen at 200 s | 59.5 and 68.7% | 75.4% |
+| seen when explored | 68.6 and 77.0% | 77.9% |
+| views | 137 and 131 | 201 |
+| VIO alone off | 0.17 and 0.13 m | 0.14 m |
+| estimate steered on off | 0.13 and 0.12 m | 0.18 m |
+| map after the joint solve | 0.12 and 0.09 m | 0.11 m |
+
+The real VIO copes with the faster passes. No collision, 8.2 m apart at the
+closest, and all 7 revisits met another drone. The estimate the drones steer
+on was farther off than in the last two flights; over the 24 simulated pairs
+it is not (0.185 against 0.181 m, +0.005 +- 0.009), so one flight does not
+tell whether that is chance. Nor does it tell how much more is seen: the
+simulated pairs do.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
