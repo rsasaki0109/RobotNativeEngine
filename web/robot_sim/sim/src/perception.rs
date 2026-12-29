@@ -85,6 +85,8 @@ struct Track {
     time_s: f64,
     /// The log of how likely each kind is, and last something else; the likeliest has 0.
     belief: Vec<f32>,
+    /// The kind the robot itself put down there, or measured up close.
+    put: Option<usize>,
 }
 
 /// How much each image counts: one after the other shows much the same.
@@ -120,6 +122,8 @@ const PAST_M: f32 = 0.08;
 const PAST_RANGE_M: f64 = 1.5;
 /// Something large this near to a place is what was seen there.
 const PART_M: f32 = 0.04;
+/// Two things of a kind this near to each other are one.
+const BESIDE_M: f64 = 0.15;
 const MOST_TRACKS: usize = 80;
 
 impl Track {
@@ -325,13 +329,21 @@ impl Perception {
                 weight: if one.cut { 1.0 } else { n },
                 time_s,
                 belief,
+                put: None,
             };
             track.learn(&one.scores);
             self.tracks.push(track);
             return self.tracks.len() - 1;
         };
         let t = &mut self.tracks[i];
-        t.learn(&one.scores);
+        // What it put there itself is still that when it cannot tell what it sees of it, half behind
+        // the arm or another thing: standing there it would see that again and again. It learns
+        // better when it looks like another kind.
+        let other = self.kinds.len();
+        let best = (0..=other).max_by(|&a, &b| one.scores[a].total_cmp(&one.scores[b]));
+        if t.put.is_none() || best != Some(other) {
+            t.learn(&one.scores);
+        }
         t.time_s = time_s;
         // Of what is cut off by the image's edge the middle is not known.
         let n = if !one.cut {
@@ -385,6 +397,15 @@ impl Perception {
             let best = (self.tracks.iter())
                 .map(|t| (t.chance(k), t))
                 .filter(|(chance, _)| *chance > SURE && self.held != Some(k))
+                // While what the robot put there is there, the same right next to it is a part of it.
+                .filter(|(_, t)| {
+                    t.put == Some(k)
+                        || !self.tracks.iter().any(|p| {
+                            p.put == Some(k)
+                                && p.chance(k) > SURE
+                                && (p.x_m - t.x_m).hypot(p.y_m - t.y_m) < BESIDE_M
+                        })
+                })
                 // As good as sure of both, it has been moved: the last one counts.
                 .max_by(|(a, s), (b, t)| {
                     (a.min(0.95), s.time_s)
@@ -468,6 +489,7 @@ impl Perception {
             weight: WEIGHT_CAP,
             time_s,
             belief,
+            put: Some(k),
         });
         self.assign();
     }
@@ -671,6 +693,7 @@ mod tests {
                 weight: 5.0,
                 time_s: 10.0 + i as f64,
                 belief: vec![-0.1, 0.0],
+                put: None,
             });
         }
         let mut image = from_above(&[]);
@@ -719,5 +742,47 @@ mod tests {
         assert_eq!((seen.x_m, seen.y_m), (2.0, 1.0));
         assert!(p.sure(0) > 0.99);
         assert_eq!(p.on_floor(), [[2.0, 1.0]]);
+    }
+
+    #[test]
+    fn what_it_put_down_stays_that_while_it_cannot_tell_what_it_sees() {
+        let mut p = knows(&[RED, GREEN]);
+        p.put(0, 0.65, 0.05, 0.05, 0.0);
+        let image = from_above(&[([0.65, 0.05], 0.025, RED)]);
+        let models: Vec<Model> = p.kinds.iter().map(|k| k.model.clone()).collect();
+        let mut one = detect::find(&image, &models).0.remove(0);
+        // Half behind the arm it looks a little more like something else, again and again.
+        let mut see = |scores: [f32; 3], n: usize| {
+            one.scores = scores.to_vec();
+            for i in 1..=n {
+                let known = p.tracks.len();
+                p.track(&one, &image, Pose2d::default(), i as f64, known);
+            }
+            p.assign();
+            (p.memory[0].is_some(), p.sure(1))
+        };
+        assert!(see([-1.0, -3.0, 0.0], 60).0);
+        // But another thing there is another thing.
+        let (red, green) = see([-4.0, 0.0, -3.0], 60);
+        assert!(!red && green > 0.9, "{red} {green}");
+    }
+
+    #[test]
+    fn a_part_of_what_it_put_down_is_not_the_thing_moved() {
+        let mut p = knows(&[RED]);
+        p.put(0, 2.0, 1.0, 0.05, 0.0);
+        let mut part = p.tracks[0].clone();
+        (part.x_m, part.time_s, part.put) = (2.09, 9.0, None);
+        p.tracks.push(part);
+        p.assign();
+        assert_eq!(p.memory[0].unwrap().x_m, 2.0);
+        // Further off it has been moved, and so it has when it is not there any more.
+        p.tracks[1].x_m = 2.5;
+        p.assign();
+        assert_eq!(p.memory[0].unwrap().x_m, 2.5);
+        p.tracks[1].x_m = 2.09;
+        p.tracks.remove(0);
+        p.assign();
+        assert_eq!(p.memory[0].unwrap().x_m, 2.09);
     }
 }

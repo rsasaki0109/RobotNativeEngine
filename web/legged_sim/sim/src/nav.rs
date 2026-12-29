@@ -65,6 +65,8 @@ const CAREFUL_STEP_M: f32 = 0.06;
 const CAREFUL_M_S: f64 = 0.4;
 /// Where walls stand in fewer than this share of all directions, it goes by the ground instead.
 const WALLED: f64 = 0.25;
+/// It takes so many in a row to be out in the open: as it falls over in a room, it hardly sees the walls either.
+const OPEN_LOOKS: u32 = 10;
 /// Steepest slope it takes in the open (rise over run), from which slope on it rather goes elsewhere,
 /// and what the steepest costs, of 253. The slope is that over so many cells each way.
 const STEEPEST: f32 = 0.43;
@@ -191,9 +193,13 @@ const DOWN_M_S: f64 = 0.3;
 /// A step so high on the map is the side of a thing that stands there, in metres.
 const SIDE_STEP_M: f32 = 0.25;
 /// How far around the place of the fall and the gyro's heading it searches, and in what steps; the
-/// second time, if the walls fit the map less well than this there, further.
-const SEARCH: [ScanMatchConfig; 2] = [search(1.0, 11, 0.8, 33), search(2.0, 21, 0.8, 33)];
-const FITS: f64 = 0.7;
+/// second time, if the walls fit the map less well than this there, further, and then whichever way it faces.
+const SEARCH: [ScanMatchConfig; 3] = [
+    search(1.0, 11, 0.8, 33),
+    search(2.0, 21, 0.8, 33),
+    search(2.0, 21, PI, 127),
+];
+const FITS: f64 = 0.8;
 /// Leaning further than this (its cosine), it is about to fall, slides, and maps nothing.
 const TIPS_COS: f64 = 0.92;
 /// Once it stands again it maps the ground anew this near, in metres.
@@ -349,6 +355,8 @@ pub struct Nav {
     tips: bool,
     /// Whether there are too few walls around to go by.
     open: bool,
+    /// In how many frames in a row there were too few.
+    few_walls: u32,
     still: Still,
     /// Points of the last whole frame, in the map's frame.
     shown: Vec<Vec3>,
@@ -399,6 +407,7 @@ impl Nav {
             goes_down: false,
             tips: false,
             open: false,
+            few_walls: 0,
             still: Still::default(),
             shown: Vec::new(),
         }
@@ -477,6 +486,11 @@ impl Nav {
     /// See [`Odometry::tumble`].
     pub fn tumble(&mut self, imu: &ImuSample) {
         self.odometry.tumble(&self.without_bias(imu));
+    }
+
+    /// See [`Odometry::throw`].
+    pub fn throw(&mut self, from: Quat, to: Quat) {
+        self.odometry.throw(from, to);
     }
 
     /// In the open the gyro's readings without its bias about the vertical, as far as it is known.
@@ -896,16 +910,23 @@ impl Nav {
             let scan = self.walls(&points, odometry);
             // While it leans too far there are no points at all.
             if !points.is_empty() {
-                self.open = is_open(&scan);
+                self.few_walls = if is_open(&scan) {
+                    self.few_walls + 1
+                } else {
+                    0
+                };
+                let is_first = self.keyframe.is_none();
+                self.open = self.few_walls >= if self.open || is_first { 1 } else { OPEN_LOOKS };
             }
             if self.open {
                 let here = self.map_from_odometry().compose(odometry);
                 self.slam.set_pose(here);
                 self.keyframe = Some((odometry, self.time_s));
-            } else if self
-                .slam
-                .process(&scan, odometry, Pose2d::new(0.0, 0.0, 0.0))
-                .is_ok()
+            } else if self.few_walls == 0
+                && self
+                    .slam
+                    .process(&scan, odometry, Pose2d::new(0.0, 0.0, 0.0))
+                    .is_ok()
             {
                 self.keyframe = Some((odometry, self.time_s));
             }

@@ -201,8 +201,8 @@ add to the round** off, a click sends it straight there instead. The page lists 
 
 In the house, it slides up to a metre or two while it falls, and its legs cannot tell how far. The gyro still tells how it turned. So it
 looks around for half a second and searches the pose around the place of the fall at which the walls fit its map
-best, takes the height from the flat ground there, and maps the nearest 1.5 m anew. After that it is as sure of its place
-as before the fall. It [gets up by itself](#getting-up); where it cannot, the simulator puts it on its feet where it lies, or up to 60 cm
+best. If none fits well, it searches whichever way it may face. It takes the height from the flat ground there, and maps the nearest
+1.5 m anew. After that it is as sure of its place as before the fall. It [gets up by itself](#getting-up); where it cannot, the simulator puts it on its feet where it lies, or up to 60 cm
 beside that if it lies against a wall or a box.
 
 Pushed over with 45 N·s up to four times on a round of three places, among three people, it got to all of them in 55 of 62
@@ -313,7 +313,7 @@ SLAM does, maps the ground's height, tells people by how their points move, plan
   by up to 50 cm to where the floor is level and free, before it and for the robot behind it. Without such a place the page says so.
 - **One after the other**, those nearest to the row first, since beside the row it has no room to turn. What fails it tries once more, after the others.
 - **If it falls** with something in the hand, it turns round once to find its place on the map again, and then looks for the thing up to 1.6 m
-  around itself. Sometimes it takes itself to be somewhere else after a fall, and then puts the thing down beside its place.
+  around itself.
 - **It keeps off** what it has put down and where the others are said to stand: ground near them costs navigation extra. The LiDAR does not
   tell such small things from the ground.
 - **To its place in the row** it comes from straight behind, 95 cm away, and turns there and not beside the others. They stand 28 cm apart.
@@ -449,8 +449,8 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 | field-14 | 3/5 · 38.7 s · 0.26 m · 0.11 m | 4/5 · 47.0 s · 0.15 m · 0.03 m |
 | field-20 | 1/5 · 44.2 s · 0.44 m · 0.20 m | 5/5 · 56.5 s · 0.19 m · 0.04 m |
 | field-fast | 3/5 · 23.8 s · 0.24 m · 0.10 m | 5/5 · 42.2 s · 0.15 m · 0.03 m |
-| pushed-field | 3/5 · 102.3 s · 0.26 m · 0.14 m | 4/5 · 104.0 s · 0.24 m · 0.28 m |
-| **All** | 95/105 · 58.1 s · 0.21 m · 0.09 m | 103/105 · 60.3 s · 0.22 m · 0.07 m |
+| pushed-field | 3/5 · 97.4 s · 0.29 m · 0.16 m | 4/5 · 104.0 s · 0.24 m · 0.28 m |
+| **All** | 95/105 · 57.9 s · 0.21 m · 0.09 m | 103/105 · 60.3 s · 0.22 m · 0.07 m |
 
 In the house there is little between the two. On the field the example falls on the steep sides, as it goes by walls and does not mind a slope: one to improve on. RNE
 fell once, on the bank, and once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 52 of 52 other runs with people.
@@ -505,14 +505,14 @@ in the row. `--seeds 1,2,3,4,5`:
 
 | Task | fetch_nav.py | RNE |
 | --- | --- | --- |
-| tidy | 5/5 · 250.9 s · 0.03 m · 0.07 m · 20/20 things | 5/5 · 250.1 s · 0.05 m · 0.08 m · 20/20 things |
-| tidy-12 | 5/5 · 276.8 s · 0.03 m · 0.06 m · 20/20 things | 5/5 · 279.0 s · 0.04 m · 0.08 m · 20/20 things |
-| people-tidy | 5/5 · 292.5 s · 0.03 m · 0.07 m · 20/20 things | 4/5 · 294.7 s · 0.04 m · 0.08 m · 19/20 things |
-| pushed-tidy | 5/5 · 273.2 s · 0.03 m · 0.06 m · 20/20 things | 5/5 · 287.9 s · 0.05 m · 0.13 m · 20/20 things |
-| **All** | 20/20 · 273.3 s · 0.03 m · 0.06 m · 80/80 things | 19/20 · 277.0 s · 0.04 m · 0.09 m · 79/80 things |
+| tidy | 5/5 · 250.9 s · 0.03 m · 0.07 m · 20/20 things | 5/5 · 250.6 s · 0.05 m · 0.09 m · 20/20 things |
+| tidy-12 | 5/5 · 276.8 s · 0.03 m · 0.06 m · 20/20 things | 4/5 · 277.9 s · 0.04 m · 0.07 m · 19/20 things |
+| people-tidy | 5/5 · 292.5 s · 0.03 m · 0.07 m · 20/20 things | 5/5 · 291.8 s · 0.04 m · 0.10 m · 20/20 things |
+| pushed-tidy | 5/5 · 272.5 s · 0.03 m · 0.05 m · 20/20 things | 5/5 · 283.9 s · 0.04 m · 0.12 m · 20/20 things |
+| **All** | 20/20 · 273.2 s · 0.03 m · 0.06 m · 80/80 things | 19/20 · 276.0 s · 0.04 m · 0.10 m · 79/80 things |
 
-Successes, time, distance of the things from their places, error of the robot's position, and things in the row. RNE's one failure: it took itself to be
-20 cm from where it was and put the can beside its place.
+Successes, time, distance of the things from their places, error of the robot's position, and things in the row. RNE's one failure: a
+can fell over as the fingers let go of it.
 
 ## Limits
 
