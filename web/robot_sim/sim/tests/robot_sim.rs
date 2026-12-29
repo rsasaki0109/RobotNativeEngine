@@ -889,6 +889,20 @@ fn it_pushes_a_box_round_whose_narrow_side_it_cannot_get_to() {
 }
 
 #[test]
+fn it_does_not_knock_a_box_away_that_it_goes_to_take() {
+    // Coming to push it round, the hand ran into the near end of the box and shoved it out of reach
+    // (seeds 24, 75, 120 and 178); seen only at its foot, the box was knocked over from above (9).
+    let took = std::thread::scope(|scope| {
+        let runs = [9, 24, 75, 120, 178].map(|seed| {
+            scope.spawn(move || takes(&mut household(seed, [8.0, 2.8, 0.0]), "snack box", 200.0))
+        });
+        runs.map(|run| run.join().unwrap())
+    });
+    // Whether one gets there in time turns on the last digits.
+    assert!(took.iter().filter(|took| **took).count() >= 4, "{took:?}");
+}
+
+#[test]
 fn it_finds_a_box_on_a_desk_two_metres_ahead_at_once() {
     for seed in [1, 2, 3, 7] {
         let mut sim = household(seed, [7.0, 2.9, 0.4]);

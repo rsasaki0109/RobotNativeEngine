@@ -22,8 +22,11 @@ const JA = {
   'h-gait': '歩き方', 'l-gait': '帯は足が地面に着いている間（直近 3 秒）', lift: '足を上げる高さ', looks: '先の地面を LiDAR で見る', 'looks-about': '見ると、段の角を避けて足を置き、段より高く足を上げます。外すと、足が当たって初めて段に気づきます。自作の歩行にも、外すと地図を送りません。どちらも、本当の位置や速さは使いません。', period: '1 歩の周期',
   'h-speed': '速度', 'l-asked': '指示', 'l-measured': '実際', 'l-span': '前向き、直近 10 秒',
   'h-own': '自作プログラム', 'own-url': 'アドレス', own_connect: '接続', own_disconnect: '切断', 'own-protocol': 'プロトコル', 'l-estimate': '自作の推定',
-  'own-hint': '手元のプログラムに、内蔵の歩行か自律移動の代わりをしてもらいます。歩行には、関節・IMU・足裏の力を毎秒最大 500 回と、LiDAR から作った足元の高さの地図を毎秒最大 20 回送り、12 個のモーターを動かしてもらいます。自律移動（「家」と「野原」）には、関節などに加えて LiDAR の点と行き先を 0.1 秒ごとに送り、歩く速さと向きを内蔵の歩行に指示してもらいます。どちらにも正しい位置や速度は送りません。試すには、1 つ目と、残りのどちらかを同じフォルダに保存し、後のほうを実行します（numpy が必要）:',
+  'own-hint': '手元のプログラムに、内蔵の歩行か自律移動の代わりをしてもらいます。歩行には、関節・IMU・足裏の力を毎秒最大 500 回と、LiDAR から作った足元の高さの地図を毎秒最大 20 回送り、12 個のモーターを動かしてもらいます。自律移動（「家」と「野原」）には、関節などに加えて LiDAR の点と行き先を 0.1 秒ごとに送り、歩く速さと向きを内蔵の歩行に指示してもらいます。腕を付けると、手の深度カメラの画像も送り、腕と指を動かして物を取って来てもらえます。どちらにも正しい位置や速度は送りません。試すには、1 つ目と、残りのどちらかを同じフォルダに保存し、後のほうを実行します（numpy が必要です。fetch_nav.py には lidar_nav.py も要ります）:',
   own_off: '内蔵の歩行と自律移動が動かします。', own_house: '道を決めるプログラムは、LiDAR で道を探す「家」と「野原」のコースだけで動きます。コースをどちらかにして、もう一度接続してください。', own_connecting: '接続中… シミュレーションは待っています。', own_gait: '{name} が歩かせています（毎秒 {hz} 回、返事は {ms} ms）。', own_navigation: '{name} が道を決めています（毎秒 {hz} 回、返事は {ms} ms）。',
+  'p_can': '缶を取って来る', 'p_carton': '紙パックを取って来る', 'p_block': '積み木を取って来る', 'p_jar': 'びんを取って来る', 'p_can-12': '12 cm の階段の家で缶', 'p_block-12': '12 cm の階段の家で積み木', 'p_people-carton': '人が歩く中で紙パック', 'p_people-jar': '人が歩く中でびん', 'p_pushed-can': '押し倒されても缶', 'p_nothing': '何もない場所',
+  o_dropped: '倒したか、離していない', f_yours: '自作プログラムが取りに行っています。', f_not_yours: '接続中の自作プログラムは、物を取って来る課題（"fetch"）を受け取りません。クリックした場所へは歩いて行きます。', g_gave_up: 'あきらめました。{r}', 'ba-fetching': '物を取って来る（10）',
+  'fetch-bench-hint': '10 の課題です。腕を付けた四足ロボットが「家」で、缶・紙パック・積み木・びんを取って来ます。12 cm の階段の家、3 人が歩き回る中、途中で押し倒される場合もあります。最後の 1 つは何もない場所で、「ない」と言えば成功です。教えるのは、物から左右と前後に最大 20 cm ずれた場所です。時間内に、置くはずの場所から 20 cm 以内に立てて置き、手を離せば成功です。"fetch" を受け取る自作プログラムを接続していると、同じ課題を自作と RNE の両方が行います。1 回に 5〜30 秒かかります。',
   n_failed: 'あきらめました。', 'bench-about': '課題', 'ba-gait': '歩行（24）', 'ba-navigation': '自律移動（21）',
   'nav-bench-hint': '21 の課題です。「家」が 16、「野原」が 5 です。「家」では、1 階の広間へ、2〜12 cm の階段の家で 2 階へ、速く、往復、3 人が歩き回る中を、たどり着けない場所へ、3 か所の巡回（1 台だけ、3 人が歩き回る中、途中で 2 回押し倒される）があります。「野原」では、3 段階の急さの土手と溝を越える、速く越える、往復の途中で 2 回押し倒される、があります。人に触れたら失敗です。自作の自律移動を接続していると、同じ課題を自作と RNE の両方が、どちらも内蔵の歩行で行います。時間内に転ばず（押し倒される巡回を除く）、ゴールから 50 cm 以内で「着いた」と言えば成功です。たどり着けない場所では、あきらめれば成功です。1 回に 5〜30 秒かかります。',
   b_time: '時間', b_goal: 'ゴールとのずれ', b_position: '自己位置のずれ', o_gave_up: 'あきらめた', o_elsewhere: '違う場所で着いたと判断', o_finished: '着けないのに着いたと判断',
@@ -73,6 +76,8 @@ const EN = {
   g_brought: 'Brought it in {t} s, {d} cm from where it was to go.', g_not_found: 'It found nothing there that it could take.', g_too_wide: 'It is {w} cm wide: too wide for the hand, which opens 8 cm.', g_no_way: 'It found no way and gave up.', g_lost: 'It missed the thing too often and gave up.', g_fell: 'It fell too often and gave up.', f_size: 'It measured {w} × {l} × {h} cm',
   n_down: 'It fell, gets up and goes on.', n_round_over: 'The round is over: it got to {k} of {n} places.',
   s_next: 'on its way', s_later: 'later', s_arrived: 'was there ({d} cm off)', s_no_way: 'left out: no way there', s_stuck: 'left out: it got no nearer', s_failed: 'left out: it gave up', s_fell: 'left out: it fell too often', s_falls: 'falls: {n}',
+  'p_can': 'Fetch the can', 'p_carton': 'Fetch the carton', 'p_block': 'Fetch the block', 'p_jar': 'Fetch the jar', 'p_can-12': 'Can, 12 cm stairs', 'p_block-12': 'Block, 12 cm stairs', 'p_people-carton': 'Carton, among people', 'p_people-jar': 'Jar, among people', 'p_pushed-can': 'Can, pushed over', 'p_nothing': 'Nothing there',
+  o_dropped: 'not standing, or not let go of', f_yours: 'Your program fetches it.', f_not_yours: 'Your program does not take the task "fetch". Clicks send it there.', g_gave_up: 'It gave up. {r}',
   bench_start: 'Run the evaluation', bench_stop: 'Stop the evaluation', b_running: '{i} of {n}: {task} ({who})', b_own: 'yours', b_rne: 'RNE', b_done: 'The evaluation is done', b_stopped: 'Stopped before the end',
   b_all: 'All: successes', b_error: 'Off the command', b_cost: 'Cost of transport', b_push: 'Push withstood', b_bad: 'Not successful: ',
   k_commands: 'Follow commands', k_fast: 'Fast', k_slippery: 'Slippery', 'k_push-standing': 'Pushed, standing', 'k_push-walking': 'Pushed, walking', k_get_up: 'Get up', b_get_up: 'Time to get up',
@@ -443,12 +448,14 @@ function floorAt(x, y) {
   const hit = ground && ray.intersectObject(ground)[0];
   return hit ? hit.point.z : 0;
 }
+/** Whether a click fetches: your own program has to take that task. */
+const fetches = () => $('fetches').classList.contains('on') && (own.state !== 'on' || !!own.fetches);
 const inTurn = () => $('in-turn').classList.contains('on');
 /** The place among the round's to go to next, or -1. */
 const nextStop = (stops) => stops.findIndex((stop) => !stop.outcome);
 function goTo(x, y) {
   if (!status || !status.nav || (bench && bench.running)) return;
-  if (status.arm && $('fetches').classList.contains('on')) {
+  if (status.arm && fetches()) {
     result = null;
     call('fetch', x, y, number('speed'));
     return;
@@ -685,18 +692,21 @@ function showStatus() {
 }
 
 /** What it fetches, and how that goes. */
-function showFetch({ arm: has, phase }) {
+function showFetch({ arm: has, phase, nav }) {
   $('fetching').hidden = !has;
-  $('in-turn').disabled = !!has && $('fetches').classList.contains('on');
+  $('in-turn').disabled = !!has && fetches();
+  $('fetches').disabled = own.state === 'on' && !own.fetches;
   if (!has) return;
   const { fetch } = has;
   $('nav-state').hidden = !!fetch && !fetch.outcome;
-  let [line, look] = [t('f_none'), ''];
+  let [line, look] = [t($('fetches').disabled ? 'f_not_yours' : 'f_none'), ''];
   if (fetch) {
     const cm = (v) => fmt((v ?? 0) * 100, 0);
-    line = t(fetch.outcome ? `g_${fetch.outcome}` : phase === 'up' ? `f_${fetch.stage}` : 'f_down')
-      .replace('{t}', fmt(fetch.took_s ?? 0, 0)).replace('{d}', cm(fetch.brought && fetch.brought[1])).replace('{w}', cm(fetch.size && fetch.size.width_m));
+    line = t(fetch.outcome ? `g_${fetch.outcome}` : phase !== 'up' ? 'f_down' : fetch.stage ? `f_${fetch.stage}` : 'f_yours')
+      .replace('{t}', fmt(fetch.took_s ?? 0, 0)).replace('{d}', cm(fetch.brought && fetch.brought[1])).replace('{w}', cm(fetch.size && fetch.size.width_m))
+      .replace('{r}', (nav && nav.reason) || '');
     look = fetch.outcome === 'brought' ? 'good' : fetch.outcome || phase !== 'up' ? 'bad' : '';
+    if (fetch.note && !fetch.outcome && phase === 'up') line += ` ${fetch.note}`;
     if (fetch.size) line += ` ${t('f_size').replace('{w}', cm(fetch.size.width_m)).replace('{l}', cm(fetch.size.length_m)).replace('{h}', cm(fetch.size.height_m))}`;
   }
   $('fetch-state').textContent = line;
@@ -883,10 +893,11 @@ function showOwn() {
 $('own').onclick = () => send('own', { url: own.state === 'off' ? $('own-url').value.trim() : null });
 
 // ---- The evaluation (bench.js): { results, running: the worker's last { index, count, item }, end, error } ----
-const { summarize, TASKS, NAV_TASKS } = globalThis.LeggedSimBench;
+const { summarize, TASKS, NAV_TASKS, FETCH_TASKS } = globalThis.LeggedSimBench;
 let bench = null;
 function taskName(name) {
   if (NAV_TASKS.some((x) => x.name === name)) return t(`n_${name}`);
+  if (FETCH_TASKS.some((x) => x.name === name)) return t(`p_${name}`);
   const { course, level } = TASKS.find((x) => x.name === name);
   return course ? `${t(`c_${course}`)} ${level}${course === 'slope' ? '°' : ' cm'}` : t(`k_${name}`);
 }
@@ -957,7 +968,7 @@ $('bench').onclick = () => {
     bench.end = 'b_stopped';
     start();
   } else {
-    bench = { results: [], running: { item: null } };
+    bench = { results: [], running: { item: null }, about: $('bench-about').value };
     if (paused) $('pause').click();
     run = null;
     clearView();
@@ -967,7 +978,7 @@ $('bench').onclick = () => {
   showBench();
 };
 $('bench-about').onchange = () => {
-  for (const kind of ['gait', 'navigation']) $(`hint-${kind}`).hidden = $('bench-about').value !== kind;
+  for (const kind of ['gait', 'navigation', 'fetching']) $(`hint-${kind}`).hidden = $('bench-about').value !== kind;
 };
 function onBench(m) {
   if (!bench || !bench.running) return;  // stopped meanwhile
@@ -984,7 +995,7 @@ function onBench(m) {
 $('bench-save').onclick = () => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify({ results: bench.results }, null, 1)], { type: 'application/json' }));
-  a.download = `${bench.results.some((r) => r.goal_error_m !== undefined) ? 'navigation' : 'gait'}.json`;
+  a.download = `${bench.about}.json`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
@@ -1011,7 +1022,7 @@ const ready = new Promise((resolve) => {
     else if (m.type === 'nav') readNav(m);
     else if (m.type === 'own') {
       own = { ...m, shown: 0 };
-      if (own.kind) $('bench-about').value = own.kind;
+      if (own.kind) $('bench-about').value = own.fetches ? 'fetching' : own.kind;
       $('bench-about').onchange();
       showOwn();
     }

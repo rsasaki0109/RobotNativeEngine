@@ -194,8 +194,10 @@ pub struct ArmStatus {
 /// How far an errand has got.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct FetchStatus {
-    /// See [`fetch::Stage`].
-    pub stage: fetch::Stage,
+    /// See [`fetch::Stage`]. Your own program may say in `note` what it does.
+    pub stage: Option<fetch::Stage>,
+    /// See `stage`.
+    pub note: Option<String>,
     /// See [`fetch::Outcome`].
     pub outcome: Option<fetch::Outcome>,
     /// Where the thing was said to lie, and where it goes, on the course.
@@ -312,13 +314,45 @@ struct Carrier {
 
 /// A thing to fetch.
 struct Errand {
-    fetch: Fetch,
+    does: Does,
     speed: f64,
     from_s: f64,
     from_m: [f64; 2],
     to_m: [f64; 2],
     took_s: Option<f64>,
     brought: Option<(usize, f64)>,
+}
+
+/// Who runs an errand.
+enum Does {
+    BuiltIn(Box<Fetch>),
+    /// Your own program, told the two places on its map. It fell so often, and how it ended.
+    Own {
+        places: [[f64; 2]; 2],
+        falls: u32,
+        outcome: Option<fetch::Outcome>,
+    },
+}
+
+impl Errand {
+    fn built_in(&self) -> Option<&Fetch> {
+        match &self.does {
+            Does::BuiltIn(fetch) => Some(fetch),
+            Does::Own { .. } => None,
+        }
+    }
+
+    fn outcome(&self) -> Option<fetch::Outcome> {
+        match &self.does {
+            Does::BuiltIn(fetch) => fetch.outcome(),
+            Does::Own { outcome, .. } => *outcome,
+        }
+    }
+
+    /// The built-in one looks when it needs to, your own always.
+    fn looks(&self) -> bool {
+        self.built_in().is_none_or(Fetch::looks)
+    }
 }
 
 impl Carrier {
@@ -619,17 +653,18 @@ impl Sim {
             carrier,
         };
         sim.goal_m = options.course.goal_m();
-        sim.pilot = sim.goal_m.map(|_| sim.pilot(false));
+        sim.pilot = sim.goal_m.map(|_| sim.pilot(None));
         Ok(sim)
     }
 
     /// Navigation that starts with an empty map, where the robot is now.
-    fn pilot(&self, own: bool) -> Pilot {
+    /// `own`: your own, and whether it fetches.
+    fn pilot(&self, own: Option<bool>) -> Pilot {
         let state = self.plant.base_state();
         let q = in_leg_order(&self.go2, self.plant.joint_positions_rad());
         Pilot {
-            nav: if own {
-                Navigator::Own(Box::new(OwnNav::new(&self.go2, q)))
+            nav: if let Some(fetches) = own {
+                Navigator::Own(Box::new(OwnNav::new(&self.go2, q, fetches)))
             } else {
                 Navigator::BuiltIn(Box::new(Nav::new(&self.go2, q)))
             },
@@ -650,8 +685,8 @@ impl Sim {
     }
 
     /// Sends the robot with the arm to fetch what lies near `from_m` to `to_m`, or to before its feet as
-    /// it stands now, both on the course, at `speed` m/s: see [`Fetch`]. False without the arm or the built-in navigation, and
-    /// while it is not on its feet.
+    /// it stands now, both on the course, at `speed` m/s: see [`Fetch`]. Your own navigation gets it as a task if it takes it.
+    /// False without the arm or a navigation that fetches, and while it is not on its feet.
     pub fn fetch(&mut self, from_m: [f64; 2], to_m: Option<[f64; 2]>, speed: f64) -> bool {
         let to_m = to_m.unwrap_or_else(|| {
             let state = self.plant.base_state();
@@ -665,7 +700,10 @@ impl Sim {
         let good = from_m.iter().chain(&to_m).all(|v| v.is_finite())
             && self.phase == Phase::Up
             && self.own.is_none()
-            && matches!(pilot.nav, Navigator::BuiltIn(_));
+            && match &pilot.nav {
+                Navigator::BuiltIn(_) => true,
+                Navigator::Own(nav) => nav.fetches(),
+            };
         let places = [from_m, to_m].map(|place| pilot.on_map(place));
         if !good || self.carrier.is_none() {
             return false;
@@ -674,9 +712,21 @@ impl Sim {
         self.round = None;
         self.end_pilot();
         let [speed, ..] = clamp_command([speed, 0.0, 0.0]);
+        let mut does = Does::BuiltIn(Box::new(Fetch::new(places[0], places[1], self.time_s)));
+        if let Some(pilot) = &mut self.pilot {
+            if let Navigator::Own(nav) = &mut pilot.nav {
+                nav.set_fetch(places[0], places[1], speed);
+                pilot.drives = true;
+                does = Does::Own {
+                    places,
+                    falls: 0,
+                    outcome: None,
+                };
+            }
+        }
         if let Some(carrier) = &mut self.carrier {
             carrier.errand = Some(Errand {
-                fetch: Fetch::new(places[0], places[1], self.time_s),
+                does,
                 speed,
                 from_s: self.time_s,
                 from_m,
@@ -765,8 +815,8 @@ impl Sim {
     }
 
     /// Hands navigation to your own program, or back to the built-in one, either with an empty map
-    /// that starts here. False on a course without.
-    pub fn set_own_nav(&mut self, own: bool) -> bool {
+    /// that starts here. It `fetches` too if it takes that task. False on a course without.
+    pub fn set_own_nav(&mut self, own: bool, fetches: bool) -> bool {
         self.walk = None;
         self.round = None;
         self.leave_errand();
@@ -774,7 +824,7 @@ impl Sim {
         if self.pilot.is_none() {
             return false;
         }
-        self.pilot = Some(self.pilot(own));
+        self.pilot = Some(self.pilot(own.then_some(fetches)));
         true
     }
 
@@ -782,8 +832,21 @@ impl Sim {
     /// the last call. `None` while the built-in one navigates, after a fall, off the course, and
     /// when no time has passed.
     pub fn own_nav_frame(&mut self) -> Option<(own_nav::Info, Vec<u8>, Vec<ImuSample>)> {
+        let arm = self.carrier.as_ref().map(|carrier| {
+            let joints = self.plant.joint_positions_rad();
+            let q = carrier.arm.pose(joints);
+            own_nav::ArmInfo {
+                q,
+                hand: arm::grip(&q).to_array(),
+                sent: carrier.arm.sent().to_array(),
+                gap_m: carrier.arm.gap_m(joints),
+                moving: false,
+                reachable: true,
+                depth_row: None,
+            }
+        });
         match (self.phase, self.pilot.as_mut().map(|pilot| &mut pilot.nav)) {
-            (Phase::Up, Some(Navigator::Own(nav))) => nav.frame(self.command, self.resets),
+            (Phase::Up, Some(Navigator::Own(nav))) => nav.frame(self.command, self.resets, arm),
             _ => None,
         }
     }
@@ -1031,14 +1094,43 @@ impl Sim {
         if self.round.is_some() {
             self.go_on();
         }
-        let here = self.pilot.as_ref().and_then(|pilot| pilot.nav.pose());
-        if let (Some(carrier), Some(here)) = (&mut self.carrier, here) {
-            let gap_m = carrier.arm.gap_m(self.plant.joint_positions_rad());
-            if let Some(errand) = &mut carrier.errand {
-                (errand.fetch).fell([here.x_m, here.y_m], gap_m, self.time_s);
-            }
-        }
+        self.errand_after_fall();
         Ok(())
+    }
+
+    /// It stands again and goes on with its errand.
+    fn errand_after_fall(&mut self) {
+        let (Some(carrier), Some(pilot)) = (&mut self.carrier, &mut self.pilot) else {
+            return;
+        };
+        let gap_m = carrier.arm.gap_m(self.plant.joint_positions_rad());
+        let Some(errand) = carrier.errand.as_mut().filter(|e| e.took_s.is_none()) else {
+            return;
+        };
+        match (&mut errand.does, &mut pilot.nav) {
+            (Does::BuiltIn(fetch), nav) => {
+                if let Some(here) = nav.pose() {
+                    fetch.fell([here.x_m, here.y_m], gap_m, self.time_s);
+                }
+            }
+            (
+                Does::Own {
+                    places,
+                    falls,
+                    outcome,
+                },
+                Navigator::Own(nav),
+            ) => {
+                *falls += 1;
+                if *falls < fetch::MOST_FALLS {
+                    nav.set_fetch(places[0], places[1], errand.speed);
+                    pilot.drives = true;
+                } else {
+                    *outcome = Some(fetch::Outcome::Fell);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// It lies on the ground, its joints limp.
@@ -1207,8 +1299,8 @@ impl Sim {
                 );
                 if let Some(carrier) = self.carrier.as_ref().filter(|c| c.is_busy()) {
                     let grip = arm::grip(&carrier.arm.pose(self.plant.joint_positions_rad()));
-                    if let Some(errand) = &carrier.errand {
-                        returns.retain(|at| !errand.fetch.is_held(*at, grip));
+                    if let Some(fetch) = carrier.errand.as_ref().and_then(Errand::built_in) {
+                        returns.retain(|at| !fetch.is_held(*at, grip));
                     }
                 }
             }
@@ -1252,11 +1344,48 @@ impl Sim {
         let Some(errand) = carrier.errand.as_mut().filter(|e| e.took_s.is_none()) else {
             return;
         };
+        let joints = self.plant.joint_positions_rad();
+        let picture = (errand.looks() && self.time_s >= carrier.picture_s).then(|| {
+            carrier.picture_s = self.time_s + 1.0 / camera::RATE_HZ;
+            let state = self.plant.base_state();
+            let hand = arm::hand(&carrier.arm.pose(joints));
+            let body = (state.position_m, state.rotation);
+            let clutter = clutter(&self.plant);
+            (carrier.camera).look(body, hand, &self.senses.lidar, &clutter)
+        });
+        if let Some(points) = &picture {
+            let state = self.plant.base_state();
+            let points = points.iter().flatten();
+            carrier.picture.clear();
+            (carrier.picture).extend(points.map(|at| state.position_m + state.rotation * *at));
+        } else if !errand.looks() {
+            carrier.picture.clear();
+        }
+        let fetch = match (&mut errand.does, &mut pilot.nav) {
+            (Does::BuiltIn(fetch), _) => fetch,
+            (Does::Own { outcome, .. }, Navigator::Own(nav)) => {
+                if let Some(points) = picture {
+                    let nowhere = Vec3::splat(f64::NAN);
+                    let points = points.iter().map(|at| at.unwrap_or(nowhere).to_array());
+                    nav.see(points.flatten().map(|value| value as f32).collect());
+                }
+                nav.move_arm(&mut carrier.arm);
+                *outcome = outcome.or(match nav.state() {
+                    nav::State::Arrived => Some(fetch::Outcome::Brought),
+                    nav::State::Failed => Some(fetch::Outcome::GaveUp),
+                    _ => None,
+                });
+                if errand.outcome().is_some() {
+                    self.end_errand();
+                }
+                return;
+            }
+            _ => return,
+        };
         let Some(at) = pilot.nav.pose() else {
             return;
         };
         let body = self.senses.sight.state();
-        let joints = self.plant.joint_positions_rad();
         // The floor is where the feet stand.
         let stands = (0..4).filter(|leg| self.down[*leg]);
         let soles: Vec<f64> = stands
@@ -1273,25 +1402,8 @@ impl Sim {
                 carrier.floor_m = mean;
             }
         }
-        let picture = (errand.fetch.looks() && self.time_s >= carrier.picture_s).then(|| {
-            carrier.picture_s = self.time_s + 1.0 / camera::RATE_HZ;
-            let state = self.plant.base_state();
-            let hand = arm::hand(&carrier.arm.pose(joints));
-            let body = (state.position_m, state.rotation);
-            let clutter = clutter(&self.plant);
-            (carrier.camera).look(body, hand, &self.senses.lidar, &clutter)
-        });
-        if let Some(points) = &picture {
-            let state = self.plant.base_state();
-            carrier.picture.clear();
-            (carrier.picture).extend(
-                points
-                    .iter()
-                    .map(|at| state.position_m + state.rotation * *at),
-            );
-        } else if !errand.fetch.looks() {
-            carrier.picture.clear();
-        }
+        let picture: Option<Vec<Vec3>> =
+            picture.map(|points| points.into_iter().flatten().collect());
         let senses = fetch::Senses {
             time_s: self.time_s,
             pose: at,
@@ -1302,7 +1414,7 @@ impl Sim {
             lag_m: carrier.arm.lag_m(joints),
             picture: picture.as_deref(),
         };
-        match errand.fetch.step(&senses, &mut carrier.arm) {
+        match fetch.step(&senses, &mut carrier.arm) {
             Go::To(goal) => {
                 if !pilot.drives || pilot.nav.goal() != Some(goal) {
                     pilot.nav.set_goal(Some(goal), errand.speed);
@@ -1317,16 +1429,38 @@ impl Sim {
                 self.wanted = clamp_command(command);
             }
         }
-        if let Some(outcome) = errand.fetch.outcome() {
-            errand.took_s = Some(self.time_s - errand.from_s);
-            if outcome == fetch::Outcome::Brought {
-                let [x, y] = errand.to_m;
-                let places = (0..self.plant.thing_count()).filter_map(|i| {
-                    let at = self.plant.thing(i)?.1.position_m;
-                    Some((i, (at.x - x).hypot(at.y - y)))
-                });
-                errand.brought = places.min_by(|a, b| a.1.total_cmp(&b.1));
-            }
+        if errand.outcome().is_some() {
+            self.end_errand();
+        }
+    }
+
+    /// The errand is over: how long it took and what it brought.
+    fn end_errand(&mut self) {
+        let Some(carrier) = &mut self.carrier else {
+            return;
+        };
+        let holds = carrier.holds().is_some();
+        let Some(errand) = &mut carrier.errand else {
+            return;
+        };
+        errand.took_s = Some(self.time_s - errand.from_s);
+        if errand.outcome() == Some(fetch::Outcome::Brought) {
+            let [x, y] = errand.to_m;
+            let places = (0..self.plant.thing_count()).filter_map(|i| {
+                let at = self.plant.thing(i)?.1.position_m;
+                Some((i, (at.x - x).hypot(at.y - y)))
+            });
+            errand.brought = places.min_by(|a, b| a.1.total_cmp(&b.1));
+        }
+        if errand.built_in().is_none() {
+            // The arm is nobody's now.
+            carrier.picture.clear();
+            carrier.arm.open(0.0);
+            carrier.arm.go(if holds {
+                fetch::carrying()
+            } else {
+                arm::STOWED
+            });
         }
     }
 
@@ -1608,12 +1742,18 @@ impl Sim {
                 grip_n: carrier.touch.iter().flatten().map(|(_, n)| n).sum(),
                 holds: carrier.holds(),
                 fetch: carrier.errand.as_ref().map(|errand| FetchStatus {
-                    stage: errand.fetch.stage(),
-                    outcome: errand.fetch.outcome(),
+                    stage: errand.built_in().map(Fetch::stage),
+                    note: self.pilot.as_ref().and_then(|pilot| match &pilot.nav {
+                        Navigator::Own(nav) if errand.built_in().is_none() => {
+                            nav.note().map(str::to_owned)
+                        }
+                        _ => None,
+                    }),
+                    outcome: errand.outcome(),
                     from_m: errand.from_m,
                     to_m: errand.to_m,
-                    size: errand.fetch.size(),
-                    tries: errand.fetch.tries(),
+                    size: errand.built_in().and_then(Fetch::size),
+                    tries: errand.built_in().map_or(0, Fetch::tries),
                     took_s: errand.took_s,
                     brought: errand.brought,
                 }),
@@ -1637,6 +1777,11 @@ impl Sim {
             poses.extend([p.x, p.y, p.z, r.x, r.y, r.z, r.w].map(|value| value as f32));
         }
         Ok(poses)
+    }
+
+    /// Whether it carries the arm.
+    pub fn has_arm(&self) -> bool {
+        self.carrier.is_some()
     }
 
     /// The robot in the simulation.

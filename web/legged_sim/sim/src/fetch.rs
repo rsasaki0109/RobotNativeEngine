@@ -53,9 +53,10 @@ const MOST_WAITS: u32 = 4;
 const LAST_BIT_S: f64 = 15.0;
 /// The LiDAR's returns this near the hand's axis are of the thing in it, in metres.
 const HELD_M: f64 = 0.10;
-/// Attempts, and falls, after which it gives up.
+/// Attempts after which it gives up.
 const MOST_TRIES: u32 = 4;
-const MOST_FALLS: u32 = 3;
+/// Falls after which an errand is over.
+pub const MOST_FALLS: u32 = 3;
 /// How long it turns on the spot to look for the thing, in seconds, and how fast, in rad/s.
 const LOOK_ROUND: [f64; 2] = [11.0, 0.65];
 /// It gives up walking up to a thing after so long, and after not seeing it for so long.
@@ -114,6 +115,8 @@ pub enum Outcome {
     Lost,
     /// It fell too often.
     Fell,
+    /// Your own program gave up.
+    GaveUp,
 }
 
 /// What it measured of a thing.

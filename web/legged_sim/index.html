@@ -193,11 +193,12 @@
   <p class="job" id="own-state" aria-live="polite"></p>
   <p class="hint"><span data-i18n="own-hint">A program on your machine takes the place of the built-in gait or navigation. A gait gets
     the joints, the IMU and the feet's forces up to 500 times a second, and up to 20 times a map of the heights around its feet, made
-    from the LiDAR. It commands the 12 motors. A navigation, for the house and the field, gets the joints, the IMU and the feet's forces, the LiDAR's points and the goal every 0.1 s and tells the built-in gait how to walk. Neither is sent the true
-    position or speed. To try it, save the first and one of the others in one folder and run that one (it needs numpy):</span>
+    from the LiDAR. It commands the 12 motors. A navigation, for the house and the field, gets the joints, the IMU and the feet's forces, the LiDAR's points and the goal every 0.1 s and tells the built-in gait how to walk. With the arm on, it can also get the pictures of the depth camera on the hand, move the arm and fetch things. Neither is sent the true
+    position or speed. To try it, save the first and one of the others in one folder and run that one (it needs numpy; fetch_nav.py needs lidar_nav.py too):</span>
     <a href="bridge/rne_bridge.py" download>rne_bridge.py</a>,
     <a href="bridge/trot_gait.py" download>trot_gait.py</a>,
-    <a href="bridge/lidar_nav.py" download>lidar_nav.py</a> ·
+    <a href="bridge/lidar_nav.py" download>lidar_nav.py</a>,
+    <a href="bridge/fetch_nav.py" download>fetch_nav.py</a> ·
     <a href="https://github.com/rsasaki0109/RobotNativeEngine/blob/main/web/bridge/README.md#your-own-gait" data-i18n="own-protocol">Protocol</a></p>
 
   <h2 data-i18n="h-bench">Evaluation</h2>
@@ -205,6 +206,7 @@
     <select id="bench-about">
       <option value="gait" data-i18n="ba-gait">Gait (24)</option>
       <option value="navigation" data-i18n="ba-navigation">Navigation (21)</option>
+      <option value="fetching" data-i18n="ba-fetching">Fetching things (10)</option>
     </select></div>
   <div class="row"><label for="bench-runs" data-i18n="bench-runs">Runs of each task</label>
     <select id="bench-runs"><option>1</option><option>3</option><option>5</option></select></div>
@@ -224,6 +226,9 @@
     and back, with three people walking around, to a place that cannot be reached, and on a round through three places: alone, among people, and pushed over twice. Five on the field: over a bank and through a gully with gentle ways of 8 to 20°, fast, and there and back, pushed over twice. With your own navigation connected, it and RNE's do the same ones, both on
     the built-in gait. One succeeds when it says it has arrived within 50 cm of the goal, in time, without a fall (but for those pushed over) and
     without touching anyone; for the place out of reach, when it gives up. Navigating takes 5 to 30 s for each run.</p>
+  <p class="hint" id="hint-fetching" data-i18n="fetch-bench-hint" hidden>Ten tasks in the house, with the arm: to fetch a can, a carton, a block and a jar, some with stairs of 12 cm, with three people walking
+    around or pushed over on the way, and one where there is nothing, and it has to say so. It is told a place up to 20 cm off along both x and y. One succeeds when the thing stands within 20 cm of where it was to go, in time and let go of.
+    With your own program connected, if it takes the task "fetch", it and RNE do the same ones. Each run takes 5 to 30 s.</p>
 
   <h2 data-i18n="h-speed">Speed</h2>
   <canvas id="speeds" class="chart"></canvas>

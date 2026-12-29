@@ -261,7 +261,7 @@ Told a place up to 28 cm from the thing, one thing in each run, 80 runs each. It
 In the two that failed it brought the thing to the place, but a can stood askew in the hand and fell over, and a block came down on another side.
 While it carries something the simulation runs about as fast as while it only walks. Without the arm every run is as it was before there was one.
 
-Your own gait can walk with the arm on its back, which then stays folded. It fetches only on the built-in gait and navigation.
+Your own gait can walk with the arm on its back, which then stays folded. Your own navigation can [fetch things too](#fetching-with-your-own-program).
 
 ## Your own gait
 
@@ -304,6 +304,18 @@ built-in gait walks it (`sim/src/own_nav.rs`):
 The [protocol and an example](../bridge/README.md#your-own-navigation-on-legs) are in
 `web/bridge`. The example, `lidar_nav.py`, is about 630 lines of numpy: it matches the walls as Hector
 SLAM does, maps the ground's height, tells people by how their points move, plans with A*, and finds itself on its map after a fall.
+
+### Fetching with your own program
+
+One that takes the task `"fetch"` as well as `"goto"` gets, with the arm on, the clicks on things:
+
+- **It gets** also the place told and the place to bring the thing to, the picture of the hand's depth camera five times a second as points,
+  and the arm's joints, where the hand is and is sent, and how wide the fingers stand open. It is never sent what the thing is, where it really stands, or
+  whether the fingers hold it.
+- **It answers** also with a place for the hand or the five joint angles, and opens or closes the fingers. The hand keeps to a place while the body sways.
+
+The [protocol and a start](../bridge/README.md#fetching-things-on-legs) are in `web/bridge`. The example, `fetch_nav.py`, is about 360 lines of numpy on
+top of `lidar_nav.py`.
 
 ## Evaluate a gait
 
@@ -429,6 +441,42 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 
 In the house there is little between the two. On the field the example falls on the steep sides, as it goes by walls and does not mind a slope: one to improve on. RNE
 fell once, on the bank, and once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 52 of 52 other runs with people.
+
+## Evaluate fetching
+
+Ten tasks in the house with the arm, chosen on the page under **Evaluation**, or
+
+```bash
+node web/legged_sim/bench/run.mjs --fetch --own ws://localhost:8765 --out results.json
+```
+
+It fetches the can, the carton, the block and the jar, two of them also with stairs of 12 cm, two with three people walking around, and
+the can once pushed over with 45 N·s about 8 s after the start. In `nothing` there is nothing at the place. The seed says where the things stand, how far the place told is from them (up to 20 cm
+along x and y each), and where it starts.
+
+- **Success:** the thing stands upright within 20 cm of where it was to go, a second after the program said it was done, and the hand has let go of
+  it. It has 70 s and six times what the straight way there would need, and 20 s more for a push. In `nothing` it has to say that it
+  gives up.
+- **Time** from the click to the end, **distance** of the thing from where it was to go, and the mean **error of its position** are means over the successful
+  runs with a thing.
+
+`--seeds 1,2,3,4,5,6`:
+
+| Task | fetch_nav.py | RNE |
+| --- | --- | --- |
+| can | 6/6 · 61.6 s · 0.02 m · 0.06 m | 6/6 · 62.1 s · 0.05 m · 0.05 m |
+| carton | 6/6 · 57.0 s · 0.02 m · 0.05 m | 6/6 · 57.4 s · 0.04 m · 0.03 m |
+| block | 6/6 · 49.7 s · 0.01 m · 0.05 m | 6/6 · 49.8 s · 0.03 m · 0.03 m |
+| jar | 6/6 · 59.2 s · 0.03 m · 0.06 m | 6/6 · 58.7 s · 0.04 m · 0.05 m |
+| can-12 | 5/6 · 68.8 s · 0.03 m · 0.06 m | 6/6 · 73.8 s · 0.06 m · 0.05 m |
+| block-12 | 6/6 · 55.6 s · 0.02 m · 0.05 m | 6/6 · 58.5 s · 0.04 m · 0.04 m |
+| people-carton | 6/6 · 64.8 s · 0.02 m · 0.06 m | 5/6 · 68.5 s · 0.03 m · 0.04 m |
+| people-jar | 6/6 · 69.7 s · 0.02 m · 0.05 m | 6/6 · 70.6 s · 0.03 m · 0.05 m |
+| pushed-can | 6/6 · 73.1 s · 0.02 m · 0.05 m | 6/6 · 72.0 s · 0.07 m · 0.13 m |
+| nothing | 6/6 · – · – · – | 6/6 · – · – · – |
+| **All** | 59/60 · 62.0 s · 0.03 m · 0.05 m | 59/60 · 63.4 s · 0.05 m · 0.05 m |
+
+There is little between the two. `fetch_nav.py` failed once: the can hung askew in the hand and fell over as it was let go of. RNE brought the carton and walked into someone on the way.
 
 ## Limits
 

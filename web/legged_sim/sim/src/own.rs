@@ -129,7 +129,7 @@ pub struct Array {
     /// Its type.
     pub dtype: &'static str,
     /// Its shape, row by row.
-    pub shape: [usize; 2],
+    pub shape: Vec<usize>,
 }
 
 /// The ground around the feet as the LiDAR has seen it, for your gait: heights at the points of a
@@ -170,7 +170,7 @@ impl GroundGrid {
         let array = Array {
             name: "ground",
             dtype: "<f4",
-            shape: self.shape,
+            shape: self.shape.to_vec(),
         };
         (array, bytes)
     }
