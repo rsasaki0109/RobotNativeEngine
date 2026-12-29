@@ -1,5 +1,5 @@
-//! Off the ball: the robot kicks it away backward, draws its legs up over it,
-//! and lands on both feet.
+//! Off the ball: the robot topples ahead over it, kicks it away backward, draws
+//! its legs up over it, and lands on both feet.
 //!
 //! The top of the ball is as high as the robot's hips are when it stands, so
 //! that no foot reaches the floor while the other is on the ball.
@@ -133,8 +133,12 @@ pub(crate) enum Off {
     /// Both feet stay on the ball. The body was so far ahead of it at first, and
     /// the legs stretch since a time.
     Topple { from_m: f64, since: Option<f64> },
-    /// It is off the ball.
-    Air { jump: Jump, walker: Walker },
+    /// It is off the ball, which rolled so then.
+    Air {
+        jump: Jump,
+        walker: Walker,
+        rolled: Vec3,
+    },
 }
 
 impl Way {
@@ -169,10 +173,20 @@ impl Way {
 }
 
 impl Off {
+    /// Whether the robot has touched the ball since it left it, which rolls on
+    /// by itself.
+    pub(crate) fn touched(&self, ball: &Ball) -> bool {
+        match self {
+            Self::Topple { .. } => false,
+            Self::Air { rolled, .. } => (ball.velocity - *rolled).length() > 0.05,
+        }
+    }
+
     pub(crate) fn air(way: &Way, body: &Body, state: &State, ball: &Ball, t: f64) -> Self {
         Self::Air {
             jump: jump(way, state, ball, t),
             walker: Walker::new(body),
+            rolled: ball.velocity,
         }
     }
 }
@@ -184,6 +198,6 @@ pub(crate) fn leaning(yaw: f64, lean_rad: f64) -> Quat {
 
 /// The way that the search found.
 pub(crate) const FOUND: [f64; Way::COUNT] = [
-    0.503, 0.001, 0.117, 0.058, 0.116, 0.276, 0.177, 0.330, 0.003, 6.386, -2.063, 1.933, -0.338,
-    0.274, 0.040, -0.060, 0.575, 0.136, -0.156, 1.077,
+    0.393, 0.008, 0.108, 0.092, 0.114, 0.334, 0.5, 0.326, 0.061, 5.509, -2.023, 2.048, -0.420,
+    0.320, 0.039, -0.041, 0.584, 0.135, -0.177, 1.137,
 ];

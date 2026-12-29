@@ -1,4 +1,5 @@
-//! Unitree G1 rides a freely rolling ball through gates and stops in a circle.
+//! Unitree G1 rides a freely rolling ball through gates into a circle, and gets
+//! off it.
 //!
 //! ```text
 //! cargo run --release -p g1_ball --example 174_g1_ball
@@ -15,7 +16,8 @@
 //! Only the squeeze of its hands holds the box. It knows where the box is
 //! and how it is turned, but not what it weighs. `--trials COUNT` rides that many ways of random shape and speed with
 //! random shoves, and boxes with `--carry`, from `--seed`, and counts how they
-//! end. `--stand` shoves it on the spot from every side. `--film` writes frames
+//! end. `--stand` shoves it on the spot from every side. `--search ROUNDS` looks
+//! for a better way to get off the ball. `--film` writes frames
 //! to `target/g1-ball/film`, or `target/g1-ball-box/film`, and `--gif` the demo
 //! GIF.
 //!
@@ -129,7 +131,7 @@ struct Report {
     lasts_s: f64,
     fell: bool,
     /// Whether the ball touched a post, or the robot anything with a link other
-    /// than its hands and feet.
+    /// than its hands and feet, or the ball after it got off.
     bumped: bool,
     /// Whether it stood on the floor in the end, and how far from the ball.
     on_floor: bool,
@@ -261,11 +263,13 @@ fn ride(
         }
         let (state, ball, _) = rider.step(&course);
         report.seconds = t;
-        if let Some(Off::Air { jump, .. }) = &rider.off {
+        let room = legs::room(&rider.plant.bodies[0], &state);
+        report.legs_room_m = report.legs_room_m.min(room);
+        if let Some(off @ Off::Air { jump, .. }) = &rider.off {
             if jump.airborne() {
                 report.lasts_s = t + STANDS_S;
             }
-            report.bumped |= bumping(&rider.plant).is_some();
+            report.bumped |= bumping(&rider.plant).is_some() || off.touched(&ball);
             report.fell = state.com.y < DOWN_M;
             report.on_floor = !report.fell && !jump.airborne();
             report.from_ball_m = (state.com - ball.middle).length();
@@ -294,8 +298,6 @@ fn ride(
                 report.lasts_s = go(&mut course, &mut rider, from_s);
             }
         }
-        let room = legs::room(&rider.plant.bodies[0], &state);
-        report.legs_room_m = report.legs_room_m.min(room);
     }
     if let Some(grip) = rider.grip {
         let load = Load::see(&rider.plant, grip.entity, grip.kg);

@@ -20,7 +20,7 @@ const START: [(f64, f64, f64); Way::COUNT] = [
     (0.04, 0.0, 0.2),
     (0.04, 0.06, 0.3),
     (0.4, 0.0, 2.0),
-    (0.3, -0.2, 1.5),
+    (0.3, 0.0, 1.5),
     (0.12, -0.3, 0.9),
     (0.15, -0.6, 0.6),
     (2.0, -2.0, 12.0),
@@ -53,7 +53,7 @@ fn judge(way: Way, late_s: f64, shove_n: Vec3) -> (f64, String) {
     let mut rider = Rider::new(&[], 1.0, None);
     let mut course = Course::spot(GOES_S);
     rider.leaves = Some((course.leave(GOES_S, way.rides_m_s) + late_s, way));
-    let mut left_s = None;
+    let (mut left_s, mut touched) = (None, false);
     let (mut lowest, mut leaned) = (1.0_f64, 0.0_f64);
     let (mut hits, mut far) = (0.0, 0.0_f64);
     loop {
@@ -83,6 +83,7 @@ fn judge(way: Way, late_s: f64, shove_n: Vec3) -> (f64, String) {
         }
         if let Some(Off::Air { jump, .. }) = &rider.off {
             left_s.get_or_insert(t);
+            touched |= rider.off.as_ref().is_some_and(|off| off.touched(&ball));
             lowest = lowest.min(state.com.y);
             leaned = leaned.max(up.angle_between(Vec3::Y));
             let near = soles(body, &state).map(|sole| (sole - ball.middle).length() - RADIUS_M);
@@ -98,11 +99,12 @@ fn judge(way: Way, late_s: f64, shove_n: Vec3) -> (f64, String) {
                     + 30.0 * (0.42 - lowest).max(0.0)
                     + 6.0 * (leaned - 0.6).max(0.0)
                     + 20.0 * hits
+                    + if touched { 10.0 } else { 0.0 }
                     + 10.0 * (ball.velocity.x + 0.3).max(0.0)
                     + since;
                 return (
                     cost,
-                    format!("stood after {since:.2} s: low {lowest:.2} lean {leaned:.2} hits {hits:.3} askew {askew:.2} v {still:.2}, ball {:.2} m off at {:.2} m/s", (ball.middle - state.com).x, ball.velocity.x),
+                    format!("stood after {since:.2} s: low {lowest:.2} lean {leaned:.2} touched {touched} askew {askew:.2} v {still:.2}, ball {:.2} m off at {:.2} m/s", (ball.middle - state.com).x, ball.velocity.x),
                 );
             }
         }
