@@ -333,15 +333,59 @@ fn trials(seed: u64, count: usize, carries: bool) -> Vec<Report> {
     })
 }
 
+/// Where a shove comes from, and which way it goes if the robot faces along +x.
+const SIDES: [(&str, Vec3); 4] = [
+    ("from behind", Vec3::X),
+    ("from the front", Vec3::NEG_X),
+    ("from its left", Vec3::Z),
+    ("from its right", Vec3::NEG_Z),
+];
+
+/// Shoves a robot from every side while it goes up to the box, takes it, and
+/// leaves with it, and while it sets it down and leaves, and tells how often the
+/// box stands where it should in the end.
+fn table_shoves(newton: f64) {
+    const MOMENTS: usize = 6;
+    // A short way, as nothing happens on it.
+    let course = SHOWN.fetched(Course::new(RIDES_FROM_S, 1.0, 0.0, 0.4));
+    let phases = [
+        ("taking it", course.there_s() - 0.5, 5.5),
+        ("setting it down", course.end_s, 6.0),
+    ];
+    let count = phases.len() * SIDES.len() * MOMENTS;
+    let reports = every(count, |k| {
+        let (_, from_s, seconds) = phases[k / MOMENTS / SIDES.len()];
+        let at_s = from_s + seconds * (k % MOMENTS) as f64 / MOMENTS as f64;
+        let facing = Quat::from_rotation_y(course.at(at_s).yaw);
+        let force_n = facing * SIDES[k / MOMENTS % SIDES.len()].1 * newton;
+        let report = ride(&course, &[Shove { at_s, force_n }], Some(SHOWN), None);
+        (at_s, report)
+    });
+    for (k, reports) in reports.chunks(MOMENTS).enumerate() {
+        let (phase, side) = (phases[k / SIDES.len()].0, SIDES[k % SIDES.len()].0);
+        let good = |report: &Report| !report.fell && !report.bumped && report.box_off_m < 0.1;
+        let (good, bad): (Vec<_>, Vec<_>) = reports.iter().partition(|(_, report)| good(report));
+        let off = good.iter().map(|(_, report)| report.box_off_m);
+        println!(
+            "{newton:.0} N {side} while {phase}: {} of {MOMENTS}, at most {:.0} mm off",
+            good.len(),
+            1000.0 * off.fold(0.0, f64::max),
+        );
+        for (at_s, report) in bad {
+            println!(
+                "    not at {at_s:.1} s: {:.1} s, fell {}, bumped {}, box {:.0} mm off",
+                report.seconds,
+                report.fell,
+                report.bumped,
+                1000.0 * report.box_off_m,
+            );
+        }
+    }
+}
+
 /// Shoves a robot that steps on the spot, from every side at several moments of
 /// its steps, and tells how often it stays on the ball.
 fn stand_shoves(newtons: &[f64]) {
-    const SIDES: [(&str, Vec3); 4] = [
-        ("from behind", Vec3::X),
-        ("from the front", Vec3::NEG_X),
-        ("from its left", Vec3::Z),
-        ("from its right", Vec3::NEG_Z),
-    ];
     const MOMENTS: usize = 8;
     let count = newtons.len() * SIDES.len() * MOMENTS;
     let reports = every(count, |k| {
@@ -387,6 +431,10 @@ fn main() -> ExitCode {
     }
     if flag("--stand") {
         stand_shoves(&[30.0, 40.0, 50.0, 60.0]);
+        return ExitCode::SUCCESS;
+    }
+    if let Some(newton) = number("--handle") {
+        table_shoves(newton as f64);
         return ExitCode::SUCCESS;
     }
     let (course, shoves) = shown(carries);
