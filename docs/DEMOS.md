@@ -45,12 +45,14 @@ for tyre slip see the race above.
 turning bars. Twenty times a second each pilot flies 297 candidate offsets and
 speeds ahead with its drone's own limits, against the predicted hazards and
 rivals, and takes the clearest one that still goes through the gate. All 99
-gate crossings are inside the opening, no prop came closer than 0.43 m to a
-ball, a bar or what holds them, and the closest two drones came was 0.66 m
+gate crossings are inside the opening, no prop came closer than 0.58 m to a
+ball, a bar or what holds them, and the closest two drones came was 0.78 m
 between centres. A pursuit start sends the slowest off first; all six pairs
-change places and the fastest wins. The model limits a drone's acceleration but
-not its thrust: in 7 % of the time steps one dives faster than it could fall, by up
-to 2.1 g, which no real one with its propellers on top can.
+change places and the fastest wins. The propellers only push, along the
+drone's own up axis, and never less than a tenth of its weight, so it leans to turn
+and cannot dive faster than it would fall. What is simplified: there is no air
+drag, thrust and lean follow the pilot together within 0.05 s, and the pilots know
+where everything is.
 [source](../examples/129_uav_race/main.rs)*
 
 ## Navigation, SLAM, and multi-robot

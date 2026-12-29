@@ -1167,16 +1167,17 @@ impl AckermannDrive {
 ///
 /// The controller uses the entity's [`rne_world::Transform3`] as the aircraft
 /// pose in a Y-up world. Position targets are converted into bounded velocity
-/// and acceleration commands. Horizontal acceleration tilts the rendered body,
-/// while climb speed, yaw rate, and total acceleration remain independently
-/// limited. Invalid configurations are ignored transactionally by
-/// [`crate::multirotor_flight`].
+/// and acceleration commands. Its rotors only push, along the body's up axis:
+/// the body tilts to where the thrust points, and never falls faster than
+/// freely. There is no air drag. Invalid configurations are ignored
+/// transactionally by [`crate::multirotor_flight`].
 #[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MultirotorFlight {
-    /// Maximum horizontal speed in meters per second.
+    /// Maximum horizontal speed asked for in meters per second. While the thrust
+    /// still lags, the speed can exceed it a little.
     pub max_horizontal_speed_m_s: f64,
-    /// Maximum absolute climb or descent speed in meters per second.
+    /// Maximum absolute climb or descent speed asked for in meters per second.
     pub max_climb_speed_m_s: f64,
     /// Maximum translational acceleration magnitude in meters per second squared.
     pub max_acceleration_m_s2: f64,
@@ -1188,7 +1189,7 @@ pub struct MultirotorFlight {
     pub position_gain_s_inv: f64,
     /// Velocity-error gain in inverse seconds.
     pub velocity_gain_s_inv: f64,
-    /// First-order rendered-attitude response time in seconds.
+    /// First-order response time of the thrust and with it the attitude in seconds.
     pub attitude_response_s: f64,
     /// Current world-space velocity in meters per second.
     pub velocity_m_s: Vec3,
@@ -1222,7 +1223,60 @@ impl Default for MultirotorFlight {
     }
 }
 
+/// Gravity that a multirotor's thrust has to carry.
+pub(crate) const GRAVITY_M_S2: f64 = 9.81;
+/// What a multirotor's rotors push at least, as a share of its weight.
+const IDLE_THRUST: f64 = 0.1;
+
 impl MultirotorFlight {
+    /// How fast the thrust and gravity can accelerate the aircraft towards a unit
+    /// direction at most.
+    pub fn most_acceleration_m_s2(&self, direction: Vec3) -> f64 {
+        let slope = self.max_tilt_rad.tan();
+        let mut most = self.max_acceleration_m_s2;
+        if direction.y < 0.0 {
+            most = most.min((1.0 - IDLE_THRUST) * GRAVITY_M_S2 / -direction.y);
+        }
+        let leans = direction.x.hypot(direction.z) - direction.y * slope;
+        if leans > 0.0 {
+            most = most.min(GRAVITY_M_S2 * slope / leans);
+        }
+        most
+    }
+
+    /// The acceleration a time step after the current one of an aircraft at a
+    /// position that heads for its target.
+    ///
+    /// What it is to be is bounded by [`Self::max_acceleration_m_s2`], by what
+    /// idling rotors leave of gravity, and by [`Self::max_tilt_rad`] of the thrust.
+    /// The thrust follows with [`Self::attitude_response_s`].
+    pub fn next_acceleration_m_s2(&self, position_m: Vec3, dt_s: f64) -> Vec3 {
+        let level = |v: Vec3, most: f64| {
+            let share = (most / v.x.hypot(v.z).max(f64::MIN_POSITIVE)).min(1.0);
+            Vec3::new(v.x * share, v.y, v.z * share)
+        };
+        let mut velocity_m_s = level(
+            (self.target_position_m - position_m) * self.position_gain_s_inv,
+            self.max_horizontal_speed_m_s,
+        );
+        velocity_m_s.y = velocity_m_s
+            .y
+            .clamp(-self.max_climb_speed_m_s, self.max_climb_speed_m_s);
+        let mut wanted_m_s2 = ((velocity_m_s - self.velocity_m_s) * self.velocity_gain_s_inv)
+            .clamp_length_max(self.max_acceleration_m_s2);
+        wanted_m_s2.y = wanted_m_s2.y.max((IDLE_THRUST - 1.0) * GRAVITY_M_S2);
+        let level_m_s2 = (wanted_m_s2.y + GRAVITY_M_S2) * self.max_tilt_rad.tan();
+        wanted_m_s2 = level(wanted_m_s2, level_m_s2);
+        // Every bound holds for all that is between two accelerations within it.
+        let follows = if self.attitude_response_s == 0.0 {
+            1.0
+        } else {
+            1.0 - (-dt_s / self.attitude_response_s).exp()
+        };
+        self.commanded_acceleration_m_s2
+            + (wanted_m_s2 - self.commanded_acceleration_m_s2) * follows
+    }
+
     /// Returns whether every limit, gain, command, and state value is finite and valid.
     pub fn is_valid(&self) -> bool {
         [

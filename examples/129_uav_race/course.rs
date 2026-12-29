@@ -28,6 +28,8 @@ pub(crate) struct Course {
     /// Unit vector perpendicular to both, pointing up-ish.
     pub(crate) up: Vec<Vec3>,
     pub(crate) curvature: Vec<f64>,
+    /// Unit vector to the inside of the path's bend.
+    inside: Vec<Vec3>,
     /// Path sample nearest each gate.
     pub(crate) gate_index: Vec<usize>,
 }
@@ -63,6 +65,9 @@ impl Course {
                 2.0 * (b - a).cross(c - b).length() / (ab * bc * ca).max(1e-12)
             })
             .collect();
+        let inside = (0..n)
+            .map(|i| (tangent[(i + 10) % n] - tangent[(i + n - 10) % n]).normalize_or_zero())
+            .collect();
         let gate_index = control
             .iter()
             .map(|gate| {
@@ -81,6 +86,7 @@ impl Course {
             left,
             up,
             curvature,
+            inside,
             gate_index,
         }
     }
@@ -113,21 +119,23 @@ impl Course {
     }
 
     /// The fastest speed at each sample for a drone that can turn at
-    /// `lateral_m_s2` and speed up or slow down at `longitudinal_m_s2`.
+    /// `lateral_m_s2` towards a direction and speed up or slow down at `longitudinal_m_s2`.
     pub(crate) fn speed_profile(
         &self,
-        lateral_m_s2: f64,
+        lateral_m_s2: impl Fn(Vec3) -> f64,
         longitudinal_m_s2: f64,
         top_m_s: f64,
     ) -> Vec<f64> {
         let n = self.len();
+        let lateral_m_s2: Vec<f64> = self.inside.iter().map(|to| lateral_m_s2(*to)).collect();
         let mut speed: Vec<f64> = self
             .curvature
             .iter()
-            .map(|kappa| (lateral_m_s2 / kappa.max(1e-6)).sqrt().min(top_m_s))
+            .zip(&lateral_m_s2)
+            .map(|(kappa, lateral)| (lateral / kappa.max(1e-6)).sqrt().min(top_m_s))
             .collect();
         let remaining = |v: f64, i: usize| {
-            let used = (v * v * self.curvature[i] / lateral_m_s2).min(1.0);
+            let used = (v * v * self.curvature[i] / lateral_m_s2[i]).min(1.0);
             (1.0 - used * used).max(0.0).sqrt()
         };
         for _ in 0..2 {
