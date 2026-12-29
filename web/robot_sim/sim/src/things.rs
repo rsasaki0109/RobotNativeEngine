@@ -336,6 +336,9 @@ impl Thing {
                 })
                 .collect(),
         );
+        if matches!(form, Form::Cylinder(..) | Form::Bottle(..)) {
+            physics.slow_rolling(body);
+        }
         Item {
             name: self.name.to_string(),
             body,
