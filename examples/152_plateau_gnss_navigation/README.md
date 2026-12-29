@@ -2484,6 +2484,21 @@ does, gain by gain, with errors that last (`rne_slam::LastingErrors`): 0.3 m of 
 of the estimate's error kept by each match. Only the claim changes, not the way the robot
 goes; its own decisions (when to stop, which match to take) still use the filter's.
 
+The time outside the ellipse, before and after:
+
+| | RMSE | Claimed (before, after) | Outside (before, after) |
+|------|------|------|------|
+| Replay, Shibuya | 0.34 m | 0.30, 0.47 m | 1, 0 % |
+| Replay, Nishi-Shinjuku, hardly any RTK | 0.62 m | 0.36, 0.60 m | 9, 0 % |
+| Run, Shibuya, draw 1, one pass learnt | 0.31 m | - , 0.35 m | 1, 0 % |
+| Run, Shibuya, draw 2, one pass learnt | 0.39 m | - , 0.35 m | 4, 0 % |
+| Run, Nishi-Shinjuku, draw 1, one pass learnt | 0.26 m | - , 0.34 m | 4, 0 % |
+
+The RMSE is the same before and after in each. The two replays are of passes the errors
+above were chosen on; the three runs are not. Not run yet with it: Central Park, and any
+whole run without a learnt map or with four passes. The shares outside in the other tables
+of `--realistic` are from before.
+
 ### Shadow matching on the drive (`--shadow-matching`)
 
 Which satellites a street hides depends on where across it the antenna
