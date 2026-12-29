@@ -19,10 +19,11 @@ const STANCE_M: f64 = 0.24;
 pub(crate) struct Way {
     /// How fast it rides ahead before.
     pub(crate) rides_m_s: f64,
-    /// How fast the ball rolls back while the robot topples ahead over it, for
-    /// how long, and how much lower it is meanwhile.
-    pub(crate) back_m_s: f64,
-    pub(crate) topples_s: f64,
+    /// How far the feet are ahead of the line from the foot of the ball to the
+    /// body as the robot topples, how far ahead of the ball the body is when it
+    /// has toppled, and how much lower it is meanwhile.
+    pub(crate) before_m: f64,
+    pub(crate) topples_m: f64,
     pub(crate) deep_m: f64,
     /// How long the legs then stretch, and how fast the body goes up in the end.
     pub(crate) stretch_s: f64,
@@ -54,12 +55,12 @@ impl Way {
     pub(crate) const COUNT: usize = 19;
 
     pub(crate) const fn from_array(v: [f64; Self::COUNT]) -> Self {
-        let [rides_m_s, back_m_s, topples_s, deep_m, stretch_s, up_m_s, lean_rad, leaves_rad, straightens_rad_s, hip_rad, knee_rad, ankle_rad, tuck, clear_m, reach_m, landing_m, give_m, arm_rad, landing_arm_rad] =
+        let [rides_m_s, before_m, topples_m, deep_m, stretch_s, up_m_s, lean_rad, leaves_rad, straightens_rad_s, hip_rad, knee_rad, ankle_rad, tuck, clear_m, reach_m, landing_m, give_m, arm_rad, landing_arm_rad] =
             v;
         Self {
             rides_m_s,
-            back_m_s,
-            topples_s,
+            before_m,
+            topples_m,
             deep_m,
             stretch_s,
             up_m_s,
@@ -124,31 +125,20 @@ pub(crate) fn jump(way: &Way, state: &State, ball: &Ball, t: f64) -> Jump {
 /// What the robot is doing to get off.
 #[allow(clippy::large_enum_variant)] // One of these exists at a time.
 pub(crate) enum Off {
-    /// Both feet stay on the ball since a time.
-    Topple { since: f64 },
+    /// Both feet stay on the ball. The body was so far ahead of it at first, and
+    /// the legs stretch since a time.
+    Topple { from_m: f64, since: Option<f64> },
     /// It is off the ball.
     Air { jump: Jump, walker: Walker },
 }
 
 impl Way {
-    /// Pitch of the trunk and its rate, so long after it began to topple.
+    /// Pitch of the trunk and its rate, so long after the legs began to stretch.
     pub(crate) fn lean(&self, into: f64) -> (f64, f64) {
-        let stretching = into - self.topples_s;
         let still = Vec3::ZERO;
-        let (from, to, rate, seconds, at) = if stretching < 0.0 {
-            (0.0, self.lean_rad, 0.0, self.topples_s, into)
-        } else {
-            let rate = -self.straightens_rad_s;
-            (
-                self.lean_rad,
-                self.leaves_rad,
-                rate,
-                self.stretch_s,
-                stretching,
-            )
-        };
-        let (from, to, rate) = (Vec3::X * from, Vec3::X * to, Vec3::X * rate);
-        let (lean, leaning, _) = quintic(from, still, to, rate, still, seconds, at);
+        let (from, to) = (Vec3::X * self.lean_rad, Vec3::X * self.leaves_rad);
+        let rate = Vec3::X * -self.straightens_rad_s;
+        let (lean, leaning, _) = quintic(from, still, to, rate, still, self.stretch_s, into);
         (lean.x, leaning.x)
     }
 }
@@ -169,6 +159,6 @@ pub(crate) fn leaning(yaw: f64, lean_rad: f64) -> Quat {
 
 /// The way that the search found.
 pub(crate) const FOUND: [f64; Way::COUNT] = [
-    0.667, -0.05, 0.255, 0.010, 0.150, 0.460, 0.290, -0.110, 7.500, -1.620, 1.760, -0.370, 0.350,
-    0.025, -0.010, 0.597, 0.145, -0.290, 0.270,
+    0.6, 0.0, 0.13, 0.0, 0.14, 0.45, 0.25, 0.0, 7.5, -1.7, 1.7, -0.3, 0.3, 0.05, -0.01, 0.62, 0.13,
+    -0.3, 0.4,
 ];

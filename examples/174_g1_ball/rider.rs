@@ -62,7 +62,9 @@ const SINKS_M_S: f64 = 0.2;
 /// the most of it.
 const LEARNS_S_INV: f64 = 1.18;
 const LEARNED_M_S2: f64 = 1.7;
-/// How fast the ball is stopped to topple over it.
+/// How fast the feet come back to where they bear the body, and the ball to the
+/// speed for it.
+const RETURNS_S_INV: f64 = 8.0;
 const STOPS_S_INV: f64 = 15.0;
 /// How a standing foot is kept from sliding on the ball, and on it.
 const SLIDING_S_INV: f64 = 40.0;
@@ -333,7 +335,10 @@ impl Rider {
         let swing = self.gait.at(t, touching);
         if swing.is_none() && touching == [true; 2] {
             if self.leaves.is_some_and(|(from_s, _)| t > from_s) {
-                self.off = Some(Off::Topple { since: t });
+                self.off = Some(Off::Topple {
+                    from_m: course.at(t).ahead(state.com - ball.middle),
+                    since: None,
+                });
             }
         }
         if let Some(before) = self.before {
@@ -394,35 +399,52 @@ impl Rider {
         t: f64,
     ) -> Option<Vec<f64>> {
         let (_, way) = self.leaves?;
-        if let Some(Off::Topple { since }) = self.off {
-            if t - since > way.topples_s + way.stretch_s {
+        if let Some(Off::Topple {
+            since: Some(at), ..
+        }) = self.off
+        {
+            if t - at > way.stretch_s {
                 let body = &self.plant.bodies[0];
                 self.off = Some(Off::air(&way, body, state, ball, t));
             }
         }
+        let feet = soles(&self.plant.bodies[0], state);
         match self.off.as_mut()? {
-            Off::Topple { since } => {
-                let yaw = course.at(t).yaw;
-                let ahead = Quat::from_rotation_y(yaw) * Vec3::X;
-                let into = t - *since;
-                let stretching = into - way.topples_s;
-                let up = if stretching < 0.0 {
-                    let high = ball.middle.y + RADIUS_M + TALL_M - way.deep_m - state.com.y;
-                    100.0 * high - 20.0 * state.com_velocity.y
-                } else {
+            Off::Topple { from_m, since } => {
+                let goal = course.at(t);
+                let ahead = Quat::from_rotation_y(goal.yaw) * Vec3::X;
+                let over = state.com - ball.middle;
+                let gone_m = goal.ahead(over);
+                if gone_m > way.topples_m {
+                    since.get_or_insert(t);
+                }
+                let (up, lean) = if let Some(at) = *since {
                     // Faster by as much each moment that it is in time.
-                    let left = (way.stretch_s - stretching).max(0.03);
-                    (way.up_m_s - state.com_velocity.y) / left
+                    let left = (way.stretch_s - (t - at)).max(0.03);
+                    ((way.up_m_s - state.com_velocity.y) / left, way.lean(t - at))
+                } else {
+                    let high = ball.middle.y + RADIUS_M + TALL_M - way.deep_m - state.com.y;
+                    let part = (gone_m - *from_m) / (way.topples_m - *from_m).max(0.01);
+                    let part = part.clamp(0.0, 1.0);
+                    let lean = way.lean_rad * part * part * (3.0 - 2.0 * part);
+                    (100.0 * high - 20.0 * state.com_velocity.y, (lean, 0.0))
                 };
-                let to_stop = -ahead * way.back_m_s - ball.velocity;
+                // The feet bear the body without turning it while they are on
+                // the line from the foot of the ball to it. They go ahead over
+                // the ball as fast as it rolls.
+                let part = 2.0 * RADIUS_M / state.com.y;
+                let middle = (feet[0] + feet[1]) * 0.5 - ball.middle;
+                let astray = middle - over * part - ahead * way.before_m;
+                let follows = (state.com_velocity - ball.velocity) * part;
+                let faster = follows - astray * RETURNS_S_INV - ball.velocity;
                 let act = Act {
-                    roll: Vec3::new(to_stop.x, 0.0, to_stop.z) * STOPS_S_INV,
-                    yaw,
+                    roll: Vec3::new(faster.x, 0.0, faster.z) * STOPS_S_INV,
+                    yaw: goal.yaw,
                     turning: 0.0,
-                    landing: on_ball(Vec3::ZERO, Vec3::Y, yaw),
+                    landing: on_ball(Vec3::ZERO, Vec3::Y, goal.yaw),
                     swing: None,
                     loads: [1.0; 2],
-                    leaves: Some((up, way.lean(into))),
+                    leaves: Some((up, lean)),
                 };
                 Some(self.torque(state, ball, &act))
             }

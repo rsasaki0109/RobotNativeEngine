@@ -15,8 +15,8 @@ use rne_math::Vec3;
 /// Spread of each number in [`Way`], and its range.
 const START: [(f64, f64, f64); Way::COUNT] = [
     (0.15, 0.0, 0.9),
-    (0.15, -0.3, 0.8),
-    (0.08, 0.05, 1.0),
+    (0.02, -0.1, 0.1),
+    (0.03, 0.05, 0.25),
     (0.04, 0.0, 0.2),
     (0.04, 0.06, 0.3),
     (0.4, 0.0, 2.0),
@@ -36,7 +36,7 @@ const START: [(f64, f64, f64); Way::COUNT] = [
 ];
 
 /// How much later than the first it leaves, and how hard it is shoved before.
-const CASES: [(f64, f64); 3] = [(0.0, 0.0), (STEP_S, 20.0), (0.0, -20.0)];
+const CASES: [(f64, f64); 4] = [(0.0, 0.0), (STEP_S, 20.0), (0.08, -20.0), (0.24, 0.0)];
 
 /// Cost of getting off in a way, a little later or sooner in its steps and after
 /// a shove to the side, and what happened.
@@ -125,18 +125,16 @@ pub(crate) fn run(rounds: usize) {
             .collect();
         let judged = every(CROWD, |k| {
             let way = Way::from_array(crowd[k]);
-            // The worst of either foot landing last, and of shoves.
-            let mut worst = (0.0, String::new());
-            for (k, (late_s, shove_n)) in CASES.into_iter().enumerate() {
-                let next = judge(way, late_s, shove_n);
-                if next.0 > 50.0 {
-                    return (next.0 + 50.0 * (CASES.len() - k) as f64, next.1);
-                }
-                if next.0 > worst.0 {
-                    worst = next;
-                }
-            }
-            worst
+            // Every case counts, whether the others go well or not.
+            let cases = CASES.map(|(late_s, shove_n)| judge(way, late_s, shove_n));
+            let sum: f64 = cases.iter().map(|case| case.0).sum();
+            let stood = cases.iter().filter(|case| case.0 < 50.0).count();
+            let worst = cases.into_iter().max_by(|a, b| a.0.total_cmp(&b.0));
+            let worst = worst.expect("a case").1;
+            (
+                sum / CASES.len() as f64,
+                format!("{stood} stood, worst: {worst}"),
+            )
         });
         let mut order: Vec<usize> = (0..CROWD).collect();
         order.sort_by(|a, b| judged[*a].0.total_cmp(&judged[*b].0));
@@ -151,7 +149,7 @@ pub(crate) fn run(rounds: usize) {
             mean[i] = middle;
             spread[i] = 0.3 * spread[i] + 0.7 * width.max(0.1 * START[i].0);
         }
-        let stood = judged.iter().filter(|c| c.0 < 50.0).count();
+        let stood = judged.iter().filter(|c| c.1.starts_with("4")).count();
         println!(
             "round {round}: {stood}/{CROWD} stood; best {:.2} {}",
             judged[top].0, judged[top].1

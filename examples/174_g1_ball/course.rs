@@ -57,6 +57,13 @@ pub(crate) struct Course {
     lengths_m: Vec<f64>,
 }
 
+impl Goal {
+    /// How far something is ahead, the way that it faces.
+    pub(crate) fn ahead(&self, way: Vec3) -> f64 {
+        way.dot(Quat::from_rotation_y(self.yaw) * Vec3::X)
+    }
+}
+
 impl Course {
     /// A course that ends `far_m` ahead, winds by `aside_m` to each side, first
     /// to the right if that is positive, and is ridden at up to `speed_m_s`.
