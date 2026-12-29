@@ -17,9 +17,11 @@
 //!   metres along it at the start), steps aside for the robot and catches up.
 //!
 //! Walkers detour round the scene's obstacle boxes, slow down and step aside
-//! for the robot when it is close ahead of them, and slow down behind each
-//! other. Paths are straight between targets, turned smoothly. Seeded, so an
-//! episode repeats exactly.
+//! for the robot when it is close ahead of them, and walk round each other:
+//! nobody stands or walks through anybody else (`BODY_M` between their
+//! middles). A visitor whose way or place is taken stops beside it. Paths are
+//! straight between targets, turned smoothly. Seeded, so an episode repeats
+//! exactly.
 //!
 //! ```toml
 //! area = [-4.2, -5.8, 0.2, -1.8]          # optional: keep walkers inside
@@ -67,6 +69,15 @@ const STANDING_PHASE_OF_12: usize = 1;
 const ROBOT_CLEAR_M: f64 = 0.5;
 /// A guest closer than this to the robot steps back from it.
 const GUEST_ROOM_M: f64 = 0.6;
+/// Two people's middles never come closer than this (m): shoulder to shoulder
+/// in a packed room.
+const BODY_M: f64 = 0.4;
+/// How far ahead a walker looks for a way between the others (m).
+const LOOK_AHEAD_M: f64 = 0.7;
+/// The most the crowd moves anybody (m/s), their own step included.
+const SHOVE_M_S: f64 = 2.0;
+/// A visitor that gets nowhere for this long (s) stops where it is.
+const STALLED_S: f64 = 1.5;
 /// Followers walk this far to their leader's left.
 const BESIDE_M: f64 = 0.7;
 /// Commuters pause at a portal this long (s).
@@ -226,6 +237,8 @@ struct Agent {
     heading: f64,
     pace: f64,
     walked: f64,
+    /// How long it has wanted to walk but got nowhere (s).
+    stalled_s: f64,
     t_s: f64,
     activity: Activity,
     /// Remaining waypoints to the next stop.
@@ -298,6 +311,8 @@ pub(crate) struct SceneWalkers {
     agents: Vec<Agent>,
     guests: Vec<GuestSpot>,
     marches: Vec<March>,
+    /// The frame everyone was last moved to.
+    moved_to_s: Option<f64>,
 }
 
 #[cfg(test)]
@@ -370,6 +385,7 @@ impl SceneWalkers {
             agents: Vec::new(),
             guests,
             marches,
+            moved_to_s: None,
         };
         for (i, role) in roles.into_iter().enumerate() {
             let mut agent = walkers.spawn(i, role);
@@ -437,6 +453,7 @@ impl SceneWalkers {
             heading: 0.0,
             pace,
             walked: 0.0,
+            stalled_s: 0.0,
             t_s: 0.0,
             activity: Activity::Walking,
             path: Vec::new(),
@@ -552,19 +569,180 @@ impl SceneWalkers {
         }
     }
 
+    /// The heading nearest to `want` in which walker `i` at `from` gets
+    /// `reach` metres without walking into anybody (`except`: its leader).
+    fn way_between(
+        &self,
+        i: usize,
+        from: (f64, f64),
+        want: f64,
+        reach: f64,
+        except: Option<usize>,
+    ) -> Option<f64> {
+        let free = |heading: f64| {
+            let (ux, uz) = (heading.cos(), heading.sin());
+            self.agents.iter().enumerate().all(|(j, other)| {
+                if j == i || except == Some(j) {
+                    return true;
+                }
+                let (ox, oz) = (other.x - from.0, other.z - from.1);
+                let along = ox * ux + oz * uz;
+                if along <= 0.0 {
+                    return true;
+                }
+                let s = along.min(reach);
+                (ox - ux * s).hypot(oz - uz * s) >= BODY_M
+            })
+        };
+        // Everyone tries their left first, so two who meet pass each other.
+        (0..=8)
+            .flat_map(|k| [0.2 * f64::from(k), -0.2 * f64::from(k)])
+            .map(|offset| want + offset)
+            .find(|&heading| free(heading))
+    }
+
+    /// Moves people out of each other: `before` is where they were the frame
+    /// before, `dt` ago (`None`: the first frame, anywhere goes).
+    fn separate(&mut self, before: &[(f64, f64)], robot: (f64, f64), dt: Option<f64>) {
+        let n = self.agents.len();
+        let mut at: Vec<(f64, f64)> = self.agents.iter().map(|a| (a.x, a.z)).collect();
+        // People standing in a circle give way less than those walking by.
+        let give: Vec<f64> = self
+            .agents
+            .iter()
+            .map(|a| {
+                if matches!(a.role, Role::Guest(_)) {
+                    0.3
+                } else {
+                    1.0
+                }
+            })
+            .collect();
+        // The crowd does not push anybody closer to the robot.
+        let robot_room: Vec<f64> = at
+            .iter()
+            .map(|p| match dt {
+                Some(_) => ROBOT_CLEAR_M.min((p.0 - robot.0).hypot(p.1 - robot.1)),
+                None => ROBOT_CLEAR_M,
+            })
+            .collect();
+        let in_a_box = |p: (f64, f64)| {
+            self.scene.obstacle.iter().any(|o| {
+                let [x0, z0, x1, z1] = o.bounds;
+                p.0 > x0 && p.0 < x1 && p.1 > z0 && p.1 < z1
+            })
+        };
+        for _ in 0..if dt.is_some() { 60 } else { 1000 } {
+            let mut moved = false;
+            for i in 0..n {
+                for j in i + 1..n {
+                    let (dx, dz) = (at[j].0 - at[i].0, at[j].1 - at[i].1);
+                    let d = dx.hypot(dz);
+                    if d >= BODY_M {
+                        continue;
+                    }
+                    let (ux, uz) = if d > 1e-6 {
+                        (dx / d, dz / d)
+                    } else {
+                        // On the very same spot: any direction, but a fixed one.
+                        let angle = 2.4 * (i * n + j) as f64;
+                        (angle.cos(), angle.sin())
+                    };
+                    // A little over, or a packed crowd never settles.
+                    let push = (BODY_M - d + 1e-4) / (give[i] + give[j]);
+                    at[i].0 -= ux * push * give[i];
+                    at[i].1 -= uz * push * give[i];
+                    at[j].0 += ux * push * give[j];
+                    at[j].1 += uz * push * give[j];
+                    moved = true;
+                }
+            }
+            for i in 0..n {
+                let (dx, dz) = (at[i].0 - robot.0, at[i].1 - robot.1);
+                let d = dx.hypot(dz);
+                if d < robot_room[i] && d > 1e-6 {
+                    let k = robot_room[i] / d;
+                    at[i] = (robot.0 + dx * k, robot.1 + dz * k);
+                }
+                if let Some(dt) = dt {
+                    let (dx, dz) = (at[i].0 - before[i].0, at[i].1 - before[i].1);
+                    let d = dx.hypot(dz);
+                    if d > SHOVE_M_S * dt {
+                        let k = SHOVE_M_S * dt / d;
+                        at[i] = (before[i].0 + dx * k, before[i].1 + dz * k);
+                    }
+                }
+                at[i] = self.clamp(at[i].0, at[i].1);
+                if in_a_box(at[i]) && !in_a_box(before[i]) {
+                    at[i] = before[i];
+                }
+            }
+            if !moved {
+                break;
+            }
+        }
+        for (agent, p) in self.agents.iter_mut().zip(at) {
+            (agent.x, agent.z) = p;
+        }
+    }
+
+    /// Moves everyone to `t_s`: each takes a step, then nobody is left
+    /// standing in anybody else.
+    fn advance(&mut self, t_s: f64, robot: (f64, f64)) {
+        if self.moved_to_s.is_none() {
+            let start: Vec<(f64, f64)> = self.agents.iter().map(|a| (a.x, a.z)).collect();
+            self.separate(&start, robot, None);
+        }
+        let before: Vec<(f64, f64)> = self.agents.iter().map(|a| (a.x, a.z)).collect();
+        let dt = (t_s - self.moved_to_s.unwrap_or(0.0)).max(0.0);
+        self.moved_to_s = Some(t_s);
+        for i in 0..self.agents.len() {
+            self.step(i, t_s, robot);
+        }
+        self.separate(&before, robot, Some(dt));
+        for (agent, from) in self.agents.iter_mut().zip(before) {
+            let gone = (agent.x - from.0).hypot(agent.z - from.1);
+            agent.walked += gone;
+            let nowhere = agent.activity == Activity::Walking && gone < 0.15 * dt;
+            agent.stalled_s = if nowhere { agent.stalled_s + dt } else { 0.0 };
+        }
+    }
+
     /// Walker `i` at `t_s`, for a robot at `(base_x, base_z)`: its pose
-    /// (RNE world, y up), gait phase out of `phases`, and whether it stands.
-    /// Call for every walker once per frame, in time order.
-    #[allow(clippy::too_many_lines)]
+    /// (RNE world, y up) and gait phase out of `phases`. The first call with a
+    /// new `t_s` moves everyone; call in time order.
     pub(crate) fn state(
         &mut self,
         i: usize,
         t_s: f64,
-        (base_x, base_z): (f64, f64),
+        robot: (f64, f64),
         scale: f64,
         stride: f64,
         phases: usize,
     ) -> (Transform3, usize) {
+        if self.moved_to_s != Some(t_s) {
+            self.advance(t_s, robot);
+        }
+        let agent = &self.agents[i];
+        let yaw = (-agent.heading.sin()).atan2(agent.heading.cos());
+        let z_up_to_y_up = Quat::from_rotation_x(-std::f64::consts::FRAC_PI_2);
+        let pose = Transform3 {
+            translation: Vec3::new(agent.x, 0.0, agent.z),
+            rotation: (Quat::from_rotation_y(yaw) * z_up_to_y_up).normalize(),
+            scale: Vec3::splat(scale),
+        };
+        let phase = if matches!(agent.activity, Activity::Standing { .. }) {
+            // Standing: the gait phase with the feet closest together.
+            (STANDING_PHASE_OF_12 * phases / 12) % phases.max(1)
+        } else {
+            ((agent.walked / (stride * scale)) * phases as f64).floor() as usize % phases.max(1)
+        };
+        (pose, phase)
+    }
+
+    /// Walker `i`'s own step to `t_s`, for a robot at `(base_x, base_z)`.
+    #[allow(clippy::too_many_lines)]
+    fn step(&mut self, i: usize, t_s: f64, (base_x, base_z): (f64, f64)) {
         let mut agent = self.agents[i].clone();
         let dt = (t_s - agent.t_s).max(0.0);
         agent.t_s = t_s;
@@ -671,7 +849,12 @@ impl SceneWalkers {
                         }
                     }
                     match agent.path.first() {
-                        Some(&wp) if (wp.0 - agent.x).hypot(wp.1 - agent.z) >= ARRIVED_M => {
+                        // A visitor whose place is taken stops beside it.
+                        Some(&wp)
+                            if (wp.0 - agent.x).hypot(wp.1 - agent.z) >= ARRIVED_M
+                                && !(agent.role == Role::Visitor
+                                    && agent.stalled_s > STALLED_S) =>
+                        {
                             target = Some(wp)
                         }
                         _ => {
@@ -723,15 +906,16 @@ impl SceneWalkers {
             desired = Some(d - side * push);
             pace *= 0.4 + 0.6 * (robot_d / YIELD_M);
         }
-        // Others just ahead: slow down behind them.
-        for (j, other) in self.agents.iter().enumerate() {
-            if j == i || matches!(agent.role, Role::Follower(l) if l == j) {
-                continue;
-            }
-            let (ox, oz) = (other.x - agent.x, other.z - agent.z);
-            let d = ox.hypot(oz);
-            if d < 0.8 && (ox * agent.heading.cos() + oz * agent.heading.sin()) > 0.0 {
-                pace *= (d / 0.8).max(0.2);
+        // The others: walk round them, or wait for a gap.
+        if let (Some(want), Some((tx, tz))) = (desired, target) {
+            let reach = (tx - agent.x).hypot(tz - agent.z).min(LOOK_AHEAD_M);
+            let leader = match agent.role {
+                Role::Follower(l) => Some(l),
+                _ => None,
+            };
+            match self.way_between(i, (agent.x, agent.z), want, reach, leader) {
+                Some(heading) => desired = Some(heading),
+                None => pace = 0.0,
             }
         }
         let look = match agent.activity {
@@ -748,7 +932,6 @@ impl SceneWalkers {
                     agent.x + agent.heading.cos() * step,
                     agent.z + agent.heading.sin() * step,
                 );
-                agent.walked += (nx - agent.x).hypot(nz - agent.z);
                 agent.x = nx;
                 agent.z = nz;
             }
@@ -765,25 +948,10 @@ impl SceneWalkers {
                 (-agent.heading.cos(), -agent.heading.sin())
             };
             let (nx, nz) = self.clamp(agent.x + ux * step, agent.z + uz * step);
-            agent.walked += (nx - agent.x).hypot(nz - agent.z);
             agent.x = nx;
             agent.z = nz;
         }
-        self.agents[i] = agent.clone();
-        let yaw = (-agent.heading.sin()).atan2(agent.heading.cos());
-        let z_up_to_y_up = Quat::from_rotation_x(-std::f64::consts::FRAC_PI_2);
-        let pose = Transform3 {
-            translation: Vec3::new(agent.x, 0.0, agent.z),
-            rotation: (Quat::from_rotation_y(yaw) * z_up_to_y_up).normalize(),
-            scale: Vec3::splat(scale),
-        };
-        let phase = if matches!(agent.activity, Activity::Standing { .. }) {
-            // Standing: the gait phase with the feet closest together.
-            (STANDING_PHASE_OF_12 * phases / 12) % phases.max(1)
-        } else {
-            ((agent.walked / (stride * scale)) * phases as f64).floor() as usize % phases.max(1)
-        };
-        (pose, phase)
+        self.agents[i] = agent;
     }
 }
 
@@ -966,6 +1134,60 @@ offset = 0.6
             }
         }
         assert!(closest > 0.35, "the robot runs into the guest: {closest}");
+    }
+
+    /// The closest two people ever come, and the furthest anybody moves in a
+    /// frame, over 40 s of a scene with a robot driving through its middle.
+    fn closest_and_fastest(text: &str, count: usize) -> (f64, f64) {
+        let mut w = SceneWalkers::parse(text, count).unwrap();
+        let (mut closest, mut fastest) = (f64::MAX, 0.0_f64);
+        let mut last: Vec<(f64, f64)> = Vec::new();
+        for k in 0..800 {
+            let t = f64::from(k) * 0.05;
+            let robot = (-1.75 + 1.0 * (0.4 * t).cos(), -3.9 + 1.0 * (0.4 * t).sin());
+            let at: Vec<(f64, f64)> = (0..w.len())
+                .map(|i| w.state(i, t, robot, 1.0, 1.4, 12).0.translation)
+                .map(|p| (p.x, p.z))
+                .collect();
+            for (i, a) in at.iter().enumerate() {
+                for b in &at[..i] {
+                    closest = closest.min((a.0 - b.0).hypot(a.1 - b.1));
+                }
+            }
+            for (a, b) in at.iter().zip(&last) {
+                fastest = fastest.max((a.0 - b.0).hypot(a.1 - b.1));
+            }
+            last = at;
+        }
+        (closest, fastest)
+    }
+
+    #[test]
+    fn nobody_walks_through_anybody_in_a_packed_room() {
+        for (text, count) in [
+            (include_str!("scenes/drjohnson_crowd.walkers.toml"), 32),
+            (include_str!("scenes/drjohnson_crowd48.walkers.toml"), 48),
+            (include_str!("scenes/drjohnson_crowd64.walkers.toml"), 64),
+        ] {
+            let (closest, fastest) = closest_and_fastest(text, count);
+            assert!(closest > 0.35, "{count} people: {closest} m apart");
+            assert!(fastest < 0.12, "{count} people: somebody jumps {fastest} m");
+        }
+    }
+
+    #[test]
+    fn visitors_still_get_about_between_standing_people() {
+        let text = include_str!("scenes/drjohnson_crowd.walkers.toml");
+        let mut w = SceneWalkers::parse(text, 32).unwrap();
+        for k in 0..800 {
+            w.state(0, f64::from(k) * 0.05, (10.0, 10.0), 1.0, 1.4, 12);
+        }
+        let walked: Vec<f64> = (w.agents.iter())
+            .filter(|a| a.role == Role::Visitor)
+            .map(|a| a.walked)
+            .collect();
+        let mean = walked.iter().sum::<f64>() / walked.len() as f64;
+        assert!(mean > 3.0, "visitors walk {mean} m in 40 s");
     }
 
     #[test]
