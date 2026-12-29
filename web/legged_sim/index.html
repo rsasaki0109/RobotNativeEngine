@@ -134,9 +134,11 @@
       mapping as it goes: over steps up to 11 cm, around anything higher. With stairs of 12 cm it looks for the ramp.
     It tells people walking around by how the LiDAR's points move, and goes around them or waits.</p>
     <div id="fetching" hidden>
-      <div class="buttons"><button type="button" id="fetches" class="on" aria-pressed="true" data-i18n="fetches">Clicks fetch things</button></div>
+      <div class="buttons"><button type="button" id="fetches" class="on" aria-pressed="true" data-i18n="fetches">Clicks fetch things</button>
+        <button type="button" id="tidy" aria-pressed="false" data-i18n="tidy">Tidy it all up…</button></div>
       <p class="hint" data-i18n="fetch-hint">Click a thing on the floor, or near it. The robot walks there, finds the thing with the depth camera on its hand,
         measures it, picks it up and puts it down where it stood when you clicked. It is told only the place you clicked, not what lies there. Orange points: what the camera sees.</p>
+      <p class="hint" data-i18n="tidy-hint">Tidy it all up…, then a click on open floor: it brings all the things there, one after the other, and puts them in a row. It is told where each stands to the nearest 25 cm. What fails it tries once more.</p>
       <p class="job" id="fetch-state" aria-live="polite"></p>
     </div>
     <canvas id="map" class="chart"></canvas>
@@ -207,6 +209,7 @@
       <option value="gait" data-i18n="ba-gait">Gait (24)</option>
       <option value="navigation" data-i18n="ba-navigation">Navigation (21)</option>
       <option value="fetching" data-i18n="ba-fetching">Fetching things (10)</option>
+      <option value="tidying" data-i18n="ba-tidying">Tidying up (4)</option>
     </select></div>
   <div class="row"><label for="bench-runs" data-i18n="bench-runs">Runs of each task</label>
     <select id="bench-runs"><option>1</option><option>3</option><option>5</option></select></div>
@@ -229,6 +232,10 @@
   <p class="hint" id="hint-fetching" data-i18n="fetch-bench-hint" hidden>Ten tasks in the house, with the arm: to fetch a can, a carton, a block and a jar, some with stairs of 12 cm, with three people walking
     around or pushed over on the way, and one where there is nothing, and it has to say so. It is told a place up to 20 cm off along both x and y. One succeeds when the thing stands within 20 cm of where it was to go, in time and let go of.
     With your own program connected, if it takes the task "fetch", it and RNE do the same ones. Each run takes 5 to 30 s.</p>
+
+  <p class="hint" id="hint-tidying" data-i18n="tidy-bench-hint" hidden>Four tasks in the house, with the arm: to bring all four things into a row near the start, in the usual house, with stairs of 12 cm,
+    with three people walking around, and pushed over twice. It is told places up to 20 cm off along both x and y. One succeeds when all four stand within 20 cm of their places in the row, in time; what fell over with the robot may lie there.
+    With your own program connected, if it takes the task "fetch", it and RNE do the same ones. Each run takes half a minute or so.</p>
 
   <h2 data-i18n="h-speed">Speed</h2>
   <canvas id="speeds" class="chart"></canvas>

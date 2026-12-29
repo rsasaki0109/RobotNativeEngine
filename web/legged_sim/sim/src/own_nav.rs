@@ -32,6 +32,17 @@ pub enum Task {
     Fetch,
 }
 
+/// How it puts a thing in a row when tidying up, on the map.
+#[derive(Clone, Debug, Serialize)]
+pub struct Row {
+    /// Which way it is to face.
+    pub facing_rad: f64,
+    /// Where things stand in the row already.
+    pub done: Vec<[f64; 2]>,
+    /// Where the things it is to fetch later are said to stand.
+    pub others: Vec<[f64; 2]>,
+}
+
 /// What the program is told of the arm.
 #[derive(Clone, Debug, Serialize)]
 pub struct ArmInfo {
@@ -63,6 +74,9 @@ pub struct Info {
     /// Where what it fetches is to be put.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub to: Option<[f64; 2]>,
+    /// Only when tidying up: see [`Row`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<Row>,
     /// The places to go to after that one, if it is on a round.
     pub later: Vec<[f64; 2]>,
     /// How fast to go, in m/s.
@@ -151,6 +165,7 @@ pub struct OwnNav {
     goal: Option<[f64; 2]>,
     /// See [`Info::to`]: set while it fetches.
     to: Option<[f64; 2]>,
+    row: Option<Row>,
     later: Vec<[f64; 2]>,
     speed_m_s: f64,
     state: State,
@@ -198,6 +213,7 @@ impl OwnNav {
             task_id: 0,
             goal: None,
             to: None,
+            row: None,
             later: Vec::new(),
             speed_m_s: 0.0,
             state: State::Idle,
@@ -229,6 +245,7 @@ impl OwnNav {
         self.task_id += 1;
         self.goal = goal;
         self.to = None;
+        self.row = None;
         (self.sent, self.reachable) = (None, true);
         self.depth = None;
         self.note = None;
@@ -253,6 +270,11 @@ impl OwnNav {
     pub fn set_fetch(&mut self, from: [f64; 2], to: [f64; 2], speed_m_s: f64) {
         self.set_goal(Some(from), speed_m_s);
         self.to = Some(to);
+    }
+
+    /// Says that it puts the thing in a row with others.
+    pub fn set_row(&mut self, row: Row) {
+        self.row = Some(row);
     }
 
     /// Says where it goes after the goal.
@@ -357,6 +379,7 @@ impl OwnNav {
             task_id: self.task_id,
             goal: self.goal,
             to: self.to.filter(|_| self.state == State::Walking),
+            row: self.row.clone(),
             later: self.later.clone(),
             speed: self.speed_m_s,
             command,

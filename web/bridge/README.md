@@ -223,7 +223,7 @@ class MyFetching(LidarNavigation):          # which finds its way
 rne_bridge.serve(MyFetching, name="my fetching")
 ```
 
-`fetch_nav.py` does the whole errand in about 360 lines. Each part is a generator that yields an answer and gets the next frame:
+`fetch_nav.py` does the whole errand, and tidies up, in about 400 lines. Each part is a generator that yields an answer and gets the next frame:
 
 | Part | What it does |
 | --- | --- |
@@ -231,6 +231,7 @@ rne_bridge.serve(MyFetching, name="my fetching")
 | `walk_up_to` | Walks until the thing is 43 cm ahead. |
 | `take` | Looks from above, measures the thing (`Thing.box`), and closes the fingers across its narrow side. |
 | `bring` | Carries it to `to`, and notices when it has lost it. |
+| `line_up` | Tidying up: gets behind the place in the row and turns to it there, so as not to step on what stands beside it. |
 | `put_down` | Lowers it until the hand stays behind where it is sent: it stands on the floor. |
 
 To try: a thing that fell over, two things side by side, or a faster way. To score yours against RNE's, see
@@ -537,6 +538,7 @@ A navigation in `legged_sim` gets these instead:
 | `task_id` | grows with each task given |
 | `goal` | `[x, y]`, or `null`. To fetch: where the thing is said to stand; it may be up to 30 cm from there |
 | `to` | `[x, y]`, only to fetch: where to put it |
+| `row` | only when tidying up, during `"fetch"`: `facing_rad` (which way to face as you put the thing down), `done` (`[x, y]` of each place in the row where a thing stands already) and `others` (where the things still to come are said to stand, up to 30 cm off). Better not walk over these, nor bring one of `done` again |
 | `arm` | with the arm on: `q` (its five joint angles), `hand` (`[x, y, z]`, the point between the pads, in the body's frame), `sent` (where the motors are sent to now, likewise: `hand` stays above it when something is under the hand), `gap_m` between the fingers, `moving` (it is still on its way), `reachable`, and `depth_row` |
 | `later` | `[[x, y], ...]`: where it goes after that on a round, to plan ahead. Each becomes the `goal` of a task of its own once you say `done` or `failed` |
 | `speed` | how fast to go, in m/s |
@@ -556,6 +558,9 @@ A navigation in `legged_sim` gets these instead:
 A fetch is over when you say `done`, with the thing standing at `to` and the fingers open, or
 `failed`. After a fall it comes again as a new task, with the same places. If the fingers still hold
 the thing `gap_m` tells; otherwise it lies near where the robot fell. The third fall ends it.
+
+Tidying up is one fetch after the other, each a new task with its own `to` in the row, 28 cm from the next. One that ends with
+`failed` comes once more after the others.
 
 While the robot lies on the ground or is off the course, no frames are sent.
 

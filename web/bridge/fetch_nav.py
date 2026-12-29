@@ -18,6 +18,7 @@ from lidar_nav import LidarNavigation, compose, groups_of, inverse, move, rotati
 
 # Finding it. "Ahead" is always from the middle of the body.
 AROUND_M = 0.6  # it stands at most so far from the place told
+DROPPED_M = 1.6  # and what it dropped as it fell, from where it stands then
 NEAR_M, STOP_M = 1.7, 0.8  # it walks up to a thing seen this near, and stops so far before the place to look round
 LOOK_ROUND_S, LOOK_ROUND_RAD_S = 11.0, 0.65
 OFF_FLOOR_M = 0.010, 0.003  # what is this much higher than the floor is not floor; and more for each square metre away
@@ -31,9 +32,10 @@ WIDEST_M = 0.072
 DEEP_M, LOW_M = 0.020, 0.028  # the hand goes so far below the top, but not nearer to the floor
 ABOVE_M = 0.10  # it comes down from so far above, and lifts so far
 PITCHES = math.pi / 2, 1.4, 1.25, 1.1  # straight down, or as nearly as the arm reaches
-EMPTY_M = 0.006  # fingers closer together than this hold nothing
+EMPTY_M, OPEN_M = 0.006, 0.077  # fingers closer together, or further apart, hold nothing
 LOWER_M, FEEL_M = 0.01, 0.006  # it lowers it so much each frame, until the hand lags so far behind
 FLOOR_M, DEEPER_M = 0.025, 0.05  # it feels for the floor from so far above it to so far below
+BEHIND_M = 0.95  # it comes to a place in a row from so far behind it
 TRIES, WAITS, WAIT_S = 4, 4, 4.0
 
 
@@ -82,8 +84,8 @@ class Thing:
         return best[1:]
 
 
-def find(points, around, radius, eye):
-    """The thing nearest to `around`, at most `radius` metres from there, in points [n, 3] seen from `eye`, or None."""
+def find(points, around, radius, eye, others=()):
+    """The thing nearest to `around`, at most `radius` metres from there, in points [n, 3] seen from `eye`, or None. Not one of `others`."""
     points = points[np.hypot(*(points[:, :2] - around).T) < radius + 0.3]
     floor = floor_of(points, around)
     if floor is None:
@@ -96,6 +98,8 @@ def find(points, around, radius, eye):
         if len(group) < LEAST_POINTS or max(*np.ptp(points[group, :2], axis=0), heights[group].max()) > LARGEST_M:
             continue
         thing = Thing(points[group], heights[group])
+        if any(math.dist(thing.at, other) < SAME_M for other in others):
+            continue
         if math.dist(thing.at, around) < (radius if best is None else math.dist(best.at, around)):
             best = thing
     return best
@@ -109,6 +113,7 @@ class FetchNavigation(LidarNavigation):
         self.about = start.get("arm")  # None: it carries no arm
         self.job, self.job_id = None, None
         self.ways = 0  # so that each way is a new task for lidar_nav
+        self.last_goal = None
         self.held = None  # height of the hand above the floor under what it holds
         self.stands = 0.33  # height of the body above the floor under its feet
 
@@ -134,6 +139,11 @@ class FetchNavigation(LidarNavigation):
 
     def go(self, info, pose, now):
         self.info, self.pose, self.now = info, pose, now
+        # Tidying up, it does not take what it has brought, nor walk over that or what is still to come.
+        self.row = info.get("row")
+        row = self.row or {"done": [], "others": []}
+        self.done = [self.off_map(at) for at in row["done"]]
+        self.avoid = [(at, 0.38, 0.55) for at in row["done"]] + [(at, 0.58, 0.75) for at in row["others"]]
         if info["task"] != "fetch":
             return super().go(info, pose, now)
         if self.job_id != info["task_id"]:  # a new one, or the same after a fall
@@ -144,11 +154,15 @@ class FetchNavigation(LidarNavigation):
 
     def fetch(self):
         """The whole errand."""
-        near, reason = self.info["goal"], "nothing to take there"
+        near, around, reason = self.info["goal"], AROUND_M, "nothing to take there"
+        if self.held is not None and near == self.last_goal and self.empty():
+            near, around = self.pose[:2], DROPPED_M  # it fell, and what it held lies somewhere around
+        self.last_goal = self.info["goal"]
         for _ in range(TRIES):
             if self.held is None or self.empty():
                 self.held = None
-                thing = yield from self.look_for(near)
+                thing = yield from self.look_for(near, around)
+                around = AROUND_M
                 if thing is None:
                     break
                 if not (yield from self.walk_up_to(thing)):
@@ -167,7 +181,7 @@ class FetchNavigation(LidarNavigation):
             near, reason = self.pose[:2], "it is lost on the way"
         yield {"status": "failed", "reason": reason}
 
-    def look_for(self, near):
+    def look_for(self, near, around):
         """Goes to the place `near` of the map until it sees something there: where, or None."""
         turning, way, waits = None, self.new_way(), 0
         seen = self.thing_at = None
@@ -175,7 +189,7 @@ class FetchNavigation(LidarNavigation):
             place = self.off_map(near)
             away = math.dist(place, self.at[:2])
             if self.picture is not None:
-                last, seen = seen, find(self.picture, place, AROUND_M, self.at)
+                last, seen = seen, find(self.picture, place, around, self.at, self.done)
                 if seen and last and math.dist(seen.at, last.at) < SAME_M and (turning or math.dist(seen.at, self.at[:2]) < NEAR_M):
                     return seen.at
             if turning is None and away < STOP_M:
@@ -203,7 +217,7 @@ class FetchNavigation(LidarNavigation):
         self.thing_at = at
         while self.now - seen < UNSEEN_S and self.now - began < APPROACH_S:
             if self.picture is not None:
-                thing = find(self.picture, self.thing_at, SAME_M, self.at)
+                thing = find(self.picture, self.thing_at, SAME_M, self.at, self.done)
                 if thing:
                     self.thing_at, seen = thing.at, self.now
             command = self.towards(self.thing_at)
@@ -245,11 +259,14 @@ class FetchNavigation(LidarNavigation):
     def bring(self, to):
         """Carries what it holds to the place `to` of the map; whether it still has it there."""
         way, waits, last_bit = self.new_way(), 0, None
+        if self.row:
+            yield from self.line_up(to, way)
+            way, last_bit = self.new_way(), self.now
         while not self.empty():
             place = self.off_map(to)
             away = math.dist(place, self.at[:2])
             answer = {}
-            if away < (STOP_M if last_bit is None else 1.2):
+            if away < (STOP_M if last_bit is None else 1.3):
                 last_bit = last_bit or self.now
                 command = self.towards(place)
                 if command is None or self.now - last_bit > 15:
@@ -268,6 +285,23 @@ class FetchNavigation(LidarNavigation):
         self.held = None
         return False
 
+    def line_up(self, to, way):
+        """Gets behind its place in the row, and turns to it there: beside the row it would step on the others."""
+        facing = self.row["facing_rad"]
+        behind = np.asarray(to) - BEHIND_M * np.array([math.cos(facing), math.sin(facing)])
+        while not self.empty() and math.dist(self.off_map(behind), self.at[:2]) > 0.2:
+            answer = self.walk(behind, way)
+            if answer.pop("status", None):  # there, or no way
+                break
+            yield {**answer, "arm": self.about["carry"], "note": "bringing it"}
+        began = self.now
+        while not self.empty() and self.now - began < 10:
+            ahead, left = self.level(self.off_map(to))
+            bearing = math.atan2(left, ahead)
+            if abs(bearing) < 0.2:
+                break
+            yield {"command": [0, 0, min(max(1.5 * bearing, -0.6), 0.6)], "arm": self.about["carry"], "note": "turning to its place"}
+
     def put_down(self):
         """Lowers it before its feet until it stands on the floor, and lets go."""
         note = "putting it down"
@@ -285,8 +319,8 @@ class FetchNavigation(LidarNavigation):
             yield {"hand": self.to_body(self.before(up)), "pitch": pitches[0], "closing": math.pi / 2}
         at, across = self.before(up + self.lag()), self.heading + math.pi / 2
         yield from self.wait(0.6, {"gripper": "open"})
-        self.held = None
         yield from self.reach(at + [0, 0, ABOVE_M], 0.2, across, note=note)
+        self.held = None
 
     def before(self, up):
         """Where the hand is before the feet with what it holds `up` metres above the floor."""
@@ -332,7 +366,7 @@ class FetchNavigation(LidarNavigation):
         return [min(max(1.2 * off, -0.15), 0.35), 0 if far > 0.7 else min(max(left, -0.1), 0.1), turn]
 
     def empty(self):
-        return self.info["arm"]["gap_m"] < EMPTY_M
+        return not EMPTY_M < self.info["arm"]["gap_m"] < OPEN_M
 
     def lag(self):
         """How much higher the hand is than where the motors send it."""

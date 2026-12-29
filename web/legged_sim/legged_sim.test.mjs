@@ -190,6 +190,30 @@ return {"status": "done"}`;
   assert.equal(readReply({ seq: 0, note: 'x' }, 0, 'navigation', true).note, 'x');
 });
 
+test('fetch_nav.py tidies up over the bridge', { skip: !built || !haveNumpy }, async () => {
+  await withEstimator(['fetch_nav.py', '--port', '0'], async (url) => {
+    // The two nearest will do.
+    const start = Date.now();
+    const seen = [];
+    const run = await evaluate({ task: bench.TIDY_TASKS[0], own: true }, { url, WebSocketImpl: WebSocket, tick: (s) => {
+      if (s.tidy) seen.push(s.tidy);
+      return !s.tidy || s.tidy.jobs.filter((job) => job.outcome).length < 2;
+    } });
+    assert.equal(run, null);
+    const { jobs } = seen.at(-1);
+    const done = jobs.filter((job) => job.outcome === 'brought');
+    assert.ok(done.length === 2 && done.every((job) => job.brought[1] < 0.15 && job.attempts === 1), JSON.stringify(jobs));
+    assert.ok(Date.now() - start < 120e3);
+  });
+});
+
+test('the evaluation of tidying up counts what stands in the row', { skip: !built }, async () => {
+  const run = await evaluate({ task: bench.TIDY_TASKS[0] });
+  assert.ok(run.success && run.things === 4 && run.things_stand === 4 && run.goal_error_m < 0.15 && run.reason === '', JSON.stringify(run));
+  assert.match(bench.markdown([run]), /\| tidy \| 1\/1 · [\d.]+ s · 0\.\d+ m · 0\.\d+ m · 4\/4 things \|/);
+  assert.deepEqual(bench.optionsOf({ task: bench.TIDY_TASKS[0], seed: 1 }).arm, true);
+});
+
 test('the evaluation of fetching goes by the truth', { skip: !built }, async () => {
   const run = await evaluate({ task: fetchTask('block') });
   assert.ok(run.success && run.goal_error_m < 0.2 && run.time_s < 40, JSON.stringify(run));
@@ -436,7 +460,7 @@ test('every text is in Japanese too', () => {
   const inPage = [...read('index.html', 'utf8').matchAll(/data-i18n="([^"]+)"/g)].map((m) => m[1]);
   assert.ok(inPage.length > 40);
   const tasks = bench.TASKS.map((x) => (x.throws ? 'k_get_up' : x.course ? `c_${x.course}` : `k_${x.name}`));
-  tasks.push(...bench.NAV_TASKS.map((x) => `n_${x.name}`), ...bench.FETCH_TASKS.map((x) => `p_${x.name}`));
+  tasks.push(...bench.NAV_TASKS.map((x) => `n_${x.name}`), ...[...bench.FETCH_TASKS, ...bench.TIDY_TASKS].map((x) => `p_${x.name}`));
   for (const key of tasks) assert.ok(en[key], `no English for ${key}`);
   for (const key of [...inPage, ...Object.keys(en)]) assert.ok(ja[key], `no Japanese for ${key}`);
 });
