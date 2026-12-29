@@ -17,6 +17,7 @@ pub mod graph_io;
 pub mod hybrid;
 pub mod icp;
 pub mod imu_preintegration;
+pub mod lasting_error;
 pub mod lifelong_map;
 pub mod likelihood;
 pub mod lio;
@@ -58,6 +59,7 @@ pub use icp::{Icp3d, IcpConfig, IcpError, IcpResult};
 pub use imu_preintegration::{
     ImuBias, ImuPreintegrationError, ImuPreintegrator, ImuSample, PreintegratedDelta,
 };
+pub use lasting_error::LastingErrors;
 pub use lifelong_map::{
     build_recency_map, MapKeyframe, RecencyMap, RecencyMapConfig, RecencyMapError, SessionChanges,
 };

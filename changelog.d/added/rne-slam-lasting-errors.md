@@ -1,0 +1,1 @@
+- `rne_slam`: `HybridLocalizerConfig::lasting_errors` (`LastingErrors`) and `HybridLocalizer::position_covariance_m2` say how far off the estimate may be when RTK and the map err the same way for a while. The estimate itself is unchanged. Example 152 has it as `--lasting-errors`, part of `--realistic`.

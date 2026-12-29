@@ -101,6 +101,7 @@ UrbanNav's real drive through Shinjuku; a flag given as well keeps its own value
 | `--pass-error 0.18` | matches off by a different amount on each run | real scans, streets driven twice |
 | `--wall-error 0.42,0.3` | a localizer that allows for the first two | |
 | `--gnss-error 0.2,0` | a localizer that allows for wrong RTK fixes | [recorded runs](#an-rtk-fix-that-is-off---gnss-error) |
+| `--lasting-errors` | an honest claim of how far off it is; the estimate stays the same | [recorded runs](#an-honest-claim---lasting-errors) |
 | `--realistic-sensors` | a gyro that wanders, wheels that slip, 3D scans swept while moving (`--ideal-sensors`: none) | [the drive's IMU and wheels](#the-drives-gyro-and-wheels---realistic-sensors) |
 | `--avoid` | a robot that goes around what its error puts in its way (`--no-avoid`: waits for it) | the runs below |
 
@@ -2465,6 +2466,23 @@ more common; asking for 0.03 over 60 s spoils none and mends 7 %. How far the en
 several starts scatter hardly warns either (AUC 0.52-0.65). None of this was built. What
 is ambiguous is the map, 30 % of a scan on it: a map nearer to today's street is what is
 left to try.
+
+### An honest claim (`--lasting-errors`)
+
+With `--realistic` the truth still lay outside the claimed 99.7 % ellipse several per
+cent of the time. In eight recorded passes, replayed, that comes from two things. A few
+RTK solutions in a row, each some 0.5 m off the same way, are fused as fresh evidence, and the
+claim shrinks to 0.15 m. And a match begun at the estimate keeps part of its error:
+about 0.3 of it on average, nearly all of it (0.96) from more than 1 m off, where it
+confirms the wrong place.
+
+Telling the filter that RTK errors last (`--gnss-error 0.2,5`) made the claim honest on most
+passes but the error larger on nearly all of them, and in the worst pass, with hardly any
+RTK, both got worse. So the filter stays as it is, and a second covariance follows what it
+does, gain by gain, with errors that last (`rne_slam::LastingErrors`): 0.3 m of RTK over
+5 s, the map's shift over 75 m, a match's own 0.18 m and its walls' part over 12 m, and 0.3
+of the estimate's error kept by each match. Only the claim changes, not the way the robot
+goes; its own decisions (when to stop, which match to take) still use the filter's.
 
 ### Shadow matching on the drive (`--shadow-matching`)
 

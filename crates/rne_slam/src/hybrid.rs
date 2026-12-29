@@ -31,6 +31,7 @@
 //! dragging the estimate. The arbiter takes a plain
 //! [`AbsolutePositionFix`], so it does not depend on a GNSS simulator.
 
+use crate::lasting_error::{position_gain, FusedPosition, LastingErrors, PositionClaim};
 use crate::likelihood::LikelihoodField;
 use crate::localization::{Amcl, AmclConfig, AmclUpdate};
 use crate::pointcloud_map::PointCloudMatch;
@@ -481,6 +482,12 @@ pub struct HybridLocalizerConfig {
     /// a float solution, though not trusted to take over, tells them apart.
     #[serde(default)]
     pub lidar_lost_search_gnss_check_s: f64,
+    /// Errors of the measurements that last, by which
+    /// [`HybridLocalizer::position_covariance_m2`] says how far off the estimate
+    /// may be. The estimate itself does not depend on them (`None`: the EKF's
+    /// own covariance is given, as if every measurement erred afresh).
+    #[serde(default)]
+    pub lasting_errors: Option<LastingErrors>,
 }
 
 fn map_correlation_m() -> f64 {
@@ -553,6 +560,7 @@ impl Default for HybridLocalizerConfig {
             gyro_bias_calibration: false,
             lidar_relocalize_yaw_gate_sigma: f64::INFINITY,
             lidar_lost_search_gnss_check_s: 0.0,
+            lasting_errors: None,
         }
     }
 }
@@ -584,6 +592,8 @@ pub enum HybridError {
 pub struct HybridLocalizer {
     config: HybridLocalizerConfig,
     ekf: EkfFusion,
+    /// How far off the estimate may be (`lasting_errors`).
+    claim: Option<PositionClaim>,
     map: OccupancyGrid,
     field: LikelihoodField,
     amcl: Option<Amcl>,
@@ -663,6 +673,12 @@ pub struct HybridLocalizer {
     gyro_bias_rad_s: f64,
 }
 
+/// The position's part of the EKF's covariance, m².
+fn position_block(ekf: &EkfFusion) -> [[f64; 2]; 2] {
+    let c = ekf.covariance();
+    [[c[0][0], c[0][1]], [c[1][0], c[1][1]]]
+}
+
 /// Where something other than the wheels puts the robot, and how surely.
 #[derive(Clone, Copy)]
 struct Held {
@@ -681,9 +697,13 @@ impl HybridLocalizer {
     ) -> Result<Self, HybridError> {
         let ekf = EkfFusion::with_initial_state(config.ekf, initial_pose, VelocityCommand2d::ZERO)?;
         let field = LikelihoodField::from_occupancy(&map, &config.amcl.likelihood)?;
+        let claim = config
+            .lasting_errors
+            .map(|errors| PositionClaim::new(errors, position_block(&ekf)));
         Ok(Self {
             config,
             ekf,
+            claim,
             map,
             field,
             amcl: None,
@@ -730,6 +750,44 @@ impl HybridLocalizer {
     /// The underlying EKF.
     pub fn ekf(&self) -> &EkfFusion {
         &self.ekf
+    }
+
+    /// How far off the fused position may be: its covariance, m², allowing for
+    /// errors that last where `lasting_errors` says how, else the EKF's.
+    pub fn position_covariance_m2(&self) -> [[f64; 2]; 2] {
+        self.claim
+            .as_ref()
+            .map_or_else(|| position_block(&self.ekf), PositionClaim::position_m2)
+    }
+
+    /// Fuses a position into the EKF and into the claim.
+    fn fuse_position(
+        &mut self,
+        (x_m, y_m): (f64, f64),
+        covariance_m2: [[f64; 2]; 2],
+        by: FusedPosition,
+    ) -> Result<(), FusionError> {
+        let before = position_block(&self.ekf);
+        self.ekf
+            .update_position_covariance(x_m, y_m, covariance_m2)?;
+        if let Some(claim) = &mut self.claim {
+            claim.fused(position_gain(before, covariance_m2), by);
+        }
+        Ok(())
+    }
+
+    /// Starts the EKF over at `pose`, as `by` measured it.
+    fn restart_at(
+        &mut self,
+        pose: Pose2d,
+        config: EkfConfig,
+        by: FusedPosition,
+    ) -> Result<(), FusionError> {
+        self.ekf = EkfFusion::with_initial_state(config, pose, self.ekf.velocity())?;
+        if let Some(claim) = &mut self.claim {
+            claim.fused([[1.0, 0.0], [0.0, 1.0]], by);
+        }
+        Ok(())
     }
 
     /// Current source.
@@ -791,6 +849,7 @@ impl HybridLocalizer {
         }
         let linear_m_s = linear_m_s * self.odometry_scale;
         let angular_rad_s = angular_rad_s - self.gyro_bias_rad_s;
+        let before = position_block(&self.ekf);
         self.ekf.predict(dt_s)?;
         if linear_m_s.is_finite() && dt_s.is_finite() {
             self.travelled_since_agreed_m += (linear_m_s * dt_s).abs();
@@ -815,6 +874,12 @@ impl HybridLocalizer {
             self.config.odometry_linear_variance,
             self.config.odometry_angular_variance,
         )?;
+        if let Some(claim) = &mut self.claim {
+            let after = position_block(&self.ekf);
+            let growth =
+                std::array::from_fn(|i| std::array::from_fn(|j| after[i][j] - before[i][j]));
+            claim.predict(dt_s, (linear_m_s * dt_s).abs(), growth);
+        }
         Ok(())
     }
 
@@ -845,8 +910,7 @@ impl HybridLocalizer {
             // The estimate is wrong, not the fix: re-anchor it there, or the
             // next fixes would fail the gate again and GNSS could never
             // collect the consecutive fixes it needs to take over.
-            self.ekf
-                .update_position(fix.x_m, fix.y_m, self.gnss_variance_m2(fix))?;
+            self.fuse_gnss(fix, 1.0)?;
         }
         if healthy {
             let min_kind = match self.config.dead_reckoning_enter_min_kind {
@@ -900,8 +964,7 @@ impl HybridLocalizer {
         let since = (time_s - self.last_gnss_s).max(GNSS_MIN_PERIOD_S);
         let repeats = (self.config.gnss_correlation_s / since).max(1.0);
         self.last_gnss_s = time_s;
-        self.ekf
-            .update_position(fix.x_m, fix.y_m, repeats * self.gnss_variance_m2(fix))?;
+        self.fuse_gnss(fix, repeats)?;
         if fix.kind == FixKind::Fixed {
             self.agreed_dead_reckoned = self.ekf.pose();
             self.agreed_slack_m = 0.0;
@@ -1050,11 +1113,13 @@ impl HybridLocalizer {
                     // re-anchor it there.
                     self.reanchor_streak += 1;
                     if self.reanchor_streak >= LIDAR_REANCHOR_SCANS {
-                        self.ekf = EkfFusion::with_initial_state(
-                            self.config.ekf,
-                            matched.pose,
-                            self.ekf.velocity(),
-                        )?;
+                        let variance = self.config.ekf.initial_position_variance_m2;
+                        let by = FusedPosition::Match {
+                            noise_m2: [[variance, 0.0], [0.0, variance]],
+                            walls_m2: [0.0; 2],
+                            tracked: false,
+                        };
+                        self.restart_at(matched.pose, self.config.ekf, by)?;
                         self.reanchor_streak = 0;
                     } else {
                         // Not yet: fuse nothing from this scan.
@@ -1250,7 +1315,7 @@ impl HybridLocalizer {
             initial_position_variance_m2: variance_m2,
             ..self.config.ekf
         };
-        self.ekf = EkfFusion::with_initial_state(ekf, pose, self.ekf.velocity())?;
+        self.restart_at(pose, ekf, FusedPosition::Gnss { variance_m2 })?;
         self.rejected_offsets.clear();
         self.doubted_run_epochs = 0;
         self.gate_streak = 0;
@@ -1435,8 +1500,16 @@ impl HybridLocalizer {
         .max(1.0);
         let (position, yaw) = self.with_map_error(m, repeats);
         self.travelled_since_match_m = 0.0;
-        self.ekf
-            .update_position_covariance(m.pose.x_m, m.pose.y_m, position)?;
+        let walls = m.map_error.filter(|_| self.config.lidar_map_sigma_m > 0.0);
+        let by = FusedPosition::Match {
+            noise_m2: m.position_covariance_m2,
+            walls_m2: walls.map_or([0.0; 2], |e| {
+                let [[a, _], [_, d]] = e.position_covariance_m2;
+                [a, d]
+            }),
+            tracked: self.source == LocalizationSource::Lidar,
+        };
+        self.fuse_position((m.pose.x_m, m.pose.y_m), position, by)?;
         self.ekf.update_yaw(m.pose.yaw_rad, yaw)?;
         if self.config.lidar_map_sigma_m > 0.0 {
             let [[a, _], [_, d]] = m.position_covariance_m2;
@@ -1666,8 +1739,12 @@ impl HybridLocalizer {
         pose: Pose2d,
         covariance_m2: [[f64; 2]; 2],
     ) -> Result<(), FusionError> {
-        self.ekf
-            .update_position_covariance(pose.x_m, pose.y_m, covariance_m2)?;
+        let by = FusedPosition::Match {
+            noise_m2: covariance_m2,
+            walls_m2: [0.0; 2],
+            tracked: true,
+        };
+        self.fuse_position((pose.x_m, pose.y_m), covariance_m2, by)?;
         self.ekf
             .update_yaw(pose.yaw_rad, self.config.lidar_yaw_variance_rad2)
     }
@@ -1756,17 +1833,32 @@ impl HybridLocalizer {
         (GnssDecision::Fused, reset)
     }
 
+    /// Fuses a solution's position, its variance times `repeats`.
+    fn fuse_gnss(&mut self, fix: &AbsolutePositionFix, repeats: f64) -> Result<(), FusionError> {
+        let variance = repeats * self.gnss_variance_m2(fix);
+        let by = FusedPosition::Gnss {
+            variance_m2: self.reported_variance_m2(fix),
+        };
+        let covariance = [[variance, 0.0], [0.0, variance]];
+        self.fuse_position((fix.x_m, fix.y_m), covariance, by)
+    }
+
     fn gnss_variance_m2(&self, fix: &AbsolutePositionFix) -> f64 {
+        let beyond = match fix.kind {
+            FixKind::Single => 0.0,
+            FixKind::Float | FixKind::Fixed => self.config.gnss_error_sigma_m,
+        };
+        self.reported_variance_m2(fix) + beyond * beyond
+    }
+
+    /// The variance a solution reports, no less than its kind's least.
+    fn reported_variance_m2(&self, fix: &AbsolutePositionFix) -> f64 {
         let floor = match fix.kind {
             FixKind::Single => self.config.min_gnss_variance_m2,
             FixKind::Float => self.config.min_float_variance_m2,
             FixKind::Fixed => self.config.min_fixed_variance_m2,
         };
-        let beyond = match fix.kind {
-            FixKind::Single => 0.0,
-            FixKind::Float | FixKind::Fixed => self.config.gnss_error_sigma_m,
-        };
-        (fix.horizontal_std_m * fix.horizontal_std_m).max(floor) + beyond * beyond
+        (fix.horizontal_std_m * fix.horizontal_std_m).max(floor)
     }
 
     fn switch(&mut self, to: LocalizationSource, time_s: f64) {
@@ -2343,12 +2435,17 @@ mod tests {
     /// A map 0.4 m off to the side over the first 10 m: the matches agree
     /// with one another, and a fixed fix every second does not.
     fn walk_along_a_map_that_is_off(sigma_m: f64) -> HybridLocalizer {
+        walk_claiming(sigma_m, None)
+    }
+
+    fn walk_claiming(sigma_m: f64, lasting_errors: Option<LastingErrors>) -> HybridLocalizer {
         let config = HybridLocalizerConfig {
             lidar_keeps_charge: true,
             enter_gnss_min_kind: FixKind::Fixed,
             gate_chi_square: 9.21,
             lidar_gate_chi_square: 16.0,
             lidar_map_sigma_m: sigma_m,
+            lasting_errors,
             ekf: EkfConfig {
                 process_noise_position: 1.0e-3,
                 ..HybridLocalizerConfig::default().ekf
@@ -2388,6 +2485,19 @@ mod tests {
         let (exact_y, allowed_y) = (exact.pose().y_m, allowed.pose().y_m);
         assert!(exact_y > 0.3, "{exact_y}");
         assert!(allowed_y.abs() < 0.1, "{allowed_y}");
+    }
+
+    #[test]
+    fn errors_that_last_widen_the_claim_and_leave_the_estimate() {
+        // Matches taken as exact on a map 0.4 m off to the side.
+        let plain = walk_claiming(0.0, None);
+        let lasting = walk_claiming(0.0, Some(LastingErrors::default()));
+        assert_eq!(plain.pose(), lasting.pose());
+        assert_eq!(plain.ekf().covariance(), lasting.ekf().covariance());
+        let off_m = plain.pose().y_m.abs();
+        let claimed = |l: &HybridLocalizer| l.position_covariance_m2()[1][1].sqrt();
+        assert!(off_m > 5.0 * claimed(&plain), "{}", claimed(&plain));
+        assert!(off_m < 2.0 * claimed(&lasting), "{}", claimed(&lasting));
     }
 
     #[test]

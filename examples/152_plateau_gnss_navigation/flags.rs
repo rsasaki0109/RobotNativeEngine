@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 /// errors are its car's; `--ideal-sensors` leaves them out. `--avoid` is no measurement:
 /// a robot that is decimetres off its line meets what the line passes, and without
 /// it stands there. `--no-avoid` leaves it out.
-const REALISTIC: [(&str, Option<&str>); 17] = [
+const REALISTIC: [(&str, Option<&str>); 18] = [
     ("--lidar3d", None),
     ("--beidou", None),
     ("--pointcloud-map", None),
@@ -27,6 +27,7 @@ const REALISTIC: [(&str, Option<&str>); 17] = [
     ("--pass-error", Some("0.18")),
     ("--wall-error", Some("0.42,0.3")),
     ("--gnss-error", Some("0.2,0")),
+    ("--lasting-errors", None),
     ("--realistic-sensors", None),
     ("--avoid", None),
 ];

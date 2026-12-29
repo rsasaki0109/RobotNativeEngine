@@ -24,7 +24,7 @@ use rne_nav::{
 };
 use rne_slam::{
     AbsoluteHeadingFix, AbsolutePositionFix, AmclConfig, FactorGraphConfig, FactorGraphLocalizer,
-    FixKind, GnssDecision, HybridLocalizer, HybridLocalizerConfig, LikelihoodConfig,
+    FixKind, GnssDecision, HybridLocalizer, HybridLocalizerConfig, LastingErrors, LikelihoodConfig,
     LocalizationSource, PointCloudMap,
 };
 use std::collections::BinaryHeap;
@@ -213,10 +213,10 @@ impl Localizer {
     /// Mahalanobis; over [`CLAIM_CHI_SQUARE`] outside the 99.7 % ellipse).
     fn claim(&self, truth: Pose2d) -> Option<(f64, f64)> {
         let Self::Hybrid(h) = self else { return None };
-        let off =
-            h.ekf()
-                .position_mahalanobis_squared_covariance(truth.x_m, truth.y_m, [[0.0; 2]; 2]);
-        Some((self.position_sigma_m(), off))
+        let [[a, b], [_, d]] = h.position_covariance_m2();
+        let (x, y) = (h.pose().x_m - truth.x_m, h.pose().y_m - truth.y_m);
+        let off = (d * x * x - 2.0 * b * x * y + a * y * y) / (a * d - b * b);
+        Some(((a + d).sqrt(), off))
     }
 
     /// The odometry scale the hybrid calibrated (1 for the factor graph).
@@ -2011,6 +2011,23 @@ fn gnss_error() -> (f64, f64) {
         .unwrap_or_else(|| panic!("--gnss-error {given}: SIGMA_M,SECONDS"))
 }
 
+/// `--lasting-errors`: the claimed error allows for RTK and the map erring the
+/// same way for a while; the estimate stays as it is.
+fn lasting_errors(map_error: MapError) -> Option<LastingErrors> {
+    let asked = crate::flags::args().any(|a| a == "--lasting-errors");
+    let measured = LastingErrors::default();
+    (asked && map_error.sigma_m > 0.0).then_some(LastingErrors {
+        map_sigma_m: map_error.sigma_m,
+        // A learnt map gives each match what is left, the pass's own included.
+        match_sigma_m: if passes::corrects() {
+            0.0
+        } else {
+            measured.match_sigma_m
+        },
+        ..measured
+    })
+}
+
 fn build_localizer(
     slice: &OccupancyGrid,
     (start, start_sigma_m): (Pose2d, f64),
@@ -2104,6 +2121,7 @@ fn build_localizer(
     config.lidar_map_yaw_sigma_rad = map_error.yaw_sigma_rad;
     config.lidar_map_correlation_m = map_error.correlation_m;
     config.ekf.process_noise_position = map_error.process_m2_s;
+    config.lasting_errors = lasting_errors(map_error);
     if start_sigma_m > 1.0 {
         config.ekf.initial_position_variance_m2 = start_sigma_m * start_sigma_m;
         config.ekf.initial_yaw_variance_rad2 = 0.04;
