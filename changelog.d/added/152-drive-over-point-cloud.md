@@ -1,0 +1,1 @@
+- Example 152: `--render-overlay` writes each frame's satellite signal paths, 3D LiDAR returns and robot pose to `overlay.json`, and `scripts/render_drive_scene.py` draws them over Tokyo's coloured point cloud as a 1280x720 MP4. The promotional video's streets are now these instead of the modelled city.

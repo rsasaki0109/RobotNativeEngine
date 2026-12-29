@@ -4065,23 +4065,28 @@ from close behind, `--render-skyline` from farther back.
 ### Full-size footage
 
 The promotional video (docs/README_SHOWCASE.md) uses 1280x720 footage
-without the HUD, not committed. `--render-size WxH` sets the picture size,
-`--record-period S` the time between frames, and with `--render-to` the run
-stops there, so a short scene needs only a part of the run. On four CPU cores
-with lavapipe (`apt-get install mesa-vulkan-drivers`) a frame takes a few
-seconds:
+without the HUD, not committed. Its streets are the 2023 survey's coloured
+points themselves, not the example's model of them. `--render-overlay` writes what
+a frame holds (the ways of the satellite signals over the buildings, the 3D LiDAR
+returns, the robot) to `overlay.json`, `--render-index-only` leaves out the
+example's own pictures, and `scripts/render_drive_scene.py` draws the one over the
+other. The signals are traced in the PLATEAU model, so they may bend a little off a
+surveyed wall. `--record-period S` sets the time between frames, and with
+`--render-to` the run stops there:
 
 ```bash
 run="cargo run --release -p plateau_gnss_navigation --features capture --example 152_plateau_gnss_navigation --"
-common="--quick --lidar3d --beidou --render-cinematic --render-look-up --render-size 1280x720 --render-stride 1"
-$run $common --area shibuya --render-weather --record-period 0.2 --render-to 75 --render target/152_hd
-# Nishi-Shinjuku: the avenue at rush hour.
-$run $common --area shinjuku --weather street --record-period 0.25 --render-from 66 --render-to 116 --render target/152_hd_avenue
-mkdir -p target/promo
-x264="-c:v libx264 -crf 14 -pix_fmt yuv420p"
-ffmpeg -framerate 30 -i target/152_hd/shibuya/frame_%04d.png $x264 target/promo/plateau-gnss-shibuya.mp4
-ffmpeg -framerate 30 -i target/152_hd_avenue/shinjuku/frame_%04d.png $x264 target/promo/plateau-gnss-shinjuku.mp4
+common="--quick --realistic --draw 1 --record-period 0.2 --render-stride 1 --render-index-only --render-overlay"
+$run $common --area shibuya --render-to 66 --render target/152_ov
+$run $common --area shinjuku --render-from 180 --render-to 246 --render target/152_ov
+for area in shibuya shinjuku; do
+    python3 scripts/render_drive_scene.py $area target/152_ov/$area/overlay.json target/promo/plateau-gnss-$area.mp4
+done
 ```
+
+The example's own pictures come at that size with `--render-size 1280x720`; on
+four CPU cores with lavapipe (`apt-get install mesa-vulkan-drivers`) a frame
+takes a few seconds.
 
 How far off the robot says it may be, with and without `--lasting-errors`, over the
 Shibuya point cloud (`--replay-log` of one recorded run, replayed both ways; the

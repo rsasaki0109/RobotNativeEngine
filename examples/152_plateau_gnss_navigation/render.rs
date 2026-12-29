@@ -891,6 +891,77 @@ fn frame_items(
     push_rain(scene, frame);
 }
 
+/// The ways the tracked satellite signals take to the rear antenna: from the
+/// antenna over what bends them to [`SKY_REACH_M`] up.
+fn signal_ways(gnss_scene: &GnssScene, frame: &FrameRecord) -> Vec<(SignalPath, Vec<Vec3>)> {
+    let Some(epoch) = &frame.epoch else {
+        return Vec::new();
+    };
+    let antenna = epoch.antenna_enu_m;
+    let trace = crate::nav::receiver_config().trace;
+    let mut ways = Vec::new();
+    for o in &epoch.observations {
+        let Some(primary) = o.primary().filter(|p| p.path.is_tracked()) else {
+            continue;
+        };
+        let (sin_az, cos_az) = o.azimuth_rad.sin_cos();
+        let (sin_el, cos_el) = o.elevation_rad.sin_cos();
+        let u = Vec3::new(sin_az * cos_el, cos_az * cos_el, sin_el);
+        let mut points = vec![antenna];
+        if !is_direct(primary.path) {
+            let propagation = trace_satellite(gnss_scene, antenna, u, &trace);
+            let excess = |path: &rne_gnss::PropagationPath| {
+                (path.excess_delay_m - primary.excess_path_m).abs()
+            };
+            if let Some(path) = propagation
+                .paths
+                .iter()
+                .filter(|p| p.kind != PathKind::Direct)
+                .min_by(|a, b| excess(a).total_cmp(&excess(b)))
+            {
+                points.extend(path.points_m.iter().copied());
+            }
+        }
+        let last = *points.last().expect("antenna");
+        points.push(last + u * SKY_REACH_M);
+        ways.push((primary.path, points));
+    }
+    ways
+}
+
+fn is_direct(path: SignalPath) -> bool {
+    matches!(
+        path,
+        SignalPath::LineOfSight | SignalPath::LineOfSightMultipath
+    )
+}
+
+/// What `--render-overlay` writes of a frame, for a picture of it over the
+/// surveyed point cloud (scripts/render_drive_scene.py).
+fn overlay(gnss_scene: &GnssScene, frame: &FrameRecord) -> serde_json::Value {
+    let rounded = |v: &Vec3| [v.x, v.y, v.z].map(|c| (c * 100.0).round() / 100.0);
+    let ways: Vec<_> = signal_ways(gnss_scene, frame)
+        .iter()
+        .map(|(path, points)| {
+            let kind = match path {
+                p if is_direct(*p) => "direct",
+                SignalPath::Diffracted => "diffracted",
+                _ => "reflected",
+            };
+            serde_json::json!({"kind": kind, "points": points.iter().map(rounded).collect::<Vec<_>>()})
+        })
+        .collect();
+    serde_json::json!({
+        "t": frame.t,
+        "ground": frame.ground_m,
+        "truth": [frame.truth.x_m, frame.truth.y_m, frame.truth.yaw_rad],
+        "estimate": [frame.estimate.x_m, frame.estimate.y_m],
+        "signals": ways,
+        "scan": frame.scan3d.iter().map(rounded).collect::<Vec<_>>(),
+        "people": frame.movers.people,
+    })
+}
+
 /// The tracked satellite signals at the rear antenna.
 fn push_signals(scene: &mut RenderScene, gnss_scene: &GnssScene, frame: &FrameRecord) {
     let (mut los, mut nlos, mut diffracted) = (
@@ -898,54 +969,15 @@ fn push_signals(scene: &mut RenderScene, gnss_scene: &GnssScene, frame: &FrameRe
         SolidMesh::default(),
         SolidMesh::default(),
     );
-    if let Some(epoch) = &frame.epoch {
-        let antenna = epoch.antenna_enu_m;
-        let trace = crate::nav::receiver_config().trace;
-        let only_bent = cinematic();
-        for o in &epoch.observations {
-            let Some(primary) = o.primary() else { continue };
-            if !primary.path.is_tracked() {
-                continue;
-            }
-            let direct = matches!(
-                primary.path,
-                SignalPath::LineOfSight | SignalPath::LineOfSightMultipath
-            );
-            if only_bent && direct {
-                continue;
-            }
-            let (sin_az, cos_az) = o.azimuth_rad.sin_cos();
-            let (sin_el, cos_el) = o.elevation_rad.sin_cos();
-            let u = Vec3::new(sin_az * cos_el, cos_az * cos_el, sin_el);
-            let mut points = vec![antenna];
-            let mesh = match primary.path {
-                SignalPath::LineOfSight | SignalPath::LineOfSightMultipath => &mut los,
-                SignalPath::Diffracted => &mut diffracted,
-                _ => &mut nlos,
-            };
-            if !matches!(
-                primary.path,
-                SignalPath::LineOfSight | SignalPath::LineOfSightMultipath
-            ) {
-                let propagation = trace_satellite(gnss_scene, antenna, u, &trace);
-                if let Some(path) = propagation
-                    .paths
-                    .iter()
-                    .filter(|p| p.kind != PathKind::Direct)
-                    .min_by(|a, b| {
-                        (a.excess_delay_m - primary.excess_path_m)
-                            .abs()
-                            .total_cmp(&(b.excess_delay_m - primary.excess_path_m).abs())
-                    })
-                {
-                    points.extend(path.points_m.iter().copied());
-                }
-            }
-            let last = *points.last().expect("antenna");
-            points.push(last + u * SKY_REACH_M);
-            for pair in points.windows(2) {
-                mesh.beam(pv(pair[0]), pv(pair[1]), 0.18);
-            }
+    for (path, points) in signal_ways(gnss_scene, frame) {
+        let mesh = match path {
+            p if is_direct(p) && cinematic() => continue,
+            p if is_direct(p) => &mut los,
+            SignalPath::Diffracted => &mut diffracted,
+            _ => &mut nlos,
+        };
+        for pair in points.windows(2) {
+            mesh.beam(pv(pair[0]), pv(pair[1]), 0.18);
         }
     }
     push(
@@ -1654,8 +1686,11 @@ pub(crate) fn render(
     };
     let (from_s, to_s) = (seconds("--render-from")?, seconds("--render-to")?);
     let index_only = crate::flags::args().any(|a| a == "--render-index-only");
+    // `--render-overlay`: also overlay.json, what the frames show of the run.
+    let with_overlay = crate::flags::args().any(|a| a == "--render-overlay");
     let started = std::time::Instant::now();
     let mut index = Vec::new();
+    let mut overlays = Vec::new();
     let write_index = |index: &Vec<serde_json::Value>| -> Result<()> {
         std::fs::write(
             dir.join("frames.json"),
@@ -1689,6 +1724,9 @@ pub(crate) fn render(
                 size.1,
                 &averaged(&image.color.rgba8, size),
             )?;
+        }
+        if with_overlay {
+            overlays.push(overlay(&gnss_scene, frame));
         }
         let error =
             (frame.estimate.x_m - frame.truth.x_m).hypot(frame.estimate.y_m - frame.truth.y_m);
@@ -1744,6 +1782,9 @@ pub(crate) fn render(
         }
     }
     write_index(&index)?;
+    if with_overlay {
+        std::fs::write(dir.join("overlay.json"), serde_json::to_string(&overlays)?)?;
+    }
     println!("  wrote {} frames to {}", index.len(), dir.display());
     Ok(())
 }

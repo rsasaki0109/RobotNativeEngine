@@ -16,7 +16,8 @@ Tokyo streets from open data checked against a real drive:
 `--preset plateau-short` is a one-minute cut of it. Both open on full-size
 footage, which is not committed: `--footage DIR` holds
 `tokyo-pointcloud-{towers,park}.mp4` (scripts/render_tokyo_pointcloud.py),
-`plateau-gnss-{shibuya,shinjuku}.mp4`, `localizer-claim.mp4`
+`plateau-gnss-{shibuya,shinjuku}.mp4`
+(scripts/render_drive_scene.py), `localizer-claim.mp4`
 (scripts/render_claim_scene.py) and `urbannav-lidar-sim2real.mp4` (example
 152's README, "Full-size footage"). An MP4 there stands in for the
 GIF of the same name, at its own speed. `--lang ja` writes these two in
@@ -92,8 +93,8 @@ CLIPS = [
 PLATEAU_CLIPS = [
     ("tokyo-pointcloud-park", 1.0, "Shinjuku Central Park, tree by tree",
      "Drawn from the points of Tokyo's 2023 laser survey"),
-    ("plateau-gnss-shibuya", 1.0, "Shibuya at rush hour, in the rain",
-     "Satellite signals reflected (red) and diffracted (purple); LiDAR in cyan"),
+    ("plateau-gnss-shibuya", 1.0, "Through Shibuya's scramble crossing",
+     "Simulated satellite signals over the survey: direct green, reflected red, diffracted purple"),
     ("plateau-gnss-shinjuku", 1.0, "Among the Nishi-Shinjuku towers",
      "Signals reflect off the facades; RTK comes from libgnss++"),
     ("localizer-claim", 1.0, "Honest about how far off it may be",
@@ -157,8 +158,7 @@ OPENERS = {
         [("tokyo-pointcloud-towers", 0.0, "REAL TOKYO", 5.5),
          ("plateau-gnss-shibuya", 1.5, "SHIBUYA", 2.0),
          ("tokyo-pointcloud-park", 1.5, "SHINJUKU PARK", 2.0),
-         ("plateau-gnss-shinjuku", 2.0, "NISHI-SHINJUKU", 2.0),
-         ("urbannav-lidar-sim2real", 8.0, "REAL vs SIM", CUT_S)],
+         ("plateau-gnss-shinjuku", 2.0, "NISHI-SHINJUKU", 2.0)],
         ("tokyo-pointcloud-towers", 5.5),
         ("tokyo-pointcloud-towers", 7.0),
     ),
@@ -187,7 +187,6 @@ JAPANESE = {
     "SHIBUYA": "渋谷",
     "SHINJUKU PARK": "新宿中央公園",
     "NISHI-SHINJUKU": "西新宿",
-    "REAL vs SIM": "実測 vs シミュレーション",
     "Real Tokyo, from open data": "オープンデータで、本物の東京",
     "GNSS + LiDAR navigation in streets built from PLATEAU,":
         "PLATEAU・OpenStreetMap・東京都の点群から街を再現し、",
@@ -200,9 +199,9 @@ JAPANESE = {
     "Shinjuku Central Park, tree by tree": "新宿中央公園を、木の1本まで",
     "Drawn from the points of Tokyo's 2023 laser survey":
         "東京都が2023年に公開した航空レーザー測量の点群",
-    "Shibuya at rush hour, in the rain": "雨の渋谷、ラッシュアワー",
-    "Satellite signals reflected (red) and diffracted (purple); LiDAR in cyan":
-        "衛星の電波：赤は反射、紫は回折。水色はLiDARの点",
+    "Through Shibuya's scramble crossing": "渋谷のスクランブル交差点を走る",
+    "Simulated satellite signals over the survey: direct green, reflected red, diffracted purple":
+        "実測の点群に重ねた衛星電波の計算：緑は直接、赤はビルで反射、紫は回折。水色はLiDAR",
     "Among the Nishi-Shinjuku towers": "西新宿の高層ビル街",
     "Signals reflect off the facades; RTK comes from libgnss++":
         "電波はビルの壁で反射する。RTK測位はlibgnss++",
