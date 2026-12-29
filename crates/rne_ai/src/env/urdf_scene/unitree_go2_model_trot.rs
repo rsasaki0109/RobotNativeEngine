@@ -13,7 +13,8 @@
 //!   tracked by Cartesian PD, `tau = J^T (Kp e - Kd v)`.
 //!
 //! Torques are clamped to the URDF effort limits (23.7 N·m hip and thigh, 45.43 N·m
-//! calf); joint speed is limited to 30.1 rad/s. The controller runs at
+//! calf), joint speeds to the URDF's 30.1 rad/s (hip and thigh) and 15.7 rad/s (calf).
+//! The controller runs at
 //! [`UNITREE_GO2_MODEL_TROT_CONTROL_HZ`]; [`UnitreeGo2ModelTrot::stand_up`] sets the
 //! scene's step to match.
 
@@ -29,7 +30,8 @@ const GRAVITY_M_S2: f64 = 9.81;
 const MASS_KG: f64 = 16.1;
 /// URDF effort limits: hip, thigh, calf.
 const EFFORT_NM: [f64; 3] = [23.7, 23.7, 45.43];
-const MAX_JOINT_SPEED_RAD_S: f64 = 30.1;
+/// URDF speed limits: hip, thigh, calf.
+const MAX_JOINT_SPEED_RAD_S: [f64; 3] = [30.1, 30.1, 15.7];
 const LEGS: [[&str; 4]; 4] = [
     ["FL_hip", "FL_thigh", "FL_calf", "FL_foot"],
     ["FR_hip", "FR_thigh", "FR_calf", "FR_foot"],
@@ -289,11 +291,11 @@ impl UnitreeGo2ModelTrot {
                     - foot_velocity * SWING_DAMPING_N_S_PER_M
             };
             let tau = leg.torques_for(force);
-            for (joint, torque) in leg.joints.iter().zip(tau) {
+            for ((joint, torque), most) in leg.joints.iter().zip(tau).zip(MAX_JOINT_SPEED_RAD_S) {
                 torques.push(UrdfJointTorqueTarget {
                     link_name: joint,
                     torque_nm: torque,
-                    max_velocity_rad_s: MAX_JOINT_SPEED_RAD_S,
+                    max_velocity_rad_s: most,
                 });
             }
         }
@@ -402,11 +404,11 @@ impl UnitreeGo2ModelTrot {
                     - foot_velocity * SWING_DAMPING_N_S_PER_M
             };
             let tau = leg.torques_for(force);
-            for (joint, torque) in leg.joints.iter().zip(tau) {
+            for ((joint, torque), most) in leg.joints.iter().zip(tau).zip(MAX_JOINT_SPEED_RAD_S) {
                 torques.push(UrdfJointTorqueTarget {
                     link_name: joint,
                     torque_nm: torque,
-                    max_velocity_rad_s: MAX_JOINT_SPEED_RAD_S,
+                    max_velocity_rad_s: most,
                 });
             }
         }
