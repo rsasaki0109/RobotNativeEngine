@@ -1,0 +1,1 @@
+- Example 152: the setup steps fetch the two PLATEAU tiles Central Park needs.

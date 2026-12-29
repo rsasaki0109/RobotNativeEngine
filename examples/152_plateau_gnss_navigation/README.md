@@ -2,6 +2,7 @@
 
 ```bash
 python3 scripts/fetch_plateau_tokyo.py            # once: ~450 MB of CityGML
+python3 scripts/fetch_plateau_tokyo.py 53394524 53394534  # once: ~80 MB more, Central Park
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6983,35.6589,139.7019,35.6618  # once: OSM, Shibuya
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6937,35.6887,139.6977,35.6927  # once: OSM, Nishi-Shinjuku
 python3 scripts/fetch_open_geodata.py osm --bbox 139.6888,35.6870,139.6925,35.6920  # once: OSM, Central Park
