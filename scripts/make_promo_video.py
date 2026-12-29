@@ -157,7 +157,7 @@ OPENERS = {
         [("tokyo-pointcloud-towers", 0.0, "REAL TOKYO", 5.5),
          ("plateau-gnss-shibuya", 1.5, "SHIBUYA", 2.0),
          ("tokyo-pointcloud-park", 1.5, "SHINJUKU PARK", 2.0),
-         ("plateau-gnss-shinjuku", 4.5, "NISHI-SHINJUKU", 2.0),
+         ("plateau-gnss-shinjuku", 2.0, "NISHI-SHINJUKU", 2.0),
          ("urbannav-lidar-sim2real", 8.0, "REAL vs SIM", CUT_S)],
         ("tokyo-pointcloud-towers", 5.5),
         ("tokyo-pointcloud-towers", 7.0),

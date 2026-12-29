@@ -4075,17 +4075,12 @@ seconds:
 run="cargo run --release -p plateau_gnss_navigation --features capture --example 152_plateau_gnss_navigation --"
 common="--quick --lidar3d --beidou --render-cinematic --render-look-up --render-size 1280x720 --render-stride 1"
 $run $common --area shibuya --render-weather --record-period 0.2 --render-to 75 --render target/152_hd
-# Nishi-Shinjuku in two cuts: the avenue at rush hour, then the plaza by
-# the Cocoon Tower with pedestrians only (the traffic keeps beside the route,
-# so there it would drive on the pavement).
+# Nishi-Shinjuku: the avenue at rush hour.
 $run $common --area shinjuku --weather street --record-period 0.25 --render-from 66 --render-to 116 --render target/152_hd_avenue
-$run $common --area shinjuku --weather crowd --record-period 0.2 --render-from 570 --render-to 596 --render target/152_hd_plaza
 mkdir -p target/promo
 x264="-c:v libx264 -crf 14 -pix_fmt yuv420p"
 ffmpeg -framerate 30 -i target/152_hd/shibuya/frame_%04d.png $x264 target/promo/plateau-gnss-shibuya.mp4
-ffmpeg -framerate 30 -i target/152_hd_avenue/shinjuku/frame_%04d.png \
-    -framerate 30 -i target/152_hd_plaza/shinjuku/frame_%04d.png \
-    -filter_complex "[0][1]concat" $x264 target/promo/plateau-gnss-shinjuku.mp4
+ffmpeg -framerate 30 -i target/152_hd_avenue/shinjuku/frame_%04d.png $x264 target/promo/plateau-gnss-shinjuku.mp4
 ```
 
 How far off the robot says it may be, with and without `--lasting-errors`, over the
