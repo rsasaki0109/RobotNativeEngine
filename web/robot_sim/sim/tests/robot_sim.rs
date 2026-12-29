@@ -923,6 +923,48 @@ fn it_pushes_a_box_round_whose_narrow_side_it_cannot_get_to() {
     assert!(took.iter().filter(|took| **took).count() >= 3, "{took:?}");
 }
 
+#[test]
+fn it_does_not_tip_a_box_over_that_it_goes_to_look_at() {
+    // From where it starts it sees no more than the lower part of the box at first.
+    std::thread::scope(|scope| {
+        for seed in [166, 278] {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    start: Some([8.0, 2.8, 0.0]),
+                    ..Options::default()
+                });
+                let item = sim.perception.index("snack box").unwrap();
+                let body = sim.world.items[item].body;
+                sim.start_job(Job::Pick { item });
+                while sim.held_item().is_none() {
+                    assert!(sim.time_s() < 200.0, "seed {seed}: not taken");
+                    settle(&mut sim, 0.1);
+                    // In the hand it may turn a little.
+                    let up = sim.physics.bodies[body].rotation() * Vector::z();
+                    let at = sim.time_s();
+                    assert!(up.z > 0.8, "seed {seed}: tipped over at {at:.0} s");
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn it_takes_a_ball_from_under_a_desk() {
+    // All that the map has there is the desk above it, which is not how high the ball is.
+    let mut sim = Sim::new(Options {
+        seed: 6,
+        things: Things::Household,
+        place: Place::Office,
+        start: Some([4.6, 3.4, -std::f64::consts::FRAC_PI_2]),
+        ..Options::default()
+    });
+    settle(&mut sim, 1.0);
+    assert!(takes(&mut sim, "ball", 60.0));
+}
+
 /// Lays the thing called `name` on the open floor of the living room, its axis level and turned by
 /// `yaw`, moving on at `speed` across it.
 fn lay_down(sim: &mut Sim, name: &str, yaw: f32, speed: f32) {

@@ -367,7 +367,10 @@ impl Perception {
         let share = if top > t.top_m { TOP_RISES } else { TOP_SINKS };
         // The highest of many noisy points is too high from afar.
         let share = share / (1.0 + 100.0 * f64::from(depth_sigma(range)));
-        t.top_m += (top - t.top_m) * share;
+        // It has measured what it put there: seen lower, that is only a part of it.
+        if still.is_none() || top > t.top_m {
+            t.top_m += (top - t.top_m) * share;
+        }
         i
     }
 
@@ -781,6 +784,18 @@ mod tests {
         // But another thing there is another thing.
         let (red, green) = see([-8.0, 0.0, -3.0], 60);
         assert!(!red && green > 0.9, "{red} {green}");
+    }
+
+    #[test]
+    fn what_it_put_down_gets_no_lower_by_seeing_a_part_of_it() {
+        let mut p = knows(&[RED]);
+        p.put(0, 0.65, 0.05, 0.15, 0.0);
+        look(&mut p, &[([0.65, 0.05], 0.025, RED)], 20);
+        assert!(p.memory[0].unwrap().z_m > 0.149, "{:?}", p.memory[0]);
+        // Higher than it was put is something it did not know yet.
+        p.put(0, 0.65, 0.05, 0.02, 0.0);
+        look(&mut p, &[([0.65, 0.05], 0.025, RED)], 20);
+        assert!(p.memory[0].unwrap().z_m > 0.04, "{:?}", p.memory[0]);
     }
 
     #[test]
