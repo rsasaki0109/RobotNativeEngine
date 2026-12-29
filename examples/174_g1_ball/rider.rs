@@ -21,6 +21,9 @@ use std::path::PathBuf;
 
 const ROBOT_KG: f64 = 34.13;
 const WEIGHT_N: f64 = ROBOT_KG * GRAVITY_M_S2;
+/// From one posture to the next that it crouches through, and how many.
+const DEEPER_M: f64 = 0.05;
+const CROUCHES: usize = 8;
 /// How far before the chest it holds a box.
 const HOLDS_AHEAD_M: f64 = 0.35;
 /// Center of mass over the top of the ball.
@@ -88,9 +91,12 @@ fn slim(guard: Guard) -> Guard {
     }
 }
 
+/// A box that stands somewhere: its mass, its middle, and how it is turned.
+pub(crate) type Stands = (f64, Vec3, f64);
+
 /// The robot, the ball, and things that only stand there: by name, middle,
 /// and size.
-fn scene(robot: &str, posts: &[(String, Vec3, Vec3)], load: Option<(f64, Vec3)>) -> String {
+fn scene(robot: &str, posts: &[(String, Vec3, Vec3)], load: Option<Stands>) -> String {
     let mut text = format!(
         "[world]\ngravity_m_s2 = [0.0, -9.81, 0.0]\nseed = 174\n\n[ground]\nenabled = true\n\n\
          [[robots]]\npath = \"{robot}\"\n"
@@ -108,13 +114,15 @@ fn scene(robot: &str, posts: &[(String, Vec3, Vec3)], load: Option<(f64, Vec3)>)
     };
     let rolls = format!("body_type = \"dynamic\"\nmass_kg = {}\n", ball::MASS_KG);
     object(ball::NAME, Vec3::Y * RADIUS_M, &rolls, &round);
-    if let Some((kg, middle)) = load {
+    if let Some((kg, middle, yaw)) = load {
         let size = load::SIZE_M;
         let shape = format!(
             "{{ shape = \"box\", size_m = [{}, {}, {}]",
             size.x, size.y, size.z
         );
-        let falls = format!("body_type = \"dynamic\"\nmass_kg = {kg}\n");
+        let falls = format!(
+            "body_type = \"dynamic\"\nmass_kg = {kg}\nrotation_rpy_rad = [0.0, {yaw}, 0.0]\n"
+        );
         object(load::NAME, middle, &falls, &shape);
     }
     for (name, middle, size) in posts {
@@ -146,12 +154,16 @@ struct Act {
 pub(crate) struct Rider {
     pub(crate) plant: Plant,
     ball: Entity,
+    /// How high its own center of mass is, without a box, and how fast it rises.
+    own: [f64; 2],
     /// Its hold on the box, if it has one.
     pub(crate) grip: Option<Grip>,
     patch: Patch,
     controller: WholeBodyController,
     /// Joint angles of the posture it begins in.
     stand: Vec<f64>,
+    /// The same, for each `DEEPER_M` that it crouches.
+    crouched: Vec<Vec<f64>>,
     gait: Gait,
     steps: u64,
     /// Which step lifted a foot, from where on the ball, and how it was turned.
@@ -167,12 +179,12 @@ pub(crate) struct Rider {
 
 impl Rider {
     /// A robot that stands on the ball at the origin and begins to step at a
-    /// time, and open hands if there is a box, of a mass and with its middle at a
-    /// place.
+    /// time, and open hands if there is a box, that stands
+    /// somewhere.
     pub(crate) fn new(
         posts: &[(String, Vec3, Vec3)],
         steps_from_s: f64,
-        load: Option<(f64, Vec3)>,
+        load: Option<Stands>,
     ) -> Self {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         let robot = root.join("assets/robots/unitree_g1_ball.rne.robot.toml");
@@ -216,12 +228,16 @@ impl Rider {
             )
         });
         let com = middle + Vec3::Y * (RADIUS_M + TALL_M);
-        let hold = |open_m: f64| {
+        let hold = |open_m: f64, deep_m: f64| {
             let apart_m = load::SIZE_M.z + 2.0 * open_m;
             let hold = load.map(|_| (apart_m, HOLDS_AHEAD_M));
-            pose::stand(&plant.bodies[0], feet, com, hold)
+            pose::stand(&plant.bodies[0], feet, com - Vec3::Y * deep_m, hold)
         };
-        let (q, closed) = (hold(load::OPENS_M), hold(0.0));
+        let (q, closed) = (hold(load::OPENS_M, 0.0), hold(0.0, 0.0));
+        let crouches = 0..load.map_or(0, |_| CROUCHES);
+        let crouched = crouches
+            .map(|k| hold(0.0, k as f64 * DEEPER_M)[6..].to_vec())
+            .collect();
         let names = plant.bodies[0].joints.clone();
         let angles = q[6..].iter().copied();
         let set: Vec<(&str, f64)> = names.iter().map(String::as_str).zip(angles).collect();
@@ -230,7 +246,7 @@ impl Rider {
         let above = Vec3::Y * 0.001;
         let there = Vec3::new(q[0], q[1], q[2]) + above;
         plant.displace(0, there - Vec3::new(now.q[0], now.q[1], now.q[2]));
-        let grip = load.zip(entity).map(|((_, middle), entity)| {
+        let grip = load.zip(entity).map(|((_, middle, _), entity)| {
             let body = &plant.bodies[0];
             let state = body.state_at(closed.clone(), vec![0.0; closed.len()]);
             let torso = state.motions[body.link_index("torso_link")].world_transform;
@@ -258,8 +274,10 @@ impl Rider {
             plant,
             ball,
             grip,
+            own: [0.0; 2],
             patch: Patch::default(),
             stand: closed[6..].to_vec(),
+            crouched,
             gait: Gait::new(steps_from_s),
             steps: 0,
             lifted: None,
@@ -284,6 +302,7 @@ impl Rider {
     pub(crate) fn step(&mut self, course: &Course) -> (State, Ball, Option<Swing>) {
         let t = self.seconds();
         let mut state = self.plant.state(0);
+        self.own = [state.com.y, state.com_velocity.y];
         if let Some(grip) = &mut self.grip {
             let load = Load::see(&self.plant, grip.entity, grip.kg);
             grip.feel(t, &self.plant.bodies[0], &state, &load, course.at(t).yaw);
@@ -334,6 +353,18 @@ impl Rider {
         self.plant.step(&[torque]);
         self.steps += 1;
         (state, ball, swing)
+    }
+
+    /// Joint angles of the posture that it is to be near when it crouches.
+    fn posture(&self, deep_m: f64) -> Vec<f64> {
+        let at = (deep_m / DEEPER_M).max(0.0);
+        let k = (at as usize).min(CROUCHES - 2);
+        let [Some(less), Some(more)] = [k, k + 1].map(|k| self.crouched.get(k)) else {
+            return self.stand.clone();
+        };
+        let part = (at - k as f64).min(1.0);
+        let between = less.iter().zip(more).map(|(a, b)| a + (b - a) * part);
+        between.collect()
     }
 
     /// Pushes the robot's chest for the next control step.
@@ -559,8 +590,8 @@ impl Rider {
         let (crouch, sinking) = self
             .grip
             .map_or((0.0, 0.0), |grip| grip.crouch(self.seconds()));
-        let high = ball.middle.y + RADIUS_M + TALL_M - crouch - state.com.y;
-        falls.y = 100.0 * high - 20.0 * (sinking + state.com_velocity.y);
+        let high = ball.middle.y + RADIUS_M + TALL_M - crouch - self.own[0];
+        falls.y = 100.0 * high - 20.0 * (sinking + self.own[1]);
         let com = ComTask {
             desired_position_m: state.com,
             desired_velocity_m_s: state.com_velocity,
@@ -575,7 +606,7 @@ impl Rider {
             hold_rotation(body, link, motion, facing, turning, 200.0, 160.0)
         }));
         let posture = PostureTask {
-            desired_joint_positions: self.stand.clone(),
+            desired_joint_positions: self.posture(crouch),
             desired_joint_velocities: None,
             desired_joint_accelerations: None,
             position_gain_s_inv2: 60.0,
@@ -591,9 +622,14 @@ impl Rider {
             normal_force_limits_n: Some(&most),
             ..WholeBodyProblem::default()
         };
-        self.controller
+        let torque = self
+            .controller
             .solve_problem(&body.model, &state.q, &state.qd, &problem)
             .expect("a robot on a ball")
-            .joint_torque_nm
+            .joint_torque_nm;
+        if let Some(grip) = &mut self.grip {
+            grip.borne_kg = load.map(|_| load::borne_kg(body, state, &torque));
+        }
+        torque
     }
 }

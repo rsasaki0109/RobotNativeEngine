@@ -56,18 +56,23 @@ pub(crate) fn stand(
     q
 }
 
+/// The coordinates of the joints of an arm.
+pub(crate) fn arm(body: &Body, side: &str) -> Vec<usize> {
+    let of_arm = |name: &String| {
+        let part = ["shoulder", "elbow", "wrist"];
+        name.contains(side) && part.iter().any(|part| name.contains(part))
+    };
+    (0..body.joints.len())
+        .filter(|dof| of_arm(&body.joints[*dof]))
+        .map(|dof| 6 + dof)
+        .collect()
+}
+
 /// Raises the arms so that the palms are `apart_m` from each other and
 /// `ahead_m` before the chest, with the hands level.
 fn raise(body: &Body, q: &mut [f64], apart_m: f64, ahead_m: f64) {
     for (hand, side) in [(0, "left"), (1, "right")] {
-        let arm = |name: &String| {
-            let part = ["shoulder", "elbow", "wrist"];
-            name.contains(side) && part.iter().any(|part| name.contains(part))
-        };
-        let free: Vec<usize> = (0..body.joints.len())
-            .filter(|dof| arm(&body.joints[*dof]))
-            .map(|dof| 6 + dof)
-            .collect();
+        let free = arm(body, side);
         settle(q, &free, |q| {
             let state = body.model.kinematic().forward_kinematics(q).expect("pose");
             let at = |link: &str| state.link_transform(body.link(link)).expect("link");
