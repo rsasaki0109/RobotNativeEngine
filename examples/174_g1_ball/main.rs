@@ -28,9 +28,11 @@ mod film;
 mod gait;
 mod legs;
 mod load;
+mod off;
 mod plan;
 mod pose;
 mod rider;
+mod search;
 
 use course::Course;
 use g1_parkour::vault::bumping;
@@ -468,6 +470,10 @@ fn main() -> ExitCode {
     }
     if let Some(newton) = number("--handle") {
         table_shoves(newton as f64);
+        return ExitCode::SUCCESS;
+    }
+    if let Some(rounds) = number("--search") {
+        search::run(rounds as usize);
         return ExitCode::SUCCESS;
     }
     let (course, shoves) = shown(carries);

@@ -386,7 +386,7 @@ impl Jump {
 
     /// A jump already in the air at `t`: only its flight and landing are left.
     /// With `carry` it ends, and holds its ankles, as that says.
-    pub(crate) fn falling(state: &State, goal: JumpGoal, carry: Option<Carry>, t: f64) -> Self {
+    pub fn falling(state: &State, goal: JumpGoal, carry: Option<Carry>, t: f64) -> Self {
         let mut jump = Self {
             goal,
             stand: middle(&goal.to),
