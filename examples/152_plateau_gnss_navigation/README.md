@@ -4088,6 +4088,15 @@ ffmpeg -framerate 30 -i target/152_hd_avenue/shinjuku/frame_%04d.png \
     -filter_complex "[0][1]concat" $x264 target/promo/plateau-gnss-shinjuku.mp4
 ```
 
+How far off the robot says it may be, with and without `--lasting-errors`, over the
+Shibuya point cloud (`--replay-log` of one recorded run, replayed both ways; the
+video shows 747 to 771 s of draw 2):
+
+```bash
+python3 scripts/render_claim_scene.py target/before.log.0 target/after.log.0 \
+    target/promo/localizer-claim.ja.mp4 --from 747 --to 771 --lang ja
+```
+
 The check against the UrbanNav drive is a flight behind the car, real scans
 on the left and simulated ones on the right, piling up over 44 s of the drive
 (every revolution, all 32 lasers, out to 60 m). Both sides stand on the car's

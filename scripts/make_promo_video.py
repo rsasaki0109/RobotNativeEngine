@@ -16,8 +16,9 @@ Tokyo streets from open data checked against a real drive:
 `--preset plateau-short` is a one-minute cut of it. Both open on full-size
 footage, which is not committed: `--footage DIR` holds
 `tokyo-pointcloud-{towers,park}.mp4` (scripts/render_tokyo_pointcloud.py),
-`plateau-gnss-{shibuya,shinjuku}.mp4` and `urbannav-lidar-sim2real.mp4`
-(example 152's README, "Full-size footage"). An MP4 there stands in for the
+`plateau-gnss-{shibuya,shinjuku}.mp4`, `localizer-claim.mp4`
+(scripts/render_claim_scene.py) and `urbannav-lidar-sim2real.mp4` (example
+152's README, "Full-size footage"). An MP4 there stands in for the
 GIF of the same name, at its own speed. `--lang ja` writes these two in
 Japanese (needs Noto Sans CJK, `fonts-noto-cjk`), and takes `NAME.ja.mp4`
 before `NAME.mp4` for footage with words in it.
@@ -43,6 +44,7 @@ BACKGROUND = (14, 17, 23)
 ACCENT = (255, 140, 40)
 TITLE_S = 4.5
 OUTRO_S = 5.0
+RESULTS_S = 6.5
 CUT_S = 1.4
 FONTS = {
     "bold": [
@@ -94,6 +96,8 @@ PLATEAU_CLIPS = [
      "Satellite signals reflected (red) and diffracted (purple); LiDAR in cyan"),
     ("plateau-gnss-shinjuku", 1.0, "Among the Nishi-Shinjuku towers",
      "Signals reflect off the facades; RTK comes from libgnss++"),
+    ("localizer-claim", 1.0, "Honest about how far off it may be",
+     "The robot's own estimate against the truth, in simulation"),
     ("plateau-gnss-shibuya-sky.png", 1.0, "What the antenna sees",
      "Satellites in line of sight along the route, from the 3D city"),
     ("plateau-shinjuku-aliasing.png", 1.0, "Where a LiDAR map can be fooled",
@@ -111,7 +115,7 @@ PLATEAU_CLIPS = [
 ]
 # The same in a minute: the full-size footage and the check against the drive.
 PLATEAU_SHORT_CLIPS = [
-    *PLATEAU_CLIPS[:3],
+    *PLATEAU_CLIPS[:4],
     (PLATEAU_CLIPS[-1][0], 2.2, *PLATEAU_CLIPS[-1][2:]),
 ]
 PRESETS = {"rne": CLIPS, "plateau": PLATEAU_CLIPS, "plateau-short": PLATEAU_SHORT_CLIPS}
@@ -159,6 +163,8 @@ OPENERS = {
         ("tokyo-pointcloud-towers", 7.0),
     ),
 }
+# The footage under the figures before the closing lines (`results`).
+RESULTS_FOOTAGE = ("tokyo-pointcloud-park", 1.0)
 # The short cut's opening: the flight in full, then quicker cuts.
 OPENERS["plateau-short"] = (
     [OPENERS["plateau"][0][0], *((*cut[:3], CUT_S) for cut in OPENERS["plateau"][0][1:])],
@@ -200,6 +206,17 @@ JAPANESE = {
     "Among the Nishi-Shinjuku towers": "西新宿の高層ビル街",
     "Signals reflect off the facades; RTK comes from libgnss++":
         "電波はビルの壁で反射する。RTK測位はlibgnss++",
+    "Honest about how far off it may be": "「どれくらいずれているか」を正直に言えるように",
+    "The robot's own estimate against the truth, in simulation":
+        "ロボットが申告する誤差の範囲と、本当の位置（シミュレーション）",
+    "PLATEAU and Tokyo's point cloud: CC BY 4.0 · © OpenStreetMap contributors":
+        "PLATEAU・東京都点群：CC BY 4.0（加工して作成）　© OpenStreetMap contributors",
+    "Six simulated runs, all at their goal": "シミュレーション6走行、すべて目的地に到着",
+    "Shibuya, Nishi-Shinjuku and Central Park, twice each": "渋谷・西新宿・新宿中央公園を2回ずつ",
+    "Mean error  0.40 m → 0.29 m": "平均誤差　0.40 m → 0.29 m",
+    "once it has learnt from one pass where the map is off": "一度走って、地図のずれを学習すると",
+    "Outside its claimed range  8 % → 2 % of the time": "申告した範囲から外れる時間　8 % → 2 %",
+    "once it allows for errors that last (nothing learnt)": "長く続く誤差も見込んで申告すると（学習なし）",
     "What the antenna sees": "アンテナから見える空",
     "Satellites in line of sight along the route, from the 3D city":
         "直接見える衛星の数を、3D都市モデルから計算",
@@ -273,10 +290,24 @@ def titles() -> dict:
             [("Open data in, real streets out", font("bold", 64), (255, 255, 255), 30),
              ("PLATEAU (MLIT) · OpenStreetMap · Tokyo's 2023 point cloud · UrbanNav Tokyo",
               font("regular", 24), grey, 40),
-             ("github.com/rsasaki0109/RobotNativeEngine", font("bold", 34), ACCENT, 14),
-             ("examples/152_plateau_gnss_navigation", font("regular", 26), grey, 0)],
+             ("PLATEAU and Tokyo's point cloud: CC BY 4.0 · © OpenStreetMap contributors",
+              font("regular", 22), grey, 0)],
         ),
     }
+
+
+def results() -> list:
+    """The figures of the `plateau` presets, from example 152's README (`--realistic`
+    and `--lasting-errors`, the six runs without a learnt map as the start of both)."""
+    white, grey = (255, 255, 255), (205, 210, 220)
+    return [
+        ("Six simulated runs, all at their goal", font("bold", 42), white, 14),
+        ("Shibuya, Nishi-Shinjuku and Central Park, twice each", font("regular", 26), grey, 52),
+        ("Mean error  0.40 m → 0.29 m", font("bold", 58), ACCENT, 16),
+        ("once it has learnt from one pass where the map is off", font("regular", 28), grey, 48),
+        ("Outside its claimed range  8 % → 2 % of the time", font("bold", 46), ACCENT, 16),
+        ("once it allows for errors that last (nothing learnt)", font("regular", 28), grey, 0),
+    ]
 
 
 def run(cmd: list) -> None:
@@ -388,7 +419,10 @@ def encode_clip(gif: Path, overlay: Path, out: Path, speed: float) -> float:
     length = duration_s(gif) / speed
     picture = HEIGHT - BAND
     if gif.suffix == ".gif":
-        fit = (f"scale={WIDTH}:{picture}:force_original_aspect_ratio=decrease:flags=lanczos,"
+        # Its own labels are in English: the Japanese caption says what they do.
+        lo, hi = band(gif) if LANG == "ja" else (0.0, 1.0)
+        fit = (f"crop=iw:ih*{hi - lo:.3f}:0:ih*{lo:.3f},"
+               f"scale={WIDTH}:{picture}:force_original_aspect_ratio=decrease:flags=lanczos,"
                f"pad={WIDTH}:{HEIGHT}:(ow-iw)/2:({picture}-ih)/2:color=0x0e1117,")
     else:
         fit = (f"scale={WIDTH}:{HEIGHT}:flags=lanczos,"
@@ -464,6 +498,12 @@ def main() -> None:
                 length = encode_clip(clip, overlay, out, speed if clip.suffix == ".gif" else 1.0)
             segments.append(out)
             print(f"{name}: {length:.1f} s", flush=True)
+        if args.preset != "rne":
+            card(work / "results.png", results())
+            segments.append(work / "results.mp4")
+            encode_footage(source(args.media, args.footage, RESULTS_FOOTAGE[0]),
+                           RESULTS_FOOTAGE[1], RESULTS_S, work / "results.png", segments[-1],
+                           backdrop=True, fade_s=0.4, text_in_s=0.3)
         card(work / "outro.png", outro)
         segments.append(work / "outro.mp4")
         encode_footage(source(args.media, args.footage, outro_footage[0]),
