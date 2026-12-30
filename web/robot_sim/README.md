@@ -309,34 +309,34 @@ bumps into furniture; nobody was touched):
 
 | Task | Example | RNE |
 | --- | --- | --- |
-| living-room | 5/5 · 13.0 s · 5.3 m · 0 | 5/5 · 12.1 s · 5.3 m · 0 |
-| behind | 5/5 · 10.0 s · 2.8 m · 0 | 5/5 · 9.7 s · 4.1 m · 0 |
-| bedroom | 5/5 · 18.7 s · 7.7 m · 0 | 5/5 · 16.6 s · 7.5 m · 0 |
-| kitchen | 5/5 · 24.5 s · 10.5 m · 0 | 5/5 · 23.8 s · 11.1 m · 0 |
-| around-table | 5/5 · 13.6 s · 4.6 m · 0 | 5/5 · 24.7 s · 11.5 m · 0 |
-| kitchen-to-bedroom | 5/5 · 19.7 s · 8.0 m · 0 | 5/5 · 24.6 s · 10.0 m · 0 |
-| bedroom-to-shelf | 5/5 · 26.0 s · 10.2 m · 0 | 5/5 · 25.7 s · 11.9 m · 0 |
-| explore | 5/5 · 41.9 s · 16.5 m · 0 | 5/5 · 34.8 s · 16.5 m · 0 |
-| people-bedroom | 4/5 · 26.9 s · 9.3 m · 0 | 5/5 · 16.7 s · 7.5 m · 0 |
-| people-kitchen | 5/5 · 32.2 s · 12.9 m · 0 | 4/5 · 33.1 s · 11.8 m · 0 |
-| people-kitchen-to-bedroom | 4/5 · 33.6 s · 12.0 m · 0 | 5/5 · 52.0 s · 17.4 m · 0 |
-| people-bedroom-to-shelf | 5/5 · 30.9 s · 11.5 m · 0 | 5/5 · 41.8 s · 15.4 m · 0 |
-| office-room | 4/5 · 25.0 s · 10.3 m · 0 | 5/5 · 21.7 s · 10.1 m · 0 |
-| office-next-room | 5/5 · 20.5 s · 8.2 m · 0 | 5/5 · 18.0 s · 8.2 m · 0 |
-| office-cubicle | 5/5 · 32.4 s · 13.9 m · 0 | 5/5 · 28.6 s · 13.3 m · 0 |
-| office-store | 2/5 · 78.7 s · 33.0 m · 0 | 5/5 · 39.6 s · 17.9 m · 0 |
-| office-explore | 5/5 · 168.2 s · 52.5 m · 0 | 5/5 · 171.6 s · 75.0 m · 0 |
-| office-people-room | 1/5 · 27.3 s · 10.6 m · 0 | 5/5 · 25.9 s · 10.4 m · 0 |
-| office-people-cubicle | 0/5 · – · – · 0 | 4/5 · 57.0 s · 18.9 m · 0 |
-| office-people-store | 2/5 · 58.4 s · 22.3 m · 0 | 4/5 · 55.0 s · 20.8 m · 0 |
-| **All** | 82/100 · 35.4 s · 13.0 m · 0 | 97/100 · 36.3 s · 15.2 m · 0 |
+| living-room | 5/5 · 12.9 s · 5.3 m · 0 | 5/5 · 12.1 s · 5.3 m · 0 |
+| behind | 5/5 · 10.2 s · 2.8 m · 0 | 5/5 · 9.7 s · 4.1 m · 0 |
+| bedroom | 5/5 · 18.6 s · 7.7 m · 0 | 5/5 · 16.5 s · 7.4 m · 0 |
+| kitchen | 5/5 · 24.6 s · 10.5 m · 0 | 5/5 · 22.7 s · 10.6 m · 0 |
+| around-table | 5/5 · 13.7 s · 4.6 m · 0 | 5/5 · 25.5 s · 11.6 m · 0 |
+| kitchen-to-bedroom | 5/5 · 19.8 s · 8.0 m · 0 | 5/5 · 25.8 s · 10.0 m · 0 |
+| bedroom-to-shelf | 5/5 · 25.9 s · 10.2 m · 0 | 5/5 · 25.6 s · 11.9 m · 0 |
+| explore | 5/5 · 41.9 s · 16.6 m · 0 | 5/5 · 35.4 s · 17.2 m · 0 |
+| people-bedroom | 4/5 · 28.4 s · 10.0 m · 0 | 5/5 · 16.9 s · 7.5 m · 0 |
+| people-kitchen | 5/5 · 31.6 s · 13.1 m · 0 | 5/5 · 24.0 s · 10.5 m · 0 |
+| people-kitchen-to-bedroom | 3/5 · 42.8 s · 13.1 m · 0 | 5/5 · 33.3 s · 10.6 m · 0 |
+| people-bedroom-to-shelf | 5/5 · 31.0 s · 12.1 m · 0 | 5/5 · 55.3 s · 19.2 m · 0 |
+| office-room | 5/5 · 25.5 s · 10.3 m · 0 | 5/5 · 21.9 s · 10.2 m · 0 |
+| office-next-room | 4/5 · 20.5 s · 8.2 m · 0 | 5/5 · 18.0 s · 8.2 m · 0 |
+| office-cubicle | 5/5 · 32.4 s · 13.9 m · 0 | 5/5 · 28.4 s · 13.3 m · 0 |
+| office-store | 3/5 · 79.6 s · 33.3 m · 0 | 5/5 · 54.9 s · 25.0 m · 0 |
+| office-explore | 5/5 · 163.2 s · 53.8 m · 0 | 5/5 · 175.4 s · 77.4 m · 0 |
+| office-people-room | 2/5 · 72.8 s · 26.0 m · 0 | 5/5 · 24.3 s · 10.2 m · 0 |
+| office-people-cubicle | 0/5 · – · – · 0 | 5/5 · 51.7 s · 16.2 m · 0 |
+| office-people-store | 1/5 · 40.4 s · 16.1 m · 0 | 5/5 · 72.8 s · 26.8 m · 0 |
+| **All** | 82/100 · 36.7 s · 13.7 m · 0 | 100/100 · 37.5 s · 15.7 m · 0 |
 
 In the apartment without people the tasks tell apart how fast a navigation is;
 with people, and in the office, whether it arrives at all. The example keeps 6 cm
 from everything when it plans, and so finds some of the office's narrow ways shut.
 With people, the example takes its way for shut when someone stands in it, or has stood
-there; RNE's waits for them, and loses 3 drives of 35 when it gets stuck beside someone or
-the way round takes too long. The seeds were also used while tuning. Five
+there; RNE's waits for them, and gets there in all 35 drives with people, though the way round
+can take long. In an earlier measurement 3 of the 35 failed. The seeds were also used while tuning. Five
 runs of a task are few: a difference of one or two there says little.
 
 ## Evaluate pick and place
@@ -364,19 +364,19 @@ distance, off the place, bumps into furniture; nobody was touched):
 
 | Task | Example | RNE |
 | --- | --- | --- |
-| pick-near | 3/3 · 18.9 s · 1.4 m · – · 0 | 3/3 · 22.1 s · 1.4 m · – · 0 |
-| pick-floor | 3/3 · 31.4 s · 4.1 m · – · 0 | 3/3 · 32.4 s · 2.0 m · – · 0 |
+| pick-near | 3/3 · 19.3 s · 1.5 m · – · 0 | 3/3 · 22.3 s · 1.5 m · – · 0 |
+| pick-floor | 3/3 · 31.9 s · 4.1 m · – · 0 | 3/3 · 32.5 s · 2.0 m · – · 0 |
 | pick-high | 3/3 · 28.6 s · 5.9 m · – · 0 | 3/3 · 29.1 s · 5.7 m · – · 0 |
-| to-floor | 3/3 · 36.9 s · 2.7 m · 3.3 cm · 0 | 3/3 · 43.2 s · 2.7 m · 2.2 cm · 0 |
-| to-low-table | 3/3 · 54.5 s · 8.6 m · 5.8 cm · 0 | 3/3 · 55.9 s · 6.5 m · 7.5 cm · 0 |
-| to-high-table | 3/3 · 118.2 s · 28.0 m · 5.6 cm · 0 | 3/3 · 50.1 s · 9.1 m · 2.1 cm · 0 |
-| from-far | 3/3 · 135.0 s · 35.4 m · 3.0 cm · 0 | 3/3 · 84.5 s · 19.7 m · 3.0 cm · 0 |
-| people-to-floor | 3/3 · 52.1 s · 9.5 m · 6.6 cm · 0 | 3/3 · 80.3 s · 13.6 m · 4.2 cm · 0 |
-| office-pick-floor | 3/3 · 29.2 s · 1.6 m · – · 0 | 3/3 · 26.0 s · 1.4 m · – · 0 |
-| office-pick-low | 3/3 · 15.5 s · 0.7 m · – · 0 | 3/3 · 17.2 s · 0.6 m · – · 0 |
-| office-to-room | 3/3 · 37.5 s · 4.2 m · 3.4 cm · 0 | 3/3 · 42.2 s · 4.4 m · 3.4 cm · 0 |
-| office-to-desk | 3/3 · 67.8 s · 12.4 m · 5.4 cm · 0 | 3/3 · 73.0 s · 16.4 m · 2.0 cm · 0 |
-| **All** | 36/36 · 52.1 s · 9.5 m · 4.7 cm · 0 | 36/36 · 46.3 s · 7.0 m · 3.5 cm · 0 |
+| to-floor | 3/3 · 36.2 s · 2.7 m · 2.9 cm · 0 | 3/3 · 43.7 s · 2.7 m · 1.9 cm · 0 |
+| to-low-table | 3/3 · 62.4 s · 9.1 m · 7.4 cm · 0 | 3/3 · 56.4 s · 6.5 m · 6.4 cm · 0 |
+| to-high-table | 3/3 · 119.4 s · 28.0 m · 5.4 cm · 0 | 3/3 · 50.2 s · 9.1 m · 1.4 cm · 0 |
+| from-far | 3/3 · 127.1 s · 33.6 m · 2.9 cm · 0 | 3/3 · 93.7 s · 23.1 m · 2.8 cm · 0 |
+| people-to-floor | 3/3 · 52.9 s · 8.8 m · 5.4 cm · 0 | 3/3 · 72.9 s · 11.2 m · 3.2 cm · 0 |
+| office-pick-floor | 3/3 · 29.5 s · 1.6 m · – · 0 | 3/3 · 26.2 s · 1.4 m · – · 0 |
+| office-pick-low | 3/3 · 16.0 s · 0.7 m · – · 0 | 3/3 · 16.3 s · 0.6 m · – · 0 |
+| office-to-room | 3/3 · 36.8 s · 4.2 m · 3.4 cm · 0 | 3/3 · 41.5 s · 4.4 m · 3.7 cm · 0 |
+| office-to-desk | 3/3 · 76.7 s · 14.2 m · 3.6 cm · 0 | 3/3 · 64.1 s · 14.1 m · 2.5 cm · 0 |
+| **All** | 36/36 · 53.1 s · 9.5 m · 4.4 cm · 0 | 36/36 · 45.8 s · 6.9 m · 3.1 cm · 0 |
 
 Both succeed every time. Three runs of a task are few: that says little about how often one
 would fail.
@@ -402,21 +402,21 @@ tidied, crushed, bumps into furniture):
 
 | Task | Example | RNE |
 | --- | --- | --- |
-| take-can | 5/5 · 18.6 s · 1.4 m · – · 0 · 0 | 5/5 · 20.5 s · 1.3 m · – · 0 · 0 |
-| take-paper-cup | 5/5 · 44.5 s · 7.6 m · – · 0 · 0 | 5/5 · 40.3 s · 4.1 m · – · 0 · 0 |
-| take-sponge | 5/5 · 19.8 s · 1.6 m · – · 0 · 0 | 5/5 · 23.7 s · 1.5 m · – · 0 · 0 |
-| take-ball | 5/5 · 25.2 s · 1.4 m · – · 0 · 0 | 5/5 · 23.1 s · 1.2 m · – · 0 · 0 |
-| take-banana | 5/5 · 28.1 s · 1.8 m · – · 0 · 0 | 5/5 · 37.9 s · 2.3 m · – · 0 · 0 |
-| take-snack-box | 2/5 · 23.6 s · 0.8 m · – · 0 · 0 | 5/5 · 31.4 s · 1.1 m · – · 0 · 0 |
-| take-bottle | 0/5 · – · – · – · 0 · 0 | 5/5 · 56.3 s · 10.9 m · – · 0 · 0 |
-| take-cup | 5/5 · 69.6 s · 16.0 m · – · 0 · 0 | 5/5 · 72.6 s · 16.0 m · – · 0 · 0 |
-| tidy-five | 5/5 · 220.4 s · 27.3 m · 25/25 · 0 · 2 | 5/5 · 257.2 s · 30.0 m · 25/25 · 0 · 0 |
-| tidy-all | 0/5 · – · – · 33/40 · 0 · 5 | 5/5 · 553.7 s · 85.0 m · 40/40 · 0 · 0 |
-| office-tidy | 0/5 · – · – · 14/20 · 0 · 2 | 5/5 · 436.4 s · 100.4 m · 20/20 · 0 · 0 |
-| **All** | 37/55 · 58.8 s · 7.8 m · 72/85 · 0 · 9 | 55/55 · 141.2 s · 23.1 m · 85/85 · 0 · 0 |
+| take-can | 5/5 · 18.8 s · 1.4 m · – · 0 · 0 | 5/5 · 20.1 s · 1.3 m · – · 0 · 0 |
+| take-paper-cup | 4/5 · 33.8 s · 3.5 m · – · 0 · 0 | 5/5 · 32.3 s · 3.8 m · – · 0 · 0 |
+| take-sponge | 5/5 · 20.2 s · 1.6 m · – · 0 · 0 | 5/5 · 23.9 s · 1.5 m · – · 0 · 0 |
+| take-ball | 5/5 · 25.0 s · 1.4 m · – · 0 · 0 | 5/5 · 23.3 s · 1.2 m · – · 0 · 0 |
+| take-banana | 5/5 · 28.3 s · 1.9 m · – · 0 · 0 | 5/5 · 37.9 s · 2.3 m · – · 0 · 0 |
+| take-snack-box | 2/5 · 22.9 s · 0.8 m · – · 0 · 0 | 5/5 · 36.8 s · 1.5 m · – · 0 · 0 |
+| take-bottle | 0/5 · – · – · – · 0 · 0 | 5/5 · 58.5 s · 11.6 m · – · 0 · 0 |
+| take-cup | 4/5 · 76.5 s · 16.7 m · – · 0 · 0 | 5/5 · 69.9 s · 15.9 m · – · 0 · 0 |
+| tidy-five | 5/5 · 220.2 s · 28.2 m · 25/25 · 0 · 0 | 5/5 · 261.3 s · 31.1 m · 25/25 · 0 · 0 |
+| tidy-all | 0/5 · – · – · 31/40 · 0 · 14 | 5/5 · 539.0 s · 85.5 m · 40/40 · 0 · 0 |
+| office-tidy | 0/5 · – · – · 15/20 · 0 · 0 | 5/5 · 424.9 s · 102.6 m · 20/20 · 0 · 0 |
+| **All** | 35/55 · 58.5 s · 7.3 m · 71/85 · 0 · 14 | 55/55 · 138.9 s · 23.5 m · 85/85 · 0 · 0 |
 
 RNE's succeeds in all 55 runs; none of the things is crushed. How long it takes to find a
-single thing is partly luck: the cup took between 64 s and 84 s. The example takes things from above only, and never got to
+single thing is partly luck: the cup took between 63 s and 76 s. The example takes things from above only, and never took
 the bottle; nor does it get everywhere on the high tables and in the office. The seeds were also used while tuning.
 
 ## People
