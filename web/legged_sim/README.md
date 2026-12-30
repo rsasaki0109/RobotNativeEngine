@@ -156,7 +156,7 @@ here in Node, against about 25 to 30 times on the other courses.
 ### Without walls
 
 On the field there is next to nothing at the height of the walls it matches in the house. When it sees walls in fewer than a quarter
-of the directions, it goes by the ground instead (`sim/src/ground.rs`). It changes from the one to the other only after ten looks in a row: down in a gully, or as it falls over, it may take one for the other.
+of the directions, it goes by the ground instead (`sim/src/ground.rs`). It goes over to the other than it started with only after ten looks in a row, and back at once: down in a gully, or as it falls over, it may take one for the other.
 
 - **Where it is:** each frame of points is laid on the map of heights it has made so far, which tells the position wherever the ground
   is not flat. The fit moves only a part of the way each time and is held to the odometry. The gyro's bias
