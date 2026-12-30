@@ -197,13 +197,10 @@ const LEANS_RAD: [f64; 2] = [0.2, 0.44];
 const DOWN_M_S: f64 = 0.3;
 /// A step so high on the map is the side of a thing that stands there, in metres.
 const SIDE_STEP_M: f32 = 0.25;
-/// How far around the place of the fall and the gyro's heading it searches, and in what steps; the
-/// second time, if the walls fit the map less well than this there, further, and then whichever way it faces.
-const SEARCH: [ScanMatchConfig; 3] = [
-    search(1.0, 11, 0.8, 33),
-    search(2.0, 21, 0.8, 33),
-    search(2.0, 21, PI, 127),
-];
+/// How far around the place and the heading that the IMU tells after a fall it searches, and in what
+/// steps; if the walls fit the map less well than this there, further. The gyro knows how it turned to
+/// a degree or two: what fits better another way round is another wall that looks alike.
+const SEARCH: [ScanMatchConfig; 2] = [search(1.0, 11, 0.2, 9), search(2.0, 21, 0.2, 9)];
 const FITS: f64 = 0.8;
 /// Leaning further than this (its cosine), it is about to fall, slides, and maps nothing.
 const TIPS_COS: f64 = 0.92;
