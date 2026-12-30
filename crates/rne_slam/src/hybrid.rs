@@ -805,7 +805,6 @@ impl HybridLocalizer {
             LocalizationSource::Lidar | LocalizationSource::DeadReckoning
                 if self.gnss_good_streak >= self.config.enter_gnss_epochs =>
             {
-                self.amcl = None;
                 self.lidar_search = false;
                 self.switch(LocalizationSource::Gnss, time_s);
             }
@@ -1023,7 +1022,6 @@ impl HybridLocalizer {
         if self.lidar_low_streak >= self.config.lidar_max_low_scores
             || !self.map_covers(self.pose())
         {
-            self.amcl = None;
             self.switch(LocalizationSource::DeadReckoning, time_s);
         }
         Ok(Some(update))
@@ -1689,6 +1687,11 @@ impl HybridLocalizer {
     }
 
     fn switch(&mut self, to: LocalizationSource, time_s: f64) {
+        if to != LocalizationSource::Lidar {
+            // Left running, the particle filter would keep the LiDAR from
+            // relocalizing, and so from taking charge again.
+            self.amcl = None;
+        }
         if self.source != to {
             self.transitions.push(SourceTransition {
                 time_s,
@@ -2022,6 +2025,23 @@ mod tests {
         scans(&mut localizer, &hidden, 2 * LIDAR_HIDDEN_SCANS);
         assert_eq!(fixes(&mut localizer), LocalizationSource::Lidar);
         assert_eq!(localizer.map_view(), None);
+    }
+
+    #[test]
+    fn a_planar_lidar_that_rtk_showed_wrong_can_take_charge_again() {
+        let mut localizer = planar_keeping_charge(45);
+        localizer.config.gnss_reanchor_fixes = 5;
+        for _ in 0..5 {
+            localizer.update_gnss(Some(&rtk_fixed(15.0)), 5.0).unwrap();
+        }
+        assert_eq!(localizer.source(), LocalizationSource::Gnss);
+        assert!((localizer.pose().x_m - 15.0).abs() < 0.1);
+        for _ in 0..3 {
+            localizer.update_gnss(None, 6.0).unwrap();
+        }
+        assert_eq!(localizer.source(), LocalizationSource::DeadReckoning);
+        scans(&mut localizer, &scan_at(Pose2d::new(15.0, 0.0, 0.0)), 5);
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
     }
 
     #[test]
