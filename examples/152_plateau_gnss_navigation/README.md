@@ -267,14 +267,14 @@ the rest medians, with the worst in brackets):
 
 | Area | Configuration | Goal | Time | RMSE | Max error | RTK fixed | Longest dead reckoning |
 |------|---------------|------|------|------|-----------|-----------|------------------------|
-| Shibuya | map-aided GNSS + QZSS | 3/3 | 906-913 s | 0.10 m (0.11) | 0.98 m (1.57) | 27 % | 0.1 s |
-| Shibuya | no map aid | 3/3 | 921-928 s | 0.31 m (0.31) | 3.41 m (3.68) | 16 % | 3.6 s |
-| Shibuya | no QZSS | 3/3 | 902-903 s | 0.06 m (0.06) | 0.69 m (0.77) | 8 % | 0.1 s |
+| Shibuya | map-aided GNSS + QZSS | 3/3 | 902-904 s | 0.04 m (0.05) | 0.48 m (0.51) | 31 % | 0.0 s |
+| Shibuya | no map aid | 3/3 | 901-905 s | 0.04 m (0.05) | 0.47 m (0.50) | 16 % | 0.0 s |
+| Shibuya | no QZSS | 3/3 | 903-904 s | 0.05 m (0.07) | 0.70 m (1.46) | 9 % | 0.0 s |
 | Shibuya | **factor graph** | 3/3 | 900-902 s | 0.05 m (0.05) | 0.37 m (0.42) | 29 % | 0.1 s |
 | Shibuya | factor graph, no map aid | 3/3 | 902-903 s | 0.06 m (0.07) | 0.58 m (0.66) | 14 % | 0.1 s |
-| Nishi-Shinjuku | map-aided GNSS + QZSS | 3/3 | 1414-1437 s | 0.12 m (0.23) | 1.88 m (3.45) | 47 % | 2.4 s |
-| Nishi-Shinjuku | no map aid | 3/3 | 1419-1442 s | 0.10 m (0.27) | 1.44 m (3.44) | 30 % | 2.4 s |
-| Nishi-Shinjuku | no QZSS | 3/3 | 1421-1428 s | 0.07 m (0.10) | 1.09 m (1.76) | 35 % | 0.1 s |
+| Nishi-Shinjuku | map-aided GNSS + QZSS | 3/3 | 1413-1421 s | 0.07 m (0.09) | 1.06 m (1.17) | 48 % | 0.2 s |
+| Nishi-Shinjuku | no map aid | 3/3 | 1420-1427 s | 0.08 m (0.11) | 1.13 m (1.64) | 30 % | 0.2 s |
+| Nishi-Shinjuku | no QZSS | 3/3 | 1424-1426 s | 0.10 m (0.10) | 1.14 m (1.56) | 33 % | 0.2 s |
 | Nishi-Shinjuku | **factor graph** | 3/3 | 1404-1410 s | 0.05 m (0.17) | 0.49 m (2.42) | 48 % | 0.1 s |
 | Nishi-Shinjuku | factor graph, no map aid | 3/3 | 1435-1438 s | 0.29 m (0.33) | 2.29 m (2.56) | 31 % | 0.1 s |
 
@@ -295,8 +295,9 @@ Two things made the planar LiDAR metres worse than this here:
   run agrees with the wheels (`gnss_reanchor_min_departure_ratio`), so far
   only made for the 3D LiDAR, now holds for the planar one too.
 
-Transients of up to 3.7 m remain in the hybrid. The 3D LiDAR has none of
-this: 0.01 m RMSE (0.06 m at worst) over the Nishi-Shinjuku route of the
+With the LiDAR in charge, transients of up to 1.6 m remain in the hybrid (they
+reached 3.7 m when it handed charge to every RTK fix), and the GNSS aids hardly
+matter to it. The 3D LiDAR has none of this: 0.01 m RMSE (0.06 m at worst) over the Nishi-Shinjuku route of the
 render above.
 
 ### Crowds, rain and glass canyons (`--conditions --seeds 3`)
