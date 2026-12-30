@@ -28,6 +28,7 @@ const { Autopilot } = require('./autopilot.js');
 const { SHAPES, MAX_MOVERS, sceneMovers, startStates } = require('./movers.js');
 const { KINDS, body } = require('./bodies.js');
 const { MovingPoints } = require('./moving.js');
+const { ScanGuard } = require('./guard.js');
 const Interference = require('./interference.js');
 const { Pipeline, Backend, Drift, Track, compose, inverse, align4, yawPose, sceneBackendParams } = require('./pipeline.js');
 const { BagRecorder, START_SEC } = require('./rosbag.js');
@@ -382,7 +383,7 @@ let modules = null;
 const getModules = () => (modules ||= loadModules());
 
 /** One run as the page does it (with place recognition, the page's default). */
-async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, drift = 0, movers = 0, moving = null, watch = null, before = null }) {
+async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, drift = 0, movers = 0, moving = null, guard = null, watch = null, before = null }) {
   const m = await getModules();
   const scene = withFittings(SCENES[sceneId], fittings);
   const platform = PLATFORMS[platformId];
@@ -398,7 +399,7 @@ async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, s
   const pipeline = new Pipeline({
     sim, odometry: m.odometry, backend: backend ? m.backend : null, odometryParams: m.odometryParams,
     preset: platform.preset, backendParams: { ...m.backendParams, ...sceneBackendParams(scene) },
-    start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder, drift, moving,
+    start, sensorHeight: platform.options.sensor_height_m, fields: m.LidarSim.cloudFields(), recorder, drift, moving, guard,
   });
   const autopilot = new Autopilot(scene.route, { laps: laps ?? scene.laps, cruise: platform.cruise });
   let collided = false;
@@ -1193,4 +1194,37 @@ test('office, handheld: the scan window and the spoofer change while it runs, an
     if (f >= 110 && f < 115) assert.ok(points < 500, `frame ${f}: ${points}`);
   });
   assert.ok(r.poses.every(Number.isFinite));
+});
+
+test('office, handheld: the guard finds spoofed returns, spares the others and lets go when they stop', { skip: !haveModules && 'run build.sh --node first' }, async () => {
+  const { OFF, applyTo } = Interference;
+  const [ON_AT, OFF_AT, FRAMES] = [50, 200, 300];
+  const drive = async (settings, guard) => {
+    const count = { fake: 0, found: 0, real: 0, wrong: 0, last: 0, lastWrong: 0 };
+    const r = await run({
+      scene: 'office', platform: 'handheld', laps: 1, seconds: FRAMES / 10, backend: false, seed: 4, guard,
+      before: (sim, f) => { if (f === ON_AT) applyTo(sim, settings); if (f === OFF_AT) applyTo(sim, OFF); },
+      watch: (sim, { spoofed, doubted }, f) => {
+        for (let i = 0; doubted && i < doubted.length; i++) {
+          count[spoofed[i] ? 'fake' : 'real'] += 1;
+          if (doubted[i]) count[spoofed[i] ? 'found' : 'wrong'] += 1;
+          if (f >= FRAMES - 20) { count.last += 1; count.lastWrong += doubted[i]; }
+        }
+      },
+    });
+    return { ...count, ate: r.errors.odometry.ate };
+  };
+  const shift = { ...OFF, spoof: 'shift', spoofRange: 3 };
+  const bare = await drive(shift, null);
+  const guarded = await drive(shift, new ScanGuard());
+  const phantom = await drive({ ...OFF, spoof: 'phantom', spoofRange: 3 }, new ScanGuard());
+  const none = await drive(OFF, new ScanGuard());
+  console.log(`# shift: ATE ${bare.ate.toFixed(3)} -> ${guarded.ate.toFixed(3)} m, found ${guarded.found} of ${guarded.fake}, wrong ${guarded.wrong} of ${guarded.real}; `
+    + `phantom: found ${phantom.found} of ${phantom.fake}, wrong ${phantom.wrong} of ${phantom.real}; none: wrong ${none.wrong} of ${none.real}`);
+  for (const r of [guarded, phantom]) {
+    assert.ok(r.fake > 10000 && r.found > 0.85 * r.fake, `found ${r.found} of ${r.fake}`);
+    assert.ok(r.lastWrong < 0.1 * r.last, `${r.lastWrong} of ${r.last} still distrusted 8 s after it stopped`);
+  }
+  assert.ok(guarded.ate < 0.5 * bare.ate, `ATE ${bare.ate} -> ${guarded.ate}`);
+  assert.ok(none.wrong < 0.02 * none.real, `distrusted ${none.wrong} of ${none.real} true points`);
 });
