@@ -296,6 +296,13 @@ fn pick_anchor(
         })
 }
 
+/// Whether a revisit along `path` gets there before the exploring ends at
+/// `end_s`. One that does not would only put the landing off: a match that
+/// late hardly makes the map truer.
+fn back_in_time(path: &[Vec3], time_s: f64, end_s: f64) -> bool {
+    time_s + length_m(path) / scale().speed_m_s <= end_s
+}
+
 /// The length of `path` (m).
 fn length_m(path: &[Vec3]) -> f64 {
     path.windows(2).map(|w| (w[1] - w[0]).length()).sum()
@@ -948,7 +955,9 @@ impl Drone {
                     .filter(|a| (a.position - at).length() <= reach_m)
                     .copied()
                     .collect();
-                match pick_anchor(&m.map, &near, others, at, time_s, reach_m) {
+                match pick_anchor(&m.map, &near, others, at, time_s, reach_m)
+                    .filter(|(_, path)| back_in_time(path, time_s, m.max_time_s))
+                {
                     Some((anchor, path)) => {
                         self.revisits += 1;
                         // The routine revisit waits its full stretch again.
@@ -991,10 +1000,13 @@ impl Drone {
                 let theirs = pick_anchor(&m.map, &m.shared, others, at, time_s, reach_m);
                 let peer = theirs.is_some();
                 let whose = if peer { "another drone's" } else { "the" };
-                match theirs.or_else(|| {
-                    let own = worth_going_back_to(&self.anchors, &self.failed);
-                    pick_anchor(&m.map, &own, others, at, time_s, reach_m)
-                }) {
+                match theirs
+                    .or_else(|| {
+                        let own = worth_going_back_to(&self.anchors, &self.failed);
+                        pick_anchor(&m.map, &own, others, at, time_s, reach_m)
+                    })
+                    .filter(|(_, path)| back_in_time(path, time_s, m.max_time_s))
+                {
                     Some((anchor, path)) => {
                         self.revisits += 1;
                         println!(
@@ -1878,6 +1890,13 @@ mod tests {
         assert!(turn_m(0.0, 1.0) > turn_m(0.0, 0.5));
         // The short way round.
         assert!((turn_m(0.9 * half, -0.9 * half) - turn_m(0.0, 0.2 * half)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_revisit_that_ends_after_the_exploring_is_not_begun() {
+        let way = [Vec3::ZERO, Vec3::new(10.0 * scale().speed_m_s, 0.0, 0.0)];
+        assert!(back_in_time(&way, 230.0, 240.5));
+        assert!(!back_in_time(&way, 231.0, 240.5));
     }
 
     #[test]
