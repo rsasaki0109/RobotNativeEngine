@@ -3026,7 +3026,20 @@ No collision, 10.1 m apart at the closest. The change is not all of the
 difference: only one drone had flown 330 m since its last routine revisit
 before the exploring ended, so at most one such revisit was not begun. The
 map is the least true of the three. The drones met only 4 times, 3 of them at
-the first revisits; none made an extra one between 170 and 250 s.
+the first revisits; none made an extra one between 170 and 250 s, mostly for
+want of another drone's old frame within 37 m.
+
+**A true match dropped.** In that flight a match of 83 points was dropped
+because the frame next to it put the drone 0.48 m away. Matched again from the
+images, the 83 were 0.05 m off the truth and one of the frames next to it
+0.4 m; the neighbour had matched only 39 points. Of 40 matches made from the
+13 s of images around it all were true (0.27 m off at most), yet the check
+dropped 3. So a neighbour's match of fewer points no longer refutes one: that
+match counts as unchecked, believed within 1.5 m. It would have kept 2 of the
+3. In the full flights kept so far the check dropped 7 matches, of 50 to 111
+points each; the others' images are gone, so whether they were true is not
+known. Neither is what the change does with bad matches: there were none among
+the 40.
 
 Stopping the exploring at 200 s instead costs much more: 77 and 75% seen
 instead of 87 and 85% in the full flights, 73% instead of 82% in the simulated
