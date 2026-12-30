@@ -8,7 +8,7 @@
 
 use crate::course::{Course, GATES, GATE_BAR_M, GATE_OPENING_M, STEP_M};
 use crate::crash::{Knocked, Shape};
-use crate::quad::GRAVITY_M_S2;
+use crate::quad::{air_m_s2, GRAVITY_M_S2};
 use crate::DRONE_RADIUS_M;
 use rne_math::Vec3;
 use rne_robot::MultirotorFlight;
@@ -22,7 +22,7 @@ const LOOK_STEP_S: f64 = 0.03;
 /// rival, and they do nearly anything to keep this far from a hazard.
 const WANTED_ROOM_M: f64 = 0.4;
 const RIVAL_ROOM_M: f64 = 0.2;
-const TIGHT_ROOM_M: f64 = 0.1;
+const TIGHT_ROOM_M: f64 = 0.15;
 
 pub(crate) const CABLE_RADIUS_M: f64 = 0.02;
 pub(crate) const MAST_RADIUS_M: f64 = 0.07;
@@ -330,8 +330,16 @@ const HOLD_S2: f64 = 16.0;
 const STEADY_S: f64 = 7.0;
 const SPEED_S: f64 = 5.0;
 
+/// How the air slows a flying drone whose thrust makes for the acceleration
+/// its flight carries.
+fn air(flight: &MultirotorFlight) -> Vec3 {
+    let thrust = flight.commanded_acceleration_m_s2 + Vec3::Y * GRAVITY_M_S2;
+    air_m_s2(flight.velocity_m_s, thrust.normalize_or(Vec3::Y), 1.0)
+}
+
 /// The target that makes a drone's position loop fly along the course at an
-/// offset: it turns with the bend it will be in once the body has leaned.
+/// offset: it turns with the bend it will be in once the body has leaned,
+/// and leans on for what the air takes.
 pub(crate) fn aim(
     course: &Course,
     flight: &MultirotorFlight,
@@ -349,7 +357,8 @@ pub(crate) fn aim(
     let push = course.bend(index + lead) * along.powi(2)
         + (beside - way * beside.dot(way)) * HOLD_S2
         - across * STEADY_S
-        + way * ((speed_m_s - along) * SPEED_S);
+        + way * ((speed_m_s - along) * SPEED_S)
+        - air(flight);
     position + (velocity + push / flight.velocity_gain_s_inv) / flight.position_gain_s_inv
 }
 
@@ -400,7 +409,7 @@ impl Outlook<'_> {
             flight.target_position_m = aim(course, &flight, position, index, offset, speed);
             let push = flight.next_acceleration_m_s2(position, LOOK_STEP_S);
             flight.commanded_acceleration_m_s2 = push;
-            flight.velocity_m_s += push * LOOK_STEP_S;
+            flight.velocity_m_s += (push + air(&flight)) * LOOK_STEP_S;
             position += flight.velocity_m_s * LOOK_STEP_S;
             along_m += flight.velocity_m_s.dot(course.tangent[index % n]).max(0.0) * LOOK_STEP_S;
             let after = (along_m / STEP_M) as usize;

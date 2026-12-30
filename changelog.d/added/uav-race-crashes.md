@@ -1,1 +1,1 @@
-- Crashes in the drone race (example 129): each drone is a rigid body moved by its four rotors, and drones, balls, bars, gates and the ground knock each other. A drone rights itself after a knock, or breaks a prop and falls.
+- Crashes and air drag in the drone race (example 129): each drone is a rigid body moved by its four rotors and slowed by the air, and drones, balls, bars, gates and the ground knock each other. A drone rights itself after a knock, or breaks a prop and falls.
