@@ -1766,12 +1766,8 @@ dependencies = [
 name = "g1_sustained_walk_gif"
 version = "0.4.4"
 dependencies = [
- "image",
- "png",
- "rne_ai",
+ "g1_parkour",
  "rne_math",
- "rne_render",
- "rne_render_wgpu",
 ]
 
 [[package]]
