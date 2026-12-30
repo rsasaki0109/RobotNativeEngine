@@ -124,6 +124,13 @@ impl Explainer {
                 "GNSS -> dead reckoning: 3 solutions in a row rejected ({})",
                 self.last_rejection
             ),
+            // GNSS failed and the scan found its place at once.
+            (LocalizationSource::Gnss, LocalizationSource::Lidar)
+                if view.is_some_and(|v| v.hidden) =>
+            {
+                "GNSS -> LiDAR map: RTK is lost, what the crowd leaves of the map still matches"
+                    .to_string()
+            }
             (LocalizationSource::Gnss, LocalizationSource::Lidar) if view.is_some() => {
                 "GNSS -> LiDAR map: enough of the map is in view".to_string()
             }
@@ -236,6 +243,12 @@ mod tests {
             e.status(13.0).event.as_deref(),
             Some("GNSS -> LiDAR map: enough of the map is in view")
         );
+        e.source(14.0, LocalizationSource::Gnss, view(true));
+        e.source(15.0, LocalizationSource::Lidar, view(true));
+        assert!(e
+            .status(15.0)
+            .event
+            .is_some_and(|event| event.starts_with("GNSS -> LiDAR map: RTK is lost")));
         // The factor graph has no verdicts.
         e.gnss(&output(FixKind::Fixed, 8, 0.3), None, here);
         assert_eq!(
