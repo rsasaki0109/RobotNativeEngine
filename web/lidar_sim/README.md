@@ -66,6 +66,8 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
   which of a scene's paths (`traffic` in `scenes.js`) they take.
 - `moving.js`: finds the points on what moves and keeps them from the odometry, if asked to (below).
 - `interference.js`: the scan window and the spoofer (below), as the simulated LiDAR takes them.
+- `guard.js`: finds the directions in which a scan contradicts those before, and keeps their points
+  from the odometry, if asked to (below).
 - `autopilot.js`: pure pursuit along a scene's route on the true pose. The
   platform holds still first, while RKO-LIO's initialization levels its map with
   gravity.
@@ -290,6 +292,42 @@ Odometry ATE / final error in metres:
 | Shift by 3 m ahead | 1.17 / 1.16 | 1.11 / 1.14 | 1.10 / 1.08 |
 | Field of view 90° | 0.27 / 0.07 | 0.22 / 0.02 | 0.11 / 0.00 |
 | Longest range 5 m | 8.8 / 12.6 | 8.8 / 14.6 | 8.7 / 14.6 |
+
+### Leave out what contradicts earlier scans
+
+**Leave out what contradicts earlier scans** (`guard.js`, off by default) looks for spoofed returns
+with what an odometry has: the scans so far and its own poses. It is not told of the spoofer.
+
+- A point contradicts if its ray went through something that stands, or if it is where rays went
+  through and nothing stood. A spoofer falsifies directions, not places, so this is counted in cells
+  of 5° in the sensor's frame. Where neighbouring cells go on contradicting, all points of that
+  region are left out, true ones too, until it agrees again.
+- The page draws what is left out in violet. Spoofed points that stay orange were missed.
+
+The same office runs as above, with it on. Odometry ATE / final error in metres, and the points left
+out of all spoofed ones and of all true ones:
+
+| | Seed 1 | Seed 2 | Seed 3 | Spoofed | True |
+|---|---|---|---|---|---|
+| Off | 0.09 / 0.01 | 0.14 / 0.02 | 0.10 / 0.02 | – | 0.2 % |
+| Off, 8 people | 0.13 / 0.42 | 0.11 / 0.02 | 0.06 / 0.02 | – | 0.7–1.0 % |
+| Shift by 3 m ahead | 0.16 / 0.38 | 0.15 / 0.51 | 0.23 / 0.13 | 98 % | 9–11 % |
+| Shift by 1 m ahead | 0.42 / 0.79 | 0.56 / 0.67 | 0.60 / 0.51 | 26–48 % | 3–4 % |
+| Phantom 3 m ahead | 0.18 / 0.53 | 0.17 / 0.47 | 0.17 / 0.28 | 98 % | 2 % |
+| Removal ahead | 0.16 / 0.49 | 0.18 / 0.49 | 0.21 / 0.32 | – | 0.5–0.6 % |
+
+The shift by 3 m goes from 1.1 m to what is left if exactly the spoofed points are taken out (0.18,
+0.17 and 0.20 m). In the first 90 s of other scenes (seed 4) it goes from 0.12 to 0.03 m in the
+warehouse, from 0.22 to 0.05 m in the garage and from 0.59 to 0.20 m on the campus, where 84 % of the
+spoofed points are found. It takes 10 to 24 ms per scan in Node.
+
+What it does not do:
+
+- It misses most of a shift by 1 m, which is hard to tell from the odometry's own error, and does not
+  help there.
+- A phantom hardly disturbs RKO-LIO. Taking its direction out costs more than the phantom does.
+- It cannot bring back removed returns.
+- It needs some seconds of true scans first. What is false from the start, it takes for the world.
 
 ## Add drift to the odometry
 
