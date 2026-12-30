@@ -10,7 +10,12 @@ use crate::dynamics::{
     GenericJoint, ImpulseJoint, IntegrationParameters, JointIndex, Multibody, MultibodyJointSet,
     MultibodyLinkId, RigidBodySet,
 };
+use crate::dynamics::{JointAxis, MultibodyJointHandle};
 use crate::math::{Real, Vector, ANG_DIM, DIM, SPATIAL_DIM};
+use crate::pipeline::{InternalMotorConstructionRecorder, MultibodyMotorConstructionRow};
+use crate::pipeline::{
+    InternalMotorImpulseSample, MultibodyMotorImpulseSlice, MultibodyMotorImpulseValue,
+};
 use crate::utils;
 use crate::utils::IndexMut2;
 use crate::utils::SimdDot;
@@ -95,7 +100,7 @@ impl JointGenericTwoBodyConstraintBuilder {
             }
             None => {
                 multibodies_ndof += SPATIAL_DIM;
-                LinkOrBody::Body(rb2.ids.active_set_offset)
+                LinkOrBody::Body(rb1.ids.active_set_offset)
             }
         };
         let link2 = match multibodies.rigid_body_link(joint.body2) {
@@ -125,7 +130,7 @@ impl JointGenericTwoBodyConstraintBuilder {
         // TODO: use a more precise increment.
         *j_id += multibodies_ndof * 2 * SPATIAL_DIM;
 
-        if jacobians.nrows() < required_jacobian_len && !cfg!(feature = "parallel") {
+        if jacobians.nrows() < required_jacobian_len {
             jacobians.resize_vertically_mut(required_jacobian_len, 0.0);
         }
 
@@ -234,6 +239,156 @@ pub struct JointGenericVelocityOneBodyInternalConstraintBuilder {
 }
 
 impl JointGenericOneBodyConstraintBuilder {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn append_internal_motor_impulse_samples(
+        &self,
+        multibodies: &MultibodyJointSet,
+        constraints: &[JointGenericOneBodyConstraint],
+        partition: usize,
+        ordinal: usize,
+        expected: usize,
+        duration: Real,
+        samples: &mut Vec<InternalMotorImpulseSample>,
+    ) {
+        let Self::Internal(builder) = self else {
+            return;
+        };
+        let multibody = &multibodies[builder.link.multibody];
+        let link = multibody.link(builder.link.id).unwrap();
+        let joint = link.joint();
+        if joint.ndofs() != 1 || !duration.is_finite() || duration <= 0.0 {
+            return;
+        }
+        let axes = [
+            JointAxis::LinX,
+            JointAxis::LinY,
+            #[cfg(feature = "dim3")]
+            JointAxis::LinZ,
+            JointAxis::AngX,
+            #[cfg(feature = "dim3")]
+            JointAxis::AngY,
+            #[cfg(feature = "dim3")]
+            JointAxis::AngZ,
+        ];
+        let mut free = axes
+            .into_iter()
+            .filter(|axis| !joint.data.locked_axes.contains((*axis).into()));
+        let Some(axis) = free.next() else {
+            return;
+        };
+        if free.next().is_some() || !joint.data.motor_axes.contains(axis.into()) {
+            return;
+        }
+        let ceiling = joint.data.motors[axis as usize].max_force;
+        if ceiling.is_nan() || ceiling < 0.0 {
+            return;
+        }
+        let end = builder.constraint_id + joint.num_velocity_constraints();
+        for constraint in &constraints[builder.constraint_id..end] {
+            if !matches!(constraint.writeback_id, WritebackId::Motor(0))
+                || constraint.joint_id != usize::MAX
+                || !constraint.impulse.is_finite()
+            {
+                continue;
+            }
+            let bound = constraint.impulse_bounds[1];
+            if bound.is_nan() || bound < 0.0 || constraint.impulse_bounds[0] != -bound {
+                continue;
+            }
+            let eligible = bound.is_finite() && bound > 0.0;
+            let active = eligible && (constraint.impulse == bound || constraint.impulse == -bound);
+            samples.push(InternalMotorImpulseSample {
+                joint_handle: MultibodyJointHandle(link.rigid_body_handle().0),
+                link_id: builder.link.id,
+                joint_dof_id: 0,
+                axis,
+                slice: MultibodyMotorImpulseSlice {
+                    ccd_partition_index: partition,
+                    internal_slice_index: ordinal,
+                    expected_internal_slice_count: expected,
+                    duration_s: f64::from(duration),
+                    impulse: MultibodyMotorImpulseValue::from_solver(
+                        axis,
+                        constraint.impulse,
+                        ceiling,
+                        bound,
+                    ),
+                    finite_positive_bound_eligible: eligible,
+                    finite_positive_bound_active: active,
+                },
+            });
+        }
+    }
+
+    pub(crate) fn append_internal_motor_stage_bindings(
+        &self,
+        multibodies: &MultibodyJointSet,
+        constraints: &[JointGenericOneBodyConstraint],
+        bindings: &mut Vec<crate::pipeline::InternalMotorStageBinding>,
+    ) {
+        let Self::Internal(builder) = self else {
+            return;
+        };
+        let multibody = &multibodies[builder.link.multibody];
+        let link = multibody.link(builder.link.id).unwrap();
+        let joint = link.joint();
+        if joint.ndofs() != 1 {
+            return;
+        }
+        let axes = [
+            JointAxis::LinX,
+            JointAxis::LinY,
+            #[cfg(feature = "dim3")]
+            JointAxis::LinZ,
+            JointAxis::AngX,
+            #[cfg(feature = "dim3")]
+            JointAxis::AngY,
+            #[cfg(feature = "dim3")]
+            JointAxis::AngZ,
+        ];
+        let mut free = axes
+            .into_iter()
+            .filter(|axis| !joint.data.locked_axes.contains((*axis).into()));
+        let Some(axis) = free.next() else {
+            return;
+        };
+        if free.next().is_some() || !joint.data.motor_axes.contains(axis.into()) {
+            return;
+        }
+        let Some(end) = builder
+            .constraint_id
+            .checked_add(joint.num_velocity_constraints())
+        else {
+            return;
+        };
+        let Some(rows) = constraints.get(builder.constraint_id..end) else {
+            return;
+        };
+        let mut motors = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| matches!(row.writeback_id, WritebackId::Motor(0)));
+        let Some((offset, row)) = motors.next() else {
+            return;
+        };
+        if motors.next().is_some()
+            || row.joint_id != usize::MAX
+            || row.ndofs2 != multibody.ndofs()
+            || row.ndofs2 == 0
+            || row.solver_vel2 != multibody.solver_id
+        {
+            return;
+        }
+        bindings.push(crate::pipeline::InternalMotorStageBinding {
+            joint_handle: MultibodyJointHandle(link.rigid_body_handle().0),
+            link_id: builder.link.id,
+            axis,
+            gain_model: joint.data.motors[axis as usize].model,
+            constraint_index: builder.constraint_id + offset,
+            effort_ceiling: joint.data.motors[axis as usize].max_force,
+        });
+    }
+
     pub fn invalid() -> Self {
         Self::Empty
     }
@@ -246,9 +401,33 @@ impl JointGenericOneBodyConstraintBuilder {
         jacobians: &mut DVector<Real>,
         out: &mut [JointGenericOneBodyConstraint],
     ) {
+        self.update_with_construction_inputs(params, multibodies, bodies, jacobians, out, None);
+    }
+
+    pub(crate) fn update_with_construction_inputs(
+        &self,
+        params: &IntegrationParameters,
+        multibodies: &MultibodyJointSet,
+        bodies: &[SolverBody],
+        jacobians: &mut DVector<Real>,
+        out: &mut [JointGenericOneBodyConstraint],
+        recorder: Option<&mut Vec<MultibodyMotorConstructionRow>>,
+    ) {
         match self {
             Self::Empty => {}
-            Self::Internal(builder) => builder.update(params, multibodies, jacobians, out),
+            Self::Internal(builder) => {
+                if recorder.is_some() {
+                    builder.update_with_construction_inputs(
+                        params,
+                        multibodies,
+                        jacobians,
+                        out,
+                        recorder,
+                    )
+                } else {
+                    builder.update(params, multibodies, jacobians, out)
+                }
+            }
             Self::External(builder) => builder.update(params, multibodies, bodies, jacobians, out),
         }
     }
@@ -298,15 +477,36 @@ impl JointGenericVelocityOneBodyInternalConstraintBuilder {
         jacobians: &mut DVector<Real>,
         out: &mut [JointGenericOneBodyConstraint],
     ) {
+        self.update_with_construction_inputs(params, multibodies, jacobians, out, None);
+    }
+
+    fn update_with_construction_inputs(
+        &self,
+        params: &IntegrationParameters,
+        multibodies: &MultibodyJointSet,
+        jacobians: &mut DVector<Real>,
+        out: &mut [JointGenericOneBodyConstraint],
+        recorder: Option<&mut Vec<MultibodyMotorConstructionRow>>,
+    ) {
         let mb = &multibodies[self.link.multibody];
         let link = mb.link(self.link.id).unwrap();
-        link.joint().velocity_constraints(
+        let recorder = if link.joint().ndofs() == 1 {
+            recorder.map(|rows| InternalMotorConstructionRecorder {
+                rows,
+                constraint_base: self.constraint_id,
+                link_id: self.link.id,
+            })
+        } else {
+            None
+        };
+        link.joint().velocity_constraints_with_construction_inputs(
             params,
             mb,
             link,
             self.j_id,
             jacobians,
             &mut out[self.constraint_id..],
+            recorder,
         );
     }
 }
@@ -384,7 +584,7 @@ impl JointGenericVelocityOneBodyExternalConstraintBuilder {
         // TODO: use a more precise increment.
         *j_id += multibodies_ndof * 2 * SPATIAL_DIM;
 
-        if jacobians.nrows() < required_jacobian_len && !cfg!(feature = "parallel") {
+        if jacobians.nrows() < required_jacobian_len {
             jacobians.resize_vertically_mut(required_jacobian_len, 0.0);
         }
 

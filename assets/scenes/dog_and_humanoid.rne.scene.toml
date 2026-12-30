@@ -1,0 +1,147 @@
+# Written by `cargo run -p dog_and_humanoid --example 168_dog_and_humanoid -- --write-scene`.
+[world]
+gravity_m_s2 = [0.0, -9.81, 0.0]
+seed = 168
+
+# The ground is the bottom of the pool.
+[ground]
+enabled = true
+
+[[robots]]
+path = "../robots/unitree_g1_fused.rne.robot.toml"
+
+[[robots]]
+path = "../robots/unitree_go2_fused.rne.robot.toml"
+
+[[objects]]
+name = "start_deck"
+translation_m = [-0.400, 0.720, 0.525]
+visual = { shape = "box", size_m = [1.800, 0.160, 2.250], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [1.800, 0.160, 2.250] }
+friction = 1.0
+
+[[objects]]
+name = "humanoid_deck"
+translation_m = [2.980, 0.720, 0.000]
+visual = { shape = "box", size_m = [1.280, 0.160, 1.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [1.280, 0.160, 1.200] }
+friction = 1.0
+
+[[objects]]
+name = "dog_deck"
+translation_m = [3.150, 0.720, 1.150]
+visual = { shape = "box", size_m = [0.940, 0.160, 1.000], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.940, 0.160, 1.000] }
+friction = 1.0
+
+[[objects]]
+name = "finish_deck"
+translation_m = [4.480, 0.720, 0.525]
+visual = { shape = "box", size_m = [1.640, 0.160, 2.250], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [1.640, 0.160, 2.250] }
+friction = 1.0
+
+[[objects]]
+name = "slab_0"
+translation_m = [0.718, 0.750, 1.150]
+visual = { shape = "box", size_m = [0.436, 0.100, 0.500], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.436, 0.100, 0.500] }
+friction = 1.0
+
+[[objects]]
+name = "slab_1"
+translation_m = [1.154, 0.775, 1.150]
+visual = { shape = "box", size_m = [0.436, 0.150, 0.500], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.436, 0.150, 0.500] }
+friction = 1.0
+
+[[objects]]
+name = "slab_2"
+translation_m = [1.590, 0.800, 1.150]
+visual = { shape = "box", size_m = [0.436, 0.200, 0.500], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.436, 0.200, 0.500] }
+friction = 1.0
+
+[[objects]]
+name = "slab_3"
+translation_m = [2.026, 0.775, 1.150]
+visual = { shape = "box", size_m = [0.436, 0.150, 0.500], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.436, 0.150, 0.500] }
+friction = 1.0
+
+[[objects]]
+name = "slab_4"
+translation_m = [2.462, 0.750, 1.150]
+visual = { shape = "box", size_m = [0.436, 0.100, 0.500], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.436, 0.100, 0.500] }
+friction = 1.0
+
+[[objects]]
+name = "pedestal_0"
+translation_m = [0.280, 1.230, 0.400]
+visual = { shape = "box", size_m = [0.200, 0.860, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.200, 0.860, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "pedestal_1"
+translation_m = [3.280, 1.230, 0.400]
+visual = { shape = "box", size_m = [0.200, 0.860, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.200, 0.860, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "first_gate"
+translation_m = [0.440, 1.110, 1.150]
+visual = { shape = "box", size_m = [0.060, 0.620, 0.960], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.060, 0.620, 0.960] }
+friction = 1.0
+
+[[objects]]
+name = "last_gate"
+translation_m = [3.720, 1.110, 1.150]
+visual = { shape = "box", size_m = [0.060, 0.620, 0.960], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.060, 0.620, 0.960] }
+friction = 1.0
+
+[[objects]]
+name = "post_0"
+translation_m = [0.670, 0.400, -0.118]
+visual = { shape = "box", size_m = [0.280, 0.800, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.280, 0.800, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "post_1"
+translation_m = [0.970, 0.420, 0.118]
+visual = { shape = "box", size_m = [0.280, 0.840, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.280, 0.840, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "post_2"
+translation_m = [1.270, 0.440, -0.118]
+visual = { shape = "box", size_m = [0.280, 0.880, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.280, 0.880, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "post_3"
+translation_m = [1.570, 0.440, 0.118]
+visual = { shape = "box", size_m = [0.280, 0.880, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.280, 0.880, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "post_4"
+translation_m = [1.870, 0.420, -0.118]
+visual = { shape = "box", size_m = [0.280, 0.840, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.280, 0.840, 0.200] }
+friction = 1.0
+
+[[objects]]
+name = "post_5"
+translation_m = [2.170, 0.400, 0.118]
+visual = { shape = "box", size_m = [0.280, 0.800, 0.200], color_rgba = [0.8, 0.8, 0.8, 1.0] }
+collision = { shape = "box", size_m = [0.280, 0.800, 0.200] }
+friction = 1.0

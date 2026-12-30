@@ -1,12 +1,14 @@
 use crate::dynamics::solver::JointGenericOneBodyConstraint;
+use crate::dynamics::JointAxis;
 use crate::dynamics::{
-    joint, FixedJointBuilder, GenericJoint, IntegrationParameters, Multibody, MultibodyLink,
+    FixedJointBuilder, GenericJoint, IntegrationParameters, Multibody, MultibodyLink,
     RigidBodyVelocity,
 };
 use crate::math::{
     Isometry, JacobianViewMut, Real, Rotation, SpacialVector, Translation, Vector, ANG_DIM, DIM,
     SPATIAL_DIM,
 };
+use crate::pipeline::{InternalMotorConstructionRecorder, InternalMotorConstructionRowRecorder};
 use na::{DVector, DVectorViewMut};
 #[cfg(feature = "dim3")]
 use na::{UnitQuaternion, Vector3};
@@ -266,10 +268,42 @@ impl MultibodyJoint {
         params: &IntegrationParameters,
         multibody: &Multibody,
         link: &MultibodyLink,
-        mut j_id: usize,
+        j_id: usize,
         jacobians: &mut DVector<Real>,
         constraints: &mut [JointGenericOneBodyConstraint],
     ) -> usize {
+        self.velocity_constraints_with_construction_inputs(
+            params,
+            multibody,
+            link,
+            j_id,
+            jacobians,
+            constraints,
+            None,
+        )
+    }
+
+    pub(crate) fn velocity_constraints_with_construction_inputs(
+        &self,
+        params: &IntegrationParameters,
+        multibody: &Multibody,
+        link: &MultibodyLink,
+        mut j_id: usize,
+        jacobians: &mut DVector<Real>,
+        constraints: &mut [JointGenericOneBodyConstraint],
+        mut recorder: Option<InternalMotorConstructionRecorder<'_>>,
+    ) -> usize {
+        let axes = [
+            JointAxis::LinX,
+            JointAxis::LinY,
+            #[cfg(feature = "dim3")]
+            JointAxis::LinZ,
+            JointAxis::AngX,
+            #[cfg(feature = "dim3")]
+            JointAxis::AngY,
+            #[cfg(feature = "dim3")]
+            JointAxis::AngZ,
+        ];
         let j_id = &mut j_id;
         let locked_bits = self.data.locked_axes.bits();
         let limit_bits = self.data.limit_axes.bits();
@@ -285,8 +319,20 @@ impl MultibodyJoint {
                     None
                 };
 
+                // RNE: the motor's unit Jacobian block, reused by the limit.
+                let mut unit_block = None;
                 if (motor_bits & (1 << i)) != 0 {
-                    joint::unit_joint_motor_constraint(
+                    let row_recorder =
+                        recorder
+                            .as_mut()
+                            .map(|recorder| InternalMotorConstructionRowRecorder {
+                                rows: &mut *recorder.rows,
+                                constraint_index: recorder.constraint_base + num_constraints,
+                                link_id: recorder.link_id,
+                                axis: axes[i],
+                            });
+                    unit_block = Some(*j_id);
+                    super::unit_multibody_joint::unit_joint_motor_constraint_with_construction_inputs(
                         params,
                         multibody,
                         link,
@@ -298,11 +344,13 @@ impl MultibodyJoint {
                         jacobians,
                         constraints,
                         &mut num_constraints,
+                        row_recorder,
+                        None,
                     );
                 }
 
                 if (limit_bits & (1 << i)) != 0 {
-                    joint::unit_joint_limit_constraint(
+                    super::unit_multibody_joint::unit_joint_limit_constraint_reusing(
                         params,
                         multibody,
                         link,
@@ -313,6 +361,8 @@ impl MultibodyJoint {
                         jacobians,
                         constraints,
                         &mut num_constraints,
+                        unit_block,
+                        true,
                     );
                 }
                 curr_free_dof += 1;
@@ -335,9 +385,14 @@ impl MultibodyJoint {
         // TODO: we should make special cases for multi-angular-dofs limits/motors
         for i in DIM..SPATIAL_DIM {
             if (locked_bits & (1 << i)) == 0 {
+                // RNE: the limit's unit Jacobian block, reused by the motor.
+                let mut unit_block = None;
                 let limits = if (limit_bits & (1 << i)) != 0 {
                     let limits = [self.data.limits[i].min, self.data.limits[i].max];
-                    joint::unit_joint_limit_constraint(
+                    let block = *j_id;
+                    // RNE: an inactive limit row may skip its block only when
+                    // no motor on this axis reuses it.
+                    let wrote = super::unit_multibody_joint::unit_joint_limit_constraint_reusing(
                         params,
                         multibody,
                         link,
@@ -348,14 +403,26 @@ impl MultibodyJoint {
                         jacobians,
                         constraints,
                         &mut num_constraints,
+                        None,
+                        (motor_bits & (1 << i)) == 0,
                     );
+                    unit_block = wrote.then_some(block);
                     Some(limits)
                 } else {
                     None
                 };
 
                 if (motor_bits & (1 << i)) != 0 {
-                    joint::unit_joint_motor_constraint(
+                    let row_recorder =
+                        recorder
+                            .as_mut()
+                            .map(|recorder| InternalMotorConstructionRowRecorder {
+                                rows: &mut *recorder.rows,
+                                constraint_index: recorder.constraint_base + num_constraints,
+                                link_id: recorder.link_id,
+                                axis: axes[i],
+                            });
+                    super::unit_multibody_joint::unit_joint_motor_constraint_with_construction_inputs(
                         params,
                         multibody,
                         link,
@@ -367,6 +434,8 @@ impl MultibodyJoint {
                         jacobians,
                         constraints,
                         &mut num_constraints,
+                        row_recorder,
+                        unit_block,
                     );
                 }
                 curr_free_dof += 1;

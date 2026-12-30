@@ -19,6 +19,7 @@ pub mod goal;
 pub mod grasp;
 pub mod joint_trajectory;
 pub mod lidar;
+pub mod lstm_policy;
 pub mod mm_lift_kinematics;
 pub mod mm_minimal_kinematics;
 pub mod so101_kinematics;
@@ -98,10 +99,11 @@ pub use env::{
     unitree_g1_gait_targets_with_arm_pose, unitree_g1_gait_task_spec,
     unitree_g1_inspection_targets, unitree_g1_joint_locomotion_task_spec,
     unitree_g1_parts_pick_place_scene_path, unitree_g1_scene_path, unitree_g1_workbench_task_spec,
-    unitree_go2_dynamic_scene_path, unitree_go2_scene_path, unitree_go2_scheduled_targets,
-    unitree_go2_task_spec, unitree_go2_terrain_scene_path, unitree_go2_trot_targets,
-    unitree_go2_trot_targets_with_overlay, wheel_command_to_motor_rad_s, ClutterPickConfig,
-    DiffDriveEpisode, DiffDriveEpisodeConfig, DiffDriveEpisodeSnapshot,
+    unitree_go2_dynamic_scene_path, unitree_go2_fused_scene_path, unitree_go2_legacy_scene_path,
+    unitree_go2_mid360_mount, unitree_go2_scene_path, unitree_go2_scheduled_targets,
+    unitree_go2_task_spec, unitree_go2_terrain_legacy_scene_path, unitree_go2_terrain_scene_path,
+    unitree_go2_trot_targets, unitree_go2_trot_targets_with_overlay, wheel_command_to_motor_rad_s,
+    ClutterPickConfig, DiffDriveEpisode, DiffDriveEpisodeConfig, DiffDriveEpisodeSnapshot,
     DiffDriveEpisodeSnapshotError, DiffDriveSim, GraspMode, HumanoidAction, HumanoidEpisode,
     HumanoidEpisodeConfig, HumanoidObservation, MobileManipulatorEpisode,
     MobileManipulatorEpisodeConfig, MobileManipulatorEpisodeProgressSnapshot,
@@ -126,24 +128,24 @@ pub use env::{
     UnitreeG1WorkbenchFault, UnitreeG1WorkbenchMissionConfig, UnitreeG1WorkbenchMissionScenario,
     UnitreeG1WorkbenchObservation, UnitreeGo2Action, UnitreeGo2Episode, UnitreeGo2EpisodeConfig,
     UnitreeGo2GaitCommand, UnitreeGo2GaitOverlay, UnitreeGo2GaitSchedule, UnitreeGo2LegSchedule,
-    UnitreeGo2Observation, UnitreeGo2PureTorquePolicy, UnitreeGo2Push,
+    UnitreeGo2ModelTrot, UnitreeGo2Observation, UnitreeGo2PureTorquePolicy, UnitreeGo2Push,
     UnitreeGo2TerrainObservation, UnitreeGo2TorqueOverlay, UnitreeGo2TorquePolicy,
-    UnitreeGo2VelocityCommand, UnitreeGo2VelocityPolicyConfig, UnitreeGo2VelocityPolicyInput,
-    UrdfArmAction, UrdfCartAction, UrdfJointAppliedEffort, UrdfJointEffortTarget,
-    UrdfJointFeedbackInstallError, UrdfJointFeedbackSensorConfig, UrdfJointPdEffortTarget,
-    UrdfJointPositionTarget, UrdfJointTorqueTarget, UrdfKiwiAction, UrdfSceneObservation,
-    UrdfSceneSim, VectorizedDiffDriveConfig, VectorizedDiffDriveEnv, VectorizedDiffDriveSnapshot,
-    VectorizedDiffDriveSnapshotError, VectorizedDiffDriveStep, VectorizedMobileManipulatorConfig,
-    VectorizedMobileManipulatorEnv, VectorizedMobileManipulatorSnapshot,
-    VectorizedMobileManipulatorSnapshotError, VectorizedMobileManipulatorStep,
-    VectorizedUnitreeG1GaitCheckpoint, VectorizedUnitreeG1GaitConfig, VectorizedUnitreeG1GaitEnv,
-    VectorizedUnitreeG1GaitStep, VectorizedUnitreeG1JointLocomotionConfig,
-    VectorizedUnitreeG1JointLocomotionEnv, VectorizedUnitreeG1JointLocomotionStep,
-    VectorizedUnitreeGo2GaitCheckpoint, VectorizedUnitreeGo2GaitConfig,
-    VectorizedUnitreeGo2GaitEnv, VectorizedUnitreeGo2GaitStep, G1_WORKBENCH_ARM_WINDOW_M,
-    G1_WORKBENCH_MIN_PELVIS_Y_M, G1_WORKBENCH_MISSION_TASK_ID, G1_WORKBENCH_PARK_RADIUS_M,
-    LEKIWI_DRIVE_WHEEL_LINKS, LEKIWI_WHEEL_AZIMUTH_RAD, LEKIWI_WHEEL_JOINT_SIGN,
-    LEKIWI_WHEEL_PIVOT_RADIUS_M, LEKIWI_WHEEL_RADIUS_M,
+    UnitreeGo2TrotCommand, UnitreeGo2VelocityCommand, UnitreeGo2VelocityPolicyConfig,
+    UnitreeGo2VelocityPolicyInput, UrdfArmAction, UrdfCartAction, UrdfJointAppliedEffort,
+    UrdfJointEffortTarget, UrdfJointFeedbackInstallError, UrdfJointFeedbackSensorConfig,
+    UrdfJointPdEffortTarget, UrdfJointPositionTarget, UrdfJointTorqueTarget, UrdfKiwiAction,
+    UrdfSceneObservation, UrdfSceneSim, VectorizedDiffDriveConfig, VectorizedDiffDriveEnv,
+    VectorizedDiffDriveSnapshot, VectorizedDiffDriveSnapshotError, VectorizedDiffDriveStep,
+    VectorizedMobileManipulatorConfig, VectorizedMobileManipulatorEnv,
+    VectorizedMobileManipulatorSnapshot, VectorizedMobileManipulatorSnapshotError,
+    VectorizedMobileManipulatorStep, VectorizedUnitreeG1GaitCheckpoint,
+    VectorizedUnitreeG1GaitConfig, VectorizedUnitreeG1GaitEnv, VectorizedUnitreeG1GaitStep,
+    VectorizedUnitreeG1JointLocomotionConfig, VectorizedUnitreeG1JointLocomotionEnv,
+    VectorizedUnitreeG1JointLocomotionStep, VectorizedUnitreeGo2GaitCheckpoint,
+    VectorizedUnitreeGo2GaitConfig, VectorizedUnitreeGo2GaitEnv, VectorizedUnitreeGo2GaitStep,
+    G1_WORKBENCH_ARM_WINDOW_M, G1_WORKBENCH_MIN_PELVIS_Y_M, G1_WORKBENCH_MISSION_TASK_ID,
+    G1_WORKBENCH_PARK_RADIUS_M, LEKIWI_DRIVE_WHEEL_LINKS, LEKIWI_WHEEL_AZIMUTH_RAD,
+    LEKIWI_WHEEL_JOINT_SIGN, LEKIWI_WHEEL_PIVOT_RADIUS_M, LEKIWI_WHEEL_RADIUS_M,
     MOBILE_MANIPULATOR_SIM_SNAPSHOT_MIN_VERSION, MOBILE_MANIPULATOR_SIM_SNAPSHOT_VERSION,
     QUADRUPED_FOOT_LINKS, SO101_ELBOW_FLEX_JOINT, SO101_GRIPPER_JOINT, SO101_SHOULDER_LIFT_JOINT,
     SO101_SHOULDER_PAN_JOINT, SO101_WRIST_FLEX_JOINT, SO101_WRIST_ROLL_JOINT,
@@ -153,7 +155,9 @@ pub use env::{
     UNITREE_G1_LEG_NOMINAL_RAD, UNITREE_G1_POSITION_DAMPING, UNITREE_G1_POSITION_STIFFNESS,
     UNITREE_G1_SIM_DT_S, UNITREE_G1_SPEED_LIMIT_RAD_S, UNITREE_G1_TORQUE_LIMIT_NM,
     UNITREE_G1_TORQUE_LINKS, UNITREE_G1_TORQUE_PD_DAMPING, UNITREE_G1_TORQUE_PD_STIFFNESS,
-    UNITREE_GO2_POLICY_FEATURES, UNITREE_GO2_PURE_TORQUE_PHASE_BINS,
+    UNITREE_GO2_MID360_FORWARD_OF_BASE_M, UNITREE_GO2_MID360_HEIGHT_ABOVE_BASE_M,
+    UNITREE_GO2_MODEL_TROT_CONTROL_HZ, UNITREE_GO2_POLICY_FEATURES,
+    UNITREE_GO2_PURE_TORQUE_PHASE_BINS,
 };
 pub use env::{
     evaluate_office_desk_delivery_stop, office_agv_delivery_scene_path,
@@ -189,6 +193,14 @@ pub use env::{
     TSUKUBA_CONFIRMATION_TASK_ID, TSUKUBA_FULL_RUN_TASK_ID, TSUKUBA_GREEN_CONE_NAME,
     TSUKUBA_ROAD_EDGE_BEFORE_M, TSUKUBA_STOP_LINE_AFTER_M, TSUKUBA_STOP_LINE_BEFORE_M,
 };
+pub use env::{
+    unitree_g1_12dof_walk_scene_path, PdJointConfig, PdJointWalker, PolicyWalkError,
+    PolicyWalkPlant, PolicyWalkStep, UnitreeRlGymWalker,
+};
+pub use env::{
+    RecordedJointCommand, SceneRecording, SCENE_RECORDING_EXTENSION, SCENE_RECORDING_VERSION,
+};
+pub use env::{SceneJointCommand, SceneJointLimits, SceneSim, SceneSimError};
 pub use episode::{Episode, EpisodeRandomSnapshot, EpisodeStep, TerminationReason};
 pub use flagship::{
     flagship_mobile_lift_task_spec, flagship_mobile_lift_task_spec_v2,
@@ -213,6 +225,9 @@ pub use joint_trajectory::{
     hold_lift_joint_action, joint_tracking_action, JointTrackingLimits, JointTrajectory,
 };
 pub use lidar::{lidar_mounts_from_spawned, lidar_stream_for_index, sync_lidar_mounts, LidarMount};
+pub use lstm_policy::{
+    unitree_g1_walk_policy_manifest, LstmPolicy, LstmPolicyError, PolicyDeployment,
+};
 pub use mm_lift_kinematics::{
     MmLiftGripperTarget, MmLiftIkError, MmLiftJointTarget, MmLiftKinematics,
 };

@@ -22,21 +22,27 @@ ROS2 is an adapter only. Do not add ROS2, rclrs, rclcpp, DDS, or ROS message dep
 - `crates/rne_ecs`: ECS wrapper and shared entity conventions
 - `crates/rne_world`: world entity, scene index, frame graph
 - `crates/rne_robot`: robot/link/joint/actuator components and systems
-- `crates/rne_dynamics`: backend-neutral articulated-body dynamics (CRBA mass matrix, recursive Newton-Euler inverse dynamics, floating base, center of mass and Jacobians)
+- `crates/rne_dynamics`: backend-neutral articulated-body dynamics (CRBA mass matrix, recursive Newton-Euler inverse dynamics, O(n) articulated-body forward dynamics, floating base, center of mass and Jacobians, hard-contact time stepping with an exact friction cone, joint and effort limits, and implicit PD)
 - `crates/rne_legged`: backend-neutral legged walking templates (LIPM/DCM, capture-point foot placement, ZMP preview control, footstep plans)
 - `crates/rne_wbc`: backend-neutral whole-body control (weighted inverse dynamics, contact and friction handling, joint torque recovery)
 - `crates/rne_oc`: backend-neutral multi-contact optimal control (DDP shooting solver, numerical dynamics derivatives, articulated dynamics adapter)
+- `crates/rne_locomotion`: native legged locomotion on generated terrain (quadruped scene and leg kinematics, feedback trot, randomized terrain RL episodes)
 - `crates/rne_physics`: physics backend traits only
 - `crates/rne_physics_rapier`: Rapier implementation
 - `crates/rne_physics_analytic`: deterministic collision-free analytic backend
+- `crates/rne_physics_native`: native articulated backend on `rne_dynamics` hard-contact stepping
 - `crates/rne_planning`: backend-neutral joint-space planning scene, kinematic goal constraints, planners, and planning pipeline
 - `crates/rne_sensor`: sensor traits, specs, outputs, noise models
 - `crates/rne_render`: render traits only
 - `crates/rne_render_wgpu`: wgpu renderer
+- `crates/rne_render_cpu`: deterministic multi-threaded CPU ray tracer (`RenderBackend` without a GPU; color, depth and item-id maps)
 - `crates/rne_asset`: asset database and import pipeline
 - `crates/rne_data`: typed DataBus, stream IDs, frame payloads
 - `crates/rne_nav`: backend-neutral occupancy grids, costmaps, tiled maps, plan/control, multi-robot avoidance, and timestamped transform tree
-- `crates/rne_slam`: deterministic 2D scan matching, online occupancy SLAM, and Monte Carlo localization
+- `crates/rne_slam`: deterministic 2D scan matching, online occupancy SLAM, Monte Carlo localization, and a GNSS-outdoors / LiDAR-indoors localization arbiter
+- `crates/rne_explore`: active SLAM decisions (frontier clusters, reachability, information gain, goal selection with hysteresis); returns goals, does not plan, drive or estimate
+- Forecast-aware navigation and manipulation (`robot_foresight`, `robot_navigation`, `robot_manipulation`) live in their own repositories: [robot-foresight](https://github.com/rsasaki0109/robot-foresight), [robot-navigation](https://github.com/rsasaki0109/robot-navigation), [robot-manipulation](https://github.com/rsasaki0109/robot-manipulation), gathered by [robot-stack](https://github.com/rsasaki0109/robot-stack) (ADR 037). Do not add copies back here; `deny.toml` forbids git dependencies, so RNE does not depend on them either.
+- `crates/rne_gnss`: ray-traced GNSS simulation (WGS-84 geodesy, GPS/Galileo/QZSS orbits and broadcast ephemerides, building occlusion against boxes or a BVH triangle mesh, multi-bounce reflections, knife-edge diffraction, dual-frequency code/carrier/Doppler observations, multi-antenna rigs, built-in SPP with RAIM)
 - `crates/rne_ai`: agent, observation, action, reward, policy traits
 - `crates/rne_accelerator_contract`: vendor-neutral manifest, runtime, and accelerator evidence readers
 - `crates/rne_plugin`: plugin manifest and loading interfaces
@@ -50,6 +56,7 @@ ROS2 is an adapter only. Do not add ROS2, rclrs, rclcpp, DDS, or ROS message dep
 - `crates/rne_traci`: minimal TraCI client for live SUMO co-simulation
 - `adapters/ros2`: ROS2 adapter. ROS2 dependencies are allowed here only.
 - `adapters/ssl`: RoboCup SSL simulation-protocol UDP adapter (protobuf). Keep core crates free of SSL protobuf.
+- `adapters/gnsspp`: libgnss++ (C++20) adapter: SPP, RTK and moving-baseline RTK on `rne_gnss` observations. Keep core crates free of libgnss++ and C++.
 - `adapters/hardware`: process-isolated hardware gateway adapters.
 - `adapters/hardware/rne_hardware_gateway`: bounded TaskSpec-bound playback/shadow/HIL/live gateway contracts
 - `examples`: runnable examples
@@ -97,6 +104,7 @@ cargo clippy -p rne_core --all-targets -- -D warnings
 - Any new sensor must define timestamp behavior, latency behavior, and noise behavior.
 - Any new actuator must define limits and failure behavior.
 - Any new feature must include tests and a short docs update.
+- Record changes as fragments in `changelog.d/<section>/<name>.md` (see `changelog.d/README.md`); do not edit `CHANGELOG.md`'s `[Unreleased]` section directly.
 
 ## Testing Requirements
 
@@ -131,13 +139,18 @@ Allowed dependencies:
 - `rne_legged` may depend on `rne_dynamics`, `rne_robot`, `rne_world`, `rne_ecs`, `rne_math`.
 - `rne_wbc` may depend on `rne_dynamics`, `rne_robot`, `rne_world`, `rne_ecs`, `rne_math`.
 - `rne_oc` may depend on `rne_dynamics`, `rne_robot`, `rne_world`, `rne_ecs`, `rne_math`.
+- `rne_locomotion` may depend on `rne_dynamics`, `rne_physics`, `rne_ai`, `rne_urdf_import`, `rne_robot`, `rne_world`, `rne_ecs`, `rne_math`.
+- `rne_physics_native` may depend on `rne_physics`, `rne_dynamics`, `rne_robot`, `rne_world`, `rne_ecs`, `rne_core`, `rne_math`.
 - `rne_physics_rapier` may depend on `rne_physics` and Rapier.
 - `rne_sensor` may depend on `rne_physics`, `rne_render`, `rne_data`.
 - `rne_render_wgpu` may depend on `rne_render` and wgpu.
+- `rne_render_cpu` may depend on `rne_render`, `rne_math`, `rne_core`, and glam.
 - `rne_traffic` may depend on `rne_core`, `rne_ecs`, `rne_math`, and `rne_world`.
 - `rne_nav` may depend on `rne_core`, `rne_ecs`, `rne_math`, and `rne_world`.
 - `rne_planning` may depend on `rne_robot`, `rne_ecs`, and `rne_math`.
 - `rne_slam` may depend on `rne_nav`, `rne_core`, `rne_ecs`, and `rne_math`.
+- `rne_explore` may depend on `rne_nav`, `rne_slam`, `rne_core`, `rne_ecs`, and `rne_math`; not on a renderer, a physics backend, ROS 2 or visloc-rs.
+- `rne_gnss` may depend on `rne_core` and `rne_math`.
 - `rne_accelerator_contract` may depend on `rne_ai`; vendor runtime dependencies remain in adapters.
 - Offline importers such as `rne_plateau` may depend on `rne_traffic`.
 - `adapters/*` may depend on external ecosystems such as ROS2.
@@ -159,6 +172,11 @@ Forbidden:
 - `rne_oc` must not depend on a renderer, physics backend, ROS 2, or an external
   optimal-control/dynamics library (Crocoddyl, Pinocchio, RBDL); it builds on
   `rne_dynamics` types without changing them.
+- `rne_locomotion` must not depend on a renderer, physics backend, or ROS 2; it
+  simulates with `rne_dynamics` directly.
+- `rne_physics_native` must not depend on another physics engine, a renderer,
+  or ROS 2.
+- `rne_render_cpu` must not depend on a GPU API, a physics backend, or ROS 2.
 - `rne_sensor` must not require a renderer unless the specific sensor is camera-like.
 - `rne_traffic` must not depend on a renderer, physics backend, geospatial importer,
   robotics adapter, or external traffic simulator.
@@ -169,6 +187,10 @@ Forbidden:
   changing them.
 - `rne_slam` must not depend on a renderer, physics backend, ROS 2, or external
   SLAM stack; it builds on `rne_nav` types without changing them.
+- `rne_gnss` must not depend on a renderer, physics backend, ROS 2, or an
+  external GNSS library; external solvers such as libgnss++ consume its
+  observations through `adapters/gnsspp`, and consumers such as `rne_slam`
+  take fixes through their own plain types.
 
 ## Pull Request Definition of Done
 

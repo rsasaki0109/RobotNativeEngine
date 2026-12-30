@@ -1,5 +1,6 @@
 //! Gaussian splat background loading and hybrid compositing.
 
+use crate::actors::{hidden_actor_gaussians, place_actor_gaussians, ActorLayout, SplatActorAsset};
 use crate::camera::RneSplatCamera;
 use glam::UVec2;
 use rne_math::Transform3;
@@ -11,7 +12,7 @@ use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
 use thiserror::Error;
-use wgpu_3dgs_viewer::{Gaussians, Viewer};
+use wgpu_3dgs_viewer::{GaussianDisplayMode, GaussianShDegree, Gaussians, Viewer};
 
 /// Error while loading or rendering a Gaussian splat background.
 #[derive(Clone, Debug, Error, PartialEq, Eq)]
@@ -27,12 +28,17 @@ pub enum GaussianSplatError {
     /// GPU initialization for the splat viewer failed.
     #[error("failed to initialize Gaussian splat viewer: {0}")]
     Init(String),
+    /// An actor index or asset was invalid.
+    #[error("Gaussian splat actor: {0}")]
+    Actor(String),
 }
 
 /// GPU-resident Gaussian splat background for hybrid compositing.
 pub struct GaussianSplatBackground {
     viewer: Viewer,
     environment: GaussianSplatEnvironment,
+    actors: Vec<SplatActorAsset>,
+    layout: ActorLayout,
 }
 
 impl std::fmt::Debug for GaussianSplatBackground {
@@ -50,6 +56,17 @@ impl GaussianSplatBackground {
         device: &wgpu::Device,
         environment: &GaussianSplatEnvironment,
     ) -> Result<Self, GaussianSplatError> {
+        Self::from_environment_with_actors(device, environment, Vec::new())
+    }
+
+    /// Loads a splat cloud plus movable actors. Actors share the scene's buffer (so they are
+    /// sorted, and occlude and are occluded, together with it) and start hidden; place them
+    /// with [`Self::set_actor_pose`].
+    pub fn from_environment_with_actors(
+        device: &wgpu::Device,
+        environment: &GaussianSplatEnvironment,
+        actors: Vec<SplatActorAsset>,
+    ) -> Result<Self, GaussianSplatError> {
         const MIN_STORAGE_BUFFERS_PER_COMPUTE_STAGE: u32 = 9;
         let limits = device.limits();
         if limits.max_storage_buffers_per_shader_stage < MIN_STORAGE_BUFFERS_PER_COMPUTE_STAGE {
@@ -58,19 +75,95 @@ impl GaussianSplatBackground {
                 limits.max_storage_buffers_per_shader_stage
             )));
         }
-        let gaussians = load_gaussians(&environment.ply_path)?;
-        let viewer = Viewer::new(device, wgpu::TextureFormat::Rgba8UnormSrgb, &gaussians)
+        let mut gaussians = load_gaussians(&environment.ply_path)?;
+        let lens: Vec<usize> = actors.iter().map(SplatActorAsset::len).collect();
+        let layout = ActorLayout::new(gaussians.gaussians.len(), &lens);
+        for actor in &actors {
+            gaussians.gaussians.extend(hidden_actor_gaussians(actor));
+        }
+        let viewer = Viewer::new(device, wgpu::TextureFormat::Rgba8Unorm, &gaussians)
             .map_err(|error| GaussianSplatError::Init(error.to_string()))?;
         Ok(Self {
             viewer,
             environment: environment.clone(),
+            actors,
+            layout,
         })
+    }
+
+    /// Number of actors loaded with [`Self::from_environment_with_actors`].
+    #[must_use]
+    pub fn actor_count(&self) -> usize {
+        self.layout.len()
+    }
+
+    /// Places actor `index` at `world_from_actor` (RNE world frame; rigid motion and uniform
+    /// scale from `scale.x`), or hides it with `None`. Takes effect from the next render.
+    pub fn set_actor_pose(
+        &mut self,
+        queue: &wgpu::Queue,
+        index: usize,
+        world_from_actor: Option<&Transform3>,
+    ) -> Result<(), GaussianSplatError> {
+        let (start, _) = self.layout.range(index).ok_or_else(|| {
+            GaussianSplatError::Actor(format!(
+                "actor {index} out of range ({} loaded)",
+                self.layout.len()
+            ))
+        })?;
+        let asset = &self.actors[index];
+        let gaussians = match world_from_actor {
+            // The buffer holds Gaussians in the PLY's frame: undo the manifest transform.
+            Some(pose) => place_actor_gaussians(
+                asset,
+                &self.environment.transform.inverse().mul_transform(pose),
+            ),
+            None => hidden_actor_gaussians(asset),
+        };
+        self.viewer
+            .gaussians_buffer
+            .update_range(queue, start, &gaussians);
+        Ok(())
+    }
+
+    /// Replaces actor `index`'s Gaussians (its own frame) with `asset`, which must have the
+    /// same count: a walking figure's next gait phase, say. The actor is hidden until the next
+    /// [`Self::set_actor_pose`].
+    pub fn replace_actor_asset(
+        &mut self,
+        queue: &wgpu::Queue,
+        index: usize,
+        asset: SplatActorAsset,
+    ) -> Result<(), GaussianSplatError> {
+        self.layout
+            .check_replacement(index, asset.len())
+            .map_err(GaussianSplatError::Actor)?;
+        self.actors[index] = asset;
+        self.set_actor_pose(queue, index, None)
     }
 
     /// Stable renderer identity from the manifest.
     #[must_use]
     pub fn renderer_identity(&self) -> &str {
         &self.environment.renderer_identity
+    }
+
+    /// Draws every Gaussian `size` times as wide as it was trained; 1 is the default.
+    ///
+    /// A reconstruction thinned to every n-th Gaussian has gaps that show the clear
+    /// colour. Widening what is left closes them, at the cost of some sharpness.
+    /// Colour only: the proxy depth is unchanged. A size that is not finite and
+    /// positive is ignored.
+    pub fn set_splat_size(&mut self, queue: &wgpu::Queue, size: f32) {
+        if size.is_finite() && size > 0.0 {
+            self.viewer.update_gaussian_transform(
+                queue,
+                size,
+                GaussianDisplayMode::Splat,
+                GaussianShDegree::new_unchecked(3),
+                false,
+            );
+        }
     }
 
     /// Environment identifier from the manifest.
@@ -112,9 +205,9 @@ impl BackgroundRenderPass for GaussianSplatBackground {
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: f64::from(clear_color[0]),
-                            g: f64::from(clear_color[1]),
-                            b: f64::from(clear_color[2]),
+                            r: srgb_encode(f64::from(clear_color[0])),
+                            g: srgb_encode(f64::from(clear_color[1])),
+                            b: srgb_encode(f64::from(clear_color[2])),
                             a: f64::from(clear_color[3]),
                         }),
                         store: wgpu::StoreOp::Store,
@@ -160,6 +253,18 @@ pub fn render_hybrid_scene_camera(
     backend.render_hybrid_scene_camera(background, camera, view, &hybrid.foreground, clear_color)
 }
 
+/// Loads a movable actor from a splat PLY authored in the actor's own frame.
+pub fn load_splat_actor(path: &Path) -> Result<SplatActorAsset, GaussianSplatError> {
+    let gaussians = load_gaussians(path)?;
+    if gaussians.gaussians.is_empty() {
+        return Err(GaussianSplatError::Actor(format!(
+            "{} has no Gaussians",
+            path.display()
+        )));
+    }
+    Ok(SplatActorAsset::new(gaussians.gaussians))
+}
+
 fn load_gaussians(path: &Path) -> Result<Gaussians, GaussianSplatError> {
     let file = File::open(path).map_err(|error| GaussianSplatError::Ply {
         path: path.display().to_string(),
@@ -170,6 +275,16 @@ fn load_gaussians(path: &Path) -> Result<Gaussians, GaussianSplatError> {
         path: path.display().to_string(),
         message: error.to_string(),
     })
+}
+
+/// The clear colour is linear; the background target view is not sRGB, so encode it here.
+fn srgb_encode(linear: f64) -> f64 {
+    let c = linear.clamp(0.0, 1.0);
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
 }
 
 #[cfg(test)]

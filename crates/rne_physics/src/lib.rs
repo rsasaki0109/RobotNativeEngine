@@ -7,6 +7,7 @@ pub mod components;
 pub mod events;
 pub mod hash;
 pub mod snapshot;
+pub mod terrain;
 
 pub use backend::{
     require_capabilities, PhysicsBackend, PhysicsBackendManifest, PhysicsBackendManifestError,
@@ -17,9 +18,11 @@ pub use backend::{
 pub use components::{
     Collider, ColliderPart, ColliderShape, CollisionGroups, CommandedKinematicPose,
     CompoundCollider, CompoundPart, ConvexCollider, FixedJointDesc, GravityScale, JointActuation,
-    JointEffortMeasurement, JointMotor, JointMotorGainModel, JointPassiveDynamics, JointState,
-    MultibodyLink, PhysicsMaterial, PhysicsOwnedPose, PrismaticJointDesc, RevoluteJointArmature,
-    RevoluteJointDesc, RigidBody, RigidBodyInertia, RigidBodyType,
+    JointEffortMeasurement, JointMotor, JointMotorGainModel, JointPassiveDynamics,
+    JointPositionMotorDiagnostics, JointState, MultibodyLink, ParentCollisionExclusion,
+    PhysicsMaterial, PhysicsOwnedPose, PositionMotorDiagnosticInterval, PrismaticJointDesc,
+    RevoluteJointArmature, RevoluteJointDesc, RigidBody, RigidBodyInertia, RigidBodyType,
+    SelfCollisionExclusion,
 };
 pub use events::{
     ContactEvent, ContactPointSample, ContactSeparationSample, ExternalBodyWrench, RaycastHit,
@@ -30,3 +33,4 @@ pub use snapshot::{
     capture_physics_snapshot, PhysicsBodySnapshot, PhysicsContactSnapshot, PhysicsSnapshot,
     PhysicsSnapshotError, PHYSICS_SNAPSHOT_SCHEMA_VERSION,
 };
+pub use terrain::{height_field_surface, FractalTerrain, HeightFieldSurface};

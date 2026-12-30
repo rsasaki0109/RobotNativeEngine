@@ -1,0 +1,1 @@
+- `web/bridge/fetch_nav.py` checks that its fingers are empty after it puts a thing down, and puts it down again if not. A can that clung to a finger was carried off before.

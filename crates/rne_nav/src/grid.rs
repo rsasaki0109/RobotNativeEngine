@@ -59,6 +59,29 @@ pub struct OccupancyGrid {
     log_odds: Vec<i16>,
 }
 
+/// The least raw [`OccupancyGrid::log_odds`] that come to a probability for which `enough` holds,
+/// which then holds for all greater ones; `None` when it does for none. For telling many cells
+/// apart without an exponential for each.
+pub fn least_log_odds(enough: impl Fn(f64) -> bool) -> Option<i16> {
+    let end = i32::from(i16::MAX) + 1;
+    let (mut low, mut high) = (i32::from(i16::MIN), end);
+    while low < high {
+        let middle = (low + high).div_euclid(2);
+        if enough(probability_of(middle as i16)) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    (low < end).then_some(low as i16)
+}
+
+/// The probability that raw log-odds come to.
+fn probability_of(log_odds: i16) -> f64 {
+    let odds = (log_odds as f64 / LOG_ODDS_SCALE).exp();
+    odds / (1.0 + odds)
+}
+
 impl OccupancyGrid {
     /// Creates an unknown grid whose cell `(0, 0)` center sits at `origin`.
     pub fn new(
@@ -173,7 +196,7 @@ impl OccupancyGrid {
     /// Occupancy probability of a cell, or `None` when outside the grid.
     pub fn probability(&self, coord: GridCoord) -> Option<f64> {
         self.contains(coord)
-            .then_some(self.probability_at_index(self.index(coord.x as usize, coord.y as usize)))
+            .then(|| self.probability_at_index(self.index(coord.x as usize, coord.y as usize)))
     }
 
     /// Whether a cell is occupied above the default threshold.
@@ -338,9 +361,7 @@ impl OccupancyGrid {
     }
 
     fn probability_at_index(&self, index: usize) -> f64 {
-        let log_odds = self.log_odds[index] as f64 / LOG_ODDS_SCALE;
-        let odds = log_odds.exp();
-        odds / (1.0 + odds)
+        probability_of(self.log_odds[index])
     }
 
     fn world_to_grid_continuous(&self, point_m: Vec3) -> (f64, f64) {
@@ -364,6 +385,16 @@ mod tests {
         let coord = GridCoord { x: 4, y: 6 };
         let world = grid.grid_to_world(coord);
         assert_eq!(grid.world_to_grid(world), Some(coord));
+    }
+
+    #[test]
+    fn cells_outside_the_grid_have_no_probability() {
+        let grid = grid();
+        for (x, y) in [(-1, 0), (0, -1), (10, 9), (0, 10)] {
+            let coord = GridCoord { x, y };
+            assert_eq!(grid.probability(coord), None);
+            assert!(!grid.is_known(coord));
+        }
     }
 
     #[test]

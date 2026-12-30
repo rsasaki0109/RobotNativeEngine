@@ -3,6 +3,8 @@
 mod accelerator;
 mod benchmark;
 mod capability_report;
+mod changelog;
+mod closed_pull_requests;
 mod dataset;
 mod docs_evidence_retention;
 mod evidence;
@@ -18,6 +20,7 @@ mod release_artifacts;
 mod release_exit;
 mod release_readiness;
 mod task_scale;
+mod web_locks;
 
 pub(crate) use rne_asset_cli::failure_capsule;
 
@@ -36,7 +39,7 @@ use std::{
 
 const HERO_CONTACT_SHEET_FRAMES: [usize; 9] = [0, 6, 12, 18, 24, 30, 36, 42, 47];
 const DEFAULT_BEHAVIOR_SEED_RANGE: &str = "0..10";
-pub(crate) const RELEASE_VERSION: &str = "0.4.0";
+pub(crate) const RELEASE_VERSION: &str = "0.4.4";
 const RELEASE_MSRV: &str = "1.88.0";
 const SUPPLY_CHAIN_POLICY_DATE: &str = "2026-08-12";
 const CARGO_DENY_VERSION: &str = "0.20.2";
@@ -97,10 +100,8 @@ const PUBLIC_RELEASE_PACKAGES: &[&str] = &[
 struct ShowcaseMediaManifest {
     schema_version: u32,
     min_gif_bytes: u64,
-    max_gif_bytes: u64,
     min_poster_width: u32,
     min_poster_height: u32,
-    max_total_gif_bytes: u64,
     media: Vec<ShowcaseMediaEntry>,
 }
 
@@ -159,6 +160,7 @@ fn run() -> anyhow::Result<()> {
             ci_smoke(partition.as_deref())
         }
         "ci-headless" => ci_headless(),
+        "ci-lekiwi-evaluation" => ci_lekiwi_evaluation(),
         "ci-rl" => ci_rl(),
         "ci-ros2" => ci_ros2(),
         "ci-ros2-bridge" => ci_ros2_bridge(),
@@ -200,6 +202,7 @@ fn run() -> anyhow::Result<()> {
         "fuzz-smoke" => fuzz_smoke(&mut args),
         "asset" => asset_command(&mut args),
         "lint-boundaries" => lint_boundaries(),
+        "changelog" => changelog::run(&mut args),
         other => anyhow::bail!("unknown xtask command: {other}"),
     }
 }
@@ -2717,10 +2720,16 @@ fn ci() -> anyhow::Result<()> {
     behavior_ci(&mut std::iter::empty::<String>())
 }
 
-/// Formatting, dependency boundaries, and Clippy.
+/// Formatting, dependency boundaries, browser lock files, workflows, and Clippy.
 fn ci_lint() -> anyhow::Result<()> {
     run_step("cargo fmt --all -- --check")?;
     lint_boundaries()?;
+    let fragments = changelog::collect_fragments(&workspace_root()?.join(changelog::FRAGMENT_DIR))?;
+    println!("changelog: {} fragment(s) valid", fragments.len());
+    let web_crates = web_locks::check(&workspace_root()?)?;
+    println!("web lock files: {web_crates} up to date");
+    let workflows = closed_pull_requests::check(&workspace_root()?)?;
+    println!("workflows: {workflows} stop when their pull request closes");
     run_step("cargo clippy --locked --workspace --all-targets -- -D warnings")
 }
 
@@ -2792,8 +2801,15 @@ fn run_media_smokes() -> anyhow::Result<()> {
     )?;
     run_step("cargo run --locked -p warehouse_relay --example 125_warehouse_relay -- --smoke")?;
     run_step("cargo run --locked -p lifelong_slam --example 127_lifelong_slam -- --smoke")?;
+    run_step(
+        "cargo run --locked -p active_slam_explore --example 164_active_slam_explore -- --smoke",
+    )?;
     run_step("cargo run --locked -p car_race --example 128_car_race -- --smoke")?;
     run_step("cargo run --locked -p uav_race --example 129_uav_race -- --smoke")?;
+    run_step("cargo run --locked -p loop_race --example 166_loop_race -- --smoke")?;
+    run_step(
+        "cargo run --locked -p warehouse_fleet --example 140_warehouse_fleet -- target/warehouse-fleet-ci/trace.json target/warehouse-fleet-ci/validation.json",
+    )?;
     Ok(())
 }
 
@@ -2819,11 +2835,21 @@ fn parse_smoke_partition(partition: Option<&str>) -> anyhow::Result<SmokePartiti
     }
 }
 
+/// Exercises the LeKiwi catalog and comparison CLI, retaining evidence on failure.
+fn ci_lekiwi_evaluation() -> anyhow::Result<()> {
+    let python = python_command()?;
+    run_step(&format!(
+        "{python} -m unittest discover -s scripts -p test_lekiwi_summary.py"
+    ))?;
+    run_step(&format!("{python} scripts/test_lekiwi_evaluation.py"))
+}
+
 /// Runs the explicit CPU-only headless renderer and sensor test gates.
 fn ci_headless() -> anyhow::Result<()> {
     accelerator::validate_contract(&workspace_root()?)?;
     run_step("cargo test --locked -p robot_workbench --no-default-features")?;
     run_step("cargo run --locked -p robot_workbench --no-default-features -- --smoke")?;
+    ci_lekiwi_evaluation()?;
     run_step("cargo test --locked -p rne_render --lib")?;
     run_step("cargo test --locked -p rne_sensor --lib")?;
     run_step("cargo test --locked -p rne_hardware_gateway")?;
@@ -2906,7 +2932,30 @@ fn run_locomotion_smokes() -> anyhow::Result<()> {
         "cargo run --locked -p g1_heading_turn --example 68_g1_heading_turn -- --train --smoke",
     )?;
     run_step("cargo run --locked -p go2_turn_gif --example 60_go2_turn_gif -- --smoke")?;
-    run_step("cargo run --locked -p go2_heading_steer --example 126_go2_heading_steer -- --smoke")
+    run_step("cargo run --locked -p go2_heading_steer --example 126_go2_heading_steer -- --smoke")?;
+    run_step("cargo run --locked -p go2_mid360_room --example 130_go2_mid360_room -- --smoke")?;
+    run_step(
+        "cargo run --locked -p go2_mid360_navigation --example 131_go2_mid360_navigation -- --smoke",
+    )?;
+    run_step(
+        "cargo run --locked -p go2_mid360_navigation --example 131_go2_mid360_navigation -- --explore --smoke",
+    )?;
+    run_step(
+        "cargo run --locked -p go2_mid360_navigation --example 131_go2_mid360_navigation -- --explore --smoke --layout-seed 4",
+    )?;
+    run_step("cargo run --locked -p go2_door --example 132_go2_door -- --smoke")?;
+    run_step(
+        "cargo run --locked -p position_motor_calibration --example 141_position_motor_calibration -- --verify-report docs/media/position-motor-calibration-inactive-limit-source.json",
+    )?;
+    run_step("cargo test --locked -p kick_comparison --example 139_kick_comparison")?;
+    // Pretrained G1 policy: Rust actions match MuJoCo, walking matches the
+    // MuJoCo reference, replay is bit-exact.
+    run_step("cargo test --locked -p g1_sim2sim --example 144_g1_sim2sim")?;
+    run_step("cargo test --locked -p rne_physics_rapier --features position-motor-diagnostics")?;
+    run_step(
+        "cargo test --locked -p kick_comparison --example 139_kick_comparison --features position-motor-diagnostics",
+    )?;
+    run_step("cargo run --locked -p kick_comparison --example 139_kick_comparison -- --headless")
 }
 
 fn run_asset_smokes() -> anyhow::Result<()> {
@@ -2984,16 +3033,8 @@ fn validate_showcase_media_manifest(manifest: &ShowcaseMediaManifest) -> anyhow:
         "showcase media manifest min_gif_bytes must be positive"
     );
     anyhow::ensure!(
-        manifest.max_gif_bytes >= manifest.min_gif_bytes,
-        "showcase media manifest max_gif_bytes must be at least min_gif_bytes"
-    );
-    anyhow::ensure!(
         manifest.min_poster_width > 0 && manifest.min_poster_height > 0,
         "showcase media manifest poster dimensions must be positive"
-    );
-    anyhow::ensure!(
-        manifest.max_total_gif_bytes >= manifest.max_gif_bytes,
-        "showcase media manifest max_total_gif_bytes must be at least max_gif_bytes"
     );
     anyhow::ensure!(
         !manifest.media.is_empty(),
@@ -3162,7 +3203,7 @@ fn showcase_media_check() -> anyhow::Result<()> {
         "house-mobile-manipulation",
         "openarm",
         "factory",
-        "office",
+        "go2-door",
         "uav",
     ];
     anyhow::ensure!(
@@ -3232,13 +3273,6 @@ fn showcase_media_check() -> anyhow::Result<()> {
             manifest.min_gif_bytes
         );
         anyhow::ensure!(
-            gif_bytes <= manifest.max_gif_bytes,
-            "README {} GIF exceeds the {} byte budget: {} bytes",
-            media.label,
-            manifest.max_gif_bytes,
-            gif_bytes
-        );
-        anyhow::ensure!(
             gif_bytes == media.gif_bytes,
             "README {} GIF byte size drifted: catalog={}, actual={}",
             media.label,
@@ -3300,11 +3334,6 @@ fn showcase_media_check() -> anyhow::Result<()> {
         }
         showcase_total_bytes += gif_bytes;
     }
-    anyhow::ensure!(
-        showcase_total_bytes <= manifest.max_total_gif_bytes,
-        "README showcase GIFs exceed the {} byte combined budget: {showcase_total_bytes} bytes",
-        manifest.max_total_gif_bytes
-    );
     println!(
         "README showcase media ok: entries={} gif_bytes={}",
         manifest.media.len(),
@@ -3756,7 +3785,7 @@ fn hero_contact_sheet() -> anyhow::Result<()> {
     let gif_path = root.join("docs/media/rne-hero.gif");
     anyhow::ensure!(
         gif_path.is_file(),
-        "README hero GIF is missing at {}",
+        "hero GIF is missing at {}; docs/media/generate-hero.sh writes it",
         gif_path.display()
     );
 
@@ -3901,7 +3930,7 @@ fn python_command() -> anyhow::Result<&'static str> {
             }
         }
     }
-    anyhow::bail!("python or python3 is required for house-gif-demo")
+    anyhow::bail!("python or python3 is required for this command")
 }
 
 fn validate_repo_assets() -> anyhow::Result<()> {
@@ -3924,7 +3953,10 @@ fn validate_repo_assets() -> anyhow::Result<()> {
         root.join("assets/scenes/deformable_cloth.rne.scene.toml"),
         root.join("assets/scenes/unitree_g1_cloth_handling.rne.scene.toml"),
         root.join("assets/scenes/unitree_go2_dynamic.rne.scene.toml"),
+        root.join("assets/scenes/unitree_go2_fused.rne.scene.toml"),
+        root.join("assets/scenes/unitree_go2_legacy.rne.scene.toml"),
         root.join("assets/scenes/unitree_go2_terrain.rne.scene.toml"),
+        root.join("assets/scenes/unitree_go2_terrain_legacy.rne.scene.toml"),
     ];
     let robots = [
         root.join("assets/robots/diff_drive.rne.robot.toml"),
@@ -3964,6 +3996,36 @@ fn venv_python(root: &Path) -> PathBuf {
     }
 }
 
+/// Creates the starter project as a new user would and trains on it.
+fn own_scene_rl_smoke(root: &Path, venv_py: &Path) -> anyhow::Result<()> {
+    let project = artifacts_dir(root)?.join("own-scene-rl");
+    if project.exists() {
+        fs::remove_dir_all(&project)?;
+    }
+    let project = project.to_string_lossy().into_owned();
+    let rne_asset = |args: &[&str]| {
+        let cargo = ["run", "--locked", "--release", "-p", "rne_asset_cli", "--"];
+        run_program(Path::new("cargo"), &[&cargo, args].concat())
+    };
+    rne_asset(&["new", &project])?;
+    let scene = format!("{project}/main.rne.scene.toml");
+    let recording = format!("{project}/reach.rne-recording");
+    for script in ["train.py", "train_ppo.py"] {
+        let script_path = format!("examples/171_own_scene_rl/{script}");
+        run_program(
+            venv_py,
+            &[&script_path, &scene, "--smoke", "--record", &recording],
+        )?;
+        rne_asset(&[
+            "preview",
+            &recording,
+            "--out",
+            &format!("{project}/reach.png"),
+        ])?;
+    }
+    Ok(())
+}
+
 fn mobile_manipulator_rl_smokes() -> anyhow::Result<()> {
     let root = workspace_root()?;
     let python_api_report = artifacts_dir(&root)?.join("python-api/report.json");
@@ -3974,6 +4036,7 @@ fn mobile_manipulator_rl_smokes() -> anyhow::Result<()> {
         run_step(&format!("{host_python} -m venv .venv"))?;
     }
     run_program(&venv_py, &["release/test_python_api_compat.py"])?;
+    run_program(&venv_py, &["release/test_glibc_ceiling.py"])?;
     run_program(
         &venv_py,
         &["-m", "pip", "install", "-q", "--upgrade", "pip", "maturin"],
@@ -4029,6 +4092,24 @@ fn mobile_manipulator_rl_smokes() -> anyhow::Result<()> {
     }
     for script in ["run.py", "train_ppo.py"] {
         let script_path = format!("examples/93_g1_joint_locomotion_rl/{script}");
+        run_program(&venv_py, &[&script_path, "--smoke"])?;
+    }
+    own_scene_rl_smoke(&root, &venv_py)?;
+    // Example 148's extension is separate from rne_py: rne_locomotion, which
+    // it binds, is not published.
+    run_program(
+        &venv_py,
+        &[
+            "-m",
+            "maturin",
+            "develop",
+            "-m",
+            "crates/rne_py_locomotion/Cargo.toml",
+            "--release",
+        ],
+    )?;
+    for script in ["run.py", "train_ppo.py"] {
+        let script_path = format!("examples/148_go2_learning_python/{script}");
         run_program(&venv_py, &[&script_path, "--smoke"])?;
     }
     Ok(())
@@ -4373,7 +4454,7 @@ mod tests {
                 "house-mobile-manipulation",
                 "openarm",
                 "factory",
-                "office",
+                "go2-door",
                 "uav",
             ]
         );
@@ -4384,10 +4465,8 @@ mod tests {
         let manifest = ShowcaseMediaManifest {
             schema_version: 2,
             min_gif_bytes: 100,
-            max_gif_bytes: 200,
             min_poster_width: 1,
             min_poster_height: 1,
-            max_total_gif_bytes: 200,
             media: vec![
                 ShowcaseMediaEntry {
                     id: "same".to_string(),

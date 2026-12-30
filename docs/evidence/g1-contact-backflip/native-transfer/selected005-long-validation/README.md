@@ -79,8 +79,10 @@ done
 
 [The native GIF](../../../../media/unitree-g1-robosim-native-backflip.gif) now
 shows the **62.5 µs successful full-contact run**. All 1,600 native recorded poses
-are validated; 204 frames (15.21 s) are encoded with the authored URDF materials.
+are validated; 204 frames (15.21 s) are encoded.
+It is drawn with `g1_23dof.rne.visual.urdf`, whose finishes are RNE's own; the
+recording still pins `g1_23dof.urdf`, from which it differs only in mesh paths.
 Playback executes zero physics ticks and introduces no synthetic base motion.
-`gif-provenance.json` pins the recording, visual URDF and output GIF hashes.
+`gif-provenance.json` pins the recording, both URDFs and output GIF hashes.
 The prior foot-only diagnostic remains in git history at commit `021d40d`.
 The coarse render preflight is also retained; it did not produce the final GIF.

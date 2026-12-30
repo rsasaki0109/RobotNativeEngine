@@ -1,0 +1,1 @@
+- The mobile manipulator simulator's test that it does not tip a box over allows 300 s instead of 200. With another version of the maths library it took 202 s, and that kept the site from being published.

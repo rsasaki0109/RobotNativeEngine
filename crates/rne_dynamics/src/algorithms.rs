@@ -10,6 +10,7 @@ use crate::spatial::{
     mat6_transpose_mul_vec, mat6_zero, motion_transform, scale6, transform_point, Mat6, SpatialVec,
 };
 use rne_math::Vec3;
+use rne_robot::ForwardKinematics;
 use rne_world::Transform3;
 
 /// A dense row-major matrix with deterministic arithmetic.
@@ -103,7 +104,11 @@ impl DenseMatrix {
     }
 }
 
-fn validate(model: &ArticulatedModel, values: &[f64], name: &str) -> Result<(), DynamicsError> {
+pub(crate) fn validate(
+    model: &ArticulatedModel,
+    values: &[f64],
+    name: &str,
+) -> Result<(), DynamicsError> {
     if values.len() != model.nv() {
         return Err(DynamicsError::DimensionMismatch {
             provided: values.len(),
@@ -117,15 +122,35 @@ fn validate(model: &ArticulatedModel, values: &[f64], name: &str) -> Result<(), 
     Ok(())
 }
 
-fn inertia_matrices(model: &ArticulatedModel) -> Vec<Mat6> {
-    model
-        .links
-        .iter()
-        .map(|link| link.inertia.matrix())
-        .collect()
+/// Spatial inertias of the dynamics bodies (links merged across fixed joints).
+pub(crate) fn inertia_matrices(model: &ArticulatedModel) -> Vec<Mat6> {
+    model.bodies.iter().map(|body| body.inertia).collect()
 }
 
-fn xup_transforms(model: &ArticulatedModel, transforms: &[Transform3]) -> Vec<Mat6> {
+/// Parent-to-child motion transforms of the dynamics bodies.
+pub(crate) fn xup_transforms(model: &ArticulatedModel, transforms: &[Transform3]) -> Vec<Mat6> {
+    let mut xup = vec![mat6_zero(); model.bodies.len()];
+    for (index, body) in model.bodies.iter().enumerate().skip(1) {
+        if let Some(parent) = body.parent {
+            let parent_frame = &transforms[model.bodies[parent].link];
+            let child_in_parent =
+                inverse_transform(parent_frame).mul_transform(&transforms[body.link]);
+            xup[index] = motion_transform(&inverse_transform(&child_in_parent));
+        }
+    }
+    xup
+}
+
+/// Velocity coordinate driving body `index`, if any.
+pub(crate) fn body_joint_dof(model: &ArticulatedModel, index: usize) -> Option<usize> {
+    if index == 0 {
+        return None;
+    }
+    model.bodies[index].dofs.first().copied()
+}
+
+/// Parent-to-child motion transforms of every kinematic link.
+fn link_xup_transforms(model: &ArticulatedModel, transforms: &[Transform3]) -> Vec<Mat6> {
     let mut xup = vec![mat6_zero(); model.link_count()];
     for index in 1..model.link_count() {
         if let Some(parent) = model.links[index].parent {
@@ -142,10 +167,15 @@ pub fn mass_matrix(model: &ArticulatedModel, q: &[f64]) -> Result<DenseMatrix, D
     validate(model, q, "q")?;
     let kinematics = model.kinematic.forward_kinematics(q)?;
     let xup = xup_transforms(model, kinematics.transforms());
+    Ok(mass_matrix_from_xup(model, &xup))
+}
+
+/// Composite-rigid-body mass matrix from precomputed parent-to-child transforms.
+pub(crate) fn mass_matrix_from_xup(model: &ArticulatedModel, xup: &[Mat6]) -> DenseMatrix {
     let mut composite = inertia_matrices(model);
 
-    for index in (1..model.link_count()).rev() {
-        if let Some(parent) = model.links[index].parent {
+    for index in (1..model.bodies.len()).rev() {
+        if let Some(parent) = model.bodies[index].parent {
             let transformed = mat6_mul(
                 &mat6_transpose(&xup[index]),
                 &mat6_mul(&composite[index], &xup[index]),
@@ -157,27 +187,32 @@ pub fn mass_matrix(model: &ArticulatedModel, q: &[f64]) -> Result<DenseMatrix, D
     let nv = model.nv();
     let mut matrix = DenseMatrix::zeros(nv, nv);
     for dof in 0..nv {
-        let link = model.dofs[dof].link;
+        let body = model.dofs[dof].body;
         let column = model.dofs[dof].s;
-        let force = mat6_mul_vec(&composite[link], &column);
-        for &other in &model.link_dofs[link] {
+        let force = mat6_mul_vec(&composite[body], &column);
+        for &other in &model.bodies[body].dofs {
             let value = dot6(&model.dofs[other].s, &force);
             matrix.set(dof, other, value);
             matrix.set(other, dof, value);
         }
-        let mut current = link;
+        let mut current = body;
         let mut force = force;
-        while let Some(parent) = model.links[current].parent {
+        while let Some(parent) = model.bodies[current].parent {
             force = mat6_transpose_mul_vec(&xup[current], &force);
             current = parent;
-            for &other in &model.link_dofs[current] {
+            for &other in &model.bodies[current].dofs {
                 let value = dot6(&model.dofs[other].s, &force);
                 matrix.set(dof, other, value);
                 matrix.set(other, dof, value);
             }
         }
     }
-    Ok(matrix)
+    for (dof, spec) in model.dofs.iter().enumerate() {
+        if spec.armature != 0.0 {
+            matrix.set(dof, dof, matrix.get(dof, dof) + spec.armature);
+        }
+    }
+    matrix
 }
 
 /// Recursive Newton-Euler inverse dynamics.
@@ -198,8 +233,20 @@ pub fn rnea(
     let kinematics = model.kinematic.forward_kinematics(q)?;
     let transforms = kinematics.transforms();
     let xup = xup_transforms(model, transforms);
+    Ok(rnea_from_xup(model, transforms, &xup, qd, qdd))
+}
+
+/// Recursive Newton-Euler pass from precomputed link and parent-to-child
+/// transforms; see [`rnea`].
+pub(crate) fn rnea_from_xup(
+    model: &ArticulatedModel,
+    transforms: &[Transform3],
+    xup: &[Mat6],
+    qd: &[f64],
+    qdd: &[f64],
+) -> Vec<f64> {
     let inertia = inertia_matrices(model);
-    let link_count = model.link_count();
+    let link_count = model.bodies.len();
 
     let base_rotation = crate::spatial::rotation_matrix(transforms[0].rotation);
     let gravity_body = crate::spatial::mat3_mul_vec(
@@ -217,26 +264,30 @@ pub fn rnea(
             acceleration[0][index] -= gravity_body[index];
         }
     } else {
+        // A fixed base moves as prescribed; gravity enters as a fictitious
+        // upward acceleration of the base.
+        let (base_velocity, base_acceleration) =
+            model.base_motion.body_frame(transforms[0].rotation);
+        velocity[0] = base_velocity;
+        acceleration[0] = base_acceleration;
         for index in 0..3 {
-            acceleration[0][index] = -gravity_body[index];
+            acceleration[0][index] -= gravity_body[index];
         }
     }
 
     for index in 1..link_count {
-        let parent = model.links[index]
+        let parent = model.bodies[index]
             .parent
-            .expect("non-root link has a parent");
+            .expect("non-root body has a parent");
         let mut link_velocity = mat6_mul_vec(&xup[index], &velocity[parent]);
         let mut link_acceleration = mat6_mul_vec(&xup[index], &acceleration[parent]);
-        if let Some(joint) = &model.links[index].joint {
-            if let Some(dof) = joint.dof {
-                let subspace = model.dofs[dof].s;
-                let joint_velocity = scale6(&subspace, qd[dof]);
-                let joint_acceleration = scale6(&subspace, qdd[dof]);
-                link_velocity = add6(&link_velocity, &joint_velocity);
-                let bias = cross_motion(&link_velocity, &joint_velocity);
-                link_acceleration = add6(&add6(&link_acceleration, &joint_acceleration), &bias);
-            }
+        if let Some(dof) = body_joint_dof(model, index) {
+            let subspace = model.dofs[dof].s;
+            let joint_velocity = scale6(&subspace, qd[dof]);
+            let joint_acceleration = scale6(&subspace, qdd[dof]);
+            link_velocity = add6(&link_velocity, &joint_velocity);
+            let bias = cross_motion(&link_velocity, &joint_velocity);
+            link_acceleration = add6(&add6(&link_acceleration, &joint_acceleration), &bias);
         }
         velocity[index] = link_velocity;
         acceleration[index] = link_acceleration;
@@ -253,17 +304,17 @@ pub fn rnea(
             ),
             &transmitted[index],
         );
-        for &dof in &model.link_dofs[index] {
-            tau[dof] = dot6(&model.dofs[dof].s, &force);
+        for &dof in &model.bodies[index].dofs {
+            tau[dof] = dot6(&model.dofs[dof].s, &force) + model.dofs[dof].armature * qdd[dof];
         }
-        if let Some(parent) = model.links[index].parent {
+        if let Some(parent) = model.bodies[index].parent {
             transmitted[parent] = add6(
                 &transmitted[parent],
                 &mat6_transpose_mul_vec(&xup[index], &force),
             );
         }
     }
-    Ok(tau)
+    tau
 }
 
 /// Gravity and velocity bias `C(q, qd) qd + g(q)`.
@@ -330,8 +381,9 @@ pub fn center_of_mass(model: &ArticulatedModel, q: &[f64]) -> Result<Vec3, Dynam
 /// `[linear; angular]` velocity of the point. It differs from
 /// [`rne_robot::KinematicModel::jacobian`] in the base columns, which use
 /// body-frame twist rather than roll-pitch-yaw rates. The joint columns are
-/// identical.
-#[allow(clippy::needless_range_loop)]
+/// identical. For a prescribed moving fixed base, add its point velocity
+/// `v_base + omega_base x (point_world - base_origin)` to `J qd` to obtain
+/// the full world velocity; prescribed motion is not a generalized coordinate.
 pub fn frame_jacobian(
     model: &ArticulatedModel,
     q: &[f64],
@@ -339,7 +391,23 @@ pub fn frame_jacobian(
     point_local_m: Vec3,
 ) -> Result<DenseMatrix, DynamicsError> {
     validate(model, q, "q")?;
-    let rne_jacobian = model.kinematic.jacobian(q, link, point_local_m)?;
+    let kinematics = model.kinematic.forward_kinematics(q)?;
+    frame_jacobian_at(model, &kinematics, q, link, point_local_m)
+}
+
+/// [`frame_jacobian`] from forward kinematics already computed for `q`, which
+/// several Jacobians of one posture then share.
+#[allow(clippy::needless_range_loop)]
+pub fn frame_jacobian_at(
+    model: &ArticulatedModel,
+    kinematics: &ForwardKinematics,
+    q: &[f64],
+    link: rne_ecs::Entity,
+    point_local_m: Vec3,
+) -> Result<DenseMatrix, DynamicsError> {
+    let rne_jacobian = model
+        .kinematic
+        .jacobian_at(kinematics, q, link, point_local_m)?;
     let nv = model.nv();
     let mut jacobian = DenseMatrix::zeros(6, nv);
     for row in 0..6 {
@@ -351,7 +419,6 @@ pub fn frame_jacobian(
         return Ok(jacobian);
     }
 
-    let kinematics = model.kinematic.forward_kinematics(q)?;
     let base_rotation = kinematics.transforms()[0].rotation;
     let map = base_velocity_map(q, base_rotation);
     let mut base_block = [[0.0; 6]; 6];
@@ -370,6 +437,39 @@ pub fn frame_jacobian(
         }
     }
     Ok(jacobian)
+}
+
+/// Linear rows (`3 x nv`, row-major) of a link point's Jacobian in the
+/// dynamics convention, from link transforms already computed for `q`.
+///
+/// Equal to the first three rows of [`frame_jacobian`], but walks only the
+/// ancestors of `link_index` and reuses `transforms` instead of recomputing
+/// forward kinematics.
+pub(crate) fn point_linear_jacobian(
+    model: &ArticulatedModel,
+    transforms: &[Transform3],
+    link_index: usize,
+    point_local_m: Vec3,
+) -> Vec<f64> {
+    let nv = model.nv();
+    let mut rows = vec![0.0; 3 * nv];
+    let point = transform_point(&transforms[link_index], point_local_m);
+    let mut current = Some(link_index);
+    while let Some(index) = current {
+        let frame = &transforms[index];
+        let lever = point - frame.translation;
+        for &dof in &model.link_dofs[index] {
+            let s = model.dofs[dof].s;
+            let linear = frame.rotation * Vec3::new(s[0], s[1], s[2]);
+            let angular = frame.rotation * Vec3::new(s[3], s[4], s[5]);
+            let column = linear + angular.cross(lever);
+            rows[dof] = column.x;
+            rows[nv + dof] = column.y;
+            rows[2 * nv + dof] = column.z;
+        }
+        current = model.links[index].parent;
+    }
+    rows
 }
 
 /// Maps a base generalized velocity in the dynamics convention (body linear and
@@ -437,6 +537,7 @@ fn invert3(matrix: &crate::spatial::Mat3) -> Option<crate::spatial::Mat3> {
 /// the dynamics convention.
 pub fn com_jacobian(model: &ArticulatedModel, q: &[f64]) -> Result<DenseMatrix, DynamicsError> {
     validate(model, q, "q")?;
+    let kinematics = model.kinematic.forward_kinematics(q)?;
     let mut jacobian = DenseMatrix::zeros(6, model.nv());
     let mut total_mass = 0.0;
     for link in &model.links {
@@ -445,7 +546,8 @@ pub fn com_jacobian(model: &ArticulatedModel, q: &[f64]) -> Result<DenseMatrix, 
             continue;
         }
         total_mass += mass;
-        let link_jacobian = frame_jacobian(model, q, link.entity, link.inertia.center_of_mass_m)?;
+        let at = link.inertia.center_of_mass_m;
+        let link_jacobian = frame_jacobian_at(model, &kinematics, q, link.entity, at)?;
         for row in 0..6 {
             for col in 0..model.nv() {
                 let value = jacobian.get(row, col) + mass * link_jacobian.get(row, col);
@@ -507,7 +609,7 @@ pub fn link_motions(
 
     let kinematics = model.kinematic.forward_kinematics(q)?;
     let transforms = kinematics.transforms();
-    let xup = xup_transforms(model, transforms);
+    let xup = link_xup_transforms(model, transforms);
     let link_count = model.link_count();
 
     let mut velocity: Vec<SpatialVec> = vec![[0.0; 6]; link_count];
@@ -546,7 +648,9 @@ pub fn link_motions(
                 acceleration[index][0],
                 acceleration[index][1],
                 acceleration[index][2],
-            );
+            )
+            // A spatial acceleration leaves out the turning of the velocity.
+            + angular_velocity.cross(linear_velocity);
         let angular_acceleration = rotation
             * Vec3::new(
                 acceleration[index][3],
@@ -743,7 +847,7 @@ pub fn impulse_velocity(
     Ok((post_impact, impulses))
 }
 
-fn mat6_transpose(matrix: &Mat6) -> Mat6 {
+pub(crate) fn mat6_transpose(matrix: &Mat6) -> Mat6 {
     let mut out = mat6_zero();
     for row in 0..6 {
         for col in 0..6 {
@@ -1152,5 +1256,166 @@ mod tests {
         assert!(acceleration.y.abs() < 1.0e-10);
         assert!(acceleration.z.abs() < 1.0e-10);
         assert_relative_eq!(link1.angular_velocity_world_rad_s.z, 2.0, epsilon = 1.0e-10);
+    }
+
+    #[test]
+    fn point_linear_jacobian_matches_frame_jacobian() {
+        use crate::test_models::{branching_tree, Lcg};
+        for floating in [false, true] {
+            let model = branching_tree(floating, 11);
+            let mut rng = Lcg(23);
+            let nv = model.nv();
+            for _ in 0..10 {
+                let mut q: Vec<f64> = (0..nv).map(|_| rng.next()).collect();
+                if floating {
+                    q[4] *= 0.5;
+                }
+                let kinematics = model.kinematic.forward_kinematics(&q).expect("fk");
+                for index in 0..model.link_count() {
+                    let point = rng.vec3() * 0.2;
+                    let link = model.link_entity(index).expect("link");
+                    let dense = frame_jacobian(&model, &q, link, point).expect("jacobian");
+                    let fast = point_linear_jacobian(&model, kinematics.transforms(), index, point);
+                    for row in 0..3 {
+                        for col in 0..nv {
+                            assert_relative_eq!(
+                                fast[row * nv + col],
+                                dense.get(row, col),
+                                epsilon = 1.0e-10
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Link-by-link CRBA and RNEA without merging welded links, kept as an
+    /// independent reference for the merged dynamics bodies.
+    fn unmerged_reference(
+        model: &ArticulatedModel,
+        q: &[f64],
+        qd: &[f64],
+        qdd: &[f64],
+    ) -> (DenseMatrix, Vec<f64>) {
+        let kinematics = model.kinematic.forward_kinematics(q).expect("fk");
+        let transforms = kinematics.transforms();
+        let xup = link_xup_transforms(model, transforms);
+        let inertia: Vec<Mat6> = model.links.iter().map(|l| l.inertia.matrix()).collect();
+        let n = model.link_count();
+        let nv = model.nv();
+
+        let mut composite = inertia.clone();
+        for index in (1..n).rev() {
+            let parent = model.links[index].parent.expect("parent");
+            let moved = mat6_mul(
+                &mat6_transpose(&xup[index]),
+                &mat6_mul(&composite[index], &xup[index]),
+            );
+            composite[parent] = mat6_add(&composite[parent], &moved);
+        }
+        let mut matrix = DenseMatrix::zeros(nv, nv);
+        for dof in 0..nv {
+            let link = model.dofs[dof].link;
+            let mut force = mat6_mul_vec(&composite[link], &model.dofs[dof].s);
+            let mut current = link;
+            loop {
+                for &other in &model.link_dofs[current] {
+                    let value = dot6(&model.dofs[other].s, &force);
+                    matrix.set(dof, other, value);
+                    matrix.set(other, dof, value);
+                }
+                let Some(parent) = model.links[current].parent else {
+                    break;
+                };
+                force = mat6_transpose_mul_vec(&xup[current], &force);
+                current = parent;
+            }
+        }
+
+        let rotation = crate::spatial::rotation_matrix(transforms[0].rotation);
+        let gravity = crate::spatial::mat3_mul_vec(
+            &crate::spatial::mat3_transpose(&rotation),
+            model.gravity_m_s2,
+        );
+        let mut velocity = vec![[0.0; 6]; n];
+        let mut acceleration = vec![[0.0; 6]; n];
+        if model.base_dof() == 6 {
+            velocity[0].copy_from_slice(&qd[..6]);
+            acceleration[0].copy_from_slice(&qdd[..6]);
+        }
+        for k in 0..3 {
+            acceleration[0][k] -= gravity[k];
+        }
+        for index in 1..n {
+            let parent = model.links[index].parent.expect("parent");
+            let mut v = mat6_mul_vec(&xup[index], &velocity[parent]);
+            let mut a = mat6_mul_vec(&xup[index], &acceleration[parent]);
+            if let Some(&dof) = model.link_dofs[index].first() {
+                let joint_velocity = scale6(&model.dofs[dof].s, qd[dof]);
+                v = add6(&v, &joint_velocity);
+                a = add6(
+                    &add6(&a, &scale6(&model.dofs[dof].s, qdd[dof])),
+                    &cross_motion(&v, &joint_velocity),
+                );
+            }
+            velocity[index] = v;
+            acceleration[index] = a;
+        }
+        let mut transmitted = vec![[0.0; 6]; n];
+        let mut tau = vec![0.0; nv];
+        for index in (0..n).rev() {
+            let momentum = mat6_mul_vec(&inertia[index], &velocity[index]);
+            let force = add6(
+                &add6(
+                    &mat6_mul_vec(&inertia[index], &acceleration[index]),
+                    &cross_force(&velocity[index], &momentum),
+                ),
+                &transmitted[index],
+            );
+            for &dof in &model.link_dofs[index] {
+                tau[dof] = dot6(&model.dofs[dof].s, &force);
+            }
+            if let Some(parent) = model.links[index].parent {
+                transmitted[parent] = add6(
+                    &transmitted[parent],
+                    &mat6_transpose_mul_vec(&xup[index], &force),
+                );
+            }
+        }
+        (matrix, tau)
+    }
+
+    #[test]
+    fn merged_bodies_match_link_by_link_dynamics() {
+        use crate::test_models::{branching_tree, Lcg};
+        for floating in [false, true] {
+            let model = branching_tree(floating, 13);
+            // Four of the eleven non-root links are welded.
+            assert_eq!(model.bodies.len(), model.link_count() - 4);
+            let mut rng = Lcg(31);
+            let nv = model.nv();
+            for _ in 0..10 {
+                let mut q: Vec<f64> = (0..nv).map(|_| rng.next()).collect();
+                if floating {
+                    q[4] *= 0.5;
+                }
+                let qd: Vec<f64> = (0..nv).map(|_| 2.0 * rng.next()).collect();
+                let qdd: Vec<f64> = (0..nv).map(|_| 3.0 * rng.next()).collect();
+                let (reference_mass, reference_tau) = unmerged_reference(&model, &q, &qd, &qdd);
+                let merged_mass = mass_matrix(&model, &q).expect("mass");
+                let merged_tau = rnea(&model, &q, &qd, &qdd).expect("rnea");
+                for row in 0..nv {
+                    for col in 0..nv {
+                        assert_relative_eq!(
+                            merged_mass.get(row, col),
+                            reference_mass.get(row, col),
+                            epsilon = 1.0e-10
+                        );
+                    }
+                    assert_relative_eq!(merged_tau[row], reference_tau[row], epsilon = 1.0e-9);
+                }
+            }
+        }
     }
 }

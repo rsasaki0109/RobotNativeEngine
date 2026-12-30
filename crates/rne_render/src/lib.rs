@@ -5,6 +5,7 @@
 pub mod animation;
 pub mod backend;
 pub mod camera;
+pub mod collada;
 pub mod depth;
 pub mod environment;
 pub mod gaussian_splat;
@@ -28,6 +29,7 @@ pub use animation::{
 };
 pub use backend::{RenderBackend, RenderError};
 pub use camera::Camera;
+pub use collada::{read_collada_info, ColladaInfo, ColladaTexture, ColladaUpAxis};
 pub use depth::{hash_depth_f32, scene_depth_probe, DepthFrame};
 pub use environment::{EnvironmentLighting, EnvironmentMap, EnvironmentMapError};
 pub use gaussian_splat::{

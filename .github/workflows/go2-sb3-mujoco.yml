@@ -1,0 +1,237 @@
+name: Go2 SB3 PPO in MuJoCo
+
+# Do example 148's gap-crossing policies, trained in RNE with
+# Stable-Baselines3, cross the same gaps in MuJoCo? Each job takes the
+# policy.json of one job of a `Go2 SB3 PPO depth levels` run and walks it in
+# MuJoCo from 64 held-out starts on the task's terrain (48 m, 5 cm samples,
+# 25-35 cm wide, 30 cm deep gaps): as MuJoCo is configured, and with five
+# physics steps to each of RNE's and stiffer contacts (a 4 ms time constant
+# against the default 20 ms), which closed most of the transfer gap of
+# example 147's own walks. RNE then walks the same policy from the same
+# starts, and the report compares the walks episode by episode.
+# The default run trained with rne_locomotion's sphere contact fixed (no
+# unseen wall over a gap's far rim) and with the motors holding the joints'
+# velocity limits by a torque-speed curve, which MuJoCo then applies too.
+# The default run also integrated the joints' PD within each physics step
+# (--implicit-pd); run 43596078138 held the PD torque over each 5 ms step.
+# RNE also walks each policy at MuJoCo's 1 ms step (--substeps 5).
+# Run 43581407624 trained with that curve chattering at RNE's 5 ms step.
+# Run 43563466782 trained with motors that only gave no torque past the
+# limit, run 43541974300 without limits, and run 43374349191 before the
+# contact fix.
+# The reference setting is `damped`: five physics steps to each of RNE's, a
+# 4 ms contact time constant and a damping ratio of 5. At dampratio 1 a shin
+# or head that strikes the floor while sliding leaves it about as fast as it
+# came; damped, MuJoCo's strikes match RNE's period by period, though one
+# that slides forward still takes about twice the rigid impulse
+# (mujoco_strike.py, below). Light (minutes), so it runs on demand
+# and when this workflow changes.
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: "Go2 SB3 PPO depth levels run whose policies to walk"
+        required: false
+        default: "43699237646"
+  push:
+    paths:
+      - ".github/workflows/go2-sb3-mujoco.yml"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  walk:
+    name: Go2 SB3 in MuJoCo (${{ matrix.sight }}, seed ${{ matrix.seed }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        sight: [blind, scan]
+        seed: [2026, 2027, 2028]
+    env:
+      RUN: ${{ inputs.run || '43699237646' }}
+      NAME: go2-sb3-levels-${{ matrix.sight }}-${{ matrix.seed }}
+      OUT: artifacts/go2-sb3-mujoco-${{ matrix.sight }}-${{ matrix.seed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: go2-learning
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build example 147
+        run: cargo build --locked --release -p go2_learning --example 147_go2_learning
+
+      - name: Install MuJoCo
+        run: |
+          python -m venv .venv-mujoco
+          .venv-mujoco/bin/pip install --disable-pip-version-check \
+            -r examples/116_robot_workbench/python/requirements-mujoco.txt numpy
+          .venv-mujoco/bin/python -c "import mujoco; print('mujoco', mujoco.__version__)"
+
+      - name: A sliding edge strike against its closed form
+        run: |
+          # The head and shin strikes in miniature: does MuJoCo give the
+          # rigid Coulomb impulse? (RNE's is checked by rne_dynamics' tests.)
+          mkdir -p "$OUT"
+          .venv-mujoco/bin/python examples/147_go2_learning/mujoco_strike.py | tee "$OUT/strike.json"
+
+      - name: Download the policy
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          run-id: ${{ env.RUN }}
+          github-token: ${{ github.token }}
+          path: policy
+
+      - name: Walk in MuJoCo
+        run: |
+          set -euo pipefail
+          mkdir -p "$OUT"
+          # The task's terrain: example 148's `--floor gaps`.
+          target/release/examples/147_go2_learning --write-terrain "$OUT/terrain.json" \
+            --terrain 7 --terrain-size 48 --terrain-cell 0.05 --terrain-amplitude 0 \
+            --gap-depth 0.3
+          cp policy/results.json "$OUT/rne-results.json"
+          mujoco=(.venv-mujoco/bin/python examples/147_go2_learning/mujoco_go2_learning.py)
+          # As MuJoCo is configured; stiff (1 ms steps, a 4 ms time
+          # constant); and the reference, stiff with its contacts damped five
+          # times critically. (Stiffer contacts still, 2 and 1 ms, changed
+          # nothing: run 43630116940; the torque held over RNE's 5 ms step:
+          # run 43736761486.)
+          for variant in default stiff damped; do
+            case $variant in
+              default) flags=() ;;
+              stiff) flags=(--substeps 5 --solref 0.004) ;;
+              damped) flags=(--substeps 5 --solref 0.004 --dampratio 5) ;;
+            esac
+            "${mujoco[@]}" evaluate policy/policy.json --terrain "$OUT/terrain.json" \
+              --starts 64 "${flags[@]}" > "$OUT/mujoco-$variant.json"
+            python - "$OUT/mujoco-$variant.json" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          outcome = report["outcome"]
+          print(sys.argv[1], {key: outcome.get(key) for key in (
+              "fitness", "forward_m", "falls", "gaps_crossed", "episodes_crossing_a_gap")})
+          PY
+          done
+
+      - name: Walk in RNE from the same starts
+        run: |
+          set -euo pipefail
+          python -m venv .venv
+          .venv/bin/pip install --disable-pip-version-check maturin==1.13.3 numpy==2.1.3
+          .venv/bin/maturin develop -m crates/rne_py_locomotion/Cargo.toml --release
+          .venv/bin/python examples/148_go2_learning_python/walk_policy.py policy/policy.json \
+            --starts 64 --against default="$OUT/mujoco-default.json" \
+            --against stiff="$OUT/mujoco-stiff.json" \
+            --against damped="$OUT/mujoco-damped.json" > "$OUT/rne.json"
+          # The same policy in RNE with the PD integrated within each step,
+          # whatever it trained with.
+          .venv/bin/python examples/148_go2_learning_python/walk_policy.py policy/policy.json \
+            --starts 64 --implicit-pd --against damped="$OUT/mujoco-damped.json" \
+            > "$OUT/rne-implicit.json"
+          # The same policy in RNE at MuJoCo's 1 ms step: each 5 ms step
+          # split in five, the PD and the contacts computed that often.
+          .venv/bin/python examples/148_go2_learning_python/walk_policy.py policy/policy.json \
+            --starts 64 --substeps 5 --against damped="$OUT/mujoco-damped.json" \
+            > "$OUT/rne-substeps-5.json"
+          for report in rne rne-implicit rne-substeps-5; do
+            python - "$OUT/$report.json" "$report" <<'PY'
+          import json, sys
+          report = json.load(open(sys.argv[1]))
+          print(sys.argv[2], report["outcome"])
+          for name, against in report["against"].items():
+              print(" ", name, {key: value for key, value in against.items() if key != "episodes"})
+          PY
+          done
+
+      - name: Walk in RNE perturbed
+        run: |
+          set -euo pipefail
+          # Is the policy brittle? RNE replays MuJoCo's falls from MuJoCo's
+          # states within centimeters, and the two simulators' one-period
+          # steps agree to a few cm/s, yet the policy falls in one and not
+          # the other. Walk it in RNE with noise on its actions and with
+          # other floor friction.
+          for perturbation in noise-0.05 noise-0.1 noise-0.2 friction-0.7 friction-1.3; do
+            case $perturbation in
+              noise-*) flags=(--action-noise "${perturbation#noise-}") ;;
+              friction-*) flags=(--friction "${perturbation#friction-}") ;;
+            esac
+            .venv/bin/python examples/148_go2_learning_python/walk_policy.py policy/policy.json \
+              --starts 64 "${flags[@]}" > "$OUT/rne-$perturbation.json"
+            python - "$OUT/rne-$perturbation.json" "$perturbation" <<'PY'
+          import json, sys
+          print(sys.argv[2], json.load(open(sys.argv[1]))["outcome"])
+          PY
+          done
+
+      - name: Trace an episode the simulators disagree on
+        run: |
+          set -euo pipefail
+          # The first episode that falls in MuJoCo (damped) and not in RNE,
+          # or else the one where RNE crosses the most gaps more.
+          episode=$(python - "$OUT/rne.json" <<'PY'
+          import json, sys
+          pairs = json.load(open(sys.argv[1]))["against"]["damped"]["episodes"]
+          gap = [p["rne"]["gaps_crossed"] - p["mujoco"]["gaps_crossed"] for p in pairs]
+          fell = [i for i, p in enumerate(pairs) if p["mujoco"]["fell"] and not p["rne"]["fell"]]
+          print(fell[0] if fell else max(range(len(gap)), key=lambda i: gap[i]))
+          PY
+          )
+          echo "episode $episode"
+          .venv/bin/python examples/148_go2_learning_python/walk_policy.py policy/policy.json \
+            --starts 1 --trace "$episode" "$OUT/trace-rne.json" > /dev/null
+          .venv-mujoco/bin/python examples/147_go2_learning/mujoco_go2_learning.py \
+            evaluate policy/policy.json --terrain "$OUT/terrain.json" --starts 64 \
+            --substeps 5 --solref 0.004 --dampratio 5 --trace "$OUT/trace-mujoco.json" \
+            --trace-episode "$episode" > /dev/null
+          # MuJoCo from each state of its own trace, one period at a time,
+          # with the floor's normal impulse through each body and geom type:
+          # against RNE's replay of the same trace (example 147's --replay),
+          # where the two engines take a contact differently.
+          motors=$(python - policy/policy.json <<'PY'
+          import json, sys
+          task = json.load(open(sys.argv[1]))["task"]
+          flags = ["--armature", str(task.get("armature_kg_m2", 0.0))]
+          print(" ".join(flags + (["--velocity-limits"] if task.get("velocity_limits") else [])))
+          PY
+          )
+          # Damped (the trace's own setting) and stiff. (The same replays
+          # with impratio 1, the pyramidal cone, no friction and dampratio
+          # 20 told the head strikes' impulse lies in friction: run
+          # 43775129292.)
+          .venv-mujoco/bin/python examples/147_go2_learning/mujoco_go2_learning.py \
+            replay "$OUT/trace-mujoco.json" "$OUT/replay-mujoco.json" --terrain "$OUT/terrain.json" \
+            --substeps 5 --solref 0.004 --dampratio 5 $motors
+          .venv-mujoco/bin/python examples/147_go2_learning/mujoco_go2_learning.py \
+            replay "$OUT/trace-mujoco.json" "$OUT/replay-mujoco-stiff.json" \
+            --terrain "$OUT/terrain.json" --substeps 5 --solref 0.004 $motors
+          # How hard each walk drives the actuators, against the URDF's limits.
+          python examples/148_go2_learning_python/trace_limits.py \
+            "$OUT/trace-rne.json" "$OUT/trace-mujoco.json" | tee "$OUT/limits.json"
+          # The terrain file is large and reproducible.
+          rm "$OUT/terrain.json"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go2-sb3-mujoco-${{ matrix.sight }}-${{ matrix.seed }}
+          path: ${{ env.OUT }}
+          if-no-files-found: warn
+          retention-days: 30

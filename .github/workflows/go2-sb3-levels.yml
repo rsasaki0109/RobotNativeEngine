@@ -1,0 +1,143 @@
+name: Go2 SB3 PPO depth levels
+
+# Example 148's gap policies step into each gap and out again: over 30 cm
+# gaps a front foot drops in and stays. Can a per-environment terrain
+# curriculum, the kind legged-robot reinforcement learning uses, teach
+# Stable-Baselines3's PPO to step over them? The gaps deepen in eight levels
+# along y, 3.75 cm to the task's 30 cm, and each environment moves up a
+# level when an episode crosses two gaps and down one when it crosses none.
+# In the first run every environment of the scan policies ended at the
+# deepest level and the policies lost the shallow gaps, so an environment
+# that masters the deepest level now goes to a random one (--recycle-levels).
+# Runs before 2026-11-14 trained with an unseen wall over each gap's far rim
+# (rne_locomotion's sphere contact, since fixed); later runs do not. Run
+# 43541974300, the first without it, learned to cross at 3.6 m/s by turning
+# the calves at up to twice their motors' velocity limit, which neither
+# simulator held. Run 43563466782 trained with motors that give no torque
+# past the limit, which hardly slowed the walks. The motors now have a
+# torque-speed curve: torque falls to zero at the limit and brakes past it
+# (--velocity-limits). Run 43581407624 trained with that curve applied as
+# written, which made light joints chatter at RNE's 5 ms step; past the
+# limit the motor now brakes no harder than a step allows. Runs to
+# 43596078138 set each joint's PD torque at the start of each 5 ms physics
+# step and held it; the scan policies learned a fast gait that relies on the
+# hold and loses it in MuJoCo, whose PD acts every millisecond. The PD is now
+# integrated within each step, as the robot's fast motor drivers act
+# (--implicit-pd). Run 43640346938, trained so, mostly transferred to MuJoCo,
+# but its policies proved brittle: they fall in RNE too under action noise of
+# 0.1 rad, as often as in MuJoCo. They now train under disturbance
+# (--domain-randomization: floor friction, motor strength, action noise and
+# pushes); the held-out evaluation stays undisturbed. Run 43674672352
+# trained so. The joints now also carry the Go2's rotor inertia
+# (--armature 0.01 kg m^2, MuJoCo Menagerie's value), which no plant had.
+# Each job trains one policy, blind or with the height scan, on one seed,
+# and after each of four stages walks it once in each of 64 held-out
+# environments at every level: gaps crossed, falls, how the episodes ended,
+# and how many training environments were at each level. Heavy (hours),
+# so it runs on demand and when this workflow changes.
+on:
+  workflow_dispatch:
+    inputs:
+      timesteps:
+        description: "Training timesteps per job"
+        required: false
+        default: "50000000"
+      n_envs:
+        description: "Parallel environments"
+        required: false
+        default: "64"
+      depth_levels:
+        description: "Gap depth levels"
+        required: false
+        default: "8"
+      velocity_limits:
+        description: "Make the motors hold the joints' velocity limits"
+        required: false
+        default: "true"
+      implicit_pd:
+        description: "Integrate the joints' PD within each physics step"
+        required: false
+        default: "true"
+      armature:
+        description: "Rotor inertia of every joint, kg m^2 (0 for none)"
+        required: false
+        default: "0.01"
+      domain_randomization:
+        description: "Train under disturbance (friction, motor strength, action noise, pushes)"
+        required: false
+        default: "true"
+      recycle:
+        description: "Send environments that master the deepest level to a random one"
+        required: false
+        default: "true"
+  push:
+    paths:
+      - ".github/workflows/go2-sb3-levels.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  train:
+    name: Go2 SB3 levels (${{ matrix.sight }}, seed ${{ matrix.seed }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        sight: [blind, scan]
+        seed: [2026, 2027, 2028]
+    env:
+      TIMESTEPS: ${{ inputs.timesteps || '50000000' }}
+      N_ENVS: ${{ inputs.n_envs || '64' }}
+      DEPTH_LEVELS: ${{ inputs.depth_levels || '8' }}
+      SEED: ${{ matrix.seed }}
+      SCAN: ${{ matrix.sight == 'scan' && '--height-scan' || '' }}
+      RECYCLE: ${{ inputs.recycle == 'false' && ' ' || '--recycle-levels' }}
+      LIMITS: ${{ inputs.velocity_limits == 'false' && ' ' || '--velocity-limits' }}
+      PD: ${{ inputs.implicit_pd == 'false' && ' ' || '--implicit-pd' }}
+      DR: ${{ inputs.domain_randomization == 'false' && ' ' || '--domain-randomization' }}
+      ARMATURE: ${{ inputs.armature || '0.01' }}
+      OUT: artifacts/go2-sb3-levels-${{ matrix.sight }}-${{ matrix.seed }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: go2-sb3
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install SB3 and build rne_py_locomotion
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --disable-pip-version-check maturin==1.13.3 \
+            -r examples/27_mobile_manipulator_rl/requirements-ci.txt
+          .venv/bin/maturin develop -m crates/rne_py_locomotion/Cargo.toml --release
+
+      - name: Train and evaluate
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          # shellcheck disable=SC2086
+          .venv/bin/python examples/148_go2_learning_python/train_ppo.py --floor gaps $SCAN $RECYCLE $LIMITS $PD $DR --armature "$ARMATURE" \
+            --depth-levels "$DEPTH_LEVELS" --timesteps "$TIMESTEPS" --n-envs "$N_ENVS" \
+            --seed "$SEED" --out "$OUT" | tee "$OUT.log"
+          mv "$OUT.log" "$OUT/train.log"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go2-sb3-levels-${{ matrix.sight }}-${{ matrix.seed }}
+          path: ${{ env.OUT }}
+          if-no-files-found: warn
+          retention-days: 30

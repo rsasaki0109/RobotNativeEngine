@@ -11,6 +11,10 @@ repository.workspace = true
 # this crate-wide lint pass (parallel PR owns that tree) and would fail
 # missing_debug_implementations/too_many_lines there.
 
+[features]
+# Optional readback requires the repository's Rapier patch and stays disabled by default.
+position-motor-diagnostics = ["rne_physics_rapier/position-motor-diagnostics"]
+
 [dependencies]
 bevy_ecs = { workspace = true }
 rne_assets = { workspace = true }
@@ -28,7 +32,7 @@ rne_sensor = { workspace = true }
 rne_urdf_import = { workspace = true }
 rne_world = { workspace = true }
 serde = { workspace = true }
-serde_json = "1"
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]

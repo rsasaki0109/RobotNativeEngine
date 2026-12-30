@@ -768,11 +768,6 @@ fn g1_scene(
     cache
         .resolve_scene(&mut scene, mesh_roots)
         .expect("resolve official G1 meshes");
-    for item in &mut scene.items {
-        if matches!(item.shape, VisualShape::Mesh { .. }) {
-            item.material = PbrMaterial::new([1.0; 4], 0.48, 0.05, [0.0; 3]);
-        }
-    }
     append_calibration_room(&mut scene, Vec3::new(0.0, 0.0, 0.0), floor);
     append_industrial_prop(&mut scene, Vec3::ZERO, industrial_prop);
     scene

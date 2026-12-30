@@ -1,0 +1,269 @@
+name: Go2 learning comparison
+
+# Example 147 trained in RNE's locomotion step and in MuJoCo on the same
+# runner, one engine after the other for each seed, then each engine
+# evaluates every final policy. Sixteen seeds, so that the summary's sign
+# tests can tell the engines apart. Heavy (about an hour a floor), so it runs
+# on demand and when this workflow changes.
+on:
+  workflow_dispatch:
+    inputs:
+      seeds:
+        description: "ES seeds, space-separated"
+        required: false
+        default: "2026 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25"
+      floors:
+        description: 'Floors as a JSON list: "flat", "terrain"'
+        required: false
+        default: '["flat", "terrain"]'
+      tasks:
+        description: >-
+          Tasks as a JSON list: "proprioception" (start at the origin, joint and
+          body state only), "starts" (every generation from its own point of
+          the terrain), "starts-scan" (starts, plus the height scan); the last
+          two need the terrain
+        required: false
+        default: '["proprioception"]'
+      terrain_frequency:
+        description: "The terrain's first-octave frequency, cycles per metre"
+        required: false
+        default: "0.5"
+      terrain_amplitude:
+        description: "The terrain's first-octave amplitude, metres"
+        required: false
+        default: "0.04"
+      terrain_size:
+        description: "The terrain's side, metres"
+        required: false
+        default: "24"
+      terrain_cell:
+        description: "The terrain's sample spacing, metres"
+        required: false
+        default: "0.1"
+      gap_depth:
+        description: "Depth of the terrain's gaps, metres; 0 for none"
+        required: false
+        default: "0"
+      iterations:
+        description: "PPO iterations; empty for the learner's default (400)"
+        required: false
+        default: ""
+      train_mujoco:
+        description: >-
+          "true" to train in MuJoCo too; "false" trains in RNE only, and MuJoCo
+          still evaluates RNE's policies
+        required: false
+        default: "true"
+      learner:
+        description: 'The learner: "es" (evolution strategies) or "ppo"'
+        required: false
+        default: "es"
+  push:
+    paths:
+      - ".github/workflows/go2-learning.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Go2 learning, RNE locomotion vs MuJoCo (${{ matrix.floor }}, ${{ matrix.task }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        floor: ${{ fromJSON(inputs.floors || '["flat", "terrain"]') }}
+        task: ${{ fromJSON(inputs.tasks || '["proprioception"]') }}
+        exclude:
+          # Random starts walk the terrain; the flat floor is the same everywhere.
+          - floor: flat
+            task: starts
+          - floor: flat
+            task: starts-scan
+    env:
+      SEEDS: ${{ inputs.seeds || '2026 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25' }}
+      # The rough terrain's seed and relief; the flat floor ignores them.
+      TERRAIN_SEED: "7"
+      TERRAIN_FREQUENCY: ${{ inputs.terrain_frequency || '0.5' }}
+      TERRAIN_AMPLITUDE: ${{ inputs.terrain_amplitude || '0.04' }}
+      TERRAIN_SIZE: ${{ inputs.terrain_size || '24' }}
+      TERRAIN_CELL: ${{ inputs.terrain_cell || '0.1' }}
+      GAP_DEPTH: ${{ inputs.gap_depth || '0' }}
+      LEARNER: ${{ inputs.learner || 'es' }}
+      ITERATIONS: ${{ inputs.iterations || '' }}
+      TRAIN_MUJOCO: ${{ inputs.train_mujoco || 'true' }}
+      FLOOR: ${{ matrix.floor }}
+      TASK: ${{ matrix.task }}
+      # Held-out starts each random-start policy is evaluated from.
+      EVALUATION_STARTS: "16"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: go2-learning
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build example 147
+        run: cargo build --locked --release -p go2_learning --example 147_go2_learning
+
+      - name: Install MuJoCo
+        run: |
+          python -m venv .venv-mujoco
+          .venv-mujoco/bin/pip install --disable-pip-version-check \
+            -r examples/116_robot_workbench/python/requirements-mujoco.txt numpy
+          .venv-mujoco/bin/python -c "import mujoco; print('mujoco', mujoco.__version__)"
+
+      - name: Floor
+        run: |
+          set -euo pipefail
+          name=$FLOOR
+          relief="--terrain $TERRAIN_SEED --terrain-frequency $TERRAIN_FREQUENCY"
+          relief="$relief --terrain-amplitude $TERRAIN_AMPLITUDE --terrain-size $TERRAIN_SIZE"
+          if [ "$FLOOR" = terrain ] && { [ "$TERRAIN_FREQUENCY" != 0.5 ] \
+            || [ "$TERRAIN_AMPLITUDE" != 0.04 ]; }; then
+            name=$name-f$TERRAIN_FREQUENCY-a$TERRAIN_AMPLITUDE
+          fi
+          if [ "$FLOOR" = terrain ] && [ "$TERRAIN_SIZE" != 24 ]; then
+            name=$name-s$TERRAIN_SIZE
+          fi
+          if [ "$TERRAIN_CELL" != 0.1 ]; then
+            relief="$relief --terrain-cell $TERRAIN_CELL"
+            if [ "$FLOOR" = terrain ]; then name=$name-c$TERRAIN_CELL; fi
+          fi
+          if [ "$GAP_DEPTH" != 0 ]; then
+            relief="$relief --gap-depth $GAP_DEPTH"
+            if [ "$FLOOR" = terrain ]; then name=$name-gaps$GAP_DEPTH; fi
+          fi
+          if [ "$TASK" != proprioception ]; then name=$name-$TASK; fi
+          if [ "$LEARNER" != es ]; then name=$name-$LEARNER; fi
+          if [ -n "$ITERATIONS" ]; then name=$name-i$ITERATIONS; fi
+          out=artifacts/go2-learning-$name
+          mkdir -p "$out"
+          if [ "$FLOOR" = terrain ]; then
+            # shellcheck disable=SC2086
+            target/release/examples/147_go2_learning --write-terrain "$out/terrain.json" $relief
+            # MuJoCo's height field must match RNE's heights before training.
+            .venv-mujoco/bin/python examples/147_go2_learning/mujoco_go2_learning.py \
+              check-terrain "$out/terrain.json"
+            echo "RNE_FLOOR=$relief" >> "$GITHUB_ENV"
+            echo "MUJOCO_FLOOR=--terrain $out/terrain.json" >> "$GITHUB_ENV"
+            tag=locomotion-terrain
+          else
+            echo "RNE_FLOOR=" >> "$GITHUB_ENV"
+            echo "MUJOCO_FLOOR=" >> "$GITHUB_ENV"
+            tag=locomotion
+          fi
+          # The task's training flags; MuJoCo reads the task from RNE's report.
+          case "$TASK" in
+            proprioception) flags=""; starts="" ;;
+            starts) flags="--random-starts"; tag=$tag-starts; starts="--starts $EVALUATION_STARTS" ;;
+            starts-scan) flags="--random-starts --height-scan"; tag=$tag-starts-scan
+              starts="--starts $EVALUATION_STARTS" ;;
+            *) echo "unknown task $TASK"; exit 1 ;;
+          esac
+          # MuJoCo reads the learner from RNE's report too.
+          if [ "$LEARNER" != es ]; then tag=$tag-$LEARNER; fi
+          learner="--learner $LEARNER"
+          if [ -n "$ITERATIONS" ]; then learner="$learner --iterations $ITERATIONS"; fi
+          echo "LEARNER_FLAGS=$learner" >> "$GITHUB_ENV"
+          # The engines whose final policies the later steps evaluate.
+          trained="$tag"
+          if [ "$TRAIN_MUJOCO" = true ]; then trained="$trained mujoco"; fi
+          echo "TRAINED=$trained" >> "$GITHUB_ENV"
+          echo "TASK_FLAGS=$flags" >> "$GITHUB_ENV"
+          echo "EVALUATE_STARTS=$starts" >> "$GITHUB_ENV"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "NAME=$name" >> "$GITHUB_ENV"
+          echo "OUT=$out" >> "$GITHUB_ENV"
+
+      - name: Train in both engines
+        run: |
+          set -euo pipefail
+          bin=target/release/examples/147_go2_learning
+          cores=$(nproc)
+          echo "cores: $cores"
+          for seed in $SEEDS; do
+            # shellcheck disable=SC2086
+            "$bin" --train --backend locomotion $RNE_FLOOR $TASK_FLAGS $LEARNER_FLAGS --seed "$seed" \
+              --threads "$cores" --output "$OUT"
+            if [ "$TRAIN_MUJOCO" = true ]; then
+              # shellcheck disable=SC2086
+              .venv-mujoco/bin/python examples/147_go2_learning/mujoco_go2_learning.py train \
+                "$OUT/go2-learning-$TAG-$seed.json" "$OUT/go2-learning-mujoco-$seed.json" \
+                --processes "$cores" $MUJOCO_FLOOR
+            fi
+          done
+
+      - name: Single-thread speed
+        run: |
+          set -euo pipefail
+          for run in 1 2 3; do
+            # shellcheck disable=SC2086
+            target/release/examples/147_go2_learning --bench 8 --backend locomotion $RNE_FLOOR \
+              $TASK_FLAGS
+            # shellcheck disable=SC2086
+            .venv-mujoco/bin/python examples/147_go2_learning/mujoco_go2_learning.py bench 8 \
+              $MUJOCO_FLOOR $TASK_FLAGS
+          done
+
+      - name: Evaluate every policy in every engine
+        run: |
+          set -euo pipefail
+          bin=target/release/examples/147_go2_learning
+          for seed in $SEEDS; do
+            for trained in $TRAINED; do
+              policy="$OUT/go2-learning-$trained-$seed.json"
+              # shellcheck disable=SC2086
+              "$bin" --evaluate "$policy" --backend locomotion $RNE_FLOOR $EVALUATE_STARTS \
+                > "$OUT/eval-locomotion-$trained-$seed.json"
+              if [ "$FLOOR" = flat ]; then
+                "$bin" --evaluate "$policy" --backend rapier > "$OUT/eval-rne-$trained-$seed.json"
+              fi
+              # shellcheck disable=SC2086
+              .venv-mujoco/bin/python examples/147_go2_learning/mujoco_go2_learning.py evaluate \
+                "$policy" $MUJOCO_FLOOR $EVALUATE_STARTS > "$OUT/eval-mujoco-$trained-$seed.json"
+            done
+          done
+
+      - name: Summary
+        run: |
+          set -euo pipefail
+          args=()
+          evaluating="locomotion mujoco"
+          if [ "$FLOOR" = flat ]; then evaluating="locomotion rne mujoco"; fi
+          for seed in $SEEDS; do
+            for trained in $TRAINED; do
+              engine=$trained
+              if [ "$trained" = "$TAG" ]; then engine=locomotion; fi
+              args+=(--training "$engine:$seed=$OUT/go2-learning-$trained-$seed.json")
+              for evaluator in $evaluating; do
+                args+=(--evaluation "$evaluator/$engine:$seed=$OUT/eval-$evaluator-$trained-$seed.json")
+              done
+            done
+          done
+          python3 examples/147_go2_learning/learning_compare.py \
+            "$OUT/go2-learning-compare-$NAME.json" "$OUT/go2-learning-compare-$NAME.svg" \
+            "${args[@]}"
+          echo "--- summary JSON ---"
+          cat "$OUT/go2-learning-compare-$NAME.json"
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          # The Floor step names the run; if it failed, upload what there is.
+          name: go2-learning-compare-${{ env.NAME || format('{0}-{1}', matrix.floor, matrix.task) }}
+          path: ${{ env.OUT || 'artifacts' }}
+          if-no-files-found: warn
+          retention-days: 30

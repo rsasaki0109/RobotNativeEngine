@@ -1,9 +1,21 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ja">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>RNE Web Viewer — replay inspector</title>
+    <title>RNE G1 Playground</title>
+    <link data-trunk rel="rust" data-wasm-opt="0" />
+    <link data-trunk rel="copy-file" href="controls.js" />
+    <link data-trunk rel="copy-file" href="method_guide.js" />
+    <link data-trunk rel="copy-file" href="i18n.js" />
+    <link data-trunk rel="copy-file" href="share.js" />
+    <link data-trunk rel="copy-file" href="result_filters.js" />
+    <link data-trunk rel="copy-file" href="replay_player.js" />
+    <link data-trunk rel="copy-file" href="demo_gallery.js" />
+    <link data-trunk rel="copy-file" href="scene_editor.js" />
+    <link data-trunk rel="copy-file" href="replay.js" />
+    <link data-trunk rel="copy-file" href="../../assets/robots/g1_description/LICENSE.unitree_ros" />
+    <link data-trunk rel="copy-file" href="../../assets/robots/g1_description/LICENSE.unitree_rl_gym" />
     <style>
       html,
       body {
@@ -16,6 +28,9 @@
         font-family: system-ui, sans-serif;
       }
 
+      #language-switch { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 10; background: #102432; border: 1px solid #668fa1; border-radius: 6px; padding: 6px 10px; font-size: 12px; }
+      #language-select { background: #192e40; color: #edf4fa; font: inherit; padding: 3px; }
+      @media(max-width:700px) { #language-switch { top: 58px; left: 12px; transform: none; } }
       #canvas {
         display: block;
         width: 100vw;
@@ -140,16 +155,430 @@
         color: #91a7bb;
         font-size: 11px;
       }
+
+      #controls {
+        position: fixed; left: 12px; bottom: 12px;
+        width: min(320px, calc(100vw - 50px)); max-height: 65vh; overflow: auto;
+        padding: 12px; border: 1px solid #405466; border-radius: 10px;
+        background: rgba(8, 12, 18, .92); font-size: 13px;
+      }
+      #controls h1 { font-size: 17px; margin: 0 0 8px; }
+      #controls .portal-link { margin: 0 0 4px; font-size: 12px; }
+      #controls .portal-link a { color: inherit; opacity: 0.7; text-decoration: none; }
+      #controls .portal-link a:hover { opacity: 1; }
+      #controls label { display: block; margin: 8px 0; }
+      #controls input[type=range] { display: block; width: 100%; }
+      #controls output { float: right; font-variant-numeric: tabular-nums; }
+      #controls button {
+        background: #20384c; color: #edf8ff; border: 1px solid #63829b;
+        border-radius: 6px; padding: 10px 14px; cursor: pointer; font: inherit;
+      }
+      #controls button:active { background: #376688; }
+      #controls button:disabled { opacity: .45; cursor: default; }
+      button:focus-visible, input:focus-visible { outline: 2px solid #7ee1cd; outline-offset: 3px; }
+      .drive-pad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin: 10px 0; }
+      [data-drive] { touch-action: none; user-select: none; }
+      #controls p { margin: 7px 0; color: #b6cadb; line-height: 1.5; }
+      a { color: #8fd8ee; }
+      summary { cursor: pointer; }
+      #mission-panel { position: fixed; top: 78px; left: 12px; max-width: 320px; padding: 12px;
+        background: rgba(8, 12, 18, .9); border: 1px solid #8f7849; border-radius: 9px; font-size: 13px; }
+      #mission-panel p { margin: 6px 0; line-height: 1.5; }
+      #mission-panel button { padding: 7px 12px; border-radius: 5px; border: 1px solid #d3a650;
+        background: #54401d; color: #fff2cc; cursor: pointer; }
+      .pose-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+      #controls button[aria-pressed=true] { border-color: #71d7bd; }
+      #engine-motion { color: #8fe3c9; }
+      #experiment-panel { position: fixed; top: 72px; right: 12px; width: 350px; max-height: calc(100vh - 96px);
+        overflow: auto; box-sizing: border-box; padding: 12px; border: 1px solid #4c859d; border-radius: 8px;
+        background: rgba(8, 16, 24, .94); font-size: 12px; line-height: 1.5; }
+      #experiment-panel > summary { font-weight: 700; color: #a1e8fb; position: sticky; top: -12px; z-index: 1; padding: 6px 0; background: #0c1822; }
+      .experiment-options { display: grid; grid-template-columns: 1fr 1fr; gap: 0 8px; }
+      .experiment-options label { min-width: 0; }
+      #experiment-panel button:disabled { opacity: .45; cursor: default; }
+      #experiment-panel label { display: block; margin: 7px 0; }
+      #experiment-panel select, #experiment-panel input { width: 100%; box-sizing: border-box; padding: 5px;
+        background: #192e40; color: #edf4fa; border: 1px solid #53768b; border-radius: 4px; }
+      #experiment-panel button { padding: 7px 9px; background: #214858; color: #fff; border: 1px solid #668fa1;
+        border-radius: 4px; font: inherit; cursor: pointer; }
+      #experiment-panel .experiment-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+      #scene-editor-map { width: 100%; height: 230px; background: #101d28; touch-action: none; cursor: crosshair; }
+      #share-panel { border-top: 1px solid #385061; margin: 10px 0; padding-top: 8px; }
+      #share-status[data-error=true] { color: #ffb3a8; }
+      #scene-editor { border-top: 1px solid #385061; margin-top: 8px; padding-top: 8px; }
+      #scene-editor-status[data-error=true], #scene-native-status { color: #ffb3a8; }
+      #experiment-panel input[type=checkbox] { width: auto; }
+      #scene-editor p { margin: 6px 0; }
+      body:has(#scene-editor[open]) #experiment-map { display: none; }
+      #experiment-status { color: #a5e5c5; }
+      #experiment-map { width: 100%; height: 180px; display: block; border: 1px solid #385061; border-radius: 4px; }
+      .trace-legend { display: grid; grid-template-columns: 1fr 1fr; font-size: 12px; }
+      .experiment-results { overflow-x: auto; }
+      #method-guide { margin: 10px 0; border-top: 1px solid #385061; padding-top: 8px; }
+      #method-guide h3 { margin: 12px 0 6px; }
+      #experiment-panel .method-card { display: grid; gap: 5px; width: 100%; margin: 6px 0; text-align: left; }
+      #experiment-panel .method-card[aria-pressed=true] { border-color: #8fe3c9; background: #183d36; }
+      .method-selected { color: #b0f5d6; }
+      #experiment-panel.comparison-wide { left: 12px; right: 12px; width: auto; z-index: 10; }
+      #mobile-matrix-view-tools { position: sticky; top: 22px; z-index: 4; padding: 6px 0; background: #0c1822; }
+      #mobile-matrix-view-hint { margin-left: 8px; }
+      .mobile-matrix-scroll { overflow: auto; max-height: min(60vh, 560px); isolation: isolate; }
+      #experiment-panel .mobile-matrix-table { min-width: 1100px; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+      .mobile-matrix-table th { min-width: 140px; }
+      .mobile-matrix-table thead th { position: sticky; top: 0; z-index: 2; background: #152c3d; }
+      .mobile-matrix-table th[scope=row] { position: sticky; left: 0; z-index: 1; background: #152c3d; }
+      .mobile-matrix-table thead th:first-child { left: 0; z-index: 3; }
+      .mobile-matrix-table button { width: 100%; text-align: left; }
+      .mobile-matrix-table [data-matrix-state="success"] { background: #163c32; }
+      .mobile-matrix-table [data-matrix-state="failure"] { background: #402332; }
+      .mobile-matrix-table [data-matrix-state="pending"] { color: #bac7d5; }
+      .mobile-outcomes-scroll { overflow-x: auto; }
+      #experiment-panel .mobile-ranking-table, #experiment-panel .mobile-failure-table { min-width: 680px; }
+      .mobile-matrix-outcomes h4 { margin: 12px 0 5px; }
+      .mobile-failure-table button { margin: 2px; }
+      .mobile-benchmark-scroll { overflow-x: auto; }
+      #experiment-panel .mobile-benchmark-table { min-width: 920px; }
+      .mobile-benchmark-table td:first-child { min-width: 125px; }
+      .mobile-benchmark-table td:nth-child(6) { min-width: 180px; }
+      .mobile-benchmark-table td:last-child { min-width: 190px; }
+      .mobile-benchmark-table button { display: block; margin: 4px 0; }
+      #experiment-panel table { border-collapse: collapse; width: 100%; font-size: 11px; }
+      #experiment-panel td, #experiment-panel th { padding: 4px 2px; border-bottom: 1px solid #385061; text-align: left; }
+      body[data-experiment-active=true] #mission-panel { display: none; }
+      @media (max-width: 1000px) and (min-width: 701px) {
+        #experiment-panel { width: 280px; }
+      }
+      @media (max-width: 700px) {
+        #experiment-panel { top: auto; bottom: 8px; left: 8px; right: 8px; width: auto; max-height: 45vh; }
+        #experiment-panel.comparison-wide { top: 56px; bottom: 8px; left: 8px; right: 8px; max-height: calc(100vh - 64px); }
+        body:has(#experiment-panel[open]) #controls { visibility: hidden; }
+        body:has(#experiment-panel:not([open])) #controls { bottom: 50px; max-height: calc(45vh - 42px); }
+      }
+      @media (min-width: 701px) and (max-height: 760px) {
+        #mission-panel { left: auto; right: 12px; max-width: 300px; font-size: 12px; }
+      }
+      @media (max-width: 700px) {
+        #mission-panel { top: 60px; left: 8px; right: 8px; max-width: none; padding: 8px; font-size: 11px; }
+        #mission-panel p { margin: 2px 0; }
+        #mission-panel strong, #mission-panel p:last-child { display: none; }
+        #canvas { height: 50vh; }
+        #hud { display: none; }
+        #replay-panel { top: 8px; right: 8px; width: min(260px, calc(100vw - 42px)); max-height: 23vh; overflow: auto; }
+        #controls { bottom: 8px; left: 8px; max-height: 45vh; }
+      }
+      #mobile-panel .mobile-results-table { min-width: 660px; }
+      #mobile-panel .mobile-results-table th:first-child { min-width: 150px; }
+      #mobile-panel .mobile-results-table th:nth-child(3) { min-width: 150px; }
+      #demo-grid { display: grid; gap: 8px; margin-top: 10px; }
+      .demo-card { box-sizing: border-box; min-width: 0; display: grid; gap: 5px; width: 100%; text-align: left; padding: 10px; line-height: 1.4; white-space: normal; }
+      .demo-kind { color: #89d9ed; font-size: 11px; }
+      .demo-title { font-size: 14px; font-weight: 700; }
+      .demo-note { color: #c4d0db; font-size: 12px; }
+      .demo-card[data-last-selected] { border-color: #91e6b7; }
+      .demo-card:focus-visible { outline: 2px solid #91e6b7; outline-offset: 2px; }
+      .demo-card:disabled { opacity: 0.5; cursor: wait; }
+      #demo-launch-status { font-size: 12px; }
+      [data-demo-back], #demo-result-link { color: #89d9ed; font-size: 12px; }
+      .timeline-scale { display: flex; justify-content: space-between; font-size: 11px; color: #c4d0db; }
+      .mobile-diagnostic { border: 1px solid #385061; padding: 8px; margin: 8px 0; border-radius: 5px; }
+      .mobile-diagnostic p { margin: 4px 0; font-size: 11px; }
+      #mobile-result-filter { margin: 10px 0; border-top: 1px solid #385061; padding-top: 8px; }
+      .timeline-row { margin: 12px 0; }
+      .timeline-row p { font-size: 11px; margin: 4px 0; }
+      .timeline-track { position: relative; height: 32px; background: #101c26; border-radius: 4px; }
+      #mobile-timeline .timeline-segment { position: absolute; top: 0; bottom: 0; min-width: 0; margin: 0; padding: 0; overflow: hidden; white-space: nowrap; border: 1px solid #101c26; border-radius: 0; color: #101c26; font-size: 11px; box-sizing: border-box; }
+      #mobile-timeline .timeline-segment[data-phase='0'] { background: #55def5; }
+      #mobile-timeline .timeline-segment[data-phase='1'] { background: #cd9bff; }
+      #mobile-timeline .timeline-segment[data-phase='2'] { background: #72edb1; }
+      #mobile-timeline .timeline-segment[data-phase='3'] { background: #f6e379; }
+      #mobile-timeline .timeline-segment[data-phase='waiting'] { background: #ffb45e; }
+      #mobile-timeline .timeline-segment:focus-visible { z-index: 1; outline: 2px solid white; outline-offset: 1px; }
+      #mobile-timeline .timeline-terminal { font-size: 11px; margin-top: 4px; }
+      #mobile-timeline .timeline-terminal[data-success='false'] { color: #f29bc1; }
+      #mobile-timeline .timeline-terminal[data-success='true'] { color: #72edb1; }
     </style>
   </head>
-  <body>
+  <body id="playground">
+    <label id="language-switch">Language / 言語 <select id="language-select" aria-label="Language / 言語"><option value="ja">日本語</option><option value="en">English</option></select></label>
     <canvas id="canvas" width="1280" height="720"></canvas>
     <div id="hud">
       RNE Web Viewer — drag to orbit, scroll to zoom<br />
-      Arm animation uses a deterministic frame counter (not wall-clock sim time).
+      WASD / arrow keys: drive · sliders: G1 joints · Reset: home
     </div>
-    <section id="replay-panel" aria-label="Replay inspector">
-      <h2>Replay inspector</h2>
+    <section id="mission-panel" aria-label="Checkpoint mission">
+      <strong>CHECKPOINT RUN · 金色の輪を順番に4つ通過</strong>
+      <p id="mission-status" aria-live="off">未開始 · ミッション開始でスタート</p>
+      <button id="mission-start" type="button">ミッション開始／再挑戦</button>
+      <p>プレビュー時間：60描画フレーム＝1秒。描画速度で実時間は変わります。</p>
+    </section>
+    <details id="experiment-panel" aria-label="Planning and control experiments">
+      <summary>PLANNING × CONTROL · 比較デモ</summary>
+      <details id="demo-gallery" open><summary>デモ一覧 · 選んですぐ比較</summary><div id="demo-grid"></div></details>
+      <p id="demo-launch-status" role="status">エンジンの準備を待っています。</p>
+      <a id="demo-result-link" href="#experiment-status" hidden>選んだデモの進行・結果へ</a>
+      <p>移動・腕・運搬の計画と制御を比較。青＝現在の計画。実軌跡は手法別に色分け。</p>
+      <details id="method-guide"><summary>手法のしくみ・見るポイント</summary>
+        <p>次に実行する設定の解説です。カードを選んでも実行は始まりません。実行中の条件とリプレイは変わりません。</p>
+        <p>比較ボタンは対象の手法を総当たりします。実行中の条件は開始時に固定されています。</p>
+        <div id="method-guide-content"></div>
+      </details>
+      <details id="share-panel"><summary>比較条件をリンクで共有</summary>
+        <p>次回実行の設定を共有します。実行結果は含みません。カスタムシーンの配置も保存し、開いた人は開始ボタンで再現できます。</p>
+        <label>共有する実行モード<select id="share-mode">
+          <option value="nav-run">移動 · 選択した1組</option><option value="nav-compare">移動 · 4組比較</option>
+          <option value="arm-run">腕 · 選択した1組</option><option value="arm-compare">腕 · 6組比較</option><option value="arm-benchmark">腕 · 3 seedで18試行</option>
+          <option value="mobile-run">運搬 · 選択した1組</option><option value="mobile-compare">運搬 · 移動4組比較</option><option value="mobile-arm">運搬 · 腕6組比較</option><option value="mobile-recovery">運搬 · 再試行なし／あり</option><option value="mobile-matrix">運搬 · 移動4組 × 腕6組の24試行</option><option value="mobile-benchmark">運搬 · 5 seedで30試行</option>
+        </select></label>
+        <button type="button" id="share-create">現在の設定リンクを作成</button>
+        <label>共有リンク<input id="share-url" type="text" readonly data-i18n-ignore></label>
+        <button type="button" id="share-copy" disabled>リンクをコピー</button><button type="button" id="share-start" disabled>共有された条件で実行</button>
+        <p id="share-status" role="status">設定してリンクを作成するか、共有リンクを開いてください。</p>
+      </details>
+      <div class="experiment-options">
+      <label for="experiment-task-select">タスク
+        <select id="experiment-task-select"><option value="0">目的地へ移動</option><option value="1">障害物を迂回</option><option value="2">途中で障害物を追加（2秒後）</option><option value="3">カスタムシーン</option><option value="4">狭い通路</option><option value="5">横切る障害物</option><option value="6">行き止まりを迂回</option><option value="7">3地点を巡回</option></select>
+      </label>
+      <label for="experiment-seed-editor">配置seed <input id="experiment-seed-editor" type="number" min="0" max="4294967295" step="1" value="42"></label>
+      <label for="experiment-planner-select">プランナー
+        <select id="experiment-planner-select"><option value="0">直線（衝突検証付き）</option><option value="1">A*（コストマップ）</option></select>
+      </label>
+      <label for="experiment-controller-select">コントローラー
+        <select id="experiment-controller-select"><option value="0">Pure Pursuit</option><option value="1">DWA（予測軌道を評価）</option></select>
+      </label>
+      </div>
+      <p id="experiment-task-description">基本 · 障害物のない床で、到達時間と経路への追従を比較します。</p>
+      <details id="scene-editor">
+        <summary>シーン編集・保存</summary>
+        <p>平面図または3Dの床をクリックして配置。編集するとカスタムタスクに切り替わり、実行中の比較は停止します。</p>
+        <div class="experiment-options">
+          <label>プリセット<select id="scene-preset"><option value="open">開けた床</option><option value="narrow">狭い通路</option><option value="slalom">交互の障害物</option><option value="blocked">到達不能な囲い</option></select></label>
+          <button type="button" id="scene-preset-apply">適用</button>
+          <label>編集ツール<select id="scene-tool"><option value="goal">目標を置く</option><option value="obstacle">障害物を置く</option><option value="erase">障害物を消す</option><option value="view">視点操作のみ</option></select></label>
+          <label><input id="scene-snap" type="checkbox" checked> 0.1m刻み</label>
+          <label>障害物の幅 m<input id="scene-width" type="number" min="0.2" max="3" step="0.1" value="0.5"></label>
+          <label>奥行 m<input id="scene-depth" type="number" min="0.2" max="3" step="0.1" value="0.8"></label>
+        </div>
+        <label><input id="scene-delayed" type="checkbox"> 新しい障害物を2秒後に出現させる</label>
+        <svg id="scene-editor-map" viewBox="-4 -4 8 8" role="img" aria-label="クリックして目標と障害物を配置する床の平面図"></svg>
+        <p id="scene-obstacles"></p>
+        <div class="experiment-options"><label>X m<input id="scene-x" type="number" step="0.1" value="2.8"></label><label>Z m<input id="scene-z" type="number" step="0.1" value="-0.6"></label></div>
+        <div class="experiment-buttons"><button type="button" id="scene-place">座標で配置</button><button type="button" id="scene-undo" disabled>元に戻す</button><button type="button" id="scene-clear">障害物を全削除</button></div>
+        <div class="experiment-buttons"><button type="button" id="scene-save-local">ブラウザに保存</button><button type="button" id="scene-load-local">保存を読込</button><button type="button" id="scene-export">JSONを書き出す</button></div>
+        <label>JSONを読み込む<input id="scene-import" type="file" accept=".json,application/json"></label>
+        <p id="scene-editor-status" role="status">編集内容は次の実行から適用します。橙＝障害物、枠だけ＝時間指定の障害物。</p>
+        <p id="scene-native-status" role="status"></p>
+        <p>開始点はX/Z=0、向きは+X固定。目標は±3.4m以内、障害物は最大24個です。保存・読込だけでは実行しません。カスタムではseedは配置を変更しません。</p>
+      </details>
+      <input id="scene-json" type="hidden" value='{"goal":{"x_m":2.8,"z_m":-0.55},"obstacles":[]}'>
+      <input id="scene-revision" type="hidden" value="0"><input id="scene-editor-visible" type="hidden" value="0">
+      <input id="scene-floor-click" type="hidden" value="0"><input id="scene-click-x" type="hidden" value="0"><input id="scene-click-y" type="hidden" value="0"><span id="scene-floor-result" hidden></span>
+      <input id="experiment-seed" type="hidden" value="42">
+      <input id="experiment-task" type="hidden" value="0"><input id="experiment-planner" type="hidden" value="0"><input id="experiment-controller" type="hidden" value="0">
+      <button type="button" data-method-guide-open="experiment-planner-select" aria-controls="method-guide">移動の手法を解説</button>
+      <input id="experiment-intent" type="hidden" value="0">
+      <input id="experiment-run" type="hidden" value="0"><input id="experiment-pause" type="hidden" value="0"><input id="experiment-step" type="hidden" value="0"><input id="experiment-compare" type="hidden" value="0"><input id="experiment-manual" type="hidden" value="0">
+      <div class="experiment-buttons">
+        <button type="button" id="experiment-run-button">選択条件で実行</button><button type="button" id="experiment-compare-button">4組を比較（高速）</button>
+        <button type="button" id="experiment-pause-button" aria-pressed="false">一時停止</button><button type="button" id="experiment-step-button">1ステップ</button><button type="button" id="experiment-manual-button">手動操作に戻る</button><button type="button" id="experiment-results-button" disabled>結果を見る</button>
+      </div>
+      <label><input type="checkbox" id="experiment-recovery-toggle">計画失敗時に停止して再試行（0.5秒ごと・最大10秒）</label>
+      <input type="hidden" id="experiment-recovery" value="0">
+      <a href="#demo-gallery" data-demo-back>デモ一覧へ戻る</a>
+        <p id="experiment-status" aria-live="off">手動操作 · タスクと手法を選んで実行</p>
+      <svg id="experiment-map" viewBox="-0.6 -2 4.1 4" role="img" aria-label="計画経路と実際の軌跡、障害物と目標の平面図"></svg>
+      <p id="experiment-metrics"></p>
+      <div class="trace-legend" aria-label="軌跡の表示切替">
+        <label style="color:#72edb1"><input type="checkbox" data-trace="0" checked>直線 / PP</label>
+        <label style="color:#ffb45e"><input type="checkbox" data-trace="1" checked>直線 / DWA</label>
+        <label style="color:#cd9bff"><input type="checkbox" data-trace="2" checked>A* / PP</label>
+        <label style="color:#55def5"><input type="checkbox" data-trace="3" checked>A* / DWA</label>
+      </div>
+      <input id="experiment-hidden-traces" type="hidden" value="0">
+      <p id="experiment-comparison" aria-live="polite"></p>
+      <p>軌跡はチェックで表示切替。PP = Pure Pursuit。障害物と青い計画は、現在／最後の組の時刻の状態です。</p>
+      <p>同じタスク・seedの行を比較。時間は固定刻みのシミュレーション時間です。移動速度・加速度の上限は共通です。</p>
+      <div class="experiment-results"><table><caption>実行結果（直近12件）· 手法を開くと詳細</caption><thead><tr><th>タスク / seed</th><th>手法</th><th>結果</th><th>時間 s</th><th>RMSE m</th><th>移動 m</th><th>最小余裕 m</th></tr></thead><tbody id="experiment-records"></tbody></table></div>
+      <details><summary>移動の時間リプレイ</summary>
+        <p>実行完了後、記録を選んで時刻を移動。ロボット・障害物・計画を同時刻で表示します。移動は平面の位置・向きの記録で、歩行演出は固定立ち姿です。</p>
+        <select id="nav-replay-record" aria-label="移動のリプレイ記録"></select>
+        <input type="range" id="nav-replay-frame" aria-label="移動のリプレイ時刻" min="0" max="0" step="1" value="0" disabled>
+        <div class="experiment-buttons"><button type="button" id="nav-replay-play" aria-pressed="false" disabled>リプレイを再生</button><button type="button" id="nav-replay-previous" disabled>前の記録コマ</button><button type="button" id="nav-replay-next" disabled>次の記録コマ</button></div>
+        <label>再生速度<select id="nav-replay-speed" disabled><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+        <output id="nav-replay-time">0.00 s</output><button type="button" id="nav-replay-exit">リプレイを終了</button>
+        <input type="hidden" id="nav-replay-tick" value="0"><input type="hidden" id="nav-replay-enabled" value="0">
+      </details>
+      <details id="manipulation-panel">
+        <summary>MANIPULATION · G1の腕と物体操作</summary>
+        <p>左腕の実モデルでリーチ・物体配置を比較。青＝計画上の手先経路、緑＝配置目標、橙＝物体、茶＝障害物。</p>
+        <div class="experiment-options">
+          <label>タスク<select id="arm-task"><option value="0">手先リーチ</option><option value="1">持ち上げて配置</option><option value="2">障害物越しに配置</option><option value="3">到達範囲外</option></select></label>
+          <label>腕の計画<select id="arm-planner"><option value="0">関節直結</option><option value="1">上方経由</option><option value="2">RRT-Connect（衝突回避探索）</option></select></label>
+          <label>腕の制御<select id="arm-controller"><option value="0">速度制限P</option><option value="1">加速度制限P</option></select></label>
+        </div>
+        <div class="experiment-buttons">
+          <button type="button" id="arm-run-button">腕を実行</button><button type="button" id="arm-compare-button">腕の6組を比較</button>
+          <button type="button" id="arm-benchmark-button">3 seedで18試行</button>
+          <button type="button" id="arm-pause-button" aria-pressed="false">一時停止</button><button type="button" id="arm-step-button">1ステップ</button><button type="button" id="arm-stop-button">腕を終了</button>
+        </div>
+        <button type="button" data-method-guide-open="arm-planner" aria-controls="method-guide">腕の手法を解説</button>
+        <input type="hidden" id="arm-run" value="0"><input type="hidden" id="arm-compare" value="0"><input type="hidden" id="arm-pause" value="0"><input type="hidden" id="arm-step" value="0"><input type="hidden" id="arm-stop" value="0"><input type="hidden" id="arm-intent" value="0">
+        <div id="arm-benchmark" class="experiment-results" aria-live="polite"></div>
+        <button type="button" id="arm-export-button" disabled>腕の結果をCSV保存</button><span id="arm-export-data" hidden></span>
+        <a href="#demo-gallery" data-demo-back>デモ一覧へ戻る</a>
+        <p id="arm-status">手先リーチ・物体配置を選んで実行</p>
+        <div class="experiment-results"><table><caption>腕の結果 · 3計画 × 2制御</caption><thead><tr><th>計画 × 制御</th><th>結果</th><th>最終誤差 m</th><th>関節目標RMSE rad</th><th>時間 s</th><th>探索回数</th></tr></thead><tbody id="arm-records"></tbody></table></div>
+        <label>腕の時間リプレイ<select id="arm-replay-record" aria-label="腕のリプレイ記録"></select></label>
+        <input type="range" id="arm-replay-frame" aria-label="腕のリプレイ時刻" min="0" max="0" step="1" value="0" disabled>
+        <div class="experiment-buttons"><button type="button" id="arm-replay-play" aria-pressed="false" disabled>リプレイを再生</button><button type="button" id="arm-replay-previous" disabled>前の記録コマ</button><button type="button" id="arm-replay-next" disabled>次の記録コマ</button></div>
+        <label>再生速度<select id="arm-replay-speed" disabled><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+        <output id="arm-replay-time">0.00 s</output><button type="button" id="arm-replay-exit">リプレイを終了</button><input type="hidden" id="arm-replay-tick" value="0"><input type="hidden" id="arm-replay-enabled" value="0">
+        <p>URDFの関節制限と位置IKを使用。物体は手先との距離で接続・解放する運動学的把持です。接触力・落下・姿勢IKは評価しません。接触検査は左前腕・手先・保持物と茶色の箱が対象です。RRT-Connectは段階ごとに最大600反復で探索します。探索に要した処理時間はシミュレーション時間に含みません。</p>
+      </details>
+      <details id="mobile-panel"><summary>移動 × 腕操作 · 棚から運んで配置</summary>
+        <label>運搬条件<select id="mobile-scenario"><option value="0">標準の運搬</option><option value="1">把持後に運搬経路が閉鎖</option><option value="2">配置棚が到達範囲外</option><option value="3">運搬経路が5秒後に開通</option></select></label>
+        <label><input type="checkbox" id="mobile-recovery-toggle"> 運搬時に待機・再試行（0.5秒ごと・最大10秒）</label><input type="hidden" id="mobile-recovery" value="0">
+        <p>棚へ移動 → 把持・持ち上げ → 配置先へ運搬 → 配置。上の移動・腕の設定とseedを開始時に固定します。「移動4組を比較」は腕の設定を固定して移動の2計画 × 2制御を評価します。「腕6組を比較」は移動と再試行の設定を固定して、腕の3計画 × 2制御を評価します。「5 seedで腕30試行」は開始seedから連続する5配置で、同じ6組を繰り返します。</p>
+        <p>「移動 × 腕の24組を比較」は同じ配置・seed・再試行設定で全組み合わせを評価します。4行 × 6列の表から、比較完了後に各試行を再生できます。</p>
+        <p>「再試行なし／ありを比較」は選択中のタスク・移動・腕・seedを固定し、2試行を実行します。「待機比較の例」は5秒後に開通する条件、A*＋DWA、腕RRT＋速度制限P、seed 42を設定します。</p>
+        <p>「成功例」は標準の運搬、A*＋DWA、腕RRT-Connect＋速度制限P、seed 42に設定して実行します。</p>
+        <div class="experiment-buttons"><button type="button" id="mobile-example-button">成功例を実行（seed 42）</button><button type="button" id="mobile-run-button">運搬タスクを実行</button><button type="button" id="mobile-compare-button">移動4組を比較</button><button type="button" id="mobile-arm-compare-button">腕6組を比較</button><button type="button" id="mobile-matrix-button">移動 × 腕の24組を比較</button><button type="button" id="mobile-benchmark-button">5 seedで腕30試行</button><button type="button" id="mobile-recovery-compare-button">再試行なし／ありを比較</button><button type="button" id="mobile-wait-example-button">待機比較の例（seed 42）</button><button type="button" id="mobile-pause-button" aria-pressed="false">一時停止</button><button type="button" id="mobile-step-button">1ステップ</button><button type="button" id="mobile-stop-button">運搬を終了</button></div>
+        <input type="hidden" id="mobile-run" value="0"><input type="hidden" id="mobile-compare" value="0"><input type="hidden" id="mobile-pause" value="0"><input type="hidden" id="mobile-step" value="0"><input type="hidden" id="mobile-stop" value="0"><input type="hidden" id="mobile-intent" value="0">
+        <div id="mobile-matrix-view-tools" hidden><button type="button" id="mobile-matrix-view" aria-expanded="false" aria-controls="mobile-summary"><span data-wide-open>比較表を広く表示</span><span data-wide-close hidden>通常表示に戻す</span></button><span id="mobile-matrix-view-hint" hidden>Escで通常表示に戻ります。</span></div>
+        <div id="mobile-summary" class="experiment-results"></div>
+        <a href="#demo-gallery" data-demo-back>デモ一覧へ戻る</a>
+        <p id="mobile-status" role="status">棚から取り、運んで置くタスク</p>
+        <details id="mobile-result-filter" open><summary>運搬結果の絞り込みと失敗確認</summary>
+          <div class="experiment-options">
+            <label>結果で絞り込み<select id="mobile-filter-outcome"><option value="all">すべての結果</option><option value="failure">失敗のみ</option><option value="success">成功のみ</option></select></label>
+            <label>終了した段階<select id="mobile-filter-stage"><option value="all">全段階</option><option value="0">移動で停止</option><option value="1">把持で停止</option><option value="2">運搬で停止</option><option value="3">配置で停止</option><option value="4">全4段階完了</option></select></label>
+          </div>
+          <label>seedで絞り込み<select id="mobile-filter-seed"><option value="all">全seed</option></select></label>
+          <button type="button" id="mobile-filter-reset">絞り込みを解除</button>
+          <p id="mobile-filter-count" role="status">完了した試行はまだありません。</p>
+          <p>絞り込みは結果表・診断・タイムラインの表示に適用します。集計とCSVは全試行のままです。比較完了後に終了直前や失敗地点を再生できます。</p>
+          <p id="mobile-filter-empty" hidden>一致する完了試行がありません。絞り込みを変更してください。</p>
+          <details id="mobile-diagnostic-panel"><summary>試行ごとの診断と終了直前の再生</summary><div id="mobile-diagnostics"></div></details>
+        </details>
+        <div class="experiment-results"><table class="mobile-results-table"><caption>運搬タスク · 段階ごとの成否と時間</caption><thead><tr><th>移動・腕の計画 × 制御</th><th>結果</th><th>移動 / 把持 / 運搬 / 配置 s</th><th>合計 s</th><th>待機 s / 回</th><th>移動 m</th><th>配置誤差 m</th></tr></thead><tbody id="mobile-records"></tbody></table></div>
+        <button type="button" id="mobile-export-button" disabled>運搬結果をCSV保存</button><span id="mobile-export-data" hidden></span>
+        <details id="mobile-timeline-panel" open><summary>運搬のタイムライン · 区間から再生</summary>
+          <p>青＝移動、紫＝把持、緑＝運搬、黄＝配置、橙＝待機。全試行で同じ時間軸です。未実行の段階は表示しません。短い区間はTabキーでも選べます。</p>
+          <div id="mobile-timeline"></div>
+        </details>
+        <label>運搬の時間リプレイ<select id="mobile-replay-record" aria-label="運搬のリプレイ記録"></select></label>
+        <input type="range" id="mobile-replay-frame" aria-label="運搬のリプレイ時刻" min="0" max="0" step="1" value="0" disabled>
+        <div class="experiment-buttons"><button type="button" id="mobile-replay-play" aria-pressed="false" disabled>リプレイを再生</button><button type="button" id="mobile-replay-previous" disabled>前の記録コマ</button><button type="button" id="mobile-replay-next" disabled>次の記録コマ</button></div>
+        <label>再生速度<select id="mobile-replay-speed" disabled><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label>
+        <output id="mobile-replay-time">0.00 s</output><button type="button" id="mobile-replay-exit">リプレイを終了</button><input type="hidden" id="mobile-replay-tick" value="0"><input type="hidden" id="mobile-replay-enabled" value="0">
+        <p>運動学的な運搬です。移動中は腕の姿勢を固定し、荷物・前腕の水平範囲で障害物を膨張させます。停止後に最大0.8 rad/sで向きを整え、世界座標の物体に位置IKで到達します。左前腕・手先・荷物と棚板を接触検査します。棚の支柱、全身、重力、把持力、二足歩行の安定性は評価しません。</p>
+      </details>
+      <details><summary>モデルと比較条件</summary><p>半径0.28mの円形移動モデルです。二足歩行・接触力・バランス制御の評価は含みません。選択変更は次回の実行から適用します。</p></details>
+    </details>
+    <section id="controls" aria-label="Robot controls">
+      <p class="portal-link"><a href="../">← シミュレータ一覧</a></p>
+      <h1>RNE G1 Playground</h1>
+      <p id="engine-status" role="status" data-ready="false">G1を読み込み中…</p>
+      <p id="engine-position">X 0.00 m · Z 0.00 m</p>
+      <p id="engine-motion">立ち姿</p>
+      <div class="pose-buttons">
+        <button id="control-wave" type="button">手を振る 👋</button>
+        <button id="control-motion" type="button" aria-pressed="true">歩行モーション ON</button>
+        <button id="control-physics" type="button" aria-pressed="false">物理歩行（学習済み方策） OFF</button>
+        <button id="control-push" type="button" hidden>横から押す</button>
+      </div>
+      <p id="physics-note" hidden>物理歩行：Isaac Gymで学習されたG1の歩行方策を、ブラウザ内のRNE物理（500 Hz）で実行します。WASD・矢印キーが速度指令です。</p>
+      <p>WASD・矢印キー／下のボタンで移動と旋回。<br>ドラッグで視点回転、スクロールで拡大。</p>
+      <input id="control-forward" type="hidden" value="0">
+      <input id="control-turn" type="hidden" value="0">
+      <input id="control-reset-counter" type="hidden" value="0">
+      <input id="control-wave-counter" type="hidden" value="0">
+      <input id="control-mission-counter" type="hidden" value="0">
+      <input id="control-motion-enabled" type="hidden" value="1">
+      <input id="control-physics-enabled" type="hidden" value="0">
+      <input id="control-push-counter" type="hidden" value="0">
+      <div class="drive-pad">
+        <span></span><button type="button" data-drive="KeyW" aria-label="前進">↑ 前進</button><span></span>
+        <button type="button" data-drive="KeyA" aria-label="左旋回">↶ 左</button>
+        <button type="button" id="control-stop">停止</button>
+        <button type="button" data-drive="KeyD" aria-label="右旋回">右 ↷</button>
+        <span></span><button type="button" data-drive="KeyS" aria-label="後退">↓ 後退</button><span></span>
+      </div>
+      <details><summary>関節を操作（23軸・rad）</summary>
+        <label for="control-joint-0">left hip pitch <output id="control-joint-0-value"></output>
+          <input data-angle id="control-joint-0" type="range" min="-2.5307" max="2.8798" step="any" value="0">
+        </label>
+        <label for="control-joint-1">left hip roll <output id="control-joint-1-value"></output>
+          <input data-angle id="control-joint-1" type="range" min="-0.5236" max="2.9671" step="any" value="0">
+        </label>
+        <label for="control-joint-2">left hip yaw <output id="control-joint-2-value"></output>
+          <input data-angle id="control-joint-2" type="range" min="-2.7576" max="2.7576" step="any" value="0">
+        </label>
+        <label for="control-joint-3">left knee <output id="control-joint-3-value"></output>
+          <input data-angle id="control-joint-3" type="range" min="-0.087267" max="2.8798" step="any" value="0">
+        </label>
+        <label for="control-joint-4">left ankle pitch <output id="control-joint-4-value"></output>
+          <input data-angle id="control-joint-4" type="range" min="-0.87267" max="0.5236" step="any" value="0">
+        </label>
+        <label for="control-joint-5">left ankle roll <output id="control-joint-5-value"></output>
+          <input data-angle id="control-joint-5" type="range" min="-0.2618" max="0.2618" step="any" value="0">
+        </label>
+        <label for="control-joint-6">right hip pitch <output id="control-joint-6-value"></output>
+          <input data-angle id="control-joint-6" type="range" min="-2.5307" max="2.8798" step="any" value="0">
+        </label>
+        <label for="control-joint-7">right hip roll <output id="control-joint-7-value"></output>
+          <input data-angle id="control-joint-7" type="range" min="-2.9671" max="0.5236" step="any" value="0">
+        </label>
+        <label for="control-joint-8">right hip yaw <output id="control-joint-8-value"></output>
+          <input data-angle id="control-joint-8" type="range" min="-2.7576" max="2.7576" step="any" value="0">
+        </label>
+        <label for="control-joint-9">right knee <output id="control-joint-9-value"></output>
+          <input data-angle id="control-joint-9" type="range" min="-0.087267" max="2.8798" step="any" value="0">
+        </label>
+        <label for="control-joint-10">right ankle pitch <output id="control-joint-10-value"></output>
+          <input data-angle id="control-joint-10" type="range" min="-0.87267" max="0.5236" step="any" value="0">
+        </label>
+        <label for="control-joint-11">right ankle roll <output id="control-joint-11-value"></output>
+          <input data-angle id="control-joint-11" type="range" min="-0.2618" max="0.2618" step="any" value="0">
+        </label>
+        <label for="control-joint-12">waist yaw <output id="control-joint-12-value"></output>
+          <input data-angle id="control-joint-12" type="range" min="-2.618" max="2.618" step="any" value="0">
+        </label>
+        <label for="control-joint-13">left shoulder pitch <output id="control-joint-13-value"></output>
+          <input data-angle id="control-joint-13" type="range" min="-3.0892" max="2.6704" step="any" value="0">
+        </label>
+        <label for="control-joint-14">left shoulder roll <output id="control-joint-14-value"></output>
+          <input data-angle id="control-joint-14" type="range" min="-1.5882" max="2.2515" step="any" value="0">
+        </label>
+        <label for="control-joint-15">left shoulder yaw <output id="control-joint-15-value"></output>
+          <input data-angle id="control-joint-15" type="range" min="-2.618" max="2.618" step="any" value="0">
+        </label>
+        <label for="control-joint-16">left elbow <output id="control-joint-16-value"></output>
+          <input data-angle id="control-joint-16" type="range" min="-1.0472" max="2.0944" step="any" value="0">
+        </label>
+        <label for="control-joint-17">left wrist roll <output id="control-joint-17-value"></output>
+          <input data-angle id="control-joint-17" type="range" min="-1.972222054" max="1.972222054" step="any" value="0">
+        </label>
+        <label for="control-joint-18">right shoulder pitch <output id="control-joint-18-value"></output>
+          <input data-angle id="control-joint-18" type="range" min="-3.0892" max="2.6704" step="any" value="0">
+        </label>
+        <label for="control-joint-19">right shoulder roll <output id="control-joint-19-value"></output>
+          <input data-angle id="control-joint-19" type="range" min="-2.2515" max="1.5882" step="any" value="0">
+        </label>
+        <label for="control-joint-20">right shoulder yaw <output id="control-joint-20-value"></output>
+          <input data-angle id="control-joint-20" type="range" min="-2.618" max="2.618" step="any" value="0">
+        </label>
+        <label for="control-joint-21">right elbow <output id="control-joint-21-value"></output>
+          <input data-angle id="control-joint-21" type="range" min="-1.0472" max="2.0944" step="any" value="0">
+        </label>
+        <label for="control-joint-22">right wrist roll <output id="control-joint-22-value"></output>
+          <input data-angle id="control-joint-22" type="range" min="-1.972222054" max="1.972222054" step="any" value="0">
+        </label>
+      </details>
+      <button type="button" id="control-reset">初期位置に戻す</button>
+      <p>Unitree G1 / 23-DoF · 姿勢アニメーション<br>スライダーの姿勢に歩行・手振りを加算します。<br>自立歩行・接触の物理演算は行いません。<br>移動は描画1フレームごとに固定量、範囲は8m四方です。<br><a href="LICENSE.unitree_ros">Unitree model license</a></p>
+    </section>
+    <details id="replay-panel" aria-label="Replay inspector">
+      <summary>Replay inspector</summary>
       <label for="replay-file">Open a .rne-replay file</label>
       <input id="replay-file" type="file" accept=".rne-replay,.json" />
       <div id="replay-status">No replay loaded</div>
@@ -160,24 +589,32 @@
       <button id="replay-play" type="button" disabled>Play</button>
       <dl id="replay-details">
         <dt>Scene</dt>
-        <dd id="replay-scene">—</dd>
+        <dd id="replay-scene" data-i18n-ignore>—</dd>
         <dt>Clock</dt>
-        <dd id="replay-clock">—</dd>
+        <dd id="replay-clock" data-i18n-ignore>—</dd>
         <dt>Frame</dt>
-        <dd id="replay-frame">no frame</dd>
+        <dd id="replay-frame" data-i18n-ignore>no frame</dd>
         <dt>Action</dt>
-        <dd id="replay-action">—</dd>
+        <dd id="replay-action" data-i18n-ignore>—</dd>
         <dt>Observation</dt>
-        <dd id="replay-observation">—</dd>
+        <dd id="replay-observation" data-i18n-ignore>—</dd>
         <dt>Physics hash</dt>
-        <dd id="replay-hash">—</dd>
+        <dd id="replay-hash" data-i18n-ignore>—</dd>
         <dt>Report</dt>
-        <dd id="replay-report">—</dd>
+        <dd id="replay-report" data-i18n-ignore>—</dd>
       </dl>
       <small id="replay-note">
         Inspection only: recorded frames are read in the browser; policy and physics are not rerun.
       </small>
-    </section>
+    </details>
+    <script src="i18n.js?v=matrix-outcomes-v1"></script>
+    <script src="scene_editor.js?v=experiment-link-v1"></script>
+    <script src="share.js?v=matrix-v1"></script>
+    <script src="result_filters.js?v=diagnostics-v1"></script>
+    <script src="replay_player.js?v=playback-v1"></script>
+    <script src="method_guide.js?v=method-guide-v1"></script>
+    <script src="controls.js?v=method-guide-v1"></script>
+    <script src="demo_gallery.js?v=bilingual-v1"></script>
     <script src="replay.js"></script>
   </body>
 </html>

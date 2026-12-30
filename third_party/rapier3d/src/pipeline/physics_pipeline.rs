@@ -14,7 +14,10 @@ use crate::geometry::{
     ContactManifoldIndex, NarrowPhase, TemporaryInteractionIndex,
 };
 use crate::math::{Real, Vector};
-use crate::pipeline::{EventHandler, PhysicsHooks, QueryPipeline};
+use crate::pipeline::{
+    motor_stage_word, EventHandler, MultibodyMotorConstructionTelemetry,
+    MultibodyMotorImpulseTelemetry, MultibodyMotorStageTelemetry, PhysicsHooks, QueryPipeline,
+};
 use {crate::dynamics::RigidBodySet, crate::geometry::ColliderSet};
 
 /// The physics pipeline, responsible for stepping the whole physics simulation.
@@ -37,6 +40,15 @@ pub struct PhysicsPipeline {
     broadphase_collider_pairs: Vec<ColliderPair>,
     broad_phase_events: Vec<BroadPhasePairEvent>,
     solvers: Vec<IslandSolver>,
+    motor_impulse_telemetry_enabled: bool,
+    pending_motor_impulse_telemetry: Option<MultibodyMotorImpulseTelemetry>,
+    completed_motor_impulse_telemetry: Option<MultibodyMotorImpulseTelemetry>,
+    motor_stage_telemetry_enabled: bool,
+    pending_motor_stage_telemetry: Option<MultibodyMotorStageTelemetry>,
+    completed_motor_stage_telemetry: Option<MultibodyMotorStageTelemetry>,
+    motor_construction_telemetry_enabled: bool,
+    pending_motor_construction_telemetry: Option<MultibodyMotorConstructionTelemetry>,
+    completed_motor_construction_telemetry: Option<MultibodyMotorConstructionTelemetry>,
 }
 
 impl Default for PhysicsPipeline {
@@ -57,12 +69,84 @@ impl PhysicsPipeline {
         PhysicsPipeline {
             counters: Counters::new(true),
             solvers: vec![],
+            motor_impulse_telemetry_enabled: false,
+            pending_motor_impulse_telemetry: None,
+            completed_motor_impulse_telemetry: None,
+            motor_stage_telemetry_enabled: false,
+            pending_motor_stage_telemetry: None,
+            completed_motor_stage_telemetry: None,
+            motor_construction_telemetry_enabled: false,
+            pending_motor_construction_telemetry: None,
+            completed_motor_construction_telemetry: None,
             contact_pair_indices: vec![],
             manifold_indices: vec![],
             joint_constraint_indices: vec![],
             broadphase_collider_pairs: vec![],
             broad_phase_events: vec![],
         }
+    }
+
+    /// Enables read-only internal single-DoF motor impulse observation.
+    ///
+    /// Disabled by default. Toggling clears the completed report without changing
+    /// physics state, arithmetic, constraint order, or impulse writeback.
+    pub fn set_multibody_motor_impulse_telemetry_enabled(&mut self, enabled: bool) {
+        if self.motor_impulse_telemetry_enabled != enabled {
+            self.motor_impulse_telemetry_enabled = enabled;
+            self.pending_motor_impulse_telemetry = None;
+            self.completed_motor_impulse_telemetry = None;
+        }
+    }
+
+    /// Returns observations of the most recently completed pipeline step.
+    ///
+    /// Returns `None` while disabled, before the next completed step, or after
+    /// an interrupted step. An empty completed report is not a measured zero.
+    pub fn completed_multibody_motor_impulses(&self) -> Option<&MultibodyMotorImpulseTelemetry> {
+        self.completed_motor_impulse_telemetry.as_ref()
+    }
+
+    /// Enables read-only internal single-DoF motor solver-stage observation.
+    ///
+    /// Disabled by default and independent of completed motor impulse telemetry.
+    /// Toggling clears this observer's report without changing physics state.
+    pub fn set_multibody_motor_stage_telemetry_enabled(&mut self, enabled: bool) {
+        if self.motor_stage_telemetry_enabled != enabled {
+            self.motor_stage_telemetry_enabled = enabled;
+            self.pending_motor_stage_telemetry = None;
+            self.completed_motor_stage_telemetry = None;
+        }
+    }
+
+    /// Returns stage observations of the most recently completed pipeline step.
+    ///
+    /// Returns `None` while disabled, before a completed step, or after an
+    /// interrupted step. Empty rows indicate unavailable or unsupported motors.
+    pub fn completed_multibody_motor_stages(&self) -> Option<&MultibodyMotorStageTelemetry> {
+        self.completed_motor_stage_telemetry.as_ref()
+    }
+
+    /// Enables the independent read-only construction/coordinate companion.
+    ///
+    /// Disabled by default and independent of version-one stage observation.
+    /// Toggling clears this observer's pending/completed reports only.
+    pub fn set_multibody_motor_construction_telemetry_enabled(&mut self, enabled: bool) {
+        if self.motor_construction_telemetry_enabled != enabled {
+            self.motor_construction_telemetry_enabled = enabled;
+            self.pending_motor_construction_telemetry = None;
+            self.completed_motor_construction_telemetry = None;
+        }
+    }
+
+    /// Returns the completed construction companion, or None when unavailable.
+    ///
+    /// None includes disabled, pre-step, toggled and interrupted states. Empty
+    /// completed events do not mean a measured zero. Runtime neutrality and
+    /// physical calibration require separately registered qualification.
+    pub fn completed_multibody_motor_constructions(
+        &self,
+    ) -> Option<&MultibodyMotorConstructionTelemetry> {
+        self.completed_motor_construction_telemetry.as_ref()
     }
 
     fn clear_modified_colliders(
@@ -226,6 +310,35 @@ impl PhysicsPipeline {
                 .resize_with(islands.num_islands(), IslandSolver::new);
         }
 
+        let partition = self
+            .pending_motor_impulse_telemetry
+            .as_ref()
+            .map(|report| report.ccd_partition_durations_s.len() - 1)
+            .unwrap_or(0);
+        let stage_partition = self
+            .pending_motor_stage_telemetry
+            .as_ref()
+            .map(|report| report.ccd_partition_duration_words.len() - 1)
+            .unwrap_or(0);
+        let construction_partition = self
+            .pending_motor_construction_telemetry
+            .as_ref()
+            .map(|report| report.ccd_partition_duration_words.len() - 1)
+            .unwrap_or(0);
+        for (island, solver) in self.solvers[..islands.num_islands()].iter_mut().enumerate() {
+            solver.prepare_motor_impulse_telemetry(self.motor_impulse_telemetry_enabled, partition);
+            solver.prepare_motor_stage_telemetry(
+                self.motor_stage_telemetry_enabled,
+                stage_partition,
+                island,
+            );
+            solver.prepare_motor_construction_telemetry(
+                self.motor_construction_telemetry_enabled,
+                construction_partition,
+                island,
+            );
+        }
+
         #[cfg(not(feature = "parallel"))]
         {
             enable_flush_to_zero!();
@@ -298,6 +411,28 @@ impl PhysicsPipeline {
                     });
             });
             self.counters.solver.velocity_resolution_time.pause();
+        }
+
+        // Drain after all island solves, including the parallel join. Never use
+        // worker completion or map iteration order for floating-point sums.
+        if let Some(report) = &mut self.pending_motor_impulse_telemetry {
+            for solver in &mut self.solvers[..islands.num_islands()] {
+                report.append(solver.take_motor_impulse_samples());
+            }
+        }
+
+        if let Some(report) = &mut self.pending_motor_stage_telemetry {
+            for solver in &mut self.solvers[..islands.num_islands()] {
+                report.events.extend(solver.take_motor_stage_events());
+            }
+        }
+
+        if let Some(report) = &mut self.pending_motor_construction_telemetry {
+            for solver in &mut self.solvers[..islands.num_islands()] {
+                report
+                    .events
+                    .extend(solver.take_motor_construction_events());
+            }
         }
 
         // Generate contact force events if needed.
@@ -421,6 +556,24 @@ impl PhysicsPipeline {
         hooks: &dyn PhysicsHooks,
         events: &dyn EventHandler,
     ) {
+        self.completed_motor_impulse_telemetry = None;
+        self.pending_motor_impulse_telemetry = self
+            .motor_impulse_telemetry_enabled
+            .then(|| MultibodyMotorImpulseTelemetry::new(integration_parameters.dt));
+        self.completed_motor_stage_telemetry = None;
+        self.pending_motor_stage_telemetry = self
+            .motor_stage_telemetry_enabled
+            .then(|| MultibodyMotorStageTelemetry::new(integration_parameters.dt));
+        self.completed_motor_construction_telemetry = None;
+        self.pending_motor_construction_telemetry = self
+            .motor_construction_telemetry_enabled
+            .then(|| MultibodyMotorConstructionTelemetry::new(integration_parameters.dt));
+        // Clear every cached island, including islands inactive this step.
+        for solver in &mut self.solvers {
+            solver.prepare_motor_impulse_telemetry(false, 0);
+            solver.prepare_motor_stage_telemetry(false, 0, 0);
+            solver.prepare_motor_construction_telemetry(false, 0, 0);
+        }
         self.counters.reset();
         self.counters.step_started();
 
@@ -469,6 +622,9 @@ impl PhysicsPipeline {
         // TODO: do this only on user-change.
         // TODO: do we want some kind of automatic inverse kinematics?
         for multibody in &mut multibody_joints.multibodies {
+            multibody
+                .1
+                .prepare_kinematic_root_motion(bodies, integration_parameters.dt);
             multibody.1.forward_kinematics(bodies, true);
             multibody
                 .1
@@ -574,6 +730,21 @@ impl PhysicsPipeline {
             self.counters.ccd.num_substeps += 1;
 
             self.interpolate_kinematic_velocities(&integration_parameters, islands, bodies);
+            if let Some(report) = &mut self.pending_motor_impulse_telemetry {
+                report
+                    .ccd_partition_durations_s
+                    .push(f64::from(integration_parameters.dt));
+            }
+            if let Some(report) = &mut self.pending_motor_stage_telemetry {
+                report
+                    .ccd_partition_duration_words
+                    .push(motor_stage_word(integration_parameters.dt));
+            }
+            if let Some(report) = &mut self.pending_motor_construction_telemetry {
+                report
+                    .ccd_partition_duration_words
+                    .push(motor_stage_word(integration_parameters.dt));
+            }
             self.build_islands_and_solve_velocity_constraints(
                 gravity,
                 &integration_parameters,
@@ -657,6 +828,13 @@ impl PhysicsPipeline {
         self.counters.stages.update_time.pause();
 
         self.counters.step_completed();
+        if let Some(mut report) = self.pending_motor_impulse_telemetry.take() {
+            report.finalize();
+            self.completed_motor_impulse_telemetry = Some(report);
+        }
+        self.completed_motor_stage_telemetry = self.pending_motor_stage_telemetry.take();
+        self.completed_motor_construction_telemetry =
+            self.pending_motor_construction_telemetry.take();
     }
 }
 
@@ -1004,5 +1182,36 @@ mod test {
             assert!(rotation.k.is_finite());
             assert!(rotation.w.is_finite());
         }
+    }
+}
+
+#[cfg(test)]
+mod rne_motor_construction_flag_tests {
+    use super::*;
+
+    #[test]
+    fn default_and_toggle_clear_only_companion_storage_without_a_world() {
+        let mut pipeline = PhysicsPipeline::new();
+        assert!(!pipeline.motor_construction_telemetry_enabled);
+        assert!(pipeline.completed_multibody_motor_constructions().is_none());
+        pipeline.motor_stage_telemetry_enabled = true;
+        pipeline.completed_motor_stage_telemetry = Some(MultibodyMotorStageTelemetry::new(-0.0));
+        let original_stage = pipeline.completed_motor_stage_telemetry.clone();
+        pipeline.pending_motor_construction_telemetry =
+            Some(MultibodyMotorConstructionTelemetry::new(-0.0));
+        pipeline.completed_motor_construction_telemetry =
+            Some(MultibodyMotorConstructionTelemetry::new(-0.0));
+        pipeline.set_multibody_motor_construction_telemetry_enabled(true);
+        assert!(pipeline.pending_motor_construction_telemetry.is_none());
+        assert!(pipeline.completed_multibody_motor_constructions().is_none());
+        assert!(pipeline.motor_stage_telemetry_enabled);
+        assert_eq!(pipeline.completed_motor_stage_telemetry, original_stage);
+        pipeline.completed_motor_construction_telemetry =
+            Some(MultibodyMotorConstructionTelemetry::new(-0.0));
+        pipeline.set_multibody_motor_construction_telemetry_enabled(true);
+        assert!(pipeline.completed_multibody_motor_constructions().is_some());
+        pipeline.set_multibody_motor_construction_telemetry_enabled(false);
+        assert!(pipeline.completed_multibody_motor_constructions().is_none());
+        assert_eq!(pipeline.completed_motor_stage_telemetry, original_stage);
     }
 }

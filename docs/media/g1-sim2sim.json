@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "scope": "unitree_rl_gym's pretrained G1 walking policy run on RNE's Rapier backend with the upstream MuJoCo deployment loop; paths and speeds are measured outputs.",
+  "command": [
+    0.3,
+    0.0,
+    0.5
+  ],
+  "rne": {
+    "fall_time_s": null,
+    "fell": false,
+    "final_base_position_m": [
+      -0.5552,
+      0.7901,
+      0.7663
+    ],
+    "forward_speed_error_m_s": -0.0317,
+    "mean_base_height_m": 0.7705,
+    "min_base_height_m": 0.7637,
+    "second_half_forward_speed_m_s": 0.2683,
+    "second_half_lateral_speed_m_s": -0.0297,
+    "second_half_yaw_rate_rad_s": 0.4628,
+    "yaw_rate_error_rad_s": -0.0372
+  },
+  "mujoco": {
+    "fall_time_s": null,
+    "fell": false,
+    "final_base_position_m": [
+      -0.5733,
+      0.8229,
+      0.7695
+    ],
+    "forward_speed_error_m_s": -0.02,
+    "mean_base_height_m": 0.7721,
+    "min_base_height_m": 0.765,
+    "second_half_forward_speed_m_s": 0.28,
+    "second_half_lateral_speed_m_s": -0.0314,
+    "second_half_yaw_rate_rad_s": 0.4521,
+    "yaw_rate_error_rad_s": -0.0479
+  },
+  "policy_weights_sha256": "77056bd2f7f819cba00d5b6b76eb2ec66d42d8b4a4f5b258aeac8ea655c2875a",
+  "artifacts": {
+    "gif_sha256": "265afc05b6665d1c1561b49c820552f8c476378318cba6e14e848fdeae23b55f",
+    "poster_sha256": "682682fdd54d78852654b53dceb9233d4416099b2bca007968dc01de96d35127",
+    "frame_count": 125,
+    "width": 960,
+    "height": 540,
+    "gif_duration_ms": 10000
+  },
+  "trace_sha256": "8870d321453ab7f1f4ed915019d9a3a66b78605f7dd59c06d39ce0144227df8e",
+  "provenance": [
+    "assets/policies/unitree_g1_walk",
+    "assets/robots/g1_description/UPSTREAM.md"
+  ]
+}

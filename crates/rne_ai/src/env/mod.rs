@@ -5,6 +5,8 @@ pub mod mobile_manipulator;
 pub mod office_agv_delivery;
 pub mod office_agv_desk_place;
 pub mod office_agv_shared_aisle;
+pub mod scene_recording;
+pub mod scene_sim;
 pub mod ssl_small_pitch;
 pub mod tsukuba_confirmation;
 pub mod tsukuba_full_run;
@@ -55,6 +57,10 @@ pub use office_agv_shared_aisle::{
     OfficeAgvSharedAisleObservation, OfficeAgvSharedAisleScenario, OFFICE_AGV_SHARED_AISLE_TASK_ID,
     OFFICE_ONCOMING_AGV_NAME,
 };
+pub use scene_recording::{
+    RecordedJointCommand, SceneRecording, SCENE_RECORDING_EXTENSION, SCENE_RECORDING_VERSION,
+};
+pub use scene_sim::{SceneJointCommand, SceneJointLimits, SceneSim, SceneSimError};
 pub use ssl_small_pitch::{
     evaluate_ssl_ball_region, ssl_small_pitch_scene_path, ssl_small_pitch_task_spec, SslBallRegion,
     SslSmallPitch, SslSmallPitchFault, SslSmallPitchObservation, SslSmallPitchScenario,
@@ -88,16 +94,17 @@ pub use urdf_scene::{
     unitree_g1_gait_targets_with_arm_pose, unitree_g1_gait_task_spec,
     unitree_g1_inspection_targets, unitree_g1_joint_locomotion_task_spec,
     unitree_g1_parts_pick_place_scene_path, unitree_g1_scene_path, unitree_g1_workbench_task_spec,
-    unitree_go2_dynamic_scene_path, unitree_go2_scene_path, unitree_go2_scheduled_targets,
-    unitree_go2_task_spec, unitree_go2_terrain_scene_path, unitree_go2_trot_targets,
-    unitree_go2_trot_targets_with_overlay, HumanoidAction, HumanoidEpisode, HumanoidEpisodeConfig,
-    HumanoidObservation, QuadrupedAction, QuadrupedEpisode, QuadrupedEpisodeConfig,
-    QuadrupedObservation, UnitreeG1Action, UnitreeG1ArmPose, UnitreeG1CommandedGaitConfig,
-    UnitreeG1CommandedGaitOutcome, UnitreeG1CommandedTorquePolicy, UnitreeG1Dex3Action,
-    UnitreeG1Dex3BehaviorConfig, UnitreeG1Dex3BehaviorScenario, UnitreeG1Dex3Episode,
-    UnitreeG1Dex3EpisodeConfig, UnitreeG1Dex3HandCommand, UnitreeG1Dex3Observation,
-    UnitreeG1Dex3Phase, UnitreeG1Episode, UnitreeG1EpisodeConfig, UnitreeG1GaitAction,
-    UnitreeG1GaitCommand, UnitreeG1GaitEpisode, UnitreeG1GaitEpisodeConfig,
+    unitree_go2_dynamic_scene_path, unitree_go2_fused_scene_path, unitree_go2_legacy_scene_path,
+    unitree_go2_mid360_mount, unitree_go2_scene_path, unitree_go2_scheduled_targets,
+    unitree_go2_task_spec, unitree_go2_terrain_legacy_scene_path, unitree_go2_terrain_scene_path,
+    unitree_go2_trot_targets, unitree_go2_trot_targets_with_overlay, HumanoidAction,
+    HumanoidEpisode, HumanoidEpisodeConfig, HumanoidObservation, QuadrupedAction, QuadrupedEpisode,
+    QuadrupedEpisodeConfig, QuadrupedObservation, UnitreeG1Action, UnitreeG1ArmPose,
+    UnitreeG1CommandedGaitConfig, UnitreeG1CommandedGaitOutcome, UnitreeG1CommandedTorquePolicy,
+    UnitreeG1Dex3Action, UnitreeG1Dex3BehaviorConfig, UnitreeG1Dex3BehaviorScenario,
+    UnitreeG1Dex3Episode, UnitreeG1Dex3EpisodeConfig, UnitreeG1Dex3HandCommand,
+    UnitreeG1Dex3Observation, UnitreeG1Dex3Phase, UnitreeG1Episode, UnitreeG1EpisodeConfig,
+    UnitreeG1GaitAction, UnitreeG1GaitCommand, UnitreeG1GaitEpisode, UnitreeG1GaitEpisodeConfig,
     UnitreeG1GaitObservation, UnitreeG1InspectionAction, UnitreeG1InspectionEpisode,
     UnitreeG1InspectionEpisodeConfig, UnitreeG1InspectionObservation, UnitreeG1JointAction,
     UnitreeG1JointLocomotionConfig, UnitreeG1JointLocomotionEpisode, UnitreeG1JointObservation,
@@ -107,14 +114,14 @@ pub use urdf_scene::{
     UnitreeG1WorkbenchFault, UnitreeG1WorkbenchMissionConfig, UnitreeG1WorkbenchMissionScenario,
     UnitreeG1WorkbenchObservation, UnitreeGo2Action, UnitreeGo2Episode, UnitreeGo2EpisodeConfig,
     UnitreeGo2GaitCommand, UnitreeGo2GaitOverlay, UnitreeGo2GaitSchedule, UnitreeGo2LegSchedule,
-    UnitreeGo2Observation, UnitreeGo2PureTorquePolicy, UnitreeGo2Push,
+    UnitreeGo2ModelTrot, UnitreeGo2Observation, UnitreeGo2PureTorquePolicy, UnitreeGo2Push,
     UnitreeGo2TerrainObservation, UnitreeGo2TorqueOverlay, UnitreeGo2TorquePolicy,
-    UnitreeGo2VelocityCommand, UnitreeGo2VelocityPolicyConfig, UnitreeGo2VelocityPolicyInput,
-    UrdfArmAction, UrdfCartAction, UrdfJointAppliedEffort, UrdfJointEffortTarget,
-    UrdfJointFeedbackInstallError, UrdfJointFeedbackSensorConfig, UrdfJointPdEffortTarget,
-    UrdfJointPositionTarget, UrdfJointTorqueTarget, UrdfKiwiAction, UrdfSceneObservation,
-    UrdfSceneSim, VectorizedUnitreeG1GaitCheckpoint, VectorizedUnitreeG1GaitConfig,
-    VectorizedUnitreeG1GaitEnv, VectorizedUnitreeG1GaitStep,
+    UnitreeGo2TrotCommand, UnitreeGo2VelocityCommand, UnitreeGo2VelocityPolicyConfig,
+    UnitreeGo2VelocityPolicyInput, UrdfArmAction, UrdfCartAction, UrdfJointAppliedEffort,
+    UrdfJointEffortTarget, UrdfJointFeedbackInstallError, UrdfJointFeedbackSensorConfig,
+    UrdfJointPdEffortTarget, UrdfJointPositionTarget, UrdfJointTorqueTarget, UrdfKiwiAction,
+    UrdfSceneObservation, UrdfSceneSim, VectorizedUnitreeG1GaitCheckpoint,
+    VectorizedUnitreeG1GaitConfig, VectorizedUnitreeG1GaitEnv, VectorizedUnitreeG1GaitStep,
     VectorizedUnitreeG1JointLocomotionConfig, VectorizedUnitreeG1JointLocomotionEnv,
     VectorizedUnitreeG1JointLocomotionStep, VectorizedUnitreeGo2GaitCheckpoint,
     VectorizedUnitreeGo2GaitConfig, VectorizedUnitreeGo2GaitEnv, VectorizedUnitreeGo2GaitStep,
@@ -127,6 +134,11 @@ pub use urdf_scene::{
     UNITREE_G1_LEG_JOINT_LINKS, UNITREE_G1_LEG_NOMINAL_RAD, UNITREE_G1_POSITION_DAMPING,
     UNITREE_G1_POSITION_STIFFNESS, UNITREE_G1_SIM_DT_S, UNITREE_G1_SPEED_LIMIT_RAD_S,
     UNITREE_G1_TORQUE_LIMIT_NM, UNITREE_G1_TORQUE_LINKS, UNITREE_G1_TORQUE_PD_DAMPING,
-    UNITREE_G1_TORQUE_PD_STIFFNESS, UNITREE_GO2_POLICY_FEATURES,
-    UNITREE_GO2_PURE_TORQUE_PHASE_BINS,
+    UNITREE_G1_TORQUE_PD_STIFFNESS, UNITREE_GO2_MID360_FORWARD_OF_BASE_M,
+    UNITREE_GO2_MID360_HEIGHT_ABOVE_BASE_M, UNITREE_GO2_MODEL_TROT_CONTROL_HZ,
+    UNITREE_GO2_POLICY_FEATURES, UNITREE_GO2_PURE_TORQUE_PHASE_BINS,
+};
+pub use urdf_scene::{
+    unitree_g1_12dof_walk_scene_path, PdJointConfig, PdJointWalker, PolicyWalkError,
+    PolicyWalkPlant, PolicyWalkStep, UnitreeRlGymWalker,
 };

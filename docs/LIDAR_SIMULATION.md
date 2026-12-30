@@ -20,6 +20,11 @@ and `max_elevation_rad`, which describes VLP-16/32 and Ouster OS-class sensors.
 The defaults (`channel_count = 1`, zero elevation limits) keep legacy
 single-plane 2D configurations behaving exactly as before.
 
+Scanners that do not fire on a grid use `sample_lidar_pattern_swept`, which
+casts an explicit list of `LidarRay`s (azimuth, elevation, emission time, line)
+through the same model. The Livox Mid-360's non-repetitive pattern, fitted to
+real recordings, is described in [LIVOX_MID360.md](LIVOX_MID360.md).
+
 Columns are emitted sequentially over `rotation_period_s`. `sample_lidar_swept`
 takes a `LidarSweep` — the sensor pose at the start and end of the revolution —
 and casts each column from the pose interpolated at its own emission time. A
@@ -139,6 +144,54 @@ NVIDIA's RTX LiDAR documentation likewise distinguishes material-aware returns
 and atmospheric sensor modeling from ordinary visual fog; see the
 [Omniverse LiDAR extension](https://docs.omniverse.nvidia.com/isaacsim/latest/features/sensors_simulation/omni_sensors_docs/lidar_extension.html).
 
+## Scan window and spoofing (optional)
+
+Two components change what a scan reports while a simulation runs. A world without them, or with a
+spoofer that is not `enabled`, scans exactly as before. A change holds from the next scan.
+
+```rust
+// Only 90 degrees ahead, up to 10 m.
+world.entity_mut(lidar).insert(LidarScanWindow {
+    min_azimuth_rad: -FRAC_PI_4,
+    max_azimuth_rad: FRAC_PI_4,
+    max_range_m: Some(10.0),
+    ..LidarScanWindow::default()
+});
+// A panel that is not there, 2 m in front of the entity `transmitter`.
+world.entity_mut(transmitter).insert(LidarSpoofer {
+    mode: LidarSpoofMode::Phantom { offset_m: -2.0, width_m: 1.8, height_m: 1.5 },
+    ..LidarSpoofer::default()
+});
+// And back to normal.
+world.entity_mut(lidar).remove::<LidarScanWindow>();
+world.entity_mut(transmitter).remove::<LidarSpoofer>();
+```
+
+`LidarScanWindow`, on the sensor, limits azimuth (also across the rear), elevation and range. It
+is a gate: the points are those of the full scan that lie inside, so it saves no raycasts, and a
+surface nearer than the window still hides what is behind it. To spread the rays over another
+field of view, or to see farther than the spec, change the `LidarSpec` in the entity's `Sensor`.
+
+`LidarSpoofer`, on any entity with a pose, falsifies the returns of every scanner that sees it
+within `max_distance_m`, for testing perception, SLAM and navigation against false data. It acts on
+the rays within `half_angle_rad` of its direction. A surface in between blocks it. Its modes:
+
+- `Phantom`: an upright panel facing the sensor. A single-return sensor reports it instead of the
+  scene, also when it is behind the real surface. Other sensors report it beside the nearer returns.
+- `Remove`: no returns.
+- `Shift`: the real returns, displaced along their rays.
+
+`success_probability` and `range_jitter_stddev_m` make it imperfect, with keyed draws that leave
+the sensor's own noise alone. A spoofed return has the emission time of its ray, and no latency is
+added. If the line of sight cannot be evaluated, the spoofer has no effect. This is a model of the
+effects on the points, not of a signal or a device: pulse timing, waveforms and countermeasures
+such as pulse coding are not modelled.
+
+`sample_sensors` and `sample_lidar_at_entity_keyed` apply both. After any other sampler, such as
+`sample_livox_mid360`, call `apply_lidar_interference`, which also marks the spoofed points, as
+ground truth for a detector. The [LiDAR SLAM simulator](../web/lidar_sim/README.md) has both as live
+controls.
+
 ## Point cloud attributes
 
 `PointCloud.points_m` remains available to existing consumers. Physics-aware
@@ -165,6 +218,29 @@ and Ouster drivers so existing de-skewing nodes consume it unchanged:
 | + intensity | `x y z intensity` | 16 |
 | + channel indices | `x y z intensity ring` | 20 |
 | + timestamps | `x y z intensity ring time` | 24 |
+
+## Parallel scans
+
+A scan of at least `2 * LIDAR_RAYS_PER_WORKER` (4096) rays runs on several
+threads. It uses up to `std::thread::available_parallelism()` workers, each
+with at least 2048 rays. The rays are cut into eight blocks per worker, and
+each worker takes the next free block, so an open-sky sector does not leave a
+worker idle while another works through a crowd.
+
+Every ray's noise is keyed by its ordinal, never by a running generator, and
+the blocks are joined in ray order before bloom. The cloud is therefore
+byte-identical to a single-threaded scan, whatever the number of workers or
+the order they finish in. `LidarRaycaster` requires `Sync` for this; every
+`PhysicsBackend` already is.
+
+The Rapier backend keeps its raycast acceleration structure in a `OnceLock`.
+Concurrent raycasts read it without a lock: a shared read lock costs about ten
+times more under four threads than on one. The first raycast after the scene
+changes rebuilds it.
+
+On 4 cores, example 149 scans its nine tasks (26 M rays) 2.6 times faster than
+on one core. With its tasks also running side by side, the whole example runs
+3.1 times faster.
 
 ## Time, latency, and failure behavior
 
@@ -257,3 +333,10 @@ The committed 144-frame headless capture reports a nearest observed depth of
 `10455576295794772416`. The acceptance test additionally requires the capture to
 repeat exactly, to fill every pixel of the configured resolution, and to change
 between frames as the host vehicle drives.
+
+## Perception tasks
+
+[Example 149](../examples/149_perception_tasks/README.md) uses this model
+(16 channels, Rapier) to scan nine scenes with moving people, cyclists and
+cars. It segments the scans into detections and writes them with ego poses
+and ground truth for tracker evaluation.

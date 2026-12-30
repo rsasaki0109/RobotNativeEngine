@@ -8,7 +8,8 @@ use thiserror::Error;
 /// The supported interpolation modes for glTF keyframes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AnimationInterpolation {
-    /// Interpolate between adjacent keyframes.
+    /// Interpolate between adjacent keyframes, using shortest-arc spherical
+    /// interpolation for rotations.
     Linear,
     /// Hold the previous keyframe until the next keyframe.
     Step,
@@ -73,6 +74,24 @@ impl AnimationChannel {
         };
         let start = self.values[previous];
         let end = self.values[next];
+        if self.property == AnimationProperty::Rotation {
+            let start_rotation = Quat::from_array(start.map(f64::from));
+            let end_rotation = Quat::from_array(end.map(f64::from));
+            if start_rotation.is_finite()
+                && end_rotation.is_finite()
+                && start_rotation.length_squared() > 1.0e-12
+                && end_rotation.length_squared() > 1.0e-12
+            {
+                // glTF LINEAR rotations use the short spherical arc. Keep the
+                // stored key signs intact; q and -q describe the same pose.
+                return start_rotation
+                    .normalize()
+                    .slerp(end_rotation.normalize(), f64::from(alpha))
+                    .normalize()
+                    .to_array()
+                    .map(|value| value as f32);
+            }
+        }
         std::array::from_fn(|index| start[index] + (end[index] - start[index]) * alpha)
     }
 }
@@ -345,11 +364,17 @@ impl GltfSceneAsset {
         animation_index: Option<usize>,
         time_s: f32,
     ) -> Result<TriangleMesh, AnimationSampleError> {
-        let part = self
-            .parts
-            .get(part_index)
-            .ok_or(AnimationSampleError::PartIndexOutOfBounds { index: part_index })?;
-        let local_transforms = animation_index
+        let local_transforms = self.local_node_transforms(animation_index, time_s)?;
+        self.sample_part_with_node_transforms(part_index, &local_transforms)
+    }
+
+    /// Node-local transforms of a clip at a time, or the bind pose for `None`.
+    fn local_node_transforms(
+        &self,
+        animation_index: Option<usize>,
+        time_s: f32,
+    ) -> Result<Vec<Transform3>, AnimationSampleError> {
+        Ok(animation_index
             .map(|index| {
                 let animation = self
                     .animations
@@ -358,7 +383,39 @@ impl GltfSceneAsset {
                 Ok(animation.sample_node_transforms(&self.nodes, time_s))
             })
             .transpose()?
-            .unwrap_or_else(|| self.nodes.iter().map(|node| node.bind_transform).collect());
+            .unwrap_or_else(|| self.nodes.iter().map(|node| node.bind_transform).collect()))
+    }
+
+    /// Bind transforms for nodes beyond a caller-supplied local pose.
+    fn complete_node_transforms(&self, local_transforms: &[Transform3]) -> Vec<Transform3> {
+        self.nodes
+            .iter()
+            .enumerate()
+            .map(|(index, node)| {
+                local_transforms
+                    .get(index)
+                    .copied()
+                    .unwrap_or(node.bind_transform)
+            })
+            .collect()
+    }
+
+    /// Samples a mesh part with CPU deformation from caller-supplied
+    /// node-local transforms, for example a clip pose with some joints driven
+    /// by a simulation.
+    ///
+    /// `local_transforms` is indexed like [`Self::nodes`]; missing trailing
+    /// entries use each node's bind transform and extra entries are ignored.
+    pub fn sample_part_with_node_transforms(
+        &self,
+        part_index: usize,
+        local_transforms: &[Transform3],
+    ) -> Result<TriangleMesh, AnimationSampleError> {
+        let part = self
+            .parts
+            .get(part_index)
+            .ok_or(AnimationSampleError::PartIndexOutOfBounds { index: part_index })?;
+        let local_transforms = self.complete_node_transforms(local_transforms);
         let global_transforms = global_node_matrices(&self.nodes, &local_transforms);
         let node_transform = global_transforms.get(part.node_index).copied().ok_or(
             AnimationSampleError::PartNodeOutOfBounds {
@@ -493,23 +550,29 @@ impl GltfSceneAsset {
         animation_index: Option<usize>,
         time_s: f32,
     ) -> Result<TriangleMesh, AnimationSampleError> {
+        let local_transforms = self.local_node_transforms(animation_index, time_s)?;
+        self.sample_part_for_gpu_with_node_transforms(part_index, &local_transforms)
+    }
+
+    /// Samples a part into bind-pose vertices plus GPU skinning data from
+    /// caller-supplied node-local transforms.
+    ///
+    /// This is the GPU counterpart of [`Self::sample_part_with_node_transforms`]
+    /// and follows the same indexing rules. Unskinned parts fall back to CPU
+    /// deformation with the same transforms.
+    pub fn sample_part_for_gpu_with_node_transforms(
+        &self,
+        part_index: usize,
+        local_transforms: &[Transform3],
+    ) -> Result<TriangleMesh, AnimationSampleError> {
         let part = self
             .parts
             .get(part_index)
             .ok_or(AnimationSampleError::PartIndexOutOfBounds { index: part_index })?;
         if part.skin_index.is_none() {
-            return self.sample_part(part_index, animation_index, time_s);
+            return self.sample_part_with_node_transforms(part_index, local_transforms);
         }
-        let local_transforms = animation_index
-            .map(|index| {
-                let animation = self
-                    .animations
-                    .get(index)
-                    .ok_or(AnimationSampleError::AnimationIndexOutOfBounds { index })?;
-                Ok(animation.sample_node_transforms(&self.nodes, time_s))
-            })
-            .transpose()?
-            .unwrap_or_else(|| self.nodes.iter().map(|node| node.bind_transform).collect());
+        let local_transforms = self.complete_node_transforms(local_transforms);
         let global_transforms = global_node_matrices(&self.nodes, &local_transforms);
         let node_transform = global_transforms.get(part.node_index).copied().ok_or(
             AnimationSampleError::PartNodeOutOfBounds {
@@ -672,6 +735,103 @@ mod tests {
         }
     }
 
+    fn rotation_channel(start: Quat, end: Quat) -> AnimationChannel {
+        AnimationChannel {
+            node_index: 1,
+            property: AnimationProperty::Rotation,
+            times_s: vec![0.0, 1.0],
+            values: vec![
+                start.to_array().map(|value| value as f32),
+                end.to_array().map(|value| value as f32),
+            ],
+            interpolation: AnimationInterpolation::Linear,
+        }
+    }
+
+    fn sampled_rotation(channel: &AnimationChannel, time_s: f32) -> Quat {
+        let value = channel.sample_value(time_s);
+        Quat::from_array(value.map(f64::from)).normalize()
+    }
+
+    #[test]
+    fn linear_rotation_uses_short_arc_at_constant_angular_speed() {
+        let angle_rad = 150.0_f64.to_radians();
+        let channel = rotation_channel(Quat::IDENTITY, -Quat::from_rotation_z(angle_rad));
+        for time_s in [0.125, 0.25, 0.5, 0.75, 0.875] {
+            let actual = sampled_rotation(&channel, time_s) * Vec3::X;
+            let expected = Quat::from_rotation_z(angle_rad * f64::from(time_s)) * Vec3::X;
+            assert!((actual - expected).length() < 1.0e-6);
+        }
+    }
+
+    #[test]
+    fn identical_and_antipodal_rotation_keys_keep_the_same_pose() {
+        let rotation = Quat::from_rotation_z(0.7);
+        for end in [rotation, -rotation] {
+            let channel = rotation_channel(rotation, end);
+            for time_s in [0.125, 0.5, 0.875] {
+                let sampled = sampled_rotation(&channel, time_s);
+                assert!(sampled.is_finite());
+                assert!((sampled * Vec3::X - rotation * Vec3::X).length() < 1.0e-6);
+            }
+            assert_eq!(channel.sample_value(0.0), channel.values[0]);
+            assert_eq!(channel.sample_value(1.0), channel.values[1]);
+        }
+    }
+
+    #[test]
+    fn nearly_antipodal_rotation_keys_follow_the_small_rotation() {
+        let channel = rotation_channel(Quat::from_rotation_z(0.7), -Quat::from_rotation_z(0.7001));
+        for time_s in [0.125, 0.5, 0.875] {
+            let sampled = sampled_rotation(&channel, time_s);
+            let expected = Quat::from_rotation_z(0.7 + 0.0001 * f64::from(time_s));
+            assert!(sampled.is_finite());
+            assert!((sampled * Vec3::X - expected * Vec3::X).length() < 1.0e-6);
+        }
+    }
+
+    #[test]
+    fn step_rotations_and_linear_vectors_retain_their_keyframe_values() {
+        let mut channel = rotation_channel(Quat::from_rotation_z(0.7), -Quat::IDENTITY);
+        channel.interpolation = AnimationInterpolation::Step;
+        assert_eq!(channel.sample_value(0.5), channel.values[0]);
+        assert_eq!(channel.sample_value(1.0), channel.values[1]);
+        channel.interpolation = AnimationInterpolation::Linear;
+        channel.values = vec![[1.0, 2.0, 3.0, 0.0], [4.0, 8.0, 12.0, 0.0]];
+        for property in [AnimationProperty::Translation, AnimationProperty::Scale] {
+            channel.property = property;
+            assert_eq!(channel.sample_value(0.25), [1.75, 3.5, 5.25, 0.0]);
+        }
+    }
+
+    #[test]
+    fn cpu_and_gpu_skinning_share_antipodal_rotation_samples() {
+        let mut asset = two_node_asset();
+        let rotation = Quat::from_rotation_z(0.7);
+        asset.animations[0].channels = vec![rotation_channel(rotation, -rotation)];
+        asset.parts[0].render_part.mesh.positions[0] = [1.0, 1.0, 0.0];
+        let expected = Vec3::new(0.0, 1.0, 0.0) + rotation * Vec3::X;
+        for time_s in [0.125, 0.5, 0.875] {
+            let player = GltfAnimationPlayer {
+                animation_index: Some(0),
+                time_s,
+                playback_rate: 1.0,
+            };
+            let cpu = player.sample_part_cpu(&asset, 0).expect("CPU sample");
+            let gpu = player.sample_part_for_gpu(&asset, 0).expect("GPU payload");
+            let cpu_vertex = Vec3::from_array(cpu.positions[0].map(f64::from));
+            let gpu_vertex = gpu.skinning.as_ref().expect("skin").joint_matrices[0]
+                .transform_point3(Vec3::new(1.0, 1.0, 0.0));
+            assert!((cpu_vertex - expected).length() < 1.0e-6);
+            assert!((gpu_vertex - expected).length() < 1.0e-6);
+            assert_eq!(cpu, player.sample_part_cpu(&asset, 0).expect("CPU replay"));
+            assert_eq!(
+                gpu,
+                player.sample_part_for_gpu(&asset, 0).expect("GPU replay")
+            );
+        }
+    }
+
     #[test]
     fn animation_samples_translation_and_loops() {
         let asset = two_node_asset();
@@ -700,6 +860,35 @@ mod tests {
         let skinning = mesh.skinning.as_ref().expect("skinning payload");
         assert_eq!(skinning.joints, vec![[0, 0, 0, 0]]);
         assert!((skinning.joint_matrices[0].w_axis.y - 0.5).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn caller_node_transforms_match_clip_sampling_and_override_joints() {
+        let asset = two_node_asset();
+        let clip = asset.animations[0].sample_node_transforms(&asset.nodes, 0.5);
+        assert_eq!(
+            asset.sample_part_with_node_transforms(0, &clip),
+            asset.sample_part(0, Some(0), 0.5)
+        );
+        assert_eq!(
+            asset.sample_part_for_gpu_with_node_transforms(0, &clip),
+            asset.sample_part_for_gpu(0, Some(0), 0.5)
+        );
+        // A driven joint replaces the clip pose; missing entries keep the bind pose.
+        let mut driven = clip.clone();
+        driven[1].translation.y = 3.0;
+        let mesh = asset
+            .sample_part_with_node_transforms(0, &driven)
+            .expect("driven pose");
+        assert!((mesh.positions[0][1] - 3.0).abs() < 1.0e-6);
+        let bind = asset
+            .sample_part_with_node_transforms(0, &[])
+            .expect("bind fallback");
+        assert_eq!(Ok(bind), asset.sample_bind_pose(0));
+        assert_eq!(
+            asset.sample_part_with_node_transforms(9, &clip),
+            Err(AnimationSampleError::PartIndexOutOfBounds { index: 9 })
+        );
     }
 
     #[test]

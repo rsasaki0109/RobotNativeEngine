@@ -6,11 +6,15 @@ measured on the plant; the numbers that matter are pinned by tests in
 `unitree_go2_episode.rs`.
 
 > **The robot measured here has no feet ([#346](https://github.com/rsasaki0109/RobotNativeEngine/issues/346)).**
-> `unitree_go2_dynamic.rne.robot.toml` does not set `weld_fixed_children`, so
-> the importer leaves the fixed-joint children -- the four `*_foot` links and
-> `Head_upper`/`Head_lower` -- as loose bodies at their spawn poses on the
-> floor. The robot walks on its bare calf ends. Everything on this page was
-> measured on that robot, and two things follow directly:
+> It is the Go2 as `unitree_go2_dynamic.rne.robot.toml` first loaded it, kept
+> unchanged as `unitree_go2_legacy.rne.robot.toml` (scenes
+> `unitree_go2_legacy` and `unitree_go2_terrain_legacy`) so the controllers,
+> tests and examples on this page replay as measured. Its importer leaves the
+> fixed-joint children -- the four `*_foot` links, the eight lower-calf bumpers
+> and `Head_upper`/`Head_lower` -- as loose bodies at their spawn poses on the
+> floor, and gives the bumpers, which declare no inertial, 1 kg each. The robot
+> walks on its bare calf ends. Everything on this page was measured on that
+> robot, and two things follow directly:
 >
 > * `link_contact_impulse_ns("*_foot")` reads the loose foot, a constant
 >   ~0.2 N·s, so every "contact-gated" torque term below is applied on every
@@ -18,16 +22,35 @@ measured on the plant; the numbers that matter are pinned by tests in
 > * The foot-friction result in "The feet are not slipping" changed the
 >   friction of the loose feet, which cannot affect the robot.
 >
+> The torque controllers below also hold the calves to 30.1 rad/s, the limit of
+> hip and thigh, where the URDF gives the calf 15.7. They chatter against it:
+> in examples 60, 64 and 65 a hip is above 30.1 rad/s or a calf above 15.7 in
+> 36 % to 55 % of the steps of each such joint, so read their numbers as those
+> of a robot with faster knees than the real one.
+>
 > On this asset the scripted trot also walks tail first (it faces +x and
-> travels -x). The same model with its fixed children welded
-> (`unitree_go2_jump`) does not walk or steer with the current stack. Until
-> the walking asset is fixed and re-measured, treat the results here as
-> results for this footless robot.
+> travels -x). The same model with its feet attached (`unitree_go2_jump`)
+> does not walk or steer with the scripted-trot stack below. Treat
+> the results here as results for this footless robot.
+>
+> `unitree_go2_dynamic` itself now fuses the fixed children into the links they
+> are fixed to and uses the URDF's declared masses (16.087 kg), as MuJoCo does;
+> settled on its default targets it stands within 7 mm of MuJoCo's Go2 (see
+> [example 147](../examples/147_go2_learning/README.md)). The controllers here
+> have not been re-measured on it.
 
 ## Walking with feet: a model-based trot
 
+<p align="center">
+  <img src="media/go2-heading-steer.gif" alt="The official Go2 trotting head first along an S: straight, a left 90-degree turn, straight, a right 90-degree turn, straight, with its path drawn on the floor coloured by the commanded heading and a yellow arrow showing the heading it is steering to" width="720">
+</p>
+
 `examples/126_go2_heading_steer` runs `unitree_go2_jump` -- the same URDF with
-its fixed children welded and its declared masses (16.1 kg) -- and walks it
+its fixed children fused into the links they are fixed to and its declared
+masses (16.087 kg; it used to weld them and give the eleven links that declare
+no mass -- the eight lower-calf bumpers and the front camera, which declare no
+inertial, and the IMU and radar, which declare 0 kg -- 1 kg each, 27.1 kg in
+all) -- and walks it
 head first through an S (straight, left 90°, straight, right 90°, straight)
 over 46 s. Nothing below this section carries over to that model:
 
@@ -42,7 +65,9 @@ over 46 s. Nothing below this section carries over to that model:
   12 N·m.
 
 What does walk it is a controller of the kind Pinocchio-based quadruped
-stacks run, at 500 Hz on joint torques (`UrdfSceneSim::set_fixed_delta`):
+stacks run, at 500 Hz on joint torques (`UrdfSceneSim::set_fixed_delta`),
+available as `rne_ai::UnitreeGo2ModelTrot` (commanded by forward speed and yaw
+rate; example 130 steers it to waypoints):
 
 * foot linear Jacobians from the simulated link frames, column `axis × (foot
   − joint)` per revolute joint;
@@ -54,11 +79,29 @@ stacks run, at 500 Hz on joint torques (`UrdfSceneSim::set_fixed_delta`):
   lifted arc tracked by Cartesian PD, `τ = Jᵀ(Kp·e − Kd·v)`;
 * a heading loop turns heading error into the yaw-rate command.
 
-Measured: held headings 0.037 rad RMS, worst 0.149 rad; every segment ends
-within 0.01 rad of its command; 8.5 m walked along the facing; the body never
-below 0.263 m. It holds within 0.050 rad RMS with the assumed mass ±10 %, the
-speed command ±20 %, the heading gain −20 % or the gait period −10 %.
-`-- --smoke` gates all of it and runs in CI.
+Every motor is held to the URDF's limits: 23.7 N·m and 30.1 rad/s at hip and
+thigh, 45.43 N·m and 15.7 rad/s at the calf. The calves reach theirs once, at
+the first swing of a walk.
+
+Measured: held headings 0.010 rad RMS, worst 0.048 rad; every segment ends
+within 0.01 rad of its command; 10.8 m walked along the facing; the body never
+below 0.306 m. A walk eases its command in over its first second
+(`UnitreeGo2ModelTrot::with_command_ease_in_s(1.0)`, off by default): on the
+16 kg robot a full-speed first step tipped it into a stumble that dropped the
+body to 0.104 m in example 130's room loop. It holds within 0.017 rad RMS
+(worst 0.071 rad, the heading gain −20 %) with the assumed mass ±10 %, the
+speed command ±20 %, the heading gain −20 % or the gait period −10 %, each
+run passing the smoke gate; the earlier 27 kg plant (8.5 m, 0.037 rad RMS)
+held within 0.050 rad RMS on the same sweep. `-- --smoke` gates the run and
+runs in CI.
+
+The hip-height springs leave the trunk about 6 degrees nose-down at 0.5 m/s.
+`UnitreeGo2ModelTrot::with_level_trunk()` (off by default) integrates the pitch
+into a fore-aft lift trim, which brings the mean to −0.4 degrees within eight
+seconds; examples 38 and 126 use it. The Mid-360 examples (130, 131) keep the
+lean, with which the sensor matches the real recordings slightly better, and so
+does the door example (132), whose push on the leaf is tuned to that stance: with
+the trim it stalls at `PushOpen`.
 
 ## Speed
 

@@ -15,36 +15,64 @@ observation state.
 - GIF and poster bytes, SHA-256 digests, dimensions, README references, metadata
   evidence, provenance paths, and license paths are checked by
   `cargo run -p xtask -- showcase-media-check`.
-- Each GIF is at most 5 MB. The five front-page GIFs together are capped at
-  12 MB for a mobile-friendly README.
 - Visual-only overlays may improve legibility, but their transforms and task
   state must be rebuilt from the simulation and declared in metadata.
 
 ## Catalog and tracked bytes
 
 [`docs/media/showcase.toml`](media/showcase.toml) is the schema-v2 source of
-  truth for the real-indoor hero and the 2 x 2 environment grid.
+  truth for the first five demos of the README's 2 x 3 grid. The sixth, the
+  forty-robot fleet, is documented in [DEMOS.md](DEMOS.md#forty-amr-warehouse-fleet)
+  and is outside the catalog.
 
 | Showcase | GIF / poster | GIF bytes | poster bytes | poster size |
 | --- | --- | ---: | ---: | ---: |
-| Real indoor 3DGS mobile manipulation | `house-mobile-manipulation.gif` / `.png` | 1,158,109 | 737,087 | 960 x 540 |
-| OpenArm v2 bimanual control | `showcase-openarm.gif` / `.png` | 1,983,788 | 56,163 | 960 x 540 |
-| Factory inspection | `showcase-factory.gif` / `.png` | 2,638,709 | 88,762 | 960 x 540 |
-| Office AGV delivery | `showcase-office.gif` / `.png` | 1,235,807 | 100,373 | 960 x 540 |
-| PLATEAU UAV RGB-D flight | `showcase-uav.gif` / `.png` | 4,451,885 | 585,765 | 960 x 540 |
+| Real indoor 3DGS mobile manipulation | `house-mobile-manipulation.gif` / `.png` | 1,317,719 | 782,597 | 960 x 540 |
+| OpenArm v2 bimanual control | `showcase-openarm.gif` / `.png` | 3,829,241 | 225,905 | 960 x 540 |
+| Factory inspection | `showcase-factory.gif` / `.png` | 3,914,283 | 235,560 | 960 x 540 |
+| Go2 turns a door knob | `showcase-go2-door.gif` / `.png` | 1,244,504 | 123,865 | 960 x 540 |
+| PLATEAU UAV RGB-D flight | `showcase-uav.gif` / `.png` | 4,643,551 | 588,346 | 960 x 540 |
 
-The current GIF total is **11,468,298 bytes**, below the 12,000,000-byte
-combined ceiling. `showcase-media-check` verifies the exact total; regeneration
-must update the manifest's sizes and hashes in the same change.
+The current GIF total is **14,760,479 bytes**. There is no size budget (GitHub
+serves repository files up to 100 MB), but `showcase-media-check` verifies each
+GIF's exact size and hash, so regeneration must update the manifest in the same
+change.
+
+## Montage (outside the catalog)
+
+The montage at the top of the README, `rne-montage.webp` / `.mp4` / `.png`, is
+cut from captures already in `docs/media` (those in `takes/` are stretches of
+`--film` runs of examples 129, 166, 167 and 168) by
+[`tools/make_readme_montage.py`](../tools/make_readme_montage.py), which lists
+every shot, crop and speed-up. It renders nothing itself. Captures made from
+non-commercial data (KITTI, OverMaps360) are kept out of it. The apartment shot
+uses [ReplicaCAD](https://aihabitat.org/datasets/replica_cad/) (CC BY 4.0).
+Rerun the script after regenerating a capture it uses:
+
+```bash
+python3 tools/make_readme_montage.py
+```
+
+The `web-*.webp` stills are screenshots of the published browser simulators.
+
+## KITTI street hero (outside the catalog)
+
+The banner at the top of the showcase, `kitti-splat-hero.gif` / `.png`, is a 3DGS
+reconstruction of KITTI raw drive 0018 driven by examples 161 and 162. Its
+inputs (the KITTI recording, the trained splats and the car assets) cannot be
+committed: KITTI is CC BY-NC-SA 3.0, non-commercial only. So it has no headless
+smoke path in CI and is not in the catalog. How it is made, the measured
+closed-loop results and the asset credits (the ego car is the CarConcept glTF
+sample, CC BY 4.0) are in [KITTI_SPLAT_DRIVE.md](KITTI_SPLAT_DRIVE.md).
 
 ## Task gates
 
 | Showcase | Required simulation evidence |
 | --- | --- |
 | Real indoor 3DGS mobile manipulation | Both finger pads closed on the block (each face within 5 mm, level with its centre) before it is held, with the friction assist off; while held, the pads stay within 1 cm of its faces and level with its centre, measured every step; terminated without truncation; lift clearance at least 0.20 m; payload transport at least 1.5 m; placement error at most 0.10 m; all ten authored PBR links synchronized with zero recorded transform error; no synthetic room furniture is rendered; rendered wrist RGB-D performs known-robot self masking, payload segmentation, depth back-projection, and analytic-IK correction without payload-truth controller inputs; all 45 post-physics samples show the detected reticle; task telemetry and the 2D trace use the same samples. |
-| OpenArm v2 bimanual control | Both official seven-axis arms and two-finger grippers expose 18 force-limited actuators and declared URDF inertias; a typed 18-axis sensor publishes every control step with exactly one-period latency; delayed state feedback drives explicit PD effort targets over 19 physics substeps; every commanded keypose is an inverse-kinematics solution against the real URDF chain, and between keyposes each gripper moves in a straight line solved by IK every control step with the spare degree of freedom pulled toward a hanging posture; the right gripper closes on a real dynamic block only once two distinct fingertip contacts gate the grasp, then the left gripper receives the same contact-gated handoff and places the block on a marked pad, releasing it back to ordinary dynamics; each end effector travels at least 0.16 m; each gripper changes aperture by at least 0.015 m; proximal final tracking error is at most 0.13 rad; at least 45 official visual mesh parts resolve; headless and capture replay digests match. |
+| OpenArm v2 bimanual control | Both official seven-axis arms and two-finger grippers expose 18 force-limited actuators and declared URDF inertias; a typed 18-axis sensor publishes every control step with exactly one-period latency; delayed state feedback drives explicit PD effort targets over 19 physics substeps; every gripper waypoint is a world position between the fingertips, joined by straight lines and solved by IK against the real URDF chain every control step with the arm's weight fed forward; the right gripper takes hold of a real dynamic canister only once two distinct fingertip sensors touch it, holds it out over the bench until the left gripper has closed on it under the same gate, and the left gripper sets it down on a marked pad, releasing it back to ordinary dynamics; each end effector travels at least 0.16 m; each gripper changes aperture by at least 0.015 m; proximal final tracking error is at most 0.13 rad; at least 45 official visual mesh parts resolve; headless and capture replay digests match. |
 | Factory inspection | The belt stops each of three dynamic parts within 3 cm of the inspection point; the G1's right fingertips (a contact box over the hand mesh's fingertip vertices, on the forearm) meet each part within 2 cm of its top-face centre and 5 mm of its height, with contact reported for at least 80% of the hold and the part moved under 5 mm; no part leaves the belt; the G1 drifts under 5 cm and tilts under 8°; at least 20 mesh items are rendered; replay digest matches. |
-| Office AGV delivery | The dynamic tote is pushed onto the AGV's deck at the dock (within 5 cm of its centre), carried with under 2 cm of slip, and pushed onto the desk tray, ending upright on it; it never drops below 0.3 m; the AGV waits at the yield line while the oncoming AGV is in the single-lane section, and the two never touch; replay digest matches. |
+| Go2 door with an arm | Every robot command comes from the robot's own Mid-360 localization (RMS error below 0.15 m), not simulation truth; the door leaf, a separate articulated body on a damped hinge, opens past 1.4 rad and ends below 0.02 rad (against its stop); the arm's pad touches it and no other robot link ever does; clearance to walls above 0.3 m; body above 0.2 m; headless and capture replay digests match. |
 | PLATEAU UAV RGB-D flight | Visible `MultirotorFlight` entity travels at least 70% of the showcase road (56.0 m in the pinned capture); RMS position error at most 1.0 m; altitude error at most 0.6 m; building clearance at least 2.0 m; zero collisions; onboard RGB-D and replay hashes are deterministic. |
 
 The indoor hero uses the photo-derived Voxel51/Graphdeco Dr Johnson capture
@@ -78,8 +106,9 @@ gripper is holding it, and is handed back to ordinary dynamics on release so
 it drops and settles under gravity. The workbench frame, floor, partitions,
 and props are render-only lab dressing rebuilt each frame from fixed world
 constants. Factory uses Unitree G1 meshes under its bundled
-BSD-3-Clause notice. Office uses a repository-authored scene and synchronized
-render overlays. Exact source, conversion, hashes, and licenses are recorded in
+BSD-3-Clause notice. The Go2 door uses the official Go2 meshes under the same
+notice, a repository-authored arm, door, and scene, and the Mid-360 model
+fitted to real Go2 recordings ([LIVOX_MID360.md](LIVOX_MID360.md)). Exact source, conversion, hashes, and licenses are recorded in
 the manifest and metadata.
 
 Indoor calibration uses the optional `rotation_xyzw = [x, y, z, w]` splat-

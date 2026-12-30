@@ -1,6 +1,10 @@
 /target
+/third_party/rapier3d/target/
+/third_party/wgpu-3dgs-viewer/target/
 /fuzz/target/
 /artifacts/
+# The rne-asset command that pypi.yml puts into the wheels.
+/crates/rne_py/rne_py.data/
 .venv/
 __pycache__/
 **/*.pyc
@@ -56,3 +60,4 @@ adapters/ros2/rne_ros2_node/target/
 # Large optional Kenkyugakuen splat scans (preferred_ply_path in manifest).
 /assets/environments/tsukuba_kenkyugakuen.ply
 /assets/environments/*.kenkyugakuen.ply
+/tools/onnx_eval/target/
