@@ -3,11 +3,11 @@
     python scripts/street_film/scene.py shinjuku target/chase-frames/shinjuku --signals
 
 The run is the example's own (its `--render-overlay`): the robot's way, the people
-around it, the LiDAR scans and the satellite signals. PLATEAU's buildings carry their
+around it and the satellite signals. PLATEAU's buildings carry their
 photos, the street and the leaves the colours of Tokyo's 2023 survey, and what the
-survey met standing on the street is drawn as people. The LiDAR's beams that meet a
-person are cast again onto the person's finer shape; returns from what is not drawn
-are left out. See example 152's README for what has to run first. Frames that
+survey met standing on the street is drawn as people. The LiDAR's rings are
+cast on the street as it is drawn, from the run's sensor, not taken from the run:
+its world has walls set back and things this picture does not show. See example 152's README for what has to run first. Frames that
 are already there are kept, so a stopped render goes on where it was.
 """
 
@@ -557,8 +557,6 @@ def standing():
 
 
 def near_walls(q):
-    from scipy.spatial import cKDTree as K
-
     t = np.fromfile(f"target/near/{o.area}/buildings.bin", "<f4").reshape(-1, 3, 3).astype(float)
     e = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1) / 2
     t = t[(e > 1.0) & (np.hypot(*(t.mean(1)[:, :2] - mid).T) < 90)]
@@ -785,16 +783,6 @@ def crowd(centres):
                 continue
             for m in x.data.materials:
                 nt = m.node_tree
-                b = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None) or next(
-                    (
-                        n
-                        for n in nt.nodes
-                        if "Base Color" in n.inputs
-                        or "diffuse" in n.name.lower()
-                        and n.type == "GROUP"
-                    ),
-                    None,
-                )
                 sock = next(
                     (
                         l.to_socket
@@ -1078,7 +1066,6 @@ STANDING = []
 FORM = {}
 WAY = []
 SIDE = []
-DRAWN = []
 
 
 # ---- light
@@ -1162,6 +1149,75 @@ def camera_way():
     return x, y, yaw
 
 
+RINGS = np.radians(-15 + 2.0 * np.arange(16))
+AZIMUTHS = 1800
+SENSOR_M = 0.6
+REACH_M = 60.0
+RNG = np.random.default_rng(1)
+
+
+def street_drawn(people):
+    # One tree of everything drawn that neither walks nor stands as a person.
+    v, f, n = [], [], 0
+    for x in S.collection.objects:
+        if x.type != "MESH" or x in people or x.hide_render or len(x.data.polygons) == 0:
+            continue
+        c = np.empty(3 * len(x.data.vertices), np.float32)
+        x.data.vertices.foreach_get("co", c)
+        M = np.array(x.matrix_world)
+        v.append(c.reshape(-1, 3) @ M[:3, :3].T + M[:3, 3])
+        f += [[i + n for i in q.vertices] for q in x.data.polygons]
+        n += len(x.data.vertices)
+    print("street faces", len(f), flush=True)
+    return BVHTree.FromPolygons(np.vstack(v).tolist(), f)
+
+
+def form(ob):
+    return [
+        (
+            FORM.get(ob.data.name)
+            or FORM.setdefault(
+                ob.data.name,
+                BVHTree.FromPolygons(
+                    [v.co for v in ob.data.vertices],
+                    [p.vertices for p in ob.data.polygons],
+                ),
+            ),
+            ob.matrix_world.inverted(),
+        )
+    ]
+
+
+def sweep(eye, street, people):
+    # The run's sensor (16 rings, its height and noise) in the street as it is drawn:
+    # the run's own world has set-back walls and things this picture does not show.
+    out = []
+    start = Vector(eye)
+    at = np.array([p[0] for p in people]).reshape(-1, 2) - eye[:2]
+    near = np.hypot(*at.T) < REACH_M
+    at = at[near]
+    who = [p[1] for p, n in zip(people, near) if n]
+    for a in (np.arange(AZIMUTHS) + 0.5) * 2 * math.pi / AZIMUTHS:
+        u = np.array([math.cos(a), math.sin(a)])
+        along = at @ u
+        front = np.flatnonzero((abs(at @ [-u[1], u[0]]) < 0.6) & (along > 0.3))
+        front = front[np.argsort(along[front])]
+        for e in RINGS:
+            d = Vector((u[0] * math.cos(e), u[1] * math.cos(e), math.sin(e)))
+            h = street.ray_cast(start, d, REACH_M)
+            best = h[3] if h[0] is not None else REACH_M
+            for j in front:
+                if along[j] > best + 0.6:
+                    break
+                for t_, inv in who[j]:
+                    h = t_.ray_cast(inv @ start, (inv.to_3x3() @ d).normalized())
+                    if h[0] is not None:
+                        best = min(best, (inv.inverted() @ h[0] - start).length)
+            if best < REACH_M:
+                out.append(eye + np.array(d) * (best - 0.01 + 0.02 * RNG.standard_normal()))
+    return np.array(out).reshape(-1, 3)
+
+
 def main():
     t0 = time.time()
     city()
@@ -1207,25 +1263,21 @@ def main():
     cd.dof.aperture_fstop = 4.0
     X, Y, YAW = WAY
     now = dots("now", glow("now", (0.015, 0.60, 1), 3.4, 1))
-    past = dots("past", glow("past", None, 0.8, 0.7))
     beams = []
     kinds = dict(
         reflected=glow("refl", (1, 0.04, 0.015), 1.6, 0.6),
         diffracted=glow("diff", (0.4, 0.05, 1), 1.6, 0.6),
         direct=glow("dir", (0.03, 0.9, 0.15), 1.1, 0.45),
     )
-    scans, starts = D["scans"], D["starts"]
-    piled, of = D["piled"], D["of"]
-    # Of what has been seen, that which stays: not where people are or were.
-    from scipy.spatial import cKDTree as K
-
-    h_ = piled[:, 2] - ground(piled[:, :2])
-    stay = (h_ > 2.3) | near_walls(piled.astype(float))
-    piled, of = piled[stay], of[stay]
-    DRAWN.append(K(np.vstack([piled[h_[stay] < 2.6], np.zeros((1, 3))])))
-    T3 = D["trunks"].reshape(-1, 3, 3).mean(1)[:, :2]
-    TK = K(np.vstack([T3, [[1e6, 1e6]]]))
     roll = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(way, axis=0).T))]) / 0.13
+    bpy.context.view_layer.update()
+    drawn = street_drawn(
+        {ob for ob, _ in STANDING}
+        | {q[0] for q in STROLL}
+        | {m for p in walkers for m in p["parts"]}
+        | {bot}
+        | set(bot.children_recursive)
+    )
     a, b, *st = (int(v) for v in o.frames.split(":"))
     st = st[0] if st else 1
     Path(o.out).mkdir(parents=True, exist_ok=True)
@@ -1292,90 +1344,31 @@ def main():
         else:
             bpy.context.view_layer.update()
             dg = bpy.context.evaluated_depsgraph_get()
-            eye = np.array([x + 0.12 * math.cos(yaw), y + 0.12 * math.sin(yaw), z + 0.988])
-            pts = scans[starts[k] : starts[k + 1]].astype(float)
-            keep = np.ones(len(pts), bool)
-            for p in walkers:
-                q = p["at"][k]
-                m = np.flatnonzero(np.hypot(*(pts[:, :2] - q).T) < 0.62)
-                m = m[pts[m, 2] > ground(q)[0] + 0.06]
-                if len(m) == 0 or p["rig"].hide_render:
-                    continue
-                # The same beams again on the person's finer shape.
-                bv = [
-                    (BVHTree.FromObject(x_, dg), x_.matrix_world.inverted())
-                    for x_ in p["parts"]
-                    if len(x_.data.vertices) > 200
-                ]
-                for i in m:
-                    dr = Vector(pts[i] - eye).normalized()
-                    best = 1e9
-                    for t_, inv in bv:
-                        h = t_.ray_cast(inv @ Vector(eye), (inv.to_3x3() @ dr))
-                        if h[0] is not None:
-                            best = min(best, h[3])
-                    if best < 60:
-                        pts[i] = eye + np.array(dr) * (best - 0.008)
-                    else:
-                        keep[i] = False
-            for ob, at in STANDING:
-                m = np.flatnonzero(
-                    keep
-                    & (np.hypot(*(pts[:, :2] - at).T) < 0.8)
-                    & (pts[:, 2] > ground(at)[0] + 0.06)
-                    & (pts[:, 2] < ground(at)[0] + 2.3)
-                )
-                if len(m) == 0:
-                    continue
-                t_ = FORM.get(ob.data.name) or FORM.setdefault(
-                    ob.data.name,
-                    BVHTree.FromPolygons(
-                        [v.co for v in ob.data.vertices], [p.vertices for p in ob.data.polygons]
-                    ),
-                )
-                inv = ob.matrix_world.inverted()
-                r3 = inv.to_3x3()
-                keep[m] = False
-                for i in m:
-                    h = t_.ray_cast(inv @ Vector(eye), (r3 @ Vector(pts[i] - eye)).normalized())
-                    if h[0] is not None:
-                        pts[i] = (
-                            np.array(ob.matrix_world @ h[0])
-                            - (pts[i] - eye) / np.linalg.norm(pts[i] - eye) * 0.008
-                        )
-                        keep[i] = True
-            # Returns from what is not in the picture are left out.
-            h_ = pts[:, 2] - ground(pts[:, :2])
-            loose = np.flatnonzero(
-                keep & (h_ > 0.17) & (h_ < 2.3) & (np.linalg.norm(pts - eye, axis=1) < 30)
-            )
-            if len(loose):
-                body = np.zeros(len(loose), bool)
-                L = pts[loose]
-                for w in [p["at"][k] for p in walkers if not p["rig"].hide_render] + [
-                    at for ob, at in STANDING if not ob.hide_render
-                ]:
-                    body |= np.hypot(*(L[:, :2] - w).T) < 0.62
-                known = body | (DRAWN[0].query(L)[0] < 0.2) | (TK.query(L[:, :2])[0] < 0.5)
-                keep[loose[~known]] = False
+            eye = np.array([x, y, z + SENSOR_M])
             reach = ease((s - 3.0) / 1.4) * 60 if k else 0
-            pts = pts[keep]
+            people = []
+            if reach > 0:
+                people = [(at, form(ob)) for ob, at in STANDING if not ob.hide_render] + [
+                    (np.array(q[0].matrix_world.translation[:2]), form(q[0])) for q in STROLL
+                ]
+                people += [
+                    (
+                        p["at"][k],
+                        [
+                            (BVHTree.FromObject(x_, dg), x_.matrix_world.inverted())
+                            for x_ in p["parts"]
+                            if len(x_.data.vertices) > 200
+                        ],
+                    )
+                    for p in walkers
+                    if not p["rig"].hide_render
+                ]
+            pts = sweep(eye, drawn, people) if reach > 0 else np.zeros((0, 3))
             far = np.linalg.norm(pts - eye, axis=1)
             on = (far > 0.55) & (far < reach)
             pts, far = pts[on], far[on]
             dist = np.linalg.norm(pts - np.array(place), axis=1)
             put(now, pts, np.clip(0.0019 * dist, 0.006, 0.05))
-            sel = (of < k) & (of >= k - 70)
-            q = piled[sel]
-            age = (k - of[sel]) / 70
-            dq = np.linalg.norm(q - np.array(place), axis=1)
-            on = (dq > 1.6) & (dq < 70) & (np.linalg.norm(q - eye, axis=1) < reach)
-            q, age, dq = q[on], age[on], dq[on]
-            u = np.clip((q[:, 2] - z) / 9, 0, 1)[:, None]
-            col = (np.array([0.02, 0.22, 0.95]) * (1 - u) + np.array([0.05, 0.95, 0.45]) * u) * (
-                1 - age
-            )[:, None]
-            put(past, q, np.clip(0.0008 * dq, 0.0025, 0.02) * (1 - 0.6 * age), col)
         if o.signals:
             on = ease((s - 5.0) / 1.5)
             for g in f["signals"]:

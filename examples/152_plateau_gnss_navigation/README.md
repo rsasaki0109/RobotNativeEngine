@@ -4077,9 +4077,10 @@ example's own pictures, and `bodies.bin` holds the robot and the people
 around. `scripts/street_film` follows the robot through all of it in Blender's
 Cycles: PLATEAU's buildings with their photos, the ground and leaves in the survey's
 colours, and dressed people walking where the run's people walk. What stood on the
-street on the survey's day (which the run's LiDAR meets) is drawn as people too; beams
-that meet a person are cast again onto that finer shape, and returns from what is
-not drawn are left out. `scripts/render_chase_scene.py` draws the same run quickly as
+street on the survey's day (which the run's LiDAR meets) is drawn as people too. Its
+LiDAR lines are not the run's scans: the same 16 rings are cast on the street as drawn,
+since the run sets parts of the walls back (`--street-changes`) and has things
+the picture does not show. `scripts/render_chase_scene.py` draws the same run quickly as
 points. The signals are traced in the PLATEAU model, so they may bend a little off a
 surveyed wall. `--record-period S` sets the time between frames, and with
 `--render-to` the run stops there:
