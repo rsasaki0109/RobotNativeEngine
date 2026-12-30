@@ -94,6 +94,10 @@ const LIDAR_HIDDEN_STILL_RAD: f64 = 0.05;
 /// when a run of fixes is held against them while dead reckoning.
 const WHEEL_DRIFT_SHARE: f64 = 0.01;
 
+/// Below this speed (meters per second) the wheels count as standing: above
+/// their noise at rest, and too slow for the wheels' errors to matter.
+const STANDING_SPEED_M_S: f64 = 0.05;
+
 /// Least travel over the motion-check window for the check to judge, meters.
 const LIDAR_LOCK_MIN_TRAVEL_M: f64 = 0.5;
 
@@ -737,7 +741,16 @@ impl HybridLocalizer {
         }
         let linear_m_s = linear_m_s * self.odometry_scale;
         let angular_rad_s = angular_rad_s - self.gyro_bias_rad_s;
-        self.ekf.predict(dt_s)?;
+        // Standing without any reference, a robot does not get further from
+        // where the wheels left it: were its uncertainty to grow all the same,
+        // wrong RTK fixes metres off would pass the gate after half a minute.
+        let standing = linear_m_s.abs() < STANDING_SPEED_M_S
+            && self.ekf.velocity().linear_m_s.abs() < STANDING_SPEED_M_S;
+        if standing && self.source == LocalizationSource::DeadReckoning {
+            self.ekf.predict_standing(dt_s)?;
+        } else {
+            self.ekf.predict(dt_s)?;
+        }
         if linear_m_s.is_finite() && dt_s.is_finite() {
             self.travelled_since_agreed_m += (linear_m_s * dt_s).abs();
             self.travelled_since_scan_m += linear_m_s * dt_s;
@@ -2253,6 +2266,49 @@ mod tests {
     }
 
     #[test]
+    fn standing_lost_does_not_let_wrong_fixes_through_the_gate() {
+        // Lost, the robot drives 5 m on its wheels and stops. A minute later
+        // RTK fixes its ambiguities wrongly, 2 m off.
+        let config = HybridLocalizerConfig {
+            gnss_reanchor_check_while_lost: true,
+            gnss_reanchor_min_departure_ratio: 0.5,
+            gnss_reanchor_fixes: 15,
+            ..HybridLocalizerConfig::default()
+        };
+        let start = Pose2d::new(0.0, 20.0, 0.0);
+        let mut localizer = HybridLocalizer::new(room_map(), start, config).unwrap();
+        localizer
+            .update_gnss(Some(&rtk_fixed_at(0.0, 20.0)), 0.0)
+            .unwrap();
+        for step in 0..5 {
+            localizer.update_gnss(None, f64::from(step)).unwrap();
+        }
+        assert_eq!(localizer.source(), LocalizationSource::DeadReckoning);
+        for _ in 0..50 {
+            localizer.predict(0.1, 1.0, 0.0).unwrap();
+        }
+        for step in 0..600 {
+            // Wheels at rest read a little noise.
+            let noise = if step % 2 == 0 { 0.01 } else { -0.01 };
+            localizer.predict(0.1, noise, 0.0).unwrap();
+        }
+        for step in 0..10 {
+            let decision = localizer
+                .update_gnss(Some(&rtk_fixed_at(5.0, 22.0)), 65.0 + f64::from(step))
+                .unwrap();
+            assert_eq!(decision, GnssDecision::RejectedGate, "step {step}");
+        }
+        assert!((localizer.pose().y_m - 20.0).abs() < 0.1);
+        // The right ones still end it.
+        for step in 0..6 {
+            localizer
+                .update_gnss(Some(&rtk_fixed_at(5.3, 20.2)), 80.0 + f64::from(step))
+                .unwrap();
+        }
+        assert_eq!(localizer.source(), LocalizationSource::Gnss);
+    }
+
+    #[test]
     fn matches_that_cancel_the_wheels_motion_are_not_fused() {
         // In LiDAR mode, the wheels drive the robot 2 m east while every
         // scan looks as if it had not moved (locked onto something that
@@ -2625,6 +2681,13 @@ mod tests {
         };
         assert_eq!(source_after(0.5), LocalizationSource::Lidar);
         assert_eq!(source_after(30.0), LocalizationSource::Gnss);
+    }
+
+    fn rtk_fixed_at(x: f64, y: f64) -> AbsolutePositionFix {
+        AbsolutePositionFix {
+            y_m: y,
+            ..rtk_fixed(x)
+        }
     }
 
     fn rtk_fixed(x: f64) -> AbsolutePositionFix {
