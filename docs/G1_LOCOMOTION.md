@@ -250,8 +250,9 @@ cargo run --release -p g1_heading_turn --example 68_g1_heading_turn -- --smoke
 
 The v0.3 long-horizon walk has its own hero capture,
 `examples/92_g1_sustained_walk_gif`: it follows the validated heading candidate
-under a forward + `+0.05 rad/s` command for ~32 s (a 160-frame wgpu capture)
-with the walked curve drawn as a floor trail. `--smoke` runs the same plant
+under a forward + `+0.05 rad/s` command for ~32 s (a 160-frame wgpu capture,
+with the walked curve drawn as a floor trail, played 2.4 times as fast). The
+robot goes backwards in it: it faces its own trail. `--smoke` runs the same plant
 headlessly and asserts no fall and continuing ground coverage. It writes
 `docs/media/unitree-g1-sustained-walk.gif` and the reduced-motion
 `docs/media/unitree-g1-sustained-walk.png`.
