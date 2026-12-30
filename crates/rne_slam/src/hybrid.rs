@@ -69,13 +69,20 @@ const LIDAR_REANCHOR_SCANS: usize = 10;
 /// pose also puts returns inside and behind the buildings.
 const LIDAR_MAX_BEYOND_SHARE: f64 = 0.1;
 
-/// Scans in a row that must agree on whether a crowd hides the map
-/// (`lidar_yields_below_explained`).
+/// Scans in a row with too few returns on the map before a crowd counts as
+/// hiding it (`lidar_yields_below_explained`).
 const LIDAR_HIDDEN_SCANS: usize = 10;
 
 /// How many times the returns below which a crowd hides the map must lie on it
-/// for the LiDAR to count on it again.
-const LIDAR_CLEAR_RATIO: f64 = 1.5;
+/// for the LiDAR to count on it again, and over how many scans in a row: a gap
+/// in the crowd closes within seconds.
+const LIDAR_CLEAR_RATIO: f64 = 2.0;
+const LIDAR_CLEAR_SCANS: usize = 30;
+
+/// While a crowd hides the map, matches move the estimate only once the wheels
+/// have moved the robot this far, or turned it by this much.
+const LIDAR_HIDDEN_STILL_M: f64 = 0.1;
+const LIDAR_HIDDEN_STILL_RAD: f64 = 0.05;
 
 /// How far the wheels may have drifted, as a share of the distance covered,
 /// when a run of fixes is held against them while dead reckoning.
@@ -380,8 +387,10 @@ pub struct HybridLocalizerConfig {
     /// while a crowd hides the map from it: once fewer than this many of a
     /// scan's returns lie on mapped surfaces, `LIDAR_HIDDEN_SCANS` scans in a
     /// row, `enter_gnss_epochs` healthy solutions take over, and LiDAR takes
-    /// charge again once `LIDAR_CLEAR_RATIO` times as many do, as many scans
-    /// in a row. Zero (off) by default.
+    /// charge again once `LIDAR_CLEAR_RATIO` times as many do, for a while
+    /// in a row. If no healthy solution comes, the LiDAR keeps tracking on what
+    /// is left, but only moves the estimate as the robot moves: standing in a
+    /// crowd, the few returns left would let it wander. Zero (off) by default.
     #[serde(default)]
     pub lidar_yields_below_explained: usize,
     /// Variance of a fused AMCL yaw, in rad².
@@ -567,6 +576,8 @@ pub struct HybridLocalizer {
     /// how many scans in a row have said otherwise.
     map_hidden: bool,
     map_hidden_streak: usize,
+    /// The wheels' pose at the last scan matched while a crowd hid the map.
+    hidden_match_at: Option<Pose2d>,
     last_amcl: Option<AmclUpdate>,
     transitions: Vec<SourceTransition>,
     /// Odometry integrated without the calibrated scale.
@@ -627,6 +638,7 @@ impl HybridLocalizer {
             explained_returns: None,
             map_hidden: false,
             map_hidden_streak: 0,
+            hidden_match_at: None,
             last_amcl: None,
             transitions: Vec::new(),
             raw_odometry: initial_pose,
@@ -854,6 +866,13 @@ impl HybridLocalizer {
             }
             return Ok(None);
         }
+        if self.stands_in_a_crowd(odom_pose) {
+            // The estimate stays as sure as the matches would leave it.
+            let (estimate, variance) = (self.ekf.pose(), self.config.lidar_position_variance_m2);
+            self.ekf
+                .update_position(estimate.x_m, estimate.y_m, variance)?;
+            return Ok(None);
+        }
         let filtered = if self.config.lidar_drop_unmapped_returns {
             self.without_unmapped_returns(
                 scan,
@@ -1006,6 +1025,24 @@ impl HybridLocalizer {
         self.map_hidden
     }
 
+    /// Whether a crowd hides the map and the wheels have not moved the robot
+    /// since the last scan matched there.
+    fn stands_in_a_crowd(&mut self, odom_pose: Pose2d) -> bool {
+        if !self.map_hidden {
+            self.hidden_match_at = None;
+            return false;
+        }
+        let still = self.hidden_match_at.is_some_and(|at| {
+            (odom_pose.x_m - at.x_m).hypot(odom_pose.y_m - at.y_m) < LIDAR_HIDDEN_STILL_M
+                && rne_nav::wrap_angle(odom_pose.yaw_rad - at.yaw_rad).abs()
+                    < LIDAR_HIDDEN_STILL_RAD
+        });
+        if !still {
+            self.hidden_match_at = Some(odom_pose);
+        }
+        still
+    }
+
     /// Counts the scan's returns on mapped surfaces and judges whether a crowd
     /// hides the map.
     fn count_explained_returns(&mut self, scan: &LaserScan2d, sensor: Pose2d) {
@@ -1028,7 +1065,12 @@ impl HybridLocalizer {
         } else {
             0
         };
-        if self.map_hidden_streak >= LIDAR_HIDDEN_SCANS {
+        let needed = if self.map_hidden {
+            LIDAR_CLEAR_SCANS
+        } else {
+            LIDAR_HIDDEN_SCANS
+        };
+        if self.map_hidden_streak >= needed {
             self.map_hidden = !self.map_hidden;
             self.map_hidden_streak = 0;
         }
