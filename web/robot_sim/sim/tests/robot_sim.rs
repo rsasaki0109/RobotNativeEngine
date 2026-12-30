@@ -939,12 +939,37 @@ fn it_does_not_tip_a_box_over_that_it_goes_to_look_at() {
                 let body = sim.world.items[item].body;
                 sim.start_job(Job::Pick { item });
                 while sim.held_item().is_none() {
-                    assert!(sim.time_s() < 200.0, "seed {seed}: not taken");
+                    // It takes 35 to 200 s, depending on the last digits, which differ from machine to machine.
+                    assert!(sim.time_s() < 300.0, "seed {seed}: not taken");
                     settle(&mut sim, 0.1);
                     // In the hand it may turn a little.
                     let up = sim.physics.bodies[body].rotation() * Vector::z();
                     let at = sim.time_s();
                     assert!(up.z > 0.8, "seed {seed}: tipped over at {at:.0} s");
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn it_takes_a_box_from_a_desk_it_starts_beside() {
+    // In the first run it sees the desk's edge right below the box, in the second it has to push the
+    // box round.
+    std::thread::scope(|scope| {
+        for seed in [98, 150] {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    start: Some([8.0, 2.8, 0.0]),
+                    ..Options::default()
+                });
+                let item = sim.perception.index("snack box").unwrap();
+                sim.start_job(Job::Pick { item });
+                while sim.held_item().is_none() {
+                    assert!(sim.time_s() < 200.0, "seed {seed}: not taken");
+                    settle(&mut sim, 0.1);
                 }
             });
         }
