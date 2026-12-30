@@ -178,8 +178,8 @@ The LiDAR does not see an edge so near. But there the body leans to where the gr
 While it falls, slides and rolls, its legs tell nothing. It adds up what the IMU feels instead, and whenever it lies still for 0.1 s, it knows that its speed is none
 and takes back what had added up wrongly. So it knows where it slid to about 15 cm, and searches only as far as it may be off.
 
-After a fall it walks down first if the ground leans more than 11 degrees, turns back to where it was heading, and searches the
-place at which the ground, and the sides of rocks, trees and the hedge, fit its map. How it turned the gyro knows to a degree or two, and
+After a fall it walks down first if the ground leans more than 11 degrees. If it may be off by more than 50 cm, it also turns back to where it was heading;
+otherwise it walks on at once, for turning on uneven ground it falls easily. It searches the place at which the ground, and the sides of rocks, trees and the hedge, fit its map. How it turned the gyro knows to a degree or two, and
 the search hardly touches that: a heading 5° off costs 90 cm over the next 10 m. Where it slid to ground it never saw, there is little to go by. So
 it keeps the map from before the fall, and looks every three seconds whether what it has seen since fits better elsewhere on it, until it was right three times or has looked eight times at ground it knows.
 
@@ -187,12 +187,12 @@ This is harder than with walls. Sent there and back and pushed over twice on the
 
 | Of 384 runs | |
 | --- | --- |
-| Both places within 50 cm | 317 |
-| Both places reached by its own reckoning | 335 |
-| Falls without a push | 60 |
-| Distance from the place on arrival, mean · worst | 19 cm · 1.6 m |
+| Both places within 50 cm | 325 |
+| Both places reached by its own reckoning | 344 |
+| Falls without a push | 38 |
+| Distance from the place on arrival, mean · worst | 19 cm · 2.6 m |
 
-In the others it fell three times on the way to one place, mostly soon after it got up at the bank or the gully, or found no way on.
+In the others it fell three times on the way to one place, mostly at the bank or the gully, was further off than it knew, or found no way on, which happened in 13.
 
 ### A round, and falls
 
@@ -470,10 +470,10 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 | field-14 | 5/5 · 42.2 s · 0.17 m · 0.04 m | 5/5 · 45.9 s · 0.15 m · 0.04 m |
 | field-20 | 5/5 · 49.7 s · 0.18 m · 0.05 m | 5/5 · 55.8 s · 0.16 m · 0.03 m |
 | field-fast | 5/5 · 36.2 s · 0.17 m · 0.05 m | 5/5 · 42.7 s · 0.14 m · 0.03 m |
-| pushed-field | 3/5 · 95.8 s · 0.22 m · 0.07 m | 4/5 · 98.7 s · 0.18 m · 0.08 m |
-| **All** | 103/105 · 57.7 s · 0.15 m · 0.02 m | 104/105 · 58.8 s · 0.15 m · 0.02 m |
+| pushed-field | 3/5 · 95.8 s · 0.22 m · 0.07 m | 4/5 · 92.9 s · 0.19 m · 0.08 m |
+| **All** | 103/105 · 57.7 s · 0.15 m · 0.02 m | 104/105 · 58.6 s · 0.15 m · 0.02 m |
 
-There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 12, and RNE in 15.
+There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 12, and RNE in 14.
 Not pushed, it crossed the field in 63 of 64 runs with those seeds. RNE
 once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 32 of 32 other
 runs with people.
