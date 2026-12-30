@@ -100,6 +100,8 @@ pub(crate) fn render_race(
         .arg(frames_dir)
         .arg(gif_path)
         .args(["--fps", "12", "--colors", "64"])
+        // The lime car is small; the palette would paint it amber.
+        .args(["--keep", "6c9c24", "54840c"])
         .status()?;
     if !status.success() {
         return Err(std::io::Error::other("encode_gif.py failed"));

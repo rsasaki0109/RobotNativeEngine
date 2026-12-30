@@ -23,7 +23,7 @@ built from their parts (wings, sidepods, halo, steered and spinning wheels);
 the circuit uses CC0 Poly Haven asphalt, grass, tyres and barriers.
 [source](../examples/128_car_race/main.rs)*
 
-![Six cars race on a lit road in the sky above a city at dusk, through a vertical loop and a corkscrew, around striped blocks that slide across the road; the camera rides the road and turns upside down with them](media/loop-race.gif)
+![Six cars race on a lit road in the sky above a city at dusk, through a vertical loop and a corkscrew, bumping each other and knocking a striped block that slides across the road off its mount; the camera rides the road and turns upside down with them](media/loop-race.gif)
 
 *Six cars race two laps of a 2 km road that loops twice, corkscrews and banks
 above a city. Nothing holds a car to the road but its speed and its wings.

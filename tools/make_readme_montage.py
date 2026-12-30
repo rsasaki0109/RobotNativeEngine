@@ -77,13 +77,13 @@ WALL = (
 
 # Between the walls: single shots, and groups of four that fill the screen.
 BODY: tuple[Shot | tuple[Shot, Shot, Shot, Shot], ...] = (
-    Shot("takes/loop-race.mp4", 1.2, 2.4, "Upside down, held on by speed", 1.2),
+    Shot("takes/loop-race.mp4", 0.8, 2.4, "Upside down, held on by speed", 1.2),
     Shot("takes/g1-parkour.mp4", 1.0, 1.2, "G1 parkour, by its motors alone"),
     Shot("takes/g1-parkour.mp4", 4.1, 1.2, "... over the gap"),
     Shot("takes/g1-parkour.mp4", 6.6, 1.1, "... and down again"),
     Shot("takes/g1-vault.mp4", 0.28, 1.9, "... and over a wall on its hands (slowed)", 0.6),
     Shot("takes/uav-race.mp4", 1.5, 1.6, "Drones race around swinging balls"),
-    Shot("takes/loop-race.mp4", 5.8, 1.2, "Past a sliding block, into the loop"),
+    Shot("takes/loop-race.mp4", 5.6, 1.2, "A sliding block, knocked off its mount"),
     Shot("unitree-g1-robosim-native-backflip.gif", 0.55, 1.1, "G1 backflip, no assist forces",
          crop=(0, 180, 720, 405)),
     Shot("takes/dog-and-humanoid.mp4", 0.2, 1.5, "The G1 opens the gate for the dog", 1.8),
