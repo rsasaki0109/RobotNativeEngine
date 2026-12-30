@@ -8,6 +8,7 @@ pub mod robot;
 pub mod run;
 pub mod scene;
 pub mod spawn;
+mod unused;
 pub mod visual;
 
 pub use error::AssetError;
@@ -32,15 +33,16 @@ pub use run::{
     RUN_MANIFEST_VERSION,
 };
 pub use scene::{
-    load_scene_asset, parse_scene_asset, parse_scene_robots, SceneAsset, SceneCollisionAsset,
-    SceneDeformableAsset, SceneDeformableMaterialAsset, SceneObjectAsset, SceneObstacleAsset,
-    SceneTaskMarkerAsset, SceneVisualAsset,
+    load_scene_asset, parse_scene_asset, parse_scene_mesh_collision_names, parse_scene_robots,
+    SceneAsset, SceneCollisionAsset, SceneDeformableAsset, SceneDeformableMaterialAsset,
+    SceneObjectAsset, SceneObstacleAsset, SceneTaskMarkerAsset, SceneVisualAsset,
 };
 pub use spawn::{
     load_and_spawn_scene, spawn_robot_asset, spawn_robot_asset_with_sources, spawn_scene,
     spawn_scene_bundle, spawn_scene_with_sources, LidarMountSpawned, RobotSensorMounts,
     SpawnSceneOptions, SpawnedRobot, SpawnedScene, UrdfSourceMap, WristCameraMountSpawned,
 };
+pub use unused::{unused_robot_keys, unused_scene_keys};
 pub use visual::{
     load_visual_manifest, parse_visual_manifest, validate_visual_manifest, VisualBudget,
     VisualLink, VisualManifest, MM_MOBILE_LIFT_COORDINATE_SYSTEM, MM_MOBILE_LIFT_MODEL_NAME,

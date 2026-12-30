@@ -1598,6 +1598,71 @@ fn multirotor_replay_is_exactly_deterministic() {
 }
 
 #[test]
+fn multirotor_is_pushed_only_along_its_up_axis() {
+    let flight = MultirotorFlight {
+        max_horizontal_speed_m_s: 30.0,
+        max_climb_speed_m_s: 30.0,
+        max_acceleration_m_s2: 25.0,
+        max_tilt_rad: 1.1,
+        velocity_gain_s_inv: 12.0,
+        ..MultirotorFlight::default()
+    };
+    let mut world = World::new();
+    let aircraft = spawn_named(&mut world, "racer");
+    world
+        .entity_mut(aircraft)
+        .insert((Transform3::IDENTITY, flight));
+    let gravity_m_s2 = Vec3::Y * 9.81;
+    let mut fastest_dive_m_s2: f64 = 0.0;
+    for step in 0..1600 {
+        // To and fro between high and low, faster than it can follow.
+        let way = Vec3::new(20.0, 60.0, -10.0) * if step / 200 % 2 == 0 { -1.0 } else { 1.0 };
+        command_multirotor(&mut world, aircraft, way, 0.3);
+        let before_m_s = world
+            .get::<MultirotorFlight>(aircraft)
+            .unwrap()
+            .velocity_m_s;
+        multirotor_flight(&mut world, SimDuration::from_seconds(Seconds::new(0.005)));
+        let after = world.get::<MultirotorFlight>(aircraft).unwrap();
+        let acceleration_m_s2 = (after.velocity_m_s - before_m_s) / 0.005;
+        let thrust_m_s2 = acceleration_m_s2 + gravity_m_s2;
+        let up = world.get::<Transform3>(aircraft).unwrap().rotation * Vec3::Y;
+        assert!(thrust_m_s2.length() > 0.9, "no rotor pulls: {thrust_m_s2}");
+        assert!((thrust_m_s2.normalize() - up).length() < 1.0e-6);
+        assert!(up.y.clamp(-1.0, 1.0).acos() <= flight.max_tilt_rad + 1.0e-6);
+        assert!(acceleration_m_s2.length() <= flight.max_acceleration_m_s2 + 1.0e-6);
+        fastest_dive_m_s2 = fastest_dive_m_s2.max(-acceleration_m_s2.y);
+    }
+    assert!(
+        (8.0..9.81).contains(&fastest_dive_m_s2),
+        "{fastest_dive_m_s2}"
+    );
+}
+
+#[test]
+fn a_multirotor_gives_what_it_says_it_can_at_most() {
+    let mut flight = MultirotorFlight {
+        max_acceleration_m_s2: 20.0,
+        max_horizontal_speed_m_s: 1.0e3,
+        max_climb_speed_m_s: 1.0e3,
+        attitude_response_s: 0.0,
+        ..MultirotorFlight::default()
+    };
+    for to in [
+        Vec3::Y,
+        -Vec3::Y,
+        Vec3::X,
+        Vec3::new(0.6, 0.8, 0.0),
+        Vec3::new(0.3, -0.9, 0.2).normalize(),
+    ] {
+        let most_m_s2 = flight.most_acceleration_m_s2(to);
+        flight.target_position_m = to * most_m_s2 / 2.0;
+        let given = flight.next_acceleration_m_s2(Vec3::ZERO, 0.01);
+        assert!((given - to * most_m_s2).length() < 1.0e-9, "{to}: {given}");
+    }
+}
+
+#[test]
 fn multirotor_rejects_non_finite_command_without_mutation() {
     let mut world = World::new();
     let aircraft = spawn_named(&mut world, "showcase_uav");

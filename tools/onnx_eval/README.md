@@ -39,9 +39,9 @@ eight views after one warm-up run.
 
 | Variant | File | AbsRel | δ1 | Difference from f32 | 1 thread | 4 threads |
 | --- | --- | --- | --- | --- | --- | --- |
-| f32 | 99 MB | 0.018 | 0.997 | — | 4.8 s | 2.3 s |
-| int8 (dynamic) | 27 MB | 0.020 | 0.997 | 1.1% | 5.4 s | 4.3 s |
-| uint8 (dynamic) | 27 MB | 0.018 | 0.997 | 0.8% | 5.8 s | 4.8 s |
+| f32 | 99 MB | 0.017 | 0.997 | — | 3.0 s | 1.3 s |
+| int8 (dynamic) | 27 MB | 0.018 | 0.997 | 1.0% | 3.3 s | 2.4 s |
+| uint8 (dynamic) | 27 MB | 0.018 | 0.997 | 0.9% | 3.6 s | 3.0 s |
 
 - **Quantization costs almost no accuracy.** Both int8 files are 3.6× smaller.
   Their aligned depth differs from float32 by about 1% and scores the same
@@ -49,12 +49,12 @@ eight views after one warm-up run.
 - **It does not make tract faster.** These are dynamic quantizations: the
   activations are quantized at run time, and tract has no fast int8 matrix
   path for them on x86. They run 10–20% slower than float32 on one thread,
-  and about 2× slower on four, where float32 speeds up 2.1× and int8 only
-  1.25×. The speed benefit of int8 needs a runtime with x86 int8 kernels
+  and about 2× slower on four, where float32 speeds up 2.3× and int8 only
+  1.3×. The speed benefit of int8 needs a runtime with x86 int8 kernels
   (for example ONNX Runtime with VNNI), or a statically quantized model. On
   this runtime, the int8 files save memory and download, not time.
 - **Smaller inputs are much cheaper.** At 252 × 252 the float32 model takes
-  about 0.75 s on one thread, at AbsRel 0.05 on the views tried.
+  about 0.5 s on one thread, at AbsRel 0.04 over the eight views.
 - **RNE's ground truth exposes model errors** that a photo dataset could not.
   The roller shutter on the back wall is drawn flat, but every variant
   predicts it standing out from the wall (top row of the image).

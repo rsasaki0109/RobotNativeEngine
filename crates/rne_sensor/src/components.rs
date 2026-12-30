@@ -93,6 +93,113 @@ impl Default for LidarMaterial {
     }
 }
 
+/// Narrows what a `LiDAR` entity reports, in azimuth, elevation and range.
+///
+/// Optional: without it a sensor reports its whole scan. Attach, change or remove it
+/// at any time; the next scan follows. It can only narrow the scan of the
+/// [`LidarSpec`]. To spread the same rays over another field of view or to see
+/// farther, change the spec in the entity's [`Sensor`] instead.
+///
+/// Angles are in the sensor frame, as in [`crate::LidarRay`]. An azimuth span runs
+/// from the minimum up to the maximum, across the rear if the maximum is smaller. A
+/// NaN limit admits nothing. See [`crate::lidar_interference`].
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LidarScanWindow {
+    /// Azimuth at which the window begins, in radians.
+    pub min_azimuth_rad: f64,
+    /// Azimuth at which the window ends, in radians.
+    pub max_azimuth_rad: f64,
+    /// Lowest elevation, in radians.
+    pub min_elevation_rad: f64,
+    /// Highest elevation, in radians.
+    pub max_elevation_rad: f64,
+    /// Shortest range reported, in meters.
+    pub min_range_m: f64,
+    /// Longest range reported, in meters; `None` for the sensor's own.
+    pub max_range_m: Option<f64>,
+}
+
+impl Default for LidarScanWindow {
+    fn default() -> Self {
+        use std::f64::consts::{FRAC_PI_2, PI};
+        Self {
+            min_azimuth_rad: -PI,
+            max_azimuth_rad: PI,
+            min_elevation_rad: -FRAC_PI_2,
+            max_elevation_rad: FRAC_PI_2,
+            min_range_m: 0.0,
+            max_range_m: None,
+        }
+    }
+}
+
+/// What a [`LidarSpoofer`] makes a sensor report.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LidarSpoofMode {
+    /// An upright panel that is not there, facing the sensor.
+    Phantom {
+        /// Distance of the panel behind the transmitter as the sensor sees it, in
+        /// meters; negative puts it in front.
+        offset_m: f64,
+        /// Width of the panel, in meters.
+        width_m: f64,
+        /// Height of the panel, in meters.
+        height_m: f64,
+    },
+    /// No returns: what is there disappears.
+    Remove,
+    /// The real returns, displaced along their rays.
+    Shift {
+        /// Displacement in meters; positive is farther away.
+        offset_m: f64,
+    },
+}
+
+/// A transmitter that falsifies the returns of the `LiDAR`s that see it.
+///
+/// Attach it to an entity with a pose to test perception and navigation against false
+/// data. It acts on every scanner within [`Self::max_distance_m`] that has a clear line
+/// of sight to it, in the directions within [`Self::half_angle_rad`] of it. See
+/// [`crate::lidar_interference`].
+#[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LidarSpoofer {
+    /// Whether it transmits.
+    pub enabled: bool,
+    /// What it makes the sensor report.
+    pub mode: LidarSpoofMode,
+    /// Greatest distance to a sensor it acts on, in meters.
+    pub max_distance_m: f64,
+    /// Half angle about its direction, seen from the sensor, in which it acts, in radians.
+    pub half_angle_rad: f64,
+    /// Probability that it catches any one ray, in `[0, 1]`.
+    pub success_probability: f64,
+    /// Gaussian standard deviation of the range it makes the sensor report, in meters.
+    pub range_jitter_stddev_m: f64,
+    /// Normalized intensity of a phantom's returns, in `[0, 1]`.
+    pub intensity: f64,
+}
+
+impl Default for LidarSpoofer {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            mode: LidarSpoofMode::Phantom {
+                offset_m: 0.0,
+                width_m: 1.8,
+                height_m: 1.5,
+            },
+            max_distance_m: 100.0,
+            half_angle_rad: 0.35,
+            success_probability: 1.0,
+            range_jitter_stddev_m: 0.0,
+            intensity: 0.5,
+        }
+    }
+}
+
 /// Sensor type specification.
 ///
 /// [`LidarSpec`] is much larger than the other specs because it carries the full

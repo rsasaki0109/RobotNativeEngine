@@ -26,6 +26,7 @@ pub mod components;
 pub mod control;
 pub mod coordination;
 pub mod costmap;
+pub mod distance;
 pub mod drive;
 pub mod dwa;
 pub mod dynamic;
@@ -68,6 +69,7 @@ pub use coordination::{TrafficConfig, TrafficCoordinator, TrafficError};
 pub use costmap::{
     Costmap, CostmapConfig, COST_FREE, COST_INSCRIBED, COST_LETHAL, COST_NO_INFORMATION,
 };
+pub use distance::obstacle_distances;
 pub use drive::{
     AckermannDrive, DifferentialDrive, DriveActuation, DriveError, DriveFault, DriveKind,
     DriveLimits, DriveOutput, MecanumDrive, MobileBase, WheelSpeeds,
@@ -82,7 +84,7 @@ pub use elevator::{Elevator, ElevatorError, ElevatorSpec, ElevatorState};
 pub use fusion::{
     map_from_odom, wrap_angle, EkfConfig, EkfFusion, FusionError, PoseWithCovariance2d,
 };
-pub use grid::{GridCoord, GridError, OccupancyGrid};
+pub use grid::{least_log_odds, GridCoord, GridError, OccupancyGrid};
 pub use layers::{KeepoutZone, SpeedFilter, SpeedLimitZone, VoxelConfig, VoxelLayer};
 pub use map_io::{
     from_map_json, load_map, save_map, to_map_json, MapIoError, RNE_MAP_FORMAT, RNE_MAP_VERSION,

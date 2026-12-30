@@ -276,6 +276,7 @@ fn fallback_tangent_frame(normal: vec3<f32>) -> mat3x3<f32> {
     return mat3x3<f32>(tangent, bitangent, normal);
 }
 
+// `uv` counts from the bottom, so that green in a normal map points up the image.
 fn tangent_frame(normal: vec3<f32>, world_position: vec3<f32>, uv: vec2<f32>) -> mat3x3<f32> {
     let position_dx = dpdx(world_position);
     let position_dy = dpdy(world_position);
@@ -300,6 +301,7 @@ fn shade_fragment(input: VertexOutput) -> vec4<f32> {
     let geometric_ndotl = max(dot(geometric_normal, light_dir), 0.0);
     let visibility = shadow_visibility(input, geometric_ndotl);
     let shadowed = mix(1.0 - camera.diffuse_shadow.y, 1.0, visibility);
+    // Texture coordinates count rows from the bottom, the sampler from the top.
     let uv = vec2<f32>(input.texcoord.x, 1.0 - input.texcoord.y);
     let texture_color = textureSample(
         base_color_texture,
@@ -312,7 +314,7 @@ fn shade_fragment(input: VertexOutput) -> vec4<f32> {
         tangent_normal_sample.z,
     ));
     let normal = normalize(
-        tangent_frame(geometric_normal, input.world_position, uv) * tangent_normal,
+        tangent_frame(geometric_normal, input.world_position, input.texcoord) * tangent_normal,
     );
     let mapped_ndotl = max(dot(normal, light_dir), 0.0);
     let albedo = input.color.rgb * draw.base_color.rgb * texture_color.rgb;
@@ -608,6 +610,36 @@ struct CameraUniform {
 
 /// Default directional light for primitive shading (world space, not normalized).
 pub const DEFAULT_LIGHT_DIR: [f32; 3] = [0.35, 0.9, 0.25];
+
+/// The directional light ("sun") of primitive shading and its shadow map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SunLight {
+    /// Direction toward the light, world space (Y up), not normalized.
+    pub direction: [f32; 3],
+    /// Minimum lit channel multiplier applied away from the light.
+    pub ambient: f32,
+    /// Additional diffuse multiplier at surfaces facing the light.
+    pub diffuse: f32,
+    /// Fraction of direct illumination removed by a fully shadowed surface.
+    pub shadow_strength: f32,
+    /// When set, the shadow map covers only the scene within this horizontal
+    /// radius (meters) of this world point instead of the whole scene: a
+    /// city several hundred meters across otherwise leaves each shadow-map
+    /// texel meters wide, and the shadows of street furniture vanish.
+    pub shadow_focus: Option<([f64; 3], f64)>,
+}
+
+impl Default for SunLight {
+    fn default() -> Self {
+        Self {
+            direction: DEFAULT_LIGHT_DIR,
+            ambient: DEFAULT_AMBIENT,
+            diffuse: DEFAULT_DIFFUSE,
+            shadow_strength: DEFAULT_SHADOW_STRENGTH,
+            shadow_focus: None,
+        }
+    }
+}
 /// Minimum lit channel multiplier applied away from the light.
 pub const DEFAULT_AMBIENT: f32 = 0.28;
 /// Additional diffuse multiplier at surfaces facing the light.
@@ -621,6 +653,7 @@ fn default_camera_uniform(
     light_view_proj: rne_math::Mat4,
     camera_position: Vec3,
     environment: &EnvironmentLighting,
+    sun: &SunLight,
 ) -> CameraUniform {
     let environment = environment.sanitized();
     CameraUniform {
@@ -628,12 +661,12 @@ fn default_camera_uniform(
         inv_view_proj: mat4_to_cols(inv_view_proj),
         light_view_proj: mat4_to_cols(light_view_proj),
         light_ambient: [
-            DEFAULT_LIGHT_DIR[0],
-            DEFAULT_LIGHT_DIR[1],
-            DEFAULT_LIGHT_DIR[2],
-            DEFAULT_AMBIENT,
+            sun.direction[0],
+            sun.direction[1],
+            sun.direction[2],
+            sun.ambient,
         ],
-        diffuse_shadow: [DEFAULT_DIFFUSE, DEFAULT_SHADOW_STRENGTH, 0.0, 0.0],
+        diffuse_shadow: [sun.diffuse, sun.shadow_strength, 0.0, 0.0],
         camera_position: [
             camera_position.x as f32,
             camera_position.y as f32,
@@ -687,6 +720,7 @@ struct BuiltPrimitiveMesh {
 }
 
 pub struct PrimitiveRenderer {
+    sun: SunLight,
     pipeline: wgpu::RenderPipeline,
     taa_pipeline: wgpu::RenderPipeline,
     sky_pipeline: wgpu::RenderPipeline,
@@ -1464,6 +1498,7 @@ impl PrimitiveRenderer {
         });
 
         Self {
+            sun: SunLight::default(),
             pipeline,
             taa_pipeline,
             sky_pipeline,
@@ -1509,6 +1544,11 @@ impl PrimitiveRenderer {
         }
     }
 
+    /// Sets the directional light for subsequent frames.
+    pub fn set_sun(&mut self, sun: SunLight) {
+        self.sun = sun;
+    }
+
     /// Enables or configures temporal anti-aliasing for subsequent frames.
     pub fn set_taa(&mut self, settings: TaaSettings) {
         self.taa.set_settings(settings);
@@ -1535,11 +1575,39 @@ impl PrimitiveRenderer {
         self.render_to_views_inner(pass, None)
     }
 
+    /// Drops the uploads whose source only the cache still holds: a mesh or
+    /// texture the caller built for one frame (markers, rays, scans) would
+    /// otherwise keep its GPU buffers, and the cache its `Arc`, for the rest of
+    /// the renderer's life, and a long capture runs out of memory. A source the
+    /// scene being drawn holds is kept, and an evicted address can be reused
+    /// safely because its entry goes with it.
+    fn evict_unused_uploads(&mut self) {
+        let mut evicted = Vec::new();
+        self.cache_sources.retain(|source| {
+            let keep = Arc::strong_count(source) > 1;
+            if !keep {
+                evicted.push(Arc::as_ptr(source).cast::<()>() as usize);
+            }
+            keep
+        });
+        for key in evicted {
+            self.mesh_cache.remove(&key);
+            self.texture_cache.remove(&key);
+            self.normal_texture_cache.remove(&key);
+            self.roughness_texture_cache.remove(&key);
+            self.metallic_roughness_texture_cache.remove(&key);
+            self.emissive_texture_cache.remove(&key);
+            self.occlusion_texture_cache.remove(&key);
+            self.environment_texture_cache.remove(&key);
+        }
+    }
+
     fn render_to_views_inner(
         &mut self,
         pass: PrimitiveSurfacePass<'_>,
         packed_depth_view: Option<&wgpu::TextureView>,
     ) -> Result<(), RenderError> {
+        self.evict_unused_uploads();
         let device = pass.device;
         let queue = pass.queue;
         let camera = pass.camera;
@@ -1564,7 +1632,7 @@ impl PrimitiveRenderer {
             base_view_proj
         };
         let inv_view_proj = view_proj.inverse();
-        let light_view_proj = directional_light_view_projection(scene);
+        let light_view_proj = directional_light_view_projection(scene, &self.sun);
         queue.write_buffer(
             &self.camera_buffer,
             0,
@@ -1574,6 +1642,7 @@ impl PrimitiveRenderer {
                 light_view_proj,
                 view.translation,
                 environment,
+                &self.sun,
             )),
         );
         queue.write_buffer(
@@ -2052,6 +2121,7 @@ impl PrimitiveRenderer {
         &mut self,
         pass: PrimitiveRenderPass<'_>,
     ) -> Result<CameraPassOutput, RenderError> {
+        self.evict_unused_uploads();
         let target = pass.target;
         let camera = pass.camera;
         let view = pass.view;
@@ -2210,6 +2280,7 @@ impl PrimitiveRenderer {
         pass: PrimitiveRenderPass<'_>,
         background: &mut B,
     ) -> Result<CameraPassOutput, RenderError> {
+        self.evict_unused_uploads();
         let target = pass.target;
         let camera = pass.camera;
         let view = pass.view;
@@ -2232,11 +2303,17 @@ impl PrimitiveRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::COPY_SRC
                 | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
+            view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
         });
         let color_view = color_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        // Radiance-field backgrounds (3DGS) produce display-referred sRGB colours, so they are
+        // written through a non-sRGB view of the same texture: no second sRGB encode.
+        let background_view = color_texture.create_view(&wgpu::TextureViewDescriptor {
+            format: Some(wgpu::TextureFormat::Rgba8Unorm),
+            ..Default::default()
+        });
 
-        background.render_background(device, queue, &color_view, camera, view, clear_color)?;
+        background.render_background(device, queue, &background_view, camera, view, clear_color)?;
 
         let depth_texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("rne_hybrid_depth_target"),
@@ -2885,15 +2962,27 @@ fn linearize_depth(depth: f32, near: f32, far: f32) -> f32 {
     (near * far) / (far - depth * (far - near))
 }
 
-fn directional_light_view_projection(scene: &RenderScene) -> Mat4 {
-    let (bounds_min, bounds_max) =
+fn directional_light_view_projection(scene: &RenderScene, sun: &SunLight) -> Mat4 {
+    let (mut bounds_min, mut bounds_max) =
         scene_world_bounds(scene).unwrap_or((Vec3::splat(-10.0), Vec3::splat(10.0)));
+    if let Some((focus, radius_m)) = sun.shadow_focus {
+        // Horizontally (x and z, Y up) around the focus; all heights.
+        let radius_m = radius_m.max(1.0);
+        bounds_min.x = bounds_min.x.max(focus[0] - radius_m);
+        bounds_max.x = bounds_max.x.min(focus[0] + radius_m);
+        bounds_min.z = bounds_min.z.max(focus[2] - radius_m);
+        bounds_max.z = bounds_max.z.min(focus[2] + radius_m);
+        if bounds_min.x > bounds_max.x || bounds_min.z > bounds_max.z {
+            bounds_min = Vec3::new(focus[0] - radius_m, bounds_min.y, focus[2] - radius_m);
+            bounds_max = Vec3::new(focus[0] + radius_m, bounds_max.y, focus[2] + radius_m);
+        }
+    }
     let center = (bounds_min + bounds_max) * 0.5;
     let radius_m = ((bounds_max - bounds_min).length() * 0.5).max(1.0);
     let light_direction = Vec3::new(
-        f64::from(DEFAULT_LIGHT_DIR[0]),
-        f64::from(DEFAULT_LIGHT_DIR[1]),
-        f64::from(DEFAULT_LIGHT_DIR[2]),
+        f64::from(sun.direction[0]),
+        f64::from(sun.direction[1]),
+        f64::from(sun.direction[2]),
     )
     .normalize();
     let light_eye = center + light_direction * (radius_m * 2.0 + 20.0);
@@ -3364,6 +3453,45 @@ mod mesh_tests {
     }
 
     #[test]
+    fn a_shadow_focus_narrows_the_shadow_map() {
+        let at = |x: f64| RenderSceneItem {
+            transform: Transform3 {
+                translation: Vec3::new(x, 1.0, 0.0),
+                scale: Vec3::new(2.0, 2.0, 2.0),
+                ..Transform3::IDENTITY
+            },
+            shape: VisualShape::Box { size_m: Vec3::ONE },
+            color_rgba: [1.0; 4],
+            mesh: None,
+            base_color_texture: None,
+            material: Default::default(),
+        };
+        let scene = RenderScene {
+            items: vec![at(0.0), at(400.0)],
+        };
+        let whole = directional_light_view_projection(&scene, &super::SunLight::default());
+        let focused = directional_light_view_projection(
+            &scene,
+            &super::SunLight {
+                shadow_focus: Some(([0.0, 1.0, 0.0], 10.0)),
+                ..super::SunLight::default()
+            },
+        );
+        // A metre near the focus spans more of the focused map.
+        let span = |m: Mat4| {
+            (m.transform_point3(Vec3::new(1.0, 1.0, 0.0))
+                - m.transform_point3(Vec3::new(0.0, 1.0, 0.0)))
+            .length()
+        };
+        assert!(
+            span(focused) > 10.0 * span(whole),
+            "{} vs {}",
+            span(focused),
+            span(whole)
+        );
+    }
+
+    #[test]
     fn directional_shadow_projection_contains_scene_bounds() {
         let item = RenderSceneItem {
             transform: Transform3 {
@@ -3378,12 +3506,12 @@ mod mesh_tests {
             material: Default::default(),
         };
         let scene = RenderScene { items: vec![item] };
-        let projection = directional_light_view_projection(&scene);
+        let projection = directional_light_view_projection(&scene, &super::SunLight::default());
 
         assert!(projection.is_finite());
         assert_eq!(
             projection,
-            directional_light_view_projection(&scene),
+            directional_light_view_projection(&scene, &super::SunLight::default()),
             "the fitted projection must be deterministic"
         );
         for corner in super::aabb_corners(Vec3::splat(-0.5), Vec3::splat(0.5)) {

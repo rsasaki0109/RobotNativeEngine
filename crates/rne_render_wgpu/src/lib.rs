@@ -17,6 +17,7 @@ pub mod viewer;
 pub use backend::WgpuRenderBackend;
 pub use background::BackgroundRenderPass;
 pub use camera::CameraOrbit;
+pub use primitive::SunLight;
 pub use taa::TaaSettings;
 #[cfg(feature = "viewer")]
 pub use viewer::{InteractiveViewer, ViewerError};

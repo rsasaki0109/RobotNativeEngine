@@ -1262,7 +1262,10 @@ impl UrdfSceneSim {
     /// Switches a named rigid body between kinematic following and dynamic simulation.
     ///
     /// Velocities are cleared on every transition so releasing a pose-followed
-    /// payload starts from rest. Returns false when the named entity is not a body.
+    /// payload starts from rest. While kinematic, the body does not register contact
+    /// with fixed or kinematic ones, the sensors of
+    /// [`Self::add_named_child_box_sensor`] included. Returns false when the named
+    /// entity is not a body.
     pub fn set_named_body_kinematic(&mut self, name: &str, kinematic: bool) -> bool {
         let Some(entity) = find_entity_by_name(&self.world, name) else {
             return false;

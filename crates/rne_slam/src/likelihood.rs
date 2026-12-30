@@ -1,9 +1,8 @@
 //! Occupancy likelihood field for scan matching.
 
 use rne_math::Vec3;
-use rne_nav::{GridCoord, GridError, OccupancyGrid, Pose2d};
+use rne_nav::{obstacle_distances, GridCoord, GridError, OccupancyGrid, Pose2d};
 use serde::{Deserialize, Serialize};
-use std::f64::consts::SQRT_2;
 
 /// Configuration for building a likelihood field.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -42,6 +41,11 @@ pub struct LikelihoodField {
 
 impl LikelihoodField {
     /// Builds a likelihood field from an occupancy grid.
+    ///
+    /// The grid should hold obstacles' surfaces, as a map made with a LiDAR
+    /// does. In a grid with their insides filled in (rasterized from a city
+    /// or CAD model), a pose that puts the endpoints inside an obstacle scores
+    /// as well as the right one, so matches slide toward the walls.
     pub fn from_occupancy(
         grid: &OccupancyGrid,
         config: &LikelihoodConfig,
@@ -58,18 +62,8 @@ impl LikelihoodField {
         let height = grid.height();
         let resolution = grid.resolution_m();
 
-        let mut obstacles = vec![false; width * height];
-        for y in 0..height {
-            for x in 0..width {
-                let coord = GridCoord {
-                    x: x as isize,
-                    y: y as isize,
-                };
-                let probability = grid.probability(coord).unwrap_or(0.5);
-                obstacles[y * width + x] = probability >= config.occupied_probability;
-            }
-        }
-        let distances = chamfer_distance(&obstacles, width, height);
+        let reach_cells = config.max_distance_m / resolution;
+        let distances = obstacle_distances(grid, config.occupied_probability, reach_cells);
         let two_sigma_squared = 2.0 * config.sigma_m * config.sigma_m;
         let max_distance = config.max_distance_m;
         let values = distances
@@ -114,6 +108,25 @@ impl LikelihoodField {
             Some(coord) => self.values[coord.y as usize * self.width + coord.x as usize],
             None => 0.0,
         }
+    }
+
+    /// Likelihood at a world point, bilinearly interpolated between cell
+    /// centres (smooth enough for finite differences); zero outside.
+    pub fn score_interpolated(&self, point_m: Vec3) -> f64 {
+        let local = self.origin.inverse_transform_point(point_m);
+        let gx = local.x / self.resolution_m - 0.5;
+        let gy = local.y / self.resolution_m - 0.5;
+        let (x0, y0) = (gx.floor(), gy.floor());
+        let (fx, fy) = (gx - x0, gy - y0);
+        let value = |x: f64, y: f64| {
+            if x < 0.0 || y < 0.0 || x >= self.width as f64 || y >= self.height as f64 {
+                0.0
+            } else {
+                self.values[y as usize * self.width + x as usize]
+            }
+        };
+        (1.0 - fy) * ((1.0 - fx) * value(x0, y0) + fx * value(x0 + 1.0, y0))
+            + fy * ((1.0 - fx) * value(x0, y0 + 1.0) + fx * value(x0 + 1.0, y0 + 1.0))
     }
 
     /// Projects a world point onto integer cell coordinates, if inside.
@@ -166,60 +179,6 @@ impl LikelihoodField {
             values,
         }
     }
-}
-
-fn chamfer_distance(obstacles: &[bool], width: usize, height: usize) -> Vec<f64> {
-    let mut distance = vec![f64::INFINITY; obstacles.len()];
-    for (cell, is_obstacle) in distance.iter_mut().zip(obstacles) {
-        if *is_obstacle {
-            *cell = 0.0;
-        }
-    }
-    for y in 0..height {
-        for x in 0..width {
-            let index = y * width + x;
-            if distance[index] == 0.0 {
-                continue;
-            }
-            let mut best = distance[index];
-            if x > 0 {
-                best = best.min(distance[index - 1] + 1.0);
-            }
-            if y > 0 {
-                best = best.min(distance[index - width] + 1.0);
-                if x > 0 {
-                    best = best.min(distance[index - width - 1] + SQRT_2);
-                }
-                if x + 1 < width {
-                    best = best.min(distance[index - width + 1] + SQRT_2);
-                }
-            }
-            distance[index] = best;
-        }
-    }
-    for y in (0..height).rev() {
-        for x in (0..width).rev() {
-            let index = y * width + x;
-            if distance[index] == 0.0 {
-                continue;
-            }
-            let mut best = distance[index];
-            if x + 1 < width {
-                best = best.min(distance[index + 1] + 1.0);
-            }
-            if y + 1 < height {
-                best = best.min(distance[index + width] + 1.0);
-                if x + 1 < width {
-                    best = best.min(distance[index + width + 1] + SQRT_2);
-                }
-                if x > 0 {
-                    best = best.min(distance[index + width - 1] + SQRT_2);
-                }
-            }
-            distance[index] = best;
-        }
-    }
-    distance
 }
 
 #[cfg(test)]

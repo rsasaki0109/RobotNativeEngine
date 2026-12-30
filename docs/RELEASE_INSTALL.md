@@ -4,17 +4,22 @@ Robot Native Engine release bundles are native, self-contained rehearsal
 artifacts for Linux x86-64 and Windows x86-64. Select the archive whose target
 matches the host:
 
-- `rne-0.4.0-x86_64-unknown-linux-gnu.tar.gz`
-- `rne-0.4.0-x86_64-pc-windows-msvc.zip`
+- `rne-0.4.4-x86_64-unknown-linux-gnu.tar.gz`
+- `rne-0.4.4-x86_64-pc-windows-msvc.zip`
+
+The Linux bundle and its wheel need glibc 2.35 or newer (Ubuntu 22.04 or newer);
+the release workflow fails if any ELF file in either needs more. The v0.4.1 Linux
+bundle itself needs glibc 2.43 and does not load on Ubuntu 22.04 or 24.04; use a
+newer one there. The `rne_py` wheels on PyPI need only glibc 2.28.
 
 Extract the archive without flattening its top-level directory. Before running
 anything, first verify that the archive itself has GitHub/Sigstore provenance
 bound to this repository, then verify every extracted entry in `SHA256SUMS`:
 
 ```bash
-gh release download v0.4.0 -R rsasaki0109/RobotNativeEngine \
+gh release download v0.4.4 -R rsasaki0109/RobotNativeEngine \
   --pattern SHA256SUMS \
-  --pattern 'rne-0.4.0-x86_64-unknown-linux-gnu.tar.gz'
+  --pattern 'rne-0.4.4-x86_64-unknown-linux-gnu.tar.gz'
 sha256sum --ignore-missing --check SHA256SUMS
 ```
 
@@ -24,20 +29,20 @@ manifest checks downloaded asset identity before extraction; the separate
 `SHA256SUMS` inside the archive checks every extracted member.
 
 ```bash
-REVISION="$(gh api repos/rsasaki0109/RobotNativeEngine/commits/v0.4.0 --jq .sha)"
-gh attestation verify rne-0.4.0-x86_64-unknown-linux-gnu.tar.gz \
+REVISION="$(gh api repos/rsasaki0109/RobotNativeEngine/commits/v0.4.4 --jq .sha)"
+gh attestation verify rne-0.4.4-x86_64-unknown-linux-gnu.tar.gz \
   -R rsasaki0109/RobotNativeEngine \
-  --cert-identity https://github.com/rsasaki0109/RobotNativeEngine/.github/workflows/release.yml@refs/tags/v0.4.0 \
-  --source-ref refs/tags/v0.4.0 \
+  --cert-identity https://github.com/rsasaki0109/RobotNativeEngine/.github/workflows/release.yml@refs/tags/v0.4.4 \
+  --source-ref refs/tags/v0.4.4 \
   --source-digest "$REVISION" \
   --signer-digest "$REVISION" \
   --cert-oidc-issuer https://token.actions.githubusercontent.com \
   --predicate-type https://slsa.dev/provenance/v1 \
   --deny-self-hosted-runners
-gh attestation verify rne_py-0.4.0-cp39-abi3-manylinux_2_*.whl \
+gh attestation verify rne_py-0.4.4-cp39-abi3-manylinux_2_*.whl \
   -R rsasaki0109/RobotNativeEngine \
-  --cert-identity https://github.com/rsasaki0109/RobotNativeEngine/.github/workflows/release.yml@refs/tags/v0.4.0 \
-  --source-ref refs/tags/v0.4.0 \
+  --cert-identity https://github.com/rsasaki0109/RobotNativeEngine/.github/workflows/release.yml@refs/tags/v0.4.4 \
+  --source-ref refs/tags/v0.4.4 \
   --source-digest "$REVISION" \
   --signer-digest "$REVISION" \
   --cert-oidc-issuer https://token.actions.githubusercontent.com \
@@ -62,7 +67,7 @@ provenance and subject digest. Checksums remain a separate, offline integrity
 layer after extraction. On Linux:
 
 ```bash
-cd rne-0.4.0-x86_64-unknown-linux-gnu
+cd rne-0.4.4-x86_64-unknown-linux-gnu
 sha256sum --check SHA256SUMS
 ./bin/rne-asset --version
 ```
@@ -77,7 +82,7 @@ both Rapier and MuJoCo. `third-party/mujoco/runtime-manifest.json` records the
 pinned official MuJoCo archive URL and SHA-256 plus byte identities for the
 shipped runtime and license files.
 `reproducible` is true only for a clean build whose exact
-`v0.4.0` tag points to the tested commit.
+`v0.4.4` tag points to the tested commit.
 The retained `Cargo.lock` also lets the installed Failure Capsule author record
 the exact release graph during bundle rehearsal; when run from an external
 project, the same CLI records that project's own lockfile and Git revision.
@@ -111,7 +116,7 @@ roots before resolving them.
   --evidence assets/tasks/diff_drive_goal.task.json \
   --output failure-capsule \
   --backend external-project \
-  --backend-version 0.4.0
+  --backend-version 0.4.4
 ./bin/rne-asset failure-capsule verify failure-capsule
 ./bin/rne-asset run assets/runs/scenario_speed.rne.run.toml \
   --replay-out scenario.rne-replay
@@ -279,7 +284,7 @@ maturin build --locked --release --features extension-module \
   --manifest-path crates/rne_py/Cargo.toml --out artifacts/wheels
 cargo run --locked -p xtask -- release-bundle \
   --target x86_64-unknown-linux-gnu \
-  --wheel artifacts/wheels/rne_py-0.4.0-*.whl
+  --wheel artifacts/wheels/rne_py-0.4.4-*.whl
 ```
 
 `release-install-smoke --archive ARCHIVE --bundle-dir PATH --output-dir

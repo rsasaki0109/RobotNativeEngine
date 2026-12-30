@@ -7,7 +7,7 @@ kind = "urdf"
 model_name = "unitree_g1_12dof_walk"
 
 [urdf]
-path = "g1_description/g1_12dof_hulls.rne.urdf"
+path = "g1_description/g1_12dof_hulls.rne.visual.urdf"
 base_body_type = "dynamic"
 initial_translation_m = [0.0, 0.793, 0.0]
 initial_rotation_rpy = [-1.5707963267948966, 0.0, 0.0]

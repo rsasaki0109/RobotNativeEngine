@@ -1,5 +1,5 @@
 schema_version = 1
-release_version = "0.4.0"
+release_version = "0.4.4"
 
 [[fixture]]
 id = "accelerator_capability_v1"
@@ -181,7 +181,7 @@ id = "physics_conformance_v2"
 contract = "physics_conformance"
 schema_version = 2
 path = "tests/golden/physics/conformance-report-v2.json"
-canonical_json_sha256 = "sha256:ac9954b5f3d7f7d195ee44a80a6f87ee7cf0b7a2647ac4fdf8bae230b1eb9f2b"
+canonical_json_sha256 = "sha256:3cf838a46ec94210585892905fabaf613685a04b1fbfc821b38cf6fc7f128ca1"
 
 [[fixture]]
 id = "physics_external_conformance_v1"

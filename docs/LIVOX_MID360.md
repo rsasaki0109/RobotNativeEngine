@@ -162,11 +162,11 @@ Example 130 walks the Go2 on `UnitreeGo2ModelTrot` around a table in a
 
 | Measure | Model, walking | Recordings, walking |
 | --- | --- | --- |
-| Returns per frame | 12,258 | about 11,800 (EIL_Box) |
-| No return, 24° / 32° / 40° / 44° / 48° | 0.336 / 0.486 / 0.698 / 0.789 / 0.987 | 0.338–0.489 / 0.410–0.553 / 0.673–0.709 / 0.772–0.794 / 0.991–0.995 |
+| Returns per frame | 12,725 | about 11,800 (EIL_Box) |
+| No return, 24° / 32° / 40° / 44° / 48° | 0.308 / 0.404 / 0.663 / 0.775 / 0.987 | 0.338–0.489 / 0.410–0.553 / 0.673–0.709 / 0.772–0.794 / 0.991–0.995 |
 
-The walk takes 74.4 s, keeps at least 0.88 m from walls and furniture, and the
-body never drops below 0.263 m.
+The walk takes 58.8 s, keeps at least 0.86 m from walls and furniture, and the
+body never drops below 0.307 m.
 
 ## Navigating on the Mid-360
 
@@ -194,14 +194,52 @@ as traversable, and replans every second.
 
 | Measure | Result |
 | --- | --- |
-| Goals reached | 2 / 2 in 85.2 s, 0.25 m and 0.28 m from them |
-| Localization error | 0.042 m RMS, 0.060 m worst |
-| Leg odometry alone | 7.1 m worst |
+| Goals reached | 2 / 2 in 67.3 s, 0.25 m and 0.28 m from them |
+| Localization error | 0.043 m RMS, 0.062 m worst |
+| Leg odometry alone | 5.8 m worst |
+| Clearance | at least 0.40 m |
+| Occupied map cells within 10 cm of a real obstacle | 100 % of 940 |
+
+The matcher scores each beam between the map's 5 cm cells
+(`Slam2d::interpolating_scores`). Scored by the cell alone, the error depended
+on details of the gait: with the calves' speed limit set to twelve values from
+15.0 to 30.1 rad/s it was 0.036 to 0.084 m RMS, and one run came within 0.15 m
+of an obstacle. Between the cells all twelve give 0.043 m and at least 0.40 m.
 
 The rooms carry furniture (a sofa, plants, a counter) whose colliders are the
 envelopes the dressed render draws inside; see [GO2_DOOR.md](GO2_DOOR.md#dressed-interior).
-| Clearance | at least 0.41 m |
-| Occupied map cells within 10 cm of a real obstacle | 100 % of 1,065 |
+
+## Exploring on the Mid-360
+
+<p align="center">
+  <img src="media/go2-mid360-explore.gif" alt="The same two rooms, unexplored floor dark: the Go2 is given no goal, walks to the nearest edge of what its Mid-360 has mapped, then the next, crosses the doorway and maps the second room, uncovering the floor as it goes" width="720">
+</p>
+
+`--explore` runs example 131 with no goals: `rne_explore` picks the nearest
+frontier of the SLAM map every second, until nothing reachable is left unknown
+(active SLAM P3, [PLAN_ACTIVE_SLAM.md](PLAN_ACTIVE_SLAM.md)). Sensor model, leg
+odometry and `Slam2d` are the goal run's.
+
+| Measure | Result |
+| --- | --- |
+| Finished | nothing left to explore at 50.1 s |
+| Floor mapped, room A / room B | 96.6 % / 98.9 % |
+| Localization error | 0.037 m RMS, 0.061 m worst |
+| Leg odometry alone | 4.0 m worst |
+| Clearance, base / legs and head | at least 0.49 m / 0.30 m |
+| Occupied map cells within 10 cm of a real obstacle | 100 % of 931 |
+
+The Mid-360 rides above the 0.4–0.5 m crates, so a beam to a distant wall
+passes over a nearby crate, and a 2D scan's free-space carving erases it.
+Exploration therefore plans on the SLAM map plus an obstacle layer built from
+the 3D returns: returns 0.10–0.55 m above the floor mark it, and only rays
+that reach the floor, which a crate in the way blocks, clear it. A footprint
+guard rolls the Go2's rectangle (its rear legs reach 0.38 m behind the base)
+forward under each command and replaces one that would bring the body within
+8 cm of an obstacle; commands change at most 0.5 m/s² and 1.0 rad/s², and a
+frontier the body cannot reach is given up after 10 s. On 60 generated
+layouts plus this scene no run fell and no leg came within 0.14 m of the
+furniture; see [PLAN_ACTIVE_SLAM.md](PLAN_ACTIVE_SLAM.md) P3.
 
 ## What is not established
 

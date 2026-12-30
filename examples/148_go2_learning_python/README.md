@@ -1022,9 +1022,10 @@ held-out episodes:
 
 #### Three seeds, and what repeats across runners
 
-The same workflow over seeds 2026–2028 (run 43877055277); timesteps a
-second (PPO's updates included), the whole 4.06M timesteps' time, the
-final return on RNE's held-out episodes and when it first reached 11:
+The same workflow over seeds 2026–2028, measured on 2026-11-16 (run
+43877055277); timesteps a second (PPO's updates included), the whole 4.06M
+timesteps' time, the final return on RNE's held-out episodes and when it
+first reached 11:
 
 | Engine, seed | Timesteps/s | Time | Final return | Return 11 at |
 |---|---|---|---|---|

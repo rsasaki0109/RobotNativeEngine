@@ -41,6 +41,7 @@ mod episode;
 pub mod go2_learning;
 mod quadruped;
 mod sim;
+mod thing;
 mod trot;
 
 pub use episode::{
@@ -52,5 +53,8 @@ pub use quadruped::{
     locomotion_from_world, world_from_locomotion, BaseState, LegGeometry, LocomotionError,
     Quadruped, QuadrupedSpec,
 };
-pub use sim::{BodySphere, JointCommand, QuadrupedTerrainSim, SimStep, TerrainSimConfig};
-pub use trot::{TrotController, TrotParams, VelocityCommand};
+pub use sim::{
+    BodySphere, JointCommand, QuadrupedTerrainSim, SimStep, TerrainSimConfig, ThingTouch,
+};
+pub use thing::{Thing, ThingShape, ThingState};
+pub use trot::{GroundFeedback, SeenGround, TrotController, TrotParams, VelocityCommand};

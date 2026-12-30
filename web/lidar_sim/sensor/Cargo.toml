@@ -1,0 +1,35 @@
+# Standalone (non-workspace) crate, as web/rne_web_viewer: built for
+# wasm32-unknown-unknown by ../build.sh, tested natively with `cargo test`.
+[workspace]
+
+[package]
+name = "rne_lidar_sim"
+description = "Livox Mid-360 and IMU simulation for the browser LiDAR SLAM simulator"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+rne_ecs = { path = "../../../crates/rne_ecs" }
+rne_math = { path = "../../../crates/rne_math" }
+rne_physics = { path = "../../../crates/rne_physics" }
+rne_sensor = { path = "../../../crates/rne_sensor" }
+rne_world = { path = "../../../crates/rne_world" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.3", features = ["wasm_js"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+
+[profile.dev.package."*"]
+opt-level = 3
