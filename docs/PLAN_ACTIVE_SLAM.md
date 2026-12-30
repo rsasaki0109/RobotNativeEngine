@@ -2992,9 +2992,9 @@ of the estimate: the limit cost nothing there, but had no bad match to stop.
 
 **The end of the flight** (2026-12-30). In both full flights at 330 m one
 drone set off on a revisit 2 and 6 s before the exploring ended, over 100 m
-away, and kept the others waiting until 262 and 269 s. Solving the three full
-flights with these settings again without the matches after 228 s moves the
-map by 0.01 m on average at most (the worst drone 0.09 to 0.13 m). So a drone
+away, and kept the others waiting until 262 and 269 s. Solving the last three full
+flights (two at 330 m, one at 270) again without the matches after 228 s moves
+the map by 0.01 m on average at most (the worst drone 0.09 to 0.13 m). So a drone
 no longer starts a revisit it could not reach before the exploring ends.
 12 simulated pairs (seeds 96-107), times since take-off:
 
