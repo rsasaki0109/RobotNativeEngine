@@ -548,7 +548,7 @@ A navigation in `legged_sim` gets these instead:
 | `later` | `[[x, y], ...]`: where it goes after that on a round, to plan ahead. Each becomes the `goal` of a task of its own once you say `done` or `failed` |
 | `speed` | how fast to go, in m/s |
 | `command` | `[forward, left, turn rate]` the gait follows now |
-| `resets` | how often the robot got up or was set back on its feet. The map frame stays, and so do the goals. The odometry goes on from where it fell, but the robot slid up to a metre or two from there, so find it on your map |
+| `resets` | how often the robot got up or was set back on its feet. The map frame stays, and so do the goals. The odometry follows by the IMU how the robot fell and slid, to a few decimetres as a rule and at times worse, so find it on your map |
 | `arrays` | `[{"name", "dtype", "shape"}, ...]`, as in `robot_sim` |
 
 - `odometry` (`<f8`, `[n, 7]`): the body's x y z qx qy qz qw at each of the frame's *n* IMU
