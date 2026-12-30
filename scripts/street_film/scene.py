@@ -893,6 +893,12 @@ def crowd(centres, drawn):
             # Nobody walks through the camera.
             if (np.hypot(*(p["at"] - lens[:, :2]).T)[low] < 0.9).any() or d < 0.62:
                 continue
+            # Nor stays between it and the robot.
+            to = way - lens[:, :2]
+            u = np.clip(((p["at"] - lens[:, :2]) * to).sum(1) / (to**2).sum(1), 0, 1)
+            aside = np.hypot(*(lens[:, :2] + u[:, None] * to - p["at"]).T)
+            if (low & (aside < 0.55)).sum() > 8:
+                continue
         elif in_sight(*p["at"][0]):
             continue
         kept.append((d, p))

@@ -261,7 +261,13 @@ def plan(sites, ground, middle, robot, frames, rng, crowded):
             | dict(act=p["act"], speak=speak, down=down, seed=rng.uniform(0, 100))
             | dict(group=tuple(p["middle"]) if p["act"] == "talk" else None)
         )
+    slow = np.linalg.norm(np.diff(paths, axis=0), axis=-1).mean(0) * FPS < 0.45
+    near = np.linalg.norm(paths - robot[:, None], axis=-1) < 3.5
+    # Someone held up by others, or at the robot's side for long, seems lost.
+    lost = slow | (near.sum(0) > 4.5 * FPS)
     for i in range(paths.shape[1]):
+        if lost[i] or (mate[i] >= 0 and lost[mate[i]]):
+            continue
         at = smooth(paths[:, i], 5)
         v = np.gradient(at, 1 / FPS, axis=0)
         fast = smooth(np.hypot(*v.T), 5)
@@ -271,7 +277,7 @@ def plan(sites, ground, middle, robot, frames, rng, crowded):
         if good.any():
             head = np.interp(np.arange(frames), np.flatnonzero(good), head[good])
         yaw = smooth(head, 7)
-        if fast.mean() < 0.45 or np.ptp(yaw) > 2.6:
+        if np.ptp(yaw) > 2.6:
             continue  # caught between others: not someone with a way to go
         stride = 0.55 + 0.6 * fast
         phase = np.cumsum(fast / FPS / stride) + rng.random()
@@ -285,6 +291,7 @@ def plan(sites, ground, middle, robot, frames, rng, crowded):
         out.append(
             dict(at=at, yaw=yaw, phase=phase, walk=go * np.clip(stride / 1.32, 0.4, 1.1))
             | dict(look=look, act="walk", speak=np.zeros(frames), down=np.zeros(frames))
-            | dict(seed=rng.uniform(0, 100), group=None)
+            | dict(seed=rng.uniform(0, 100))
+            | dict(group=(min(i, int(mate[i])),) if mate[i] >= 0 else None)
         )
     return out
