@@ -40,21 +40,20 @@ cars are made up: 640 to 900 W/kg, and up to 11 g when a bump meets the loop,
 more than a real driver would bear.
 [source](../examples/166_loop_race/main.rs)*
 
-![Four racing quads fly a gate course between lit towers at nightfall, around striped balls that swing across it on cables and a banded bar that turns in it](media/uav-race.gif)
+![Four racing quads fly a gate course between lit towers at nightfall, around striped balls on cables and turning bars; two bump each other, and one clips a bar, breaks a prop and falls to the ground](media/uav-race.gif)
 
-*Four racing drones fly three laps of an eight-gate course on the
-`MultirotorFlight` model, around three balls swinging on crane cables and two
-turning bars. Twenty times a second each pilot flies 297 candidate offsets and
-speeds ahead with its drone's own limits, against the predicted hazards and
-rivals, and takes the clearest one that still goes through the gate. All 99
-gate crossings are inside the opening, no prop came closer than 0.58 m to a
-ball, a bar or what holds them, and the closest two drones came was 0.78 m
-between centres. A pursuit start sends the slowest off first; all six pairs
-change places and the fastest wins. The propellers only push, along the
-drone's own up axis, and never less than a tenth of its weight, so it leans to turn
-and cannot dive faster than it would fall. What is simplified: there is no air
-drag, thrust and lean follow the pilot together within 0.05 s, and the pilots know
-where everything is.
+*Four racing drones fly three laps of an eight-gate course, around three balls
+swinging on crane cables and two turning bars. Each is a 0.65 kg rigid body that
+only its four rotors move: they push along its up axis, take 0.02 s to follow, and
+turn it by pushing unequally. Twenty times a second each pilot flies 297
+candidate offsets and speeds ahead with its drone's own limits, and takes the
+clearest one that still goes through the gate; what moves it sees 0.2 s late.
+Drones, balls, bars, gates and the ground knock each other by impulses, with
+friction. In the second lap lime bumps orange at 4 m/s, both right themselves,
+and five seconds later lime clips a bar at 13 m/s, breaks a prop and falls. The
+other three finish, with four passes. A pursuit start sends the slowest off first.
+What is simplified: there is no air drag or prop wash, a prop breaks at one
+impulse for all, 0.8 N s, and frames do not bend.
 [source](../examples/129_uav_race/main.rs)*
 
 ## Navigation, SLAM, and multi-robot

@@ -2,7 +2,7 @@
   <a href="docs/media/rne-montage.mp4">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/rne-montage.png">
-      <img src="docs/media/rne-montage.webp" alt="Montage of RNE demos: a wall of twelve simulations running at once around the title, then quick cuts of cars racing upside down through a loop above a city, a Unitree G1 leaping over a parkour course and vaulting a wall on its hands, drones racing around swinging balls, a G1 backflip, a G1 and a Go2 opening the way for each other, a Go2 turning a door knob, manipulation, LiDAR and visual SLAM, a G1 recovering from a kick, warehouse robots and GNSS ray tracing" width="900">
+      <img src="docs/media/rne-montage.webp" alt="Montage of RNE demos: a wall of twelve simulations running at once around the title, then quick cuts of cars racing upside down through a loop above a city, a Unitree G1 leaping over a parkour course and vaulting a wall on its hands, a racing drone clipping a turning bar and falling, a car knocking a sliding block off its mount, a G1 backflip, a G1 and a Go2 opening the way for each other, a Go2 turning a door knob, manipulation, LiDAR and visual SLAM, a G1 recovering from a kick, warehouse robots and GNSS ray tracing" width="900">
     </picture>
   </a>
   <br>
