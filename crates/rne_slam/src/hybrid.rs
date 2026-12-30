@@ -1036,6 +1036,7 @@ impl HybridLocalizer {
             || !self.map_covers(self.pose())
         {
             self.switch(LocalizationSource::DeadReckoning, time_s);
+            self.lidar_search = true;
         }
         Ok(Some(update))
     }
@@ -2038,6 +2039,18 @@ mod tests {
         scans(&mut localizer, &hidden, 2 * LIDAR_HIDDEN_SCANS);
         assert_eq!(fixes(&mut localizer), LocalizationSource::Lidar);
         assert_eq!(localizer.map_view(), None);
+    }
+
+    #[test]
+    fn a_planar_lidar_that_took_over_from_gnss_searches_again_once_lost() {
+        let mut localizer = planar_keeping_charge(0);
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
+        let clear = scan_at(localizer.pose());
+        scans(&mut localizer, &crowded(&clear, 0..180), 30);
+        assert_eq!(localizer.source(), LocalizationSource::DeadReckoning);
+        // The crowd is gone, and RTK has not come back.
+        scans(&mut localizer, &clear, 5);
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
     }
 
     #[test]
