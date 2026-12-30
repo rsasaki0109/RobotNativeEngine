@@ -144,6 +144,22 @@ impl Track {
         }
     }
 
+    /// Learns from a candidate. That it may be a part of something larger makes it less likely a thing,
+    /// but one image after the other says that again: it counts no more than once.
+    fn see(&mut self, one: &Candidate) {
+        let mut scores = one.scores.clone();
+        if one.cut {
+            let kinds = scores.len() - 1;
+            let other = self.belief[kinds];
+            for (s, b) in scores[..kinds].iter_mut().zip(&self.belief) {
+                if *b < other - detect::CUT {
+                    *s += detect::CUT;
+                }
+            }
+        }
+        self.learn(&scores);
+    }
+
     /// How much the two disagree about what it is.
     fn differs(&self, scores: &[f32]) -> f32 {
         let best = scores.iter().copied().fold(f32::MIN, f32::max);
@@ -350,7 +366,7 @@ impl Perception {
                 belief,
                 put: None,
             };
-            track.learn(&one.scores);
+            track.see(one);
             self.tracks.push(track);
             return self.tracks.len() - 1;
         };
@@ -367,7 +383,7 @@ impl Perception {
             scores[k] = 0.0;
             t.learn(&scores);
         } else {
-            t.learn(&one.scores);
+            t.see(one);
         }
         t.time_s = time_s;
         // Of what is cut off by the image's edge the middle is not known.
@@ -715,6 +731,39 @@ mod tests {
         let labels = look(&mut p, &[([0.65, 0.05], 0.025, GREEN)], 15);
         assert!(p.memory[0].is_none() && p.sure(1) > 0.9);
         assert!(labels.contains(&label(1)) && !labels.contains(&label(0)));
+    }
+
+    #[test]
+    fn it_names_from_near_what_it_long_saw_from_afar_as_a_part_of_something() {
+        // From afar a cup is a few pixels before a wall of its colour, in every image.
+        let unnamed = || Track {
+            x_m: 0.0,
+            y_m: 0.0,
+            top_m: 0.8,
+            weight: 1.0,
+            time_s: 0.0,
+            belief: vec![0.0, ELSE_FIRST],
+            put: None,
+        };
+        let seen = |score: f32, cut: bool| Candidate {
+            pixels: vec![0],
+            scores: vec![if cut { score - detect::CUT } else { score }, 0.0],
+            at: [0.0; 2],
+            top: 0.0,
+            cut,
+            far: false,
+        };
+        let look = |t: &mut Track, one: &Candidate, n: usize| (0..n).for_each(|_| t.see(one));
+        let mut cup = unnamed();
+        look(&mut cup, &seen(0.0, true), 200);
+        assert!(cup.chance(0) < MAYBE, "{}", cup.chance(0));
+        look(&mut cup, &seen(4.0, false), 6);
+        assert!(cup.chance(0) > SURE, "{}", cup.chance(0));
+        // What does not look like one is none, however little of it is seen.
+        let mut wall = unnamed();
+        look(&mut wall, &seen(-2.0, true), 200);
+        look(&mut wall, &seen(4.0, false), 6);
+        assert!(wall.chance(0) < MAYBE, "{}", wall.chance(0));
     }
 
     #[test]
