@@ -157,6 +157,15 @@ impl Slam2d {
         }
     }
 
+    /// Matches scans to the map between its cells
+    /// ([`ScanMatcher::interpolated`]; off by default). Submap loop closures
+    /// keep their own matcher.
+    #[must_use]
+    pub fn interpolating_scores(mut self) -> Self {
+        self.matcher = self.matcher.interpolated();
+        self
+    }
+
     /// Rebuilds the map after every accepted loop closure (off by default).
     ///
     /// By default a loop closure only re-optimizes the pose graph: the
