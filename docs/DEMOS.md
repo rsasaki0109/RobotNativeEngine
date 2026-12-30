@@ -299,15 +299,25 @@ not a learned policy. This is a simulator result; hardware is unvalidated.
 Details and the full evidence trail:
 [docs/G1_CONTACT_BACKFLIP.md](G1_CONTACT_BACKFLIP.md).
 
-Walking is a separate and much weaker claim. Example 68 holds the [v0.3
-sustained envelope](media/unitree-g1-sustained-walk.gif) upright for 3000
-ticks / 50 s, turning the commanded way the whole time (+1.6 / −2.2 rad)
-without holding its heading target, but **that walk goes backwards**: the knees
-bend toward the way the robot faces while the body travels the other way,
-because the search that found its torque overlay scored distance without a
-direction. Measured along the facing, its 8 s windows are -0.16 m and -0.22 m.
-This walk and the next stand on placeholder masses (1 kg a link, 5 kg the
-pelvis) and one torque limit for all joints, not on the real G1's.
+![The Unitree G1 walks a figure of eight drawn on a dark floor, leaving a mark at every step, and stops where it began](media/unitree-g1-sustained-walk.gif)
+
+*The G1 walks a figure of eight at 0.47 m/s, forward all the way, on its own
+masses (34 kg) and within its motors' limits, though some reach theirs. Its
+footsteps are laid along the line beforehand; whole-body torque control does the
+rest, with the robot's state read from the simulator. Over two rounds, 27.6 m in
+58 s, its feet come down within 3 mm of their places, the way it goes stays
+within 3 degrees of where it faces, and it stops 2.5 cm from where it began. The
+floor is flat and nothing pushes it.
+[source](../examples/92_g1_sustained_walk_gif/main.rs)*
+
+The searched torque overlays walk much worse. Example 68 holds the v0.3
+sustained envelope upright for 3000 ticks / 50 s, turning the commanded way the
+whole time (+1.6 / −2.2 rad) without holding its heading target, but **that walk
+goes backwards**: the knees bend toward the way the robot faces while the body
+travels the other way, because the search that found its torque overlay scored
+distance without a direction. Measured along the facing, its 8 s windows are
+-0.16 m and -0.22 m. This walk and the next stand on placeholder masses (1 kg a
+link, 5 kg the pelvis) and one torque limit for all joints, not on the real G1's.
 
 [`UnitreeG1TorqueOverlay::FORWARD_STRIDE`](../examples/124_g1_forward_stride/main.rs)
 walks forwards, straight and without turning: +0.14 to +0.16 m per window,
