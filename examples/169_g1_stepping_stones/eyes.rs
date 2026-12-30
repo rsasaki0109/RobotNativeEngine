@@ -72,6 +72,11 @@ pub struct Eyes {
 impl Eyes {
     /// Eyes for the ground from `start`, the middle of the feet, to `goal_x_m`.
     pub fn new(plant: &Plant, seed: u64, start: Vec3, goal_x_m: f64) -> Self {
+        Self::told(plant, seed, start, goal_x_m, TOLD_M)
+    }
+
+    /// The same, told that the ground is flat only this far ahead of the heels.
+    pub fn told(plant: &Plant, seed: u64, start: Vec3, goal_x_m: f64, told_m: f64) -> Self {
         let (from, to) = (start.x - 0.6, goal_x_m + 0.6);
         let cells = |length: f64| (length / CELL_M).round() as usize;
         let mut map = ElevationMap::new(
@@ -84,7 +89,7 @@ impl Eyes {
             },
         )
         .expect("map");
-        let told: Vec<Vec3> = (0..cells(TOLD_M))
+        let told: Vec<Vec3> = (0..cells(told_m))
             .flat_map(|i| (0..cells(1.0)).map(move |j| (i, j)))
             .map(|(i, j)| {
                 let at = |k: usize| CELL_M * (k as f64 + 0.5);
@@ -199,6 +204,38 @@ impl Eyes {
             (y - height - along * at[0] - aside * at[1]).abs() < FLAT_M + 0.03 / count.sqrt()
         });
         (even && along.hypot(aside) < LEVEL * CELL_M).then_some(height)
+    }
+
+    /// How the piece of ground lies that reaches `half_m` from `(x, z)`: height
+    /// of its middle, and how it rises along x and z. None if less than half of
+    /// it has been seen.
+    pub fn lies(&self, x: f64, z: f64, half_m: [f64; 2]) -> Option<[f64; 3]> {
+        let (low, high) = (
+            self.coord(x - half_m[0], z - half_m[1]),
+            self.coord(x + half_m[0], z + half_m[1]),
+        );
+        let origin = self.map.origin();
+        let mut seen = Vec::with_capacity(96);
+        let mut all = 0_usize;
+        for row in low.y..=high.y {
+            for column in low.x..=high.x {
+                all += 1;
+                let cell = self.map.cell(GridCoord { x: column, y: row });
+                let Some(cell) = cell.filter(|cell| cell.is_known()) else {
+                    continue;
+                };
+                let middle = |k: isize| CELL_M * (k as f64 + 0.5);
+                let at = [
+                    origin.x_m + middle(column) - x,
+                    origin.y_m + middle(row) - z,
+                ];
+                seen.push((at, cell.mean_y_m, f64::from(cell.count.min(20))));
+            }
+        }
+        if 2 * seen.len() < all {
+            return None;
+        }
+        plane(&seen)
     }
 
     /// Whether two cells on opposite sides of an unseen one have been seen.

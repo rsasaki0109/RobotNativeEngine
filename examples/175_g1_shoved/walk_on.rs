@@ -1,11 +1,11 @@
 //! The walk under fire: a straight line of footsteps, balls thrown at the
 //! robot, and steps put elsewhere to stay up.
 
-use crate::strider::Strider;
 use g1_parkour::plant::{upright, Plant, CONTROL_HZ};
 use g1_parkour::stage::{objects_toml, tiles, Block, Look, Moment, Recorder};
 use g1_parkour::vault::{add_contact_shapes, Guard, GUARDS};
 use g1_parkour::walk::{self, soles, Foothold, FEET, GRAVITY_M_S2};
+use g1_shoved::strider::Strider;
 use rne_ecs::{Entity, Name};
 use rne_math::{Quat, Transform3, Vec3};
 use rne_physics::{RigidBody, RigidBodyType};
@@ -286,7 +286,7 @@ pub(crate) fn run(
         let [left, right] = soles(&plant.bodies[0], &state);
         report.least_apart_m = report.least_apart_m.min((left - right).length());
         let touches = [plant.touching(&[FEET[0]]), plant.touching(&[FEET[1]])];
-        let torque = strider.control(&plant.bodies[0], &state, touches);
+        let torque = strider.control(&plant.bodies[0], &state, touches, None);
         for (torque, limit) in torque.iter().zip(&plant.bodies[0].torque_limit_nm) {
             report.torque_share = report.torque_share.max(torque.abs() / limit);
         }
