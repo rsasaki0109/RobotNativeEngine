@@ -100,7 +100,7 @@ impl JointGenericTwoBodyConstraintBuilder {
             }
             None => {
                 multibodies_ndof += SPATIAL_DIM;
-                LinkOrBody::Body(rb2.ids.active_set_offset)
+                LinkOrBody::Body(rb1.ids.active_set_offset)
             }
         };
         let link2 = match multibodies.rigid_body_link(joint.body2) {

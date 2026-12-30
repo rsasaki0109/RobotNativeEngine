@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Frames a second, of recording and of film.
-const FILM_HZ: f64 = 25.0;
+pub const FILM_HZ: f64 = 25.0;
 
 /// What a block is, for its colors.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -468,8 +468,9 @@ impl Dice {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Finish {
+/// How a surface looks.
+#[derive(Clone, Copy, Debug)]
+pub struct Finish {
     colour: [f32; 3],
     roughness: f32,
     metallic: f32,
@@ -477,7 +478,8 @@ struct Finish {
 }
 
 impl Finish {
-    const fn matte(colour: [f32; 3]) -> Self {
+    /// Dull.
+    pub const fn matte(colour: [f32; 3]) -> Self {
         Self {
             colour,
             roughness: 0.8,
@@ -485,7 +487,8 @@ impl Finish {
             emissive: [0.0; 3],
         }
     }
-    const fn gloss(colour: [f32; 3]) -> Self {
+    /// Shiny.
+    pub const fn gloss(colour: [f32; 3]) -> Self {
         Self {
             colour,
             roughness: 0.22,
@@ -506,8 +509,9 @@ impl Finish {
     }
 }
 
-#[derive(Clone, Default)]
-struct Mesh {
+/// Triangles, as they are put together.
+#[derive(Clone, Debug, Default)]
+pub struct Mesh {
     positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     texcoords: Vec<[f32; 2]>,
@@ -522,7 +526,7 @@ impl Mesh {
     }
 
     /// A flat quad with corners in order around its edge, facing `normal`.
-    fn quad(&mut self, corners: [Vec3; 4], normal: Vec3, uv: [[f32; 2]; 4]) {
+    pub fn quad(&mut self, corners: [Vec3; 4], normal: Vec3, uv: [[f32; 2]; 4]) {
         let base = self.positions.len() as u32;
         for (corner, uv) in corners.into_iter().zip(uv) {
             self.vertex(corner, normal, uv);
@@ -537,7 +541,7 @@ impl Mesh {
     }
 
     /// An axis-aligned box in the frame `(position, rotation)`.
-    fn cuboid(&mut self, position: Vec3, rotation: Quat, half: Vec3) {
+    pub fn cuboid(&mut self, position: Vec3, rotation: Quat, half: Vec3) {
         let axes = [Vec3::X * half.x, Vec3::Y * half.y, Vec3::Z * half.z];
         for i in 0..3 {
             let (u, v) = (axes[(i + 1) % 3], axes[(i + 2) % 3]);
@@ -550,7 +554,8 @@ impl Mesh {
         }
     }
 
-    fn item(self, finish: Finish) -> RenderSceneItem {
+    /// All of it as one thing to draw.
+    pub fn item(self, finish: Finish) -> RenderSceneItem {
         let material = finish.material();
         let [r, g, b] = finish.colour;
         RenderSceneItem {
@@ -574,7 +579,12 @@ impl Mesh {
     }
 }
 
-fn write_png(path: &Path, rgba: &[u8], size: (u32, u32)) -> std::io::Result<()> {
+/// Writes a picture of eight-bit colors with alpha.
+///
+/// # Errors
+///
+/// When the file cannot be written.
+pub fn write_png(path: &Path, rgba: &[u8], size: (u32, u32)) -> std::io::Result<()> {
     let file = fs::File::create(path)?;
     let mut encoder = png::Encoder::new(file, size.0, size.1);
     encoder.set_color(png::ColorType::Rgba);

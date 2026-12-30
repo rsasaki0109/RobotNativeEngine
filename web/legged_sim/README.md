@@ -159,7 +159,8 @@ On the field there is next to nothing at the height of the walls it matches in t
 of the directions, it goes by the ground instead (`sim/src/ground.rs`). It goes over to the other than it started with only after ten looks in a row, and back at once: down in a gully, or as it falls over, it may take one for the other.
 
 - **Where it is:** each frame of points is laid on the map of heights it has made so far, which tells the position wherever the ground
-  is not flat. The fit moves only a part of the way each time and is held to the odometry. The gyro's bias
+  is not flat. The fit moves only a part of the way each time and is held to the odometry, loosely: held up by a step too high for it, its feet slip, and the odometry goes on.
+  Then the side of the step tells that it does not get on. Driven at the bank, 41 times for 2 to 8 s, it was off by 18 cm on average then, not 43, but still by more than 40 cm in 5. The gyro's bias
   shows at the feet: while two or more stand, they stay where they are to each other. If they seem to turn, that is the bias, and it is taken off.
 - **The way:** slopes of more than 23° are closed to it, steep ones cost more, and so do edges behind which the ground is not seen. So it looks
   for the gentle ways. On slopes it goes at most 0.5 m/s. In a gully the unseen floor below its sides looks like such an edge too. So if there is no
@@ -169,9 +170,9 @@ From the start to beyond the bank and the gully, 32 seeds each:
 
 | Gentle ways | Arrived within 50 cm without a fall, 0.5 · 1 m/s | Mean time | Mean error of its position |
 | --- | --- | --- | --- |
-| 8° | 32/32 · 32/32 | 40 · 33 s | 6 cm |
-| 14° | 32/32 · 32/32 | 47 · 44 s | 6 cm |
-| 20° | 32/32 · 32/32 | 55 · 51 s | 6 cm |
+| 8° | 32/32 · 32/32 | 41 · 33 s | 6 cm |
+| 14° | 32/32 · 30/32 | 47 · 44 s | 5 cm |
+| 20° | 32/32 · 32/32 | 55 · 52 s | 6 cm |
 
 On the spot it does not turn beside a thing or an edge, where it would trip. If something within 60 cm stands higher than 12 cm, it first steps away from it.
 The LiDAR does not see an edge so near. But there the body leans to where the ground lies deep, so it steps back the other way.
@@ -190,13 +191,13 @@ This is harder than with walls. Sent there and back and pushed over twice on the
 
 | Of 384 runs | |
 | --- | --- |
-| Both places within 50 cm | 332 |
+| Both places within 50 cm | 329 |
 | Both places reached by its own reckoning | 347 |
-| Falls without a push | 45 |
-| Off by more than 1 m, 15 s after a fall | 11 of 768 falls |
-| Distance from the place on arrival, mean · worst | 19 cm · 2.4 m |
+| Falls without a push | 49 |
+| Off by more than 1 m, 15 s after a fall | 10 of 768 falls |
+| Distance from the place on arrival, mean · worst | 18 cm · 2.3 m |
 
-In the others it fell three times on the way to one place, mostly at the bank or the gully, was further off than it knew, or found no way on, which happened in 6. On the one that arrived furthest off it had walked almost on the spot for some seconds, while its legs told it that it got on.
+In the others it fell three times on the way to one place, mostly at the bank or the gully, was further off than it knew, or found no way on, which happened in 4.
 
 ### A round, and falls
 
@@ -470,14 +471,14 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 | round | 5/5 · 98.1 s · 0.16 m · 0.01 m | 5/5 · 97.9 s · 0.15 m · 0.01 m |
 | people-round | 5/5 · 116.9 s · 0.16 m · 0.01 m | 5/5 · 120.6 s · 0.16 m · 0.01 m |
 | pushed-round | 5/5 · 105.3 s · 0.19 m · 0.03 m | 5/5 · 103.3 s · 0.16 m · 0.03 m |
-| field-8 | 5/5 · 39.0 s · 0.17 m · 0.05 m | 5/5 · 39.7 s · 0.11 m · 0.03 m |
-| field-14 | 5/5 · 42.2 s · 0.17 m · 0.04 m | 5/5 · 45.9 s · 0.15 m · 0.04 m |
-| field-20 | 5/5 · 49.7 s · 0.18 m · 0.05 m | 5/5 · 55.8 s · 0.16 m · 0.03 m |
-| field-fast | 5/5 · 36.2 s · 0.17 m · 0.05 m | 5/5 · 42.7 s · 0.14 m · 0.03 m |
-| pushed-field | 3/5 · 95.8 s · 0.22 m · 0.07 m | 5/5 · 97.2 s · 0.21 m · 0.10 m |
-| **All** | 103/105 · 57.7 s · 0.15 m · 0.02 m | 105/105 · 59.1 s · 0.15 m · 0.02 m |
+| field-8 | 5/5 · 39.0 s · 0.17 m · 0.05 m | 5/5 · 40.0 s · 0.14 m · 0.03 m |
+| field-14 | 5/5 · 42.2 s · 0.17 m · 0.04 m | 5/5 · 46.0 s · 0.12 m · 0.03 m |
+| field-20 | 5/5 · 49.7 s · 0.18 m · 0.05 m | 5/5 · 56.7 s · 0.14 m · 0.03 m |
+| field-fast | 5/5 · 36.2 s · 0.17 m · 0.05 m | 5/5 · 43.1 s · 0.14 m · 0.03 m |
+| pushed-field | 3/5 · 95.8 s · 0.22 m · 0.07 m | 4/5 · 100.0 s · 0.14 m · 0.09 m |
+| **All** | 103/105 · 57.7 s · 0.15 m · 0.02 m | 104/105 · 59.0 s · 0.14 m · 0.02 m |
 
-There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 12, and RNE in all.
+There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 12, and RNE in 14.
 Not pushed, it crossed the field in 63 of 64 runs with those seeds. RNE
 once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 32 of 32 other
 runs with people.
