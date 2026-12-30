@@ -35,9 +35,8 @@ impl Default for UnitreeG1GaitCommand {
 /// machine). It stays the default everywhere so those results stay
 /// bit-for-bit identical.
 ///
-/// [`Self::Hanging`] is a purely visual variant, opted into only by the two
-/// call sites whose own gates were re-validated against it: the
-/// `92_g1_sustained_walk_gif` hero capture and the factory inspection
+/// [`Self::Hanging`] is a purely visual variant, opted into only by the call
+/// site whose own gates were re-validated against it: the factory inspection
 /// episode/showcase (`unitree_g1_inspection.rs`, which the workbench
 /// mission and examples 39/41 also build on). See `ARM_HANG_ELBOW_RAD`
 /// for how that value was chosen.
@@ -46,8 +45,8 @@ pub enum UnitreeG1ArmPose {
     /// The original, pinned rest/swing pose.
     #[default]
     Reaching,
-    /// The visual hanging-arm pose used by the sustained-walk hero capture
-    /// and the factory inspection episode/showcase.
+    /// The visual hanging-arm pose used by the factory inspection
+    /// episode/showcase.
     Hanging,
 }
 
@@ -976,9 +975,7 @@ pub fn unitree_g1_gait_targets_for_velocity(
 }
 
 /// Like [`unitree_g1_gait_targets_for_velocity`], with an explicit
-/// [`UnitreeG1ArmPose`]. Used by the sustained-walk hero capture
-/// (`examples/92_g1_sustained_walk_gif`), whose stability gates were
-/// re-validated against [`UnitreeG1ArmPose::Hanging`].
+/// [`UnitreeG1ArmPose`].
 pub fn unitree_g1_gait_targets_for_velocity_with_arm_pose(
     step: u64,
     base_command: UnitreeG1GaitCommand,

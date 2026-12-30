@@ -1,0 +1,11 @@
+# The G1 with the URDF's masses, alone on the floor; example 90 adds the
+# conveyor and the parts.
+[world]
+gravity_m_s2 = [0.0, -9.81, 0.0]
+seed = 2003
+
+[ground]
+enabled = true
+
+[[robots]]
+path = "../robots/unitree_g1_fused.rne.robot.toml"

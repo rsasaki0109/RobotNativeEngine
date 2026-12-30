@@ -617,6 +617,202 @@ and metadata are `kick-comparison.gif`, `.png` and `.json`. Metadata includes
 source, asset and trace SHA-256 hashes plus measured physics results.
 Copy those three files to `docs/media/` when updating the README capture.
 
+## Simulated kicking leg
+
+`--physical-kick` replaces the prescribed wrench with a leg that actually
+hits the robot. The disturbance is whatever the shoe delivers through
+contact; impulse, peak force and contact time are measured outputs rather
+than declared inputs. The plant, controller, settlement and recovery
+predicate are the ones used above. `--robot go2` (default) uses the human's
+low kick, and `--robot g1` uses the mid kick ([G1 results](#g1)).
+
+![Go2 kicked by a simulated leg](../../docs/media/kick-physical-go2.gif)
+
+The leg is derived from the right leg of the rendered human, so the drawn
+leg and the simulated leg coincide:
+
+- **Geometry.** Thigh 0.430 m, shank 0.438 m and foot 0.143 m come from the
+  rig's bone offsets. The trouser capsules (radii 0.105 m and 0.070 m) and the
+  shoe box come from the skinned vertices of those bones.
+- **Joints.** Throughout the clip the animated hip-knee-ankle plane turns
+  about one fixed hip axis (largest deviation 1.4e-4 rad). The simulated leg is
+  therefore a hip-abduction joint followed by a planar hip-flexion, knee and
+  ankle chain. The knee and ankle stay within 1 mm of the animation; only the
+  toe's out-of-plane twist (up to 6.3 cm) is not simulated.
+- **Mass properties.** Dempster segment fractions as tabulated by Winter for
+  an assumed 70 kg adult: thigh 7.0 kg, shank 3.255 kg and foot 1.015 kg, with
+  the tabulated centre-of-mass positions and radii of gyration.
+- **Drive.** The hip follows the animated pelvis as a commanded kinematic
+  body. Joint-space PD torques track the animated angles and are capped at
+  120 (abduction), 140 (hip flexion), 200 (knee) and 100 N·m (ankle). The knee
+  cap is 2.9 N·m/kg, at the low end of adult male isometric references. The
+  caps are constant: muscle force-velocity loss is ignored, which is generous
+  at speed.
+- **Timing and aim.** The authored 350 ms extension is shortened by a speed
+  scale (default 2.0, the 175 ms of the earlier visual kick). The human is
+  placed so that the fully extended reference shoe would pass 0.10 m beyond the
+  robot's near body face. The shoe therefore meets the robot during the
+  extension and keeps pushing until the leg retracts. The leg ignores the floor,
+  because its torso is kinematic and floor support would only fight the
+  tracking.
+
+Measured nominal kick (speed scale 2.0, 1 kHz, two identical runs):
+
+| Shoe speed before contact | Normal impulse on robot | Peak force, 10 ms average | Contact time | Peak tilt | Lateral displacement | Recovered |
+| --- | --- | --- | --- | --- | --- | --- |
+| 5.18 m/s | 28.0 N·s | 1,370 N | 94 ms | 0.026 rad | 0.175 m | yes |
+
+For comparison, the prescribed wrench delivers 40 N·s over 80 ms with an
+785 N peak, and it is identical for both robots. The simulated kick delivers a
+sharp impact followed by a torque-limited push of roughly 500 N.
+
+`--sweep` repeats the kick at extension speed scales 1.0 to 3.0, each with
+exact replay. The torque caps limit the shoe to about 7 m/s; trained front
+kicks are reported near 10 m/s. Faster kicks raise the peak force, while the
+impulse falls slightly because the push after impact is shorter:
+
+| Speed scale | Shoe speed | Impulse | Peak force, 10 ms average | Contact time | Peak tilt | Recovered |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1.0 | 2.02 m/s | 30.0 N·s | 652 N | 139 ms | 0.008 rad | yes |
+| 1.5 | 3.39 m/s | 29.7 N·s | 1,043 N | 116 ms | 0.012 rad | yes |
+| 2.0 | 5.18 m/s | 28.0 N·s | 1,370 N | 94 ms | 0.026 rad | yes |
+| 2.5 | 7.01 m/s | 25.2 N·s | 1,516 N | 75 ms | 0.053 rad | yes |
+| 3.0 | 6.95 m/s | 23.9 N·s | 1,628 N | 76 ms | 0.009 rad | yes |
+
+The full sweep, including the leg configuration and tracking statistics, is in
+[kick-physical-go2-sweep.json](../../docs/media/kick-physical-go2-sweep.json).
+
+### Kicking harder
+
+![Go2 knocked over by a trained-strength kick](../../docs/media/kick-physical-go2-strong.gif)
+
+Three settings make the kick stronger:
+
+- `--strength S` multiplies all four torque caps.
+- `--kick-speed` shortens the extension.
+- `--follow-through` aims deeper behind the body face (up to 0.3 m).
+
+Caps above 1.0 exceed the cited adult references. The 2.0 setting was chosen
+because it reproduces the roughly 10 m/s foot speed reported for trained front
+kicks, not from measured joint torques.
+
+The scene's floor and foot friction default to 0.5. `--floor-friction`
+sets both; a grippier rubber-on-floor contact is an assumption, not a
+measurement. Each case below replayed exactly:
+
+| Strength | Speed scale | Follow-through | Floor/foot friction | Shoe speed | Impulse | Peak force, 10 ms average | Contact time | Outcome |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1.5 | 3.0 | 0.3 m | 0.5 | 8.97 m/s | 61.3 N·s | 2,166 N | 112 ms | slides 0.85 m, recovers |
+| 2.0 | 3.5 | 0.3 m | 0.5 | 10.52 m/s | 66.8 N·s | 2,575 N | 93 ms | slides 1.07 m, recovers |
+| 2.0 | 3.5 | 0.3 m | 0.9 | 10.52 m/s | 79.2 N·s | 2,577 N | 114 ms | flips over 1.31 m away |
+
+On the default floor the Go2's feet slide before the body can tip, so even the
+strongest kick carries it about a metre and it recovers. On the grippier floor
+the feet hold, the same kick rolls the robot onto its back, and the recovery
+gate fails on non-foot ground contact. The standing controller has no stepping
+strategy, so neither outcome predicts how real Go2 firmware would respond.
+The summaries are in
+[kick-physical-go2-strong-study.json](../../docs/media/kick-physical-go2-strong-study.json).
+
+```bash
+cargo run --locked --release -p kick_comparison --example 139_kick_comparison -- \
+  --physical-kick --strength 2 --kick-speed 3.5 --follow-through 0.3 \
+  --floor-friction 0.9 --render --output target/rne-kick-physical-strong
+python3 examples/139_kick_comparison/encode_physical.py target/rne-kick-physical-strong \
+  --stem kick-physical-go2-strong
+```
+
+```bash
+cargo run --locked --release -p kick_comparison --example 139_kick_comparison -- \
+  --physical-kick --render --output target/rne-kick-physical
+python3 examples/139_kick_comparison/encode_physical.py target/rne-kick-physical
+cargo run --locked --release -p kick_comparison --example 139_kick_comparison -- \
+  --physical-kick --sweep --output target/rne-kick-physical-sweep
+```
+
+### G1
+
+![G1 kicked by a simulated leg](../../docs/media/kick-physical-g1.gif)
+
+The prescribed G1 scene loads the URDF with mesh collisions off. Its pelvis,
+torso, hips, knees and arms therefore have no collider, and a shoe would pass
+straight through them. `g1_physical.rne.scene.toml` keeps everything else and
+turns each collision mesh into its convex hull (`convex_mesh_collisions`), so
+concave detail is filled in. The prescribed capture is unchanged.
+
+The human uses the mid kick. Its leg plane also turns about one fixed hip axis
+(largest deviation 4.2e-4 rad); the toe twists up to 8.2 cm out of that plane.
+The G1 body is not a box, so the aim uses horizontal rays across the fully
+extended shoe's height and width. The nearest robot hit is the surface from
+which the follow-through is measured.
+
+Measured speed sweep at the default strength (each case replayed exactly). The
+G1's left arm hangs beside its hip, in the kick's path, so most of the impulse
+lands on the left elbow before the shoe reaches the left hip:
+
+| Speed scale | Shoe speed | Impulse | Peak force, 10 ms average | Contact time | Peak tilt | Outcome |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1.0 | 2.41 m/s | 24.8 N·s | 424 N | 239 ms | 0.029 rad | recovers |
+| 1.5 | 4.73 m/s | 26.3 N·s | 676 N | 151 ms | 0.079 rad | recovers |
+| 2.0 | 7.40 m/s | 21.6 N·s | 507 N | 169 ms | 0.050 rad | recovers |
+| 2.5 | 8.71 m/s | 24.2 N·s | 722 N | 149 ms | 0.080 rad | upright, but fails the attachment gate (0.59 mrad) |
+| 3.0 | 11.49 m/s | 16.4 N·s | 507 N | 116 ms | 0.117 rad | upright, but fails the attachment gate (4.9 mrad) |
+
+In the two fastest kicks the G1 stays upright on both loaded feet. The elbow
+impact, however, twists a welded fixed link beyond the existing 0.5 mrad
+attachment gate, and the recovery predicate counts that as a failure. This is
+a solver constraint error under impact. It is reported as measured rather
+than hidden by relaxing the gate. The mid kick travels further than the Go2's
+low kick, so the default strength already reaches 7.4 m/s at speed scale 2.0.
+
+![G1 knocked over by a trained-strength kick](../../docs/media/kick-physical-g1-strong.gif)
+
+`--strength 2 --kick-speed 2.5 --follow-through 0.3` brings the shoe to
+10.0 m/s, matching the Go2's trained-strength kick. This time the shoe passes
+below the arm and strikes the left hip links:
+
+| Shoe speed | Impulse | Peak force, 10 ms average | Contact time | Outcome |
+| --- | --- | --- | --- | --- |
+| 10.0 m/s | 69.2 N·s | 1,416 N | 173 ms | knocked over (peak tilt 1.65 rad), 1.38 m away |
+
+The G1 ends on the floor with its head, shoulders, right arm and right hip
+touching the ground. The full sweep is in
+[kick-physical-g1-sweep.json](../../docs/media/kick-physical-g1-sweep.json),
+and both captures have metadata beside their GIFs.
+
+```bash
+cargo run --locked --release -p kick_comparison --example 139_kick_comparison -- \
+  --physical-kick --robot g1 --render --output target/rne-kick-physical-g1
+python3 examples/139_kick_comparison/encode_physical.py target/rne-kick-physical-g1 --robot g1
+cargo run --locked --release -p kick_comparison --example 139_kick_comparison -- \
+  --physical-kick --robot g1 --strength 2 --kick-speed 2.5 --follow-through 0.3 \
+  --render --output target/rne-kick-physical-g1-strong
+python3 examples/139_kick_comparison/encode_physical.py target/rne-kick-physical-g1-strong \
+  --robot g1 --stem kick-physical-g1-strong
+```
+
+`--kick-speed S`, `--follow-through M`, `--strength S` and `--floor-friction μ`
+select another kick. The capture fails if the shoe never reaches the robot.
+The renderer fails if any rendered leg joint leaves its simulated segment by
+more than 0.1 mm. A kick that knocks the robot over is still recorded and
+rendered, with its failed recovery.
+
+Limitations, also recorded in every trace:
+
+- The kicker's torso follows the animation and is not pushed back by the
+  reaction; only the leg joints yield.
+- The shoe and the robot shell are rigid, so the impact resolves within one
+  1 ms solver step. The raw per-step peak (8.5 kN nominally) reflects the step
+  size, not a resolved impact. The 10 ms average is comparable to force-plate
+  bandwidths. Impulse, which drives the recovery, is unaffected.
+- The impulse counts solver normal impulses between the leg and the robot
+  links; friction impulse is excluded. Contact directions come from
+  world-frame contact points (`UrdfSceneSim::physics_contact_points`).
+- Robot observations are the ideal simulator state, as in the prescribed
+  capture. This is a Rapier simulation, not a hardware kick-resistance rating.
+- The G1's struck body is the convex hulls of its collision meshes, not the
+  meshes themselves.
+
 ## Human motion and provenance
 
 [The human asset](../../assets/fixtures/kick_human/README.md) uses pinned

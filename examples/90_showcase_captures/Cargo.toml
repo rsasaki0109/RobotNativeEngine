@@ -1,6 +1,6 @@
 [package]
 name = "showcase_captures"
-version = "0.4.0"
+version = "0.4.4"
 edition = "2021"
 rust-version.workspace = true
 license.workspace = true
@@ -12,6 +12,7 @@ mujoco = ["dep:rne_physics_mujoco", "rne_physics_mujoco/mujoco"]
 
 [dependencies]
 anyhow = { workspace = true }
+g1_parkour = { path = "../167_g1_parkour", version = "0.4.4" }
 png = { workspace = true }
 rne_ai = { workspace = true }
 rne_assets = { workspace = true }
@@ -27,6 +28,7 @@ rne_render = { workspace = true }
 rne_render_wgpu = { workspace = true }
 rne_robot = { workspace = true }
 rne_sensor = { workspace = true }
+rne_wbc = { workspace = true }
 rne_world = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

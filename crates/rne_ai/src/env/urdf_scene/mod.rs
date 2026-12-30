@@ -3,6 +3,8 @@
 mod humanoid_episode;
 mod lekiwi_drive;
 mod lidar;
+mod pd_walk;
+mod policy_walk;
 mod quadruped;
 mod quadruped_episode;
 mod unitree_g1_commanded_gait;
@@ -33,6 +35,11 @@ pub use lekiwi_drive::{
 pub use lidar::{
     unitree_go2_mid360_mount, UNITREE_GO2_MID360_FORWARD_OF_BASE_M,
     UNITREE_GO2_MID360_HEIGHT_ABOVE_BASE_M,
+};
+pub use pd_walk::{PdJointConfig, PdJointWalker};
+pub use policy_walk::{
+    unitree_g1_12dof_walk_scene_path, PolicyWalkError, PolicyWalkPlant, PolicyWalkStep,
+    UnitreeRlGymWalker,
 };
 pub use quadruped::{quadruped_trot_targets, QUADRUPED_FOOT_LINKS};
 pub use quadruped_episode::{
@@ -112,8 +119,8 @@ pub use vectorized::{
 };
 
 use rne_assets::{
-    load_and_spawn_scene, load_scene_bundle, mesh_package_roots, spawn_scene_bundle, AssetError,
-    SpawnSceneOptions,
+    load_scene_bundle, mesh_package_roots, spawn_scene_bundle, AssetError, SceneAssetBundle,
+    SpawnSceneOptions, UrdfSourceMap,
 };
 use rne_core::{SimDuration, SimTime};
 use rne_data::{DataBus, StreamId};
@@ -327,6 +334,31 @@ pub struct UrdfSceneSim {
     /// World-frame wrenches queued for exactly the next physics step, in the
     /// order they were requested so a replay applies them identically.
     pending_link_wrenches: Vec<ExternalBodyWrench>,
+    /// What [`Self::reset`] rebuilds the scene from.
+    reset_source: ResetSource,
+}
+
+/// The parsed scene, its in-memory sources and the fixed links, kept so a
+/// reset spawns exactly what construction spawned.
+#[derive(Clone, Debug)]
+struct ResetSource {
+    bundle: SceneAssetBundle,
+    urdf_sources: Option<Vec<(PathBuf, String)>>,
+    fixed_link_names: Vec<String>,
+}
+
+/// The ECS world and the handles construction derives from it.
+struct SpawnedScene {
+    world: World,
+    world_seed: u64,
+    base_link: Entity,
+    base_reference_rotation: Quat,
+    left_wheel: Option<Entity>,
+    right_wheel: Option<Entity>,
+    kiwi_wheels: [Option<Entity>; 3],
+    shoulder_pan_link: Option<Entity>,
+    actuated_joint_count: usize,
+    render_joint_projections: Vec<RenderJointProjection>,
 }
 
 /// Authored link state used as the origin for render-only remote projection.
@@ -433,20 +465,71 @@ impl UrdfSceneSim {
         )
     }
 
+    /// Builds a scene from a parsed bundle and in-memory URDF documents.
+    ///
+    /// This is the file-free counterpart of [`Self::from_scene_path`] for
+    /// hosts without a filesystem, such as a browser. `scene_path` labels the
+    /// bundle in errors and anchors relative mesh paths; nothing is read from
+    /// it. `urdf_sources` maps each robot's resolved URDF path to its XML text.
+    /// `solver_iterations == 0` selects the backend default, and the fixed
+    /// step must be at least one tick.
+    pub fn from_scene_bundle(
+        scene_path: &Path,
+        bundle: &SceneAssetBundle,
+        urdf_sources: &UrdfSourceMap<'_>,
+        solver_iterations: usize,
+        fixed_delta: SimDuration,
+    ) -> Result<Self, AssetError> {
+        if fixed_delta.ticks() == 0 {
+            return Err(AssetError::Invalid {
+                path: scene_path.display().to_string(),
+                message: "fixed simulation delta must be greater than zero ticks".into(),
+            });
+        }
+        let mut sim = Self::from_bundle(
+            scene_path,
+            bundle,
+            Some(urdf_sources),
+            solver_iterations,
+            &[],
+        )?;
+        sim.dt = fixed_delta;
+        Ok(sim)
+    }
+
     fn from_scene_path_with_options_and_seed(
         scene_path: &Path,
         solver_iterations: usize,
         fixed_link_names: &[&str],
         seed: Option<u64>,
     ) -> Result<Self, AssetError> {
-        let mut world = World::new();
-        let spawned = if let Some(seed) = seed {
-            let mut bundle = load_scene_bundle(scene_path)?;
+        let mut bundle = load_scene_bundle(scene_path)?;
+        if let Some(seed) = seed {
             bundle.scene.world.seed = seed;
-            spawn_scene_bundle(&mut world, &bundle, None, SpawnSceneOptions::default())?
-        } else {
-            load_and_spawn_scene(&mut world, scene_path)?
-        };
+        }
+        Self::from_bundle(
+            scene_path,
+            &bundle,
+            None,
+            solver_iterations,
+            fixed_link_names,
+        )
+    }
+
+    fn spawn_scene(scene_path: &Path, source: &ResetSource) -> Result<SpawnedScene, AssetError> {
+        let sources: Option<UrdfSourceMap<'_>> = source.urdf_sources.as_ref().map(|sources| {
+            sources
+                .iter()
+                .map(|(path, text)| (path.clone(), text.as_str()))
+                .collect()
+        });
+        let mut world = World::new();
+        let spawned = spawn_scene_bundle(
+            &mut world,
+            &source.bundle,
+            sources.as_ref(),
+            SpawnSceneOptions::default(),
+        )?;
         let world_seed = world
             .get::<rne_world::WorldEntity>(spawned.world)
             .map(|world_entity| world_entity.seed)
@@ -467,7 +550,7 @@ impl UrdfSceneSim {
             find_link_by_name(&world, LEKIWI_DRIVE_WHEEL_LINKS[2]),
         ];
         let shoulder_pan_link = find_link_by_name(&world, "shoulder_link");
-        for link_name in fixed_link_names {
+        for link_name in &source.fixed_link_names {
             let entity =
                 find_link_by_name(&world, link_name).ok_or_else(|| AssetError::Invalid {
                     path: scene_path.display().to_string(),
@@ -495,10 +578,43 @@ impl UrdfSceneSim {
             .iter_entities()
             .filter(|entity_ref| world.get::<JointMotor>(entity_ref.id()).is_some())
             .count();
-
-        let bundle = load_scene_bundle(scene_path)?;
-        let mesh_roots = mesh_package_roots(&bundle);
         let render_joint_projections = render_joint_projections(&world);
+        Ok(SpawnedScene {
+            world,
+            world_seed,
+            base_link,
+            base_reference_rotation,
+            left_wheel,
+            right_wheel,
+            kiwi_wheels,
+            shoulder_pan_link,
+            actuated_joint_count,
+            render_joint_projections,
+        })
+    }
+
+    fn from_bundle(
+        scene_path: &Path,
+        bundle: &SceneAssetBundle,
+        urdf_sources: Option<&UrdfSourceMap<'_>>,
+        solver_iterations: usize,
+        fixed_link_names: &[&str],
+    ) -> Result<Self, AssetError> {
+        let reset_source = ResetSource {
+            bundle: bundle.clone(),
+            urdf_sources: urdf_sources.map(|sources| {
+                sources
+                    .iter()
+                    .map(|(path, text)| (path.clone(), (*text).to_owned()))
+                    .collect()
+            }),
+            fixed_link_names: fixed_link_names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect(),
+        };
+        let scene = Self::spawn_scene(scene_path, &reset_source)?;
+        let mesh_roots = mesh_package_roots(bundle);
 
         let mut backend = RapierBackend::new();
         let physics_world = backend
@@ -509,29 +625,61 @@ impl UrdfSceneSim {
             .map_err(|error| asset_physics_error(scene_path, error))?;
 
         let mut sim = Self {
-            world,
+            world: scene.world,
             backend,
             physics_world,
             scene_path: scene_path.to_path_buf(),
             mesh_package_roots: mesh_roots,
-            world_seed,
-            base_link,
-            base_reference_rotation,
-            left_wheel,
-            right_wheel,
-            kiwi_wheels,
-            shoulder_pan_link,
-            actuated_joint_count,
+            world_seed: scene.world_seed,
+            base_link: scene.base_link,
+            base_reference_rotation: scene.base_reference_rotation,
+            left_wheel: scene.left_wheel,
+            right_wheel: scene.right_wheel,
+            kiwi_wheels: scene.kiwi_wheels,
+            shoulder_pan_link: scene.shoulder_pan_link,
+            actuated_joint_count: scene.actuated_joint_count,
             sim_time: SimTime::default(),
             dt: SimDuration::from_hertz(Hertz::new(60.0)),
             deformable_solver_config: DeformableSolverConfig::default(),
-            render_joint_projections,
+            render_joint_projections: scene.render_joint_projections,
             pending_link_wrenches: Vec::new(),
+            reset_source,
         };
         sim.backend
             .sync_from_ecs(&mut sim.world, sim.physics_world)
             .map_err(|error| asset_physics_error(scene_path, error))?;
         Ok(sim)
+    }
+
+    /// Returns the scene to the state construction left it in, at time zero.
+    ///
+    /// The scene is spawned again from the bundle parsed at construction (its
+    /// URDFs and meshes are read again, unless they came from memory) into a
+    /// fresh ECS world, and the physics world is emptied and rebuilt; convex
+    /// hulls the backend already built are reused. Stepping afterwards gives
+    /// bit-identical results to a newly constructed scene. The fixed step and
+    /// deformable solver settings are kept; every other change since
+    /// construction, including through [`Self::world_mut`], is undone.
+    pub fn reset(&mut self) -> Result<(), AssetError> {
+        let scene = Self::spawn_scene(&self.scene_path, &self.reset_source)?;
+        self.world = scene.world;
+        self.world_seed = scene.world_seed;
+        self.base_link = scene.base_link;
+        self.base_reference_rotation = scene.base_reference_rotation;
+        self.left_wheel = scene.left_wheel;
+        self.right_wheel = scene.right_wheel;
+        self.kiwi_wheels = scene.kiwi_wheels;
+        self.shoulder_pan_link = scene.shoulder_pan_link;
+        self.actuated_joint_count = scene.actuated_joint_count;
+        self.render_joint_projections = scene.render_joint_projections;
+        self.sim_time = SimTime::default();
+        self.pending_link_wrenches.clear();
+        self.backend
+            .reset_world(self.physics_world)
+            .map_err(|error| asset_physics_error(&self.scene_path, error))?;
+        self.backend
+            .sync_from_ecs(&mut self.world, self.physics_world)
+            .map_err(|error| asset_physics_error(&self.scene_path, error))
     }
 
     /// Built-in SO-101 scene path.
@@ -569,9 +717,28 @@ impl UrdfSceneSim {
         unitree_go2_scene_path()
     }
 
-    /// Vendored official Unitree Go2 dynamic multibody scene path.
+    /// Vendored official Unitree Go2 dynamic multibody scene path: the URDF's
+    /// fixed links fused into their parents and its declared masses, as
+    /// [`Self::unitree_go2_fused_scene_path`].
     pub fn unitree_go2_dynamic_scene_path() -> PathBuf {
         unitree_go2_dynamic_scene_path()
+    }
+
+    /// The Go2 as the dynamic scene first loaded it, for controllers tuned on
+    /// it: the URDF's fixed links (feet, lower-calf bumpers, head) are free
+    /// bodies and links without an inertial weigh 1 kg, so the robot stands
+    /// on its calves. New work should use [`Self::unitree_go2_dynamic_scene_path`].
+    pub fn unitree_go2_legacy_scene_path() -> PathBuf {
+        unitree_go2_legacy_scene_path()
+    }
+
+    /// Vendored Unitree Go2 multibody scene whose fixed URDF children (feet,
+    /// lower-calf bumpers, head) are fused into the links they are fixed to,
+    /// as MuJoCo's URDF importer does, and whose links carry the URDF's
+    /// declared masses. The dynamic scene leaves those children as separate
+    /// free bodies, so a Go2 there stands on its calves.
+    pub fn unitree_go2_fused_scene_path() -> PathBuf {
+        unitree_go2_fused_scene_path()
     }
 
     /// Built-in official Unitree Go2 scene with a fixed sloped terrain patch.
@@ -1095,7 +1262,10 @@ impl UrdfSceneSim {
     /// Switches a named rigid body between kinematic following and dynamic simulation.
     ///
     /// Velocities are cleared on every transition so releasing a pose-followed
-    /// payload starts from rest. Returns false when the named entity is not a body.
+    /// payload starts from rest. While kinematic, the body does not register contact
+    /// with fixed or kinematic ones, the sensors of
+    /// [`Self::add_named_child_box_sensor`] included. Returns false when the named
+    /// entity is not a body.
     pub fn set_named_body_kinematic(&mut self, name: &str, kinematic: bool) -> bool {
         let Some(entity) = find_entity_by_name(&self.world, name) else {
             return false;
@@ -1129,6 +1299,30 @@ impl UrdfSceneSim {
         &self,
     ) -> Result<&[rne_physics::ContactEvent], rne_physics::PhysicsError> {
         self.backend.contacts(self.physics_world)
+    }
+
+    /// Casts one ray against every non-sensor collider at its current pose.
+    ///
+    /// Hits are ordered by distance, following
+    /// [`rne_physics::PhysicsBackend::raycast`]. No simulation step is taken.
+    pub fn physics_raycast(
+        &self,
+        query: rne_physics::RaycastQuery,
+    ) -> Result<Vec<rne_physics::RaycastHit>, rne_physics::PhysicsError> {
+        self.backend.raycast(self.physics_world, query)
+    }
+
+    /// Returns every load-bearing contact point solved in the latest physics step.
+    ///
+    /// Samples follow [`rne_physics::ContactPointSample`]: canonically ordered
+    /// entities, world-frame points, unit normals pointing from A to B and the
+    /// step-averaged normal force. Use these, rather than
+    /// [`Self::physics_contact_events`], when the force direction matters. No
+    /// simulation step is taken.
+    pub fn physics_contact_points(
+        &self,
+    ) -> Result<&[rne_physics::ContactPointSample], rne_physics::PhysicsError> {
+        self.backend.contact_points(self.physics_world)
     }
 
     /// Returns signed solver-manifold separation evidence, including zero-impulse pairs.
@@ -1382,7 +1576,8 @@ impl UrdfSceneSim {
     /// Updates both the backend-neutral component and the live backend
     /// collider (colliders materialize at scene load). Returns true only when
     /// the live collider was reached, so a false return means the physics
-    /// did not change.
+    /// did not change. A link fused into its parent body sets that body's
+    /// collider, which all its parts share.
     pub fn set_named_collider_friction(&mut self, name: &str, friction: f64) -> bool {
         if !friction.is_finite() || friction < 0.0 {
             return false;
@@ -1390,12 +1585,66 @@ impl UrdfSceneSim {
         let Some(entity) = find_entity_by_name(&self.world, name) else {
             return false;
         };
+        // A link fused into its parent body sets the friction of the collider
+        // it joined, which it shares with that body's other parts.
+        let entity = collider_owner(&self.world, entity);
         let Some(mut collider) = self.world.get_mut::<Collider>(entity) else {
             return false;
         };
         collider.material.friction = friction as f32;
         self.backend
             .set_collider_friction(self.physics_world, entity, friction as f32)
+    }
+
+    /// Sets how soft the scene's contacts are: the natural frequency (Hz) and
+    /// damping ratio of the backend's contact regularization springs (the
+    /// Rapier backend defaults to 30 Hz and 5; lower frequencies give softer,
+    /// more MuJoCo-like contacts). Kept across [`Self::reset`]. Returns false,
+    /// changing nothing, when a value is not finite and positive.
+    pub fn set_contact_softness(&mut self, natural_frequency_hz: f64, damping_ratio: f64) -> bool {
+        self.backend
+            .set_contact_softness(self.physics_world, natural_frequency_hz, damping_ratio)
+    }
+
+    /// Sets the joints of the named child links to positions (radians for a
+    /// revolute joint, metres for a prismatic one) and brings the articulation
+    /// to rest, its base keeping its pose, as
+    /// [`rne_physics_rapier::RapierBackend::set_multibody_joint_positions`].
+    /// The ECS follows at once. Returns false, changing nothing, when a name
+    /// has no single-DoF articulated joint or a position is not finite.
+    pub fn set_joint_positions(&mut self, positions: &[(&str, f64)]) -> bool {
+        let mut entities = Vec::with_capacity(positions.len());
+        for &(name, position) in positions {
+            let Some(entity) = find_link_by_name(&self.world, name) else {
+                return false;
+            };
+            entities.push((entity, position));
+        }
+        if !self
+            .backend
+            .set_multibody_joint_positions(self.physics_world, &entities)
+        {
+            return false;
+        }
+        self.backend
+            .sync_to_ecs(&mut self.world, self.physics_world)
+            .is_ok()
+    }
+
+    /// Sets the constraint solver's inner passes per solver iteration, as
+    /// [`rne_physics_rapier::RapierBackend::set_inner_solver_passes`]: more
+    /// constraint passes without more multibody updates. Kept across
+    /// [`Self::reset`]. Returns false, changing nothing, for zero.
+    pub fn set_inner_solver_passes(&mut self, passes: usize) -> bool {
+        self.backend
+            .set_inner_solver_passes(self.physics_world, passes)
+    }
+
+    /// The contact natural frequency (Hz) and damping ratio in effect.
+    pub fn contact_softness(&self) -> (f64, f64) {
+        self.backend
+            .contact_softness(self.physics_world)
+            .expect("the scene's physics world exists")
     }
 
     /// Queues a world-frame external wrench on a named link for the next step.
@@ -2246,11 +2495,16 @@ impl UrdfSceneSim {
     ///
     /// This is intended for deterministic foot-contact observations. It returns
     /// zero when the link is absent, has no contact, or contacts have not yet
-    /// been produced by a physics step.
+    /// been produced by a physics step. A link fused into its parent body
+    /// (`fuse_fixed_children`) reports that body's contacts.
     pub fn link_contact_impulse_ns(&self, link_name: &str) -> f64 {
         let Some(link) = find_link_by_name(&self.world, link_name) else {
             return 0.0;
         };
+        // A link fused into its parent body (`fuse_fixed_children`) has no
+        // body or collider of its own: it reports the contacts of the body it
+        // joined.
+        let link = collider_owner(&self.world, link);
         self.backend
             .contacts(self.physics_world)
             .map(|contacts| {
@@ -2299,13 +2553,31 @@ impl UrdfSceneSim {
     }
 
     fn step_physics_with_delta(&mut self, delta: SimDuration) {
+        self.step_physics_synced(delta, false);
+    }
+
+    /// Steps physics after synchronizing joint actuation only (see
+    /// `RapierBackend::sync_joint_actuation_from_ecs`). Callers must have
+    /// changed nothing else in the ECS since the last full step, and every
+    /// dynamic body must be physics-owned or fixed.
+    pub(crate) fn step_physics_actuated(&mut self, delta: SimDuration) {
+        self.step_physics_synced(delta, true);
+    }
+
+    fn step_physics_synced(&mut self, delta: SimDuration, actuation_only: bool) {
         // Expanded from `rne_physics_rapier::step_physics` so queued wrenches
         // land between the synchronization that creates the bodies and the
         // step that consumes the forces. Rapier clears them afterwards, so a
         // wrench affects exactly one step.
-        self.backend
-            .sync_from_ecs(&mut self.world, self.physics_world)
-            .expect("urdf scene physics sync");
+        if actuation_only {
+            self.backend
+                .sync_joint_actuation_from_ecs(&mut self.world, self.physics_world)
+                .expect("urdf scene actuation sync");
+        } else {
+            self.backend
+                .sync_from_ecs(&mut self.world, self.physics_world)
+                .expect("urdf scene physics sync");
+        }
         for wrench in self.pending_link_wrenches.drain(..) {
             self.backend
                 .apply_external_body_wrench(self.physics_world, wrench)
@@ -2338,6 +2610,22 @@ fn asset_physics_error(path: &Path, error: rne_physics::PhysicsError) -> AssetEr
         path: path.display().to_string(),
         message: error.to_string(),
     }
+}
+
+/// `entity`, or, when it carries neither a body nor a collider (a URDF link
+/// fused into its parent body), its nearest ancestor with a collider.
+fn collider_owner(world: &World, entity: Entity) -> Entity {
+    if world.get::<RigidBody>(entity).is_some() {
+        return entity;
+    }
+    let mut current = entity;
+    while world.get::<Collider>(current).is_none() {
+        match world.get::<Parent>(current) {
+            Some(parent) => current = parent.0,
+            None => return entity,
+        }
+    }
+    current
 }
 
 fn find_link_by_name(world: &World, name: &str) -> Option<Entity> {
@@ -2436,9 +2724,27 @@ pub fn unitree_go2_scene_path() -> PathBuf {
     assets_scene_path("unitree_go2.rne.scene.toml")
 }
 
-/// Vendored official Unitree Go2 dynamic multibody scene path.
+/// Vendored official Unitree Go2 dynamic multibody scene path; see
+/// [`UrdfSceneSim::unitree_go2_dynamic_scene_path`].
 pub fn unitree_go2_dynamic_scene_path() -> PathBuf {
     assets_scene_path("unitree_go2_dynamic.rne.scene.toml")
+}
+
+/// The legacy Go2 scene; see [`UrdfSceneSim::unitree_go2_legacy_scene_path`].
+pub fn unitree_go2_legacy_scene_path() -> PathBuf {
+    assets_scene_path("unitree_go2_legacy.rne.scene.toml")
+}
+
+/// The terrain scene with the legacy Go2; see
+/// [`UrdfSceneSim::unitree_go2_legacy_scene_path`].
+pub fn unitree_go2_terrain_legacy_scene_path() -> PathBuf {
+    assets_scene_path("unitree_go2_terrain_legacy.rne.scene.toml")
+}
+
+/// Vendored Unitree Go2 scene with fused fixed children and declared masses;
+/// see [`UrdfSceneSim::unitree_go2_fused_scene_path`].
+pub fn unitree_go2_fused_scene_path() -> PathBuf {
+    assets_scene_path("unitree_go2_fused.rne.scene.toml")
 }
 
 /// Built-in official Unitree Go2 scene with a fixed sloped terrain patch.
@@ -2881,6 +3187,41 @@ mod tests {
             "settled wheel should report ground-contact impulse, got {left_impulse_ns} N·s"
         );
         assert_eq!(sim.link_contact_impulse_ns("missing_foot"), 0.0);
+    }
+
+    #[test]
+    fn contact_points_push_dynamic_bodies_up_off_the_ground_in_world_frame() {
+        let mut sim =
+            UrdfSceneSim::from_scene_path(&quadruped_scene_path()).expect("spawn quadruped");
+        sim.configure_position_motors(1200.0, 70.0, 40.0);
+        for _ in 0..90 {
+            sim.step_joint_position_targets(&[]);
+        }
+        let ground = find_entity_by_name(&sim.world, "ground").expect("ground");
+        let mut support_n = rne_math::Vec3::ZERO;
+        for sample in sim.physics_contact_points().expect("contact points") {
+            assert!((sample.normal_a_to_b.length() - 1.0).abs() < 1.0e-6);
+            if sample.entity_a == ground {
+                support_n += sample.normal_a_to_b * sample.normal_force_n;
+            } else if sample.entity_b == ground {
+                support_n -= sample.normal_a_to_b * sample.normal_force_n;
+            }
+        }
+        // A ray dropped from above the standing robot stops on it or the floor.
+        let hits = sim
+            .physics_raycast(rne_physics::RaycastQuery::downward(
+                rne_math::Vec3::new(0.0, 3.0, 0.0),
+                10.0,
+            ))
+            .expect("raycast");
+        assert!(!hits.is_empty());
+        assert!(hits
+            .windows(2)
+            .all(|pair| pair[0].distance_m <= pair[1].distance_m));
+        let (_, mass_kg) = sim.dynamic_center_of_mass_m().expect("dynamic mass");
+        // The standing robot is held up by world +Y forces close to its weight.
+        assert!(support_n.y > 0.5 * mass_kg * 9.81, "support {support_n:?}");
+        assert!(support_n.x.abs() + support_n.z.abs() < 0.2 * support_n.y);
     }
 
     #[test]

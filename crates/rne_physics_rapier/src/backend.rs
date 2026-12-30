@@ -28,15 +28,19 @@ use rne_physics::{
     Collider, CommandedKinematicPose, CompoundCollider, ContactEvent, ContactPointSample,
     ConvexCollider, ExternalBodyWrench, FixedJointDesc, GravityScale, JointActuation,
     JointEffortMeasurement, JointMotor, JointMotorGainModel, JointPassiveDynamics, JointState,
-    MultibodyLink, PhysicsBackend, PhysicsBackendManifest, PhysicsBackendRepeatability,
-    PhysicsCapability, PhysicsError, PhysicsOwnedPose, PhysicsWorldDesc, PhysicsWorldId,
-    PrismaticJointDesc, RaycastHit, RaycastQuery, RevoluteJointDesc, RigidBody, RigidBodyInertia,
-    RigidBodyType, SelfCollisionExclusion,
+    MultibodyLink, ParentCollisionExclusion, PhysicsBackend, PhysicsBackendManifest,
+    PhysicsBackendRepeatability, PhysicsCapability, PhysicsError, PhysicsOwnedPose,
+    PhysicsWorldDesc, PhysicsWorldId, PrismaticJointDesc, RaycastHit, RaycastQuery,
+    RevoluteJointDesc, RigidBody, RigidBodyInertia, RigidBodyType, SelfCollisionExclusion,
 };
 #[cfg(feature = "position-motor-diagnostics")]
 use rne_physics::{JointPositionMotorDiagnostics, PositionMotorDiagnosticInterval};
-use rne_world::{world_transform_of, Transform3};
+use rne_world::{Transform3, WorldTransformCache};
 use std::collections::HashMap;
+
+/// Per-step lookup maps keyed by entities and Rapier handles.
+type FastMap<K, V> = HashMap<K, V, rne_core::FxBuildHasher>;
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 const CAPABILITIES: &[PhysicsCapability] = &[
     PhysicsCapability::RigidBody,
@@ -52,8 +56,50 @@ const CAPABILITIES: &[PhysicsCapability] = &[
 
 /// Rapier-backed physics simulation.
 pub struct RapierBackend {
-    worlds: HashMap<PhysicsWorldId, RapierWorldState>,
+    worlds: FastMap<PhysicsWorldId, RapierWorldState>,
     next_world_id: u32,
+    /// Convex hulls this backend built, reused for identical vertex lists.
+    convex_hulls: ConvexHullCache,
+}
+
+/// Convex hulls keyed by their exact input vertices.
+///
+/// Building a hull from a scanned mesh's vertices costs as much as many
+/// physics steps, and a world rebuilt from the same scene (an episode reset)
+/// asks for the same hulls again. Hull construction is deterministic, so a hit
+/// returns the shape a rebuild would produce; a hit requires bitwise-equal
+/// vertices, not just an equal hash.
+#[derive(Default)]
+struct ConvexHullCache {
+    by_hash: HashMap<u64, Vec<(Vec<Vec3>, SharedShape)>>,
+}
+
+impl ConvexHullCache {
+    fn hull(&mut self, convex: &ConvexCollider) -> Option<SharedShape> {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        convex.vertices_m.len().hash(&mut hasher);
+        for vertex in &convex.vertices_m {
+            vertex.to_array().map(f64::to_bits).hash(&mut hasher);
+        }
+        let bits = |vertices: &[Vec3]| {
+            vertices
+                .iter()
+                .map(|v| v.to_array().map(f64::to_bits))
+                .collect::<Vec<_>>()
+        };
+        let entries = self.by_hash.entry(hasher.finish()).or_default();
+        let wanted = bits(&convex.vertices_m);
+        if let Some((_, shape)) = entries
+            .iter()
+            .find(|(vertices, _)| bits(vertices) == wanted)
+        {
+            return Some(shape.clone());
+        }
+        let shape = convex_shape(convex)?;
+        entries.push((convex.vertices_m.clone(), shape.clone()));
+        Some(shape)
+    }
 }
 
 impl std::fmt::Debug for RapierBackend {
@@ -68,6 +114,7 @@ impl std::fmt::Debug for RapierBackend {
 }
 
 struct RapierWorldState {
+    desc: PhysicsWorldDesc,
     gravity: Vector3<f32>,
     integration_parameters: IntegrationParameters,
     physics_pipeline: PhysicsPipeline,
@@ -79,27 +126,37 @@ struct RapierWorldState {
     impulse_joints: ImpulseJointSet,
     multibody_joints: MultibodyJointSet,
     ccd_solver: CCDSolver,
-    query_pipeline: QueryPipeline,
-    entity_to_body: HashMap<Entity, RigidBodyHandle>,
-    body_to_entity: HashMap<RigidBodyHandle, Entity>,
-    entity_to_collider: HashMap<Entity, ColliderHandle>,
-    collider_to_entity: HashMap<ColliderHandle, Entity>,
+    query_pipeline: LazyQueryPipeline,
+    entity_to_body: FastMap<Entity, RigidBodyHandle>,
+    body_to_entity: FastMap<RigidBodyHandle, Entity>,
+    entity_to_collider: FastMap<Entity, ColliderHandle>,
+    collider_to_entity: FastMap<ColliderHandle, Entity>,
     /// Exact generational owner tokens; only keyed lookups affect pair filtering.
-    collider_owners: HashMap<ColliderHandle, Entity>,
-    entity_to_joint: HashMap<Entity, ImpulseJointHandle>,
-    entity_to_multibody_joint: HashMap<Entity, MultibodyJointHandle>,
+    collider_owners: FastMap<ColliderHandle, Entity>,
+    entity_to_joint: FastMap<Entity, ImpulseJointHandle>,
+    entity_to_multibody_joint: FastMap<Entity, MultibodyJointHandle>,
+    /// Bodies in entity order, rebuilt after a body is added.
+    sorted_bodies: Option<Vec<(Entity, RigidBodyHandle)>>,
+    /// The bodies and colliders the last full synchronization fetched
+    /// mutably, in order. Rapier marks what it hands out mutably as modified,
+    /// which steers its next step, so an actuation-only synchronization
+    /// fetches the same ones in the same order.
+    sync_touches: Vec<(RigidBodyHandle, Option<ColliderHandle>)>,
+    /// Entities with an impulse or multibody joint, sorted, rebuilt after a
+    /// joint is added or removed.
+    sorted_joint_entities: Option<Vec<Entity>>,
     /// Welds on articulated links: a [`FixedJointDesc`] on an entity whose own
     /// articulation joint is revolute or prismatic becomes an extra impulse joint,
     /// closing a loop, while the articulation joint keeps its coordinate.
-    entity_to_attachment: HashMap<Entity, ImpulseJointHandle>,
+    entity_to_attachment: FastMap<Entity, ImpulseJointHandle>,
     contacts: Vec<ContactEvent>,
     contact_points: Vec<ContactPointSample>,
     /// Bodies carrying a one-step disturbance force, cleared after the next step.
     impulse_forced: Vec<RigidBodyHandle>,
     /// Native force/torque increments accepted for the upcoming step.
-    pending_joint_efforts: HashMap<Entity, JointEffortMeasurement>,
+    pending_joint_efforts: FastMap<Entity, JointEffortMeasurement>,
     /// Native force/torque increments retained from the completed step.
-    completed_joint_efforts: HashMap<Entity, JointEffortMeasurement>,
+    completed_joint_efforts: FastMap<Entity, JointEffortMeasurement>,
     #[cfg(feature = "position-motor-diagnostics")]
     position_motor_diagnostics_enabled: bool,
     #[cfg(feature = "position-motor-diagnostics")]
@@ -109,7 +166,7 @@ struct RapierWorldState {
     #[cfg(feature = "position-motor-diagnostics")]
     pending_position_motor_diagnostics: Vec<PositionMotorDiagnosticTarget>,
     #[cfg(feature = "position-motor-diagnostics")]
-    completed_position_motor_diagnostics: HashMap<Entity, JointPositionMotorDiagnostics>,
+    completed_position_motor_diagnostics: FastMap<Entity, JointPositionMotorDiagnostics>,
 }
 
 #[cfg(feature = "position-motor-diagnostics")]
@@ -123,8 +180,105 @@ struct PositionMotorDiagnosticTarget {
     effort_ceiling: Option<f64>,
 }
 
+/// Raycast acceleration structure, rebuilt only when a query needs it.
+///
+/// Rapier's dynamics never read it (CCD keeps its own), but rebuilding it
+/// computes every collider's bounding box, which for a convex hull scans all of
+/// its vertices. Stepping and synchronization only mark it stale; the next
+/// raycast rebuilds it from the current colliders, exactly as an eager rebuild
+/// after the last change would have.
+///
+/// An up-to-date pipeline sits in a [`OnceLock`], so raycasts from several
+/// threads (a LiDAR scan split across workers) read it with one atomic load and
+/// no shared writes. Marking it stale needs `&mut`, so it simply moves the
+/// pipeline aside; the next rebuild updates that same pipeline.
+#[derive(Default)]
+struct LazyQueryPipeline {
+    /// The pipeline, when it matches the current colliders.
+    ready: OnceLock<QueryPipeline>,
+    /// The previous pipeline, waiting to be updated by the next raycast.
+    stale: Mutex<Option<QueryPipeline>>,
+}
+
+impl LazyQueryPipeline {
+    fn mark_stale(&mut self) {
+        if let Some(pipeline) = self.ready.take() {
+            *self.stale.get_mut().unwrap_or_else(PoisonError::into_inner) = Some(pipeline);
+        }
+    }
+
+    /// The pipeline for the current colliders, rebuilding it first if stale.
+    fn current(&self, colliders: &ColliderSet) -> &QueryPipeline {
+        self.ready.get_or_init(|| {
+            let mut pipeline = self
+                .stale
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+                .unwrap_or_default();
+            pipeline.update(colliders);
+            pipeline
+        })
+    }
+}
+
+/// A world as [`PhysicsBackend::create_world`] makes it.
+#[cfg_attr(not(feature = "position-motor-diagnostics"), allow(unused_variables))]
+fn new_world_state(id: PhysicsWorldId, desc: PhysicsWorldDesc) -> RapierWorldState {
+    RapierWorldState {
+        desc,
+        gravity: vec3_to_rapier(desc.gravity_m_s2),
+        // A higher solver-iteration count (set per world) keeps stiff articulated
+        // chains — e.g. the lift robot's multi-link arm — stable instead of swinging
+        // chaotically; `0` keeps Rapier's default so existing robots are unchanged.
+        integration_parameters: match std::num::NonZeroUsize::new(desc.solver_iterations) {
+            Some(iterations) => IntegrationParameters {
+                num_solver_iterations: iterations,
+                ..IntegrationParameters::default()
+            },
+            None => IntegrationParameters::default(),
+        },
+        physics_pipeline: PhysicsPipeline::new(),
+        island_manager: IslandManager::new(),
+        broad_phase: BroadPhaseMultiSap::new(),
+        narrow_phase: NarrowPhase::new(),
+        bodies: RigidBodySet::new(),
+        colliders: ColliderSet::new(),
+        impulse_joints: ImpulseJointSet::new(),
+        multibody_joints: MultibodyJointSet::new(),
+        ccd_solver: CCDSolver::new(),
+        query_pipeline: LazyQueryPipeline::default(),
+        entity_to_body: FastMap::default(),
+        body_to_entity: FastMap::default(),
+        entity_to_collider: FastMap::default(),
+        collider_to_entity: FastMap::default(),
+        collider_owners: FastMap::default(),
+        entity_to_joint: FastMap::default(),
+        entity_to_multibody_joint: FastMap::default(),
+        sorted_bodies: None,
+        sync_touches: Vec::new(),
+        sorted_joint_entities: None,
+        entity_to_attachment: FastMap::default(),
+        contacts: Vec::new(),
+        contact_points: Vec::new(),
+        impulse_forced: Vec::new(),
+        pending_joint_efforts: FastMap::default(),
+        completed_joint_efforts: FastMap::default(),
+        #[cfg(feature = "position-motor-diagnostics")]
+        position_motor_diagnostics_enabled: false,
+        #[cfg(feature = "position-motor-diagnostics")]
+        position_motor_diagnostics_world_id: id,
+        #[cfg(feature = "position-motor-diagnostics")]
+        published_position_motor_diagnostics: Vec::new(),
+        #[cfg(feature = "position-motor-diagnostics")]
+        pending_position_motor_diagnostics: Vec::new(),
+        #[cfg(feature = "position-motor-diagnostics")]
+        completed_position_motor_diagnostics: FastMap::default(),
+    }
+}
+
 struct OwnerCollisionHooks<'a> {
-    owners: &'a HashMap<ColliderHandle, Entity>,
+    owners: &'a FastMap<ColliderHandle, Entity>,
 }
 
 impl OwnerCollisionHooks<'_> {
@@ -188,7 +342,7 @@ fn advance_rapier_pipeline(state: &mut RapierWorldState) {
         &mut state.impulse_joints,
         &mut state.multibody_joints,
         &mut state.ccd_solver,
-        Some(&mut state.query_pipeline),
+        None,
         hooks,
         &(),
     );
@@ -198,9 +352,145 @@ impl RapierBackend {
     /// Creates a new Rapier backend with default capabilities.
     pub fn new() -> Self {
         Self {
-            worlds: HashMap::new(),
+            worlds: FastMap::default(),
             next_world_id: 0,
+            convex_hulls: ConvexHullCache::default(),
         }
+    }
+
+    /// Pushes only joint actuation, motor targets and passive joint dynamics
+    /// from the ECS: the part of [`PhysicsBackend::sync_from_ecs`] that changes
+    /// from step to step while a controller drives an articulated robot.
+    ///
+    /// It gives the same result as the full synchronization when, since the
+    /// last full one, nothing in the ECS changed but joint actuation and motor
+    /// targets and what [`PhysicsBackend::sync_to_ecs`] wrote back, and every
+    /// dynamic body carries [`PhysicsOwnedPose`]: the full synchronization
+    /// would then create, remove and move nothing. It fetches the same bodies
+    /// and colliders mutably, in the same order, because Rapier treats what it
+    /// hands out mutably as modified. It creates and validates nothing.
+    pub fn sync_joint_actuation_from_ecs(
+        &mut self,
+        world: &mut World,
+        physics_world: PhysicsWorldId,
+    ) -> Result<(), PhysicsError> {
+        let state = self
+            .worlds
+            .get_mut(&physics_world)
+            .ok_or(PhysicsError::WorldNotFound)?;
+        for index in 0..state.sync_touches.len() {
+            let (body, collider) = state.sync_touches[index];
+            state.bodies.get_mut(body);
+            if let Some(collider) = collider {
+                state.colliders.get_mut(collider);
+            }
+        }
+        // `apply_joint_motors` walks its entity list for armature, direct
+        // efforts and Coulomb friction only; every other entity is skipped.
+        let entities = sorted_entities_with_joint_dynamics(world);
+        let mut transforms = WorldTransformCache::new();
+        apply_joint_motors(world, state, &entities, &mut transforms)?;
+        #[cfg(feature = "position-motor-diagnostics")]
+        sync_position_motor_diagnostic_targets(world, state);
+        state.query_pipeline.mark_stale();
+        Ok(())
+    }
+
+    /// Empties a world back to the state [`PhysicsBackend::create_world`]
+    /// gave it, keeping its id and description.
+    ///
+    /// The next [`PhysicsBackend::sync_from_ecs`] then builds every body,
+    /// collider and joint afresh, exactly as in a new world; convex hulls this
+    /// backend already built for the same vertices are reused. Use it to reset
+    /// an episode without rebuilding the backend.
+    pub fn reset_world(&mut self, id: PhysicsWorldId) -> Result<(), PhysicsError> {
+        let old = &self.world(id)?.integration_parameters;
+        let softness = (old.contact_natural_frequency, old.contact_damping_ratio);
+        let pgs_iterations = old.num_internal_pgs_iterations;
+        let desc = self.world(id)?.desc;
+        let mut state = new_world_state(id, desc);
+        // Contact softness and the inner iterations are world settings, like
+        // the solver iterations.
+        (
+            state.integration_parameters.contact_natural_frequency,
+            state.integration_parameters.contact_damping_ratio,
+        ) = softness;
+        state.integration_parameters.num_internal_pgs_iterations = pgs_iterations;
+        self.worlds.insert(id, state);
+        Ok(())
+    }
+
+    /// Sets how soft one world's contacts are: the natural frequency (Hz) and
+    /// damping ratio of the springs that Rapier's solver uses to regularize
+    /// contact constraints (Rapier's defaults are 30 Hz and 5).
+    ///
+    /// A lower frequency lets bodies sink further into each other and push
+    /// back more gently, closer to MuJoCo's soft contacts. The setting
+    /// survives [`Self::reset_world`]. Returns false when the world does not
+    /// exist or a value is not finite and positive, leaving the world unchanged.
+    pub fn set_contact_softness(
+        &mut self,
+        physics_world: PhysicsWorldId,
+        natural_frequency_hz: f64,
+        damping_ratio: f64,
+    ) -> bool {
+        // The solver stores single precision; reject what it cannot hold.
+        let valid = |value: f64| (value as f32).is_finite() && value as f32 > 0.0;
+        if !valid(natural_frequency_hz) || !valid(damping_ratio) {
+            return false;
+        }
+        let Ok(state) = self.world_mut(physics_world) else {
+            return false;
+        };
+        state.integration_parameters.contact_natural_frequency = natural_frequency_hz as f32;
+        state.integration_parameters.contact_damping_ratio = damping_ratio as f32;
+        true
+    }
+
+    /// Sets how many projected Gauss-Seidel passes Rapier's constraint solver
+    /// makes within each of its solver iterations (Rapier's default is 1).
+    ///
+    /// Rapier splits each step into one substep per solver iteration and
+    /// rebuilds every multibody's mass matrix in each, so solver iterations
+    /// cost a full multibody update apiece. Inner passes only re-solve the
+    /// constraints: one solver iteration with four inner passes updates the
+    /// multibodies once per step. The setting survives [`Self::reset_world`].
+    /// Returns false, changing nothing, when the world does not exist or
+    /// `passes` is zero.
+    pub fn set_inner_solver_passes(
+        &mut self,
+        physics_world: PhysicsWorldId,
+        passes: usize,
+    ) -> bool {
+        if passes == 0 {
+            return false;
+        }
+        let Ok(state) = self.world_mut(physics_world) else {
+            return false;
+        };
+        state.integration_parameters.num_internal_pgs_iterations = passes;
+        true
+    }
+
+    /// The inner constraint-solver passes per solver iteration of a world, as
+    /// [`Self::set_inner_solver_passes`] set them.
+    pub fn inner_solver_passes(&self, physics_world: PhysicsWorldId) -> Option<usize> {
+        Some(
+            self.worlds
+                .get(&physics_world)?
+                .integration_parameters
+                .num_internal_pgs_iterations,
+        )
+    }
+
+    /// The contact natural frequency (Hz) and damping ratio of a world, as
+    /// [`Self::set_contact_softness`] set them, rounded to single precision.
+    pub fn contact_softness(&self, physics_world: PhysicsWorldId) -> Option<(f64, f64)> {
+        let parameters = &self.worlds.get(&physics_world)?.integration_parameters;
+        Some((
+            f64::from(parameters.contact_natural_frequency),
+            f64::from(parameters.contact_damping_ratio),
+        ))
     }
 
     /// Returns the versioned conformance manifest for this backend.
@@ -350,6 +640,74 @@ impl RapierBackend {
     ) -> Option<f64> {
         let state = self.worlds.get(&physics_world)?;
         multibody_joint_coordinate(state, entity).map(|(_, velocity)| velocity)
+    }
+
+    /// Reads the generalized position and velocity of an entity's single-DoF
+    /// multibody joint together, as [`Self::multibody_joint_position`] and
+    /// [`Self::multibody_joint_velocity`] would, decoding the joint once.
+    pub fn multibody_joint_state(
+        &self,
+        physics_world: PhysicsWorldId,
+        entity: Entity,
+    ) -> Option<(f64, f64)> {
+        let state = self.worlds.get(&physics_world)?;
+        multibody_joint_coordinate(state, entity)
+    }
+
+    /// Sets single-DoF multibody joints to generalized positions (radians for
+    /// a revolute joint, metres for a prismatic one), for example to start a
+    /// robot in a pose rather than settle it into one. Every multibody that
+    /// owns one of the joints comes to rest: all its generalized velocities
+    /// become zero, its root keeps its pose and its links follow by forward
+    /// kinematics. Joints not listed keep their positions.
+    ///
+    /// Returns false, changing nothing, when the world does not exist, an
+    /// entity has no single-DoF multibody joint or a position is not finite.
+    pub fn set_multibody_joint_positions(
+        &mut self,
+        physics_world: PhysicsWorldId,
+        positions: &[(Entity, f64)],
+    ) -> bool {
+        let Some(state) = self.worlds.get_mut(&physics_world) else {
+            return false;
+        };
+        let mut moves = Vec::with_capacity(positions.len());
+        for &(entity, target) in positions {
+            let Some(&handle) = state.entity_to_multibody_joint.get(&entity) else {
+                return false;
+            };
+            let Some((current, _)) = multibody_joint_coordinate(state, entity) else {
+                return false;
+            };
+            if !target.is_finite() {
+                return false;
+            }
+            moves.push((handle, (target - current) as Real));
+        }
+        for (handle, displacement) in moves {
+            let Some((multibody, link_id)) = state.multibody_joints.get_mut(handle) else {
+                continue;
+            };
+            if let Some(link) = multibody.link_mut(link_id) {
+                link.joint.apply_displacement(&[displacement]);
+            }
+            // The root keeps its body's pose: before the first step the
+            // multibody has not yet taken the pose its root body spawned in.
+            multibody.forward_kinematics(&state.bodies, true);
+            multibody.generalized_velocity_mut().fill(0.0);
+            multibody.update_rigid_bodies(&mut state.bodies, true);
+            let links: Vec<RigidBodyHandle> = multibody
+                .links()
+                .map(|link| link.rigid_body_handle())
+                .collect();
+            for body in links {
+                if let Some(body) = state.bodies.get_mut(body) {
+                    body.set_linvel(Vector::zeros(), true);
+                    body.set_angvel(Vector::zeros(), true);
+                }
+            }
+        }
+        true
     }
 }
 
@@ -593,55 +951,7 @@ impl PhysicsBackend for RapierBackend {
         let id = PhysicsWorldId(self.next_world_id);
         self.next_world_id += 1;
 
-        self.worlds.insert(
-            id,
-            RapierWorldState {
-                gravity: vec3_to_rapier(desc.gravity_m_s2),
-                // A higher solver-iteration count (set per world) keeps stiff articulated
-                // chains — e.g. the lift robot's multi-link arm — stable instead of swinging
-                // chaotically; `0` keeps Rapier's default so existing robots are unchanged.
-                integration_parameters: match std::num::NonZeroUsize::new(desc.solver_iterations) {
-                    Some(iterations) => IntegrationParameters {
-                        num_solver_iterations: iterations,
-                        ..IntegrationParameters::default()
-                    },
-                    None => IntegrationParameters::default(),
-                },
-                physics_pipeline: PhysicsPipeline::new(),
-                island_manager: IslandManager::new(),
-                broad_phase: BroadPhaseMultiSap::new(),
-                narrow_phase: NarrowPhase::new(),
-                bodies: RigidBodySet::new(),
-                colliders: ColliderSet::new(),
-                impulse_joints: ImpulseJointSet::new(),
-                multibody_joints: MultibodyJointSet::new(),
-                ccd_solver: CCDSolver::new(),
-                query_pipeline: QueryPipeline::new(),
-                entity_to_body: HashMap::new(),
-                body_to_entity: HashMap::new(),
-                entity_to_collider: HashMap::new(),
-                collider_to_entity: HashMap::new(),
-                collider_owners: HashMap::new(),
-                entity_to_joint: HashMap::new(),
-                entity_to_multibody_joint: HashMap::new(),
-                entity_to_attachment: HashMap::new(),
-                contacts: Vec::new(),
-                contact_points: Vec::new(),
-                impulse_forced: Vec::new(),
-                pending_joint_efforts: HashMap::new(),
-                completed_joint_efforts: HashMap::new(),
-                #[cfg(feature = "position-motor-diagnostics")]
-                position_motor_diagnostics_enabled: false,
-                #[cfg(feature = "position-motor-diagnostics")]
-                position_motor_diagnostics_world_id: id,
-                #[cfg(feature = "position-motor-diagnostics")]
-                published_position_motor_diagnostics: Vec::new(),
-                #[cfg(feature = "position-motor-diagnostics")]
-                pending_position_motor_diagnostics: Vec::new(),
-                #[cfg(feature = "position-motor-diagnostics")]
-                completed_position_motor_diagnostics: HashMap::new(),
-            },
-        );
+        self.worlds.insert(id, new_world_state(id, desc));
 
         Ok(id)
     }
@@ -651,7 +961,11 @@ impl PhysicsBackend for RapierBackend {
         world: &mut World,
         physics_world: PhysicsWorldId,
     ) -> Result<(), PhysicsError> {
-        let state = self.world_mut(physics_world)?;
+        let hulls = &mut self.convex_hulls;
+        let state = self
+            .worlds
+            .get_mut(&physics_world)
+            .ok_or(PhysicsError::WorldNotFound)?;
         remove_stale_owned_colliders(world, state);
         #[cfg(feature = "position-motor-diagnostics")]
         if state.position_motor_diagnostics_enabled {
@@ -662,12 +976,18 @@ impl PhysicsBackend for RapierBackend {
 
         // Iterate in a stable entity order so Rapier handle assignment and the
         // resulting solver order are deterministic regardless of ECS archetype
-        // layout (see AGENTS.md determinism requirements).
-        for entity in sorted_entities(world) {
-            let transform = world_transform_of(world, entity);
+        // layout (see AGENTS.md determinism requirements). Synchronization
+        // spawns and despawns nothing, so one sorted list serves every pass.
+        let entities = sorted_entities(world);
+        // Nothing below writes a transform or parent, so each world transform
+        // is composed once for the whole pass.
+        let mut transforms = WorldTransformCache::new();
+        state.sync_touches.clear();
+        for &entity in &entities {
             let Some(rigid_body) = world.get::<RigidBody>(entity) else {
                 continue;
             };
+            let transform = transforms.get(world, entity);
             let collider = world.get::<Collider>(entity);
             if world.get::<CompoundCollider>(entity).is_some_and(|parts| {
                 collider.is_none()
@@ -682,13 +1002,19 @@ impl PhysicsBackend for RapierBackend {
             }) {
                 return Err(PhysicsError::InitializationFailed);
             }
+            // A new convex collider's hull is built once: validated here and
+            // handed to the collider below, or to `sync_entity_collider`.
+            let mut hull = None;
             if let Some(convex) = world.get::<ConvexCollider>(entity) {
-                if collider.is_none()
-                    || world.get::<CompoundCollider>(entity).is_some()
-                    || (!state.entity_to_collider.contains_key(&entity)
-                        && convex_shape(convex).is_none())
-                {
+                if collider.is_none() || world.get::<CompoundCollider>(entity).is_some() {
                     return Err(PhysicsError::InitializationFailed);
+                }
+                if !state.entity_to_collider.contains_key(&entity) {
+                    hull = Some(
+                        hulls
+                            .hull(convex)
+                            .ok_or(PhysicsError::InitializationFailed)?,
+                    );
                 }
             }
             if collider.is_none() && world.get::<MultibodyLink>(entity).is_none() {
@@ -707,6 +1033,8 @@ impl PhysicsBackend for RapierBackend {
                 let physics_owned = world.get::<PhysicsOwnedPose>(entity).is_some();
                 if let Some(body) = state.bodies.get_mut(body_handle) {
                     if !physics_owned {
+                        // A no-op unless the type changed since the last sync.
+                        body.set_body_type(body_type_to_rapier(rigid_body.body_type), true);
                         if rigid_body.body_type == RigidBodyType::Kinematic
                             && world.get::<CommandedKinematicPose>(entity).is_some()
                         {
@@ -727,7 +1055,9 @@ impl PhysicsBackend for RapierBackend {
                         }
                     }
                 }
-                sync_entity_collider(world, state, entity, body_handle, collider)?;
+                sync_entity_collider(world, state, entity, body_handle, collider, hull)?;
+                let touched = collider.and_then(|_| state.entity_to_collider.get(&entity).copied());
+                state.sync_touches.push((body_handle, touched));
                 sync_collider_owner(world, state, entity);
                 continue;
             }
@@ -774,24 +1104,28 @@ impl PhysicsBackend for RapierBackend {
 
             let body_handle = state.bodies.insert(builder.build());
             state.entity_to_body.insert(entity, body_handle);
+            state.sorted_bodies = None;
             state.body_to_entity.insert(body_handle, entity);
             if let Some(collider) = collider {
                 let collider_handle = state.colliders.insert_with_parent(
-                    collider_builder(world, entity, collider)?.build(),
+                    collider_builder(world, entity, collider, hull)?.build(),
                     body_handle,
                     &mut state.bodies,
                 );
                 state.entity_to_collider.insert(entity, collider_handle);
                 state.collider_to_entity.insert(collider_handle, entity);
             }
+            // The next full synchronization fetches this body and collider.
+            let touched = collider.and_then(|_| state.entity_to_collider.get(&entity).copied());
+            state.sync_touches.push((body_handle, touched));
             sync_collider_owner(world, state, entity);
         }
 
-        sync_joints_from_ecs(world, state)?;
-        apply_joint_motors(world, state)?;
+        sync_joints_from_ecs(world, state, &entities)?;
+        apply_joint_motors(world, state, &entities, &mut transforms)?;
         #[cfg(feature = "position-motor-diagnostics")]
         sync_position_motor_diagnostic_targets(world, state);
-        state.query_pipeline.update(&state.colliders);
+        state.query_pipeline.mark_stale();
 
         Ok(())
     }
@@ -820,7 +1154,7 @@ impl PhysicsBackend for RapierBackend {
             }
         }
 
-        state.query_pipeline.update(&state.colliders);
+        state.query_pipeline.mark_stale();
 
         for contact_pair in state.narrow_phase.contact_pairs() {
             if !contact_pair.has_any_active_contact {
@@ -953,106 +1287,35 @@ impl PhysicsBackend for RapierBackend {
         world: &mut World,
         physics_world: PhysicsWorldId,
     ) -> Result<(), PhysicsError> {
-        #[cfg(feature = "position-motor-diagnostics")]
         let state = self.world_mut(physics_world)?;
-        #[cfg(not(feature = "position-motor-diagnostics"))]
-        let state = self.world(physics_world)?;
 
         // Write back in a stable parent-before-child order (entities are created
         // root-first, so ascending id keeps a parent's transform fresh before a
         // child reads it for its local-frame conversion). This avoids the
         // order-dependent drift that HashMap iteration would introduce.
-        let mut bodies: Vec<(Entity, RigidBodyHandle)> = state
-            .entity_to_body
-            .iter()
-            .map(|(entity, handle)| (*entity, *handle))
-            .collect();
-        bodies.sort_unstable_by_key(|(entity, _)| *entity);
-
-        for (entity, body_handle) in bodies {
-            let Some(body) = state.bodies.get(body_handle) else {
-                continue;
-            };
-            if body.body_type() != rapier3d::prelude::RigidBodyType::Dynamic {
-                continue;
-            }
-
-            let world_tf = isometry_to_transform(body.position());
-            let parent_entity = world.get::<Parent>(entity).map(|parent| parent.0);
-            let local_tf = if let Some(parent_entity) = parent_entity {
-                let parent_world = world_transform_of(world, parent_entity);
-                world_to_local_transform(&parent_world, &world_tf)
-            } else {
-                world_tf
-            };
-            if let Some(mut transform) = world.get_mut::<Transform3>(entity) {
-                *transform = local_tf;
-            }
-            if let Some(mut rigid_body) = world.get_mut::<RigidBody>(entity) {
-                rigid_body.linear_velocity_m_s = vec3_from_rapier(*body.linvel());
-                rigid_body.angular_velocity_rad_s = vec3_from_rapier(*body.angvel());
-            }
-        }
-
-        let mut joint_entities = state
-            .entity_to_multibody_joint
-            .keys()
-            .chain(state.entity_to_joint.keys())
-            .copied()
-            .collect::<Vec<_>>();
-        joint_entities.sort_unstable();
-        joint_entities.dedup();
-        let joint_states = joint_entities
-            .into_iter()
-            .filter_map(|entity| {
-                // A weld on an articulated revolute or prismatic link leaves its
-                // coordinate measurable; only a joint that is fixed itself reports
-                // `Fixed`.
-                if world.get::<FixedJointDesc>(entity).is_some()
-                    && !has_articulated_coordinate(world, entity)
-                {
-                    return Some((entity, JointState::Fixed));
-                }
-                let (position, velocity) = multibody_joint_coordinate(state, entity)?;
-                if world.get::<RevoluteJointDesc>(entity).is_some() {
-                    Some((
-                        entity,
-                        JointState::Revolute {
-                            position_rad: position,
-                            velocity_rad_s: velocity,
-                        },
-                    ))
-                } else if world.get::<PrismaticJointDesc>(entity).is_some() {
-                    Some((
-                        entity,
-                        JointState::Prismatic {
-                            position_m: position,
-                            velocity_m_s: velocity,
-                        },
-                    ))
-                } else {
-                    None
-                }
-            })
-            .collect::<Vec<_>>();
-        for (entity, joint_state) in joint_states {
-            world.entity_mut(entity).insert(joint_state);
-        }
-        let mut measured_entities = state
-            .entity_to_multibody_joint
-            .keys()
-            .chain(state.entity_to_joint.keys())
-            .copied()
-            .collect::<Vec<_>>();
-        measured_entities.sort_unstable();
-        measured_entities.dedup();
-        for entity in measured_entities {
-            if let Some(measurement) = state.completed_joint_efforts.get(&entity).copied() {
-                world.entity_mut(entity).insert(measurement);
-            } else {
-                world.entity_mut(entity).remove::<JointEffortMeasurement>();
-            }
-        }
+        let bodies = state.sorted_bodies.take().unwrap_or_else(|| {
+            let mut bodies: Vec<(Entity, RigidBodyHandle)> = state
+                .entity_to_body
+                .iter()
+                .map(|(entity, handle)| (*entity, *handle))
+                .collect();
+            bodies.sort_unstable_by_key(|(entity, _)| *entity);
+            bodies
+        });
+        let joint_entities = state.sorted_joint_entities.take().unwrap_or_else(|| {
+            let mut entities = state
+                .entity_to_multibody_joint
+                .keys()
+                .chain(state.entity_to_joint.keys())
+                .copied()
+                .collect::<Vec<_>>();
+            entities.sort_unstable();
+            entities.dedup();
+            entities
+        });
+        write_back_bodies_and_joints(world, state, &bodies, &joint_entities);
+        state.sorted_bodies = Some(bodies);
+        state.sorted_joint_entities = Some(joint_entities);
         #[cfg(feature = "position-motor-diagnostics")]
         sync_position_motor_diagnostics_to_ecs(world, state);
 
@@ -1094,25 +1357,28 @@ impl PhysicsBackend for RapierBackend {
         let ray = Ray::new(origin, direction.normalize());
         let filter = QueryFilter::default();
         let mut intersections = Vec::new();
-        state.query_pipeline.intersections_with_ray(
-            &state.bodies,
-            &state.colliders,
-            &ray,
-            query.max_distance_m as f32,
-            true,
-            filter,
-            |collider_handle, intersection| {
-                if let Some(entity) = state.collider_to_entity.get(&collider_handle).copied() {
-                    intersections.push(RaycastHit {
-                        entity,
-                        point_m: vec3_from_point(ray.point_at(intersection.time_of_impact)),
-                        normal: vec3_from_rapier(intersection.normal),
-                        distance_m: intersection.time_of_impact as f64,
-                    });
-                }
-                true
-            },
-        );
+        state
+            .query_pipeline
+            .current(&state.colliders)
+            .intersections_with_ray(
+                &state.bodies,
+                &state.colliders,
+                &ray,
+                query.max_distance_m as f32,
+                true,
+                filter,
+                |collider_handle, intersection| {
+                    if let Some(entity) = state.collider_to_entity.get(&collider_handle).copied() {
+                        intersections.push(RaycastHit {
+                            entity,
+                            point_m: vec3_from_point(ray.point_at(intersection.time_of_impact)),
+                            normal: vec3_from_rapier(intersection.normal),
+                            distance_m: intersection.time_of_impact as f64,
+                        });
+                    }
+                    true
+                },
+            );
         intersections.sort_by(|left, right| {
             left.distance_m
                 .total_cmp(&right.distance_m)
@@ -1195,12 +1461,13 @@ fn sync_entity_collider(
     entity: Entity,
     body_handle: RigidBodyHandle,
     collider: Option<&Collider>,
+    hull: Option<SharedShape>,
 ) -> Result<(), PhysicsError> {
     let existing = state.entity_to_collider.get(&entity).copied();
     match (existing, collider) {
         (None, Some(collider)) => {
             let handle = state.colliders.insert_with_parent(
-                collider_builder(world, entity, collider)?.build(),
+                collider_builder(world, entity, collider, hull)?.build(),
                 body_handle,
                 &mut state.bodies,
             );
@@ -1298,10 +1565,12 @@ fn convex_shape(convex: &ConvexCollider) -> Option<SharedShape> {
     (mass.is_finite() && mass > 0.0).then_some(shape)
 }
 
+/// `hull` is the entity's already-built convex hull, if the caller has one.
 fn collider_builder(
     world: &World,
     entity: Entity,
     collider: &Collider,
+    hull: Option<SharedShape>,
 ) -> Result<ColliderBuilder, PhysicsError> {
     let (shape, offset) = if let Some(compound) = world.get::<CompoundCollider>(entity) {
         (
@@ -1321,7 +1590,8 @@ fn collider_builder(
         )
     } else if let Some(convex) = world.get::<ConvexCollider>(entity) {
         (
-            convex_shape(convex).expect("convex collider validated before creation"),
+            hull.or_else(|| convex_shape(convex))
+                .expect("convex collider validated before creation"),
             Transform3::IDENTITY,
         )
     } else {
@@ -1418,13 +1688,133 @@ fn normalized_axis(axis: Vec3) -> Unit<Vector3<f32>> {
 }
 
 /// Returns all live entities sorted by id for deterministic backend iteration.
+/// Writes dynamic bodies' poses and velocities and joint states and efforts
+/// back to the ECS, in entity order.
+fn write_back_bodies_and_joints(
+    world: &mut World,
+    state: &RapierWorldState,
+    bodies: &[(Entity, RigidBodyHandle)],
+    joint_entities: &[Entity],
+) {
+    // Bodies come parent before child, so a parent's world transform is
+    // composed after its own write; `forget` keeps that exact otherwise.
+    let mut transforms = WorldTransformCache::new();
+    for &(entity, body_handle) in bodies {
+        let Some(body) = state.bodies.get(body_handle) else {
+            continue;
+        };
+        if body.body_type() != rapier3d::prelude::RigidBodyType::Dynamic {
+            continue;
+        }
+
+        let world_tf = isometry_to_transform(body.position());
+        let parent_entity = world.get::<Parent>(entity).map(|parent| parent.0);
+        let local_tf = if let Some(parent_entity) = parent_entity {
+            let parent_world = transforms.get(world, parent_entity);
+            world_to_local_transform(&parent_world, &world_tf)
+        } else {
+            world_tf
+        };
+        transforms.forget(entity);
+        if let Some(mut transform) = world.get_mut::<Transform3>(entity) {
+            *transform = local_tf;
+        }
+        if let Some(mut rigid_body) = world.get_mut::<RigidBody>(entity) {
+            rigid_body.linear_velocity_m_s = vec3_from_rapier(*body.linvel());
+            rigid_body.angular_velocity_rad_s = vec3_from_rapier(*body.angvel());
+        }
+    }
+
+    let joint_states = joint_entities
+        .iter()
+        .copied()
+        .filter_map(|entity| {
+            // A weld on an articulated revolute or prismatic link leaves its
+            // coordinate measurable; only a joint that is fixed itself reports
+            // `Fixed`.
+            if world.get::<FixedJointDesc>(entity).is_some()
+                && !has_articulated_coordinate(world, entity)
+            {
+                return Some((entity, JointState::Fixed));
+            }
+            let (position, velocity) = multibody_joint_coordinate(state, entity)?;
+            if world.get::<RevoluteJointDesc>(entity).is_some() {
+                Some((
+                    entity,
+                    JointState::Revolute {
+                        position_rad: position,
+                        velocity_rad_s: velocity,
+                    },
+                ))
+            } else if world.get::<PrismaticJointDesc>(entity).is_some() {
+                Some((
+                    entity,
+                    JointState::Prismatic {
+                        position_m: position,
+                        velocity_m_s: velocity,
+                    },
+                ))
+            } else {
+                None
+            }
+        })
+        .collect::<Vec<_>>();
+    // Overwrite components in place where they exist: inserting over an
+    // existing component takes bevy's slower archetype path for the same
+    // result (no component hooks are registered for these).
+    for (entity, joint_state) in joint_states {
+        match world.get_mut::<JointState>(entity) {
+            Some(mut existing) => *existing = joint_state,
+            None => {
+                world.entity_mut(entity).insert(joint_state);
+            }
+        }
+    }
+    for &entity in joint_entities {
+        match state.completed_joint_efforts.get(&entity).copied() {
+            Some(measurement) => match world.get_mut::<JointEffortMeasurement>(entity) {
+                Some(mut existing) => *existing = measurement,
+                None => {
+                    world.entity_mut(entity).insert(measurement);
+                }
+            },
+            None => {
+                if world.get::<JointEffortMeasurement>(entity).is_some() {
+                    world.entity_mut(entity).remove::<JointEffortMeasurement>();
+                }
+            }
+        }
+    }
+}
+
 fn sorted_entities(world: &World) -> Vec<Entity> {
     let mut entities: Vec<Entity> = world.iter_entities().map(|entity| entity.id()).collect();
     entities.sort_unstable();
     entities
 }
 
-fn sync_joints_from_ecs(world: &World, state: &mut RapierWorldState) -> Result<(), PhysicsError> {
+/// The entities, in [`sorted_entities`] order, that `apply_joint_motors`'
+/// entity walks act on: those with a joint actuation, armature or passive
+/// dynamics component.
+fn sorted_entities_with_joint_dynamics(world: &World) -> Vec<Entity> {
+    let mut entities: Vec<Entity> = world
+        .iter_entities()
+        .filter(|entity| {
+            entity.contains::<JointActuation>()
+                || entity.contains::<RevoluteJointArmature>()
+                || entity.contains::<JointPassiveDynamics>()
+        })
+        .map(|entity| entity.id())
+        .collect();
+    entities.sort_unstable();
+    entities
+}
+
+fn sync_joints_from_ecs(
+    world: &World,
+    state: &mut RapierWorldState,
+    entities: &[Entity],
+) -> Result<(), PhysicsError> {
     // Release wired joints whose description component was removed (e.g. a grasp
     // weld dropped when the gripper opens). Drop in a stable order for determinism.
     let mut detached: Vec<Entity> = state
@@ -1436,6 +1826,7 @@ fn sync_joints_from_ecs(world: &World, state: &mut RapierWorldState) -> Result<(
     detached.sort_unstable();
     for entity in detached {
         if let Some(handle) = state.entity_to_joint.remove(&entity) {
+            state.sorted_joint_entities = None;
             state.impulse_joints.remove(handle, true);
         }
     }
@@ -1448,56 +1839,60 @@ fn sync_joints_from_ecs(world: &World, state: &mut RapierWorldState) -> Result<(
     detached_multibody.sort_unstable();
     for entity in detached_multibody {
         if let Some(handle) = state.entity_to_multibody_joint.remove(&entity) {
+            state.sorted_joint_entities = None;
             state.multibody_joints.remove(handle, true);
         }
     }
 
-    for entity in sorted_entities(world) {
+    for &entity in entities {
         if state.entity_to_joint.contains_key(&entity)
             || state.entity_to_multibody_joint.contains_key(&entity)
         {
             continue;
         }
 
-        let (parent, joint, motor_axis) = if let Some(desc) = world.get::<RevoluteJointDesc>(entity)
-        {
-            let mut builder = RevoluteJointBuilder::new(normalized_axis(desc.axis))
-                .local_anchor1(vec3_to_point(desc.anchor_parent_m))
-                .local_anchor2(vec3_to_point(desc.anchor_child_m));
-            if let (Some(lower_rad), Some(upper_rad)) = (desc.lower_rad, desc.upper_rad) {
-                builder = builder.limits([lower_rad as f32, upper_rad as f32]);
-            }
-            let mut joint = builder.build();
-            // Compose the authored joint-origin rotation into the parent frame
-            // so joint angle zero matches the URDF pose (identity for legacy
-            // descs, which keeps existing assets bit-identical).
-            joint.data.local_frame1.rotation =
-                quat_to_rapier(desc.relative_rotation) * joint.data.local_frame1.rotation;
-            (
-                desc.parent,
-                GenericJoint::from(joint),
-                Some(JointAxis::AngX),
-            )
-        } else if let Some(desc) = world.get::<PrismaticJointDesc>(entity) {
-            let mut builder = PrismaticJointBuilder::new(normalized_axis(desc.axis))
-                .local_anchor1(vec3_to_point(desc.anchor_parent_m))
-                .local_anchor2(vec3_to_point(desc.anchor_child_m));
-            if let (Some(lower_m), Some(upper_m)) = (desc.lower_m, desc.upper_m) {
-                builder = builder.limits([lower_m as f32, upper_m as f32]);
-            }
-            let mut joint = builder.build();
-            joint.data.local_frame1.rotation =
-                quat_to_rapier(desc.relative_rotation) * joint.data.local_frame1.rotation;
-            (
-                desc.parent,
-                GenericJoint::from(joint),
-                Some(JointAxis::LinX),
-            )
-        } else if let Some(desc) = world.get::<FixedJointDesc>(entity) {
-            (desc.parent, fixed_joint_from_desc(desc), None)
-        } else {
-            continue;
-        };
+        let (parent, mut joint, motor_axis) =
+            if let Some(desc) = world.get::<RevoluteJointDesc>(entity) {
+                let mut builder = RevoluteJointBuilder::new(normalized_axis(desc.axis))
+                    .local_anchor1(vec3_to_point(desc.anchor_parent_m))
+                    .local_anchor2(vec3_to_point(desc.anchor_child_m));
+                if let (Some(lower_rad), Some(upper_rad)) = (desc.lower_rad, desc.upper_rad) {
+                    builder = builder.limits([lower_rad as f32, upper_rad as f32]);
+                }
+                let mut joint = builder.build();
+                // Compose the authored joint-origin rotation into the parent frame
+                // so joint angle zero matches the URDF pose (identity for legacy
+                // descs, which keeps existing assets bit-identical).
+                joint.data.local_frame1.rotation =
+                    quat_to_rapier(desc.relative_rotation) * joint.data.local_frame1.rotation;
+                (
+                    desc.parent,
+                    GenericJoint::from(joint),
+                    Some(JointAxis::AngX),
+                )
+            } else if let Some(desc) = world.get::<PrismaticJointDesc>(entity) {
+                let mut builder = PrismaticJointBuilder::new(normalized_axis(desc.axis))
+                    .local_anchor1(vec3_to_point(desc.anchor_parent_m))
+                    .local_anchor2(vec3_to_point(desc.anchor_child_m));
+                if let (Some(lower_m), Some(upper_m)) = (desc.lower_m, desc.upper_m) {
+                    builder = builder.limits([lower_m as f32, upper_m as f32]);
+                }
+                let mut joint = builder.build();
+                joint.data.local_frame1.rotation =
+                    quat_to_rapier(desc.relative_rotation) * joint.data.local_frame1.rotation;
+                (
+                    desc.parent,
+                    GenericJoint::from(joint),
+                    Some(JointAxis::LinX),
+                )
+            } else if let Some(desc) = world.get::<FixedJointDesc>(entity) {
+                (desc.parent, fixed_joint_from_desc(desc), None)
+            } else {
+                continue;
+            };
+        if world.get::<ParentCollisionExclusion>(entity).is_some() {
+            joint.set_contacts_enabled(false);
+        }
 
         let Some(parent_body) = state.entity_to_body.get(&parent).copied() else {
             continue;
@@ -1523,6 +1918,7 @@ fn sync_joints_from_ecs(world: &World, state: &mut RapierWorldState) -> Result<(
                 }
             }
             state.entity_to_multibody_joint.insert(entity, handle);
+            state.sorted_joint_entities = None;
             continue;
         }
 
@@ -1536,14 +1932,15 @@ fn sync_joints_from_ecs(world: &World, state: &mut RapierWorldState) -> Result<(
                 .set_motor_max_force(motor_axis, motor_max_force(motor_axis));
         }
         state.entity_to_joint.insert(entity, handle);
+        state.sorted_joint_entities = None;
     }
 
-    sync_attachments_from_ecs(world, state);
+    sync_attachments_from_ecs(world, state, entities);
     Ok(())
 }
 
 /// Creates and releases welds on articulated revolute and prismatic links.
-fn sync_attachments_from_ecs(world: &World, state: &mut RapierWorldState) {
+fn sync_attachments_from_ecs(world: &World, state: &mut RapierWorldState, entities: &[Entity]) {
     let mut released: Vec<Entity> = state
         .entity_to_attachment
         .keys()
@@ -1556,7 +1953,7 @@ fn sync_attachments_from_ecs(world: &World, state: &mut RapierWorldState) {
             state.impulse_joints.remove(handle, true);
         }
     }
-    for entity in sorted_entities(world) {
+    for &entity in entities {
         if state.entity_to_attachment.contains_key(&entity)
             || !state.entity_to_multibody_joint.contains_key(&entity)
             || !has_articulated_coordinate(world, entity)
@@ -1580,8 +1977,13 @@ fn sync_attachments_from_ecs(world: &World, state: &mut RapierWorldState) {
     }
 }
 
-fn apply_joint_motors(world: &World, state: &mut RapierWorldState) -> Result<(), PhysicsError> {
-    for id in sorted_entities(world) {
+fn apply_joint_motors(
+    world: &World,
+    state: &mut RapierWorldState,
+    entities: &[Entity],
+    transforms: &mut WorldTransformCache,
+) -> Result<(), PhysicsError> {
+    for &id in entities {
         let entity = world.entity(id);
         if let Some(armature) = entity.get::<RevoluteJointArmature>() {
             if !cfg!(feature = "experimental-armature") && armature.inertia_kg_m2 != 0.0 {
@@ -1599,6 +2001,9 @@ fn apply_joint_motors(world: &World, state: &mut RapierWorldState) -> Result<(),
             }
         }
     }
+    // A changed command must reach a robot that came to rest: Rapier leaves the
+    // joints of sleeping bodies alone, so nothing else would ever wake it.
+    let mut commanded = Vec::new();
     for (entity, joint_handle) in &state.entity_to_joint {
         let Some(axis) = motor_axis_for_entity(world, *entity) else {
             continue;
@@ -1612,7 +2017,11 @@ fn apply_joint_motors(world: &World, state: &mut RapierWorldState) -> Result<(),
         let Some(joint) = state.impulse_joints.get_mut(*joint_handle) else {
             continue;
         };
+        let before = joint.data.motors[axis as usize];
         apply_motor_command(world, *entity, axis, &mut joint.data)?;
+        if joint.data.motors[axis as usize] != before {
+            commanded.push(*entity);
+        }
     }
     for (entity, joint_handle) in &state.entity_to_multibody_joint {
         let Some(axis) = motor_axis_for_entity(world, *entity) else {
@@ -1651,10 +2060,23 @@ fn apply_joint_motors(world: &World, state: &mut RapierWorldState) -> Result<(),
         let Some(link) = multibody.link_mut(link_id) else {
             continue;
         };
+        let before = link.joint.data.motors[axis as usize];
         apply_motor_command(world, *entity, axis, &mut link.joint.data)?;
+        if link.joint.data.motors[axis as usize] != before {
+            commanded.push(*entity);
+        }
     }
-    apply_direct_joint_efforts(world, state)?;
-    apply_passive_coulomb_friction(world, state)?;
+    commanded.sort_unstable();
+    for entity in commanded {
+        let body = state.entity_to_body.get(&entity).copied();
+        if let Some(body) = body.and_then(|handle| state.bodies.get_mut(handle)) {
+            if body.is_sleeping() {
+                body.wake_up(true);
+            }
+        }
+    }
+    apply_direct_joint_efforts(world, state, entities, transforms)?;
+    apply_passive_coulomb_friction(world, state, entities, transforms)?;
     Ok(())
 }
 
@@ -1737,8 +2159,13 @@ fn apply_motor_command(
             );
             joint.set_motor_max_force(axis, max_force as f32);
         } else {
+            // Effort modes apply their torque directly. A zero motor would
+            // add a constraint row that never acts and, by sharing the limit
+            // row's unit Jacobian, keep Rapier from skipping the limit row
+            // while the joint is within its limits; drop the axis instead.
             joint.set_motor(axis, 0.0, 0.0, 0.0, 0.0);
             joint.set_motor_max_force(axis, 0.0);
+            joint.motor_axes.remove(axis.into());
         }
         return Ok(());
     }
@@ -1778,8 +2205,10 @@ fn apply_motor_command(
 fn apply_direct_joint_efforts(
     world: &World,
     state: &mut RapierWorldState,
+    entities: &[Entity],
+    transforms: &mut WorldTransformCache,
 ) -> Result<(), PhysicsError> {
-    for entity in sorted_entities(world) {
+    for &entity in entities {
         let Some(command) = world.get::<JointActuation>(entity).copied() else {
             continue;
         };
@@ -1826,8 +2255,9 @@ fn apply_direct_joint_efforts(
                 "non-finite effort or negative limit",
             ));
         }
-        let measured =
-            apply_generalized_effort(world, state, entity, parent, axis_local, effort, revolute)?;
+        let measured = apply_generalized_effort(
+            world, state, transforms, entity, parent, axis_local, effort, revolute,
+        )?;
         state.pending_joint_efforts.insert(
             entity,
             if revolute {
@@ -1847,8 +2277,10 @@ fn apply_direct_joint_efforts(
 fn apply_passive_coulomb_friction(
     world: &World,
     state: &mut RapierWorldState,
+    entities: &[Entity],
+    transforms: &mut WorldTransformCache,
 ) -> Result<(), PhysicsError> {
-    for entity in sorted_entities(world) {
+    for &entity in entities {
         let Some(dynamics) = world.get::<JointPassiveDynamics>(entity).copied() else {
             continue;
         };
@@ -1899,15 +2331,18 @@ fn apply_passive_coulomb_friction(
             ));
         }
         let effort = dynamics.regularized_coulomb_effort(velocity);
-        let _ =
-            apply_generalized_effort(world, state, entity, parent, axis_local, effort, revolute)?;
+        let _ = apply_generalized_effort(
+            world, state, transforms, entity, parent, axis_local, effort, revolute,
+        )?;
     }
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_generalized_effort(
     world: &World,
     state: &mut RapierWorldState,
+    transforms: &mut WorldTransformCache,
     entity: Entity,
     parent: Entity,
     axis_local: Vec3,
@@ -1928,7 +2363,7 @@ fn apply_generalized_effort(
     }
     .ok_or_else(|| invalid_actuation(entity, "joint effort has no joint descriptor"))?;
     let axis_world =
-        world_transform_of(world, parent).rotation * origin_rotation * axis_local.normalize();
+        transforms.get(world, parent).rotation * origin_rotation * axis_local.normalize();
     if !axis_world.is_finite() || axis_world.length_squared() <= f64::EPSILON {
         return Err(invalid_actuation(
             entity,
@@ -1948,7 +2383,7 @@ fn apply_generalized_effort(
             } else {
                 desc.anchor_parent_m
             };
-            let transform = world_transform_of(world, target);
+            let transform = transforms.get(world, target);
             Some(transform.translation + transform.rotation * (transform.scale * anchor_local_m))
         };
         let Some(handle) = state.entity_to_body.get(&target).copied() else {
@@ -2076,6 +2511,7 @@ mod tests {
     use rne_ecs::spawn_named;
     use rne_math::Quat;
     use rne_physics::{hash_physics_state, ColliderShape, CollisionGroups};
+    use rne_world::world_transform_of;
 
     fn owner_filter_fixture() -> (RapierBackend, PhysicsWorldId, World) {
         let mut backend = RapierBackend::new();
@@ -2130,6 +2566,87 @@ mod tests {
             (contact.entity_a == a && contact.entity_b == b)
                 || (contact.entity_a == b && contact.entity_b == a)
         })
+    }
+
+    #[test]
+    fn contact_softness_is_validated_and_survives_a_world_reset() {
+        let mut backend = RapierBackend::new();
+        let id = backend.create_world(PhysicsWorldDesc::default()).unwrap();
+        assert_eq!(backend.contact_softness(id), Some((30.0, 5.0)));
+        assert!(!backend.set_contact_softness(id, -1.0, 1.0));
+        assert!(!backend.set_contact_softness(id, 8.0, f64::INFINITY));
+        assert!(!backend.set_contact_softness(id, 1.0e300, 1.0));
+        assert!(!backend.set_contact_softness(id, 8.0, 1.0e-300));
+        assert!(!backend.set_contact_softness(PhysicsWorldId(99), 8.0, 1.0));
+        assert_eq!(backend.contact_softness(id), Some((30.0, 5.0)));
+        assert!(backend.set_contact_softness(id, 8.0, 1.0));
+        backend.reset_world(id).unwrap();
+        assert_eq!(backend.contact_softness(id), Some((8.0, 1.0)));
+    }
+
+    #[test]
+    fn inner_solver_passes_are_validated_and_survive_a_world_reset() {
+        let mut backend = RapierBackend::new();
+        let id = backend.create_world(PhysicsWorldDesc::default()).unwrap();
+        assert_eq!(backend.inner_solver_passes(id), Some(1));
+        assert!(!backend.set_inner_solver_passes(id, 0));
+        assert!(!backend.set_inner_solver_passes(PhysicsWorldId(99), 4));
+        assert_eq!(backend.inner_solver_passes(PhysicsWorldId(99)), None);
+        assert_eq!(backend.inner_solver_passes(id), Some(1));
+        assert!(backend.set_inner_solver_passes(id, 4));
+        backend.reset_world(id).unwrap();
+        assert_eq!(backend.inner_solver_passes(id), Some(4));
+    }
+
+    #[test]
+    fn parent_collision_exclusion_skips_only_the_joint_parent() {
+        for multibody in [false, true] {
+            for marked in [false, true] {
+                let (mut backend, id, mut world) = owner_filter_fixture();
+                let parent =
+                    owner_filter_body(&mut world, Vec3::ZERO, RigidBodyType::Fixed, false, None);
+                let child = owner_filter_body(
+                    &mut world,
+                    Vec3::X * 0.4,
+                    RigidBodyType::Dynamic,
+                    false,
+                    None,
+                );
+                // Overlaps the child as much as the parent does, without a joint.
+                let neighbour =
+                    owner_filter_body(&mut world, Vec3::X * 0.8, RigidBodyType::Fixed, false, None);
+                world.entity_mut(child).insert(RevoluteJointDesc {
+                    parent,
+                    axis: Vec3::Z,
+                    anchor_parent_m: Vec3::X * 0.2,
+                    anchor_child_m: -Vec3::X * 0.2,
+                    relative_rotation: Quat::IDENTITY,
+                    lower_rad: None,
+                    upper_rad: None,
+                });
+                if multibody {
+                    world.entity_mut(parent).insert(MultibodyLink);
+                    world
+                        .entity_mut(child)
+                        .insert((MultibodyLink, PhysicsOwnedPose));
+                }
+                if marked {
+                    world.entity_mut(child).insert(ParentCollisionExclusion);
+                }
+                step_physics(&mut backend, &mut world, id, fixed_step()).unwrap();
+                let state = backend.world(id).unwrap();
+                assert_eq!(
+                    state.entity_to_multibody_joint.contains_key(&child),
+                    multibody
+                );
+                assert_eq!(
+                    owner_filter_pair_contact(&backend, id, parent, child).is_some(),
+                    !marked,
+                    "multibody {multibody}, marked {marked}"
+                );
+                assert!(owner_filter_pair_contact(&backend, id, neighbour, child).is_some());
+            }
+        }
     }
 
     #[test]
@@ -4393,6 +4910,99 @@ mod tests {
     }
 
     #[test]
+    fn resting_contact_forces_equal_the_supported_weight_at_any_solver_iteration_count() {
+        // Rapier 0.22 counted each contact's warm-start impulse, which it
+        // carries from one step's last substep into the next step, as part of
+        // the next step's total. Reported forces were (n + 1) / n of the true
+        // ones for n solver iterations: twice the weight at one iteration. The
+        // repository patch (RNE_PATCH.md) counts only this step's substeps.
+        for iterations in [1, 4, 16] {
+            let mut backend = RapierBackend::new();
+            let id = backend
+                .create_world(PhysicsWorldDesc {
+                    gravity_m_s2: Vec3::new(0.0, -9.81, 0.0),
+                    solver_iterations: iterations,
+                })
+                .unwrap();
+            let mut world = World::new();
+            let ground = spawn_named(&mut world, "ground");
+            world.entity_mut(ground).insert((
+                RigidBody {
+                    body_type: RigidBodyType::Fixed,
+                    ..RigidBody::default()
+                },
+                Collider::cuboid(Vec3::new(5.0, 0.5, 5.0)),
+                Transform3::from_translation_rotation(Vec3::new(0.0, -0.5, 0.0), Quat::IDENTITY),
+            ));
+            let block = |world: &mut World, name: &str, mass_kg: f64, y: f64| {
+                let entity = spawn_named(world, name);
+                world.entity_mut(entity).insert((
+                    RigidBody {
+                        mass_kg,
+                        ..RigidBody::default()
+                    },
+                    RigidBodyInertia {
+                        center_of_mass_local_m: Vec3::ZERO,
+                        ixx_kg_m2: mass_kg / 6.0 * 0.04,
+                        ixy_kg_m2: 0.0,
+                        ixz_kg_m2: 0.0,
+                        iyy_kg_m2: mass_kg / 6.0 * 0.04,
+                        iyz_kg_m2: 0.0,
+                        izz_kg_m2: mass_kg / 6.0 * 0.04,
+                    },
+                    Collider::cuboid(Vec3::splat(0.1)),
+                    Transform3::from_translation_rotation(Vec3::new(0.0, y, 0.0), Quat::IDENTITY),
+                ));
+                entity
+            };
+            let lower = block(&mut world, "lower", 3.0, 0.1);
+            let upper = block(&mut world, "upper", 1.0, 0.3);
+            let dt = SimDuration::from_seconds(rne_math::Seconds::new(0.002));
+            let (mut ground_n, mut stacked_n, mut ground_points_n) = (0.0, 0.0, 0.0);
+            let samples = 200;
+            for step in 0..700 {
+                step_physics(&mut backend, &mut world, id, dt).unwrap();
+                if step < 700 - samples {
+                    continue;
+                }
+                let between = |a: Entity, b: Entity| {
+                    backend
+                        .contacts(id)
+                        .unwrap()
+                        .iter()
+                        .filter(|c| {
+                            (c.entity_a == a && c.entity_b == b)
+                                || (c.entity_a == b && c.entity_b == a)
+                        })
+                        .map(|c| c.impulse as f64 / 0.002)
+                        .sum::<f64>()
+                };
+                ground_n += between(ground, lower);
+                stacked_n += between(lower, upper);
+                ground_points_n += backend
+                    .contact_points(id)
+                    .unwrap()
+                    .iter()
+                    .filter(|p| p.entity_a == ground || p.entity_b == ground)
+                    .map(|p| p.normal_force_n)
+                    .sum::<f64>();
+            }
+            let mean = |total: f64| total / f64::from(samples);
+            for (label, measured, expected) in [
+                ("ground", mean(ground_n), 4.0 * 9.81),
+                ("stacked", mean(stacked_n), 9.81),
+                ("ground points", mean(ground_points_n), 4.0 * 9.81),
+            ] {
+                assert!(
+                    (measured - expected).abs() < 0.01 * expected,
+                    "{iterations} iterations: {label} contact force {measured} N, \
+                     supported weight {expected} N"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn exact_inertia_replaces_collider_derived_mass_properties() {
         let (mut backend, physics_world, mut world, _, cube) = setup_world();
         world.entity_mut(cube).insert(RigidBodyInertia {
@@ -4445,6 +5055,35 @@ mod tests {
             backend.sync_from_ecs(&mut world, physics_world),
             Err(PhysicsError::InvalidInertia { .. })
         ));
+    }
+
+    #[test]
+    fn body_type_changes_reach_an_existing_body() {
+        let (mut backend, physics_world, mut world, _, cube) = setup_world();
+        let height = |world: &World| world.get::<Transform3>(cube).unwrap().translation.y;
+        let mut run = |world: &mut World, body_type: RigidBodyType| {
+            let mut body = world.get_mut::<RigidBody>(cube).unwrap();
+            body.body_type = body_type;
+            body.linear_velocity_m_s = Vec3::ZERO;
+            for _ in 0..10 {
+                backend.sync_from_ecs(world, physics_world).unwrap();
+                backend.step(physics_world, fixed_step()).unwrap();
+                backend.sync_to_ecs(world, physics_world).unwrap();
+            }
+        };
+
+        run(&mut world, RigidBodyType::Dynamic);
+        let falling = height(&world);
+        assert!(falling < 5.0);
+
+        for held in [RigidBodyType::Kinematic, RigidBodyType::Fixed] {
+            let before = height(&world);
+            run(&mut world, held);
+            assert_eq!(height(&world), before, "{held:?} body fell");
+
+            run(&mut world, RigidBodyType::Dynamic);
+            assert!(height(&world) < before, "released {held:?} body hung");
+        }
     }
 
     #[test]
@@ -4928,6 +5567,73 @@ mod tests {
         );
     }
 
+    /// The free body is the weld's first body, the articulated link its second.
+    #[test]
+    fn weld_on_an_articulated_link_carries_a_free_body() {
+        let mut backend = RapierBackend::new();
+        let id = backend
+            .create_world(PhysicsWorldDesc {
+                gravity_m_s2: Vec3::ZERO,
+                ..PhysicsWorldDesc::default()
+            })
+            .unwrap();
+        let mut world = World::new();
+        let mut spawn = |name: &str, body_type, at: Vec3| {
+            let entity = spawn_named(&mut world, name);
+            world.entity_mut(entity).insert((
+                RigidBody {
+                    body_type,
+                    mass_kg: 1.0,
+                    ..RigidBody::default()
+                },
+                Collider::cuboid(Vec3::splat(0.05)),
+                Transform3::from_translation_rotation(at, Quat::IDENTITY),
+            ));
+            entity
+        };
+        let anchor = spawn("anchor", RigidBodyType::Fixed, Vec3::new(0.0, 3.0, 0.0));
+        let load = spawn("load", RigidBodyType::Dynamic, Vec3::new(0.0, 0.7, 0.0));
+        let link = spawn("link", RigidBodyType::Dynamic, Vec3::new(0.0, 1.0, 0.0));
+        world.entity_mut(anchor).insert(MultibodyLink);
+        world.entity_mut(link).insert((
+            MultibodyLink,
+            RevoluteJointDesc {
+                parent: anchor,
+                axis: Vec3::Z,
+                anchor_parent_m: Vec3::new(0.0, -1.0, 0.0),
+                anchor_child_m: Vec3::new(0.0, 1.0, 0.0),
+                relative_rotation: Quat::IDENTITY,
+                lower_rad: None,
+                upper_rad: None,
+            },
+        ));
+        backend.sync_from_ecs(&mut world, id).unwrap();
+        world.entity_mut(link).insert(FixedJointDesc {
+            parent: load,
+            anchor_parent_m: Vec3::new(0.0, 0.3, 0.0),
+            anchor_child_m: Vec3::ZERO,
+            relative_rotation: Quat::IDENTITY,
+        });
+        for _ in 0..60 {
+            backend.sync_from_ecs(&mut world, id).unwrap();
+            let push = ExternalBodyWrench {
+                entity: link,
+                point_world_m: world_transform_of(&world, link).translation,
+                force_world_n: Vec3::new(10.0, 0.0, 0.0),
+                torque_world_nm: Vec3::ZERO,
+            };
+            backend.apply_external_body_wrench(id, push).unwrap();
+            backend.step(id, fixed_step()).unwrap();
+            backend.sync_to_ecs(&mut world, id).unwrap();
+            let [held, on] = [link, load].map(|entity| world_transform_of(&world, entity));
+            let place = held.rotation.inverse() * (on.translation - held.translation);
+            let strays = (place - Vec3::new(0.0, -0.3, 0.0)).length();
+            assert!(strays < 0.01, "the load strays by {strays} m");
+        }
+        let moved = world_transform_of(&world, link).translation.x;
+        assert!(moved > 0.05, "the link should swing: {moved}");
+    }
+
     #[test]
     fn multibody_link_collider_contacts_external_dynamic_body() {
         let mut backend = RapierBackend::new();
@@ -5071,6 +5777,132 @@ mod tests {
             step_physics(&mut backend, &mut world, physics_world, fixed_step()).unwrap();
         }
         *world.get::<JointState>(child).expect("joint state")
+    }
+
+    #[test]
+    fn a_new_command_moves_a_joint_that_fell_asleep() {
+        for multibody in [true, false] {
+            let mut backend = RapierBackend::new();
+            let physics_world = backend.create_world(PhysicsWorldDesc::default()).unwrap();
+            let mut world = World::new();
+            let parent = spawn_named(&mut world, "resting_parent");
+            world.entity_mut(parent).insert((
+                RigidBody {
+                    body_type: RigidBodyType::Fixed,
+                    ..RigidBody::default()
+                },
+                Collider::sphere(0.05),
+                Transform3::default(),
+            ));
+            let child = spawn_named(&mut world, "resting_child");
+            world.entity_mut(child).insert((
+                RigidBody::default(),
+                Collider::sphere(0.05),
+                Transform3::from_translation_rotation(-Vec3::Y, Quat::IDENTITY),
+                RevoluteJointDesc {
+                    parent,
+                    axis: Vec3::Z,
+                    anchor_parent_m: Vec3::ZERO,
+                    anchor_child_m: Vec3::Y,
+                    relative_rotation: Quat::IDENTITY,
+                    lower_rad: None,
+                    upper_rad: None,
+                },
+                JointActuation::RevoluteVelocity {
+                    target_velocity_rad_s: 0.0,
+                    gain_nm_s_per_rad: 40.0,
+                    max_effort_nm: 100.0,
+                },
+            ));
+            if multibody {
+                world.entity_mut(parent).insert(MultibodyLink);
+                world.entity_mut(child).insert(MultibodyLink);
+            }
+            for _ in 0..240 {
+                step_physics(&mut backend, &mut world, physics_world, fixed_step()).unwrap();
+            }
+            let state = &backend.worlds[&physics_world];
+            let body = &state.bodies[state.entity_to_body[&child]];
+            assert!(body.is_sleeping(), "multibody={multibody}");
+
+            world
+                .entity_mut(child)
+                .insert(JointActuation::RevoluteVelocity {
+                    target_velocity_rad_s: 1.0,
+                    gain_nm_s_per_rad: 40.0,
+                    max_effort_nm: 100.0,
+                });
+            for _ in 0..30 {
+                step_physics(&mut backend, &mut world, physics_world, fixed_step()).unwrap();
+            }
+            let moved_m = world.get::<Transform3>(child).unwrap().translation.x;
+            // Asleep it would not move at all. The impulse joint moves little even awake.
+            assert!(moved_m > 1.0e-3, "multibody={multibody}: {moved_m}");
+        }
+    }
+
+    #[test]
+    fn direct_effort_leaves_no_motor_row_and_a_motor_mode_restores_it() {
+        let mut backend = RapierBackend::new();
+        let physics_world = backend
+            .create_world(PhysicsWorldDesc {
+                gravity_m_s2: Vec3::ZERO,
+                solver_iterations: 4,
+            })
+            .unwrap();
+        let mut world = World::new();
+        let parent = spawn_named(&mut world, "effort_parent");
+        world.entity_mut(parent).insert((
+            RigidBody {
+                body_type: RigidBodyType::Fixed,
+                ..RigidBody::default()
+            },
+            Collider::sphere(0.05),
+            MultibodyLink,
+            Transform3::default(),
+        ));
+        let child = spawn_named(&mut world, "effort_child");
+        let effort = JointActuation::RevoluteEffort {
+            effort_nm: 0.5,
+            max_effort_nm: 1.0,
+        };
+        world.entity_mut(child).insert((
+            RigidBody::default(),
+            Collider::sphere(0.05),
+            MultibodyLink,
+            Transform3::from_translation_rotation(-Vec3::Y, Quat::IDENTITY),
+            RevoluteJointDesc {
+                parent,
+                axis: Vec3::Z,
+                anchor_parent_m: Vec3::ZERO,
+                anchor_child_m: Vec3::Y,
+                relative_rotation: Quat::IDENTITY,
+                lower_rad: Some(-1.0),
+                upper_rad: Some(1.0),
+            },
+            effort,
+        ));
+        let motor_axes = |backend: &RapierBackend| {
+            let state = backend.world(physics_world).unwrap();
+            let (multibody, link) = state
+                .multibody_joints
+                .get(state.entity_to_multibody_joint[&child])
+                .unwrap();
+            multibody.link(link).unwrap().joint.data.motor_axes
+        };
+        step_physics(&mut backend, &mut world, physics_world, fixed_step()).unwrap();
+        assert!(motor_axes(&backend).is_empty());
+        *world.get_mut::<JointActuation>(child).unwrap() = JointActuation::RevolutePosition {
+            target_position_rad: 0.3,
+            stiffness_nm_per_rad: 10.0,
+            damping_nm_s_per_rad: 1.0,
+            max_effort_nm: 5.0,
+        };
+        step_physics(&mut backend, &mut world, physics_world, fixed_step()).unwrap();
+        assert!(!motor_axes(&backend).is_empty());
+        *world.get_mut::<JointActuation>(child).unwrap() = effort;
+        step_physics(&mut backend, &mut world, physics_world, fixed_step()).unwrap();
+        assert!(motor_axes(&backend).is_empty());
     }
 
     #[test]
@@ -5613,6 +6445,72 @@ mod tests {
         assert!(effort.position_rad().unwrap() > 0.01);
     }
 
+    #[test]
+    fn kinematic_root_branches_share_a_solver_island() {
+        let mut backend = RapierBackend::new();
+        let id = backend
+            .create_world(PhysicsWorldDesc {
+                gravity_m_s2: Vec3::ZERO,
+                ..PhysicsWorldDesc::default()
+            })
+            .unwrap();
+        let mut world = World::new();
+        let parent = spawn_named(&mut world, "branch_root");
+        world.entity_mut(parent).insert((
+            RigidBody {
+                body_type: RigidBodyType::Kinematic,
+                ..RigidBody::default()
+            },
+            MultibodyLink,
+            Transform3::default(),
+        ));
+        let mut children = Vec::new();
+        for name in ["branch_a", "branch_b"] {
+            let child = spawn_named(&mut world, name);
+            world.entity_mut(child).insert((
+                RigidBody::default(),
+                MultibodyLink,
+                Transform3::default(),
+                PrismaticJointDesc {
+                    parent,
+                    axis: Vec3::X,
+                    anchor_parent_m: Vec3::ZERO,
+                    anchor_child_m: Vec3::ZERO,
+                    relative_rotation: Quat::IDENTITY,
+                    lower_m: Some(-0.25),
+                    upper_m: Some(0.25),
+                },
+                JointActuation::PrismaticPosition {
+                    target_position_m: 0.15,
+                    stiffness_n_per_m: 80.0,
+                    damping_n_s_per_m: 8.0,
+                    max_force_n: 30.0,
+                },
+            ));
+            children.push(child);
+        }
+        backend.sync_from_ecs(&mut world, id).unwrap();
+        // Do not let the small-island merging heuristic mask split branches.
+        backend
+            .world_mut(id)
+            .unwrap()
+            .integration_parameters
+            .min_island_size = 1;
+        for _ in 0..60 {
+            step_physics(&mut backend, &mut world, id, fixed_step()).unwrap();
+        }
+        for child in children {
+            assert!(
+                world
+                    .get::<JointState>(child)
+                    .unwrap()
+                    .position_m()
+                    .unwrap()
+                    > 0.05
+            );
+        }
+    }
+
     fn run_prismatic_actuation(command: JointActuation) -> JointState {
         let mut backend = RapierBackend::new();
         let physics_world = backend
@@ -5711,7 +6609,17 @@ mod tests {
         backend.sync_to_ecs(&mut world, physics_world).unwrap();
 
         let state = backend.world_mut(physics_world).unwrap();
-        apply_generalized_effort(&world, state, child, parent, Vec3::Y, 10.0, false).unwrap();
+        apply_generalized_effort(
+            &world,
+            state,
+            &mut WorldTransformCache::new(),
+            child,
+            parent,
+            Vec3::Y,
+            10.0,
+            false,
+        )
+        .unwrap();
         let parent_handle = state.entity_to_body[&parent];
         let child_handle = state.entity_to_body[&child];
         let parent_body = &state.bodies[parent_handle];

@@ -19,7 +19,7 @@ class PythonApiCompatibilityTests(unittest.TestCase):
         contract = api.read_contract(fixture)
         self.assertEqual(contract["kind"], api.CONTRACT_KIND)
         self.assertEqual(contract["schema_version"], api.CONTRACT_SCHEMA_VERSION)
-        self.assertEqual(len(contract["exports"]), 28)
+        self.assertEqual(len(contract["exports"]), 29)
         self.assertEqual(api.digest(contract), api.digest(copy.deepcopy(contract)))
 
     def test_unknown_field_and_noncanonical_order_fail_closed(self) -> None:
@@ -44,7 +44,7 @@ class PythonApiCompatibilityTests(unittest.TestCase):
 
     def test_mismatch_emits_a_bounded_failed_report(self) -> None:
         module = ModuleType("rne_py")
-        module.__version__ = "0.4.0"
+        module.__version__ = "0.4.4"
         module.VALUE = 7
 
         def hello() -> None:

@@ -28,8 +28,14 @@
 //! in input order, no hash order participates, and no wall-clock time is read.
 
 mod coupled;
+mod normal;
+mod residual;
+mod sticking;
 
-pub use coupled::{contact_step_coupled, ContactAnchor, CoupledBody, CoupledContact, CoupledStep};
+pub use coupled::{
+    contact_step_coupled, contact_step_coupled_with_external_forces, ContactAnchor, CoupledBody,
+    CoupledContact, CoupledStep,
+};
 
 use crate::algorithms::{
     mass_matrix_from_xup, point_linear_jacobian, rnea_from_xup, xup_transforms, DenseMatrix,
@@ -38,10 +44,23 @@ use crate::model::{ArticulatedModel, DynamicsError};
 use crate::spatial::{inverse_transform, rotation_matrix};
 use rne_ecs::Entity;
 use rne_math::{Quat, Vec3};
+use rne_robot::ForwardKinematics;
 use rne_world::Transform3;
 
 /// Number of evenly spaced angles sampled to bracket the sliding direction.
 const SLIDING_BRACKET_SAMPLES: usize = 32;
+
+/// A sampled sliding direction whose tangential velocity is anti-parallel to
+/// its impulse within this fraction of that velocity is the solution itself:
+/// at a root that falls on a sample, rounding alone sets the sign of the
+/// residual there, and the brackets on either side may both miss it. Only
+/// where the contact slips faster than [`SLIDING_ROOT_MIN_SPEED_M_S`]: at a
+/// standstill the residual is rounding everywhere, and a sample taken for a
+/// root would turn the friction impulse at random.
+const SLIDING_ROOT_TOLERANCE: f64 = 1.0e-12;
+
+/// Slip speed below which a sampled direction is never taken as the root.
+const SLIDING_ROOT_MIN_SPEED_M_S: f64 = 1.0e-6;
 
 /// Re-solves allowed per step while joints newly reach their effort limit.
 const MAX_EFFORT_PASSES: usize = 4;
@@ -81,8 +100,15 @@ pub struct ContactPoint {
 /// Iteration controls for [`solve_contact_impulses`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContactSolverConfig {
-    /// Maximum number of Gauss-Seidel sweeps over all contacts.
+    /// Maximum number of Gauss-Seidel sweeps over all contacts. A bounded
+    /// normal-block attempt may precede these for small frictionless or
+    /// tangentially static islands.
     pub max_iterations: usize,
+    /// Opt in to a bounded full sticking block attempt after the normal-only
+    /// attempt. Experimental: validated candidates may improve some small
+    /// frictional islands, but costs and transient errors can increase.
+    /// Disabled by default; failed candidates leave the GS warm start intact.
+    pub experimental_sticking_block: bool,
     /// Convergence threshold on the largest per-contact impulse change in one
     /// sweep, in newton-seconds.
     pub tolerance_n_s: f64,
@@ -114,6 +140,7 @@ impl Default for ContactSolverConfig {
     fn default() -> Self {
         Self {
             max_iterations: 200,
+            experimental_sticking_block: false,
             tolerance_n_s: 1.0e-10,
             velocity_tolerance_m_s: 1.0e-8,
             relaxation: 1.0,
@@ -143,11 +170,26 @@ pub struct ContactSolution {
     pub impulses_n_s: Vec<[f64; 3]>,
     /// Resolved state of each contact.
     pub states: Vec<ContactState>,
-    /// Number of sweeps performed.
+    /// Number of Gauss-Seidel sweeps performed (zero for a block solve).
     pub iterations: usize,
-    /// Whether the impulse change dropped below the tolerance.
+    /// Active-set passes attempted before the Gauss-Seidel fallback.
+    pub normal_block_iterations: usize,
+    /// Whether an independently validated normal-block solution was used.
+    pub normal_block_solved: bool,
+    /// Active-set passes attempted by the sticking block candidate solver.
+    pub sticking_block_iterations: usize,
+    /// Whether a full sticking block candidate passed the original contact law.
+    pub sticking_block_solved: bool,
+    /// Whether a block candidate satisfied complementarity, or the sweep
+    /// impulse/velocity change dropped below the configured tolerance.
     pub converged: bool,
-    /// Largest per-contact impulse change in the last sweep, in newton-seconds.
+    /// Whether the current coupled contact law passes the configured impulse
+    /// and velocity tolerances, including normal compliance. Independent of
+    /// the iterate-change stopping flag. Friction alignment is velocity-scaled,
+    /// not an absolute dissipation-energy bound.
+    pub contact_law_satisfied: bool,
+    /// Largest per-contact impulse change in the last sweep, or from the warm
+    /// start to the block solution, in newton-seconds.
     pub last_change_n_s: f64,
 }
 
@@ -162,7 +204,13 @@ pub struct ContactSolution {
 /// * `λₙ ≥ 0`, `vₙ ≥ 0`, `λₙ vₙ = 0` with `v = free_velocity + G λ`;
 /// * `‖λₜ‖ ≤ μ λₙ`, and a sliding contact's tangential velocity opposes `λₜ`.
 ///
-/// Contacts are swept in index order, so the result is deterministic.
+/// Small rigid islands first try a bounded normal active-set solve. Frictionless
+/// candidates must satisfy the original normal complementarity equations;
+/// frictional candidates must additionally have zero tangential velocity at
+/// every loaded frictional point, within the configured velocity tolerance.
+/// The opt-in experimental sticking block path also tries a full static-friction
+/// candidate. Failed candidates retain the warm start for sweeps in index order.
+/// All paths are deterministic.
 /// `warm_start_n_s` optionally seeds the impulses, which typically reduces the
 /// sweep count when consecutive steps share their contacts.
 pub fn solve_contact_impulses(
@@ -226,6 +274,16 @@ pub fn solve_contact_impulses(
             "solver regularization must be finite and non-negative",
         ));
     }
+    let (solution, normal_block_iterations, sticking_block_iterations) = block_candidates(
+        delassus,
+        free_velocity_m_s,
+        friction_coefficients,
+        config,
+        &impulses,
+    );
+    if let Some(solution) = solution {
+        return Ok(solution);
+    }
     let blocks: Vec<[[f64; 3]; 3]> = (0..count)
         .map(|contact| {
             let mut block = diagonal_block(delassus, contact);
@@ -236,6 +294,9 @@ pub fn solve_contact_impulses(
         })
         .collect();
 
+    let sparse_bias = SparseBiasRows::new(delassus);
+    let mut finite_impulses =
+        sparse_bias.is_some() && impulses.iter().flatten().all(|v| v.is_finite());
     let mut iterations = 0;
     let mut last_change = 0.0;
     let mut converged = count == 0;
@@ -247,30 +308,21 @@ pub fn solve_contact_impulses(
         before.copy_from_slice(&impulses);
         for contact in 0..count {
             // Velocity of this contact with its own impulse removed.
-            let mut bias = [0.0; 3];
-            for (axis, value) in bias.iter_mut().enumerate() {
+            let evaluate_bias = |axis| {
                 let row = 3 * contact + axis;
-                let mut sum = free_velocity_m_s[row];
-                let coefficients = &delassus.data()[row * size..(row + 1) * size];
-                for (other, (coefficients, impulse)) in
-                    coefficients.chunks_exact(3).zip(&impulses).enumerate()
-                {
-                    if other == contact {
-                        continue;
-                    }
-                    // Keep the original scalar addition order, including zero terms.
-                    sum += coefficients[0] * impulse[0];
-                    sum += coefficients[1] * impulse[1];
-                    sum += coefficients[2] * impulse[2];
-                }
-                *value = sum;
-            }
-            let (local, state) = solve_single_contact(
-                &blocks[contact],
-                bias,
-                friction_coefficients[contact],
-                config.bisection_iterations,
-            );
+                sparse_bias
+                    .as_ref()
+                    .and_then(|sparse| {
+                        sparse.evaluate(row, free_velocity_m_s[row], &impulses, finite_impulses)
+                    })
+                    .unwrap_or_else(|| {
+                        dense_contact_bias(delassus, row, free_velocity_m_s[row], &impulses)
+                    })
+            };
+            let mu = friction_coefficients[contact];
+            let bias = contact_bias(&blocks[contact], mu, evaluate_bias);
+            let (local, state) =
+                solve_single_contact(&blocks[contact], bias, mu, config.bisection_iterations);
             let previous = impulses[contact];
             let blended = [
                 previous[0] + config.relaxation * (local[0] - previous[0]),
@@ -282,38 +334,198 @@ pub fn solve_contact_impulses(
                 + (blended[2] - previous[2]).powi(2))
             .sqrt();
             last_change = last_change.max(change);
+            if sparse_bias.is_some() {
+                finite_impulses &= blended.iter().all(|v| v.is_finite());
+            }
             impulses[contact] = blended;
             states[contact] = state;
         }
         converged = last_change <= config.tolerance_n_s
-            || sweep_velocity_change(delassus, &impulses, &before, &mut delta)
-                <= config.velocity_tolerance_m_s;
+            || sweep_velocity_converged(
+                delassus,
+                &impulses,
+                &before,
+                &mut delta,
+                config.velocity_tolerance_m_s,
+                sparse_bias.as_ref(),
+            );
     }
 
+    let contact_law_satisfied = residual::satisfied(
+        delassus,
+        free_velocity_m_s,
+        friction_coefficients,
+        &impulses,
+        config,
+    );
     Ok(ContactSolution {
         impulses_n_s: impulses,
         states,
         iterations,
+        normal_block_iterations,
+        normal_block_solved: false,
+        sticking_block_iterations,
+        sticking_block_solved: false,
         converged,
+        contact_law_satisfied,
         last_change_n_s: last_change,
     })
 }
 
-/// Largest change of any contact velocity over one sweep, `max |G δλ|`.
+fn block_candidates(
+    matrix: &DenseMatrix,
+    free: &[f64],
+    friction: &[f64],
+    config: &ContactSolverConfig,
+    seed: &[[f64; 3]],
+) -> (Option<ContactSolution>, usize, usize) {
+    let (normal, normal_passes) = normal::attempt(matrix, free, friction, config, seed);
+    if normal.is_some() || !config.experimental_sticking_block {
+        return (normal, normal_passes, 0);
+    }
+    let (mut sticking, sticking_passes) = sticking::attempt(matrix, free, friction, config, seed);
+    if let Some(solution) = &mut sticking {
+        solution.normal_block_iterations = normal_passes;
+    }
+    (sticking, normal_passes, sticking_passes)
+}
+
+/// Exact nonzero off-diagonal rows, preserving scalar column order.
+/// Small or dense systems retain the original scan; no magnitude threshold is used.
+struct SparseBiasRows {
+    offsets: Vec<usize>,
+    entries: Vec<(usize, f64)>,
+}
+
+impl SparseBiasRows {
+    fn new(matrix: &DenseMatrix) -> Option<Self> {
+        let size = matrix.rows();
+        if size < 96 {
+            return None;
+        }
+        let budget = matrix.data().len() / 4;
+        let mut offsets = Vec::with_capacity(size + 1);
+        let mut entries = Vec::new();
+        offsets.push(0);
+        for (row, coefficients) in matrix.data().chunks_exact(size).enumerate() {
+            for (column, &coefficient) in coefficients.iter().enumerate() {
+                if column / 3 != row / 3 && coefficient != 0.0 {
+                    if entries.len() == budget {
+                        return None;
+                    }
+                    entries.push((column, coefficient));
+                }
+            }
+            offsets.push(entries.len());
+        }
+        Some(Self { offsets, entries })
+    }
+
+    /// Absolute velocity change, inserting the original self block in column order.
+    /// Caller verifies that every delta is finite, including skipped columns.
+    fn velocity_change(&self, row: usize, diagonal: &[f64], delta: &[f64]) -> Option<f64> {
+        let start = 3 * (row / 3);
+        let entries = &self.entries[self.offsets[row]..self.offsets[row + 1]];
+        let middle = entries.partition_point(|(column, _)| *column < start);
+        let mut sum = 0.0;
+        for &(column, coefficient) in &entries[..middle] {
+            sum += coefficient * delta[column];
+        }
+        for (coefficient, value) in diagonal.iter().zip(&delta[start..start + 3]) {
+            sum += coefficient * value;
+        }
+        for &(column, coefficient) in &entries[middle..] {
+            sum += coefficient * delta[column];
+        }
+        // abs erases the sign of zero. Nonfinite sums use the original row.
+        sum.is_finite().then_some(sum.abs())
+    }
+
+    /// Caller must ensure every impulse is finite, including skipped columns.
+    fn evaluate(
+        &self,
+        row: usize,
+        free: f64,
+        impulses: &[[f64; 3]],
+        finite_impulses: bool,
+    ) -> Option<f64> {
+        // Adding signed zero can change -0 to +0. Retain the dense evaluation
+        // in that case. From any other finite seed, omitting zero products
+        // cannot change the sum's bits under round-to-nearest arithmetic.
+        if !finite_impulses || free.to_bits() == (-0.0_f64).to_bits() {
+            return None;
+        }
+        let mut sum = free;
+        for &(column, coefficient) in &self.entries[self.offsets[row]..self.offsets[row + 1]] {
+            sum += coefficient * impulses[column / 3][column % 3];
+        }
+        // Overflow/NaN must use the original operations, including zero terms.
+        sum.is_finite().then_some(sum)
+    }
+}
+
+fn dense_contact_bias(matrix: &DenseMatrix, row: usize, free: f64, impulses: &[[f64; 3]]) -> f64 {
+    let size = matrix.cols();
+    let coefficients = &matrix.data()[row * size..(row + 1) * size];
+    let mut sum = free;
+    for (other, (coefficients, impulse)) in coefficients.chunks_exact(3).zip(impulses).enumerate() {
+        if other == row / 3 {
+            continue;
+        }
+        sum += coefficients[0] * impulse[0];
+        sum += coefficients[1] * impulse[1];
+        sum += coefficients[2] * impulse[2];
+    }
+    sum
+}
+
+/// Whether every contact velocity change over one sweep is within tolerance.
+/// Stops at the first failing row, preserving each dot product's summation order.
 ///
 /// Redundant contacts (more constraint rows than the bodies have degrees of
 /// freedom) leave `G` singular, and the sweeps keep shifting impulse along
 /// its null space long after the motion has settled; that shift changes no
 /// velocity, so this measures the progress that matters.
-fn sweep_velocity_change(
+fn sweep_velocity_converged(
     delassus: &DenseMatrix,
     impulses: &[[f64; 3]],
     before: &[[f64; 3]],
     delta: &mut [f64],
-) -> f64 {
+    tolerance_m_s: f64,
+    sparse: Option<&SparseBiasRows>,
+) -> bool {
+    if tolerance_m_s.is_nan() || tolerance_m_s < 0.0 {
+        return false;
+    }
     for ((now, then), change) in impulses.iter().zip(before).zip(delta.chunks_exact_mut(3)) {
         change.copy_from_slice(&[now[0] - then[0], now[1] - then[1], now[2] - then[2]]);
     }
+    // On short rows, scanning contiguous coefficients is cheaper than the
+    // sparse indirection and its finite-delta check. Keep their original loop.
+    let Some(sparse) = sparse.filter(|_| delta.len() >= 192 && delta.iter().all(|v| v.is_finite()))
+    else {
+        return dense_velocity_converged(delassus, delta, tolerance_m_s);
+    };
+    delassus
+        .data()
+        .chunks_exact(delta.len())
+        .enumerate()
+        .all(|(index, row)| {
+            let start = 3 * (index / 3);
+            let change = sparse
+                .velocity_change(index, &row[start..start + 3], delta)
+                .unwrap_or_else(|| {
+                    row.iter()
+                        .zip(delta.iter())
+                        .map(|(a, b)| a * b)
+                        .sum::<f64>()
+                        .abs()
+                });
+            change.is_nan() || change <= tolerance_m_s
+        })
+}
+
+fn dense_velocity_converged(delassus: &DenseMatrix, delta: &[f64], tolerance_m_s: f64) -> bool {
     delassus
         .data()
         .chunks_exact(delta.len())
@@ -324,7 +536,8 @@ fn sweep_velocity_change(
                 .sum::<f64>()
                 .abs()
         })
-        .fold(0.0, f64::max)
+        // Match the previous max(0, |G δλ|) reduction, which ignores NaNs.
+        .all(|change| change.is_nan() || change <= tolerance_m_s)
 }
 
 fn diagonal_block(delassus: &DenseMatrix, contact: usize) -> [[f64; 3]; 3] {
@@ -347,6 +560,17 @@ fn project_onto_cone(impulse: [f64; 3], mu: f64) -> [f64; 3] {
         let scale = limit / tangential;
         [impulse[0] * scale, impulse[1] * scale, normal]
     }
+}
+
+fn contact_bias(g: &[[f64; 3]; 3], mu: f64, mut evaluate: impl FnMut(usize) -> f64) -> [f64; 3] {
+    let mut bias = [0.0, 0.0, evaluate(2)];
+    // Match the local solver's early returns exactly, including NaN
+    // comparisons. These branches never inspect tangential bias.
+    if !(bias[2] >= 0.0 || mu == 0.0 || g[2][2] <= 0.0) {
+        bias[0] = evaluate(0);
+        bias[1] = evaluate(1);
+    }
+    bias
 }
 
 /// Solves one contact `v = G λ + b` exactly against the Coulomb cone.
@@ -383,13 +607,17 @@ fn solve_single_contact(
         Some(stick) if stick[0].hypot(stick[1]) > 0.0 => stick[1].atan2(stick[0]),
         _ => (-b[1]).atan2(-b[0]),
     };
-    let evaluate = |angle: f64| sliding_residual(g, b, mu, angle);
+    let evaluate = |direction: [f64; 2]| sliding_residual(g, b, mu, direction);
+    let unit = |angle: f64| {
+        let (sin, cos) = angle.sin_cos();
+        [cos, sin]
+    };
 
     let step = std::f64::consts::TAU / SLIDING_BRACKET_SAMPLES as f64;
     // Cache both valid and invalid samples, evaluating only visited brackets.
     let mut samples = [None; SLIDING_BRACKET_SAMPLES + 1];
     let mut sample = |index: usize| {
-        *samples[index].get_or_insert_with(|| evaluate(seed_angle + step * index as f64))
+        *samples[index].get_or_insert_with(|| evaluate(unit(seed_angle + step * index as f64)))
     };
     // Prefer the bracket nearest the sticking direction, searching outward in
     // both directions in a fixed order.
@@ -404,11 +632,21 @@ fn solve_single_contact(
         let (Some(low), Some(high)) = (sample(index), sample(index + 1)) else {
             continue;
         };
+        for edge in [low, high] {
+            if edge.alignment > SLIDING_ROOT_MIN_SPEED_M_S
+                && edge.cross.abs() <= SLIDING_ROOT_TOLERANCE * edge.alignment
+            {
+                return (edge.impulse, ContactState::Sliding);
+            }
+        }
         if low.cross.signum() == high.cross.signum() && low.cross != 0.0 && high.cross != 0.0 {
             continue;
         }
-        let mut low_angle = seed_angle + step * index as f64;
-        let mut high_angle = low_angle + step;
+        // Bisect the bracket's angle through its edge directions: the
+        // normalized sum of two unit vectors less than half a turn apart
+        // halves the angle between them, with no trigonometry per step.
+        let mut low_direction = unit(seed_angle + step * index as f64);
+        let mut high_direction = unit(seed_angle + step * (index + 1) as f64);
         let mut low_cross = low.cross;
         let mut best = if low.cross.abs() <= high.cross.abs() {
             low
@@ -416,8 +654,13 @@ fn solve_single_contact(
             high
         };
         for _ in 0..bisection_iterations {
-            let mid_angle = 0.5 * (low_angle + high_angle);
-            let Some(mid) = evaluate(mid_angle) else {
+            let sum = [
+                low_direction[0] + high_direction[0],
+                low_direction[1] + high_direction[1],
+            ];
+            let length = sum[0].hypot(sum[1]);
+            let mid_direction = [sum[0] / length, sum[1] / length];
+            let Some(mid) = evaluate(mid_direction) else {
                 break;
             };
             best = mid;
@@ -425,10 +668,10 @@ fn solve_single_contact(
                 break;
             }
             if mid.cross.signum() == low_cross.signum() {
-                low_angle = mid_angle;
+                low_direction = mid_direction;
                 low_cross = mid.cross;
             } else {
-                high_angle = mid_angle;
+                high_direction = mid_direction;
             }
         }
         // A sign change can also mark the anti-dissipative direction, where the
@@ -464,8 +707,14 @@ struct SlidingSample {
     alignment: f64,
 }
 
-fn sliding_residual(g: &[[f64; 3]; 3], b: [f64; 3], mu: f64, angle: f64) -> Option<SlidingSample> {
-    let (sin, cos) = angle.sin_cos();
+/// The sliding impulse along the unit tangential `direction` `[cos θ, sin θ]`.
+fn sliding_residual(
+    g: &[[f64; 3]; 3],
+    b: [f64; 3],
+    mu: f64,
+    direction: [f64; 2],
+) -> Option<SlidingSample> {
+    let [cos, sin] = direction;
     let direction = [mu * cos, mu * sin, 1.0];
     let denominator = g[2][0] * direction[0] + g[2][1] * direction[1] + g[2][2];
     if denominator <= 0.0 {
@@ -531,6 +780,13 @@ pub struct JointPdControl {
     /// [`ContactStepConfig::enforce_effort_limits`] is set: the tighter of the
     /// two holds. Empty, or an infinite entry, leaves the model's limit alone.
     pub effort_limits: Vec<f64>,
+    /// Lowest and highest actuator torque per actuated joint (N·m or N),
+    /// applied with the effort limits when
+    /// [`ContactStepConfig::enforce_effort_limits`] is set: a torque must lie
+    /// within both. Unlike an effort limit the range need not be symmetric,
+    /// as for a motor whose torque falls with its speed. Empty leaves the
+    /// effort limits alone; infinite ends leave that side alone.
+    pub torque_bounds: Vec<[f64; 2]>,
 }
 
 /// Configuration of one [`contact_step`].
@@ -615,6 +871,8 @@ pub struct ContactStep {
     pub solver_iterations: usize,
     /// Whether the contact solver converged within its sweep budget.
     pub solver_converged: bool,
+    /// Coupled contact-law validation; see [`ContactSolution::contact_law_satisfied`].
+    pub solver_contact_law_satisfied: bool,
 }
 
 /// Advances an articulated model one step with hard contacts and implicit PD.
@@ -648,6 +906,71 @@ pub fn contact_step(
     config: &ContactStepConfig,
     warm_start_n_s: Option<&[[f64; 3]]>,
 ) -> Result<ContactStep, DynamicsError> {
+    validate_step(model, q, qd, tau, pd, config)?;
+    // One forward-kinematics pass serves the mass matrix, the bias forces, the
+    // contact Jacobians, and the base integration of this step.
+    let kinematics = model.kinematic.forward_kinematics(q)?;
+    step_from_transforms(
+        model,
+        kinematics.transforms(),
+        q,
+        qd,
+        tau,
+        contacts,
+        pd,
+        config,
+        warm_start_n_s,
+    )
+}
+
+/// [`contact_step`] from `kinematics`, the forward kinematics of `q` that the
+/// caller has already computed (for instance to place the contacts), so the
+/// step does not compute it again.
+///
+/// `kinematics` must be `model.kinematic().forward_kinematics(q)`; other
+/// transforms give a step of a different configuration. The result is
+/// identical to [`contact_step`]'s.
+#[allow(clippy::too_many_arguments)]
+pub fn contact_step_with_kinematics(
+    model: &ArticulatedModel,
+    kinematics: &ForwardKinematics,
+    q: &[f64],
+    qd: &[f64],
+    tau: &[f64],
+    contacts: &[ContactPoint],
+    pd: Option<&JointPdControl>,
+    config: &ContactStepConfig,
+    warm_start_n_s: Option<&[[f64; 3]]>,
+) -> Result<ContactStep, DynamicsError> {
+    validate_step(model, q, qd, tau, pd, config)?;
+    if kinematics.transforms().len() != model.link_count() {
+        return Err(DynamicsError::DimensionMismatch {
+            provided: kinematics.transforms().len(),
+            expected: model.link_count(),
+        });
+    }
+    step_from_transforms(
+        model,
+        kinematics.transforms(),
+        q,
+        qd,
+        tau,
+        contacts,
+        pd,
+        config,
+        warm_start_n_s,
+    )
+}
+
+/// The checks [`contact_step`] makes of its inputs.
+fn validate_step(
+    model: &ArticulatedModel,
+    q: &[f64],
+    qd: &[f64],
+    tau: &[f64],
+    pd: Option<&JointPdControl>,
+    config: &ContactStepConfig,
+) -> Result<(), DynamicsError> {
     let nv = model.nv();
     for values in [q, qd, tau] {
         if values.len() != nv {
@@ -669,15 +992,28 @@ pub fn contact_step(
             "penetration recovery must lie in [0, 1]",
         ));
     }
-
     if let Some(pd) = pd {
         validate_pd(model, pd)?;
     }
+    Ok(())
+}
 
-    // One forward-kinematics pass serves the mass matrix, the bias forces, the
-    // contact Jacobians, and the base integration of this step.
-    let kinematics = model.kinematic.forward_kinematics(q)?;
-    let transforms = kinematics.transforms();
+/// The step of [`contact_step`] after its checks, from the link transforms
+/// of `q`.
+#[allow(clippy::too_many_arguments)]
+fn step_from_transforms(
+    model: &ArticulatedModel,
+    transforms: &[Transform3],
+    q: &[f64],
+    qd: &[f64],
+    tau: &[f64],
+    contacts: &[ContactPoint],
+    pd: Option<&JointPdControl>,
+    config: &ContactStepConfig,
+    warm_start_n_s: Option<&[[f64; 3]]>,
+) -> Result<ContactStep, DynamicsError> {
+    let nv = model.nv();
+    let dt = config.step_time_s;
     let xup = xup_transforms(model, transforms);
     let mass = mass_matrix_from_xup(model, &xup);
     let bias = rnea_from_xup(model, transforms, &xup, qd, &vec![0.0; nv]);
@@ -713,11 +1049,9 @@ pub fn contact_step(
                 if held[joint].is_some() {
                     continue;
                 }
-                if let Some(limit) = effort_limit(model, pd, joint) {
-                    if torque.abs() > limit * (1.0 + EFFORT_TOLERANCE) {
-                        held[joint] = Some(torque.clamp(-limit, limit));
-                        changed = true;
-                    }
+                if let Some(saturated) = saturated_torque(model, pd, joint, *torque) {
+                    held[joint] = Some(saturated);
+                    changed = true;
                 }
             }
         }
@@ -806,6 +1140,9 @@ fn step_with_actuation(
             &mut generalized_force,
         );
     }
+    if contacts.is_empty() && model.nv() == 6 {
+        add_base_transport_force(model, frame.mass, qd, &mut generalized_force);
+    }
     let factor = Cholesky::new(&effective_mass, model.dof_parents.as_deref())
         .ok_or(DynamicsError::SingularMassMatrix)?;
 
@@ -883,6 +1220,10 @@ fn step_with_actuation(
     let next_configuration =
         integrate_from_base_frame(model, q, &next_velocity, dt, &transforms[0]);
 
+    if contacts.is_empty() && model.nv() == 6 {
+        transport_base_velocity(model, dt, &mut next_velocity);
+    }
+
     let joint_limits = limits
         .iter()
         .zip(&solution.impulses_n_s[count..])
@@ -914,6 +1255,7 @@ fn step_with_actuation(
         saturated_joints: Vec::new(),
         solver_iterations: solution.iterations,
         solver_converged: solution.converged,
+        solver_contact_law_satisfied: solution.contact_law_satisfied,
     })
 }
 
@@ -1075,7 +1417,51 @@ fn validate_pd(model: &ArticulatedModel, pd: &JointPdControl) -> Result<(), Dyna
             "effort limits must be non-negative",
         ));
     }
+    if !(pd.torque_bounds.is_empty() || pd.torque_bounds.len() == actuated) {
+        return Err(DynamicsError::DimensionMismatch {
+            provided: pd.torque_bounds.len(),
+            expected: actuated,
+        });
+    }
+    if pd.torque_bounds.iter().any(|[lowest, highest]| {
+        lowest.is_nan()
+            || highest.is_nan()
+            || lowest > highest
+            || *lowest == f64::INFINITY
+            || *highest == f64::NEG_INFINITY
+    }) {
+        return Err(DynamicsError::InvalidContact(
+            "torque bounds must be ordered, lowest first",
+        ));
+    }
     Ok(())
+}
+
+/// The torque actuated joint `joint` is held at when `torque` lies outside
+/// its allowed range ([`effort_limit`] and [`JointPdControl::torque_bounds`]),
+/// or `None` when it lies within.
+pub(crate) fn saturated_torque(
+    model: &ArticulatedModel,
+    pd: Option<&JointPdControl>,
+    joint: usize,
+    torque: f64,
+) -> Option<f64> {
+    let limit = effort_limit(model, pd, joint).unwrap_or(f64::INFINITY);
+    let [lowest, highest] = pd
+        .and_then(|pd| pd.torque_bounds.get(joint).copied())
+        .unwrap_or([f64::NEG_INFINITY, f64::INFINITY]);
+    let lowest = lowest.max(-limit);
+    let highest = highest.min(limit);
+    if lowest == f64::NEG_INFINITY && highest == f64::INFINITY {
+        return None;
+    }
+    // Relative to the range's size, as the symmetric limit's tolerance was.
+    let scale = [lowest, highest]
+        .into_iter()
+        .filter(|end| end.is_finite())
+        .fold(0.0_f64, |scale, end| scale.max(end.abs()));
+    let slack = scale * EFFORT_TOLERANCE;
+    (torque > highest + slack || torque < lowest - slack).then(|| torque.clamp(lowest, highest))
 }
 
 /// Effective effort limit of actuated joint `joint`: the tighter of the
@@ -1249,6 +1635,35 @@ pub fn integrate_configuration(
     ))
 }
 
+// Solve velocity increments in the old base frame. RNE's body-twist bias
+// includes the moving-frame derivative -omega x v; remove that term here,
+// then rotate the solved velocity exactly into the new frame after integration.
+fn add_base_transport_force(
+    model: &ArticulatedModel,
+    mass: &DenseMatrix,
+    qd: &[f64],
+    force: &mut [f64],
+) {
+    if model.base_dof() != 6 {
+        return;
+    }
+    let correction = Vec3::new(qd[3], qd[4], qd[5]).cross(Vec3::new(qd[0], qd[1], qd[2]));
+    for (row, value) in force.iter_mut().enumerate() {
+        *value += mass.get(row, 0) * correction.x
+            + mass.get(row, 1) * correction.y
+            + mass.get(row, 2) * correction.z;
+    }
+}
+
+fn transport_base_velocity(model: &ArticulatedModel, dt: f64, velocity: &mut [f64]) {
+    if model.base_dof() != 6 {
+        return;
+    }
+    let rotation = Quat::from_scaled_axis(-dt * Vec3::new(velocity[3], velocity[4], velocity[5]));
+    let linear = rotation * Vec3::new(velocity[0], velocity[1], velocity[2]);
+    velocity[..3].copy_from_slice(&[linear.x, linear.y, linear.z]);
+}
+
 /// [`integrate_configuration`] with the base link frame at `q` already known.
 fn integrate_from_base_frame(
     model: &ArticulatedModel,
@@ -1326,7 +1741,37 @@ pub fn contact_frame(normal_world: Vec3) -> [Vec3; 3] {
 struct Cholesky {
     size: usize,
     lower: Vec<f64>,
-    parents: Option<Vec<Option<usize>>>,
+    /// For a tree factor: each coordinate's ancestors, nearest first, as
+    /// `ancestors[chain[i]..chain[i + 1]]`.
+    tree: Option<AncestorChains>,
+}
+
+/// Every coordinate's ancestor chain, flattened, so the tree solves walk
+/// contiguous indices instead of following parent links.
+struct AncestorChains {
+    chain: Vec<usize>,
+    ancestors: Vec<usize>,
+}
+
+impl AncestorChains {
+    fn new(parents: &[Option<usize>]) -> Self {
+        let mut chain = Vec::with_capacity(parents.len() + 1);
+        let mut ancestors = Vec::new();
+        chain.push(0);
+        for parent in parents {
+            let mut j = *parent;
+            while let Some(col) = j {
+                ancestors.push(col);
+                j = parents[col];
+            }
+            chain.push(ancestors.len());
+        }
+        Self { chain, ancestors }
+    }
+
+    fn of(&self, index: usize) -> &[usize] {
+        &self.ancestors[self.chain[index]..self.chain[index + 1]]
+    }
 }
 
 impl Cholesky {
@@ -1367,7 +1812,7 @@ impl Cholesky {
         Some(Self {
             size: n,
             lower: h,
-            parents: Some(parents.to_vec()),
+            tree: Some(AncestorChains::new(parents)),
         })
     }
 
@@ -1393,34 +1838,45 @@ impl Cholesky {
         Some(Self {
             size,
             lower,
-            parents: None,
+            tree: None,
         })
     }
 
     fn solve(&self, rhs: &[f64]) -> Vec<f64> {
+        let mut x = rhs.to_vec();
+        self.solve_in_place(&mut x);
+        x
+    }
+
+    /// Solves in place: `x` holds the right-hand side on entry and the
+    /// solution on return.
+    fn solve_in_place(&self, x: &mut [f64]) {
         let n = self.size;
         let l = &self.lower;
-        let mut x = rhs.to_vec();
-        if let Some(parents) = &self.parents {
-            // Lᵀ y = b, leaves to root.
+        if let Some(tree) = &self.tree {
+            // Lᵀ y = b, leaves to root. A zero entry adds nothing to its
+            // ancestors: a contact row loads one leg's chain and the base.
             for i in (0..n).rev() {
-                x[i] /= l[i * n + i];
-                let mut j = parents[i];
-                while let Some(col) = j {
-                    x[col] -= l[i * n + col] * x[i];
-                    j = parents[col];
+                let row = &l[i * n..(i + 1) * n];
+                x[i] /= row[i];
+                let xi = x[i];
+                if xi == 0.0 {
+                    continue;
+                }
+                for &col in tree.of(i) {
+                    x[col] -= row[col] * xi;
                 }
             }
             // L x = y, root to leaves.
             for i in 0..n {
-                let mut j = parents[i];
-                while let Some(col) = j {
-                    x[i] -= l[i * n + col] * x[col];
-                    j = parents[col];
+                let row = &l[i * n..(i + 1) * n];
+                let mut value = x[i];
+                for &col in tree.of(i) {
+                    value -= row[col] * x[col];
                 }
-                x[i] /= l[i * n + i];
+                x[i] = value / row[i];
             }
-            return x;
+            return;
         }
         for row in 0..n {
             for k in 0..row {
@@ -1434,7 +1890,6 @@ impl Cholesky {
             }
             x[row] /= l[row * n + row];
         }
-        x
     }
 }
 
@@ -1447,6 +1902,249 @@ mod tests {
 
     const HALF_EXTENTS_M: [f64; 3] = [0.1, 0.05, 0.1];
     const BOX_MASS_KG: f64 = 2.0;
+
+    #[test]
+    fn sliding_solution_lies_on_the_cone_against_the_slip() {
+        // Contact responses and approach velocities whose sticking impulse
+        // lies outside the cone, so the contact slides.
+        let cases = [
+            (
+                [[1.0, 0.2, 0.1], [0.2, 0.8, -0.05], [0.1, -0.05, 1.5]],
+                [2.0, -1.0, -0.4],
+                0.5,
+            ),
+            (
+                [[2.0, -0.3, 0.4], [-0.3, 1.0, 0.2], [0.4, 0.2, 0.9]],
+                [-0.7, 0.3, -1.0],
+                0.3,
+            ),
+            (
+                [[0.5, 0.0, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 0.5]],
+                [0.0, 3.0, -0.1],
+                1.0,
+            ),
+        ];
+        for (g, b, mu) in cases {
+            let (impulse, state) = solve_single_contact(&g, b, mu, 60);
+            assert_eq!(state, ContactState::Sliding, "{g:?} {b:?}");
+            let velocity: Vec<f64> = (0..3)
+                .map(|row| (0..3).map(|col| g[row][col] * impulse[col]).sum::<f64>() + b[row])
+                .collect();
+            // At rest along the normal, on the cone, and slipping against
+            // the friction impulse.
+            assert!(
+                velocity[2].abs() < 1.0e-12,
+                "normal velocity {}",
+                velocity[2]
+            );
+            let tangential = impulse[0].hypot(impulse[1]);
+            assert!(
+                (tangential - mu * impulse[2]).abs() < 1.0e-12 * impulse[2].max(1.0),
+                "off the cone: {impulse:?}"
+            );
+            let slip = velocity[0].hypot(velocity[1]);
+            let cross = impulse[0] * velocity[1] - impulse[1] * velocity[0];
+            let dot = impulse[0] * velocity[0] + impulse[1] * velocity[1];
+            assert!(
+                cross.abs() < 1.0e-9 * tangential * slip,
+                "not opposed: {cross}"
+            );
+            assert!(dot < 0.0, "friction must oppose the slip");
+        }
+    }
+
+    #[test]
+    fn unused_tangential_bias_preserves_local_solution() {
+        for (normal, mu, response) in [
+            (1.0, 0.5, 1.0),
+            (0.0, 0.5, 1.0),
+            (-0.0, 0.5, 1.0),
+            (-1.0, 0.0, 2.0),
+            (-1.0, 0.5, 0.0),
+            (-1.0, 0.5, -1.0),
+        ] {
+            let g = [[1.0, 0.2, 0.1], [0.2, 1.0, 0.1], [0.1, 0.1, response]];
+            let bias = contact_bias(&g, mu, |axis| {
+                assert_eq!(axis, 2, "unused tangent evaluated");
+                normal
+            });
+            let expected = solve_single_contact(&g, bias, mu, 40);
+            for tangent in [1.0, -1e300, f64::INFINITY, f64::NAN] {
+                let actual = solve_single_contact(&g, [tangent, -tangent, normal], mu, 40);
+                assert_eq!(actual.0.map(f64::to_bits), expected.0.map(f64::to_bits));
+                assert_eq!(actual.1, expected.1);
+            }
+        }
+        for (normal, response) in [(-1.0, 1.0), (f64::NAN, 1.0), (-1.0, f64::NAN)] {
+            let mut g = [[0.0; 3]; 3];
+            g[2][2] = response;
+            let mut order = Vec::new();
+            let bias = contact_bias(&g, 0.5, |axis| {
+                order.push(axis);
+                [0.2, -0.3, normal][axis]
+            });
+            assert_eq!(order, [2, 0, 1]);
+            assert_eq!(
+                bias.map(f64::to_bits),
+                [0.2, -0.3, normal].map(f64::to_bits)
+            );
+        }
+    }
+
+    #[test]
+    fn velocity_stopping_matches_full_maximum() {
+        // Exercise a failing first/middle/last row, equality, cancellation,
+        // and overflow. The reference is the former complete reduction.
+        for count in [2, 4, 5, 8] {
+            let dimension = 3 * count;
+            for row_index in 0..dimension {
+                for coefficient in [0.0, 1.0, -1.0, f64::MAX] {
+                    let mut matrix = DenseMatrix::zeros(dimension, dimension);
+                    matrix.set(row_index, 0, coefficient);
+                    matrix.set(row_index, 1, -coefficient);
+                    for values in [[1.0, 0.0, 0.0], [2.0, 2.0, 0.0]] {
+                        let mut impulses = vec![[0.0; 3]; count];
+                        impulses[0] = values;
+                        let flat: Vec<_> = impulses.iter().flatten().copied().collect();
+                        let maximum = matrix
+                            .data()
+                            .chunks_exact(dimension)
+                            .map(|row| row.iter().zip(&flat).map(|(a, b)| a * b).sum::<f64>().abs())
+                            .fold(0.0, f64::max);
+                        for tolerance in [0.0, 0.5, 1.0, 2.0, -1.0, f64::NAN, f64::INFINITY] {
+                            assert_eq!(
+                                sweep_velocity_converged(
+                                    &matrix,
+                                    &impulses,
+                                    &vec![[0.0; 3]; count],
+                                    &mut vec![0.0; dimension],
+                                    tolerance,
+                                    None,
+                                ),
+                                maximum <= tolerance,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_bias_matches_dense_bits_and_keeps_tiny_entries() {
+        let mut rng = Lcg(2941);
+        for count in [32, 33, 64] {
+            let size = 3 * count;
+            let mut matrix = DenseMatrix::zeros(size, size);
+            for row in 0..size {
+                for (offset, scale) in [(3, 1.0), (17, 1e-300), (41, 1e300)] {
+                    matrix.set(row, (row + offset) % size, rng.next() * scale);
+                }
+                matrix.set(row, (row + 1) % size, -0.0);
+            }
+            let sparse = SparseBiasRows::new(&matrix).unwrap();
+            assert!(sparse
+                .entries
+                .iter()
+                .any(|(_, v)| v.abs() < 1e-299 && *v != 0.0));
+            for scale in [0.0, 1.0, 1e-300, 1e300] {
+                let impulses: Vec<_> = (0..count)
+                    .map(|_| [rng.next() * scale, -0.0, rng.next() * scale])
+                    .collect();
+                for row in 0..size {
+                    for free in [0.0, -0.0, -1.0, 1e300] {
+                        let expected = dense_contact_bias(&matrix, row, free, &impulses);
+                        let actual = sparse
+                            .evaluate(row, free, &impulses, true)
+                            .unwrap_or_else(|| dense_contact_bias(&matrix, row, free, &impulses));
+                        assert_eq!(
+                            actual.to_bits(),
+                            expected.to_bits(),
+                            "count {count} row {row}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_bias_falls_back_for_small_dense_and_nonfinite_cases() {
+        assert!(SparseBiasRows::new(&DenseMatrix::zeros(93, 93)).is_none());
+        let mut matrix = DenseMatrix::zeros(96, 96);
+        let sparse = SparseBiasRows::new(&matrix).unwrap();
+        let mut impulses = vec![[0.0; 3]; 32];
+        impulses[31][2] = f64::INFINITY;
+        assert!(sparse.evaluate(0, 0.0, &impulses, false).is_none());
+        assert!(dense_contact_bias(&matrix, 0, 0.0, &impulses).is_nan());
+        assert!(sparse.evaluate(0, -0.0, &[[0.0; 3]; 32], true).is_none());
+        matrix.set(0, 3, f64::MAX);
+        let sparse = SparseBiasRows::new(&matrix).unwrap();
+        impulses[31][2] = 0.0;
+        impulses[1][0] = 2.0;
+        assert!(sparse.evaluate(0, 0.0, &impulses, true).is_none());
+        for row in 0..96 {
+            for col in 0..96 {
+                matrix.set(row, col, 1.0);
+            }
+        }
+        assert!(SparseBiasRows::new(&matrix).is_none());
+    }
+
+    #[test]
+    fn sparse_velocity_stopping_matches_dense_with_self_blocks_and_overflow() {
+        for count in [32, 33, 63, 64, 65] {
+            let size = 3 * count;
+            let mut matrix = DenseMatrix::zeros(size, size);
+            for row in 0..size {
+                matrix.set(row, row, 1.5);
+                matrix.set(row, 3 * (row / 3) + (row + 1) % 3, -0.25);
+                matrix.set(row, (row + 7) % size, 0.125);
+                matrix.set(row, (row + 17) % size, 1e-300);
+            }
+            let sparse = SparseBiasRows::new(&matrix).unwrap();
+            for scale in [0.0, -0.0, 1.0, 1e-300, 1e300, f64::MAX, f64::INFINITY] {
+                let before = vec![[scale, -scale, scale]; count];
+                let impulses = vec![[-scale, scale, scale]; count];
+                for tolerance in [0.0, 1e-8, 1.0, 1e300, f64::INFINITY, f64::NAN, -1.0] {
+                    let dense = sweep_velocity_converged(
+                        &matrix,
+                        &impulses,
+                        &before,
+                        &mut vec![0.0; size],
+                        tolerance,
+                        None,
+                    );
+                    let compressed = sweep_velocity_converged(
+                        &matrix,
+                        &impulses,
+                        &before,
+                        &mut vec![0.0; size],
+                        tolerance,
+                        Some(&sparse),
+                    );
+                    assert_eq!(
+                        dense, compressed,
+                        "count {count}, scale {scale}, tolerance {tolerance}"
+                    );
+                }
+            }
+            let delta: Vec<_> = (0..size).map(|i| (i as f64 - 11.0) * 0.25).collect();
+            for (index, row) in matrix.data().chunks_exact(size).enumerate() {
+                let start = 3 * (index / 3);
+                let expected = row
+                    .iter()
+                    .zip(&delta)
+                    .map(|(a, b)| a * b)
+                    .sum::<f64>()
+                    .abs();
+                let actual = sparse
+                    .velocity_change(index, &row[start..start + 3], &delta)
+                    .unwrap();
+                assert_eq!(actual.to_bits(), expected.to_bits());
+            }
+        }
+    }
 
     /// Small deterministic generator for test matrices.
     struct Lcg(u64);
@@ -1712,6 +2410,199 @@ mod tests {
     }
 
     #[test]
+    fn static_frictional_normal_block_satisfies_the_full_contact_law() {
+        for count in [2, 16, 32, 64] {
+            let mut g = DenseMatrix::zeros(3 * count, 3 * count);
+            for row in 0..3 * count {
+                g.set(row, row, 1.0);
+            }
+            for i in 0..count {
+                g.set(3 * i + 2, 3 * i + 2, if i == 0 { 1.0 } else { 2.0 });
+                if i > 0 {
+                    g.set(3 * i + 2, 3 * (i - 1) + 2, -1.0);
+                    g.set(3 * (i - 1) + 2, 3 * i + 2, -1.0);
+                }
+            }
+            let mut free = vec![0.0; 3 * count];
+            free[2] = -1.0;
+            let mu = vec![0.5; count];
+            let config = ContactSolverConfig::default();
+            let result = solve_contact_impulses(&g, &free, &mu, &config, None).unwrap();
+            assert!(result.normal_block_solved && result.converged);
+            assert_eq!(result.iterations, 0);
+            assert!(result.states.iter().all(|s| *s == ContactState::Sticking));
+            assert_contact_conditions(&g, &free, &mu, &result, 1e-8);
+            for (i, impulse) in result.impulses_n_s.iter().enumerate() {
+                assert!((impulse[2] - (count - i) as f64).abs() < 1e-8);
+            }
+            assert_eq!(
+                result,
+                solve_contact_impulses(&g, &free, &mu, &config, None).unwrap()
+            );
+        }
+    }
+
+    #[test]
+    fn normal_only_candidate_rejects_induced_tangential_motion() {
+        let mut g = DenseMatrix::zeros(6, 6);
+        for i in 0..6 {
+            g.set(i, i, 1.0);
+        }
+        // SPD matrix, zero free tangent velocity, but normal force induces slip.
+        g.set(0, 2, 0.25);
+        g.set(2, 0, 0.25);
+        let free = [0.0, 0.0, -1.0, 0.0, 0.0, -1.0];
+        let mu = [0.5; 2];
+        let config = ContactSolverConfig::default();
+        let (candidate, passes) = normal::attempt(&g, &free, &mu, &config, &[[0.0; 3]; 2]);
+        assert!(candidate.is_none() && passes > 0);
+        let result = solve_contact_impulses(&g, &free, &mu, &config, None).unwrap();
+        assert!(!result.normal_block_solved && result.converged);
+        assert!(result.impulses_n_s[0][0] < 0.0);
+        assert_contact_conditions(&g, &free, &mu, &result, 1e-8);
+    }
+
+    #[test]
+    fn static_normal_block_guards_and_warm_start_change() {
+        let mut g = DenseMatrix::zeros(6, 6);
+        for i in 0..6 {
+            g.set(i, i, 1.0);
+        }
+        let free = [0.0, 0.0, -1.0, 0.0, 0.0, 1.0];
+        let mu = [0.5; 2];
+        let config = ContactSolverConfig::default();
+        let seed = [[0.3, 0.4, 1.0], [0.0; 3]];
+        let (candidate, _) = normal::attempt(&g, &free, &mu, &config, &seed);
+        let result = candidate.unwrap();
+        assert_eq!(result.last_change_n_s, 0.5);
+        assert_eq!(result.states, [ContactState::Sticking, ContactState::Open]);
+        assert_contact_conditions(&g, &free, &mu, &result, 1e-8);
+        for disabled in [
+            ContactSolverConfig {
+                regularization: 1e-6,
+                ..config
+            },
+            ContactSolverConfig {
+                relaxation: 0.5,
+                ..config
+            },
+            ContactSolverConfig {
+                max_iterations: 0,
+                ..config
+            },
+            ContactSolverConfig {
+                velocity_tolerance_m_s: f64::NAN,
+                ..config
+            },
+        ] {
+            assert!(normal::attempt(&g, &free, &mu, &disabled, &seed)
+                .0
+                .is_none());
+        }
+        let mut sliding = free;
+        sliding[0] = 0.1;
+        assert_eq!(normal::attempt(&g, &sliding, &mu, &config, &seed).1, 0);
+    }
+
+    #[test]
+    fn rigid_normal_block_transmits_a_heavy_top_load_without_sweeps() {
+        // Three vertical contacts, body masses 1, 1, 10 kg. Only the
+        // bottom contact approaches; the coupled solution carries 12/11/10 Ns.
+        let normal = [[1.0, -1.0, 0.0], [-1.0, 2.0, -1.0], [0.0, -1.0, 1.1]];
+        let mut g = DenseMatrix::zeros(9, 9);
+        for i in 0..9 {
+            g.set(i, i, 1.0);
+        }
+        for (i, row) in normal.iter().enumerate() {
+            for (j, value) in row.iter().enumerate() {
+                g.set(3 * i + 2, 3 * j + 2, *value);
+            }
+        }
+        let free = [0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let config = ContactSolverConfig {
+            max_iterations: 20,
+            ..Default::default()
+        };
+        let solve = || solve_contact_impulses(&g, &free, &[0.0; 3], &config, None).unwrap();
+        let result = solve();
+        assert!(result.normal_block_solved);
+        assert_eq!(result.normal_block_iterations, 3);
+        assert_eq!(result.iterations, 0);
+        assert_contact_conditions(&g, &free, &[0.0; 3], &result, 1e-10);
+        for (row, expected) in result.impulses_n_s.iter().zip([12.0, 11.0, 10.0]) {
+            assert!((row[2] - expected).abs() < 1e-10);
+        }
+        assert_eq!(result, solve());
+        let warm =
+            solve_contact_impulses(&g, &free, &[0.0; 3], &config, Some(&result.impulses_n_s))
+                .unwrap();
+        assert!(warm.normal_block_solved);
+        assert_eq!(warm.normal_block_iterations, 0);
+        assert_eq!(warm.impulses_n_s, result.impulses_n_s);
+        let baseline = solve_contact_impulses(
+            &g,
+            &free,
+            &[0.0; 3],
+            &ContactSolverConfig {
+                velocity_tolerance_m_s: 0.0,
+                ..config
+            },
+            None,
+        )
+        .unwrap();
+        assert!(!baseline.converged);
+        assert!(!baseline.normal_block_solved);
+    }
+
+    #[test]
+    fn normal_block_validates_redundant_rows_and_falls_back_on_inconsistency() {
+        let mut g = DenseMatrix::zeros(6, 6);
+        for i in 0..6 {
+            g.set(i, i, 1.0);
+        }
+        for i in [2, 5] {
+            for j in [2, 5] {
+                g.set(i, j, 1.0);
+            }
+        }
+        let config = ContactSolverConfig::default();
+        for (second, block) in [(-1.0, true), (-2.0, false)] {
+            let free = [0.0, 0.0, -1.0, 0.0, 0.0, second];
+            let r = solve_contact_impulses(&g, &free, &[0.0; 2], &config, None).unwrap();
+            assert_eq!(r.normal_block_solved, block);
+            assert!(r.normal_block_iterations > 0);
+            assert!(r.converged);
+            assert_contact_conditions(&g, &free, &[0.0; 2], &r, 1e-9);
+        }
+        let stopped = solve_contact_impulses(
+            &g,
+            &[0.0; 6],
+            &[0.0; 2],
+            &ContactSolverConfig {
+                max_iterations: 0,
+                ..config
+            },
+            None,
+        )
+        .unwrap();
+        assert!(!stopped.normal_block_solved && !stopped.converged);
+    }
+
+    #[test]
+    fn normal_block_random_open_and_closed_contacts_satisfy_complementarity() {
+        let mut rng = Lcg(234);
+        for _ in 0..100 {
+            let g = random_spd(18, &mut rng);
+            let free: Vec<f64> = (0..18).map(|_| 2.0 * rng.next()).collect();
+            let r =
+                solve_contact_impulses(&g, &free, &[0.0; 6], &ContactSolverConfig::default(), None)
+                    .unwrap();
+            assert!(r.converged);
+            assert_contact_conditions(&g, &free, &[0.0; 6], &r, 1e-7);
+        }
+    }
+
+    #[test]
     fn many_contacts_converge_to_complementary_impulses() {
         let mut rng = Lcg(11);
         let count = 6;
@@ -1893,6 +2784,161 @@ mod tests {
         );
         assert!((q[1] - HALF_EXTENTS_M[1]).abs() < 1.0e-6, "height {}", q[1]);
         assert!(qd[3..].iter().all(|w| w.abs() < 1.0e-6), "spin {qd:?}");
+    }
+
+    #[test]
+    fn a_sliding_edge_strike_takes_the_coulomb_impulse() {
+        // A box pitched nose-down slides forward into the floor on its front
+        // bottom edge, with no gravity: one impact, sliding throughout. In the
+        // plane of motion the impulse P = (P_t, P_n) at the edge, offset r
+        // from the centre of mass, with P_t = -mu P_n against the slip, stops
+        // the edge's approach (restitution zero) when
+        //   P_n = -u_n / (1/m + r_x^2/I + mu r_x r_y / I),
+        // u_n being the edge's normal velocity before. Friction below and
+        // ahead of the centre of mass pitches the box further into the floor
+        // (r_x > 0, r_y < 0), so the impulse exceeds the frictionless one.
+        let (model, link) = box_model(Vec3::ZERO);
+        let [hx, hy, _] = HALF_EXTENTS_M;
+        let (pitch, mu) = (-0.2_f64, 1.0);
+        let rotation = Quat::from_rotation_z(pitch);
+        let edge_local = Vec3::new(hx, -hy, 0.0);
+        let r = rotation * edge_local;
+        let mut q = vec![0.0; 6];
+        q[1] = -r.y;
+        q[5] = pitch;
+        let velocity = Vec3::new(2.6, -0.8, 0.0);
+        let mut qd = vec![0.0; 6];
+        let local = rotation.conjugate() * velocity;
+        qd[..3].copy_from_slice(&[local.x, local.y, local.z]);
+        let config = ContactStepConfig {
+            step_time_s: 1.0e-3,
+            ..ContactStepConfig::default()
+        };
+        let edge = |q: &[f64], mu: f64| {
+            let base = model
+                .kinematic()
+                .forward_kinematics(q)
+                .expect("fk")
+                .transforms()[0];
+            vec![ContactPoint {
+                link,
+                point_local_m: edge_local,
+                normal_world: Vec3::Y,
+                gap_m: (base.translation + base.rotation * edge_local).y,
+                friction_coefficient: mu,
+            }]
+        };
+        // The impulse of the striking step; later steps carry none.
+        let strike = |mu: f64| {
+            let (mut q, mut qd) = (q.clone(), qd.clone());
+            let mut impulses = Vec::new();
+            for _ in 0..20 {
+                let step = contact_step(
+                    &model,
+                    &q,
+                    &qd,
+                    &[0.0; 6],
+                    &edge(&q, mu),
+                    None,
+                    &config,
+                    None,
+                )
+                .expect("step");
+                assert!(step.solver_contact_law_satisfied, "mu {mu}: contact law");
+                impulses.push(step.contacts[0].impulse_world_n_s);
+                q = step.q;
+                qd = step.qd;
+            }
+            impulses
+        };
+        let mass = BOX_MASS_KG;
+        let inertia = BOX_MASS_KG / 3.0 * (hx * hx + hy * hy);
+        let normal_impulse =
+            |mu: f64| -velocity.y / (1.0 / mass + r.x * r.x / inertia + mu * r.x * r.y / inertia);
+        for mu in [0.0, mu] {
+            let impulses = strike(mu);
+            let p_n = normal_impulse(mu);
+            let expected = Vec3::new(-mu * p_n, p_n, 0.0);
+            // Still sliding forward after the impact, as assumed.
+            let spin = (r.x * p_n + r.y * mu * p_n) / inertia;
+            assert!(velocity.x - mu * p_n / mass - r.y * spin > 0.0);
+            assert!(
+                (impulses[0] - expected).length() < 1.0e-3 * p_n,
+                "mu {mu}: {:?} against {expected:?}",
+                impulses[0]
+            );
+            let later: f64 = impulses[1..].iter().map(|impulse| impulse.length()).sum();
+            assert!(later < 0.02 * p_n, "mu {mu}: {later} N·s after the strike");
+        }
+        // Friction raises the normal impulse by about a third here.
+        assert!(normal_impulse(mu) > 1.3 * normal_impulse(0.0));
+    }
+
+    #[test]
+    fn a_step_from_precomputed_kinematics_matches_contact_step() {
+        let (model, link) = box_model(Vec3::new(0.0, -9.81, 0.0));
+        let mut q = vec![0.0; 6];
+        q[1] = HALF_EXTENTS_M[1] + 0.01;
+        q[3] = 0.05;
+        let mut qd = vec![0.0; 6];
+        qd[1] = -0.5;
+        let config = ContactStepConfig::default();
+        for _ in 0..40 {
+            let contacts = box_contacts(&model, link, &q, 0.8);
+            let kinematics = model.kinematic().forward_kinematics(&q).expect("fk");
+            let direct = contact_step(&model, &q, &qd, &[0.0; 6], &contacts, None, &config, None)
+                .expect("step");
+            let shared = contact_step_with_kinematics(
+                &model,
+                &kinematics,
+                &q,
+                &qd,
+                &[0.0; 6],
+                &contacts,
+                None,
+                &config,
+                None,
+            )
+            .expect("step");
+            assert_eq!(direct, shared);
+            q = direct.q;
+            qd = direct.qd;
+        }
+        // Kinematics of another model's link count, or a bad state, is refused.
+        let pendulum = pendulum_model();
+        let other = pendulum
+            .kinematic()
+            .forward_kinematics(&vec![0.0; pendulum.nv()])
+            .expect("fk");
+        if other.transforms().len() != model.link_count() {
+            assert!(contact_step_with_kinematics(
+                &model,
+                &other,
+                &q,
+                &qd,
+                &[0.0; 6],
+                &[],
+                None,
+                &config,
+                None
+            )
+            .is_err());
+        }
+        let kinematics = model.kinematic().forward_kinematics(&q).expect("fk");
+        let mut bad = qd.clone();
+        bad[0] = f64::NAN;
+        assert!(contact_step_with_kinematics(
+            &model,
+            &kinematics,
+            &q,
+            &bad,
+            &[0.0; 6],
+            &[],
+            None,
+            &config,
+            None
+        )
+        .is_err());
     }
 
     #[test]
@@ -2129,6 +3175,7 @@ mod tests {
             target_positions: vec![target],
             target_velocities: vec![0.0],
             effort_limits: Vec::new(),
+            torque_bounds: Vec::new(),
         };
         let config = ContactStepConfig {
             step_time_s: 0.01,
@@ -2248,6 +3295,7 @@ mod tests {
             target_positions: vec![0.9],
             target_velocities: vec![0.0],
             effort_limits: Vec::new(),
+            torque_bounds: Vec::new(),
         };
         let config = ContactStepConfig::default();
         let (angle, _, _, engaged) = swing(&model, 0.0, Some(&pd), &config, 500);
@@ -2312,7 +3360,7 @@ mod tests {
                 }
                 let rhs: Vec<f64> = (0..nv).map(|_| rng.next()).collect();
                 let tree = Cholesky::new(&matrix, Some(&parents)).expect("tree factor");
-                assert!(tree.parents.is_some());
+                assert!(tree.tree.is_some());
                 let dense = Cholesky::new(&matrix, None).expect("dense factor");
                 let fast = tree.solve(&rhs);
                 let reference = dense.solve(&rhs);
@@ -2340,6 +3388,48 @@ mod tests {
     }
 
     #[test]
+    fn external_generalized_force_is_not_clipped_as_motor_effort() {
+        let model = effort_limited_pendulum(5.0);
+        let q = [0.0];
+        let qd = [0.0];
+        let tau = [0.0];
+        let body = CoupledBody {
+            model: &model,
+            q: &q,
+            qd: &qd,
+            tau: &tau,
+            pd: None,
+        };
+        let config = ContactStepConfig::default();
+        let result =
+            contact_step_coupled_with_external_forces(&[body], &[], &config, None, &[vec![100.0]])
+                .unwrap();
+        let reference = contact_step_coupled(
+            &[CoupledBody {
+                model: &model,
+                q: &q,
+                qd: &qd,
+                tau: &[100.0],
+                pd: None,
+            }],
+            &[],
+            &ContactStepConfig {
+                enforce_effort_limits: false,
+                ..config
+            },
+            None,
+        )
+        .unwrap();
+        assert!((result.bodies[0].qd[0] - reference.bodies[0].qd[0]).abs() < 1e-12);
+        assert_eq!(result.bodies[0].actuator_torques, vec![0.0]);
+        assert!(result.bodies[0].saturated_joints.is_empty());
+        assert!(
+            contact_step_coupled_with_external_forces(&[], &[], &config, None, &[vec![1.0]])
+                .is_err()
+        );
+    }
+
+    #[test]
     fn effort_limit_caps_a_stiff_pd_that_cannot_hold_the_load() {
         // Holding the 1 kg, 1 m pendulum horizontal needs 9.81 N·m; a 5 N·m
         // actuator saturates and the arm falls toward hanging.
@@ -2351,6 +3441,7 @@ mod tests {
             target_positions: vec![0.0],
             target_velocities: vec![0.0],
             effort_limits: Vec::new(),
+            torque_bounds: Vec::new(),
         };
         let config = ContactStepConfig::default();
         let mut q = vec![0.0];
@@ -2406,6 +3497,7 @@ mod tests {
             target_positions: vec![0.0],
             target_velocities: vec![0.0],
             effort_limits: vec![limit],
+            torque_bounds: Vec::new(),
         };
         for (limit, applied) in [(2.0, 2.0), (0.0, 0.0), (8.0, 5.0), (f64::INFINITY, 5.0)] {
             let step = contact_step(
@@ -2434,6 +3526,83 @@ mod tests {
             ),
             Err(DynamicsError::InvalidContact(_))
         ));
+    }
+
+    #[test]
+    fn torque_bounds_hold_each_side_within_the_effort_limit() {
+        let model = effort_limited_pendulum(5.0);
+        let config = ContactStepConfig::default();
+        let command = |bounds: [f64; 2]| JointPdControl {
+            position_gains: vec![0.0],
+            velocity_gains: vec![0.0],
+            target_positions: vec![0.0],
+            target_velocities: vec![0.0],
+            effort_limits: Vec::new(),
+            torque_bounds: vec![bounds],
+        };
+        let applied = |torque: f64, bounds: [f64; 2]| {
+            contact_step(
+                &model,
+                &[0.0],
+                &[0.0],
+                &[torque],
+                &[],
+                Some(&command(bounds)),
+                &config,
+                None,
+            )
+            .expect("step")
+            .actuator_torques[0]
+        };
+        // Each side on its own, and the effort limit where it is tighter.
+        assert_eq!(applied(100.0, [-4.0, 1.0]), 1.0);
+        assert_eq!(applied(-100.0, [-4.0, 1.0]), -4.0);
+        assert_eq!(applied(0.5, [-4.0, 1.0]), 0.5);
+        assert_eq!(applied(100.0, [f64::NEG_INFINITY, 8.0]), 5.0);
+        // A range wholly on one side forces the torque there.
+        assert_eq!(applied(0.0, [-3.0, -2.0]), -2.0);
+
+        // An implicit PD past its bound is held at the bound.
+        let pd = JointPdControl {
+            position_gains: vec![400.0],
+            velocity_gains: vec![2.0],
+            target_positions: vec![1.0],
+            target_velocities: vec![0.0],
+            effort_limits: Vec::new(),
+            torque_bounds: vec![[-5.0, 2.0]],
+        };
+        let step = contact_step(
+            &model,
+            &[0.0],
+            &[0.0],
+            &[0.0],
+            &[],
+            Some(&pd),
+            &config,
+            None,
+        )
+        .expect("step");
+        assert_eq!(step.actuator_torques, vec![2.0]);
+        assert_eq!(step.saturated_joints, vec![0]);
+
+        for bounds in [[1.0, -1.0], [f64::NAN, 1.0], [f64::INFINITY, f64::INFINITY]] {
+            assert!(
+                matches!(
+                    contact_step(
+                        &model,
+                        &[0.0],
+                        &[0.0],
+                        &[0.0],
+                        &[],
+                        Some(&command(bounds)),
+                        &config,
+                        None
+                    ),
+                    Err(DynamicsError::InvalidContact(_))
+                ),
+                "{bounds:?}"
+            );
+        }
     }
 
     #[test]
@@ -2531,6 +3700,7 @@ mod tests {
             target_positions: vec![0.0],
             target_velocities: vec![0.0],
             effort_limits: Vec::new(),
+            torque_bounds: Vec::new(),
         };
         let (mut q, mut qd) = (vec![0.0], vec![0.0]);
         for _ in 0..300 {

@@ -73,12 +73,25 @@ pub struct ScanMatchResult {
 #[derive(Clone, Copy, Debug)]
 pub struct ScanMatcher {
     config: ScanMatchConfig,
+    interpolate: bool,
 }
 
 impl ScanMatcher {
     /// Creates a matcher with the given configuration.
     pub fn new(config: ScanMatchConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            interpolate: false,
+        }
+    }
+
+    /// Scores beams between cell centres instead of by the cell they fall in.
+    /// Poses less than a cell apart then score apart, so the error stays about
+    /// the same from one to the next, at a higher cost.
+    #[must_use]
+    pub fn interpolated(mut self) -> Self {
+        self.interpolate = true;
+        self
     }
 
     /// The matcher configuration.
@@ -132,8 +145,15 @@ impl ScanMatcher {
                     for k in 0..config.angular_samples {
                         let dtheta = -window_angular + k as f64 * angular_step;
                         let candidate = best_pose.compose(Pose2d::new(dx, dy, dtheta));
-                        let score =
-                            score_pose(eval_field, points_sensor, sensor_from_base, candidate);
+                        let score = if self.interpolate {
+                            score_pose_by(points_sensor, sensor_from_base, candidate, |point| {
+                                eval_field
+                                    .world_to_grid(point)
+                                    .map(|_| eval_field.score_interpolated(point))
+                            })
+                        } else {
+                            score_pose(eval_field, points_sensor, sensor_from_base, candidate)
+                        };
                         evaluated += 1;
                         if score > level_score {
                             level_score = score;
@@ -163,19 +183,30 @@ impl ScanMatcher {
     }
 }
 
-fn score_pose(
+pub(crate) fn score_pose(
     field: &LikelihoodField,
     points_sensor: &[Vec3],
     sensor_from_base: Pose2d,
     base: Pose2d,
 ) -> f64 {
+    score_pose_by(points_sensor, sensor_from_base, base, |point| {
+        field.world_to_grid(point).map(|_| field.score(point))
+    })
+}
+
+/// Mean likelihood of the beams that `score` places inside the field.
+fn score_pose_by(
+    points_sensor: &[Vec3],
+    sensor_from_base: Pose2d,
+    base: Pose2d,
+    score: impl Fn(Vec3) -> Option<f64>,
+) -> f64 {
     let sensor_pose = base.compose(sensor_from_base);
     let mut total = 0.0;
     let mut valid = 0;
     for point in points_sensor {
-        let world = sensor_pose.transform_point(*point);
-        if field.world_to_grid(world).is_some() {
-            total += field.score(world);
+        if let Some(likelihood) = score(sensor_pose.transform_point(*point)) {
+            total += likelihood;
             valid += 1;
         }
     }
@@ -184,6 +215,64 @@ fn score_pose(
     } else {
         total / valid as f64
     }
+}
+
+/// Curvature ratio below which a scan match counts as degenerate in its
+/// weaker direction.
+pub(crate) const DEGENERACY_RATIO: f64 = 0.2;
+
+/// Position covariance of a scan match from the curvature of the match
+/// score around `pose`. The score's Hessian measures how sharply each
+/// direction is pinned; when the weaker direction's curvature is under a
+/// fifth of the stronger one (a featureless corridor, a single facade), that
+/// direction's variance grows by the shortfall, up to `max_variance_m2`;
+/// otherwise the match is isotropic with `base_variance_m2`.
+pub fn match_position_covariance(
+    field: &LikelihoodField,
+    points: &[Vec3],
+    sensor_from_base: Pose2d,
+    pose: Pose2d,
+    base_variance_m2: f64,
+    max_variance_m2: f64,
+) -> [[f64; 2]; 2] {
+    let base = base_variance_m2;
+    if points.is_empty() {
+        return [[base, 0.0], [0.0, base]];
+    }
+    let score = |dx: f64, dy: f64| {
+        let sensor =
+            Pose2d::new(pose.x_m + dx, pose.y_m + dy, pose.yaw_rad).compose(sensor_from_base);
+        points
+            .iter()
+            .map(|p| field.score_interpolated(sensor.transform_point(*p)))
+            .sum::<f64>()
+            / points.len() as f64
+    };
+    let h = 2.0 * field.resolution_m();
+    let s0 = score(0.0, 0.0);
+    let sxx = (score(h, 0.0) - 2.0 * s0 + score(-h, 0.0)) / (h * h);
+    let syy = (score(0.0, h) - 2.0 * s0 + score(0.0, -h)) / (h * h);
+    let sxy = (score(h, h) - score(h, -h) - score(-h, h) + score(-h, -h)) / (4.0 * h * h);
+    let (a, b, d) = (-sxx, -sxy, -syy);
+    let mean = 0.5 * (a + d);
+    let spread = (0.25 * (a - d) * (a - d) + b * b).sqrt();
+    let curvatures = [mean + spread, mean - spread];
+    let angle = 0.5 * (2.0 * b).atan2(a - d);
+    let (sin, cos) = angle.sin_cos();
+    let strong = curvatures[0].max(f64::MIN_POSITIVE);
+    let variance = curvatures.map(|c| {
+        (base * DEGENERACY_RATIO * strong / c.max(f64::MIN_POSITIVE)).clamp(base, max_variance_m2)
+    });
+    [
+        [
+            variance[0] * cos * cos + variance[1] * sin * sin,
+            (variance[0] - variance[1]) * sin * cos,
+        ],
+        [
+            (variance[0] - variance[1]) * sin * cos,
+            variance[0] * sin * sin + variance[1] * cos * cos,
+        ],
+    ]
 }
 
 #[cfg(test)]
@@ -310,6 +399,61 @@ mod tests {
             "pose={:?}",
             result.pose
         );
+    }
+
+    /// A heading error smaller than half the last angular step is left
+    /// unmade with three levels (step 0.025 rad); `Slam2d`'s five levels
+    /// (step 0.006 rad) remove it.
+    #[test]
+    fn five_levels_correct_a_heading_error_three_leave() {
+        let grid = room_grid();
+        let field = LikelihoodField::from_occupancy(&grid, &LikelihoodConfig::default()).unwrap();
+        let truth = Pose2d::new(0.4, -0.3, 0.0);
+        let points = scan_points_2d(&room_scan(truth.x_m, truth.y_m), 360);
+        let initial = Pose2d::new(truth.x_m, truth.y_m, 0.01);
+        let heading_error = |levels: usize| {
+            let matcher = ScanMatcher::new(ScanMatchConfig {
+                levels,
+                ..ScanMatchConfig::default()
+            });
+            let result = matcher
+                .match_scan(&field, &points, Pose2d::IDENTITY, initial)
+                .unwrap();
+            (result.pose.yaw_rad - truth.yaw_rad).abs()
+        };
+        assert!(heading_error(3) > 0.009, "{}", heading_error(3));
+        assert!(heading_error(5) < 0.004, "{}", heading_error(5));
+    }
+
+    /// Poses 5 mm apart: scored by the cell, the error jumps from one to the
+    /// next; scored between the cells, it stays about the same.
+    #[test]
+    fn interpolated_scores_err_alike_at_poses_less_than_a_cell_apart() {
+        let grid = room_grid();
+        let field = LikelihoodField::from_occupancy(&grid, &LikelihoodConfig::default()).unwrap();
+        let spread_m = |interpolate: bool| {
+            let mut matcher = ScanMatcher::new(ScanMatchConfig {
+                levels: 5,
+                ..ScanMatchConfig::default()
+            });
+            if interpolate {
+                matcher = matcher.interpolated();
+            }
+            let errors: Vec<f64> = (0..10)
+                .map(|i| {
+                    let truth = Pose2d::new(0.4 + 0.005 * f64::from(i), -0.3, 0.0);
+                    let points = scan_points_2d(&room_scan(truth.x_m, truth.y_m), 360);
+                    let found = matcher
+                        .match_scan(&field, &points, Pose2d::IDENTITY, truth)
+                        .unwrap();
+                    found.pose.x_m - truth.x_m
+                })
+                .collect();
+            errors.iter().copied().fold(f64::MIN, f64::max)
+                - errors.iter().copied().fold(f64::MAX, f64::min)
+        };
+        let (by_cell, between) = (spread_m(false), spread_m(true));
+        assert!(between < 0.5 * by_cell, "{between} against {by_cell}");
     }
 
     #[test]

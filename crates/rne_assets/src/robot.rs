@@ -32,7 +32,8 @@ pub struct RobotAsset {
     pub urdf: Option<UrdfRobotAsset>,
     /// Optional URDF visuals for diff-drive robots.
     pub visuals: Option<VisualsRobotAsset>,
-    /// Optional horizontal `LiDAR` sensor mounted on the base link.
+    /// Optional `LiDAR` sensor, on the base link unless a URDF robot's file says
+    /// `mount_link`. See `docs/BRING_YOUR_ROBOT.md` for the keys URDF robots add.
     pub lidar: Option<LidarRobotAsset>,
     /// Optional RGB camera mounted on an arm link.
     pub wrist_camera: Option<WristCameraRobotAsset>,
@@ -51,6 +52,9 @@ pub struct LidarRobotAsset {
     #[serde(default = "default_lidar_max_range_m")]
     pub max_range_m: f64,
     /// Sensor mount offset from the base link origin in meters.
+    ///
+    /// For a URDF robot this is in the axes of the mount link, usually +Z up, and an
+    /// omitted offset means the link's origin.
     #[serde(default = "default_lidar_mount_offset_m")]
     pub mount_offset_m: [f64; 3],
     /// Sensor publish rate in hertz.
@@ -60,11 +64,14 @@ pub struct LidarRobotAsset {
 
 impl LidarRobotAsset {
     /// Converts this asset section into a [`rne_sensor::LidarSpec`].
+    ///
+    /// The spec has no height offset: [`Self::mount_offset`] belongs to the sensor's pose.
     pub fn to_spec(&self) -> rne_sensor::LidarSpec {
         rne_sensor::LidarSpec {
             ray_count: self.ray_count,
             max_range_m: self.max_range_m,
-            height_offset_m: self.mount_offset_m[1],
+            // The mount pose already holds the height.
+            height_offset_m: 0.0,
             ..rne_sensor::LidarSpec::default()
         }
     }
@@ -173,6 +180,10 @@ pub struct DiffDriveRobotAsset {
     #[serde(default = "default_initial_translation_m")]
     pub initial_translation_m: [f64; 3],
     /// Wheel actuation model used when spawning the robot.
+    ///
+    /// `kinematic` (the default) moves the base straight from the wheel commands and
+    /// passes through fixed obstacles; `joint_driven` drives it with wheel motors so
+    /// obstacles stop it.
     #[serde(default)]
     pub drive_mode: DiffDriveDriveMode,
 }
@@ -234,20 +245,128 @@ pub struct UrdfJointPassiveDynamicsAsset {
     pub coulomb_transition_velocity_m_s: Option<f64>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 struct UrdfRobotAssetExtensions {
     #[serde(default)]
     preserve_collision_parts: bool,
     #[serde(default)]
     convex_mesh_collisions: bool,
+    #[serde(default = "default_true")]
+    parent_child_collisions: bool,
+    #[serde(default)]
+    fuse_fixed_children: bool,
     #[serde(default)]
     joint_passive_dynamics: Vec<UrdfJointPassiveDynamicsAsset>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-struct RobotAssetExtensions {
+pub(crate) struct RobotAssetExtensions {
     #[serde(default)]
     urdf: Option<UrdfRobotAssetExtensions>,
+    #[serde(default)]
+    lidar: Option<UrdfLidarExtensions>,
+}
+
+/// `[lidar]` keys of a URDF robot beyond the public [`LidarRobotAsset`].
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+pub(crate) struct UrdfLidarExtensions {
+    /// Link that carries the sensor; the robot's root link when omitted.
+    pub(crate) mount_link: Option<String>,
+    /// Sensor position in the link's own axes; its origin when omitted.
+    pub(crate) mount_offset_m: Option<[f64; 3]>,
+    /// Turns the sensor in the link's own axes; level about the link's +Z when omitted.
+    pub(crate) mount_rotation_rpy: Option<[f64; 3]>,
+    /// Elevation channels; one plane when omitted.
+    pub(crate) channel_count: Option<u16>,
+    /// Lowest channel's elevation.
+    pub(crate) min_elevation_rad: Option<f64>,
+    /// Highest channel's elevation.
+    pub(crate) max_elevation_rad: Option<f64>,
+    /// Closest measurable range.
+    pub(crate) min_range_m: Option<f64>,
+}
+
+impl UrdfLidarExtensions {
+    /// Names the first key that only URDF robots understand.
+    fn urdf_only_key(&self) -> Option<&'static str> {
+        [
+            (self.mount_link.is_some(), "mount_link"),
+            (self.mount_rotation_rpy.is_some(), "mount_rotation_rpy"),
+            (self.channel_count.is_some(), "channel_count"),
+            (self.min_elevation_rad.is_some(), "min_elevation_rad"),
+            (self.max_elevation_rad.is_some(), "max_elevation_rad"),
+            (self.min_range_m.is_some(), "min_range_m"),
+        ]
+        .into_iter()
+        .find_map(|(set, key)| set.then_some(key))
+    }
+
+    /// The scan these keys and the public section describe.
+    pub(crate) fn to_spec(&self, asset: &LidarRobotAsset) -> rne_sensor::LidarSpec {
+        let defaults = rne_sensor::LidarSpec::default();
+        rne_sensor::LidarSpec {
+            channel_count: self.channel_count.unwrap_or(defaults.channel_count),
+            min_elevation_rad: self.min_elevation_rad.unwrap_or(defaults.min_elevation_rad),
+            max_elevation_rad: self.max_elevation_rad.unwrap_or(defaults.max_elevation_rad),
+            min_range_m: self.min_range_m.unwrap_or(defaults.min_range_m),
+            ..asset.to_spec()
+        }
+    }
+}
+
+/// Parses the `[lidar]` keys of a URDF robot without changing public asset structs.
+pub(crate) fn parse_urdf_lidar_extensions(
+    text: &str,
+    path: &Path,
+) -> Result<UrdfLidarExtensions, AssetError> {
+    let extensions: RobotAssetExtensions = toml::from_str(text)
+        .map_err(|error| AssetError::invalid(path.display().to_string(), error.to_string()))?;
+    Ok(extensions.lidar.unwrap_or_default())
+}
+
+fn validate_lidar(asset: &RobotAsset, text: &str, path: &Path) -> Result<(), AssetError> {
+    let Some(lidar) = &asset.lidar else {
+        return Ok(());
+    };
+    let extensions = parse_urdf_lidar_extensions(text, path)?;
+    let invalid = |message: String| {
+        Err(AssetError::invalid(
+            path.display().to_string(),
+            format!("[lidar] {message}"),
+        ))
+    };
+    if asset.kind != RobotKind::Urdf {
+        return match extensions.urdf_only_key() {
+            Some(key) => invalid(format!("{key} needs kind = \"urdf\"")),
+            None => Ok(()),
+        };
+    }
+    let spec = extensions.to_spec(lidar);
+    let finite = |values: Option<[f64; 3]>| values.is_none_or(|v| v.iter().all(|x| x.is_finite()));
+    if spec.ray_count == 0 || spec.channel_count == 0 {
+        return invalid("ray_count and channel_count must be at least 1".into());
+    }
+    if !(spec.min_range_m >= 0.0
+        && spec.max_range_m > spec.min_range_m
+        && spec.max_range_m.is_finite())
+    {
+        return invalid("needs 0 <= min_range_m < max_range_m".into());
+    }
+    if !(lidar.update_rate_hz.is_finite() && lidar.update_rate_hz > 0.0) {
+        return invalid("update_rate_hz must be above zero".into());
+    }
+    if !(spec.min_elevation_rad <= spec.max_elevation_rad
+        && spec.min_elevation_rad.abs() <= std::f64::consts::FRAC_PI_2
+        && spec.max_elevation_rad.abs() <= std::f64::consts::FRAC_PI_2)
+    {
+        return invalid(
+            "elevations must lie between -pi/2 and pi/2 rad, the minimum below the maximum".into(),
+        );
+    }
+    if !finite(extensions.mount_offset_m) || !finite(extensions.mount_rotation_rpy) {
+        return invalid("mount_offset_m and mount_rotation_rpy must be finite".into());
+    }
+    Ok(())
 }
 
 /// Base rigid-body type for URDF robot assets.
@@ -381,6 +500,36 @@ pub fn parse_robot_asset_convex_collisions(text: &str, path: &Path) -> Result<bo
         .is_some_and(|urdf| urdf.convex_mesh_collisions))
 }
 
+/// Parses `urdf.fuse_fixed_children` (default false) without changing public asset structs.
+///
+/// True moves every link that hangs from the articulated tree only by fixed
+/// joints (a foot, a bumper) into its parent body with
+/// [`rne_urdf_import::fuse_urdf_fixed_children`], as MuJoCo fuses static
+/// bodies, instead of leaving it a free body or, with `weld_fixed_children`, a
+/// zero-degree-of-freedom multibody link.
+pub fn parse_robot_asset_fuse_fixed_children(text: &str, path: &Path) -> Result<bool, AssetError> {
+    let extensions: RobotAssetExtensions = toml::from_str(text)
+        .map_err(|error| AssetError::invalid(path.display().to_string(), error.to_string()))?;
+    Ok(extensions.urdf.is_some_and(|urdf| urdf.fuse_fixed_children))
+}
+
+/// Parses `urdf.parent_child_collisions` (default true) without changing public asset structs.
+///
+/// False marks the child link of every URDF joint with
+/// [`rne_physics::ParentCollisionExclusion`], so a link never collides with its
+/// parent, as in MJCF, while `self_collisions` keeps the other pairs of links
+/// colliding.
+pub fn parse_robot_asset_parent_child_collisions(
+    text: &str,
+    path: &Path,
+) -> Result<bool, AssetError> {
+    let extensions: RobotAssetExtensions = toml::from_str(text)
+        .map_err(|error| AssetError::invalid(path.display().to_string(), error.to_string()))?;
+    Ok(extensions
+        .urdf
+        .is_none_or(|urdf| urdf.parent_child_collisions))
+}
+
 /// Loads validated passive-dynamics extensions retained in a robot asset TOML.
 ///
 /// The extension is deliberately parsed separately from [`UrdfRobotAsset`] so
@@ -418,6 +567,7 @@ pub fn parse_robot_asset(text: &str, path: &Path) -> Result<RobotAsset, AssetErr
         .map_err(|error| AssetError::invalid(path.display().to_string(), error.to_string()))?;
     let asset = validate_robot_asset(&asset, path)?;
     parse_robot_asset_passive_dynamics(text, path)?;
+    validate_lidar(&asset, text, path)?;
     Ok(asset)
 }
 
@@ -560,6 +710,29 @@ mod tests {
     const URDF: &str = include_str!("../tests/fixtures/diff_drive_urdf.rne.robot.toml");
 
     #[test]
+    fn lidar_keys_are_checked_for_the_robot_kind() {
+        let path = Path::new("robot.toml");
+        let urdf = "kind = \"urdf\"\nmodel_name = \"r\"\n[urdf]\npath = \"r.urdf\"\n[lidar]\n";
+        let drive = "kind = \"diff_drive\"\nmodel_name = \"r\"\n[diff_drive]\n[lidar]\n";
+        parse_robot_asset(&format!("{urdf}mount_link = \"laser\""), path).unwrap();
+        parse_robot_asset(&format!("{drive}ray_count = 10"), path).unwrap();
+        for (text, key) in [
+            (format!("{drive}mount_link = \"laser\""), "mount_link"),
+            (format!("{urdf}channel_count = 0"), "channel_count"),
+            (format!("{urdf}min_range_m = 30.0"), "min_range_m"),
+            (format!("{urdf}update_rate_hz = 0.0"), "update_rate_hz"),
+            (format!("{urdf}min_elevation_rad = 0.5"), "elevations"),
+            (
+                format!("{urdf}mount_offset_m = [nan, 0.0, 0.0]"),
+                "mount_offset_m",
+            ),
+        ] {
+            let error = parse_robot_asset(&text, path).unwrap_err().to_string();
+            assert!(error.contains(key), "{error}");
+        }
+    }
+
+    #[test]
     fn parse_diff_drive_robot_asset() {
         let asset = parse_robot_asset(DIFF_DRIVE, Path::new("test.toml")).unwrap();
         assert_eq!(asset.kind, RobotKind::DiffDrive);
@@ -647,6 +820,33 @@ coulomb_transition_velocity_rad_s = 0.04
             Path::new("test.toml")
         )
         .is_err());
+    }
+
+    #[test]
+    fn fuse_fixed_children_extension_defaults_off_and_rejects_wrong_type() {
+        let path = Path::new("test.toml");
+        assert!(!parse_robot_asset_fuse_fixed_children(URDF, path).unwrap());
+        assert!(!parse_robot_asset_fuse_fixed_children("kind = \"urdf\"\n", path).unwrap());
+        let text = format!("{URDF}\nfuse_fixed_children = true\n");
+        parse_robot_asset(&text, path).unwrap();
+        assert!(parse_robot_asset_fuse_fixed_children(&text, path).unwrap());
+        assert!(
+            parse_robot_asset_fuse_fixed_children(&text.replace("= true", "= 42"), path).is_err()
+        );
+    }
+
+    #[test]
+    fn parent_child_collision_extension_defaults_on_and_rejects_wrong_type() {
+        let path = Path::new("test.toml");
+        assert!(parse_robot_asset_parent_child_collisions(URDF, path).unwrap());
+        assert!(parse_robot_asset_parent_child_collisions("kind = \"urdf\"\n", path).unwrap());
+        let text = format!("{URDF}\nparent_child_collisions = false\n");
+        parse_robot_asset(&text, path).unwrap();
+        assert!(!parse_robot_asset_parent_child_collisions(&text, path).unwrap());
+        assert!(
+            parse_robot_asset_parent_child_collisions(&text.replace("= false", "= 42"), path)
+                .is_err()
+        );
     }
 
     #[test]

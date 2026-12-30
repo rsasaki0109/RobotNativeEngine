@@ -10,6 +10,7 @@ use crate::spatial::{
     mat6_transpose_mul_vec, mat6_zero, motion_transform, scale6, transform_point, Mat6, SpatialVec,
 };
 use rne_math::Vec3;
+use rne_robot::ForwardKinematics;
 use rne_world::Transform3;
 
 /// A dense row-major matrix with deterministic arithmetic.
@@ -206,6 +207,11 @@ pub(crate) fn mass_matrix_from_xup(model: &ArticulatedModel, xup: &[Mat6]) -> De
             }
         }
     }
+    for (dof, spec) in model.dofs.iter().enumerate() {
+        if spec.armature != 0.0 {
+            matrix.set(dof, dof, matrix.get(dof, dof) + spec.armature);
+        }
+    }
     matrix
 }
 
@@ -299,7 +305,7 @@ pub(crate) fn rnea_from_xup(
             &transmitted[index],
         );
         for &dof in &model.bodies[index].dofs {
-            tau[dof] = dot6(&model.dofs[dof].s, &force);
+            tau[dof] = dot6(&model.dofs[dof].s, &force) + model.dofs[dof].armature * qdd[dof];
         }
         if let Some(parent) = model.bodies[index].parent {
             transmitted[parent] = add6(
@@ -378,7 +384,6 @@ pub fn center_of_mass(model: &ArticulatedModel, q: &[f64]) -> Result<Vec3, Dynam
 /// identical. For a prescribed moving fixed base, add its point velocity
 /// `v_base + omega_base x (point_world - base_origin)` to `J qd` to obtain
 /// the full world velocity; prescribed motion is not a generalized coordinate.
-#[allow(clippy::needless_range_loop)]
 pub fn frame_jacobian(
     model: &ArticulatedModel,
     q: &[f64],
@@ -386,7 +391,23 @@ pub fn frame_jacobian(
     point_local_m: Vec3,
 ) -> Result<DenseMatrix, DynamicsError> {
     validate(model, q, "q")?;
-    let rne_jacobian = model.kinematic.jacobian(q, link, point_local_m)?;
+    let kinematics = model.kinematic.forward_kinematics(q)?;
+    frame_jacobian_at(model, &kinematics, q, link, point_local_m)
+}
+
+/// [`frame_jacobian`] from forward kinematics already computed for `q`, which
+/// several Jacobians of one posture then share.
+#[allow(clippy::needless_range_loop)]
+pub fn frame_jacobian_at(
+    model: &ArticulatedModel,
+    kinematics: &ForwardKinematics,
+    q: &[f64],
+    link: rne_ecs::Entity,
+    point_local_m: Vec3,
+) -> Result<DenseMatrix, DynamicsError> {
+    let rne_jacobian = model
+        .kinematic
+        .jacobian_at(kinematics, q, link, point_local_m)?;
     let nv = model.nv();
     let mut jacobian = DenseMatrix::zeros(6, nv);
     for row in 0..6 {
@@ -398,7 +419,6 @@ pub fn frame_jacobian(
         return Ok(jacobian);
     }
 
-    let kinematics = model.kinematic.forward_kinematics(q)?;
     let base_rotation = kinematics.transforms()[0].rotation;
     let map = base_velocity_map(q, base_rotation);
     let mut base_block = [[0.0; 6]; 6];
@@ -517,6 +537,7 @@ fn invert3(matrix: &crate::spatial::Mat3) -> Option<crate::spatial::Mat3> {
 /// the dynamics convention.
 pub fn com_jacobian(model: &ArticulatedModel, q: &[f64]) -> Result<DenseMatrix, DynamicsError> {
     validate(model, q, "q")?;
+    let kinematics = model.kinematic.forward_kinematics(q)?;
     let mut jacobian = DenseMatrix::zeros(6, model.nv());
     let mut total_mass = 0.0;
     for link in &model.links {
@@ -525,7 +546,8 @@ pub fn com_jacobian(model: &ArticulatedModel, q: &[f64]) -> Result<DenseMatrix, 
             continue;
         }
         total_mass += mass;
-        let link_jacobian = frame_jacobian(model, q, link.entity, link.inertia.center_of_mass_m)?;
+        let at = link.inertia.center_of_mass_m;
+        let link_jacobian = frame_jacobian_at(model, &kinematics, q, link.entity, at)?;
         for row in 0..6 {
             for col in 0..model.nv() {
                 let value = jacobian.get(row, col) + mass * link_jacobian.get(row, col);
@@ -626,7 +648,9 @@ pub fn link_motions(
                 acceleration[index][0],
                 acceleration[index][1],
                 acceleration[index][2],
-            );
+            )
+            // A spatial acceleration leaves out the turning of the velocity.
+            + angular_velocity.cross(linear_velocity);
         let angular_acceleration = rotation
             * Vec3::new(
                 acceleration[index][3],

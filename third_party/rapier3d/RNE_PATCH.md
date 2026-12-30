@@ -147,3 +147,143 @@ replay and constructor/coordinate arithmetic checks. A separate unchanged
 72-world source-transition run retains scalar calibration FAIL 0/4. These results
 do not establish full private-state equality, motor accuracy, convergence or
 production readiness; the inverse-diagonal candidate remains rejected.
+
+
+## Branched multibody island connectivity
+
+`src/dynamics/island_manager.rs` keeps every reduced-coordinate multibody in a
+single solver island when its root is fixed or kinematic. Dynamic-root traversal
+is unchanged. Ordinary adjacency traversal stops at a fixed/kinematic
+root, which can separate its dynamic branches (or let the first branch sleep
+while another remains active). Internal joint constraints then reference a
+multibody velocity slice that was not allocated for that island, causing a
+matrix slicing panic. Only the root children are connected through link 1, the
+existing solver allocation representative for a non-dynamic root, using linear
+total traversal work. Ordinary traversal within each branch is preserved; adding
+edges to all descendants also changed serial-chain solver ordering and regressed
+the existing G1 workbench grasp smoke. This changes island membership/wake propagation, not contact
+geometry or motor forces. Public APIs and serialized fields are unchanged.
+
+The backend regression `kinematic_root_branches_share_a_solver_island` sets the
+minimum island size to one so merging heuristics cannot hide the split. The
+workbench contact-grasp test covers a three-wheel kinematic root, arm motors,
+a separate dynamic object, sustained holding, release and exact input replay.
+
+## Bit-identical multibody performance
+
+Three changes make reduced-coordinate multibodies cheaper without changing a
+single result bit. Rapier rebuilds both mass matrices and refactorizes them in
+every solver substep, which made this the largest cost of a walking humanoid.
+
+- **Column-sparse mass matrices.** `Multibody::update_inertias` now tries
+  `rne_accumulate_inertias_sparse` before upstream's loop, which is kept
+  unchanged as `accumulate_inertias_dense`. A link's body Jacobian and Coriolis
+  terms are nonzero only in the columns of its ancestors' coordinates; on the
+  12-DoF G1 legs that is 7–12 of 18 columns. With finite operands the dense
+  `quadform`, `gemm` (3×3, below nalgebra's matrixmultiply threshold) and
+  `gemm_tr` add exactly `+0.0` to every other entry, and those entries never
+  hold `-0.0`, so the sparse loop skips them. It computes the kept entries in
+  nalgebra's own operation order: `gemv` as `(α·a)·x + 1·y`, and each six-row
+  dot product summed in row order from `+0.0`. If a Jacobian, mass matrix,
+  Coriolis operand or `M·J` product is not finite, it returns `false` and the
+  dense loop recomputes everything.
+- **Leading-block copy.** The matrices passed to `LU::new` are copied column by
+  column instead of through nalgebra's generic view iterator.
+- **Unit Jacobian reuse.** A joint's limit and motor constraints on the same
+  coordinate both store `[e_k, M⁻¹e_k]` for the same factorization. The second
+  now copies the first's block instead of solving again. The public
+  `unit_joint_limit_constraint` and `unit_joint_motor_constraint` keep their
+  signatures.
+- **Inactive limit rows.** Rapier builds a limit row for every limited
+  coordinate at every step. Within the limits its impulse bounds are
+  `[-0.0, +0.0]`, so every solve adds a signed zero times `M⁻¹e_k` to the
+  velocities and changes none of them. Unless a motor on the same coordinate
+  reuses its unit Jacobian block (an angular limit is built before its motor),
+  such a row now keeps its slot and Jacobian space but gets no degrees of
+  freedom: it skips the `M⁻¹e_k` solve, and
+  `JointGenericOneBodyConstraint::solve` returns at once for it. Its impulse
+  stays zero, as before. The one value it could change is an exactly zero
+  solver velocity stored as `-0.0`, which the skipped `+0.0` addition would
+  have made `+0.0`. `rne_physics_rapier` drops the motor axis of a joint driven
+  by direct effort, whose zero motor would otherwise keep every limit row.
+  Example 147's Go2 walks and example 144's G1 walks are bit-identical before
+  and after; a walking Go2 steps 5% fewer instructions.
+
+`rne_sparse_mass_tests` compare the sparse helpers with nalgebra's dense
+routines bit for bit on random operands containing zero, `-0.0` and kept zero
+columns. They also compare the complete sparse and dense accumulation on a
+stepped free-root multibody with two branches (hinges about three axes, offset
+anchors and centers of mass, and a prismatic link), including the Coriolis
+workspaces, and check the dense fallback for NaN and infinite operands.
+Reordering one dot product or one `gemv` product makes them fail. Example 144's
+G1 walk records and example 141's 72 worlds are byte-identical before and after.
+
+## Hill-climbed AABBs for large convex hulls
+
+Parry computes a `ConvexPolyhedron`'s world AABB by transforming every vertex,
+and the broad phase asks for two per collider and step (current and predicted
+pose). A convex hull of a scanned link mesh has hundreds to thousands of
+vertices; on the G1 with leg self-collision these scans took 22% of a step at
+four solver iterations and 40% at one.
+
+`src/geometry/convex_aabb.rs` builds, for a collider whose shape is a convex
+polyhedron with at least 64 vertices, the hull's vertex adjacency from Parry's
+edges. Each of the six bounds is found by walking that graph from the vertex
+that attained it last time: a linear function on a convex polytope has no
+local maximum on its edge graph that is not global. Candidates are
+transformed with the same `Isometry * Point` product as Parry's
+`point_cloud_aabb`, so the bounds are the same floats whenever the walk ends at
+the vertex the scan picks; it could stop one rounding error short only where
+adjacent vertices tie to within it. `Collider::compute_aabb`,
+`compute_collision_aabb` and the broad phase's predicted-pose AABB use it;
+`set_shape` rebuilds the graph, `shape_mut` drops it (the caller may change the
+geometry), and serde skips it, so a restored collider scans until its shape is
+set again. Smaller hulls and other shapes keep Parry's computation. The hint
+also keeps the last pose it was asked for and that pose's AABB, and returns
+the AABB again for a bitwise-equal pose: the broad phase often asks twice per
+step for an unchanged pose.
+
+`convex_aabb::tests` compare it with `point_cloud_aabb` over 2,000 tumbling
+poses of a 3,000-point hull, with periodic restarts from arbitrary vertices,
+and find no difference. Example 144's G1 and H1 walk records, with and without
+self-collision, and its G1 push sweep are byte-identical before and after.
+
+## Contact impulse totals
+
+A contact point's reported impulse (`ContactData::impulse` and
+`tangent_impulse`, read by `ContactPair::total_impulse` and by RNE's
+`ContactEvent::impulse` and `ContactPointSample::normal_force_n`) is the
+solver element's `impulse_accumulator + impulse`. Upstream adds the element's
+impulse to the accumulator when each substep starts, the first included. At
+the first substep that impulse is still the warm start carried in from the
+previous step's last substep, so a step with n solver iterations reported n + 1
+substeps' impulse: (n + 1) / n of what the solver applied, twice it at one
+iteration. A block resting on the floor reported 1.25 times its weight at
+four iterations.
+
+Only warm-started constraints are affected. The generic two-body
+(multibody against dynamic body) builder warm starts like the rigid ones;
+the generic one-body builder (multibody against fixed geometry, such as a
+walking robot's feet on the ground) starts every step from a zero impulse
+and was already reported correctly. `OneBodyConstraintBuilder`,
+`TwoBodyConstraintBuilder` and their SIMD variants, whose
+`update_with_positions` the generic builders reuse, now accumulate only from
+the second substep on (`solved_dt > 0`). Warm starting and the solve are untouched: with zero
+restitution every trajectory is bitwise the same. The narrow phase treats a
+contact whose last reported impulse is zero as new, which makes a contact
+with restitution in (0, 1) bounce again if it carried no impulse over a whole
+step and then collides; before, the carried warm start counted as an impulse
+and kept it resting. RNE's
+`resting_contact_forces_equal_the_supported_weight_at_any_solver_iteration_count`
+checks that resting contacts report the supported weight within 1% at 1, 4
+and 16 iterations, through ground and between two stacked bodies.
+
+## Welds whose first body is not a multibody link
+
+`JointGenericTwoBodyConstraintBuilder::generate` makes the constraint of an
+impulse joint between a multibody link and another body. Where the first body is
+the ordinary one, upstream took its solver index from the second body, so the
+joint read and wrote the velocity of the wrong body, and a robot's foot welded to
+a free board blew up. The index is now the first body's own. Joints whose first
+body is the link, or that join two links, are unchanged. RNE's
+`weld_on_an_articulated_link_carries_a_free_body` covers it.

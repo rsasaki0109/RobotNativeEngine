@@ -5,6 +5,8 @@ pub mod mobile_manipulator;
 pub mod office_agv_delivery;
 pub mod office_agv_desk_place;
 pub mod office_agv_shared_aisle;
+pub mod scene_recording;
+pub mod scene_sim;
 pub mod ssl_small_pitch;
 pub mod tsukuba_confirmation;
 pub mod tsukuba_full_run;
@@ -55,6 +57,10 @@ pub use office_agv_shared_aisle::{
     OfficeAgvSharedAisleObservation, OfficeAgvSharedAisleScenario, OFFICE_AGV_SHARED_AISLE_TASK_ID,
     OFFICE_ONCOMING_AGV_NAME,
 };
+pub use scene_recording::{
+    RecordedJointCommand, SceneRecording, SCENE_RECORDING_EXTENSION, SCENE_RECORDING_VERSION,
+};
+pub use scene_sim::{SceneJointCommand, SceneJointLimits, SceneSim, SceneSimError};
 pub use ssl_small_pitch::{
     evaluate_ssl_ball_region, ssl_small_pitch_scene_path, ssl_small_pitch_task_spec, SslBallRegion,
     SslSmallPitch, SslSmallPitchFault, SslSmallPitchObservation, SslSmallPitchScenario,
@@ -88,8 +94,9 @@ pub use urdf_scene::{
     unitree_g1_gait_targets_with_arm_pose, unitree_g1_gait_task_spec,
     unitree_g1_inspection_targets, unitree_g1_joint_locomotion_task_spec,
     unitree_g1_parts_pick_place_scene_path, unitree_g1_scene_path, unitree_g1_workbench_task_spec,
-    unitree_go2_dynamic_scene_path, unitree_go2_mid360_mount, unitree_go2_scene_path,
-    unitree_go2_scheduled_targets, unitree_go2_task_spec, unitree_go2_terrain_scene_path,
+    unitree_go2_dynamic_scene_path, unitree_go2_fused_scene_path, unitree_go2_legacy_scene_path,
+    unitree_go2_mid360_mount, unitree_go2_scene_path, unitree_go2_scheduled_targets,
+    unitree_go2_task_spec, unitree_go2_terrain_legacy_scene_path, unitree_go2_terrain_scene_path,
     unitree_go2_trot_targets, unitree_go2_trot_targets_with_overlay, HumanoidAction,
     HumanoidEpisode, HumanoidEpisodeConfig, HumanoidObservation, QuadrupedAction, QuadrupedEpisode,
     QuadrupedEpisodeConfig, QuadrupedObservation, UnitreeG1Action, UnitreeG1ArmPose,
@@ -130,4 +137,8 @@ pub use urdf_scene::{
     UNITREE_G1_TORQUE_PD_STIFFNESS, UNITREE_GO2_MID360_FORWARD_OF_BASE_M,
     UNITREE_GO2_MID360_HEIGHT_ABOVE_BASE_M, UNITREE_GO2_MODEL_TROT_CONTROL_HZ,
     UNITREE_GO2_POLICY_FEATURES, UNITREE_GO2_PURE_TORQUE_PHASE_BINS,
+};
+pub use urdf_scene::{
+    unitree_g1_12dof_walk_scene_path, PdJointConfig, PdJointWalker, PolicyWalkError,
+    PolicyWalkPlant, PolicyWalkStep, UnitreeRlGymWalker,
 };

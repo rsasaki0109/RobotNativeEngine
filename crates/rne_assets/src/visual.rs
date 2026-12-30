@@ -485,9 +485,12 @@ fn validate_mesh_path(
         .extension()
         .and_then(|extension| extension.to_str())
         .map(str::to_ascii_lowercase);
-    if !matches!(extension.as_deref(), Some("glb" | "gltf" | "obj" | "stl")) {
+    if !matches!(
+        extension.as_deref(),
+        Some("dae" | "glb" | "gltf" | "obj" | "stl")
+    ) {
         return Err(invalid(
-            "must use a supported .glb, .gltf, .obj, or .stl mesh extension".to_string(),
+            "must use a supported .dae, .glb, .gltf, .obj, or .stl mesh extension".to_string(),
         ));
     }
     Ok(path.to_path_buf())

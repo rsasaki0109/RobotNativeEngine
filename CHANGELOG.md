@@ -1,10 +1,1723 @@
 # Changelog
 
-All notable changes to Robot Native Engine are documented in this file.
+All notable changes to Robot Native Engine are documented in this file. New entries go in
+`changelog.d/` (see its README) and are folded in here at release.
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-28
+
+### Added
+
+- The LiDAR SLAM simulator can leave out what moves: it finds the points on people and vehicles from
+  the scans and the odometry alone, draws them in yellow, and keeps them from RKO-LIO and the map.
+  Off by default.
+- The legged robot simulator has a field without walls: a bank and a gully with one gentle way each,
+  rocks, trees and a hedge. The robot finds its way over it, and its place on it after a fall, by the shape of the
+  ground its LiDAR sees. Five new evaluation tasks, also for your own navigation, score it.
+- The PyPI wheels of `rne_py` also install the `rne-asset` command, on Linux, macOS
+  and Windows, so `pip install rne_py` is enough to make a project, bring a robot
+  and train on it. Pull requests that touch the packaging build and test the wheels.
+
+### Changed
+
+- The LiDAR SLAM simulator's README says how leaving out what moves did on two real drives in Hong Kong:
+  it did not help there.
+- Migration: `rne_slam::HybridLocalizerConfig` has three new public fields,
+  `gnss_reanchor_check_while_lost`, `lidar_unmapped_min_explained` and
+  `lidar_init_min_explained`, all off by default. Rust code that lists every field
+  of the struct has to add them or end with `..Default::default()`. Saved
+  configurations still load.
+- G1 drawers (example 173): the robot works with both hands. The left one opens a drawer and stays at its bar while the
+  right one takes the roll, and changes drawers while the right one holds it, so the roll no longer goes by way of the
+  table and the errand takes about 31 s instead of 41 s. It looks where it stands halfway, and a foot in the air may land
+  up to 30 cm from its planned place to catch the body (`WalkPlan::catching` in example 167). 40 of 40 rooms not used in
+  tuning, without trying any part again.
+- `web/vio_sim`'s benchmark runs its four most variable cases (the crowded
+  street, the car drive and both flights high in the warehouse) on six seeds
+  instead of three. The drive's old baseline, 0.18 m, came from three lucky
+  seeds: seven others give 0.46 m with the same VIO.
+- On the field, the legged robot simulator's navigation knows its place better after a fall: it no longer takes a slow slide for
+  the gyro's bias, keeps its heading while it lies, and checks its place against the map from before
+  the fall as it walks on. Pushed over twice on a round, it reaches both places within 50 cm in 155 of 192 runs instead of 119.
+- `tools/aerial_joint_graph.py` trusts headings as far as they were measured to
+  hold: a turn per keyframe step to 0.01 degrees (was 0.1), a meeting to 0.07 m
+  and 0.1 degrees (was 0.15 m and 1.5 degrees). Over six stored flights the
+  mean path error went from 0.16 to 0.13 m, and a spoilt meeting does less harm.
+- Closing or merging a pull request stops the checks it still has running or
+  waiting, in every workflow, so that they no longer keep main's waiting for a
+  runner. A new push to a pull request also stops its older release, ROS 2, MuJoCo
+  and Gazebo runs. `xtask ci-lint` checks that each workflow does both.
+- G1 drawers (example 173): the drawer unit stands up to 0.25 rad askew on the table, and lamps and a window mirror in
+  its plastic and the table top, where they blind the head camera. The robot sees by the bars which way the unit faces,
+  and its arm makes up for the drift of its chest, which leaves the hand within a few millimeters of where it is meant
+  to be instead of 3 to 4 cm. 40 of 40 rooms not used in tuning, without trying any part again.
+- G1 drawers (example 173): the errand takes about 41 s instead of 62 s. Motions flow into each other, the hand goes out
+  of the way only where it hides something, the robot begins with its arms down, stands and walks more upright, and bends
+  its knees for low places. A foot in the air may land up to 18 cm from its planned place, not 6 cm, to catch the body
+  (`WalkPlan::catching` in example 167), and the arm stays from under an open drawer. 40 of 40 rooms not used in tuning,
+  without trying any part again.
+- G1 drawers (example 173): the robot feels its feet land from the torques of its legs' motors instead of going by its
+  plan's clock. It walks over boards 2 to 10 mm thick and takes light shoves (20 N for 0.15 s), looks more closely at
+  the roll before it takes it, and no longer straightens its knees to reach; its joints have their motors' rotor
+  inertia. 39 of 40 rooms not used in tuning, without a fall.
+- The getting-started guide has a way in without Rust: `rne-asset` from the release
+  and `rne_py` from PyPI, which now has 0.4.3.
+- The LiDAR SLAM simulator's cars, people and forklifts have curved, detailed bodies, seen alike by
+  the LiDAR and the page: six cars, five people and three loads on the forklifts. The platforms are
+  drawn in more detail too.
+- The LiDAR SLAM simulator's road tunnel has pipes, cable trays, handrails, worn wheel tracks and more
+  detailed fittings, among them cameras, lane signals and kerb markers, and its lamps light it.
+- The Pages workflow checks and builds the pages in three jobs side by
+  side, with prebuilt wasm-bindgen, instead of one after another for 40 to 60 minutes.
+  The robot and legged simulators share what they compile.
+  `web/lidar_sim/build.sh` uses ccache when it is installed, and `LIDAR_SIM_PART=1/4`
+  runs one part of the simulator's tests.
+- Example 152's robot walks further from the curb: once the streets are
+  chosen, its route moves inward on the pavement, also where that goes on
+  beyond PLATEAU's road areas to the buildings. 83 % of its way on Shibuya's
+  pavements is now 1.5 m or more from the curb (48 % before), 93 % in
+  Nishi-Shinjuku (67 %). In narrow streets the chase camera looks down more
+  steeply, so that the buildings do not hide the robot.
+- `web/vio_sim`'s benchmark also runs the warehouse's high path and the
+  street's car drive with the realistic phone preset and the phone app's IMU
+  noise. The path comes out 10-20 % short in both, so they are reported against
+  the baseline but do not fail it.
+- `web/vio_sim`: on the street's car drive the VIO is now told the phone app's
+  looser IMU noise by default. The median position error falls from 0.75 m to
+  0.36 m (eight seeds), and the path is no longer 3 % too short. The control
+  still offers the sensor's own noise; other paths keep it as their default.
+- `web/vio_sim` runs a newer visloc-rs, which trusts the gyroscope more while
+  a hand only sways the phone. On the crowded sidewalk the median error of the
+  benchmark falls from 0.32 m to 0.20 m. The benchmark has a new baseline.
+- `web/vio_sim` runs a newer visloc-rs, which tests new map points before they
+  move the estimate. On the crowded sidewalk the path no longer comes out 15 %
+  too long but 3 %, and the median error of the benchmark falls from 0.20 m to
+  0.13 m. The benchmark has a new baseline.
+
 ### Fixed
+
+- `HybridLocalizer`: a planar LiDAR keeps the robot, or finds it again, where
+  people and vehicles hide most of the map:
+  `lidar_unmapped_min_explained` and `lidar_init_min_explained` drop their
+  returns even when they are the majority, as long as enough others lie on
+  the map and hardly any behind its surfaces.
+  `gnss_reanchor_check_while_lost` holds runs of RTK fixes against the wheels
+  while dead reckoning too. All are off by default. Example 152 uses them
+  with the planar LiDAR, and drives on for 10 s of dead reckoning instead of
+  3 s; its hybrid had lost the robot in Nishi-Shinjuku's rush hour in one run
+  of three.
+- `HybridLocalizer`: while a planar LiDAR is in charge, wrongly fixed RTK
+  solutions no longer replace the estimate: `gnss_reanchor_min_departure_ratio`
+  and `gnss_reanchor_min_offset_m` now judge a run of fixes there too, not
+  only with `lidar_keeps_charge`. In example 152 three seconds of fixes 17 m
+  off had replaced an estimate 1 cm off.
+- The LiDAR SLAM simulator's camera behind the platform no longer runs through the signs and fans of
+  the road tunnel.
+- `rne_nav`: `OccupancyGrid::probability` returns `None` for every cell outside
+  the grid, as documented; it panicked for some.
+- Example 152's `--avoid` no longer stands still for good in front of a pole:
+  after 3 s it turns to the side that lets it move on.
+- Example 152 keeps tracking with the 3D LiDAR through the crowd on a scramble
+  crossing: a placed robot accepts matches with half of the scan on mapped
+  surfaces (60 % before), so that a wrong RTK fix no longer slips in between.
+- Example 152's planar LiDAR map holds the buildings' surfaces instead of
+  filled-in buildings, in which a pose that put the returns inside a building
+  matched as well as the right one.
+- `rne_slam`: the hybrid and factor graph localizers no longer re-anchor on a
+  wrong run of RTK fixes because the gyro drifted: the wheel odometry the run is
+  held against now follows the estimate's heading. After three minutes, mostly at
+  red lights, without an agreeing fix it had been 1.1 m off in example 152's
+  Shibuya rush hour, and a run 1.8 m off moved the hybrid 2.7 m.
+- `web/vio_sim`'s benchmark no longer fails because a hosted runner is slow: a
+  run fails when no frame comes for 5 min, instead of when it takes 27 min. It
+  also skips drawing the page's view of the world, which takes a third to half off
+  a run and leaves its numbers as they were, and tells a run that did not finish
+  from a regression.
+
+## [0.4.3] - 2026-12-27
+
+### Added
+
+- Example 165 closes loops on purpose over Shibuya: every 150 m flown the
+  drone flies back to the earliest view it held in reach and holds it for
+  visloc-rs to recognise (`--revisit-after M`), and the city scale asks
+  visloc-rs for loops fitted to point-to-ray angles out to 60 m on a
+  0.6 m stereo pair. Over 550 m the estimate's error was 0.56 m mean,
+  1.26 m max and 0.26 m at the end, against 1.02 / 2.92 / 2.79 m on the
+  same mission exploring only. Needs visloc-rs with `--loop-pointwise`.
+- Example 165 flies over a PLATEAU city block with `--city DIR`: Tokyo's
+  2020 LOD2 buildings up Dogenzaka from Shibuya's scramble crossing, with
+  their photos, a terrain and the roads, at city scale (1 m voxels, 35 m
+  range, a 0.2 m stereo baseline). On visloc-rs it explored for 240 s,
+  flew 523 m with no collision and landed flat, 2.5 m mean estimate error.
+- `tools/aerial_joint_graph.py`: solves every drone of an example 165
+  `--drones N --meet` run together in 6 DoF after the flight, on the
+  mapper's keyframes and the meetings the example now logs to
+  `droneN/meetings.txt`. Over three runs the mean map error went from
+  0.29 m (the mapper alone) to 0.25 m.
+- `tools/aerial_meet_3d.py --map`: shows each drone's visual SLAM over a
+  faint city. Its visloc-rs landmarks appear as they are first seen and
+  its keyframes as small cameras. Beside the map, each drone's camera at
+  its latest keyframe shows the landmarks it tracks.
+- Example 165 `--render-views POSES DIR`: renders the stage and the
+  drones from the cameras a file lists, colour and depth, without
+  flying. `tools/aerial_meet_3d.py` uses it for a 3D video of a
+  `--meet` run over Shibuya: each drone's estimate and true path, and
+  a fly-down to each meeting that moved an estimate, with the two
+  camera images matched.
+- `tools/aerial_meet_video.py`: a video of an example 165 `--drones N
+  --meet` run from above, with each drone's estimate and true path. It
+  zooms in on the meetings that moved an estimate, and plots each
+  drone's error against time.
+- Example 165 `--meet`: with several drones and `--visloc`, a revisit flies
+  to another drone's view, matches the camera to that drone's keyframe
+  (visloc-rs's `M`), and hands each drone's estimate to the other's
+  pose graph as a prior (`A`), weighted by how far each has flown since
+  its last fix.
+- Example 165 `--drones N` flies several drones over the Shibuya block on
+  one shared voxel map, each with its own visloc-rs server: a drone's
+  views leave out frontier another was promised, and views and landing
+  sites keep 10 m from the others. Each camera sees the other drones.
+  Three drones saw 48.5 % of the observable surface in the 240 s one
+  drone saw 27.0 % in, with no collisions and 0.2-0.5 m mean error.
+- Example 165 `--movers` puts traffic on the Shibuya block: 24 cars and
+  60 people going to and fro along the PLATEAU roads, in every camera
+  frame but not in the ground truth. Over the city the drone asks
+  visloc-rs to leave out tracks that move against the IMU
+  (`--moving-tracks`, visloc-rs's moving-track filter): without it the
+  estimate ran away at 60 s, with it the flight closed its loops and
+  landed flat at 1.08 m mean error (0.38 m without traffic). The report
+  counts the map's voxels away from any surface.
+- `rne-asset check` and `validate` point out keys in scene and robot files that
+  have no effect, such as a misspelt `mass` for `mass_kg`. `rne_assets` offers
+  the same as `unused_scene_keys` and `unused_robot_keys`.
+- COLLADA `.dae` meshes load like STL, OBJ and glTF, with their colours, diffuse
+  textures, node transforms and unit, so most ROS robot descriptions work without
+  converting files. `rne-asset new` and `add-environment` copy the textures along
+  and turn `.dae` collision meshes into STL.
+- Example 168: a Unitree Go2 and a G1 cross a course that neither can cross
+  alone, opening the way for each other. `168_go2_trot_comparison` measures the
+  Go2's whole-body trot against the spring trot.
+- Example 173: a G1 moves a roll of tape from the middle drawer of a unit to
+  the top one with its Dex3 hand, by contact and friction alone; 40 of 40 rooms
+  not used in tuning.
+- Example 167: a Unitree G1 crosses a parkour course (stepping posts, a leap, a
+  jump up, a jump down, a beam, a button) under whole-body control, within its
+  URDF's torque, speed and joint limits. `--search` finds how to make each jump.
+- Example 170: a G1 maps random platforms with its head LiDAR, steps over the
+  narrow gaps and jumps the wide ones, 45 to 92 cm on and 30 cm down to 20 cm
+  up; 56 of 60 courses not used in tuning.
+- Example 172: a G1 finds walls on its LiDAR map and vaults over them with both
+  hands on top, 36 to 44 cm high and 12 to 20 cm thick, and catches itself with
+  quick steps when it lands off balance; 26 of 40 courses of two walls and two
+  jumps not used in tuning.
+- Example 169: a G1 crosses random stepping stones that it sees with its head
+  LiDAR, picking its footholds while it walks; 96 of 100 fields not used in
+  tuning.
+- Example 167: the G1 also vaults over a 42 cm wall, with both hands on top and
+  its legs drawn over between its arms. For 0.34 s only the hands touch
+  anything. `--search 4` finds how.
+- `UnitreeGo2ModelTrot::with_level_trunk` trims out the trot's nose-down lean.
+- `GaussianSplatBackground::set_splat_size` draws Gaussians wider or narrower than
+  trained, for scans thinned to every n-th Gaussian.
+- **An evaluation of gaits in the legged robot simulator** ([docs](web/legged_sim/README.md#evaluate-a-gait)):
+  eighteen tasks (following commands, courses of rising difficulty, growing
+  pushes) score your own gait next to the built-in one, by the truth: successes, speed error, cost
+  of transport and the push withstood. On the page, or with
+  `web/legged_sim/bench/run.mjs`.
+- Legged robot simulator: after a fall the Go2 gets up by its own motors and sensors. It folds its legs, rolls over onto its belly and pushes
+  itself up; only when that fails five times is it set on its feet, and the page says so. *Throw it down* drops it turned any way. The
+  gait evaluation has four new tasks for it, and your own gait can take it on (`gets_up`), as `web/bridge/trot_gait.py` does.
+- Legged robot simulator: your own gait gets the heights of the ground around its feet, 20 times a second, from the
+  same LiDAR map that the built-in gait uses. `web/bridge/trot_gait.py` sets its feet by it and climbs steps and stairs of 10 cm.
+- Legged robot simulator: a house on two floors through which the Go2 finds its own way with a
+  LiDAR. It locates itself by its legs, IMU and the walls (`rne_slam`), maps the ground's height,
+  and plans (`rne_nav`) over steps up to 9 cm and around anything higher, so it takes the stairs, or
+  the ramp when they are too high. Click the floor or the map to send it somewhere. It
+  steers the built-in gait or your own.
+- **Your own gait in the legged robot simulator** ([page](https://rsasaki0109.github.io/RobotNativeEngine/legged_sim/),
+  [docs](web/legged_sim/README.md#your-own-gait)): a program on your machine
+  walks the Go2 over the bridge, from noisy joints, IMU and foot forces, with a
+  command for each motor. `web/bridge/trot_gait.py` is an example that estimates
+  its own speed. `QuadrupedTerrainSim::set_joint_pd_gains` sets each joint's own
+  stiffness and damping.
+- Legged robot simulator: your own navigation in place of the built-in one, over the WebSocket bridge.
+  A Python program gets the LiDAR's points, the IMU, the joints and a drifting odometry, and tells the
+  built-in gait how to walk. `web/bridge/lidar_nav.py` is an example in numpy that climbs the stairs or takes the
+  ramp. An evaluation of nine tasks in the house scores it next to RNE's by the truth, on the page and with
+  `bench/run.mjs --nav`.
+- Legged robot simulator: up to three people walk around in the house. Navigation tells them by how the LiDAR's points move, keeps
+  them off its map, and goes around them or waits. Four tasks of the navigation evaluation have people in them; touching one fails the run.
+- Legged robot simulator: click several places in the house and the Go2 visits them in turn. It leaves out a place it finds no way
+  to and says why, and after a fall it gets up, finds itself on the map it had and goes on. Your own navigation gets the places
+  still to come (`later`). Three tasks of the navigation evaluation are rounds: alone, among people, and pushed over twice.
+- `rne_locomotion`: `TrotController::update_on_seen_ground` takes the heights of the ground ahead, lands feet beside
+  edges and lifts them over steps.
+- Legged robot simulator: the built-in gait looks at the ground with the LiDAR and climbs steps and stairs of 10 cm at every
+  speed, where it fell before, and most of those of 12 cm. The look can be switched off. The gait evaluation has tasks
+  of 12 cm, and `--blind`.
+- A browser legged robot simulator (`web/legged_sim`, on Pages at
+  `legged_sim/`): a Unitree Go2 walks over slopes, steps, stairs and bumps with
+  `rne_locomotion`'s feedback trot and hard-contact physics. Drive it, push it,
+  change its gait, the ground and the friction, and see where it falls. The top
+  page has a card for it.
+- The LiDAR SLAM simulator has a **Drift added to the odometry** slider (0 to 8 degrees of
+  heading per 100 m, 0 by default), to watch the map pull straight when a loop closes.
+- `web/lidar_sim` can run your own estimator in place of RKO-LIO: the page
+  sends each scan and its IMU samples to a local program over a WebSocket, waits
+  for the pose, and measures it against the truth, which it never sends.
+  `web/bridge` has the protocol, a dependency-free Python server
+  (`rne_bridge.py`) and an example LiDAR-inertial odometry in numpy
+  (`ndt_lio.py`).
+- The LiDAR SLAM simulator's platforms follow the floor. Each IMU sample casts
+  a ray down to find the floor, so a world model's ramps (up to 30°) and steps
+  move the sensor up and down. A person climbs steps up to 0.2 m, the
+  quadruped 0.15 m and wheels 0.05 m. Wheeled and legged platforms tilt with
+  the floor under their footprint. Obstacles now count from a step above the
+  local floor, using the height ranges of the model's walls in each grid cell.
+  The flat scenes' results are unchanged.
+- The LiDAR SLAM simulator has a **People and vehicles on the move** slider (0 to 12, 0 by default):
+  people, cars and forklifts that go about in each scene, wait for the platform, are drawn, and
+  are hit by the LiDAR where they are when each ray leaves, so they leave trails in the map.
+- `rne_sensor`: `LidarRaycaster::lidar_raycast_at` gives a raycaster each ray's emission time, for
+  scenes with objects that move during a scan. It defaults to `lidar_raycast`.
+- The LiDAR SLAM simulator's office has a 3D model (**3D model → The scene's
+  model**): furnished rooms, glass partitions and a dressed corridor on the
+  same floor plan, 173,100 triangles, generated by
+  `web/lidar_sim/models/src/make_office.py`. A test checks that every bundled
+  model is within the size budget and leaves its scene's route clear.
+- The LiDAR SLAM simulator has a fourth scene, a parking garage of three
+  storeys: up two ramps to the open deck and back down, 493 to 500 m, for all four
+  platforms, with a 3D model (241,366 triangles, 95 parked cars). Routes can
+  carry a floor height, the page cuts the view above the platform's storey, and
+  the platform check no longer takes the slab at a ramp's top for a step. The
+  backend refuses loops between storeys (lidar_slam's `multi_floor_loop_gate`).
+- The LiDAR SLAM simulator's campus, office and warehouse have more in them: bus shelters, vending
+  machines, scooters, a roadworks, things on the desks, ladders, trolleys, a stretch wrapper. The
+  LiDAR sees them too.
+- `web/lidar_sim` records a run and downloads it as a ROS 2 bag (one MCAP
+  file): `/livox/lidar` PointCloud2 in `livox_ros_driver2`'s layout and
+  `/livox/imu` exactly as the in-page RKO-LIO got them, the exact sensor pose
+  on `/ground_truth/pose` and RKO-LIO's estimate on `/rko_lio/pose`, so any
+  ROS 2 LiDAR SLAM can replay the simulator's scenes with `ros2 bag play`.
+- The LiDAR SLAM simulator draws the grain of its surfaces: asphalt with cracks, stained concrete,
+  tunnel joints with water marks, grass, leaves, bark and worn road paint. Only the drawing
+  changes.
+- The LiDAR SLAM simulator has a road tunnel, and a **Tunnel fittings** slider that takes away its
+  lamps, jet fans, signs, hydrant cabinets and emergency exits: a bare tunnel looks the same from
+  everywhere along it, and the odometry slips.
+- The LiDAR SLAM simulator's warehouse and campus have 3D models too (**3D
+  model → The scene's model**): racking with mixed pallet loads and docks
+  (244,484 triangles), and eleven different buildings with trees, cars and
+  street furniture (191,884 triangles), generated by scripts in
+  `web/lidar_sim/models/src/`.
+- The LiDAR SLAM simulator (`web/lidar_sim`) takes detailed world models. A
+  glTF binary (`.glb`) replaces or joins a scene's boxes and cylinders. The
+  Mid-360 casts against its triangles through a bounding-volume hierarchy,
+  using the reflectivity of each material. The platform cannot pass through
+  the model, and the page draws it as authored and marks where it blocks the
+  route. `models/README.md` sets the contract for a model and gives a brief per
+  scene for an AI modelling tool. The page exports each scene's layout as a GLB
+  to model on. Loop closure in the simulator now rejects registrations that fit
+  worse than 2.5 m², which a mesh model of the office showed it needed.
+- `web/lidar_sim`: a LiDAR SLAM simulator on the GitHub Pages site
+  (`lidar_sim/`). `rne_sensor`'s Livox Mid-360 model (the fitted
+  non-repetitive pattern, range noise, detection threshold, near-range
+  blanking and per-point times over a moving sweep) and a 200 Hz IMU, compiled
+  to WebAssembly from the standalone crate `web/lidar_sim/sensor`, are carried
+  by a person walking, a wheeled robot, a trotting quadruped or a fast cart
+  through an office, a warehouse or a campus. The frames go, in the
+  `livox_ros_driver2` layout, to lidar_slam's RKO-LIO odometry and
+  graph_based_slam backend compiled to WebAssembly (pinned by
+  `web/lidar_sim/LIDARSLAM_REV`), and the page draws the map, the loop edges
+  and the odometry's and SLAM's errors against ground truth.
+  `node --test web/lidar_sim/lidar_sim.test.mjs` checks the scenes, routes and
+  autopilot, and with the modules built gates the ATE of whole runs.
+- `xtask ci-lint` fails when the `Cargo.lock` of a browser crate under `web/` is
+  out of date, and names the command that updates it. Such a file used to be
+  noticed only when the Pages deployment stopped.
+- Example `166_loop_race`: six cars race on a road that loops, corkscrews and
+  banks above a city, held on by speed and downforce, around sliding blocks.
+- `rne_math`: `Mat3`, a three-by-three matrix in double precision.
+- `docs/MODEL_BRIEFS.md`: briefs for a coding agent to raise the quality of the
+  robot finishes, the OpenArm lab, the factory cell and the browser apartment,
+  with the constraints that keep physics and replays unchanged.
+- `rne-asset new` starts a project in one command, from a starter robot or from
+  your own URDF (`--urdf`) and environment mesh (`--environment`). It copies and
+  converts meshes, places the robot on the floor, writes a first motion and
+  names what the model lacks. `rne-asset check` finds models that blow up and
+  measures how well joints follow a run; `rne-asset preview` draws a scene or an
+  animated run to a PNG without a GPU; `rne-asset add-environment` adds a room,
+  building or terrain. See [Getting started](docs/GETTING_STARTED.md) and
+  [Bring your robot](docs/BRING_YOUR_ROBOT.md).
+- `mesh_collision = true` on a fixed scene object makes robots and LiDAR rays
+  hit the triangles of its visual mesh.
+- The Pages site's root is a top page (`web/portal`) with a card for each
+  browser simulator: the G1 playground, now at `g1/`, the VIO SLAM simulator
+  and the LiDAR SLAM simulator, with what each runs and exports. Old root links
+  that carry a hash (G1 share links and anchors) forward to `g1/` unchanged, and
+  each page links back to the top page.
+- `rne-asset preview` and `check` run controller plugins, so you can see your own
+  controller move the robot.
+- `rne_py.SceneSim` loads any `.rne.scene.toml`, so Python can simulate and train
+  on your own robot and environment. It commands joints by name (position,
+  velocity or effort) and reads joints, body poses and velocities, contacts and
+  LiDAR. `rne_ai::SceneSim` is the Rust side. Scenes can run in parallel on
+  Python threads. Example 171 trains a policy on a project made by
+  `rne-asset new`, in plain Python or with Gymnasium and Stable-Baselines3.
+- `rne-asset preview` draws an episode that `SceneSim.save_recording` saved, with
+  points such as its goal marked, so you can watch what a trained policy does.
+- `web/robot_sim`: the robot tells things apart by how they look and how large they are, not by an exact
+  colour. Its cameras see markings, light, the lamps' tint and noise; every image says how
+  likely each kind is, and what the images say adds up over time, so a mistake from afar is put
+  right from nearer by. The page shows what it has recognised, and how surely.
+- `web/robot_sim`: the household things look like what they are: a tin with a label, a bottle with a
+  cap, open cups, a tennis ball, a sponge with its scourer. They are drawn without any files.
+- `web/bridge`: a program for `robot_sim`'s arm gets the labels of RNE's detector with the images
+  (`depth_label`, `hand_label`).
+- `web/robot_sim`: household things in place of the cubes (a can, a bottle, a cup, a paper
+  cup, a snack box, a sponge, a ball, a banana), in other sizes, places and turns for every
+  seed. The robot measures each in its hand camera's points, takes it from above or from the
+  side, whichever has room, and squeezes only as hard as its fingers feel it needs; squeezed
+  too hard, three of them are crushed.
+- `web/robot_sim`: "Tidy it all up…" brings everything to one place on the floor. The evaluation
+  has a new kind, household things (`--kind household`): taking each off where it stands,
+  and tidying up the apartment and the office.
+- `web/bridge`: a program for `robot_sim` can take the task `tidy`, hold the hand at a slant
+  (`pitch`), close the fingers along a direction (`closing`), and set how hard they squeeze
+  (`grip_force_n`), by what their pads feel (`pull_n`, `slid_m`). `pick_place.py` does so.
+- `web/robot_sim` evaluates a navigation: seven goals and an exploration, each
+  from an empty map, scored by the truth for success, time, distance and bumps,
+  for your own navigation and RNE's planners side by side. On the page, or from
+  the command line with `bench/run.mjs`.
+- `web/robot_sim` has a second place, an office: a corridor with rooms alike, a dead
+  end, a narrow passage and people keeping to one side. The navigation evaluation has
+  eight tasks there.
+- `web/robot_sim` can pick, place and fetch with your own program over the
+  WebSocket of `web/bridge`: it gets the colour and depth images of the base and
+  hand cameras, the joint angles and the finger gap, and answers with a hand
+  position or joint angles, the gripper, and a speed or a place for the page's
+  navigation to drive to. A program names the kinds of task it takes; the rest
+  stay with RNE's. The cubes' true positions are never sent. `pick_place.py` is
+  an example in numpy.
+- `web/robot_sim` can be driven by your own navigation over the local WebSocket
+  of `web/bridge`: after every scan the page sends the scan, the depth camera's
+  points, the odometry, the goal and the robot's map and pose, and drives with
+  the speed and turn rate that come back. The page scores the last drive by the
+  truth, for yours and RNE's alike. `dwa_nav.py` is an example in numpy.
+- `web/robot_sim` can have up to three people walking around, whom the robot
+  knows only through its LiDAR and cameras. Contacts with them are counted, and
+  the navigation evaluation has four new tasks among them.
+- `web/robot_sim` evaluates pick and place: twelve tasks in the apartment and the
+  office, each from an empty map, scored by where the cube really ends up, for
+  your own program and RNE's side by side. On the page, or from the command line
+  with `bench/run.mjs --kind pick-place`. The example `pick_place.py` now puts
+  cubes closer to the place asked for, and no longer drives around looking for
+  a way onto a table.
+- Autonomous pick and place in the mobile manipulator simulator
+  (`web/robot_sim`): choose a cube, and the robot searches for it with its
+  depth camera and a new hand camera (holding the hand camera high to see over
+  table tops), drives to a pose the arm reaches it from without reaching over
+  walls or catching table edges, fits the cube's top face, grasps it in
+  straight-line arm moves, and carries it. It puts it down on the floor or on a
+  table top at a spot clicked in the view or on the map, choosing a clear, flat
+  spot with the hand camera. A cube that slips out of the hand is searched for
+  and picked up again. The page shows the stage, the hand camera's image, and
+  where the robot saw each cube.
+- A browser mobile manipulator simulator (`web/robot_sim`, on Pages at
+  `robot_sim/`): a differential-drive robot with a five-joint arm and a
+  parallel gripper, one Rapier multibody driven only through its motors, in a
+  furnished three-room apartment. It maps and localizes with its own 2D LiDAR,
+  depth camera, gyro and wheel encoders through `rne_slam`'s `Slam2d`, keeps a
+  depth-camera obstacle layer for table tops the LiDAR's plane misses, plans
+  and drives with `rne_nav`'s costmaps, A* and dynamic-window planner, and
+  explores with `rne_explore`. The gripper squeezes with a limited force, so
+  objects are held by friction alone. The top page has a card for it.
+- `web/vio_sim` and `web/lidar_sim`: **Copy settings link** makes a link that
+  opens the page with the same settings. Each value is checked against the
+  page's controls before anything changes, and the run does not start by
+  itself. **Download results (.json)** saves a run's metrics and error over
+  time or distance, together with that link.
+- `rne_locomotion::TrotController::update_on_ground` and `stand_on_ground`: the feedback trot with
+  what the legs feel of the ground (`GroundFeedback`: joint angles and
+  contacts). It leans with the slope, stands a foot that lands early where it is and reaches down for
+  missing ground. In the legged robot simulator the built-in gait now climbs slopes of 20° and
+  steps and stairs of 8 cm at up to 0.5 m/s, and steps to catch itself when it is pushed while
+  standing. `update` is unchanged.
+- `[lidar]` in a robot file now works for URDF robots. `mount_link` puts the
+  scanner on any link, which it follows, and `channel_count` with
+  `min_elevation_rad` and `max_elevation_rad` makes it 3D. It sees through the
+  robot that carries it. `rne-asset new` finds a link named like a LiDAR,
+  `check` reports what the scanner hits, and `preview` marks each return. See
+  [Bring your robot](docs/BRING_YOUR_ROBOT.md#lidar).
+- `rne_sensor::LidarSelfFilter` makes a LiDAR entity ignore one robot's links,
+  and scans sampled by entity follow the entity's `Parent`.
+- `web/vio_sim/bench`: a benchmark of the browser VIO simulator. Its cases
+  (every scene's paths, plus a wide lens, rolling shutter, people and
+  lights going off) run 25 s each in headless Chromium and report the 4-DoF
+  ATE, resets and scale. The `VIO simulator benchmark` workflow runs them on
+  pull requests touching `web/vio_sim/`, so a `VISLOC_REV` bump shows its
+  effect, and fails on a regression against `bench/baseline.json`; it
+  skips the Dr Johnson splat cases, which are too slow on a hosted runner.
+- `web/vio_sim`: a sidewalk with people crossing in front of the camera, and a
+  hand's sway from the start of a run on.
+- `web/vio_sim`: a real room. Dr Johnson's room renders RNE's Voxel51 Dr
+  Johnson 3D Gaussian Splatting capture (`voxel51_drjohnson_3dgs`) through
+  the simulated camera with a WebGL2 splat renderer (`splat.js`: EWA
+  projection through the pinhole, a depth sort per frame, rolling-shutter
+  bands, lens, exposure and noise as for the built scenes). Two paths, a
+  walk down the room and a circle at its far end, track at 0.118 and 0.062 m
+  ATE over 25 s; both join the benchmark. `tools/make_splat.mjs` writes the
+  scene from the asset at build time.
+- `web/vio_sim` can run your own estimator in place of visloc-rs, over the same
+  local WebSocket as `web/lidar_sim`: the page sends each grey frame with its
+  IMU samples and the camera's calibration, waits for the camera's pose, and
+  measures it against the truth, which it never sends. `web/bridge` adds an
+  example visual-inertial odometry in numpy (`msckf_vio.py`).
+- `web/vio_sim` records a run and downloads it as a EuRoC MAV dataset (ZIP):
+  cam0 PNGs and imu0 readings exactly as the in-page VIO got them, exact
+  ground truth for the IMU body with velocity and biases, the calibration and
+  noise the VIO was told in `sensor.yaml` (the true rig in `rne_vio_sim.json`),
+  and the camera's true and estimated poses as TUM files for evo. Any
+  EuRoC-reading VIO or SLAM can now run on the simulator's scenes.
+- `web/vio_sim`: a slow walk with quick turns through the living room, and a
+  choice of the IMU noise the VIO is told: the sensor's own, or the much looser
+  values of visloc-rs's phone page. Two benchmark cases run them.
+- `web/vio_sim`: a **Realistic phone** preset next to the ideal rig: a phone
+  MEMS IMU (scale and axis errors), calibration errors the VIO is not told
+  (focal length, principal point, distortion, camera-IMU rotation and
+  position, clock offset), exposure that lengthens in the dark, JPEG
+  compression, frame stamp jitter and dropped frames, each also a control.
+  The metrics and the benchmark report drift (final error over distance),
+  and the benchmark gains four phone-preset cases.
+- `web/vio_sim`: a visual-inertial SLAM simulator on the GitHub Pages site
+  (`vio_sim/`), moved here from visloc-rs. A virtual phone camera and IMU
+  move through a textured, lit living room, office corridor, warehouse or
+  street; lens distortion, rolling shutter, vignetting, auto exposure,
+  walking people and flickering, failing or cloud-dimmed light can be
+  changed while it runs. The frames and IMU readings go to visloc-rs's
+  monocular-inertial odometry compiled to WebAssembly, pinned by
+  `web/vio_sim/VISLOC_REV`, and the page shows its drift and ATE against
+  ground truth. `node web/vio_sim/vio_sim.test.mjs` checks the scenes, paths,
+  IMU and lens headlessly.
+- `rne_wbc`: `WholeBodyController::solve_problem` takes a `WholeBodyProblem`:
+  link-frame tasks (`FrameTask`, `FrameReference`), joint acceleration bounds
+  from joint ranges (`JointRange`, `joint_limit_accelerations`), per-joint
+  posture factors, bringing sliding contacts to rest, and flight phases with no contacts.
+
+### Changed
+
+- Example 165 marks where the drone bumps into something as occupied (the
+  camera's rays no longer clear it) and replans, counts contacts a second
+  apart as one collision, lands on a downward contact while descending,
+  and scales a view's gain by how many of its rays end on a textured
+  surface, so it prefers views the visual tracker can follow.
+- `tools/visual_active_slam_tsdf.py` takes `--rest-height`, `--height`,
+  `--below` and `--lens` for city-scale flights; the defaults are unchanged.
+  PLAN_ACTIVE_SLAM shows the Dogenzaka flight fused into a TSDF on the
+  visloc-rs poses (`docs/media/visual-slam-aerial-city-tsdf.mp4`).
+- Example 165's drones give way to each other in flight: each looks 4 s
+  ahead at where it and the others are heading and steers clear, round
+  buildings, of coming within 6 m over the city. Before, only their goals
+  were kept apart. A drone going back for a loop or a meeting no longer
+  picks a view where another drone is or is going. The report says how long
+  each gave way.
+- Example 165 `--meet`: a match to another drone's frame is checked
+  against up to two of that drone's frames next to it, and the meeting is
+  dropped if the two place the drone more than 0.3 m apart. It guards
+  against a rare bad match; no flight has shown a gain in map accuracy.
+- Example 165 `--meet`: a drone that has drifted `--meet-drift D` (0.45
+  m by its drift model) since its last meeting flies to another drone's
+  frame within half that distance, instead of waiting for its 150 m
+  revisit; own loops no longer count as bounding the drift for this.
+- Example 165 `--meet`: the visloc-rs servers weigh a meeting's prior as if
+  its noise were a quarter of its own (`--prior-sigma-scale 0.25`), so it
+  corrects a drone's drift rather than half of it, and a drone places
+  another's frame only if it had drifted less than that frame had.
+- Example 165 `--meet`: a revisit to another drone's frame ends only on a
+  meeting, not on the drone's own loops, which closed on the way and
+  turned it back before it tried to match.
+- Example 165 with `--city --meet`: a drone among good views no longer
+  leaves them for a meeting that is due. The meeting waits while the next
+  view scores at least 14, until the routine revisit is due 150 m after the
+  last one.
+- `165_aerial_active_slam`: the drones rest on their pads for 10.1 s
+  before the first image, not 0.6 s, so that visloc-rs learns the gyro's
+  bias; `--time` counts from after it. In replays the heading is then at
+  most 0.2 degrees off after 240 s, from up to 0.5. Needs visloc-rs's
+  `variants/accurate_imu` with a 10 s average.
+- `165_aerial_active_slam`: over the city the drones go back every 200 m
+  (150 before) and choose the view to go back to by the way there, not the
+  straight line, so that a building in between does not use up the
+  revisit's time.
+- `tools/visual_active_slam_tsdf.py --also RUN ...` fuses several drones'
+  runs into one TSDF, each placed by its pad and drawn in its own colour,
+  with every drone's camera on the left. PLAN_ACTIVE_SLAM shows three
+  drones over Dogenzaka (`docs/media/visual-slam-aerial-swarm-tsdf.mp4`).
+- Example 165's drones land where, and facing where, the camera has
+  texture to track, stop waiting for a loop to close in front of a view
+  that shows next to nothing, and do not come back to one: a VIO hovering
+  before a dark wall or over a plain roof drifts by metres within seconds.
+- Example 165 over the city picks the next view by the new voxels it
+  promises for the time it takes, which puts small leftovers off until the
+  large unseen areas are done: 2.0 points more of the surface seen over
+  twelve pairs of flights (47.6 % against 45.5 %). `--nbv-weight W` gives
+  the earlier score.
+- Give the browser mobile manipulator a furnished apartment and detailed robot
+  visuals. The view loads models progressively and keeps floor and tabletop
+  clicks aligned with the simulation.
+- Replaced the factory showcase's placeholder geometry with a detailed inspection
+  cell, machined parts and a slim operator display. The belt and signal tower
+  follow simulated travel and contact, with the same replay digest.
+- Example 173: the G1's head camera has the troubles of a real one: clear plastic
+  without depth, holes at edges and on dark things, a blind strip beside near
+  things, depths that err in patches, and other light in every room. The robot
+  tells from the table's edge which way the drawers face and looks again where it
+  found nothing; 40 of 40 rooms not used in tuning.
+- G1 drawers (example 173): the robot is no longer told how its pelvis moves. It estimates place, tilt and speed from
+  an inertial sensor with noise and biases, its joint angles and the feet that stand, and walks and balances by that.
+  It keeps its knees bent, where it used to stretch them to their limit, and its feet no longer slowly turn on the
+  floor; 40 of 40 rooms not used in tuning.
+- Example 173: the G1 finds the drawers and the roll of tape with the color and
+  depth camera in its head, and looks whether each part worked, instead of
+  being told by the simulator; 40 of 40 rooms not used in tuning.
+- Example 173: no post holds the G1's hips any more; it stands on its own feet
+  with a whole-body controller, and turns at the waist to see what it looks for;
+  40 of 40 rooms not used in tuning, without a fall.
+- Example 173: the G1 starts a good meter away from the table, finds the drawers
+  with its head camera, walks up, looks again and walks the rest to where they
+  are within reach; 40 of 40 rooms not used in tuning, without a fall. A foot in
+  the air is sent to where it catches a swaying body.
+- The Go2 heading-steer example (126) trots with a level trunk.
+- Example 168's whole-body Go2 trot: feet bear weight from touchdown and land
+  off step edges, cutting standing foot slip from 0.038 to 0.002 m/s at
+  0.25 m/s.
+- Give the G1, its Dex3 hands and the H1 component-level finishes and smooth
+  normals in native captures. The visual meshes keep the original triangles
+  and leave collision geometry unchanged.
+  The G1 GIFs and the README montage are re-rendered, except the kick
+  comparison, the browser playground and `unitree-g1-parts.gif`.
+- The README starts with the quickstart, and the Pages top page, the examples list
+  and the `rne_py` README lead to the getting-started guide.
+- Legged robot simulator: the built-in gait goes by its sensors alone. It no longer reads the body's true speed and
+  lean, but estimates them from its legs and IMU.
+- `rne_locomotion`: `TrotController::update_on_ground` brings a standing foot to the height of its ground faster.
+- Legged robot simulator: the house's map and its frame now outlast a fall, for your own navigation too. When `resets` grows, find
+  the robot on the map you have instead of starting a new one, as `lidar_nav.py` now does; copies of the older one need replacing.
+- Legged robot simulator: navigation climbs stairs of 10 cm instead of taking the ramp, and is upstairs about 10 s sooner at 0.5 m/s.
+- `web/bridge/lidar_nav.py`, the example of a navigation for the legged robot simulator, tells people by how their points move, keeps
+  them off its map, and goes around them or waits. It succeeds in 20 of 20 runs of the evaluation with people, 5 of 20 before.
+- The LiDAR SLAM simulator draws its 3D models with far fewer draw calls (at most 310 instead of
+  1760, measured), and on dense screens lowers the resolution before it gives up the shadows.
+- The LiDAR SLAM simulator starts with each scene's detailed model instead of its boxes, and draws
+  it with shadows, reflections, daylight and a sky outdoors, and a person, a wheeled robot, a
+  quadruped or a cart in place of the cone.
+- The LiDAR SLAM simulator casts rays against world models faster: with the
+  office model a frame's simulation went from 178 ms to 100 ms. The hierarchy
+  is split over the best of the three axes, and a ray no longer allocates or
+  tests a node twice. The point clouds are unchanged.
+- The LiDAR SLAM simulator registers loops from 2 m NDT cells instead of 5 m. Its own
+  errors stay the same over 42 runs; on real MID-360 recordings of parking garages, 5 m
+  cells closed loops 1 to 3 m off and 2 m cells did not.
+  The warehouse model's backend takes about 78 ms a frame instead of 62.
+- `web/lidar_sim`: place recognition (ScanContext) is on by default, and the
+  simulator builds lidar_slam 3ddfb2f, whose rotation-aware drift gate
+  rejects the warehouse's look-alike aisles (SLAM ATE there 0.076 m with
+  place recognition, 0.705 m before). The headless test runs as the page does,
+  with place recognition.
+- The LiDAR SLAM simulator runs faster than real time against its world models
+  on a slow cloud CPU: a frame's simulation went from about 91 to 46 ms in the
+  office, 94 to 55 ms in the warehouse and 68 to 41 ms on the campus. A ray
+  tests four boxes of the hierarchy at once.
+- `rne_sensor` computes each Mid-360 firing's trigonometry once for its four
+  lines, and draws no return noise for a term whose magnitude is zero. The
+  results are unchanged.
+- The OpenArm pick-and-place showcase now runs in a furnished robotics lab
+  with a framed workbench, tool board, storage bins and test instruments.
+  The environment is visual only and preserves the simulation replay digest.
+- Example 152's GIF encoder reserves a third of its palette for saturated
+  colours, so trees, signs and rays no longer turn grey.
+- Example 152 draws the PLATEAU buildings' walls with procedural facades:
+  storeys and windows in nine styles (glass curtain walls, ribbon and punched
+  office windows, balconies, tiled walls) chosen by each building's height and
+  material, with the floors counted from its foot. PLATEAU's photo textures,
+  blurred and skewed oblique aerial imagery at 256 px, are now opt-in with
+  `--render-photos`, packed up to 1024 px for the buildings nearest the route.
+  The GNSS and LiDAR models are unchanged.
+  The Shibuya and Shinjuku GIFs and the two unknown-start ones are rendered
+  again with them.
+- Example 152 draws PLATEAU's flat roofs with a waterproofed surface, parapets
+  and rooftop equipment (stair houses, water tanks, air conditioners, ducts,
+  cooling towers on high-rises), placed by building height and free roof area
+  and kept out of the camera's line to the robot. The GNSS and LiDAR models
+  are unchanged. The synthetic suburb's houses are drawn from their scenery
+  alone again, without the sensor mesh over them.
+  The Shibuya and Shinjuku GIFs and the two unknown-start ones are rendered
+  again with them.
+- Example 152's robot keeps to the sidewalks and crosses at crossings: its
+  route is planned over the sidewalks, zebra crossings and carriageways of
+  PLATEAU's road areas, and with traffic it waits for the walk signal. Before,
+  the planner knew only facades and the robot spent about 5 % of its time on
+  sidewalks. The crowd walks the sidewalks on both sides, the vehicles keep
+  left on the carriageway and stop where the robot crosses, and Shibuya's
+  scramble crossing is painted. `--road-route` keeps the previous route, crowd
+  and traffic, with identical results.
+- Example 152's city render has depth and shadows: walls along the route with
+  set-back windows, columns, balconies, shop fronts and signs; modelled
+  cars, taxis, buses, trucks, people (with umbrellas in the rain) and robot
+  in place of boxes; street trees, lamps and signposts in place of plain
+  poles; a midday sun with shadows around the robot, clouds mirrored in the
+  glass, and frames averaged down from twice their size. The facade textures
+  are no longer upside down. The GNSS and LiDAR models are unchanged.
+- README montage: opens on the looping race, the G1 parkour, the city drone race
+  and the Go2 and G1 course. Example 129 gains `--film`.
+- The README montage shows the G1 vaulting a wall on its hands, and the Go2 with its new trot.
+- The README opens with a 22-second montage cut from the committed captures by
+  `tools/make_readme_montage.py`, followed by the browser simulators and the
+  quickstart. The long demo write-ups moved to `docs/DEMOS.md`.
+- The README opens with the montage and shows one demo per idea before the setup
+  sections, with shorter captions and the forty-robot fleet in the showcase.
+- `web/bridge`: `depth_rgb` and `hand_rgb` of `robot_sim` are now what a camera sees, with light, tint
+  and noise. A program that compared them with an item's exact `rgb` finds nothing any more: use the
+  labels, or some tolerance. `pick_place.py` uses the labels.
+- `web/robot_sim`: things are found sooner, because the hand camera is up before the robot first
+  turns to look around, and are taken from the side a little above their middle, clear of the table's edge.
+- `web/robot_sim`: searching, the robot also looks on table tops it has not seen yet, and what it
+  carries is no longer mapped as an obstacle.
+- `web/robot_sim`: RNE's navigation plans around what the LiDAR sees moving, takes
+  people who have walked on off its map, and waits up to 20 s for a blocked way to
+  open before it gives a goal up. A goal that cannot be reached at all fails that
+  much later.
+- The mobile manipulator simulator (`web/robot_sim`) completes nearly every
+  pick-and-place run: 142 of 144 over 36 seeds and four fetches, against 35 of 48
+  on the first 12 seeds before. The gripper's fingers are geared together and
+  their pads have a static friction model, so a held cube no longer creeps out
+  on a long carry. The odometry measures the gyro's bias at standstill, the
+  depth-camera obstacle layer clears smeared table edges and takes in the hand
+  camera, and arm paths are checked against it. The base pulls straight in and
+  out where it cannot turn, gives up goals it makes no progress towards, does
+  not retry a pose that failed, and looks at an object from other sides when it
+  finds no way to it.
+- `web/robot_sim`: searching, the robot goes to where it sees the most for the way it has to drive, stops at tables on its
+  way while it explores, and checks what may be the thing it searches for; it tidies up all
+  eight things in 575 s on average instead of 668 s, and succeeds in all 55 household runs instead of 52. A single thing
+  can take longer to find.
+- `web/robot_sim`: a box whose narrow side the robot cannot get to is pushed round with one finger first.
+- `web/robot_sim`: searching, the robot looks on tables before beds, sofas and the rest of the floor, and close by first; it
+  finds the white paper cup in 49 s on average instead of 145 s.
+- `web/robot_sim`: things tidied up stand in a circle with more room between them, one that cannot be put down goes to
+  another free place, and one that cannot be taken waits until the others are done.
+- `TrotController::update_on_seen_ground` keeps a foothold beside an edge at its place on the ground when the speed changes, and brings the
+  foot above it earlier. In the legged robot simulator the built-in gait climbs stairs of 12 cm in 270 of 288 runs at 0.3 to 0.7 m/s;
+  it fell in about one of five before.
+- The drone race (`129_uav_race`) runs through a city at nightfall, around
+  swinging balls and turning bars that the pilots predict and avoid.
+- `web/vio_sim` benchmark: every case runs on three seeds and reports the
+  median ATE with its range and the resets over all seeds (one seed's noise
+  moved a run's ATE by up to 2 ×), in four parallel CI jobs merged by a
+  report job; the IMU's noise has its own random stream, so the images'
+  noise no longer depends on how far ahead the IMU is sampled.
+- Visual-inertial SLAM simulator (`web/vio_sim`): newer visloc-rs, whose VIO
+  goes on at the speed from before when it has lost the view for over 2 s,
+  instead of waiting for a still camera. **Cover for 3 s** shows it, and two
+  benchmark cases (`room-walk-covered`, `street-drive-covered`) measure it.
+- `web/vio_sim`: the living room is redesigned as a furnished, lived-in room
+  (sofa and reading chair, media unit, stocked shelves, plants, framed art,
+  detailed windows, limewash walls drawn once per wall). The camera paths
+  and room size are unchanged; tests check that furniture keeps clear of the
+  camera paths and walking routes, and that no large surface repeats.
+- `web/vio_sim` runs a newer visloc-rs, which starts at rest when the camera
+  sets off before 1 s of stillness has passed. The scripted paths rest for
+  longer, and their results do not change.
+- `web/vio_sim` runs a newer visloc-rs, which no longer takes a slow walk for
+  standing still and trusts the gyroscope more in smooth turns.
+- `web/vio_sim` runs a newer visloc-rs, whose estimate runs away far less often
+  when the hand sways at the start on a street.
+  Its paths now rest for 1.5 s, not 1 s, before they set off.
+- `web/vio_sim` runs a newer visloc-rs, which no longer takes a hand's sway
+  before the first step for travel and drops smaller outliers. On the crowded
+  sidewalk the median error of the benchmark falls from 1.10 m to 0.32 m. The
+  benchmark has a new baseline.
+- `rne_wbc`: bounded solves try block pivoting before the one-at-a-time active
+  set, reaching the same unique optimum in fewer factorizations.
+- `Costmap` and `LikelihoodField` are built several times faster, with the same values:
+  both share `rne_nav::obstacle_distances`, which computes only the part of the grid
+  around its obstacles, and `least_log_odds`, which tells occupied cells apart without
+  an exponential for each. The robot in `web/robot_sim` drives exactly as before and
+  takes 35 % less computing in the browser when nobody is around.
+
+### Fixed
+
+- Example 165's IMU adds up to the flight it is recorded on: the drone
+  moves by the mean velocity of each step, and the specific force is the
+  one halfway through the step's turn, as a VIO integrates it.
+- `165_aerial_active_slam --visloc` told visloc-rs its IMU was about 14
+  times noisier than it is, by giving the noise of one sample as a
+  density, and all drones the same noise. It now tells the true noise,
+  rests the drones on their pads for 0.6 s before the first image and
+  starts the server with `--static-hold`. The default configuration is
+  visloc-rs's `variants/accurate_imu`. Replaying a flight's recording, the
+  mean position error over 250 s falls from 0.44 to 0.28 m.
+- `tools/aerial_joint_graph.py` solves to the least cost; it stopped
+  early, which could leave the map 0.2 m off. It also holds every
+  keyframe to the VIO's roll and pitch (`--tilt-deg`) and takes the
+  mapper's steps for 0.04 m and 0.1 degrees. Over five flights the mean
+  map error goes from 0.26 to 0.19 m, and the solve from some 30 s to
+  1 s.
+- Example 165's drones come down until the legs touch. With the estimated
+  height off by more than about a metre they could stop above the ground and
+  count as landed. The report judges a landing on the surface itself: the
+  25 cm collision grid made steps of gentle slopes.
+- `165_aerial_active_slam --visloc` no longer corrects a drone with its
+  own loops that are more than 0.2 degrees off in roll and pitch, which
+  gravity gives the VIO far better (`--loop-tilt`). One such loop had
+  turned a drone's flight by 0.4 degrees. Replayed on three recorded
+  flights, the mean position error falls by 0.02 to 0.05 m.
+- Example 165: over the city a drone's own loops count as twice as noisy
+  (`--loop-sigma-scale 2`, which needs a visloc-rs that has it). A few
+  loops off in the same direction could move a good estimate by half a
+  metre.
+- Example 165 (`--meet`): a drone matches views of dark paving too. It uses
+  weaker corners (0.3% of the strongest, not 1%) and points up to 64 m off,
+  not 40. It needs a visloc-rs server with `--match-quality`.
+- Example 165 with `--meet`: a drone that flies to another's view tries the
+  match again once it is there, not only where the view comes into range,
+  and takes 20 agreeing points instead of 30. Needs a visloc-rs whose
+  `basalt_vio_stream_server` knows `--match-inliers`.
+- Example 165 with `--city --drones N`: every take-off pad now has a way
+  out over the city. The second of three pads over Shibuya was in a yard
+  closed off on all sides, so its drone saw the yard and landed half-way
+  through the flight.
+- Example 165 with `--meet`: a drone on its way to another drone's view no
+  longer turns back when the other matches it but it gets no correction
+  itself, and a view where a revisit found nothing is not flown to again.
+- Example 165 with `--meet`: another drone matching a frame a drone kept
+  long before no longer ends that drone's revisit or puts its next
+  meeting off. It places where the drone was, not where it has drifted
+  to since.
+- Example 165's drones no longer give up going back to an earlier view when
+  something turns up on the planned way: they plan another way to it, and
+  look only at the part still ahead of them.
+- The OpenArm showcase now picks up, hands over and sets down its canister as a
+  person would: the grippers approach level, close on opposite sides of it, and
+  the right one lets go only after the left one has hold. Before, the block hung
+  beside the fingers and the idle hand rested on the target pad.
+- The G1 Dex3 pick-and-place lowers its part to the tray instead of dropping it
+  from 32 cm, and the part no longer falls while the fingers open.
+- The Go2 capture trots level (it leaned about 6 degrees nose-down), the 3DGS
+  house capture keeps the robot in the picture until it has placed its block, and
+  the warehouse forklift capture no longer spends half its length standing still.
+- A diff-drive robot's LiDAR sat twice as high above the base as its
+  `mount_offset_m` says; the height was added to both the pose and the scan. It
+  now sits where the file says, so scans of these robots change: with the usual
+  0.2 m offset the scan plane is 0.2 m lower.
+- Example 113: the exported accelerometer now contains the robot's own acceleration
+  (up to 0.7 m/s² in the default route's turns). It wrote gravity alone, because the
+  IMU was sampled without the previous velocity. Images, ground truth and gyroscope
+  are unchanged; regenerate `mav0/imu0/data.csv` of older exports before judging
+  visual-inertial results on them.
+- Examples 113, 164 and 165 give visloc-rs the principal point of the
+  images they render, half a pixel lower in x and y ((319.5, 239.5) at
+  640x480): its pixel (0, 0) is a pixel's centre, not its corner.
+- Examples 168 and 169 name the version of the example they build on, so the
+  dependency policy check (`xtask supply-chain`) passes again.
+- `rne-asset run --frontend-port`: a status, image or point cloud is no longer
+  lost when the connection's writer holds the queue at that moment. A paused
+  run stepped once never sent it again, so a client could wait for it forever.
+- Examples 167 and 168: the G1's hand rises before it goes over a button,
+  where it used to pass through the pedestal. In 167 its hands, shins, thighs,
+  elbows and trunk now touch the course.
+- The G1 walking controller no longer begins a swing where an earlier plan's
+  step of the same number began, which flung the leg on the first step after a
+  jump or a vault.
+- The Unitree Go2 is drawn in its official colours: the black LiDAR and camera
+  face, the white logos and the black feet were lost when its COLLADA meshes were
+  flattened to STL. The physics is unchanged.
+  The Go2 GIFs, their stills and the README montage are re-rendered, except the
+  kick comparison, whose model is pinned; `unitree-go2.gif` now trots under
+  the model-based controller, on a robot whose feet stay attached. The Mid-360 room and
+  navigation figures in `docs/LIVOX_MID360.md` are measured again.
+- `rne_slam`'s `HybridLocalizer` no longer jumps onto a single wrong RTK
+  fixed solution while the LiDAR keeps charge: after `gate_reset_epochs`
+  rejections one fix used to be accepted unchecked (3.6 m off for 6 s in
+  example 152's Shibuya rush hour). With `gnss_reanchor_fixes` set, only a
+  consistent run of fixes takes over there.
+- Legged robot simulator: walls no longer shift the map of the ground that the gait steps by, which was up to 40 cm off in the
+  house. A foot that has just landed no longer spoils the gait's speed estimate; it fell in half of the runs up a slope of 20° at 1 m/s.
+- Legged robot simulator: the built-in navigation keeps to its path unless another one is clearly
+  better. It used to swerve between equally good ones, and could fall doing so at the foot of the stairs.
+- Legged robot simulator: beside a wall or a pillar the lying Go2 could be thrown across the room, when a corner came into its side or its head touched
+  the wall. The body and the thighs now touch the ground along their long edges too, and `QuadrupedTerrainSim::set_recovery_speed_m_s`
+  limits how fast what is inside the ground is pushed out. It also gets up on slopes without tipping over: `TrotController::reset_on_feet`
+  takes the slope from the feet at once.
+- `web/bridge/lidar_nav.py`: getting up right beside a low box, the example took the top of the box for the floor and walked onto it. It now
+  notes the ground it stands on in its map.
+- The LiDAR SLAM simulator's mesh raycasting no longer misses a ray parallel to
+  an axis whose origin lies on a face of the hierarchy's boxes. For example, a
+  ray straight down at a whole-metre x onto a 1 m terrain grid computed
+  0 × ∞ and skipped the box.
+- The LiDAR SLAM simulator's loops also correct odometry that has drifted by metres
+  (`soften_odometry_to_loops`, `LIDARSLAM_REV` with lidar_slam #838). With 2 degrees of
+  heading drift per 100 m added to 17 runs, the final error goes from 2.0 m to 0.10 m
+  (geometric mean). Runs without added drift are unchanged.
+- `web/lidar_sim/build.sh` retries fetching lidar_slam and its submodules up
+  to four times, so a GitHub fetch that times out no longer fails the Pages
+  build.
+- The LiDAR SLAM simulator no longer draws the platform seconds behind its trajectory where the
+  page draws more slowly than scans arrive.
+- The LiDAR SLAM simulator's walking person bends their knees forward, not backward.
+- The LiDAR SLAM simulator's loop closures no longer spoil an accurate odometry:
+  loops are refined with GICP after NDT and weighted as lidar_slam's walking
+  preset does. Over 18 runs the SLAM's ATE went from 1.4 to 0.95 times the
+  odometry's, and the office quadruped's from 0.161 m to 0.030 m.
+- The LiDAR SLAM simulator's loop closures between parallel aisles are no longer
+  metres off (`LIDARSLAM_REV` with lidar_slam #827: a loop candidate is registered
+  from the odometry's poses first). In the detailed models, the quadruped's final
+  error in the parking garage goes from 0.376 m to 0.003 m, and the garage's and
+  the warehouse's runs close 44 loops instead of 35.
+- The LiDAR SLAM simulator's mesh raycasting no longer returns the wrong triangle
+  for about one ray in several thousand. Rounding in the box test could skip a
+  box whose face the hit lies on; the boxes are now tested with a margin.
+- The LiDAR SLAM simulator's cars overtake the cart in the road tunnel. They used to stay behind it
+  for good, as the next lane left them less room than they keep.
+- `web/lidar_sim/build.sh` skips wasm-opt older than binaryen 110 (Ubuntu
+  24.04 ships 108), which broke wasm-bindgen's externref table so that the
+  sensor module failed to initialize; it also enables reference types for
+  newer ones.
+- `rne_dynamics`: `link_motions` left the `ω × v` term out of the linear bias
+  acceleration of a moving link, so contacts and center-of-mass tasks in
+  `rne_wbc`, `rne_oc` and `constrained_forward_dynamics` were off by it
+  whenever a link both turned and moved. A tumbling tree in free fall now has
+  its center of mass accelerate at exactly gravity.
+- `rne-asset` lists the scene's joints when a run names one that does not exist,
+  and says so when a controller library is missing. `add-environment` warns about
+  meshes smaller than 0.1 m and leaves no empty folder when the mesh is missing.
+- URDF collision meshes under an `<origin>` with a rotation were placed wrongly:
+  the centre of the mesh's bounding box was added without that rotation.
+- URDF `<limit>` elements without `lower` and `upper` load, as the specification
+  allows, and a continuous joint with both at zero is unbounded.
+- STL facets stored with a zero normal get one from their vertices, so they are
+  no longer shaded as noise.
+- The ONNX depth evaluation (`tools/onnx_eval`) is measured again on renders
+  with upright textures: float32 AbsRel 0.017, int8 and uint8 0.018. Its image,
+  report and quoted timings are updated.
+- The simulators on GitHub Pages are published again: the lock files of `web/lidar_sim`, `web/legged_sim` and
+  `web/rne_web_viewer` lacked `rne_render`'s `roxmltree`, which stopped the deployment.
+- Controller plugins get measured joint positions and velocities from
+  `rne-asset run`. Joints under velocity control used to report position 0 and the
+  commanded velocity, so a feedback controller never saw its joint move.
+- The Rapier backend now applies a `RigidBody::body_type` changed after the body was
+  created. `UrdfSceneSim::set_named_body_kinematic` therefore really holds a body
+  still; before, a "kinematic" body kept falling between pose updates.
+- A robot that has come to rest moves again when a joint gets a new position or
+  velocity command. The Rapier backend let it sleep, and the command had no
+  effect until something touched it.
+- `rne_slam`'s `HybridLocalizer` and `FactorGraphLocalizer` no longer
+  re-anchor on a run of wrong RTK fixed solutions before any has agreed with
+  the estimate: with `gnss_reanchor_min_departure_ratio` set, such a run is
+  now held against the initial pose carried along by the wheels, give or take
+  three sigma. In example 152's Shinjuku rush hour the factor graph used to
+  jump 13.8 m and lose itself there.
+- `web/robot_sim`: the robot's map no longer wanders off on long runs. Scans that show nothing new are matched with
+  the map, but not drawn onto it again; before, the pose was off by 15 cm on average after ten minutes, and more
+  later, and things were put down beside their place; now by 4 cm.
+- `web/robot_sim`: tidying up, the robot no longer forgets what it has already put in place when it has seen much
+  else since.
+- `web/robot_sim`: the robot no longer goes a long way round, or gives up on a room, because its
+  map has a doorway a few centimetres too narrow, and finds its way out of narrow aisles again.
+- `web/robot_sim`: the base has brakes, so it no longer creeps while the arm works.
+- `web/robot_sim`: RNE's navigation no longer gives up on a long way back out of a
+  dead end, in a passage hardly wider than the robot, or the moment a blocked way
+  opens. With no way to go it looks round for what has moved on. People no longer
+  stand still for good when the robot stops right at the distance they keep.
+- `web/robot_sim`: with people about, the robot waits for someone in its way rather than drive far round, and no longer
+  takes places they have left for blocked.
+- `web/robot_sim`: someone who turned round right beside the robot could kick it metres away with a foot.
+- `web/robot_sim`'s own pick and place puts cubes nearer to the place asked for on
+  high tables: it takes a table for one where something hides part of its top,
+  and goes to a better side when it sees one on the way or from close by. A place
+  people have walked through no longer stays blocked on its map, and close to a
+  table it looks around it instead of searching the building for a way onto it.
+- `web/robot_sim`: a box pushed round to get to its narrow side is only pushed
+  low down, where it does not fall over, and pushing it no longer uses up the
+  attempts to take it.
+- `web/robot_sim`: exploring, the robot no longer stays in front of a narrow doorway, or leaves out the rooms behind one.
+- `web/robot_sim`: single pixels at the edge of what the hand holds no longer block the robot's way.
+- `rne-asset run` kept a robot's LiDAR where the robot started; it now moves
+  with the robot. Recorded scans of moving robots change.
+- The demo images with textured glTF props are drawn again with their textures
+  upright, and the README montage is recut from them. The OpenArm lab's floor
+  shading, which had been turned around to suit the old drawing, lies under its
+  furniture again. `tools/encode_gif.py` keeps small patches of colour.
+- Textures are upright in every mesh format and renderer. The GPU renderer drew
+  glTF textures upside down, the CPU ray tracer those of OBJ files, and OBJ normal
+  maps looked dented where they should bulge. `TriangleMesh::texcoords` now always
+  counts from the bottom left; code that turned glTF's `v` around itself must stop,
+  as example 113 did with `RNE_MESH_FLIP_V`, which is gone.
+- Visual-inertial SLAM simulator (`web/vio_sim`): driving down the street no
+  longer restarts the VIO when the car passes 3 m/s, the limit for a phone in
+  the hand, and keeps 12 keyframes instead of 7. The estimate errs by 1.4 m
+  instead of 31 m over 25 s.
+- Visual-inertial SLAM simulator (`web/vio_sim`): newer visloc-rs, whose VIO
+  drops observations that fit no fixed point of the scene, such as the
+  crossing of a tree trunk and a roof behind it, or points on people. The
+  walk along the sidewalk errs by 0.31 m instead of 0.51 m, the room with
+  people by 0.08 m instead of 0.15 m.
+- Visual-inertial SLAM simulator (`web/vio_sim`): newer visloc-rs, whose VIO
+  no longer takes the accelerometer's bias for motion while the camera is
+  still at rest. Runs that set off slowly keep their scale: the warehouse's
+  high shelves no longer lose it on one seed (1.31 to 0.15 m), and the
+  corridor on a phone no longer resets.
+- Visual-inertial SLAM simulator (`web/vio_sim`): newer visloc-rs, whose VIO
+  drops observations 1 px (was 2 px) off a fixed point of the scene, and
+  starts at the walking speed when the phone is never still. The walk along
+  the sidewalk errs by 0.18 m instead of 0.31 m; the room's orbit by 0.07 m
+  instead of 0.06 m and the high shelves by 0.11 m instead of 0.09 m.
+- `web/vio_sim`: the warehouse's aisle loop no longer loses its scale at the
+  end of the aisles. Turning there, the camera saw little but a brick wall,
+  whose repeated bricks the tracker confused; the end walls now have dock
+  doors, pallets, pipes, cabinets and signs, and the bricks vary
+  (ATE at 24 s: 1.97 m before, 0.077 m after). A Start pressed before the
+  page's script has loaded now starts the run once it has.
+- `web/vio_sim/build.sh` skips a wasm-opt older than binaryen 110, whose output
+  failed to start ("WebAssembly.Table.grow(): failed to grow table").
+- `web/robot_sim`: the robot no longer takes a table for looked at when it has only seen the floor under it; it finds the
+  cup on the dining table in 57 s on average instead of 77 s.
+- `web/robot_sim`: tidying up, the robot takes another free place when it finds no way to the first, instead of driving
+  around it for minutes.
+
+## [0.4.2] - 2026-12-14
+
+### Added
+
+- Example 164 `--visloc --nbv3d`: after the floor plan is explored, the robot
+  goes on to next-best views chosen on a 3D voxel map from its depth camera,
+  scored by the share of the mesh's observable surface it has seen
+  (`--nbv-time`, `--nbv-weight`, `--nbv-random SEED` as a baseline).
+- Example 165 (`aerial_active_slam`): a quadrotor with a stereo camera and an
+  IMU explores the `ReplicaCAD` apartment by 3D next-best views on its own
+  voxel map, on the truth or on visloc-rs visual-inertial SLAM (`--visloc`),
+  then picks a flat landing site from the map and lands
+  (`docs/PLAN_ACTIVE_SLAM.md`, "Flying").
+- Example 113: `RNE_PEOPLE_MASKS=1` also writes `mav0/cam0_mask/<ns>.png`, the walkers'
+  silhouettes in cam0 (occlusion included), from a second cam0 render with them hidden.
+  `scenes/make_crowd_scene.py --singles` fills the floor with people standing alone where no
+  group fits; scenes `drjohnson_crowd48` and `drjohnson_crowd64` pack the Dr Johnson party
+  to 48 and 64 people.
+- Example 164 `--visloc SERVER DIR`: the robot explores the ReplicaCAD apartment
+  steering on visloc-rs visual SLAM instead of LiDAR SLAM. A stereo camera and an
+  IMU are simulated and fed frame by frame to visloc-rs `basalt_vio_stream_server`,
+  whose pose drives planning, path following and the camera map. 94 % of the
+  apartment was seen, with the estimate 3.8 cm off the truth on average. See
+  `docs/PLAN_ACTIVE_SLAM.md`, "Steering on visual SLAM", and the new MP4.
+- Example 164 `--visloc`: the camera map is built from the camera's depth image
+  (an RGB-D camera) instead of the LiDAR, so neither the robot's pose nor its map
+  comes from the LiDAR. A cell an obstacle was seen in stays one, so tables
+  whose floor shows between the legs are not driven at. The ReplicaCAD apartment
+  is 96 % explored in about 63 s, against 131–144 s with the LiDAR-based map.
+- Example 164 `--visloc` writes cam0's depth every third frame
+  (`preview_depth/cam0`). `tools/visual_active_slam_tsdf.py` fuses it into a
+  coloured TSDF at the visual SLAM poses and renders an MP4 of the apartment
+  being reconstructed (`docs/media/visual-slam-replicacad-tsdf.mp4`).
+- `tools/visual_active_slam_video.py`: the visual active SLAM run as an MP4 drawn the way
+  visual SLAM is usually shown (the map points visloc-rs tracks on the camera, and the
+  landmarks, trajectory and camera frustum in 3D over the explored floor and frontiers);
+  `tools/visual_active_slam_gif.py` writes MP4 too. See `docs/PLAN_ACTIVE_SLAM.md` P4.
+
+### Changed
+
+- Example 165 asks the visloc-rs server for pose-graph corrections
+  (`--pose-graph`, visloc-rs PR 635): the drone's estimate error went from
+  19 / 83 cm (mean / max) to 8 / 17 cm. A mission out of time now ends the
+  run and says it did not land, instead of panicking and losing the run.
+- `DiffDriveDriveMode` and the robot asset's `drive_mode` document that `kinematic`
+  (the default) moves the base straight from the wheel commands and passes through
+  fixed obstacles, while `joint_driven` is stopped by them. Two tests drive at a wall
+  in each mode to keep the documentation true.
+- `tools/visual_active_slam_tsdf.py` ray casts the TSDF surface by default
+  (`--surface points` keeps the old point rendering), grows the truncation
+  with depth, and takes example 165's drone runs (`--aerial`), `--nbv-at`
+  and `--render-every`.
+
+### Fixed
+
+- The Linux release bundle and wheel are built on Ubuntu 22.04 again, and the wheel is
+  tagged `manylinux_2_35`. Built on `ubuntu-latest`, v0.4.1's binaries and wheel needed
+  glibc 2.43 and failed to load on Ubuntu 22.04 and 24.04. `release/glibc_ceiling.py`
+  (run by the release workflow, tested by `release/test_glibc_ceiling.py`) fails the
+  release when any ELF file in the bundle or a wheel needs a glibc newer than 2.35.
+
+## [0.4.1] - 2026-12-11
+
+### Added
+
+- Changelog fragments: entries go in `changelog.d/<section>/<name>.md` instead of
+  `CHANGELOG.md`'s `[Unreleased]` section, so parallel branches no longer conflict
+  on it. `cargo run -p xtask -- changelog` previews them, `--check` validates them
+  (run by `ci-lint`), and `--fold` / `--release VERSION --date DATE` move them into
+  `CHANGELOG.md`.
+- `rne_explore::Localizability`, `LocalizabilityConfig`, `blind_length_m` and
+  `Explorer::decide_localizable`: exploration that charges each frontier for the stretch of
+  its route where a camera would not localize. Example 164 `--bare F` and
+  `--camera-aware` model a forward camera in front of bare walls. On the generated worlds
+  it does not reduce tracking losses, most of which happen on first visits; see
+  `docs/PLAN_ACTIVE_SLAM.md` P4.
+- `rne_slam`: `FactorGraphConfig::gnss_reanchor_min_departure_ratio`, the hybrid's guard against re-anchoring on a run of wrongly fixed RTK solutions: the window moves onto a run only if the estimate has moved away from the wheels since the last RTK fixed fix that agreed with it. Example 152 sets it to 0.5; in Shibuya at rush hour a run 2.2 m off had moved the window five times.
+- `rne_slam::HybridLocalizerConfig::gyro_bias_calibration` (off by default) and
+  `HybridLocalizer::gyro_bias_rad_s`: wherever the estimate's heading (within 0.05 rad)
+  and position are held, every 30 s the gyro's heading change is compared with the
+  estimate's, and the calibrated bias is subtracted from every yaw rate. Example 152
+  turns it on (its gyro reads 0.001 rad/s high) and reports the bias.
+  Without GNSS, the long tunnel drops from 42 m RMSE (187 m max) to 1.5 m (3.9 m) and
+  the suburb's fields from 87 m to 25 m.
+- `rne_slam::HybridLocalizerConfig::odometry_scale_calibration` (off by default) and
+  `HybridLocalizer::odometry_scale`: wherever RTK fixed fixes or LiDAR matches hold the
+  estimate within 0.15 m, every 20 m of wheel travel is compared with how far the
+  estimate moved, and the calibrated scale is applied to the odometry. Example 152
+  turns it on (its wheels read 1 % long): through the 300 m tunnel with
+  `--lidarloc` the error drops from 0.83 m RMSE (2.82 m max) to 0.04 m (0.27 m).
+- `rne_slam`: `HybridLocalizerConfig::gnss_reanchor_min_offset_m`, the least offset a run of rejected RTK fixes must show to take charge from a 3D LiDAR that keeps it. After a long stretch without an RTK fix that agrees with the map, the wheels drift by decimetres, and wrongly fixed solutions a few decimetres off could pass the departure check. Example 152 sets it to 1 m.
+- Example 152: PLATEAU's bridges, viaducts and pedestrian decks (`brid`) are now part
+  of the GNSS and LiDAR models, not only drawn: around Shibuya Station they take the
+  satellites in line of sight (GPS+Galileo) from 4.0 to 3.6 on average, and the street
+  points with fewer than four from 41 % to 51 %.
+- Example 152 `--realistic-sensors`: the gyro's bias wanders (a random walk of
+  2e-5 rad/s per root second), the wheels slip 0.5 % more on wet roads, and each 3D
+  scan spans its 0.1 s sweep while the robot moves, without deskewing.
+- `rne_render_wgpu::SunLight` and `WgpuRenderBackend::set_sun` / `sun`: the direction,
+  ambient, diffuse and shadow strength of the directional light, and an optional
+  `shadow_focus` that fits the shadow map to a horizontal radius around a point instead
+  of the whole scene (a city several hundred metres across otherwise leaves each texel
+  metres wide). Defaults are unchanged.
+- Example 152 `--render-golden-hour`: a low sun from the west-southwest under an evening
+  sky, with the shadow map kept within 90 m of the camera's focus. Untextured concrete
+  is a weathered grey that no longer burns out in the sun.
+- Example 152's `encode.py --sky day|evening` paints a sky gradient behind the frames'
+  transparent sky.
+- Example 152's `encode.py --clean`: one caption line at the bottom instead of the HUD
+  and the minimap, for promotional clips.
+- Example 152 `--render-skyline` (with `--render-cinematic`): the camera looks nearly
+  level from farther back, so buildings stand against the sky; `encode.py --grade warm`
+  colour grades the frames for an evening look.
+- Example 152 records each frame's satellites (azimuth, elevation, how the signal
+  arrives) in `frames.json`, and `encode.py --clean` draws them as a sky plot in the
+  top-right corner. `--render-index-only` rewrites `frames.json` for frames already
+  rendered.
+- `rne_slam::PointCloudMatchConfig::remap_weak_ratio` (off by default): solution
+  remapping for point-cloud matches. Where the scan pins the weaker horizontal direction
+  less than this share of the stronger one, the match keeps the start's position along
+  it and reports the variance cap there.
+- `rne_slam::HybridLocalizerConfig::lidar_relocalize_yaw_gate_sigma` (off by default):
+  while dead reckoning, a match that would relocalize the robot must agree with the
+  estimate's heading within this many sigma.
+- Example 152's `--urbannav` compares the UrbanNav Shinjuku drive's code
+  errors with the ray tracer's: `urbannav.py` writes each satellite's code
+  single difference to the dataset's base station less the true ranges,
+  and the satellite directions are now taken at the time the receiver
+  measured. Line-of-sight signals are within 1.3 m for 90 % of
+  satellite-epochs; NLOS delays correlate 0.54 with the predicted ones
+  (median difference 6.8 m), the model's reflections running long (35 m
+  against 22 m) and its diffraction short.
+- Example 113 `--localizability-grid` renders the left camera over a pose grid (or the
+  poses in `RNE_POSES`) as a `EuRoC` folder, and `tools/visloc_localizability.py` turns a
+  visloc-rs localizer's result over it into a localizability field, plans routes that keep
+  the camera localized, and scores them. In the Dr Johnson room, routes chosen this way
+  localized 93 % of their images against 23 % for the shortest; see
+  `docs/PLAN_ACTIVE_SLAM.md` P4.
+- Visual active SLAM in the ReplicaCAD apartment (CC BY 4.0, not committed): example 164
+  `--world replicacad --camera-map` explores what a forward camera has seen (95.5 % in
+  108 s, rooms past narrow doors seen from viewpoints: `ExplorerConfig::viewpoint_standoff_m`), example 113 renders the route from the textured mesh (`RNE_MESH_SCENE`), and
+  visloc-rs maps it (2.3 cm ATE); `tools/visual_active_slam_gif.py` draws the GIF. See
+  `docs/PLAN_ACTIVE_SLAM.md` P4.
+
+### Changed
+
+- Bump every workspace package and exact internal dependency requirement from
+  `0.4.0` to `0.4.1`, along with the release registries, xtask's
+  `RELEASE_VERSION` and `FUZZ_SMOKE_RELEASE_VERSION`, bundle identities, the
+  Python API contract version and the installation docs. This is a patch
+  release on the `0.4.0` Rust API baseline: the baseline revision, tree and
+  package list are unchanged, and `cargo-semver-checks` passes with
+  `--release-type patch`. The external-evidence campaign now qualifies only
+  `v0.4.1` official assets.
+- Example 152: the vehicles follow one another (intelligent driver model) and stop at the scramble crossing through its walk phase, so queues build up beside it; the run reports how often they hide a satellite the buildings leave in view (6–8 % of epochs in Shibuya, 7 % in Nishi-Shinjuku).
+- `rne_slam`: `gnss_reanchor_min_departure_ratio` (hybrid and factor graph) now asks the fixes to agree with where the wheels put the robot, not only that the estimate has moved away from the wheels by as much: a run of rejected RTK fixes re-anchors only if it lies within `1 - ratio` of its offset from the odometry since the last agreeing RTK fixed fix. A wrongly fixed run passed the old check once the wheels had drifted by a metre, as they do over a long stretch, and moved the factor graph 1.2 m in Shibuya at rush hour.
+- Example 152's `--urbannav` reports the NLOS code errors of single and
+  double reflections apart, with the satellite-by-satellite difference: the
+  model's single reflections are 2.4 m long at the median, not the 13 m the
+  class medians suggest; its double reflections run long (75 m against 32
+  m). Longer reflector searches, glass towers as concrete and single
+  reflections only were tried and left out: none moved the agreement.
+
+### Fixed
+
+- Example 152: PLATEAU closure surfaces (`bldg:ClosureSurface`, where LOD2 splits a
+  building) are concrete instead of absorbers, so the render no longer shows holes in
+  buildings and GNSS reflects off them; bridges are no longer drawn twice when the
+  photos were fetched.
+- Example 152's facade atlases are opaque grey where no photo lands, and every photo is
+  drawn opaque: a facade whose texture coordinates reached an empty cell drew clear
+  pixels that still hid the street behind it, and the sky showed through.
+
+### Security
+
+- Bumped `serde_json` to 1.0.157 for RUSTSEC-2026-0649 and RUSTSEC-2026-0650.
+
+### Fixed
+
+- `rne_slam`: `Slam2d`'s default single-scan loop closures are confirmed before they are
+  added: a closure waits until one found within the next three keyframes corrects the pose
+  the same way (5 cm, 0.05 rad), then both are added. Example 164's office runs with
+  information gain had 24 wrong closures of 334 and now none (SLAM error 0.131 →
+  0.082 m); no world got worse.
+- `rne_slam`: `SlamConfig`'s default scan matcher runs five coarse-to-fine levels instead
+  of three, refining to 0.006 rad and 9 mm instead of 0.025 rad and 3.75 cm. A smaller
+  correction was never made, so odometry heading bias passed through every keyframe.
+  Example 164's SLAM error drops in every world (loop worlds 0.62 → 0.15 m and 0.49 →
+  0.13 m, coverage 87–90 % → 97–98 %); replay hash `a4409187cc8867aa`. `ScanMatchConfig`'s
+  own default is unchanged.
+- `rne_slam`: `PoseGraph::optimize` and `PoseGraph3d::optimize` now solve the full normal
+  equations. They dropped the blocks coupling an edge's two nodes, so each step was
+  block-Jacobi and a long trajectory barely moved under a loop closure. The fixed damping
+  is now Levenberg-Marquardt starting from Gauss-Newton. `SlamConfig`'s default
+  `loop_max_translation_residual_m` drops from 0.75 to 0.1 m, since wrong single-scan
+  closures, which the old solver ignored, now bend the trajectory. Example 164's replay
+  hash changes to `230d7c872fe7b908`; see `docs/PLAN_ACTIVE_SLAM.md`.
+
+### Removed
+
+- `modules/robot-foresight`, `modules/robot-navigation`, `modules/robot-manipulation` and
+  examples 165 and 166: they moved, with their history, to
+  [robot-foresight](https://github.com/rsasaki0109/robot-foresight),
+  [robot-navigation](https://github.com/rsasaki0109/robot-navigation) and
+  [robot-manipulation](https://github.com/rsasaki0109/robot-manipulation) (examples
+  `drone_warehouse` and `arm_shared_workspace`), gathered by
+  [robot-stack](https://github.com/rsasaki0109/robot-stack); see ADR 037. `rne_legged` stays
+  and is also published as [robot-locomotion](https://github.com/rsasaki0109/robot-locomotion).
+
+### Added
+
+- `docs/KITTI_SPLAT_DRIVE.md`: lidar_slam on example 165's simulated scans of KITTI 0018 segment
+  c maps the 285 m within 0.16 m (RMSE, `--ground`; 0.24 m splat only; real scans at the same
+  5 Hz: 0.11 m) of the trajectory mapped from the real Velodyne; what example 165 does not model
+  (intensity, missing returns) and why.
+- Example 165 `--ground GRD`: the simulated LiDAR's road from a height field built from LiDAR
+  data (`examples/160_kitti_splat_drive/ground_field.py`, e.g. from a lidar_slam `map.pcd`)
+  instead of the splat, whose road is uneven by several centimetres. On KITTI 0018's held-out
+  frames the road's median range error drops from 6.1 / 9.7 % to 3.1 / 3.8 % (segments c / e)
+  and the real scan's rings come back; `kitti_splat_drive::spin_lidar::GroundHeightField`.
+- Example 165 (`165_kitti_splat_lidar`, package `kitti_splat_drive`): a spinning LiDAR
+  in a 3D Gaussian Splatting street. Four pinhole depth faces rendered by visloc-rs
+  `gsplat_render_server --depth` are swept into a Velodyne HDL-64E-like scan
+  (`kitti_splat_drive::spin_lidar`: beams, range model, seeded range noise), written in
+  KITTI's `.bin` format. On KITTI 0018's held-out frames the range along each real return's
+  ray is within a median 2.5-3.4 % of the real Velodyne's in the front camera's view with a
+  LiDAR-depth-supervised splat (7.4-7.9 % photometric only); see
+  `docs/KITTI_SPLAT_DRIVE.md`.
+- `robot_navigation::planar` now carries the rest of `rne_nav` (everything but its ECS
+  components, resources and systems): layers, elevation and terrain, tiles, map merge and
+  map I/O, scans and point clouds, the transform tree (with `rne_math::Transform3` ported as
+  `planar::Transform3`), EKF and NavSat fusion, avoidance, recovery, behaviour trees, drive
+  models, traffic coordination, buildings, elevators and call buttons. All 125 of their tests
+  carried over and pass; `rne_nav` is unchanged (ADR 037).
+
+- `modules/robot-foresight`, `modules/robot-navigation`, `modules/robot-manipulation`
+  (ADR 037, `docs/FORESIGHT.md`): standalone modules, free of RNE crates, for planning
+  against forecast world states.
+  - `robot_foresight`: `ForecastSet` of multimodal predicted agents whose position
+    uncertainty grows with lookahead; `ConstantVelocityForecaster`, `LearnedForecaster`
+    (any `InferenceModel`) and `BlendedForecaster`; `HybridPipeline` of `Proposer`,
+    `Refiner`, `Critic` and `Certifier` stages with `Provenance` on every candidate and a
+    full `Decision` trace; `MlpModel` loads dense networks from JSON.
+  - `robot_navigation`: `VoxelGrid`, `SpaceTimeAstar` over (voxel, time), straight-line
+    and `LearnedVelocityProposer` proposers, `ShortcutRefiner`, `ForecastCertifier`.
+  - `robot_manipulation`: DH `SerialChain` with IK, `time_scale_path`
+    (path-velocity decomposition around the forecast), direct, RRT-Connect and
+    `LearnedViaPointProposer` motion proposers, `MotionCertifier`, antipodal grasp
+    sampling, `LearnedGraspScorer` and `ReachabilityCertifier`.
+  - Ported from RNE (no RNE dependency): `rne_nav`'s 2D stack (grid, costmap, A*,
+    pure pursuit, DWA) as `robot_navigation::planar`, and `rne_nav::ObstacleTracker` as
+    `robot_foresight::ObstacleTracker` (3D, timestamped history, `agent_tracks()` for
+    forecasters). `rne_nav` is unchanged.
+  - Example 165 (drone in a warehouse aisle: snapshot and constant-velocity plans
+    collide, the blended learned+classical forecast plan passes 0.50 m clear) and
+    example 166 (arm: the classical sweep waits 1.8 s for a hand; a learned via-point
+    route over it certifies and arrives at 1.40 s instead of 3.00 s).
+
+- `rne_adapter_lidarloc`: lidar_localization_ros2's solution remapping (`Tracking::
+  enable_degeneracy_remapping`, `degeneracy_remapping_weak_ratio`,
+  `degeneracy_remapping_min_horizontal_constraint`) and what it dropped
+  (`Alignment::degeneracy_dropped_m`, `horizontal_constraint`); example 152 uses it in place of
+  its own.
+- `rne_explore::Explorer::decide_with_graph` and `effective_resistance_to_end`: revisits
+  scored by the pose graph's effective resistance (D-optimal) instead of trajectory length;
+  example 164 `--dopt`. On the loop worlds it changes little (SLAM error 0.667 → 0.648 m and
+  0.836 → 0.851 m); see `docs/PLAN_ACTIVE_SLAM.md`.
+- Example 113 renders other splat scenes: `RNE_SPLAT_MANIFEST`, `RNE_WAYPOINTS` and
+  `RNE_MAX_STEPS`. `tools/prepare_voxel51_truck_3dgs.py` turns the Voxel51 Tanks and
+  Temples truck into an outdoor street scene for it (ground plane at y = 0, metric scale
+  assumed from the truck, a loop around it).
+- Example 131 `--explore`: a footprint guard (`guard.rs`) rolls the Go2's rectangle forward
+  under each command against the navigation map and replaces one that would bring the
+  body within 8 cm of an obstacle; commands are rate-limited; a frontier the body cannot
+  reach is given up after 10 s. Replaces the step-away rule; the planning radius drops to
+  0.38 m. On the dressed scene and 60 generated layouts no run fell and no leg came within
+  0.17 m of furniture; 60 of 61 pass (the other fails the map-precision gate).
+- `rne_adapter_lidarloc::LidarLoc::global_localize` (`GlobalSearch`, `GlobalFix`):
+  lidar_localization_ros2's global localization over the whole map.
+- Example 152:
+  - `--area longtunnel`, a kilometre of tunnel between fields, where the first RTK fixes
+    after the tunnel take back 11 m of drift;
+  - `--lidarloc` finds an unknown start with lidar_localization_ros2's global search (0.64 m
+    without GNSS, against 61 m), checks NDT against the point-to-plane fit, and drops NDT's
+    correction along its Hessian's weakest direction (solution remapping) in a tunnel;
+  - `--render-from` and `--render-to` render a stretch of the run.
+- Example 131 `--explore --layout-seed N`: generated two-room layouts (doorway moved, seeded
+  furniture 0.40–1.20 m tall, every floor cell reachable). Exploration now plans on the SLAM
+  map plus an obstacle layer from the 3D returns (marked by returns at the Go2's height,
+  cleared only by rays that reach the floor), because beams from the 0.447 m Mid-360 passed
+  over low crates and erased them; and it steps away from an obstacle before turning in
+  place next to it. On the dressed scene and 20 layouts no run fell and 19 of 21 kept every
+  leg more than 0.10 m from furniture (7 of 10 and one fall before). The exploration scan
+  band is 131's again. CI runs layout seed 4.
+
+- Example 131 `--explore` (active SLAM P3, `docs/PLAN_ACTIVE_SLAM.md`): the Go2 explores both
+  rooms on its Mid-360 with `rne_explore` and no goals given, maps 96–99 % of each room's
+  floor, and localizes at 0.041 m RMS, against 0.042 m for the goal-directed run. It
+  reports how close the legs came to furniture and gates on it. The goal-directed run is
+  unchanged; CI runs both.
+
+- Example 113 (`drjohnson_euroc_export`): `RNE_WALKER_MODE=still` has the walkers stand at
+  the start of their lines for the whole episode, as people waiting or at a desk while a
+  map is built.
+
+- `rne_adapter_lidarloc` binds lidar_localization_ros2's per-scan tracking (`LidarLoc::localize`,
+  `Tracking`), its local re-acquisition (`Reacquisition`) and the NDT score Hessian
+  (`Alignment::planar_covariance`); `scripts/build_lidarloc.sh` pins the core with them. A CI
+  job (`lidarloc`) builds the core and runs the adapter's tests against it
+  (`RNE_LIDARLOC_REQUIRED=1` makes a missing core a failure) and example 152 on the suburb.
+- Example 152: `--lidarloc` tracks every scan through the node's gate (with its seed
+  correction guards), map-distance prefilter and local re-acquisition, which replaces
+  `rne_slam`'s relocalizing search; `--area tunnel`, the suburb with a 300 m tunnel through a
+  ridge; `--weather clear|crowd|rain|rush` for the main runs.
+- Active SLAM P2 (`docs/PLAN_ACTIVE_SLAM.md`), all opt-in. On the generated loop worlds,
+  nearest-frontier exploration with these lowers SLAM error and raises coverage over P1
+  (narrowly); see the plan for the numbers.
+  - `Slam2d::close_loops_against_submaps` with `SubmapLoopConfig`, and
+    `Slam2d::submap_loop_rejections`: loop closure against a submap of the keyframes around
+    an earlier pose, rejecting degenerate (corridor) matches, corrections larger than the
+    path can explain, and closures the next keyframes do not confirm. Wrong closures
+    (against ground truth) fall from 14–43 % to 0.4 %.
+  - `Slam2d::rebuild_map_on_loop_closure` and `Slam2d::map_rebuilds`: after a closure that
+    moves the graph, re-integrate every keyframe scan at its optimized pose and move the
+    live pose to the optimized node.
+  - `rne_explore::RevisitConfig` and `Explorer::with_revisits` / `decide_with_history`:
+    drive back to close the longest loop for the detour once the robot has gone
+    `open_loop_m` without a closure (`Decision::Revisit`), up to `max_tries` in a row.
+  - Example 164: `--rebuild-map`, `--submap-loops`, `--loop-min-score`, `--revisit`, and a
+    count of loop closures that disagree with ground truth.
+
+- `rne_explore`, a new crate (`publish = false`) for active SLAM decisions: where a robot
+  with no map and no goals goes next (P0 of `docs/PLAN_ACTIVE_SLAM.md`, ADR 036).
+  - `extract_frontiers`: free cells next to unknown space, in deterministic 8-connected
+    clusters.
+  - `ReachMap`: path length to every cell reachable through known, non-inscribed space,
+    in one Dijkstra pass.
+  - `information_gain`: unknown area a lidar or camera would see from a goal, ray cast on
+    the grid and stopped by walls.
+  - `Explorer`: scores frontiers by `ScorePolicy::NearestFrontier` (the baseline) or
+    `InformationGain`, keeps its goal unless another beats it by a margin, and reports
+    `Decision::Done` when nothing reachable is left. `Explorer::path_to` returns the path
+    through the same cells it counted as reachable, so a chosen goal always has one.
+  - `escape_radius_m`: near the robot, inscribed cells are traversable, so a robot whose
+    estimate ended up close to a wall can still leave instead of finding nothing reachable.
+
+- Example 164 (`active_slam_explore`): a diff-drive robot with a 4 m LiDAR, drifting
+  odometry and `Slam2d` explores example 127's warehouse with no map and no goals, once
+  per `rne_explore` policy (P1 of `docs/PLAN_ACTIVE_SLAM.md`). Over four starts both
+  finish with no collision; information gain (distance weight 4) maps 96.3 % of the floor
+  against 94.4 % and, on average, halves the SLAM trajectory error (0.076 m against
+  0.172 m), at the
+  same time and distance; neither reaches 90 % coverage in clearly less driving. Writes
+  `docs/media/active-slam-explore.gif`; `--smoke` runs in `ci` with a replay-hash check.
+  - `--world office|loop|maze --seed N` explores a building generated from a seed
+    (`WorldRandom`): an office corridor with doored rooms, a long loop corridor round a
+    notched block, or a maze with loops; walls carry small bumps so a corridor is not the
+    same everywhere along it. Tests check every room or cell is reachable on 20 seeds of
+    each kind. `--bench N` runs both policies on seeds `0..N`: over 10 seeds no run
+    collides and all finish; information gain is even with nearest frontier in offices,
+    ahead on coverage and SLAM error in 7 of 10 mazes, and behind on loops, where SLAM
+    drifts 0.7–0.9 m whichever policy runs (the target of P2).
+
+- Example 113 (`drjohnson_euroc_export`) can put people in the Dr Johnson interior:
+  `RNE_WALKERS=DIR` adds walkers as splat actors pacing lines across the route, their gait
+  phase following the distance walked (`people.csv` logs them); `RNE_WALKER_MODE=ahead` keeps
+  them crossing just in front of the robot. `RNE_START_WAYPOINT` starts
+  the route elsewhere for a query episode, and `RNE_NO_PREVIEW` skips the preview images.
+  The walkers' PLYs come from visloc-rs `walker_splat_plys.py`. Every export also writes
+  `wheel_odom.tum`, the base's wheel odometry (2 % distance, 3 % turn error). See
+  `docs/DEMOS.md`.
+
+- `rne_gnss` simulates BeiDou-3 (`Constellation::beidou_nominal`, B1I and
+  B3I): its broadcast ephemerides use the CGCS2000 constants, BeiDou time
+  and the BeiDou ICD's tilted frame for geostationary satellites, and
+  `rne_adapter_gnsspp` passes BeiDou to libgnss++, which fixes RTK with
+  GPS, Galileo, QZSS and BeiDou together.
+- Example 152: `--beidou` (with BeiDou, 63 % of Shibuya's and 79 % of
+  Nishi-Shinjuku's street points see eight or more satellites, against 29
+  and 34 %); `--urbannav` includes BeiDou; the 3D render shows PLATEAU's
+  photo textures, roads (`rne_plateau::parse_road_triangles`) and bridges
+  (`parse_bridge_triangles`; `BuildingTriangles` carries texture
+  coordinates), `--render-preview` renders still views of the city, and
+  `scripts/fetch_plateau_tokyo.py --textures` fetches the photos.
+  The render also lays out the streets PLATEAU's LOD1 roads leave out:
+  raised sidewalks with curbs, tiles and tactile paving along every road
+  at least 10 m wide, white edge lines, asphalt, and zebra crossings where
+  the roads enter PLATEAU's intersections.
+- `HybridLocalizerConfig::lidar_keeps_charge`: with point-cloud matches,
+  LiDAR stays in charge wherever the map covers the robot and RTK fixes
+  correct it instead of taking over; example 152 enables it with
+  `--lidar3d` (one hand-over a run instead of 40–50, RMSE 0.01–0.04 m).
+- With `lidar_keeps_charge`, RTK can show the LiDAR map wrong: after
+  `gnss_reanchor_fixes` consistent RTK fixed fixes that disagree with it,
+  the hybrid re-anchors on GNSS and hands it charge, and LiDAR takes back
+  over (or relocalizes) only with a match that agrees, from an estimate
+  within 2 m.
+- Example 152: `--ghost` runs a localizer without GNSS beside the real one
+  and draws it; `--unknown-start`, `--map-gap S0:S1` and
+  `--map-shift S0:S1:DX:DY` show where GNSS is needed (unknown start: 0.6
+  against 61 m RMSE; a stretch missing from the map: 0.10 against 1.06 m; a
+  rebuilt stretch: 0.13 against 1.09 m). The HUD adds a top-down map of
+  the robot's and the ghost's tracks.
+- `HybridLocalizerConfig::gnss_reanchor_min_departure_ratio`: with
+  `lidar_keeps_charge`, a consistent run of rejected RTK fixed fixes shows
+  the map wrong only when the estimate moved off the wheels by that share of
+  the run's offset since the last RTK fixed fix that agreed. A wrong RTK fix
+  in Nishi-Shinjuku no longer takes over from an exact match (0.61 to
+  0.01 m RMSE); a rebuilt street still hands over to GNSS.
+- Example 152: `--aged-map` surveys the 3D LiDAR map with 2 cm of noise and
+  a warp of up to about 8 cm, without a third of the street furniture and a
+  quarter of the trees and hedges, and with cars parked at the kerb that are
+  gone (Shibuya 0.05 m, the suburb 0.04 m RMSE with GNSS); `--render-cinematic`
+  renders from a low camera behind the robot with only the reflected and
+  diffracted signals.
+- `rne_adapter_lidarloc`: lidar_localization_ros2's scan-to-map registration
+  (NDT_OMP, GICP_OMP, small_gicp) without ROS 2, through its
+  `lidar_localization_core` C API; `scripts/build_lidarloc.sh` builds the
+  pinned core, and without it the crate is a stub. Example 152's `--lidarloc`
+  matches the 3D scans with it (Shibuya 0.09 m, the suburb 0.10 m RMSE with
+  GNSS).
+- Example 152: `--area suburb`, a synthetic straight road with 500 m of
+  rice paddies and fields between two rows of gabled houses with walls,
+  hedges, cars, trees, utility poles and wires (0.00 against 87 m RMSE), and
+  `--area park`, Shinjuku Central Park; both run only when named. A 3D
+  match that pins no horizontal direction (only open ground in reach) is no
+  longer used.
+- `FactorGraphConfig::lidar_reanchor_rtk_hold_s`: shortly after an RTK
+  fixed fix, a particle filter that wandered off from both the graph and
+  that fix is re-seeded at the graph instead of re-anchoring it.
+
+- `rne_slam::PointCloudMap` localizes a level 3D LiDAR scan in a
+  point-cloud map (Huber-weighted point-to-plane Gauss–Newton over x, y, z
+  and yaw, planar covariance from the inverse information, and the share
+  of the scan on mapped surfaces), and `HybridLocalizer` and
+  `FactorGraphLocalizer` take such matches (`update_lidar_match`).
+  `HybridLocalizerConfig::gnss_reanchor_min_travel_m` keeps a robot standing
+  still from re-anchoring on a repeated biased fix.
+- Example 152: `--lidar3d` (a 16-ring LiDAR ray traced through the PLATEAU
+  mesh and matched against a point cloud sampled from it; both localizers
+  reach the goal in all 24 crowd, rain and glass runs), `--urbannav` (the
+  ray tracer against the UrbanNav Tokyo Shinjuku drive; `urbannav.py`
+  prepares the satellites and measured C/N0), a rush-hour condition (a
+  denser crowd, a scramble crossing whose people do not yield, and buses,
+  trucks and cars that are metal GNSS reflectors and LiDAR obstacles), and
+  `--avoid` (tracked people and nearby structure, avoided with
+  `rne_nav::avoid_velocities`).
+- Example 163 (`street_splat_nav`) drives a delivery robot along a real street rebuilt from
+  a 360-degree video by visloc-rs (`real2sim.py --export-rne`, a *street bundle*):
+  - `rne_nav` plans on the lane costmap with the solid cells, and pure pursuit follows.
+    The road between kerbs is 10 cm lower, and the robot crawls over a kerb edge.
+  - `--localizer` steers on wheel odometry corrected by visloc-rs fixes on the rendered
+    front camera.
+  - `--crowd` adds walkers, cyclists, cars and a crossing with a light, ported from the
+    visloc-rs simulator. They are drawn as splat actors that change gait phase.
+  - See `docs/STREET_SPLAT_NAV.md`.
+
+- `GaussianSplatBackground::replace_actor_asset` swaps an actor's gaussians for another
+  asset of the same count in place (a walking figure's next gait phase).
+
+- `docs/CRATES_IO.md` and the `crates.io dry run` workflow rehearse
+  `cargo publish --workspace --exclude rne_py` for the 35 publishable crates
+  without uploading anything, and record the caveats: the patched Rapier is
+  not used by crates.io installs, and publishing stays a manual step.
+
+- Example 150 (`scene_replay_render`) also renders mesh items (STL, OBJ,
+  glTF, GLB; relative paths resolve against the script). `flat_color`
+  replaces a mesh's materials with the item colour. Its indoor fill light is
+  dimmer, so the directional shadows stay visible.
+
+- `rne_py.DiffDriveSim.from_scene(path)` builds the differential-drive simulator
+  from a `.rne.scene.toml` (robots, obstacles, sensors) instead of the built-in
+  empty world; `fixed_delta_s` and `contact_count` expose the physics step and
+  the last step's contacts.
+
+- `rne_gnss` traces triangle-mesh buildings: `TriangleMesh` (BVH closest and
+  any-hit queries, range queries, an inside test, convex-crease diffraction
+  edges) in `GnssScene::mesh`, with mesh triangles as reflectors above
+  `TraceConfig::min_reflector_area_m2` and diffraction over mesh edges; a
+  street traced as boxes and as a mesh gives the same paths.
+  `TraceConfig::max_multi_bounce_facets` bounds the two-bounce search.
+  `Propagation::blocked_by` is now a `FacetSource`.
+- QZSS in `rne_gnss` (`GnssSystem::Qzss`, `Constellation::qzss_nominal`,
+  `gps_galileo_qzss_nominal`, QZSS L1 C/A and L2C) and in the libgnss++
+  adapter; the simulated satellite clock carries the relativistic term of
+  eccentric orbits, which receivers correct from the ephemeris.
+- `rne_plateau::parse_building_triangles`: each building's triangulated LOD2
+  surfaces with their semantic class.
+- `scripts/fetch_plateau_tokyo.py` extracts PLATEAU Tokyo meshes from the
+  official archive with HTTP range requests.
+- `EkfFusion::update_position_covariance`, and
+  `HybridLocalizerConfig::lidar_anisotropic` (off by default): scan matches
+  fused with a covariance from the curvature of their score, the particle
+  filter's match preferred over a wider window, and the EKF re-anchored when
+  the two stay metres apart.
+- `rne_slam::FactorGraphLocalizer`: a sliding-window factor graph of
+  odometry, GNSS (Cauchy kernel) and LiDAR scan-match (Huber kernel,
+  curvature-based covariance) factors, solved by reweighted Gauss–Newton on
+  block-tridiagonal normal equations with Schur-complement marginalization,
+  a particle filter seeding a second scan match, and re-anchoring onto
+  consistent RTK fixes or particle-filter matches when lost.
+  `match_position_covariance` is shared with `HybridLocalizer`.
+- Example 152: the GNSS/LiDAR robot of example 151 walking real streets
+  around Shibuya Station and in Nishi-Shinjuku from PLATEAU's LOD2 model,
+  with QZSS and a park reference station; a sky survey, three
+  configurations per area and a 3D render (`docs/media/plateau-gnss-*.gif`).
+  `--conditions` adds pedestrians on the sidewalks, rain and glass canyons,
+  and `--seeds N` repeats each run over N noise realizations.
+- `HybridLocalizer`: a GNSS gate reset while LiDAR or dead reckoning is the
+  source now re-anchors the EKF on the fix; before, the reset accepted the
+  fix but left the estimate where it was, so the gate kept rejecting GNSS.
+- `HybridLocalizerConfig::lidar_drop_unmapped_returns` (off by default):
+  returns in the prior map's free space, away from any mapped structure,
+  are left out of LiDAR tracking. `gnss_reanchor_fixes` (off by default):
+  a run of gate-rejected RTK fixed fixes (float too while dead reckoning)
+  that agree relative to the odometry re-anchors the estimate. With both
+  and the LiDAR gate, example 152's hybrid reaches the goal in 23 of 24
+  crowd, rain and glass runs instead of 16.
+  `lidar_unmapped_distance_m` sets how far from mapped structure a return
+  must be to be dropped, and `lidar_motion_check_scans` (off by default)
+  stops fusing matches that stay put while the wheels move.
+
+### Added
+
+- Example 149 records checkerboard calibrations: `--board COLSxROWSxSQUARE_M`
+  stands a checkerboard in the room (a collider the LiDARs see, its pattern
+  antialiased with jittered rays), `--motion board` holds the rig still at 28
+  poses in front of it, `--sensors camera2` adds a second camera 10 cm to the
+  right and `--readout-ms` reads the cameras out row by row. With Calibrex's
+  stereo board guide on such a bag, both focal lengths came within 0.34 % and the
+  baseline within 0.5 mm, and `calibrex check --board` judged camera–lidar on all
+  six axes (within 5 mm).
+
+- Example 149 records what a targetless intrinsics calibration needs:
+  `--motion turn` turns the rig about the camera's optical centre,
+  `--lens K1,K2,P1,P2[,K3]` gives the camera lens distortion, and
+  `--camera-info true|zero|none` publishes the true `CameraInfo`, an
+  uncalibrated one (all-zero `K`) or none, so Calibrex can calibrate the camera
+  from the bag (`calibrex intrinsics rotate`) and check the rig with it
+  (`calibrex check --intrinsics`).
+- `rne_adapter_ros2::camera_info` publishes a distorted camera's `CameraInfo`
+  (`plumb_bob` `D = [k1, k2, p1, p2, k3]`).
+
+- Example 149 lets Calibrex judge the camera and the IMU's lever arm. A ring of
+  36 floor-to-ceiling posts, two in three leaning 35°, gives the LiDAR beams
+  depth discontinuities in the image: on a 90 s bag both camera–lidar pairs
+  pass with the true mountings and fail with the camera turned 3° (roll 3.0°
+  and 3.4°), while every other pair keeps its verdict. `--rotation-speed`
+  multiplies the frequencies of the rig's rotation (default 1, the same bag as
+  before); at 2 imu–lidar judges all six axes on a 90 s IMU + LiDAR bag (lever
+  arm within 5 mm), and the new `shifted_imu.yaml` (IMU moved 5 cm) fails on x.
+  The README traces camera–imu's remaining 1° error to Calibrex's pure-rotation
+  fits absorbing the rig's translation.
+
+### Changed
+
+- `rne_slam::PoseGraph` optimization factors only each row's envelope in its Cholesky
+  solve. Results are bit-identical; a chain with a few loop closures no longer costs the
+  cube of its length.
+- `CameraDistortion` now has OpenCV's and ROS's meaning: a ray at ideal
+  normalized `(x, y)` is imaged at `distort(x, y)`. The resampling applied the
+  model the other way round, so `k1 < 0` rendered pincushion instead of barrel
+  and no `CameraInfo` could describe the frames. A distorted camera also renders
+  its ideal frame as large as its lens needs (`CameraSpec::ideal_render_spec`),
+  so a barrel lens's corners show the scene instead of the clamped frame edge.
+  Examples 46 and 71 now render the barrel distortion their comments describe.
+
+- Example 149's README traces the camera pairs' errors and the time-offset bias
+  to Calibrex: camera–lidar found no LiDAR beams after moving fast sweeps to the
+  image time (fixed in rsasaki0109/Calibrex#394, which leaves this bag
+  inconclusive, with too few depth edges), and the −1.5 ms offset comes from
+  Calibrex's joint fit absorbing odometry error, not from RNE's sensors.
+
+### Added
+
+- Example 150 (`scene_replay_render`) renders scenes simulated outside RNE.
+  It reads a JSON script of boxes, spheres and cylinders plus camera views,
+  draws each view with the wgpu PBR renderer and writes PNGs, so a
+  lightweight simulator (for example a Python research sandbox) can produce
+  RNE-rendered media without linking against RNE. With `RNE_SKIP_GPU` it
+  only validates the script.
+
+- `rne_adapter_ros2` also records cameras: `to_ros_mono8_image` maps an RNE
+  image to a `mono8` `sensor_msgs/Image`, `pinhole_camera_info` gives the
+  `CameraInfo` of RNE's render geometry, and `cdr`/`mcap` serialize and declare
+  both. Example 149 gains a second LiDAR and a camera, rendered without a GPU by
+  a `RenderBackend` that ray-casts the room's colliders, plus `--sensors` and a
+  turned candidate per sensor. On a 90 s bag Calibrex passes imu–lidar for both
+  LiDARs and lidar–lidar on all six axes, and each turned candidate fails only
+  its sensor's pairs; its camera pairs report 1–3° errors against the true
+  mountings, which the example's README traces to Calibrex's camera–LiDAR edge
+  extraction under fast motion.
+
+### Changed
+
+- Example 149's README no longer attributes Calibrex's −1.87 ms IMU–LiDAR time
+  offset to RNE's IMU. Bags with an ideal IMU, an exact accelerometer, a
+  noiseless LiDAR or a 1–2 kHz IMU report −1.7 to −1.8 ms, and Calibrex's own
+  synthetic bag shows the same bias (0 reported as −1.46 ms, +7 ms as +5.52 ms).
+
+### Added
+
+- `rne_adapter_ros2` records simulated sensors as a ROS 2 bag without a ROS
+  install: `cdr` serializes `sensor_msgs/Imu`, `PointCloud2` and
+  `tf2_msgs/TFMessage` to CDR, `mcap` writes them to an MCAP file with the
+  `ros2` profile (latched QoS on `/tf_static`), and `to_ros_imu` maps an IMU
+  sample. Example 149 uses them to record a LiDAR + IMU rig moving through a
+  Rapier room; Calibrex's `calibrex check` reads the bag, passes the true
+  mounting (within 0.01° per axis) and fails one turned 3° in yaw.
+
+- `rne_wbc::WholeBodyConfig::enforce_contact_cones` keeps every contact force
+  inside an inscribed four-sided friction pyramid *during* the whole-body
+  solve (non-negative weights on the pyramid edges). Without it the forces are
+  solved unconstrained and projected onto the cones only afterwards, so the
+  returned torques can rely on a contact pulling on the ground; with several
+  contacts on one flat sole the center of pressure then leaves the sole and a
+  biped tips over. Off by default, so existing results are unchanged.
+  `FrictionCone::pyramid_edges` and `ContactPoint::with_normal` (for models
+  that are not Y-up) come with it.
+
+### Fixed
+
+- `rne_render_wgpu`: the mesh and texture caches no longer keep uploads whose source only the
+  cache holds. A capture that builds meshes for each frame ran out of memory after about 500
+  frames (example 152).
+
+- `rne_nav::Costmap::cost_at` panicked for a cell just outside the map instead of
+  returning `None`: it indexed the costs before checking the bounds.
+
+- `rne_wbc`'s in-solve torque limits (`enforce_torque_limits`) now solve
+  exactly. The bounded least squares ran 400 projected Gauss-Seidel sweeps
+  from zero, which stalled on the ill-conditioned whole-body system (dynamics
+  rows weighted 1e6 next to tasks weighted 1e2): a standing 32 kg Unitree G1
+  came back with 114 N of its 315 N weight supported. It is now a primal
+  active-set method started from the clamped unconstrained optimum, exact
+  whether or not a bound is active.
+
+### Added
+
+- `rne_gnss`: ray-traced GNSS simulation. 48 GPS and Galileo satellites on
+  Keplerian orbits, exported as broadcast ephemerides, are traced through a
+  box scene of buildings: direct paths, up to two specular wall and ground
+  bounces (image method), and knife-edge diffraction over box edges (ITU-R
+  P.526), giving LOS, multipath, NLOS, diffracted and blocked receptions.
+  Receivers produce GPS L1/L2C and Galileo E1/E5a pseudoranges, carrier
+  phases with integer ambiguities per lock arc (slips near the lock threshold
+  and when the tracked path changes) and Doppler, with Klobuchar and
+  Saastamoinen atmospheres, DLL/PLL noise from the ray-traced C/N0, and code
+  and carrier multipath. `AntennaRig` mounts several antennas on a body; a
+  built-in SPP with RAIM gives fixes at a set rate and latency.
+- `adapters/gnsspp/rne_adapter_gnsspp`: libgnss++ SPP, RTK and
+  moving-baseline RTK on `rne_gnss` observations through a C ABI shim;
+  `scripts/build_gnsspp.sh` builds a pinned libgnss++. Without it the adapter
+  is a stub that reports `Unavailable`.
+- `rne_slam::HybridLocalizer`: GNSS outdoors, LiDAR indoors. Gated GNSS fixes
+  (single, float or fixed) and moving-baseline headings correct a wheel/gyro
+  EKF; inside the prior map a wide scan match relocalizes and AMCL refined by
+  a local scan match takes over.
+- `EkfFusion::update_yaw` and `EkfFusion::position_mahalanobis_squared`.
+- `HybridLocalizerConfig::lidar_gate_chi_square` (off by default): LiDAR
+  scan matches outside the gate count as poor matches instead of being
+  fused.
+- `rne_gnss`: foliage volumes (dB/m), non-reflective `ABSORBER` boxes, and a
+  tracing distance limit.
+- Example 151: a delivery robot with two antennas walks through a downtown
+  street grid (a 4-lane main street, two cross streets, city blocks built to
+  the property line, signalised intersections with zebra crossings, and
+  traffic that keeps its lane, queues and stops on red) from a plaza into an
+  office and back, waiting at crossings for the pedestrian signal, with a
+  rooftop RTK base, 3D-city-model NLOS exclusion before RTK, a LiDAR map of
+  the whole route, a 3 s dead-reckoning safety stop and a reactive LiDAR
+  obstacle stop (hybrid position RMSE 0.01–0.05 m per zone, longest dead
+  reckoning 1.8 s, against up to 7 m for an EKF fusing every GNSS solution).
+  `--frames` writes animation frames that
+  `scripts/svg_frames_to_gif.py` turns into `docs/media/gnss-lidar-navigation.gif`;
+  `--trace` feeds the `151_gnss_lidar_navigation_render` example (feature
+  `capture`), which renders the run in 3D with `rne_render_wgpu`
+  (`docs/media/gnss-lidar-navigation-3d.gif`).
+
+### Fixed
+
+- `EkfFusion::update_position` updated the covariance by subtracting the
+  gain itself from the x and y columns instead of `K·H·P`, so a position fix
+  never reduced the heading, velocity and cross covariances correctly. A
+  position fix now applies the full Kalman covariance update; a test checks it
+  against the scalar Kalman posterior.
+
+- `rne_dynamics`' contact solve no longer misses a contact's sliding
+  direction when it falls on one of the angles it samples. Rounding alone set
+  the residual's sign there, both brackets beside it could miss the root,
+  and the solve fell back to the sticking impulse projected on the cone, which
+  the step applied though it broke the contact law: a box sliding forward
+  onto its front edge, pitched in the plane of its motion, took 2.4 times the
+  rigid Coulomb impulse and left the floor at 1.1 m/s. Where the contact
+  slips, a sample within 1e-12 of the solution is now taken as it; a test checks the strike against its
+  closed form. `mujoco_strike.py` (example 147) runs the same strike in
+  MuJoCo, which gives 1.8–2.2 times that impulse at any damping, cone or
+  impratio; example 148's README traces the Go2's head strikes to it.
+
+- `rne_locomotion`'s spheres no longer hit the air above the rim of a
+  steep terrain face. A foot or body sphere touched the terrain through
+  the tangent plane below its center, taken as endless: over a wall that
+  drops 30 cm across one 5 cm cell, that plane rises past the rim, so a
+  sphere 20 cm above the floor was reported 3–8 cm from the terrain and
+  pushed back level. Example 148's gap walks ran into it: a Go2 bounding
+  over a gap at 2 m/s was stopped dead by its head, where MuJoCo carries
+  the same walk across. Now the plane is used only where the foot of the
+  sphere's perpendicular onto it lies on the terrain. Elsewhere the gap is
+  the distance to the nearest point of the terrain's triangles. On gentle
+  relief and flat floors the contacts are bit-identical to before. One
+  limit remains: a sphere still touches the terrain only through the plane
+  below its center.
+
+- Report Rapier contact forces as the forces applied. Rapier 0.22 counted
+  a warm-started contact's carried-in impulse as part of the step's total, so
+  `ContactEvent::impulse`, `ContactPointSample::normal_force_n` and Rapier's
+  own contact impulses were (n + 1) / n of the applied impulse at n solver
+  iterations: 1.25 times a resting body's weight at four iterations, twice it
+  at one. This affected rigid-body contacts and a multibody link's contacts
+  with dynamic bodies; multibody links against fixed geometry, such as
+  walking robots' feet on the ground, are not warm-started and were
+  reported correctly. The repository's Rapier patch counts
+  only the step's own substeps (`third_party/rapier3d/RNE_PATCH.md`).
+  Trajectories with zero restitution are bitwise unchanged; the physics
+  conformance golden and the compatibility evidence that hashes it are
+  regenerated with the corrected impulses. Example 145, a pushed block on
+  four spheres checked against Coulomb friction and MuJoCo, found it. The
+  mobility benchmark's tire models read these loads, now 1 / (n + 1) lower
+  (4% in the per-wheel skid scenario at 24 iterations); its mobility checks
+  pass unchanged, and the per-wheel yaw rate moves from 0.2964 to
+  0.2966 rad/s.
 
 - Accept `.` and `..` as installed bundle roots in the source-free flagship
   verification workflow. Resolve the actual directory name after rejecting
@@ -28,6 +1741,236 @@ All notable changes to Robot Native Engine are documented in this file.
   the PR description for the per-crate breakdown.
 
 ### Changed
+
+- Example 148's simulator comparison settles on three references: RNE,
+  Genesis, and MuJoCo damped (1 ms steps, 4 ms contacts, damping ratio 5),
+  where MuJoCo's strikes match RNE's period by period. The MuJoCo workflow
+  compares and traces against it and drops its finished probes (held
+  torque, damping ratio 2, the replay variants); both workflows default to
+  the policies with rotor inertia. `genesis_strike.py` (example 147) runs
+  the sliding strike in Genesis, which, like MuJoCo, gives it about twice
+  the rigid impulse RNE gives.
+
+- `Go2LearningConfig::velocity_limits` now gives the motors a torque-speed
+  curve (`motor_torque_range`): the torque a motor can give in the
+  direction its joint turns falls in a line from the effort limit at rest
+  to zero at the velocity limit, and past the limit the motor must brake.
+  Before, a motor at its limit only stopped pushing, which did not hold
+  the joints to their limits. `mujoco_go2_learning.py evaluate
+  --velocity-limits` applies the same curve. Still off by default.
+  In RNE the torque is set once per 5 ms step, so past the limit the motor
+  brakes no harder than brings the joint back to the limit within the
+  step (`motor_torque_range_for_step`): as written, the curve made a
+  swinging calf chatter between its ends.
+  Trained with it, the gap policies' calves peak at 19–26 rad/s in RNE,
+  against 43–57 with the curve as written, and blind policies cross about
+  as many gaps in MuJoCo as in RNE. The scan policies still run at about
+  3.3 m/s and cross 606–670 gaps in RNE against 231–375 in MuJoCo.
+
+- `.github/workflows/go2-learning.yml` trains sixteen seeds by default, and
+  `examples/147_go2_learning/learning_compare.py`'s summaries gain an
+  `aggregate` section:
+  - per engine, the quartiles of the generations and seconds each threshold
+    took, of the final fitness and of the training speed;
+  - per pair of engines, per-seed tallies with the two-sided sign test's
+    p-value;
+  - transfer counts.
+
+  Its figure draws a bold median per engine with five runs or more. Over
+  sixteen seeds, RNE's locomotion step reached fitness 0.5 sooner than
+  MuJoCo on 31 of 32 seeds. It reached fitness 1 sooner on 11 of 16 flat
+  seeds (p 0.12) and 12 of 16 terrain seeds (p 0.013), but not in fewer
+  generations (8 against 7 flat, 8 against 6 on terrain). Its lead is a
+  generation's cost: 0.31 s against 0.51 s flat, 0.33 s against 0.86 s on
+  terrain. 61 of 64 cross-engine evaluations hold the 5 s. The first three
+  seeds repeat the three-seed run bit for bit on another runner.
+
+- `examples/147_go2_learning --backend locomotion` collides every collision
+  shape of the URDF MuJoCo and Rapier load: the head's lower sphere as
+  itself, cylinders (hips, the head's upper half, calves, lower-calf bumpers)
+  as spheres of their radius along their axes, and boxes (body, thighs) as
+  their eight corners, 106 contacts besides the feet where it had 40 on the
+  calves and knees. MuJoCo's walks lean on the head (on Rapier it comes
+  within 5 mm of the floor in 78–174 of 250 control steps), which sank
+  through the old plant's floor, so all six fell within about a second.
+  Rerun side by side on one CI runner (`docs/media/go2-learning-compare-flat`
+  and `-terrain`), all twelve cross-evaluations hold the 5 s where four did:
+  RNE's walks keep 68–100% of their fitness in MuJoCo and MuJoCo's 56–127% on
+  the locomotion step. RNE reached fitness 1 first in wall time in five runs
+  of six (flat 22–35 s against MuJoCo's 46–49 s), scored higher after 200
+  generations on five runs of six, and trained 1.7–2.7 times as fast (flat
+  589–683 simulated seconds per wall second against 351–371, terrain 566–613
+  against 213–267). The development container's runs
+  (`docs/media/go2-learning-locomotion`) reach fitness 1 in 74–119
+  generations where the old plant took 98–168, and their walks keep 65–113%
+  of their fitness on Rapier, where the old plant's kept 46–60%.
+
+- `rne_locomotion::QuadrupedTerrainSim` skips the terrain query for a body
+  sphere that cannot come within the contact margin this step, bounding the
+  height field's highest point and steepest slope once, and looks up each
+  body sphere's link when the spheres are set rather than every step. Steps
+  are bitwise unchanged (a test checks a collapse onto rough terrain both
+  ways); example 147's untrained-policy episodes take 7% fewer instructions
+  with its 106 body contacts than they took with 40. A zero radius makes a
+  body sphere a point.
+
+- `rne_dynamics`' sliding-friction solve bisects the friction direction by
+  normalizing the sum of the bracket's edge directions instead of taking
+  `sin_cos` at each midpoint, and the tree Cholesky solve skips coordinates
+  whose entry is zero (a contact row loads only its leg and the base). A
+  walking Go2 episode on `rne_locomotion`'s step takes 10% fewer instructions
+  (the contact solve 18% fewer, the Cholesky solves 26% fewer); examples
+  133–136 print the same numbers, and example 147's walks evaluate to within
+  1e-11. A test pins that a sliding solution sits on the cone at rest along
+  the normal and opposes the slip.
+
+- The native-dynamics Go2 models carry the URDF's declared 16.087 kg:
+  `rne_locomotion::Quadruped` and examples 103, 105, 108, 133 and 134 fuse the
+  fixed links (`rne_urdf_import::fuse_urdf_fixed_children`), where the spawner
+  had given the eleven links that declare no mass (the eight lower-calf
+  bumpers, the front camera, the IMU and the radar) 1 kg each, 27.1 kg in all.
+  `TrotParams::default().stance_feedback_gain` drops from 1.0 to 0.5: on the
+  light robot 1.0 toppled it in a 0.6 rad/s turn, and 0.3 to 0.7 all pass.
+  Example 135's push is 150 N (the 0.9 m/s sideways kick 250 N gave the 27 kg
+  model). Re-measured: example 108's plan reaches its 0.40 m target apex
+  (0.408 m) where the heavy model overshot to 0.622 m; example 134 trots
+  3.45–3.52 m over five seeds without saturating (2.66–2.80 m before);
+  example 135's feedback trot recovers from the push while the open-loop gait
+  falls; example 136's zero residual earns 1.452 per step (1.309 before) and no
+  episode falls.
+
+- `unitree_go2_jump` (and the Mid-360 room and two-rooms scenes built on it)
+  fuses the Go2's fixed links instead of welding them, so it carries the URDF's
+  declared 16.087 kg: the welded robot gave the eleven links that declare no
+  mass (the eight lower-calf bumpers, the front camera, the IMU and the radar)
+  1 kg each, 27.1 kg in all, against the 16.1 kg `UnitreeGo2ModelTrot` assumes.
+  `UnitreeGo2ModelTrot::with_command_ease_in_s` (off by default) eases a
+  walk's command in from standing, and examples 126, 130 and 131 use one
+  second: on the lighter robot a full-speed first step tipped it into a
+  stumble (example 130's loop dropped its body to 0.104 m). Example 132's arm
+  Go2 keeps the full command; its door sequence fails with the ease-in.
+  Re-measured, example 126 holds headings to 0.010 rad RMS over 10.8 m
+  (0.037 rad over 8.5 m before) and within 0.017 rad RMS across its
+  robustness sweep (assumed mass ±10 %, speed ±20 %, heading gain −20 %, gait
+  period −10 %), its GIF is re-rendered, and examples 130, 131 and 132 pass.
+- `examples/109_go2_jump_sim` plans on the same 16.087 kg Go2 it now jumps:
+  its planner model fuses the fixed links too. It had given the same eleven
+  links 1 kg each, which matched the welded plant at 27.1 kg; against the
+  16.087 kg plant the 27 kg plan flipped the robot mid-jump. `--com-ff` now
+  defaults to 1 (the plan's own center-of-mass acceleration): on the 16 kg
+  pair the old 2 leans 0.66 rad. `--wbc-stance` rises 0.140 m, the feet clear
+  77 mm at a peak lean of 0.246 rad, and it lands (settled tilt 0.008 rad),
+  against the documented 0.107 m, 44 mm and 0.325 rad on the 27 kg pair; it
+  leaves the ground ten nodes before the planned takeoff. The other modes
+  tumble or land tilted; the header lists each. `docs/media/go2-jump.gif` and
+  its still are re-rendered from the new run.
+
+- `unitree_go2_dynamic` (robot asset and scene, and the terrain scene built on
+  it) now stands the Go2 on its feet: it fuses the URDF's fixed children into
+  the links they are fixed to and uses the declared masses, 16.087 kg in all,
+  as `unitree_go2_fused` does. It used to leave the feet, lower-calf bumpers and
+  head as loose bodies and give the bumpers 1 kg each, so the robot stood on its
+  calves ([#346](https://github.com/rsasaki0109/RobotNativeEngine/issues/346)).
+  That robot is kept, byte for byte, as `unitree_go2_legacy` (new
+  `UrdfSceneSim::unitree_go2_legacy_scene_path`, `unitree_go2_legacy_scene_path`
+  and `unitree_go2_terrain_legacy_scene_path`). `UnitreeGo2Episode`, its tests
+  and examples 38, 54–61, 64, 65, 106, 117 and 139, which were tuned on it,
+  now load it explicitly and replay unchanged. `UrdfSceneSim::link_contact_impulse_ns`
+  reports, for a link fused into its parent, the contacts of the body it joined.
+
+- Let articulated robots start in a pose and be driven by outside policies.
+  `RapierBackend::set_multibody_joint_positions` and
+  `UrdfSceneSim::set_joint_positions` set single-DoF joints to positions and
+  bring the articulation to rest with its base where it is, instead of
+  settling a robot from the URDF's zero pose. `PdJointWalker` (with
+  `PdJointConfig`) tracks joint targets set once per control period through
+  `kp (target − q) − kd q̇`, clamped to the URDF effort limits, at every
+  physics step, as `UnitreeRlGymWalker` does for its policy. The two walkers
+  now share that code, and the G1's walks are bit-identical. Example 147
+  trains a Go2 to walk with it.
+
+- Fuse URDF links that hang from the articulated tree only by fixed joints,
+  as MuJoCo's URDF importer does. `rne_urdf_import::fuse_urdf_fixed_children`
+  moves such a link's collision parts into its parent's `CompoundCollider`,
+  posed through the fixed joints, and adds its declared mass and inertia to
+  the parent's by the parallel-axis theorem. A link without an `<inertial>` is
+  massless, as in the URDF specification, rather than carrying the spawner's
+  1 kg default. Robot assets opt in with `urdf.fuse_fixed_children = true`.
+  Unlike `weld_fixed_children`, which adds a zero-DoF multibody link per such
+  link, fusing keeps one body per moving part; a welded Go2 trains 1.6–1.9
+  times slower than a fused one.
+
+- Example 147's RNE Go2 now stands on its feet. It used
+  `unitree_go2_dynamic.rne.scene.toml`, whose robot description leaves the
+  URDF's fixed children (feet, lower-calf bumpers, head) as separate free
+  bodies and gives undeclared links 1 kg each. The Go2 stood on its calves
+  among its own loose parts, 11 cm lower than MuJoCo's model in the same joint
+  pose. It now uses `unitree_go2_fused.rne.scene.toml` (new
+  `UrdfSceneSim::unitree_go2_fused_scene_path`): fused fixed children and the
+  URDF's declared masses, 16.087 kg in all. The MuJoCo script likewise keeps
+  links without an `<inertial>` massless instead of deriving their mass from
+  geoms, so both engines carry the same 16.087 kg. Settled on the default
+  targets, the two stances now agree to 7 mm in base height (0.254 and 0.261 m)
+  and 0.007 rad per joint. `PdJointWalker`'s tests use the fused scene. Example
+  147 gains `--stand SECONDS` (and the MuJoCo script `stand`) to report the
+  settled stance, and the MuJoCo script's `--friction 0` no longer falls back
+  to 1.
+
+- Let Rapier's constraint solver re-solve contacts without rebuilding
+  articulations. `RapierBackend::set_inner_solver_passes` (and
+  `UrdfSceneSim::set_inner_solver_passes`,
+  `PdJointWalker::set_inner_solver_passes`) sets the projected Gauss-Seidel
+  passes per solver iteration, and `reset_world` keeps them. Rapier rebuilds
+  and factors every multibody's mass matrix once per solver iteration, so one
+  iteration with four inner passes steps a Go2 about twice as fast as four
+  iterations. On example 147's Go2 it learns only a slow shuffle (fitness
+  0.72–0.88), where four iterations learn to walk.
+
+- Synchronize articulated robots with the ECS in fewer instructions and
+  unchanged results. `RapierBackend::sync_joint_actuation_from_ecs` walks only
+  entities with joint actuation, armature or passive dynamics, and
+  `sync_to_ecs` composes each parent's world transform once per write-back
+  through the new `WorldTransformCache::forget`. A walking Go2 steps 2% fewer
+  instructions; its walks and example 144's G1 walks are bit-identical.
+
+- Joints driven by direct effort (`JointActuation::RevoluteEffort` and
+  `PrismaticEffort`) no longer keep a zero-gain Rapier motor. Its constraint
+  row could never act, but Rapier still built and solved it at every step. A
+  walking Go2 steps 2.4% fewer instructions, and its walks and example 144's
+  G1 walks are bit-identical.
+
+- The vendored Rapier skips the `M⁻¹e_k` solve of a multibody limit row while
+  its coordinate is within the limits (where the row's impulse is clamped to
+  zero) and no motor on that coordinate reuses the row's Jacobian block. With
+  the zero motors gone, a walking Go2 steps another 5% fewer instructions; its
+  walks and example 144's G1 walks are bit-identical. Example 141's report
+  binds three of the changed sources, so CI now verifies
+  `docs/media/position-motor-calibration-inactive-limit-source.json`, a rerun
+  of the unchanged 72-world collector whose bytes match the previous report's
+  outside the three source hashes
+  ([comparison](docs/evidence/inactive-limit-rows/README.md)).
+
+- The per-wheel skid sensor-only benchmark is now
+  `mobility_per_wheel_sensor_yaw_rate_v2` (trace schema 2). v1's yaw-rate PI
+  (21 V/(rad/s), 18 V/rad) hunted across the scrub breakaway voltage, and its
+  verdict read the last decision alone, so it passed or failed on where that
+  decision fell in the oscillation. v2's PI (4 V/(rad/s), 40 V/rad) converges
+  to a steady 0.297 rad/s on Rapier and MuJoCo alike, varying by 0.008 rad/s
+  over the last second. The verdict averages that second against 0.25 to
+  0.35 rad/s and rejects a range above 0.05 rad/s
+  (`final_second_truth_yaw_rate_range_rad_s`); the `final_*` yaw-rate metrics
+  are renamed `final_second_mean_*`. The MuJoCo workflow now runs the
+  comparison, requiring each engine to pass on its own. See
+  [the benchmark](docs/MOBILITY_PER_WHEEL_SENSOR_CLOSED_LOOP_V1.md#v2-controller-and-verdict).
+
+- Let a Rapier world set its contact softness:
+  `RapierBackend::set_contact_softness` / `contact_softness` set and read the
+  natural frequency and damping ratio of the contact springs (default 30 Hz
+  and 5), and `reset_world` keeps them. `UrdfSceneSim` and
+  `UnitreeRlGymWalker` expose the same setter. Example 144's
+  `--contact-softness` and `--penetration`, with `mujoco_penetration.py`,
+  match how deep the G1's and H1's feet sink to MuJoCo's; doing so does not
+  make the push sweeps agree better, so the default is unchanged.
 
 - Add opt-in per-robot self-collision exclusion without allocating a collision
   mask bit for every robot. Ownership-aware URDF spawn functions attach a full
@@ -322,6 +2265,317 @@ All notable changes to Robot Native Engine are documented in this file.
 
 ### Added
 
+- Example 148 trains in MuJoCo too: `mujoco_vec_env.MujocoGo2VecEnv`
+  steps example 147's MuJoCo episode with RNE's observation, reward and
+  starts, and `train_ppo.py --engine mujoco` trains the same PPO on it. The
+  `Go2 SB3 PPO in RNE and MuJoCo` workflow trains both: on a runner's 4
+  cores RNE runs 8,611 timesteps a second against MuJoCo's 1,337 (6.4
+  times), learning alike per timestep.
+
+- Physics substeps for the Go2 learning task:
+  `Go2LearningRobot::set_physics_substeps` (`Go2LearningConfig::physics_substeps`,
+  the binding's `substeps`, `--substeps` in example 148's `train_ppo.py`
+  and `walk_policy.py` and in example 147's `--replay`) splits each 5 ms
+  physics step, as MuJoCo's position actuators recompute their PD every
+  millisecond; `QuadrupedTerrainSim::set_step_time_s` sets the step.
+  Example 147's `--replay` takes `--armature` and reports the ground's
+  normal impulse through each link, `mujoco_go2_learning.py replay` the
+  same per body and geom type, and `--dampratio` damps MuJoCo's contacts.
+  Example 148's README shows that MuJoCo's stiff contacts send a striking
+  shin back up with twice RNE's impulse, and that damped they take it as
+  RNE does and the scan policies fall about half as often.
+
+- Joint rotor inertia in `rne_dynamics`:
+  `ArticulatedModel::set_joint_armature` and `joint_armature` give a joint
+  coordinate the inertia of a motor's rotor reflected through its gearing,
+  which the mass matrix, `rnea`, `aba`, `forward_dynamics` and the contact
+  step all include, as MuJoCo's joint `armature`. `Quadruped` and
+  `QuadrupedTerrainSim` gain `set_joint_armature`; the Go2 learning task
+  takes `Go2LearningConfig::armature_kg_m2` (`GO2_ARMATURE_KG_M2`, 0.01,
+  MuJoCo Menagerie's value), off by default. The binding takes
+  `armature`; example 148's `train_ppo.py --armature` trains with it, and
+  `walk_policy.py`, `mujoco_go2_learning.py` and `genesis_go2_learning.py`
+  walk a policy with the rotor inertia it trained with. The depth-levels
+  workflow trains with 0.01. With it, the scan policies keep 93–98% of
+  their RNE gap crossings in Genesis (83–89% without) and 73–99% in
+  MuJoCo; example 148's README has the walks.
+
+- Domain randomization for the Go2 learning task:
+  `Go2LearningConfig::randomization` (`Randomization`) draws each
+  episode's floor friction and motor strength (a factor on the PD gains)
+  from ranges, adds Gaussian noise to the actions the robot tracks, and
+  pushes the base at random, from the episode's own seeded stream
+  (`DISTURBANCE_STREAM`). None by default. `Go2LearningRobot` gains
+  `set_floor_friction`, `set_motor_strength` and `set_base_force_n`;
+  `QuadrupedTerrainSim::set_friction_coefficient`. The binding takes
+  `friction_range`, `motor_strength`, `action_noise`, `push_probability`
+  and `push_velocity`; example 148's `train_ppo.py --domain-randomization`
+  (and its parts) disturbs the training environments only, and the
+  depth-levels workflow trains so. Trained so, the scan policies keep
+  88-90% of their RNE gap crossings in MuJoCo and 83-89% in Genesis, and
+  fall 2-4 times under action noise of 0.2 where they fell 15-30.
+
+- Example 147's `genesis_go2_learning.py` walks example 148's gap policies
+  in Genesis 1.4.6 with the MuJoCo script's episode, observation, policies
+  and starts (its `Go2` now reads state through methods a plant overrides),
+  with Genesis's default rotor inertia turned off; the `Go2 SB3 PPO in
+  Genesis` workflow checks the plant and walks each policy in Genesis and
+  RNE. Example 148's README records that Genesis lands where MuJoCo does:
+  both cross 10-40% fewer gaps than RNE, while episode by episode no two
+  of the three simulators agree.
+
+- Example 147's `--replay TRACE.json` steps RNE from the states of a
+  MuJoCo trace with the targets it applied, one control period from each
+  state or open loop from one (`--replay-from`, `--replay-periods`), with
+  `--implicit-pd` and `--velocity-limits`; `Go2LearningRobot::set_state_z_up`
+  sets a state. Example 148's `walk_policy.py --action-noise` and
+  `--friction` walk a policy disturbed. Example 148's README records that
+  RNE follows a MuJoCo fall of a gap policy within 1-2 cm over 0.9 s from
+  MuJoCo's state, and that the policies fall in RNE as often as in MuJoCo
+  under action noise of 0.1 rad: what is left between the simulators is a
+  brittle policy, not either simulator's physics.
+
+- `rne_dynamics::JointPdControl::torque_bounds` holds each actuated joint's
+  torque within a lowest and highest value besides its effort limit, so an
+  implicit PD can carry a motor's torque-speed curve.
+  `QuadrupedTerrainSim::step_bounded` and `set_pd_gains` pass them on.
+- `Go2LearningConfig::implicit_pd` (`Go2LearningRobot::set_implicit_pd`)
+  integrates the Go2 task's joint PD within each 5 ms physics step instead
+  of holding the torque set at the step's start, as the robot's motor
+  drivers act far faster than 200 Hz. Off by default. Example 148's
+  `train_ppo.py --implicit-pd` trains with it, `walk_policy.py
+  --implicit-pd` walks with it, and the binding takes `implicit_pd`.
+  `Go2LearningRobot::actuator_torques_nm` reports the last step's torques.
+  Retrained with it, example 148's scan policies keep 65–90% of their
+  RNE gap crossings in MuJoCo, against 38–61% for policies trained with the
+  held torque.
+
+- The Go2 learning task can hold the joints' velocity limits. With
+  `Go2LearningConfig::velocity_limits` (`Go2LearningRobot::set_velocity_limits`,
+  the binding's `velocity_limits`, `train_ppo.py --velocity-limits`), a
+  motor whose joint turns at its limit or faster gives no torque in the
+  direction it turns. `mujoco_go2_learning.py evaluate --velocity-limits`
+  applies the same rule. It is off by default. Without it, example 148's
+  retrained gap policies turned the calves at up to twice their 15.7 rad/s
+  limit, in RNE and in MuJoCo alike; `trace_limits.py` measures that from
+  a traced walk.
+  Trained with the limits, the scan policies still cover 16–17 m in 5 s and
+  their calves still pass the limit in 5–15% of samples: stopping the
+  motor's push at the limit does not hold the joint to it.
+
+- Example 147's `mujoco_go2_learning.py evaluate --hold-torque` sets each
+  joint's PD torque once per step of RNE's and holds it, as RNE's plant
+  does. Example 148's README records that stiffer MuJoCo contacts (2 and
+  1 ms) do not bring the scan policies' walks closer to RNE's, and that
+  holding the torque closes about a third of the gap: the scan policies
+  cross 335–450 gaps in MuJoCo with it, 231–375 without, 606–670 in RNE.
+
+- Example 148's README records the gap policies retrained with the fixed
+  sphere contact. Scan policies cross 659–695 of the 30 cm gaps over 64
+  episodes without a fall, against 243–338 before the fix. Blind policies
+  cross 298–471, against 0–66. In MuJoCo with stiff contacts the scan
+  policies cross 310–495.
+
+- Example 148's `walk_policy.py` walks an exported policy in RNE from
+  example 147's held-out evaluation starts and compares it episode by
+  episode with MuJoCo's walk of the same policy. `Go2LearningEpisode::set_start`
+  and `Go2LearningBatch::set_start` start episodes at a given point; the
+  binding gains `set_starts` and `evaluation_starts`. The MuJoCo workflow
+  runs the comparison.
+
+- The gap depth curriculum can recycle: with `DepthCurriculum::recycle`
+  (`set_depth_curriculum(recycle=True)`, `train_ppo.py --recycle-levels`),
+  an environment that masters the deepest level goes to a level drawn
+  uniformly from all of them, from its own seeded stream (`LEVEL_STREAM`),
+  so the shallower levels stay in training. `train_ppo.py` also writes
+  `policy.json`, the deterministic policy and its observation normalization
+  as plain numbers.
+  With recycling, the scan policies cross gaps of every depth: 405–536
+  crossings over 64 episodes at 7.5–15 cm, against 78–319 before, and
+  243–338 at 30 cm, against 335–440.
+
+- Example 147's `mujoco_go2_learning.py evaluate` reads example 148's
+  `policy.json` and, on a terrain with gaps, reports the gaps crossed. The
+  `Go2 SB3 PPO in MuJoCo` workflow walks a depth-levels run's policies in
+  MuJoCo. Trained only in RNE, the scan policies cross the 30 cm gaps in
+  MuJoCo with stiff contacts (385–479 crossings over 64 episodes, at most
+  one fall), and do not with MuJoCo's default contacts (2–13).
+
+- Gaps can deepen in levels along y for a per-environment curriculum.
+  `Gaps::depth_levels` splits the start area into bands, from
+  `depth_m / depth_levels` up to `depth_m`. The default, one level, leaves
+  terrains unchanged. `Go2LearningEpisode::set_level` starts episodes in a
+  level's band, and `gaps_crossed` counts the gaps an episode has crossed.
+  `Go2LearningBatch::set_curriculum` with a `DepthCurriculum` moves each
+  environment up a level after an episode that crossed enough gaps and
+  down one after an episode that crossed none. The binding gains
+  `gap_levels`, `set_levels`, `levels`, `set_depth_curriculum` and
+  `level_depths`, and `train_ppo.py` gains `--depth-levels`. The `Go2 SB3
+  PPO depth levels` workflow trains it blind and with the scan on three
+  seeds. In its first run, 50M timesteps per job, all three scan policies
+  crossed the 30 cm gaps: 335–440 crossings over 64 held-out episodes,
+  walking 10–12 m in 5 s with at most four falls. The blind policies
+  crossed 0–64.
+
+- Example 148 diagnoses where its gap policies stop. Curriculum stages
+  take a depth (`0.25-0.35@0.03`), so gaps can deepen as well as widen.
+  Each stage's policy is also evaluated on that stage's own gaps. Each
+  evaluation counts the episodes that ended with a front or rear foot in a
+  gap, or short of one. `Go2LearningRobot::foot_centers_z_up_m`,
+  `Quadruped::foot_centers_m` and the binding's `foot_positions()` give
+  the feet. The workflow adds deepening and shallow-gap jobs.
+
+- Example 148 trains Stable-Baselines3 PPO on example 147's gaps.
+  `train_ppo.py` trains in stages, either on the task's gaps throughout or
+  on a curriculum of gap widths from narrow to the task's 25–35 cm. After
+  each stage it walks the policy once in 64 held-out environments and
+  records the return, the distance, the gaps reached and crossed, and the
+  falls. It normalizes observations and rewards and takes PPO's settings as
+  flags. `Go2LearningBatch` gains a `gap_width` range and `gap_intervals()`.
+  The `Go2 SB3 PPO` workflow trains a flat-floor job and blind and
+  height-scan jobs on gaps, with and without the curriculum, in CI. In
+  its first run, 10M timesteps per job, the flat-floor policy ran 19 m in
+  5 s. No gap policy crossed a gap: each walked about 1.5 m to the first
+  gap and stopped.
+
+- `rne_py_locomotion`, a new Python extension, runs
+  `rne_locomotion::go2_learning` from Python: `Go2LearningBatch` is a native
+  parallel batch of example 147's Go2 walking task, on a flat floor or a
+  terrain with relief and gaps, with or without the height scan and random
+  starts. A finished environment is reset at once, and
+  `terminal_observations` holds its episode's last observation. Its
+  `TaskSpec` (`rne.unitree_go2.learning.v1`) gives the spaces. It is apart
+  from `rne_py` because `rne_locomotion` is not published. In Rust,
+  `Go2LearningBatch` and `go2_learning_task_spec` back it, with results
+  independent of the thread count. `examples/148_go2_learning_python` adds
+  a Stable-Baselines3 `VecEnv`, a dependency-free walk and a PPO trainer;
+  xtask's Python smokes build the extension and run both.
+
+- `rne_locomotion::go2_learning` is example 147's Go2 walking task as a
+  library: `Go2LearningRobot` (the fused 16.087 kg Go2 on the hard-contact
+  terrain step, with every URDF collision shape touching the ground and an
+  explicit PD at 5 ms steps), `terrain` with fractal relief and gaps, the
+  height scan, random and held-out starts, `observation`, `period_reward`,
+  and `Go2LearningEpisode`, an `rne_ai::Episode` that runs in
+  `VectorizedEpisode`. Example 147 now builds on it: its terrains,
+  evaluations, stance and short ES and PPO trainings are bit-identical to
+  before, and a test checks that the library episode's rewards and last
+  observation equal the example's.
+
+- `examples/147_go2_learning`'s PPO can lower its learning rate linearly
+  to zero (`--anneal-learning-rate`). On the gap terrain it did not help,
+  and neither did 2.5 times the samples or training on narrower gaps: no
+  policy, blind or with the scan, crosses a gap. The README's Gaps section
+  now says so; it had read that the walks crossed a gap or two.
+
+- `examples/147_go2_learning`'s terrain can have gaps: `--gap-depth`
+  cuts trenches across it, 0.25-0.35 m wide (`--gap-width`) after 0.8-1.6 m
+  of floor (`--gap-spacing`). `--terrain-cell` sets the height field's
+  spacing. Random and held-out starts skip points near a gap; without gaps
+  they are the same points. `mujoco_go2_learning.py` draws the same starts
+  from the gaps `--write-terrain` lists. The comparison workflow gains
+  `terrain_cell`, `gap_depth`, `iterations` and `train_mujoco` inputs.
+  Over sixteen seeds of PPO on a flat terrain with 30 cm deep gaps, the
+  height scan made a difference for the first time:
+  - The scan policies reached fitness 1 in a median 230 iterations against
+    the blind policies' 547 (15 seeds of 16, p 0.0005).
+  - They fell from 7 of 256 held-out starts in RNE against 62, and from 28
+    against 71 in MuJoCo (13 seeds of 16 fewer, p 0.0018).
+  - The final fitness did not differ (1.12 against 1.22 in RNE): no policy
+    crosses a gap. They walk up to the first one and stop; the scan stops
+    them at its edge rather than in it.
+
+  Runs without the new flags are unchanged.
+
+- `examples/147_go2_learning` records walks to find where RNE and MuJoCo
+  part: `--evaluate --trace` and `mujoco_go2_learning.py evaluate --trace`
+  write every control period's state and targets, `mujoco_go2_learning.py
+  replay` steps MuJoCo one period from each state of an RNE trace and
+  records the difference from RNE's next state, and `--evaluate` on the
+  locomotion backend reports each link's share of the ground's normal
+  impulse. The `go2-trace` workflow runs them for the PPO comparison runs'
+  policies, and `mujoco_go2_learning.py evaluate --substeps --solref` walks
+  a policy with finer steps or stiffer contacts. They find why RNE's PPO
+  walks stall in MuJoCo on the terrain: at MuJoCo's default 20 ms contact
+  time constant their fast footfalls bury a foot 24 mm deep (median), and
+  the height field's cell sides clamp it at six to twelve times the robot's
+  weight. With 1 ms steps and a 4 ms time constant the same policies score
+  8.15 in MuJoCo instead of 0.49, against 10.28 in RNE.
+
+- `examples/147_go2_learning` learns with PPO too (`--learner ppo`): a
+  Gaussian policy around the same MLP, a two-layer critic, generalized
+  advantage estimation, the clipped surrogate and Adam, 400 iterations of 16
+  episodes. An episode's rewards sum to its evolution-strategies fitness,
+  the observation statistics fold into the exported policy, and a run does
+  not depend on the thread count. `mujoco_go2_learning.py` trains the same
+  algorithm with the same random streams. `--terrain-size` widens the
+  terrain, and the comparison workflow takes `learner` and `terrain_size`
+  inputs; `learning_compare.py` reads PPO reports. Over sixteen seeds PPO
+  scores several times what evolution strategies did (10.76 against 0.76
+  on the default terrain in RNE, 12.25 against 2.07 on the flat floor). The height scan still does not help, in
+  either engine on either terrain: blind policies fall once in 512 held-out
+  episodes, so this relief does not require sight. RNE trained 1.7–2.2 times
+  as fast as MuJoCo and reached fitness 1 sooner on 79 of 80 seed pairs.
+  RNE's PPO walks do not carry over to MuJoCo on the terrain (0.4–0.9
+  against 8.6–10.8 at home), while MuJoCo's carry over to RNE; the cause is
+  not yet diagnosed. Evolution-strategies runs are bit-identical to before.
+
+- `examples/147_go2_learning` asks whether seeing the terrain helps: on
+  `--terrain` the robot can start every generation at its own point of the
+  terrain (`--random-starts`), the policy can read a 15-ray height scan
+  around its base (`--height-scan`), and `--evaluate --starts N` walks a
+  policy from N held-out starts. `--terrain-frequency` and
+  `--terrain-amplitude` make the terrain rougher. An episode ends as a fall
+  once the base is within 1 m of the floor's edge, where a perturbed
+  candidate used to stop training with an off-terrain error.
+  `mujoco_go2_learning.py` mirrors all of it: the same SplitMix64 starts,
+  and the scan cast with `mj_ray`. Its `check-terrain` now bounds the two
+  engines' heights by a quarter of each cell's twist (MuJoCo triangulates
+  where RNE interpolates bilinearly) and checks the scan too.
+  The comparison workflow gains `tasks` and relief inputs. Over sixteen
+  seeds, the scan did not improve held-out fitness in either engine, on
+  either terrain: no engine's scan policies beat its blind ones on more than
+  9 seeds of 16, and on the rougher terrain the medians fall (RNE's from
+  1.44 to 0.59). Evolution strategies with a 32-unit MLP do not use the
+  extra 15 inputs. RNE trained 2.4–2.9 times as fast as MuJoCo on four
+  cores, and on the rougher terrain reached fitness 1 sooner on 12 seeds
+  against 2 (p 0.013). Runs without the new flags are bit-identical to
+  before.
+
+- `.github/workflows/go2-learning.yml` trains example 147 in RNE's locomotion
+  step and in MuJoCo 3.9.0 on one runner, on the flat floor and on rough
+  terrain, and evaluates every final policy in both engines. Example 147
+  gains `--terrain SEED` (a fractal height field, 5 cm of relief, on the
+  locomotion backend; the fall test measures height above the ground) and
+  `--write-terrain`, and `mujoco_go2_learning.py` gains `--terrain` and
+  `check-terrain`. Side by side, RNE trained 1.2–2.7 times as fast (flat
+  309–528 against 252–265 simulated seconds per wall second, terrain 693–818
+  against 307–385, one thread 232–236 against 180–188); which engine reached
+  fitness 1 first depended on the seed; RNE's walks held in MuJoCo on two
+  seeds of three on each floor, while MuJoCo's all fell on the locomotion step
+  (its flat walks hold on Rapier). `docs/media/go2-learning-compare-flat` and
+  `-terrain` (`.json`, `.svg`) hold the runs.
+- `examples/147_go2_learning --backend locomotion` trains the Go2 walk on
+  `rne_locomotion`'s hard-contact step instead of Rapier: the fused
+  16.087 kg model, foot spheres plus knee, calf and lower-calf bumper
+  spheres, the same explicit PD torque, and a contact solver stopping at
+  1e-5 N·s, 0.1 mm/s or 30 sweeps. On three seeds it reached fitness 1 in
+  26–68 s (MuJoCo 49–54 s, RNE 2×1 75–130 s), scored 2.44–5.85 after 200
+  generations (MuJoCo 2.05–2.29), and trained at 444–670 simulated seconds
+  per wall second on four cores (MuJoCo 330–339). Its walks hold on Rapier at
+  four iterations; RNE 2×1's walk does not hold on it. One thread runs 247
+  simulated seconds per wall second, against MuJoCo's 231.
+  `docs/media/go2-learning-locomotion.json` and `.svg` hold the runs, and
+  `learning_compare.py` takes `locomotion` as an engine.
+- `rne_locomotion::QuadrupedTerrainSim::set_state` starts the robot from any
+  configuration and velocity, and `set_body_spheres` (with `BodySphere`) lets
+  knees, shins or body corners touch the terrain besides the feet; each step
+  adds a contact for a sphere within 1 cm of the terrain.
+- `rne_dynamics::contact_step_with_kinematics` steps from forward kinematics
+  the caller already computed, with results identical to `contact_step`'s.
+  `QuadrupedTerrainSim` now runs one forward-kinematics pass a step, and the
+  tree Cholesky factor's solves walk flattened ancestor chains; a walking Go2
+  episode takes 12% fewer instructions, bit for bit the same.
 - Retain a separate eighteen-process ForceBased motor-visitation study derived
   from example 143. Compare public internal PGS/stabilization counts 1/2, 1/0
   and 3/0 with fixed signed targets and ON/fresh ON/OFF replay. All original

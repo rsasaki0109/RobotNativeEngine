@@ -24,17 +24,21 @@ members = [
   "crates/rne_robot",
   "crates/rne_nav",
   "crates/rne_slam",
+  "crates/rne_explore",
+  "crates/rne_gnss",
   "crates/rne_data",
   "crates/rne_log",
   "crates/rne_sensor",
   "crates/rne_render",
   "crates/rne_render_3dgs",
+  "crates/rne_render_cpu",
   "crates/rne_render_wgpu",
   "crates/rne_ai",
   "crates/rne_accelerator_contract",
   "crates/rne_assets",
   "crates/rne_collision_bake",
   "crates/rne_py",
+  "crates/rne_py_locomotion",
   "crates/rne_plateau",
   "crates/rne_traffic",
   "crates/rne_openscenario",
@@ -46,6 +50,8 @@ members = [
   "crates/rne_usd",
   "adapters/ros2/rne_adapter_ros2",
   "adapters/ssl/rne_adapter_ssl",
+  "adapters/gnsspp/rne_adapter_gnsspp",
+  "adapters/lidarloc/rne_adapter_lidarloc",
   "adapters/hardware/rne_hardware_gateway",
   "adapters/hardware/rne_hardware_lekiwi",
   "examples/00_hello_world",
@@ -89,7 +95,6 @@ members = [
   "examples/38_unitree_go2_gif",
   "examples/39_unitree_g1_gif",
   "examples/40_unitree_g1_factory_inspection",
-  "examples/41_unitree_g1_parts_pick_place",
   "examples/42_unitree_g1_dex3_pick_place",
   "examples/43_deformable_cable",
   "examples/44_deformable_cloth",
@@ -127,6 +132,21 @@ members = [
   "examples/76_ssl_small_pitch",
   "examples/77_g1_workbench_mission",
   "examples/78_tsukuba_3dgs_background",
+  "examples/160_kitti_splat_drive",
+  "examples/163_street_splat_nav",
+  "examples/164_active_slam_explore",
+  "examples/165_aerial_active_slam",
+  "examples/166_loop_race",
+  "examples/167_g1_parkour",
+  "examples/168_dog_and_humanoid",
+  "examples/169_g1_stepping_stones",
+  "examples/170_g1_sees_and_jumps",
+  "examples/172_g1_sees_and_vaults",
+  "examples/173_g1_drawers",
+  "examples/174_g1_ball",
+  "examples/175_g1_shoved",
+  "examples/176_g1_rough_ground",
+  "examples/177_g1_snowboard",
   "examples/79_tsukuba_full_run",
   "examples/80_ssl_adapter_smoke",
   "examples/81_g1_head_splat_background",
@@ -183,6 +203,17 @@ members = [
   "examples/141_position_motor_calibration",
   "examples/142_contact_motor_stages",
   "examples/143_motor_construction",
+  "examples/144_g1_sim2sim",
+  "examples/145_contact_slide",
+  "examples/147_go2_learning",
+  "examples/149_perception_tasks",
+  "examples/150_cpu_render",
+  "examples/151_go2_people",
+  "examples/146_contact_closed_form",
+  "examples/151_gnss_lidar_navigation",
+  "examples/152_plateau_gnss_navigation",
+  "examples/149_calibrex_rig_bag",
+  "examples/150_scene_replay_render",
   "examples/go2_indoor",
   "examples/117_go2_push_recovery",
   "examples/118_elevator_ride",
@@ -201,6 +232,7 @@ members = [
 ]
 exclude = [
   "third_party/rapier3d",
+  "third_party/wgpu-3dgs-viewer",
   "adapters/ros2/rne_ros2_node",
   # Standalone wasm crate with its own [workspace]: joining the root workspace
   # would unify native-only features into the wasm32 build.
@@ -213,7 +245,7 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/rsasaki0109/RobotNativeEngine"
 rust-version = "1.88.0"
-version = "0.4.0"
+version = "0.4.4"
 
 [workspace.lints.rust]
 # CI runs clippy with `-D warnings`, so warn-level here is enforced as deny in CI.
@@ -231,57 +263,62 @@ dbg_macro = "deny"
 too_many_lines = "warn"
 
 [workspace.dependencies]
-go2_indoor = { version = "=0.4.0", path = "examples/go2_indoor" }
+go2_indoor = { version = "=0.4.4", path = "examples/go2_indoor" }
 # Internal crates use exact release requirements so packaged manifests resolve the
 # same release set from a registry after Cargo removes local paths.
-rne_adapter_ros2 = { version = "=0.4.0", path = "adapters/ros2/rne_adapter_ros2" }
-rne_adapter_ssl = { version = "=0.4.0", path = "adapters/ssl/rne_adapter_ssl" }
-rne_accelerator_contract = { version = "=0.4.0", path = "crates/rne_accelerator_contract" }
-rne_hardware_gateway = { version = "=0.4.0", path = "adapters/hardware/rne_hardware_gateway" }
-rne_hardware_lekiwi = { version = "=0.4.0", path = "adapters/hardware/rne_hardware_lekiwi" }
-rne_ai = { version = "=0.4.0", path = "crates/rne_ai" }
-rne_asset_cli = { version = "=0.4.0", path = "tools/rne_asset_cli" }
-rne_assets = { version = "=0.4.0", path = "crates/rne_assets" }
-rne_collision_bake = { version = "=0.4.0", path = "crates/rne_collision_bake" }
-rne_core = { version = "=0.4.0", path = "crates/rne_core" }
-rne_data = { version = "=0.4.0", path = "crates/rne_data" }
-rne_deformable = { version = "=0.4.0", path = "crates/rne_deformable" }
-rne_dynamics = { version = "=0.4.0", path = "crates/rne_dynamics" }
-rne_oc = { version = "=0.4.0", path = "crates/rne_oc" }
-rne_legged = { version = "=0.4.0", path = "crates/rne_legged" }
-rne_locomotion = { version = "=0.4.0", path = "crates/rne_locomotion" }
-rne_wbc = { version = "=0.4.0", path = "crates/rne_wbc" }
-rne_ecs = { version = "=0.4.0", path = "crates/rne_ecs" }
-rne_fuzz_smoke = { version = "=0.4.0", path = "tests/fuzz_smoke" }
-rne_log = { version = "=0.4.0", path = "crates/rne_log" }
-rne_math = { version = "=0.4.0", path = "crates/rne_math" }
-rne_mjcf = { version = "=0.4.0", path = "crates/rne_mjcf" }
-rne_openscenario = { version = "=0.4.0", path = "crates/rne_openscenario" }
-rne_physics = { version = "=0.4.0", path = "crates/rne_physics" }
-rne_physics_conformance = { version = "=0.4.0", path = "crates/rne_physics_conformance" }
-rne_physics_analytic = { version = "=0.4.0", path = "crates/rne_physics_analytic" }
-rne_physics_mujoco = { version = "=0.4.0", path = "crates/rne_physics_mujoco" }
-rne_physics_native = { version = "=0.4.0", path = "crates/rne_physics_native" }
-rne_physics_rapier = { version = "=0.4.0", path = "crates/rne_physics_rapier" }
-rne_planning = { version = "=0.4.0", path = "crates/rne_planning" }
-rne_plateau = { version = "=0.4.0", path = "crates/rne_plateau" }
-rne_plugin_sdk = { version = "=0.4.0", path = "crates/rne_plugin_sdk" }
-rne_plugin = { version = "=0.4.0", path = "crates/rne_plugin" }
-rne_py = { version = "=0.4.0", path = "crates/rne_py" }
-rne_render = { version = "=0.4.0", path = "crates/rne_render" }
-rne_render_3dgs = { version = "=0.4.0", path = "crates/rne_render_3dgs" }
-rne_render_wgpu = { version = "=0.4.0", path = "crates/rne_render_wgpu" }
-rne_robot = { version = "=0.4.0", path = "crates/rne_robot" }
-rne_nav = { version = "=0.4.0", path = "crates/rne_nav" }
-rne_slam = { version = "=0.4.0", path = "crates/rne_slam" }
-rne_sdf = { version = "=0.4.0", path = "crates/rne_sdf" }
-rne_sensor = { version = "=0.4.0", path = "crates/rne_sensor" }
-rne_sumo = { version = "=0.4.0", path = "crates/rne_sumo" }
-rne_traci = { version = "=0.4.0", path = "crates/rne_traci" }
-rne_traffic = { version = "=0.4.0", path = "crates/rne_traffic" }
-rne_urdf_import = { version = "=0.4.0", path = "crates/rne_urdf_import" }
-rne_usd = { version = "=0.4.0", path = "crates/rne_usd" }
-rne_world = { version = "=0.4.0", path = "crates/rne_world" }
+rne_adapter_ros2 = { version = "=0.4.4", path = "adapters/ros2/rne_adapter_ros2" }
+rne_adapter_ssl = { version = "=0.4.4", path = "adapters/ssl/rne_adapter_ssl" }
+rne_accelerator_contract = { version = "=0.4.4", path = "crates/rne_accelerator_contract" }
+rne_hardware_gateway = { version = "=0.4.4", path = "adapters/hardware/rne_hardware_gateway" }
+rne_hardware_lekiwi = { version = "=0.4.4", path = "adapters/hardware/rne_hardware_lekiwi" }
+rne_ai = { version = "=0.4.4", path = "crates/rne_ai" }
+rne_asset_cli = { version = "=0.4.4", path = "tools/rne_asset_cli" }
+rne_assets = { version = "=0.4.4", path = "crates/rne_assets" }
+rne_collision_bake = { version = "=0.4.4", path = "crates/rne_collision_bake" }
+rne_core = { version = "=0.4.4", path = "crates/rne_core" }
+rne_data = { version = "=0.4.4", path = "crates/rne_data" }
+rne_deformable = { version = "=0.4.4", path = "crates/rne_deformable" }
+rne_dynamics = { version = "=0.4.4", path = "crates/rne_dynamics" }
+rne_oc = { version = "=0.4.4", path = "crates/rne_oc" }
+rne_legged = { version = "=0.4.4", path = "crates/rne_legged" }
+rne_locomotion = { version = "=0.4.4", path = "crates/rne_locomotion" }
+rne_wbc = { version = "=0.4.4", path = "crates/rne_wbc" }
+rne_ecs = { version = "=0.4.4", path = "crates/rne_ecs" }
+rne_fuzz_smoke = { version = "=0.4.4", path = "tests/fuzz_smoke" }
+rne_log = { version = "=0.4.4", path = "crates/rne_log" }
+rne_math = { version = "=0.4.4", path = "crates/rne_math" }
+rne_mjcf = { version = "=0.4.4", path = "crates/rne_mjcf" }
+rne_openscenario = { version = "=0.4.4", path = "crates/rne_openscenario" }
+rne_physics = { version = "=0.4.4", path = "crates/rne_physics" }
+rne_physics_conformance = { version = "=0.4.4", path = "crates/rne_physics_conformance" }
+rne_physics_analytic = { version = "=0.4.4", path = "crates/rne_physics_analytic" }
+rne_physics_mujoco = { version = "=0.4.4", path = "crates/rne_physics_mujoco" }
+rne_physics_native = { version = "=0.4.4", path = "crates/rne_physics_native" }
+rne_physics_rapier = { version = "=0.4.4", path = "crates/rne_physics_rapier" }
+rne_planning = { version = "=0.4.4", path = "crates/rne_planning" }
+rne_plateau = { version = "=0.4.4", path = "crates/rne_plateau" }
+rne_plugin_sdk = { version = "=0.4.4", path = "crates/rne_plugin_sdk" }
+rne_plugin = { version = "=0.4.4", path = "crates/rne_plugin" }
+rne_py = { version = "=0.4.4", path = "crates/rne_py" }
+rne_render = { version = "=0.4.4", path = "crates/rne_render" }
+rne_render_3dgs = { version = "=0.4.4", path = "crates/rne_render_3dgs" }
+rne_render_cpu = { version = "=0.4.4", path = "crates/rne_render_cpu" }
+rne_render_wgpu = { version = "=0.4.4", path = "crates/rne_render_wgpu" }
+rne_robot = { version = "=0.4.4", path = "crates/rne_robot" }
+rne_nav = { version = "=0.4.4", path = "crates/rne_nav" }
+rne_slam = { version = "=0.4.4", path = "crates/rne_slam" }
+rne_explore = { version = "=0.4.4", path = "crates/rne_explore" }
+rne_gnss = { version = "=0.4.4", path = "crates/rne_gnss" }
+rne_adapter_gnsspp = { version = "=0.4.4", path = "adapters/gnsspp/rne_adapter_gnsspp" }
+rne_adapter_lidarloc = { version = "=0.4.4", path = "adapters/lidarloc/rne_adapter_lidarloc" }
+rne_sdf = { version = "=0.4.4", path = "crates/rne_sdf" }
+rne_sensor = { version = "=0.4.4", path = "crates/rne_sensor" }
+rne_sumo = { version = "=0.4.4", path = "crates/rne_sumo" }
+rne_traci = { version = "=0.4.4", path = "crates/rne_traci" }
+rne_traffic = { version = "=0.4.4", path = "crates/rne_traffic" }
+rne_urdf_import = { version = "=0.4.4", path = "crates/rne_urdf_import" }
+rne_usd = { version = "=0.4.4", path = "crates/rne_usd" }
+rne_world = { version = "=0.4.4", path = "crates/rne_world" }
 
 anyhow = "1"
 base64 = "0.13.1"
@@ -324,3 +361,4 @@ opt-level = 3
 
 [patch.crates-io]
 rapier3d = { path = "third_party/rapier3d" }
+wgpu-3dgs-viewer = { path = "third_party/wgpu-3dgs-viewer" }

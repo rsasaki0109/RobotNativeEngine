@@ -1,4 +1,4 @@
-//! Renders the Go2 torque-steering comparison to README media.
+//! Renders the Go2 torque-steering comparison to `artifacts/go2-legacy/`.
 //!
 //! Both panels run the identical low-bandwidth torque-PD walk (kp 40,
 //! kd 0.5) that the 60 Hz discrete stability bound allows. The left robot
@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use png::{BitDepth, ColorType, Encoder};
 use rne_ai::{
-    build_visual_render_scene, unitree_go2_dynamic_scene_path, unitree_go2_trot_targets,
+    build_visual_render_scene, unitree_go2_legacy_scene_path, unitree_go2_trot_targets,
     UnitreeGo2GaitCommand, UnitreeGo2TorqueOverlay, UrdfJointTorqueTarget, UrdfSceneSim,
 };
 use rne_math::{Transform3, Vec3};
@@ -63,7 +63,7 @@ struct TorqueWalker {
 
 impl TorqueWalker {
     fn new(overlay: UnitreeGo2TorqueOverlay) -> Self {
-        let mut sim = UrdfSceneSim::from_scene_path(&unitree_go2_dynamic_scene_path())
+        let mut sim = UrdfSceneSim::from_scene_path(&unitree_go2_legacy_scene_path())
             .expect("load dynamic Go2");
         sim.configure_position_motors(180.0, 18.0, TORQUE_LIMIT_NM);
         let stand = unitree_go2_trot_targets(
@@ -172,7 +172,7 @@ fn main() {
         return;
     }
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let media_dir = repo_root.join("docs/media");
+    let media_dir = repo_root.join("artifacts/go2-legacy");
     let frames_dir = media_dir.join("go2-torque-turn-frames");
     let _ = fs::remove_dir_all(&frames_dir);
     fs::create_dir_all(&frames_dir).expect("create torque-turn frame directory");

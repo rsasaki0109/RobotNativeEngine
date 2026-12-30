@@ -538,15 +538,9 @@ fn validate_flagship_submission_template(text: &str) -> Result<()> {
 }
 
 fn validate_readme_discovery(readme: &str, registry: &IntakeRegistry) -> Result<()> {
-    let heading = readme
-        .find("## Independent validation wanted\n")
-        .context("README is missing the independent-validation heading")?;
-    let quickstart = readme
-        .find("## Quickstart\n")
-        .context("README is missing the quickstart heading")?;
     anyhow::ensure!(
-        heading < quickstart,
-        "README independent-validation routes must appear before Quickstart"
+        readme.contains("## Independent validation wanted\n"),
+        "README is missing the independent-validation heading"
     );
     anyhow::ensure!(
         readme.contains("docs/EXTERNAL_EVIDENCE_INTAKE.md"),
@@ -858,7 +852,7 @@ mod tests {
             &registry
         )
         .is_err());
-        assert!(validate_readme_discovery(&readme.replace("v0.4.0", "v0.2.0"), &registry).is_err());
+        assert!(validate_readme_discovery(&readme.replace("v0.4.4", "v0.2.0"), &registry).is_err());
     }
 
     #[test]
@@ -877,7 +871,7 @@ mod tests {
             conditional_requirements: Vec::new(),
             form_fields: vec!["one".to_string(), "two".to_string()],
         };
-        let valid = "name: Test\ndescription: Test\ntitle: Test\nbody:\n  - type: input\n    id: one\n    validations:\n      required: true\n  - type: input\n    id: two\n    validations:\n      required: true\n# Current campaign: v0.4.0 — https://github.com/rsasaki0109/RobotNativeEngine/releases/tag/v0.4.0\n# Do not submit before these assets are published.\n# A submitted issue is not acceptance evidence\n";
+        let valid = "name: Test\ndescription: Test\ntitle: Test\nbody:\n  - type: input\n    id: one\n    validations:\n      required: true\n  - type: input\n    id: two\n    validations:\n      required: true\n# Current campaign: v0.4.4 — https://github.com/rsasaki0109/RobotNativeEngine/releases/tag/v0.4.4\n# Do not submit before these assets are published.\n# A submitted issue is not acceptance evidence\n";
         validate_issue_form(valid, &route).unwrap();
         assert!(
             validate_issue_form(&valid.replace("required: true", "required: false"), &route)

@@ -127,6 +127,11 @@ and which it deliberately does not.
     weight), and `QuadrupedTerrainEpisode`, an `rne_ai::Episode` that draws a
     new terrain, heading, and command at every reset and takes a residual
     joint action on top of the trot (or on top of the stand pose).
+    `QuadrupedTerrainSim` can start from any state (`set_state`) and lets
+    spheres on the knees, shins or body touch the terrain besides the feet
+    (`set_body_spheres`). Each step runs one forward-kinematics pass, which
+    places the contacts and feeds `contact_step_with_kinematics`; example
+    147's `--backend locomotion` trains a Go2 walk on it faster than MuJoCo.
 12. **One contact problem per world** (`contact_step_coupled`). RaiSim solves
     every contact of a world in one per-contact iteration, so a robot
     standing on a box that stands on the ground feels the ground through the
@@ -192,6 +197,19 @@ legacy and new routes. MuJoCo compile tests cover the generated model and
 topology; native MuJoCo runtime qualification is a separate check. These gates
 do not establish hardware behavior or qualify the existing warehouse GIF as a
 contact-physics experiment.
+
+### Parent-child exclusion
+
+`ParentCollisionExclusion` on an entity with a revolute, prismatic or fixed
+joint description excludes contacts between that joint's two bodies and no
+other pair, so a robot can collide its links with each other the way MJCF
+does: every pair except a body and its parent. Rapier creates the joint with
+contacts disabled, for impulse and multibody joints alike, and reads the
+marker only then. The native backend already skips both sides of every joint.
+A robot asset sets `parent_child_collisions = false` in its `[urdf]` table to
+mark every URDF joint's child link; with `self_collisions = true` the other
+pairs keep colliding. Unmarked joints keep Rapier's default, which lets the
+two bodies collide, so existing scenes are unchanged.
 
 ### Prescribed moving bases in contact
 
@@ -335,16 +353,20 @@ threads.
 
 `examples/134_go2_terrain_trot` trots the Go2 for 8 s over seeded fractal
 terrain with an open-loop diagonal gait on implicit PD, inside the Go2's
-declared effort limits. It covers about 2.8 m (0.35 m/s) with roll and pitch
-under 0.15 rad and the body at least 0.27 m above the ground, saturating an
-actuator in about 1.5 % of the steps, and replays bit-for-bit. Five terrain
-seeds give 2.66–2.80 m.
+declared effort limits. It covers about 3.5 m (0.44 m/s) with roll and pitch
+under 0.12 rad and the body at least 0.29 m above the ground, peaking at 84 %
+of the effort limit without saturating, and replays bit-for-bit. Terrain seeds
+2024 to 2028 give 3.45–3.52 m. (On the old 27.1 kg model, which gave the
+eleven links that declare no mass 1 kg each, it covered 2.66–2.80 m and
+saturated an actuator in about 1.5 % of the steps.)
 
 `examples/135_go2_feedback_trot` drives the Go2 with the feedback trot over
-0.09 m of fractal relief: 0.36 m/s against a 0.4 m/s command, a 2.08 rad turn
-against a 2.0 rad command, and a 250 N, 0.1 s lateral push after which the
-body is back within 0.023 rad of level one second later (the open-loop gait of
-example 134 is still tilted 0.229 rad and cannot turn).
+0.09 m of fractal relief: 0.36 m/s against a 0.4 m/s command, a 2.06 rad turn
+against a 2.0 rad command, and a 150 N, 0.1 s lateral push (a 0.9 m/s sideways
+kick, close to the robot's 158 N weight) after which the body is back within
+0.031 rad of level one second later. The open-loop gait of example 134 cannot
+turn and falls 1.8 s after the push. On the old 27.1 kg model the course used a
+250 N push, the same kick.
 
 `examples/136_go2_parallel_rl` runs 32 terrain episodes for 300 control steps:
 none falls with the zero residual, random residuals earn less reward, and the
@@ -1085,8 +1107,12 @@ and [complete retained evidence](../evidence/motor-construction-v1/README.md).
 A separate, unchanged 24-condition/72-world source-transition run retains
 calibration FAIL 0/4 and motionless zero targets 8/8. Its source map adds the
 companion module (21→22 entries) and changes exactly eleven existing hashes.
-Every other byte matches the earlier scalar report. CI uses the same verifier
-with the [new complete report](../media/position-motor-calibration-motor-construction-source.json);
+Every other byte matches the earlier scalar report. CI used the same verifier
+with the [new complete report](../media/position-motor-calibration-motor-construction-source.json),
+and now uses it with the
+[inactive-limit-row report](../media/position-motor-calibration-inactive-limit-source.json)
+(three Rapier source hashes changed, every other byte identical;
+[comparison](../evidence/inactive-limit-rows/README.md));
 old report bytes, numerical criteria and the rejected inverse-diagonal candidate
 remain unchanged. Pre-data storage-fault reviews and corrected once-only drivers
 are retained separately from the actual successful collections.

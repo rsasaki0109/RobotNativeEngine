@@ -1,4 +1,4 @@
-//! Model-based trot for the welded Unitree Go2 (`unitree_go2_jump`), on joint torques.
+//! Model-based trot for the Unitree Go2 with feet (`unitree_go2_jump`), on joint torques.
 //!
 //! This is the controller of example 126, as Pinocchio-based quadruped stacks run it:
 //!
@@ -13,7 +13,8 @@
 //!   tracked by Cartesian PD, `tau = J^T (Kp e - Kd v)`.
 //!
 //! Torques are clamped to the URDF effort limits (23.7 N·m hip and thigh, 45.43 N·m
-//! calf); joint speed is limited to 30.1 rad/s. The controller runs at
+//! calf), joint speeds to the URDF's 30.1 rad/s (hip and thigh) and 15.7 rad/s (calf).
+//! The controller runs at
 //! [`UNITREE_GO2_MODEL_TROT_CONTROL_HZ`]; [`UnitreeGo2ModelTrot::stand_up`] sets the
 //! scene's step to match.
 
@@ -25,11 +26,12 @@ use rne_math::{Hertz, Vec3};
 pub const UNITREE_GO2_MODEL_TROT_CONTROL_HZ: f64 = 500.0;
 
 const GRAVITY_M_S2: f64 = 9.81;
-/// Declared total mass of the welded Go2.
+/// Declared total mass of the Go2 (`unitree_go2_jump`, 16.087 kg).
 const MASS_KG: f64 = 16.1;
 /// URDF effort limits: hip, thigh, calf.
 const EFFORT_NM: [f64; 3] = [23.7, 23.7, 45.43];
-const MAX_JOINT_SPEED_RAD_S: f64 = 30.1;
+/// URDF speed limits: hip, thigh, calf.
+const MAX_JOINT_SPEED_RAD_S: [f64; 3] = [30.1, 30.1, 15.7];
 const LEGS: [[&str; 4]; 4] = [
     ["FL_hip", "FL_thigh", "FL_calf", "FL_foot"],
     ["FR_hip", "FR_thigh", "FR_calf", "FR_foot"],
@@ -51,6 +53,9 @@ const YAW_RATE_GAIN_N_S: f64 = 30.0;
 const SWING_STIFFNESS_N_PER_M: f64 = 400.0;
 const SWING_DAMPING_N_S_PER_M: f64 = 12.0;
 const RAIBERT_GAIN_S: f64 = 0.1;
+/// Trunk levelling (see [`UnitreeGo2ModelTrot::with_level_trunk`]).
+const PITCH_TRIM_GAIN_N_PER_RAD_S: f64 = 40.0;
+const MAX_PITCH_TRIM_N: f64 = 40.0;
 /// Standing: horizontal spring holding the base where standing began, and the
 /// heading loop's gain.
 const STAND_POSITION_GAIN_N_PER_M: f64 = 1000.0;
@@ -61,7 +66,7 @@ const FOOT_DOWN_TOLERANCE_M: f64 = 0.015;
 /// Walking command for [`UnitreeGo2ModelTrot`].
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct UnitreeGo2TrotCommand {
-    /// Speed along the body's current facing, in m/s. Example 126 walks at 0.25.
+    /// Signed speed along the body's current facing, in m/s. Negative walks backward.
     pub forward_speed_m_s: f64,
     /// Yaw rate about the world up axis, in rad/s; positive turns left.
     pub yaw_rate_rad_s: f64,
@@ -78,6 +83,14 @@ pub struct UnitreeGo2ModelTrot {
     heading_rad: f64,
     /// Base position and heading held while standing.
     stand_anchor: Option<(Vec3, f64)>,
+    /// The step the current walk started on, for its command ease-in.
+    walk_start_step: Option<u64>,
+    /// Seconds over which a walk eases its command in from standing; zero
+    /// walks at the full command from the first step.
+    command_ease_in_s: f64,
+    level_trunk: bool,
+    /// Lift moved from each rear stance foot to each front one, in newtons.
+    pitch_trim_n: f64,
 }
 
 /// One leg's kinematic state, read from the simulated link frames.
@@ -161,6 +174,10 @@ impl UnitreeGo2ModelTrot {
             previous_yaw_rad,
             heading_rad: 0.0,
             stand_anchor: None,
+            walk_start_step: None,
+            command_ease_in_s: 0.0,
+            level_trunk: false,
+            pitch_trim_n: 0.0,
         }
     }
 
@@ -170,6 +187,28 @@ impl UnitreeGo2ModelTrot {
         if mass_kg.is_finite() && mass_kg > 0.0 {
             self.mass_kg = mass_kg;
         }
+        self
+    }
+
+    /// Eases each walk's forward and yaw-rate command in linearly over
+    /// `seconds` from standing (after [`Self::stand_up`] or [`Self::stand`]),
+    /// so its first steps are short. On the 16.087 kg `unitree_go2_jump` a
+    /// full-speed first step can tip the Go2 into a stumble that drops its body
+    /// below 0.11 m; one second avoids it. Off (zero) by default; a negative
+    /// or non-finite value leaves it unchanged.
+    pub fn with_command_ease_in_s(mut self, seconds: f64) -> Self {
+        if seconds.is_finite() && seconds >= 0.0 {
+            self.command_ease_in_s = seconds;
+        }
+        self
+    }
+
+    /// Keeps the trunk level while trotting. The hip-height springs alone leave the
+    /// Go2 about 6 degrees nose-down; with this set, the trunk's pitch is integrated
+    /// into a lift added to the front feet and taken from the rear ones. It settles
+    /// over about eight seconds; a faster trim makes the trunk rock. Off by default.
+    pub fn with_level_trunk(mut self) -> Self {
+        self.level_trunk = true;
         self
     }
 
@@ -199,6 +238,7 @@ impl UnitreeGo2ModelTrot {
     /// standing begins is lowered under its hip first. The next [`Self::step`]
     /// resumes the trot.
     pub fn stand(&mut self, sim: &mut UrdfSceneSim) {
+        self.walk_start_step = None;
         let observed = sim.observe();
         let base = sim.named_transform("base").expect("base pose");
         let facing = base.rotation * Vec3::X;
@@ -251,11 +291,11 @@ impl UnitreeGo2ModelTrot {
                     - foot_velocity * SWING_DAMPING_N_S_PER_M
             };
             let tau = leg.torques_for(force);
-            for (joint, torque) in leg.joints.iter().zip(tau) {
+            for ((joint, torque), most) in leg.joints.iter().zip(tau).zip(MAX_JOINT_SPEED_RAD_S) {
                 torques.push(UrdfJointTorqueTarget {
                     link_name: joint,
                     torque_nm: torque,
-                    max_velocity_rad_s: MAX_JOINT_SPEED_RAD_S,
+                    max_velocity_rad_s: most,
                 });
             }
         }
@@ -281,6 +321,16 @@ impl UnitreeGo2ModelTrot {
     pub fn step(&mut self, sim: &mut UrdfSceneSim, command: UnitreeGo2TrotCommand) {
         self.stand_anchor = None;
         let t_s = self.time_s();
+        // From standing, the walk eases its command in over
+        // `command_ease_in_s`, so the first steps are short.
+        let walk_start = *self.walk_start_step.get_or_insert(self.step);
+        let ease = if self.command_ease_in_s > 0.0 {
+            ((self.step - walk_start) as f64
+                / (self.command_ease_in_s * UNITREE_GO2_MODEL_TROT_CONTROL_HZ))
+                .min(1.0)
+        } else {
+            1.0
+        };
         let observed = sim.observe();
         let base = sim.named_transform("base").expect("base pose");
         let facing = base.rotation * Vec3::X;
@@ -293,16 +343,22 @@ impl UnitreeGo2ModelTrot {
         let flat_velocity = Vec3::new(body_velocity.x, 0.0, body_velocity.z);
         let body_center = Vec3::new(observed.base_x_m, 0.0, observed.base_z_m);
         let yaw_rate = observed.base_angular_velocity_y_rad_s;
-        let yaw_rate_cmd = command.yaw_rate_rad_s;
-        let velocity_cmd = flat_facing * command.forward_speed_m_s;
+        let yaw_rate_cmd = command.yaw_rate_rad_s * ease;
+        let velocity_cmd = flat_facing * (command.forward_speed_m_s * ease);
 
         let phases: [f64; 4] =
             std::array::from_fn(|i| (t_s / GAIT_PERIOD_S + PHASE_OFFSETS[i]) % 1.0);
         let stance_count = phases.iter().filter(|p| **p < DUTY).count().max(1) as f64;
         let stance_s = GAIT_PERIOD_S * DUTY;
         let mut torques: Vec<UrdfJointTorqueTarget<'_>> = Vec::with_capacity(12);
-        for (index, names) in LEGS.iter().enumerate() {
-            let leg = Leg::read(sim, *names);
+        let legs = LEGS.map(|names| Leg::read(sim, names));
+        if self.level_trunk {
+            self.pitch_trim_n = (self.pitch_trim_n
+                - facing.y.asin() * PITCH_TRIM_GAIN_N_PER_RAD_S
+                    / UNITREE_GO2_MODEL_TROT_CONTROL_HZ)
+                .clamp(-MAX_PITCH_TRIM_N, MAX_PITCH_TRIM_N);
+        }
+        for (index, leg) in legs.iter().enumerate() {
             let hip = leg.origins[1];
             let force = if phases[index] < DUTY {
                 self.in_stance[index] = true;
@@ -310,6 +366,11 @@ impl UnitreeGo2ModelTrot {
                 let hip_height = hip.y - leg.foot.y;
                 let hip_rise_rate = -leg.foot_velocity_rel().y;
                 let lift = self.mass_kg * GRAVITY_M_S2 / stance_count
+                    + if index < 2 {
+                        self.pitch_trim_n
+                    } else {
+                        -self.pitch_trim_n
+                    }
                     + HEIGHT_STIFFNESS_N_PER_M * (STANCE_HEIGHT_M - hip_height)
                     - HEIGHT_DAMPING_N_S_PER_M * hip_rise_rate;
                 let velocity_error = velocity_cmd - flat_velocity;
@@ -343,11 +404,11 @@ impl UnitreeGo2ModelTrot {
                     - foot_velocity * SWING_DAMPING_N_S_PER_M
             };
             let tau = leg.torques_for(force);
-            for (joint, torque) in leg.joints.iter().zip(tau) {
+            for ((joint, torque), most) in leg.joints.iter().zip(tau).zip(MAX_JOINT_SPEED_RAD_S) {
                 torques.push(UrdfJointTorqueTarget {
                     link_name: joint,
                     torque_nm: torque,
-                    max_velocity_rad_s: MAX_JOINT_SPEED_RAD_S,
+                    max_velocity_rad_s: most,
                 });
             }
         }
@@ -359,6 +420,99 @@ impl UnitreeGo2ModelTrot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn level_trunk_takes_out_the_nose_down_lean() {
+        let path = crate::asset_path::bundled_asset_path(
+            std::path::Path::new("scenes").join("unitree_go2_jump.rne.scene.toml"),
+        );
+        // Mean trunk pitch over the last two of ten seconds, in degrees.
+        let lean_deg = |level: bool| {
+            let mut sim = UrdfSceneSim::from_scene_path(&path).expect("spawn the Go2");
+            let mut trot = UnitreeGo2ModelTrot::stand_up(&mut sim).with_command_ease_in_s(1.0);
+            if level {
+                trot = trot.with_level_trunk();
+            }
+            let command = UnitreeGo2TrotCommand {
+                forward_speed_m_s: 0.5,
+                yaw_rate_rad_s: 0.0,
+            };
+            let mut sum = 0.0;
+            for step in 0..5000 {
+                trot.step(&mut sim, command);
+                if step >= 4000 {
+                    let nose = sim.named_transform("base").expect("base").rotation * Vec3::X;
+                    sum += nose.y.asin().to_degrees();
+                }
+            }
+            sum / 1000.0
+        };
+        // Measured: -5.6 and -0.4 degrees.
+        assert!(lean_deg(false) < -4.0);
+        assert!(lean_deg(true).abs() < 1.5);
+    }
+
+    #[test]
+    fn trots_backward_for_ten_seconds() {
+        let path = crate::asset_path::bundled_asset_path(
+            std::path::Path::new("scenes").join("unitree_go2_jump.rne.scene.toml"),
+        );
+        let mut sim = UrdfSceneSim::from_scene_path(&path).expect("spawn the Go2");
+        let mut trot = UnitreeGo2ModelTrot::stand_up(&mut sim);
+        let start = sim.observe();
+        let initial_heading_rad = trot.heading_rad();
+        let command = UnitreeGo2TrotCommand {
+            forward_speed_m_s: -0.1,
+            yaw_rate_rad_s: 0.0,
+        };
+        for _ in 0..(10.0 * UNITREE_GO2_MODEL_TROT_CONTROL_HZ) as usize {
+            trot.step(&mut sim, command);
+            assert!(
+                sim.observe().base_y_m >= 0.15,
+                "fell at {:.3} s",
+                trot.time_s()
+            );
+            assert!((trot.heading_rad() - initial_heading_rad).abs() < 0.2);
+        }
+        let end = sim.observe();
+        assert!(end.base_x_m < start.base_x_m - 0.5, "{start:?} -> {end:?}");
+    }
+
+    #[test]
+    fn command_ease_in_shortens_the_first_steps() {
+        let path = crate::asset_path::bundled_asset_path(
+            std::path::Path::new("scenes").join("unitree_go2_jump.rne.scene.toml"),
+        );
+        let command = UnitreeGo2TrotCommand {
+            forward_speed_m_s: 0.3,
+            yaw_rate_rad_s: 0.0,
+        };
+        let walked = |ease_in_s: f64| {
+            let mut sim = UrdfSceneSim::from_scene_path(&path).expect("spawn the Go2");
+            let mut trot =
+                UnitreeGo2ModelTrot::stand_up(&mut sim).with_command_ease_in_s(ease_in_s);
+            let start = sim.observe().base_x_m;
+            // A quarter of a second: the eased walk is commanded at most a
+            // quarter of full speed.
+            for _ in 0..125 {
+                trot.step(&mut sim, command);
+            }
+            sim.observe().base_x_m - start
+        };
+        let full = walked(0.0);
+        let eased = walked(1.0);
+        assert!(
+            eased < full,
+            "easing in should walk less at first: eased {eased:.4} m, full {full:.4} m"
+        );
+        // A negative or non-finite duration is ignored.
+        let mut sim = UrdfSceneSim::from_scene_path(&path).expect("spawn the Go2");
+        let trot = UnitreeGo2ModelTrot::stand_up(&mut sim)
+            .with_command_ease_in_s(1.0)
+            .with_command_ease_in_s(-1.0)
+            .with_command_ease_in_s(f64::NAN);
+        assert_eq!(trot.command_ease_in_s, 1.0);
+    }
 
     #[test]
     fn stand_stops_a_walking_go2_and_holds_it_in_place() {

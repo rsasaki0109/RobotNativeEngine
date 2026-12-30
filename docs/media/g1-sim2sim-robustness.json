@@ -1,0 +1,1661 @@
+{
+  "schema_version": 2,
+  "robot": "g1",
+  "protocol": {
+    "command": [
+      0.5,
+      0.0,
+      0.0
+    ],
+    "directions": [
+      {
+        "name": "forward",
+        "z_up_xy": [
+          1.0,
+          0.0
+        ]
+      },
+      {
+        "name": "backward",
+        "z_up_xy": [
+          -1.0,
+          0.0
+        ]
+      },
+      {
+        "name": "left",
+        "z_up_xy": [
+          0.0,
+          1.0
+        ]
+      },
+      {
+        "name": "right",
+        "z_up_xy": [
+          0.0,
+          -1.0
+        ]
+      }
+    ],
+    "fall_height_m": 0.55,
+    "forces_n": [
+      50.0,
+      100.0,
+      150.0,
+      200.0,
+      250.0,
+      300.0,
+      350.0,
+      400.0,
+      450.0,
+      500.0,
+      550.0,
+      600.0,
+      650.0,
+      700.0,
+      750.0,
+      800.0,
+      850.0,
+      900.0,
+      950.0,
+      1000.0
+    ],
+    "friction_walk_s": 10.0,
+    "frictions": [
+      1.0,
+      0.8,
+      0.6,
+      0.5,
+      0.4,
+      0.3,
+      0.25,
+      0.2,
+      0.15,
+      0.1
+    ],
+    "phase_spacing_s": 0.1,
+    "phases_per_cycle": 8,
+    "push_duration_s": 0.1,
+    "push_point": "pelvis origin",
+    "recovery_s": 4.0,
+    "walk_before_push_s": 4.0
+  },
+  "reports": [
+    {
+      "label": "RNE, self-collision",
+      "engine": "RNE Rapier (UrdfSceneSim)",
+      "self_collision": true,
+      "half_fall_force_n": {
+        "forward": 450.0,
+        "backward": 650.0,
+        "left": 350.0,
+        "right": 300.0
+      },
+      "fall_share": {
+        "forward": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.5,
+          0.75,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "backward": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.125,
+          0.25,
+          0.375,
+          0.5,
+          0.875,
+          0.875,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "left": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.125,
+          0.25,
+          0.5,
+          0.5,
+          0.625,
+          0.75,
+          0.75,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "right": [
+          0.0,
+          0.0,
+          0.0,
+          0.25,
+          0.375,
+          0.5,
+          0.5,
+          0.625,
+          0.75,
+          0.875,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "friction": [
+        {
+          "friction": 1.0,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.484,
+              -0.2533,
+              0.766
+            ],
+            "forward_speed_error_m_s": -0.0364,
+            "mean_base_height_m": 0.7696,
+            "min_base_height_m": 0.7628,
+            "second_half_forward_speed_m_s": 0.4636,
+            "second_half_lateral_speed_m_s": -0.0022,
+            "second_half_yaw_rate_rad_s": -0.0099,
+            "yaw_rate_error_rad_s": -0.0099
+          }
+        },
+        {
+          "friction": 0.8,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4813,
+              -0.2503,
+              0.766
+            ],
+            "forward_speed_error_m_s": -0.0369,
+            "mean_base_height_m": 0.7696,
+            "min_base_height_m": 0.7628,
+            "second_half_forward_speed_m_s": 0.4631,
+            "second_half_lateral_speed_m_s": -0.0023,
+            "second_half_yaw_rate_rad_s": -0.0092,
+            "yaw_rate_error_rad_s": -0.0092
+          }
+        },
+        {
+          "friction": 0.6,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4773,
+              -0.2498,
+              0.7661
+            ],
+            "forward_speed_error_m_s": -0.0376,
+            "mean_base_height_m": 0.7696,
+            "min_base_height_m": 0.7628,
+            "second_half_forward_speed_m_s": 0.4624,
+            "second_half_lateral_speed_m_s": -0.0027,
+            "second_half_yaw_rate_rad_s": -0.0086,
+            "yaw_rate_error_rad_s": -0.0086
+          }
+        },
+        {
+          "friction": 0.5,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4761,
+              -0.2448,
+              0.7661
+            ],
+            "forward_speed_error_m_s": -0.0379,
+            "mean_base_height_m": 0.7696,
+            "min_base_height_m": 0.7627,
+            "second_half_forward_speed_m_s": 0.4621,
+            "second_half_lateral_speed_m_s": -0.0024,
+            "second_half_yaw_rate_rad_s": -0.0088,
+            "yaw_rate_error_rad_s": -0.0088
+          }
+        },
+        {
+          "friction": 0.4,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4733,
+              -0.2441,
+              0.7662
+            ],
+            "forward_speed_error_m_s": -0.0382,
+            "mean_base_height_m": 0.7696,
+            "min_base_height_m": 0.7628,
+            "second_half_forward_speed_m_s": 0.4618,
+            "second_half_lateral_speed_m_s": -0.0019,
+            "second_half_yaw_rate_rad_s": -0.0094,
+            "yaw_rate_error_rad_s": -0.0094
+          }
+        },
+        {
+          "friction": 0.3,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4632,
+              -0.261,
+              0.7661
+            ],
+            "forward_speed_error_m_s": -0.0381,
+            "mean_base_height_m": 0.7696,
+            "min_base_height_m": 0.7628,
+            "second_half_forward_speed_m_s": 0.4619,
+            "second_half_lateral_speed_m_s": -0.0023,
+            "second_half_yaw_rate_rad_s": -0.0104,
+            "yaw_rate_error_rad_s": -0.0104
+          }
+        },
+        {
+          "friction": 0.25,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4513,
+              -0.2676,
+              0.7656
+            ],
+            "forward_speed_error_m_s": -0.0386,
+            "mean_base_height_m": 0.7694,
+            "min_base_height_m": 0.7625,
+            "second_half_forward_speed_m_s": 0.4614,
+            "second_half_lateral_speed_m_s": -0.0024,
+            "second_half_yaw_rate_rad_s": -0.0109,
+            "yaw_rate_error_rad_s": -0.0109
+          }
+        },
+        {
+          "friction": 0.2,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4016,
+              -0.3858,
+              0.7643
+            ],
+            "forward_speed_error_m_s": -0.0423,
+            "mean_base_height_m": 0.769,
+            "min_base_height_m": 0.7615,
+            "second_half_forward_speed_m_s": 0.4577,
+            "second_half_lateral_speed_m_s": -0.0015,
+            "second_half_yaw_rate_rad_s": -0.0142,
+            "yaw_rate_error_rad_s": -0.0142
+          }
+        },
+        {
+          "friction": 0.15,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              3.6588,
+              -1.187,
+              0.761
+            ],
+            "forward_speed_error_m_s": -0.0819,
+            "mean_base_height_m": 0.7693,
+            "min_base_height_m": 0.7551,
+            "second_half_forward_speed_m_s": 0.4181,
+            "second_half_lateral_speed_m_s": 0.0126,
+            "second_half_yaw_rate_rad_s": -0.0596,
+            "yaw_rate_error_rad_s": -0.0596
+          }
+        },
+        {
+          "friction": 0.1,
+          "summary": {
+            "fall_time_s": 4.38,
+            "fell": true,
+            "final_base_position_m": [
+              0.8928,
+              -0.462,
+              -0.0472
+            ],
+            "forward_speed_error_m_s": -0.3959,
+            "mean_base_height_m": 0.3263,
+            "min_base_height_m": -0.0627,
+            "second_half_forward_speed_m_s": 0.1041,
+            "second_half_lateral_speed_m_s": 0.0093,
+            "second_half_yaw_rate_rad_s": -0.1912,
+            "yaw_rate_error_rad_s": -0.1912
+          }
+        }
+      ]
+    },
+    {
+      "label": "RNE, no self-collision",
+      "engine": "RNE Rapier (UrdfSceneSim)",
+      "self_collision": false,
+      "half_fall_force_n": {
+        "forward": 512.5,
+        "backward": 700.0,
+        "left": 450.0,
+        "right": 500.0
+      },
+      "fall_share": {
+        "forward": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.125,
+          0.375,
+          0.875,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "backward": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.125,
+          0.25,
+          0.375,
+          0.375,
+          0.5,
+          0.625,
+          0.875,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "left": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.125,
+          0.25,
+          0.375,
+          0.5,
+          0.625,
+          0.625,
+          1.0,
+          0.875,
+          0.875,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "right": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.375,
+          0.375,
+          0.375,
+          0.375,
+          0.5,
+          0.5,
+          0.75,
+          0.875,
+          0.875,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "friction": [
+        {
+          "friction": 1.0,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.485,
+              -0.2522,
+              0.766
+            ],
+            "forward_speed_error_m_s": -0.0363,
+            "mean_base_height_m": 0.7696,
+            "min_base_height_m": 0.7627,
+            "second_half_forward_speed_m_s": 0.4637,
+            "second_half_lateral_speed_m_s": -0.0022,
+            "second_half_yaw_rate_rad_s": -0.0099,
+            "yaw_rate_error_rad_s": -0.0099
+          }
+        },
+        {
+          "friction": 0.8,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4815,
+              -0.2508,
+              0.766
+            ],
+            "forward_speed_error_m_s": -0.0369,
+            "mean_base_height_m": 0.7696,
+            "min_base_height_m": 0.7628,
+            "second_half_forward_speed_m_s": 0.4631,
+            "second_half_lateral_speed_m_s": -0.0025,
+            "second_half_yaw_rate_rad_s": -0.0093,
+            "yaw_rate_error_rad_s": -0.0093
+          }
+        },
+        {
+          "friction": 0.6,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.477,
+              -0.2471,
+              0.766
+            ],
+            "forward_speed_error_m_s": -0.0377,
+            "mean_base_height_m": 0.7696,
+            "min_base_height_m": 0.7628,
+            "second_half_forward_speed_m_s": 0.4623,
+            "second_half_lateral_speed_m_s": -0.0026,
+            "second_half_yaw_rate_rad_s": -0.0086,
+            "yaw_rate_error_rad_s": -0.0086
+          }
+        },
+        {
+          "friction": 0.5,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4765,
+              -0.2438,
+              0.7661
+            ],
+            "forward_speed_error_m_s": -0.0378,
+            "mean_base_height_m": 0.7696,
+            "min_base_height_m": 0.7628,
+            "second_half_forward_speed_m_s": 0.4622,
+            "second_half_lateral_speed_m_s": -0.0024,
+            "second_half_yaw_rate_rad_s": -0.0088,
+            "yaw_rate_error_rad_s": -0.0088
+          }
+        },
+        {
+          "friction": 0.4,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4732,
+              -0.2432,
+              0.7662
+            ],
+            "forward_speed_error_m_s": -0.0382,
+            "mean_base_height_m": 0.7696,
+            "min_base_height_m": 0.7628,
+            "second_half_forward_speed_m_s": 0.4618,
+            "second_half_lateral_speed_m_s": -0.0018,
+            "second_half_yaw_rate_rad_s": -0.0094,
+            "yaw_rate_error_rad_s": -0.0094
+          }
+        },
+        {
+          "friction": 0.3,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4614,
+              -0.2605,
+              0.7661
+            ],
+            "forward_speed_error_m_s": -0.0384,
+            "mean_base_height_m": 0.7696,
+            "min_base_height_m": 0.7628,
+            "second_half_forward_speed_m_s": 0.4616,
+            "second_half_lateral_speed_m_s": -0.0022,
+            "second_half_yaw_rate_rad_s": -0.0104,
+            "yaw_rate_error_rad_s": -0.0104
+          }
+        },
+        {
+          "friction": 0.25,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4514,
+              -0.2688,
+              0.7656
+            ],
+            "forward_speed_error_m_s": -0.0386,
+            "mean_base_height_m": 0.7694,
+            "min_base_height_m": 0.7625,
+            "second_half_forward_speed_m_s": 0.4614,
+            "second_half_lateral_speed_m_s": -0.0023,
+            "second_half_yaw_rate_rad_s": -0.0109,
+            "yaw_rate_error_rad_s": -0.0109
+          }
+        },
+        {
+          "friction": 0.2,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              4.4017,
+              -0.3861,
+              0.7642
+            ],
+            "forward_speed_error_m_s": -0.0423,
+            "mean_base_height_m": 0.769,
+            "min_base_height_m": 0.7615,
+            "second_half_forward_speed_m_s": 0.4577,
+            "second_half_lateral_speed_m_s": -0.0015,
+            "second_half_yaw_rate_rad_s": -0.0142,
+            "yaw_rate_error_rad_s": -0.0142
+          }
+        },
+        {
+          "friction": 0.15,
+          "summary": {
+            "fall_time_s": null,
+            "fell": false,
+            "final_base_position_m": [
+              3.6606,
+              -1.1854,
+              0.7611
+            ],
+            "forward_speed_error_m_s": -0.0818,
+            "mean_base_height_m": 0.7693,
+            "min_base_height_m": 0.7551,
+            "second_half_forward_speed_m_s": 0.4182,
+            "second_half_lateral_speed_m_s": 0.0132,
+            "second_half_yaw_rate_rad_s": -0.0595,
+            "yaw_rate_error_rad_s": -0.0595
+          }
+        },
+        {
+          "friction": 0.1,
+          "summary": {
+            "fall_time_s": 4.38,
+            "fell": true,
+            "final_base_position_m": [
+              1.4222,
+              -1.0205,
+              0.0429
+            ],
+            "forward_speed_error_m_s": -0.5586,
+            "mean_base_height_m": 0.3744,
+            "min_base_height_m": -0.0486,
+            "second_half_forward_speed_m_s": -0.0586,
+            "second_half_lateral_speed_m_s": -0.0841,
+            "second_half_yaw_rate_rad_s": 0.4683,
+            "yaw_rate_error_rad_s": 0.4683
+          }
+        }
+      ]
+    },
+    {
+      "label": "MuJoCo, self-collision",
+      "engine": "mujoco 3.9.0",
+      "self_collision": true,
+      "half_fall_force_n": {
+        "forward": 516.6666666666666,
+        "backward": 650.0,
+        "left": 450.0,
+        "right": 283.3333333333333
+      },
+      "fall_share": {
+        "forward": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.375,
+          0.75,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "backward": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.125,
+          0.25,
+          0.375,
+          0.5,
+          0.75,
+          0.875,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "left": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.125,
+          0.375,
+          0.375,
+          0.5,
+          0.625,
+          0.875,
+          0.875,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "right": [
+          0.0,
+          0.0,
+          0.125,
+          0.25,
+          0.25,
+          0.625,
+          0.5,
+          0.625,
+          0.625,
+          0.625,
+          0.75,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "friction": [
+        {
+          "friction": 1.0,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.586,
+              -0.3896,
+              0.7677
+            ],
+            "min_base_height_m": 0.7626,
+            "mean_base_height_m": 0.7702,
+            "second_half_forward_speed_m_s": 0.4763,
+            "second_half_lateral_speed_m_s": -0.0014,
+            "second_half_yaw_rate_rad_s": -0.0174,
+            "forward_speed_error_m_s": -0.0237,
+            "yaw_rate_error_rad_s": -0.0174
+          }
+        },
+        {
+          "friction": 0.8,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.5879,
+              -0.2969,
+              0.7677
+            ],
+            "min_base_height_m": 0.7627,
+            "mean_base_height_m": 0.7703,
+            "second_half_forward_speed_m_s": 0.4755,
+            "second_half_lateral_speed_m_s": 0.0024,
+            "second_half_yaw_rate_rad_s": -0.0138,
+            "forward_speed_error_m_s": -0.0245,
+            "yaw_rate_error_rad_s": -0.0138
+          }
+        },
+        {
+          "friction": 0.6,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.57,
+              -0.2275,
+              0.7681
+            ],
+            "min_base_height_m": 0.7625,
+            "mean_base_height_m": 0.7705,
+            "second_half_forward_speed_m_s": 0.4728,
+            "second_half_lateral_speed_m_s": 0.0026,
+            "second_half_yaw_rate_rad_s": -0.0103,
+            "forward_speed_error_m_s": -0.0272,
+            "yaw_rate_error_rad_s": -0.0103
+          }
+        },
+        {
+          "friction": 0.5,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.5457,
+              -0.1966,
+              0.768
+            ],
+            "min_base_height_m": 0.7625,
+            "mean_base_height_m": 0.7705,
+            "second_half_forward_speed_m_s": 0.4697,
+            "second_half_lateral_speed_m_s": 0.003,
+            "second_half_yaw_rate_rad_s": -0.0088,
+            "forward_speed_error_m_s": -0.0303,
+            "yaw_rate_error_rad_s": -0.0088
+          }
+        },
+        {
+          "friction": 0.4,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.5334,
+              -0.196,
+              0.768
+            ],
+            "min_base_height_m": 0.7624,
+            "mean_base_height_m": 0.7706,
+            "second_half_forward_speed_m_s": 0.469,
+            "second_half_lateral_speed_m_s": 0.0015,
+            "second_half_yaw_rate_rad_s": -0.0087,
+            "forward_speed_error_m_s": -0.031,
+            "yaw_rate_error_rad_s": -0.0087
+          }
+        },
+        {
+          "friction": 0.3,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.5355,
+              -0.1683,
+              0.7675
+            ],
+            "min_base_height_m": 0.7621,
+            "mean_base_height_m": 0.7705,
+            "second_half_forward_speed_m_s": 0.4695,
+            "second_half_lateral_speed_m_s": 0.0021,
+            "second_half_yaw_rate_rad_s": -0.0073,
+            "forward_speed_error_m_s": -0.0305,
+            "yaw_rate_error_rad_s": -0.0073
+          }
+        },
+        {
+          "friction": 0.25,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.5402,
+              -0.2674,
+              0.7673
+            ],
+            "min_base_height_m": 0.7611,
+            "mean_base_height_m": 0.7702,
+            "second_half_forward_speed_m_s": 0.4701,
+            "second_half_lateral_speed_m_s": 0.004,
+            "second_half_yaw_rate_rad_s": -0.0098,
+            "forward_speed_error_m_s": -0.0299,
+            "yaw_rate_error_rad_s": -0.0098
+          }
+        },
+        {
+          "friction": 0.2,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.4536,
+              -0.5631,
+              0.765
+            ],
+            "min_base_height_m": 0.7596,
+            "mean_base_height_m": 0.7699,
+            "second_half_forward_speed_m_s": 0.4653,
+            "second_half_lateral_speed_m_s": 0.0026,
+            "second_half_yaw_rate_rad_s": -0.0174,
+            "forward_speed_error_m_s": -0.0347,
+            "yaw_rate_error_rad_s": -0.0174
+          }
+        },
+        {
+          "friction": 0.15,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              0.2592,
+              -2.5832,
+              0.7483
+            ],
+            "min_base_height_m": 0.7364,
+            "mean_base_height_m": 0.7542,
+            "second_half_forward_speed_m_s": 0.3474,
+            "second_half_lateral_speed_m_s": -0.1792,
+            "second_half_yaw_rate_rad_s": -0.1519,
+            "forward_speed_error_m_s": -0.1526,
+            "yaw_rate_error_rad_s": -0.1519
+          }
+        },
+        {
+          "friction": 0.1,
+          "summary": {
+            "fell": true,
+            "fall_time_s": 7.94,
+            "final_base_position_m": [
+              2.0877,
+              -0.5224,
+              0.1292
+            ],
+            "min_base_height_m": 0.0621,
+            "mean_base_height_m": 0.6368,
+            "second_half_forward_speed_m_s": 0.232,
+            "second_half_lateral_speed_m_s": -0.0606,
+            "second_half_yaw_rate_rad_s": -0.2469,
+            "forward_speed_error_m_s": -0.268,
+            "yaw_rate_error_rad_s": -0.2469
+          }
+        }
+      ]
+    },
+    {
+      "label": "MuJoCo, no self-collision",
+      "engine": "mujoco 3.9.0",
+      "self_collision": false,
+      "half_fall_force_n": {
+        "forward": 570.0,
+        "backward": 650.0,
+        "left": 450.0,
+        "right": 400.0
+      },
+      "fall_share": {
+        "forward": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.25,
+          0.875,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "backward": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.125,
+          0.25,
+          0.375,
+          0.5,
+          0.75,
+          0.75,
+          0.875,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "left": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.125,
+          0.375,
+          0.5,
+          0.5,
+          0.75,
+          0.75,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ],
+        "right": [
+          0.0,
+          0.0,
+          0.0,
+          0.0,
+          0.125,
+          0.25,
+          0.25,
+          0.5,
+          0.375,
+          0.5,
+          0.75,
+          0.875,
+          0.875,
+          0.875,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0,
+          1.0
+        ]
+      },
+      "friction": [
+        {
+          "friction": 1.0,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.586,
+              -0.3896,
+              0.7677
+            ],
+            "min_base_height_m": 0.7626,
+            "mean_base_height_m": 0.7702,
+            "second_half_forward_speed_m_s": 0.4763,
+            "second_half_lateral_speed_m_s": -0.0014,
+            "second_half_yaw_rate_rad_s": -0.0174,
+            "forward_speed_error_m_s": -0.0237,
+            "yaw_rate_error_rad_s": -0.0174
+          }
+        },
+        {
+          "friction": 0.8,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.5879,
+              -0.2969,
+              0.7677
+            ],
+            "min_base_height_m": 0.7627,
+            "mean_base_height_m": 0.7703,
+            "second_half_forward_speed_m_s": 0.4755,
+            "second_half_lateral_speed_m_s": 0.0024,
+            "second_half_yaw_rate_rad_s": -0.0138,
+            "forward_speed_error_m_s": -0.0245,
+            "yaw_rate_error_rad_s": -0.0138
+          }
+        },
+        {
+          "friction": 0.6,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.57,
+              -0.2275,
+              0.7681
+            ],
+            "min_base_height_m": 0.7625,
+            "mean_base_height_m": 0.7705,
+            "second_half_forward_speed_m_s": 0.4728,
+            "second_half_lateral_speed_m_s": 0.0026,
+            "second_half_yaw_rate_rad_s": -0.0103,
+            "forward_speed_error_m_s": -0.0272,
+            "yaw_rate_error_rad_s": -0.0103
+          }
+        },
+        {
+          "friction": 0.5,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.5457,
+              -0.1966,
+              0.768
+            ],
+            "min_base_height_m": 0.7625,
+            "mean_base_height_m": 0.7705,
+            "second_half_forward_speed_m_s": 0.4697,
+            "second_half_lateral_speed_m_s": 0.003,
+            "second_half_yaw_rate_rad_s": -0.0088,
+            "forward_speed_error_m_s": -0.0303,
+            "yaw_rate_error_rad_s": -0.0088
+          }
+        },
+        {
+          "friction": 0.4,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.5334,
+              -0.196,
+              0.768
+            ],
+            "min_base_height_m": 0.7624,
+            "mean_base_height_m": 0.7706,
+            "second_half_forward_speed_m_s": 0.469,
+            "second_half_lateral_speed_m_s": 0.0015,
+            "second_half_yaw_rate_rad_s": -0.0087,
+            "forward_speed_error_m_s": -0.031,
+            "yaw_rate_error_rad_s": -0.0087
+          }
+        },
+        {
+          "friction": 0.3,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.5355,
+              -0.1683,
+              0.7675
+            ],
+            "min_base_height_m": 0.7621,
+            "mean_base_height_m": 0.7705,
+            "second_half_forward_speed_m_s": 0.4695,
+            "second_half_lateral_speed_m_s": 0.0021,
+            "second_half_yaw_rate_rad_s": -0.0073,
+            "forward_speed_error_m_s": -0.0305,
+            "yaw_rate_error_rad_s": -0.0073
+          }
+        },
+        {
+          "friction": 0.25,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.5402,
+              -0.2674,
+              0.7673
+            ],
+            "min_base_height_m": 0.7611,
+            "mean_base_height_m": 0.7702,
+            "second_half_forward_speed_m_s": 0.4701,
+            "second_half_lateral_speed_m_s": 0.004,
+            "second_half_yaw_rate_rad_s": -0.0098,
+            "forward_speed_error_m_s": -0.0299,
+            "yaw_rate_error_rad_s": -0.0098
+          }
+        },
+        {
+          "friction": 0.2,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              4.4536,
+              -0.5631,
+              0.765
+            ],
+            "min_base_height_m": 0.7596,
+            "mean_base_height_m": 0.7699,
+            "second_half_forward_speed_m_s": 0.4653,
+            "second_half_lateral_speed_m_s": 0.0026,
+            "second_half_yaw_rate_rad_s": -0.0174,
+            "forward_speed_error_m_s": -0.0347,
+            "yaw_rate_error_rad_s": -0.0174
+          }
+        },
+        {
+          "friction": 0.15,
+          "summary": {
+            "fell": false,
+            "fall_time_s": null,
+            "final_base_position_m": [
+              0.2592,
+              -2.5832,
+              0.7483
+            ],
+            "min_base_height_m": 0.7364,
+            "mean_base_height_m": 0.7542,
+            "second_half_forward_speed_m_s": 0.3474,
+            "second_half_lateral_speed_m_s": -0.1792,
+            "second_half_yaw_rate_rad_s": -0.1519,
+            "forward_speed_error_m_s": -0.1526,
+            "yaw_rate_error_rad_s": -0.1519
+          }
+        },
+        {
+          "friction": 0.1,
+          "summary": {
+            "fell": true,
+            "fall_time_s": 7.9,
+            "final_base_position_m": [
+              2.3493,
+              -0.5255,
+              0.0882
+            ],
+            "min_base_height_m": 0.0882,
+            "mean_base_height_m": 0.6382,
+            "second_half_forward_speed_m_s": 0.2334,
+            "second_half_lateral_speed_m_s": -0.0803,
+            "second_half_yaw_rate_rad_s": -0.1742,
+            "forward_speed_error_m_s": -0.2666,
+            "yaw_rate_error_rad_s": -0.1742
+          }
+        }
+      ]
+    }
+  ],
+  "comparisons": [
+    {
+      "rne": "RNE, self-collision",
+      "mujoco": "MuJoCo, self-collision",
+      "push_agreement": 0.95625,
+      "push_disagreements": {
+        "only_first_fell": 24,
+        "only_second_fell": 4,
+        "only_second_fell_with_self_contact": 4,
+        "self_contact_pairs": {
+          "left_knee_link / right_knee_link": 4,
+          "left_hip_yaw_link / right_hip_yaw_link": 2,
+          "left_hip_yaw_link / right_knee_link": 1,
+          "left_ankle_roll_link / right_ankle_pitch_link": 1,
+          "left_knee_link / right_ankle_roll_link": 1
+        }
+      },
+      "fall_force_shift_levels": {
+        "forward": -1.125,
+        "backward": -0.125,
+        "left": -0.75,
+        "right": 0.25
+      },
+      "friction": [
+        {
+          "friction": 1.0,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4636,
+          "mujoco_forward_speed_m_s": 0.4763
+        },
+        {
+          "friction": 0.8,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4631,
+          "mujoco_forward_speed_m_s": 0.4755
+        },
+        {
+          "friction": 0.6,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4624,
+          "mujoco_forward_speed_m_s": 0.4728
+        },
+        {
+          "friction": 0.5,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4621,
+          "mujoco_forward_speed_m_s": 0.4697
+        },
+        {
+          "friction": 0.4,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4618,
+          "mujoco_forward_speed_m_s": 0.469
+        },
+        {
+          "friction": 0.3,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4619,
+          "mujoco_forward_speed_m_s": 0.4695
+        },
+        {
+          "friction": 0.25,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4614,
+          "mujoco_forward_speed_m_s": 0.4701
+        },
+        {
+          "friction": 0.2,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4577,
+          "mujoco_forward_speed_m_s": 0.4653
+        },
+        {
+          "friction": 0.15,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4181,
+          "mujoco_forward_speed_m_s": 0.3474
+        },
+        {
+          "friction": 0.1,
+          "rne_fell": true,
+          "mujoco_fell": true,
+          "rne_forward_speed_m_s": 0.1041,
+          "mujoco_forward_speed_m_s": 0.232
+        }
+      ]
+    },
+    {
+      "rne": "RNE, self-collision",
+      "mujoco": "MuJoCo, no self-collision",
+      "push_agreement": 0.915625,
+      "push_disagreements": {
+        "only_first_fell": 53,
+        "only_second_fell": 1,
+        "only_second_fell_with_self_contact": 0,
+        "self_contact_pairs": {}
+      },
+      "fall_force_shift_levels": {
+        "forward": -2.125,
+        "backward": -0.375,
+        "left": -1.25,
+        "right": -2.0
+      },
+      "friction": [
+        {
+          "friction": 1.0,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4636,
+          "mujoco_forward_speed_m_s": 0.4763
+        },
+        {
+          "friction": 0.8,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4631,
+          "mujoco_forward_speed_m_s": 0.4755
+        },
+        {
+          "friction": 0.6,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4624,
+          "mujoco_forward_speed_m_s": 0.4728
+        },
+        {
+          "friction": 0.5,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4621,
+          "mujoco_forward_speed_m_s": 0.4697
+        },
+        {
+          "friction": 0.4,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4618,
+          "mujoco_forward_speed_m_s": 0.469
+        },
+        {
+          "friction": 0.3,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4619,
+          "mujoco_forward_speed_m_s": 0.4695
+        },
+        {
+          "friction": 0.25,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4614,
+          "mujoco_forward_speed_m_s": 0.4701
+        },
+        {
+          "friction": 0.2,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4577,
+          "mujoco_forward_speed_m_s": 0.4653
+        },
+        {
+          "friction": 0.15,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4181,
+          "mujoco_forward_speed_m_s": 0.3474
+        },
+        {
+          "friction": 0.1,
+          "rne_fell": true,
+          "mujoco_fell": true,
+          "rne_forward_speed_m_s": 0.1041,
+          "mujoco_forward_speed_m_s": 0.2334
+        }
+      ]
+    },
+    {
+      "rne": "RNE, no self-collision",
+      "mujoco": "MuJoCo, self-collision",
+      "push_agreement": 0.9453125,
+      "push_disagreements": {
+        "only_first_fell": 4,
+        "only_second_fell": 31,
+        "only_second_fell_with_self_contact": 30,
+        "self_contact_pairs": {
+          "left_knee_link / right_knee_link": 28,
+          "left_ankle_roll_link / right_knee_link": 14,
+          "left_hip_yaw_link / right_knee_link": 9,
+          "left_ankle_roll_link / right_ankle_pitch_link": 8,
+          "left_hip_yaw_link / right_hip_yaw_link": 7,
+          "left_ankle_roll_link / right_ankle_roll_link": 6,
+          "left_ankle_pitch_link / right_knee_link": 5,
+          "left_knee_link / right_ankle_roll_link": 4,
+          "left_knee_link / right_ankle_pitch_link": 3,
+          "left_knee_link / right_hip_yaw_link": 2,
+          "left_ankle_pitch_link / right_ankle_roll_link": 1
+        }
+      },
+      "fall_force_shift_levels": {
+        "forward": -0.25,
+        "backward": 0.75,
+        "left": 0.25,
+        "right": 2.375
+      },
+      "friction": [
+        {
+          "friction": 1.0,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4637,
+          "mujoco_forward_speed_m_s": 0.4763
+        },
+        {
+          "friction": 0.8,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4631,
+          "mujoco_forward_speed_m_s": 0.4755
+        },
+        {
+          "friction": 0.6,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4623,
+          "mujoco_forward_speed_m_s": 0.4728
+        },
+        {
+          "friction": 0.5,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4622,
+          "mujoco_forward_speed_m_s": 0.4697
+        },
+        {
+          "friction": 0.4,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4618,
+          "mujoco_forward_speed_m_s": 0.469
+        },
+        {
+          "friction": 0.3,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4616,
+          "mujoco_forward_speed_m_s": 0.4695
+        },
+        {
+          "friction": 0.25,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4614,
+          "mujoco_forward_speed_m_s": 0.4701
+        },
+        {
+          "friction": 0.2,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4577,
+          "mujoco_forward_speed_m_s": 0.4653
+        },
+        {
+          "friction": 0.15,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4182,
+          "mujoco_forward_speed_m_s": 0.3474
+        },
+        {
+          "friction": 0.1,
+          "rne_fell": true,
+          "mujoco_fell": true,
+          "rne_forward_speed_m_s": -0.0586,
+          "mujoco_forward_speed_m_s": 0.232
+        }
+      ]
+    },
+    {
+      "rne": "RNE, no self-collision",
+      "mujoco": "MuJoCo, no self-collision",
+      "push_agreement": 0.9484375,
+      "push_disagreements": {
+        "only_first_fell": 19,
+        "only_second_fell": 14,
+        "only_second_fell_with_self_contact": 0,
+        "self_contact_pairs": {}
+      },
+      "fall_force_shift_levels": {
+        "forward": -1.25,
+        "backward": 0.5,
+        "left": -0.25,
+        "right": 0.125
+      },
+      "friction": [
+        {
+          "friction": 1.0,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4637,
+          "mujoco_forward_speed_m_s": 0.4763
+        },
+        {
+          "friction": 0.8,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4631,
+          "mujoco_forward_speed_m_s": 0.4755
+        },
+        {
+          "friction": 0.6,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4623,
+          "mujoco_forward_speed_m_s": 0.4728
+        },
+        {
+          "friction": 0.5,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4622,
+          "mujoco_forward_speed_m_s": 0.4697
+        },
+        {
+          "friction": 0.4,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4618,
+          "mujoco_forward_speed_m_s": 0.469
+        },
+        {
+          "friction": 0.3,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4616,
+          "mujoco_forward_speed_m_s": 0.4695
+        },
+        {
+          "friction": 0.25,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4614,
+          "mujoco_forward_speed_m_s": 0.4701
+        },
+        {
+          "friction": 0.2,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4577,
+          "mujoco_forward_speed_m_s": 0.4653
+        },
+        {
+          "friction": 0.15,
+          "rne_fell": false,
+          "mujoco_fell": false,
+          "rne_forward_speed_m_s": 0.4182,
+          "mujoco_forward_speed_m_s": 0.3474
+        },
+        {
+          "friction": 0.1,
+          "rne_fell": true,
+          "mujoco_fell": true,
+          "rne_forward_speed_m_s": -0.0586,
+          "mujoco_forward_speed_m_s": 0.2334
+        }
+      ]
+    }
+  ],
+  "self_collision_effects": [
+    {
+      "without": "RNE, no self-collision",
+      "with": "RNE, self-collision",
+      "only_without_fell": 1,
+      "only_with_fell": 48
+    },
+    {
+      "without": "MuJoCo, no self-collision",
+      "with": "MuJoCo, self-collision",
+      "only_without_fell": 0,
+      "only_with_fell": 32,
+      "only_with_fell_with_self_contact": 32,
+      "self_contact_pairs": {
+        "left_knee_link / right_knee_link": 28,
+        "left_ankle_roll_link / right_knee_link": 16,
+        "left_hip_yaw_link / right_hip_yaw_link": 15,
+        "left_ankle_roll_link / right_ankle_pitch_link": 12,
+        "left_hip_yaw_link / right_knee_link": 10,
+        "left_knee_link / right_ankle_roll_link": 8,
+        "left_ankle_pitch_link / right_knee_link": 6,
+        "left_ankle_roll_link / right_ankle_roll_link": 6,
+        "left_knee_link / right_hip_yaw_link": 4,
+        "left_knee_link / right_ankle_pitch_link": 3,
+        "left_ankle_pitch_link / right_ankle_roll_link": 2
+      }
+    }
+  ]
+}
