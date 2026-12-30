@@ -66,7 +66,8 @@ const CAREFUL_STEP_M: f32 = 0.06;
 const CAREFUL_M_S: f64 = 0.4;
 /// Where walls stand in fewer than this share of all directions, it goes by the ground instead.
 const WALLED: f64 = 0.25;
-/// It takes so many in a row to be out in the open: as it falls over in a room, it hardly sees the walls either.
+/// It takes so many in a row to be elsewhere than where it started, in the open or between walls: as it
+/// falls over in a room, it hardly sees the walls either, and the sides of a gully look like some.
 const OPEN_LOOKS: u32 = 10;
 /// Steepest slope it takes in the open (rise over run), from which slope on it rather goes elsewhere,
 /// and what the steepest costs, of 253. The slope is that over so many cells each way.
@@ -114,6 +115,9 @@ const NO_WAY_S: f64 = 4.0;
 /// Before, it forgets the map beyond this many metres, once, and looks again.
 const FORGET_AFTER_S: f64 = 1.5;
 const FORGET_BEYOND_M: f64 = 1.2;
+/// If there is still no way after so long, it takes ground in the open that it has not seen to be a drop
+/// only where it must be one.
+const LAST_WAY_S: f64 = 2.0;
 const STALL_S: f64 = 15.0;
 /// A way longer by this is another one, and gets time of its own, up to so many times.
 const DETOUR_M: f64 = 1.0;
@@ -356,6 +360,8 @@ pub struct Nav {
     plan_in_s: f64,
     no_way_s: f64,
     looked_again: bool,
+    /// Whether it takes only what must be a drop to be one, see [`LAST_WAY_S`].
+    last_way: bool,
     /// Least way left so far, and when that was.
     least: (f64, f64),
     detours: u32,
@@ -381,6 +387,9 @@ pub struct Nav {
     open: bool,
     /// In how many frames in a row there were too few.
     few_walls: u32,
+    /// Whether there were few when it started, and how many looks in a row said otherwise since.
+    started_open: bool,
+    looks_elsewhere: u32,
     /// Points of the last whole frame, in the map's frame.
     shown: Vec<Vec3>,
 }
@@ -409,6 +418,7 @@ impl Nav {
             plan_in_s: 0.0,
             no_way_s: 0.0,
             looked_again: false,
+            last_way: false,
             least: (f64::INFINITY, 0.0),
             detours: 0,
             waited_s: 0.0,
@@ -423,6 +433,8 @@ impl Nav {
             tips: false,
             open: false,
             few_walls: 0,
+            started_open: false,
+            looks_elsewhere: 0,
             shown: Vec::new(),
         }
     }
@@ -440,6 +452,7 @@ impl Nav {
         self.plan_in_s = 0.0;
         self.no_way_s = 0.0;
         self.looked_again = false;
+        self.last_way = false;
         self.least = (f64::INFINITY, self.time_s);
         self.detours = 0;
         self.waited_s = 0.0;
@@ -1033,8 +1046,15 @@ impl Nav {
                 } else {
                     0
                 };
-                let is_first = self.keyframe.is_none();
-                self.open = self.few_walls >= if self.open || is_first { 1 } else { OPEN_LOOKS };
+                if self.keyframe.is_none() {
+                    self.started_open = self.few_walls > 0;
+                }
+                self.looks_elsewhere = if (self.few_walls > 0) == self.started_open {
+                    0
+                } else {
+                    self.looks_elsewhere + 1
+                };
+                self.open = self.started_open != (self.looks_elsewhere >= OPEN_LOOKS);
             }
             let here = self.map_from_odometry().compose(odometry);
             if self.open {
@@ -1350,6 +1370,9 @@ impl Nav {
             (cell.count >= 2).then_some(cell.height_m)
         };
         let cell_m = CELL_M as f32;
+        // Unless it lies deeper than the feet, it may be the floor below a side that they stand at.
+        let feet_m = self.odometry.position_m.z + self.lift_m - STANDING_M;
+        let lies_deep_m = feet_m as f32 - DROP_M;
         for row in DROP_WAY..CELLS[1] - DROP_WAY {
             for column in DROP_WAY..columns - DROP_WAY {
                 let index = row * columns + column;
@@ -1368,7 +1391,10 @@ impl Nav {
                         _ => 0.0,
                     };
                     slopes[index] = rise(1).hypot(rise(columns));
-                } else if cell.count == 0 && cell.over_m != 0.0 {
+                } else if cell.count == 0
+                    && cell.over_m != 0.0
+                    && (!self.last_way || cell.over_m < lies_deep_m)
+                {
                     for (by, length) in [
                         (1, 1.0),
                         (columns, 1.0),
@@ -1434,6 +1460,12 @@ impl Nav {
                         continue;
                     }
                     for k in 1..gap {
+                        // Where rays passed as low as the lower end, the rise is elsewhere.
+                        let over_m = self.cells[from + k * by].over_m;
+                        let is_low = over_m != 0.0 && over_m < from_m.min(to_m) + DROP_M;
+                        if self.last_way && is_low {
+                            continue;
+                        }
                         let between = &mut slopes[from + k * by];
                         *between = between.max(slope.max(f32::MIN_POSITIVE));
                     }
@@ -1537,6 +1569,19 @@ impl Nav {
 
     /// Plans a way to the goal, around what moves too if `around`.
     fn plan(&mut self, goal: Vec3, around: bool) -> Result<Path2d, PlanError> {
+        let has_none = self.looked_again && self.no_way_s >= LAST_WAY_S;
+        let tries_last = self.open && (self.last_way || has_none);
+        self.last_way = false;
+        let found = self.plan_on_map(goal, around);
+        if found.is_ok() || !tries_last {
+            return found;
+        }
+        self.last_way = true;
+        self.plan_on_map(goal, around)
+    }
+
+    /// The same on the map as it takes it now.
+    fn plan_on_map(&mut self, goal: Vec3, around: bool) -> Result<Path2d, PlanError> {
         let steps = self.steps();
         let mut blocked = Self::blocked(&steps);
         let slopes = if self.open {
@@ -2006,5 +2051,60 @@ mod tests {
             !is_done && nav.command[2] > 0.0
         };
         assert!(!turns_back(0.2) && turns_back(3.0));
+    }
+
+    #[test]
+    fn the_floor_of_a_gully_is_a_drop_only_until_there_is_no_other_way() {
+        let go2 = Quadruped::go2().unwrap();
+        let mut nav = Nav::new(
+            &go2,
+            std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
+        );
+        nav.open = true;
+        let feet_m = (nav.odometry.position_m.z - STANDING_M) as f32;
+        let cell = |x: f64| index(Vec3::new(x, 0.0, 0.0)).unwrap();
+        // Half a metre above it a side ends; rays passed low over the floor beside that, not seen.
+        nav.cells[cell(0.5)].height_m = feet_m + 0.5;
+        nav.cells[cell(0.5)].count = 5;
+        nav.cells[cell(0.3)].over_m = feet_m + 0.02;
+        // And beyond another edge, on the level of the feet, they passed far below.
+        nav.cells[cell(-0.5)].height_m = feet_m;
+        nav.cells[cell(-0.5)].count = 5;
+        nav.cells[cell(-0.7)].over_m = feet_m - 0.5;
+        let closed = |nav: &Nav| {
+            let slopes = nav.slopes(&nav.steps());
+            [0.3, -0.7].map(|x| slopes[cell(x)] > STEEPEST)
+        };
+        assert_eq!(closed(&nav), [true, true]);
+        nav.last_way = true;
+        assert_eq!(closed(&nav), [false, true]);
+    }
+
+    #[test]
+    fn out_in_the_open_a_few_looks_at_walls_do_not_make_it_a_room() {
+        let go2 = Quadruped::go2().unwrap();
+        let mut nav = Nav::new(
+            &go2,
+            std::array::from_fn(|joint| [0.0, 0.8, -1.6][joint % 3]),
+        );
+        let around = |height_m: f64| -> Vec<Vec3> {
+            (0..720)
+                .map(|k| 0.5_f64.to_radians() * f64::from(k))
+                .map(|to_rad| Vec3::new(2.0 * to_rad.cos(), 2.0 * to_rad.sin(), height_m))
+                .collect()
+        };
+        let mut look = |height_m| {
+            nav.time_s += 2.0 * KEYFRAME_S;
+            nav.gathered = around(height_m);
+            nav.take_frame();
+            nav.open
+        };
+        let wall_m = 0.5 * (WALL_BAND_M[0] + WALL_BAND_M[1]);
+        assert!(look(0.0));
+        for _ in 1..OPEN_LOOKS {
+            assert!(look(wall_m));
+        }
+        assert!(!look(wall_m));
+        assert!(look(0.0));
     }
 }
