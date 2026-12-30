@@ -272,7 +272,6 @@ const fn search(way_m: f64, ways: usize, turn_rad: f64, turns: usize) -> ScanMat
         angular_samples: turns,
         min_valid_beams: 10,
         coarse_downsample_factor: 1,
-        interpolate: false,
     }
 }
 

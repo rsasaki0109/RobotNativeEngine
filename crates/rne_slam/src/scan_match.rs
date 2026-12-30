@@ -42,11 +42,6 @@ pub struct ScanMatchConfig {
     pub min_valid_beams: usize,
     /// Max-pooling factor for the coarse first search level; one disables it.
     pub coarse_downsample_factor: usize,
-    /// Score beams between cell centres instead of by the cell they fall in.
-    /// Poses less than a cell apart then score apart, so the error stays about
-    /// the same from one to the next, at a higher cost.
-    #[serde(default)]
-    pub interpolate: bool,
 }
 
 impl Default for ScanMatchConfig {
@@ -59,7 +54,6 @@ impl Default for ScanMatchConfig {
             angular_samples: 5,
             min_valid_beams: 10,
             coarse_downsample_factor: 1,
-            interpolate: false,
         }
     }
 }
@@ -79,12 +73,25 @@ pub struct ScanMatchResult {
 #[derive(Clone, Copy, Debug)]
 pub struct ScanMatcher {
     config: ScanMatchConfig,
+    interpolate: bool,
 }
 
 impl ScanMatcher {
     /// Creates a matcher with the given configuration.
     pub fn new(config: ScanMatchConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            interpolate: false,
+        }
+    }
+
+    /// Scores beams between cell centres instead of by the cell they fall in.
+    /// Poses less than a cell apart then score apart, so the error stays about
+    /// the same from one to the next, at a higher cost.
+    #[must_use]
+    pub fn interpolated(mut self) -> Self {
+        self.interpolate = true;
+        self
     }
 
     /// The matcher configuration.
@@ -138,7 +145,7 @@ impl ScanMatcher {
                     for k in 0..config.angular_samples {
                         let dtheta = -window_angular + k as f64 * angular_step;
                         let candidate = best_pose.compose(Pose2d::new(dx, dy, dtheta));
-                        let score = if config.interpolate {
+                        let score = if self.interpolate {
                             score_pose_by(points_sensor, sensor_from_base, candidate, |point| {
                                 eval_field
                                     .world_to_grid(point)
@@ -425,11 +432,13 @@ mod tests {
         let grid = room_grid();
         let field = LikelihoodField::from_occupancy(&grid, &LikelihoodConfig::default()).unwrap();
         let spread_m = |interpolate: bool| {
-            let matcher = ScanMatcher::new(ScanMatchConfig {
+            let mut matcher = ScanMatcher::new(ScanMatchConfig {
                 levels: 5,
-                interpolate,
                 ..ScanMatchConfig::default()
             });
+            if interpolate {
+                matcher = matcher.interpolated();
+            }
             let errors: Vec<f64> = (0..10)
                 .map(|i| {
                     let truth = Pose2d::new(0.4 + 0.005 * f64::from(i), -0.3, 0.0);

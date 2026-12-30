@@ -286,7 +286,8 @@ impl Nav {
             pattern: LivoxMid360Pattern::new(),
             frame_index: 0,
             frame_start_pose,
-            slam: Slam2d::new(grid, slam_config()),
+            // By the cell alone, a slightly different gait doubled the error.
+            slam: Slam2d::new(grid, slam_config()).interpolating_scores(),
             odom: start,
             odom_at_frame_start: start,
             slam_pose: start,
@@ -1003,8 +1004,6 @@ fn slam_config() -> SlamConfig {
     config.matcher.linear_samples = 7;
     config.matcher.angular_samples = 7;
     config.matcher.levels = 4;
-    // By the cell alone, a slightly different gait doubled the error.
-    config.matcher.interpolate = true;
     config
 }
 
