@@ -67,10 +67,17 @@ impl Plant {
     ///
     /// When the scene does not load or a joint cannot be driven by torque.
     pub fn load(scene: &Path) -> Self {
+        Self::load_at(scene, CONTROL_HZ)
+    }
+
+    /// The same with this many steps in a second. Forces that are put on links
+    /// last for one physics step: to renew them in each, step this at
+    /// `PHYSICS_STEPS` times the control rate with [`Self::step_parts`].
+    pub fn load_at(scene: &Path, hz: f64) -> Self {
         let mut sim = UrdfSceneSim::from_scene_path_with_solver_iterations_and_fixed_delta(
             scene,
             SOLVER_ITERATIONS,
-            SimDuration::from_ticks((1.0e9 / CONTROL_HZ) as u64),
+            SimDuration::from_ticks((1.0e9 / hz) as u64),
         )
         .expect("load the scene");
         // Hard ground: the soles sink a millimeter, not a centimeter.
@@ -124,6 +131,11 @@ impl Plant {
 
     /// Holds these torques, a list for each robot, for one control step.
     pub fn step(&mut self, torque_nm: &[Vec<f64>]) {
+        self.step_parts(torque_nm, PHYSICS_STEPS);
+    }
+
+    /// The same for one step of the rate it was loaded at, in so many parts.
+    pub fn step_parts(&mut self, torque_nm: &[Vec<f64>], parts: usize) {
         let targets: Vec<UrdfJointEffortTarget<'_>> = self
             .bodies
             .iter()
@@ -135,7 +147,7 @@ impl Plant {
             })
             .collect();
         self.sim
-            .step_joint_effort_actuation_targets_substeps(&targets, PHYSICS_STEPS)
+            .step_joint_effort_actuation_targets_substeps(&targets, parts)
             .expect("physics step");
     }
 }

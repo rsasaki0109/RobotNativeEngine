@@ -13,13 +13,15 @@ const NEAR_M: f64 = 4.0;
 /// Standard deviation of a height measured below the LiDAR, and what each metre away adds.
 const SIGMA_M: [f64; 2] = [0.01, 0.015];
 /// A point further off the known ground than this belongs to something else, and what each unit of
-/// the ground's rise there adds, in metres.
-const OFF_M: [f64; 2] = [0.05, 0.05];
-/// Steeper ground, as the side of a tree, looks different from every place.
-const STEEPEST: f64 = 1.5;
+/// the ground's rise there adds, in metres: beside a step a little aside is much higher.
+const OFF_M: [f64; 2] = [0.05, 0.2];
+/// Steeper ground, as the side of a tree, looks different from every place. The side of a step too
+/// high for it is not: that tells it that it does not get on.
+const STEEPEST: f64 = 3.0;
 /// How strongly the lean is held to the IMU's, the place and the heading to the odometry's from one
-/// frame to the next, against one point below the LiDAR.
-const HOLD: [f64; 3] = [20.0, 25.0, 30.0];
+/// frame to the next, against one point below the LiDAR. Held up by a step its feet slip, and the
+/// odometry goes on: then the ground has to outweigh it.
+const HOLD: [f64; 3] = [20.0, 8.0, 30.0];
 const ROUNDS: usize = 2;
 
 /// The known ground at a place: its height, and its rise along x and y.

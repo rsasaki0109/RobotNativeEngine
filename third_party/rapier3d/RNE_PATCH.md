@@ -277,3 +277,13 @@ and kept it resting. RNE's
 `resting_contact_forces_equal_the_supported_weight_at_any_solver_iteration_count`
 checks that resting contacts report the supported weight within 1% at 1, 4
 and 16 iterations, through ground and between two stacked bodies.
+
+## Welds whose first body is not a multibody link
+
+`JointGenericTwoBodyConstraintBuilder::generate` makes the constraint of an
+impulse joint between a multibody link and another body. Where the first body is
+the ordinary one, upstream took its solver index from the second body, so the
+joint read and wrote the velocity of the wrong body, and a robot's foot welded to
+a free board blew up. The index is now the first body's own. Joints whose first
+body is the link, or that join two links, are unchanged. RNE's
+`weld_on_an_articulated_link_carries_a_free_body` covers it.

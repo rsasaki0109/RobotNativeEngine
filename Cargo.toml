@@ -146,6 +146,7 @@ members = [
   "examples/174_g1_ball",
   "examples/175_g1_shoved",
   "examples/176_g1_rough_ground",
+  "examples/177_g1_snowboard",
   "examples/79_tsukuba_full_run",
   "examples/80_ssl_adapter_smoke",
   "examples/81_g1_head_splat_background",
