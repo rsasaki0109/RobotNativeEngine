@@ -469,6 +469,7 @@ fn render_panel(
     scene.items.retain(|item| {
         !matches!(item.shape, VisualShape::Box { size_m } if size_m.x > 5.0 && size_m.z > 5.0)
     });
+    let robot_items = scene.items.len();
     append_realistic_test_bay(
         &mut scene,
         walker.capture_start_xz_m[0],
@@ -477,6 +478,12 @@ fn render_panel(
         floor_normal_texture,
         floor_roughness_texture,
     );
+    // The camera stands on the -Z side: turn the bay round so that its long
+    // wall is behind the robot and not between the two.
+    for item in &mut scene.items[robot_items..] {
+        let z = &mut item.transform.translation.z;
+        *z = 2.0 * walker.capture_start_xz_m[1] - *z;
+    }
     for position in &walker.trail_m {
         scene.items.push(RenderSceneItem {
             transform: Transform3 {
