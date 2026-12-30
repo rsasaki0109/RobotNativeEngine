@@ -12,7 +12,6 @@
 //! speeds and moments and counts who stays up. `--film` writes frames of the
 //! smoke run to `target/g1-shoved` and `--gif` the demo GIF.
 
-mod strider;
 mod walk_on;
 
 use g1_parkour::stage::render_film;

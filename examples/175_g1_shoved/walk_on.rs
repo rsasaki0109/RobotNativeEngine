@@ -1,11 +1,11 @@
 //! The walk under fire: a straight line of footsteps, balls thrown at the
 //! robot, and steps put elsewhere to stay up.
 
-use crate::strider::Strider;
 use g1_parkour::plant::{upright, Plant, CONTROL_HZ};
 use g1_parkour::stage::{objects_toml, tiles, Block, Look, Moment, Recorder};
 use g1_parkour::vault::{add_contact_shapes, Guard, GUARDS};
 use g1_parkour::walk::{self, soles, Foothold, FEET, GRAVITY_M_S2};
+use g1_shoved::strider::Strider;
 use rne_ecs::{Entity, Name};
 use rne_math::{Quat, Transform3, Vec3};
 use rne_physics::{RigidBody, RigidBodyType};

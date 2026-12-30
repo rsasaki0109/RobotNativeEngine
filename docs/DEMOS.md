@@ -335,6 +335,32 @@ thighs and shins feel it, and the legs do not feel each other. The robot reads
 its own state from the simulator, and some motors reach their limits.
 [source](../examples/175_g1_shoved/main.rs)*
 
+![A Unitree G1 walks over bumpy ground with a ramp: first it takes the ground for a floor and falls on the ramp, then it feels the ground with its soles and walks up, over the flat top and down again](media/showcase-g1-rough-ground.gif)
+
+*The same step-by-step walk on ground that the robot is not told about: bumps up to
+2 cm up or down, a ramp of 10 % up, a flat top and a ramp down. A robot that takes
+it for a floor falls on the ramp. The other one feels the height and the slope with
+the feet that stand, and leads its body and the next foot along them. It pushes only
+on the corners of a sole that have touched, lets a foot sink on when the ground is
+lower than expected, and leaves on its toes when a leg gets nearly straight.*
+
+| Bumps, up or down | Ramps | Takes it for a floor | Feels the ground |
+|---|---|---|---|
+| 1 cm | none | 7 of 8 | |
+| 2 cm | 10 % | 0 of 8 | 8 of 8 |
+| 3 cm | none | | 4 of 8 |
+| 4 cm | none | | 4 of 8 |
+| 3 cm | 15 % | | 2 of 8 |
+| 2 cm | 20 % | | 1 of 8 |
+
+*Who gets to the end of 11.3 m, on eight grounds from seeds that nothing was tuned
+on (`--sweep`); the film shows the first of them. Beyond 2 cm and 10 % the walk is
+not reliable; on ramps most falls come on the way down or at its foot. The bumps are smooth, with no
+edges or loose ground, and nothing slips (friction 1). The robot has no camera; it reads its
+own state and the contacts of its soles from the simulator, without noise, and some
+motors reach their limits.
+[source](../examples/176_g1_rough_ground/main.rs)*
+
 The searched torque overlays walk much worse. Example 68 holds the v0.3
 sustained envelope upright for 3000 ticks / 50 s, turning the commanded way the
 whole time (+1.6 / −2.2 rad) without holding its heading target, but **that walk
