@@ -7,13 +7,10 @@ license.workspace = true
 publish = false
 
 [dependencies]
-image = "0.25"
-png = { workspace = true }
-rne_ai = { workspace = true }
+g1_parkour = { path = "../167_g1_parkour", version = "0.4.4" }
 rne_math = { workspace = true }
-rne_render = { workspace = true }
-rne_render_wgpu = { workspace = true, features = ["viewer"] }
 
 [[example]]
 name = "92_g1_sustained_walk_gif"
 path = "main.rs"
+test = true

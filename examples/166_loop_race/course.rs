@@ -71,6 +71,16 @@ impl Sample {
     }
 }
 
+/// A point in space against the road.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Located {
+    pub(crate) s_m: f64,
+    pub(crate) offset_m: f64,
+    /// Along the road's normal.
+    pub(crate) height_m: f64,
+    pub(crate) sample: Sample,
+}
+
 /// A named stretch of the course.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Section {
@@ -252,7 +262,7 @@ impl Course {
             frames: vec![start],
             sections: Vec::new(),
         };
-        road.straight(120.0);
+        road.straight(260.0);
         road.helix("loop", 156.0, 9.5 * deg, 0.36);
         road.straight(40.0);
         road.bend(40.0, 0.0, 0.0, 16.0 * deg);
@@ -300,6 +310,28 @@ impl Course {
             pitch: mix(a.pitch, b.pitch),
             twist_rate: mix(a.twist_rate, b.twist_rate),
             yaw_rate: mix(a.yaw_rate, b.yaw_rate),
+        }
+    }
+
+    /// The place on the road square under or over a point, near `near_m`.
+    pub(crate) fn locate(&self, point: Vec3, near_m: f64) -> Located {
+        let mut s_m = near_m;
+        let mut round = 0;
+        loop {
+            let sample = self.at(s_m);
+            let from = point - sample.position;
+            let (offset_m, height_m) = (from.dot(sample.right), from.dot(sample.normal));
+            round += 1;
+            if round == 4 {
+                return Located {
+                    s_m,
+                    offset_m,
+                    height_m,
+                    sample,
+                };
+            }
+            let per_meter = 1.0 + offset_m * sample.yaw - height_m * sample.pitch;
+            s_m += (from.dot(sample.forward) / per_meter.max(0.2)).clamp(-5.0, 5.0);
         }
     }
 

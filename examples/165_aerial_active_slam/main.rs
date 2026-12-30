@@ -26,7 +26,7 @@
 //! for every metre there (the apartment's default, with 15); the city's
 //! default is the voxels over the metres there plus 12
 //! ([`scale::ViewScore`]). `--revisit-after M` flies back to an earlier view every
-//! M metres for visloc-rs to close a loop (200 over the city, off in the
+//! M metres for visloc-rs to close a loop (330 over the city, off in the
 //! apartment). `--movers` puts cars and people on the city's roads
 //! ([`movers`]). `--drones N` flies N drones over the city on one shared
 //! map, each from its own pad; with `--meet` (and `--visloc`) a revisit
@@ -206,6 +206,10 @@ const SNAPSHOT_TURN_RAD: f64 = 0.35;
 /// A match placing the drone further than this from its estimate is
 /// taken for a false one (m).
 const MEET_GATE_M: f64 = 4.0;
+/// The same for a match no frame next to it could check. In 17 full flights
+/// 55 such matches were true and within 0.93 m of the estimate; the one bad
+/// one lay 3.8 m off and took the drone's estimate along.
+const MEET_UNCHECKED_GATE_M: f64 = 1.5;
 /// A meeting is checked against the other drone's frame next to the one
 /// matched (kept within `MEET_CHECK_M` and facing within
 /// `MEET_CHECK_RAD` of it): the two matches, each placing this drone by
@@ -1442,6 +1446,16 @@ fn frame_to_meet(
         .map(|(j, s, drift, tries, _)| (j, s.clone(), drift, tries))
 }
 
+/// How far (m) from the drone's estimate a match may place it: less if no
+/// other frame `checked` it.
+fn gate_m(checked: bool) -> f64 {
+    if checked {
+        MEET_GATE_M
+    } else {
+        MEET_UNCHECKED_GATE_M
+    }
+}
+
 /// Drone `i` looks for a frame another drone kept from about where its
 /// estimate is, facing about the same way, and matches its newest camera
 /// image to it. A match places each drone by the other's estimate: drone
@@ -1507,10 +1521,9 @@ fn meet(drones: &mut [Drone], i: usize, m: &Mission) {
             return;
         }
     }
-    drones[i]
-        .rig
-        .log_match(j, snapshot.t, &found, off <= MEET_GATE_M);
-    if off > MEET_GATE_M {
+    let believed = off <= gate_m(checked.is_some());
+    drones[i].rig.log_match(j, snapshot.t, &found, believed);
+    if !believed {
         println!(
             "{tag}{time_s:5.1}s match to drone {}'s frame dropped: {} inliers, {off:.1} m from the estimate",
             j + 1,
@@ -1920,6 +1933,15 @@ mod tests {
         let near = frames_next_to(&frames, &frames[0].0, &camera);
         // Not itself, not the one turned away or far off, and only two.
         assert_eq!(near.iter().map(|s| s.t).collect::<Vec<_>>(), [4, 6]);
+    }
+
+    #[test]
+    fn a_match_nothing_checked_is_believed_only_near_the_estimate() {
+        // Met in full flights: a true match after much drift (checked), the
+        // farthest true one nothing checked, and a bad one.
+        assert!(1.61 <= gate_m(true));
+        assert!(0.93 <= gate_m(false));
+        assert!(3.82 > gate_m(false));
     }
 
     #[test]

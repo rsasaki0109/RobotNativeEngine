@@ -156,42 +156,44 @@ here in Node, against about 25 to 30 times on the other courses.
 ### Without walls
 
 On the field there is next to nothing at the height of the walls it matches in the house. When it sees walls in fewer than a quarter
-of the directions, it goes by the ground instead (`sim/src/ground.rs`):
+of the directions, it goes by the ground instead (`sim/src/ground.rs`). It goes over to the other than it started with only after ten looks in a row, and back at once: down in a gully, or as it falls over, it may take one for the other.
 
 - **Where it is:** each frame of points is laid on the map of heights it has made so far, which tells the position wherever the ground
-  is not flat. The fit moves only a part of the way each time and is held to the odometry. While the robot stands, the gyro's
-  bias is measured, and then taken off all its readings, also while the robot falls and lies.
+  is not flat. The fit moves only a part of the way each time and is held to the odometry. The gyro's bias
+  shows at the feet: while two or more stand, they stay where they are to each other. If they seem to turn, that is the bias, and it is taken off.
 - **The way:** slopes of more than 23° are closed to it, steep ones cost more, and so do edges behind which the ground is not seen. So it looks
-  for the gentle ways. On slopes it goes at most 0.5 m/s.
+  for the gentle ways. On slopes it goes at most 0.5 m/s. In a gully the unseen floor below its sides looks like such an edge too. So if there is no
+  other way, only ground that lies deeper than its feet, or across which no ray passed low, stays closed.
 
 From the start to beyond the bank and the gully, 32 seeds each:
 
 | Gentle ways | Arrived within 50 cm without a fall, 0.5 · 1 m/s | Mean time | Mean error of its position |
 | --- | --- | --- | --- |
-| 8° | 32/32 · 32/32 | 40 · 33 s | 5 cm |
-| 14° | 32/32 · 30/32 | 47 · 44 s | 5 cm |
-| 20° | 31/32 · 31/32 | 55 · 51 s | 5 cm |
-
-In one of the four runs that failed it fell, in the other three it stopped 53 to 62 cm from the goal.
+| 8° | 32/32 · 32/32 | 40 · 33 s | 6 cm |
+| 14° | 32/32 · 32/32 | 47 · 44 s | 6 cm |
+| 20° | 32/32 · 32/32 | 55 · 51 s | 6 cm |
 
 On the spot it does not turn beside a thing or an edge, where it would trip. If something within 60 cm stands higher than 12 cm, it first steps away from it.
 The LiDAR does not see an edge so near. But there the body leans to where the ground lies deep, so it steps back the other way.
 
-After a fall it walks down first if the ground leans more than 11 degrees, turns back to where it was heading, and searches the
-place at which the ground, and the sides of rocks, trees and the hedge, fit its map. How it turned the gyro knows to a degree or two, and
+While it falls, slides and rolls, its legs tell nothing. It adds up what the IMU feels instead, and whenever it lies still for 0.1 s, it knows that its speed is none
+and takes back what had added up wrongly. So it knows where it slid to about 15 cm, and searches only as far as it may be off.
+
+After a fall it walks down first if the ground leans more than 11 degrees. If it may be off by more than 50 cm, it also turns back to where it was heading;
+otherwise it walks on at once, for turning on uneven ground it falls easily. It searches the place at which the ground, and the sides of rocks, trees and the hedge, fit its map. How it turned the gyro knows to a degree or two, and
 the search hardly touches that: a heading 5° off costs 90 cm over the next 10 m. Where it slid to ground it never saw, there is little to go by. So
-it keeps the map from before the fall, and looks every three seconds, up to eight times, whether what it has seen since fits better elsewhere on it.
+it keeps the map from before the fall, and looks every three seconds whether what it has seen since fits better elsewhere on it, until it was right three times or has looked eight times at ground it knows.
 
 This is harder than with walls. Sent there and back and pushed over twice on the way, 128 seeds for each of the three gentle ways:
 
 | Of 384 runs | |
 | --- | --- |
-| Both places within 50 cm | 310 |
-| Both places reached by its own reckoning | 338 |
-| Falls without a push | 46 |
-| Distance from the place on arrival, mean · worst | 24 cm · 2.8 m |
+| Both places within 50 cm | 328 |
+| Both places reached by its own reckoning | 350 |
+| Falls without a push | 41 |
+| Distance from the place on arrival, mean · worst | 19 cm · 1.3 m |
 
-In the others it fell three times on the way to one place, mostly soon after it got up at the bank or the gully, or found no way on.
+In the others it fell three times on the way to one place, mostly at the bank or the gully, was further off than it knew, or found no way on, which happened in 6.
 
 ### A round, and falls
 
@@ -202,14 +204,14 @@ add to the round** off, a click sends it straight there instead. The page lists 
 - When it falls it lies for two seconds, gets up and goes on. After three falls on the way to
   one place it leaves that one out.
 
-In the house, it slides up to a metre or two while it falls, and its legs cannot tell how far. The gyro still tells how it turned. So it
+In the house, it slides up to a metre or two while it falls, and only the IMU tells how far. So it
 looks around for half a second and searches the pose around the place of the fall at which the walls fit its map
 best, and then lies on their faces. If none fits well, it searches whichever way it may face. It takes the height from the flat ground there, and maps the nearest
 1.5 m anew. After that it is as sure of its place as before the fall. It [gets up by itself](#getting-up); where it cannot, the simulator puts it on its feet where it lies, or up to 60 cm
 beside that if it lies against a wall or a box.
 
-Pushed over with 45 N·s up to four times on a round of three places, among three people, it got to all of them in 55 of 62
-runs. In the others it fell three times on the way to one of them.
+In 62 rounds of three places among three people, pushed over with 45 N·s up to four times in each, 28 s apart, it was off by 7 cm on average 8 s after it got up, and by 4.8 m at worst.
+In 30 of the rounds it got to all three places. In most of the others it fell three times on the way to the first.
 
 ### People
 
@@ -449,33 +451,33 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 
 | Task | lidar_nav.py | RNE |
 | --- | --- | --- |
-| hall | 5/5 · 23.4 s · 0.14 m · 0.01 m | 5/5 · 23.5 s · 0.14 m · 0.01 m |
-| up-2 | 5/5 · 39.2 s · 0.14 m · 0.01 m | 5/5 · 38.6 s · 0.15 m · 0.01 m |
-| up-6 | 5/5 · 40.5 s · 0.14 m · 0.01 m | 5/5 · 40.0 s · 0.14 m · 0.01 m |
-| up-8 | 5/5 · 41.0 s · 0.14 m · 0.01 m | 5/5 · 40.5 s · 0.14 m · 0.01 m |
-| up-10 | 5/5 · 40.9 s · 0.14 m · 0.01 m | 5/5 · 40.5 s · 0.14 m · 0.01 m |
-| up-12 | 5/5 · 51.8 s · 0.14 m · 0.01 m | 5/5 · 50.8 s · 0.14 m · 0.01 m |
-| up-fast | 5/5 · 24.3 s · 0.13 m · 0.01 m | 5/5 · 24.6 s · 0.13 m · 0.01 m |
-| round-trip | 5/5 · 86.9 s · 0.14 m · 0.01 m | 5/5 · 89.7 s · 0.14 m · 0.01 m |
-| people-hall | 5/5 · 23.3 s · 0.15 m · 0.01 m | 5/5 · 24.1 s · 0.15 m · 0.01 m |
-| people-up-6 | 5/5 · 49.9 s · 0.14 m · 0.01 m | 5/5 · 46.8 s · 0.14 m · 0.01 m |
-| people-up-10 | 5/5 · 53.8 s · 0.14 m · 0.01 m | 5/5 · 47.6 s · 0.13 m · 0.01 m |
-| people-round-trip | 5/5 · 121.1 s · 0.15 m · 0.01 m | 5/5 · 112.9 s · 0.15 m · 0.01 m |
+| hall | 5/5 · 23.3 s · 0.15 m · 0.01 m | 5/5 · 23.5 s · 0.14 m · 0.01 m |
+| up-2 | 5/5 · 38.8 s · 0.14 m · 0.01 m | 5/5 · 38.4 s · 0.14 m · 0.01 m |
+| up-6 | 5/5 · 40.1 s · 0.14 m · 0.01 m | 5/5 · 39.9 s · 0.14 m · 0.01 m |
+| up-8 | 5/5 · 40.6 s · 0.14 m · 0.01 m | 5/5 · 40.3 s · 0.14 m · 0.01 m |
+| up-10 | 5/5 · 40.7 s · 0.13 m · 0.01 m | 5/5 · 40.3 s · 0.15 m · 0.01 m |
+| up-12 | 5/5 · 51.6 s · 0.13 m · 0.01 m | 5/5 · 50.8 s · 0.14 m · 0.01 m |
+| up-fast | 5/5 · 23.8 s · 0.14 m · 0.01 m | 5/5 · 23.9 s · 0.14 m · 0.01 m |
+| round-trip | 5/5 · 86.6 s · 0.14 m · 0.01 m | 5/5 · 89.6 s · 0.14 m · 0.01 m |
+| people-hall | 5/5 · 24.9 s · 0.14 m · 0.01 m | 5/5 · 24.0 s · 0.16 m · 0.01 m |
+| people-up-6 | 5/5 · 51.9 s · 0.13 m · 0.01 m | 5/5 · 46.3 s · 0.13 m · 0.01 m |
+| people-up-10 | 5/5 · 53.3 s · 0.13 m · 0.01 m | 5/5 · 52.5 s · 0.14 m · 0.01 m |
+| people-round-trip | 5/5 · 110.1 s · 0.14 m · 0.01 m | 5/5 · 110.1 s · 0.15 m · 0.01 m |
 | nowhere | 5/5 · – · – · – | 5/5 · – · – · – |
-| round | 5/5 · 99.0 s · 0.15 m · 0.01 m | 5/5 · 97.9 s · 0.15 m · 0.01 m |
-| people-round | 5/5 · 121.1 s · 0.16 m · 0.01 m | 5/5 · 119.6 s · 0.16 m · 0.01 m |
-| pushed-round | 5/5 · 104.5 s · 0.15 m · 0.05 m | 5/5 · 104.9 s · 0.15 m · 0.09 m |
-| field-8 | 5/5 · 38.1 s · 0.17 m · 0.05 m | 5/5 · 40.1 s · 0.14 m · 0.03 m |
-| field-14 | 5/5 · 42.8 s · 0.18 m · 0.05 m | 4/5 · 47.0 s · 0.15 m · 0.03 m |
-| field-20 | 5/5 · 47.8 s · 0.15 m · 0.04 m | 5/5 · 56.5 s · 0.19 m · 0.04 m |
-| field-fast | 5/5 · 38.2 s · 0.18 m · 0.05 m | 5/5 · 42.2 s · 0.15 m · 0.03 m |
-| pushed-field | 2/5 · 91.5 s · 0.22 m · 0.11 m | 4/5 · 104.0 s · 0.24 m · 0.28 m |
-| **All** | 102/105 · 58.0 s · 0.15 m · 0.02 m | 103/105 · 59.3 s · 0.15 m · 0.03 m |
+| round | 5/5 · 98.1 s · 0.16 m · 0.01 m | 5/5 · 97.9 s · 0.15 m · 0.01 m |
+| people-round | 5/5 · 116.9 s · 0.16 m · 0.01 m | 5/5 · 120.6 s · 0.16 m · 0.01 m |
+| pushed-round | 5/5 · 105.3 s · 0.19 m · 0.03 m | 5/5 · 103.1 s · 0.16 m · 0.03 m |
+| field-8 | 5/5 · 39.0 s · 0.17 m · 0.05 m | 5/5 · 39.7 s · 0.11 m · 0.03 m |
+| field-14 | 5/5 · 42.2 s · 0.17 m · 0.04 m | 5/5 · 45.9 s · 0.15 m · 0.04 m |
+| field-20 | 5/5 · 49.7 s · 0.18 m · 0.05 m | 5/5 · 55.8 s · 0.16 m · 0.03 m |
+| field-fast | 5/5 · 36.2 s · 0.17 m · 0.05 m | 5/5 · 42.7 s · 0.14 m · 0.03 m |
+| pushed-field | 3/5 · 95.8 s · 0.22 m · 0.07 m | 5/5 · 95.1 s · 0.17 m · 0.08 m |
+| **All** | 103/105 · 57.7 s · 0.15 m · 0.02 m | 105/105 · 59.0 s · 0.15 m · 0.02 m |
 
-There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 9, and RNE in 13.
-Not pushed, it crossed the field in 61 of 64 runs with those seeds. RNE
-fell once, on the bank, and once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 31 of 32 other
-runs with people: once it ran out of time.
+There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 12, and RNE in 15.
+Not pushed, it crossed the field in 63 of 64 runs with those seeds. RNE
+once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 32 of 32 other
+runs with people.
 
 ## Evaluate fetching
 
@@ -500,26 +502,26 @@ along x and y each), and where it starts.
 
 | Task | fetch_nav.py | RNE |
 | --- | --- | --- |
-| can | 5/6 · 58.2 s · 0.02 m · 0.01 m | 6/6 · 61.6 s · 0.06 m · 0.01 m |
-| carton | 6/6 · 57.5 s · 0.03 m · 0.01 m | 6/6 · 57.2 s · 0.04 m · 0.01 m |
-| block | 6/6 · 50.6 s · 0.02 m · 0.01 m | 6/6 · 49.2 s · 0.03 m · 0.01 m |
-| jar | 6/6 · 60.6 s · 0.03 m · 0.01 m | 6/6 · 59.0 s · 0.04 m · 0.01 m |
-| can-12 | 6/6 · 75.3 s · 0.02 m · 0.01 m | 6/6 · 73.8 s · 0.05 m · 0.01 m |
-| block-12 | 6/6 · 56.0 s · 0.02 m · 0.01 m | 6/6 · 55.3 s · 0.03 m · 0.01 m |
-| people-carton | 6/6 · 61.5 s · 0.04 m · 0.01 m | 5/6 · 69.8 s · 0.03 m · 0.01 m |
-| people-jar | 6/6 · 69.5 s · 0.02 m · 0.01 m | 6/6 · 66.8 s · 0.04 m · 0.01 m |
-| pushed-can | 6/6 · 75.4 s · 0.02 m · 0.01 m | 5/6 · 84.1 s · 0.07 m · 0.07 m |
+| can | 6/6 · 62.2 s · 0.02 m · 0.01 m | 6/6 · 62.1 s · 0.06 m · 0.01 m |
+| carton | 6/6 · 57.5 s · 0.03 m · 0.01 m | 6/6 · 57.1 s · 0.04 m · 0.01 m |
+| block | 6/6 · 50.0 s · 0.03 m · 0.01 m | 6/6 · 49.3 s · 0.03 m · 0.01 m |
+| jar | 6/6 · 60.0 s · 0.02 m · 0.01 m | 6/6 · 59.1 s · 0.03 m · 0.01 m |
+| can-12 | 6/6 · 76.6 s · 0.04 m · 0.01 m | 6/6 · 73.9 s · 0.05 m · 0.01 m |
+| block-12 | 6/6 · 56.8 s · 0.02 m · 0.01 m | 6/6 · 55.2 s · 0.04 m · 0.01 m |
+| people-carton | 6/6 · 66.1 s · 0.02 m · 0.01 m | 5/6 · 68.7 s · 0.04 m · 0.01 m |
+| people-jar | 6/6 · 69.3 s · 0.02 m · 0.01 m | 6/6 · 67.7 s · 0.04 m · 0.01 m |
+| pushed-can | 6/6 · 70.9 s · 0.03 m · 0.01 m | 6/6 · 82.6 s · 0.05 m · 0.03 m |
 | nothing | 6/6 · – · – · – | 6/6 · – · – · – |
-| table-can | 6/6 · 53.6 s · 0.03 m · 0.01 m | 6/6 · 59.0 s · 0.07 m · 0.01 m |
-| table-carton | 5/6 · 64.9 s · 0.03 m · 0.01 m | 6/6 · 65.3 s · 0.05 m · 0.01 m |
-| table-block-12 | 6/6 · 51.2 s · 0.03 m · 0.01 m | 6/6 · 53.2 s · 0.03 m · 0.01 m |
-| table-jar | 6/6 · 45.5 s · 0.03 m · 0.01 m | 6/6 · 45.3 s · 0.04 m · 0.01 m |
-| people-table-block | 6/6 · 57.2 s · 0.02 m · 0.01 m | 6/6 · 50.9 s · 0.03 m · 0.01 m |
-| pushed-table-jar | 6/6 · 56.7 s · 0.03 m · 0.01 m | 6/6 · 59.3 s · 0.05 m · 0.06 m |
-| **All** | 94/96 · 59.5 s · 0.03 m · 0.01 m | 94/96 · 60.3 s · 0.04 m · 0.02 m |
+| table-can | 6/6 · 53.2 s · 0.03 m · 0.01 m | 6/6 · 55.1 s · 0.08 m · 0.01 m |
+| table-carton | 6/6 · 68.0 s · 0.02 m · 0.01 m | 6/6 · 66.0 s · 0.04 m · 0.01 m |
+| table-block-12 | 6/6 · 52.4 s · 0.03 m · 0.01 m | 6/6 · 50.0 s · 0.03 m · 0.01 m |
+| table-jar | 6/6 · 45.9 s · 0.02 m · 0.01 m | 6/6 · 44.8 s · 0.03 m · 0.01 m |
+| people-table-block | 5/6 · 57.6 s · 0.03 m · 0.01 m | 6/6 · 54.6 s · 0.04 m · 0.01 m |
+| pushed-table-jar | 6/6 · 57.2 s · 0.02 m · 0.01 m | 6/6 · 55.7 s · 0.06 m · 0.04 m |
+| **All** | 95/96 · 60.3 s · 0.03 m · 0.01 m | 95/96 · 60.0 s · 0.04 m · 0.01 m |
 
-There is little between the two. `fetch_nav.py` failed twice: a can fell over as it was let go of, and a carton slipped out of the hand at the table. RNE failed twice too:
-it walked into someone while it brought the carton, and after a push a can fell over.
+There is little between the two. `fetch_nav.py` failed once: among people it did not find the block on the table. RNE failed once too:
+it walked into someone while it brought the carton.
 
 ## Evaluate tidying up
 
@@ -536,16 +538,16 @@ in the row. `--seeds 1,2,3,4,5`:
 
 | Task | fetch_nav.py | RNE |
 | --- | --- | --- |
-| tidy | 5/5 · 254.1 s · 0.03 m · 0.01 m · 20/20 things | 4/5 · 253.8 s · 0.04 m · 0.01 m · 19/20 things |
-| tidy-12 | 5/5 · 277.2 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 273.6 s · 0.04 m · 0.01 m · 20/20 things |
-| people-tidy | 4/5 · 297.9 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 290.8 s · 0.05 m · 0.01 m · 20/20 things |
-| pushed-tidy | 5/5 · 275.5 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 275.9 s · 0.04 m · 0.04 m · 20/20 things |
-| table-tidy | 5/5 · 241.2 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 236.6 s · 0.03 m · 0.01 m · 20/20 things |
-| people-table-tidy | 5/5 · 274.6 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 264.0 s · 0.03 m · 0.01 m · 20/20 things |
-| **All** | 29/30 · 269.1 s · 0.03 m · 0.01 m · 120/120 things | 29/30 · 266.2 s · 0.04 m · 0.01 m · 119/120 things |
+| tidy | 5/5 · 254.0 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 249.4 s · 0.04 m · 0.01 m · 20/20 things |
+| tidy-12 | 5/5 · 277.6 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 274.3 s · 0.04 m · 0.01 m · 20/20 things |
+| people-tidy | 3/5 · 284.6 s · 0.03 m · 0.01 m · 18/20 things | 4/5 · 303.1 s · 0.04 m · 0.01 m · 19/20 things |
+| pushed-tidy | 5/5 · 280.7 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 276.7 s · 0.04 m · 0.02 m · 20/20 things |
+| table-tidy | 5/5 · 250.9 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 236.4 s · 0.04 m · 0.01 m · 20/20 things |
+| people-table-tidy | 5/5 · 277.1 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 258.7 s · 0.04 m · 0.01 m · 20/20 things |
+| **All** | 28/30 · 269.8 s · 0.03 m · 0.01 m · 118/120 things | 29/30 · 265.2 s · 0.04 m · 0.01 m · 119/120 things |
 
-Successes, time, distance of the things from their places, error of the robot's position, and things in the row. RNE's one failure: a
-can fell over as the fingers let go of it. `fetch_nav.py` put up all 120 things, but once walked into someone.
+Successes, time, distance of the things from their places, error of the robot's position, and things in the row. Among people
+the can fell over once for RNE and twice for `fetch_nav.py`.
 
 ## Limits
 

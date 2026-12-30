@@ -75,7 +75,7 @@ const WORST_SIZE: f32 = -40.0;
 /// Nearer than this to the end of the camera's reach, a thing's outline is not known.
 const AT_LIMIT_M: f32 = 0.25;
 /// What may be larger is less likely a thing.
-const CUT: f32 = 3.0;
+pub(crate) const CUT: f32 = 3.0;
 /// The share of its outline that something hides, or that has the same colour beyond a step no deeper
 /// than this, from which on it may be larger too.
 const PART: f32 = 0.2;
