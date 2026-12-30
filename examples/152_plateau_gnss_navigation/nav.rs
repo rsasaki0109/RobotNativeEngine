@@ -177,6 +177,11 @@ impl Localizer {
         }
     }
 
+    /// The pose, what holds it, and how sure it is (`position_std_m`).
+    fn placement(&self) -> (Pose2d, LocalizationSource, f64) {
+        (self.pose(), self.source(), self.position_std_m())
+    }
+
     /// One sigma of the position along its less certain axis, meters.
     fn position_std_m(&self) -> f64 {
         match self {
@@ -1158,12 +1163,7 @@ pub(crate) fn run(
         if t > timeout_s {
             break;
         }
-        let command = drive.command(
-            &mut leg,
-            (hybrid.pose(), hybrid.source(), hybrid.position_std_m()),
-            t,
-            &mut report,
-        );
+        let command = drive.command(&mut leg, hybrid.placement(), t, &mut report);
         let Some(command) = command else {
             report.reached = true;
             break;
