@@ -4,7 +4,7 @@ use rne_legged_sim::nav::State;
 use rne_legged_sim::own::{about, ImuSample, Reply, GROUND};
 use rne_legged_sim::own_nav::{self, Progress, Task};
 use rne_legged_sim::round::{Outcome, Round};
-use rne_legged_sim::sim::{Options, Phase, Sim, Status};
+use rne_legged_sim::sim::{Navigator, Options, Phase, Sim, Status};
 use rne_locomotion::{go2_learning::terrain_height_m, Quadruped};
 use rne_math::Vec3;
 
@@ -731,6 +731,64 @@ fn crosses_a_field_without_walls_by_the_shape_of_the_ground() {
                     break;
                 }
             }
+        })
+    });
+    for run in runs {
+        run.join().unwrap();
+    }
+}
+
+#[test]
+fn held_up_by_a_step_it_sees_that_it_does_not_get_on() {
+    let runs = [1, 5, 7].map(|seed| {
+        std::thread::spawn(move || {
+            let mut sim = Sim::new(&Options {
+                course: Kind::Field,
+                level: Some(8.0),
+                seed,
+                ..Options::default()
+            })
+            .unwrap();
+            sim.step(500).unwrap();
+            // Straight at the bank, beside the gentle way over it.
+            let aside_m = ((seed * 7) % 13) as f64 * 0.25 - 1.5;
+            let mut was_m = sim.status().unwrap().position_m;
+            let mut held_s = 0.0;
+            while held_s < 5.0 {
+                for _ in 0..10 {
+                    let status = sim.status().unwrap();
+                    let [x, y, _] = status.position_m;
+                    let to_rad = if x < -5.0 {
+                        (aside_m - y).clamp(-0.5, 0.5)
+                    } else {
+                        0.0
+                    };
+                    let off_rad = to_rad - status.heading_rad;
+                    sim.drive([0.3, 0.0, (2.0 * off_rad).clamp(-0.6, 0.6)]);
+                    sim.step(50).unwrap();
+                }
+                let status = sim.status().unwrap();
+                assert!(
+                    status.time_s < 40.0 && status.phase == Phase::Up,
+                    "{seed}: {held_s} s, {:?} at {:?}, {} s",
+                    status.phase,
+                    status.position_m,
+                    status.time_s
+                );
+                let [x, y, _] = status.position_m;
+                if (x - was_m[0]).hypot(y - was_m[1]) < 0.1 {
+                    held_s += 1.0;
+                }
+                was_m = status.position_m;
+            }
+            let (navigator, map) = sim.nav().unwrap();
+            let Navigator::BuiltIn(nav) = navigator else {
+                panic!("its own navigation");
+            };
+            let own = map.compose(nav.pose());
+            // Its feet went on for 1.5 m.
+            let error_m = (own.x_m - was_m[0]).hypot(own.y_m - was_m[1]);
+            assert!(error_m < 0.45, "{seed}: {error_m}");
         })
     });
     for run in runs {
