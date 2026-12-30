@@ -178,9 +178,13 @@ outside, passing solutions only count toward taking over. Two escapes keep a wro
 GNSS out: 15 gate-rejected RTK fixed solutions that agree with each other
 relative to the odometry re-anchor the estimate on them, and a solution
 that has failed only the gate for 30 s is taken anyway if it is RTK fixed
-or the EKF's own uncertainty has grown past 3 m. After 10 s of dead reckoning (3 s with `--lidar3d`) the robot stops until GNSS or the
-LiDAR has it again. The factor graph does not switch: it weighs the last
-seconds of all sources together, and its HUD lines report the inputs
+or the EKF's own uncertainty has grown past 3 m. That uncertainty grows with the
+distance the wheels cover, not while the robot stands: a wait of half a minute
+would otherwise open the gate to RTK fixes metres off. After 10 s of dead
+reckoning (3 s with `--lidar3d`) the robot stops until GNSS or the LiDAR has it
+again; without `--lidar3d` it drives on for another 10 s after 10 s of waiting,
+as long as its position is known to 1 m (one sigma). The factor graph does not
+switch: it weighs the last seconds of all sources together, and its HUD lines report the inputs
 instead of verdicts.
 
 ## Results
@@ -340,14 +344,11 @@ than 0.1 s; its worst moments (up to 5 m, in clear Nishi-Shinjuku) are short.
 The glass canyon matters less than expected: more multipath, but the NLOS
 exclusion and the robust kernels take most of it.
 
-At **rush hour** (below) the hybrid arrives in all three runs on the road
-route in both areas: 0.05 m RMSE (0.05 m at worst, 0.7 m max) in Shibuya,
-0.08 m (0.34 m, 3.3 m max) in Nishi-Shinjuku. The 3.3 m are a run of wrong RTK
-fixes, taken after half a minute without any reference at the junction below;
-the LiDAR corrects them 8 s later. The hybrid used to lose the robot in one
-of three runs there, always at the same wide junction, where people and
-vehicles hide all but a few of the mapped walls and poles. Three things fixed
-it:
+At **rush hour** (below) the hybrid arrives in every run on the road route in both
+areas: 0.05 m RMSE (0.05 m at worst, 0.7 m max) over 3 seeds in Shibuya, 0.11 m
+(0.18 m, 1.1 m max) over 6 in Nishi-Shinjuku. The hybrid used to lose the robot
+in one of three runs there, always at the same wide junction, where people and
+vehicles hide all but a few of the mapped walls and poles. Six things fixed it:
 
 * **The people are dropped even when they are the majority.** With more than
   half of the returns unexplained, the whole scan used to be matched, people
@@ -364,14 +365,22 @@ it:
   after 30 s.
 * **The robot drives on for 10 s of dead reckoning, not 3 s.** Standing in the
   junction it saw nothing to find itself by; a few metres on it does, and the
-  wheels are 1 % off. It still stops there in two of the three runs, and is
-  found again after 9 to 41 s of dead reckoning at a stretch.
+  wheels are 1 % off.
+* **Waiting does not make it less sure of its place.** The position uncertainty
+  used to grow while the robot stood in the junction, until RTK fixes 3 to 6 m
+  off passed the gate in two of six runs.
+* **The LiDAR looks for its place again.** Having taken over from GNSS and lost
+  the map, it did not search it, and the robot waited for RTK, over three
+  minutes in one run.
+* **After 10 s of waiting it drives on** for another 10 s while the wheels still
+  know its position to 1 m. It still stops there in four of the six runs, and is
+  found again after 11 to 25 s without a reference (without this rule, 61 s).
 
 The road route's traffic drives 5 m beside the robot, blind to the curb, so
 buses also run on the pavement there. **On the sidewalk** (the default route)
 the vehicles keep to the carriageways, and the same rush hour is easier: the
 robot was never lost, but it did stop because it could not tell where it was.
-With the three changes it no longer does, and with the LiDAR in charge
+With the first three changes it no longer does, and with the LiDAR in charge
 throughout it is also more accurate (3 seeds each, medians with the worst in
 brackets):
 
