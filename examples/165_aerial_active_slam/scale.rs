@@ -246,7 +246,7 @@ pub(crate) const CITY: Scale = Scale {
     loop_sigma_scale: Some(2.0),
     loop_tilt_deg: Some(0.2),
     moving_tracks: true,
-    revisit_after_m: 270.0,
+    revisit_after_m: 330.0,
     revisit_reach_m: 105.0,
     revisit_hold_s: 6.0,
     fly_past: true,
