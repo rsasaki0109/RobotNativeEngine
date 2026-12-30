@@ -5643,6 +5643,7 @@ name = "showcase_captures"
 version = "0.4.4"
 dependencies = [
  "anyhow",
+ "g1_parkour",
  "png",
  "rne_ai",
  "rne_assets",
@@ -5658,6 +5659,7 @@ dependencies = [
  "rne_render_wgpu",
  "rne_robot",
  "rne_sensor",
+ "rne_wbc",
  "rne_world",
  "serde",
  "serde_json",
@@ -6210,10 +6212,7 @@ name = "uav_race"
 version = "0.4.4"
 dependencies = [
  "png",
- "rne_core",
- "rne_ecs",
  "rne_math",
- "rne_physics",
  "rne_render",
  "rne_render_wgpu",
  "rne_robot",
@@ -6281,18 +6280,6 @@ dependencies = [
 
 [[package]]
 name = "unitree_g1_gif"
-version = "0.4.4"
-dependencies = [
- "image",
- "png",
- "rne_ai",
- "rne_math",
- "rne_render",
- "rne_render_wgpu",
-]
-
-[[package]]
-name = "unitree_g1_parts_pick_place"
 version = "0.4.4"
 dependencies = [
  "image",

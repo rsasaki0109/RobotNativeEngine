@@ -124,6 +124,8 @@ const PAST_RANGE_M: f64 = 1.5;
 const PART_M: f32 = 0.04;
 /// What the robot put down looks like another kind if that is so much likelier.
 const CLEARLY: f32 = 6.0;
+/// The height of a top is known to within this.
+const APART_M: f64 = 0.03;
 const MOST_TRACKS: usize = 80;
 
 impl Track {
@@ -284,8 +286,12 @@ impl Perception {
                 continue;
             }
             let (x, y) = (self.tracks[track].x_m, self.tracks[track].y_m);
+            let top = f64::from(one.top + BASE_Z);
+            let apart: Vec<bool> = (self.tracks[..known].iter())
+                .map(|t| self.apart(t, top))
+                .collect();
             for (i, t) in self.tracks[..known].iter_mut().enumerate() {
-                let here = (t.x_m - x).hypot(t.y_m - y) < SAME_PLACE_M;
+                let here = (t.x_m - x).hypot(t.y_m - y) < SAME_PLACE_M && !apart[i];
                 if i != track && here && t.time_s < now {
                     t.weight = 0.7 * t.weight.min(WEIGHT_CAP);
                 }
@@ -297,6 +303,18 @@ impl Perception {
                 *t.belief.last_mut().unwrap() = 0.0;
             }
         });
+    }
+
+    /// Whether what has its top at `top_m` above the floor is too far below or above `t` to be a part
+    /// of it: the edge of the table it stands on, or that table's leg.
+    fn apart(&self, t: &Track, top_m: f64) -> bool {
+        let high = |k: usize| {
+            let poses = self.kinds[k].model.poses.iter();
+            f64::from(poses.map(|p| p.high[1]).fold(0.0, f32::max))
+        };
+        let known = (0..self.kinds.len()).find(|&k| t.chance(k) > SURE);
+        let most = known.map_or_else(|| (0..self.kinds.len()).map(high).fold(0.0, f64::max), high);
+        (t.top_m - top_m).abs() > most + APART_M
     }
 
     /// Adds a candidate to what is known of its place, one of the first `known` tracks, or as
@@ -316,6 +334,7 @@ impl Perception {
         let off = |t: &Track| (t.x_m - at.x).hypot(t.y_m - at.y);
         let same = (self.tracks[..known].iter().enumerate())
             .filter(|(_, t)| off(t) < near && t.differs(&one.scores) < DIFFER)
+            .filter(|(_, t)| !self.apart(t, top))
             .min_by(|a, b| off(a.1).total_cmp(&off(b.1)))
             .map(|(i, _)| i);
         let n = one.pixels.len() as f64;
@@ -367,7 +386,10 @@ impl Perception {
         let share = if top > t.top_m { TOP_RISES } else { TOP_SINKS };
         // The highest of many noisy points is too high from afar.
         let share = share / (1.0 + 100.0 * f64::from(depth_sigma(range)));
-        t.top_m += (top - t.top_m) * share;
+        // It has measured what it put there: seen lower, that is only a part of it.
+        if still.is_none() || top > t.top_m {
+            t.top_m += (top - t.top_m) * share;
+        }
         i
     }
 
@@ -396,6 +418,17 @@ impl Perception {
             }
             t.weight >= 0.5
         });
+    }
+
+    /// Remembers that what it takes for `item` was measured up close to be `top_m` high.
+    pub fn measured(&mut self, item: usize, top_m: f64) {
+        let Some(at) = self.memory[item] else { return };
+        for t in &mut self.tracks {
+            if t.x_m == at.x_m && t.y_m == at.y_m {
+                (t.top_m, t.put) = (top_m, Some(item));
+            }
+        }
+        self.assign();
     }
 
     /// Takes the likeliest place of each kind for it.
@@ -784,6 +817,18 @@ mod tests {
     }
 
     #[test]
+    fn what_it_put_down_gets_no_lower_by_seeing_a_part_of_it() {
+        let mut p = knows(&[RED]);
+        p.put(0, 0.65, 0.05, 0.10, 0.0);
+        look(&mut p, &[([0.65, 0.05], 0.025, RED)], 20);
+        assert!(p.memory[0].unwrap().z_m > 0.099, "{:?}", p.memory[0]);
+        // Higher than it was put is something it did not know yet.
+        p.put(0, 0.65, 0.05, 0.02, 0.0);
+        look(&mut p, &[([0.65, 0.05], 0.025, RED)], 20);
+        assert!(p.memory[0].unwrap().z_m > 0.04, "{:?}", p.memory[0]);
+    }
+
+    #[test]
     fn what_looks_like_it_elsewhere_is_not_what_it_put_down() {
         let mut p = knows(&[RED]);
         p.put(0, 2.0, 1.0, 0.05, 0.0);
@@ -824,5 +869,41 @@ mod tests {
         p.put(0, 2.14, 1.0, 0.05, 1.0);
         assert_eq!(p.tracks.len(), 2);
         assert!(p.memory[0].is_some() && p.memory[1].is_some());
+    }
+
+    #[test]
+    fn what_it_measured_gets_no_lower_by_seeing_a_part_of_it() {
+        let mut p = knows(&[RED]);
+        let block = [([0.65, 0.05], 0.025, RED)];
+        look(&mut p, &block, 5);
+        p.measured(0, 0.10);
+        look(&mut p, &block, 20);
+        assert!(p.memory[0].unwrap().z_m > 0.099, "{:?}", p.memory[0]);
+    }
+
+    #[test]
+    fn the_edge_of_a_table_is_no_part_of_what_stands_on_it() {
+        let mut p = knows(&[RED]);
+        let image = from_above(&[([0.65, 0.05], 0.025, RED)]);
+        let mut one = detect::find(&image, &[p.kinds[0].model.clone()]).0;
+        let (mut one, here) = (one.remove(0), Pose2d::new(0.0, 0.0, 0.0));
+        for i in 0..5 {
+            p.track(&one, &image, here, i as f64, usize::from(i > 0));
+        }
+        // Like nothing it knows, right below.
+        one.top -= 0.3;
+        one.scores = vec![-3.0, 0.0];
+        for i in 5..25 {
+            let track = p.track(&one, &image, here, i as f64, p.tracks.len());
+            p.doubt(
+                std::slice::from_ref(&one),
+                &[Ok(track)],
+                p.tracks.len(),
+                i as f64,
+            );
+        }
+        p.assign();
+        assert!((p.memory[0].unwrap().z_m - 0.05).abs() < 0.01);
+        assert_eq!(p.tracks.len(), 2);
     }
 }

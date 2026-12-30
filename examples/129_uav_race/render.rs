@@ -2,13 +2,14 @@
 //! balls swinging from gantries, bars turning on masts, and four racing quads built from their parts,
 //! each trailing its last second of flight in its own colour.
 //!
-//! The cut: a close camera on the pads for the staggered start, a wide shot
-//! of the course for the chase, and trackside cameras at the gates where the
-//! final-lap passes happened. Every frame is a recorded moment.
+//! The cut: a close camera on the pads for the staggered start, cameras at a
+//! ball and a bar, and chase cameras on the crash and on the first and the
+//! last pass. Every frame is a recorded moment.
 
-use crate::course::{Course, GATES, GATE_OPENING_M};
-use crate::hazards::{Hazard, CABLE_RADIUS_M, MAST_RADIUS_M};
-use crate::{Moment, PILOTS};
+use crate::course::{Course, GATES, GATE_BAR_M, GATE_OPENING_M};
+use crate::hazards::{Hazard, CABLE_RADIUS_M, GANTRY_M, MAST_RADIUS_M};
+use crate::quad::{spin, Quad, ROTORS, ROTOR_RADIUS_M, ROTOR_UP_M};
+use crate::{Contact, Moment, Other, PILOTS};
 use rne_math::{Quat, Transform3 as MathTransform, Vec3};
 use rne_render::{
     Camera, EnvironmentLighting, EnvironmentMap, ImageFrame, PbrMaterial, RenderBackend,
@@ -57,9 +58,9 @@ impl Shot {
 /// small, and makes the GIF.
 pub(crate) fn render_race(
     course: &Course,
-    hazards: &[Hazard],
     moments: &[Moment],
     passes: &[(f64, usize, usize)],
+    contacts: &[Contact],
     frames_dir: &Path,
     gif_path: Option<&Path>,
     record_hz: f64,
@@ -81,10 +82,10 @@ pub(crate) fn render_race(
         .and_then(|value| value.parse().ok());
     let mut arena = arena(course);
     arena.extend(city());
-    for hazard in hazards {
-        push_mount(&mut arena, hazard);
+    for hazard in &moments[0].hazards {
+        push_mount(&mut arena, course, hazard);
     }
-    for (frame, (index, shot)) in cut(course, hazards, moments, passes, record_hz)
+    for (frame, (index, shot)) in cut(course, moments, passes, contacts, record_hz)
         .into_iter()
         .enumerate()
     {
@@ -94,14 +95,14 @@ pub(crate) fn render_race(
         let moment = &moments[index];
         let mut scene = RenderScene::default();
         scene.items.extend(arena.iter().cloned());
-        for hazard in hazards {
-            push_hazard(&mut scene.items, hazard, moment.time_s);
+        for hazard in &moment.hazards {
+            push_hazard(&mut scene.items, hazard);
         }
         let trail_from = index.saturating_sub((TRAIL_S * record_hz) as usize);
         for (drone, pilot) in PILOTS.iter().enumerate() {
             let trail: Vec<Vec3> = moments[trail_from..=index]
                 .iter()
-                .map(|past| past.drones[drone].translation)
+                .map(|past| past.drones[drone].position)
                 .collect();
             push_trail(&mut scene, &trail, pilot.led);
             push_quad(
@@ -155,13 +156,13 @@ fn behind(focus: Vec3, direction: Vec3, distance_m: f64, pitch_rad: f64) -> Shot
 }
 
 /// The edit: the launch from behind the pads, a post at a swinging ball and
-/// one at a turning bar while the field comes through them, and a chase
-/// camera on the closest pair through the first and the last passes.
+/// one at a turning bar while the field comes through them, chase cameras
+/// on a knock and a crash, and one on the closest pair through the first and the last passes.
 fn cut(
     course: &Course,
-    hazards: &[Hazard],
     moments: &[Moment],
     passes: &[(f64, usize, usize)],
+    contacts: &[Contact],
     record_hz: f64,
 ) -> Vec<(usize, Shot)> {
     let first_pass = passes.first().map_or(f64::INFINITY, |pass| pass.0);
@@ -173,16 +174,14 @@ fn cut(
     let start = moments[0]
         .drones
         .iter()
-        .fold(Vec3::ZERO, |sum, d| sum + d.translation)
+        .fold(Vec3::ZERO, |sum, d| sum + d.position)
         * 0.25;
-    let pads = behind(start + Vec3::Y * 1.1, direction_at(start), 6.5, 1.36);
+    let mut pads = behind(start + Vec3::Y * 0.9, direction_at(start), 3.4, 1.38);
+    // From the side: a gate stands right behind them.
+    pads.yaw_rad += 0.5;
     // Posts look back at the drones from past the hazard.
     let post = |hazard: &Hazard| {
-        let (a, b, _) = hazard.capsule(0.0);
-        let middle = match *hazard {
-            Hazard::Ball { pivot, cable_m, .. } => pivot - Vec3::Y * cable_m,
-            Hazard::Bar { .. } => (a + b) * 0.5,
-        };
+        let middle = hazard.middle();
         (middle, behind(middle, -direction_at(middle), 7.5, 1.38))
     };
     let mut frames = Vec::new();
@@ -193,10 +192,10 @@ fn cut(
     }
     // Each post films from just before a drone arrives to just after it left.
     for (hazard, window) in [(0, 9.0..18.0), (1, 9.0..20.0)] {
-        let (middle, shot) = post(&hazards[hazard]);
+        let (middle, shot) = post(&moments[0].hazards[hazard]);
         for (index, moment) in moments.iter().enumerate() {
             let near = moment.drones.iter().any(|drone| {
-                let offset = drone.translation - middle;
+                let offset = drone.position - middle;
                 let along = offset.dot(direction_at(middle));
                 offset.length() < 12.0 && (-11.0..5.0).contains(&along)
             });
@@ -207,14 +206,16 @@ fn cut(
     }
     // Half of the way to the target in a twelfth of a second.
     let ease = 1.0 - 0.5_f64.powf(12.0 / record_hz);
+    frames.extend(crashes(moments, contacts, ease, &direction_at));
     let mut eased: Option<Vec3> = None;
     for (index, moment) in moments.iter().enumerate() {
         let t = moment.time_s;
-        let shown = (first_pass - 2.0..first_pass + 2.5).contains(&t)
+        let shown = (first_pass - 1.5..first_pass + 1.0).contains(&t)
             || (last_pass - 3.0..last_pass + 1.0).contains(&t);
         if shown {
             let pair = closest_pair(moment);
-            frames.push((index, chase(&mut eased, ease, pair, direction_at(pair))));
+            let way = direction_at(pair);
+            frames.push((index, chase(&mut eased, ease, pair, way, 4.0)));
         } else {
             eased = None;
         }
@@ -222,14 +223,57 @@ fn cut(
     frames
 }
 
-/// A chase camera 4 m behind `target`, eased so it follows smoothly.
-fn chase(eased: &mut Option<Vec3>, ease: f64, target: Vec3, direction: Vec3) -> Shot {
+/// Close behind a drone that others knocked, and behind the first one that
+/// breaks until it lies on the ground.
+fn crashes(
+    moments: &[Moment],
+    contacts: &[Contact],
+    ease: f64,
+    direction_at: &dyn Fn(Vec3) -> Vec3,
+) -> Vec<(usize, Shot)> {
+    let knocked = contacts
+        .iter()
+        .filter(|contact| matches!(contact.other, Other::Drone(_)))
+        .max_by(|a, b| a.closing_m_s.total_cmp(&b.closing_m_s))
+        .map(|contact| (contact.drone, contact.time_s, 1.2));
+    let broke = moments.iter().find_map(|moment| {
+        let broken = |quad: &Quad| quad.broken.contains(&true);
+        let who = moment.drones.iter().position(broken)?;
+        Some((who, moment.time_s, 2.0))
+    });
+    let mut frames = Vec::new();
+    for (who, hit_s, after_s) in knocked.into_iter().chain(broke) {
+        let mut eased = None;
+        let mut way = Vec3::X;
+        for (index, moment) in moments.iter().enumerate() {
+            if !(hit_s - 1.2..hit_s + after_s).contains(&moment.time_s) {
+                continue;
+            }
+            let quad = &moment.drones[who];
+            // The camera keeps looking the way it did behind one that falls.
+            if quad.armed {
+                way = direction_at(quad.position);
+            }
+            frames.push((index, chase(&mut eased, ease, quad.position, way, 2.4)));
+        }
+    }
+    frames
+}
+
+/// A chase camera behind `target`, eased so it follows smoothly.
+fn chase(
+    eased: &mut Option<Vec3>,
+    ease: f64,
+    target: Vec3,
+    direction: Vec3,
+    distance_m: f64,
+) -> Shot {
     let focus = match eased {
         Some(previous) => *previous + (target - *previous) * ease,
         None => target,
     };
     *eased = Some(focus);
-    behind(focus, direction, 4.0, 1.28)
+    behind(focus, direction, distance_m, 1.28)
 }
 
 /// The middle of the two drones closest to each other.
@@ -237,7 +281,7 @@ fn closest_pair(moment: &Moment) -> Vec3 {
     let mut best = (f64::INFINITY, Vec3::ZERO);
     for a in 0..moment.drones.len() {
         for b in a + 1..moment.drones.len() {
-            let (pa, pb) = (moment.drones[a].translation, moment.drones[b].translation);
+            let (pa, pb) = (moment.drones[a].position, moment.drones[b].position);
             let distance = (pa - pb).length();
             if distance < best.0 {
                 best = (distance, (pa + pb) * 0.5);
@@ -439,13 +483,13 @@ const WARNING: [f32; 3] = [1.0, 0.28, 0.05];
 
 /// What a hazard hangs from or turns on: a gantry over the path for a ball,
 /// a mast beside the path's middle for a bar.
-fn push_mount(items: &mut Vec<RenderSceneItem>, hazard: &Hazard) {
+fn push_mount(items: &mut Vec<RenderSceneItem>, course: &Course, hazard: &Hazard) {
     let steel = matte([0.32, 0.30, 0.12, 1.0]);
     match *hazard {
-        Hazard::Ball { pivot, across, .. } => {
-            let across = Vec3::new(across.x, 0.0, across.z).normalize();
+        Hazard::Ball { pivot, .. } => {
+            let across = course.left[course.project(hazard.middle(), 0, course.len() / 2)];
             let rotation = Quat::from_rotation_arc(Vec3::X, across);
-            let reach = 4.6;
+            let reach = GANTRY_M;
             items.push(cuboid(
                 pivot + Vec3::Y * 0.15,
                 rotation,
@@ -474,8 +518,8 @@ fn push_mount(items: &mut Vec<RenderSceneItem>, hazard: &Hazard) {
 }
 
 /// The moving part: a striped ball on its cable, or a banded bar.
-fn push_hazard(items: &mut Vec<RenderSceneItem>, hazard: &Hazard, time_s: f64) {
-    let (a, b, radius) = hazard.capsule(time_s);
+fn push_hazard(items: &mut Vec<RenderSceneItem>, hazard: &Hazard) {
+    let (a, b, radius) = hazard.capsule(0.0);
     match *hazard {
         Hazard::Ball { pivot, .. } => {
             let cable = pivot - a;
@@ -693,7 +737,7 @@ fn push_gate(items: &mut Vec<RenderSceneItem>, centre: Vec3, direction: Vec3, li
     // The frame lies in the plane across `facing`: its local x is `facing`.
     let rotation = Quat::from_rotation_arc(Vec3::X, facing);
     let half = 0.5 * GATE_OPENING_M;
-    let bar = 0.09;
+    let bar = GATE_BAR_M;
     let padding = matte([0.12, 0.12, 0.14, 1.0]);
     for (offset, extent) in [
         (
@@ -777,15 +821,9 @@ fn push_trail(scene: &mut RenderScene, trail: &[Vec3], light: [f32; 3]) {
 /// stack, motor bells, three-blade props with a spinning disc, a tilted FPV
 /// camera, battery on top, antennas, and LED strips under the arms. The body
 /// frame is +x forward, +y up.
-fn push_quad(
-    scene: &mut RenderScene,
-    pose: &Transform3,
-    frame: [f32; 4],
-    light: [f32; 3],
-    time_s: f64,
-) {
+fn push_quad(scene: &mut RenderScene, pose: &Quad, frame: [f32; 4], light: [f32; 3], time_s: f64) {
     let rotation = pose.rotation;
-    let origin = pose.translation;
+    let origin = pose.position;
     let at = |x: f64, y: f64, z: f64| origin + rotation * Vec3::new(x, y, z);
     let push = |scene: &mut RenderScene, item: RenderSceneItem| scene.items.push(item);
     // Frame: two crossed arms and a centre plate stack.
@@ -917,22 +955,19 @@ fn push_quad(
 /// Motors, three-blade props over a blur disc, and the arm LED strips.
 fn push_rotors(
     scene: &mut RenderScene,
-    pose: &Transform3,
+    pose: &Quad,
     frame: [f32; 4],
     light: [f32; 3],
     time_s: f64,
 ) {
     let rotation = pose.rotation;
-    let origin = pose.translation;
+    let origin = pose.position;
     let at = |x: f64, y: f64, z: f64| origin + rotation * Vec3::new(x, y, z);
     let push = |scene: &mut RenderScene, item: RenderSceneItem| scene.items.push(item);
     // Motors, props and the LED strip under each arm.
-    let spin = time_s * 180.0;
-    for (index, (x, z)) in [(0.13, 0.13), (0.13, -0.13), (-0.13, 0.13), (-0.13, -0.13)]
-        .into_iter()
-        .enumerate()
-    {
-        let direction = if index % 3 == 0 { 1.0 } else { -1.0 };
+    let turned = if pose.armed { time_s * 180.0 } else { 0.0 };
+    for (index, (x, z)) in ROTORS.into_iter().enumerate() {
+        let direction = spin(index);
         let upright = rotation * Quat::from_rotation_x(std::f64::consts::FRAC_PI_2);
         push(
             scene,
@@ -961,23 +996,27 @@ fn push_rotors(
         );
         // A faint disc where the blades are a blur, and three blades at
         // this instant.
-        push(
-            scene,
-            cylinder(
-                at(x, 0.037, z),
-                upright,
-                0.089,
-                0.002,
-                Finish {
-                    color: [0.14, 0.14, 0.16, 1.0],
-                    roughness: 0.6,
-                    metallic: 0.0,
-                    emissive: [0.01, 0.01, 0.012],
-                },
-            ),
-        );
-        for blade in 0..3 {
-            let angle = direction * spin + f64::from(blade) * std::f64::consts::TAU / 3.0;
+        let broken = pose.broken[index];
+        if pose.armed && !broken {
+            push(
+                scene,
+                cylinder(
+                    at(x, ROTOR_UP_M, z),
+                    upright,
+                    ROTOR_RADIUS_M,
+                    0.002,
+                    Finish {
+                        color: [0.14, 0.14, 0.16, 1.0],
+                        roughness: 0.6,
+                        metallic: 0.0,
+                        emissive: [0.01, 0.01, 0.012],
+                    },
+                ),
+            );
+        }
+        // A broken prop keeps one blade.
+        for blade in 0..if broken { 1 } else { 3 } {
+            let angle = direction * turned + f64::from(blade) * std::f64::consts::TAU / 3.0;
             let yaw = Quat::from_rotation_y(angle);
             push(
                 scene,

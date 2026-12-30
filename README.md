@@ -2,7 +2,7 @@
   <a href="docs/media/rne-montage.mp4">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/rne-montage.png">
-      <img src="docs/media/rne-montage.webp" alt="Montage of RNE demos: a wall of twelve simulations running at once around the title, then quick cuts of cars racing upside down through a loop above a city, a Unitree G1 leaping over a parkour course and vaulting a wall on its hands, drones racing around swinging balls, a G1 backflip, a G1 and a Go2 opening the way for each other, a Go2 turning a door knob, manipulation, LiDAR and visual SLAM, a G1 recovering from a kick, warehouse robots and GNSS ray tracing" width="900">
+      <img src="docs/media/rne-montage.webp" alt="Montage of RNE demos: a wall of twelve simulations running at once around the title, then quick cuts of cars racing upside down through a loop above a city, a Unitree G1 leaping over a parkour course and vaulting a wall on its hands, a racing drone clipping a turning bar and falling, a car knocking a sliding block off its mount, a G1 backflip, a G1 and a Go2 opening the way for each other, a Go2 turning a door knob, manipulation, LiDAR and visual SLAM, a G1 recovering from a kick, warehouse robots and GNSS ray tracing" width="900">
     </picture>
   </a>
   <br>
@@ -94,7 +94,7 @@ camera state. The gates and regeneration commands are in
         <img src="docs/media/house-mobile-manipulation.gif" alt="PBR mobile manipulator grasping, lifting, carrying, and placing an object in a real captured indoor 3DGS environment with live wrist RGB-D and a 2D task trace" width="460">
       </picture>
       <br><b>Grasping in a real captured room</b><br>
-      <sub>A mobile manipulator picks, carries and places a block inside a photo-derived 3DGS interior, guided by its own wrist RGB-D. <a href="docs/media/house-mobile-manipulation.json">metadata</a> · <a href="examples/89_house_mobile_lift_hero/main.rs">source</a></sub>
+      <sub>A mobile manipulator picks, carries and places a block inside a photo-derived 3DGS interior, guided by its own wrist RGB-D. The block is locked to the gripper once both pads have closed on it, and the base cannot slip or tip. <a href="docs/media/house-mobile-manipulation.json">metadata</a> · <a href="examples/89_house_mobile_lift_hero/main.rs">source</a></sub>
     </td>
     <td width="50%" align="center">
       <picture>
@@ -102,7 +102,7 @@ camera state. The gates and regeneration commands are in
         <img src="docs/media/showcase-openarm.gif" alt="Official OpenArm v2 bimanual robot picking up a canister, handing it to the other gripper, and standing it on a target pad under delayed joint-feedback control with live telemetry" width="460">
       </picture>
       <br><b>Two arms, one handover</b><br>
-      <sub>OpenArm v2 passes a canister from hand to hand. Each grasp waits for real fingertip contact, and the 960 steps replay exactly. <a href="docs/media/showcase-openarm.json">metadata</a> · <a href="examples/90_showcase_captures/openarm.rs">source</a></sub>
+      <sub>OpenArm v2 passes a canister from hand to hand. Each grasp waits for real fingertip contact; from then on the canister is fixed to that hand until it lets go. The 960 steps replay exactly. <a href="docs/media/showcase-openarm.json">metadata</a> · <a href="examples/90_showcase_captures/openarm.rs">source</a></sub>
     </td>
   </tr>
   <tr>
@@ -112,7 +112,7 @@ camera state. The gates and regeneration commands are in
         <img src="docs/media/showcase-factory.gif" alt="Unitree G1 humanoid at a belt conveyor, lowering its right hand onto each part the belt stops in front of it, with a lamp stack turning green as each part is touched" width="460">
       </picture>
       <br><b>A humanoid on a moving line</b><br>
-      <sub>Friction carries loose parts down a belt. The G1 rests its hand on each one, and the lamp turns green only on contact. <a href="docs/media/showcase-factory.json">metadata</a> · <a href="examples/90_showcase_captures/factory.rs">source</a></sub>
+      <sub>Friction carries loose parts down a belt. The G1 rests its hand on each one, and the lamp turns green only on contact. It has the real G1's 34 kg and torque limits, and balances on its feet under whole-body control. <a href="docs/media/showcase-factory.json">metadata</a> · <a href="examples/90_showcase_captures/factory.rs">source</a></sub>
     </td>
     <td width="50%" align="center">
       <picture>
@@ -120,7 +120,7 @@ camera state. The gates and regeneration commands are in
         <img src="docs/media/showcase-go2-door.gif" alt="A Unitree Go2 with an arm on its back grips and turns a door knob, pushes the swing door open, walks through the doorway, walks around the open door and pushes it shut from the other side, with its Livox Mid-360 returns drawn coloured by height and a close-up of the gripper on the knob" width="460">
       </picture>
       <br><b>A quadruped that opens doors</b><br>
-      <sub>The Go2 turns the knob, pushes through and shuts the door behind it, steering only on its own Mid-360 LiDAR. <a href="docs/media/showcase-go2-door.json">metadata</a> · <a href="docs/GO2_DOOR.md">details</a></sub>
+      <sub>The Go2 turns the knob, pushes through and shuts the door behind it, steering only on its own Mid-360 LiDAR. Once both fingers are on the knob it is fixed to the hand until it lets go. <a href="docs/media/showcase-go2-door.json">metadata</a> · <a href="docs/GO2_DOOR.md">details</a></sub>
     </td>
   </tr>
   <tr>
@@ -147,9 +147,9 @@ camera state. The gates and regeneration commands are in
 
 | Area | Highlights | More |
 | --- | --- | --- |
-| Humanoids | [G1 backflip](docs/media/unitree-g1-robosim-native-backflip.gif) with no assist forces, [a pretrained G1 policy](docs/media/g1-sim2sim.gif) walking within 0.02 m/s of its MuJoCo speed, [recovery from a kick](docs/media/kick-comparison.gif) | [demos](docs/DEMOS.md#g1-locomotion), [sim2sim](examples/144_g1_sim2sim/README.md), [kick](examples/139_kick_comparison/README.md) |
+| Humanoids | [G1 backflip](docs/media/unitree-g1-robosim-native-backflip.gif) with no assist forces, [a pretrained G1 policy](docs/media/g1-sim2sim.gif) walking within 0.02 m/s of its MuJoCo speed, [recovery from a kick](docs/media/kick-physical-g1.gif) | [demos](docs/DEMOS.md#g1-locomotion), [sim2sim](examples/144_g1_sim2sim/README.md), [kick](examples/139_kick_comparison/README.md) |
 | Quadrupeds | Official Go2: model-based trot, torque control, [mapping and navigation on its own Mid-360](docs/media/go2-mid360-explore-chase.gif), rough terrain | [demos](docs/DEMOS.md#go2-locomotion), [docs](docs/GO2_LOCOMOTION.md) |
-| Manipulation | Friction and contact-gated grasps, Dex3 hands, joint-space motion planning, cable and cloth | [demos](docs/DEMOS.md#g1-manipulation-and-deformables), [planning](docs/DEMOS.md#native-motion-planning) |
+| Manipulation | [A two-handed drawer task held by friction alone](docs/media/g1-drawers.gif), grasps that lock on contact, joint-space motion planning, cable and cloth | [demos](docs/DEMOS.md#g1-manipulation-and-deformables), [planning](docs/DEMOS.md#native-motion-planning) |
 | Navigation and SLAM | Costmaps, A*, DWA, AMCL, loop closure, [lifelong mapping](docs/media/lifelong-slam.gif), [active visual SLAM](docs/media/visual-slam-replicacad-tsdf.mp4) | [demos](docs/DEMOS.md#navigation-slam-and-multi-robot), [navigation](docs/NAVIGATION.md), [SLAM](docs/SLAM.md) |
 | Fleets and logistics | [Forty AMRs](docs/media/warehouse-fleet.gif) sharing aisles, [forklifts riding lifts](docs/media/warehouse-logistics.gif) between floors | [demos](docs/DEMOS.md#forty-amr-warehouse-fleet), [multi-floor](docs/MULTI_FLOOR_NAVIGATION.md) |
 | Vehicles and drones | Tire-limited dynamics, [a four-car race](docs/media/car-race.gif), [a four-drone race](docs/media/uav-race.gif) | [demos](docs/DEMOS.md#vehicle-dynamics-at-the-grip-limit), [docs](docs/VEHICLE_DYNAMICS.md) |

@@ -305,7 +305,7 @@ built-in gait walks it (`sim/src/own_nav.rs`):
   shows the LiDAR's points where the program says it is.
 
 The [protocol and an example](../bridge/README.md#your-own-navigation-on-legs) are in
-`web/bridge`. The example, `lidar_nav.py`, is about 760 lines of numpy: it finds its place by the faces of the walls, maps the ground's height, tells people by how their points move, plans with A*, and finds itself on its map after a fall.
+`web/bridge`. The example, `lidar_nav.py`, is about 1000 lines of numpy: it finds its place by the faces of the walls, or by the slopes of the ground where there are none, maps the ground's height, tells people by how their points move, plans with A*, and finds itself on its map after a fall.
 
 ### From tables
 
@@ -465,14 +465,15 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 | round | 5/5 · 99.0 s · 0.15 m · 0.01 m | 5/5 · 97.9 s · 0.15 m · 0.01 m |
 | people-round | 5/5 · 121.1 s · 0.16 m · 0.01 m | 5/5 · 119.6 s · 0.16 m · 0.01 m |
 | pushed-round | 5/5 · 104.5 s · 0.15 m · 0.05 m | 5/5 · 104.9 s · 0.15 m · 0.09 m |
-| field-8 | 5/5 · 38.6 s · 0.27 m · 0.13 m | 5/5 · 40.1 s · 0.14 m · 0.03 m |
-| field-14 | 3/5 · 38.7 s · 0.26 m · 0.11 m | 4/5 · 47.0 s · 0.15 m · 0.03 m |
-| field-20 | 1/5 · 44.2 s · 0.44 m · 0.20 m | 5/5 · 56.5 s · 0.19 m · 0.04 m |
-| field-fast | 2/5 · 23.4 s · 0.26 m · 0.10 m | 5/5 · 42.2 s · 0.15 m · 0.03 m |
-| pushed-field | 3/5 · 96.5 s · 0.30 m · 0.16 m | 4/5 · 104.0 s · 0.24 m · 0.28 m |
-| **All** | 94/105 · 59.5 s · 0.17 m · 0.03 m | 103/105 · 59.3 s · 0.15 m · 0.03 m |
+| field-8 | 5/5 · 38.1 s · 0.17 m · 0.05 m | 5/5 · 40.1 s · 0.14 m · 0.03 m |
+| field-14 | 5/5 · 42.8 s · 0.18 m · 0.05 m | 4/5 · 47.0 s · 0.15 m · 0.03 m |
+| field-20 | 5/5 · 47.8 s · 0.15 m · 0.04 m | 5/5 · 56.5 s · 0.19 m · 0.04 m |
+| field-fast | 5/5 · 38.2 s · 0.18 m · 0.05 m | 5/5 · 42.2 s · 0.15 m · 0.03 m |
+| pushed-field | 2/5 · 91.5 s · 0.22 m · 0.11 m | 4/5 · 104.0 s · 0.24 m · 0.28 m |
+| **All** | 102/105 · 58.0 s · 0.15 m · 0.02 m | 103/105 · 59.3 s · 0.15 m · 0.03 m |
 
-In the house there is little between the two. On the field the example falls on the steep sides, as it goes by walls and does not mind a slope: one to improve on. RNE
+There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 9, and RNE in 13.
+Not pushed, it crossed the field in 61 of 64 runs with those seeds. RNE
 fell once, on the bank, and once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 31 of 32 other
 runs with people: once it ran out of time.
 
@@ -537,11 +538,11 @@ in the row. `--seeds 1,2,3,4,5`:
 | --- | --- | --- |
 | tidy | 5/5 · 254.1 s · 0.03 m · 0.01 m · 20/20 things | 4/5 · 253.8 s · 0.04 m · 0.01 m · 19/20 things |
 | tidy-12 | 5/5 · 277.2 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 273.6 s · 0.04 m · 0.01 m · 20/20 things |
-| people-tidy | 4/5 · 295.0 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 290.8 s · 0.05 m · 0.01 m · 20/20 things |
-| pushed-tidy | 5/5 · 275.6 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 275.9 s · 0.04 m · 0.04 m · 20/20 things |
+| people-tidy | 4/5 · 297.9 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 290.8 s · 0.05 m · 0.01 m · 20/20 things |
+| pushed-tidy | 5/5 · 275.5 s · 0.03 m · 0.01 m · 20/20 things | 5/5 · 275.9 s · 0.04 m · 0.04 m · 20/20 things |
 | table-tidy | 5/5 · 241.2 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 236.6 s · 0.03 m · 0.01 m · 20/20 things |
 | people-table-tidy | 5/5 · 274.6 s · 0.02 m · 0.01 m · 20/20 things | 5/5 · 264.0 s · 0.03 m · 0.01 m · 20/20 things |
-| **All** | 29/30 · 268.7 s · 0.02 m · 0.01 m · 120/120 things | 29/30 · 266.2 s · 0.04 m · 0.01 m · 119/120 things |
+| **All** | 29/30 · 269.1 s · 0.03 m · 0.01 m · 120/120 things | 29/30 · 266.2 s · 0.04 m · 0.01 m · 119/120 things |
 
 Successes, time, distance of the things from their places, error of the robot's position, and things in the row. RNE's one failure: a
 can fell over as the fingers let go of it. `fetch_nav.py` put up all 120 things, but once walked into someone.

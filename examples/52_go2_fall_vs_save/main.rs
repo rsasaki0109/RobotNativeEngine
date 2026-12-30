@@ -1,4 +1,4 @@
-//! Renders the Go2 fall-versus-save comparison to README media.
+//! Renders the Go2 fall-versus-save comparison to `artifacts/go2-legacy/`.
 //!
 //! Both panels run the identical torque-limited trot under the identical
 //! sustained flank push. The left robot is open loop, capsizes, and ends flat on
@@ -74,7 +74,7 @@ fn main() {
         return;
     }
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let media_dir = repo_root.join("docs/media");
+    let media_dir = repo_root.join("artifacts/go2-legacy");
     let frames_dir = media_dir.join("go2-fall-vs-save-frames");
     let _ = fs::remove_dir_all(&frames_dir);
     fs::create_dir_all(&frames_dir).expect("create fall-vs-save frame directory");

@@ -3,9 +3,12 @@
 //! down cubes on its own, and a run repeats exactly.
 
 use rapier3d::prelude::*;
+use rne_math::Vec3;
 use rne_robot_sim::arm;
-use rne_robot_sim::autonomy::{NavState, Task};
+use rne_robot_sim::autonomy::{Autonomy, NavState, Task};
 use rne_robot_sim::manip::{Job, Stage};
+use rne_robot_sim::robot::BASE_Z;
+use rne_robot_sim::sensors::Depth;
 use rne_robot_sim::sim::{Options, Sim};
 use rne_robot_sim::things::Things;
 use rne_robot_sim::world::Place;
@@ -923,6 +926,146 @@ fn it_pushes_a_box_round_whose_narrow_side_it_cannot_get_to() {
     assert!(took.iter().filter(|took| **took).count() >= 3, "{took:?}");
 }
 
+#[test]
+fn it_does_not_tip_a_box_over_that_it_goes_to_look_at() {
+    // From where it starts it sees no more than the lower part of the box at first.
+    std::thread::scope(|scope| {
+        for seed in [166, 278] {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    start: Some([8.0, 2.8, 0.0]),
+                    ..Options::default()
+                });
+                let item = sim.perception.index("snack box").unwrap();
+                let body = sim.world.items[item].body;
+                sim.start_job(Job::Pick { item });
+                while sim.held_item().is_none() {
+                    // It takes 35 to 200 s, depending on the last digits, which differ from machine to machine.
+                    assert!(sim.time_s() < 300.0, "seed {seed}: not taken");
+                    settle(&mut sim, 0.1);
+                    // In the hand it may turn a little.
+                    let up = sim.physics.bodies[body].rotation() * Vector::z();
+                    let at = sim.time_s();
+                    assert!(up.z > 0.8, "seed {seed}: tipped over at {at:.0} s");
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn it_takes_a_box_from_a_desk_it_starts_beside() {
+    // In the first run it sees the desk's edge right below the box, in the second it has to push the
+    // box round.
+    std::thread::scope(|scope| {
+        for seed in [98, 150] {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    start: Some([8.0, 2.8, 0.0]),
+                    ..Options::default()
+                });
+                let item = sim.perception.index("snack box").unwrap();
+                sim.start_job(Job::Pick { item });
+                while sim.held_item().is_none() {
+                    assert!(sim.time_s() < 200.0, "seed {seed}: not taken");
+                    settle(&mut sim, 0.1);
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn it_takes_a_ball_from_under_a_desk() {
+    // All that the map has there is the desk above it, which is not how high the ball is.
+    let mut sim = Sim::new(Options {
+        seed: 6,
+        things: Things::Household,
+        place: Place::Office,
+        start: Some([4.6, 3.4, -std::f64::consts::FRAC_PI_2]),
+        ..Options::default()
+    });
+    settle(&mut sim, 1.0);
+    assert!(takes(&mut sim, "ball", 60.0));
+}
+
+/// What a depth camera that looks elsewhere would see at `points` (base frame).
+fn seen_at(points: Vec<[f32; 3]>) -> Depth {
+    let n = points.len();
+    Depth {
+        base_points: points,
+        hit: vec![true; n],
+        colors: vec![0; n],
+        labels: vec![0; n],
+        ranges: vec![1.0; n],
+        world_points: Vec::new(),
+        origin: [0.0; 3],
+        camera: Isometry::translation(-100.0, 0.0, 0.0),
+        size: [n, 1],
+        tan: [0.01, 0.01],
+    }
+}
+
+#[test]
+fn a_speck_of_noise_goes_off_the_map_where_the_floor_is_seen() {
+    // Points further up than the floor's noise usually goes closed a doorway for good.
+    let mut sim = household(7, [7.0, 2.7, 0.4]);
+    sim.autonomy = Autonomy::new(20.0);
+    let map = &mut sim.autonomy;
+    let floor = -BASE_Z;
+    let (speck, table) = ([1.0, 0.0], [1.5, 0.5]);
+    let on = |at: [f32; 2], height: f32| [at[0], at[1], floor + height];
+    let highest =
+        |map: &Autonomy, at: [f32; 2]| map.height_map().max_near(at[0] as f64, at[1] as f64, 0.1);
+    map.on_depth(&seen_at(vec![on(speck, 0.064), on(table, 0.74)]));
+    assert!(highest(map, speck) > 0.06);
+    for _ in 0..5 {
+        map.on_depth(&seen_at(vec![on(speck, 0.0), on(table, 0.0)]));
+    }
+    assert_eq!(highest(map, speck), 0.0);
+    // The floor under a table does not clear its top.
+    assert!(highest(map, table) > 0.73);
+}
+
+#[test]
+fn it_takes_a_cup_from_a_desk_that_the_map_has_too_high() {
+    // It is 0.74 m high. The map keeps the highest of many noisy points, and the arm passes no more
+    // than 1 to 2 cm above the desk.
+    std::thread::scope(|scope| {
+        for seed in [1, 3, 8, 22] {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    place: Place::Office,
+                    start: Some([1.7, 3.3, -std::f64::consts::FRAC_PI_2]),
+                    ..Options::default()
+                });
+                let item = sim.perception.index("paper cup").unwrap();
+                sim.start_job(Job::Pick { item });
+                while sim.held_item().is_none() {
+                    assert!(sim.time_s() < 200.0, "seed {seed}: not taken");
+                    settle(&mut sim, 0.1);
+                    let base = sim.truth();
+                    let top = (0..29).flat_map(|i| (0..13).map(move |k| (i, k)));
+                    let top = top.map(|(i, k)| {
+                        let (x, y) = (1.05 + 0.05 * i as f64, 0.15 + 0.05 * k as f64);
+                        let p = base.inverse_transform_point(Vec3::new(x, y, 0.0));
+                        [p.x as f32, p.y as f32, 0.77 - BASE_Z]
+                    });
+                    let high = seen_at(top.collect());
+                    sim.autonomy.on_depth(&high);
+                }
+                println!("seed {seed}: taken at {:.0} s", sim.time_s());
+            });
+        }
+    });
+}
+
 /// Lays the thing called `name` on the open floor of the living room, its axis level and turned by
 /// `yaw`, moving on at `speed` across it.
 fn lay_down(sim: &mut Sim, name: &str, yaw: f32, speed: f32) {
@@ -1224,26 +1367,33 @@ fn an_outside_program_tidies_up_and_squeezes_as_hard_as_it_says() {
 fn the_map_stays_where_it_is_on_a_long_run() {
     // Carrying things through the same rooms, most scans show what is on the map already.
     let off = std::thread::scope(|scope| {
-        let runs = [(3, 1.4), (3, 1.41), (9, 1.4), (9, 1.41)].map(|(seed, x)| {
-            scope.spawn(move || {
-                let mut sim = household(seed, [x, 1.2, 0.3]);
-                let place = sim.to_map(3.3, 1.0);
-                assert!(sim.tidy_up(place, None));
-                settle(&mut sim, 300.0);
-                let mut off = 0.0;
-                for _ in 0..100 {
-                    settle(&mut sim, 1.0);
-                    off += sim.status().slam_error_m / 100.0;
-                }
-                off
+        let starts = [3, 4, 5, 9].map(|seed| [(seed, 1.4), (seed, 1.41)]);
+        let runs: Vec<_> = starts
+            .into_iter()
+            .flatten()
+            .map(|(seed, x)| {
+                scope.spawn(move || {
+                    let mut sim = household(seed, [x, 1.2, 0.3]);
+                    let place = sim.to_map(3.3, 1.0);
+                    assert!(sim.tidy_up(place, None));
+                    settle(&mut sim, 300.0);
+                    let mut off = 0.0;
+                    for _ in 0..100 {
+                        settle(&mut sim, 1.0);
+                        off += sim.status().slam_error_m / 100.0;
+                    }
+                    off
+                })
             })
-        });
-        runs.map(|run| run.join().unwrap())
+            .collect();
+        runs.into_iter()
+            .map(|run| run.join().unwrap())
+            .collect::<Vec<_>>()
     });
     println!("{off:.3?} m off");
-    // One run is 3 to 6.5 cm off, depending on the last digits, which differ from machine to
-    // machine; their mean hardly does.
+    // One run is 1.5 to 7 cm off, depending on the last digits, which differ from machine to
+    // machine, and so did the mean of four by 2 cm. Drawn over again and again, it is about 8 cm.
     let mean = off.iter().sum::<f64>() / off.len() as f64;
     assert!(mean < 0.06, "{off:.3?} m off, {mean:.3} on average");
-    assert!(off.iter().all(|off| *off < 0.08), "{off:.3?} m off");
+    assert!(off.iter().all(|off| *off < 0.1), "{off:.3?} m off");
 }

@@ -194,14 +194,20 @@ as traversable, and replans every second.
 
 | Measure | Result |
 | --- | --- |
-| Goals reached | 2 / 2 in 67.1 s, 0.30 m and 0.23 m from them |
-| Localization error | 0.036 m RMS, 0.057 m worst |
-| Leg odometry alone | 5.7 m worst |
+| Goals reached | 2 / 2 in 67.3 s, 0.25 m and 0.28 m from them |
+| Localization error | 0.043 m RMS, 0.062 m worst |
+| Leg odometry alone | 5.8 m worst |
+| Clearance | at least 0.40 m |
+| Occupied map cells within 10 cm of a real obstacle | 100 % of 940 |
+
+The matcher scores each beam between the map's 5 cm cells
+(`ScanMatchConfig::interpolate`). Scored by the cell alone, the error depended
+on details of the gait: with the calves' speed limit set to twelve values from
+15.0 to 30.1 rad/s it was 0.036 to 0.084 m RMS, and one run came within 0.15 m
+of an obstacle. Between the cells all twelve give 0.043 m and at least 0.40 m.
 
 The rooms carry furniture (a sofa, plants, a counter) whose colliders are the
 envelopes the dressed render draws inside; see [GO2_DOOR.md](GO2_DOOR.md#dressed-interior).
-| Clearance | at least 0.40 m |
-| Occupied map cells within 10 cm of a real obstacle | 100 % of 1,004 |
 
 ## Exploring on the Mid-360
 
@@ -217,11 +223,11 @@ odometry and `Slam2d` are the goal run's.
 | Measure | Result |
 | --- | --- |
 | Finished | nothing left to explore at 50.1 s |
-| Floor mapped, room A / room B | 96.4 % / 98.9 % |
-| Localization error | 0.031 m RMS, 0.054 m worst |
-| Leg odometry alone | 4.1 m worst |
-| Clearance, base / legs and head | at least 0.50 m / 0.29 m |
-| Occupied map cells within 10 cm of a real obstacle | 100 % of 978 |
+| Floor mapped, room A / room B | 96.6 % / 98.9 % |
+| Localization error | 0.037 m RMS, 0.061 m worst |
+| Leg odometry alone | 4.0 m worst |
+| Clearance, base / legs and head | at least 0.49 m / 0.30 m |
+| Occupied map cells within 10 cm of a real obstacle | 100 % of 931 |
 
 The Mid-360 rides above the 0.4–0.5 m crates, so a beam to a distant wall
 passes over a nearby crate, and a 2D scan's free-space carving erases it.
@@ -232,7 +238,7 @@ guard rolls the Go2's rectangle (its rear legs reach 0.38 m behind the base)
 forward under each command and replaces one that would bring the body within
 8 cm of an obstacle; commands change at most 0.5 m/s² and 1.0 rad/s², and a
 frontier the body cannot reach is given up after 10 s. On 60 generated
-layouts plus this scene no run fell and no leg came within 0.17 m of the
+layouts plus this scene no run fell and no leg came within 0.14 m of the
 furniture; see [PLAN_ACTIVE_SLAM.md](PLAN_ACTIVE_SLAM.md) P3.
 
 ## What is not established

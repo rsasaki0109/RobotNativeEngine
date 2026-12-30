@@ -42,6 +42,11 @@ pub struct ScanMatchConfig {
     pub min_valid_beams: usize,
     /// Max-pooling factor for the coarse first search level; one disables it.
     pub coarse_downsample_factor: usize,
+    /// Score beams between cell centres instead of by the cell they fall in.
+    /// Poses less than a cell apart then score apart, so the error stays about
+    /// the same from one to the next, at a higher cost.
+    #[serde(default)]
+    pub interpolate: bool,
 }
 
 impl Default for ScanMatchConfig {
@@ -54,6 +59,7 @@ impl Default for ScanMatchConfig {
             angular_samples: 5,
             min_valid_beams: 10,
             coarse_downsample_factor: 1,
+            interpolate: false,
         }
     }
 }
@@ -132,8 +138,15 @@ impl ScanMatcher {
                     for k in 0..config.angular_samples {
                         let dtheta = -window_angular + k as f64 * angular_step;
                         let candidate = best_pose.compose(Pose2d::new(dx, dy, dtheta));
-                        let score =
-                            score_pose(eval_field, points_sensor, sensor_from_base, candidate);
+                        let score = if config.interpolate {
+                            score_pose_by(points_sensor, sensor_from_base, candidate, |point| {
+                                eval_field
+                                    .world_to_grid(point)
+                                    .map(|_| eval_field.score_interpolated(point))
+                            })
+                        } else {
+                            score_pose(eval_field, points_sensor, sensor_from_base, candidate)
+                        };
                         evaluated += 1;
                         if score > level_score {
                             level_score = score;
@@ -169,13 +182,24 @@ pub(crate) fn score_pose(
     sensor_from_base: Pose2d,
     base: Pose2d,
 ) -> f64 {
+    score_pose_by(points_sensor, sensor_from_base, base, |point| {
+        field.world_to_grid(point).map(|_| field.score(point))
+    })
+}
+
+/// Mean likelihood of the beams that `score` places inside the field.
+fn score_pose_by(
+    points_sensor: &[Vec3],
+    sensor_from_base: Pose2d,
+    base: Pose2d,
+    score: impl Fn(Vec3) -> Option<f64>,
+) -> f64 {
     let sensor_pose = base.compose(sensor_from_base);
     let mut total = 0.0;
     let mut valid = 0;
     for point in points_sensor {
-        let world = sensor_pose.transform_point(*point);
-        if field.world_to_grid(world).is_some() {
-            total += field.score(world);
+        if let Some(likelihood) = score(sensor_pose.transform_point(*point)) {
+            total += likelihood;
             valid += 1;
         }
     }
@@ -392,6 +416,35 @@ mod tests {
         };
         assert!(heading_error(3) > 0.009, "{}", heading_error(3));
         assert!(heading_error(5) < 0.004, "{}", heading_error(5));
+    }
+
+    /// Poses 5 mm apart: scored by the cell, the error jumps from one to the
+    /// next; scored between the cells, it stays about the same.
+    #[test]
+    fn interpolated_scores_err_alike_at_poses_less_than_a_cell_apart() {
+        let grid = room_grid();
+        let field = LikelihoodField::from_occupancy(&grid, &LikelihoodConfig::default()).unwrap();
+        let spread_m = |interpolate: bool| {
+            let matcher = ScanMatcher::new(ScanMatchConfig {
+                levels: 5,
+                interpolate,
+                ..ScanMatchConfig::default()
+            });
+            let errors: Vec<f64> = (0..10)
+                .map(|i| {
+                    let truth = Pose2d::new(0.4 + 0.005 * f64::from(i), -0.3, 0.0);
+                    let points = scan_points_2d(&room_scan(truth.x_m, truth.y_m), 360);
+                    let found = matcher
+                        .match_scan(&field, &points, Pose2d::IDENTITY, truth)
+                        .unwrap();
+                    found.pose.x_m - truth.x_m
+                })
+                .collect();
+            errors.iter().copied().fold(f64::MIN, f64::max)
+                - errors.iter().copied().fold(f64::MAX, f64::min)
+        };
+        let (by_cell, between) = (spread_m(false), spread_m(true));
+        assert!(between < 0.5 * by_cell, "{between} against {by_cell}");
     }
 
     #[test]

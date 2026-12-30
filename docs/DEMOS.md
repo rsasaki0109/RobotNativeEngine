@@ -8,13 +8,14 @@ commands.
 
 ![Two GT coupés, green kinematic and orange tire-limited dynamic, take the same fast left-hand sweeper under the same pure-pursuit controller; the green car holds the line while the orange one runs wide across the blue runoff, its trail turning red where the front axle saturates](media/vehicle-dynamics.gif)
 
-*Same controller, two plants: the dynamic car's trail turns red once the front axle saturates.* No-slip follows the line; the dynamic car runs wide past tire grip. [Vehicle dynamics](VEHICLE_DYNAMICS.md).
+*Same controller, two plants, drawn in one scene (they pass through each other): the dynamic car's trail turns red once the front axle saturates.* No-slip follows the line; the dynamic car runs wide past tire grip. [Vehicle dynamics](VEHICLE_DYNAMICS.md).
 
 ![Four open-wheel cars race on a circuit with kerbs, tyre walls and a grandstand, filmed from trackside camera posts; the faster cars pass on the straights](media/car-race.gif)
 
 *Four cars race three laps on the tire-limited dynamic bicycle model, from a
 grid in reverse order of pace. Each follows a minimum-curvature racing line at
-the speed its own grip and power allow; a faster car catches a slower one,
+the speed its own grip and acceleration limits allow (a friction of 1.7, wing
+downforce folded in; no drag or engine curve); a faster car catches a slower one,
 takes its tow down the straight and passes beside it, and the car behind
 always leaves room. Four passes, the fastest car wins, the closest two cars
 came was 2.47 m centre to centre, and no car left the track. The cars are
@@ -22,30 +23,37 @@ built from their parts (wings, sidepods, halo, steered and spinning wheels);
 the circuit uses CC0 Poly Haven asphalt, grass, tyres and barriers.
 [source](../examples/128_car_race/main.rs)*
 
-![Six cars race on a lit road in the sky above a city at dusk, through a vertical loop and a corkscrew, around striped blocks that slide across the road; the camera rides the road and turns upside down with them](media/loop-race.gif)
+![Six cars race on a lit road in the sky above a city at dusk, through a vertical loop and a corkscrew, bumping each other and knocking a striped block that slides across the road off its mount; the camera rides the road and turns upside down with them](media/loop-race.gif)
 
 *Six cars race two laps of a 2 km road that loops twice, corkscrews and banks
-above a city. Nothing holds a car to the road but its speed and its wings:
-each is a point mass on the road's surface under gravity, drag, downforce and
-tyre forces inside a friction circle, and the road can push but not pull. The
-lowest load in the race was 0.7 g, so no car came off, upside down included.
-Drivers drive each lane ahead in their heads against eight sliding blocks and
-the other cars, and take the best one: 98 blocks passed, the closest by
-0.61 m, no contact, 22 passes. Tyres have a grip limit but no slip angle here;
-for tyre slip see the race above.
+above a city. Nothing holds a car to the road but its speed and its wings.
+Each is an 800 kg rigid body on four sprung wheels. The road only pushes, where
+a wheel presses on it, and a tyre only grips by slipping, along and across
+within one friction limit. A car that runs out of grip slides, and one too slow
+at the top of a loop drops out of it. Drivers see the others a quarter of a
+second late and do not know what they mean to do, so the race has knocks: cars
+bump each other and the road's rails, and knock two of the eight sliding foam
+blocks (180 kg) off their mounts. Everything that touches trades momentum at
+the point of contact, with friction; bodies do not dent. All six came home
+here, with 26 passes; a car knocked off the road would fall and be out. The
+cars are made up: 640 to 900 W/kg, and up to 11 g when a bump meets the loop,
+more than a real driver would bear.
 [source](../examples/166_loop_race/main.rs)*
 
-![Four racing quads fly a gate course between lit towers at nightfall, around striped balls that swing across it on cables and a banded bar that turns in it](media/uav-race.gif)
+![Four racing quads fly a gate course between lit towers at nightfall, around striped balls on cables and turning bars; two bump each other, and one clips a bar, breaks a prop and falls to the ground](media/uav-race.gif)
 
-*Four racing drones fly three laps of an eight-gate course on the
-`MultirotorFlight` model, around three balls swinging on crane cables and two
-turning bars. Twenty times a second each pilot flies 297 candidate offsets and
-speeds ahead with its drone's own limits, against the predicted hazards and
-rivals, and takes the clearest one that still goes through the gate. All 99
-gate crossings are inside the opening, no prop came closer than 0.43 m to a
-ball, a bar or what holds them, and the closest two drones came was 0.66 m
-between centres. A pursuit start sends the slowest off first; all six pairs
-change places and the fastest wins.
+*Four racing drones fly three laps of an eight-gate course, around three balls
+swinging on crane cables and two turning bars. Each is a 0.65 kg rigid body that
+only its four rotors move: they push along its up axis, take 0.02 s to follow, and
+turn it by pushing unequally. Twenty times a second each pilot flies 297
+candidate offsets and speeds ahead with its drone's own limits, and takes the
+clearest one that still goes through the gate; what moves it sees 0.2 s late.
+Drones, balls, bars, gates and the ground knock each other by impulses, with
+friction. In the second lap lime bumps orange at 4 m/s, both right themselves,
+and five seconds later lime clips a bar at 13 m/s, breaks a prop and falls. The
+other three finish, with four passes. A pursuit start sends the slowest off first.
+What is simplified: there is no air drag or prop wash, a prop breaks at one
+impulse for all, 0.8 N s, and frames do not bend.
 [source](../examples/129_uav_race/main.rs)*
 
 ## Navigation, SLAM, and multi-robot
@@ -124,8 +132,8 @@ control and localization by
 
 With an arm on its back, the Go2 opens a latched swing door by its knob,
 walks through, and shuts it behind itself. It closes a two-finger gripper on
-the round knob, holds it only while both fingers are measured on it, and turns
-it with its wrist until the latch lets go; then it pushes the 6 kg door open to
+the round knob, takes hold only once both fingers are measured on it (the
+knob is then fixed to the hand until it lets go), and turns it with its wrist until the latch lets go; then it pushes the 6 kg door open to
 86° and back shut until the latch catches, and no part of the robot but the
 hand ever touches the door. Every walking command comes from its own Livox
 Mid-360 localization (0.058 m RMS), with the sensor model fitted to real Go2
@@ -143,8 +151,8 @@ The pieces underneath, each with its own GIF in the docs:
   blanking; walking, every floor-facing band's no-return fraction stays
   between the recordings'. [docs/LIVOX_MID360.md](LIVOX_MID360.md)
 - **Navigation with no map given**: online SLAM on the Mid-360, A* through
-  unexplored space, both rooms reached with 0.036 m RMS localization while
-  leg odometry alone drifts 5.7 m.
+  unexplored space, both rooms reached with 0.043 m RMS localization while
+  leg odometry alone drifts 5.8 m.
   [docs/LIVOX_MID360.md](LIVOX_MID360.md#navigating-on-the-mid-360)
 
 ## G1 locomotion
@@ -240,7 +248,8 @@ that they may pass through each other. Its arms are not checked.
 
 *With `--carry` it fetches a box first, which may stand askew: it moves aside
 until it faces the box, rolls straight up to the table with open hands,
-crouches, closes them on the box, lifts it, rolls back, turns around by 180
+crouches as far as its ankles let it, brings the hands beside the middle of the
+box, closes them, lifts it, and when it stands again rolls back, turns around by 180
 degrees on the spot, and rides the way. Nothing but the squeeze of the two hands
 and friction holds the box; it is not attached. To the whole-body controller the
 box is one more thing that moves when the robot pushes it, like the ball, so the
@@ -251,20 +260,20 @@ is over its place, crouches until the other table bears it, and opens its hands;
 a box that a shove brought down more than 3 cm off it lifts again. It rises and
 waits until the ball is steady before it rolls back half a metre, turns away from
 the table, and gets off between the posts of the last gate. The box here
-weighs 2 kg, stands 20 degrees askew on a table of 1.30 m, and ends 3 cm from
+weighs 2 kg, stands 20 degrees askew on a table of 1.30 m, and ends 1 cm from
 where it was meant to on one of 1.22 m, with shoves of 30 N while the hands
 close, 25 N on the way, and 40 N while the box comes down.
-On 80 ways that played no part in tuning, with boxes of 0.5 to 3 kg up to 25
+On 40 ways that played no part in tuning, with boxes of 0.5 to 3 kg up to 25
 degrees askew and up to 10 cm to the side and 3 cm to the front or back of the
 usual place, tables of 1.20 to 1.33 m, and three shoves of 10 to 30 N, one each
 while it takes the box, on the way, and while it sets it down, it set the box
-down 78 times, once 8 cm off and else at most 4 cm; it fell off the ball twice,
-and three times something other than its hands and feet touched something. It
-got off on the last 40 of these ways, and did so all 38 times that it came to
-that. It took the boxes for 0.31 kg lighter to 0.23 kg heavier than
-they were. `--handle 40` shoves it with 40 N from four sides at six moments of
-taking the box and six of setting it down: it set the box down 48 times of 48, at
-most 3.4 cm off, and twice more than its hands and feet touched something.
+down 40 times, at most 3.3 cm off, and got off each time; nothing but its hands
+and feet touched anything. It took the boxes for 0.14 kg lighter to 0.03 kg
+heavier than they were. `--handle 40` shoves it with 40 N from four sides at six
+moments of taking the box and six of setting it down: it set the box down 48
+times of 48, at most 3.5 cm off, and once more than its hands and feet touched
+something. It squeezes a light box as hard as one of 2 kg, or a shove turns it
+between the hands.
 What is simplified: the robot knows the box's size and how high the tables are,
 and gets the box's place from the simulator. Lower tables than 1.20 m were
 tried only a few times, with a box that faced the robot. The shoves push the
@@ -291,6 +300,8 @@ without holding its heading target, but **that walk goes backwards**: the knees
 bend toward the way the robot faces while the body travels the other way,
 because the search that found its torque overlay scored distance without a
 direction. Measured along the facing, its 8 s windows are -0.16 m and -0.22 m.
+This walk and the next stand on placeholder masses (1 kg a link, 5 kg the
+pelvis) and one torque limit for all joints, not on the real G1's.
 
 [`UnitreeG1TorqueOverlay::FORWARD_STRIDE`](../examples/124_g1_forward_stride/main.rs)
 walks forwards, straight and without turning: +0.14 to +0.16 m per window,
@@ -337,7 +348,8 @@ stops over its place before it comes down, and keeps off the edges of steps.
 **Goods-in to delivery.** A forklift AGV takes a case off a stand, calls the
 lift, rides up with the load and sets it down on the floor above. The mast is a
 prismatic joint with a position servo and the case is an ordinary dynamic body
-throughout: it moves 0.038 m on the tines across the whole carry.
+throughout: it moves 0.038 m on the tines across the whole carry. The driving is commanded:
+the truck's speed is set, sideways too, and its wheels are not modelled.
 [source](../examples/123_warehouse_logistics/main.rs) · more lift demos in
 [Multi-floor navigation](MULTI_FLOOR_NAVIGATION.md) and
 [More demos](#two-trucks-one-lift)
@@ -571,11 +583,15 @@ hands' paths are written by hand, not learned.
   </picture>
 </p>
 
+*These two are older and simpler than the drawers above: the pelvis is fixed, and
+once the fingers touch, the cube or the cloth is attached to the palm until the
+script releases it. Friction does not hold it.*
+
 ```bash
 # Roll of tape from one drawer to another
 cargo run --release -p g1_drawers --example 173_g1_drawers
 
-# Two-contact Dex3 grasp, lift, carry, and release
+# Two-contact Dex3 grasp, lift, carry, and release (then welded to the palm)
 cargo run -p unitree_g1_dex3_pick_place --example 42_unitree_g1_dex3_pick_place
 
 # G1 hand handling live XPBD cloth
@@ -1180,7 +1196,7 @@ executes it with the whole-body controller.
     <source media="(prefers-reduced-motion: reduce)" srcset="media/go2-jump.png">
     <img src="media/go2-jump.gif" alt="A Unitree Go2 crouches, pushes off, leaves the ground, and lands upright" width="460">
   <br>
-  <sub>Crouch–push–flight jump planned by the native FDDP solver on the same 16.087 kg Go2 it runs on, executed by the whole-body controller with torque feed-forward and low-gain tracking. The body rises 0.140 m, the feet clear 77 mm, the peak lean is 0.25 rad, and it lands upright (settled tilt 0.008 rad). The controller does not keep the plan's timing: the feet leave the ground ten nodes before the planned takeoff. <a href="../examples/109_go2_jump_sim/main.rs">source</a></sub>
+  <sub>Crouch–push–flight jump planned by the native FDDP solver on the same 16.087 kg Go2 it runs on, executed by the whole-body controller with torque feed-forward and low-gain tracking. The body rises 0.140 m, the feet clear 100 mm, the peak lean is 0.45 rad, and it lands upright (settled tilt 0.007 rad). Every joint is held to the URDF's torque and speed limits, the calves to 15.7 rad/s. The controller does not keep the plan's timing: the feet leave the ground ten nodes before the planned takeoff. <a href="../examples/109_go2_jump_sim/main.rs">source</a></sub>
 </p>
 
 ```bash

@@ -674,6 +674,12 @@ not the walk's, and is left open here. Over all 61 runs SLAM error was
 runs, at most 73 in one), and 4 frontiers were given up (in 2 runs).
 Layout seed 4 runs in CI next to the dressed scene.
 
+Run again on seeds 0–59 once the calves were held to the URDF's 15.7 rad/s
+(they had 30.1) and scans were matched between the map's cells: none fell, 59
+of 60 passed as before, the closest a leg came was 0.14 m (0.17 m before), and
+SLAM error averaged 0.034 m RMS (0.035 m before), 0.076 m at worst (0.061 m).
+Seed 40 now passes; seed 37 now fails on map precision, 94.0 % (95.5 % before).
+
 On the way: an earlier version kept the SLAM scan band under the lowest
 crate (0.35 m) instead of adding the layer. It passed the dressed scene but
 not the layouts, because beams from the 0.447 m sensor to distant points
@@ -2893,6 +2899,43 @@ on was farther off than in the last two flights; over the 24 simulated pairs
 it is not (0.185 against 0.181 m, +0.005 +- 0.009), so one flight does not
 tell whether that is chance. Nor does it tell how much more is seen: the
 simulated pairs do.
+
+**Turning sooner and faster** (2026-12-29). Flying past the views, a drone
+still turned for 108 s, 28 of them at under 1 m/s, waiting to face the next
+view. Now it turns to the next view as soon as it has chosen it, about 4 m
+before the one it faces, and at 1.2 rad/s instead of 0.8. Simulated pairs
+against the settings before, times since take-off:
+
+| | before | turning sooner, seeds 72-83 | faster, 84-95 | both, 72-83 | both, 84-95 | both, all 24 |
+| --- | --- | --- | --- | --- | --- | --- |
+| seen at 150 s | 58.3% | -0.4 +- 1.3 | +0.1 +- 1.2 | -0.8 +- 1.0 | +1.0 +- 1.1 | +0.1 +- 0.7 |
+| seen at 200 s | 68.0% | +1.4 +- 1.5 | +1.9 +- 1.1 | +4.1 +- 1.1 | +7.2 +- 1.1 | +5.6 +- 0.8 |
+| seen when explored | 77.7% | +0.1 +- 1.0 | +0.1 +- 0.7 | +2.6 +- 1.2 | +3.0 +- 1.0 | +2.8 +- 0.8 |
+| error after a joint solve | 0.14 m | +0.01 +- 0.01 | +0.02 +- 0.01 | -0.02 +- 0.01 | +0.02 +- 0.01 | 0.00 +- 0.01 |
+
+Neither alone sees more when explored; together they do, in 20 of 24 pairs.
+The slow turning falls to 10 s and a drone gets to 70 views instead of 65.
+No collision. The simulated estimate does not know how fast the camera turns
+(3.4 degrees a frame at 1.2 rad/s), so one full flight, times since take-off:
+
+| | stopping, 2 full flights | flying past, 1 | turning sooner and faster, 1 |
+| --- | --- | --- | --- |
+| seen at 150 s | 55.0 and 55.9% | 62.4% | 64.5% |
+| seen at 200 s | 59.5 and 68.7% | 75.4% | 74.2% |
+| seen when explored | 68.6 and 77.0% | 77.9% | 80.6% |
+| flown by a drone | 583 and 580 m | 642 m | 711 m |
+| VIO alone off | 0.17 and 0.13 m | 0.14 m | 0.24 m |
+| estimate steered on off | 0.13 and 0.12 m | 0.18 m | 0.16 m |
+| map after the joint solve | 0.12 and 0.09 m | 0.11 m | 0.09 m |
+
+No collision, 7.4 m apart at the closest; 6 of 7 revisits met another drone.
+The VIO alone was farther off than in any flight at 4 m/s, for each of the
+three drones. The fast turns themselves do not show it: in the 90 s spent
+turning at over 50 degrees/s it slipped 14 mm a second, against 16 to 17 mm in
+the rest of the flight and 15 mm in the flights before. Its heading was as
+true (0.03 degrees). Drift adds up over the longer way and partly by chance;
+one flight does not tell how much is which. The meetings (12) and the joint
+solve take it out of the map.
 
 ## Decisions
 
