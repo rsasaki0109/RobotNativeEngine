@@ -1704,8 +1704,10 @@ version = "0.4.4"
 dependencies = [
  "g1_parkour",
  "g1_shoved",
+ "g1_stepping_stones",
  "rne_ecs",
  "rne_math",
+ "rne_nav",
  "rne_physics",
  "rne_render",
  "rne_world",

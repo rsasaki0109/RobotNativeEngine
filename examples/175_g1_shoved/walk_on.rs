@@ -286,7 +286,7 @@ pub(crate) fn run(
         let [left, right] = soles(&plant.bodies[0], &state);
         report.least_apart_m = report.least_apart_m.min((left - right).length());
         let touches = [plant.touching(&[FEET[0]]), plant.touching(&[FEET[1]])];
-        let torque = strider.control(&plant.bodies[0], &state, touches);
+        let torque = strider.control(&plant.bodies[0], &state, touches, None);
         for (torque, limit) in torque.iter().zip(&plant.bodies[0].torque_limit_nm) {
             report.torque_share = report.torque_share.max(torque.abs() / limit);
         }

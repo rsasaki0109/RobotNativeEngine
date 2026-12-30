@@ -6,7 +6,7 @@
 //! stands on, faster the further it is from it. A foot put down a certain
 //! way behind that point lets the walk go on as before.
 
-use crate::rough::Rough;
+use crate::rough::{Lies, Rough, Sight};
 use g1_parkour::plant::{upright, Body, State, CONTROL_HZ};
 use g1_parkour::walk::{
     hold_rotation, soles, stand_angle, FEET, FRICTION, GRAVITY_M_S2, HEIGHT_M, SOLE, SOLE_MIDDLE,
@@ -43,6 +43,10 @@ const LAST_S: f64 = 0.06;
 const CALM_S: f64 = 0.1;
 const TOPS: f64 = 0.6;
 const DOWN_S: f64 = 0.15;
+/// How fast it turns to lie as the place does that it is seen to go to, and
+/// how much of that place counts, from the middle of the sole.
+const TURNS_S: f64 = 0.05;
+const SOLE_REACH_M: [f64; 2] = [0.085, 0.03];
 /// A leg left behind goes on its toes with the knee this straight.
 const TOES_RAD: f64 = 0.5;
 const KNEES: [&str; 2] = ["left_knee_link", "right_knee_link"];
@@ -186,6 +190,10 @@ pub struct Strider {
     gait: Gait,
     /// Set on ground that is neither flat nor known.
     pub rough: Option<Rough>,
+    /// How the place lies where the swinging foot goes, if it is seen.
+    lies: Option<Lies>,
+    /// Which way is up for it on its way there.
+    up: Vec3,
 }
 
 impl Strider {
@@ -217,6 +225,8 @@ impl Strider {
             calm: 0,
             gait: FLAT,
             rough: None,
+            lies: None,
+            up: Vec3::Y,
         }
     }
 
@@ -351,8 +361,15 @@ impl Strider {
         }
     }
 
-    /// Torques for the next tick. `touches` says which feet feel the ground.
-    pub fn control(&mut self, body: &Body, state: &State, touches: [bool; 2]) -> Vec<f64> {
+    /// Torques for the next tick. `touches` says which feet feel the ground;
+    /// `sight` is for ground not known, if the robot sees it.
+    pub fn control(
+        &mut self,
+        body: &Body,
+        state: &State,
+        touches: [bool; 2],
+        sight: Option<&dyn Sight>,
+    ) -> Vec<f64> {
         let soles = soles(body, state);
         let mut planted = [true; 2];
         if let Some(rough) = &mut self.rough {
@@ -361,6 +378,9 @@ impl Strider {
                 Phase::Stands => None,
             };
             rough.follow(state, soles, bears);
+            if let Some(sight) = sight {
+                rough.look(state, sight);
+            }
         }
         let mut frames = Vec::new();
         let push_at = match self.phase {
@@ -371,11 +391,12 @@ impl Strider {
             }
             Phase::Steps { foot, into_s } => {
                 let push_at = self.decide(foot, into_s, state, soles);
+                self.lies = sight.and_then(|sight| sight.lies(self.to.x, self.to.z, SOLE_REACH_M));
                 if into_s >= self.double_s {
                     planted[foot] = false;
                     if into_s - TICK_S < self.double_s {
                         // Both feet have settled by now.
-                        if let Some(rough) = &mut self.rough {
+                        if let (Some(rough), None) = (&mut self.rough, sight) {
                             let front = &state.motions[self.feet[1 - foot]].world_transform;
                             let toe = front.rotation * upright().inverse() * Vec3::X;
                             rough.learn(soles[1 - foot], soles[foot], toe.y / toe.x);
@@ -406,7 +427,11 @@ impl Strider {
         let (low_m, top_m, slope, rises_s) = if let Some(rough) = self.rough {
             // From the foot that stands; the other may have hung over a dip.
             let stand = soles(body, state)[1 - foot];
-            let low_m = stand.y + rough.slope * (self.to.x - stand.x);
+            let low_m = self
+                .lies
+                .map_or(stand.y + rough.slope * (self.to.x - stand.x), |lies| {
+                    lies.height_m
+                });
             // A swing cut short does not lift the foot faster, but less.
             let left_up_s = TOPS * gait.swing_s - swung_s;
             let rises = left_up_s > 0.0 && left_s > DOWN_S;
@@ -444,11 +469,22 @@ impl Strider {
             way.acceleration.y = 0.0;
             way.at.y -= gait.sinks_m_s * TICK_S;
         }
+        let turn = if let Some(lies) = self.lies {
+            if swung_s <= TICK_S {
+                let link = &state.motions[self.feet[foot]].world_transform;
+                self.up = link.rotation * upright().inverse() * Vec3::Y;
+            }
+            let up = Vec3::new(-lies.rises[0], 1.0, -lies.rises[1]).normalize();
+            self.up += (up - self.up) * (TICK_S / TURNS_S);
+            Quat::from_rotation_arc(Vec3::Y, self.up.normalize())
+        } else {
+            Quat::from_rotation_z(slope.atan())
+        };
         let reference = FrameReference {
             position_m: way.at,
             velocity_m_s: way.velocity,
             acceleration_m_s2: way.acceleration,
-            rotation: Quat::from_rotation_z(slope.atan()) * upright(),
+            rotation: turn * upright(),
             angular_velocity_rad_s: Vec3::ZERO,
         };
         FrameTask::track(
