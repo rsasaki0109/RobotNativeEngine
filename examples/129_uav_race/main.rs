@@ -2,7 +2,7 @@
 //! around balls that swing across it and bars that turn in it, and crash.
 //!
 //! Each drone is a rigid body with four rotors that push along its up axis
-//! (see `quad`). Its pilot flies it as a [`MultirotorFlight`]: a position loop
+//! and through the air that slows it (see `quad`). Its pilot flies it as a [`MultirotorFlight`]: a position loop
 //! that asks for a bounded velocity, and a velocity loop that asks for a
 //! bounded acceleration. It turns with the bends ahead and flies the speed
 //! its own profile allows at that point of the lap. The four fly the same course in four
@@ -43,7 +43,9 @@ const GIF_HZ: f64 = 12.0;
 const FILM_HZ: f64 = 25.0;
 const LAPS: usize = 3;
 /// Share of what a drone can do that its speed profile plans turns with.
-const LATERAL: f64 = 0.65;
+const LATERAL: f64 = 0.75;
+/// Share that it plans speeding up and slowing down with.
+const PUSH: f64 = 0.95;
 /// Radius of a drone, props included.
 pub(crate) const DRONE_RADIUS_M: f64 = 0.273;
 /// No part of a drone is farther from its middle than this.
@@ -65,7 +67,6 @@ pub(crate) struct Pilot {
     pub(crate) name: &'static str,
     accel_m_s2: f64,
     tilt_rad: f64,
-    top_m_s: f64,
     pub(crate) frame: [f32; 4],
     pub(crate) led: [f32; 3],
 }
@@ -76,7 +77,6 @@ pub(crate) const PILOTS: [Pilot; 4] = [
         name: "cyan",
         accel_m_s2: 15.0,
         tilt_rad: 0.98,
-        top_m_s: 19.0,
         frame: [0.10, 0.70, 0.85, 1.0],
         led: [0.1, 0.9, 1.0],
     },
@@ -84,7 +84,6 @@ pub(crate) const PILOTS: [Pilot; 4] = [
         name: "magenta",
         accel_m_s2: 17.0,
         tilt_rad: 1.03,
-        top_m_s: 21.0,
         frame: [0.85, 0.15, 0.65, 1.0],
         led: [1.0, 0.15, 0.8],
     },
@@ -92,7 +91,6 @@ pub(crate) const PILOTS: [Pilot; 4] = [
         name: "lime",
         accel_m_s2: 19.0,
         tilt_rad: 1.08,
-        top_m_s: 23.0,
         frame: [0.45, 0.85, 0.15, 1.0],
         led: [0.5, 1.0, 0.1],
     },
@@ -100,7 +98,6 @@ pub(crate) const PILOTS: [Pilot; 4] = [
         name: "orange",
         accel_m_s2: 21.0,
         tilt_rad: 1.13,
-        top_m_s: 25.0,
         frame: [0.95, 0.45, 0.08, 1.0],
         led: [1.0, 0.5, 0.05],
     },
@@ -224,7 +221,8 @@ fn main() {
 
 fn flight(pilot: &Pilot) -> MultirotorFlight {
     MultirotorFlight {
-        max_horizontal_speed_m_s: pilot.top_m_s,
+        // What stops it is the air.
+        max_horizontal_speed_m_s: 60.0,
         max_climb_speed_m_s: 12.0,
         max_acceleration_m_s2: pilot.accel_m_s2,
         max_yaw_rate_rad_s: 6.0,
@@ -260,6 +258,7 @@ fn line_up(course: &Course) -> Vec<Drone> {
             let beside = course.at(start + n - behind, (lane.0, 0.0));
             let pad = Vec3::new(beside.x, quad::FEET_M, beside.z);
             let flight = flight(pilot);
+            let air = |speed: f64| -quad::cruise_air_m_s2(speed).x;
             let lateral = |to: Vec3| LATERAL * flight.most_acceleration_m_s2(to);
             Drone {
                 pilot: *pilot,
@@ -268,7 +267,7 @@ fn line_up(course: &Course) -> Vec<Drone> {
                 lane,
                 flown: lane,
                 pace: 1.0,
-                profile: course.speed_profile(lateral, 0.6 * pilot.accel_m_s2, pilot.top_m_s),
+                profile: course.speed_profile(lateral, PUSH * pilot.accel_m_s2, air),
                 index: start,
                 progress_m: -(course.gate_index[0] as f64 - start as f64).rem_euclid(n as f64)
                     * 0.1,

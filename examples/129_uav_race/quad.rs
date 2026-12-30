@@ -40,6 +40,33 @@ const RATE_GAIN: f64 = 45.0;
 const MOST_RATE_RAD_S: f64 = 16.0;
 const MOST_YAW_RATE_RAD_S: f64 = 6.0;
 
+const AIR_KG_M3: f64 = 1.2;
+/// Drag area seen from ahead or beside, and from above.
+const EDGE_M2: f64 = 0.012;
+const TOP_M2: f64 = 0.035;
+/// How much four turning rotors slow the air that blows across them.
+const ROTORS_S: f64 = 0.25;
+
+/// How the air slows a quad down that moves at a velocity with its up axis
+/// some way, `turning` being the share of its rotors that turn.
+pub(crate) fn air_m_s2(velocity: Vec3, up: Vec3, turning: f64) -> Vec3 {
+    let through = up * velocity.dot(up);
+    let across = velocity - through;
+    let shape = (across * EDGE_M2 + through * TOP_M2) * (0.5 * AIR_KG_M3 * velocity.length());
+    -(shape / MASS_KG + across * (ROTORS_S * turning))
+}
+
+/// What the air does to a quad in steady level flight along x, leaning
+/// against it.
+pub(crate) fn cruise_air_m_s2(speed_m_s: f64) -> Vec3 {
+    let mut air = Vec3::ZERO;
+    for _ in 0..12 {
+        let up = (Vec3::Y * GRAVITY_M_S2 - air).normalize();
+        air = air_m_s2(Vec3::X * speed_m_s, up, 1.0);
+    }
+    air
+}
+
 /// Which way a rotor turns about the up axis.
 pub(crate) fn spin(rotor: usize) -> f64 {
     if rotor.is_multiple_of(3) {
@@ -78,12 +105,23 @@ impl Quad {
         self.rotation * Vec3::Y
     }
 
-    /// What its rotors and gravity accelerate it with now.
+    /// How the air slows it down now.
+    fn air_m_s2(&self) -> Vec3 {
+        let turning = self
+            .push_n
+            .iter()
+            .filter(|push| **push > 0.5 * IDLE_N)
+            .count();
+        air_m_s2(self.velocity, self.up(), 0.25 * turning as f64)
+    }
+
+    /// What its rotors and gravity accelerate it with now, without the air.
     pub(crate) fn acceleration_m_s2(&self) -> Vec3 {
         self.up() * (self.push_n.iter().sum::<f64>() / MASS_KG) - Vec3::Y * GRAVITY_M_S2
     }
 
-    /// What the four rotors are to push for an acceleration and a heading.
+    /// What the four rotors are to push for an acceleration, the air's share
+    /// left out, and a heading.
     ///
     /// The thrust can only point along the up axis, so the body turns to it.
     /// Turning goes before pushing when the rotors cannot do both.
@@ -120,7 +158,7 @@ impl Quad {
         turn.map(|push| each + push * share)
     }
 
-    /// One step under gravity and its rotors.
+    /// One step under gravity, its rotors and the air.
     pub(crate) fn advance(&mut self, wanted_m_s2: Vec3, yaw_rad: f64, dt_s: f64) {
         let commands = self.commands(wanted_m_s2, yaw_rad);
         let mut twist = Vec3::ZERO;
@@ -132,7 +170,7 @@ impl Quad {
             let push = self.push_n[i];
             twist += Vec3::new(-z * push, -spin(i) * DRAG_M * push, x * push);
         }
-        self.velocity += self.acceleration_m_s2() * dt_s;
+        self.velocity += (self.acceleration_m_s2() + self.air_m_s2()) * dt_s;
         self.position += self.velocity * dt_s;
         let own = self.rotation.inverse() * self.omega;
         let own = own + (twist - own.cross(own * INERTIA_KG_M2)) / INERTIA_KG_M2 * dt_s;
@@ -236,6 +274,36 @@ mod tests {
         assert!(quad.velocity.length() < 0.05, "{quad:?}");
         let heading = quad.rotation * Vec3::X;
         assert!((heading.x - 0.4_f64.cos()).abs() < 0.01, "{heading}");
+    }
+
+    #[test]
+    fn a_quad_leans_into_the_air_and_falls_no_faster_than_it_lets_it() {
+        // Level at 20 m/s it takes a lean that carries the air's push.
+        let mut quad = Quad::at(Vec3::Y * 30.0, 0.0);
+        quad.armed = true;
+        quad.velocity = Vec3::X * 20.0;
+        for _ in 0..4000 {
+            let hold = (Vec3::X * 20.0 - quad.velocity) * 4.0;
+            let up = quad.up();
+            quad.advance(hold - air_m_s2(quad.velocity, up, 1.0), 0.0, 0.0005);
+        }
+        let lean = quad.up().x.atan2(quad.up().y);
+        assert!((quad.velocity.x - 20.0).abs() < 0.1, "{}", quad.velocity);
+        let air = cruise_air_m_s2(20.0);
+        let expected = (-air.x).atan2(GRAVITY_M_S2 - air.y);
+        assert!((lean - expected).abs() < 0.02, "{lean} for {expected}");
+        assert!((0.6..1.0).contains(&lean), "{lean}");
+
+        let mut falling = Quad::at(Vec3::Y * 1000.0, 0.0);
+        for _ in 0..20_000 {
+            falling.advance(Vec3::ZERO, 0.0, 0.0005);
+        }
+        let steady = (2.0 * MASS_KG * GRAVITY_M_S2 / (AIR_KG_M3 * TOP_M2)).sqrt();
+        assert!(
+            (falling.velocity.y + steady).abs() < 0.1,
+            "{}",
+            falling.velocity
+        );
     }
 
     #[test]

@@ -156,8 +156,9 @@ fn behind(focus: Vec3, direction: Vec3, distance_m: f64, pitch_rad: f64) -> Shot
 }
 
 /// The edit: the launch from behind the pads, a post at a swinging ball and
-/// one at a turning bar while the field comes through them, chase cameras
-/// on a knock and a crash, and one on the closest pair through the first and the last passes.
+/// one at a turning bar while the field comes through them, then in the
+/// order they happened a knock, a crash, and the closest pair through the first
+/// and the last passes.
 fn cut(
     course: &Course,
     moments: &[Moment],
@@ -206,20 +207,23 @@ fn cut(
     }
     // Half of the way to the target in a twelfth of a second.
     let ease = 1.0 - 0.5_f64.powf(12.0 / record_hz);
-    frames.extend(crashes(moments, contacts, ease, &direction_at));
+    let mut late = crashes(moments, contacts, ease, &direction_at);
+    let crashes: Vec<usize> = late.iter().map(|(index, _)| *index).collect();
     let mut eased: Option<Vec3> = None;
     for (index, moment) in moments.iter().enumerate() {
         let t = moment.time_s;
         let shown = (first_pass - 1.5..first_pass + 1.0).contains(&t)
             || (last_pass - 3.0..last_pass + 1.0).contains(&t);
-        if shown {
+        if shown && !crashes.contains(&index) {
             let pair = closest_pair(moment);
             let way = direction_at(pair);
-            frames.push((index, chase(&mut eased, ease, pair, way, 4.0)));
+            late.push((index, chase(&mut eased, ease, pair, way, 4.0)));
         } else {
             eased = None;
         }
     }
+    late.sort_by_key(|(index, _)| *index);
+    frames.extend(late);
     frames
 }
 
