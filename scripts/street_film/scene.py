@@ -2,8 +2,8 @@
 
     python scripts/street_film/scene.py shinjuku target/chase-frames/shinjuku --signals
 
-The run is the example's own (its `--render-overlay`): the robot's way, the people
-around it and the satellite signals. PLATEAU's buildings carry their
+The run is the example's own (its `--render-overlay`): the robot's way
+and the satellite signals; the people are the film's own (crowd.py). PLATEAU's buildings carry their
 photos, the street and the leaves the colours of Tokyo's 2023 survey, and what the
 survey met standing on the street is drawn as people. The LiDAR's rings are
 cast on the street as it is drawn, from the run's sensor, not taken from the run:

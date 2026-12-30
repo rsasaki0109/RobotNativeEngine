@@ -4076,7 +4076,9 @@ buildings to `buildings.bin`, `--render-index-only` leaves out the
 example's own pictures, and `bodies.bin` holds the robot and the people
 around. `scripts/street_film` follows the robot through all of it in Blender's
 Cycles: PLATEAU's buildings with their photos, the ground and leaves in the survey's
-colours, and dressed people walking where the run's people walk. What stood on the
+colours, and dressed people. The people are the film's own (`crowd.py`), not the run's:
+walkers head for a way out of the square and give way to each other and the robot, and
+those who stand talk or wait. What stood on the
 street on the survey's day (which the run's LiDAR meets) is drawn as people too. Its
 LiDAR lines are not the run's scans: the same 16 rings are cast on the street as drawn,
 since the run sets parts of the walls back (`--street-changes`) and has things

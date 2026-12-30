@@ -229,8 +229,8 @@ def plan(sites, ground, middle, robot, frames, rng, crowded):
         cells = np.argwhere(ground.room > 0.8)
         on = list(ground.low + (cells[rng.choice(len(cells), 46)] + 0.5) * CELL_M)
     # And some on the pavement the robot takes.
-    for _ in range(16 if crowded else 10):
-        a = robot[int(rng.integers(len(robot)))] + rng.normal(size=2) * [9, 9]
+    for _ in range(36 if crowded else 10):
+        a = robot[int(rng.integers(len(robot)))] + rng.normal(size=2) * (6 if crowded else 9)
         on.append(a)
     on = [q for q in on if ground.look_up(ground.room, np.array(q)[None])[0] > 0.3]
     goals = goals_of(ground, middle)
