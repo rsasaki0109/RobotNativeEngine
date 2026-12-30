@@ -6293,18 +6293,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "unitree_g1_parts_pick_place"
-version = "0.4.4"
-dependencies = [
- "image",
- "png",
- "rne_ai",
- "rne_math",
- "rne_render",
- "rne_render_wgpu",
-]
-
-[[package]]
 name = "unitree_go2_gif"
 version = "0.4.4"
 dependencies = [
