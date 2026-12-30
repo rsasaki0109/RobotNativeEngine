@@ -29,6 +29,12 @@ const LEAN_FROM_S: f64 = 1.2;
 const SWING_S: f64 = 0.25;
 /// How far the center of mass goes the other way, for each radian.
 const SHIFT_M: f64 = 0.3;
+/// How far behind the board's middle the weight is to be, from the first
+/// landing on: that keeps the board straight at speed.
+const BEHIND_M: f64 = 0.08;
+/// The angular momentum to leave the lip with for a flip, and how much less it
+/// is each second before that, in N m s and N m.
+const WHIRL: (f64, f64) = (16.3, 43.0);
 
 /// The directions on the snow, and the board and the body in them.
 struct Stand {
@@ -134,7 +140,12 @@ impl Rider {
             Some((_, left_m)) if self.flips => left_m / speed.max(1.0),
             _ => f64::INFINITY,
         };
-        let (tips, tipping, tipped) = tip(left_s);
+        let (tips, mut tipping, tipped) = tip(left_s);
+        if left_s < SWING_S {
+            // More or less of a swing, so that it turns as fast as planned.
+            let (has, inertia) = self.whirl(state, board, aside);
+            tipping += 6.0 * (WHIRL.0 - WHIRL.1 * left_s - has) / inertia;
+        }
         for (link, share) in [(0, 0.4), (body.link_index("torso_link"), 1.0)] {
             let gain: f64 = 150.0;
             let trunk = Quat::from_axis_angle(aside, tips * share) * trunk;
@@ -145,10 +156,16 @@ impl Rider {
             frames.push(hold_rotation(body, link, motion, trunk, rate, gain, weight));
         }
         let ground = Ground::new(&stand, &hold, board, course, state, body);
+        let after = next.is_none();
+        let shift = Shift {
+            back_m: SHIFT_M * tips + if after || self.flips { BEHIND_M } else { 0.0 },
+            backs: SHIFT_M * tipping,
+            gains: if after { (12.0, 4.0) } else { (20.0, 5.0) },
+        };
         let com = ComTask {
             desired_position_m: state.com,
             desired_velocity_m_s: state.com_velocity,
-            desired_acceleration_m_s2: carries(&stand, &hold, state, board, (tips, tipping)),
+            desired_acceleration_m_s2: carries(&stand, &hold, state, board, &shift),
             position_gain_s_inv2: 0.0,
             velocity_gain_s_inv: 0.0,
         };
@@ -236,7 +253,7 @@ impl Rider {
         // Where it slides aside, the board is turned back to where it goes.
         let slides = (-velocity.dot(aside)).atan2(speed.max(1.0));
         // It turns as the course asks and, in part, as the balance does.
-        let turn = turn + 0.3 * (u.clamp(-1.0, 1.0) * carve - turn);
+        let turn = turn + 0.45 * (u.clamp(-1.0, 1.0) * carve - turn);
         let turns = 60.0 * slides - 14.0 * (board.spin.dot(normal) + turn / speed.max(1.0));
         Hold {
             edge,
@@ -329,14 +346,17 @@ fn glide(stand: &Stand, board: &Board) -> f64 {
         - board.velocity.dot(stand.ahead).signum() * snow::GLIDE * stand.press
 }
 
+/// Where along the board the center of mass is to be.
+struct Shift {
+    /// So far behind its middle, and how fast that grows.
+    back_m: f64,
+    backs: f64,
+    /// How stiffly, and how damped.
+    gains: (f64, f64),
+}
+
 /// Acceleration that the center of mass is to have.
-fn carries(
-    stand: &Stand,
-    hold: &Hold,
-    state: &State,
-    board: &Board,
-    (tips, tipping): (f64, f64),
-) -> Vec3 {
+fn carries(stand: &Stand, hold: &Hold, state: &State, board: &Board, shift: &Shift) -> Vec3 {
     let Stand {
         gravity,
         normal,
@@ -354,7 +374,8 @@ fn carries(
     let rises = (5.0 * (TALL_M - length)).clamp(-1.0, 0.4);
     let grows = (14.0 * (rises - moves.dot(out))).clamp(-6.0, 20.0);
     let fore = (state.com - board.at).dot(ahead);
-    let back = 20.0 * (fore + SHIFT_M * tips) + 5.0 * (moves.dot(ahead) + SHIFT_M * tipping);
+    let (stiff, damps) = shift.gains;
+    let back = stiff * (fore + shift.back_m) + damps * (moves.dot(ahead) + shift.backs);
     ahead * (glide(stand, board) - back)
         + aside * (gravity.dot(aside) + press * (c - hold.push) / tall)
         + normal * (press + gravity.dot(normal))

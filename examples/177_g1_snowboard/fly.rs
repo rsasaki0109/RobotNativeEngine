@@ -39,19 +39,22 @@ const FLIP: Manner = Manner {
 /// Height of the center of mass over the soles in a flip: tucked and
 /// stretched.
 const TUCK_M: (f64, f64) = (0.42, 0.66);
+/// How high the center of mass is over the snow when it lands.
+const LANDS_M: f64 = 0.6;
 /// What the landing itself still turns it.
 const SHORT_RAD: f64 = 0.4;
 
-/// Where the board comes down, how fast, and when.
-fn comes_down(board: &Board, course: &Course) -> (Vec3, Vec3, f64) {
+/// Where the board comes down, how fast, and when. The center of mass tells,
+/// since the board itself goes around it.
+fn comes_down(state: &State, course: &Course) -> (Vec3, Vec3, f64) {
     const STEP_S: f64 = 0.005;
-    let (mut at, mut velocity, mut left_s) = (board.at, board.velocity, 0.0);
-    while at.y > course.height(at.x) && left_s < 3.0 {
+    let (mut at, mut velocity, mut left_s) = (state.com, state.com_velocity, 0.0);
+    while (at.y - course.height(at.x)) * course.normal(at.x).y > LANDS_M && left_s < 3.0 {
         velocity += Vec3::NEG_Y * GRAVITY_M_S2 * STEP_S;
         at += velocity * STEP_S;
         left_s += STEP_S;
     }
-    (at, velocity, left_s)
+    (at - course.normal(at.x) * LANDS_M, velocity, left_s)
 }
 
 /// How the board is to be turned, and how fast.
@@ -67,7 +70,7 @@ impl Rider {
     pub(crate) fn fly(&mut self, state: &State, board: &Board, course: &Course) -> Vec<f64> {
         let gravity = Vec3::NEG_Y * GRAVITY_M_S2;
         let manner = if self.flips { FLIP } else { STRAIGHT };
-        let (at, velocity, left_s) = comes_down(board, course);
+        let (at, velocity, left_s) = comes_down(state, course);
         // The board as it is to lie on the snow there, along the way it goes.
         let normal = course.normal(at.x);
         let nose = board.turned * Vec3::X;

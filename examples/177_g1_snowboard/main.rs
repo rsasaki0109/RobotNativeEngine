@@ -202,11 +202,11 @@ fn all<T: Send>(count: usize, job: impl Fn(usize) -> T + Sync) -> Vec<T> {
     done.into_iter().map(|(_, result)| result).collect()
 }
 
-/// Counts the good runs among some that are pushed at the start, by up to 19 N
-/// to either side.
+/// Counts the good runs among some that are pushed at the start, by 2 to
+/// 20 N to either side: others than those it was tuned with, all odd.
 fn sweep() {
     const RUNS: usize = 20;
-    let pushed = |k: usize| 2.0 * k as f64 - 19.0;
+    let pushed = |k: usize| 2.0 * (k as f64 - 10.0 + f64::from(u8::from(k >= 10)));
     let runs = all(RUNS, |k| run(pushed(k), false).0);
     for (k, run) in runs.iter().enumerate() {
         println!("{:+} N: {run:.2?}", pushed(k));
