@@ -38,8 +38,9 @@ class Ground:
     def look_up(self, table, at):
         return table[tuple(self.cell(at).T)]
 
-    def ways_to(self, goals, still):
-        """For every goal, the unit vector to walk along from each cell, round who stands."""
+    def ways_to(self, goals, still, lane):
+        """For every goal, the unit vector to walk along from each cell: round who
+        stands, and rather along the pavement at `lane`."""
         nx, ny = self.open.shape
         n = np.arange(nx * ny).reshape(nx, ny)
         # Close to a wall is a longer way: people keep half a metre and more from it.
@@ -47,6 +48,10 @@ class Ground:
         taken = np.ones(self.open.shape, bool)
         taken[tuple(self.cell(still).T)] = False
         cost += 12 * np.exp(-((ndimage.distance_transform_edt(taken) * CELL_M / 0.7) ** 2))
+        far = np.ones(self.open.shape, bool)
+        far[tuple(self.cell(lane).T)] = False
+        far = ndimage.distance_transform_edt(far) * CELL_M
+        cost *= 1 - 0.65 * np.exp(-((far / 3.5) ** 2))
         rows, cols, data = [], [], []
         for dx, dy in ((1, 0), (0, 1), (1, 1), (1, -1)):
             a = (slice(0, nx - dx), slice(max(-dy, 0), ny - max(dy, 0)))
@@ -135,7 +140,10 @@ def standers(sites, ground, route, rng, crowded):
 def walk_on(ground, start, goals, still, robot, frames, rng):
     """Walks everyone to a goal; positions `[frame, person, 2]` and who goes with whom."""
     n = len(start)
-    ways = ground.ways_to(goals, np.array(still))
+    step = np.linspace(0, 9, 30)[:, None]
+    one = (robot[-1] - robot[0]) / max(np.hypot(*(robot[-1] - robot[0])), 1e-6)
+    lane = np.vstack([robot[0] - step * one, robot, robot[-1] + step * one])
+    ways = ground.ways_to(goals, np.array(still), lane)
     goal = rng.choice(len(goals), n)
     # Those near the robot's way mostly go along it, one way or the other.
     along = robot[-1] - robot[0]
@@ -223,15 +231,17 @@ def plan(sites, ground, middle, robot, frames, rng, crowded):
     """Everyone in the film: position, heading, stride, look and act, per frame."""
     # Nobody stands where the robot is going, also after the last frame.
     ahead = robot[-1] - robot[-30]
-    ahead = robot[-1] + np.linspace(0, 7, 15)[:, None] * ahead / max(np.hypot(*ahead), 1e-6)
-    still, on = standers(sites, ground, np.vstack([robot, ahead]), rng, crowded)
+    clear = robot[-1] + np.linspace(0, 7, 15)[:, None] * ahead / max(np.hypot(*ahead), 1e-6)
+    still, on = standers(sites, ground, np.vstack([robot, clear]), rng, crowded)
     if not crowded:
         cells = np.argwhere(ground.room > 0.8)
         on = list(ground.low + (cells[rng.choice(len(cells), 46)] + 0.5) * CELL_M)
-    # And some on the pavement the robot takes.
-    for _ in range(36 if crowded else 10):
-        a = robot[int(rng.integers(len(robot)))] + rng.normal(size=2) * (6 if crowded else 9)
-        on.append(a)
+    # And some along the pavement the robot takes, to meet it or go with it.
+    ahead /= max(np.hypot(*ahead), 1e-6)
+    beside = np.array([-ahead[1], ahead[0]])
+    for _ in range(60 if crowded else 10):
+        far, off = rng.uniform(-24, 24), rng.normal() * 3
+        on.append(robot.mean(0) + far * ahead + off * beside)
     on = [q for q in on if ground.look_up(ground.room, np.array(q)[None])[0] > 0.3]
     goals = goals_of(ground, middle)
     paths, mate = walk_on(ground, on, goals, [p["at"] for p in still], robot, frames, rng)
