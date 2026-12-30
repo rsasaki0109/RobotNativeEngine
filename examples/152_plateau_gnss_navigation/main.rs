@@ -443,9 +443,25 @@ fn weather_flag() -> Result<Option<Weather>, String> {
     }))
 }
 
-/// `--ghost` and `--unknown-start` on a run's options.
-fn with_flags(options: RunOptions) -> RunOptions {
+/// The number after `flag`, if given.
+fn number_flag<T: std::str::FromStr>(flag: &str) -> Option<T> {
+    let value = std::env::args().skip_while(|a| a != flag).nth(1)?;
+    Some(
+        value
+            .parse()
+            .unwrap_or_else(|_| panic!("{flag} {value}: not a number")),
+    )
+}
+
+/// `--ghost`, `--unknown-start` and the like on a run's options.
+/// `--scramble N` puts N people on the scramble crossing of the runs that have
+/// one, and `--antenna-height M` the antennas M meters above the ground.
+fn with_flags(mut options: RunOptions) -> RunOptions {
+    if let Some(people) = number_flag("--scramble").filter(|_| options.weather.scramble > 0) {
+        options.weather.scramble = people;
+    }
     RunOptions {
+        antenna_height_m: number_flag("--antenna-height").unwrap_or(options.antenna_height_m),
         ghost: std::env::args().any(|a| a == "--ghost"),
         unknown_start: std::env::args().any(|a| a == "--unknown-start"),
         lidarloc: std::env::args().any(|a| a == "--lidarloc"),
@@ -522,6 +538,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 unknown_start: false,
                 lidarloc: false,
                 realistic_sensors: false,
+                antenna_height_m: nav::LID_ANTENNA_HEIGHT_M,
             },
         ),
         (
@@ -540,6 +557,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 unknown_start: false,
                 lidarloc: false,
                 realistic_sensors: false,
+                antenna_height_m: nav::LID_ANTENNA_HEIGHT_M,
             },
         ),
         (
@@ -558,6 +576,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 unknown_start: false,
                 lidarloc: false,
                 realistic_sensors: false,
+                antenna_height_m: nav::LID_ANTENNA_HEIGHT_M,
             },
         ),
         (
@@ -576,6 +595,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 unknown_start: false,
                 lidarloc: false,
                 realistic_sensors: false,
+                antenna_height_m: nav::LID_ANTENNA_HEIGHT_M,
             },
         ),
         (
@@ -594,6 +614,7 @@ fn standard_runs(record: bool, weather: bool) -> Vec<(&'static str, RunOptions, 
                 unknown_start: false,
                 lidarloc: false,
                 realistic_sensors: false,
+                antenna_height_m: nav::LID_ANTENNA_HEIGHT_M,
             },
         ),
     ]
@@ -628,6 +649,7 @@ fn condition_runs() -> Vec<(&'static str, RunOptions, f64)> {
         unknown_start: false,
         lidarloc: false,
         realistic_sensors: false,
+        antenna_height_m: nav::LID_ANTENNA_HEIGHT_M,
     };
     let crowd = Weather {
         pedestrians: PEDESTRIANS,

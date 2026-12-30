@@ -8,7 +8,7 @@
 //! output directory.
 
 use crate::gnss::{SolutionLabel, LEVER_ARMS_M};
-use crate::nav::{FrameRecord, RunReport, LIDAR_HEIGHT_M};
+use crate::nav::{FrameRecord, RunReport, LIDAR_HEIGHT_M, LID_ANTENNA_HEIGHT_M};
 use crate::plateau::{self, PlateauCity};
 use crate::props::{self, Kit, Person};
 use crate::relief::Walls;
@@ -797,8 +797,17 @@ fn frame_items(
     for lever in LEVER_ARMS_M {
         let (s, c) = yaw.sin_cos();
         let (ax, ay) = (x + lever.x * c - lever.y * s, y + lever.x * s + lever.y * c);
+        // On the lid, or on masts with `--antenna-height`.
+        let raised_m = run.antenna_height_m - LID_ANTENNA_HEIGHT_M;
+        if raised_m > 0.0 {
+            antennas.box_at(
+                p(ax, ay, z + 0.66 + 0.5 * raised_m),
+                Vec3::new(0.012, 0.5 * raised_m, 0.012),
+                Quat::IDENTITY,
+            );
+        }
         antennas.box_at(
-            p(ax, ay, z + 0.66),
+            p(ax, ay, z + 0.66 + raised_m),
             Vec3::new(0.07, 0.03, 0.07),
             Quat::IDENTITY,
         );

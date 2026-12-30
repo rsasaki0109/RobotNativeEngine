@@ -133,6 +133,16 @@ const GYRO_BIAS_MAX_RAD_S: f64 = 0.01;
 /// weight (the bias drifts with temperature).
 const GYRO_BIAS_MEMORY_S: f64 = 600.0;
 
+/// How much of the map a planar LiDAR sees
+/// ([`HybridLocalizerConfig::lidar_yields_below_explained`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MapView {
+    /// Returns of the last scan on mapped surfaces, seen from the estimate.
+    pub explained_returns: usize,
+    /// Whether a crowd hides the map.
+    pub hidden: bool,
+}
+
 /// A planar absolute position fix from a satellite receiver.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AbsolutePositionFix {
@@ -1013,16 +1023,13 @@ impl HybridLocalizer {
         (c[0][0] + c[1][1]).sqrt() <= LIDAR_HANDOVER_MAX_SIGMA_M
     }
 
-    /// Returns of the last planar scan that lay on mapped surfaces, seen from
-    /// the estimate.
-    pub fn explained_returns(&self) -> Option<usize> {
-        self.explained_returns
-    }
-
-    /// Whether a crowd hides the map from the planar LiDAR (see
-    /// `lidar_yields_below_explained`).
-    pub fn map_hidden(&self) -> bool {
-        self.map_hidden
+    /// How much of the map the last planar scan saw; `None` before the first
+    /// one and with `lidar_yields_below_explained` off.
+    pub fn map_view(&self) -> Option<MapView> {
+        self.explained_returns.map(|explained_returns| MapView {
+            explained_returns,
+            hidden: self.map_hidden,
+        })
     }
 
     /// Whether a crowd hides the map and the wheels have not moved the robot
@@ -1938,6 +1945,87 @@ mod tests {
         assert!(localizer
             .without_unmapped_returns(&scan, wrong, 5)
             .is_none());
+    }
+
+    /// A robot at (13, 0) whose planar LiDAR has taken charge from GNSS, and
+    /// yields below `least` returns on the map.
+    fn planar_keeping_charge(least: usize) -> HybridLocalizer {
+        let config = HybridLocalizerConfig {
+            lidar_keeps_charge: true,
+            lidar_yields_below_explained: least,
+            lidar_drop_unmapped_returns: true,
+            lidar_unmapped_min_explained: 15,
+            enter_gnss_min_kind: FixKind::Fixed,
+            ..HybridLocalizerConfig::default()
+        };
+        let start = Pose2d::new(13.0, 0.0, 0.0);
+        let mut localizer = HybridLocalizer::new(room_map_from_inside(), start, config).unwrap();
+        for step in 0..5 {
+            localizer
+                .update_gnss(Some(&rtk_fixed(13.0)), f64::from(step))
+                .unwrap();
+        }
+        scans(&mut localizer, &scan_at(start), 1);
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
+        localizer
+    }
+
+    /// Feeds the same scan `count` times to a robot standing still.
+    fn scans(localizer: &mut HybridLocalizer, scan: &LaserScan2d, count: usize) {
+        for _ in 0..count {
+            localizer
+                .update_lidar(scan, Pose2d::IDENTITY, Pose2d::IDENTITY, 5.0)
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_planar_lidar_yields_to_gnss_only_while_a_crowd_hides_the_map() {
+        let fixes = |localizer: &mut HybridLocalizer| {
+            for _ in 0..5 {
+                localizer.update_gnss(Some(&rtk_fixed(13.0)), 5.0).unwrap();
+            }
+            localizer.source()
+        };
+        let clear = scan_at(Pose2d::new(13.0, 0.0, 0.0));
+        let hidden = crowded(&clear, 10..160);
+        let mut localizer = planar_keeping_charge(45);
+        // RTK fixes correct the LiDAR but do not take over from it, nor do
+        // they for a few people passing by.
+        assert_eq!(fixes(&mut localizer), LocalizationSource::Lidar);
+        scans(&mut localizer, &hidden, LIDAR_HIDDEN_SCANS - 1);
+        assert_eq!(fixes(&mut localizer), LocalizationSource::Lidar);
+        scans(&mut localizer, &hidden, 1);
+        let view = localizer.map_view().unwrap();
+        assert!(view.hidden && view.explained_returns < 45, "{view:?}");
+        assert_eq!(fixes(&mut localizer), LocalizationSource::Gnss);
+        // A gap in the crowd is not enough to take charge again.
+        scans(&mut localizer, &clear, LIDAR_CLEAR_SCANS - 1);
+        assert_eq!(localizer.source(), LocalizationSource::Gnss);
+        scans(&mut localizer, &clear, 1);
+        assert_eq!(localizer.source(), LocalizationSource::Lidar);
+        // Off, the crowd changes nothing.
+        let mut localizer = planar_keeping_charge(0);
+        scans(&mut localizer, &hidden, 2 * LIDAR_HIDDEN_SCANS);
+        assert_eq!(fixes(&mut localizer), LocalizationSource::Lidar);
+        assert_eq!(localizer.map_view(), None);
+    }
+
+    #[test]
+    fn standing_in_a_crowd_matches_do_not_move_the_estimate() {
+        // What the crowd leaves of the map pulls the matches 0.2 m aside.
+        let moved_m = |least: usize| {
+            let mut localizer = planar_keeping_charge(least);
+            let truth = Pose2d::new(13.0, 0.0, 0.0);
+            scans(&mut localizer, &crowded(&scan_at(truth), 10..160), 11);
+            let before = localizer.pose();
+            let aside = Pose2d::new(13.2, 0.0, 0.0);
+            scans(&mut localizer, &crowded(&scan_at(aside), 10..160), 100);
+            assert_eq!(localizer.source(), LocalizationSource::Lidar);
+            (localizer.pose().x_m - before.x_m).abs()
+        };
+        assert!(moved_m(0) > 0.05, "{}", moved_m(0));
+        assert!(moved_m(45) < 0.01, "{}", moved_m(45));
     }
 
     #[test]
