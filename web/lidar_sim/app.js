@@ -26,6 +26,13 @@ const TEXT = {
     fittings: 'トンネルの設備',
     fittings_hint: '照明・ジェットファン・標識・消火栓・非常口・カメラなどのうち、どれだけを付けるかです。何もないトンネルはどこも同じ形に見えるので、LiDAR では前後の位置が決まらず、オドメトリはトンネルに沿って滑ります。減らすと、どこで崩れるかを見られます。',
     h_sensors: 'センサ', imu_noise: 'IMU ノイズとバイアス', range_noise: 'LiDAR 測距ノイズ（1σ）', seed: '乱数シード',
+    h_window: 'スキャン範囲とスプーフィング（走行中も変更可）',
+    window_hint: '動かすとすぐに効きます。走行中でもかまいません。初期値のままなら、ふつうの Mid-360 です。',
+    fov: '水平視野', fov_at: '視野の向き', fov_low: '仰角の下限', fov_high: '仰角の上限', max_range: '最大距離',
+    spoof: 'LiDAR スプーフィング', spoof_none: 'なし', spoof_phantom: '幻影: ないはずの板を見せる', spoof_remove: '消去: あるものを消す', spoof_shift: 'ずらし: 本物の点を遠ざける',
+    spoof_hint: '模擬の送信機がプラットフォームから 5 m 以内を並走し、その方向から 30° 以内の反射を偽ります。SLAM には知らせません。偽の点はオレンジ色で描きます。',
+    spoof_at: '送信機の向き', spoof_range: '幻影までの距離、またはずらす量',
+    side: (d) => (Math.abs(d) === 180 ? '後ろ' : d === 0 ? '正面' : `${d > 0 ? '左' : '右'} ${Math.abs(d)}°`), l_spoofed: '偽の点',
     h_slam: 'SLAM', backend: 'ループ閉じ込み（graph_based_slam）', place: '場所認識（ScanContext）',
     place_hint: 'オドメトリがずれていても再訪を見つけます。倉庫の通路のような似た場所は、ドリフトゲート（オドメトリの向きのずれで説明できる分しか補正を許さない）で除きます。オフではオドメトリの位置の近くだけを探します。',
     skip_moving: '動くものを除く',
@@ -80,6 +87,7 @@ const TEXT = {
     link_loaded: 'Settings from this link: press Start to run them.', link_copied: 'Copied.', link_manual: 'Copy the link above.',
     rec_done: 'The recording ended with the download.',
     rec_hint: '/livox/lidar and /livox/imu as livox_ros_driver2 publishes them, the ground truth and RKO-LIO\'s estimate, for ros2 bag play. Records from Start.',
+    side: (d) => (Math.abs(d) === 180 ? 'behind' : d === 0 ? 'ahead' : `${Math.abs(d)}° ${d > 0 ? 'left' : 'right'}`),
     t_drift: (name, d) => `${name} + ${d}°/100 m`,
     t_odom_own: (name) => `Odometry (${name})`, own: 'your estimator',
     s_connecting: 'Connecting to the estimator…', s_still: 'Standing still for the first 1.5 s…', s_slow: 'Waiting for the estimator\'s answer…',
@@ -151,7 +159,31 @@ function fillSelects() {
   $('platform-hint').textContent = tr(`p_${$('platform').value}`);
   $('fittings-row').hidden = chosenScene().fittings === undefined;
 }
+// The scan window and the spoofer (interference.js). They change the sensor while a run goes on.
+const INTERFERENCE = ['fov', 'fov-at', 'fov-low', 'fov-high', 'max-range', 'spoof', 'spoof-at', 'spoof-range'];
+const interference = () => {
+  const v = (id) => Number($(id).value);
+  return {
+    fov: v('fov'), fovAt: v('fov-at'), elevation: [v('fov-low'), v('fov-high')], maxRange: v('max-range'),
+    spoof: $('spoof').value, spoofRange: v('spoof-range'), spoofAt: v('spoof-at'),
+  };
+};
+function updateInterferenceLabels() {
+  const s = interference();
+  $('fov-out').textContent = `${s.fov}°`;
+  $('fov-at-out').textContent = tr('side', s.fovAt);
+  $('fov-low-out').textContent = `${s.elevation[0]}°`;
+  $('fov-high-out').textContent = `${s.elevation[1]}°`;
+  $('max-range-out').textContent = `${s.maxRange} m`;
+  $('spoof-at-out').textContent = tr('side', s.spoofAt);
+  $('spoof-range-out').textContent = `${s.spoofRange.toFixed(1)} m`;
+  $('fov-at-row').hidden = s.fov === 360;
+  $('spoof-at-row').hidden = !s.spoof;
+  $('spoof-range-row').hidden = !s.spoof || s.spoof === 'remove';
+  $('legend-spoofed').hidden = !s.spoof;
+}
 function updateLabels() {
+  updateInterferenceLabels();
   $('movers-out').textContent = tr('movers_n', Number($('movers').value));
   $('laps-out').textContent = $('laps').value;
   $('imu-out').textContent = `× ${Number($('imu').value).toFixed(1)}`;
@@ -341,6 +373,18 @@ $('platform').addEventListener('change', () => {
   if (!running) showRobot($('platform').value, startPose(chosenScene(), $('platform').value));
 });
 for (const id of ['laps', 'movers', 'fittings', 'imu', 'range', 'drift']) $(id).addEventListener('input', updateLabels);
+for (const id of INTERFERENCE) {
+  $(id).addEventListener('input', () => {
+    updateInterferenceLabels();
+    if (!running) return;
+    const settings = interference();
+    odometryWorker.postMessage({ type: 'sensor', settings });
+    // One entry per moment, however far a slider was dragged in it.
+    const last = config.interference[config.interference.length - 1];
+    if (last.from_s === simTime) last.settings = settings;
+    else config.interference.push({ from_s: simTime, settings });
+  });
+}
 for (const id of ['movers', 'seed']) $(id).addEventListener('change', () => { if (!running) showCrowd(chosenScene()); });
 $('lang').addEventListener('click', () => { lang = lang === 'ja' ? 'en' : 'ja'; applyLanguage(); });
 
@@ -469,7 +513,7 @@ function cutAbove(scene, floor) {
     const planes = scene.storey_m ? [cutPlane] : null;
     clipWith(worldGroup, planes);
     clipWith(modelGroup, planes);
-    for (const mat of [mapMaterial, scanPoints.material, movingPoints.material]) { mat.clippingPlanes = planes; mat.needsUpdate = true; }
+    for (const mat of [mapMaterial, scanPoints.material, movingPoints.material, spoofedPoints.material]) { mat.clippingPlanes = planes; mat.needsUpdate = true; }
   }
   // Just under the beams of the slab above, following the platform up a ramp.
   if (scene.storey_m) {
@@ -532,6 +576,10 @@ scene3.add(scanPoints);
 const movingPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xffe14d, size: 0.06, sizeAttenuation: true, ...OVERLAY }));
 movingPoints.frustumCulled = false;
 scanPoints.add(movingPoints);  // shown and hidden with the scan
+// Those that a spoofer made or moved.
+const spoofedPoints = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xff8a1f, size: 0.06, sizeAttenuation: true, ...OVERLAY }));
+spoofedPoints.frustumCulled = false;
+scanPoints.add(spoofedPoints);
 const loopLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xe05ad0, ...OVERLAY }));
 loopLines.frustumCulled = false;
 scene3.add(loopLines);
@@ -831,6 +879,7 @@ backendWorker.onmessage = (e) => {
 
 function clearRun() {
   movingPoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
+  spoofedPoints.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(0), 3));
   for (const g of [truthLine, odomLine, slamLine]) g.clear();
   for (const cloud of submapClouds.values()) { mapRoot.remove(cloud.object); cloud.object.geometry.dispose(); }
   submapClouds.clear();
@@ -842,6 +891,7 @@ function clearRun() {
   pendingBackend = [];
   latestErrors = null;
   distance = 0;
+  simTime = 0;
   behind = 0;
   backendMsAvg = 0;
   drawChart();
@@ -860,6 +910,7 @@ function startRun() {
     speed: Number($('speed').value), record: $('record').checked,
     skipMoving: $('skip-moving').checked && $('estimator').value !== 'bridge',
     estimator: $('estimator').value === 'bridge' ? { name: '' } : null,  // null: RKO-LIO
+    interference: [{ from_s: 0, settings: interference() }],  // and what it was changed to, when
     model: model ? { name: model.name, keepScene: $('model-keep').checked } : null,
   };
   track = null;  // until the worker has started
@@ -878,7 +929,7 @@ function startRun() {
   }
   const start = Object.assign({
     type: 'start', port: channel.port1, estimatorUrl: config.estimator && $('bridge-url').value.trim(),
-  }, config);
+  }, config, { interference: config.interference[0].settings });
   const transfer = [channel.port1];
   if (model) {
     // A copy: the page keeps the model for the next run.
@@ -944,15 +995,17 @@ function onFrame(m) {
     const kept = new Float32Array(m.scan.length);
     let n = 0;
     for (let i = 0; i < m.scan.length; i += 3) {
-      if (m.scan[i + 2] >= drawBelow || (m.left && m.left[i / 3] !== wanted)) continue;
+      const kind = m.spoofed?.[i / 3] ? 2 : m.left?.[i / 3] ? 1 : 0;
+      if (m.scan[i + 2] >= drawBelow || kind !== wanted) continue;
       kept[n++] = m.scan[i];
       kept[n++] = m.scan[i + 1];
       kept[n++] = m.scan[i + 2];
     }
     return new THREE.BufferAttribute(kept.subarray(0, n), 3);
   };
-  scanPoints.geometry.setAttribute('position', m.left || Number.isFinite(drawBelow) ? drawn(0) : new THREE.BufferAttribute(m.scan, 3));
+  scanPoints.geometry.setAttribute('position', m.left || m.spoofed || Number.isFinite(drawBelow) ? drawn(0) : new THREE.BufferAttribute(m.scan, 3));
   if (m.left) movingPoints.geometry.setAttribute('position', drawn(1));
+  spoofedPoints.geometry.setAttribute('position', m.spoofed ? drawn(2) : new THREE.BufferAttribute(new Float32Array(0), 3));
   scanPoints.geometry.computeBoundingSphere();
   moveRobot(lastTruth, m.t, m.movers);
   cutAbove(chosenScene(), Math.max(0.001, lastTruth[2] - config.sensorHeight));
@@ -1216,7 +1269,7 @@ updateLabels();
 // What a settings link carries: the world, the sensors, the SLAM and the speed, in the order
 // they depend on each other (a scene sets its platforms and laps). Not an estimator's address: a
 // link must not choose where the data goes.
-const SHARED = ['scene', 'platform', 'drive', 'laps', 'movers', 'fittings', 'model', 'model-keep', 'imu', 'range', 'seed', 'estimator', 'skip-moving', 'drift', 'backend', 'place', 'speed'];
+const SHARED = ['scene', 'platform', 'drive', 'laps', 'movers', 'fittings', 'model', 'model-keep', 'imu', 'range', 'seed', ...INTERFERENCE, 'estimator', 'skip-moving', 'drift', 'backend', 'place', 'speed'];
 let linkNote = null;
 const settingsLink = () => share.link(location.href, document, 'lidar_sim', SHARED);
 function showLink(url, note) {
@@ -1231,6 +1284,8 @@ try {
     // A link from before there were movers means a run without them.
     if (!('movers' in shared)) $('movers').value = 0;
     if (!('skip-moving' in shared)) $('skip-moving').checked = false;
+    // One from before there were these means the plain sensor, as the page starts with.
+    for (const id of INTERFERENCE) if (!(id in shared)) shared[id] = $(id).tagName === 'SELECT' ? '' : $(id).defaultValue;
     share.apply(document, shared, SHARED);
     updateLabels();
     showLink(location.href, 'link_loaded');

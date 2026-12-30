@@ -65,6 +65,7 @@ WebAssembly builds of the same C++ its ROS 2 nodes run.
 - `movers.js`: how the people, cars and forklifts move (below), which bodies there are of each, and
   which of a scene's paths (`traffic` in `scenes.js`) they take.
 - `moving.js`: finds the points on what moves and keeps them from the odometry, if asked to (below).
+- `interference.js`: the scan window and the spoofer (below), as the simulated LiDAR takes them.
 - `autopilot.js`: pure pursuit along a scene's route on the true pose. The
   platform holds still first, while RKO-LIO's initialization levels its map with
   gravity.
@@ -260,6 +261,35 @@ HDL-32E, about 55,000 points per scan), one run each:
 
 So it helps where there is something to tell the way along by and the traffic hides it, as in the
 tunnel here. It is a switch of this simulator, not a filter for a real vehicle.
+
+## Change the scan range, spoof the LiDAR
+
+**Scan range and spoofing** holds `rne_sensor`'s optional
+[scan window and spoofer](../../docs/LIDAR_SIMULATION.md#scan-window-and-spoofing-optional). They take
+effect from the next frame, also while a run goes on. As the page starts, both are off, and the
+data are those of the plain Mid-360.
+
+- The window: the horizontal field of view and its direction, the lowest and highest elevation, and
+  the longest range.
+- The spoofer keeps pace with the platform at 5 m, or closer where a wall is in the way, in the
+  direction that is set. It acts within 30° of that. It shows a phantom (a panel of 1.8 by 1.5 m at a
+  set distance), removes the returns, or shifts them away. The page draws the phantom's and the
+  shifted points in orange. The SLAM and your own estimator are not told.
+- A settings link carries the settings of the moment. The results file has every change with its
+  time, under `config.interference`. A recorded bag holds the scans as they were spoofed, and the
+  settings at its start.
+
+What RKO-LIO makes of it: the office among plain boxes, handheld, one lap, set 5 s into the run.
+Odometry ATE / final error in metres:
+
+| | Seed 1 | Seed 2 | Seed 3 |
+|---|---|---|---|
+| Off | 0.06 / 0.01 | 0.11 / 0.02 | 0.10 / 0.02 |
+| Phantom 3 m ahead | 0.13 / 0.21 | 0.12 / 0.20 | 0.10 / 0.16 |
+| Removal ahead | 0.18 / 0.34 | 0.17 / 0.31 | 0.20 / 0.29 |
+| Shift by 3 m ahead | 1.17 / 1.16 | 1.11 / 1.14 | 1.10 / 1.08 |
+| Field of view 90° | 0.27 / 0.07 | 0.22 / 0.02 | 0.11 / 0.00 |
+| Longest range 5 m | 8.8 / 12.6 | 8.8 / 14.6 | 8.7 / 14.6 |
 
 ## Add drift to the odometry
 

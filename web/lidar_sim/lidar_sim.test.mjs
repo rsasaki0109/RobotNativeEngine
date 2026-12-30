@@ -28,6 +28,7 @@ const { Autopilot } = require('./autopilot.js');
 const { SHAPES, MAX_MOVERS, sceneMovers, startStates } = require('./movers.js');
 const { KINDS, body } = require('./bodies.js');
 const { MovingPoints } = require('./moving.js');
+const Interference = require('./interference.js');
 const { Pipeline, Backend, Drift, Track, compose, inverse, align4, yawPose, sceneBackendParams } = require('./pipeline.js');
 const { BagRecorder, START_SEC } = require('./rosbag.js');
 
@@ -334,6 +335,20 @@ test('the bodies that move are closed surfaces the size of their kind, with a pa
   }
 });
 
+test('the scan window and the spoofer are off as the page starts, and on only as far as they are set', () => {
+  const { OFF, windowOf, spoofersOf } = Interference;
+  assert.equal(windowOf(OFF), null);
+  assert.deepEqual(spoofersOf(OFF), []);
+  const html = fs.readFileSync(path.join(here, 'index.html'), 'utf8');
+  const initial = (id) => Number(html.match(new RegExp(`id="${id}"[^>]* value="([^"]+)"`))[1]);
+  assert.deepEqual([initial('fov'), initial('fov-low'), initial('fov-high'), initial('max-range')], [OFF.fov, ...OFF.elevation, OFF.maxRange]);
+  assert.deepEqual(windowOf({ ...OFF, maxRange: 10 }), { max_range_m: 10 });
+  // The two elevations may cross on the page.
+  const { min_elevation_rad: low, max_elevation_rad: high } = windowOf({ ...OFF, elevation: [30, 10] });
+  assert.ok(low < high);
+  assert.deepEqual(spoofersOf({ ...OFF, spoof: 'phantom', spoofRange: 4 }), [{ mode: 'phantom', value_m: 4, bearing_rad: 0 }]);
+});
+
 test('pose arithmetic: composition, inverse and the 4-DoF alignment', () => {
   const a = [1, 2, 3, ...[0.1, -0.2, 0.3, 0.927].map((v, _, q) => v / Math.hypot(...q))];
   const id = compose(a, inverse(a));
@@ -367,7 +382,7 @@ let modules = null;
 const getModules = () => (modules ||= loadModules());
 
 /** One run as the page does it (with place recognition, the page's default). */
-async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, drift = 0, movers = 0, moving = null, watch = null }) {
+async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, seconds = Infinity, backend = true, seed = 1, recorder = null, model = null, drift = 0, movers = 0, moving = null, watch = null, before = null }) {
   const m = await getModules();
   const scene = withFittings(SCENES[sceneId], fittings);
   const platform = PLATFORMS[platformId];
@@ -391,6 +406,7 @@ async function run({ scene: sceneId, fittings = 1, platform: platformId, laps, s
   for (let f = 0; f * 0.1 < seconds; f++) {
     const [v, w, done] = autopilot.command(sim.state(), f * 0.1);
     if (done) break;
+    if (before) before(sim, f);
     const r = pipeline.step(v, w);
     collided ||= r.collided;
     if (watch) watch(sim, r, f);
@@ -1150,4 +1166,31 @@ test('road tunnel: the points on the cars are found and little else, and without
   assert.ok(cars.wrong < 0.01 * cars.off, `took ${cars.wrong} of ${cars.off} other points for moving`);
   const none = await drive(0);
   assert.ok(none.wrong < 0.005 * none.off, `took ${none.wrong} of ${none.off} points for moving where nothing moves`);
+});
+
+test('office, handheld: the scan window and the spoofer change while it runs, and the run goes on', { skip: !haveModules && 'run build.sh --node first' }, async () => {
+  const { OFF, applyTo } = Interference;
+  const at = {
+    50: { ...OFF, spoof: 'phantom', spoofRange: 3 },
+    80: { ...OFF, fov: 180, maxRange: 12 },
+    110: { ...OFF, maxRange: 2, elevation: [51, 52] },  // next to nothing left
+    115: OFF,
+  };
+  const seen = [];
+  const plain = [];
+  const options = { scene: 'office', platform: 'handheld', laps: 1, seconds: 14, backend: false };
+  await run({ ...options, watch: (sim, r) => plain.push(r.scan.length / 3) });
+  const r = await run({
+    ...options,
+    before: (sim, f) => { if (at[f]) applyTo(sim, at[f]); },
+    watch: (sim, r) => seen.push({ points: r.scan.length / 3, fake: r.spoofed.filter((m) => m).length }),
+  });
+  assert.equal(seen.length, 140);
+  seen.forEach(({ points, fake }, f) => {
+    assert.equal(fake > 0, f >= 50 && f < 80, `frame ${f}: ${fake} spoofed points`);
+    if (f < 50 || f >= 115) assert.equal(points, plain[f], `frame ${f}`);
+    if (f >= 80 && f < 110) assert.ok(points > 1000 && points < plain[f] * 0.75, `frame ${f}: ${points} of ${plain[f]}`);
+    if (f >= 110 && f < 115) assert.ok(points < 500, `frame ${f}: ${points}`);
+  });
+  assert.ok(r.poses.every(Number.isFinite));
 });

@@ -156,7 +156,7 @@
     for (let i = 0; i < truthRaw.length; i += 8) {
       truth.push({ t: truthRaw[i], pose: Array.from(truthRaw.subarray(i + 1, i + 8)) });
     }
-    return { truth, collided: sim.collided(), scan, imu, cloud, stampNs, simMs };
+    return { truth, collided: sim.collided(), scan, spoofed: sim.spoofed(), imu, cloud, stampNs, simMs };
   }
 
   /** A cloud's points (LidarSim.cloud()) as [x y z t ...], t in seconds since its stamp. */
@@ -219,11 +219,12 @@
      * sample of the frame), collided, scan (Float32Array, the raw scan in the world), outputs:
      * [{ index, t, pose, points (Float32Array, the deskewed scan in the map frame) }], simMs,
      * odometryMs, left (null without `moving`; else 1 for each point of the scan kept from the
-     * odometry) }. t is in seconds since the start.
+     * odometry), spoofed (1 for each point a spoofer made or moved; empty without spoofers) }. t is
+     * in seconds since the start.
      */
     step(v, w) {
       const sim = this.sim;
-      const { truth, collided, scan, imu, cloud: seen, simMs } = readSensors(sim, v, w, this.recorder);
+      const { truth, collided, scan, spoofed, imu, cloud: seen, simMs } = readSensors(sim, v, w, this.recorder);
 
       const o0 = now();
       const points = this.moving && pointsOf(seen, sim.stampSec(), sim.stampNsec());
@@ -261,7 +262,7 @@
       const nw = M._slam_warning_count();
       for (let i = 0; i < nw; i++) this.warnings.push(M.UTF8ToString(M._slam_warning_text(i)));
       if (nw) M._slam_clear_warnings();
-      return { truth, collided, scan, left, outputs, simMs, odometryMs: now() - o0 };
+      return { truth, collided, scan, spoofed, left, outputs, simMs, odometryMs: now() - o0 };
     }
   }
 

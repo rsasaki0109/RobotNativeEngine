@@ -32,8 +32,9 @@ use rne_ecs::{spawn_named, Entity, World};
 use rne_math::{Quat, Vec3};
 use rne_physics::{PhysicsError, PhysicsWorldId, RaycastHit, RaycastQuery};
 use rne_sensor::{
-    livox_mid360_spec, sample_livox_mid360, LidarMaterial, LidarRaycaster, LidarSpec, LidarSweep,
-    LivoxMid360Pattern, SensorNoiseKey, LIVOX_MID360_FRAME_PERIOD_S,
+    apply_lidar_interference, livox_mid360_spec, sample_livox_mid360, LidarInterference,
+    LidarMaterial, LidarRaycaster, LidarScanWindow, LidarSpec, LidarSpoofMode, LidarSpoofSource,
+    LidarSpoofer, LidarSweep, LivoxMid360Pattern, SensorNoiseKey, LIVOX_MID360_FRAME_PERIOD_S,
 };
 use rne_world::Transform3;
 use serde::Deserialize;
@@ -188,6 +189,91 @@ impl Default for Options {
         }
     }
 }
+
+/// The part of the scan the LiDAR reports: angles in its own frame (x forward, y left, z up).
+/// The default is all of it.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(default)]
+pub struct WindowSpec {
+    /// Middle of the azimuth span, in radians; positive is to the left.
+    pub azimuth_rad: f64,
+    /// Width of the azimuth span, in radians.
+    pub azimuth_width_rad: f64,
+    /// Lowest elevation, in radians.
+    pub min_elevation_rad: f64,
+    /// Highest elevation, in radians.
+    pub max_elevation_rad: f64,
+    /// Shortest range, in metres.
+    pub min_range_m: f64,
+    /// Longest range, in metres; the sensor's own if none.
+    pub max_range_m: Option<f64>,
+}
+
+impl Default for WindowSpec {
+    fn default() -> Self {
+        let whole = LidarScanWindow::default();
+        Self {
+            azimuth_rad: 0.0,
+            azimuth_width_rad: std::f64::consts::TAU,
+            min_elevation_rad: whole.min_elevation_rad,
+            max_elevation_rad: whole.max_elevation_rad,
+            min_range_m: whole.min_range_m,
+            max_range_m: whole.max_range_m,
+        }
+    }
+}
+
+impl WindowSpec {
+    /// RNE measures azimuth to the right.
+    fn to_rne(self) -> LidarScanWindow {
+        let half = self.azimuth_width_rad.clamp(0.0, std::f64::consts::TAU) / 2.0;
+        LidarScanWindow {
+            min_azimuth_rad: -self.azimuth_rad - half,
+            max_azimuth_rad: -self.azimuth_rad + half,
+            min_elevation_rad: self.min_elevation_rad,
+            max_elevation_rad: self.max_elevation_rad,
+            min_range_m: self.min_range_m,
+            max_range_m: self.max_range_m,
+        }
+    }
+}
+
+/// What a spoofer makes the LiDAR report.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpoofMode {
+    /// A panel that is not there, `value_m` from the LiDAR.
+    Phantom,
+    /// Nothing where there is something.
+    Remove,
+    /// The real returns, `value_m` farther away.
+    Shift,
+}
+
+/// A spoofer that keeps pace with the platform, at the LiDAR's height.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+pub struct SpooferSpec {
+    /// What it does.
+    pub mode: SpoofMode,
+    /// The phantom's distance from the LiDAR, or the shift, in metres.
+    #[serde(default)]
+    pub value_m: f64,
+    /// Its direction from the platform's heading, in radians; positive is to the left.
+    #[serde(default)]
+    pub bearing_rad: f64,
+    /// Its distance, in metres; closer where a wall or an obstacle is in the way.
+    #[serde(default = "default_spoofer_distance_m")]
+    pub distance_m: f64,
+}
+
+fn default_spoofer_distance_m() -> f64 {
+    5.0
+}
+
+/// How far a spoofer keeps from what stands behind it, in metres.
+const SPOOFER_CLEARANCE_M: f64 = 0.3;
+/// Width and height of a phantom, in metres: about the back of a car.
+const PHANTOM_SIZE_M: [f64; 2] = [1.8, 1.5];
 
 // IMU noise at scale 1 (white noise per sample at 200 Hz, and constant bias 1σ).
 const GYRO_NOISE_RAD_S: f64 = 0.002;
@@ -782,6 +868,8 @@ pub struct Sim {
     // Poses of samples 20 f - 1, 20 f and 20 f + 1 at the start of frame f.
     window: [Pose; 3],
     frame: u64,
+    window_spec: Option<WindowSpec>,
+    spoofers: Vec<SpooferSpec>,
     out: FrameOut,
 }
 
@@ -794,6 +882,8 @@ pub struct FrameOut {
     pub cloud: Vec<u8>,
     /// The same points in the world (z-up), x y z, for drawing.
     pub world_points: Vec<f32>,
+    /// For each of the points, 1 if a spoofer made or moved it. Empty without spoofers.
+    pub spoofed: Vec<u8>,
     /// IMU samples: sec, nsec, acceleration x y z (g), angular velocity x y z (rad/s); the order of
     /// RKO-LIO's `add_imu`.
     pub imu: Vec<f64>,
@@ -924,6 +1014,8 @@ impl Sim {
                 q: Quat::IDENTITY,
             }; 3],
             frame: 0,
+            window_spec: None,
+            spoofers: Vec::new(),
             out: FrameOut::default(),
         };
         // A world with no floor under the start (only obstacles) keeps the platform on z = 0.
@@ -960,6 +1052,51 @@ impl Sim {
         self.caster.movers = movers;
         self.out.movers = self.mover_states();
         Ok(())
+    }
+
+    /// Narrows what the LiDAR reports from the next frame on; `None` for all of it.
+    pub fn set_window(&mut self, window: Option<WindowSpec>) {
+        self.window_spec = window;
+    }
+
+    /// Puts spoofers around the platform from the next frame on, in place of any before.
+    pub fn set_spoofers(&mut self, spoofers: Vec<SpooferSpec>) {
+        self.spoofers = spoofers;
+    }
+
+    /// Where a spoofer is when the LiDAR is at `pose`, and what it does.
+    fn spoof_source(&self, spec: &SpooferSpec, pose: &Pose) -> LidarSpoofSource {
+        let forward = pose.q * Vec3::X;
+        let yaw = forward.y.atan2(forward.x) + spec.bearing_rad;
+        let direction = [yaw.cos(), yaw.sin(), 0.0];
+        let mut distance_m = spec.distance_m.max(SPOOFER_CLEARANCE_M);
+        if let Some(free) = self.raycast(pose.p, direction, distance_m + SPOOFER_CLEARANCE_M) {
+            distance_m = (free - SPOOFER_CLEARANCE_M).max(free / 2.0);
+        }
+        let position = [
+            pose.p[0] + direction[0] * distance_m,
+            pose.p[1] + direction[1] * distance_m,
+            pose.p[2],
+        ];
+        LidarSpoofSource {
+            position_m: to_y_up(position),
+            spoofer: LidarSpoofer {
+                mode: match spec.mode {
+                    SpoofMode::Phantom => LidarSpoofMode::Phantom {
+                        offset_m: spec.value_m - distance_m,
+                        width_m: PHANTOM_SIZE_M[0],
+                        height_m: PHANTOM_SIZE_M[1],
+                    },
+                    SpoofMode::Remove => LidarSpoofMode::Remove,
+                    SpoofMode::Shift => LidarSpoofMode::Shift {
+                        offset_m: spec.value_m,
+                    },
+                },
+                half_angle_rad: 30.0_f64.to_radians(),
+                ..LidarSpoofer::default()
+            },
+            entity: None,
+        }
     }
 
     /// The floor a mover stands on: within a step of `near`, or the lowest one.
@@ -1266,6 +1403,7 @@ impl Sim {
             Transform3::from_translation_rotation(to_y_up(pose.p), c * pose.q * c.inverse())
         };
         let sweep = LidarSweep::new(to_rne(&poses[1]), to_rne(&poses[IMU_PER_FRAME + 1]));
+        let noise_key = SensorNoiseKey::new(self.options.seed, self.spec.seed, 1, self.frame);
         let cloud = sample_livox_mid360(
             &self.caster,
             PhysicsWorldId::DEFAULT,
@@ -1275,12 +1413,44 @@ impl Sim {
             &self.pattern,
             self.frame,
             None,
-            SensorNoiseKey::new(self.options.seed, self.spec.seed, 1, self.frame),
+            noise_key,
         );
+        let spoofed;
+        let cloud = if self.window_spec.is_none() && self.spoofers.is_empty() {
+            spoofed = Vec::new();
+            cloud
+        } else {
+            let middle = &poses[1 + IMU_PER_FRAME / 2];
+            let sources: Vec<LidarSpoofSource> = self
+                .spoofers
+                .iter()
+                .map(|spec| self.spoof_source(spec, middle))
+                .collect();
+            let out = apply_lidar_interference(
+                &self.caster,
+                PhysicsWorldId::DEFAULT,
+                &sweep,
+                &self.spec,
+                &self.pattern.frame_rays(self.frame),
+                &LidarInterference {
+                    window: self.window_spec.map(WindowSpec::to_rne),
+                    spoofers: &sources,
+                },
+                noise_key,
+                cloud,
+            );
+            spoofed = out.spoofed;
+            out.cloud
+        };
         let stamp_ns = START_SEC * 1_000_000_000 + first * 1_000_000_000 / IMU_RATE_HZ as i64;
         let mut order: Vec<usize> = (0..cloud.points_m.len()).collect();
         let time_of = |i: usize| cloud.timestamps_s.get(i).copied().unwrap_or(0.0);
         order.sort_by(|&a, &b| time_of(a).total_cmp(&time_of(b)));
+        let marks = if self.spoofers.is_empty() {
+            Vec::new()
+        } else {
+            order.iter().map(|&i| u8::from(spoofed[i])).collect()
+        };
         let mut bytes = Vec::with_capacity(order.len() * POINT_STEP);
         let mut world_points = Vec::with_capacity(order.len() * 3);
         for index in order {
@@ -1313,6 +1483,7 @@ impl Sim {
             stamp_ns,
             cloud: bytes,
             world_points,
+            spoofed: marks,
             imu,
             truth,
             collided,
@@ -1377,6 +1548,31 @@ impl LidarSim {
         let spec: MoversSpec =
             serde_json::from_str(movers_json).map_err(|e| JsError::new(&format!("movers: {e}")))?;
         self.sim.set_movers(&spec).map_err(|e| JsError::new(&e))
+    }
+
+    /// Narrows what the LiDAR reports from the next frame on (JSON [`WindowSpec`]; `null` for all
+    /// of it).
+    #[wasm_bindgen(js_name = setScanWindow)]
+    pub fn set_scan_window(&mut self, window_json: &str) -> Result<(), JsError> {
+        let window = serde_json::from_str(window_json)
+            .map_err(|e| JsError::new(&format!("scan window: {e}")))?;
+        self.sim.set_window(window);
+        Ok(())
+    }
+
+    /// Puts spoofers around the platform from the next frame on (JSON `[SpooferSpec]`; `[]` for
+    /// none).
+    #[wasm_bindgen(js_name = setSpoofers)]
+    pub fn set_spoofers(&mut self, spoofers_json: &str) -> Result<(), JsError> {
+        let spoofers = serde_json::from_str(spoofers_json)
+            .map_err(|e| JsError::new(&format!("spoofers: {e}")))?;
+        self.sim.set_spoofers(spoofers);
+        Ok(())
+    }
+
+    /// For each point of the last frame, 1 if a spoofer made or moved it; empty without spoofers.
+    pub fn spoofed(&self) -> Vec<u8> {
+        self.sim.out.spoofed.clone()
     }
 
     /// The movers at the end of the last frame, 6 numbers each: x y z (the floor under its
@@ -1465,6 +1661,73 @@ impl LidarSim {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A frame's points in the LiDAR's frame.
+    fn points(out: &FrameOut) -> Vec<[f64; 3]> {
+        out.cloud
+            .chunks_exact(POINT_STEP)
+            .map(|p| {
+                [0, 4, 8].map(|at| f64::from(f32::from_le_bytes(p[at..at + 4].try_into().unwrap())))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_scan_window_changes_between_frames_and_leaves_no_trace() {
+        let mut plain = Sim::new(&corridor(), Options::default()).unwrap();
+        let mut sim = Sim::new(&corridor(), Options::default()).unwrap();
+        plain.step(0.0, 0.0);
+        sim.set_window(Some(WindowSpec {
+            azimuth_rad: std::f64::consts::FRAC_PI_2,
+            azimuth_width_rad: 1.0,
+            max_range_m: Some(4.0),
+            ..WindowSpec::default()
+        }));
+        let narrow = points(sim.step(0.0, 0.0));
+        let full = points(plain.output());
+        assert!(narrow.len() > 500 && narrow.len() < full.len() / 3);
+        for p in &narrow {
+            // Around the left, within 4 m.
+            assert!((p[1].atan2(p[0]) - std::f64::consts::FRAC_PI_2).abs() <= 0.5 + 1e-3);
+            assert!(dot(*p, *p).sqrt() <= 4.0 + 1e-3);
+        }
+        sim.set_window(None);
+        assert_eq!(sim.step(0.0, 0.0).cloud, plain.step(0.0, 0.0).cloud);
+    }
+
+    #[test]
+    fn a_spoofer_puts_a_phantom_ahead_and_marks_its_points() {
+        let spoofer = |mode, value_m| {
+            vec![SpooferSpec {
+                mode,
+                value_m,
+                bearing_rad: 0.0,
+                distance_m: 5.0,
+            }]
+        };
+        let mut plain = Sim::new(&corridor(), Options::default()).unwrap();
+        plain.step(0.0, 0.0);
+        let mut sim = Sim::new(&corridor(), Options::default()).unwrap();
+        sim.set_spoofers(spoofer(SpoofMode::Phantom, 4.0));
+        let out = sim.step(0.0, 0.0).clone();
+        let fake: Vec<[f64; 3]> = points(&out)
+            .into_iter()
+            .zip(&out.spoofed)
+            .filter_map(|(p, mark)| (*mark == 1).then_some(p))
+            .collect();
+        assert_eq!(out.spoofed.len(), out.cloud.len() / POINT_STEP);
+        assert!(fake.len() > 100, "{}", fake.len());
+        for p in &fake {
+            assert!((p[0] - 4.0).abs() < 1e-3 && p[1].abs() < 0.91 && p[2].abs() < 0.76);
+        }
+        // The next frames without it are as if it had never been.
+        sim.set_spoofers(Vec::new());
+        assert_eq!(sim.step(0.0, 0.0).cloud, plain.step(0.0, 0.0).cloud);
+        assert!(sim.output().spoofed.is_empty());
+        sim.set_spoofers(spoofer(SpoofMode::Remove, 0.0));
+        assert!(sim.step(0.0, 0.0).cloud.len() < plain.step(0.0, 0.0).cloud.len());
+        assert!(sim.output().spoofed.iter().all(|m| *m == 0));
+    }
 
     /// A 6 m wide, 30 m long corridor along x with a floor, walls at y = ±3 and an end wall at
     /// x = 30, a pillar at (10, 2).
