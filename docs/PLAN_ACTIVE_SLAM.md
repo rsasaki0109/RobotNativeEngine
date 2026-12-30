@@ -2955,19 +2955,21 @@ before landing does not win the 2 cm back (tried on seeds 96-101): the error
 comes mostly from how true the frame a drone matches was, and late frames are
 farther off.
 
-One full flight at 330 m:
+Full flights at 330 m, the second with the limit on unchecked matches below:
 
-| | 270 m, 1 full flight | 330 m, 1 full flight |
-| --- | --- | --- |
-| seen at 150 s | 64.5% | 59.6% |
-| seen at 200 s | 74.2% | 76.9% |
-| seen when explored | 80.6% | 88.0% |
-| flown by a drone | 711 m | 718 m |
-| VIO alone off | 0.24 m | 0.23 m |
-| estimate steered on off | 0.16 m | 0.26 m |
-| map after the joint solve | 0.09 m | 0.11 m |
+| | 270 m, 1 full flight | 330 m, first | 330 m, second |
+| --- | --- | --- | --- |
+| seen at 150 s | 64.5% | 59.6% | 60.1% |
+| seen at 200 s | 74.2% | 76.9% | 75.1% |
+| seen when explored | 80.6% | 88.0% | 85.5% |
+| flown by a drone | 711 m | 718 m | 732 m |
+| VIO alone off | 0.24 m | 0.23 m | 0.18 m |
+| estimate steered on off | 0.16 m | 0.26 m | 0.13 m |
+| map after the joint solve | 0.09 m | 0.11 m | 0.09 m |
 
-No collision, 5.9 m apart at the closest.
+No collision, 5.9 and 5.8 m apart at the closest. At 150 s both saw less than
+the one flight at 270 m, against what the simulated pairs say; that flight was
+above all 12 simulated ones there (57 to 60%), so it may be the odd one.
 
 **A match nothing could check.** The estimate steered on was worse because of
 one drone: at 279 s, just before it landed, it took a match of 28 inliers
@@ -2976,9 +2978,9 @@ frame next to it had enough inliers to check it. The joint solve gave it next
 to no weight. In the full flights kept so far 97 matches were checked, none
 bad, and 56 were not, only this one bad; the other 55 lay within 0.93 m of the
 estimate. So an unchecked match is now believed only within 1.5 m, a checked
-one within 4 m as before. No full flight has been flown with this limit yet,
-and simulated matches are always true, so only the records and a unit test
-show it.
+one within 4 m as before. In the next full flight all 10 matches were true
+(0.02 to 0.23 m off) and none was dropped, the 4 unchecked ones within 0.24 m
+of the estimate: the limit cost nothing there, but had no bad match to stop.
 
 ## Decisions
 
