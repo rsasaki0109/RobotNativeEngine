@@ -17,7 +17,7 @@ Tokyo streets from open data checked against a real drive:
 footage, which is not committed: `--footage DIR` holds
 `tokyo-pointcloud-{towers,park}.mp4` (scripts/render_tokyo_pointcloud.py),
 `plateau-gnss-{shibuya,shinjuku}.mp4`
-(scripts/render_chase_scene.py), `localizer-claim.mp4`
+(scripts/street_film/scene.py), `localizer-claim.mp4`
 (scripts/render_claim_scene.py) and `urbannav-lidar-sim2real.mp4` (example
 152's README, "Full-size footage"). An MP4 there stands in for the
 GIF of the same name, at its own speed. `--lang ja` writes these two in
@@ -94,7 +94,7 @@ PLATEAU_CLIPS = [
     ("tokyo-pointcloud-park", 1.0, "Shinjuku Central Park, tree by tree",
      "Tokyo's 2023 laser survey; holes in facades closed with PLATEAU's walls"),
     ("plateau-gnss-shibuya", 1.0, "Shibuya, as the robot's LiDAR meets it",
-     "16 simulated lasers over people and walls: bright now, by height what was seen before"),
+     "16 simulated lasers; the city from PLATEAU and the survey, people and robot computer graphics"),
     ("plateau-gnss-shinjuku", 1.0, "Among the Nishi-Shinjuku towers",
      "Simulated satellite signals: direct green, reflected red, diffracted purple"),
     ("localizer-claim", 1.0, "Honest about how far off it may be",
@@ -156,9 +156,9 @@ OPENERS = {
     ),
     "plateau": (
         [("tokyo-pointcloud-towers", 0.0, "REAL TOKYO", 5.5),
-         ("plateau-gnss-shibuya", 4.0, "SHIBUYA", 2.0),
+         ("plateau-gnss-shibuya", 6.0, "SHIBUYA", 2.0),
          ("tokyo-pointcloud-park", 1.5, "SHINJUKU PARK", 2.0),
-         ("plateau-gnss-shinjuku", 7.0, "NISHI-SHINJUKU", 2.0)],
+         ("plateau-gnss-shinjuku", 6.8, "NISHI-SHINJUKU", 2.0)],
         ("tokyo-pointcloud-towers", 5.5),
         ("tokyo-pointcloud-towers", 7.0),
     ),
@@ -200,8 +200,8 @@ JAPANESE = {
     "Tokyo's 2023 laser survey; holes in facades closed with PLATEAU's walls":
         "東京都の航空レーザー測量（2023年）。ビルの壁の抜けはPLATEAUの面で補完",
     "Shibuya, as the robot's LiDAR meets it": "渋谷。レーザーが人と壁をなぞる",
-    "16 simulated lasers over people and walls: bright now, by height what was seen before":
-        "明るい線は、いまのLiDARスキャン（16本・計算）。ほかの点は、ここまでに見えたもの",
+    "16 simulated lasers; the city from PLATEAU and the survey, people and robot computer graphics":
+        "線は16本レーザーのLiDAR（計算）。街はPLATEAUの写真と東京都の測量、人とロボットはCG",
     "Among the Nishi-Shinjuku towers": "西新宿。人のあいだを抜けていく",
     "Simulated satellite signals: direct green, reflected red, diffracted purple":
         "光の線は衛星の電波（計算）：緑は直接、赤は壁で反射、紫は角で回折",

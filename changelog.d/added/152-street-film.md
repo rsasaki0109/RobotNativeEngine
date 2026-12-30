@@ -1,0 +1,1 @@
+- `scripts/street_film` renders example 152's robot from close behind in Blender's Cycles: PLATEAU's buildings with their facade photos, the ground and leaves in the colours of Tokyo's 2023 survey, dressed people with a natural gait where the run's people walk, and the run's LiDAR scans and satellite signals.
