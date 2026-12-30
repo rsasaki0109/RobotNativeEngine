@@ -1133,8 +1133,9 @@ fn it_does_not_push_a_box_over_high_up() {
 #[test]
 fn it_stands_where_it_means_to_to_take_a_cup_from_a_desk() {
     // From there the arm passes about a centimetre above the desk's edge; from 3 cm short of it, it
-    // does not. It may have to look for another place now and then; when it stopped short, it did in
-    // 16 of these 32 runs.
+    // does not. Nor does it reach the cup, 1 to 2 cm further off than it looks from afar, from every
+    // place that seems to do. It may have to look for another place now and then; when it stopped
+    // short, it did in 18 of these 32 runs, and with places that just seemed to do, in 7.
     let again = |seed: u64| {
         let mut sim = Sim::new(Options {
             seed,
@@ -1158,12 +1159,12 @@ fn it_stands_where_it_means_to_to_take_a_cup_from_a_desk() {
     };
     let again: usize = std::thread::scope(|scope| {
         let runs = [0, 1, 2, 3].map(|k| {
-            let seeds = (33..=64).filter(move |seed| seed % 4 == k);
+            let seeds = (65..=96).filter(move |seed| seed % 4 == k);
             scope.spawn(move || seeds.filter(|&seed| again(seed)).count())
         });
         runs.map(|run| run.join().unwrap()).iter().sum()
     });
-    assert!(again <= 8, "{again} of 32 had to try again");
+    assert!(again <= 3, "{again} of 32 had to try again");
 }
 
 /// Lays the thing called `name` on the open floor of the living room, its axis level and turned by
