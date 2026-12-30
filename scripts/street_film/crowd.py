@@ -98,20 +98,23 @@ def standers(sites, ground, route, rng, crowded):
         d = np.array([np.hypot(*(at - q)) for q in left])
         near = np.argsort(d)[:3] if len(d) else []
         near = [j for j in near if d[j] < 2.8][: int(rng.choice([1, 2, 3], p=[0.6, 0.3, 0.1]))]
-        if near and rng.random() < (0.34 if crowded else 0.8):
+        if near and rng.random() < (0.34 if crowded else 0.6):
             # A few friends in a ring, in talk; one speaks at a time.
             n, middle = len(near) + 1, np.mean([at] + [left[j] for j in near], 0)
             left = [q for j, q in enumerate(left) if j not in near]
             turn, r = rng.uniform(0, 2 * math.pi), {2: 0.48, 3: 0.6, 4: 0.72}[n]
             first, talk_s = int(rng.integers(n)), rng.uniform(2.5, 4.5)
+            ring = []
             for i in range(n):
                 a = turn + 2 * math.pi * i / n + rng.normal() * 0.12
                 q = middle + r * np.array([math.cos(a), math.sin(a)])
-                if ok(q):
-                    out.append(
-                        dict(at=q, yaw=a + math.pi + rng.normal() * 0.1, act="talk")
-                        | dict(turn=(i + first) % n, of=n, talk_s=talk_s, middle=middle)
-                    )
+                ring.append(
+                    dict(at=q, yaw=a + math.pi + rng.normal() * 0.1, act="talk")
+                    | dict(turn=(i + first) % n, of=n, talk_s=talk_s, middle=middle)
+                )
+            # All of them or none: nobody is left talking alone.
+            if all(ok(p["at"]) for p in ring):
+                out.extend(ring)
             continue
         room = ground.look_up(ground.room, at[None])[0]
         if room < 3.5 and rng.random() < (0.6 if crowded else 0.7):
@@ -246,6 +249,7 @@ def plan(sites, ground, middle, robot, frames, rng, crowded):
         out.append(
             dict(at=at, yaw=yaw, phase=np.zeros(frames), walk=np.zeros(frames), look=look)
             | dict(act=p["act"], speak=speak, down=down, seed=rng.uniform(0, 100))
+            | dict(group=tuple(p["middle"]) if p["act"] == "talk" else None)
         )
     for i in range(paths.shape[1]):
         at = smooth(paths[:, i], 5)
@@ -271,6 +275,6 @@ def plan(sites, ground, middle, robot, frames, rng, crowded):
         out.append(
             dict(at=at, yaw=yaw, phase=phase, walk=go * np.clip(stride / 1.32, 0.4, 1.1))
             | dict(look=look, act="walk", speak=np.zeros(frames), down=np.zeros(frames))
-            | dict(seed=rng.uniform(0, 100))
+            | dict(seed=rng.uniform(0, 100), group=None)
         )
     return out

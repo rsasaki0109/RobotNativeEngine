@@ -896,6 +896,14 @@ def crowd(centres, drawn):
         elif in_sight(*p["at"][0]):
             continue
         kept.append((d, p))
+    # Friends stay together: with one out of the picture the others go, too.
+    size_of = lambda all_, g: sum(p["group"] == g for p in all_)  # noqa: E731
+    here = [p for _, p in kept]
+    kept = [
+        (d, p)
+        for d, p in kept
+        if p["group"] is None or size_of(here, p["group"]) == size_of(everyone, p["group"])
+    ]
     kept.sort(key=lambda q: q[0])
     for n, (d, p) in enumerate(kept):
         i = int(rng.integers(len(PEOPLE)))
