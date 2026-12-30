@@ -5567,6 +5567,73 @@ mod tests {
         );
     }
 
+    /// The free body is the weld's first body, the articulated link its second.
+    #[test]
+    fn weld_on_an_articulated_link_carries_a_free_body() {
+        let mut backend = RapierBackend::new();
+        let id = backend
+            .create_world(PhysicsWorldDesc {
+                gravity_m_s2: Vec3::ZERO,
+                ..PhysicsWorldDesc::default()
+            })
+            .unwrap();
+        let mut world = World::new();
+        let mut spawn = |name: &str, body_type, at: Vec3| {
+            let entity = spawn_named(&mut world, name);
+            world.entity_mut(entity).insert((
+                RigidBody {
+                    body_type,
+                    mass_kg: 1.0,
+                    ..RigidBody::default()
+                },
+                Collider::cuboid(Vec3::splat(0.05)),
+                Transform3::from_translation_rotation(at, Quat::IDENTITY),
+            ));
+            entity
+        };
+        let anchor = spawn("anchor", RigidBodyType::Fixed, Vec3::new(0.0, 3.0, 0.0));
+        let load = spawn("load", RigidBodyType::Dynamic, Vec3::new(0.0, 0.7, 0.0));
+        let link = spawn("link", RigidBodyType::Dynamic, Vec3::new(0.0, 1.0, 0.0));
+        world.entity_mut(anchor).insert(MultibodyLink);
+        world.entity_mut(link).insert((
+            MultibodyLink,
+            RevoluteJointDesc {
+                parent: anchor,
+                axis: Vec3::Z,
+                anchor_parent_m: Vec3::new(0.0, -1.0, 0.0),
+                anchor_child_m: Vec3::new(0.0, 1.0, 0.0),
+                relative_rotation: Quat::IDENTITY,
+                lower_rad: None,
+                upper_rad: None,
+            },
+        ));
+        backend.sync_from_ecs(&mut world, id).unwrap();
+        world.entity_mut(link).insert(FixedJointDesc {
+            parent: load,
+            anchor_parent_m: Vec3::new(0.0, 0.3, 0.0),
+            anchor_child_m: Vec3::ZERO,
+            relative_rotation: Quat::IDENTITY,
+        });
+        for _ in 0..60 {
+            backend.sync_from_ecs(&mut world, id).unwrap();
+            let push = ExternalBodyWrench {
+                entity: link,
+                point_world_m: world_transform_of(&world, link).translation,
+                force_world_n: Vec3::new(10.0, 0.0, 0.0),
+                torque_world_nm: Vec3::ZERO,
+            };
+            backend.apply_external_body_wrench(id, push).unwrap();
+            backend.step(id, fixed_step()).unwrap();
+            backend.sync_to_ecs(&mut world, id).unwrap();
+            let [held, on] = [link, load].map(|entity| world_transform_of(&world, entity));
+            let place = held.rotation.inverse() * (on.translation - held.translation);
+            let strays = (place - Vec3::new(0.0, -0.3, 0.0)).length();
+            assert!(strays < 0.01, "the load strays by {strays} m");
+        }
+        let moved = world_transform_of(&world, link).translation.x;
+        assert!(moved > 0.05, "the link should swing: {moved}");
+    }
+
     #[test]
     fn multibody_link_collider_contacts_external_dynamic_body() {
         let mut backend = RapierBackend::new();
