@@ -26,7 +26,7 @@
 //! for every metre there (the apartment's default, with 15); the city's
 //! default is the voxels over the metres there plus 12
 //! ([`scale::ViewScore`]). `--revisit-after M` flies back to an earlier view every
-//! M metres for visloc-rs to close a loop (200 over the city, off in the
+//! M metres for visloc-rs to close a loop (330 over the city, off in the
 //! apartment). `--movers` puts cars and people on the city's roads
 //! ([`movers`]). `--drones N` flies N drones over the city on one shared
 //! map, each from its own pad; with `--meet` (and `--visloc`) a revisit

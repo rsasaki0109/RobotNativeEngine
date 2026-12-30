@@ -2937,6 +2937,49 @@ true (0.03 degrees). Drift adds up over the longer way and partly by chance;
 one flight does not tell how much is which. The meetings (12) and the joint
 solve take it out of the map.
 
+**330 m between revisits** (2026-12-30). A drone that turns sooner flies
+270 m sooner too, so its first revisit starts 14 s earlier and what is seen
+at 150 s falls behind the slower drone's. Simulated pairs, 270 m against
+330 m, times since take-off (seeds 96-101 chose it, 102-107 confirm it):
+
+| | 270 m | 330 m, seeds 96-101 | 102-107 | all 12 |
+| --- | --- | --- | --- | --- |
+| seen at 150 s | 58.2% | +3.9 +- 1.7 | +4.8 +- 2.3 | +4.4 +- 1.4 |
+| seen at 200 s | 72.6% | +1.0 +- 1.3 | +1.5 +- 3.0 | +1.3 +- 1.5 |
+| seen when explored | 79.0% | +5.2 +- 0.8 | +3.0 +- 1.7 | +4.1 +- 0.9 |
+| error after a joint solve | 0.14 m | +0.03 +- 0.02 | +0.02 +- 0.02 | +0.02 +- 0.01 |
+
+More is seen for a map that is probably about 2 cm less true; the worst drone
+of the 36 is 0.35 m off instead of 0.25. No collision. One more revisit just
+before landing does not win the 2 cm back (tried on seeds 96-101): the error
+comes mostly from how true the frame a drone matches was, and late frames are
+farther off.
+
+One full flight at 330 m:
+
+| | 270 m, 1 full flight | 330 m, 1 full flight |
+| --- | --- | --- |
+| seen at 150 s | 64.5% | 59.6% |
+| seen at 200 s | 74.2% | 76.9% |
+| seen when explored | 80.6% | 88.0% |
+| flown by a drone | 711 m | 718 m |
+| VIO alone off | 0.24 m | 0.23 m |
+| estimate steered on off | 0.16 m | 0.26 m |
+| map after the joint solve | 0.09 m | 0.11 m |
+
+No collision, 5.9 m apart at the closest.
+
+**A match nothing could check.** The estimate steered on was worse because of
+one drone: at 279 s, just before it landed, it took a match of 28 inliers
+3.8 m from its estimate, inside the 4 m allowed, and was carried 3.7 m off. No
+frame next to it had enough inliers to check it. The joint solve gave it next
+to no weight. In the full flights kept so far 97 matches were checked, none
+bad, and 56 were not, only this one bad; the other 55 lay within 0.93 m of the
+estimate. So an unchecked match is now believed only within 1.5 m, a checked
+one within 4 m as before. No full flight has been flown with this limit yet,
+and simulated matches are always true, so only the records and a unit test
+show it.
+
 ## Decisions
 
 - P1 scene: the warehouse of example 127 (2026-11-26).
