@@ -246,6 +246,21 @@ impl EkfFusion {
         Ok(())
     }
 
+    /// Propagates the state over `dt_s` for a robot that its wheels say stands
+    /// still: only the heading's uncertainty grows (a gyro drifts with time,
+    /// wheels with distance).
+    pub fn predict_standing(&mut self, dt_s: f64) -> Result<(), FusionError> {
+        if !dt_s.is_finite() {
+            return Err(FusionError::NonFiniteInput);
+        }
+        if dt_s <= 0.0 {
+            return Err(FusionError::NonPositiveTime);
+        }
+        self.state[2] = wrap_angle(self.state[2] + self.state[4] * dt_s);
+        self.covariance[2][2] += self.config.process_noise_yaw * dt_s;
+        Ok(())
+    }
+
     /// Fuses a forward velocity and yaw rate measurement.
     pub fn update_odometry(
         &mut self,
@@ -531,6 +546,32 @@ fn mul_5x5(
 mod tests {
     use super::*;
     use approx::assert_relative_eq;
+
+    #[test]
+    fn standing_keeps_the_position_and_its_uncertainty() {
+        let mut ekf = EkfFusion::with_initial_state(
+            EkfConfig::default(),
+            Pose2d::new(3.0, -2.0, 0.5),
+            VelocityCommand2d::ZERO,
+        )
+        .unwrap();
+        let before = ekf.covariance();
+        for _ in 0..300 {
+            ekf.predict_standing(0.1).unwrap();
+        }
+        let after = ekf.covariance();
+        assert_eq!((ekf.pose().x_m, ekf.pose().y_m), (3.0, -2.0));
+        assert_eq!((after[0][0], after[1][1]), (before[0][0], before[1][1]));
+        assert!(after[2][2] > before[2][2]);
+        assert!(matches!(
+            ekf.predict_standing(0.0),
+            Err(FusionError::NonPositiveTime)
+        ));
+        assert!(matches!(
+            ekf.predict_standing(f64::NAN),
+            Err(FusionError::NonFiniteInput)
+        ));
+    }
 
     #[test]
     fn an_anisotropic_position_fix_corrects_only_the_constrained_direction() {

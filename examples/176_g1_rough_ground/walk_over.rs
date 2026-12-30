@@ -1,0 +1,275 @@
+//! The walk over ground the robot has not been told about.
+
+use crate::ground::{Ground, LOW_M};
+use g1_parkour::plant::{upright, Plant, State, CONTROL_HZ};
+use g1_parkour::stage::{tiles, Moment, Recorder};
+use g1_parkour::vault::{add_contact_shapes, GUARDS};
+use g1_parkour::walk::{self, soles, Foothold, FEET, SOLE};
+use g1_shoved::rough::{Lies, Sight};
+use g1_shoved::strider::Strider;
+use g1_stepping_stones::eyes::{Eyes, CELL_M};
+use rne_math::{Quat, Transform3, Vec3};
+use rne_nav::GridCoord;
+use rne_render::{PbrMaterial, RenderSceneItem, VisualShape};
+use std::path::PathBuf;
+
+const HALF_STANCE_M: f64 = 0.1185;
+const SETTLE_S: f64 = 0.6;
+/// The LiDAR does not see the ground at the feet. The robot is told that it is
+/// flat from its heels to this far ahead of them.
+const TOLD_M: f64 = 0.7;
+/// Where the walk ends.
+pub(crate) const GOAL_M: f64 = 11.3;
+/// The robot gives up after this long.
+const LONGEST_S: f64 = 60.0;
+/// A foot this far from where it was going was put elsewhere.
+const MOVED_M: f64 = 0.04;
+/// A corner of a sole touches when a contact is this close to it.
+const PAD_M: f64 = 0.02;
+/// How long a robot that fell is filmed.
+const LIES_S: f64 = 1.0;
+/// Colors of what it sees, and the heights over the ends of the ground of the
+/// lowest and the highest.
+const COLOURS: [[f32; 3]; 6] = [
+    [0.10, 0.15, 0.80],
+    [0.0, 0.45, 0.85],
+    [0.0, 0.70, 0.60],
+    [0.25, 0.80, 0.20],
+    [0.90, 0.75, 0.10],
+    [0.95, 0.35, 0.05],
+];
+const HEIGHTS_M: [f64; 2] = [-0.06, 0.42];
+/// A footprint as drawn.
+const PRINT_M: Vec3 = Vec3::new(0.16, 0.012, 0.06);
+/// The camera stands still until the robot has gone this far.
+const STATION_M: f64 = 3.0;
+/// Eye and focus from the middle of that stretch.
+const SHOT: (Vec3, Vec3) = (Vec3::new(0.7, 0.5, 3.9), Vec3::new(0.0, -0.1, 0.0));
+
+/// What the robot knows of the ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Knows {
+    /// It takes it for a floor at the height it starts from.
+    Nothing,
+    /// What its soles feel.
+    Feels,
+    /// Also what the LiDAR in its head has seen so far.
+    Sees,
+}
+
+/// How a walk went.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Report {
+    pub(crate) fell: bool,
+    pub(crate) seconds: f64,
+    /// How far it came.
+    pub(crate) reached_m: f64,
+    pub(crate) steps: usize,
+    /// Steps put elsewhere than planned, and the furthest of them.
+    pub(crate) moved_steps: usize,
+    pub(crate) furthest_m: f64,
+    pub(crate) trunk_tilt_deg: f64,
+    pub(crate) torque_share: f64,
+}
+
+pub(crate) fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn load(ground: &Ground) -> Plant {
+    static SCENES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let number = SCENES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let folder = root().join("target/g1-rough-ground-scenes");
+    std::fs::create_dir_all(&folder).expect("scene directory");
+    let scene = folder.join(format!("{}-{number}.rne.scene.toml", std::process::id()));
+    let robot = root().join("assets/robots/unitree_g1_fused.rne.robot.toml");
+    let text = format!(
+        "[world]\ngravity_m_s2 = [0.0, -9.81, 0.0]\nseed = 176\n\n[ground]\nenabled = true\n\n[[robots]]\npath = \"{}\"\n",
+        robot.display(),
+    );
+    std::fs::write(&scene, text).expect("write the scene");
+    let mut plant = Plant::load(&scene);
+    std::fs::remove_file(&scene).expect("remove the scene");
+    add_contact_shapes(&mut plant, &GUARDS);
+    ground.lay(&mut plant);
+    for name in FEET {
+        assert!(plant.sim.set_named_collider_friction(name, 1.0));
+    }
+    let feet = [-HALF_STANCE_M, HALF_STANCE_M].map(|side| Foothold {
+        sole: Vec3::new(0.0, LOW_M, side),
+        yaw: 0.0,
+    });
+    walk::set_down(&mut plant, 0, feet);
+    plant
+}
+
+/// Which corners of the soles touch something, as pressure pads would tell.
+fn pads(plant: &Plant, state: &State) -> [[bool; 4]; 2] {
+    FEET.map(|foot| {
+        let link = plant.bodies[0].link_index(foot);
+        let pose = state.motions[link].world_transform;
+        let points = plant.sim.named_body_contact_points_m(foot);
+        SOLE.map(|corner| {
+            let at = pose.translation + pose.rotation * corner;
+            points.iter().any(|point| (*point - at).length() < PAD_M)
+        })
+    })
+}
+
+/// Where each foot came down, lying on the ground.
+fn footprints(ground: &Ground, strider: &Strider) -> Vec<RenderSceneItem> {
+    const COLOURS: [[f32; 3]; 2] = [[1.0, 0.1, 0.75], [0.1, 1.0, 1.0]];
+    strider
+        .landings
+        .iter()
+        .filter_map(|landing| {
+            let (at, up) = ground.at(landing.at.x, landing.at.z)?;
+            let [r, g, b] = COLOURS[landing.foot];
+            Some(RenderSceneItem {
+                shape: VisualShape::Box { size_m: PRINT_M },
+                transform: Transform3 {
+                    translation: at + up * 0.012,
+                    rotation: Quat::from_rotation_arc(Vec3::Y, up),
+                    // The box drawn is one across.
+                    scale: PRINT_M,
+                },
+                color_rgba: [r, g, b, 1.0],
+                mesh: None,
+                base_color_texture: None,
+                material: PbrMaterial::new([r, g, b, 1.0], 0.6, 0.0, [r, g, b]),
+            })
+        })
+        .collect()
+}
+
+/// What it goes by: the LiDAR in its head.
+struct Sees(Eyes);
+
+impl Sight for Sees {
+    fn lies(&self, x: f64, z: f64, half_m: [f64; 2]) -> Option<Lies> {
+        let [height_m, ahead, aside] = self.0.lies(x, z, half_m)?;
+        Some(Lies {
+            height_m,
+            rises: [ahead, aside],
+        })
+    }
+}
+
+/// What the LiDAR has seen, coloured by height, as tiles just over the ground.
+fn seen(eyes: &Sees) -> Vec<RenderSceneItem> {
+    let map = &eyes.0.map;
+    let origin = map.origin();
+    let mut places = vec![Vec::new(); COLOURS.len()];
+    for y in (0..map.height() as isize).step_by(2) {
+        for x in (0..map.width() as isize).step_by(2) {
+            let Some(cell) = map.cell(GridCoord { x, y }).filter(|cell| cell.is_known()) else {
+                continue;
+            };
+            // Not the hall beside and below.
+            if cell.mean_y_m < LOW_M - 0.15 {
+                continue;
+            }
+            let share = (cell.mean_y_m - LOW_M - HEIGHTS_M[0]) / (HEIGHTS_M[1] - HEIGHTS_M[0]);
+            let colour = share.clamp(0.0, 0.999) * COLOURS.len() as f64;
+            places[colour as usize].push(Vec3::new(
+                origin.x_m + CELL_M * (x as f64 + 0.5),
+                cell.mean_y_m + 0.008,
+                origin.y_m + CELL_M * (y as f64 + 0.5),
+            ));
+        }
+    }
+    let size = [1.1 * CELL_M; 2];
+    places
+        .into_iter()
+        .zip(COLOURS)
+        .filter(|(places, _)| !places.is_empty())
+        .map(|(places, colour)| tiles(places, size, colour, 0.5))
+        .collect()
+}
+
+/// Walks to the end and stands there a second.
+pub(crate) fn run(ground: &Ground, knows: Knows, film: bool) -> (Report, Vec<Moment>) {
+    let mut plant = load(ground);
+    let mut strider = Strider::new(&plant.bodies[0], Vec3::new(GOAL_M, LOW_M, 0.0), true);
+    if knows != Knows::Nothing {
+        strider = strider.on_rough();
+    }
+    let start = Vec3::new(0.0, LOW_M, 0.0);
+    let mut eyes = (knows == Knows::Sees)
+        .then(|| Sees(Eyes::told(&plant, ground.seed, start, GOAL_M, TOLD_M)));
+    let mut recorder = Recorder::new(film);
+    let mut report = Report {
+        fell: false,
+        seconds: 0.0,
+        reached_m: 0.0,
+        steps: 0,
+        moved_steps: 0,
+        furthest_m: 0.0,
+        trunk_tilt_deg: 0.0,
+        torque_share: 0.0,
+    };
+    let height = |at: Vec3| ground.at(at.x, at.z).map_or(0.0, |(ground, _)| ground.y);
+    let mut map = Vec::new();
+    let mut stood_s = 0.0;
+    for tick in 0..(LONGEST_S * CONTROL_HZ) as usize {
+        let state = plant.state(0);
+        report.seconds = tick as f64 / CONTROL_HZ;
+        report.reached_m = state.com.x;
+        if tick == (SETTLE_S * CONTROL_HZ) as usize {
+            strider.go(1, soles(&plant.bodies[0], &state));
+        }
+        if let Some(rough) = &mut strider.rough {
+            rough.pads = pads(&plant, &state);
+        }
+        let touches = FEET.map(|foot| plant.touching(&[foot]));
+        let sight = eyes.as_ref().map(|eyes| eyes as &dyn Sight);
+        let torque = strider.control(&plant.bodies[0], &state, touches, sight);
+        for (torque, limit) in torque.iter().zip(&plant.bodies[0].torque_limit_nm) {
+            report.torque_share = report.torque_share.max(torque.abs() / limit);
+        }
+        let trunk = state.motions[strider.torso].world_transform.rotation * upright().inverse();
+        let tilt = (trunk * Vec3::Y).angle_between(Vec3::Y).to_degrees();
+        report.trunk_tilt_deg = report.trunk_tilt_deg.max(tilt);
+        let looked_at = |com: Vec3| {
+            let station = (com.x / STATION_M).floor().max(0.0);
+            let middle = Vec3::X * ((station + 0.5) * STATION_M);
+            middle + Vec3::Y * (height(middle) + 0.66)
+        };
+        if state.com.y < height(state.com) + 0.4 {
+            report.fell = true;
+            // The film shows it go down, its motors off.
+            let slack = vec![0.0; torque.len()];
+            let lies = if film { LIES_S * CONTROL_HZ } else { 0.0 };
+            for _ in 0..lies as usize {
+                let com = plant.state(0).com;
+                recorder.record(&plant, looked_at(com), SHOT, || {
+                    footprints(ground, &strider)
+                });
+                plant.step(std::slice::from_ref(&slack));
+            }
+            break;
+        }
+        if report.seconds > SETTLE_S + 0.1 && strider.stands() {
+            stood_s += 1.0 / CONTROL_HZ;
+            if stood_s > 1.0 {
+                break;
+            }
+        }
+        recorder.record(&plant, looked_at(state.com), SHOT, || {
+            let mut items = footprints(ground, &strider);
+            items.extend(map.iter().cloned());
+            items
+        });
+        plant.step(&[torque]);
+        if let Some(eyes) = &mut eyes {
+            if eyes.0.look(&plant) && film {
+                map = seen(eyes);
+            }
+        }
+    }
+    let landings = &strider.landings;
+    report.steps = landings.len();
+    report.moved_steps = landings.iter().filter(|l| l.off_m > MOVED_M).count();
+    report.furthest_m = landings.iter().map(|l| l.off_m).fold(0.0, f64::max);
+    (report, recorder.moments)
+}

@@ -1,4 +1,4 @@
-//! Renders the Go2 motion-is-stability comparison to README media.
+//! Renders the Go2 motion-is-stability comparison to `artifacts/go2-legacy/`.
 //!
 //! Both panels take the identical sustained 1.8 rad flank push on identical
 //! 8 N*m torque-limited motors, with **no balance controller on either side**.
@@ -60,7 +60,7 @@ fn main() {
         return;
     }
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let media_dir = repo_root.join("docs/media");
+    let media_dir = repo_root.join("artifacts/go2-legacy");
     let frames_dir = media_dir.join("go2-walk-vs-stand-frames");
     let _ = fs::remove_dir_all(&frames_dir);
     fs::create_dir_all(&frames_dir).expect("create walk-vs-stand frame directory");

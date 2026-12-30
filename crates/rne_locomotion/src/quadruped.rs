@@ -1,5 +1,6 @@
 //! Quadruped model, leg geometry, inverse kinematics, and base state.
 
+use crate::sim::BodySphere;
 use rne_dynamics::{center_of_mass, ArticulatedModel, ContactPoint, DynamicsError};
 use rne_ecs::{Entity, World};
 use rne_math::{Quat, Vec3};
@@ -138,6 +139,8 @@ pub struct Quadruped {
     position_limits: Vec<(f64, f64)>,
     mass_kg: f64,
     stand_com_m: Vec3,
+    /// The actuated joints by name.
+    joints: HashMap<String, usize>,
 }
 
 impl Quadruped {
@@ -207,6 +210,14 @@ impl Quadruped {
                 .ok_or_else(|| LocomotionError::MissingJoint(name.to_owned()))
         };
 
+        let joints = spawned
+            .joints
+            .iter()
+            .filter_map(|(name, entity)| {
+                let index = model.kinematic().dof_index_of_joint(*entity)?;
+                Some((name.clone(), index))
+            })
+            .collect();
         let mut stand_pose_rad = vec![0.0; actuated];
         let mut legs = Vec::with_capacity(4);
         for leg in &spec.legs {
@@ -270,6 +281,45 @@ impl Quadruped {
             position_limits,
             mass_kg,
             stand_com_m,
+            joints,
+        })
+    }
+
+    /// The actuated joint called `name`, in actuated order.
+    pub fn joint_index(&self, name: &str) -> Option<usize> {
+        self.joints.get(name).copied()
+    }
+
+    /// Changes the stand pose of a joint that is not a leg's, such as an arm's, to `position`
+    /// (radians, or meters for a sliding one), and with it [`Self::stand_com_m`].
+    ///
+    /// # Errors
+    ///
+    /// [`LocomotionError::MissingJoint`] if there is none called `name`, and
+    /// [`LocomotionError::InvalidInput`] for a leg's or a position that is not finite.
+    pub fn set_stand_joint(&mut self, name: &str, position: f64) -> Result<(), LocomotionError> {
+        let joint = self
+            .joint_index(name)
+            .ok_or_else(|| LocomotionError::MissingJoint(name.to_owned()))?;
+        if !position.is_finite() || self.legs.iter().any(|leg| leg.joints.contains(&joint)) {
+            return Err(LocomotionError::InvalidInput("stand joint"));
+        }
+        self.stand_pose_rad[joint] = position;
+        let mut q = vec![0.0; self.model.nv()];
+        q[self.model.base_dof()..].copy_from_slice(&self.stand_pose_rad);
+        self.stand_com_m = center_of_mass(&self.model, &q)?;
+        Ok(())
+    }
+
+    /// The feet as spheres on their links, with each link's kinematic index.
+    pub(crate) fn foot_spheres(&self) -> [(BodySphere, usize); 4] {
+        self.legs.map(|leg| {
+            let sphere = BodySphere {
+                link: leg.foot_link,
+                center_local_m: self.foot_center_local_m,
+                radius_m: self.foot_radius_m,
+            };
+            (sphere, leg.foot_index)
         })
     }
 

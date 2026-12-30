@@ -163,6 +163,9 @@
         background: rgba(8, 12, 18, .92); font-size: 13px;
       }
       #controls h1 { font-size: 17px; margin: 0 0 8px; }
+      #controls .portal-link { margin: 0 0 4px; font-size: 12px; }
+      #controls .portal-link a { color: inherit; opacity: 0.7; text-decoration: none; }
+      #controls .portal-link a:hover { opacity: 1; }
       #controls label { display: block; margin: 8px 0; }
       #controls input[type=range] { display: block; width: 100%; }
       #controls output { float: right; font-variant-numeric: tabular-nums; }
@@ -472,6 +475,7 @@
       <details><summary>モデルと比較条件</summary><p>半径0.28mの円形移動モデルです。二足歩行・接触力・バランス制御の評価は含みません。選択変更は次回の実行から適用します。</p></details>
     </details>
     <section id="controls" aria-label="Robot controls">
+      <p class="portal-link"><a href="../">← シミュレータ一覧</a></p>
       <h1>RNE G1 Playground</h1>
       <p id="engine-status" role="status" data-ready="false">G1を読み込み中…</p>
       <p id="engine-position">X 0.00 m · Z 0.00 m</p>

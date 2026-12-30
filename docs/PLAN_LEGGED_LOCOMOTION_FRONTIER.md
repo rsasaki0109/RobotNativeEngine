@@ -40,8 +40,7 @@ in PR #311, and the historical campaign notes below remain as experiment logs.
   3000 ticks (50 s) without falling, upright, with the correct mean yaw-rate
   sign, turning the commanded way (+1.6 / −2.2 rad) without holding its heading
   target. Pinned by
-  `v03_sustained_envelope_walks_50s_without_falling`; hero-captured by example
-  92 (`docs/media/unitree-g1-sustained-walk.gif`).
+  `v03_sustained_envelope_walks_50s_without_falling`. It goes backwards.
 
 ## What is blocked, and the measured reason
 

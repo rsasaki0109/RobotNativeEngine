@@ -35,12 +35,13 @@ collision = { shape = "box", size_m = [0.16, 0.012, 0.16] }
 
 [[objects]]
 name = "openarm_part_right"
-translation_m = [-0.25, 0.45, 0.30]
+translation_m = [-0.25, 0.50, 0.34]
+rotation_rpy_rad = [-1.5707963267948966, 0.0, 0.0]
 body_type = "dynamic"
 mass_kg = 0.08
 friction = 1.0
-visual = { shape = "box", size_m = [0.055, 0.10, 0.055], color_rgba = [1.00, 0.40, 0.06, 1.0] }
-collision = { shape = "box", size_m = [0.055, 0.10, 0.055] }
+visual = { shape = "cylinder", radius_m = 0.022, length_m = 0.20, color_rgba = [1.00, 0.40, 0.06, 1.0] }
+collision = { shape = "box", size_m = [0.044, 0.044, 0.20] }
 
 [[objects]]
 name = "openarm_back_wall"

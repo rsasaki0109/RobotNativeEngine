@@ -25,6 +25,7 @@ pub mod lio_inertial;
 pub mod localization;
 pub mod odometry3d;
 pub mod point_to_plane;
+pub mod pointcloud_map;
 pub mod pose_graph;
 pub mod pose_graph3d;
 pub mod relocalize;
@@ -47,7 +48,7 @@ pub use graph_io::{
 };
 pub use hybrid::{
     AbsoluteHeadingFix, AbsolutePositionFix, FixKind, GnssDecision, HybridError, HybridLocalizer,
-    HybridLocalizerConfig, LocalizationSource, SourceTransition,
+    HybridLocalizerConfig, LocalizationSource, MapView, SourceTransition,
 };
 pub use icp::{Icp3d, IcpConfig, IcpError, IcpResult};
 pub use imu_preintegration::{
@@ -67,6 +68,9 @@ pub use point_to_plane::{
     estimate_normals, IcpPointToPlane, PointToPlaneConfig, PointToPlaneError, PointToPlaneResult,
     VoxelPointIndex,
 };
+pub use pointcloud_map::{
+    PointCloudMap, PointCloudMapError, PointCloudMatch, PointCloudMatchConfig,
+};
 pub use pose_graph::{PoseGraph, PoseGraphEdge, PoseGraphError};
 pub use pose_graph3d::{PoseGraph3d, PoseGraph3dEdge, PoseGraph3dError, POSE3D_DIM};
 pub use relocalize::{
@@ -85,7 +89,7 @@ pub use session::{
     DiscoveryConfig, DiscoveryError, LifelongPoseGraph, MergeOptions, PruneConfig, PruneReport,
     SessionConstraint, SessionError, SessionId, SessionRecognition, SessionScan,
 };
-pub use slam::{closure_consistent, Slam2d, SlamConfig, SlamUpdate};
+pub use slam::{closure_consistent, Slam2d, SlamConfig, SlamUpdate, SubmapLoopConfig};
 pub use slam3d::{
     pose2d_to_transform3, pose3_to_pose2d, Slam3d, Slam3dConfig, Slam3dUpdate,
     SlamError as Slam3dError,

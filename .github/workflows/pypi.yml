@@ -3,8 +3,24 @@ name: Publish rne_py to PyPI
 # Publishing uses PyPI Trusted Publishing (OIDC); no API token is stored.
 # One-time setup on pypi.org: add a pending publisher for project `rne_py`
 # (owner rsasaki0109, repo RobotNativeEngine, workflow pypi.yml, environment pypi).
+#
+# release.yml creates releases with GITHUB_TOKEN, and GitHub starts no workflow for
+# events made with that token. So after such a release, run this workflow by hand on
+# the release tag with repository = pypi (docs/CRATES_IO.md, "PyPI").
+
+# Pull requests that touch the packaging build and test everything but publish nothing.
 
 on:
+  pull_request:
+    # `closed` stops what still runs or waits for the pull request; see `concurrency`.
+    types: [opened, synchronize, reopened, closed]
+    paths:
+      - "crates/rne_py/Cargo.toml"
+      - "crates/rne_py/pyproject.toml"
+      - "release/python_wheel_command_smoke.py"
+      - "release/python_wheel_smoke.py"
+      - "release/sdist_add_vendored.py"
+      - ".github/workflows/pypi.yml"
   release:
     types: [published]
   workflow_dispatch:
@@ -20,9 +36,17 @@ permissions:
 
 env:
   MATURIN_VERSION: "1.13.3"
+  ZIGBUILD_VERSION: "0.25.1"
+
+# A pull request keeps only its latest run, and none once it is closed: the run for `closed` takes
+# the place of the others and skips every job. Any other run is on its own.
+concurrency:
+  group: pypi-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   sdist:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-latest
     env:
       # See the wheels job: avoid rustup re-syncing rust-toolchain.toml components.
@@ -50,6 +74,7 @@ jobs:
           path: dist/*.tar.gz
 
   wheels:
+    if: github.event.action != 'closed'
     strategy:
       fail-fast: false
       matrix:
@@ -65,6 +90,27 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Build the rne-asset command
+        # maturin puts what is in rne_py.data/scripts on the PATH of whoever installs the wheel.
+        shell: bash
+        run: |
+          scripts=crates/rne_py/rne_py.data/scripts
+          mkdir -p "$scripts"
+          if [[ "${RUNNER_OS}" == "Linux" ]]; then
+            # The same glibc floor as the wheel's manylinux_2_28.
+            python -m pip install --disable-pip-version-check "cargo-zigbuild==${ZIGBUILD_VERSION}"
+            target="$(uname -m)-unknown-linux-gnu"
+            cargo zigbuild --locked --release -p rne_asset_cli --target "${target}.2.28"
+            cp "target/${target}/release/rne-asset" "$scripts/"
+            strip "$scripts/rne-asset"
+            python release/glibc_ceiling.py --max 2.28 "$scripts"
+          elif [[ "${RUNNER_OS}" == "Windows" ]]; then
+            cargo build --locked --release -p rne_asset_cli
+            cp target/release/rne-asset.exe "$scripts/"
+          else
+            cargo build --locked --release -p rne_asset_cli
+            cp target/release/rne-asset "$scripts/"
+          fi
       - name: Build ABI3 wheel
         shell: bash
         run: |
@@ -84,12 +130,14 @@ jobs:
           if [ -d smoke/Scripts ]; then py=smoke/Scripts/python; else py=smoke/bin/python; fi
           "$py" -m pip install --disable-pip-version-check dist/*.whl
           "$py" release/python_wheel_smoke.py
+          "$py" release/python_wheel_command_smoke.py
       - uses: actions/upload-artifact@v4
         with:
           name: dist-${{ matrix.os }}
           path: dist/*.whl
 
   publish:
+    if: github.event_name != 'pull_request'
     needs: [sdist, wheels]
     runs-on: ubuntu-latest
     environment: pypi

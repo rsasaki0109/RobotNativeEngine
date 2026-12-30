@@ -78,6 +78,8 @@ fn attach_lidar(world: &mut World, robot: &DiffDriveSpawned) -> rne_ecs::Entity 
             kind: SensorKind::Lidar(LidarSpec {
                 ray_count: 120,
                 max_range_m: 15.0,
+                // sync_lidar_mount already lifts the sensor.
+                height_offset_m: 0.0,
                 ..LidarSpec::default()
             }),
             update_rate_hz: 10.0,
