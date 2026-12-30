@@ -12,10 +12,7 @@ workspace = true
 [dependencies]
 image = "0.25"
 png = { workspace = true }
-rne_core = { workspace = true }
-rne_ecs = { workspace = true }
 rne_math = { workspace = true }
-rne_physics = { workspace = true }
 rne_render = { workspace = true }
 rne_render_wgpu = { workspace = true, features = ["viewer"] }
 rne_robot = { workspace = true }
