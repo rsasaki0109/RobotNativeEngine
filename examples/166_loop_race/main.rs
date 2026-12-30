@@ -5,6 +5,10 @@
 //! car is a rigid body on four sprung wheels with slipping tyres (`car.rs`),
 //! moved by its engine, its brakes and its steering alone.
 //!
+//! What touches trades momentum (`crash.rs`): cars, the rails along the road,
+//! and the blocks, which come off their mounts and tumble. A car off the road
+//! falls and is out.
+//!
 //! Drivers know the road and its speed limits, predict where each block will
 //! be when they reach it, and pick a clear lane around blocks and rivals.
 //!
@@ -16,11 +20,13 @@
 
 mod car;
 mod course;
+mod crash;
 mod render;
 
 use car::{Chassis, Intent, Wheel, DOWNFORCE_PER_M, DRAG_PER_M, PHYSICS_HZ};
 use course::{Course, WIDTH_M};
-use rne_math::{Quat, Vec3};
+use crash::{Block, Feel};
+use rne_math::{Quat, Transform3, Vec3};
 
 const GRAVITY: Vec3 = Vec3::new(0.0, -9.81, 0.0);
 const RECORD_HZ: f64 = 24.0;
@@ -89,6 +95,15 @@ impl Slider {
     pub(crate) fn offset_m(&self, time_s: f64) -> f64 {
         SLIDER_REACH_M * (std::f64::consts::TAU * (time_s / self.period_s + self.phase)).sin()
     }
+
+    /// Its middle, a little above its rail.
+    fn pose(&self, course: &Course, time_s: f64) -> Transform3 {
+        let sample = course.at(self.at_m);
+        Transform3::from_translation_rotation(
+            sample.point(self.offset_m(time_s)) + sample.normal * (SLIDER_HALF.y + 0.1),
+            render::frame_of(sample.forward, sample.normal),
+        )
+    }
 }
 
 /// Blocks on the straighter road between the stunts.
@@ -148,15 +163,66 @@ struct Car {
     /// Speed the traffic ahead allows.
     allowed_m_s: f64,
     finish_s: Option<f64>,
+    /// Since when it has been stuck, and whether it is out of the race.
+    stuck_s: Option<f64>,
+    out: bool,
+    /// Off the road, on its way to the city below.
+    fallen: bool,
+}
+
+/// What a driver sees of a rival: where it is and how it moves, not what it
+/// means to do.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    s_m: f64,
+    offset_m: f64,
+    s_rate: f64,
+    offset_rate: f64,
 }
 
 impl Car {
+    /// The car, unless it is off the road.
+    fn seen(&self) -> Option<Seen> {
+        if self.fallen {
+            return None;
+        }
+        Some(Seen {
+            s_m: self.s_m,
+            offset_m: self.offset_m,
+            s_rate: self.s_rate,
+            offset_rate: self.offset_rate,
+        })
+    }
+
+    /// Out of the race once it has left the road or has hardly moved for a
+    /// while.
+    fn judge(&mut self, time_s: f64, height_m: f64) {
+        if self.s_rate.abs() > 3.0 || time_s < 3.0 {
+            self.stuck_s = None;
+        } else if self.stuck_s.is_none() {
+            self.stuck_s = Some(time_s);
+        }
+        let stuck = self.stuck_s.is_some_and(|since| time_s - since > 4.0);
+        let gone = self.offset_m.abs() > 0.5 * WIDTH_M + 2.0 || height_m.abs() > 6.0;
+        self.fallen |= gone;
+        self.out |= stuck || gone;
+    }
+
     fn total_m(&self, course: &Course) -> f64 {
         self.lap as f64 * course.length_m() + self.s_m
     }
 
     /// Drives one physics step; returns whether it braked.
     fn step(&mut self, course: &Course, time_s: f64, report: &mut Report) -> bool {
+        if self.fallen {
+            let body = &mut self.chassis.body;
+            if body.position.y > 0.0 {
+                let drag = body.velocity * (DRAG_PER_M * body.velocity.length());
+                let force = (GRAVITY - drag) * body.mass_kg;
+                body.advance(force, Vec3::ZERO, 1.0 / PHYSICS_HZ);
+            }
+            return false;
+        }
         // A little ahead of the car.
         let ahead = ((self.s_m + 0.12 * self.s_rate) / course::STEP_M) as usize;
         let ahead = ahead % self.limit_m_s.len();
@@ -165,7 +231,11 @@ impl Car {
             .min(self.spare_m_s2[ahead]);
         let intent = Intent {
             sideways_m_s: lane_rate(self.lane_m, self.offset_m, spare, self.s_rate),
-            speed_m_s: self.limit_m_s[ahead].min(allowed),
+            speed_m_s: if self.out {
+                0.0
+            } else {
+                self.limit_m_s[ahead].min(allowed)
+            },
         };
         let place = self.chassis.place(course, self.s_m);
         let braking = self.chassis.step(course, &self.entry, &place, intent);
@@ -176,6 +246,7 @@ impl Car {
         self.s_rate = place.s_rate;
         self.offset_rate = place.offset_rate;
         report.note(&self.chassis, &place, time_s);
+        self.judge(time_s, place.located.height_m);
         if self.s_m >= course.length_m() {
             self.s_m -= course.length_m();
             self.lap += 1;
@@ -203,6 +274,7 @@ pub(crate) struct CarPose {
 
 pub(crate) struct Moment {
     pub(crate) time_s: f64,
+    pub(crate) blocks: Vec<Transform3>,
     pub(crate) cars: Vec<CarPose>,
 }
 
@@ -322,28 +394,40 @@ fn spare_grips(course: &Course, entry: &Entry, limit_m_s: &[f64]) -> Vec<f64> {
 /// How far ahead drivers think, and how finely.
 const HORIZON_S: f64 = 2.8;
 const THINK_STEP_S: f64 = 0.05;
+/// What a driver sees of the others is this old, and how close they like to
+/// pass.
+const SEES_AFTER_S: f64 = 0.25;
+const ROOM_M: f64 = 0.4;
+const BLOCK_ROOM_M: f64 = 0.3;
 
 /// Drives each lane at full speed, eased and slow in the driver's head, with
 /// the blocks and rivals moving, and picks the best lane and speed.
 fn choose_lane(
     course: &Course,
     furniture: &Furniture,
-    cars: &[Car],
+    blocks: &[Block],
+    seen: &[Option<Seen>],
+    car: &Car,
     me: usize,
     time_s: f64,
 ) -> (f64, f64) {
-    let car = &cars[me];
-    let blocks: Vec<(f64, &Slider)> = furniture
+    let blocks: Vec<(f64, &Slider, &Block)> = furniture
         .sliders
         .iter()
-        .map(|slider| (course.ahead(car.s_m, slider.at_m), slider))
-        .filter(|(distance, _)| (-6.0..HORIZON_S * 90.0).contains(distance))
+        .zip(blocks)
+        .filter(|(_, block)| !block.loose || block.on_road(course))
+        .map(|(slider, block)| (course.ahead(car.s_m, block.s_m), slider, block))
+        .filter(|(distance, ..)| (-6.0..HORIZON_S * 90.0).contains(distance))
         .collect();
-    let rivals: Vec<(f64, &Car)> = cars
+    let rivals: Vec<(f64, &Seen)> = seen
         .iter()
         .enumerate()
         .filter(|(other, _)| *other != me)
-        .map(|(_, other)| (course.ahead(car.s_m, other.s_m), other))
+        .filter_map(|(_, other)| other.as_ref())
+        .map(|other| {
+            let since = other.s_m + other.s_rate * SEES_AFTER_S;
+            (course.ahead(car.s_m, since), other)
+        })
         .filter(|(gap, _)| gap.abs() < 80.0)
         .collect();
     let mut best = (f64::INFINITY, car.lane_m, f64::INFINITY);
@@ -373,24 +457,26 @@ fn choose_lane(
                 offset += rate * THINK_STEP_S;
                 // Trouble further off weighs less: there is time to replan.
                 let weight = 1.0 - 0.6 * t / HORIZON_S;
-                for (distance, slider) in &blocks {
+                for (distance, slider, block) in &blocks {
                     let along = (distance - gone).abs() - CAR_HALF_LENGTH_M - SLIDER_HALF.x;
                     if along < 0.05 * speed + 0.5 {
-                        let there = slider.offset_m(time_s + t);
+                        let there = if block.loose {
+                            block.offset_m
+                        } else {
+                            slider.offset_m(time_s + t)
+                        };
                         let room = (offset - there).abs() - SLIDER_HALF.z - CAR_HALF_WIDTH_M;
-                        cost += weight * 200.0 * (1.0 - room / 1.2).max(0.0);
+                        cost += weight * 200.0 * (1.0 - room / BLOCK_ROOM_M).max(0.0);
                     }
                 }
                 for (gap, rival) in &rivals {
                     let along = (gap + rival.s_rate * t - gone).abs() - 2.0 * CAR_HALF_LENGTH_M;
                     if along < 2.5 {
-                        let drift = lane_rate(rival.lane_m, rival.offset_m, 12.0, rival.s_rate) * t;
-                        let to_lane = rival.lane_m - rival.offset_m;
                         let there =
-                            rival.offset_m + drift.clamp(to_lane.min(0.0), to_lane.max(0.0));
+                            rival.offset_m + rival.offset_rate * (t + SEES_AFTER_S).min(0.6);
                         let room = (offset - there).abs() - 2.0 * CAR_HALF_WIDTH_M;
                         let near = (1.0 - along.max(0.0) / 2.5).max(0.2);
-                        cost += weight * 80.0 * near * (1.0 - room / 1.2).max(0.0);
+                        cost += weight * 25.0 * near * (1.0 - room / ROOM_M).max(0.0);
                     }
                 }
             }
@@ -410,21 +496,47 @@ fn lane_rate(lane_m: f64, offset_m: f64, spare_m_s2: f64, speed_m_s: f64) -> f64
     // No faster than half the spare grip can stop, nor far off the road's way.
     let most = (spare_m_s2 * gap.abs())
         .sqrt()
-        .min(0.16 * speed_m_s)
+        .min(0.16 * speed_m_s.max(0.0))
         .min(7.0);
     (2.2 * gap).clamp(-most, most)
 }
 
+/// Carbon and foam: little bounce.
+const BODYWORK: Feel = Feel {
+    bounce: 0.15,
+    friction: 0.4,
+};
+
+/// What a car touched.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Other {
+    Car(usize),
+    Block(usize),
+    Rail,
+}
+
+/// One knock, from the first touch to the last.
+#[derive(Clone, Copy, Debug)]
+struct Contact {
+    from_s: f64,
+    to_s: f64,
+    car: usize,
+    other: Other,
+    closing_m_s: f64,
+    impulse_n_s: f64,
+}
+
 #[derive(Default)]
 struct Report {
+    contacts: Vec<Contact>,
+    out: Vec<&'static str>,
     finish: Vec<(&'static str, f64)>,
     passes: Vec<(f64, usize, usize)>,
     min_load_m_s2: f64,
     max_load_m_s2: f64,
     top_speed_m_s: f64,
-    /// Smallest gaps between bodies: car to block, car to car.
-    block_gap_m: f64,
-    car_gap_m: f64,
+    /// Deepest that two bodies sank into each other before they parted.
+    max_overlap_m: f64,
     max_offset_m: f64,
     inverted_s: f64,
     /// Car-seconds with a wheel off the road, and with all four.
@@ -439,6 +551,25 @@ struct Report {
 }
 
 impl Report {
+    /// Adds a step's impulse and closing speed to the knock it belongs to.
+    fn contact(&mut self, time_s: f64, car: usize, other: Other, hit: (f64, f64)) {
+        let same = |c: &&mut Contact| c.car == car && c.other == other && time_s - c.to_s < 0.5;
+        if let Some(contact) = self.contacts.iter_mut().rev().find(same) {
+            contact.to_s = time_s;
+            contact.closing_m_s = contact.closing_m_s.max(hit.1);
+            contact.impulse_n_s += hit.0;
+        } else {
+            self.contacts.push(Contact {
+                from_s: time_s,
+                to_s: time_s,
+                car,
+                other,
+                closing_m_s: hit.1,
+                impulse_n_s: hit.0,
+            });
+        }
+    }
+
     fn note(&mut self, chassis: &Chassis, place: &car::Place, time_s: f64) {
         let dt = 1.0 / PHYSICS_HZ;
         let load = chassis.load_m_s2();
@@ -452,7 +583,7 @@ impl Report {
             }
         }
         self.max_load_m_s2 = self.max_load_m_s2.max(load);
-        self.top_speed_m_s = self.top_speed_m_s.max(chassis.velocity.length());
+        self.top_speed_m_s = self.top_speed_m_s.max(chassis.body.velocity.length());
         self.max_offset_m = self.max_offset_m.max(place.located.offset_m.abs());
         let up = chassis.wheels.iter().filter(|wheel| wheel.load_n == 0.0);
         let up = up.count();
@@ -487,49 +618,66 @@ fn race(course: &Course, furniture: &Furniture, record: bool) -> (Report, Vec<Mo
                 lane_m,
                 allowed_m_s: f64::INFINITY,
                 finish_s: None,
+                stuck_s: None,
+                out: false,
+                fallen: false,
             }
         })
         .collect();
     let mut report = Report {
         min_load_m_s2: f64::INFINITY,
-        block_gap_m: f64::INFINITY,
-        car_gap_m: f64::INFINITY,
         ..Report::default()
     };
     let mut moments = Vec::new();
     let every = (PHYSICS_HZ / RECORD_HZ) as usize;
     let think = (PHYSICS_HZ / THINK_HZ) as usize;
+    let mut blocks: Vec<Block> = furniture
+        .sliders
+        .iter()
+        .map(|slider| Block::hung(SLIDER_HALF, slider.pose(course, 0.0), slider.at_m, 0.0))
+        .collect();
+    let mut sights: Vec<Vec<Option<Seen>>> = Vec::new();
     let mut step = 0_usize;
-    while cars.iter().any(|car| car.finish_s.is_none()) {
+    while cars.iter().any(|car| car.finish_s.is_none() && !car.out) {
         let time_s = step as f64 / PHYSICS_HZ;
         assert!(time_s < 200.0, "the race did not finish");
-        for car in &cars {
-            assert!(
-                car.offset_m.abs() < 0.5 * WIDTH_M,
-                "{} went off the road at {:.0} m",
-                car.entry.name,
-                car.s_m
-            );
-        }
         let before: Vec<f64> = cars.iter().map(|car| car.total_m(course)).collect();
         if step.is_multiple_of(think) {
-            // From the front backward, each seeing what those ahead chose.
-            let mut order: Vec<usize> = (0..cars.len()).collect();
-            order.sort_by(|a, b| before[*b].total_cmp(&before[*a]));
-            for me in order {
-                let (lane, allowed) = choose_lane(course, furniture, &cars, me, time_s);
-                cars[me].lane_m = lane;
-                cars[me].allowed_m_s = allowed;
+            sights.push(cars.iter().map(Car::seen).collect());
+            let late = (SEES_AFTER_S * THINK_HZ).round() as usize;
+            let seen = &sights[sights.len().saturating_sub(late + 1)];
+            let choices: Vec<(f64, f64)> = (0..cars.len())
+                .map(|me| choose_lane(course, furniture, &blocks, seen, &cars[me], me, time_s))
+                .collect();
+            for (car, (lane, allowed)) in cars.iter_mut().zip(choices) {
+                car.lane_m = lane;
+                car.allowed_m_s = allowed;
             }
         }
         let mut braking = vec![false; cars.len()];
         for (car, braking) in cars.iter_mut().zip(&mut braking) {
             *braking = car.step(course, time_s, &mut report);
         }
+        for (slider, block) in furniture.sliders.iter().zip(&mut blocks) {
+            if block.loose {
+                block.tumble(course, 1.0 / PHYSICS_HZ);
+            } else {
+                let at = slider.pose(course, time_s).translation;
+                block.slide(at, slider.offset_m(time_s), 1.0 / PHYSICS_HZ);
+            }
+        }
+        crashes(course, &mut cars, &mut blocks, time_s, &mut report);
         measure(course, furniture, &cars, time_s, &before, &mut report);
         if record && step.is_multiple_of(every) {
             moments.push(Moment {
                 time_s,
+                blocks: blocks
+                    .iter()
+                    .map(|block| {
+                        let body = &block.body;
+                        Transform3::from_translation_rotation(body.position, body.rotation)
+                    })
+                    .collect(),
                 cars: cars
                     .iter()
                     .zip(&braking)
@@ -537,8 +685,8 @@ fn race(course: &Course, furniture: &Furniture, record: bool) -> (Report, Vec<Mo
                         s_m: car.s_m,
                         offset_m: car.offset_m,
                         speed_m_s: car.s_rate,
-                        position: car.chassis.position,
-                        rotation: car.chassis.rotation,
+                        position: car.chassis.body.position,
+                        rotation: car.chassis.body.rotation,
                         wheels: car.chassis.wheels,
                         steer_rad: car.chassis.steer_rad,
                         braking: *braking,
@@ -548,12 +696,57 @@ fn race(course: &Course, furniture: &Furniture, record: bool) -> (Report, Vec<Mo
         }
         step += 1;
     }
+    report.out = cars
+        .iter()
+        .filter(|car| car.out)
+        .map(|car| car.entry.name)
+        .collect();
     report.finish = cars
         .iter()
-        .map(|car| (car.entry.name, car.finish_s.expect("finished")))
+        .filter_map(|car| Some((car.entry.name, car.finish_s?)))
         .collect();
     report.finish.sort_by(|a, b| a.1.total_cmp(&b.1));
     (report, moments)
+}
+
+/// Lets everything that touches knock each other, and the cars the road's
+/// rails and, once over, the road.
+fn crashes(
+    course: &Course,
+    cars: &mut [Car],
+    blocks: &mut [Block],
+    time_s: f64,
+    report: &mut Report,
+) {
+    for index in 0..cars.len() {
+        let (front, back) = cars.split_at_mut(index + 1);
+        let car = &mut front[index];
+        for (other, rival) in back.iter_mut().enumerate() {
+            if let Some(met) = crash::touch(&car.chassis.body, &rival.chassis.body) {
+                let (a, b) = (&mut car.chassis.body, &mut rival.chassis.body);
+                let hit = crash::collide(a, b, &met, BODYWORK);
+                report.max_overlap_m = report.max_overlap_m.max(met.depth_m);
+                report.contact(time_s, index, Other::Car(index + 1 + other), hit);
+            }
+        }
+        for (other, block) in blocks.iter_mut().enumerate() {
+            if let Some(met) = crash::touch(&car.chassis.body, &block.body) {
+                block.loose = true;
+                report.max_overlap_m = report.max_overlap_m.max(met.depth_m);
+                let hit = crash::collide(&mut car.chassis.body, &mut block.body, &met, BODYWORK);
+                report.contact(time_s, index, Other::Block(other), hit);
+            }
+        }
+        let place = car.chassis.place(course, car.s_m);
+        let up = car.chassis.body.rotation * Vec3::Y;
+        let askew = up.dot(place.located.sample.normal) < 0.98;
+        if !car.fallen && (askew || place.located.offset_m.abs() > MAX_OFFSET_M) {
+            let (_, rail) = crash::hit_road(&mut car.chassis.body, course, car.s_m, BODYWORK);
+            if rail > 0.0 {
+                report.contact(time_s, index, Other::Rail, (rail, 0.0));
+            }
+        }
+    }
 }
 
 /// Gaps between bodies, passes, and blocks met during one step.
@@ -572,16 +765,11 @@ fn measure(
             if (0.0..car.s_rate / PHYSICS_HZ).contains(&past) {
                 report.blocks_met += 1;
             }
-            let gap_along = along.abs() - CAR_HALF_LENGTH_M - SLIDER_HALF.x;
-            let gap_across =
-                (car.offset_m - slider.offset_m(time_s)).abs() - CAR_HALF_WIDTH_M - SLIDER_HALF.z;
-            let gap = gap_along.max(gap_across);
-            report.block_gap_m = report.block_gap_m.min(gap);
         }
         for (other_index, other) in cars.iter().enumerate().skip(index + 1) {
-            let gap_along = course.ahead(car.s_m, other.s_m).abs() - 2.0 * CAR_HALF_LENGTH_M;
-            let gap_across = (car.offset_m - other.offset_m).abs() - 2.0 * CAR_HALF_WIDTH_M;
-            report.car_gap_m = report.car_gap_m.min(gap_along.max(gap_across));
+            if car.fallen || other.fallen {
+                continue;
+            }
             if car.finish_s.is_some() || other.finish_s.is_some() {
                 continue;
             }
@@ -607,6 +795,22 @@ fn print_report(course: &Course, report: &Report) {
         report.top_speed_m_s * 3.6,
         report.inverted_s
     );
+    for contact in &report.contacts {
+        println!(
+            "{:6.2} s: {} touched {}, closing at {:.1} m/s, {:.0} N s over {:.2} s",
+            contact.from_s,
+            ENTRIES[contact.car].name,
+            match contact.other {
+                Other::Car(other) => ENTRIES[other].name,
+                Other::Block(_) => "a block",
+                Other::Rail => "a rail",
+            },
+            contact.closing_m_s,
+            contact.impulse_n_s,
+            contact.to_s - contact.from_s
+        );
+    }
+    println!("out of the race: {:?}", report.out);
     println!(
         "tyre load {:.1} to {:.1} g, farthest off the middle {:.2} m",
         report.min_load_m_s2 / 9.81,
@@ -622,26 +826,41 @@ fn print_report(course: &Course, report: &Report) {
         report.max_drift_rad.to_degrees()
     );
     println!(
-        "{} blocks passed, closest {:.2} m; closest two cars {:.2} m",
-        report.blocks_met, report.block_gap_m, report.car_gap_m
+        "{} blocks passed; bodies overlapped by up to {:.0} mm",
+        report.blocks_met,
+        1000.0 * report.max_overlap_m
     );
 }
 
+/// The hardest knock a block got.
+fn hardest_hit(report: &Report) -> render::Crash {
+    let blocks = report.contacts.iter();
+    let hit = blocks
+        .filter(|contact| matches!(contact.other, Other::Block(_)))
+        .max_by(|a, b| a.impulse_n_s.total_cmp(&b.impulse_n_s))
+        .expect("a block was hit");
+    render::Crash {
+        time_s: hit.from_s,
+        car: hit.car,
+    }
+}
+
 fn check(report: &Report) {
-    assert!(
-        report.min_load_m_s2 > 1.0,
-        "a car all but left the road: {:.2} m/s^2",
-        report.min_load_m_s2
-    );
-    assert!(report.airborne_s == 0.0, "a car flew off the road");
-    assert!(report.max_drift_rad < 0.2, "a car spun");
-    assert!(report.max_pressed_m < 0.1, "a car's floor met the road");
+    assert_eq!(report.finish.len() + report.out.len(), ENTRIES.len());
+    assert!(report.finish.len() >= 4, "too few cars came home");
     assert!(report.inverted_s > 6.0, "nobody drove upside down");
-    assert!(report.max_offset_m < 0.5 * WIDTH_M - CAR_HALF_WIDTH_M);
-    assert!(report.block_gap_m > 0.2, "a car hit a sliding block");
-    assert!(report.car_gap_m > 0.2, "two cars touched");
     assert!(report.passes.len() >= 4, "too few passes");
-    assert!(report.max_load_m_s2 < 1.15 * ENTRIES[5].max_load_m_s2);
+    assert!(report.max_pressed_m < 0.1, "a car's floor met the road");
+    assert!(
+        report.max_overlap_m < 0.1,
+        "two bodies went into each other"
+    );
+    let touched = |kind: fn(&Other) -> bool| report.contacts.iter().any(|c| kind(&c.other));
+    assert!(touched(|o| matches!(o, Other::Car(_))), "no cars touched");
+    assert!(
+        touched(|o| matches!(o, Other::Block(_))),
+        "no block was hit"
+    );
 }
 
 /// Prints the road's shape and how close it comes to itself.
@@ -709,6 +928,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             &course,
             &furniture,
             &moments,
+            hardest_hit(&report),
             &root.join("target/loop-race"),
             (!film).then(|| root.join("docs/media/loop-race.gif")),
         )?;

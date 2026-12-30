@@ -7,6 +7,9 @@ optimizer sends only changed pixels against one shared palette, which is the
 same animation at a fraction of the size.
 
     python3 tools/encode_gif.py FRAMES_DIR OUTPUT.gif [--fps 12] [--colors 128]
+        [--keep 789612 ...]
+
+`--keep` gives a small thing its own colours when the palette would lose them.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ def main() -> None:
     parser.add_argument("output", type=Path)
     parser.add_argument("--fps", type=float, default=12.0)
     parser.add_argument("--colors", type=int, default=128)
+    parser.add_argument("--keep", nargs="*", default=[], metavar="RRGGBB")
     args = parser.parse_args()
 
     paths = sorted(args.frames.glob("frame-*.png"))
@@ -38,7 +42,13 @@ def main() -> None:
         montage.paste(sample, (0, index * height))
     # Median cut alone merges small patches of colour, such as a painted bay, into
     # their neighbours; one k-means pass gives them their own entry back.
-    palette = montage.quantize(colors=args.colors, method=Image.Quantize.MEDIANCUT, kmeans=1)
+    colors = args.colors - len(args.keep)
+    palette = montage.quantize(colors=colors, method=Image.Quantize.MEDIANCUT, kmeans=1)
+    if args.keep:
+        entries = palette.getpalette()[: 3 * colors]
+        for color in args.keep:
+            entries.extend(bytes.fromhex(color))
+        palette.putpalette(entries)
     indexed = [frame.quantize(palette=palette, dither=Image.Dither.NONE) for frame in frames]
     indexed[0].save(
         args.output,
