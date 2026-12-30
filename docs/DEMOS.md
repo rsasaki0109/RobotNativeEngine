@@ -378,24 +378,24 @@ the map does not drift as a real one would. Some motors reach their limits.
 ![A Unitree G1 on a snowboard: it turns down a slope between trees, jumps over a kicker, turns over backwards once over a second one, lands and rides on](media/showcase-g1-snowboard.gif)
 
 *A G1 with its feet fixed to a snowboard rides 328 m in 36 s: three curves, a
-straight jump of 5 m, and a back flip of 13 m and 1.5 s, at up to 18 m/s. The board
+straight jump of 5 m, and a back flip of 13 m and 1.5 s, at up to 17 m/s. The board
 cannot be pushed sideways: it is tilted, and then runs in a circle that the robot
-leans into. For the flip it bends forward and swings back before the edge, tucks
-in the air just as much as it needs to come around in time, and stretches its legs
-for the landing. In the hardest one its center of mass loses speed at 5 times
-gravity.*
+leans into. For the flip it bends forward and swings back before the edge, more or
+less hard so that it leaves with the planned angular momentum. In the air it tucks
+just as much as it needs to come around in time, and it stretches its legs for the
+landing. In the hardest one its center of mass loses speed at 6 times gravity.*
 
-| Of 20 runs, pushed aside by up to 19 N at the start | |
+| Of 20 runs, pushed aside by 2 to 20 N at the start | |
 |---|---|
-| fell in the turns | 1 |
-| fell while landing the flip | 2 |
-| fell 16 to 56 m after that landing | 4 |
-| rode to the end | 13 |
+| fell while landing the flip | 1 |
+| fell 47 m after that landing | 1 |
+| rode to the end | 18 |
 
 *The GIF shows seconds 16 to 33 of the run without a push. Nothing was learned; the
 motions are computed at every step, and only weight, snow, the drag of the air and
 the robot's motors move it. The slope and the gains were tuned until that run went
-well; the pushes in the table were not used for it (`--sweep`). The snow is a
+well, and then on other pushes than those in the table (`--sweep`). The run that
+fell in the landing had lost most of its turning at the edge. The snow is a
 simple model: it gives way like a stiff spring that swallows most of the shock,
 lets the board glide along its edges, and holds it across them as hard as it is
 tilted. Only the board feels the snow, not hands or knees, and the slope is the
