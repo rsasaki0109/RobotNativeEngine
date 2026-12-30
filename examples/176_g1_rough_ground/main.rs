@@ -1,14 +1,18 @@
 //! The Unitree G1 walks over bumps, up a ramp and down another without being
-//! told of them. It feels the ground with its soles.
+//! told of them. It feels the ground with its soles, or sees it with the LiDAR
+//! in its head.
 //!
 //! ```text
 //! cargo run --release -p g1_rough_ground --example 176_g1_rough_ground -- --smoke
 //! cargo run --release -p g1_rough_ground --example 176_g1_rough_ground -- --sweep
 //! cargo run --release -p g1_rough_ground --example 176_g1_rough_ground -- --gif
+//! cargo run --release -p g1_rough_ground --example 176_g1_rough_ground -- --sees --gif
 //! ```
 //!
 //! `--smoke` sends two robots over the same ground: one that takes it for a
-//! floor, which falls, and one that feels it. `--sweep` counts who gets over
+//! floor, which falls, and one that feels it. With `--sees` the ground is
+//! rougher and steeper: the one that only feels it falls, and the one that
+//! also sees it does not. `--sweep` counts who gets over
 //! other grounds, rougher and steeper. `--film` writes frames of the smoke
 //! run to `target/g1-rough-ground` and `--gif` the demo GIF.
 
@@ -18,24 +22,47 @@ mod walk_over;
 use g1_parkour::stage::render_film;
 use ground::{Ground, Kind};
 use std::path::{Path, PathBuf};
-use walk_over::{root, run, Report, GOAL_M};
+use walk_over::{root, run, Knows, Report, GOAL_M};
 
-/// The ground of the film.
-const FILMED: Kind = Kind {
-    seed: 101,
-    bumps_m: 0.02,
-    slope: 0.10,
+/// A film: the ground, a robot that falls on it, and one that gets over.
+#[derive(Clone, Copy)]
+struct Film {
+    ground: Kind,
+    falls: Knows,
+    walks: Knows,
+    gif: &'static str,
+}
+
+const FEELS: Film = Film {
+    ground: Kind {
+        seed: 101,
+        bumps_m: 0.02,
+        slope: 0.10,
+    },
+    falls: Knows::Nothing,
+    walks: Knows::Feels,
+    gif: "docs/media/showcase-g1-rough-ground.gif",
+};
+const SEES: Film = Film {
+    ground: Kind {
+        seed: 101,
+        bumps_m: 0.06,
+        slope: 0.20,
+    },
+    falls: Knows::Feels,
+    walks: Knows::Sees,
+    gif: "docs/media/showcase-g1-sees-the-ground.gif",
 };
 
 /// How much of the walk that ends in a fall is filmed.
 const LEADS_S: f64 = 7.0;
 
-fn check(blind: &Report, feels: &Report) {
-    assert!(blind.fell, "{blind:?}");
-    assert!(!feels.fell, "{feels:?}");
-    assert!((feels.reached_m - GOAL_M).abs() < 0.4, "{feels:?}");
-    assert!(feels.torque_share <= 1.0 + 1.0e-9, "{feels:?}");
-    assert!(feels.trunk_tilt_deg < 30.0, "{feels:?}");
+fn check(falls: &Report, walks: &Report) {
+    assert!(falls.fell, "{falls:?}");
+    assert!(!walks.fell, "{walks:?}");
+    assert!((walks.reached_m - GOAL_M).abs() < 0.4, "{walks:?}");
+    assert!(walks.torque_share <= 1.0 + 1.0e-9, "{walks:?}");
+    assert!(walks.trunk_tilt_deg < 30.0, "{walks:?}");
 }
 
 /// Runs jobs `0..count` on all processors.
@@ -63,18 +90,26 @@ fn all<T: Send>(count: usize, job: impl Fn(usize) -> T + Sync) -> Vec<T> {
 fn sweep() {
     const SEEDS: usize = 8;
     const FIRST: u64 = 101;
-    /// Whether the robot feels the ground, its bumps and its ramps.
-    const ROWS: [(bool, f64, f64); 7] = [
-        (false, 0.01, 0.0),
-        (false, 0.02, 0.10),
-        (true, 0.02, 0.10),
-        (true, 0.03, 0.0),
-        (true, 0.03, 0.15),
-        (true, 0.04, 0.0),
-        (true, 0.02, 0.20),
+    /// What the robot knows of the ground, its bumps and its ramps.
+    const ROWS: [(Knows, f64, f64); 15] = [
+        (Knows::Nothing, 0.01, 0.0),
+        (Knows::Nothing, 0.02, 0.10),
+        (Knows::Feels, 0.02, 0.10),
+        (Knows::Feels, 0.03, 0.0),
+        (Knows::Feels, 0.03, 0.15),
+        (Knows::Feels, 0.04, 0.0),
+        (Knows::Feels, 0.02, 0.20),
+        (Knows::Feels, 0.06, 0.20),
+        (Knows::Sees, 0.02, 0.20),
+        (Knows::Sees, 0.03, 0.15),
+        (Knows::Sees, 0.04, 0.0),
+        (Knows::Sees, 0.06, 0.20),
+        (Knows::Sees, 0.08, 0.20),
+        (Knows::Sees, 0.10, 0.0),
+        (Knows::Sees, 0.02, 0.30),
     ];
     let done = all(ROWS.len() * SEEDS, |job| {
-        let (feels, bumps_m, slope) = ROWS[job / SEEDS];
+        let (knows, bumps_m, slope) = ROWS[job / SEEDS];
         let seed = FIRST + (job % SEEDS) as u64;
         run(
             &Ground::new(Kind {
@@ -82,19 +117,19 @@ fn sweep() {
                 bumps_m,
                 slope,
             }),
-            feels,
+            knows,
             false,
         )
         .0
     });
-    for ((feels, bumps_m, slope), runs) in ROWS.iter().zip(done.chunks(SEEDS)) {
+    for ((knows, bumps_m, slope), runs) in ROWS.iter().zip(done.chunks(SEEDS)) {
         let over = runs.iter().filter(|run| !run.fell).count();
         let reached: Vec<String> = runs
             .iter()
             .map(|run| format!("{:.1}", run.reached_m))
             .collect();
         println!(
-            "bumps {:.0} cm, ramps {:.0} %, feels the ground: {feels}: {over} of {SEEDS}, as far as {} m",
+            "bumps {:.0} cm, ramps {:.0} %, {knows:?}: {over} of {SEEDS}, as far as {} m",
             100.0 * bumps_m,
             100.0 * slope,
             reached.join(" ")
@@ -128,12 +163,14 @@ fn main() {
     }
     let (gif, film) = (flag("--gif"), flag("--film"));
     let filmed = gif || film;
-    let ground = Ground::new(FILMED);
-    let runs = all(2, |k| run(&ground, k == 1, filmed));
-    let [(blind, first), (feels, second)] = runs.try_into().expect("two runs");
-    println!("takes it for a floor: {blind:.3?}");
-    println!("feels the ground: {feels:.3?}");
-    check(&blind, &feels);
+    let shown = if flag("--sees") { SEES } else { FEELS };
+    let ground = Ground::new(shown.ground);
+    let both = [shown.falls, shown.walks];
+    let runs = all(2, |k| run(&ground, both[k], filmed));
+    let [(falls, first), (walks, second)] = runs.try_into().expect("two runs");
+    println!("{:?}: {falls:.3?}", shown.falls);
+    println!("{:?}: {walks:.3?}", shown.walks);
+    check(&falls, &walks);
     if filmed {
         // Of the robot that falls, only the end.
         let from = first.len().saturating_sub((LEADS_S * 25.0) as usize);
@@ -143,7 +180,7 @@ fn main() {
         for moment in &mut moments {
             moment.items.extend(laid.iter().cloned());
         }
-        let to = gif.then(|| root().join("docs/media/showcase-g1-rough-ground.gif"));
+        let to = gif.then(|| root().join(shown.gif));
         let still: Option<usize> = std::env::args()
             .skip_while(|argument| argument != "--still")
             .nth(1)
@@ -160,11 +197,22 @@ fn main() {
 mod tests {
     use super::*;
 
+    /// The one that falls, and twice the one that does not.
+    fn trial(film: Film) {
+        let ground = Ground::new(film.ground);
+        let who = [film.walks, film.falls, film.walks];
+        let runs = all(3, |k| run(&ground, who[k], false).0);
+        assert_eq!(runs[0], runs[2]);
+        check(&runs[1], &runs[0]);
+    }
+
     #[test]
     fn a_robot_that_feels_the_ground_gets_over_what_fells_one_that_does_not() {
-        let ground = Ground::new(FILMED);
-        let runs = all(3, |k| run(&ground, k == 2, false).0);
-        assert_eq!(runs[0], runs[1]);
-        check(&runs[0], &runs[2]);
+        trial(FEELS);
+    }
+
+    #[test]
+    fn a_robot_that_sees_the_ground_gets_over_what_fells_one_that_only_feels_it() {
+        trial(SEES);
     }
 }
