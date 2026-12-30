@@ -93,12 +93,6 @@ const OPEN_M_S: f64 = 0.7;
 const SLOPE_M_S: f64 = 0.5;
 /// Of a rise in the open, so many standard deviations of the heights may be noise.
 const DOUBT: f32 = 1.5;
-/// It stands still while its joints turn no faster than this in a frame (root mean square, in rad/s,
-/// the noise included), and knows the gyro's bias once it has for so long, in seconds.
-const STILL_RAD_S: f64 = 0.1;
-const STILL_S: f64 = 0.3;
-/// Further than this from the bias known so far, in rad/s, the gyro tells a turn.
-const STILL_OFF_RAD_S: f64 = 0.009;
 const PLAN_S: f64 = 1.0;
 /// The body's middle rather keeps this far from small things it was told of, or this far, in metres, and
 /// what that costs, of 253.
@@ -159,6 +153,8 @@ const LOOK_AROUND_S: f64 = 0.5;
 const TURNED_BACK_RAD: f64 = 0.2;
 /// Where it knows less than this share of the ground again, it looks all around.
 const KNOWS_AGAIN: f64 = 0.4;
+/// And less than this tells nothing.
+const KNOWS_LITTLE: f64 = 0.15;
 /// It looks for its place no longer than this.
 const MOST_LOST_S: f64 = 20.0;
 /// In the open, going slower than this it turns on the spot. How fast it goes back there, per metre
@@ -180,7 +176,8 @@ const DEEP_M: f64 = 0.25;
 const MAKE_ROOM_M: f64 = 0.15;
 const MAKES_ROOM_M: f64 = 0.1;
 const MAKES_ROOM_TURN: f64 = 0.3;
-/// Then it looks again every so often, until it was right so many times, or has looked so often.
+/// Then it looks again every so often, until it was right so many times, or has looked so often at
+/// ground it knew: it may come back to that only at the end of a round.
 const LOOK_BACK_S: f64 = 3.0;
 const SURE: u32 = 3;
 const MOST_LOOKS: u32 = 8;
@@ -320,49 +317,10 @@ struct Before {
     seen: Vec<Vec3>,
     seen_s: f64,
     looks: u32,
+    /// How often that was ground it knew.
+    told: u32,
     /// How often it was where it took itself to be, since it last was not.
     agreed: u32,
-}
-
-/// What the gyro tells about the vertical while the robot stands still is its bias.
-#[derive(Clone, Debug, Default)]
-struct Still {
-    /// Of the frame under way: the turn, the joints' rates squared, and the readings.
-    turn_rad: f64,
-    rates: f64,
-    readings: u32,
-    /// Over all the time it stood.
-    turned_rad: f64,
-    stood_s: f64,
-}
-
-impl Still {
-    fn step(&mut self, frame: &Frame, imu: &ImuSample, attitude: Quat, dt_s: f64) {
-        self.turn_rad += (attitude * imu.gyro_rad_s).z * dt_s;
-        self.rates += frame.dq.iter().map(|rate| rate * rate).sum::<f64>() / 12.0;
-        self.readings += 1;
-    }
-
-    fn start_frame(&mut self) {
-        (self.turn_rad, self.rates, self.readings) = (0.0, 0.0, 0);
-    }
-
-    fn end_frame(&mut self, frame_s: f64) {
-        let is_still = self.rates < STILL_RAD_S * STILL_RAD_S * f64::from(self.readings);
-        // With its joints at rest it can still turn: on a slope its feet slide after it got up.
-        let turns = self
-            .bias_rad_s()
-            .is_some_and(|bias| (self.turn_rad / frame_s - bias).abs() > STILL_OFF_RAD_S);
-        if is_still && !turns {
-            self.turned_rad += self.turn_rad;
-            self.stood_s += frame_s;
-        }
-        self.start_frame();
-    }
-
-    fn bias_rad_s(&self) -> Option<f64> {
-        (self.stood_s >= STILL_S).then(|| self.turned_rad / self.stood_s)
-    }
 }
 
 /// The navigator.
@@ -420,7 +378,6 @@ pub struct Nav {
     open: bool,
     /// In how many frames in a row there were too few.
     few_walls: u32,
-    still: Still,
     /// Points of the last whole frame, in the map's frame.
     shown: Vec<Vec3>,
 }
@@ -463,7 +420,6 @@ impl Nav {
             tips: false,
             open: false,
             few_walls: 0,
-            still: Still::default(),
             shown: Vec::new(),
         }
     }
@@ -501,8 +457,7 @@ impl Nav {
         returns: &[Vec3],
         dt_s: f64,
     ) {
-        self.odometry.step(go2, frame, &self.without_bias(imu));
-        self.still.step(frame, imu, self.odometry.attitude, dt_s);
+        self.odometry.step(go2, frame, imu);
         let (attitude, at) = (self.odometry.attitude, self.odometry.position_m);
         self.gathered
             .extend(returns.iter().map(|point| at + attitude * *point));
@@ -511,7 +466,6 @@ impl Nav {
         self.frame_s += dt_s;
         if self.frame_s >= FRAME_S - 1.0e-9 {
             self.frame_s = 0.0;
-            self.still.end_frame(FRAME_S);
             if let Some(lost_s) = &mut self.lost_s {
                 *lost_s += FRAME_S;
                 if *lost_s < LOOK_AROUND_S - 1.0e-9 {
@@ -540,22 +494,12 @@ impl Nav {
 
     /// See [`Odometry::tumble`].
     pub fn tumble(&mut self, imu: &ImuSample) {
-        self.odometry.tumble(&self.without_bias(imu));
+        self.odometry.tumble(imu);
     }
 
     /// See [`Odometry::throw`].
     pub fn throw(&mut self, from: Quat, to: Quat) {
         self.odometry.throw(from, to);
-    }
-
-    /// In the open the gyro's readings without its bias about the vertical, as far as it is known.
-    /// Walls would show how the heading drifts; the ground hardly does.
-    fn without_bias(&self, imu: &ImuSample) -> ImuSample {
-        let mut imu = *imu;
-        if let Some(bias) = self.still.bias_rad_s().filter(|_| self.open) {
-            imu.gyro_rad_s.z -= bias - self.odometry.gyro_bias_rad_s().z;
-        }
-        imu
     }
 
     /// It stands again after a fall, somewhere near, with the map it had.
@@ -564,7 +508,6 @@ impl Nav {
         if let Some(before) = self.before.take().filter(|before| before.looks == 0) {
             self.cells = before.cells;
         }
-        self.still.start_frame();
         self.lost_s = Some(0.0);
         self.round_rad = None;
         self.frame_s = 0.0;
@@ -785,9 +728,11 @@ impl Nav {
             seen: Vec::new(),
             seen_s: 0.0,
             looks: 0,
+            told: 0,
             agreed: 0,
         });
-        if let Some(found) = found {
+        // The IMU knows how far it slid: what fits by a corner of the ground is no better.
+        if let Some(found) = found.filter(|found| found.known > KNOWS_LITTLE) {
             self.take_place(found);
         }
         true
@@ -814,6 +759,7 @@ impl Nav {
         let found = self.search(&before.seen);
         let mut is_wrong = false;
         if let Some(found) = found.filter(|found| found.known > KNOWS_AGAIN) {
+            before.told += 1;
             let away = self.pose().inverse().compose(found.pose);
             let away_m = away.x_m.hypot(away.y_m);
             let [off_m, here_m] = found.off_m;
@@ -835,7 +781,9 @@ impl Nav {
         before.seen.clear();
         before.seen_s = 0.0;
         before.looks += 1;
-        if before.agreed < SURE && before.looks < MOST_LOOKS {
+        if before.agreed >= SURE {
+            self.odometry.is_found();
+        } else if before.told < MOST_LOOKS {
             self.before = Some(before);
         }
     }
@@ -869,7 +817,8 @@ impl Nav {
                 })
             })
         };
-        ground::find(&points, self.pose(), &height, &is_side)
+        let near = (self.pose(), self.odometry.slid_off_m());
+        ground::find(&points, near, &height, &is_side)
     }
 
     /// Goes on from where it found itself.
@@ -2022,46 +1971,5 @@ mod tests {
         assert!(!is_deep(-Vec3::X) && !is_deep(Vec3::Y));
         // Next to nothing seen tells nothing.
         assert!(!most_that_way(&around[..3], -Vec3::X, |_| true));
-    }
-
-    /// Frames of standing with its joints at rest, the gyro reading so much about the vertical.
-    fn stand(still: &mut Still, gyro_rad_s: f64, frames: usize) {
-        let frame = Frame {
-            command: [0.0; 3],
-            resets: 0,
-            getting_up: false,
-            arrays: Vec::new(),
-            q: [0.0; 12],
-            dq: [0.0; 12],
-            tau: [0.0; 12],
-            foot_force: [40.0; 4],
-            attitude: [0.0, 0.0, 0.0, 1.0],
-        };
-        let imu = ImuSample {
-            time_s: 0.0,
-            accel_m_s2: Vec3::Z * 9.81,
-            gyro_rad_s: Vec3::Z * gyro_rad_s,
-        };
-        for _ in 0..frames {
-            for _ in 0..50 {
-                still.step(&frame, &imu, Quat::IDENTITY, FRAME_S / 50.0);
-            }
-            still.end_frame(FRAME_S);
-        }
-    }
-
-    #[test]
-    fn a_slow_slide_is_not_the_gyros_bias() {
-        let mut still = Still::default();
-        assert_eq!(still.bias_rad_s(), None);
-        stand(&mut still, 0.005, 10);
-        // It got up on a slope, and its feet slide.
-        stand(&mut still, 0.04, 10);
-        let bias_rad_s = still.bias_rad_s().unwrap();
-        assert!((bias_rad_s - 0.005).abs() < 1.0e-6, "{bias_rad_s}");
-        // A little more is noise, and counts.
-        stand(&mut still, 0.007, 10);
-        let bias_rad_s = still.bias_rad_s().unwrap();
-        assert!((bias_rad_s - 0.006).abs() < 1.0e-6, "{bias_rad_s}");
     }
 }

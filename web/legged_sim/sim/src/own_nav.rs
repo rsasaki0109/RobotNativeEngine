@@ -204,7 +204,7 @@ pub struct OwnNav {
 impl OwnNav {
     /// For a robot standing with joint angles `q`, and a program that takes [`Task::Fetch`] if it `fetches`.
     pub fn new(go2: &Quadruped, q: [f64; 12], fetches: bool) -> Self {
-        let odometry = Odometry::new(go2, q);
+        let odometry = Odometry::new(go2, q).leaving_turn_bias();
         let at = odometry.pose();
         Self {
             asked_body: (odometry.position_m, odometry.attitude),
