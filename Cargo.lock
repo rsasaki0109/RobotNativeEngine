@@ -1720,6 +1720,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "g1_shoved"
+version = "0.4.4"
+dependencies = [
+ "g1_parkour",
+ "rne_ecs",
+ "rne_math",
+ "rne_physics",
+ "rne_render",
+ "rne_wbc",
+ "rne_world",
+]
+
+[[package]]
 name = "g1_sim2sim"
 version = "0.4.4"
 dependencies = [
