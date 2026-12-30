@@ -112,7 +112,7 @@ camera state. The gates and regeneration commands are in
         <img src="docs/media/showcase-factory.gif" alt="Unitree G1 humanoid at a belt conveyor, lowering its right hand onto each part the belt stops in front of it, with a lamp stack turning green as each part is touched" width="460">
       </picture>
       <br><b>A humanoid on a moving line</b><br>
-      <sub>Friction carries loose parts down a belt. The G1 rests its hand on each one, and the lamp turns green only on contact. The robot's links have placeholder masses and its joints one torque limit, not the real G1's. <a href="docs/media/showcase-factory.json">metadata</a> · <a href="examples/90_showcase_captures/factory.rs">source</a></sub>
+      <sub>Friction carries loose parts down a belt. The G1 rests its hand on each one, and the lamp turns green only on contact. It has the real G1's 34 kg and torque limits, and balances on its feet under whole-body control. <a href="docs/media/showcase-factory.json">metadata</a> · <a href="examples/90_showcase_captures/factory.rs">source</a></sub>
     </td>
     <td width="50%" align="center">
       <picture>

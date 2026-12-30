@@ -5642,6 +5642,7 @@ name = "showcase_captures"
 version = "0.4.4"
 dependencies = [
  "anyhow",
+ "g1_parkour",
  "png",
  "rne_ai",
  "rne_assets",
@@ -5657,6 +5658,7 @@ dependencies = [
  "rne_render_wgpu",
  "rne_robot",
  "rne_sensor",
+ "rne_wbc",
  "rne_world",
  "serde",
  "serde_json",
