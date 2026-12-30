@@ -122,6 +122,10 @@ const ALONG_RAD: f64 = 0.27;
 const SIDE_CLEAR_M: f32 = 0.02;
 const SIDE_TIGHT_COST_M: f64 = 1.5;
 const SIDE_ALLOW_M: f32 = 0.006;
+/// Seen small and from afar, a thing is often thought to be nearer than it is. A place close to an
+/// edge from which the arm does not reach it so much further away costs this more.
+const SIDE_FURTHER_M: f64 = 0.02;
+const SIDE_FURTHER_COST_M: f64 = 1.0;
 /// The map has a table higher than it is by up to this. A look from the side measures it.
 const MAP_HIGH_M: f32 = 0.015;
 const LEVEL_M: f32 = 0.03;
@@ -735,15 +739,15 @@ impl Sim {
                 }
             }
             let p = pose.inverse_transform_point(Vec3::new(at[0], at[1], 0.0));
-            let takes = |clear_m| {
-                let to = [p.x as f32, p.y as f32];
-                takes_level(to, z, margin, clear_m, &map, pose)
-            };
+            let to = [p.x as f32, p.y as f32];
+            let takes = |clear_m| takes_level(to, z, margin, clear_m, &map, pose);
             // Rather a little further away than with the arm close to a table's edge.
             if takes(SIDE_CLEAR_M) {
                 Some(0.0)
             } else if takes(0.0) {
-                Some(SIDE_TIGHT_COST_M)
+                let on = 1.0 + (SIDE_FURTHER_M / p.x.hypot(p.y)) as f32;
+                let still = takes_level(to.map(|v| v * on), z, 0.0, 0.0, &map, pose);
+                Some(SIDE_TIGHT_COST_M + if still { 0.0 } else { SIDE_FURTHER_COST_M })
             } else {
                 (high > 0.0 && takes(-high)).then_some(SIDE_HOPE_COST_M)
             }
