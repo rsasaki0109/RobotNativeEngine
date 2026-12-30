@@ -16,6 +16,8 @@ pub(crate) const GATES: [(f64, f64, f64); 8] = [
 ];
 /// Side of the square gate opening, in meters.
 pub(crate) const GATE_OPENING_M: f64 = 2.4;
+/// Half the width of the padded bars around it.
+pub(crate) const GATE_BAR_M: f64 = 0.09;
 /// Spacing of the path samples.
 pub(crate) const STEP_M: f64 = 0.1;
 
@@ -91,6 +93,16 @@ impl Course {
         }
     }
 
+    /// The middle of a gate.
+    pub(crate) fn gate(&self, gate: usize) -> Vec3 {
+        GATES[gate].into()
+    }
+
+    /// The level direction along a gate's upper and lower bars, to the left.
+    pub(crate) fn gate_aside(&self, gate: usize) -> Vec3 {
+        self.left[self.gate_index[gate]]
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.points.len()
     }
@@ -103,6 +115,13 @@ impl Course {
     pub(crate) fn at(&self, index: usize, lane: (f64, f64)) -> Vec3 {
         let i = index % self.len();
         self.points[i] + self.left[i] * lane.0 + self.up[i] * lane.1
+    }
+
+    /// How the path's direction turns per meter there.
+    pub(crate) fn bend(&self, index: usize) -> Vec3 {
+        let n = self.len();
+        let (from, to) = ((index + n - 10) % n, (index + 10) % n);
+        (self.tangent[to] - self.tangent[from]) / (20.0 * STEP_M)
     }
 
     /// Nearest sample to `position` within `window` samples of `hint`.

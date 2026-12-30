@@ -82,7 +82,7 @@ BODY: tuple[Shot | tuple[Shot, Shot, Shot, Shot], ...] = (
     Shot("takes/g1-parkour.mp4", 4.1, 1.2, "... over the gap"),
     Shot("takes/g1-parkour.mp4", 6.6, 1.1, "... and down again"),
     Shot("takes/g1-vault.mp4", 0.28, 1.9, "... and over a wall on its hands (slowed)", 0.6),
-    Shot("takes/uav-race.mp4", 1.5, 1.6, "Drones race around swinging balls"),
+    Shot("takes/uav-race.mp4", 2.3, 1.6, "A racing drone clips a turning bar"),
     Shot("takes/loop-race.mp4", 5.6, 1.2, "A sliding block, knocked off its mount"),
     Shot("unitree-g1-robosim-native-backflip.gif", 0.55, 1.1, "G1 backflip, no assist forces",
          crop=(0, 180, 720, 405)),
