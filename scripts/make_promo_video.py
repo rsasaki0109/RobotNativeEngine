@@ -202,7 +202,7 @@ JAPANESE = {
     "Shibuya, as the robot's LiDAR meets it": "渋谷。レーザーが人と壁をなぞる",
     "16 simulated lasers; the city from PLATEAU and the survey, people and robot computer graphics":
         "線は16本レーザーのLiDAR（計算）。街はPLATEAUの写真と東京都の測量、人とロボットはCG",
-    "Among the Nishi-Shinjuku towers": "西新宿。人のあいだを抜けていく",
+    "Among the Nishi-Shinjuku towers": "西新宿。ビルで跳ね返る衛星の電波",
     "Simulated satellite signals: direct green, reflected red, diffracted purple":
         "光の線は衛星の電波（計算）：緑は直接、赤は壁で反射、紫は角で回折",
     "Honest about how far off it may be": "「どれくらいずれているか」を正直に言えるように",
