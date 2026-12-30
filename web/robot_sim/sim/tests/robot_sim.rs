@@ -953,6 +953,30 @@ fn it_does_not_tip_a_box_over_that_it_goes_to_look_at() {
 }
 
 #[test]
+fn it_takes_a_box_from_a_desk_it_starts_beside() {
+    // In the first run it sees the desk's edge right below the box, in the second it has to push the
+    // box round.
+    std::thread::scope(|scope| {
+        for seed in [98, 150] {
+            scope.spawn(move || {
+                let mut sim = Sim::new(Options {
+                    seed,
+                    things: Things::Household,
+                    start: Some([8.0, 2.8, 0.0]),
+                    ..Options::default()
+                });
+                let item = sim.perception.index("snack box").unwrap();
+                sim.start_job(Job::Pick { item });
+                while sim.held_item().is_none() {
+                    assert!(sim.time_s() < 200.0, "seed {seed}: not taken");
+                    settle(&mut sim, 0.1);
+                }
+            });
+        }
+    });
+}
+
+#[test]
 fn it_takes_a_ball_from_under_a_desk() {
     // All that the map has there is the desk above it, which is not how high the ball is.
     let mut sim = Sim::new(Options {

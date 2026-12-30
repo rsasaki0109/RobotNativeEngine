@@ -1332,6 +1332,8 @@ impl Sim {
             let yaw = self.autonomy.estimate.yaw_rad;
             let m = self.manip.as_mut().unwrap();
             m.long = front.long.map(|a| yaw + a as f64);
+            self.perception
+                .measured(item, target[2].max((front.top + BASE_Z) as f64));
             self.avoid_here();
             if self.nudge(item, &front, toward, from) {
                 return;
