@@ -47,6 +47,10 @@
 //! - `RNE_PEOPLE_MASKS=1` (with `RNE_WALKERS`): also `mav0/cam0_mask/<ns>.png`, the
 //!   walkers' silhouettes in cam0 (255 where they change the image, occlusion
 //!   included), from a second cam0 render with them hidden.
+//! - `RNE_OVERVIEW=x,y,z,tx,ty,tz`: film the episode from this point (RNE
+//!   world) looking at that one, 20 frames a second into `preview_fixed/`,
+//!   instead of from the robot: the same people doing the same things, whole.
+//!   No camera images are exported then.
 //! - `RNE_NO_PREVIEW=1`: skip the colour previews (every 20th `cam0` one is
 //!   kept) and the fixed overview camera, which halves the rendering.
 
@@ -171,8 +175,25 @@ fn follow_route(
 
 /// Look-at view for an RNE camera (forward -Z, up +Y).
 fn fixed_view() -> Transform3 {
-    let pos = Vec3::new(FIXED_POS[0], FIXED_POS[1], FIXED_POS[2]);
-    let target = Vec3::new(FIXED_TARGET[0], FIXED_TARGET[1], FIXED_TARGET[2]);
+    view_from_to(FIXED_POS, FIXED_TARGET)
+}
+
+/// `RNE_OVERVIEW`: "x,y,z,x,y,z", an eye and the point it looks at.
+fn parse_overview(text: &str) -> Option<([f64; 3], [f64; 3])> {
+    let v: Vec<f64> = text
+        .split(',')
+        .map(|f| f.trim().parse().ok())
+        .collect::<Option<_>>()?;
+    let [x, y, z, tx, ty, tz] = v[..] else {
+        return None;
+    };
+    Some(([x, y, z], [tx, ty, tz]))
+}
+
+/// A level camera at `pos` looking at `target`.
+fn view_from_to(pos: [f64; 3], target: [f64; 3]) -> Transform3 {
+    let pos = Vec3::new(pos[0], pos[1], pos[2]);
+    let target = Vec3::new(target[0], target[1], target[2]);
     let dir = (target - pos).normalize();
     let yaw = (-dir.x).atan2(-dir.z);
     let pitch = dir.y.asin();
@@ -700,6 +721,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     .map_err(|error| io::Error::other(format!("splat background: {error}")))?;
     let no_preview = std::env::var_os("RNE_NO_PREVIEW").is_some();
+    let overview = std::env::var("RNE_OVERVIEW")
+        .ok()
+        .map(|text| parse_overview(&text).expect("RNE_OVERVIEW: x,y,z,tx,ty,tz"));
     let people_masks = std::env::var_os("RNE_PEOPLE_MASKS").is_some();
     if people_masks {
         fs::create_dir_all(output.join("mav0/cam0_mask"))?;
@@ -759,22 +783,26 @@ fn main() -> Result<(), Box<dyn Error>> {
             Quat::from_rotation_y(observation.base_yaw_rad),
         );
         if step % CAMERA_PERIOD_STEPS == 0 {
+            // The actors shown in this frame, and where.
             let mut walker_poses: Vec<(usize, Transform3)> = Vec::new();
             if let Some(w) = walkers.as_mut() {
                 let t_s = timestamp_ns as f64 * 1e-9;
+                let mut shown = Vec::new();
                 for i in 0..w.phases.len() {
                     if scene_walkers.as_ref().is_some_and(|sw| i >= sw.len()) {
                         continue;
                     }
                     let (pose, phase) = if let Some(sw) = scene_walkers.as_mut() {
-                        sw.state(
+                        let (pose, phase) = sw.state(
                             i,
                             t_s,
                             (observation.base_x_m, observation.base_z_m),
                             w.scale,
-                            walkers::STRIDE,
-                            w.phases[i].len(),
-                        )
+                            w.strides[i],
+                            w.gait_phases(i),
+                        );
+                        let standing = sw.stands(i).then(|| w.standing_frame(i, t_s)).flatten();
+                        (pose, standing.unwrap_or(phase))
                     } else if w.route_mode {
                         w.state_route(i, t_s)
                     } else if w.crowd {
@@ -796,25 +824,47 @@ fn main() -> Result<(), Box<dyn Error>> {
                     } else {
                         w.state(i, t_s)
                     };
-                    if w.swap(i, phase) {
-                        background
-                            .replace_actor_asset(backend.queue(), i, w.phases[i][phase].clone())
-                            .map_err(|error| io::Error::other(format!("walker: {error}")))?;
-                    }
-                    background
-                        .set_actor_pose(backend.queue(), i, Some(&pose))
-                        .map_err(|error| io::Error::other(format!("walker: {error}")))?;
-                    walker_poses.push((i, pose));
+                    shown.push((i, pose, phase));
                     people_csv.push_str(&format!(
                         "{timestamp_ns},{i},{:.4},{:.4},{phase}\n",
                         pose.translation.x, pose.translation.z
                     ));
+                }
+                let yaw = observation.base_yaw_rad;
+                let (eye, ahead) = match overview {
+                    Some((eye, target)) => {
+                        ((eye[0], eye[2]), (target[0] - eye[0], target[2] - eye[2]))
+                    }
+                    None => (
+                        (observation.base_x_m, observation.base_z_m),
+                        (yaw.cos(), -yaw.sin()),
+                    ),
+                };
+                let drawn = w.draw(&shown, eye, ahead);
+                for actor in 0..background.actor_count() {
+                    if !drawn.iter().any(|d| d.0 == actor) {
+                        background
+                            .set_actor_pose(backend.queue(), actor, None)
+                            .map_err(|error| io::Error::other(format!("walker: {error}")))?;
+                    }
+                }
+                for (actor, pose, asset) in drawn {
+                    background
+                        .replace_actor_asset(backend.queue(), actor, asset)
+                        .and_then(|()| {
+                            background.set_actor_pose(backend.queue(), actor, Some(&pose))
+                        })
+                        .map_err(|error| io::Error::other(format!("walker: {error}")))?;
+                    walker_poses.push((actor, pose));
                 }
             }
             for (side, lateral, csv) in [
                 (0_u16, -0.5 * STEREO_BASELINE_M, &mut cam0_csv),
                 (1_u16, 0.5 * STEREO_BASELINE_M, &mut cam1_csv),
             ] {
+                if overview.is_some() {
+                    continue;
+                }
                 let pose = camera_pose(base, lateral);
                 let pass = match &mesh_scene {
                     Some(scene) => backend.render_scene_camera(&camera, &pose, scene, CLEAR_COLOR),
@@ -879,10 +929,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         }
 
         // Fixed overview camera: URDF LinkVisuals (base mesh, mast, bar).
-        if !no_preview && mesh_scene.is_none() && step % FIXED_PERIOD_STEPS == 0 {
-            let fixed_view = fixed_view();
+        let fixed_period = if overview.is_some() {
+            CAMERA_PERIOD_STEPS
+        } else {
+            FIXED_PERIOD_STEPS
+        };
+        if !no_preview && mesh_scene.is_none() && step % fixed_period == 0 {
+            let fixed_view = overview.map_or_else(fixed_view, |(eye, at)| view_from_to(eye, at));
             let fixed_camera = Camera::new(CAMERA_WIDTH, CAMERA_HEIGHT, FIXED_FOV_Y_RAD);
-            let mut foreground = build_visual_render_scene(world);
+            // The robot is drawn over the people (they are not in the splat's
+            // depth), so a film of them goes without it.
+            let mut foreground = if overview.is_some() {
+                RenderScene::new()
+            } else {
+                build_visual_render_scene(world)
+            };
             foreground.items.retain(|item| {
                 let s = item.transform.scale;
                 s.x.max(s.y).max(s.z) < 2.0
@@ -1018,7 +1079,9 @@ mod tests {
     use rne_ai::{DiffDriveAction, DiffDriveEpisode, DiffDriveEpisodeConfig, Episode};
     use rne_sensor::ImuState;
 
-    use super::{base_imu, parse_route, people_mask, IMU_UPDATE_RATE_HZ};
+    use super::{
+        base_imu, parse_overview, parse_route, people_mask, view_from_to, Vec3, IMU_UPDATE_RATE_HZ,
+    };
 
     #[test]
     fn imu_feels_the_robot_turning() {
@@ -1053,6 +1116,17 @@ mod tests {
             );
             assert!((a.y - 9.81).abs() < 1e-6, "gravity: {a:?}");
         }
+    }
+
+    #[test]
+    fn an_overview_looks_from_one_point_at_another() {
+        let (eye, target) = parse_overview("1, 2,3, 1,2,-1").unwrap();
+        let view = view_from_to(eye, target);
+        let ahead = view.rotation * Vec3::new(0.0, 0.0, -1.0);
+        assert!((ahead - Vec3::new(0.0, 0.0, -1.0)).length() < 1e-9);
+        assert_eq!(view.translation, Vec3::new(1.0, 2.0, 3.0));
+        assert!(parse_overview("1,2,3").is_none());
+        assert!(parse_overview("1,2,3,4,5,x").is_none());
     }
 
     #[test]

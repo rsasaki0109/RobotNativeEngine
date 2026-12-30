@@ -1203,6 +1203,7 @@ dependencies = [
  "rne_render_wgpu",
  "rne_sensor",
  "serde",
+ "serde_json",
  "toml",
 ]
 
