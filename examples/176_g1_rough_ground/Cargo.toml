@@ -1,0 +1,24 @@
+[package]
+name = "g1_rough_ground"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+g1_parkour = { path = "../167_g1_parkour", version = "0.4.4" }
+g1_shoved = { path = "../175_g1_shoved", version = "0.4.4" }
+rne_ecs = { workspace = true }
+rne_math = { workspace = true }
+rne_physics = { workspace = true }
+rne_render = { workspace = true }
+rne_world = { workspace = true }
+
+[[example]]
+name = "176_g1_rough_ground"
+path = "main.rs"
+test = true

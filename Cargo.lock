@@ -1699,6 +1699,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "g1_rough_ground"
+version = "0.4.4"
+dependencies = [
+ "g1_parkour",
+ "g1_shoved",
+ "rne_ecs",
+ "rne_math",
+ "rne_physics",
+ "rne_render",
+ "rne_world",
+]
+
+[[package]]
 name = "g1_sees_and_jumps"
 version = "0.4.4"
 dependencies = [
