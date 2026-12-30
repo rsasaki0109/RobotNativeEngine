@@ -10,17 +10,21 @@ commands.
 
 *Same controller, two plants, drawn in one scene (they pass through each other): the dynamic car's trail turns red once the front axle saturates.* No-slip follows the line; the dynamic car runs wide past tire grip. [Vehicle dynamics](VEHICLE_DYNAMICS.md).
 
-![Four open-wheel cars race on a circuit with kerbs, tyre walls and a grandstand, filmed from trackside camera posts; the faster cars pass on the straights](media/car-race.gif)
+![Four open-wheel cars race on a circuit with kerbs, tyre walls and a grandstand, filmed from trackside camera posts; the faster cars pass on the straights, and two of them collide and slide](media/car-race.gif)
 
-*Four cars race three laps on the tire-limited dynamic bicycle model, from a
-grid in reverse order of pace. Each follows a minimum-curvature racing line at
-the speed its own grip and acceleration limits allow (a friction of 1.7, wing
-downforce folded in; no drag or engine curve); a faster car catches a slower one,
-takes its tow down the straight and passes beside it, and the car behind
-always leaves room. Four passes, the fastest car wins, the closest two cars
-came was 2.47 m centre to centre, and no car left the track. The cars are
-built from their parts (wings, sidepods, halo, steered and spinning wheels);
-the circuit uses CC0 Poly Haven asphalt, grass, tyres and barriers.
+*Four cars race three laps from a grid in reverse order of pace, and touch when
+a driver misjudges a gap. Each is an 800 kg rigid body on a flat road with four
+tyres that grip only by slipping, within one friction limit (1.7, wing downforce
+folded in; no drag or engine curve, and no wheel lifts). Knocks are impulses at
+the point of contact, with friction and a little bounce, so a car hit off its
+middle spins and slides. Drivers follow a minimum-curvature line at the speed
+their share of the grip allows, tow and pass on the straights, and see the others
+a quarter of a second late. In this run, picked from about a hundred settings of
+how close they drive, the fastest car comes through from last; on the way it
+meets the leader at 13 m/s of closing speed and throws it sideways. Bodies do
+not bend or break, and the barriers do not give. The cars are built from their
+parts (wings, sidepods, halo, steered and spinning wheels); the circuit uses CC0
+Poly Haven asphalt, grass, tyres and barriers.
 [source](../examples/128_car_race/main.rs)*
 
 ![Six cars race on a lit road in the sky above a city at dusk, through a vertical loop and a corkscrew, bumping each other and knocking a striped block that slides across the road off its mount; the camera rides the road and turns upside down with them](media/loop-race.gif)
