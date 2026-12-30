@@ -156,13 +156,14 @@ here in Node, against about 25 to 30 times on the other courses.
 ### Without walls
 
 On the field there is next to nothing at the height of the walls it matches in the house. When it sees walls in fewer than a quarter
-of the directions, it goes by the ground instead (`sim/src/ground.rs`):
+of the directions, it goes by the ground instead (`sim/src/ground.rs`). It goes over to the other than it started with only after ten looks in a row, and back at once: down in a gully, or as it falls over, it may take one for the other.
 
 - **Where it is:** each frame of points is laid on the map of heights it has made so far, which tells the position wherever the ground
   is not flat. The fit moves only a part of the way each time and is held to the odometry. The gyro's bias
   shows at the feet: while two or more stand, they stay where they are to each other. If they seem to turn, that is the bias, and it is taken off.
 - **The way:** slopes of more than 23° are closed to it, steep ones cost more, and so do edges behind which the ground is not seen. So it looks
-  for the gentle ways. On slopes it goes at most 0.5 m/s.
+  for the gentle ways. On slopes it goes at most 0.5 m/s. In a gully the unseen floor below its sides looks like such an edge too. So if there is no
+  other way, only ground that lies deeper than its feet, or across which no ray passed low, stays closed.
 
 From the start to beyond the bank and the gully, 32 seeds each:
 
@@ -187,12 +188,12 @@ This is harder than with walls. Sent there and back and pushed over twice on the
 
 | Of 384 runs | |
 | --- | --- |
-| Both places within 50 cm | 325 |
-| Both places reached by its own reckoning | 344 |
-| Falls without a push | 38 |
-| Distance from the place on arrival, mean · worst | 19 cm · 2.6 m |
+| Both places within 50 cm | 328 |
+| Both places reached by its own reckoning | 350 |
+| Falls without a push | 41 |
+| Distance from the place on arrival, mean · worst | 19 cm · 1.3 m |
 
-In the others it fell three times on the way to one place, mostly at the bank or the gully, was further off than it knew, or found no way on, which happened in 13.
+In the others it fell three times on the way to one place, mostly at the bank or the gully, was further off than it knew, or found no way on, which happened in 6.
 
 ### A round, and falls
 
@@ -470,10 +471,10 @@ Both navigations walk on the built-in gait and get the same sensors' readings, w
 | field-14 | 5/5 · 42.2 s · 0.17 m · 0.04 m | 5/5 · 45.9 s · 0.15 m · 0.04 m |
 | field-20 | 5/5 · 49.7 s · 0.18 m · 0.05 m | 5/5 · 55.8 s · 0.16 m · 0.03 m |
 | field-fast | 5/5 · 36.2 s · 0.17 m · 0.05 m | 5/5 · 42.7 s · 0.14 m · 0.03 m |
-| pushed-field | 3/5 · 95.8 s · 0.22 m · 0.07 m | 4/5 · 92.9 s · 0.19 m · 0.08 m |
-| **All** | 103/105 · 57.7 s · 0.15 m · 0.02 m | 104/105 · 58.6 s · 0.15 m · 0.02 m |
+| pushed-field | 3/5 · 95.8 s · 0.22 m · 0.07 m | 5/5 · 95.1 s · 0.17 m · 0.08 m |
+| **All** | 103/105 · 57.7 s · 0.15 m · 0.02 m | 105/105 · 59.0 s · 0.15 m · 0.02 m |
 
-There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 12, and RNE in 14.
+There is little between the two, but after a push on the field the example finds its place less often. In 16 runs there, with seeds 1 to 16, it succeeded in 12, and RNE in 15.
 Not pushed, it crossed the field in 63 of 64 runs with those seeds. RNE
 once found no way on after it had been pushed over. With seeds 6 to 13 as well, both succeed in 24 of 24 rounds, and the example in 32 of 32 other
 runs with people.
