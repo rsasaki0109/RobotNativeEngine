@@ -2955,6 +2955,14 @@ before landing does not win the 2 cm back (tried on seeds 96-101): the error
 comes mostly from how true the frame a drone matches was, and late frames are
 farther off.
 
+Going back to frames kept in the first 70 s only does not win them back
+either. The extra revisits (75 m after a meeting) were held to those frames,
+looked for within 75 m instead of 37; with a second change the routine revisit
+takes one within 150 m before a later one within 105. Seeds 102-107 against
+330 m as it is: the frames matched were truer (0.15 and 0.14 m off against
+0.17), the map was not (+0.01 +- 0.01 and 0.00 +- 0.01 m after a joint solve),
+and less was seen when explored (-2.1 and -2.0 +- 1.3). Not adopted.
+
 Full flights at 330 m, the second with the limit on unchecked matches below:
 
 | | 270 m, 1 full flight | 330 m, first | 330 m, second |
