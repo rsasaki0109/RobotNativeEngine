@@ -4,7 +4,7 @@
 
 use crate::gnss::GnssOutput;
 use rne_nav::Pose2d;
-use rne_slam::{FixKind, GnssDecision, LocalizationSource};
+use rne_slam::{FixKind, GnssDecision, LocalizationSource, MapView};
 
 /// How long a change of source stays on screen, seconds.
 const EVENT_SHOWN_S: f64 = 6.0;
@@ -113,8 +113,9 @@ impl Explainer {
         self.lidar = text;
     }
 
-    /// Records a change of the localizer's source, with the reason.
-    pub(crate) fn source(&mut self, t: f64, source: LocalizationSource) {
+    /// Records a change of the localizer's source, with the reason. `view` is
+    /// how much of the map a planar LiDAR sees.
+    pub(crate) fn source(&mut self, t: f64, source: LocalizationSource, view: Option<MapView>) {
         if source == self.source {
             return;
         }
@@ -123,6 +124,16 @@ impl Explainer {
                 "GNSS -> dead reckoning: 3 solutions in a row rejected ({})",
                 self.last_rejection
             ),
+            // GNSS failed and the scan found its place at once.
+            (LocalizationSource::Gnss, LocalizationSource::Lidar)
+                if view.is_some_and(|v| v.hidden) =>
+            {
+                "GNSS -> LiDAR map: RTK is lost, what the crowd leaves of the map still matches"
+                    .to_string()
+            }
+            (LocalizationSource::Gnss, LocalizationSource::Lidar) if view.is_some() => {
+                "GNSS -> LiDAR map: enough of the map is in view".to_string()
+            }
             (LocalizationSource::Gnss, LocalizationSource::Lidar) => {
                 "GNSS -> LiDAR map: the 3D scan agrees with GNSS; it keeps charge, GNSS corrects it"
                     .to_string()
@@ -132,6 +143,11 @@ impl Explainer {
             }
             (LocalizationSource::Lidar, LocalizationSource::DeadReckoning) => {
                 "LiDAR map -> dead reckoning: no reliable map match".to_string()
+            }
+            (LocalizationSource::Lidar, LocalizationSource::Gnss)
+                if view.is_some_and(|v| v.hidden) =>
+            {
+                "LiDAR map -> GNSS: a crowd hides the map, and RTK is fixed".to_string()
             }
             (_, LocalizationSource::Gnss) => {
                 "-> GNSS: 5 RTK fixed solutions in a row passed every check".to_string()
@@ -193,7 +209,7 @@ mod tests {
             e.status(0.0).gnss,
             "GNSS: RTK fixed, 9 satellites -> rejected: 5.0 m off the estimate"
         );
-        e.source(1.0, LocalizationSource::DeadReckoning);
+        e.source(1.0, LocalizationSource::DeadReckoning, None);
         assert_eq!(
             e.status(2.0).event.as_deref(),
             Some("GNSS -> dead reckoning: 3 solutions in a row rejected (5.0 m off the estimate)")
@@ -209,10 +225,34 @@ mod tests {
             .ends_with("rejected: only 4 satellites (needs 6)"));
         // The event fades.
         assert!(e.status(10.0).event.is_none());
+        // The planar LiDAR yields to GNSS in a crowd.
+        let view = |hidden| {
+            Some(MapView {
+                explained_returns: 12,
+                hidden,
+            })
+        };
+        e.source(11.0, LocalizationSource::Lidar, view(false));
+        e.source(12.0, LocalizationSource::Gnss, view(true));
+        assert_eq!(
+            e.status(12.0).event.as_deref(),
+            Some("LiDAR map -> GNSS: a crowd hides the map, and RTK is fixed")
+        );
+        e.source(13.0, LocalizationSource::Lidar, view(false));
+        assert_eq!(
+            e.status(13.0).event.as_deref(),
+            Some("GNSS -> LiDAR map: enough of the map is in view")
+        );
+        e.source(14.0, LocalizationSource::Gnss, view(true));
+        e.source(15.0, LocalizationSource::Lidar, view(true));
+        assert!(e
+            .status(15.0)
+            .event
+            .is_some_and(|event| event.starts_with("GNSS -> LiDAR map: RTK is lost")));
         // The factor graph has no verdicts.
         e.gnss(&output(FixKind::Fixed, 8, 0.3), None, here);
         assert_eq!(
-            e.status(10.0).gnss,
+            e.status(20.0).gnss,
             "GNSS: RTK fixed, 8 satellites, 0.3 m from the estimate"
         );
     }

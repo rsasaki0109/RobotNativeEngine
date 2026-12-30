@@ -119,6 +119,15 @@ rate and decides which absolute source corrects it:
    that is already uncertain, so a sustained NLOS or float bias cannot drag
    a well-localized estimate.
 
+With `lidar_keeps_charge` (off by default) the LiDAR, planar or 3D, holds the
+robot wherever the map reaches: a scan match that agrees with the estimate takes
+over from GNSS, and healthy fixes of at least `enter_gnss_min_kind` correct the
+LiDAR instead of ending its control. A planar LiDAR loses the map in a dense
+crowd; with `lidar_yields_below_explained` it then yields to GNSS, while fewer
+than that many of a scan's returns lie on mapped surfaces, and takes charge back
+once twice as many do. `HybridLocalizer::map_view` reports the count. Example
+152 uses both.
+
 ### Factor graph
 
 `FactorGraphLocalizer` is the alternative to the switching arbiter: a

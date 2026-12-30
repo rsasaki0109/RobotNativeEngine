@@ -48,7 +48,7 @@ pub use graph_io::{
 };
 pub use hybrid::{
     AbsoluteHeadingFix, AbsolutePositionFix, FixKind, GnssDecision, HybridError, HybridLocalizer,
-    HybridLocalizerConfig, LocalizationSource, SourceTransition,
+    HybridLocalizerConfig, LocalizationSource, MapView, SourceTransition,
 };
 pub use icp::{Icp3d, IcpConfig, IcpError, IcpResult};
 pub use imu_preintegration::{
