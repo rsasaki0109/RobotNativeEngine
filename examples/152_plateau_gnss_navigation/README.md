@@ -185,6 +185,10 @@ instead of verdicts.
 
 ## Results
 
+The road-route tables and the BeiDou table below were measured before the planar
+LiDAR kept charge, when GNSS took over from it wherever five RTK fixed solutions
+in a row passed. The sidewalk and rush-hour tables are with the rule above.
+
 ### Sky along the streets (`--survey`)
 
 Satellites in line of sight at 1.5 m above every street point within 300 m
@@ -336,8 +340,10 @@ The glass canyon matters less than expected: more multipath, but the NLOS
 exclusion and the robust kernels take most of it.
 
 At **rush hour** (below) the hybrid arrives in all three runs on the road
-route in both areas: 0.11 m RMSE (0.21 m at worst, 2.1 m max) in Shibuya,
-0.14 m (0.18 m, 1.1 m max) in Nishi-Shinjuku. It used to lose the robot in one
+route in both areas: 0.05 m RMSE (0.05 m at worst, 0.7 m max) in Shibuya,
+0.08 m (0.34 m, 3.3 m max) in Nishi-Shinjuku. The 3.3 m are a run of wrong RTK
+fixes, taken after half a minute without any reference at the junction below;
+the LiDAR corrects them 8 s later. The hybrid used to lose the robot in one
 of three runs there, always at the same wide junction, where people and
 vehicles hide all but a few of the mapped walls and poles. Three things fixed
 it:
@@ -357,25 +363,49 @@ it:
   after 30 s.
 * **The robot drives on for 10 s of dead reckoning, not 3 s.** Standing in the
   junction it saw nothing to find itself by; a few metres on it does, and the
-  wheels are 1 % off. It still stops there once per run, and is found again
-  after 16 to 58 s of dead reckoning in all.
+  wheels are 1 % off. It still stops there in two of the three runs, and is
+  found again after 9 to 41 s of dead reckoning at a stretch.
 
 The road route's traffic drives 5 m beside the robot, blind to the curb, so
 buses also run on the pavement there. **On the sidewalk** (the default route)
 the vehicles keep to the carriageways, and the same rush hour is easier: the
 robot was never lost, but it did stop because it could not tell where it was.
-With the three changes it no longer does (planar LiDAR, 3 seeds each, medians
-with the worst in brackets):
+With the three changes it no longer does, and with the LiDAR in charge
+throughout it is also more accurate (3 seeds each, medians with the worst in
+brackets):
 
-| Area | Changes | Goal | Time | RMSE | Max error | Longest dead reckoning | Safety stops, all runs |
+| Area | Planar LiDAR | Goal | Time | RMSE | Max error | Longest dead reckoning | Safety stops, all runs |
 |------|---------|------|------|------|-----------|------------------------|------------------------|
-| Shibuya | without | 3/3 | 1138-1144 s | 0.11 m (0.33) | 0.80 m (3.51) | 74.9 s | 5 |
-| Shibuya | with | 3/3 | 1141-1238 s | 0.10 m (0.10) | 1.04 m (1.36) | 1.2 s | 0 |
-| Nishi-Shinjuku | without | 3/3 | 1531-1631 s | 0.11 m (0.12) | 0.99 m (2.27) | 55.7 s | 6 |
-| Nishi-Shinjuku | with | 3/3 | 1529-1630 s | 0.10 m (0.15) | 1.07 m (1.93) | 3.9 s | 0 |
+| Shibuya | without the changes | 3/3 | 1138-1144 s | 0.11 m (0.33) | 0.80 m (3.51) | 74.9 s | 5 |
+| Shibuya | with them | 3/3 | 1141-1238 s | 0.10 m (0.10) | 1.04 m (1.36) | 1.2 s | 0 |
+| Shibuya | and in charge | 3/3 | 1141-1143 s | 0.06 m (0.09) | 0.80 m (1.03) | 0.0 s | 0 |
+| Nishi-Shinjuku | without the changes | 3/3 | 1531-1631 s | 0.11 m (0.12) | 0.99 m (2.27) | 55.7 s | 6 |
+| Nishi-Shinjuku | with them | 3/3 | 1529-1630 s | 0.10 m (0.15) | 1.07 m (1.93) | 3.9 s | 0 |
+| Nishi-Shinjuku | and in charge | 3/3 | 1629-1630 s | 0.07 m (0.07) | 0.97 m (1.30) | 3.8 s | 0 |
 
 The time to the goal hardly changes: the robot waits longer at red lights
 (100 to 250 s a run) than it stood lost.
+
+**A crossing too full for the LiDAR.** `--scramble N` sets how many people cross
+Shibuya's scramble (120 by default). With 600 the planar LiDAR sees next to
+nothing of the map there, and hands charge to GNSS as described above. But the
+crowd also stands between the satellites and the antennas, which sit 0.8 m above
+the ground, below people's heads: RTK breaks off, and the wheels carry the robot
+for up to 8 s. On a mast above their heads (`--antenna-height 2.0`) RTK stays
+fixed, and GNSS takes the robot across (3 seeds, Shibuya, on the sidewalk):
+
+| People on the scramble | Antennas | Goal | Time | RMSE | Max error | RTK fixed | Longest dead reckoning |
+|------------------------|----------|------|------|------|-----------|-----------|------------------------|
+| 600 | 0.8 m | 3/3 | 1146-1244 s | 0.07 m (0.07) | 0.93 m (1.18) | 20 % | 7.9 s |
+| 600 | 2.0 m | 3/3 | 1144-1244 s | 0.08 m (0.12) | 0.76 m (1.02) | 30 % | 0.6 s |
+
+Over the whole route the two are equally accurate, because the wheels hold for
+8 s. The largest errors are elsewhere, on the streets.
+
+```bash
+cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
+    --area shibuya --conditions --config "rush hour, hybrid" --scramble 600 --antenna-height 2.0
+```
 
 With a prior map of filled-in buildings, these errors were several times
 larger (medians up to 1.9 m) and the hybrid failed one of its 24 runs:
