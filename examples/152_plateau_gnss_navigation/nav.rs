@@ -7,7 +7,7 @@ use crate::avoid::Avoider;
 use crate::crowd::SIGNAL_CYCLE_S;
 use crate::crowd::{pedestrian_range, Weather};
 use crate::explain::{Explainer, Status};
-use crate::gnss::{GnssOutput, RobotGnss, SolutionLabel, BODY_HEIGHT_M};
+use crate::gnss::{GnssOutput, RobotGnss, SolutionLabel, BODY_HEIGHT_M, LEVER_ARMS_M};
 use crate::lidar3d;
 use crate::plateau::PlateauCity;
 use crate::traffic::{vehicle_range, vehicle_range_planar, Movers, Street};
@@ -21,7 +21,7 @@ use rne_nav::{
 };
 use rne_slam::{
     AbsoluteHeadingFix, AbsolutePositionFix, AmclConfig, FactorGraphConfig, FactorGraphLocalizer,
-    FixKind, GnssDecision, HybridLocalizer, HybridLocalizerConfig, LocalizationSource,
+    FixKind, GnssDecision, HybridLocalizer, HybridLocalizerConfig, LocalizationSource, MapView,
     PointCloudMap,
 };
 use std::collections::BinaryHeap;
@@ -92,7 +92,20 @@ pub(crate) struct RunOptions {
     /// moves, without deskewing. Without it the bias and the scale are
     /// constant and every scan is instantaneous.
     pub realistic_sensors: bool,
+    /// Height of both antennas above the ground, meters
+    /// (`--antenna-height`): people are 1.7 m tall, so in a dense crowd the
+    /// default ones on the lid lose the sky.
+    pub antenna_height_m: f64,
 }
+
+/// The antennas on the robot's lid, meters above the ground.
+pub(crate) const LID_ANTENNA_HEIGHT_M: f64 = BODY_HEIGHT_M + LEVER_ARMS_M[0].z;
+
+/// Returns of a planar scan on the map below which the crowd hides it and the
+/// LiDAR yields to GNSS. About 200 returns of a scan are on it in Shibuya's
+/// streets, 30 to 50 on the scramble crossing at rush hour, and next to none
+/// with 600 people on it.
+const CROWD_HIDES_MAP_RETURNS: usize = 45;
 
 /// The gyro bias's random walk with `--realistic-sensors`, rad/s per root
 /// second: about 0.6 mrad/s over a kilometre of driving.
@@ -213,6 +226,15 @@ impl Localizer {
         }
     }
 
+    /// How much of the map the hybrid's planar LiDAR sees; `None` for the 3D
+    /// LiDAR and the factor graph.
+    fn map_view(&self) -> Option<MapView> {
+        match self {
+            Self::Hybrid(h) => h.map_view(),
+            Self::Graph(_) => None,
+        }
+    }
+
     /// The LiDAR's state in words: the latest 3D match's fit, or the particle
     /// filter's mean score with the planar scan.
     fn lidar_words(&self, fit3d: Option<f64>, open_ground: bool) -> String {
@@ -224,10 +246,17 @@ impl Localizer {
                 "LiDAR: {:.0} % of the 3D scan on mapped surfaces",
                 100.0 * fit
             ),
-            (Self::Hybrid(h), None) => h.last_amcl_update().map_or_else(
-                || "LiDAR: not tracking (GNSS in charge)".to_string(),
-                |u| format!("LiDAR: map match score {:.2}", u.mean_score),
-            ),
+            (Self::Hybrid(h), None) => match (h.map_view(), h.last_amcl_update()) {
+                (Some(view), _) if view.hidden => format!(
+                    "LiDAR: a crowd hides the map ({} returns on it)",
+                    view.explained_returns
+                ),
+                (Some(view), Some(u)) => format!(
+                    "LiDAR: map match score {:.2}, {} returns on the map",
+                    u.mean_score, view.explained_returns
+                ),
+                _ => "LiDAR: not tracking (GNSS in charge)".to_string(),
+            },
             (Self::Graph(_), None) => "LiDAR: planar scan matched every 0.1 s".to_string(),
         }
     }
@@ -898,6 +927,9 @@ pub(crate) struct RunSummary {
 /// What a run produced.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RunReport {
+    /// The antennas' height above the ground, meters.
+    #[cfg_attr(not(feature = "capture"), allow(dead_code))]
+    pub antenna_height_m: f64,
     pub reached: bool,
     pub duration_s: f64,
     pub distance_m: f64,
@@ -1085,6 +1117,7 @@ pub(crate) fn run(
     let mut report = RunReport {
         clearance_m: f64::INFINITY,
         constellation: constellation_name,
+        antenna_height_m: options.antenna_height_m,
         ..RunReport::default()
     };
     let mut leg = 0;
@@ -1096,12 +1129,7 @@ pub(crate) fn run(
         .map_or(Vec::new(), |w| w.signals.clone());
     let mut drive = Driver::new(&options, route, signals);
     let mut explain = Explainer::new();
-    let body = |p: Pose2d| BodyPose {
-        x_m: p.x_m,
-        y_m: p.y_m,
-        z_m: city.ground_m(p.x_m, p.y_m) + BODY_HEIGHT_M,
-        yaw_rad: p.yaw_rad,
-    };
+    let body = |p: Pose2d| antenna_body(city, options.antenna_height_m, p);
     let timeout_s = timeout_s(route) + SIGNAL_CYCLE_S * drive.signals.len() as f64;
     let mut tick = 0_usize;
     let wall = std::time::Instant::now();
@@ -1185,7 +1213,7 @@ pub(crate) fn run(
             lidar3d_state.matching.last_fit,
             lidar3d_state.matching.open_ground,
         ));
-        explain.source(t, hybrid.source());
+        explain.source(t, hybrid.source(), hybrid.map_view());
         let estimate = hybrid.pose();
         report
             .errors
@@ -1226,6 +1254,16 @@ pub(crate) fn run(
 
 /// The hybrid arbiter (degeneracy-aware LiDAR fusion) or the factor graph,
 /// both with a 600-particle filter.
+/// The body pose that carries the antennas `antenna_height_m` above the ground.
+fn antenna_body(city: &PlateauCity, antenna_height_m: f64, p: Pose2d) -> BodyPose {
+    BodyPose {
+        x_m: p.x_m,
+        y_m: p.y_m,
+        z_m: city.ground_m(p.x_m, p.y_m) + antenna_height_m - LEVER_ARMS_M[0].z,
+        yaw_rad: p.yaw_rad,
+    }
+}
+
 /// The receiver pair, its noise reseeded by `reseed`.
 fn robot_gnss(
     city: &PlateauCity,
@@ -1344,10 +1382,12 @@ fn build_localizer(
         config.lidar_unmapped_min_explained = 15;
         config.lidar_init_min_explained = 40;
         config.gnss_reanchor_check_while_lost = true;
+        config.lidar_yields_below_explained = CROWD_HIDES_MAP_RETURNS;
     }
-    // The 3D LiDAR holds the robot wherever the map reaches: it keeps
-    // charge, and RTK fixes correct it instead of taking over.
-    config.lidar_keeps_charge = lidar3d;
+    // The LiDAR holds the robot wherever the map reaches: it keeps charge,
+    // and RTK fixes correct it instead of taking over. A crowd can still hide
+    // the map from the planar one, which then yields to GNSS.
+    config.lidar_keeps_charge = true;
     // RTK shows the map wrong only where the matches pulled the estimate off
     // the wheels; among Nishi-Shinjuku's towers RTK fixes its ambiguities
     // wrongly and jumps 3.5 m while the estimate follows the wheels.

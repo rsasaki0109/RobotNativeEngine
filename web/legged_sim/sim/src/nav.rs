@@ -160,7 +160,7 @@ const TURNED_BACK_RAD: f64 = 0.2;
 const SURE_M: f64 = 0.5;
 /// Where it knows less than this share of the ground again, it looks all around.
 const KNOWS_AGAIN: f64 = 0.4;
-/// And less than this tells nothing.
+/// And less than this tells nothing, unless it is no further than it may have slid.
 const KNOWS_LITTLE: f64 = 0.15;
 /// It looks for its place no longer than this.
 const MOST_LOST_S: f64 = 20.0;
@@ -197,13 +197,10 @@ const LEANS_RAD: [f64; 2] = [0.2, 0.44];
 const DOWN_M_S: f64 = 0.3;
 /// A step so high on the map is the side of a thing that stands there, in metres.
 const SIDE_STEP_M: f32 = 0.25;
-/// How far around the place of the fall and the gyro's heading it searches, and in what steps; the
-/// second time, if the walls fit the map less well than this there, further, and then whichever way it faces.
-const SEARCH: [ScanMatchConfig; 3] = [
-    search(1.0, 11, 0.8, 33),
-    search(2.0, 21, 0.8, 33),
-    search(2.0, 21, PI, 127),
-];
+/// How far around the place and the heading that the IMU tells after a fall it searches, and in what
+/// steps; if the walls fit the map less well than this there, further. The gyro knows how it turned to
+/// a degree or two: what fits better another way round is another wall that looks alike.
+const SEARCH: [ScanMatchConfig; 2] = [search(1.0, 11, 0.2, 9), search(2.0, 21, 0.2, 9)];
 const FITS: f64 = 0.8;
 /// Leaning further than this (its cosine), it is about to fall, slides, and maps nothing.
 const TIPS_COS: f64 = 0.92;
@@ -268,6 +265,15 @@ impl Stand {
         let at = self.body(self.behind_m);
         [at.x_m, at.y_m]
     }
+}
+
+/// Whether a robot that takes itself to be at `here`, and may have slid `slid_off_m` off, is at the
+/// place found. The IMU knows how far it slid: what fits by a corner of the ground is no better,
+/// unless it is no further off than that, and there is known ground at `here` to compare it with.
+fn is_it(found: &ground::Found, here: Pose2d, slid_off_m: f64) -> bool {
+    let away = here.inverse().compose(found.pose);
+    let is_near = away.x_m.hypot(away.y_m) <= slid_off_m;
+    found.known > KNOWS_LITTLE || is_near && found.off_m[1] < ground::MOST_OFF_M
 }
 
 const fn search(way_m: f64, ways: usize, turn_rad: f64, turns: usize) -> ScanMatchConfig {
@@ -748,8 +754,8 @@ impl Nav {
             told: 0,
             agreed: 0,
         });
-        // The IMU knows how far it slid: what fits by a corner of the ground is no better.
-        if let Some(found) = found.filter(|found| found.known > KNOWS_LITTLE) {
+        let slid_off_m = self.odometry.slid_off_m();
+        if let Some(found) = found.filter(|found| is_it(found, self.pose(), slid_off_m)) {
             self.take_place(found);
         }
         true
@@ -2006,6 +2012,23 @@ fn solve(a: [[f64; 3]; 3], b: [f64; 3]) -> Option<[f64; 3]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_corner_of_the_ground_tells_only_what_the_imu_allows() {
+        let found = |known, here_m| ground::Found {
+            pose: Pose2d::new(0.4, 0.0, 0.0),
+            plane: [0.0; 3],
+            known,
+            off_m: [0.012, here_m],
+        };
+        let here = Pose2d::new(0.0, 0.0, 0.0);
+        assert!(is_it(&found(0.08, 0.014), here, 0.5));
+        // It cannot have slid so far, or knows no ground where it takes itself to be.
+        assert!(!is_it(&found(0.08, 0.014), here, 0.3));
+        assert!(!is_it(&found(0.08, ground::MOST_OFF_M), here, 0.5));
+        // More of the ground tells by itself.
+        assert!(is_it(&found(0.2, 0.014), here, 0.3));
+    }
 
     #[test]
     fn the_ground_lies_deep_only_where_the_bank_ends() {

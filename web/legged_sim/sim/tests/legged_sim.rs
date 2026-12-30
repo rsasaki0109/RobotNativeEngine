@@ -1104,6 +1104,34 @@ fn brings_the_thing_to_its_place_after_a_fall() {
 }
 
 #[test]
+fn takes_no_wall_the_other_way_round_for_the_one_beside_it_after_a_fall() {
+    let mut sim = Sim::new(&Options {
+        course: Kind::House,
+        level: Some(6.0),
+        seed: 15,
+        people: 3,
+        ..Options::default()
+    })
+    .unwrap();
+    sim.step(500).unwrap();
+    assert!(sim.go_round(&[[8.0, 2.0], [0.0, -2.0]], 0.5));
+    for (push_s, push_n_s) in [(10.5, 45.0), (38.5, -45.0)] {
+        while sim.status().unwrap().time_s <= push_s {
+            sim.step(50).unwrap();
+        }
+        sim.push([0.0, push_n_s]);
+        sim.step(500).unwrap();
+        while sim.status().unwrap().phase != Phase::Up {
+            sim.step(50).unwrap();
+        }
+        // It has looked around, and few walls fit its map well where it fell the second time.
+        sim.step(1000).unwrap();
+        let error_m = sim.status().unwrap().nav.unwrap().error_m.unwrap();
+        assert!(error_m < 0.3, "pushed at {push_s} s: {error_m}");
+    }
+}
+
+#[test]
 fn knows_its_place_after_every_fall_in_the_house() {
     let runs = [5, 13].map(|seed| {
         std::thread::spawn(move || {

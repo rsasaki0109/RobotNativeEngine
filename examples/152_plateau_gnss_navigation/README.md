@@ -145,18 +145,36 @@ reason; the bar at the bottom is the source over the whole run.
 ```mermaid
 stateDiagram-v2
     [*] --> GNSS
+    GNSS --> LiDAR: the scan agrees with the estimate\nand enough of the map is in view
+    LiDAR --> GNSS: a crowd hides the map\nand 5 RTK fixed solutions in a row pass
     GNSS --> DeadReckoning: 3 solutions in a row rejected
     DeadReckoning --> LiDAR: the scan finds its place in the map\n(searched over the EKF's uncertainty)
     LiDAR --> DeadReckoning: no reliable match for 20 scans\nor the robot leaves the map
     DeadReckoning --> GNSS: 5 RTK fixed solutions in a row pass
-    LiDAR --> GNSS: 5 RTK fixed solutions in a row pass
 ```
+
+**The LiDAR keeps charge** (`lidar_keeps_charge`): where the map reaches, it
+holds the robot, and RTK fixed solutions that pass the checks below correct it
+instead of taking over. They correct the particle filter with it: along a
+featureless street it drifts by metres, and at the next corner its matches
+would pull the estimate off the fixes.
+
+**A crowd hands charge to GNSS** (`lidar_yields_below_explained`, planar LiDAR
+only). At 0.3 m the planar LiDAR sees legs, and what is left of the map between
+them shrinks as the crowd grows: about 200 returns lie on mapped surfaces along
+Shibuya's streets, 30–50 on the scramble crossing at rush hour (120 people), 0–10
+with 600. After 10 scans in a row with fewer than 45, five RTK fixed solutions
+take over. The LiDAR takes charge back once 90 returns lie on the map for 30
+scans (6 s), since a gap in a crowd closes again within seconds. If RTK is not
+fixed either, the LiDAR keeps tracking on what is left while the robot moves;
+standing, the estimate is held where it is. The 3D LiDAR sees over the people
+and does not need this.
 
 A GNSS solution passes when it uses at least 6 satellites, its HDOP is at
 most 2.5, its reported sigma at most 4 m, the receiver's consistency check
 excluded at most 2 satellites, and it lies within the EKF's 99 % gate. It
-is fused only while GNSS is in charge; outside, passing solutions only
-count toward taking over. Two escapes keep a wrong estimate from locking
+is fused while GNSS is in charge, and an RTK fixed one while the LiDAR is;
+outside, passing solutions only count toward taking over. Two escapes keep a wrong estimate from locking
 GNSS out: 15 gate-rejected RTK fixed solutions that agree with each other
 relative to the odometry re-anchor the estimate on them, and a solution
 that has failed only the gate for 30 s is taken anyway if it is RTK fixed
@@ -166,6 +184,10 @@ seconds of all sources together, and its HUD lines report the inputs
 instead of verdicts.
 
 ## Results
+
+The road-route tables and the BeiDou table below were measured before the planar
+LiDAR kept charge, when GNSS took over from it wherever five RTK fixed solutions
+in a row passed. The sidewalk and rush-hour tables are with the rule above.
 
 ### Sky along the streets (`--survey`)
 
@@ -245,14 +267,14 @@ the rest medians, with the worst in brackets):
 
 | Area | Configuration | Goal | Time | RMSE | Max error | RTK fixed | Longest dead reckoning |
 |------|---------------|------|------|------|-----------|-----------|------------------------|
-| Shibuya | map-aided GNSS + QZSS | 3/3 | 906-913 s | 0.10 m (0.11) | 0.98 m (1.57) | 27 % | 0.1 s |
-| Shibuya | no map aid | 3/3 | 921-928 s | 0.31 m (0.31) | 3.41 m (3.68) | 16 % | 3.6 s |
-| Shibuya | no QZSS | 3/3 | 902-903 s | 0.06 m (0.06) | 0.69 m (0.77) | 8 % | 0.1 s |
+| Shibuya | map-aided GNSS + QZSS | 3/3 | 902-904 s | 0.04 m (0.05) | 0.48 m (0.51) | 31 % | 0.0 s |
+| Shibuya | no map aid | 3/3 | 901-905 s | 0.04 m (0.05) | 0.47 m (0.50) | 16 % | 0.0 s |
+| Shibuya | no QZSS | 3/3 | 903-904 s | 0.05 m (0.07) | 0.70 m (1.46) | 9 % | 0.0 s |
 | Shibuya | **factor graph** | 3/3 | 900-902 s | 0.05 m (0.05) | 0.37 m (0.42) | 29 % | 0.1 s |
 | Shibuya | factor graph, no map aid | 3/3 | 902-903 s | 0.06 m (0.07) | 0.58 m (0.66) | 14 % | 0.1 s |
-| Nishi-Shinjuku | map-aided GNSS + QZSS | 3/3 | 1414-1437 s | 0.12 m (0.23) | 1.88 m (3.45) | 47 % | 2.4 s |
-| Nishi-Shinjuku | no map aid | 3/3 | 1419-1442 s | 0.10 m (0.27) | 1.44 m (3.44) | 30 % | 2.4 s |
-| Nishi-Shinjuku | no QZSS | 3/3 | 1421-1428 s | 0.07 m (0.10) | 1.09 m (1.76) | 35 % | 0.1 s |
+| Nishi-Shinjuku | map-aided GNSS + QZSS | 3/3 | 1413-1421 s | 0.07 m (0.09) | 1.06 m (1.17) | 48 % | 0.2 s |
+| Nishi-Shinjuku | no map aid | 3/3 | 1420-1427 s | 0.08 m (0.11) | 1.13 m (1.64) | 30 % | 0.2 s |
+| Nishi-Shinjuku | no QZSS | 3/3 | 1424-1426 s | 0.10 m (0.10) | 1.14 m (1.56) | 33 % | 0.2 s |
 | Nishi-Shinjuku | **factor graph** | 3/3 | 1404-1410 s | 0.05 m (0.17) | 0.49 m (2.42) | 48 % | 0.1 s |
 | Nishi-Shinjuku | factor graph, no map aid | 3/3 | 1435-1438 s | 0.29 m (0.33) | 2.29 m (2.56) | 31 % | 0.1 s |
 
@@ -273,8 +295,9 @@ Two things made the planar LiDAR metres worse than this here:
   run agrees with the wheels (`gnss_reanchor_min_departure_ratio`), so far
   only made for the 3D LiDAR, now holds for the planar one too.
 
-Transients of up to 3.7 m remain in the hybrid. The 3D LiDAR has none of
-this: 0.01 m RMSE (0.06 m at worst) over the Nishi-Shinjuku route of the
+With the LiDAR in charge, transients of up to 1.6 m remain in the hybrid (they
+reached 3.7 m when it handed charge to every RTK fix), and the GNSS aids hardly
+matter to it. The 3D LiDAR has none of this: 0.01 m RMSE (0.06 m at worst) over the Nishi-Shinjuku route of the
 render above.
 
 ### Crowds, rain and glass canyons (`--conditions --seeds 3`)
@@ -318,8 +341,10 @@ The glass canyon matters less than expected: more multipath, but the NLOS
 exclusion and the robust kernels take most of it.
 
 At **rush hour** (below) the hybrid arrives in all three runs on the road
-route in both areas: 0.11 m RMSE (0.21 m at worst, 2.1 m max) in Shibuya,
-0.14 m (0.18 m, 1.1 m max) in Nishi-Shinjuku. It used to lose the robot in one
+route in both areas: 0.05 m RMSE (0.05 m at worst, 0.7 m max) in Shibuya,
+0.08 m (0.34 m, 3.3 m max) in Nishi-Shinjuku. The 3.3 m are a run of wrong RTK
+fixes, taken after half a minute without any reference at the junction below;
+the LiDAR corrects them 8 s later. The hybrid used to lose the robot in one
 of three runs there, always at the same wide junction, where people and
 vehicles hide all but a few of the mapped walls and poles. Three things fixed
 it:
@@ -339,25 +364,49 @@ it:
   after 30 s.
 * **The robot drives on for 10 s of dead reckoning, not 3 s.** Standing in the
   junction it saw nothing to find itself by; a few metres on it does, and the
-  wheels are 1 % off. It still stops there once per run, and is found again
-  after 16 to 58 s of dead reckoning in all.
+  wheels are 1 % off. It still stops there in two of the three runs, and is
+  found again after 9 to 41 s of dead reckoning at a stretch.
 
 The road route's traffic drives 5 m beside the robot, blind to the curb, so
 buses also run on the pavement there. **On the sidewalk** (the default route)
 the vehicles keep to the carriageways, and the same rush hour is easier: the
 robot was never lost, but it did stop because it could not tell where it was.
-With the three changes it no longer does (planar LiDAR, 3 seeds each, medians
-with the worst in brackets):
+With the three changes it no longer does, and with the LiDAR in charge
+throughout it is also more accurate (3 seeds each, medians with the worst in
+brackets):
 
-| Area | Changes | Goal | Time | RMSE | Max error | Longest dead reckoning | Safety stops, all runs |
+| Area | Planar LiDAR | Goal | Time | RMSE | Max error | Longest dead reckoning | Safety stops, all runs |
 |------|---------|------|------|------|-----------|------------------------|------------------------|
-| Shibuya | without | 3/3 | 1138-1144 s | 0.11 m (0.33) | 0.80 m (3.51) | 74.9 s | 5 |
-| Shibuya | with | 3/3 | 1141-1238 s | 0.10 m (0.10) | 1.04 m (1.36) | 1.2 s | 0 |
-| Nishi-Shinjuku | without | 3/3 | 1531-1631 s | 0.11 m (0.12) | 0.99 m (2.27) | 55.7 s | 6 |
-| Nishi-Shinjuku | with | 3/3 | 1529-1630 s | 0.10 m (0.15) | 1.07 m (1.93) | 3.9 s | 0 |
+| Shibuya | without the changes | 3/3 | 1138-1144 s | 0.11 m (0.33) | 0.80 m (3.51) | 74.9 s | 5 |
+| Shibuya | with them | 3/3 | 1141-1238 s | 0.10 m (0.10) | 1.04 m (1.36) | 1.2 s | 0 |
+| Shibuya | and in charge | 3/3 | 1141-1143 s | 0.06 m (0.09) | 0.80 m (1.03) | 0.0 s | 0 |
+| Nishi-Shinjuku | without the changes | 3/3 | 1531-1631 s | 0.11 m (0.12) | 0.99 m (2.27) | 55.7 s | 6 |
+| Nishi-Shinjuku | with them | 3/3 | 1529-1630 s | 0.10 m (0.15) | 1.07 m (1.93) | 3.9 s | 0 |
+| Nishi-Shinjuku | and in charge | 3/3 | 1629-1630 s | 0.07 m (0.07) | 0.97 m (1.30) | 3.8 s | 0 |
 
 The time to the goal hardly changes: the robot waits longer at red lights
 (100 to 250 s a run) than it stood lost.
+
+**A crossing too full for the LiDAR.** `--scramble N` sets how many people cross
+Shibuya's scramble (120 by default). With 600 the planar LiDAR sees next to
+nothing of the map there, and hands charge to GNSS as described above. But the
+crowd also stands between the satellites and the antennas, which sit 0.8 m above
+the ground, below people's heads: RTK breaks off, and the wheels carry the robot
+for up to 8 s. On a mast above their heads (`--antenna-height 2.0`) RTK stays
+fixed, and GNSS takes the robot across (3 seeds, Shibuya, on the sidewalk):
+
+| People on the scramble | Antennas | Goal | Time | RMSE | Max error | RTK fixed | Longest dead reckoning |
+|------------------------|----------|------|------|------|-----------|-----------|------------------------|
+| 600 | 0.8 m | 3/3 | 1146-1244 s | 0.07 m (0.07) | 0.93 m (1.18) | 20 % | 7.9 s |
+| 600 | 2.0 m | 3/3 | 1144-1244 s | 0.08 m (0.12) | 0.76 m (1.02) | 30 % | 0.6 s |
+
+Over the whole route the two are equally accurate, because the wheels hold for
+8 s. The largest errors are elsewhere, on the streets.
+
+```bash
+cargo run --release -p plateau_gnss_navigation --example 152_plateau_gnss_navigation -- \
+    --area shibuya --conditions --config "rush hour, hybrid" --scramble 600 --antenna-height 2.0
+```
 
 With a prior map of filled-in buildings, these errors were several times
 larger (medians up to 1.9 m) and the hybrid failed one of its 24 runs:

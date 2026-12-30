@@ -101,13 +101,12 @@ const TALL_M: f64 = 0.165;
 /// Around a thing held over its place, the surface shows within this.
 const PLACE_AROUND_M: f32 = 0.13;
 /// It pushes something round so many times, at once when the base cannot get to its narrow side, or
-/// after so many attempts: with one finger so far in from its end, so high above what it stands
-/// on (higher up a box falls over; the higher ones for when a table's edge is in the arm's way),
-/// from so far before it and so far on.
+/// after so many attempts: with one finger so high above what it stands on and so far in from its
+/// end (the higher ones for when a table's edge is in the arm's way: up there a box falls over
+/// rather than turning, unless pushed right at its end), from so far before it and so far on.
 const NUDGES: u32 = 4;
 const NUDGE_AFTER: u32 = 2;
-const NUDGE_IN_M: f32 = 0.012;
-const NUDGE_UP_M: [f32; 3] = [0.045, 0.055, 0.065];
+const NUDGE_UP_IN_M: [[f32; 2]; 3] = [[0.045, 0.012], [0.055, 0.006], [0.065, 0.006]];
 const NUDGE_FROM_M: f32 = 0.07;
 const NUDGE_REACH_M: f32 = 0.09;
 const NUDGE_M: [f32; 4] = [0.05, 0.04, 0.03, 0.02];
@@ -1431,10 +1430,10 @@ impl Sim {
         let turn = sensors::wrap(2.0 * (long - toward) as f64) / 2.0;
         let side = turn.signum() as f32;
         let end = front.ends[usize::from(side > 0.0)];
-        // One of the open fingers meets it, and the other passes beside it.
-        let left = end[1] + side * (FINGER_OPEN_M - NUDGE_IN_M);
         let map = self.autonomy.height_map();
-        let push = |up: f32, on: f32| {
+        let push = |[up, inside]: [f32; 2], on: f32| {
+            // One of the open fingers meets it, and the other passes beside it.
+            let left = end[1] + side * (FINGER_OPEN_M - inside);
             let at = |far: f32, z: f32| polar(toward + left.atan2(far), far.hypot(left), z);
             let low = front.support + up;
             // Across first, while still back from it: at a slant the hand runs into its near end.
@@ -1451,10 +1450,10 @@ impl Sim {
         };
         // As far as the arm reaches.
         let most = (front.top - front.support) / 2.0;
-        let mut ways = (NUDGE_UP_M.into_iter())
-            .filter(|&up| up == NUDGE_UP_M[0] || up < most)
-            .flat_map(|up| NUDGE_M.map(|on| (up, on)));
-        let Some(steps) = ways.find_map(|(up, on)| push(up, on)) else {
+        let mut ways = (NUDGE_UP_IN_M.into_iter())
+            .filter(|&at| at == NUDGE_UP_IN_M[0] || at[0] < most)
+            .flat_map(|at| NUDGE_M.map(|on| (at, on)));
+        let Some(steps) = ways.find_map(|(at, on)| push(at, on)) else {
             return false;
         };
         let m = self.manip.as_mut().unwrap();
