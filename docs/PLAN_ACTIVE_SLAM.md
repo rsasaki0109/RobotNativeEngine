@@ -3041,6 +3041,20 @@ points each; the others' images are gone, so whether they were true is not
 known. Neither is what the change does with bad matches: there were none among
 the 40.
 
+A full flight with the change (2026-12-30) did not put it to the test: its 8
+matches were all taken, 3 agreeing with the frame next to them and 5 with none
+that matched. It saw 59.8% at 150 s, 71.7% at 200 s and 85.9% when explored,
+at 252 s, and all had landed after 263 s. The estimate steered on was 0.14 m
+off and the map after the joint solve 0.11 m (0.13 m the flight before). No
+collision, 6.0 m apart at the closest.
+
+**A mapper that slid away.** In that flight drone 1's own map from visloc-rs
+(`slam/trajectory_online.tum`) ended 254 m from where it started, whole: moved
+back rigidly it is 0.18 m off on average. The estimate steered on does not
+come from it, and the joint solve holds each drone by its start, so neither
+suffered. But the map visloc-rs saves lies 254 m off. Two earlier flights had
+the same at 7 to 8 m on average. Not yet looked into.
+
 Stopping the exploring at 200 s instead costs much more: 77 and 75% seen
 instead of 87 and 85% in the full flights, 73% instead of 82% in the simulated
 ones, for a map as true (0.10 and 0.09 m) and about 40 s less.
