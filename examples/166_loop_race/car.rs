@@ -8,6 +8,7 @@
 //! from a loop.
 
 use crate::course::{Course, Located, WIDTH_M};
+use crate::crash::Rigid;
 use crate::{demand, Entry, GRAVITY};
 use rne_math::{Quat, Vec3};
 
@@ -21,6 +22,10 @@ pub(crate) const MASS_HEIGHT_M: f64 = 0.32;
 pub(crate) const AXLE_M: f64 = 1.35;
 pub(crate) const TRACK_HALF_M: f64 = 0.82;
 pub(crate) const WHEEL_RADIUS_M: f64 = 0.35;
+/// The box that meets other cars, from the wheels' outer faces and the nose to
+/// the tail, and its middle from the center of mass.
+const HULL_HALF_M: Vec3 = Vec3::new(2.3, 0.3, 0.97);
+const HULL_MIDDLE_M: Vec3 = Vec3::new(0.0, 0.10, 0.0);
 const WHEEL_INERTIA_KG_M2: f64 = 1.3;
 /// Each corner's spring and damper, and the stop it meets when pressed far.
 const SPRING_N_M: f64 = 170.0e3;
@@ -61,11 +66,7 @@ pub(crate) struct Wheel {
 /// A car's motion in the world.
 #[derive(Clone, Debug)]
 pub(crate) struct Chassis {
-    pub(crate) position: Vec3,
-    pub(crate) rotation: Quat,
-    pub(crate) velocity: Vec3,
-    /// In world axes.
-    omega: Vec3,
+    pub(crate) body: Rigid,
     /// Front left, front right, rear left, rear right.
     pub(crate) wheels: [Wheel; 4],
     pub(crate) steer_rad: f64,
@@ -127,14 +128,20 @@ impl Chassis {
         let sample = course.at(s_m);
         let surface = sample.surface(offset_m);
         Self {
-            position: sample.point(offset_m) + surface.up * MASS_HEIGHT_M,
-            rotation: Quat::from_mat3(&rne_math::Mat3::from_cols(
-                surface.along,
-                surface.up,
-                surface.along.cross(surface.up),
-            )),
-            velocity: Vec3::ZERO,
-            omega: Vec3::ZERO,
+            body: Rigid {
+                position: sample.point(offset_m) + surface.up * MASS_HEIGHT_M,
+                rotation: Quat::from_mat3(&rne_math::Mat3::from_cols(
+                    surface.along,
+                    surface.up,
+                    surface.along.cross(surface.up),
+                )),
+                velocity: Vec3::ZERO,
+                omega: Vec3::ZERO,
+                mass_kg: MASS_KG,
+                inertia_kg_m2: INERTIA_KG_M2,
+                half_m: HULL_HALF_M,
+                middle_m: HULL_MIDDLE_M,
+            },
             wheels: [Wheel::default(); 4],
             steer_rad: 0.0,
             pull_n: 0.0,
@@ -142,12 +149,12 @@ impl Chassis {
     }
 
     pub(crate) fn place(&self, course: &Course, near_m: f64) -> Place {
-        let located = course.locate(self.position, near_m);
+        let located = course.locate(self.body.position, near_m);
         let surface = located.sample.surface(located.offset_m);
         Place {
             located,
-            s_rate: self.velocity.dot(surface.along) / surface.stretch,
-            offset_rate: self.velocity.dot(located.sample.right),
+            s_rate: self.body.velocity.dot(surface.along) / surface.stretch,
+            offset_rate: self.body.velocity.dot(located.sample.right),
         }
     }
 
@@ -163,8 +170,13 @@ impl Chassis {
 
     /// Angle between where the car points and where it goes.
     pub(crate) fn drift_rad(&self) -> f64 {
-        let across = self.velocity.dot(self.rotation * Vec3::Z);
-        across.atan2(self.velocity.dot(self.rotation * Vec3::X).max(3.0))
+        let across = self.body.velocity.dot(self.body.rotation * Vec3::Z);
+        across.atan2(
+            self.body
+                .velocity
+                .dot(self.body.rotation * Vec3::X)
+                .max(3.0),
+        )
     }
 
     /// Drives one physics step; returns whether the brakes are on.
@@ -200,8 +212,8 @@ impl Chassis {
     /// slip their share needs.
     fn steer(&self, course: &Course, entry: &Entry, place: &Place, intent: Intent) -> f64 {
         let force = self.sideways_n(course, entry, place, intent);
-        let (ahead, up) = (self.rotation * Vec3::X, self.rotation * Vec3::Y);
-        let right = self.rotation * Vec3::Z;
+        let (ahead, up) = (self.body.rotation * Vec3::X, self.body.rotation * Vec3::Y);
+        let right = self.body.rotation * Vec3::Z;
         let axle = |first: usize| {
             let load = self.wheels[first].load_n + self.wheels[first + 1].load_n;
             friction(entry.grip, 0.5 * load) * load.max(500.0)
@@ -209,11 +221,11 @@ impl Chassis {
         // Which way the road moves under an axle, off the car's own way.
         let drift = |x: f64| {
             let at = ahead * x - up * MASS_HEIGHT_M;
-            let moving = self.velocity + self.omega.cross(at);
+            let moving = self.body.velocity + self.body.omega.cross(at);
             moving.dot(right).atan2(moving.dot(ahead).max(3.0))
         };
         let road_turn = -place.located.sample.yaw * place.s_rate;
-        let turning = -self.omega.dot(up);
+        let turning = -self.body.omega.dot(up);
         let rear_slip = PEAK_SLIP[1] * slip_for(0.5 * force / axle(2));
         let spin_up = 90.0 * (drift(-AXLE_M) + rear_slip) + 18.0 * (road_turn - turning);
         let front = 0.5 * force + INERTIA_KG_M2.y * spin_up / (2.0 * AXLE_M);
@@ -237,10 +249,10 @@ impl Chassis {
 
     /// Moves the car by one step under gravity, air, springs and tyres.
     fn advance(&mut self, course: &Course, entry: &Entry, near_m: f64, pull_n: f64) {
-        let (ahead, up) = (self.rotation * Vec3::X, self.rotation * Vec3::Y);
-        let speed = self.velocity.length();
+        let (ahead, up) = (self.body.rotation * Vec3::X, self.body.rotation * Vec3::Y);
+        let speed = self.body.velocity.length();
         let mut force = GRAVITY * MASS_KG
-            - self.velocity * (DRAG_PER_M * speed * MASS_KG)
+            - self.body.velocity * (DRAG_PER_M * speed * MASS_KG)
             - up * (DOWNFORCE_PER_M * speed * speed * MASS_KG);
         let mut torque = Vec3::ZERO;
         let total = self.load_n().max(1.0);
@@ -248,8 +260,8 @@ impl Chassis {
             let mut wheel = self.wheels[index];
             // All four wheels drive and brake, by the load they carried.
             let share = wheel.load_n / total;
-            let arm = self.rotation * mount(index);
-            let from = self.position + arm;
+            let arm = self.body.rotation * mount(index);
+            let from = self.body.position + arm;
             let road = course.locate(from, near_m + arm.dot(ahead));
             let surface = road.sample.surface(road.offset_m);
             let facing = up.dot(surface.up);
@@ -262,12 +274,12 @@ impl Chassis {
             wheel.pressed_m = pressed.max(-0.06);
             if on_road && pressed > 0.0 {
                 let at = arm - up * (ride_m() - pressed);
-                let moving = self.velocity + self.omega.cross(at);
+                let moving = self.body.velocity + self.body.omega.cross(at);
                 let stop = STOP_N_M * (pressed - STOP_AT_M).max(0.0);
                 let load =
                     (SPRING_N_M * pressed + stop - DAMPER_N_S_M * moving.dot(surface.up)).max(0.0);
                 let steer = if index < 2 { self.steer_rad } else { 0.0 };
-                let faces = self.rotation * (Quat::from_rotation_y(-steer) * Vec3::X);
+                let faces = self.body.rotation * (Quat::from_rotation_y(-steer) * Vec3::X);
                 let along = (faces - surface.up * faces.dot(surface.up)).normalize();
                 let across = along.cross(surface.up);
                 let (rolls, slides) = (moving.dot(along), moving.dot(across));
@@ -296,13 +308,7 @@ impl Chassis {
             wheel.turned_rad = (wheel.turned_rad + wheel.spin_rad_s * DT_S) % std::f64::consts::TAU;
             self.wheels[index] = wheel;
         }
-        self.velocity += force * (DT_S / MASS_KG);
-        self.position += self.velocity * DT_S;
-        let into = self.rotation.inverse();
-        let own = into * self.omega;
-        let spun = into * torque - own.cross(own * INERTIA_KG_M2);
-        self.omega = self.rotation * (own + spun / INERTIA_KG_M2 * DT_S);
-        self.rotation = (Quat::from_scaled_axis(self.omega * DT_S) * self.rotation).normalize();
+        self.body.advance(force, torque, DT_S);
     }
 }
 
@@ -327,12 +333,12 @@ mod tests {
         let top = 0.5 * (section.from_m + section.to_m);
         assert!(course.at(top).normal.y < -0.9);
         let mut car = Chassis::parked(&course, top, 0.0);
-        let from = car.position.y;
+        let from = car.body.position.y;
         for _ in 0..PHYSICS_HZ as usize {
             car.advance(&course, &crate::ENTRIES[0], top, 0.0);
         }
         // Free fall from the push of the springs it was parked on.
-        let fell = from - car.position.y;
+        let fell = from - car.body.position.y;
         assert!((4.9..7.0).contains(&fell), "{fell}");
     }
 
@@ -340,11 +346,11 @@ mod tests {
     fn a_parked_car_stays_put_with_its_weight_on_four_wheels() {
         let course = Course::build();
         let mut car = Chassis::parked(&course, 40.0, 2.0);
-        let from = car.position;
+        let from = car.body.position;
         for _ in 0..PHYSICS_HZ as usize {
             car.advance(&course, &crate::ENTRIES[0], 40.0, 0.0);
         }
         assert!((car.load_m_s2() - 9.81).abs() < 0.05, "{}", car.load_m_s2());
-        assert!((car.position - from).length() < 0.01);
+        assert!((car.body.position - from).length() < 0.01);
     }
 }

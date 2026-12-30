@@ -29,14 +29,14 @@ the circuit uses CC0 Poly Haven asphalt, grass, tyres and barriers.
 above a city. Nothing holds a car to the road but its speed and its wings.
 Each is an 800 kg rigid body on four sprung wheels. The road only pushes, where
 a wheel presses on it, and a tyre only grips by slipping, along and across
-within one friction limit. The driver has the engine, the brakes and the
-steering; a car that runs out of grip slides, and one too slow at the top of a
-loop drops out of it. The lowest load in the race was 0.5 g, with no car off
-the road, upside down included; single wheels lift where the road twists into
-a bank. Drivers drive each lane ahead in their heads against eight sliding
-blocks and the other cars, and take the best one: 96 blocks passed, the
-closest by 0.40 m, no contact (a hit would only be counted, not simulated),
-25 passes. The cars are made up: 640 to 900 W/kg, and up to 9 g in the loops,
+within one friction limit. A car that runs out of grip slides, and one too slow
+at the top of a loop drops out of it. Drivers see the others a quarter of a
+second late and do not know what they mean to do, so the race has knocks: cars
+bump each other and the road's rails, and knock two of the eight sliding foam
+blocks (180 kg) off their mounts. Everything that touches trades momentum at
+the point of contact, with friction; bodies do not dent. All six came home
+here, with 26 passes; a car knocked off the road would fall and be out. The
+cars are made up: 640 to 900 W/kg, and up to 11 g when a bump meets the loop,
 more than a real driver would bear.
 [source](../examples/166_loop_race/main.rs)*
 
