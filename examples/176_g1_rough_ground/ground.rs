@@ -38,6 +38,7 @@ pub(crate) struct Kind {
 /// The ground as laid.
 #[derive(Clone, Debug)]
 pub(crate) struct Ground {
+    pub(crate) seed: u64,
     shape: ColliderShape,
 }
 
@@ -72,6 +73,7 @@ impl Ground {
             *height = ramps + kind.bumps_m * bumpy * *height;
         }
         Self {
+            seed: kind.seed,
             shape: ColliderShape::HeightField {
                 nrows: noise.rows,
                 ncols: noise.columns,
