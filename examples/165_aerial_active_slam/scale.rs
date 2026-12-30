@@ -89,10 +89,12 @@ pub(crate) struct Scale {
     pub(crate) bump_radius_m: f64,
     /// A view not reached in this long is abandoned.
     pub(crate) view_timeout_s: f64,
-    /// Flight limits: horizontal and climb speed, acceleration, tilt.
+    /// Flight limits: horizontal and climb speed, acceleration, how fast it
+    /// turns, tilt.
     pub(crate) speed_m_s: f64,
     pub(crate) climb_m_s: f64,
     pub(crate) acceleration_m_s2: f64,
+    pub(crate) yaw_rate_rad_s: f64,
     pub(crate) tilt_rad: f64,
     /// Ground truth: triangle sample spacing and collision cell (m).
     pub(crate) sample_m: f64,
@@ -137,8 +139,8 @@ pub(crate) struct Scale {
     pub(crate) revisit_reach_m: f64,
     pub(crate) revisit_hold_s: f64,
     /// Whether a drone flies past a view it goes on exploring from, the next
-    /// one chosen on the way, and turns to a view in time to face it on
-    /// arrival. Otherwise it stops at each.
+    /// one chosen on the way, turns to that at once, and in time to face it
+    /// on arrival. Otherwise it stops at each.
     pub(crate) fly_past: bool,
 }
 
@@ -175,6 +177,7 @@ pub(crate) const APARTMENT: Scale = Scale {
     speed_m_s: 0.7,
     climb_m_s: 0.4,
     acceleration_m_s2: 1.5,
+    yaw_rate_rad_s: 0.8,
     tilt_rad: 0.3,
     sample_m: 0.03,
     fine_m: 0.05,
@@ -228,6 +231,7 @@ pub(crate) const CITY: Scale = Scale {
     speed_m_s: 4.0,
     climb_m_s: 1.5,
     acceleration_m_s2: 2.5,
+    yaw_rate_rad_s: 1.2,
     tilt_rad: 0.35,
     sample_m: 0.12,
     fine_m: 0.25,
