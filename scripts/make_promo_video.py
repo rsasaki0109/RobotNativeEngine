@@ -17,7 +17,7 @@ Tokyo streets from open data checked against a real drive:
 footage, which is not committed: `--footage DIR` holds
 `tokyo-pointcloud-{towers,park}.mp4` (scripts/render_tokyo_pointcloud.py),
 `plateau-gnss-{shibuya,shinjuku}.mp4`
-(scripts/render_drive_scene.py), `localizer-claim.mp4`
+(scripts/render_chase_scene.py), `localizer-claim.mp4`
 (scripts/render_claim_scene.py) and `urbannav-lidar-sim2real.mp4` (example
 152's README, "Full-size footage"). An MP4 there stands in for the
 GIF of the same name, at its own speed. `--lang ja` writes these two in
@@ -93,8 +93,8 @@ CLIPS = [
 PLATEAU_CLIPS = [
     ("tokyo-pointcloud-park", 1.0, "Shinjuku Central Park, tree by tree",
      "Tokyo's 2023 laser survey; holes in facades closed with PLATEAU's walls"),
-    ("plateau-gnss-shibuya", 1.0, "The robot's LiDAR draws Shibuya",
-     "Simulated scans of 16 lasers pile up over the scramble crossing, coloured by height"),
+    ("plateau-gnss-shibuya", 1.0, "Shibuya, as the robot's LiDAR meets it",
+     "16 simulated lasers over people and walls: bright now, by height what was seen before"),
     ("plateau-gnss-shinjuku", 1.0, "Among the Nishi-Shinjuku towers",
      "Simulated satellite signals: direct green, reflected red, diffracted purple"),
     ("localizer-claim", 1.0, "Honest about how far off it may be",
@@ -116,7 +116,7 @@ PLATEAU_CLIPS = [
 ]
 # The same in a minute: the full-size footage and the check against the drive.
 PLATEAU_SHORT_CLIPS = [
-    *PLATEAU_CLIPS[:4],
+    *PLATEAU_CLIPS[1:4],
     (PLATEAU_CLIPS[-1][0], 2.2, *PLATEAU_CLIPS[-1][2:]),
 ]
 PRESETS = {"rne": CLIPS, "plateau": PLATEAU_CLIPS, "plateau-short": PLATEAU_SHORT_CLIPS}
@@ -156,9 +156,9 @@ OPENERS = {
     ),
     "plateau": (
         [("tokyo-pointcloud-towers", 0.0, "REAL TOKYO", 5.5),
-         ("plateau-gnss-shibuya", 1.5, "SHIBUYA", 2.0),
+         ("plateau-gnss-shibuya", 4.0, "SHIBUYA", 2.0),
          ("tokyo-pointcloud-park", 1.5, "SHINJUKU PARK", 2.0),
-         ("plateau-gnss-shinjuku", 2.0, "NISHI-SHINJUKU", 2.0)],
+         ("plateau-gnss-shinjuku", 7.0, "NISHI-SHINJUKU", 2.0)],
         ("tokyo-pointcloud-towers", 5.5),
         ("tokyo-pointcloud-towers", 7.0),
     ),
@@ -199,12 +199,12 @@ JAPANESE = {
     "Shinjuku Central Park, tree by tree": "新宿中央公園を、木の1本まで",
     "Tokyo's 2023 laser survey; holes in facades closed with PLATEAU's walls":
         "東京都の航空レーザー測量（2023年）。ビルの壁の抜けはPLATEAUの面で補完",
-    "The robot's LiDAR draws Shibuya": "ロボットのLiDARが、渋谷を描いていく",
-    "Simulated scans of 16 lasers pile up over the scramble crossing, coloured by height":
-        "スクランブル交差点で、16本レーザーのスキャン（計算）を積み重ねる。色は高さ、白は最新",
-    "Among the Nishi-Shinjuku towers": "西新宿の高層ビル街",
+    "Shibuya, as the robot's LiDAR meets it": "渋谷。レーザーが人と壁をなぞる",
+    "16 simulated lasers over people and walls: bright now, by height what was seen before":
+        "明るい線は、いまのLiDARスキャン（16本・計算）。ほかの点は、ここまでに見えたもの",
+    "Among the Nishi-Shinjuku towers": "西新宿。人のあいだを抜けていく",
     "Simulated satellite signals: direct green, reflected red, diffracted purple":
-        "衛星の電波（計算）：緑は直接、赤は壁で反射、紫は角で回折。水色はLiDAR",
+        "光の線は衛星の電波（計算）：緑は直接、赤は壁で反射、紫は角で回折",
     "Honest about how far off it may be": "「どれくらいずれているか」を正直に言えるように",
     "The robot's own estimate against the truth, in simulation":
         "ロボットが申告する誤差の範囲と、本当の位置（シミュレーション）",

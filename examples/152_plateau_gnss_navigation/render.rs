@@ -54,7 +54,7 @@ pub(crate) struct SolidMesh {
     pub(crate) positions: Vec<[f32; 3]>,
     normals: Vec<[f32; 3]>,
     texcoords: Vec<[f32; 2]>,
-    indices: Vec<u32>,
+    pub(crate) indices: Vec<u32>,
 }
 
 impl SolidMesh {
@@ -874,16 +874,12 @@ fn frame_items(
     } else {
         push_lidar3d(scene, frame);
     }
-    // Who walks where, from where they were a frame earlier and are next.
-    let now = run.frames.partition_point(|f| f.t < frame.t);
-    let around = |k: usize| run.frames.get(k).map(|f| &f.movers.people);
-    let (before, after) = (now.checked_sub(1).and_then(around), around(now + 1));
     push_people(
         &mut kit,
         city,
-        streets,
+        Some(streets),
         &frame.movers,
-        before.zip(after),
+        around(run, frame),
         (frame.t, frame.rain),
     );
     props::vehicles(&mut kit, &frame.movers.vehicles);
@@ -939,7 +935,8 @@ fn is_direct(path: SignalPath) -> bool {
 /// What `--render-overlay` writes of a frame, for a picture of it over the
 /// surveyed point cloud (scripts/render_drive_scene.py). The LiDAR returns are in
 /// scans.bin, `scan` of them per frame, and the buildings' triangles in
-/// buildings.bin.
+/// buildings.bin. The robot and the people around it are in bodies.bin, `bodies`
+/// triangles per frame, and in bodies-colours.bin, red, green, blue and glow each.
 fn overlay(gnss_scene: &GnssScene, frame: &FrameRecord) -> serde_json::Value {
     let rounded = |v: &Vec3| [v.x, v.y, v.z].map(|c| (c * 100.0).round() / 100.0);
     let ways: Vec<_> = signal_ways(gnss_scene, frame)
@@ -962,6 +959,45 @@ fn overlay(gnss_scene: &GnssScene, frame: &FrameRecord) -> serde_json::Value {
         "scan": frame.scan3d.len(),
         "people": frame.movers.people,
     })
+}
+
+/// What `--render-overlay` writes of the frames together ([`overlay`]).
+#[derive(Default)]
+struct Overlays {
+    frames: Vec<serde_json::Value>,
+    scans: Vec<Vec3>,
+    corners: Vec<Vec3>,
+    colours: Vec<u8>,
+}
+
+impl Overlays {
+    fn push(
+        &mut self,
+        gnss_scene: &GnssScene,
+        city: &PlateauCity,
+        run: &RunReport,
+        frame: &FrameRecord,
+    ) {
+        let (corners, colours) = bodies(city, run, frame);
+        let mut shown = overlay(gnss_scene, frame);
+        shown["bodies"] = serde_json::json!(corners.len() / 3);
+        self.frames.push(shown);
+        self.corners.extend(corners);
+        self.colours.extend(colours);
+        self.scans.extend_from_slice(&frame.scan3d);
+    }
+
+    fn write(&self, dir: &Path, city: &PlateauCity) -> Result<()> {
+        let frames = serde_json::to_string(&self.frames)?;
+        std::fs::write(dir.join("overlay.json"), frames)?;
+        write_points(&dir.join("scans.bin"), &self.scans)?;
+        write_points(&dir.join("bodies.bin"), &self.corners)?;
+        std::fs::write(dir.join("bodies-colours.bin"), &self.colours)?;
+        let solid = city.cloud_world.as_ref();
+        let solid = solid.map_or(city.mesh.triangles(), |w| w.mesh.triangles());
+        let walls: Vec<_> = solid.iter().flat_map(|t| t.vertices).collect();
+        write_points(&dir.join("buildings.bin"), &walls)
+    }
 }
 
 /// Points as little-endian 32-bit floats, east, north, up, one after the other.
@@ -1155,12 +1191,47 @@ fn push_ghost(
 /// Where the people of a frame are.
 type Positions = Vec<(f64, f64)>;
 
+/// Who is where a frame earlier and a frame later, to tell who walks where.
+fn around<'a>(run: &'a RunReport, frame: &FrameRecord) -> Option<(&'a Positions, &'a Positions)> {
+    let now = run.frames.partition_point(|f| f.t < frame.t);
+    let people = |k: usize| run.frames.get(k).map(|f| &f.movers.people);
+    now.checked_sub(1).and_then(people).zip(people(now + 1))
+}
+
+/// How far from the robot people are in the close view's bodies.bin, m.
+const BODIES_REACH_M: f64 = 40.0;
+
+/// The robot and the people around it, standing on the bare ground: the corners of
+/// their triangles, and their colours and glow.
+fn bodies(city: &PlateauCity, run: &RunReport, frame: &FrameRecord) -> (Vec<Vec3>, Vec<u8>) {
+    let (x, y) = (frame.truth.x_m, frame.truth.y_m);
+    let mut kit = Kit::default();
+    props::robot(&mut kit, x, y, frame.ground_m, frame.truth.yaw_rad);
+    let when = (frame.t, false);
+    push_people(
+        &mut kit,
+        city,
+        None,
+        &frame.movers,
+        around(run, frame),
+        when,
+    );
+    let (mut corners, mut colours) = (Vec::new(), Vec::new());
+    for (triangle, colour) in kit.triangles() {
+        if (triangle[0].x - x).hypot(triangle[0].y - y) < BODIES_REACH_M {
+            corners.extend(triangle);
+            colours.extend(colour);
+        }
+    }
+    (corners, colours)
+}
+
 /// The people of a frame, facing where they walk (`around`: the same people
 /// just before and after).
 fn push_people(
     kit: &mut Kit,
     city: &PlateauCity,
-    streets: &Streets,
+    streets: Option<&Streets>,
     movers: &Movers,
     around: Option<(&Positions, &Positions)>,
     (t, rain): (f64, bool),
@@ -1174,7 +1245,11 @@ fn push_people(
                 .and_then(|(a, b)| a.get(i).zip(b.get(i)))
                 .and_then(|(&a, &b)| props::heading(a, b));
             Person {
-                at: Vec3::new(x, y, city.ground_m(x, y) + streets.surface_m(x, y)),
+                at: Vec3::new(
+                    x,
+                    y,
+                    city.ground_m(x, y) + streets.map_or(0.0, |s| s.surface_m(x, y)),
+                ),
                 yaw: heading.unwrap_or_else(|| props::idle_heading(i)),
                 walking: heading.is_some(),
             }
@@ -1533,7 +1608,7 @@ pub(crate) fn preview(dir: &Path, city: &PlateauCity, route: &[(f64, f64)]) -> R
     );
     let mut kit = Kit::default();
     let around = Some((&before.people, &after.people));
-    push_people(&mut kit, city, &streets, &now, around, (60.0, false));
+    push_people(&mut kit, city, Some(&streets), &now, around, (60.0, false));
     props::vehicles(&mut kit, &now.vehicles);
     scene.items.extend(kit.items());
     let mut camera = Camera::new(size.0 * SUPERSAMPLE, size.1 * SUPERSAMPLE, 0.9);
@@ -1703,7 +1778,7 @@ pub(crate) fn render(
     let with_overlay = crate::flags::args().any(|a| a == "--render-overlay");
     let started = std::time::Instant::now();
     let mut index = Vec::new();
-    let (mut overlays, mut scans) = (Vec::new(), Vec::new());
+    let mut overlays = Overlays::default();
     let write_index = |index: &Vec<serde_json::Value>| -> Result<()> {
         std::fs::write(
             dir.join("frames.json"),
@@ -1739,8 +1814,7 @@ pub(crate) fn render(
             )?;
         }
         if with_overlay {
-            overlays.push(overlay(&gnss_scene, frame));
-            scans.extend_from_slice(&frame.scan3d);
+            overlays.push(&gnss_scene, city, run, frame);
         }
         let error =
             (frame.estimate.x_m - frame.truth.x_m).hypot(frame.estimate.y_m - frame.truth.y_m);
@@ -1797,12 +1871,7 @@ pub(crate) fn render(
     }
     write_index(&index)?;
     if with_overlay {
-        std::fs::write(dir.join("overlay.json"), serde_json::to_string(&overlays)?)?;
-        write_points(&dir.join("scans.bin"), &scans)?;
-        let solid = city.cloud_world.as_ref();
-        let solid = solid.map_or(city.mesh.triangles(), |w| w.mesh.triangles());
-        let walls = solid.iter().flat_map(|t| t.vertices);
-        write_points(&dir.join("buildings.bin"), &walls.collect::<Vec<_>>())?;
+        overlays.write(dir, city)?;
     }
     println!("  wrote {} frames to {}", index.len(), dir.display());
     Ok(())

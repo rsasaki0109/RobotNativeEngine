@@ -707,14 +707,16 @@ pub(crate) struct FrameRecord {
 }
 
 /// A 3D scan for the render, from its own noise stream so recording does not
-/// change the run (empty without `--lidar3d`).
+/// change the run (empty without `--lidar3d`, and before `--render-from S`, since
+/// nothing earlier is drawn).
 fn record_scan3d(
     city: &PlateauCity,
     movers: &Movers,
     options: RunOptions,
     truth: Pose2d,
+    t: f64,
 ) -> Vec<Vec3> {
-    if !options.lidar3d {
+    if !options.lidar3d || seconds("--render-from").is_some_and(|from_s| t + 1.0e-9 < from_s) {
         return Vec::new();
     }
     let ground = city.ground_m(truth.x_m, truth.y_m);
@@ -733,16 +735,15 @@ fn record_scan3d(
         .collect()
 }
 
+/// The number after a flag of the command line.
+fn seconds(flag: &str) -> Option<f64> {
+    let mut after = crate::flags::args().skip_while(|a| a != flag);
+    after.nth(1)?.parse().ok()
+}
+
 /// Seconds between recorded frames (`--record-period S`, or 1), and when a
 /// recorded run may stop: at `--render-to S`, since nothing later is drawn.
 fn recording(options: &RunOptions) -> (f64, f64) {
-    let seconds = |flag: &str| -> Option<f64> {
-        crate::flags::args()
-            .skip_while(|a| a != flag)
-            .nth(1)?
-            .parse()
-            .ok()
-    };
     let period_s = seconds("--record-period").filter(|s| *s > 0.0);
     let stop_s = seconds("--render-to").filter(|_| options.record);
     (period_s.unwrap_or(1.0), stop_s.unwrap_or(f64::INFINITY))
@@ -1828,7 +1829,7 @@ pub(crate) fn run(
                 scan: last_scan.clone(),
                 movers: movers.clone(),
                 rain: options.weather.rain,
-                scan3d: record_scan3d(city, &movers, options, truth),
+                scan3d: record_scan3d(city, &movers, options, truth, t),
                 ghost: ghost.as_ref().map(|g| g.localizer.pose()),
                 status: explain.status(t),
             });

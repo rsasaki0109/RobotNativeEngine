@@ -19,6 +19,8 @@ CELLS_M = (0.5, 1.0, 2.0, 4.0, 8.0, 16.0, 32.0)
 
 # How many places around a wall point are looked at.
 LOOKS = 9
+# Triangles with a side this short are the trunks of trees, not walls, m.
+TRUNK_M = 0.35
 # How far behind the surface the paint is, so that what was surveyed of the facade
 # (floors, balconies) stays in front, m.
 BEHIND_M = 0.9
@@ -84,20 +86,21 @@ def still_there(xyz: np.ndarray, walls: np.ndarray) -> np.ndarray:
     return walls[:, 2] < top[j[:, 0], j[:, 1]] + GONE_M
 
 
-def paint(points: list, buildings: Path, up_m: float) -> list:
+def paint(points: list, corners: np.ndarray, up_m: float, spacing_m: float = SPACING_M,
+          behind_m: float = BEHIND_M) -> list:
     """Chunks (centre, radius, xyz, rgb) of wall points, as render_tokyo_pointcloud.py's
-    `load` gives them. `points` are the survey's chunks, `up_m` is from the
-    example's heights to the survey's."""
-    corners = np.fromfile(buildings, "<f4").reshape(-1, 3, 3).astype(np.float64)
+    `load` gives them. `points` are the survey's chunks, `corners` the buildings'
+    triangles, `up_m` is from the example's heights to the survey's."""
+    corners = corners.astype(np.float64)
     corners[..., 2] += up_m
     xyz = np.concatenate([p[2] for p in points])
     low, high = xyz.min(0), xyz.max(0)
     inside = ((corners.min(1) > low - [0, 0, 60]) & (corners.max(1) < high + [0, 0, 60])).all(1)
     corners = corners[inside]
     empty = np.zeros((0, 3), np.float32)
-    n = cover(corners, SPACING_M, True, empty, empty)
+    n = cover(corners, spacing_m, True, empty, empty)
     walls, normals = np.zeros((n, 3), np.float32), np.zeros((n, 3), np.float32)
-    cover(corners, SPACING_M, False, walls, normals)
+    cover(corners, spacing_m, False, walls, normals)
     # Roofs are surveyed well; what is laid on them would only hide them.
     upright = np.abs(normals[:, 2]) < 0.5
     walls, normals = walls[upright], normals[upright]
@@ -122,7 +125,7 @@ def paint(points: list, buildings: Path, up_m: float) -> list:
         colours[left[hit]] = total[hit] / hits[hit, None]
         left = left[~hit]
     colours[left] = 120.0
-    walls -= BEHIND_M * normals
+    walls -= behind_m * normals
     return chunks(walls, np.clip(colours, 0, 255).astype(np.uint8))
 
 
@@ -143,7 +146,9 @@ def kept(cache: Path, origin: tuple, points: list, buildings: Path, up_m: float)
     """`paint`'s chunks from `cache`, or painted (a minute or two) and kept there, in
     zone IX; `origin` is that of `points` (east, north, m)."""
     if not cache.exists() or cache.stat().st_mtime < buildings.stat().st_mtime:
-        painted = paint(points, buildings, up_m)
+        corners = np.fromfile(buildings, "<f4").reshape(-1, 3, 3)
+        side = np.linalg.norm(corners - np.roll(corners, 1, axis=1), axis=2).min(1)
+        painted = paint(points, corners[side >= TRUNK_M], up_m)
         cache.parent.mkdir(parents=True, exist_ok=True)
         np.savez(cache, xyz=np.concatenate([p[2] for p in painted]) + np.array([*origin, 0.0]),
                  rgb=np.concatenate([p[3] for p in painted]))

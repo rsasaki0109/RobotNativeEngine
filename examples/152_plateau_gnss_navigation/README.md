@@ -4073,19 +4073,24 @@ left out. `--render-overlay` writes what a frame holds (the ways of the satellit
 signals over the buildings, the robot) to `overlay.json`, the 3D LiDAR returns to
 `scans.bin` (at a VLP-16's 0.2 degrees; the localizer uses every fifth) and the
 buildings to `buildings.bin`, `--render-index-only` leaves out the
-example's own pictures, and `scripts/render_drive_scene.py` draws the one over the
-other. The signals are traced in the PLATEAU model, so they may bend a little off a
+example's own pictures, and `scripts/render_chase_scene.py` follows the robot over
+the point cloud with all of it; `bodies.bin` holds the robot and the people around. The signals are traced in the PLATEAU model, so they may bend a little off a
 surveyed wall. `--record-period S` sets the time between frames, and with
 `--render-to` the run stops there:
 
 ```bash
 run="cargo run --release -p plateau_gnss_navigation --features capture --example 152_plateau_gnss_navigation --"
-common="--quick --realistic --draw 1 --record-period 0.2 --render-stride 1 --render-index-only --render-overlay"
-$run $common --area shibuya --render-to 66 --render target/152_ov
-$run $common --area shinjuku --render-from 180 --render-to 246 --render target/152_ov
-drive="python3 scripts/render_drive_scene.py"    # keeps the walls in target/painted-walls
-$drive shibuya target/152_ov/shibuya/overlay.json target/promo/plateau-gnss-shibuya.mp4 --show lidar
-$drive shinjuku target/152_ov/shinjuku/overlay.json target/promo/plateau-gnss-shinjuku.mp4
+common="--quick --realistic --draw 1 --render-stride 1 --render-index-only --render-overlay"
+near="--record-period 0.05 --render target/near"
+$run $common $near --area shibuya --render-from 64 --render-to 82
+$run $common $near --area shinjuku --render-from 226 --render-to 244
+chase="python3 scripts/render_chase_scene.py"
+$chase shibuya target/near/shibuya/overlay.json target/promo/plateau-gnss-shibuya.mp4
+$chase shinjuku target/near/shinjuku/overlay.json target/promo/plateau-gnss-shinjuku.mp4 --signals
+# The same runs from above; keeps the walls in target/painted-walls for the flights.
+for area in shibuya shinjuku; do
+    python3 scripts/render_drive_scene.py $area target/near/$area/overlay.json target/$area-above.mp4 --show lidar
+done
 for shot in towers park; do
     python3 scripts/render_tokyo_pointcloud.py $shot target/promo/tokyo-pointcloud-$shot.mp4 \
         --walls target/painted-walls/shinjuku.npz

@@ -1,0 +1,1 @@
+- `scripts/render_chase_scene.py` follows example 152's robot from close behind over Tokyo's point cloud, with the people around it, its LiDAR scan lying on them and on the walls, and the satellite signals (`--signals`). `--render-overlay` also writes the robot and the people as triangles, and keeps 3D scans only from `--render-from` on.

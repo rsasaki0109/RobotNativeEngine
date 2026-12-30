@@ -65,6 +65,25 @@ impl Kit {
         &mut self.parts[k].1
     }
 
+    /// Every triangle's corners in the ENU frame, and its colour with its glow (0 to
+    /// 255) behind.
+    pub(crate) fn triangles(&self) -> impl Iterator<Item = ([Vec3; 3], [u8; 4])> + '_ {
+        self.parts.iter().flat_map(|(material, mesh)| {
+            let [r, g, b] = material.colour;
+            let glow = (material.glow.clamp(0.0, 1.0) * 255.0) as u8;
+            mesh.indices.chunks_exact(3).map(move |corners| {
+                let at = |i: u32| {
+                    let [x, up, south] = mesh.positions[i as usize].map(f64::from);
+                    Vec3::new(x, -south, up)
+                };
+                (
+                    [at(corners[0]), at(corners[1]), at(corners[2])],
+                    [r, g, b, glow],
+                )
+            })
+        })
+    }
+
     pub(crate) fn items(self) -> Vec<RenderSceneItem> {
         self.parts
             .into_iter()
