@@ -19,6 +19,7 @@ from mathutils.geometry import tessellate_polygon
 from mathutils.bvhtree import BVHTree
 
 sys.path.insert(0, str(Path(__file__).parent))
+import crowd as people_plan
 import gait
 
 A = Path("target/chase-assets")
@@ -26,7 +27,7 @@ FPS = 30
 ap = argparse.ArgumentParser()
 ap.add_argument("area")
 ap.add_argument("out")
-ap.add_argument("--frames", default="0:361")
+ap.add_argument("--frames", default="0:270")
 ap.add_argument("--samples", type=int, default=24)
 ap.add_argument("--scale", type=int, default=100)
 ap.add_argument("--signals", action="store_true")
@@ -52,9 +53,24 @@ LOOK = dict(
 )[o.area]
 SHIFT = dict(shibuya=15.005, shinjuku=38.0)[o.area]
 D = np.load(A / f"street-{o.area}.npz")
-FR = json.load(open(f"target/near/{o.area}/overlay.json"))
+RUN = json.load(open(f"target/near/{o.area}/overlay.json"))
+RUN_S = 0.05  # between the run's frames
+FROM_S = dict(shibuya=8.0, shinjuku=9.0)[o.area]
+
+
+def at_film_time(k):
+    """The run at the film's frame `k`, second for second."""
+    u = min((FROM_S + k / FPS) / RUN_S, len(RUN) - 1.001)
+    a, b, w = RUN[int(u)], RUN[int(u) + 1], u % 1
+    turn_ = (b["truth"][2] - a["truth"][2] + math.pi) % (2 * math.pi) - math.pi
+    truth = [p + w * (q - p) for p, q in zip(a["truth"], b["truth"])]
+    truth[2] = a["truth"][2] + w * turn_
+    return dict(truth=truth, signals=(a if w < 0.5 else b)["signals"])
+
+
+FR = [at_film_time(k) for k in range(270)]
 way = np.array([f["truth"][:2] for f in FR])
-mid = way.mean(0)
+mid = np.array([f["truth"][:2] for f in RUN]).mean(0)
 
 
 def bends(at):
@@ -507,7 +523,7 @@ def standing():
     # What the run's LiDAR meets where nothing is drawn yet: more people, or shrubs.
     q, of = D["piled"].astype(float), D["of"]
     h2 = q[:, 2] - ground(q[:, :2])
-    P = np.array([f["people"] for f in FR])
+    P = np.array([f["people"] for f in RUN])
     m = (h2 > 0.3) & (h2 < 2.1) & (np.hypot(*(q[:, :2] - mid).T) < 40)
     q, of, h2 = q[m], of[m], h2[m]
     clear = np.ones(len(q), bool)
@@ -637,9 +653,9 @@ def rig_of(c):
     return next(x for x in c.objects if x.type == "ARMATURE")
 
 
-def freeze(c, phase, walk, look):
+def freeze(c, phase, walk, look, **more):
     r = rig_of(c)
-    z = gait.pose(r, phase, walk, look=look)
+    z = gait.pose(r, phase, walk, look=look, **more)
     bpy.context.view_layer.update()
     dg = bpy.context.evaluated_depsgraph_get()
     out = []
@@ -699,7 +715,7 @@ def eye_at(k):
     return Vector((WAY[0][k] + back * math.cos(w), WAY[1][k] + back * math.sin(w), cz + up)), cz, e
 
 
-def choose_sides():
+def choose_sides(P):
     """How far round the robot the camera swings: past walls, trunks and people."""
     v = []
     f = []
@@ -720,7 +736,6 @@ def choose_sides():
                 ]
             )
     tree = BVHTree.FromPolygons(np.concatenate(v).tolist(), f)
-    P = np.array([q["people"] for q in FR])
     C = np.linspace(-1.0, 1.0, 41)
     K_ = np.arange(0, len(FR), 5)
     cost = np.zeros((len(K_), len(C)))
@@ -773,9 +788,54 @@ def in_sight(x, y):
     return False
 
 
-def crowd(centres):
+NEAR_PEOPLE = 40  # nearest to the robot's way: they move limb by limb
+STEPS = 16  # the farther ones' strides
+
+
+def stand_at(x, y, yaw, size):
+    return (
+        Matrix.Translation((x, y, ground([x, y])[0]))
+        @ Matrix.Rotation(yaw + math.pi / 2, 4, "Z")
+        @ Matrix.Scale(size, 4)
+    )
+
+
+def walkable(drawn):
+    """Where nothing drawn stands within reach of someone walking there."""
+    cell, half = people_plan.CELL_M, 62.0
+    n = int(2 * half / cell)
+    low = mid - half
+    at = low + (np.stack(np.meshgrid(range(n), range(n), indexing="ij"), -1) + 0.5) * cell
+    z = ground(at.reshape(-1, 2)).reshape(n, n)
+    blocked = np.zeros((n, n), bool)
+    for up in (0.55, 1.1, 1.6):
+        for i, j in np.argwhere(~blocked):
+            near = drawn.find_nearest(Vector((*at[i, j], z[i, j] + up)), 0.32)
+            blocked[i, j] = near[0] is not None
+    print("walkable", round(1 - blocked.mean(), 2), flush=True)
+    return people_plan.Ground(blocked, low, way[0])
+
+
+def phone_mesh():
+    M = plain("phone", (12, 12, 14), 0.15, 0, 1)
+    v = [(x * 0.036, y * 0.075, z * 0.004) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+    f = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    m = bpy.data.meshes.new("phone")
+    m.from_pydata(v, [], f)
+    m.materials.append(M)
+    return m
+
+
+def hand_phone(mesh, rig):
+    """A phone lying in the right hand."""
+    ob = link(bpy.data.objects.new("phone", mesh))
+    ob.parent, ob.parent_type, ob.parent_bone = rig, "BONE", "hand_r"
+    ob.location = (0.0, 0.03, 0.03)
+    return ob
+
+
+def crowd(centres, drawn):
     WAY.extend(camera_way())
-    choose_sides()
     # The same clothes in other colours.
     for c in PEOPLE:
         for x in c.objects:
@@ -818,67 +878,52 @@ def crowd(centres):
             for m in list(x.modifiers):
                 if m.type == "SUBSURF":
                     m.levels = m.render_levels = 0
-    still = [freeze(c, rng.random(), 0.0, rng.normal() * 0.3) for c in PEOPLE]
-    stride = [[freeze(c, u / 10, 1.0, 0.0) for u in range(10)] for c in PEOPLE]
-    P = np.array([f["people"] for f in FR])
-    n = 0
-    for x, y, t in centres:
-        if np.hypot(*(way - [x, y]).T).min() < 1.0 or in_sight(x, y):
+    everyone = people_plan.plan(
+        centres, walkable(drawn), mid, way, len(FR), rng, o.area == "shibuya"
+    )
+    choose_sides(np.array([p["at"] for p in everyone]).transpose(1, 0, 2))
+    eyes = [eye_at(k) for k in range(len(FR))]
+    lens, low = np.array([e[0] for e in eyes]), np.array([e[0].z < e[1] + 4 for e in eyes])
+    phone = phone_mesh()
+    stills, steps, walkers = {}, {}, []
+    kept = []
+    for p in everyone:
+        d = np.hypot(*(p["at"] - way).T).min()
+        if p["act"] == "walk":
+            # Nobody walks through the camera.
+            if (np.hypot(*(p["at"] - lens[:, :2]).T)[low] < 0.9).any() or d < 0.62:
+                continue
+        elif in_sight(*p["at"][0]):
             continue
-        if o.area == "shinjuku" and rng.random() < 0.45:
-            continue
-        i = rng.integers(len(PEOPLE))
-        size = float(np.clip(t / 1.62, 0.95, 1.06))
-        turn = rng.uniform(0, 6.28)
-        far = np.hypot(*(way - [x, y]).T).min() > 13 and o.area == "shibuya"
-        ob = link(bpy.data.objects.new("stander", still[i]))
-        m = (
-            Matrix.Translation((x, y, ground([x, y])[0]))
-            @ Matrix.Rotation(turn, 4, "Z")
-            @ Matrix.Scale(size, 4)
-        )
-        n += 1
-        ob.matrix_world = m
-        if far:
-            ob.hide_render = False
-            STROLL.append(
-                (ob, stride[i], np.array([x, y]), turn, size, rng.uniform(1.0, 1.4), rng.random())
-            )
+        kept.append((d, p))
+    kept.sort(key=lambda q: q[0])
+    for n, (d, p) in enumerate(kept):
+        i = int(rng.integers(len(PEOPLE)))
+        size = rng.uniform(0.95, 1.06)
+        if n < NEAR_PEOPLE and d < 14:
+            r, parts = copy_person(PEOPLE[(n * 3 + 1) % len(PEOPLE)])
+            r.scale = (size,) * 3
+            if p["act"] == "phone":
+                parts.append(hand_phone(phone, r))
+            walkers.append(dict(p, rig=r, parts=parts))
+        elif p["act"] == "walk":
+            if i not in steps:
+                steps[i] = [freeze(PEOPLE[i], u / STEPS, 1.0, 0.0) for u in range(STEPS)]
+            ob = link(bpy.data.objects.new("walker", steps[i][0]))
+            STROLL.append((ob, steps[i], p, size))
         else:
+            v = int(rng.integers(3))
+            if (i, p["act"], v) not in stills:
+                talk = float(p["act"] == "talk" and v == 0)
+                stills[i, p["act"], v] = freeze(
+                    PEOPLE[i], 0, 0, 0, act=p["act"], t=2.0 * v, speak=talk, down=1.0, seed=v
+                )
+            ob = link(bpy.data.objects.new("stander", stills[i, p["act"], v]))
+            x, y = p["at"][0]
+            ob.matrix_world = stand_at(x, y, p["yaw"][0], size)
             STANDING.append((ob, np.array([x, y])))
-    print("of", len(centres), "standing", n, flush=True)
-    walkers = []
-    for i in range(P.shape[1]):
-        if np.hypot(*(P[:, i] - way).T).min() > 38:
-            continue
-        q = P[:, i]
-        e = np.stack(
-            [np.convolve(np.pad(q[:, k], 8, "edge"), np.ones(17) / 17, "valid") for k in (0, 1)], -1
-        )
-        v = np.gradient(e, 1 / 20, axis=0)
-        sp = np.hypot(*v.T)
-        walk = np.clip((sp - 0.1) / 0.4, 0, 1)
-        walk = np.convolve(np.pad(walk, 6, "edge"), np.ones(13) / 13, "valid")
-        yaw = np.unwrap(np.arctan2(v[:, 1], v[:, 0]))
-        # Those who stand keep the way they last faced.
-        good = sp > 0.15
-        idx = np.arange(len(sp))
-        yaw = (
-            np.interp(idx, idx[good], yaw[good])
-            if good.any()
-            else np.full(len(sp), rng.uniform(0, 6.28))
-        )
-        yaw = np.convolve(np.pad(yaw, 10, "edge"), np.ones(21) / 21, "valid")
-        phase = (
-            np.concatenate([[0], np.cumsum(np.hypot(*np.diff(e, axis=0).T))]) / 1.32 + rng.random()
-        )
-        r, parts = copy_person(PEOPLE[(len(walkers) * 3 + 1) % len(PEOPLE)])
-        walkers.append(
-            dict(
-                rig=r, parts=parts, at=q, yaw=yaw, phase=phase, walk=walk, look=rng.normal() * 0.25
-            )
-        )
-    print("walkers", len(walkers), flush=True)
+    acts = [p["act"] for _, p in kept]
+    print("people", {a: acts.count(a) for a in set(acts)}, "near", len(walkers), flush=True)
     for c in PEOPLE:
         for x in c.objects:
             x.hide_render = True
@@ -1224,8 +1269,10 @@ def main():
     street()
     centres = standing()
     light()
-    walkers = crowd(centres)
-    bot = robot()
+    bpy.context.view_layer.update()
+    drawn = street_drawn({x for c in PEOPLE for x in c.objects})
+    bot = robot()  # first: building it is slow once there is a crowd
+    walkers = crowd(centres, drawn)
     print("built", round(time.time() - t0), flush=True)
     S.render.engine = "CYCLES"
     cy = S.cycles
@@ -1270,14 +1317,6 @@ def main():
         direct=glow("dir", (0.03, 0.9, 0.15), 1.1, 0.45),
     )
     roll = np.concatenate([[0], np.cumsum(np.hypot(*np.diff(way, axis=0).T))]) / 0.13
-    bpy.context.view_layer.update()
-    drawn = street_drawn(
-        {ob for ob, _ in STANDING}
-        | {q[0] for q in STROLL}
-        | {m for p in walkers for m in p["parts"]}
-        | {bot}
-        | set(bot.children_recursive)
-    )
     a, b, *st = (int(v) for v in o.frames.split(":"))
     st = st[0] if st else 1
     Path(o.out).mkdir(parents=True, exist_ok=True)
@@ -1312,14 +1351,9 @@ def main():
         cam.rotation_euler = (aim - place).to_track_quat("-Z", "Y").to_euler()
         cd.dof.aperture_fstop = 5.6 if e > 0.9 else 22
         cd.dof.focus_distance = (Vector((x, y, z + 0.5)) - place).length
-        for ob, ph, at, turn, size, sp, u in STROLL:
-            q = at + (s / 1.5 - 9) * sp * np.array([math.sin(turn), -math.cos(turn)])
-            ob.data = ph[int(((s / 1.5) * sp / 1.32 + u) * 10) % 10]
-            ob.matrix_world = (
-                Matrix.Translation((*q, ground(q)[0]))
-                @ Matrix.Rotation(turn, 4, "Z")
-                @ Matrix.Scale(size, 4)
-            )
+        for ob, ph, p, size in STROLL:
+            ob.data = ph[int(p["phase"][k] * STEPS) % STEPS]
+            ob.matrix_world = stand_at(*p["at"][k], p["yaw"][k], size)
         for ob, at in STANDING:
             ob.hide_render = bool(np.hypot(*(at - [place.x, place.y])) < 1.6 and place.z < cz + 4)
         for p in walkers:
@@ -1333,8 +1367,18 @@ def main():
                 m.hide_viewport = not show
             if not show:
                 continue
-            up_ = gait.pose(r, p["phase"][k], p["walk"][k], look=p["look"])
-            r.location = (*q, ground(q)[0] + up_)
+            up_ = gait.pose(
+                r,
+                p["phase"][k],
+                p["walk"][k],
+                look=p["look"][k],
+                act=p["act"],
+                t=s,
+                speak=p["speak"][k],
+                down=p["down"][k],
+                seed=p["seed"],
+            )
+            r.location = (*q, ground(q)[0] + up_ * r.scale[2])
             r.rotation_euler = (0, 0, p["yaw"][k] + math.pi / 2)
         for ob in beams:
             bpy.data.objects.remove(ob)

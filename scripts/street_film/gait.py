@@ -24,8 +24,36 @@ Y = Vector((0, 1, 0))
 Z = Vector((0, 0, 1))
 
 
-def pose(rig, phase, walk=1.0, seed=0.0, look=0.0):
-    """People face -Y in their own frame. `phase` in strides, `walk` 0 stands."""
+def reach(rig, bone, to):
+    """Turns a limb from how it hangs at rest to point along `to`."""
+    b = rig.data.bones[bone]
+    return (b.tail_local - b.head_local).normalized().rotation_difference(Vector(to).normalized())
+
+
+def arms(rig, want, act, t, speak, down, seed):
+    """What the hands do while standing: hold a phone, talk along, rest in front."""
+    if act == "phone":
+        want["upperarm_r"] = reach(rig, "upperarm_r", (-0.16, -0.22, -0.95))
+        fore = reach(rig, "lowerarm_r", (0.42, -0.80, 0.30 + 0.10 * down))
+        want["lowerarm_r"] = fore
+        want["hand_r"] = fore
+    elif act == "talk":
+        for side, s in (("l", 1), ("r", -1)):
+            # The one who speaks moves the hands; the others hold them in front.
+            beat = 0.5 + 0.5 * math.sin(3.1 * t + seed + s) * math.sin(1.3 * t + 2 * seed)
+            lift = speak * (0.25 + 0.55 * beat) * (1.0 if s < 0 else 0.6)
+            up = Vector((s * 0.20, 0.02 - 0.16 * lift, -0.96))
+            fore = Vector((-s * (0.50 - 0.45 * lift), -0.62, -0.55 + 1.0 * lift))
+            want["upperarm_" + side] = reach(rig, "upperarm_" + side, up)
+            want["lowerarm_" + side] = reach(rig, "lowerarm_" + side, fore)
+            want["hand_" + side] = want["lowerarm_" + side]
+
+
+def pose(rig, phase, walk=1.0, look=0.0, act="walk", t=0.0, speak=0.0, down=0.0, seed=0.0):
+    """People face -Y in their own frame. `phase` in strides, `walk` 0 stands.
+
+    `act` is what they do while standing ("talk", "phone", "wait"), `t` the time, s,
+    `speak` and `down` (0 to 1) how much they talk and look at the phone."""
     want = {}
     # Rotation about +X by a positive angle swings a hanging limb toward +Y (back).
     for side, p in (("l", phase), ("r", phase + 0.5)):
@@ -38,9 +66,9 @@ def pose(rig, phase, walk=1.0, seed=0.0, look=0.0):
         s = 1 if side == "l" else -1
         b = rig.data.bones["upperarm_" + side]
         rest = (b.tail_local - b.head_local).normalized()
-        down = rest.rotation_difference(Vector((s * 0.14, 0.02, -1)).normalized())
+        hang = rest.rotation_difference(Vector((s * 0.14, 0.02, -1)).normalized())
         bend = math.radians(14) + walk * max(0, swing) * 0.7 + math.radians(4)
-        want["upperarm_" + side] = turn(X, -swing) @ down
+        want["upperarm_" + side] = turn(X, -swing) @ hang
         fore = rig.data.bones["lowerarm_" + side]
         along = (
             (fore.tail_local - fore.head_local)
@@ -54,8 +82,23 @@ def pose(rig, phase, walk=1.0, seed=0.0, look=0.0):
     want["spine_01"] = turn(X, -0.02) @ turn(Z, 0)
     want["spine_02"] = turn(X, -0.03 * walk) @ turn(Z, -0.05 * math.cos(2 * math.pi * phase) * walk)
     want["spine_03"] = turn(X, -0.04 * walk) @ turn(Z, -0.09 * math.cos(2 * math.pi * phase) * walk)
-    want["neck_01"] = turn(Z, look * 0.4)
-    want["head"] = turn(Z, look) @ turn(X, 0.03)
+    nod = 0.03 + 0.42 * down
+    if act != "walk":
+        # Nobody stands quite still: the weight shifts, the chest breathes.
+        shift = math.sin(0.55 * t + seed) + 0.5 * math.sin(0.23 * t + 2.3 * seed)
+        breath = 0.012 * math.sin(1.5 * t + seed)
+        want["pelvis"] = turn(Y, 0.025 * shift) @ turn(Z, 0.04 * shift)
+        want["spine_02"] = turn(X, breath) @ turn(Y, -0.02 * shift)
+        want["spine_03"] = turn(X, breath + 0.05 * down) @ turn(Z, 0.25 * look - 0.02 * shift)
+        for side, s in (("l", 1), ("r", -1)):
+            want["thigh_" + side] = turn(Y, 0.05 * s + 0.025 * shift) @ turn(X, 0.02 * s)
+            want["calf_" + side] = turn(Y, 0.02 * s + 0.025 * shift) @ turn(X, 0.02 * s)
+            want["foot_" + side] = turn(Z, 0.16 * s)
+        arms(rig, want, act, t, speak, down, seed)
+        nod += speak * 0.06 * math.sin(4.3 * t + seed) + 0.04 * math.sin(0.9 * t + seed)
+        look += 0.10 * math.sin(0.7 * t + 1.7 * seed)
+    want["neck_01"] = turn(Z, look * 0.4) @ turn(X, 0.4 * nod)
+    want["head"] = turn(Z, look) @ turn(X, nod)
     # Fingers a little bent.
     whole = {}
     heads = {}
