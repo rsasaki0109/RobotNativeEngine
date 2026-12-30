@@ -145,18 +145,36 @@ reason; the bar at the bottom is the source over the whole run.
 ```mermaid
 stateDiagram-v2
     [*] --> GNSS
+    GNSS --> LiDAR: the scan agrees with the estimate\nand enough of the map is in view
+    LiDAR --> GNSS: a crowd hides the map\nand 5 RTK fixed solutions in a row pass
     GNSS --> DeadReckoning: 3 solutions in a row rejected
     DeadReckoning --> LiDAR: the scan finds its place in the map\n(searched over the EKF's uncertainty)
     LiDAR --> DeadReckoning: no reliable match for 20 scans\nor the robot leaves the map
     DeadReckoning --> GNSS: 5 RTK fixed solutions in a row pass
-    LiDAR --> GNSS: 5 RTK fixed solutions in a row pass
 ```
+
+**The LiDAR keeps charge** (`lidar_keeps_charge`): where the map reaches, it
+holds the robot, and RTK fixed solutions that pass the checks below correct it
+instead of taking over. They correct the particle filter with it: along a
+featureless street it drifts by metres, and at the next corner its matches
+would pull the estimate off the fixes.
+
+**A crowd hands charge to GNSS** (`lidar_yields_below_explained`, planar LiDAR
+only). At 0.3 m the planar LiDAR sees legs, and what is left of the map between
+them shrinks as the crowd grows: about 200 returns lie on mapped surfaces along
+Shibuya's streets, 30–50 on the scramble crossing at rush hour (120 people), 0–10
+with 600. After 10 scans in a row with fewer than 45, five RTK fixed solutions
+take over. The LiDAR takes charge back once 90 returns lie on the map for 30
+scans (6 s), since a gap in a crowd closes again within seconds. If RTK is not
+fixed either, the LiDAR keeps tracking on what is left while the robot moves;
+standing, the estimate is held where it is. The 3D LiDAR sees over the people
+and does not need this.
 
 A GNSS solution passes when it uses at least 6 satellites, its HDOP is at
 most 2.5, its reported sigma at most 4 m, the receiver's consistency check
 excluded at most 2 satellites, and it lies within the EKF's 99 % gate. It
-is fused only while GNSS is in charge; outside, passing solutions only
-count toward taking over. Two escapes keep a wrong estimate from locking
+is fused while GNSS is in charge, and an RTK fixed one while the LiDAR is;
+outside, passing solutions only count toward taking over. Two escapes keep a wrong estimate from locking
 GNSS out: 15 gate-rejected RTK fixed solutions that agree with each other
 relative to the odometry re-anchor the estimate on them, and a solution
 that has failed only the gate for 30 s is taken anyway if it is RTK fixed
