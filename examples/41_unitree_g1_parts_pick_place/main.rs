@@ -67,7 +67,7 @@ fn render_gif() {
         return;
     }
     let repo_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let media_dir = repo_root.join("docs/media");
+    let media_dir = repo_root.join("artifacts/g1-legacy");
     let frames_dir = media_dir.join("unitree-g1-parts-frames");
     let _ = fs::remove_dir_all(&frames_dir);
     fs::create_dir_all(&frames_dir).expect("create G1 parts frame directory");
